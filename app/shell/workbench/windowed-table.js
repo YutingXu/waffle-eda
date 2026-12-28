@@ -53,7 +53,7 @@ globalThis.WaffleWindowedTable = (() => {
       frame = raf(() => {frame = 0; draw();});
     }
     scroller.addEventListener("scroll", schedule);
-    const observer = editable && globalThis.ResizeObserver ? new ResizeObserver(() => {
+    const observer = globalThis.ResizeObserver ? new ResizeObserver(() => {
       if ((scroller.clientHeight || 400) !== view) schedule();
     }) : null;
     observer?.observe(scroller);

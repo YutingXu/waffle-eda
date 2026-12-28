@@ -51,11 +51,13 @@ globalThis.WaffleConstraintsView = (() => {
     const runBtn = button("Check clearance", () => runClearance(), null, "Run the clearance check and count violations per class pair");
     for (const b of [failing, colsBtn, tplBtn, csvBtn, runBtn]) b.dataset.variant = "quiet";
     tools.setAttribute("role", "toolbar"); tools.setAttribute("aria-label", "Constraint manager");
-    tools.append(WaffleUI.searchField(search, {cls: "cm-find", type: true}), failing, colsBtn, tplBtn, runBtn, el("span", null, "ui-toolbar-spacer"), csvBtn);
+    const find = WaffleUI.searchField(search, {cls: "cm-find", type: true});
+    tools.append(find, failing, colsBtn, tplBtn, runBtn, el("span", null, "ui-toolbar-spacer"), csvBtn);
     const disposeQF = globalThis.WaffleLazy?.queryFilter?.(search, {domain: "nets", project, doc: board, onReady: () => repaint(), onAccept: () => { state.query = search.value; repaint(); }});
     const body = el("div", null, "ui-sheet-body ui-dialog-body"), wrap = el("div", null, "ui-sheet-wrap"); wrap.tabIndex = 0;
     const table = el("table", null, "ui-sheet-grid"), colgroup = el("colgroup"), thead = el("thead"), tbody = el("tbody");
-    table.append(colgroup, thead, tbody); wrap.append(table);
+    const none = el("div"); // in place of the rows: what is missing and what makes it, or what hides it
+    table.append(colgroup, thead, tbody); wrap.append(table, none);
     const side = el("div", null, "cm-side"); side.hidden = true;
     const matrix = el("div", null, "ui-sheet-wrap cm-matrix"); matrix.hidden = true;
     body.append(wrap, matrix, side);
@@ -261,7 +263,25 @@ globalThis.WaffleConstraintsView = (() => {
       wrap.hidden = false; matrix.hidden = true;
       cols = visibleCols(); K.keepFocus(thead, paintHead);
       try { rows = sortedRows(); } catch (e) { rows = []; say(e.message, true); }
-      grid.refresh(rows); paintSummary(); background();
+      grid.refresh(rows); paintNone(); paintSummary(); background();
+    }
+    // An empty tab says what goes there; an empty result says what hides the rows and shows them again.
+    const MAKE = {
+      signals: ["No signals yet", "A signal carries one or more nets from end to end.", "Open Signals panel", "signals-panel"],
+      classes: ["No net classes yet", "Tag nets in the Signals panel to give them the same rules.", "Open Signals panel", "signals-panel"],
+      tags: ["No tags yet", "Tag signals or nets in the Signals panel to give them the same rules.", "Open Signals panel", "signals-panel"],
+      pairs: ["No differential pairs yet", "Set a signal's kind to Differential in the Signals panel.", "Open Signals panel", "signals-panel"],
+      groups: ["No matched groups yet", "A Matched Lengths rule makes a group of the nets it covers.", "Design rules…", "rules"],
+      xsignals: ["No xSignals yet", "An xSignal is a path between two pins, through any series parts.", "xSignals…", "xsignal-wizard"]
+    };
+    function paintNone() {
+      const made = getModel().rows(state.tab).length, p = per(state.tab), [title, text, label, action] = MAKE[state.tab] || ["No nets yet", "Nets appear here once pins are connected."];
+      table.hidden = !made;
+      if (rows.length) return none.replaceChildren();
+      const all = () => { state.failing = false; failing.setAttribute("aria-pressed", "false"); state.query = search.value = ""; p.filters = {}; repaint(); };
+      const onlyFailing = state.failing && !state.query.trim() && !Object.keys(p.filters).length;
+      none.replaceChildren(made ? K.empty({text: onlyFailing ? "No row fails a constraint." : "No row matches the filter.", actions: [button("Show all rows", all)]})
+        : K.empty({title, text, actions: host && action && (board() || action !== "xsignal-wizard") ? [button(label, () => host.act(action))] : []}));
     }
     const clearCellSel = () => { state.cell = state.cellAnchor = state.range = null; };
     function switchTab(k) {
@@ -272,7 +292,7 @@ globalThis.WaffleConstraintsView = (() => {
         b.setAttribute("aria-selected", String(selected));
         b.tabIndex = selected ? 0 : -1;
       }
-      failing.hidden = colsBtn.hidden = matrixTab(); tplBtn.hidden = k !== "nets" && k !== "pairs" && k !== "classes";
+      find.hidden = failing.hidden = colsBtn.hidden = matrixTab(); tplBtn.hidden = k !== "nets" && k !== "pairs" && k !== "classes";
       if (!side.hidden && (side.dataset.kind === "columns" && matrixTab() || side.dataset.kind === "templates" && tplBtn.hidden)) side.hidden = true;
       if (!side.hidden) side.dataset.kind === "columns" ? paintColumns() : paintTemplates();
       wrap.scrollTop = 0; remember(); repaint();
@@ -826,7 +846,7 @@ globalThis.WaffleConstraintsView = (() => {
     // Hosted by the tool surface in the bottom dock where there is one; without it (a headless page) the content stands alone.
     const shell = globalThis.WaffleShell;
     if (shell?.openTool) shell.openTool({id: "constraints", title: "Constraint manager", isCurrent: owner.isCurrent, scope: "any", defaultHost: "bottom", preferredDockArea: "bottom",
-      defaultSize: {w: 1000, h: 380}, minSize: {w: 420, h: 200}, rememberPosition: true, tearable: false, className: "cm-dialog",
+      defaultSize: {w: 1000, h: 380}, minSize: {w: 420, h: 200}, rememberPosition: true, tearable: false, className: "ui-split-dialog cm-dialog",
       build(ctx) { handle = ctx; return {content: d, footer: foot}; }, focus: () => search.focus(), onClose: cleanup}).then(h => {
         if (!h) { cleanup(); return; }
         const tool = handle; handle = {setBadge: n => tool.setBadge(n), close: () => h.close(), reveal: () => h.reveal()};
