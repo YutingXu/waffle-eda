@@ -2283,7 +2283,7 @@ globalThis.WaffleExtensions = (() => {
   }
   // Every dialog an extension causes names the extension. Text the extension supplies
   // (its title, prompt, items) is shown below that label, never as the heading. The extension chooses when it opens, so
-  // a press of Enter meant for the design answers nothing: focus starts in the body, else on the dismiss.
+  // a press of Enter meant for the design never accepts: focus starts in the body, else on the dismiss.
   const pauseHint = (hint = el("p", null, "ui-section-note")) => {
     hint.append("Press ", WaffleShortcut.render("Escape", {variant:"inline-keycap"}), " three times or ",
       WaffleShortcut.render("Mod+Shift+Escape", {variant:"inline-keycap"}), " to pause all extensions.");
@@ -2362,14 +2362,14 @@ globalThis.WaffleExtensions = (() => {
     if (r.kind === "install" || r.kind === "activate") return consent(r);
     const summary = text => el("p", r.label + " · " + WaffleI18n.plural(r.total, "change") + text);
     if (r.kind === "write") {
-      const deny = {label: "Deny", role: "alternative", value: "never"};
-      // Deny is remembered for this project; Escape only leaves this change out, so it is not the dismiss.
-      return modal(owner, {title: name + " wants to change the design", initialFocus: () => deny.button, body(K) {
+      // Deny is remembered for this project; Escape only leaves this change out, so it is not the dismiss, and focus starts
+      // on the changes, where Enter answers nothing.
+      return modal(owner, {title: name + " wants to change the design", body(K) {
         const list = K.list(r.rows.slice(0, 200).map(row => K.row({title: row.label, detail: row.detail, role: "listitem"})), {label: "Changes", role: "list"});
-        list.classList.add("ext-review");
+        list.classList.add("ext-review"); list.tabIndex = 0;
         return [summary(" in " + r.target + ". It applies as one step you can undo."), list,
           r.rows.length > 200 && el("p", "… and " + (r.rows.length - 200) + " more", "ui-section-note")];
-      }, actions: [deny, {label: "Review…", role: "alternative", value: "review"}, {label: "Allow once", role: "alternative", value: "once"},
+      }, actions: [{label: "Deny", role: "alternative", value: "never"}, {label: "Review…", role: "alternative", value: "review"}, {label: "Allow once", role: "alternative", value: "once"},
         {label: "Allow for this project", role: "primary", default: false, value: "always"}]});
     }
     if (r.kind === "review") return reviewChanges(r, owner, summary);

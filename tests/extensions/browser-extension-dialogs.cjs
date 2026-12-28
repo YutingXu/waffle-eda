@@ -483,6 +483,7 @@ async function extensionAsks(browser) {
     const live = () => page.evaluate(id => [WaffleExtensions.list().find(e => e.id === id).status, WaffleExtensions.permissions(id).live["write:edits"]], id);
     const answers = async (command, ...presses) => {
       const answer = page.evaluate(command => WaffleExtensions.execute("asks." + command), command);
+      answer.catch(() => {}); // Disable extension rejects it before the click has returned
       for (const press of presses) {
         await ask.waitFor();
         const out = await ask.evaluate(d => {
@@ -501,7 +502,7 @@ async function extensionAsks(browser) {
     assert.equal(await answers("confirm", "Enter"), false, "Enter as the question opens declines it");
     assert.equal(await answers("write", named("Review…"), named("Apply selected")), 12);
     assert.equal(await answers("write", named("Allow once")), 12);
-    assert.equal(await answers("write", "Escape", "Escape"), 0);
+    assert.equal(await answers("write", "Enter", "Escape", "Escape"), 0);
     assert.deepEqual(await live(), ["active", "ask"], "neither key disabled the extension or answered for later edits");
     assert.equal(await answers("write", named("Deny")), 0);
     assert.deepEqual(await live(), ["active", false], "Deny is remembered");
