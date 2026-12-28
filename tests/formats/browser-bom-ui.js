@@ -355,6 +355,25 @@ async function dropdowns(page) {
   console.log("PASS select option lists align with their field in the BOM, Annotate, Release and Preferences");
 }
 
+// The arrow keys keep the chosen row whole, between the head with its filters and the grid's lower edge.
+async function walkRows(page, wrap, name) {
+  const ends = [];
+  await wrap.evaluate(n => n.focus({preventScroll: true}));
+  for (const key of ["ArrowDown", "ArrowUp"]) for (let was = null; ;) {
+    await page.keyboard.press(key);
+    const at = await wrap.evaluate(n => {
+      const row = n.querySelector("td:is(.active,.cell-active),tr.lib-ws-row[aria-selected=true]")?.closest("tr"), box = n.getBoundingClientRect(), r = row?.getBoundingClientRect();
+      return row && {r: Number(row.dataset.r), scrolls: n.scrollHeight > n.clientHeight,
+        above: n.querySelector("thead").getBoundingClientRect().bottom - r.top, below: r.bottom - box.top - n.clientTop - n.clientHeight};
+    });
+    assert.ok(at?.scrolls, name + ": the grid scrolls and has a chosen row");
+    assert.ok(at.above < 1 && at.below < 1, name + ": " + key + " leaves row " + at.r + " partly hidden: " + JSON.stringify(at));
+    if (at.r === was) { ends.push(at.r); break; }
+    was = at.r;
+  }
+  assert.ok(ends[1] < 2 && ends[0] > ends[1] + 1, name + ": the keys walk the whole grid " + ends);
+}
+
 async function gridLayout(browser, url = appUrl, evidence) {
   const results = {};
   for (const mode of ["light", "dark", "touch"]) {
@@ -431,6 +450,9 @@ async function gridLayout(browser, url = appUrl, evidence) {
               await dialog.screenshot({path: path.join(evidence, key + "-bom-collapsed.png"), animations: "disabled"});
             }
           }
+          await page.setViewportSize({width: 1440, height: 560});
+          await walkRows(page, wrap, mode + " " + feature);
+          await page.setViewportSize({width: 1440, height: 900});
           await page.mouse.click(5, 5);
           await dialog.evaluate(d => d.close());
           await dialog.waitFor({state: "detached"});
@@ -452,6 +474,16 @@ async function gridLayout(browser, url = appUrl, evidence) {
             inset: field.getBoundingClientRect().x + 1 + parseFloat(getComputedStyle(field).paddingLeft) - field.parentNode.getBoundingClientRect().x, edge: wrap.getBoundingClientRect().x - d.getBoundingClientRect().x};
         }), {head: grids.bom.sort.height, row: grids.bom.rowCell.height, padding: grids.bom.rowCell.padding, inset: 8, edge: 1}, mode + " Parameter manager keeps the grids' density");
         await manager.evaluate(d => d.close());
+        // The Library tab's table has rows of two kinds, the groups and their parts.
+        await page.setViewportSize({width: 1440, height: 560});
+        await page.evaluate(() => {
+          const {library} = WaffleNavHost.project();
+          for (let i = 0; i < 40; i++) library.push({...Waffle.clone(library[0]), id: "walk" + i, name: "Walk " + i});
+          WaffleNavHost.act("library-workspace");
+        });
+        const parts = page.locator(".lib-ws-table-wrap");
+        await parts.locator("tr.lib-ws-row").nth(9).waitFor();
+        await walkRows(page, parts, mode + " library");
         results[key] = grids;
       } finally { await page.close(); }
     }
