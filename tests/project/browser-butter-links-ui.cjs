@@ -24,6 +24,9 @@ async function walk(browser, profile, shots) {
     const ids = await page.evaluate(() => WaffleNavHost.doc().items.filter(i => i.kind === "track").slice(0, 6).map(i => i.id));
     // Links has graduated: a fresh profile shows the section without setting butter.links.
     assert.equal(await page.evaluate(() => WafflePrefs.changed()["butter.links"]), undefined);
+    // Before the feature loads, its head is the one it will have, like every other fold of Properties.
+    await page.locator("#inspector > .intel-links > summary").waitFor();
+    assert.deepEqual(await page.locator("#inspector > details > summary:not(.ui-disclosure-marker)").allTextContents(), [], "folds without the library's marker");
     await page.evaluate(() => WaffleLazy.need("WaffleButterEditor"));
     await select([ids[0]]);
     await links.waitFor();

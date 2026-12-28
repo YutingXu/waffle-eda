@@ -359,7 +359,10 @@ globalThis.WaffleIntelUI = (() => {
       const details = D.createElement("details"), summary = D.createElement("summary"),
         collapse = D.createElement("div"), content = D.createElement("div"), body = D.createElement("div");
       details.className = "inspector-disclosure intel-links";
-      summary.textContent = "Links";
+      // The head links-ui.js builds, so it does not change when that arrives.
+      const heading = D.createElement("span");
+      heading.className = "ui-section-title"; heading.textContent = "Links";
+      summary.className = "ui-disclosure-marker"; summary.append(heading);
       summary.dataset.t = "Links";
       collapse.className = "ui-collapse";
       content.className = "ui-collapse-content";
