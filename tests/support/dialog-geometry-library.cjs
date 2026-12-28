@@ -363,7 +363,18 @@ function cases(page) {
   }
   const closeLibraryTab = () => page.evaluate(() => WaffleLibraryView.close());
   outcomes.push({name:"Filter the Library tab by package", async open() {
-    await button(await libraryTab(), "Package").click();
+    const tab = await libraryTab();
+    // The table keeps its columns: nothing beside it without a component, and the inspector under it where it would cut them.
+    const layout = () => tab.evaluate(node => {
+      const box = selector => node.querySelector(selector).getBoundingClientRect(), wrap = node.querySelector(".lib-ws-table-wrap");
+      return {inspector:box(".lib-ws-insp").width > 0, beside:box(".lib-ws-insp").left >= box(".lib-ws-main").right, cut:wrap.scrollWidth > wrap.clientWidth};
+    });
+    assert.equal((await layout()).inspector, false, "The Library tab has no inspector while nothing is selected.");
+    await tab.locator(".lib-ws-row").first().click();
+    await tab.locator(".lib-ws-insp:not([hidden])").waitFor();
+    const chosen = await layout();
+    assert.ok(!(chosen.beside && chosen.cut), "The inspector beside the table cuts its columns.");
+    await button(tab, "Package").click();
     await dialog("Package").locator("input,button").first().waitFor();
   }, finish:closeLibraryTab});
   // The New menu of the Library tab opens each drawing editor in its own editor tab, not as a modal dialog.

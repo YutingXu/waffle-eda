@@ -6,6 +6,7 @@
 .lib-ws-main {display:flex;flex-direction:column;min-inline-size:0;min-block-size:0}
 .lib-ws-toolbar {flex:none;border-block-end:1px solid var(--line)}
 .lib-ws-toolbar > .ui-search {flex:1 1 240px;max-inline-size:340px}
+.lib-ws-toolbar > .ui-chips {flex:none;flex-wrap:nowrap}
 .lib-ws-filters {display:flex;align-items:center;flex-wrap:wrap;gap:var(--s-4);flex:none;padding:var(--s-6) var(--s-8);border-block-end:1px solid var(--line)}
 .lib-ws-group-select {flex:none;max-inline-size:160px}
 .lib-ws-notice {padding:var(--s-6) var(--s-8) 0}
@@ -21,12 +22,14 @@
 .lib-ws-hint {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .lib-ws-insp {display:flex;flex-direction:column;min-inline-size:0;min-block-size:0;overflow:auto}
 .lib-ws-insp > .lib-inspector-body {padding:var(--s-8)}
-/* A tab beside both side bars in a small window: the inspector goes under the table. */
-@container (max-width:699px) {
+/* Too narrow for the whole table beside the sources and the inspector (a tab beside both side bars): the inspector
+   goes under the table. */
+@container (max-width:1099px) {
   .lib-ws-inner {grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(0,45%)}
   .lib-ws-inner > .ui-splitter {display:none}
   .lib-ws-insp {border-block-start:1px solid var(--line)}
 }
+.lib-ws-inner:has(> .lib-ws-insp[hidden]) {grid-template:minmax(0,1fr) / minmax(0,1fr)}
 @media (max-width:960px) {
   .lib-ws {grid-template-columns:minmax(0,1fr)}
   .lib-ws-side,.lib-ws > .ui-splitter {display:none}
