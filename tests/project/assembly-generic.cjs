@@ -1118,6 +1118,28 @@ function makeProduct(list) {
     S.edit(cam.p, {op: "set_cable", id: cabId, values: {ends: [cabRow.ends[0], {...cabRow.ends[1], face: rightFace === "front" ? "back" : "front"}]}});
     assert.ok(cam.report().findings.some(f => f.kind === "cable-wiring" && f.severity === "Error"), label + " flipped tail caught as cable-wiring Error");
   }
+
+  // Board-owned contact-less set_connector replaces the previous kind:"joint" statement when reassigning part.
+  {
+    const coilDef = block("Coil", 4, 4, 2, ["1"]);
+    const bOwn = board("OwnCoil", [part(coilDef, "L1", 10, 10, {1: "N1"}), part(coilDef, "L2", 30, 10, {1: "N2"})], [coilDef], [40, 20]);
+    const bSub = board("SubCoil", [part(coilDef, "L1", 10, 10, {1: "N1"})], [coilDef], [20, 20]);
+    const pcbId = boardOf(bOwn).id, l1 = boardOf(bOwn).items[0].id, l2 = boardOf(bOwn).items[1].id;
+    publish(bOwn, "CoilA", []);
+    const faceId = faceOf(bOwn, "CoilA").id;
+    S.edit(bOwn, {op: "set_connector", pcb: pcbId, interface: faceId, part: l1, kind: "joint", opens: {at: [0, 0, 0], dir: [0, 0, 1]}, at: 2, play: {nearer: 0.2, farther: 0.2, beside: 0.2, bend: 2}});
+    S.edit(bOwn, {op: "set_connector", pcb: pcbId, interface: faceId, part: l2, kind: "joint", opens: {at: [0, 0, 0], dir: [0, 0, 1]}, at: 2, play: {nearer: 0.2, farther: 0.2, beside: 0.2, bend: 2}});
+    const ownFace = faceOf(bOwn, "CoilA");
+    assert.deepEqual(ownFace.connectors.map(c => c.part), [l2], "board-owned contact-less set_connector replaces prior joint statement");
+    publish(bSub, "CoilA", []);
+    S.edit(bSub, {op: "set_connector", pcb: boardOf(bSub).id, interface: faceOf(bSub, "CoilA").id, part: boardOf(bSub).items[0].id, kind: "joint", opens: {at: [0, 0, 0], dir: [0, 0, 1]}, at: 2, play: {nearer: 0.2, farther: 0.2, beside: 0.2, bend: 2}});
+    const pOwn = makeProduct([{name: "Host", owner: bOwn}, {name: "Sub", owner: bSub}]);
+    const mOwn = pOwn.connect("Link", ["Host", "CoilA"], ["Sub", "CoilA"]);
+    pOwn.place("Host", [0, 0, 0]);
+    pOwn.seat(mOwn);
+    const subM = Fit.poses(pOwn.p, pOwn.children()).matrices.get(pOwn.id("Sub"));
+    assert.ok(Math.abs(subM[12] - 20) < 1e-4, "Sub seats at L2 (x=20), not stale L1 (x=0): got " + subM[12]);
+  }
 }
 
 console.log("assembly-generic: ok");

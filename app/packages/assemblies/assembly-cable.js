@@ -730,7 +730,8 @@ globalThis.WaffleAssemblyCable = (() => {
       // The others stay while an installed board still has the part they were said for, or when that cannot be seen.
       const users = own ? null : [...view.instances.values()].filter(i => { const s = view.sources.get(i.source); return s?.project.id === where.project.id && s.pcb === where.pcb; }).map(i => view.selected.get(i.id)?.contacts.part(owner)), needed = users && !users.includes(undefined) && new Set(users.filter(Boolean).map(p => canon(seenOf(p))));
       const statement = {part: owner, kind: type, states, seen, ...((source ?? old?.source) && {source: source ?? old.source})};
-      const rest = (home?.connectors || []).filter(s => s !== old && !(contactlessJoint && readable(s) && s.kind === "joint") && !(readable(s) && mine(s) && needed && !needed.has(canon(s.seen))));
+      const replaceContactlessJoint = type === "joint" && (contactlessJoint || own && !!home && !home.contacts.length);
+      const rest = (home?.connectors || []).filter(s => s !== old && !(replaceContactlessJoint && readable(s) && s.kind === "joint") && !(readable(s) && mine(s) && needed && !needed.has(canon(s.seen))));
       const base = home ?? {name: about.ref + " connector", pcb: own ? pcb : where?.pcb, ...(own ? {} : {project: where?.project.id}), contacts: [], ...(!own && face && {info: {interface: face.id}})};
       draft.put("interface", {...base, connectors: [...rest, statement]}, home?.id);
       return "describe " + about.ref;
