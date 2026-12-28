@@ -253,9 +253,10 @@ globalThis.WaffleRouteHabits = (() => {
 
   // ------------------------------------------------------------------ text
   // One line per learned preference, for Preferences and the suggestion chip.
+  const NONE = ["Nothing learned yet", "Accept suggestions or route by hand and your habits appear here."];
   function describe(p, unit) {
     const len = mm => globalThis.Waffle.units.format(mm, unit);
-    if (!p?.routes) return ["Nothing learned yet. Accept suggestions or route by hand and your habits appear here."];
+    if (!p?.routes) return [NONE.join(". ")];
     const out = ["Learned from " + p.routes + " route" + (p.routes === 1 ? "" : "s") + (p.updated ? " (last " + p.updated + ")" : "") + "."];
     for (const [cls, c] of Object.entries(p.classes)) {
       const ls = Object.entries(c.layers).sort((a, b) => b[1] - a[1]), t = ls.reduce((s, x) => s + x[1], 0);
@@ -290,7 +291,8 @@ globalThis.WaffleRouteHabits = (() => {
     ["routing.habits", "Learn my routing habits", "Learn from your routes while respecting design rules."],
     ["routing.habitsScope", "Keep habits", null, [["user", "For me, across projects"], ["project", "Per project"]]]
   ];
-  function renderPage(c, P, {el, group, confirm}) {
+  function renderPage(c, P, api) {
+    const {el, group} = api;
     const status = (msg, bad) => { const s = c.closest?.("dialog")?.querySelector?.(".prf-status"); if (s) { s.textContent = msg || ""; if (bad) s.dataset.tone = "danger"; else delete s.dataset.tone; } };
     const g = group(c, "Route suggestions");
     for (const [key, label, help, options] of ROWS) {
@@ -313,36 +315,38 @@ globalThis.WaffleRouteHabits = (() => {
       }
       g.append(wrap);
     }
-    const habits = group(c, "Learned habits");
-    renderProfile(habits, {status, confirm});
+    renderProfile(c, {...api, status});
   }
-  function renderProfile(container, o = {}) {
+  function renderProfile(container, api) {
     const d = container?.ownerDocument || globalThis.document; if (!d || !container) return;
-    const project = globalThis.WaffleNavHost?.project?.();
-    const box = d.createElement("div"); box.className = "rs-habits"; box.dataset.search = "habits learned profile reset export import privacy";
-    const list = d.createElement("ul"); list.className = "rs-habits-list"; list.setAttribute("role", "list");
-    const fill = () => { list.textContent = ""; for (const line of describe(load(project), project?.units)) { const li = d.createElement("li"); li.textContent = line; list.append(li); } };
-    fill();
-    const bar = d.createElement("div"); bar.className = "prf-inline-actions";
-    const btn = (text, fn, title) => { const b = d.createElement("button"); b.type = "button"; b.className = "ui-button"; b.textContent = text; if (title) b.title = title; b.onclick = fn; bar.append(b); return b; };
-    btn("Reset habits…", async () => {
-      if (!await o.confirm("Everything learned from your routing is forgotten, and suggestions go back to the rule defaults. This cannot be undone.",
-        {title: "Reset routing habits?", confirmLabel: "Reset habits", danger: true})) return;
-      reset(project); fill(); o.status?.("Routing habits reset to the defaults."); }, "Forget everything learned; suggestions go back to the rule defaults.");
-    btn("Export…", async () => {
+    const project = globalThis.WaffleNavHost?.project?.(), {status} = api;
+    const exportHabits = async () => {
       try {
         const ok = await globalThis.WaffleIO?.exportFile?.("routing-habits.json", exportText(load(project)));
         if (ok === false) return;
-        if (ok) o.status?.("Routing habits exported.");
-      } catch (e) { o.status?.(e.message, true); }
-    }, "Save the profile as a JSON file (it is not part of the project).");
-    btn("Import…", async () => {
-      try { const f = await globalThis.WaffleIO?.pickFile?.([".json"], {doc: d}); const text = f?.text ? await f.text() : typeof f === "string" ? f : null; if (!text) return; save(project, importText(text)); fill(); o.status?.("Routing habits imported."); }
-      catch (e) { o.status?.(e.message, true); }
-    }, "Load a profile exported earlier.");
-    const note = d.createElement("p"); note.className = "prf-note";
-    note.textContent = "Stored only in this browser's local storage (" + (scope() === "project" ? "for this project" : "for you, across projects") + "). Never sent anywhere and never saved in the project file unless you export it. Rules always win: habits only choose among routes that pass every design rule.";
-    box.append(list, bar, note); container.append(box);
+        if (ok) status("Routing habits exported.");
+      } catch (e) { status(e.message, true); }
+    };
+    const importHabits = async () => {
+      try { const f = await globalThis.WaffleIO?.pickFile?.([".json"], {doc: d}); const text = f?.text ? await f.text() : typeof f === "string" ? f : null; if (!text) return; save(project, importText(text)); fill(); status("Routing habits imported."); }
+      catch (e) { status(e.message, true); }
+    };
+    const box = api.group(container, "Learned habits", {note: "Stored only in this browser's local storage (" + (scope() === "project" ? "for this project" : "for you, across projects") + "). Never sent anywhere and never saved in the project file unless you export it. Rules always win: habits only choose among routes that pass every design rule.",
+      actions: [api.headAction("Export…", exportHabits, "Save the profile as a JSON file (it is not part of the project)."), api.headAction("Import…", importHabits, "Load a profile exported earlier.")]});
+    box.dataset.search = "habits learned profile reset export import privacy";
+    const list = d.createElement("ul"); list.className = "ui-list"; list.dataset.layout = "stacked"; list.setAttribute("role", "list");
+    const none = api.kit().empty({title: NONE[0], text: NONE[1]});
+    const fill = () => {
+      const p = load(project), any = !!p?.routes;
+      list.replaceChildren(...(any ? describe(p, project?.units) : []).map(line => { const li = d.createElement("li"); li.textContent = line; return li; }));
+      list.hidden = !any; none.hidden = any;
+    };
+    fill(); box.append(list, none);
+    api.actionRow(box, "All habits", "Reset habits…", async () => {
+      if (!await api.confirm("Everything learned from your routing is forgotten, and suggestions go back to the rule defaults. This cannot be undone.",
+        {title: "Reset routing habits?", confirmLabel: "Reset habits", danger: true})) return;
+      reset(project); fill(); status("Routing habits reset to the defaults.");
+    }, {help: "Forget everything learned; suggestions go back to the rule defaults.", search: "reset habits"});
     let disposed = false;
     let unsub = null;
     let boundDlg = null;

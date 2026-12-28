@@ -163,6 +163,14 @@ async function checkPageLayout(pane, title, narrow) {
         if (texts[i].text !== texts[j].text && overlap(texts[i].box, texts[j].box)) out.push("overlapping text " + texts[i].text.textContent + " / " + texts[j].text.textContent);
       }
     }
+    // An action stands at the end of its heading or of a captioned row, never loose on the page.
+    for (const action of [...node.querySelectorAll("button")].filter(shown))
+      if (!action.closest(".prf-content-head,.ui-section-actions,.thg-tools,.thp-heading,.ui-settings-row,.prf-row,.thp-field,.thp-swatches,.ui-row")) out.push("loose action " + action.textContent);
+    // The line of the row after an empty state does not touch its text.
+    for (const empty of [...node.querySelectorAll(".ui-settings-group > .ui-empty")].filter(shown)) {
+      const next = empty.nextElementSibling;
+      if (next && shown(next) && rect(next).top - rect(empty).bottom < 8) out.push("empty state against the next row " + empty.textContent);
+    }
     const font = document.createElement("canvas").getContext("2d");
     for (const select of [...node.querySelectorAll("select")].filter(shown)) {
       const style = getComputedStyle(select), option = select.selectedOptions[0];

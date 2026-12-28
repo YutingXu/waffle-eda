@@ -409,9 +409,7 @@ globalThis.WafflePrefs = (() => {
     if (page) {
       page.classList.add("prf-appearance"); c.append(page);
       // The gallery (theme-picker.js) has Import/Export theme, Customise… and the Colour theme picker.
-      const vs = el("div", "prf-inline-actions"); vs.dataset.search = "vs code vscode theme import color theme json vsix";
-      vs.append(button("Import VS Code theme…", () => vscode("themeDialog"), null, "Paste or open a VS Code colour theme (.json or .vsix), or try a built-in example"));
-      c.append(vs);
+      actionRow(group(c, "Import"), "VS Code theme", "Import…", () => vscode("themeDialog"), {help: "Paste or open a VS Code colour theme (.json or .vsix), or try a built-in example.", search: "vs code vscode theme import color theme json vsix", name: "Import VS Code theme…"});
     }
   }});
   registerPage({id: "keyboard", title: "Keyboard", order: 4, keywords: "shortcuts keys bindings keymap preset", render(c) {

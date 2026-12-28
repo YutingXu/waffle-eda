@@ -203,6 +203,13 @@ test("route-habits: defaults ON when pref unset, respects explicit opt-out, regi
   }
 });
 
+// The Preferences page's parts as renderProfile uses them (prefs.js api): a group with its heading's actions, a row with one.
+const prefsApi = status => ({status, confirm: async () => true, headAction: (textContent, onclick) => ({textContent, onclick}),
+  kit: () => ({empty: () => ({})}), actionRow() {},
+  group(container, _title, {actions}) {
+    const box = container.ownerDocument.createElement("section"); box.append(...actions); container.append(box); return box;
+  }});
+
 test("route-habits: resetAll clears user + @project keys, clean() blocks prototype keys, renderProfile uses ownerDocument & pickFile array", async () => {
   const {d, defs} = makeBoard();
   const mock = makeMockAdaptive();
@@ -274,7 +281,7 @@ test("route-habits: resetAll clears user + @project keys, clean() blocks prototy
     // renderProfile uses container.ownerDocument, calls pickFile([".json"], {doc}), awaits exportFile cancel
     const makeEl = tag => ({
       tag, className: "", dataset: {}, children: [], textContent: "", isConnected: true,
-      setAttribute() {}, append(...nodes) { this.children.push(...nodes); }
+      setAttribute() {}, append(...nodes) { this.children.push(...nodes); }, replaceChildren(...nodes) { this.children = nodes; }
     });
     const fakeDoc = {createElement: makeEl};
     const container = {ownerDocument: fakeDoc, children: [], append(...n) { this.children.push(...n); }};
@@ -287,9 +294,8 @@ test("route-habits: resetAll clears user + @project keys, clean() blocks prototy
       },
       exportFile: async (name, text) => { exportCalls.push({name, text}); return exportReturn; }
     };
-    const stop = HB.renderProfile(container, {status: (m, bad) => statuses.push({m, bad})});
-    const box = container.children[0];
-    const bar = box.children[1];
+    const stop = HB.renderProfile(container, prefsApi((m, bad) => statuses.push({m, bad})));
+    const bar = container.children[0];
     const exportBtn = bar.children.find(b => b.textContent === "Export…");
     const importBtn = bar.children.find(b => b.textContent === "Import…");
     assert.ok(exportBtn && importBtn);
@@ -333,6 +339,8 @@ test("route-habits: renderProfile disposes detached search probes after microtas
     HB.resetAll();
 
     // Case A: detached search probe (isConnected remains false after renderProfile)
+    const learn = net => HB.observe({add: [{kind: "track", layer: "Top", width: 0.2, net, points: [[0, 0], [10, 0]]}]}, d, defs, {project});
+    learn("N0");
     let probeLiCreated = 0;
     const makeNode = (tag, opts = {}) => {
       const node = {
@@ -340,7 +348,7 @@ test("route-habits: renderProfile disposes detached search probes after microtas
         isConnected: opts.connected ?? false,
         closest: opts.closest || (() => null),
         setAttribute() {},
-        append(...items) { this.children.push(...items); }
+        append(...items) { this.children.push(...items); }, replaceChildren(...items) { this.children = items; }
       };
       return node;
     };
@@ -351,13 +359,13 @@ test("route-habits: renderProfile disposes detached search probes after microtas
       }
     };
     const detachedContainer = {ownerDocument: probeDoc, children: [], closest: () => null, append(...n) { this.children.push(...n); }};
-    HB.renderProfile(detachedContainer);
+    HB.renderProfile(detachedContainer, prefsApi(() => {}));
     const initialLi = probeLiCreated;
     assert.ok(initialLi >= 1, "initial render populates list");
 
     // Flush microtask -> detached search probe must dispose its listener immediately
     await Promise.resolve();
-    HB.observe({add: [{kind: "track", layer: "Top", width: 0.2, net: "N1", points: [[0, 0], [10, 0]]}]}, d, defs, {project});
+    learn("N1");
     assert.equal(probeLiCreated, initialLi, "detached search probe listener disposed after microtask; never updates detached DOM");
 
     // Case B: initially detached during renderProfile, then attached to an open <dialog> synchronously (as prefs.js does)
@@ -387,7 +395,7 @@ test("route-habits: renderProfile disposes detached search probes after microtas
       closest: sel => (isAttached && sel === "dialog") ? fakeDialog : null,
       append(...n) { this.children.push(...n); }
     };
-    HB.renderProfile(liveContainer);
+    HB.renderProfile(liveContainer, prefsApi(() => {}));
     assert.equal(closeListeners.length, 0, "dialog not bound yet while detached");
     // Mount synchronously before microtask (mirrors prefs.js pageBody -> main.replaceChildren)
     isAttached = true;
@@ -397,7 +405,7 @@ test("route-habits: renderProfile disposes detached search probes after microtas
 
     // While dialog is open, profile updates re-render the list
     const beforeSave = attachedLiCreated;
-    HB.observe({add: [{kind: "track", layer: "Top", width: 0.2, net: "N2", points: [[0, 0], [10, 0]]}]}, d, defs, {project});
+    learn("N2");
     assert.ok(attachedLiCreated > beforeSave, "attached profile updates while dialog is open");
 
     // Closing dialog disposes listener so subsequent updates stop touching it
@@ -406,7 +414,7 @@ test("route-habits: renderProfile disposes detached search probes after microtas
     closeListeners.length = 0;
     cb();
     const afterClose = attachedLiCreated;
-    HB.observe({add: [{kind: "track", layer: "Top", width: 0.2, net: "N3", points: [[0, 0], [10, 0]]}]}, d, defs, {project});
+    learn("N3");
     assert.equal(attachedLiCreated, afterClose, "dialog close disposes onChange listener");
   } finally {
     HB.resetAll();
