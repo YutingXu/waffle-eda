@@ -390,7 +390,7 @@ module.exports = async function liveCommands(browser) {
   // The same for what analyses, exports and compares the board: [what gives it the board, what asks]. An analysis is
   // given it by a wrapper around its engine or its job; an export is read back from its file. (The current capacity check names no project.)
   const READERS = {
-    "the DFM check":[async () => { const D = await WaffleLazy.need("WaffleDFM"); globalThis.WaffleDFM = {...D, run(b, ...more) { T.read(more[2].project, b); return D.run(b, ...more); }}; }, () => WaffleNavHost.act("dfm-check")],
+    "the DFM check":[async () => { const D = await WaffleLazy.need("WaffleDFM"); globalThis.WaffleDFM = {...D, inputs(p, b) { T.read(p, b); return D.inputs(p, b); }}; }, () => WaffleNavHost.act("dfm-check")],
     "the temperature map":[async () => { await T.jobs("WaffleThermalView", "thermal-map"); }, () => { void WaffleThermalView.solve(); }],
     "the current capacity check":[async () => { await T.jobs("WaffleThermalView", "thermal-map"); }, () => { void WaffleThermalView.check(); }],
     "a rail of the PDN analyser":[async () => { await T.jobs("WafflePDNView", "pdn-analysis"); await T.until(() => WafflePDNView.state().setup?.nets.length, "a rail"); }, () => { void WafflePDNView.analyse(); }],
@@ -472,7 +472,7 @@ module.exports = async function liveCommands(browser) {
     assert.deepEqual(await inPage(() => [T.built, !!WaffleNavHost.drag()]), [[[true, true, true, [10, 10, 0]]], false], "[the open project, its board, the one held before, where r1 is]");
   });
   // (The code of the router is held back, so a drop on the end of a track waits for it.)
-  const ROUTER_LATER = () => { const append = Element.prototype.append; Element.prototype.append = function (...nodes) { if (nodes[0]?.tagName !== "SCRIPT" || !/pcb-routing\//.test(nodes[0].src)) append.apply(this, nodes); }; };
+  const ROUTER_LATER = () => { const append = Element.prototype.append; Element.prototype.append = function (...nodes) { if (nodes[0]?.tagName !== "SCRIPT" || !/pcb-routing\/(?:router|diffpair|route-feel|drag-reroute)\.js$/.test(nodes[0].src)) append.apply(this, nodes); }; };
   for (const what of ["gerber-viewer", "gerber-overlay", "gerber-diff"]) await check(what + " that loads the board again lands a drop that waits for the router, and shows it", async () => {
     await fresh(ROUTER_LATER);
     const [waits, x, loaded] = await inPage(async what => {
