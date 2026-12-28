@@ -307,7 +307,7 @@ globalThis.WaffleGeometryCurves = (function createGeometryCurves() {
     if (pieces.length < 2) return pieces;
     // Adjacent round caps overlap. Unite their ink before returning rings
     // so an even-odd fill gets the same physical area.
-    if (!globalThis.WafflePolygonPour && typeof require === "function") require("../../packages/pcb-pours/polygon-pour.js");
+    if (!globalThis.WafflePolygonOverlay && typeof require === "function") require("../../shared/geometry-graphics/polygon-overlay.js");
     let count = 0;
     const rings = pieces.flatMap(({outer, holes}) => [outer, ...holes]).map(loop => {
       const points = project(loop, toleranceMm / 4, {closed: true});
@@ -315,7 +315,7 @@ globalThis.WaffleGeometryCurves = (function createGeometryCurves() {
       return points.slice(0, -1);
     });
     const loopOf = points => points.map((a, i) => line(a, points[(i + 1) % points.length]));
-    return WafflePolygonPour.boolean([rings], ([winding]) => winding !== 0, Math.max(1e6, 8 / toleranceMm), 4 / toleranceMm)
+    return WafflePolygonOverlay.boolean([rings], ([winding]) => winding !== 0, Math.max(1e6, 8 / toleranceMm), 4 / toleranceMm)
       .map(({outline, holes}) => ({outer: loopOf(outline), holes: holes.map(loopOf)}));
   }
 

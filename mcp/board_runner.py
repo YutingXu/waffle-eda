@@ -132,8 +132,8 @@ MODULES = ModuleTable({
     "land-contours": _app("kernel/geometry/land-contours", "geometry", "pcb-appearance", "geometry-curves", "net-ties", "rigid-flex"),  # (the lands of a hole follow its board region)
     # What the edits between two journal positions changed, and the one definition of an object's nets and boxes.
     "edit-summary": _app("kernel/transactions/edit-summary"),
-    "geometry-material": _app("kernel/geometry/geometry-material", "geometry-curves", "polygon-pour", "stackup", "viastack", "spatial"),
-    "resolved-geometry": _app("kernel/geometry/resolved-geometry", "geometry-material", "mask-openings", "pcb-text", "board-shape", "pcb-draw"),
+    "geometry-material": _app("kernel/geometry/geometry-material", "geometry-curves", "polygon-overlay", "stackup", "viastack", "spatial"),
+    "resolved-geometry": _app("kernel/geometry/resolved-geometry", "geometry-material", "polygon-pour", "mask-openings", "pcb-text", "board-shape", "pcb-draw"),
     "pcb-draw": _app("packages/pcb-editing/pcb-draw", "geometry", "model", "geometry-curves", "land-contours", "pcb-appearance", "spatial"),
     "component-classes": _app("packages/pcb-editing/component-classes", "model"),
     # Net-name intent (app/packages/insights/net-intent.js): the one pair recogniser and rail/ground classifier.
@@ -168,7 +168,7 @@ MODULES = ModuleTable({
     "stackup": _app("packages/pcb-stackup/stackup", "model", "stackup-materials"),
     "mask-openings": _app("kernel/geometry/mask-openings", "pcb-appearance", "rules", "viastack"),
     "pick-and-place": _app("packages/fab-outputs/pick-and-place", "model", "pcb-appearance"),
-    "fab-outputs": _app("packages/fab-outputs/fab-outputs", "model", "pcb-appearance", "designator-place", "zip", "drc-pours", "board-shape-sources", "resolved-geometry", "pick-and-place", "rigid-flex",
+    "fab-outputs": _app("packages/fab-outputs/fab-outputs", "model", "pcb-appearance", "designator-place", "zip", "polygon-pour", "drc-pours", "board-shape-sources", "resolved-geometry", "pick-and-place", "rigid-flex",
                         "sch-appearance", "fab-profiles"),  # how text is written (pcb-text.js), and a fab profile's placement settings
     # Poured copper against other copper, keep-outs and the board edge (drc-pours.js): outputs verify it before they are made.
     "drc-pours": _app("packages/drc/drc-pours", "rules", "model", "spatial", "board-shape-core", "signals", "net-ties", "pcb-pours", "stackup", "viastack", "rooms",
@@ -190,7 +190,8 @@ MODULES = ModuleTable({
     "annotate": _app("packages/annotate/annotate", "model", "eco"),
     "erc": _app("packages/erc/erc", "model", "messages", "hierarchy", "net-ties", "rules"),  # settings: the project rule book
     "rule-scope-demand": _app("kernel/records/rule-scope-demand"),
-    "polygon-pour": _app("packages/pcb-pours/polygon-pour", "project-session", "rule-scope-demand", "geometry", "model", "pcb-appearance", "pcb-text", "sch-appearance", "pcb-pours", "board-shape", "stackup", "rigid-flex", "rules", "engine-core", "rooms", "dfa", "viastack"),
+    "polygon-overlay": _app("shared/geometry-graphics/polygon-overlay"),
+    "polygon-pour": _app("packages/pcb-pours/polygon-pour", "project-session", "rule-scope-demand", "geometry", "polygon-overlay", "model", "pcb-appearance", "pcb-text", "sch-appearance", "pcb-pours", "board-shape", "stackup", "rigid-flex", "rules", "engine-core", "rooms", "dfa", "viastack"),
     "pour-manager": _app("packages/pcb-pours/pour-manager", "polygon-pour", "pcb-edit"),
     "kicad-footprint": _app("packages/import-export-kicad/kicad-footprint", "kicad-records", "model", "net-ties", "pcb-appearance", "pcb-text", "pcb-draw", "board-shape", "mask-openings"),
     "kicad-export": _app("packages/import-export-kicad/kicad-export", "kicad-records", "kicad-footprint", "model", "stackup", "flex-transfer", "rigid-flex", "viastack", "mask-openings", "pcb-draw", "design-query-parser", "rules", "pcb-pours", "polygon-pour", "pcb-appearance",
@@ -200,7 +201,7 @@ MODULES = ModuleTable({
     "schematic-output": _app("packages/fab-outputs/schematic-output", "sch-appearance", "sch-curves", "sch-objects", "canvas"),
     "altium-library-export": _app("packages/import-export-altium/altium-library-export", "model", "altium-records", "cfb", "sexpr", "zip", "zipjs-deflate", "base64", "sch-curves", "board-shape", "library-store"),
     "altium-export": _app("packages/import-export-altium/altium-export", "altium-records", "altium-ids", "altium-library-export", "net-case", "schematic-output", "sch-curves", "hierarchy", "sexpr", "model", "stackup", "flex-transfer", "rigid-flex", "board-shape", "pcb-draw", "designator-place", "rules", "altium-rule-conversion", "rooms", "component-classes", "zip", "sch-objects"),
-    "geometry-curves": _app("kernel/geometry/resolved-geometry-curves"),
+    "geometry-curves": _app("kernel/geometry/resolved-geometry-curves", "polygon-overlay"),
     "board-shape-core": _app("kernel/geometry/board-shape-core", "geometry", "model", "geometry-curves"),
     "board-shape": _app("packages/pcb-editing/board-shape", "board-shape-core", optional=True),
     "board-shape-editing": _app("packages/pcb-editing/board-shape-editing", "board-shape", optional=True),

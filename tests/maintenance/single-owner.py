@@ -513,7 +513,7 @@ KIT_FAMILIES = {
         "packages/library/footprint-editor.js": 1, "packages/library/library-panel.js": 1, "packages/mcad-dxf/mcad-step.js": 2,
         "packages/onboarding-compat/tutorial.js": 1, "packages/pcb-autorouter/autorouter.js": 2, "packages/pcb-editing/pcb-appearance.js": 1,
         "packages/pcb-editing/rooms.js": 1, "packages/pcb-editing/via-fence.js": 2, "packages/pcb-placement/arrange.js": 1,
-        "packages/pcb-placement/support-placement.js": 1, "packages/pcb-pours/pcb-pours.js": 1, "packages/pcb-pours/polygon-pour.js": 7,
+        "packages/pcb-placement/support-placement.js": 1, "packages/pcb-pours/pcb-pours.js": 1, "packages/pcb-pours/polygon-pour.js": 5,
         "packages/pcb-pours/pour-preview.js": 2, "packages/pcb-routing/length-tuning.js": 1, "packages/pcb-routing/router.js": 2,
         "packages/schematic-authoring/sch-fields.js": 1, "packages/schematic-authoring/sch-objects.js": 1, "packages/si/si.js": 4,
         "packages/translator-worker/board-shape-sources.js": 1, "shared/geometry-graphics/copper-solver.js": 1,
@@ -546,7 +546,6 @@ KIT_FAMILIES = {
     }),
     "KIT06": ("fixed-offset grid cell key", "WaffleGeometry.boxGrid / boxPairs", re.compile(r'\bOFF\s*\)\s*\*\s*SPAN\b'), {
         "packages/connectivity/connectivity.js": 2, "packages/drc/drc-certs.js": 1, "packages/drc/rules.js": 2, "packages/insights/insights.js": 1,
-        "packages/pcb-pours/polygon-pour.js": 1,
     }),
     "KIT07": ("clamped segment projection", "WaffleGeometry.pointSegmentDistance / projectPointOnSegment / closestSegments",
               re.compile(r'Math\.(?:max\(\s*0\s*,\s*Math\.min\(\s*1|min\(\s*1\s*,\s*Math\.max\(\s*0)\s*,[^;]{0,24}?\*[^;]{0,40}?\+[^;]{0,40}?\*[^;]{0,30}?\)\s*/'), {

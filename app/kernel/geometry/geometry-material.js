@@ -5,7 +5,7 @@ if (typeof require === "function") {
   if (!globalThis.WaffleStackup) require("../../packages/pcb-stackup/stackup.js");
   if (!globalThis.WaffleViaStack) require("../../packages/pcb-stackup/viastack.js");
   if (!globalThis.WaffleSpatial) require("../model/spatial.js");
-  if (!globalThis.WafflePolygonPour) require("../../packages/pcb-pours/polygon-pour.js");
+  if (!globalThis.WafflePolygonOverlay) require("../../shared/geometry-graphics/polygon-overlay.js");
 }
 
 globalThis.WaffleGeometryMaterial = (() => {
@@ -241,7 +241,7 @@ globalThis.WaffleGeometryMaterial = (() => {
     return area.flatMap(i => [directed(polygon(i.outer), 1), ...i.holes.map(h => directed(polygon(h), -1))]);
   }
   function boolean(areas, keep) {
-    return G.WafflePolygonPour.boolean(areas.map(areaRings), keep, 1e7)
+    return G.WafflePolygonOverlay.boolean(areas.map(areaRings), keep, 1e7)
       .map(({outline, holes}) => ({outer: ring(outline), holes: holes.map(ring)}));
   }
   // The corners of a contour: a ring of points, a board-shape contour or edges.
@@ -274,7 +274,7 @@ globalThis.WaffleGeometryMaterial = (() => {
     const loop = c => Array.isArray(c[0]) ? ring(c) : c;
     if (apart && !crossed([contour, ...cutouts], builds)) return [{outer: loop(contour), holes: cutouts.map(loop)}];
     const directed = p => B.polyArea(p) > 0 ? p : p.slice().reverse(), size = a => Math.abs(B.polyArea(a.outline));
-    return G.WafflePolygonPour.boolean([[directed(P)], H.map(directed)], w => w[0] !== 0 && w[1] === 0, 1e7)
+    return G.WafflePolygonOverlay.boolean([[directed(P)], H.map(directed)], w => w[0] !== 0 && w[1] === 0, 1e7)
       .sort((a, b) => size(b) - size(a)).map(({outline, holes}) => ({outer: ring(outline), holes: holes.map(ring)}));
   }
   // Not a sliver of the boolean's rounding: over 1e-6 mm2 and wider than half a micrometre.
