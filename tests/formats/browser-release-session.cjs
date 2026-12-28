@@ -229,7 +229,9 @@ require("../support/async-suite.cjs")(async () => {
       // The main button is the next step: saving the package, and Release again once it is saved.
       const main = () => d.locator('button[data-variant="primary"]').allTextContents(), save = d.getByRole("button", {name: "Save package…"}); assert.equal(await at(), "Save package…"); assert.deepEqual(await main(), ["Save package…"]);
       assert.ok(await save.evaluate(b => { const r = b.getBoundingClientRect(); return b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); }), "the package's Save is in view");
-      await save.click(); await status.getByText(/^Released .*\. Saved .*\.zip\./).waitFor({timeout: 5000}); assert.deepEqual(await main(), ["Release"]); await d.getByRole("region", {name: "Released packages"}).getByRole("treeitem").first().press("Enter"); await d.getByText("README.txt", {exact: true}).hover(); await d.getByRole("button", {name: /^Save .*README/}).click();
+      await save.focus(); await save.evaluate(b => { b.click(); b.click(); }); await status.getByText(/^Released .*\. Saved .*\.zip\./).waitFor({timeout: 5000}); assert.deepEqual(await main(), ["Release"]);
+      assert.deepEqual([await at(), await page.evaluate(() => K.saved.length)], ["Close", 1], "two presses save the package once, and the keyboard stays in the footer");
+      await d.getByRole("region", {name: "Released packages"}).getByRole("treeitem").first().press("Enter"); await d.getByText("README.txt", {exact: true}).hover(); await d.getByRole("button", {name: /^Save .*README/}).click();
       const r = await page.evaluate(() => ({saved: K.saved, record: WaffleRelease.list(WaffleNavHost.project()).at(-1).packages[0].files}));
       assert.match(r.saved[0][0], /\.zip$/); assert.equal(r.saved[1][1], r.record.find(f => /README/.test(f.path)).sha256, "a single file is its own bytes, not the archive's");
       await page.keyboard.press("Escape"); await d.waitFor({state: "detached"});

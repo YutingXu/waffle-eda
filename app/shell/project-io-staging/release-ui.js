@@ -853,21 +853,28 @@ globalThis.WaffleReleaseUI = (() => {
       box.setAttribute("aria-label", "Released packages"); box.classList.add("rel-result");
       return box;
     }
-    // Resolves with true once the file is saved.
+    // Resolves with true once the file is saved. A second press while it is being saved does nothing.
+    const saving = new Set();
     async function saveFiles(files, pkg) {
-      if (!active()) return false;
-      const of = released;
+      const of = released, file = files.length === 1 ? files[0] : null, item = file || pkg;
+      if (!active() || saving.has(item)) return false;
+      saving.add(item);
       try {
-        const file = files.length === 1 ? files[0] : null;
         const name = file ? (pkg ? file.name : file.name.split("/").pop()) : pkg.name + ".zip";
         const data = file ? file.data : released.archives.find(a => a.name === pkg.name).data;
         if (!await ctx.exportFile(name, data, {manufacturing:true}) || !active()) return false;
         ctx.info?.("Saved " + name);
         if (!pkg) { say("Saved " + name + "."); return true; }
         if (!of.saved.includes(name)) of.saved.push(name);
-        if (of === released) { tellReleased(); paintActions(); }
+        if (of === released) {
+          // With nothing left to save its button goes, and the keyboard to Close: one more Enter must not release again.
+          const here = save.button === document.activeElement;
+          tellReleased(); paintActions();
+          if (here) (unsaved().length ? save : close).button.focus();
+        }
         return true;
       } catch (e) { say(e.message, true); return false; }
+      finally { saving.delete(item); }
     }
     async function savePackages() {
       const of = released;
