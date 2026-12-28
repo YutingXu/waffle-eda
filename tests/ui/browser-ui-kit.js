@@ -1185,8 +1185,9 @@ async function migrationGaps(page) {
     {
       const pop = K.popover({title:"Options", body:Array.from({length:20}, (_, i) => K.checkbox("Choice " + i)), onClose() {}}), head = pop.querySelector(".ui-popover-head"), top = () => head.getBoundingClientRect().top;
       pop.style.cssText = "position:fixed;top:20px;left:20px;max-height:120px;overflow:auto"; document.body.append(pop);
+      const inset = top() - pop.getBoundingClientRect().top;
       const at = top(), close = head.querySelector(".ui-close").getBoundingClientRect(); pop.scrollTop = 200;
-      res.popoverHead = [pop.scrollTop, top() - at, head.contains(document.elementFromPoint(close.x + close.width / 2, close.y + close.height / 2))];
+      res.popoverHead = [inset, pop.scrollTop, top() - at, head.contains(document.elementFromPoint(close.x + close.width / 2, close.y + close.height / 2))];
       // A control reached backwards with the keyboard stops under the head, not behind it.
       const back = pop.querySelectorAll("input")[2]; back.focus(); res.popoverHead.push(back.getBoundingClientRect().top >= head.getBoundingClientRect().bottom);
       pop.remove();
@@ -2146,7 +2147,7 @@ async function libraryParts(browser, touch) {
       for (const [k, v] of Object.entries(gaps.trailing)) assert.ok(Math.abs(v) <= .5, `the trailing edge: ${k} is ${v} px off`);
       delete gaps.trailing;
       assert.deepEqual(gaps, {nameRow:{overlap:0, x:true, height:true}, help:{stacked:0, stackedError:0, oneColumn:1, lone:0, faces:["11px", true]},
-        height:{free:300, dockedOwn:true}, sizes:{compact:20, dot:8, check:14, mark:16}, stackedCaption:"none", popoverHead:[200, 0, true, true], labelWidth:{popover:120, tool:160},
+        height:{free:300, dockedOwn:true}, sizes:{compact:20, dot:8, check:14, mark:16}, stackedCaption:"none", popoverHead:[9, 200, 0, true, true], labelWidth:{popover:120, tool:160},
         dimmed:["0.45", "0.45"], wraps:true, icons:[true, true, true], update:["5 commits", "Draft", true, true], emptyMenu:{inMenu:true, menuClosed:true, dialogOpen:true},
         emptySub:{inSub:"Move to", subClosed:true, menuOpen:true, focus:"Move to", dialogOpen:true},
         lead:{narrower:true, x:0, y:true}, bodyRhythm:{sectionRow:12, rowSection:12, sectionSection:12, sectionList:12, listSection:12, rowRow:0},
