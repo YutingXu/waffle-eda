@@ -82,8 +82,10 @@ const sections = {
     await via.getByRole("textbox", {name: "Drill"}).fill("0.35"); await via.getByRole("textbox", {name: "Drill"}).press("Tab");
     await step(page, "apply a via stack", () => via.getByRole("button", {name: "Apply"}).click());
     await act(page, "viaStack");
-    await page.evaluate(() => { globalThis.prompt = () => "Mine"; });
-    await step(page, "save a via as a template", () => via.getByRole("button", {name: "Save as template…"}).click());
+    await via.getByRole("button", {name: "Save as template…"}).click();
+    const naming = page.getByRole("dialog", {name: "Template name", exact: true});
+    await naming.getByRole("textbox", {name: "Template name"}).fill("Mine");
+    await step(page, "save a via as a template", () => naming.getByRole("button", {name: "Save", exact: true}).click());
     await via.getByRole("button", {name: "Cancel"}).click();
     await act(page, "viaTemplates");
     await via.getByRole("button", {name: "New template"}).click();
