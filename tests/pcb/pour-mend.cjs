@@ -79,18 +79,18 @@ function checkSent(name,sent){
     followed++;listedPlaces+=listed.size;
   }
 }
-// A kept shape is its numbers in a page its pour's shapes share (PourCore KeptShape), and what is
-// remembered about it is held by the shape. So: a place no changed row wrote holds the shape it had; a
-// refill hashes only shapes it had not hashed; and what a preparation held before a refill, its shapes'
-// words and its arc table, reads the same after it.
-const words=e=>e&&[e.cls,e.sign,!!e.hatch,...e.ring,"tags",...(e.tags||[])].join();
+// A kept shape lives in a packed columnar ShapeStore, and what is remembered about it is held by
+// the store. So: a place no changed row wrote keeps its slot offset and bytes; a refill hashes only
+// slots it had not hashed; and what a preparation held before a refill reads the same after it.
+const storeWords=(T,k)=>[T.cls(k),T.sign(k),T.hatch(k),...T.ring(k),"tags",...(T.tags(k)||[])].join();
 let keptShapes=0,hashedOnce=0;
 function keptBefore(){
   const out=new Map();
   for(const [id,s] of area.sessions){
     const k=s.prepared;if(!k?.kept)continue;
-    const shapes=k.kept.task.shapes.slice();
-    out.set(id,{kept:k,shapes,words:shapes.map(words),table:k.arcs,arcs:Array.from(k.arcs)});
+    const T=k.kept.task.shapes,snap=[];
+    for(let j=0;j<T.length;j++)snap.push({buf:T.buf,off:T.off[j],n:T.ringWords(j),flags:T.flags[j],words:storeWords(T,j)});
+    out.set(id,{kept:k,T,snap,table:k.arcs,arcs:Array.from(k.arcs)});
   }
   return out;
 }
@@ -98,18 +98,23 @@ function checkKept(name,before,result){
   for(const [id,s] of area.sessions){
     const k=s.prepared,was=before.get(id);if(!k?.kept)continue;
     const T=k.kept.task.shapes;
-    assert.ok(T.every(e=>e instanceof core.KeptShape),name+": pour "+id+" keeps its shapes packed");
+    assert.ok(T instanceof core.ShapeStore,name+": pour "+id+" keeps its shapes in a ShapeStore");
     keptShapes+=T.length;
     if(!was)continue;
-    assert.deepEqual(was.shapes.map(words),was.words,name+": pour "+id+": the shapes held before read the same");
+    for(let j=0;j<was.snap.length;j++){
+      const o=was.snap[j],tg=(o.flags&2)!==0,w=core.wordsFromBuf(o.buf,o.off,o.n,tg,tg,0);
+      const got=[o.flags>>>3,(o.flags&1)?-1:1,(o.flags&4)!==0,...w.subarray(0,o.n),"tags",...(tg?w.subarray(o.n,o.n+(o.n>>1)):[])].join();
+      assert.equal(got,o.words,name+": pour "+id+": the shapes held before read the same");
+    }
     assert.deepEqual(Array.from(was.table),was.arcs,name+": pour "+id+": the arc table held before reads the same");
     const how=result.stats.polygons[id]?.preparedItems||{};
     if(was.kept!==k||!how.mended&&!how.stands)continue;
-    const held=new Set(was.shapes);let fresh=0,same=0;
-    T.forEach((e,j)=>{
-      if(!held.has(e))fresh+=e.ring.length/2;
-      if(e===was.shapes[j])same++;
-    });
+    let fresh=0,same=0;
+    for(let j=0;j<T.length;j++){
+      const o=was.snap[j];
+      if(o&&T.off[j]===o.off&&T.flags[j]===o.flags&&T.ringWords(j)===o.n)same++;
+      else fresh+=T.ringWords(j)/2;
+    }
     assert.ok(how.stands?same===T.length:same>0,name+": pour "+id+" keeps the shapes no changed row gave");
     const hashed=result.stats.polygons[id].area?.stage1?.indexedPrimitives;
     if(how.mended&&hashed!=null){assert.ok(hashed<=fresh,name+": pour "+id+" hashed "+hashed+" vertices, "+fresh+" are of new shapes");hashedOnce++;}
@@ -330,7 +335,8 @@ assert.equal(how("lower").mended,true);
   const turn=x=>{const r=x.g.next();if(r.done)x.job=r.value;return !r.done;};
   const check=(x,label)=>{
     assert.deepEqual(Array.from(x.job.arcs),Array.from(x.alone.arcs),label+": the arc table");
-    assert.deepEqual(x.job.task.shapes.map(words),x.alone.task.shapes.map(words),label+": the task");
+    const listWords=T=>Array.from({length:T.length},(_,k)=>storeWords(T,k));
+    assert.deepEqual(listWords(x.job.task.shapes),listWords(x.alone.task.shapes),label+": the task");
     assert.ok(x.job.stats.preparedItems.reused>50,label+": it keeps the shapes of the rows that stay");
     assert.deepEqual(Array.from(from.arcs),Array.from(plain),label+": the table both began with");
     assert.ok(x.job.arcs.length>plain.length,label+": it appended arcs");
@@ -354,7 +360,7 @@ assert.equal(how("lower").mended,true);
   let packed=0;
   for(const s of area.sessions.values()){
     const t=s.prepared?.kept?.task;if(!t)continue;
-    const plain={...t,shapes:t.shapes.map(e=>({cls:e.cls,ring:Int32Array.from(e.ring),sign:e.sign,tags:e.tags&&Int32Array.from(e.tags)}))};
+    const plain={...t,shapes:[...t.shapes].map(e=>({cls:e.cls,ring:Int32Array.from(e.ring),sign:e.sign,tags:e.tags&&Int32Array.from(e.tags)}))};
     for(const previewOnly of [false,true]){
       const a=core.pack({...t,previewOnly}).task,b=core.pack({...plain,previewOnly}).task;
       assert.deepEqual(a.head,b.head);assert.deepEqual(a.data,b.data);packed+=a.nShapes;
@@ -398,6 +404,27 @@ assert.equal(how("lower").mended,true);
   const exact=P.repourAll(doc,defs,{project,reuse:false}).regions;
   assert.equal(JSON.stringify(x.value.drawing.pours),JSON.stringify(exact),"the refill equals a full repour");
   assert.ok(x.value.stats.polygons.lower.preparedItems.mended,"and mended what it kept");
+}
+// Multiple obstacles entering and leaving thermal-relief spokes in the same mend must keep sp.env
+// sorted and exact (no stale pre-splice slot indices leaving ghost obstacles or missing cuts).
+{
+  const th=find("thermal"),sIds=["sp-in-1","sp-in-2","sp-out-1","sp-out-2"];
+  doc.items.push(
+    via("sp-in-1",th.x+0.95,th.y,"SIG"),via("sp-in-2",th.x-0.95,th.y,"SIG"),
+    via("sp-out-1",th.x,th.y+2.8,"SIG"),via("sp-out-2",th.x,th.y-2.8,"SIG")
+  );
+  refill("multi-spoke setup",null);
+  // Swap both inner obstacles out and both outer obstacles in during one single mend.
+  how=refill("multi-spoke simultaneous swap",sIds,()=>{
+    move("sp-in-1",2.2,0)();move("sp-in-2",-2.2,0)();
+    move("sp-out-1",0,-1.85)();move("sp-out-2",0,1.85)();
+  },["upper"]);
+  assert.ok(how("upper").mended,"simultaneous 4-obstacle spoke swap was mended");
+  // Move 3 obstacles back out while moving 1 back in during one mend.
+  how=refill("multi-spoke 3-out 1-in",sIds,()=>{
+    move("sp-in-1",-2.2,0)();move("sp-out-1",0,1.85)();move("sp-out-2",0,-1.85)();move("sp-in-2",-0.3,0)();
+  },["upper"]);
+  assert.ok(how("upper").mended,"simultaneous 3-out 1-in spoke edit was mended");
 }
 assert.ok(followed>50&&listedPlaces>50,"mended tasks listed their changed places: "+followed+" tasks, "+listedPlaces+" places");
 assert.ok(keptShapes>1000&&hashedOnce>50,"kept shapes were checked: "+keptShapes+", mended pours whose hashing was: "+hashedOnce);

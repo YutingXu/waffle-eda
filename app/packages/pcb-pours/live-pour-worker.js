@@ -224,7 +224,7 @@
   // drops the sessions the next one needs and prepares those pours in full again, which takes longer
   // and leaves more garbage than keeping them. Where the pours of an edit need more, the largest
   // that fit are kept.
-  const SESSION_BYTES = 192 * 1048576;
+  const SESSION_BYTES = 192 * 1048576, SOLVER_SESSION_BYTES = 256 * 1048576;
   // Nested solve workers and warm pour sessions retire after this much idle time without a refill
   // (matching WaffleHoldings.WARM), returning their heaps and WASM memory while the board mirror stays warm.
   const IDLE_SOLVER_MS = 30000, SOLVER_BASE_BYTES = 8 * 1048576;
@@ -232,7 +232,7 @@
   function cancelRest() { if (restTimer !== null) { clearTimeout(restTimer); restTimer = null; } }
   function cacheMemoryBytes() {
     let bytes = 0;
-    if (area?.sessions) for (const s of area.sessions.values()) bytes += s.bytes || 0;
+    if (area?.sessions) for (const s of area.sessions.values()) bytes += s.localBytes ?? s.bytes ?? 0;
     if (solvers) bytes += solvers.bytes();
     return bytes;
   }
@@ -293,13 +293,21 @@
       if (!source) return null;
       const url = G.URL.createObjectURL(new G.Blob([source], {type:"text/javascript"}));
       let sequence = 0, dead = false;
-      const stop = slot => { for (const job of slot.jobs.values()) job.no(Error("worker")); slot.jobs.clear(); slot.bytes = 0; if (slot.w) { slot.w.onmessage = slot.w.onerror = null; try { slot.w.terminate(); } catch { /* gone */ } } };
+      const stop = slot => { for (const job of slot.jobs.values()) job.no(Error("worker")); slot.jobs.clear(); slot.stores.clear(); slot.keyBytes.clear(); slot.bytes = 0; if (slot.w) { slot.w.onmessage = slot.w.onerror = null; try { slot.w.terminate(); } catch { /* gone */ } } };
       // A worker that fails takes the pool with it: solves still asked of it fail at once, and the next
-      // refill solves here again.
-      const lost = () => { if (dead) return; dead = true; for (const slot of slots) stop(slot); try { G.URL.revokeObjectURL(url); } catch { /* silent: best-effort-cleanup */ } solvers = false; };
+      // refill solves here again. Clear detached remote preparations so local fallback never reads null buffers.
+      const lost = () => {
+        if (dead) return; dead = true;
+        for (const slot of slots) stop(slot);
+        if (area?.sessions) for (const s of area.sessions.values()) if (s.prepared?.kept?.task?.shapes?.remote) s.prepared = null;
+        try { G.URL.revokeObjectURL(url); } catch { /* silent: best-effort-cleanup */ }
+        solvers = false;
+      };
       const start = slot => {
         const w = slot.w = new G.Worker(url), jobs = slot.jobs;
         slot.bytes = 0;
+        slot.stores.clear();
+        slot.keyBytes.clear();
         w.onmessage = e => {
           const job = jobs.get(e.data.id);
           if (!job) return;
@@ -307,11 +315,17 @@
           if (typeof e.data.bytes === "number") slot.bytes = e.data.bytes;
           if (job.at && typeof e.data.ms === "number") learn(job.at, e.data.ms, !!e.data.cold);
           if (e.data.stats && solverStats) for (const [k, v] of Object.entries(e.data.stats)) solverStats[k] = (solverStats[k] || 0) + v;
+          if (e.data.needStore) { if (job.key) { slot.stores.delete(job.key); slot.keyBytes.delete(job.key); } job.no(Object.assign(Error("need-store"), {needStore:true})); return; }
+          if (job.key) {
+            if (typeof e.data.keyBytes === "number") slot.keyBytes.set(job.key, e.data.keyBytes);
+            if (e.data.storeKept === true && e.data.storeToken != null) slot.stores.set(job.key, e.data.storeToken);
+            else if (e.data.storeKept === false) slot.stores.delete(job.key);
+          }
           if (e.data.error) job.no(Error(e.data.error)); else job.ok(e.data.result);
         };
         w.onerror = e => { e?.preventDefault?.(); lost(); };
       };
-      const slots = Array.from({length:n}, () => { const slot = {w:null, jobs:new Map(), load:0, began:0, expect:0, bytes:0}; start(slot); return slot; });
+      const slots = Array.from({length:n}, () => { const slot = {w:null, jobs:new Map(), stores:new Map(), keyBytes:new Map(), load:0, began:0, expect:0, bytes:0}; start(slot); return slot; });
       // Each solve key (a pour's stage) keeps the worker it was first given, where its cache is: the
       // one then carrying the least, by the shapes of the tasks of its keys. A task of no key goes to
       // the worker with the fewest solves waiting. What a key's solve costs is learnt from its worker's
@@ -330,6 +344,8 @@
       const move = (key, at, to) => {
         const from = at.slot;
         from.load -= at.weight; to.load += at.weight; at.slot = to;
+        from.stores.delete(key);
+        from.keyBytes.delete(key);
         from.w.postMessage({drop:key});
       };
       const expected = at => at ? at.warm >= 0 ? at.warm : Math.max(at.cold, 0) : 0;
@@ -339,6 +355,7 @@
         // route's solves go to, whether a worker is free, how long its solve has still to run, and what
         // a route's solve costs ({warm, cold} in ms, -1 where unknown; null for a key never seen).
         slotFor(route, task) { const key = keyOf(route); return key ? slots.indexOf(homeOf(key, task).slot) : -1; },
+        hasStore(route, token) { const key = route && keyOf(route), at = key && home.get(key); return !!at && at.slot.stores.get(key) === token; },
         free(i) { return slots[i].jobs.size === 0; },
         left(i) { const s = slots[i]; return s.jobs.size ? Math.max(0, s.expect - (performance.now() - s.began)) : 0; },
         cost(route) { const at = route && home.get(keyOf(route)); return at ? {warm:at.warm, cold:at.cold} : null; },
@@ -353,7 +370,7 @@
           if (!slot.jobs.size) { slot.began = performance.now(); slot.expect = moving ? Math.max(at.cold, 0) : expected(at); }
           let cancel;
           const answer = new Promise((ok, no) => {
-            slot.jobs.set(id, {ok, no, at});
+            slot.jobs.set(id, {ok, no, at, key});
             cancel = hard => {
               if (!slot.jobs.has(id)) return;
               if (hard) { stop(slot); start(slot); } else { slot.jobs.delete(id); no(Object.assign(Error("cancelled"), {cancelled:true})); }
@@ -364,8 +381,18 @@
         },
         keep(ids) {
           const keep = new Set(ids);
-          for (const [key, at] of home) if (!keep.has(key.slice(0, key.lastIndexOf(":")))) { at.slot.load -= at.weight; home.delete(key); }
-          for (const slot of slots) slot.w.postMessage({keep:ids});
+          for (const [key, at] of home) if (!keep.has(key.slice(0, key.lastIndexOf(":")))) { at.slot.load -= at.weight; at.slot.stores.delete(key); at.slot.keyBytes.delete(key); home.delete(key); }
+          for (const slot of slots) {
+            for (const k of [...slot.stores.keys()]) if (!keep.has(k.slice(0, k.lastIndexOf(":")))) slot.stores.delete(k);
+            for (const k of [...slot.keyBytes.keys()]) if (!keep.has(k.slice(0, k.lastIndexOf(":")))) slot.keyBytes.delete(k);
+            slot.w.postMessage({keep:ids});
+          }
+        },
+        pourBytes(id) {
+          let sum = 0;
+          const prefix = id + ":";
+          for (const slot of slots) for (const [k, b] of slot.keyBytes) if (k.startsWith(prefix)) sum += b;
+          return sum;
         },
         bytes() { return dead ? 0 : slots.reduce((sum, s) => sum + SOLVER_BASE_BYTES + s.bytes, 0); },
         close() {
@@ -462,7 +489,10 @@
             let solved;
             // A pour's independent components keep their solved boundaries between refills, by content:
             // a full solve then solves only the components an edit changed (PourCore componentBatch).
-            try { solved = P._internal.core.keptSolve(r.value.task, compMap, keyOf(r.value), windowed); }
+            try {
+              if (r.value.task.shapes?.remote) throw Object.assign(Error("need-store"), {needStore:true});
+              solved = P._internal.core.keptSolve(r.value.task, compMap, keyOf(r.value), windowed);
+            }
             catch (error) {r = g.throw(error); continue;}
             r = g.next(solved);
           } else r = g.next();
@@ -591,7 +621,8 @@
     if (!value) return;
     // Nothing was solved: as after a cancelled refill, the next one signs and solves in full.
     if (value.engine) {forget(); G.postMessage({type:"result", id, result:value, cacheBytes:cacheMemoryBytes(), signed:G.WaffleLayers.signed.pairs()}); return;}
-    P._internal.boundSessions(area.sessions, SESSION_BYTES, value.ids);
+    if (solvers) for (const [pid, s] of area.sessions) s.bytes = (s.localBytes ?? s.bytes ?? 0) + solvers.pourBytes(pid);
+    P._internal.boundSessions(area.sessions, solvers ? SOLVER_SESSION_BYTES : SESSION_BYTES, value.ids);
     if (components.size || solvers) {
       // Keep cached components only for pours retained in the active working set (area.sessions + refilled).
       const active = new Set(area.sessions.keys());
