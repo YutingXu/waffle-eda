@@ -261,6 +261,7 @@ globalThis.WaffleWaivers = (() => {
     return {active, waived, stale: recs.filter(r => states.get(r.id) === "stale"), states, records: recs};
   }
 
+  let editCount = 0;
   // ---------------------------------------------------------------- editing (inside edit() for undo)
   function waive(project, finding, o = {}) {
     // A merged problem (findings.js merge) is waived as the engine's own finding: its check, type and key.
@@ -293,6 +294,7 @@ globalThis.WaffleWaivers = (() => {
         old.holds = HOLDS.includes(o.holds) ? o.holds : holdsOf(old);
         if (measure) old.measure = measure;
         if (o.author) old.author = String(o.author).slice(0, 80);
+        editCount++;
         return old;
       }
       if (list.length >= MAX) throw Error("This board already has " + MAX + " waivers.");
@@ -301,6 +303,7 @@ globalThis.WaffleWaivers = (() => {
         ...(measure ? {measure} : {}), ...(o.author ? {author: String(o.author).slice(0, 80)} : {})};
       if (raw.ruleId || v.ruleId) w.ruleId = String(raw.ruleId || v.ruleId);
       list.push(w);
+      editCount++;
       return w;
     }
     // Schematic, cross-document, and assembly waivers: project.waivers.
@@ -316,12 +319,14 @@ globalThis.WaffleWaivers = (() => {
       if (meaning) old.meaning = meaning;
       if (measure) old.measure = measure;
       if (o.author) old.author = String(o.author).slice(0, 80);
+      editCount++;
       return old;
     }
     if (s.list.length >= MAX) throw Error("This project already has " + MAX + " waivers.");
     const w = {id: newId(), key: v.key, check: v.check, objects, geometry, note, created: date, holds, title: String(v.text || "").slice(0, 300),
       ...(places ? {places} : {}), ...(meaning ? {meaning} : {}), ...(measure ? {measure} : {}), ...(o.author ? {author: String(o.author).slice(0, 80)} : {})};
     s.list.push(w);
+    editCount++;
     return w;
   }
   // Remove waivers by id (any store). Returns the number removed.
@@ -343,6 +348,7 @@ globalThis.WaffleWaivers = (() => {
         delete project.waivers;
     }
     if (plain(project?.insights?.dismissed)) for (const k of Object.keys(project.insights.dismissed)) if (set.has(k)) { delete project.insights.dismissed[k]; n++; }
+    if (n) editCount++;
     return n;
   }
   // Keep a stale waiver: re-baseline it at today's objects (and today's value when the violation is given).
@@ -367,6 +373,7 @@ globalThis.WaffleWaivers = (() => {
     if (meaning) w.meaning = meaning;
     if (v?.measure && Number.isFinite(v.measure.actual)) w.measure = {actual: v.measure.actual, required: v.measure.required ?? null, limit: v.measure.limit || "min", unit: v.measure.unit || "mm"};
     w.kept = stamp();
+    editCount++;
     return w;
   }
   function removeStale(project, violations = []) { const m = match(project, violations); return m.stale.length ? remove(project, m.stale.map(r => r.id)) : 0; }
@@ -401,5 +408,5 @@ globalThis.WaffleWaivers = (() => {
   // and the dismissed insights. No object's content. doc: the one board a board-side call is scoped to.
   const touched = (project, doc) => [...(doc ? [] : [{fields: ["waivers", "insights"]}]), ...boards(project, doc).map(d => ({doc: d, items: [], fields: ["drcWaivers"]}))];
 
-  return Object.freeze({HOLDS, STORE_VERSION, records, waive, remove, keep, removeStale, match, named, state, placed, signature, signatures, diff, validBoard, touched});
+  return Object.freeze({HOLDS, STORE_VERSION, records, waive, remove, keep, removeStale, match, named, state, placed, signature, signatures, diff, validBoard, touched, edits: () => editCount});
 })();

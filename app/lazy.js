@@ -485,6 +485,7 @@ globalThis.WaffleLazy = (() => {
   // The Assembly tab: its boards wait in a worker (assembly-jobs.js), and its 3D view and connector face load when shown.
   register("WaffleAssemblyJobs", {scripts: ["packages/assemblies/assembly-jobs.js"], deps: ["WaffleAssembly", "WaffleAssemblyFindings", "WaffleWaivers", "WaffleJobs"]});
   register("WaffleAssemblySource", {scripts: ["packages/assemblies/assembly-source.js"], deps: ["WaffleAssemblyJobs", "WaffleJobHost", "WaffleTranslatorClient"]});
+  register("WaffleAssemblyLive", {scripts: ["packages/assemblies/assembly-live.js"], deps: ["WaffleChecks", "WaffleAssemblySource", "WaffleAssemblyFindings"]});
   register("WaffleAssemblyFace", {scripts: ["packages/assemblies/assembly-face.js"]});
   register("WaffleAssembly3D", {scripts: ["packages/assemblies/assembly-3d.js"], deps: ["Waffle3D", "WaffleUIKit"]});
   register("WaffleAssemblyVariantsView", {scripts: ["packages/assemblies/assembly-variants-view.js"], deps: ["WaffleUIKit"]});
@@ -1648,8 +1649,12 @@ globalThis.WaffleLazy = (() => {
       delete input.dataset.queryFilter;
     };
   }
+  // Strictly assembly.* rows — never interface.* alone (child boards publish interfaces without loading assembly modules).
+  const hasAssemblyRows = project => !!project && typeof project === "object" && Object.keys(project).some(k => k.startsWith("assembly."));
+  const checkEngineFor = (domain, project) => domain === "assembly" && hasAssemblyRows(project) ? "WaffleAssemblyLive" : null;
+  const checkEngines = (project, domains) => hasAssemblyRows(project) && (!domains || domains.includes("assembly")) ? ["WaffleChecks", "WaffleAssemblyLive"] : ["WaffleChecks"];
   // Before a check: the saved enclosures of the boards that have one, read again from the project (mcad-enclosure.js).
   const enclosures = async docs => { const own = docs.filter(d => d.mcad?.enclosure); if (own.length) await (await need("WaffleMCADEnclosure")).ready(own); };
-  return Object.freeze({tooltipTargets: TOOLTIP_TARGETS, need, enclosures, numericField, numericText, finishNumericEdits, queryFilter, isReplay: event => leavingReplays.has(event), numericPresentation: () => sheet("packages/calculations/numeric-fields.css"), appendOnLoad, has, pending, release, prefetch, cancelPrefetch: cancelPreparations, forAction, engine, isDiagnosticAction, diagnosticAction, needsRuleQuery:globalThis.WaffleRuleScopeDemand, validatorsFor, boardRenderers, register, files, loadedFiles, stylesheets,
+  return Object.freeze({tooltipTargets: TOOLTIP_TARGETS, need, enclosures, checkEngineFor, checkEngines, numericField, numericText, finishNumericEdits, queryFilter, isReplay: event => leavingReplays.has(event), numericPresentation: () => sheet("packages/calculations/numeric-fields.css"), appendOnLoad, has, pending, release, prefetch, cancelPrefetch: cancelPreparations, forAction, engine, isDiagnosticAction, diagnosticAction, needsRuleQuery:globalThis.WaffleRuleScopeDemand, validatorsFor, boardRenderers, register, files, loadedFiles, stylesheets,
     modules: () => Object.keys(MODULES), actions: () => Object.keys(ACTIONS), board: () => [...BOARD]});
 })();
