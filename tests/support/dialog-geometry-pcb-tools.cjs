@@ -156,7 +156,7 @@ function cases(page) {
       },
     },
     {
-      // A single-ended profile's table shows every column (Z0 to Model) at the dialog's 880 px without a sideways scroll.
+      // A single-ended profile's table shows every column at the dialog's 880 px without a sideways scroll.
       name:"Layer stack manager Impedance tab with a profile",
       async open() {
         const target = await open("stackup", "Layer stack manager · Sensor board");
@@ -166,7 +166,7 @@ function cases(page) {
         await table.getByText(/Ω$/).first().waitFor();
         const {scroll, nodes} = await overrun(target, ".ui-dialog-body", "th, .stk-imp-values");
         assert.ok(scroll <= 0.5, `The Impedance tab scrolls ${scroll} px sideways`);
-        assert.ok(nodes.length > 10 && nodes.every(right => right <= 0.5), `A column or the values run past the body: ${nodes}`);
+        assert.ok(nodes.length > 5 && nodes.every(right => right <= 0.5), `A column or the values run past the body: ${nodes}`);
         const own = await table.evaluate(node => node.scrollWidth - node.clientWidth);
         assert.ok(own <= 0.5, `The profile table scrolls ${own} px sideways`);
       },

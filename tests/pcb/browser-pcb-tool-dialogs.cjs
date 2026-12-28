@@ -362,10 +362,20 @@ async function test(browser) {
       const heads = [...table.querySelectorAll("th")].map(th => [th.textContent, th.getBoundingClientRect().right <= body.right + 0.5]);
       return {heads, scroll: table.scrollWidth - table.clientWidth, bodyScroll: d.querySelector(".ui-dialog-body").scrollWidth - d.querySelector(".ui-dialog-body").clientWidth};
     });
-    assert.deepEqual(fit.heads.map(h => h[0]), ["On", "Layer", "Reference above", "Reference below", "Width", "Etch E", "Z0", "εeff", "Delay", "Loss @1 GHz", "Model"]);
+    assert.deepEqual(fit.heads.map(h => h[0]), ["On", "Layer", "Width", "Z0", "Delay", "Loss"]);
     assert.deepEqual(fit.heads.filter(h => !h[1]), [], "every column ends inside the body");
     assert.equal(fit.scroll, 0, "the profile table needs no sideways scroll");
     assert.equal(fit.bodyScroll, 0, "the body needs no sideways scroll");
+    // The widest profile fits too, with no layer or model cut; the arrows choose the layer whose references show below.
+    const table = dialog.getByRole("table", {name: "Profile values per layer", exact: true});
+    await dialog.getByLabel("Profile type", {exact: true}).selectOption("cpw-diff");
+    await table.getByRole("columnheader", {name: "Ground gap", exact: true}).waitFor();
+    assert.deepEqual(await table.evaluate(t => [t.scrollWidth - t.clientWidth, ...[...t.querySelectorAll(".ui-row-text > *")].filter(n => n.scrollWidth > n.clientWidth).map(n => n.textContent)]), [0], "nothing in the table is cut");
+    await dialog.getByLabel("Reference below Top Layer", {exact: true}).waitFor();
+    await table.locator("[aria-selected=true]").focus(); await page.keyboard.press("ArrowDown");
+    assert.match(await focused(page), /Bottom Layer/, "the arrows choose the next layer");
+    await dialog.getByLabel("Reference above Bottom Layer", {exact: true}).waitFor();
+    assert.equal(await dialog.locator(".ui-manager-detail input[inputmode=decimal]").evaluateAll(all => all.filter(i => !i.closest(".ui-field-measure") && !/^Etch/.test(i.getAttribute("aria-label"))).length), 0, "the unit is in the field");
     await dialog.getByRole("tab", {name: "Stackup", exact: true}).click();
     // The selected dielectric's Dk field commits on Save stackup (a press on a cell edits it inline; Escape leaves
     // that edit with the row selected).

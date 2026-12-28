@@ -742,6 +742,8 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 :is(.ui-toolbar,.ui-sheet-toolbar) > :is(.ui-button,.ui-icon-button,.ui-segmented,.ui-checkbox-row) {flex:none;white-space:nowrap}
 .ui-sheet-toolbar > .ui-checkbox-row[data-detail] {flex:1 1 240px;min-inline-size:0;white-space:normal}
 .ui-sheet-toolbar > .ui-checkbox-row[hidden] {display:none}
+/* A tab without commands has no band. */
+.ui-sheet-toolbar:not(:has(> :not([hidden]))) {display:none}
 /* Let a quiet action start any flex line on the text edge. Within a line the preceding item's margin
    compensates for the button's outdent, keeping the normal gap without measuring line breaks. */
 .ui-sheet-toolbar {--ui-line-outdent:calc(var(--ctl-px) + 1px)}

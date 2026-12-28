@@ -175,9 +175,9 @@ sums the runs per net pair. Tools › Signal integrity estimates the coupled noi
 
 ## Field solver
 
-The Layer Stack Manager's Impedance tab has a **Field solver** button. It solves each layer of
-the selected profile with the 2D quasi-static solver and compares the result with the
-closed-form model.
+Each profile on the Layer stack manager's Impedance tab has a **Solver**. **2D field solver** finds
+the widths of its layers with the 2D quasi-static solver. With **Closed-form**, **Compare 2D** solves
+each layer both ways and shows the difference.
 
 - **Solver.** It is a finite-volume solver: a graded mesh, the exact trapezoid for the etch
   factor, and solder mask as a conformal coat. It runs in a worker.
