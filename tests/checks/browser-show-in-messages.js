@@ -150,11 +150,15 @@ module.exports = async function showInMessages(browser) {
       const rows = [...document.querySelectorAll(".msg-panel tbody tr[data-no]")];
       return rows.map(tr => {
         const m = WaffleMessages.problems().find(p => p.no === Number(tr.dataset.no));
-        return {no: tr.dataset.no, button: !!tr.querySelector(".drc-fix-row"), fixable: !!m?.drc && WaffleDRCFixes.hasFix(m.drc)};
+        const cell = tr.querySelector(".msg-col-text"), words = document.createRange();
+        words.selectNodeContents([...cell.childNodes].find(n => n.nodeType === 3));
+        return {no: tr.dataset.no, text: m?.text, start: Math.round(words.getClientRects()[0].x), button: !!tr.querySelector(".drc-fix-row"), fixable: !!m?.drc && WaffleDRCFixes.hasFix(m.drc)};
       });
     });
     assert.ok(fixes.some(r => r.fixable), "the board has a fixable violation");
     assert.deepEqual(fixes.filter(r => r.button !== r.fixable), [], "a Problems row has a Fix button exactly when its own violation has a fix");
+    assert.equal(new Set(fixes.map(r => r.start)).size, 1, "every message starts on one edge, with a Fix button or without");
+    assert.deepEqual(fixes.map(r => r.text).filter(t => /\d(?:mm|mil|ps|V|A|Ω|layers)\b/.test(t)), [], "a space stands between a value and its unit");
     const printed = await page.evaluate(async () => {
       const lazy = WaffleLazy, printer = globalThis.WafflePrintReport, ctx = WaffleNavHost.messageContext();
       let resume, title;

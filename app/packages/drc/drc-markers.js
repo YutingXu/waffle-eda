@@ -984,8 +984,8 @@ globalThis.WaffleDRCMarkers = (() => {
   // Tooltip text: {title, measured, objects[], where}.
   function describe(v, unit = "mm") {
     const T = R()?.types?.[v.type], rule = T?.title || v.typeTitle || v.type;
-    // A length reads "0.15 mm", its unit after a non-breaking space; a rule's own unit (°, Ω) keeps its form.
-    const spaced = (x, u) => u != null ? fmtVal(x, unit, u) : fmtVal(x, unit, u).replace(/(\d)(mm|mil)$/, "$1\u00a0$2");
+    // A value reads "0.15 mm", its unit after a non-breaking space; ° and % stand at the number.
+    const spaced = (x, u) => fmtVal(x, unit, u).replace(/(\d)(\p{L}+)$/u, "$1\u00a0$2");
     const f = x => spaced(x), fv = x => spaced(x, v.unit);
     const detail = Waffle.units.told(v, "detail", unit);
     let measured = "";

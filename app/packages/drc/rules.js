@@ -57,7 +57,7 @@ globalThis.WaffleRules = (() => {
   function formatValue(value,unit,customUnit,compact){
     if(customUnit!=null){
       if(value==null||!Number.isFinite(+value))return "—";
-      return String(Math.round((+value)*100)/100)+customUnit;
+      return String(Math.round((+value)*100)/100)+(compact||/^[°%]|^$/.test(customUnit)?"":" ")+customUnit;
     }
     return formatLength(value,unit,compact);
   }

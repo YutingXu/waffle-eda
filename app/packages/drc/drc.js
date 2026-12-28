@@ -41,12 +41,12 @@ globalThis.WaffleDRC = (() => {
   }
 
   function measure(v,unit){
-    const f=x=>R().units.formatValue(x,unit,v.unit,true);
+    const f=x=>R().units.formatValue(x,unit,v.unit);
     if(v.required!=null&&v.actual!=null)return (v.what?v.what+" ":"")+f(v.actual)+(v.limit==="max"?" > ":" < ")+f(v.required)+(v.target!=null?" (target "+f(v.target)+")":"");
     if(v.actual!=null)return Waffle.units.told(v,"detail",unit)+" "+f(v.actual);
     return Waffle.units.told(v,"detail",unit);
   }
-  // "Clearance Constraint: (0.15mm < 0.2mm) Between Track (Top Layer) GND ↔ Pad U1-3 (Top Layer) VCC"
+  // "Clearance Constraint: (0.15 mm < 0.2 mm) Between Track (Top Layer) GND ↔ Pad U1-3 (Top Layer) VCC"
   function message(v,unit){
     const type=R().types[v.type],detail=measure(v,unit).trim(),title=Waffle.units.told(v,"title",unit);
     if(!type)return [title,detail].filter(Boolean).join(" · ");
