@@ -467,7 +467,7 @@ module.exports = async function accessibility(browser, {screenshotDir} = {}) {
       await audit("Selected object Properties");
       await screenshot(page, screenshotDir, `${kind}-selection-${theme}`);
       await page.keyboard.press("Shift+F10");
-      const menu = page.getByRole("menu", {name:(kind === "pcb" ? "Component J1" : "Part J1"), exact:true});
+      const menu = page.getByRole("menu", {name:"Component J1", exact:true});
       await menu.waitFor();
       await audit("Selected object context menu");
       await screenshot(page, screenshotDir, `${kind}-context-${theme}`);
