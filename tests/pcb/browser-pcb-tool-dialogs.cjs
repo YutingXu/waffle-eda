@@ -582,6 +582,23 @@ async function test(browser) {
     assert.notEqual(await x(), 45, "Place moves the capacitor next to its pin");
   });
 
+  await section(browser, "Board shape", async page => {
+    await act(page, "board-shape");
+    const tool = page.locator("[data-tool-surface=board-shape]"), stages = new Set(), names = new Set();
+    for (const tab of ["Define from selection", "Dimensions and corners", "Cutouts", "Board wizard", "Import DXF", "Export DXF"]) {
+      await tool.getByRole("tab", {name: tab, exact: true}).click();
+      const panel = tool.getByRole("tabpanel", {name: tab, exact: true});
+      await panel.locator(".bsh-cad-frame").waitFor();
+      stages.add(await panel.locator(".bsh-cad-frame").evaluate(node => { const b = node.getBoundingClientRect(); return [b.top, b.bottom].map(Math.round).join("–"); }));
+      for (const name of await panel.locator(".ui-prop-row > :first-child").evaluateAll(names => names.map(n => n.textContent).filter(n => /[XY]$/.test(n)))) names.add(name);
+      assert.equal(await panel.locator("[role=switch]").count(), 0, tab + ": a setting a button applies is a checkbox");
+      const button = await tool.locator(".bsh-primary").isVisible();
+      assert.equal(await tool.locator(".bsh-message").textContent(), button ? "" : "Changes apply at once.", tab + ": the footer");
+    }
+    assert.deepEqual([...stages].length, 1, "the preview has one size on every tab: " + [...stages].join(", "));
+    // X and Y alone are the typed board origin's.
+    assert.deepEqual([...names].sort(), ["Lower-left X", "Lower-left Y", "X", "Y"], "the lower-left corner has one name");
+  });
 
   await section(browser, "Panelize", async page => {
     await act(page, "panelize");
