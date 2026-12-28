@@ -27,9 +27,9 @@ globalThis.WaffleSelectionClipboard=(()=>{
     return "Waffle "+(kind==="pcb"?"PCB":"schematic")+" · "+list.length+" "+(list.length===1?"object":"objects")+" · "+names.join(", ")+(list.length>4?"…":"");
   }
   function encode(clip,token){
-    const {kind,origin,items,library,blobs,bodyModels,calculationProject,calculationDoc}=clip;
+    const {kind,origin,items,library,blobs,bodyModels,calculationProject,calculationDoc,modelProject}=clip;
     const summary=summarize(kind,items);
-    const data=JSON.stringify({format:"atrium-selection",version:1,token,kind,origin,items,library,blobs,bodyModels,calculationProject,calculationDoc,noteProject:clip.noteProject,noteDoc:clip.noteDoc});
+    const data=JSON.stringify({format:"atrium-selection",version:1,token,kind,origin,items,library,blobs,bodyModels,calculationProject,calculationDoc,modelProject,noteProject:clip.noteProject,noteDoc:clip.noteDoc});
     if(!fits(data))throw Error("This selection exceeds the 16 MiB clipboard limit.");
     return {summary,data};
   }
@@ -53,7 +53,8 @@ globalThis.WaffleSelectionClipboard=(()=>{
     // 3D models of the copied parts (project.blobs entries), well-formed ones only.
     const b=v.blobs&&typeof v.blobs==="object"?Object.fromEntries(Object.entries(v.blobs).filter(([k,x])=>/^[0-9a-f]{64}$/.test(k)&&typeof x?.stepText==="string")):{};
     const owner=typeof v.calculationProject==="string"&&typeof v.calculationDoc==="string"?{calculationProject:v.calculationProject,calculationDoc:v.calculationDoc}:{};
-    return {kind:v.kind,origin:v.origin,items:v.items,library:v.library,...owner,...(typeof v.noteProject==="string" && typeof v.noteDoc==="string"?{noteProject:v.noteProject,noteDoc:v.noteDoc}:{}),...(Object.keys(b).length?{blobs:b}:{}),...(doc.bodyModels&&{bodyModels:doc.bodyModels}),cut:false,doc:null};
+    const mp=typeof v.modelProject==="string"&&v.modelProject.length<=128?{modelProject:v.modelProject}:{};
+    return {kind:v.kind,origin:v.origin,items:v.items,library:v.library,...owner,...mp,...(typeof v.noteProject==="string" && typeof v.noteDoc==="string"?{noteProject:v.noteProject,noteDoc:v.noteDoc}:{}),...(Object.keys(b).length?{blobs:b}:{}),...(doc.bodyModels&&{bodyModels:doc.bodyModels}),cut:false,doc:null};
   }
   function validTarget(target){
     // A dialog blocks the canvas clipboard; an editor tab's dialog (in a .doc-view) only while it has the focus.

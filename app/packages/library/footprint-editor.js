@@ -2267,10 +2267,10 @@ globalThis.WaffleFootprintEditor = (() => {
         const p0 = pads[0], aps = p0.pasteApertures || [];
         const ps = section(parent, "Paste windows (" + aps.length + ")");
         const gridState = {cols: Math.max(2, Math.round(p0.w / 1.4)), rows: Math.max(2, Math.round(p0.h / 1.4)), coverage: 65};
-        const gp = rowBox(ps, "fe-pair fe-triple");
+        const gp = rowBox(ps, "fe-pair");
         field(gp, "Cols", gridState.cols, v => { gridState.cols = Math.max(1, Math.round(v)); }, {number: true, min: 1, integer: true, unit: ""});
         field(gp, "Rows", gridState.rows, v => { gridState.rows = Math.max(1, Math.round(v)); }, {number: true, min: 1, integer: true, unit: ""});
-        field(gp, "Area %", gridState.coverage, v => { gridState.coverage = clamp(v, 5, 100); }, {number: true, min: 5, unit: "%"});
+        field(ps, "Area", gridState.coverage, v => { gridState.coverage = clamp(v, 5, 100); }, {number: true, min: 5, unit: "%"});
         const acts = rowBox(ps, "fe-inline-actions");
         acts.append(
           ui.button("Generate grid", () => apply(p => setPadMaskControl(p, {pasteApertures: generatePasteWindows(p, {cols: gridState.cols, rows: gridState.rows, coverage: gridState.coverage / 100}).apertures})), "lib-mini"),
@@ -2480,14 +2480,12 @@ globalThis.WaffleFootprintEditor = (() => {
             field(off, "Off Y", b.at[1], v => upd({y: v}), {number: true});
           } else {
             bSec.append(el("p", (cur.file || "STEP") + (cur.stepText ? " · " + Math.round(cur.stepText.length / 1024) + " KB" : ""), "fe-note"));
-            const off = rowBox(bSec, "fe-pair fe-triple");
-            field(off, "Off X", b.at[0], v => upd({x: v}), {number: true});
-            field(off, "Off Y", b.at[1], v => upd({y: v}), {number: true});
-            field(off, "Off Z", b.dz, v => upd({dz: v}), {number: true});
-            const rot = rowBox(bSec, "fe-pair fe-triple");
-            ["X", "Y", "Z"].forEach((ax, i) => field(rot, "Rot " + ax + "°", b.rotation[i] ?? 0, v => {
+            field(bSec, "Off X", b.at[0], v => upd({x: v}), {number: true});
+            field(bSec, "Off Y", b.at[1], v => upd({y: v}), {number: true});
+            field(bSec, "Off Z", b.dz, v => upd({dz: v}), {number: true});
+            ["X", "Y", "Z"].forEach((ax, i) => field(bSec, "Rot " + ax, b.rotation[i] ?? 0, v => {
               const next = [...b.rotation]; next[i] = v; upd({rotation: next});
-            }, {number: true, unit: "deg"}));
+            }, {number: true, unit: "°"}));
           }
           const colorInput = el("input", null, "ui-color-well");
           colorInput.type = "color"; colorInput.value = bgrToHex(b.color); colorInput.setAttribute("aria-label", "3D body colour");

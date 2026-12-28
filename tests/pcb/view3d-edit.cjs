@@ -1046,4 +1046,151 @@ function snapU1(set, axis, sign, faces = (face, top) => [face, top], options = {
   }
 }
 
+// ---- 17. Regression: switchable alternate footprints, colliding bodyModels, same-project Cut & Paste, and BodyModels.placed defaults ----
+{
+  const {project, doc, ctx} = makeBoardFixture();
+  const altStepA = boxStep(-1, -1, 0, 1, 1, 2, "AltA");
+  const altStepB = boxStep(-2, -2, 0, 2, 2, 4, "AltB");
+  const defSw = {
+    id: "def-sw", name: "Switchable", prefix: "U",
+    footprint: {name: "FP_A", pads: [], shapes: [], bodies3d: [{type: "step", side: "Top", ownerSide: "Top", layer: "Mechanical 13", identifier: "A", sourceRecord: "", modelId: "m1", at: [0, 0], angle: 0, dz: 0, minZ: 0, maxZ: 2, rotation: [0, 0, 0], rings: [[[-1, -1], [1, -1], [1, 1], [-1, 1]]]}], bodyModels: [{id: "m1", file: "a.step", stepText: altStepA}]},
+    footprints: [
+      {name: "FP_A", pads: [], shapes: [], bodies3d: [{type: "step", side: "Top", ownerSide: "Top", layer: "Mechanical 13", identifier: "A", sourceRecord: "", modelId: "m1", at: [0, 0], angle: 0, dz: 0, minZ: 0, maxZ: 2, rotation: [0, 0, 0], rings: [[[-1, -1], [1, -1], [1, 1], [-1, 1]]]}], bodyModels: [{id: "m1", file: "a.step", stepText: altStepA}]},
+      {name: "FP_B", pads: [], shapes: [], bodies3d: [{type: "step", side: "Top", ownerSide: "Top", layer: "Mechanical 13", identifier: "B", sourceRecord: "", modelId: "m1-alias", at: [0, 0], angle: 0, dz: 0.5, minZ: 0.5, maxZ: 4.5, rotation: [0, 0, 0], rings: [[[-2, -2], [2, -2], [2, 2], [-2, 2]]]}], bodyModels: [{id: "m1", file: "b.step", stepText: altStepB}, {id: "m1-alias", file: "b.step", assetId: "m1"}]}
+    ]
+  };
+  project.library.push(defSw);
+  const defs = new Map(project.library.map(d => [d.id, d]));
+  // Pre-seed doc.bodyModels with a DIFFERENT asset under colliding id "m1".
+  doc.bodyModels = [{id: "m1", file: "existing.step", stepText: altStepA}];
+  const uSw = {id: "p-sw", kind: "part", def: defSw.id, footprintName: "FP_B", ref: "U9", value: "SW", x: 10, y: 10, angle: 0, layer: "Top"};
+  doc.items.push(uSw);
+  U.record(project);
+
+  // readPartStandoff must read FP_B's dz (0.5), not FP_A's (0).
+  near(E.readPartStandoff(uSw, defSw, defs), 0.5, 1e-6, "readPartStandoff uses resolved alternate footprint");
+  const rSw = E.setPartStandoff(ctx, [uSw.id], 1.5);
+  assert.equal(rSw.ok, true);
+  assert.equal(uSw.bodies3d[0].identifier, "B", "ensureOwnBodies3d clones alternate footprint FP_B, not default FP_A");
+  near(uSw.bodies3d[0].dz, 1.5, 1e-6);
+  // Colliding id "m1" must be renamed (e.g. "m1:2") and assetId on "m1-alias" must follow it without overwriting existing "m1".
+  assert.equal(doc.bodyModels.find(a => a.id === "m1").file, "existing.step", "existing doc.bodyModels entry preserved");
+  const alias = doc.bodyModels.find(a => a.id === uSw.bodies3d[0].modelId);
+  assert.ok(alias?.assetId && alias.assetId !== "m1", "colliding asset renamed and alias updated");
+  assert.equal(doc.bodyModels.find(a => a.id === alias.assetId)?.stepText, altStepB, "renamed target holds FP_B STEP");
+
+  // Same-project Cut & Paste must preserve Format-2 STEP reference even when the cut part was its sole owner.
+  const BM = globalThis.WaffleBodyModels || require("../../app/kernel/model/body-models.js");
+  const P2 = A.project("cut-paste-f2"), d2 = P2.documents.find(d => d.kind === "pcb");
+  const refObj = {mediaType: "model/step", sha256: "a".repeat(64), byteLength: 123};
+  const clipSame = {kind: "pcb", doc: d2.id, cut: true, origin: [0, 0], modelProject: BM.projectToken(P2),
+    items: [{id: "cut1", kind: "part", def: "d-cut", ref: "R1", value: "", x: 0, y: 0, angle: 0, layer: "Top", model3d: {file: "r0603.step", model: refObj}}],
+    library: [{id: "d-cut", name: "R", prefix: "R", footprint: {name: "0603", pads: [], shapes: []}}]};
+  const arrivedSame = BM.arriving(clipSame, P2);
+  assert.equal(arrivedSame.left, "", "same-project Cut & Paste keeps Format-2 model reference");
+  assert.deepEqual(arrivedSame.source.items[0].model3d.model, refObj);
+  const P3 = A.project("other-proj");
+  const arrivedOther = BM.arriving(clipSame, P3);
+  assert.match(arrivedOther.left, /r0603\.step/, "cross-project paste still strips foreign Format-2 model ref");
+  assert.equal(arrivedOther.source.items[0].model3d.model, undefined);
+
+  // WaffleBodyModels.placed handles Top bodies missing at/angle/rings without throwing.
+  const placedTop = BM.placed([{type: "step", side: "Top", ownerSide: "Top", modelId: "m1"}], {x: 5, y: 6, angle: 90, layer: "Top"});
+  assert.deepEqual(placedTop[0].at, [5, 6]);
+  assert.equal(placedTop[0].angle, -90);
+  assert.equal(placedTop[0].rings, undefined);
+}
+
+// ---- 18. Regression: Format-2 fp.bodyModels ID collision with doc.bodyModels must not shadow footprint asset ----
+{
+  const {project, doc, ctx} = makeBoardFixture();
+  const BM = globalThis.WaffleBodyModels;
+  const PB = globalThis.WafflePartBody;
+  const docStep = boxStep(-1, -1, 0, 1, 1, 1, "UnrelatedDoc");
+  const fpInlineStep = boxStep(-2, -2, 0, 2, 2, 3, "FpInline");
+  const fpRef = {mediaType: "model/step", sha256: "f".repeat(64), byteLength: 4321};
+  const fpRefMix = {mediaType: "model/step", sha256: "e".repeat(64), byteLength: 4322};
+  const bodyRec = (id, modelId) => ({
+    type: "step", side: "Top", ownerSide: "Top", layer: "Mechanical 13",
+    identifier: id, sourceRecord: "sr-" + id, modelId,
+    at: [0, 0], angle: 0, dz: 0, minZ: 0, maxZ: 2, rotation: [0, 0, 0],
+    rings: [[[-1, -1], [1, -1], [1, 1], [-1, 1]]]
+  });
+  // Board already has unrelated doc.bodyModels entries under colliding ids "m1" and "m2".
+  doc.bodyModels = [
+    {id: "m1", file: "unrelated-board-model.step", stepText: docStep},
+    {id: "m2", file: "unrelated-board-m2.step", stepText: docStep}
+  ];
+  // Pure Format-2 footprint with colliding id "m1".
+  const defF2 = {
+    id: "def-f2-col", name: "F2Col", prefix: "U",
+    footprint: {
+      name: "FP_F2", pads: [], shapes: [],
+      bodies3d: [bodyRec("Native", "m1")],
+      bodyModels: [{id: "m1", file: "fp-native.step", model: fpRef}]
+    }
+  };
+  // Mixed footprint with BOTH colliding Format-2 native "m1" and colliding inline "m2".
+  const defMix = {
+    id: "def-f2-mix", name: "F2Mix", prefix: "U",
+    footprint: {
+      name: "FP_MIX", pads: [], shapes: [],
+      bodies3d: [bodyRec("MixNative", "m1"), bodyRec("MixInline", "m2")],
+      bodyModels: [
+        {id: "m1", file: "fp-native-mix.step", model: fpRefMix},
+        {id: "m2", file: "fp-inline-mix.step", stepText: fpInlineStep}
+      ]
+    }
+  };
+  project.library.push(defF2, defMix);
+  const uF2 = {id: "p-f2", kind: "part", def: defF2.id, ref: "U20", value: "", x: 12, y: 12, angle: 0, layer: "Top"};
+  const uMix = {id: "p-mix", kind: "part", def: defMix.id, ref: "U21", value: "", x: 24, y: 12, angle: 0, layer: "Top"};
+  doc.items.push(uF2, uMix);
+  U.record(project);
+
+  // Pure Format-2 standoff edit: doc.bodyModels["m1"] must NOT shadow fp.bodyModels["m1"].
+  const rF2 = E.setPartStandoff(ctx, [uF2.id], 0.9);
+  assert.equal(rF2.ok, true);
+  assert.equal(uF2.bodies3d[0].footprintModel, true, "Format-2 footprint body record is marked footprintModel");
+  assert.equal(doc.bodyModels.find(a => a.id === "m1").file, "unrelated-board-model.step", "doc.bodyModels preserved");
+  assert.deepEqual(BM.of([uF2], doc), [], "WaffleBodyModels.of ignores footprintModel records on doc");
+
+  const defs = new Map(project.library.map(d => [d.id, d]));
+  const files = PB.catalogues();
+  const srcF2 = PB.bodySource(project, doc, uF2, defs);
+  assert.equal(PB.bodyAsset(srcF2.owners.map(files), uF2.bodies3d[0].modelId)?.asset?.file, "fp-native.step",
+    "WafflePartBody.bodyAsset with string modelId resolves fp-native.step (not unrelated doc.bodyModels)");
+  assert.equal(PB.bodyAsset(srcF2.owners.map(files), uF2.bodies3d[0])?.asset?.file, "fp-native.step",
+    "WafflePartBody.bodyAsset with body record resolves fp-native.step");
+
+  // Second standoff edit preserves footprintModel tag.
+  const rF2b = E.setPartStandoff(ctx, [uF2.id], 1.25);
+  assert.equal(rF2b.ok, true);
+  assert.equal(uF2.bodies3d[0].footprintModel, true, "subsequent standoff edit preserves footprintModel");
+
+  // Mixed footprint standoff edit: inline "m2" renamed onto doc.bodyModels, native "m1" stays on fp.bodyModels unshadowed.
+  const rMix = E.setPartStandoff(ctx, [uMix.id], 1.1);
+  assert.equal(rMix.ok, true);
+  assert.equal(uMix.bodies3d[0].footprintModel, true);
+  assert.equal(uMix.bodies3d[1].footprintModel, undefined);
+  assert.notEqual(uMix.bodies3d[1].modelId, "m2", "colliding inline m2 renamed on doc.bodyModels");
+
+  // Schema validation accepts footprintModel: true cleanly (0.8.9-compatible optional boolean).
+  A.validate(project);
+
+  // WaffleSTEP.model resolves both pure and mixed parts to their true assets and ownerIds.
+  const modelCol = S.model(project, doc, {copper: false, silk: false, deferBodyModels: true, deferNativeModels: true});
+  const partF2 = modelCol.parts.find(p => p.id === uF2.id);
+  assert.equal(partF2?.model?.asset?.file, "fp-native.step");
+  assert.equal(partF2?.model?.asset?.ownerId, defF2.id);
+  const partsMix = modelCol.parts.filter(p => p.id === uMix.id);
+  assert.equal(partsMix.length, 2);
+  const mixNative = partsMix.find(p => p.bodyName === "MixNative");
+  const mixInline = partsMix.find(p => p.bodyName === "MixInline");
+  assert.equal(mixNative?.model?.asset?.file, "fp-native-mix.step");
+  assert.equal(mixNative?.model?.asset?.ownerId, defMix.id);
+  assert.equal(mixInline?.model?.asset?.file, "fp-inline-mix.step");
+  assert.equal(mixInline?.model?.asset?.ownerId, undefined, "inline asset stays inline without native ownerId");
+}
+
 console.log("PASS view3d-edit: ray-plane move, grid snap, rotate, flip, STEP face extraction, face mating, Format 2 safety, and guards.");

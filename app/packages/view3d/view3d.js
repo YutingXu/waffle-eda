@@ -867,7 +867,7 @@ void main(){
     if (!c?.awayBodies.size || c.loadingBodies) return false;
     for (const [asset, {parts, warning}] of c.awayBodies) {
       c.pendingBodies.set(asset, parts);
-      for (const list of [c.bodyWarnings, c.model.notes]) list.splice(list.indexOf(warning), 1);
+      for (const list of [c.bodyWarnings, c.model.notes]) { const idx = list.indexOf(warning); if (idx >= 0) list.splice(idx, 1); }
     }
     c.awayBodies.clear();
     return true;
@@ -1401,9 +1401,16 @@ void main(){
       body.push(section("Show", check("board", "Board"), check("components", "Components"), check("copper", "Copper"), check("innerLayers", "Inner layers"), check("barrels", "Plated barrels"), check("silk", "Silkscreen"),
         K.propRow("Sides", segments("Component sides", [["all", "Both"], ["Top", "Top"], ["Bottom", "Bottom"]], opt.sides, k => setOpt("sides", k)))));
       const opacity = K.slider({value: opt.boardOpacity, min: 0.15, max: 1, step: 0.05, label: "Board opacity", output: v => Math.round(v * 100) + " %", onInput: v => setOpt("boardOpacity", v)});
-      const picked = recall(ctx, docOf(), "masks3d"), named = !picked || MASKS.some(m => m[1] === picked);
-      const mask = K.select([["", "Layer stack"], ...MASKS.map(([n, c]) => [c, n]), ...(named ? [] : [[picked, "Custom"]])], {value: picked || "", label: "Solder mask colour", onChange: value => { pick.value = setMask(value || null); }});
-      const pick = K.colorWell({value: maskOf(ctx, docOf()), label: "Custom solder mask colour", onInput: setMask, onChange: renderPop});
+      const picked = recall(ctx, docOf(), "masks3d"), isPreset = c => !c || MASKS.some(m => m[1].toLowerCase() === String(c).toLowerCase());
+      const mask = K.select([["", "Layer stack"], ...MASKS.map(([n, c]) => [c, n]), ...(isPreset(picked) ? [] : [[picked, "Custom"]])], {value: picked || "", label: "Solder mask colour"});
+      const syncMask = value => {
+        const preset = value && MASKS.find(m => m[1].toLowerCase() === String(value).toLowerCase());
+        let custom = [...mask.options].find(o => !isPreset(o.value));
+        if (!value || preset) { custom?.remove(); mask.value = preset ? preset[1] : ""; pick.value = setMask(preset ? preset[1] : null); }
+        else { if (!custom) { custom = el("option", null, "Custom"); mask.append(custom); } custom.value = value; mask.value = value; pick.value = setMask(value); }
+      };
+      const pick = K.colorWell({value: maskOf(ctx, docOf()), label: "Custom solder mask colour", onInput: syncMask, onChange: syncMask});
+      mask.addEventListener("change", () => syncMask(mask.value));
       body.push(section("Board", K.propRow("Opacity", opacity), check("xray", "X-ray (translucent)"), K.propRow("Solder mask", K.fieldWith(mask, pick)), check("edge", "Edge shading")));
       const innerElev = cachedElevations();
       if (innerElev?.innerKeys?.length) {

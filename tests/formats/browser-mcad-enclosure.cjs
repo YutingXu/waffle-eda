@@ -154,6 +154,11 @@ require("../support/async-suite.cjs")(async () => {
     const units = () => redrawn(() => p.evaluate(() => { WaffleNavHost.act("toggle-units"); }));
     await units();
     assert.deepEqual([await control("Clearance").inputValue(), await control("Inset").inputValue()], ["78.74", "19.685"]);
+    const clrBox = await p.evaluate(() => {
+      const inp = document.querySelector('.panel-mcad [aria-label="Clearance"]'), grid = document.querySelector(".panel-mcad .mcad-grid");
+      return {clientW: inp.clientWidth, scrollW: inp.scrollWidth, rowW: Math.round(inp.closest("label").getBoundingClientRect().width), gridW: Math.round(grid.getBoundingClientRect().width)};
+    });
+    assert.ok(clrBox.scrollW <= clrBox.clientW + 1 && Math.abs(clrBox.rowW - clrBox.gridW) <= 2, "Clearance spans full grid width without clipping mil values: " + JSON.stringify(clrBox));
     await press("Check Clearance"); await box.getByText("with the enclosure (78.74 mil)").waitFor({timeout: 10000}); assert.doesNotMatch(await box.locator(".mcad-enclosure").innerText(), /\d mm/);
     await redrawn(async () => { await type("Z", "10"); await p.keyboard.press("Enter"); await p.waitForFunction(() => Math.abs(WaffleNavHost.doc().mcad.enclosure.offset[2] - .254) < 1e-9, null, {timeout: 10000}); });
     await type("Inset", "40"); await press("Derive"); await pending(1);

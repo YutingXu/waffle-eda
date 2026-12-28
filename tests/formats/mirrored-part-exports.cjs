@@ -673,9 +673,10 @@ for (const mirror of [false, true]) for (const angle of [0, 30]) for (const own 
     wall: [38.6, -28.5, -1.035, 39.4, -27.5, -.035], "lib-top": [12.6, -34.5, 1.545, 13.4, -33.5, 2.545], "lib-flipped": [22.6, -34.5, -1.035, 23.4, -33.5, -.035]};
   const open = read => {
     const {project, members} = M.manifest(M.parse(read("Flipped Models.waffle")));
+    const hydrate = m => { if (m?.model && !m.stepText) m.stepText = new TextDecoder().decode(WaffleFormat2Models.decode(read("models/" + m.model.sha256 + ".step.gz"), m.model)); };
     const libraries = p => p.startsWith("libraries/");
-    for (const m of members.filter(m => !libraries(m.path))) project.documents.push(M.document(M.parse(read(m.path)), {name: m.name}));
-    for (const l of members.filter(m => libraries(m.path))) { const d = M.library(M.parse(read(l.path))), m = d.footprint.model3d; m.stepText = new TextDecoder().decode(WaffleFormat2Models.decode(read("models/" + m.model.sha256 + ".step.gz"), m.model)); project.library.push(d); }
+    for (const m of members.filter(m => !libraries(m.path))) { const d = M.document(M.parse(read(m.path)), {name: m.name}); for (const i of d.items || []) hydrate(i.model3d); project.documents.push(d); }
+    for (const l of members.filter(m => libraries(m.path))) { const d = M.library(M.parse(read(l.path))); hydrate(d.footprint.model3d); project.library.push(d); }
     return {project, doc: project.documents.find(d => d.kind === "pcb")};
   };
   const save = project => { const files = new Map(M.fromEditor(project, {encodeModel: raw => raw}).files.map(f => [f.path, WaffleFormat2.serialize(f.file)])); return p => files.get(p) ?? (p.startsWith("models/") ? saved(p) : undefined); };

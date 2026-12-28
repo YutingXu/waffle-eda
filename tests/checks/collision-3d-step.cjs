@@ -1252,8 +1252,37 @@ const named = ref => 'part where component.designator = "' + ref + '"';
   assert.deepEqual(run(parts, [area("a", "component", [12, 0, 28, 20])]), [[], []], "contact is no conflict");
   assert.deepEqual(run(parts, [area("a", "component", [0, 0, 60, 20], [3, null])]), [["U1 is in a component keep-out that starts 3 mm above the board"], []]);
   assert.deepEqual(run(parts, [area("a", "component", [0, 0, 60, 20], [8, 20])]), [[], []]);
-  // 0 to 3 mm: IDF means that parts up to 3 mm may stand there, IDX that none may.
+  // 0 to 3 mm: legacy unmarked [0, 3] keeps the pre-0.8.8 IDF compatibility heuristic; 0.9+ mcadVolume: true strictly forbids [0, 3].
   assert.deepEqual(run(parts, [area("a", "component", [0, 0, 60, 20], [0, 3])]), [["U1 is in a component keep-out and rises above its 3 mm"], [not("U2", "a component keep-out up to 3 mm that may allow lower parts")]]);
+  const volArea = {...area("a", "component", [0, 0, 60, 20], [0, 3]), mcadVolume: true};
+  assert.deepEqual(run(parts, [volArea]), [["U1 is in a component keep-out up to 3 mm above the board", "U2 is in a component keep-out up to 3 mm above the board"], []], "volumetric [0, 3] flags parts inside [0, 3] without unsure");
+  const raisedDef = {id: "raised", name: "raised", prefix: "U", footprint: {name: "raised", pads: [], shapes: [],
+    bodies3d: [{type: "extruded", side: "Top", ownerSide: "Top", layer: "Mechanical 13", identifier: "B", sourceRecord: "", modelId: "", at: [0, 0], angle: 0, dz: 0, rotation: [0, 0, 0], minZ: 4, maxZ: 6, rings: [ring(-2, -1, 2, 1)]}]}};
+  const bRaised = makeFlatBoard([{def: "raised", x: 10, y: 10}], [raisedDef]);
+  bRaised.doc.items.push(volArea);
+  const rRaised = DRC.batch(bRaised.doc, bRaised.defs, R.create(), {project: bRaised.project, checkMode: "all"});
+  assert.deepEqual([rRaised.violations.filter(v => v.type === "componentArea").length, rRaised.unassessed.filter(u => u.type === "componentArea").length], [0, 0], "part standing above volumetric [0, 3] is clear");
+  // Accepting a [0, 3] component keep-out through WaffleMCAD sets mcadVolume: true so enclosure bosses and IDX volumes are strictly enforced.
+  if (globalThis.WaffleMCAD) {
+    const bAcc = makeFlatBoard([{def: "low", x: 10, y: 10}], lib);
+    const rec = WaffleMCAD.receive(bAcc.project, bAcc.doc, {kind: "changes", keepouts: [{ident: {scope: "T", number: "boss1"}, kind: "component", layer: "Top", points: ring(0, 0, 20, 20), z0: 0, z1: 3}]});
+    WaffleMCAD.accept(bAcc.project, bAcc.doc, rec.proposals[0].id);
+    const added = bAcc.doc.items.find(i => i.mcadKind === "component");
+    assert.equal(added.mcadVolume, true);
+    const rAcc = DRC.batch(bAcc.doc, bAcc.defs, R.create(), {project: bAcc.project, checkMode: "all"});
+    assert.deepEqual([rAcc.violations.filter(v => v.type === "componentArea").length, rAcc.unassessed.filter(u => u.type === "componentArea").length], [1, 0], "accepted volumetric [0, 3] keep-out strictly flags 1 mm part");
+  }
+  // Waffle.validate validates turnedOver, modelTurned, mcadZ, and mcadVolume.
+  {
+    const vp = Waffle.project("val"), vd = vp.documents.find(d => d.kind === "pcb");
+    vp.library.push({id: "d1", name: "D", prefix: "U", turnedOver: true, modelTurned: false, footprint: {name: "F", pads: [], shapes: []}});
+    vd.items.push({id: "k1", kind: "graphic", layer: "Top", keepout: true, points: [[0, 0], [10, 0], [10, 10]], fill: true, closed: true, width: 0, mcadKind: "component", mcadZ: [0, 3], mcadVolume: true});
+    Waffle.validate(vp);
+    assert.throws(() => Waffle.validate({...vp, library: [{...vp.library[0], turnedOver: "yes"}]}));
+    assert.throws(() => Waffle.validate({...vp, library: [{...vp.library[0], modelTurned: 1}]}));
+    assert.throws(() => Waffle.validate({...vp, documents: [{...vd, items: [{...vd.items[0], mcadZ: [0]}]}]}));
+    assert.throws(() => Waffle.validate({...vp, documents: [{...vd, items: [{...vd.items[0], mcadVolume: "yes"}]}]}));
+  }
   // A keep-in: wholly inside the areas of the face together, and no higher than the highest of them there.
   assert.deepEqual(run(parts, [area("a", "keepin", [0, 0, 60, 20], [0, 8])]), [[], []]);
   assert.deepEqual(run(parts, [area("a", "keepin", [0, 0, 30, 20]), area("b", "keepin", [30, 0, 60, 20])]), [[], []], "across two areas that meet");

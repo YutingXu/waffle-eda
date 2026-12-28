@@ -6,21 +6,39 @@ the board lists the models (bodyModels). Whoever puts parts of one board on anot
 takes the models along with these functions.
 */
 globalThis.WaffleBodyModels = (() => {
+  const tokens = new WeakMap();
+  let nextToken = 0;
+  /** Stable per-session identity for an open project object, carried on clips so same-project Cut & Paste keeps Format-2 model refs. */
+  function projectToken(project) {
+    if (!project || typeof project !== "object") return null;
+    if (!tokens.has(project)) tokens.set(project, "pm-" + (++nextToken) + "-" + Math.random().toString(36).slice(2, 10));
+    return tokens.get(project);
+  }
   /** The models of `doc` (anything that lists bodyModels) that the bodies of these items name, each with the one it takes its file from (assetId). */
   function of(items, doc) {
     const all = new Map((doc?.bodyModels || []).map(m => [m.id, m])), out = new Set();
-    for (const {modelId} of items.flatMap(i => i.bodies3d || [])) for (const m of [all.get(modelId), all.get(all.get(modelId)?.assetId)]) if (m) out.add(m);
+    for (const b of items.flatMap(i => i.bodies3d || [])) if (!b.footprintModel) for (const m of [all.get(b.modelId), all.get(all.get(b.modelId)?.assetId)]) if (m) out.add(m);
     return [...out];
   }
   /**
    * Lists on `doc` the models that items coming to it name in `from`, the board, clip or block they come from. Two boards may use one id for two models: the newcomer then
    * goes by another id, in the bodies of the items too, which are the caller's to change.
+   * inlineOnly: copy only inline STEP payloads (stepText/zlib, plus aliases pointing to them), leaving Format-2 native asset.model refs on their original owner
+   * and marking those body records with footprintModel: true so doc.bodyModels cannot shadow them.
    */
-  function add(doc, items, from) {
+  function add(doc, items, from, {inlineOnly = false} = {}) {
     const text = JSON.stringify, same = (a, b) => Object.keys({...a, ...b}).every(k => a[k] === b[k] || text(a[k]) === text(b[k]));
     const have = new Map((doc.bodyModels || []).map(m => [m.id, m])), names = new Map(), added = [];
+    let list = of(items, from).sort((a, b) => +!!a.assetId - +!!b.assetId);
+    let leftOnFootprint = null;
+    if (inlineOnly) {
+      const inlineIds = new Set(list.filter(m => m.stepText || m.zlib).map(m => m.id));
+      const keep = m => inlineIds.has(m.id) || (m.assetId && inlineIds.has(m.assetId));
+      leftOnFootprint = new Set(list.filter(m => !keep(m)).map(m => m.id));
+      list = list.filter(keep);
+    }
     // Those with a file of their own first: the others follow the name it gets.
-    for (const m of of(items, from).sort((a, b) => +!!a.assetId - +!!b.assetId)) {
+    for (const m of list) {
       const own = names.has(m.assetId) ? {...m, assetId: names.get(m.assetId)} : m;
       let id = m.id;
       for (let n = 2; have.has(id) && !same(have.get(id), {...own, id}); n++) id = m.id + ":" + n;
@@ -28,8 +46,13 @@ globalThis.WaffleBodyModels = (() => {
       if (have.has(id)) continue;
       have.set(id, {...own, id}); added.push(have.get(id));
     }
-    for (const i of names.size ? items : []) if (i.bodies3d) i.bodies3d = i.bodies3d.map(b => names.has(b.modelId) ? {...b, modelId: names.get(b.modelId)} : b);
+    if (names.size || leftOnFootprint?.size) {
+      for (const i of items) if (i.bodies3d) i.bodies3d = i.bodies3d.map(b =>
+        !b.footprintModel && names.has(b.modelId) ? {...b, modelId: names.get(b.modelId)}
+        : leftOnFootprint?.has(b.modelId) ? {...b, footprintModel: true} : b);
+    }
     if (added.length) doc.bodyModels = [...(doc.bodyModels || []), ...added];
+    return added.length > 0;
   }
   // Each reference to a saved STEP file in a project, a board, a clip or a block, by the object that holds it.
   const slots = o => o ? [o.model3d, ...(o.bodyModels || [])].filter(m => m?.model?.sha256) : [];
@@ -41,6 +64,7 @@ globalThis.WaffleBodyModels = (() => {
   function arriving(source, project) {
     const named = saved(source).filter(m => !m.stepText && !m.zlib);
     if (!named.length) return {source, left: ""};
+    if (source?.modelProject && project && source.modelProject === projectToken(project)) return {source, left: ""};
     const here = new Set([project, ...project.documents, ...(project.layoutBlocks || [])].flatMap(saved).map(m => m.model.sha256)), away = m => !m.stepText && !m.zlib && !here.has(m.model.sha256);
     const names = [...new Set(named.filter(away).map(m => m.file || m.name || "without a name"))];
     if (!names.length) return {source, left: ""};
@@ -53,9 +77,10 @@ globalThis.WaffleBodyModels = (() => {
     const at = p => Waffle.world(p, pose), turn = pose.angle || 0;
     return bodies.map(raw => {
       const b = Waffle.pcbMirror.bodyOn(pose, raw);
-      return {...b, ownerSide: "Top", at: at(b.at), angle: b.angle - turn, rings: b.rings.map(r => r.map(at)),
+      return {...b, ownerSide: "Top", at: at(b.at || [0, 0]), angle: (b.angle || 0) - turn,
+        ...(b.rings && {rings: b.rings.map(r => r.map(at))}),
         ...(b.contour && {contour: b.contour.map(g => g.kind === "arc" ? Waffle.transformArc(g, at, turn) : {...g, a: at(g.a), b: at(g.b)})})};
     });
   }
-  return Object.freeze({of, add, arriving, placed});
+  return Object.freeze({of, add, arriving, placed, projectToken});
 })();

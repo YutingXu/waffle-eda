@@ -9,10 +9,7 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../../
 // symbol's or footprint's, or a Height parameter). An estimate from the package name is not a height here.
 globalThis.WafflePartBody = (() => {
   function parseLength(v) {
-    if (typeof v === "number") return v > 0 && v < 1000 ? v : null;
-    const m = /^\s*([0-9]*\.?[0-9]+)\s*(mm|mil|mils|in|inch|")?\s*$/i.exec(String(v ?? ""));
-    if (!m) return null;
-    const n = +m[1], u = (m[2] || "mm").toLowerCase(), mm = u === "mm" ? n : u.startsWith("mil") ? n * 0.0254 : n * 25.4;
+    const mm = typeof v === "number" ? v : globalThis.Waffle?.units?.parse?.(v, "mm");
     return mm > 0 && mm < 1000 ? mm : null;
   }
   const HEIGHT_KEYS = ["HEIGHT", "COMPONENT HEIGHT", "BODY HEIGHT", "MAX HEIGHT", "3D HEIGHT", "PACKAGE HEIGHT"];
@@ -33,17 +30,30 @@ globalThis.WafflePartBody = (() => {
     const def = globalThis.WafflePCBAppearance?.readDefinition(defs, i.def, doc, i) ?? defs.get(i.def), fp = footprint(def);
     if (!fp) return null;
     const {altDef, item} = modelPart(project, doc, i, defs, variant), altFp = altDef ? footprint(altDef) : null, own = !altDef && !!i.bodies3d?.length;
-    const records = altDef ? altFp?.bodies3d : own ? i.bodies3d : fp.bodies3d, defM3 = altDef ? altDef.model3d || altFp?.model3d || null : def.model3d || fp.model3d;
+    const ownM3 = (d, f) => (!d?.footprint || f === d.footprint ? d?.model3d : null) || f?.model3d || null;
+    const records = altDef ? altFp?.bodies3d : own ? i.bodies3d : fp.bodies3d, defM3 = altDef ? ownM3(altDef, altFp) : ownM3(def, fp);
     const mDef = altDef || def, m3 = records?.length ? null : W.pcbMirror.modelOn(item, mDef, defM3, defs);
+    const fpOwned = own && i.bodies3d.some(b => b.type === "step") && i.bodies3d.every(b => b.type !== "step" || b.footprintModel === true);
     return {def, fp, item, altDef, altFp, mDef, records: records?.length ? records.filter(b => b?.hidden !== true) : null, own,
-      owners: altDef ? [altFp] : own ? [doc, fp] : [fp], defM3, m3, models: modelsOf(item, m3, defM3, altFp || fp)};
+      owners: altDef ? [altFp] : own ? (fpOwned ? [fp] : [doc, fp]) : [fp], defM3, m3, models: modelsOf(item, m3, defM3, altFp || fp)};
+  }
+  // Normalized iterable list of resolved 3D model entries for a bodySource.
+  function resolvedModels(source) {
+    if (!source) return [];
+    if (Array.isArray(source.models) && source.models.length) return source.models.filter(Boolean);
+    if (Array.isArray(source.models3d) && source.models3d.length) return source.models3d.filter(Boolean);
+    return source.m3 ? [source.m3] : [];
   }
   // The STEP file a body record names, in its owners' catalogues ([Map id -> asset]): {asset, at: which of them}, or null.
   // An entry that shares a file (assetId) which is not there gives {named}, the entry.
-  function bodyAsset(files, id) {
+  // idOrBody may be a modelId string or a body record ({modelId, footprintModel}); footprintModel resolves against the
+  // footprint catalogue only (last owner when [doc, fp]) so doc.bodyModels cannot shadow Format-2 native footprint assets.
+  function bodyAsset(files, idOrBody) {
+    const id = typeof idOrBody === "string" ? idOrBody : idOrBody?.modelId;
+    const fpOnly = typeof idOrBody === "object" && idOrBody?.footprintModel === true && files.length > 1;
     let named = null;
-    for (const [at, assets] of files.entries()) {
-      const a = assets.get(id), asset = a?.assetId ? assets.get(a.assetId) : a;
+    for (let at = fpOnly ? files.length - 1 : 0; at < files.length; at++) {
+      const assets = files[at], a = assets.get(id), asset = a?.assetId ? assets.get(a.assetId) : a;
       if (asset) return {asset, at};
       named = a || named;
     }
@@ -54,8 +64,8 @@ globalThis.WafflePartBody = (() => {
     const made = new Map();
     return owner => { if (!made.has(owner)) made.set(owner, new Map((owner?.bodyModels || []).map(a => [a.id, a]))); return made.get(owner); };
   }
-  // The STEP text of a part's model: inline, or stored once in project.blobs (format 1.4) by its SHA-256.
-  const modelText = (project, m3) => [m3?.stepText, project?.blobs?.[m3?.sha256]?.stepText].find(t => typeof t === "string") ?? null;
+  // The STEP text of a part's model: inline, in project.blobs (format 1.4), or via WaffleLibraryStore.
+  const modelText = (project, m3) => [m3?.stepText, project?.blobs?.[m3?.sha256]?.stepText, globalThis.WaffleLibraryStore?.stepTextOf?.(project, m3)].find(t => typeof t === "string") ?? null;
   // A model's file that KiCad finds through a folder of its own (kicad-records.js modelPath), "${KICAD10_3DMODEL_DIR}/R.3dshapes/R.step", for
   // a slot (a model3d, or a row of a catalogue) that holds no file itself; "" for any other. kicad-models.js opens it.
   const linkOf = slot => !slot || slot.model || slot.sha256 || slot.assetId || typeof slot.stepText === "string" || typeof slot.zlib === "string" ? "" :
@@ -96,7 +106,8 @@ globalThis.WafflePartBody = (() => {
   // The note of an Altium file for such a one; whose: "A component's".
   const omitted = (slot, whose, corrupt) => linkOf(slot) ? "The 3D model " + linkOf(slot) + " " + lacking(slot) : whose + " STEP model payload was " + (corrupt ? "corrupt" : "unavailable") + " and omitted.";
   // The stored object that holds a model (one of source.models) as the scene reads it: its text, or the packed bytes of a file that is not UTF-8.
-  function fileHolder(project, {item, defM3}, m3) {
+  function fileHolder(project, src, m3 = src.m3) {
+    const {item, defM3} = src;
     const text = modelText(project, m3), holds = m => m && (text != null ? m.stepText === text : m.zlib && m.zlib === m3.zlib);
     return [project?.blobs?.[m3.sha256], m3.holder, item.model3d, defM3, m3].find(holds);
   }
@@ -169,7 +180,7 @@ globalThis.WafflePartBody = (() => {
       const own = part.layer === "Bottom" ? "Bottom" : "Top";
       for (const raw of s.records || []) {
         const b = globalThis.Waffle.pcbMirror.bodyOn(part, raw);
-        const e = b.type === "step" ? read(bodyAsset(s.owners.map(files), b.modelId)?.asset) : null;
+        const e = b.type === "step" ? read(bodyAsset(s.owners.map(files), b)?.asset) : null;
         stands(b.side === "Bottom" ? "Bottom" : "Top", e ? top(e, [0, 0, b.dz], b.rotation, b.scale) : b.maxZ);
       }
       for (const m of s.models || []) if (m.hidden !== true) {
@@ -201,5 +212,5 @@ globalThis.WafflePartBody = (() => {
     for (const [reason, parts] of missed) skip("Height is not checked in full", parts, reason);
   }
 
-  return Object.freeze({parseLength, paramHeight, bodySource, bodyAsset, catalogues, linkOf, modelsOf, altiumModels, lacking, omitted, modelText, fileHolder, isEmpty, extent, heights, drc, partlyRead, UNREAD, PARTLY, LATER, UNDRAWN, NO_BODY});
+  return Object.freeze({parseLength, paramHeight, bodySource, resolvedModels, bodyAsset, catalogues, linkOf, modelsOf, altiumModels, lacking, omitted, modelText, fileHolder, isEmpty, extent, heights, drc, partlyRead, UNREAD, PARTLY, LATER, UNDRAWN, NO_BODY});
 })();

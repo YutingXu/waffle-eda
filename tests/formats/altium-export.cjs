@@ -1240,3 +1240,48 @@ function compareBoard(src, srcDefs, back, backDefs, label, offset = [0, 0]) {
   p.documents = [top, child];
   assert.deepEqual([X.exportSchematic(p, top), X.exportSchematic(p, child)].map(f => [names(f, 25), f.diagnostics.filter(n => /capital/.test(n))]), [[["RST", "rst"], []], [["Rst"], []]]);
 }
+
+// Altium ASCII export emits .step sidecars for footprintModel: true bodies (without letting colliding doc.bodyModels shadow them).
+{
+  const p = A.project("FpModelSidecar"), board = p.documents.find(d => d.kind === "pcb");
+  board.name = "Board1";
+  board.outline = [[0, 0], [30, 0], [30, 20], [0, 20]];
+  const boardStep = "ISO-10303-21;\nHEADER;\n/* board */\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n";
+  const fpStep = "ISO-10303-21;\nHEADER;\n/* fp-native */\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n";
+  const fpRef = {mediaType: "model/step", sha256: "a".repeat(64), byteLength: fpStep.length};
+  board.bodyModels = [{id: "m1", file: "unrelated-board-model.step", stepText: boardStep}];
+  const fpDef = {
+    id: "def-fp-native", name: "FP_NATIVE", prefix: "U", value: "IC",
+    footprint: {
+      name: "FP_NATIVE",
+      pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"}],
+      shapes: [],
+      bodies3d: [{
+        type: "step", side: "Top", ownerSide: "Top", layer: "Mechanical 13",
+        identifier: "FP_BODY", modelId: "m1", at: [0, 0], angle: 0,
+        rotation: [0, 0, 0], dz: 0, minZ: 0, maxZ: 2,
+        rings: [[[-1, -1], [1, -1], [1, 1], [-1, 1]]]
+      }],
+      bodyModels: [{id: "m1", file: "fp-native.step", model: fpRef, stepText: fpStep}]
+    }
+  };
+  p.library = [fpDef];
+  board.items = [{
+    id: "u1", kind: "part", def: fpDef.id, ref: "U1", value: "IC", x: 10, y: 10, angle: 0, layer: "Top", pinNets: {},
+    bodies3d: [{
+      type: "step", side: "Top", ownerSide: "Top", layer: "Mechanical 13",
+      identifier: "FP_BODY", modelId: "m1", footprintModel: true, at: [0, 0], angle: 0,
+      rotation: [0, 0, 0], dz: 0.75, minZ: 0.75, maxZ: 2.75,
+      rings: [[[-1, -1], [1, -1], [1, 1], [-1, 1]]]
+    }]
+  }];
+  const out = X.exportProject(p);
+  const fileNames = out.files.map(f => f.name);
+  assert.ok(fileNames.includes("fp-native.step"), "footprintModel sidecar emitted: " + fileNames.join(", "));
+  const fpSidecar = out.files.find(f => f.name === "fp-native.step");
+  assert.equal(fpSidecar.content, fpStep, "fp-native.step sidecar carries footprint STEP content");
+  const pcbFile = out.files.find(f => f.name.endsWith(".PcbDoc"));
+  const bodyLine = pcbFile.content.split(/\r?\n/).find(l => l.includes("RECORD=ComponentBody"));
+  assert.ok(bodyLine && bodyLine.includes("|MODEL.NAME=fp-native.step|"), "ComponentBody references fp-native.step: " + bodyLine);
+  assert.ok(!out.diagnostics.some(d => /no STEP companion/i.test(d)), "no missing STEP companion diagnostic: " + out.diagnostics.join("; "));
+}
