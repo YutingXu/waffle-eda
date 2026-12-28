@@ -2554,8 +2554,8 @@ async function ownerDialog(browser) {
     }
     // WaffleShell.confirm reports through the action values.
     for (const [press, want] of [["Delete", true], ["Cancel", false], ["Escape", false]]) {
-      await page.evaluate(() => { window.asked = WaffleShell.confirm("Delete 3 parts?", {confirmLabel:"Delete", danger:true}); });
-      const ask = page.getByRole("dialog", {name:"Confirm"});
+      await page.evaluate(() => { window.asked = WaffleShell.confirm("Their tracks stay.", {title:"Delete 3 parts?", confirmLabel:"Delete", danger:true}); });
+      const ask = page.getByRole("dialog", {name:"Delete 3 parts?"});
       if (press === "Escape") await page.keyboard.press("Escape");
       else await ask.getByRole("button", {name:press}).click();
       assert.equal(await page.evaluate(() => window.asked), want, "confirm after " + press);
@@ -2833,6 +2833,12 @@ async function builderFrames(browser, platform) {
       d.close();
       return at;
     })), ["global", "global"], platform + " a dialog starts on the chosen option of its first radio group");
+    // The title of a yes/no question asks it, in any script.
+    assert.deepEqual(await page.evaluate(() => [undefined, "Delete draft", "Delete the draft?", "削除しますか？"].map(title => {
+      try { WaffleShell.confirm("Its edits go with it.", {title}); } catch (error) { return error.message; }
+      document.querySelector("dialog[open]").close();
+      return true;
+    })), ['Confirmation "undefined": its title asks the question.', 'Confirmation "Delete draft": its title asks the question.', true, true], platform + " a confirmation's title asks");
     // The shell's yes/no question follows it too, and never presses a red answer.
     for (const [danger, want] of [[false, true], [true, false]]) {
       await page.evaluate(danger => { window.asked = WaffleShell.confirm("The design changes.", {title:"Apply the merge?", danger}); }, danger);

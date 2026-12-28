@@ -758,7 +758,9 @@ globalThis.WaffleUI = (() => {
     return G.WaffleUIKit?.adoptSearch(input) || box;
   }
 
-  function confirm(message, {title = "Confirm", confirmLabel = "Continue", cancelLabel = "Cancel", danger = false, scope, doc: targetDoc = doc} = {}) {
+  // One yes/no question. The title asks it (a question mark in any script), the message says what follows from yes.
+  function confirm(message, {title, confirmLabel = "Continue", cancelLabel = "Cancel", danger = false, scope, doc: targetDoc = doc} = {}) {
+    if (!/[?？؟;]/.test(title)) throw Error(`Confirmation "${title}": its title asks the question.`);
     if (!targetDoc?.body || typeof HTMLDialogElement === "undefined") return Promise.resolve(true);
     const p = targetDoc.createElement("p"); p.textContent = String(message);
     return dialog({title, scope, doc: targetDoc, body: [p], actions: [

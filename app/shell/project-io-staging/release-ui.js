@@ -128,8 +128,8 @@ globalThis.WaffleReleaseUI = (() => {
     }
     async function deleteSet() {
       const name = current.original;
-      if (!await removeAfterConfirmation("Delete the job set " + name + "? Releases made with it stay in the history.",
-        "Delete job set", "Delete", () => J().remove(project, name), JOBS)) return;
+      if (!await removeAfterConfirmation("Releases made with it stay in the history.",
+        "Delete the job set " + name + "?", "Delete", () => J().remove(project, name), JOBS)) return;
       say("Deleted " + name + ".");
       pick(J().presets()[0], true);
     }
@@ -149,7 +149,7 @@ globalThis.WaffleReleaseUI = (() => {
     jobName.onchange = () => paintHead();
     jobs.onchange = async () => {
       const mine = J().list(project), back = () => { jobs.value = jobValue(); };
-      if (current.dirty && globalThis.WaffleShell?.confirm && !await globalThis.WaffleShell.confirm("Discard the changes to " + current.set.name + "?", {title: "Discard changes", confirmLabel: "Discard", danger: true})) { back(); return; }
+      if (current.dirty && !await WaffleShell.confirm("They are not saved in the project.", {title: "Discard the changes to " + current.set.name + "?", confirmLabel: "Discard", danger: true})) { back(); return; }
       if (!active()) return;
       const [k, i] = jobs.value.split(":");
       if (k === "p") pick(J().presets()[+i], true); else pick(J().normalise(mine[+i]), false);
@@ -872,8 +872,8 @@ globalThis.WaffleReleaseUI = (() => {
       const del = button("Remove record", async () => {
         const id = pickB || pickA, record = recs.find(r => r.id === id);
         if (!record) return;
-        if (!await removeAfterConfirmation("Remove this release from the history? Its files are not touched.",
-          "Remove release record", "Remove", () => R().remove(project, id), RELEASES)) return;
+        if (!await removeAfterConfirmation("Its files are not touched.",
+          "Remove this release from the history?", "Remove", () => R().remove(project, id), RELEASES)) return;
         memory.snapshots.delete(record);
         if (pickA === id) pickA = null; if (pickB === id) pickB = null; compareOut = null; paint();
       }, null, "Remove the B release (or A) from the history", {size: "sm"});

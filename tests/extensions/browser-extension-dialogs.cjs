@@ -102,7 +102,7 @@ async function installConsent(browser) {
     // Uninstall (on the detail bar) asks first, then removes it.
     await row.click();
     await button(m.locator(".ui-manager-bar"), "Uninstall").click();
-    await button(dialog(page, "Uninstall " + manifest.name), "Uninstall").click();
+    await button(dialog(page, "Uninstall " + manifest.name + "?"), "Uninstall").click();
     await page.waitForFunction(id => !WaffleExtensions.list().some(e => e.id === id), manifest.id);
   } finally { await page.close(); }
 }

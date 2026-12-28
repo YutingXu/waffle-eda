@@ -301,7 +301,7 @@ async function test(browser) {
     await act(page, "viaTemplates"); await library.waitFor();
     await library.getByRole("button", {name: "New template", exact: true}).click();
     await library.getByRole("button", {name: "Cancel", exact: true}).click();
-    const ask = page.getByRole("dialog", {name: "Discard changes", exact: true});
+    const ask = page.getByRole("dialog", {name: "Discard the template changes?", exact: true});
     await ask.waitFor();
     await ask.getByRole("button", {name: "Cancel", exact: true}).click();
     await ask.waitFor({state: "detached"});

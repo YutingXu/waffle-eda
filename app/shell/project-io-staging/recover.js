@@ -132,7 +132,7 @@ globalThis.WaffleRecover = (() => {
       ": the newest five of each project, then one per 10 minutes for 2 hours, one per 2 hours for 2 days and one per day for 2 weeks.");
     const draftIntro = el("p", "Waffle keeps a draft of unsaved changes until you save them or discard the draft.");
     const close = {label: "Close", role: "dismiss"}, clear = {label: "Delete all snapshots…", role: "utility", run: async () => {
-      if (WaffleShell.confirm && !await WaffleShell.confirm("Delete every recovery snapshot?", {title: "Delete snapshots", scope: "app", confirmLabel: "Delete all", danger: true})) return false;
+      if (!await WaffleShell.confirm("Every project's recovery snapshots are deleted. This cannot be undone.", {title: "Delete all snapshots?", scope: "app", confirmLabel: "Delete all", danger: true})) return false;
       await A.remove((await A.list()).map(m => m.id)); await A.refreshRecent(); await render();
       return false;
     }};
@@ -154,8 +154,8 @@ globalThis.WaffleRecover = (() => {
       try { kept = await A.folderDrafts?.(); }
       catch (e) { fail(unlisted = "The drafts of project folders could not be listed. Reopen this window to try again. " + e.message); }
       const {drafts = [], ...left} = kept || {}, discard = async head => {
-        if (!await WaffleShell.confirm("Discard the unsaved changes of “" + (head.name || "this project") + "”? The project folder stays as it was last saved.",
-          {title: "Discard draft", scope: "app", confirmLabel: "Discard draft", danger: true})) return;
+        if (!await WaffleShell.confirm("Its unsaved changes are lost. The project folder stays as it was last saved.",
+          {title: "Discard the draft of “" + (head.name || "this project") + "”?", scope: "app", confirmLabel: "Discard draft", danger: true})) return;
         await left.discard(head);
         await render();
       };

@@ -488,7 +488,7 @@ globalThis.WaffleLibraryPanelUI = (() => {
     const session = globalThis.WaffleNavHost?.fileSession?.();
     try {
       if (!canReload(lib)) throw Error("Open the library file again to refresh it.");
-      if (lib.modified && globalThis.WaffleShell?.confirm && !await globalThis.WaffleShell.confirm("Reload " + lib.name + " from disk? Unsaved changes to this library are lost.", {title: "Reload library", confirmLabel: "Reload", danger: true})) return null;
+      if (lib.modified && !await WaffleShell.confirm("Unsaved changes to this library are lost.", {title: "Reload " + lib.name + " from disk?", confirmLabel: "Reload", danger: true})) return null;
       const f = await globalThis.WaffleHost.readFile(lib.path);
       const {result,read} = await readPortable(f);
       const opened = await writeSources(list => {

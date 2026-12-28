@@ -213,7 +213,7 @@ function cases(page) {
       });
       await button(reader, "More…").click();
       await page.getByRole("menuitem", {name:"Embed in project…", exact:true}).click();
-      await button(page.getByRole("dialog", {name:"Embed datasheet", exact:true}), "Choose PDF…").waitFor();
+      await button(page.getByRole("dialog", {name:"Embed this datasheet?", exact:true}), "Choose PDF…").waitFor();
     }, async finish() {
       await page.evaluate(() => {
         for (const name of ["folderPickAsset", "folderStageAsset", "folderDropAsset"]) delete window.WaffleHost?.[name];

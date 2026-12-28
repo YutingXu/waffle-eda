@@ -449,9 +449,9 @@ globalThis.WaffleViaStackUI = (() => {
     // Cancel asks before it drops changes; Escape drops them without asking, as it always has.
     let escaping = false;
     const cancel = {label:"Cancel", role:"dismiss", run:async () => {
-      const ask = dirty && !escaping && globalThis.WaffleShell?.confirm;
+      const ask = dirty && !escaping;
       escaping = false;
-      if (ask && !await globalThis.WaffleShell.confirm("Discard template changes?", {title:"Discard changes", confirmLabel:"Discard", danger:true})) return false;
+      if (ask && !await WaffleShell.confirm("They are not saved on the board.", {title:"Discard the template changes?", confirmLabel:"Discard", danger:true})) return false;
     }};
     const save = {label:"Save", role:"primary", default:false, run:() => {try {commit(); ctx.info?.("Via templates saved");} catch (e) {ctx.info?.(Waffle.units.told(e, "message", ctx.project?.units)); return false;}}};
     paintList(); paintDetail();

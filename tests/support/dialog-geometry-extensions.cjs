@@ -82,7 +82,7 @@ function cases(page) {
       await button(install(), "Install").click();
       await target.getByText(sampleManifest.name + " " + sampleManifest.version + " installed.").waitFor();
       await button(target.locator(".ui-manager-bar"), "Uninstall").click();
-      await button(dialog("Uninstall " + sampleManifest.name), "Uninstall").waitFor();
+      await button(dialog("Uninstall " + sampleManifest.name + "?"), "Uninstall").waitFor();
     }, async finish() {
       await page.evaluate(id => WaffleExtensions.list().some(e => e.id === id) && WaffleExtensions.uninstall(id), sampleManifest.id);
     }},

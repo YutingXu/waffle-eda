@@ -178,7 +178,7 @@ function cases(page, profile = "light") {
       const target = dialog("Board revisions");
       await target.locator("tbody tr").first().hover();
       await button(target,"Delete the draft Rev A").click();
-      const ask = dialog("Delete draft");
+      const ask = dialog("Delete the draft Rev A?");
       await button(ask,"Delete").waitFor();
     }},
     {name:"Project actions open the Cross-sheet connections setting",async open() {
