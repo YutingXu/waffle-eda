@@ -12,9 +12,10 @@ globalThis.WaffleMinimap = (() => {
   let box = null, base = null, over = null, tip = null, scratch = null, cache = null, baseJob = null, frame = 0, lastRect = "", dragging = false, appearance = 0, hotCluster = null, clusterRev = 0;
 
   const token = name => { try { return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || null; } catch { return null; } };
-  // A sheet's bitmap has the sheet's own colours (WaffleSchAppearance), as a board's has WafflePCBAppearance's, which has its own event.
-  const sheetColours = () => globalThis.WaffleSchAppearance;
-  const sheetTokens = () => sheetColours().workspace + "|" + sheetColours().paper;
+  // A board's colours come from WafflePCBAppearance, which has its own event, and a sheet's from WaffleSchAppearance.
+  // A panel or a drawing has no page of its own here: the canvas's ground and ink.
+  const colours = d => d.kind === "schematic" ? globalThis.WaffleSchAppearance : {workspace: token("--canvas-bg") || "#202020", paper: "", wire: getComputedStyle(base).color};
+  const groundOf = d => { const c = colours(d); return [c.workspace, c.paper, c.wire].join("|"); };
 
   const union = (a,b) => !a ? b : !b ? a : [Math.min(a[0],b[0]), Math.min(a[1],b[1]), Math.max(a[2],b[2]), Math.max(a[3],b[3])];
   const sameBounds = (a,b) => a===b || !!a && !!b && a.every((v,n) => v===b[n]);
@@ -56,9 +57,9 @@ globalThis.WaffleMinimap = (() => {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.globalAlpha = 1;
     ctx.clearRect(0, 0, W, H);
-    ctx.fillStyle = (pcb ? pcb.system : sheetColours()).workspace; ctx.fillRect(0, 0, W, H);
-    if (!pcb) {
-      const S = sheetColours(), page = S.isInfinite(d) ? null : S.pageBounds(d, host()?.defs?.()), a = page && m.to(page), b = page && m.to(page.slice(2));
+    ctx.fillStyle = (pcb ? pcb.system : colours(d)).workspace; ctx.fillRect(0, 0, W, H);
+    if (d.kind === "schematic") {
+      const S = globalThis.WaffleSchAppearance, page = S.isInfinite(d) ? null : S.pageBounds(d, host()?.defs?.()), a = page && m.to(page), b = page && m.to(page.slice(2));
       ctx.fillStyle = S.paper; if (page) ctx.fillRect(a[0], a[1], b[0] - a[0], b[1] - a[1]); else ctx.fillRect(0, 0, W, H);
     }
     if (pcb && d.outline?.length >= 3) {
@@ -66,8 +67,8 @@ globalThis.WaffleMinimap = (() => {
       ctx.fillStyle = pcb.system.board; ctx.fill(); ctx.strokeStyle = pcb.system.edge; ctx.lineWidth = 1; ctx.stroke();
     }
   }
-  function paintItems(ctx, items, m, pcb, hidden) {
-    const muted = pcb ? null : sheetColours().wire;
+  function paintItems(ctx, d, items, m, pcb, hidden) {
+    const muted = pcb ? null : colours(d).wire;
     const ink = pcb ? l => pcb.color(l || "Top") : () => muted;
     const alpha = pcb ? l => pcb.layerAlpha?.(l) ?? 1 : () => 1;
     ctx.lineCap = "round";
@@ -135,11 +136,11 @@ globalThis.WaffleMinimap = (() => {
     const raw = fixed || itemsBounds(d), m = transform(paddedBounds(raw)), entries = new Map();
     base.width = W*dpr; base.height = H*dpr;
     const ctx = base.getContext("2d");
-    background(ctx,d,m,dpr,pcb); paintItems(ctx,d.items,m,pcb,hidden);
+    background(ctx,d,m,dpr,pcb); paintItems(ctx,d,d.items,m,pcb,hidden);
     if (journal && globalThis.WaffleSpatial) d.items.forEach((i,n) => entries.set(i.id,entry(i,m,pcb,hidden,fixed,n)));
     const canPatch=!!journal && entries.size===d.items.length && !entries.has(undefined) && !!globalThis.WaffleSpatial;
     const clusters = computeClusters(d, Hs, fixed || raw);
-    cache = {doc:d, kind:d.kind, pcb, length:d.items.length, appearance, fixed, raw, outline, m, entries, canPatch, index:null, dpr, hidden:new Set(hidden), journal, tokens:pcb ? null : sheetTokens(), clusters, clusterRev: ++clusterRev};
+    cache = {doc:d, kind:d.kind, pcb, length:d.items.length, appearance, fixed, raw, outline, m, entries, canPatch, index:null, dpr, hidden:new Set(hidden), journal, ground:pcb ? null : groundOf(d), clusters, clusterRev: ++clusterRev};
     syncHotCluster(clusters);
     lastRect = "";
   }
@@ -203,7 +204,7 @@ globalThis.WaffleMinimap = (() => {
     const ctx = scratch.getContext("2d"), target = base.getContext("2d");
     // Rasterize with the same canvas extent as a full draw. Clipping a crossing stroke at
     // the dirty edge changes antialiasing on some engines, even where the canvas is opaque.
-    background(ctx,d,m,dpr,pcb); paintItems(ctx,items,m,pcb,hidden);
+    background(ctx,d,m,dpr,pcb); paintItems(ctx,d,items,m,pcb,hidden);
     target.setTransform(1,0,0,1,0,0); target.clearRect(x,y,r-x,b-y);
     target.drawImage(scratch,x,y,r-x,b-y,x,y,r-x,b-y);
     return true;
@@ -379,7 +380,7 @@ globalThis.WaffleMinimap = (() => {
     const a = v.screenToWorld([0, 0]), b = v.screenToWorld([c.clientWidth, c.clientHeight]), m = cache.m;
     const p = m.to([Math.min(a[0], b[0]), Math.min(a[1], b[1])]), q = m.to([Math.max(a[0], b[0]), Math.max(a[1], b[1])]);
     const dpr = ratio();
-    if (cache.pcb) delete over.dataset.face; else over.dataset.face = "paper";
+    if (d.kind === "schematic") over.dataset.face = "paper"; else delete over.dataset.face;
     const key = [dpr, appearance, cache.clusterRev || 0, hotCluster?.id || "", ...p.map(x => x.toFixed(1)), ...q.map(x => x.toFixed(1))].join(",");
     if (key === lastRect) return; lastRect = key;
     const ctx = over.getContext("2d");
@@ -389,7 +390,7 @@ globalThis.WaffleMinimap = (() => {
       lineStrong: token("--line-strong") || "#5a5a5a",
       overlayBg: token("--overlay") || "#2d2d2d",
       ink: token("--ink") || "#e2e2e2",
-      // The accent for the ground this map has: a board's canvas, or a sheet's paper (camera.css).
+      // The accent for the ground this map has: the canvas, or a sheet's paper (camera.css).
       accent: getComputedStyle(over).color
     };
     const clusters = cache.clusters;
@@ -524,7 +525,7 @@ globalThis.WaffleMinimap = (() => {
     // Any theme setting (motion, density, font size) fires this. Only colours the bitmap read rebuild
     // it; the rectangle is redrawn (its accent) without touching the geometry.
     globalThis.addEventListener?.("atrium-theme", () => {
-      if (!cache || !cache.pcb && cache.tokens !== sheetTokens()) { appearanceChanged(); return; }
+      if (!cache || !cache.pcb && cache.ground !== groundOf(cache.doc)) { appearanceChanged(); return; }
       lastRect = ""; requestOverlay();
     });
     const powerChanged = () => { if (visible()) { place(); schedule(); requestOverlay(); } else cancelPaint(); };

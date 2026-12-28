@@ -28,11 +28,13 @@
     const c = document.createElement("canvas"), ratio = Math.min(2,devicePixelRatio || 1);
     c.width=220*ratio; c.height=150*ratio;
     const g=c.getContext("2d"), PCB=d.kind==="pcb" && WafflePCBAppearance, m=WaffleMinimap.mapping(d);
-    const sheet=WaffleSchAppearance, ink=layer => PCB ? PCB.color(layer || "Top") : sheet.wire;
+    // A panel or a drawing has the canvas's ground and ink, and no page.
+    const sheet=d.kind==="schematic" ? WaffleSchAppearance : {workspace:getComputedStyle(document.documentElement).getPropertyValue("--canvas-bg").trim() || "#202020", wire:getComputedStyle(base()).color};
+    const ink=layer => PCB ? PCB.color(layer || "Top") : sheet.wire;
     g.setTransform(ratio,0,0,ratio,0,0);
     g.fillStyle=(PCB ? PCB.system : sheet).workspace; g.fillRect(0,0,220,150);
     // An infinite sheet is paper everywhere.
-    if (!PCB) { const page=sheet.pageBounds(d), [a,b]=sheet.isInfinite(d) ? [[0,0],[220,150]] : [m.to(page),m.to(page.slice(2))]; g.fillStyle=sheet.paper; g.fillRect(a[0],a[1],b[0]-a[0],b[1]-a[1]); }
+    if (d.kind==="schematic") { const page=sheet.pageBounds(d), [a,b]=sheet.isInfinite(d) ? [[0,0],[220,150]] : [m.to(page),m.to(page.slice(2))]; g.fillStyle=sheet.paper; g.fillRect(a[0],a[1],b[0]-a[0],b[1]-a[1]); }
     function path(points) {
       g.beginPath(); g.moveTo(...m.to(points[0]));
       for (const p of points.slice(1)) g.lineTo(...m.to(p));
@@ -223,6 +225,16 @@
         compare("Infinite schematic rechecks the canvas ink bounds","reuse");
         openSheet.edit(()=>{w.points[0][0]-=12;});
         compare("Changed infinite ink extent remaps the base","full");
+        assert(overlay().dataset.face==="paper","A sheet's rectangle has the accent for paper");
+        for(const kind of ["panel","drawing"]) {
+          const other={id:kind,kind,name:kind,items:[]}, otherScene=scene(other);
+          assert(!overlay().dataset.face,`A ${kind} is not paper`);
+          otherScene.edit(()=>{other.items.push({id:"mark",kind:"graphic",points:[[4,4],[20,10]]});});
+          compare(`A ${kind} has the canvas's ground and no page`,"full");
+          document.documentElement.style.setProperty("--canvas-bg","#123456"); theme();
+          compare(`A new canvas ground refreshes a ${kind}`,"full");
+          document.documentElement.style.removeProperty("--canvas-bg"); theme(); drain(idle);
+        }
       }
 
       WafflePCBAppearance.setLayerOpacity("Top",1);
