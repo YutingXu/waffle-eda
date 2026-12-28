@@ -30,7 +30,7 @@ globalThis.WaffleSchObjects = (() => {
   const DIRECTIVE_TYPES = ["netClass", "diffPair", "rule", "parameterSet"];
   const DIRECTIVE_COLORS = {netClass:"#0e7490", diffPair:"#6d28d9", rule:"#b45309", parameterSet:"#334155"};
   const NOERC_SYMBOLS = ["cross", "thinCross", "triangle", "circle", "checkbox"];
-  const SH = () => globalThis.WaffleSchHarness;
+  const SH = () => WaffleKernelHost.get("harness");
   const POWER = {circle:0, arrow:1, bar:2, wave:3, gnd:4, signal:5, earth:6};
   const POWER_TITLES = {gnd:"Power ground", signal:"Signal ground", earth:"Earth", bar:"Bar", arrow:"Arrow", circle:"Circle", wave:"Wave"};
   const IO = ["unspecified", "input", "output", "bidirectional"];

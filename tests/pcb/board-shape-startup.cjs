@@ -9,10 +9,10 @@ const read = name => String(fs.readFileSync(require("../support/app-source-paths
 const evaluate = (context, code) => vm.runInContext(code, context);
 const load = (context, files) => files.forEach(name => evaluate(context, read(name)));
 const eager = [...read("index.html").matchAll(/<script src="((?:kernel\/geometry\/)?board-shape[^"]*)"><\/script>/g)].map(match => match[1]);
-const modules = ["kernel-host.js", "uuid-v7.js", "layers.js", "copper.js", "packed-board.js", "model.js", "resolved-land.js", "pcb-appearance.js", "geometry.js", "spatial.js", "land-contours.js", "connectivity.js", "canvas.js"];
+const modules = ["uuid-v7.js", "layers.js", "copper.js", "packed-board.js", "sch-semantics.js", "model.js", "resolved-land.js", "pcb-appearance.js", "geometry.js", "spatial.js", "land-contours.js", "connectivity.js", "canvas.js"];
 const makeContext = shapeFiles => {
   const context = vm.createContext({console, performance: {now: () => 0}, setTimeout, clearTimeout, __waffleUUIDSeed: "dafedcafba0123456789"});
-  load(context, ["lazy.js", "geometry.js", ...shapeFiles, ...modules]);
+  load(context, ["kernel-host.js", "lazy.js", "geometry.js", ...shapeFiles, ...modules]);
   return context;
 };
 

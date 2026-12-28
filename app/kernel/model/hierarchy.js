@@ -647,7 +647,6 @@ globalThis.WaffleHierarchy = (() => {
     }
     return out;
   }
-  const multichannelNetlist = (project, defs) => MC()?.netlist?.(project, defs) ?? null;
   A.provideSheetInstances({peek, instances});
-  return {SCOPES, dsu, joinSegments, local, instances, instancesCached, cleanRef, projectChannels, docSuffixes, stripChannelSuffix, channelRefsFor, channelInstance, boardRefs, boardMatch, effectiveScope, foregroundSchematic, canRefreshAfterFrame, scopeRule, withScope, scopeSetting, sourceAutomatic, compile, compileCached, publish, peek, invalidatePublished, parentOf, subtree, sheetNets, tree, sourceType, projectWide, multichannelNetlist};
+  return {SCOPES, dsu, joinSegments, local, instances, instancesCached, cleanRef, projectChannels, docSuffixes, stripChannelSuffix, channelRefsFor, channelInstance, boardRefs, boardMatch, effectiveScope, foregroundSchematic, canRefreshAfterFrame, scopeRule, withScope, scopeSetting, sourceAutomatic, compile, compileCached, publish, peek, invalidatePublished, parentOf, subtree, sheetNets, tree, sourceType, projectWide};
 })();

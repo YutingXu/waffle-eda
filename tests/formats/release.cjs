@@ -359,10 +359,12 @@ require("../support/async-suite.cjs")(async () => {
       const checked = R.preflight(p, odb, {odbEnabled:true});
       assert.throws(() => R.releaseSync(p, odb, {date, preflight:checked, odbEnabled:false}), /changed since pre-flight/);
       delete globalThis.WaffleRules;
+      WaffleKernelHost.provide("rulesEngine", null);
       const partial = R.preflight(p, set);
       globalThis.WaffleRules = rules;
+      WaffleKernelHost.provide("rulesEngine", rules);
       assert.throws(() => R.releaseSync(p, set, {date, preflight:partial}), /changed since pre-flight/);
-    } finally { globalThis.WaffleNavHost = host; globalThis.WaffleRules = rules; }
+    } finally { globalThis.WaffleNavHost = host; globalThis.WaffleRules = rules; WaffleKernelHost.provide("rulesEngine", rules); }
   }
 
   // Pre-flight belongs to one reviewed project, job and population.

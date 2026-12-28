@@ -545,7 +545,9 @@ interface WaffleModelAPI {
 }
 interface WaffleModelValidator {
   project?: (p: any, ctx: {invalid: () => never; lenient: boolean; normalize: boolean}) => void;
+  definition?: (d: any, ctx: {invalid: () => never; lenient: boolean; normalize: boolean}) => void;
   document?: (d: any, ctx: {invalid: () => never; lenient: boolean; normalize: boolean}) => void;
+  item?: (i: any, d: any, ctx: {invalid: () => never; lenient: boolean; normalize: boolean}) => void;
   afterProject?: (p: any, ctx: {invalid: () => never; lenient: boolean; normalize: boolean}) => void;
 }
 interface WaffleRegionShapeProvider {

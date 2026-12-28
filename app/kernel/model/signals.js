@@ -524,11 +524,11 @@ globalThis.WaffleSignals = (() => {
   }
   const sourceCache = new WeakMap();
   function sourceClasses(board) {
-    const lines = board?.sourceClasses, AR = Host.get("altiumRules");
+    const lines = board?.sourceClasses, AR = Host.get("altiumRules"), arVer = Host.version("altiumRules");
     if (!Array.isArray(lines) || !lines.length || !AR?.classes) return null;
-    const hit = sourceCache.get(lines); if (hit) return hit;
+    const hit = sourceCache.get(lines); if (hit && hit.arVer === arVer) return hit.c;
     let c = null; try { c = AR.classes(lines); } catch { c = null; }
-    if (c) sourceCache.set(lines, c);
+    if (c) sourceCache.set(lines, {arVer, c});
     return c;
   }
   // m[k], made when it is missing: a design may name a net or a class "constructor".
@@ -616,7 +616,7 @@ globalThis.WaffleSignals = (() => {
   const legacyMemo = new WeakMap();
   function fromLegacy(project) {
     // (An index the journal keeps says by its generation when a part changed; without a journal the list's identity does.)
-    const ids = boardsOf(project).flatMap(b => { const I = index(b, project); return [...legacyIdentity({...project, documents: [b]}), I.journal ? I : b.items, I.gen]; }), memo = project && legacyMemo.get(project);
+    const ids = [Host.version("altiumRules"), ...boardsOf(project).flatMap(b => { const I = index(b, project); return [...legacyIdentity({...project, documents: [b]}), I.journal ? I : b.items, I.gen]; })], memo = project && legacyMemo.get(project);
     if (memo && sameList(memo.ids, ids)) return memo.store;
     const store = fromLegacyOf(project);
     if (project) legacyMemo.set(project, {ids, store});
@@ -821,10 +821,12 @@ globalThis.WaffleSignals = (() => {
       catch { hier = null; }
       return hier;
     }
+    const soVer = Host.version("schObjects"), niVer = Host.version("netIntent");
     for (const sheet of project.documents) {
       if (sheet?.kind !== "schematic" || !Array.isArray(sheet.items)) continue;
       const vk = versionKey(sheet, project, o), hit = directiveCache.get(sheet);
       if (hit && vk.key && hit.key === vk.key && hit.items === sheet.items && hit.name === sheet.name &&
+          hit.soVer === soVer && hit.niVer === niVer &&
           (!hit.needsGraph || hit.graph && hit.graph === wireGraph(vk.library))) {
         records.push(...hit.records); issues.push(...hit.issues); continue;
       }
@@ -955,7 +957,7 @@ globalThis.WaffleSignals = (() => {
           mine.push(r);
         }
       }
-      directiveCache.set(sheet, {key: vk.key, items: sheet.items, name: sheet.name, needsGraph, graph, records: mine, issues: bad});
+      directiveCache.set(sheet, {key: vk.key, items: sheet.items, name: sheet.name, soVer, niVer, needsGraph, graph, records: mine, issues: bad});
       records.push(...mine); issues.push(...bad);
     }
     if (!records.length && !issues.length) return EMPTY_DIRECTIVES;
@@ -978,11 +980,11 @@ globalThis.WaffleSignals = (() => {
     const activeRecords = board ? records.filter(r => !r.placed) : records;
     if (!activeRecords.length && !issues.length) return store;
     base ??= JSON.stringify(store);
-    const mode = board ? "pcb" : "sch";
+    const mode = board ? "pcb" : "sch", niVer = Host.version("netIntent");
     const memo = derivedStores.get(store);
-    if (memo && memo.dirs === dirs.stamp && memo.base === base && memo.mode === mode) return memo.out;
+    if (memo && memo.dirs === dirs.stamp && memo.base === base && memo.mode === mode && memo.niVer === niVer) return memo.out;
     const out = derive(store, activeRecords, issues);
-    derivedStores.set(store, {dirs: dirs.stamp, base, mode, out});
+    derivedStores.set(store, {dirs: dirs.stamp, base, mode, niVer, out});
     return out;
   }
   function orientPair(nets, polOf, cmpFn = natural) {
@@ -1053,12 +1055,12 @@ globalThis.WaffleSignals = (() => {
     const input = native ? storeInput(base, undo, recorded ? undo.outer() : null) : base;
     const libraryVersion = recorded ? recorded.library : null;
     const dirs = directives(project, o), I = index(board, project, o), defs = o.defs || defsOf(project, libraryVersion);
-    const cache = board ? models : projectModels, cacheKey = board || project;
+    const cache = board ? models : projectModels, cacheKey = board || project, niVer = Host.version("netIntent");
     const per = cache.get(cacheKey);
     if (per && per.undo === undo && per.base === base && per.input === input && per.dirs === dirs.stamp && per.gen === I.gen &&
-        per.I === I && per.defs === defs && per.libraryVersion === libraryVersion) return per.M;
+        per.I === I && per.defs === defs && per.libraryVersion === libraryVersion && per.niVer === niVer) return per.M;
     const M = build(project, board || null, withDirectives(project, base, board || null, dirs, input), I, defs, !!project?.signals);
-    cache.set(cacheKey, {undo, base, input, dirs: dirs.stamp, gen: I.gen, I, defs, libraryVersion, M});
+    cache.set(cacheKey, {undo, base, input, dirs: dirs.stamp, gen: I.gen, I, defs, libraryVersion, niVer, M});
     return M;
   }
   function build(project, board, store, I, defs, adopted) {
