@@ -14,7 +14,7 @@
 //
 //   WaffleSyncStatus.state()     -> {board, count, forward, reverse, conflicts, ignored, checked}
 //   WaffleSyncStatus.refresh(force) -> Promise<state>
-//   WaffleSyncStatus.hint({board, added, clusters})  the first-import coach card (non-modal)
+//   WaffleSyncStatus.hint({board, added, clusters})  the first-import coach card (non-modal) -> Promise<shown>
 //   WaffleSyncStatus.clusters(doc, defs) -> [{name, ids, box}] groups still outside the outline
 globalThis.WaffleSyncStatus = (() => {
   const A = () => globalThis.Waffle;
@@ -446,34 +446,27 @@ globalThis.WaffleSyncStatus = (() => {
 
   // ------------------------------------------------------------------ first-import hint
   function hintOff() { try { return localStorage.getItem(HINT_KEY) === "off"; } catch { return false; } }
+  // A canvas card (docs/ui-library.md › Canvas cards) in the active pane's stage. It says something and takes no focus.
   function closeHint() {
-    if (!card) return;
-    const c = card; card = null;
-    c.classList.add("is-leaving");
-    setTimeout(() => WaffleToast.notice(null, c), globalThis.WaffleMotion?.duration?.("fast") ?? 140);
+    const inside = card?.contains(document.activeElement);
+    card?.remove(); card = null;
+    if (inside) WaffleShell.focusEditor();
   }
-  function hint(o = {}) {
+  async function hint(o = {}) {
     if (!hasDOM() || hintOff() || !H) return false;
+    const K = await globalThis.WaffleLazy.need("WaffleUIKit"), text = el("p"), link = el("a", "Tools › Component placement › Arrange within board");
+    link.href = "#";
+    link.onclick = async e => { e.preventDefault(); closeHint(); await H.selectDocument(o.board); H.act("arrange-board"); };
+    text.setAttribute("role", "status");
+    text.append("Parts are grouped by their schematic sheet, beside the board. Drag a group by its label to place it, or use ", link,
+      ". Then Place support components puts decoupling capacitors, crystals and terminations next to their pins.");
+    const never = K.checkbox("Don’t show again", {onChange: on => { try { if (on) localStorage.setItem(HINT_KEY, "off"); else localStorage.removeItem(HINT_KEY); } catch {} }});
     closeHint();
-    card = el("section", null, "ui-notice sync-hint"); card.dataset.floating = ""; card.dataset.tone = "accent"; card.setAttribute("role", "status"); card.setAttribute("aria-label", "Placement hint");
-    const head = el("div", null, "sync-hint-head");
-    head.append(el("h2", "New parts are grouped by sheet", "sync-hint-title"));
-    const x = el("button", "×", "ui-close sync-hint-close"); x.type = "button"; x.title = "Close"; x.setAttribute("aria-label", "Close hint"); x.onclick = closeHint;
-    head.append(x);
-    const text = el("p", null, "sync-hint-text");
-    text.append("Parts are grouped by their schematic sheet, beside the board. Drag a group by its label to place it, or use ");
-    const link = el("button", "Tools › Component placement › Arrange within board", "sync-hint-link"); link.type = "button";
-    link.onclick = async () => { closeHint(); await H.selectDocument(o.board); H.act("arrange-board"); };
-    text.append(link, ". Then Place support components puts decoupling capacitors, crystals and terminations next to their pins.");
-    const foot = el("div", null, "sync-hint-actions"), never = el("label", null, "sync-hint-never"), box = el("input", null, "ui-checkbox");
-    box.type = "checkbox"; never.append(box, el("span", "Don't show again"));
-    const ok = el("button", "Got It", "sync-hint-ok ui-button"); ok.type = "button"; ok.dataset.variant = "primary";
-    ok.onclick = () => { if (box.checked) try { localStorage.setItem(HINT_KEY, "off"); } catch {} closeHint(); };
-    box.onchange = () => { try { if (box.checked) localStorage.setItem(HINT_KEY, "off"); else localStorage.removeItem(HINT_KEY); } catch {} };
-    foot.append(never, ok);
-    card.append(head, text, foot);
-    card.addEventListener("keydown", e => { if (e.key === "Escape") { e.stopPropagation(); closeHint(); } });
-    WaffleToast.notice(card);
+    card = K.popover({title: "New parts are grouped by sheet", body: [text], footStart: [never], actions: [K.button("Got it", {variant: "primary", run: closeHint})], onClose: closeHint});
+    card.classList.add("sync-hint");
+    H.canvas().parentElement.append(card);
+    WafflePaneHost.watchCard(card, card, {follow: true});
+    WafflePaneHost.placeCard(card);
     H.redraw?.();
     return true;
   }

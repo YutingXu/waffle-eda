@@ -609,7 +609,7 @@
   "shell/navigation/split-tabs.js|catch": 3,
   "shell/navigation/split-tabs.js|dependency": 7,
   "shell/navigation/sync-status.js|.catch": 1,
-  "shell/navigation/sync-status.js|catch": 6,
+  "shell/navigation/sync-status.js|catch": 5,
   "shell/navigation/sync-status.js|dependency": 8,
   "shell/navigation/view-config.js|catch": 4,
   "shell/navigation/view-config.js|dependency": 4,
