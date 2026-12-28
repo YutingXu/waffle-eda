@@ -1187,6 +1187,8 @@ async function migrationGaps(page) {
       pop.style.cssText = "position:fixed;top:20px;left:20px;max-height:120px;overflow:auto"; document.body.append(pop);
       const at = top(), close = head.querySelector(".ui-close").getBoundingClientRect(); pop.scrollTop = 200;
       res.popoverHead = [pop.scrollTop, top() - at, head.contains(document.elementFromPoint(close.x + close.width / 2, close.y + close.height / 2))];
+      // A control reached backwards with the keyboard stops under the head, not behind it.
+      const back = pop.querySelectorAll("input")[2]; back.focus(); res.popoverHead.push(back.getBoundingClientRect().top >= head.getBoundingClientRect().bottom);
       pop.remove();
     }
     // 26: a popover's and a tool's caption column take labelWidth, as the builder's does.
@@ -1871,14 +1873,16 @@ async function fieldUnits(page) {
     const table = K.el("table", "ui-table"); table.innerHTML = "<tbody><tr><td></td></tr></tbody>"; table.rows[0].cells[0].append(f());
     const option = K.checkbox("Round to"); option.append(f());
     const where = {"property row":K.propRow("Width", f()), "settings row":K.settingRow("Clearance", f()), "table cell":table,
-      "toolbar field":K.toolbar([K.toolbarField("Clearance", f())]), "option row":option};
+      "toolbar field":K.toolbar([K.toolbarField("Clearance", f())]), "option row":option, "dialog body":f()};
     const dialog = WaffleShell.dialog({title:"Units", size:"medium", body:Object.values(where), actions:[{label:"Close", role:"dismiss"}]});
     window.unitsDialog = dialog;
     document.activeElement?.blur(); // the dialog focuses its first field: its caret is not ink
     const r = n => { const b = n.getBoundingClientRect(); return {x:b.left, y:b.top, width:b.width, height:b.height, right:b.right}; };
     return Object.fromEntries(Object.entries(where).map(([k, host]) => {
-      const m = host.querySelector(".ui-field-measure"), input = m.querySelector("input"), unit = m.querySelector(".ui-field-unit"), box = r(m), u = r(unit);
-      return [k, {face:[getComputedStyle(m).borderTopWidth, getComputedStyle(input).borderTopWidth], height:box.height, unitEnd:+(box.right - u.right).toFixed(2),
+      const m = host.matches(".ui-field-measure") ? host : host.querySelector(".ui-field-measure"), input = m.querySelector("input"), unit = m.querySelector(".ui-field-unit"), box = r(m), u = r(unit);
+      input.setAttribute("aria-invalid", "true"); const refused = getComputedStyle(m).borderTopColor; input.removeAttribute("aria-invalid");
+      const swatch = K.el("i"); swatch.style.color = "var(--error)"; host.append(swatch); const error = getComputedStyle(swatch).color; swatch.remove();
+      return [k, {refused:refused === error && refused !== getComputedStyle(m).borderTopColor, face:[getComputedStyle(m).borderTopWidth, getComputedStyle(input).borderTopWidth], height:box.height, unitEnd:+(box.right - u.right).toFixed(2),
         value:{x:box.x + 4, y:box.y + 3, width:24, height:box.height - 6}, unit:{x:u.x, y:box.y + 3, width:u.width, height:box.height - 6}}];
     }));
   });
@@ -1887,7 +1891,7 @@ async function fieldUnits(page) {
   await page.evaluate(() => Promise.all(document.getAnimations().filter(a => a.effect?.getComputedTiming().endTime !== Infinity).map(a => a.finished.catch(() => {}))));
   for (const [k, v] of Object.entries(found)) {
     const [value, unit] = await inkBottoms(page, [v.value, v.unit]);
-    out[k] = {face:v.face, height:v.height, unitEnd:v.unitEnd, baseline:Math.abs(value - unit) <= .5 || `${unit} vs ${value}`};
+    out[k] = {refused:v.refused, face:v.face, height:v.height, unitEnd:v.unitEnd, baseline:Math.abs(value - unit) <= .5 || `${unit} vs ${value}`};
   }
   await page.evaluate(() => window.unitsDialog.close());
   return out;
@@ -2142,7 +2146,7 @@ async function libraryParts(browser, touch) {
       for (const [k, v] of Object.entries(gaps.trailing)) assert.ok(Math.abs(v) <= .5, `the trailing edge: ${k} is ${v} px off`);
       delete gaps.trailing;
       assert.deepEqual(gaps, {nameRow:{overlap:0, x:true, height:true}, help:{stacked:0, stackedError:0, oneColumn:1, lone:0, faces:["11px", true]},
-        height:{free:300, dockedOwn:true}, sizes:{compact:20, dot:8, check:14, mark:16}, stackedCaption:"none", popoverHead:[200, 0, true], labelWidth:{popover:120, tool:160},
+        height:{free:300, dockedOwn:true}, sizes:{compact:20, dot:8, check:14, mark:16}, stackedCaption:"none", popoverHead:[200, 0, true, true], labelWidth:{popover:120, tool:160},
         dimmed:["0.45", "0.45"], wraps:true, icons:[true, true, true], update:["5 commits", "Draft", true, true], emptyMenu:{inMenu:true, menuClosed:true, dialogOpen:true},
         emptySub:{inSub:"Move to", subClosed:true, menuOpen:true, focus:"Move to", dialogOpen:true},
         lead:{narrower:true, x:0, y:true}, bodyRhythm:{sectionRow:12, rowSection:12, sectionSection:12, sectionList:12, listSection:12, rowRow:0},
@@ -2216,7 +2220,7 @@ async function libraryParts(browser, touch) {
     assert.deepEqual(await quietPressed(page), Object.fromEntries(["light", "dark", "hc"].map(p => [p, {anyPlace:true, current:[true, true, true, false], sameFace:true, filled:true, readable:true, ...(p === "hc" ? {} : {segment:true})}])),
       "a pressed quiet button shows the pressed face, readable, in light, dark and high contrast");
     for (const [where, unit] of Object.entries(await fieldUnits(page)))
-      assert.deepEqual(unit, {face:["1px", "0px"], height:28, unitEnd:9, baseline:true}, `a number's unit inside its field in a ${where} (${touch ? "touch" : "desktop"})`);
+      assert.deepEqual(unit, {refused:true, face:["1px", "0px"], height:28, unitEnd:9, baseline:true}, `a number's unit inside its field in a ${where} (${touch ? "touch" : "desktop"})`);
     for (const [check, off] of await emptyStates(page)) assert.ok(Math.abs(off) <= .5, `empty state: ${check} is ${off} px off (${touch ? "touch" : "desktop"})`);
     for (const [check, off] of await managerLayouts(page)) assert.ok(Math.abs(off) <= .5, `manager layout: ${check} is ${off} px off (${touch ? "touch" : "desktop"})`);
     if (touch) await touchTargets(page);
