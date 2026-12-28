@@ -1,6 +1,6 @@
 # Instructions for coding agents
 
-These rules apply to every agent and tool. [HANDOFF.md](HANDOFF.md) has the code conventions, the project ownership API and the build commands.
+These rules apply to every agent and tool. The [user guide](docs/README.md) covers editor features and [CONTRIBUTING.md](CONTRIBUTING.md) describes the clean-room policy.
 
 ## Work as asked
 
@@ -57,6 +57,15 @@ The kernel has eight levels. **Calls go down or stay on the level, never up.**
 - Some older code still calls upward. Do not add to it. The way out is to move what both sides need down, or to let the upper side register or hand in a value.
 - **Keep page code out of headless code.** A script that MCP or a worker loads may not use the UI, preferences, browser storage or the DOM. Put that part in the feature's `-ui.js`, or let the caller pass the value in.
 - The design rule check and the live refill keep separate workers on purpose.
+- Write editor modules as plain JavaScript; globals use a strict-mode IIFE. Keep startup work in `app/index.html` small and load optional modules through `app/lazy.js` (`scripts/startup-budget.sh --static`). Commands and default keys live in each package's `commands.json` (`app/shell/commands-keymap/commands.json` for the shell); after editing one, run `python3 scripts/command_rows.py` and `python3 scripts/gen-shortcuts.py`.
+- The macOS, Linux and Windows hosts live in `native/`. Keep the app in the main frame and the extension sandbox in its subframe, routing writes through the existing edit and permission checks ([Extensions](docs/extensions.md), [MCP and CLI](docs/mcp-and-cli.md)).
+
+## Project ownership
+
+- Call `WaffleProjectSession.capture(host, options)` before asynchronous work and check the returned predicate after the last wait, before applying the result (`document: true`, `revision: true`, `draft: false` to follow draft switches, `object: false` when re-reading the project). Use `holdDraft(host, id)` for editors that survive Undo, `hold(host, id)` for project-wide work, and `whenLeft(host, stop)` to close when the active project or draft is left.
+- Use `WaffleProjectSession.command(host)` to bind edits to the requesting document (`ctx.isCurrent()`, `ctx.editDocument(doc, fields, fn)`; pass `{live: true}` only for tools that re-read targets after Undo). Call `WaffleNavHost.putMoveBack()` before reading the whole board during a held move.
+- `WaffleRevisionRecord` owns revision identity, validation and the edit lock (`draftState`, `sameDraft`, `sameState`, `workingCopies`); `WaffleRevisionStore` owns snapshots and transitions ([format 2 revisions](docs/format-2.md#board-revisions)).
+- Use `WaffleProjectSelection.resolve` for placement revisions and variants, `Waffle.boardSelection` / `WaffleOutputJobs.selection` for output targets, and `Waffle.variants.current(project)` (returns the active variant object, or `null` for the base design).
 
 ## While you change code
 
@@ -88,6 +97,7 @@ The kernel has eight levels. **Calls go down or stay on the level, never up.**
 - Read the program's own result and exit code, not a pipe's.
 - If `node` is missing, install the pinned one with `scripts/ci/install-node.sh`.
 - Run app and browser tests in the background. Do not take the owner's screen or keyboard.
+- Core sanity checks run with `node tests/run.cjs`; platform build commands are in [README.md](README.md#build-from-source) and runner details (`scripts/ci-local.sh`, `scripts/ci-linux.sh`, `scripts/test-jsc.sh`) are in [docs/ci.md](docs/ci.md). Note that `scripts/ci-local.sh` omits Chromium integration and dialog geometry suites, and Node-only suites need a named skip under `scripts/test-jsc.sh`.
 
 Before you hand over, merge current `main` into the branch and run on the result:
 

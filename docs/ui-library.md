@@ -57,7 +57,7 @@ panel.append(K.section("Links", {actions:[K.iconButton("plus", "Add link", {run:
   K.row({title:"Datasheet p. 12", icon:"book", detail:"Rev C", meta:"PDF"})));
 ```
 
-Eager modules have only a few hundred bytes of startup headroom (`tests/maintenance/startup-budget.py`). They should use the classes directly or load the kit on first use.
+Eager modules share a strict startup budget (`scripts/startup-budget.sh --static`). They should use the classes directly or load the kit on first use.
 
 **Other documents.** A [tool surface](#tool-surface) can be torn off into its own window, which moves its live DOM into another document. Code that can run inside a tool creates nodes in that document and reads state from it: the builders that make nodes take a `doc` option (`K.field({…, doc})`, `K.iconButton(icon, label, {doc})`, `WaffleUI.nativeButton(text, run, cls, title, {doc})`, `WaffleShell.dialog({…, doc})`), and a tool gets its document and window from `ctx.doc()` and `ctx.win()`. Read `element.ownerDocument` at each use instead of keeping it, and test nodes with `nodeType`, not `instanceof`. `WaffleHostDocuments` lists the open documents and tells shared services when one is attached or detached.
 
