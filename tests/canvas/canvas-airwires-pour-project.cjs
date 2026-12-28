@@ -28,7 +28,11 @@ const defs = new Map();
 PP.apply(d, defs, {project: p});
 assert.ok(d.pcbDrawing.pours.some(r => r.links?.length > 1), "the pour links copper (a linked pour)");
 assert.equal(PP.inspectCopper(d, defs, {project: p}).state, "current", "poured with the project's rules");
-assert.equal(PP.inspectCopper(d, defs).state, "stale", "read without the project, the pour is stale (what the test guards against)");
+assert.equal(PP.inspectCopper(d, defs).state, "current", "detached read of an unchanged board keeps its pour connections");
+{
+  const wide = {...p, rules: {...p.rules, list: p.rules.list.map(r => r.type === "clearance" ? {...r, gap: .8} : r)}};
+  assert.equal(PP.inspectCopper(d, defs, {project: wide}).state, "stale", "a rule change in the project marks the pour stale when project is passed");
+}
 
 const ctx = new Proxy({}, {get: (t, k) => t[k] ?? (() => {})});
 const view = WaffleCanvas.create({isConnected: true, getContext: () => ctx, getBoundingClientRect: () => ({width: 400, height: 300})}), I = view.internals();

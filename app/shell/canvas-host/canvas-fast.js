@@ -270,7 +270,7 @@ globalThis.WaffleCanvasFast = (() => {
       if (doc.kind === "pcb" && opts.showUnrouted) I.airwireConnectivity(doc, defs);
     }
     const key = keyOf(I, doc, defs, opts, undefined, frame), sel = selOf(opts);
-    const view = pourView(doc), cam = I.cam(), copper = pourDamage(e.pourView, view, Math.abs(cam[2] * cam[6]));
+    const view = pourView(doc, frame), cam = I.cam(), copper = pourDamage(e.pourView, view, Math.abs(cam[2] * cam[6]));
     if (!copper) return false;
     if (resized) {
       // Only the view's size changed: the camera, the presentation, the selection and the copper are the copy's.
@@ -293,9 +293,9 @@ globalThis.WaffleCanvasFast = (() => {
     return true;
   }
   const sameSet = (a, b) => { if (a.size !== b.size) return false; for (const x of a) if (!b.has(x)) return false; return true; };
-  // The poured copper a board frame shows, and the boxes where it changed since a copy (pcb-pours.js
+  // The poured copper a board frame shows, and the boxes where it changed since a copy (pour-paint.js
   // view, viewDamage); null: repaint the whole frame.
-  const pourView = doc => doc.kind === "pcb" ? globalThis.WafflePourPaint?.view?.(WaffleCopper.regions(doc)) ?? null : null;
+  const pourView = (doc, frame) => doc.kind === "pcb" ? globalThis.WafflePourPaint?.view?.(frame ? frame.pours || [] : WaffleCopper.regions(doc)) ?? null : null;
   function pourDamage(a, b, k) {
     if (!a && !b) return [];
     return a && b ? globalThis.WafflePourPaint?.viewDamage?.(a, b, k) ?? null : null;
@@ -516,7 +516,7 @@ globalThis.WaffleCanvasFast = (() => {
     if (old && old.under !== under) freeUnder(old);
     for (const e of s.copies.values()) freeUnder(e);
     // The key is taken after drawing: drawing may have settled the airwires or the pour state.
-    s.copies.set(doc, {canvas: copy, key: key || keyOf(I, doc, defs, opts, undefined, frame), pourView: pourView(doc), rev: c.rev, pending: null, maxCount: count, minCount: count, sel: selOf(opts), state,
+    s.copies.set(doc, {canvas: copy, key: key || keyOf(I, doc, defs, opts, undefined, frame), pourView: pourView(doc, frame), rev: c.rev, pending: null, maxCount: count, minCount: count, sel: selOf(opts), state,
       dash: ctx.getLineDash?.() || [], hits: 0, at: now(), lod: I.lodUsed, order: I.orderUsed, under});
     while (s.copies.size > 2) { const k = s.copies.keys().next().value; free(s.copies.get(k)); s.copies.delete(k); }
   }

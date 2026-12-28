@@ -1286,7 +1286,7 @@ globalThis.WaffleFolderProject = (() => {
         const snapshot = JSON.parse(JSON.stringify(settings));
         const pending = new Set([...(unverified || []),...ids.filter(id=>stale.has(id))]);
         if (pending.size) WaffleCopper.setUnverified(snapshot.pcbDrawing,[...pending]);
-        const copperBases = current.length ? [...engine.savedBases(doc,drawing.pourSignatures,current)] : [];
+        const copperBases = current.length ? [...engine.savedBases(doc,drawing.pourSignatures,current,drawing.pourBoardSignatures)] : [];
         captured.set(doc.id,{doc,stamp,change:{settings:snapshot,copperBases}});
       }
       return captured;

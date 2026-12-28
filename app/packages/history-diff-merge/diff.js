@@ -1105,7 +1105,7 @@ globalThis.WaffleDiff = (() => {
     return out;
   }
   // pcbDrawing apart from the copper and what is derived from it (signatures over that copper).
-  const POUR_DERIVED = new Set(["pours", "pourSignatures", "pourSignatureVersion", "importedPourSignature"]);
+  const POUR_DERIVED = new Set(["pours", "pourSignatures", "pourBoardSignatures", "pourSignatureVersion", "importedPourSignature"]);
   function drawingRest(d) {
     if (!plain(d)) return d ?? null;
     const out = {};
