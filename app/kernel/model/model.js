@@ -1397,7 +1397,7 @@ globalThis.Waffle = (() => {
     function drawnBelow(def,placed){
       if(def?.turnedOver===true||placed==="Top")return !!def?.turnedOver;
       // A component that came from a library has a state.
-      const read=!def?.state&&/^(PCB|KiCad|EasyEDA|Eagle) footprints$/.test(def?.category||""),faces=facing(def)==="Bottom";
+      const read=!def?.state&&(def?.source?.kind==="pcb-import"||!!def?.sourceRecord||/^(PCB|KiCad|EasyEDA|Eagle) footprints$/.test(def?.category||"")),faces=facing(def)==="Bottom";
       return placed?read||faces:faces&&(!!def.mirrorOf||read&&def.turnedOver!==false);
     }
     // Where the parts of a project have its definitions: the side and board of each that is no mirror, and the way to it.
@@ -1421,11 +1421,12 @@ globalThis.Waffle = (() => {
     const DRAWN={"Mechanical 13":"Mechanical 14","Mechanical 15":"Mechanical 16","Mechanical 17":"Mechanical 18"};
     for(const [a,b] of Object.entries(DRAWN))DRAWN[b]=a;
     function mechanicalTwin(def,names){
-      if(def.category!=="PCB footprints")return name=>DRAWN[name]||name;
-      const word=/bottom|bot(?![a-z])|top/i,plain=(name,swap)=>name.replace(word,w=>/^t/i.test(w)!==swap?"top":"bottom").toLowerCase();
-      const sided=Object.entries(names||{}).filter(([,name])=>word.test(name)),at=new Map(sided.map(([k,name])=>[plain(name,false),k]));
+      const word=/bottom|bot(?![a-z])|top/i,sided=Object.entries(names||{}).filter(([,name])=>word.test(name));
+      if(def.category!=="PCB footprints"&&!sided.length)return name=>DRAWN[name]||name;
+      const plain=(name,swap)=>name.replace(word,w=>/^t/i.test(w)!==swap?"top":"bottom").toLowerCase();
+      const at=new Map(sided.map(([k,name])=>[plain(name,false),k]));
       const twins=new Map(sided.map(([k,name])=>[k,at.get(plain(name,true))||k]));
-      return name=>twins.get(name)||name;
+      return name=>twins.get(name)||(def.category==="PCB footprints"?name:DRAWN[name]||name);
     }
     // def => the definition as a library holds it, drawn for the top. A board of another program has the footprints of its
     // bottom parts as they lie there.
@@ -2597,6 +2598,8 @@ globalThis.Waffle = (() => {
     function keepout(v){
       if(v.keepoutRestrictions!=null&&(!Number.isInteger(v.keepoutRestrictions)||v.keepoutRestrictions<0||v.keepoutRestrictions>31))invalid();
       if(v.planeVoid!=null&&typeof v.planeVoid!=="boolean")invalid();
+      if(v.mcadZ!=null&&(!Array.isArray(v.mcadZ)||v.mcadZ.length!==2||!xy(v.mcadZ[0])||(v.mcadZ[1]!=null&&!xy(v.mcadZ[1]))))invalid();
+      if(v.mcadVolume!=null&&typeof v.mcadVolume!=="boolean")invalid();
     }
     function sourceText(v){
       const box=v.sourceTextBox,group=box?.letterSet;
@@ -2663,6 +2666,7 @@ globalThis.Waffle = (() => {
           !Array.isArray(b.rings)||b.rings.length>257)invalid();
         if(b.color!=null&&(!Number.isInteger(b.color)||b.color<0||b.color>0xffffff))invalid();
         if(b.opacity!=null&&(!xy(b.opacity)||b.opacity<0||b.opacity>1))invalid();
+        if(b.footprintModel!=null&&typeof b.footprintModel!=="boolean")invalid();
         for(const ring of b.rings){
           if(!Array.isArray(ring)||ring.length<3||ring.length>20000)invalid();
           points(ring);
@@ -2835,6 +2839,8 @@ globalThis.Waffle = (() => {
     }
     function validPartChoices(list){if(!Array.isArray(list)||list.length>50||list.some(c=>!obj(c)||!str(c.mpn)||!c.mpn.trim()))invalid();if(globalThis.WafflePartChoices)try{WafflePartChoices.validate(list);}catch{invalid();}}
     for(const d of scoped?[]:p.library){identity(d);defs.set(d.id,d);if(!str(d.name)||(!d.symbol&&!d.footprint&&!(Array.isArray(d.footprints)&&d.footprints.length)))invalid();if(d.mirrorOf!=null&&!str(d.mirrorOf))invalid();
+      if(d.turnedOver!=null&&typeof d.turnedOver!=="boolean")invalid();
+      if(d.modelTurned!=null&&typeof d.modelTurned!=="boolean")invalid();
       if(d.activeFootprint!=null&&!str(d.activeFootprint))invalid();
       if(d.pinMap!=null){if(!obj(d.pinMap)||Array.isArray(d.pinMap))invalid();for(const [k,v] of Object.entries(d.pinMap)){if(!str(k)||!Array.isArray(v)||v.some(x=>!str(x)))invalid();}}
       if(d.models!=null&&(!Array.isArray(d.models)||d.models.some(m=>!obj(m))))invalid();

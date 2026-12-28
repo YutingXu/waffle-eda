@@ -333,7 +333,8 @@ globalThis.WaffleGeometryMaterial = (() => {
   const CLEAR = 2 * TOL, CLEARED = 4 * CLEAR;
   function cleared(cut, sides) {
     const near = cut.r ? sides.map(s => spacing(cut.at, s)).filter(d => d >= cut.r - CLEAR && d <= cut.r + TOL) : [];
-    return near.length ? rimOf(circle(cut.at, Math.min(...near) - CLEAR)) : cut;
+    const r = near.length ? Math.min(...near) - CLEAR : 0;
+    return r > TOL ? rimOf(circle(cut.at, r)) : cut;
   }
   // Does a filled contour come within TOL of a rim: a contour, or one side of it?
   function reaches(cut, rim) {
@@ -419,6 +420,9 @@ globalThis.WaffleGeometryMaterial = (() => {
       arcs.push({arc: a, cx: a.center[0], cy: a.center[1], r0: r0 * r0, r1: r1 * r1, chords: null});
     }
     if (!arcs.length) return area;
+    const arcTree = arcs.length > 16 && G.WaffleSpatial?.create
+      ? G.WaffleSpatial.create(arcs, e => { const r = e.arc.radius + slack; return [e.cx - r, e.cy - r, e.cx + r, e.cy + r]; })
+      : null;
     const arcChords = entry => {
       if (entry.chords) return entry.chords;
       const pts = curves().project([entry.arc], TOL), list = [];
@@ -428,12 +432,13 @@ globalThis.WaffleGeometryMaterial = (() => {
       return (entry.chords = list);
     };
     const arcOf = ({a, b}) => {
-      for (let i = 0; i < arcs.length; i++) {
-        const e = arcs[i], da = (a[0] - e.cx) ** 2 + (a[1] - e.cy) ** 2;
+      const x0 = Math.min(a[0], b[0]), y0 = Math.min(a[1], b[1]), x1 = Math.max(a[0], b[0]), y1 = Math.max(a[1], b[1]);
+      const candidates = arcTree ? arcTree.query([x0 - slack, y0 - slack, x1 + slack, y1 + slack]) : arcs;
+      for (let i = 0; i < candidates.length; i++) {
+        const e = candidates[i], da = (a[0] - e.cx) ** 2 + (a[1] - e.cy) ** 2;
         if (da < e.r0 || da > e.r1) continue;
         const db = (b[0] - e.cx) ** 2 + (b[1] - e.cy) ** 2;
         if (db < e.r0 || db > e.r1) continue;
-        const x0 = Math.min(a[0], b[0]), y0 = Math.min(a[1], b[1]), x1 = Math.max(a[0], b[0]), y1 = Math.max(a[1], b[1]);
         const list = arcChords(e);
         for (let k = 0; k < list.length; k++) {
           const c = list[k];

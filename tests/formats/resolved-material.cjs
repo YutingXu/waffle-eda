@@ -484,5 +484,10 @@ for (const center of copies) for (const side of ["Top", "Bottom"])
   for (const s of outline) if (s.kind === "arc" && s.c[1]) [s.start, s.end, s.ccw] = [s.end, s.start, false];
   const [notched] = M.profile(outline, [[[18,-1],[22,-1],[22,4],[18,4]]]);
   assert.equal(notched.outer.filter(e => e.kind === "arc" && e.radius === 3).length, 4);
+  // Regression: a circular cut with radius <= CLEAR (0.002 mm) near an edge must never produce negative/zero-radius arcs.
+  const tinyCarved = M.carve([{outer: box(0, 0, 10, 10), holes: []}], [circle(0.001, 5, 0.001)]);
+  for (const island of tinyCarved) for (const loop of [island.outer, ...island.holes]) for (const seg of loop) {
+    if (seg.kind === "arc") assert.ok(seg.radius > 0, "carve must not emit non-positive arc radius: " + seg.radius);
+  }
 }
 console.log("Resolved material: authored fabrication, native bytes, independent STEP cap and viewer triangles, slots and physical depth, unknown span, panel repeats");

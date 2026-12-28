@@ -724,4 +724,27 @@ for(const separation of ["vscore","mousebite"]) {
     }
   }finally{globalThis.WafflePanel=P;delete globalThis.document;delete globalThis.WaffleNavCommon;localStorage.removeItem("atrium.fabProfiles.v1");}
 }
+// ---- UX regressions: tooling-hole error matches UI controls; stack-difference warning uses unit-aware lengths ----
+{
+  const {p,b,d}=withPanel({rows:1,cols:1});
+  d.panel.rails={top:true,bottom:true,left:false,right:false,width:2};
+  d.panel.tooling={enabled:true,diameter:3,inset:5};
+  const err=P.layout(p,d).errors.find(e=>/tooling holes do not fit/.test(e.message))?.message;
+  assert.ok(err,"narrow rail triggers tooling hole error");
+  assert.doesNotMatch(err,/inset/i,"tooling error must not tell user to change a non-existent inset control");
+  assert.match(err,/diameter or the rail width/,"tooling error points to actual UI controls");
+  const s=WaffleStackup.preset(4);
+  const d1=s.layers.find(l=>l.name==="Dielectric 1"),d3=s.layers.find(l=>l.name==="Dielectric 3");
+  d1.thickness=0.3;d3.thickness=0.2;b.stackup=s;
+  const flipped=P.create(p,{rows:1,cols:2,cells:{"0,1":{mirror:true}}});
+  const warn=P.check(p,flipped).items.find(i=>i.code==="stack-difference");
+  assert.ok(warn,"asymmetric flipped board emits stack-difference warning");
+  assert.doesNotMatch(warn.message,/\bum\b/,"stack-difference must not hardcode ASCII um");
+  assert.match(warn.message,/0\.3 mm.*0\.2 mm/,"mm message formats layer thickness");
+  assert.match(Waffle.units.told(warn,"message","mil"),/mil.*mil/,"mil mode formats layer thickness in mil");
+  // Bottom-only (all-flipped) panel orderNotes reports "bottom", not "top and bottom".
+  const botOnly=withPanel({rows:1,cols:2,cells:{"0,0":{mirror:true},"0,1":{mirror:true}}});
+  for(const i of botOnly.b.items)if(i.kind==="part")i.layer="Top";
+  assert.match(P.orderNotes(botOnly.p,botOnly.d).text,/Assembly sides:\s+bottom, /,"all-flipped panel orderNotes reports bottom-only assembly");
+}
 console.log("PASS panel: layout, profile, embedded array, Gerber/drill/PnP (gerber-check), V-score, mixed boards, check, order notes, jobs, STEP");

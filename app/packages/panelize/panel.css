@@ -16,6 +16,7 @@
 .panel-preview .pv-tab {fill:color-mix(in srgb,var(--canvas-bg) 60%,var(--on-primary));stroke:none}
 .panel-preview .pv-tab.is-manual {fill:var(--accent)}
 .panel-preview .pv-board path {fill:color-mix(in srgb,var(--canvas-bg) 76%,var(--ok-mark));fill-opacity:.75;stroke:var(--ok-mark);stroke-width:.35}
+.panel-preview .pv-board.is-flipped path {fill:color-mix(in srgb,var(--canvas-bg) 74%,var(--warn-mark));stroke:var(--warn-mark);stroke-dasharray:1.4 .6}
 .panel-preview .pv-board text {fill:var(--on-primary);fill-opacity:.9;font-family:var(--mono)}
 .panel-preview .pv-board {cursor:default;outline:none}
 .panel-preview .pv-board:hover path,.panel-preview .pv-board:focus-visible path {fill-opacity:.95}

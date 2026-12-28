@@ -424,12 +424,14 @@ globalThis.WaffleFormat2Model = (() => {
   }
   const itemEnvelope = new Set([...SOURCE_ITEM, "id", "kind", "order"]); // What an item record keeps outside its value, or not at all.
   const placedEnvelope = new Set([...itemEnvelope, "x", "y"]); // One with a point keeps it as at.
-  function itemRecord(item, owner, order, state, prior) {
+  const hasModelPayload = m => object(m) && (typeof m.stepText === "string" || typeof m.zlib === "string" || typeof m.sha256 === "string" || object(m.model));
+  function itemRecord(item, owner, order, state, prior, blobs) {
     if (tableItem(item) && Array.isArray(item.widget.state.rows)) fail("A full table needs its guarded native schematic records.");
     if (!item || typeof item.id !== "string" || !item.id || !ITEM_KINDS.has(item.kind)) fail("Invalid editor item identity.");
     const hasPoint = !["image", "imageMarkup"].includes(item.kind) && Number.isFinite(item.x) && Number.isFinite(item.y);
     const out = fields(item, hasPoint ? placedEnvelope : itemEnvelope);
     let kind = item.kind;
+    if (kind === "part" && state && hasModelPayload(out.model3d)) out.model3d = modelLink(out.model3d, state, blobs);
     if (kind === "offsheet" && out.io === "unspecified") delete out.io;
     if (kind === "imageMarkup") {
       // The markup editor already supplies oriented UV integer coordinates and widths.
@@ -514,6 +516,7 @@ globalThis.WaffleFormat2Model = (() => {
       return {...body, kind: "textframe", text: tex, math: true, ...(em === undefined ? {} : {size: U.mm(em)})};
     }
     if (["richtext", "widget", "calculation"].includes(record.kind)) return {...value, kind: "textframe", text: value.text ?? ""};
+    if (record.kind === "part" && object(value.model3d)) restoreModel(value.model3d, options);
     if (record.kind === "image") {
       value.asset = imageRef(record.asset);
       const src = options.renderAsset?.(value.asset, value.id);
@@ -688,7 +691,7 @@ globalThis.WaffleFormat2Model = (() => {
           yield {...itemRecord(packed.item,doc.id,rank,state),kind:"notebookTable"};
           yield* packed.parts;
         } else {
-          const row = itemRecord(item,doc.id,rank,state);
+          const row = itemRecord(item,doc.id,rank,state,undefined,blobs);
           if (row.kind === "polygon" && unverified.has(row.id)) delete row.copperBasis;
           yield row;
         }
@@ -861,8 +864,8 @@ globalThis.WaffleFormat2Model = (() => {
         }
         for (const id of previous?.keys() ?? []) removed.add(id);
       }
-      const inline = !item.asset && item.kind === "image" && /^data:image\/[^,]+,.+/.test(item.src || "");
-      const edited = itemRecord(item, base.header.id, order, inline ? state : null, prior);
+      const inline = !item.asset && item.kind === "image" && /^data:image\/[^,]+,.+/.test(item.src || "") || item.kind === "part" && hasModelPayload(item.model3d);
+      const edited = itemRecord(item, base.header.id, order, inline ? state : null, prior, blobs);
       let row = edited;
       if (prior && !previousTable && !base.isOpaque(item.id)) {
         const source = projectedRecord(base, item.id, prior);
@@ -1146,7 +1149,7 @@ globalThis.WaffleFormat2Model = (() => {
     const metadata = V.encode(extra);
     const settings = {kind: "blockSettings", id: allocate(), value: metadata, size: V.encode(block.size, "points")};
     const items = block.items.map((item, index) => itemRecord(item.id ? item : {...item, id: allocate()},
-      id, order[index], state));
+      id, order[index], state, undefined, blobs));
     const libraryRows = block.library.map(definition => {
       const file = createLibrary(definition, {state, blobs});
       return {kind: "blockLibrary", id: allocate(),

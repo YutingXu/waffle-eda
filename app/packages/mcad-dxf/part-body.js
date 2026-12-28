@@ -9,10 +9,7 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../../
 // symbol's or footprint's, or a Height parameter). An estimate from the package name is not a height here.
 globalThis.WafflePartBody = (() => {
   function parseLength(v) {
-    if (typeof v === "number") return v > 0 && v < 1000 ? v : null;
-    const m = /^\s*([0-9]*\.?[0-9]+)\s*(mm|mil|mils|in|inch|")?\s*$/i.exec(String(v ?? ""));
-    if (!m) return null;
-    const n = +m[1], u = (m[2] || "mm").toLowerCase(), mm = u === "mm" ? n : u.startsWith("mil") ? n * 0.0254 : n * 25.4;
+    const mm = typeof v === "number" ? v : globalThis.Waffle?.units?.parse?.(v, "mm");
     return mm > 0 && mm < 1000 ? mm : null;
   }
   const HEIGHT_KEYS = ["HEIGHT", "COMPONENT HEIGHT", "BODY HEIGHT", "MAX HEIGHT", "3D HEIGHT", "PACKAGE HEIGHT"];
@@ -33,17 +30,30 @@ globalThis.WafflePartBody = (() => {
     const def = globalThis.WafflePCBAppearance?.readDefinition(defs, i.def, doc, i) ?? defs.get(i.def), fp = footprint(def);
     if (!fp) return null;
     const {altDef, item} = modelPart(project, doc, i, defs, variant), altFp = altDef ? footprint(altDef) : null, own = !altDef && !!i.bodies3d?.length;
-    const records = altDef ? altFp?.bodies3d : own ? i.bodies3d : fp.bodies3d, defM3 = altDef ? altDef.model3d || altFp?.model3d || null : def.model3d || fp.model3d;
+    const ownM3 = (d, f) => (!d?.footprint || f === d.footprint ? d?.model3d : null) || f?.model3d || null;
+    const records = altDef ? altFp?.bodies3d : own ? i.bodies3d : fp.bodies3d, defM3 = altDef ? ownM3(altDef, altFp) : ownM3(def, fp);
     const mDef = altDef || def, m3 = records?.length ? null : W.pcbMirror.modelOn(item, mDef, defM3, defs);
+    const fpOwned = own && i.bodies3d.some(b => b.type === "step") && i.bodies3d.every(b => b.type !== "step" || b.footprintModel === true);
     return {def, fp, item, altDef, altFp, mDef, records: records?.length ? records.filter(b => b?.hidden !== true) : null, own,
-      owners: altDef ? [altFp] : own ? [doc, fp] : [fp], defM3, m3, models: modelsOf(item, m3, defM3, altFp || fp)};
+      owners: altDef ? [altFp] : own ? (fpOwned ? [fp] : [doc, fp]) : [fp], defM3, m3, models: modelsOf(item, m3, defM3, altFp || fp)};
+  }
+  // Normalized iterable list of resolved 3D model entries for a bodySource.
+  function resolvedModels(source) {
+    if (!source) return [];
+    if (Array.isArray(source.models) && source.models.length) return source.models.filter(Boolean);
+    if (Array.isArray(source.models3d) && source.models3d.length) return source.models3d.filter(Boolean);
+    return source.m3 ? [source.m3] : [];
   }
   // The STEP file a body record names, in its owners' catalogues ([Map id -> asset]): {asset, at: which of them}, or null.
   // An entry that shares a file (assetId) which is not there gives {named}, the entry.
-  function bodyAsset(files, id) {
+  // idOrBody may be a modelId string or a body record ({modelId, footprintModel}); footprintModel resolves against the
+  // footprint catalogue only (last owner when [doc, fp]) so doc.bodyModels cannot shadow Format-2 native footprint assets.
+  function bodyAsset(files, idOrBody) {
+    const id = typeof idOrBody === "string" ? idOrBody : idOrBody?.modelId;
+    const fpOnly = typeof idOrBody === "object" && idOrBody?.footprintModel === true && files.length > 1;
     let named = null;
-    for (const [at, assets] of files.entries()) {
-      const a = assets.get(id), asset = a?.assetId ? assets.get(a.assetId) : a;
+    for (let at = fpOnly ? files.length - 1 : 0; at < files.length; at++) {
+      const assets = files[at], a = assets.get(id), asset = a?.assetId ? assets.get(a.assetId) : a;
       if (asset) return {asset, at};
       named = a || named;
     }
@@ -54,12 +64,32 @@ globalThis.WafflePartBody = (() => {
     const made = new Map();
     return owner => { if (!made.has(owner)) made.set(owner, new Map((owner?.bodyModels || []).map(a => [a.id, a]))); return made.get(owner); };
   }
-  // The STEP text of a part's model: inline, or stored once in project.blobs (format 1.4) by its SHA-256.
-  const modelText = (project, m3) => [m3?.stepText, project?.blobs?.[m3?.sha256]?.stepText].find(t => typeof t === "string") ?? null;
+  // The STEP text of a part's model: inline, in project.blobs (format 1.4), or via WaffleLibraryStore.
+  const modelText = (project, m3) => [m3?.stepText, project?.blobs?.[m3?.sha256]?.stepText, globalThis.WaffleLibraryStore?.stepTextOf?.(project, m3)].find(t => typeof t === "string") ?? null;
   // A model's file that KiCad finds through a folder of its own (kicad-records.js modelPath), "${KICAD10_3DMODEL_DIR}/R.3dshapes/R.step", for
   // a slot (a model3d, or a row of a catalogue) that holds no file itself; "" for any other. kicad-models.js opens it.
-  const linkOf = slot => !slot || slot.model || slot.sha256 || slot.assetId || typeof slot.stepText === "string" || typeof slot.zlib === "string" ? "" :
-    slot.link || (/^\$\{\w+\}\//.test(slot.file) ? slot.file : "");
+  const normLink = s => String(s || "").replace(/\\/g, "/");
+  const linkOf = slot => {
+    if (!slot || slot.model || slot.sha256 || slot.assetId || typeof slot.stepText === "string" || typeof slot.zlib === "string") return "";
+    if (slot.link) return normLink(slot.link);
+    const f = normLink(slot.file);
+    return /^\$\{\w+\}\//.test(f) ? f : "";
+  };
+  const isProjectLink = link => /^\$\{KIPRJMOD\}\//i.test(normLink(link));
+  // Copy model3d (including any footprint bodyModels referenced by model3d.more) from one definition onto another.
+  function cloneModels(fromDef, toDef) {
+    if (!fromDef || !toDef) return;
+    const clone = v => JSON.parse(JSON.stringify(v));
+    const srcM3 = fromDef.model3d ?? fromDef.footprint?.model3d;
+    if (srcM3 != null && toDef.model3d == null) toDef.model3d = clone(srcM3);
+    const more = (toDef.model3d ?? toDef.footprint?.model3d)?.more, srcModels = fromDef.footprint?.bodyModels;
+    if (Array.isArray(more) && more.length && Array.isArray(srcModels) && srcModels.length && toDef.footprint) {
+      const dst = toDef.footprint.bodyModels ||= [], have = new Set(dst.map(m => m?.id));
+      const want = new Set(more.map(m => m?.modelId).filter(Boolean));
+      for (const m of srcModels) if (want.has(m.id) && m.assetId) want.add(m.assetId);
+      for (const m of srcModels) if (want.has(m.id) && !have.has(m.id)) { dst.push(clone(m)); have.add(m.id); }
+    }
+  }
   // The poses of the other models of a footprint when its first one, `from`, stands as `to`: they go along with it.
   function along(from, to) {
     const same = ["offset", "rotation"].every(k => [0, 1, 2].every(i => (from[k]?.[i] || 0) === (to[k]?.[i] || 0)));
@@ -96,7 +126,8 @@ globalThis.WafflePartBody = (() => {
   // The note of an Altium file for such a one; whose: "A component's".
   const omitted = (slot, whose, corrupt) => linkOf(slot) ? "The 3D model " + linkOf(slot) + " " + lacking(slot) : whose + " STEP model payload was " + (corrupt ? "corrupt" : "unavailable") + " and omitted.";
   // The stored object that holds a model (one of source.models) as the scene reads it: its text, or the packed bytes of a file that is not UTF-8.
-  function fileHolder(project, {item, defM3}, m3) {
+  function fileHolder(project, src, m3 = src.m3) {
+    const {item, defM3} = src;
     const text = modelText(project, m3), holds = m => m && (text != null ? m.stepText === text : m.zlib && m.zlib === m3.zlib);
     return [project?.blobs?.[m3.sha256], m3.holder, item.model3d, defM3, m3].find(holds);
   }
@@ -169,7 +200,7 @@ globalThis.WafflePartBody = (() => {
       const own = part.layer === "Bottom" ? "Bottom" : "Top";
       for (const raw of s.records || []) {
         const b = globalThis.Waffle.pcbMirror.bodyOn(part, raw);
-        const e = b.type === "step" ? read(bodyAsset(s.owners.map(files), b.modelId)?.asset) : null;
+        const e = b.type === "step" ? read(bodyAsset(s.owners.map(files), b)?.asset) : null;
         stands(b.side === "Bottom" ? "Bottom" : "Top", e ? top(e, [0, 0, b.dz], b.rotation, b.scale) : b.maxZ);
       }
       for (const m of s.models || []) if (m.hidden !== true) {
@@ -201,5 +232,141 @@ globalThis.WafflePartBody = (() => {
     for (const [reason, parts] of missed) skip("Height is not checked in full", parts, reason);
   }
 
-  return Object.freeze({parseLength, paramHeight, bodySource, bodyAsset, catalogues, linkOf, modelsOf, altiumModels, lacking, omitted, modelText, fileHolder, isEmpty, extent, heights, drc, partlyRead, UNREAD, PARTLY, LATER, UNDRAWN, NO_BODY});
+  // ---------------------------------------------------------------- 2D footprint body outline (shared by STEP and Gerber X3)
+  const TAU = 2 * Math.PI, D2R = Math.PI / 180;
+  const L = (a, b) => ({a, b});
+  const ARC = (c, r, a, b, ccw) => ({a, b, c, r, ccw: !!ccw});
+  const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  const up = p => [p[0], -p[1]];
+  function sweep(s) {
+    let d = Math.atan2(s.b[1] - s.c[1], s.b[0] - s.c[0]) - Math.atan2(s.a[1] - s.c[1], s.a[0] - s.c[0]);
+    if (s.ccw) { while (d <= 1e-12) d += TAU; while (d > TAU) d -= TAU; } else { while (d >= -1e-12) d -= TAU; while (d < -TAU) d += TAU; }
+    return d;
+  }
+  function circleLoop(c, r, ccw = true) {
+    const e = [c[0] + r, c[1]], w = [c[0] - r, c[1]];
+    return [ARC(c, r, e, w, ccw), ARC(c, r, w, e, ccw)];
+  }
+  function loopArea(loop) {
+    let a = 0;
+    for (const s of loop) {
+      a += (s.a[0] * s.b[1] - s.b[0] * s.a[1]) / 2;
+      if (s.c) { const t = sweep(s); a += s.r * s.r / 2 * (t - Math.sin(t)); }
+    }
+    return a;
+  }
+  const reverseLoop = loop => loop.slice().reverse().map(s => s.c ? ARC(s.c, s.r, s.b, s.a, !s.ccw) : L(s.b, s.a));
+  const orient = (loop, ccw) => (loopArea(loop) > 0) === ccw ? loop : reverseLoop(loop);
+  function polyLoop(points) {
+    const p = points.filter((q, i, a) => dist(q, a[(i + a.length - 1) % a.length]) > 1e-7);
+    if (p.length < 3) return null;
+    return p.map((q, i) => L(q, p[(i + 1) % p.length]));
+  }
+  function flattenLoop(loop, tol, out = [], info = null) {
+    for (const s of loop) {
+      out.push(...s.a);
+      info?.push(s.c ? s : null);
+      if (!s.c) continue;
+      const start = Math.atan2(s.a[1] - s.c[1], s.a[0] - s.c[0]) / D2R;
+      const edge = {kind: "arc", center: up(s.c), radius: s.r, start, sweep: sweep(s) / D2R};
+      const points = globalThis.WaffleGeometryCurves.flatten([edge], tol);
+      for (let i = 1; i < points.length - 1; i++) { out.push(points[i][0], -points[i][1]); info?.push(s); }
+    }
+    return out;
+  }
+  function loopBounds(loop, b = [Infinity, Infinity, -Infinity, -Infinity]) {
+    for (const s of loop) {
+      const pts = s.c ? [[s.c[0] - s.r, s.c[1] - s.r], [s.c[0] + s.r, s.c[1] + s.r]] : [s.a, s.b];
+      for (const p of pts) { b[0] = Math.min(b[0], p[0]); b[1] = Math.min(b[1], p[1]); b[2] = Math.max(b[2], p[0]); b[3] = Math.max(b[3], p[1]); }
+    }
+    return b;
+  }
+  function weld(loop) {
+    const out = loop.filter(s => s.c || dist(s.a, s.b) > 1e-7).map(s => ({...s}));
+    for (let i = 0; i < out.length; i++) {
+      const s = out[i], n = out[(i + 1) % out.length];
+      const p = n.c ? n.a : s.b;
+      s.b = p; n.a = p;
+    }
+    return out.length >= 2 ? out : null;
+  }
+  function shapeLoop(contour) {
+    const S = globalThis.WaffleBoardShape, segs = [];
+    for (const g of contour) {
+      if (g.kind === "line") { segs.push(L(up(g.a), up(g.b))); continue; }
+      if (g.kind === "ellipseArc") {
+        const pts = globalThis.WaffleGeometryCurves.flatten([g], 0.005).map(up);
+        for (let i = 1; i < pts.length; i++) segs.push(L(pts[i - 1], pts[i]));
+        continue;
+      }
+      const center = g.center ?? g.c, c = up(center), r = g.radius ?? g.r, d = g.sweep ?? S.sweep(g), ccw = d > 0;
+      const a = up(S.pointAt(center, r, g.start));
+      if (Math.abs(d) === 360) {
+        const m = up(S.pointAt(center, r, g.start + d / 2));
+        segs.push(ARC(c, r, a, m, ccw), ARC(c, r, m, a, ccw));
+      } else {
+        const b = up(S.pointAt(center, r, g.start + d));
+        if (dist(a, b) < 1e-6) continue;
+        segs.push(ARC(c, r, a, b, ccw));
+      }
+    }
+    return weld(segs);
+  }
+  const COURTYARD = l => /court|crtyd/i.test(l || "") || /^mechanical\s*15$/i.test(l || "");
+  const BODY = (l, s) => /body|3d|assembly|package|fab/i.test(l || "") || /^mechanical\s*13$/i.test(l || "") || s?.style === "package";
+  function simple(pts) {
+    const n = pts.length;
+    if (n > 256) return false;
+    const cross = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+    for (let i = 0; i < n; i++) for (let j = i + 2; j < n; j++) {
+      if (i === 0 && j === n - 1) continue;
+      const a = pts[i], b = pts[(i + 1) % n], c = pts[j], d = pts[(j + 1) % n];
+      if (cross(a, b, c) * cross(a, b, d) < 0 && cross(c, d, a) * cross(c, d, b) < 0) return false;
+    }
+    return true;
+  }
+  function bodyLoop(fp) {
+    const b = [Infinity, Infinity, -Infinity, -Infinity], pads = (fp.pads || []).map(p => {
+      const w = p.w || p.diameter || 0, h = p.h || p.diameter || 0, c = Math.abs(Math.cos((p.angle || 0) * D2R)), s = Math.abs(Math.sin((p.angle || 0) * D2R)), r = Math.max(w, h) / 2;
+      b[0] = Math.min(b[0], p.x - r); b[1] = Math.min(b[1], -p.y - r); b[2] = Math.max(b[2], p.x + r); b[3] = Math.max(b[3], -p.y + r);
+      return [p.x, -p.y, (w * c + h * s) / 2, (w * s + h * c) / 2];
+    });
+    const over = (box, [x, y, w, h]) => x + w > box[0] && x - w < box[2] && y + h > box[1] && y - h < box[3];
+    /** @type {[number, number, number, number]} */
+    const middle = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2, 0, 0];
+    const terminal = loop => { const box = loopBounds(loop); return pads.length > 1 && pads.filter(p => over(box, p)).length === 1 && !over(box, middle); };
+    const corners = loop => { const f = flattenLoop(loop, 0.02); return Array.from({length: f.length / 2}, (_, i) => [f[2 * i], f[2 * i + 1]]); };
+    for (const [from, test] of /** @type {[string, (s: any) => boolean][]} */ ([["outline", s => BODY(s.layer, s)], ["courtyard", s => COURTYARD(s.layer)]])) {
+      let best = null, bestArea = 0;
+      const drawn = [], strokes = new Map();
+      const offer = loop => { const a = loop ? Math.abs(loopArea(loop)) : 0; if (loop) drawn.push(...corners(loop)); if (a > bestArea + 1e-9) { best = loop; bestArea = a; } };
+      for (const s of fp.shapes || []) {
+        if (!test(s)) continue;
+        if (s.kind === "circle" && s.r > 0) offer(circleLoop([s.x, -s.y], s.r));
+        else if (s.kind === "path" && s.points?.length >= 2) {
+          const pts = s.points.map(up);
+          if (!s.closed && !s.fill && dist(pts[0], pts.at(-1)) >= 1e-6) {
+            drawn.push(...pts);
+            if (!strokes.has(s.layer)) strokes.set(s.layer, []);
+            strokes.get(s.layer).push(...globalThis.WaffleBoardShapeSources.itemSegments({...s, kind: "graphic"}));
+            continue;
+          }
+          if (dist(pts[0], pts.at(-1)) < 1e-6) pts.pop();
+          const clean = pts.filter((q, i, a) => dist(q, a[(i + a.length - 1) % a.length]) > 1e-7);
+          if (clean.length >= 3) offer(polyLoop(simple(clean) ? clean : globalThis.WaffleGeometry.convexHull(clean)));
+        }
+      }
+      for (const segments of strokes.values()) for (const {contour} of globalThis.WaffleBoardShapeSources.chain(segments).loops) offer(shapeLoop(contour));
+      if (best && terminal(best)) {
+        const all = polyLoop(globalThis.WaffleGeometry.convexHull(drawn));
+        if (!terminal(all)) offer(all); else if (!fp.shapes.some(s => test(s) && s.style === "package")) best = null;
+      }
+      if (best && bestArea > 1e-4) return {loop: orient(best, true), from};
+    }
+    if (!(b[2] - b[0] > 1e-3 && b[3] - b[1] > 1e-3)) return null;
+    return {loop: polyLoop([[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]]), from: "pads"};
+  }
+
+  return Object.freeze({parseLength, paramHeight, bodySource, resolvedModels, bodyAsset, catalogues, linkOf, isProjectLink, cloneModels, modelsOf, altiumModels, lacking, omitted, modelText, fileHolder, isEmpty, extent, heights, drc, partlyRead, UNREAD, PARTLY, LATER, UNDRAWN, NO_BODY,
+    L, ARC, dist, up, sweep, circleLoop, loopArea, reverseLoop, orient, polyLoop, flattenLoop, loopBounds, weld, shapeLoop, bodyLoop});
 })();

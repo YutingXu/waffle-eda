@@ -84,8 +84,9 @@ globalThis.WaffleOutputJobs = (() => {
       ["profileOnly", "Plot the board profile only", "bool", false],
       ["omitUnconnectedMidLayerPads", "Omit isolated inner-layer pads", "bool", false],
       ["tentVias", "Tent vias", "bool", true], ["maskExpansion", "Mask expansion (mm)", "number", .1016], ["pasteExpansion", "Paste expansion (mm)", "number", 0],
-      ["overrideExpansions", "Override rule expansions", "bool", false], ["drill", "Drill files", "bool", true],
+      ["overrideExpansions", "Override rule expansions", "bool", false],
       ["x3", "Component files (Gerber X3)", "bool", false, "The place, rotation, pins and part number of every fitted component, one file per side, and a job file."],
+      ["drill", "Drill files", "bool", true],
       ["drillUnits", "Drill units", "select", [["mm", "Millimetres"], ["in", "Inches"]]],
       ["drillOrigin", "NC drill origin", "select", [["shared", "Use shared origin"], ...ORIGINS]], ["readme", "Fabrication readme", "bool", true],
       ["pack", "Zip Gerber and drill as", "text", "", "Empty: separate files. Example: {stem}-Gerber.zip"]]},
@@ -513,7 +514,9 @@ globalThis.WaffleOutputJobs = (() => {
     if (opt.format !== "json" && globalThis.WaffleDRC?.report) {
       data = WaffleDRC.report(result, {board: doc.name, project: ctx.project.name, rules: R.effective?.(doc, ctx.project) || null, date: ctx.date});
       if (waived.length && W.reportSection) data = data.replace("</body></html>", W.reportSection(waived) + "</body></html>");
-    } else data = JSON.stringify({board: doc.name, total: result.total, ...(!R.fullyChecked(result) && {complete: false}), rules: result.rules, notes: result.notes, violations: result.violations.map(v => ({type: v.type, rule: v.ruleName, title: v.title, at: v.at || null})),
+    } else data = JSON.stringify({board: doc.name, total: result.total, ...(!R.fullyChecked(result) && {complete: false}), rules: result.rules, notes: result.notes,
+      ...(result.unassessed?.length && {unassessed: result.unassessed.map(({said, ...u}) => u)}),
+      violations: result.violations.map(v => ({type: v.type, rule: v.ruleName, title: v.title, at: v.at || null})),
       waived: waived.map(({violation: v, waiver: w}) => ({type: v.type, rule: v.ruleName, title: v.title, at: v.at || null, waiver_id: w.id, note: w.note || ""}))}, null, 2) + "\n";
     return threshold({files: [{name, data}], warnings: [...warnings, ...(result.unassessed || []).map(u => doc.name + ": " + u.text)], summary: count(result.total, "violation") + (waived.length ? " (" + waived.length + " waived)" : "") + ", " + count(result.rules.length, "rule")},
       result.total, opt.failOver, ["rule violation", "rule violations"]);
@@ -525,9 +528,9 @@ globalThis.WaffleOutputJobs = (() => {
       documentId:ctx.board.id, panelId:ctx.panel?.id, include:kinds, profileOnly:opt.profileOnly === true}), r =>
       finish({files:jobFiles(r), warnings:r.details.warnings, parts:r.details.files.find(f => f.kind === "pnp")?.stats.components}));
     const F = WaffleFabOutputs, model = fabModel(ctx,options.omitUnconnectedMidLayerPads === true);
-    const writers = preparation(ctx), plan = F.plan(model,options,undefined,writers);
-    plan.files = plan.files.filter(f => kinds.includes(f.kind) && (opt.profileOnly !== true || f.layer?.key === "outline"));
-    return finish({files:plan.files.map(f => ({name:f.name, data:F.generate(model,plan,f,writers).content})), warnings:F.warnings(model), parts:WafflePickAndPlace.fittedPlacements(model).length});
+    const writers = preparation(ctx), plan = F.filterPlan(F.plan(model,options,undefined,writers), f => kinds.includes(f.kind) && (opt.profileOnly !== true || f.layer?.key === "outline"));
+    const extraWarnings = [], files = plan.files.map(f => { const r = F.generate(model,plan,f,writers); if (r.warnings?.length) extraWarnings.push(...r.warnings); return {name:f.name, data:r.content}; });
+    return finish({files, warnings:[...new Set([...F.warnings(model), ...(plan.extraWarnings || []), ...extraWarnings])], parts:WafflePickAndPlace.fittedPlacements(model).length});
   }
   const translatedBy = (translator, generate) => Object.assign(generate, {translator});
   const stepFormat = opt => opt.format === "glb" ? "glb" : "step";

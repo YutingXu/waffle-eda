@@ -1003,10 +1003,11 @@ globalThis.WaffleChecks = (() => {
           const shown = Math.max(0, total - (assemblyHints || 0));
           const told = status() || ([...engines.values()].some(e => e.loading?.()) ? "Checking…" : null);
           // What an engine has not looked at matters most when there is nothing else to tell.
-          const partNote = !told && !shown && unchecked();
-          const busy = told === "Checking…" || told === "Checking clearance…" || !!partNote?.busy || !told && !shown && scheduler.pending("insights", h.doc?.());
-          const state = busy ? "checking" : told ? "unavailable" : bad ? "bad" : shown || partNote ? "warning" : "ok";
-          const label = told || (busy ? "Checking…" : partNote ? t("checks.status.partly") : shown === 1 ? t("checks.status.one") : t("checks.status.many", {count:shown}));
+          const rawNote = !told && unchecked(), note = !shown && rawNote;
+          const busy = told === "Checking…" || told === "Checking clearance…" || !!rawNote?.busy || !told && !shown && scheduler.pending("insights", h.doc?.());
+          const state = busy ? "checking" : told ? "unavailable" : bad ? "bad" : shown || note ? "warning" : "ok";
+          const label = told || (busy ? "Checking…" : note ? t("checks.status.partly") : shown === 1 ? t("checks.status.one") : t("checks.status.many", {count:shown}));
+          const summary = rawNote && !busy && shown ? label + " · " + rawNote.text : label;
           if (line.dataset.state !== state) {
             line.dataset.state = state;
             line.setAttribute("aria-busy", String(busy));
@@ -1016,10 +1017,9 @@ globalThis.WaffleChecks = (() => {
               if (busy) dot.dataset.pulse = ""; else delete dot.dataset.pulse;
             }
           }
-          if (textNode.textContent !== label) {
-            textNode.textContent = label;
-            line.setAttribute("aria-label", t("checks.status.open", {summary:label}));
-          }
+          const openText = t("checks.status.open", {summary});
+          if (textNode.textContent !== label) textNode.textContent = label;
+          if (line.getAttribute("aria-label") !== openText) { line.setAttribute("aria-label", openText); line.title = openText; }
         };
         on(paint);
         for (const event of ["replace", "document", "panes"]) h.on?.(event, paint);

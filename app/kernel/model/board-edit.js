@@ -41,7 +41,7 @@ globalThis.WaffleBoardEdit = (() => {
     const {mirrorSig: x, ...p} = A().definitionGeometry(a), {mirrorSig: y, ...q} = A().definitionGeometry(b);
     return A().sameGeometry(clone(p), clone(q));
   };
-  const poses = def => [def, def.footprint, ...(def.footprints || [])].map(o => o?.model3d && [o.model3d.offset, o.model3d.rotation, o.model3d.flip]);
+  const poses = def => [def, def.footprint, ...(def.footprints || [])].map(o => o?.model3d && [o.model3d.offset, o.model3d.rotation, o.model3d.flip, ...(o.model3d.more || []).map(m => [m.offset, m.rotation])]);
   // The mirror of `def` made again, or null while m is that mirror. The signature answers at once, but it depends on the
   // order of the fields, which a saved file changes: then the content does, and m stays as it is.
   const proven = new WeakMap();

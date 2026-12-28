@@ -1149,7 +1149,7 @@ declare var WaffleNetlistText: WaffleGen<"WaffleNetlistText">;
 declare var WaffleNetlistView: WaffleGen<"WaffleNetlistView">;
 declare var WaffleNetsPanel: WaffleGen<"WaffleNetsPanel">; // app/nets-panel.js
 declare var WaffleNetsTable: WaffleGen<"WaffleNetsTable">; // app/nets-table.js
-declare var WaffleBodyModels: WaffleGen<"WaffleBodyModels">; // app/body-models.js
+declare var WaffleBodyModels: WaffleGen<"WaffleBodyModels">; // app/kernel/model/body-models.js
 declare var WaffleDRCBodies: WaffleGen<"WaffleDRCBodies">; // app/packages/drc/drc-bodies.js
 declare var WaffleDRCBodiesLive: WaffleGen<"WaffleDRCBodiesLive">; // app/packages/drc/drc-bodies-live.js
 declare var WaffleFindingTable: WaffleGen<"WaffleFindingTable">; // app/packages/drc/finding-table.js

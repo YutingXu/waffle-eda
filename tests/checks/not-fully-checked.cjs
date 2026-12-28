@@ -71,7 +71,33 @@ const V = WaffleDRCView, board = () => {
   assert.match(Waffle.units.told(gate, "summary", p.units), /a component keep-out up to 100 mil that/);
   const agent = H.mcp(p, "check", {checks: ["layout.componentArea"]}).result.diagnostics;
   assert.match(agent[0].message, /up to 2\.54 mm that/); assert.ok(!("said" in agent[0]));
+  // drc-findings preserves non-enumerable `said` for UI unit formatting while keeping JSON/MCP clean.
+  const localChecks = WaffleChecks.headless("check", {checks: ["layout.componentArea"]}, {project: () => p, drcOf: (d, opts) => R.drc(d, defs, R.stored(d, p), {...opts, project: p})});
+  assert.match(Waffle.units.told(localChecks.diagnostics[0], "message", "mil"), /up to 100 mil that/, "unassessed diagnostic formats in mil");
+  assert.ok(!("said" in JSON.parse(JSON.stringify(localChecks.diagnostics[0]))), "JSON serialization omits non-enumerable said");
+  const jsonJob = WaffleOutputJobs.run(p, {name: "Job", gates: {erc: false, bom: false, git: false}, outputs: [{id: "drc", kind: "drc", enabled: true, options: {format: "json"}}]}, {date: new Date(0)});
+  const jsonFile = jsonJob.files.find(f => /DRC\.json$/.test(f.name)).data;
+  const jsonRep = JSON.parse(typeof jsonFile === "string" ? jsonFile : new TextDecoder().decode(jsonFile));
+  assert.equal(jsonRep.complete, false);
+  assert.ok(Array.isArray(jsonRep.unassessed) && jsonRep.unassessed.length > 0 && !("said" in jsonRep.unassessed[0]), "JSON DRC report exports unassessed without said");
   const left = R.drc(doc, defs, R.stored(doc, p), {project: p}).unassessed[0];
   assert.match(Waffle.units.told(left, "text", "mil"), /up to 100 mil that/);
+  // Component keep-outs and rooms must report unassessed (not silently pass) when their helper module is absent.
+  const savedC3 = globalThis.WaffleCollision3D, savedRooms = globalThis.WaffleRooms;
+  try {
+    delete globalThis.WaffleCollision3D;
+    const noC3 = R.drc(doc, defs, R.create(), {project: p, checkMode: "all"});
+    assert.equal(R.fullyChecked(noC3), false, "unloaded WaffleCollision3D must not pass componentArea");
+    assert.ok(noC3.unassessed.some(u => u.type === "componentArea"), "componentArea recorded in unassessed");
+    delete globalThis.WaffleRooms;
+    doc.rooms = [{id: "rm1", name: "R", points: [[0, 0], [10, 0], [10, 10], [0, 10]]}];
+    const noRooms = R.drc(doc, defs, R.create(), {project: p, checkMode: "all"});
+    assert.equal(R.fullyChecked(noRooms), false, "unloaded WaffleRooms must not pass roomDefinition");
+    assert.ok(noRooms.unassessed.some(u => u.type === "roomDefinition"), "roomDefinition recorded in unassessed");
+  } finally {
+    globalThis.WaffleCollision3D = savedC3;
+    globalThis.WaffleRooms = savedRooms;
+    delete doc.rooms;
+  }
 }
 console.log("PASS not-fully-checked: run_drc, run_checks, release check, report, output job and messages");

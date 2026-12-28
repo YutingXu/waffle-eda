@@ -311,7 +311,7 @@ async function main() {
     const {page} = s;
     await page.evaluate(() => WaffleNavHost.act("show-problems"));
     await page.waitForFunction(() => WaffleDRCView.unchecked()?.busy);
-    await page.waitForFunction(() => /Reading 1 3D model…|Checking 3D bodies…/.test(document.querySelector(".msg-empty")?.textContent));
+    await page.waitForFunction(() => /Reading 1 3D model…|Checking 3D bodies…/.test(document.querySelector(".msg-notice:not([hidden])")?.textContent));
     await settle(page);
     const near = await clearances(page);
     assert.equal(near.length, 1, "J1 is too near the model of R1");
@@ -349,8 +349,13 @@ async function main() {
     }, ids.r1);
     await settle(page);
     await page.evaluate(() => WaffleNavHost.act("show-problems"));
-    assert.deepEqual(await page.evaluate(() => [document.querySelector(".msg-empty").textContent, document.querySelector("#status-problems .status-problems-label").textContent]),
-      ["1 part not fully checked in 3D: run DRC for details", "Not fully checked"]);
+    assert.deepEqual(await page.evaluate(() => [
+      document.querySelector(".msg-notice:not([hidden]) .ui-notice-text")?.textContent,
+      document.querySelector(".msg-notice:not([hidden]) .ui-notice-actions button")?.textContent,
+      document.querySelector(".msg-empty")?.textContent,
+      document.querySelector(".msg-foot span")?.textContent.includes("not fully checked"),
+      document.querySelector("#status-problems .status-problems-label")?.textContent
+    ]), ["1 part not fully checked in 3D: run DRC for details", "Run DRC", "No problems", false, "Not fully checked"]);
     if (SHOTS) await page.screenshot({path: path.join(SHOTS, "partly.png")});
 
     // A folder that nobody has edited has no journal: its bodies are judged without sending the board a second time.

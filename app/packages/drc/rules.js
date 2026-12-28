@@ -41,12 +41,7 @@ globalThis.WaffleRules = (() => {
   const unitOf=u=>u==="mil"?"mil":"mm";
   const TO_MM={mm:1,mil:MIL,mils:MIL,th:MIL,thou:MIL,in:25.4,inch:25.4,inches:25.4,um:.001,"µm":.001,"μm":.001,cm:10};
   // Bare numbers are read in `unit`; an explicit suffix wins. Returns mm or NaN.
-  function parseLength(text,unit="mm"){
-    const m=/^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*(mm|mils?|thou|th|inch(?:es)?|in|um|µm|μm|cm)?$/i.exec(String(text??"").trim());
-    if(!m)return NaN;
-    const n=Number(m[1])*TO_MM[(m[2]||unitOf(unit)).toLowerCase()];
-    return Number.isFinite(n)?Math.round(n*1e6)/1e6+0:NaN;
-  }
+  const parseLength=(text,unit="mm")=>A.units.parse(text,unit);
   function lengthValue(mm,unit){const u=unitOf(unit);return Number((u==="mil"?mm/MIL:mm).toFixed(u==="mil"?3:4))+0;}
   function formatLength(mm,unit,compact){
     if(mm==null||!Number.isFinite(mm))return "—";
@@ -1615,6 +1610,7 @@ globalThis.WaffleRules = (() => {
   }
   // Whether the checks of a board measure the 3D bodies of its parts: an enclosure and the component areas of a mechanical
   // exchange bound them on every board, and these rules do.
+  const hasComponentAreas=doc=>!!doc?.items?.some(i=>(i.mcadKind==="component"||i.mcadKind==="keepin")&&i.points?.length>=3&&WaffleLayers.isKeepout(i));
   const boundsBodies=doc=>!!(doc.mcad?.enclosure||globalThis.WaffleMCADStep?.current?.(doc)||doc.items?.some(i=>i.mcadKind==="component"||i.mcadKind==="keepin"));
   const measuresBodies=(rules,doc)=>boundsBodies(doc)||!!rules?.list?.some(r=>r.enabled!==false&&(r.type==="componentClearance"||r.type==="componentHeight"));
   function modulesFor(rules,doc){
@@ -1684,7 +1680,7 @@ globalThis.WaffleRules = (() => {
     "WaffleMaskOpenings","WaffleLandContours","WaffleGeometryCurves","WaffleGeometryMaterial","WaffleResolvedGeometry","WaffleComponentClasses","WaffleSignals","WaffleNetIntent",
     "WaffleMultichannel","WaffleVariants","WaffleAltiumRules","WaffleAltiumRecords","WaffleFabPresets","WaffleFabPresetsJLCPCB","WaffleFabProfiles","WaffleDesignQuery","WaffleDesignQueryRecord","WaffleDesignQueryParser","WaffleQueryExchange",
     "WaffleCalculationCore","WaffleCalculationIntent","WaffleCalculationHelpers","WafflePreferredValues","WaffleElectricalMaterial","WaffleRegionLimits","WaffleSI","WafflePDN","WaffleCopperSolver","WaffleRouter","WaffleMCAD","WaffleMCADStep","WaffleSTEP","WaffleSTEPImport","WaffleFlexFold",
-    "WafflePartModels","WaffleEngine","WaffleEditSummary","WaffleUndoStore","WaffleDRC"])]);
+    "WafflePartBody","WafflePartModels","WaffleEngine","WaffleEditSummary","WaffleUndoStore","WaffleDRC"])]);
   // unrecorded: all but the modules. A worker's copy of the design holds them as they were (release-session.js).
   const unrecorded=doc=>[new Date().toISOString().slice(0,10),globalThis.WaffleSchAppearance?.singleNegation(),globalThis.WaffleI18n?.locale?.(),doc.pcbDrawing?.sourceFill,doc.pcbDrawing?.sourceHatchSignature,doc.pcbDrawing?.pourSignatureVersion,
     globalThis.WaffleSTEPImport?.assetsLoaded(),globalThis.WaffleMCADStep?.current(doc)?.digest,globalThis.WafflePartModels?.changes?.()||0];
@@ -3381,8 +3377,14 @@ globalThis.WaffleRules = (() => {
     const diagnostics=R.diagnostics.concat([...R.measurementIssues.values()]).filter(d=>!only||only.has(d.type));
     for(const d of diagnostics)flag(set.list.find(r=>r.id===d.ruleId),{id:d.objectId,what:"Rule scope",title:d.message,detail:d.message,scopeDiagnostic:d});
     const summary=set.list.filter(r=>ruleActive(set,r)&&(tallies.has(r.id)||CHECKED.has(r.type)||r.type==="routingTopology"&&TOPO_CHECKED.has(r.topology)/* hs-topology */)&&!unheld.has(r.id)&&(!only||only.has(r.type))&&(flexBoard||!RIGID_FLEX.has(r.type))).map(r=>({id:r.id,name:r.name,type:r.type,priority:r.priority,count:tallies.get(r.id)?.count||0,description:describe(r,"mm"),...(set.ruleSets?{ruleSet:ruleSetOf(r)}:null)}));
-    if(!netSet&&globalThis.WaffleRooms&&checkSelected(scopeDoc,"roomDefinition",options)){const room=WaffleRooms.drc(doc,defs,flag,tallies);if(room)summary.push(room);}
-    if(!netSet&&C3?.hasAreas(doc)&&checkSelected(scopeDoc,"componentArea",options))summary.push(C3.areaDrc(doc,defs,{flag,tallies,skip:(...a)=>skip("componentArea",...a),project:options.project}));
+    if(!netSet&&checkSelected(scopeDoc,"roomDefinition",options)){
+      if(globalThis.WaffleRooms){const room=WaffleRooms.drc(doc,defs,flag,tallies);if(room)summary.push(room);}
+      else if(doc.rooms?.length)skip("roomDefinition","Room definition checks need the rooms module (rooms.js)");
+    }
+    if(!netSet&&checkSelected(scopeDoc,"componentArea",options)){
+      if(C3){if(C3.hasAreas(doc))summary.push(C3.areaDrc(doc,defs,{flag,tallies,skip:(...a)=>skip("componentArea",...a),project:options.project}));}
+      else if(hasComponentAreas(doc))skip("componentArea","Component keep-out checks need the 3D collision module (collision-3d.js)");
+    }
     if(enclosureRow)summary.push(enclosureRow);
     if(pairRow)summary.push(pairRow);
     const total=summary.reduce((n,r)=>n+r.count,0);

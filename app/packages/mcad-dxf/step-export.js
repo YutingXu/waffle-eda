@@ -42,67 +42,9 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
   const DEFAULTS = {components: true, generated: true, models: true, copper: false, silk: false, holes: true, vias: true,
     minHole: 0, boardColor: null, silkThickness: 0.015, deterministic: true /* byte-stable for an unchanged design: FILE_NAME carries opts.timestamp or a fixed date */};
 
-  // ---------------------------------------------------------------------------
-  // 2D segments, Y up. Line {a,b}; arc {a,b,c,r,ccw}. Loops are closed chains.
-  const L = (a, b) => ({a, b});
-  const ARC = (c, r, a, b, ccw) => ({a, b, c, r, ccw: !!ccw});
-  const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
-  const up = p => [p[0], -p[1]];
-  function sweep(s) {
-    let d = Math.atan2(s.b[1] - s.c[1], s.b[0] - s.c[0]) - Math.atan2(s.a[1] - s.c[1], s.a[0] - s.c[0]);
-    if (s.ccw) { while (d <= 1e-12) d += TAU; while (d > TAU) d -= TAU; } else { while (d >= -1e-12) d -= TAU; while (d < -TAU) d += TAU; }
-    return d;
-  }
-  function circleLoop(c, r, ccw = true) {
-    const e = [c[0] + r, c[1]], w = [c[0] - r, c[1]];
-    return [ARC(c, r, e, w, ccw), ARC(c, r, w, e, ccw)];
-  }
-  function loopArea(loop) {
-    let a = 0;
-    for (const s of loop) {
-      a += (s.a[0] * s.b[1] - s.b[0] * s.a[1]) / 2;
-      if (s.c) { const t = sweep(s); a += s.r * s.r / 2 * (t - Math.sin(t)); }
-    }
-    return a;
-  }
-  const reverseLoop = loop => loop.slice().reverse().map(s => s.c ? ARC(s.c, s.r, s.b, s.a, !s.ccw) : L(s.b, s.a));
-  const orient = (loop, ccw) => (loopArea(loop) > 0) === ccw ? loop : reverseLoop(loop);
-  function polyLoop(points) {
-    const p = points.filter((q, i, a) => dist(q, a[(i + a.length - 1) % a.length]) > 1e-7);
-    if (p.length < 3) return null;
-    return p.map((q, i) => L(q, p[(i + 1) % p.length]));
-  }
-  // Polyline approximation of a loop (end point of each segment omitted).
-  function flattenLoop(loop, tol, out = [], info = null) {
-    for (const s of loop) {
-      out.push(...s.a);
-      info?.push(s.c ? s : null);
-      if (!s.c) continue;
-      const start = Math.atan2(s.a[1] - s.c[1], s.a[0] - s.c[0]) / D2R;
-      const edge = {kind: "arc", center: up(s.c), radius: s.r, start, sweep: sweep(s) / D2R};
-      const points = WaffleGeometryCurves.flatten([edge], tol);
-      for (let i = 1; i < points.length - 1; i++) { out.push(points[i][0], -points[i][1]); info?.push(s); }
-    }
-    return out;
-  }
-  function loopBounds(loop, b = [Infinity, Infinity, -Infinity, -Infinity]) {
-    for (const s of loop) {
-      const pts = s.c ? [[s.c[0] - s.r, s.c[1] - s.r], [s.c[0] + s.r, s.c[1] + s.r]] : [s.a, s.b];
-      for (const p of pts) { b[0] = Math.min(b[0], p[0]); b[1] = Math.min(b[1], p[1]); b[2] = Math.max(b[2], p[0]); b[3] = Math.max(b[3], p[1]); }
-    }
-    return b;
-  }
-  // Weld joints so every segment ends exactly where the next begins; arcs keep
-  // the end points computed from their own centre and radius.
-  function weld(loop) {
-    const out = loop.filter(s => s.c || dist(s.a, s.b) > 1e-7).map(s => ({...s}));
-    for (let i = 0; i < out.length; i++) {
-      const s = out[i], n = out[(i + 1) % out.length];
-      const p = n.c ? n.a : s.b;
-      s.b = p; n.a = p;
-    }
-    return out.length >= 2 ? out : null;
-  }
+  // 2D segments and loops, Y up (shared with Gerber X3 via part-body.js).
+  const {L, ARC, dist, up, sweep, circleLoop, loopArea, reverseLoop, orient, polyLoop, flattenLoop, loopBounds, weld, bodyLoop,
+    paramHeight, bodySource, bodyAsset, catalogues, linkOf, lacking, modelText, isEmpty, UNREAD, UNDRAWN, NO_BODY} = globalThis.WafflePartBody || {};
 
   // ---------------------------------------------------------------------------
   // Board outline, cutouts, flex regions and drill holes.
@@ -296,10 +238,6 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
 
   // ---------------------------------------------------------------------------
   // Components
-  const COURTYARD = l => /court|crtyd/i.test(l || "") || /^mechanical\s*15$/i.test(l || "");
-  const BODY = (l, s) => /body|3d|assembly|package|fab/i.test(l || "") || /^mechanical\s*13$/i.test(l || "") || s?.style === "package";
-  // Only model() asks for a part's body. A worker that writes a finished model (source) goes without.
-  const {paramHeight, bodySource, bodyAsset, catalogues, linkOf, lacking, modelText, isEmpty, UNREAD, UNDRAWN, NO_BODY} = globalThis.WafflePartBody || {};
   const code = c => new RegExp("(^|[^0-9])" + c + "([^0-9]|$)");
   const PACKAGES = [
     [code("01005"), 0.15], [code("0201"), 0.25], [code("0402"), 0.35], [code("0603"), 0.45], [code("0805"), 0.6], [code("1206"), 0.65],
@@ -320,61 +258,6 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
   function partColor(item, def) {
     const prefix = (String(item.ref || def?.prefix || "").match(/^[A-Za-z]+/)?.[0] || "").toUpperCase();
     return ["R", "C", "L", "FB", "F"].includes(prefix) ? COLORS.grey : COLORS.dark;
-  }
-  function simple(pts) {
-    const n = pts.length;
-    if (n > 256) return false;
-    const cross = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-    for (let i = 0; i < n; i++) for (let j = i + 2; j < n; j++) {
-      if (i === 0 && j === n - 1) continue;
-      const a = pts[i], b = pts[(i + 1) % n], c = pts[j], d = pts[(j + 1) % n];
-      if (cross(a, b, c) * cross(a, b, d) < 0 && cross(c, d, a) * cross(c, d, b) < 0) return false;
-    }
-    return true;
-  }
-  // Generated body outline in the part's local frame, Y up: the largest one that a layer draws, in one shape or in lines
-  // and arcs that meet. A terminal drawn over one of the pads is not the body: that is then all that is drawn, taken together.
-  // When this lies over the one pad too, it is the body only if it is drawn as one (style "package"), and not a mark. An import
-  // gives that style to all it finds on the layer, so the style alone does not tell a body from a terminal.
-  function bodyLoop(fp) {
-    const b = [Infinity, Infinity, -Infinity, -Infinity], pads = (fp.pads || []).map(p => {
-      const w = p.w || p.diameter || 0, h = p.h || p.diameter || 0, c = Math.abs(Math.cos((p.angle || 0) * D2R)), s = Math.abs(Math.sin((p.angle || 0) * D2R)), r = Math.max(w, h) / 2;
-      b[0] = Math.min(b[0], p.x - r); b[1] = Math.min(b[1], -p.y - r); b[2] = Math.max(b[2], p.x + r); b[3] = Math.max(b[3], -p.y + r);
-      return [p.x, -p.y, (w * c + h * s) / 2, (w * s + h * c) / 2];
-    });
-    const over = (box, [x, y, w, h]) => x + w > box[0] && x - w < box[2] && y + h > box[1] && y - h < box[3], middle = [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2, 0, 0];
-    const terminal = loop => { const box = loopBounds(loop); return pads.length > 1 && pads.filter(p => over(box, p)).length === 1 && !over(box, middle); };
-    const corners = loop => { const f = flattenLoop(loop, 0.02); return Array.from({length: f.length / 2}, (_, i) => [f[2 * i], f[2 * i + 1]]); };
-    for (const [from, test] of [["outline", s => BODY(s.layer, s)], ["courtyard", s => COURTYARD(s.layer)]]) {
-      let best = null, bestArea = 0;
-      const drawn = [], strokes = new Map();
-      const offer = loop => { const a = loop ? Math.abs(loopArea(loop)) : 0; if (loop) drawn.push(...corners(loop)); if (a > bestArea + 1e-9) { best = loop; bestArea = a; } };
-      for (const s of fp.shapes || []) {
-        if (!test(s)) continue;
-        if (s.kind === "circle" && s.r > 0) offer(circleLoop([s.x, -s.y], s.r));
-        else if (s.kind === "path" && s.points?.length >= 2) {
-          const pts = s.points.map(up);
-          if (!s.closed && !s.fill && dist(pts[0], pts.at(-1)) >= 1e-6) {
-            drawn.push(...pts);
-            if (!strokes.has(s.layer)) strokes.set(s.layer, []);
-            strokes.get(s.layer).push(...WaffleBoardShapeSources.itemSegments({...s, kind: "graphic"}));
-            continue;
-          }
-          if (dist(pts[0], pts.at(-1)) < 1e-6) pts.pop();
-          const clean = pts.filter((q, i, a) => dist(q, a[(i + a.length - 1) % a.length]) > 1e-7);
-          if (clean.length >= 3) offer(polyLoop(simple(clean) ? clean : WaffleGeometry.convexHull(clean)));
-        }
-      }
-      for (const segments of strokes.values()) for (const {contour} of WaffleBoardShapeSources.chain(segments).loops) offer(shapeLoop(contour));
-      if (best && terminal(best)) {
-        const all = polyLoop(WaffleGeometry.convexHull(drawn));
-        if (!terminal(all)) offer(all); else if (!fp.shapes.some(s => test(s) && s.style === "package")) best = null;
-      }
-      if (best && bestArea > 1e-4) return {loop: orient(best, true), from};
-    }
-    // Fall back to the extents of the pads.
-    if (!(b[2] - b[0] > 1e-3 && b[3] - b[1] > 1e-3)) return null;
-    return {loop: polyLoop([[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]]), from: "pads"};
   }
   const boxMiddle = ring => { if (!ring?.length) return null; const b = globalThis.Waffle.bounds(ring); return [(b[0] + b[2]) / 2, (b[1] + b[3]) / 2]; };
   function placement(origin, axis, ref) {
@@ -658,7 +541,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
         // A fold takes a part's bodies along at the part, and a body of the board itself at the middle of its outline.
         const anchor = i ? base.anchor : boxMiddle(b.rings?.[0]) || b.at;
         const common = {...base, anchor, side, opacity: b.opacity, ownerPlacement, bodyName: b.identifier || b.sourceRecord, bodyRecord: b.sourceRecord, color, bodyId: b.modelId};
-        const envelope = o.bodyEnvelopes && b.type === "step" && (bodyAssets.has(b.modelId) || !!fallbackAssets?.has(b.modelId));
+        const envelope = o.bodyEnvelopes && b.type === "step" && !!bodyAsset(fallbackAssets ? [bodyAssets, fallbackAssets] : [bodyAssets], b);
         // The body's stored outline between its heights: all of an extruded body, the envelope of a STEP one.
         const solids = source => {
           const rings = (b.rings || []).map(r => polyLoop(r.map(p => [p[0], -p[1]])));
@@ -683,7 +566,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
         }
         if (b.type !== "step") { lost(UNDRAWN, "a 3D body is of a kind that Waffle cannot draw."); continue; }
         if (o.models === false) continue;
-        const found = bodyAsset(fallbackAssets ? [bodyAssets, fallbackAssets] : [bodyAssets], b.modelId), target = found?.asset;
+        const found = bodyAsset(fallbackAssets ? [bodyAssets, fallbackAssets] : [bodyAssets], b), target = found?.asset;
         const a = canonicalAsset(target, found?.at ? fallbackSourceId : sourceId);
         if (!a) { lost(UNREAD, "the 3D model " + (target?.file || found?.named?.file || b.modelId) + " " + lacking(target)); continue; }
         const angle = theta + b.angle * D2R, at = globalThis.Waffle.world(b.at, owner);
@@ -1260,12 +1143,17 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     return d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()) + "T" + p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
   }
   const boardSolids = m => m.board.solids || globalThis.WaffleSTEPSolids.joined(m.board.bodies, flattenLoop);
+  const stretched = p => p.model.placement.scale?.some((s, k, by) => Math.abs(s / by[0] - 1) > 1e-6);
+  const stretchBox = p => stretched(p) ? globalThis.WaffleSTEPImport.ensure(p.model.text).bbox : null;
   function step(m, opts = {}) {
     const o = {...m.options, ...opts}, t0 = now();
     // A STEP file has one unit for the three directions, so a model can be larger or smaller in it, but not stretched.
-    const stretched = p => p.model.placement.scale?.some((s, k, by) => Math.abs(s / by[0] - 1) > 1e-6);
-    for (const p of m.parts) if (p.model && stretched(p))
-      recordPart(m, p, "approximated", "the 3D model is scaled by a different amount in each direction, which a STEP file cannot hold. A box of its size stands in for it.");
+    for (const p of m.parts) if (p.model && stretched(p)) {
+      const hasBox = !!stretchBox(p);
+      recordPart(m, p, hasBox ? "approximated" : "missing", hasBox
+        ? "the 3D model is scaled by a different amount in each direction, which a STEP file cannot hold. A box of its size stands in for it."
+        : "the 3D model is scaled by a different amount in each direction and has no drawable extents, so it was left out.");
+    }
     tellParts(m);
     const out = [];
     let n = 0;
@@ -1351,8 +1239,9 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     }
     const merged = new Map(), owners = new Map();
     function mergedModel(p) {
-      const {data, text, placement: {scale = [1]}} = p.model, sizes = merged.get(data) || new Map(), box = stretched(p) && globalThis.WaffleSTEPImport.ensure(text).bbox, by = box ? scale.join() : scale[0];
-      merged.set(data, sizes);
+      const {data, placement: {scale = [1]}} = p.model, sizes = merged.get(data) || new Map(), box = stretchBox(p);
+      if (stretched(p) && !box) return [];
+      const by = box ? scale.join() : scale[0]; merged.set(data, sizes);
       if (!sizes.has(by)) {
         const [x0, y0, z0, x1, y1, z1] = (box || []).map((v, k) => v * scale[k % 3]);
         sizes.set(by, box ? [solidProduct(p.name || p.ref, "", [{loops: [polyLoop([[x0, y0], [x1, y0], [x1, y1], [x0, y1]])], z0, z1}], p.color)] : copy(data, by));
@@ -1512,7 +1401,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
   const source = core => "(" + createSTEP + ")(" + core + ",(" + WaffleGeometry.createAffine3D + ")(),(" + WaffleSTEPSolids.writer + "))";
 
   // Dialog: File → Export → 3D model…
-  const remembered = {};
+  const remembered = {}, rememberedColors = new Map();
   async function open(ctx) {
     const project = ctx.project, boards = project.documents.filter(d => d.kind === "pcb");
     let doc = ctx.doc?.kind === "pcb" ? ctx.doc : Waffle.boardSelection(project, {}).board;
@@ -1520,7 +1409,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     if (!doc) { ctx.info?.("Open a board layout first."); return; }
     const K = await globalThis.WaffleLazy.need("WaffleUIKit");
     if (ctx.isCurrent?.() === false) return;
-    const o = {components: true, generated: true, copper: false, silk: false, vias: true, ...remembered, boardColor: null};
+    const o = {components: true, generated: true, copper: false, silk: false, vias: true, ...remembered, boardColor: rememberedColors.get(doc.id) ?? null};
     const rows = [], form = document.createElement("div"), title = () => "Export 3D model · " + doc.name;
     const check = (key, label, help) => {
       // The checkbox in the value column; the row's caption names it (as a switch in a prop row is named).
@@ -1558,8 +1447,8 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     check("vias", "Via holes", "Drill vias through the board body (larger files).");
     check("copper", "Copper", "Top and bottom copper at their layer stack thickness (large files).");
     check("silk", "Silkscreen", "Silkscreen as thin solids.");
-    const well = K.colorWell({label: "Board colour", onInput: v => { o.boardColor = v; }});
-    function syncColor() { o.boardColor = null; well.value = WaffleStackup.maskColor(doc) || "#0d5426"; }
+    const well = K.colorWell({label: "Board colour", onInput: v => { o.boardColor = v; rememberedColors.set(doc.id, v); }});
+    function syncColor() { const kept = rememberedColors.get(doc.id) ?? null; o.boardColor = kept; well.value = kept || WaffleStackup.maskColor(doc) || "#0d5426"; }
     rows.push(K.propRow("Board colour", well, {help: "The solder mask colour of the layer stack, unless you pick another."})); syncColor();
     function sync() { gen.disabled = !comp.checked; }
     sync();

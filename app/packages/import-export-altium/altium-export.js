@@ -1482,7 +1482,7 @@ globalThis.WaffleAltiumExport = (() => {
         const box = Atr.bounds(Atr.symbolPoints(fp)) || [0,0,0,0];
         const partBodies = i.bodies3d?.length ? i.bodies3d : fp.bodies3d;
         if (partBodies?.length) {
-          for (const b of WafflePartBody.altiumModels(partBodies, report)) componentBody(b, id, i, i.bodies3d?.length ? doc : fp);
+          for (const b of WafflePartBody.altiumModels(partBodies, report)) componentBody(b, id, i, i.bodies3d?.length && !b.footprintModel ? doc : fp);
         } else {
           const base = ((!def?.footprint || fp === def?.footprint) ? def?.model3d : null) || fp.model3d, models = WafflePartBody.modelsOf(i, Atr.pcbMirror.modelOn(i, def, base, defs), base, fp);
           for (const m of WafflePartBody.altiumModels(models, report)) {
@@ -1805,7 +1805,7 @@ globalThis.WaffleAltiumExport = (() => {
         for (const item of d.items) {
           if (item.kind !== "part") continue;
           const def = defs.get(item.def), fp = Atr.placedFootprint(defs, item, d);
-          if (!item.bodies3d?.length && fp?.bodies3d?.length) sources.add(fp);
+          if ((!item.bodies3d?.length && fp?.bodies3d?.length) || (item.bodies3d?.some(b => b.footprintModel) && fp?.bodyModels?.length)) sources.add(fp);
           if (!item.bodies3d?.length && !fp?.bodies3d?.length) {
             const base = ((!def?.footprint || Atr.resolveFootprint(def, item) === def.footprint) ? def?.model3d : null) || fp?.model3d, own = Atr.pcbMirror.modelHolder(item, base);
             for (const {holder: m3 = own, hidden} of WafflePartBody.modelsOf(item, own, base, fp)) if (!hidden && !modelFiles.has(m3)) {

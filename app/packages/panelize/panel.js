@@ -534,13 +534,13 @@ globalThis.WafflePanel = (() => {
   // without a stored layer stack says nothing about its materials, so only its thickness counts.
   // Mirrored boards have their stack the other way up.
   function stackDifference(base, other) {
-    const S = WaffleStackup, stackOf = x => WaffleRigidFlex.builtStack(x.board, x.defs), um = v => r4(v * 1000) + " um";
+    const S = WaffleStackup, stackOf = x => WaffleRigidFlex.builtStack(x.board, x.defs);
     const rows = x => { const list = stackOf(x).layers.filter(l => l.thickness > 0 && l.type !== "Surface Finish"); return x.mirror ? list.reverse() : list; };
-    const a = rows(base), b = rows(other), total = list => list.reduce((s, l) => s + l.thickness, 0), text = l => l ? l.name + " " + (l.material ? l.material + " " : "") + um(l.thickness) : "nothing";
+    const a = rows(base), b = rows(other), total = list => list.reduce((s, l) => s + l.thickness, 0), text = l => l ? [l.name + " " + (l.material ? l.material + " " : ""), l.thickness] : "nothing";
     if (Math.abs(total(a) - total(b)) > 5e-4) return [total(a), " against ", total(b), " thick"];
     if (!S.stored(base.board) || !S.stored(other.board)) return "";
     const same = (p, q) => p && q && p.type === q.type && String(p.material || "").trim().toLowerCase() === String(q.material || "").trim().toLowerCase() && Math.abs(p.thickness - q.thickness) <= 5e-4;
-    for (let i = 0; i < Math.max(a.length, b.length); i++) if (!same(a[i], b[i])) return text(a[i]) + " against " + text(b[i]);
+    for (let i = 0; i < Math.max(a.length, b.length); i++) if (!same(a[i], b[i])) return [text(a[i]), " against ", text(b[i])];
     return "";
   }
   // Per-board fab models, the board-level reasons a panel cannot be built (rigid-flex, mixed copper
@@ -1513,7 +1513,7 @@ globalThis.WafflePanel = (() => {
     L.push("Min hole:            " + mm(f.minHole) + (f.minViaDrill != null ? " (min via drill " + mm(f.minViaDrill) + ")" : ""));
     L.push("Castellated holes:   " + (f.castellated ? "yes (" + f.castellated + (f.castellated === 1 ? " plated hole" : " plated holes") + " on the board edge)" : "no"));
     L.push("Impedance control:   " + (f.impedance ? "yes (routing rules use impedance profiles; send the stack-up)" : "no" + (f.impedanceProfiles ? " (profiles are defined but no rule uses them)" : "")));
-    L.push("Assembly sides:      " + (f.parts ? (f.bottomParts ? "top and bottom" : "top") + ", " + f.parts + (f.parts === 1 ? " placement" : " placements") + (whole ? " on the panel" : "") : "none"));
+    L.push("Assembly sides:      " + (f.parts ? (f.topParts && f.bottomParts ? "top and bottom" : f.bottomParts ? "bottom" : "top") + ", " + f.parts + (f.parts === 1 ? " placement" : " placements") + (whole ? " on the panel" : "") : "none"));
     const compare = prof => {
       const issues = [];
       if (f.minTrack != null && f.minTrack < prof.track - 1e-6) issues.push("min track below " + prof.track + " mm");

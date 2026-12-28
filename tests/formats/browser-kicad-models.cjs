@@ -466,9 +466,95 @@ module.exports = async function kicadModels(browser) {
           };
         } finally { Worker.prototype.postMessage = globalThis._origPost; }
       }, box(3));
-      assert.deepEqual(afterBatch, {heights: [], cc: 0, batchMeta: true, dropped: bothAliases, sent: bothAliases},
-        "cross-alias in-place replace during Batch DRC drops and reloads only the two aliases while keeping unrelated lid.step cached");
+      assert.deepEqual(afterBatch, {heights: [], cc: 0, batchMeta: true, dropped: [], sent: bothAliases},
+        "cross-alias in-place replace during Batch DRC reloads only the two aliases in place without re-entrant drops while keeping unrelated lid.step cached");
     } finally { await aCtx.close(); }
+
+    // 3D view cache invalidation when closed (<60s) and pure find() (never dispatches atrium-kicad-models-change during reads).
+    const cCtx = await browser.newContext({viewport: {width: 1280, height: 900}}), cPage = await cCtx.newPage();
+    cPage.on("pageerror", e => errors.push(e.message));
+    cPage.setDefaultTimeout(30000);
+    try {
+      await cPage.goto("http://127.0.0.1:" + server.address().port + "/index.html");
+      await cPage.waitForFunction(() => globalThis.WaffleNavHost && globalThis.WaffleLazy);
+      await cPage.evaluate(async ({board, body, lid}) => {
+        const root = await navigator.storage.getDirectory();
+        const putFile = async (folders, name, text) => {
+          let at = root; for (const f of folders) at = await at.getDirectoryHandle(f, {create: true});
+          const out = await (await at.getFileHandle(name, {create: true})).createWritable(); await out.write(text); await out.close();
+        };
+        await putFile(["reopen-3d", "Own.3dshapes"], "body.step", body);
+        await putFile(["reopen-proj", "parts"], "lid.step", lid);
+        globalThis.showDirectoryPicker = () => root.getDirectoryHandle(globalThis.folderToPick);
+        await WaffleNavHost.openFiles([new File([board], "Reopen.kicad_pcb")]);
+      }, {board: BOARD, body: box(5), lid: box(3)});
+      await cPage.waitForFunction(() => WaffleNavHost.project()?.documents.some(d => d.kind === "pcb"));
+      await openDocument(cPage, {kind: "pcb"});
+      await cPage.evaluate(() => WaffleNavHost.act("view-3d"));
+      await cPage.waitForFunction(() => /No folder is chosen for KICAD8_3DMODEL_DIR/.test(document.querySelector(".v3d-hud")?.textContent));
+      // Close 3D view (2D), configure folders while 3D view is closed (within 60s retain window), then reopen 3D view.
+      await cPage.evaluate(async () => {
+        WaffleNavHost.act("view-2d");
+        await WaffleLazy.need("WaffleKiCadModels");
+        globalThis.folderToPick = "reopen-3d"; await WaffleKiCadModels.choose("KICAD10_3DMODEL_DIR", WaffleNavHost.project().id);
+        globalThis.folderToPick = "reopen-proj"; await WaffleKiCadModels.choose("KIPRJMOD", WaffleNavHost.project().id);
+        WaffleNavHost.act("view-3d");
+      });
+      await cPage.waitForFunction(() => /There is no such file in the folder reopen-3d.*gone\.step/.test(document.querySelector(".v3d-hud")?.textContent));
+      // Pure find() + read(): replacing a file on disk and calling find() / WafflePartModels.read() must NOT
+      // synchronously dispatch events or overwrite seen's announced stamp, so a subsequent look() still detects
+      // the on-disk replacement, bumps changes(), and emits atrium-kicad-models-refresh.
+      const pureAfterRead = await cPage.evaluate(async big => {
+        await WaffleLazy.need("WafflePartModels");
+        const H = WaffleNavHost, p = H.project(), link = "${KICAD8_3DMODEL_DIR}/Own.3dshapes/body.step";
+        const root = await navigator.storage.getDirectory();
+        const at = await (await root.getDirectoryHandle("reopen-3d")).getDirectoryHandle("Own.3dshapes");
+        const out = await (await at.getFileHandle("body.step")).createWritable(); await out.write(big); await out.close();
+        const beforeChanges = WaffleKiCadModels.changes();
+        let readEvents = 0, refreshEvents = 0, refreshedLinks = [];
+        const onRead = () => { readEvents++; };
+        const onRefresh = e => { refreshEvents++; refreshedLinks.push(...(e.detail?.links || [])); };
+        addEventListener("atrium-kicad-models-change", onRead);
+        addEventListener("atrium-kicad-models-refresh", onRead);
+        let readRows;
+        try {
+          await WaffleKiCadModels.find(link, p.id);
+          readRows = await WafflePartModels.read(p, [H.doc()], H.folderProject());
+        } finally {
+          removeEventListener("atrium-kicad-models-change", onRead);
+          removeEventListener("atrium-kicad-models-refresh", onRead);
+        }
+        const afterReadChanges = WaffleKiCadModels.changes();
+        addEventListener("atrium-kicad-models-refresh", onRefresh);
+        let firstLook, secondLook;
+        try {
+          firstLook = await WaffleKiCadModels.look(p);
+          secondLook = await WaffleKiCadModels.look(p);
+        } finally {
+          removeEventListener("atrium-kicad-models-refresh", onRefresh);
+        }
+        return {
+          readEvents,
+          readGotBody: readRows.some(r => r.key === link && r.bytes?.length > 0),
+          readDelta: afterReadChanges - beforeChanges,
+          lookDelta: WaffleKiCadModels.changes() - afterReadChanges,
+          firstLook,
+          secondLook,
+          refreshEvents,
+          refreshedLinks
+        };
+      }, box(9));
+      assert.deepEqual(pureAfterRead, {
+        readEvents: 0,
+        readGotBody: true,
+        readDelta: 0,
+        lookDelta: 1,
+        firstLook: {changed: true, links: ["${KICAD8_3DMODEL_DIR}/Own.3dshapes/body.step"]},
+        secondLook: {changed: false, links: []},
+        refreshEvents: 1,
+        refreshedLinks: ["${KICAD8_3DMODEL_DIR}/Own.3dshapes/body.step"]
+      }, "replace -> find()/read() -> look() must stay pure during reads yet still detect replacement on look()");
+    } finally { await cCtx.close(); }
 
     assert.deepEqual(errors, []);
     console.log("PASS KiCad 3D models: stand-ins and the reason, the folders, the 3D view, online clearance/height, background tab, online-off, multi-model replacement, in-flight folder switch, cross-alias replacement and the STEP file");

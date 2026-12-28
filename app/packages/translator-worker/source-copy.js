@@ -758,14 +758,38 @@ globalThis.WaffleSourceCopy = (() => {
     }
     return flipped ? Waffle.pcbMirror.body(out) : out;
   }
-  function equalBodies(expected, actual, tol, angleTol=1e-9, stripSource=false) {
+  function toBase64(bytes) {
+    if (typeof bytes.toBase64 === "function") return bytes.toBase64();
+    if (globalThis.WaffleBase64?.encode) return globalThis.WaffleBase64.encode(bytes);
+    let out = "";
+    for (let at = 0; at < bytes.length; at += 8192) out += String.fromCharCode(...bytes.subarray(at, at + 8192));
+    return btoa(out);
+  }
+  function checkFpStepModel(e, a, fpModels, actualModels, inheritedFp) {
+    if (e.type !== "step" || (!e.footprintModel && !(inheritedFp && fpModels.has(e.modelId)))) return null;
+    const fpRaw = fpModels.get(e.modelId), actRaw = actualModels?.get(a.modelId);
+    if (!fpRaw || !actRaw) return false;
+    const fpAct = fpRaw.assetId ? (fpModels.get(fpRaw.assetId) || fpRaw) : fpRaw;
+    const actAct = actRaw.assetId ? (actualModels.get(actRaw.assetId) || actRaw) : actRaw;
+    const name = (fpRaw.file || "model.step").split(/[\\/]/).pop() || "model.step";
+    if (fpAct.zlib) return actRaw.file === name && actAct.zlib === fpAct.zlib.replace(/\s+/g, "");
+    if (typeof fpAct.stepText === "string") {
+      if (!actAct.zlib) return !globalThis.WaffleAltiumLibraryExport?.zlibCompress && actRaw.file === (fpRaw.file || "");
+      if (actRaw.file !== name) return false;
+      if (globalThis.WaffleImportFormats?.stepText) return globalThis.WaffleImportFormats.stepText(actAct) === fpAct.stepText;
+      const z = globalThis.WaffleAltiumLibraryExport?.zlibCompress?.(new TextEncoder().encode(fpAct.stepText));
+      return !!(z?.length && toBase64(z) === actAct.zlib);
+    }
+    return !actAct.zlib && actRaw.file === (fpRaw.file || "");
+  }
+  function equalBodies(expected, actual, tol, angleTol=1e-9, stripSource=false, modelCheck=null) {
     if (!Array.isArray(expected) || !Array.isArray(actual) || expected.length !== actual.length) return false;
     const normAng = (a, b) => Math.abs(((a - b) % 360 + 540) % 360 - 180) <= angleTol;
     return expected.every((e, k) => {
-      const a = actual[k];
-      if (!e || !a) return false;
+      const a = actual[k], remapped = e && a && modelCheck ? modelCheck(e, a) : null;
+      if (!e || !a || remapped === false) return false;
       // A body's turn on the board and its model's own turn about the same axis are one pose (WaffleAltiumRecords.bodyRotZ).
-      const skip = new Set([...(stripSource ? ["sourceRecord", "shapeRecord"] : []), "angle", "rotation"]);
+      const skip = new Set([...(stripSource ? ["sourceRecord", "shapeRecord"] : []), ...(remapped === true ? ["modelId"] : []), "angle", "rotation", "footprintModel"]);
       const turn = b => WaffleAltiumRecords.bodyRotZ(b.type === "extruded", b.side, b.angle || 0, b.rotation?.[2] || 0);
       return normAng(turn(e), turn(a)) && [0, 1].every(n => (e.rotation?.[n] || 0) === (a.rotation?.[n] || 0)) && equal(without(e, skip), without(a, skip), tol);
     });
@@ -933,7 +957,7 @@ globalThis.WaffleSourceCopy = (() => {
       return m ? (key.startsWith("shape") ? 1e9 : 0) + Number(m[1]) : 2e9;
     };
     const stepBodies = [...(doc.bodies3d || []), ...doc.items.flatMap(i => i.bodies3d || [])]
-      .filter(b => b.type === "step" && b.modelId && byId.has(b.modelId))
+      .filter(b => b.type === "step" && !b.footprintModel && b.modelId && byId.has(b.modelId))
       .sort((a, b) => order(a.sourceRecord) - order(b.sourceRecord));
     const kept = [], seenIds = new Set(), firstOwner = new Map();
     for (const b of stepBodies) {
@@ -994,6 +1018,7 @@ globalThis.WaffleSourceCopy = (() => {
     if(keyed.size-rebridged.length!==doc.items.length-bridged.length)throw Error("Reopening the copy changed the number of projected objects.");
     const baseUnions = new Set((baseDoc?.items || []).map(x => x.unionId).filter(Boolean));
     const verifiedUnions = new Map(), seenActualUnions = new Set();
+    const actualBodyModels = doc.kind === "pcb" && addedPartRecords.size ? new Map((reopened.doc.bodyModels || []).map(m => [m.id, m])) : null;
     for(const i of doc.items){
       const newRecord=appended?.get(i.id),key=sourceKey(i);
       const actual=keyed.get(typeof newRecord==="string"?newRecord:newRecord?sourceKey({schSource:newRecord}):renamed?.get(key)||key);
@@ -1049,22 +1074,15 @@ globalThis.WaffleSourceCopy = (() => {
       if (actualItem && i.kind === "part") {
         if (newRecord && doc.kind === "pcb") {
           const expectedFp = Waffle.resolveFootprint ? Waffle.resolveFootprint(expectedDef, i) : expectedDef?.footprint;
-          const expectedBodies = Array.isArray(i.bodies3d) && i.bodies3d.length ? i.bodies3d : expectedFp?.bodies3d;
+          const inheritedFp = !(Array.isArray(i.bodies3d) && i.bodies3d.length), expectedBodies = inheritedFp ? expectedFp?.bodies3d : i.bodies3d;
           if (expectedBodies?.length) {
-            const side = i.layer === "Bottom" ? "Bottom" : "Top";
+            const side = i.layer === "Bottom" ? "Bottom" : "Top", fpModels = new Map((expectedFp?.bodyModels || []).map(m => [m.id, m]));
             const projectedBodies = expectedBodies.map(b => {
-              const sideFlipped = side !== (b.ownerSide || side);
-              const mirrorX = sideFlipped !== !!i.mirror;
-              let out = b;
-              if (mirrorX) {
-                out = projectBody(out, true, null);
-                if (!sideFlipped) out = {...out, side: b.side || side, ownerSide: side};
-              } else if (sideFlipped) {
-                out = {...out, side: b.side === "Bottom" ? "Top" : "Bottom", ownerSide: side};
-              }
-              return out;
+              const sideFlipped = side !== (b.ownerSide || side), mirrorX = sideFlipped !== !!i.mirror;
+              if (mirrorX) { const out = projectBody(b, true, null); return sideFlipped ? out : {...out, side: b.side || side, ownerSide: side}; }
+              return sideFlipped ? {...b, side: b.side === "Bottom" ? "Top" : "Bottom", ownerSide: side} : b;
             });
-            if (!equalBodies(projectedBodies, actualItem.bodies3d, tol, 0.0011, true))
+            if (!equalBodies(projectedBodies, actualItem.bodies3d, tol, 0.0011, true, (e, a) => checkFpStepModel(e, a, fpModels, actualBodyModels, inheritedFp)))
               throw Error("Reopening the copy did not reproduce 3D bodies of "+describe(i)+". No file was written.");
             ignored.add("bodies3d");
           }
@@ -1204,64 +1222,45 @@ globalThis.WaffleSourceCopy = (() => {
     doc.sourceSha256=binding.sha256;
   }
   function revertBlockers(doc, library, base, blockers) {
-    const dropIds = new Set();
-    const revertMap = new Map();
-    const defReverts = new Map();
-    const restores = [];
-    for (const blocker of blockers) {
-      if (blocker.kind === "drop-item") dropIds.add(blocker.id);
-      else if (blocker.kind === "revert-item" && blocker.after) revertMap.set(blocker.after.id, blocker);
-      else if (blocker.kind === "revert-def" && blocker.after) defReverts.set(blocker.after.def, blocker.original.def);
-      else if (blocker.kind === "restore-removal" && blocker.original) restores.push(blocker);
+    const dropIds = new Set(), revertMap = new Map(), defReverts = new Map(), restores = [];
+    for (const b of blockers) {
+      if (b.kind === "drop-item") dropIds.add(b.id);
+      else if (b.kind === "revert-item" && b.after) revertMap.set(b.after.id, b);
+      else if (b.kind === "revert-def" && b.after) defReverts.set(b.after.def, b.original.def);
+      else if (b.kind === "restore-removal" && b.original) restores.push(b);
       else return null;
     }
-    const nextDefs = new Map(library.map(d => [d.id, d]));
+    const nextDefs = new Map(library.map(d => [d.id, d])), items = [], usedIds = new Set();
     const ensureDef = (defId, baseDefId, overwrite = false) => {
       const src = base.defs.get(baseDefId);
-      if (!src) return;
-      if (overwrite || !nextDefs.has(defId)) nextDefs.set(defId, Waffle.definitionGeometry({...Waffle.clone(src), id: defId}));
+      if (src && (overwrite || !nextDefs.has(defId))) nextDefs.set(defId, Waffle.definitionGeometry({...Waffle.clone(src), id: defId}));
     };
     for (const [defId, baseDefId] of defReverts) ensureDef(defId, baseDefId, true);
-    const items = [];
-    const usedIds = new Set();
     let nextDrawing = doc.pcbDrawing;
-    const restoreAnnotation = original => {
-      const key = original?.sourceRecord;
-      if (!key || !base.doc.pcbDrawing?.annotations) return;
-      if (nextDrawing === doc.pcbDrawing) {
-        nextDrawing = doc.pcbDrawing ? {...doc.pcbDrawing, annotations: {...doc.pcbDrawing.annotations}} : undefined;
+    const restoreItem = (entry, id) => {
+      const orig = entry.original, defId = entry.restoreDefId || orig.def, key = orig?.sourceRecord;
+      if (orig.kind === "part") ensureDef(defId, orig.def);
+      if (key && base.doc.pcbDrawing?.annotations) {
+        if (nextDrawing === doc.pcbDrawing) nextDrawing = doc.pcbDrawing ? {...doc.pcbDrawing, annotations: {...doc.pcbDrawing.annotations}} : undefined;
+        if (nextDrawing) {
+          if (Object.hasOwn(base.doc.pcbDrawing.annotations, key)) nextDrawing.annotations[key] = Waffle.clone(base.doc.pcbDrawing.annotations[key]);
+          else delete nextDrawing.annotations[key];
+        }
       }
-      if (!nextDrawing) return;
-      if (Object.hasOwn(base.doc.pcbDrawing.annotations, key)) {
-        nextDrawing.annotations[key] = Waffle.clone(base.doc.pcbDrawing.annotations[key]);
-      } else {
-        delete nextDrawing.annotations[key];
-      }
+      return {...Waffle.clone(orig), id, ...(orig.kind === "part" ? {def: defId} : {})};
     };
     for (const item of doc.items) {
       if (dropIds.has(item.id)) continue;
       const rev = revertMap.get(item.id);
-      if (rev) {
-        const defId = rev.restoreDefId || rev.original.def;
-        if (rev.original.kind === "part") ensureDef(defId, rev.original.def);
-        restoreAnnotation(rev.original);
-        const restored = {...Waffle.clone(rev.original), id: item.id, ...(rev.original.kind === "part" ? {def: defId} : {})};
-        items.push(restored);
-        usedIds.add(item.id);
-      } else {
-        items.push(item);
-        usedIds.add(item.id);
-      }
+      items.push(rev ? restoreItem(rev, item.id) : item);
+      usedIds.add(item.id);
     }
     let nextSeq = 1;
     for (const r of restores) {
       let id = r.restoreId && !usedIds.has(r.restoreId) ? r.restoreId : (!usedIds.has(r.original.id) ? r.original.id : "");
       while (!id || usedIds.has(id)) id = "restored-" + (nextSeq++);
       usedIds.add(id);
-      const defId = r.restoreDefId || r.original.def;
-      if (r.original.kind === "part") ensureDef(defId, r.original.def);
-      restoreAnnotation(r.original);
-      items.push({...Waffle.clone(r.original), id, ...(r.original.kind === "part" ? {def: defId} : {})});
+      items.push(restoreItem(r, id));
     }
     return {doc: {...doc, items, ...(nextDrawing !== undefined ? {pcbDrawing: nextDrawing} : {})}, library: [...nextDefs.values()]};
   }

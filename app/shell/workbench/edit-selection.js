@@ -29,8 +29,9 @@ globalThis.WaffleEditSelection = (() => {
     if(blobs)for(const d of library)for(const m of [d.model3d,d.footprint?.model3d,...(Array.isArray(d.footprints)?d.footprints.map(f=>f?.model3d):[])])if(blobs[m?.sha256])b[m.sha256]=blobs[m.sha256];
     const models=WaffleBodyModels.of(items,doc);
     const owner=project&&items.some(i=>i.calculation)?{calculationProject:globalThis.WaffleCalculationRecords?.projectToken(project),calculationDoc:doc.id}:{};
+    const modelProject=project&&WaffleBodyModels.projectToken?.(project);
     const source=globalThis.WaffleNotebook?.clipboardSource(doc,items,project);
-    return {kind:doc.kind,doc:doc.id,cut,origin:originOf(items[0],doc).slice(),items,library,...owner,...source,...(Object.keys(b).length?{blobs:b}:{}),...(models.length?{bodyModels:models}:{})};
+    return {kind:doc.kind,doc:doc.id,cut,origin:originOf(items[0],doc).slice(),items,library,...owner,...(modelProject?{modelProject}:{}),...source,...(Object.keys(b).length?{blobs:b}:{}),...(models.length?{bodyModels:models}:{})};
   }
   function planner(){
     // @ts-ignore CommonJS loads the planner on first placement.

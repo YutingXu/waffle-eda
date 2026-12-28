@@ -214,7 +214,7 @@ globalThis.WaffleDRCView = (() => {
   // while none changed.
   function onlineNetWide(d) {
     const state = checks.get(d), nw = state?.netWide, un = hosted() && state && connectedNow(d, state) && state.unrouted || EMPTY;
-    const bodies = enabled && state?.wantsBodies?.clears ? state.bodies?.list || EMPTY : null, c = state?.netWideOnline;
+    const bodies = enabled && state?.wantsBodies?.clears ? globalThis.WaffleDRCBodiesLive?.findings?.(d) ?? state.seededBodies ?? EMPTY : null, c = state?.netWideOnline;
     if (!un.length && !bodies) return nw;
     if (c && c.nw === nw && c.un === un && c.bodies === bodies) return c.list;
     return (state.netWideOnline = {nw, un, bodies, list: (nw || EMPTY).concat(un, bodies || EMPTY)}).list;
@@ -308,7 +308,7 @@ globalThis.WaffleDRCView = (() => {
   }
   function clearAllMarkers(resetProject, reason = resetProject ? "replace" : "clear") {
     cancelPrecommit(reason);
-    if (resetProject) { closeSessions(); fixesLoad?.clear(); adapters.clear(); } else cancelChecks();
+    if (resetProject) { globalThis.WaffleDRCBodiesLive?.reset?.(checkedProject?.documents || host?.project?.()?.documents); closeSessions(); fixesLoad?.clear(); adapters.clear(); } else cancelChecks();
     restoreDrag();
     manual?.cancel?.();
     clearPublished(null);
@@ -460,12 +460,13 @@ globalThis.WaffleDRCView = (() => {
     const asking = boards.filter(d => checks.get(d)?.wantsBodies && !batchCurrent(d));
     return !enabled || !asking.length ? null : globalThis.WaffleDRCBodiesLive ? WaffleDRCBodiesLive.note(asking) : {text:checkingText, busy:true};
   }
-  const bodiesView = {enabled:() => enabled, boards:() => visibleBoards(), state:d => checks.get(d), stamp, current, idle:d => !manual && (stateFor(d).job?.operation ?? "bodies") === "bodies", others:d => journalVersion(d)?.others,
+  const bodiesView = {enabled:() => enabled, boards:() => visibleBoards(), wants:d => checks.get(d)?.wantsBodies, stamp, models:modelChanges, current, idle:d => !manual && (stateFor(d).job?.operation ?? "bodies") === "bodies", others:d => journalVersion(d)?.others,
     check:workerCheck, info:text => host.info?.(text), project:() => host.project(), folder:() => host.folderProject?.(),
     learn:(d, read) => sessions.get(d)?.worker?.running() ? sessions.get(d).worker.learn(read, true) : Promise.reject(Object.assign(Error("Aborted"), {name:"AbortError"})),
     // again: the heights are to be judged again, by files that came in.
     publish(d, again) {
       const state = checks.get(d);
+      if (state) state.seededBodies = null;
       if (current(d) && manual?.doc !== d) {republish(d, state.published); refreshMessages(d);}
       if (again && !batchCurrent(d)) {state.onlineAt = null; pending(d); schedule();}
       else if (state.wantsStore) S()?.plan?.("drc-certs");
@@ -473,21 +474,20 @@ globalThis.WaffleDRCView = (() => {
   function modelsChanged(e) {
     const project = host?.project?.(), links = e?.detail?.links;
     if (!project) return;
-    for (const d of project.documents) checks.get(d)?.stopRead?.();
+    for (const d of project.documents) globalThis.WaffleDRCBodiesLive?.invalidate?.(d);
     for (const session of sessions.values()) if (session.worker?.running()) session.worker.dropLinks(links);
     for (const d of project.documents) {
       const s = checks.get(d);
       if (!s) continue;
-      if (s.bodies) s.bodies.at = null;
       s.onlineAt = s.readyAt = null;
       if (manual?.doc !== d) stopJob(d, s);
     }
     invalidateResults();
-    if (enabled) { schedule(); if (globalThis.WaffleDRCBodiesLive) S()?.plan?.("drc-bodies"); }
+    if (enabled) { schedule(); globalThis.WaffleDRCBodiesLive?.plan?.(); }
   }
   function bodiesDue(d) {
     if (!(enabled && checks.get(d)?.wantsBodies) && !(last?.doc === d && last.unfit != null && !globalThis.WaffleDRCBodiesLive)) return;
-    if (globalThis.WaffleDRCBodiesLive) {WaffleDRCBodiesLive.attach(bodiesView); if (last?.doc === d && !batchCurrent(d)) invalidateResults(); if (WaffleDRCBodiesLive.due(d)) S()?.plan?.("drc-bodies"); return;}
+    if (globalThis.WaffleDRCBodiesLive) {WaffleDRCBodiesLive.attach(bodiesView); if (last?.doc === d && !batchCurrent(d)) invalidateResults(); if (WaffleDRCBodiesLive.due(d)) WaffleDRCBodiesLive.plan(); return;}
     globalThis.WaffleLazy.need("WaffleDRCBodiesLive").then(() => {if (last?.doc === d && !batchCurrent(d)) invalidateResults(); bodiesDue(d);}, error => host.info?.(error.message));
   }
   function unavailable(d, error) {
@@ -615,7 +615,9 @@ globalThis.WaffleDRCView = (() => {
         if (boardShorts(d) || boardUnrouted(d)) connectedTo(d, state, versionAtStart, copperRead(d), copperReaders());
         state.onlineAt = seeded ? versionAtStart : null;
         state.wantsStore = wantsStore; state.wantsBodies = enabled ? checked.wantsBodies : null;
-        state.bodies = enabled && hosted() && checked.wantsBodies?.clears ? {at:null, list:(result.violations || []).filter(x => x.type === "componentClearance")} : null;
+        const seededBodies = enabled && hosted() && checked.wantsBodies?.clears ? (result.violations || []).filter(x => x.type === "componentClearance") : null;
+        state.seededBodies = seededBodies;
+        if (seededBodies) globalThis.WaffleDRCBodiesLive?.seed?.(d, seededBodies); else globalThis.WaffleDRCBodiesLive?.clear?.(d);
         adoptNetState(state, (result.violations || []).filter(x => netWideSet().has(x.type) && !(hosted() && (x.type === "unrouted" || x.type === "componentClearance"))), v);
         state.heldBatch = result.complete !== false && !seeded ? list : null;
         show(d, list, true);
@@ -940,7 +942,7 @@ globalThis.WaffleDRCView = (() => {
         if (checks.get(d) !== state || stamp(d) !== key || !enabled || manual?.doc === d || !visibleBoards().includes(d)) return null;
         const [violations, pours] = replies().adopt(d, checked, [[checked.violations, checked.serials], [checked.pours, checked.pourSerials]]);
         state.onlineAt = key; state.wantsStore = checked.wantsStore; state.wantsBodies = checked.wantsBodies;
-        if (!checked.wantsBodies) state.bodies = null;
+        if (!checked.wantsBodies) { state.seededBodies = null; globalThis.WaffleDRCBodiesLive?.clear?.(d); }
         if (checked.netWide !== undefined) state.netWide = checked.netWide;
         if (pours) state.pours = pours;
         state.poursAt = key;
@@ -1632,7 +1634,7 @@ globalThis.WaffleDRCView = (() => {
     }, true);
   }
   C?.ready(attach);
-  globalThis.addEventListener?.("atrium-kicad-models-change", modelsChanged);
+  for (const ev of ["atrium-kicad-models-change", "atrium-kicad-models-refresh"]) globalThis.addEventListener?.(ev, modelsChanged);
   const liveMap = (map, docId) => findCurrent(docId) || dragState?.active && dragState.doc.id === docId ? map.get(docId) || EMPTY : EMPTY;
   return {toMessages, online, signature, reachOf, pick, run, check, checkNet, previewDrag, cancelDragPreview: restoreDrag,
     precommitPreview: () => precommit.violations ? precommit.violations.slice() : null,

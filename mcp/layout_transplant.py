@@ -236,6 +236,7 @@ def extract_layout_block(automation, a):
         stem = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "-", head.get("name") or "layout-block").strip() or "layout-block"
         result["saved_file"] = automation.save_file(folder, stem + ".waffle-block.json", _with_models(block_bytes, home))
     if a.get("inline"):
+        # Inline tool replies stay compact without raw STEP text (save_file and transplant_layout_block hydrate models).
         result["block"] = json.loads(block_bytes)
     if not save or a.get("mode", "proposal") == "plan":
         return result

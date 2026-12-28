@@ -683,6 +683,38 @@ class FolderTests(unittest.TestCase):
             client.tool("transplant_layout_block", {"block_id": block, **place, "at": [30, 20]})
         self.assertEqual(models(own), sorted([vendor, utf8]))
 
+    def test_part_level_model3d_extracted_to_models_and_enumerated(self):
+        """Part-level item.model3d extracts to models/<sha256>.step.gz on save and is found by _model_slots."""
+        import sys
+        sys.path.insert(0, str(ROOT / "mcp"))
+        from folder_design import _model_slots
+        step = "ISO-10303-21;\nHEADER;\nENDSEC;\nDATA;\nENDSEC;\nEND-ISO-10303-21;\n"
+        out = subprocess.run(
+            ["node", "-e", """
+            const P = require('./tests/support/app-source-paths.cjs');
+            for (const name of ['model','source-file','sexpr','revisions','translator-provenance','format-2-codec','format-2-units','format-2-values','format-2-model','zip','shared/encoding-crypto/vendor/zipjs-deflate','format-2-models']) require(P.appFile(name + '.js'));
+            const p = Waffle.project('PartModel'), d = p.documents.find(x => x.kind === 'pcb');
+            p.library.push({id: 'd1', name: 'D1', prefix: 'U', footprint: {name: 'F', pads: [], shapes: []}});
+            d.items.push({id: 'p1', kind: 'part', def: 'd1', ref: 'U1', value: '', x: 5, y: 5, angle: 0, layer: 'Top', model3d: {file: 'custom.step', stepText: process.argv[1]}});
+            const saved = WaffleFormat2Model.fromEditor(p);
+            const pcbFile = saved.files.find(x => x.file.header.kind === 'pcb').file;
+            const partRec = Array.from(pcbFile.records()).find(r => r.kind === 'part');
+            const back = WaffleFormat2Model.document(pcbFile, {modelText: ref => new TextDecoder().decode(WaffleFormat2Models.decode(saved.models.find(m => m.ref.sha256 === ref.sha256).bytes, ref))});
+            const backPart = back.items.find(i => i.id === 'p1');
+            console.log(JSON.stringify({hasRef: !!partRec.model3d?.model?.sha256, hasInline: 'stepText' in (partRec.model3d || {}), modelCount: saved.models.length, restored: backPart.model3d?.stepText === process.argv[1], slotRef: partRec.model3d}));
+            """, step],
+            cwd=str(ROOT), capture_output=True, text=True, check=True,
+        )
+        info = json.loads(out.stdout)
+        self.assertTrue(info["hasRef"], info)
+        self.assertFalse(info["hasInline"], info)
+        self.assertEqual(info["modelCount"], 1, info)
+        self.assertTrue(info["restored"], info)
+        proj = {"documents": [{"items": [{"kind": "part", "model3d": info["slotRef"]}]}], "library": []}
+        slots = list(_model_slots(proj))
+        self.assertEqual(len(slots), 1)
+        self.assertEqual(slots[0][0][0], info["slotRef"]["model"]["sha256"])
+
     def test_malformed_current_sibling_of_additive_manifest(self):
         fixture = ROOT / "tests/fixtures/format-2/future"
         p = shutil.copytree(fixture, self.temp / "locked-malformed")

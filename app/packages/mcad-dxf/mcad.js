@@ -7,9 +7,9 @@ if (!globalThis.WaffleSTEP && typeof require === "function") require("./step-exp
 // DOM-free; the formats live in mcad-idx.js (IDX / EDMD), mcad-idf.js (IDF 3.0) and mcad-step.js
 // (enclosure STEP, board outline from STEP); the panel and menu actions in mcad-panel.js.
 //
-// Stored on the board (format 1.3, optional; app/compat.js): doc.mcad =
+// Stored on the board (format 1.3+, optional): doc.mcad =
 //   {version: 1,
-//    ids:      {atriumKey: {s: systemScope, n: number, i?}}   objects MCAD created, keyed to the Waffle object. An area of
+//    ids:      {waffleKey: {s: systemScope, n: number, i?}}   objects MCAD created, keyed to the Waffle object. An area of
 //              several shapes is several items here with one identifier; i is the place of each, 0 the one that names them all
 //    baseline: {seq, at, variant, pinHoles?, vias?, thickness, objects: {key: hash}, versions: {key: n}, added?: {key: n}, below: [key], turned?: [key], board?}
 //              the last baseline or change set sent; versions also holds the last one of removed objects, added the one an object
@@ -254,7 +254,7 @@ globalThis.WaffleMCAD = (() => {
     for (const raw of records || []) {
       let b = M.bodyOn(own, raw);
       if ((b.side === "Bottom") !== bottom) continue;
-      const guess = b.type === "step" && Math.abs(b.maxZ - b.minZ - 0.254) < 1e-3, asset = guess && P.bodyAsset(owners.map(files), b.modelId)?.asset, box = measured(asset);
+      const guess = b.type === "step" && (b.sourceRecord === "waffle/model3d" || Math.abs(b.maxZ - b.minZ - 0.254) < 1e-3), asset = guess && P.bodyAsset(owners.map(files), b)?.asset, box = measured(asset);
       if (guess) { stored.push([asset && fileId(asset) || b.modelId, b.at, b.angle, b.dz, b.rotation]); unread ||= !box; }
       if (box) b = placedBox(box, bottom, {offset: [0, 0, b.dz], rotation: b.rotation, scale: b.scale}, {x: b.at[0], y: b.at[1], angle: -(b.angle || 0)});
       const ring = b.contour?.length ? BS().flattenContour(b.contour, .02) : b.rings?.[0];
@@ -1297,6 +1297,9 @@ globalThis.WaffleMCAD = (() => {
   function setArea(it, {points, z0, z1}) {
     it.points = points.map(q => [q[0], q[1]]);
     if (z1 != null || z0) it.mcadZ = [z0 || 0, z1 ?? null]; else delete it.mcadZ;
+    // 0.9+ volumetric [0, h] component keep-outs (IDX, derived enclosure bosses) strictly forbid [0, h],
+    // distinguishing them from legacy unmarked <=0.8.7 IDF max-height keep-outs stored as [0, h].
+    if (it.mcadKind === "component" && !(z0 > 0) && z1 != null) it.mcadVolume = true; else delete it.mcadVolume;
     return it;
   }
   function joinAreas(doc, key, items) {

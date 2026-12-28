@@ -192,4 +192,30 @@ const clone=x=>JSON.parse(JSON.stringify(x));
   const after=A.connectivity(sch,defsOf(p)).byPin;
   for(const n of ["1","2","3","5","6","7"])assert.equal(after.get("u"+(n<"5"?1:2)+"/"+n),before.get("u"+(n<"5"?1:2)+"/"+n),"pin "+n+" keeps its net");
 }
+// ---------------------------------------------------------------- Top<->Bottom swap with {side:false} agrees across turnedOver:true and turnedOver:false bottom footprints
+{
+  const makeCase = (turnedOver, angle) => {
+    const p = A.project("tb-swap");
+    const pcb = p.documents.find(d => d.kind === "pcb");
+    const topFp = {name: "ASYM", pads: [{number: "1", x: 1, y: -2, w: 0.6, h: 0.6, drill: 0, layer: "Top", shape: "rect"}, {number: "2", x: -1, y: 2, w: 0.6, h: 0.6, drill: 0, layer: "Top", shape: "rect"}], shapes: []};
+    const botFp = turnedOver ? A.pcbMirror.footprint(topFp) : {name: "ASYM", pads: [{number: "1", x: 1, y: 2, w: 0.6, h: 0.6, drill: 0, layer: "Bottom", shape: "rect"}, {number: "2", x: -1, y: -2, w: 0.6, h: 0.6, drill: 0, layer: "Bottom", shape: "rect"}], shapes: []};
+    p.library.push({id: "top", name: "Top", prefix: "U", footprint: topFp});
+    p.library.push({id: "bot", name: "Bot", prefix: "U", turnedOver, footprint: botFp});
+    pcb.items.push(
+      {id: "u1", kind: "part", def: "top", ref: "U1", value: "", x: 10, y: 10, angle: 90, layer: "Top", designator: {x: 1, y: -2, angle: 0, height: 1, mirrored: false}},
+      {id: "u2", kind: "part", def: "bot", ref: "U2", value: "", x: 30, y: 10, angle, layer: "Bottom", designator: turnedOver ? {x: 1, y: 2, angle: 0, height: 1, mirrored: true} : {x: -1, y: -2, angle: 180, height: 1, mirrored: true}}
+    );
+    const defs = defsOf(p);
+    assert.equal(A.pcbMirror.rotation(byRef(pcb, "U2"), defs), 0, "identical initial physical rotation");
+    const plan = S.planSwap(pcb, defs, ["u1", "u2"], {side: false, text: true});
+    assert.equal(plan.ok, true);
+    S.apply(p, plan);
+    const u1 = byRef(pcb, "U1"), u2 = byRef(pcb, "U2");
+    const dWorld = u => ({at: A.world([u.designator.x, u.designator.y], u).map(v => +v.toFixed(4)), angle: ((u.angle || 0) + (u.designator.angle || 0)) % 360, mirrored: u.designator.mirrored});
+    return {r1: A.pcbMirror.rotation(u1, defs), r2: A.pcbMirror.rotation(u2, defs), p1: padAt(pcb, defs, "U1", 1).map(v => +v.toFixed(4)), p2: padAt(pcb, defs, "U2", 1).map(v => +v.toFixed(4)), d1: dWorld(u1), d2: dWorld(u2)};
+  };
+  const waffleBot = makeCase(true, 180), altiumBot = makeCase(false, 0);
+  assert.deepEqual([waffleBot.r1, waffleBot.r2], [0, 270], "physical rotations exchanged under {side:false}");
+  assert.deepEqual(waffleBot, altiumBot, "Waffle-flipped and Altium-imported bottom footprints match identically in world frame");
+}
 console.log("PASS component swap: positions, rotation and side exchanged, centroid/origin anchors, cycle swap, nets preserved on boards, schematic wiring follows or stays, footprint variants with pin mapping, library replacement.");

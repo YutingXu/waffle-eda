@@ -59,6 +59,8 @@ def verified_model(data, materialize):
 def model_slots(project):
     """Every slot of a project that can hold a STEP file (part-models.js)."""
     owners = list(project["documents"])
+    for doc in project["documents"]:
+        owners.extend(doc.get("items") or [])
     for group in (project, *(project.get("layoutBlocks") or [])):
         for definition in group.get("library", []):
             owners.extend((definition, definition.get("footprint") or {}, *(definition.get("footprints") or [])))
