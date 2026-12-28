@@ -1020,8 +1020,10 @@ globalThis.WaffleLength = (() => {
     function withoutSpans(lo,hi,bores,fn){
       let cur=lo;
       for(const {span:[a,b]} of bores){
-        if(a>cur&&a<=hi)fn(cur,Math.min(a-1,hi));
-        if(b+1>cur)cur=b+1;
+        if(b<cur||a>hi)continue;
+        if(a>cur)fn(cur,a-1);
+        cur=b+1;
+        if(cur>hi)return;
       }
       if(cur<=hi)fn(cur,hi);
     }

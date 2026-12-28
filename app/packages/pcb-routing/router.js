@@ -1032,8 +1032,10 @@ globalThis.WaffleRouter = (() => {
     if (W.holes && rec.item.drill > 0) {
       let cur = lo;
       for (const {span: [a, b]} of bores) {
-        if (a > cur && a <= hi) addCapsule(W, o, x, y, x, y, rec.item.drill / 2, cur, Math.min(a - 1, hi), HOLE);
-        if (b + 1 > cur) cur = b + 1;
+        if (b < cur || a > hi) continue;
+        if (a > cur) addCapsule(W, o, x, y, x, y, rec.item.drill / 2, cur, a - 1, HOLE);
+        cur = b + 1;
+        if (cur > hi) break;
       }
       if (cur <= hi) addCapsule(W, o, x, y, x, y, rec.item.drill / 2, cur, hi, HOLE);
     }

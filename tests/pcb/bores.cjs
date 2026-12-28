@@ -177,6 +177,11 @@ test("length tuning holds same-net meanders to a hole cell around a bore", () =>
       assert.deepEqual([clear("B", -.05), clear("B", .15), clear("B", .35)], [false, false, true], `other net beside ${name}, part ${part}`);
     }
   }
+  // A back-drilled stacked component via keeps its land on non-back-drilled layers (e.g. Top) for length tuning.
+  const stacked = {...BORES["a back-drilled via"], stackMode: "full", padStack: {Top: {diameter: 1.4}, "Inner 1": {diameter: 1.2}}};
+  const sb = board(stacked, [], {part: true});
+  const onTop = WaffleLength.clearanceFor(sb.d, sb.defs, {net: "B", layer: "Top", clearance: .2, gap: 0, project: sb.p});
+  assert.deepEqual([onTop(10 - .7 - .1 - .1, 10, 10 - .7 - .1 - .1, 10.01, .1), onTop(10 - .7 - .1 - .25, 10, 10 - .7 - .1 - .25, 10.01, .1)], [false, true], "Top land of stacked back-drilled component via");
 });
 test("shoving a back-drilled via does not land its bore on a same-net track", () => {
   const hole = BORES["a back-drill wider than the land it took"], C = WaffleRouter.core;
