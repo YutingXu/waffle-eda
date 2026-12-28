@@ -25,6 +25,10 @@
    "count": 7,
    "why": "A keep-out's row after clone(), which reads a packed row through plain, a shape of a footprint, regions of stored copper, and an owner's drawing values."
   },
+  "kernel/geometry/resolved-land.js": {
+   "count": 1,
+   "why": "A pad's resolved land core geometry (landCore), not a board's row."
+  },
   "kernel/model/layers.js": {
    "count": 3,
    "why": "A backdrill's sides, and a board as its file was read against its own later rows, which only the page holds (signed.reads). withLayers copies a row through plain."
@@ -202,8 +206,8 @@
    "why": "Class records and options, not rows."
   },
   "packages/pcb-editing/pcb-appearance.js": {
-   "count": 5,
-   "why": "A definition's via, an outline as computed, a part's own label, and a text as drawn (placeText, twice), which takes plain(item)."
+   "count": 4,
+   "why": "A definition's via, a part's own label, and a text as drawn (placeText, twice), which takes plain(item)."
   },
   "packages/pcb-editing/via-fence.js": {
    "count": 4,
@@ -213,7 +217,7 @@
    "count": 2,
    "why": "A region's wire form, and a row the page sent for a speculative refill, before it is packed."
   },
-  "packages/pcb-pours/pcb-pours.js": {
+  "kernel/geometry/pcb-pours.js": {
    "count": 11,
    "why": "Regions of stored copper, rule books, and values of a row's fields, which itemText takes by name."
   },

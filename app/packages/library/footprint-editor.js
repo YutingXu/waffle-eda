@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleResolvedLand && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
+if (!globalThis.WafflePCBAppearance && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
 // Graphical footprint editor. It opens as a large modal work surface over the design
 // rather than as a document tab: a footprint is a library def, not a project document,
 // so it keeps its own undo history and is committed to the project as ONE undo step
