@@ -10,7 +10,7 @@ const assert = require("node:assert/strict"), path = require("node:path");
 const app = path.join(__dirname, "../../app"), paths = require("../support/app-source-paths.cjs");
 require("../support/native-cad.cjs");
 for (const name of ["zip", "shared/encoding-crypto/vendor/zipjs-deflate", "format-2-models", "format-2-closure", "import-sidecars", "project-archive",
-  "browser-project", "folder-project-engine", "folder-project"]) require(paths.appFileFrom(app, name + ".js"));
+  "browser-project", "folder-project-engine", "revision-store", "folder-project"]) require(paths.appFileFrom(app, name + ".js"));
 const F = WaffleFormat2, M = WaffleFormat2Model, E = WaffleFolderProjectEngine;
 const utf8 = value => new TextEncoder().encode(value), attachment = p => /^(assets|models)\//.test(p), owner = p => /\.(wsch|wpcb|wlib|wdraw|wpanel)$/.test(p);
 
@@ -91,8 +91,152 @@ async function revisionSave() {
   } finally { await session.close(); }
 }
 
+async function batchedRevisionPackReads() {
+  const COUNT = 75;
+  const project = Waffle.project("Many packs");
+  const base = M.fromEditor(project, {entryDocument: project.documents[0].id});
+  const files = new Map(base.files.map(row => [row.path, F.serialize(row.file)]));
+  const revisionPacks = {}, revisions = [];
+  for (let i = 0; i < COUNT; i++) {
+    const assetBytes = utf8("revision-asset-" + i), assetSha = F.sha256(assetBytes);
+    files.set("assets/" + assetSha, assetBytes);
+    const assetRef = {sha256: assetSha, byteLength: assetBytes.length, mediaType: "image/png"};
+    const enc = WaffleRevisionStore.encode({
+      manifestPath: base.manifestPath,
+      files: [{path: base.manifestPath, bytes: files.get(base.manifestPath)}, {path: "extra-" + i + ".txt", bytes: utf8("rev-body-" + i)}]
+    });
+    const staged = {payloads: new Map(), models: new Map()};
+    const [pack] = M.stageRevisionPacks(staged, [...enc.chunks]);
+    const packPath = "assets/" + pack.ref.sha256;
+    files.set(packPath, staged.payloads.get(packPath).bytes);
+    const id = "rev-" + i;
+    revisions.push({id, letter: "R" + i, status: "released", root: enc.root, assets: [assetRef]});
+    revisionPacks[id] = [pack.ref];
+  }
+  project.revisions = revisions;
+  const root = F.applyDelta(base.manifest, M.manifestEdits(base.manifest, project, {revisionPacks})).file;
+  files.set(base.manifestPath, F.serialize(root));
+
+  async function loadWith(mutateHost, mutateFiles) {
+    const disk = new Map(files);
+    mutateFiles?.(disk);
+    const storage = WaffleBrowserProject.create(base.manifestPath, disk, {temporary: false});
+    const reads = [];
+    const baseHost = {...storage.host, folderRead(q) { reads.push(q.paths); return storage.host.folderRead(q); }};
+    const host = mutateHost ? mutateHost(baseHost, storage.host) : baseHost;
+    const engine = E.create();
+    const session = await WaffleFolderProject.open(storage, {host, workerFactory: () =>
+      ({run: (op, message, read, readBatch) => engine.run({op, ...message, read, readBatch}), close() {}})});
+    try {
+      const store = await session.revisionStore();
+      return {store, reads, unavailable: session.project.revisionsUnavailable || []};
+    } finally { await session.close(); }
+  }
+
+  // Happy path: 75 packs + 75 assets read in bounded batches (<= ceil(75/64) each), never 150 sequential calls.
+  const happy = await loadWith();
+  assert.deepEqual(happy.unavailable, [], "all 75 revisions load cleanly");
+  const packPaths = new Set(Object.values(revisionPacks).flat().map(r => "assets/" + r.sha256));
+  const assetPaths = new Set(revisions.map(r => "assets/" + r.assets[0].sha256));
+  const packCalls = happy.reads.filter(p => p.some(x => packPaths.has(x)));
+  const assetCalls = happy.reads.filter(p => p.some(x => assetPaths.has(x)));
+  assert.ok(packCalls.length <= Math.ceil(COUNT / 64), "packs batched: " + packCalls.length + " calls for " + COUNT + " packs");
+  assert.ok(assetCalls.length <= Math.ceil(COUNT / 64), "assets batched: " + assetCalls.length + " calls for " + COUNT + " assets");
+  assert.ok(packCalls.every(p => p.length <= 64) && assetCalls.every(p => p.length <= 64));
+
+  // Fault isolation: 1 missing pack, 1 damaged pack (host conflict), 1 missing revision asset.
+  const missingPackPath = "assets/" + revisionPacks["rev-5"][0].sha256;
+  const damagedPackPath = "assets/" + revisionPacks["rev-40"][0].sha256;
+  const missingAssetPath = "assets/" + revisions[70].assets[0].sha256;
+  const isolated = await loadWith(
+    (baseHost) => ({...baseHost, folderRead(q) {
+      if (q.paths.includes(damagedPackPath)) throw Object.assign(Error("The asset name differs from its bytes."), {state: "conflict"});
+      return baseHost.folderRead(q);
+    }}),
+    disk => { disk.delete(missingPackPath); disk.delete(missingAssetPath); }
+  );
+  const byId = new Map(isolated.unavailable.map(x => [x.id, x]));
+  assert.equal(byId.size, 3, "only the 3 affected revisions are unavailable");
+  assert.match(byId.get("rev-5").reason, /missing/i);
+  assert.match(byId.get("rev-40").reason, /damaged/i);
+  assert.match(byId.get("rev-70").reason, /asset.*missing/i);
+
+  // Host byte-cap simulation: refuse any read batch with > 16 paths; binary split recovers cleanly under the same lease.
+  const capped = await loadWith(baseHost => ({...baseHost, folderRead(q) {
+    if (q.paths.length > 16) throw Error("The read request exceeds the host byte limit.");
+    return baseHost.folderRead(q);
+  }}));
+  assert.deepEqual(capped.unavailable, [], "byte-cap fallback loads all 75 revisions cleanly");
+
+  // Lease-level error: expired read lease rethrows in 1 call (no binary-split storm) and marks no revision unavailable.
+  {
+    const storage = WaffleBrowserProject.create(base.manifestPath, new Map(files), {temporary: false});
+    let packAttempts = 0;
+    const host = {...storage.host, folderRead(q) {
+      if (q.paths.some(p => packPaths.has(p))) {
+        packAttempts++;
+        throw Error("The browser project read lease has expired.");
+      }
+      return storage.host.folderRead(q);
+    }};
+    const engine = E.create();
+    const session = await WaffleFolderProject.open(storage, {host, workerFactory: () =>
+      ({run: (op, message, read, readBatch) => engine.run({op, ...message, read, readBatch}), close() {}})});
+    try {
+      await assert.rejects(session.revisionStore(), /read lease has expired/);
+      assert.equal(packAttempts, 1, "expired lease aborts on the first call without splitting");
+      assert.equal(session.project.revisionsUnavailable, undefined, "expired lease marks no revision unavailable");
+    } finally { await session.close(); }
+  }
+}
+
+function settingsCloneAvoidsCopperMaterialization() {
+  let reads = 0;
+  const region = {polygon: "p1", layer: "Top", net: "GND", count: 1};
+  Object.defineProperty(region, "data", {enumerable: true, get() { reads++; return "AAAA"; }});
+  const doc = {
+    id: "b1", kind: "pcb", name: "Board", grid: 0.25, items: [{id: "i1", kind: "track"}],
+    pcbDrawing: {annotations: {note: "ok"}, pours: [region], pourSignatureVersion: 4, pourSignatures: {p1: "h1"}, pourBoardSignatures: {p1: "h2"}}
+  };
+  const snap = WaffleFolderProject.documentSettings(doc);
+  assert.equal(reads, 0, "documentSettings never invokes poured region .data getters");
+  assert.equal("items" in snap, false, "items omitted");
+  assert.equal(snap.pcbDrawing.pours[0], region, "poured region kept by reference");
+  assert.notEqual(snap.pcbDrawing.pours, doc.pcbDrawing.pours, "pours array shallow-copied");
+  assert.equal("pourSignatures" in snap.pcbDrawing, false, "transient pourSignatures omitted");
+  assert.equal("pourBoardSignatures" in snap.pcbDrawing, false, "transient pourBoardSignatures omitted");
+  assert.equal("pourSignatureVersion" in snap.pcbDrawing, false, "transient pourSignatureVersion omitted");
+  assert.deepEqual(snap.pcbDrawing.annotations, {note: "ok"});
+  snap.pcbDrawing.annotations.note = "mutated";
+  assert.equal(doc.pcbDrawing.annotations.note, "ok", "non-copper settings are deep-copied");
+
+  // Own "__proto__" keys and toJSON() -> undefined match JSON.parse(JSON.stringify(...)) exactly.
+  const protoDoc = JSON.parse('{"id":"b2","kind":"pcb","__proto__":{"retained":1},"nested":{"__proto__":{"deep":2}},"pcbDrawing":["not-an-object"]}');
+  protoDoc.dropMe = {toJSON() { return undefined; }};
+  protoDoc.list = [{toJSON() { return undefined; }}, {toJSON() { return {ok: true}; }}];
+  const docSnap = WaffleFolderProject.documentSettings(protoDoc);
+  assert.equal(Object.getPrototypeOf(docSnap), Object.prototype, "documentSettings does not mutate prototype");
+  assert.equal(Object.hasOwn(docSnap, "__proto__"), true, "documentSettings preserves own __proto__");
+  assert.deepEqual(docSnap["__proto__"], {retained: 1});
+  assert.equal(Object.hasOwn(docSnap.nested, "__proto__"), true, "nested own __proto__ preserved");
+  assert.deepEqual(docSnap.nested["__proto__"], {deep: 2});
+  assert.equal("dropMe" in docSnap, false, "toJSON() -> undefined omits object key");
+  assert.deepEqual(docSnap.list, [null, {ok: true}], "toJSON() -> undefined becomes null in arrays");
+  assert.deepEqual(docSnap.pcbDrawing, ["not-an-object"], "non-plain array pcbDrawing is preserved");
+
+  const protoProj = JSON.parse('{"id":"p1","name":"P","__proto__":{"ext":3},"documents":[],"library":[]}');
+  protoProj.omitByToJson = {toJSON() { return undefined; }};
+  const projSnap = WaffleFolderProject.projectSettings(protoProj);
+  assert.equal(Object.getPrototypeOf(projSnap), Object.prototype, "projectSettings does not mutate prototype");
+  assert.equal(Object.hasOwn(projSnap, "__proto__"), true, "projectSettings preserves own __proto__");
+  assert.deepEqual(projSnap["__proto__"], {ext: 3});
+  assert.equal("omitByToJson" in projSnap, false, "projectSettings omits keys where toJSON() returns undefined");
+}
+
 require("../support/async-suite.cjs")(async () => {
   await newFolder();
   await revisionSave();
-  console.log("folder-save-plan: attachments first, manifest last; library files read in groups after a revision change");
+  await batchedRevisionPackReads();
+  settingsCloneAvoidsCopperMaterialization();
+  console.log("folder-save-plan: attachments first, manifest last; library files and revision packs read in groups; settings clone avoids copper materialization");
 });

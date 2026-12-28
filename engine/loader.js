@@ -13,11 +13,15 @@
     } catch { /* an older runtime can still use MVP */ }
     candidates.push("mvp");
   }
-  const payloads = new Map(), commonJS = typeof module === "object" && !!module.exports;
+  const payloads = new Map(), compiled = new Map(), commonJS = typeof module === "object" && !!module.exports;
   const document = G.document, source = document?.currentScript?.src;
   const visible = () => commonJS || !document || (document.visibilityState !== "hidden" && G.WafflePower?.visible?.() !== false);
   let current = kernel(null, null, mode), error = null, loading = null, settled = !candidates.length, permitted = false;
-  let readLocal = commonJS ? file => require("./" + file) : null;
+  let readLocal = commonJS ? file => {
+    const id = require.resolve("./" + file), text = require(id);
+    delete require.cache[id];
+    return text;
+  } : null;
   if (!document && !readLocal && typeof G.load === "function" && typeof G.callerSourceOrigin === "function") {
     const origin = G.callerSourceOrigin();
     if (origin?.startsWith("file:///")) {
@@ -25,12 +29,18 @@
       readLocal = file => { G.load(folder + file); };
     }
   }
+  function remember(kind, inst) {
+    if (inst.available && inst.module) compiled.set(kind, inst.module);
+  }
   function install(kind, text) {
     if (!candidates.includes(kind) || typeof text !== "string") return;
     payloads.set(kind, text);
   }
   function activate(kind) {
-    if (visible() && payloads.has(kind)) current = kernel(kind, payloads.get(kind), mode, !!document && !commonJS);
+    if (!visible() || !payloads.has(kind)) return;
+    const inst = current = kernel(kind, payloads.get(kind), mode, !!document && !commonJS, compiled.get(kind) || null);
+    if (inst.ready) inst.ready.then(() => remember(kind, inst));
+    else remember(kind, inst);
   }
   function finish() {
     settled = true;
@@ -51,6 +61,8 @@
     if (!visible() || !document?.createElement) return Promise.resolve();
     if (loading) return loading;
     loading = (async () => {
+      if (current.ready) await current.ready;
+      if (current.available) { finish(); return; }
       // validate() also succeeds when CSP forbids compiling Wasm. Check using an empty
       // valid module before loading either payload. A file:// shell needs no special policy.
       if (!permitted && typeof WebAssembly.compile === "function") {
@@ -66,12 +78,14 @@
             script.onload = resolve; script.onerror = () => reject(Error("Could not load " + files[kind]));
             document.head.append(script);
           }); } catch (e) { error = e.message; }
+          finally { script.remove?.(); }
         }
         if (!visible()) return;
         activate(kind);
         await current.ready;
         if (current.available) break;
         payloads.delete(kind);
+        compiled.delete(kind);
       }
       finish();
     })().finally(() => { loading = null; });
@@ -80,7 +94,9 @@
   // Comparing variants is explicit. Only a caller asking for another build reads its payload.
   function create(kind) {
     if (!payloads.has(kind) && readLocal && candidates.includes(kind)) install(kind, readLocal(files[kind]));
-    return kernel(kind, payloads.get(kind), mode);
+    const inst = kernel(kind, payloads.get(kind), mode, false, compiled.get(kind) || null);
+    remember(kind, inst);
+    return inst;
   }
   const engine = G.WaffleEngine = Object.freeze({
     get available() { return current.available; }, get components() { return current.components; }, get componentWords() { return current.componentWords; }, get variant() { return current.variant; },
