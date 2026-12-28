@@ -48,10 +48,10 @@ function assertMatchesCold(label, res, doc, defs, rules, project) {
   let r = eng.update(doc, defs, rules, {project, to: 0, outer: 0, library: 0, pours: 0});
   assert.equal(r.mode, "full");
 
-  // Meander-only edit under outer bump: bridges without full rebuild.
-  doc.lengthTuning = {targets: [{net: "N1", target: 20}], meanders: [{id: "m1", points: [[1, 1], [2, 2]]}]};
+  // Adding lengthTuning.topologies rebuilds; meander/target-only edits under outer bump bridge cleanly.
+  doc.lengthTuning = {topologies: {N1: {order: []}}, targets: [{net: "N1", target: 20}], meanders: [{id: "m1", points: [[1, 1], [2, 2]]}]};
   r = eng.update(doc, defs, rules, {project, from: 0, to: 1, outer: 1, library: 0, pours: 0});
-  assert.equal(r.mode, "full", "adding lengthTuning.targets must rebuild");
+  assert.equal(r.mode, "full", "adding lengthTuning.topologies must rebuild");
   doc.lengthTuning.meanders.push({id: "m2", points: [[3, 3], [4, 4]]});
   r = eng.update(doc, defs, rules, {project, from: 1, to: 2, outer: 2, library: 0, pours: 0});
   assert.notEqual(r.mode, "full", "meanders-only outer bump must bridge");
@@ -72,7 +72,7 @@ function assertMatchesCold(label, res, doc, defs, rules, project) {
   // Real DRC-input outer changes (including 3D bodies and pour-currency metadata) must still trigger full rebuilds.
   let seq = 4, outer = 4;
   for (const [what, mutate] of [
-    ["lengthTuning.targets", () => { doc.lengthTuning = {...doc.lengthTuning, targets: [{net: "N1", target: 25}]}; }],
+    ["lengthTuning.xSignals", () => { doc.lengthTuning = {...doc.lengthTuning, xSignals: [{name: "X1", nets: ["N1"]}]}; }],
     ["pdn", () => { doc.pdn = {rails: [{net: "GND"}]}; }],
     ["timing", () => { doc.timing = {groups: []}; }],
     ["sourceArcVersion", () => { doc.sourceArcVersion = 2; }],
@@ -148,10 +148,10 @@ function assertMatchesCold(label, res, doc, defs, rules, project) {
     assertMatchesCold("pure board rename with WaffleResolvedGeometry", rGeo, docG, defsR, rulesR, projG);
     engG.reset();
 
-    // Board rename when a scoped rule is active must rebuild (e.g. sheet.name / layer scope).
+    // Board rename when a rule reads sheet.name must rebuild.
     const rec = source => ({languageVersion: 1, source});
     const rulesScoped = R.migrate(R.create());
-    rulesScoped.list.push({...rulesScoped.list.find(r => r.type === "clearance"), id: "r-sheet", name: "SheetClearance", priority: 1, scope: rec('track on layer "Top"'), gap: 0.25});
+    rulesScoped.list.push({...rulesScoped.list.find(r => r.type === "clearance"), id: "r-sheet", name: "SheetClearance", priority: 1, scope: rec('track where sheet.name = "S1"'), gap: 0.25});
     const engS = O.create();
     docR.name = "S1";
     engS.update(docR, defsR, rulesScoped, {to: 0, outer: 0, library: 0, pours: 0});
