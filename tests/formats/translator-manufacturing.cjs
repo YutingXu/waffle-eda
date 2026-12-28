@@ -6,7 +6,7 @@ for (const m of ["model","parts","spatial","net-intent","signals","altium-rules"
   "pcb-draw","pcb-pours","board-shape","board-shape-sources","stackup","viastack","engine-core","rules","project-rules","polygon-pour","drc-pours",
   "vectorize","pcb-text-rich","pcb-text","designator-place","rigid-flex","flex-fold","zip","variants","bom","fab-outputs",
   "shared/encoding-crypto/vendor/zipjs-deflate","panel","odb-eda","odb",
-  "sexpr","step-import","step-export","ipc2581","dxf","mcad-xml","mcad","mcad-idx","mcad-idf","mcad-step","source-file",
+  "sexpr", "import-formats","step-import","step-export","ipc2581","dxf","mcad-xml","mcad","mcad-idx","mcad-idf","mcad-step","source-file",
   "translator-table","translator-registry","translator-provenance","translator-manufacturing","translators"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const T = WaffleTranslators, GC = require("./gerber-compare.cjs");
 const date = "2026-06-15T12:00:00.000Z", p = WaffleParts.example(), doc = p.documents.find(d => d.kind === "pcb");

@@ -129,6 +129,14 @@ test("duplicate checks merge: one finding per object, the stricter limit, old id
   const v1 = ring.find(v => v.objects[0].id === "v1");
   assert.equal(v1.severity, "error"); assert.equal(v1.measure.required, .13, "the stricter limit (the fab's 0.13 mm over the rule's 0.1 mm)");
   assert.equal(v1.bound, "fab"); assert.ok(v1.fab); assert.match(v1.text, /the fab's limit \(jlcpcb-2l\) applied/); assert.deepEqual(v1.merged, ["layout.annularRing"]);
+  // Unit-bearing DFM findings keep their `said` parts across merge (both single aliased and merged with DRC).
+  const saidDFM = WaffleDFMFindings.fromDFM({check: "ring", level: "error", title: "Annular ring", text: "0.05 mm", said: {text: ["Via ring ", [0.05, "mm"]]}, id: "v9", at: [0, 0], actual: .05, required: .13}, "b", "jlcpcb-2l");
+  const singleMerged = WaffleFindings.merge([saidDFM])[0];
+  assert.equal(singleMerged.bound, "fab"); assert.equal(singleMerged.fab, true);
+  assert.match(WaffleFindings.text(singleMerged, "mil"), /mil/, "single aliased DFM finding keeps unit-convertible said parts");
+  const drcSame = WaffleDRCFindings.fromDRC({type: "annularRing", ruleName: "Ring", id: "v9", at: [0, 0], actual: .05, required: .1, limit: "min", title: "Via v9"}, "b");
+  const bothMerged = WaffleFindings.merge([drcSame, saidDFM])[0];
+  assert.match(WaffleFindings.text(bothMerged, "mil"), /mil.*stricter of the rule and the fab's limit: the fab's limit \(jlcpcb-2l\) applied/);
   const v2 = ring.find(v => v.objects[0].id === "v2");
   assert.equal(v2.severity, "hint"); assert.equal(v2.alias, "layout.hint.ringMin");
   const h = merged.filter(v => v.check === "layout.holeToHole");
@@ -369,6 +377,7 @@ test("the foreground estimate is shared and bounds wide pins and nested sheets",
   Object.defineProperty(sheet, "items", {configurable:true, enumerable:true, get:() => {reads++; return docItems;}});
   try {
     assert.equal(size(host), true);
+    assert.equal(size(host, true), false, "efficiency mode keeps schematic refreshes out of the foreground");
     const counted = reads;
     assert.equal(size(host), true);
     assert.equal(reads, counted, "the second consumer uses the same estimate");
@@ -815,6 +824,55 @@ test("shadows of hints are kept between publications and equal a fresh reading",
     assert.ok(moved > 5 && stood > steps / 4, "the shadows changed at some steps (" + moved + ") and stood at others (" + stood + ")");
   }
   K.clear();
+});
+
+test("MCP check, waive, and waivers report engine failures across DRC, DFM, and Insights", () => {
+  require("../../app/kernel/findings/waivers.js");
+  const p = {format: "atrium", name: "FailCheck", library: [], documents: [{kind: "pcb", id: "b1", name: "Board", outline: [[0, 0], [10, 0], [10, 10], [0, 10]], items: [], fabPreset: {id: "jlcpcb-2l"}}]};
+  const drcErrEnv = {project: () => p, mutable: () => p, touched() {}, drcOf() { throw Error("engine exploded"); }};
+  const r = K.headless("check", {domains: ["layout"], hints: false}, drcErrEnv);
+  assert.equal(r.passed, false, "a throwing engine must never report passed: true");
+  assert.equal(r.complete, false, "a throwing engine marks the check run incomplete");
+  assert.ok(r.diagnostics.some(d => d.code === "engine-failed" && d.engine === "drc" && d.document_id === "b1" && /engine exploded/.test(d.message)), JSON.stringify(r.diagnostics));
+  assert.ok(r.notes.some(n => /Board: DRC: engine exploded/.test(n)), JSON.stringify(r.notes));
+  // MCP waivers list surfaces diagnostics, remove_stale refuses on incomplete runs, and waive explains why a key was not found.
+  const listed = K.headless("waivers", {action: "list"}, drcErrEnv);
+  assert.equal(listed.complete, false);
+  assert.ok(listed.diagnostics.some(d => d.code === "engine-failed" && d.engine === "drc"));
+  assert.throws(() => K.headless("waivers", {action: "remove_stale"}, drcErrEnv), /check engine failed.*engine exploded/);
+  assert.throws(() => K.headless("waive", {violation_key: "layout.clearance:missing"}, drcErrEnv), /check engine failed.*engine exploded/);
+  // DFM skippedTraces and caught sub-check errors (e.g. thermals throw) fail MCP check with diagnostics.
+  const okEnv = {project: () => p, mutable: () => p, touched() {}, drcOf: () => ({violations: [], flexNotes: []})};
+  const dfmRun = WaffleDFM.run;
+  try {
+    globalThis.WaffleDFM = {...WaffleDFM, run: () => ({issues: [], counts: {error: 0, warning: 0}, byCheck: {}, notes: ["DFM could not measure copper trace t1 within its curve point budget."], skippedTraces: ["DFM could not measure copper trace t1 within its curve point budget."], errors: ["Thermal reliefs were not checked: thermal boom"], ms: 1})};
+    const dr = K.headless("check", {domains: ["layout"], fab: true, hints: false}, okEnv);
+    assert.equal(dr.passed, false, "DFM skippedTraces/errors must fail MCP check");
+    assert.equal(dr.complete, false);
+    assert.ok(dr.diagnostics.some(d => d.code === "dfm-incomplete" && d.engine === "dfm" && /curve point budget/.test(d.message)), JSON.stringify(dr.diagnostics));
+    assert.ok(dr.diagnostics.some(d => d.code === "engine-failed" && d.engine === "dfm" && /thermal boom/.test(d.message)), JSON.stringify(dr.diagnostics));
+  } finally { globalThis.WaffleDFM = {...WaffleDFM, run: dfmRun}; }
+  // Insights per-check throws are recorded as errors and fail MCP check with diagnostics.
+  const insAnalyze = WaffleInsights.analyze;
+  try {
+    globalThis.WaffleInsights = {...WaffleInsights, analyze: () => ({insights: [], notes: ["Stub check: insight boom"], errors: ["Stub check: insight boom"], ms: 1, ran: []})};
+    const ir = K.headless("check", {domains: ["layout"]}, okEnv);
+    assert.equal(ir.passed, false, "an insight check error must fail MCP check");
+    assert.equal(ir.complete, false);
+    assert.ok(ir.diagnostics.some(d => d.code === "engine-failed" && d.engine === "insights" && /insight boom/.test(d.message)), JSON.stringify(ir.diagnostics));
+  } finally { globalThis.WaffleInsights = {...WaffleInsights, analyze: insAnalyze}; }
+});
+
+test("WaffleFindings.merge delegates engine-specific wording to the engine rather than hardcoding fab wording", () => {
+  WaffleFindings.provide({id: "test-peer-a", order: 50, checks: [{id: "layout.testPeerTarget"}], finding: x => x});
+  WaffleFindings.provide({id: "test-peer-b", order: 51, checks: [{id: "layout.testPeerAlt", into: "layout.testPeerTarget"}], finding: x => x});
+  const a = WaffleFindings.make({key: "a:1", check: "layout.testPeerTarget", source: "test-peer-a", severity: "error", domain: "layout", doc: "b", objects: [{doc: "b", id: "o1"}], text: "Peer A", measure: {actual: 1, required: 2, limit: "min", unit: "mm"}}, {});
+  const b = WaffleFindings.make({key: "b:1", check: "layout.testPeerAlt", source: "test-peer-b", severity: "warning", domain: "layout", doc: "b", objects: [{doc: "b", id: "o1"}], text: "Peer B", measure: {actual: 1, required: 1.5, limit: "min", unit: "mm"}}, {});
+  const [m] = WaffleFindings.merge([a, b]);
+  assert.equal(m.text, "Peer A", "non-DFM engines do not receive hardcoded DFM wording");
+  assert.equal(m.bound, undefined);
+  assert.equal(m.fab, undefined);
+  assert.deepEqual(m.merged, ["layout.testPeerAlt"]);
 });
 
 // The batch changes the visible board while running DRC. Interrupt after the

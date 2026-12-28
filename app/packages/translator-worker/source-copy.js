@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if(!globalThis.WaffleSchPatch && typeof require==="function")require("../import-export-altium/sch-patch.js");
 
 // Plan against the exact original file. A Waffle project stores the source digest and

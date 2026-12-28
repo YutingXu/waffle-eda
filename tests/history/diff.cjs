@@ -334,7 +334,7 @@ async function api() {
 
 // ------------------------------------------------------------------ a KiCad round trip: files from another tool
 function kicad() {
-  for (const f of ["board-shape", "board-shape-sources", "stackup", "query", "viastack", "rooms", "pcb-pours", "polygon-pour", "pcb-text-rich", "pcb-text", "teardrops", "zip", "kicad-export", "import-link", "sexpr", "import-kicad"]) {
+  for (const f of ["board-shape", "board-shape-sources", "stackup", "query", "viastack", "rooms", "pcb-pours", "polygon-pour", "pcb-text-rich", "pcb-text", "teardrops", "zip", "kicad-export", "import-link", "sexpr", "import-formats", "import-kicad"]) {
     try { require(require("../support/app-source-paths.cjs").appFile(f + ".js")); } catch { return console.log("SKIP kicad round trip: " + f + ".js did not load"); }
   }
   const a = base(), pcbOnly = p => ({...p, documents: p.documents.filter(d => d.kind === "pcb")});

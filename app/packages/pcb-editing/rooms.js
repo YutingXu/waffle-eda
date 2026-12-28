@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 // Rooms: board regions that hold a group of components, usually one channel of a
 // multichannel design (multichannel.js creates one per channel on Update Board).
 //

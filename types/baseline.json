@@ -339,6 +339,7 @@
     "app/shell/palette-search/search-index.js",
     "app/shell/workbench/selection-clipboard.js",
     "app/packages/editor-tools/selection-memory.js",
+    "app/packages/translator-worker/import-formats.js",
     "app/shared/parsers/sexpr.js",
     "app/packages/spice/sim-menu.js",
     "app/packages/pcb-editing/smart-guides.js",
@@ -425,7 +426,7 @@
     "app/packages/import-export-altium/sch-patch.js": {
       "TS2345": 1
     },
-    "app/shared/parsers/sexpr.js": {
+    "app/packages/translator-worker/import-formats.js": {
       "TS2339": 2,
       "why": "A custom Error.fatal flag and a union of importer modules where only some have link()."
     },

@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 
 // First-party interop commands. All mutations are proposed as normal guarded
 // edits so they share the existing edit, Undo, and durable Save paths.

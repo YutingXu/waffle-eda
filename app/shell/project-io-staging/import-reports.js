@@ -315,7 +315,7 @@ globalThis.WaffleImportReports = (() => {
     for (const doc of model.documents) {
       const version = journal?.documentVersions(doc, model), old = previous?.documents.get(doc);
       libraryVersion ||= version;
-      if (version && old?.version && ["floor","items","outer","pours"].every(k => version[k] === old.version[k])) {
+      if (version && old?.version && ["floor","items","outer","pours","project"].every(k => version[k] === old.version[k])) {
         documents.set(doc, old);
       } else {
         changed.push(doc);

@@ -10274,7 +10274,7 @@ globalThis.WafflePolygonPour=(()=>{
 
     const after=inspectCopper(doc,defs,{...options,rules:pourRules(doc,options)});
     const edited=new Set(before.stale),generated=new Set((drawing?.pours||[])
-      .filter(r=>r.polygon!=null&&r.source!=="altium").map(r=>r.polygon));
+      .filter(r=>r.polygon!=null&&r.source==null).map(r=>r.polygon));
     const keep=doc.sourceRulesReplaced||before.source?[]:after.stale.filter(id=>!edited.has(id)&&!generated.has(id));
     const rest=after.stale.filter(id=>!keep.includes(id));
     if(keep.length){

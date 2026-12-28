@@ -93,12 +93,14 @@ globalThis.WaffleDesignQuery = (() => {
     if (!parsed.ok) return {...parsed,hints:[]};
     const ctx = supplied.__nativeContext ? supplied : scopeContext(supplied);
     const activeStore=ctx.store || (G.WaffleJournal?.root?.()===ctx.project ? G.WaffleJournal : null);
+    const dragStore=ctx.store || G.WaffleJournal;
     const ver=activeStore?.documentVersions?.(ctx.doc,ctx.project);
     const seq=ver?.seq;
     const revision=typeof ctx.getRevision==="function" ? ctx.getRevision() : ctx.revision;
-    const reusable=!ctx.customProviders && (revision!=null || seq!=null) && (!ctx.authority || ctx.authority.version!=null);
+    const reusable=!ctx.customProviders && !dragStore?.dragging?.(ctx.doc) && !activeStore?.unrecorded?.() &&
+      (revision!=null || seq!=null) && (!ctx.authority || ctx.authority.version!=null);
     const ownerReusable=reusable && !supplied.__nativeContext && !!ctx.project && !!ctx.doc &&
-      !supplied.defs && !supplied.definitions && !supplied.store && !ctx.signal && !ctx.authority;
+      supplied.retainGeometry !== false && !supplied.defs && !supplied.definitions && !supplied.store && !ctx.signal && !ctx.authority;
     let plans,cacheKey;
     if(reusable && (supplied.__nativeContext || ownerReusable)) {
       const verTuple=ver ? [seq,ver.floor,ver.library,ver.outer,ver.parameters,ver.project,ver.others,

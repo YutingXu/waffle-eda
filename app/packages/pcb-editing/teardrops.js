@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 // Teardrops (Tools → Teardrops…). Adds a same-net copper region where a track meets a
 // pad or via (and optionally where a track ends on another track, a T junction). Each

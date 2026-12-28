@@ -2,7 +2,7 @@
 // Eagle 6–9 XML import (app/packages/import-export-eagle-easyeda/import-eagle.js). Fixtures in tests/fixtures/import are
 // synthetic designs written for this test (MIT, like the rest of the repository).
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-for (const f of ["model", "sch-objects", "hierarchy", "board-shape", "board-shape-sources", "stackup", "polygon-pour", "kicad-export", "sexpr", "import-eagle", "net-intent", "signals", "rules", "import-link", "library-pairing", "library-panel"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
+for (const f of ["model", "sch-objects", "hierarchy", "board-shape", "board-shape-sources", "stackup", "polygon-pour", "kicad-export", "sexpr", "import-formats", "import-eagle", "net-intent", "signals", "rules", "import-link", "library-pairing", "library-panel"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 const A = Waffle, I = WaffleImportFormats, enc = new TextEncoder();
 const fixture = n => fs.readFileSync(path.join(__dirname, "../fixtures/import", n), "utf8");
 const near = (a, b, tol = 1e-3) => Math.abs(a - b) <= tol;

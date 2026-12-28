@@ -551,7 +551,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     // the identity. A catalogue GUID alone can be reused for different geometry.
     const key = asset.zlib || asset.stepText, hit = parsedAssets.get(key);
     if (hit && hit.text.length <= remaining) return hit;
-    const text = asset.stepText || globalThis.WaffleImportFormats?.stepText(asset);
+    const text = asset.stepText || globalThis.WaffleZip?.stepText(asset);
     if (!text) throw Error("The STEP decoder is unavailable.");
     if (text.length > Math.min(remaining, MODEL_LIMITS.bytes)) throw Error("The STEP body exceeds the model or board byte limit.");
     const data = readModel(text), size = (key.length + text.length) * 2 + data.list.length * 256;

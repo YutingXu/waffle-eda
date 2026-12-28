@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if (!globalThis.WaffleCopperSolver && typeof require === "function") require("../../shared/geometry-graphics/copper-solver.js");
 // Pad and via lands, and the PDN's own losses, still come from the PDN module.
 if (!globalThis.WaffleJobs && typeof require === "function") require("../../kernel/jobs/jobs.js");
@@ -345,7 +346,7 @@ globalThis.WaffleThermal = (() => {
     let list = null;
     try { list = S?.get ? S.get(doc, defs).layers : null; } catch { list = null; }
     if (!list) {
-      const cu = (globalThis.WaffleCopperSolver?.copperStack?.(doc, defs)) || [{key: "Top", t: .035}, {key: "Bottom", t: .035}];
+      const cu = (!S?.get && globalThis.WafflePDN?.copperStack?.(doc, defs)) || [{key: "Top", t: .035}, {key: "Bottom", t: .035}];
       list = [];
       cu.forEach((l, i) => { if (i) list.push({type: "Dielectric", material: "FR-4", thickness: 1.5 / (cu.length - 1)}); list.push({type: "Signal", key: l.key, thickness: l.t}); });
     }
@@ -699,7 +700,8 @@ globalThis.WaffleThermal = (() => {
       const T = tempField ? CS.sampleTempField(tempField, l, x, y) : NaN;
       return fin(T) ? EM.rhoAt(T) : baseRho;
     };
-    const tMap = tMapIn || new Map(CS.copperStack(doc, defs).map(l => [l.key, l.t]));
+    const cu = tMapIn ? null : (globalThis.WaffleStackup?.copperStack?.(doc, defs) || P?.copperStack?.(doc, defs) || [{key: "Top", t: .035}, {key: "Bottom", t: .035}]);
+    const tMap = tMapIn || new Map(cu.map(l => [l.key, l.t]));
     const tOf = k => tMap.get(k) || .035;
     const tmp = new Map(), {x0, y0, nx, ny, h} = G;
     const at = (l, x, y, w) => {
@@ -741,7 +743,7 @@ globalThis.WaffleThermal = (() => {
         else if (lb != null) sum += at(lb, meta.at[0], meta.at[1], w);
       }
     }
-    // The power that enters at the pins, where one solve gives it; a sum of solves (WafflePDN.currentsOf) has none.
+    // Scale cell/chain/via deposits to the solver's exact copper power (single solve or superposed currentsOf).
     const total = res.power > 0 ? res.power : sum, scale = sum > 0 ? total / sum : 0;
     for (const [l, a] of tmp) { const dst = q[l]; for (let c = 0; c < a.length; c++) if (a[c]) dst[c] += a[c] * scale; }
     // Series part I²R (ferrite beads, inductors, shunt resistors, fuses) deposited locally on Top/part side.

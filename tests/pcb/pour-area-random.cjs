@@ -199,7 +199,7 @@ function zoneBench() {
 }
 // What a save writes for each pour (format-2-model.js certifyCopper): its record, copperBasis included.
 function savedPours(project) {
-  for (const name of ["source-file", "format-2-codec", "format-2-units", "format-2-values", "format-2-model", "sexpr", "zip", "shared/encoding-crypto/vendor/zipjs-deflate", "format-2-models"]) require(P.appFile(name + ".js"));
+  for (const name of ["source-file", "format-2-codec", "format-2-units", "format-2-values", "format-2-model", "zip", "shared/encoding-crypto/vendor/zipjs-deflate", "format-2-models"]) require(P.appFile(name + ".js"));
   const doc = project.documents.find(d => d.kind === "pcb"), file = WaffleFormat2Model.fromEditor(project).files.find(m => m.file.header.id === doc.id).file;
   return doc.items.filter(i => i.kind === "polygon").map(i => JSON.stringify(file.get(i.id)));
 }

@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if (!globalThis.WafflePCBAppearance && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
 if (!globalThis.WaffleLandContours && typeof require === "function") require("../../kernel/geometry/land-contours.js");
 // Design Insights for boards (insights.js is the engine). Each check is advice with a short why,
@@ -644,11 +645,11 @@ globalThis.WaffleInsightsPCB = (() => {
   function* acuteCheck(ctx, scope) {
     // (a pass over some boxes reads the tracks a hair around them once: those in them, and those that
     // meet an end in them)
-    const boxes = scope?.boxes, near = boxes ? tracksIn(ctx, boxes.map(b => ctx.grow(b, 2e-3))) : null;
-    const s = ctx.settings, out = [], tracks = boxes ? near.filter(i => { const b = ctx.boxOf(i); return b && boxes.some(q => ctx.overlaps(b, q)); }) : tracksIn(ctx, null);
+    const boxes = scope?.boxes, search = ctx.areaBoxes(boxes), near = boxes ? tracksIn(ctx, boxes.map(b => ctx.grow(b, 2e-3))) : null;
+    const s = ctx.settings, out = [], tracks = search ? near.filter(i => { const b = ctx.boxOf(i); return b && search.some(q => ctx.overlaps(b, q)); }) : tracksIn(ctx, null);
     const gen = WaffleLandContours.acuteAnglesGen(tracks, {
       near, boxes, dirty: scope?.dirty, limit: s.angle, due: () => ctx.due(),
-      inBox: (p, b) => ctx.inBox(p, b)
+      inBox: (p, b) => ctx.inArea(p, b)
     });
     let step = gen.next();
     while (!step.done) { yield; step = gen.next(); }
@@ -763,14 +764,15 @@ globalThis.WaffleInsightsPCB = (() => {
   // ---------------------------------------------------------------- vias in pads
   const padContains = (p, q, grow = 0) => WaffleLandContours.padContains(p, q, grow);
   function vipCheck(ctx, scope) {
-    const out = [], among = ctx.landsIn(scope?.boxes || null);
-    const vias = ctx.itemsIn(scope?.boxes || null, null, VIAS, true);
+    const boxes = scope?.boxes, search = ctx.areaBoxes(boxes);
+    const out = [], among = ctx.landsIn(search);
+    const vias = ctx.itemsIn(search, null, VIAS, true);
     WaffleLandContours.viasUnderSmd(
       vias,
       (v, fn) => ctx.landsAt(among, [v.x - .01, v.y - .01, v.x + .01, v.y + .01], fn),
       {
         requirePart: true,
-        inBounds: scope?.boxes ? p => scope.boxes.some(b => ctx.inBox(p, b)) : null,
+        inBounds: boxes ? p => boxes.some(b => ctx.inArea(p, b)) : null,
         skipVia: (v, filled) => filled || ctx.ruleCovers("hdiVias", {net: v.net || ""})
       },
       ({via: v, pad: hit}) => {
@@ -946,17 +948,17 @@ globalThis.WaffleInsightsPCB = (() => {
   function ringCheck(ctx, scope) {
     const rules = ctx.compiledRules, kit = G.WaffleRules?.kit, out = [];
     if (!rules?.byType.annularRing.length || !kit) return out;
-    const boxes = scope?.boxes, margin = ctx.settings.margin;
+    const boxes = scope?.boxes, search = ctx.areaBoxes(boxes), margin = ctx.settings.margin;
     // Only the edited neighborhood is measured on an area pass. The rule is
     // compiled against the whole board, with the same hole subjects as DRC.
-    const items = ctx.itemsIn(boxes || null, null, HOLED).filter(i => i.kind === "part" || i.kind === "pad" && i.drill > 0 && i.plated !== false ||
+    const items = ctx.itemsIn(search, null, HOLED).filter(i => i.kind === "part" || i.kind === "pad" && i.drill > 0 && i.plated !== false ||
       i.kind === "via" && i.drill > 0 && !i.padStack && !i.stackMode);
     const {holes} = kit.extract(ctx.doc, ctx.defs, {items, holesOnly: true});
     const platedHoles = new Map();
     for (const hole of holes) if (hole.parent && hole.plated) platedHoles.set(hole.id, (platedHoles.get(hole.id) || 0) + 1);
     for (const hole of holes) {
       const {id, at, drill, net, item, parent, padIndex, padCount} = hole;
-      if (!at.every(Number.isFinite) || boxes && !boxes.some(b => ctx.inBox(at, b))) continue;
+      if (!at.every(Number.isFinite) || boxes && !boxes.some(b => ctx.inArea(at, b))) continue;
       const via = hole.kind === "via";
       // The advisory measures the authored land, including for stacked pads.
       const fallback = hole.parent ? +item.diameter || .5 : 0;
@@ -1052,7 +1054,7 @@ globalThis.WaffleInsightsPCB = (() => {
       const p = a === b ? a : ctx.segDist(at, a, b).at;
       out.push({objects: [id], at: p.slice(), net: net || null, value: r.d, message: say("insights.edge.message", {distance: mm(r.d), above: mm(r.d - gap), min: mm(gap)}), sig: ["edge", Math.round(r.d * 20)].join("|")});
     };
-    for (const i of ctx.itemsIn(scope?.boxes || null, null, TRACKS_VIAS)) {
+    for (const i of ctx.itemsIn(ctx.areaBoxes(scope?.boxes), null, TRACKS_VIAS)) {
       if (i.kind === "track" && COPPER.test(i.layer || "Top") && !i.keepout && Array.isArray(i.points)) {
         const done = out.length;
         for (let k = 1; k < i.points.length && out.length === done; k++) flag(i.id, i.points[k - 1], i.points[k], (+i.width || 0) / 2, i.net);

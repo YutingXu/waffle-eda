@@ -576,14 +576,18 @@ class Automation:
              "counts covers the whole board; with nets, matching_counts covers those nets alone." + UNTRUSTED_NOTE,
              dict(document_id=DOC, max_stub={"type": "number", "minimum": 0, "maximum": 10}, only_flagged=BOOL, nets=NAMES, **page))
         tool("pdn_analyze", "PDN Analyzer (Tools > PDN Analyzer): DC voltage drop and current density of power nets. A 2D sheet model: each copper layer is R = rho(T)/t from the stack-up, an adaptive quadtree grid of bilinear elements, tracks under three cells wide as exact 1D resistors, via barrels rho*dz/(pi*(d+t)*t); source pins held at the net voltage, loads draw their current, the return net solved the same way. Per load: supply and return voltage and the drop against max_drop_pct; peak current density per layer with its location; via currents against via_current or IPC-2221. Uses the setups saved with the board (doc.pdn) unless setups is given; net alone guesses a setup (source connector or regulator, other ICs 0.1 A). Read-only.",
-             dict(document_id=DOC, net=STRING, setups={"type": "array", "minItems": 1, "maxItems": 8, "items": {"type": "object", "additionalProperties": False, "required": ["net"], "properties": {
+             dict(document_id=DOC, net=STRING, setups={"type": "array", "minItems": 1, "maxItems": 64, "items": {"type": "object", "additionalProperties": False, "required": ["net"], "properties": {
                       "net": STRING, "voltage": {"type": "number", "minimum": -1000, "maximum": 1000},
                       "source": {"type": "object", "additionalProperties": False, "required": ["ref"], "properties": {"ref": STRING, "pins": {"type": "array", "items": STRING, "maxItems": 512}}},
                       "loads": {"type": "array", "maxItems": 256, "items": {"type": "object", "additionalProperties": False, "required": ["ref", "current"], "properties": {
                           "ref": STRING, "pins": {"type": "array", "items": STRING, "maxItems": 512}, "current": {"type": "number", "minimum": 0, "maximum": 1000},
                           "mode": {"enum": ["total", "per-pin"]}}}},
                       "return_net": STRING, "max_drop_pct": {"type": "number", "minimum": 0, "maximum": 100},
-                      "max_density": {"type": "number", "minimum": 0}, "via_current": {"type": ["number", "null"], "minimum": 0}}}},
+                      "max_density": {"type": "number", "minimum": 0}, "via_current": {"type": ["number", "null"], "minimum": 0},
+                      "upstream": {"oneOf": [{"enum": ["none"]}, {"type": "object", "additionalProperties": False, "required": ["net"], "properties": {
+                          "net": STRING, "ref": STRING, "topology": {"enum": ["buck", "boost", "ldo"]},
+                          "efficiency": {"type": "number", "minimum": 0.05, "maximum": 1}, "iq": {"type": "number", "minimum": 0, "maximum": 10}}}]}}}},
+                  multi_stage=BOOL, auto_upstream=BOOL,
                   temperature={"type": "number", "minimum": -55, "maximum": 250}, plating_um={"type": "number", "minimum": 1, "maximum": 200},
                   pitch={"type": "number", "minimum": 0.005, "maximum": 10}, max_cells={"type": "integer", "minimum": 10000, "maximum": 20000000},
                   max_vias={"type": "integer", "minimum": 0, "maximum": 5000}))

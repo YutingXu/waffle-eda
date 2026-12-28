@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 
 if (!globalThis.WafflePCBAppearance && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
@@ -293,7 +294,7 @@ globalThis.WaffleDFM = (() => {
   // tell({done, total, label}) hears of each part before it begins.
   function* steps(doc, defs, limits, o = {}) {
     const t0 = Date.now(), L = limits || {}, want = new Set(o.checks || CHECKS.map(c => c.id));
-    const issues = [], notes = [], seen = new Map();
+    const issues = [], notes = [], errors = [], seen = new Map();
     const skippedTraces=[];
     let done = 0;
     const parts = [["Reading the board", CHECKS.some(c => c.id !== "slot" && want.has(c.id))], ["Copper", ["acid", "sliver", "ring"].some(c => want.has(c))],
@@ -375,7 +376,7 @@ globalThis.WaffleDFM = (() => {
       const currency = WaffleCopper.currencyNote(doc, defs, {project: o.project});
       if (currency.note) notes.push(currency.note);
     }
-    if (thermal) { thermals(doc, defs, L, add, notes, o); yield; }
+    if (thermal) { thermals(doc, defs, L, add, notes, errors, o); yield; }
     if (want.has("panel")) panels(doc, F, L, add, o.inputs?.panels ?? panelEdges(o.project, doc, o.releasePanels), notes);
     if (!outline) notes.push("The board has no outline: edge, mask sliver and panel checks were skipped.");
     const order = Object.fromEntries(CHECKS.map((c, i) => [c.id, i]));
@@ -384,7 +385,7 @@ globalThis.WaffleDFM = (() => {
     const byCheck = {};
     for (const i of issues) byCheck[i.check] = (byCheck[i.check] || 0) + 1;
     const counts = {error: issues.filter(i => i.level === "error").length, warning: issues.filter(i => i.level === "warning").length};
-    return {issues, counts, byCheck, notes:notes.concat(skippedTraces), skippedTraces, ms: Date.now() - t0, preset: L.preset || null, limits: L};
+    return {issues, counts, byCheck, notes:notes.concat(skippedTraces), skippedTraces, errors, ms: Date.now() - t0, preset: L.preset || null, limits: L};
   }
 
   // Every finding of a single object under these limits. The caller selects the requested rules.
@@ -611,11 +612,11 @@ globalThis.WaffleDFM = (() => {
       if (w + EPS < L.npthSlotMin) add("slot", "error", ["Board cutout ", w, " wide is below the ", L.npthSlotMin, " minimum unplated slot."], null, ring[0]);
     }
   }
-  function thermals(doc, defs, L, add, notes, o) {
+  function thermals(doc, defs, L, add, notes, errors, o) {
     const P = globalThis.WafflePolygonPour;
     if (!P?.thermals) { notes.push("Thermal reliefs were not checked (the polygon pour module is not loaded)."); return; }
     let list = [];
-    try { list = P.thermals(doc, defs, {project: o.project}); } catch (e) { notes.push("Thermal reliefs were not checked: " + e.message); return; }
+    try { list = P.thermals(doc, defs, {project: o.project}); } catch (e) { const msg = "Thermal reliefs were not checked: " + (e?.message ?? String(e)); notes.push(msg); errors.push(msg); return; }
     const need = L.thermalSpokes || 2;
     for (const t of list) {
       const min = Math.min(Math.max(t.minEntries || 0, need), t.entries || need);
@@ -737,7 +738,7 @@ globalThis.WaffleDFM = (() => {
       const r = run(board, null, L, {project, releasePanels, maskPolicies: policies});
       counts.error += r.counts.error;
       counts.warning += r.counts.warning;
-      for (const message of r.skippedTraces) { counts.error++; items.push({text:message,level:"fail",target:{doc:board.id}}); }
+      for (const message of r.skippedTraces.concat(r.errors || [])) { counts.error++; items.push({text:message,level:"fail",target:{doc:board.id}}); }
       for (const i of r.issues) items.push(A().units.record({text: [i.title + ": ", i.said?.text || i.text, artwork?.multiple && i.outputs?.size ? " Gerber outputs: " + [...i.outputs].join(", ") + "." : ""],
         level: i.level === "error" ? "fail" : "warn", target: {doc: board.id, id: i.id, at: i.at}}, "text"));
     }
@@ -760,7 +761,7 @@ globalThis.WaffleDFM = (() => {
       ". Leave it out to run every check, or choose from " + names.join(", ") + ".");
     const r = run(doc, null, L, {project: p, checks: a.checks});
     const limit = Math.max(1, Math.min(a.limit || 200, 5000));
-    return {document_id: doc.id, preset: L.preset, passed: !r.counts.error && !r.skippedTraces.length, errors: r.counts.error, warnings: r.counts.warning, by_check: r.byCheck, examined: A().examined([doc], a.checks || names), notes: r.notes, ms: r.ms,
+    return {document_id: doc.id, preset: L.preset, passed: !r.counts.error && !r.skippedTraces.length && !(r.errors?.length), errors: r.counts.error, warnings: r.counts.warning, by_check: r.byCheck, examined: A().examined([doc], a.checks || names), notes: r.notes, ms: r.ms,
       issues: r.issues.slice(0, limit).map(i => ({check: i.check, level: i.level, text: i.text, fix: i.fix, id: i.id, at: i.at})), truncated: r.issues.length > limit};
   }
   return Object.freeze({CHECKS, run, steps, inputs, messages, releaseGate, limitsFor, headless, geometry: Object.freeze({gap, feat, segSeg})});

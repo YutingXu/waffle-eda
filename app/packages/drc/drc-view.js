@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 // DRC in the docked Messages panel, violation markers on the board, and online DRC.
 //
 // Tools → Run design rule check runs every rule (WaffleRules.drc) and lists the result in
@@ -379,6 +380,7 @@ globalThis.WaffleDRCView = (() => {
   // online check stands back meanwhile and comes after it. options() gives the request as the board is then: copper that
   // lands is no edit, and the board is checked again. -> {done, cancel()}; done fails with error.cancelled when it ended.
   function boardCheck(d, operation, options) {
+    if (!host) return {done: Promise.reject(Error("Design Rule Check is not attached.")), cancel() {}};
     bindProject();
     const owner = host, project = owner.project(), here = () => host === owner && owner.project() === project;
     const request = {id:operation, doc:d, stays:here}, cancelled = () => Object.assign(Error("Cancelled"), {cancelled:true});
@@ -480,7 +482,7 @@ globalThis.WaffleDRCView = (() => {
   // counts the records that only changed stored length-tuning meanders (meanders), those are left out:
   // only the tuning tool reads meander records, no rule does, so they do not repeat a whole-board pass.
   // The imported-copper flag stays counted (resolved geometry leaves it out): rules read the pours, which read it.
-  const outerOf = v => v.outer - (v.meanders || 0);
+  const outerOf = v => (globalThis.WaffleJournal?.outerOf ?? globalThis.WaffleFixedJournal?.outerOf)?.(v);
   const boardOuter = (v, fallback) => v ? [v.floor, outerOf(v), v.project, v.parameters, v.library, v.others].join("/") : fallback;
   const versionText = v => v ? [v.floor, v.items, outerOf(v), v.project, v.parameters, v.library, v.others].join("/") : host?.revision?.() ?? 0;
   // The board as it was made, without the copper poured from it: what a refill leaves as it was.
@@ -1388,6 +1390,26 @@ globalThis.WaffleDRCView = (() => {
     dragState = null;
     if (!current(ds.doc) && stateFor(ds.doc).pendingAt !== cur) pending(ds.doc);
   }
+  const isRichText = t => !!t && ((t.font && t.font !== "stroke") || !!t.inverted);
+  function hasRichCopperText(board, defs) {
+    const onCopper = l => R()?.kit?.copperIndex?.(l) != null, T = globalThis.WafflePCBText;
+    for (const i of board?.items || []) {
+      if (i?.kind === "label" || i?.kind === "text") { if (isRichText(i) && onCopper(i.layer)) return true; }
+      else if (i?.kind === "part") {
+        if (T?.placedTexts) { for (const p of T.placedTexts(i, board, defs, onCopper)) if (isRichText(p.source)) return true; }
+        else if ((globalThis.Waffle?.placedFootprint?.(defs, i, board)?.shapes || []).some(s => s.kind === "text" && isRichText(s) && onCopper(s.layer))) return true;
+      }
+    }
+    return false;
+  }
+  let richTextLoad = null;
+  function ensureRichTextForPreview(board, defs, refresh) {
+    const L = globalThis.WaffleLazy;
+    if (globalThis.WafflePCBTextRich || !L?.need || !hasRichCopperText(board, defs)) return true;
+    const still = WaffleProjectSession.capture(host, {document: true});
+    richTextLoad ??= L.need("WafflePCBTextRich").then(() => { richTextLoad = null; if (enabled && still()) refresh(); }, e => { richTextLoad = null; host?.info?.(e?.message || String(e)); });
+    return false;
+  }
   function previewDrag(opts = {}) {
     if (!enabled || !host) return null;
     const board = opts.doc || dragState?.doc || host.doc(), d = opts.drag || dragState?.drag || host.drag?.();
@@ -1396,8 +1418,15 @@ globalThis.WaffleDRCView = (() => {
       rulesLoad ??= globalThis.WaffleLazy?.need?.("WaffleRules").then(() => { rulesLoad = null; if (dragState) previewDrag(); }, () => { rulesLoad = null; });
       return null;
     }
+    const defs = opts.defs || host.defs();
+    if (!ensureRichTextForPreview(board, defs, () => {
+      if (dragState?.doc !== board) return;
+      dragState.oldBoxes?.clear();
+      stateFor(board).previewCache = null;
+      previewDrag();
+    })) return null;
     if (dragState?.doc === board && dragState.drag === d) syncDragItems(dragState, d, board);
-    const defs = opts.defs || host.defs(), project = host.project(), state = stateFor(board), key = stamp(board);
+    const project = host.project(), state = stateFor(board), key = stamp(board);
     // The board as a drop here would leave it, while that is known.
     const next = opts.items ? null : globalThis.WaffleBoardEdit?.afterDrop(d, board, project, defs, O().PREVIEW_MAX_ITEMS);
     const rules = opts.rules || rulesOf(board, project), items = opts.items || next?.rows || dragItems(d, board, host?.selection?.());
@@ -1582,6 +1611,7 @@ globalThis.WaffleDRCView = (() => {
     const doc = host.doc?.();
     if (!canPreview(doc)) return;
     const defs = host.defs?.(), project = host.project?.();
+    if (!ensureRichTextForPreview(doc, defs, () => { if (host?.drag?.()) onDragPause(event); })) return;
     // What a drop here would leave different on the board, or null when that is not known.
     const next = globalThis.WaffleBoardEdit?.afterDrop(host.drag?.(), doc, project, defs, O().PREVIEW_MAX_ITEMS);
     if (!next) return;
@@ -1791,6 +1821,6 @@ globalThis.WaffleDRCView = (() => {
       const list = unwaived(d, onlineNetWide(d) || EMPTY); return half(d) ? fresh(d, list) : list; },
     published: docId => shown.get(docId) || ((d => d && checks.get(d)?.published ? unwaived(d, checks.get(d).published) : EMPTY)(host?.docById?.(docId) || visibleBoards().find(x => x.id === docId))),
     focused: () => focused, focus(v) { focused = v || null; globalThis.WaffleDRCMarkers?.lightShort?.(host, focused); host?.invalidate(); },
-    markerAt, groupAt, status, get NET_WIDE() { return netWideSet(); }, attach};
+    markerAt, groupAt, status, attachedProject: () => host?.project?.() || null, get NET_WIDE() { return netWideSet(); }, attach};
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleDRCView;

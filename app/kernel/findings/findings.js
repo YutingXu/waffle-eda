@@ -26,8 +26,9 @@
 //   run       ({project, defs, request, env}, document or documents) → {raw, notes?, diagnostics?, ...}, or null when it did
 //             not check, or the request does not ask for it. order (also which of two equal findings a merge keeps),
 //             reads (document kinds) and per ("document" | "project") say when run() calls it on what
-//   label     names it in the note a failed run leaves; without one its error ends the whole run
+//   label     names it in the note and diagnostic a failed run leaves; without one its error ends the whole run
 //   title     (check id without its domain) → display title
+//   merge     (out, finding, others, {title}) → suffix to append to text/said, and any engine-specific fields on out
 //   waive     (project, finding, {note, date}) → id, when the engine keeps its own store of accepted findings, which
 //             waivers.js must read too (records())
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
@@ -234,16 +235,11 @@ globalThis.WaffleFindings = (() => {
     Object.defineProperty(out, "members", {value: g, enumerable: false});
     out.check = m;
     if (v.check !== m) out.alias = v.check;
-    const fab = v.origin?.kind === "fab";
-    if (others.length || fab) {
-      const by = fab ? "the fab's limit" + (v.origin.preset ? " (" + v.origin.preset + ")" : "") : "rule " + (v.ruleName || title(v.check));
-      const which = others.length ? " · stricter of the rule and the fab's limit: " + by + " applied" : "";
-      out.text = v.text + which;
-      if (v.said) Object.defineProperty(out, "said", {value: [v.said, which], enumerable: false});
-      out.bound = fab ? "fab" : "rule";
-      if (fab || others.some(x => x.origin?.kind === "fab")) out.fab = true;
-      if (others.length) out.merged = others.map(x => x.check);
-    }
+    if (others.length) out.merged = others.map(x => x.check);
+    const hook = ENGINES.get(v.source)?.merge || others.map(x => ENGINES.get(x.source)?.merge).find(Boolean);
+    const note = hook ? hook(out, v, others, {title}) || "" : "";
+    if (note) out.text = v.text + note;
+    if (v.said) Object.defineProperty(out, "said", {value: note ? [v.said, note] : v.said, enumerable: false});
     mergedViews.set(v, {g, out});
     return out;
   }
@@ -266,7 +262,9 @@ globalThis.WaffleFindings = (() => {
         out.diagnostics.push(...result.diagnostics || EMPTY);
       } catch (e) {
         if (!engine.label) throw e;
-        out.notes.push((engine.per === "document" ? target.name + ": " : "") + engine.label + ": " + e.message);
+        const message = (engine.per === "document" ? target.name + ": " : "") + engine.label + ": " + (e?.message ?? String(e));
+        out.notes.push(message);
+        out.diagnostics.push({code: "engine-failed", engine: engine.id, message, ...(engine.per === "document" && target?.id ? {document_id: target.id} : {})});
       }
     };
     const docsOf = engine => engine.reads.filter(kind => request.domains.includes(DOMAIN_OF[kind])).flatMap(kind => request.documents.filter(d => d.kind === kind));

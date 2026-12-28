@@ -9,7 +9,7 @@ const assert = require("node:assert/strict");
 globalThis.WaffleAutosave = {constants: {DEBOUNCE: 1e9, MAX_WAIT: 1e9}}; // drafts are kept when the test says so
 require("../support/native-cad.cjs");
 const {appFile} = require("../support/app-source-paths.cjs");
-for (const name of ["i18n", "zip", "sexpr", "zipjs-deflate", "format-2-models", "format-2-closure", "import-sidecars", "project-archive", "browser-project",
+for (const name of ["i18n", "zip", "zipjs-deflate", "format-2-models", "format-2-closure", "import-sidecars", "project-archive", "browser-project",
   "worker-pool", "folder-project-engine", "format-2-upgrades", "revision-store", "folder-project", "project-session", "leave-project", "folder-project-ui"]) require(appFile(name + ".js"));
 const {shelf, captureRestore} = require("./folder-drafts.cjs");
 const clone = value => JSON.parse(JSON.stringify(value));

@@ -28,10 +28,10 @@ CAM_OPEN = (
     ".drl", ".xln", ".ncd",
 )
 FOLDER_WORKER = (
-    "shared/encoding-crypto/base64.js", "shared/geometry-graphics/geometry.js", "shared/encoding-crypto/sha256.js", "kernel/format2/source-file.js", "shared/encoding-crypto/uuid-v7.js", "kernel/geometry/copper.js", "kernel/model/layers.js", "kernel/format2/format-2-codec.js", "kernel/format2/format-2-upgrades.js", "kernel/format2/format-2-units.js", "kernel/format2/format-2-values.js", "kernel/records/link-record.js", "kernel/format2/format-2-model.js",
+    "shared/encoding-crypto/base64.js", "shared/encoding-crypto/order-keys.js", "shared/geometry-graphics/geometry.js", "shared/encoding-crypto/sha256.js", "kernel/format2/source-file.js", "shared/encoding-crypto/uuid-v7.js", "kernel/geometry/copper.js", "kernel/model/layers.js", "kernel/format2/format-2-codec.js", "kernel/format2/format-2-upgrades.js", "kernel/format2/format-2-units.js", "kernel/format2/format-2-values.js", "kernel/records/link-record.js", "kernel/format2/format-2-model.js",
     "kernel/format2/folder-project-engine.js", "kernel/format2/format-2-closure.js", "packages/translator-worker/import-sidecars.js", "kernel/format2/format-2-models.js", "kernel/records/design-query-record.js", "kernel/records/datasheet-record.js",
     "packages/notebook-authoring/notebook-image-format.js", "kernel/records/notebook.js", "kernel/records/table-data.js", "kernel/records/table-format.js",
-    "kernel/records/revision-record.js", "kernel/model/revision-store.js", "packages/translator-worker/translator-provenance.js", "shared/encoding-crypto/zip.js", "shell/project-io-staging/project-archive.js", "shared/parsers/sexpr.js", "shared/encoding-crypto/vendor/zipjs-deflate.js",
+    "kernel/records/revision-record.js", "kernel/model/revision-store.js", "packages/translator-worker/translator-provenance.js", "shared/encoding-crypto/zip.js", "shell/project-io-staging/project-archive.js", "shared/encoding-crypto/vendor/zipjs-deflate.js",
 )
 
 
@@ -72,7 +72,7 @@ def drc_files():
     """The files of the design rule and refill workers' bundle: the DOM-free rule modules the headless runner uses, and the DFM check."""
     names = [path.relative_to(APP).as_posix() for _, path in resolve(["drc", "drc-fixes", "polygon-pour"]) if APP in path.parents]
     return list(dict.fromkeys(["kernel/journal/fixed-journal.js", *(name for name in names if name not in OMIT), "shell/workbench/nav-common.js", "kernel/transactions/edit-summary.js", "packages/drc/drc-certs.js",
-                               "packages/drc/drc-online.js", "packages/drc/finding-table.js", "packages/dfm-dfa/dfm.js", "packages/drc/drc-worker.js", "packages/pcb-pours/live-pour-worker.js"]))
+                               "packages/drc/drc-online-wide.js", "packages/drc/drc-online.js", "packages/drc/finding-table.js", "packages/dfm-dfa/dfm.js", "packages/drc/drc-worker.js", "packages/pcb-pours/live-pour-worker.js"]))
 
 
 def refill_files():

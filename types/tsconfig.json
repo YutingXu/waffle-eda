@@ -198,6 +198,7 @@
     "../app/shell/palette-search/search-index.js",
     "../app/shell/workbench/selection-clipboard.js",
     "../app/packages/editor-tools/selection-memory.js",
+    "../app/packages/translator-worker/import-formats.js",
     "../app/shared/parsers/sexpr.js",
     "../app/packages/spice/sim-menu.js",
     "../app/packages/pcb-editing/smart-guides.js",

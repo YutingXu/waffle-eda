@@ -8,7 +8,7 @@ require("../support/follow.cjs").page({runs: true});
 const fs = require("node:fs"), path = require("node:path");
 globalThis.CFB ??= (() => { try { return require("../../app/shared/encoding-crypto/vendor/cfb.min.js"); } catch { return undefined; } })();
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "stackup", "viastack", "pcb-pours", "import-link", "connectivity", "net-ties", "rules", "router", "keymap"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
-for (const f of ["sexpr", "altium-rules", "source-file", "sch-import", "pcb-import", "io"]) { try { require(require("../support/app-source-paths.cjs").appFile(f + ".js")); } catch { /* importer optional */ } }
+for (const f of ["zip", "altium-rules", "source-file", "sch-import", "pcb-import", "io"]) { try { require(require("../support/app-source-paths.cjs").appFile(f + ".js")); } catch { /* importer optional */ } }
 require("../../app/packages/pcb-routing/route-suggest-engine.js"); require("../../app/packages/pcb-routing/route-habits.js"); require("../../app/packages/pcb-routing/route-suggest.js");
 require("../../app/shell/problems-diagnostics/diagnostics.js");
 require("./autorouter-bench-boards.js");

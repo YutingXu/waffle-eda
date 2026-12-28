@@ -429,6 +429,53 @@ test("a new fast net's first tracks are read for stubs in the pass that adds the
   const t3 = s.find("x");
   s.ed.edit(() => { t3.net = "CLK8"; t3.points = [[10, 30], [30, 30]]; }, s.on(t3)); s.check("a track moved to a new net");
 });
+test("area checks keep findings whose rounded place lies on the edited region's boundary (#789)", () => {
+  const runCase = (label, check, items, edit, setupProject) => {
+    const d = A.sheet("pcb", "Board");
+    d.outline = rect(0, 0, 60, 40);
+    d.stackup = {version: 1, layers: S.build(["Signal", "Plane", "Signal", "Signal"]).layers};
+    d.items.push(...items);
+    const p = A.project("Boundary"); p.documents = [d]; p.library = library.slice();
+    setupProject?.(p, d);
+    const ed = editor(p), docOf = () => ed.project.documents[0], e = I.engine();
+    const pass = () => drain(e.update(ed.project, docOf(), defs, {store: J}, {prefs: false, checks: [check]}));
+    const fresh = () => I.analyze(ed.project, docOf(), defs, {checks: [check]}).insights.map(shown);
+    const first = pass();
+    assert.ok(first.insights.length > 0, label + ": initial pass finds the insight");
+    assert.deepEqual(first.insights.map(shown), fresh(), label + ": initial matches fresh");
+    edit(ed, docOf());
+    const next = pass();
+    assert.equal(next.mode, "incremental", label + ": edit ran incrementally");
+    assert.deepEqual(next.insights.map(shown), fresh(), label + ": incremental matches fresh on boundary");
+  };
+  // ringMin (reach 1): via at 23.799999999999997 and 23.7996 both round via r3 to 23.8; a 0.4 mm track
+  // starting at x = 25 has extent x0 = 24.8, so grown by reach 1 the area starts at x = 23.8.
+  for (const vx of [23.799999999999997, 23.7996]) {
+    runCase("ringMin x=" + vx, "ringMin",
+      [{id: "v1", kind: "via", net: "GND", x: vx, y: 10, diameter: .5, drill: .3, layer: "Multi"}],
+      (ed, doc) => { const t = {id: "t1", kind: "track", net: "SDA", layer: "Top", width: .4, points: [[25, 10], [30, 10]]}; ed.edit(() => { doc.items.push(t); }, {doc, items: [t]}); });
+  }
+  // viaInPad (reach 3): via at x = 23.799999999999997 inside an SMD pad; track extent x0 = 26.8 -> area x0 = 23.8.
+  runCase("viaInPad", "viaInPad",
+    [{id: "p1", kind: "part", def: "r0402", ref: "R1", value: "10k", x: 24.3, y: 10, angle: 0, pinNets: {"1": "GND", "2": "SDA"}},
+     {id: "v1", kind: "via", net: "GND", x: 23.799999999999997, y: 10, diameter: .3, drill: .15, layer: "Multi"}],
+    (ed, doc) => { const t = {id: "t1", kind: "track", net: "SDA", layer: "Top", width: .4, points: [[27, 10], [32, 10]]}; ed.edit(() => { doc.items.push(t); }, {doc, items: [t]}); });
+  // acuteAngle (reach 2e-3): junction at x = 23.799999999999997, hairline at 23.7996, and half-ULP boundary
+  // x = 0.9994999999999999 where r3(x) === 1 while x < 1 - 5e-4 (both junction and corner).
+  for (const [jx, w, tx] of [[23.799999999999997, .2, 24.002], [23.7996, 0, 24.002], [0.9994999999999999, 0, 1.202]]) {
+    runCase("acuteAngle junction x=" + jx + " w=" + w, "acuteAngle",
+      [{...tr("a", "SDA", [[jx - 0.5, 10], [jx, 10]]), width: w}, {...tr("b", "SDA", [[jx, 10], [jx - 0.5, 10.3]]), width: w}],
+      (ed, doc) => { const t = {id: "t1", kind: "track", net: "SCL", layer: "Top", width: .4, points: [[tx, 10], [tx + 5, 10]]}; ed.edit(() => { doc.items.push(t); }, {doc, items: [t]}); });
+  }
+  runCase("acuteAngle corner x=0.9994999999999999 w=0", "acuteAngle",
+    [{...tr("c", "SDA", [[0.5, 10], [0.9994999999999999, 10], [0.5, 10.3]]), width: 0}],
+    (ed, doc) => { const t = {id: "t1", kind: "track", net: "SCL", layer: "Top", width: .4, points: [[1.202, 10], [6, 10]]}; ed.edit(() => { doc.items.push(t); }, {doc, items: [t]}); });
+  // edgeCopper (reach 3): hairline track at x = 0.9994999999999999 near y = 0 board edge; edit box x0 = 4 -> area x0 = 1.
+  runCase("edgeCopper hairline x=0.9994999999999999", "edgeCopper",
+    [{...tr("e", "SDA", [[0.9994999999999999, 0.3], [0.9994999999999999, 1.5]]), width: 0}],
+    (ed, doc) => { const t = {id: "t1", kind: "track", net: "SCL", layer: "Top", width: 0, points: [[4, 0.3], [8, 0.3]]}; ed.edit(() => { doc.items.push(t); }, {doc, items: [t]}); },
+    p => { const r = WaffleRules.migrate(WaffleRules.defaults()); r.list.push(WaffleRules.make("boardOutlineClearance", "Edge", {gap: .25})); p.rules = r; });
+});
 
 // ---------------------------------------------------------------- memory
 // A finding's fix lives as long as the finding is listed; it must not keep the pass that found it

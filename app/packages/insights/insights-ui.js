@@ -197,9 +197,8 @@ globalThis.WaffleInsightsUI = (() => {
         opts.creepageEvidence = yield G.WaffleDesignWorker.run(host, "pcb-creepage-evidence", {docId:d.id, ...language},
           {signal:controller.signal, isCurrent, inDrag:true});
       } catch (error) {
-        if (error?.name === "AbortError") return isCurrent() ? WaffleFollow.again({now:true}) : undefined;
-        if (error?.code === "service-failed") throw error;
-        // The local check is also the fallback when a worker cannot start.
+        if (error?.name !== "AbortError") throw error;
+        return isCurrent() ? WaffleFollow.again({now:true}) : undefined;
       } finally {controller.abort();}
       yield WaffleFollow.WAIT;
       if (!isCurrent()) return;

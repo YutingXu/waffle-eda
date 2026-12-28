@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 // WaffleConnectivityLive (lazy, prefetched at idle): incremental connectivity.js inspect().
 // Per document: each item's entities and features (kept while the hash of the item's JSON, less
 // non-copper part fields, and its footprint's definition are unchanged; a feature's geometry only while

@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("./copper.js");
 
 // The editor, workers and detached output jobs resolve the same authored owners.
 // View state (camera, visible layers, selection and render preferences) stays outside this module.
@@ -261,7 +262,7 @@ globalThis.WaffleResolvedGeometry = (() => {
   // (pcbDrawing.sourceFill) is counted apart too. Geometry reads it with the board's copper alone,
   // so a record that sets or clears it is a copper change: the first Repour All of an imported
   // board resolves the board row again, not every object.
-  const outside = v => v.outer - (v.meanders || 0) - (v.sourceFill || 0);
+  const outside = v => (G.WaffleJournal?.outerOf ?? G.WaffleFixedJournal?.outerOf)?.(v, {sourceFill: false});
   // Whether geometry derived from a document's items is derived again whole between two of its
   // versions: a new floor (Open, a gap), its own fields, the project or its parameters. This module
   // owns it, not the Undo store: it runs in workers whose journal is a mirror, or that have none.
@@ -718,7 +719,7 @@ globalThis.WaffleResolvedGeometry = (() => {
           (input.doc.pcbDrawing?.pours?.length || group.geometry.copper || group.geometry.copperProblem)) {
         const {doc: authored, instancePath, transform, panelProfile} = input;
         // Only items changed (no field of the board, no pour, no definition): the board's geometry stands.
-        const itemsOnly = !definitionChanges?.size && copperVersion(v) === copperVersion(old) && v.outer === old.outer;
+        const itemsOnly = !definitionChanges?.size && copperVersion(v) === copperVersion(old) && outside(v) === outside(old);
         const nextBoard = rowFor(itemsOnly ? sourceBoardAgain(group.board.geometry, binding.project, authored, binding) :
           sourceBoard(binding.project, authored, binding, transform, instancePath, panelProfile), null);
         // Its kept regions reuse the inks of the last resolved board row (resolved(): row.prior).
