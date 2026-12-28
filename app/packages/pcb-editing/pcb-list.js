@@ -252,7 +252,10 @@ globalThis.WafflePCBList = (() => {
     applyBtn.dataset.variant = "primary"; applyBtn.dataset.size = "sm";
     value.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); bulk(); } e.stopPropagation(); });
     const close = C.button("×", () => toggle(false), "ui-close msg-close", "Close List"), title = C.el("h2", "PCB List");
-    head.append(title, scope, kind, filterWrap, C.el("span", null, "ui-toolbar-spacer"), field, value, applyBtn, close);
+    // The bulk setter is one action: its field, value and button wrap as one.
+    const setter = C.el("div", null, "pl-set"); setter.setAttribute("role", "group"); setter.setAttribute("aria-label", "Set a field");
+    setter.append(field, value, applyBtn);
+    head.append(title, scope, kind, filterWrap, C.el("span", null, "ui-toolbar-spacer"), setter, close);
     const scroller = C.el("div", null, "pl-grid"); scroller.tabIndex = 0;
     scroller.setAttribute("role", "grid"); scroller.setAttribute("aria-label", "Board objects"); scroller.setAttribute("aria-multiselectable", "true");
     const table = C.el("table", null, "ui-table"), thead = C.el("thead"), tbody = C.el("tbody");
@@ -266,7 +269,7 @@ globalThis.WafflePCBList = (() => {
     status.setAttribute("role", "status"); foot.append(status, hint);
     panel.append(grip, head, scroller, foot); document.body.append(panel);
     const grid = WaffleWindowedTable(scroller, tbody, () => columns().length, paintRow, {rowHeight: 22});
-    ui = {title, scope, kind, kindFor: null, field, value, applyBtn, scroller, table, empty, emptyTitle, emptyText, emptyActions, thead, tbody, grid, status};
+    ui = {title, scope, kind, kindFor: null, setter, field, value, applyBtn, scroller, table, empty, emptyTitle, emptyText, emptyActions, thead, tbody, grid, status};
     tbody.addEventListener("click", e => { const tr = e.target.closest("tr[data-r]"); if (!tr) return; const td = e.target.closest("td[data-c]"); clickRow(Number(tr.dataset.r), td ? Number(td.dataset.c) : activeC, e); });
     tbody.addEventListener("dblclick", e => { const td = e.target.closest("td[data-c]"), tr = e.target.closest("tr[data-r]"); if (td && tr) beginEdit(Number(tr.dataset.r), Number(td.dataset.c)); });
     scroller.addEventListener("keydown", keys); scroller.addEventListener("paste", pasteColumn);
@@ -327,7 +330,7 @@ globalThis.WafflePCBList = (() => {
     activeR = Math.min(activeR, Math.max(0, list.length - 1)); activeC = Math.min(activeC, columns().length - 1);
     ui.status.textContent = !list.length ? "" : list.length + " object" + (list.length === 1 ? "" : "s") + (picked.size ? " · " + picked.size + " chosen" : "");
     ui.applyBtn.textContent = "Set on " + (picked.size || list.length);
-    for (const n of [ui.field, ui.value, ui.applyBtn]) n.hidden = !list.length;
+    ui.setter.hidden = !list.length;
     const listed = dk === "pcb" || dk === "schematic", unselected = listed && state.scope === "selection";
     ui.table.hidden = !list.length; ui.empty.hidden = !!list.length;
     ui.emptyTitle.hidden = ui.emptyActions.hidden = !unselected;
