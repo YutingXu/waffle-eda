@@ -609,7 +609,7 @@
     const button=$("unsaved");
     if(button)globalThis.WaffleNavCommon?.shortcutTitle(button,"Save unsaved changes",shortcutBinding("save",folder()?.document(current)?.kind));
   }
-  function persist(){return folder()?.flushDrafts() ?? globalThis.WaffleAutosave?.flush();}
+  function persist(){navHost.putMoveBack();return folder()?.flushDrafts() ?? globalThis.WaffleAutosave?.flush();}
   const WHOLE_PROJECT="This needs the whole project. Run it in the main window.";
   const mirrorWorkspace=()=>globalThis.WaffleProjectWindowClient?.isMirror() ? globalThis.WaffleProjectWindowClient : null;
   function forwardMirror(kind,data){return mirrorWorkspace().forward(kind,data).catch(e=>{info(e.message);return false;});}

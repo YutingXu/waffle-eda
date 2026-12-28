@@ -13,7 +13,16 @@ globalThis.WaffleQueryUI = (() => {
   const KEYWORDS = ["where", "and", "or", "not", "in net", "in class", "in component", "on layer", "near"];
   let panel, tabs, tab = "search", input, list, completion, scopeControl, actions, selectButton, saveButton, builderButton, builderHost, builderCtrl = null, builderOpen = false, editor, results, scope = "project";
   let state = {kind:"empty"}, rows = [], paintedRows = [], cursor = null, active = -1, saved = null, request, scopedInstance, openTicket=0;
-  let renderFrame = 0, paintedRequest, hydration, completeFolder, auxiliary, subscriptions = [], fieldHints = null, fieldHintsLoading = false, lastLint = null, pendingLint = null;
+  let renderFrame = 0, paintedRequest, hydration, completeFolder, auxiliary, subscriptions = [], fieldHints = null, fieldHintsLoading = false, lastLint = null, pendingLint = null, moveWaiting = false;
+  function waitMove(then) {
+    const h = host();
+    if (!h.drag?.()?.before || !h.afterWorkspaceGesture) return false;
+    if (!moveWaiting) {
+      moveWaiting = true;
+      h.afterWorkspaceGesture(() => { moveWaiting = false; then(); });
+    }
+    return true;
+  }
   const needWorker = async () => G.WaffleDesignWorker ?? L.need("WaffleDesignWorker");
   async function compute(h,operation,args,options) {
     try {
@@ -119,16 +128,18 @@ globalThis.WaffleQueryUI = (() => {
     scope = value;
     scopeControl.select(value);
   }
-  async function run({more = false,coalesce = false} = {}) {
+  async function run({more = false,coalesce = false,automatic = false} = {}) {
     if (!panel?.open || tab !== "search" || more && (!cursor || !currentRows())) return;
     cancelQuery(true);
     const source = input.value.trim();
     if (!source) { cancelHydration(); state = {kind:"empty"}; clearMatches(); render(); return; }
-    const h = host(), project = h.project(), revision = h.revision(), documentId = scope === "document" ? h.currentId() : undefined;
+    const h = host();
+    if (!automatic) h.putMoveBack?.();
+    const project = h.project(), revision = h.revision(), documentId = scope === "document" ? h.currentId() : undefined;
     if (documentId) cancelHydration();
     const {signal} = request = new AbortController();
     const current = () => !signal.aborted && panel?.open && tab === "search" && source === input.value.trim() && h.project() === project &&
-      h.revision() === revision && (!documentId || documentId === h.currentId()) && enabled();
+      h.revision() === revision && (!documentId || documentId === h.currentId()) && enabled() && !h.drag?.()?.before;
     if (!more) { state = {kind:"compiling", source, revision}; clearMatches(); scheduleRender(); }
     const folder = !documentId && h.folderProject?.();
     if (folder) {
@@ -155,7 +166,10 @@ globalThis.WaffleQueryUI = (() => {
         else scheduleRender();
       }
     });
-    if (!result || !current()) return;
+    if (!result || !current()) {
+      if (automatic && h.drag?.()?.before && panel?.open && tab === "search" && enabled()) refreshSearch();
+      return;
+    }
     if (result.hints) state = {...state,hints:result.hints};
     if (more && result.status === "stale") return run();
     if (result.status === "complete") {
@@ -195,7 +209,8 @@ globalThis.WaffleQueryUI = (() => {
   function refreshSearch() {
     if (!input.value.trim()) return;
     state = {...state, stale:true};
-    run({coalesce:true});
+    if (waitMove(() => { if (panel?.open && tab === "search" && enabled() && state.stale) run({coalesce:true, automatic:true}); })) return;
+    run({coalesce:true, automatic:true});
   }
 
   function rowFor(row, index) {
@@ -236,10 +251,12 @@ globalThis.WaffleQueryUI = (() => {
   }
   async function selectAll() {
     if (!currentRows()) return;
-    const h = host(), source = input.value.trim(), project = h.project(), revision = h.revision(), documentId = h.currentId();
+    const h = host();
+    h.putMoveBack?.();
+    const source = input.value.trim(), project = h.project(), revision = h.revision(), documentId = h.currentId();
     const {signal} = request ??= new AbortController();
     const current = () => !signal.aborted && panel?.open && enabled() && h.project() === project && h.revision() === revision &&
-      h.currentId() === documentId && source === input.value.trim();
+      h.currentId() === documentId && source === input.value.trim() && !h.drag?.()?.before;
     const query = saved?.source === source ? {savedQueryId:saved.id} : source;
     const result = await compute(h,"query-selection",{
       query,documentId,instanceId:scopedInstance?.documentId === documentId ? scopedInstance?.instanceId : undefined
@@ -353,9 +370,12 @@ globalThis.WaffleQueryUI = (() => {
     const h = host(), project = h.project(), revision = h.revision(), readOnly = !!project.atriumCompat?.readOnly;
     auxiliary?.abort();
     const {signal} = auxiliary = new AbortController();
-    const current = () => !signal.aborted && panel?.open && tab === "saved" && enabled() && h.project() === project && h.revision() === revision;
+    const current = () => !signal.aborted && panel?.open && tab === "saved" && enabled() && h.project() === project && h.revision() === revision && !h.drag?.()?.before;
     const result = await compute(h,"query-saved",{},{signal,isCurrent:current});
-    if (!result || !current()) return null;
+    if (!result || !current()) {
+      if (h.drag?.()?.before && panel?.open && tab === "saved" && enabled()) waitMove(() => { if (panel?.open && tab === "saved" && enabled()) render(); });
+      return null;
+    }
     const out = [];
     if (readOnly) out.push(K.notice({tone:"info", title:"Read-only project.", text:"Saved groups can run but cannot change."}));
     if (!result.complete) return [...out, K.notice({tone:"danger", title:"Unavailable.", text:result.diagnostic?.message})];
@@ -435,48 +455,67 @@ globalThis.WaffleQueryUI = (() => {
   let ruleId = null;
   const expanded = new Set();
   async function renderRules() {
-    const h = host(), doc = h.doc(), project = h.project();
-    await L.need("WaffleRules").catch(() => null);
-    const R = G.WaffleRules, defs = new Map(project.library.map(d => [d.id, d]));
-    const drc = doc.kind === "pcb" ? R?.compiled?.(doc, {project, defs})?.set.list ?? [] : [];
-    const erc = doc.kind === "schematic" ? (project.rules?.list ?? []).filter(r => G.WaffleProjectRules?.isErc(r.type)) : [];
-    const rules = [...drc, ...erc];
-    if (!rules.length) return [K.empty({text:"This document has no rules to preview. Open a board or a schematic with rules."})];
-    if (!rules.some(r => r.id === ruleId)) ruleId = rules[0].id;
-    const pick = K.select(rules.map(r => [r.id, r.name + (r.enabled === false ? " (off)" : "")]), {value:ruleId, label:"Rule",
-      onChange:value => { ruleId = value; render(); }});
-    const out = [K.propRow("Rule", pick)];
-    const S = G.WaffleQueryService ?? await L.need("WaffleQueryService");
-    const result = await S.applicability(ruleId, {project, revision:h.revision(), enabled, documentId:doc.id, limit:100});
-    if (result.status !== "complete" && result.status !== "partial") return [...out, K.notice({tone:"danger", title:"Unavailable.", text:result.diagnostic?.message})];
-    const coverage = {"check-candidates":"Every check candidate", "scope-only":"Scope only", "reported-check-subjects":"Reported findings only", none:"No preview"}[result.coverage];
-    const badges = K.el("span", "intel-row-badges");
-    badges.append(K.badge(result.domain.toUpperCase()), K.badge(coverage, result.coverage === "check-candidates" ? "success" : "warning"));
-    if (result.enabled === false) badges.append(K.badge("Off"));
-    out.push(K.propRow("Coverage", badges));
-    for (const d of result.diagnostics) out.push(K.el("p", "ui-section-note", d.message));
-    // Most telling first: findings, where the rule wins, the pairs it checks, then its scope.
-    // Each list shows eight rows until expanded, so a 50-member scope does not bury the rest.
-    const SHOWN = 8;
-    const collapsible = (title, rowsIn, count, note, empty) => {
-      const key = ruleId + ":" + title, all = expanded.has(key);
-      const list = K.list(rowsIn.slice(0, all ? rowsIn.length : SHOWN), {role:"list", label:title});
-      const s = K.section(title, {quiet:true, level:4, actions:[K.count(count)], note}, rowsIn.length ? list : K.empty({text:empty}));
-      if (rowsIn.length > SHOWN && !all) s.append(K.button("Show all " + count, {variant:"quiet", size:"sm", run:() => { expanded.add(key); render(); }}));
-      return s;
+    const h = host();
+    if (h.drag?.()?.before && h.afterWorkspaceGesture) await h.afterWorkspaceGesture(() => {});
+    if (!panel?.open || tab !== "rules" || !enabled()) return null;
+    const doc = h.doc(), project = h.project(), revision = h.revision();
+    let moved = false;
+    const current = () => panel?.open && tab === "rules" && enabled() && h.project() === project && h.doc() === doc &&
+      h.revision() === revision && !h.drag?.()?.before && !moved;
+    const off = h.on?.("move-end", changed => { moved ||= changed; });
+    const retryIfMoved = () => {
+      if (panel?.open && tab === "rules" && enabled()) {
+        if (h.drag?.()?.before) waitMove(() => { if (panel?.open && tab === "rules" && enabled()) render(); });
+        else if (moved) render();
+      }
+      return null;
     };
-    const member = r => { const d = U.describe({...r, documentId:r.documentId ?? doc.id});
-      return K.row({title:d.label, detail:d.layer ?? d.kind, run:() => U.probe({documentId:r.documentId ?? doc.id, id:r.ownerId ?? r.id, pin:r.pin})}); };
-    out.push(collapsible("Findings", result.violations.map(v => K.row({title:v.message ?? v.rule ?? "Finding",
-      detail:[v.actual, v.required].filter(x => x != null).join(" · "), run:v.id ? () => U.probe({documentId:doc.id, id:v.objectId ?? v.id}) : undefined})),
-      result.violations.length, undefined, "No findings for this rule."));
-    out.push(collapsible("Wins here", result.winners.rows.map(member), result.winners.count,
-      "Objects where this rule has the highest priority. Other scope members are shadowed by a higher rule.", "This rule wins nowhere."));
-    if (result.pairs.count) out.push(collapsible("Checked pairs", result.pairs.rows.map(([a, b]) => K.row({title:U.describe({...a, documentId:a.documentId ?? doc.id}).label + " ↔ " +
-      U.describe({...b, documentId:b.documentId ?? doc.id}).label, run:() => U.probe({documentId:a.documentId ?? doc.id, id:a.ownerId ?? a.id})})), result.pairs.count));
-    out.push(collapsible(result.scope2.count ? "First scope" : "Scope", result.scope.rows.map(member), result.scope.count, undefined, "Nothing is in scope."));
-    if (result.scope2.count) out.push(collapsible("Second scope", result.scope2.rows.map(member), result.scope2.count));
-    return out;
+    try {
+      await L.need("WaffleRules").catch(() => null);
+      if (!current()) return retryIfMoved();
+      const R = G.WaffleRules, defs = new Map(project.library.map(d => [d.id, d]));
+      const drc = doc.kind === "pcb" ? R?.compiled?.(doc, {project, defs})?.set.list ?? [] : [];
+      const erc = doc.kind === "schematic" ? (project.rules?.list ?? []).filter(r => G.WaffleProjectRules?.isErc(r.type)) : [];
+      const rules = [...drc, ...erc];
+      if (!rules.length) return [K.empty({text:"This document has no rules to preview. Open a board or a schematic with rules."})];
+      if (!rules.some(r => r.id === ruleId)) ruleId = rules[0].id;
+      const pick = K.select(rules.map(r => [r.id, r.name + (r.enabled === false ? " (off)" : "")]), {value:ruleId, label:"Rule",
+        onChange:value => { ruleId = value; host().putMoveBack?.(); render(); }});
+      const out = [K.propRow("Rule", pick)];
+      const S = G.WaffleQueryService ?? await L.need("WaffleQueryService");
+      if (!current()) return retryIfMoved();
+      const result = await S.applicability(ruleId, {project, revision, enabled, documentId:doc.id, limit:100, isCurrent:current});
+      if (!current()) return retryIfMoved();
+      if (result.status !== "complete" && result.status !== "partial") return [...out, K.notice({tone:"danger", title:"Unavailable.", text:result.diagnostic?.message})];
+      const coverage = {"check-candidates":"Every check candidate", "scope-only":"Scope only", "reported-check-subjects":"Reported findings only", none:"No preview"}[result.coverage];
+      const badges = K.el("span", "intel-row-badges");
+      badges.append(K.badge(result.domain.toUpperCase()), K.badge(coverage, result.coverage === "check-candidates" ? "success" : "warning"));
+      if (result.enabled === false) badges.append(K.badge("Off"));
+      out.push(K.propRow("Coverage", badges));
+      for (const d of result.diagnostics) out.push(K.el("p", "ui-section-note", d.message));
+      // Most telling first: findings, where the rule wins, the pairs it checks, then its scope.
+      // Each list shows eight rows until expanded, so a 50-member scope does not bury the rest.
+      const SHOWN = 8;
+      const collapsible = (title, rowsIn, count, note, empty) => {
+        const key = ruleId + ":" + title, all = expanded.has(key);
+        const list = K.list(rowsIn.slice(0, all ? rowsIn.length : SHOWN), {role:"list", label:title});
+        const s = K.section(title, {quiet:true, level:4, actions:[K.count(count)], note}, rowsIn.length ? list : K.empty({text:empty}));
+        if (rowsIn.length > SHOWN && !all) s.append(K.button("Show all " + count, {variant:"quiet", size:"sm", run:() => { expanded.add(key); render(); }}));
+        return s;
+      };
+      const member = r => { const d = U.describe({...r, documentId:r.documentId ?? doc.id});
+        return K.row({title:d.label, detail:d.layer ?? d.kind, run:() => U.probe({documentId:r.documentId ?? doc.id, id:r.ownerId ?? r.id, pin:r.pin})}); };
+      out.push(collapsible("Findings", result.violations.map(v => K.row({title:v.message ?? v.rule ?? "Finding",
+        detail:[v.actual, v.required].filter(x => x != null).join(" · "), run:v.id ? () => U.probe({documentId:doc.id, id:v.objectId ?? v.id}) : undefined})),
+        result.violations.length, undefined, "No findings for this rule."));
+      out.push(collapsible("Wins here", result.winners.rows.map(member), result.winners.count,
+        "Objects where this rule has the highest priority. Other scope members are shadowed by a higher rule.", "This rule wins nowhere."));
+      if (result.pairs.count) out.push(collapsible("Checked pairs", result.pairs.rows.map(([a, b]) => K.row({title:U.describe({...a, documentId:a.documentId ?? doc.id}).label + " ↔ " +
+        U.describe({...b, documentId:b.documentId ?? doc.id}).label, run:() => U.probe({documentId:a.documentId ?? doc.id, id:a.ownerId ?? a.id})})), result.pairs.count));
+      out.push(collapsible(result.scope2.count ? "First scope" : "Scope", result.scope.rows.map(member), result.scope.count, undefined, "Nothing is in scope."));
+      if (result.scope2.count) out.push(collapsible("Second scope", result.scope2.rows.map(member), result.scope2.count));
+      return out;
+    } finally { off?.(); }
   }
 
   // ------------------------------------------------------------------ panel
@@ -511,7 +550,7 @@ globalThis.WaffleQueryUI = (() => {
     if (id === "search" && (runSearch || needsSearch())) {
       render.version++;
       showSearch(); run();
-    } else render();
+    } else { if (id === "saved" || id === "rules") host().putMoveBack?.(); render(); }
   }
   function build() {
     panel = U.dockPanel({id:"design-query", title:"Query", onHide:stopSearch});
@@ -614,14 +653,18 @@ globalThis.WaffleQueryUI = (() => {
     actions = K.el("div", "intel-query-actions");
     actions.append(scopeControl, builderButton, selectButton, saveButton);
     const h = host();
-    const changed = () => tab === "saved" ? render() : refreshSearch();
+    const renderView = () => {
+      if (waitMove(() => { if (panel?.open && (tab === "saved" || tab === "rules") && enabled()) render(); })) return;
+      render();
+    };
+    const changed = () => tab === "saved" || tab === "rules" ? renderView() : refreshSearch();
     subscriptions = [
       h.on("change", changed),
-      h.on("document", () => { if (builderCtrl && builderOpen) builderCtrl.refresh(); if (scope === "document") refreshSearch(); if (tab === "rules") render(); }),
+      h.on("document", () => { if (builderCtrl && builderOpen) builderCtrl.refresh(); if (scope === "document") refreshSearch(); if (tab === "rules") renderView(); }),
       h.on("folder-owner", () => {
         completeFolder = undefined;
         if (!hydration) {
-          if (tab === "saved") render();
+          if (tab === "saved") renderView();
           else refreshSearch();
         }
       }),
@@ -664,7 +707,7 @@ globalThis.WaffleQueryUI = (() => {
     fieldHints?.dispose(); fieldHints = null; fieldHintsLoading = false;
     builderCtrl?.dispose(); builderCtrl = null; builderOpen = false; builderHost = null;
     panel?.dispose(); panel = null; saved = null; scopedInstance = undefined; lastLint = null; pendingLint = null;
-    clearMatches(); paintedRows = []; paintedRequest = undefined; state = {kind:"empty"};
+    clearMatches(); paintedRows = []; paintedRequest = undefined; state = {kind:"empty"}; moveWaiting = false;
   }
   return Object.freeze({open, sync, run, setTab, state:() => state, rows:() => rows, set pageSize(n) { PAGE = n; }});
 })();
