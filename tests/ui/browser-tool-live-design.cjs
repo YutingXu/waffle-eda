@@ -118,7 +118,7 @@ async function testToolLiveDesign(browser) {
     // Docked, the Message and Never sync columns are hidden; the focused change keeps both reachable.
     await page.evaluate(() => WaffleToolSurface.get("eco").dock("right"));
     await frames(4);
-    await eco.locator(".eco-row .eco-text").first().click();
+    await eco.locator(".eco-row .ui-row-title").first().click();
     const narrow = await eco.evaluate(root => ({
       column: getComputedStyle(root.querySelector(".eco-row-tools")).display,
       detail: getComputedStyle(root.querySelector(".eco-detail-narrow")).display,

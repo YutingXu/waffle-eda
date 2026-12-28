@@ -214,10 +214,9 @@ globalThis.WaffleECOView = (() => {
     staleBox.append(staleDot,staleText,staleActions);
     const body=node("div",null,"eco-body");
     const wrap=node("div",null,"eco-table-wrap"),table=node("table",null,"ui-table eco-table eco-changes-table"),thead=node("thead"),tbody=node("tbody");
-    table.dataset.flush="";
     const all=node("input");all.type="checkbox";all.setAttribute("aria-label","Include all changes");
     const hr=node("tr"),th0=node("th",null,"eco-enable");th0.append(all);hr.append(th0);
-    for(const [t,c] of [["Change","eco-what"],["Where","eco-doc"],["Check","eco-state"],["Done","eco-state"],["Message","eco-msg"],["",""]])hr.append(node("th",t,c));
+    for(const [t,c] of [["Change","eco-what"],["Where","eco-doc"],["Check","eco-state"],["Done","eco-state"],["Message","eco-msg"],["","eco-row-tools"]])hr.append(node("th",t,c));
     thead.append(hr);table.append(thead,tbody);
     const emptyWrap=node("div",null,"eco-empty-wrap"),emptyBox=node("div",null,"ui-empty eco-empty");
     emptyBox.dataset.centred="";emptyWrap.append(emptyBox);emptyWrap.hidden=true;
@@ -228,9 +227,9 @@ globalThis.WaffleECOView = (() => {
     const detail=node("aside",null,"eco-detail");detail.setAttribute("aria-live","polite");
     const page=node("div",null,"eco-settings");
     body.append(wrap,page);
-    const warnBox=node("div",null,"ui-notice eco-warn"),reportBox=node("div",null,"ui-notice eco-report"),diffBox=node("details",null,"eco-diff");
-    warnBox.dataset.tone="warning";reportBox.dataset.tone="success";diffBox.hidden=true;
-    const notes=node("details",null,"eco-notes"),notesSum=node("summary"),notesList=node("ul");notes.append(notesSum,notesList);
+    const warnBox=node("div",null,"ui-notice eco-warn"),reportBox=node("div",null,"ui-notice eco-report"),diffList=node("ul"),diffBox=K.section("",{collapsible:true,open:false},diffList),diffTitle=diffBox.querySelector(".ui-section-title");
+    warnBox.dataset.tone="warning";reportBox.dataset.tone="success";diffBox.classList.add("eco-diff");diffBox.hidden=true;
+    const notesList=node("ul"),notes=K.section("",{collapsible:true,open:false},notesList),notesTitle=notes.querySelector(".ui-section-title");notes.classList.add("eco-notes");
     const status=K.statusLine(""),say=t=>{status.querySelector(".ui-status-text").textContent=t;};
     const doOpenFile=async()=>{
       try{
@@ -278,10 +277,10 @@ globalThis.WaffleECOView = (() => {
       (D?run(D):globalThis.WaffleLazy?.need?.("WaffleDiff").then(run))?.catch?.(e=>{if(token===diffToken&&isOpen())ctx.info?.(e.message);});
     }
     function renderDiff(){
-      diffBox.replaceChildren();diffBox.hidden=!diff;if(!diff)return;
-      const s=diff.summary,sum=node("summary",(executed?"What changed: ":"What Execute will change: ")+(s.identical?"nothing":s.text));
-      const ul=node("ul");for(const t of (s.headline||[]).slice(0,10))ul.append(node("li",t));
-      diffBox.append(sum,ul);
+      diffBox.hidden=!diff;if(!diff)return;
+      const s=diff.summary;
+      diffTitle.textContent=(executed?"What changed: ":"What Execute will change: ")+(s.identical?"nothing":s.text);
+      diffList.replaceChildren(...(s.headline||[]).slice(0,10).map(t=>node("li",t)));
     }
     // ---- linked preview on the target canvas
     let ghosts=null,offRender=null,shownDoc=null,previewSel=null;
@@ -677,8 +676,8 @@ globalThis.WaffleECOView = (() => {
         const gr=node("tr",null,"eco-group"),gc=node("td",null,"eco-enable"),gb=node("input",null,"ui-checkbox");gb.type="checkbox";gb.disabled=executed;gr.dataset.key=g;
         gb.setAttribute("aria-label","Include all: "+kindName(g));gb.onchange=()=>setMany(list.filter(c=>!c.ignored||filter==="ignored"),gb.checked);gc.append(gb);
         const name=node("td",null,"eco-group-name");name.colSpan=6;
-        const tw=button(kindName(g),()=>{if(collapsed.has(g))collapsed.delete(g);else collapsed.add(g);render();},null,"eco-twisty ui-disclosure-marker","quiet");tw.setAttribute("aria-expanded",String(!collapsed.has(g)));
-        const count=node("span","","eco-count");name.append(tw,count);if(HELP[g])name.append(node("span",HELP[g],"eco-group-help"));gr.append(gc,name);tbody.append(gr);
+        const tw=button(kindName(g),()=>{if(collapsed.has(g))collapsed.delete(g);else collapsed.add(g);render();},null,"eco-twisty","quiet");tw.prepend(node("span",null,"ui-disclosure"));tw.setAttribute("aria-expanded",String(!collapsed.has(g)));
+        const count=node("span","","eco-count"),line=node("span",null,"eco-group-line");line.append(tw,count);name.append(line);if(HELP[g])name.append(node("span",HELP[g],"eco-group-help"));gr.append(gc,name);tbody.append(gr);
         ui.groups.set(g,{box:gb,count,list});syncGroup(g);
         if(collapsed.has(g))continue;
         // Long groups render a page at a time, so a 2,000-part ECO stays a light table.
@@ -688,12 +687,13 @@ globalThis.WaffleECOView = (() => {
           tr.dataset.key=c.id;cb.type="checkbox";cb.checked=!!c.selected;cb.setAttribute("aria-label","Include: "+sentence(c));cb.disabled=executed||(c.conflict&&c.use!=="forward"&&c.use!=="reverse");
           cb.onchange=()=>setMany([c],cb.checked);cb.onclick=e=>e.stopPropagation();c0.append(cb);
           const r=st.get(c.id),what=node("td",null,"eco-what");
-          what.append(node("span",sentence(c),"eco-text"));
-          const meta=node("span",null,"eco-meta");meta.append(node("span",ACTION_LABEL[c.action]||c.action,"eco-term"));
+          const text=node("span",null,"ui-row-text"),badges=node("span",null,"eco-badges");
+          text.append(node("span",sentence(c),"ui-row-title"),node("span",ACTION_LABEL[c.action]||c.action,"ui-row-detail"));
           // Origin and "Never sync" are library badges: schematic info, board accent, both warning, ignored neutral.
-          if(c.origin){const o=node("span",c.use==="reverse"?(direction==="pcb"?"Board → schematic":"Schematic → board"):ORIGIN[c.origin],"ui-badge eco-badge eco-badge-"+c.origin);const t={schematic:"info",board:"accent",both:"warning"}[c.origin];if(t)o.dataset.tone=t;meta.append(o);}
-          if(c.ignored)meta.append(node("span","Never sync","ui-badge eco-badge eco-badge-ignored"));
-          what.append(meta);
+          if(c.origin)badges.append(K.badge(c.use==="reverse"?(direction==="pcb"?"Board → schematic":"Schematic → board"):ORIGIN[c.origin],{schematic:"info",board:"accent",both:"warning"}[c.origin]));
+          if(c.ignored){const b=K.badge("Never sync");b.classList.add("eco-badge-ignored");badges.append(b);}
+          if(badges.childElementCount)text.append(badges);
+          what.append(text);
           if(c.conflict&&!executed)choice(c,what);
           const never=neverButton(c);
           const tdN=node("td",null,"eco-row-tools");tdN.append(never);
@@ -731,7 +731,7 @@ globalThis.WaffleECOView = (() => {
         if(bad.length){const ul=node("ul");for(const r of bad.slice(0,20))ul.append(node("li",r.object+": "+r.message));reportBox.append(ul);}
         const why=node("p",null,"eco-why");why.append(...WaffleNavCommon.shortcutParts("Undo[ ({undo})] reverts the whole update. ECO file › Report changes… saves this list."));reportBox.append(why);
       }
-      notes.hidden=!current?.issues.length;notesSum.textContent=(current?.issues.length||0)+" note"+(current?.issues.length===1?"":"s")+" (not changed)";
+      notes.hidden=!current?.issues.length;notesTitle.textContent=(current?.issues.length||0)+" note"+(current?.issues.length===1?"":"s")+" (not changed)";
       notesList.replaceChildren(...(current?.issues||[]).slice(0,500).map(i=>node("li",i)));
       renderDetail();
       syncTotals();

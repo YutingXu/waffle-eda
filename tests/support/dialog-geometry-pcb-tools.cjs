@@ -206,6 +206,25 @@ function cases(page) {
       },
     },
     {
+      // The change list with work in it: the tool of a project in sync has no rows to measure.
+      name:"Update PCB from schematics with changes to make",
+      async open() {
+        await onBoard();
+        await page.evaluate(() => {
+          const h = WaffleNavHost, sheet = h.project().documents.find(doc => doc.kind === "schematic"), parts = sheet.items.filter(item => item.kind === "part");
+          h.edit(() => { parts[0].value += " A"; parts[1].ref = "X9"; h.doc().items = h.doc().items.filter(item => item.link !== parts[2].link); });
+          h.act("eco");
+        });
+        const target = page.locator("[data-tool-surface=eco]");
+        await target.locator(".eco-row").first().waitFor();
+        await target.getByRole("button", {name:"Validate changes", exact:true}).click();
+        await target.locator(".eco-diff").waitFor();
+        const {scroll} = await overrun(target, ".eco-table-wrap", ".eco-row");
+        assert.ok(scroll <= 0.5, `The change list scrolls ${scroll} px sideways`);
+      },
+      finish:() => page.evaluate(() => WaffleNavHost.replaceProject(structuredClone(globalThis.geometryDemoProject), {force:true, dirty:false})),
+    },
+    {
       name:"Apply fab profile change and limit tables fit the detail",
       async open() {
         const target = await open("fab-preset", /^Apply fab profile · /);
