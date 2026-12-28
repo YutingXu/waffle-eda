@@ -9,11 +9,17 @@ const {prelude} = require("./packed-mirror.cjs");
 const app = path.resolve(__dirname, "../../app");
 // A worker that holds a board packed runs with its rows guarded (packed-mirror.cjs).
 const packed = new Set(["shell/loader-workers/design-worker.js", "packages/pcb-pours/live-pour-worker.js"].map(f => path.join(app, f)));
-const types = {".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json"};
+const types = {".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".json": "application/json", ".svg": "image/svg+xml", ".png": "image/png", ".wasm": "application/wasm"};
+const isolationHeaders = Object.freeze({
+  "Cross-Origin-Opener-Policy": "same-origin",
+  "Cross-Origin-Embedder-Policy": "require-corp",
+  "Cross-Origin-Resource-Policy": "same-origin",
+});
 
 // One loopback fixture handler. Callers pass mount, MIME, cache, and read options.
 // beforeRead(pathname) can hold a real response; a rejected hold destroys it. plain: no guard on packed rows, to time them.
-function createStaticServer({root, roots, base, mime, cacheControl, beforeRead, decode, requireFile, body, missing, plain} = {}) {
+// isolated (default true): emit COOP/COEP/CORP so Chromium enables crossOriginIsolated / SharedArrayBuffer.
+function createStaticServer({root, roots, base, mime, cacheControl, beforeRead, decode, requireFile, body, missing, plain, isolated = true} = {}) {
   const custom = root != null || roots != null || base != null;
   const mount = custom ? path.resolve(base || root || app) : app;
   const allow = (roots || [root || app]).map(dir => path.resolve(dir));
@@ -40,6 +46,7 @@ function createStaticServer({root, roots, base, mime, cacheControl, beforeRead, 
         fs.promises.readFile(file).then(data => {
           if (res.destroyed) return;
           const headers = {"Content-Type": type};
+          if (isolated) Object.assign(headers, isolationHeaders);
           if (cacheControl) headers["Cache-Control"] = cacheControl;
           res.writeHead(200, headers);
           if (!plain && packed.has(file)) res.write(prelude);
@@ -48,6 +55,7 @@ function createStaticServer({root, roots, base, mime, cacheControl, beforeRead, 
         return;
       }
       res.setHeader("Content-Type", type);
+      if (isolated) for (const [k, v] of Object.entries(isolationHeaders)) res.setHeader(k, v);
       if (cacheControl) res.setHeader("Cache-Control", cacheControl);
       if (!plain && packed.has(file)) res.write(prelude);
       fs.createReadStream(file).on("error", () => {
@@ -74,3 +82,4 @@ async function serveApp(options = {}) {
 
 module.exports = serveApp;
 module.exports.createStaticServer = createStaticServer;
+module.exports.isolationHeaders = isolationHeaders;
