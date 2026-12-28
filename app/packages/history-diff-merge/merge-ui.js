@@ -130,8 +130,8 @@ globalThis.WaffleMergeUI = (() => {
   const NOUNS = {library: "Library part"};
   const noun = c => NOUNS[c.noun] || (c.noun ? c.noun[0].toUpperCase() + c.noun.slice(1) : "");
   // A field's caption and its values with their unit (lengths in the project's, angles in degrees).
-  const LENGTHS = new Set(["x", "y", "width", "height", "drill", "diameter", "clearance", "size", "length", "radius"]), ANGLES = new Set(["angle", "rotation"]);
-  const valueOf = (k, v, unit) => typeof v !== "number" ? show(v) : LENGTHS.has(k) ? G.Waffle.units.format(v, unit) : show(v) + (ANGLES.has(k) ? "°" : "");
+  const ANGLES = new Set(["angle", "rotation"]);
+  const valueOf = (k, v, unit) => typeof v !== "number" ? show(v) : G.Waffle.units.isLength(k) ? G.Waffle.units.format(v, unit) : show(v) + (ANGLES.has(k) ? "°" : "");
   async function open(host, o, current = o.active || G.WaffleProjectSession.capture(host, {revision:true})) {
     const K = G.WaffleUIKit || await G.WaffleLazy.need("WaffleUIKit");
     // Field captions as Compare shows them.

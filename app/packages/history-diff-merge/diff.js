@@ -1429,7 +1429,7 @@ globalThis.WaffleDiff = (() => {
       for (const f of fieldDiff(a, b, o, new Set([...docSkip, "name"]))) {
         const sev = f === "origin" ? "mechanical" : "cosmetic";
         push({kind: "document.setting", category: area, severity: sev, target: {type: "document", id: b.id, beforeId: a.id, afterId: b.id, doc: b.id, docName: b.name, field: f},
-          before: a[f] ?? null, after: b[f] ?? null, idSuffix: f, text: what + " " + b.name + ": " + f + " " + fmt(a[f]) + " → " + fmt(b[f]), geometry: null, match: m, fields: [f]});
+          before: a[f] ?? null, after: b[f] ?? null, idSuffix: f, text: [what + " " + b.name + ": " + f + " ", said(f, a[f]), " → ", said(f, b[f])], geometry: null, match: m, fields: [f]});
       }
       for (const f of META_DOC) if ((o.ignoreMetadata || o.ignorePourFill) && !same(a[f], b[f], o, f)) suppressed.metadata++;
       // pcbDrawing apart from the copper (component annotations, the source-fill flag): as stored.
