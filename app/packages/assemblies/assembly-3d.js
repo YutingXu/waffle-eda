@@ -66,6 +66,7 @@ globalThis.WaffleAssembly3D = (() => {
     const project = tab.host?.project?.();
     return project && G.WaffleAssemblyJobs.given(project);
   };
+  const fetchTab = (tab, name) => (tab.ensure || tab.need)(name);
   const clearanceRuleOf = tab => {
     const p = tab.host?.project?.();
     return p ? G.WaffleProjectRules.betweenBoards(p) : {gap: tab.state.gap ?? 1, severity: "warning"};
@@ -203,7 +204,7 @@ globalThis.WaffleAssembly3D = (() => {
   function fitSection(K, tab, instance) {
     const fit = tab.state.fit, rows = [];
     if (!fit) {
-      rows.push(K.propRow(t("assembly.3d.status"), K.button(t("assembly.3d.checkNow"), {variant: "quiet", size: "sm", run: () => tab.need("fit")})));
+      rows.push(K.propRow(t("assembly.3d.status"), K.button(t("assembly.3d.checkNow"), {variant: "quiet", size: "sm", run: () => fetchTab(tab, "fit")})));
       return K.section(t("assembly.3d.fitSection"), {quiet: true}, ...rows);
     }
     const hits = (fit.findings || []).filter(f => f.ends?.some(e => e?.instance === instance) || f.places?.includes(instance));
@@ -293,6 +294,7 @@ globalThis.WaffleAssembly3D = (() => {
       tab.edit([{op: "set_clearance", gap: gapValue, severity: sevValue}]);
     };
     const gapField = K.field({type: "number", value: String(gapValue), unit: t("assembly.3d.clearanceUnit"), label: t("assembly.3d.clearance"), disabled: !!tab.state.model?.readOnly});
+    gapField.classList?.add("asm-mm");
     const gapInput = gapField.querySelector("input") || gapField;
     gapInput.min = "0"; gapInput.step = "0.1";
     gapInput.addEventListener("change", () => { const v = Number(gapInput.value); if (Number.isFinite(v) && v >= 0) { gapValue = v; commit(); } });
@@ -301,11 +303,12 @@ globalThis.WaffleAssembly3D = (() => {
       ["hint", t("assembly.3d.sev.hint")], ["off", t("assembly.3d.sev.off")]
     ], {value: sevValue, label: t("assembly.3d.severity"), disabled: !!tab.state.model?.readOnly, onChange: v => { sevValue = v; commit(); }});
     const statusBadge = K.el("span"); statusBadge.style.display = "flex"; statusBadge.style.gap = "6px"; statusBadge.style.alignItems = "center";
+    const clearanceCtrl = K.toolbarField ? [K.toolbarField(t("assembly.3d.clearance"), gapField)] : [K.el("span", null, t("assembly.3d.clearance")), gapField];
     const bar = K.toolbar([
       K.button(t("assembly.3d.fit"), {variant: "quiet", size: "sm", run: actions.fit}),
       K.button(t("assembly.3d.top"), {variant: "quiet", size: "sm", run: actions.top}),
       K.button(t("assembly.3d.bottom"), {variant: "quiet", size: "sm", run: actions.bottom}),
-      "|", K.el("span", null, t("assembly.3d.clearance")), gapField, sevSelect, "->", statusBadge
+      "|", ...clearanceCtrl, sevSelect, "->", statusBadge
     ]);
     function sync() {
       const r = clearanceRuleOf(tab), ro = !!tab.state.model?.readOnly;
@@ -499,7 +502,7 @@ globalThis.WaffleAssembly3D = (() => {
         if (scene) {
           lastPins = applySceneColors(root, tab, scene, renderer, toolbar, lastHarnessNote);
           if (firstFrame || !cam) { fitCamera(M.HOME); firstFrame = false; } else invalidate();
-          if (tab.state.fit == null) tab.need("fit");
+          if (tab.state.fit == null) fetchTab(tab, "fit");
         } else { lastPins = []; toolbar.statusBadge.replaceChildren(); }
       } catch (err) {
         if (err?.name !== "AbortError" && !closed) tab.host?.info?.(err?.message || t("assembly.3d.loadError"));
@@ -519,6 +522,10 @@ globalThis.WaffleAssembly3D = (() => {
     });
     const ro = typeof ResizeObserver === "function" ? new ResizeObserver(() => invalidate()) : null;
     ro?.observe(stage);
+    const mo = typeof MutationObserver === "function" && typeof document !== "undefined" && document.documentElement
+      ? new MutationObserver(() => { lastPins = applySceneColors(root, tab, scene, renderer, toolbar, lastHarnessNote); invalidate(); })
+      : null;
+    mo?.observe(document.documentElement, {attributes: true, attributeFilter: ["data-theme", "data-theme-id", "data-hc", "class"]});
     const stopTab = tab.on(changed => {
       if (changed.has("model") || changed.has("variant") || changed.has("report") || changed.has("boards") || changed.has("readAt")) {
         if (changed.has("readAt")) meshCache.clear();
@@ -538,7 +545,7 @@ globalThis.WaffleAssembly3D = (() => {
         if (closed) return;
         closed = true;
         if (rafId && globalThis.cancelAnimationFrame) { cancelAnimationFrame(rafId); rafId = 0; }
-        stopInput(); stopTab?.(); ro?.disconnect(); renderer?.dispose?.(); renderer = null;
+        stopInput(); stopTab?.(); ro?.disconnect(); mo?.disconnect(); renderer?.dispose?.(); renderer = null;
         scene = null; meshCache.clear(); root.remove();
       },
       ready: () => ready, rebuild, renderNow, fitCamera, pickAt, scene: () => scene,

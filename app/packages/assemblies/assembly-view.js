@@ -65,13 +65,14 @@ globalThis.WaffleAssemblyView = (() => {
     "assembly.this_build": "This build",
     "assembly.change_numbers": "Change numbers…",
     "assembly.export": "Export",
+    "assembly.export.step": "Product 3D (.step)…",
+    "assembly.export.connections": "Connections CSV…",
+    "assembly.export.step_done": "Exported {name} ({boards}).",
     "assembly.boards_order": "Boards to order",
     "assembly.cables_make": "Cables to make",
     "assembly.harnesses": "Leads and harnesses",
     "assembly.parts_buy": "Parts to buy",
     "assembly.counting": "Counting…",
-    "assembly.clearance": "Clearance",
-    "assembly.severity": "Severity",
     "assembly.3d.unavailable": "3D assembly preview is not available in this build.",
     "assembly.3d.empty": "No boards have positions yet. Place a board or seat a connection to inspect clearance in 3D.",
     "assembly.3d.place_first": "Place first board at origin",
@@ -148,12 +149,13 @@ globalThis.WaffleAssemblyView = (() => {
     const childCountOf = path => visibleTop.filter(x => x.path.startsWith(path + "/") && !x.product).length;
     for (const n of visibleTop) {
       if (!isShown(n)) continue;
-      const mat = poses?.matrices?.get?.(n.path), openMod = n.product && uiState.openModules.has(n.path);
+      const mat = poses?.matrices?.get?.(n.path), isProd = !!n.product || model.sources.get(n.source || model.instances.get(n.path)?.source)?.pcb === null;
+      const openMod = isProd && uiState.openModules.has(n.path);
       const item = {
-        path: n.path, up: n.up, name: n.name, title: n.title || n.name, product: !!n.product, openMod,
+        path: n.path, up: n.up, name: n.name, title: n.title || n.name, product: isProd, openMod,
         installed: n.installed !== false, missing: missingSources.has(n.source), rev: revLabel(n.revision),
-        variant: n.variant?.name || "", childCount: n.product ? childCountOf(n.path) : 0,
-        poseXY: mat ? [mat[12], -mat[13]] : null, w: n.product ? (openMod ? 160 : 124) : 112, h: n.product ? (openMod ? 96 : 64) : 64,
+        variant: n.variant?.name || "", childCount: isProd ? childCountOf(n.path) : 0,
+        poseXY: mat ? [mat[12], -mat[13]] : null, w: isProd ? (openMod ? 160 : 124) : 112, h: isProd ? (openMod ? 96 : 64) : 64,
         x: 0, y: 0, faults: []
       };
       nodes.push(item); byPath.set(n.path, item);
@@ -543,11 +545,11 @@ globalThis.WaffleAssemblyView = (() => {
   const stateBadge = (state, via) => state === "open" ? K.badge("Open", "danger") : state === "unknown" ? K.badge(t("assembly.not_known"), "warning") : state === "unused" ? "Not used" : via ? "Through " + via : "Joined";
 
   function createConnectionsView(page, tab) {
-    const bar = K.el("div", "ui-toolbar"), scroller = K.el("div", "asm-scroll"), tbl = K.el("table", "ui-table asm-table");
+    const bar = K.el("div", "ui-toolbar"), scroller = K.el("div", "asm-scroll"), tbl = K.el("table", "ui-table asm-table asm-conn-table");
     tbl.setAttribute("aria-label", "Connections");
     const thead = K.el("thead"), hr = K.el("tr"), tbody = K.el("tbody");
-    for (const [label, w] of [["Contact", "15%"], ["Role", "15%"], ["Net", "14%"], ["Meets", "15%"], ["Role", "15%"], ["Net", "13%"], ["State", "13%"]]) {
-      const th = K.el("th", null, label); th.setAttribute("scope", "col"); th.style.inlineSize = w; hr.append(th);
+    for (const label of ["Contact", "Role", "Net", "Meets", "Role", "Net", "State"]) {
+      const th = K.el("th", null, label); th.setAttribute("scope", "col"); hr.append(th);
     }
     thead.append(hr); tbl.append(thead, tbody); scroller.append(tbl); page.append(bar, scroller);
     let query = "";
@@ -599,6 +601,41 @@ globalThis.WaffleAssemblyView = (() => {
     } catch (e) { if (e?.name !== "AbortError") tab.host.info(e.message); }
   }
 
+  async function exportConnections(tab) {
+    try {
+      const BOM = await G.WaffleLazy.need("WaffleBOM");
+      const build = Array.isArray(tab.state.build) ? tab.state.build.filter(b => b.quantity > 0) : tab.state.build;
+      const res = await tab.reader.ask("assembly.tables", {product: tab.given(), build, date: new Date().toISOString()}, {signal: tab.signal});
+      const activeId = tab.state.variant?.id ?? null;
+      const entry = (res.connections || []).find(c => (c.variant ?? null) === activeId) || res.connections?.[0];
+      if (!entry) return;
+      const name = (tab.host.project().name || "Product") + "-connections.csv";
+      const data = BOM.csv(entry.table);
+      if (tab.host.exportFile) await tab.host.exportFile(name, data); else tab.host.info("Prepared " + name + ".");
+    } catch (e) { if (e?.name !== "AbortError") tab.host.info(e.message); }
+  }
+
+  async function exportStep(tab) {
+    try {
+      const product = tab.given(), variant = tab.state.variant?.id ?? null;
+      if (typeof tab.reader.models === "function") await tab.reader.models(product, {use: "shape", variant, signal: tab.signal});
+      if (tab.signal.aborted) return;
+      const res = await tab.reader.ask("assembly.step", {product, variant}, {signal: tab.signal});
+      if (tab.signal.aborted || !res) return;
+      const name = res.name || (tab.host.project().name || "Product") + ".step";
+      if (tab.host.exportFile) await tab.host.exportFile(name, res.data, {manufacturing: true});
+      tab.host.info(t("assembly.export.step_done", {name, boards: plural(res.stats?.placedBoards ?? 0, "board")}));
+    } catch (e) { if (e?.name !== "AbortError") tab.host.info(e.message); }
+  }
+
+  const exportMenuItems = tab => [
+    {label: t("assembly.export.step"), enabled: !tab.state.reading && tab.state.model.instances.size > 0, run: () => exportStep(tab)},
+    {label: t("assembly.export.connections"), enabled: !tab.state.reading && tab.state.model.instances.size > 0, run: () => exportConnections(tab)},
+    {label: "Quantities CSV…", enabled: !tab.state.reading && tab.state.model.instances.size > 0, run: () => exportTable(tab, "csv")},
+    {label: "Quantities Excel (.xlsx)…", enabled: !tab.state.reading && tab.state.model.instances.size > 0, run: () => exportTable(tab, "xlsx")},
+    {label: "Quantities HTML…", enabled: !tab.state.reading && tab.state.model.instances.size > 0, run: () => exportTable(tab, "html")}
+  ];
+
   async function openCablePage(tab, cableId) {
     try {
       await G.WaffleLazy.need("WaffleAssemblyRelease");
@@ -611,11 +648,7 @@ globalThis.WaffleAssemblyView = (() => {
 
   function paintQuantities(page, tab, uiState) {
     const {quantities: q, jobs, productVariants, build} = tab.state, hasVs = productVariants.length > 0, oneMode = uiState.qtyMode === "one";
-    const exportBtn = K.menuButton(t("assembly.export"), [
-      {label: "Quantities CSV…", run: () => exportTable(tab, "csv")},
-      {label: "Quantities Excel (.xlsx)…", run: () => exportTable(tab, "xlsx")},
-      {label: "Quantities HTML…", run: () => exportTable(tab, "html")}
-    ]);
+    const exportBtn = K.menuButton(t("assembly.export"), exportMenuItems(tab));
     const barItems = hasVs ? [
       K.segmented([["one", t("assembly.one_product")], ["build", t("assembly.this_build")]], {value: uiState.qtyMode, size: "sm", label: "Count for", onChange: v => { uiState.qtyMode = v; paintQuantities(page, tab, uiState); }}),
       "->", small(t("assembly.change_numbers"), {run: () => tab.command("assembly-release")}), exportBtn
@@ -759,9 +792,11 @@ globalThis.WaffleAssemblyView = (() => {
           void tab.edit([variant ? {op: "choose", id: inst.id, variant: variant.id, values: {empty: list}} : {op: "set", id: inst.id, values: {empty: list.length ? list : undefined}}]);
         };
         const rActs = !model.readOnly ? [
-          small(isEmpty ? "Clear empty" : t("assembly.stays_empty"), {run: toggleEmpty}),
-          small(t("assembly.joint_stmt"), {run: async () => (await G.WaffleLazy.need("WaffleAssemblyDialogs")).jointStatement(tab, inst.id, f.id)}),
-          small(t("assembly.connect"), {run: () => tab.command("assembly-connect")})
+          K.menuButton("Actions", [
+            {label: t("assembly.connect"), run: () => tab.command("assembly-connect")},
+            {label: t("assembly.joint_stmt"), run: async () => (await G.WaffleLazy.need("WaffleAssemblyDialogs")).jointStatement(tab, inst.id, f.id)},
+            {label: isEmpty ? "Clear empty" : t("assembly.stays_empty"), run: toggleEmpty}
+          ], {size: "sm"})
         ] : [];
         return K.row({title: f.name, icon: "link", meta: metaOf(isEmpty && K.badge(t("assembly.stays_empty"), "info"), plural(f.contacts?.length || 0, "contact")), actions: rActs, reveal: false});
       });
@@ -851,8 +886,8 @@ globalThis.WaffleAssemblyView = (() => {
   }
 
   // ------------------------------------------------------------------ Top Bar, Foot & 3D helpers
-  function paintTopBar(topBar, noticeBox, tab) {
-    const {model, productVariants, variant, build, missing, reading} = tab.state, hasVs = productVariants.length > 0, ro = model.readOnly;
+  function paintTopBar(topBar, tab) {
+    const {model, productVariants, variant, build, reading} = tab.state, hasVs = productVariants.length > 0, ro = model.readOnly;
     const addCtrl = hasVs || model.parts.size ? K.menuButton(t("assembly.add_menu"), [
       {label: t("assembly.add"), enabled: !ro, run: () => tab.command("assembly-add-board")},
       {label: t("assembly.add_part"), enabled: !ro, run: () => tab.command("assembly-add-part")},
@@ -861,7 +896,8 @@ globalThis.WaffleAssemblyView = (() => {
     const items = [
       addCtrl,
       K.button(t("assembly.connect"), {size: "sm", disabled: ro || model.instances.size < 2, run: () => tab.command("assembly-connect")}),
-      K.button(t("assembly.refresh"), {size: "sm", variant: "quiet", disabled: !!reading, run: () => tab.refresh({compare: true})})
+      K.button(t("assembly.refresh"), {size: "sm", variant: "quiet", disabled: !!reading, run: () => tab.refresh({compare: true})}),
+      K.menuButton(t("assembly.export"), exportMenuItems(tab))
     ];
     if ((tab.host.project().releases || []).some(r => r?.build?.format === "waffle-build-1")) items.push(K.button(t("assembly.releases"), {size: "sm", variant: "quiet", run: () => tab.command("assembly-releases")}));
     items.push("->");
@@ -869,7 +905,10 @@ globalThis.WaffleAssemblyView = (() => {
     else items.push(K.toolbarField(t("assembly.products"), K.stepper({value: typeof build === "number" ? build : 1, min: 1, max: Rows.LIMIT.quantity, label: t("assembly.products"), onChange: v => { if (Number.isInteger(v) && v >= 1) tab.set({build: v}); }})));
     items.push(K.button(t("assembly.release"), {size: "sm", variant: "primary", disabled: !!reading || !model.instances.size, run: () => tab.command("assembly-release")}));
     topBar.replaceChildren(...K.toolbar(items, {label: "Assembly actions"}).childNodes);
+  }
 
+  function paintNotices(noticeBox, tab) {
+    const {model, missing} = tab.state, ro = model.readOnly;
     const notices = [];
     if (ro) notices.push(K.notice({tone: "warning", title: t("assembly.readonly.title"), text: t("assembly.readonly.text")}));
     const missList = missing || [];
@@ -900,30 +939,27 @@ globalThis.WaffleAssemblyView = (() => {
     footBox.replaceChildren(K.statusLine(text, {tone: missing?.length ? "warning" : undefined}), actions);
   }
 
-  async function paint3DView(view3DPage, tab, ref, paintDetailInto, getDetailH, setDetailH) {
-    const gapInput = K.field({type: "number", value: String(tab.state.gap), unit: "mm", disabled: tab.state.model.readOnly, label: t("assembly.clearance")});
-    gapInput.classList.add("asm-mm");
-    const rawIn = gapInput.querySelector("input") || gapInput; rawIn.step = "0.1"; rawIn.min = "0";
-    const sevSel = K.select([["warning", "Warning"], ["error", "Error"], ["fatal", "Fatal"], ["hint", "Hint"], ["off", "Off"]], {
-      value: tab.state.gapSeverity || "warning", disabled: tab.state.model.readOnly, label: t("assembly.severity"),
-      onChange: sev => { const g = Number(rawIn.value); if (Number.isFinite(g) && g >= 0) void tab.edit([{op: "set_clearance", gap: g, severity: sev}]); }
-    });
-    rawIn.addEventListener("change", () => { const g = Number(rawIn.value); if (Number.isFinite(g) && g >= 0) void tab.edit([{op: "set_clearance", gap: g, severity: sevSel.value}]); });
-    const bar = K.toolbar([K.toolbarField(t("assembly.clearance"), gapInput), K.toolbarField(t("assembly.severity"), sevSel)], {label: "3D"});
-    const stage = K.el("div", "asm-stage"), det = K.el("div", "asm-detail"), v3Split = K.el("div", "ui-split asm-over");
-    v3Split.dataset.orientation = "vertical";
-    v3Split.append(stage, K.splitter({orientation: "horizontal", label: "Resize 3D details", onResize(d) { const h = Math.max(110, Math.min(460, getDetailH() - d)); setDetailH(h); v3Split.style.setProperty("--ui-split-detail", h + "px"); }}), det);
-    view3DPage.replaceChildren(bar, v3Split);
-    ref.current?.close?.(); ref.current = null;
+  async function ensure3DView(stage, det, tab, ref, paintDetailInto) {
+    const paintDet = () => {
+      paintDetailInto(det);
+      const inst = tab.state.chosen?.kind === "instance" ? tab.state.chosen.id : null;
+      if (inst && ref.mod) det.append(...(ref.mod.sections(tab, inst) || []));
+    };
+    if (ref.current) { ref.current.show?.(); paintDet(); return; }
+    if (ref.loading) { paintDet(); return; }
+    ref.loading = true;
     try {
       const M3D = await G.WaffleLazy.need("WaffleAssembly3D");
-      if (tab.signal.aborted || tab.state.view !== "3d") return;
+      ref.loading = false;
+      if (tab.signal.aborted) return;
+      ref.mod = M3D;
+      stage.replaceChildren();
       ref.current = M3D.open(stage, tab);
-      const inst = tab.state.chosen?.kind === "instance" ? tab.state.chosen.id : null;
-      paintDetailInto(det);
-      if (inst) det.append(...(M3D.sections(tab, inst) || []));
+      if (tab.state.view !== "3d") { ref.current.hide?.(); return; }
+      paintDet();
     } catch {
       /* silent: probe. 3D viewer stub not built yet; show empty/fallback state cleanly. */
+      ref.loading = false;
       const hasPoses = [...tab.state.model.instances.values()].some(i => i.pose), firstInst = [...tab.state.model.instances.values()][0];
       const fallback = K.el("div", "asm-stage-empty");
       fallback.append(K.empty({title: hasPoses ? t("assembly.3d.unavailable") : t("assembly.3d.empty"), centred: true, actions: !hasPoses && firstInst && !tab.state.model.readOnly ? [K.button(t("assembly.3d.place_first"), {run: () => tab.edit([{op: "place", instance: firstInst.id, pose: {datum: null, on: null, at: [0, 0, 0], turn: [0, 0, 0]}}])})] : []}));
@@ -937,7 +973,7 @@ globalThis.WaffleAssemblyView = (() => {
     const split = K.el("div", "ui-split asm-split"), sideBox = K.el("div", "asm-side"), mainBox = K.el("div", "asm-main"), footBox = K.el("div", "asm-foot");
     const liveRegion = K.el("div", "asm-live"); liveRegion.setAttribute("role", "status");
     let sideW = 264, detailH = 264, detailCleanups = [], variantsMount = null;
-    const view3DRef = {current: null}, uiState = {foldedOut: true, openModules: new Set(), openGroups: new Map(), qtyMode: "build"};
+    const view3DRef = {current: null, mod: null, loading: false}, uiState = {foldedOut: true, openModules: new Set(), openGroups: new Map(), qtyMode: "build"};
     split.append(sideBox, K.splitter({orientation: "vertical", label: "Resize sidebar", onResize(d) { sideW = Math.max(180, Math.min(420, sideW + d)); split.style.setProperty("--ui-split-list", sideW + "px"); }}), mainBox);
     root.append(topBar, noticeBox, emptyBox, split, footBox, liveRegion); el.append(root);
 
@@ -952,6 +988,11 @@ globalThis.WaffleAssemblyView = (() => {
     connSplit.dataset.orientation = "vertical";
     connSplit.append(connPage, K.splitter({orientation: "horizontal", label: "Resize details", onResize(d) { detailH = Math.max(110, Math.min(460, detailH - d)); connSplit.style.setProperty("--ui-split-detail", detailH + "px"); }}), connDetail);
     const varHost = K.el("div", "asm-page"), qtyPage = K.el("div", "asm-page"), view3DPage = K.el("div", "asm-page");
+    view3DPage.dataset.view = "3d";
+    const view3DStage = K.el("div", "asm-stage"), view3DDetail = K.el("div", "asm-detail"), view3DSplit = K.el("div", "ui-split asm-over");
+    view3DSplit.dataset.orientation = "vertical";
+    view3DSplit.append(view3DStage, K.splitter({orientation: "horizontal", label: "Resize 3D details", onResize(d) { detailH = Math.max(110, Math.min(460, detailH - d)); view3DSplit.style.setProperty("--ui-split-detail", detailH + "px"); }}), view3DDetail);
+    view3DPage.append(view3DSplit);
 
     function paintDetailInto(target) {
       for (const fn of detailCleanups) fn(); detailCleanups = [];
@@ -975,25 +1016,32 @@ globalThis.WaffleAssemblyView = (() => {
 
     async function showView() {
       const v = tab.state.view; pageWrap.dataset.view = v;
+      if (v !== "3d") view3DRef.current?.hide?.();
       if (v === "overview") { pageWrap.replaceChildren(ovBar, ovSplit); paintOverviewToolbar(); overview.update(false); paintDetailInto(ovDetail); }
       else if (v === "connections") { pageWrap.replaceChildren(connSplit); connView.update(); paintDetailInto(connDetail); }
       else if (v === "variants") {
         pageWrap.replaceChildren(varHost);
         if (!variantsMount) { const VMod = await G.WaffleLazy.need("WaffleAssemblyVariantsView"); if (!tab.signal.aborted && tab.state.view === "variants") variantsMount = VMod.mount(varHost, tab); }
       } else if (v === "quantities") { pageWrap.replaceChildren(qtyPage); paintQuantities(qtyPage, tab, uiState); }
-      else if (v === "3d") { pageWrap.replaceChildren(view3DPage); void paint3DView(view3DPage, tab, view3DRef, paintDetailInto, () => detailH, h => { detailH = h; }); }
+      else if (v === "3d") {
+        if (pageWrap.firstChild !== view3DPage) pageWrap.replaceChildren(view3DPage);
+        void ensure3DView(view3DStage, view3DDetail, tab, view3DRef, paintDetailInto);
+      }
     }
 
     function paintAll(changed = null) {
       const {model} = tab.state, isEmpty = !model.sources.size && !model.instances.size && !model.parts.size;
       emptyBox.hidden = !isEmpty; split.hidden = isEmpty; footBox.hidden = isEmpty;
-      paintTopBar(topBar, noticeBox, tab);
+      if (!changed || ["model", "productVariants", "variant", "build", "reading"].some(k => changed.has(k))) paintTopBar(topBar, tab);
+      paintNotices(noticeBox, tab);
       if (isEmpty) {
         emptyBox.replaceChildren(K.empty({title: t("assembly.empty.title"), text: t("assembly.empty.text"), centred: true, actions: [K.button(t("assembly.add"), {variant: "primary", disabled: model.readOnly, run: () => tab.command("assembly-add-board")})]}));
         return;
       }
-      const defs = [["overview", t("assembly.tab.overview")], ["connections", t("assembly.tab.connections")], ...(tab.state.productVariants.length ? [["variants", t("assembly.tab.variants")]] : []), ["quantities", t("assembly.tab.quantities")], ["3d", t("assembly.tab.3d")]];
-      tabsWrap.replaceChildren(K.tabs(defs, {value: tab.state.view, strip: true, label: "Assembly views", onChange: v => tab.set({view: v})}));
+      if (!changed || changed.has("view") || changed.has("productVariants")) {
+        const defs = [["overview", t("assembly.tab.overview")], ["connections", t("assembly.tab.connections")], ...(tab.state.productVariants.length ? [["variants", t("assembly.tab.variants")]] : []), ["quantities", t("assembly.tab.quantities")], ["3d", t("assembly.tab.3d")]];
+        tabsWrap.replaceChildren(K.tabs(defs, {value: tab.state.view, strip: true, label: "Assembly views", onChange: v => tab.set({view: v})}));
+      }
       paintSidebar(sideBox, tab, uiState, toggleMod);
       if (!changed || ["view", "report", "model", "chosen", "findings", "quantities", "jobs", "fit", "poses", "filter"].some(k => changed.has(k))) void showView();
       paintFoot(footBox, tab);

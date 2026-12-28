@@ -58,7 +58,7 @@ globalThis.WaffleAssemblyLive = (() => {
     const outer = U?.outer && U.root?.() === project && !U.unrecorded?.() ? U.outer() : null;
     const c = state.stampCache;
     if (outer != null && c && c.project === project && c.outer === outer && c.variant === variant) return c.stamp;
-    const given = Jobs.given(project);
+    const {waivers: _waivers, ...given} = Jobs.given(project);
     const stamp = F.hash(JSON.stringify([variant, given]));
     state.stampCache = {project, outer, variant, stamp};
     return stamp;
@@ -213,7 +213,9 @@ globalThis.WaffleAssemblyLive = (() => {
     }
     state.checkingSpace = true;
     K.publish("project", "assembly-space", state.spaceRaw, AF.finding, {checking: true});
-    const fit = await reader.ask("assembly.clearance", {product, variant: activeVariantId(project)});
+    const variant = activeVariantId(project);
+    if (typeof reader.models === "function") await reader.models(product, {use: "shape", variant});
+    const fit = await reader.ask("assembly.clearance", {product, variant});
     state.checkingSpace = false;
     return {fit, stamp};
   }

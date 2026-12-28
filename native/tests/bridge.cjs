@@ -17,6 +17,7 @@ const namedElsewhere = {
   "onboarding-compat/tutorial.js":".zip !.title !.body !.lead !.keys !.wait", "project-io-staging/project-archive-ui.js":".zip",
   "panelize/panel-ui.js":".svg .step .zip", "problems-diagnostics/messages.js":".csv .html", "project-io-staging/release-ui.js":".md .json",
   "history-diff-merge/merge-ui.js":member, "project-io-staging/folder-project-ui.js":member,
+  "assemblies/assembly-view.js":".csv .xlsx .html .step", "assemblies/assembly-dialogs.js":".zip",
   "workbench/update-check.js":"!.json !.sig" // A release's .dmg or .deb is a program: the host installs it itself or refuses it.
 };
 const read = file => fs.readFileSync(path.join(root, file), "utf8");
@@ -234,10 +235,10 @@ async function main() {
   reply({files:[{path:"Main.wsch",text:owner}]});assert.equal((await read).files[0].text,owner);
   const release=host.folderRelease({grant:"selected-A",lease:"snapshot-1"});reply(true);assert.equal(await release,true);
   // folderOpenChild: child grant does not disturb parent folderGitGrant and propagates structured error.code.
-  const child=host.folderOpenChild({grant:"selected-A",path:"Card/Card.waffle",projectId:"c1"});
+  const childFolder=host.folderOpenChild({grant:"selected-A",path:"Card/Card.waffle",projectId:"c1"});
   assert.equal(calls.at(-1).action,"folderOpenChild");assert.equal(calls.at(-1).grant,"selected-A");
   reply({grant:"child-1",manifest:"Card.waffle",name:"Card",draftScope:"scope1"});
-  assert.equal((await child).grant,"child-1");assert.equal(host.folderGitGrant,"selected-A");
+  assert.equal((await childFolder).grant,"child-1");assert.equal(host.folderGitGrant,"selected-A");
   const closeChild=host.folderClose({grant:"child-1"});reply(true);assert.equal(await closeChild,true);
   assert.equal(host.folderGitGrant,"selected-A","closing a child grant leaves the parent folderGitGrant untouched");
   const badChild=host.folderOpenChild({grant:"selected-A",path:"../Outside/Outside.waffle",projectId:"out1"});

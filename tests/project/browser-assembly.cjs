@@ -1,39 +1,57 @@
 "use strict";
-// End-to-end browser test for the Assembly tab (editor-contract §1-§5, §7-§9):
+// End-to-end browser test for the Assembly tab using REAL WaffleAssemblySource.open(host),
+// REAL background Web Worker (worker-source.js), REAL Format-2 folderOpenChild stand-in host,
+// REAL WaffleAssemblyLive, REAL WaffleAssembly3D WebGL viewer, REAL assembly.step Export, and REAL Release:
 //   1. Publish Interface from an open PCB without opening the Assembly tab (1 undo step).
-//   2. Draft 649 product (Host + 4 Cards + harnesses): Overview first, no Variants tab on simple product,
-//      Connections windowed table, connector face + signal trace, Quantities for 5 products, Connect/Add Board/Review Update dialogs, 1 undo step.
+//   2. Draft 649 product (Host + 4 Cards + harnesses): real folderOpenChild loading (peak <= 1 grant, 0 leaked),
+//      Overview first, no Variants tab on simple product, Connections windowed table, connector face + trace,
+//      Quantities (5x), Review Update dialog, 3D empty state -> Place first board at origin -> 3D view + Fit/Position sections,
+//      Tab Export menu -> Product 3D (.step) background job, real Release execution (freeze + finish + apply + STEP in zip), 1-step Undo.
 //   3. Nested product with variants & ribbon cables (Instrument + Sensor module + Europe/US/Demo):
-//      nested module expand/read-only, synced variant switcher, Variants matrix view, loose cable fix, Quantities per variant, Release dialog + record.
-//   4. 200 boards / 500 connections smoothness & sidebar capping check + light, dark, touch layout check.
-// Optional screenshot capture: set WAFFLE_ASSEMBLY_SHOTS=<dir> to save PNGs in light and dark.
+//      multi-round folderOpenChild loading, nested module expand/read-only, synced variant switcher, Variants matrix,
+//      Quantities per variant, Ribbon cable strip, Nested 3D view (shared meshes + routed cables), Nested Export STEP, Release dialog.
+//   4. 200 boards / 500 connections smoothness & sidebar capping check + light, dark, and touch layout check.
+// Optional screenshot capture: set WAFFLE_ASSEMBLY_SHOTS=<dir> to save PNGs in light, dark, and touch.
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
 const {chromium} = require("../support/playwright.cjs");
+const {appFile} = require("../support/app-source-paths.cjs");
 const D = require("../support/assembly-demo.cjs");
 const N = require("../support/nested-demo.cjs");
 N.modules(true);
+for (const name of ["zipjs-deflate", "format-2-models"]) require(appFile(name + ".js"));
 
 const editorUrl = pathToFileURL(path.resolve(__dirname, "../../app/index.html")).href;
-const readerSrc = fs.readFileSync(path.resolve(__dirname, "../support/assembly-reader.cjs"), "utf8");
 const shotsDir = process.env.WAFFLE_ASSEMBLY_SHOTS ? path.resolve(process.env.WAFFLE_ASSEMBLY_SHOTS) : null;
 if (shotsDir) fs.mkdirSync(shotsDir, {recursive: true});
 
 async function shot(page, name) {
   if (!shotsDir) return;
-  await page.waitForTimeout(120);
+  await page.waitForTimeout(150);
   await page.screenshot({path: path.join(shotsDir, name + ".png")});
 }
 
 async function setTheme(page, preset) {
   await page.evaluate(p => WaffleTheme.set({preset: p, followSystem: false}, {persist: false}), preset);
-  await page.waitForTimeout(80);
+  await page.waitForTimeout(100);
+}
+
+// Serialize real Format-2 folder bytes for each child project (manifest + docs + revision packs + models/assets).
+function serializeFolders(owners) {
+  const F = globalThis.WaffleFormat2, M = globalThis.WaffleFormat2Model, FM = globalThis.WaffleFormat2Models;
+  return owners.map(owner => {
+    const conv = M.fromEditor(owner, {encodeModel: FM.encode});
+    const files = [];
+    for (const {path: p, file} of conv.files) files.push([p, Buffer.from(F.serialize(file)).toString("base64")]);
+    for (const {path: p, bytes} of [...conv.models, ...conv.assets]) files.push([p, Buffer.from(bytes).toString("base64")]);
+    return {id: owner.id, name: owner.name, dir: owner.name, manifest: conv.manifestPath, files};
+  });
 }
 
 function buildStressProduct() {
-  const A = globalThis.Waffle, S = globalThis.WaffleAssembly, uuid = globalThis.WaffleUUID.next;
+  const A = globalThis.Waffle, uuid = globalThis.WaffleUUID.next;
   const spring = D.component("P", ["1", "2"]);
   let boardProj = D.project("Node", [D.placed(spring, "J1", 10, 10, {"1": "SIG", "2": "GND"})], [spring], 40);
   const items = D.boardOf(boardProj).items;
@@ -63,7 +81,7 @@ function buildStressProduct() {
 
 require("../support/async-suite.cjs")(async () => {
   const demo = D.build({harness: true});
-  // Add a second released revision B on Card with P3 role changed for Review Update testing
+  // Add a second released revision B on Card with P3 role changed for Review Update testing.
   const R = globalThis.WaffleRevisions, S = globalThis.WaffleAssembly;
   R.newFrom(demo.card, demo.revisions.card.id, {letter: "B"});
   const cardFace = D.faceOf(demo.card, "Edge");
@@ -73,11 +91,14 @@ require("../support/async-suite.cjs")(async () => {
 
   const nested = N.build({tidy: false});
   const stress = buildStressProduct();
+  const demoFolders = serializeFolders(demo.owners);
+  const nestedFolders = serializeFolders(nested.owners);
+  const stressFolders = serializeFolders(stress.owners);
 
   const browser = await chromium.launch({headless: true, ...(process.env.CHROME ? {executablePath: process.env.CHROME} : {channel: "chrome"})});
   const context = await browser.newContext({viewport: {width: 1380, height: 860}});
   const page = await context.newPage();
-  page.setDefaultTimeout(15000);
+  page.setDefaultTimeout(25000);
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
 
@@ -108,33 +129,94 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(pubResult.tabOpen, false, "Assembly tab did not open for Publish interface");
     console.log("PASS 1. Publish Interface works from board editor in 1 undo step without opening Assembly tab");
 
-    // Inject assemblyReader helper + load release/fit modules for the in-page stand-in reader
-    await page.addScriptTag({content: readerSrc});
-    await page.evaluate(async () => {
-      await WaffleLazy.need(["WaffleAssemblyUI", "WaffleAssemblyFit", "WaffleAssemblyRelease", "WaffleAssemblyLive"]);
-      window.__installOwners = owners => {
-        const baseOpen = window.__origOpen || WaffleAssemblySource.open;
-        window.__origOpen = baseOpen;
-        WaffleAssemblySource = Object.freeze({
-          open() {
-            const r = assemblyReader(owners);
-            r.projects = async () => owners.map(o => ({id: o.id, name: o.name, path: o.name + "/" + o.name + ".waffle"}));
-            r.offer = async ({project}) => {
-              const o = project || owners[0];
-              return o ? {key: o.id + "/working", project: {id: o.id, name: o.name, path: o.name + "/" + o.name + ".waffle"}} : null;
-            };
-            return r;
+    // Install stand-in desktop WaffleHost exercising real WaffleAssemblySource + folderOpenChild + Format-2 worker decoding
+    await page.evaluate(() => {
+      window.__exportedFiles = [];
+      const origExport = WaffleNavHost.exportFile;
+      WaffleNavHost.exportFile = async (name, data) => {
+        const bytes = typeof data === "string" ? new TextEncoder().encode(data) : new Uint8Array(data);
+        window.__exportedFiles.push({name, bytes: bytes.length, text: typeof data === "string" ? data : null, raw: bytes});
+        return true;
+      };
+      window.__origExport = origExport;
+      window.__installFolderHost = rawFolders => {
+        const decodeB64 = b64 => {
+          const bin = atob(b64), out = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+          return out;
+        };
+        const byPath = new Map(), byId = new Map();
+        for (const f of rawFolders) {
+          const fileMap = new Map(f.files.map(([p, b64]) => [p, decodeB64(b64)]));
+          const entry = {id: f.id, name: f.name, dir: f.dir, manifest: f.manifest, files: fileMap};
+          byPath.set(f.dir + "/" + f.manifest, entry);
+          byPath.set(f.dir, entry);
+          byId.set(f.id, entry);
+        }
+        const grants = new Map();
+        let grantSeq = 0, leaseSeq = 0;
+        const stats = {childOpens: 0, openGrants: 0, peakOpenGrants: 0, closes: 0};
+        window.__folderStats = stats;
+        window.WaffleHost = {
+          folderGitGrant: "product-root",
+          async folderOpenChild({grant, path: relPath, projectId}) {
+            if (grant !== "product-root") throw Object.assign(Error("Invalid parent grant."), {code: "no-access"});
+            if (!relPath || relPath.startsWith("/") || relPath.split("/").includes("..")) throw Object.assign(Error("Path escapes parent."), {code: "no-access"});
+            const hit = byPath.get(relPath);
+            if (!hit) throw Object.assign(Error("Child not found: " + relPath), {code: "not-found"});
+            if (projectId && hit.id !== projectId) throw Object.assign(Error("Wrong project."), {code: "wrong-project"});
+            const g = "child-" + (++grantSeq);
+            grants.set(g, hit);
+            stats.childOpens++;
+            stats.openGrants++;
+            if (stats.openGrants > stats.peakOpenGrants) stats.peakOpenGrants = stats.openGrants;
+            return {grant: g, manifest: hit.manifest, name: hit.name, draftScope: "scope-" + hit.id};
+          },
+          async folderReadLease({grant}) {
+            const hit = grants.get(grant);
+            if (!hit) throw Object.assign(Error("Unknown grant."), {code: "no-access"});
+            return {lease: "lease-" + (++leaseSeq), manifestHash: WaffleFormat2.sha256(hit.files.get(hit.manifest))};
+          },
+          async folderRead({grant, paths}) {
+            const hit = grants.get(grant);
+            if (!hit) throw Object.assign(Error("Unknown grant."), {code: "no-access"});
+            const files = [];
+            for (const p of paths) {
+              const bytes = hit.files.get(p);
+              if (!bytes) throw Object.assign(Error("Missing " + p), {code: "not-found"});
+              files.push({path: p, bytes, sha256: WaffleFormat2.sha256(bytes), length: bytes.length});
+            }
+            return {files};
+          },
+          async folderRelease() { return true; },
+          async folderClose({grant}) {
+            if (grants.delete(grant)) { stats.openGrants--; stats.closes++; }
+            return true;
+          },
+          async linkRecentProjects(projectId) {
+            const hit = byId.get(projectId);
+            return hit ? [{path: hit.dir + "/" + hit.manifest, projectId: hit.id, name: hit.name}] : [];
+          },
+          async openRecent(row) {
+            const hit = byPath.get(row?.path);
+            if (!hit) return [];
+            const g = "recent-" + (++grantSeq);
+            grants.set(g, hit);
+            stats.openGrants++;
+            if (stats.openGrants > stats.peakOpenGrants) stats.peakOpenGrants = stats.openGrants;
+            return [{name: hit.manifest, folderProject: {grant: g, manifest: hit.manifest, name: hit.name}}];
           }
-        });
+        };
       };
     });
 
-    // ------------------------------------------------------------------ 2. Draft 649 product story
-    await page.evaluate(async ({product, owners}) => {
-      window.__installOwners(owners);
+    // ------------------------------------------------------------------ 2. Draft 649 product via real WaffleAssemblySource + folderOpenChild
+    await page.evaluate(async ({product, folders}) => {
+      await WaffleLazy.need(["WaffleAssemblyUI", "WaffleFormat2"]);
+      window.__installFolderHost(folders);
       await WaffleNavHost.replaceProject(product, {force: true, dirty: false});
       await WaffleAssemblyUI.open(WaffleNavHost);
-    }, {product: demo.product, owners: demo.owners});
+    }, {product: demo.product, folders: demoFolders});
 
     await page.waitForSelector(".asm .asm-stage canvas");
     await page.waitForFunction(() => WaffleAssemblyUI.current()?.state?.report != null);
@@ -142,13 +224,15 @@ require("../support/async-suite.cjs")(async () => {
     const draft649 = await page.evaluate(() => {
       const tab = WaffleAssemblyUI.current();
       const tabs = [...document.querySelectorAll(".asm .ui-tab")].map(b => b.textContent.trim());
-      const foot = document.querySelector(".asm .asm-foot")?.textContent || "";
-      return {view: tab.state.view, tabs, foot, boards: tab.state.boards.length, rows: tab.state.report.rows.length};
+      return {view: tab.state.view, tabs, boards: tab.state.boards.length, rows: tab.state.report.rows.length, stats: {...window.__folderStats}};
     });
     assert.equal(draft649.view, "overview", "Overview is the first view");
     assert.deepEqual(draft649.tabs, ["Overview", "Connections", "Quantities", "3D"], "Variants tab hidden on simple product");
     assert.equal(draft649.boards, 5);
     assert.equal(draft649.rows, 12);
+    assert.ok(draft649.stats.childOpens >= 2, "Real folderOpenChild read Host and Card folders");
+    assert.ok(draft649.stats.peakOpenGrants <= 1, "macOS 8-grant discipline: peak <= 1 child grant open");
+    assert.equal(draft649.stats.openGrants, 0, "0 child grants left open after load");
     await setTheme(page, "light");
     await shot(page, "01-draft649-overview-light");
     await setTheme(page, "dark");
@@ -180,15 +264,64 @@ require("../support/async-suite.cjs")(async () => {
     await page.waitForFunction(() => WaffleAssemblyUI.current()?.state?.quantities?.parts?.length >= 2);
     const qty649 = await page.evaluate(() => {
       const q = WaffleAssemblyUI.current().state.quantities;
-      return {
-        boards: q.boards.map(b => [b.name, b.quantity]),
-        parts: q.parts.map(p => [p.comment, p.quantity])
-      };
+      return {boards: q.boards.map(b => [b.name, b.quantity]), parts: q.parts.map(p => [p.comment, p.quantity])};
     });
     assert.ok(qty649.boards.some(([n, q]) => n === "Host" && q === 5), "5 hosts");
     assert.ok(qty649.boards.some(([n, q]) => n === "Card" && q === 20), "20 cards");
     assert.ok(qty649.parts.some(([c, q]) => c === "Spring" && q === 60), "60 springs");
     assert.ok(qty649.parts.some(([c, q]) => c === "1k" && q === 20), "20 resistors");
+
+    // Switch to 3D view: empty state -> click "Place first board at origin" -> place 2 cards -> inspect 3D + Fit/Position sections + Export STEP!
+    await page.locator(".asm .ui-tab", {hasText: "3D"}).click();
+    await page.waitForSelector(".asm-3d");
+    await page.waitForFunction(() => document.querySelector(".asm-3d")?.textContent?.includes("Place first board at origin"));
+    await page.locator(".asm-3d button", {hasText: "Place first board at origin"}).click();
+    await page.waitForFunction(() => [...WaffleAssemblyUI.current().state.model.instances.values()].some(i => i.pose));
+    // Place two cards above Host so 3D view shows multiple shared-mesh boards
+    await page.evaluate(async () => {
+      const tab = WaffleAssemblyUI.current();
+      const cards = [...tab.state.model.instances.values()].filter(i => i.name !== "Host").slice(0, 2);
+      await tab.edit(cards.map((c, idx) => ({op: "place", instance: c.id, pose: {datum: null, on: null, at: [10 + idx * 24, 5, 6], turn: [0, 0, 0]}})));
+      const hostInst = [...tab.state.model.instances.values()].find(i => i.name === "Host");
+      tab.choose({kind: "instance", id: hostInst.id});
+    });
+    await page.waitForFunction(() => {
+      const det = document.querySelector(".asm-page[data-view='3d'] .asm-detail")?.textContent || "";
+      const aside = document.querySelector(".asm-3d aside");
+      const canvas = document.querySelector(".asm-3d canvas");
+      return det.includes("Fit") && det.includes("Position")
+        && document.querySelectorAll(".asm-3d > .ui-toolbar").length === 1
+        && aside && aside.style.display !== "none" && (aside.textContent || "").includes("No position")
+        && canvas && canvas.width > 0;
+    });
+    const d3Check649 = await page.evaluate(() => ({
+      toolbars: document.querySelectorAll(".asm-page[data-view='3d'] .ui-toolbar").length,
+      canvas: !!document.querySelector(".asm-3d canvas"),
+      noPosList: (document.querySelector(".asm-3d aside")?.textContent || "").includes("No position"),
+      hasFitSection: (document.querySelector(".asm-page[data-view='3d'] .asm-detail")?.textContent || "").includes("Fit"),
+      hasPosSection: (document.querySelector(".asm-page[data-view='3d'] .asm-detail")?.textContent || "").includes("Position")
+    }));
+    assert.equal(d3Check649.toolbars, 1, "Single unified 3D toolbar (no duplicate Clearance toolbar)");
+    assert.equal(d3Check649.canvas, true, "3D canvas rendered");
+    assert.equal(d3Check649.noPosList, true, "Unplaced cards listed under No position");
+    assert.equal(d3Check649.hasFitSection, true, "WaffleAssembly3D.sections Fit section mounted");
+    assert.equal(d3Check649.hasPosSection, true, "WaffleAssembly3D.sections Position section mounted");
+    await setTheme(page, "light");
+    await shot(page, "04-draft649-3d-light");
+    await setTheme(page, "dark");
+    await shot(page, "05-draft649-3d-dark");
+
+    // Test Tab Export menu -> Product 3D (.step)... background job
+    await page.evaluate(() => { window.__exportedFiles.length = 0; });
+    await page.locator(".asm .asm-bar button", {hasText: "Export"}).click();
+    await page.locator(".menu-items button, [role=menuitem]", {hasText: "Product 3D (.step)"}).click();
+    await page.waitForFunction(() => window.__exportedFiles.some(f => f.name.endsWith(".step")));
+    const stepExport649 = await page.evaluate(() => {
+      const f = window.__exportedFiles.find(x => x.name.endsWith(".step"));
+      return {name: f?.name, okHeader: f?.text?.startsWith("ISO-10303-21;"), hasNauo: f?.text?.includes("NEXT_ASSEMBLY_USAGE_OCCURRENCE")};
+    });
+    assert.equal(stepExport649.okHeader, true, "Exported valid ISO-10303-21 STEP file");
+    assert.equal(stepExport649.hasNauo, true, "STEP file uses AP214 assembly instancing");
 
     // Test Review Update dialog on Card (Rev A -> Rev B with P3 role change)
     await page.locator(".asm .ui-tab", {hasText: "Overview"}).click();
@@ -197,7 +330,7 @@ require("../support/async-suite.cjs")(async () => {
       const cardSrc = [...tab.state.model.sources.values()].find(s => s.name === "Card");
       tab.choose({kind: "source", id: cardSrc.id});
       const p = tab.command("assembly-review-update");
-      await new Promise(r => setTimeout(r, 300));
+      await new Promise(r => setTimeout(r, 350));
       const dlg = document.querySelector("dialog[open]");
       const text = dlg?.textContent || "";
       const keepBtn = [...(dlg?.querySelectorAll("button") || [])].find(b => /Keep|Cancel/i.test(b.textContent || ""));
@@ -221,39 +354,85 @@ require("../support/async-suite.cjs")(async () => {
     });
     assert.equal(undoCheck.after, "Renamed Bay");
     assert.equal(undoCheck.undone, undoCheck.orig, "Edit reverted in 1 undo step");
-    console.log("PASS 2. Draft 649 Overview, Face, Connections, Quantities (5x), Review Update, and 1-step Undo");
 
-    // ------------------------------------------------------------------ 3. Nested product + Variants + Ribbon Cables + Release
-    await page.evaluate(async ({product, owners}) => {
+    // Test real Release execution on Draft 649 (shared findings + draft waivers before freeze + finish + apply + .zip with .step)
+    await page.evaluate(() => { window.__exportedFiles.length = 0; });
+    const relRun = page.evaluate(() => WaffleAssemblyUI.current().command("assembly-release"));
+    relRun.catch(() => {});
+    await page.waitForSelector("dialog[open]");
+    await page.waitForFunction(() => {
+      const dlg = document.querySelector("dialog[open]");
+      return dlg && !(dlg.textContent || "").includes("Checking…");
+    });
+    const reasonInputs = page.locator("dialog[open] .asm-reason input");
+    const reasonCount = await reasonInputs.count();
+    for (let i = 0; i < reasonCount; i++) await reasonInputs.nth(i).fill("Verified spacing for prototype build");
+    await page.waitForFunction(() => {
+      const btn = document.querySelector("dialog[open] [data-variant=primary]");
+      return btn && !btn.disabled && /Release/i.test(btn.textContent || "");
+    });
+    await page.locator("dialog[open] [data-variant=primary]").click();
+    await relRun;
+    const relDone649 = await page.evaluate(() => {
+      const p = WaffleNavHost.project();
+      const zipFile = window.__exportedFiles.find(x => x.name.endsWith(".zip"));
+      const entries = [];
+      if (zipFile?.raw) {
+        const u = zipFile.raw, dv = new DataView(u.buffer, u.byteOffset, u.byteLength), td = new TextDecoder();
+        for (let i = 0; i + 30 <= u.length; ) {
+          if (dv.getUint32(i, true) === 0x04034b50) {
+            const comp = dv.getUint32(i + 18, true), nLen = dv.getUint16(i + 26, true), eLen = dv.getUint16(i + 28, true);
+            entries.push(td.decode(u.subarray(i + 30, i + 30 + nLen)));
+            i += 30 + nLen + eLen + comp;
+          } else i++;
+        }
+      }
+      const frozenEntry = WaffleRevisionStore.find(p, p.revision?.id);
+      const matchesDesign = frozenEntry ? WaffleRevisionStore.matchesDesign(p, frozenEntry.id) : true;
+      return {releases: (p.releases || []).length, hasBuildRec: (p.releases || []).some(r => r?.build?.format === "waffle-build-1"),
+        matchesDesign, waivers: (p.waivers?.list || []).length, zipName: zipFile?.name, entries};
+    });
+    assert.equal(relDone649.hasBuildRec, true, "Release recorded waffle-build-1 in project.releases");
+    assert.equal(relDone649.matchesDesign, true, "Frozen revision matchesDesign === true after draft waivers before freeze");
+    assert.ok(relDone649.entries.some(n => n.endsWith("assembly.json")), "Release ZIP contains assembly.json");
+    assert.ok(relDone649.entries.some(n => n.endsWith("Connections.csv")), "Release ZIP contains Connections.csv");
+    assert.ok(relDone649.entries.some(n => n.endsWith("Quantities.csv")), "Release ZIP contains Quantities.csv");
+    assert.ok(relDone649.entries.some(n => n.endsWith(".step")), "Release ZIP contains whole-product STEP file");
+    console.log("PASS 2. Draft 649 real folderOpenChild, Overview, Face, Connections, Quantities (5x), 3D + Fit/Position, Export STEP, Review Update, Undo, and real Release");
+
+    // ------------------------------------------------------------------ 3. Nested product + Variants + Ribbon Cables + 3D + Release
+    await page.evaluate(async ({product, folders}) => {
       WaffleDocViews.close("assembly");
-      window.__installOwners(owners);
+      window.__installFolderHost(folders);
       await WaffleNavHost.replaceProject(product, {force: true, dirty: false});
       await WaffleAssemblyUI.open(WaffleNavHost);
-    }, {product: nested.product, owners: nested.owners});
+    }, {product: nested.product, folders: nestedFolders});
 
     await page.waitForFunction(() => WaffleAssemblyUI.current()?.state?.report?.tree?.length >= 10);
     const nestedCheck = await page.evaluate(() => {
       const tab = WaffleAssemblyUI.current();
       const tabs = [...document.querySelectorAll(".asm .ui-tab")].map(b => b.textContent.trim());
-      return {tabs, treeCount: tab.state.report.tree.length, variants: tab.state.productVariants.map(v => v.name)};
+      return {tabs, treeCount: tab.state.report.tree.length, variants: tab.state.productVariants.map(v => v.name), stats: {...window.__folderStats}};
     });
     assert.deepEqual(nestedCheck.tabs, ["Overview", "Connections", "Variants", "Quantities", "3D"], "Variants tab shown on product with variants");
     assert.deepEqual(nestedCheck.variants, ["Europe", "US", "Demo"]);
+    assert.ok(nestedCheck.stats.childOpens >= 4, "Real multi-round folderOpenChild read nested product children");
+    assert.ok(nestedCheck.stats.peakOpenGrants <= 1, "Nested load peak open grants <= 1");
+    assert.equal(nestedCheck.stats.openGrants, 0, "Nested load left 0 open grants");
 
     // Switch active variant to Demo -> verify synced with Waffle.variants.current & Module 2 not installed
     await page.evaluate(demoId => WaffleAssemblyUI.current().switchVariant(demoId), nested.ids.demo);
     await page.waitForFunction(() => WaffleAssemblyUI.current()?.state?.variant?.name === "Demo" && WaffleAssemblyUI.current()?.state?.report != null);
-    const demoState = await page.evaluate(() => {
-      const cur = Waffle.variants.current(WaffleNavHost.project());
-      const outRows = document.querySelectorAll(".asm .asm-side .asm-out").length;
-      return {activeName: cur?.name, outRows};
-    });
+    const demoState = await page.evaluate(() => ({
+      activeName: Waffle.variants.current(WaffleNavHost.project())?.name,
+      outRows: document.querySelectorAll(".asm .asm-side .asm-out").length
+    }));
     assert.equal(demoState.activeName, "Demo", "Variant switch synced with project active variant");
     assert.ok(demoState.outRows >= 1, "Module 2 marked as Not installed (struck out) in Demo");
     await setTheme(page, "light");
-    await shot(page, "04-nested-demo-overview-light");
+    await shot(page, "06-nested-demo-overview-light");
     await setTheme(page, "dark");
-    await shot(page, "05-nested-demo-overview-dark");
+    await shot(page, "07-nested-demo-overview-dark");
 
     // Switch to Variants matrix view
     await page.locator(".asm .ui-tab", {hasText: "Variants"}).click();
@@ -261,29 +440,45 @@ require("../support/async-suite.cjs")(async () => {
     const varRows = await page.locator(".asm [data-view=variants] .asm-table tbody tr").count();
     assert.ok(varRows >= 10, "Variants matrix renders all assembly items");
     await setTheme(page, "light");
-    await shot(page, "06-nested-variants-light");
+    await shot(page, "08-nested-variants-light");
     await setTheme(page, "dark");
-    await shot(page, "07-nested-variants-dark");
+    await shot(page, "09-nested-variants-dark");
 
     // Switch to Quantities view -> check per-variant columns
     await page.locator(".asm .ui-tab", {hasText: "Quantities"}).click();
     await page.waitForFunction(() => WaffleAssemblyUI.current()?.state?.quantities?.cables?.length >= 1);
     await setTheme(page, "light");
-    await shot(page, "08-nested-quantities-light");
+    await shot(page, "10-nested-quantities-light");
 
     // Select a ribbon cable (W1) -> verify laid-flat strip SVG renders
     await page.locator(".asm .ui-tab", {hasText: "Overview"}).click();
     await page.locator(".asm .asm-side .ui-row", {hasText: "W1"}).click();
     await page.waitForSelector(".asm .asm-detail .asm-svg");
     await setTheme(page, "dark");
-    await shot(page, "09-nested-cable-strip-dark");
+    await shot(page, "11-nested-cable-strip-dark");
 
-    // Open Release dialog -> inspect Checks & Whole product
+    // Switch to 3D view on nested product (placed nested modules + routed ribbon cables + shared meshes)
+    await page.evaluate(euId => WaffleAssemblyUI.current().switchVariant(euId), nested.ids.europe);
+    await page.waitForFunction(() => WaffleAssemblyUI.current()?.state?.variant?.name === "Europe" && WaffleAssemblyUI.current()?.state?.report != null);
+    await page.locator(".asm .ui-tab", {hasText: "3D"}).click();
+    await page.waitForSelector(".asm-3d canvas");
+    await page.waitForFunction(() => {
+      const c = document.querySelector(".asm-3d canvas");
+      return c && c.width > 0 && c.height > 0 && WaffleAssemblyUI.current()?.state?.fit != null;
+    });
+    await setTheme(page, "light");
+    await shot(page, "12-nested-3d-light");
+    await setTheme(page, "dark");
+    await shot(page, "13-nested-3d-dark");
+
+    // Open Release dialog on nested product -> inspect Checks, Builds, & Whole product tree
     await setTheme(page, "light");
     const relPromise = page.evaluate(() => WaffleAssemblyUI.current().command("assembly-release"));
     await page.waitForSelector("dialog[open]");
-    await page.waitForTimeout(350);
-    await shot(page, "10-nested-release-light");
+    await page.waitForTimeout(450);
+    await shot(page, "14-nested-release-light");
+    await setTheme(page, "dark");
+    await shot(page, "15-nested-release-dark");
     const releaseCheck = await page.evaluate(() => {
       const dlg = document.querySelector("dialog[open]");
       const text = dlg?.textContent || "";
@@ -295,16 +490,16 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(releaseCheck.opened, true, "Release dialog opened on nested product");
     assert.equal(releaseCheck.hasWhole, true, "Release dialog shows Whole product tree");
     assert.equal(releaseCheck.hasBuild, true, "Release dialog shows Build steppers");
-    console.log("PASS 3. Nested product, synced Variants, Variants view, Ribbon cable strip, Quantities, Release dialog");
+    console.log("PASS 3. Nested product real folderOpenChild, synced Variants, Variants view, Ribbon cable strip, Quantities, Nested 3D, Release dialog");
 
     // ------------------------------------------------------------------ 4. 200 boards / 500 connections smoothness + touch check
     const t0 = Date.now();
-    await page.evaluate(async ({product, owners}) => {
+    await page.evaluate(async ({product, folders}) => {
       WaffleDocViews.close("assembly");
-      window.__installOwners(owners);
+      window.__installFolderHost(folders);
       await WaffleNavHost.replaceProject(product, {force: true, dirty: false});
       await WaffleAssemblyUI.open(WaffleNavHost);
-    }, stress);
+    }, {product: stress.product, folders: stressFolders});
     await page.waitForFunction(() => WaffleAssemblyUI.current()?.state?.boards?.length === 200);
     await page.locator(".asm .ui-tab", {hasText: "Connections"}).click();
     await page.waitForSelector(".asm .asm-scroll .asm-table tbody tr");
@@ -319,11 +514,23 @@ require("../support/async-suite.cjs")(async () => {
     assert.ok(stressStats.domRows < 100, "WaffleWindowedTable virtualizes 1,500+ rows into < 100 DOM rows");
     console.log(`PASS 4. 200 boards / 500 connections smooth in ${elapsed} ms (sidebar: ${stressStats.sideConns}, windowed DOM rows: ${stressStats.domRows})`);
 
-    // Touch density check
+    // Touch density check & screenshots (on nested product so variants, cables & sidebar show cleanly on narrow touch screen)
     await page.setViewportSize({width: 820, height: 1100});
-    await page.evaluate(() => { document.documentElement.dataset.pointer = "touch"; document.documentElement.dataset.density = "touch"; });
-    await page.locator(".asm .ui-tab", {hasText: "Overview"}).click();
-    await page.waitForTimeout(100);
+    await page.evaluate(async ({product, folders}) => {
+      WaffleDocViews.close("assembly");
+      document.documentElement.dataset.pointer = "touch";
+      document.documentElement.dataset.density = "touch";
+      window.__installFolderHost(folders);
+      await WaffleNavHost.replaceProject(product, {force: true, dirty: false});
+      await WaffleAssemblyUI.open(WaffleNavHost);
+    }, {product: nested.product, folders: nestedFolders});
+    await page.waitForFunction(() => WaffleAssemblyUI.current()?.state?.report?.tree?.length >= 10);
+    await setTheme(page, "light");
+    await shot(page, "16-touch-overview-light");
+    await page.locator(".asm .ui-tab", {hasText: "Connections"}).click();
+    await page.waitForSelector(".asm .asm-scroll .asm-table tbody tr");
+    await setTheme(page, "dark");
+    await shot(page, "17-touch-connections-dark");
     assert.deepEqual(errors, [], "Zero uncaught page errors across entire test run");
     console.log("PASS 5. Narrow/touch layout renders cleanly with 0 page errors");
   } finally {

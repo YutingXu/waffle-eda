@@ -106,6 +106,10 @@ STATEFUL = {
     "sch-sync-entries": "Synchronize Sheet Entries and Ports dialog, when a sheet symbol links to a child sheet",
     "board-channel-overrides": "Board-Level Channel Designators dialog, when the project has multichannel instances",
     "sch-repeat-channels": "Repeat as Channels dialog, with objects selected or once a region is picked (channels.js starts the region picker when nothing is selected)",
+    "assembly-connect": "Connect dialog, when the assembly has two or more installed boards",
+    "assembly-copy-pairing": "Copy Pairing dialog, when the assembly has a direct or harness connection",
+    "assembly-locate": "Locate dialog/folder picker, when the assembly has at least one board source",
+    "assembly-review-update": "Review Update dialog, when the assembly has at least one board source",
 }
 # Actions whose other control is drawn on the canvas, which the scan cannot see. Checked by hand.
 CANVAS_CONTROLS = {"sch-toggle-channel-collapse": "the Stack / Expand pill on a channel group's frame (channels.js)",

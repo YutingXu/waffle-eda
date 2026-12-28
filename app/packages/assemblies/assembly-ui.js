@@ -112,7 +112,14 @@ globalThis.WaffleAssemblyUI = (() => {
   function makeLoader(ctx) {
     const {host, reader, state, life, put} = ctx;
     let loadedSources = null, refreshSeq = 0;
-    const inflight = new Map();
+    const inflight = new Map(), fetchSeq = new Map();
+
+    const requestKeyOf = name => {
+      const vid = state.variant?.id ?? null;
+      if (name === "quantities" || name === "jobs") return JSON.stringify([name, activeBuild(state.build)]);
+      if (name === "fit" || name === "poses") return JSON.stringify([name, vid, state.gap, state.gapSeverity]);
+      return name;
+    };
 
     async function publishLive(report, fit) {
       const p = host.project();
@@ -121,7 +128,8 @@ globalThis.WaffleAssemblyUI = (() => {
         const live = G.WaffleAssemblyLive || await G.WaffleLazy.need("WaffleAssemblyLive");
         if (life.signal.aborted || host.project() !== p) return;
         const hasPoses = [...state.model.instances.values()].some(i => i.pose);
-        const spaceOpts = fit ? {fit} : (!hasPoses && report ? {notChecked: ["placement and clearance"], notes: ["Placement and clearance not checked (boards have no positions)."]} : {});
+        const hadSpace = G.WaffleChecks.violations({scope: "project", source: "assembly-space"}).length > 0;
+        const spaceOpts = fit ? {fit} : (!hasPoses && report && !hadSpace ? {notChecked: ["placement and clearance"], notes: ["Placement and clearance not checked (boards have no positions)."]} : {});
         live.publish(p, {report: report ?? undefined, ...spaceOpts, reader});
         put({findings: findingsOf(host)});
       } catch (e) { if (!life.signal.aborted && e?.name !== "AbortError") host.info(e.message); }
@@ -173,40 +181,46 @@ globalThis.WaffleAssemblyUI = (() => {
 
     async function fetch(name, {force = false} = {}) {
       if (life.signal.aborted) return null;
-      if (!force && state[name] != null) return state[name];
-      if (!force && inflight.has(name)) return inflight.get(name);
+      const reqKey = requestKeyOf(name);
+      if (!force && state[name] != null && !inflight.has(name)) return state[name];
+      const cur = inflight.get(name);
+      if (!force && cur && cur.reqKey === reqKey) return cur.task;
       const p = host.project(), model = S.read(p);
       if (!model.sources.size && !model.instances.size && !model.parts.size) return null;
       const product = Jobs.given(p), variant = state.variant?.id ?? null;
+      const seq = (fetchSeq.get(name) || 0) + 1;
+      fetchSeq.set(name, seq);
       const task = (async () => {
         try {
           if (loadedSources !== sourcesStamp(model)) {
             await reader.load(product, {compare: name === "before", signal: life.signal});
-            if (life.signal.aborted) return null;
+            if (life.signal.aborted || fetchSeq.get(name) !== seq) return null;
             loadedSources = sourcesStamp(model);
           }
           let value = null;
           if (name === "quantities") value = await reader.ask("assembly.quantities", {product, build: activeBuild(state.build)}, {signal: life.signal});
           else if (name === "jobs") value = await reader.ask("assembly.plan", {product, build: activeBuild(state.build), options: {}}, {signal: life.signal});
           else if (name === "fit") {
+            if (typeof reader.models === "function") await reader.models(product, {use: "shape", variant, signal: life.signal});
+            if (life.signal.aborted || fetchSeq.get(name) !== seq) return null;
             value = await reader.ask("assembly.clearance", {product, variant}, {signal: life.signal});
-            if (!life.signal.aborted) await publishLive(null, value);
+            if (!life.signal.aborted && fetchSeq.get(name) === seq) await publishLive(null, value);
           } else if (name === "poses") value = await reader.ask("assembly.poses", {product, variant}, {signal: life.signal});
           else if (name === "variants") value = await reader.ask("assembly.variants", {product, all: true}, {signal: life.signal});
           else if (name === "before") {
             await reader.load(product, {compare: true, signal: life.signal});
-            if (life.signal.aborted) return null;
+            if (life.signal.aborted || fetchSeq.get(name) !== seq) return null;
             value = await reader.ask("assembly.ladder", {product}, {signal: life.signal});
           }
-          if (life.signal.aborted) return null;
+          if (life.signal.aborted || fetchSeq.get(name) !== seq) return null;
           put({[name]: value});
           return value;
         } catch (e) {
-          if (!life.signal.aborted && e?.name !== "AbortError") { put({error: e.message}); if (force) host.info(e.message); }
+          if (!life.signal.aborted && e?.name !== "AbortError" && fetchSeq.get(name) === seq) { put({error: e.message}); if (force) host.info(e.message); }
           return null;
-        } finally { inflight.delete(name); }
+        } finally { if (inflight.get(name)?.seq === seq) inflight.delete(name); }
       })();
-      inflight.set(name, task);
+      inflight.set(name, {reqKey, seq, task});
       return task;
     }
 
@@ -240,11 +254,13 @@ globalThis.WaffleAssemblyUI = (() => {
       const p = host.project(), nextKey = modelStamp(p), nextFindings = findingsOf(host);
       if (nextKey === lastModelKey) { put({findings: nextFindings}); return; }
       lastModelKey = nextKey;
-      const nextModel = S.read(p), nextVs = variantsOf(host), clr = Rows.clearance(p);
+      const nextModel = S.read(p), nextVs = variantsOf(host), clr = Rows.clearance(p), nextVariant = activeOf(host);
+      const variantChanged = (nextVariant?.id ?? null) !== (state.variant?.id ?? null);
       const nextView = !nextVs.length && state.view === "variants" ? "overview" : state.view;
       put({
-        model: nextModel, variant: activeOf(host), productVariants: nextVs, build: normalizeBuild(host, state.build),
+        model: nextModel, variant: nextVariant, productVariants: nextVs, build: normalizeBuild(host, state.build),
         view: nextView, gap: clr.gap, gapSeverity: clr.severity,
+        ...(variantChanged && {report: null, boards: [], missing: []}),
         quantities: null, jobs: null, fit: null, poses: null, variants: null, before: null, findings: nextFindings
       });
       void loader.refresh({forceLoad: !loader.sourcesMatch(nextModel)});
@@ -266,7 +282,10 @@ globalThis.WaffleAssemblyUI = (() => {
         put({view: safeView, filter, build, gap, ...(buildChanged && {quantities: null, jobs: null}), ...(gapChanged && {fit: null})});
         if (safeView === "variants") void loader.fetch("variants");
         if (safeView === "quantities") { void loader.fetch("quantities"); void loader.fetch("jobs"); }
-        if (safeView === "3d") { void loader.fetch("poses"); void loader.fetch("fit"); }
+        if (safeView === "3d") {
+          void loader.fetch("poses");
+          if ([...state.model.instances.values()].some(i => i.pose)) void loader.fetch("fit");
+        }
         if (safeView === "overview") void loader.fetch("poses");
       },
       choose: chosen => put({chosen}),

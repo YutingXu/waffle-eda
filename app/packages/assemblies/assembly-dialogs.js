@@ -621,12 +621,12 @@ globalThis.WaffleAssemblyDialogs = (() => {
     const buildGrid = K.el("div", "asm-build-grid");
     if (hasVs) {
       for (const v of vs) buildGrid.append(K.el("span", null, v.name), K.stepper({value: counts.get(v.id) || 0, min: 0, max: Rows.LIMIT.quantity, label: v.name + " products", onChange: n => { counts.set(v.id, Math.max(0, n)); void loadGate(); }}));
-      leftCol.append(K.section(t("assembly.dlg.build"), {}, buildGrid, K.checkbox("Also build the base design", {checked: getIncludeBase(), onChange: c => { setIncludeBase(c); if (c && !(counts.get(null) > 0)) counts.set(null, 1); void loadGate(); }})));
+      rightCol.append(K.section(t("assembly.dlg.build"), {}, buildGrid, K.checkbox("Also build the base design", {checked: getIncludeBase(), onChange: c => { setIncludeBase(c); if (c && !(counts.get(null) > 0)) counts.set(null, 1); void loadGate(); }})));
     } else {
       buildGrid.append(K.el("span", null, "Products"), K.stepper({value: counts.get(null) || 1, min: 1, max: Rows.LIMIT.quantity, label: "Products", onChange: n => { counts.set(null, Math.max(1, n)); void loadGate(); }}));
-      leftCol.append(K.section(t("assembly.dlg.build"), {}, buildGrid));
+      rightCol.append(K.section(t("assembly.dlg.build"), {}, buildGrid));
     }
-    if (isDraft) leftCol.append(K.section("Revision", {}, K.checkbox("Release revision " + freezeOpt.letter + " with this build", {checked: freezeOpt.on, onChange: c => { freezeOpt.on = c; }})));
+    if (isDraft) rightCol.append(K.section("Revision", {}, K.checkbox("Release revision " + freezeOpt.letter + " with this build", {checked: freezeOpt.on, onChange: c => { freezeOpt.on = c; }})));
 
     const allSteps = [...(ladder.used || []), ...(ladder.steps || [])];
     const tRows = allSteps.map(s => {
@@ -641,21 +641,38 @@ globalThis.WaffleAssemblyDialogs = (() => {
     const host = tab.host, session = PS.capture(host, {revision: true});
     if (typeof host.requireProjectClosure === "function") await host.requireProjectClosure({purpose: "release"});
     if (!session()) throw Error("This product changed while preparing the release.");
-    const date = new Date().toISOString(), overrides = [];
+    if (typeof tab.reader.models === "function") await tab.reader.models(tab.given(), {use: "release", options: {build: bArg}, signal: tab.signal});
+    if (!session()) throw Error("This product changed while loading 3D models.");
+    const date = new Date().toISOString(), overrides = [], keyReasons = new Map();
     for (const g of gateRows) {
       const reason = (reasons.get(g.id) || "").trim();
       if (g.status !== "fail" || !reason) continue;
-      if (g.blocking_keys?.length) for (const k of g.blocking_keys) overrides.push({check: k, reason});
-      else overrides.push({check: g.id, reason});
+      overrides.push({check: g.id, reason});
+      if (g.blocking_keys?.length) for (const k of g.blocking_keys) keyReasons.set(k, reason);
     }
     // Apply takes + draft waivers BEFORE freeze() so Store.matchesDesign & designHash match 100% (findings.md §5).
-    const draftCopy = G.Waffle.clone(host.project()), activeAsm = tab.state.findings?.active || [];
+    const draftCopy = G.Waffle.clone(host.project()), byKey = new Map();
+    for (const f of tab.state.findings?.active || []) byKey.set(f.key, f);
+    if (isDraft && keyReasons.size) {
+      const AF = G.WaffleAssemblyFindings;
+      const addRaw = list => { for (const r of list || []) { const v = AF?.finding(r); if (v && !byKey.has(v.key)) byKey.set(v.key, v); } };
+      for (const f of [...(fitData.fit || []), ...(fitData.baseFit ? [fitData.baseFit] : [])]) addRaw(f?.findings);
+      if ([...keyReasons.keys()].some(k => !byKey.has(k))) {
+        const builds = Array.isArray(bArg) ? bArg : [{variant: null, quantity: bArg}];
+        const variantIds = [...new Set([...builds.map(b => b.variant ?? null), null])];
+        for (const vid of variantIds) {
+          const rep = await tab.reader.ask("assembly.report", {product: tab.given(), variant: vid}, {signal: tab.signal});
+          addRaw(rep?.report?.findings);
+        }
+      }
+      if (!session()) throw Error("This product changed while preparing waivers.");
+    }
     let draftWaiversApplied = false;
-    if (isDraft && overrides.length) {
-      for (const o of overrides) {
-        const finding = activeAsm.find(f => f.key === o.check);
-        if (finding && !finding.final) {
-          G.WaffleWaivers.waive(draftCopy, finding, {holds: finding.measure ? "while-not-worse" : "until-changed", note: o.reason});
+    if (isDraft && keyReasons.size) {
+      for (const [key, reason] of keyReasons) {
+        const finding = byKey.get(key);
+        if (finding && !finding.final && finding.places?.length && finding.places.every(p => G.WaffleWaivers.placed(draftCopy, p))) {
+          G.WaffleWaivers.waive(draftCopy, finding, {holds: finding.measure ? "while-not-worse" : "until-changed", note: reason});
           draftWaiversApplied = true;
         }
       }
@@ -704,7 +721,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
       counts.set(null, cur.find(b => b.variant === null)?.quantity ?? 0);
     } else counts.set(null, typeof tab.state.build === "number" ? tab.state.build : 1);
 
-    let includeBase = hasVs && (counts.get(null) || 0) > 0, gateRows = [], fitData = {fit: undefined, baseFit: undefined}, dlg = null, released = false;
+    let includeBase = hasVs && (counts.get(null) || 0) > 0, gateRows = [], fitData = {fit: undefined, baseFit: undefined}, dlg = null, released = false, checking = true;
     const reasons = new Map(), isDraft = G.WaffleRevisionRecord.isDraft(G.WaffleRevisionRecord.working(product0));
     const freezeOpt = {on: !!isDraft, letter: product0.revision?.letter || "A", notes: ""};
     const currentBuildArg = () => hasVs ? [...vs.filter(v => (counts.get(v.id) || 0) > 0).map(v => ({variant: v.id, quantity: counts.get(v.id)})), ...(includeBase ? [{variant: null, quantity: Math.max(1, counts.get(null) || 1)}] : [])] : Math.max(1, counts.get(null) || 1);
@@ -715,21 +732,25 @@ globalThis.WaffleAssemblyDialogs = (() => {
       if (!dlg) return;
       const steps = ladder.steps || [], unwaived = gateRows.filter(g => g.status === "fail" && !(g.overridable !== false && (reasons.get(g.id) || "").trim()));
       const firstActionable = steps.find(s => s.state !== "waits");
+      const statusText = checking ? "Checking…" : steps.length ? `${plural(steps.length, "project")} to release first.` : unwaived.length ? `${plural(unwaived.length, "check")} blocking release.` : t("assembly.dlg.ready");
       dlg.update({
-        status: K.statusLine(steps.length ? `${plural(steps.length, "project")} to release first.` : unwaived.length ? `${plural(unwaived.length, "check")} blocking release.` : t("assembly.dlg.ready")),
+        status: K.statusLine(statusText),
         actions: [
           {label: t("assembly.dlg.cancel"), role: "dismiss"},
           steps.length && firstActionable
             ? {label: "Open " + firstActionable.name, role: "primary", run: () => { void tab.openChild({name: firstActionable.name, project: {id: firstActionable.project, path: firstActionable.path}}); return true; }}
-            : {label: freezeOpt.on ? "Release Rev " + freezeOpt.letter : "Release", role: "primary", disabled: unwaived.length > 0 || steps.length > 0, async run() { released = await executeReleaseBuild(tab, Rel, {bArg: currentBuildArg(), gateRows, reasons, isDraft, freezeOpt, ladder, fitData}); return released; }}
+            : {label: freezeOpt.on ? "Release Rev " + freezeOpt.letter : "Release", role: "primary", disabled: checking || unwaived.length > 0 || steps.length > 0, async run() { released = await executeReleaseBuild(tab, Rel, {bArg: currentBuildArg(), gateRows, reasons, isDraft, freezeOpt, ladder, fitData}); return released; }}
         ]
       });
     }
     async function loadGate() {
       const bArg = currentBuildArg();
-      if (Array.isArray(bArg) && !bArg.length) { gateRows = []; paint(); return; }
+      if (Array.isArray(bArg) && !bArg.length) { checking = false; gateRows = []; paint(); return; }
+      checking = true; updateFooter();
+      if (typeof tab.reader.models === "function") await tab.reader.models(tab.given(), {use: "release", options: {build: bArg}, signal: tab.signal});
       fitData = await collectFitBuilds(tab, bArg);
       gateRows = await tab.reader.ask("assembly.gate", {product: tab.given(), options: {build: bArg, ...(fitData.fit && {fit: fitData.fit}), ...(fitData.baseFit && {baseFit: fitData.baseFit})}}, {signal: tab.signal});
+      checking = false;
       paint();
     }
     const paint = () => {
