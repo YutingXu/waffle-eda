@@ -132,6 +132,24 @@ function cases(page) {
       finish:demo,
     },
     {
+      // Four buttons leave the footer no room, so the answer to one stands whole in the window.
+      name:"Multichannel answers its buttons",
+      async open() {
+        await repeatedChannels();
+        await runLoaded("multichannel");
+        const target = dialog("Multichannel");
+        for (const name of ["Update board from channels", "Apply naming"]) {
+          await target.getByRole("button", {name, exact:true}).click();
+          const cut = await target.getByRole("status").evaluateAll(nodes => {
+            const said = nodes.find(node => node.textContent.trim());
+            return said ? [said, ...said.querySelectorAll("*")].some(node => node.scrollWidth > node.clientWidth + 1 && node.clientWidth) : "no answer";
+          });
+          assert.equal(cut, false, `${name}: its answer is cut`);
+        }
+      },
+      finish:demo,
+    },
+    {
       name:"Copy room formats between channel rooms",
       async open() {
         await repeatedChannels();

@@ -33,22 +33,30 @@ globalThis.WaffleMultichannelUI = (() => {
     const h = HOST, p = h.project(), d = h.doc();
     return globalThis.Waffle.currentBoard(p, d);
   };
+  /** Brings the board in line with the channels; throws the reason when it cannot. */
   function runSync() {
     const h = HOST, p = h.project(), board = boardOf();
-    if (!board) {h.info("Add a board layout first."); return null;}
-    let plan;
-    try {plan = syncPlan(p, board.id, h.defs());} catch (e) {h.info(e.message); return null;}
-    if (!plan.channels) {h.info(plan.issues[0]); return plan;}
+    if (!board) throw Error("Add a board layout first.");
+    const plan = syncPlan(p, board.id, h.defs());
+    if (!plan.channels) return plan;
     if (plan.add.length || plan.update.length || plan.rooms.length || plan.renames.length) {
       if (h.doc().id !== board.id) h.selectDocument(board.id);
       const touched = [];
       A().editOrThrow(h, () => applySync(h.project(), plan, touched), undefined, () => touched);
     }
-    h.info(syncSummary(plan) + (plan.issues.length ? " " + plan.issues[0] : ""));
     return plan;
   }
+  function syncCommand() {
+    let said;
+    try {
+      const plan = runSync();
+      said = plan.channels ? syncSummary(plan) + (plan.issues.length ? " " + plan.issues[0] : "") : plan.issues[0];
+    } catch (e) {said = e.message;}
+    HOST.info(said);
+  }
   // A plain dialog: Channel naming (its Template and Number width when they apply) with the scope note as its help,
-  // the naming preview, and the channels as a table under a quiet Channels head; messages in the footer status.
+  // the naming preview, the channels as a table under a quiet Channels head, and what the last button did: up to four
+  // buttons leave the footer no room for it.
   async function openManager() {
     const h = HOST, p = h.project();
     let isCurrent = WaffleProjectSession.capture(h, {document:true, object:false});
@@ -63,13 +71,14 @@ globalThis.WaffleMultichannelUI = (() => {
     const dRow = K.propRow("Number width", digits);
     const form = el("div"), preview = el("p"), roomsNote = el("p", "Design › Update PCB document creates a room for each channel.");
     form.append(namingRow, tRow, dRow);
-    const channelsBody = el("div");
-    let d = null, message = "";
+    const channelsBody = el("div"), answer = el("div");
+    answer.hidden = true; answer.setAttribute("role", "status");
+    function say(o) {answer.replaceChildren(K.notice(o)); answer.hidden = false;}
     function current() {return {...h.project(), multichannel:{naming:state.naming, template:state.template, digits:state.digits}};}
     function paint() {
       let list = [], insts = [];
       const cp = current();
-      try {insts = decorate(cp, H().instances(cp).instances); list = channels(cp, insts);} catch (e) {message = e.message;}
+      try {insts = decorate(cp, H().instances(cp).instances); list = channels(cp, insts);} catch (e) {say({tone:"danger", text:e.message});}
       const inlineList = inlineChannels(cp);
       const inlineOnly = !list.length && inlineList.length > 0;
       form.hidden = inlineOnly;
@@ -84,7 +93,6 @@ globalThis.WaffleMultichannelUI = (() => {
         : inlineOnly ? plural(inlineList.length, "channel") + " active (" + inlineList.slice(0, 4).map(x => x.channel.label).join(", ") + (inlineList.length > 4 ? ", …" : "") + ")." : "";
       preview.hidden = !preview.textContent;
       applyNaming.button.hidden = syncBoard.button.hidden = inlineOnly;
-      d?.update({status:message});
       const board = boardOf();
       if (!list.length && !inlineList.length) {channelsBody.replaceChildren(K.empty({text:"This project has no channels. Give a sheet symbol a Repeat(CH,1,4) designator, point several sheet symbols at one sheet, or use Edit › Repeat as channels."})); return;}
       const table = el("table", null, "ui-table"), head = el("tr"), body = el("tbody"), thead = el("thead");
@@ -107,15 +115,18 @@ globalThis.WaffleMultichannelUI = (() => {
     naming.onchange = () => {state.naming = naming.value; paint();};
     template.oninput = () => {if (/\{(ref|num|num0)\}/.test(template.value)) {state.template = template.value; paint();}};
     digits.onchange = () => {state.digits = +digits.value; paint();};
-    const report = text => {message = text; paint();};
-    // Reports what a button did, or why it could not.
-    const press = work => {try {report(work() ?? message);} catch (e) {report(e.message);}};
+    // Says what a button did, or why it could not.
+    const press = work => {
+      let said;
+      try {said = work();} catch (e) {said = {tone:"danger", text:e.message};}
+      paint(); say(said);
+    };
     const applyNaming = {label:"Apply naming", run:() => {
       if (!isCurrent()) return;
       const touched = [{fields:["multichannel"]}];
       press(() => {
         A().editOrThrow(h, () => {store(h.project(), state); renameChannels(h.project(), "*", touched);}, undefined, () => touched);
-        return "Channel naming saved; board designators follow it.";
+        return {tone:"success", text:"Channel naming saved; board designators follow it."};
       });
       return false;
     }};
@@ -125,7 +136,8 @@ globalThis.WaffleMultichannelUI = (() => {
         if (JSON.stringify(settings(h.project())) !== JSON.stringify({...settings(h.project()), ...state})) A().editOrThrow(h, () => store(h.project(), state), undefined, [{fields:["multichannel"]}]);
         try {
           const plan = runSync();
-          return plan && syncSummary(plan) + (plan.issues.length ? " " + plan.issues.slice(0, 3).join(" ") : "");
+          if (!plan.channels) return {tone:"warning", text:"This project has no channels to update the board from."};
+          return {tone:plan.issues.length ? "warning" : "success", text:syncSummary(plan), items:plan.issues.slice(0, 3)};
         } finally {isCurrent = WaffleProjectSession.capture(h, {document:true, object:false});} // Sync can select this project's board. Subsequent actions belong to it.
       });
       return false;
@@ -134,7 +146,7 @@ globalThis.WaffleMultichannelUI = (() => {
     if (board && R().list(board).length) actions.unshift({label:"Copy room formats…", role:"utility", run:() => {
       queueMicrotask(async () => {if (!isCurrent()) return; await h.selectDocument(board.id); h.act("room-replicate");});
     }});
-    d = WaffleShell.dialog({title:"Multichannel", labelWidth:120, body:[form, preview, roomsNote, K.section("Channels", {quiet:true}, channelsBody)], actions});
+    const d = WaffleShell.dialog({title:"Multichannel", labelWidth:120, body:[form, preview, roomsNote, K.section("Channels", {quiet:true}, channelsBody), answer], actions});
     paint();
     return d;
   }
@@ -205,7 +217,7 @@ globalThis.WaffleMultichannelUI = (() => {
     globalThis.WaffleShell?.adoptDialog?.(d, {title:d.firstElementChild, body:[form,targetsBox,opts,report], actions});
     targets(); d.showModal();
   }
-  const ACTIONS = {"multichannel":() => openManager(), "mc-sync":() => runSync(), "room-replicate":() => openReplicate()};
+  const ACTIONS = {"multichannel":() => openManager(), "mc-sync":() => syncCommand(), "room-replicate":() => openReplicate()};
   function install(host) {
     HOST = host;
     for (const [a, f] of Object.entries(ACTIONS)) host.registerAction(a, () => {try {f();} catch (e) {host.info(e.message);}});
