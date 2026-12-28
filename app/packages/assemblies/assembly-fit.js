@@ -753,7 +753,34 @@ globalThis.WaffleAssemblyFit = (() => {
     const view = open(product, children, {variant}), stage = stageOf(view, modelMesh), whole = {origin: [0, 0, 0], axis: [0, 0, 1], refDir: [1, 0, 0], matrix: IDENTITY};
     return stage.placedParts.map(({p, shape, M}) => partBodyEntry(p, shape, M, whole));
   }
-  // The cables and placed loose parts as parts of a WaffleSTEP model, for the 3D view and a product file: parts have the ID and the name of the run
+  // W9: Build 3D prism segments for a table cable run between its plugged endpoints.
+  function tableCableBodies(stage, whole) {
+    const {view, matrices} = stage, out = [], ring = [[-0.75, -0.5], [0.75, -0.5], [0.75, 0.5], [-0.75, 0.5]];
+    const loop = ring.map((a, i) => ({a, b: ring[(i + 1) % 4]}));
+    for (const {run, cable, plugs} of S.cables(view.flat.product, view.flat.children).filter(({cable: c}) => c.kind === "table")) {
+      const on = plugs.filter(p => p.plug && !p.reason && matrices.has(p.instance)), parts = [];
+      const pushSeg = (u, v) => {
+        const d = sub(v, u), len = Math.hypot(...d);
+        if (!(len > 0.2)) return;
+        const M = frameMatrix(u, orthoBasis(norm(d), null)), n = parts.length + 1;
+        parts.push({id: run.id, ref: run.name, value: "", name: cable.name, source: "cable", side: "Top", kind: "strip", color: COLOR.strip,
+          body: {loops: [loop], z0: 0, z1: len}, matrix: M, placement: {origin: M.slice(12, 15), axis: M.slice(8, 11), refDir: M.slice(0, 3), matrix: M},
+          ownerPlacement: whole, bodyName: "Cable (" + n + ")", bodyRecord: "cable-" + n});
+      };
+      for (let i = 1; i < on.length; i++) {
+        const a = endPointOf(view, matrices, on[i - 1].instance, on[i - 1].interface, [], "a"), b = endPointOf(view, matrices, on[i].instance, on[i].interface, [], "b");
+        if (!a || !b) continue;
+        const lift = Math.min(3, Math.hypot(...sub(b.p, a.p)) * 0.25);
+        if (lift > 0.5) {
+          const qA = add3(a.p, scale(lift, a.n)), qB = add3(b.p, scale(lift, b.n));
+          pushSeg(a.p, qA); pushSeg(qA, qB); pushSeg(qB, b.p);
+        } else pushSeg(a.p, b.p);
+      }
+      if (parts.length) out.push({run: run.id, cable: cable.id, name: run.name, kind: "table", parts});
+    }
+    return out;
+  }
+  // The cables (flat and table) and placed loose parts as parts of a WaffleSTEP model, for the 3D view and a product file: parts have the ID and the name of the run
   // (or loose part), and one ownerPlacement, so that a STEP file has one product for each installed cable or placed loose part.
   function cableBodies(product, children, {variant, modelMesh} = {}) {
     const view = open(product, children, {variant});
@@ -772,7 +799,18 @@ globalThis.WaffleAssemblyFit = (() => {
       }
       return {run: run.id, cable: cable.id, name: run.name, parts};
     });
-    return [...cableList, ...stage.placedParts.map(({p, shape, M}) => partBodyEntry(p, shape, M, whole))];
+    const tableList = view.runs.size ? tableCableBodies(stage, whole) : [];
+    return [...cableList, ...tableList, ...stage.placedParts.map(({p, shape, M}) => partBodyEntry(p, shape, M, whole))];
+  }
+  // Tessellated meshes for all placed cables (flat and table) and W8 loose parts, for the 3D view.
+  function cableMeshes(product, children, {variant, modelMesh} = {}) {
+    const groups = cableBodies(product, children, {variant, modelMesh}), raw = groups.flatMap(g => g.parts);
+    if (!raw.length) return {parts: []};
+    const meshed = G.WaffleSTEP.mesh({board: {bodies: []}, parts: raw, layers: []}, {tolerance: C.CHORD});
+    return {parts: meshed.parts.map((p, i) => {
+      const orig = raw[i];
+      return {...p, id: orig.id, ref: orig.ref, name: orig.name, kind: orig.kind, source: orig.source, color: orig.color, matrix: Float32Array.from(orig.matrix)};
+    })};
   }
 
   // W9b: Straight-line length and obstacle clearance check shared by loose leads (harness.length) and table cables (along).
@@ -1247,20 +1285,60 @@ globalThis.WaffleAssemblyFit = (() => {
       findings: S.folded(view, findings, false).sort((a, b) => (rank[a.severity] ?? 9) - (rank[b.severity] ?? 9) || UNCHECKED.indexOf(a.reason) - UNCHECKED.indexOf(b.reason) || order(a.key, b.key))};
   }
 
-  function meshes(product, children, {child, pcb, variant = null, modelMesh} = {}) {
+  function enclosureMeshParts(enc) {
+    if (!enc) return [];
+    const color = [0.62, 0.66, 0.72], name = enc.name || "Enclosure";
+    if (enc.parts?.length) {
+      const M = Float32Array.from(enc.matrix || IDENTITY);
+      return enc.parts.map((g, i) => ({name: name + (enc.parts.length > 1 ? " " + (i + 1) : ""), kind: "enclosure", color, opacity: 0.35, matrix: M, positions: g.positions, normals: g.normals, indices: g.indices}));
+    }
+    if (!enc.tris?.length) return [];
+    const T = enc.tris, nTris = T.length / 9, P = new Float32Array(nTris * 9), N = new Float32Array(nTris * 9), I = new Uint32Array(nTris * 3);
+    for (let t = 0; t < nTris; t++) {
+      const o = t * 9, ax = T[o], ay = T[o + 1], az = T[o + 2], bx = T[o + 3] - ax, by = T[o + 4] - ay, bz = T[o + 5] - az, cx = T[o + 6] - ax, cy = T[o + 7] - ay, cz = T[o + 8] - az;
+      const nx = by * cz - bz * cy, ny = bz * cx - bx * cz, nz = bx * cy - by * cx, l = Math.hypot(nx, ny, nz) || 1;
+      for (let v = 0; v < 3; v++) {
+        const k = o + v * 3;
+        P[k] = T[k]; P[k + 1] = T[k + 1]; P[k + 2] = T[k + 2];
+        N[k] = nx / l; N[k + 1] = ny / l; N[k + 2] = nz / l;
+        I[t * 3 + v] = t * 3 + v;
+      }
+    }
+    return [{name, kind: "enclosure", color, opacity: 0.35, matrix: Float32Array.from(IDENTITY), positions: P, normals: N, indices: I}];
+  }
+  function resolveChildBoard(product, children, child, pcb) {
     const view = open(product, children, {variant: null, all: true});
     const src = [...view.sources.values()].find(s => s.key === child && (pcb == null || s.pcb === pcb)) || [...view.sources.values()].find(s => s.key === child);
-    if (!src) fail("There is no board " + child + " in this product.");
-    const loaded = children.get(src.key);
-    if (!loaded?.owner) fail(loaded?.text || src.name + " has not been read.");
-    const design = S.designAt(children, loaded, src.revision), boardId = pcb ?? src.pcb;
-    const doc = design.documents.find(d => d.kind === "pcb" && d.id === boardId) || fail(src.name + " has no board " + boardId + ".");
-    const defs = defsOf(design), fold = foldStateOf(doc, defs);
-    const model = G.WaffleSTEP.model(design, doc, {holes: true, vias: false, copper: false, silk: false, instead: true, deferBodyModels: true, deferNativeModels: true, fold: fold.ok && fold.folded ? 1 : 0, variant});
-    const mesh = G.WaffleSTEP.mesh(model, {tolerance: C.CHORD, ...(modelMesh && {modelMesh})});
-    return {parts: mesh.parts, folded: !!(fold.ok && fold.folded)};
+    const loaded = children.get(src ? src.key : child);
+    if (!loaded?.owner) fail(loaded?.text || (src?.name || child) + " has not been read.");
+    let revision = src?.revision;
+    if (!revision) {
+      const suffix = String(child).slice(String(child).indexOf("@") + 1);
+      const entry = loaded.owner.revisions?.find(r => r.root === suffix);
+      revision = entry ? {id: entry.id, root: entry.root, letter: entry.letter} : "working";
+    }
+    const design = S.designAt(children, loaded, revision), boardId = pcb ?? src?.pcb ?? design.documents.find(d => d.kind === "pcb")?.id;
+    const doc = design.documents.find(d => d.kind === "pcb" && d.id === boardId) || fail((src?.name || loaded.owner.name) + " has no board " + boardId + ".");
+    return {design, doc};
+  }
+  function boardWalls(p) {
+    if (p.kind !== "board" || p.walls) return p;
+    const n = p.normals.length / 3, walls = new Float32Array(n);
+    for (let v = 0; v < n; v++) walls[v] = Math.abs(p.normals[v * 3 + 2]) < 0.5 ? 1 : 0;
+    return {...p, walls};
+  }
+  function meshes(product, children, {child, pcb, variant = null, modelMesh} = {}) {
+    const {design, doc} = resolveChildBoard(product, children, child, pcb);
+    const defs = defsOf(design), fold = foldStateOf(doc, defs), isFolded = !!(fold.ok && fold.folded);
+    const resolveMesh = modelMesh || (assetOrText => typeof assetOrText === "string" ? G.WaffleSTEPImport?.ensure(assetOrText) : G.WafflePartModels?.shape(assetOrText));
+    const model = G.WaffleSTEP.model(design, doc, {holes: true, vias: false, copper: false, silk: false, instead: true, deferBodyModels: true, deferNativeModels: true, fold: 0, variant});
+    const meshed = G.WaffleSTEP.mesh(model, {tolerance: C.CHORD, modelMesh: resolveMesh});
+    const parts = isFolded ? FF.fold(meshed.parts, {doc, defs, t: 1}) : meshed.parts.map(boardWalls);
+    const enc = C.resolveEnclosure(doc).enc;
+    if (enc) parts.push(...enclosureMeshParts(enc));
+    return {parts, folded: isFolded, color: model.board.color, thickness: model.board.thickness, hasEnclosure: !!enc};
   }
 
-  return Object.freeze({poses, seat, clearance, cables, cableBodies, partBodies, meshes, evaluateJoint, proposeJoint});
+  return Object.freeze({poses, seat, clearance, cables, cableBodies, cableMeshes, partBodies, meshes, evaluateJoint, proposeJoint});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAssemblyFit;
