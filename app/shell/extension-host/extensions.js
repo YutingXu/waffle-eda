@@ -2341,7 +2341,7 @@ globalThis.WaffleExtensions = (() => {
 
   // ------------------------------------------------------------ consent UI
   // Install or activate: one checkbox row per permission (its sentence, its id, its kind), each ticked unless it
-  // writes to the design directly, reaches the network or runs a program. Install is never the Enter default, and
+  // writes to the design directly, reaches the network or runs a program. Enter in a permission's row does not install, and
   // Escape, Cancel or pausing every extension grants nothing.
   async function consent(r) {
     const K = await kit(), m = r.manifest, verb = r.kind === "install" ? "Install" : "Allow";
@@ -2362,7 +2362,7 @@ globalThis.WaffleExtensions = (() => {
       body: [intro, r.developer && el("p", "Developer mode: loaded unpacked from a folder you chose. This load is pinned to " + r.developer.slice(0, 23) + "…; it runs in the same sandbox."),
         ...(boxes.length ? boxes.map(([, row]) => row) : [el("p", "No permissions. It cannot read or change the design.", "ui-section-note")]),
         el("p", "Extensions run in a sandbox with no access to your files, the network or the editor beyond these permissions. You can change them later in Tools › Extensions.", "ui-section-note")],
-      actions: [{label: "Cancel", role: "dismiss", focus: !boxes.length}, {label: verb, role: "primary", default: false, run: () => {
+      actions: [{label: "Cancel", role: "dismiss"}, {label: verb, role: "primary", default: false, run: () => {
         grants = {};
         for (const [perm, row] of boxes) if (row.querySelector("input").checked) grants[perm] = true; else if (perm !== "write:edits") grants[perm] = false;
       }}]});

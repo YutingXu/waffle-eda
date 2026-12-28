@@ -356,6 +356,20 @@ globalThis.WaffleUI = (() => {
       heading.tabIndex = -1;
       return heading;
     };
+    // An action that prepares its result first opens with the primary unavailable, so focus waits on the dismiss. It
+    // moves on to the primary once that can be pressed, unless the person has moved it meanwhile.
+    const focusStart = () => {
+      const target = startPoint(), primary = actions.find(action => has(action, "primary"));
+      target.focus({preventScroll:true});
+      if (target !== dismiss?.button || !primary?.button.disabled || primary.variant === "danger" || primary.default === false) return;
+      const wait = new (winOf(d).MutationObserver)(() => {
+        if (!available(primary.button)) return;
+        wait.disconnect();
+        if (targetDoc.activeElement === target) primary.button.focus({preventScroll:true});
+      });
+      wait.observe(primary.button, {attributes:true, attributeFilter:["disabled"]});
+      d.addEventListener("focusin", event => { if (event.target !== target) wait.disconnect(); });
+    };
     // While a run is busy, its held buttons are inert; release lets them go once it settles or is stopped.
     const hold = b => { if (running?.busy && !b.inert) { b.inert = true; running.held.add(b); } };
     const release = run => {
@@ -406,7 +420,7 @@ globalThis.WaffleUI = (() => {
             } finally {
               release(run);
               // Only restore lost focus. A modeless action can finish while the user works on the canvas.
-              if (d.open && targetDoc.activeElement === targetDoc.body) (b.isConnected ? b : startPoint()).focus({preventScroll:true});
+              if (d.open && targetDoc.activeElement === targetDoc.body) { if (b.isConnected) b.focus({preventScroll:true}); else focusStart(); }
             }
             if (stopped()) return;
             if (outcome === false && !d.open && statusText() !== run.before) notice(statusText());
@@ -520,7 +534,7 @@ globalThis.WaffleUI = (() => {
       if (nextBadges !== undefined) marks = toMarks(nextBadges);
       if (headChanged || !!closer !== wantsCloser()) renderHead();
       if (inside && d.contains(active)) { if (targetDoc.activeElement !== active) active.focus({preventScroll:true}); }
-      else if (inside) startPoint().focus({preventScroll:true});
+      else if (inside) focusStart();
       return d;
     };
 
@@ -547,8 +561,8 @@ globalThis.WaffleUI = (() => {
     if (initialFocus && !footer.contains(initialFocus)) initialFocus.autofocus = true;
     openDialog(d, {title:heading, modeless, body:banded ? [region] : parts, actions:footer, sheet:size === "small", scope, onClose:settle});
     const opened = targetDoc.activeElement;
-    if (!available(initialFocus)) initialFocus = inBody(opened) && available(opened) ? chosenOf(opened) : startPoint();
-    initialFocus.focus({preventScroll:true});
+    if (!available(initialFocus)) initialFocus = inBody(opened) && available(opened) ? chosenOf(opened) : null;
+    if (initialFocus) initialFocus.focus({preventScroll:true}); else focusStart();
     // Before the first frame, once the caller has filled it.
     if (place) G.WaffleLazy.need("WaffleLayer").then(layer => { if (d.open) layer.placed(d, place); });
     return d;

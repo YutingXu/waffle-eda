@@ -98,6 +98,21 @@ module.exports = async function uiKit(browser) {
       assert.ok(await focused(confirm.getByRole("button", {name:"Cancel"})));
       await confirm.getByRole("button", {name:"Cancel"}).click();
       assert.equal(await page.evaluate(() => window.kit.done), "Cancel");
+      // A primary that is unavailable at opening (an export being prepared) takes the focus from the dismiss once it is
+      // ready, so Enter presses the blue button; not when the person has moved, and never one that destroys something.
+      for (const [name, primary, moved, expected] of [["ready", {}, false, "Export"], ["moved", {}, true, "Cancel"],
+        ["final", {variant:"danger"}, false, "Cancel"], ["no default", {default:false}, false, "Cancel"]]) {
+        await page.evaluate(primary => {
+          window.late = {label:"Export", role:"primary", disabled:true, ...primary};
+          window.kit = WaffleShell.dialog({title:"Export project", actions:[{label:"Preview", role:"utility"}, {label:"Cancel", role:"dismiss"}, window.late]});
+        }, primary);
+        const late = page.getByRole("dialog", {name:"Export project"});
+        assert.ok(await focused(late.getByRole("button", {name:"Cancel"})), name + ": the focus waits on Cancel");
+        if (moved) { await page.keyboard.press("Shift+Tab"); await page.keyboard.press("Tab"); }
+        await page.evaluate(async () => { window.late.button.disabled = false; await null; });
+        await page.keyboard.press("Enter");
+        assert.equal(await page.evaluate(() => window.kit.done), expected, name + ": what Enter answers");
+      }
       if (platform === "MacIntel") {
         await page.locator('dialog.sp-dialog[open] [data-start-action="demo"]').click();
         await page.locator("#doc-name", {hasText:"Sensor board"}).waitFor();
