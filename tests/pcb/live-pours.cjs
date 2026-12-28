@@ -616,6 +616,16 @@ async function refillStarts() {
   for (let k = 0; k < 3; k++) { H.edit(() => { via.x += .3; }); await wait(60); }
   await until(() => settled() && !tiles.full && !PP.stale(board, defs).length, "slow tiles and the refill end", {attempts:2000});
   assert.equal(tiles.patches.size, 0, "no patch stays over the exact copper");
+  // A second edit chained onto a pass whose 250 ms hold already expired gets a fresh hold of its own.
+  await ready();
+  tiles.worker = slowTiles(280);
+  H.edit(() => { via.x += .3; });
+  await until(() => tiles.busy && F.stats().holds.length > 0, "first slow pass holds follow");
+  await until(() => F.stats().holds.length === 0, "its 250 ms hold expired while still busy", {attempts:400});
+  assert.equal(tiles.busy, true, "still solving the first pass");
+  H.edit(() => { via.x -= .3; });
+  await until(() => F.stats().holds.length > 0, "the chained second pass acquires a fresh hold", {attempts:200});
+  await until(() => settled() && !tiles.full && !PP.stale(board, defs).length, "both slow passes settle", {attempts:2000});
   tiles.worker = worker;
   PP.tiles.reset();
 
@@ -630,6 +640,8 @@ async function refillStarts() {
   show(sheet);
   await until(() => !PP.live.busy, "the refill stops when its board is left");
   assert.ok(PP.stale(board, defs).length, "and leaves the board stale");
+  assert.equal(F.state("refill", board), "old", "a stopped refill is not marked current");
+  assert.equal(ran.filter(k => k === "refill").length, 1, "leaving mid-refill does not start a second pass");
   show(board);
   await current("the board is shown again after its refill stopped");
 
@@ -687,6 +699,38 @@ async function refillStarts() {
   assert.ok(saving, "Save waits for the refill of the board just left");
   await saving;
   assert.deepEqual(PP.stale(board, defs, {project:H.project()}), [], "and stores its copper");
+
+  // Editing a sheet does not leave live.unplanned stuck true.
+  show(board);
+  await ready();
+  show(sheet);
+  H.edit(() => { sheet.name = "Edited sheet"; });
+  await wait(30);
+  assert.equal(live.unplanned, false, "a sheet edit clears live.unplanned");
+  show(board);
+
+  // Two boards: editing board, switching to another board, then saving the whole project (or only board) refills board.
+  const other = A.sheet("pcb", "Other");
+  other.outline = rect(0, 0, 20, 20);
+  other.items = [PP.make(rect(1, 1, 19, 19), {net:"GND", layer:"Top", pourIndex:0})];
+  PP.apply(other, defs, {project:H.project()});
+  H.project().documents.push(other);
+  await ready();
+  move();
+  show(other);
+  const wholeSave = PP.live.pendingSave();
+  assert.ok(wholeSave, "whole-project Save waits for the board just edited");
+  await wholeSave;
+  assert.deepEqual(PP.stale(board, defs, {project:H.project()}), [], "the edited board's copper is stored");
+  show(board);
+  await ready();
+  move();
+  show(other);
+  const onlySave = PP.live.pendingSave(undefined, [board.id]);
+  assert.ok(onlySave, "partial Save naming the left board waits for its refill");
+  await onlySave;
+  assert.deepEqual(PP.stale(board, defs, {project:H.project()}), [], "partial Save stores the left board's copper");
+  show(board);
 }
 
 // A Save and outputs that wait for copper look again when something happened to it, and never by the clock.
@@ -886,6 +930,28 @@ async function pooled() {
     filled();
     await next;
     assert.equal(shownJobs.length, shown + 2);
+  }
+  // A cancelled Repour All in live mode lets the live refill resume; a committed one does not spuriously queue one.
+  {
+    const b = board(), host = editor(b.p, b.defs, {emitChanges:false});
+    PP.apply(b.d, b.defs, {project:b.p});
+    PP.live.reset(); PP.live.setMode("live"); WaffleFollowHost.attach(host); PP.live.attach(host);
+    PP.reuse.clear();
+    const hold = WaffleFollow.hold("derive", {owner:"test", reason:"observe pending"});
+    const via = b.d.items.find(i => i.kind === "via"); if (via) via.x += 0.5; else b.d.items.find(i => i.kind === "track").points[0][0] += 0.5;
+    let release;
+    gate = new Promise(resolve => { release = resolve; });
+    const cancelled = WafflePolygonPourUI.command("repour", {project:b.p, doc:b.d, defs:b.defs, edit:host.edit, info:host.info});
+    await until(() => pool.active, "Repour All in live mode reached the solver");
+    shownJobs[0].job.cancel();
+    await cancelled;
+    release(); gate = null;
+    await until(() => !pool.active, "cancelled jobs drained");
+    assert.equal(WaffleFollow.pending("refill", b.d), true, "a cancelled Repour All hands stale pours back to live refill");
+    WaffleFollow.cancel("refill");
+    await PP.repour(b.d, b.defs, {project:b.p}, host.edit, host.info);
+    assert.equal(WaffleFollow.pending("refill", b.d), false, "a committed Repour All does not spuriously schedule a refill");
+    hold();
   }
   // A new draft can reuse the project and the board. It must never inherit a pending repour.
   {

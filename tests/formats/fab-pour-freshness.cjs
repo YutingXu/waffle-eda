@@ -215,6 +215,8 @@ require("../support/async-suite.cjs")(() => (async () => {
     d = await F.open(ctx);
     // An export that waits long shows the fill in the footer. Its Cancel ends the fill and the export, not the dialog.
     const cancelled = press(d, "Export fab ZIP");
+    await wait(5);
+    assert.match(d.querySelector(".ui-status-text")?.textContent || "", /Filling copper pours/, "footer keeps the fill message before the spinner arrives");
     for (let i = 0; i < 5000 && !d.querySelector(".ui-foot-job"); i++) await wait(1);
     assert.equal(d.querySelector(".ui-foot-job").textContent, "Filling copper poursCancel"); // (one pour: no count)
     dom.button(d.querySelector(".ui-foot-job"), "Cancel").click();
