@@ -2823,6 +2823,16 @@ async function builderFrames(browser, platform) {
       await page.keyboard.press("Enter");
       assert.equal(await done(), "Save", platform + " Enter presses the primary from " + (at || "the start"));
     }
+    // A dialog that starts in a radio group starts on the chosen option, built by the shell or by hand, so Space changes nothing.
+    assert.deepEqual(await page.evaluate(() => [body => WaffleShell.dialog({title:"Scope", body, actions:[{label:"Apply", role:"primary"}]}), body => {
+      const d = document.createElement("dialog"), title = document.createElement("h2");
+      title.textContent = "Scope"; d.append(title, ...body); WaffleShell.openDialog(d);
+      return d;
+    }].map(open => {
+      const d = open([WaffleUIKit.radioGroup([["automatic", "Automatic"], ["global", "Global"]], {value:"global", label:"Scope"})]), at = document.activeElement.value;
+      d.close();
+      return at;
+    })), ["global", "global"], platform + " a dialog starts on the chosen option of its first radio group");
     // The shell's yes/no question follows it too, and never presses a red answer.
     for (const [danger, want] of [[false, true], [true, false]]) {
       await page.evaluate(danger => { window.asked = WaffleShell.confirm("The design changes.", {title:"Apply the merge?", danger}); }, danger);

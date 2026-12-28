@@ -15,6 +15,9 @@ globalThis.WaffleUI = (() => {
   const focusableFromMarkup = n => !n.matches(":disabled")
     && !n.closest("[hidden],[inert],[aria-hidden=true],details:not([open]) > :not(summary)");
   const available = n => visible(n) && focusableFromMarkup(n);
+  // The option of a radio group that the keyboard enters it by: the chosen one, else the one given.
+  const chosenOf = n => n?.type === "radio" && n.name && [...n.getRootNode().querySelectorAll("input[type=radio]:checked")]
+    .find(other => other.name === n.name && other.form === n.form && available(other)) || n;
   // Whether a section is open to the user: one that a click closes keeps `open` until it has faded out (motion.js).
   const disclosed = details => details.open && !details.classList.contains("ui-detail-closing");
   const dialogOptions = new WeakMap();
@@ -340,14 +343,14 @@ globalThis.WaffleUI = (() => {
       return !!info;
     };
     const inBody = n => !!n && (banded ? region.contains(n) : parts.some(part => part === n || part.contains?.(n)));
-    // Where focus starts when the caller names none: the action marked focus, the first control in the body, then the
-    // primary (the dismiss when the primary is destructive); never a utility. So Enter presses the button that looks
-    // chosen, and never one that destroys something.
+    // Where focus starts when the caller names none: the action marked focus, the first control in the body (the chosen
+    // option of a radio group), then the primary (the dismiss when the primary is destructive); never a utility. So
+    // Enter presses the button that looks chosen, and never one that destroys something.
     const marked = () => actions.find(action => action.focus)?.button;
     const startPoint = () => {
       const fields = (banded ? [region] : parts).flatMap(part => part.matches?.(FOCUSABLE) ? [part] : [...(part.querySelectorAll?.(FOCUSABLE) || [])]);
       const primary = actions.find(action => has(action, "primary")), destructive = primary?.variant === "danger";
-      const target = [marked(), fields.find(n => n.tabIndex >= 0 && available(n)), !destructive && primary?.button, dismiss?.button,
+      const target = [marked(), chosenOf(fields.find(n => n.tabIndex >= 0 && available(n))), !destructive && primary?.button, dismiss?.button,
         ...actions.filter(action => action.variant !== "danger" && !has(action, "utility")).map(action => action.button)].find(available);
       if (target) return target;
       heading.tabIndex = -1;
@@ -544,7 +547,7 @@ globalThis.WaffleUI = (() => {
     if (initialFocus && !footer.contains(initialFocus)) initialFocus.autofocus = true;
     openDialog(d, {title:heading, modeless, body:banded ? [region] : parts, actions:footer, sheet:size === "small", scope, onClose:settle});
     const opened = targetDoc.activeElement;
-    if (!available(initialFocus)) initialFocus = inBody(opened) && available(opened) ? opened : startPoint();
+    if (!available(initialFocus)) initialFocus = inBody(opened) && available(opened) ? chosenOf(opened) : startPoint();
     initialFocus.focus({preventScroll:true});
     // Before the first frame, once the caller has filled it.
     if (place) G.WaffleLazy.need("WaffleLayer").then(layer => { if (d.open) layer.placed(d, place); });
@@ -605,8 +608,8 @@ globalThis.WaffleUI = (() => {
         }, {once:true});
         const preferredFocus = dialogOptions.get(dlg)?.initialFocus;
         const target = (typeof preferredFocus === "function" ? preferredFocus() : preferredFocus)
-          || dlg.querySelector("[data-ui-initial-focus]");
-        if (available(target)) target.focus({preventScroll:true});
+          || dlg.querySelector("[data-ui-initial-focus]") || chosenOf(event.target);
+        if (target !== event.target && available(target)) target.focus({preventScroll:true});
       };
       const onModalKey = event => {
         if (event.defaultPrevented || event.isComposing) return;
@@ -627,8 +630,7 @@ globalThis.WaffleUI = (() => {
         const tabbable = items.filter(node => {
           if (node.type !== "radio" || !node.name) return true;
           const group = items.filter(other => other.type === "radio" && other.name === node.name && other.form === node.form);
-          const entry = group.find(n => n.checked) || (group.includes(at) ? at : event.shiftKey ? group.at(-1) : group[0]);
-          return entry === node;
+          return chosenOf(group.includes(at) ? at : event.shiftKey ? group.at(-1) : group[0]) === node;
         });
         tabbable.sort((a, b) => (a.tabIndex || Infinity) - (b.tabIndex || Infinity));
         const first = tabbable[0], last = tabbable.at(-1);
