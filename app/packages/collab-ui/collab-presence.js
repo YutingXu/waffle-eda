@@ -453,7 +453,7 @@ globalThis.WaffleCollabPresence = (() => {
       : [lockTable(M, () => d.close()), el("p", "Locks live beside the project as small “.waffle-lock” files. Add “*.waffle-lock” to .gitignore in Git working copies.")];
     const lfs = lfsSection(K, () => d?.open);
     // The locks table lists every document, so the body can outgrow the plain frame. Enter in the name field saves it only.
-    d = openDialog({title: "Collaboration", frame: "banded", body: [nameRow(K), K.section("Document locks", {quiet: true}, ...locks), ...(lfs ? [lfs] : [])],
+    d = openDialog({title: "Collaboration", frame: "banded", body: [nameRow(K), K.section("Document locks", {}, ...locks), ...(lfs ? [lfs] : [])],
       actions: [{label: "Close", role: "primary", default: false}]});
   }
   // Git LFS locks: local status only until the user presses a button (the lock server is a network call).
@@ -488,7 +488,7 @@ globalThis.WaffleCollabPresence = (() => {
       server = "This contacts your Git LFS server (" + (s.remote || "the repository's remote") + ")."; path = s.path;
       for (const b of commands) b.hidden = false;
     });
-    return K.section("Git LFS locks", {quiet: true, actions: commands}, out);
+    return K.section("Git LFS locks", {actions: commands}, out);
   }
   function prefsPage(P) {
     P.on?.(PREF_ON, e => e.value === false ? L()?.disable() : L()?.enable());

@@ -1255,7 +1255,7 @@ async function migrationGaps(page) {
       const row = () => K.propRow("Change summary", K.field({value:"Rename", label:"Change summary"})), list = () => K.list([K.row({title:"R1"})], {label:"Parts"});
       res.bodyRhythm = {};
       for (const [name, body] of [["sectionRow", [sec(), row()]], ["rowSection", [row(), sec()]], ["sectionSection", [sec(), sec()]],
-        ["sectionList", [sec(), list()]], ["listSection", [list(), sec()]], ["rowRow", [row(), row()]]]) {
+        ["sectionList", [sec(), list()]], ["listSection", [list(), sec()]], ["rowRow", [row(), row()]], ["noticeCode", [K.notice({text:"Run this in a terminal:"}), K.codeBlock("waffle --version")]]]) {
         const d = WaffleShell.dialog({title:"Propose naming conventions", body, actions:[{label:"Close", role:"dismiss"}]});
         res.bodyRhythm[name] = r2(box(body[1]).top - box(body[0]).bottom); d.close();
       }
@@ -2176,7 +2176,7 @@ async function libraryParts(browser, touch) {
         height:{free:300, dockedOwn:true}, sizes:{compact:20, dot:8, check:14, mark:16}, stackedCaption:"none", popoverHead:[9, 200, 0, true, true], labelWidth:{popover:120, tool:160},
         dimmed:["0.45", "0.45"], wraps:true, icons:[true, true, true], update:["5 commits", "Draft", true, true], emptyMenu:{inMenu:true, menuClosed:true, dialogOpen:true},
         emptySub:{inSub:"Move to", subClosed:true, menuOpen:true, focus:"Move to", dialogOpen:true},
-        lead:{narrower:true, x:0, y:true}, bodyRhythm:{sectionRow:12, rowSection:12, sectionSection:12, sectionList:12, listSection:12, rowRow:0},
+        lead:{narrower:true, x:0, y:true}, bodyRhythm:{sectionRow:12, rowSection:12, sectionSection:12, sectionList:12, listSection:12, rowRow:0, noticeCode:12},
         menuTips:{hovered:tip, plainHover:"", sameHover:"", sameDescription:null, markedFocus:"", keyed:"Report (HTML) | " + tip, description:tip}},
         "the migrations' defects and options (items 14 and 18 to 32)");
     }

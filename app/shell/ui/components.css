@@ -1293,7 +1293,8 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
    The surface fixes its height; it scrolls. [class] lifts the rule to (0,2,0), so a hand-built dialog's legacy rule
    for every pre (0,1,1) cannot restyle it. In a property row's value the value lets it overflow, so its outdent is not
    clipped. */
-.ui-code-block[class] {box-sizing:border-box;margin:0 calc(-1 * var(--s-8));padding:var(--s-6) var(--s-8);overflow:auto;border-radius:var(--r-md);
+:where(.ui-code-block) {margin-block:0}
+.ui-code-block[class] {box-sizing:border-box;margin-inline:calc(-1 * var(--s-8));padding:var(--s-6) var(--s-8);overflow:auto;border-radius:var(--r-md);
   background:var(--soft);color:var(--ink);font:var(--fs-11)/var(--lh-loose) var(--mono);white-space:pre;tab-size:2}
 .ui-code-block[class][data-wrap] {white-space:pre-wrap;overflow-wrap:anywhere}
 :is(.ui-prop-row) > :is(.ui-prop-value):has(> .ui-code-block) {overflow:visible}

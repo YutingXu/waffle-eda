@@ -803,11 +803,9 @@ globalThis.WaffleGitPicker = (() => {
     const intro = K.el("p", null, "Once it is set up, Git uses record IDs to combine independent Waffle edits. Review competing changes in Project › Git › Resolve merge conflicts.");
     const close = [{label: "Close", role: "dismiss"}];
     if (!GIT.available()) {
-      const how = document.createDocumentFragment();
-      how.append("Open a project saved in a Git repository in the desktop app, or run this in a terminal:",
-        K.codeBlock("python3 native/git_head.py --install-merge-driver <repository folder>"));
       G.WaffleShell.dialog({title: "Set up the Waffle merge driver", labelWidth: 120,
-        body: [intro, K.notice({title: "Needs the desktop app.", text: how})], actions: close});
+        body: [intro, K.notice({title: "Needs the desktop app.", text: "Open a project saved in a Git repository in the desktop app, or run this in a terminal:"}),
+          K.codeBlock("python3 native/git_head.py --install-merge-driver <repository folder>")], actions: close});
       return;
     }
     // The exact files (mergeDriverPlan, read-only); Set up sends the plan back, so it writes only these.
