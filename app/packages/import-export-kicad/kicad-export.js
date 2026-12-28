@@ -6,7 +6,7 @@ if (!globalThis.WaffleMaskOpenings && typeof require === "function") require("..
 if (!globalThis.WaffleFlexTransfer && typeof require === "function") require("../pcb-stackup/flex-transfer.js");
 if (!globalThis.WaffleRigidFlex && typeof require === "function") require("../pcb-stackup/rigid-flex.js");
 globalThis.WaffleKiCad = (() => {
-  const A=Waffle, KR=globalThis.WaffleKiCadRecords, {fracture,arcThrough,lock,regionRings,notebook,model,placedModels,stacked,opening,onLayer,inRange}=globalThis.WaffleKiCadFootprint;
+  const A=Waffle, KR=globalThis.WaffleKiCadRecords, {fracture,arcThrough,lock,regionRings,notebook,model,placedModels,modelFolder,stacked,opening,onLayer,inRange}=globalThis.WaffleKiCadFootprint;
   const {uid,q,n,point,at,nameFor,symbolUuid,footprintId,signedArea,TECH_LAYERS:tech,isKiCadCopperLayer:isCu}=KR;
   const docFor=(p,d)=>typeof d==="string"?p.documents.find(v=>v.id===d):d;
   const standardLayer=raw=>KR.waffleLayerToKiCad(raw,{technical:false});
@@ -350,7 +350,7 @@ globalThis.WaffleKiCad = (() => {
     if(rules.length)out.files.push({ext:".kicad_dru",content:"(version 1)\n"+rules.join("\n")+"\n"});
     return out;
   }
-  function exportBoard(project,requested,observer){
+  function exportBoard(project,requested,observer,name=""){
     const doc=docFor(project,requested);if(doc?.kind!=="pcb")throw Error("Choose a PCB layout to export.");
     const defs=new Map(project.library.map(d=>[d.id,d])),notes=notebook(),nets=new Set(),inner=new Set(),users=new Set(),layers=new Set();
     const counts={footprints:0,components:0,standalonePads:0,pads:0,vias:0,segments:0,arcs:0,graphics:0,outlineEdges:0,zones:0,zoneFills:0,keepouts:0,teardrops:0,dimensions:0};
@@ -413,7 +413,9 @@ globalThis.WaffleKiCad = (() => {
     const kicadDefinition=def=>!!def&&(/\.kicad_(pcb|mod)$/i.test(def.sourceName||"")||def.source?.kind==="kicad-footprint");
     const R=globalThis.WaffleRules,ruleOf=(()=>{try{return R?.resolver?R.resolver(doc,{project}):null;}catch{return null;}})();
     const rule=(type,o)=>{try{return ruleOf?.(type,o)||null;}catch{return null;}};
-    const base=observer?.fileStem?.(doc)||nameFor(doc.name,""),design=designRules(doc,project,names.slice(1),base,observer);
+    const base=name||observer?.fileStem?.(doc)||nameFor(doc.name,""),design=designRules(doc,project,names.slice(1),base,observer);
+    // The files of the parts' 3D models go beside the board, unless the board's file alone is asked for.
+    const exported=observer?.primaryOnly?null:modelFolder(base,project,addNote);
     // Drawings on copper with a net have no KiCad graphic: they become tracks, or zones of exactly their copper (with tracks along a stroked outline).
     function netCopper(o,parent,l,key){
       const place=ring=>parent?ring.map(p=>A.world(p,parent)):ring;
@@ -620,7 +622,7 @@ globalThis.WaffleKiCad = (() => {
       addNote("Radial and angular dimensions (and dimensions on copper) export as plain lines, arrows and text.");
       return D.dimensionPrimitives(o).flatMap((p,i)=>graphic({...p,...(o.locked===true?{locked:true}:{})},null,key+"/dim/"+i));
     }
-    // The 3D models of a part by name: a board file holds no model. What it cannot place is in the notes and the report.
+    // The 3D models of a part by name: a board file holds none. What KiCad cannot place is in the notes and the report.
     // spun: the footprint is written half a turn round.
     function models3d(item,def,fp,spun){
       const {models,extruded,nameless,below}=placedModels(item,def,fp,doc,defs);
@@ -628,8 +630,11 @@ globalThis.WaffleKiCad = (() => {
       say("shapes","3D body","dropped","KiCad has no record for a 3D body that is drawn instead of read from a file.",extruded);
       say("nameless","3D body","dropped","A 3D model without a file name was left out.",nameless);
       say("below","3D body","dropped","A 3D model on the other side of the board than its part was left out.",below);
-      models.forEach((m,i)=>say(i,"3D model",m.asset?"approximated":"kept",m.asset?"The 3D model is named, but its file is not part of a KiCad board. KiCad shows it once the file is where the name says.":undefined));
-      return models.map(m=>model(spun?A.pcbMirror.halfTurn(m):m));
+      return models.map((m,i)=>{
+        const file=m.asset?exported?.place(m):m.file, there=file&&(m.asset||!file.startsWith("${KIPRJMOD}/"));
+        say(i,"3D model",there?"kept":"approximated",there?undefined:"The 3D model is named, but its file is not exported. KiCad shows it once the file is where the name says.");
+        return model({...spun?A.pcbMirror.halfTurn(m):m,file:file||m.file});
+      });
     }
     const usedRefs=new Set(doc.items.filter(i=>i.kind==="part").map(i=>i.ref.toUpperCase()));
     let freeIndex=0;
@@ -784,7 +789,7 @@ globalThis.WaffleKiCad = (() => {
     if(!stack&&doc.thickness==null)diagnostics.push("No layer stack is saved for this board, so the KiCad board uses the default stack thickness of "+n(defaultThickness)+" mm shown in the Layer Stack Manager. Save the stack there to export its layers.");
     if(!useStack&&innerCount>Math.max(maxInner,stackInner))diagnostics.push("An unused inner copper layer was included to make an even KiCad layer stack.");
     diagnostics.push(...notes.list());
-    return {name:base+".kicad_pcb",content,diagnostics,counts,files:design.files.map(f=>({name:base+f.ext,content:f.content}))};
+    return {name:base+".kicad_pcb",content,diagnostics,counts,files:[...design.files.map(f=>({name:base+f.ext,content:f.content})),...(exported?.files||[])]};
   }
   // A whole KiCad project: the board (or the first board) with its .kicad_pro and .kicad_dru,
   // and every schematic sheet. The root sheet is named after the project, as KiCad expects.
@@ -843,7 +848,7 @@ globalThis.WaffleKiCad = (() => {
     if(!board&&!sheets.length)throw Error("This project has no board or schematic to export.");
     const files=[],diagnostics=[],counts={};
     if(board){
-      const r=exportBoard(project,board,observer);observer?.written(board,base+".kicad_pcb",r);files.push({name:base+".kicad_pcb",content:r.content},...r.files.map(f=>({name:base+f.name.slice(nameFor(board.name,"").length),content:f.content})));
+      const r=exportBoard(project,board,observer,base);observer?.written(board,r.name,r);files.push({name:r.name,content:r.content},...r.files);
       diagnostics.push(...r.diagnostics.map(m=>board.name+": "+m));Object.assign(counts,r.counts);
     }
     if(!files.some(f=>f.name.endsWith(".kicad_pro")))files.push({name:base+".kicad_pro",content:JSON.stringify({meta:{filename:base+".kicad_pro",version:1},sheets:[],text_variables:{}},null,2)+"\n"});
@@ -865,7 +870,7 @@ globalThis.WaffleKiCad = (() => {
       diagnostics.push(...r.diagnostics.filter(m=>!/^Only the selected sheet is exported/.test(m)).map(m=>sheet.name+": "+m));
     }
     const out={name:base+"-kicad.zip",files,diagnostics:[...new Set(diagnostics)],counts};
-    if(!observer?.looseFiles&&globalThis.WaffleZip?.create)out.bytes=WaffleZip.create(files.map(f=>({name:base+"/"+f.name,data:f.content})));
+    if(!observer?.looseFiles&&globalThis.WaffleZip?.create)out.bytes=WaffleZip.create(files.map(f=>({name:base+"/"+f.name,data:f.bytes??f.content})));
     if (fidelity.length) out.fidelity=fidelity;
     return out;
   }

@@ -84,7 +84,9 @@ globalThis.WaffleSTEPSolids = (() => {
   }
   // brep(solid, name): the entity id of a solid. A solid is {loops, z0, z1} (a prism), {shells} (joined) or {poly}
   // (a polyhedron), with matrix (column-major 4x4) where it is written placed; faces() counts the faces written.
-  function writer({E, R, list, str, real, pt: ptW, dir: dirW, a2pAt: a2pAtW, xform, xdir}) {
+  // copy(model, by): a STEP model that was read (step-export.js readModel), with new ids: [{pd, rep, origin}], the products it shows.
+  // ids: {last(), skipTo(id), write(id, body)}, for entities that bring their own.
+  function writer({E, R, list, str, real, unit, pt: ptW, dir: dirW, a2pAt: a2pAtW, xform, xdir, ids}) {
     const Z = [0, 0, 1], NZ = [0, 0, -1], X = [1, 0, 0];
     let faceCount = 0;
     function brep(solid, name) {
@@ -184,7 +186,53 @@ globalThis.WaffleSTEPSolids = (() => {
       faceCount += faces.length;
       return E("MANIFOLD_SOLID_BREP(" + str(name) + "," + R(E("CLOSED_SHELL(''," + list(faces) + ")")) + ")");
     }
-    return {brep, faces: () => faceCount};
+    // by: how much larger the model is shown. Its lengths are then in a unit that much larger, so that every curve and surface scales.
+    function copy(data, by = 1) {
+      const off = ids.last(), ren = s => s.replace(/('(?:[^']|'')*')|#(\d+)/g, (all, q, d) => q ? q : "#" + (+d + off));
+      const origin = data.maxId + off + 1, shown = new Set(data.tops.map(t => t.rep));
+      ids.skipTo(origin);
+      const units = by === 1 ? null : scaledUnits(data, by, off);
+      for (const e of data.list) {
+        let body = ren(e.body);
+        if (shown.has(e.id)) body = data.parsed.get(e.id).type + "(" + reprArgs(body, "#" + origin) + ")"; // an origin placement among the items
+        if (units) body = body.replace(/GLOBAL_UNIT_ASSIGNED_CONTEXT\s*\([^)]*\)/g, all => all.replace(/#(\d+)/g, (ref, d) => units.has(+d) ? R(units.get(+d)) : ref));
+        ids.write(e.id + off, body);
+      }
+      ids.write(origin, "AXIS2_PLACEMENT_3D(''," + R(ptW(0, 0, 0)) + "," + R(dirW(Z)) + "," + R(dirW(X)) + ")");
+      return data.tops.map(({product, rep}) => ({pd: product + off, rep: rep + off, origin}));
+    }
+    // Each length unit of a model, by its new id -> the unit `by` times as large, measured in the SI unit below it.
+    function scaledUnits({parsed, list: rows}, by, off) {
+      const args = (e, type) => !e ? null : e.type === type ? e.args : e.complex?.find(p => p.type === type)?.args || null, units = new Map();
+      for (const {id} of rows) {
+        if (!args(parsed.get(id), "LENGTH_UNIT")) continue;
+        let base = id, factor = by;
+        for (let depth = 0; depth < 4; depth++) {
+          const measure = args(parsed.get(args(parsed.get(base), "CONVERSION_BASED_UNIT")?.[1]?.ref), "LENGTH_MEASURE_WITH_UNIT"), v = measure?.[0], value = typeof v === "number" ? v : v?.args?.[0];
+          if (!(value > 0) || !parsed.has(measure[1]?.ref)) break;
+          factor *= value; base = measure[1].ref;
+        }
+        const measured = E("LENGTH_MEASURE_WITH_UNIT(LENGTH_MEASURE(" + unit(factor) + ")," + R(base + off) + ")"), size = E("DIMENSIONAL_EXPONENTS(1.,0.,0.,0.,0.,0.,0.)");
+        units.set(id + off, E("(CONVERSION_BASED_UNIT('SCALED LENGTH'," + R(measured) + ")LENGTH_UNIT()NAMED_UNIT(" + R(size) + "))"));
+      }
+      return units;
+    }
+    // Rewrites the argument list of a representation entity body to include an extra item.
+    function reprArgs(body, extra) {
+      const p = body.indexOf("(");
+      let i = p + 1, depth = 0, k = 0, start = -1, end = -1;
+      for (; i < body.length; i++) {
+        const ch = body[i];
+        if (ch === "'") { i++; while (i < body.length && !(body[i] === "'" && body[i + 1] !== "'")) i += body[i] === "'" ? 2 : 1; continue; }
+        if (ch === "(") { depth++; if (depth === 1 && k === 1) start = i; }
+        else if (ch === ")") { if (depth === 1 && k === 1) end = i; depth--; if (depth < 0) break; }
+        else if (ch === "," && depth === 0) k++;
+      }
+      if (start < 0 || end < 0) throw Error("Unexpected representation layout in the component model.");
+      const inner = body.slice(start + 1, end).trim();
+      return body.slice(p + 1, start + 1) + (inner ? inner + "," : "") + extra + body.slice(end, body.lastIndexOf(")"));
+    }
+    return {brep, copy, faces: () => faceCount};
   }
   return Object.freeze({joined, writer});
 })();

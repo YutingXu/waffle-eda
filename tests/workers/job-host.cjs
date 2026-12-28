@@ -198,6 +198,16 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual(await Promise.all(four), ["The import was cancelled.", "slow", "The import was cancelled.", 8]);
     assert.ok(line.splice(0).every(error => error.name === "AbortError" && error.cancelled)); assert.equal(workers().length - at, 2, "the kept worker, and one for each place taken again");
     assert.equal(await asks(1, {signal: stop[0].signal}), "The import was cancelled."); line.pop();
+    // A place that comes free goes to who waited longest, also when another asks in the same turn; and one cancel of all
+    // starts nobody who waited.
+    const order = [], turns = {source: () => SOURCES.line, most: 1}, turn = (x, options) => H.ask("turn", x, options).catch(error => error.name);
+    J.kind({id: "turn", owner: "test", name: "import", record: "import", run: function* (x) { return yield {work: "add", input: () => { order.push(x); return {job: {x}}; }}; }, worker: turns});
+    const first = new AbortController(), held = [turn("hang", {signal: first.signal}), turn("a"), turn("b")];
+    await pause(100); first.abort(); held.push(turn("c"));
+    assert.deepEqual(await Promise.all(held), ["AbortError", "a", "b", "c"]); assert.deepEqual(order.splice(0), ["hang", "a", "b", "c"]);
+    const all = new AbortController(), begun = page.started.length, many = [0, 1, 2, 3, 4].map(() => turn("hang", {signal: all.signal}));
+    await pause(100); all.abort(); many.push(turn("d")); assert.deepEqual(await Promise.all(many), [...Array(5).fill("AbortError"), "d"]);
+    assert.deepEqual(order, ["hang", "d"]); assert.equal(page.started.length - begun, 2);
     // Silence fails a job at once, with no second try, and progress is no silence.
     const hangs = workers().length, seen = [];
     assert.equal(await asks("hang"), "The import stopped: its background worker gave no answer for 12 seconds. Nothing was changed. Try again.");

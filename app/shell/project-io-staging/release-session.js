@@ -69,10 +69,11 @@ globalThis.WaffleReleaseSession = (() => {
     const begin = body => {
       if (closed) throw Error("The release's session is closed.");
       current?.cancel();
-      return current = task(body);
+      // A 3D model of KiCad's folders that is another file by now is a change (WaffleRules.unrecorded).
+      return current = task(async x => { await globalThis.WaffleKiCadModels?.look(); return body(x); });
     };
     // All that the worker's copy holds of the open design: its edits, what changes without one (WaffleRules.unrecorded: a
-    // loaded enclosure or 3D model, adopted copper, the day, the language) and the user's settings.
+    // loaded enclosure or 3D model, a file of KiCad's model folders, adopted copper, the day, the language) and the user's settings.
     const state = () => {
       const H = WaffleNavHost, project = H.project();
       return JSON.stringify([H.projectEpoch?.(), H.authoredRevision?.(), H.revision?.(), project.activeVariant, WaffleTranslatorClient.userSettings(),
@@ -96,7 +97,7 @@ globalThis.WaffleReleaseSession = (() => {
       // The saved enclosures, which the checks and the DRC reports read (a check of its boards has them by now).
       await WaffleLazy.enclosures(project.documents);
       const M = WafflePartModels, folder = WaffleNavHost.folderProject();
-      const shapes = !!folder && (WaffleOutputJobs.translatorNeeds(set).some(id => M.writers.has(id)) || project.documents.some(d => d.kind === "pcb" && M.measured(project, d)));
+      const shapes = WaffleOutputJobs.translatorNeeds(set).some(id => M.writers.has(id)) || project.documents.some(d => d.kind === "pcb" && M.measured(project, d));
       const models = shapes && !(session && shaped && told === state()) ? await M.read(project, null, folder, {signal}) : [];
       signal.throwIfAborted();   // no worker for a release that is over
       const files = WaffleLazy.loadedFiles(), now = state();

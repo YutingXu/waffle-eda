@@ -17,8 +17,10 @@ globalThis.WaffleDRCFindings = (() => {
   // (Ring producers use (land - drill)/2 in mm. Equal lands give equal values without rounding. Stacked lands with
   // different measured rings, and separate footprint drills, keep their own rows.)
   const SPOTS = {annularRing: v => (v.subject?.padIndex ?? "") + "\u0001" + (v.subject?.ring ?? ""), viasUnderSmd: v => v.subject?.pad ?? "", acuteAngle: F.placeOf};
+  // One text can break these at several of its strokes, which are separate findings; a hint about the text says no more.
+  const legend = {spot: v => v.subject?.legendPrimitive ?? "", hides: "object"}, LEGEND = {silkToMask: legend, boardOutlineClearance: legend};
   const CHECKS = [
-    ...DRC_TYPES.map(type => ({id: "layout." + type, ...(NET_WIDE.has(type) && {netWide: true}), ...(SPOTS[type] ? {spot: SPOTS[type]} : {})})),
+    ...DRC_TYPES.map(type => ({id: "layout." + type, ...(NET_WIDE.has(type) && {netWide: true}), ...(SPOTS[type] ? {spot: SPOTS[type]} : LEGEND[type])})),
     ...["netAntennae", "courtyard", "obsoletePart", "componentArea"].map(id => ({id: "layout." + id})),
     // The Clearance findings of the poured copper check (drc-pours.js), which runs after a refill, in idle slices, and
     // before outputs. Its shorts, keep-out and board edge findings are under their own types above.
@@ -125,7 +127,7 @@ globalThis.WaffleDRCFindings = (() => {
       if (!G.WaffleRules || !F.mayTake(request.checks, "layout.")) return null;
       const result = env.drcOf(d, request.checks?.length ? {checkMode: "all"} : undefined), taken = type => F.takes(request.checks, "layout." + type);
       return {raw: result.violations, notes: G.WaffleRules.flexAsked(taken) ? result.flexNotes.map(n => d.name + ": " + n) : [], diagnostics: request.fab ? [] :
-        [...(result.complete === false && result.diagnostics || []), ...(result.unassessed || []).map(({text, ...x}) => ({...x, code: "unassessed", message: text}))]
+        [...(result.complete === false && result.diagnostics || []), ...(result.unassessed || []).map(({text, said, ...x}) => ({...x, code: "unassessed", message: text}))]
           .filter(x => taken(x.type) || x.type === "clearance" && taken("pourClearance")).map(x => ({...x, document_id: d.id}))};
     }});
   return Object.freeze({fromDRC, tally});

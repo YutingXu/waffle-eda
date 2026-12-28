@@ -59,7 +59,7 @@ async function open(browser) {
   page.setDefaultTimeout(8000);
   page.on("popup", p => p.close().catch(() => {}));
   page.on("dialog", d => d.dismiss().catch(() => {}));
-  await page.addInitScript(() => localStorage.setItem("atrium.prefs", JSON.stringify({format: "atrium-prefs", version: 1, values: {"general.efficiency": "always", "general.startPage": "never", "routing.livePours": false}})));
+  await page.addInitScript(() => localStorage.setItem("atrium.prefs", JSON.stringify({format: "atrium-prefs", version: 1, values: {"general.efficiency": "always", "general.startPage": "never", "pcb.livePours": "manual"}})));
   await page.goto(pathToFileURL(path.join(APP, "index.html")).href);
   await page.waitForFunction(() => globalThis.WaffleNavHost?.project?.());
   await page.evaluate(async ([DEFS, ITEMS, POINTS, TEXT]) => {

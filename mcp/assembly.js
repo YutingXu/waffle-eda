@@ -261,7 +261,7 @@ globalThis.WaffleAssemblyHeadless = (() => {
     lids = new Map();
     for (const {selected, flat: {model}} of reads) for (const {path, project, board} of selected) {
       const {source, pose} = model.instances.get(path[0]), key = own(model.sources.get(source).key), doc = project.documents.find(d => d.id === board), e = G.WaffleMCAD.peek(doc)?.enclosure;
-      if (pose) for (const ref of PM.wanted(project, [doc])) ask(key, ref, "shape");
+      if (pose) for (const ref of PM.wanted(project, [doc])) if (ref.sha256) ask(key, ref, "shape");
       if ((pose || release) && e?.digest && typeof e.text !== "string") {
         const row = {key, pcb: board, digest: e.digest}, at = Object.values(row).join(" ");
         enclosures.set(at, row);

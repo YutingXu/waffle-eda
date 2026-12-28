@@ -272,31 +272,39 @@ globalThis.WaffleBoardShape = (() => {
     if (shape.sig != null && typeof shape.sig !== "string") bad("signature");
     return shape;
   }
+  // The number of points and a hash of them at 0.1 µm. Read at each fresh(), so it makes no list.
+  const coordinate = [0];
   function signature(points) {
-    return (points?.length || 0) + ":" + WaffleGeometry.fnv1a((points || []).flatMap(p => p.map(v => Math.round(v * 1e4) | 0))).toString(16);
+    let h = WaffleGeometry.fnv1a([]);
+    for (const p of points || []) for (let i = 0; i < p.length; i++) {
+      coordinate[0] = Math.round(p[i] * 1e4) | 0;
+      h = WaffleGeometry.fnv1a(coordinate, h);
+    }
+    return (points?.length || 0) + ":" + h.toString(16);
   }
-  const sigCache = new WeakMap();
-  function sigOf(points) { let s = sigCache.get(points); if (s == null) { s = signature(points); sigCache.set(points, s); } return s; }
   // A stored shape is current when doc.outline is its flattening. Shapes
   // stored by apply() carry the outline's signature. Importers that cannot
   // load this module (the import worker) store the shape without one; it is
   // then checked geometrically: area and extents within the chord tolerance.
+  // The answer is kept by what the outline holds, not by its list: Undo writes the earlier points into the same one.
+  // (A shape that changes is a new object, from an edit, Undo or a folder's file: what is kept by the shape stands.)
   const freshCache = new WeakMap();
   function fresh(doc) {
     const s = doc?.boardShape;
     if (!s || !Array.isArray(doc.outline) || doc.outline.length < 3) return null;
-    const hit = freshCache.get(s);
-    if (hit && hit.outline === doc.outline) return hit.ok ? s : null;
-    let ok = false;
+    let sig = null, ok = false;
     try {
+      sig = signature(doc.outline);
+      const hit = freshCache.get(s);
+      if (hit && hit.sig === sig) return hit.ok ? s : null;
       validate(s);
-      if (s.sig != null) ok = s.sig === sigOf(doc.outline);
+      if (s.sig != null) ok = s.sig === sig;
       else {
         const slack = TOL * 1.05 + 1e-6, b = contourBounds(s.contour), q = boundsOf(doc.outline);
         ok = b.every((v, i) => Math.abs(v - q[i]) <= slack) && Math.abs(Math.abs(polyArea(doc.outline)) - Math.abs(signedArea(s.contour))) <= contourLength(s.contour) * slack;
       }
     } catch { ok = false; }
-    freshCache.set(s, {outline: doc.outline, ok});
+    freshCache.set(s, {sig, ok});
     return ok ? s : null;
   }
   const holeCache = new WeakMap();
@@ -309,9 +317,9 @@ globalThis.WaffleBoardShape = (() => {
     return h;
   }
   // Board cutouts as obstacles: a point inside one, and the pieces of a segment outside all of them.
-  function inCutout(doc, p) { return holes(doc).some(h => polyContains(h, p)); }
-  function clipOutsideCutouts(doc, a, b) {
-    const hs = holes(doc);
+  // hs: the board's holes(), read once by a caller that asks for many objects.
+  function inCutout(doc, p, hs = holes(doc)) { return hs.some(h => polyContains(h, p)); }
+  function clipOutsideCutouts(doc, a, b, hs = holes(doc)) {
     if (!hs.length) return [[a, b]];
     const ts = [0, 1], dx = b[0] - a[0], dy = b[1] - a[1], out = [];
     for (const h of hs) for (let i = 0; i < h.length; i++) {
@@ -330,9 +338,9 @@ globalThis.WaffleBoardShape = (() => {
     return out;
   }
   // A polyline's runs outside every cutout (one run, unchanged, when it crosses none).
-  function clipPolyline(doc, line) {
+  function clipPolyline(doc, line, hs = holes(doc)) {
     const runs = [];
-    for (let k = 1; k < line.length; k++) for (const [s, e] of clipOutsideCutouts(doc, line[k - 1], line[k])) {
+    for (let k = 1; k < line.length; k++) for (const [s, e] of clipOutsideCutouts(doc, line[k - 1], line[k], hs)) {
       const run = runs[runs.length - 1];
       if (run && dist(run[run.length - 1], s) < 1e-9) run.push(e); else runs.push([s, e]);
     }

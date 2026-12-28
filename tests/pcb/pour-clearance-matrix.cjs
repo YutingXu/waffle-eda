@@ -4,7 +4,7 @@
 // their pours stay current; a board whose Polygon cells change the effective clearance goes stale.
 // Also: stored (imported) fill adoption, and repouring one pour (WafflePolygonPour.repourOne).
 const assert = require("node:assert/strict");
-for (const m of ["model", "spatial", "pcb-appearance", "pcb-pours", "query", "stackup", "polygon-pour", "rules", "connectivity", "drc-pours", "pour-manager"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+for (const m of ["model", "spatial", "pcb-appearance", "pcb-pours", "query", "stackup", "viastack", "polygon-pour", "rules", "connectivity", "drc-pours", "pour-manager"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 if (!globalThis.performance) globalThis.performance = require("node:perf_hooks").performance;
 const PP = WafflePolygonPour, RU = WaffleRules;
 const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
@@ -294,6 +294,65 @@ for (const hole of [{...via(20, 20, "SIG")}, {id:id(), kind:"pad", shape:"circle
   assert.deepEqual(PP.stale(doc, null), []);
   doc.pcbDrawing.pourSignatures = {p:was}; p.copperBasis.inputs = was;
   assert.deepEqual(PP.stale(doc, null), ["p"], "copper from before");
+}
+// 6i. A rule for another layer does not hold the hole of a pad whose land is on the pour's layer alone, for the pour as for
+//     the rule check: free or a part's, plated or not, of another net or (unplated) the pour's own. Copper from before that
+//     kept another gap reads stale.
+for (const [top, cell, was] of [[.4, 1.2, "5:da1ef1ff46a6a623"], [1.5, .6, "5:1da87cedd1510c95"]]) for (const [net, plated, part] of [["SIG", true], ["SIG", false], ["GND", false], ["SIG", true, true]]) {
+  const land = {kind:"pad", shape:"circle", number:"1", w:1.4, h:1.4, drill:.8, layer:"Bottom", plated}, defs = new Map([["r", {id:"r", kind:"component", name:"r", footprint:{name:"r", shapes:[], pads:[{...land, x:0, y:0}]}}]]);
+  const pad = part ? {id:"h", kind:"part", def:"r", ref:"R1", layer:"Top", x:30, y:20, angle:0, pinNets:{1:net}} : {...land, id:"h", x:30, y:20, net};
+  const p = PP.make(rect(5, 5, 55, 35), {id:"p", net:"GND", layer:"Bottom", removeDeadCopper:false}), set = rules({"poly-hole":cell}), base = set.list.find(r => r.type === "clearance");
+  set.list.unshift({...base, id:"top", name:"Top", priority:1, gap:top, objects:{}, scope:WaffleDesignQueryRecord.selector("layer", "Top"), scope2:WaffleDesignQueryRecord.selector("all")}); base.priority = 2;
+  const doc = {id:"layer", kind:"pcb", outline:rect(0, 0, 60, 40), rules:set, items:[pad, p]}, at = 30 + .4 + cell;
+  PP.apply(doc, defs);
+  assert.ok(!copperAt(at - .03, 20, doc.pcbDrawing.pours) && copperAt(at + .03, 20, doc.pcbDrawing.pours), "the hole clearance of the rule for every layer");
+  assert.deepEqual(WaffleDRCPours.verify(doc, defs).violations.map(q => q.title), []);
+  assert.deepEqual(PP.stale(doc, defs), []);
+  if (net === "SIG" && plated && !part) {
+    doc.pcbDrawing.pourSignatures = {p:was}; p.copperBasis.inputs = was;
+    assert.deepEqual(PP.stale(doc, defs), ["p"], "copper from before");
+    for (const r of doc.pcbDrawing.pours) r.source = "altium";
+    assert.deepEqual(PP.stale(doc, defs), [], "copper that came with the board");
+  }
+}
+// 6j. The lands of a pad or via that may differ along the stack are each there to a rule by layer on their own layer alone,
+//     for the pour as for the rule check, and so is the hole in them; one the same on every layer is one piece on all of
+//     them. Copper from before that kept another gap reads stale.
+{
+  const none = {w:0, h:0}, full = padStack => ({stackMode:"full", padStack}), via = {kind:"via", diameter:1.6}, own = {plated:false, net:"GND"};
+  const forms = {pad:{}, via, "sized pad":full({Top:{w:1.2, h:1.2}}), "pad without inner lands":full({"Inner 1":none, "Inner 2":none}), "unplated sized pad":{...full({Top:{w:1.2, h:1.2}}), plated:false},
+    "unplated sized pad of the pour's net":{...full({Top:{w:1.2, h:1.2}}), ...own}, "sized via":{...via, ...full({Top:{diameter:1.2}})}, "square via":{...via, shape:"rect"}, "back-drilled via":{...via, backdrill:{top:{toLayer:"Inner 1", drill:1}}},
+    "via with a land smaller than its drill":{...via, ...full({Top:{diameter:.6}})}, "via with such a land on the pour's layer":{...via, ...full({Bottom:{diameter:.6}})}};
+  const through = ["pad", "via", "via with such a land on the pour's layer"]; // (to a rule by layer: one piece, or a hole without a land here)
+  const before = {"sized pad":["5:e48cde89ba63b611", "5:c4ead767697c87f5"], "sized via":["5:0e26baab2bebb683", "5:77d7b1e55ef26d67"]};
+  for (const [form, more] of Object.entries(forms)) for (const part of [false, true]) for (const [k, [top, all]] of [[.4, 1.2], [1.2, .4]].entries()) for (const holes of [false, true]) {
+    const name = form + (part ? " of a part" : "") + ", " + top + " on Top and " + all + (holes ? " from holes" : ""), net = more.net || "SIG", hole = {kind:"pad", shape:more.kind ? "round" : "circle", number:"1", w:1.6, h:1.6, drill:.8, layer:"Multi", ...more};
+    const defs = new Map([["r", {id:"r", kind:"component", name:"r", footprint:{name:"r", shapes:[], pads:[{...hole, x:0, y:0}]}}]]), set = rules(holes ? {"poly-hole":all} : {}), base = set.list.find(r => r.type === "clearance");
+    const p = PP.make(rect(5, 5, 55, 35), {id:"p", net:"GND", layer:"Bottom", removeDeadCopper:false});
+    base.gap = holes ? .1 : all; base.priority = 2;
+    set.list.unshift({...base, id:"top", name:"Top", priority:1, gap:holes ? .1 : top, objects:holes ? {"poly-hole":top} : {}, scope:WaffleDesignQueryRecord.selector("layer", "Top"), scope2:WaffleDesignQueryRecord.selector("all")});
+    const doc = {id:"apart", kind:"pcb", outline:rect(0, 0, 60, 40), stackup:WaffleStackup.preset(4), rules:set, items:[part ? {id:"h", kind:"part", def:"r", ref:"R1", layer:"Top", x:30, y:20, angle:0, pinNets:{1:net}} : {...hole, id:"h", x:30, y:20, net}, p]};
+    PP.apply(doc, defs);
+    const gap = through.includes(form) ? top : all, at = 30 + Math.max(.4 + gap, form === through[2] ? 0 : holes ? .9 : .8 + gap), copper = doc.pcbDrawing.pours;
+    assert.ok(!copperAt(at - .03, 20, copper) && copperAt(at + .03, 20, copper), name);
+    assert.deepEqual(WaffleDRCPours.verify(doc, defs).violations.map(q => q.title), [], name);
+    assert.deepEqual(PP.stale(doc, defs), [], name);
+    if (before[form] && !part && !k) {
+      const was = before[form][+holes];
+      doc.pcbDrawing.pourSignatures = {p:was}; p.copperBasis.inputs = was;
+      assert.deepEqual(PP.stale(doc, defs), form === "sized via" && !holes ? [] : ["p"], name + ": copper from before");
+      for (const r of doc.pcbDrawing.pours) r.source = "altium";
+      assert.deepEqual(PP.stale(doc, defs), [], name + ": copper that came with the board");
+    }
+  }
+}
+// (A pour whose copper that leaves as it was, by a clearance of its own, signs as before.)
+{
+  const set = rules({"poly-hole":.6}), base = set.list.find(r => r.type === "clearance"), layer = l => WaffleDesignQueryRecord.selector("layer", l); base.priority = 2;
+  set.list.unshift({...base, id:"bottom", name:"Bottom", priority:1, objects:{"poly-hole":.9}, scope:layer("Bottom"), scope2:WaffleDesignQueryRecord.selector("all")});
+  const p = PP.make(rect(5, 5, 55, 35), {id:"p", net:"GND", layer:"Bottom", clearance:.3, removeDeadCopper:false}), doc = {id:"apart", kind:"pcb", outline:rect(0, 0, 60, 40), stackup:WaffleStackup.preset(4), rules:set,
+    items:[{id:"h", kind:"pad", shape:"circle", number:"1", w:1.6, h:1.6, drill:.8, layer:"Multi", x:30, y:20, net:"SIG", stackMode:"full", padStack:{Top:{w:1.2, h:1.2}}}, p]};
+  PP.apply(doc, new Map()); assert.equal(doc.pcbDrawing.pourSignatures.p, "5:9d9ec632725c64a4");
 }
 // 7. The same zone beside a rule that goes below another one, and beside keep-outs, as KiCad fills it.
 {

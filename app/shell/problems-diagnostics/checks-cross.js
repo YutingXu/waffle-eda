@@ -333,7 +333,7 @@ globalThis.WaffleChecksCross = (() => {
       // (Layout findings are published under a board or the project: the sheets' own layers are not read.)
       const scopes = new Set(["project", ...p.documents.filter(x => x.kind === "pcb").map(x => x.id)]);
       for (const v of C.violations({domain: "layout", scopes})) {
-        if (v.severity === "hint" || v.source === "drc-waived") continue;
+        if (v.severity === "hint") continue;
         const board = p.documents.find(x => x.id === v.doc);
         if (!board || board.kind !== "pcb") continue;
         // Problems on a component: at its symbol.

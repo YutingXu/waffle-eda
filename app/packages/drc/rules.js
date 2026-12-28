@@ -333,7 +333,7 @@ globalThis.WaffleRules = (() => {
   // Checks that measure from every piece of copper on the board.
   const COPPER_GAPS=["clearance","sameNetClearance","zClearance","creepage","boardOutlineClearance"];
   // Checks that only run in batch DRC (not online while editing).
-  const BATCH_ONLY=new Set([...NET_WIDE,"routingTopology","roomDefinition","componentArea"]);
+  const BATCH_ONLY=new Set([...[...NET_WIDE].filter(t=>t!=="componentClearance"),"routingTopology","roomDefinition","componentArea"]);
   // Built-in board checks governed by doc.ruleCheckSelection alongside authored rule types.
   const BUILTIN_CHECKS=Object.freeze([
     {type:"netAntennae",title:"Net Antennae",category:"Built-in Checks",help:"Track ends that connect to nothing of their net (stubs)."},
@@ -1675,7 +1675,7 @@ globalThis.WaffleRules = (() => {
   }
   // What can change a check without an edit: the day (=CurrentDate in board text) and the Single "\" negation preference,
   // which letter text, the language of its findings, imported copper becoming Waffle's own (polygon-pour.js adopt, in place),
-  // the 3D models and the enclosure loaded for the board, and which of the lazy modules below are loaded: those checkBoard() and
+  // the 3D models and the enclosure loaded for the board, the files of KiCad's 3D model folders, and which of the lazy modules below are loaded: those checkBoard() and
   // the modules it calls use when present.
   // tests/formats/release-one-check.cjs fails when their scripts name a module of lazy.js that is not listed; it does not
   // see a global that lazy.js does not register. stats.copperPending is the other one. release.js judges both.
@@ -1687,7 +1687,7 @@ globalThis.WaffleRules = (() => {
     "WafflePartModels","WaffleEngine","WaffleEditSummary","WaffleUndoStore","WaffleDRC"])]);
   // unrecorded: all but the modules. A worker's copy of the design holds them as they were (release-session.js).
   const unrecorded=doc=>[new Date().toISOString().slice(0,10),globalThis.WaffleSchAppearance?.singleNegation(),globalThis.WaffleI18n?.locale?.(),doc.pcbDrawing?.sourceFill,doc.pcbDrawing?.sourceHatchSignature,doc.pcbDrawing?.pourSignatureVersion,
-    globalThis.WaffleSTEPImport?.assetsLoaded(),globalThis.WaffleMCADStep?.current(doc)?.digest];
+    globalThis.WaffleSTEPImport?.assetsLoaded(),globalThis.WaffleMCADStep?.current(doc)?.digest,globalThis.WafflePartModels?.changes?.()||0];
   const surroundings=doc=>JSON.stringify([...unrecorded(doc),...READ_MODULES.filter(name=>globalThis[name])]);
   // The first findings of each rule: what drc() lists with the smaller limit (its counts are of every finding).
   function firstOfEach(all,limit){
@@ -2243,7 +2243,6 @@ globalThis.WaffleRules = (() => {
     const VS=globalThis.WaffleViaStack,stackKeys=options.stackKeys??{},stackLayers=()=>stackKeys.layers??=boardLayers(doc,defs);
     const regions=stackKeys.regions===undefined?stackKeys.regions=WaffleLayers.regionsOf(doc):stackKeys.regions;
     const spanName=sp=>sp[0]===sp[1]?layerLabel(sp[0]===0?"Top":sp[0]===127?"Bottom":"Inner "+sp[0]):sp[0]===0&&sp[1]===127?layerLabel("Multi"):layerLabel(sp[0]===0?"Top":"Inner "+sp[0])+"–"+layerLabel(sp[1]===127?"Bottom":"Inner "+sp[1]);
-    const stackedPad=i=>i.padStack&&(i.stackMode==="tmb"||i.stackMode==="full");
     function copper(i,parent,slot,padCount,kind=i.kind,row=i){
       const partVia=!!parent&&row.kind==="via";
       const {drill}=i;
@@ -2292,7 +2291,7 @@ globalThis.WaffleRules = (() => {
         if(holesOnly)return;
         if(!net)geo.unassigned++;
         const copperVia=drill>0?{...base,bore:drill/2}:base;
-        if(here||VS&&(i.stackMode&&i.stackMode!=="simple"||i.backdrill||i.shape&&i.shape!=="round")){
+        if((here||VS)&&WaffleLayers.landsApart(i,here)){
           for(const layer of here??stackLayers()){
             const land=VS?VS.padOn(i,layer):{diameter,shape:"round"};if(!(land.diameter>0))continue;
             const idx=copperIndex(layer),g=padCore({w:land.diameter,h:land.diameter,shape:land.shape},center,0);
@@ -2304,7 +2303,7 @@ globalThis.WaffleRules = (() => {
       }
       // The pad's physical drill spans the stack. Each authored land belongs only to its copper layer.
       let lands=named?[i]:[];
-      if(named&&(here||stackedPad(i)||via?.backdrill)){
+      if(named&&WaffleLayers.landsApart(via??i,here)){
         const own=WaffleLayers.padLayer(parent,i),layers=sp[0]===sp[1]?!here?[i.layer]:here.includes(own)?[own]:[]
           :here??stackLayers().filter(layer=>sp[0]<=copperIndex(layer)&&copperIndex(layer)<=sp[1]);
         lands=layers.map(layer=>{
@@ -2970,7 +2969,7 @@ globalThis.WaffleRules = (() => {
     // What a check asked for could not look at: a note, and data (fullyChecked), so that no reader takes the result for a full one.
     const skip=(type,text,parts=[],reason="")=>{
       const refs=parts.map(p=>p.ref||"?"),note=[text+(refs.length?": "+refs.slice(0,12).join(", ")+(refs.length>12?" and "+(refs.length-12)+" more":""):""),refs.length&&reason?[" (",reason,")"]:"","."];
-      notes.push(note);unassessed.push({type,text:A.units.sentence(note),...(parts.length?{ids:parts.map(p=>p.id)}:null)});
+      notes.push(note);unassessed.push(A.units.record({type,text:note,...(parts.length?{ids:parts.map(p=>p.id)}:null)},"text"));
     };
     // What Waffle's defaults of these kinds govern is not checked (WHILE_DEFAULT): their findings are none.
     const unheld=new Set((selection??[]).some(t=>t.endsWith(WHILE_DEFAULT))?set.list.filter(r=>selection.includes(r.type+WHILE_DEFAULT)&&stockRule(r)).map(r=>r.id):[]);
@@ -3287,7 +3286,7 @@ globalThis.WaffleRules = (() => {
     if(begin("dfaSpacing")){const D=globalThis.WaffleDFA;if(D)D.drc(doc,defs,{rules:R.byType.dfaSpacing,least:R.least,flag,notes,stats});else skip("dfaSpacing","DFA spacing checks need the DFA module (dfa.js)");}
     // Component clearance, and the enclosure round the board with or without a rule (collision-3d.js).
     const boxed=!netSet&&mode!=="online"&&(!options.scopeDoc||options.scopeDoc===doc)&&(!only||only.has("componentClearance"))&&(doc.mcad?.enclosure||options.enclosure||globalThis.WaffleMCADStep?.current?.(doc)),C3=globalThis.WaffleCollision3D;
-    const clears=begin("componentClearance"),enclosureRow=!clears&&!boxed?null:C3?C3.drc(doc,defs,{rules:clears?R.byType.componentClearance:[],least:R.least,flag,tallies,notes,stats,skip:(...a)=>skip("componentClearance",...a),project:options.project,enclosure:options.enclosure,enclosureGap:options.enclosureGap,foldProgress:options.foldProgress}):
+    const clears=begin("componentClearance"),enclosureRow=!clears&&!boxed?null:C3?C3.drc(doc,defs,{rules:clears?R.byType.componentClearance:[],least:R.least,flag,tallies,notes,stats,skip:(...a)=>skip("componentClearance",...a),project:options.project,enclosure:options.enclosure,enclosureGap:options.enclosureGap,foldProgress:options.foldProgress,kept:options.bodies}):
       skip("componentClearance","Component clearance checks need the 3D collision module (collision-3d.js)");
     if(begin("diffPairsRouting")&&R.pairs.size)diffPairCheck(geo,R,flag,doc,zText,netSet,off("clearance")?null:pairNeed);
     if(begin("width")||begin("diffPairsRouting")){const IC=globalThis.WaffleImpedanceChecks;if(IC)IC.drc(doc,defs,{geo,R,flag,notes,sideSpan,project:options.project,boardNetsDoc:options.scopeDoc||doc});}/* impedance checks: window, neck-down, reference (impedance-checks.js) */

@@ -629,6 +629,8 @@ globalThis.WaffleStackup = (() => {
     try {return normalize(doc.stackup);} catch {return null;}
   }
   const get = (doc, defs, index) => stored(doc) || derive(doc, defs, index);
+  // The colour of the board's solder mask as "#rrggbb", or null where its stack states none. Both sides count as the top one.
+  const maskColor = doc => stored(doc)?.layers.find(l => l.type === "Solder Mask" && l.color)?.color || null;
   const copperOf = stack => stack.layers.filter(isCopper);
   // Names of the layers only a flexible circuit has: coverlay, and dielectric whose material or colour is polyimide.
   const flexMaterials = stack => stack.layers.filter(l => l.type === "Coverlay" || l.type === "Dielectric" && /polyimide|kapton/i.test(l.material + " " + (l.color || ""))).map(l => l.name);
@@ -1399,7 +1401,7 @@ globalThis.WaffleStackup = (() => {
   }
 
   return Object.freeze({VERSION, OZ, TYPES, PRESETS, UNASSIGNED_PLANE, unreadable, guard, copperIndex, keyAt, weight, isCopper, isReferenceNet, copperFill, referenceCopper, references, boardNets, planeNet, build, preset, blank, normalize, problems,
-    stored, derive, get, flexMaterials, copperLayers, layerNames, thickness, layerDepths, layerInfo, drillPairs, backdrillPairs, mirrorProblem, usage, describe, plan, apply, kicad,
+    stored, derive, get, flexMaterials, copperLayers, layerNames, thickness, maskColor, layerDepths, layerInfo, drillPairs, backdrillPairs, mirrorProblem, usage, describe, plan, apply, kicad,
     substacks, flexCopper, flexLayers, flexRows, keepUnread, keepSaved, cleanFlex, impedanceProfiles, profileValues, profileAlong, stackAt, signature, revision, touch, resolveProfileLayer, fieldSignature, packFieldResult, delay, pairDelay,
     fabLimits, SOLVER_POLICY, LEGACY_POLICY, DEFAULT_FAB,
     // Shared with the Layer Stack Manager dialog (stackup-ui.js).

@@ -12,7 +12,7 @@ for (const n of ["model", "parts", "sch-objects", "hierarchy", "spatial", "board
   "net-intent", "signals", "altium-rules", "pcb-draw", "component-classes", "query", "rules", "project-rules", "pcb-pours", "pcb-appearance", "stackup",
   "impedance", "viastack", "rooms", "rigid-flex", "polygon-pour", "vectorize", "pcb-text-rich", "pcb-text", "bom", "altium-ids", "source-file", "sch-import",
   "pcb-import", "sexpr", "import-easyeda-log", "import-easyeda", "import-link", "io", "altium-rule-conversion", "import-rules", "translator-table", "translator-registry", "translator-provenance",
-  "translator-adapters", "translator-exports", "translators", "zip", "fab-outputs", "pick-and-place", "ipc2581", "odb-eda", "odb", "panel", "variants", "step-export", "kicad-export", "import-eagle", "export-eagle", "export-easyeda", "export-easyeda-standard",
+  "translator-adapters", "translator-exports", "translators", "zip", "fab-outputs", "pick-and-place", "ipc2581", "odb-eda", "odb", "panel", "variants", "step-export", "gerber-components", "kicad-export", "import-eagle", "export-eagle", "export-easyeda", "export-easyeda-standard",
   "export-easyeda-pro", "altium-export", "altium-library-export", "kicad-library-export", "library-store", "library-panel", "library-diff", "library-import-altium", "pcb-edit", "mcad-xml", "mcad", "mcad-idx", "mcad-idf", "view3d-edit", "body-models", "layout-transplant",
   "design-query-record", "format-2-codec", "format-2-units", "format-2-values", "format-2-model", "zipjs-deflate", "format-2-models", "import-sidecars", "format-2-closure", "folder-project-engine", "project-history-summary", "format-2-git", "merge3"]) require(require("../support/app-source-paths.cjs").appFile(n + ".js"));
 const A = Waffle, L = WaffleResolvedLand, S = WaffleBoardShape, PCB = WafflePCBAppearance;
@@ -257,6 +257,15 @@ for (const angle of [0, 30, 90]) {
     tell("KiCad", WaffleKiCad.exportBoard(project, doc).content.split(/\n\s*(?=\(footprint )/).slice(1).map(b => [/fp_text reference "([^"]+)"|property "Reference" "([^"]+)"/.exec(b).slice(1).find(Boolean), +(/\(at [-\d.]+ [-\d.]+(?: ([-\d.]+))?\)/.exec(b)[1] || 0)]), altiumCount);
     const placed = pnpAssembler => WafflePickAndPlace.computePlacements(WaffleFabOutputs.analyse(project, doc, {}), {pnpAssembler}).placements.map(p => [p.ref, p.rotation]);
     tell("pick and place", placed("none"), altiumCount); tell("pick and place, seen from the bottom", placed("macrofab"), seen);
+    // Gerber X3 draws rotation zero on the bottom as the part of the top turned over left to right (specification 2022.02,
+    // 5.6.16), as KiCad's own component files have it: from the library drawing and .CRot a reader finds every pin of the file.
+    const film = WaffleFabOutputs.build(project, doc, {x3: true, origin: "absolute", date: new Date(2026, 0, 1)}).files.filter(f => /-Components-/.test(f.name)).map(f => f.content).join("");
+    const found = [...film.matchAll(/%TO\.C,(\w+)\*%\n%TO\.CRot,([\d.]+)\*%[^]*?(?=%TO\.C,\w+\*%\n%TO\.CRot|M02)/g)];
+    tell("Gerber X3", found.map(([, ref, r]) => [ref, +r]), ref => want.get(ref).r + (below(ref) ? 180 : 0));
+    for (const [part, ref, r] of found) for (const [, , n, x, y] of part.matchAll(/%TO\.P,(\w+),(\d)\*%[^]*?X(-?\d+)Y(-?\d+)D03/g)) {
+      const w = want.get(ref), l = LIB.find(q => q[0] === n), q = up([below(ref) ? -l[1] : l[1], -l[2]], +r);
+      nearPoint([x / 1e6, y / 1e6], [w.x + q[0], q[1] - w.y], 2e-6);
+    }
     const files = edition => WaffleEasyEDAExport.export(project, {edition, scope: "document", documentId: doc.id}, {add() {}}).files;
     const std = JSON.parse(files("standard").find(f => f.name.endsWith(".json")).text).shape.filter(s => s.startsWith("LIB~")).map(s => s.split("#@$"));
     tell("EasyEDA Standard", std.map(s => [s.find(t => t.startsWith("TEXT~P~")).split("~")[10], +s[0].split("~")[4]]), ref => want.get(ref).r + (below(ref) ? 180 : 0));
@@ -778,9 +787,10 @@ for (const mirror of [false, true]) for (const angle of [0, 30]) for (const own 
   const mul = (m, p) => [0, 1, 2].map(k => m[k] * p[0] + m[4 + k] * p[1] + m[8 + k] * p[2] + m[12 + k]), spots = [[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 1]];
   const shown = S3.model(project, doc, {}), X = WaffleSexpr, numbers = (node, key) => X.one(X.one(node, key), "xyz").slice(1).map(Number);
   const prints = X.all(tree, "footprint"); assert.equal(prints.length, doc.items.length);
+  assert.equal(new TextDecoder().decode(kicad.files.find(f => f.name === "Models.3dshapes/NAMED.step").bytes), stepText);
   for (const [k, print] of prints.entries()) {
     const part = shown.parts.find(p => p.id === doc.items[k].id), bottom = X.val(print, "layer") === "B.Cu", [x, y, turned = 0] = X.one(print, "at").slice(1).map(Number), [m, more] = X.all(print, "model");
-    assert.equal(more, undefined); assert.equal(m[1], k > 3 && k < 8 ? "BODY.step" : "NAMED.step");
+    assert.equal(more, undefined); assert.equal(m[1], "${KIPRJMOD}/Models.3dshapes/NAMED.step", "models with the same content are one file");
     const inner = S3.eulerPlacement(numbers(m, "offset"), numbers(m, "rotate").map(v => -v)).matrix, c = Math.cos(turned * Math.PI / 180), s = Math.sin(turned * Math.PI / 180);
     for (const spot of spots) {
       const [u, v, w] = mul(inner, spot), [a, b, z] = bottom ? [u, -v, -w] : [u, v, w], at = mul(part.matrix, mul(part.model.placement.matrix, spot));
@@ -789,7 +799,7 @@ for (const mirror of [false, true]) for (const angle of [0, 30]) for (const own 
   }
   put("drawn", 6, 0); doc.bodies3d = [{...body, type: "extruded", rings: [[[-1, -1], [1, -1], [1, 1]]]}];
   const said = id => Object.fromEntries(WaffleTranslators.export(id, project, {scope: "document", documentId: doc.id}).report.kinds.filter(k => /^3D/.test(k.kind)).map(k => [k.kind, [k.kept, k.approximated, k.dropped]]));
-  assert.deepEqual(said("kicad"), {"3D model": [0, 9, 0], "3D body": [0, 0, 2]});
+  assert.deepEqual(said("kicad"), {"3D model": [9, 0, 0], "3D body": [0, 0, 2]});
   for (const id of ["eagle", "easyeda"]) { const {"3D model": models, "3D body": bodies} = said(id); assert.ok(models[2] > 0 && bodies[2] > 2, id); assert.equal(models[0] + bodies[0], 0); }
 }
 console.log("mirrored-part-exports: ok");

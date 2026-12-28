@@ -3,7 +3,8 @@
 // run in a worker made of their own source. A model that the worker was silent on is remembered as unreadable: it would hang
 // again. One that it was lost on may well read the next time, and is asked for again. The page itself reads neither.
 //   load(text) -> Promise<result>                        a model in the reader's cache
-//   readAssets(assets, {signal, readModel}, receive)     bodies, each given to receive(asset, result) as it is read
+//   readAssets(assets, {signal, readModel, keep}, receive)   bodies, each given to receive(asset, result, own) as it is read.
+//                                                        keep false: no copy stays here, and `own` says that the result is the caller's
 //   loadAsset(asset, {signal}) -> Promise<result>
 //   build(project, doc, options, signal) -> Promise of what WaffleSTEP.build gives. options.readModel: as for readAssets
 globalThis.WaffleSTEPJobs = (() => {
@@ -55,10 +56,10 @@ globalThis.WaffleSTEPJobs = (() => {
     if (text) { I.remember(text, result); if (lost) unread.set(key(asset), text); }
     return silent ? I.rememberAsset(asset, result) : result;
   }
-  function found(asset, result) {
+  function found(asset, result, keep) {
     const text = unread.get(key(asset));
     if (text) { I.remember(text, result); unread.delete(key(asset)); }
-    return I.rememberAsset(asset, result);
+    return keep || text ? I.rememberAsset(asset, result) : result;
   }
   // WebKit before 16.4 (macOS 13.0 to 13.2) has no DecompressionStream: the page inflates a body there, before it is sent.
   function unpacked(asset) {
@@ -84,8 +85,8 @@ globalThis.WaffleSTEPJobs = (() => {
   }
   // Completed geometry is shared across views. A few small bodies go to the worker together, so that it reads on while
   // the page prepares copper.
-  /** @param {any[]} assets @param {{signal?: AbortSignal, readModel?: (asset:any) => Promise<Uint8Array>}} options @param {(asset:any, result:any) => void} receive */
-  async function readAssets(assets, {signal, readModel}, receive) {
+  /** @param {any[]} assets @param {{signal?: AbortSignal, readModel?: (asset:any) => Promise<Uint8Array>, keep?: boolean}} options @param {(asset:any, result:any, own?:boolean) => void} receive */
+  async function readAssets(assets, {signal, readModel, keep = true}, receive) {
     const check = () => { if (signal?.aborted) throw Object.assign(Error("STEP loading cancelled."), {name: "AbortError"}); };
     let at = 0, refused = null;   // refused: why no worker starts. The rest need not try again
     const omit = result => { check(); receive(assets[at++], result); };
@@ -97,7 +98,7 @@ globalThis.WaffleSTEPJobs = (() => {
       const batch = [a];
       /** @type {any} */
       let input = null;
-      if (key(a) || !a.model) {
+      if (key(a) || !a.model && !a.link) {
         const keys = new Set([key(a)]);
         let size = key(a).length * 2;
         for (const b of assets.slice(at + 1, at + 8)) {
@@ -117,7 +118,7 @@ globalThis.WaffleSTEPJobs = (() => {
         await WaffleJobHost.ask("step.read", input, {signal, progress({done, result, error}) {
           if (from + done <= at) return;   // read again by the worker that took over
           const asset = assets[at++];
-          try { receive(asset, found(asset, result || I.failure(error))); } catch (e) { fault = e; throw e; }
+          try { const made = found(asset, result || I.failure(error), keep); receive(asset, made, !keep && I.cachedAsset(asset) !== made); } catch (e) { fault = e; throw e; }
         }});
       } catch (error) {
         if (fault) throw fault;

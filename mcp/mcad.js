@@ -47,7 +47,7 @@ globalThis.WaffleMCADHeadless = (() => {
     if (accepted.length) ctx.settled(p, d); else ctx.touched();
     return {document_id: d.id, format: fmt, kind: design.kind, batch: r.batch, proposals: r.proposals.map(x => brief(x)), accepted, rejected, errors,
       responses: design.responses?.length ? design.responses.map(x => ({number: x.ident?.number || null, accepted: x.accepted})) : undefined,
-      untrusted_design_text: {labels: r.proposals.map(x => x.label), made_for_board: r.proposals.find(x => x.board)?.board, refused: r.refused.length ? r.refused.map(x => ({number: x.ident.number, label: x.name, comment: x.comment})) : undefined, header: design.header || null, notes: design.notes || []}};
+      untrusted_design_text: {labels: r.proposals.map(x => x.label), made_for_board: r.proposals.find(x => x.board)?.board, refused: r.refused.length ? r.refused.map(x => ({number: x.ident.number, label: x.name, comment: x.comment})) : undefined, header: design.header || null, notes: (design.notes || []).map(n => Waffle.units.sentence(n))}};
   }
   function exportFile(a, ctx) {
     const MC = need("WaffleMCAD", "packages/mcad-dxf/mcad.js"), record = a.kind === "response" ? a.record === true : a.record !== false && (a.kind === "baseline" || a.kind === "changes");

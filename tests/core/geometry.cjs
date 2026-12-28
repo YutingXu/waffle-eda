@@ -42,4 +42,9 @@ for (const [args, expected] of [
 ]) assert.equal(distance2(...args), expected);
 assert.equal(G.pointSegmentDistance([2, 3], [0, 0], [4, 0]), 3);
 assert.equal(G.pointSegmentDistance([-3, 4], [0, 0], [4, 0]), 5);
+// How far an outline crosses itself is the same for a short one, which is gone through, and a long one, which has a grid.
+for (const steps of [1, 60, 200]) for (const [dip, depth] of [[-0.3, 0.3], [0, 0], [0.3, 0]]) {
+  const side = Array.from({length: steps}, (_, i) => [0, 5 - 5 * i / steps]), ring = [...side, [0, 0], [10, 0], [10, 5], [4, dip], [2, 5]];
+  for (const r of [ring, [...ring].reverse(), [...ring.slice(-2), ...ring.slice(0, -2)]]) assert.ok(Math.abs(G.selfCrossing(r) - depth) < 1e-12, steps + " points, " + dip);
+}
 console.log("ok   half-open rings and squared point-to-segment geometry");

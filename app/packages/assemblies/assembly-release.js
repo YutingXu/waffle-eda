@@ -402,10 +402,10 @@ globalThis.WaffleAssemblyRelease = (() => {
     const ask = (child, {sha256, byteLength}, use) => { const id = child + " " + sha256 + "/" + byteLength; files.set(id, {...(files.get(id) || {child, sha256, byteLength}), [use]: true}); };
     for (const job of jobsOf(given, kids, options.build, options).jobs) {
       const child = own(job.child);
-      if (showsModels(job)) for (const {slot: {model}} of unreadModels(job)) ask(child, model, "text");
+      if (showsModels(job)) for (const {slot: {model}} of unreadModels(job)) if (model) ask(child, model, "text");
       if (job.set.gates?.drc !== false || job.set.outputs.some(o => o.enabled !== false && o.kind === "drc")) {
         const measured = J.selection(job.design, job.set).sourceBoards.filter(d => PM.measured(job.design, d));
-        if (measured.length) for (const ref of PM.wanted(job.design, measured)) ask(child, ref, "shape");
+        if (measured.length) for (const ref of PM.wanted(job.design, measured)) if (ref.sha256) ask(child, ref, "shape");
       }
     }
     return [...files.values()];

@@ -11,13 +11,13 @@ const {appFile} = require("../support/app-source-paths.cjs");
 
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of [
-  "model", "parts", "nav-common", "spatial", "board-shape", "pcb-appearance", "pcb-pours",
+  "i18n", "model", "parts", "nav-common", "spatial", "board-shape", "pcb-appearance", "pcb-pours",
   "pcb-draw", "altium-rules", "component-classes", "design-query-record", "rules", "signals",
   "viastack", "stackup-materials", "stackup", "impedance", "polygon-pour", "net-ties",
   "connectivity", "connectivity-live", "length-tuning", "timing-vision", "xsignals",
   "more-rules", "drc-fixes", "drc-pours", "drc", "undo-store", "edit-summary", "waivers",
-  "drc-waivers", "checks", "pcb-edit", "problem-marks", "drc-online", "drc-markers",
-  "drc-view", "drc-worker", "adaptive", "adaptive-sensors"
+  "drc-waivers", "checks", "drc-live", "pcb-edit", "problem-marks", "drc-online", "drc-markers",
+  "drc-view", "drc-worker", "adaptive", "adaptive-sensors", "finding-table"
 ]) require(appFile(m + ".js"));
 require("../support/drc-geometry.cjs");
 require("../../app/kernel/runtime/project-session.js");

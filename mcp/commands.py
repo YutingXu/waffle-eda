@@ -240,14 +240,15 @@ COMMANDS = {
                             dict(action={"enum": ["update", "clear"]}), ["action"], group="place and edit items"),
     "sync_sheet_entries": cmd("Synchronize Sheet Entries and Ports of a sheet symbol with its child sheet's ports.", "edit", ("sch-place",),
                               dict(document_id=DOC, id=S()), ["id"], group="place and edit items"),
-    "edit_components": cmd("Edit one or more placed components (ref, value, x, y, angle, mirror, layer, link, dnp, parameters, refAt, valueAt, designator_height, show_ref). "
+    "edit_components": cmd("Edit one or more placed components (ref, value, x, y, angle, mirror, layer, link, dnp, parameters, refAt, valueAt, designator_placement, designator_height, show_ref, show_value). "
                            "component_id, designator or where selects the component; ref renames it, and is refused when another part has "
                            "that designator after all the changes (two parts trade names in one call). mirror is for schematics; on a board set layer. "
-                           "On a sheet attached wires follow, and nothing changes if a net would. Positions " + FIELD_AT + "; null puts the text back in its default place. designator_height (PCB components) sets the board designator's "
-                           "text height in mm, its stroke following the height (a designator not yet placed is placed where the board draws it now); "
-                           "show_ref shows or hides the designator. Does not move, turn or flip locked parts or change their texts' places unless include_locked is true. "
+                           "On a sheet attached wires follow, and nothing changes if a net would. Positions " + FIELD_AT + "; null puts the text back in its default place. "
+                           "On a PCB, designator_placement ({x, y, angle?, height?} or null) positions the active centre-anchored designator in part-local mm (refAt is a left-anchored fallback that warns when shadowed by an explicit designator or imported boardLabels; valueAt is schematic-only). "
+                           "designator_height (PCB components) sets the board designator's text height in mm, its stroke following the height (a designator not yet placed is placed where the board draws it now); "
+                           "show_ref and show_value show or hide the designator and comment. Does not move, turn or flip locked parts or change their texts' places unless include_locked is true. "
                            "A schematic part moved off the sheet grid stays at the exact mm given, with a warning naming its off-grid pins.",
-                           "edit", ("pcb-edit", "pcb-text", "teardrops", "erc", "sch-place"),
+                           "edit", ("pcb-edit", "pcb-text", "teardrops", "erc", "sch-place", "designator-place"),
                            dict(document_id=DOC, include_locked=LOCKED, split_wire=SPLIT_WIRE, changes={
                                "type": "array", "minItems": 1, "maxItems": 500,
                                "items": {
@@ -258,7 +259,17 @@ COMMANDS = {
                                        "x": MM(-10000, 10000), "y": MM(-10000, 10000),
                                        "angle": {"type": "number", "minimum": -360, "maximum": 360},
                                        "mirror": BOOL, "layer": {"enum": ["Top", "Bottom"]},
-                                       "link": S(256), "dnp": BOOL, "designator_height": MM(0.1, 10), "show_ref": BOOL,
+                                       "link": S(256), "dnp": BOOL,
+                                       "designator_placement": {
+                                           "type": ["object", "null"], "additionalProperties": False, "minProperties": 1,
+                                           "description": "PCB explicit designator in part-local mm (text-box centre, relative angle, cap height); null clears it to fall back to boardLabels/refAt.",
+                                           "properties": {
+                                               "x": MM(-10000, 10000), "y": MM(-10000, 10000),
+                                               "angle": {"type": "number", "minimum": -360, "maximum": 360},
+                                               "height": MM(0.1, 10),
+                                           },
+                                       },
+                                       "designator_height": MM(0.1, 10), "show_ref": BOOL, "show_value": BOOL,
                                        "parameters": {"type": ["object", "null"], "maxProperties": 200,
                                                       "additionalProperties": {"type": ["string", "null"], "maxLength": 1000}},
                                        "refAt": {"type": ["array", "null"], "items": MM(-10000, 10000), "minItems": 2, "maxItems": 2},

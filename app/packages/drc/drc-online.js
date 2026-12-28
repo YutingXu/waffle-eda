@@ -939,7 +939,7 @@ globalThis.WaffleDRCOnline = (() => {
         wide.delete("polygonConnect"); checked.delete("polygonConnect");
         for (let round = 0; round < 3; round++) {
           if (wide.size) {
-            const r = runDrc(doc, defs, rules, state.compiled, hint?.project, [...wide]);
+            const r = runDrc(doc, defs, rules, state.compiled, hint?.project, [...wide], [...wide].every(t => t === "componentHeight") ? noFeatures() : null);
             violations = violations.filter(v => !wide.has(v.type)).concat(r.violations);
             for (const t of wide) state.capped.delete(t);
             for (const t of overCap(r.rules, doc)) state.capped.add(t);
@@ -1181,6 +1181,8 @@ globalThis.WaffleDRCOnline = (() => {
     return {update, seed, seeded:()=>state !== null, readsLength:()=>state?.compiled?.dependencies.has("field:length"), reset() {state = null;},
       violations:() => state?.violations || [], netWide:() => state?.netWide || [], preview, checkNets,
       types, at:() => state?.at, pending:() => (state?.pending || []).reduce((n, p) => n + p.length, 0),
+      // The next update checks these types on the whole board again (what they read beside the board has come in).
+      recheck: types => { for (const t of types) state?.capped.add(t); },
       wantsStore, buildStore, store:() => state?.certs || null,
       // The board's objects at journal position seq (WaffleSpatial.boardObjects) and its copper layers, for the pour checker's and the extras' run at it.
       board:(doc, seq) => state?.doc === doc && state.boxes && seq != null && state.at === seq ?

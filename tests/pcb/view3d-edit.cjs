@@ -971,16 +971,11 @@ function snapU1(set, axis, sign, faces = (face, top) => [face, top], options = {
   assert.ok(modelLegacy.parts.find(p => p.id === u1.id)?.model?.data,
     "legacy non-KiCad file field on part.model3d does not block def.model3d payload inheritance");
 
-  // External KiCad library path on part.model3d IS treated as ownPayload (resolves via resolveModel):
-  let resolvedExternal = null;
+  // External KiCad library path on part.model3d IS treated as ownPayload: the file is asked for by that path.
   u1.model3d.file = "${KICAD8_3DMODEL_DIR}/Package_SO.3dshapes/SOIC-8.step";
-  const modelExt = S.model(project, doc, {
-    copper: false, silk: false,
-    resolveModel(m3) { resolvedExternal = m3.file; return replacedStep; }
-  });
-  assert.equal(resolvedExternal, "${KICAD8_3DMODEL_DIR}/Package_SO.3dshapes/SOIC-8.step",
+  const modelExt = S.model(project, doc, {copper: false, silk: false, deferBodyModels: true, deferNativeModels: true});
+  assert.equal(modelExt.parts.find(p => p.id === u1.id)?.model?.asset?.link, "${KICAD8_3DMODEL_DIR}/Package_SO.3dshapes/SOIC-8.step",
     "external KiCad 3D model path on part.model3d is treated as ownPayload");
-  assert.ok(modelExt.parts.find(p => p.id === u1.id)?.model?.data);
 
   // Restore native defU1.model3d and check view3d-edit reads inherited offset/flip from defM3 when part.model3d is partial:
   u1.model3d = {rotation: [0, 0, 90]};

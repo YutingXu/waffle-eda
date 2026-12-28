@@ -1645,7 +1645,7 @@ globalThis.WaffleUndoStore = (() => {
     const geometry = old && old.items === doc.items && old.count === doc.items.length && old.source === doc.sourceName && old.objects === objects;
     if (!v) {
       if (geometry && !old.v && old.rev === rev && old.defs === defs) return old;
-      const e = {items:doc.items, count:doc.items.length, source:doc.sourceName, objects, rev, defs};
+      const e = {items:doc.items, count:doc.items.length, source:doc.sourceName, objects, rev, defs, projectCache:cache};
       cache.sheets.set(doc, e);
       return e;
     }

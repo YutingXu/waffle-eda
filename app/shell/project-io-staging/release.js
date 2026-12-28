@@ -102,9 +102,10 @@ globalThis.WaffleRelease = (() => {
     return outputs.map(out => {
       const original = out.options?.variant, requested = original === undefined && !target.lost ? target.ref ?? null : original;
       let variant = requested === "" ? null : requested;
+      // Component files say which parts are fitted, so they keep the variant.
       // Gerbers and bare-board test netlists are rendered from the base explicitly, so the fabrication
       // README and warnings agree too.
-      if ((out.kind === "gerber" || out.kind === "ipc356") && variant != null) variant = fabricationVariant(project, variant);
+      if ((out.kind === "gerber" && !out.options?.x3 || out.kind === "ipc356") && variant != null) variant = fabricationVariant(project, variant);
       return variant === original ? out : {...out, options:{...out.options, variant}};
     });
   }
@@ -134,7 +135,7 @@ globalThis.WaffleRelease = (() => {
   // first items; whatFound has what tells all its findings from others: that, or the item's target, and its text.
   const whatFound = new WeakMap();
   function check(id, label, status, summary, items = [], fix = null) {
-    const row = {id, label, status, summary, items: items.slice(0, 50).map(({finding, ...item}) => Waffle.units.record(item, "text")), more: Math.max(0, items.length - 50), fix};
+    const row = Waffle.units.record({id, label, status, summary, items: items.slice(0, 50).map(({finding, ...item}) => Waffle.units.record(item, "text")), more: Math.max(0, items.length - 50), fix}, "summary");
     whatFound.set(row, hash([status, summary, ...items.map(({finding, text, target}) => JSON.stringify([finding ?? target, text])).sort()]));
     return row;
   }
@@ -157,11 +158,11 @@ globalThis.WaffleRelease = (() => {
         text: [boards.length > 1 ? board.name + ": " : "", v.ruleName ? v.ruleName + ": " : "", v.said?.title || v.title || v.what || v.type],
         target: {doc: board.id, id: v.id || null, at: v.at || null}});
       const extra = waived.length ? " (" + waived.length + " waived)" : "";
-      const rest = R.fullyChecked(result) ? [] : ["Not everything on " + board.name + " could be checked.", ...(result.unassessed || []).map(u => u.text)];
+      const rest = R.fullyChecked(result) ? [] : ["Not everything on " + board.name + " could be checked.", ...(result.unassessed || []).map(u => u.said?.text || u.text)];
       if (rest.length) full = false;
       summaries.push((result.total ? plural(result.total, "violation") : "No violations") + extra + " on " + board.name + ".", ...rest);
     }
-    return check("drc", "Design rules (DRC)", total ? "fail" : full ? "pass" : "warn", summaries.join(" "), items, {action: "drc", label: "Open DRC"});
+    return check("drc", "Design rules (DRC)", total ? "fail" : full ? "pass" : "warn", summaries.flatMap((s, i) => i ? [" ", s] : [s]), items, {action: "drc", label: "Open DRC"});
   }
   function ercCheck(project, about, calculationSnapshot) {
     const E = globalThis.WaffleERC;

@@ -176,6 +176,64 @@ async function test(browser) {
     await dialog.waitFor({state: "detached"});
   });
 
+  for (const engine of ["v1", "v2"]) await section(browser, "Autorouter, a lost worker, " + engine, async page => {
+    // The first worker of the route stops once it has said how far it is. The second one begins with the same phase.
+    await page.evaluate(async () => {
+      await WaffleLazy.need("WaffleAutorouter"); await WaffleLazy.need("WaffleAutorouterV2");
+      const Native = globalThis.Worker, {preview} = WaffleAutorouterV2, {clear} = preview;
+      const shown = () => { const bar = document.querySelector(".ar-progress .ui-progress"); return [bar.getAttribute("aria-valuenow"), "indeterminate" in bar.dataset, document.querySelector(".ar-dialog .ui-status-text").textContent.split(" ")[0]]; };
+      globalThis.routeWorkers = []; globalThis.shownAtStart = []; preview.clear = () => { document.querySelector(".ar-log")?.append("(cleared)"); clear(); };
+      globalThis.Worker = class extends Native {
+        postMessage(message, ...rest) {
+          if (message.work !== "route") { super.postMessage(message, ...rest); return; }
+          routeWorkers.push(this); shownAtStart.push(shown());
+          this.onmessage({data: {type: "progress", id: message.id, value: {phase: "Main routing", iteration: 3, routed: 7, total: 9, fraction: .8, landed: [{net: 999, segs: [[0, 1, 1, 5, 5]], vias: []}]}}});
+          if (routeWorkers.length > 1) { super.postMessage(message, ...rest); return; }
+          globalThis.shownBefore = [...shown(), preview.size];
+          this.onerror(new ErrorEvent("error"));
+        }
+      };
+    });
+    await act(page, "autoroute-all");
+    const dialog = page.getByRole("dialog", {name: /Autorouter/}), log = dialog.locator(".ar-log"), before = await undo(page);
+    await dialog.getByLabel("Engine", {exact: true}).selectOption(engine);
+    await dialog.getByLabel("Lock all pre-routes").uncheck();
+    await dialog.getByRole("button", {name: "Route all", exact: true}).click();
+    await log.filter({hasText: "Routing finished"}).waitFor({timeout: 60000});
+    const lines = (await log.textContent()).split(/\d{1,2}:\d\d:\d\d(?:\s*[AP]M)?/).map(l => l.trim()), starts = lines.flatMap((l, k) => /^Starting /.test(l) ? [k] : []);
+    assert.equal(starts.length, 2, "the log says that the route started again: " + lines.join(" | "));
+    assert.ok(lines.slice(starts[0], starts[1]).some(l => l.startsWith("Main routing…")), "after the first had begun");
+    assert.ok(lines[starts[1] + 1].startsWith("Main routing…"), "the phase of the second is told, though it is the one that the first was in");
+    const before2 = await page.evaluate(() => shownBefore); assert.ok(before2[0] && !before2[1] && before2[2] === "Main", "how far the first is: " + before2);
+    assert.deepEqual(await page.evaluate(() => shownAtStart), [[null, true, "Starting"], [null, true, "Starting"]], "each start says so, with no progress yet");
+    if (engine === "v2") { assert.ok(lines.slice(starts[0], starts[1]).some(l => l.endsWith("(cleared)")), "what the lost one had drawn goes"); await dialog.getByRole("button", {name: "Accept", exact: true}).click(); }
+    assert.equal(await undo(page), before + 1, "one undo step"); assert.equal(await page.evaluate(() => shownBefore[3]), engine === "v2" ? 1 : 0);
+    await page.keyboard.press("Escape"); await dialog.waitFor({state: "detached"});
+  });
+
+  for (const engine of ["v1", "v2"]) await section(browser, "Autorouter, Stop and Close, " + engine, async page => {
+    // A route that goes on for ever.
+    await page.evaluate(async () => {
+      await WaffleLazy.need("WaffleAutorouter"); await WaffleLazy.need("WaffleAutorouterV2");
+      const Native = globalThis.Worker; globalThis.routeWorkers = [];
+      globalThis.Worker = class extends Native {
+        postMessage(message, ...rest) { if (message.work === "route") routeWorkers.push(this); else super.postMessage(message, ...rest); }
+        terminate() { this.stopped = true; super.terminate(); }
+      };
+    });
+    await act(page, "autoroute-all");
+    const dialog = page.getByRole("dialog", {name: /Autorouter/}), before = await undo(page), route = dialog.getByRole("button", {name: "Route all", exact: true});
+    const stopped = n => page.waitForFunction(n => routeWorkers.length === n && routeWorkers[n - 1].stopped, n, {timeout: 5000});
+    await dialog.getByLabel("Engine", {exact: true}).selectOption(engine);
+    await dialog.getByLabel("Lock all pre-routes").uncheck();
+    await route.click(); await page.waitForFunction(() => routeWorkers.length === 1);
+    await dialog.getByRole("button", {name: "Stop", exact: true}).click(); await stopped(1);
+    await dialog.locator(".ar-log", {hasText: "Routing stopped. Nothing was changed."}).waitFor();
+    await route.click(); await page.waitForFunction(() => routeWorkers.length === 2);
+    await page.keyboard.press("Escape"); await dialog.waitFor({state: "detached"}); await stopped(2);
+    assert.equal(await undo(page), before, "nothing was changed");
+  });
+
   await section(browser, "Autorouter delayed engine", async page => {
     await page.evaluate(async () => {
       const lazy = WaffleLazy;
@@ -511,6 +569,19 @@ async function test(browser) {
     assert.ok(zip.members.length > 0, "the ZIP has members");
     assert.deepEqual(zip.members, zip.files, "the ZIP holds the build's files");
     assert.match(await tool.locator(".ui-status-text").textContent(), /^Exported /, "the status says it exported");
+    // One board of the panel is flipped over from its cell, and back with one undo.
+    const cells = () => page.evaluate(() => WaffleNavHost.doc().panel.cells), first = tool.locator('.pv-board[data-cell="0,0"]');
+    await first.focus(); await page.keyboard.press("Enter");
+    const flip = tool.getByRole("checkbox", {name: "Flipped (bottom side up)", exact: true});
+    await flip.focus(); await page.keyboard.press("Space");
+    await page.waitForFunction(() => WaffleNavHost.doc().panel.cells?.["0,0"]?.mirror === true);
+    assert.match(await first.getAttribute("aria-label"), /, flipped$/);
+    assert.deepEqual([await first.locator("text").allTextContents(), await flip.isChecked()], [["1", "flipped"], true]);
+    await page.evaluate(() => WaffleNavHost.act("undo"));
+    await page.waitForFunction(() => !WaffleNavHost.doc().panel.cells?.["0,0"]);
+    assert.equal(await flip.isChecked(), false);
+    await flip.check(); assert.deepEqual((await cells())["0,0"], {mirror: true});
+    await flip.uncheck(); assert.equal((await cells())?.["0,0"], undefined, "a cell with nothing set is not kept");
     // The separation is that of every gap: one set for a single gap goes.
     await page.evaluate(() => { const H = WaffleNavHost, d = H.doc(); H.edit(() => { d.panel = {...d.panel, cuts: {"y:0": "vscore"}}; }, undefined, [{doc: d, items: [], fields: ["panel"]}]); });
     await tool.getByText("V-score", {exact: true}).click();

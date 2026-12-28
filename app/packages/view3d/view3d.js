@@ -2,21 +2,17 @@
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 // 3D layout view (key 3; key 2 returns to 2D). Loaded on first use by editor.js.
 //
-// No 3D library: a ~40-line shader pair over plain WebGL2 (or WebGL1 with
-// ANGLE_instanced_arrays + OES_element_index_uint). Geometry comes from
-// WaffleSTEP.model/mesh (board prisms with true arcs, generated or boxed
-// component bodies, optional copper and silk); identical bodies share arrays
-// and are drawn instanced.
+// No 3D library: a ~40-line shader pair over plain WebGL2 (or WebGL1 with ANGLE_instanced_arrays +
+// OES_element_index_uint). Geometry comes from WaffleSTEP.model/mesh (board prisms with true arcs, generated or
+// boxed component bodies, optional copper and silk); identical bodies share arrays and are drawn instanced.
 //
-// Rendering is on demand only: input, camera animation, option changes and
-// editor refreshes request a single animation frame. Nothing runs while idle.
-// Meshes follow the committed board, library and assembly data. They are
-// built and uploaded on demand while visible and deleted on close.
+// Rendering is on demand only: input, camera animation, option changes and editor refreshes request a single
+// animation frame. Nothing runs while idle. Meshes follow the committed board, library and assembly data. They
+// are built and uploaded on demand while visible and deleted on close.
 // Pressing 3 draws the board and component bodies at once; copper, silk and mask openings follow
 // in time-sliced tasks (layerJob) and STEP bodies from a worker, both cancelled when the view hides.
 // Covered copper takes the mask or coverlay colour; bare copper shows only at mask openings (stencil).
-// The first camera looks straight down over the 2D framing; the last one is kept per document
-// (storeCamera: in memory, and in a folder project's local workspace state).
+// The first camera looks straight down over the 2D framing; the last one is kept per document (keep3d).
 //
 // API (editor.js):
 //   open(ctx)            ctx: {doc, defs, project, stage, info, revision(), and optionally
@@ -175,6 +171,9 @@ globalThis.Waffle3D = (() => {
     const d = Math.max(min, Math.min(max, cam.dist * factor)), f = d / cam.dist;
     return {...cam, dist: d, target: p ? add(p, sub(cam.target, p), f) : cam.target};
   }
+  // The lamp stands over the board's back left corner, on the side looked at: from the top left in the top view.
+  // It stays there as the camera turns, and so do the shadows.
+  const lightOver = side => [-0.5 * side, 0.3, 0.812 * side];
   const flipped = cam => ({...cam, yaw: cam.yaw + 180, pitch: -cam.pitch});
   // canvas.js boardStep() for this camera: a step along the screen's axes as one along the nearest board axes (Y down).
   function boardStep(cam, [x, y]) {
@@ -191,8 +190,18 @@ globalThis.Waffle3D = (() => {
   // ---------------------------------------------------------------- scene
   // Batches of instances that share one body. Board, stiffener and layer meshes are
   // single instances with an identity matrix; components group by shared arrays.
+  // Bare copper is metal. A body only has a colour: greys, also bluish ones, and pale golds are what models give leads,
+  // shields and contacts; white, black, yellow and orange are plastics. Models that name no colours are all one grey, and
+  // so are generated boxes, so a part of a single colour says nothing. shown: the colours of the body's part.
+  function isMetal(kind, color, shown) {
+    if (kind === "opening" || kind === "barrel") return true;
+    if (!color || !(shown?.size > 1)) return false;
+    const [red, green, blue] = color, hi = Math.max(...color), lo = Math.min(...color);
+    if (hi - lo < (blue === hi ? 0.15 : 0.06)) return hi > 0.55 && hi < 0.94;
+    return hi > 0.6 && hi - lo > 0.25 && lo > hi / 3 && red === hi && blue === lo && green > (hi + lo) / 2;
+  }
   function buildScene(meshed) {
-    const batches = [], byArray = new Map(), parts = [];
+    const batches = [], byArray = new Map(), parts = [], colors = new Map(), owner = x => x.id ?? x.ref;
     let triangles = 0, cpuBytes = 0;
     const box = [Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity], grow = b => { for (let k = 0; k < 3; k++) { box[k] = Math.min(box[k], b[k]); box[k + 3] = Math.max(box[k + 3], b[k + 3]); } };
     for (const p of meshed.parts) {
@@ -206,9 +215,14 @@ globalThis.Waffle3D = (() => {
       const M = p.matrix, inst = {kind: p.kind, bodyRecord: p.bodyRecord, id: p.id || null, ref: p.ref || p.name, side: p.side || null, layerKey: p.layerKey || null, color: p.color, cover: p.cover, opacity: p.opacity, matrix: M,
         inv: invert(M), box: globalThis.WaffleGeometry.affine3D.bounds(M, b.box), batch: b, boundsOnly: !!p.boundsOnly};
       b.instances.push(inst); triangles += p.indices.length / 3;
+      if (p.color && p.kind === "component") {
+        if (!colors.has(owner(inst))) colors.set(owner(inst), new Set());
+        colors.get(owner(inst)).add(String(p.color));
+      }
       if (p.kind === "component" && !p.sub) parts.push(inst);
       grow(inst.box);
     }
+    for (const b of batches) b.metal = isMetal(b.kind, b.instances[0].color, colors.get(owner(b.instances[0])));
     return {batches, parts, box, sphere: sphereOf(box), triangles, cpuBytes};
   }
   // Copper and silk are 15-35 µm prisms: their walls and the caps facing the board are
@@ -287,10 +301,23 @@ globalThis.Waffle3D = (() => {
 attribute vec3 aPos;attribute vec3 aNor;attribute vec4 aM0;attribute vec4 aM1;attribute vec4 aM2;attribute vec4 aM3;attribute vec4 aCol;attribute float aWall;
 uniform mat4 uVP;varying vec3 vN;varying vec3 vW;varying vec4 vC;varying float vWall;
 void main(){vWall=aWall;mat4 M=mat4(aM0,aM1,aM2,aM3);vec4 w=M*vec4(aPos,1.0);vW=w.xyz;vN=mat3(M)*aNor;vC=aCol;gl_Position=uVP*w;}`;
+  // Light is reckoned in linear light; the square of a colour is near enough and spares software drawing the powers.
+  // With uShade it holds shadows and the shade between parts, baked for the side looked at (bakeShade). Heights are
+  // over the board's middle plane towards the viewer; uFloor is the board's face.
   const FS = `
 precision highp float;
-uniform vec3 uEye;uniform vec3 uLight;uniform vec3 uHemi;uniform vec4 uClip;uniform float uEdge;uniform vec4 uCore;
+uniform vec3 uEye;uniform vec3 uLight;uniform vec3 uHemi;uniform vec4 uClip;uniform float uEdge;uniform vec4 uCore;uniform float uMetal;
+uniform sampler2D uShade;uniform vec4 uArea;uniform float uFloor;
 varying vec3 vN;varying vec3 vW;varying vec4 vC;varying float vWall;
+// How much of the sky and of the lamp reaches a point: the board's face has its own, a part's top has its own (read
+// a little inside its edge), and a wall goes from that of the board beside it to full light above.
+vec2 reach(float up){
+  if(uFloor<=0.0)return vec2(1.0);
+  vec2 at=(vW.xy+vN.xy*(up>0.5?-0.2:0.15)-uArea.xy)*uArea.zw;float rise=(vW.z-uFloor)*uHemi.z-uFloor;vec4 t=texture2D(uShade,at);
+  return rise<0.1?t.rg:mix(mix(t.rg,vec2(1.0),clamp(rise/2.5,0.0,1.0)),t.ba,smoothstep(0.5,0.9,up));
+}
+// What a surface mirrors: a room with a dim floor and a bright ceiling, and the lamp.
+float room(vec3 R){return mix(0.16,0.88,smoothstep(-0.25,0.9,R.z*uHemi.z))+0.9*smoothstep(0.80,0.99,dot(R,uLight));}
 void main(){
   if(uClip.x+uClip.y+uClip.z!=0.0&&dot(vW,uClip.xyz)>uClip.w)discard;
   vec3 N=normalize(vN);vec3 V=normalize(uEye-vW);vec3 base=vC.rgb;
@@ -298,13 +325,39 @@ void main(){
   if(!gl_FrontFacing){gl_FragColor=vec4(uCore.a>0.0?uCore.rgb*0.8:vC.rgb*0.5,vC.a);return;}
   // A board's walls show its core. A folded board says which they are (vWall); a flat one's stand upright.
   if(uCore.a>0.0&&(vWall<0.0?abs(N.z)<0.5:vWall>0.5))base=uCore.rgb;
-  float hemi=0.5+0.5*dot(N,uHemi);vec3 amb=mix(vec3(0.30,0.30,0.33),vec3(0.62,0.63,0.66),hemi);
-  float diff=max(dot(N,uLight),0.0);float spec=pow(max(dot(N,normalize(uLight+V)),0.0),40.0)*0.22;
-  float rim=mix(1.0-uEdge,1.0,pow(abs(dot(N,V)),0.55));
-  gl_FragColor=vec4(base*(amb+0.62*diff)*rim+spec,vC.a);
+  base*=base;
+  float up=N.z*uHemi.z,facing=abs(dot(N,V)),graze=1.0-facing;vec2 open=reach(up);
+  float dull=(mix(0.12,0.34,0.5+0.5*up)+0.08*facing)*open.x+0.72*max(dot(N,uLight),0.0)*open.y;
+  float mirror=room(reflect(-V,N))*mix(0.35,1.0,open.x)*mix(0.6,1.0,open.y),gloss=0.004+0.12*graze*graze*graze*graze*graze;
+  vec3 c=mix(base*dull+gloss*mirror,base*(0.25*dull+mirror),uMetal)*mix(1.0-uEdge,1.0,sqrt(facing));
+  gl_FragColor=vec4(sqrt(min(c,1.0)),vC.a);
+}`;
+  // Two passes over the scene seen straight from above or below bake the shade. RELIEF_FS writes heights; their square
+  // root keeps the steps of a byte fine near the board, where most parts are. SHADE_FS reads them around each point:
+  // the parts that hide the sky (red or blue) and the lamp (green or alpha). uHeight: middle plane, span, side.
+  const RELIEF_FS = `
+precision highp float;uniform vec3 uHeight;varying vec3 vN;varying vec3 vW;varying vec4 vC;varying float vWall;
+void main(){gl_FragColor=vec4(sqrt(clamp((vW.z-uHeight.x)*uHeight.z/uHeight.y,0.0,1.0)));}`;
+  const SHADE_FS = `
+precision highp float;uniform vec3 uHeight;uniform vec3 uLight;uniform sampler2D uRelief;uniform vec4 uArea;uniform float uTexels;
+varying vec3 vN;varying vec3 vW;varying vec4 vC;varying float vWall;
+float height(vec2 p,float w){float v=texture2D(uRelief,(p-uArea.xy)*uArea.zw,log2(max(w*uTexels,1.0))).r;return v*v*uHeight.y;}
+void main(){
+  float z=(vW.z-uHeight.x)*uHeight.z,hidden=0.0,lit=1.0,run=max(0.0,uHeight.y-z)/(uLight.z*uHeight.z);
+  for(int i=0;i<16;i++){
+    float k=(float(i)+0.5)/16.0,r=0.1+5.0*k*k,a=2.39996*float(i),h=max(0.0,height(vW.xy+vec2(cos(a),sin(a))*r,r*0.7)-z);
+    hidden+=h/sqrt(h*h+r*r);
+  }
+  // Finer steps towards the lamp: with fewer, the shadow of a tall part has stairs in its side.
+  for(int i=0;i<64;i++){
+    float k=float(i+1)/64.0,r=run*k*k,w=0.1+r*0.22;
+    lit=min(lit,1.0-smoothstep(0.0,w,height(vW.xy+uLight.xy*r,w*0.6)-z-uLight.z*uHeight.z*r-0.08));
+  }
+  hidden=1.0-hidden/16.0;hidden*=hidden;gl_FragColor=vec4(hidden,lit,hidden,lit);
 }`;
   // Returns null when neither WebGL2 nor WebGL1 with the needed extensions is available.
-  function createRenderer(canvas) {
+  // info: tells the user what the view goes without.
+  function createRenderer(canvas, info = null) {
     const attrs = {antialias: true, depth: true, stencil: true, alpha: false, premultipliedAlpha: false, preserveDrawingBuffer: false, powerPreference: "default"};
     let gl = canvas.getContext("webgl2", attrs), version = 2, inst = null;
     if (!gl) { gl = canvas.getContext("webgl", attrs) || canvas.getContext("experimental-webgl", attrs); version = 1; }
@@ -312,8 +365,8 @@ void main(){
     const divisor = (i, n) => version === 2 ? gl.vertexAttribDivisor(i, n) : inst.vertexAttribDivisorANGLE(i, n);
     const drawInst = (count, indexType, n) => version === 2 ? gl.drawElementsInstanced(gl.TRIANGLES, count, indexType, 0, n) : inst.drawElementsInstancedANGLE(gl.TRIANGLES, count, indexType, 0, n);
     const live = new Set(), sizes = new Map();
-    const shaders = [], U = {};
-    let prog, samples, stencilAvailable, batches = [];
+    const shaders = [], programs = [], shades = new Map();
+    let main, relief, shade, samples, stencilAvailable, batches = [], moved = false, shadeless = false;
     const buffer = (target, data, usage = gl.STATIC_DRAW) => {
       const b = gl.createBuffer(); live.add(b); gl.bindBuffer(target, b); gl.bufferData(target, data, usage); sizes.set(b, data.byteLength); return b;
     };
@@ -326,6 +379,16 @@ void main(){
       if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost()) throw Error("3D shader: " + gl.getShaderInfoLog(s));
       return s;
     }
+    // A program over the shared vertex shader (shaders[0]), and its uniforms by name.
+    function program(fragment, ...uniforms) {
+      const p = gl.createProgram();
+      if (!p) throw Error("3D program could not be created.");
+      programs.push(p); gl.attachShader(p, shaders[0]); gl.attachShader(p, shader(gl.FRAGMENT_SHADER, fragment));
+      ["aPos", "aNor", "aM0", "aM1", "aM2", "aM3", "aCol", "aWall"].forEach((n, i) => gl.bindAttribLocation(p, i, n));
+      gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw Error("3D program: " + gl.getProgramInfoLog(p));
+      return {p, U: Object.fromEntries(uniforms.map(n => [n, gl.getUniformLocation(p, n)]))};
+    }
     function enableAttributes() {
       for (let i = 0; i < 7; i++) { gl.enableVertexAttribArray(i); divisor(i, i >= 2 ? 1 : 0); }
     }
@@ -334,15 +397,9 @@ void main(){
         inst = gl.getExtension("ANGLE_instanced_arrays");
         if (!inst || !gl.getExtension("OES_element_index_uint")) { dispose(); return null; }
       }
-      const vs = shader(gl.VERTEX_SHADER, VS), fs = shader(gl.FRAGMENT_SHADER, FS);
-      prog = gl.createProgram();
-      if (!prog) throw Error("3D program could not be created.");
-      gl.attachShader(prog, vs); gl.attachShader(prog, fs);
-      ["aPos", "aNor", "aM0", "aM1", "aM2", "aM3", "aCol", "aWall"].forEach((n, i) => gl.bindAttribLocation(prog, i, n));
-      gl.linkProgram(prog);
-      if (!gl.getProgramParameter(prog, gl.LINK_STATUS) && !gl.isContextLost()) throw Error("3D program: " + gl.getProgramInfoLog(prog));
-      for (const n of ["uVP", "uEye", "uLight", "uHemi", "uClip", "uEdge", "uCore"]) U[n] = gl.getUniformLocation(prog, n);
-      gl.useProgram(prog); enableAttributes(); gl.vertexAttrib1f(7, -1);
+      shader(gl.VERTEX_SHADER, VS);
+      main = program(FS, "uVP", "uEye", "uLight", "uHemi", "uClip", "uEdge", "uCore", "uMetal", "uShade", "uArea", "uFloor");
+      gl.useProgram(main.p); enableAttributes(); gl.vertexAttrib1f(7, -1);
       gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
       samples = gl.getParameter(gl.SAMPLES) || 0;
       stencilAvailable = (gl.getContextAttributes?.()?.stencil ?? true) && gl.getParameter(gl.STENCIL_BITS) > 0;
@@ -371,16 +428,18 @@ void main(){
       }
       release(); batches = scene.batches;
     }
-    // Instance data: 16 floats of matrix and 4 of colour per visible instance.
+    // Instance data: 16 floats of matrix and 4 of colour per visible instance. A body that came or went leaves the
+    // shade out of date, and so does one that moved, once it rests (draw); a colour does not.
     function instances(b, list) {
       const n = list.length, g = b.gl;
       if (!g.data || g.data.length < n * 20) g.data = new Float32Array(Math.max(20, n * 20));
       const D = g.data;
       let changed = !g.inst || g.count !== n;
+      if (changed) dropShades();
       for (let i = 0; i < n; i++) {
         const x = list[i], start = i * 20;
         if (!changed) {
-          for (let k = 0; k < 16; k++) if (D[start + k] !== Math.fround(x.matrix[k])) { changed = true; break; }
+          for (let k = 0; k < 16; k++) if (D[start + k] !== Math.fround(x.matrix[k])) { changed = moved = true; break; }
           for (let k = 0; k < 4; k++) if (D[start + 16 + k] !== Math.fround(x.rgba[k])) { changed = true; break; }
         }
         if (changed) { D.set(x.matrix, start); D.set(x.rgba, start + 16); }
@@ -422,14 +481,78 @@ void main(){
       // Openings lie in the plane of the copper they expose.
       if (b.kind === "opening") { gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(-1, -4); } else gl.disable(gl.POLYGON_OFFSET_FILL);
     }
-    // f: {w, h, bg, m (matrices), light, hemi, clip [nx,ny,nz,d] or null, edge, core, opaque: [batch], blend: [batch]}
+    function target(n) {
+      const texture = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, texture);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, n, n, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+      return texture;
+    }
+    // The programs that bake the shade. A context that cannot make them draws without shadows, and says so once.
+    function shadeReady() {
+      if (shade || shadeless) return !shadeless;
+      try {
+        relief = program(RELIEF_FS, "uVP", "uHeight");
+        shade = program(SHADE_FS, "uVP", "uHeight", "uLight", "uRelief", "uArea", "uTexels");
+      } catch (error) { shadeless = true; info?.("The 3D view is drawn without shadows. " + error.message); }
+      return !shadeless;
+    }
+    // Bakes the shade of one side (1 above, -1 below) for draw: once for a scene, on the first frame that shows the
+    // side. floor: half the board's thickness. Its texture is null where the context cannot draw to one.
+    function bakeShade({box, floor, light}, side, list) {
+      const span = Math.max(side * ((side > 0 ? box[5] : box[2]) - floor), 1e-3), width = Math.max(box[3] - box[0], box[4] - box[1]) * 1.06;
+      const n = 2 ** Math.max(8, Math.min(11, Math.round(Math.log2(width * 10)))), x = (box[0] + box[3] - width) / 2, y = (box[1] + box[4] - width) / 2;
+      const area = [x, y, 1 / width, 1 / width], k = 2 / width, d = -side / span, solids = list.filter(b => b.gl?.count && ["board", "stiffener", "component"].includes(b.kind));
+      const vp = new Float32Array([k, 0, 0, 0, 0, k, 0, 0, 0, 0, d, 0, -1 - x * k, -1 - y * k, -floor * d, 1]);
+      if (!shadeReady()) return {texture: null, area, floor: 0};
+      const frame = gl.createFramebuffer(), depth = gl.createRenderbuffer();
+      const pass = bodies => { for (const b of bodies) { bind(b); drawInst(b.indices.length, b.gl.indexType, b.gl.count); } };
+      const use = ({p, U}) => { gl.useProgram(p); gl.uniformMatrix4fv(U.uVP, false, vp); gl.uniform3f(U.uHeight, floor, span, side); };
+      gl.bindFramebuffer(gl.FRAMEBUFFER, frame);
+      gl.bindRenderbuffer(gl.RENDERBUFFER, depth); gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT16, n, n);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth);
+      const heights = target(n);
+      let texture = null;
+      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE) {
+        gl.viewport(0, 0, n, n); gl.disable(gl.BLEND); gl.disable(gl.STENCIL_TEST); gl.disable(gl.POLYGON_OFFSET_FILL); gl.depthMask(true);
+        gl.enable(gl.CULL_FACE); gl.cullFace(side > 0 ? gl.BACK : gl.FRONT);
+        gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+        use(relief); pass(solids); gl.generateMipmap(gl.TEXTURE_2D);
+        texture = target(n); gl.bindTexture(gl.TEXTURE_2D, heights);
+        // Off the board, where copper may stick out over its edge, is in full light.
+        gl.clearColor(1, 1, 0.75, 0.75); gl.clear(gl.COLOR_BUFFER_BIT);
+        use(shade); gl.uniform3fv(shade.U.uLight, light); gl.uniform4fv(shade.U.uArea, area); gl.uniform1f(shade.U.uTexels, n / width);
+        // Part tops where they are the highest, then the board's whole face, under the parts too.
+        gl.colorMask(false, false, true, true); pass(solids.filter(b => b.kind === "component"));
+        gl.disable(gl.DEPTH_TEST); gl.colorMask(true, true, false, false); pass(solids.filter(b => b.kind === "board"));
+        gl.enable(gl.DEPTH_TEST); gl.colorMask(true, true, true, true); gl.cullFace(gl.BACK);
+        gl.bindTexture(gl.TEXTURE_2D, texture); gl.generateMipmap(gl.TEXTURE_2D);
+        sizes.set(texture, Math.round(n * n * 16 / 3));
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.deleteFramebuffer(frame); gl.deleteRenderbuffer(depth); gl.deleteTexture(heights);
+      return {texture, area, floor: texture ? floor : 0};
+    }
+    function dropShades() {
+      for (const {texture} of shades.values()) if (texture) { sizes.delete(texture); gl.deleteTexture(texture); }
+      shades.clear(); moved = false;
+    }
+    // f: {w, h, bg, m (matrices), shade: {box, floor} (bakeShade) or null for light without shadows, dragging: a part is on the move and keeps the shadow it had, light, hemi, clip [nx,ny,nz,d] or null, edge, core, opaque: [batch], blend: [batch]}
     function draw(f) {
       let calls = 0;
+      const side = f.hemi[2], {U} = main;
+      if (moved && !f.dragging) dropShades();
+      if (f.shade && !shades.has(side)) shades.set(side, bakeShade({...f.shade, light: f.light}, side, f.opaque));
+      const shadow = f.shade ? shades.get(side) : null;
       gl.viewport(0, 0, f.w, f.h);
       gl.clearColor(f.bg[0], f.bg[1], f.bg[2], 1); gl.clearStencil(0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT | (stencilAvailable ? gl.STENCIL_BUFFER_BIT : 0));
-      gl.useProgram(prog);
+      gl.useProgram(main.p);
       gl.uniformMatrix4fv(U.uVP, false, f.m.vp); gl.uniform3fv(U.uEye, f.m.eye); gl.uniform3fv(U.uLight, f.light); gl.uniform3fv(U.uHemi, f.hemi);
       gl.uniform4fv(U.uClip, f.clip || [0, 0, 0, 0]); gl.uniform1f(U.uEdge, f.edge);
+      gl.uniform1f(U.uFloor, shadow?.floor || 0);
+      if (shadow) { gl.bindTexture(gl.TEXTURE_2D, shadow.texture); gl.uniform4fv(U.uArea, shadow.area); }
       const clipped = !!f.clip;
       const pass = (list, blend) => {
         if (blend) { gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); } else { gl.disable(gl.BLEND); gl.depthMask(true); }
@@ -441,6 +564,7 @@ void main(){
           // Closed solids: cull back faces unless a section shows their insides.
           if (clipped || blend && b.kind !== "board") gl.disable(gl.CULL_FACE); else gl.enable(gl.CULL_FACE);
           gl.uniform4fv(U.uCore, b.kind === "board" && f.core ? f.core : [0, 0, 0, 0]);
+          gl.uniform1f(U.uMetal, b.metal ? 1 : 0);
           bind(b); drawInst(b.indices.length, b.gl.indexType, b.gl.count); calls++;
         }
       };
@@ -456,27 +580,28 @@ void main(){
         dropVertexArray(b.gl); drop(b.gl.pos); drop(b.gl.nor); drop(b.gl.wall); drop(b.gl.idx); drop(b.gl.inst); b.gl = null;
       }
       batches = [];
+      dropShades();
     }
     function bytes() { let n = 0; for (const v of sizes.values()) n += v; return n; }
     function dispose() {
       release();
       for (const b of [...live]) drop(b);
       gl.useProgram(null);
-      if (prog) gl.deleteProgram(prog);
+      for (const p of programs) gl.deleteProgram(p);
       for (const shader of shaders) gl.deleteShader(shader);
       gl.getExtension("WEBGL_lose_context")?.loseContext();
     }
     return {gl, version, samples, upload, instances, draw, release, dispose, bytes, live: () => live.size,
-      program: () => prog, renderer: () => { try { return gl.getParameter(gl.RENDERER); } catch { return ""; } }};
+      program: () => main.p, renderer: () => { try { return gl.getParameter(gl.RENDERER); } catch { return ""; } }};
   }
 
   // ---------------------------------------------------------------- options
   const STORE = "atrium-3d-v1";
   const MASKS = [["Green", "#0d5426"], ["Black", "#141414"], ["Blue", "#123d8a"], ["Red", "#8a1616"], ["White", "#e6e6e2"], ["Purple", "#4a2270"], ["Yellow", "#b49512"]];
-  const DEFAULTS = {board: true, components: true, copper: true, innerLayers: true, barrels: true, silk: true, sides: "all", boardOpacity: 1, xray: false, mask: "#0d5426", edge: true, measureSnap: true};
+  const DEFAULTS = {board: true, components: true, copper: true, innerLayers: true, barrels: true, silk: true, sides: "all", boardOpacity: 1, xray: false, edge: true, measureSnap: true};
   function loadOptions() {
-    // Hidden inner layers were once kept here, for every board; see hiddenInner.
-    try { const {hiddenInnerLayers: _, ...o} = JSON.parse(globalThis.localStorage?.getItem(STORE) || "{}"); return {...DEFAULTS, ...o}; } catch { /* default */ }
+    // Hidden inner layers and the mask colour were once kept here, for every board; see hiddenInner and maskOf.
+    try { const {hiddenInnerLayers: _, mask: __, ...o} = JSON.parse(globalThis.localStorage?.getItem(STORE) || "{}"); return {...DEFAULTS, ...o}; } catch { /* default */ }
     return {...DEFAULTS};
   }
   function saveOptions(o) { try { globalThis.localStorage?.setItem(STORE, JSON.stringify(o)); } catch { /* private window */ } }
@@ -486,10 +611,10 @@ void main(){
     const r = /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)/i.exec(s);
     return r ? [r[1] / 255, r[2] / 255, r[3] / 255] : fallback;
   }
-  // Copper seen through the solder mask: the mask colour lifted toward copper, as a real board and
-  // Altium's 3D view show it. Bare copper is left only where the mask opens (kind "opening").
+  // Copper seen through the solder mask: a lighter shade of the mask, as it reflects more than laminate does (a white
+  // mask hides it). Bare copper is left only where the mask opens (kind "opening").
   const COPPER = [0.83, 0.68, 0.32];
-  const coveredCopper = mask => mask.map((v, i) => v * 0.68 + COPPER[i] * 0.32);
+  const coveredCopper = mask => mask.map(v => Math.sqrt(v * v * (1.6 - 0.67 * v * v) + 0.006));
   const reducedMotion = () => {
     try { const M = globalThis.WaffleMotion; if (M?.level) return M.level() !== "full"; } catch {}
     const m = globalThis.document?.documentElement?.getAttribute("data-motion");
@@ -504,7 +629,7 @@ void main(){
   const modulesChanged = (names, refs) => names.some((name, i) => globalThis[name] !== refs[i]);
   const moduleRefs = names => names.map(name => globalThis[name]);
   const versionsOf = (project, doc, committed) => globalThis.WaffleUndoStore?.documentVersions?.(doc, project, committed) ?? null;
-  const bodyKey = asset => asset.zlib || asset.stepText || [asset.model.mediaType, asset.model.sha256, asset.model.byteLength].join("/");
+  const bodyKey = asset => asset.zlib || asset.stepText || asset.link || [asset.model.mediaType, asset.model.sha256, asset.model.byteLength].join("/");
   const BODY_LIMIT = 128 * 1048576, SNAP_PX = 14;
   // The shapes this view has read, as WaffleSTEP.mesh takes them.
   const shapesOf = doc => (asset, text) => {
@@ -584,26 +709,25 @@ void main(){
       // A pending job held the old view. Keep its dirty layers for the new view.
       c.layerJob?.cancel();
     }
-    c.revision = revision;
-    c.versions = versions;
-    c.geometryView = geometry;
-    c.geometryRevision = next;
+    Object.assign(c, {revision, versions, geometryView: geometry, geometryRevision: next});
     return c;
+  }
+  // Puts the bodies that stand in for the lost parts in the model, and gives them. standIn: that of WaffleSTEP.
+  const standIns = (standIn, model, lost) => { const had = new Set(model.parts); model.parts = standIn(model.parts, lost); return model.parts.filter(p => !had.has(p)); };
+  // The files of KiCad's folders that a board still names and that were not found: the bodies that stand in for them are drawn at once.
+  function stillMissing(standIn, model, lost) {
+    const linkOf = p => p.model?.asset?.link, missingLinks = new Map();
+    for (const p of lost?.size ? model.parts : []) if (lost.has(linkOf(p))) missingLinks.set(linkOf(p), lost.get(linkOf(p)));
+    return {missingLinks, standing: missingLinks.size ? standIns(standIn, model, p => missingLinks.has(linkOf(p))).length : 0};
   }
   function buildMesh(project, doc, revision, versions, folder, geometry, update) {
     const S = globalThis.WaffleSTEP, t0 = now(), excluded = excludedParts(project, doc);
     const variantSig = globalThis.WaffleVariants?.signature?.(project) || "";
     const variantModelSig = globalThis.WaffleVariants?.modelSignature?.(project, doc) || "";
-    const external = new Set(), M = globalThis.WaffleKiCadModels;
-    const resolveModel = m3 => {
-      if (!/^\$\{KICAD[0-9]*_3DMODEL_DIR\}/i.test(m3.file)) return null;
-      const text = M?.cached(m3.file);
-      if (text === undefined) external.add(m3.file);
-      return text;
-    };
-    const model = S.model(project, doc, {copper: false, silk: false, include: i => !excluded.has(i), resolveModel,
-      deferBodyModels: true, deferNativeModels: !!folder?.readModel, geometryView: geometry});
+    const model = S.model(project, doc, {copper: false, silk: false, include: i => !excluded.has(i),
+      deferBodyModels: true, deferNativeModels: true, geometryView: geometry});
     const old = cache.get(doc), same = old?.project === project && old.folder === folder;
+    const {missingLinks, standing} = stillMissing(S.standIn, model, same && old.missingLinks);
     // What this board uses stays with it, whatever the importer's shared cache drops.
     // The model keeps `include`, and with it what any function here names: `old` would keep every earlier state of the board.
     const known = same ? old.textModels : null, textModels = new Map(), getModel = text => {
@@ -656,8 +780,9 @@ void main(){
       profile: profile(geometry, doc), boreOwners: new Set(Array.from(geometry.bores(), bore => ownerId(bore.key.owner))),
       dirtyLayers: new Set(VIEW_LAYERS), dirtyAllInner: true, dirtyInnerLayers: new Set(), dirtyBarrels: true,
       layerMeshes: new Map(), elevations: null, partIds: new Set(model.parts.map(p => p.id)),
-      excluded, variantSig, variantModelSig, model, meshed, pendingModels, pendingBodies, nativeBodies, leftOut, awayBodies: new Map(), bodyBytes, bodyRevision: 0, bodyWarnings, external, loadingModels: false,
+      excluded, variantSig, variantModelSig, model, meshed, pendingModels, pendingBodies, nativeBodies, leftOut, awayBodies: new Map(), bodyBytes, bodyRevision: 0, bodyWarnings, missingLinks, standing, standIn: S.standIn, loadingModels: false,
       textModels, modelsReady: false, layers: null, staleLayers: null, layerJob: null, layerGeneration: 0, layerError: null, layerWarnings: [], layerMs: 0, bodyModules: moduleRefs(BODY_MODULES), variants: globalThis.WaffleVariants, ms: now() - t0};
+    tellMissing(c);
     if (same) c.staleLayers = old.layers || old.staleLayers;
     if (update) {
       c.layers = old.layers;
@@ -691,32 +816,51 @@ void main(){
         const parts = c.pendingBodies.get(asset);
         c.pendingBodies.delete(asset);
         const bytes = r.parts.reduce((n, g) => n + g.positions.byteLength + g.normals.byteLength + g.indices.byteLength, 0);
-        const key = bodyKey(asset);
-        if (!r.parts.length || c.bodyBytes + bytes > BODY_LIMIT) {
+        const key = bodyKey(asset), draw = (parts, modelMesh) => {
+          const more = globalThis.WaffleSTEP.mesh({board: {bodies: []}, parts, layers: []}, {modelMesh});
+          for (const p of more.parts) c.meshed.parts.push(p);
+          c.meshed.stats.parts += more.stats.parts; c.meshed.stats.triangles += more.stats.triangles;
+        };
+        if (asset.link && !r.parts.length) {
+          c.missingLinks.set(asset.link, r.error || "No readable faces.");
+          const left = new Set(parts), stands = standIns(c.standIn, c.model, p => left.has(p));
+          c.standing += stands.length;
+          draw(stands);
+          tellMissing(c);
+        } else if (!r.parts.length || c.bodyBytes + bytes > BODY_LIMIT) {
           const warning = "STEP body " + (asset.file || asset.id) + " was omitted. " + (r.error || (bytes ? "The view exceeds its 128 MB component mesh limit." : "No readable faces."));
           c.model.notes.push(warning);
           c.bodyWarnings.push(warning);
           if (bytes) c.leftOut.set(key, {bytes, warning});
           else if (away.has(asset)) c.awayBodies.set(asset, {parts, warning});
         } else {
-          const more = globalThis.WaffleSTEP.mesh({board: {bodies: []}, parts, layers: []}, {modelMesh: () => r});
-          for (const p of more.parts) c.meshed.parts.push(p);
-          c.meshed.stats.parts += more.stats.parts; c.meshed.stats.triangles += more.stats.triangles; c.bodyBytes += bytes;
+          draw(parts, () => r); c.bodyBytes += bytes;
           c.nativeBodies.set(key, {mesh: r, bytes});
         }
         c.bodyRevision++;
         update?.();
       };
-      const assets = [...first].map(([asset]) => asset);
-      await importer.readAssets(assets, {
+      const assets = [...first].map(([asset]) => asset), M = globalThis.WafflePartModels || await globalThis.WaffleLazy.need("WafflePartModels");
+      const linked = assets.filter(a => a.link), K = linked.length && (globalThis.WaffleKiCadModels || await globalThis.WaffleLazy.need("WaffleKiCadModels"));
+      const open = asset => M.open({ownerId: asset.ownerId, slot: asset}, c.project, c.folder, signal);
+      // Without a folder for them there is nothing to give the STEP reader.
+      const lost = new Set(linked.filter(a => !K.known(a.link, c.project.id)));
+      for (const asset of lost) accept(asset, {parts: [], error: await open(asset).catch(e => e.message)});
+      await importer.readAssets(lost.size ? assets.filter(a => !lost.has(a)) : assets, {
         signal,
         readModel: asset => {
-          const {ownerId, model} = asset;
           if (current?.() === false) throw new DOMException("STEP loading cancelled.", "AbortError");
-          return c.folder.readModel({ownerId, modelRef: model, signal}).catch(e => { away.add(asset); throw e; });
+          return open(asset).catch(e => { away.add(asset); throw e; });
         }
       }, accept);
     } finally { c.loadingBodies = false; }
+  }
+  // One line for all the files of KiCad's folders that are not there: a board can name hundreds.
+  function tellMissing(c) {
+    const [[link, why] = [], ...more] = c.missingLinks, old = c.missingNote;
+    const fate = !c.standing ? "" : more.length ? " Bodies drawn from the footprints stand in for them." : " A body drawn from the footprint stands in for it.";
+    c.missingNote = link && (c.missingLinks.size > 1 ? c.missingLinks.size + " KiCad 3D models were not found. " : "") + why + fate;
+    for (const list of [c.bodyWarnings, c.model.notes]) { if (old) list.splice(list.indexOf(old), 1); if (c.missingNote) list.push(c.missingNote); }
   }
   // The files that could not be read from the project folder are asked for again: one that was away may be back.
   function readAgain(c) {
@@ -895,7 +1039,7 @@ void main(){
   }
 
   // ---------------------------------------------------------------- viewer
-  const viewers = new Map();
+  const viewers = new Map(), recolorAll = d => { for (const view of viewers.values()) if (view.doc?.() === d) view.recolor?.(); };
   // A closed view's board keeps its build a minute, for a 3D view opened on it again (retain), else loses it
   // now. The timer holds the board weakly, so a board closed with its project goes at once, with its build.
   // (Made here, not inside a view: a view's own closures would hold its board through the view's scope.)
@@ -909,20 +1053,19 @@ void main(){
     };
     if (retain) dropTimers.set(d, setTimeout(drop, 60000)); else drop();
   }
-  // The last 3D camera of each board: for this session by document, and for a folder project in the
-  // folder's local workspace state (session.setView, cameras3d by document id) beside the 2D cameras,
-  // so it survives a reopen. UI state only: the design files are never written.
-  const cameras3d = new WeakMap();
-  function storedCamera(ctx, d) {
-    if (!d) return null;
-    return cameras3d.get(d) || ctx.folder?.()?.localState?.cameras3d?.[d.id] || null;
-  }
-  function storeCamera(ctx, d, cam) {
+  // What the 3D view keeps of each board, its last camera (cameras3d) and a mask colour picked in it (masks3d): for this
+  // session by document, and for a folder project in the folder's local workspace state (session.setView, by document id)
+  // beside the 2D cameras, so it survives a reopen. UI state only: the design files are never written.
+  const kept3d = {cameras3d: new WeakMap(), masks3d: new WeakMap()};
+  const recall = (ctx, d, kind) => d && (kept3d[kind].get(d) ?? ctx.folder?.()?.localState?.[kind]?.[d.id]) || null;
+  function keep3d(ctx, d, kind, value) {
     if (!d) return;
-    cameras3d.set(d, cam);
+    kept3d[kind].set(d, value);
     const session = ctx.folder?.();
-    if (typeof session?.setView === "function" && d.id) Promise.resolve(session.setView({cameras3d: {...session.localState?.cameras3d, [d.id]: cam}})).catch(() => {});
+    if (typeof session?.setView === "function" && d.id) Promise.resolve(session.setView({[kind]: {...session.localState?.[kind], [d.id]: value}})).catch(() => {});
   }
+  // The mask colour a board is drawn in: the one picked in its view, else its layer stack's, else green.
+  const maskOf = (ctx, d) => recall(ctx, d, "masks3d") || globalThis.WaffleStackup?.maskColor(d) || MASKS[0][1];
   // The inner layers hidden on each board, for this session, as the 2D view keeps its own.
   const hiddenInnerLayers = new WeakMap(), hiddenInner = d => hiddenInnerLayers.get(d) || [];
   // Body meshes arrive one asset at a time (a whole batch at once from the cache): one rebuild per frame.
@@ -958,7 +1101,7 @@ void main(){
     root.append(canvas, svg, hud);
     stage.append(root);
     let R = null;
-    try { R = createRenderer(canvas); } catch (e) { R = null; globalThis.console?.warn?.(e); }
+    try { R = createRenderer(canvas, message => ctx.info?.(message)); } catch (e) { R = null; globalThis.console?.warn?.(e); }
     const v = {ctx, stage, root, canvas, R, closed: false};
     if (!R) { openingSpan?.end("failed"); fallback(v); return v; }
 
@@ -1228,7 +1371,12 @@ void main(){
     function toggleInnerLayer(key) {
       const d = docOf(), hidden = hiddenInner(d);
       hiddenInnerLayers.set(d, hidden.includes(key) ? hidden.filter(k => k !== key) : [...hidden, key]);
-      for (const view of viewers.values()) if (view.doc?.() === d) view.recolor?.();
+      recolorAll(d);
+    }
+    function setMask(color) {
+      const d = docOf();
+      keep3d(ctx, d, "masks3d", color); recolorAll(d);
+      return maskOf(ctx, d);
     }
     // The options popover: its head (title and ×), then sections of check rows and captioned rows on one value column.
     function renderPop() {
@@ -1253,9 +1401,9 @@ void main(){
       body.push(section("Show", check("board", "Board"), check("components", "Components"), check("copper", "Copper"), check("innerLayers", "Inner layers"), check("barrels", "Plated barrels"), check("silk", "Silkscreen"),
         K.propRow("Sides", segments("Component sides", [["all", "Both"], ["Top", "Top"], ["Bottom", "Bottom"]], opt.sides, k => setOpt("sides", k)))));
       const opacity = K.slider({value: opt.boardOpacity, min: 0.15, max: 1, step: 0.05, label: "Board opacity", output: v => Math.round(v * 100) + " %", onInput: v => setOpt("boardOpacity", v)});
-      const mask = K.select([...MASKS, ...(MASKS.some(m => m[1] === opt.mask) ? [] : [["Custom", opt.mask]])].map(([n, c]) => [c, n]), {value: opt.mask, label: "Solder mask colour"});
-      const pick = K.colorWell({value: opt.mask, label: "Custom solder mask colour", onInput: value => setOpt("mask", value)});
-      mask.addEventListener("change", () => { pick.value = mask.value; setOpt("mask", mask.value); });
+      const picked = recall(ctx, docOf(), "masks3d"), named = !picked || MASKS.some(m => m[1] === picked);
+      const mask = K.select([["", "Layer stack"], ...MASKS.map(([n, c]) => [c, n]), ...(named ? [] : [[picked, "Custom"]])], {value: picked || "", label: "Solder mask colour", onChange: value => { pick.value = setMask(value || null); }});
+      const pick = K.colorWell({value: maskOf(ctx, docOf()), label: "Custom solder mask colour", onInput: setMask, onChange: renderPop});
       body.push(section("Board", K.propRow("Opacity", opacity), check("xray", "X-ray (translucent)"), K.propRow("Solder mask", K.fieldWith(mask, pick)), check("edge", "Edge shading")));
       const innerElev = cachedElevations();
       if (innerElev?.innerKeys?.length) {
@@ -1340,28 +1488,9 @@ void main(){
           for (const view of views()) view.refresh();
         }});
     }
-    async function externalModelsSoon(c, d, project) {
-      if (!c.external.size || c.loadingExternal) return;
-      const L = globalThis.WaffleLazy, current = () => visible() && cache.get(d) === c && docOf() === d && projectOf() === project;
-      c.loadingExternal = true;
-      let loaded = false;
-      try {
-        const M = globalThis.WaffleKiCadModels || await L?.need("WaffleKiCadModels");
-        if (!M?.list().length) { c.external.clear(); return; }
-        for (const file of c.external) {
-          if (!current()) break;
-          if (await M.load(file)) loaded = true;
-          c.external.delete(file);
-        }
-        if (loaded && cache.get(d) === c) {
-          c.invalid = true;
-          for (const view of viewers.values()) if (view.doc?.() === d) view.refresh();
-        }
-      } finally { c.loadingExternal = false; }
-    }
     const modelsChanged = () => {
       const c = cache.get(docOf());
-      if (c) c.invalid = true;
+      if (c) { c.invalid = true; c.missingLinks.clear(); for (const {model} of c.model.parts) if (model?.asset?.link) c.nativeBodies.delete(model.asset.link); }
       rebuild();
     };
     globalThis.addEventListener?.("atrium-kicad-models-change", modelsChanged);
@@ -1488,7 +1617,6 @@ void main(){
         }
         bodiesSoon(c, d);
         modelsSoon(c, d, project);
-        externalModelsSoon(c, d, project).catch(() => { c.external.clear(); });
         if (d.mcad?.enclosure && !globalThis.WaffleMCADStep?.current(d)) enclosureSoon(d, ctx);
         const curUnit = displayUnit();
         if (curUnit !== lastUnit) {
@@ -1522,7 +1650,7 @@ void main(){
         invalidate(); collisionsSoon();
       } catch (error) { span?.end("failed"); endOpening("failed"); throw error; }
     }
-    // ---- camera memory: the board's last 3D camera (storeCamera, or ctx.camera3d when given),
+    // ---- camera memory: the board's last 3D camera (keep3d, or ctx.camera3d when given),
     // else straight down over what the 2D view showed, so pressing 3 only adds depth.
     let savedCam = null, camTimer = 0;
     function validCamera(x) {
@@ -1532,7 +1660,7 @@ void main(){
     }
     function initialCamera(c) {
       let saved = null;
-      try { saved = validCamera(ctx.camera3d ? ctx.camera3d() : storedCamera(ctx, docOf())); } catch { saved = null; }
+      try { saved = validCamera(ctx.camera3d ? ctx.camera3d() : recall(ctx, docOf(), "cameras3d")); } catch { saved = null; }
       if (saved) return saved;
       return cameraFrom2D(ctx.view2d?.(), c.model.board.thickness, size()) || cameraFor(scene.box, aspect(), TOP);
     }
@@ -1541,7 +1669,7 @@ void main(){
       if (!cam || cam === savedCam || anim) return;
       savedCam = cam;
       const keep = {target: cam.target.slice(), dist: cam.dist, yaw: cam.yaw, pitch: cam.pitch, fov: cam.fov};
-      try { if (ctx.camera3d) ctx.camera3d(keep); else storeCamera(ctx, built.doc, keep); } catch { /* view state is best effort */ }
+      try { if (ctx.camera3d) ctx.camera3d(keep); else keep3d(ctx, built.doc, "cameras3d", keep); } catch { /* view state is best effort */ }
     }
     function visibleInst(x) {
       if (x.kind === "board" || x.kind === "stiffener") return opt.board;
@@ -1553,7 +1681,7 @@ void main(){
       return opt.components && (opt.sides === "all" || x.side === opt.sides);
     }
     function colors() {
-      const mask = rgb(opt.mask, [0.05, 0.33, 0.15]), over = x => x.cover ? rgb(x.cover, mask) : mask, selC = rgb(cssVar("--v3d-selection") || "#3d8bff", [0.24, 0.55, 1]), errC = rgb(cssVar("--error") || "#f0706a", [0.94, 0.44, 0.42]);
+      const mask = rgb(maskOf(ctx, built.doc)), over = x => x.cover ? rgb(x.cover, mask) : mask, selC = rgb(cssVar("--v3d-selection") || "#3d8bff", [0.24, 0.55, 1]), errC = rgb(cssVar("--error") || "#f0706a", [0.94, 0.44, 0.42]);
       scene.flagged = globalThis.WaffleMCADPanel?.clearance?.(built.doc)?.flagged;
       const boardAlpha = opt.xray ? Math.min(opt.boardOpacity, 0.22) : opt.boardOpacity;
       for (const b of scene.batches) {
@@ -1646,11 +1774,12 @@ void main(){
       globalThis.WaffleCanvas.resizeBacking(canvas, w, h);
       if (colorsDirty) colors();
       const m = matrices(cam, w / h, scene.sphere, clearanceOf(frame(cam).eye, scene.batches, visibleInst));
-      const light = add(add(m.back, m.right, -0.45), m.up, 0.55), ll = len(light);
+      const side = cam.pitch >= 0 ? 1 : -1, shaded = !clip && !preview && !(fold.t > 0) && completeScene(true) && !WafflePower.efficient() &&
+        opt.board && scene.batches.every(b => b.kind !== "board" || !b.translucent);
       const opaque = [], blend = [], openings = [];
       for (const b of scene.batches) (b.translucent ? blend : b.kind === "opening" ? openings : opaque).push(b);
       for (const b of openings) opaque.push(b);
-      lastStats.draws = R.draw({w, h, bg: background(), m, light: light.map(x => x / ll), hemi: [0, 0, cam.pitch >= 0 ? 1 : -1],
+      lastStats.draws = R.draw({w, h, bg: background(), m, light: lightOver(side), hemi: [0, 0, side], shade: shaded ? {box: scene.box, floor: scene.thickness / 2} : null, dragging: !!editCtrl?.isDragging?.(),
         clip: clipPlane(), edge: opt.edge ? 0.38 : 0, core: [0.78, 0.71, 0.5, 1], opaque, blend});
       renderedSize = cssSize; renderedDpr = dpr;
       lastStats.ms = now() - t; v.lastMatrices = m; dirty = false;
@@ -2111,7 +2240,7 @@ void main(){
       rendererPending = !visible();
       if (rendererPending) return;
       try {
-        const r = createRenderer(canvas);
+        const r = createRenderer(canvas, message => ctx.info?.(message));
         if (r) { R = r; v.R = r; contextLost = false; rebuild({force: true}); invalidate(); }
       } catch { /* stay blank */ }
     };
@@ -2218,7 +2347,7 @@ void main(){
     Object.assign(v, {command, refresh, close, stats, renderNow, invalidate, screenshot, doc: () => built.doc, visible, wantLayers, progress, pending: pendingText,
       // Test and automation hooks.
       renderPending: () => !!(rafId || rebuildTimer || journalTimer || refreshQueue.has(built.doc)),
-      camera: (c, instant = true) => { if (c) goTo({...cam, ...c}, instant); return cam; }, scene: () => scene, options: () => opt, setOption: setOpt,
+      camera: (c, instant = true) => { if (c) goTo({...cam, ...c}, instant); return cam; }, scene: () => scene, options: () => opt, setOption: setOpt, setMask,
       setClip: (axis, p) => { setClip(axis); if (clip && p != null) clip.pos = p; invalidate(); }, pickAt, toggleMeasure, measureClick, snapAt, measureState: () => measure, hover: (x, y) => { pointer = [x, y]; updateHover(); return hover; },
       clickSelect, togglePop, fold: setFold, foldState: () => fold.t, refold, recolor: () => { colorsDirty = true; invalidate(); },
       edit: () => editCtrl, ensureEdit,
@@ -2283,7 +2412,7 @@ void main(){
   function refresh() { for (const v of [...viewers.values()]) v.refresh(); }
   function stats(stage) { const v = stage === undefined ? [...viewers.values()][0] : viewers.get(stage); return v ? v.stats() : null; }
   return Object.freeze({open, isOpen, close, command, boardStep: stepOnBoard, refresh, stats, viewers,
-    math: Object.freeze({mul, invert, frame, matrices, clearanceOf, ray, project, rayBox, rayTri, boxOf,
+    math: Object.freeze({mul, invert, frame, matrices, clearanceOf, lightOver, ray, project, rayBox, rayTri, boxOf,
       cameraFor, cameraFrom2D, orbit, pan, zoomAt, flipped, boardStep, lerpCam, ease, TOP, BOTTOM, HOME}),
     buildScene, pick, outerCaps, createRenderer, meshFor, loadBodyMeshes, MASKS, DEFAULTS, reducedMotion});
 })();

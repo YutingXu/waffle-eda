@@ -264,6 +264,12 @@ async function workerClearance() {
   assert.deepEqual(read([0, 0, 60, 40, 0, 1.6], [10, 10, 24, 24, 1.7, 3.1]).notes, [], "a component is no board");
   assert.match(said(read([0, 0, 60, 40, 0, 1.6], [70, 0, 130, 40, 0, 1.6]).notes), /another flat body that can be a board or a part of one \(60 × 40 mm\)/);
   assert.match(said(read([0, 0, 60, 40, 0, 1.6], [0, 0, 50, 38, 11.6, 13.2]).notes), /another flat body .*\(50 × 38 mm\); only the one of 60 × 40 mm is read/);
+  // import_mcad_changes gives the notes as text, not as the parts they are made of.
+  require("../../mcp/mcad.js");
+  const p = mcadBoard(), context = {project: () => p, mutable: () => p, board: MC.pcbOf, settled() {}, touched() {}};
+  const two = enclosureStep([[0, 60], [70, 130]].map(([x0, x1]) => ({name: "B", prism: {loops: [rect(x0, 0, x1, 40)], z0: 0, z1: 1.6}})));
+  assert.deepEqual(WaffleMCADHeadless.headless("mcad_import", {file: "two.step"}, context, two).untrusted_design_text.notes,
+    ["The file has another flat body that can be a board or a part of one (60 × 40 mm); only the one of 60 × 40 mm is read."]);
   assert.match(said(read([0, 0, 20, 20, 0, 1.6], [20, 0, 30, 20, 0.7, 0.9], [30, 0, 50, 20, 0, 1.6]).notes), /2 more flat bodies/);
 }
 

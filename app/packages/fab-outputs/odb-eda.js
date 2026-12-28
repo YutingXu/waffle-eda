@@ -162,18 +162,21 @@ globalThis.WaffleODBData = (() => {
     }
   }
 
-  function electrical(model,schema,xy,assemblyModel,featureIds) {
+  function electrical(model,schema,xy,assemblyModel,featureIds,settings,films) {
     const {Waffle:A,WaffleFabOutputs:F}=G;
     const {parameters,fieldOf}=A.partParameters;
     const readParams=G.WaffleVariants?.appliedParameters(model.project,model.defs)||parameters;
     const cmps={T:[],B:[]}, packages=new Map(), packageNames=new Set(), toes=new Map(), nets=new Map();
     const surfacePads=new Map(), drilledPads=new Set(), holePoints=[];
-    const openings=new Map(), maskFilms={T:[],D:[]};
+    const maskOpts=settings||F.settle({}), maskFilms={T:[],D:[]};
     for (const layer of schema.layers) {
       if (layer.type!=="SOLDER_MASK") continue;
-      const points=new Set();
-      openings.set(layer.key,points);
-      maskFilms[layer.side==="TOP"?"T":"D"].push(points);
+      // Coverlay layers in model.layers hold the positive polyimide sheet (holes = openings),
+      // whereas odb.js plots model.flex.layers' opening polygons. Index those openings directly.
+      const source=layer.subtype==="COVERLAY"
+        ? (model.flex?.layers?.find(f=>f.key===layer.key)?.openings||[]).map(op=>({t:"region",points:op.poly}))
+        : films?.get(layer.key);
+      maskFilms[layer.side==="TOP"?"T":"D"].push(F.maskIndex(model,layer.key,maskOpts,source));
     }
     const pointKey=at=>pos(xy.raw(at));
     const padKey=(feature,at)=>JSON.stringify([feature.ref??"",feature.pin??"",at]);
@@ -281,14 +284,13 @@ globalThis.WaffleODBData = (() => {
     }
     function graphic(f,layer,first,end) {
       if (end===first) return;
-      if (f.t==="flash") openings.get(layer.key)?.add(pointKey(f.at));
       if (!schema.copper.has(layer.key) || f.fn==="NonConductor") return;
       const net=netOf(f.net);
       const at=f.at&&pointKey(f.at), key=at&&padKey(f,at), toe=toes.get(key);
       if (f.t==="flash" && f.use==="pad" && !f.thermalVia) {
         const type=layer.key==="Top"?"T":layer.key==="Bottom"?"D":"I";
         const location=JSON.stringify([key,layer.number,net.number]);
-        if (!surfacePads.has(location)) surfacePads.set(location,{at,place:f.at,net,type,layer,key});
+        if (!surfacePads.has(location)) surfacePads.set(location,{at,place:f.at,source:f,net,type,layer,key});
       }
       if (f.use==="via"||f.thermalVia) {appendRefs(viaSubnet(net,at),"C",layer,first,end);return;}
       if (toe) {appendRefs(toe,"C",layer,first,end);return;}
@@ -312,15 +314,15 @@ globalThis.WaffleODBData = (() => {
       // Buried holes remain linked to their copper in eda/data.
       if (!top && !bottom) return;
       const type=top&&bottom?"B":top?"T":"D";
-      holePoints.push({at,place:hit.at,net,type,layer,via:isVia,drill:hit.d});
+      holePoints.push({at,place:hit.at,source:hit,net,type,layer,via:isVia,drill:hit.d});
     }
-    // Open where a mask film has a flash at the point, or a part of the board without a mask has it open; everywhere on a
+    // Open where a mask film exposes the point, or a part of the board without a mask has it open; everywhere on a
     // side without such a film.
     const bare={T:F.exposedAt(model,"Top"),D:F.exposedAt(model,"Bottom")};
-    const reached=(side,at,place)=>!maskFilms[side].length||maskFilms[side].some(points=>points.has(at))||bare[side](place);
-    function cadPoint({at,place,net,type,layer,via,drill}) {
+    const reached=(side,place,source)=>!maskFilms[side].length||maskFilms[side].some(idx=>idx.isOpen([place],source))||bare[side](place);
+    function cadPoint({at,place,source,net,type,layer,via,drill}) {
       const radius=drill>0?xy.dimension(drill/2):"0.002";
-      const top=type!=="D"&&reached("T",at,place), bottom=type!=="T"&&reached("D",at,place);
+      const top=type!=="D"&&reached("T",place,source), bottom=type!=="T"&&reached("D",place,source);
       const exposure=type==="I"?"e":type==="B"&&top!==bottom?(top?"s":"p"):top||bottom?"e":"c";
       const uid=(type==="B"||type==="I")&&featureIds.get(layer);
       return [net.number,radius,at,type,via?"m":"e",exposure,

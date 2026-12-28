@@ -6,7 +6,7 @@ globalThis.WaffleLivePourClient = (() => {
   // A DRC request waits behind any rule pass already running on the mirror, which cannot be
   // interrupted. A full Manual DRC of the largest boards takes seconds, so only a hung worker
   // reaches these limits. The certificate store is idle work and may take longer.
-  const DRC_TIMEOUT_MS = {online:90000, extra:90000, batch:180000, report:180000, certificates:300000};
+  const DRC_TIMEOUT_MS = {online:90000, extra:90000, batch:180000, report:180000, certificates:300000, bodies:180000};
   // A request the board's edit overtook. It is expected, many times a second while editing, and nothing
   // reads where it was made: it carries no stack trace.
   const moved = () => {
@@ -91,7 +91,7 @@ globalThis.WaffleLivePourClient = (() => {
     function close(error = moved()) {
       clearTimeout(retire); retire = 0;
       worker?.terminate();
-      worker = null; mirror = null; known = new Set();
+      worker = null; mirror = null; known = new Map();
       if (specActive) finishSpec(specActive, null, null);
       if (active) finish(active, error);
     }
@@ -108,15 +108,40 @@ globalThis.WaffleLivePourClient = (() => {
     // mirror of the board stays.
     function release() { worker?.postMessage({type:"release"}); }
     // The STEP files of parts that a rule measures (part-models.js): the worker keeps the shape of each for as long as
-    // it runs. One that could not be read is asked for again by the next check.
-    let known = new Set(), reading = Promise.resolve();
-    function learn(read) {
+    // it runs. One that could not be read is asked for again by the next check. known: each file's key and stamp.
+    // read(known, give) returns the rows, or gives them one by one with the buffers to transfer; give is false once this worker is gone.
+    let known = new Map(), reading = Promise.resolve(), linkEpoch = 0;
+    function dropLinks(keys = ["${"]) {
+      const list = keys == null ? ["${"] : Array.isArray(keys) ? keys : [keys];
+      if (!list.length) return;
+      linkEpoch++;
+      for (const key of list) {
+        if (key === "${") { for (const k of [...known.keys()]) if (k.startsWith("${")) known.delete(k); }
+        else known.delete(key);
+      }
+      if (worker) worker.postMessage({type:"models", rows:list.map(key => ({key, drop:true}))});
+    }
+    function learn(read, onlyRunning = false) {
       const next = async () => {
+        if (onlyRunning && !worker) return;
         open();
-        const to = worker, rows = await read(known);
-        if (worker !== to || !rows.length) return;
-        for (const {key, bytes} of rows) if (bytes) known.add(key);
-        worker.postMessage({type:"models", rows});
+        const to = worker, give = (rows = [], buffers = []) => {
+          if (worker !== to) return false;
+          for (const {key, stamp, bytes, shape, drop} of rows) {
+            if (drop) {
+              if (key === "${") { for (const k of [...known.keys()]) if (k.startsWith("${")) known.delete(k); }
+              else known.delete(key);
+            } else if (bytes || shape && !shape.error) known.set(key, stamp);
+            else known.delete(key);
+          }
+          if (rows.length) worker.postMessage({type:"models", rows}, buffers);
+          return true;
+        };
+        for (let tries = 0; tries < 4; tries++) {
+          const epoch = linkEpoch;
+          give(await read(known, give));
+          if (onlyRunning || worker !== to || linkEpoch === epoch) break;
+        }
       };
       return reading = reading.then(next, next); // one after the other: the next finds what this one sent
     }
@@ -339,7 +364,9 @@ globalThis.WaffleLivePourClient = (() => {
         if (d === doc) plan.outer = v.outer !== x.outer;
         else if (v.items !== x.items || v.outer !== x.outer || v.pours !== x.pours) plan.documents.push(k);
       }
-      const items = boardEdits(doc, journal, previous);
+      // (a folder project that nobody has edited has no journal: its verified versions say that nothing moved)
+      const items = boardEdits(doc, journal, previous) ?? (journal?.verifiedDocumentVersions?.(doc, project) && stableVersions(a, versions) ?
+        {change:{ids:new Set(), items:new Map()}, append:[]} : null);
       return items && Object.assign(items, plan);
     }
     async function send(doc, defs, project, journal, still, command) {
@@ -473,10 +500,10 @@ globalThis.WaffleLivePourClient = (() => {
     // (tables: the reply's findings come as finding tables, which this thread reads)
     const check = (doc, defs, project, journal, still, options) =>
       send(doc,defs,project,journal,still,{type:"drc",tables:true,...options});
-    return {refill, check, learn, accept, cancel, release, close, idle, speculate, cancelSpeculate, canSpeculate, versionsFor, sameVersions, running: () => !!worker};
+    return {refill, check, learn, dropLinks, accept, cancel, release, close, idle, speculate, cancelSpeculate, canSpeculate, versionsFor, sameVersions, running: () => !!worker};
   }
-  // folder: the open folder project, which keeps the STEP files of parts that a rule measures (part-models.js). Only a check of
-  // the whole board measures them: the online one goes by the heights that it found.
+  // folder: the open folder project, which keeps the STEP files of parts that a rule measures (part-models.js). A check of the
+  // whole board waits for them; the online one asks for them and goes on (drc-bodies-live.js).
   async function check(doc, defs, project, still, {copy,keep,folder,...options}, session) {
     const text = session?.worker?.running() ? null : globalThis.WaffleDRCWorkerSource || await globalThis.WaffleLazy.need("WaffleDRCWorkerSource");
     if (!still()) throw moved();
@@ -495,14 +522,20 @@ globalThis.WaffleLivePourClient = (() => {
     if (session) session.worker = client;
     if (!client.running()) client.source = text;
     try {
-      if (folder && ["batch", "report"].includes(options.operation)) {
+      let models = null;
+      if (["batch", "report"].includes(options.operation)) {
         const M = globalThis.WafflePartModels || await globalThis.WaffleLazy.need("WafflePartModels");
-        if (M.measured(project,doc)) await client.learn(known => M.read(project,[doc],folder,{known}));
+        if (M.measured(project,doc)) await client.learn(async known => {
+          const rows = await M.read(project,[doc],folder,{known});
+          models = M.changes();
+          return rows;
+        });
+        models ??= M.changes();
       }
       if (!still()) throw moved();
       const preferences = Object.fromEntries(Object.values(WaffleRules.OPT_IN).map(key =>
         [key,globalThis.WafflePref?.get?.(key,false) === true]));
-      return await client.check(doc,defs,project,globalThis.WaffleUndoStore,still,{...options,preferences});
+      return {...await client.check(doc,defs,project,globalThis.WaffleUndoStore,still,{...options,preferences}), ...(models != null && {models})};
     } finally {client.source = null; if (!session) client.close();}
   }
   return Object.freeze({create,check,versionsFor,sameVersions});

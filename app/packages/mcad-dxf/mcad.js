@@ -220,8 +220,8 @@ globalThis.WaffleMCAD = (() => {
     return [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]];
   }
   // A STEP model's box as placed, seen from its side of the board: {rings, maxZ}. Its Y points up, and down for one seen from below.
-  function placedBox(box, bottom, offset, rotation, at = {x: 0, y: 0, angle: 0}) {
-    const {matrix} = G.WaffleSTEP.eulerPlacement(offset, rotation), T = G.WaffleGeometry.affine3D, corners = [];
+  function placedBox(box, bottom, {offset, rotation, scale}, at = {x: 0, y: 0, angle: 0}) {
+    const T = G.WaffleGeometry.affine3D, {matrix} = T.pose(offset, rotation, scale), corners = [];
     for (const x of [box[0], box[3]]) for (const y of [box[1], box[4]]) for (const z of [box[2], box[5]]) { const p = T.point(matrix, [x, y, z]); corners.push(A().world([p[0], bottom ? p[1] : -p[1]], at)); }
     return {rings: [G.WaffleGeometry.convexHull(corners)], maxZ: T.bounds(matrix, box)[5]};
   }
@@ -229,6 +229,8 @@ globalThis.WaffleMCAD = (() => {
   // same before and after a save. Null without a file.
   const fileIds = new WeakMap();
   function fileId(holder) {
+    const link = holder.link || G.WafflePartBody.linkOf(holder);
+    if (link) return link; // the same whether its folder has been read or not
     const content = holder.zlib || holder.stepText, held = fileIds.get(holder), S = G.WaffleSHA256;
     if (holder.model?.sha256 || !content) return holder.model?.sha256 || null;
     if (held?.content === content) return held.id;
@@ -245,8 +247,8 @@ globalThis.WaffleMCAD = (() => {
   // own: the board item; source: its bodySource, files: the catalogues of the board (part-body.js).
   // generated(): the outline of a body made from the footprint.
   function partBody(own, source, project, files, generated) {
-    const {item, mDef, records, owners, m3} = source, S = G.WaffleSTEP, P = G.WafflePartBody, M = A().pcbMirror, bottom = own.layer === "Bottom", round = P => P.map(p => p.map(r4));
-    const measured = a => a?.zlib || a?.stepText ? P.extent(a).box : null;
+    const {item, mDef, records, owners, models} = source, S = G.WaffleSTEP, P = G.WafflePartBody, M = A().pcbMirror, bottom = own.layer === "Bottom", round = P => P.map(p => p.map(r4));
+    const measured = a => a?.zlib || a?.stepText || P.linkOf(a) ? P.extent(a).box : null;
     const bodies = [], stored = [];
     let unread = false;
     for (const raw of records || []) {
@@ -254,16 +256,23 @@ globalThis.WaffleMCAD = (() => {
       if ((b.side === "Bottom") !== bottom) continue;
       const guess = b.type === "step" && Math.abs(b.maxZ - b.minZ - 0.254) < 1e-3, asset = guess && P.bodyAsset(owners.map(files), b.modelId)?.asset, box = measured(asset);
       if (guess) { stored.push([asset && fileId(asset) || b.modelId, b.at, b.angle, b.dz, b.rotation]); unread ||= !box; }
-      if (box) b = placedBox(box, bottom, [0, 0, b.dz], b.rotation, {x: b.at[0], y: b.at[1], angle: -(b.angle || 0)});
+      if (box) b = placedBox(box, bottom, {offset: [0, 0, b.dz], rotation: b.rotation, scale: b.scale}, {x: b.at[0], y: b.at[1], angle: -(b.angle || 0)});
       const ring = b.contour?.length ? BS().flattenContour(b.contour, .02) : b.rings?.[0];
       if (ring?.length > 2 && b.maxZ > Math.max(0, b.minZ || 0)) bodies.push({guess, ring: own.mirror === true ? ring.map(([x, y]) => [-x, y]) : ring, top: b.maxZ});
     }
     if (stored.length) for (const b of bodies) if (!b.guess) stored.push([round(b.ring), r4(b.top)]);
     if (bodies.length) return {outline: round(bodies.length > 1 ? G.WaffleGeometry.convexHull(bodies.flatMap(b => b.ring)) : bodies[0].ring), height: r4(Math.max(...bodies.map(b => b.top))), source: "body", ...(stored.length && {stored, unread})};
-    const file = m3 && P.fileHolder(project, source), box = file ? P.extent(file).box : null, seen = box && placedBox(box, bottom, m3.offset, m3.rotation);
-    const sent = (file || m3?.model) && {stored: [fileId(file || m3), ...round([m3.offset || [0, 0, 0], m3.rotation || [0, 0, 0]])], unread: !file};
-    if (seen?.maxZ > 0 && seen.rings[0].length > 2) return {outline: round(seen.rings[0]), height: r4(Math.max(0.01, seen.maxZ)), source: "model", ...sent};
-    return {get outline() { return generated(); }, height: r4(P.paramHeight(item, mDef) ?? S.packageHeight(item, mDef)), source: "generated", ...sent};
+    // The models of the part: the outline around them all, and the highest.
+    const seen = [], sent = models.length ? {stored: [], unread: false} : null;
+    for (const m of models) if (m.hidden !== true) {
+      const file = P.fileHolder(project, source, m), slot = file || m.holder || m, box = file || P.linkOf(slot) ? P.extent(slot).box : null;
+      if (box) seen.push(placedBox(box, bottom, m));
+      if (file || slot.model || P.linkOf(slot)) sent.stored.push(fileId(slot), ...round([m.offset || [0, 0, 0], m.rotation || [0, 0, 0], ...(m.scale ? [[].concat(m.scale)] : [])]));
+      sent.unread ||= P.linkOf(slot) ? !box : !file;
+    }
+    const known = sent?.stored.length ? sent : null, points = seen.flatMap(b => b.rings[0]), top = Math.max(...seen.map(b => b.maxZ));
+    if (top > 0 && points.length > 2) return {outline: round(seen.length > 1 ? G.WaffleGeometry.convexHull(points) : points), height: r4(Math.max(0.01, top)), source: "model", ...known};
+    return {get outline() { return generated(); }, height: r4(P.paramHeight(item, mDef) ?? S.packageHeight(item, mDef)), source: "generated", ...known};
   }
   const modelName = (item, def) => { const m = G.Waffle.pcbMirror.modelHolder(item, footprintModel(def)); return m ? String(m.file || m.name || (def?.footprint?.name || def?.name || "model") + ".step") : null; };
   function outlineOf(doc) {

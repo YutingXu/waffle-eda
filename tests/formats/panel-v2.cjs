@@ -104,7 +104,7 @@ const codes = c => c.items.map(i => i.code);
   assert.deepEqual(P.check(p, d).items.filter(i => i.level === "error"), [], "a panel takes a board of several regions with one stack");
   const r = P.build(p, d, {date}); gerbersClean(r); assert.ok(!file(r, ".GBL")); assert.equal(r.model.layers.get("Top").filter(f => f.instance).length, 4);
   d.panel.cells = {"0,1": {mirror: true}};
-  assert.throws(() => P.build(p, d, {date}), /copper on one side only.*Turn mirroring off/);
+  assert.throws(() => P.build(p, d, {date}), /copper on one side only.*Clear Flipped for this board/);
 }
 
 // ---- boards of different build-up: the panel is made, with a warning ----
