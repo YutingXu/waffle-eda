@@ -100,14 +100,15 @@ globalThis.WaffleComponentClassesUI = (() => {
           if (!row) return;
           const value = await K.nameRow(row, {label: "Class name", validate: v => refusal(v, c.name)});
           if (!value || value === c.name) return;
-          const doc = host.doc(), project = host.project();
+          const same = WaffleProjectSession.capture(host, {document: true, object: false});
           const commit = safe(() => {
-            if (closed || host.doc() !== doc || host.project() !== project) return;
-            Waffle.editOrThrow(host, () => rename(doc, c.name, value, project), undefined, classFields(host.doc()));
+            if (closed) return;
+            if (!same()) throw Error("The project or document changed. Rename the class again.");
+            Waffle.editOrThrow(host, () => rename(host.doc(), c.name, value, host.project()), undefined, classFields(host.doc()));
             current = {name: value, source: "user"};
             paint(true);
           });
-          if (hasClassScopes(project) && (!globalThis.WaffleProjectRules || !globalThis.WaffleDesignQuery) && globalThis.WaffleLazy)
+          if (hasClassScopes(host.project()) && (!globalThis.WaffleProjectRules || !globalThis.WaffleDesignQuery) && globalThis.WaffleLazy)
             globalThis.WaffleLazy.need("WaffleRules").then(commit).catch(e => say(e.message));
           else commit();
         }

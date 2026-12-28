@@ -551,7 +551,7 @@ globalThis.WaffleFrameConversion = (() => {
       await session.requireClosure({purpose});
     }
     const [notice] = await Promise.all([WaffleLazy.need("WaffleProjectConnections"),prepareNotes(project)]);
-    if (host.project() !== project || host.revision() !== revision || host.currentId() !== docId) return false;
+    if (host.project() !== project || host.revision() !== revision || host.currentId() !== docId) throw Error("The project or document changed. Convert the frame again.");
     const data = prepare(project,docId,frameId);
     const setting = H.scopeSetting(project), from = data.before.effective;
     let to = from;
