@@ -886,6 +886,7 @@ declare var WaffleDRCInspector: WaffleGen<"WaffleDRCInspector">; // app/drc-insp
 declare var WaffleDRCMarkers: WaffleGen<"WaffleDRCMarkers">; // app/drc-markers.js
 declare var WaffleDRCPours: WaffleGen<"WaffleDRCPours">; // app/drc-pours.js
 declare var WaffleDRCOnline: WaffleGen<"WaffleDRCOnline">; // app/packages/drc/drc-online.js
+declare var WaffleDRCOnlineWide: WaffleGen<"WaffleDRCOnlineWide">; // app/packages/drc/drc-online-wide.js
 declare var WaffleDRCWorker: WaffleGen<"WaffleDRCWorker">; // app/packages/drc/drc-worker.js
 declare var WaffleDRCWorkerSource: string; // app/drc-worker-source.js
 declare var WaffleDRCView: WaffleGen<"WaffleDRCView">; // app/drc-view.js

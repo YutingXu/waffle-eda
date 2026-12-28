@@ -48,7 +48,7 @@ globalThis.WaffleParallelSegment = (() => {
   }
   function scan(doc, defs, o) {
     const nets = new Set(); for (const i of doc.items || []) if (i.kind === "track" && i.net) nets.add(i.net);
-    const segs = segments(doc, nets), order = layerOrder(doc, defs), reach = Math.max(.1, ...o.rules.map(r => r.gap));
+    const segs = segments(doc, nets), order = layerOrder(o.scopeDoc || doc, defs), reach = Math.max(.1, ...o.rules.map(r => r.gap));
     const CELL = Math.max(1, reach * 4), grid = new Map(), key = (x, y) => x * 73856093 ^ y * 19349663;
     segs.forEach((s, i) => {
       const m = reach + s.w;
@@ -56,7 +56,7 @@ globalThis.WaffleParallelSegment = (() => {
       const y0 = Math.floor((Math.min(s.a[1], s.b[1]) - m) / CELL), y1 = Math.floor((Math.max(s.a[1], s.b[1]) + m) / CELL);
       for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) { const k = key(x, y); let c = grid.get(k); if (!c) grid.set(k, c = []); c.push(i); }
     });
-    const seen = new Set(), out = [];
+    const seen = new Set(), rows = [];
     let candidates = 0;
     for (const cell of grid.values()) for (let p = 0; p < cell.length; p++) for (let q = p + 1; q < cell.length; q++) {
       const i = Math.min(cell[p], cell[q]), j = Math.max(cell[p], cell[q]), s = segs[i], t = segs[j];
@@ -70,15 +70,17 @@ globalThis.WaffleParallelSegment = (() => {
       const pr = parallel(s, t); if (!pr) continue;
       const gap = Math.max(0, pr.sep - (s.w + t.w) / 2);
       if (gap > rule.gap + EPS) continue;
-      out.push({a: s, b: t, length: pr.length, gap, relation, at: pr.at, rule});
+      rows.push([i, j, {a: s, b: t, length: pr.length, gap, relation, at: pr.at, rule}]);
     }
+    rows.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
+    const out = rows.map(r => r[2]);
     out.candidates = candidates;
     return out;
   }
-  function drc(doc, defs, {R, rules, flag}) {
+  function drc(doc, defs, {R, rules, flag, scopeDoc}) {
     const ok = (r, rel) => r.layers === "both" || r.layers === rel || (!r.layers && rel === "same");
     const pick = (s, t, rel) => { const r = R.pair("parallelSegment", {net: s.net, layer: s.layer}, {net: t.net, layer: t.layer}); return r && ok(r, rel) ? r : null; };
-    const hits = scan(doc, defs, {rules, pick});
+    const hits = scan(doc, defs, {rules, pick, scopeDoc});
     const sums = new Map();
     for (const h of hits) {
       const r = h.rule;
