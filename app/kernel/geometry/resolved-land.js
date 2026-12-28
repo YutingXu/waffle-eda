@@ -167,7 +167,7 @@ globalThis.WaffleResolvedLand = (() => {
   }
   const localToBoard = ({at, angle, mirror}) => q => Waffle.world(q, {x: at[0], y: at[1], angle, mirror});
   const ellipse = g => ({kind: "ellipseArc", center: [0, 0], cosineAxis: [g.w / 2, 0], sineAxis: [0, -g.h / 2], start: 90, sweep: -360});
-  const localOutline = (g, tolerance = .002) => g.shape === "ellipse" ? flattenEdges([ellipse(g)], tolerance).slice(0, -1) : padPolygon(g);
+  const localOutline = (g, tolerance = .002) => g.shape === "ellipse" ? (flattenEdges || globalThis.WaffleGeometryCurves?.flatten)([ellipse(g)], tolerance).slice(0, -1) : padPolygon(g);
   function landCore(g, at, angle = g.angle, mirror = false, tolerance) {
     const map = localToBoard({at, angle, mirror});
     if (g.shape === "ellipse" || g.shape === "custom") return {core: localOutline(g, tolerance).map(map), r: 0};

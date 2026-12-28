@@ -1,7 +1,7 @@
 "use strict";
 
 if (!globalThis.WaffleProjectSession && typeof require === "function") require("../../kernel/runtime/project-session.js");
-if (!globalThis.WaffleResolvedLand && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
+if (!globalThis.WafflePCBAppearance && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
 if (!globalThis.WafflePolygonOverlay && typeof require === "function") require("../../shared/geometry-graphics/polygon-overlay.js");
 if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../../kernel/geometry/resolved-geometry-curves.js");
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
@@ -244,7 +244,7 @@ globalThis.WafflePolygonPour=(()=>{
       out.tags=kept?(shape.tagged?out.ring:null):lazy?(shape.nt>=0?shape.d:null):shape.tags;
       out.t=kept?end:lazy?shape.e:0;
     };
-    const {orient,pairCrosses,edgeList,planarize,merge,classify,classifyRays,trace,simplify,area2,boxOf,pointInRing,bandsOf,pointIn,islands,overlayRings,overlayInt}=globalThis.WafflePolygonOverlay.core(readShape);
+    const {orient,pairCrosses,edgeList,planarize,merge,classify,classifyRays,trace,simplify,area2,boxOf,pointInRing,bandsOf,pointIn,islands,overlayRings,overlayInt}=globalThis.WafflePolygonOverlay.core(readShape,shape=>ringWords(shape)>>1);
     function segmentsTouch(ax,ay,bx,by,cx,cy,dx,dy){
       const d1=orient(ax,ay,bx,by,cx,cy),d2=orient(ax,ay,bx,by,dx,dy),d3=orient(cx,cy,dx,dy,ax,ay),d4=orient(cx,cy,dx,dy,bx,by);
       if(((d1>0&&d2<0)||(d1<0&&d2>0))&&((d3>0&&d4<0)||(d3<0&&d4>0)))return true;

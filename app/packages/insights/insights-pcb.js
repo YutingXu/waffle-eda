@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleResolvedLand && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
+if (!globalThis.WafflePCBAppearance && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
 if (!globalThis.WaffleLandContours && typeof require === "function") require("../../kernel/geometry/land-contours.js");
 // Design Insights for boards (insights.js is the engine). Each check is advice with a short why,
 // tuned for few false positives; a one-click fix is offered where the change is unambiguous

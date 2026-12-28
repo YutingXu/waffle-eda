@@ -1657,7 +1657,7 @@ void main(){
   // same edges. Keep the previous level for a reversal around the threshold.
   function pourFan(st, region, k) {
     const entry = st.pours.get(region);
-    const lod = region.patch ? null : G.WafflePourPaint.lodRingsAt(region, k) || null, L = lod ? lod.level : -1;
+    const paint = G.WafflePourPaint, lod = region.patch ? null : paint?.lodRingsAt?.(region, k) || null, L = lod ? lod.level : -1;
     const same = entry && entry.data === dataKey(region) && entry.count === region.count && entry.patch === region.patch;
     if (same && entry.level === L) return entry.fan;
     if (entry) {

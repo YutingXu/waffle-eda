@@ -9,6 +9,9 @@ if (!globalThis.WafflePower && typeof require === "function") require("../../ker
 globalThis.WafflePourPaint = (() => {
   const P = globalThis.WafflePCBPours;
   const navHost = () => globalThis.WaffleNavHost;
+  const pathRecordHost = () => globalThis.WafflePathRecord;
+  const idleHost = () => globalThis.WaffleIdle;
+  const powerHost = () => globalThis.WafflePower;
   const paths = new Map(), PATH_BUDGET = 400000, RUN_PATH_BUDGET = 600000;
   let pathVertices = 0, runPathVertices = 0;
 
@@ -16,7 +19,9 @@ globalThis.WafflePourPaint = (() => {
   // Path2D.closePath costs time proportional to the whole path (quadratic over many holes).
   // Its commands are not recorded for printing (path-record.js): `again` gives the rings if it is printed.
   function newPath(draw, again) {
-    return WafflePathRecord.rings(draw, again);
+    const R = pathRecordHost();
+    if (R) return R.rings(draw, again);
+    const p = new Path2D(); draw(p); return p;
   }
   function ringsPath(rings, again = () => rings) {
     return newPath(p => {
@@ -178,12 +183,14 @@ globalThis.WafflePourPaint = (() => {
   function lodRings(ctx, region) { return lodAt(lodLevel(ctx), region)?.rings || null; }
   function lodSchedule() {
     if (lodScheduled) return; lodScheduled = true;
-    const run = d => { lodScheduled = false; lodWork(d); };
-    WaffleIdle.idle(run, {timeout: 1000});
+    const I = idleHost(), run = d => { lodScheduled = false; lodWork(d); };
+    if (I?.idle) I.idle(run, {timeout: 1000});
+    else if (typeof requestIdleCallback === "function") requestIdleCallback(run, {timeout: 1000});
+    else setTimeout(run, 50);
   }
   // Build queued levels for the idle period, 3 to 6 ms; a big run resumes ring by ring.
   function lodWork(deadline) {
-    if (WafflePower.visible() === false) return;
+    if (powerHost()?.visible?.() === false) return;
     const clock = () => globalThis.performance?.now?.() ?? Date.now(), p0 = clock();
     const idleMs = deadline && typeof deadline.timeRemaining === "function" && !deadline.didTimeout ? deadline.timeRemaining() : 6;
     const budget = Math.max(3, Math.min(6, idleMs)), left = () => budget - (clock() - p0);

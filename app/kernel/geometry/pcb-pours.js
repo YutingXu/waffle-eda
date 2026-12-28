@@ -1077,8 +1077,8 @@ globalThis.WafflePCBPours=(()=>{
     const changes=[];
     const sameRing=(a,b)=>{if(a.length!==b.length)return false;for(let i=0;i<a.length;i++)if(a[i]!==b[i])return false;return true;};
     const arcsByRing=(r,run)=>{
-      const out=new Map(),a=run.run?run.run.arcs:r.arcs;
-      if(a?.length)for(let j=0;j+4<a.length;j+=5){const ri=run.run?run.k0+a[j]:a[j];if(run.run||ri>=run.k0&&ri<run.k1){let l=out.get(ri);if(!l)out.set(ri,l=[]);l.push(a[j+1],a[j+2],a[j+3],a[j+4]);}}
+      const held=!!(heldField(r,"arcs")&&run.run),out=new Map(),a=held?run.run.arcs:r.arcs;
+      if(a?.length)for(let j=0;j+4<a.length;j+=5){const ri=held?run.k0+a[j]:a[j];if(held||ri>=run.k0&&ri<run.k1){let l=out.get(ri);if(!l)out.set(ri,l=[]);l.push(a[j+1],a[j+2],a[j+3],a[j+4]);}}
       return out;
     };
     for(const g of groups.values()){
@@ -1089,7 +1089,7 @@ globalThis.WafflePCBPours=(()=>{
         for(const [list,side] of [[g.old,0],[g.now,1]])for(const r of list){
           const t=table(r),plainArcs=!heldField(r,"arcs")&&r.arcs?.length?r.arcs:null;
           t.runs.forEach((run,j)=>{
-            const rk=run.run?run.run.id:(plainArcs?run.key+"@"+j+"#"+side:run.key);
+            const rk=!plainArcs&&run.run?run.run.id:(plainArcs?run.key+"@"+j+"#"+side:run.key);
             let l=runs.get(rk);if(!l)runs.set(rk,l=[]);
             const twin=l.findIndex(x=>x.side!==side);
             if(twin>=0)l.splice(twin,1);else l.push({side,r,t,run,j});

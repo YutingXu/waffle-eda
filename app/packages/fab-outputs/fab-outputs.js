@@ -1,6 +1,7 @@
 "use strict";
 if (!globalThis.WafflePCBText && typeof require === "function") require("../pcb-editing/pcb-text.js");
 if (!globalThis.WaffleGeometryMaterial && typeof require === "function") require("../../kernel/geometry/geometry-material.js");
+if (!globalThis.WafflePolygonPour && typeof require === "function") require("../pcb-pours/polygon-pour.js");
 if (!globalThis.WaffleMaskOpenings && typeof require === "function") require("../../kernel/geometry/mask-openings.js");
 if (!globalThis.WafflePickAndPlace && typeof require === "function") require("./pick-and-place.js");
 if (!globalThis.WaffleDRCPours && typeof require === "function") require("../drc/drc-pours.js");

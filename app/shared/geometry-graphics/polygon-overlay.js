@@ -604,15 +604,15 @@ globalThis.WafflePolygonOverlay = (() => {
   function plainRead(shape, out) {
     out.ring = shape.ring; out.o = 0; out.n = shape.ring.length >> 1; out.tags = shape.tags || null; out.t = 0;
   }
-  function buildEdgeList(readShape) {
-    const read = readShape || plainRead, s = {ring: null, o: 0, n: 0, tags: null, t: 0};
+  function buildEdgeList(readShape, countOf) {
+    const read = readShape || plainRead, count = countOf || (shape => shape.ring.length >> 1);
+    const s = {ring: null, o: 0, n: 0, tags: null, t: 0};
     return function edgeList(input) {
       let capacity = 0, byteClasses = true, unitSigns = true;
       for (const shape of input) {
-        read(shape, s);
-        const {cls, sign} = shape;
-        if (s.n < 3) continue;
-        capacity += s.n;
+        const n = count(shape), {cls, sign} = shape;
+        if (n < 3) continue;
+        capacity += n;
         if (!Number.isInteger(cls) || cls < 0 || cls > 255) byteClasses = false;
         if (sign !== 1 && sign !== -1) unitSigns = false;
       }
@@ -628,11 +628,12 @@ globalThis.WafflePolygonOverlay = (() => {
           writer.add(ax, ay, bx, by, cls, sign, tags ? tags[t + i] : -1);
         }
       }
+      s.ring = null; s.tags = null;
       return writer.edges();
     };
   }
-  function makeCore(readShape) {
-    const edgeList = buildEdgeList(readShape);
+  function makeCore(readShape, countOf) {
+    const edgeList = buildEdgeList(readShape, countOf);
     function overlayRings(input, K, inside, stats) {
       let t = now(); const E = planarize(edgeList(input), stats);
       stats.edges = E.X1.length; stats.tPlanar = now() - t; t = now();
