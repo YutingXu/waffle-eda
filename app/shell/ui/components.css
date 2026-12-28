@@ -584,7 +584,7 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 :where([dir=rtl] [aria-expanded=false]) > :is(.ui-disclosure) {transform:rotate(90deg)}
 :is(.ui-tree-row:not([aria-expanded])) > :is(.ui-disclosure) {visibility:hidden}
 @media (any-pointer:coarse) {
-  :where(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface) {
+  :where(.shell-dialog,.doc-view > dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface) {
     & .ui-row {--ui-hit-height:var(--row-h-touch);--ui-hit-pad:var(--s-2)}
     & .ui-table :where(tbody > tr) {
       --ui-hit-height:var(--row-h-touch);--ui-hit-pad:1px;

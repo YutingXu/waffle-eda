@@ -256,7 +256,9 @@ async function touchRows(browser) {
         const owner = n.closest(".nav-menu,.menu-items,.ui-dock-panel,.ui-panel,.panel,.ui-tool-surface,dialog"), name = owner?.className.toString().split(" ").slice(0, 2).join(" ") || "?";
         seen.add(name); if (r.height < 35.5) low.add(name + ": " + Math.round(r.height));
       }
-      return {seen:seen.size, low:[...low]};
+      // A window and an editor in a document tab paint the same 28 px buttons (their hit area reaches 44 px).
+      const tall = [...document.querySelectorAll(":is(.shell-dialog,.doc-view > dialog) .ui-button:not(.ui-close,.palette-insert-launch)")].filter(b => b.checkVisibility() && b.getBoundingClientRect().height > 28.5);
+      return {seen:seen.size, low:[...low, ...tall.map(b => "button " + b.textContent.trim() + ": " + Math.round(b.getBoundingClientRect().height))]};
     });
     const small = {}, check = async name => { const r = await rows(); assert.ok(r.seen, name + " has rows"); if (r.low.length) small[name] = r.low; };
     await check("Projects and Properties");
@@ -267,7 +269,7 @@ async function touchRows(browser) {
       await page.waitForTimeout(500); await check(action);
       await page.evaluate(() => { for (const d of document.querySelectorAll("dialog.work-dialog[open]")) d.close(); });
     }
-    assert.deepEqual(small, {}, "touch rows are 36 px");
+    assert.deepEqual(small, {}, "touch rows are 36 px, and the buttons of windows and tab editors 28 px");
     console.log("PASS touch rows: menus, dock panels and grids");
   } finally { await page.close(); }
 }

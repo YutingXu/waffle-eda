@@ -772,7 +772,7 @@ p:where(.ui-dialog-body),:where(.ui-dialog-body,.work-dialog,.message-dialog) p 
 @media (any-pointer:coarse) {
   /* In library frames a 28 px face and its transparent hit area share a 44 px line. A row
      supplies its own height and padding (components.css). Keep navigation and editor strips at 44 px. */
-  :where(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface) {
+  :where(.shell-dialog,.doc-view > dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface) {
     --ui-touch-face:var(--field-height);
     & :where(nav,.ui-editor-tab-strip) {--ui-touch-face:var(--ctl-h-touch)}
     & :where(.ui-button:not(.ui-close,:is(nav,.ui-editor-tab-strip) *),.ui-tab:not(:is(nav,.ui-editor-tab-strip) *),.ui-segmented,.ui-stepper) {
