@@ -767,7 +767,7 @@ globalThis.WaffleConnectivityLive = (() => {
   // The key a short is ordered by in the result's list (connectivity.js shortKey), once per short.
   const shortKeys=new WeakMap();
   const keyOfShort=row=>{let k=shortKeys.get(row);if(k===undefined)shortKeys.set(row,k=shortKey(row));return k;};
-  const sameShort=(a,b)=>a.direct===b.direct&&!a.bridge===!b.bridge&&a.at?.[0]===b.at?.[0]&&a.at?.[1]===b.at?.[1]&&a.fromId===b.fromId&&a.toId===b.toId&&a.fromLabel===b.fromLabel&&a.toLabel===b.toLabel&&
+  const sameShort=(a,b)=>a.direct===b.direct&&!a.bridge===!b.bridge&&!a.poured===!b.poured&&a.at?.[0]===b.at?.[0]&&a.at?.[1]===b.at?.[1]&&a.fromId===b.fromId&&a.toId===b.toId&&a.fromLabel===b.fromLabel&&a.toLabel===b.toLabel&&
     a.island?.[0]===b.island?.[0]&&a.island?.[1]===b.island?.[1]&&
     a.from[0]===b.from[0]&&a.from[1]===b.from[1]&&a.to[0]===b.to[0]&&a.to[1]===b.to[1]&&a.nets.length===b.nets.length&&a.nets.every((n,k)=>n===b.nets[k]);
   // The rows of an island's state now, the rows that are the same as one before kept (was: the rows
@@ -793,19 +793,37 @@ globalThis.WaffleConnectivityLive = (() => {
   // An island's runs of copper of no net that touch two nets or more (connectivity.js shortState's
   // netless), from the contacts in the graph: every contact of the island is there.
   function netlessRuns(ents){
-    const seen=new Set(),out=[];
+    const seen=new Set(),out=[],hasPour=ents.some(e=>e.pour);
     for(const s of ents){
       if(s.net||seen.has(s))continue;
-      const c={e:s,nets:new Set()},stack=[s];seen.add(s);
+      const c={e:s,nets:new Set()},stack=[s],members=[s];seen.add(s);
       while(stack.length){
         const e=stack.pop();if(order(e,c.e)<0)c.e=e;
         for(const f of e.fs||[])if(f.links)for(const h of f.links){
           const o=h.e;
           if(o===e||throughTie(e,o))continue;
-          if(o.net)c.nets.add(o.net);else if(!seen.has(o)){seen.add(o);stack.push(o);}
+          if(o.net)c.nets.add(o.net);else if(!seen.has(o)){seen.add(o);stack.push(o);if(hasPour)members.push(o);}
         }
       }
-      if(c.nets.size>1)out.push(c);
+      if(c.nets.size<=1)continue;
+      if(hasPour){
+        const subSeen=new Set();let solidAll=false;
+        for(const m of members){
+          if(m.pour||subSeen.has(m))continue;
+          const sn=new Set(),st=[m];subSeen.add(m);
+          while(st.length){
+            const e=st.pop();
+            for(const f of e.fs||[])if(f.links)for(const h of f.links){
+              const o=h.e;
+              if(o===e||o.pour||throughTie(e,o))continue;
+              if(o.net)sn.add(o.net);else if(!subSeen.has(o)){subSeen.add(o);st.push(o);}
+            }
+          }
+          if(sn.size===c.nets.size){solidAll=true;break;}
+        }
+        c.poured=!solidAll;
+      }
+      out.push(c);
     }
     return out;
   }

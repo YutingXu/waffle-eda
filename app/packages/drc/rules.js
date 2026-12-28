@@ -2762,6 +2762,8 @@ globalThis.WaffleRules = (() => {
   // (subject.nets) are part of its key; island, the ids its island's one short had in earlier versions.
   function shortFlags(R,conn,flag){
     for(const s of conn.shorts){
+      // Poured-copper shorts are reported by WaffleDRCPours (drc-pours.js).
+      if(s.poured)continue;
       let rule=null;
       for(const r of R.byType.short){if(s.nets.some(a=>s.nets.some(b=>a!==b&&r.m1(netSubject(a))&&r.m2(netSubject(b))))){rule=r;break;}}
       if(rule&&!rule.allowed)flag(rule,{id:s.fromId,otherId:s.toId,title:s.bridge?s.fromLabel+" (no net)":s.fromLabel+" ↔ "+s.toLabel,

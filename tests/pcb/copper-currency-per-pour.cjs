@@ -247,4 +247,61 @@ function twoPourProject() {
   assert.notEqual(v1, v0, "derived pour refill advances checks docVersion");
 }
 
+// 7. Ownerless shorts are marked poured in full & live connectivity and not duplicated in checkBoard
+{
+  const project = A.project("OwnerlessBridge");
+  const doc = project.documents.find(d => d.kind === "pcb");
+  doc.outline = rect(0, 0, 50, 30);
+  doc.items = [
+    pad("pa", "A", 6, 10),
+    pad("pb", "B", 24, 10),
+    track("bridge", "", [[10, 10], [20, 10]]),
+  ];
+  doc.pcbDrawing = {
+    annotations: {},
+    pours: [
+      WafflePCBPours.region([rect(2, 6, 12, 14)], "Top", "A", {}),
+      WafflePCBPours.region([rect(18, 6, 28, 14)], "Top", "B", {}),
+    ],
+  };
+  const defs = new Map();
+  const full = C.inspect(doc, defs);
+  assert.equal(full.shorts.length, 1, "full connectivity detects ownerless bridge short");
+  assert.equal(full.shorts[0].bridge, true);
+  assert.equal(full.shorts[0].poured, true);
+  U.reset(); U.record(project);
+  const live = WaffleConnectivityLive.inspect(doc, defs, U, new WeakMap());
+  assert.equal(live.shorts.length, 1, "live connectivity detects ownerless bridge short");
+  assert.equal(live.shorts[0].poured, true);
+  const drc = R.checkBoard(doc, defs, R.create(), {project});
+  const shorts = drc.violations.filter(v => v.type === "short");
+  assert.equal(shorts.length, 1, "checkBoard reports one short without duplicating WaffleDRCPours");
+  assert.equal(shorts[0].poured, true);
+}
+
+// 8. Saving via Format2 certifies copperBasis.board when board.rules is absent even if project.rules is absent
+{
+  const project = A.project("BoardBasisSave");
+  const sch = project.documents.find(d => d.kind === "schematic");
+  sch.items = [
+    {id: "w1", kind: "wire", points: [[0, 0], [10, 0]]},
+    {id: "nl1", kind: "netlabel", x: 5, y: 0, text: "GND"},
+    {id: "d1", kind: "directive", x: 5, y: 0, name: "Power", netClass: "Power"},
+  ];
+  const doc = project.documents.find(d => d.kind === "pcb");
+  doc.outline = rect(0, 0, 40, 30);
+  doc.items = [
+    pad("p1", "GND", 8, 10),
+    P.make(rect(2, 4, 20, 20), {id: "gnd", net: "GND", layer: "Top", connectStyle: "direct", removeDeadCopper: false}),
+  ];
+  const defs = new Map();
+  P.apply(doc, defs, {project});
+  const saved = Native.nativeRoundTrip(project);
+  const reopened = saved.documents.find(d => d.kind === "pcb");
+  const poly = reopened.items.find(i => i.id === "gnd");
+  assert.equal(P.inspectCopper(reopened, new Map()).state, "current", "detached reopened board stays current");
+  assert.equal(poly.copperBasis.board, doc.items.find(i => i.id === "gnd").copperBasis.board,
+    "Format2 round-trip preserves copperBasis.board when project.rules is absent");
+}
+
 console.log("copper-currency-per-pour: all checks passed");

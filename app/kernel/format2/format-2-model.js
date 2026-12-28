@@ -1938,7 +1938,7 @@ globalThis.WaffleFormat2Model = (() => {
       // Physical source dimensions can fall between native nanometres. Establish the
       // retained contour against the same canonical values a fresh reader will see.
       const inputs = engine.signatures(board, nativeDefs, {project:native});
-      const boardInputs = native.rules != null && board.rules == null ? engine.signatures(board, nativeDefs, {boardOnly:true}) : null;
+      const boardInputs = board.rules == null ? engine.signatures(board, nativeDefs, {boardOnly:true}) : null;
       const bases = engine.savedBases(board, inputs, ids, boardInputs), put = [];
       for (const [id, basis] of bases) {
         const row = member.value ? member.polygons.get(id) : member.file.get(id);
