@@ -544,14 +544,19 @@ globalThis.WaffleFrameConversion = (() => {
   }
 
   async function run(host,docId,frameId) {
-    const project = host.project(), revision = host.revision();
+    const same = WaffleProjectSession.capture(host,{document:true,object:false});
     const session = host.folderProject?.(), purpose = "sch-convert-frame";
     if (session?.completeFor(purpose) === false) {
       host.info("Loading schematic sheets…");
       await session.requireClosure({purpose});
     }
-    const [notice] = await Promise.all([WaffleLazy.need("WaffleProjectConnections"),prepareNotes(project)]);
-    if (host.project() !== project || host.revision() !== revision || host.currentId() !== docId) throw Error("The project or document changed. Convert the frame again.");
+    // (A refresh of the window can bring the project as new objects during each wait.)
+    const [notice] = await WaffleLazy.need(["WaffleProjectConnections","WaffleRules"]);
+    let project;
+    do {
+      if (!same() || host.currentId() !== docId) throw Error("The project or document changed. Convert the frame again.");
+      await prepareNotes(project = host.project());
+    } while (host.project() !== project || !same());
     const data = prepare(project,docId,frameId);
     const setting = H.scopeSetting(project), from = data.before.effective;
     let to = from;
