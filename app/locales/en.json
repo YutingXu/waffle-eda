@@ -4862,7 +4862,7 @@
   "tabs.lost_n": "These documents have unsaved changes. Untick a document to close it without saving.",
   "tabs.lost_one": "Your changes to “{name}” are lost if you close it without saving.",
   "tabs.none_saved": "Every open document has unsaved changes.",
-  "tabs.one_file": "Saving writes the project file, with the changes in every document.",
+  "tabs.one_file": "Saving writes the whole project file, so changes in documents that stay open are saved too.",
   "tabs.other_revision": "The saved copy belongs to another revision. Your edits are still open.",
   "themes.a_self_contained_waffle_theme_json_file": "A self-contained Waffle theme JSON file",
   "themes.a_soft_low_glare_light_theme_warm_grey_surfaces": "A soft, low-glare light theme: warm grey surfaces instead of white.",

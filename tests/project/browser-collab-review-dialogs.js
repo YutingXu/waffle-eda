@@ -174,7 +174,26 @@ async function saveBeforeJoining(page) {
   await page.keyboard.press("Escape");
   await closed(page);
   assert.deepEqual(await page.evaluate(() => [saves, WaffleCollabLive.active()]), [0, false], "Save before joining: Escape cancels; nothing saves or joins");
-  // Saving fails to clean the project: the dialog stays with the reason.
+  // Don't save joins with the changes unsaved; an edit made after that answer keeps the project.
+  const discard = async late => {
+    save = await ask();
+    assert.deepEqual(await save.getByRole("button").allTextContents(), ["Don’t save", "Cancel", "Save and join"], "Save before joining: the three answers of a save question");
+    await page.evaluate(late => {
+      const h = WaffleNavHost, T = WaffleCollabTransport;
+      window.left = h.project(); window.leftDirty = h.isDirty();
+      if (late) window.WaffleCollabTransport = {...T, connect(o) { window.WaffleCollabTransport = T; h.edit(() => { h.project().name += "."; }, "Late edit"); return T.connect(o); }};
+    }, late);
+    await save.getByRole("button", {name: "Don’t save"}).click();
+  };
+  await discard(false);
+  await page.waitForFunction(() => !!WaffleCollabLive.session()?.r);
+  assert.deepEqual(await page.evaluate(() => [leftDirty, WaffleNavHost.project() === left, saves]), [true, false, 0], "Save before joining: Don't save joins, and saves nothing");
+  await page.evaluate(() => { document.querySelector("dialog[open]")?.close(); WaffleCollabLive.leave(); const h = WaffleNavHost; h.edit(() => { h.project().name += " again"; }, "Edit project name"); });
+  await closed(page);
+  await discard(true);
+  await page.waitForFunction(() => !WaffleCollabLive.active() && /Kept your current project/.test(document.getElementById("status").textContent));
+  assert.deepEqual(await page.evaluate(() => [leftDirty, WaffleNavHost.project() === left, saves]), [true, true, 0], "Save before joining: a change made after Don't save is not lost");
+  await closed(page);
   await page.evaluate(() => { WaffleNavHost.saveProject = async () => { saves++; return false; }; });
   save = await ask();
   await save.getByRole("button", {name: "Save and join"}).click();

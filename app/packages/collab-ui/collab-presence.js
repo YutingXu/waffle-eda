@@ -621,7 +621,7 @@ globalThis.WaffleCollabPresence = (() => {
       session.offs.push(host.on("replace", () => {
         if (S === session && session.adopting !== host.project()) { leave(); say("Left the live session: this window opened another project."); }
       }));
-      if (mode === "join") session.joinRevision = host.revision();
+      if (mode === "join") { session.joinRevision = host.revision(); session.unsaved = o.unsaved; }
       session.heartbeat = () => heartbeat(session);
       setSessionNotice(null);
       try {
@@ -1239,7 +1239,7 @@ globalThis.WaffleCollabPresence = (() => {
         // Initial join consent predates the network wait. The current window may now contain a draft or a drag.
         const field = document.activeElement;
         const editingField = (field?.isContentEditable || field?.matches("input, textarea, select")) && !field.closest(".collab-dialog");
-        if (host.isDirty() || host.revision() !== session.joinRevision || ["move", "resize"].includes(host.drag()?.kind) || !["select", "pan", "measure"].includes(host.tool()) ||
+        if (host.isDirty() && session.unsaved !== host.revision() || host.revision() !== session.joinRevision || ["move", "resize"].includes(host.drag()?.kind) || !["select", "pan", "measure"].includes(host.tool()) ||
             editingField || document.querySelector("dialog[open]:not(.collab-dialog)")) {
           leave();
           say("Kept your current project. Finish and save your work, then join the session again.", "warning");
@@ -1893,11 +1893,12 @@ globalThis.WaffleCollabPresence = (() => {
       d.addEventListener("close", () => { if (session.refreshDialog === refresh) session.refreshDialog = null; }, {once: true});
       return d;
     }
+    // The save question of a changed project: "saved", "discard" (its changes go), or null for Cancel.
     async function saveBeforeJoining(current, save) {
       const name = host.project()?.name || "Untitled";
-      const message = el("p", "The shared project opens in this window. Save your project first to keep your changes.");
+      const message = el("p", "The shared project opens in this window. Your changes to “" + name + "” are lost if you join without saving.");
       message.setAttribute("role", "status");
-      const d = openDialog({title: "Save changes to “" + name + "” before joining?", body: [message], actions: [{label: "Cancel", role: "dismiss"},
+      const d = openDialog({title: "Save changes to “" + name + "” before joining?", body: [message], actions: [{label: "Don’t save", value: "discard", run: current}, {label: "Cancel", role: "dismiss"},
         {label: "Save and join", role: "primary", value: "saved", async run(dialog) {
           if (!current()) { dialog.close(); return false; }
           const ok = await save();
@@ -1907,7 +1908,8 @@ globalThis.WaffleCollabPresence = (() => {
           message.textContent = "Your project is still open, with its changes unsaved. Save again, or Cancel to keep editing.";
           return false;
         }}]});
-      return await d.done === "saved";
+      const answer = await d.done;
+      return ["saved", "discard"].includes(answer) ? answer : null;
     }
     // Preferences › Test connection: join a throwaway room (the relay's real path), and read /healthz.
     async function testRelay(url) {
@@ -1993,7 +1995,8 @@ globalThis.WaffleCollabPresence = (() => {
     }
     // A pairing code: make the reply, show it until the host pastes it, then join through that connection.
     async function joinWithCode(K, d, code, prepare, opened) {
-      if (!await prepare("join")) return;
+      const ready = await prepare("join");
+      if (!ready) return;
       const P = G.WaffleCollabPair || await G.WaffleLazy.need("WaffleCollabPair");
       const a = await P.answer(code);
       if (!d.open) { a.close(); return; }
@@ -2013,7 +2016,7 @@ globalThis.WaffleCollabPresence = (() => {
       if (!d.open) return;
       wait.textContent = "Connected to " + who + ". Joining…";
       setPref(PREF_LIVE, true);
-      if (await begin("join", "pair", a.invite.roomKey, {host: a.invite.host, salt: a.invite.salt, socket: a.socket, pairing: a, path: a.invite.relayed ? pathPref() : "relay"})) opened("join");
+      if (await begin("join", "pair", a.invite.roomKey, {...ready, host: a.invite.host, salt: a.invite.salt, socket: a.socket, pairing: a, path: a.invite.relayed ? pathPref() : "relay"})) opened("join");
     }
     // Share: host this project (through the relay server in Preferences) or join from an invitation. Enter in the
     // invitation or the session code joins; Enter in another field changes nothing; Escape closes.
@@ -2063,11 +2066,13 @@ globalThis.WaffleCollabPresence = (() => {
         try { return await host.saveProject(); }
         finally { firstSave = null; }
       };
+      // What begin() takes along, or null: unsaved is the revision that the user joins without saving.
       const prepare = async mode => {
         await G.WaffleLazy?.need?.("WaffleCollabTransport");
-        if (!current()) return false;
-        if (mode === "join" && host.isDirty() && !await saveBeforeJoining(current, save)) { if (d.open) d.close(); return false; }
-        return current();
+        if (!current()) return null;
+        const answer = mode === "join" && host.isDirty() ? await saveBeforeJoining(current, save) : "saved";
+        if (!answer && d.open) d.close();
+        return current() ? {unsaved: answer === "discard" ? host.revision() : undefined} : null;
       };
       const opened = mode => { const was = d.open; d.close(); if (was) dialogLive(); else if (mode === "join") say("Joining…"); };
       // Host. Without a relay server: pairing codes where this window has WebRTC, else this computer only.
@@ -2121,9 +2126,10 @@ globalThis.WaffleCollabPresence = (() => {
           if (!url) { showError("That address isn't complete: host:port, for example 192.168.1.20:" + LAN_PORT + ".", invite); return; }
           if (code.replace(/-/g, "").length < 16) { showError("Enter the 16-character session code from the host.", codeInput); return; }
           const info = await lanInfo(url);
-          if (!await prepare("join")) return;
+          const ready = await prepare("join");
+          if (!ready) return;
           setPref(PREF_LIVE, true);
-          if (await begin("join", url, code, {salt: info.salt, host: info.host})) opened("join");
+          if (await begin("join", url, code, {...ready, salt: info.salt, host: info.host})) opened("join");
           return;
         }
         await G.WaffleLazy?.need?.("WaffleCollabTransport");
@@ -2131,9 +2137,10 @@ globalThis.WaffleCollabPresence = (() => {
         if (what.kind === "offer") { await joinWithCode(K, d, invite.value, prepare, opened); return; }
         const parsed = G.WaffleCollabTransport.parseInvitation(invite.value);
         if (!parsed) { showError("Paste the complete invitation link or text from the host.", invite); return; }
-        if (!await prepare("join")) return;
+        const ready = await prepare("join");
+        if (!ready) return;
         setPref(PREF_LIVE, true);
-        if (await begin("join", parsed.relay, parsed.roomKey, parsed)) opened("join");
+        if (await begin("join", parsed.relay, parsed.roomKey, {...parsed, ...ready})) opened("join");
       });
       invite.addEventListener("keydown", e => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); if (!codeRow.hidden && !codeInput.value) codeInput.focus(); else joinNow(); } });
       codeInput.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); joinNow(); } });
@@ -2165,8 +2172,9 @@ globalThis.WaffleCollabPresence = (() => {
       const go = mode => run(async () => {
         const u = url.value.trim() || "local";
         if (u !== "local" && !relayAddress(u)) { showError("Enter a ws:// or wss:// relay address, or leave it empty to use this computer.", url); return; }
-        if (!await prepare(mode)) return;
-        if (await begin(mode, u, key.value, {manual: true})) opened(mode);
+        const ready = await prepare(mode);
+        if (!ready) return;
+        if (await begin(mode, u, key.value, {...ready, manual: true})) opened(mode);
       });
       const manual = K.section("Use a room key instead", {collapsible: true, open: false},
         K.propRow("Relay server", url), K.propRow("Room key", K.fieldWith(key, gen), {help: "Share it privately. Anyone with it can join and edit. It is never saved."}),
