@@ -11,14 +11,6 @@ globalThis.WaffleFolderProjectUI = (() => {
     "import_save.folder.reading": "Reading every document and definition…"
   });
   const clone = value => JSON.parse(JSON.stringify(value));
-  // A field as clone(object) would copy it (undefined where JSON leaves the field out), and an object's fields as
-  // field(key, value) gives them, in their order.
-  const jsonField = value => { const s = JSON.stringify(value); return s === undefined ? undefined : JSON.parse(s); };
-  const fields = (object, field) => {
-    const out = {};
-    for (const k of Object.keys(object)) { const v = field(k, object[k]); if (v !== undefined) out[k] = v; }
-    return out;
-  };
   const label = error => error?.message || String(error);
   const explorers = new WeakMap();
   const conflicts = new Map();
@@ -43,12 +35,8 @@ globalThis.WaffleFolderProjectUI = (() => {
       else { change.remove.delete(id); change.put.set(id, next); }
     };
     function settings(change, doc) {
-      // Owner settings do not carry its placed objects. The worker retains their saved rows.
-      // Poured regions are replaced, never edited in place (polygon-pour.js; journal.js shares them the same
-      // way), so the settings hold the board's regions by reference: a JSON copy would keep a second copy of all
-      // poured copper and join every region's copper as text. The message to the worker copies them when sent.
-      change.settings = fields(doc, (k, v) => k === "items" ? undefined :
-        k === "pcbDrawing" && Array.isArray(v?.pours) ? fields(v, (j, x) => j === "pours" ? x.slice() : jsonField(x)) : jsonField(v));
+      // Owner settings do not carry its placed objects, and keep immutable poured regions by reference.
+      change.settings = globalThis.WaffleFolderProject.documentSettings(doc);
       change.name = doc.name;
     }
     function step(r) {

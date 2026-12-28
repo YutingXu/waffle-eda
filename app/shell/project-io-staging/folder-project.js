@@ -13,7 +13,57 @@ globalThis.WaffleFolderProject = (() => {
   // Reads that still show a member when one of its definitions cannot be read (with a diagnostic).
   const tolerant = new Set(["visible", "navigation", "idle", "view", "disk", "draft recovery"]);
   const stopped = () => Object.assign(Error("The folder operation was cancelled."), {name: "AbortError"});
-  const clone = value => JSON.parse(JSON.stringify(value));
+  // Writes an own enumerable property without triggering Object.prototype.__proto__ mutation.
+  function putOwn(target, key, value) {
+    if (key === "__proto__") Object.defineProperty(target, key, {value, writable: true, enumerable: true, configurable: true});
+    else target[key] = value;
+  }
+  const JSON_SKIP = v => v === undefined || typeof v === "function" || typeof v === "symbol";
+  function resolveJson(value, key = "") {
+    if (value !== null && typeof value === "object" && typeof value.toJSON === "function") value = value.toJSON(key);
+    if (typeof value === "number") return Number.isFinite(value) ? (value === 0 ? 0 : value) : null;
+    return value;
+  }
+  // Deep copy matching JSON.parse(JSON.stringify(value)) without building or parsing an intermediate JSON string.
+  function cloneFields(source, omit, mapField) {
+    const out = {};
+    for (const key of Object.keys(source)) {
+      if (omit?.has(key)) continue;
+      const mapped = mapField?.(key, source[key]);
+      if (mapped !== undefined) { putOwn(out, key, mapped); continue; }
+      const v = resolveJson(source[key], key);
+      if (JSON_SKIP(v)) continue;
+      putOwn(out, key, cloneResolved(v));
+    }
+    return out;
+  }
+  function cloneResolved(value) {
+    if (value === null || typeof value !== "object") return value;
+    if (Array.isArray(value)) {
+      const n = value.length, out = new Array(n);
+      for (let i = 0; i < n; i++) {
+        const v = resolveJson(value[i], String(i));
+        out[i] = JSON_SKIP(v) ? null : cloneResolved(v);
+      }
+      return out;
+    }
+    return cloneFields(value);
+  }
+  const clone = value => cloneResolved(resolveJson(value));
+  const TRANSIENT_DRAWING = new Set(["pourSignatureVersion", "pourSignatures", "pourBoardSignatures"]);
+  const PROJECT_OMIT = new Set(["documents", "library", "blobs", "revisionStore", "revisionAssets"]);
+  const DOC_SETTINGS_OMIT = new Set(["items"]);
+  const isPlainDrawing = v => v !== null && typeof v === "object" && !Array.isArray(v) && typeof v.toJSON !== "function";
+  // Copies a pcbDrawing while keeping immutable poured regions by reference and optionally dropping transient caches.
+  const cloneDrawing = (drawing, dropTransient) =>
+    cloneFields(drawing, dropTransient ? TRANSIENT_DRAWING : null, (k, v) => k === "pours" && Array.isArray(v) ? v.slice() : undefined);
+  // Owner settings without placed items, for save snapshots and journal-recorded field edits.
+  const documentSettings = doc =>
+    cloneFields(doc, DOC_SETTINGS_OMIT, (k, v) => k === "pcbDrawing" && isPlainDrawing(v) ? cloneDrawing(v, true) : undefined);
+  const cloneOwner = owner =>
+    owner && typeof owner === "object" && !Array.isArray(owner) && isPlainDrawing(owner.pcbDrawing) ?
+      cloneFields(owner, null, (k, v) => k === "pcbDrawing" && isPlainDrawing(v) ? cloneDrawing(v, false) : undefined) :
+      clone(owner);
   const check = signal => { if (signal?.aborted) throw stopped(); };
   // Whether b is a as a file keeps it: numbers to the file's digits, a field that is undefined as one that is not
   // there, whatever the order of the fields. Coordinates are kept to the nanometer (a millionth), but which numbers are
@@ -66,10 +116,7 @@ globalThis.WaffleFolderProject = (() => {
   // A project's own settings, the manifest's share of it: everything but its documents, library and blobs, and the
   // frozen revisions' chunks, which a save writes as chunk packs (revisionPlan) and a private draft keeps only as far
   // as no pack holds them (draftCursor).
-  function projectSettings(project) {
-    const {documents, library, blobs, revisionStore, revisionAssets, ...settings} = project; void documents; void library; void blobs; void revisionStore; void revisionAssets;
-    return JSON.parse(JSON.stringify(settings));
-  }
+  const projectSettings = project => cloneFields(project, PROJECT_OMIT);
   const paused = () => globalThis.document?.visibilityState === "hidden" || globalThis.WafflePower?.visible?.() === false ||
     !!globalThis.WafflePower?.efficient?.();
   const BASE_PART = 1 << 20; // bytes: a draft keeps a saved file in parts, so that storing it never holds the page
@@ -301,7 +348,7 @@ globalThis.WaffleFolderProject = (() => {
       return named.filter(definition => stays(definition) || used.has(definition) && !here.has(definition));
     }
     // (seq: after every edit so far and before the next.)
-    const newOwner = (d, kind = "library") => ({id:d.id,kind,owner:clone(d),name:d.name,put:new Map(),remove:new Set(),seq:dirty.seq+0.5});
+    const newOwner = (d, kind = "library") => ({id:d.id,kind,owner:cloneOwner(d),name:d.name,put:new Map(),remove:new Set(),seq:dirty.seq+0.5});
     // The unsaved edits as a save or a snapshot takes them. A definition a part here uses is never left out: one the
     // folder does not list is written as new, and one the folder lists is not deleted. Nor is one this window never read:
     // it took back only its own.
@@ -593,6 +640,8 @@ globalThis.WaffleFolderProject = (() => {
       }
       return low;
     }
+    // Saved metadata without the owner's object tree, so reloading or saving never retains a dead duplicate document.
+    const savedMeta = ({owner, ...meta}, extra) => (void owner, extra ? {...meta, ...extra} : meta);
     function install(result, isExternal = false, batch = false) {
       const began = stamp();
       const list = result.kind === "library" ? project.library : result.kind === "block" ? project.layoutBlocks || [] : project.documents;
@@ -602,7 +651,7 @@ globalThis.WaffleFolderProject = (() => {
       // What a read brings back is no longer deleted here.
       if (dirty.deleted(result.id)) { dirty.delete(result.id); conflicts.delete(result.id); }
       // The editor made or placed it before this read: its copy, edits included, is the project's.
-      if (live && !old) { owners.set(result.id, live); saved.set(result.id, result); return live; }
+      if (live && !old) { owners.set(result.id, live); saved.set(result.id, savedMeta(result)); return live; }
       const at = old ? -1 : insertion(list, result.id);
       const followed = follow(result.owner);
       const owner = o.install?.({result,old,list,at,project,external:isExternal,batch}) || result.owner;
@@ -611,7 +660,7 @@ globalThis.WaffleFolderProject = (() => {
         if (previous >= 0) list[previous] = owner; else list.splice(old ? list.length : at,0,owner);
         if (result.kind === "block") project.layoutBlocks = list;
       }
-      owners.set(result.id, owner); saved.set(result.id, {...result,followed}); baseless.delete(result.id);
+      owners.set(result.id, owner); saved.set(result.id, savedMeta(result, {followed})); baseless.delete(result.id);
       if (owner.kind === "pcb") WaffleLayers.signed.reads(owner, project);
       if (result.formatDiagnostic) notify("diagnostic",{id:result.id,path:result.path,message:result.formatDiagnostic});
       if (hydrationSlices.length < 2048) hydrationSlices.push(stamp()-began);
@@ -763,7 +812,7 @@ globalThis.WaffleFolderProject = (() => {
         if (!tolerant.has(purpose)) {
           const loaded = saved.get(id);
           if (member(id)?.missing) throw Object.assign(Error(member(id).path + " is missing from the project folder."), {path:member(id).path});
-          if (loaded) await loadMemberDefinitions(reader,{...loaded,deps:{...loaded.deps,definitions:neededDefinitions(id)}},signal);
+          if (loaded) await loadMemberDefinitions(reader,{...loaded,owner:owners.get(id),deps:{...loaded.deps,definitions:neededDefinitions(id)}},signal);
         }
         return owners.get(id);
       }
@@ -1269,9 +1318,8 @@ globalThis.WaffleFolderProject = (() => {
         const stale = new Set(report?.stale), verified = new Set(report?.verified);
         const current = ids.filter(id => verified.has(id));
         if (!current.length && !unverified?.length) continue;
-        const {items, ...settings} = doc; void items;
         // Tie the accepted fill to this authored save before another edit can land.
-        const snapshot = JSON.parse(JSON.stringify(settings));
+        const snapshot = documentSettings(doc);
         const pending = new Set([...(unverified || []),...ids.filter(id=>stale.has(id))]);
         if (pending.size) WaffleCopper.setUnverified(snapshot.pcbDrawing,[...pending]);
         const copperBases = current.length ? [...engine.savedBases(doc,drawing.pourSignatures,current,drawing.pourBoardSignatures)] : [];
@@ -1501,8 +1549,10 @@ globalThis.WaffleFolderProject = (() => {
         // revisions whose chunks it has (folder-project-ui.js recoverRevisions leaves the others out, with a note).
         // The images and 3D models the revisions name come too.
         const optional = path => reader.read([path]).then(files => files[0],error => { if (closed) throw error; return null; });
-        const revisions = [...(copyProject.revisions || []),...(drafted?.value.revisions || [])], records = [];
-        for (const ref of packs) records.push(await optional("assets/" + ref.sha256));
+        const revisions = [...(copyProject.revisions || []),...(drafted?.value.revisions || [])];
+        const packFound = new Map(), packSizes = new Map(packs.map(ref => ["assets/" + ref.sha256, ref.byteLength || 0]));
+        await readGroups(reader, packs.map(ref => "assets/" + ref.sha256), packSizes, (path, file) => packFound.set(path, file), () => {});
+        const records = packs.map(ref => packFound.get("assets/" + ref.sha256) ?? null);
         const {store,assetPaths} = await worker.run("revisionPacks",{refs:packs,records,revisions});
         if (packs.length) copyProject.revisionStore = store;
         const R = copyProject.revisions?.length && await revisionModel();
@@ -1674,7 +1724,7 @@ globalThis.WaffleFolderProject = (() => {
       const result = await worker.run("savedOwner",{id});
       if (!result) return;
       if (!owners.has(id)) owners.set(id,result.owner);
-      saved.set(id,result);
+      saved.set(id,savedMeta(result));
     }));
     // The definitions a save of these rows reads before it writes. A deleted one that is still used stays in the folder and
     // comes back to the library: returns the IDs of these. One placed here that another window saved meanwhile is read, as
@@ -1945,17 +1995,58 @@ globalThis.WaffleFolderProject = (() => {
       const {store} = await readRevisions();
       return store;
     }
+    // Reads unique paths in bounded batches (count and byte cap), splitting a refused batch only on per-file
+    // missing/damaged errors or host batch-cap refusals. Lease-, manifest-, and session-level failures rethrow
+    // immediately so healthy revisions are never marked unavailable and no retry storm occurs.
+    const PACK_BATCH = 64, PACK_BATCH_BYTES = 64 * 1024 * 1024;
+    const LEASE_ERROR = /\blease\b|project has closed|manifest (?:changed|is missing)|too many open project readers|selected manifest/i;
+    const FILE_ERROR = /missing|does not exist|not found|enoent|changed|differ|verification|corrupt|damaged|digest|sha256|hash/i;
+    const BATCH_CAP_ERROR = /limit|cap|too (?:large|many|big)|exceed|bounded set/i;
+    function splittableReadError(error, multi, tolerant) {
+      if (closed || error?.name === "AbortError" || error?.message === unexpectedModelProof || error?.path === manifestPath) return false;
+      const msg = String(error?.message || "");
+      if (LEASE_ERROR.test(msg)) return false;
+      if (multi && BATCH_CAP_ERROR.test(msg)) return true;
+      return tolerant && (error?.state === "conflict" || FILE_ERROR.test(msg));
+    }
+    async function readGroups(reader, paths, sizes, onResult, onError) {
+      async function run(chunk) {
+        try {
+          const files = await reader.read(chunk);
+          for (let i = 0; i < chunk.length; i++) onResult(chunk[i], files[i]);
+        } catch (error) {
+          if (!splittableReadError(error, chunk.length > 1, !!onError)) throw error;
+          if (chunk.length === 1) { onError(chunk[0], error); return; }
+          const mid = chunk.length >> 1;
+          await run(chunk.slice(0, mid));
+          await run(chunk.slice(mid));
+        }
+      }
+      let chunk = [], bytes = 0;
+      for (const path of new Set(paths)) {
+        const size = sizes?.get(path) || 0;
+        if (chunk.length && (chunk.length >= PACK_BATCH || bytes + size > PACK_BATCH_BYTES)) {
+          await run(chunk); chunk = []; bytes = 0;
+        }
+        chunk.push(path); bytes += size;
+      }
+      if (chunk.length) await run(chunk);
+    }
     async function readPacks(reader, refs, revisions) {
-      // One pack at a time: a host refuses one that is missing or whose bytes are not its name, and that leaves
-      // only the revisions that read it unavailable.
+      // Read packs in bounded batches; readGroups splits any refused batch so a missing or damaged pack
+      // leaves only the revisions that read it unavailable.
+      const packFound = new Map(), packFailed = new Map();
+      const packSizes = new Map(refs.map(ref => ["assets/" + ref.sha256, ref.byteLength || 0]));
+      await readGroups(reader, refs.map(ref => "assets/" + ref.sha256), packSizes,
+        (path, file) => packFound.set(path, file),
+        (path, error) => packFailed.set(path, error));
       const records = [], refused = [];
       for (const ref of refs) {
-        try { records.push((await reader.read(["assets/" + ref.sha256]))[0]); }
-        catch (error) {
-          if (closed || error?.name === "AbortError") throw error;
-          records.push(null);
-          refused.push({ref,reason:error?.state === "conflict" || /changed|differ|verification/i.test(String(error?.message)) ? "damaged" : "missing"});
-        }
+        const path = "assets/" + ref.sha256;
+        if (packFound.has(path)) { records.push(packFound.get(path)); continue; }
+        const error = packFailed.get(path);
+        records.push(null);
+        refused.push({ref,reason:error?.state === "conflict" || /changed|differ|verification/i.test(String(error?.message)) ? "damaged" : "missing"});
       }
       const out = await worker.run("revisionPacks",{refs,records,revisions});
       const named = new Set(refused.map(x => x.ref.sha256));
@@ -1963,10 +2054,12 @@ globalThis.WaffleFolderProject = (() => {
       // unavailable (Start from it would bring back a reference the project cannot find). Not one this window has for the
       // next save.
       const missingAssets = new Set(), waiting = new Set([...staged.values()].map(a => "assets/" + a.assetRef.sha256));
-      for (const path of out.assetPaths) {
-        if (project.revisionAssets?.[path] || waiting.has(path)) continue;
-        try { await reader.read([path]); }
-        catch (error) { if (closed || error?.name === "AbortError") throw error; missingAssets.add(path); }
+      const checkPaths = out.assetPaths.filter(path => !project.revisionAssets?.[path] && !waiting.has(path));
+      if (checkPaths.length) {
+        const bySha = new Map();
+        for (const r of revisions || []) for (const a of r.assets || []) if (a?.sha256 && a.byteLength) bySha.set(a.sha256, a.byteLength);
+        const assetSizes = new Map(checkPaths.map(p => [p, bySha.get(p.match(/[0-9a-f]{64}/)?.[0]) || 0]));
+        await readGroups(reader, checkPaths, assetSizes, () => {}, path => missingAssets.add(path));
       }
       return {...out,failed:[...out.failed.filter(x => !named.has(x.ref.sha256)),...refused],missingAssets};
     }
@@ -2097,7 +2190,7 @@ globalThis.WaffleFolderProject = (() => {
         if (savedCopy) savedCopies.push(savedCopy);
         conflicts.delete(id); saved.delete(id); acknowledgedHashes.delete(id); baseless.delete(id); forget.push(id);
         if (!row) { outcome.removed.push(prior.name); continue; }
-        if (design) dirty.set(id,{...row, owner:JSON.parse(JSON.stringify(owners.get(id))), name:owners.get(id).name, tableCells:new Map()});
+        if (design) dirty.set(id,{...row, owner:cloneOwner(owners.get(id)), name:owners.get(id).name, tableCells:new Map()});
         outcome.edited.push(removalNotice(id,prior.name,savedCopy));
       }
       await Promise.all([forget.length && worker.run("forget",{ids:forget}), gone.length && drop(gone), ...savedCopies]);
@@ -2219,8 +2312,10 @@ globalThis.WaffleFolderProject = (() => {
       if (!id) return null;
       const entry = next.project.revisions?.find(row => row.id === id);
       if (!entry) return null;
-      const refs = next.revisionPacksOf?.[id] || [], records = [];
-      for (const ref of refs) records.push((await reader.read(["assets/" + ref.sha256]))[0]);
+      const refs = next.revisionPacksOf?.[id] || [], found = new Map();
+      const packSizes = new Map(refs.map(ref => ["assets/" + ref.sha256, ref.byteLength || 0]));
+      await readGroups(reader, refs.map(ref => "assets/" + ref.sha256), packSizes, (path, file) => found.set(path, file));
+      const records = refs.map(ref => found.get("assets/" + ref.sha256));
       const {store} = await worker.run("revisionPacks",{refs,records}), documents = new Map(), {files} = R.decode(store, entry.root);
       // (A document by its ID: another one can have its path there.)
       const design = R.designOf({...next.project,revisionStore:store}, id, undefined, documents);
@@ -2524,7 +2619,7 @@ globalThis.WaffleFolderProject = (() => {
           if (o.installSettings) o.installSettings(project,apply); else apply();
           // (A released design another window made a draft of: its boards arrive again, for their dimensions to follow.)
           if (frozen && !WaffleRevisionRecord.locked(project)) for (const doc of project.documents)
-            if (doc.kind === "pcb" && saved.has(doc.id)) install({...saved.get(doc.id),owner:clone(doc)},true);
+            if (doc.kind === "pcb" && saved.has(doc.id)) install({...saved.get(doc.id),owner:cloneOwner(doc)},true);
           if (switched) for (const result of switched.incoming.values()) if (membership.has(result.id)) install(result,true);
           savedRevisions = clone(folderRevisions); savedWorking = clone(next.project.revision ?? null);
           const group = sharedEdit?.group;
@@ -2736,7 +2831,7 @@ globalThis.WaffleFolderProject = (() => {
             }
             if (choice === "disk") dirty.delete(id);
             // (A document that came back whole is now the merged one.)
-            else if (row?.owner) dirty.set(id,{...row,owner:clone(incoming.get(id).owner),put:new Map(),remove:new Set()});
+            else if (row?.owner) dirty.set(id,{...row,owner:cloneOwner(incoming.get(id).owner),put:new Map(),remove:new Set()});
             conflicts.delete(id); delete member(id)?.missing;
             tell({followed:sealRead()});
             return true;
@@ -2822,7 +2917,9 @@ globalThis.WaffleFolderProject = (() => {
       // Members of a kind this build does not know are carried by their saved bytes, read here.
       if (result.missing) {
         const opaque = {};
-        await withLease({purpose:"revisions"},async reader => { for (const path of result.missing) opaque[path] = (await reader.read([path]))[0]; });
+        await withLease({purpose:"revisions"},async reader => {
+          await readGroups(reader, result.missing, null, (path, file) => { opaque[path] = file; });
+        });
         message = {...message,opaque:Object.fromEntries(Object.entries(opaque).map(([path,record]) => [path,{...record}]))};
         result = await worker.run("designFiles",message);
         if (result.missing) throw Error("A document of this project could not be read: " + result.missing[0] + ".");
@@ -2937,5 +3034,5 @@ globalThis.WaffleFolderProject = (() => {
       return api;
     } catch (e) { await close(); throw e; }
   }
-  return Object.freeze({open, workerIO, conversionWorker, projectSettings, update});
+  return Object.freeze({open, workerIO, conversionWorker, projectSettings, documentSettings, update});
 })();
