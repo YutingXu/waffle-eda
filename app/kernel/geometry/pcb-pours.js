@@ -610,15 +610,46 @@ globalThis.WafflePCBPours=(()=>{
     at[n]=b;
     return {data:c,ringCount:c.count,n,h1,h2,at,runs,bytes:b};
   }
+  function stripArcs(c){
+    return copperFor(c.runs.map(r=>r.arcs?intern(made({key:r.key.split("~")[0],bytes:r.bytes,frame:r.frame,n:r.n,h1:r.h1,h2:r.h2,at:r.at,arcs:null})):r),c.count,false);
+  }
   // o (an ordinary region object, its other fields in place) now holds c; its data reads as c's text,
   // and its arcs (when c holds them) as c's arcs. Writing either makes it an ordinary field again.
   // withCopper(o, c, k): only field k, as an object rebuilt field by field in its own order (the journal's
   // shared fields: heldFields named k for c) gets each held field when it reaches it.
   function withCopper(o,c,k){
+    const prev=copperOfRegion.get(o);
+    if(prev&&prev!==c){
+      if(prev.arcs&&k!=="arcs"&&!(k===undefined&&c.arcs)&&Object.getOwnPropertyDescriptor(o,"arcs")?.get)
+        Object.defineProperty(o,"arcs",{value:arcsOf(prev).slice(),writable:true,enumerable:true,configurable:true});
+      if(k==="arcs"&&Object.getOwnPropertyDescriptor(o,"data")?.get)
+        Object.defineProperty(o,"data",{value:textOf(prev),writable:true,enumerable:true,configurable:true});
+    }
     const field=(k,read)=>{
       if(!(k in o))o[k]=null;
-      Object.defineProperty(o,k,{enumerable:true,configurable:true,get(){return copperOfRegion.get(this)===c?read(c):undefined;},
-        set(v){if(k==="data")copperOfRegion.delete(this);Object.defineProperty(this,k,{value:v,writable:true,enumerable:true,configurable:true});}});
+      Object.defineProperty(o,k,{enumerable:true,configurable:true,
+        get(){
+          if(copperOfRegion.get(this)!==c)return undefined;
+          if(k==="arcs"&&!Object.getOwnPropertyDescriptor(this,"data")?.get){
+            const a=arcsOf(c).slice();
+            Object.defineProperty(this,"arcs",{value:a,writable:true,enumerable:true,configurable:true});
+            copperOfRegion.delete(this);
+            return a;
+          }
+          return read(c);
+        },
+        set(v){
+          const live=copperOfRegion.get(this)===c;
+          Object.defineProperty(this,k,{value:v,writable:true,enumerable:true,configurable:true});
+          if(!live)return;
+          if(k==="data"){
+            if(c.arcs&&Object.getOwnPropertyDescriptor(this,"arcs")?.get)
+              Object.defineProperty(this,"arcs",{value:arcsOf(c).slice(),writable:true,enumerable:true,configurable:true});
+            copperOfRegion.delete(this);
+          }else if(k==="arcs"&&c.arcs&&Object.getOwnPropertyDescriptor(this,"data")?.get){
+            withCopper(this,stripArcs(c),"data");
+          }
+        }});
     };
     if(k===undefined){field("data",textOf);if(c.arcs&&"arcs" in o)field("arcs",arcsOf);}
     else if(k==="data")field("data",textOf);
@@ -649,7 +680,13 @@ globalThis.WafflePCBPours=(()=>{
   const heldField=(region,k)=>heldFields(region)?.[k]?copperOf(region):null;
   function copperOf(region){
     const c=region&&typeof region==="object"?copperOfRegion.get(region):null;
-    return c&&Object.getOwnPropertyDescriptor(region,"data")?.get?c:null;
+    if(!c||!Object.getOwnPropertyDescriptor(region,"data")?.get)return null;
+    if(c.arcs&&!Object.getOwnPropertyDescriptor(region,"arcs")?.get){
+      const plain=stripArcs(c);
+      withCopper(region,plain,"data");
+      return plain;
+    }
+    return c;
   }
   // What a cache of a region's data keys on: its copper, or its data text.
   const dataKey=region=>copperOf(region)||region?.data;
@@ -657,7 +694,7 @@ globalThis.WafflePCBPours=(()=>{
   function sameData(a,b){
     const ca=copperOf(a),cb=copperOf(b);
     if(!ca&&!cb)return a.data===b.data;
-    if(ca&&cb)return ca===cb||ca.count===cb.count&&ca.runs.length===cb.runs.length&&ca.runs.every((r,i)=>r===cb.runs[i]);
+    if(ca&&cb)return ca===cb||ca.bytes===cb.bytes&&ca.count===cb.count&&ca.runs.length===cb.runs.length&&ca.runs.every((r,i)=>r===cb.runs[i]||r.key.split("~")[0]===cb.runs[i].key.split("~")[0]&&sameRings(r,cb.runs[i]));
     let ta,tb;try{ta=table(a);tb=table(b);}catch{return false;} // silent: probe: unreadable regions are not equal
     return ta.bytes===tb.bytes&&ta.n===tb.n&&ta.runs.length===tb.runs.length&&ta.runs.every((r,i)=>r.key.split("~")[0]===tb.runs[i].key.split("~")[0])&&a.data===b.data;
   }
@@ -699,8 +736,8 @@ globalThis.WafflePCBPours=(()=>{
   // A region's own fields with the ones its copper holds left empty in place (no text joined), for a
   // message to or from the worker: {fields, runs: ids} and fromRuns rebuild it.
   function fieldsOf(region){
-    const c=copperOf(region),o={};
-    for(const k of Object.keys(region))o[k]=k==="data"||c?.arcs&&k==="arcs"?null:region[k];
+    const heldArcs=!!heldField(region,"arcs"),o={};
+    for(const k of Object.keys(region))o[k]=k==="data"||heldArcs&&k==="arcs"?null:region[k];
     return o;
   }
   // Runs by id from regions an editor already holds (their copper, or slices of their text), for
@@ -751,7 +788,8 @@ globalThis.WafflePCBPours=(()=>{
       list.push(run);
     }
     const o={};for(const k of Object.keys(fields))o[k]=fields[k];
-    return withCopper(o,copperFor(list,fields.count,arcs||fields.arcs===null));
+    const heldArcs=arcs&&fields.arcs===null,c=copperFor(list,fields.count,arcs);
+    return heldArcs?withCopper(o,c):withCopper(o,c,"data");
   }
   // A run as a message carries it (structured clone): as it is held, for fromRuns.
   const runMessage=run=>({id:run.id,key:run.key,bytes:run.bytes,frame:run.frame,n:run.n,h1:run.h1,h2:run.h2,at:run.at,arcs:run.arcs});

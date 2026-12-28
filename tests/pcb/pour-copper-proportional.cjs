@@ -525,16 +525,60 @@ await test("copperChange and its oracle agree when only true arcs change", async
   assert.equal(canonBoxes(got), canonBoxes(exp));
   assert.equal(canonBoxes(C.copperChange([{...plain}], [{...withArc}])), canonBoxes(exp));
   assert.equal(C.copperChange([withArc], [C.regionLike(null, [ring], "Top", "GND", {polygon: "arc", links: [], arcs: [0, 0, 1, 2, 0]})]).same, true);
-  // Clearing or deleting .arcs in place on a run-held region must still report the arc removal.
+  // Clearing, nulling, editing, or deleting .arcs in place on a run-held region strips dead run
+  // arcs and keeps copperChange, sameData, runIds, and worker run transfers (fieldsOf/fromRuns)
+  // consistent; writing/deleting .data or rebinding withCopper preserves held .arcs cleanly.
   const cleared = C.regionLike(null, [ring], "Top", "GND", {polygon: "arc", links: [], arcs: [0, 0, 1, 2, 0]});
   cleared.arcs = [];
+  const nulled = C.regionLike(null, [ring], "Top", "GND", {polygon: "arc", links: [], arcs: [0, 0, 1, 2, 0]});
+  nulled.arcs = null;
   const deleted = C.regionLike(null, [ring], "Top", "GND", {polygon: "arc", links: [], arcs: [0, 0, 1, 2, 0]});
   delete deleted.arcs;
-  assert.equal(canonBoxes(C.copperChange([withArc], [cleared])), canonBoxes(changeOracle([withArc], [cleared])));
-  assert.equal(C.copperChange([withArc], [cleared]).same, false);
-  assert.equal(canonBoxes(C.copperChange([withArc], [deleted])), canonBoxes(changeOracle([withArc], [deleted])));
-  assert.equal(C.copperChange([withArc], [deleted]).same, false);
-  assert.equal(C.copperChange([plain], [cleared]).same, true);
+  const edited = C.regionLike(null, [ring], "Top", "GND", {polygon: "arc", links: [], arcs: [0, 0, 1, 2, 0]});
+  edited.arcs = [0, 1, 2, 4, 2];
+  const nullArcs = C.regionLike(null, [ring], "Top", "GND", {polygon: "arc", links: [], arcs: null});
+  for (const variant of [cleared, nulled, deleted, edited]) {
+    assert.equal(canonBoxes(C.copperChange([withArc], [variant])), canonBoxes(changeOracle([withArc], [variant])));
+    assert.equal(C.copperChange([withArc], [variant]).same, false);
+    assert.equal(C.copperOf(variant).arcs, false, "detached .arcs strips dead arcs from copper runs");
+  }
+  for (const variant of [cleared, nulled, deleted]) {
+    assert.equal(C.copperChange([plain], [variant]).same, true);
+    assert.deepEqual([...C.runIds([variant])].sort(), [...C.runIds([{...variant}])].sort(), "detached runIds match plain copy");
+  }
+  assert.equal(C.sameData(plain, withArc), true, "sameData compares ring bytes, independent of arcs");
+  assert.equal(C.sameData(plain, cleared), true);
+  assert.equal(C.sameData(plain, deleted), true);
+  assert.equal(C.sameData(plain, {...withArc}), true);
+  for (const variant of [withArc, cleared, nulled, deleted, edited, nullArcs]) {
+    const ids = C.copperRuns(C.copperOf(variant)).map(r => r.id);
+    const back = C.fromRuns(cloned(C.fieldsOf(variant)), ids, null, C.runLookup([variant]));
+    assert.equal(regionJSON(back), regionJSON(variant), "fieldsOf/fromRuns preserves arcs edits");
+    assert.equal(!!C.heldField(back, "arcs"), !!C.heldField(variant, "arcs"), "heldField('arcs') preserved across fromRuns");
+  }
+  const other = C.regionLike(null, [[[0, 0], [5, 0], [5, 5], [0, 5]]], "Top", "GND", {polygon: "arc", links: []});
+  const otherArc = C.regionLike(null, [[[0, 0], [5, 0], [5, 5], [0, 5]]], "Top", "GND", {polygon: "arc", links: [], arcs: [0, 1, 2, 5, 2.5]});
+  const swapped = C.regionLike(null, [ring], "Top", "GND", {polygon: "arc", links: [], arcs: [0, 0, 1, 2, 0]});
+  swapped.data = other.data;
+  assert.equal(C.copperOf(swapped), null);
+  assert.deepEqual(swapped.arcs, [0, 0, 1, 2, 0], "writing .data in place preserves held .arcs");
+  swapped.arcs.push(99);
+  assert.deepEqual(withArc.arcs, [0, 0, 1, 2, 0], "mutating materialized .arcs does not corrupt shared copper arcs");
+  const delData = C.regionLike(null, [ring], "Top", "GND", {polygon: "arc", links: [], arcs: [0, 0, 1, 2, 0]});
+  delete delData.data;
+  assert.equal(C.copperOf(delData), null);
+  assert.deepEqual(delData.arcs, [0, 0, 1, 2, 0], "deleting .data preserves held .arcs");
+  delData.arcs.push(88);
+  assert.deepEqual(withArc.arcs, [0, 0, 1, 2, 0], "mutating .arcs after deleting .data does not corrupt shared cache");
+  const rebound = C.regionLike(null, [ring], "Top", "GND", {polygon: "arc", links: [], arcs: [0, 0, 1, 2, 0]});
+  C.withCopper(rebound, C.copperOf(otherArc), "data");
+  assert.equal(C.heldField(rebound, "arcs"), null, "rebinding data detaches previous held arcs");
+  assert.deepEqual(rebound.arcs, [0, 0, 1, 2, 0], "rebinding data preserves previous arcs value");
+  assert.equal(rebound.data, otherArc.data);
+  const reboundArc = C.regionLike(null, [ring], "Top", "GND", {polygon: "arc", links: [], arcs: [0, 0, 1, 2, 0]});
+  C.withCopper(reboundArc, C.copperOf(otherArc), "arcs");
+  assert.equal(reboundArc.data, withArc.data, "rebinding arcs preserves previous data value");
+  assert.deepEqual(reboundArc.arcs, [0, 1, 2, 5, 2.5]);
 });
 console.log("  " + JSON.stringify({...stats, digests: stats.digests.length}));
 console.log(passed + " pour copper tests passed" + (engine ? "" : " (no runs on this build: (c) skipped)"));
