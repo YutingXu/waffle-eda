@@ -27,9 +27,7 @@ globalThis.WaffleAssembly3D = (() => {
     "assembly.3d.clearPos": "Clear position",
     "assembly.3d.noWebgl": "3D rendering needs WebGL, which is unavailable here. Export the product as STEP to inspect it in an MCAD viewer.",
     "assembly.3d.harnessesNote": "Cables are listed, not drawn.",
-    "assembly.3d.checking": "Checking…",
     "assembly.3d.clear": "Clear",
-    "assembly.3d.notChecked": "Not checked",
     "assembly.3d.checkNow": "Check clearance",
     "assembly.3d.fitSection": "Fit",
     "assembly.3d.posSection": "Position",
@@ -61,18 +59,16 @@ globalThis.WaffleAssembly3D = (() => {
   }
   function cssRgb(el, name, fallback) {
     try { return parseCssRgb(globalThis.getComputedStyle?.(el)?.getPropertyValue(name), fallback); }
-    catch { return fallback; }
+    catch { return fallback; } // silent: probe. Falls back when getComputedStyle is unavailable.
   }
   const mixRgb = (a, b, k) => [a[0] * (1 - k) + b[0] * k, a[1] * (1 - k) + b[1] * k, a[2] * (1 - k) + b[2] * k];
   const productGiven = tab => {
     const project = tab.host?.project?.();
-    return project && (G.WaffleAssemblyJobs ? G.WaffleAssemblyJobs.given(project) : project);
+    return project && G.WaffleAssemblyJobs.given(project);
   };
   const clearanceRuleOf = tab => {
     const p = tab.host?.project?.();
-    if (p && G.WaffleProjectRules?.betweenBoards) return G.WaffleProjectRules.betweenBoards(p);
-    if (p && G.WaffleAssemblyRows?.clearance) return G.WaffleAssemblyRows.clearance(p);
-    return {gap: tab.state.gap ?? 1, severity: "warning"};
+    return p ? G.WaffleProjectRules.betweenBoards(p) : {gap: tab.state.gap ?? 1, severity: "warning"};
   };
 
   // ------------------------------------------------------------------ pure scene & picking helpers
@@ -280,7 +276,7 @@ globalThis.WaffleAssembly3D = (() => {
   }
 
   function sections(tab, instance) {
-    if (!tab || !instance || !G.WaffleUIKit) return [];
+    if (!tab || !instance) return [];
     const K = G.WaffleUIKit, out = [fitSection(K, tab, instance)];
     const pos = positionSection(K, tab, instance);
     if (pos) out.push(pos);
@@ -299,8 +295,10 @@ globalThis.WaffleAssembly3D = (() => {
     const gapInput = gapField.querySelector("input") || gapField;
     gapInput.min = "0"; gapInput.step = "0.1";
     gapInput.addEventListener("change", () => { const v = Number(gapInput.value); if (Number.isFinite(v) && v >= 0) { gapValue = v; commit(); } });
-    const sevSelect = K.select(["fatal", "error", "warning", "hint", "off"].map(v => [v, t("assembly.3d.sev." + v)]),
-      {value: sevValue, label: t("assembly.3d.severity"), disabled: !!tab.state.model?.readOnly, onChange: v => { sevValue = v; commit(); }});
+    const sevSelect = K.select([
+      ["fatal", t("assembly.3d.sev.fatal")], ["error", t("assembly.3d.sev.error")], ["warning", t("assembly.3d.sev.warning")],
+      ["hint", t("assembly.3d.sev.hint")], ["off", t("assembly.3d.sev.off")]
+    ], {value: sevValue, label: t("assembly.3d.severity"), disabled: !!tab.state.model?.readOnly, onChange: v => { sevValue = v; commit(); }});
     const statusBadge = K.el("span"); statusBadge.style.display = "flex"; statusBadge.style.gap = "6px"; statusBadge.style.alignItems = "center";
     const bar = K.toolbar([
       K.button(t("assembly.3d.fit"), {variant: "quiet", size: "sm", run: actions.fit}),
@@ -346,9 +344,6 @@ globalThis.WaffleAssembly3D = (() => {
     }, {passive: false});
     canvas.addEventListener("keydown", e => {
       if (e.key === "Escape") state.clear();
-      else if (e.key === "f" || e.key === "F") state.fit();
-      else if (e.key === "t" || e.key === "T") state.top();
-      else if (e.key === "b" || e.key === "B") state.bottom();
     });
     canvas.addEventListener("contextmenu", e => e.preventDefault());
     return () => { stopDrag?.(); stopDrag = null; };
@@ -363,7 +358,7 @@ globalThis.WaffleAssembly3D = (() => {
     if (fromBoards.length) return fromBoards;
     return [...(model?.instances?.values() || [])].map(inst => {
       const src = model.sources.get(inst.source), vid = inst.variant ?? null;
-      const child = src ? (G.WaffleAssemblyTree?.keyOf?.(src) || src.id) : inst.source;
+      const child = src ? G.WaffleAssemblyTree.keyOf(src) : inst.source;
       return {instance: inst.id, child, pcb: src?.pcb ?? null, variant: vid, name: inst.name, meshKey: JSON.stringify([child, src?.pcb ?? null, vid])};
     });
   }
@@ -451,7 +446,7 @@ globalThis.WaffleAssembly3D = (() => {
     const toolbar = createToolbar(K, tab, {fit: () => fitCamera(), top: () => setAngles(M.TOP), bottom: () => setAngles(M.BOTTOM)});
     root.append(toolbar.bar, body); el.append(root);
 
-    try { renderer = V.createRenderer(canvas); } catch { renderer = null; }
+    try { renderer = V.createRenderer(canvas); } catch { renderer = null; } // silent: probe. The notice below reports WebGL unavailability.
     if (!renderer) {
       const notice = K.notice(t("assembly.3d.noWebgl"), {tone: "info"});
       notice.style.position = "absolute"; notice.style.left = "12px"; notice.style.top = "12px"; notice.style.right = "12px";
