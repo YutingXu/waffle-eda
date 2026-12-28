@@ -362,7 +362,7 @@ async function underMarker(browser) {
     const wrong = [], seen = [];
     const reset = () => page.evaluate(async () => {
       WaffleNavHost.select([]); WaffleDRCView.focus(null); WaffleSchMarkers.focus(null); globalThis.WaffleDRCInspector?.close?.();
-      if (WaffleInsightsUI.cardFor()) document.querySelector(".insight-card .insight-close").click();
+      if (WaffleInsightsUI.cardFor()) document.querySelector(".insight-card .ui-close").click();
       await new Promise(r => setTimeout(r, 550));
     });
     const now = open => page.evaluate(open => ({ids: WaffleNavHost.selection(), open: !!Function("return " + open)()}), open);
