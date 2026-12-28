@@ -178,7 +178,7 @@ module.exports = async function outputDialogs(browser) {
     const exportButton = foot(d).getByRole("button", {name: "Export…"});
     await page.waitForFunction(() => { const b = [...document.querySelectorAll("dialog[open] button")].find(x => x.textContent === "Export…"); return b && !b.disabled; }, null, {timeout: 60000});
     assert.equal(await d.locator("h2").textContent(), "Export Altium project (ASCII)");
-    assert.equal(await page.evaluate(() => document.activeElement.textContent), "Cancel", "the focus starts on Cancel while Export… is still off");
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), "Export…", "the focus moves on to Export… once it is ready");
     const counts = await d.getByRole("list", {name: "Files"}).locator(".ui-row-detail").allTextContents();
     assert.ok(counts.some(c => /\b1 region\b/.test(c)), "one region reads in the singular: " + counts.join(" | "));
     assert.ok(!counts.some(c => /\b1 (arcs|regions|classes|components)\b/.test(c)), "no plural after 1");
