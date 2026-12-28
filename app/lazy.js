@@ -794,7 +794,7 @@ globalThis.WaffleLazy = (() => {
   const has = names => list(names).every(n => globalThis[n] != null && (n !== "WaffleEngine" || globalThis[n].settled !== false)) && closure(names).every(n => !MODULES[n] || !loads.has(n) && !missing(MODULES[n]).length);
 
   // Modules in dependency order, each once.
-  function closure(names, out = [], seen = new Set()) {
+  function closure(names = [], out = [], seen = new Set()) {
     for (const raw of list(names)) {
       const n = canonical(raw);
       if (seen.has(n)) continue;
@@ -858,19 +858,24 @@ globalThis.WaffleLazy = (() => {
     if (!files.length) return Promise.resolve(globalThis[n]);
     if (!doc()?.createElement) return Promise.reject(Error(n + " is not loaded."));
     const flight = {passive:!measure, span:measure ? beginLoad(n) : null, promise:null};
-    flight.promise = Promise.all([...files.map(script), ...(m.css || []).map(sheet)]).then(() => {
+    // Its dependencies were asked for first; one still on its way is waited for, to know whether it loaded.
+    const deps = closure(m.deps).filter(d => d !== n), before = deps.map(d => loads.get(d)?.promise);
+    flight.promise = Promise.allSettled([...files.map(script), ...(m.css || []).map(sheet), ...before]).then(ends => {
       loads.delete(n);
+      const failed = ends.slice(0, files.length).find(end => end.status === "rejected");
+      // What ran while a script it reads had failed holds nothing of it, or stopped: it runs again at the next need().
+      if (failed || deps.some(d => lost.has(d) && missing(MODULES[d]).length)) forget(m, files);
       if (missing(m).length) {
         lost.add(n);
         flight.span?.end("failed");
-        throw Error(n + " did not load.");
+        throw failed ? failed.reason : Error(n + " did not load.");
       }
       lost.delete(n);
       loaded(n);
       flight.span?.ready();
       flight.span?.end("completed");
       return globalThis[n];
-    }, e => { loads.delete(n); lost.add(n); flight.span?.end("failed"); throw e; });
+    });
     loads.set(n, flight);
     return flight.promise;
   }
@@ -879,12 +884,16 @@ globalThis.WaffleLazy = (() => {
   function release(n) {
     const m = MODULES[n];
     if (!m || loads.has(n) || globalThis[n] == null) return false;
-    for (const src of m.scripts) {
-      scripts.delete(src); done.delete(src);
-      for (const s of doc()?.querySelectorAll?.("script[src]") || []) if (s.getAttribute("src") === src) s.remove();
-    }
+    forget(m);
     delete globalThis[n];
     return true;
+  }
+  function forget(m, files = m.scripts) {
+    for (const src of files) {
+      scripts.delete(src); done.delete(src);
+      if (DEFINES[src]) delete globalThis[DEFINES[src]];
+      for (const s of doc()?.querySelectorAll?.("script[src]") || []) if (s.getAttribute("src") === src) s.remove();
+    }
   }
   let engineMissing = false;
   const loadEngine = measure => load("WaffleEngine", measure).then(e => e.loadBrowser?.());
@@ -899,7 +908,8 @@ globalThis.WaffleLazy = (() => {
   function need(names, options) {
     const wanted = list(names), measure = options?.measure !== false;
     // Dependencies are requested first; async=false keeps their execution order.
-    return Promise.all(closure(wanted).map(n => {
+    // One that fails is told when all have ended: a request made then starts afresh.
+    return Promise.allSettled(closure(wanted).map(n => {
       // A name with no module of its own may be defined by another module of the same request
       // (WaffleProjectRules comes with WaffleRules): it is looked for once those have loaded.
       if (!MODULES[n] && wanted.length > 1) return null;
@@ -908,7 +918,9 @@ globalThis.WaffleLazy = (() => {
         if (wanted.length === 1) throw error;
         withoutEngine(error);
       });
-    })).then(() => {
+    })).then(ends => {
+      const failed = ends.find(end => end.status === "rejected");
+      if (failed) throw failed.reason;
       const out = wanted.map(n => { if (globalThis[n] == null && !(n === "WaffleEngine" && engineMissing)) throw Error(n + (MODULES[n] ? " did not load." : " is not available in this build.")); return globalThis[n]; });
       return Array.isArray(names) ? out : out[0];
     });

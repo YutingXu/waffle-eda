@@ -394,6 +394,15 @@ async function main() {
   await assert.rejects(L.need("WaffleOnBase"), /Couldn't load base\.js/);
   await tick(); await tick();
   assert.equal((await L.need("WaffleOnBase")).from, "on-base.js");
+  // One that runs all the same holds nothing of it: it runs again too, and so does what holds it in turn.
+  L.register("WaffleHoldsBase", {scripts: ["holds-base.js"], deps: ["WaffleBase"]}); defines["holds-base.js"] = "WaffleHoldsBase";
+  L.register("WaffleHoldsHolder", {scripts: ["holds-holder.js"], deps: ["WaffleHoldsBase"]}); defines["holds-holder.js"] = "WaffleHoldsHolder";
+  L.release("WaffleBase"); failNext = "base.js"; appended.length = 0;
+  await assert.rejects(L.need("WaffleHoldsHolder"), /Couldn't load base\.js/);
+  for (let i = 0; i < 4; i++) await tick();
+  assert.deepEqual([L.has("WaffleHoldsBase"), globalThis.WaffleHoldsBase, globalThis.WaffleHoldsHolder, L.failed("WaffleHoldsHolder")], [false, undefined, undefined, true]);
+  await L.need("WaffleHoldsHolder");
+  assert.deepEqual(appended, ["base.js", "holds-base.js", "holds-holder.js", "base.js", "holds-base.js", "holds-holder.js"], "each ran again, in order");
   // The real ones: Checks and its cross-domain checks read WaffleFindings as they load.
   for (const f of L.files("WaffleChecks").filter(f => f.endsWith(".js"))) defines[f] ??= /^globalThis\.(\w+) = /m.exec(fs.readFileSync(path.join(app, f), "utf8"))?.[1];
   for (const src of ["shell/problems-diagnostics/checks.js", "shell/problems-diagnostics/checks-cross.js", "packages/drc/drc-findings.js", "packages/erc/erc-findings.js"]) {

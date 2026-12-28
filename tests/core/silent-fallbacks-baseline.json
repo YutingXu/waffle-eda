@@ -81,7 +81,7 @@
   "packages/collab-ui/collab-transport.js|.catch": 5,
   "packages/collab-ui/collab-transport.js|catch": 21,
   "packages/collab-ui/collab-transport.js|dependency": 2,
-  "packages/connectivity/connectivity-live.js|dependency": 4,
+  "packages/connectivity/connectivity-live.js|dependency": 3,
   "packages/datasheets/datasheet-reader.js|catch": 14,
   "packages/datasheets/datasheet-reader.js|dependency": 16,
   "packages/datasheets/datasheets.js|.catch": 2,
@@ -793,8 +793,5 @@
   "shell/workbench/workspace.js|.catch": 2,
   "shell/workbench/workspace.js|catch": 2,
   "shell/workbench/workspace.js|dependency": 2
- },
- "moved": {
-  "kernel/journal/journal.js": "kernel/transactions/undo-store.js"
  }
 }

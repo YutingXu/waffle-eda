@@ -14,8 +14,10 @@ globalThis.WaffleButter = (() => {
     return workspaceIDs.get(scope);
   }
 
+  // (A script that runs again, as after a load that failed (lazy.js), registers the same handlers; its last run counts.)
+  const text = handlers => String(Object.entries(handlers));
   function register(feature, handlers) {
-    if (!/^[a-z][A-Za-z0-9]*$/.test(feature) || registered.has(feature) || !object(handlers))
+    if (!/^[a-z][A-Za-z0-9]*$/.test(feature) || !object(handlers) || registered.has(feature) && text(registered.get(feature)) !== text(handlers))
       throw Error("Invalid or duplicate Butter feature " + feature + ".");
     registered.set(feature, Object.freeze({...handlers}));
     G["WaffleButterFeature_" + feature] = true;
