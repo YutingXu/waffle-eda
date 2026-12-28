@@ -640,21 +640,21 @@ globalThis.WaffleRulesEditor = (() => {
       if(!t.fields.length){fs.append(el("p","This rule has no values to set. Everything in its scope is checked.","rules-help"));return fs;}
       for(const f of t.fields){
         if(f.kind==="length")grid.append(field(f.label,lengthInput(r,f,()=>r,f.key,f.label),f.info?{note:"Used by routing tools. Not checked."}:{}));
-        else if(f.kind==="ps"){const n=el("input");n.type="number";n.min=f.signed?"-1000000":"0";n.max="1000000";n.step="0.1";n.value=r[f.key]==null?"":String(r[f.key]);n.placeholder=f.optional?"none":"";n.setAttribute("aria-label",f.label+" (ps)");
-          numberField(n,r,[f.key],{unit:"ps",min:f.signed?-1e6:0,max:1e6,optional:!!f.optional});
+        else if(f.kind==="ps"){const n=el("input");n.type="number";n.min=f.signed?"-1000000":"0";n.max="1000000";n.step="0.1";n.value=r[f.key]==null?"":String(r[f.key]);n.placeholder=f.optional?"none":"";n.setAttribute("aria-label",f.label+" ("+f.unit+")");
+          numberField(n,r,[f.key],{unit:f.unit,min:f.signed?-1e6:0,max:1e6,optional:!!f.optional});
           n.onchange=()=>{const t=n.value.trim(),had=own(r,f.key),before=r[f.key],v=!t?null:Number(t);
             if(v==null)r[f.key]=null;else r[f.key]=v;
             try{checkField(f,v,f.label);checkRanges(r);}
             catch(e){if(had)r[f.key]=before;else delete r[f.key];n.value=before==null?"":String(before);n.setAttribute("aria-invalid","true");n.dataset.numericError=e.message;return report(e);}
             n.removeAttribute("aria-invalid");delete n.dataset.numericError;feedback.textContent="";};
-          grid.append(field(f.label,n,{unit:"ps"}));}
-        else if(f.kind==="volts"){const n=el("input");n.type="number";n.step="any";n.value=String(r[f.key]);n.setAttribute("aria-label",f.label+" (V)");
-          numberField(n,r,[f.key],{unit:"V"});
-          n.onchange=()=>{const v=n.valueAsNumber;if(!Number.isFinite(v)){n.value=String(r[f.key]);return report(Error("Enter a finite supply voltage."));}r[f.key]=v;};grid.append(field(f.label,n,{unit:"V"}));}
-        else if(f.kind==="amps"){const n=el("input");n.type="number";n.min="0";n.max="1000";n.step="0.1";n.value=String(r[f.key]??0);n.setAttribute("aria-label",f.label+" (A)");
-          numberField(n,r,[f.key],{unit:"A",min:0,max:1000});
+          grid.append(field(f.label,n,{unit:f.unit,note:f.help}));}
+        else if(f.kind==="volts"){const n=el("input");n.type="number";n.step="any";n.value=String(r[f.key]);n.setAttribute("aria-label",f.label+" ("+f.unit+")");
+          numberField(n,r,[f.key],{unit:f.unit});
+          n.onchange=()=>{const v=n.valueAsNumber;if(!Number.isFinite(v)){n.value=String(r[f.key]);return report(Error("Enter a finite supply voltage."));}r[f.key]=v;};grid.append(field(f.label,n,{unit:f.unit,note:f.help}));}
+        else if(f.kind==="amps"){const n=el("input");n.type="number";n.min="0";n.max="1000";n.step="0.1";n.value=String(r[f.key]??0);n.setAttribute("aria-label",f.label+" ("+f.unit+")");
+          numberField(n,r,[f.key],{unit:f.unit,min:0,max:1000});
           n.onchange=()=>{const v=Number(n.value.trim()||0);if(!Number.isFinite(v)||v<0||v>1000){n.value=String(r[f.key]??0);return report(Error(f.label+" must be a current from 0 to 1000 A."));}r[f.key]=v;feedback.textContent="";};
-          grid.append(field(f.label,n,{unit:"A",note:"0 uses the net's own current or its class's, where one is set."}));}
+          grid.append(field(f.label,n,{unit:f.unit,note:f.help}));}
         else if(f.kind==="bool"&&f.optional){
           const c=el("select");for(const [label,value] of [["Unspecified",""],["Yes","true"],["No","false"]])c.add(new Option(label,value));
           c.value=r[f.key]==null?"":String(r[f.key]);c.setAttribute("aria-label",f.label);

@@ -1252,6 +1252,9 @@ class HeadlessToolTests(HeadlessFixture):
         rule = self.tool("get_rule", {"rule_id": "width-1"})
         self.assertEqual(rule["rule"]["min"], 0.15)
         self.assertIn("min", [f["key"] for f in rule["type"]["fields"]])
+        # A number says its unit, and a value with a meaning of its own (0 = off) says that.
+        corner = next(f for f in self.tool("get_rule", {"rule_id": "bendCrossing-1"})["type"]["fields"] if f["key"] == "cornerAngle")
+        self.assertEqual((corner["unit"], corner["help"]), ("°", "0 turns the warning off."))
         self.assertEqual(self.tool("get_rule")["net_classes"], {})
         self.tool("get_rule", {"rule_id": "missing"}, error=True)
         lengths = self.tool("net_lengths", {"nets": ["GND"]})

@@ -172,8 +172,10 @@ globalThis.WaffleRules = (() => {
   // One neck-down concept: how far a track may run narrower than its rule (or profile window) at each end, into a pad.
   // Blank: the impedance profile's neck.maxLength, else NECK_DEFAULT (neckLength()). Read by routers and the checks.
   const NECK_DEFAULT=2.5,NECK=L("neckLength","Neck-down length per end",null,{optional:true,omitNull:true});
-  // unit: what a whole number counts, shown in its field and after its value; the caption does not carry it.
+  // unit: what a number counts, shown in its field, after its value and in get_rule (MCP); the caption does not carry it, nor what
+  // help says of its values. A length has none: it is shown in the board's unit.
   const I=(key,label,def,min=1,max=500,unit="")=>({key,label,kind:"integer",min,max,def,...(unit?{unit}:null)});
+  const P=(key,label,def,o)=>({key,label,kind:"ps",unit:"ps",def,...o});
   const B=(key,label,def)=>({key,label,kind:"bool",def});
   const TYPES={
     clearance:{poured:false,pourCheck:true,reads:["*"],category:"Electrical",title:"Clearance",altium:"Clearance",two:true,
@@ -191,7 +193,7 @@ globalThis.WaffleRules = (() => {
       help:"Reports copper that joins different nets. Uses the board connectivity graph.",fields:[{key:"allowed",label:"Allow short circuit",kind:"bool",def:false}]},
     // Current capacity (ipc2152.js): IPC-2152 current of tracks, pads (necks) and via barrels against an allowed temperature rise.
     currentCapacity:{poured:()=>"layers",reads:["*"],category:"Electrical",title:"Current Capacity",altium:"CurrentCapacity",help:"Each track segment, pad and via barrel of the nets in scope must carry the net's current within the allowed temperature rise: IPC-2152 (universal chart with copper-weight, board-thickness, plane and conductivity modifiers from the stack-up), the Brooks & Adam fit, or IPC-2221 for comparison. The current is the rule's own, else Net currents or Class currents; or the current the PDN analyser found for each object (Tools › PDN analyser). Vias use the plated barrel cross-section. Each conductor is treated as isolated: the temperature rise map in Tools › Thermal analysis shows the board as a whole.",
-      fields:[{key:"current",label:"Required current",kind:"amps",def:0},I("maxRise","Allowed temperature rise",10,1,100,"°C"),C("method","Method",[["ipc2152","IPC-2152 chart + modifiers"],["brooksAdam","IPC-2152 (Brooks & Adam fit)"],["ipc2221","IPC-2221 (legacy)"]],"ipc2152"),
+      fields:[{key:"current",label:"Required current",kind:"amps",unit:"A",def:0,help:"0 uses the net's own current or its class's, where one is set."},I("maxRise","Allowed temperature rise",10,1,100,"°C"),C("method","Method",[["ipc2152","IPC-2152 chart + modifiers"],["brooksAdam","IPC-2152 (Brooks & Adam fit)"],["ipc2221","IPC-2221 (legacy)"]],"ipc2152"),
         C("source","Current",[["rule","Required current"],["pdn","PDN analyser currents"],["both","Larger of the two"]],"rule"),B("checkVias","Check via barrels",true),B("checkPads","Check pads (necks)",true),I("plating","Via plating",25,5,100,"µm")]},
     // Creepage and clearance by working voltage (creepage.js): IEC 62368-1, IEC 60664-1 or IPC-2221B tables.
     creepage:{poured:()=>"features",reads:["*"],category:"Electrical",title:"Creepage Distance",altium:"CreepageByVoltage",two:true,
@@ -204,7 +206,7 @@ globalThis.WaffleRules = (() => {
         C("ipcClass","IPC-2221B external conductors",[["B2","B2 uncoated, up to 3050 m"],["B3","B3 uncoated, over 3050 m"],["B4","B4 permanent polymer coating"],["A5","A5 conformal coating"]],"B2"),
         C("unknown","Nets without a confirmed voltage",[["zero","Checked at 0 V"],["skip","Not checked"]],"zero")]},
     supplyNets:{poured:false,reads:["*"],category:"Signal Integrity",title:"Supply Nets",altium:"SupplyNets",help:"Supply voltage used by Signal Integrity for the nets in scope.",
-      fields:[{key:"voltage",label:"Supply voltage",kind:"volts",def:0}]},
+      fields:[{key:"voltage",label:"Supply voltage",kind:"volts",unit:"V",def:0}]},
     modifiedPolygon:{poured:()=>"board",reads:["*"],category:"Electrical",title:"Modified Polygon",altium:"UnpouredPolygon",help:"Checks whether polygons are shelved or require a repour. The batch check uses each polygon's stored fill and dependencies.",
       fields:[B("allowModified","Allow modified polygons",false),B("allowShelved","Allow shelved polygons",false)]},
     fabricationTestpoint:{poured:false,category:"Manufacturing",title:"Fabrication Testpoint Style",altium:"FabricationTestpoint",reads:["via","pad","part"],help:"Checks assigned fabrication probes on the selected board sides. Circular land diameters and drill sizes use the board geometry. Preferred sizes describe the intended probe geometry.",
@@ -291,11 +293,11 @@ globalThis.WaffleRules = (() => {
       help:"Signal vias (first scope) that change reference planes need a via of a reference net (second scope; All means the ground nets) within the distance. Tools → Stitching → Return Path Vias adds the missing ones.",
       fields:[L("distance","Max distance to a return via",1)]},
     delay:{poured:false,reads:["*"],category:"High Speed",title:"Propagation Delay",altium:"PropagationDelay",help:"Propagation delay of each net in picoseconds, from the layer stack: per-layer effective dielectric constant for tracks, vias as barrel plus pad capacitance. Allegro Propagation Delay.",
-      fields:[{key:"min",label:"Min delay",kind:"ps",def:0},{key:"max",label:"Max delay",kind:"ps",def:null,optional:true}],ranges:[["min","max"]]},
+      fields:[P("min","Min delay",0),P("max","Max delay",null,{optional:true})],ranges:[["min","max"]]},
     matchedDelays:{poured:false,reads:["*"],category:"High Speed",title:"Matched Delays",altium:"MatchedDelays",help:"Nets in scope must arrive within the tolerance of the slowest net in the group; pairs within the pair tolerance of each other (phase). Allegro Relative Propagation Delay.",
-      fields:[{key:"tolerance",label:"Tolerance",kind:"ps",def:5},{key:"withinPair",label:"Check pairs within the pair (phase skew)",kind:"bool",def:false},{key:"pairTolerance",label:"Intra-pair tolerance",kind:"ps",def:1}]},
+      fields:[P("tolerance","Tolerance",5),{key:"withinPair",label:"Check pairs within the pair (phase skew)",kind:"bool",def:false},P("pairTolerance","Intra-pair tolerance",1)]},
     relativeDelay:{poured:false,reads:["*"],category:"High Speed",title:"Relative Delay",altium:"RelativeDelay",two:true,help:"Propagation delay of signals in the first scope relative to a reference class in the second scope. The difference must stay between the min and the max offset. Use for DDR address/command or data lanes relative to clock.",
-      fields:[{key:"minOffset",label:"Min offset",kind:"ps",signed:true,def:-25},{key:"maxOffset",label:"Max offset",kind:"ps",signed:true,def:25},
+      fields:[P("minOffset","Min offset",-25,{signed:true}),P("maxOffset","Max offset",25,{signed:true}),
         C("reference","Reference delay",[["max","Slowest in reference class"],["min","Fastest in reference class"],["mean","Average of reference class"]],"max")],
       ranges:[["minOffset","maxOffset"]]},
     // hs-rules: Parallel Segment (parallel-segment.js) and Return Path (return-path.js).

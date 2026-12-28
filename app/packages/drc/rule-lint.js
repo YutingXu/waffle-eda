@@ -238,7 +238,7 @@ globalThis.WaffleRuleLint = (() => {
           if (values[min] != null && values[max] != null && values[min] > values[max] + rules.kit.EPS) {
             const limit = key => {
               const f = rules.types[r.type].fields.find(f => f.key === key), v = values[key];
-              return [f.label + " (", f.kind === "length" ? v : v + (f.unit ? " " + f.unit : ""), ")"];
+              return [f.label + " (", f.unit ? v + (/^[%°×]$/.test(f.unit) ? "" : " ") + f.unit : v, ")"];
             };
             add("limits", r, [where, limit(min), " exceeds ", limit(max), "."]);
           }

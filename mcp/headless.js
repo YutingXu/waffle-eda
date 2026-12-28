@@ -529,6 +529,8 @@ globalThis.WaffleHeadless = (() => {
       const row = {key: f.key, label: f.label, kind: f.kind};
       if (f.def !== undefined) row.default = f.def;
       if (f.optional) row.optional = true;
+      if (f.unit) row.unit = f.unit;
+      if (f.help) row.help = f.help;
       if (f.options) row.options = f.options.map(([k]) => k);
       if (f.kind === "integer") { row.min = f.min; row.max = f.max; }
       return row;
