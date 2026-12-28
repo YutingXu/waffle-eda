@@ -312,7 +312,7 @@ module.exports = async function documentsDialogs(browser) {
     const confirmation = dialog("Download the datasheet from www.ti.com?");
     await button(reader, "Download").click();
     assert.deepEqual(await footer(confirmation), ["Cancel", "Download"]);
-    assert.equal(await confirmation.evaluate(d => d.ownerDocument.activeElement.textContent), "Cancel", "focus starts on Cancel");
+    assert.equal(await confirmation.evaluate(d => d.ownerDocument.activeElement.textContent), "Download", "focus starts on the primary");
     await button(confirmation, "Cancel").click();
     await confirmation.waitFor({state: "detached"});
     await page.waitForTimeout(300);

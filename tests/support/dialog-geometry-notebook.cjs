@@ -235,8 +235,6 @@ function cases(page) {
       await button(reader, "Download").click();
       const confirm = page.getByRole("dialog", {name:"Download the datasheet from www.ti.com?", exact:true});
       await button(confirm, "Download").waitFor();
-      // Focus starts on Cancel, as before the builder: a key press alone sends no request to the supplier.
-      assert.equal(await confirm.evaluate(d => d.ownerDocument.activeElement.textContent), "Cancel");
     }},
   ];
 }

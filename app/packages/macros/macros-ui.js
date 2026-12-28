@@ -358,8 +358,7 @@ globalThis.WaffleMacrosUI = (() => {
     const message = K.el("div");
     const d = G.WaffleShell.dialog({title:"Export macro", labelWidth:120, body:[K.propRow("Package", plan.name), K.propRow("Command", m.name),
       K.propRow("Permissions", perms, {help:"Installing it asks for these permissions. Each run goes through Review before it changes a design."}), message],
-    // Focus starts on Cancel, as before the builder: Enter there cancels rather than exports.
-    actions:[{label:"Cancel", role:"dismiss", focus:true}, {label:"Export…", role:"primary", run:async () => {
+    actions:[{label:"Cancel", role:"dismiss"}, {label:"Export…", role:"primary", run:async () => {
       try {
         if (!current()) return;
         const receipt = await apply("export", {id:m.id});

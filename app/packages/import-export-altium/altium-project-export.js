@@ -13,7 +13,7 @@ globalThis.WaffleAltiumProjectExport = (() => {
     let unchanged = PS.holdRevision(host), pageMode;
     const K = await globalThis.WaffleLazy.need("WaffleUIKit");
     const files = K.list([], {role: "list", label: "Files"}), guidance = el("p"), notes = K.section("Export details", {collapsible: true, open: false});
-    guidance.hidden = true;
+    guidance.hidden = notes.hidden = true;
     const changed = "The project changed. Open Export Altium Project again.";
     const check = () => { if (!held()) throw Error(changed); };
     const say = text => d.update({status: text});
@@ -42,8 +42,7 @@ globalThis.WaffleAltiumProjectExport = (() => {
       if (result?.files.length) split.button.hidden = true;
       return false;
     }};
-    // The focus starts on Cancel, as it did before the builder: Enter at the start writes nothing.
-    const cancel = {label: "Cancel", role: "dismiss", focus: true}, request = new AbortController(), session = host.folderProject?.();
+    const cancel = {label: "Cancel", role: "dismiss"}, request = new AbortController(), session = host.folderProject?.();
     const d = globalThis.WaffleShell.dialog({title: "Export Altium project (ASCII)", badges: [["Preview"]], status: "Preparing project files…",
       body: [el("p", "Extract the ZIP into one folder, then open the .PrjPcb in Altium Designer. It includes an ASCII SchDoc for each sheet and PcbDoc for each board."), files, guidance, notes],
       actions: [native, split, cancel, go], onClose() { request.abort(); }});
@@ -72,6 +71,7 @@ globalThis.WaffleAltiumProjectExport = (() => {
         const head = notes.querySelector(".ui-section-title");
         notes.replaceChildren(notes.firstChild, ...result.report.notes.map(note => el("p", note, "ui-section-note")));
         head.replaceChildren("Export details ", K.count(result.report.notes.length));
+        notes.hidden = !result.report.notes.length;
         go.button.disabled = !result.files.length; say("");
       } catch (error) { if (d.open) say(error.message); }
     }

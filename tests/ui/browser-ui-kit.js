@@ -2802,12 +2802,33 @@ async function builderFrames(browser, platform) {
       {actions:[{label:"Resume", role:"primary dismiss"}, {label:"Cancel", role:"dismiss"}]},
       {meta:"6 layers"},
       {headActions:[WaffleUIKit.button("Import…")]},
+      {actions:[{label:"Cancel", role:"dismiss", focus:true}, {label:"Save", role:"primary"}]},
     ].map(options => { try { WaffleShell.dialog({title:"Refused", ...options}); return "opened"; } catch (error) { return error.message; } })
       .concat(document.querySelectorAll("dialog[open]").length));
     assert.deepEqual(refused, ['Dialog "Refused": it has two primary actions.', 'Dialog "Refused": a × and action buttons both close it.',
       'Dialog "Refused": a × and action buttons both close it.', 'Dialog "Refused": it has two dismiss actions.',
       'Dialog "Refused": meta, head actions, tabs and a toolbar need the banded frame.',
-      'Dialog "Refused": meta, head actions, tabs and a toolbar need the banded frame.', 0]);
+      'Dialog "Refused": meta, head actions, tabs and a toolbar need the banded frame.',
+      'Dialog "Refused": focus starts on the primary, not on the dismiss.', 0]);
+
+    // One rule for Enter: it presses the primary from where a question starts and from a box or an option in it.
+    for (const at of [null, "checkbox", "radio"]) {
+      await page.evaluate(() => {
+        const K = WaffleUIKit;
+        window.kit = WaffleShell.dialog({title:"Save changes to 2 documents?", body:[K.el("p", null, "Tick what to save."), K.checkbox("Top.SchDoc", {checked:true}),
+          K.radioGroup([["here", "Here"], ["copy", "As a copy"]], {value:"here", label:"Where"})],
+          actions:[{label:"Don’t save"}, {label:"Cancel", role:"dismiss"}, {label:"Save", role:"primary"}]});
+      });
+      if (at) await page.getByRole(at).first().focus();
+      await page.keyboard.press("Enter");
+      assert.equal(await done(), "Save", platform + " Enter presses the primary from " + (at || "the start"));
+    }
+    // The shell's yes/no question follows it too, and never presses a red answer.
+    for (const [danger, want] of [[false, true], [true, false]]) {
+      await page.evaluate(danger => { window.asked = WaffleShell.confirm("The design changes.", {title:"Apply the merge?", danger}); }, danger);
+      await page.keyboard.press("Enter");
+      assert.equal(await page.evaluate(() => window.asked), want, platform + (danger ? " a red answer is not Enter's" : " Enter gives the blue answer"));
+    }
 
     // update(): progress and its result share one frame. A Cancel that stops work is secondary; when the result
     // replaces it, focus moves to the new Close.

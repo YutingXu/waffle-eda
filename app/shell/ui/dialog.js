@@ -160,7 +160,7 @@ globalThis.WaffleUI = (() => {
       waits.delete(d);
     });
   }
-  function adoptDialog(d, {title = d.querySelector("h2"), body, actions = footerOf(d), sheet, modeless, formOwner, initialFocus,
+  function adoptDialog(d, {title = d.querySelector("h2"), body, actions = footerOf(d), sheet, modeless, initialFocus,
     order = "standard", defaultAction = true, scope} = {}) {
     d.classList.add("ui-dialog");
     if (sheet) d.classList.add("ui-sheet");
@@ -176,15 +176,14 @@ globalThis.WaffleUI = (() => {
     if (!dialogOptions.has(d)) d.addEventListener("keydown", event => {
       if (event.key !== "Enter" || event.defaultPrevented || event.isComposing || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
       const input = event.target, options = dialogOptions.get(d);
-      const check = options.formOwner && input.form === options.formOwner && input.type === "checkbox";
-      if (!options.defaultAction || !(check || input.matches?.(FIELD)) || input.closest("dialog") !== d || input.closest("[role=combobox]") || input.matches?.('[data-query-filter]')) return;
+      if (!options.defaultAction || !input.matches?.(FIELD + ",input[type=checkbox],input[type=radio]") || input.closest("dialog") !== d || input.closest("[role=combobox]") || input.matches?.('[data-query-filter]')) return;
       if (input.form?.querySelector("button[type=submit],input[type=submit],button:not([type])")) return;
       const primary = defaultButton(buttonsOf(options.actions));
       if (!available(primary)) return;
       event.preventDefault();
       primary.click();
     });
-    dialogOptions.set(d, {actions, initialFocus, defaultAction, formOwner});
+    dialogOptions.set(d, {actions, initialFocus, defaultAction});
     closeWhenLeft(d);
     return d;
   }
@@ -270,6 +269,7 @@ globalThis.WaffleUI = (() => {
       if (count("primary") > 1) fail("it has two primary actions");
       if (count("dismiss") > 1) fail("it has two dismiss actions");
       if (close === true && list.length) fail("a × and action buttons both close it");
+      if (count("primary") && list.some(action => action.focus && has(action, "dismiss") && !has(action, "primary"))) fail("focus starts on the primary, not on the dismiss");
       return list;
     };
     check(actions);
@@ -341,17 +341,14 @@ globalThis.WaffleUI = (() => {
     };
     const inBody = n => !!n && (banded ? region.contains(n) : parts.some(part => part === n || part.contains?.(n)));
     // Where focus starts when the caller names none: the action marked focus, the first control in the body, then the
-    // primary (the dismiss when the primary is destructive); never a utility. Actions without roles keep the older
-    // order after the body: the first action that is neither primary nor destructive.
+    // primary (the dismiss when the primary is destructive); never a utility. So Enter presses the button that looks
+    // chosen, and never one that destroys something.
     const marked = () => actions.find(action => action.focus)?.button;
     const startPoint = () => {
       const fields = (banded ? [region] : parts).flatMap(part => part.matches?.(FOCUSABLE) ? [part] : [...(part.querySelectorAll?.(FOCUSABLE) || [])]);
       const primary = actions.find(action => has(action, "primary")), destructive = primary?.variant === "danger";
-      const fallback = actions.some(action => action.role)
-        ? (destructive ? dismiss : primary || dismiss)?.button
-        : actions.find(a => a.button.dataset.variant !== "danger" && !preferred(a.button) && available(a.button))?.button;
-      const target = [marked(), fields.find(n => n.tabIndex >= 0 && available(n)), fallback].find(available)
-        || buttonsOf(footer).find(b => b.dataset.variant !== "danger" && available(b));
+      const target = [marked(), fields.find(n => n.tabIndex >= 0 && available(n)), !destructive && primary?.button, dismiss?.button,
+        ...actions.filter(action => action.variant !== "danger" && !has(action, "utility")).map(action => action.button)].find(available);
       if (target) return target;
       heading.tabIndex = -1;
       return heading;
@@ -545,7 +542,7 @@ globalThis.WaffleUI = (() => {
     // The native open focuses a body start point and scrolls it into view, so a tall dialog does not scroll to
     // its first control first. An action is focused after opening: the action row is sticky and already in view.
     if (initialFocus && !footer.contains(initialFocus)) initialFocus.autofocus = true;
-    openDialog(d, {title:heading, modeless, formOwner:owner, body:banded ? [region] : parts, actions:footer, sheet:size === "small", scope, onClose:settle});
+    openDialog(d, {title:heading, modeless, body:banded ? [region] : parts, actions:footer, sheet:size === "small", scope, onClose:settle});
     const opened = targetDoc.activeElement;
     if (!available(initialFocus)) initialFocus = inBody(opened) && available(opened) ? opened : startPoint();
     initialFocus.focus({preventScroll:true});
@@ -763,8 +760,8 @@ globalThis.WaffleUI = (() => {
     if (!targetDoc?.body || typeof HTMLDialogElement === "undefined") return Promise.resolve(true);
     const p = targetDoc.createElement("p"); p.textContent = String(message);
     return dialog({title, scope, doc: targetDoc, body: [p], actions: [
-      {label: cancelLabel, value: false},
-      {label: confirmLabel, variant: danger ? "danger" : "primary", primary: !danger, value: true},
+      {label: cancelLabel, role: "dismiss", value: false},
+      {label: confirmLabel, role: "primary", variant: danger ? "danger" : "primary", value: true},
     ]}).done.then(ok => ok === true);
   }
 

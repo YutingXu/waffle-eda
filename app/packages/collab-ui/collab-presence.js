@@ -1895,12 +1895,11 @@ globalThis.WaffleCollabPresence = (() => {
       d.addEventListener("close", () => { if (session.refreshDialog === refresh) session.refreshDialog = null; }, {once: true});
       return d;
     }
-    // Guards unsaved work: focus starts on Cancel, Enter presses the focused button and Escape cancels, as before.
     async function saveBeforeJoining(current, save) {
       const name = host.project()?.name || "Untitled";
       const message = el("p", "The shared project opens in this window. Save your project first to keep your changes.");
       message.setAttribute("role", "status");
-      const d = openDialog({title: "Save changes to “" + name + "” before joining?", body: [message], actions: [{label: "Cancel", role: "dismiss", focus: true},
+      const d = openDialog({title: "Save changes to “" + name + "” before joining?", body: [message], actions: [{label: "Cancel", role: "dismiss"},
         {label: "Save and join", role: "primary", value: "saved", async run(dialog) {
           if (!current()) { dialog.close(); return false; }
           const ok = await save();
@@ -1951,14 +1950,14 @@ globalThis.WaffleCollabPresence = (() => {
       const port = m[2] ? +m[2] : LAN_PORT;
       return port > 0 && port < 65536 ? "ws://" + m[1] + ":" + port : null;
     }
-    // macOS asks for Local Network access the first time: say why first (once). It grants a permission, so focus
-    // starts on Cancel and Enter presses the focused button, as before; only Continue remembers that it was explained.
+    // macOS asks for Local Network access the first time: say why first (once). Only Continue
+    // remembers that it was explained.
     async function explainLocalNetwork() {
       if (!/Mac/i.test(G.navigator?.platform || "") || pref("collab.lanExplained", false) === true) return true;
       const d = openDialog({title: "Let Waffle use the local network?", body: [
         el("p", "To share a session with people on this network, or to find theirs, Waffle needs macOS's permission to use your local network. macOS asks next."),
         el("small", "Waffle listens only while you share a session as Visible on this network, and announces only the session's name. Joining still needs its code.")],
-      actions: [{label: "Cancel", role: "dismiss", focus: true}, {label: "Continue", role: "primary", run() { setPref("collab.lanExplained", true); }}]});
+      actions: [{label: "Cancel", role: "dismiss"}, {label: "Continue", role: "primary", run() { setPref("collab.lanExplained", true); }}]});
       return await d.done === "Continue";
     }
     // The public facts of a session shared on the network (salt, name, host id), before joining.
@@ -2025,7 +2024,7 @@ globalThis.WaffleCollabPresence = (() => {
       // An invitation the user opened is consent to see the join form; joining turns live sessions on.
       if (!S && !o.invite && pref(PREF_LIVE, false) !== true) {
         const d = openDialog({title: "Live session", body: [el("p", "Turn on live sessions to edit a project together. Nothing is contacted until you start or join a session.")],
-          actions: [{label: "Close", role: "dismiss", focus: true}, {label: "Turn on live sessions", role: "primary", value: "on", run() { setPref(PREF_LIVE, true); }}]});
+          actions: [{label: "Close", role: "dismiss"}, {label: "Turn on live sessions", role: "primary", value: "on", run() { setPref(PREF_LIVE, true); }}]});
         d.done.then(v => { if (v === "on") dialogLive(o); });
         return d;
       }

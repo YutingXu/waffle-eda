@@ -404,7 +404,7 @@ globalThis.WaffleHistoryPanel = (() => {
   // A small modal confirmation (no hover pop-ups; Escape or Cancel keeps things as they are).
   function confirmDialog(title, text, action, run) {
     const d = G.WaffleShell.dialog({title, body: [paragraph(text)],
-      actions: [{label: "Cancel", role: "dismiss", focus: true}, {label: action, role: "primary", default: false, run: d => { d.close(); run(); }}]});
+      actions: [{label: "Cancel", role: "dismiss"}, {label: action, role: "primary", run: d => { d.close(); run(); }}]});
     d.dataset.noCutTooltip = "";
     return d;
   }
@@ -466,7 +466,7 @@ globalThis.WaffleHistoryPanel = (() => {
         return false;
       }
     };
-    const actions = [{label: "Cancel", role: "dismiss", focus: true}, {label: "Restore for everyone", role: "primary", variant: "danger", default: false, run: restore}];
+    const actions = [{label: "Cancel", role: "dismiss"}, {label: "Restore for everyone", role: "primary", variant: "danger", default: false, run: restore}];
     G.WaffleShell.dialog({title: "Restore for everyone?", body: [body], actions});
     const [{button: cancel}, {button: confirm}] = actions;
   }

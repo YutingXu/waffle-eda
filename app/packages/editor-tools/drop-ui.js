@@ -283,7 +283,7 @@ globalThis.WaffleDropUI = (() => {
     body.push(K.statusLine("Waffle reads the file after you choose " + verb + "."));
     const dialog = G.WaffleShell.dialog({title:verb + " " + (file ? file.kind === "step" ? "STEP model" : "file" : "item") + "?",
       label:"Approve drop", className:"drop-consent", labelWidth:120, body,
-      actions:[{label:"Cancel"}, {label:verb, primary:true, default:true, focus:true}]});
+      actions:[{label:"Cancel", role:"dismiss"}, {label:verb, role:"primary"}]});
     const abort = () => dialog.close();
     signal?.addEventListener("abort", abort, {once:true});
     dialog.showModal();

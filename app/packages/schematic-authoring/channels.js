@@ -2681,7 +2681,7 @@ globalThis.WaffleSchChannels = (() => {
       title: chLabel + " is linked to " + masterLabel,
       body: [p],
       actions: [
-        {label: "Cancel", role: "dismiss", focus: true},
+        {label: "Cancel", role: "dismiss"},
         {label: "Unlink and " + verb.toLowerCase() + " here", role: "alternative", run: () => {
           choice = () => {
             remove(() => {

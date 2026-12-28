@@ -758,7 +758,7 @@ globalThis.WaffleLibraryImportDbLib = (() => {
       title: "Import Altium DbLib",
       label: "Import Altium DbLib",
       body: [noticeSlot, filesSec, mappingSection, prevSec],
-      actions: [{label: "Cancel"}, importAction]
+      actions: [{label: "Cancel", role: "dismiss"}, importAction]
     });
     if (importAction.button) importAction.button.disabled = true;
     return dlg;

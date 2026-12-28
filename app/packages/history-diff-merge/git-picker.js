@@ -822,7 +822,7 @@ globalThis.WaffleGitPicker = (() => {
       return false;
     }};
     const d = G.WaffleShell.dialog({title: "Set up the Waffle merge driver", labelWidth: 120, body: [intro],
-      actions: [{label: "Cancel", role: "dismiss", focus: true}, setUp]});
+      actions: [{label: "Cancel", role: "dismiss"}, setUp]});
     GIT.q("mergeDriverPlan").then(p => {
       if (!d.open) return;
       plan = p;
@@ -869,7 +869,7 @@ globalThis.WaffleGitPicker = (() => {
     const dialog = G.WaffleShell.dialog({title: "Commit staged project files", labelWidth: 120, status: why,
       body: [K.propRow("Branch", preview.branch.replace(/^refs\/heads\//, ""), {clip: true}),
         K.propRow("Files", files, {help: "Choose the staged project files to include.", top: true}), K.propRow("Commit message", message)],
-      actions: [{label: "Cancel", role: "dismiss", focus: true}, commit]});
+      actions: [{label: "Cancel", role: "dismiss"}, commit]});
     // While Commit is disabled the status says why.
     const update = () => {
       const n = choose().length, ready = n && n <= 256 && message.value.trim();

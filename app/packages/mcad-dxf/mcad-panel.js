@@ -64,10 +64,10 @@ globalThis.WaffleMCADPanel = (() => {
 
   // ---------------------------------------------------------------- exports
   // A short dialog when an export has nothing to send yet, with the step that would help: Cancel, and that step as
-  // the primary (the focus starts on Cancel); a lone Close when there is no step.
+  // the primary; a lone Close when there is no step.
   function notice(title, text, action, label) {
     const current = capture();
-    const actions = action ? [{label: "Cancel", role: "dismiss", focus: true}, {label, role: "primary", run: d => { d.close(); if (current()) run(action); }}] : [{label: "Close", role: "primary"}];
+    const actions = action ? [{label: "Cancel", role: "dismiss"}, {label, role: "primary", run: d => { d.close(); if (current()) run(action); }}] : [{label: "Close", role: "primary"}];
     return G.WaffleShell.dialog({title, body: [el("p", null, text)], actions});
   }
   const translator = () => G.WaffleLazy.need("WaffleTranslatorClient");
