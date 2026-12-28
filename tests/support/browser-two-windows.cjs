@@ -76,7 +76,7 @@ async function twoWindows(browser, {example, prepare, viewport = {width: 1400, h
     }
     if (operation !== "snapshot" && operation !== "command") throw Error("Unexpected workspace operation " + operation);
     try { return row.answer = await windows.get(main).page.evaluate(packet => WaffleProjectWindowClient.serve(packet), {operation, from: id, value: value ?? null}); }
-    catch (error) { throw Error(String(error.message).replace(/^page\.evaluate: (?:Error: )?/, "").split("\n")[0]); }
+    catch (error) { throw Error(String(error.message).replace(/^(?:page|frame)\.evaluate: (?:Error: )?/, "").split("\n")[0]); }
   }
 
   host.pick(path.join(dir, fs.readdirSync(dir).find(name => name.endsWith(".waffle"))));
