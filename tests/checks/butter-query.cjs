@@ -654,6 +654,12 @@ function ruleParity() {
   assert.equal(tracks.coverage,"check-candidates",JSON.stringify(tracks.diagnostics));
   const candidates = tracks.pairs.rows.map(objects => objects.map(row => row.id).join());
   assert.ok(candidates.includes("z-c,z-d") && !candidates.some(ids => /z-[ab]/.test(ids)),candidates.join(" "));
+  // A component's via is a via to the scopes of a Clearance rule.
+  p.library.push({id:"via-part",name:"Via part",prefix:"H",symbol:{pins:[],shapes:[]},footprint:{shapes:[],pads:[{number:"1",kind:"via",layer:"Multi",x:0,y:0,diameter:.6,drill:.3,net:""}]}});
+  pcb.items.push({id:"via-holder",kind:"part",def:"via-part",ref:"H1",x:60,y:70,angle:0,layer:"Top",pinNets:{1:"Held"}});
+  for (const kind of ["via","pad"]) p.rules.list.push({id:"of-"+kind,type:"clearance",name:"Of "+kind,enabled:true,priority:2,scope:rc(kind+' where net.name = "Held"'),scope2:rc("object"),gap:.2});
+  const held = ["via","pad"].map(kind => Q.applicability("of-"+kind,{project:p,documentId:pcb.id,enabled:true}).scope.rows.length);
+  assert.deepEqual(held,[1,0]);
   const have = globalThis.WaffleZClearance;
   delete globalThis.WaffleZClearance;
   try {

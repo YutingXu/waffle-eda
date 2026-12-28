@@ -90,4 +90,12 @@ WaffleCanvas.edited(false);
 const after = v.sync(doc, defs);
 assert.equal(after.delta?.changed.length, 1);
 assert.equal(after.delta.changed[0], moved);
+// The board's own fields have one print. An outline mirrored in place changes it: two signs in each edge.
+const outline = () => { WaffleCanvas.edited(false); return v.sync(doc, defs).docSig; };
+doc.outline = [[0, -10], [50, -10], [50, -40], [0, -40]];
+const lower = outline();
+for (const q of doc.outline) q[1] = -q[1];
+assert.notEqual(outline(), lower, "the board was drawn as before its outline was mirrored");
+for (const q of doc.outline) q[1] = -q[1];
+assert.equal(outline(), lower);
 console.log(`PASS content prints: ${compared} edits (${changed} that change the item) and ${n} distinct items, against the flattened copy; a board of ${doc.items.length} objects keeps ${c.prints.size} numbers`);

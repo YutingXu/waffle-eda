@@ -42,7 +42,7 @@ const wide = () => ruled((own, list) => {
 const clearances = b => R.checkBoard(b.d, b.defs, undefined, {project: b.p}).violations.filter(v => /learance$|^short$/.test(v.type));
 const told = list => list.map(v => [v.what, v.actual, v.required]);
 // The hole's wall to the copper of tracks on the bored layer.
-const wallOf = ({d, defs}) => { const o = d.items[0], part = o.kind === "part" ? o : null; return WafflePCBAppearance.padDrillCore(part ? defs.get("hole").footprint.pads[0] : o, part); };
+const wallOf = ({d, defs}) => { const o = d.items[0], part = o.kind === "part" ? o : null; return WaffleResolvedLand.padDrillCore(part ? defs.get("hole").footprint.pads[0] : o, part); };
 const past = (b, items) => { const c = wallOf(b); return Math.min(...items.filter(t => t.points && t.layer === LAYER).flatMap(t => t.points.slice(1).map((q, i) => WaffleGeometry.segmentDistance(t.points[i], q, c[0], c.at(-1)) - WALL - t.width / 2))); };
 
 // ---------------------------------------------------------------- the whole check
@@ -51,7 +51,7 @@ test("a track across a bore is a finding for every net, with and without a hole 
     for (const [rules, gap] of [[null, .2], [cells(), .3]]) for (const net of ["B", "A", ""]) {
       const b = board(hole, [track(net, [[5, 10], [15, 10]])], {...o, rules});
       assert.deepEqual(told(clearances(b)), [["Hole clearance", 0, gap]], `${net || "no net"} across ${name}`);
-      if (hole.backdrill) assert.match(clearances(b)[0].title, rules ? /^(Back-drill|Hole) of / : /^Back-drill of /);
+      if (hole.backdrill) assert.match(clearances(b)[0].title, /^Back-drill of /);
     }
   });
 });
@@ -162,11 +162,95 @@ test("the autorouter goes round it", () => {
 });
 test("length tuning keeps out of it", () => {
   each((hole, o, name) => {
-    const b = board(hole, [], o), clear = (net, by) => WaffleLength.clearanceFor(b.d, b.defs, {net, layer: LAYER, clearance: .2, gap: 0})(10 - WALL - .1 - by, 10, 10 - WALL - .1 - by, 10.01, .1);
+    const b = board(hole, [], o), clear = (net, by) => WaffleLength.clearanceFor(b.d, b.defs, {net, layer: LAYER, clearance: .2, gap: 0, project: b.p})(10 - WALL - .1 - by, 10, 10 - WALL - .1 - by, 10.01, .1);
     if (hole.slotLength) return;
     for (const net of ["B", "A"]) assert.equal(clear(net, -.05), false, `${net} into ${name}`);
     if (hole.diameter < .8) assert.deepEqual([clear("B", .15), clear("B", .25), clear("A", .05)], [false, true, true], "beside " + name);
   });
+});
+test("length tuning holds same-net meanders to a hole cell around a bore", () => {
+  for (const [name, hole] of [["a back-drill", BORES["a back-drill wider than the land it took"]], ["an unplated hole", BORES["an unplated hole"]], ["an unplated pad on another layer", BORES["an unplated pad on another layer"]]]) {
+    for (const part of [false, true]) {
+      const b = board(hole, [], {part, rules: cells()});
+      const clear = (net, by) => WaffleLength.clearanceFor(b.d, b.defs, {net, layer: LAYER, clearance: .2, gap: 0, project: b.p})(10 - WALL - .1 - by, 10, 10 - WALL - .1 - by, 10.01, .1);
+      assert.deepEqual([clear("A", -.05), clear("A", .15), clear("A", .35)], [false, false, true], `same net beside ${name}, part ${part}`);
+      assert.deepEqual([clear("B", -.05), clear("B", .15), clear("B", .35)], [false, false, true], `other net beside ${name}, part ${part}`);
+    }
+  }
+});
+test("shoving a back-drilled via does not land its bore on a same-net track", () => {
+  const hole = BORES["a back-drill wider than the land it took"], C = WaffleRouter.core;
+  for (const [label, rules] of [["default rules", null], ["hole cells", cells()]]) {
+    const gap = rules ? .3 : .2;
+    // Direct movedViaClear check: moving the via so its bore overlaps or comes within gap of a same-net track is rejected.
+    const direct = board(hole, [track("A", [[5, 11.2], [15, 11.2]])], {rules});
+    const W = WaffleRouter.world(direct.d, direct.defs, {project: direct.p}), asked = C.rulesFor(direct.d, undefined, direct.p, direct.defs);
+    const v = direct.d.items[0], vo = W.ownerById.get("OBJ"), netId = W.netIds.get("A");
+    assert.equal(C.movedViaClear(W, asked, netId, "A", {...v, y: 11.2}, WALL, 0, 127, vo), false, `${label}: bore on same-net track`);
+    assert.equal(C.movedViaClear(W, asked, netId, "A", {...v, y: 11.2 - WALL - .1 - gap + .05}, WALL, 0, 127, vo), false, `${label}: bore too close to same-net track`);
+    assert.equal(C.movedViaClear(W, asked, netId, "A", {...v, y: 11.2 - WALL - .1 - gap - .05}, WALL, 0, 127, vo), true, `${label}: bore clear of same-net track`);
+    // Interactive push: two same-net tracks bracketing the via on the back-drilled layer block shoving the via onto either one.
+    const b = board(hole, [
+      track("A", [[5, 11], [15, 11]], {id: "TA1"}),
+      track("A", [[5, 9], [15, 9]], {id: "TA2"}),
+      pin("B", "S1", 4, 10), pin("B", "S2", 16, 10),
+    ], {rules});
+    const sess = WaffleRouter.begin(b.d, b.defs, {net: "B", layer: LAYER, start: [4, 10], mode: "push", project: b.p, pushBudgetMs: 500, moveBudgetMs: 500});
+    const moved = sess.move([16, 10]);
+    if (moved.ok || moved.status === "ok" || moved.status === "pushed") {
+      const committed = sess.commit();
+      if (committed?.plan) WaffleRouter.apply(b.d, committed.plan);
+      assert.deepEqual(clearances(b), [], `${label}: committed route leaves 0 DRC violations`);
+    }
+    assert.ok(!moved.pushed?.some(i => i.id === "OBJ" && (Math.abs(i.y - 11) < WALL + .1 + gap - 1e-3 || Math.abs(i.y - 9) < WALL + .1 + gap - 1e-3)), `${label}: via not shoved onto same-net track`);
+  }
+});
+test("a back-drill has no net to net-scoped Clearance rules consistently across DRC, pours, router and length tuning", () => {
+  const hole = BORES["a back-drill wider than the land it took"];
+  const scoped = () => ruled((own, list) => {
+    own.priority = 2; own.gap = .2; own.objects = {"track-hole": .25, "poly-hole": .25};
+    list.unshift({...structuredClone(own), id: "net", name: "Net A", priority: 1, gap: .45, objects: {"track-hole": .45, "poly-hole": .45}, scope: {languageVersion: 1, source: "object where net.name = 'A'"}});
+  });
+  for (const part of [false, true]) {
+    // Track of net B at 0.30 mm from bore (beyond default 0.25, inside net-A 0.45): 0 DRC findings, route/tune allowed.
+    const b = board(hole, [track("B", [[5, 10 + WALL + .1 + .3], [15, 10 + WALL + .1 + .3]])], {part, rules: scoped()});
+    assert.deepEqual(clearances(b), [], `net B 0.30 mm from net-A back-drill, part ${part}`);
+    // Track of net B crossing the bore gets the default rule (0.25), while net A crossing gets Net A's rule (0.45).
+    assert.deepEqual(told(clearances(board(hole, [track("B", [[5, 10], [15, 10]])], {part, rules: scoped()}))), [["Hole clearance", 0, .25]], `net B crossing, part ${part}`);
+    assert.deepEqual(told(clearances(board(hole, [track("A", [[5, 10], [15, 10]])], {part, rules: scoped()}))), [["Hole clearance", 0, .45]], `net A crossing, part ${part}`);
+    // Pour of net B filled around the back-drill clears cleanly under verify().
+    assert.deepEqual(verify(fill(board(hole, [pour("B")], {part, rules: scoped()}))), [], `pour B filled, part ${part}`);
+    // Router keeps 0.25 (not 0.45) for net B past the back-drill, and length tuning matches.
+    const rb = board(hole, [pin("B", "S1", 4, 10), pin("B", "S2", 16, 10)], {part, rules: scoped()});
+    const r = WaffleRouter.route(rb.d, rb.defs, {net: "B", layer: LAYER, from: [4, 10], to: [16, 10], project: rb.p});
+    assert.ok(r.ok && past(rb, r.plan.add) > .249 && past(rb, r.plan.add) < .4, `router net B gap ${past(rb, r.plan.add)}, part ${part}`);
+    const lt = WaffleLength.clearanceFor(rb.d, rb.defs, {net: "B", layer: LAYER, clearance: .2, gap: 0, project: rb.p});
+    assert.deepEqual([lt(10 - WALL - .1 - .2, 10, 10 - WALL - .1 - .2, 10.01, .1), lt(10 - WALL - .1 - .3, 10, 10 - WALL - .1 - .3, 10.01, .1)], [false, true], `length tuning net B, part ${part}`);
+    // A via-scoped rule matches a component via's back-drill bore as it matches a free via's.
+    const viaRule = ruled((own, list) => {
+      own.priority = 2; own.gap = .2;
+      list.unshift({...structuredClone(own), id: "via", name: "Vias", priority: 1, gap: .35, objects: {"track-hole": .35}, scope: {languageVersion: 1, source: "via"}});
+    });
+    assert.deepEqual(told(clearances(board(hole, [track("B", [[5, 10], [15, 10]])], {part, rules: viaRule}))), [["Hole clearance", 0, .35]], `via-scoped rule on back-drill, part ${part}`);
+  }
+});
+test("WaffleResolvedLand.bores covers protruding unplated slots and ignores mechanical-layer pads", () => {
+  const copper = () => ["Top", "Inner 1", LAYER, "Bottom"];
+  // Mechanical-layer unplated pad has no copper-layer bore.
+  assert.deepEqual(WaffleResolvedLand.bores({...pad, layer: "Mechanical", x: 10, y: 10}, null, copper), []);
+  // Unplated slot extending past its round land (w: 1.6, h: 1.6, drill: 0.8, slotLength: 2.8 -> slot ends at x = 11.4, land ends at x = 10.8).
+  const protruding = {...pad, w: 1.6, h: 1.6, drill: .8, slotLength: 2.8, slotAngle: 0, plated: false};
+  assert.deepEqual(WaffleResolvedLand.bores({...protruding, x: 10, y: 10}, null, copper), [{span: [0, 127], r: .4}]);
+  // A track crossing only the protruding end of the slot (x = 11.2, edge at 11.1, > 0.2 mm clear of the 1.6 mm land at 10.8) is a Hole clearance finding for both nets.
+  for (const net of ["B", "A"]) {
+    const seen = clearances(board(protruding, [track(net, [[11.2, 5], [11.2, 15]])]));
+    assert.deepEqual(told(seen), [["Hole clearance", 0, .2]], `${net} crossing protruding unplated slot`);
+  }
+  // Stored pour over the protruding end of the slot is a Hole clearance finding, and a fresh fill is clean.
+  const across = board(protruding, [pour("B")]), whole = fill(board({...via, x: 1, y: 1}, [pour("B")]));
+  across.d.pcbDrawing = whole.d.pcbDrawing;
+  assert.ok(verify(across).some(v => v.what === "Hole clearance" && v.actual === 0), "stored pour over protruding unplated slot");
+  assert.deepEqual(verify(fill(board(protruding, [pour("B")]))), [], "filled pour round protruding unplated slot");
 });
 
 let failed = 0;

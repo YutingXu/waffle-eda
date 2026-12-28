@@ -115,7 +115,7 @@ globalThis.WaffleFormat2Git = (() => {
   const geometry = new Set([
     "at", "x", "y", "z", "a", "b", "c", "start", "end", "points", "outline", "poly", "rings",
     "controlPoints", "position", "origin", "centre", "center", "offset", "bounds", "box", "courtyard",
-    "path", "refAt", "valueAt", "angle", "rotation", "sweep", "ccw", "flipped", "mirror", "layer",
+    "path", "refAt", "valueAt", "designator", "boardLabels", "hiddenBoardLabels", "angle", "rotation", "sweep", "ccw", "flipped", "mirror", "layer",
     "r", "w", "h", "radius", "width", "height", "size", "diameter", "drill", "drillX", "drillY", "slot",
   ]);
   // These PCB part fields are independently authored. Each field's token is still atomic.

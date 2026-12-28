@@ -892,7 +892,7 @@ globalThis.WaffleFormat2Model = (() => {
         if (changed !== absent) header.sheet = changed; else delete header.sheet;
       }
       const metadata = metadataEdits(base, doc, settingsBefore);
-      if (unverified.size || acceptedBases) {
+      if (unverified.size) {
         const written = new Set(rows.map(row => row.id));
         for (const id of unverified) {
           if (written.has(id) || removed.has(id)) continue;
@@ -902,15 +902,19 @@ globalThis.WaffleFormat2Model = (() => {
           delete row.copperBasis;
           rows.push(row);
         }
-        for (const [id,basis] of acceptedBases || []) {
-          if (written.has(id) || removed.has(id) || unverified.has(id)) continue;
-          const old = base.get(id);
-          if (old?.kind !== "polygon" || base.isOpaque(id) || sameNativeValue(old.copperBasis,basis)) continue;
-          rows.push({...old,copperBasis:basis});
-        }
       }
       rows.push(...metadata.rows);
       remove = [...remove, ...metadata.removed];
+    }
+    if (acceptedBases) {
+      const written = new Set(rows.map(row => row.id));
+      unverified ??= savedUnverified();
+      for (const [id,basis] of acceptedBases) {
+        if (written.has(id) || removed.has(id) || unverified.has(id)) continue;
+        const old = base.get(id);
+        if (old?.kind !== "polygon" || base.isOpaque(id) || sameNativeValue(old.copperBasis,basis)) continue;
+        rows.push({...old,copperBasis:basis});
+      }
     }
     if (count !== undefined && !!base.header.requires?.includes(F.tableFeature) !== (count > 0))
       return {put:rows,remove,header:F.withTable(header || base.header,count > 0),featureChange:F.tableFeature};
@@ -1863,6 +1867,7 @@ globalThis.WaffleFormat2Model = (() => {
   }
   // negation: the editor's Single "\" negation preference, where this is a worker.
   function currentCertifiedPours(project, negation) {
+    project.documents = project.documents.map(doc => G.WaffleCopper.asSaved(doc, project));
     // Only a verified import or a committed fill supplies a current input stamp. An
     // ordinary save after moving a track must preserve the old basis, even if stale.
     const current = new Map();
@@ -1931,7 +1936,7 @@ globalThis.WaffleFormat2Model = (() => {
       // Physical source dimensions can fall between native nanometres. Establish the
       // retained contour against the same canonical values a fresh reader will see.
       const inputs = engine.polygonSignatures(board, nativeDefs, {project:native});
-      const bases = engine.copperBases(board, inputs, ids), put = [];
+      const bases = engine.savedBases(board, inputs, ids), put = [];
       for (const [id, basis] of bases) {
         const row = member.value ? member.polygons.get(id) : member.file.get(id);
         if (row?.kind === "polygon") put.push({...row, copperBasis:basis});

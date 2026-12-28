@@ -536,7 +536,7 @@ globalThis.WaffleSourceCopy = (() => {
     const bases=engine.copperBases(doc,inputs,owners.map(p=>p.id));
     return new Set(owners.filter(p=>{
       const b=bases.get(p.id);
-      return b && engine.signatureHolds(p.copperBasis.inputs,b.inputs) && b.contours===p.copperBasis.contours;
+      return b && engine.basisHolds(p.copperBasis,b.inputs) && b.contours===p.copperBasis.contours;
     }).map(p=>p.id));
   }
   const sourcePourKey = r => [r.polygon || "", r.layer || "", r.net || "", r.count || 0, r.data || ""].join("\u0000");

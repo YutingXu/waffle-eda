@@ -7,6 +7,7 @@ let refuse = () => false;
 const page = threads.install({refuse: text => refuse(text)});
 const {setTimeout: wait} = globalThis;
 globalThis.setTimeout = (fn, ms, ...rest) => wait(fn, ms >= 1000 ? ms / 40 : ms, ...rest); // 4 s and 15 s of patience in 0.1 s and 0.375 s
+require("../../app/kernel/model/layers.js"); // (A job carries what the page found out of the copper of an earlier build.)
 require("../../app/shell/loader-workers/worker-pool.js");
 require("../../app/kernel/jobs/jobs.js");
 const spans = [];

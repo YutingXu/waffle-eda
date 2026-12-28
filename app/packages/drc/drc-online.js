@@ -376,7 +376,7 @@ globalThis.WaffleDRCOnline = (() => {
     }
     return Math.max(gap, .25) + Math.max(.5, maskExpansion);
   }
-  const docOuterFields = doc => [doc.outline, doc.boardShape, doc.stackup, doc.layerNames, doc.thickness, doc.layers,
+  const docOuterFields = doc => [doc.name, doc.parameters, doc.sheet?.params, doc.outline, doc.boardShape, doc.stackup, doc.layerNames, doc.thickness, doc.layers,
     doc.origin, doc.rooms, doc.hdi, doc.viaTemplates, doc.timing, doc.netClasses, doc.componentClasses, doc.sourceRules, doc.ruleCheckSelection,
     doc.pcbDrawing?.annotations, doc.pcbDrawing?.letterSets];
   function dependencies(doc, defs, rules, hint) {
@@ -388,11 +388,11 @@ globalThis.WaffleDRCOnline = (() => {
     const copper = pouredTypes(rules).size ? (hint?.pours ?? JSON.stringify(doc.pcbDrawing?.pours)) : undefined;
     return {doc, project:hint?.project, defs:hint?.library ?? defs, geometry, copper, polygons, paths};
   }
-  const PROJECT_DRC = ["signals", "classes", "viaTemplates", "multichannel", "variants", "activeVariant", "variantApplied", "assignments", "units", "layoutBlocks", "ruleSets", "parameters"];
+  const PROJECT_DRC = ["name", "revision", "signals", "classes", "viaTemplates", "multichannel", "variants", "activeVariant", "variantApplied", "assignments", "units", "layoutBlocks", "ruleSets", "parameters"];
   function outerPrint(doc, project) {
     const p = {};
     if (project) for (const k of PROJECT_DRC) if (project[k] !== undefined) p[k] = project[k];
-    return JSON.stringify([...docOuterFields(doc), p]);
+    return JSON.stringify([...docOuterFields(doc), p, globalThis.WafflePCBText?.lettering?.()]);
   }
   const spatialPicks = new WeakMap(), unchanged = new Set();
   function spatialFor(boxes, dirty) {

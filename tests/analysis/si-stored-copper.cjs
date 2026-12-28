@@ -50,15 +50,17 @@ assert.equal(P.storedRings(text[0]), null, "a region held as text has no stored 
 
 function SI(pours) { return WaffleSI.copperIndex({kind: "pcb", id: "b", items: [], outline: [], pcbDrawing: {pours}}, new Map(), "Inner 1", "Signal", new Set()); }
 P.release(held, []);
-const fresh = shapes.map((rings, k) => P.regionLike([], [rings[0].map(([x, y]) => [x + 1e-3, y]), ...rings.slice(1)], "Inner 1", "N" + k)), before = P.runStats().vertices;
+const fresh = shapes.map((rings, k) => P.regionLike([], [rings[0].map(([x, y]) => [x + 1e-3, y]), ...rings.slice(1)], "Inner 1", "N" + k, k === 3 ? {arcs: [0, 0, 30, 75 + 1e-3, 20]} : undefined)), before = P.runStats().vertices;
 SI(fresh).at(10, 10);
-assert.equal(P.runStats().vertices, before, "no ring was decoded for the index");
+assert.equal(P.runStats().vertices, before, "no ring was decoded for the index (including arc-bearing regions)");
 
-const stored = SI(held), plain = SI(text), edges = held.flatMap((region, k) => P.contours(region).flatMap(xy => Array.from({length: xy.length / 2}, (_, i) => {
+const stored = SI(held), plain = SI(text), edges = held.slice(0, 3).flatMap((region, k) => P.contours(region).flatMap(xy => Array.from({length: xy.length / 2}, (_, i) => {
   const j = (i + 1) % (xy.length / 2); return [xy[2 * i], xy[2 * i + 1], xy[2 * j], xy[2 * j + 1], k];
 })));
-assert.equal(stored.edges, edges.length); assert.equal(plain.edges, edges.length);
-const covers = (x, y) => { const odd = [0, 0, 0, 0]; for (const [ax, ay, bx, by, k] of edges) if ((ay > y) !== (by > y) && x < ax + (y - ay) * (bx - ax) / (by - ay)) odd[k] ^= 1; return odd.indexOf(1); };
+const chordCount = held.reduce((n, reg) => n + P.contours(reg).reduce((m, xy) => m + xy.length / 2, 0), 0);
+assert.equal(stored.edges, plain.edges);
+assert.equal(stored.edges, chordCount - 28, "held[3] replaces 30 chords with 2 quadrant arcs");
+const covers = (x, y) => { const odd = [0, 0, 0]; for (const [ax, ay, bx, by, k] of edges) if ((ay > y) !== (by > y) && x < ax + (y - ay) * (bx - ax) / (by - ay)) odd[k] ^= 1; return odd.indexOf(1); };
 const crosses = (ax, ay, bx, by) => {
   const dx = bx - ax, dy = by - ay, out = [];
   for (const [px, py, qx, qy] of edges) {
@@ -72,10 +74,11 @@ let inside = 0, found = 0;
 for (let k = 0; k < 20000; k++) {
   const on = k % 5 ? null : edges[Math.floor(r() * edges.length)], x = on ? on[0] + r() * .02 - .01 : r() * 84 - 2, y = on ? on[1] : r() * 50 - 2, at = stored.at(x, y);
   assert.equal(at, plain.at(x, y));
-  if (k < 600) assert.equal(at, covers(x, y), "the region at " + x + ", " + y);
+  const inPlainRegions = x < 70;
+  if (k < 600 && inPlainRegions) assert.equal(at, covers(x, y), "the region at " + x + ", " + y);
   const a = r() * 7, d = r() < .1 ? 60 : 3, bx = x + d * Math.cos(a), by = k % 7 ? y + d * Math.sin(a) : y, cuts = stored.cuts(x, y, bx, by, []);
   assert.deepEqual(cuts, plain.cuts(x, y, bx, by, []));
-  if (k < 600) assert.deepEqual(cuts.slice().sort((a, b) => a - b), crosses(x, y, bx, by), "the copper edges crossed");
+  if (k < 600 && Math.max(x, bx) < 70) assert.deepEqual(cuts.slice().sort((a, b) => a - b), crosses(x, y, bx, by), "the copper edges crossed");
   if (at >= 0) inside++; found += cuts.length;
 }
 assert.ok(inside > 5000 && found > 20000);

@@ -1,6 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path");
-require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/packages/connectivity/connectivity.js");
+require("../../app/kernel/model/model.js");require("../../app/shared/geometry-graphics/geometry.js");require("../../app/packages/library/parts.js");require("../../app/packages/connectivity/connectivity.js");
 const A=Waffle,C=WaffleConnectivity,defs=new Map();
 const track=(id,net,points,layer="Top",width=.2)=>({id,kind:"track",net,points,layer,width});
 const pad=(id,net,x,y,w=1,h=w,angle=0,shape="round",layer="Top",drill=0)=>({id,kind:"pad",number:"1",net,x,y,w,h,angle,shape,layer,drill});
@@ -26,6 +26,14 @@ const once=(r,name)=>r.nets.find(n=>n.name===name);
   assert.equal(once(inspect([drilled,top,bottom]),"A").islands,2,"the barrel no longer joins the bottom");
   assert.equal(once(inspect([{...drilled,backdrill:undefined},top,bottom]),"A").islands,1);
   assert.equal(inspect([drilled,track("y","B",[[0,0],[2,0]])]).shorts.length,1,"the top land remains");
+}
+{
+  // A footprint's via with a number has the net its component gives that number, as a pad has (padNet), whatever its own says.
+  const lib=new Map([["V",{id:"V",footprint:{pads:[{...via("v","A",0,0),number:"1"}],shapes:[]}}]]);
+  const nets=(pinNets,net)=>{const r=C.inspectFull(board([{id:"p",kind:"part",ref:"V1",def:"V",x:0,y:0,angle:0,layer:"Top",pinNets},track("t",net,[[0,0],[2,0]])]),lib);return [r.shorts.length,once(r,net).islands];};
+  assert.deepEqual(nets({1:"B"},"B"),[0,1],"a track of the net its component gives it joins it");
+  assert.deepEqual(nets({1:"B"},"A"),[1,1],"one of the net its footprint names is a short");
+  assert.deepEqual([nets({},"A"),nets({},"B")],[[0,1],[1,1]],"without a net from the component its own holds");
 }
 {
   // An unplated land keeps its pad's net, one node per copper layer and no barrel (DRC treats it the same way).

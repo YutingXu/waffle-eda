@@ -312,18 +312,18 @@ test("a component's via with a land no wider than its hole has no annular ring, 
     const pad = {number: "1", net: "V", x: 0, y: 0, w: .5, h: .5, shape: "round", drill: .4, layer: "Multi", stackMode: "full", padStack, ...(via ? {kind: "via"} : {}), ...more};
     const part = {id: "u", kind: "part", def: "drop", ref: "V1", x: 10, y: 10, angle: 0, layer: "Top", pinNets: {"1": "V"}};
     const b = board([part], regions, [["annularRing", {min: .1}]], {defs: [{id: "drop", name: "Via", pins: [], footprint: {shapes: [], pads: [pad]}}], stackup: WaffleStackup.build(Array(4).fill("Signal"))});
-    const [manual, release] = [batch(b), R.reportInput(b.d, {project: b.p}).result.violations].map(list => list.map(v => [v.type, v.what, +v.actual.toFixed(3)].join(" ")).sort());
+    const [manual, release] = [batch(b), R.reportInput(b.d, {project: b.p}).result.violations].map(list => list.map(v => v.type === "short" ? "short" : [v.type, v.what, +v.actual.toFixed(3)].join(" ")).sort());
     assert.deepEqual(manual, release, "the release check finds what Manual DRC does");
     return manual;
   };
   // The ring is that of the smallest land. A layer without a land has none.
   for (const [land, ring] of [[.5, .05], [.45, .025], [.4, 0], [.3, 0], [0, .05]]) assert.deepEqual(seen(true, land), ["annularRing Annular ring " + ring], "a land of " + land);
   const inHole = region("G", [10.1, 8, 14, 12], {layer: "Inner 2"});
-  for (const land of [.4, .3]) assert.deepEqual(seen(true, land, inHole), ["annularRing Annular ring 0", "pourClearance Hole clearance 0"], "copper in the hole, a land of " + land);
+  for (const land of [.4, .3]) assert.deepEqual(seen(true, land, inHole), ["annularRing Annular ring 0", "pourClearance Hole clearance 0", "short"], "copper in the hole, a land of " + land);
   // No land is wider than the hole, or there is none at all: the via's own size still asks for a ring.
   for (const land of [.4, .3, 0]) {
     assert.deepEqual(seen(true, every(land)), ["annularRing Annular ring 0"], "every land " + land);
-    assert.deepEqual(seen(true, every(land), inHole), ["annularRing Annular ring 0", "pourClearance Hole clearance 0"], "copper in the hole, every land " + land);
+    assert.deepEqual(seen(true, every(land), inHole), ["annularRing Annular ring 0", "pourClearance Hole clearance 0", "short"], "copper in the hole, every land " + land);
   }
   more = {slotLength: .9};
   for (const land of [.4, 0]) assert.deepEqual(seen(true, every(land)), ["annularRing Annular ring 0"], "a slotted hole, every land " + land);

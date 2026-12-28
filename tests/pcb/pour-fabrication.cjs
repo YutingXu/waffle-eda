@@ -5,10 +5,10 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const name of ["model", "parts", "spatial", "sch-objects", "hierarchy", "board-shape", "board-shape-sources", "stackup", "impedance",
-  "pcb-pours", "pcb-appearance", "zip", "vectorize", "pcb-text-rich", "pcb-text", "altium-rules", "pcb-draw", "component-classes",
+  "pcb-pours", "pour-paint", "pcb-appearance", "zip", "vectorize", "pcb-text-rich", "pcb-text", "altium-rules", "pcb-draw", "component-classes",
   "query", "net-intent", "signals", "rules", "viastack", "polygon-pour", "import-link", "source-file", "sch-import", "pcb-import", "io",
   "save-cache", "bom", "altium-rule-conversion", "import-rules", "fab-outputs", "undo-store", "edit-pipeline"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
-const A = Waffle, P = WafflePolygonPour, F = WaffleFabOutputs, U = WaffleUndoStore, R = WafflePCBPours;
+const A = Waffle, P = WafflePolygonPour, F = WaffleFabOutputs, U = WaffleUndoStore, R = WafflePCBPours, D = WafflePourPaint;
 const compare = require("../formats/gerber-compare.cjs");
 const date = new Date(Date.UTC(2026, 10, 20, 12)), wait = ms => new Promise(r => setTimeout(r, ms));
 const rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];
@@ -195,19 +195,19 @@ function changedRegion() {
   const flush = () => { while (jobs.length) jobs.shift()({timeRemaining: () => 6}); };
   try {
     const original = R.contours(region);
-    R.paint(ctx, region); const firstPath = path;
-    assert.equal(R.lodRingsAt(region, 1), null); flush();
-    const firstLOD = R.lodRingsAt(region, 1); assert.ok(firstLOD?.rings.length === 2);
+    D.paint(ctx, region); const firstPath = path;
+    assert.equal(D.lodRingsAt(region, 1), null); flush();
+    const firstLOD = D.lodRingsAt(region, 1); assert.ok(firstLOD?.rings.length === 2);
     region.links = [["anchor", 0]];
     assert.equal(R.contours(region), original, "connectivity alone leaves geometric contours valid");
     Object.assign(region, replacement(24));
     const moved = R.contours(region); assert.notEqual(moved, original); assert.equal(moved.length, 2);
     assert.ok(Math.abs(moved[0][0] - 26) < 1e-9);
-    R.paint(ctx, region); assert.notEqual(path, firstPath); assert.ok(Math.abs(path.first - 26) < 1e-9);
-    assert.equal(R.lodRingsAt(region, 1), null, "old simplified rings are not displayed");
+    D.paint(ctx, region); assert.notEqual(path, firstPath); assert.ok(Math.abs(path.first - 26) < 1e-9);
+    assert.equal(D.lodRingsAt(region, 1), null, "old simplified rings are not displayed");
     Object.assign(region, replacement(38)); flush(); // An idle job queued for x=24 is now obsolete.
-    assert.equal(R.lodRingsAt(region, 1), null); flush();
-    const latest = R.lodRingsAt(region, 1); assert.ok(Math.abs(latest.rings[0][0] - 40) < 1e-9);
+    assert.equal(D.lodRingsAt(region, 1), null); flush();
+    const latest = D.lodRingsAt(region, 1); assert.ok(Math.abs(latest.rings[0][0] - 40) < 1e-9);
     const revisedFilm = films(p); assert.notDeepEqual(revisedFilm, firstFilm);
     assert.deepEqual(revisedFilm, films(reopen(p)), "live and fresh decoders plot the moved outline and hole identically");
     region.count++;

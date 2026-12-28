@@ -1,7 +1,7 @@
 "use strict";
 
-if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../../kernel/geometry/resolved-geometry-curves.js");
 if (!globalThis.WaffleLayers && typeof require === "function") require("../../kernel/model/layers.js");
+if (!globalThis.WaffleResolvedLand && typeof require === "function") require("../../kernel/geometry/resolved-land.js");
 
 // The 2D board view uses copper, overlay and drill colors by layer. These
 // display preferences never alter the design geometry or the source document.
@@ -9,6 +9,8 @@ if (!globalThis.WaffleLayers && typeof require === "function") require("../../ke
 // View Configuration (Ctrl+L) are kept per browser in localStorage.
 globalThis.WafflePCBAppearance = (() => {
   const {index,onLayer,padLayer,shapeLayer,overlay}=globalThis.WaffleLayers;
+  const L=globalThis.WaffleResolvedLand;
+  const {hasPadRows,padPlanes,effective:effectivePad,fromSource:landFromSource,padPolygon,padCenter,footprintPlacement,padTurn,padDrillCore,padHole,padNet,padPlated,readDefinition,sourceLabelRows,sourceLabels,traceOpenings,curvedRegion,shapeStrokeWidth,boardStrokeWidth}=L;
   const STORE="atrium.pcbView.v1";
   // Altium Designer default 2D layer colors.
   const defaultColors=Object.freeze({
@@ -156,40 +158,6 @@ globalThis.WafflePCBAppearance = (() => {
   try{setThemeBase(globalThis.WaffleTheme?.canvasPalette?.("pcb"));}catch{}
   shared?.sync();
 
-  // A row selects geometry fields; the authored pad and its drill remain unchanged.
-  const hasPadRows=p=>!!(p.padStack && p.stackMode && p.stackMode!=="simple");
-  // The layers the lands of a pad are read on, one after the other: [undefined] for one land that all its layers have.
-  // `copper` is the board's (WaffleLandContours.copperLookup). In a region of a rigid-flex board a drilled pad, and any via,
-  // has lands on the layers it meets there alone.
-  function padPlanes(p,layer,copper,parent){
-    const here=copper.here(p,parent);
-    if(here)return layer==="Multi"?here:here.includes(layer)?[layer]:empty;
-    return !hasPadRows(p)?[undefined]:layer==="Multi"?copper():[layer];
-  }
-  function padStackRow(p,layer,copperLayers){
-    if(!hasPadRows(p))return null;
-    const n=Array.isArray(copperLayers)?copperLayers.indexOf(layer):index(layer);
-    const inner=n>0&&layer!=="Bottom";
-    return p.padStack[layer] ?? (inner?p.padStack.Mid:null);
-  }
-  // The fields a pad or via has on a layer instead of its own, or null.
-  function landOn(p,layer,copperLayers){
-    if(layer==null)return null;
-    if(p.kind==="via"){
-      const land=globalThis.WaffleViaStack?.padOn(p,layer);
-      return land?{...land,w:land.diameter,h:land.diameter}:null;
-    }
-    const row=padStackRow(p,layer,copperLayers);
-    if(!row)return null;
-    // A row of a footprint's via, which the DRC reads as a pad, has a diameter.
-    return {w:row.w??row.diameter??p.w??p.diameter,h:row.h??row.diameter??p.h??p.diameter,
-      shape:row.shape??p.shape,roundrectRadiusRatio:row.roundrectRadiusRatio??p.roundrectRadiusRatio,
-      x:row.x??p.x,y:row.y??p.y,angle:row.angle??p.angle,poly:row.poly??p.poly};
-  }
-  function effectivePad(p,layer,copperLayers){
-    const land=landOn(p,layer,copperLayers);
-    return land?{...globalThis.WafflePackedBoard.plain(p),...land}:p;
-  }
   function displayPad(p,active,declared){
     if(p.kind!=="via"&&index(declared)>=0)active=declared;
     if(p.kind==="via"){
@@ -256,242 +224,12 @@ globalThis.WafflePCBAppearance = (() => {
     const active=opts.layer||"Top";
     return order(flipped?oppositeLayer(layer):layer,flipped?oppositeLayer(active):active,opts.layerMode);
   }
-  function insetArea(points,by){
-    const closed=points.length>1 && points[0].every((v,k)=>v===points.at(-1)[k]),ring=closed?points.slice(0,-1):points;
-    const inner=Waffle.offsetPoly(ring,-by);
-    // An edge that turned round has gone from the inset.
-    const turned=inner?.some((a,i)=>{
-      const j=(i+1)%ring.length;
-      return (inner[j][0]-a[0])*(ring[j][0]-ring[i][0])+(inner[j][1]-a[1])*(ring[j][1]-ring[i][1])<0;
-    });
-    return inner && !turned ? inner : null;
-  }
-  // The board stores expansion on the copper. The editor and plotter both
-  // derive openings from its current geometry, including after a routing edit.
-  function traceOpenings(shape,layer){
-    if(!Number.isFinite(shape.maskExpansion) && !Number.isFinite(shape.pasteExpansion))return empty;
-    if((layer!=="Top" && layer!=="Bottom") || !shape.points?.length || shape.keepout || !shape.fill && !(shape.width>0))return empty;
-    const openings=[],stroke=!shape.fill || shape.strokeOutline ? shape.width||0 : 0;
-    for(const [field,film] of [["maskExpansion"," mask"],["pasteExpansion"," paste"]]){
-      if(!Number.isFinite(shape[field]))continue;
-      const width=stroke+2*shape[field],opening={...globalThis.WafflePackedBoard.plain(shape),kind:shape.kind==="path"?"path":"graphic",layer:layer+film,width,net:""};
-      if(!shape.fill){if(width>0)openings.push(opening);continue;}
-      // An area grows by a stroke along its outline, and shrinks to its inset. One too thin for the inset, or with holes, stays covered.
-      opening.strokeOutline=width>0;
-      if(width<0){
-        opening.points=shape.regionShape?.cutouts?.length?null:insetArea(shape.points,-width/2);opening.width=0;delete opening.regionShape;
-        if(!opening.points)continue;
-      }
-      openings.push(opening);
-    }
-    return openings;
-  }
-  function curvedRegion(shape){
-    if(!shape.regionShape)return null;
-    const region=globalThis.WaffleBoardShape?.regionOf?.(shape);
-    return region && [region.contour,...region.cutouts].some(c=>c.some(g=>g.kind==="arc")) ? region : null;
-  }
-  // Closed regions without a pen use a hairline unless filled. Overlay and
-  // package artwork retain their default pen, with explicit zero-width fills/curves unstroked.
-  function shapeStrokeWidth(shape,exact){
-    if(shape.width)return shape.width;
-    if(shape.cutout)return 0;
-    const region=(shape.closed||shape.fill)&&shape.style!=="package"&&shape.style!=="silk"&&!/silk|overlay/i.test(shape.layer||"");
-    if(region)return shape.fill?null:0;
-    if(shape.width===0&&(shape.fill||(exact??curvedRegion(shape))))return null;
-    return .11;
-  }
-  function boardStrokeWidth(item){
-    if(item.kind==="track")return item.width>0?item.width:null;
-    if(item.fill&&!item.width)return null;
-    if(item.kind==="polygon"||item.closed&&!item.width)return 0;
-    return item.width||item.schPaint?.width||.18;
-  }
-  const padShapes=new Map(Object.entries({
-    round:"round",circle:"round",circular:"round",oval:"round",oblong:"round",obround:"round",ellipse:"ellipse",
-    rect:"rect",rectangle:"rect",square:"rect",roundrect:"roundrect",roundedrect:"roundrect",rounded:"roundrect",roundedrectangle:"roundrect",
-    octagon:"octagon",octagonal:"octagon",custom:"custom"
-  }));
-  function padShape(raw,w,h,strict=false){
-    const kind=padShapes.get(String(raw||"round").toLowerCase());
-    return kind==="round"?(w===h?"circle":"obround"):kind==="ellipse"&&w===h?"circle":kind??(strict?null:"rect");
-  }
-  function padProfile(shape,w,h,angle,p){
-    const min=Math.min(w,h);
-    const poly=shape==="custom"&&p?.poly?.length>2&&p.poly.every(q=>Number.isFinite(q?.[0])&&Number.isFinite(q?.[1]))?p.poly:undefined;
-    if(shape==="custom"&&!poly)shape="rect";
-    return {shape,w,h,angle:angle||0,min,
-      r:shape==="roundrect"?min*Waffle.padCornerRatio(p):shape==="circle"||shape==="obround"?min/2:0,
-      t:shape==="octagon"?min*.25:0,...(poly?{poly}:null)};
-  }
-  // A display cue can keep the drill while the physical row suppresses copper.
-  // Cache the resolved scalar values so in-place edits and active-layer changes are visible.
-  const padGeometries=new WeakMap();
-  // Whether the hole leaves nothing of a land no wider than itself: it reaches the middle of both the land's ends. A
-  // land that is longer is copper there; an unplated hole's only where its file plots it.
-  function holeTakes(p,land,w=land.w??land.diameter,h=land.h??land.diameter){
-    if(land.holeOnly===true)return true;
-    if(!(land.drill>=Math.min(w,h)-.00001))return false;
-    if((p.plated===false||p.plated!==true&&!p.number&&!p.net)&&p.plotLand!==true)return true;
-    const core=Waffle.drillCore(p,[0,0],p.angle||0),end=Waffle.rotate(w>h?[w/2,0]:[0,h/2],land.angle||0),x=(land.x??0)-(p.x??0),y=(land.y??0)-(p.y??0);
-    return [1,-1].every(s=>Waffle.nearSegment([x+s*end[0],y+s*end[1]],core[0],core.at(-1))<=land.drill/2+.00001);
-  }
-  function geometry(p,source){
-    const w=source.w??source.diameter,h=source.h??source.diameter;
-    if(!(w>0&&h>0))return null;
-    const {x,y,shape:raw,roundrectRadiusRatio:ratio,drill,poly}=source,angle=source.angle||0;
-    const slotLength=drill>0&&source.slotLength>drill?source.slotLength:0;
-    const slotAngle=slotLength?source.slotAngle||0:0;
-    const plated=source.plated!==false;
-    const holeOnly=holeTakes(p,source,w,h);
-    const prior=padGeometries.get(p);
-    if(prior?.w===w&&prior.h===h&&prior.raw===raw&&prior.ratio===ratio&&prior.drill===drill&&prior.poly===poly&&
-        prior.x===x&&prior.y===y&&prior.angle===angle&&prior.holeOnly===holeOnly&&
-        prior.slotLength===slotLength&&prior.slotAngle===slotAngle&&prior.plated===plated)return prior;
-    const result={...padProfile(padShape(raw,w,h),w,h,angle,source),x,y,raw,ratio,drill,slotLength,slotAngle,plated,holeOnly};
-    padGeometries.set(p,result);
-    return result;
-  }
-  function landGeometry(p,layer,copperLayers){
-    if(p.holeOnly)return null;
-    const land=landOn(p,layer,copperLayers);
-    if(!land)return geometry(p,p);
-    // What geometry reads of the pad, not a copy of all of it: a pour asks this of every pad and via.
-    const {x,y,angle,shape,roundrectRadiusRatio,poly,drill,slotLength,slotAngle,plated}=p;
-    return geometry(p,{x,y,angle,shape,roundrectRadiusRatio,poly,drill,slotLength,slotAngle,plated,...land});
-  }
-  const padGeometry=(p,layer,declared=p.layer)=>geometry(p,layer==null?p:displayPad(p,layer,declared));
-  function padPolygon({shape,w,h,t,poly}){
-    if(shape==="custom"&&poly)return poly;
-    const x=w/2,y=h/2;
-    return shape==="octagon"?[[-x+t,-y],[x-t,-y],[x,-y+t],[x,y-t],[x-t,y],[-x+t,y],[-x,y-t],[-x,-y+t]]:
-      [[-x,-y],[x,-y],[x,y],[-x,y]];
-  }
-  function padPlacement(g,parent){
-    return {at:padCenter(g,parent),angle:padTurn(g,parent),mirror:parent?.mirror===true};
-  }
-  const localToBoard=({at,angle,mirror})=>q=>Waffle.world(q,{x:at[0],y:at[1],angle,mirror});
-  const ellipse=g=>({kind:"ellipseArc",center:[0,0],cosineAxis:[g.w/2,0],sineAxis:[0,-g.h/2],start:90,sweep:-360});
-  const localOutline=g=>g.shape==="ellipse"?WaffleGeometryCurves.flatten([ellipse(g)],.002).slice(0,-1):padPolygon(g);
-  function landCore(g,at,angle=g.angle,mirror=false){
-    const map=localToBoard({at,angle,mirror});
-    if(g.shape==="ellipse"||g.shape==="custom")return {core:localOutline(g).map(map),r:0};
-    const a=g.w/2-g.r,b=g.h/2-g.r,r=g.r;
-    if(a<=1e-9||b<=1e-9)return {core:a<=1e-9&&b<=1e-9?[at]:[map([-a,-b]),map([a,b])],r};
-    return {core:padPolygon({...g,w:2*a,h:2*b}).map(map),r};
-  }
-  function ellipseDistance(x,y,a,b){
-    if(x===0||y===0)return Math.max(0,Math.abs(x)-a,Math.abs(y)-b);
-    if(Math.hypot(x/a,y/b)<=1)return 0;
-    // The nearest boundary point solves the ellipse constraint at a single
-    // nonnegative multiplier, which decreases both normalized coordinates.
-    const aa=a*a,bb=b*b,ax=a*x,by=b*y;
-    let lo=0,hi=Math.hypot(ax,by);
-    for(;;){
-      const t=lo+(hi-lo)/2;
-      // Finish when the bracket cannot shrink in floating point. Use the
-      // residual directly to avoid subtracting nearly equal coordinates.
-      if(!(lo<t&&t<hi))return Math.hypot(x*(t/(t+aa)),y*(t/(t+bb)));
-      const u=ax/(t+aa),v=by/(t+bb);
-      if(u*u+v*v>1)lo=t;
-      else hi=t;
-    }
-  }
-  function landDistance(g,point,at,angle=g.angle,mirror=false){
-    const q=Waffle.rotate([point[0]-at[0],point[1]-at[1]],-angle),[x,y]=q, r=g.r;
-    if(g.shape==="ellipse")return ellipseDistance(x,y,g.w/2,g.h/2);
-    if(g.shape!=="custom"&&g.shape!=="octagon")
-      return Math.max(0,Math.hypot(Math.max(0,Math.abs(x)-g.w/2+r),Math.max(0,Math.abs(y)-g.h/2+r))-r);
-    if(mirror)q[0]=-x;
-    const poly=padPolygon(g);
-    let distance=Infinity,inside=false;
-    for(let i=0,j=poly.length-1;i<poly.length;j=i++){
-      const a=poly[j],b=poly[i];
-      if((a[1]>y)!==(b[1]>y)&&q[0]<(b[0]-a[0])*(y-a[1])/(b[1]-a[1])+a[0])inside=!inside;
-      distance=Math.min(distance,Waffle.nearSegment(q,a,b));
-    }
-    return inside?0:distance;
-  }
-  // The barrel rule. The plated wall of a pad's or via's drill is bare on a copper layer where the drill has its wall
-  // (WaffleLayers.holeOn) and no land is wider than it: there the wall is all the copper its net has. Another net's
-  // copper keeps the hole's clearance to it, and what reaches it of its own net is joined to it.
-  // mayBeBare: a quick no, from the pad or via alone, for one with a land wider than its drill on every layer.
-  function mayBeBare(p){
-    if(!(p.drill>0))return false;
-    const via=p.kind==="via",w=p.w??p.diameter,h=p.h??p.diameter,noWider=(a,b)=>p.drill>=Math.min(a,b)-.00001;
-    if(p.holeOnly===true||!via&&p.layer!=null&&p.layer!=="Multi"||noWider(w,h))return true;
-    return (via?p.stackMode==="full"||p.stackMode==="tmb":hasPadRows(p))&&
-      Object.values(p.padStack||{}).some(row=>row&&noWider(row.w??row.diameter??w,row.h??row.diameter??h));
-  }
-  function bareOn(p,parent,layer,board){
-    return mayBeBare(p)&&(p.kind==="via"||padPlated(p,parent))&&WaffleLayers.holeOn(p,parent,layer,board)&&landless(p,parent,layer);
-  }
-  function landless(p,parent,layer){
-    const land=WaffleLayers.onLayer(padLayer(parent,p),layer,p)?landGeometry(p,layer):null;
-    return !land||land.holeOnly;
-  }
-  // Whether a via joins the copper of its net on a copper layer: the barrel is there, or, where no drill is stated, a land.
-  const viaOn=(via,layer,board)=>via.drill>0?WaffleLayers.holeOn(via,null,layer,board):
-    WaffleLayers.onLayer("Multi",layer,via)&&landGeometry(via,layer)!==null&&WaffleLayers.holeLayers(via,null,board)?.includes(layer)!==false;
-  // The layers of a board's copper (`copper` lists them) where it is bare.
-  const bareLayers=(p,parent,copper,board)=>mayBeBare(p)?copper().filter(layer=>bareOn(p,parent,layer,board)):empty;
-  // A bore is a hole with neither barrel nor land round it: where a back-drill took a via's barrel, and where an unplated
-  // hole has no land wider than it. It drills away the copper of every net that crosses it, the pad's or via's own too.
-  const mayBore=(p,parent)=>p.kind==="via"?!!p.backdrill:p.drill>0&&!padPlated(p,parent);
-  // The bores of a pad or via as runs of a board's copper layers (`copper` lists them), each {span: [first, last], r}.
-  // here: the layers its board region has (WaffleLayers.holeLayers), or null for all.
-  function bores(p,parent,copper,here=null){
-    if(!mayBore(p,parent))return empty;
-    const via=p.kind==="via",runs=[];let run=null;
-    for(const layer of copper()){
-      const drill=via?WaffleLayers.backdrillOn(p,layer)?.drill:here?.includes(layer)===false||landless(p,parent,layer)?p.drill:0,i=WaffleLayers.index(layer);
-      if(!(drill>0))run=null;
-      else if(run?.r===drill/2)run.span[1]=i;
-      else runs.push(run={span:[i,i],r:drill/2});
-    }
-    return runs;
-  }
-  const landRadius=g=>g.poly?g.poly.reduce((r,[x,y])=>Math.max(r,Math.hypot(x,y)),0):Math.hypot(g.w,g.h)/2;
-  function filmLand(p,layer,copperLayers){
-    const land=landGeometry(p,layer,copperLayers);
-    return land&&(!land.holeOnly||p.plotLand===true)?land:null;
-  }
-  // The spine of a pad, in its part's frame or its own: the largest circles inside the land have their centres on it. A
-  // point for a round, square or free-form land, else a line along the longer side. {axis: [a, b], r}, or null without a land.
-  function landSpine(p,part){
-    const land=landGeometry(p);
-    if(!land)return null;
-    const {at,angle,mirror}=padPlacement(land,part),{core,r}=landCore({...land,shape:land.w===land.h||land.shape==="custom"?"circle":"obround",r:Math.min(land.w,land.h)/2},at,angle,mirror);
-    return {axis:[core[0],core.at(-1)],r};
-  }
-  globalThis.WaffleResolvedLand=Object.freeze({row:padStackRow,effective:effectivePad,geometry:landGeometry,film:filmLand,taken:holeTakes,mayBeBare,bare:bareOn,bareLayers,mayBore,bores,viaOn,
-    shape:padShape,profile:padProfile,place:padPlacement,ellipse,core:landCore,spine:landSpine,distance:landDistance,radius:landRadius});
-  const padCenter=(p,parent)=>parent?Waffle.world([p.x,p.y],parent):[p.x,p.y];
-  const footprintPlacement=part=>Waffle.placement(part,true);
-  const padTurn=(p,parent)=>(parent?.angle||0)+(parent?.mirror===true?-1:1)*(p.angle||0);
-  const padDrillCore=(p,parent,at=padCenter(p,parent))=>Waffle.drillCore(p,at,padTurn(p,parent),parent?.mirror===true);
-  // The drilled hole of a pad, for a track to keep clear of: its axis `from` `to` (one point when round), its radius
-  // and the copper layers it goes through (WaffleLayers.holeSpan). `bare`: it may be without a land on some of
-  // them, and the barrel of a plated one is copper of its net there. null without a drill.
-  function padHole(p,parent){
-    if(!(p.drill>0))return null;
-    const axis=padDrillCore(p,parent);
-    return {from:axis[0],to:axis.at(-1),r:p.drill/2,span:WaffleLayers.holeSpan(p,parent),bare:hasPadRows(p)||mayBeBare(p)};
-  }
-  const padNet=(p,parent)=>parent?.pinNets?.[p.number]??p.net;
-  function padPlated(p,parent,layer=padLayer(parent,p)){
-    const hole=p.drill>0 && p.drill>=Math.min(p.w||0,p.h||0)-1e-6;
-    return !(p.plated===false || layer==="Mechanical" || hole && p.plated!==true && !p.number && !padNet(p,parent));
-  }
+  const padGeometry=(p,layer,declared=p.layer)=>landFromSource(p,layer==null?p:displayPad(p,layer,declared));
   const padCaptionMinPx=15;
   function padCaption(p,parent,g,scale,opts){
     if(!g || g.holeOnly || g.min*scale<=padCaptionMinPx)return false;
     if(parent && String(p.number??""))return true;
     return opts.netNames!==false && !!padNet(p,parent) && (!(g.drill>0) || !parent && p.kind==="via");
-  }
-  // The definition a placed part draws (Waffle.placedDefinition).
-  function readDefinition(defs,id,doc,item){
-    return Waffle.placedDefinition(defs,item?.def===id?item:{def:id,footprintName:item?.footprintName},doc);
   }
   let geometryLayers=new WeakMap(),geometryVersion;
   function footprintLayers(item,g){
@@ -516,29 +254,7 @@ globalThis.WafflePCBAppearance = (() => {
     for(const pad of g.pads||[])group(padLayer(item,pad)).pads.push(pad);
     const result=[...layers.values()];sides.set(side,result);return result;
   }
-  const empty=Object.freeze([]),checkedLabels=new WeakSet();
-  function sourceLabelRows(doc,item){
-    const table=doc.pcbDrawing?.annotations;
-    const local=Array.isArray(item.boardLabels);
-    if(!local && (!table || !item.sourceRecord || !/^components(?:6)?\/data#\d+$/.test(item.sourceRecord)))return null;
-    const rows=(local?item.boardLabels:table[item.sourceRecord])||empty;
-    if(!Array.isArray(rows))return empty;
-    if(!checkedLabels.has(rows)){
-      if(!rows.every(a=>a && (a.field==="ref" || a.field==="value") && Array.isArray(a.at) && a.at.length===2 &&
-          a.at.every(Number.isFinite) && Number.isFinite(a.angle) && Number.isFinite(a.size) && a.size>0 && typeof a.layer==="string"))return empty;
-      checkedLabels.add(rows);
-    }
-    return rows;
-  }
-  function sourceLabels(doc,item){
-    const rows=sourceLabelRows(doc,item);
-    if(!rows)return null;
-    if(Array.isArray(item.hiddenBoardLabels) && (item.showRef===true || item.showValue===true)){
-      const enabled=item.hiddenBoardLabels.filter(a=>a.field==="ref"?item.showRef===true:item.showValue===true);
-      if(enabled.length)return [...rows,...enabled];
-    }
-    return rows;
-  }
+  const empty=Object.freeze([]);
   const textAnchors=Object.freeze(["top-left","top-center","top-right","middle-left","center","middle-right","bottom-left","bottom-center","bottom-right"]);
   const textJustification=item=>textAnchors.includes(item.justify)?item.justify:
     item.align==="center"?"bottom-center":item.align==="right"?"bottom-right":"bottom-left";
@@ -618,6 +334,30 @@ globalThis.WafflePCBAppearance = (() => {
     referencePositions.set(part,{box,x,y,angle,mirror,anchor});
     return anchor;
   }
+  function labelVisible(doc,part,field){
+    const prop=field==="ref"?"showRef":"showValue";
+    if(!part||doc?.kind!=="pcb")return part?.[prop]!==false;
+    const rows=sourceLabelRows(doc,part);
+    if(field==="ref"&&(part.designator||!rows))return part.showRef!==false;
+    if(!rows)return part[prop]!==false;
+    const hasVisible=rows.some(a=>a.field===field);
+    const hasHidden=Array.isArray(part.hiddenBoardLabels)&&part.hiddenBoardLabels.some(a=>a.field===field);
+    return part[prop]!==false&&(hasVisible||hasHidden&&part[prop]===true);
+  }
+  function setLabelVisible(doc,part,field,on){
+    const prop=field==="ref"?"showRef":"showValue";
+    if(!on){part[prop]=false;return;}
+    const rows=doc?.kind==="pcb"?sourceLabelRows(doc,part):null;
+    const hasVisible=!!rows?.some(a=>a.field===field);
+    const hasHidden=!!rows&&Array.isArray(part.hiddenBoardLabels)&&part.hiddenBoardLabels.some(a=>a.field===field);
+    if(hasHidden&&!hasVisible)part[prop]=true;
+    else delete part[prop];
+  }
+  function designatorState(doc,part){
+    const native=doc?.kind==="pcb"?sourceLabels(doc,part):null;
+    const mode=doc?.kind!=="pcb"?"schematic":part?.designator?"designator":native?"boardLabels":part?.refAt?"refAt":"default";
+    return {mode,hidden:!labelVisible(doc,part,"ref"),hasDesignator:!!part?.designator,hasBoardLabels:!!native};
+  }
   const partTextLayers=(doc,part,def)=>partText(doc,part,def,part,true);
   function* partText(doc,part,def,authoredPart=part,layersOnly=false){
     const native=sourceLabels(doc,authoredPart);
@@ -677,7 +417,7 @@ globalThis.WafflePCBAppearance = (() => {
     const v=span-.2>d?Math.min(d*2,span-.2):d*2;
     return Math.round(v*1e6)/1e6+0;
   }
-  return Object.freeze({sourceLabelRows,sourceLabels,annotationText,annotationVisible,partText,partTextLayers,partBounds,paintPads,localBounds,placeText,textAnchors,textJustification,textMirrored,color,system,order,layerRank,topRank:TOP_RANK,displayPad,paintRegions,shown,padGeometry,padPolygon,padCenter,footprintPlacement,padTurn,padDrillCore,padHole,padNet,padPlated,padCaption,padCaptionMinPx,readDefinition,hasPadRows,padPlanes,traceOpenings,curvedRegion,shapeStrokeWidth,boardStrokeWidth,visible,ink,viaInk,footprintLayers,
+  return Object.freeze({sourceLabelRows,sourceLabels,labelVisible,setLabelVisible,designatorState,annotationText,annotationVisible,partText,partTextLayers,partBounds,paintPads,localBounds,placeText,textAnchors,textJustification,textMirrored,color,system,order,layerRank,topRank:TOP_RANK,displayPad,paintRegions,shown,padGeometry,padPolygon,padCenter,footprintPlacement,padTurn,padDrillCore,padHole,padNet,padPlated,padCaption,padCaptionMinPx,readDefinition,hasPadRows,padPlanes,traceOpenings,curvedRegion,shapeStrokeWidth,boardStrokeWidth,visible,ink,viaInk,footprintLayers,
     KEEPOUT_RESTRICTIONS,keepoutMask,toggleKeepoutBit,PAD_DIM_FIELDS,defaultSlotLength,
     defaultColor,defaultSystem,defaultOpacity,opacity,layerOpacity,layerAlpha,setLayerOpacity,setColor,setSystem,setOpacity,reset,onChange,isCustom,
     setThemeBase,withPalette,themeLayerColors,baseSystem,isCustomSystem,themeBase:()=>({...themeBase}),group,systemNames,storageKey:STORE});

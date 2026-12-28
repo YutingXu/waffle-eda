@@ -21,10 +21,10 @@ const fs = require("node:fs");
 const crypto = require("node:crypto");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 const P = require("../support/app-source-paths.cjs");
-for (const m of ["model", "net-ties", "parts", "nav-common", "spatial", "board-shape", "stackup", "pcb-pours", "pcb-appearance", "altium-rules", "pcb-draw", "component-classes", "net-intent", "signals",
+for (const m of ["model", "net-ties", "parts", "nav-common", "spatial", "board-shape", "stackup", "pcb-pours", "pour-paint", "pcb-appearance", "altium-rules", "pcb-draw", "component-classes", "net-intent", "signals",
   "rules", "viastack", "polygon-pour", "connectivity", "undo-store"]) require(P.appFile(m + ".js"));
 require("../pcb/dense-board.js");
-const A = Waffle, U = WaffleUndoStore, PP = WafflePolygonPour, C = WafflePCBPours;
+const A = Waffle, U = WaffleUndoStore, PP = WafflePolygonPour, C = WafflePCBPours, D = WafflePourPaint;
 const quick = process.argv.includes("--quick"), digestAt = process.argv.indexOf("--digest"), digestFile = digestAt > 0 ? process.argv[digestAt + 1] : null;
 const engine = typeof C.table === "function";   // the base branch has no runs: (c) is skipped there
 let passed = 0;
@@ -208,10 +208,10 @@ function checkStep(label, ed, before, step, kind) {
       assert.deepEqual([...C.runIds(texts)].sort(), [...C.runIds(before)].sort(), "runs of text and of copper are named alike");
     }
     for (const k of [3, 12]) {
-      const lod = C.lodRingsAt(r, k);
+      const lod = D.lodRingsAt(r, k);
       if (!lod) continue;
       const tol = .002 * 2 ** lod.level;
-      assert.ok(sameRings(lod.rings, cold.map(xy => C.simplify(xy, tol))), "LOD level " + lod.level);
+      assert.ok(sameRings(lod.rings, cold.map(xy => D.simplify(xy, tol))), "LOD level " + lod.level);
       stats.lod++;
     }
     stats.tables++;
@@ -229,8 +229,8 @@ async function run(label, project, {seed, steps}) {
   // The display LOD of a region that shares no run with one shown is built in idle time: let it be,
   // so the later versions of each island build theirs from it at once (and are compared below).
   if (engine) {
-    for (const reg of docOf(ed).pcbDrawing.pours) for (const k of [3, 12]) C.lodRingsAt(reg, k);
-    for (let n = 0; n < 2000 && C.lod.stats().queued; n++) await new Promise(f => setTimeout(f, 1));
+    for (const reg of docOf(ed).pcbDrawing.pours) for (const k of [3, 12]) D.lodRingsAt(reg, k);
+    for (let n = 0; n < 2000 && D.lod.stats().queued; n++) await new Promise(f => setTimeout(f, 1));
   }
   checkStep(label + " seed " + seed, ed, [], 0, "open");
   // (g) Undo and Redo give back each state as it was after its refill: the same regions, every field
@@ -464,14 +464,14 @@ await test("damage at a display LOD level covers where a changed ring's simplifi
   if (!engine) return;
   const N = 4000, ring = s => Array.from({length: N}, (_, n) => { const t = 2 * Math.PI * n / N, r = 30 + .004 * Math.sin(37 * t) + (n === s ? .5 : 0); return [r * Math.cos(t), r * Math.sin(t)]; });
   const a = C.regionLike(null, [ring(-1)], "Top", "GND", {polygon: "lod", links: []}), b = C.regionLike(null, [ring(1000)], "Top", "GND", {polygon: "lod", links: []});
-  const k = 2, key = C.lod.keyAt(k);
+  const k = 2, key = D.lod.keyAt(k);
   assert.notEqual(key, "stored", "this scale draws at a LOD level");
-  const tol = .002 * 2 ** +key.split(":")[0], simple = r => C.simplify(C.contours(r)[0], tol);
+  const tol = .002 * 2 ** +key.split(":")[0], simple = r => D.simplify(C.contours(r)[0], tol);
   const segs = r => { const s = new Set(); for (let i = 0; i < r.length; i += 2) { const j = (i + 2) % r.length; s.add([r[i], r[i + 1], r[j], r[j + 1]].join(",")); } return s; };
   const sa = segs(simple(a)), sb = segs(simple(b));
   const moved = [...[...sa].filter(x => !sb.has(x)), ...[...sb].filter(x => !sa.has(x))].map(x => x.split(",").map(Number));
   const inside = (boxes, e) => boxes.some(q => Math.min(e[0], e[2]) >= q[0] - 1e-9 && Math.max(e[0], e[2]) <= q[2] + 1e-9 && Math.min(e[1], e[3]) >= q[1] - 1e-9 && Math.max(e[1], e[3]) <= q[3] + 1e-9);
-  const edges = C.viewDamage(C.view([a]), C.view([b]), 1e9), lod = C.viewDamage(C.view([a]), C.view([b]), k);
+  const edges = D.viewDamage(D.view([a]), D.view([b]), 1e9), lod = D.viewDamage(D.view([a]), D.view([b]), k);
   assert.ok(moved.length > 0, "the simplified outlines differ");
   assert.ok(moved.some(e => !inside(edges, e)), "the simplified outline moved outside the changed edges' boxes (the case is exercised)");
   assert.ok(moved.every(e => inside(lod, e)), "damage at the LOD level covers every moved segment");
@@ -485,19 +485,19 @@ await test("a region edited in place after a view was taken leaves its damage un
   if (!engine) return;
   const rect = (x, y, w, h) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
   const region = x => C.region([rect(x, 0, 6, 4), rect(x + 1, 1, 1, 1)], "Top", "GND"), other = C.region([rect(20, 0, 3, 3)], "Bottom", "SIG");
-  const a = region(0), list = [a, other], before = C.view(list);
-  assert.deepEqual([...C.viewDamage(before, C.view(list), 10)], [], "nothing edited: nowhere differs");
-  const replaced = C.viewDamage(before, C.view([region(2), other]), 10);
+  const a = region(0), list = [a, other], before = D.view(list);
+  assert.deepEqual([...D.viewDamage(before, D.view(list), 10)], [], "nothing edited: nowhere differs");
+  const replaced = D.viewDamage(before, D.view([region(2), other]), 10);
   assert.ok(replaced?.length > 0 && replaced.layers.has("Top"), "a replaced region is compared: boxes on its layer");
   Object.assign(a, region(2));
-  assert.equal(C.viewDamage(before, C.view(list), 10), null, "new data in the same object: unknown, not unchanged");
-  const edited = C.view(list);
-  assert.deepEqual([...C.viewDamage(edited, C.view(list), 10)], [], "a token taken after the edit is current");
+  assert.equal(D.viewDamage(before, D.view(list), 10), null, "new data in the same object: unknown, not unchanged");
+  const edited = D.view(list);
+  assert.deepEqual([...D.viewDamage(edited, D.view(list), 10)], [], "a token taken after the edit is current");
   other.net = "RENAMED";
-  assert.equal(C.viewDamage(edited, C.view(list), 10), null, "a net written in place: unknown");
-  const renamed = C.view(list);
+  assert.equal(D.viewDamage(edited, D.view(list), 10), null, "a net written in place: unknown");
+  const renamed = D.view(list);
   assert.equal(C.copperChange([a], [a]).same, true);
-  assert.deepEqual([...C.viewDamage(renamed, C.view(list), 10)], []);
+  assert.deepEqual([...D.viewDamage(renamed, D.view(list), 10)], []);
 });
 console.log("  " + JSON.stringify({...stats, digests: stats.digests.length}));
 console.log(passed + " pour copper tests passed" + (engine ? "" : " (no runs on this build: (c) skipped)"));

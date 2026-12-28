@@ -483,8 +483,9 @@ globalThis.WaffleNoteFields = (() => {
   function referencedNames(text) {
     const out=new Set();
     for (const ref of scanInlineRefs(text)) {
-      const h=lower(parse(ref.expr).head);
+      const p=parse(ref.expr), h=lower(p.head);
       if (h && h!=="sheet" && h!=="project" && !h.startsWith("net ")) out.add(h);
+      else if (h==="sheet" && p.sheet) out.add("sheet:"+lower(p.sheet));
     }
     return out;
   }

@@ -1,6 +1,6 @@
 "use strict";
 if (!globalThis.WaffleLandContours && typeof require === "function") require("../../kernel/geometry/land-contours.js");
-if (!globalThis.WaffleResolvedLand && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
+if (!globalThis.WafflePCBAppearance && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
 
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../../kernel/geometry/resolved-geometry-curves.js");
@@ -1028,8 +1028,16 @@ globalThis.WaffleRouter = (() => {
         } else addPolygon(W, o, core.map(p => [x + p[0], y + p[1]]), r, lo, hi, net);
       }
     } else addCapsule(W, o, x, y, x, y, diameter / 2, lo, hi, net);
-    if (W.holes && rec.item.drill > 0) addCapsule(W, o, x, y, x, y, rec.item.drill / 2, lo, hi, HOLE);
-    for (const {span, r} of WaffleResolvedLand.bores(rec.item, rec.parent, W.contactCopper)) addCapsule(W, o, x, y, x, y, r, ...span, BORE);
+    const bores = WaffleResolvedLand.bores(rec.item, rec.parent, W.contactCopper);
+    if (W.holes && rec.item.drill > 0) {
+      let cur = lo;
+      for (const {span: [a, b]} of bores) {
+        if (a > cur && a <= hi) addCapsule(W, o, x, y, x, y, rec.item.drill / 2, cur, Math.min(a - 1, hi), HOLE);
+        if (b + 1 > cur) cur = b + 1;
+      }
+      if (cur <= hi) addCapsule(W, o, x, y, x, y, rec.item.drill / 2, cur, hi, HOLE);
+    }
+    for (const {span, r} of bores) addCapsule(W, o, x, y, x, y, r, ...span, BORE);
   }
   // Adds the copper (or keep-out) features for one model item. Returns the owner index.
   function addItem(W, it, parent, slot) {
@@ -1513,9 +1521,10 @@ globalThis.WaffleRouter = (() => {
   }
   function featureSubject(W, f, spatial) {
     const rec = W.owners[W.own[f]], item = rec?.item, hole = W.net[f] === HOLE || W.net[f] === BORE;
+    const backdrill = W.net[f] === BORE && rec?.kind === "via";
     const s = item ? globalThis.WaffleRules.kit.copperSubject(item,rec.parent) :
       {kind:W.lo[f] === W.hi[f] ? "track" : "via", ck:W.lo[f] === W.hi[f] ? "track" : "via"};
-    s.span = [W.lo[f],W.hi[f]]; s.net = W.netName(hole ? rec?.net : W.net[f]);
+    s.span = [W.lo[f],W.hi[f]]; s.net = backdrill ? "" : W.netName(hole ? rec?.net : W.net[f]);
     s.box = [W.x0[f],W.y0[f],W.x1[f],W.y1[f]];
     if (spatial) {
       const core = W.kind[f] === 0 ? [[W.ax[f],W.ay[f]],[W.bx[f],W.by[f]]] :
@@ -2104,17 +2113,22 @@ globalThis.WaffleRouter = (() => {
       const hitOwners = [];
       const reach = P.hw + ctx.maxClr + 0.5;
       const pSingle = P.lo === P.hi, pLayer = pSingle ? layerName(P.lo) : null;
+      const pBores = P.owner >= 0 && W.owners[P.owner]?.kind === "via" ? WaffleResolvedLand.bores(W.owners[P.owner].item, null, W.contactCopper) : null;
       for (let i = P.pts.length === 1 ? 0 : 1; i < P.pts.length; i++) {
         const a = P.pts[i === 0 ? 0 : i - 1], b = P.pts[i];
         const m = candidates(W, a[0], a[1], b[0], b[1], reach, P.lo, P.hi, P.pts.length === 1 ? "via" : "track"), qb = W.qb;
         for (let j = 0; j < m; j++) {
           const f = qb[j], o = W.own[f], n = W.net[f];
           if (o === P.owner) continue;
-          if (n >= 0 && (n === P.net || n === P.net2)) continue;
+          const sameNet = n >= 0 && (n === P.net || n === P.net2);
+          const pBore = sameNet && pBores?.length ? pBores.find(q => q.span[0] <= W.hi[f] && W.lo[f] <= q.span[1]) : null;
+          if (sameNet && !pBore) continue;
           if (n === HOLE && o >= 0 && W.owners[o] && W.owners[o].net >= 0 && (W.owners[o].net === P.net || W.owners[o].net === P.net2)) continue;
           if (o >= 0 && W.ostamp[o] === W.ostampV) continue;
           const hitLayer = pSingle ? pLayer : layerName(Math.max(P.lo, W.lo[f]));
-          const req = o === WALL ? WALL_REQ : inRegion(W, f) ? (P.lane || 0) + globalThis.WaffleRegionLimits.CLEAR + TOL : P.hw + Math.max(clrOf(P.net, n, hitLayer), P.net2 >= 0 ? clrOf(P.net2, n, hitLayer) : 0, o < 0 && P.owner >= 0 && ctx.net2 >= 0 && n === ctx.net ? clrOf(P.net, ctx.net2, hitLayer) : 0);
+          const req = o === WALL ? WALL_REQ : inRegion(W, f) ? (P.lane || 0) + globalThis.WaffleRegionLimits.CLEAR + TOL
+            : pBore ? pBore.r + clrOf(BORE, n, hitLayer)
+            : P.hw + Math.max(clrOf(P.net, n, hitLayer), P.net2 >= 0 ? clrOf(P.net2, n, hitLayer) : 0, o < 0 && P.owner >= 0 && ctx.net2 >= 0 && n === ctx.net ? clrOf(P.net, ctx.net2, hitLayer) : 0);
           if (fdist(W, f, a[0], a[1], b[0], b[1]) >= req + shoveMargin(W, sc, f) - TOL) continue;
           // Corridor walls stop the route's centreline but not the copper it shoves.
           if (o === WALL) { if (P.owner < 0) return fail("corridor", -1); continue; }
@@ -2987,31 +3001,35 @@ globalThis.WaffleRouter = (() => {
     if (ignore) return true;
     return insideOutline(W, q[0], q[1]) && !viaDenial(W, rules, net, q, r, hole, lo, hi) && discClear(W, rules, netId, net, q, r, lo, hi, selfOwner);
   }
-  // viaClear for a via of the board, `it`, where it is moved to: its lands on the layers its hole meets there, and the wall
-  // of the hole on the others.
+  // viaClear for a via of the board, `it`, where it is moved to: its lands on the layers its hole meets there, the wall
+  // of the hole on the others, and any back-drill bores against copper of every net.
   function movedViaClear(W, rules, netId, net, it, r, lo, hi, selfOwner) {
     const here = W.contactCopper.here(it, null), at = [it.x, it.y], hole = (it.drill || 0) / 2;
-    const clear = (radius, a, b) => discClear(W, rules, netId, net, at, radius, a, b, selfOwner);
+    const clear = (radius, a, b, bore = false) => discClear(W, rules, netId, net, at, radius, a, b, selfOwner, bore);
     if (!insideOutline(W, ...at) || viaDenial(W, rules, net, at, r, hole, lo, hi, it)) return false;
-    return !here ? clear(r, lo, hi) : here.map(layerIndex).every(l => clear(r, l, l)) &&
+    const copperOk = !here ? clear(r, lo, hi) : here.map(layerIndex).every(l => clear(r, l, l)) &&
       WaffleLayers.holeBeyond(it, null, W.contactCopper(), here).map(layerIndex).every(l => clear(hole, l, l));
+    return copperOk && WaffleResolvedLand.bores(it, null, W.contactCopper).every(({span, r: br}) => clear(br, span[0], span[1], true));
   }
-  function discClear(W, rules, netId, net, q, r, lo, hi, selfOwner) {
+  function discClear(W, rules, netId, net, q, r, lo, hi, selfOwner, bore = false) {
     const edge = rules.edgeClearance(net), max = rules.maxClearance?.() ?? Math.max(0,...W.netNames.map(n=>rules.clearance(net,n,layerName(lo))));
     const m = candidates(W, q[0], q[1], q[0], q[1], r + Math.max(edge,max), lo, hi, "via"), qb = W.qb;
-    const via = {kind:"via", ck:"via", net, layer:"Multi", span:[lo,hi], diameter:2*r, at:q, box:[q[0]-r,q[1]-r,q[0]+r,q[1]+r]};
+    const via = {kind:"via", ck:bore ? "hole" : "via", net:bore ? "" : net, layer:"Multi", span:[lo,hi], diameter:2*r, at:q, box:[q[0]-r,q[1]-r,q[0]+r,q[1]+r]};
     const list = qb.slice(0, m);
     for (const f of list) {
       if (W.own[f] === selfOwner) continue;
-      const n = W.net[f]; if (n >= 0 && n === netId) continue;
+      const n = W.net[f];
+      if (!bore && n >= 0 && n === netId) continue;
+      if (bore && (n === HOLE || n === BORE)) continue;
       let c;
       if (n === OUTLINE) c = edge;
       else if (n === KEEPOUT) c = 0;
       else if (rules.physical) {
         const other = featureSubject(W,f);
-        if (n !== BORE && other.net && other.net === net) continue;
-        c = rules.physical(via,other) ?? (openHole(W,f) ? rules.clearance(net,"",layerName(lo)) : n === HOLE ? -Infinity : 0);
-      } else c = rules.clearance(net, W.netName(n), layerName(Math.max(lo,W.lo[f])));
+        if (!bore && n !== BORE && other.net && other.net === net) continue;
+        c = rules.physical(via,other) ?? (bore ? rules.clearance(other.net,"",layerName(Math.max(lo,W.lo[f])))
+          : openHole(W,f) ? rules.clearance(net,"",layerName(lo)) : n === HOLE ? -Infinity : 0);
+      } else c = rules.clearance(bore ? "" : net, W.netName(n), layerName(Math.max(lo,W.lo[f])));
       if (fdist(W, f, q[0], q[1], q[0], q[1]) < r + c + arcMargin(W, f) - TOL) return false;
     }
     return true;

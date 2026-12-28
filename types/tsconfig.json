@@ -147,7 +147,7 @@
     "../app/packages/pcb-editing/pcb-list.js",
     "../app/shell/canvas-host/pcb-net-labels.js",
     "../app/packages/import-export-altium/pcb-patch.js",
-    "../app/packages/pcb-pours/pcb-pours.js",
+    "../app/kernel/geometry/pcb-pours.js",
     "../app/packages/pcb-editing/pcb-selection-inspector.js",
     "../app/packages/pcb-editing/pcb-text.js",
     "../app/packages/pcb-editing/pcb-text-rich.js",

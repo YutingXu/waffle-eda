@@ -1154,8 +1154,9 @@ globalThis.WaffleRigidFlex = (() => {
         if (across[0] && across[1]) {say("border", across[0], {also:R.saved(across.map(g => g.id)), title:e.label + " across " + across[1].name + " and " + across[0].name,
           detail:"Warning: component lies across the border of a rigid and a flex region; its solder joints see the bend stress. Move it onto one of them", severity:"warning", warning:true}); continue;}
         if (!r.requireBacking) continue;
-        const connector = CONNECTOR.test(e.part.ref || ""), g = (connector || e.pads.length >= r.minPads) && flexRegs.find(g => boxesMeet(e.box, g.box) && body.meets(g.points));
-        if (g) say("backing", g, {title:e.label + " in " + g.name, detail:"Warning: " + (connector ? "connector" : e.pads.length + "-pad component") + " in flex without a " + back.toLowerCase() + " stiffener " + (through ? "under" : "behind") + " it", severity:"warning", warning:true});
+        // (A pad or via with lands of its own on several layers is one.)
+        const connector = CONNECTOR.test(e.part.ref || ""), count = new Set(e.pads.map(p => p.obj)).size, g = (connector || count >= r.minPads) && flexRegs.find(g => boxesMeet(e.box, g.box) && body.meets(g.points));
+        if (g) say("backing", g, {title:e.label + " in " + g.name, detail:"Warning: " + (connector ? "connector" : count + "-pad component") + " in flex without a " + back.toLowerCase() + " stiffener " + (through ? "under" : "behind") + " it", severity:"warning", warning:true});
       }
     }
   }
