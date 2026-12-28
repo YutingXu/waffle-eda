@@ -329,7 +329,10 @@ globalThis.WaffleMergeUI = (() => {
         return;
       }
       d.close();
-      if (await host.replaceProject(project, {dirty: true, current})) host.info("The merged design is in the editor. Check it, then save.");
+      if (await host.replaceProject(project, {dirty: true, current})) {
+        const drift = G.WaffleSchChannels?.driftNotes?.(project) || [];
+        host.info("The merged design is in the editor. Check it, then save." + (drift.length ? " " + drift.join(" ") : ""));
+      }
     }
     repaint();
     return {dialog: d, result, choices, take: (id, which) => { const i = result.conflicts.findIndex(c => c.id === id); if (i >= 0) { selected = i; take(which); } }, resolved};

@@ -49,7 +49,6 @@ MANUAL = {
     "tests/motion/browser.cjs": CHANNEL,
     "tests/motion/clock-bench.cjs": "measures the frame dispatcher at 60 and 120 Hz; budgets nothing",
     "tests/motion/policy-browser.cjs": CHANNEL,
-    "tests/notebook/browser-butter-slides-ui.js": "intermittent: the keyboard slide reorder timed out in 1 of 4 runs; wire it once that is fixed",
     "tests/notebook/browser-calculation-sheet.js": CHANNEL,
     "tests/notebook/browser-datasheets.js": CHANNEL,
     "tests/notebook/browser-math.js": CHANNEL,

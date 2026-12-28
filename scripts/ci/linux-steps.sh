@@ -320,6 +320,7 @@ case $step in
     run "History dock pager, preview and restore in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/history/browser-butter-visual-history-ui.js
     run "Windows list states in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/native-bridge/browser-butter-windows-ui.js
     run "Datasheet reader in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/notebook/browser-butter-datasheets-ui.js
+    run "Slides panel in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/notebook/browser-butter-slides-ui.js
     run "Table editor in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/notebook/browser-butter-tables-ui.js
     run "Drawing, image, page and equation dialogs in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/notebook/browser-documents-dialogs.js
     run "Mentions in notes and reviews in Chromium" timeout "${NODE_TEST_TIMEOUT:-300}" node tests/notebook/browser-mentions.js
