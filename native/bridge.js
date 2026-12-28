@@ -403,6 +403,42 @@
     } catch (error) {globalThis.WaffleNavHost?.info(error.message); return false;}
   };
   // WebView2 replies arrive as host messages: {id,result,error} or {command}.
+  // Large folderRead payloads may arrive over WebView2 shared memory (sharedbufferreceived)
+  // in either order relative to their JSON metadata reply.
+  const sharedBuffers = new Map();
+  function deliverSharedReply(id, entry) {
+    if (!entry.reply || entry.buffers.size < entry.expected) return;
+    sharedBuffers.delete(id);
+    const {result, error} = entry.reply;
+    if (!error && Array.isArray(result?.files)) {
+      for (const file of result.files) {
+        const index = file?.__sharedBuffer;
+        if (typeof index === "number") {
+          const buf = entry.buffers.get(index);
+          if (!buf) { receive(id, null, "The shared project read buffer was missing.", false); return; }
+          file.bytes = buf;
+          delete file.__sharedBuffer;
+        }
+      }
+    }
+    receive(id, result, error, false);
+  }
+  webview?.addEventListener("sharedbufferreceived", event => {
+    const buffer = event.getBuffer();
+    try {
+      const meta = event.additionalData;
+      if (!buffer || !meta || meta.type !== "folderReadBuffer" || typeof meta.id !== "number" || typeof meta.index !== "number") return;
+      if (!getPending(meta.id)) return;
+      const copy = new Uint8Array(buffer.byteLength);
+      copy.set(new Uint8Array(buffer));
+      let entry = sharedBuffers.get(meta.id);
+      if (!entry) sharedBuffers.set(meta.id, entry = {expected: 0, buffers: new Map(), reply: null});
+      entry.buffers.set(meta.index, copy);
+      deliverSharedReply(meta.id, entry);
+    } finally {
+      if (buffer) webview.releaseBuffer?.(buffer);
+    }
+  });
   webview?.addEventListener("message", event => {
     const message = event.data;
     if (!message || typeof message !== "object") return;
@@ -435,7 +471,21 @@
       if (Array.isArray(message.files)) return window.__waffleCopyNativeDocuments?.(message.files);
       return;
     }
-    if (typeof message.id === "number") window.__waffleReceive(message.id, message.result ?? null, message.error ?? null);
+    if (typeof message.id === "number") {
+      const result = message.result ?? null, error = message.error ?? null;
+      const sharedCount = !error && Array.isArray(result?.files)
+        ? result.files.reduce((n, f) => n + (typeof f?.__sharedBuffer === "number" ? 1 : 0), 0) : 0;
+      if (sharedCount > 0) {
+        let entry = sharedBuffers.get(message.id);
+        if (!entry) sharedBuffers.set(message.id, entry = {expected: sharedCount, buffers: new Map(), reply: null});
+        else entry.expected = sharedCount;
+        entry.reply = {result, error};
+        deliverSharedReply(message.id, entry);
+      } else {
+        sharedBuffers.delete(message.id);
+        window.__waffleReceive(message.id, result, error);
+      }
+    }
     else if (message.command === "pause-extensions") globalThis.WaffleExtensions?.pauseAll?.();
     else if (message.command === "review-foreign-close") window.__waffleReviewClose(message.importId,true);
     else if (message.command === "save-for-close") window.__waffleSaveForClose(true);

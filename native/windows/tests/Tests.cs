@@ -7,7 +7,7 @@ using System.Text;
 
 namespace Waffle.Windows.Tests
 {
-    sealed class FakeUi : IHostUi, INotebookClipboard, IImportSaveUi, IFolderUi
+    class FakeUi : IHostUi, INotebookClipboard, IImportSaveUi, IFolderUi
     {
         public readonly List<Dictionary<string, object>> Posts = new List<Dictionary<string, object>>();
         internal Func<NotebookClipboardItem> NotebookClipboard;
@@ -306,6 +306,19 @@ namespace Waffle.Windows.Tests
             Throws(() => Json.Parse(new string('[', 70) + new string(']', 70)), "deeply", "depth limit");
             var big = new string('x', 2_000_000);
             Check((string)Json.Parse(Json.Write(big)) == big, "large string");
+            var escapedSb = new StringBuilder(300_000);
+            for (int i = 0; i < 4000; i++) escapedSb.Append("{\"id\":\"n").Append(i).Append("\",\"text\":\"line\\n\\t\\\"q\\\"\\\\\\u00e9\\u2028\"}\n");
+            var bigEscaped = escapedSb.ToString();
+            Check((string)Json.Parse(Json.Write(bigEscaped)) == bigEscaped, "large escaped string round trip");
+            Check((string)Json.Parse(Json.Canonical(bigEscaped)) == bigEscaped, "large canonical escaped string round trip");
+            foreach (var badEsc in new[] { "\"\\u12\"", "\"\\u123g\"", "\"a\nb\"", "\"unterminated\\\"" })
+                Throws(() => Json.Parse(badEsc), "", "rejects malformed escape " + badEsc);
+            int enumCount = 0;
+            IEnumerable<object> Once() { enumCount++; yield return 1; yield return "a"; }
+            Check(Json.Write(Once()) == "[1,\"a\"]" && enumCount == 1, "Json.Write enumerates lazy IEnumerable only once");
+            object deep = "leaf";
+            for (int i = 0; i < 70; i++) deep = new List<object> { deep };
+            Throws(() => Json.Write(deep), "deeply", "Json.Write enforces depth limit");
         }
 
         // ------------------------------------------------------------------ navigation and types

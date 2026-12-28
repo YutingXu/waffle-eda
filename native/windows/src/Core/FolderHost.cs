@@ -12,6 +12,21 @@ namespace Waffle.Windows
 
     public interface IFolderUi { void PickFolder(bool create, Action<string> done); }
 
+    /// A native shared-memory transfer buffer written on a background thread and posted to the main frame on the UI thread.
+    public interface ISharedBuffer : IDisposable
+    {
+        long Size { get; }
+        void Write(byte[] buffer, int offset, int count);
+    }
+
+    public interface ISharedBufferUi
+    {
+        /// Allocates a shared buffer of exact byte size (safe to call off the UI thread). Null falls back to Base64 JSON.
+        ISharedBuffer CreateSharedBuffer(long size, CancellationToken cancel);
+        /// Posts the prepared buffer to the main frame with JSON metadata and disposes the host handle. UI thread only.
+        bool PostSharedBuffer(ISharedBuffer buffer, string additionalDataAsJson);
+    }
+
     internal sealed class FolderWatch : IDisposable
     {
         readonly FileSystemWatcher watcher;
@@ -352,16 +367,34 @@ namespace Waffle.Windows
             }
             List<(DocumentCopyReceipt Receipt, string Path, bool Remove)> copied = null;
             var copies = action == "folderCommit" ? AuthorisedDocumentCopies(r, key, out copied) : null;
+            var sharedUi = action == "folderRead" ? ui as ISharedBufferUi : null;
+            var cancellation = g.Cancellation.Token;
             ui.Background(() =>
             {
                 Action apply = null;
+                List<ISharedBuffer> sharedBuffers = null;
+                bool largeWork = action == "folderCommit" || action == "folderResolve";
                 try
                 {
                     object result;
                     switch (action)
                     {
                         case "folderReadLease": result = g.Project.AcquireLease(); break;
-                        case "folderRead": result = g.Project.Read(Str(r, "lease"), FolderFormat.Get(r, "paths") as List<object>); break;
+                        case "folderRead":
+                            if (sharedUi != null)
+                            {
+                                var allocated = new List<ISharedBuffer>();
+                                try
+                                {
+                                    result = g.Project.Read(Str(r, "lease"), FolderFormat.Get(r, "paths") as List<object>,
+                                        size => sharedUi.CreateSharedBuffer(size, cancellation), allocated);
+                                    sharedBuffers = allocated;
+                                    allocated = null;
+                                }
+                                finally { if (allocated != null) foreach (var b in allocated) b.Dispose(); }
+                            }
+                            else result = g.Project.Read(Str(r, "lease"), FolderFormat.Get(r, "paths") as List<object>);
+                            break;
                         case "folderRelease": result = g.Project.Release(Str(r, "lease")); break;
                         case "folderCommit": result = g.Project.Commit(r, out apply, nativeCopyHashes: copies); break;
                         case "folderConflict": result = g.Project.Conflict(); break;
@@ -373,7 +406,7 @@ namespace Waffle.Windows
                         case "notebookClip":
                             var renderer = fs as INotebookMedia ?? throw new HostError("This Windows PDF decoder is unavailable.");
                             if (!mediaWork.Wait(0)) throw new HostError("Another notebook image is decoding. Retry shortly.");
-                            try { result = g.Project.Clip(renderer, r, g.Cancellation.Token); } finally { mediaWork.Release(); }
+                            try { result = g.Project.Clip(renderer, r, cancellation); } finally { mediaWork.Release(); }
                             break;
                         case "folderDraftAssetProof": case "folderRestoreDraftAsset":
                             result = g.Project.DraftAsset(r, action == "folderRestoreDraftAsset", supportFolder); break;
@@ -383,35 +416,79 @@ namespace Waffle.Windows
                         case "folderLocalState": result = g.Project.LocalState(r); break;
                         default: throw new HostError("Unknown folder action.");
                     }
-                    ui.Main(() =>
-                    {
-                        if (!Current()) return;
-                        if (copied != null && result is Map committed && Equals(FolderFormat.Get(committed, "saved"), true))
-                            NoteDocumentCopies(copied);
-                        Reply(id, result);
-                    });
+                    // Release the parsed request payload promptly before replying or installing in the background.
+                    r = null;
+                    var buffersToSend = sharedBuffers;
+                    sharedBuffers = null;
+                    DeliverFolderReply(id, key, generation, result, copied, buffersToSend);
                 }
-                catch (Exception e) { ui.Main(() => { if (Current()) Reply(id, null, Message(e)); }); }
+                catch (Exception e)
+                {
+                    r = null;
+                    if (sharedBuffers != null) foreach (var b in sharedBuffers) b.Dispose();
+                    var error = Message(e);
+                    ui.Main(() => { if (generation == pageGeneration && folders.ContainsKey(key)) Reply(id, null, error); });
+                }
                 finally
                 {
                     selection?.Dispose();
-                    if (apply != null) ui.Background(() =>
-                    {
-                        apply(); var status = (Map)g.Project.Status();
-                        ui.Main(() =>
-                        {
-                            if (Current()) ui.Post(Json.Write(new Map
-                            {
-                                ["type"] = "folderChanged",
-                                ["grant"] = key,
-                                ["seq"] = ++g.Sequence,
-                                ["paths"] = status["paths"],
-                                ["overflow"] = false,
-                                ["status"] = status
-                            }));
-                        });
-                    });
+                    if (apply != null) RunFolderApply(g, key, generation, apply, largeWork);
+                    else if (largeWork) MemoryTrim.NoteLargeTransfer(MemoryTrim.LargeThreshold);
                 }
+            });
+        }
+
+        void DeliverFolderReply(int id, string key, int generation, object result,
+            List<(DocumentCopyReceipt Receipt, string Path, bool Remove)> copied, List<ISharedBuffer> sharedBuffers)
+        {
+            ui.Main(() =>
+            {
+                try
+                {
+                    if (generation != pageGeneration || !folders.ContainsKey(key)) return;
+                    if (sharedBuffers != null && sharedBuffers.Count > 0 && ui is ISharedBufferUi sender)
+                    {
+                        for (int i = 0; i < sharedBuffers.Count; i++)
+                        {
+                            var meta = Json.Write(new Map { ["type"] = "folderReadBuffer", ["id"] = id, ["index"] = i });
+                            if (!sender.PostSharedBuffer(sharedBuffers[i], meta))
+                            {
+                                Reply(id, null, "The editor window closed while reading the project.");
+                                return;
+                            }
+                        }
+                    }
+                    if (copied != null && result is Map committed && Equals(FolderFormat.Get(committed, "saved"), true))
+                        NoteDocumentCopies(copied);
+                    Reply(id, result);
+                }
+                finally
+                {
+                    if (sharedBuffers != null) foreach (var b in sharedBuffers) b.Dispose();
+                }
+            });
+        }
+
+        void RunFolderApply(FolderGrant g, string key, int generation, Action apply, bool trimAfter)
+        {
+            ui.Background(() =>
+            {
+                apply();
+                var status = (Map)g.Project.Status();
+                ui.Main(() =>
+                {
+                    if (generation == pageGeneration && folders.ContainsKey(key))
+                        ui.Post(Json.Write(new Map
+                        {
+                            ["type"] = "folderChanged",
+                            ["grant"] = key,
+                            ["seq"] = ++g.Sequence,
+                            ["paths"] = status["paths"],
+                            ["overflow"] = false,
+                            ["status"] = status
+                        }));
+                });
+                if (trimAfter) MemoryTrim.NoteLargeTransfer(MemoryTrim.LargeThreshold);
             });
         }
     }

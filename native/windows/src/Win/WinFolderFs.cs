@@ -146,11 +146,11 @@ namespace Waffle.Windows
 
         public FileStream NewFile(string p, bool isPrivate) => isPrivate
 #if NET8_0_OR_GREATER
-            ? new FileInfo(p).Create(FileMode.CreateNew,FileSystemRights.Write|FileSystemRights.ReadData,FileShare.None,65536,FileOptions.WriteThrough,OwnerOnly())
+            ? new FileInfo(p).Create(FileMode.CreateNew,FileSystemRights.Write|FileSystemRights.ReadData,FileShare.None,65536,FileOptions.SequentialScan,OwnerOnly())
 #else
-            ? new FileStream(p, FileMode.CreateNew, FileSystemRights.Write | FileSystemRights.ReadData, FileShare.None, 65536, FileOptions.WriteThrough, OwnerOnly())
+            ? new FileStream(p, FileMode.CreateNew, FileSystemRights.Write | FileSystemRights.ReadData, FileShare.None, 65536, FileOptions.SequentialScan, OwnerOnly())
 #endif
-            : new FileStream(p, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, FileOptions.WriteThrough);
+            : new FileStream(p, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, FileOptions.SequentialScan);
         public void CheckWritableVolume(string p)
         {
             if (p.StartsWith(@"\\", StringComparison.Ordinal)) throw new HostError("Choose a local Windows drive for a durable folder project save.");

@@ -312,7 +312,12 @@ namespace Waffle.Windows
             return Json.Write(message);
         }
 
-        void Reply(int id, object value = null, string error = null) => ui.Post(ReplyPacket(id, value, error));
+        void Reply(int id, object value = null, string error = null)
+        {
+            var packet = ReplyPacket(id, value, error);
+            ui.Post(packet);
+            if ((long)packet.Length * 2 >= MemoryTrim.LargeThreshold) MemoryTrim.NoteLargeTransfer((long)packet.Length * 2);
+        }
 
         void ReplyLater(int id, object value = null, string error = null) => ui.Main(() => Reply(id, value, error));
 
@@ -476,8 +481,11 @@ namespace Waffle.Windows
             double idValue = (double)rawId;
             if (idValue < 1 || idValue > int.MaxValue || idValue != Math.Floor(idValue)) return;
             int id = (int)idValue;
+            long incomingBytes = (long)body.Length * 2;
             try { Dispatch(id, action, request); }
             catch (Exception e) { Reply(id, null, Message(e)); }
+            if (incomingBytes >= MemoryTrim.LargeThreshold && action != "folderCommit" && action != "folderResolve")
+                MemoryTrim.NoteLargeTransfer(incomingBytes);
         }
 
         partial void ArchiveAction(int id,string action,Dictionary<string,object> request,ref bool handled);

@@ -3,6 +3,8 @@
 // IHostFs: WinFs (Win32, src/Win) in the app, a portable implementation in the tests.
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Runtime;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
@@ -101,12 +103,71 @@ namespace Waffle.Windows
 
     static class Digest
     {
-        public static byte[] Of(byte[] bytes) { using (var sha = SHA256.Create()) return sha.ComputeHash(bytes); }
+        public static SHA256 CreateSha256()
+        {
+#if NET8_0_OR_GREATER
+            return SHA256.Create();
+#else
+            return new SHA256Cng();
+#endif
+        }
+
+        public static byte[] Of(byte[] bytes) { using (var sha = CreateSha256()) return sha.ComputeHash(bytes); }
+
+        public static byte[] Of(Stream stream, out long length, long maxLength)
+        {
+            using (var sha = CreateSha256())
+            {
+                var buffer = new byte[65536];
+                long total = 0;
+                int n;
+                while ((n = stream.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    total += n;
+                    if (total > maxLength) throw FolderFormat.Invalid("file size");
+                    sha.TransformBlock(buffer, 0, n, null, 0);
+                }
+                sha.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
+                length = total;
+                return sha.Hash;
+            }
+        }
+
         public static bool Same(byte[] a, byte[] b)
         {
             if (a == null || b == null || a.Length != b.Length) return false;
             for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return false;
             return true;
+        }
+    }
+
+    // .NET Framework 4.8 does not compact the Large Object Heap on normal collections, leaving
+    // transient multi-megabyte bridge buffers committed to Windows Private Bytes indefinitely.
+    // Trailing-edge debounce one background LOH compaction after large transfers settle.
+    internal static class MemoryTrim
+    {
+        internal const long LargeThreshold = 256 * 1024;
+        static readonly object gate = new object();
+        static Timer timer;
+
+        internal static void NoteLargeTransfer(long bytes)
+        {
+            if (bytes < LargeThreshold) return;
+            lock (gate)
+            {
+                if (timer == null) timer = new Timer(_ => Compact(), null, 250, Timeout.Infinite);
+                else timer.Change(250, Timeout.Infinite);
+            }
+        }
+
+        static void Compact()
+        {
+            try
+            {
+                GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
+                GC.Collect(2, GCCollectionMode.Forced, true, true);
+            }
+            catch (Exception) { }
         }
     }
 
