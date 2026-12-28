@@ -239,14 +239,14 @@ globalThis.WaffleHierarchy = (() => {
     return sheets.some(d => d.items.some(i => sourceType(i) === "port")) ? "flat" : "global";
   }
 
-  function foregroundSchematic(host) {
-    if (host.doc?.()?.kind !== "schematic" || globalThis.WafflePower?.efficient?.() ||
+  function foregroundSchematic(host, efficient = false) {
+    if (host.doc?.()?.kind !== "schematic" || efficient ||
         host.panes?.().some(pane => host.docById?.(pane.docId)?.kind === "pcb")) return false;
     const folder = host.folderProject?.();
     return !folder || folder.completeFor("schematic-connections");
   }
-  function canRefreshAfterFrame(host) {
-    if (!foregroundSchematic(host)) return false;
+  function canRefreshAfterFrame(host, efficient = false) {
+    if (!foregroundSchematic(host, efficient)) return false;
     const project = host.project(), defs = host.defs?.(), revision = host.revision?.();
     const key = [project, defs, revision, globalThis.WaffleJournal?.reconciledVersion?.()];
     const prior = liveSizes.get(host);

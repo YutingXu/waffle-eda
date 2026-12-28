@@ -20,9 +20,9 @@ const LEVELS = ["ground", "journal", "data", "meaning", "format", "commit", "ser
 const MAP = {
   ground: ["trace/*", "format2/source-file"],
   journal: ["journal/*"],
-  data: ["model/layers", "model/spatial", "model/packed-board", "model/packed-store", "model/model", "records/*"],
-  meaning: ["geometry/*", "model/hierarchy", "model/signals", "model/net-ties"],
-  format: ["format2/*", "model/revision-store", "model/project-selection"],
+  data: ["model/layers", "model/spatial", "model/packed-board", "model/model", "records/*"],
+  meaning: ["geometry/*", "model/hierarchy", "model/signals", "model/net-ties", "model/packed-store", "transactions/edit-summary"],
+  format: ["format2/*", "model/revision-store", "model/project-selection", "records/table-format"],
   commit: ["transactions/*", "model/board-edit", "collab/*"],
   services: ["findings/*", "jobs/*", "faults/*", "holdings/*", "runtime/project-session", "runtime/idle", "runtime/power", "runtime/adaptive"],
   calls: ["runtime/atrium-api", "runtime/api-calls", "runtime/extension-host-worker"]

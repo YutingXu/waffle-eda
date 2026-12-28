@@ -46,8 +46,8 @@ The kernel has eight levels. **Calls go down or stay on the level, never up.**
 | 7 | Calls | The API for extensions, scripts and MCP | `runtime/` (API and extension worker) |
 | 6 | Services | Session, findings, work after an edit, jobs, crash recovery, what is held in memory | `jobs/`, `faults/`, `findings/`, `holdings/`, rest of `runtime/` |
 | 5 | Commit | The one way to change a design: permission, change, locks, followers, revision, undo record. Proposals and collaboration order | `transactions/`, `collab/`, `model/board-edit.js` |
-| 4 | Format | Files, saved revisions, which boards a project selects | `format2/`, `model/revision-store.js`, `model/project-selection.js` |
-| 3 | Meaning | Geometry, copper, hierarchy, signals, net ties | `geometry/`, `model/{hierarchy,signals,net-ties}.js` |
+| 4 | Format | Files, saved revisions, which boards a project selects | `format2/`, `model/revision-store.js`, `model/project-selection.js`, `records/table-format.js` |
+| 3 | Meaning | Geometry, copper, hierarchy, signals, net ties, derived geometry cache, edit summaries | `geometry/`, `model/{hierarchy,signals,net-ties,packed-store}.js`, `transactions/edit-summary.js` |
 | 2 | Data | The model, layers, packed rows, record types | rest of `model/`, `records/` |
 | 1 | Journal | What changed, and since when | `journal/` |
 | 0 | Ground | The trace, and the bytes and hashes of source files. Knows nothing above it | `trace/`, `format2/source-file.js` |

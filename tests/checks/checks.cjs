@@ -377,6 +377,7 @@ test("the foreground estimate is shared and bounds wide pins and nested sheets",
   Object.defineProperty(sheet, "items", {configurable:true, enumerable:true, get:() => {reads++; return docItems;}});
   try {
     assert.equal(size(host), true);
+    assert.equal(size(host, true), false, "efficiency mode keeps schematic refreshes out of the foreground");
     const counted = reads;
     assert.equal(size(host), true);
     assert.equal(reads, counted, "the second consumer uses the same estimate");

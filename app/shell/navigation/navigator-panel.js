@@ -689,8 +689,8 @@ globalThis.WaffleNavigatorPanel = (() => {
     }
     else {unfilteredRows = null; host.canvas()?.focus();}
   }
-  const canRefreshAfterFrame = () => globalThis.WaffleHierarchy?.canRefreshAfterFrame?.(host);
-  const canRequestWorker = () => globalThis.WaffleHierarchy?.foregroundSchematic?.(host) && !globalThis.WaffleJournal?.unrecorded?.();
+  const canRefreshAfterFrame = () => globalThis.WaffleHierarchy?.canRefreshAfterFrame?.(host, WafflePower.efficient());
+  const canRequestWorker = () => globalThis.WaffleHierarchy?.foregroundSchematic?.(host, WafflePower.efficient()) && !globalThis.WaffleJournal?.unrecorded?.();
   function scheduleRefresh(rank) {
     if (!panel || panel.hidden || !dirty || cancelRefresh) return;
     const run = () => {
