@@ -1,92 +1,338 @@
 "use strict";
 // The Assembly tab without its looks: what is read, chosen and shown, the edits, and the commands. assembly-view.js draws
-// it, assembly-3d.js shows it in 3D and assembly-dialogs.js asks. All of them get the same tab:
-//
-//   tab.host                the editor (WaffleNavHost)
-//   tab.reader              WaffleAssemblySource.open(host): the only way to the worker and to the children
-//   tab.state               read-only to everybody but this file:
-//     model                 WaffleAssembly.read(project): the rows, always of the open product as it is now
-//     variant               the active variant of the project as {id, name}, null for the base design. Every answer below is for it. The tab has
-//                           no other: its switch is the one of the status bar (WaffleVariantsUI)
-//     reading               null, or {done, total, name} while children are read
-//     report, boards, missing   the answer of assembly.report, null until there is one. report.tree is the whole tree, also what is not installed
-//     readAt                the time of the last read
-//     quantities, jobs      the answers of assembly.quantities and assembly.plan for build, null when they are due again
-//     fit                   the answer of assembly.clearance for gap, null when it is due again
-//     variants              the answer of assembly.variants, for the view of that name
-//     before                the answer of assembly.ladder: what must be released first
-//     view                  "connections" | "variants" | "quantities" | "3d". variants only when the product has some
-//     filter                "all" | "problems"
-//     build                 how many products: a number, or [{variant: id | null, quantity}] of a product with variants
-//     gap                   the clearance in mm
-//     chosen                null, or {kind: "source" | "instance" | "mate" | "run" | "cable" | "part", id, contact?: {instance, contact}}. id is
-//                           the path in report.tree; a path with a "/" is inside a product: it is shown and not edited here
-//   tab.set({view, filter, build, gap})     changes what is shown
-//   tab.choose(chosen | null)               the one selection of the lists, the table, the connector face and the 3D view
-//   tab.edit(edits) -> Promise<boolean>     edits of WaffleAssembly.edit, together one undo step
-//   tab.refresh() -> Promise                reads every child again
-//   tab.need("quantities" | "jobs" | "fit" | "variants" | "before") asks for an answer that is null, once
-//   tab.command(id)                         runs one of the tab's commands
-//   tab.on(fn(names: Set of the state's fields that changed)) -> stop()
-//   tab.signal                              aborted when the tab closes
+// it, assembly-variants-view.js shows the Variants matrix, assembly-3d.js shows it in 3D and assembly-dialogs.js asks.
+// All of them get the same tab object. This file makes no DOM elements.
 globalThis.WaffleAssemblyUI = (() => {
-  const G = globalThis, S = G.WaffleAssembly, ID = "assembly", LATER = "This part of the Assembly tab is not built yet.";
-  const t = G.WaffleI18n.define({"assembly.title": "Assembly"});
-  let current = null;
-  const DUE = {report: null, boards: [], missing: [], quantities: null, jobs: null, fit: null}, activeOf = host => { const v = G.Waffle.variants.current(host.project()); return v && {id: v.id, name: v.name}; };
+  const G = globalThis, S = G.WaffleAssembly, Rows = G.WaffleAssemblyRows, Jobs = G.WaffleAssemblyJobs;
+  const AF = G.WaffleAssemblyFindings, PS = G.WaffleProjectSession, ID = "assembly";
+  const t = G.WaffleI18n.define({
+    "assembly.title": "Assembly",
+    "assembly.changed": "This product changed while the edit was prepared. Try again.",
+    "assembly.readonly": "This assembly has rows from a newer Waffle and is read-only.",
+    "assembly.variant_active": "Active variant: {name}",
+    "assembly.ui.base_design": "Base design",
+    "assembly.open_working": "Opening the working design of {name} (this product uses Rev {letter}).",
+    "assembly.waive_removed": "Waiver removed.",
+    "assembly.load_failed": "Could not read the boards: {reason}"
+  });
+
+  let current = null, windowedTableFn = null;
+  const DUE = {report: null, boards: [], missing: [], quantities: null, jobs: null, fit: null, poses: null};
+  const activeOf = host => { const v = G.Waffle.variants.current(host.project()); return v ? {id: v.id, name: v.name} : null; };
+  const variantsOf = host => G.Waffle.variants.list(host.project()).map(({id, name}) => ({id, name}));
+  const defaultBuild = host => { const vs = variantsOf(host); return vs.length ? vs.map(v => ({variant: v.id, quantity: 1})) : 1; };
+
+  function normalizeBuild(host, prev) {
+    const vs = variantsOf(host);
+    if (!vs.length) return typeof prev === "number" && Number.isInteger(prev) && prev >= 1 ? prev : 1;
+    const byId = new Map(Array.isArray(prev) ? prev.map(b => [b.variant ?? null, b.quantity]) : []);
+    const list = vs.map(v => ({variant: v.id, quantity: Math.max(0, byId.get(v.id) ?? 1)}));
+    if (byId.has(null) && byId.get(null) > 0) list.push({variant: null, quantity: byId.get(null)});
+    if (!list.some(b => b.quantity > 0) && list.length) list[0].quantity = 1;
+    return list;
+  }
+  const activeBuild = build => Array.isArray(build) ? build.filter(b => b.quantity > 0) : build;
+  const sourcesStamp = model => JSON.stringify([...model.sources.values()].map(s => [s.id, s.project?.id, s.project?.path, s.pcb, s.revision, s.supply]).sort());
+  const modelStamp = project => JSON.stringify([G.Waffle.variants.current(project)?.id ?? null, Rows.clearance(project),
+    Object.keys(project || {}).filter(k => /^(?:assembly|interface)\./.test(k)).sort().map(k => [k, project[k]]),
+    project?.variants?.map(v => [v.id, v.name]) || []]);
+
+  function findingsOf(host) {
+    const C = G.WaffleChecks;
+    if (!C) return {active: [], waived: [], stale: [], diagnostics: [], notes: [], status: null};
+    const p = host.project(), rep = C.problemReport(p);
+    const isAsm = v => v?.domain === "assembly" || v?.check?.startsWith?.("assembly.");
+    const active = (rep.active || []).filter(isAsm);
+    const waived = (rep.waived || []).filter(w => isAsm(w.violation || w));
+    const stale = (rep.stale || []).filter(s => isAsm(s.record || s));
+    const spaceMeta = C.meta("project", "assembly-space");
+    return {active, waived, stale, diagnostics: spaceMeta?.diagnostics || [], notes: spaceMeta?.notes || [], status: C.status?.("assembly") || null};
+  }
+
+  function makeActions(ctx) {
+    const {host, reader, state, life, put, syncFromProject} = ctx;
+    async function edit(edits) {
+      if (state.model.readOnly) { host.info(t("assembly.readonly")); return false; }
+      const now = PS.capture(host, {revision: true});
+      const {label, rows} = await reader.ask("assembly.edit", {product: Jobs.given(host.project()), edits}, {signal: life.signal});
+      if (life.signal.aborted) return false;
+      if (!now()) { host.info(t("assembly.changed")); return false; }
+      const keys = Object.keys(rows);
+      G.Waffle.editOrThrow(host, () => {
+        const p = host.project();
+        for (const [key, row] of Object.entries(rows)) { if (row) p[key] = row; else delete p[key]; }
+      }, label, [{fields: keys}]);
+      syncFromProject();
+      return true;
+    }
+
+    function switchVariant(id) {
+      const p = host.project();
+      G.WaffleRevisionRecord.allow(() => G.Waffle.editOrThrow(host, () => G.WaffleVariants.setActive(p, id || null), undefined, [G.WaffleVariants.FIELDS]), p);
+      const v = G.Waffle.variants.current(p);
+      host.info(t("assembly.variant_active", {name: v ? v.name : t("assembly.ui.base_design")}));
+      host.invalidate();
+      syncFromProject();
+    }
+
+    async function openChild(sourceOrId, target = {}) {
+      const src = typeof sourceOrId === "string" ? state.model.sources.get(sourceOrId) : sourceOrId;
+      if (!src) return null;
+      if (src.revision && src.revision !== "working" && src.revision.letter) {
+        host.info(t("assembly.open_working", {name: src.name, letter: src.revision.letter}));
+      }
+      if (typeof reader.show !== "function") { host.info(src.name + (src.project?.path ? " (" + src.project.path + ")" : "")); return null; }
+      return reader.show(src, target);
+    }
+
+    async function waiveFinding(finding) {
+      if (!finding || finding.final) return false;
+      const now = PS.capture(host, {object: false});
+      const DW = await G.WaffleLazy.need("WaffleDRCWaivers");
+      if (!now() || life.signal.aborted) return false;
+      const asked = await DW.ask({title: finding.title || "Waive finding", summary: finding.text, holds: finding.measure ? "while-not-worse" : "until-changed", required: true});
+      if (!asked || !now() || life.signal.aborted) return false;
+      const p = host.project();
+      G.Waffle.editOrThrow(host, () => { G.WaffleWaivers.waive(p, finding, {holds: asked.holds, note: asked.note}); }, "Waive assembly finding", G.WaffleWaivers.touched(p));
+      put({findings: findingsOf(host)});
+      return true;
+    }
+
+    function removeWaiver(waiverId) {
+      if (!waiverId) return false;
+      const p = host.project();
+      G.Waffle.editOrThrow(host, () => { G.WaffleWaivers.remove(p, waiverId); }, "Remove waiver", G.WaffleWaivers.touched(p));
+      host.info(t("assembly.waive_removed"));
+      put({findings: findingsOf(host)});
+      return true;
+    }
+    return {edit, switchVariant, openChild, waiveFinding, removeWaiver};
+  }
+
+  function makeLoader(ctx) {
+    const {host, reader, state, life, put} = ctx;
+    let loadedSources = null, refreshSeq = 0;
+    const inflight = new Map();
+
+    async function publishLive(report, fit) {
+      const p = host.project();
+      if (!AF.hasAssemblyRows(p)) return;
+      try {
+        const live = G.WaffleAssemblyLive || await G.WaffleLazy.need("WaffleAssemblyLive");
+        if (life.signal.aborted || host.project() !== p) return;
+        const hasPoses = [...state.model.instances.values()].some(i => i.pose);
+        const spaceOpts = fit ? {fit} : (!hasPoses && report ? {notChecked: ["placement and clearance"], notes: ["Placement and clearance not checked (boards have no positions)."]} : {});
+        live.publish(p, {report: report ?? undefined, ...spaceOpts, reader});
+        put({findings: findingsOf(host)});
+      } catch (e) { if (!life.signal.aborted && e?.name !== "AbortError") host.info(e.message); }
+    }
+
+    async function runReport(seq) {
+      const p = host.project(), product = Jobs.given(p), variant = state.variant?.id ?? null;
+      const ans = await reader.ask("assembly.report", {product, variant}, {signal: life.signal});
+      if (life.signal.aborted || seq !== refreshSeq) return null;
+      put({report: ans.report, boards: ans.boards || [], missing: ans.missing || [], readAt: Date.now(), error: null});
+      await publishLive(ans.report, null);
+      if (life.signal.aborted || seq !== refreshSeq) return ans;
+      if (state.view === "variants") void fetch("variants");
+      if (state.view === "quantities") { void fetch("quantities"); void fetch("jobs"); }
+      if (state.view === "3d" || state.view === "overview") void fetch("poses");
+      if ([...state.model.instances.values()].some(i => i.pose)) void fetch("fit");
+      return ans;
+    }
+
+    async function refresh({compare = false, forceLoad = true, quiet = false} = {}) {
+      const seq = ++refreshSeq, p = host.project(), model = S.read(p), srcKey = sourcesStamp(model);
+      const needsLoad = forceLoad || loadedSources !== srcKey;
+      put({model, variant: activeOf(host), productVariants: variantsOf(host), error: null,
+        ...(needsLoad ? {reading: {done: 0, total: Math.max(1, model.sources.size), name: ""}} : {})});
+      if (!model.sources.size && !model.instances.size && !model.parts.size) {
+        loadedSources = srcKey;
+        put({reading: null, ...DUE, variants: null, before: null, readAt: Date.now(), findings: findingsOf(host)});
+        return null;
+      }
+      try {
+        const product = Jobs.given(p);
+        if (needsLoad) {
+          await reader.load(product, {compare, signal: life.signal, progress: prog => { if (!life.signal.aborted && seq === refreshSeq) put({reading: prog}); }});
+          if (life.signal.aborted || seq !== refreshSeq) return null;
+          loadedSources = srcKey;
+          put({reading: null});
+        }
+        const ans = await runReport(seq);
+        if (compare && !life.signal.aborted && seq === refreshSeq) void fetch("before");
+        return ans;
+      } catch (e) {
+        if (life.signal.aborted || e?.name === "AbortError") return null;
+        const msg = e?.message || String(e);
+        put({reading: null, error: msg});
+        if (!quiet) host.info(t("assembly.load_failed", {reason: msg}));
+        return null;
+      }
+    }
+
+    async function fetch(name, {force = false} = {}) {
+      if (life.signal.aborted) return null;
+      if (!force && state[name] != null) return state[name];
+      if (!force && inflight.has(name)) return inflight.get(name);
+      const p = host.project(), model = S.read(p);
+      if (!model.sources.size && !model.instances.size && !model.parts.size) return null;
+      const product = Jobs.given(p), variant = state.variant?.id ?? null;
+      const task = (async () => {
+        try {
+          if (loadedSources !== sourcesStamp(model)) {
+            await reader.load(product, {compare: name === "before", signal: life.signal});
+            if (life.signal.aborted) return null;
+            loadedSources = sourcesStamp(model);
+          }
+          let value = null;
+          if (name === "quantities") value = await reader.ask("assembly.quantities", {product, build: activeBuild(state.build)}, {signal: life.signal});
+          else if (name === "jobs") value = await reader.ask("assembly.plan", {product, build: activeBuild(state.build), options: {}}, {signal: life.signal});
+          else if (name === "fit") {
+            value = await reader.ask("assembly.clearance", {product, variant}, {signal: life.signal});
+            if (!life.signal.aborted) await publishLive(null, value);
+          } else if (name === "poses") value = await reader.ask("assembly.poses", {product, variant}, {signal: life.signal});
+          else if (name === "variants") value = await reader.ask("assembly.variants", {product, all: true}, {signal: life.signal});
+          else if (name === "before") {
+            await reader.load(product, {compare: true, signal: life.signal});
+            if (life.signal.aborted) return null;
+            value = await reader.ask("assembly.ladder", {product}, {signal: life.signal});
+          }
+          if (life.signal.aborted) return null;
+          put({[name]: value});
+          return value;
+        } catch (e) {
+          if (!life.signal.aborted && e?.name !== "AbortError") { put({error: e.message}); if (force) host.info(e.message); }
+          return null;
+        } finally { inflight.delete(name); }
+      })();
+      inflight.set(name, task);
+      return task;
+    }
+
+    return {refresh, fetch, sourcesMatch: model => loadedSources === sourcesStamp(model), resetLoaded: () => { loadedSources = null; }};
+  }
 
   function create(host) {
     const listeners = new Set(), life = new AbortController(), reader = G.WaffleAssemblySource.open(host);
-    const state = {model: S.read(host.project()), variant: activeOf(host), reading: null, ...DUE, readAt: null, variants: null, before: null, view: "connections", filter: "all", build: 1, gap: 1, chosen: null};
-    let changed = null;
-    // What changed is told once in a microtask, however many fields one step sets.
+    const p0 = host.project(), m0 = S.read(p0), clr0 = Rows.clearance(p0);
+    const state = {
+      model: m0, variant: activeOf(host), productVariants: variantsOf(host), reading: null, ...DUE,
+      readAt: null, variants: null, before: null, findings: findingsOf(host),
+      view: "overview", filter: "all", build: defaultBuild(host), gap: clr0.gap, gapSeverity: clr0.severity,
+      chosen: null, error: null
+    };
+    let changed = null, lastModelKey = modelStamp(p0);
     function put(values) {
       const names = Object.keys(values).filter(k => state[k] !== values[k]);
       if (!names.length) return;
       Object.assign(state, values);
-      if (!changed) { changed = new Set(); queueMicrotask(() => { const told = changed; changed = null; if (!life.signal.aborted) for (const fn of listeners) fn(told); }); }
+      if (!changed) {
+        changed = new Set();
+        queueMicrotask(() => { const told = changed; changed = null; if (!life.signal.aborted) for (const fn of listeners) fn(told); });
+      }
       for (const name of names) changed.add(name);
     }
-    const later = () => Promise.reject(Error(LATER));
-    const tab = Object.freeze({host, reader, state, signal: life.signal,
-      set({view = state.view, filter = state.filter, build = state.build, gap = state.gap}) {
-        put({view, filter, build, gap, ...(build !== state.build && {quantities: null, jobs: null}), ...(gap !== state.gap && {fit: null})});
+
+    const loader = makeLoader({host, reader, state, life, put});
+    function syncFromProject() {
+      if (life.signal.aborted) return;
+      const p = host.project(), nextKey = modelStamp(p), nextFindings = findingsOf(host);
+      if (nextKey === lastModelKey) { put({findings: nextFindings}); return; }
+      lastModelKey = nextKey;
+      const nextModel = S.read(p), nextVs = variantsOf(host), clr = Rows.clearance(p);
+      const nextView = !nextVs.length && state.view === "variants" ? "overview" : state.view;
+      put({
+        model: nextModel, variant: activeOf(host), productVariants: nextVs, build: normalizeBuild(host, state.build),
+        view: nextView, gap: clr.gap, gapSeverity: clr.severity,
+        quantities: null, jobs: null, fit: null, poses: null, variants: null, before: null, findings: nextFindings
+      });
+      void loader.refresh({forceLoad: !loader.sourcesMatch(nextModel)});
+    }
+
+    const actions = makeActions({host, reader, state, life, put, syncFromProject});
+    const unsubChange = host.on("change", syncFromProject);
+    const unsubReplace = host.on("replace", () => { loader.resetLoaded(); syncFromProject(); });
+    const unsubChecks = G.WaffleChecks ? G.WaffleChecks.on(() => { if (!life.signal.aborted) put({findings: findingsOf(host)}); }) : null;
+
+    const tab = Object.freeze({
+      host, reader, state, signal: life.signal,
+      rows: Rows,
+      given: () => Jobs.given(host.project()),
+      windowedTable: windowedTableFn,
+      set({view = state.view, filter = state.filter, build = state.build, gap = state.gap} = {}) {
+        const safeView = view === "variants" && !state.productVariants.length ? "overview" : view;
+        const buildChanged = JSON.stringify(build) !== JSON.stringify(state.build), gapChanged = gap !== state.gap;
+        put({view: safeView, filter, build, gap, ...(buildChanged && {quantities: null, jobs: null}), ...(gapChanged && {fit: null})});
+        if (safeView === "variants") void loader.fetch("variants");
+        if (safeView === "quantities") { void loader.fetch("quantities"); void loader.fetch("jobs"); }
+        if (safeView === "3d") { void loader.fetch("poses"); void loader.fetch("fit"); }
+        if (safeView === "overview") void loader.fetch("poses");
       },
       choose: chosen => put({chosen}),
-      edit: _edits => later(), refresh: later, need: _name => later(),
+      ...actions,
+      refresh: loader.refresh,
+      need: loader.fetch,
+      ensure: loader.fetch,
       command: id => run(host, id),
       on(fn) { listeners.add(fn); return () => listeners.delete(fn); }
     });
-    return {tab, close() { life.abort(); listeners.clear(); reader.close(); }};
+
+    if (m0.sources.size || m0.instances.size || m0.parts.size) queueMicrotask(() => { if (!life.signal.aborted) void loader.refresh({quiet: true}); });
+    return {
+      tab,
+      close() { life.abort(); unsubChange?.(); unsubReplace?.(); unsubChecks?.(); listeners.clear(); reader.close(); }
+    };
   }
 
-  /** Opens the tab, or shows it. */
+  /** Opens the Assembly tab, or focuses it if already open. */
   async function open(host = G.WaffleNavHost) {
-    const now = G.WaffleProjectSession.capture(host, {object: false});
-    await G.WaffleLazy.need("WaffleImportWorkerSource");   // a page opened from a file starts the worker from it
+    const now = PS.capture(host, {object: false});
+    const [, wt] = await G.WaffleLazy.need(["WaffleImportWorkerSource", "WaffleWindowedTable", "WaffleChecks"]);
+    windowedTableFn = wt;
     if (!now()) return null;
+    if (current && G.WaffleDocViews.isOpen(ID)) { G.WaffleDocViews.show(ID); return current.tab; }
     let view = null;
-    G.WaffleDocViews.open(ID, {title: t("assembly.title"), icon: "project", onClose() { view?.close(); current?.close(); current = null; }, mount(box) {
-      current = create(host);
-      view = G.WaffleAssemblyView.mount(box, current.tab);
-    }});
+    G.WaffleDocViews.open(ID, {
+      title: t("assembly.title"), icon: "project",
+      onClose() { view?.close(); current?.close(); current = null; },
+      mount(box) { current = create(host); view = G.WaffleAssemblyView.mount(box, current.tab); }
+    });
     return current?.tab ?? null;
   }
-  const mate = tab => tab.state.chosen?.kind === "mate" ? tab.state.chosen.id : null, source = tab => tab.state.chosen?.kind === "source" ? tab.state.chosen.id : tab.state.model.instances.get(tab.state.chosen?.id)?.source ?? null;
+
+  const mateId = tab => tab.state.chosen?.kind === "mate" ? tab.state.chosen.id : null;
+  const sourceId = tab => {
+    const c = tab.state.chosen;
+    if (!c) return null;
+    if (c.kind === "source") return c.id;
+    if (c.kind === "instance") return tab.state.model.instances.get(String(c.id).split("/")[0])?.source ?? null;
+    return null;
+  };
   const D = () => G.WaffleLazy.need("WaffleAssemblyDialogs");
   const COMMANDS = {
     "assembly": () => {},
     "assembly-add-board": async tab => (await D()).addBoard(tab),
+    "assembly-add-part": async tab => (await D()).addPart(tab),
     "assembly-connect": async tab => (await D()).connect(tab),
-    "assembly-copy-pairing": async tab => (await D()).copyPairing(tab, mate(tab)),
-    "assembly-review-update": async tab => (await D()).reviewUpdate(tab, source(tab)),
-    "assembly-locate": async tab => (await D()).locate(tab, source(tab)),
-    "assembly-release": async tab => (await D()).release(tab)
+    "assembly-copy-pairing": async tab => (await D()).copyPairing(tab, mateId(tab)),
+    "assembly-review-update": async tab => (await D()).reviewUpdate(tab, sourceId(tab)),
+    "assembly-contacts": async tab => (await D()).contacts(tab, sourceId(tab)),
+    "assembly-locate": async tab => (await D()).locate(tab, sourceId(tab)),
+    "assembly-release": async tab => (await D()).release(tab),
+    "assembly-releases": async tab => (await D()).releases(tab)
   };
+
   async function run(host, id) {
-    try { const tab = await open(host); if (tab) await COMMANDS[id](tab); }
-    catch (error) { if (error.name !== "AbortError") host.info(error.message); }
+    try { const tab = await open(host); if (tab && COMMANDS[id]) await COMMANDS[id](tab); }
+    catch (error) { if (error?.name !== "AbortError") host.info(error.message); }
   }
-  G.WaffleNavCommon.ready(host => { for (const id of Object.keys(COMMANDS)) host.registerAction(id, () => run(host, id)); });
-  return Object.freeze({open});
+
+  G.WaffleNavCommon.ready(host => {
+    for (const id of ["assembly", "assembly-add-board", "assembly-connect", "assembly-copy-pairing", "assembly-review-update", "assembly-locate", "assembly-release"]) {
+      host.registerAction(id, () => run(host, id));
+    }
+  });
+
+  return Object.freeze({open, current: () => current?.tab ?? null});
 })();
