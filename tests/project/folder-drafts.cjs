@@ -5,7 +5,7 @@ const assert = require("node:assert/strict");
 if (!globalThis.crypto) { let id=0; globalThis.crypto={randomUUID:() => "test-window-"+(++id)}; }
 if (!globalThis.WaffleFolderDrafts) require("../../app/shell/project-io-staging/folder-drafts.js");
 const D = globalThis.WaffleFolderDrafts;
-globalThis.WaffleLazy ??= {forContent: () => null}; // (nothing in these drafts waits for code)
+globalThis.WaffleLazy ??= {forContent: () => null, forProject: async () => {}}; // (nothing in these drafts waits for code)
 function shelf() {
   const data = new Map();
   let fail;

@@ -75,7 +75,7 @@ const track = (id, net, ...points) => ({id, kind: "track", layer: "Top", net, wi
 
 // ---- an outline given as points alone keeps the cutouts, and a proposal's shape is read anew ------
 {
-  const U = globalThis.WaffleUndoStore, copy = v => JSON.parse(JSON.stringify(v)), ring = (a, b, c, d) => S.fromPolygon([[a, b], [c, b], [c, d], [a, d]]).contour;
+  const U = globalThis.WaffleUndoStore, J = globalThis.WaffleJournal, copy = v => JSON.parse(JSON.stringify(v)), ring = (a, b, c, d) => S.fromPolygon([[a, b], [c, b], [c, d], [a, d]]).contour;
   const wide = [[0, 0], [50, 0], [50, 35], [0, 35]], answers = d => JSON.stringify([!!S.fresh(d), S.holes(d), S.current(d)]);
   const open = () => {
     const h = WaffleAPI.headless({...A.project("Script", []), documents: [board()]}, {extension: {id: "script", permissions: WaffleAPI.SCRIPT_PERMISSIONS}});
@@ -115,10 +115,10 @@ const track = (id, net, ...points) => ({id, kind: "track", layer: "Top", net, wi
     const mark = () => U.mark(project, {current: "x"}), before = mark();
     U.prime(); answers(doc);
     WaffleProposal.apply(project, WaffleProposal.build(copy(project), next, {tool: "test"}).proposal);
-    U.checkpoint(history, future, before, name); U.record(project, [{doc, items: [], fields: ["outline", "boardShape"]}]);
+    U.checkpoint(history, future, before, name); J.record(project, [{doc, items: [], fields: ["outline", "boardShape"]}]);
     assert.equal(answers(doc), answers(next.documents[0]), name + ": applied");
     for (const n of [-1, 1]) {
-      U.jump(history, future, mark(), n); U.touch(project, undefined, true); U.sync();
+      U.jump(history, future, mark(), n); J.touch(project, undefined, true); J.sync();
       assert.equal(answers(doc), answers(copy(doc)), `${name}: ${n < 0 ? "Undo" : "Redo"}`);
     }
     U.reset();

@@ -13,6 +13,8 @@ if (!globalThis.WaffleAPICalls && typeof require === "function") require("./api-
 // Every read returns a copy. Writes are collected as transaction operations and
 // applied in one ctx.edit (one undo step), then checked with Waffle.validate.
 if (!globalThis.WaffleBoardShape && typeof require === "function") require("../geometry/board-shape-core.js");
+if (!globalThis.WaffleCommit && typeof require === "function") require("../transactions/commit.js");
+if (!globalThis.WaffleHeadlessKeeper && typeof require === "function") require("../transactions/headless-keeper.js");
 globalThis.WaffleAPI = (() => {
   const VERSION = 1, C = globalThis.WaffleAPICalls, {fork, documentById, pinRows, plain, toPlain} = C;
 
