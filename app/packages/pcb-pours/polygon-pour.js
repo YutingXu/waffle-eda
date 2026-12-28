@@ -10517,7 +10517,7 @@ globalThis.WafflePolygonPour=(()=>{
     return {signatures,stats:{...keep.area.stats}};
   }
   // The same for version 5, which keeps its own (heldSteps): for copper of an earlier build that stays stale over the edits.
-  const keptSigning5=(doc,defs,project)=>()=>keptSigning(doc,defs,project,pourRules(doc,{project}),copperModules(live.host,project,globalThis.WaffleUndoStore),true);
+  const keptSigning5=(doc,defs,project)=>()=>keptSigning(doc,defs,project,pourRules(doc,{project}),copperModules(live.host,project,globalThis.WaffleJournal),true);
   function keptSigning(doc,defs,project,rules,environment,old=false){
     const J=journalOf();
     if(!J?.recordedChanges||!J.projectDocumentVersions||!Array.isArray(project?.documents)||!journalCovers(doc))return null;

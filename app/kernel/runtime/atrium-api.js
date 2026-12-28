@@ -800,7 +800,7 @@ globalThis.WaffleAPI = (() => {
       return held ? end : null;
     }
     function waitGesture(end, action, onAbort) {
-      if (options.leaving?.()) { end.catch(() => {}); return Promise.reject(leaving()); }
+      if (options.leaving?.()) { end.catch(() => { /* silent: cancelled */ }); return Promise.reject(leaving()); }
       return new Promise((resolve, reject) => {
         const entry = {abort() { onAbort?.(); reject(leaving()); }};
         waits.add(entry);
@@ -1877,7 +1877,7 @@ globalThis.WaffleAPI = (() => {
       if (OWN.has(method) || method === "transaction.discard" || options.press) return answer(method, args, inProcess);
       const end = gestureEnd();
       if (!end) return answer(method, args, inProcess);
-      if (options.leaving?.()) { end.catch(() => {}); return Promise.reject(leaving()); }
+      if (options.leaving?.()) { end.catch(() => { /* silent: cancelled */ }); return Promise.reject(leaving()); }
       const perm = handlers[method]?.[0] ?? null, here = () => capture({revision: false, document: true});
       if (!queued++) place = here();
       const asked = () => place(), edit = perm === E && editRequest({current: asked});
