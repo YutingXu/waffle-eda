@@ -72,10 +72,16 @@ async function removals(browser) {
     };
     await page.evaluate(async () => {
       await WaffleNavHost.edit(() => { WaffleNavHost.project().name += " 2"; }, "Rename");
-      await WaffleAutosave.save("checkpoint", true, {label:"checkpoint"});
+      for (const label of ["checkpoint", "checkpoint 2"]) {
+        await WaffleAutosave.save("checkpoint", true, {label});
+        await new Promise(done => setTimeout(done, 1100));
+      }
     });
     await page.evaluate(() => WaffleNavHost.act("recover"));
     const row = page.locator("dialog.recover-browser .ui-row").first();
+    await row.waitFor();
+    const times = await page.locator("dialog.recover-browser .ui-row-title").allTextContents();
+    assert.equal(new Set(times).size, times.length, "snapshots of one minute are told apart: " + times.join(", "));
     await asks("a snapshot", async () => { await row.hover(); await row.getByRole("button", {name:"Delete…", exact:true}).click(); },
       /^Delete the snapshot of .+\?$/, "Delete", () => page.evaluate(async () => (await WaffleAutosave.list()).length));
     await page.keyboard.press("Escape");

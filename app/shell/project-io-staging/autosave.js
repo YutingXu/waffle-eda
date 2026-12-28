@@ -75,9 +75,9 @@ globalThis.WaffleAutosave = (() => {
   }
   const fmtSize = n => n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : n >= 1024 ? Math.round(n / 1024) + " KB" : n + " B";
   // When a snapshot was taken and, within the hour, its age.
-  function when(ts, now = Date.now()) {
+  function when(ts, now = Date.now(), seconds = false) {
     const age = now - ts;
-    return {age: age < MIN ? "just now" : age < HOUR ? Math.round(age / MIN) + " min ago" : null, clock: WaffleNavCommon.when(ts, {now})};
+    return {age: age < MIN ? "just now" : age < HOUR ? Math.round(age / MIN) + " min ago" : null, clock: WaffleNavCommon.when(ts, {now, seconds})};
   }
   const fmtTime = (ts, now = Date.now()) => { const {age, clock} = when(ts, now); return age ? age + " · " + clock : clock; };
   const REASONS = {auto: "autosave", exit: "on close", saved: "after save", open: "on open", hidden: "autosave"};
@@ -788,7 +788,7 @@ globalThis.WaffleAutosave = (() => {
       foreignHeads, folderDrafts: async () => (await draftStore())?.left(), list: allMetas, remove: removeIds, recent: () => { const open = openSlots(); return recentCache.filter(r => !open.has(r.slot)); }, refreshRecent, stats: () => ({...stats, backend, pending: !!timer}),
       slot: () => state.slot, session: SESSION, backend: () => backend, describe: m => { const f = facts(m); return [fmtTime(m.ts, now()), fmtSize(m.size), f.objects, f.reason, f.state].join(" · "); },
       // One snapshot as a list row: its time; its age and size; why it was taken, what it holds and its state.
-      parts: m => { const {age, clock} = when(m.ts, now()), f = facts(m), detail = [f.reason, f.objects, f.state].join(" · ");
+      parts: (m, {seconds} = {}) => { const {age, clock} = when(m.ts, now(), seconds), f = facts(m), detail = [f.reason, f.objects, f.state].join(" · ");
         return {time: clock, meta: [age, fmtSize(m.size)].filter(Boolean).join(" · "), detail: detail[0].toUpperCase() + detail.slice(1)}; },
       fmtTimeNow: ts => fmtTime(ts, now())};
     return self;

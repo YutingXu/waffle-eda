@@ -23,13 +23,13 @@ globalThis.WaffleNavCommon = (() => {
     return node;
   }
   // The one form of a date and time: "1:58 PM" today, "Dec 26, 1:58 PM" this year, with the year before that. full always
-  // has the date and the year. It follows the language of the interface and, within it, the user's region.
-  function when(at, {full, now = Date.now()} = {}) {
+  // has the date and the year; seconds tells apart two moments of one minute in the same list. It follows the language of the interface and, within it, the user's region.
+  function when(at, {full, seconds, now = Date.now()} = {}) {
     const d = new Date(at), today = new Date(now), language = globalThis.WaffleI18n?.locale() || "en";
     if (isNaN(d)) return "";
     const region = globalThis.navigator?.languages?.find(l => l.split("-")[0] === language.split("-")[0]);
     const year = full || d.getFullYear() !== today.getFullYear(), day = year || d.toDateString() !== today.toDateString();
-    return d.toLocaleString(region || language, {hour: "numeric", minute: "2-digit", ...day && {month: "short", day: "numeric"}, ...year && {year: "numeric"}});
+    return d.toLocaleString(region || language, {hour: "numeric", minute: "2-digit", ...seconds && {second: "2-digit"}, ...day && {month: "short", day: "numeric"}, ...year && {year: "numeric"}});
   }
 
   // Property rows (ui-library.md): read-only text, a switch, a unit inside a field.

@@ -179,8 +179,10 @@ globalThis.WaffleRecover = (() => {
         ? K.empty({title: "Nothing to recover", text: "Waffle keeps a draft of the unsaved changes in each open project folder."})
         : K.empty({title: "No snapshots yet", text: "Waffle autosaves a moment after each change."}));
       for (const [s, list] of groups) {
+        const minutes = list.map(m => A.parts(m).time);
         const rows = list.map(m => {
-          const {time, meta, detail} = A.parts(m), size = {size: "sm"};
+          const alike = minutes.filter(minute => minute === A.parts(m).time).length > 1;
+          const {time, meta, detail} = A.parts(m, {seconds: alike}), size = {size: "sm"};
           const row = K.row({title: time, detail, meta, actions: [
             K.button("Restore", {...size, run: act(host, () => A.restore(m.id), d, fail)}),
             K.button("Open as copy", {...size, run: act(host, () => A.restore(m.id, {copy: true}), d, fail)}),
