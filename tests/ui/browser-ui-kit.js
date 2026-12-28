@@ -122,6 +122,15 @@ module.exports = async function uiKit(browser) {
         await rules.getByRole("textbox", {name:"Rule set name"}).fill("Board rule fixture");
         await page.keyboard.press("Enter");
         await rules.getByRole("option", {name:/Board rule fixture/, selected:true}).waitFor();
+        // A set named in the presets keeps the focus on its row; Close while a name is open saves nothing.
+        await rules.getByRole("tab", {name:/Fab and library presets/}).click();
+        const saveSet = rules.getByRole("button", {name:"Save board rules…", exact:true}), setName = rules.getByRole("textbox", {name:"Rule set name"});
+        const saved = () => page.evaluate(() => (WaffleNavHost.project().ruleSets?.sets || []).map(set => set.name));
+        await saveSet.click(); await setName.fill("Preset fixture"); await page.keyboard.press("Enter");
+        assert.ok(await focused(rules.getByRole("option", {name:/Preset fixture/, selected:true})), "the saved set has the focus");
+        await saveSet.click(); await setName.fill("Unwanted");
+        await rules.locator("[data-ui-dismiss]").click(); await rules.waitFor({state:"detached"});
+        assert.deepEqual(await saved(), ["Preset fixture"], "Close is no answer to the name");
       }
       assert.deepEqual(errors, []);
     } finally { await page.close(); }

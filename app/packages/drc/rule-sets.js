@@ -302,7 +302,7 @@ globalThis.WaffleRuleSets = (() => {
       const name = await K.nameRow(row, {value: (board().name || "Board") + " rules", label: "Rule set name"}); row.remove();
       if (ctx.isCurrent?.() === false || !name) { saveBtn.focus(); return; }
       Waffle.editOrThrow(ctx, () => save(project(), fromBoard(project(), board(), name)), undefined, SETS);
-      selected = name; paint(); items.querySelector('[aria-selected="true"]')?.focus(); say("Saved rule set " + selected + ".");
+      selected = name; paint(true); say("Saved rule set " + selected + ".");
     })});
     const libFoot = el("div", null, "ui-manager-side-foot"); libFoot.append(saveBtn);
     libSide.append(K.section("Presets", {quiet: true, actions: [libMore]}, items), libFoot);
@@ -367,9 +367,8 @@ globalThis.WaffleRuleSets = (() => {
       rows[next].click();
     });
 
-    function paint() {
+    function paint(refocus = items.contains(document.activeElement)) {
       boardPane?.refresh?.();
-      const refocus = items.contains(document.activeElement);
       const sets = list(project()), act = active(project(), board());
       setCount("library", sets.length);
       d?.update({meta: activeText()});

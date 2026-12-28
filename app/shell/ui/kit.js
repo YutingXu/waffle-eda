@@ -641,11 +641,17 @@ globalThis.WaffleUIKit = (() => {
     focusable(row).dataset.editing = "";
     title.replaceWith(input);
     input.focus(); input.select();
+    // Leaving the field keeps the name, but a press on the dialog's Close or Cancel is no answer: it comes before the blur.
+    const dialog = row.closest("dialog");
+    const leave = event => { if (event.target.closest?.("[data-ui-dismiss],.ui-close")) close(null); };
+    let close;
+    dialog?.addEventListener("pointerdown", leave, true);
     return new Promise(resolve => {
       let open = true;
-      const close = name => {
+      close = name => {
         if (!open) return;
         open = false;
+        dialog?.removeEventListener("pointerdown", leave, true);
         title.textContent = name ?? before;
         input.replaceWith(title);
         line?.remove();

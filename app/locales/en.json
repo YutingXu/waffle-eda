@@ -1877,6 +1877,7 @@
   "generic.temperature_rating": "Temperature rating",
   "generic.test_point": "Test point",
   "generic.the_pins_are_connected": "The pins are connected.",
+  "generic.the_project_changed_while_the_question_was_open": "The project changed while the question was open, so the connector was not changed.",
   "generic.through_hole": "Through-hole",
   "generic.through_hole_1_0_mm_drill": "Through-hole, 1.0 mm drill",
   "generic.tolerance": "Tolerance",

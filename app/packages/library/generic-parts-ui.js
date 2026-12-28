@@ -303,7 +303,8 @@ globalThis.WaffleGenericPartsUI = (() => {
       if (editing) {
         const loss = GP().losses(host.project(), o.part, def);
         const current = WaffleProjectSession.capture(host, {revision: true});
-        if (!await removesPins(o.part, loss) || !current()) return false;
+        if (!await removesPins(o.part, loss)) return false;
+        if (!current()) return fail(dialog, Error("The project changed while the question was open, so the connector was not changed. Choose Apply to try again."));
         let r = null;
         const touched = GP().touching(host.project(), o.part);
         try { if (host.edit(() => { r = GP().edit(host.project(), o.part, {...spec, force: true}); }, "Edit connector", () => touched(r && !r.regenerated, r?.library)) === false) return false; } catch (e) { return fail(dialog, e); }
@@ -357,7 +358,9 @@ globalThis.WaffleGenericPartsUI = (() => {
         let made; try { made = GP().make({...s, cols: next}, host.project()); } catch (e) { ctx.info?.(e.message); cols.value = s.cols; return; }
         const loss = GP().losses(host.project(), part, made);
         const current = WaffleProjectSession.capture(host, {revision: true});
-        if (!await removesPins(part, {connected: loss.connected, gates: []}) || !current()) { cols.value = s.cols; return; }
+        const yes = await removesPins(part, {connected: loss.connected, gates: []});
+        if (yes && !current()) host.info("The project changed while the question was open, so the connector was not changed.");
+        if (!yes || !current()) { cols.value = s.cols; return; }
         edit(p => GP().edit(p, part, {cols: next, force: true}), "Edit connector");
       };
       box.append(WaffleNavCommon.actionButton("Edit Connector…", () => connectorDialog(host, {part, def})));

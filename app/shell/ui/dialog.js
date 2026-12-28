@@ -392,6 +392,7 @@ globalThis.WaffleUI = (() => {
       b.textContent = action.label;
       if (action.title) b.title = action.title;
       if (has(action, "primary")) b.classList.add("is-primary");
+      if (action === dismiss) b.dataset.uiDismiss = "";
       if (action.default != null) b.dataset.uiDefault = String(action.default);
       if (action.disabled) b.disabled = true;
       const value = action.value === undefined ? action.label : action.value;
