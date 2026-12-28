@@ -332,6 +332,8 @@ globalThis.WaffleMCADPanel = (() => {
   }
   const KIND = {place: "Component", outline: "Board", "hole-add": "Hole", "hole-change": "Hole", "hole-remove": "Hole", "keepout-add": "Keep-out", "keepout-change": "Keep-out", "keepout-remove": "Keep-out", info: "Note"};
   const labelOf = x => Waffle.units.told(x, "label", host.units?.());
+  // Proposals and notes are sentences: they wrap.
+  const rows = (list, label) => { const l = K.list(list, {label}); l.dataset.wrap = ""; return l; };
   const TONE = {pending: "accent", accepted: "success", rejected: "danger"};
   function row(x, live, stale) {
     const current = ui.current, edited = stale?.has(x.id) ? "Changed here since the import" : live && x.unsent ? "Changed here since the last export" : "";
@@ -436,9 +438,9 @@ globalThis.WaffleMCADPanel = (() => {
     K.keepFocus(ui.live, () => ui.live.replaceChildren(!live.length ?
       K.section("Proposals", {}, K.empty({text: "No pending MCAD proposals. Import an IDX or IDF file from MCAD, or derive the outline from an enclosure."})) :
       K.section("Proposals", {count: live.length, actions: [btn("Review…", () => run(review), "Compare the board with every pending proposal applied (Review Changes)", "quiet"),
-        btn("Reject all", () => decideAll(false), null, "quiet"), btn("Accept all", () => decideAll(true), null, "quiet")]}, K.list(live.map(x => row(x, true, stale)), {label: "Incoming MCAD proposals"}))));
+        btn("Reject all", () => decideAll(false), null, "quiet"), btn("Accept all", () => decideAll(true), null, "quiet")]}, rows(live.map(x => row(x, true, stale)), "Incoming MCAD proposals"))));
     K.keepFocus(ui.decided, () => {
-      const box = done.length ? K.section("Decided and notes", {collapsible: true, open: ui.open, count: done.length}, K.list(done.map(x => row(x, false)), {label: "Decided and notes"})) : null;
+      const box = done.length ? K.section("Decided and notes", {collapsible: true, open: ui.open, count: done.length}, rows(done.map(x => row(x, false)), "Decided and notes")) : null;
       box?.addEventListener("toggle", () => { ui.open = box.open; });
       ui.decided.replaceChildren(...box ? [box] : []);
     });
