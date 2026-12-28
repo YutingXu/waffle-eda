@@ -131,13 +131,13 @@ globalThis.WaffleLinksDesktop = (() => {
   const close = (native, folder) => folder?.grant ? native.folderClose({grant:folder.grant}).catch(() => {}) : null;
   /** Search recent projects by project ID without checking the links beta key and without opening a chooser.
    *  Calls visit(candidate, row) one at a time, closing each grant after visit finishes unless visit returns {keep: true}. */
-  async function searchRecentById(native, projectId, visit) {
+  async function searchRecentById(native, projectId, visit, {readOnly = false, onError} = {}) {
     if (!native?.linkRecentProjects || !native.openRecent) return null;
     const matches = await native.linkRecentProjects(projectId) || [];
     for (const row of matches) {
       let candidate, kept = false;
       try {
-        [candidate] = await native.openRecent(row) || [];
+        [candidate] = await native.openRecent(row, readOnly ? {readOnly: true} : undefined) || [];
         const folder = candidate?.folderProject;
         if (folder && await matchesFolder(native, folder, projectId)) {
           const outcome = await visit(candidate, row);
@@ -145,6 +145,7 @@ globalThis.WaffleLinksDesktop = (() => {
         }
       } catch (error) {
         if (error?.name === "AbortError" || error?.cancelled) throw error;
+        onError?.(error, row);
         /* silent: probe. A changed recent entry cannot grant access. */
       } finally {
         if (!kept) await close(native, candidate?.folderProject);

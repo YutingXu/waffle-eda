@@ -30,6 +30,7 @@ globalThis.WaffleAssemblyTree = (() => {
   // ------------------------------------------------------------------ the children
   const REASON = {
     "not-read": "has not been read", "not-found": "was not found", "no-access": "is in a folder that is not open here", "wrong-project": "is another project than the one chosen",
+    "own-project": "is this product itself",
     "revision-missing": "no longer has the chosen revision", "revision-changed": "has another design under the chosen revision", damaged: "is damaged", "newer-format": "was saved by a newer Waffle",
     "pcb-missing": "no longer has the chosen board", "variant-missing": "no longer has the chosen variant", unreleased: "is not released",
     unpinned: "is used as a working design by a product that is a frozen revision, so nobody knows which design that was",

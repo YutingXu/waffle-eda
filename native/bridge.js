@@ -997,7 +997,7 @@
       return request("recentFiles").then(list=>{recent=Array.isArray(list)?list:[];return recent;},()=>recent);
     },
     linkRecentProjects(projectId){return request("linkRecentProjects",{projectId});},
-    async openRecent(entry,options){return (await request("openRecent",{path:entry?.path||String(entry),activate:options?.activate===true})).map(makeFile);},
+    async openRecent(entry,options){return (await request("openRecent",{path:entry?.path||String(entry),activate:options?.activate===true,...(options?.readOnly===true?{readOnly:true}:{})})).map(makeFile);},
     // run:external (app/external-tools.js): programs the user chose in a native picker, or a detected path
     // they confirmed in a native dialog. The page names a tool id, never a program path to run; the host
     // keeps the paths, asks once per program and extension with the exact command, and runs it without a

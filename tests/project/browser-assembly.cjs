@@ -355,8 +355,19 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(undoCheck.after, "Renamed Bay");
     assert.equal(undoCheck.undone, undoCheck.orig, "Edit reverted in 1 undo step");
 
-    // Test real Release execution on Draft 649 (shared findings + draft waivers before freeze + finish + apply + .zip with .step)
-    await page.evaluate(() => { window.__exportedFiles.length = 0; });
+    // Test real Release execution on Draft 649 WITH a real Format-2 host.designFiles(override)
+    // (shared findings + draft waivers before freeze + finish + apply + checkWorkingRelease + .zip with .step)
+    await page.evaluate(() => {
+      window.__exportedFiles.length = 0;
+      window.__origDesignFiles = WaffleNavHost.designFiles;
+      window.__designFilesOverrides = [];
+      WaffleNavHost.designFiles = async (override = {}) => {
+        window.__designFilesOverrides.push(JSON.parse(JSON.stringify(override)));
+        const merged = {...Waffle.clone(WaffleNavHost.project()), ...override};
+        const conv = WaffleFormat2Model.fromEditor(merged);
+        return {manifestPath: conv.manifestPath, files: conv.files.map(({path, file}) => ({path, bytes: WaffleFormat2.serialize(file)})), refs: [], payloads: []};
+      };
+    });
     const relRun = page.evaluate(() => WaffleAssemblyUI.current().command("assembly-release"));
     relRun.catch(() => {});
     await page.waitForSelector("dialog[open]");
@@ -374,6 +385,7 @@ require("../support/async-suite.cjs")(async () => {
     await page.locator("dialog[open] [data-variant=primary]").click();
     await relRun;
     const relDone649 = await page.evaluate(() => {
+      WaffleNavHost.designFiles = window.__origDesignFiles;
       const p = WaffleNavHost.project();
       const zipFile = window.__exportedFiles.find(x => x.name.endsWith(".zip"));
       const entries = [];
@@ -388,17 +400,33 @@ require("../support/async-suite.cjs")(async () => {
         }
       }
       const frozenEntry = WaffleRevisionStore.find(p, p.revision?.id);
-      const matchesDesign = frozenEntry ? WaffleRevisionStore.matchesDesign(p, frozenEntry.id) : true;
+      const frozenDesign = frozenEntry ? WaffleRevisionStore.designOf(p, frozenEntry.id) : null;
+      const matchesDesign = frozenDesign ? WaffleRevisionStore.matchesDesign(p, frozenDesign) : true;
+      let checkWorkingOk = true, checkWorkingErr = null;
+      try { if (frozenEntry) WaffleRevisionStore.checkWorkingRelease(p); }
+      catch (e) { checkWorkingOk = false; checkWorkingErr = e.message; }
       return {releases: (p.releases || []).length, hasBuildRec: (p.releases || []).some(r => r?.build?.format === "waffle-build-1"),
-        matchesDesign, waivers: (p.waivers?.list || []).length, zipName: zipFile?.name, entries};
+        matchesDesign, checkWorkingOk, checkWorkingErr, overridesPassed: window.__designFilesOverrides.length,
+        waivers: (p.waivers?.list || []).length, zipName: zipFile?.name, entries};
     });
     assert.equal(relDone649.hasBuildRec, true, "Release recorded waffle-build-1 in project.releases");
-    assert.equal(relDone649.matchesDesign, true, "Frozen revision matchesDesign === true after draft waivers before freeze");
+    assert.equal(relDone649.matchesDesign, true, "Frozen revision matchesDesign === true after draft waivers before freeze with real Format-2 designFiles(override)");
+    assert.equal(relDone649.checkWorkingOk, true, "checkWorkingRelease passes on released Draft 649: " + relDone649.checkWorkingErr);
+    assert.ok(relDone649.overridesPassed >= 1, "Release dialog invoked host.designFiles(override)");
     assert.ok(relDone649.entries.some(n => n.endsWith("assembly.json")), "Release ZIP contains assembly.json");
     assert.ok(relDone649.entries.some(n => n.endsWith("Connections.csv")), "Release ZIP contains Connections.csv");
     assert.ok(relDone649.entries.some(n => n.endsWith("Quantities.csv")), "Release ZIP contains Quantities.csv");
     assert.ok(relDone649.entries.some(n => n.endsWith(".step")), "Release ZIP contains whole-product STEP file");
-    console.log("PASS 2. Draft 649 real folderOpenChild, Overview, Face, Connections, Quantities (5x), 3D + Fit/Position, Export STEP, Review Update, Undo, and real Release");
+
+    // Regression: closing the Assembly tab must NOT break WaffleAssemblyLive.check() or stick status at "Checking…"
+    const afterTabClose = await page.evaluate(async () => {
+      WaffleDocViews.close("assembly");
+      const res = await WaffleAssemblyLive.check({host: WaffleNavHost, isCurrent: () => true});
+      return {ok: !!(res && res.report), status: WaffleAssemblyLive.status()};
+    });
+    assert.equal(afterTabClose.ok, true, "WaffleAssemblyLive.check() succeeds after closing the Assembly tab");
+    assert.notEqual(afterTabClose.status, "Checking…", "Live status is not stuck at Checking… after closing the Assembly tab");
+    console.log("PASS 2. Draft 649 real folderOpenChild, Overview, Face, Connections, Quantities (5x), 3D + Fit/Position, Export STEP, Review Update, Undo, real Release (with Format-2 designFiles), and post-tab-close live check");
 
     // ------------------------------------------------------------------ 3. Nested product + Variants + Ribbon Cables + 3D + Release
     await page.evaluate(async ({product, folders}) => {

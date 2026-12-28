@@ -678,6 +678,6 @@ globalThis.WaffleAssemblyRelease = (() => {
     R.add(product, record);
     return {keys: [...pins.map(([key]) => key), ...(waivers !== undefined ? ["waivers"] : []), ...(frozen ? ["revision", "revisions", "revisionStore"] : []), "releases"]};
   }
-  return Object.freeze({builds: buildsOf, quantities, plan, tables, gate, models, taken, freeze, release, finish, apply});
+  return Object.freeze({builds: buildsOf, quantities, plan, tables, gate, models, taken, pinned, mergeFindings: foundIn, freeze, release, finish, apply});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAssemblyRelease;

@@ -300,7 +300,7 @@ globalThis.WaffleAssemblyUI = (() => {
     if (m0.sources.size || m0.instances.size || m0.parts.size) queueMicrotask(() => { if (!life.signal.aborted) void loader.refresh({quiet: true}); });
     return {
       tab,
-      close() { life.abort(); unsubChange?.(); unsubReplace?.(); unsubChecks?.(); listeners.clear(); reader.close(); }
+      close() { life.abort(); unsubChange?.(); unsubReplace?.(); unsubChecks?.(); listeners.clear(); G.WaffleAssemblyLive?.detachReader?.(reader); reader.close(); }
     };
   }
 

@@ -69,8 +69,8 @@ do {
     let args = CommandLine.arguments
     guard args.count == 4 else { throw FolderFailure("Expected root, manifest name and command.") }
     // chooseProjectFolder's selection, from the same call main.swift makes; ROOT is the path the user chose.
-    if args[3] == "create" || args[3] == "open" {
-        output(try FolderTransactions.chosen(URL(fileURLWithPath:args[1]), creating:args[3] == "create").selection)
+    if args[3] == "create" || args[3] == "open" || args[3] == "open-readonly" {
+        output(try FolderTransactions.chosen(URL(fileURLWithPath:args[1]), creating:args[3] == "create", readOnly:args[3] == "open-readonly").selection)
         exit(0)
     }
     let store = try FolderTransactions(root:URL(fileURLWithPath:args[1]),manifest:args[2],checkpoint:checkpoint)

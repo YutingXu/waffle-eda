@@ -173,27 +173,28 @@ namespace Waffle.Windows
             }
         }
 
-        bool TryOpenFolder(string path, int id, int generation)
+        bool TryOpenFolder(string path, int id, int generation, bool readOnly = false)
         {
             if (!(fs is IFolderPlatform native) || !path.EndsWith(".waffle", StringComparison.OrdinalIgnoreCase)) return false;
             CheckProjectSelection(path);
-            OfferFolder(path, id, true, null, generation);
+            OfferFolder(path, id, true, null, generation, readOnly: readOnly);
             return true;
         }
 
         // Only native OS selection and a successfully published archive may call this entry point.
-        internal void OfferFolder(string selection, int id, bool asFile = false, string newManifest = null, int? expectedGeneration = null, string selectedDocument = null, string memberPath = null)
+        internal void OfferFolder(string selection, int id, bool asFile = false, string newManifest = null, int? expectedGeneration = null, string selectedDocument = null, string memberPath = null, bool readOnly = false)
         {
             var native = fs as IFolderPlatform ?? throw new HostError("Folder projects are unavailable here.");
             int generation = expectedGeneration ?? pageGeneration;
             var cancellation = mediaPage.Token;
+            bool ro = readOnly && newManifest == null;
             ui.Background(() =>
             {
                 FolderProject project = null;
                 Map conflict = null;
                 try
                 {
-                    Interlocked.Exchange(ref failedProject, null)?.CloseAfterSave();
+                    if (!ro) Interlocked.Exchange(ref failedProject, null)?.CloseAfterSave();
                     if (newManifest == null) CheckProjectSelection(selection);
                     else
                     {
@@ -211,7 +212,7 @@ namespace Waffle.Windows
                         if (owner == null || owner.Manifest != selection || owner.MemberPath != memberPath)
                             throw new HostError("The selected document's project changed. Reopen it.");
                     }
-                    project = new FolderProject(native, root, name);
+                    project = new FolderProject(native, root, name, readOnly: ro);
                     if (newManifest != null)
                     {
                         if (Directory.EnumerateFileSystemEntries(root).Any()) throw new HostError("Choose an empty folder for the new project.");
@@ -220,7 +221,12 @@ namespace Waffle.Windows
                     {
                         bool detected = project.Detect();
                         if (!detected && File.Exists(Path.Combine(root, name))) throw new HostError("Choose a Waffle folder-format project manifest.");
-                        if (selectedDocument == null)
+                        if (ro)
+                        {
+                            if (project.HasActive())
+                                throw new HostError("The child project has an unfinished save and cannot be read.", "damaged");
+                        }
+                        else if (selectedDocument == null)
                         {
                             // The grant also serves the explicit conflict review, which the page opens from status.
                             try { project.Recover(); }
@@ -236,7 +242,7 @@ namespace Waffle.Windows
                         if (cancellation.IsCancellationRequested || generation != pageGeneration) { opened.Dispose(); return; }
                         try
                         {
-                            Register(opened, generation);
+                            Register(opened, generation, readOnly: ro);
                             var info = opened.Info;
                             if (conflict != null) info["status"] = conflict;
                             var file = new Map { ["name"] = selectedDocument == null ? opened.Manifest : Path.GetFileName(selectedDocument),
@@ -244,13 +250,13 @@ namespace Waffle.Windows
                             if (memberPath != null) file["memberPath"] = memberPath;
                             Reply(id, asFile ? (object)new List<object> { file } : info);
                         }
-                        catch (Exception e) { opened.Dispose(); if (asFile) ClearOpening(); Reply(id, null, Message(e)); }
+                        catch (Exception e) { opened.Dispose(); if (asFile && !ro) ClearOpening(); ReplyError(id, e); }
                     });
                 }
                 catch (Exception e)
                 {
                     project?.Dispose();
-                    ui.Main(() => { if (generation == pageGeneration) { if (asFile) ClearOpening(); Reply(id, null, Message(e)); } });
+                    ui.Main(() => { if (generation == pageGeneration) { if (asFile && !ro) ClearOpening(); ReplyError(id, e); } });
                 }
             });
         }
@@ -259,6 +265,7 @@ namespace Waffle.Windows
         {
             if (!(ui is IFolderUi dialogs) || !(fs is IFolderPlatform native)) throw new HostError("Folder projects are unavailable here.");
             string mode = Str(request, "mode"); if (mode != "open" && mode != "create") throw FolderFormat.Invalid("chooser mode");
+            bool readOnly = mode == "open" && True(request, "readOnly");
             int generation = pageGeneration;
             dialogs.PickFolder(mode == "create", root =>
             {
@@ -266,7 +273,7 @@ namespace Waffle.Windows
                 if (root == null) { Reply(id, false); return; }
                 // A new project's manifest is named after the folder the user chose, as on macOS and Linux;
                 // the page names an untitled project after it.
-                OfferFolder(root, id, false, mode == "create" ? new DirectoryInfo(root).Name + ".waffle" : null);
+                OfferFolder(root, id, false, mode == "create" ? new DirectoryInfo(root).Name + ".waffle" : null, readOnly: readOnly);
             });
         }
         void FolderAction(int id, string action, Map r)

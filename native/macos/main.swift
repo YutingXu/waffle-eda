@@ -812,8 +812,8 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     private func clearOpening() { openingProject = false; openingProjectPath = nil }
     /// A refused open. Its reason reaches the page first; then the opening state ends and a file queued behind it
     /// opens, since the page sends no finishedOpening for files it was never handed.
-    private func refuseOpen(_ id: Int, _ message: String, opening: Bool = true) {
-        reply(id, error: message)
+    private func refuseOpen(_ id: Int, _ message: String, opening: Bool = true, code: String? = nil) {
+        reply(id, code != nil ? ["code": code!] : NSNull(), error: message)
         guard opening else { return }
         let queued = openingProject && !incoming.isEmpty
         clearOpening()
@@ -2500,21 +2500,24 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
 
     /// Used by File > Open, Finder, archive extraction, and an explicitly selected new folder.
     /// The renderer adopts the grant only after it validates its requested visible document.
-    func offerFolder(_ url: URL, id: Int, asFile: Bool, creating: Bool = false, memberPath: String? = nil) {
+    func offerFolder(_ url: URL, id: Int, asFile: Bool, creating: Bool = false, memberPath: String? = nil, readOnly: Bool = false) {
+        let ro = readOnly && !creating
         folderQueue.async { [self] in
             do {
                 if !creating { try ProjectFileType.checkSelection(url) }
-                let (store, selected) = try FolderTransactions.chosen(url, creating:creating)
+                let (store, selected) = try FolderTransactions.chosen(url, creating:creating, readOnly:ro)
                 let name = store.manifest
                 guard self.folders.count < 8 else { throw FolderFailure("Close a project before choosing another folder.") }
                 let grant = store.grant
                 self.folders[grant] = store
-                self.folderWatches[grant] = FolderWatch(url:store.rootURL,queue:self.folderQueue) { [weak self] paths,overflow in
-                    guard let self = self, let current = self.folders[grant] else { return }
-                    let paths = current.externalChanges(paths)
-                    guard overflow || !paths.isEmpty else { return }
-                    self.folderEventSequence += 1
-                    self.sendFolderEvent(["type":"folderChanged","grant":grant,"seq":self.folderEventSequence,"paths":paths,"overflow":overflow])
+                if !ro {
+                    self.folderWatches[grant] = FolderWatch(url:store.rootURL,queue:self.folderQueue) { [weak self] paths,overflow in
+                        guard let self = self, let current = self.folders[grant] else { return }
+                        let paths = current.externalChanges(paths)
+                        guard overflow || !paths.isEmpty else { return }
+                        self.folderEventSequence += 1
+                        self.sendFolderEvent(["type":"folderChanged","grant":grant,"seq":self.folderEventSequence,"paths":paths,"overflow":overflow])
+                    }
                 }
                 DispatchQueue.main.async {
                     guard self.currentRequest(id) else {
@@ -2530,7 +2533,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             } catch {
                 DispatchQueue.main.async {
                     guard self.currentRequest(id) else { return }
-                    self.refuseOpen(id, error.localizedDescription, opening: asFile)
+                    self.refuseOpen(id, error.localizedDescription, opening: asFile && !ro, code: (error as? FolderFailure)?.code)
                 }
             }
         }
@@ -2791,6 +2794,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
 
     private func chooseProjectFolder(_ id: Int, _ request: [String:Any]) {
         if request["mode"] as? String == "open" {
+            let readOnly = request["readOnly"] as? Bool == true
             let panel = NSOpenPanel()
             panel.title = "Open Waffle Project"
             panel.canChooseFiles = true; panel.canChooseDirectories = true
@@ -2799,7 +2803,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             panel.beginSheetModal(for:window) { response in
                 guard self.currentRequest(id) else { return }
                 guard response == .OK, let url = panel.url else { self.reply(id,false); return }
-                self.offerFolder(url,id:id,asFile:false)
+                self.offerFolder(url,id:id,asFile:false,readOnly:readOnly)
             }
             return
         }
@@ -3260,7 +3264,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         readFiles(urls, id: id, opening: opensDesign)
     }
 
-    private func readFiles(_ urls: [URL], id: Int, opening: Bool = false, picking: Bool = false, library: Bool = false, detached: Bool = false, expectedKey: String? = nil, operation: String? = nil) {
+    private func readFiles(_ urls: [URL], id: Int, opening: Bool = false, picking: Bool = false, library: Bool = false, detached: Bool = false, expectedKey: String? = nil, operation: String? = nil, readOnly: Bool = false) {
         do { try urls.forEach(ProjectFileType.checkSelection) } catch { refuseOpen(id, error.localizedDescription, opening: opening); return }
         if !picking, !urls.isEmpty, urls.allSatisfy(ProjectFileType.documentName) {
             let grant = detached ? visibleFolder?.grant : nil
@@ -3282,7 +3286,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         }
         if urls.count == 1, let url = urls.first, Self.isFolder(url) || (try? FolderTransactions.isManifest(url)) == true ||
             (url.pathExtension.lowercased() == "waffle" && !FileManager.default.fileExists(atPath:url.path) && (try? FolderTransactions(root:url.deletingLastPathComponent(),manifest:url.lastPathComponent).isSelectedManifest()) == true) {
-            offerFolder(url,id:id,asFile:true)
+            offerFolder(url,id:id,asFile:true,readOnly:readOnly)
             return
         }
         if urls.contains(where:ProjectFileType.projectName) {
@@ -3982,7 +3986,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             do {
                 let paths = [try recent.allowed(request["path"])]
                 if request["activate"] as? Bool == true { openDesignFiles(paths, id: id) }
-                else { readFiles(paths, id: id) }
+                else { readFiles(paths, id: id, readOnly: request["readOnly"] as? Bool == true) }
             }
             catch { reply(id, error: error.localizedDescription) }
         case "chooseLibraryFolder":

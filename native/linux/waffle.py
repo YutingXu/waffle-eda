@@ -1203,9 +1203,9 @@ class ProjectOpen:
         self.opening_path = None
         self.opening = False
 
-    def recent(self, entries, value, activate):
+    def recent(self, entries, value, activate, read_only=False):
         paths = [entries.allowed(value)]
-        return self.open(paths) if activate else self.read_files(paths, background=True)
+        return self.open(paths) if activate else self.read_files(paths, background=True, read_only=read_only)
 
 
 class SaveToClose:
@@ -2011,17 +2011,18 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         except Exception:
             pass  # the desktop's recent list is a convenience
 
-    def read_projects(paths, background=False):
+    def read_projects(paths, background=False, read_only=False):
         nonlocal folder_pending, picked_history
         check_open_selection(paths)
         candidates = [p for p in paths if Path(p).is_dir() or Path(p).suffix.lower() == ".waffle"]
         if candidates:
             if len(paths) != 1:
                 raise HostError("Open one Waffle project folder at a time.")
-            root = folder_project.open_selected(candidates[0])
-            selection = grant_folder(root)
-            folder_pending = selection["grant"]
-            if not background and project_open.opening:
+            root = folder_project.open_selected(candidates[0], read_only=read_only)
+            selection = grant_folder(root, read_only=read_only)
+            if not read_only:
+                folder_pending = selection["grant"]
+            if not background and not read_only and project_open.opening:
                 project_open.opening_path = (root.directory / root.manifest).resolve()
             return [{"name": root.manifest, "folderProject": selection}]
         if any(not TRANSLATORS.accepts(p) for p in paths):
@@ -2377,7 +2378,8 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             panel.destroy()
         if selected is None:
             return False
-        return grant_folder(folder_project.chosen(selected, creating))
+        read_only = (not creating) and request.get("readOnly") is True
+        return grant_folder(folder_project.chosen(selected, creating, read_only=read_only), read_only=read_only)
 
     def notebook_action(action, request):
         def finished(value=None, error=None):
@@ -3337,7 +3339,8 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                 folder_queue.submit(answer, request_id, match_recent)
                 return
             elif action == "openRecent":
-                value = project_open.recent(recent, request.get("path"), request.get("activate") is True)
+                value = project_open.recent(recent, request.get("path"), request.get("activate") is True,
+                                            read_only=request.get("readOnly") is True)
             elif action in ("chooseLibraryFolder", "libraryFolderList", "libraryFolderRead", "libraryFolderWrite", "forgetLibraryFolder"):
                 request_id, grant = request["id"], request.get("grant")
                 if action == "chooseLibraryFolder":

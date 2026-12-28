@@ -687,7 +687,7 @@ namespace Waffle.Windows
                 }
                 case "openRecent":
                     var allowed = new List<string> { Recent.Allowed(request.ContainsKey("path") ? request["path"] : null) };
-                    if (True(request, "activate")) OpenDesignFiles(allowed, id); else ReadFiles(allowed, id, false, false);
+                    if (True(request, "activate")) OpenDesignFiles(allowed, id); else ReadFiles(allowed, id, false, false, readOnly: True(request, "readOnly"));
                     return;
                 case "readFile":
                 {
@@ -811,7 +811,7 @@ namespace Waffle.Windows
             }
         }
 
-        void ReadFiles(IList<string> paths, int id, bool picking, bool library, bool opening = false, bool detached = false, string expectedKey = null, string operation = null)
+        void ReadFiles(IList<string> paths, int id, bool picking, bool library, bool opening = false, bool detached = false, string expectedKey = null, string operation = null, bool readOnly = false)
         {
             int generation = pageGeneration;
             var copyTarget = detached ? adoptedFolder : null;
@@ -823,7 +823,7 @@ namespace Waffle.Windows
                 KeyValuePair<string, string>? history = null;
                 try
                 {
-                    if (paths.Count == 1 && Policy.IsProjectExtension(Policy.Extension(paths[0])) && TryOpenFolder(paths[0], id, generation)) return;
+                    if (paths.Count == 1 && Policy.IsProjectExtension(Policy.Extension(paths[0])) && TryOpenFolder(paths[0], id, generation, readOnly)) return;
                     if (opening && !detached && paths.Count == 1 && Policy.NativeDocument(paths[0]) &&
                         TryOfferNativeDocument(paths[0], id, generation)) return;
                     foreach (var path in paths) CheckProjectSelection(path);

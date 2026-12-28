@@ -262,31 +262,40 @@ globalThis.WaffleAssembly = (() => {
   // so its answer stays with its design for as long as the children are the very same ones.
   const heard = new WeakMap();
   const moduleLabelOf = (m, spot) => m.title + (spot?.revision && spot.revision !== "working" && spot.revision.letter ? " Rev " + spot.revision.letter : "");
-  function ownFindings(m, given, label) {
+  function ownFindings(m, given, label, stack, cycleState) {
     const {design, variant, folder, frozen} = m, id = variant?.id ?? null;
+    if (stack.has(design.id)) {
+      if (cycleState) cycleState.hit = true;
+      return new Map();
+    }
     const make = () => {
+      const nextStack = new Set(stack);
+      nextStack.add(design.id);
+      const localCycle = {hit: false};
       const subView = open(design, given, {variant: id, folder, frozen});
-      const list = folded(subView, reported(subView).findings);
+      const list = folded(subView, reported(subView).findings, true, nextStack, localCycle);
+      if (localCycle.hit && cycleState) cycleState.hit = true;
       const carried = G.WaffleAssemblyFindings?.carriedMap(design, label, list) || new Map();
-      return new Map(list.map(f => [f.key, {severity: f.severity, reason: f.reason, text: f.text, meta: f.meta, ...(carried.has(f.key) ? {carried: carried.get(f.key)} : f.carried ? {carried: f.carried} : {})}]));
+      return {hitCycle: localCycle.hit, map: new Map(list.map(f => [f.key, {severity: f.severity, reason: f.reason, text: f.text, meta: f.meta, ...(carried.has(f.key) ? {carried: carried.get(f.key)} : f.carried ? {carried: f.carried} : {})}]))};
     };
-    if (!frozen) return make();
+    if (!frozen) return make().map;
     const slot = add(heard, design, () => new Map()), tag = JSON.stringify([id, folder, label]), kids = [...given].flat(), had = slot.get(tag);
     if (had?.kids.length === kids.length && kids.every((x, i) => x === had.kids[i])) return had.made;
-    const made = make();
-    slot.set(tag, {kids, made});
-    return made;
+    const {hitCycle, map} = make();
+    if (!hitCycle) slot.set(tag, {kids, made: map});
+    return map;
   }
   // Findings that a product inside has in its own report belong to it, the deepest one that has them. Each is told once, with its places.
   // own false: of the positions, where what two boards of one product do to each other is always the matter of that product.
-  function folded({modules, flat: f}, findings, own = true) {
+  function folded({modules, flat: f}, findings, own = true, stack = new Set([f.product.id]), cycleState = null) {
     if (!modules.size) return findings;
     const tags = new Map(), reports = new Map(), out = [], told = new Map(), strings = v => Array.isArray(v) ? v.flatMap(strings) : typeof v === "string" ? [v] : [];
     for (const [path, {key}] of modules) add(tags, key, () => []).push(path);
-    const reportOf = (m, path) => add(reports, m.key + " " + (m.variant?.id ?? ""), () => ownFindings(m, f.given, moduleLabelOf(m, f.model.places.get(path))));
+    const reportOf = (m, path) => add(reports, m.key + " " + (m.variant?.id ?? ""), () => ownFindings(m, f.given, moduleLabelOf(m, f.model.places.get(path)), stack, cycleState));
     const inside = (v, path, key) => Array.isArray(v) ? v.map(x => inside(x, path, key)) : typeof v !== "string" ? v : v.startsWith(path + "/") ? v.slice(path.length + 1) : v.startsWith(key + "/") ? v.slice(key.length + 1) : v;
     const stripMeta = (v, path, key) => v == null || typeof v !== "object" ? inside(v, path, key) : Array.isArray(v) ? v.map(x => stripMeta(x, path, key)) : Object.fromEntries(Object.entries(v).map(([k, val]) => [k, stripMeta(val, path, key)]));
     for (const finding of findings) {
+      if (own && finding.reason === "circle" && stack.size > 1) { out.push(finding); continue; }
       const key = JSON.parse(finding.key), at = new Set(), all = strings(key.slice(1));
       for (const s of all) {
         for (let i = s.indexOf("/"); i > 0; i = s.indexOf("/", i + 1)) if (modules.has(s.slice(0, i))) at.add(s.slice(0, i));

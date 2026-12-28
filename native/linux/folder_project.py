@@ -760,11 +760,17 @@ def create_selected(path):
         os.close(fd)
 
 
-def open_selected(path):
+def open_selected(path, *, read_only=False):
     """The project chosen in the Open dialog, with any committed save finished first, as macOS and Windows
     do. A save that cannot finish stays in its journal and reaches the page as the selection's status, so
-    the page can offer conflict review before it reads."""
+    the page can offer conflict review before it reads. When read_only is True, recovery is never run and
+    an unfinished active journal is rejected as damaged without writing to the folder."""
     root = RootFolder.selected(path)
+    if read_only:
+        if root._active() is not None:
+            root.close()
+            raise FolderError("The child project has an unfinished save and cannot be read.", code="damaged")
+        return root
     try:
         root.recover()
     except (OSError, ValueError):
@@ -774,10 +780,10 @@ def open_selected(path):
     return root
 
 
-def chosen(path, creating):
+def chosen(path, creating, *, read_only=False):
     """The project folder the user chose in chooseProjectFolder's dialog. Creating makes that folder and names the
     manifest after it: the page's suggested name only fills the dialog, so it is not a parameter."""
-    return create_selected(path) if creating else open_selected(path)
+    return create_selected(path) if creating else open_selected(path, read_only=read_only)
 
 
 def read_stream(fd, limit, collect=False):

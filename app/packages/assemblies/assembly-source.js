@@ -260,16 +260,23 @@ globalThis.WaffleAssemblySource = (() => {
     };
   }
 
-  async function tryChildGrant(native, grant, relPath, projectId, checkAlive, visit) {
+  const CHILD_REFUSALS = new Set(["damaged", "newer-format", "wrong-project", "own-project", "no-access"]);
+
+  async function tryChildGrant(native, grant, relPath, projectId, checkAlive, visit, noteMismatch) {
     const tries = [relPath];
     if (relPath.endsWith(".waffle") && relPath.includes("/")) tries.push(folderOf(relPath));
     for (const candidatePath of tries) {
       let folder;
       try {
         folder = await native.folderOpenChild({grant, path: candidatePath, projectId});
-      } catch (error) { /* silent: probe. Path may not exist or be refused; fall through to next path/source. */
+      } catch (error) { /* silent: probe. Path may not exist or be refused; preserve structured refusals without falling through. */
         checkAlive();
         if (error?.name === "AbortError" || error?.cancelled) throw error;
+        if (CHILD_REFUSALS.has(error?.code)) {
+          const refused = {reason: error.code, text: error.message};
+          noteMismatch?.(refused);
+          return {refused};
+        }
         continue;
       }
       try {
@@ -305,7 +312,7 @@ globalThis.WaffleAssemblySource = (() => {
     if (locator.kind === "recent" || locator.kind === "located") {
       if (!native.openRecent) return null;
       let candidate;
-      try { [candidate] = await native.openRecent(locator.kind === "recent" ? locator.row : {path: locator.path}) || []; }
+      try { [candidate] = await native.openRecent(locator.kind === "recent" ? locator.row : {path: locator.path}, {readOnly: true}) || []; }
       catch { checkAlive(); return null; } // silent: probe
       const folder = candidate?.folderProject;
       try {
@@ -345,7 +352,7 @@ globalThis.WaffleAssemblySource = (() => {
     }
 
     if (!native) {
-      return bestMismatch || {reason: "no-access", text: (need.project.name || "This board") + " is in a folder that is not open here."};
+      return bestMismatch || {reason: "no-access", text: ""};
     }
 
     // 2. Inside the product folder via folderOpenChild.
@@ -358,9 +365,11 @@ globalThis.WaffleAssemblySource = (() => {
             const got = await readFolderChild(native, folder, need, {compare, release, checkAlive});
             if (got.payload) return {...got, locator: {kind: "child", parentGrant, relPath: usedPath, projectId}};
             noteMismatch(got.mismatch);
+            if (got.mismatch && (got.mismatch.reason === "damaged" || got.mismatch.reason === "newer-format")) return {refused: got.mismatch};
             return null;
-          });
-          if (hit) return hit;
+          }, noteMismatch);
+          if (hit?.payload) return hit;
+          if (hit?.refused) return hit.refused;
         }
       }
     }
@@ -371,8 +380,13 @@ globalThis.WaffleAssemblySource = (() => {
     if (native.openRecent) {
       for (const entry of getLocated(projectId)) {
         let candidate;
-        try { [candidate] = await native.openRecent({path: entry.path}) || []; }
-        catch (error) { /* silent: probe */ checkAlive(); if (error?.name === "AbortError") throw error; continue; }
+        try { [candidate] = await native.openRecent({path: entry.path}, {readOnly: true}) || []; }
+        catch (error) { /* silent: probe */
+          checkAlive();
+          if (error?.name === "AbortError" || error?.cancelled) throw error;
+          if (error?.code === "damaged" || error?.code === "newer-format") noteMismatch({reason: error.code, text: error.message});
+          continue;
+        }
         const folder = candidate?.folderProject;
         try {
           checkAlive();
@@ -387,14 +401,14 @@ globalThis.WaffleAssemblySource = (() => {
       }
     }
 
-    // 4. Recent projects by ID (WaffleLinksDesktop.searchRecentById without beta switch and without activate).
+    // 4. Recent projects by ID (WaffleLinksDesktop.searchRecentById without beta switch, without activate, and strictly readOnly).
     const recentHit = await LD.searchRecentById(native, projectId, async (candidate, row) => {
       checkAlive();
       const got = await readFolderChild(native, candidate.folderProject, need, {compare, release, checkAlive});
       if (got.payload) return {...got, locator: {kind: "recent", row, projectId}};
       noteMismatch(got.mismatch);
       return null;
-    });
+    }, {readOnly: true, onError: error => { if (error?.code === "damaged" || error?.code === "newer-format") noteMismatch({reason: error.code, text: error.message}); }});
     checkAlive();
     if (recentHit) return recentHit;
 
@@ -664,7 +678,7 @@ globalThis.WaffleAssemblySource = (() => {
     };
     if (choice?.choose) {
       if (!native?.chooseProjectFolder) throw Error("Choosing a folder is only available in the desktop app.");
-      const folder = await native.chooseProjectFolder({mode: "open"});
+      const folder = await native.chooseProjectFolder({mode: "open", readOnly: true});
       if (!folder) return null;
       try {
         checkAlive();
@@ -680,7 +694,7 @@ globalThis.WaffleAssemblySource = (() => {
     const target = choice?.project;
     if (!target) return null;
     const got = await findAndReadChild(ctx.host, {project: {id: target.id, name: target.name || "", path: target.path || ""}, revision}, {compare: false, release: false, checkAlive});
-    if (!got.payload) throw Error(got.text || "The project could not be read.");
+    if (!got.payload) throw Error(got.text || (got.reason ? G.WaffleAssemblyTree.refusal(target.name || "The project", {reason: got.reason}) : "The project could not be read."));
     return sendOffer(got, target.path || "");
   }
 
@@ -692,7 +706,7 @@ globalThis.WaffleAssemblySource = (() => {
     const row = typeof source === "string" ? G.WaffleAssembly.read(ctx.host.project()).sources.get(source) : source;
     const projectId = row?.project?.id ?? row?.projectId;
     if (!projectId) throw Error("Choose a board source to locate.");
-    const folder = await native.chooseProjectFolder({mode: "open"});
+    const folder = await native.chooseProjectFolder({mode: "open", readOnly: true});
     if (!folder) return null;
     try {
       checkAlive();
@@ -787,6 +801,7 @@ globalThis.WaffleAssemblySource = (() => {
       locate: (source, opts) => locateSource(ctx, source, opts),
       models: (product, opts) => loadModels(ctx, product, opts),
       show: (source, opts) => showSource(host, source, opts),
+      get closed() { return ctx.closed; },
       close() { ctx.closed = true; ctx.loaded.clear(); ctx.jobs.close(); }
     });
   }

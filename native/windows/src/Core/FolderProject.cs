@@ -346,6 +346,15 @@ namespace Waffle.Windows
             state = e is FolderConflict ? "conflict" : "recoveryPending";
         }
         void CheckOpen() { if (closing) throw new HostError("The folder project has closed."); }
+        internal bool HasActive()
+        {
+            lock (gate)
+            {
+                CheckOpen();
+                using (var reader = disk.Barrier(false))
+                    return disk.Spelling(disk.Active) != null;
+            }
+        }
         internal void Recover()
         {
             lock (gate)

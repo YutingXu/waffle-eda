@@ -101,9 +101,18 @@ globalThis.WaffleAssemblyLive = (() => {
     K.clear("project", "assembly-space");
   }
 
+  function detachReader(reader) {
+    if (reader && state.reader === reader) {
+      state.reader = null;
+      state.ownsReader = false;
+      state.loadedStamp = null;
+    }
+  }
+
   function ensureReader(project, externalReader) {
     if (state.project !== project) reset(project);
-    if (externalReader && externalReader !== state.reader) {
+    if (state.reader?.closed) releaseReader();
+    if (externalReader && !externalReader.closed && externalReader !== state.reader) {
       releaseReader();
       state.reader = externalReader;
       state.ownsReader = false;
@@ -192,17 +201,21 @@ globalThis.WaffleAssemblyLive = (() => {
 
   async function runContactsPass(project, reader) {
     const product = Jobs.given(project), srcStamp = sourcesKey(project), stamp = assemblyStamp(project);
-    if (state.loadedStamp !== srcStamp) {
-      state.reading = true;
-      K.publish("project", "assembly", state.contactsRaw, AF.finding, {reading: true});
-      await reader.load(product);
-      state.loadedStamp = srcStamp;
+    try {
+      if (state.loadedStamp !== srcStamp) {
+        state.reading = true;
+        K.publish("project", "assembly", state.contactsRaw, AF.finding, {reading: true});
+        await reader.load(product);
+        state.loadedStamp = srcStamp;
+        state.reading = false;
+      }
+      state.checkingContacts = true;
+      const ans = await reader.ask("assembly.report", {product, variant: activeVariantId(project)});
+      return {ans, stamp};
+    } finally {
       state.reading = false;
+      state.checkingContacts = false;
     }
-    state.checkingContacts = true;
-    const ans = await reader.ask("assembly.report", {product, variant: activeVariantId(project)});
-    state.checkingContacts = false;
-    return {ans, stamp};
   }
 
   async function runSpacePass(project, reader) {
@@ -211,13 +224,16 @@ globalThis.WaffleAssemblyLive = (() => {
       publishNoPoses(project, stamp);
       return {fit: null, stamp};
     }
-    state.checkingSpace = true;
-    K.publish("project", "assembly-space", state.spaceRaw, AF.finding, {checking: true});
-    const variant = activeVariantId(project);
-    if (typeof reader.models === "function") await reader.models(product, {use: "shape", variant});
-    const fit = await reader.ask("assembly.clearance", {product, variant});
-    state.checkingSpace = false;
-    return {fit, stamp};
+    try {
+      state.checkingSpace = true;
+      K.publish("project", "assembly-space", state.spaceRaw, AF.finding, {checking: true});
+      const variant = activeVariantId(project);
+      if (typeof reader.models === "function") await reader.models(product, {use: "shape", variant});
+      const fit = await reader.ask("assembly.clearance", {product, variant});
+      return {fit, stamp};
+    } finally {
+      state.checkingSpace = false;
+    }
   }
 
   // Narrow scheduler boundary (WaffleChecks.scheduler today; portable to WaffleFollow.client when it lands).
@@ -439,6 +455,6 @@ globalThis.WaffleAssemblyLive = (() => {
     })
   });
 
-  return Object.freeze({check, publish, open, status, note, reset, resolveTarget});
+  return Object.freeze({check, publish, open, status, note, reset, detachReader, resolveTarget});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAssemblyLive;

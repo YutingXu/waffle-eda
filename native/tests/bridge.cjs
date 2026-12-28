@@ -288,11 +288,15 @@ async function main() {
   reply([{name:"B.waffle",path:"/design/B.waffle",openedAt:2}]);
   assert.equal((await metadata)[0].path,"/design/B.waffle");
   const reopened=host.openRecent({path:"/design/A.waffle"});
-  assert.equal(calls.at(-1).action,"openRecent");assert.equal(calls.at(-1).path,"/design/A.waffle");
+  assert.equal(calls.at(-1).action,"openRecent");assert.equal(calls.at(-1).path,"/design/A.waffle");assert.equal("readOnly" in calls.at(-1),false);
   reply([{name:"A.waffle",folderProject:{...descriptor,grant:"recent-A"}}]);
   const [again]=await reopened;const recentAdopt=host.folderAdopt({grant:again.folderProject.grant});
   assert.equal(calls.at(-1).action,"folderAdopt");assert.equal(calls.at(-1).grant,"recent-A");reply(true);
   await recentAdopt;assert.equal(host.folderGitGrant,"recent-A");
+  const roRecent=host.openRecent({path:"/design/B.waffle"},{readOnly:true});
+  assert.equal(calls.at(-1).action,"openRecent");assert.equal(calls.at(-1).path,"/design/B.waffle");assert.equal(calls.at(-1).activate,false);assert.equal(calls.at(-1).readOnly,true);
+  reply([{name:"B.waffle",folderProject:{...descriptor,grant:"recent-B"}}]);
+  await roRecent;
   // Library sources: picked files carry their path; readFile sends only absolute paths.
   await assert.rejects(host.readFile("../parts.atrlib"),/library file path/);
   await assert.rejects(host.readFile({path:"/x"}),/library file path/);

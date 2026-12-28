@@ -652,36 +652,57 @@ globalThis.WaffleAssemblyDialogs = (() => {
     }
     // Apply takes + draft waivers BEFORE freeze() so Store.matchesDesign & designHash match 100% (findings.md §5).
     const draftCopy = G.Waffle.clone(host.project()), byKey = new Map();
-    for (const f of tab.state.findings?.active || []) byKey.set(f.key, f);
     if (isDraft && keyReasons.size) {
-      const AF = G.WaffleAssemblyFindings;
-      const addRaw = list => { for (const r of list || []) { const v = AF?.finding(r); if (v && !byKey.has(v.key)) byKey.set(v.key, v); } };
-      for (const f of [...(fitData.fit || []), ...(fitData.baseFit ? [fitData.baseFit] : [])]) addRaw(f?.findings);
-      if ([...keyReasons.keys()].some(k => !byKey.has(k))) {
-        const builds = Array.isArray(bArg) ? bArg : [{variant: null, quantity: bArg}];
-        const variantIds = [...new Set([...builds.map(b => b.variant ?? null), null])];
-        for (const vid of variantIds) {
-          const rep = await tab.reader.ask("assembly.report", {product: tab.given(), variant: vid}, {signal: tab.signal});
-          addRaw(rep?.report?.findings);
-        }
+      const builds = Array.isArray(bArg) ? bArg : [{variant: null, quantity: bArg}];
+      const builtIds = new Set(builds.map(b => b.variant ?? null));
+      const allVariantIds = G.Waffle.variants.list(draftCopy).map(v => v.id);
+      const lists = [];
+      for (const vid of [...new Set([...builds.map(b => b.variant ?? null), null])]) {
+        const rep = await tab.reader.ask("assembly.report", {product: tab.given(), variant: vid}, {signal: tab.signal});
+        lists.push([vid ?? "Base design", rep?.report?.findings || [], new Map()]);
+      }
+      for (const vid of allVariantIds) {
+        if (builtIds.has(vid)) continue;
+        const rep = await tab.reader.ask("assembly.report", {product: tab.given(), variant: vid}, {signal: tab.signal});
+        const pinOnly = (rep?.report?.findings || []).filter(f => f.kind === "child-obsolete");
+        if (pinOnly.length) lists.push([vid, pinOnly, new Map()]);
+      }
+      for (const f of [...(fitData.fit || []), ...(fitData.baseFit ? [fitData.baseFit] : [])]) {
+        if (f?.findings?.length) lists.push(["fit", f.findings, new Map()]);
       }
       if (!session()) throw Error("This product changed while preparing waivers.");
+      const merged = typeof Rel.mergeFindings === "function" ? Rel.mergeFindings(lists) : [];
+      for (const {v} of merged) {
+        if (!v) continue;
+        let bucket = byKey.get(v.key);
+        if (!bucket) byKey.set(v.key, bucket = []);
+        bucket.push(v);
+      }
     }
     let draftWaiversApplied = false;
     if (isDraft && keyReasons.size) {
       for (const [key, reason] of keyReasons) {
-        const finding = byKey.get(key);
-        if (finding && !finding.final && finding.places?.length && finding.places.every(p => G.WaffleWaivers.placed(draftCopy, p))) {
-          G.WaffleWaivers.waive(draftCopy, finding, {holds: finding.measure ? "while-not-worse" : "until-changed", note: reason});
-          draftWaiversApplied = true;
+        for (const finding of byKey.get(key) || []) {
+          if (finding && !finding.final && finding.places?.length && finding.places.every(p => G.WaffleWaivers.placed(draftCopy, p))) {
+            G.WaffleWaivers.waive(draftCopy, finding, {holds: finding.measure ? "while-not-worse" : "until-changed", note: reason, date});
+            draftWaiversApplied = true;
+          }
         }
       }
     }
     let frozen = null;
     if (freezeOpt.on && isDraft) {
-      const files = typeof host.designFiles === "function" ? await host.designFiles() : null;
+      const takes = ladder.takes || [];
+      const pinnedCopy = takes.length && typeof Rel.pinned === "function" ? Rel.pinned(draftCopy, takes) : draftCopy;
+      const override = {};
+      if (draftWaiversApplied) override.waivers = draftCopy.waivers;
+      for (const {source} of takes) {
+        const rowKey = "assembly." + source;
+        if (pinnedCopy[rowKey] !== undefined) override[rowKey] = pinnedCopy[rowKey];
+      }
+      const files = typeof host.designFiles === "function" ? await host.designFiles(override) : null;
       if (!session()) throw Error("This product changed before freezing.");
-      frozen = Rel.freeze(draftCopy, ladder.takes || [], {letter: freezeOpt.letter, notes: freezeOpt.notes, ...(files && {files}), date});
+      frozen = Rel.freeze(draftCopy, takes, {letter: freezeOpt.letter, notes: freezeOpt.notes, ...(files && {files}), date});
     }
     const made = await tab.reader.ask("assembly.release", {
       product: G.WaffleRevisionRecord.withoutSnapshotData(draftCopy),
@@ -701,8 +722,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
           const mergedEdit = draftWaiversApplied && edit.waivers === undefined ? {...edit, waivers: draftCopy.waivers} : edit;
           keys = Rel.apply(host.project(), mergedEdit).keys;
         };
-        if (frozen) G.Waffle.editOrThrow(host, runEdit, "Release " + made.name, () => [{fields: keys}]);
-        else G.WaffleRevisionRecord.allow(() => G.Waffle.editOrThrow(host, runEdit, "Release " + made.name, () => [{fields: keys}]), host.project());
+        G.WaffleRevisionRecord.allow(() => G.Waffle.editOrThrow(host, runEdit, "Release " + made.name, () => [{fields: keys}]), host.project());
       }
     });
     host.info(t("assembly.dlg.release_done", {name: made.name}));
@@ -722,7 +742,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
     } else counts.set(null, typeof tab.state.build === "number" ? tab.state.build : 1);
 
     let includeBase = hasVs && (counts.get(null) || 0) > 0, gateRows = [], fitData = {fit: undefined, baseFit: undefined}, dlg = null, released = false, checking = true;
-    const reasons = new Map(), isDraft = G.WaffleRevisionRecord.isDraft(G.WaffleRevisionRecord.working(product0));
+    const reasons = new Map(), isDraft = !G.WaffleRevisionRecord.locked(product0);
     const freezeOpt = {on: !!isDraft, letter: product0.revision?.letter || "A", notes: ""};
     const currentBuildArg = () => hasVs ? [...vs.filter(v => (counts.get(v.id) || 0) > 0).map(v => ({variant: v.id, quantity: counts.get(v.id)})), ...(includeBase ? [{variant: null, quantity: Math.max(1, counts.get(null) || 1)}] : [])] : Math.max(1, counts.get(null) || 1);
     const leftCol = K.el("div", "asm-dlg-col"), rightCol = K.el("div", "asm-dlg-col"), wrap = K.el("div", "asm-dlg-two");

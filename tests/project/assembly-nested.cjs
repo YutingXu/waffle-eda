@@ -276,4 +276,38 @@ const place = (r, path) => r.tree.find(t => t.path === path), row = (p, id) => p
   assert.equal(f1.text, f2.text, "cable-loose warning is invariant to row.plugs array order");
   assert.match(f1.text, /Power board, Module 1 are not\..*with no board at either end\./);
 }
+// ---- Regression: cyclic nested products (A -> B -> A, A -> B -> C -> A, Top -> B -> C -> B) never stack-overflow report()
+{
+  const modA = A.project("CycleA"), modB = A.project("CycleB"), modC = A.project("CycleC"), topP = A.project("CycleTop");
+  const aboutOf = p => ({id: p.id, path: p.name + "/" + p.name + ".waffle"});
+  S.edit(modA, {op: "add_board", name: "CycleB", project: aboutOf(modB), pcb: null, revision: "working", variant: null});
+  S.edit(modB, {op: "add_board", name: "CycleA", project: aboutOf(modA), pcb: null, revision: "working", variant: null});
+  const map2 = new Map([
+    [T.keyOf({project: aboutOf(modB), revision: "working"}), {owner: modB}],
+    [T.keyOf({project: aboutOf(modA), revision: "working"}, "CycleB/"), {owner: modA}],
+    [T.keyOf({project: aboutOf(modA), revision: "working"}), {owner: modA}],
+    [T.keyOf({project: aboutOf(modB), revision: "working"}, "CycleA/"), {owner: modB}]
+  ]);
+  const rep2 = S.report(modA, map2, {variant: null});
+  assert.equal(rep2.complete, false);
+  const circle2 = rep2.findings.find(f => f.kind === "child-unavailable" && f.reason === "circle");
+  assert.ok(circle2, "2-product cycle reports clean circle finding without RangeError");
+  assert.match(circle2.text, /CycleA contains CycleB contains CycleA/);
+
+  // 3-product cycle: Top -> B -> C -> B (sub-cycle folded cleanly without stack overflow)
+  const subB = A.project("SubB"), subC = A.project("SubC");
+  S.edit(topP, {op: "add_board", name: "SubB", project: aboutOf(subB), pcb: null, revision: "working", variant: null});
+  S.edit(subB, {op: "add_board", name: "SubC", project: aboutOf(subC), pcb: null, revision: "working", variant: null});
+  S.edit(subC, {op: "add_board", name: "SubB", project: aboutOf(subB), pcb: null, revision: "working", variant: null});
+  const map3 = new Map([
+    [T.keyOf({project: aboutOf(subB), revision: "working"}), {owner: subB}],
+    [T.keyOf({project: aboutOf(subC), revision: "working"}, "SubB/"), {owner: subC}],
+    [T.keyOf({project: aboutOf(subC), revision: "working"}), {owner: subC}],
+    [T.keyOf({project: aboutOf(subB), revision: "working"}, "SubC/"), {owner: subB}],
+    [T.keyOf({project: aboutOf(subB), revision: "working"}, "SubB/SubC/"), {owner: subB}]
+  ]);
+  const rep3 = S.report(topP, map3, {variant: null});
+  assert.equal(rep3.complete, false);
+  assert.ok(rep3.findings.some(f => f.kind === "child-unavailable" && f.reason === "circle"), "3-product sub-cycle reports clean circle finding without RangeError");
+}
 console.log("assembly-nested: ok");

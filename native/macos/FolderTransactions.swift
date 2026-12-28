@@ -1204,10 +1204,10 @@ final class FolderTransactions {
     private var lastMembership: (stat, [String:Member])?
     // All calls on an instance run on the host's serial folder queue. Different
     // instances and processes coordinate through the same stable project lock.
-    init(root: URL, manifest: String, checkpoint: @escaping Checkpoint = { _,_ in }) throws {
+    init(root: URL, manifest: String, readOnly: Bool = false, checkpoint: @escaping Checkpoint = { _,_ in }) throws {
         let parts = try portableParts(manifest)
         guard parts.count == 1, !manifest.hasPrefix("."), manifest.hasSuffix(".waffle") else { throw folderBad }
-        self.manifest = manifest; tree = try BoundTree(root); rootURL = tree.url; point = checkpoint; readOnly = false
+        self.manifest = manifest; tree = try BoundTree(root); rootURL = tree.url; point = checkpoint; self.readOnly = readOnly
     }
     private init(boundTree: BoundTree, manifest: String, projectID: String, readOnly: Bool, checkpoint: @escaping Checkpoint = { _,_ in }) throws {
         let parts = try portableParts(manifest)
@@ -1417,22 +1417,30 @@ final class FolderTransactions {
     /// folder and names the manifest after it: the page's suggested name only fills the save panel, so it is
     /// not a parameter. Opening selects the folder's manifest after recovery; a recovery that cannot settle
     /// leaves `status` in the selection for review.
-    static func chosen(_ url: URL, creating: Bool) throws -> (store: FolderTransactions, selection: [String:Any]) {
-        if creating { return try offer(root:url, manifest:try createRoot(at:url), newProject:true) }
+    static func chosen(_ url: URL, creating: Bool, readOnly: Bool = false) throws -> (store: FolderTransactions, selection: [String:Any]) {
+        if creating { return try offer(root:url, manifest:try createRoot(at:url), newProject:true, readOnly:false) }
         var s = stat()
         let isFolder = lstat(url.path,&s) == 0 && (s.st_mode & S_IFMT) == S_IFDIR
         return try offer(root:isFolder ? url : url.deletingLastPathComponent(), manifest:isFolder ? nil : url.lastPathComponent,
-                         newProject:false)
+                         newProject:false, readOnly:readOnly)
     }
-    private static func offer(root: URL, manifest: String?, newProject: Bool) throws -> (store: FolderTransactions, selection: [String:Any]) {
-        let store = try FolderTransactions(root:root,manifest:manifest ?? selectedManifest(in:root))
+    private static func offer(root: URL, manifest: String?, newProject: Bool, readOnly: Bool = false) throws -> (store: FolderTransactions, selection: [String:Any]) {
+        let ro = readOnly && !newProject
+        let store = try FolderTransactions(root:root,manifest:manifest ?? selectedManifest(in:root), readOnly:ro)
         var pending: [String:Any]?
         if !newProject {
             guard try store.isSelectedManifest() else { throw FolderFailure("Choose a Waffle folder-format project manifest.") }
-            do { try store.recover(); try store.confirmSelection() }
-            catch {
-                guard (try? store.hasActive()) == true else { throw error }
-                pending = store.status()
+            if ro {
+                if try store.hasActive() {
+                    throw FolderFailure("The child project has an unfinished save and cannot be read.", code: "damaged")
+                }
+                try store.confirmSelection()
+            } else {
+                do { try store.recover(); try store.confirmSelection() }
+                catch {
+                    guard (try? store.hasActive()) == true else { throw error }
+                    pending = store.status()
+                }
             }
         }
         var selected = store.selection

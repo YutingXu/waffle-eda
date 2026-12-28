@@ -705,5 +705,169 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(X.gate(pObs, obsKids, {build: 1}).find(r => r.kind === "child-obsolete")?.status, "pass", "re-running gate passes after child-obsolete waiver persists");
   }
 
+  // ------------------------------------------------------------------ 11. Regression: unbounded pose.at / pose.turn / opens.at and extreme spatial spans in clearance()
+  {
+    const Rows = globalThis.WaffleAssemblyRows;
+    const pBad = copy(demo.product);
+    pBad["assembly." + demo.instances.host].pose = {datum: null, on: null, at: [1e20, 0, 0], turn: [0, 0, 0]};
+    pBad["assembly." + demo.instances.cards[0]].pose = {datum: null, on: null, at: [0, 0, 0], turn: [0, 0, 0]};
+    const readBad = Rows.read(pBad);
+    assert.ok(readBad.problems.some(pr => pr.id === demo.instances.host && pr.reason === "damaged"), "pose.at = 1e20 rejected as damaged row");
+    const t0 = Date.now();
+    const fitBad = Fit.clearance(pBad, demo.children, {variant: null});
+    assert.ok(Date.now() - t0 < 2000, "clearance() finishes quickly on hostile 1e20 pose without infinite loop");
+    assert.equal(fitBad.complete, false);
+
+    // pose.turn and joint opens.at bounds
+    const pTurn = copy(demo.product);
+    pTurn["assembly." + demo.instances.host].pose = {datum: null, on: null, at: [0, 0, 0], turn: [1e20, 0, 0]};
+    assert.ok(Rows.read(pTurn).problems.some(pr => pr.id === demo.instances.host && pr.reason === "damaged"), "pose.turn = 1e20 rejected as damaged");
+    assert.ok(Rows.jointCheck([{at: [1e20, 0, 0], dir: [0, 0, 1]}, 0, {}]), "joint opens.at = 1e20 rejected as damaged");
+
+    // Valid large-span poses (within 1e6 coord limit, huge spatial grid span) use sweep-and-prune fallback and still catch collisions!
+    const pWide = copy(demo.product);
+    pWide["assembly." + demo.instances.host].pose = {datum: null, on: null, at: [0, 0, 0], turn: [0, 0, 0]};
+    pWide["assembly." + demo.instances.cards[0]].pose = {datum: null, on: null, at: [9e5, 0, 0], turn: [0, 0, 0]};
+    pWide["assembly." + demo.instances.cards[1]].pose = {datum: null, on: null, at: [9e5, 0, 0], turn: [0, 0, 0]};
+    const t1 = Date.now();
+    const fitWide = Fit.clearance(pWide, demo.children, {variant: null});
+    assert.ok(Date.now() - t1 < 2000, "clearance() on 9e5 mm span finishes fast via sweep-and-prune fallback");
+    assert.ok(fitWide.findings.some(f => f.kind === "boards-collide"), "sweep-and-prune fallback still catches collision at 9e5 mm");
+  }
+
+  // ------------------------------------------------------------------ 12. Regression: revisionFiles() key-order independence under seededIds & matchesDesign() after fromEditor
+  {
+    const M = globalThis.WaffleFormat2Model, F2 = globalThis.WaffleFormat2;
+    const base = A.project("KeyOrder");
+    const p1 = {...copy(base), fooSetting: {a: 1}, barSetting: {b: 2}};
+    const p2 = {...copy(base), barSetting: {b: 2}, fooSetting: {a: 1}};
+    const rf1 = M.revisionFiles(p1), rf2 = M.revisionFiles(p2);
+    assert.equal(Buffer.compare(Buffer.from(rf1.files[0].bytes), Buffer.from(rf2.files[0].bytes)), 0, "revisionFiles() manifest bytes are independent of projectSetting key insertion order");
+
+    // Round-trip through fromEditor (SHA-256 projectSettingId order) -> projectOfFiles -> matchesDesign()
+    const live = {...copy(base), units: "mm", erc: {matrix: {}}, waivers: {version: 1, list: []}};
+    const conv = M.fromEditor(live);
+    const fileMap = new Map(conv.files.map(({path, file}) => [path, F2.serialize(file)]));
+    const frozen = M.projectOfFiles(fileMap, conv.manifestPath);
+    assert.equal(Store.matchesDesign(live, frozen), true, "matchesDesign() holds when live and frozen have different projectSetting insertion order");
+  }
+
+  // ------------------------------------------------------------------ 13. Regression: Release dialog host.designFiles(override) + multi-variant (key, meaning) merge before freeze()
+  {
+    const M = globalThis.WaffleFormat2Model, F2 = globalThis.WaffleFormat2;
+    const makeDesignFiles = proj => override => {
+      const merged = {...copy(proj), ...(override || {})};
+      const conv = M.fromEditor(merged);
+      return {manifestPath: conv.manifestPath, files: conv.files.map(({path, file}) => ({path, bytes: F2.serialize(file)})), refs: [], payloads: []};
+    };
+
+    const jobOverrides = (proj, kids, build) => X.gate(proj, kids, {build}).filter(r => r.status === "fail" && r.job).map(r => ({check: r.id, reason: "Child board DRC ok"}));
+
+    // 13a. Draft release with waiver in desktop Format-2 folder mode (host.designFiles(override))
+    {
+      const pFolder = copy(demo.product);
+      // Break a contact role to create a waivable blocking error
+      const m0 = pFolder["assembly." + demo.mates[0]];
+      const [first, second] = m0.pins;
+      m0.pins = [{...first, to: second.to}, {...second, to: first.to}, ...m0.pins.slice(2)];
+      const rep = S.report(pFolder, demo.children, {variant: null});
+      const merged = X.mergeFindings([["Base design", rep.findings, new Map()]]);
+      const draftCopy = copy(pFolder);
+      for (const {v} of merged) if (v && AF.stopsRelease(v) && !v.final) W.waive(draftCopy, v, {holds: "until-changed", note: "Prototype swap ok", date: DATE});
+      const files = makeDesignFiles(pFolder)({waivers: draftCopy.waivers});
+      const frozen = X.freeze(draftCopy, [], {letter: "A", notes: "", files, date: DATE});
+      const made = X.release(draftCopy, demo.children, {build: 1, date: DATE, overrides: jobOverrides(draftCopy, demo.children, 1), frozen});
+      X.apply(pFolder, {...made.edit, waivers: draftCopy.waivers});
+      assert.equal(Store.matchesDesign(pFolder, Store.designOf(pFolder, pFolder.revisions[0].id)), true, "draft waiver with Format-2 designFiles(override) matchesDesign");
+      assert.doesNotThrow(() => Store.checkWorkingRelease(pFolder), "checkWorkingRelease passes with Format-2 designFiles(override) waiver");
+    }
+
+    // 13b. Draft release with ladder.takes (auto-pinning working child to Rev A) in desktop Format-2 folder mode
+    {
+      const pTakes = copy(demo.product);
+      const cardSrcId = Object.keys(pTakes).find(k => k.startsWith("assembly.") && pTakes[k].type === "source" && pTakes[k].name === "Card").slice("assembly.".length);
+      pTakes["assembly." + cardSrcId].revision = "working";
+      const takesKids = load(pTakes, [demo.host, demo.card]);
+      const lad = globalThis.WaffleAssemblyTree.ladder(pTakes, takesKids);
+      assert.equal(lad.takes.length, 1, "working child identical to Rev A produces 1 take");
+      const pinnedCopy = X.pinned(pTakes, lad.takes);
+      const override = {["assembly." + cardSrcId]: pinnedCopy["assembly." + cardSrcId]};
+      const files = makeDesignFiles(pTakes)(override);
+      const frozen = X.freeze(pTakes, lad.takes, {letter: "A", notes: "", files, date: DATE});
+      const made = X.release(pTakes, takesKids, {build: 1, date: DATE, overrides: jobOverrides(pTakes, takesKids, 1), frozen});
+      X.apply(pTakes, made.edit);
+      assert.equal(pTakes["assembly." + cardSrcId].revision.letter, "A", "pinned source row updated on live project");
+      assert.equal(Store.matchesDesign(pTakes, Store.designOf(pTakes, pTakes.revisions[0].id)), true, "ladder.takes with Format-2 designFiles(override) matchesDesign");
+      assert.doesNotThrow(() => Store.checkWorkingRelease(pTakes), "checkWorkingRelease passes with Format-2 designFiles(override) takes");
+    }
+
+    // 13c. Multi-variant Demo (3 places) + Base design (4 places) folded finding merged via Rel.mergeFindings before freeze()
+    {
+      const n4 = N.build();
+      R.newFrom(n4.module, n4.revisions.module.id, {letter: "B"});
+      const modRun = n4.module["assembly." + n4.inside.cable];
+      const modCab = n4.module["assembly." + modRun.cable];
+      modCab.ends[1].stripe = "last";
+      const revModB = D.release(n4.module, "B");
+      const modSrcId = Object.keys(n4.product).find(k => k.startsWith("assembly.") && n4.product[k].type === "source" && n4.product[k].pcb === null).slice("assembly.".length);
+      n4.edit({op: "update_revision", source: modSrcId, revision: revModB});
+      const n4Kids = n4.children, pMulti = copy(n4.product);
+      const rDemo = S.report(pMulti, n4Kids, {variant: n4.ids.demo});
+      const rBase = S.report(pMulti, n4Kids, {variant: null});
+      const merged = X.mergeFindings([["Demo", rDemo.findings, new Map()], ["Base design", rBase.findings, new Map()]]);
+      const cw = merged.find(x => x.v?.check === "assembly.cable-wiring");
+      assert.equal(cw.v.places.length, 4, "mergeFindings unions Demo (3) + Base (4) places to 4");
+      const draftCopy = copy(pMulti);
+      for (const {v} of merged) if (v && AF.stopsRelease(v) && !v.final) W.waive(draftCopy, v, {holds: "until-changed", note: "Accept all 4 places", date: DATE});
+      const files = makeDesignFiles(pMulti)({waivers: draftCopy.waivers});
+      const frozen = X.freeze(draftCopy, [], {letter: "A", notes: "", files, date: DATE});
+      const buildArg = [{variant: n4.ids.demo, quantity: 1}];
+      const made = X.release(draftCopy, n4Kids, {build: buildArg, date: DATE, overrides: jobOverrides(draftCopy, n4Kids, buildArg), frozen});
+      X.apply(pMulti, {...made.edit, waivers: draftCopy.waivers});
+      assert.equal(pMulti.waivers.list.find(w => w.check === "assembly.cable-wiring").places.length, 4);
+      assert.equal(Store.matchesDesign(pMulti, Store.designOf(pMulti, pMulti.revisions[0].id)), true, "multi-variant Demo+Base draft release matchesDesign");
+      assert.doesNotThrow(() => Store.checkWorkingRelease(pMulti), "multi-variant Demo+Base checkWorkingRelease passes");
+    }
+
+    // 13d. Multi-variant Europe + US hitting the SAME key with TWO DISTINCT meanings merged via Rel.mergeFindings before freeze()
+    {
+      const h6m = C.header(6);
+      const bHost = C.board("HostMV2", h6m, ["SIG1", "SIG2", "SIG3", "SIG4", "SIG5", "SIG6"], {roles: {1: "a", 2: "b", 3: "c", 4: "d", 5: "e", 6: "f"}});
+      const bCard = C.board("CardMV2", h6m, ["SIG1", "SIG2", "SIG3", "SIG4", "SIG5", "SIG6"], {roles: {1: "a", 2: "b", 3: "wrong_eu", 4: "d", 5: "e", 6: "f"}});
+      const rHost = D.release(bHost, "A"), rEU = D.release(bCard, "A");
+      R.newFrom(bCard, rEU.id, {letter: "B"});
+      const cardFaceKey = Object.keys(bCard).find(k => k.startsWith("interface."));
+      bCard[cardFaceKey].contacts.find(c => c.terminal === "3").role = "c";
+      bCard[cardFaceKey].contacts.find(c => c.terminal === "4").role = "wrong_us";
+      const rUS = D.release(bCard, "B");
+      const mv = A.project("MultiVarDialog"), mvOwners = [bHost, bCard];
+      const mvEdit = op => S.edit(mv, op, load(mv, mvOwners));
+      mvEdit({op: "add_board", name: "Host", project: D.about(bHost), pcb: boardOf(bHost).id, revision: rHost, variant: null});
+      mvEdit({op: "add_board", name: "Card", project: D.about(bCard), pcb: boardOf(bCard).id, revision: rEU, variant: null});
+      const mvHost = idOf(mv, "instance", "Host"), mvCard = idOf(mv, "instance", "Card");
+      mvEdit({op: "connect_cable", name: "W1", cable: {kind: "ribbon", ways: 6, pitch: 1.27, supply: "parts", ends: [{along: 0, face: "front", stripe: "first"}, {along: 60, face: "front", stripe: "first"}]},
+        plugs: [{on: [mvHost, faceOf(bHost, "J1").id]}, {on: [mvCard, faceOf(bCard, "J1").id]}]});
+      const vEU = V.create(mv, {name: "Europe"}).id, vUS = V.create(mv, {name: "US"}).id;
+      mvEdit({op: "choose", id: mvCard, variant: vUS, values: {revision: rUS}});
+      const mvKids = load(mv, mvOwners);
+      const rEUrep = S.report(mv, mvKids, {variant: vEU}), rUSrep = S.report(mv, mvKids, {variant: vUS}), rBase = S.report(mv, mvKids, {variant: null});
+      const merged = X.mergeFindings([["Europe", rEUrep.findings, new Map()], ["US", rUSrep.findings, new Map()], ["Base design", rBase.findings, new Map()]]);
+      const cwList = merged.filter(x => x.v?.check === "assembly.cable-wiring");
+      assert.equal(cwList.length, 2, "mergeFindings preserves both distinct (key, meaning) entries for Europe and US");
+      assert.equal(cwList[0].v.key, cwList[1].v.key, "both share identical finding key");
+      assert.notEqual(cwList[0].v.meaning, cwList[1].v.meaning, "both preserve distinct meanings");
+      const draftCopy = copy(mv);
+      for (const {v} of merged) if (v && AF.stopsRelease(v) && !v.final) W.waive(draftCopy, v, {holds: "until-changed", note: "Both EU and US accepted", date: DATE});
+      const files = makeDesignFiles(mv)({waivers: draftCopy.waivers});
+      const buildArg = [{variant: vEU, quantity: 1}, {variant: vUS, quantity: 1}];
+      const frozen = X.freeze(draftCopy, [], {letter: "A", notes: "", files, date: DATE});
+      const made = X.release(draftCopy, mvKids, {build: buildArg, date: DATE, overrides: jobOverrides(draftCopy, mvKids, buildArg), frozen});
+      X.apply(mv, {...made.edit, waivers: draftCopy.waivers});
+      assert.equal(mv.waivers.list.length, 2, "both distinct (key, meaning) waivers applied before freeze");
+      assert.equal(Store.matchesDesign(mv, Store.designOf(mv, mv.revisions[0].id)), true, "multi-meaning draft release matchesDesign");
+      assert.doesNotThrow(() => Store.checkWorkingRelease(mv), "multi-meaning checkWorkingRelease passes");
+    }
+  }
+
   console.log("assembly-findings: ok");
 });

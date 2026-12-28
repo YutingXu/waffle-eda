@@ -48,8 +48,8 @@ def main():
     root = None
     try:
         # chooseProjectFolder's selection, from the same calls waffle.py makes; DIRECTORY is the path the user chose.
-        if command in ("create", "open"):
-            root = chosen(directory, command == "create")
+        if command in ("create", "open", "open-readonly"):
+            root = chosen(directory, command == "create", read_only=command == "open-readonly")
             reply(root.selection("test-grant"))
             return 0
         root = RootFolder(Path(directory).resolve(), manifest, create=not (Path(directory) / manifest).exists(),

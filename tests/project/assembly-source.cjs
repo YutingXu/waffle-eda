@@ -102,7 +102,8 @@ function installWorkerPool() {
 // Stand-in native host with strict grant accounting, zero-write enforcement, and optional folderOpenChild.
 function createNativeHost({productGrant = "grant:product", folders = new Map(), children = new Map(), recents = new Map(), withOpenChild = true, onRead = null} = {}) {
   const openGrants = new Set(), grantMeta = new Map(), closedGrants = [], leases = new Map();
-  let seq = 0, peakGrants = 0, adopted = 0, openChildCalls = 0, writes = 0, activateCalls = 0;
+  let seq = 0, peakGrants = 0, adopted = 0, openChildCalls = 0, writes = 0, activateCalls = 0, openRecentCalls = 0;
+  const openRecentOpts = [], chooseFolderOpts = [];
   let chooserReply = null;
   const recordGrant = (folderObj, kind) => {
     const grant = "grant:" + kind + ":" + (++seq);
@@ -154,6 +155,8 @@ function createNativeHost({productGrant = "grant:product", folders = new Map(), 
       return recents.get(projectId) || [];
     },
     async openRecent(entry, opts) {
+      openRecentCalls++;
+      openRecentOpts.push(opts || null);
       if (opts?.activate) activateCalls++;
       assert.notEqual(opts?.activate, true, "openRecent must be called without activate");
       const path = entry?.path || String(entry), folderObj = folders.get(path);
@@ -161,7 +164,9 @@ function createNativeHost({productGrant = "grant:product", folders = new Map(), 
       const grant = recordGrant(folderObj, "recent");
       return [{name: folderObj.manifest, folderProject: {grant, manifest: folderObj.manifest, path}}];
     },
-    async chooseProjectFolder({mode}) {
+    async chooseProjectFolder(payload) {
+      const {mode} = payload || {};
+      chooseFolderOpts.push(payload || null);
       assert.equal(mode, "open");
       const picked = typeof chooserReply === "function" ? chooserReply() : chooserReply;
       if (!picked) return null;
@@ -190,7 +195,7 @@ function createNativeHost({productGrant = "grant:product", folders = new Map(), 
   };
   return {
     native,
-    stats: () => ({openGrants: openGrants.size, openLeases: leases.size, peakGrants, closedGrants: closedGrants.length, adopted, openChildCalls, writes, activateCalls}),
+    stats: () => ({openGrants: openGrants.size, openLeases: leases.size, peakGrants, closedGrants: closedGrants.length, adopted, openChildCalls, writes, activateCalls, openRecentCalls, openRecentOpts: [...openRecentOpts], chooseFolderOpts: [...chooseFolderOpts]}),
     setChooser: v => { chooserReply = v; },
     addOpenGrant: (grant, folderObj) => { grantMeta.set(grant, {folder: folderObj, kind: "window"}); }
   };
@@ -553,13 +558,15 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(stats().openGrants, 0, "only child grants were opened/closed; open window grant was never passed to folderClose");
     reader.close();
 
-    // Browser mode: WaffleHost absent -> open session works in-memory, unopened child is no-access.
+    // Browser mode: WaffleHost absent -> open session works in-memory, unopened child is no-access without duplicated text.
     delete globalThis.WaffleHost;
     const browserReader = SRC.open(createEditorHost(demo.product, {productGrant: null, sessions: [{project: demo.host, disposed: false, isDirty: () => false}]}));
     const bRes = await browserReader.load(J.given(demo.product));
     assert.deepEqual([bRes.read, bRes.missing], [1, 1]);
     const bRep = await browserReader.ask("assembly.report", {product: J.given(demo.product)});
-    assert.ok(bRep.missing.some(m => m.reason === "no-access"), "unopened child in browser reports no-access");
+    const noAccess = bRep.missing.find(m => m.reason === "no-access");
+    assert.ok(noAccess, "unopened child in browser reports no-access");
+    assert.equal(noAccess.text, "Card is in a folder that is not open here.", "browser-mode no-access text is not duplicated");
     browserReader.close();
   }
 
@@ -585,6 +592,7 @@ require("../support/async-suite.cjs")(async () => {
     const offered = await reader.offer({choose: true}, {revision: demo.revisions.card});
     assert.equal(offered.project.id, demo.card.id);
     assert.equal(stats().openGrants, 0, "offer() closes its grant");
+    assert.equal(stats().chooseFolderOpts.at(-1)?.readOnly, true, "offer({choose: true}) passes readOnly: true to chooseProjectFolder");
     const choices = await reader.ask("assembly.choices", {key: offered.key, revision: demo.revisions.card});
     assert.equal(choices.boards.length, 1);
     assert.equal(choices.revisions.length, 1);
@@ -595,5 +603,69 @@ require("../support/async-suite.cjs")(async () => {
     reader.close();
   }
 
-  console.log("PASS assembly-source: folderOpenChild, multi-round nested, also, recents fallback, 10-child 8-grant limit, compare/uncompared, local Locate, STEP models+enclosures, worker-lost, session capture, browser mode");
+  // ---- 12. Regression: readOnly: true on openRecent/chooseProjectFolder & tryChildGrant preserves structural refusals without falling through ----
+  {
+    storage.clear();
+    const demo = D.build();
+    const hostFolder = serializeFolder(demo.host), cardFolder = serializeFolder(demo.card);
+    const cardPath = "/recents/card/Card.waffle";
+    const folders = new Map([
+      ["grant:product", serializeFolder(demo.product)],
+      ["/recents/host/Host.waffle", hostFolder],
+      [cardPath, cardFolder]
+    ]);
+    const recents = new Map([
+      [demo.host.id, [{path: "/recents/host/Host.waffle"}]],
+      [demo.card.id, [{path: cardPath}]]
+    ]);
+    // 12a. When reading via Recent / Located / locate(), every child read passes readOnly: true.
+    {
+      const {native, stats, setChooser} = createNativeHost({folders, recents, withOpenChild: false});
+      globalThis.WaffleHost = native;
+      const reader = SRC.open(createEditorHost(demo.product));
+      const given = J.given(demo.product);
+      const res = await reader.load(given);
+      assert.deepEqual([res.read, res.missing], [2, 0]);
+      assert.ok(stats().openRecentOpts.length >= 2 && stats().openRecentOpts.every(o => o?.readOnly === true), "load() via recents passes readOnly: true to openRecent");
+      assert.equal(await reader.current(), true);
+      assert.ok(stats().openRecentOpts.every(o => o?.readOnly === true), "current() via withLocator passes readOnly: true to openRecent");
+      const cardSrc = [...S.read(demo.product).sources.values()].find(s => s.project.id === demo.card.id);
+      setChooser({folder: cardFolder, path: cardPath});
+      await reader.locate(cardSrc);
+      assert.equal(stats().chooseFolderOpts.at(-1)?.readOnly, true, "locate() passes readOnly: true to chooseProjectFolder");
+      reader.close();
+    }
+
+    // 12b. folderOpenChild structural refusals (damaged, newer-format, wrong-project, own-project, no-access)
+    //      MUST be preserved (never turned into not-found) and MUST NOT fall through to openRecent!
+    for (const [code, msg] of [
+      ["damaged", "The child project has an unfinished save and cannot be read."],
+      ["newer-format", "The child project was saved by a newer Waffle."],
+      ["wrong-project", "The child project has a different identifier than expected."],
+      ["own-project", "A project cannot open itself as a child."],
+      ["no-access", "Symbolic links are not allowed in a child project path."]
+    ]) {
+      storage.set("waffle.assembly.located.v1", JSON.stringify({[demo.card.id]: [{path: cardPath, manifest: cardFolder.manifest}]}));
+      const {native, stats} = createNativeHost({folders, recents, children: new Map([["Host/Host.waffle", hostFolder]]), withOpenChild: true});
+      const origOpenChild = native.folderOpenChild;
+      native.folderOpenChild = async req => {
+        if (req.path.startsWith("Card")) throw Object.assign(Error(msg), {code});
+        return origOpenChild(req);
+      };
+      globalThis.WaffleHost = native;
+      const reader = SRC.open(createEditorHost(demo.product));
+      const given = J.given(demo.product);
+      const res = await reader.load(given);
+      assert.deepEqual([res.read, res.missing], [1, 1], code + ": child refused");
+      assert.equal(stats().openRecentCalls, 0, code + ": tryChildGrant must NOT fall through to openRecent");
+      const rep = await reader.ask("assembly.report", {product: given});
+      const miss = rep.missing.find(m => m.reason === code);
+      assert.ok(miss, code + ": refusal code preserved in report.missing (not turned into not-found), got: " + JSON.stringify(rep.missing));
+      assert.ok(miss.text.includes(msg.replace(/\.$/, "")), code + ": refusal detail preserved");
+      reader.close();
+    }
+    storage.clear();
+  }
+
+  console.log("PASS assembly-source: folderOpenChild, multi-round nested, also, recents fallback, 10-child 8-grant limit, compare/uncompared, local Locate, STEP models+enclosures, worker-lost, session capture, browser mode, readOnly & refusals");
 });

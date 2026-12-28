@@ -1226,7 +1226,18 @@ globalThis.WaffleAssemblyFit = (() => {
     findings.push(...flat.findings, ...throughOf(stage, flat.rows));
     const worst = new Map(), badness = f => f.depth ?? -1 - f.distance;
     const activeList = replacedParts.size ? list.filter(v => !replacedParts.has(JSON.stringify([v.instance, v.id]))) : list;
-    C.pairs(activeList, maxGap + EPS, true, (p, q) => {
+    const MAX_COORD = 1e7, MAX_GRID_CELLS = 250000;
+    const validBox = b => Array.isArray(b) && b.length === 6 && b.every(v => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= MAX_COORD) && b[0] <= b[3] && b[1] <= b[4] && b[2] <= b[5];
+    const safeList = [], outOfRange = new Set();
+    for (const item of activeList) {
+      if (validBox(item.box)) safeList.push(item);
+      else outOfRange.add(item.instance);
+    }
+    if (outOfRange.size) {
+      const badInsts = [...outOfRange].sort(order);
+      diagnostics.push(unassessed("position", count(badInsts.length, "board is", "boards are") + " outside the valid 3D coordinate range and not checked for clearance: " + some(badInsts.map(nameOf)) + ".", badInsts.map(instance => ({instance}))));
+    }
+    const visitPair = (p, q) => {
       if (p.instance === q.instance) return;
       const [a, b] = order(p.instance, q.instance) < 0 ? [p, q] : [q, p];
       const rule = clearanceFor(S.commonProduct(view, a.instance, b.instance)), pairGap = rule.severity === "off" ? 0 : rule.gap;
@@ -1240,7 +1251,43 @@ globalThis.WaffleAssemblyFit = (() => {
         return;
       }
       if (!worst.has(key) || badness(found) > badness(worst.get(key))) worst.set(key, {...found, a, b, rule});
-    });
+    };
+    const reach = maxGap + EPS;
+    const gridSafe = items => {
+      if (items.length < 2) return true;
+      let size = 0;
+      for (const {box: b} of items) size += Math.max(b[3] - b[0], b[4] - b[1]);
+      const cell = Math.max(0.5, size / items.length * 2 + reach), half = reach / 2;
+      if (!Number.isFinite(cell) || cell <= 0) return false;
+      let min0 = Infinity, min1 = Infinity, min2 = Infinity, max0 = -Infinity, max1 = -Infinity, max2 = -Infinity, totalCells = 0;
+      for (const {box: b} of items) {
+        const c0 = Math.floor((b[0] - half) / cell), c1 = Math.floor((b[1] - half) / cell), c2 = Math.floor((b[2] - half) / cell);
+        const c3 = Math.floor((b[3] + half) / cell), c4 = Math.floor((b[4] + half) / cell), c5 = Math.floor((b[5] + half) / cell);
+        if (![c0, c1, c2, c3, c4, c5].every(Number.isSafeInteger)) return false;
+        const dx = c3 - c0 + 1, dy = c4 - c1 + 1, dz = c5 - c2 + 1;
+        if (dx <= 0 || dy <= 0 || dz <= 0 || dx > MAX_GRID_CELLS || dy > MAX_GRID_CELLS || dz > MAX_GRID_CELLS) return false;
+        totalCells += dx * dy * dz;
+        if (totalCells > MAX_GRID_CELLS) return false;
+        if (c0 < min0) min0 = c0; if (c1 < min1) min1 = c1; if (c2 < min2) min2 = c2;
+        if (c3 > max0) max0 = c3; if (c4 > max1) max1 = c4; if (c5 > max2) max2 = c5;
+      }
+      const s0 = max0 - min0 + 1, s1 = max1 - min1 + 1, s2 = max2 - min2 + 1;
+      return Number.isSafeInteger(s0) && Number.isSafeInteger(s1) && Number.isSafeInteger(s2) && s0 * s1 <= Number.MAX_SAFE_INTEGER && s0 * s1 * s2 <= Number.MAX_SAFE_INTEGER;
+    };
+    if (gridSafe(safeList)) {
+      C.pairs(safeList, reach, true, visitPair);
+    } else {
+      const sorted = [...safeList].sort((a, b) => a.box[0] - b.box[0]);
+      for (let i = 0; i < sorted.length; i++) {
+        const a = sorted[i], ab = a.box;
+        for (let j = i + 1; j < sorted.length; j++) {
+          const b = sorted[j], bb = b.box;
+          if (bb[0] - ab[3] > reach) break;
+          if (ab[1] - bb[4] > reach || bb[1] - ab[4] > reach || ab[2] - bb[5] > reach || bb[2] - ab[5] > reach) continue;
+          visitPair(a, b);
+        }
+      }
+    }
     for (const {a, b, depth, distance, at: where, rule} of worst.values()) {
       const ends = [a, b].map(({instance, id, ref, loosePart}) => loosePart ? {instance, part: id, loose: true} :
         {instance, project: at.get(instance).owner.id, pcb: at.get(instance).board, ...(ref === undefined ? {part: id} : {object: id, ref})});

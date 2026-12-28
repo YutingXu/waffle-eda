@@ -21,7 +21,7 @@
 globalThis.WaffleAssemblyRows = (() => {
   const Cable = globalThis.WaffleAssemblyCable;
   const ROW = "waffle-assembly-1", FACE = "waffle-interface-1";
-  const LIMIT = Object.freeze({source: 64, instance: 200, mate: 500, cable: Cable.LIMIT.cable, run: Cable.LIMIT.run, part: 200, clearance: 1, interfaces: 64, contacts: 2000, name: 160, path: 1024, quantity: 1e6});
+  const LIMIT = Object.freeze({source: 64, instance: 200, mate: 500, cable: Cable.LIMIT.cable, run: Cable.LIMIT.run, part: 200, clearance: 1, interfaces: 64, contacts: 2000, name: 160, path: 1024, quantity: 1e6, coord: 1e6});
   const SEVERITIES = new Set(["fatal", "error", "warning", "hint", "off"]);
   const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/, KEY = /^(assembly|interface)\.(.+)$/;
   const plain = v => !!v && typeof v === "object" && !Array.isArray(v);
@@ -56,7 +56,8 @@ globalThis.WaffleAssemblyRows = (() => {
 
   // ------------------------------------------------------------------ checks
   // Each returns what is wrong with a row, or null.
-  const triple = v => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
+  const bounded = (v, max = LIMIT.coord) => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= max;
+  const triple = (v, max = LIMIT.coord) => Array.isArray(v) && v.length === 3 && v.every(n => bounded(n, max));
   const nonZero = v => triple(v) && Math.hypot(v[0], v[1], v[2]) > 1e-6;
   const pos = v => typeof v === "number" && Number.isFinite(v) && v > 0 && v <= LIMIT.quantity;
   const nonNeg = v => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= LIMIT.quantity;

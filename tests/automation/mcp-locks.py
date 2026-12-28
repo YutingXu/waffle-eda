@@ -127,7 +127,7 @@ class LockedObjects(unittest.TestCase):
             "constraints": {"document_id": P, "action": "set", "tab": "nets", "name": "GND", "key": "widthMin", "value": 0.4},
             "propose_rule_change": {"document_id": P, "changes": [{"action": "set_net_class", "name": "Power", "nets": ["VDD"]}]},
             "apply_fab_preset": {"document_id": P, "preset": "jlcpcb-2l"}, "add_comment": {"component": "R1", "text": "Late"}, "resolve_comment": {"comment_id": "<comment>"},
-            "edit_assembly": {"edits": [{"op": "publish", "name": "Late", "contacts": [{"object": "R1", "pad": "1", "name": "A"}]}]},
+            "edit_assembly": {"edits": [{"op": "set_clearance", "gap": 1.5}]},
             "extract_layout_block": {"document_id": P, "components": ["R1", "C1"], "name": "Input", "save_to_project_blocks": True}},
         "the library": {"create_footprint": {"family": "chip", "preset": "0603"}, "create_symbol": {"name": "Late", "pins": [{"number": "1"}]},
                         "create_symbol_from_table": {"table": "1 A\n2 B", "name": "Late"}, "library_import": {"paths": ["Lab_Amp.kicad_sym"]}, "add_library_part": {"def": "std-c"}},

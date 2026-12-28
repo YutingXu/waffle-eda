@@ -218,4 +218,71 @@ require("../support/async-suite.cjs")(async () => {
       globalThis.WaffleAssemblySource = Object.freeze({open: origOpen});
     }
   }
+
+  // ------------------------------------------------------------------ 4. Regression: closing the Assembly tab reader never breaks WaffleAssemblyLive.check() or sticks status at "Checking..."
+  {
+    const demo = D.build({harness: false}), prod = JSON.parse(JSON.stringify(demo.product));
+    const host = makeHost(prod);
+    const origOpen = globalThis.WaffleAssemblySource.open;
+    let openedFresh = 0;
+    const makeClosableReader = () => {
+      const inner = readerFactory(demo.owners);
+      let closed = false;
+      return {
+        get closed() { return closed; },
+        async load(product, opts) {
+          if (closed) throw Object.assign(Error("The assembly was closed."), {name: "AbortError", cancelled: true});
+          return inner.load(product, opts);
+        },
+        async ask(work, input, opts) {
+          if (closed) throw Object.assign(Error("The assembly was closed."), {name: "AbortError", cancelled: true});
+          return inner.ask(work, input, opts);
+        },
+        async models() { return {models: 0, enclosures: 0}; },
+        close() { closed = true; inner.close?.(); }
+      };
+    };
+    globalThis.WaffleAssemblySource = Object.freeze({open: () => { openedFresh++; return makeClosableReader(); }});
+    try {
+      K.scheduler.reset();
+      K.clear();
+      WaffleAssemblyLive.reset(prod);
+      await WaffleAssemblyLive.check({host, isCurrent: () => false});
+
+      // 4a. Tab publishes with its external reader, then closes (calling detachReader + close).
+      const tabReader1 = makeClosableReader();
+      WaffleAssemblyLive.publish(prod, {report: {findings: []}, reader: tabReader1});
+      WaffleAssemblyLive.detachReader(tabReader1);
+      tabReader1.close();
+      const afterDetach = await WaffleAssemblyLive.check({host, isCurrent: () => true, info: msg => host.infos.push(msg)});
+      assert.ok(afterDetach && afterDetach.report, "check() succeeds after tab closes and detaches its reader");
+      assert.equal(WaffleAssemblyLive.status(), null, "status() is NOT stuck at 'Checking…' after tab close");
+      assert.equal(openedFresh, 1, "ensureReader opened a fresh owned reader");
+
+      // 4b. Even if an external reader is closed directly without detachReader, ensureReader detects reader.closed.
+      const tabReader2 = makeClosableReader();
+      WaffleAssemblyLive.publish(prod, {report: {findings: []}, reader: tabReader2});
+      tabReader2.close();
+      const afterClosed = await WaffleAssemblyLive.check({host, isCurrent: () => true, info: msg => host.infos.push(msg)});
+      assert.ok(afterClosed && afterClosed.report, "check() recovers when external reader.closed is true");
+      assert.equal(WaffleAssemblyLive.status(), null, "status() is NOT stuck at 'Checking…'");
+      assert.equal(openedFresh, 2, "ensureReader replaced the closed external reader");
+
+      // 4c. AbortError mid-load clears state.reading/checkingContacts in finally so status() never sticks at "Checking…".
+      WaffleAssemblyLive.reset(prod);
+      const abortingReader = {
+        closed: false,
+        async load() { throw Object.assign(Error("Cancelled."), {name: "AbortError", cancelled: true}); },
+        async ask() { throw Error("should not reach ask"); },
+        close() { this.closed = true; }
+      };
+      WaffleAssemblyLive.publish(prod, {report: null, reader: abortingReader});
+      const aborted = await WaffleAssemblyLive.check({host, isCurrent: () => true});
+      assert.equal(aborted, null);
+      assert.notEqual(WaffleAssemblyLive.status(), "Checking…", "AbortError mid-load must not leave status() stuck at 'Checking…'");
+      console.log("PASS 4. closing Assembly tab reader recovers cleanly in WaffleAssemblyLive.check() and never sticks at Checking…");
+    } finally {
+      globalThis.WaffleAssemblySource = Object.freeze({open: origOpen});
+    }
+  }
 });
