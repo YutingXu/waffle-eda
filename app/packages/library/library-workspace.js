@@ -106,8 +106,7 @@ globalThis.WaffleLibraryView = (() => {
       pressed: false,
       onToggle: on => { S.kindFilter = on ? "footprint" : "all"; chipSym.setAttribute("aria-pressed", "false"); render(); }
     });
-    const newBtn = k.button("New", {title: "Create a symbol, footprint or run a wizard"});
-    G.WaffleNavCommon?.actionMenu?.(newBtn, () => [
+    const newBtn = k.menuButton("New", () => [
       // `action` shows the command's key from WaffleKeymap; `run` still opens the editor as a tab.
       {label: "New symbol…", action: "symbol-editor", run: () => api.openSymbolEditor(ctx, null, {asTab: true})},
       {label: "New footprint…", run: () => api.openFootprintEditor(ctx, null, {asTab: true})},

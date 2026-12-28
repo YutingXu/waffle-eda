@@ -117,9 +117,9 @@ globalThis.WafflePourManagerUI = (() => {
     const bulk = el("div", null, "pm-bulk", {role: "toolbar", "aria-label": t("pours.list")});
     const all = btn(t("pours.repour_all"), () => doRepour(null)), stale = btn(t("pours.repour_stale"), () => doRepour(rowsNow.filter(r => r.state === "stale" || r.state === "unpoured" || r.state === "failed").map(r => r.id)));
     const sel = btn(t("pours.repour_selected"), () => doRepour([...selected])), shelveAll = btn(t("pours.shelve_all"), () => doShelve(null, true)), restoreAll = btn(t("pours.restore_all"), () => doShelve(null, false));
-    const more = btn(t("pours.more"));
+    const more = G.WaffleUIKit.menuButton(t("pours.more"), [stale, sel, shelveAll, restoreAll], {variant:"secondary", size:"md"});
     more.setAttribute("aria-label", t("pours.more_bulk"));
-    bulk.append(all, G.WaffleNavCommon.actionMenu(more, [stale, sel, shelveAll, restoreAll]));
+    bulk.append(all, more);
     const list = el("div", null, "ui-list pm-options", {role: "listbox", "aria-label": t("pours.list"), "aria-multiselectable": "true", tabindex: "0"});
     const empty = el("p", "", "ui-empty pm-empty", {role: "status"}), scroll = el("div", null, "pm-list pane-scroll");
     scroll.append(list, empty);
@@ -318,9 +318,9 @@ globalThis.WafflePourManagerUI = (() => {
       actions.append(rep, r.enabled ? btn(t("pours.shelve"), () => doShelve([r.id], true)) : btn(t("pours.restore"), () => doShelve([r.id], false)));
       const up = btn(t("pours.up"), () => change(t("pours.said.order"), (d, touched) => move(d, [r.id], -1, touched))), down = btn(t("pours.down"), () => change(t("pours.said.order"), (d, touched) => move(d, [r.id], 1, touched)));
       up.disabled = r.priority === 1; down.disabled = r.priority === rowsNow.filter(x => !x.cutout).length;
-      const more = btn(t("pours.more"));
+      const more = G.WaffleUIKit.menuButton(t("pours.more"), [up, down, properties], {variant:"secondary", size:"md"});
       more.setAttribute("aria-label", t("pours.more_selected", {name:nameOf(r)}));
-      actions.append(G.WaffleNavCommon.actionMenu(more, [up, down, properties]));
+      actions.append(more);
     }
     const headRow = el("div", null, "pm-detail-head"); headRow.append(el("h3", t("pours.selected") + ": " + nameOf(r)));
     ui.detail.replaceChildren(...(actions.childElementCount ? [headRow, actions, form] : [headRow, form]));

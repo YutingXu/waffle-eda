@@ -48,8 +48,7 @@
 :where(.ui-panel,.ui-dock-panel) .ui-toolbar:where(:not([data-floating],[data-table])) > :first-child,
 :where(.shell-dialog) > .ui-toolbar:where(:not([data-floating],[data-table])) > :first-child {margin-inline-start:calc(-1 * var(--ui-edge-outdent-start,var(--ui-edge-outdent,0px)))}
 
-/* Menu choices share the highlighted row; a trigger may supply its own indicator. */
-.action-menu-button:where(:not([data-menu-indicator=custom]))::after {content:"";display:inline-block;margin-inline-start:var(--s-6);vertical-align:middle;border-inline:3px solid transparent;border-top:4px solid currentColor}
+/* Menu choices share the highlighted row. */
 :is(.nav-menu-item,.menu-items button,.ui-menu-buttons > button,.ui-menu-picks button,.ui-chrome-action-compact) {border-radius:var(--r-sm)}
 /* One active item: hover lights a row only when it is the focused item or its menu does not hold focus
    (a menu opened by the mouse), so a key-opened menu never shows a second highlight under the pointer.

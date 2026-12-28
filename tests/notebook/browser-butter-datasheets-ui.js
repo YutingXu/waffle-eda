@@ -85,7 +85,7 @@ module.exports = async function datasheetsUI(browser) {
     assert.equal(await pagerInput.inputValue(), "15");
     assert.equal(await pagerInput.getAttribute("aria-invalid"), null);
 
-    // Narrow dock (<= 340px and 256px min): toolbar wraps without clipping More…, rail starts closed.
+    // Narrow dock (<= 340px and 256px min): toolbar wraps without clipping More, rail starts closed.
     for (const width of [null, "256px"]) {
       if (width) await page.evaluate(w => document.getElementById("workbench").style.setProperty("--dock-right", w), width);
       const fit = await panel.evaluate(() => {
@@ -225,8 +225,8 @@ module.exports = async function datasheetsUI(browser) {
     await panel.locator(".docs-pages").press("Home");
     await panel.locator('.docs-page[data-page="1"] img').waitFor();
 
-    // 9. More… › Extract pin table from this page… works (uses region: [0,0,1000000,1000000]).
-    await panel.getByRole("button", {name:"More…"}).click();
+    // 9. More › Extract pin table from this page… works (uses region: [0,0,1000000,1000000]).
+    await panel.getByRole("button", {name:"More"}).click();
     await page.getByRole("menuitem", {name:"Extract pin table from this page…"}).click();
     const wizPaste = page.locator("dialog[open] .sw-paste");
     await wizPaste.waitFor();
@@ -361,7 +361,7 @@ module.exports = async function datasheetsUI(browser) {
     await openSrcBtn.click();
     await panel.locator(".docs-clip-flash").waitFor();
 
-    // 11. Part integration: #inspector shows Datasheet row, More… › Assign to part links it.
+    // 11. Part integration: #inspector shows Datasheet row, More › Assign to part links it.
     const partInfo = await page.evaluate(() => {
       const h = WaffleNavHost, d = h.doc(), part = d.items.find(i => i.kind === "part");
       if (!part) return null;
@@ -372,7 +372,7 @@ module.exports = async function datasheetsUI(browser) {
       const dsRow = page.locator('#inspector [data-butter-datasheet]');
       await dsRow.waitFor();
       await dsRow.getByRole("button", {name:"Assign…"}).waitFor();
-      await panel.getByRole("button", {name:"More…"}).click();
+      await panel.getByRole("button", {name:"More"}).click();
       await page.getByRole("menuitem", {name:"Assign to " + partInfo.ref}).click();
       await dsRow.getByRole("button", {name:/LMV321/}).waitFor();
     }
@@ -426,7 +426,7 @@ module.exports = async function datasheetsUI(browser) {
     // 13. Project list & missing source.
     await page.evaluate(() => WaffleNavHost.project().datasheets.push({id:"018cc251-f400-7000-8000-0000000000ee", sha256:"0".repeat(63) + "1",
       byteLength:4096, title:"TPS7A20 regulator", version:"C", sourceURL:"https://www.ti.com/lit/ds/symlink/tps7a20.pdf"}));
-    await panel.getByRole("button", {name:"More…"}).click();
+    await panel.getByRole("button", {name:"More"}).click();
     await page.getByRole("menuitem", {name:"Show all datasheets"}).click();
     await panel.locator(".ui-row", {hasText:"LMV321 datasheet"}).waitFor();
     await panel.locator(".ui-row", {hasText:"TPS7A20"}).click();

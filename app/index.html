@@ -187,7 +187,7 @@
     </div>
     </div>
     <div class="layer-bar active-layer" data-scope="pcb" role="toolbar" data-initial-roving aria-label="Board layers">
-      <button type="button" class="layer-menu-button ui-chrome-action ui-layer-action action-menu-button" data-menu-indicator="custom" aria-haspopup="menu" aria-expanded="false" disabled>
+      <button type="button" class="layer-menu-button ui-chrome-action ui-layer-action action-menu-button" aria-haspopup="menu" aria-expanded="false" disabled>
         <span data-t="All layers">All layers</span><svg class="icon layer-menu-arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 10 4-4 4 4"/></svg>
       </button>
       <div id="layer-tabs" class="layer-tabs"></div>
@@ -227,11 +227,11 @@
     <span class="status-sep status-sep-view" aria-hidden="true"></span>
     <div class="view-palette" data-sb-item="zoom" role="group" aria-label="View controls">
       <button type="button" class="status-action status-zoom" data-action="zoom-out" aria-label="Zoom out" title="Zoom out"><svg class="icon" aria-hidden="true"><use href="#i-minus"/></svg></button>
-      <button type="button" id="zoom-value" class="status-action status-zoom-value" data-menu-indicator="custom" title="Zoom relative to real size">100%</button>
+      <button type="button" id="zoom-value" class="status-action status-zoom-value" title="Zoom relative to real size">100%</button>
       <button type="button" class="status-action status-zoom" data-action="zoom-in" aria-label="Zoom in" title="Zoom in"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button>
       <button type="button" class="status-action" data-action="fit" aria-label="Fit design" title="Fit design">Fit</button>
     </div>
-    <button type="button" id="status-more" class="status-action ui-chrome-action" data-hover="raised" data-menu-indicator="custom" aria-label="More status controls" title="More status controls"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg></button>
+    <button type="button" id="status-more" class="status-action ui-chrome-action" data-hover="raised" aria-label="More status controls" title="More status controls"><svg class="icon" aria-hidden="true"><use href="#i-more"/></svg></button>
   </div>
 </footer>
 <script>/* status bar: saved hidden items, and a saved order held back, before first paint; nav-common.js and status-bar.js (lazy) do the rest */try{const v=JSON.parse(localStorage.getItem("atrium.prefs")||"null")?.values?.["workbench.statusBar"],f=document.querySelector("footer.statusbar");if(v&&f){const h=Array.isArray(v.hidden)?v.hidden:[];for(const n of f.querySelectorAll("[data-sb-item]"))if(h.includes(n.dataset.sbItem))n.setAttribute("data-sb-hidden","");if(v.order)f.dataset.sbPending="";}}catch{}</script>

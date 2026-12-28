@@ -372,8 +372,8 @@ globalThis.WaffleNavCommon = (() => {
     trigger.onclick = async () => {
       try {
         const menu = await globalThis.WaffleLazy.need("WaffleContextMenu");
-        if (trigger.isConnected && !trigger.disabled) menu.dropdown(trigger,
-          typeof commands === "function" ? commands() : commands, options);
+        const entries = typeof commands === "function" ? await commands() : commands;
+        if (trigger.isConnected && !trigger.disabled) menu.dropdown(trigger, entries, options);
       } catch (err) { globalThis.WaffleNavHost?.info(err.message); }
     };
     trigger.addEventListener("keydown", event => {

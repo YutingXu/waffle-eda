@@ -267,7 +267,7 @@ module.exports = async function slidesUI(browser) {
     await pane.locator(".docs-strip .ui-thumb[data-state=failed]").waitFor({state:"detached"});
 
     // Export… dropdown opens and toggles closed with Export PDF… and Export PowerPoint (.pptx)… entries.
-    const exportBtn = pane.getByRole("button", {name:"Export…", exact:true});
+    const exportBtn = pane.getByRole("button", {name:"Export", exact:true});
     await exportBtn.click();
     const exportDropdown = page.locator(".nav-menu.action-menu[role=menu]").last();
     await exportDropdown.waitFor();

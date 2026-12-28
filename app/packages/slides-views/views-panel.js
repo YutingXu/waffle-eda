@@ -317,11 +317,9 @@ globalThis.WaffleViewsPanel = (() => {
   // ------------------------------------------------------------------ slides
   function buildSlides() {
     const pane = K.el("div", "docs-pane"); pane.dataset.pane = "slides";
-    const add = K.button("Add slide…", {variant: "quiet", size: "sm", run: () => void addMenu(add)});
-    add.setAttribute("aria-haspopup", "menu");
+    const add = K.menuButton("Add slide", () => menu(addEntries(spec => void addSlide(spec))));
     const present = K.button("Present", {variant: "quiet", size: "sm", run: () => void presentSlides()});
-    const exportBtn = K.button("Export…", {variant: "quiet", size: "sm", run: () => void exportMenu(exportBtn)});
-    exportBtn.setAttribute("aria-haspopup", "menu");
+    const exportBtn = K.menuButton("Export", exportEntries);
     const bar = K.toolbar([add, "->", present, exportBtn], {label: "Slides"});
     const notice = noticeSlot(slides);
     const strip = F().strip(K, {label: "Slides", ratio: "16 / 9", orientation: "row", onPick: (id, how) => pickSlide(id, how), onKey: slideKeys});
@@ -346,10 +344,6 @@ globalThis.WaffleViewsPanel = (() => {
       saved.length ? {label: "Saved view", items: saved.slice(0, 40).map(v => ({label: v.name, run: () => apply({name: v.name, source: {kind: "savedView", savedViewId: v.id}})}))}
         : {label: "No saved views yet", enabled: false});
     return entries;
-  }
-  async function addMenu(anchor) {
-    const M = await G.WaffleLazy.need("WaffleContextMenu");
-    M.dropdown(anchor, menu(addEntries(spec => void addSlide(spec))));
   }
   async function addSlide({name, source}) {
     try {
@@ -576,14 +570,13 @@ globalThis.WaffleViewsPanel = (() => {
     const ext = X.list?.().find(e => e.id === "waffle.pptx");
     return !!ext && ext.enabled && ext.status !== "blocked";
   }
-  async function exportMenu(anchor) {
-    const [M, X] = await G.WaffleLazy.need(["WaffleContextMenu", "WaffleExtensions"]);
-    const pptxOk = pptxState(X);
-    M.dropdown(anchor, menu([
+  async function exportEntries() {
+    const X = await G.WaffleLazy.need("WaffleExtensions"), pptxOk = pptxState(X);
+    return menu([
       {label: "Export PDF…", run: () => void exportSlides()},
       {label: "Export PowerPoint (.pptx)…", enabled: pptxOk, run: () => void exportSlidesPptx()},
       ...(pptxOk ? [] : ["-", {label: "Enable PowerPoint export…", run: () => X?.openManager?.()}])
-    ]));
+    ]);
   }
   async function exportSlides() {
     if (host.handOver("butter.slides.export-pdf")) return;

@@ -1636,6 +1636,22 @@ async function menuLeaves(page) {
   return out;
 }
 
+// A button's menu: the keys of its entries stand at the menu's end on one x, and only the chevron marks a button that opens one.
+async function menuKeys(page) {
+  await page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit"), entries = [{label:"Undo", action:"undo"}, {label:"Fit the sheet", action:"fit"}, {label:"More", items:[{label:"Redo", action:"redo"}]}];
+    window.keyMenus = K.toolbar([K.menuButton("Keys", entries), WaffleNavCommon.actionMenu(K.iconButton("plus", "Add"), entries)], {label:"Keys"});
+    window.keyMenus.style.cssText = "position:fixed;inset:40px auto auto 40px"; document.body.append(window.keyMenus);
+  });
+  await page.locator(".action-menu-button", {hasText:"Keys"}).click();
+  const menu = page.locator(".nav-menu.action-menu:not([inert])").first(); await menu.waitFor(); await page.waitForTimeout(200);
+  const out = await menu.evaluate(menu => {
+    const ends = [...menu.querySelectorAll(":scope > .nav-menu-item > .ui-shortcut")].map(k => Math.round(menu.getBoundingClientRect().right - k.getBoundingClientRect().right));
+    return {keys:ends.length, atEnd:ends.every(e => e === ends[0] && e <= 16), signs:[...window.keyMenus.querySelectorAll("button")].map(b => getComputedStyle(b, "::after").content)};
+  });
+  await page.keyboard.press("Escape"); await page.evaluate(() => { window.keyMenus.remove(); delete window.keyMenus; });
+  return out;
+}
 async function menuExits(page) {
   const out = {};
   for (const how of ["hidden", "cancelled"]) {
@@ -2154,6 +2170,7 @@ async function libraryParts(browser, touch) {
     }
     assert.deepEqual(await menuLeaves(page), {modal:{dialog:true, menus:0}, held:{portal:false, within:true}, early:{left:0, opened:1}, reopen:{menus:1, live:1}},
       "a closed menu leaves the document: under a modal its item opened, when its exit is held, when Escape came before it loaded, and when it opens again at once");
+    assert.deepEqual(await menuKeys(page), {keys:2, atEnd:true, signs:["none", "none"]}, "the keys in a button's menu stand at its end; no button draws a sign but the menu button's chevron");
     assert.deepEqual(await menuExits(page), {hidden:{running:true, left:0}, cancelled:{running:true, left:0}},
       "F: a closing menu leaves the document when its exit cannot run (the document hidden) or is cancelled");
     const segSteps = {start:{focus:"net", checked:"net", stops:1}, right:{focus:"connection", checked:"connection", stops:1}, end:{focus:"component", checked:"component", stops:1},
@@ -2301,7 +2318,7 @@ async function libraryParts(browser, touch) {
       const [entry, control] = withButton.children;
       out.controls = {slider:[slider.matches(".ui-slider-row"), slider.querySelector("output").value],
         withButton:[Math.round(box(withButton).right - box(control).right), Math.abs(centre(entry) - centre(control)) <= .5, box(entry).width > 300],
-        menu:[menu.getAttribute("aria-haspopup"), menu.dataset.menuIndicator, menu.querySelector("use").getAttribute("href"), getComputedStyle(menu, "::after").content],
+        menu:[menu.getAttribute("aria-haspopup"), menu.querySelector("use").getAttribute("href"), getComputedStyle(menu, "::after").content],
         toolbarField:[captioned.matches("label.ui-toolbar-field"), css(captioned.firstElementChild, "color") === token("--muted")],
         code:[block.tagName, css(block, "white-space"), block.textContent, css(block, "margin-left")],
         toolbar:[...narrow.querySelectorAll(".ui-button")].map(b => [b.getBoundingClientRect().height, css(b, "white-space")])};
@@ -2361,7 +2378,7 @@ async function libraryParts(browser, touch) {
     assert.deepEqual(parts.section, {tag:"DETAILS", summary:true, open:[true, false], marker:"none", foot:8});
     assert.deepEqual(parts.propRow, {help:["2", 0, "Added before each number."], error:[false, "Required"], short:132, top:true, headline:"20px", code:true});
     assert.deepEqual(parts.option, {detail:[true, "Adds the assembly pages.", true], box:true, meta:0, radio:[true, "Keeps both histories."]});
-    assert.deepEqual(parts.controls, {slider:[true, "65 %"], withButton:[0, true, true], menu:["menu", "custom", "#i-chevron", "none"],
+    assert.deepEqual(parts.controls, {slider:[true, "65 %"], withButton:[0, true, true], menu:["menu", "#i-chevron", "none"],
       toolbarField:[true, true], code:["PRE", "pre", "line 1\n  line 2", "-8px"], toolbar:[[24, "nowrap"], [24, "nowrap"]]});
     assert.deepEqual(parts.lists, {fixed:192, row:true, press:true});
     assert.deepEqual(parts.tableActions, ["0", "1"]);

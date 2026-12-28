@@ -511,7 +511,7 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
 }
 :where(.ui-button,.ui-tab)[data-size=sm] {font-size:var(--fs-11)}
 /* A labelled menu button's chevron (K.menuButton) points down, small and muted, after its label. */
-.ui-button[data-menu-indicator=custom][aria-haspopup=menu] > .icon:last-child {inline-size:var(--s-12);block-size:var(--s-12);color:var(--muted);rotate:90deg}
+.ui-button.action-menu-button > .icon:last-child {inline-size:var(--s-12);block-size:var(--s-12);color:var(--muted);rotate:90deg}
 :where(.ui-tab):is(:hover,:focus-visible):not(:disabled) {color:var(--tab-hover-ink)}
 :where(.ui-tab):is([aria-selected=true],[aria-pressed=true]) {color:var(--ink)}
 :where(.ui-tab-wrap:has(> .ui-tab:is([aria-selected=true],[aria-pressed=true])),.ui-tab:is([aria-selected=true],[aria-pressed=true]):not(.ui-tab-wrap > .ui-tab))::after {
