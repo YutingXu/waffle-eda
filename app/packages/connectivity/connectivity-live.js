@@ -1187,6 +1187,38 @@ globalThis.WaffleConnectivityLive = (() => {
       return null;
     }
   }
+  function holdConnectivity(doc,proj,cache){
+    if(cache!==caches||!globalThis.WaffleHoldingsHost)return null;
+    const docRef=Weak?new Weak(doc):null,fallbackDoc=Weak?null:doc;
+    const projRef=Weak&&proj?new Weak(proj):null,fallbackProj=Weak?null:proj;
+    const docOf=()=>docRef?docRef.deref():fallbackDoc;
+    const entryOf=()=>{const d=docOf();return d?caches.get(d):null;};
+    return globalThis.WaffleHoldingsHost.hold({
+      id:"connectivity-live",owner:"connectivity",
+      of:()=>{
+        const cur=entryOf();
+        if(cur)return cur.projectRef?cur.projectRef.deref()??null:cur.project??null;
+        return projRef?projRef.deref()??null:fallbackProj;
+      },
+      bytes:()=>{
+        const cur=entryOf();
+        if(!cur)return 0;
+        let bytes=cur.items.size*320+cur.contacts*24+cur.grid.size*96+cur.air.size*128+cur.boxes.byteLength;
+        if(cur.kept){
+          for(const N of cur.kept.nets.values())if(N.wires)bytes+=N.wires.list.length*448;
+          bytes+=cur.kept.objects*128;
+        }
+        if(cur.over)bytes+=cur.over.nets.size*512;
+        return bytes;
+      },
+      busy:()=>{const d=docOf();return !!(d&&passes.get(caches)?.get(d)?.readers);},
+      needed:()=>false,
+      letGo(){
+        const d=docOf(),cur=d?caches.get(d):null;
+        if(cur){cur.holding=null;caches.delete(d);}
+      }
+    });
+  }
   function* passStages(doc,defs,journal,cache,options){
     const holes=globalThis.WaffleBoardShape?.holes?.(doc),cutouts=holes?.length?holes:null;
     const chunk=cutouts?CUTOUT_CHUNK:CHUNK;
@@ -1199,40 +1231,14 @@ globalThis.WaffleConnectivityLive = (() => {
       c={items:new Map(),artwork:[],artworkKey:NO_COPPER,grid:new Map(),big:new Set(),odd:new Set(),contacts:0,cell:0,boxes:new Float64Array(1024),boxCount:0,freeBoxes:[],air:new Map(),stamp:0,byDef:new Map(),pend:new Set(),hot:[],builder:null,cutouts,tieModule:ties,holding:null,projectRef:null,project:null};cache.set(doc,c);
       if(Weak&&doc.id!=null)boards.set(doc.id,new Weak(doc));
     }
-    if(options?.project){
-      if(Weak)c.projectRef=new Weak(options.project);
-      else c.project=options.project;
+    const proj=options?.project??journal?.root?.()??null;
+    if(proj){
+      if(Weak)c.projectRef=new Weak(proj);
+      else c.project=proj;
     }
     const passStart=globalThis.performance?.now?.()||0;
     const drop=()=>{c.holding?.end();c.holding=null;cache.delete(doc);};
-    const ensureHold=()=>{
-      if(cache!==caches||c.holding||!globalThis.WaffleHoldingsHost)return c.holding;
-      const docRef=Weak?new Weak(doc):null;
-      const docOf=()=>docRef?docRef.deref():doc;
-      c.holding=globalThis.WaffleHoldingsHost.hold({
-        id:"connectivity-live",owner:"connectivity",
-        of:()=>c.projectRef?c.projectRef.deref()??null:c.project??null,
-        bytes:()=>{
-          const d=docOf();
-          if(!d||caches.get(d)!==c)return 0;
-          let bytes=c.items.size*320+c.contacts*24+c.grid.size*96+c.air.size*128+c.boxes.byteLength;
-          if(c.kept){
-            for(const N of c.kept.nets.values())if(N.wires)bytes+=N.wires.list.length*448;
-            bytes+=c.kept.objects*128;
-          }
-          if(c.over)bytes+=c.over.nets.size*512;
-          return bytes;
-        },
-        busy:()=>{const d=docOf();return !!(d&&passes.get(caches)?.get(d)?.readers);},
-        needed:()=>false,
-        letGo(){
-          c.holding=null;
-          const d=docOf();
-          if(d&&caches.get(d)===c)caches.delete(d);
-        }
-      });
-      return c.holding;
-    };
+    const ensureHold=()=>c.holding||(c.holding=holdConnectivity(doc,proj,cache));
     ensureHold()?.used();
     const work=c.work=(c.work||0)+1;
     const current=()=>cache.get(doc)===c&&c.work===work;

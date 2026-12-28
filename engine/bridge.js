@@ -6,8 +6,9 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false, p
 
   function decode(text) {
     if (typeof Uint8Array.fromBase64 === "function") return Uint8Array.fromBase64(text);
-    if (typeof Buffer === "function" && typeof Buffer.from === "function") {
-      const b = Buffer.from(text, "base64");
+    const Buf = globalThis["Buffer"];
+    if (typeof Buf === "function" && typeof Buf.from === "function") {
+      const b = Buf.from(text, "base64");
       return new Uint8Array(b.buffer, b.byteOffset, b.byteLength);
     }
     if (typeof atob === "function") {
@@ -39,7 +40,10 @@ function createWaffleEngine(kind, base64, mode = "auto", asyncCompile = false, p
       } else {
         const bytes = decode(base64);
         if (asyncCompile && typeof WebAssembly.instantiate === "function")
-          ready = WebAssembly.instantiate(bytes, {}).then(r => accept(r.instance, r.module)).catch(e => { base64 = null; failure = e; });
+          ready = WebAssembly.instantiate(bytes, {}).then(r => {
+            const pair = /** @type {{instance: WebAssembly.Instance, module: WebAssembly.Module}} */ (/** @type {unknown} */ (r));
+            accept(pair.instance, pair.module);
+          }).catch(e => { base64 = null; failure = e; });
         else {
           const module = new WebAssembly.Module(bytes);
           accept(new WebAssembly.Instance(module, {}), module);

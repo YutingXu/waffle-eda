@@ -34,7 +34,9 @@
   let canvasInput=null, inputLoad=null, pendingInput=[];
   const coldContacts=new Map();
   const SHOWN=Object.freeze({shown:true});// a "change" that edits nothing (announceChange)
-  function navEmit(t,detail){if(t==="replace"){globalThis.WaffleHoldings?.shown(project);rotateProjectScope(detail);if(!detail?.sameProject&&framed.has("change"))framed.set("change",SHOWN);}if(t==="replace"||t==="document")cancelInput();else if(t==="panes")canvasInput?.prune();for(const f of navListeners.get(t)||[])try{f(detail);}catch(e){globalThis.console?.error?.(e);}
+  let selItemsCache=null,selItemsKey="",selItemsList=null,facts=null,factsKey="";
+  const clearSelItemsCache=()=>{selItemsCache=null;selItemsKey="";selItemsList=null;facts=null;factsKey="";};
+  function navEmit(t,detail){if(t==="replace"){clearSelItemsCache();globalThis.WaffleHoldings?.shown(project);rotateProjectScope(detail);if(!detail?.sameProject&&framed.has("change"))framed.set("change",SHOWN);}if(t==="replace"||t==="document"){clearSelItemsCache();cancelInput();}else if(t==="panes")canvasInput?.prune();for(const f of navListeners.get(t)||[])try{f(detail);}catch(e){globalThis.console?.error?.(e);}
     if(frameListeners.get(t)?.size)frameEmit(t,detail);}
   // Events of one type between two frames reach a frame listener once: with their detail when they all carry the
   // same one (the same object, or objects with the same source), else with none. An edit and a project shown
@@ -1343,9 +1345,8 @@
     if(partCount.textContent!==count)partCount.textContent=count;
   }
   // Properties inspector controller (app/shell/workbench/inspector-host.js).
-  let selItemsCache=null,selItemsKey="",selItemsList=null;
-  const clearSelItemsCache=()=>{selItemsCache=null;selItemsKey="";selItemsList=null;};
   function selectedItems(ids=selectedIds){
+    if(!ids.size)return [];
     const d=doc(),mine=ids===selectedIds,j=mine?journal():null;
     const cacheable=mine&&!j?.unrecorded?.();
     const key=cacheable?selectionVersion+"|"+revision+"|"+current+"|"+d.items.length+"|"+(j?.recordedVersion?.()??""):"";
@@ -1358,7 +1359,6 @@
   }
   // What the commands' needs (keymap.js SELECTION) read. The objects are kept until the selection or the document changes;
   // the rest is as it stands.
-  let facts=null,factsKey="";
   function selectionFacts(){
     const key=[selectionVersion,revision,current].join("|");if(key===factsKey)return facts;
     const d=doc(),items=selectedItems();factsKey=key;

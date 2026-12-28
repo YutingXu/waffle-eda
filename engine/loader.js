@@ -18,8 +18,9 @@
   const visible = () => commonJS || !document || (document.visibilityState !== "hidden" && G.WafflePower?.visible?.() !== false);
   let current = kernel(null, null, mode), error = null, loading = null, settled = !candidates.length, permitted = false;
   let readLocal = commonJS ? file => {
-    const id = require.resolve("./" + file), text = require(id);
-    delete require.cache[id];
+    const req = /** @type {any} */ (require);
+    const id = req.resolve("./" + file), text = req(id);
+    delete req.cache[id];
     return text;
   } : null;
   if (!document && !readLocal && typeof G.load === "function" && typeof G.callerSourceOrigin === "function") {
