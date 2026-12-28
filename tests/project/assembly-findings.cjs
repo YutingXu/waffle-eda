@@ -661,14 +661,24 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(n4Waived3.waivers.list.find(w => w.check === "assembly.cable-wiring").places.length, 4, "waiver updated to cover all 4 places");
     assert.equal(X.gate(n4Waived3, n4Kids, {build: [{variant: n4.ids.demo, quantity: 1}]}).find(r => r.kind === "cable-wiring")?.status, "pass");
 
-    // 9c. Same (key, meaning) across two variants keeps the worst measure (0.3 mm beats 0.6 mm).
+    // 9c. Same (key, meaning) across two variants keeps the worst measure AND its text (0.3 mm beats 0.6 mm).
     const pWorst = copy(demo.product);
     S.edit(pWorst, {op: "set_clearance", gap: 1, severity: "error"});
     const vWide = V.create(pWorst, {name: "Wide"}).id, vTight = V.create(pWorst, {name: "Tight"}).id;
-    const closeAt = dist => ({findings: [{key: JSON.stringify(["boards-close", demo.instances.host, "board", demo.instances.cards[0], "board"]), kind: "boards-close", severity: "Error", distance: dist, gap: 1, values: [dist, 1], text: "Boards " + dist + " mm apart.", ends: [{instance: demo.instances.host, part: "board"}, {instance: demo.instances.cards[0], part: "board"}]}]});
+    const closeAt = (dist, sev = "Error") => ({findings: [{key: JSON.stringify(["boards-close", demo.instances.host, "board", demo.instances.cards[0], "board"]), kind: "boards-close", severity: sev, distance: dist, gap: 1, values: [dist, 1], text: "Boards " + dist + " mm apart.", ends: [{instance: demo.instances.host, part: "board"}, {instance: demo.instances.cards[0], part: "board"}]}]});
     W.waive(pWorst, AF.finding(closeAt(0.6).findings[0]), {note: "0.6 mm accepted"});
     const gWorst = X.gate(pWorst, demo.children, {build: [{variant: vWide, quantity: 1}, {variant: vTight, quantity: 1}], fit: [closeAt(0.6), closeAt(0.3)], baseFit: {findings: []}});
-    assert.equal(gWorst.find(r => r.kind === "boards-close")?.status, "fail", "worse measure 0.3 mm in second variant fails gate even when 0.6 mm is waived");
+    const worstRow = gWorst.find(r => r.kind === "boards-close");
+    assert.equal(worstRow?.status, "fail", "worse measure 0.3 mm in second variant fails gate even when 0.6 mm is waived");
+    assert.match(worstRow.items[0].text, /0\.3 mm/, "gate item text reflects the worse 0.3 mm distance, not the waived 0.6 mm");
+
+    // 9d. Same (key, meaning) with Warning in variant A and Error in variant B promotes to Error regardless of build order.
+    const pSev = copy(demo.product);
+    const vW = V.create(pSev, {name: "WarnVar"}).id, vE = V.create(pSev, {name: "ErrVar"}).id;
+    const gWE = X.gate(pSev, demo.children, {build: [{variant: vW, quantity: 1}, {variant: vE, quantity: 1}], fit: [closeAt(0.4, "Warning"), closeAt(0.4, "Error")], baseFit: {findings: []}});
+    const gEW = X.gate(pSev, demo.children, {build: [{variant: vE, quantity: 1}, {variant: vW, quantity: 1}], fit: [closeAt(0.4, "Error"), closeAt(0.4, "Warning")], baseFit: {findings: []}});
+    assert.equal(gWE.find(r => r.kind === "boards-close")?.status, "fail", "Warning then Error promotes to fail");
+    assert.equal(gEW.find(r => r.kind === "boards-close")?.status, "fail", "Error then Warning stays fail");
   }
 
   // ------------------------------------------------------------------ 10. Regression: ladderFindings child-obsolete carries source row UUID & root so draft waivers persist

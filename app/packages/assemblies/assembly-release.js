@@ -247,6 +247,7 @@ globalThis.WaffleAssemblyRelease = (() => {
     }
     return (max ? b.actual > a.actual : b.actual < a.actual) ? b : a;
   }
+  const SEV_RANK = {fatal: 0, error: 1, warning: 2, hint: 3};
   // The findings, each once per (key, meaning), with merged places, worst measure, build names, and owning module revisions: [{f, v, on, at}].
   function foundIn(lists) {
     const af = AF(), found = new Map();
@@ -255,17 +256,26 @@ globalThis.WaffleAssemblyRelease = (() => {
       if (af && !v) continue;
       const key = (v ? v.key : f.key) + "\0" + (v?.meaning || "");
       const had = found.has(key);
-      const slot = add(found, key, () => ({f, v, on: [], at: new Map()}));
-      // When the same (key, meaning) occurs across variants, union places and keep the worst measure.
+      const slot = add(found, key, () => ({f: {...f}, v: v ? {...v} : null, on: [], at: new Map()}));
+      // When the same (key, meaning) occurs across variants, union places, promote stricter severity, and keep the worst measure.
       if (had && slot.v && v) {
         const mergedPlaces = mergePlaces(slot.v.places, v.places);
         if (mergedPlaces?.length) slot.v.places = mergedPlaces;
         const worst = worseMeasure(slot.v.measure, v.measure);
+        const worse = worst === v.measure && worst !== slot.v.measure;
         if (worst) slot.v.measure = worst;
+        const stricter = (SEV_RANK[v.severity] ?? 3) < (SEV_RANK[slot.v.severity] ?? 3);
+        if (stricter) { slot.v.severity = v.severity; slot.f.severity = f.severity; }
+        if (stricter || worse) {
+          slot.v.text = v.text; slot.f.text = f.text;
+          if (f.ends) slot.f.ends = f.ends;
+          if ("at" in v) slot.v.at = v.at;
+        }
+        if (f.incomplete) slot.f.incomplete = true;
         // A module waiver carries up only when every build/revision contributing this finding has an active waiver.
         if (slot.v.carried && !v.carried) delete slot.v.carried;
       }
-      if (slot.f?.carried && !f?.carried) { const {carried: _, ...rest} = slot.f; slot.f = rest; }
+      if (slot.f?.carried && !f?.carried) delete slot.f.carried;
       if (name && !slot.on.includes(name)) slot.on.push(name);
       if (f.owner) for (const path of f.places ?? [f.owner.path]) { const spot = places.get(path); if (spot) slot.at.set(spot.key, spot); }
     }
