@@ -40,7 +40,7 @@ MODULES.update({
     "commands-headless": _mod("shell/commands-keymap/commands-headless", "model", "wire-edit", "legacy-command-contract", "commit-followers", "headless-keeper", optional=False),
     "checks": _mod("shell/problems-diagnostics/checks", "model", "waivers", "drc-findings", "erc-findings", "dfm-findings", "insights-findings"),  # unified checks: check, waive, waivers
     "eco-findings": _mod("packages/eco-netlist/eco-findings"),  # Update PCB changes as cross.sync findings (checks-cross)
-    "checks-cross": _mod("shell/problems-diagnostics/checks-cross", "checks", "eco", "eco-findings", "signals"),  # cross-domain checks (check)
+    "checks-cross": _mod("packages/cross-checks/cross-findings", "checks", "eco", "eco-findings", "signals"),  # cross-domain checks (check)
     "channel-tabs": _mod("packages/schematic-authoring/channel-tabs", "model", "sch-objects", "hierarchy", "sheet-connections"),  # sheet_cross_refs
     "symbol-wizard": _mod("packages/library/symbol-wizard", "library"),
     "generic-parts": _mod("packages/library/generic-parts", "generic-definitions", "model", "wire-edit", "library", "footprint-wizard"),  # generic parts (place/edit/list_generic_parts)

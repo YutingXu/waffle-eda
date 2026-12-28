@@ -10,7 +10,7 @@
 //   schematic.<id>           an ERC check (erc.js CHECKS), schematic.pinMatrix the connection matrix
 //   layout.hint.<id>         a Design Insight on a board (insights-pcb.js), always the hint tier
 //   schematic.hint.<id>      a Design Insight on a sheet (insights-sch.js)
-//   cross.<id>               sheets against boards (checks-cross.js)
+//   cross.<id>               sheets against boards (packages/cross-checks/cross-findings.js, checks-cross.js)
 //
 // Store: engines publish what they found per document (or "project") and source; the Problems view,
 // F8, the status bar and MCP `check` read one list. Conversion to findings is lazy and cached
@@ -513,7 +513,8 @@ globalThis.WaffleChecks = (() => {
       // A merged problem answers to its own key and to each engine's (check with merge: false lists those).
       const named = key => {
         const is = x => x.key === key || x.keys?.includes(key), hit = r.list.find(is);
-        if (!hit) throw Error("No problem with key " + key + ". Run check to list the current keys.");
+        if (!hit) throw Error(r.diagnostics.length ? "Could not find problem " + key + " because a check engine failed: " + r.diagnostics[0].message :
+          "No problem with key " + key + ". Run check to list the current keys.");
         return hit.members?.find(is) || hit;
       };
       const done = (a.violation_keys || [a.violation_key]).map(named).map(v => {
@@ -529,7 +530,13 @@ globalThis.WaffleChecks = (() => {
       const known = a.ids?.length ? new Set(W.records(env.project()).map(x => x.id)) : null, bad = known ? a.ids.filter(id => !known.has(id)) : [];
       if (bad.length) throw Error("ids has no waiver " + bad.join(", ") + ". The waivers tool with action list gives each waiver's ID.");
       if (action === "remove" || action === "remove_stale") {
-        const ids = action === "remove" ? a.ids || [] : checkRun(env.project(), {include_waived: true, merge: true}, env).stale.map(x => x.id);
+        let ids;
+        if (action === "remove") ids = a.ids || [];
+        else {
+          const r = checkRun(env.project(), {include_waived: true, merge: true}, env);
+          if (r.diagnostics.length) throw Error("Cannot remove stale waivers because a check engine failed: " + r.diagnostics[0].message);
+          ids = r.stale.map(x => x.id);
+        }
         if (!ids.length) return {action, removed: 0};
         const removed = W.remove(env.mutable(), ids);
         env.touched();
@@ -541,7 +548,8 @@ globalThis.WaffleChecks = (() => {
       if (action === "stale") recs = recs.filter(x => x.state === "stale");
       if (a.ids?.length) recs = recs.filter(x => a.ids.includes(x.id));
       const off = Math.max(0, a.offset | 0), lim = Math.min(500, Math.max(1, a.limit || 100));
-      return {action, total: recs.length, stale: recs.filter(x => x.state === "stale").length, items: recs.slice(off, off + lim), next_offset: off + lim < recs.length ? off + lim : null};
+      return {action, total: recs.length, stale: recs.filter(x => x.state === "stale").length, items: recs.slice(off, off + lim), next_offset: off + lim < recs.length ? off + lim : null,
+        ...(r.diagnostics.length ? {complete: false, diagnostics: r.diagnostics.slice(0, lim)} : {})};
     }
     throw Error("Unknown check operation " + op + ".");
   }
@@ -556,7 +564,7 @@ globalThis.WaffleChecks = (() => {
 
   // ---------------------------------------------------------------- install
   // What an engine brings to the page beside its checks (F.provide), all of it optional; registered as its file loads:
-  //   attach(host)   its clients of WaffleFollow     state() → the last result, for the checks that read it (checks-cross.js)
+  //   attach(host)   its clients of WaffleFollow     state() → the last result, for the checks that read it (packages/cross-checks/checks-cross.js)
   //   domain, check(context, board)   its run in Check Design, when that covers the domain and a document it reads: once,
   //                  or for an engine that runs per document on each board, in the engines' order
   //   covers(doc, check)   whether its last run settles a check on a document (default: it published there)

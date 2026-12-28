@@ -24,12 +24,25 @@ globalThis.WaffleDFMFindings = (() => {
 
   F.provide({id: "dfm", label: "DFM", order: 20, reads: ["pcb"], checks: CHECKS, finding: (i, d, result) => fromDFM(i, d, result.preset),
     title: rest => G.WaffleDFM?.CHECKS?.find(c => "fab." + c.id === rest)?.title,
+    merge(out, v, others, {title}) {
+      const fab = v.source === "dfm";
+      out.bound = fab ? "fab" : "rule";
+      out.fab = true;
+      if (!others.length) return "";
+      const by = fab ? "the fab's limit" + (v.origin?.preset ? " (" + v.origin.preset + ")" : "") : "rule " + (v.ruleName || title(v.check));
+      return " · stricter of the rule and the fab's limit: " + by + " applied";
+    },
     // A board with no fab preset is checked only when asked, against the plain one nearest its layers.
     run({project, defs, request}, d) {
       if (!d.fabPreset?.id && !request.fab && !request.checks?.some(c => isFab(c) || F.mergesOf(F.mergedId(c))?.some(isFab))) return null;
       const D = G.WaffleDFM, FP = G.WaffleFabPresets, preset = d.fabPreset?.id || FP?.nearest?.(d, 2)?.id;
       const lim = D && preset && (D.limitsFor?.(project, d) || FP?.limits?.(preset));
-      return lim ? {raw: D.run(d, defs, lim, {project}).issues, preset} : null;
+      if (!lim) return null;
+      const r = D.run(d, defs, lim, {project}), diagnostics = [
+        ...(r.skippedTraces || []).map(message => ({code: "dfm-incomplete", engine: "dfm", document_id: d.id, message: d.name + ": " + message})),
+        ...(r.errors || []).map(message => ({code: "engine-failed", engine: "dfm", document_id: d.id, message: d.name + ": DFM: " + message}))
+      ];
+      return {raw: r.issues, preset, notes: (r.notes || []).map(n => d.name + ": " + n), diagnostics};
     }});
   return Object.freeze({fromDFM});
 })();

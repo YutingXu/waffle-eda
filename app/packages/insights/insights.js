@@ -952,7 +952,7 @@ globalThis.WaffleInsights = (() => {
       // its dirtyKinds; a check of the whole document, its dirtyKinds when it names them.
       const concerns = check => check.scope === "pour" ? !!refill || (check.dirtyKinds ? hit(check.dirtyKinds) : !!dirty?.size) :
         check.scope === "doc" && check.dirtyKinds ? hit(check.dirtyKinds) : !!dirty?.size || !!refill && !!check.copper;
-      const ran = [], results = []; // [check, its findings dropped (null: all of them), its findings found]
+      const ran = [], results = [], errors = []; // [check, its findings dropped (null: all of them), its findings found]
       try {
         for (const check of active) {
           const prev = st.found.get(check.id);
@@ -960,7 +960,7 @@ globalThis.WaffleInsights = (() => {
             if (full || concerns(check) || changedInputs.has(check.id) || opts.force) st.owed.add(check.id);
             // What the check keeps beside the engine's indexes still follows the edit (follow), so the
             // pass that runs it owed reads what the edits changed, not the board.
-            if (!full && (dirty.size || refill) && check.follow) try { check.follow(ctx, change); } catch (e) { ctx.notes.push(check.title + ": " + e.message); }
+            if (!full && (dirty.size || refill) && check.follow) try { check.follow(ctx, change); } catch (e) { const msg = check.title + ": " + (e?.message ?? String(e)); ctx.notes.push(msg); errors.push(msg); }
             continue;
           }
           ctx.settings = settingsFor(check, opts);
@@ -997,7 +997,7 @@ globalThis.WaffleInsights = (() => {
           const t1 = now();
           let got;
           try { got = yield* runCheck(check, ctx, scope); }
-          catch (e) { ctx.notes.push(check.title + ": " + e.message); got = []; }
+          catch (e) { const msg = check.title + ": " + (e?.message ?? String(e)); ctx.notes.push(msg); errors.push(msg); got = []; }
           const fresh = got.map(r => finished(check, ctx, r));
           // The findings the check now has: those it kept and those it found (an area check's, inside the region asked).
           const found = scope && check.scope === "area" ? fresh.filter(x => scope.boxes.some(b => inBox(x.at, b)) || x.objects.some(o => dirty.has(o))) : fresh;
@@ -1028,7 +1028,7 @@ globalThis.WaffleInsights = (() => {
       st.notes = ctx.notes; st.inputStamps = inputStamps; st.pours = pours; st.ruleFacts = ruleFacts;
       st.signals = full ? (kind === "pcb" ? signalsOf(project, doc) : null) : signals;
       docs.set(doc.id, st);
-      return {insights: list(doc.id), mode: full ? "full" : "incremental", why, ms: now() - t0, at: st.at, ran, dirty: dirty?.size ?? doc.items.length, notes: ctx.notes, owed: [...st.owed]};
+      return {insights: list(doc.id), mode: full ? "full" : "incremental", why, ms: now() - t0, at: st.at, ran, dirty: dirty?.size ?? doc.items.length, notes: ctx.notes, errors, owed: [...st.owed]};
     }
     // The findings of a document, sorted: the list the last pass left (relist). It is never changed
     // once returned; a pass that changes findings leaves a new one.
@@ -1073,7 +1073,7 @@ globalThis.WaffleInsights = (() => {
     let r = it.next();
     while (!r.done) r = it.next();
     const st = store(project), all = r.value.insights;
-    return {insights: all.map(x => ({...x, dismissed: isDismissed(st, x)})), notes: r.value.notes || [], ms: r3(now() - t0), ran: r.value.ran};
+    return {insights: all.map(x => ({...x, dismissed: isDismissed(st, x)})), notes: r.value.notes || [], errors: r.value.errors || [], ms: r3(now() - t0), ran: r.value.ran};
   }
   const plainInsight = x => {
     const o = {key: x.key, check: x.check, kind: x.kind, severity: x.severity, title: x.title, message: x.message, why: x.why, objects: x.objects, at: x.at, document_id: x.doc};
