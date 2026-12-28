@@ -54,25 +54,20 @@ globalThis.WaffleERCUI = (() => {
     return result;
   }
   const levelTone = v => v === "No Report" ? "none" : v.toLowerCase();
-  const SEVERITY_SEGMENTS = [
-    ["No Report", "Off", "off", false],
-    ["Warning", "Warn", "warning", false],
-    ["Error", "Error", "danger", false],
-    ["Fatal", "Fatal", "danger", true]
-  ];
+  const severityOf = v => globalThis.WaffleFindings.SEVERITY[levelTone(v)], levelWord = v => severityOf(v)?.word || v;
   function severitySegmented(value, label, onchange) {
     const group = el("div", null, "ui-segmented");
     group.setAttribute("role", "group");
     group.setAttribute("aria-label", label);
-    const buttons = SEVERITY_SEGMENTS.map(([levelVal, text, toneName, strong]) => {
-      const b = el("button", text, "ui-segment");
+    const buttons = LEVELS.map(levelVal => {
+      const severity = severityOf(levelVal), b = el("button", severity?.word || "Off", "ui-segment");
       b.type = "button";
       b.value = levelVal;
       b.dataset.size = "sm";
-      b.dataset.tone = toneName;
-      if (strong) b.dataset.strong = "";
+      b.dataset.tone = severity?.tone || "off";
+      if (levelVal === "Fatal") b.dataset.strong = "";
       b.setAttribute("aria-pressed", String(levelVal === value));
-      b.title = levelVal;
+      b.title = levelWord(levelVal);
       b.addEventListener("click", () => {
         if (b.getAttribute("aria-pressed") === "true") return;
         for (const other of buttons) other.setAttribute("aria-pressed", String(other === b));
@@ -345,7 +340,7 @@ globalThis.WaffleERCUI = (() => {
           }, "ui-severity-cell");
           function paint() {
             const lvl = value(); cell.dataset.severity = levelTone(lvl); cell.textContent = lvl === "No Report" ? "" : lvl[0];
-            cell.title = MATRIX_TYPES[a] + " / " + MATRIX_TYPES[b] + ": " + lvl;
+            cell.title = MATRIX_TYPES[a] + " / " + MATRIX_TYPES[b] + ": " + levelWord(lvl);
             cell.setAttribute("aria-label", cell.title);
           }
           paint(); td.append(cell); r.append(td);
@@ -354,7 +349,7 @@ globalThis.WaffleERCUI = (() => {
       }
       wrap.append(grid);
       const legend = el("div", null, "erc-legend");
-      for (const v of LEVELS) { const s = el("span", v), swatch = el("i", null, "ui-severity-swatch"); swatch.dataset.severity = levelTone(v); s.prepend(swatch); legend.append(s); }
+      for (const v of LEVELS) { const s = el("span", levelWord(v)), swatch = el("i", null, "ui-severity-swatch"); swatch.dataset.severity = levelTone(v); s.prepend(swatch); legend.append(s); }
       sec.append(wrap, legend);
       pageBody.append(sec);
     }

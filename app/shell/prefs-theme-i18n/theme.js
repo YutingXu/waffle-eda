@@ -110,7 +110,7 @@ globalThis.WaffleTheme = (() => {
   // Formerly optional tokens (danger, warning) are now in TOKENS; kept for API stability.
   const OPTIONAL = Object.freeze([]);
   // Severity colours scoped to the Messages panel and Error Reporting options.
-  const SCOPED = Object.freeze(["msg-fatal","msg-error","erc-none","erc-warning","erc-error","erc-fatal"]);
+  const SCOPED = Object.freeze(["erc-none","erc-warning","erc-error","erc-fatal"]);
   const SCOPE_SELECTOR = ".msg-panel,.erc-options";
 
   const DARK = {
@@ -155,7 +155,7 @@ globalThis.WaffleTheme = (() => {
     "swatch-edge":"#00000059","preview-edge":"#00000033","shadow-side":"#00000022","shadow-vc":"#0000002e",
     "swatch-line":"#0000004d",
     danger:"#b42318",warning:"#7f5200",info:"#0b62b0","danger-fill":"#c4281c","on-danger":"#ffffff",
-    "msg-fatal":"#b3261e","msg-error":"#c4281c","erc-none":"#d3ead3","erc-warning":"#f6e2b3","erc-error":"#f6d0ba","erc-fatal":"#f4c4c4"
+    "erc-none":"#d3ead3","erc-warning":"#f6e2b3","erc-error":"#f6d0ba","erc-fatal":"#f4c4c4"
   };
   // High contrast on black: bright ink, cyan outlines, orange focus (VS Code HC).
   const HC = {
@@ -178,7 +178,7 @@ globalThis.WaffleTheme = (() => {
     "swatch-edge":"#ffffff80","preview-edge":"#ffffff80","shadow-side":"#000000cc","shadow-vc":"#000000cc",
     "swatch-line":"#ffffff99",
     danger:"#ff6b5e",warning:"#ffb340",info:"#75beff","danger-fill":"#b3261e","on-danger":"#ffffff",
-    "msg-fatal":"#ff6b5e","msg-error":"#ff8a80","erc-none":"#1f4d1f","erc-warning":"#6b5210","erc-error":"#7a3a12","erc-fatal":"#7a1f1f"
+    "erc-none":"#1f4d1f","erc-warning":"#6b5210","erc-error":"#7a3a12","erc-fatal":"#7a1f1f"
   };
   // Classic grey: a lighter, cooler Windows-era grey workspace with steel headings.
   const CLASSIC = {
@@ -201,7 +201,7 @@ globalThis.WaffleTheme = (() => {
     "swatch-edge":"#00000066","preview-edge":"#00000040","shadow-side":"#00000030","shadow-vc":"#00000040",
     "swatch-line":"#00000059",
     danger:"#911f18",warning:"#6a4500",info:"#1b4b8a","danger-fill":"#b3261e","on-danger":"#ffffff",
-    "msg-fatal":"#a1160d","msg-error":"#b3261e","erc-none":"#cfe5cf","erc-warning":"#f0dca8","erc-error":"#f1c8b0","erc-fatal":"#efbcbc"
+    "erc-none":"#cfe5cf","erc-warning":"#f0dca8","erc-error":"#f1c8b0","erc-fatal":"#efbcbc"
   };
   // Canvas palettes per theme. PCB keys are WafflePCBAppearance system colours; only
   // the keys listed differ from its Altium defaults. Copper colours never change.

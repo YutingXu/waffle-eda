@@ -174,9 +174,13 @@ globalThis.WaffleChecks = (() => {
   // The status and Messages share the same report. Merge only documents whose published
   // inputs changed, including where a project-wide check overlaps a document's checks.
   let projected = {revision:-1, docs:new Map()}, lastProblems;
-  function severityCounts(list, stale = []) {
-    return {total:list.length + stale.length, bad:list.some(v => v.severity === "fatal" || v.severity === "error")};
-  }
+  // How many findings a document or the project has: all, those that are errors, and those above a hint. worst is the
+  // severity the status bar shows.
+  const tally = () => ({total: 0, errors: 0, above: 0});
+  const isError = severity => severity === "fatal" || severity === "error";
+  function add(n, severity, sign = 1) { n.total += sign; if (isError(severity)) n.errors += sign; if (severity !== "hint") n.above += sign; }
+  function addAll(n, m, sign = 1) { for (const k in n) n[k] += sign * m[k]; return n; }
+  const worstOf = n => n.errors ? "error" : n.above ? "warning" : n.total ? "hint" : null;
   // A layer's findings by document (their doc), read from its whole list: [violations, their raw items].
   // (A layer of one document's findings, as a board's are, gives its own lists.)
   function byDocument(layer) {
@@ -237,35 +241,34 @@ globalThis.WaffleChecks = (() => {
   // takes away what went and adds what came; any other is read whole. A finding that merges with others
   // (WaffleFindings.mergesOf) is counted under its group key, once for each row the group makes (rowsOf). A layer whose adapter tallies (WaffleDRCFindings.tally) is read whole, but holds and compares only the findings that
   // merge: the others are two numbers. The merged list itself is made when it is read, as merge() makes it.
-  const badRank = v => v.severity === "fatal" || v.severity === "error";
   const layerKey = l => l.scope + "|" + l.source;
   function regroup(previous, doc, held) {
-    const e = previous?.keys ? previous : {keys: new Map(), plain: 0, plainBad: 0, keyed: 0, keyedBad: 0, counted: new Map()};
+    const e = previous?.keys ? previous : {keys: new Map(), plain: tally(), keyed: tally(), counted: new Map()};
     const touched = new Set();
     const one = (v, sign) => {
       const m = F.mergedId(v.check);
-      if (!F.mergesOf(m)) { e.plain += sign; if (badRank(v)) e.plainBad += sign; return; }
+      if (!F.mergesOf(m)) { add(e.plain, v.severity, sign); return; }
       const k = F.groupKeyOf(v, m);
       let g = e.keys.get(k);
-      if (!g) e.keys.set(k, g = {members: new Set(), count: 0, bad: false});
+      if (!g) e.keys.set(k, g = {members: new Set(), counts: tally()});
       if (sign > 0) g.members.add(v); else g.members.delete(v);
       touched.add(k);
     };
-    const drop = key => { const c = e.counted.get(key); if (!c) return; for (const v of c.found.values()) one(v, -1); e.plain -= c.plain; e.plainBad -= c.plainBad; e.counted.delete(key); };
+    const drop = key => { const c = e.counted.get(key); if (!c) return; for (const v of c.found.values()) one(v, -1); addAll(e.plain, c.plain, -1); e.counted.delete(key); };
     const keys = new Set();
     for (const layer of held) {
       const key = layerKey(layer), c = e.counted.get(key);
       keys.add(key);
       if (c?.layer === layer) continue;
       if (layer.adapt.tally) {
-        const was = c || {found: new Map(), plain: 0, plainBad: 0}, is = {layer, found: new Map(), plain: 0, plainBad: 0};
+        const was = c || {found: new Map(), plain: tally()}, is = {layer, found: new Map(), plain: tally()};
         for (const x of layer.raw) {
           const severity = layer.adapt.tally(x), v = severity ? null : was.found.get(x) || adapted(layer, x);
-          if (severity) { is.plain++; if (badRank({severity})) is.plainBad++; }
+          if (severity) add(is.plain, severity);
           else if (v) { is.found.set(x, v); if (!was.found.delete(x)) one(v, 1); }
         }
         for (const v of was.found.values()) one(v, -1);
-        e.plain += is.plain - was.plain; e.plainBad += is.plainBad - was.plainBad; e.counted.set(key, is);
+        addAll(addAll(e.plain, is.plain), was.plain, -1); e.counted.set(key, is);
         continue;
       }
       // The changes from the layer counted to this one, oldest first.
@@ -283,26 +286,26 @@ globalThis.WaffleChecks = (() => {
       drop(key);
       const row = byDocument(layer).get(doc), found = new Map();
       if (row) for (let k = 0; k < row[0].length; k++) if (!found.has(row[1][k])) { found.set(row[1][k], row[0][k]); one(row[0][k], 1); }
-      e.counted.set(key, {layer, found, plain: 0, plainBad: 0});
+      e.counted.set(key, {layer, found, plain: tally()});
     }
     for (const key of [...e.counted.keys()]) if (!keys.has(key)) drop(key);
     for (const k of touched) {
       const g = e.keys.get(k);
-      e.keyed -= g.count; if (g.bad) e.keyedBad--;
+      addAll(e.keyed, g.counts, -1);
       if (!g.members.size) { e.keys.delete(k); continue; }
-      const members = [...g.members], bad = members.some(badRank);
-      g.count = F.rowsOf(members).length; g.bad = bad;
-      e.keyed += g.count; if (bad) e.keyedBad++;
+      g.counts = tally();
+      for (const row of F.rowsOf([...g.members])) add(g.counts, F.TIERS[Math.min(...row.map(v => F.RANK[v.severity]))]);
+      addAll(e.keyed, g.counts);
     }
-    return report(held, doc, e.keys, e.counted, e.plain, e.plainBad, e.keyed, e.keyedBad);
+    return report(held, doc, e.keys, e.counted, e.plain, e.keyed);
   }
   // The report object is made outside regroup: a getter made there would share regroup's closure scope,
   // which holds the previous report (e), so every report would keep all the ones before it alive.
-  function report(held, doc, keys, counted, plain, plainBad, keyed, keyedBad) {
+  function report(held, doc, keys, counted, plain, keyed) {
     let findings = null;
-    return {held, keys, counted, plain, plainBad, keyed, keyedBad,
+    return {held, keys, counted, plain, keyed,
       get findings() { return findings ??= F.merge(held.flatMap(layer => byDocument(layer).get(doc)?.[0] || [])); },
-      total: plain + keyed, bad: plainBad > 0 || keyedBad > 0};
+      counts: addAll({...plain}, keyed)};
   }
   // Whether what is published settles a waiver's check on its document, so one with no finding is stale.
   function coveredBy(doc, rule) {
@@ -325,7 +328,7 @@ globalThis.WaffleChecks = (() => {
     const report = {revision, project, stamp,
       get active() {return active ??= scopes.flatMap(entry => entry.findings);},
       get waived() {return waived ??= violations({waived:"only"});},
-      stale:[], total:0, bad:false};
+      stale:[], total:0, worst:null}, counts = tally();
     if (W && project && (project.waivers?.list?.length || Object.keys(d || {}).length || Object.keys(muted || {}).length || (project.documents || []).some(doc => doc.drcWaivers?.length))) {
       const findings = report.active, priorWaived = report.waived;
       const m = W.match(project, findings.concat(priorWaived), {complete:coveredBy});
@@ -333,8 +336,10 @@ globalThis.WaffleChecks = (() => {
       active = findings.filter(v => !hidden.has(v));
       waived = priorWaived.concat(findings.filter(v => hidden.has(v)));
       report.stale = m.stale;
-      Object.assign(report, severityCounts(active, report.stale));
-    } else for (const scope of scopes) {report.total += scope.total; report.bad ||= scope.bad;}
+      for (const v of active) add(counts, v.severity);
+      for (let k = report.stale.length; k--;) add(counts, "warning"); // as Messages lists them
+    } else for (const scope of scopes) addAll(counts, scope.counts);
+    report.total = counts.total; report.worst = worstOf(counts);
     lastProblems = report;
     return report;
   }
@@ -629,18 +634,18 @@ globalThis.WaffleChecks = (() => {
       if (line) {
         const dot = line.querySelector?.(".status-problems-dot");
         const textNode = line.querySelector?.(".status-problems-label") || line;
-        const TONES = {ok: "success", warning: "warning", bad: "danger", checking: "info"};
+        const STATES = {error: "bad", warning: "warning", hint: "hint"}, TONES = {ok: "success", checking: "info"};
         const paint = () => {
-          const {total, bad} = problemReport(h.project?.());
+          const {total, worst} = problemReport(h.project?.());
           const failed = fault(), busy = status() === CHECKING || [...engines.values()].some(e => e.loading?.()) || !failed && !total && WaffleFollow.pending("insights", h.doc?.());
-          const state = busy ? "checking" : failed ? "unavailable" : bad ? "bad" : total ? "warning" : "ok";
+          const state = busy ? "checking" : failed ? "unavailable" : STATES[worst] || "ok";
           // A failure stands beside the count, never in its place.
           const label = (busy ? CHECKING : total === 1 ? t("checks.status.one") : t("checks.status.many", {count:total})) + (failed ? " · " + failed : "");
           if (line.dataset.state !== state) {
             line.dataset.state = state;
             line.setAttribute("aria-busy", String(busy));
             if (dot) {
-              const tone = TONES[state];
+              const tone = TONES[state] || state !== "unavailable" && F.SEVERITY[worst].tone;
               if (tone) dot.dataset.tone = tone; else delete dot.dataset.tone;
               if (busy) dot.dataset.pulse = ""; else delete dot.dataset.pulse;
             }

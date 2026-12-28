@@ -155,6 +155,7 @@ details[open] > [data-hover=raised]:not([aria-expanded=false]) {background:var(-
 :is(.ui-badge,.ui-count,.ui-dot,.ui-notice,.ui-status-line,.ui-step)[data-tone=accent] {--ui-tone:var(--accent-text);--ui-tone-fill:var(--tint-accent)}
 /* Design Insights and hint-tier problems: the violet the canvas markers use. */
 :is(.ui-dot)[data-tone=insight] {--ui-tone:var(--insight)}
+:is(.ui-badge)[data-tone=insight] {--ui-tone:var(--insight-ink);--ui-tone-fill:var(--tint-insight)}
 /* A count is a number beside a label or tab: tabular figures, never wider than its digits need. */
 :is(.ui-count) {
   --ui-tone:var(--muted);--ui-tone-fill:var(--button-face,var(--soft));

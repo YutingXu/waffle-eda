@@ -243,7 +243,7 @@ async function desktop(browser, {theme, shots}) {
     c = await hover(page, ins[0]);
     assert.equal(c.title, ins[0].titles[0]);
     assert.equal(c.dot, "insight");
-    assert.match(c.meta, /Tip|Advice/);
+    assert.match(c.meta, /^Hint$/);
     placed(c, ins[0], "Insight");
     await screenshot(page, shots, "insight-" + theme);
     const away2 = await empty(page);
