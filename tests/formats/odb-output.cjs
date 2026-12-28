@@ -2,7 +2,7 @@
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path");
-const {parseGerber,parseExcellon,holeShapes,bboxOf,compareDrills,rasterize} = require("./gerber-compare.cjs");
+const {parseGerber,parseExcellon,holeShapes,bboxOf,compareDrills,flatShapes,rasterize} = require("./gerber-compare.cjs");
 const R = require("../support/odb-read.cjs");
 const date = new Date("2026-11-22T12:00:00Z");
 const fixtures = process.argv.includes("--public") || process.argv.includes("--ipc356") ? JSON.parse(fs.readFileSync(0,"utf8")) : null;
@@ -22,10 +22,39 @@ const byRole = {"outline":"profile_rout","Top mask":"solder_mask_top","Bottom ma
   "Top paste":"paste_top","Bottom paste":"paste_bottom","Silk":"silk_top","Bottom silk":"silk_bottom"};
 const toArray = view => Buffer.from(view.buffer,view.byteOffset,view.byteLength);
 
+// A pixel center within coordinate rounding (<= 50 nm, vs 1 nm metric / 25.4 nm imperial) of an
+// edge in both plots can land on opposite sides of the boundary at one raster offset. Verify on a
+// 3x3 micro-grid of step eps around each differing pixel that both plots agree on a lit sample and
+// on a clear sample within +-eps (same edge, same polarity, within eps). Any interior defect,
+// missing hole, nested-cutout sliver, opposite-polarity edge, or edge shifted beyond eps fails.
+const EDGE_TIE_EPS = 5e-5; // 50 nm = 0.05 um (1% of the 5 um comparison pixel)
+const EDGE_TIE_MAX = 256;
+
+function isBoundaryTie(outputShapes, knownShapes, [x, y], eps = EDGE_TIE_EPS) {
+  const pad = 2 * eps;
+  const near = shapes => shapes.filter(([b]) => b[0] <= x + pad && b[2] >= x - pad && b[1] <= y + pad && b[3] >= y - pad).map(([, s]) => s);
+  const micro = {x0: x - 1.5 * eps, y0: y - 1.5 * eps, s: eps, w: 3, h: 3};
+  const a = rasterize(near(outputShapes), micro), b = rasterize(near(knownShapes), micro);
+  let bothLit = false, bothClear = false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] === 1 && b[i] === 1) bothLit = true;
+    else if (a[i] === 0 && b[i] === 0) bothClear = true;
+  }
+  return bothLit && bothClear;
+}
+
 function bitmapDiff(output, known, name) {
-  const diff = R.layerXor(output, known);
+  const diff = R.layerXor(output, known, {collect: EDGE_TIE_MAX});
+  if (diff.differ > 0 && diff.differ <= EDGE_TIE_MAX && diff.points.length === diff.differ) {
+    const prep = plot => flatShapes(plot.shapes).map(shape => [bboxOf([{...shape, dark: true}]), shape]).filter(([b]) => b);
+    const outputShapes = prep(output), knownShapes = prep(known);
+    const real = diff.points.filter(pt => !isBoundaryTie(outputShapes, knownShapes, pt));
+    if (real.length === 0) return;
+    diff.realDiffer = real.length;
+    diff.firstReal = real[0];
+  }
   if (diff.differ && process.env.WAFFLE_ODB_TRACE) {
-    const [x,y] = diff.first;
+    const [x,y] = diff.firstReal || diff.first;
     const nearby = plot => plot.shapes.map(shape => [bboxOf([{...shape,dark:true}]),shape]).filter(([b]) => b && b[0] < x + .001 && b[2] > x - .001 &&
       b[1] < y + .001 && b[3] > y - .001).map(([b,shape]) => shape.k === "poly" ? {b,k:shape.k,dark:shape.dark} : shape);
     console.error(JSON.stringify({name,diff,odb:nearby(output),gerber:nearby(known)}));
@@ -1236,9 +1265,55 @@ function profileNormalization() {
   }
 }
 
+function boundaryTieChecks() {
+  const plot = shapes => ({shapes, bbox: bboxOf(shapes)});
+  const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+  // 1. 1-nm arc-edge coordinate rounding tie (reproducing midas-communication GM1):
+  //    default grid differs by >= 1 pixel, yet every differing pixel lies within 1 nm of both edges.
+  {
+    const baseArc = {k:"arc", x1:57.399987, y1:57.900011, x2:55.899999, y2:59.399983,
+      cx:55.90001, cy:57.900006, R:1.4999770000083348, a0:0.0000033333844462738727, da:1.5708003268562303, r:0.05, dark:true};
+    const shiftedArc = {...baseArc, x1:baseArc.x1 + 1e-6, y1:baseArc.y1 + 1e-6, x2:baseArc.x2 + 1e-6, y2:baseArc.y2 + 1e-6,
+      cx:baseArc.cx + 1e-6, cy:baseArc.cy + 1e-6};
+    const a = plot([baseArc]), b = plot([shiftedArc]);
+    assert.ok(R.layerXor(a, b).differ > 0, "1-nm shifted arc should trigger a raw pixel tie on the default grid");
+    bitmapDiff(a, b, "1-nm arc boundary tie");
+  }
+  // 2. Real 1-2 px nested-cutout sliver defect (like snes-tap's 31 x 8 um silkscreen sliver) MUST fail loudly.
+  {
+    const outer = rect(0, 0, 2, 2), hole = rect(0.5, 0.5, 1.5, 1.5).reverse();
+    const sliver = rect(0.995, 0.996, 1.005, 1.004); // 10 x 8 um -> 1-2 pixels inside the open cutout
+    const clean = plot([{k:"poly", rings:[outer, hole], dark:true}]);
+    const buggy = plot([{k:"poly", rings:[outer, hole, sliver], dark:true}]);
+    const raw = R.layerXor(buggy, clean);
+    assert.ok(raw.differ >= 1 && raw.differ <= 6, "nested-cutout sliver produces a small pixel mismatch, got " + raw.differ);
+    assert.throws(() => bitmapDiff(buggy, clean, "nested-cutout sliver"), /XOR mismatch/);
+  }
+  // 3. Single-pixel interior missing hole (1 px difference) MUST fail loudly.
+  {
+    const solid = plot([{k:"poly", rings:[rect(0, 0, 1, 1)], dark:true}]);
+    const dot = plot([{k:"poly", rings:[rect(0, 0, 1, 1), rect(0.498, 0.498, 0.503, 0.503).reverse()], dark:true}]);
+    assert.ok(R.layerXor(dot, solid).differ >= 1, "1-pixel interior hole differs");
+    assert.throws(() => bitmapDiff(dot, solid, "1-px interior hole"), /XOR mismatch/);
+  }
+  // 4. Edge shifted beyond rounding tolerance (0.5 um = 500 nm, 10x EDGE_TIE_EPS) MUST fail loudly.
+  {
+    const a = plot([{k:"poly", rings:[rect(0, 0, 0.500395, 0.5)], dark:true}]);
+    const b = plot([{k:"poly", rings:[rect(0, 0, 0.500895, 0.5)], dark:true}]);
+    assert.ok(R.layerXor(a, b).differ > 0, "0.5 um shifted edge differs");
+    assert.throws(() => bitmapDiff(a, b, "shifted edge"), /XOR mismatch/);
+  }
+  // 5. Opposite-polarity edge meeting within 1 nm MUST fail loudly.
+  {
+    const left = plot([{k:"poly", rings:[rect(0, 0, 0.5, 0.5)], dark:true}]);
+    const right = plot([{k:"poly", rings:[rect(0.5 + 1e-6, 0, 1.0, 0.5)], dark:true}]);
+    assert.throws(() => bitmapDiff(left, right, "opposite polarity"), /XOR mismatch/);
+  }
+}
+
 function main() {
   negativeReader();
-  if (!fixtures) archiveStreaming();
+  if (!fixtures) { archiveStreaming(); boundaryTieChecks(); }
   if (process.argv.includes("--ipc356")) {
     const boardSource = path.join(fixtures.directory,"video.kicad_pcb");
     const bytes = fs.readFileSync(boardSource);
