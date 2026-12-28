@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 // One broker for first-party Butter handlers. Desktop and MCP supply separate authority.
 globalThis.WaffleButter = (() => {
   const G = globalThis, registered = new Map(), stores = new WeakMap(), views = new WeakMap();
@@ -278,5 +279,19 @@ globalThis.WaffleButter = (() => {
       try {listener(event);} catch (error) {G.console?.warn?.(error);}
     }
   }
-  return Object.freeze({register, invoke, proposal, requireSuccess, failure, check, argumentSchema, validateArguments:validate, eligible, resolve, filePayload, fileByteLimit, state, list, run, bind, observe, report});
+  const exported = Object.freeze({register, invoke, proposal, requireSuccess, failure, check, argumentSchema, validateArguments:validate, eligible, resolve, filePayload, fileByteLimit, state, list, run, bind, observe, report});
+  WaffleKernelHost.when("apiCalls", C => C.registerCommandNamespace("butter.", {
+    reservedMessage: "Butter command IDs belong to Waffle.",
+    serviceEnabled: feature => !!G.WaffleButter?.state?.(feature)?.enabled,
+    list: ({can, allowed}) => can("read:project") ? G.WaffleButter?.list("extension").filter(c => c.kind === "read" || allowed("edit")) ?? [] : [],
+    execute(id, args, {ext, can, allowed, atRest}) {
+      const butter = G.WaffleButter;
+      if (!can("read:project")) throw Error(ext.id + " needs read:project permission for Butter commands.");
+      if (!butter) throw Error("This Butter command is unavailable.");
+      const {spec} = butter.resolve(id, "extension");
+      if (spec.kind === "edit" && !allowed("edit")) throw Error("This Butter command is outside the extension's command permissions.");
+      return butter.run(id, args[0], {source: "extension", atRest});
+    }
+  }), "commandNamespace:butter");
+  return exported;
 })();

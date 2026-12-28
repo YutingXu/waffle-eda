@@ -945,6 +945,11 @@ globalThis.WaffleExtensions = (() => {
         if (!D) throw Error("Motion diagnostics are unavailable.");
         return D.inspect(action, args);
       },
+      async needModules(names) {
+        const missing = names.filter(n => !globalThis[n]);
+        if (missing.length && globalThis.WaffleLazy?.need) await WaffleLazy.need(missing);
+      },
+      routingLayers: (d, defs) => globalThis.WaffleCanvas?.routingLayers ? WaffleCanvas.routingLayers(d, defs) : null,
       extension: {id, permissions},
       registry, ui: uiFor(), localCommands: new Map(),
       storage: e ? storageOf(e) : extra.storage,

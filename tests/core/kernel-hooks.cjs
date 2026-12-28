@@ -323,4 +323,91 @@ const validProject = () => ({
   }
 }
 
-console.log("PASS kernel-hooks: order keys, validators, regionShape, sheetSubtree, sheetInstances, journal pours DI, undo scheduler");
+// ---- 8. WaffleAPICalls Level-7 registry (methods, namespaces, fields, placeable, tx hosts, prepares)
+require("../support/async-suite.cjs")(async () => {
+  require("../../app/kernel/transactions/proposal.js");
+  require("../../app/kernel/runtime/api-calls.js");
+  require("../../app/kernel/runtime/atrium-api.js");
+  const C = WaffleAPICalls, API = WaffleAPI;
+
+  // 8a. Permission check precedes unavailability for optional methods when unregistered.
+  const noRead = API.headless(validProject(), {extension: {id: "noperm", permissions: {}}});
+  for (const method of ["slides.list", "slides.render", "simulation.fieldSolve"]) {
+    assert.throws(() => noRead.call(method, method === "slides.render" ? ["s1"] : [{}]), /read:project/, method + " enforces read:project even when unregistered");
+  }
+  const withRead = API.headless(validProject(), {extension: {id: "reader", permissions: {"read:project": true}}});
+  assert.deepEqual(withRead.call("slides.list", [{}]), {projectId: null, projectName: "Kernel Hooks", slides: []}, "unregistered slides.list returns empty list when project has no slides");
+  const withSlides = validProject();
+  withSlides.slides = [{id: "s1", name: "Deck", aspect: "16:9", notes: "", source: {kind: "frame", documentId: withSlides.documents[0].id, frameId: "f1"}}];
+  const slidesReader = API.headless(withSlides, {extension: {id: "reader", permissions: {"read:project": true}}});
+  assert.throws(() => slidesReader.call("slides.list", [{}]), /unavailable/i, "unregistered slides.list reports unavailable when project has slides");
+  assert.throws(() => withRead.call("slides.render", ["s1"]), /unavailable/i, "unregistered slides.render reports unavailable when permitted");
+  assert.throws(() => withRead.call("simulation.fieldSolve", [{}]), /unavailable/i, "unregistered fieldSolve reports unavailable when permitted");
+
+  // 8b. registerMethod dynamic dispatch (picked up by existing API instances), replace-returns-previous, and clear.
+  const prevSlides = C.registerMethod("slides.list", {permission: "read:project", run: (ctx, opts) => ({ok: true, proj: ctx.project().name, opts})});
+  try {
+    assert.equal(prevSlides, null);
+    assert.deepEqual(withRead.call("slides.list", [{ids: ["a"]}]), {ok: true, proj: "Kernel Hooks", opts: {ids: ["a"]}});
+    assert.throws(() => noRead.call("slides.list", [{}]), /read:project/, "registered method still enforces its declared permission");
+  } finally {
+    C.registerMethod("slides.list", prevSlides);
+  }
+  assert.throws(() => slidesReader.call("slides.list", [{}]), /unavailable/i, "clearing registered method restores fallback");
+
+  // 8c. registerCommandNamespace reserve, list, and execute.
+  const prevNs = C.registerCommandNamespace("custom.", {
+    reservedMessage: "Custom namespace is reserved.",
+    list: () => [{id: "custom.ping", title: "Ping", owner: "waffle"}],
+    execute: (id, args) => ({id, args})
+  });
+  try {
+    const cmdApi = API.headless(validProject(), {extension: {id: "ext", permissions: {"read:project": true, "ui:command": true}}});
+    assert.throws(() => cmdApi.call("commands.register", ["custom.mine", {}]), /Custom namespace is reserved/);
+    assert.ok(cmdApi.call("commands.list", []).some(c => c.id === "custom.ping"));
+    assert.deepEqual(cmdApi.call("commands.execute", ["custom.ping", [1, 2]]), {id: "custom.ping", args: [1, 2]});
+  } finally {
+    C.registerCommandNamespace("custom.", prevNs);
+  }
+
+  // 8d. registerPlaceableCheck blocks obsolete/unplaceable defs in transactions.
+  const pPlace = validProject();
+  pPlace.library.push({id: "def-obs", name: "OldPart", prefix: "U", symbol: {pins: [], shapes: []}, obsoleteTest: true});
+  const prevCheck = C.registerPlaceableCheck("test-obsolete", def => def?.obsoleteTest ? "OldPart cannot be placed." : null);
+  try {
+    const editApi = API.headless(pPlace, {extension: {id: "editor", permissions: {"read:project": true, "write:edits": true}}});
+    assert.throws(() => editApi.api.transaction("Place obsolete", tx => {
+      tx.add({kind: "part", def: "def-obs", ref: "U1", x: 0, y: 0}, {doc: pPlace.documents[0].id});
+    }), /OldPart cannot be placed/);
+  } finally {
+    C.registerPlaceableCheck("test-obsolete", prevCheck);
+  }
+
+  // 8e. registerDocumentField + registerPrepare run inside transactions.
+  let preparedCount = 0;
+  const prevField = C.registerDocumentField("sheet", (doc, value) => { doc.sheet = {size: value.size}; });
+  const prevPrep = C.registerPrepare("transaction", "test-prep", () => async () => { preparedCount++; });
+  try {
+    const pEdit = validProject();
+    const editApi = API.headless(pEdit, {extension: {id: "editor", permissions: {"read:project": true, "write:edits": true}}});
+    const res = await editApi.api.transaction("Set sheet", tx => {
+      tx.setDocument(pEdit.documents[0].id, {sheet: {size: "A4"}});
+    });
+    assert.equal(res.applied, 1);
+    assert.equal(preparedCount, 1);
+    assert.deepEqual(pEdit.documents[0].sheet, {size: "A4"});
+  } finally {
+    C.registerDocumentField("sheet", prevField);
+    C.registerPrepare("transaction", "test-prep", prevPrep);
+  }
+
+  // 8f. provideTransactionHost returns previous and clears cleanly.
+  const fakeHost = {ping: () => 1};
+  const prevTx = C.provideTransactionHost("test-tx", fakeHost);
+  assert.equal(prevTx, null);
+  assert.equal(C.transactionHost("test-tx"), fakeHost);
+  assert.equal(C.provideTransactionHost("test-tx", null), fakeHost);
+  assert.equal(C.transactionHost("test-tx"), null);
+
+  console.log("PASS kernel-hooks: order keys, validators, regionShape, sheetSubtree, sheetInstances, journal pours DI, undo scheduler, api-calls registry");
+});

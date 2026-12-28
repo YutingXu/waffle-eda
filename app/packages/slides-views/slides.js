@@ -161,4 +161,5 @@ globalThis.WaffleSlides = (() => {
   return Object.freeze({list, find, describeMany, resolve, add, update, remove, sequence, reorder, start, advance, presenter,
     paper, problem, summary, timerLimit});
 })();
+if (typeof require === "function") require("./slides-calls.js");
 if (typeof module !== "undefined") module.exports = globalThis.WaffleSlides;

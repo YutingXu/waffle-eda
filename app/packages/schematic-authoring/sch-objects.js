@@ -1180,6 +1180,7 @@ globalThis.WaffleSchObjects = (() => {
   WaffleKernelHost.when("model", W => W.registerValidator("schObjects", {
     item(i, _d, {invalid, lenient}) { validateItem(i, invalid, lenient); }
   }), "validator:schObjects");
+  WaffleKernelHost.when("apiCalls", C => C.provideTransactionHost("schematicObjects", {frameContents}), "tx:schematicObjects");
   return exported;
 })();
 globalThis.document && addEventListener("DOMContentLoaded", () => {

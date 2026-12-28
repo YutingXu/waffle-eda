@@ -14,6 +14,7 @@
 // mirrored about its Y axis, as Waffle flips, that is (360° − θ) mod 360. X is the
 // top-view X in both. Assemblers must be told which one a file uses.
 // @ts-ignore Node loads the board edits and layer stack with this module.
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 if (!globalThis.WaffleStackup && typeof require === "function") require("../pcb-stackup/stackup.js");
 if (!globalThis.WaffleBoardEdit && typeof require === "function") require("../../kernel/model/board-edit.js");
 globalThis.WafflePCBEdit = (() => {
@@ -1097,6 +1098,7 @@ globalThis.WafflePCBEdit = (() => {
   let installedGuardLocked = null;
   const guardLocked = ids => installedGuardLocked ? installedGuardLocked(ids) : true;
 
+  WaffleKernelHost.when("apiCalls", C => C.provideTransactionHost("pose", {placeAll, putOnSheet}), "tx:pose");
   return Object.freeze({transformText, guardLocked, KINDS, SCH_KINDS, kindOf, filter, filters, setFilter, allows, VARIES, FIELDS, sharedFields, applyField, placeAll, putOnSheet, canRotate, raiseLands, resultText, NOT_HERE, setField, ruleCheck,
     similarProps, findSimilar, snapPrefs, setSnap, objectSnap, hudLines, nearestViolation, install});
 })();

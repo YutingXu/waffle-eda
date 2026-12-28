@@ -477,6 +477,8 @@ require("../support/async-suite.cjs")(async()=>{
     assert.deepEqual(h.steps.slice(-3),["User","Lock","Free"]);
     // Transactions on a sheet wait for its transform with their own binding, so one does not refuse the other.
     const place=globalThis.WaffleSchPlace,lazy=globalThis.WaffleLazy;
+    const prevPrepare=globalThis.WaffleAPICalls.registerPrepare("transaction","sch-place",({project,ids})=>
+      !globalThis.WaffleSchPlace&&globalThis.WaffleLazy&&project.documents.some(d=>d.kind==="schematic"&&d.items.some(i=>ids.has(i.id)))?()=>WaffleLazy.need("WaffleSchPlace"):null);
     try {
       delete globalThis.WaffleSchPlace;
       globalThis.WaffleLazy={forContent:()=>null,modules:()=>["WaffleSchPlace"],need:()=>new Promise(resolve=>setTimeout(()=>{globalThis.WaffleSchPlace=place;resolve();},5))};
@@ -486,6 +488,7 @@ require("../support/async-suite.cjs")(async()=>{
         h.api.transaction("Sheet B",async tx=>{await null;await null;tx.move(symbols[1],2.54,0);})]);
       assert.deepEqual(moved.map(r=>r.applied),[4,3],"both wait for the sheet transform and apply");
     } finally {
+      globalThis.WaffleAPICalls.registerPrepare("transaction","sch-place",prevPrepare);
       globalThis.WaffleSchPlace=place;
       if(lazy)globalThis.WaffleLazy=lazy;else delete globalThis.WaffleLazy;
     }
