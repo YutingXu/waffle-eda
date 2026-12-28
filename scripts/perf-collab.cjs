@@ -63,13 +63,14 @@ async function design() {
   return JSON.stringify(p);
 }
 async function serve(project) {
-  const mime = {".html":"text/html", ".js":"text/javascript", ".css":"text/css", ".wasm":"application/wasm", ".svg":"image/svg+xml", ".json":"application/json"};
+  const mime = {".html":"text/html", ".js":"text/javascript", ".mjs":"text/javascript", ".css":"text/css", ".wasm":"application/wasm", ".svg":"image/svg+xml", ".json":"application/json"};
+  const {isolationHeaders: coi} = require("../tests/support/browser-app-server.cjs");
   const server = http.createServer(async (req, res) => {
     const name = new URL(req.url, "http://localhost").pathname;
-    if (name === "/bench.waffle") return res.writeHead(200, {"Content-Type":"application/json"}).end(project);
+    if (name === "/bench.waffle") return res.writeHead(200, {"Content-Type":"application/json", ...coi}).end(project);
     const file = path.resolve(root, "." + decodeURIComponent(name));
     if (!["app", "extensions"].some(d => file.startsWith(path.join(root, d) + path.sep))) return res.writeHead(404).end();
-    try { const bytes = await fs.readFile(file); res.writeHead(200, {"Content-Type":mime[path.extname(file)] || "application/octet-stream"}).end(bytes); }
+    try { const bytes = await fs.readFile(file); res.writeHead(200, {"Content-Type":mime[path.extname(file)] || "application/octet-stream", ...coi}).end(bytes); }
     catch { res.writeHead(404).end(); }
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));

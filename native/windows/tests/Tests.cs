@@ -121,6 +121,7 @@ namespace Waffle.Windows.Tests
                 }
                 JsonTests();
                 PolicyTests();
+                AppResourcesTests(scratch);
                 NativeSupportPathTests(scratch);
                 SupportArchitectureTests(scratch);
                 PowerSavingTests();
