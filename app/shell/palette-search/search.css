@@ -33,10 +33,10 @@
   border:1px solid transparent;border-radius:var(--r-lg);transition:none;
   --ui-row-hover:transparent;
   --ui-row-selected-fill:color-mix(in srgb,var(--selection) 50%,var(--surface));
-  --ui-row-selected-ink:var(--ink);--ui-row-disabled-ink:var(--ink);
+  --ui-row-selected-ink:var(--ink);--ui-row-disabled-ink:var(--muted);
 }
 .nav-palette-item[aria-selected=true] {border-color:var(--ui-row-selected-fill)}
-.nav-palette .nav-palette-item[aria-disabled=true]:not([aria-selected=true]) {color:var(--muted)}
+.nav-palette .nav-palette-item[aria-disabled=true] {color:var(--muted)}
 .nav-palette-item[aria-selected=true] .ui-shortcut {--shortcut-ink:currentColor}
 .nav-palette-item>.icon {width:16px;height:16px;flex:none;color:var(--muted)}
 .nav-palette-item[aria-selected=true]>.icon {color:var(--accent-text)}

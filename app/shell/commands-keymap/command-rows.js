@@ -242,7 +242,7 @@ commands:[
 ["unrouted","Show unrouted connections","View"],
 ["insert-palette","Insert or search…","Place",{"palette":"insert","reach":"views"}],
 ["command-palette","Show all commands (quick search)","View",{"short":"Quick search","palette":"command","reach":"fields"}],
-["goto-object","Jump to object…","View",{"short":"Object","palette":"@","reach":"views"}],
+["goto-object","Jump to object…","View",{"short":"Object","palette":"find","reach":"views"}],
 ["goto-location","Jump to location…","View",{"short":"Location","palette":":"}],
 ["command-bar","Coordinate entry (x X Y, ix, iy)…","Edit",{"short":"Coordinate entry"}],
 ["net-colours","Net colour override","View",{"when":"pcb"}],

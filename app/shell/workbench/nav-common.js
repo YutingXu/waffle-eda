@@ -161,7 +161,7 @@ globalThis.WaffleNavCommon = (() => {
     return host?.instanceId?.() || (occ?.docId === docId ? occ?.instanceId : undefined);
   }
   function syncPaletteScopes(d) {
-    const scope = d.hasAttribute("data-palette-commands") ? "commands" : d.dataset.paletteScope || (d.dataset.mode === "insert" ? "insert" : "");
+    const scope = d.hasAttribute("data-palette-commands") ? "commands" : d.dataset.paletteScope || "";
     for (const tab of d.querySelectorAll(".nav-palette-scopes [data-palette-filter]")) {
       tab.setAttribute("aria-pressed", String(tab.dataset.paletteFilter === scope));
     }
@@ -181,7 +181,7 @@ globalThis.WaffleNavCommon = (() => {
     d.dataset.mode = entryMode;
     d.toggleAttribute("data-palette-commands",entryMode === "command");
     const scopes = new Set(["find", "files", "library"]);
-    const scoped = scopes.has(entrance) ? entrance : "";
+    const scoped = insert ? "insert" : scopes.has(entrance) ? entrance : "";
     if (scoped) d.dataset.paletteScope = scoped; else delete d.dataset.paletteScope;
     syncPaletteScopes(d);
     const v = globalThis.visualViewport;
@@ -196,9 +196,7 @@ globalThis.WaffleNavCommon = (() => {
       v.addEventListener("scroll",d.fitPaletteViewport);
     }
     d.fitPaletteViewport?.();
-    input.value = insert || scoped || entryMode === "command" ? "" : entrance;
-    const clearBtn = d.querySelector(".nav-palette-clear");
-    if (clearBtn) clearBtn.hidden = !input.value;
+    input.value = scoped || entryMode === "command" ? "" : entrance;
     if (!d.open) d.showModal();
     else input.focus({preventScroll:true});
     input.setSelectionRange(input.value.length, input.value.length);
@@ -208,7 +206,7 @@ globalThis.WaffleNavCommon = (() => {
     else {
       const earlyScope = new AbortController();
       const clear = event => {
-        if (!d.open || d.paletteRequest !== request || !d.hasAttribute("data-palette-commands") && !d.dataset.paletteScope && d.dataset.mode !== "insert") return;
+        if (!d.open || d.paletteRequest !== request || !d.hasAttribute("data-palette-commands") && !d.dataset.paletteScope) return;
         if (event.type === "keydown" && (event.key !== "Backspace" || input.value)) return;
         event.preventDefault();
         d.removeAttribute("data-palette-commands"); delete d.dataset.paletteScope; d.dataset.mode = "search"; request.continuation = null;
@@ -223,19 +221,12 @@ globalThis.WaffleNavCommon = (() => {
         })) event.stopPropagation();
         else clear(event);
       }, options);
-      input.addEventListener("input", () => {
-        if (clearBtn) clearBtn.hidden = !input.value;
-      }, options);
-      clearBtn?.addEventListener("click", () => {
-        if (!d.open || d.paletteRequest !== request) return;
-        input.value = ""; clearBtn.hidden = true; input.focus({preventScroll:true});
-      }, options);
+      d.querySelector(".nav-palette-close")?.addEventListener("click", () => d.close(), options);
       d.querySelector(".nav-palette-scopes")?.addEventListener("click", event => {
         const tab = event.target.closest?.("[data-palette-filter]");
         if (!tab || !d.open || d.paletteRequest !== request) return;
         const next = tab.dataset.paletteFilter;
         if (input.value && /^[@>:]/.test(input.value)) input.value = input.value.slice(1).trimStart();
-        if (clearBtn) clearBtn.hidden = !input.value;
         d.toggleAttribute("data-palette-commands", next === "commands");
         if (next && next !== "commands") d.dataset.paletteScope = next; else delete d.dataset.paletteScope;
         d.dataset.mode = next === "commands" ? "command" : next === "insert" ? "insert" : "search";

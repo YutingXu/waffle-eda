@@ -67,7 +67,7 @@
     {"command": "unrouted", "title": "Show unrouted connections", "category": "View", "order": 2390},
     {"command": "insert-palette", "title": "Insert or search…", "category": "Place", "palette": "insert", "reach": "views"},
     {"command": "command-palette", "title": "Show all commands (quick search)", "category": "View", "short": "Quick search", "palette": "command", "reach": "fields"},
-    {"command": "goto-object", "title": "Jump to object…", "category": "View", "short": "Object", "palette": "@", "reach": "views"},
+    {"command": "goto-object", "title": "Jump to object…", "category": "View", "short": "Object", "palette": "find", "reach": "views"},
     {"command": "goto-location", "title": "Jump to location…", "category": "View", "short": "Location", "palette": ":"},
     {"command": "net-colours", "title": "Net colour override", "category": "View", "when": "pcb", "order": 2450},
     {"command": "cross-probe", "title": "Cross probe to the other document", "category": "Tools", "needs": "probe"},
