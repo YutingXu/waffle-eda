@@ -364,7 +364,8 @@ async function main() {
   assert.equal((await L.need("WaffleRulesEditor")).from, "packages/drc/rules-editor.js");
   assert.deepEqual(appended, ["kernel/findings/findings.js", "packages/query/query-exchange.js", "packages/drc/altium-rule-conversion.js",
     "shell/ui/motion.js", "shell/ui/spatial-motion.js", "shell/ui/spatial-motion.css", "shell/navigation/doc-views.js", "shell/navigation/doc-views.css",
-    ...L.files("WaffleNumericFields").filter(f => !core.has(f) && f !== "kernel/findings/findings.js"), "packages/drc/rules-editor.js", "packages/drc/rules-editor.css"]);
+    ...L.files("WaffleNumericFields").filter(f => !core.has(f) && f !== "kernel/findings/findings.js")
+      .flatMap(f => f.endsWith("/calculation-checks.js") ? [f, f.replace(/js$/, "css")] : [f]), "packages/drc/rules-editor.js", "packages/drc/rules-editor.css"]);
   // A failed load rejects, and a later need() retries.
   appended.length = 0; failNext = "packages/drc/drc.js"; // impedance.js already came in with stackup.js
   await assert.rejects(L.need("WaffleDRC"), /Couldn't load packages\/drc\/drc\.js/);
