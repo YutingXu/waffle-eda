@@ -1086,6 +1086,28 @@ async function drcCopperDelta() {
     doc.pcbDrawing.pours = [old,kept]; U.record(p);
     assert.equal(await check(),false);
   } finally {client.close();}
+  // A DRC check that is the first realm to look at copper signed by an earlier build returns what it settled to the page.
+  const E = require("../support/earlier-copper.cjs"), root = E.project(), board5 = E.boardOf(root), map5 = E.defsOf(root);
+  board5.items.find(row => row.id === "track").points = [[-16, -11], [16, -11]];
+  P.apply(board5, map5, {project: root, reuse: false}); E.sign(root);
+  const top5 = board5.items.find(row => row.id === "top"), key5 = top5.copperBasis.inputs + "|" + top5.copperBasis.contours;
+  U.reset(); U.mark(root);
+  const drcWorker = new Worker(`
+    const {parentPort,workerData} = require("node:worker_threads");
+    globalThis.postMessage = msg => parentPort.postMessage(msg);
+    new Function("require","module",workerData)();
+    parentPort.on("message",data => globalThis.onmessage({data}));
+  `, {eval:true,workerData:WaffleDRCWorkerSource});
+  const drcPort = {postMessage(data) {drcWorker.postMessage(data);},terminate:() => drcWorker.terminate()};
+  drcWorker.on("message",data => drcPort.onmessage?.({data}));
+  drcWorker.on("error",error => drcPort.onerror?.(error));
+  const drcClient = WaffleLivePourClient.create(() => drcPort);
+  try {
+    assert.equal(WaffleLayers.signed.standsFor(key5), undefined, "not yet settled on the page");
+    const v5 = U.documentVersions(board5,root,true);
+    await drcClient.check(board5,map5,root,U,() => true,{operation:"batch",version:v5,outer:v5.outer,preferences:{},checkPours:true});
+    assert.ok(WaffleLayers.signed.standsFor(key5)?.startsWith("6:"), "the DRC worker returned what it settled");
+  } finally {drcClient.close();}
 }
 // Tile sessions over the vertex cap of a followed drag (tests/support/tile-cap.cjs), with the refill in
 // the live worker and the tiles in a stand-in for their worker whose replies can be held. First: the
@@ -1219,11 +1241,91 @@ async function basisOfOtherCopper(how) {
     console.log("put back ("+how+"): one refill, its copper stored with its own basis");
   } finally {P.live.reset();P.live.useWorker(true);}
 }
+// Copper an earlier build signed is judged before anything is filled: no refill, and no edit. ("unseen": nothing asks.)
+// A mirrored track after that is told, and refilled.
+async function earlierCopper(how) {
+  P.live.reset();
+  U.reset();
+  const E = require("../support/earlier-copper.cjs"), root = E.sign(E.project()), doc = E.boardOf(root), map = E.defsOf(root), copper = doc.pcbDrawing.pours;
+  const changed = new Set();
+  let rev = 0, landed = 0;
+  const H = {project:() => root,doc:() => doc,defs:() => map,revision:() => rev,info() {},
+    on(name, fn) {if (name === "change") changed.add(fn);},onEdit(fn) {return this.on("change", fn);},
+    derive(fn, {touched}) {fn();U.record(root, touched);landed++;rev++;for (const f of changed) f({source:"pours"});}};
+  const frames = how !== "unseen" && setInterval(() => P.displayState(doc, map), 1);
+  const known = () => doc.items.filter(row => row.copperBasis).every(({copperBasis: b}) => WaffleLayers.signed.standsFor(b.inputs + "|" + b.contours));
+  try {
+    U.record(root);
+    P.live.setMode("live");P.live.useWorker(how === "worker");P.live.attach(H);P.live.schedule();
+    await until(() => known() && !P.live.busy, "the copper is judged");
+    assert.equal(doc.pcbDrawing.pours, copper, "the copper there is stays");
+    assert.deepEqual(E.inputs(doc), ["5:","5:"], "and so do the rows");
+    assert.equal(landed, 0, "no edit is told");
+    const track = doc.items.find(row => row.id === "track");
+    track.points = track.points.map(([x, y]) => [x, -y]);U.record(root, [{doc, items:[track]}]);rev++;for (const f of changed) f({source:"edit"});
+    await until(() => landed && !P.live.busy, "the mirrored track is refilled");
+    assert.ok(E.covers(doc, "Top", 0, -12) && !E.covers(doc, "Top", 0, 12));
+    assert.deepEqual(P.stale(doc, map, {project:root}), []);
+    console.log("copper of an earlier build stays until an edit ("+how+")");
+  } finally {clearInterval(frames);P.live.reset();P.live.useWorker(true);}
+}
+// The worker's first job is overtaken before it looks at the board. The page looks, a track is mirrored, and the worker
+// goes on from the board it holds: what the page knows of the copper decides, there and here.
+async function lateLook() {
+  U.reset();
+  const E = require("../support/earlier-copper.cjs"), root = E.sign(E.project()), doc = E.boardOf(root), map = E.defsOf(root);
+  U.record(root);
+  let asked = 0;
+  const client = WaffleLivePourClient.create(() => {
+    const worker = WaffleWorkerPool.script("packages/pcb-pours/live-pour-worker.js");
+    const port = {postMessage(data) {if (data.type !== "refill" || asked++) worker.postMessage(data);}, terminate:() => worker.terminate()};
+    // (Its answers are of another board, as those of a job that an edit has overtaken.)
+    worker.onmessage = ({data}) => port.onmessage({data:data.signed ? {...data,signed:data.signed.map(([key]) => [key,"6:0"])} : data}); worker.onerror = event => port.onerror(event);
+    return port;
+  });
+  const refill = () => client.refill(doc, map, root, U, ["top","bottom"], {}, () => true), known = () => WaffleLayers.signed.pairs().filter(([key]) => /^5:/.test(key));
+  try {
+    const first = refill().catch(error => error);
+    await until(() => asked === 1, "the first job is sent");
+    client.cancel();
+    assert.ok((await first).cancelled);
+    assert.deepEqual(P.stale(doc, map, {project:root}), []);
+    const before = known(), track = doc.items.find(row => row.id === "track");
+    track.points = track.points.map(([x, y]) => [x, -y]); U.record(root, [{doc, items:[track]}]);
+    const result = await refill();
+    assert.equal(result.transport.mode, "journal", "the worker goes on from the board it held");
+    assert.deepEqual(result.ids, ["top"], "the pour round the mirrored track is filled again");
+    assert.deepEqual(known(), before, "what the page knows stays");
+    console.log("a worker that looks late goes by what the page found");
+  } finally {client.close();}
+}
+// A speculative refill over a drag position never settles a pair: moving back to the right place stays current.
+async function speculatePassing() {
+  U.reset();
+  const E = require("../support/earlier-copper.cjs"), root = E.project(), doc = E.boardOf(root), map = E.defsOf(root);
+  const track = doc.items.find(row => row.id === "track");
+  track.points = [[-16, -10], [16, -10]];
+  P.apply(doc, map, {project: root, reuse: false}); E.sign(root);
+  const right = track.points;
+  doc.items.find(row => row.id === "top").locked = true;
+  track.points = right.map(([x, y]) => [x, y + 3]); U.record(root);
+  const client = WaffleLivePourClient.create(() => WaffleWorkerPool.script("packages/pcb-pours/live-pour-worker.js"));
+  try {
+    await client.refill(doc, map, root, U, ["top","bottom"], {}, () => true);
+    const over = {...track, points:right.map(([x, y]) => [x, -y])};
+    await client.speculate(doc, {overlay:[{id:track.id, item:over}], removed:[], defs:map, project:root, journal:U, known:["top","bottom"], failed:{}}, () => true);
+    track.points = right; U.record(root, [{doc, items:[track]}]);
+    await client.refill(doc, map, root, U, ["top","bottom"], {}, () => true);
+    assert.deepEqual(P.stale(doc, map, {project:root}), [], "the drop at the right place is current");
+    console.log("a speculative refill over a drag settles no pair");
+  } finally {client.close();}
+}
 const cases = [
   [tileCap], [main], [dormantScope],
   ...["import","saved","page"].map(how => [basisOfOtherCopper, how]),
   ...["timeout","manual","occluded"].map(mode => [interruptedRefill, mode]),
-  [rejectedResult], [copperText], [drcCopperDelta]
+  ...["worker","page","unseen"].map(how => [earlierCopper, how]),
+  [lateLook], [speculatePassing], [rejectedResult], [copperText], [drcCopperDelta]
 ];
 require("../support/async-suite.cjs")(() => (async () => {
   for (const [check, fixture] of cases) await check(fixture);

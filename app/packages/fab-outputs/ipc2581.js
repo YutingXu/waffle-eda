@@ -438,10 +438,10 @@ globalThis.WaffleIPC2581 = (() => {
     // ---- layer features
     const featureXML = [], phy = new Map();
     const isVia = f => f.use === "via" || Boolean(f.thermalVia);
-    // A via net point is exposed where the solder mask film plots an opening for it, or the coverlay has one.
-    const exposed = {Top: FO.exposedAt(model, "Top"), Bottom: FO.exposedAt(model, "Bottom")}, opened = new Set(), openingKey = (face, f) => face + "\0" + f.sourceId + "\0" + (f.instance ?? "");
-    if (options.phyNets !== false) for (const face of ["Top", "Bottom"])
-      for (const f of model.layers.get(face + " mask") || []) if (f.t === "flash" && f.sourceId != null && FO.plotPad(f, o)) opened.add(openingKey(face, f));
+    // A net point is exposed where the solder mask film exposes its centre, or the coverlay has an opening.
+    const exposed = {Top: FO.exposedAt(model, "Top"), Bottom: FO.exposedAt(model, "Bottom")};
+    const maskFor = face => options.phyNets !== false && layerDefs.some(l => l.key === face + " mask") ? FO.maskIndex(model, face + " mask", o) : null;
+    const mask = {Top: maskFor("Top"), Bottom: maskFor("Bottom")};
     // The faces of the board a land shows on: that of Top or Bottom, and for an inner layer those where it is the outer one of
     // the region its hole lies in, or of the whole stack.
     const regions = WaffleLayers.regionsOf(doc), holeKey = f => f.sourceId + "\0" + (f.instance ?? ""), centres = new Map(regions && model.drills.map(h => [holeKey(h), h.at]));
@@ -480,9 +480,8 @@ globalThis.WaffleIPC2581 = (() => {
           const faces = cu && net && options.phyNets !== false ? facesOf(L.key, f) : [];
           if (faces.length) {
             if (!phy.has(net)) phy.set(net, []);
-            // (A pad on Top or Bottom is exposed; one on an inner layer only where it is opened.)
-            const via = isVia(f), tented = (via || faces[0] !== L.key) && !faces.some(face => opened.has(openingKey(face, f)) || exposed[face](f.at));
-            phy.get(net).push(tag("PhyNetPoint", {x: at.x, y: at.y, layerRef: L.name, netNode: via ? "MIDDLE" : "END", exposure: tented ? "COVERED" : "EXPOSED", via: via ? "true" : undefined},
+            const via = isVia(f), open = faces.some(face => Boolean(mask[face]?.isOpen([f.at], f)) || exposed[face](f.at));
+            phy.get(net).push(tag("PhyNetPoint", {x: at.x, y: at.y, layerRef: L.name, netNode: via ? "MIDDLE" : "END", exposure: open ? "EXPOSED" : "COVERED", via: via ? "true" : undefined},
               tag("StandardPrimitiveRef", {id})));
           }
         } else if (f.t === "clear") {

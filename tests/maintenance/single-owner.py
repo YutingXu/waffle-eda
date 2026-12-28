@@ -11,7 +11,7 @@ CURVES = "app/kernel/geometry/resolved-geometry-curves.js"
 MODEL = "app/kernel/model/model.js"
 FAB = "app/packages/fab-outputs/fab-outputs.js"
 KICAD = "app/packages/import-export-kicad/import-kicad.js"
-APPEARANCE = "app/packages/pcb-editing/pcb-appearance.js"
+RESOLVED_LAND = "app/kernel/geometry/resolved-land.js"
 LAYERS = "app/kernel/model/layers.js"
 CONNECTIVITY = "app/packages/connectivity/connectivity.js"
 G02 = {
@@ -96,7 +96,7 @@ ROWS = {
     "G01": {MODEL: "", "app/packages/pcb-routing/router.js": "triangulate", "app/shell/canvas-host/canvas-gpu.js": "triangulate", CONNECTIVITY: "", "app/packages/drc/rules.js": ""},
     "G02": dict.fromkeys((CURVES, *G02), ""),
     "G03": G03,
-    "G05": dict.fromkeys((APPEARANCE, *DELEGATES["G05"]), ""),
+    "G05": dict.fromkeys((RESOLVED_LAND, *DELEGATES["G05"]), ""),
     "G09": dict.fromkeys((FILM, *DELEGATES["G09"]), ""),
     "G17": {**{f"app/packages/{pkg}.js": "segSeg2 segSeg" for pkg in ("pcb-routing/router", "pcb-autorouter/autorouter", "pcb-routing/length-tuning", "pcb-pours/polygon-pour")},
             "app/shell/canvas-host/canvas.js": "inside", "app/packages/drc/rules.js": "insidePolygon"},
@@ -405,7 +405,7 @@ ADAPTERS.update({
     "CR02": {
         **adapter_sites("WaffleBase64", r'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789\+/|\bfunction\s+(?:toBase64|fromBase64)\s*\(',
             "app/shell/extension-host/extensions.js app/shell/project-io-staging/external-tools.js app/packages/history-diff-merge/diff.js app/packages/datasheets/datasheet-commands.js app/packages/notebook-authoring/math-font.js app/packages/notebook-authoring/notebook-fonts.js"
-            " app/shared/pdf-fonts/pdf-fonts.js app/shared/parsers/sexpr.js app/kernel/format2/format-2-model.js app/packages/pcb-pours/pcb-pours.js app/packages/notebook-authoring/notebook-media.js"),
+            " app/shared/pdf-fonts/pdf-fonts.js app/shared/parsers/sexpr.js app/kernel/format2/format-2-model.js app/kernel/geometry/pcb-pours.js app/packages/notebook-authoring/notebook-media.js"),
         **adapter_sites("WaffleBase64.pngDataUri", r'0x49484452|IHDR',
             "app/shell/palette-search/palette-view.js app/shell/workbench/start-page.js app/shell/extension-host/extension-palette-view.js"),
     },
@@ -511,13 +511,13 @@ KIT_FAMILIES = {
         "kernel/model/model.js": 1, "kernel/runtime/atrium-api.js": 1, "packages/drc/creepage.js": 1, "packages/drc/z-clearance.js": 1,
         "packages/fab-outputs/fab-outputs.js": 1, "packages/fab-outputs/gerber-parse.js": 2, "packages/insights/insights-pcb.js": 1,
         "packages/library/footprint-editor.js": 1, "packages/library/library-panel.js": 1, "packages/mcad-dxf/mcad-step.js": 2,
-        "packages/onboarding-compat/tutorial.js": 1, "packages/pcb-autorouter/autorouter.js": 2, "packages/pcb-editing/pcb-appearance.js": 1,
+        "packages/onboarding-compat/tutorial.js": 1, "packages/pcb-autorouter/autorouter.js": 2,
         "packages/pcb-editing/rooms.js": 1, "packages/pcb-editing/via-fence.js": 2, "packages/pcb-placement/arrange.js": 1,
-        "packages/pcb-placement/support-placement.js": 1, "packages/pcb-pours/pcb-pours.js": 1, "packages/pcb-pours/polygon-pour.js": 7,
+        "packages/pcb-placement/support-placement.js": 1, "packages/pcb-pours/polygon-pour.js": 5,
         "packages/pcb-pours/pour-preview.js": 2, "packages/pcb-routing/length-tuning.js": 1, "packages/pcb-routing/router.js": 2,
         "packages/schematic-authoring/sch-fields.js": 1, "packages/schematic-authoring/sch-objects.js": 1, "packages/si/si.js": 4,
         "packages/translator-worker/board-shape-sources.js": 1, "shared/geometry-graphics/copper-solver.js": 1,
-        "shared/geometry-graphics/geometry.js": 1, "shell/canvas-host/canvas-gpu.js": 2, "shell/canvas-host/pcb-net-labels.js": 1,
+        "shared/geometry-graphics/geometry.js": 1, "shared/geometry-graphics/polygon-overlay.js": 2, "shell/canvas-host/canvas-gpu.js": 2, "shell/canvas-host/pcb-net-labels.js": 1,
         "shell/navigation/sync-status.js": 1,
     }),
     "KIT02": ("disjoint-set find loop", "WaffleGeometry.unionFind / keyedUnionFind", re.compile(r'\b(\w+)\[\w+\]\s*=\s*\1\[\1\[\w+\]\]|while\s*\(\s*(\w+)\[(\w+)\]\s*!==?\s*\3\s*\)|while\s*\(\s*\w+\.has\(\w+\)\)\s*\w+\s*=\s*\w+\.get\('), {
@@ -536,7 +536,7 @@ KIT_FAMILIES = {
         "packages/import-export-altium/pcb-import.js": 2, "packages/insights/insights.js": 2, "packages/insights/net-intent-index.js": 4,
         "packages/library/generic-definitions.js": 2, "packages/library/library-panel.js": 3, "packages/mcad-dxf/mcad-step.js": 3,
         "packages/mcad-dxf/mcad.js": 2, "packages/pcb-editing/via-fence.js": 2,
-        "packages/pcb-pours/pcb-pours.js": 12, "packages/pcb-pours/polygon-pour.js": 27, "packages/pcb-routing/length-tuning.js": 2,
+        "kernel/geometry/pcb-pours.js": 12, "packages/pcb-pours/polygon-pour.js": 23, "packages/pcb-routing/length-tuning.js": 2,
         "packages/si/return-path.js": 1, "packages/si/si.js": 4, "packages/thermal/ipc2152.js": 2, "shared/geometry-graphics/geometry.js": 7,
         "shared/parsers/altium-records.js": 1, "shared/pdf-fonts/pdf.js": 3, "shell/canvas-host/canvas.js": 5, "shell/navigation/sync-status.js": 7,
     }),
@@ -546,14 +546,13 @@ KIT_FAMILIES = {
     }),
     "KIT06": ("fixed-offset grid cell key", "WaffleGeometry.boxGrid / boxPairs", re.compile(r'\bOFF\s*\)\s*\*\s*SPAN\b'), {
         "packages/connectivity/connectivity.js": 2, "packages/drc/drc-certs.js": 1, "packages/drc/rules.js": 2, "packages/insights/insights.js": 1,
-        "packages/pcb-pours/polygon-pour.js": 1,
     }),
     "KIT07": ("clamped segment projection", "WaffleGeometry.pointSegmentDistance / projectPointOnSegment / closestSegments",
               re.compile(r'Math\.(?:max\(\s*0\s*,\s*Math\.min\(\s*1|min\(\s*1\s*,\s*Math\.max\(\s*0)\s*,[^;]{0,24}?\*[^;]{0,40}?\+[^;]{0,40}?\*[^;]{0,30}?\)\s*/'), {
         "kernel/geometry/board-shape-core.js": 1, "kernel/model/model.js": 1, "kernel/runtime/atrium-api.js": 2, "packages/drc/creepage.js": 1,
         "packages/drc/drc-fixes.js": 2, "packages/drc/drc-pours.js": 1, "packages/fab-outputs/gerber-parse.js": 1,
         "packages/history-diff-merge/diff.js": 2, "packages/impedance/field-solver.js": 1, "packages/import-export-eagle-easyeda/import-eagle.js": 1,
-        "packages/insights/insights.js": 1, "packages/notebook-authoring/sch-note-markup.js": 1, "packages/pcb-pours/polygon-pour.js": 2,
+        "packages/insights/insights.js": 1, "packages/notebook-authoring/sch-note-markup.js": 1, "packages/pcb-pours/polygon-pour.js": 1,
         "packages/pcb-routing/length-tuning.js": 3, "packages/pcb-routing/route-feel.js": 1, "packages/pcb-routing/router.js": 1,
         "packages/pdn/pdn-view.js": 1, "packages/schematic-authoring/wire-edit.js": 2, "packages/si/si.js": 1,
         "packages/view3d/view3d-measure-layers.js": 1, "shared/geometry-graphics/geometry.js": 1,

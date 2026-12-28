@@ -447,7 +447,7 @@
       const scratchArea = {sessions:new Map(), basis:new Map()};
       const g = P._internal.liveWorkerSteps(doc, defs, {
         project: scratchProject, known: known || [], failed: failed || {}, area: scratchArea, ruleSet,
-        mirrorSignatures: new WeakMap(), boardText: {}, parallel: false
+        mirrorSignatures: new WeakMap(), boardText: {}, parallel: false, passing: true
       });
       const windowed = {};
       const value = await driveSteps(id, doc, P, g, null, new Map(), windowed);
@@ -518,7 +518,7 @@
     const value = await driveSteps(id, doc, P, g, pool, components, windowed, forget);
     if (!value) return;
     // Nothing was solved: as after a cancelled refill, the next one signs and solves in full.
-    if (value.engine) {forget(); G.postMessage({type:"result", id, result:value}); return;}
+    if (value.engine) {forget(); G.postMessage({type:"result", id, result:value, signed:G.WaffleLayers.signed.pairs()}); return;}
     P._internal.boundSessions(area.sessions, SESSION_BYTES, value.ids);
     if (components.size || solvers) {
       // Components of pours the board no longer has.
@@ -533,7 +533,7 @@
       pending = {id, drawing, stamp:result.stamp};
       streamDrawing(id, doc, drawing, result, null);
     }
-    G.postMessage({type:"result", id, result});
+    G.postMessage({type:"result", id, result, signed:G.WaffleLayers.signed.pairs()});
   }
 
   async function run() {
@@ -544,6 +544,7 @@
       try {
         load();
         if (open && m.type !== "field") seal();
+        G.WaffleLayers?.signed.take(m.signed);
         if (m.type === "reset") reset(m);
         else if (m.type === "release") area?.sessions.clear();
         else if (m.type === "document") {
@@ -656,7 +657,7 @@
           // Online and batch checks advance the engine to this revision.
           if (m.operation === "online" || m.operation === "batch") {ids.clear(); changesFrom = null; wasPos = position;}
           // An editor that reads finding tables (m.tables) gets the lists as tables, their streams transferred.
-          if (!cancelled.delete(m.id)) G.postMessage({type:"result",id:m.id,result}, m.tables && G.WaffleFindingTable ? G.WaffleFindingTable.pack(result) : []);
+          if (!cancelled.delete(m.id)) G.postMessage({type:"result",id:m.id,result,signed:G.WaffleLayers.signed.pairs()}, m.tables && G.WaffleFindingTable ? G.WaffleFindingTable.pack(result) : []);
         } else if (m.type === "refill") {
           running = m.id;
           if (!cancelled.has(m.id)) await refill(m);

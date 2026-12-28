@@ -58,8 +58,9 @@ const viaPad = [via("v1", "A", 0, 0), pad("p1", "B", .8, 0, .5, .5)]; // 0.25 mm
 assert.equal(cl(R.drc(board(viaPad), defs, plain)).length, 0);
 assert.equal(cl(R.drc(board(viaPad), defs, matrix)).length, 1, "the SMD pad to via cell is 0.3 mm");
 // Holes: checked only where a hole cell is set; the hole's own pad is skipped.
-const npth = [pad("h1", "", 0, 0, 1, 1, 1), track("t1", "A", [[-2, .7], [2, .7]])]; // NPTH hole edge 0.1 mm from the track edge
+const npth = [{...pad("h1", "", 0, 0, 1, 1, 1), plated: false}, track("t1", "A", [[-2, .7], [2, .7]])]; // NPTH hole edge 0.1 mm from the track edge
 assert.equal(cl(R.drc(board(npth), defs, plain)).length, 0, "no hole cell, no hole check");
+assert.equal(cl(R.drc(board([{...npth[0], plated: true, net: "B"}, npth[1]]), defs, plain)).length, 1, "the wall of a plated hole is copper of its net");
 assert.equal(cl(R.drc(board(npth), defs, withRules(c => {clearance(c).objects = {"track-hole":.05};}))).length, 0);
 out = R.drc(board(npth), defs, withRules(c => {clearance(c).objects = {"track-hole":.15};}));
 assert.equal(cl(out).length, 1); assert.equal(cl(out)[0].what, "Hole clearance"); close(cl(out)[0].actual, .1);

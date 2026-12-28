@@ -190,16 +190,19 @@ const SCENES = {
     const pour = c.turn([true, false]); c.say("drilled pad on one layer"); pad(c, c.net("A"), 6, 6, {drill: .8, w: 1.6, h: 1.6, shape: "round"});
     if (pour) c.pour(rect(2, 2, 10, 10), {net: c.net("B"), layer: "Bottom", clearance: .3}); else track(c, c.net("B"), [[2, 6], [10, 6]], "Bottom");
   },
-  // A plated hole with no land wider than itself on an inner layer, and copper that meets its wall there.
+  // A plated hole with no land wider than itself on an inner layer, or with one that its slot runs out of, and copper
+  // that meets its wall there or runs near it.
   "bare barrel"(c) {
-    const layer = "Inner 2", what = c.turn(["via", "narrow via", "pad", "hole-size pad", "part's via"]), at = {x: c.x + 6, y: c.y + 6, net: what === "part's via" ? "V" : c.net("A")};
-    const hole = {...at, layer: "Multi", drill: .8}, round = {kind: "pad", number: "1", angle: 0, shape: "round", w: 1.6, h: 1.6}, over = c.turn(["other pour", "own pour", "own pour with spokes", "own pour kept away", "other track", "own track"]);
+    const layer = "Inner 2", what = c.turn(["via", "narrow via", "pad", "hole-size pad", "part's via", "slot across its land"]), at = {x: c.x + 6, y: c.y + 6, net: what === "part's via" ? "V" : c.net("A")};
+    const hole = {...at, layer: "Multi", drill: .8}, round = {kind: "pad", number: "1", angle: 0, shape: "round", w: 1.6, h: 1.6}, over = c.turn(["other pour", "own pour", "own pour with spokes", "own pour kept away", "other track", "own track", "near track"]);
     c.say("bare barrel of a " + what); c.say(over + " on a bare barrel");
     c.add(what === "part's via" ? {kind: "part", def: "bare", ref: "V" + c.next(), value: "", x: at.x, y: at.y, angle: 0, layer: "Top", pinNets: {}}
+      : what === "slot across its land" ? {...round, ...hole, shape: "rect", w: 2.8, stackMode: "full", padStack: {[layer]: {w: 1.2, h: 1.6}}, slotLength: 2}
       : what === "pad" ? {...round, ...hole, stackMode: "full", padStack: {[layer]: {w: 0, h: 0}}} : what === "hole-size pad" ? {...round, ...hole, w: .8, h: .8}
       : {kind: "via", ...hole, diameter: 1.6, stackMode: "full", padStack: {[layer]: {diameter: what === "via" ? 0 : .6}}});
     const own = over.startsWith("own"), net = own ? at.net : c.net("B"), style = over.endsWith("spokes") ? "relief" : over.endsWith("away") ? "none" : "direct";
-    if (over.includes("pour")) c.pour(rect(2, 2, 10, 10), {net, layer, clearance: .3, connectStyle: style, viaConnectStyle: style}); else track(c, net, [[own ? 6.2 : 2, 6], [own ? 9.5 : 10, 6]], layer);
+    if (over.includes("pour")) c.pour(rect(2, 2, 10, 10), {net, layer, clearance: .3, connectStyle: style, viaConnectStyle: style}); else if (over === "near track") { const x = what === "slot across its land" ? 7.25 : 6.65; track(c, net, [[x, 2], [x, 10]], layer); }
+    else track(c, net, [[own ? 6.2 : 2, 6], [own ? 9.5 : 10, 6]], layer);
     if (own) pad(c, net, 9.5, 6, {layer, w: .8, h: .8});
   },
   // Openings in a pour: a cutout on its layer or on all, or a keep-out.
@@ -246,7 +249,7 @@ const STATES = ["track gap 0.1", "track gap 0.3", "track gap cross", "track gap 
   "stale pour", "stale pour of no net", "pour with its net cleared", "pour with its net changed", "pour with an object moved", "edit left unfilled", "edit filled again", "set by script", "set by editor", "region without a pour", "region of no net", "region crossed", "region near", "region keep-out", "region second", "region bridge", "region on Top", "region on Bottom", "region on Inner", "joined by a region", "region with an opening", "sliver of copper", "pour of no net round parts", "region of no net round parts", "never poured", "pour over a region",
   "same-net pours overlap", "hatched pour", "connect styles differ", "equal pour order", "pour order", "other-net pours overlap", "track over copper of no net", "joined by a pour on Top", "joined by a pour on Bottom", "joined by a pour on Inner", "hatched pour on its own", "joined by a drawing", "drawing crossed", "shelved pour", "one of two pours of a net shelved", "delete undone", "deleted pour",
   "deleted by mcp", "deleted by editor", "deleted by editor and undo", "deleted by editor, undo and redo", "emptied pour", "shelved plane", "plane layer", "copper at the board edge", "drilled pad on one layer",
-  ...["via", "narrow via", "pad", "hole-size pad", "part's via"].map(o => "bare barrel of a " + o), ...["other pour", "own pour", "own pour with spokes", "own pour kept away", "other track", "own track"].map(o => o + " on a bare barrel"),
+  ...["via", "narrow via", "pad", "hole-size pad", "part's via", "slot across its land"].map(o => "bare barrel of a " + o), ...["other pour", "own pour", "own pour with spokes", "own pour kept away", "other track", "own track", "near track"].map(o => o + " on a bare barrel"),
   "cutout on Top", "cutout on Multi", "keep-out in a pour", "ink and paste", "bottom part", "blind via", ...["via", "through pad", "part"].map(o => o + " in a flex part"), ...["next to", "under"].flatMap(o => ["Top", "Inner"].map(s => o + " the land over a seam on " + s)),
   "added by mcp", "added by script", "added by editor", "step reopen", "step undone", "step script"];
 

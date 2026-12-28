@@ -315,7 +315,7 @@ globalThis.WafflePackedStore = (() => {
 
   // The row of an item, from the owners of each derivation; its strings are interned when it is written.
   function derive(resolve, item) {
-    const PCB = G.WafflePCBAppearance, isPath = Array.isArray(item.points), resolved = resolve(item), extent = resolved.bounds;
+    const L = G.WaffleResolvedLand, isPath = Array.isArray(item.points), resolved = resolve(item), extent = resolved.bounds;
     const points = isPath ? G.WaffleGeometryCurves.pathPoints(item, TOLERANCE) :
       Number.isFinite(item.x) && Number.isFinite(item.y) ? [[item.x, item.y]] : [];
     let xy = new Int32Array(points.length * 2), beyond = false;
@@ -324,7 +324,7 @@ globalThis.WafflePackedStore = (() => {
       if (!fits(x) || !fits(y)) beyond = true;
       xy[2 * k] = x; xy[2 * k + 1] = y;
     }
-    let width = isPath ? Math.round((PCB.boardStrokeWidth(item) ?? 0) * NM) : 0, drill = item.drill > 0 ? Math.round(item.drill * NM) : 0;
+    let width = isPath ? Math.round((L.boardStrokeWidth(item) ?? 0) * NM) : 0, drill = item.drill > 0 ? Math.round(item.drill * NM) : 0;
     if (beyond || !fits(width) || !fits(drill)) { beyond = true; xy = NONE; width = drill = 0; }
     return {kind: item.kind, layer: WaffleLayers.boardLayer(item), net: typeof item.net === "string" ? item.net : "",
       flags: (extent ? BOX : 0) | (item.keepout ? KEEPOUT : 0) | (item.cutout ? CUTOUT : 0) | (beyond ? BEYOND : 0) | (isPath ? PATH : 0),

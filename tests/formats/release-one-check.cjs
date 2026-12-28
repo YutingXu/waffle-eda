@@ -250,7 +250,7 @@ require("../support/async-suite.cjs")(async () => {
   {
     const NOT_READ = {
       "the check itself, or applied by each reader": "WaffleRules WaffleDRCWaivers",
-      "editor views, panels and motion": "WaffleUIKit WaffleLayer WafflePourPreview WafflePourAnim WaffleCanvasFast WaffleQuery WaffleMotion WafflePCBTextInspector WaffleQueryPresentation WaffleQueryFields WaffleQueryFilter WaffleBoardEdit WaffleChecks WaffleCamera WaffleConnectionPreview WaffleCrossProbe WaffleMentions WaffleMessages WaffleViaStackUI WaffleContextMenu WaffleNumericFields WaffleSelectPopup WaffleMotionUI WaffleSignalsPanel WaffleInsights",
+      "editor views, panels and motion": "WaffleUIKit WaffleLayer WafflePourPreview WafflePourAnim WafflePourPaint WaffleCanvasFast WaffleQuery WaffleMotion WafflePCBTextInspector WaffleQueryPresentation WaffleQueryFields WaffleQueryFilter WaffleBoardEdit WaffleChecks WaffleCamera WaffleConnectionPreview WaffleCrossProbe WaffleMentions WaffleMessages WaffleViaStackUI WaffleContextMenu WaffleNumericFields WaffleSelectPopup WaffleMotionUI WaffleSignalsPanel WaffleInsights",
       "edits and routes": "WaffleBoardShapeAuthoring WaffleBoardShapeEditing WafflePinSwap WaffleRouteSuggest WafflePCBEdit WaffleDesignators WaffleDesignatorPlan WaffleTeardrops",
       "the electrical rules of the rule book": "WaffleERC",
       "schedules work or runs it elsewhere": "WaffleWorkerPool WaffleLivePourClient WaffleAdaptive WaffleAdaptiveSensors WaffleTranslatorClient WaffleJobs WaffleJobHost WaffleTrace",

@@ -13,6 +13,7 @@
 //   d-<document id>   an edit lock, created with an atomic exclusive create and rewritten by its
 //                     owner on a heartbeat. Stale when its heartbeat has not changed for STALE ms
 //                     (seen from this machine, so clock skew between machines does not matter).
+//                     The Windows and Linux hosts drop one of this machine whose Waffle has ended.
 //   s-<session>       presence: which documents this window shows and the edit requests it makes.
 //
 // The adopted folder authorizes cooperative locks for its document IDs. The folder session

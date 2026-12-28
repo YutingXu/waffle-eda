@@ -157,6 +157,16 @@ globalThis.WaffleCopper = (() => {
   // Whether a save needs the pour engine: for that evidence, or to verify an import's own fill.
   const savedByEngine = doc => doc.pcbDrawing?.sourceFill === true || certified(doc);
 
-  return Object.freeze({isDerived, markKey, unverified, setUnverified, part, read, regions, evaluated, isArtwork, planeLayers, replace, drop, certified, savedByEngine});
+  // What a file or a draft is to say of the pours that an earlier build signed, as [[polygon id, copperBasis]]. The pour
+  // engine knows (polygon-pour.js priorBases), where it is loaded: without it nobody has found out anything about them.
+  let prior = () => [];
+  const savedAs = rule => { prior = rule; }, priorBases = (doc, project, shown) => doc?.kind === "pcb" ? prior(doc, project, shown) : [];
+  // The board with these, for a host that writes it whole: the board itself where they are what it has.
+  function asSaved(doc, project) {
+    const bases = new Map(priorBases(doc, project)), differs = item => bases.has(item.id) && bases.get(item.id) !== item.copperBasis;
+    return doc.items?.some(differs) ? {...doc, items: doc.items.map(item => differs(item) ? {...item, copperBasis: bases.get(item.id)} : item)} : doc;
+  }
+
+  return Object.freeze({priorBases, asSaved, savedAs, isDerived, markKey, unverified, setUnverified, part, read, regions, evaluated, isArtwork, planeLayers, replace, drop, certified, savedByEngine});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleCopper;

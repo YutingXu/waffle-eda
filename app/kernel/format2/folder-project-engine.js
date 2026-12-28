@@ -267,6 +267,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
       const items = new Map((change.owner.items || []).map(editItem).map(item => [item.id,item]));
       for (const id of change.remove || []) items.delete(id);
       for (const item of put) items.set(item.id,item);
+      for (const [id,copperBasis] of change.copperBases || []) if (items.has(id)) items.set(id,{...items.get(id),copperBasis});
       return {...change.owner,...change.settings,items:[...items.values()]};
     }
     function convertOwner(change,state,put) {

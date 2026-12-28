@@ -681,7 +681,8 @@ class LibraryFolders:
 # always in the project's own folder, never through a final symlink. The host fills in a random
 # machine id (made once, $XDG_DATA_HOME/waffle/machine-id), its session id, pid and write time;
 # the page supplies a small JSON object. Created with O_EXCL, replaced only by the owning
-# session (or an explicit take-over) and removed only by the owning session.
+# session (or an explicit take-over) and removed only by the owning session, or here once the
+# Waffle that wrote it on this computer has ended.
 LOCK_TEXT_CAP = 16 * 1024
 LOCK_DATA_CAP = 8 * 1024
 LOCK_LIST_CAP = 256
@@ -699,11 +700,38 @@ def lock_key(value):
     return value
 
 
+def boot_mark():
+    """This boot of this computer and its process namespace: process ids mean the same only within both.
+    A home folder on the network, or a container, shares the machine id. "" when it can't be told."""
+    try:
+        return "%s.%d" % (Path("/proc/sys/kernel/random/boot_id").read_text("ascii").strip(), os.stat("/proc/self/ns/pid").st_ino)
+    except (OSError, UnicodeError):
+        return ""
+
+
+def process_started(pid):
+    """A process's start time: with its id it names one process, also after the id is used again.
+    None when no such process runs, "" when it can't be told."""
+    try:
+        state = Path("/proc", str(pid), "stat").read_bytes().rpartition(b") ")[2].split()
+        return None if state[0] in (b"Z", b"X") else state[19].decode("ascii")
+    except (OSError, IndexError, UnicodeError):
+        pass
+    try:
+        os.kill(pid, 0)   # /proc can hide another account's process
+    except ProcessLookupError:
+        return None
+    except OSError:
+        pass
+    return ""
+
+
 class CollabLocks:
     def __init__(self, folder=None):
         self.session = str(uuid.uuid4())
         self.folder = folder
         self._machine = None
+        self.boot = boot_mark()
 
     @property
     def machine(self):
@@ -730,6 +758,49 @@ class CollabLocks:
         project = Path(project)
         return project.parent / (project.name + "." + key + lock_suffix(project))
 
+    def _abandoned(self, text):
+        """Written on this computer, since it started, by a Waffle that has ended (a crash, or killed): nobody holds it."""
+        try:
+            value = json.loads(text)
+        except (ValueError, RecursionError):
+            return False
+        if not isinstance(value, dict) or value.get("machine") != self.machine or value.get("session") == self.session:
+            return False
+        pid, (mark, _, was) = value.get("pid"), str(value.get("started")).partition(":")
+        if not mark or mark != self.boot or not was or type(pid) is not int or not 0 < pid < 1 << 31:
+            return False
+        started = process_started(pid)
+        return started is None or started != "" and started != was
+
+    @staticmethod
+    def _drop(path, payload):
+        """Removes the lock file if it still holds payload: True once it is gone, also when another window was first.
+        False when it holds something else, or can't be removed."""
+        aside = path.with_name(".waffle.pending-" + uuid.uuid4().hex + ".waffle-lock")
+        try:
+            os.rename(str(path), str(aside))
+        except FileNotFoundError:
+            return True
+        except OSError:
+            return False
+        try:
+            same = read_regular(aside, LOCK_TEXT_CAP)[0] == payload
+        except (HostError, OSError):
+            same = False
+        try:
+            if not same:   # someone took it over in between: it goes back, unless a newer one is there
+                try:
+                    os.link(str(aside), str(path), follow_symlinks=False)
+                except FileExistsError:
+                    pass
+                except OSError:   # no hard links on this drive
+                    os.rename(str(aside), str(path))
+                    return False
+            os.unlink(str(aside))
+        except OSError:
+            pass
+        return same
+
     def listing(self, project):
         project = Path(project)
         prefix = project.name + "."
@@ -749,7 +820,10 @@ class CollabLocks:
                 continue
             try:
                 payload, modified = read_regular(project.parent / name, LOCK_TEXT_CAP)
-                locks.append({"key": key, "text": payload.decode("utf-8"), "modified": round(modified * 1000)})
+                text = payload.decode("utf-8")
+                if self._abandoned(text) and self._drop(project.parent / name, payload):
+                    continue
+                locks.append({"key": key, "text": text, "modified": round(modified * 1000)})
             except (HostError, UnicodeError, OSError):
                 continue
         result = {"session": self.session, "machine": self.machine, "now": round(time.time() * 1000), "locks": locks}
@@ -771,7 +845,7 @@ class CollabLocks:
         try:
             value = json.loads(read_regular(path, LOCK_TEXT_CAP)[0])
             return True, value.get("session") if isinstance(value, dict) else None
-        except (HostError, ValueError, OSError):
+        except (HostError, ValueError, RecursionError, OSError):
             return True, None
 
     def record(self, data):
@@ -784,7 +858,7 @@ class CollabLocks:
         if not isinstance(value, dict):
             raise HostError("Lock data must be a small JSON object.")
         record = {"atrium-lock": 1, "machine": self.machine, "session": self.session, "pid": os.getpid(),
-                  "written": round(time.time() * 1000), "data": value}
+                  "started": self.boot + ":" + (process_started(os.getpid()) or ""), "written": round(time.time() * 1000), "data": value}
         return json.dumps(record, sort_keys=True, ensure_ascii=True).encode("ascii")
 
     def write(self, project, key, data, mode):
@@ -855,7 +929,7 @@ class CollabLocks:
             try:
                 if json.loads(lock["text"]).get("session") == self.session:
                     self.remove(project, lock["key"])
-            except (ValueError, AttributeError, HostError):
+            except (ValueError, RecursionError, AttributeError, HostError):
                 continue
 
 
