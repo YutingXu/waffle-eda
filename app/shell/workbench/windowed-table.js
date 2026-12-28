@@ -45,7 +45,8 @@ globalThis.WaffleWindowedTable = (() => {
           else tbody.insertBefore(tr, here);
         }
       } else tbody.replaceChildren(...next);
-      const probe = tbody.querySelector("tr[data-r]"), h = probe?.getBoundingClientRect().height;
+      // The row being typed in is taller for its field, so it says nothing about the others.
+      const h = next.find(tr => tr.dataset.r != null && tr !== held)?.getBoundingClientRect().height;
       if (h && Math.abs(h - rowH) > .5) {rowH = h; draw(refresh);}
     }
     function schedule() {

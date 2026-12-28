@@ -116,7 +116,11 @@ async function fixes(browser) {
 
 // Rule sets (project presets and the board's sets), a constraint cell and the ERC options.
 async function ruleRecords(browser) {
-  const page = await open(browser);
+  // Enough nets for the Constraint manager to scroll.
+  const page = await open(browser, {setup: () => {
+    for (let i = 0; i < 150; i++) WaffleNavHost.doc().items.push({kind: "track", id: "net" + i, net: "N" + i, layer: "Top", width: .25, points: [[1, 40 + i], [3, 40 + i]]});
+    WaffleJournal.record(WaffleNavHost.project());
+  }});
   try {
     await need(page, ["WaffleRuleSets", "WaffleRuleGroups", "WaffleRules", "WaffleProjectRules", "WaffleConstraints", "WaffleERC"]);
     await page.evaluate(() => { globalThis.prompt = () => "House rules"; WaffleNavHost.act("rule-sets"); });
@@ -153,6 +157,18 @@ async function ruleRecords(browser) {
       assert.ok(await height() < before, "the sheet is shorter");
       assert.equal(await page.evaluate(() => document.activeElement.matches("[data-grid-editing]") && document.activeElement.value), "0.5", "a resize keeps the open cell");
       await page.setViewportSize(size);
+      // It also stays while it is scrolled out of view, and its taller row changes nothing for the others.
+      const scrolled = await page.evaluate(async () => {
+        const wrap = document.querySelector(".cm-tool .ui-sheet-wrap"), tall = wrap.scrollHeight, seen = [];
+        for (let top = 0; top <= 1200; top += 20) {
+          wrap.scrollTop = top;
+          await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+          const field = document.activeElement;
+          seen.push(field.matches("[data-grid-editing]") && field.value === "0.5" && Math.abs(wrap.scrollHeight - tall) < 40);
+        }
+        return {steps: seen.length, kept: seen.filter(Boolean).length, away: document.activeElement.getBoundingClientRect().bottom < wrap.getBoundingClientRect().top};
+      });
+      assert.deepEqual(scrolled, {steps: 61, kept: 61, away: true}, "scrolling keeps the open cell and the height of the sheet");
       await page.keyboard.press("Enter");
     });
     await closeDialogs(page);
