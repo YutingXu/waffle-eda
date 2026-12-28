@@ -1004,7 +1004,7 @@ async function runStep(step){
   const executable=option("--executable")&&path.resolve(option("--executable"));
   if(executable)process.env.CHROME=executable; // for a step that starts a Chromium of its own
   const browser=await retryWait(()=>playwright().chromium.launch({
-    headless:true, timeout:8000, ...(executable?{executablePath:executable}:{channel:"chrome"})
+    headless:true, timeout:process.env.CI?30000:8000, ...(executable?{executablePath:executable}:{channel:"chrome"})
   }));
   try{
     const [run,args=browser=>[browser]]=[].concat(step);

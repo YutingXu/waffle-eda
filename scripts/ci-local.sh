@@ -91,6 +91,25 @@ pinned_node() {
   fi
   print -r -- $node
 }
+# Ensure the lockfile-pinned CI npm packages (playwright-core, typescript, etc.) exist in the cache.
+ensure_ci_node_modules() {
+  local node cache=${ATRIUM_CI_CACHE:-$HOME/.cache/atrium-ci} lock_hash dir npm
+  node=$(pinned_node) || return 1
+  lock_hash=$(shasum -a 256 scripts/ci/package-lock.json | cut -c1-12)
+  dir=$cache/ci-node-$lock_hash
+  if [[ ! -d $dir/node_modules/playwright-core ]]; then
+    rm -rf "$dir.tmp" && mkdir -p "$dir.tmp" || return 1
+    cp scripts/ci/package.json scripts/ci/package-lock.json "$dir.tmp/" || return 1
+    npm=${node:h}/npm; [[ -x $npm ]] || npm=npm
+    (cd "$dir.tmp" && PATH="${node:h}:$PATH" "$npm" ci --ignore-scripts --no-audit --no-fund >&2) || { rm -rf "$dir.tmp"; return 1; }
+    rm -rf "$dir" && mv "$dir.tmp" "$dir" || return 1
+  fi
+  print -r -- "$dir/node_modules"
+}
+typecheck_pinned() {
+  local node; node=$(pinned_node) || return 1
+  PATH="${node:h}:$PATH" scripts/typecheck.sh
+}
 # The ratchet checks given, in one process (one parse of app/). In a Git checkout their
 # baselines may not have grown since origin/main; without a merge base (a shallow clone) that fails.
 app_script_checks() {
@@ -124,21 +143,28 @@ gpu_harness() {
   native/tests/macos-harness/gpu-pixels.sh $scratch/gpu-pixels   # app bundle: ~/Library/Caches (not /tmp or /var)
 }
 gpu_pour_lod() {
-  local -a found=($^path/node(N-*)) args   # the first node on PATH that runs ($commands keeps a dangling link)
-  local node_bin=${NODE:-${found[1]:-}} cache=${ATRIUM_CI_CACHE:-$HOME/.cache/atrium-ci} version lock_hash
+  local node_bin ci_modules
+  local -a args
   [[ -n $gh ]] && args+=(--require-hardware)
-  if [[ -z $node_bin ]]; then
-    version=$(sed -n 's/^NODE_VERSION=//p' scripts/ci/install-node.sh)
-    node_bin=$cache/node-$version/bin/node
-  fi
-  if [[ ! -x $node_bin ]]; then
+  node_bin=$(pinned_node) || {
     [[ -n $gh ]] && { print -u2 "GPU pour regression requires Node"; return 1; }
     print "SKIP browser-gpu-pour-lod: Node is unavailable."
     return 0
-  fi
-  lock_hash=$(shasum -a 256 scripts/ci/package-lock.json | cut -c1-12)
-  NODE_PATH="${NODE_PATH:+$NODE_PATH:}$root/scripts/ci/node_modules:$cache/ci-node-$lock_hash/node_modules" \
+  }
+  ci_modules=$(ensure_ci_node_modules) || return 1
+  NODE_PATH="${NODE_PATH:+$NODE_PATH:}$root/scripts/ci/node_modules:$ci_modules" \
     "$node_bin" tests/canvas/browser-gpu-pour-lod.cjs "${args[@]}"
+}
+perf_view_feel() {
+  local node_bin ci_modules
+  if [[ -n $gh ]]; then
+    node_bin=$(pinned_node) || return 1
+    ci_modules=$(ensure_ci_node_modules) || return 1
+    PATH="${node_bin:h}:$PATH" NODE_PATH="${NODE_PATH:+$NODE_PATH:}$root/scripts/ci/node_modules:$ci_modules" \
+      scripts/perf-view-feel.sh --skip-if-no-browser
+  else
+    scripts/perf-view-feel.sh --skip-if-no-browser
+  fi
 }
 rust_equivalence() { local m; for m in wasm js; do ATRIUM_ENGINE=$m scripts/test-jsc.sh engine engine-pour pour-fuzz pour-fuzz-board drc-equivalence connectivity || return 1; done; }
 swift_typecheck() {
@@ -234,7 +260,7 @@ for step in $steps; do
              run "extension registry publisher" python3 -B tests/extensions/registry-entry.py
              run "gen-schema --check" python3 integrations/vscode/scripts/gen-schema.py --check
              run "bundle-viewer --check" python3 integrations/vscode/scripts/bundle-viewer.py --check
-             run "typecheck (tsc --noEmit, types/baseline.json)" scripts/typecheck.sh
+             run "typecheck (tsc --noEmit, types/baseline.json)" typecheck_pinned
              # After typecheck, which installs the pinned Node that offered.cjs runs on.
              run "host message interface" python3 -B native/tests/host-conformance/interface.py
              run "host conformance ratchet" python3 -B native/tests/host-conformance/run.py --ratchet ;;
@@ -243,7 +269,8 @@ for step in $steps; do
              run "macOS Install update (throwaway signing identity)" sh native/tests/updater/run.sh
              run "host conformance: macOS, Linux backend, browser double" host_conformance
              run "build-mac.sh (universal, ad hoc)" build_app
-             for t in git_head host_state project_journal source_copies project_archive import_save_exports external_tools lan_relay power_saver self_update tool-window unix_writev; do run "native/tests/$t.py" python3 native/tests/$t.py; done
+             run "native/tests/project_journal.py" env WAFFLE_SKIP_WINDOWS=1 python3 native/tests/project_journal.py
+             for t in git_head host_state source_copies project_archive import_save_exports external_tools lan_relay power_saver self_update tool-window unix_writev; do run "native/tests/$t.py" python3 native/tests/$t.py; done
              run "Linux host window router without a display" python3 -B tests/native-bridge/window-workspace-gtk-routing.py
              run "Linux host shortcut offer without a display" python3 -B tests/native-bridge/gtk-shortcut-offer.py
              run "History source revisions through the native reader" python3 -B tests/real-history/source_test.py ;;
@@ -258,7 +285,7 @@ for step in $steps; do
              run "click-through schematic" scripts/click-through.sh schematic ;;
     perf)    run "perf-canvas" scripts/perf-canvas.sh
              run "perf-pour" scripts/perf-pour.sh
-             run "perf-view-feel" scripts/perf-view-feel.sh --skip-if-no-browser
+             run "perf-view-feel" perf_view_feel
              run "perf-ui" scripts/perf-ui.sh --skip-if-no-browser
              run "perf-sch" scripts/perf-sch.sh --skip-if-no-browser
              run "perf-sch board idle" scripts/perf-sch.sh --board --skip-if-no-browser

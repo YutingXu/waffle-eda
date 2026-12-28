@@ -7,7 +7,7 @@
 # Env: CARGO_HOME, RUSTUP_HOME (default ~/.cache/atrium-rust/{cargo,rustup}).
 # Prints the path of cargo on stdout; everything else goes to stderr.
 set -eu
-root=$(CDPATH= cd -- "$(dirname -- "$0")/../.." && pwd)
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 channel=$(sed -n 's/^channel *= *"\(.*\)".*/\1/p' "$root/engine/rust-toolchain.toml")
 [ -n "$channel" ] || { echo "engine/rust-toolchain.toml has no channel" >&2; exit 2; }
 : "${CARGO_HOME:=$HOME/.cache/atrium-rust/cargo}" "${RUSTUP_HOME:=$HOME/.cache/atrium-rust/rustup}"
@@ -26,4 +26,10 @@ if [ ! -x "$CARGO_HOME/bin/rustup" ]; then
   "$tmp/rustup-init" -y --quiet --no-modify-path --profile minimal --default-toolchain none >&2
 fi
 "$CARGO_HOME/bin/rustup" toolchain install "$channel" --profile minimal --target wasm32-unknown-unknown --no-self-update >&2
+if [ -n "${GITHUB_ENV:-}" ]; then
+  printf 'CARGO_HOME=%s\nRUSTUP_HOME=%s\n' "$CARGO_HOME" "$RUSTUP_HOME" >> "$GITHUB_ENV"
+fi
+if [ -n "${GITHUB_PATH:-}" ]; then
+  printf '%s\n' "$CARGO_HOME/bin" >> "$GITHUB_PATH"
+fi
 echo "$CARGO_HOME/bin/cargo"
