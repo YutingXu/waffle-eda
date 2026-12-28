@@ -220,8 +220,15 @@ async function keyboardProfiles(browser){
     assert.equal(await scope.inputValue(),"pcb");
     assert.ok(await row("pcb-arc-center").count()>0);
     assert.equal(await row("sch-power").count(),0);
+    // Filtering keeps the window and its field where they are, and a filter that finds nothing says so.
+    await reference.evaluate(d=>Promise.all(d.getAnimations({subtree:true}).map(a=>a.finished)));
+    const place=async()=>JSON.stringify([await reference.boundingBox(),await search.boundingBox()]),opened=await place();
+    await search.fill("rout");
+    assert.equal(await place(),opened);
     await search.fill("sch-power");
     assert.equal(await reference.locator(".kcs-row:visible").count(),0);
+    await reference.getByText("No shortcuts match.",{exact:true}).waitFor();
+    assert.equal(await place(),opened);
     await scope.selectOption("schematic");
     assert.equal(await row("pcb-arc-center").count(),0);
     await row("sch-power").first().waitFor();
@@ -232,7 +239,7 @@ async function keyboardProfiles(browser){
     await focus();
     await press("Mod+Shift+/");
     await reference.waitFor();
-    await reference.getByRole("button",{name:"Close keyboard shortcuts"}).click();
+    await reference.getByRole("button",{name:"Close shortcut reference"}).click();
     await reference.waitFor({state:"hidden"});
     await press("Mod+Shift+/");
     await reference.waitFor();
@@ -453,8 +460,8 @@ async function firstUseDialogs(browser){
         await page.evaluate(()=>WaffleNavHost.act("redo"));
         assert.equal(await boardGrid(),.4);
         await page.evaluate(()=>WaffleNavHost.act("shortcuts"));
-        const reference=page.getByRole("dialog",{name:"Keyboard shortcuts",exact:true});
-        await reference.getByRole("button",{name:"Close keyboard shortcuts"}).click();
+        const reference=page.getByRole("dialog",{name:"Shortcut reference",exact:true});
+        await reference.getByRole("button",{name:"Close shortcut reference"}).click();
         await reference.waitFor({state:"hidden"});
         assert.equal(await page.evaluate(()=>!!globalThis.WafflePCBSelectionInspector),false);
         await page.getByRole("button",{name:"Snap options",exact:true}).click();

@@ -12,7 +12,7 @@
 
 /* Cheat sheet: a calm, fast entrance (about 160 ms): the backdrop fades, the panel scales from 0.98 and
    the group columns follow with a small stagger. The exit is quicker. No motion when reduced. */
-.kcs-dialog {width:min(1100px,calc(100vw - 48px));max-height:min(84vh,820px);padding:0;overflow:hidden}
+.kcs-dialog {width:min(1100px,calc(100vw - 48px));height:min(84vh,820px);padding:0;overflow:hidden}
 .kcs-dialog[open] {display:flex;flex-direction:column;animation:kcs-in var(--motion-base) var(--ease-decelerate) both}
 .kcs-dialog::backdrop {background:var(--backdrop);animation:kcs-fade var(--motion-base) linear both}
 .kcs-dialog[open].is-closing {animation:kcs-out var(--motion-instant) var(--ease-accelerate) both}
@@ -30,7 +30,8 @@
 .kcs-head h2 {margin:0;font-size:var(--fs-14);font-weight:var(--fw-semibold)}
 .kcs-preset {flex:none}
 .kcs-head > .ui-search {margin-inline-start:auto;inline-size:220px}
-.kcs-body {flex:1;min-height:0;overflow:auto;padding:var(--s-12) var(--s-16);columns:300px;column-gap:var(--s-24)}
+.kcs-body {flex:1;min-height:0;overflow:auto;padding:var(--s-12) var(--s-16)}
+.kcs-columns {columns:300px;column-gap:var(--s-24)}
 .kcs-group {break-inside:avoid-column;margin:0 0 var(--s-16)}
 .kcs-group[hidden],.kcs-row[hidden] {display:none}
 .kcs-group.is-pending {padding:var(--s-8);border-radius:var(--r-md);background:var(--tint-accent)}

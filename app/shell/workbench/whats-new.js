@@ -39,7 +39,7 @@ globalThis.WaffleWhatsNew = (() => {
     list.classList.add("whats-new-list");
     return S.dialog({scope:"app", title:"What’s new", frame:"banded", className:"whats-new", body:[
       el("p", "Recent features and where to find them. Every command is also in Quick search."), list], actions:[
-      {label:"Keyboard shortcuts", role:"utility", run:() => {host?.act?.("shortcuts");}},
+      {label:"Shortcut reference", role:"utility", run:() => {host?.act?.("shortcuts");}},
       {label:"Close", role:"primary"}]});
   }
   globalThis.WaffleNavCommon?.ready?.(host => host.registerAction("whats-new", () => open(host)));
