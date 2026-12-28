@@ -1,8 +1,8 @@
 /* Bill of materials: an ActiveBOM-style editor grid on the banded workspace dialog. Colours come from theme tokens. */
 .work-dialog.bom-dialog [hidden] {display:none !important}
 .bom-dialog .ui-sheet-toolbar > .ui-search {flex:1 1 200px;min-width:110px;max-width:340px}
-/* The lines over the detail and the notes, which keep the height of their content. */
-.bom-split {grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(120px,1fr) auto auto;block-size:100%}
+/* The lines over the detail and the notes. In a small window those two give way first: the lines keep 60 %. */
+.bom-split {grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(min(240px,60%),1fr) minmax(0,auto) minmax(0,auto);block-size:100%}
 .bom-dialog .ui-sheet-grid thead tr.ui-sheet-filter-row th {top:calc(26px*var(--fs-scale))}
 .bom-dialog .ui-sheet-grid th.pin {z-index:3}
 .bom-dialog .ui-sheet-grid th.drop-before {box-shadow:inset 2px 0 var(--focus)}
@@ -11,7 +11,7 @@
 .bom-dialog .ui-sheet-grid th.num .ui-sheet-sort {justify-content:flex-end}
 .bom-dialog .ui-sheet-sort[data-dir]::after {content:attr(data-dir) attr(data-rank);flex:none}
 .bom-dialog .ui-sheet-sort.grouped::before {content:"";width:3px;height:11px;border-radius:var(--r-sm);background:var(--primary);flex:none}
-.bom-dialog .ui-sheet-grid td {height:calc(23px + var(--d-row));padding:2px 8px}
+.bom-dialog .ui-sheet-grid td {height:max(23px + var(--d-row),var(--row-h-min));padding:2px 8px}
 .bom-dialog .ui-sheet-grid .num {text-align:right}
 .bom-dialog .ui-sheet-grid tbody tr:hover td {background:color-mix(in srgb,var(--selection) 30%,var(--paper))}
 .bom-dialog .ui-sheet-grid tbody tr.bom-part td {color:var(--muted)}
@@ -44,7 +44,7 @@
 .bom-columns-head strong {font-size:var(--fs-12);color:var(--ink)}
 .bom-columns-head span,.bom-column input {justify-self:center}
 .bom-columns-head span:first-child {justify-self:start;padding-left:4px}
-.bom-column {min-height:24px;font-size:var(--fs-12);border-radius:var(--r-sm);cursor:default}
+.bom-column {min-height:max(24px,var(--row-h-min));font-size:var(--fs-12);border-radius:var(--r-sm);cursor:default}
 .bom-column:hover {background:var(--soft)}
 .bom-column.drop-before {box-shadow:inset 0 2px var(--focus)}
 .bom-column.drop-after {box-shadow:inset 0 -2px var(--focus)}

@@ -65,7 +65,7 @@ td .rules-query { display: inline; }
 .rules-check-modes { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4) var(--s-16); margin: var(--s-4) 0 var(--s-8); }
 .rules-check-notice { margin: var(--s-4) 0 var(--s-8); }
 .rules-check-note { display: block; color: var(--muted); font-size: var(--fs-11); }
-.rules-check-batch-only { display: inline-flex; justify-content: center; font-size: var(--fs-11); white-space: nowrap; }
+.rules-check-batch-only { min-height: 0; display: inline-flex; justify-content: center; font-size: var(--fs-11); white-space: nowrap; }
 .rules-layer-table input { width: 76px; }
 .rules-layer-table .rules-unit { display: none; }
 .rules-layer-box { margin-top: 8px; display: grid; gap: 4px; }

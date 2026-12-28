@@ -275,6 +275,9 @@ globalThis.WaffleNavCommon = (() => {
     return {cx:(box[0] + box[2]) / 2, cy:(box[1] + box[3]) / 2, scale, referenceScale:ref};
   }
 
+  // The height of a row placed by script: its own, or more where a finger may press (--row-h-min, style.css).
+  const rowHeight = h => Math.max(h, hasDOM() && parseFloat(globalThis.getComputedStyle?.(document.documentElement).getPropertyValue("--row-h-min")) || 0);
+
   // toast
   // A brief, polite notice above the status bar. One at a time; it never takes focus.
   let toastNode = null, toastTimer = null;
@@ -464,7 +467,7 @@ globalThis.WaffleNavCommon = (() => {
     return false;
   }
   return {crossSelectEnabled, onGrip, objectUnder, press, el, elementIn, classedElement, elWithAttributes, appendPropertyRow, setPropertyRow, appendSwitchRow, renderKeepoutRestrictions, measure, icon, button, actionButton, actionMenu, shortcutTitle, statusSnap, shortcutBadge, shortcutParts, openPalette, openPaletteAction, paletteInstance, isMac, itemBox, union, grow, overlaps, inside, cameraFor,
-    toast, floatNotice, ready, hostReady, menuItem, menuLabel, setMenuLabel, setChecked};
+    toast, floatNotice, rowHeight, ready, hostReady, menuItem, menuLabel, setMenuLabel, setChecked};
 })();
 globalThis.WaffleToast = {show:(t, o) => WaffleNavCommon.toast(t, o), notice: node => WaffleNavCommon.floatNotice(node)};
 // The PCB List loads from its menu or rail button on first use.

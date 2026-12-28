@@ -482,8 +482,7 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 .ui-list[data-columns][role=tree]:not([data-layout],[data-reorder]):not(:has(> .ui-row > .ui-row-actions)) {grid-template-columns:minmax(0,1fr) auto}
 /* A picker's list of fixed height (K.list(rows, {fixed})): eight rows that scroll inside the plain dialog's body, so the
    frame stays plain. */
-.ui-list[data-fixed] {block-size:calc(8 * var(--chrome-row-height));overflow:hidden auto}
-@media (any-pointer:coarse) {.ui-list[data-fixed] {block-size:calc(8 * var(--ui-list-row-height,var(--ctl-h-lg)))}}
+.ui-list[data-fixed] {block-size:calc(8 * max(var(--chrome-row-height),var(--row-h-min)));overflow:hidden auto}
 .ui-list[data-layout=flush] {display:var(--ui-list-display,block)}
 .ui-list[data-layout=stacked] {display:flex;flex-direction:column;gap:var(--s-2)}
 .ui-list[data-layout=flush][tabindex="0"] {outline:none}
@@ -491,12 +490,12 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 :is(.ui-row):not(:where(.ui-list:is([data-layout=flush],[data-layout=stacked]) .ui-row)) {
   --ui-depth:0;
   box-sizing:border-box;display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center;column-gap:var(--s-6);
-  inline-size:100%;min-block-size:var(--chrome-row-height);padding-block:var(--s-2);
+  inline-size:100%;min-block-size:max(var(--chrome-row-height),var(--row-h-min));padding-block:var(--s-2);
   padding-inline:calc(var(--s-8) + var(--ui-depth) * var(--s-16)) var(--s-8);
   border:0;border-radius:var(--chrome-control-radius);background:transparent;color:var(--ink);
   font:var(--fs-12)/var(--lh) var(--font-ui);text-align:start;
 }
-:where(.ui-list[data-layout=flush]) .ui-row {display:var(--ui-row-display,flex);align-items:center;cursor:default}
+:where(.ui-list[data-layout=flush]) .ui-row {min-block-size:var(--row-h-min);display:var(--ui-row-display,flex);align-items:center;cursor:default}
 /* Framed rows and native detail cards share the hairline and four-pixel corner. */
 :is(.ui-card-row,.ui-disclosure-card) {border:1px solid var(--line);border-radius:var(--r-md)}
 .ui-disclosure-card {box-sizing:border-box;display:flex;align-items:center;min-height:44px;padding:var(--s-4) var(--s-8);cursor:default}
@@ -536,7 +535,7 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 /* Project tree rows retain their document and collaboration columns. */
 .ui-project-row {
   display:grid;grid-template-columns:var(--s-12) var(--s-16) minmax(0,1fr) auto auto;align-items:center;column-gap:var(--s-4);
-  block-size:var(--chrome-row-height);min-block-size:var(--chrome-row-height);margin-inline:var(--s-6);list-style:none;
+  block-size:max(var(--chrome-row-height),var(--row-h-min));min-block-size:max(var(--chrome-row-height),var(--row-h-min));margin-inline:var(--s-6);list-style:none;
   padding-inline:calc(var(--s-4) + 14px * var(--project-row-depth,0)) var(--project-row-end,var(--s-4));
   border-radius:var(--chrome-control-radius);color:var(--chrome-ink);font-size:var(--fs-12);text-align:start;cursor:default;
 }
@@ -585,12 +584,10 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 :where([dir=rtl] [aria-expanded=false]) > :is(.ui-disclosure) {transform:rotate(90deg)}
 :is(.ui-tree-row:not([aria-expanded])) > :is(.ui-disclosure) {visibility:hidden}
 @media (any-pointer:coarse) {
-  :is(.ui-row):not(:where(.ui-list:is([data-layout=flush],[data-layout=stacked]) .ui-row)) {min-block-size:var(--ui-list-row-height,var(--ctl-h-lg))}
   :where(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface) {
-    --ui-list-row-height:var(--row-h-touch);
     & .ui-row {--ui-hit-height:var(--row-h-touch);--ui-hit-pad:var(--s-2)}
     & .ui-table :where(tbody > tr) {
-      block-size:var(--row-h-touch);--ui-hit-height:var(--row-h-touch);--ui-hit-pad:1px;
+      --ui-hit-height:var(--row-h-touch);--ui-hit-pad:1px;
       --ui-table-field-height:var(--ctl-h-touch);
     }
     /* Keep the full hit area, including the hairline. Only a lone glyph gets the full 44 px
@@ -622,6 +619,9 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 .ui-choice-focus:has(> input:focus-visible) {outline:var(--ui-choice-focus-width,var(--focus-w)) solid var(--focus);outline-offset:var(--ui-choice-focus-offset,2px)}
 /* ---- Table: a plain data table (lists with columns; the editable grid is shell/ui/spreadsheet.css) ---- */
 :is(.ui-table) {inline-size:100%;border-collapse:separate;border-spacing:0;font-size:var(--fs-12);line-height:var(--lh);font-variant-numeric:tabular-nums}
+:is(.ui-table) :where(tbody > tr) {block-size:var(--row-h-min)}
+/* A cell that is one check box is all of it the target: the box stands alone in a label.ui-check-cell. */
+:is(.ui-table) :is(.ui-check-cell) {display:grid;place-items:center;min-block-size:max(var(--ctl-h),var(--row-h-min));margin:calc(-1 * var(--s-2)) calc(-1 * var(--s-8))}
 :is(.ui-table) :where(th,td) {padding:var(--s-2) var(--s-8);text-align:start;border-block-end:1px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 :is(.ui-table) :where(thead th) {position:sticky;inset-block-start:0;z-index:var(--z-sticky);background:var(--panel-head);color:var(--muted);font-size:var(--fs-11);font-weight:var(--fw-medium);line-height:round(var(--lh) * 1em,1px)}
 /* In a dialog, a popover or a tool (the owner's design of 2026-12-19; the gallery shows it in a .ui-dialog): the

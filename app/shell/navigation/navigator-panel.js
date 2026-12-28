@@ -13,7 +13,8 @@
 //   WaffleNavigatorPanel.model(project, defs, cache?, journal?) -> {sheets, parts, nets, buses, ports}
 //   WaffleNavigatorPanel.flatten(model, {query, expanded, collapsed}) -> visible rows
 globalThis.WaffleNavigatorPanel = (() => {
-  const ROW = 22, OVERSCAN = 8;
+  const OVERSCAN = 8;
+  let ROW = 22; // as query.css draws it
   const PART_ROWS = Symbol("Navigator component rows");
   const natural = new Intl.Collator(undefined, {numeric:true, sensitivity:"base"});
   const lower = s => String(s ?? "").toLowerCase();
@@ -329,6 +330,7 @@ globalThis.WaffleNavigatorPanel = (() => {
     active = requestedActive ?? (prev ? rows.findIndex(r => r?.id === prev) : -1);
     if (active < 0 && rows.length) active = Math.min(rows.length - 1, Math.max(0, keepActive ? 0 : -1));
     if (ui.find.setCount) ui.find.setCount(counted); else ui.count.textContent = counted;
+    ROW = WaffleNavCommon.rowHeight(22);
     ui.inner.style.height = rows.length * ROW + "px";
     ui.empty.hidden = rows.length > 0;
     paint();

@@ -876,7 +876,7 @@ p:where(.ui-dialog-body),:where(.ui-dialog-body,.work-dialog,.message-dialog) p 
 /* Focus shows as the active option, as in a menu. */
 .ui-select-list[role=listbox]:focus-visible {outline:none}
 .ui-select-option,.ui-select-group {
-  display:flex;align-items:center;min-block-size:24px;padding-inline:var(--s-4) var(--s-24);
+  display:flex;align-items:center;min-block-size:max(24px,var(--row-h-min));padding-inline:var(--s-4) var(--s-24);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-radius:var(--r-sm);cursor:default;position:relative
 }
 .ui-select-group {color:var(--muted);font-size:var(--fs-11);font-weight:var(--fw-semibold)}

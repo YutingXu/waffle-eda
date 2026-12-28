@@ -1,6 +1,6 @@
 "use strict";
 globalThis.WaffleNavigator = (() => {
-  const rowHeight=29, gap=2, pitch=rowHeight+gap, limit=96, overscan=6;
+  const gap=2, limit=96, overscan=6;
   const collator=new Intl.Collator(undefined,{numeric:true});
   let instance=0;
   function create(list,onPick) {
@@ -8,7 +8,7 @@ globalThis.WaffleNavigator = (() => {
     const scroller=list.closest(".pane-scroll"), doc=list.ownerDocument;
     const nodes=new Map(), positions=new Map(), previousScroll=new Map();
     let parts=[], definitions=null, source=null, sourceItems=null, sourceLength=0, sourceRevision;
-    let sourceComponents=null, sourceLibrary;
+    let sourceComponents=null, sourceLibrary, rowHeight=29, pitch=rowHeight+gap;
     let selected=null,cursor=0,windowed=false,first=-1,last=-1,frame=0,keyboardFocus=false;
     list.classList.add("ui-list"); list.dataset.layout="flush";
     list.setAttribute("role","listbox");
@@ -127,6 +127,7 @@ globalThis.WaffleNavigator = (() => {
       positions.clear();parts.forEach((i,index)=>positions.set(i.id,index));
       selected=id;cursor=positions.get(id)??(switched?0:Math.min(cursor,Math.max(0,parts.length-1)));
       windowed=parts.length>limit;
+      rowHeight=globalThis.WaffleNavCommon?.rowHeight(29)??29;pitch=rowHeight+gap;
       list.tabIndex=parts.length?0:-1;
       list.style.position=windowed?"relative":"";
       list.style.display=windowed?"block":"";

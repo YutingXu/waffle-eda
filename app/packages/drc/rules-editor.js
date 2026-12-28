@@ -16,6 +16,8 @@ globalThis.WaffleRulesEditor = (() => {
   // ---------------------------------------------------------------- editor dialog
   function el(tag,text,cls){ return WaffleNavCommon.el(tag, text, cls); }
   function button(text,click,cls){const b=el("button",text,cls);if(cls!=="ui-segment")b.classList.add("ui-button");b.type="button";b.onclick=click;return b;}
+  // A cell that is one check box: all of the cell ticks it (the library's .ui-check-cell).
+  function checkCell(box){const l=el("label",null,"ui-check-cell");l.append(box);return l;}
   function unitToggle(get,set){
     const box=el("div",null,"rules-units ui-segmented");box.setAttribute("role","group");box.setAttribute("aria-label","Display units");
     const buttons=["mm","mil"].map(u=>button(u,()=>{set(u);paint();},"ui-segment"));
@@ -328,7 +330,7 @@ globalThis.WaffleRulesEditor = (() => {
         prioCell.className="is-number rules-priority-col";
         const on=el("input");on.type="checkbox";on.checked=r.enabled;on.setAttribute("aria-label","Enable "+r.name);
         on.onchange=()=>{r.enabled=on.checked;tr.classList.toggle("is-muted",!r.enabled);paintTree();};
-        const enCell=cell(on);
+        const enCell=cell(checkCell(on));
         enCell.className="rules-col-center";
         if(type)cell(sentence(TYPES[r.type].title));
         const first=scopeQuery(r.scope),scopeCell=cell(/^[a-z]+$/.test(first)?first[0].toUpperCase()+first.slice(1):first);
@@ -432,13 +434,13 @@ globalThis.WaffleRulesEditor = (() => {
           const cb=el("input",null,"ui-checkbox");cb.type="checkbox";showCheck(cb,"online",type);
           cb.setAttribute("aria-label",title+" Online DRC");
           cb.onchange=()=>{selectCheck("online",type,cb.checked);tr.classList.toggle("is-muted",rowMuted());paintTree();};
-          onlineCell.append(cb);
+          onlineCell.append(checkCell(cb));
         }
         const batchCell=el("td",null,"rules-col-center");
         const bcb=el("input",null,"ui-checkbox");bcb.type="checkbox";showCheck(bcb,"batch",type);
         bcb.setAttribute("aria-label",title+" Batch DRC");
         bcb.onchange=()=>{selectCheck("batch",type,bcb.checked);tr.classList.toggle("is-muted",rowMuted());paintTree();};
-        batchCell.append(bcb);
+        batchCell.append(checkCell(bcb));
         tr.append(nameCell,activeCell,onlineCell,batchCell);
         tbody.append(tr);
       };
