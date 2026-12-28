@@ -41,6 +41,7 @@
 // nothing may claim edits by this replica that it never made, a session admits LIMITS.authors
 // replicas and a register keeps the newest LIMITS.writers contributions (a deterministic cut, so
 // every replica keeps the same ones).
+if (!globalThis.WaffleOrderKeys && typeof require === "function") require("../../shared/encoding-crypto/order-keys.js");
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 if (!globalThis.WaffleLayers && typeof require === "function") require("../model/layers.js");
 if (!globalThis.WaffleRevisionRecord && typeof require === "function") require("../records/revision-record.js");
@@ -56,7 +57,6 @@ globalThis.WaffleCollabCRDT = (() => {
   const maxAuthors = 256;
   const LIMITS = Object.freeze({ops: 20000, value: 1 << 20, depth: 24, id: 128, key: 64, log: 4000, points: 100000, undo: 200,
     authors: maxAuthors, writers: maxAuthors + 1, clock: 2 ** 48, skew: 1e6, gap: 40000, objects: 2e6});
-  const DIG = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
   const KEY = /^[A-Za-z0-9_$][A-Za-z0-9_$.-]{0,63}$/, BAD_KEYS = new Set(["__proto__", "constructor", "prototype"]);
   const ID = /^[\x21-\x7e]{1,128}$/;
   const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -162,31 +162,9 @@ globalThis.WaffleCollabCRDT = (() => {
   }
 
   // ------------------------------------------------------------------ fractional index
-  // A key strictly between a ("" = start) and b (null = end). Keys never end in "0" (validPos), so
-  // one exists whenever a < b; otherwise (a >= b, or b is a followed by zeros) this throws, never loops.
+  // Keys never end in "0" (validPos); shared generator lives in shared/encoding-crypto/order-keys.js.
   const validPos = v => typeof v === "string" && /^[0-9A-Za-z]{0,63}[1-9A-Za-z]$/.test(v);
-  function between(a, b) {
-    a = a || ""; let out = "";
-    for (let i = 0; ; i++) {
-      if (b != null && i >= a.length && i >= b.length) throw RangeError("No position key lies between " + a + " and " + b + ".");
-      const da = i < a.length ? DIG.indexOf(a[i]) : 0;
-      const db = b != null ? (i < b.length ? DIG.indexOf(b[i]) : 0) : 62;
-      if (db - da > 1) return out + DIG[(da + db) >> 1];
-      out += DIG[da];
-      if (db > da) b = null;
-    }
-  }
-  // n evenly spaced keys (the initial order of a loaded project).
-  function spread(n) {
-    let w = 1; while (Math.pow(62, w) < (n + 2) * 4) w++;
-    const step = Math.floor(Math.pow(62, w) / (n + 1)), keys = [];
-    for (let i = 1; i <= n; i++) {
-      let x = i * step, s = "";
-      for (let k = 0; k < w; k++) { s = DIG[x % 62] + s; x = Math.floor(x / 62); }
-      keys.push(s.replace(/0+$/, "") || "V");
-    }
-    return keys;
-  }
+  const {between, spread} = globalThis.WaffleOrderKeys;
   const byPos = (a, b) => (a.pos.v < b.pos.v ? -1 : a.pos.v > b.pos.v ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 
   // ------------------------------------------------------------------ sequences (RGA)

@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 // Multichannel design: one schematic sheet instantiated several times, each instance a
 // channel with its own designators, nets, board footprints and room.
 //

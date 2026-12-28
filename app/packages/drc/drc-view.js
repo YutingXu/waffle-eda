@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 // DRC in the docked Messages panel, violation markers on the board, and online DRC.
 //
 // Tools → Run design rule check runs every rule (WaffleRules.drc) and lists the result in

@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if (!globalThis.WafflePCBText && typeof require === "function") require("../pcb-editing/pcb-text.js");
 if (!globalThis.WaffleGeometryMaterial && typeof require === "function") require("../../kernel/geometry/geometry-material.js");
 if (!globalThis.WafflePolygonPour && typeof require === "function") require("../pcb-pours/polygon-pour.js");

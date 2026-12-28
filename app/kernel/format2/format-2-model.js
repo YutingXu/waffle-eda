@@ -3,6 +3,8 @@ if (!globalThis.WaffleBase64 && typeof require === "function") require("../../sh
 // Project members project to the editor's existing typed model. Filesystem grants belong to callers.
 globalThis.WaffleFormat2Model = (() => {
   const G = globalThis, F = G.WaffleFormat2, V = G.WaffleFormat2Values, U = G.WaffleFormat2Units;
+  if (!G.WaffleOrderKeys && typeof require === "function") require("../../shared/encoding-crypto/order-keys.js");
+  if (!G.WaffleOrderKeys && typeof importScripts === "function") importScripts("../../shared/encoding-crypto/order-keys.js");
   if (!G.WaffleCopper && typeof require === "function") require("../geometry/copper.js");
   if (!G.WaffleCopper && typeof importScripts === "function") importScripts("../../kernel/geometry/copper.js");
   if (!G.WaffleRevisionRecord && typeof require === "function") require("../records/revision-record.js");
@@ -11,7 +13,6 @@ globalThis.WaffleFormat2Model = (() => {
   if (!G.WaffleLayers && typeof importScripts === "function") importScripts("../../kernel/model/layers.js");
   const Layers = G.WaffleLayers;
   const FORMAT = F.FORMAT, EDITOR_FORMAT = "1.5";
-  const DIGITS = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
   const ITEM_KINDS = new Set(["part", "wire", "track", "graphic", "label", "netlabel", "junction", "via", "pad",
     "polygon", "power", "port", "offsheet", "sheetsymbol", "bus", "busentry", "harnessconnector", "signalharness", "noerc", "directive", "textframe", "image",
     "compilemask", "blanket",
@@ -143,32 +144,8 @@ globalThis.WaffleFormat2Model = (() => {
     return {put, remove:before.filter(row => !ids.has(row.id) && !file.isOpaque(row.id)).map(row => row.id)};
   }
 
-  function between(before, after = null) {
-    if (G.WaffleCollabCRDT) return G.WaffleCollabCRDT.between(before, after);
-    const left = before || "";
-    let prefix = "";
-    for (let i = 0; ; i++) {
-      const low = i < left.length ? DIGITS.indexOf(left[i]) : 0;
-      const high = after == null ? 62 : i < after.length ? DIGITS.indexOf(after[i]) : 0;
-      if (high - low > 1) return prefix + DIGITS[(low + high) >> 1];
-      prefix += DIGITS[low];
-      if (high > low) after = null;
-    }
-  }
-  function initialOrder(n) {
-    if (G.WaffleCollabCRDT) return G.WaffleCollabCRDT.spread(n);
-    let width = 1;
-    while (62 ** width < (n + 2) * 4) width++;
-    const step = Math.floor(62 ** width / (n + 1));
-    return Array.from({length: n}, (_, index) => {
-      let value = (index + 1) * step, key = "";
-      for (let i = 0; i < width; i++) {
-        key = DIGITS[value % 62] + key;
-        value = Math.floor(value / 62);
-      }
-      return key.replace(/0+$/, "") || "V";
-    });
-  }
+  const between = (before, after = null) => G.WaffleOrderKeys.between(before, after);
+  const initialOrder = n => G.WaffleOrderKeys.spread(n);
   const validOrder = value => typeof value === "string" && /^[0-9A-Za-z]*[1-9A-Za-z]$/.test(value);
   const ordered = (a, b) => F.compare(a.order ?? "", b.order ?? "") || F.compare(a.id, b.id);
   function uuidAllocator() {

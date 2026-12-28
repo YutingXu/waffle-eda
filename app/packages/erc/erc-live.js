@@ -91,7 +91,10 @@ globalThis.WaffleERCLive = (() => {
   function attach(h) {
     let loading = null;
     const editor = () => hasEditor(h);
-    const foreground = () => editor() ? G.WaffleHierarchy.foregroundSchematic(h) : G.WaffleHierarchy.canRefreshAfterFrame(h);
+    const foreground = () => {
+      const efficient = G.WafflePower.efficient();
+      return editor() ? G.WaffleHierarchy.foregroundSchematic(h, efficient) : G.WaffleHierarchy.canRefreshAfterFrame(h, efficient);
+    };
     const ready = p => {
       const L=G.WaffleLazy;
       const needed = editor() ? (!G.WaffleLiveSchematic ? "WaffleLiveSchematic" : null) :

@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 // Incremental PCB rules shared by the worker and standalone callers.
 // What an edit changed, and which objects a rule may now treat differently, come from the change
 // summary (edit-summary.js) of the journal the engine follows: the change journal, a worker's mirror, or,

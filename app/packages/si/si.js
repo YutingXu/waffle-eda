@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 if (!globalThis.WaffleNetIntent && typeof require === "function") require("../insights/net-intent.js");
 // SI-lite in-design analysis (Tools › Signal integrity…), after Allegro Sigrity Aurora:

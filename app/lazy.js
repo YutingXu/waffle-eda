@@ -62,7 +62,8 @@ globalThis.WaffleLazy = (() => {
     WaffleDatasheetRecord: {scripts:["kernel/records/datasheet-record.js"]},
     WaffleFormat2Units: {scripts:["kernel/format2/format-2-units.js"],deps:["WaffleBase64"]},
     WaffleFormat2Values: {scripts:["kernel/format2/format-2-values.js"],deps:["WaffleFormat2Units"]},
-    WaffleFormat2Closure: {scripts:["kernel/format2/format-2-codec.js","kernel/format2/format-2-model.js","kernel/format2/format-2-closure.js"],deps:["WaffleFormat2Values","WaffleDesignQueryRecord","WaffleLinkRecord","WaffleDatasheetRecord","WaffleSourceFile"]},
+    WaffleOrderKeys: {scripts:["shared/encoding-crypto/order-keys.js"]},
+    WaffleFormat2Closure: {scripts:["kernel/format2/format-2-codec.js","kernel/format2/format-2-model.js","kernel/format2/format-2-closure.js"],deps:["WaffleOrderKeys","WaffleFormat2Values","WaffleDesignQueryRecord","WaffleLinkRecord","WaffleDatasheetRecord","WaffleSourceFile"]},
     WaffleImportSidecars: {scripts:["packages/translator-worker/import-sidecars.js"],deps:["WaffleSourceFile","WaffleFormat2Units"]},
     WaffleProjectArchive: {scripts:["shell/project-io-staging/project-archive.js"],deps:["WaffleImportSidecars","WaffleZip"]},
     WaffleProjectArchiveUI: {scripts:["shell/project-io-staging/project-archive-ui.js"],deps:["WaffleProjectArchive","WaffleImportReports"]},
@@ -576,7 +577,7 @@ globalThis.WaffleLazy = (() => {
   register("WaffleCollabLock", {scripts: ["packages/collab-ui/collab-lock.js"]});
   register("WaffleCollabPresence", {scripts: ["packages/collab-ui/collab-presence.js"], css: ["packages/collab-ui/collab.css"], deps: ["WaffleCollabLock", "WafflePCBTextRich", "WaffleUIKit"]},
     ["collab-status", "collab-live", "collab-ask", "collab-release"]);
-  register("WaffleCollabCRDT", {scripts: ["kernel/collab/collab-crdt.js"]});
+  register("WaffleCollabCRDT", {scripts: ["kernel/collab/collab-crdt.js"], deps: ["WaffleOrderKeys"]});
   register("WaffleCollabTransport", {scripts: ["packages/collab-ui/collab-transport.js"], deps:["WaffleBase64"]});
   // Clipboard history (clip-history.js): Window › Panels › Clipboard and the Mod+Alt+V picker. selection-clipboard.js
   // records successful copies on demand. The visual panels mount only when opened.
@@ -856,8 +857,12 @@ globalThis.WaffleLazy = (() => {
       }
       return pending.promise;
     }
+    const wireUndo = u => { if (u?.scheduler && !u.scheduler()) u.scheduler(globalThis.WaffleIdle); };
     const files = missing(m);
-    if (!files.length) return Promise.resolve(globalThis[n]);
+    if (!files.length) {
+      if (n === "WaffleUndoStore") wireUndo(globalThis[n]);
+      return Promise.resolve(globalThis[n]);
+    }
     if (!doc()?.createElement) return Promise.reject(Error(n + " is not loaded."));
     const flight = {passive:!measure, span:measure ? beginLoad(n) : null, promise:null};
     flight.promise = Promise.all([...files.map(script), ...(m.css || []).map(sheet)]).then(() => {
@@ -868,6 +873,7 @@ globalThis.WaffleLazy = (() => {
         throw Error(n + " did not load.");
       }
       lost.delete(n);
+      if (n === "WaffleUndoStore") wireUndo(globalThis[n]);
       loaded(n);
       flight.span?.ready();
       flight.span?.end("completed");

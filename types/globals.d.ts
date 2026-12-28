@@ -537,6 +537,26 @@ interface WaffleModelAPI {
   moveMeanders(board: any, moves: Iterable<[string, number, number]>): {dropped: number} | null;
   /** Takes the objects with these ids out of the document's list (the same array), and returns them in list order. */
   takeItems<T extends {id?: string}>(doc: {items: T[]}, ids: ReadonlySet<string>): T[];
+  registerValidator(id: string, hooks: WaffleModelValidator | null): WaffleModelValidator | null;
+  provideRegionShape(provider: WaffleRegionShapeProvider | null): WaffleRegionShapeProvider | null;
+  provideSheetInstances(provider: WaffleSheetInstancesProvider | null): WaffleSheetInstancesProvider | null;
+  sheetInstances(): WaffleSheetInstancesProvider | null;
+  sheetSubtree(project: {documents?: Array<{id: string; kind: string; items?: Array<{kind: string; sheet?: string}>}>}, ids: Iterable<string>): Set<string>;
+}
+interface WaffleModelValidator {
+  project?: (p: any, ctx: {invalid: () => never; lenient: boolean; normalize: boolean}) => void;
+  document?: (d: any, ctx: {invalid: () => never; lenient: boolean; normalize: boolean}) => void;
+  afterProject?: (p: any, ctx: {invalid: () => never; lenient: boolean; normalize: boolean}) => void;
+}
+interface WaffleRegionShapeProvider {
+  regionOf: (item: any) => any;
+  translate: (shape: any, dx: number, dy: number) => any;
+  mapCutoutRegions: (shape: any, target: any, map: (contour: any) => any) => any;
+  signature: (points: any) => any;
+}
+interface WaffleSheetInstancesProvider {
+  peek: (project: any) => any;
+  instances: (project: any) => any;
 }
 
 /** app/lazy.js: on-demand module loader. */
@@ -711,6 +731,7 @@ declare var WaffleMultichannelUI: WaffleGen<"WaffleMultichannelUI">; // app/pack
 declare var WaffleODB: WaffleGen<"WaffleODB">; // app/odb.js
 declare var WaffleODBCard: WaffleGen<"WaffleODBCard">; // app/packages/fab-outputs/release-odb.js
 declare var WaffleODBData: WaffleGen<"WaffleODBData">; // app/odb-eda.js
+declare var WaffleOrderKeys: WaffleGen<"WaffleOrderKeys">; // app/shared/encoding-crypto/order-keys.js
 declare var WaffleOverlayScroll: WaffleGen<"WaffleOverlayScroll">; // app/shell/ui/overlay-scroll.js
 declare var WafflePackedBoard: WaffleGen<"WafflePackedBoard">; // app/kernel/model/packed-board.js
 declare var WafflePackedStore: WaffleGen<"WafflePackedStore">; // app/kernel/model/packed-store.js

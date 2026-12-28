@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 // api.simulation.channel() (app/kernel/runtime/api-calls.js): one net's routed copper with what a channel model needs,
 // for the Signal Integrity extension and any other: the stack-up, vias, parts and the tracks beside it.
 (() => {

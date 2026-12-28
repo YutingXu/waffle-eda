@@ -444,12 +444,16 @@ globalThis.WaffleCollabLock = (() => {
     reconcile();
   }
   // The UI (badges, bars, dialogs, live sessions) and the live-session engines load on demand.
-  if (G.WaffleLazy?.register && !G.WaffleLazy.modules?.().includes("WaffleCollabPresence")) {
-    G.WaffleLazy.register("WaffleCollabPresence", {scripts: ["packages/collab-ui/collab-presence.js"], css: ["packages/collab-ui/collab.css"], deps: ["WaffleCollabLock"]});
-    G.WaffleLazy.register("WaffleCollabCRDT", {scripts: ["kernel/collab/collab-crdt.js"]});
-    G.WaffleLazy.register("WaffleCollabTransport", {scripts: ["packages/collab-ui/collab-transport.js"]});
-    G.WaffleLazy.register("WaffleCollabCursors", {scripts: ["packages/collab-ui/collab-cursors.js"]});
-    G.WaffleLazy.register("WaffleCollabObjectMotion", {scripts: ["packages/collab-ui/collab-object-motion.js"]});
+  if (G.WaffleLazy?.register) {
+    const mods = G.WaffleLazy.modules?.();
+    if (!mods?.includes("WaffleCollabPresence")) {
+      if (!mods?.includes("WaffleOrderKeys")) G.WaffleLazy.register("WaffleOrderKeys", {scripts: ["shared/encoding-crypto/order-keys.js"]});
+      G.WaffleLazy.register("WaffleCollabPresence", {scripts: ["packages/collab-ui/collab-presence.js"], css: ["packages/collab-ui/collab.css"], deps: ["WaffleCollabLock"]});
+      G.WaffleLazy.register("WaffleCollabCRDT", {scripts: ["kernel/collab/collab-crdt.js"], deps: ["WaffleOrderKeys"]});
+      G.WaffleLazy.register("WaffleCollabTransport", {scripts: ["packages/collab-ui/collab-transport.js"]});
+      G.WaffleLazy.register("WaffleCollabCursors", {scripts: ["packages/collab-ui/collab-cursors.js"]});
+      G.WaffleLazy.register("WaffleCollabObjectMotion", {scripts: ["packages/collab-ui/collab-object-motion.js"]});
+    }
   }
   if (G.document) G.WaffleNavCommon?.ready?.(attach);
 
