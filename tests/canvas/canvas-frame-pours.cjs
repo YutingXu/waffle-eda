@@ -22,7 +22,7 @@ WaffleSpatial.create = (...args) => {
   index.query = box => { queries++; return query(box); };
   return index;
 };
-globalThis.WafflePCBPours = {paint: (_, r) => events.push(["fill", r])};
+globalThis.WafflePCBPours = {painter: () => (_, r) => events.push(["fill", r])};
 globalThis.WafflePolygonPour = {
   displayState() { states++; return source ? "source" : "stale"; },
   displayPours() { return ++reads === 1 ? next : decoy; },

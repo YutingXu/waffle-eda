@@ -1,13 +1,13 @@
 "use strict";
-// Pour signatures are version 5 (polygon-pour.js sumBasisSteps): each pour's head and sums over the
-// rows near it, the same whatever order the board's items come in. Copper saved with version 4 (each
-// pour's rows hashed in their order) is read as it was: a pour whose version 4 signature still holds
-// is current, and takes the version 5 signature of that moment (polygon-pour.js version4Steps), so
-// opening an old board refills nothing; an edit afterwards stales the pours it reaches; a refill
-// writes version 5.
+// A pour's signature (polygon-pour.js sumBasisSteps) is its head and sums over the rows near it, the
+// same whatever order the board's items come in. Copper saved with version 4 (each pour's rows hashed
+// in their order) is read as it was: a pour whose version 4 signature holds on the board as its file
+// has it is current, and stands for the signature of that moment (polygon-pour.js priorSignatureSteps), so opening
+// an old board refills nothing; an edit afterwards stales the pours it reaches; a refill writes the
+// version of now. (Version 5: tests/pcb/pour-signature-mixing.cjs.)
 //   order      shuffling the items changes no signature and no stored byte of a full repour
 //   version 4  a board saved with version 4 opens current; an edit stales its pour; a refill
-//              writes version 5; a pour whose saved signature no longer holds reads stale
+//              writes version 6; a pour whose saved signature no longer holds reads stale
 //   edge rule  so does copper of version 4 that lies nearer to the edge than its rule allows
 //   cutout     copper filled before a board cutout beside a pour was kept clear reads stale, in either
 //              version; with the cutout out of reach it stays current
@@ -45,7 +45,7 @@ test("order: shuffled items sign and pour as before", () => {
   assert.equal(JSON.stringify(P.repourAll(doc, null, {reuse: false}).regions), copper, "a full repour stores the same bytes");
 });
 
-test("version 4: an old board opens current, an edit stales its pour, a refill writes version 5", () => {
+test("version 4: an old board opens current, an edit stales its pour, a refill writes version 6", () => {
   const doc = board();
   // The board as version 4 saved it: its signatures in that version.
   const v4 = P.polygonSignatures(doc, null, {signatureVersion: 4});
@@ -65,14 +65,14 @@ test("version 4: an old board opens current, an edit stales its pour, a refill w
   assert.deepEqual(P.stale(saved, null), [], "and current again when the via is back");
   // A pour whose saved version 4 signature no longer holds reads stale.
   const wrong = clone(saved);
-  wrong.pcbDrawing.pourSignatures = {...v4, bottom: "4:0000000000000000"};
+  Object.assign(wrong.pcbDrawing, {pourSignatures: {...v4, bottom: "4:0000000000000000"}, pourSignatureVersion: 4});
   assert.deepEqual(P.stale(wrong, null), ["bottom"]);
-  // A refill writes version 5, keeping the signatures of the pours it did not refill.
+  // A refill writes version 6, keeping the signatures of the pours it did not refill.
   moved.x += 1.3;
   P.apply(saved, null, {reuse: false, only: ["supply"]});
-  assert.equal(saved.pcbDrawing.pourSignatureVersion, 5);
-  assert.ok(Object.values(saved.pcbDrawing.pourSignatures).every(v => v.startsWith("5:")), "every stored signature is version 5");
-  assert.equal(saved.pcbDrawing.pourSignatures.bottom, P.polygonSignatures(saved, null).bottom, "the bottom pour kept its signature, now in version 5");
+  assert.equal(saved.pcbDrawing.pourSignatureVersion, 6);
+  assert.match(saved.pcbDrawing.pourSignatures.supply, /^6:/);
+  assert.equal(saved.pcbDrawing.pourSignatures.bottom, P.polygonSignatures(saved, null).bottom, "the bottom pour kept its signature, now in version 6");
   assert.ok(!P.stale(saved, null).includes("supply"), "the refilled pour is current");
 });
 
@@ -87,7 +87,8 @@ test("version 4: a pour nearer to the edge than its Board Outline Clearance rule
     const rules = {...WaffleRules.create(), list: [{type: "boardOutlineClearance", id: "edge", name: "Edge", enabled: true, priority: 1, gap, scope: {languageVersion: 1, source: "object"}}]};
     doc.pcbDrawing.pourSignatures = {pour: signature}; doc.pcbDrawing.pourSignatureVersion = 4;
     doc.items[0].copperBasis.inputs = signature;
-    return P.stale(doc, null, {rules});
+    doc.rules = rules;
+    return P.stale(doc, null);
   };
   assert.deepEqual(saved(.5, "4:2b5f5923b9249e75"), []);
   assert.deepEqual(saved(2, "4:2adf5923bae49e75"), ["pour"]);

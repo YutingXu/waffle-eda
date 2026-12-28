@@ -33,8 +33,9 @@
   }
   // The settings that the page's browser keeps for its user (import-worker-client.js userSettings), given to the modules that
   // read them, also to those that an exporter loads later.
-  let settings = null;
+  let settings = null, signed;
   function apply() {
+    globalThis.WaffleLayers?.signed.take(signed);
     if (!settings) return;
     globalThis.WaffleFabProfiles?.readFrom(settings.profiles);
     if (globalThis.WaffleSchAppearance) for (const [name, value] of Object.entries(settings.text)) WaffleSchAppearance[name](value);
@@ -122,8 +123,9 @@
     modules(["altium-io"]);
     return WaffleIO.read(data.name, inputBytes(data.buffer));
   }
-  self.onmessage = ({data: {type, id, part, work, job}}) => {
+  self.onmessage = ({data: {type, id, part, work, job, ...data}}) => {
     try {
+      signed = data.signed; apply();
       if (type === "init") { take(part); self.postMessage({type: "more", id}); return; }
       const progress = value => self.postMessage({type: "progress", id, value});
       answer(id, work === "translate" ? translate(job, progress) : releaseWork(work, job, progress));

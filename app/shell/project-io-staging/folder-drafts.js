@@ -155,6 +155,8 @@ globalThis.WaffleFolderDrafts = (() => {
     const inHand = () => [...pins].filter(([,accepted]) => accepted.applied?.() !== false)
       .flatMap(([source]) => [{writer:source.writer,stamp:source.stamp},...source.restored || []]);
     async function saveVersion(capturing, required, timing) {
+      if (capturing && options.atRest) await options.atRest();
+      if (disposed || capturing && !enabled && !required) return false;
       const restored = capturing ? inHand() : own?.restored, capture = cursor(), {workingId,workingStatus,workingLetter} = (capturing ? capture : own) || {};
       const state = {projectId,workingId,workingStatus,workingLetter};
       const before = new Map(own && WaffleRevisionRecord.sameState(state,own) ? own.rows.map(r => [r.id,r]) : []);

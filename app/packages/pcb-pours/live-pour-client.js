@@ -148,6 +148,7 @@ globalThis.WaffleLivePourClient = (() => {
             removed: request.removed,
             known,
             failed,
+            signed: WaffleLayers.signed.pairs(),
             variant: payload?.variant ?? globalThis.WaffleEngine?.variant,
             length: payload?.length != null ? !!payload.length : !!globalThis.WaffleLength,
             negation: WaffleSchAppearance.singleNegation()
@@ -210,6 +211,7 @@ globalThis.WaffleLivePourClient = (() => {
         const request = isSpec ? specActive : active;
         if (!request || data.id !== request.id) return;
         const t = performance.now();
+        WaffleLayers.signed.take(data.signed, true); // (what the worker found out of the copper of an earlier build)
         if (data.type === "started") request.started?.();
         else if (applyChunk(request, data)) { /* assembled */ }
         else if (isSpec) {
@@ -413,7 +415,7 @@ globalThis.WaffleLivePourClient = (() => {
       // Invalidate a partial mirror until every message has been sent.
       mirror = null;
       // sameBoard: a snapshot of the board the mirror held, so the worker keeps its pours' sessions.
-      const result = await ask({...outgoing, incremental:!!edits, rescope:!!edits && !!scoped, sameBoard:!edits && !check && previous?.doc?.id === doc.id, from:edits ? previous.seq : null,
+      const result = await ask({...outgoing, incremental:!!edits, rescope:!!edits && !!scoped, sameBoard:!edits && !check && previous?.doc?.id === doc.id, from:edits ? previous.seq : null, signed:WaffleLayers.signed.pairs(),
         variant:globalThis.WaffleEngine?.variant, length:!!globalThis.WaffleLength, negation:WaffleSchAppearance.singleNegation()}, still, async id => {
         let item;
         do {

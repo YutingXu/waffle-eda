@@ -343,7 +343,8 @@ test("the gap a pour keeps from the wall of a hole over the seam is the one the 
     rule.objects = {"via-poly": .5, "th-poly": .45}; WaffleRules.store(b.d, b.p, book, origin ? new Map([[rule.id, {boards: ["board"], origin}]]) : undefined); S.touch(b.d); (poured[name] ??= []).push(fill(b));
     assert.deepEqual(check(b).filter(v => /clearance|short/i.test(v.type)).map(v => [v.type, v.actual, v.required]), [], name + (origin ? ", an imported rule" : ""));
   }
-  for (const [name, [plain, imported]] of Object.entries(poured)) assert.equal(imported < plain, name !== "unplated", name + ": a rule from Altium asks its gap to plated pads and vias of the wall too");
+  for (const [name, [plain, imported]] of Object.entries(poured)) assert.equal(imported, plain, name + ": the wall keeps one gap under every rule");
+  { const b = board([holes.unplated, pour("p", "Top", "X", undefined, {clearance: undefined})]); assert.ok(poured.unplated[0] === fill(b) && poured.pad[0] < poured.unplated[0] - .05, "that of plated pads and vias too, which an unplated hole does not keep"); }
 });
 test("a pour keeps the gap of a rule for the hole's net from its wall over the seam", () => {
   for (const [name, hole] of Object.entries({pad: pad("h", 30.2, 15, {}, "H"), pin: comp("h", "PTH", 30.2, 15, {}, "H"), via: via("h", 30.05, 15, {}, "H")})) {
@@ -351,6 +352,39 @@ test("a pour keeps the gap of a rule for the hole's net from its wall over the s
     book.list.unshift({...copy(plain), id: "net", name: "Net", priority: 1, gap: .9, scope: {languageVersion: 1, source: 'object in net "H"'}});
     WaffleRules.store(b.d, b.p, book); S.touch(b.d); assert.ok(fill(b) > 0);
     assert.deepEqual(check(b).filter(v => /clearance|short/i.test(v.type)).map(v => [v.type, v.actual, v.required]), [], name);
+  }
+});
+test("a pour and the rule check ask one rule of a via whose region lacks some of its layers", () => {
+  const scoped = (b, source, gap, base) => { const book = copy(rules(b)), plain = book.list.find(r => r.type === "clearance"); book.list.unshift({...copy(plain), id: "own", name: "Own", priority: 1, gap, scope: {languageVersion: 1, source}}); plain.gap = base; WaffleRules.store(b.d, b.p, book); S.touch(b.d); return b; };
+  const seen = b => WaffleDRCPours.verify(b.d, b.defs, null, {project: b.p}).violations.map(v => [v.what, +v.actual.toFixed(3), v.required]);
+  const LIB = more => [...LIBRARY, {...copy(LIBRARY[0]), id: "VIA", name: "VIA", footprint: {name: "VIA", shapes: [], pads: [{kind: "via", number: "1", layer: "Multi", x: 0, y: 0, w: 1.2, h: 1.2, diameter: 1.2, drill: .6, ...more}]}}];
+  const hole = (part, x, more = {}) => part ? comp("h", "VIA", x, 15, {}, "H") : via("h", x, 15, {diameter: 1.2, drill: .6, ...more}, "H");
+  for (const part of [false, true]) {
+    // On each layer of its lands alone, though it is drilled through all of them.
+    for (const source of ["object on layer 'Inner 2'", "object where multilayer", "via where multilayer", "object on layer 'Bottom'"]) for (const [gap, base] of [[.12, .3], [.5, .2]]) {
+      const b = scoped(board([hole(part, 45), pour("p", "Inner 2", "X", undefined, {clearance: undefined})], {library: LIB()}), source, gap, base); assert.ok(fill(b) > 0);
+      assert.deepEqual(seen(b), [], `${source}, ${gap} over ${base}, in a part ${part}`);
+      if (gap < base) continue;
+      b.d.pcbDrawing = {annotations: {}, pours: [WafflePCBPours.region([rect(45.9, 14, 48, 16)], "Inner 2", "X", {source: "altium"})]};
+      assert.deepEqual(seen(b), source.includes("Inner 2") ? [["Pour clearance", .3, .5]] : [], `copper of a file, ${source}, in a part ${part}`);
+    }
+    // The wall of a pad drawn on a layer the region lacks is on that layer alone.
+    for (const [gap, base] of [[.12, .3], [.5, .2]]) {
+      const b = scoped(board([pad("h", 30.2, 15, {layer: "Top"}, "H"), pour("p", "Top", "X", undefined, {clearance: undefined})]), "object on layer 'Bottom'", gap, base); assert.ok(fill(b) > 0);
+      assert.deepEqual(seen(b), [], `a pad on Top, ${gap} over ${base} on Bottom`);
+    }
+    // Over the seam its hole has its net where the region lacks the layer, back-drilled there or not.
+    for (const net of ["X", ""]) for (const [gap, base] of [[.12, .3], [.5, .2]]) {
+      const more = {stackMode: "full", padStack: {Top: {diameter: 1.3}}, backdrill: {from: "bottom", toLayer: "Inner 2", diameter: .8}};
+      const b = scoped(board([hole(part, 30.2, more), pour("p", "Bottom", net, undefined, {clearance: undefined})], {library: LIB(more)}), "object where net.name = 'H'", gap, base); assert.ok(fill(b) > 0);
+      assert.deepEqual(seen(b), [], `back-drilled at the seam, a pour of ${net || "no net"}, ${gap} over ${base}, in a part ${part}`);
+    }
+  }
+  // Over the seam under a Multi-Layer rule: a plain via, a back-drilled stacked via of a part, and an unplated pad.
+  const back = {stackMode: "full", padStack: {Top: {diameter: 1.3}}, backdrill: {from: "bottom", toLayer: "Inner 2", diameter: .8}};
+  for (const [name, item, gap, base, lib] of [["plain via", via("h", 30.2, 15, {diameter: 1.2, drill: .6}, "H"), .5, .2], ["back-drilled part via", comp("h", "VIA", 30.2, 15, {}, "H"), .5, .2, LIB(back)], ["unplated pad", pad("h", 30.2, 15, {plated: false}, "H"), .12, .3]]) {
+    const b = scoped(board([item, pour("p", "Bottom", "X", undefined, {clearance: undefined})], lib ? {library: lib} : {}), "object where multilayer", gap, base); assert.ok(fill(b) > 0);
+    assert.deepEqual(seen(b), [], `multilayer over the seam, ${name}`);
   }
 });
 // (The signatures are those the version before gave the pour, which took the rule for another layer there.)
@@ -363,7 +397,7 @@ test("a rule by layer reads the wall of a pad drawn on a layer its region lacks 
   for (const net of ["X", "H"]) {
     const b = made(net), sign = b => P.polygonSignatures(b.d, b.defs, {project: b.p}).p; assert.ok(fill(b) > 0);
     assert.deepEqual(check(b).filter(v => /clearance|short/i.test(v.type)).map(v => [v.type, v.actual, v.required]), [], net);
-    assert.notEqual(sign(b), before[net], net + ": copper from before reads stale");
+    assert.notEqual(P.polygonSignatures(b.d, b.defs, {project: b.p, signatureVersion: 5}).p, before[net], net + ": copper from before reads stale");
     moveSeam(b, 30, 50); const p = copy(b.p); assert.equal(sign(b), sign({p, d: p.documents.find(x => x.kind === "pcb"), defs: b.defs}), net + ": the seam moves, as in the project opened again");
   }
 });
@@ -376,14 +410,14 @@ test("a rule by layer finds each land of a hole in the flex on its own layer, an
     let from = Infinity; for (const r of b.d.pcbDrawing.pours) for (const q of P.rings(r)) { const f = [...q].flat(); for (let i = 0; i < f.length; i += 2) from = Math.min(from, Math.hypot(f[i] - 45, f[i + 1] - 15)); }
     near(from, .6 + (one ? low : all), .02, says);
     assert.deepEqual(check(b).filter(v => /clearance|short/i.test(v.type)).map(v => [v.type, v.actual, v.required]), [], says);
-    const sign = b => P.polygonSignatures(b.d, b.defs, {project: b.p}).p;
+    const sign = b => P.polygonSignatures(b.d, b.defs, {project: b.p, signatureVersion: 5}).p;
     if (!one && low < all) assert.notEqual(sign(b), before[name], says + ": copper from before reads stale");
   }
 });
 test("a pour too close to the wall of a hole its region leaves no layer is reported once", () => {
   const blind = {fromLayer: "Top", toLayer: "Inner 1"}, b = board([via("h", 40, 15, blind, "H"), pour("p", "Top", "X", rect(1, 1, 29.95, 29))], {flex: ["Inner 2"]});
   fill(b); b.d.items[0].x = 30.2; S.touch(b.d); // (moved beside the stored copper)
-  assert.deepEqual(check(b).filter(v => /clearance|short/i.test(v.type)).map(v => [v.type, v.what]), [["pourClearance", "Pour clearance"]]);
+  assert.deepEqual(check(b).filter(v => /clearance|short/i.test(v.type)).map(v => [v.type, v.what]), [["pourClearance", "Hole clearance"]]);
 });
 // polygonSignatures of the version before the regions were asked, for one pour and one hole: the copper it stored
 // reads stale once where a land is gone that reached it, and nowhere else.
@@ -403,16 +437,17 @@ const SIGNED = {
   "Inner_1 X all deep": ["5:5a33cf4d91ecd855", "5:5a33cf4d91ecd855"], "Inner_1 X all left": ["5:ec31089410503c9c", "5:ec31089410503c9c"], "Inner_1 G all over": ["5:c344a9640d25f5b6", "5:c344a9640d25f5b6"],
   "Inner_1 G all bore": ["5:10ad0f34e4e584b6", "5:10ad0f34e4e584b6"], "Inner_1 G all undrilled": ["5:c0116c25ee24136f", "5:c0116c25ee24136f"], "Inner_1 G all deep": ["5:14f385c008bdff8a", "5:14f385c008bdff8a"],
   "Inner_1 G all left": ["5:a9a4f5e95d28cdc3", "5:a9a4f5e95d28cdc3"]};
-// The pad of the pour's own net with no more land than its drill, on Inner 1 of a flex that has Top and Inner 2.
+// The pad of the pour's own net with no more land than its drill, on Inner 1 of a flex that has Top and Inner 2. (Its wall
+// is bare: what an earlier build did there is not known, and a pour that reaches it needs a fill once.)
 const NO_RING = {split: "5:502fca4655b0f5c0", one: "5:da494e420c3e2b32"};
 const CASES = {to: rect(1, 1, 30, 29), short: rect(1, 1, 29.9, 29), all: rect(1, 1, 59, 29)}, HOLE = {over: via("G", 30.2, 15), bore: via("G", 30.05, 15), undrilled: via("G", 30.2, 15, {drill: 0}), deep: via("G", 45, 15), left: via("G", 20, 15), bare: pad("G", 30.05, 15, {plated: false, w: .6, h: .6})};
-const signs = (key, one = false) => { const [layer, net, shape, hole] = key.split(" "), b = board([pour("p", layer.replace("_", " "), net, CASES[shape]), HOLE[hole]], {one}); return P.polygonSignatures(b.d, b.defs, {project: b.p}).p; };
+const signs = (key, one = false) => { const [layer, net, shape, hole] = key.split(" "), b = board([pour("p", layer.replace("_", " "), net, CASES[shape]), HOLE[hole]], {one}); return P.polygonSignatures(b.d, b.defs, {project: b.p, signatureVersion: 5}).p; };
 test("stored copper reads stale once, where a land that is gone reached it", () => {
   for (const [key, [split, one]] of Object.entries(SIGNED)) {
     const [layer, , , hole] = key.split(" "), changed = layer === "Top" && !["deep", "left", "bare"].includes(hole);
     assert.equal(signs(key) !== split, changed, key); assert.equal(signs(key, true), one, key + " on a board of one stack");
   }
-  for (const [k, one] of [["split", false], ["one", true]]) { const b = board([pour("p", "Inner 1", "G", CASES.all), pad("G", 40, 10, {w: .6, h: .6})], {flex: ["Top", "Inner 2"], one}); assert.equal(P.polygonSignatures(b.d, b.defs, {project: b.p}).p, NO_RING[k], "no ring, " + k); }
+  for (const [k, one] of [["split", false], ["one", true]]) { const b = board([pour("p", "Inner 1", "G", CASES.all), pad("G", 40, 10, {w: .6, h: .6})], {flex: ["Top", "Inner 2"], one}); assert.notEqual(P.polygonSignatures(b.d, b.defs, {project: b.p, signatureVersion: 5}).p, NO_RING[k], "no ring, " + k); }
   const b = board([pour("p", "Top", "X"), via("G", 30.2, 15)]), stale = () => P.stale(b.d, b.defs, {project: b.p});
   fill(b); assert.deepEqual(stale(), []);
   b.d.pcbDrawing.pourSignatures.p = SIGNED["Top X all over"][0]; delete b.d.items[0].copperBasis; assert.deepEqual(stale(), ["p"]);
@@ -498,8 +533,9 @@ test("the wall of a hole over the seam stops routed, autorouted and tuned tracks
     for (const free of [routed, tuned]) for (const layer of ["Top", "Bottom"]) assert.deepEqual([bore, land].map(x => free(layer, x)), [false, !one], [name, free.name, layer, one].join(" "));
     for (const free of [routed, tuned]) assert.equal(free("Inner 1", land), false, name + " has its land on Inner 1");
     const met = []; WaffleAutorouter.eachCopper(b.d, b.defs, o => { if (o.net === "H") met.push([o.kind === "hole" ? "hole" : "land", o.layers]); });
-    if (!one) assert.deepEqual(met, [["land", ["Inner 1"]], ["land", ["Inner 2"]], ["hole", ["Top", "Bottom"]]], name);
-    else assert.ok(met.length && met.every(([kind]) => kind === "land"), name);
+    // (A slot longer than its land is narrow is given with its whole wall, for a part of it may be past the land.)
+    if (!one) assert.deepEqual(met, [["land", ["Inner 1"]], ["land", ["Inner 2"]], ["hole", name === "slot" ? "all" : ["Top", "Bottom"]]], name);
+    else assert.ok(met.length && met.every(([kind]) => kind === "land" || name === "slot"), name);
   }
 });
 test("a via that is pushed aside, by the router or an accepted suggestion, has the lands of the place it comes to", () => {

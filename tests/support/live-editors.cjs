@@ -4,7 +4,7 @@
 const vm = require("node:vm"), fs = require("node:fs"), path = require("node:path");
 const root = path.resolve(__dirname, "../..");
 const FILES = ["app/shared/geometry-graphics/geometry.js", "app/shared/encoding-crypto/uuid-v7.js", "app/kernel/records/revision-record.js", "app/kernel/model/layers.js", "app/kernel/geometry/copper.js", "app/kernel/model/model.js", "app/kernel/format2/format-2-codec.js", "app/kernel/collab/collab-crdt.js", "app/shell/workbench/nav-common.js",
-  "app/kernel/geometry/resolved-geometry-curves.js", "app/packages/pcb-editing/pcb-appearance.js", "app/packages/pcb-editing/pcb-draw.js", "app/kernel/model/board-edit.js"];
+  "app/kernel/geometry/resolved-land.js", "app/kernel/geometry/resolved-geometry-curves.js", "app/packages/pcb-editing/pcb-appearance.js", "app/packages/pcb-editing/pcb-draw.js", "app/kernel/model/board-edit.js"];
 const code = Object.fromEntries([...FILES, "app/kernel/transactions/undo-store.js", "app/packages/collab-ui/collab-presence.js"].map(f => [f, fs.readFileSync(path.join(root, f), "utf8")]));
 const tick = () => new Promise(r => setImmediate(r));
 const paint = () => new Promise(r => setTimeout(r, 60));   // the bar repaints 30 ms after a change

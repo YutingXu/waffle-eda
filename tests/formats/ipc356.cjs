@@ -162,8 +162,8 @@ function assertStrict80(text) {
     // THT header with S0 (pin 1), S1 (pin 2, top tented), S2 (pin 3, bottom tented)
     {id: "j1", kind: "part", def: "def-tht", ref: "J1", value: "HDR", x: 20, y: 10, angle: 0, layer: "Top",
       pinNets: {"1": "GND", "2": LONG_NET_1, "3": ""}},
-    // Tented top SMD testpoint (S1)
-    {id: "tp1", kind: "part", def: "def-tented-smd", ref: "TP1", value: "TP", x: 25, y: 10, angle: 0, layer: "Top",
+    // Tented top SMD testpoint (S1) — clear of J1 pin 3 at (25.08, 10)
+    {id: "tp1", kind: "part", def: "def-tented-smd", ref: "TP1", value: "TP", x: 28, y: 14, angle: 0, layer: "Top",
       pinNets: {"1": "GND"}},
     // Tented bottom SMD testpoint (S2)
     {id: "tp2", kind: "part", def: "def-tented-smd", ref: "TP2", value: "TP", x: 28, y: 10, angle: 0, layer: "Bottom",
@@ -805,6 +805,70 @@ function assertStrict80(text) {
       globalThis.WaffleTranslatorClient = savedClient;
       globalThis.WaffleLazy = savedLazy;
     }
+    // Issue #917: tented via exposed by another component pad's mask opening,
+    // non-rectangular pad mask shapes (octagon chamfer), and clear-polarity mask knockouts.
+    {
+      const p917 = A.project("Issue917", []);
+      p917.library.push({
+        id: "def-ep", name: "EP", prefix: "U",
+        symbol: {pins: [{number: "1", name: "1", x: 0, y: 0}], shapes: []},
+        footprint: {name: "EP", pads: [{number: "1", x: 0, y: 0, w: 2.75, h: 2.75, shape: "rect", layer: "Top", drill: 0}], shapes: []}
+      }, {
+        id: "def-oct", name: "OCT", prefix: "U",
+        symbol: {pins: [{number: "1", name: "1", x: 0, y: 0}], shapes: []},
+        footprint: {name: "OCT", pads: [{number: "1", x: 0, y: 0, w: 4, h: 4, shape: "octagon", layer: "Top", drill: 0}], shapes: []}
+      });
+      const b917 = p917.documents.find(d => d.kind === "pcb");
+      b917.outline = [[0, 0], [40, 0], [40, 20], [0, 20]];
+      b917.items.push(
+        {id: "u1", kind: "part", def: "def-ep", ref: "U1", value: "EP", x: 10, y: 10, angle: 0, layer: "Top", pinNets: {"1": "GND"}},
+        {id: "v-in", kind: "via", x: 9.39, y: 9.40, diameter: 0.6, drill: 0.3, layer: "Multi", net: "GND", tent: {top: true, bottom: true}},
+        {id: "v-out", kind: "via", x: 20, y: 10, diameter: 0.6, drill: 0.3, layer: "Multi", net: "GND", tent: {top: true, bottom: true}},
+        {id: "u2", kind: "part", def: "def-oct", ref: "U2", value: "OCT", x: 30, y: 10, angle: 0, layer: "Top", pinNets: {"1": "GND"}},
+        {id: "v-chamfer", kind: "via", x: 31.8, y: 11.8, diameter: 0.4, drill: 0.2, layer: "Multi", net: "GND", tent: {top: true, bottom: true}},
+        {id: "v-oct-in", kind: "via", x: 30, y: 11.5, diameter: 0.4, drill: 0.2, layer: "Multi", net: "GND", tent: {top: true, bottom: true}}
+      );
+      const run917 = () => assertStrict80(I.build(p917, b917, {date, units: "mm", origin: "absolute"}).content).parsed.records;
+      const findVia = (recs, x, y) => recs.find(r => r.isVia && Math.abs(r.x.mm - x) < 0.01 && Math.abs(r.y.mm - (-y)) < 0.01);
+      const recs1 = run917();
+      assert.equal(findVia(recs1, 9.39, 9.40).mask, "S2", "tented via inside top SMD pad mask opening reports S2");
+      assert.equal(findVia(recs1, 20, 10).mask, "S3", "tented via outside all mask openings reports S3");
+      assert.equal(findVia(recs1, 31.8, 11.8).mask, "S3", "tented via outside octagon chamfer stays S3");
+      assert.equal(findVia(recs1, 30, 11.5).mask, "S2", "tented via inside octagon opening reports S2");
+      // Control: explicit 0.30 mm top mask opening centred on v-in leaves mask flag invariant (still S2).
+      b917.items.push({id: "m-ctrl", kind: "pad", layer: "Top mask", x: 9.39, y: 9.40, w: 0.3, h: 0.3, shape: "circle"});
+      assert.equal(findVia(run917(), 9.39, 9.40).mask, "S2", "redundant control mask opening gives identical S2");
+      // Clear-polarity mask knockout on Top mask re-covers U1 and v-in.
+      const m = WaffleFabOutputs.analyse(p917, b917, {pourFill: "stored", pourCheck: false});
+      m.layers.get("Top mask").push({t: "region", polarity: "clear", points: [[7, 7], [13, 7], [13, 13], [7, 13]]});
+      const recsClear = assertStrict80(I.build(p917, b917, {date, units: "mm", origin: "absolute", model: m}).content).parsed.records;
+      assert.equal(findVia(recsClear, 9.39, 9.40).mask, "S3", "clear-polarity knockout re-covers via to S3");
+      assert.equal(recsClear.find(r => r.ref === "U1" && r.pin === "1").mask, "S1", "clear-polarity knockout re-covers top pad to S1");
+      // Curved f.contour and f.holeContours in maskIndex work without throwing and respect holes.
+      const oSet = WaffleFabOutputs.settle({});
+      const curved = WaffleFabOutputs.maskIndex(null, "Top mask", oSet, [{
+        t: "region",
+        contour: [{kind: "line", a: [0, 0], b: [10, 0]}, {kind: "arc", c: [10, 5], r: 5, start: 90, end: 270, ccw: false},
+          {kind: "line", a: [10, 10], b: [0, 10]}, {kind: "line", a: [0, 10], b: [0, 0]}],
+        holeContours: [[{kind: "line", a: [3, 3], b: [7, 3]}, {kind: "line", a: [7, 3], b: [7, 7]},
+          {kind: "line", a: [7, 7], b: [3, 7]}, {kind: "line", a: [3, 7], b: [3, 3]}]]
+      }]);
+      assert.equal(curved.openAt(12, 5), true, "point inside curved f.contour arc lobe is open");
+      assert.equal(curved.openAt(5, 5), false, "point inside f.holeContours cutout is covered");
+      // Clear knockout over an off-center custom pad's polygon re-covers it even when f.at lies outside the knockout.
+      const offCustom = WaffleFabOutputs.maskIndex(null, "Top mask", oSet, [
+        {t: "flash", at: [10, 10], sourceId: 99, pad: WaffleFabOutputs.padGeom("custom", 2, 2, 0, {poly: [[2, -1], [4, -1], [4, 1], [2, 1]]})},
+        {t: "region", polarity: "clear", points: [[11.5, 8.5], [14.5, 8.5], [14.5, 11.5], [11.5, 11.5]]}
+      ]);
+      assert.equal(offCustom.isOpen([[10, 10]], {sourceId: 99}), false, "clear knockout over off-center custom polygon is not bypassed by bySource");
+      // Pour mask feature with a hole computes union bounds across all rings and honours even-odd holes.
+      const pourMask = WaffleFabOutputs.maskIndex(null, "Top mask", oSet, [
+        {t: "pour", rings: [[0, 0, 10, 0, 10, 10, 0, 10], [3, 3, 7, 3, 7, 7, 3, 7]]}
+      ]);
+      assert.equal(pourMask.openAt(1, 1), true, "point inside pour mask feature is open");
+      assert.equal(pourMask.openAt(5, 5), false, "point inside pour mask hole is covered");
+    }
+
     console.log("ipc356 tests: ok");
   })().catch(err => {
     console.error(err);

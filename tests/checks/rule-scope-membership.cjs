@@ -184,6 +184,16 @@ test("a scope that cannot be followed answers all on every change, and says whic
   assert.deepEqual([other.all, other.why, other.rules], [true, "reads other objects", ["keepouts"]]);
 });
 
+test("an edited Clearance rule for vias names the component that has one, as a rule for pads does", () => {
+  const viaPart = {id: "via-part", name: "Via", prefix: "H", category: "Test", symbol: {pins: [], shapes: []}, footprint: {shapes: [], pads: [{kind: "via", number: "1", x: 0, y: 0, w: .6, h: .6, diameter: .6, drill: .3, shape: "round", angle: 0, layer: "Multi"}]}};
+  for (const [type, source] of [["clearance", "via"], ["polygonConnect", "pad"]]) {
+    const {doc, project} = board(rng(1), [rule(type, "own", source), rule(type, "rest", "object", {priority: 2})]), all = new Map([...defs, [viaPart.id, viaPart]]);
+    project.library = [...all.values()]; doc.items = [{id: "part", kind: "part", def: viaPart.id, ref: "H1", value: "", x: 10, y: 10, angle: 0, layer: "Top", pinNets: {1: "N1"}}];
+    const table = K.membership([type], {boxes: true}), compiled = () => R.compiled(doc, {rules: doc.rules, project, defs: all}); table.update(doc, compiled(), null);
+    doc.rules = {...doc.rules, list: doc.rules.list.map(r => r.id === "own" ? {...r, ...(type === "clearance" ? {gap: .6} : {airGap: .6})} : r)};
+    const answer = table.update(doc, compiled(), null); assert.equal(answer.all, false, type); assert.deepEqual([...answer.ids], ["part"], type);
+  }
+});
 test("a room scope: item edits are narrowed, a reshaped room names its old and new outline", () => {
   const list = [...narrow(), rule("clearance", "room", 'object in room "A"', {scope2: rec("object"), gap: .35})];
   let rooms = 0, held = 0;

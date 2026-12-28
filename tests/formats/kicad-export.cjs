@@ -50,7 +50,7 @@ assert.equal(one(items(board,"footprint")[1],"pad")[2],"np_thru_hole");
 assert.throws(()=>K.exportBoard(synthetic,synthetic.documents[0]),/PCB layout/);
 { // A stored fill too large for the curve engine to follow its arcs (resolved-geometry-curves.js MAX_POINTS) is still
   // saved: that ring keeps its stored vertices, and the report names the pour. Never a dropped fill.
-  require("../../app/kernel/geometry/resolved-geometry-curves.js");require("../../app/packages/pcb-pours/pcb-pours.js");
+  require("../../app/kernel/geometry/resolved-geometry-curves.js");require("../../app/kernel/geometry/pcb-pours.js");
   const p=A.project("Notched",WaffleParts.catalogue),d=p.documents[1],N=500,R=1,S=10,ring=[],arcs=[];
   d.outline=[[-1,-2],[2*N+1,-2],[2*N+1,8],[-1,8],[-1,-2]];
   // N semicircular notches of radius 1 along y=0, each stored as S chords over a true-arc run.

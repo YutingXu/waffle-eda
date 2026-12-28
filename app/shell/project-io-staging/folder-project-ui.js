@@ -329,6 +329,7 @@ globalThis.WaffleFolderProjectUI = (() => {
       session = await globalThis.WaffleFolderProject.open(folder,{host:H,install,prepareOwner,signal,
         // This project's own journal records the edit it left for later, whichever project is in front.
         settle:() => journal?.settleLater(),
+        afterMove:() => ctx.session() === session ? ctx.host().afterWorkspaceGesture?.(() => {}) : undefined,
         holding:() => ctx.session() === session && globalThis.WaffleLeaveProject.holding(ctx.host(),{reason:"activate",settled:true}),
         pendingDownload:fromSave && ctx.host().isDirty(),
         restoreDraft:options => restoreDraft(ctx,options),

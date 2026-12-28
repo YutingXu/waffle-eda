@@ -70,7 +70,7 @@ function lostHow(v, t, layer) {
   return t.what;
 }
 // The distance of two things on the layers they share, `far` when it is at least that; a plated hole's wall is copper too.
-const surfaces = t => ({...t.barrel, ...t.layers});
+const surfaces = t => Object.fromEntries(Object.keys({...t.barrel, ...t.layers}).map(l => [l, [...t.layers[l] || [], ...t.barrel?.[l] || []]]));
 function distance(a, b, far = 1) { const A = surfaces(a), B = surfaces(b); let g = far; for (const l of Object.keys(A)) if (B[l]) g = Math.min(g, Ref.gapOf(A[l], B[l], g)); return g; }
 const meets = (a, b) => distance(a, b) < 1e-6;
 const names = list => [...new Set(list)].sort().join(" and ") || "nothing";
@@ -142,7 +142,7 @@ function filling(v) {
     const before = pours.filter((o, k) => o !== i && o.layer === i.layer && (o.pourIndex < i.pourIndex || o.pourIndex === i.pourIndex && k < n)), openings = v.wanted.filter(o => o.cutout ? [i.layer, "Multi"].includes(o.layer) : o.layer === "Keepout");
     const joins = t => i.net && t.net === i.net && t.hole !== undefined, styleAt = t => t.what.endsWith("via") ? i.viaConnectStyle : i.connectStyle;
     for (const t of [...v.items, ...v.regions]) {
-      const on = t.layers[i.layer] || t.barrel?.[i.layer] || (t.hole?.layers.includes(i.layer) ? [t.hole.shape] : []);
+      const on = surfaces(t)[i.layer] || (t.hole?.layers.includes(i.layer) ? [t.hole.shape] : []);
       off(on, t.what === "copper text" ? own + 2 * ROOM : joins(t) && styleAt(t) === "direct" ? EDGE : own + ROOM);
     }
     off(before.map(solid), Math.max(own, ...before.map(o => o.clearance ?? 0)) + ROOM); off(openings.map(solid), own + ROOM); off(rim, RULE.edge + ROOM);
