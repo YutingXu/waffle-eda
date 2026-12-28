@@ -113,7 +113,7 @@ A ⌘-centred profile: macOS conventions first, one letter per tool as in Figma,
 
 ## Altium-style (default)
 
-333 of 523 commands have a default key.
+333 of 528 commands have a default key.
 
 These keys of Altium Designer's schematic editor are left off, because Waffle has no command for them:
 
@@ -864,8 +864,8 @@ Only the commands this preset changes are listed (260). Everything else is as in
 | Command | Keys | Context |
 | --- | --- | --- |
 | New project… | — | |
-| Print… | `Mod+P` | Always |
 | Save as… | `Mod+Shift+S` | Always |
+| Print… | `Mod+P` | Always |
 | Preferences… | `Mod+,` | Always |
 |  | `T` `P` | Not on schematics |
 
@@ -875,6 +875,7 @@ Only the commands this preset changes are listed (260). Everything else is as in
 | --- | --- | --- |
 | Select all | `Mod+A` | Always |
 | Deselect all | `Mod+Shift+A` | Always |
+| Properties of the selected object | `E` | Not placing, not moving or placing objects, not dragging |
 | Mirror horizontally | `X` | On schematics, either while moving or placing objects or not dragging |
 | Mirror vertically | `Y` | On schematics, either while moving or placing objects or not dragging |
 | Find in project… | `Mod+F` | On boards |
@@ -952,7 +953,6 @@ Only the commands this preset changes are listed (260). Everything else is as in
 | Add selection to memory 9 | — | |
 | Recall selection memory 9 (twice: fly to it) | — | |
 | Rename designator or net | `U` | On schematics, not placing, not moving or placing objects, not dragging |
-| Properties of the selected object | `E` | Not placing, not moving or placing objects, not dragging |
 | Done (end the current command) | `End` | While a tool is active |
 
 ### Place (KiCad-like)
@@ -1390,8 +1390,8 @@ Only the commands this preset changes are listed (271). Everything else is as in
 
 | Command | Keys | Context |
 | --- | --- | --- |
-| Print… | `Mod+P` | Always |
 | Save as… | `Mod+Shift+S` | Always |
+| Print… | `Mod+P` | Always |
 | Preferences… | `Mod+,` | Always |
 
 ### Edit (Modern (Mac))

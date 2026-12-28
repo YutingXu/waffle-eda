@@ -43,6 +43,8 @@
     {"command": "route-tabs", "title": "Add T tabs (tabbed routing)", "category": "Routing", "when": "pcb", "edits": "document"},
     {"command": "route-tabs-trapezoid", "title": "Add trapezoid tabs (tabbed routing)", "category": "Routing", "when": "pcb", "edits": "document"},
     {"command": "drag-reroute-toggle", "title": "Toggle re-route on component drag", "category": "Routing", "when": "pcb"},
+    {"command": "route-suggest-toggle", "title": "Toggle route suggestions", "category": "Routing", "when": "pcb"},
+    {"command": "route-habits", "title": "Routing habits…", "category": "Routing", "when": "pcb"},
     {"command": "route-corridor", "title": "Toggle routing inside a room or closed shape", "category": "Routing", "when": "pcb", "short": "Route in corridor", "needs": "corridor"},
     {"command": "delete-net-copper", "title": "Delete net copper (un-route net)", "category": "Routing", "when": "pcb", "edits": "document", "needs": "boardNet", "order": 2520},
     {"command": "route-width-pick", "title": "Choose track width…", "category": "Routing", "when": "pcb", "short": "Track width", "order": 2560},

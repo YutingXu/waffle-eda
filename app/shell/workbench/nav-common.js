@@ -327,32 +327,9 @@ globalThis.WaffleNavCommon = (() => {
   }
   function hostReady(host) {while (waiting.length) {const fn = waiting.shift(); try {fn(host);} catch (e) {globalThis.console?.error?.(e);}}}
 
-  // Install menu items once into an existing menu (by data-menu), after an anchor action if given.
-  function menuItem(menu, action, text, {after = null, scope = null, separator = false, checkable = false, checked = false} = {}) {
-    if (!hasDOM()) return null;
-    const list = document.querySelector('.work-menu[data-menu="' + menu + '"] .menu-items');
-    if (!list || list.querySelector('[data-action="' + action + '"]')) return list?.querySelector('[data-action="' + action + '"]') || null;
-    const b = el("button", globalThis.WaffleI18n?.text?.(text, "menu") ?? text); b.type = "button"; b.setAttribute("role", checkable ? "menuitemcheckbox" : "menuitem"); b.dataset.action = action; // i18n: menu label
-    // Hidden at once on another kind of document: the command palette lists what is not hidden.
-    const kind = document.body.dataset.kind;
-    if (scope) { b.dataset.scope = scope; b.hidden = !inScope(scope, kind); }
-    if (checkable) {
-      const state = String(!!checked);
-      b.dataset.checkable = "true";
-      b.setAttribute("aria-checked", state);
-      b.dataset.checked = state;
-    }
-    // integ-slot: index.html names a home for known items (<i data-slot>) inside the menu
-    // structure (submenus); the item takes the slot's short label. A slot in another menu
-    // (Window › Panels for the status-bar Panels menu) receives a copy.
-    const slot = document.querySelector('.menubar [data-slot="' + action + '"]');
-    if (slot && slot.closest(".work-menu") === list.closest(".work-menu")) {if (slot.dataset.label) b.textContent = slot.dataset.label; slot.before(b); return b;}
-    if (slot && !slot.parentElement.querySelector(':scope > [data-action="' + action + '"]')) {const copy = b.cloneNode(true); if (slot.dataset.label) copy.textContent = slot.dataset.label; slot.before(copy);}
-    const anchor = after && list.querySelector('[data-action="' + after + '"]');
-    const nodes = separator ? [el("hr"), b] : [b];
-    if (scope && separator) nodes[0].dataset.scope = scope;
-    if (anchor) anchor.after(...nodes); else list.append(...nodes);
-    return b;
+  // index.html lays the whole menu bar out. A row of a feature that can be off is hidden there until the feature is on.
+  function showMenuRow(action, on) {
+    if (hasDOM()) for (const b of document.querySelectorAll('.work-menu [data-action="' + action + '"]')) b.hidden = !on;
   }
   function menuLabel(button) {
     return (button.dataset.label || [...button.childNodes]
@@ -484,7 +461,7 @@ globalThis.WaffleNavCommon = (() => {
     return false;
   }
   return {inScope, documentName, documentIcon, crossSelectEnabled, onGrip, objectUnder, press, when, el, elementIn, classedElement, elWithAttributes, appendPropertyRow, setPropertyRow, appendSwitchRow, renderKeepoutRestrictions, measure, icon, button, actionButton, actionMenu, shortcutTitle, statusSnap, shortcutBadge, shortcutParts, openPalette, openPaletteAction, paletteInstance, isMac, itemBox, union, grow, overlaps, inside, cameraFor,
-    toast, floatNotice, rowHeight, ready, hostReady, menuItem, menuLabel, setMenuLabel, setChecked};
+    toast, floatNotice, rowHeight, ready, hostReady, showMenuRow, menuLabel, setMenuLabel, setChecked};
 })();
 globalThis.WaffleToast = {show:(t, o) => WaffleNavCommon.toast(t, o), notice: (node, gone) => WaffleNavCommon.floatNotice(node, gone)};
 // The PCB List loads from its menu or rail button on first use.

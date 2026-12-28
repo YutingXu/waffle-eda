@@ -455,7 +455,7 @@ module.exports = async function datasheetsUI(browser) {
     // 14. Explicit false opt-out turns off datasheets cleanly.
     await page.evaluate(() => WafflePrefs.set("butter.datasheets", false));
     await panel.waitFor({state:"hidden"});
-    assert.equal(await page.locator('#sub-window-panels [data-dock-target="datasheet"]').count(), 0);
+    assert.equal(await page.locator('#sub-window-panels [data-dock-target="datasheet"]:not([hidden])').count(), 0);
     assert.equal(await page.locator('#inspector [data-butter-datasheet]').count(), 0);
     assert.deepEqual(await S.commands(page, "butter.datasheets."), []);
 

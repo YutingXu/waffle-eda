@@ -885,21 +885,6 @@ globalThis.WaffleDrawingUI = (() => {
   // ---------------------------------------------------------------- install
   function install() {
     const N = globalThis.WaffleNavCommon;
-    N?.menuItem?.("place", "drawing-view", "Drawing view…", {scope: "drawing"});
-    N?.menuItem?.("place", "drawing-section", "Section view", {scope: "drawing", after: "drawing-view"});
-    N?.menuItem?.("place", "drawing-detail", "Detail view", {scope: "drawing", after: "drawing-section"});
-    N?.menuItem?.("place", "drawing-break", "Break lines", {scope: "drawing", after: "drawing-detail"});
-    N?.menuItem?.("place", "drawing-dim-linear", "Linear dimension", {scope: "drawing", after: "drawing-break"});
-    N?.menuItem?.("place", "drawing-dim-radial", "Radial dimension", {scope: "drawing", after: "drawing-dim-linear"});
-    N?.menuItem?.("place", "drawing-dim-ordinate", "Ordinate dimension", {scope: "drawing", after: "drawing-dim-radial"});
-    N?.menuItem?.("place", "drawing-callout", "Note callout", {scope: "drawing", after: "drawing-dim-ordinate"});
-    N?.menuItem?.("place", "drawing-table", "Table…", {scope: "drawing", after: "drawing-callout"});
-    N?.menuItem?.("place", "drawing-text", "Text", {scope: "drawing", after: "drawing-table"});
-    N?.menuItem?.("place", "drawing-line", "Line", {scope: "drawing", after: "drawing-text"});
-    N?.menuItem?.("place", "drawing-sheet", "Drawing sheet", {scope: "drawing", after: "drawing-line"});
-    N?.menuItem?.("place", "drawing-title-block", "Edit title block…", {scope: "drawing", after: "drawing-sheet"});
-    N?.menuItem?.("place", "drawing-templates", "Sheet templates…", {scope: "drawing", after: "drawing-title-block"});
-    N?.menuItem?.("file", "drawing-export-svg", "Drawing SVG…", {after: "export-pdf", scope: "drawing"});
     N?.ready?.(host => {
       H = host;
       host.addLiveTool?.(live);

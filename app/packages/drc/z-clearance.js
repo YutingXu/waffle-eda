@@ -227,7 +227,6 @@ globalThis.WaffleZClearance = (() => {
       const l = list(d);
       return l.length ? {overlay: overlay(d, h.defs(), l)} : null;
     });
-    try { globalThis.WaffleNavCommon?.menuItem?.("view", "z-clearance-overlay", "Z-axis clearance overlay", {after: "drc-markers", scope: "pcb", checkable: true}); } catch { /* no menu */ }
   }
   globalThis.WaffleNavCommon?.ready?.(attach);
   return Object.freeze({dielectric, drc, check, overlay, attach, get enabled() { return enabled; }});

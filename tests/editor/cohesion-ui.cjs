@@ -42,6 +42,15 @@ async function run() {
     const placed = kind => globalThis.WaffleContextMenu.labels(kind).filter(e => e.type === "canvas" && document.querySelector('[data-menu="place"] [data-action="' + e.action + '"]') || /^drawing-/.test(e.action)).map(e => e.action);
     assert.deepEqual(placed("panel"), []); assert.ok(placed("drawing").length && placed("drawing").every(a => /^drawing-/.test(a)), String(placed("drawing")));
   });
+  await test("index.html lays out the whole menu bar: no row is added later, and none says which submenu it is in", async () => {
+    const html = require("node:fs").readFileSync(require("node:path").join(__dirname, "../../app/index.html"), "utf8");
+    const written = new Set(html.slice(html.indexOf('<nav class="menubar"')).split("</nav>")[0].match(/data-action="[^"]+"/g));
+    const rows = [...document.querySelectorAll(".menubar .menu-items button")].filter(b => !b.dataset.extension);
+    const late = rows.filter(b => b.dataset.action && !written.has('data-action="' + b.dataset.action + '"')).map(b => b.dataset.action);
+    assert.deepEqual(late, []); assert.equal(document.querySelector(".menubar [data-slot]"), null);
+    const titles = [...document.querySelectorAll(".menubar .submenu-trigger")].map(b => b.textContent.trim());
+    assert.deepEqual(rows.map(b => b.textContent.trim()).filter(t => /[→»]/.test(t) || titles.some(m => t.startsWith(m + ":"))), []);
+  });
   await test("every object's menu keeps one order: Properties, its own commands, arrange, edit, its net, then comment, history and rules", async () => {
     // Listed by the type itself: rows between Properties and the first shared one. A shared row out of place, or an own row after one, breaks it.
     const shared = ["query-panel", "cross-probe", "cross-select", "lock", "unlock", "flip-side", "rotate-cw", "mirror-x", "mirror-y", "cut", "copy", "duplicate", "delete",

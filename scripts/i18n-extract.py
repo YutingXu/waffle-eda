@@ -46,7 +46,6 @@ PSEUDO = "en-XA"
 # see ui_like(); "a" + b concatenation fragments are counted as remaining instead), or call patterns
 # whose first group is UI text. Add your module here, and its DOM root with WaffleI18n.scope().
 STR = r'"((?:[^"\\\n]|\\.)*)"'
-MENU_ITEM = r'menuItem\??\.?\(\s*(?:"[\w-]+"|\w+)\s*,\s*(?:"[\w-]+"|\w+)\s*,\s*' + STR
 SOURCES = [
     # (glob, namespace, pattern, "literals" or "status-choices")
     ("app/shell/prefs-theme-i18n/prefs.js", "prefs", "literals"),
@@ -55,8 +54,6 @@ SOURCES = [
     ("app/shell/workbench/start-page.js", "start", "literals"),
     ("app/packages/onboarding-compat/welcome.js", "start", "literals"),
     ("app/packages/editor-tools/templates.js", "start", "literals"),
-    ("app/*.js", "menu", MENU_ITEM),
-    ("app/lazy.js", "menu", r'\[\s*"[a-z]+"\s*,\s*"[\w-]+"\s*,\s*' + STR + r'\s*(?:,\s*\{|\])'),
     ("app/shell/workbench/nav-common.js", "shell", r'"nav-command-centre", ' + STR),
     ("app/shell/workbench/nav-common.js", "status", r'\[' + STR + r', "#i-'),
     ("app/shell/workbench/nav-common.js", "shell", r'cc\.append\(svg, el\("span", ' + STR + r'\)'),

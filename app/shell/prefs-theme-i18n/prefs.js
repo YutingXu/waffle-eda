@@ -845,7 +845,6 @@ globalThis.WafflePrefs = (() => {
       add("import-vscode-keybindings", "Import VS Code keybindings…", () => vscode("keysDialog"));
       add("export-settings", "Export settings…", exportAll);
       add("import-settings", "Import settings…", () => { importAll(); });
-      globalThis.WaffleNavCommon?.menuItem("file", "new-from-template", "New from template…", {after: "new"});
       globalThis.WaffleAutosave?.launchHome?.(() => openStartPage({launch:true}));
     };
     if (doc.readyState === "loading") doc.addEventListener("DOMContentLoaded", ready, {once: true}); else ready();

@@ -462,7 +462,6 @@ globalThis.WafflePCBList = (() => {
     host.on("replace", () => { clearData(); schedule(); });
     host.onProjectScope?.(s => s.add(clearData));
     host.on("selection", () => { if (state.scope === "selection") schedule(); });
-    if (typeof document !== "undefined") C.menuItem("panels", "pcb-list", "List", {after: "nets-panel", checkable: true});
   }
   C?.ready(attach);
 

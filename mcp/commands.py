@@ -451,6 +451,7 @@ VIEW = "view state only (zoom, panels, theme, overlays); no design change. Drawi
 LIVE_ROUTE = "live pointer routing; covered by route_connection, autoroute and the diffpair_*/route_tabs commands."
 PLACE_TOOL = "pointer placement tool; covered by run_command add_items (and place_part, add_wire, add_net_label, add_power_port)."
 PREF = "per-user editor preference stored in the browser; no design change."
+WINDOWS = "opens, moves or closes windows of the desktop app; no design change."
 CURSOR = "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates."
 NAV = "navigation between documents; headless tools take document_id."
 COVERAGE = {
@@ -700,6 +701,8 @@ BUTTER_LIST = "acts on the row focused in the Views panel; headless, with --enab
 COVERAGE.update({
     "views-panel": I(VIEW + " Window › Panels › Views (or Slides) opens the Saved views and Slides panel; headless, run_command "
                    "butter.slides.list and (with --enable-butter savedViews) butter.savedViews.list return their contents."),
+    "butter.datasheets.reader": I(VIEW + " Window › Panels › Datasheet opens the reader."),
+    "butter.windows.list-windows": I(WINDOWS), "butter.windows.move-tab-to-new-window": I(WINDOWS), "butter.windows.merge-all-windows": I(WINDOWS),
     "views-rename": I(BUTTER_LIST % ("savedViews", "butter.savedViews.rename", "the view id and the new name")),
     "views-remove": I(BUTTER_LIST % ("savedViews", "butter.savedViews.remove", "one view id per call")),
     "views-copy-link": I("copies the focused saved view's waffle:// link to the system clipboard; headless, with --enable-butter savedViews, "

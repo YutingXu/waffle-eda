@@ -9,7 +9,7 @@ if (!globalThis.WaffleCopper && typeof require === "function") require("../../ke
 // marker writes one line in the status bar; clicking it opens the Violation inspector
 // (drc-inspector.js) in the Properties pane. Nothing pops up over the board.
 //
-// Online DRC (Tools → Online DRC, on by default) rechecks the objects an edit touched and
+// Online DRC (Tools › Rule checks › Online DRC, on by default) rechecks the objects an edit touched and
 // their neighbours. WaffleFollow sends committed edits to the board worker before
 // the next paint, or after the edit's live pour preview painted when there is one. An edit or
 // project replacement supersedes an older result.

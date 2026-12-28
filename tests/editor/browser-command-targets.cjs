@@ -39,7 +39,7 @@ const ALLOWED = {
   ...each("selmem-add-1 selmem-add-2 selmem-add-3 selmem-add-4 selmem-add-5 selmem-add-6 selmem-add-7 selmem-add-8 selmem-add-9 nudge move-selection sch-move-detach", some),
   ...each("rotate rotate-cw rotate-ccw object-history mirror-x mirror-y flip-side route-corridor", some),
   "bus-tune-group":items => new Set(items.filter(i => i.net && /^(?:track|via)$/.test(i.kind)).map(i => i.net)).size > 1,
-  ...each("bus-reroute sch-toggle-channel-collapse", () => false), // (no bus routed, no channels)
+  ...each("bus-reroute sch-toggle-channel-collapse", () => false), "discard-import-data":() => false, // (no bus routed, no channels, nothing imported)
   ...each("swap-variant swap-variant-back", part), "swap-components-origin":items => items.filter(i => i.kind === "part").length > 1,
   ...each("highlight-net net-properties", items => onNet(items) || items.some(i => i.kind === "wire")),
   "drc-check-net":items => onNet(items) || part(items), "cross-probe":items => onNet(items) || part(items) || items.some(i => i.kind === "wire"),
@@ -138,7 +138,7 @@ async function commands(h) {
       for (const action of actions.filter(a => !ALLOWED[a](chosen))) {
         await h.select(ids);
         const r = await h.page.evaluate(RUN, [action, params.get(action)]);
-        assert.ok(!r.changed && !r.dialog && /^(?:Select|The selection|Nothing here)/.test(r.said), name + action + " from a key: " + JSON.stringify(r));
+        assert.ok(!r.changed && !r.dialog && /^(?:Select|The selection|Nothing here|This project)/.test(r.said), name + action + " from a key: " + JSON.stringify(r));
       }
     }
   }

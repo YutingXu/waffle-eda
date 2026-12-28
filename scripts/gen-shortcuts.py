@@ -36,7 +36,7 @@ globalThis.setTimeout = function (f) { try { f(); } catch (e) {} return 0; };
 globalThis.document = {readyState: "complete", addEventListener: function () {}, querySelector: function () { return null; },
   querySelectorAll: function () { return []; }, getElementById: function () { return null; }};
 globalThis.WaffleNavHost = NOOP;
-globalThis.WaffleNavCommon = {menuItem: function () {}, setChecked: function () {}, ready: function (f) { f(NOOP); }, host: NOOP};
+globalThis.WaffleNavCommon = {setChecked: function () {}, ready: function (f) { f(NOOP); }, host: NOOP};
 var K, origin = {}, kindOf = {};
 function note(source, registration) {
   K.commands().forEach(function (c) {

@@ -552,16 +552,15 @@
     "board-channel-overrides"
    ],
    "labels": [
-    "Board-level channel designators\u2026",
-    "Annotation \u00bb Board-level channel designators\u2026"
+    "Board-level channel designators\u2026"
    ],
    "menus": [
     "tools"
    ],
    "reason": "edits per-channel designator overrides in a grid. No headless tool edits the overrides; replicate_layout copies channel rooms and edit_components sets designators.",
    "sources": [
-    "lazy.js",
-    "lazy.js menuItem"
+    "index.html",
+    "lazy.js"
    ],
    "status": "interactive"
   },
@@ -667,7 +666,7 @@
    "reason": "opens the Properties panel on a double-clicked object; headless edits use run_command.",
    "sources": [
     "packages/onboarding-compat/altium-keys.js registerAction",
-    "shell/commands-keymap/keymap-presets.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -795,6 +794,66 @@
    "reason": "a key inside a live bus-routing session; route_bus takes via_pattern and layer_changes[].pattern.",
    "sources": [
     "packages/pcb-routing/bus-route.js"
+   ],
+   "status": "interactive"
+  },
+  {
+   "action": "butter.datasheets.reader",
+   "commands": [],
+   "labels": [
+    "Datasheet"
+   ],
+   "menus": [
+    "window"
+   ],
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Window \u203a Panels \u203a Datasheet opens the reader.",
+   "sources": [
+    "index.html"
+   ],
+   "status": "interactive"
+  },
+  {
+   "action": "butter.windows.list-windows",
+   "commands": [],
+   "labels": [
+    "List windows"
+   ],
+   "menus": [
+    "window"
+   ],
+   "reason": "opens, moves or closes windows of the desktop app; no design change.",
+   "sources": [
+    "index.html"
+   ],
+   "status": "interactive"
+  },
+  {
+   "action": "butter.windows.merge-all-windows",
+   "commands": [],
+   "labels": [
+    "Merge all windows"
+   ],
+   "menus": [
+    "window"
+   ],
+   "reason": "opens, moves or closes windows of the desktop app; no design change.",
+   "sources": [
+    "index.html"
+   ],
+   "status": "interactive"
+  },
+  {
+   "action": "butter.windows.move-tab-to-new-window",
+   "commands": [],
+   "labels": [
+    "Move tab to new window"
+   ],
+   "menus": [
+    "window"
+   ],
+   "reason": "opens, moves or closes windows of the desktop app; no design change.",
+   "sources": [
+    "index.html"
    ],
    "status": "interactive"
   },
@@ -1347,7 +1406,7 @@
     "tools"
    ],
    "sources": [
-    "shell/problems-diagnostics/checks.js menuItem",
+    "index.html",
     "shell/problems-diagnostics/checks.js registerAction"
    ],
    "status": "tool",
@@ -1460,7 +1519,9 @@
   },
   {
    "action": "collab-ask",
-   "commands": [],
+   "commands": [
+    "collab-ask"
+   ],
    "labels": [
     "Ask to edit document"
    ],
@@ -1469,31 +1530,36 @@
    ],
    "reason": "Asks the peer who holds the active document\u2019s lock for permission to edit.",
    "sources": [
-    "lazy.js menuItem"
+    "index.html",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
   {
    "action": "collab-live",
-   "commands": [],
+   "commands": [
+    "collab-live"
+   ],
    "labels": [
-    "Share project or join a live session",
-    "Live session\u2026"
+    "Live session\u2026",
+    "Share project or join a live session"
    ],
    "menus": [
-    "toolbar",
-    "project"
+    "project",
+    "toolbar"
    ],
    "reason": "Opens the editor\u2019s live session dialog. Hosting or joining uses the active editor window, user consent and session credentials.",
    "sources": [
     "index.html",
-    "lazy.js menuItem"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
   {
    "action": "collab-release",
-   "commands": [],
+   "commands": [
+    "collab-release"
+   ],
    "labels": [
     "Release document lock"
    ],
@@ -1502,13 +1568,16 @@
    ],
    "reason": "Releases the active document\u2019s lock held by this editor session.",
    "sources": [
-    "lazy.js menuItem"
+    "index.html",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
   {
    "action": "collab-status",
-   "commands": [],
+   "commands": [
+    "collab-status"
+   ],
    "labels": [
     "Collaboration\u2026"
    ],
@@ -1517,7 +1586,8 @@
    ],
    "reason": "Shows the active editor session\u2019s collaboration status and peers.",
    "sources": [
-    "lazy.js menuItem"
+    "index.html",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -1720,16 +1790,16 @@
     "component-classes"
    ],
    "labels": [
-    "Component classes\u2026",
-    "Classes\u2026"
+    "Classes\u2026",
+    "Component classes\u2026"
    ],
    "menus": [
     "design"
    ],
    "sources": [
+    "index.html",
     "packages/pcb-editing/component-classes-ui.js registerAction",
-    "shell/commands-keymap/keymap.js",
-    "lazy.js menuItem"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "command",
    "target": "component_classes"
@@ -1868,7 +1938,7 @@
    ],
    "reason": "navigation between documents; headless tools take document_id.",
    "sources": [
-    "shell/navigation/crossprobe-input.js menuItem",
+    "index.html",
     "shell/navigation/crossprobe.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
@@ -1887,7 +1957,7 @@
    ],
    "reason": "navigation between documents; headless tools take document_id.",
    "sources": [
-    "shell/navigation/crossprobe-input.js menuItem",
+    "index.html",
     "shell/navigation/crossprobe.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
@@ -2133,7 +2203,7 @@
    ],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Spacing checks run with run_drc.",
    "sources": [
-    "packages/dfm-dfa/dfa.js menuItem",
+    "index.html",
     "packages/dfm-dfa/dfa.js registerAction"
    ],
    "status": "interactive"
@@ -2228,16 +2298,19 @@
   },
   {
    "action": "discard-import-data",
-   "commands": [],
+   "commands": [
+    "discard-import-data"
+   ],
    "labels": [
     "Discard import data\u2026"
    ],
    "menus": [
-    "project"
+    "file"
    ],
    "reason": "prompts for a retained source to discard from the current editor session and its Waffle folder.",
    "sources": [
-    "index.html"
+    "index.html",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -2491,7 +2564,7 @@
     "place"
    ],
    "sources": [
-    "packages/drawings/drawing-ui.js menuItem"
+    "index.html"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2503,12 +2576,11 @@
     "Note callout"
    ],
    "menus": [
-    "toolbar",
-    "place"
+    "place",
+    "toolbar"
    ],
    "sources": [
-    "index.html",
-    "packages/drawings/drawing-ui.js menuItem"
+    "index.html"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2523,7 +2595,7 @@
     "place"
    ],
    "sources": [
-    "packages/drawings/drawing-ui.js menuItem"
+    "index.html"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2532,16 +2604,15 @@
    "action": "drawing-dim-linear",
    "commands": [],
    "labels": [
-    "Dimension",
-    "Linear dimension"
+    "Linear dimension",
+    "Dimension"
    ],
    "menus": [
-    "toolbar",
-    "place"
+    "place",
+    "toolbar"
    ],
    "sources": [
-    "index.html",
-    "packages/drawings/drawing-ui.js menuItem"
+    "index.html"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2556,7 +2627,7 @@
     "place"
    ],
    "sources": [
-    "packages/drawings/drawing-ui.js menuItem"
+    "index.html"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2571,7 +2642,7 @@
     "place"
    ],
    "sources": [
-    "packages/drawings/drawing-ui.js menuItem"
+    "index.html"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2586,7 +2657,7 @@
     "file"
    ],
    "sources": [
-    "packages/drawings/drawing-ui.js menuItem",
+    "index.html",
     "packages/drawings/drawing-ui.js registerAction"
    ],
    "status": "tool",
@@ -2599,12 +2670,11 @@
     "Line"
    ],
    "menus": [
-    "toolbar",
-    "place"
+    "place",
+    "toolbar"
    ],
    "sources": [
-    "index.html",
-    "packages/drawings/drawing-ui.js menuItem"
+    "index.html"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2630,7 +2700,7 @@
     "place"
    ],
    "sources": [
-    "packages/drawings/drawing-ui.js menuItem"
+    "index.html"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2645,7 +2715,7 @@
     "place"
    ],
    "sources": [
-    "packages/drawings/drawing-ui.js menuItem",
+    "index.html",
     "packages/drawings/drawing-ui.js registerAction"
    ],
    "status": "tool",
@@ -2655,16 +2725,15 @@
    "action": "drawing-table",
    "commands": [],
    "labels": [
-    "Table",
-    "Table\u2026"
+    "Table\u2026",
+    "Table"
    ],
    "menus": [
-    "toolbar",
-    "place"
+    "place",
+    "toolbar"
    ],
    "sources": [
     "index.html",
-    "packages/drawings/drawing-ui.js menuItem",
     "packages/drawings/drawing-ui.js registerAction"
    ],
    "status": "tool",
@@ -2680,7 +2749,7 @@
     "place"
    ],
    "sources": [
-    "packages/drawings/drawing-ui.js menuItem",
+    "index.html",
     "packages/drawings/drawing-ui.js registerAction"
    ],
    "status": "tool",
@@ -2693,12 +2762,11 @@
     "Text"
    ],
    "menus": [
-    "toolbar",
-    "place"
+    "place",
+    "toolbar"
    ],
    "sources": [
-    "index.html",
-    "packages/drawings/drawing-ui.js menuItem"
+    "index.html"
    ],
    "status": "tool",
    "target": "edit_drawing"
@@ -2713,7 +2781,7 @@
     "place"
    ],
    "sources": [
-    "packages/drawings/drawing-ui.js menuItem",
+    "index.html",
     "packages/drawings/drawing-ui.js registerAction"
    ],
    "status": "tool",
@@ -2723,16 +2791,15 @@
    "action": "drawing-view",
    "commands": [],
    "labels": [
-    "Drawing view",
-    "Drawing view\u2026"
+    "Drawing view\u2026",
+    "Drawing view"
    ],
    "menus": [
-    "toolbar",
-    "place"
+    "place",
+    "toolbar"
    ],
    "sources": [
     "index.html",
-    "packages/drawings/drawing-ui.js menuItem",
     "packages/drawings/drawing-ui.js registerAction"
    ],
    "status": "tool",
@@ -2769,9 +2836,9 @@
     "tools"
    ],
    "sources": [
+    "index.html",
     "packages/drc/drc-view.js registerAction",
-    "shell/commands-keymap/keymap.js",
-    "lazy.js menuItem"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "run_drc"
@@ -2789,9 +2856,9 @@
    ],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Checks run with run_drc.",
    "sources": [
+    "index.html",
     "packages/drc/drc-view.js registerAction",
-    "shell/commands-keymap/keymap.js",
-    "lazy.js menuItem"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -2857,9 +2924,9 @@
    ],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Violations and their locations come from run_drc.",
    "sources": [
+    "index.html",
     "packages/drc/drc-inspector.js registerAction",
-    "shell/commands-keymap/keymap.js",
-    "lazy.js menuItem"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -2876,9 +2943,9 @@
    ],
    "reason": "per-user editor preference stored in the browser; no design change. Checks run with run_drc.",
    "sources": [
+    "index.html",
     "packages/drc/drc-view.js registerAction",
-    "shell/commands-keymap/keymap.js",
-    "lazy.js menuItem"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -2895,9 +2962,9 @@
    ],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Violations and their locations come from run_drc.",
    "sources": [
+    "index.html",
     "packages/drc/drc-inspector.js registerAction",
-    "shell/commands-keymap/keymap.js",
-    "lazy.js menuItem"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -2922,8 +2989,8 @@
     "tools"
    ],
    "sources": [
-    "packages/drc/drc-view.js registerAction",
-    "lazy.js menuItem"
+    "index.html",
+    "packages/drc/drc-view.js registerAction"
    ],
    "status": "tool",
    "target": "drc_waivers"
@@ -2956,8 +3023,8 @@
     "place"
    ],
    "sources": [
-    "packages/schematic-authoring/dynamic-symbol.js registerAction",
-    "lazy.js menuItem"
+    "index.html",
+    "packages/schematic-authoring/dynamic-symbol.js registerAction"
    ],
    "status": "command",
    "target": "dynamic_symbol"
@@ -3004,8 +3071,8 @@
     "design"
    ],
    "sources": [
-    "packages/schematic-authoring/dynamic-symbol.js registerAction",
-    "lazy.js menuItem"
+    "index.html",
+    "packages/schematic-authoring/dynamic-symbol.js registerAction"
    ],
    "status": "command",
    "target": "dynamic_symbol"
@@ -3932,7 +3999,7 @@
     "gate-swap"
    ],
    "labels": [
-    "Pin/part swapping \u2192 Interactive gate swap",
+    "Interactive gate swap",
     "Interactive gate (part) swap"
    ],
    "menus": [
@@ -4295,8 +4362,8 @@
    ],
    "reason": "pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates.",
    "sources": [
-    "shell/commands-keymap/keymap.js",
-    "lazy.js menuItem"
+    "index.html",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -4313,8 +4380,8 @@
    ],
    "reason": "navigation between documents; headless tools take document_id.",
    "sources": [
-    "shell/commands-keymap/keymap.js",
-    "lazy.js menuItem"
+    "index.html",
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -4755,17 +4822,17 @@
     "insights-markers"
    ],
    "labels": [
-    "Show design insights",
-    "Design insights"
+    "Design insights",
+    "Show design insights"
    ],
    "menus": [
     "view"
    ],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). list_insights returns the same insights.",
    "sources": [
+    "index.html",
     "packages/insights/insights-ui.js registerAction",
-    "shell/commands-keymap/keymap.js",
-    "lazy.js menuItem"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -4775,17 +4842,17 @@
     "insights-next"
    ],
    "labels": [
-    "Next design insight",
-    "Next insight"
+    "Next insight",
+    "Next design insight"
    ],
    "menus": [
     "tools"
    ],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Insights and their locations come from list_insights.",
    "sources": [
+    "index.html",
     "packages/insights/insights-ui.js registerAction",
-    "shell/commands-keymap/keymap.js",
-    "lazy.js menuItem"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -4801,9 +4868,9 @@
     "tools"
    ],
    "sources": [
+    "index.html",
     "packages/insights/insights-ui.js registerAction",
-    "shell/commands-keymap/keymap.js",
-    "lazy.js menuItem"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
    "target": "list_insights"
@@ -4814,17 +4881,17 @@
     "insights-prev"
    ],
    "labels": [
-    "Previous design insight",
-    "Previous insight"
+    "Previous insight",
+    "Previous design insight"
    ],
    "menus": [
     "tools"
    ],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Insights and their locations come from list_insights.",
    "sources": [
+    "index.html",
     "packages/insights/insights-ui.js registerAction",
-    "shell/commands-keymap/keymap.js",
-    "lazy.js menuItem"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -4957,7 +5024,7 @@
    ],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
-    "shell/workbench/editor.js menuItem",
+    "index.html",
     "shell/commands-keymap/keymap.js",
     "shell/workbench/editor.js executeKey"
    ],
@@ -5560,8 +5627,8 @@
     "design"
    ],
    "sources": [
-    "lazy.js",
-    "lazy.js menuItem"
+    "index.html",
+    "lazy.js"
    ],
    "status": "tool",
    "target": "replicate_layout"
@@ -5861,8 +5928,8 @@
     "project"
    ],
    "sources": [
-    "lazy.js",
-    "lazy.js menuItem"
+    "index.html",
+    "lazy.js"
    ],
    "status": "tool",
    "target": "replicate_layout"
@@ -6000,7 +6067,7 @@
     "file"
    ],
    "sources": [
-    "shell/prefs-theme-i18n/prefs.js menuItem",
+    "index.html",
     "shell/prefs-theme-i18n/prefs.js"
    ],
    "status": "tool",
@@ -6159,7 +6226,6 @@
    ],
    "sources": [
     "index.html",
-    "packages/panelize/panel.js menuItem",
     "packages/panelize/panel.js registerAction"
    ],
    "status": "tool",
@@ -6227,16 +6293,15 @@
     "pcb-annotate"
    ],
    "labels": [
-    "Positional re-annotate PCB\u2026",
-    "Annotation \u00bb Positional re-annotate PCB\u2026"
+    "Positional re-annotate PCB\u2026"
    ],
    "menus": [
     "tools"
    ],
    "reason": "renumbers footprints by board position in a dialog with a change preview and back-annotation. No headless tool renumbers by position; edit_components sets each footprint's designator, and annotate renumbers the schematic and renames linked footprints.",
    "sources": [
-    "lazy.js",
-    "lazy.js menuItem"
+    "index.html",
+    "lazy.js"
    ],
    "status": "interactive"
   },
@@ -6497,13 +6562,11 @@
     "List panel (SCH list / PCB list)"
    ],
    "menus": [
-    "window",
-    "panels"
+    "window"
    ],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Objects: select and list_components.",
    "sources": [
     "index.html",
-    "packages/pcb-editing/pcb-list.js menuItem",
     "packages/pcb-editing/pcb-list.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
@@ -6612,7 +6675,7 @@
     "pin-swap"
    ],
    "labels": [
-    "Pin/part swapping \u2192 Interactive pin swap",
+    "Interactive pin swap",
     "Interactive pin/gate swap"
    ],
    "menus": [
@@ -6803,14 +6866,14 @@
    "action": "pour-live",
    "commands": [],
    "labels": [
-    "Polygon pours \u2192 Live pours"
+    "Live pours"
    ],
    "menus": [
     "tools"
    ],
    "reason": "per-user editor preference stored in the browser; no design change. Headless edits repour with pour_polygons.",
    "sources": [
-    "packages/pcb-pours/polygon-pour.js menuItem",
+    "index.html",
     "packages/pcb-pours/polygon-pour.js registerAction"
    ],
    "status": "interactive"
@@ -7024,7 +7087,7 @@
    ],
    "reason": "recovers browser autosave storage, which only exists in the editor.",
    "sources": [
-    "shell/project-io-staging/autosave.js menuItem",
+    "index.html",
     "shell/project-io-staging/autosave.js registerAction"
    ],
    "status": "interactive"
@@ -7095,7 +7158,7 @@
    ],
    "reason": "focuses the Designator, label Text or Net field in Properties; headless designators come from annotate and nets from add_net_label.",
    "sources": [
-    "packages/onboarding-compat/vscode-keys.js menuItem",
+    "index.html",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
@@ -7144,15 +7207,15 @@
     "repour-selected"
    ],
    "labels": [
-    "Polygon pours \u2192 Repour selected",
+    "Repour selected",
     "Repour selected polygons"
    ],
    "menus": [
     "tools"
    ],
    "sources": [
-    "packages/pcb-pours/polygon-pour.js menuItem",
-    "packages/pcb-pours/polygon-pour.js registerAction",
+    "index.html",
+    "packages/pcb-pours/polygon-pour-ui.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -7169,8 +7232,8 @@
    ],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Return-path voids, splits and layer changes are reported by si_analysis and run_drc.",
    "sources": [
-    "packages/si/return-path.js registerAction",
-    "lazy.js menuItem"
+    "index.html",
+    "packages/si/return-path.js registerAction"
    ],
    "status": "interactive"
   },
@@ -7313,15 +7376,14 @@
     "rooms:room-delete"
    ],
    "labels": [
-    "Delete room",
-    "Rooms: Delete room"
+    "Delete room"
    ],
    "menus": [
     "design"
    ],
    "sources": [
-    "lazy.js",
-    "lazy.js menuItem"
+    "index.html",
+    "lazy.js"
    ],
    "status": "command",
    "target": "room"
@@ -7351,15 +7413,14 @@
     "rooms:room-move"
    ],
    "labels": [
-    "Move room",
-    "Rooms: Move room"
+    "Move room"
    ],
    "menus": [
     "design"
    ],
    "sources": [
-    "lazy.js",
-    "lazy.js menuItem"
+    "index.html",
+    "lazy.js"
    ],
    "status": "tool",
    "target": "move_component"
@@ -7406,15 +7467,15 @@
     "multichannel:room-replicate"
    ],
    "labels": [
-    "Copy room formats (replicate layout)\u2026",
-    "Rooms: Copy room formats\u2026"
+    "Copy room formats\u2026",
+    "Copy room formats (replicate layout)\u2026"
    ],
    "menus": [
     "design"
    ],
    "sources": [
-    "lazy.js",
-    "lazy.js menuItem"
+    "index.html",
+    "lazy.js"
    ],
    "status": "tool",
    "target": "replicate_layout"
@@ -7425,15 +7486,14 @@
     "rooms:rooms-fit"
    ],
    "labels": [
-    "Fit rooms to components",
-    "Rooms: Fit rooms to components"
+    "Fit rooms to components"
    ],
    "menus": [
     "design"
    ],
    "sources": [
-    "lazy.js",
-    "lazy.js menuItem"
+    "index.html",
+    "lazy.js"
    ],
    "status": "command",
    "target": "rooms_fit"
@@ -7444,15 +7504,15 @@
     "rooms:rooms-lock"
    ],
    "labels": [
-    "Lock or unlock rooms",
-    "Rooms: Lock / unlock rooms"
+    "Lock / unlock rooms",
+    "Lock or unlock rooms"
    ],
    "menus": [
     "design"
    ],
    "sources": [
-    "lazy.js",
-    "lazy.js menuItem"
+    "index.html",
+    "lazy.js"
    ],
    "status": "command",
    "target": "rooms_lock"
@@ -7463,16 +7523,17 @@
     "rooms:rooms-show"
    ],
    "labels": [
-    "Show rooms",
-    "Rooms: Show rooms"
+    "Rooms",
+    "Show rooms"
    ],
    "menus": [
+    "view",
     "design"
    ],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
    "sources": [
-    "lazy.js",
-    "lazy.js menuItem"
+    "index.html",
+    "lazy.js"
    ],
    "status": "interactive"
   },
@@ -7754,10 +7815,9 @@
    ],
    "reason": "per-user editor preference stored in the browser; no design change. The learned routing habits stay in the browser's local storage, never in the project.",
    "sources": [
-    "packages/pcb-routing/route-suggest.js menuItem",
+    "index.html",
     "packages/pcb-routing/route-suggest.js registerAction",
-    "packages/pcb-routing/route-suggest.js registerCommand",
-    "packages/pcb-routing/route-suggest.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -7910,10 +7970,9 @@
    ],
    "reason": "per-user editor preference stored in the browser; no design change.",
    "sources": [
-    "packages/pcb-routing/route-suggest.js menuItem",
+    "index.html",
     "packages/pcb-routing/route-suggest.js registerAction",
-    "packages/pcb-routing/route-suggest.js registerCommand",
-    "packages/pcb-routing/route-suggest.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -8191,8 +8250,7 @@
    "reason": "chooses a new project file in the native save panel; headless tools write the bound project (--project).",
    "sources": [
     "index.html",
-    "shell/project-io-staging/autosave.js menuItem",
-    "shell/commands-keymap/keymap-presets.js"
+    "shell/commands-keymap/keymap.js"
    ],
    "status": "interactive"
   },
@@ -8261,8 +8319,8 @@
    ],
    "reason": "a pointer tool that routes a schematic wire between two clicked pins around bodies; headless add_wire draws a wire from pin to pin or through given points.",
    "sources": [
-    "packages/schematic-authoring/auto-wire.js registerAction",
-    "packages/schematic-authoring/sch-objects.js menuItem"
+    "index.html",
+    "packages/schematic-authoring/auto-wire.js registerAction"
    ],
    "status": "interactive"
   },
@@ -8270,13 +8328,13 @@
    "action": "sch-blanket",
    "commands": [],
    "labels": [
-    "Directives \u00bb Blanket"
+    "Blanket"
    ],
    "menus": [
     "place"
    ],
    "sources": [
-    "packages/schematic-authoring/sch-objects.js menuItem"
+    "index.html"
    ],
    "status": "command",
    "target": "add_items"
@@ -8342,13 +8400,13 @@
    "action": "sch-clear-cross-refs",
    "commands": [],
    "labels": [
-    "Cross references \u00bb Clear generated cross references"
+    "Clear generated cross references"
    ],
    "menus": [
     "tools"
    ],
    "sources": [
-    "lazy.js menuItem"
+    "index.html"
    ],
    "status": "command",
    "target": "sheet_cross_refs"
@@ -8357,13 +8415,13 @@
    "action": "sch-compile-mask",
    "commands": [],
    "labels": [
-    "Directives \u00bb Compile mask"
+    "Compile mask"
    ],
    "menus": [
     "place"
    ],
    "sources": [
-    "packages/schematic-authoring/sch-objects.js menuItem"
+    "index.html"
    ],
    "status": "command",
    "target": "add_items"
@@ -8379,7 +8437,7 @@
    ],
    "reason": "per-user editor preference stored in the browser; no design change. Shows live port and off-sheet cross-references; headless sheet_cross_refs writes them into the design.",
    "sources": [
-    "lazy.js menuItem"
+    "index.html"
    ],
    "status": "interactive"
   },
@@ -8387,13 +8445,13 @@
    "action": "sch-directive-diffpair",
    "commands": [],
    "labels": [
-    "Directives \u00bb Differential pair"
+    "Differential pair"
    ],
    "menus": [
     "place"
    ],
    "sources": [
-    "packages/schematic-authoring/sch-objects.js menuItem"
+    "index.html"
    ],
    "status": "command",
    "target": "add_items"
@@ -8402,13 +8460,13 @@
    "action": "sch-directive-netclass",
    "commands": [],
    "labels": [
-    "Directives \u00bb Net class"
+    "Net class"
    ],
    "menus": [
     "place"
    ],
    "sources": [
-    "packages/schematic-authoring/sch-objects.js menuItem"
+    "index.html"
    ],
    "status": "command",
    "target": "add_items"
@@ -8417,13 +8475,13 @@
    "action": "sch-directive-rule",
    "commands": [],
    "labels": [
-    "Directives \u00bb PCB rule"
+    "PCB rule"
    ],
    "menus": [
     "place"
    ],
    "sources": [
-    "packages/schematic-authoring/sch-objects.js menuItem"
+    "index.html"
    ],
    "status": "command",
    "target": "add_items"
@@ -8451,13 +8509,13 @@
    "action": "sch-harness-connector",
    "commands": [],
    "labels": [
-    "Harness \u00bb Harness connector\u2026"
+    "Harness connector\u2026"
    ],
    "menus": [
     "place"
    ],
    "sources": [
-    "packages/schematic-authoring/sch-objects.js menuItem"
+    "index.html"
    ],
    "status": "command",
    "target": "add_items"
@@ -8466,13 +8524,13 @@
    "action": "sch-harness-entry",
    "commands": [],
    "labels": [
-    "Harness \u00bb Harness entry"
+    "Harness entry"
    ],
    "menus": [
     "place"
    ],
    "sources": [
-    "packages/schematic-authoring/sch-objects.js menuItem"
+    "index.html"
    ],
    "status": "command",
    "target": "add_items"
@@ -8583,7 +8641,7 @@
    ],
    "reason": "drags the schematic selection with the pointer and leaves attached wires where they are; headless edit_components sets each component's x and y.",
    "sources": [
-    "packages/schematic-authoring/sch-objects.js menuItem"
+    "index.html"
    ],
    "status": "interactive"
   },
@@ -8617,7 +8675,8 @@
    ],
    "reason": "Finds unused pins on selected components or the current editor sheet. Headless add_items places No ERC markers at supplied coordinates.",
    "sources": [
-    "index.html slot"
+    "index.html",
+    "packages/schematic-authoring/sch-objects.js registerAction"
    ],
    "status": "interactive"
   },
@@ -8670,8 +8729,8 @@
    ],
    "reason": "a staged spreadsheet of component, sheet and project parameters with a change preview; headless edit_components sets component parameters.",
    "sources": [
-    "packages/schematic-authoring/parameter-manager.js registerAction",
-    "packages/schematic-authoring/sch-objects.js menuItem"
+    "index.html",
+    "packages/schematic-authoring/parameter-manager.js registerAction"
    ],
    "status": "interactive"
   },
@@ -8765,17 +8824,17 @@
     "channels:repeat"
    ],
    "labels": [
-    "Repeat selection as channels\u2026",
-    "Repeat as channels\u2026"
+    "Repeat as channels\u2026",
+    "Repeat selection as channels\u2026"
    ],
    "menus": [
     "edit"
    ],
    "reason": "repeats a selection, frame or dragged region as linked channels on one sheet, with a live preview in a dialog. No headless tool makes channel groups; add_items places the copies and edit_components sets their designators.",
    "sources": [
+    "index.html",
     "packages/schematic-authoring/channels.js registerAction",
-    "lazy.js",
-    "lazy.js menuItem"
+    "lazy.js"
    ],
    "status": "interactive"
   },
@@ -8828,7 +8887,7 @@
    ],
    "reason": "applies a saved sheet template (size, orientation, title block, border and zones) to one sheet or all, saves the current sheet as one and edits custom title block fields, in a dialog. Headless sheet_setup sets a sheet's size and orientation; no headless tool applies a template or sets the title block, border or zones, and render draws the sheet with its title block.",
    "sources": [
-    "packages/schematic-authoring/sch-objects.js menuItem",
+    "index.html",
     "packages/schematic-authoring/sch-templates.js registerAction"
    ],
    "status": "interactive"
@@ -8837,13 +8896,13 @@
    "action": "sch-signal-harness",
    "commands": [],
    "labels": [
-    "Harness \u00bb Signal harness"
+    "Signal harness"
    ],
    "menus": [
     "place"
    ],
    "sources": [
-    "packages/schematic-authoring/sch-objects.js menuItem"
+    "index.html"
    ],
    "status": "command",
    "target": "add_items"
@@ -8859,8 +8918,8 @@
    ],
    "reason": "pastes the clipboard's names as ports, net labels or sheet entries; headless add_items places ports, net labels and sheet symbols with entries.",
    "sources": [
-    "packages/editor-tools/paste-special.js registerAction",
-    "packages/schematic-authoring/sch-objects.js menuItem"
+    "index.html",
+    "packages/editor-tools/paste-special.js registerAction"
    ],
    "status": "interactive"
   },
@@ -8940,13 +8999,13 @@
    "action": "sch-update-cross-refs",
    "commands": [],
    "labels": [
-    "Cross references \u00bb Update sheet cross references"
+    "Update sheet cross references"
    ],
    "menus": [
     "tools"
    ],
    "sources": [
-    "lazy.js menuItem"
+    "index.html"
    ],
    "status": "command",
    "target": "sheet_cross_refs"
@@ -10292,7 +10351,6 @@
     "swap-optimise"
    ],
    "labels": [
-    "Pin/part swapping \u2192 Automatic net/pin optimiser\u2026",
     "Automatic net/pin optimiser\u2026"
    ],
    "menus": [
@@ -10678,9 +10736,8 @@
    ],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Lengths, delays and targets come from the constraints tool and run_drc.",
    "sources": [
-    "packages/pcb-routing/timing-vision.js menuItem",
-    "packages/pcb-routing/timing-vision.js registerAction",
-    "lazy.js menuItem"
+    "index.html",
+    "packages/pcb-routing/timing-vision.js registerAction"
    ],
    "status": "interactive"
   },
@@ -10993,8 +11050,8 @@
     "project"
    ],
    "sources": [
-    "packages/editor-tools/variants-ui.js registerAction",
-    "lazy.js menuItem"
+    "index.html",
+    "packages/editor-tools/variants-ui.js registerAction"
    ],
    "status": "command",
    "target": "set_variant"
@@ -11242,12 +11299,16 @@
   {
    "action": "views-panel",
    "commands": [],
-   "labels": [],
-   "menus": [],
+   "labels": [
+    "Slides"
+   ],
+   "menus": [
+    "window"
+   ],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Window \u203a Panels \u203a Views (or Slides) opens the Saved views and Slides panel; headless, run_command butter.slides.list and (with --enable-butter savedViews) butter.savedViews.list return their contents.",
    "sources": [
-    "packages/slides-views/views-panel.js registerAction",
-    "shell/commands-keymap/editor-command-host.js button"
+    "index.html",
+    "packages/slides-views/views-panel.js registerAction"
    ],
    "status": "interactive"
   },
@@ -11381,14 +11442,14 @@
    "action": "z-clearance-overlay",
    "commands": [],
    "labels": [
-    "Z-axis clearance overlay"
+    "Z-axis clearance"
    ],
    "menus": [
     "view"
    ],
    "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Z-axis violations are reported by run_drc.",
    "sources": [
-    "packages/drc/z-clearance.js menuItem",
+    "index.html",
     "packages/drc/z-clearance.js registerAction"
    ],
    "status": "interactive"
@@ -11567,9 +11628,9 @@
  "summary": {
   "command": 141,
   "headless": 320,
-  "interactive": 344,
+  "interactive": 348,
   "missing": 0,
   "tool": 179,
-  "total": 664
+  "total": 668
  }
 }

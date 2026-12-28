@@ -45,6 +45,7 @@ async function insightsMenu(page) {
   await windowPanel(page, "messages");
   await messages.waitFor();
   await tools.locator(":scope > summary").click();
+  await tools.locator("#sub-tools-insights > .submenu-trigger").hover();
   await action.click();
   await showsInsights("Tools menu click");
 
@@ -55,6 +56,7 @@ async function insightsMenu(page) {
   assert.equal(await front(page, "messages"), false);
   assert.equal(await page.locator("body").evaluate(el => el.classList.contains("hide-right")), true);
   await tools.locator(":scope > summary").press("ArrowDown");
+  await tools.locator("#sub-tools-insights > .submenu-trigger").press("ArrowRight");
   await action.focus();
   await page.keyboard.press("Enter");
   await showsInsights("Tools menu keyboard activation");

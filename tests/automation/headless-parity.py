@@ -93,18 +93,7 @@ class Inventory(unittest.TestCase):
         found = {r["action"] for r in INVENTORY.inventory()}
         self.assertLessEqual(actions, found)
 
-    def test_named_menu_slots_are_in_the_inventory(self):
-        html = (ROOT / "app" / "index.html").read_text(encoding="utf-8")
-        import re
-        menubar = re.search(r'<nav class="menubar"[^>]*>(.*?)</nav>', html, re.S).group(1)
-        actions = set(re.findall(r'data-slot="([^"]+)"', menubar))
-        self.assertTrue(actions)
-        rows = {r["action"]: r for r in INVENTORY.inventory()}
-        self.assertEqual(actions - rows.keys(), set())
-        self.assertIn("No ERC on unused pins", rows["sch-noerc-unused"]["labels"])
-        self.assertIn("place", rows["sch-noerc-unused"]["menus"])
-
-    def test_lazy_collaboration_menu_is_discovered(self):
+    def test_collaboration_menu_is_discovered(self):
         rows = {r["action"]: r for r in INVENTORY.inventory()}
         for action, label in (("collab-status", "Collaboration…"),
                               ("collab-ask", "Ask to edit document"),
@@ -127,12 +116,12 @@ class Inventory(unittest.TestCase):
                                      ("design/checks/lint-worker-source.js", "worker-action")):
                 file = app / relative
                 file.parent.mkdir(parents=True, exist_ok=True)
-                file.write_text(f'nav.menuItem("tools", "{action}", "A menu item");', encoding="utf-8")
+                file.write_text(f'host.registerAction("{action}", run);', encoding="utf-8")
             rows = {}
             with patch.object(INVENTORY, "APP", app):
                 INVENTORY.scan_js(rows)
             self.assertEqual(set(rows), {"nested-menu", "extension-host-action"})
-            self.assertEqual(rows["nested-menu"]["sources"], ["design/checks/menu.js menuItem"])
+            self.assertEqual(rows["nested-menu"]["sources"], ["design/checks/menu.js registerAction"])
 
     def test_targets_exist_and_schemas_are_strict(self):
         for name, spec in C.COMMANDS.items():

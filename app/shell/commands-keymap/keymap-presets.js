@@ -6,8 +6,8 @@ globalThis.WaffleKeymapPresets = (() => {
   const K=globalThis.WaffleKeymap;
   const G=K.sharedGroups;
   // Commands only the KiCad-like, Allegro-like and Modern (Mac) presets bind, registered here so the eager keymap.js stays small:
-  // Save As, Properties (altium-keys.js, also a double-click), Done / Cancel (command-bar.js), document tabs 1…9 (vscode-keys.js; ⌘9 = last tab).
-  const NEW_COMMANDS=[["save-as","Save as…","File","","views"],["board-properties","Properties of the selected object","Edit","Properties"],["escape-done","Done (end the current command)","Edit","Done"],["escape-cancel","Cancel the current command","Edit","Cancel"],
+  // Done / Cancel (command-bar.js), document tabs 1…9 (vscode-keys.js; ⌘9 = last tab).
+  const NEW_COMMANDS=[["escape-done","Done (end the current command)","Edit","Done"],["escape-cancel","Cancel the current command","Edit","Cancel"],
     ...[1,2,3,4,5,6,7,8,9].map(n=>["doc-tab-"+n,n<9?"Go to document tab "+n:"Go to the last document tab","Window",n<9?"Tab "+n:"Last tab","views"])];
   for(const [id,title,category,short,reach] of NEW_COMMANDS)if(!K.command(id))K.registerCommand({id,title,category,reach,...(short?{short}:{})});
   {

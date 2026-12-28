@@ -352,8 +352,6 @@ globalThis.WaffleVSKeys = (() => {
     addEventListener("keydown", e => { track(e); noteKey(e); peekDown(e); }, true);
     addEventListener("keyup", e => { track(e); peekUp(e); }, true);
     WaffleEditorKeys.onLost(() => { heldMods = false; finish(false); clearTimeout(peekTimer); if (cs?.peek) closeSheet(); });
-    const C = globalThis.WaffleNavCommon;
-    C?.menuItem?.("edit", "rename-object", "Rename designator or net", {after: "goto-location"});
   }
   if (doc) { if (globalThis.WaffleNavHost) attach(globalThis.WaffleNavHost); else globalThis.WaffleNavCommon?.ready?.(attach); }
   return Object.freeze({sheet, switcher, closeDocument, reopenDocument, hide, show, cheatsheet, close: closeSheet, order: () => order(), isOpen: () => !!cs});

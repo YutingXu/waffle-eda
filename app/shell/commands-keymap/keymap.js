@@ -372,7 +372,8 @@ globalThis.WaffleKeymap = (() => {
     turn:[f=>!some(f)&&!f.held?"Select objects to rotate.":!f.held&&f.stays||"Nothing here rotates.",f=>f.turns],
     flip:["Select components to flip.",f=>f.kind!=="pcb"||some(f)||f.held],
     mirror:["Select parts, wires or graphics to mirror. While placing or dragging, press {mirror-x} or {mirror-y}.",f=>f.kind!=="schematic"||some(f)||f.held],
-    corridor:["Select a room's components, or one closed shape or region, to route in.",f=>some(f)||f.corridor]
+    corridor:["Select a room's components, or one closed shape or region, to route in.",f=>some(f)||f.corridor],
+    importData:["This project has no retained import data.",f=>f.importData]
   };
   // What is wrong with the reach, the need, the edits or the repeat that a command states, here, in a module or in an
   // extension's manifest, or "".

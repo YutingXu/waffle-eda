@@ -733,7 +733,7 @@ async function menuCheckboxes(browser,url) {
       const P = await WaffleLazy.need("WafflePrefs");
       P.set("butter.datasheets", true);
     });
-    await page.waitForFunction(()=>!!document.querySelector('#sub-window-panels [data-dock-target="datasheet"]'));
+    await page.waitForFunction(()=>!!document.querySelector('#sub-window-panels [data-dock-target="datasheet"]:not([hidden])'));
     const datasheetState = await page.evaluate(()=>{
       const n = document.querySelector('#sub-window-panels [data-dock-target="datasheet"]');
       return [n.getAttribute("role"), n.getAttribute("aria-checked"), n.getAttribute("data-checked")];

@@ -1305,25 +1305,10 @@ globalThis.WaffleSchObjects = (() => {
     partParameters, directives, toolHost, owns:i => KINDS.has(i?.kind)};
 })();
 globalThis.document && addEventListener("DOMContentLoaded", () => {
-  const N = globalThis.WaffleNavCommon, id = "sch-noerc-unused", opt = after => ({...(after ? {after} : {}), scope:"schematic"});
-  N?.menuItem("place", id, "Directives » No ERC on unused pins", opt("sch-noerc"));
-  N?.menuItem("place", "sch-directive-netclass", "Directives » Net class", opt(id));
-  N?.menuItem("place", "sch-directive-diffpair", "Directives » Differential pair", opt("sch-directive-netclass"));
-  N?.menuItem("place", "sch-directive-rule", "Directives » PCB rule", opt("sch-directive-diffpair"));
-  N?.menuItem("place", "sch-compile-mask", "Directives » Compile mask", opt("sch-directive-rule"));
-  N?.menuItem("place", "sch-blanket", "Directives » Blanket", opt("sch-compile-mask"));
-  N?.menuItem("place", "sch-harness-connector", "Harness » Harness connector…", opt("sch-sheet-entry"));
-  N?.menuItem("place", "sch-harness-entry", "Harness » Harness entry", opt("sch-harness-connector"));
-  N?.menuItem("place", "sch-signal-harness", "Harness » Signal harness", opt("sch-harness-entry"));
-  N?.menuItem("place", "sch-auto-wire", "Auto-wire", opt("wire"));
-  N?.menuItem("edit", "sch-smart-paste", "Smart paste…", opt("paste-array"));
-  N?.menuItem("edit", "sch-move-detach", "Move without wires", opt("split-wire"));
-  N?.menuItem("tools", "sch-parameter-manager", "Parameter manager…", opt());
-  N?.menuItem("design", "sch-sheet-template", "Sheet template…", opt());
   try {
     const K = globalThis.WaffleKeymap;
     for (const [cmd, category, title, edits, needs] of [
-      [id, "Place", "Place No ERC on unused pins (selected parts or sheet)", "document"],
+      ["sch-noerc-unused", "Place", "Place No ERC on unused pins (selected parts or sheet)", "document"],
       ["sch-directive-netclass", "Place", "Place Net Class directive"],
       ["sch-directive-diffpair", "Place", "Place Differential Pair directive"],
       ["sch-directive-rule", "Place", "Place PCB Rule directive"],
@@ -1339,6 +1324,7 @@ globalThis.document && addEventListener("DOMContentLoaded", () => {
       ["sch-sheet-template", "Design", "Sheet templates and title block"]
     ]) K?.registerCommand?.({when:"schematic", id:cmd, title, category, edits, needs});
   } catch {}
+  const N = globalThis.WaffleNavCommon;
   N?.ready(h => h.addLiveTool(WaffleSchObjects.live(h)));
-  N?.ready(h => h.registerAction(id, () => (globalThis.WaffleLazy ? WaffleLazy.need(["WaffleSchPlace", "WaffleERC"]) : Promise.resolve()).then(() => WaffleSchPlace.noErcCommand(h), e => h.info(e.message))));
+  N?.ready(h => h.registerAction("sch-noerc-unused", () => (globalThis.WaffleLazy ? WaffleLazy.need(["WaffleSchPlace", "WaffleERC"]) : Promise.resolve()).then(() => WaffleSchPlace.noErcCommand(h), e => h.info(e.message))));
 }, {once:true});

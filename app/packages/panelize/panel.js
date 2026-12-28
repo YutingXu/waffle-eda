@@ -1781,7 +1781,6 @@ globalThis.WafflePanel = (() => {
 
   function install() {
     const N = globalThis.WaffleNavCommon;
-    N?.menuItem?.("tools", "panelize", "Panelize…", {after: "via-stubs"});
     N?.ready?.(host => {
       host.registerAction("panelize", () => open(host));
       // A panel document shown (opened project, tab switch, undo): its canvas handles need panel-ui.js.

@@ -686,17 +686,12 @@ globalThis.WaffleRouteSuggest = (() => {
     add({id: "route-suggest-prev", title: "Previous route suggestion", ...tip, defaultKeys: ["Alt+["]});
     add({id: "route-suggest-word", title: "Accept route suggestion to the next bend or via", ...tip, defaultKeys: ["Mod+Right"]});
     add({id: "route-suggest-dismiss", title: "Dismiss route suggestion", ...tip, defaultKeys: ["Escape"]});
-    add({id: "route-suggest-toggle", title: "Toggle route suggestions", category: "Routing", when: "pcb"});
-    add({id: "route-habits", title: "Routing habits…", category: "Routing", when: "pcb"});
   }
   function syncMenu() { globalThis.WaffleNavCommon?.setChecked?.("route-suggest-toggle", enabled()); }
   function install() {
     const H = host(); if (S.installed || !H) return;
     S.installed = true;
     registerCommands();
-    const N = globalThis.WaffleNavCommon;
-    N?.menuItem?.("route", "route-suggest-toggle", "Route suggestions", {after: "drag-reroute-toggle", scope: "pcb", checkable: true, checked: enabled()});
-    N?.menuItem?.("route", "route-habits", "Routing habits…", {after: "route-suggest-toggle", scope: "pcb"});
     syncMenu();
     const watchPrefs = P => P?.on?.("routing.suggest", ({key}) => { if (key === PREFS.on) { syncMenu(); if (!enabled()) clear(); } });
     if (globalThis.WafflePrefs) watchPrefs(globalThis.WafflePrefs);

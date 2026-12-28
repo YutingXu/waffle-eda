@@ -59,7 +59,7 @@ module.exports = async function slidesUI(browser) {
     await page.evaluate(() => { WafflePrefs.set("butter.savedViews", false); WafflePrefs.set("butter.slides", false); });
     await panel.waitFor({state:"hidden"});
     assert.deepEqual(await S.commands(page, "butter.slides."), [], "explicit false unregisters slides commands");
-    assert.equal(await page.locator('#sub-window-panels [data-dock-target="views"]').count(), 0);
+    assert.equal(await page.locator('#sub-window-panels [data-dock-target="views"]:not([hidden])').count(), 0);
     await S.enable(page, ["slides"]);
     assert.equal(await page.locator('#sub-window-panels [data-dock-target="views"]').textContent(), "Slides");
     await S.enable(page, ["savedViews"]);

@@ -793,8 +793,6 @@ globalThis.WaffleTiming = (() => {
     const C = globalThis.WaffleNavCommon;
     C?.setChecked("timing-vision", always); C?.setChecked("timing-vision-live", live);
     if (typeof document === "undefined") return;
-    C?.menuItem("view", "timing-vision-live", "Timing vision while routing", {after: "timing-vision", scope: "pcb", checkable: true});
-    C?.setChecked("timing-vision-live", live);
     let hitAt = 0;
     document.addEventListener("pointermove", e => {
       if (e.target?.tagName !== "CANVAS") { if (lastPointer) { lastPointer = null; later(); } return; }
