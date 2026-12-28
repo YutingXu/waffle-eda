@@ -1348,7 +1348,7 @@ globalThis.waffleGpuPixels = async function (o = {}) {
     stage.style.cssText = "position:fixed;left:0;top:0;visibility:hidden;width:360px;height:256px";
     canvas.style.cssText = "display:block;width:100%;height:100%";
     stage.append(canvas); document.body.append(stage);
-    const view = WaffleCanvas.create(canvas), I = view.internals(), P = WafflePCBPours, {lod} = P;
+    const view = WaffleCanvas.create(canvas), I = view.internals(), P = WafflePCBPours, PP = WafflePourPaint, {lod} = PP;
     const board = Waffle.sheet("pcb","Pour display detail"), defs = new Map();
     const opacity = PCB.opacity.track, enabled = lod.enabled, dpr = Math.min(4,Math.max(1,devicePixelRatio));
     const rect = (x,y,w,h) => [[x,y],[x+w,y],[x+w,y+h],[x,y+h]];
@@ -1384,14 +1384,14 @@ globalThis.waffleGpuPixels = async function (o = {}) {
         const high=paint(26), firstVersion=lod.version;
         // Let an actual idle result arrive for the same copper at another scale: a coarser level
         // than the one the low-scale view below fills, which therefore still has to be built.
-        const waiting=P.lodRingsAt(region,2);
-        if (waiting || !await until(()=>lod.version!==firstVersion && P.lodRingsAt(region,2)))
+        const waiting=PP.lodRingsAt(region,2);
+        if (waiting || !await until(()=>lod.version!==firstVersion && PP.lodRingsAt(region,2)))
           throw Error("low-scale display detail did not finish");
         const highAgain=paint(26);
         // The low-scale view must use a real new level, even at a fixed pose.
         P.release([region],[]);
         const secondVersion=lod.version, low=paint(4);
-        if (!await until(()=>lod.version!==secondVersion && P.lodRingsAt(region,4)))
+        if (!await until(()=>lod.version!==secondVersion && PP.lodRingsAt(region,4)))
           throw Error("the low-scale painter did not request its display detail");
         const upgraded=paint(4), repeated=paint(4);
         lod.enabled=false;
@@ -2078,7 +2078,7 @@ globalThis.waffleGpuPixels = async function (o = {}) {
 
       // A translucent layer initially draws the stored rings. Its cached fill must pick up the
       // display geometry that finishes in idle, just as it does after an animated Repour All.
-      const previousOpacity=PCB.opacity.track, detail=P.lod;
+      const previousOpacity=PCB.opacity.track, detail=WafflePourPaint.lod;
       try {
         const holes=Array.from({length:32},(_,n)=>Array.from({length:96},(_,k)=>{
           const angle=k*Math.PI/48;

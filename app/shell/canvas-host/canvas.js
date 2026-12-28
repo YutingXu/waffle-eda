@@ -808,7 +808,14 @@ globalThis.WaffleCanvas = (() => {
         ctx.save();ctx.globalAlpha=base*see.pour;
         for(const region of pass.pours){
           ctx.fillStyle=PCB.ink(region.layer,region,opts,opts.highlight && opts.highlight===region.net);
-          if(!(viewport&&hasPath2D&&globalThis.WaffleCanvasFast?.paintPour(ctx,region,viewport)))WafflePCBPours.paint(ctx,region);
+          if(!(viewport&&hasPath2D&&globalThis.WaffleCanvasFast?.paintPour(ctx,region,viewport))){
+            const drawPour=globalThis.WafflePCBPours?.painter?.();
+            if(drawPour)drawPour(ctx,region);
+            else{
+              let rings;try{rings=globalThis.WafflePCBPours?.contours?.(region);}catch{rings=null;} // silent: optional-cache: unreadable region skips canvas fill
+              if(rings){ctx.beginPath();for(const xy of rings){ctx.moveTo(xy[0],xy[1]);for(let i=2;i<xy.length;i+=2)ctx.lineTo(xy[i],xy[i+1]);ctx.closePath();}ctx.fill("evenodd");}
+            }
+          }
         }
         ctx.restore();
       }

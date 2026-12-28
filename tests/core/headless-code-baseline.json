@@ -254,8 +254,6 @@
   "packages/pcb-editing/teardrops.js|WaffleUIKit": 1,
   "packages/pcb-editing/teardrops.js|document": 1,
   "packages/pcb-placement/autoplace.js|WaffleNavHost": 2,
-  "packages/pcb-pours/pcb-pours.js|WaffleNavHost": 2,
-  "packages/pcb-pours/pcb-pours.js|WafflePourAnim": 1,
   "packages/pcb-pours/polygon-pour.js|HTMLElement": 1,
   "packages/pcb-pours/polygon-pour.js|WaffleAdaptiveSensors": 2,
   "packages/pcb-pours/polygon-pour.js|WaffleCanvasFast": 3,

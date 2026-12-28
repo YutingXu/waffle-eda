@@ -290,7 +290,7 @@ assert.equal(V.formatParams({Value:"4.7k",Supplier:null}),"Value = 4.7k\n-Suppli
   const broken=A.clone(p);broken.variants[0].parts.x={fitted:"no"};
   assert.throws(()=>A.validate(broken));
   const notList=A.clone(p);notList.variants={};assert.throws(()=>A.validate(notList));
-  require("../../app/packages/pcb-editing/pcb-appearance.js");require("../../app/packages/pcb-pours/pcb-pours.js");require("../../app/packages/pcb-stackup/stackup.js");require("../../app/packages/fab-outputs/fab-outputs.js");
+  require("../../app/packages/pcb-editing/pcb-appearance.js");require("../../app/kernel/geometry/pcb-pours.js");require("../../app/packages/pcb-stackup/stackup.js");require("../../app/packages/fab-outputs/fab-outputs.js");
   const F=WaffleFabOutputs,boardId=p.documents[1].id;
   let m=F.analyse(p,boardId);
   assert.ok([...m.dnp].some(i=>i.ref==="U1"),"PnP follows the active variant");

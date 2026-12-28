@@ -70,7 +70,7 @@ for (const operation of ["batch", "online"]) test("the design rule worker, " + o
     const r = await WaffleLivePourClient.check(b.doc, defs, b.project, () => true, {operation, checkMode: operation, ...(operation === "online" && {version, outer: version.outer})}, session);
     return (r.result?.violations ? r.result : r).violations.map(v => v.type).sort();
   };
-  const here = () => WaffleRules.drc(b.doc, defs, WaffleRules.stored(b.doc, b.project), {project: b.project, checkMode: operation}).violations.map(v => v.type).sort();
+  const here = () => (operation === "batch" ? WaffleRules.checkBoard : WaffleRules.drc)(b.doc, defs, WaffleRules.stored(b.doc, b.project), {project: b.project, checkMode: operation}).violations.map(v => v.type).sort();
   prefer(true); b.fill();
   for (const on of [true, false, true, false]) {
     prefer(on);

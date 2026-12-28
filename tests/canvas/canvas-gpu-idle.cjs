@@ -1422,8 +1422,11 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
   sliceVM.btoa = btoa;
   sliceVM.WaffleIdle.idle = run => task(() => run({timeRemaining:()=>6}), time + .25);
   vm.runInContext(fs.readFileSync(appFile("shared/encoding-crypto/base64.js"),"utf8"),sliceVM);
-  vm.runInContext(fs.readFileSync(appFile("packages/pcb-pours/pcb-pours.js"),"utf8"),sliceVM);
-  const pours = sliceVM.WafflePCBPours;
+  vm.runInContext(fs.readFileSync(appFile("shared/geometry-graphics/geometry.js"),"utf8"),sliceVM);
+  vm.runInContext(fs.readFileSync(appFile("shared/geometry-graphics/path-record.js"),"utf8"),sliceVM);
+  vm.runInContext(fs.readFileSync(appFile("kernel/geometry/pcb-pours.js"),"utf8"),sliceVM);
+  vm.runInContext(fs.readFileSync(appFile("shell/canvas-host/pour-paint.js"),"utf8"),sliceVM);
+  const pours = sliceVM.WafflePCBPours, paint = sliceVM.WafflePourPaint;
   // A ring of its own per case: the pour engine builds a level at once for runs another region already has it for.
   const ringOf = r => Array.from({length:1800},(_,n)=>[r*Math.cos(n*Math.PI/900),r*Math.sin(n*Math.PI/900)]);
   let radius = 20;
@@ -1438,11 +1441,11 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
     if (kind==="2D") slices.views.delete(I);
     else if (kind!=="stationary") slices.settleAfterMove(I,st,board,new Map(),{},[],false,true);
     const region = pours.region([ringOf(radius++)],"Top","GND");
-    const stamp = pours.lod.version;
-    assert.equal(pours.lodRingsAt(region,4),null);
+    const stamp = paint.lod.version;
+    assert.equal(paint.lodRingsAt(region,4),null);
     runNext();
-    assert.equal(pours.lod.version,stamp+1,"the idle publisher still exposes the new contours");
-    assert.ok(pours.lodRingsAt(region,4));
+    assert.equal(paint.lod.version,stamp+1,"the idle publisher still exposes the new contours");
+    assert.ok(paint.lodRingsAt(region,4));
     assert.equal(redraws,Number(!defer),kind+" chooses the appropriate host redraw");
     assert.equal(tasks.size,kind==="stationary"||kind==="2D"?0:1,kind+" creates no extra work");
     if (defer) {

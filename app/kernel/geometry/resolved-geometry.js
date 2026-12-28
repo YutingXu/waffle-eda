@@ -60,7 +60,7 @@ globalThis.WaffleResolvedGeometry = (() => {
   }
 
   function graphic(ctx, shape, member, transform) {
-    const PCB = module("WafflePCBAppearance"), width = PCB.shapeStrokeWidth(shape);
+    const L = module("WaffleResolvedLand"), width = L.shapeStrokeWidth(shape);
     const layer = shape.layer || "Top", net = shape.net || null;
     const role = shape.keepout || /^keep-?out/i.test(layer) ? "keepout" :
       /silk|overlay/i.test(layer) ? "legend" : "drawing";
@@ -74,7 +74,7 @@ globalThis.WaffleResolvedGeometry = (() => {
     return contours[0]?.length ? region(contours[0], contours.slice(1)) : null;
   }
   function collectInk(ctx, geometry) {
-    const {doc, item} = ctx, PCB = module("WafflePCBAppearance");
+    const {doc, item} = ctx, L = module("WaffleResolvedLand");
     if (!item) {
       if (geometry.copperProblem) ctx.diagnose(["pour"], geometry.copperProblem);
       const S = module("WaffleBoardShape"), shape = S.fresh(doc);
@@ -102,10 +102,10 @@ globalThis.WaffleResolvedGeometry = (() => {
     if (item.kind === "track") {
       const centerline = curves().pathEdges(item);
       if (!centerline.length) return;
-      const layer = WaffleLayers.boardLayer(item), width = PCB.boardStrokeWidth(item);
+      const layer = WaffleLayers.boardLayer(item), width = L.boardStrokeWidth(item);
       if (width !== null) ctx.emit([], "track", layer, {kind: "stroke", centerline, width}, {net: item.net || null});
       else ctx.diagnose([], "zero-width-track");
-      for (const opening of PCB.traceOpenings(item, layer))
+      for (const opening of L.traceOpenings(item, layer))
         ctx.emit([], opening.layer.endsWith(" mask") ? "mask" : "paste", opening.layer, {kind: "stroke", centerline, width: opening.width});
     } else if (item.kind === "graphic") {
       if (item.dimension) {
@@ -113,7 +113,7 @@ globalThis.WaffleResolvedGeometry = (() => {
           for (const [i, g] of module("WafflePCBDraw").dimensionPrimitives(item, {units: ctx.project.units}).entries())
             graphic(ctx, g, ["dimension", String(i)]);
       } else graphic(ctx, item, []);
-      for (const opening of PCB.traceOpenings(item, item.layer)) {
+      for (const opening of L.traceOpenings(item, item.layer)) {
         const role = opening.layer.endsWith(" mask") ? "mask" : "paste";
         if (opening.fill) {
           curves().artworkInk(opening, opening.width, (ink, part) => ctx.emit(part === "outline" ? ["stroke"] : [], role, opening.layer, ink));
@@ -914,7 +914,7 @@ globalThis.WaffleResolvedGeometry = (() => {
     if (!item) return layer === "Outline" || geometry.copper?.regions.some(pour => placed(pour.layer) === layer);
     if (item.kind === "track" || item.kind === "graphic" && !item.dimension) {
       const face = item.layer || "Top";
-      return placed(face) === layer || module("WafflePCBAppearance").traceOpenings(item, face)
+      return placed(face) === layer || module("WaffleResolvedLand").traceOpenings(item, face)
         .some(film => placed(film.layer) === layer);
     }
     if (item.kind === "label") return placed(WaffleLayers.boardLayer(item)) === layer;

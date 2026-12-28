@@ -1,12 +1,12 @@
 "use strict";
 
-if (!globalThis.WaffleResolvedLand && typeof require === "function") require("../../packages/pcb-editing/pcb-appearance.js");
+if (!globalThis.WaffleResolvedLand && typeof require === "function") require("./resolved-land.js");
 if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("./resolved-geometry-curves.js");
 if (!globalThis.WaffleNetTies && typeof require === "function") require("../model/net-ties.js");
 
 // Exact physical aperture and process offsets, loaded for measurement and output.
 globalThis.WaffleLandContours=(()=>{
-  const PCB=WafflePCBAppearance;
+  const L=WaffleResolvedLand;
   const line=(a,b)=>({kind:"line",a,b});
   const arc=(center,radius,start,sweep)=>({kind:"arc",center,radius,start,sweep});
   function aperture(g){
@@ -27,7 +27,7 @@ globalThis.WaffleLandContours=(()=>{
         }
       }
     }else{
-      const poly=WafflePCBAppearance.padPolygon(g);
+      const poly=L.padPolygon(g);
       outer=poly.map((pt,i)=>line(pt,poly[(i+1)%poly.length]));
     }
     return [{outer,holes:[]}];
@@ -62,7 +62,7 @@ globalThis.WaffleLandContours=(()=>{
     // An unplated hole's land is copper of its pad's net too (connectivity.js, the DRC), so tracks reach
     // it and silk meets it like any land; none where the drill takes the whole land.
     const keys = via && !copper.here(p, part) ? (all && (p.fromLayer != null || p.toLayer != null || p.backdrill || p.stackMode && p.stackMode !== "simple")
-      ? copper() : [layer]) : PCB.padPlanes(p, layer, copper, part), out = [];
+      ? copper() : [layer]) : L.padPlanes(p, layer, copper, part), out = [];
     for (const key of keys) {
       const land = L.geometry(p, key === "Multi" ? undefined : key, all ? keys : undefined);
       if (land && !land.holeOnly) out.push({...L.place(land, part), land, layer: key ?? layer, radius: L.radius(land)});
@@ -204,7 +204,7 @@ globalThis.WaffleLandContours=(()=>{
     fp.shapes.forEach((s,j) => {if (takes(s)) for (const ink of shapeInk(s)) if (there(ink)) inks.push({ink,shape:j});});
     (fp.pads || []).forEach((p,pad) => {
       const q = {...p,kind:p.kind === "via" ? "via" : "pad",w:p.w || p.diameter,h:p.h || p.diameter};
-      const bore = q.drill > 0 ? {core:PCB.padDrillCore(q,frame),radius:q.drill/2} : null;
+      const bore = q.drill > 0 ? {core:L.padDrillCore(q,frame),radius:q.drill/2} : null;
       for (const placed of placedCopper(q,frame,copper)) {
         const {core,r} = landCore(placed), ink = inked(placed.layer,[core],core.length > 2,r,bore);
         if (there(ink)) inks.push({ink,shape:-1,pad});

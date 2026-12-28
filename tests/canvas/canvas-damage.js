@@ -541,7 +541,7 @@ globalThis.waffleCanvasPourEpoch = function () {
       cases.push({name,...info});
       if (!pass) failures.push(name);
     };
-    const version = P.lod.version;
+    const lod = WafflePourPaint.lod, version = lod.version;
     const scenes = [["PCB stored rings",board,16,true], ["Schematic",sheet,4,false], ["PCB low LOD",board,4,false]];
     const states = scenes.map(([name,doc,k,flipped]) => {
       const scene = here(doc,k,flipped);
@@ -552,14 +552,14 @@ globalThis.waffleCanvasPourEpoch = function () {
     });
     const I = states[0].scene.view.internals(), keyOf = WaffleCanvasFast.keyOf;
     const overview = keyOf(I,board,defs,opts,[]);
-    const keyAt = P.lod.keyAt;
+    const keyAt = lod.keyAt;
     const withoutAccessor = () => {
-      try { delete P.lod.keyAt; return keyOf(I,board,defs,opts); }
-      finally { P.lod.keyAt = keyAt; }
+      try { delete lod.keyAt; return keyOf(I,board,defs,opts); }
+      finally { lod.keyAt = keyAt; }
     };
     const older = withoutAccessor();
-    for (let n=0; n<24 && jobs.length && P.lod.version===version; n++) jobs.shift()({timeRemaining:() => 12});
-    check("A real low-LOD pour finishes in idle", P.lod.version>version, {versionBefore:version,versionAfter:P.lod.version});
+    for (let n=0; n<24 && jobs.length && lod.version===version; n++) jobs.shift()({timeRemaining:() => 12});
+    check("A real low-LOD pour finishes in idle", lod.version>version, {versionBefore:version,versionAfter:lod.version});
     check("2D overview and older pour APIs keep the publication epoch", changed(overview,keyOf(I,board,defs,opts,[])) &&
       changed(older,withoutAccessor()), {});
     scenes.forEach(([name,doc,k,flipped], i) => {

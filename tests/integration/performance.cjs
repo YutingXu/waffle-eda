@@ -48,7 +48,7 @@ function checkSharedLibrary(){
 }
 function checkPouredConnections(){
   require("../../app/packages/connectivity/connectivity.js");
-  require("../../app/packages/pcb-pours/pcb-pours.js");
+  require("../../app/kernel/geometry/pcb-pours.js");
   require("../../app/packages/pcb-pours/polygon-pour.js");
   const p=A.project("Poured link"),d=p.documents[1],defs=new Map();
   d.items=["a","b"].map((id,n)=>({id,kind:"pad",layer:"Top",x:n*8,y:0,w:1,h:1,net:"N"}));

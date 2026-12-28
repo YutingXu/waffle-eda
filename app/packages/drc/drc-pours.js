@@ -4,11 +4,18 @@ if (typeof require === "function") {
   if (!globalThis.WaffleSpatial) require("../../kernel/model/spatial.js");
   if (!globalThis.WaffleSignals) require("../../kernel/model/signals.js");
   if (!globalThis.WaffleNetTies) require("../../kernel/model/net-ties.js");
-  if (!globalThis.WafflePCBPours) require("../pcb-pours/pcb-pours.js");
+  if (!globalThis.WafflePCBPours) require("../../kernel/geometry/pcb-pours.js");
   if (!globalThis.WaffleViaStack) require("../pcb-stackup/viastack.js");
   if (!globalThis.WaffleRooms) require("../pcb-editing/rooms.js");
   if (!globalThis.WaffleComponentClasses) require("../pcb-editing/component-classes.js");
   if (!globalThis.WafflePCBDraw) require("../pcb-editing/pcb-draw.js");
+  if (!globalThis.WaffleVectorize) require("../../shared/geometry-graphics/vectorize.js");
+  if (!globalThis.WaffleNoteFields) require("../../kernel/records/note-fields.js");
+  if (!globalThis.WaffleCalculationIntent) require("../calculations/calculation-intent.js");
+  if (!globalThis.WaffleCalculationCore) require("../calculations/calculation-core.js");
+  if (!globalThis.WaffleQueryFields) require("../query/query-fields.js");
+  if (!globalThis.WafflePCBText) require("../pcb-editing/pcb-text.js");
+  if (!globalThis.WafflePCBTextRich) require("../pcb-editing/pcb-text-rich.js");
   if (!globalThis.WaffleSchAppearance) require("../schematic-authoring/sch-appearance.js");
   if (!globalThis.WaffleRules) require("./rules.js");
   if (!globalThis.WaffleProjectRules) require("../../kernel/records/project-rules.js");
@@ -53,7 +60,7 @@ globalThis.WaffleDRCPours = (() => {
   // holds the Single "\" negation preference, by which the rules engine letters copper text in the same whole check.
   const NEEDS = Object.freeze(["Waffle", "WaffleLayers", "WafflePackedBoard", "WaffleBase64", "WaffleCopper", "WaffleGeometry", "WaffleGeometryCurves", "WaffleSpatial", "WaffleBoardShape",
     "WaffleSignals", "WaffleNetTies", "WafflePCBPours", "WaffleStackup", "WaffleViaStack", "WaffleRooms", "WaffleComponentClasses", "WafflePCBAppearance", "WaffleResolvedLand", "WaffleLandContours",
-    "WafflePCBDraw", "WaffleSchAppearance", "WaffleDesignQueryRecord", "WaffleRules", "WaffleProjectRules"]);
+    "WafflePCBDraw", "WaffleStrokeFont", "WaffleVectorize", "WaffleNoteFields", "WaffleCalculationIntent", "WaffleCalculationCore", "WaffleQueryFields", "WafflePCBText", "WafflePCBTextRich", "WaffleSchAppearance", "WaffleDesignQueryRecord", "WaffleRules", "WaffleProjectRules"]);
   function loaded() {
     const absent = NEEDS.filter(name => !G[name]);
     if (absent.length) throw Error("Poured copper cannot be checked: " + absent.join(", ") + (absent.length > 1 ? " are" : " is") + " not loaded.");
@@ -426,17 +433,16 @@ globalThis.WaffleDRCPours = (() => {
     while (k < holes.length) out.push(holes[k++]);
     return out;
   }
-  function cleared(K, doc, defs, items) {
-    const g = K.extract(doc, defs, {planeHoles: true, copperOnly: true, ...(items && {items})});
+  function cleared(K, doc, defs, items, project) {
+    const g = K.extract(doc, defs, {planeHoles: true, silk: false, lists: false, project, ...(items && {items})});
     return ordered(g.copper, g.holes);
   }
-  // One item's, from a thread's feature table (WaffleRules.kit.featureTable), its copper text left out (this
-  // check does not measure poured copper against it); kept as long as the table's entry.
+  // One item's, from a thread's feature table (WaffleRules.kit.featureTable); kept as long as the table's entry.
   const CLEARED = new WeakMap();
   function clearedOf(doc, defs, item, features, project) {
     const e = features.of(doc, defs, item, project);
     let list = CLEARED.get(e);
-    if (!list) CLEARED.set(e, list = ordered(e.copper.some(f => f.kind === "text") ? e.copper.filter(f => f.kind !== "text") : e.copper, e.holes));
+    if (!list) CLEARED.set(e, list = ordered(e.copper, e.holes));
     return list;
   }
 
@@ -480,13 +486,13 @@ globalThis.WaffleDRCPours = (() => {
       while (byItem.has(key)) { key += "\u0000"; byItem.repeats = true; }
       byItem.set(key, F.map((f, seq) => {
         if (f.obj !== obj) { obj = f.obj; rank++; }
-        return {id, ref: key + "#" + rank, seq, f, net: f.ck === "hole" && f.plated === false ? null : f.net, span: f.span, box: f.box, ...(f.plated === false && {unplated: true})};
+        return {id, ref: key + "#" + rank, seq, f, net: f.ck === "hole" && f.plated === false ? null : f.net, span: f.span, box: f.box, ...(f.plated === false && {unplated: true}), ...(f.kind === "text" && {text: true})};
       }));
     };
     if (on.clearance || on.short) {
       if (features) for (const item of items || doc.items) { const F = clearedOf(doc, defs, item, features, project); if (F.length) add(item.id, F); }
       else {
-        const F = cleared(K, doc, defs, items);
+        const F = cleared(K, doc, defs, items, project);
         for (let from = 0, to = 0; from < F.length; from = to) {
           while (to < F.length && F[to].id === F[from].id) to++;
           add(F[from].id, F.slice(from, to));
@@ -621,28 +627,30 @@ globalThis.WaffleDRCPours = (() => {
   // (links) that still holds. Gives {runOf: a contact's run, links: by object, {id, box, meets: what it touches}}.
   function tracer(K, doc, defs, ties) {
     const near = b => [b[0] - 2 * CONTACT, b[1] - 2 * CONTACT, b[2] + 2 * CONTACT, b[3] + 2 * CONTACT], within = (l, {span}) => l >= span[0] && l <= span[1];
-    const isCopper = rec => !rec.edge && !rec.f.keepout && rec.f.ck !== "hole", nodeOf = (rec, idx) => rec.unplated ? rec.ref + "@" + idx : rec.ref;
+    // Text letters share one ref for clearance deduplication, but each stroke or glyph conducts only where it touches another.
+    const isCopper = rec => !rec.edge && !rec.f.keepout && rec.f.ck !== "hole";
+    const nodeOf = (rec, idx) => rec.unplated ? rec.ref + "@" + idx : rec.text ? rec.ref + "#" + rec.seq : rec.ref;
     const nodeAt = ({region, rec}) => nodeOf(rec, K.copperIndex(region.layer));
     let layers = null;
-    function meeting(ref, idx, source) {
+    function meeting(ref, idx, seq, source) {
       layers ??= G.WaffleStackup.copperLayers(doc, defs).map(K.copperIndex);
-      const own = source.of(ref).filter(rec => isCopper(rec) && (!rec.unplated || within(idx, rec))), meets = new Map();
+      const own = source.of(ref).filter(rec => isCopper(rec) && (!rec.unplated || within(idx, rec)) && (seq == null || rec.seq === seq)), meets = new Map();
       for (const a of own) for (const b of source.near(near(a.box))) {
-        if (b.ref === ref || !isCopper(b) || ties && ties.skip(a.f, b.f)) continue;
+        if (b.ref === ref && (seq == null || b.seq === seq) || !isCopper(b) || ties && ties.skip(a.f, b.f)) continue;
         const on = layers.filter(l => within(l, a) && within(l, b) && (!a.unplated || l === idx));
         if (!on.length || K.pieceGap(a.f, b.f, 2 * CONTACT).d > CONTACT) continue;
-        for (const l of b.net || !b.unplated ? [on[0]] : on) meets.set(nodeOf(b, l), {node: nodeOf(b, l), ref: b.ref, idx: l, id: b.id, net: b.net, label: b.f.label});
+        for (const l of b.net || !b.unplated ? [on[0]] : on) meets.set(nodeOf(b, l), {node: nodeOf(b, l), ref: b.ref, idx: l, seq: b.text ? b.seq : null, id: b.id, net: b.net, label: b.f.label});
       }
-      return {id: own[0]?.id, box: near(around(own)), meets: [...meets.values()].sort((a, b) => a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : a.idx - b.idx)};
+      return {id: own[0]?.id, box: near(around(own)), meets: [...meets.values()].sort((a, b) => a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : (a.seq ?? -1) - (b.seq ?? -1) || a.idx - b.idx)};
     }
     return function* (touches, source, kept = new Map()) {
       const runs = new Map(), links = new Map();
       let work = 0;
       for (const e of touches) if (!runs.has(nodeAt(e))) {
-        const run = {nets: new Map()}, queue = [{node: nodeAt(e), ref: e.rec.ref, idx: K.copperIndex(e.region.layer)}];
+        const run = {nets: new Map()}, queue = [{node: nodeAt(e), ref: e.rec.ref, idx: K.copperIndex(e.region.layer), seq: e.rec.text ? e.rec.seq : null}];
         runs.set(queue[0].node, run);
-        for (const {node, ref, idx} of queue) {
-          const link = kept.get(node) || meeting(ref, idx, source);
+        for (const {node, ref, idx, seq} of queue) {
+          const link = kept.get(node) || meeting(ref, idx, seq, source);
           links.set(node, link);
           for (const m of link.meets) {
             if (m.net) { if (!run.nets.has(m.net)) run.nets.set(m.net, {id: m.id, label: m.label, loose: NONE}); }
@@ -879,7 +887,7 @@ globalThis.WaffleDRCPours = (() => {
     if (waiting(C, on)) return done(0, {pending: true});
     const order = G.WaffleSpatial.boardOrder(doc).ranks();
     const check = checker(K, C, doc, defs, {regions, polygons, on, project: o.project, index: id => order.get(id) ?? -1});
-    const {checked, runOf} = regions.length && Object.values(on).some(Boolean) ? yield* check.all(records(K, doc, defs, on), facts) : {checked: 0};
+    const {checked, runOf} = regions.length && Object.values(on).some(Boolean) ? yield* check.all(records(K, doc, defs, on, null, null, o.project), facts) : {checked: 0};
     const found = check.findings(facts, runOf);
     // (batch DRC counts these with the rest of each rule's findings: drc.js)
     if (o.onViolation) found.forEach(v => o.onViolation(v)); else out = listed(found, o.limit);
@@ -912,10 +920,22 @@ globalThis.WaffleDRCPours = (() => {
   // and findings are ordered as steps() orders them: by their first violating region, then the first
   // grid cell of that region's scan holding the object, then the object's place on the board.
   // Each run has tables of its own for the copper it reads (edgeTable, reachOf), and none outlives it.
+  // Board items whose copper text shows a field of an edited item (WaffleNoteFields.shownNames), or any field after
+  // another document changed: their plotted ink can move with no edit of the item itself.
+  function fieldTexts(doc, S, env, holder) {
+    const F = G.WaffleNoteFields, E = G.WaffleEditSummary;
+    if (!F || !S || !E) return [];
+    const every = !!S.outside?.documents, names = new Set();
+    if (!every) for (const o of S.objects.values()) for (const side of [o.was, o.now]) if (side) for (const n of F.namesOf(side.item)) names.add(n);
+    if (!every && !names.size) return [];
+    const X = (holder.shown ??= E.index({keys: (item, doc, defs, add) => { for (const n of F.shownNames(item, defs, doc)) add(n); }, outside: o => o.library})).read(doc, env);
+    return [...new Set([...every ? X.lists.keys() : names].flatMap(n => X.get(n)).map(item => item.id))];
+  }
   function session() {
     // looks: the comparisons the last completed run made with boxes, edges and points, and of points in order, before
     // it measured a gap (tests).
     let st = null, looks = 0;
+    const holder = {};
     // Whether a box of the board's objects holds an object's copper; one it does not hold is asked of every query.
     // (To 1e-6 mm: a finding is short of its clearance by more than EPS, ten times that, so its box is found.)
     const holds = (b, recs) => !!b && recs.every(({box}) => b[0] - 1e-6 <= box[0] && b[1] - 1e-6 <= box[1] && b[2] + 1e-6 >= box[2] && b[3] + 1e-6 >= box[3]);
@@ -1027,9 +1047,10 @@ globalThis.WaffleDRCPours = (() => {
           if (!list) made.set(id, list = item && records(K, doc, defs, on, [item], o.features, o.project).get(id) || []);
           return list;
         };
-        // (An unedited item a scope let in or out has the copper objects it had: they are checked again.)
-        for (const id of ids) for (const rec of recordsOf(id, changes.items?.get(id) || null)) refs.add(rec.ref);
-        for (const id of named) if (!ids.has(id)) for (const rec of recordsOf(id)) refs.add(rec.ref);
+        // (An unedited item a scope let in or out, or a text whose shown field changed, is re-checked against every region.)
+        const shown = fieldTexts(doc, S, env, holder), touched = shown.length ? new Set([...ids, ...shown]) : ids;
+        for (const id of touched) for (const rec of recordsOf(id, changes.items?.get(id) ?? order.get(id) ?? null)) refs.add(rec.ref);
+        for (const id of named) if (!touched.has(id)) for (const rec of recordsOf(id)) refs.add(rec.ref);
         const board = o.board || st.own;
         // (found: the items with every object found by an earlier box, of a Repour All's many)
         const found = new Set();
@@ -1076,18 +1097,18 @@ globalThis.WaffleDRCPours = (() => {
           if (!before.has(r)) check.outside(r, facts);
           if ((find || compared.length) && (yield* check.region(r, find, compared, facts, false))) checked++;
         }
-        for (const e of st.facts) if (!ids.has(e.rec.id) && !refs.has(e.rec.ref) && !(again.has(e.rec.ref) && replaced.has(e.region.polygon)) &&
+        for (const e of st.facts) if (!touched.has(e.rec.id) && !refs.has(e.rec.ref) && !(again.has(e.rec.ref) && replaced.has(e.region.polygon)) &&
           check.places.has(e.region) && (!e.rec.other || check.places.has(e.rec.other))) facts.push(e);
         // The contacts of copper of no net stand where neither side was edited and nothing edited is near. (An edited
         // object is found where it is now: the board's boxes of a session of its own are brought up to date below.)
-        const edited = G.WaffleSpatial.create([...ids].flatMap(id => made.get(id)), rec => rec.box, check.cell);
-        const stand = [...st.links].filter(([, {id, box, meets}]) => !ids.has(id) && !meets.some(m => ids.has(m.id)) && !edited.query(box).length);
+        const edited = G.WaffleSpatial.create([...touched].flatMap(id => made.get(id)), rec => rec.box, check.cell);
+        const stand = [...st.links].filter(([, {id, box, meets}]) => !touched.has(id) && !meets.some(m => touched.has(m.id)) && !edited.query(box).length);
         ({runOf, links} = yield* check.joined(facts, {of: ref => recordsOf(itemOf(ref)).filter(rec => rec.ref === ref),
           near: box => [...new Set([...board.near(box), ...st.loose].flatMap(id => recordsOf(id)).filter(rec => G.WaffleSpatial.overlaps(rec.box, box)).concat(edited.query(box)))]}, new Map(stand)));
         // Commit (no yield from here on): the edited objects' boxes, findings in steps() order.
         const {loose} = st;
         if (!o.board) own = st.own;
-        for (const id of ids) {
+        for (const id of touched) {
           const list = made.get(id);
           own?.set(id, list.length ? around(list) : undefined);
           if (list.length && !holds(board.box(id), list)) loose.add(id);

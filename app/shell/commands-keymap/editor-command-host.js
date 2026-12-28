@@ -211,6 +211,8 @@
   async function dispatch(descriptor, spec, args, options) {
     const host = G.WaffleNavHost, source = options.source ?? "editor", feature = descriptor.feature;
     if (!host || !["editor","macro","extension"].includes(source)) unsupported("Butter editor commands are unavailable.");
+    const editorDesign = source === "editor" && (spec.kind === "edit" || spec.kind === "output" || feature === "query");
+    if (editorDesign) host.putMoveBack?.();
     const PS = G.WaffleProjectSession, project = host.project(), revision = host.revision(), authored = PS.authoredRevision(host), documentId = host.currentId(), selection = host.selection();
     const workspace = host.fileSession?.() ?? project;
     const allowWrite = options.grant === writeGrant && source === "editor";
@@ -218,9 +220,10 @@
     await load(descriptor, spec);
     if (!enabled(feature)) throw Object.assign(Error("This Butter feature is disabled."), {code:"butter_disabled"});
     const sameWorkspace = () => enabled(feature) && workspace === (host.fileSession?.() ?? host.project());
-    // What an extension's command read during a move may have been taken back since. (move-end says whether it changed the design.)
+    // What an extension or user edit/output command read during a move may have been taken back since. (move-end says whether it changed the design.)
     let moved = false;
-    const midMove = () => moved || source === "extension" && !!host.drag?.()?.before;
+    const guarded = source === "extension" || editorDesign;
+    const midMove = () => moved || guarded && !!host.drag?.()?.before;
     const current = () => {
       if (!sameWorkspace()) return false;
       if (spec.workspaceRead === true) return true;
@@ -249,7 +252,7 @@
         project:input.project ?? project,documentId:input.documentId ?? documentId,selection:input.selection ?? selection,
         revision,signal,isCurrent:() => current() && enabled(target.feature)}, B.requireSuccess);
     }
-    const off = source === "extension" && host.on?.("move-end", changed => { moved ||= changed; });
+    const off = guarded && host.on?.("move-end", changed => { moved ||= changed; });
     const run = () => B.invoke(feature, spec, args, {source, project, revision, mode, allowWrite, scope:workspace, isCurrent:current,
       signal, plan:planCommand,
       documentId, selection}, async (receipt, {ops, file, commit}) => {

@@ -204,7 +204,7 @@ globalThis.WaffleSavedViews = (() => {
     const controller = new AbortController(), stop = () => {
       if (context.signal?.aborted) controller.abort();
     };
-    const dispose = ["change","document","replace","selection"].map(event => host.on(event, stop));
+    const dispose = ["change","document","replace","selection","move-preview","move-end"].map(event => host.on(event, stop));
     const off = {aborted: false}, check = G.WaffleProjectSession.exportCheck(() => !controller.signal.aborted, {signal: off});
     if (options.feature) dispose.push(G.WafflePrefs.on("butter." + options.feature, ({value}) => { off.aborted = value !== true; stop(); }));
     try {

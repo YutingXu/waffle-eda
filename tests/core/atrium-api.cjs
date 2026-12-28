@@ -300,7 +300,7 @@ assert.throws(()=>api.route(),/unavailable/);
 const drc=api.drc();assert.ok(Array.isArray(drc.violations));assert.ok(Number.isFinite(drc.total));
 { // Without the DRC panel's module too, the check reads poured copper.
   assert.equal(globalThis.WaffleDRC,undefined);
-  for(const m of ["pcb-pours/pcb-pours","drc/drc-pours"])require("../../app/packages/"+m+".js");
+  for(const m of ["kernel/geometry/pcb-pours","packages/drc/drc-pours"])require("../../app/"+m+".js");
   const p=A.clone(base),d=p.documents.find(d=>d.kind==="pcb"),[x,y]=track.points[0];
   d.sourcePourSignature="0".repeat(16);
   d.pcbDrawing={annotations:{},...d.pcbDrawing,pours:[WafflePCBPours.region([[[x-1,y-1],[x+1,y-1],[x+1,y+1],[x-1,y+1]]],track.layer,"POURED",{})]};

@@ -324,11 +324,7 @@ globalThis.WafflePCBDrawUI = (() => {
     const S = globalThis.WaffleBoardShape, E = globalThis.WaffleBoardShapeEditing;
     if (!S || !next) return null;
     if (ci != null && ci >= 0 && E?.cutoutProblem) return E.cutoutProblem(before, next.cutouts?.[ci], ci);
-    if (!next.contour?.length || !(Math.abs(S.signedArea(next.contour)) >= 1e-9)) return "The board outline encloses no area.";
-    const cross = S.crossingProblem(next, next.contour);
-    if (cross) return cross;
-    const pre = new Set(S.misplacedCutouts(before));
-    return S.misplacedCutouts(next).some(i => !pre.has(i)) ? "A cutout would end up outside the board or inside another cutout." : null;
+    return S.outlineProblem(before, next);
   }
   // Rooms: the Bind to choice (Tab properties), else the components selected when the tool started, else
   // (WaffleRooms.add) the components whose origin lies inside the shape.

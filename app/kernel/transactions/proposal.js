@@ -196,6 +196,8 @@ globalThis.WaffleProposal = (() => {
       if (!own(o, k)) { if (!own(op, "after")) return; o[k] = {}; }
       // Guards only cover plain-object paths, so never write through a list.
       if (!plain(o[k])) fail("The proposal edits inside a list, which is not allowed.");
+      // A board shape changes as a new object: its cutouts are known by it (WaffleBoardShape.holes).
+      if (k === "boardShape") o[k] = {...o[k]};
       o = o[k];
     }
     const k = path[path.length - 1];

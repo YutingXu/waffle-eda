@@ -234,6 +234,20 @@ module.exports = async function libraryEditors(browser) {
     assert.equal((await libraryState()).description, "Other edit");
     await page.evaluate(() => ed.dialog.close());
 
+    // A pad stack in Full has a row for each inner layer of the project's board, and its removed middle land stays removed.
+    await page.evaluate(() => {
+      const project = Waffle.clone(WaffleNavHost.project()), land = size => ({w: size, h: size, shape: "round"});
+      project.documents.find(d => d.kind === "pcb").stackup = {version: 1, layers: WaffleStackup.preset("6").layers};
+      window.fe = WaffleLibraryPanelUI.openFootprintEditor({project, info() {}}, null);
+      fe.change(() => { fe.draft.footprint.pads.push({number: "1", x: 0, y: 0, ...land(1.8), drill: .8, layer: "Multi", plated: true,
+        stackMode: "tmb", padStack: {Top: land(1.8), Mid: land(0), Bottom: land(1.8)}}); });
+      fe.select([0], []);
+    });
+    await editor.getByRole("combobox", {name: "Pad stack", exact: true}).selectOption("full");
+    assert.deepEqual(await page.evaluate(() => Object.entries(fe.draft.footprint.pads[0].padStack).map(([layer, row]) => [layer, row.w])),
+      [["Top", 1.8], ["Inner 1", 0], ["Inner 2", 0], ["Inner 3", 0], ["Inner 4", 0], ["Bottom", 1.8]]);
+    await page.evaluate(() => fe.dialog.close());
+
     // Save Footprint first. Resolving a conflict must keep both tabs' independent changes.
     await page.evaluate(() => {
       const h = WaffleNavHost, ctx = {currentProject: h.project, edit: h.edit, info: h.info};
