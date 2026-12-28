@@ -1446,7 +1446,7 @@ class Automation:
         T.extend(__import__("library_sources").tools(edit, page))  # library_sources, library_import (library_sources.py, app/packages/library/library-sources.js)
         __import__("authoring").tools(T, edit, author, page)  # authoring v2: find_parts, place_part, connect, netlists, multi_route
         __import__("mcad").tools(T, edit, page)  # ECAD-MCAD: mcad_status, import_mcad_changes, export_idx (mcad.py)
-        __import__("assembly").tools(T, edit, page)  # product assemblies: assembly_report, edit_assembly, release_assembly (assembly.py)
+        __import__("assembly").tools(T, edit, page, allow_write=self.allow_write)  # product assemblies: assembly_report, edit_assembly, release_assembly (assembly.py)
         T.extend(__import__("round_trip").tools())  # Altium/KiCad round-trip safety boundary
         T.extend(__import__("layout_transplant").tools(edit, plan_mode, OUTPUT))  # cross-project eval-kit layout block extract & transplant
         return {name: (description, props, required, kind) for name, description, props, required, kind in T}

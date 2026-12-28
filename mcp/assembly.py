@@ -140,7 +140,7 @@ def entry_schema():
         "wiring": S(64, minLength=1, description="accept_wiring: the wiring of this cable in assembly_report section cables.")}}
 
 
-def tools(T, edit, page):
+def tools(T, edit, page, allow_write=True):
     import automation as AU
     T.append(("assembly_report", "Report on a product made of boards of other Waffle projects, and of products that are made so. section: findings (default), tree, instances, interfaces, connections, cables (ribbons and FFCs), "
               "variants (what each variant of the product has of its own), quantities, outputs (PCB orders), clearance (boards with a position), before_release (what to release first, in order) or releases. "
@@ -166,13 +166,13 @@ def tools(T, edit, page):
               "each in its own project: before_release of dry_run says what and in which order. "
               "Every check must pass or have an override. dry_run writes nothing and returns the board orders and checks: ready means that nothing stops the release, complete that "
               "everything was checked and is in the files. The release is recorded in the product, which needs --allow-write." + AU.UNTRUSTED_NOTE,
-              dict(build=BUILD, dry_run=BOOL, revision=S(80, description="Revision label of the product."),
+              dict(build=BUILD, dry_run=BOOL if allow_write else {"enum": [True], "description": "Required without --allow-write."}, revision=S(80, description="Revision label of the product."),
                    freeze={"type": ["object", "boolean"], "additionalProperties": False, "properties": {"letter": S(80, minLength=1), "notes": S(4000)}, "description": "Also release the next revision of the product, as products that contain it need."},
                    notes=S(4000), date=AU.DATE,
                    jobs={"type": "object", "maxProperties": 1000, "additionalProperties": S(256, minLength=1), "description": "Output job set for a board order, by its key in dry_run."}, output_dir=AU.OUTPUT, source_sha256=AU.SHA,
                    overrides={"type": "array", "maxItems": 1000, "description": "Failed checks of dry_run to accept.", "items": {
                        "type": "object", "additionalProperties": False, "required": ["check", "reason"], "properties": {
-                           "check": S(512, minLength=1), "reason": S(500, minLength=3, pattern=r"\S")}}}), ["build"], "output"))
+                           "check": S(512, minLength=1), "reason": S(500, minLength=3, pattern=r"\S")}}}), ["build"] if allow_write else ["build", "dry_run"], "output"))
 
 
 # ---------------------------------------------------------------- children

@@ -623,7 +623,8 @@ class Assembly(Client, unittest.TestCase):
             chosen = self.call("release_assembly", {"build": 5, "dry_run": True, "jobs": {key: "JLCPCB order"}})
             self.assertEqual({j["name"]: j["jobSet"] for j in chosen["untrusted_design_text"]["jobs"]}, {"Host": "Generic fab + assembly", "Card": "JLCPCB order"})
             self.assertIn("orders no board", self.call("release_assembly", {"build": 5, "dry_run": True, "jobs": {"Card": "JLCPCB order"}}, error=True))
-            self.assertIn("--allow-write", self.call("release_assembly", {"build": 5}, error=True))
+            self.assertIn("dry_run", self.call("release_assembly", {"build": 5}, error=True))
+            self.assertIn("dry_run", self.call("release_assembly", {"build": 5, "dry_run": False}, error=True))
             self.assertFalse((self.root / "Product/Instrument-outputs").exists())
         with self.product("--allow-write"):
             made = self.call("release_assembly", {"build": 5, "date": "2026-12-26T12:00:00Z", "output_dir": "builds"})
