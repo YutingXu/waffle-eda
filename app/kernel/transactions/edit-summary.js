@@ -136,6 +136,39 @@ globalThis.WaffleEditSummary = (() => {
     return f(item, doc, defs, copper ?? G.WaffleLandContours?.copperLookup?.(doc, defs), lands);
   }
   const recorded = v => v === undefined ? null : typeof v === "string" ? (stats.parses++, JSON.parse(v)) : v.table ? {id: v.id, kind: "textframe"} : v;
+  function simpleText(s) {
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      if (c < 32 || c === 34 || c === 92 || (c >= 0xd800 && c <= 0xdfff)) return false;
+    }
+    return true;
+  }
+  // Extracts a provably top-level (depth-0) unescaped string "kind" without JSON.parse.
+  function kindIn(v) {
+    if (typeof v !== "string") return undefined;
+    let val = -1;
+    if (v.startsWith('{"kind":"')) val = 9;
+    else if (v.startsWith('{"id":"')) {
+      for (let i = 7; i < v.length; i++) {
+        const c = v.charCodeAt(i);
+        if (c === 92) return undefined;
+        if (c === 34) {
+          if (v.startsWith(',"kind":"', i + 1)) val = i + 10;
+          break;
+        }
+      }
+    }
+    if (val < 0) return undefined;
+    for (let j = val; j < v.length; j++) {
+      const c = v.charCodeAt(j);
+      if (c === 92) return undefined;
+      if (c === 34) {
+        const next = v.charCodeAt(j + 1);
+        return next === 44 || next === 125 ? v.slice(val, j) : undefined;
+      }
+    }
+    return undefined;
+  }
   // One side of an edit: an object at one journal position. Each fact is worked out on first read.
   //   rec    its recorded value there (WaffleJournal.recordedSides), when the journal has one
   //   live   the live object, for a side that is the object as it is now: it is read while
@@ -154,7 +187,13 @@ globalThis.WaffleEditSummary = (() => {
       stats.sides++;
     }
     get item() { return this._item ??= this._twin ? this._twin.item : this._live && (this._rec === undefined || this._env.current()) ? this._live : recorded(this._rec); }
-    get kind() { return this._kind ??= this._twin ? this._twin.kind : this.item.kind; }
+    get kind() {
+      if (this._kind === undefined) {
+        const k = this._twin ? this._twin.kind : (!this._item && !this._live && typeof this._rec === "string" ? kindIn(this._rec) : undefined);
+        this._kind = k !== undefined ? k : this.item.kind;
+      }
+      return this._kind;
+    }
     // A part's designator; false inside stands for an object that has none.
     get ref() { if (this._ref === undefined) { const i = this.item; this._ref = i.kind === "part" ? i.ref || "" : false; } return this._ref === false ? undefined : this._ref; }
     get nets() { return this._nets ??= this._twin ? this._twin.nets : netsOf(this.item); }
@@ -252,7 +291,20 @@ globalThis.WaffleEditSummary = (() => {
   // ---------------------------------------------------------------- the summary
   const memo = new WeakMap(), KEEP = 6;
   // The id a recorded value carries, without parsing it when it is the live object's.
-  const idIn = (v, id) => typeof v === "string" ? (v.includes('"id":"' + id + '"') ? id : recorded(v).id) : v.id;
+  function idIn(v, id) {
+    if (typeof v !== "string") return v.id;
+    if (v.startsWith('{"id":')) {
+      if (typeof id === "string" && simpleText(id)) {
+        const end = 7 + id.length, next = v.charCodeAt(end + 1);
+        if (v.charCodeAt(6) === 34 && v.startsWith(id, 7) && v.charCodeAt(end) === 34 && (next === 44 || next === 125)) return id;
+      } else if (id !== undefined) {
+        const q = JSON.stringify(id), next = v.charCodeAt(6 + q.length);
+        if (v.startsWith(q, 6) && (next === 44 || next === 125)) return id;
+      }
+      return recorded(v).id;
+    }
+    return recorded(v).id;
+  }
   function of(doc, from, env = {}) {
     const store = env.store || G.WaffleJournal;
     if (!store?.recordedSides || !doc) return null;
@@ -506,23 +558,55 @@ globalThis.WaffleEditSummary = (() => {
       // from one object to another never leaves the tally on the way. A part counted under what it
       // read then is taken out with the keys it was counted under, not read again.
       if (!byDefinition) {
-        for (const o of S.objects.values()) if (o.now) spec.keys(o.now.item, doc, defs, inc);
-        for (const o of S.objects.values()) if (o.was) spec.keys(o.was.item, doc, defs, dec);
         if (st.members) {
-          for (const o of S.objects.values()) if (o.was) spec.keys(o.was.item, doc, defs, k => leave(st.members, k, o.was.id));
-          for (const o of S.objects.values()) if (o.now) spec.keys(o.now.item, doc, defs, k => join(st.members, k, o.now.id));
+          // Track [item, keys] per member id (st.byId) so edits of objects without keys (e.g. moving 5,000 tracks/vias
+          // on a board with few or no teardrops/dimensions) never JSON.parse o.was.item, while still detecting twin-id
+          // collisions between keyed and unkeyed objects.
+          // Increment new keys before decrementing old ones so a key moving between objects never leaves counts.
+          const nextKeys = [];
+          for (const o of S.objects.values()) if (o.now) {
+            const item = o.live || o.now.item;
+            if (!o.was && st.byId.has(o.now.id)) return null;
+            let added = null;
+            spec.keys(item, doc, defs, key => { inc(key); if (added === null) added = [key]; else added.push(key); });
+            if (added) nextKeys.push([o.now.id, item, added]);
+          }
+          if (st.byId.size) for (const o of S.objects.values()) if (o.was) {
+            const prev = st.byId.get(o.was.id);
+            if (!prev) continue;
+            const [oldItem, oldKeys] = prev;
+            if (o.now) {
+              const wasItem = o.left || o.live;
+              if (!wasItem || oldItem !== wasItem) return null;
+            } else if (store?.placeOf ? store.placeOf(doc, oldItem) >= 0 && oldItem.id === o.was.id : (doc.items || []).some(x => x === oldItem && x.id === o.was.id)) {
+              return null;
+            }
+            for (let k = 0; k < oldKeys.length; k++) { const key = oldKeys[k]; dec(key); leave(st.members, key, o.was.id); }
+            st.byId.delete(o.was.id);
+          }
+          for (let i = 0; i < nextKeys.length; i++) {
+            const [nowId, item, added] = nextKeys[i];
+            if (st.byId.has(nowId)) return null;
+            st.byId.set(nowId, [item, added]);
+            for (let k = 0; k < added.length; k++) join(st.members, added[k], nowId);
+          }
+        } else {
+          const hadAny = counts.size > 0;
+          for (const o of S.objects.values()) if (o.now) spec.keys(o.live || o.now.item, doc, defs, inc);
+          if (hadAny) for (const o of S.objects.values()) if (o.was) spec.keys(o.was.item, doc, defs, dec);
         }
       } else {
         // (The parts kept are those on the board at the cursor: an id kept was a part's then.)
         const gone = [];
+        const hadAny = counts.size > 0;
         for (const o of S.objects.values()) if (o.was) {
           const was = st.parts.get(o.was.id);
           if (was) { gone.push(was); st.parts.delete(o.was.id); }
           else if (o.was.kind === "part") return null;
-          else gone.push(listed(o.was.item, doc, defs));
+          else if (hadAny) gone.push(listed(o.was.item, doc, defs));
         }
         for (const o of S.objects.values()) if (o.now) {
-          const item = o.now.item, now = listed(item, doc, defs);
+          const item = o.live || o.now.item, now = listed(item, doc, defs);
           for (const k of now) inc(k);
           if (item.kind === "part") { if (st.parts.has(item.id)) return null; keep(st, item, doc, defs, now); }
         }
@@ -549,11 +633,16 @@ globalThis.WaffleEditSummary = (() => {
       }
       stats.tallies++;
       const at = store ? cursor(doc, env) : null, counts = new Map(), members = spec.members && !byDefinition ? new Map() : null;
-      let id;
-      const add = members ? k => { counts.set(k, (counts.get(k) || 0) + 1); join(members, k, id); } : k => counts.set(k, (counts.get(k) || 0) + 1);
-      const next = {counts, members, version: (states.get(doc)?.version || 0) + 1, cursor: at, store, project, kept: !!at?.stamp, parts: byDefinition ? new Map() : null, mirrors: new Map()};
+      const byId = members ? new Map() : null, seen = members ? new Set() : null;
+      let id, curItem, itemKeys;
+      const add = members ? k => {
+        counts.set(k, (counts.get(k) || 0) + 1); join(members, k, id);
+        if (itemKeys === null) byId.set(id, [curItem, itemKeys = [k]]); else itemKeys.push(k);
+      } : k => counts.set(k, (counts.get(k) || 0) + 1);
+      const next = {counts, members, byId, version: (states.get(doc)?.version || 0) + 1, cursor: at, store, project, kept: !!at?.stamp, parts: byDefinition ? new Map() : null, mirrors: new Map()};
       for (const item of doc.items || []) {
-        id = item.id;
+        id = item.id; curItem = item; itemKeys = null;
+        if (seen) { if (seen.has(id)) next.kept = false; else seen.add(id); }
         if (!byDefinition || item.kind !== "part") { spec.keys(item, doc, defs, add); continue; }
         const keys = listed(item, doc, defs);
         for (const k of keys) add(k);
