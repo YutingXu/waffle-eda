@@ -221,15 +221,38 @@
   // and leaves more garbage than keeping them. A dense board with planes on many layers needs most of
   // this for one edit. Where the pours of an edit need more, the largest that fit are kept.
   const SESSION_BYTES = 320 * 1048576;
-  let solvers = null, solverStats = null;
-  function solverPool(P) {
+  let solvers = null, solverStats = null, nested = null;
+  // WebKit on file:// exposes Worker inside a Blob worker, but refuses to start nested Blob workers (onerror
+  // with no message). Probe once before handing a pour's solve to the nested pool.
+  function canNest() {
+    if (nested !== null) return nested;
+    if (typeof G.Worker !== "function" || typeof G.Blob !== "function" || !G.URL?.createObjectURL) return nested = Promise.resolve(false);
+    return nested = new Promise(resolve => {
+      let done = false, w = null, url = null;
+      const finish = ok => {
+        if (done) return; done = true; clearTimeout(timer);
+        try { w?.terminate(); } catch { /* silent: best-effort-cleanup */ }
+        if (url) try { G.URL.revokeObjectURL(url); } catch { /* silent: best-effort-cleanup */ }
+        resolve(ok);
+      };
+      const timer = setTimeout(() => finish(false), 1500);
+      try {
+        url = G.URL.createObjectURL(new G.Blob(["postMessage(0)"], {type: "text/javascript"}));
+        w = new G.Worker(url);
+        w.onmessage = () => finish(true);
+        w.onerror = e => { e?.preventDefault?.(); finish(false); };
+      } catch { /* silent: probe (nested Blob workers unavailable) */ finish(false); }
+    });
+  }
+  async function solverPool(P) {
     if (solvers !== null) return solvers || null;
     // The engine can come after this worker started (ensureServices): the next refill looks again.
     if (!G.WaffleEngine?.available) return null;
+    const cores = G.navigator?.hardwareConcurrency || 0, n = Math.min(SOLVERS, cores - 3);
+    if (n < 2 || !(await canNest())) { solvers = false; return null; }
+    if (solvers !== null) return solvers || null;
     solvers = false;
     try {
-      const cores = G.navigator?.hardwareConcurrency || 0, n = Math.min(SOLVERS, cores - 3);
-      if (n < 2 || typeof G.Worker !== "function" || typeof G.Blob !== "function" || !G.URL?.createObjectURL) return null;
       const source = P._internal.stickySolveSource?.();
       if (!source) return null;
       const url = G.URL.createObjectURL(new G.Blob([source], {type:"text/javascript"}));
@@ -511,7 +534,8 @@
     // A cancelled solve still advances the mirror's items. An incomplete area solve cannot
     // establish which sessions were updated, so the next job must use a full solve.
     area.dirtyBoxes = []; area.changedItems = new Set(); pending = specPending = null;
-    const pool = solverPool(P);
+    const pool = await solverPool(P);
+    if (cancelled.has(id)) { forget(); return; }
     const g = P._internal.liveWorkerSteps(doc, defs, {project, known, failed, area:useArea, ruleSet, probe:message.probe,
       mirrorSignatures:mirrorSignatures ??= new WeakMap(), boardText:boardText ??= {}, parallel:!!pool});
     // How many changed components were solved only around the change, and how many in full after trying.
