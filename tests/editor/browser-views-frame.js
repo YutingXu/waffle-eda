@@ -446,14 +446,15 @@ async function failingViews(browser) {
     await context.route(/^https?:/, route => route.abort());
     const page = await context.newPage(), errors = [];
     page.on("pageerror", error => errors.push(error.message));
-    // __step notes a step and fails the one named in __broken. (The editor keeps these three from its start.)
+    // __step notes a step and fails the one named in __broken. (The editor keeps these four from its start.)
     await page.addInitScript(() => {
       globalThis.__steps = new Set(); globalThis.__broken = null;
       globalThis.__step = name => { __steps.add(name); if (name === __broken) throw Error("broken: " + name); };
       globalThis.__tapped = (real, names) => Object.create(real, Object.fromEntries(Object.entries(names).filter(([k]) => typeof real[k] === "function").map(([k, name]) =>
         [k, {value(...a) { __step(name); return real[k](...a); }}])));
       const keep = (name, wrap) => { let held; Object.defineProperty(globalThis, name, {configurable: true, get: () => held, set(v) { held = wrap(v); }}); };
-      keep("WaffleUndoStore", v => __tapped(v, {recordLater: "journal", settleLater: "journal followed", prepareMark: "next mark"}));
+      keep("WaffleJournal", v => __tapped(v, {recordLater: "journal", settleLater: "journal followed"}));
+      keep("WaffleUndoStore", v => __tapped(v, {prepareMark: "next mark"}));
       keep("WaffleEditPipeline", v => ({create: (...a) => __tapped(v.create(...a), {supersede: "pipeline"})}));
       keep("WafflePaneHost", v => Object.create(v, {create: {value: (...a) => __tapped(v.create(...a), {validatePanes: "panes", syncSplit: "split"})}}));
     });

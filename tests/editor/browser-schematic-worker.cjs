@@ -418,7 +418,7 @@ async function eco(page, cdp) {
   }));
   // A record the journal commits without an editor revision still moves the worker mirror.
   const recorded = await page.evaluate(async () => {
-    const h = WaffleNavHost, p = h.project(), U = WaffleUndoStore, board = p.documents.find(d => d.kind === "pcb");
+    const h = WaffleNavHost, p = h.project(), U = WaffleJournal, board = p.documents.find(d => d.kind === "pcb");
     const revision = h.revision(), before = U.recordedVersion();
     p.library.find(d => d.id === "worker-board-resistor").footprint.name = "Recorded footprint";
     U.touch(p); U.sync(p);

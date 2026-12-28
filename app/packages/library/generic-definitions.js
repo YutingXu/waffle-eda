@@ -76,7 +76,7 @@ globalThis.WaffleGenericDefinitions = (() => {
   }
   // Inside an edit (the journal still holds the project as it was before it): the generic definitions
   // the edit took the last part from, removed from the library and returned. touched is the edit's
-  // hint (undo-store.js); the definitions the named objects were placed with before the edit are the
+  // hint (journal.js); the definitions the named objects were placed with before the edit are the
   // only ones that can have lost their last part, and the journal's parts-by-definition index tells
   // whether any part still uses one. An edit whose hint does not name its objects one by one takes the
   // definitions that had parts before it (the same index) and reads every placed part (what such an edit

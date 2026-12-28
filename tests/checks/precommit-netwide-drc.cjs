@@ -24,7 +24,7 @@ require("../../app/kernel/runtime/project-session.js");
 
 const A = globalThis.Waffle, R = globalThis.WaffleRules, D = globalThis.WaffleDRC;
 const O = globalThis.WaffleDRCOnline, V = globalThis.WaffleDRCView, K = globalThis.WaffleChecks;
-const M = globalThis.WaffleDRCMarkers, U = globalThis.WaffleUndoStore, W = globalThis.WaffleDRCWorker;
+const M = globalThis.WaffleDRCMarkers, U = globalThis.WaffleUndoStore, J = globalThis.WaffleJournal, W = globalThis.WaffleDRCWorker;
 const Q = globalThis.WaffleDesignQueryRecord.selector;
 
 let passed = 0;
@@ -116,7 +116,7 @@ const withClean = fn => {
 };
 const checkNow = doc => V.check({timeRemaining: () => 50}, doc, true);
 const startOnline = (host, doc, run = true) => { V.attach(host); V.setEnabled(true); if (run) return checkNow(doc); };
-const rec = (project, doc, items) => U.record(project, {doc, items: Array.isArray(items) ? items : [items]});
+const rec = (project, doc, items) => J.record(project, {doc, items: Array.isArray(items) ? items : [items]});
 const beginDrag = (host, drag) => { host.state.drag = drag; host.emit("move-intent", drag); };
 
 function withFakeAdaptive(fn, {enabled = true} = {}) {
@@ -176,12 +176,12 @@ test("pre-commit drag preview detects violations before commit, refreshes on mov
     ]
   }, R.create({clearance: 0.2}));
 
-  U.touch(project); U.sync(project);
+  J.touch(project); J.sync(project);
   const host = makeHost({project, doc, defs, selection: new Set(["t1"])});
   const initRes = startOnline(host, doc);
   assert.ok(initRes.violations.some(v => v.id === "far1" || v.otherId === "far1"), "far violation detected initially");
   assert.ok(!initRes.violations.some(v => v.id === "t1" || v.otherId === "t1"), "no initial violation near t1");
-  const committedHistoryLen = U.documentVersions(doc, project, true).seq;
+  const committedHistoryLen = J.documentVersions(doc, project, true).seq;
   const committedChecksBeforeDrag = K.violations({doc: doc.id, source: "drc"}).map(v => v.key + ":" + v.check).sort();
 
   const t1 = doc.items.find(i => i.id === "t1"), drag = {kind: "move", translation: {affected: [t1]}};
@@ -194,7 +194,7 @@ test("pre-commit drag preview detects violations before commit, refreshes on mov
   assert.ok(liveHits1.some(v => v.type === "short"), "pre-commit preview flags short at transient position");
   assert.ok(pv1.violations.some(v => v.id === "far1" || v.otherId === "far1"), "unaffected far violation stays visible");
   assert.ok(V.violations(doc.id).some(v => v.id === "t1" || v.otherId === "t1"), "view exposes transient markers pre-commit");
-  assert.equal(U.documentVersions(doc, project, true).seq, committedHistoryLen, "no undo journal step recorded during preview");
+  assert.equal(J.documentVersions(doc, project, true).seq, committedHistoryLen, "no undo journal step recorded during preview");
   assert.deepEqual(K.violations({doc: doc.id, source: "drc"}).map(v => v.key + ":" + v.check).sort(), committedChecksBeforeDrag, "WaffleChecks committed store untouched pre-commit");
 
   t1.points = [[0, 2.0], [10, 2.0]]; host.emit("move-preview", drag);
@@ -208,7 +208,7 @@ test("pre-commit drag preview detects violations before commit, refreshes on mov
   t1.points = [[0, 0], [10, 0]]; host.state.drag = null; host.emit("move-end");
   assert.ok(!V.violations(doc.id).some(v => (v.id === "t1" || v.otherId === "t1") && (v.type === "clearance" || v.type === "short")), "Esc cancel immediately clears transient markers");
   assert.ok(V.violations(doc.id).some(v => v.id === "far1" || v.otherId === "far1"), "Esc cancel keeps exact committed violations");
-  assert.equal(U.documentVersions(doc, project, true).seq, committedHistoryLen, "Esc cancel recorded 0 undo entries");
+  assert.equal(J.documentVersions(doc, project, true).seq, committedHistoryLen, "Esc cancel recorded 0 undo entries");
 
   beginDrag(host, drag);
   t1.points = [[0, 5.1], [10, 5.1]]; host.emit("move-preview", drag); V.previewDrag({doc});
@@ -255,7 +255,7 @@ test("adaptive onDragPause triggers preview without synchronous pointermove work
     id: "pcb_sens", name: "Sens", layers: 2, grid: 1, outline: [[-5, -5], [20, -5], [20, 20], [-5, 20]],
     items: [track("a1", "A", [[0, 0], [5, 0]], 0.2), track("a2", "B", [[0, 4], [5, 4]], 0.2)]
   }, R.create({clearance: 0.2}));
-  U.touch(project); U.sync(project);
+  J.touch(project); J.sync(project);
   const host = makeHost({project, doc, defs, selection: new Set(["a1"])});
   const previewTimers = () => [...fakeTimers.entries()].filter(([, t]) => t.ms === 120);
   const hasClr = () => V.violations(doc.id).some(v => v.type === "clearance" || v.type === "short");
@@ -360,7 +360,7 @@ test("WaffleDRC.checkNets matches WaffleDRC.batch across all net-wide rules and 
 test("incremental net-wide DRC via S.nets, WaffleDRCWorker, WaffleDRCView, and drc-net publication (plus waiver safety & checkNet)", async () => withClean(async () => {
   const {project, doc, defs, rules} = buildNetWideBoard();
   doc.drcWaivers = [{id: "w_cc", key: WaffleFindings.keyOf("layout.componentClearance", "Enc", ["p_smt"], "enc:box|flat"), check: "layout.componentClearance", holds: "always"}];
-  U.touch(project); U.sync(project);
+  J.touch(project); J.sync(project);
   const host = makeHost({project, doc, defs, selection: new Set(["t_lb"])});
   const fullBatch = () => D.batch(doc, defs, rules, {project, types: R.NET_SCOPED_TYPES}).violations;
   const pubNetWide = () => K.violations({doc: doc.id, source: "drc-net"}).map(v => v.raw);
@@ -392,9 +392,9 @@ test("incremental net-wide DRC via S.nets, WaffleDRCWorker, WaffleDRCView, and d
   assert.ok(actionRes.nets.includes("LEN_BAD"), "drc-check-net command uses selected item's net LEN_BAD");
   assert.ok(actionRes.violations.some(v => v.type === "length"), "drc-check-net returns length violation");
 
-  const wrNet = await W.check(project, doc, defs, {operation: "nets", nets: ["VIA_BAD"], netWideOnly: true, budget: 30}, {reader: U});
+  const wrNet = await W.check(project, doc, defs, {operation: "nets", nets: ["VIA_BAD"], netWideOnly: true, budget: 30}, {reader: J});
   assert.ok(wrNet.result.violations.some(v => v.type === "viaCount"), "worker operation 'nets' evaluates net-wide rules");
-  const wrOnline = await W.check(project, doc, defs, {operation: "online", budget: 30, shorts: true}, {reader: U});
+  const wrOnline = await W.check(project, doc, defs, {operation: "online", budget: 30, shorts: true}, {reader: J});
   assert.deepEqual(sortSig(wrOnline.netWide), sortSig(fullBatch()), "worker 'online' returns netWide parity");
 }));
 
@@ -502,10 +502,10 @@ test("a short of poured copper is listed once after Manual DRC and after a check
     items: [globalThis.WafflePolygonPour.make(box, {id: "p_gnd", net: "GND", layer: "Top"}), track("t_x", "X", [[5, 5], [9, 5]]), track("t_y", "Y", [[7, 5], [7, 1]])]
   }, R.create({clearance: .2}));
   doc.pcbDrawing = {annotations: {}, pours: [globalThis.WafflePCBPours.region([box], "Top", "GND", {polygon: "p_gnd"})]};
-  U.touch(project); U.sync(project);
+  J.touch(project); J.sync(project);
   const host = makeHost({project, doc, defs});
   // The board worker's own check, in this thread; its reply is a copy, as from a worker.
-  await withHostedMock(async (d, defs, project, still, o) => structuredClone(await W.check(project, d, defs, {preferences: {}, ...o}, {reader: U})), async () => {
+  await withHostedMock(async (d, defs, project, still, o) => structuredClone(await W.check(project, d, defs, {preferences: {}, ...o}, {reader: J})), async () => {
     V.attach(host); V.setEnabled(true);
     const shorts = () => V.violations(doc.id).filter(v => v.type === "short").map(v => (v.poured ? "poured " : "") + v.subject.nets.join("+")).sort();
     const result = await V.run();
@@ -522,7 +522,7 @@ test("un-routed findings publish while the board worker has sent no net-wide lis
   const {project, doc, defs} = makeBoardProject("No net-wide list", [], {
     items: [track("t1", "OPEN", [[0, 0], [5, 0]]), track("t2", "OPEN", [[0, 10], [5, 10]])]
   }, R.create());
-  U.touch(project); U.sync(project);
+  J.touch(project); J.sync(project);
   const checks = globalThis.WaffleChecks;
   await withHostedMock(async () => ({violations: [], complete: true}), async () => {
     let shorts;
@@ -645,15 +645,15 @@ test("schematic-only edit invalidation, NET_SCOPED_TYPES recompile, netSubDocume
   sch.items.push({id: "w_sig", kind: "wire", points: [[0, 5], [10, 5]]}, nl1, {id: "w_sig2", kind: "wire", points: [[20, 5], [30, 5]]}, nl2);
   pcb.items.push(part("p1", "d_smd", "U1", 0, 0, {"1": "SIG"}), track("t_sig", "SIG", [[0, 0], [5, 0]]));
   globalThis.WaffleSignals?.attach?.(proj);
-  A.validate(proj); R.store(pcb, proj, rules); U.touch(proj); U.sync(proj);
-  const defs = new Map(proj.library.map(d => [d.id, d])), eng = O.create(), c0 = U.changed(pcb, null);
-  const r0 = eng.update(pcb, defs, rules, {to: c0.seq, ids: c0.ids, items: c0.items, journal: U, batch: false}, {project: proj});
+  A.validate(proj); R.store(pcb, proj, rules); J.touch(proj); J.sync(proj);
+  const defs = new Map(proj.library.map(d => [d.id, d])), eng = O.create(), c0 = J.changed(pcb, null);
+  const r0 = eng.update(pcb, defs, rules, {to: c0.seq, ids: c0.ids, items: c0.items, journal: J, batch: false}, {project: proj});
   assert.equal((r0.netWide || []).some(v => v.type === "length"), false, "before schematic directive, SIG not in LongClass");
 
   nl1.netClass = "LongClass"; rec(proj, sch, nl1);
-  const chAfterSch = U.changed(pcb, eng.at());
+  const chAfterSch = J.changed(pcb, eng.at());
   assert.equal(chAfterSch.ids.size, 0, "PCB dirty items empty after schematic-only edit");
-  const r1 = eng.update(pcb, defs, rules, {from: eng.at(), to: chAfterSch.seq, ids: chAfterSch.ids, items: chAfterSch.items, journal: U, batch: false}, {project: proj});
+  const r1 = eng.update(pcb, defs, rules, {from: eng.at(), to: chAfterSch.seq, ids: chAfterSch.ids, items: chAfterSch.items, journal: J, batch: false}, {project: proj});
   assert.ok((r1.netWide || []).some(v => v.type === "length" && v.net === "SIG"), "schematic-only edit rebuilds state.compiled and emits length finding on SIG");
 
   startOnline(makeHost({project: proj, doc: pcb, defs}), pcb);
@@ -677,15 +677,15 @@ test("schematic-only edit invalidation, NET_SCOPED_TYPES recompile, netSubDocume
   globalThis.window = {document: {}};
   globalThis.WaffleLivePourClient = {check: (d, defs, project, still, options) => { sent = options.version; return new Promise(() => {}); }};
   try { V.check(undefined, pcb, false); } finally { globalThis.window = win; globalThis.WaffleLivePourClient = client; }
-  assert.equal(sent?.others, U.documentVersions(pcb, proj, true).others, "the worker request carries the journal's others");
+  assert.equal(sent?.others, J.documentVersions(pcb, proj, true).others, "the worker request carries the journal's others");
   // An engine seeded by Manual DRC (seed) knows what its rules read outside the board as a full pass does:
   // a schematic wire after it is checked incrementally, not as "other document changed".
   const seeded = O.create();
-  seeded.seed(pcb, defs, rules, [], U.changed(pcb, null).seq, undefined, undefined, undefined, proj, {journal: U, ordered: true});
+  seeded.seed(pcb, defs, rules, [], J.changed(pcb, null).seq, undefined, undefined, undefined, proj, {journal: J, ordered: true});
   const loose2 = {id: "w_loose2", kind: "wire", points: [[40, 44], [50, 44]]};
   sch.items.push(loose2); rec(proj, sch, loose2);
-  const afterSeed = U.changed(pcb, seeded.at());
-  const rSeed = seeded.update(pcb, defs, rules, {from: seeded.at(), to: afterSeed.seq, ids: afterSeed.ids, items: afterSeed.items, journal: U, batch: false}, {project: proj});
+  const afterSeed = J.changed(pcb, seeded.at());
+  const rSeed = seeded.update(pcb, defs, rules, {from: seeded.at(), to: afterSeed.seq, ids: afterSeed.ids, items: afterSeed.items, journal: J, batch: false}, {project: proj});
   assert.notEqual(rSeed.mode, "full", "a schematic wire after a seed is no full pass: " + rSeed.why);
 
   const rulesComp = R.create();
@@ -693,13 +693,13 @@ test("schematic-only edit invalidation, NET_SCOPED_TYPES recompile, netSubDocume
   const proj2 = makeBoardProject("ScopedNetRecompile", [padDef], {
     items: [part("p1", "d_smd", "U1", 0, 0, {"1": "S1"}), track("t_s1", "S1", [[0, 0], [8, 0]]), via("v_s1", "S1", 8, 0)]
   }, rulesComp);
-  U.touch(proj2.project); U.sync(proj2.project);
-  const eng2 = O.create(), sc0 = U.changed(proj2.doc, null);
-  const e0 = eng2.update(proj2.doc, proj2.defs, proj2.rules, {to: sc0.seq, ids: sc0.ids, items: sc0.items, journal: U, batch: false}, {project: proj2.project});
+  J.touch(proj2.project); J.sync(proj2.project);
+  const eng2 = O.create(), sc0 = J.changed(proj2.doc, null);
+  const e0 = eng2.update(proj2.doc, proj2.defs, proj2.rules, {to: sc0.seq, ids: sc0.ids, items: sc0.items, journal: J, batch: false}, {project: proj2.project});
   assert.equal((e0.netWide || []).some(v => v.type === "smtToPlane"), false, "U1 not matched by CompSmt");
-  proj2.doc.items[0].ref = "U2"; U.record(proj2.project, {doc: proj2.doc, items: [proj2.doc.items[0]]});
-  const sc1 = U.changed(proj2.doc, eng2.at());
-  const e1 = eng2.update(proj2.doc, proj2.defs, proj2.rules, {from: eng2.at(), to: sc1.seq, ids: sc1.ids, items: sc1.items, journal: U, batch: false}, {project: proj2.project});
+  proj2.doc.items[0].ref = "U2"; J.record(proj2.project, {doc: proj2.doc, items: [proj2.doc.items[0]]});
+  const sc1 = J.changed(proj2.doc, eng2.at());
+  const e1 = eng2.update(proj2.doc, proj2.defs, proj2.rules, {from: eng2.at(), to: sc1.seq, ids: sc1.ids, items: sc1.items, journal: J, batch: false}, {project: proj2.project});
   assert.ok((e1.netWide || []).some(v => v.type === "smtToPlane" && v.net === "S1"), "NET_SCOPED_TYPES recompiles state.compiled on component edit and triggers smtToPlane violation");
 
   const twoPadDef = makeTwoPadDef();
@@ -769,7 +769,7 @@ test("a waived finding marked beside the drag stays waived, however far its obje
   const {project, doc, defs} = makeBoardProject("WaivedDrag", [], {items: [
     {id: "line", kind: "graphic", layer: "Silk", width: .15, points: [[20.1, -1], [20.1, 1]]}, {id: "wide", kind: "pad", layer: "Top", number: "1", net: "N", x: 0, y: 0, w: 40, h: 4, shape: "rect"}, {id: "by", kind: "pad", layer: "Top", number: "2", net: "N", x: 0, y: 9, w: .4, h: .4, shape: "rect"}
   ]}, R.create({clearance: .2}));
-  U.touch(project); U.sync(project);
+  J.touch(project); J.sync(project);
   const host = makeHost({project, doc, defs, selection: new Set(["by"])}), found = startOnline(host, doc).violations.find(v => v.type === "silkToMask");
   assert.deepEqual([found.id, found.otherId, found.otherAt], ["line", "wide", [0, 0]]);
   WaffleDRCWaivers.add(doc, found); V.refresh();
@@ -793,7 +793,7 @@ test("Array host.selection() works for pre-translation multi-item dragItems and 
   const {project, doc, defs} = makeBoardProject("ArraySel", [makePadDef()], {
     items: [track("s1", "SEL_A", [[0, 0], [5, 0]]), track("s2", "SEL_B", [[20, 0], [25, 0]]), track("obs", "OBS", [[20, 5], [25, 5]])]
   }, r);
-  U.touch(project); U.sync(project);
+  J.touch(project); J.sync(project);
   // Editor returns Array from host.selection()!
   const host = makeHost({project, doc, defs, selection: ["s1", "s2"]});
   startOnline(host, doc);
@@ -825,7 +825,7 @@ test("preview uses opts.query without scanning doc.items, reuses field:layer com
     track("t_far", "FAR", [[50, 50], [60, 50]], 0.1) // width violation on untouched track
   ];
   const {project, doc, defs} = makeBoardProject("FastPreview", [makePadDef()], {items}, rules);
-  U.touch(project); U.sync(project);
+  J.touch(project); J.sync(project);
 
   // 1. field:layer rule stays drag-proof & opts.query avoids doc.items scan; netIndex avoids diff-pair filter scan!
   const compiled = R.compiled(doc, {defs, project});
@@ -860,7 +860,7 @@ test("preview uses opts.query without scanning doc.items, reuses field:layer com
   startOnline(host, doc);
   if (globalThis.WaffleWaivers) {
     WaffleWaivers.waive(project, WaffleDRCFindings.fromDRC({type: "width", id: "t_far", actual: 0.1, required: 0.2}, doc), {doc, holds: "always"});
-    U.sync(project); checkNow(doc);
+    J.sync(project); checkNow(doc);
     const splitLengths = [], origWaivers = globalThis.WaffleDRCWaivers;
     globalThis.WaffleDRCWaivers = {...origWaivers, split: (d, list) => { splitLengths.push(list.length); return origWaivers.split(d, list); }};
     try {
@@ -876,7 +876,7 @@ test("preview uses opts.query without scanning doc.items, reuses field:layer com
   const pDef = makePadDef();
   const mDoc = {kind: "pcb", id: "pcb_m_cache", name: "MCache", items: [part("mp1", "d_smd", "U1", 10, 10, {"1": "N1"}), track("mt1", "N2", [[0, 0], [5, 0]])], notes: []};
   const mProj = {library: [pDef], documents: [mDoc]}, mLib = new Map([[pDef.id, pDef]]);
-  U.reset(); U.record(mProj);
+  U.reset(); J.record(mProj);
   const mList = [{type: "clearance", id: "mp1", at: [10, 10]}, {type: "width", id: "mt1", at: [1, 0]}];
   const origPins = A.pins;
   let pinCalls = 0;

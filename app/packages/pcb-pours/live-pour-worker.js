@@ -6,7 +6,7 @@
   let project, board, defs, positions, area, carried, jobs = 0, order = 0, components = new Map(), scopes = null, pending, specPending = null, lastRow, previousCopper, incoming, mirrorSignatures, boardText, busy = false, running = 0, ready = false, engineTried = false;
   // DRC: the journal position where the board edits not yet read by the online engine begin.
   let changesFrom = null;
-  // Mirror journal, as WaffleEditSummary reads one (undo-store.js recordedSides, recordedChanges,
+  // Mirror journal, as WaffleEditSummary reads one (journal.js recordedSides, recordedChanges,
   // documentVersions, onlyRecordedItemUpdates): every replaced, removed or added row in order, each
   // with the row it replaced. A mirror row is never edited in place, so the replaced row is its own
   // value as it was. Each reader (the compiled rules, query indexes, signals, online DRC, the pour
@@ -28,12 +28,12 @@
   // The board's own fields as rules read them (drc-view.js outerOf): less the meander records no rule
   // reads; the imported-copper flag stays counted, as the pours read it.
   const ruleOuter = v => v.outer - (v.meanders || 0);
-  const journal = {
+  if (!G.WaffleFixedJournal) importScripts("../../kernel/journal/fixed-journal.js");
+  const journal = G.WaffleFixedJournal({
     root: () => project,
     outer: () => versions ? outerVer + "/" + [versions.floor, ruleOuter(versions), versions.project, versions.parameters, versions.library, versions.others ?? ""].join("/") : outerVer,
     libraryVersion: () => versions?.library ?? libVer,
     changed: (doc, since, limit) => journal.recordedChanges(doc, since, limit),
-    changedSides: (doc, since, limit) => journal.recordedSides(doc, since, limit),
     recordedChanges(doc, since, limit = 2000) {
       if (!mirrored(doc)) return {seq:null, ids:null, items:null};
       if (since == null || since < floor || since > position) return {seq:position, ids:null, items:null};
@@ -61,7 +61,7 @@
       }
       return {seq:position, sides};
     },
-    // As the undo store's: the rows added at the end of the list since a position, when every other row
+    // As the editor's journal: the rows added at the end of the list since a position, when every other row
     // kept its place (rows replaced in place or removed); null when one was put in the middle or taken
     // out and put back.
     orderedItemChanges(doc, since, hasOld) {
@@ -104,8 +104,7 @@
         ? {seq:position, floor, items:meta.items, outer:doc === d ? meta.outer + outerVer : meta.outer, pours:meta.pours, project:projectVer, parameters:paramsVer, library}
         : null;
     }
-  };
-  if (!G.WaffleUndoStore) G.WaffleUndoStore = journal;
+  });
   function load() {
     if (ready || G.WaffleDRCWorker) return;
     importScripts("../../translator-worker-modules.js");
@@ -465,7 +464,7 @@
     const {id, known, failed, incremental} = message;
     letterText(message);ensureServices(message);
     versions = null;
-    if (message.rescope && (!G.WaffleEditSummary || G.WaffleUndoStore !== journal)) {
+    if (message.rescope && (!G.WaffleEditSummary || G.WaffleJournal !== journal)) {
       // Fallback when no edit summary journal is installed on this thread.
       project = {...project, documents:project.documents.slice()};
       const d = project.documents[board];
@@ -638,7 +637,7 @@
           letterText(m);
           versions = m.version ?? null;
           // Without an edit summary journal on this thread, give a delta its own item array.
-          if (ids.size && (!G.WaffleEditSummary || G.WaffleUndoStore !== journal)) doc.items = doc.items.slice();
+          if (ids.size && (!G.WaffleEditSummary || G.WaffleJournal !== journal)) doc.items = doc.items.slice();
           const items = new Map(), was = new Map();
           for (const id of ids) {
             const at = index(doc.items).get(id);

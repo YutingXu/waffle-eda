@@ -2,7 +2,7 @@
 // What follows an edit, stale teardrops and attached dimensions, found from what the edit names (settle in
 // app/kernel/model/board-edit.js): an index of what hangs off which object, kept by the
 // change summary (WaffleEditSummary.tally with members), and the journal's reading of what a declared
-// edit did to the item list before it is recorded (WaffleUndoStore.declaredItems).
+// edit did to the item list before it is recorded (WaffleJournal.declaredItems).
 // Seeded random edits run as the editor runs them (mark, edit and settle, checkpoint, record), undo
 // and redo among them. After each, the board must equal a copy of it that was settled by reading
 // every teardrop and dimension, an edit that names its objects must not make settle read the board, planning what
@@ -13,7 +13,7 @@ if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const m of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "zip", "fab-outputs", "connectivity", "rules", "router", "edit-selection",
   "smart-guides", "via-fence", "undo-store", "edit-summary", "pcb-edit", "pcb-draw", "teardrops"]) require(appFile(m + ".js"));
-const A = Waffle, B = WaffleBoardEdit, T = WaffleTeardrops, U = WaffleUndoStore, E = WaffleEditSummary, R = WaffleRules;
+const A = Waffle, B = WaffleBoardEdit, T = WaffleTeardrops, U = WaffleUndoStore, J = WaffleJournal, E = WaffleEditSummary, R = WaffleRules;
 const quick = process.argv.includes("--quick");
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
@@ -62,7 +62,7 @@ test("a dimension on another dimension goes along with it, wherever the two are 
     const chain = [on("d1", {id: "a"}, {id: "c"}), on("d2", {id: "d1", vertex: 1, at: [20, 12]}, {id: "e"}), on("d3", {id: "d2", vertex: 0, at: [20, 12]}, {id: "a"})];
     doc.items.push(via("a", 10, 10), via("c", 20, 12), via("e", 40, 40), ...(last ? chain.reverse() : chain));
     B.followDimensions(project);
-    U.reset(); U.touch(project); U.sync(project); B.recorded(doc, project, new Map());
+    U.reset(); J.touch(project); J.sync(project); B.recorded(doc, project, new Map());
     item("c").x = 25;
     const [got, how] = watch(() => B.settle(doc, project, defsOf(project), {touched: named ? [item("c")] : undefined}));
     assert.deepEqual([item("d1").points[1], item("d2").points[0], item("d3").points[0]], [[25, 12], [25, 12], [25, 12]]);
@@ -78,7 +78,7 @@ test("settle after an edit that names its objects leaves the board as a settle t
   for (let seed = 1; seed <= (quick ? 3 : 12); seed++) {
     const {r, project, doc} = make(seed), history = [], future = [];
     let uid = 0;
-    U.reset(); U.touch(project); U.sync(project);
+    U.reset(); J.touch(project); J.sync(project);
     const live = () => doc.items.filter(T.isTeardrop), of = k => doc.items.filter(i => i.kind === k), undone = [], redone = [], state = () => JSON.stringify(project);
     const hung = () => { const ids = new Set(live().flatMap(t => [t.teardropTrack, String(t.teardropAnchor).split(/[@:]/)[0]])); return doc.items.filter(i => ids.has(i.id)); };
     // Each edit is [name, what it does to a board (given by ids, so that a copy can replay it), the ids it
@@ -121,7 +121,7 @@ test("settle after an edit that names its objects leaves the board as a settle t
         to.push(state());
         assert.ok(U.jump(history, future, U.mark(project), name === "undo" ? -1 : 1), label);
         assert.deepEqual(JSON.parse(state()), JSON.parse(from.pop()), label + ": the edit and what followed it, in one step");
-        U.record(project);
+        J.record(project);
         B.recorded(doc, project, defsOf(project));
         continue;
       }
@@ -132,7 +132,7 @@ test("settle after an edit that names its objects leaves the board as a settle t
       undone.push(state()); redone.length = 0;
       const before = U.mark(project), defs = defsOf(project), was = new Map(doc.items.map(i => [i.id, i]));
       let touched, got, how;
-      U.duringEdit(() => {
+      J.duringEdit(() => {
         apply(doc, project);
         const items = ids && ids.map(id => doc.items.find(i => i.id === id) || was.get(id)).filter(Boolean);
         touched = !ids ? undefined : mode === "scope" ? [{doc, items}] : mode === "library" ? [{doc, items}, {library: true}] : mode === "field" ? [{doc, items, fields: ["stackup"]}] : items;
@@ -153,7 +153,7 @@ test("settle after an edit that names its objects leaves the board as a settle t
       seen[how]++; removed.n += got.teardrops.length;
       U.checkpoint(history, future, before, name);
       // As the editor records it: what the edit named and what followed it; what settle took away is found by the journal.
-      if (touched && mode === "scope") U.record(project, [...touched, {doc, items: got.followed}]); else if (touched && !mode) U.record(project, {doc, items: [...touched, ...got.followed]}); else U.record(project);
+      if (touched && mode === "scope") J.record(project, [...touched, {doc, items: got.followed}]); else if (touched && !mode) J.record(project, {doc, items: [...touched, ...got.followed]}); else J.record(project);
       B.recorded(doc, project, defs);
       // Now and then a change is recorded that the index is not told of (a teardrop added by another
       // hand, hanging off a track). The next settle must not answer from the index it has.
@@ -162,18 +162,18 @@ test("settle after an edit that names its objects leaves the board as a settle t
         if (t) {
           undone.push(state());
           const late = {...JSON.parse(JSON.stringify(t)), id: "late" + seed + "-" + k}, track = doc.items.find(i => i.id === t.teardropTrack);
-          doc.items.push(late); U.checkpoint(history, future, mark, "late"); U.record(project, {doc, items: [late]});
+          doc.items.push(late); U.checkpoint(history, future, mark, "late"); J.record(project, {doc, items: [late]});
           if (track) {
             const copy = JSON.parse(JSON.stringify(project)), copyDoc = boardOf(copy), move = d => { const o = d.items.find(x => x.id === track.id); o.points = o.points.map(q => [q[0] + 5, q[1] + 5]); };
             move(copyDoc);
             undone.push(state());
             const want = B.settle(copyDoc, copy, defsOf(copy)), before = U.mark(project);
             let got, how;
-            U.duringEdit(() => { move(doc); [got, how] = watch(() => B.settle(doc, project, defs, {touched: [track]})); });
+            J.duringEdit(() => { move(doc); [got, how] = watch(() => B.settle(doc, project, defs, {touched: [track]})); });
             assert.equal(how, "all", label + ": an index the journal has moved past is not used");
             assert.equal(JSON.stringify(doc.items), JSON.stringify(copyDoc.items), label + ": the board after a change the index was not told of");
             assert.deepEqual(got.teardrops, want.teardrops, label);
-            U.checkpoint(history, future, before, "after late"); U.record(project);
+            U.checkpoint(history, future, before, "after late"); J.record(project);
             unheard++;
           }
           B.recorded(doc, project, defs);
@@ -194,7 +194,7 @@ test("a board that changes outside an edit has its dimensions follow, told to th
     globalThis.ATRIUM_UNDO_VERIFY = "throw";
     for (let seed = 81; seed <= (quick ? 83 : 90); seed++) {
       const {r, project, doc} = make(seed), history = [], future = [];
-      U.reset(); U.touch(project); U.sync(project); B.recorded(doc, project, defsOf(project));
+      U.reset(); J.touch(project); J.sync(project); B.recorded(doc, project, defsOf(project));
       for (let k = 1; k <= (quick ? 40 : 100); k++) {
         const items = Array.from({length: 1 + Math.floor(r() * 3)}, () => pick(r, doc.items.filter(i => i.kind === "via" || i.kind === "part")));
         const move = d => { for (const i of items) d.items.find(x => x.id === i.id).x += 1.5; };
@@ -203,13 +203,13 @@ test("a board that changes outside an edit has its dimensions follow, told to th
         move(boardOf(copy));
         if (way !== "released") B.settle(boardOf(copy), copy, defsOf(copy));
         let moved = [];
-        if (way === "edit") { U.duringEdit(() => { move(doc); B.settle(doc, project, defsOf(project), {touched: items}); }); U.checkpoint(history, future, before, way); U.record(project); }
+        if (way === "edit") { J.duringEdit(() => { move(doc); B.settle(doc, project, defsOf(project), {touched: items}); }); U.checkpoint(history, future, before, way); J.record(project); }
         else {
           project.revision = {letter: "A", status: way === "released" ? "released" : "draft"};
-          U.record(project, {fields: ["revision"]});
+          J.record(project, {fields: ["revision"]});
           const outside = () => { move(doc); moved = B.followDimensions(project, hints); };
           if (way === "board") U.reconcile(project, outside, {doc});
-          else { outside(); U.record(project, [...(hints ? [hints].flat() : [{doc, items}]), ...moved]); }
+          else { outside(); J.record(project, [...(hints ? [hints].flat() : [{doc, items}]), ...moved]); }
         }
         assert.deepEqual(dims(doc), dims(boardOf(copy)), label + ": the dimensions");
         B.recorded(doc, project, defsOf(project));
@@ -217,7 +217,7 @@ test("a board that changes outside an edit has its dimensions follow, told to th
         if (way === "released") assert.equal(n, 0, label);
         seen[way] = (seen[way] || 0) + (way === "released" || way === "edit" ? 1 : n);
         // A released design that opens again as a draft: what was left behind is behind until then.
-        if (way === "released") { project.revision = {letter: "A", status: "draft"}; U.record(project, [{fields: ["revision"]}, ...B.followDimensions(project)]); B.recorded(doc, project, defsOf(project)); }
+        if (way === "released") { project.revision = {letter: "A", status: "draft"}; J.record(project, [{fields: ["revision"]}, ...B.followDimensions(project)]); B.recorded(doc, project, defsOf(project)); }
       }
     }
   } finally { delete globalThis.ATRIUM_UNDO_VERIFY; }
@@ -231,12 +231,12 @@ test("a board without teardrops: settle reads nothing for an edit that names non
     const {r, project, doc} = make(seed), history = [], future = [];
     const templates = doc.items.filter(T.isTeardrop).map(t => JSON.parse(JSON.stringify(t)));
     doc.items = doc.items.filter(i => !T.isTeardrop(i));
-    U.reset(); U.touch(project); U.sync(project);
+    U.reset(); J.touch(project); J.sync(project);
     B.recorded(doc, project, defsOf(project));
     let uid = 0;
     for (let k = 1; k <= (quick ? 40 : 100); k++) {
       const live = doc.items.filter(T.isTeardrop), n = r(), label = "seed " + seed + " step " + k;
-      if (n < .1 && history.length) { assert.ok(U.jump(history, future, U.mark(project), -1), label); U.record(project); B.recorded(doc, project, defsOf(project)); continue; }
+      if (n < .1 && history.length) { assert.ok(U.jump(history, future, U.mark(project), -1), label); J.record(project); B.recorded(doc, project, defsOf(project)); continue; }
       let apply, ids;
       if (n < .25) { const t = {...pick(r, templates), id: "drop" + seed + "-" + (++uid)}; apply = d => { d.items.push(JSON.parse(JSON.stringify(t))); }; ids = [t.id]; }
       else if (n < .5 && live.length) { const t = pick(r, live), track = doc.items.find(i => i.id === t.teardropTrack); if (!track) continue; apply = d => { const o = d.items.find(x => x.id === track.id); o.points = o.points.map(q => [q[0] + 3, q[1]]); }; ids = [track.id]; }
@@ -245,12 +245,12 @@ test("a board without teardrops: settle reads nothing for an edit that names non
       apply(copyDoc, copy);
       const want = B.settle(copyDoc, copy, defsOf(copy)), before = U.mark(project), defs = defsOf(project);
       let got, how, items;
-      U.duringEdit(() => { apply(doc, project); items = ids.map(id => doc.items.find(i => i.id === id)).filter(Boolean); [got, how] = watch(() => B.settle(doc, project, defs, {touched: items})); });
+      J.duringEdit(() => { apply(doc, project); items = ids.map(id => doc.items.find(i => i.id === id)).filter(Boolean); [got, how] = watch(() => B.settle(doc, project, defs, {touched: items})); });
       assert.deepEqual(got.teardrops, want.teardrops, label + ": the teardrops removed or made again");
       assert.equal(JSON.stringify(doc.items), JSON.stringify(copyDoc.items), label + ": the board");
       assert.notEqual(how, "all", label + ": the board was not read for its teardrops");
       if (!live.length && !items.some(T.isTeardrop)) { assert.equal(how, "none", label + ": a board without teardrops has none to check"); quiet++; } else named++;
-      U.checkpoint(history, future, before, "step"); U.record(project, {doc, items: [...items, ...got.followed]}); B.recorded(doc, project, defs);
+      U.checkpoint(history, future, before, "step"); J.record(project, {doc, items: [...items, ...got.followed]}); B.recorded(doc, project, defs);
     }
   }
   assert.ok(quick || quiet > 50 && named > 50, JSON.stringify({quiet, named}));
@@ -264,7 +264,7 @@ test("the index of teardrops by the object they hang off equals one read from th
   let steps = 0;
   for (let seed = 31; seed <= (quick ? 32 : 36); seed++) {
     const {r, project, doc} = make(seed), history = [], future = [], env = {project, defs: defsOf(project)};
-    U.reset(); U.touch(project); U.sync(project);
+    U.reset(); J.touch(project); J.sync(project);
     const tally = E.tally({keys, outside: () => false, members: true}), behind = E.tally({keys, outside: () => false, members: true});
     tally.read(doc, env); behind.read(doc, env);
     const counted = E.stats().tallies;
@@ -280,7 +280,7 @@ test("the index of teardrops by the object they hang off equals one read from th
       else if (n < .9 && history.length) { assert.ok(U.jump(history, future, before, -1)); jumped = true; }
       else if (future.length) { assert.ok(U.jump(history, future, before, 1)); jumped = true; }
       if (!jumped) U.checkpoint(history, future, before, "step");
-      U.record(project);
+      J.record(project);
       const label = "seed " + seed + " step " + k, state = tally.read(doc, env), want = fresh(doc);
       assert.deepEqual(plain(state.members), plain(want), label);
       assert.deepEqual([...state.counts.keys()].sort(), [...want.keys()].sort(), label + ": its keys are those counted");
@@ -298,10 +298,10 @@ test("the journal says what an edit that names its objects did to the list, befo
     const r = rng(seed), project = A.project("List"), doc = project.documents.find(d => d.kind === "pcb") || project.documents[0];
     doc.kind = "pcb";
     doc.items = Array.from({length: seed % 2 ? 40 : 1200}, (_, k) => ({id: "v" + k, kind: "via", x: k % 60, y: Math.floor(k / 60), net: "N" + k % 9, layer: "Multi"}));
-    U.reset(); U.touch(project); U.sync(project);
+    U.reset(); J.touch(project); J.sync(project);
     let uid = 0;
     for (let k = 0; k < (quick ? 40 : 120); k++) {
-      if (doc.items.length < 12) { for (let j = 0; j < 30; j++) doc.items.push({id: "more" + seed + "-" + (++uid), kind: "via", x: uid, y: 50, net: "", layer: "Multi"}); U.touch(project); U.sync(project); }
+      if (doc.items.length < 12) { for (let j = 0; j < 30; j++) doc.items.push({id: "more" + seed + "-" + (++uid), kind: "via", x: uid, y: 50, net: "", layer: "Multi"}); J.touch(project); J.sync(project); }
       const was = new Set(doc.items), named = [], n = r();
       let honest = true;
       const some = count => { const out = new Set(); count = Math.min(count, doc.items.length - 2); while (out.size < count) out.add(pick(r, doc.items)); return [...out]; };
@@ -313,7 +313,7 @@ test("the journal says what an edit that names its objects did to the list, befo
       else if (n < .8) { const gone = some(1); doc.items = doc.items.filter(i => !gone.includes(i)); named.push(...some(1).filter(i => !gone.includes(i))); honest = false; }
       else if (n < .9) { const fresh = add(); doc.items.splice(Math.floor(r() * (doc.items.length - 1)), 0, fresh); named.push(fresh); honest = false; }
       else { const [a, b] = some(2), i = doc.items.indexOf(a), j = doc.items.indexOf(b); doc.items[i] = b; doc.items[j] = a; named.push(a, b); honest = false; }
-      const told = U.declaredItems(doc, named), label = "seed " + seed + " step " + k;
+      const told = J.declaredItems(doc, named), label = "seed " + seed + " step " + k;
       if (!honest) { assert.equal(told, null, label + ": a list changed in a way the names do not bear out"); silent++; }
       else {
         assert.ok(told, label);
@@ -324,7 +324,7 @@ test("the journal says what an edit that names its objects did to the list, befo
         for (const [o, here, fresh] of told.items) assert.deepEqual([here, fresh], want.get(o), label + ": " + o.id);
         said++;
       }
-      U.record(project);
+      J.record(project);
     }
   }
   assert.ok(quick || said > 150 && silent > 60, JSON.stringify({said, silent}));

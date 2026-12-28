@@ -2473,7 +2473,7 @@ globalThis.WaffleFabOutputs = (() => {
     const title = () => "Fabrication outputs · " + doc.name;
     const board = id => ctx.project.documents.find(b => b.id === id && b.kind === "pcb") || doc;
     function version() {
-      const v = globalThis.WaffleUndoStore?.documentVersions?.(doc, ctx.project);
+      const v = globalThis.WaffleJournal?.documentVersions?.(doc, ctx.project);
       const rev = ctx.revision?.();
       return v || rev != null ? {rev, board: v && [v.floor, v.items, v.outer, v.pours, v.project, v.parameters, v.library, v.assembly].join("/")} : null;
     }

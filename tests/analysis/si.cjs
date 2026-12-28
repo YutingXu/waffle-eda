@@ -571,8 +571,8 @@ for (const layers of [S.preset("6").layers, S.build(["Signal", "Signal", "Signal
 {
   for (const m of ["undo-store", "edit-summary"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
   const doc = board([poly("g1", "GND", "Inner 1", 0, 0, 60, 40), track("t1", "SIG", "Top", .2, [[5, 5], [25, 5]])]), p = projectOf(doc), own = new Map();
-  const U = WaffleUndoStore;
-  U.reset(); U.touch(p); U.sync(p);
+  const U = WaffleUndoStore, J = WaffleJournal;
+  U.reset(); J.touch(p); J.sync(p);
   const compiled = R.compiled(doc, {defs: own, project: p});
   SI.analyzeNet(SI.context(doc, own, {project: p}), "SIG");
   assert.equal(R.compiled(doc, {defs: own, project: p}), compiled, "the context compiled the rules once more");

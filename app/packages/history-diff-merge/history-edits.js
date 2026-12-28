@@ -91,7 +91,7 @@ globalThis.WaffleHistoryEdits = (() => {
       else if (r.t === "s") {
         for (const [,item] of [...r.removed,...r.inserted]) paths.push(item?.id ? [...path,id(item.id)] : path);
       } else if (r.t === "e" && r.ref?.id) {
-        const edit=globalThis.WaffleUndoStore?.tableCellEdit?.(r), owner=[...path,id(r.ref.id)];
+        const edit=globalThis.WaffleJournal?.tableCellEdit?.(r), owner=[...path,id(r.ref.id)];
         if (edit?.before || edit?.after) {
           const before=edit.before ?? undefined, after=edit.after ?? undefined;
           walk(before,after,[...owner,"widget","state","cells",cellAddress(after||before)],p=>paths.push(p));

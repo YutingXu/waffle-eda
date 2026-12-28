@@ -82,13 +82,13 @@ test("layer visibility and the selection filter", () => {
 
 test("marker rows follow journal edits, library changes, object identity and mutable violation lists", () => {
   require("../../app/kernel/transactions/undo-store.js");
-  const U = globalThis.WaffleUndoStore, def = A.clone(r2), lib = new Map([[def.id, def]]);
+  const U = globalThis.WaffleUndoStore, J = globalThis.WaffleJournal, def = A.clone(r2), lib = new Map([[def.id, def]]);
   const b = board([part("p", "R1", 10, 0, {}), via("v", "A", 2, 2)]);
   const project = {library: [def], documents: [b]};
   const pad = {type: "clearance", id: "p", at: [10.5, 0]}, hole = {type: "holeSize", id: "v", at: [2, 2]};
   const list = [pad, hole], waived = [{...pad, waived: {id: "w"}}];
   let rev = 0;
-  const commit = () => { U.record(project); rev++; };
+  const commit = () => { J.record(project); rev++; };
   const check = (label, source = list, options = {}) => {
     const rows = M.visibleList(b, lib, source, {...options, rev});
     assert.deepEqual(rows, M.visibleList(b, lib, source, options), label);
@@ -120,7 +120,7 @@ test("marker rows follow journal edits, library changes, object identity and mut
   assert.equal(check("same-length violation replacement")[0].shapes.length, 2);
   list[0].otherAt[0] = 9.5; pad.type = "unrouted"; list.pop();
   assert.deepEqual(check("secondary point and unrouted mutation")[0].shapes[1].at, [9.5, 0]);
-  b.items[0].x += 6; U.touch(project); rev++;
+  b.items[0].x += 6; J.touch(project); rev++;
   check("unrecorded edit uses current objects");
   b.items.push({...b.items[1], x: 99}); commit();
   assert.deepEqual(check("duplicate ID uses the last object", [hole])[0].shapes[0].at, [99, 2]);
@@ -130,7 +130,7 @@ test("marker rows follow journal edits, library changes, object identity and mut
 });
 
 test("one footprint transformation serves all related violation projections in a pass", () => {
-  const U = WaffleUndoStore, p = part("p", "U1", 10, 3, {}), b = board([p]);
+  const U = WaffleUndoStore, J = WaffleJournal, p = part("p", "U1", 10, 3, {}), b = board([p]);
   const def = {...r2, footprint:{...r2.footprint, pads:Array.from({length:96}, (_, i) =>
     ({number:String(i + 1), x:(i % 12) * .3, y:Math.floor(i / 12) * .3, w:.18, h:.18, shape:"round"}))}};
   const lib = new Map([[def.id, def]]), project = {library:[def], documents:[b]};
@@ -148,10 +148,10 @@ test("one footprint transformation serves all related violation projections in a
   U.reset();
   A.pins = (...args) => { transformed++; return pins(...args); };
   try {
-    U.record(project);
+    J.record(project);
     check({rev:1});
     p.x += .127; p.angle = 90;
-    U.record(project,{doc:b,items:[p]});
+    J.record(project,{doc:b,items:[p]});
     check({rev:2});
     p.x -= .254;
     check({rev:2,preview:new Set([p.id])});
@@ -159,7 +159,7 @@ test("one footprint transformation serves all related violation projections in a
 });
 
 test("a new publication keeps the rows of the findings it kept", () => {
-  const U = WaffleUndoStore, p = part("p", "U1", 10, 3, {}), q = part("q", "U2", 30, 3, {}), b = board([p, q]);
+  const U = WaffleUndoStore, J = WaffleJournal, p = part("p", "U1", 10, 3, {}), q = part("q", "U2", 30, 3, {}), b = board([p, q]);
   const lib = new Map([[r2.id, r2]]), project = {library:[r2], documents:[b]};
   const finding = (item, i) => ({id:item.id, type:"clearance", at:[item.x + (i % 2) * 2.54, item.y]});
   let list = [...Array.from({length:40}, (_, i) => finding(p, i)), ...Array.from({length:40}, (_, i) => finding(q, i))];
@@ -177,7 +177,7 @@ test("a new publication keeps the rows of the findings it kept", () => {
   U.reset();
   A.pins = (...args) => { transformed++; return pins(...args); };
   try {
-    U.record(project);
+    J.record(project);
     const first = check(() => 1, 2, "the first publication builds every row");
     list = list.slice();
     const second = check(() => 2, 0, "a new list of the same findings builds none");
@@ -185,21 +185,21 @@ test("a new publication keeps the rows of the findings it kept", () => {
     // The check replaced one finding and the journal moved one part: only their rows are rebuilt.
     list = list.slice(); list[41] = finding(q, 0);
     p.x += .5;
-    U.record(project, {doc:b, items:[p]});
+    J.record(project, {doc:b, items:[p]});
     for (let i = 0; i < 40; i++) list[i] = {...list[i], at:[list[i].at[0] + .5, list[i].at[1]]};
     const third = check(() => 3, 2, "a moved part and a replaced finding are rebuilt");
     assert.ok(third.slice(42).every((row, i) => row === second[i + 42]) && third[40] === second[40], "the other rows carry over");
     // Findings kept across a move of their object do not reuse the row made before it.
     list = list.slice();
     q.x += .5;
-    U.record(project, {doc:b, items:[q]});
+    J.record(project, {doc:b, items:[q]});
     const fourth = check(() => 4, 1, "rows of a part moved since they were made are rebuilt");
     assert.ok(fourth.slice(0, 40).every((row, i) => row === third[i]));
   } finally { A.pins = pins; U.reset(); }
 });
 
 test("rows over random publications, edits, undone edits and drags equal rows made afresh", () => {
-  const U = WaffleUndoStore, lib = new Map([[r2.id, r2]]);
+  const U = WaffleUndoStore, J = WaffleJournal, lib = new Map([[r2.id, r2]]);
   let seed = 41;
   const r = n => (seed = seed * 48271 % 2147483647) % n;
   const items = [...Array.from({length:8}, (_, i) => part("p" + i, "R" + i, i * 5, 0, {})), ...Array.from({length:12}, (_, i) => via("v" + i, "A", i * 3, 8))];
@@ -211,12 +211,12 @@ test("rows over random publications, edits, undone edits and drags equal rows ma
   const held = Array.from({length:60}, finding);
   const bare = rows => rows.map(({v, shapes, live, score, cross}) => ({v, shapes, live, score, cross}));
   let list = held.slice(), publication = () => 0, carried = 0, back = 0, last = new Map(), before = new Set();
-  U.reset(); U.record(project);
+  U.reset(); J.record(project);
   try {
     for (let step = 0; step < 600; step++) {
       const kind = r(5), i = b.items[r(20)], x = i.x;
       let preview = null;
-      if (kind < 2) { i.x += 1 + r(4); U.record(project, {doc:b, items:[i]}); if (!r(3)) { i.x = x; U.record(project, {doc:b, items:[i]}); } }
+      if (kind < 2) { i.x += 1 + r(4); J.record(project, {doc:b, items:[i]}); if (!r(3)) { i.x = x; J.record(project, {doc:b, items:[i]}); } }
       else if (kind === 2) { i.x += .5; preview = new Set([i.id]); }
       if (kind === 3 || r(2)) {
         for (let n = r(4); n > 0; n--) held[r(60)] = finding();
@@ -235,7 +235,7 @@ test("rows over random publications, edits, undone edits and drags equal rows ma
 
 test("dense cached marker paths draw the same ordered strokes as a fresh immediate overlay", () => {
   for (const mod of ["path-record", "pdf", "print"]) require(require("../support/app-source-paths.cjs").appFile(mod + ".js"));
-  const U = globalThis.WaffleUndoStore, items = [], list = [], waived = [];
+  const U = globalThis.WaffleUndoStore, J = globalThis.WaffleJournal, items = [], list = [], waived = [];
   for (let k = 0; k < 360; k++) {
     const x = k % 24, y = Math.floor(k / 24), id = "t" + k;
     items.push(track(id, "A", [[x, y], [x + .8, y + .3]], .2, k % 7 ? "Top" : "Bottom"));
@@ -261,9 +261,9 @@ test("dense cached marker paths draw the same ordered strokes as a fresh immedia
     assert.deepEqual(rec.list, fresh.list, label);
     return paths.slice();
   };
-  U.reset(); U.record(project);
+  U.reset(); J.record(project);
   const before = check("ordinary dense overlay"); assert.ok(before.length > 0);
-  b.items[9].points = [[9.4, .3], [10, .7]]; U.record(project); rev++;
+  b.items[9].points = [[9.4, .3], [10, .7]]; J.record(project); rev++;
   const after = check("local outline edit");
   assert.equal(before.length, after.length);
   before.forEach((p, i) => assert.equal(after[i], p, "marker glyph paths retained"));
@@ -295,7 +295,7 @@ test("dense cached marker paths draw the same ordered strokes as a fresh immedia
 });
 
 test("dense overview keeps first encounter ties, exact clip and stable published geometry", () => {
-  const U = WaffleUndoStore, item = track("shared","A",[[0,1],[2,1]]), b = board([item]);
+  const U = WaffleUndoStore, J = WaffleJournal, item = track("shared","A",[[0,1],[2,1]]), b = board([item]);
   const project = {library:[],documents:[b]}, lib = new Map();
   const first = {type:"width",id:item.id,at:[1,1],warning:true}, tied = {...first,at:[1.1,1]};
   const filler = Array.from({length:260},(_,i)=>({type:"width",at:[5+i*2,0],warning:true}));
@@ -305,7 +305,7 @@ test("dense overview keeps first encounter ties, exact clip and stable published
     M.overlay(b,lib,rows,{rev:1,...opts})(rec.ctx,{scale,worldToScreen:([x,y])=>[x*scale,y*scale],worldViewport:()=>view});
     return rec.list;
   };
-  U.reset(); U.record(project);
+  U.reset(); J.record(project);
   const weaker = {...tied, waived:{id:"waiver"}};
   assert.deepEqual(draw(list,{publication}),draw([first,weaker,...filler]),"equal severity leaves the first marker in its exact cell");
   const clip = [-3,-3,79.5,10], clipped = list.filter(v => v.at[0] < 80);
@@ -322,8 +322,8 @@ test("dense overview keeps first encounter ties, exact clip and stable published
 });
 
 test("published overview paints and picks the same cell, including when zoom or the publication changes", () => {
-  const U = WaffleUndoStore, b = board([]), P = WaffleProblemMarks, defs = new Map();
-  U.reset(); U.record({library: [], documents: [b]});
+  const U = WaffleUndoStore, J = WaffleJournal, b = board([]), P = WaffleProblemMarks, defs = new Map();
+  U.reset(); J.record({library: [], documents: [b]});
   try {
     const first = {type: "width", at: [.1, .1]}, warning = {type: "width", at: [1.1, 1.1], warning: true};
     const filler = Array.from({length: 249}, (_, i) => ({type: "width", at: [5 + 2 * i, 0]}));
@@ -378,10 +378,10 @@ test("published overview paints and picks the same cell, including when zoom or 
 });
 
 test("camera moves reuse world eligibility and leave the exact projected glyphs unchanged", () => {
-  const U = WaffleUndoStore, tracks = [1, 5, 95].map((x, i) => track("t" + i, "A", [[x, 0], [x + 1, 0]]));
+  const U = WaffleUndoStore, J = WaffleJournal, tracks = [1, 5, 95].map((x, i) => track("t" + i, "A", [[x, 0], [x + 1, 0]]));
   const b = board(tracks), list = tracks.map(i => ({type: "width", id: i.id, at: i.points[0]}));
   const project = {library: [], documents: [b]};
-  U.reset(); U.record(project);
+  U.reset(); J.record(project);
   try {
     const canvas = {getBoundingClientRect: () => ({left: 0, top: 0, width: 500, height: 200})};
     const options = {hidden: new Set(), layer: "Top", layerMode: "all"};
@@ -429,7 +429,7 @@ test("camera moves reuse world eligibility and leave the exact projected glyphs 
     paint();
     assert.equal(pick(list[1]), null);
     assert.deepEqual(tested, [], "a replaced finding about the same object keeps that object's answer");
-    tested = []; tracks[0].points = [[1, .2], [2, .2]]; U.record(project, {doc: b, items: [tracks[0]]});
+    tested = []; tracks[0].points = [[1, .2], [2, .2]]; J.record(project, {doc: b, items: [tracks[0]]});
     paint();
     assert.equal(pick(list[0]), list[0]);
     assert.deepEqual(tested, ["t0"], "an edit asks again only about the object it changed");
@@ -439,9 +439,9 @@ test("camera moves reuse world eligibility and leave the exact projected glyphs 
 test("the pointer and the painter share one plan on a board with no waived findings", () => {
   // drc-view.js hands the painter its waived list through an option (absent: null) and the pointer
   // the same list as an argument (absent: undefined). Both describe one board.
-  const U = WaffleUndoStore, tracks = [1, 5, 9].map((x, i) => track("t" + i, "A", [[x, 0], [x + 1, 0]]));
+  const U = WaffleUndoStore, J = WaffleJournal, tracks = [1, 5, 9].map((x, i) => track("t" + i, "A", [[x, 0], [x + 1, 0]]));
   const b = board(tracks), list = tracks.map(i => ({type: "width", id: i.id, at: i.points[0]}));
-  U.reset(); U.record({library: [], documents: [b]});
+  U.reset(); J.record({library: [], documents: [b]});
   try {
     const canvas = {getBoundingClientRect: () => ({left: 0, top: 0, width: 500, height: 200})};
     const options = {hidden: new Set(), layer: "Top", layerMode: "all"}, scale = 20, publication = () => true;
@@ -476,7 +476,7 @@ test("the pointer and the painter share one plan on a board with no waived findi
 });
 
 test("dense published cameras reuse world cell keys but recalculate the visible winners", () => {
-  const U = WaffleUndoStore, line = track("long", "A", [[-20, 1], [42, 1]]), b = board([line]);
+  const U = WaffleUndoStore, J = WaffleJournal, line = track("long", "A", [[-20, 1], [42, 1]]), b = board([line]);
   const err = {type:"clearance", id:line.id, at:[-3,1]}, warn = {type:"width", at:[-1,2], warning:true};
   const list = [err, warn, ...Array.from({length:360}, (_, i) =>
     ({type:"width", at:[3+(i%36)*.12, (i%19)*.2], warning:i%2===0}))];
@@ -497,7 +497,7 @@ test("dense published cameras reuse world cell keys but recalculate the visible 
     return rec.list;
   };
   const floor = Math.floor;
-  U.reset(); U.record({library:[],documents:[b]});
+  U.reset(); J.record({library:[],documents:[b]});
   try {
     redraw(scales[0],true);
     let floors = 0;
@@ -515,13 +515,13 @@ test("dense published cameras reuse world cell keys but recalculate the visible 
     warn.at = [1,1]; list.reverse(); publication = {};
     assert.deepEqual(redraw(6,true),redraw(6,false),"republishing mutable source coordinates and order invalidates keys");
     line.points = [[80,1],[81,1]];
-    U.record({library:[],documents:[b]},{doc:b,items:[line]});
+    J.record({library:[],documents:[b]},{doc:b,items:[line]});
     assert.deepEqual(redraw(6,true),redraw(6,false),"a journal geometry change invalidates the old bounds");
   } finally { Math.floor=floor; U.reset(); }
 });
 
 test("dense cells require an exact member bound even when their joint box reaches the view", () => {
-  const U = WaffleUndoStore, x = track("x","A",[[0,0],[110,1]]), y = track("y","A",[[0,0],[1,110]]);
+  const U = WaffleUndoStore, J = WaffleJournal, x = track("x","A",[[0,0],[110,1]]), y = track("y","A",[[0,0],[1,110]]);
   const doc = board([x,y]), project = {library:[],documents:[doc]}, canvas = {}, publication = {};
   const list = [{id:x.id,type:"width",at:[0,0]}, {id:y.id,type:"width",at:[1,1]},
     ...Array.from({length:280}, () => ({type:"width",at:[7,1],warning:true}))];
@@ -535,7 +535,7 @@ test("dense cells require an exact member bound even when their joint box reache
       {canvas,width,height,scale,worldToScreen,worldViewport});
     return rec.list;
   };
-  U.reset(); U.record(project);
+  U.reset(); J.record(project);
   try {
     assert.equal(paint(80,80,true).length,0,"union alone cannot admit the cell");
     const crossing = paint(70,0,true);
@@ -550,7 +550,7 @@ test("dense cells require an exact member bound even when their joint box reache
 });
 
 test("a pan step searches only the dense cells that have an anchor near the view", () => {
-  const U = WaffleUndoStore, x = track("x","A",[[0,0],[110,1]]), doc = board([x]), canvas = {}, publication = {};
+  const U = WaffleUndoStore, J = WaffleJournal, x = track("x","A",[[0,0],[110,1]]), doc = board([x]), canvas = {}, publication = {};
   // One world cell (8 mm at this scale): its representative at the origin, 280 more members beside it.
   const list = [{id:x.id,type:"width",at:[0,0]}, ...Array.from({length:280}, () => ({type:"width",at:[7,1],warning:true}))];
   const host = {doc:()=>doc,defs:()=>defs,revision:()=>1}, scale=6, width=24, height=24;
@@ -559,7 +559,7 @@ test("a pan step searches only the dense cells that have an anchor near the view
     worldToScreen: ([x,y]) => { projected++; return [scale*(x-left),scale*(y-top)]; },
     worldViewport: (a, p=0) => { const [l,t,r,b] = a || [0,0,width,height]; return [left+(l-p)/scale,top+(t-p)/scale,left+(r+p)/scale,top+(b+p)/scale]; }});
   const damage = (left, top, dx, dy) => M.renderFor(host,doc,list,{publication}).overlay.panDamage(frame(left,top),dx,dy);
-  U.reset(); U.record({library:[],documents:[doc]});
+  U.reset(); J.record({library:[],documents:[doc]});
   try {
     // The long track brings the cell into this plan, but every anchor is far to the left of the view.
     assert.deepEqual(damage(70,0,-4,0),[],"a cell with no anchor near the view has no pan damage");
@@ -574,7 +574,7 @@ test("a pan step searches only the dense cells that have an anchor near the view
 });
 
 test("a strip repaint submits the glyphs anchored in it, and every outline that crosses it", () => {
-  const U = WaffleUndoStore, x = track("x","A",[[0,0],[110,0]]), lone = track("lone","B",[[1,2],[110,2]]);
+  const U = WaffleUndoStore, J = WaffleJournal, x = track("x","A",[[0,0],[110,0]]), lone = track("lone","B",[[1,2],[110,2]]);
   const doc = board([x,lone]), canvas = {}, publication = {}, host = {doc:()=>doc,defs:()=>defs,revision:()=>1};
   const cluster = [{id:x.id,type:"width",at:[0,0]}, ...Array.from({length:280}, () => ({type:"width",at:[7,1],warning:true}))];
   const single = [{id:lone.id,type:"width",at:[1,2]}, ...Array.from({length:280}, () => ({type:"width",at:[900,900],warning:true}))];
@@ -587,7 +587,7 @@ test("a strip repaint submits the glyphs anchored in it, and every outline that 
     return rec.list;
   };
   const near = [0,0,40,24], far = [200,0,240,24];
-  U.reset(); U.record({library:[],documents:[doc]});
+  U.reset(); J.record({library:[],documents:[doc]});
   try {
     // Both tracks run through the far strip; both glyphs are anchored at the left of the view.
     const whole = paint(cluster);
@@ -780,11 +780,11 @@ test("the kept image of the cells is drawn again when a glyph moves or changes, 
 });
 
 test("a publication that drops many findings measures none again; one with no findings lets them go", () => {
-  const U = WaffleUndoStore, p = part("p", "U1", 10, 3, {}), b = board([p]), project = {library:[r2], documents:[b]};
+  const U = WaffleUndoStore, J = WaffleJournal, p = part("p", "U1", 10, 3, {}), b = board([p]), project = {library:[r2], documents:[b]};
   const all = Array.from({length:400}, (_, i) => ({id:p.id, type:"clearance", at:[9.5 + i % 2, 3]})), pins = A.pins, host = {doc:() => b, defs:() => defs, revision:() => 1};
   let transformed = 0;
   const publish = list => { transformed = 0; M.renderFor(host, b, list, {publication:{}})?.overlay(WafflePDF.recorder(300, 200).ctx, {scale:10, width:300, height:200, worldToScreen:q => q.map(x => x * 10)}); return transformed; };
-  U.reset(); U.record(project);
+  U.reset(); J.record(project);
   A.pins = (...args) => { transformed++; return pins(...args); };
   try {
     assert.equal(publish(all), 1);
@@ -795,12 +795,12 @@ test("a publication that drops many findings measures none again; one with no fi
 });
 
 test("a list shown again, as it was or as a new publication, is measured where its objects are now", () => {
-  const U = WaffleUndoStore, items = Array.from({length:3600}, (_, i) => via("v" + i, "A", i, 1)), b = board(items), project = {library:[], documents:[b]};
+  const U = WaffleUndoStore, J = WaffleJournal, items = Array.from({length:3600}, (_, i) => via("v" + i, "A", i, 1)), b = board(items), project = {library:[], documents:[b]};
   const all = items.slice(0, 1000).map(i => ({type:"width", id:i.id})), few = all.slice(0, 500), Kept = globalThis.Float64Array, Places = globalThis.Int32Array;
   let made = 0;
   const seen = (list, publication, x) => M.visibleList(b, defs, list, {rev:1, publication, view:[x - .1, 0, x + .1, 2]}).map(r => r.v);
   const counted = T => class extends T { constructor(...args) { super(...args); if (this.length >= 40) made++; } };
-  U.reset(); U.record(project);
+  U.reset(); J.record(project);
   try {
     const lists = Array.from({length:12}, (_, k) => few.slice(k, 480 + k + k % 5 * 2)), names = lists.map(() => ({}));
     lists.forEach((list, k) => { for (const x of [k, k - 1, 300]) assert.deepEqual(seen(list, names[k], x), x < k ? [] : [all[x]]); });
@@ -809,7 +809,7 @@ test("a list shown again, as it was or as a new publication, is measured where i
     turns([7, 5, 7, 1, 6], " as a new publication");
     for (const part of [items.slice(1000, 2300), items.slice(2300)]) {
       for (const i of part) i.x += 1000;
-      U.record(project, {doc:b, items:part});
+      J.record(project, {doc:b, items:part});
       M.visibleList(b, defs, [all[0]], {rev:1});
     }
     turns([9, 4, 0, 6], " after more changes than the journal tells");
@@ -822,7 +822,7 @@ test("a list shown again, as it was or as a new publication, is measured where i
 
 // A paused drag publishes the findings it leaves alone as a new list; Escape shows the old list and publication again.
 test("the list and publication from before a drag are read where the objects were, not where a preview had them", () => {
-  const U = WaffleUndoStore, t = track("t", "A", [[0, 0], [60, 0]], .2, "Top"), d = via("d", "B", 30, 20), b = board([t, d]), project = {library:[], documents:[b]};
+  const U = WaffleUndoStore, J = WaffleJournal, t = track("t", "A", [[0, 0], [60, 0]], .2, "Top"), d = via("d", "B", 30, 20), b = board([t, d]), project = {library:[], documents:[b]};
   const saved = [{type:"pourClearance", id:"t", at:[2, 0]}, {type:"width", id:"t", at:[2.01, 0]}], publication = {}, canvases = [{}, {}];
   let drag = null;
   const host = {doc:() => b, defs:() => defs, revision:() => 1, drag:() => drag};
@@ -833,7 +833,7 @@ test("the list and publication from before a drag are read where the objects wer
     const pane = {docId:b.id, canvas:Object.assign(canvas, {getBoundingClientRect:() => ({left:0, top:0, width:400, height:400})}), options, view:{scale:() => scale, worldToScreen, worldViewport, selectable:() => true}};
     return {ink:rec.list, boxes:() => M.groupAt(host, pane, list, ...worldToScreen([2, 0]), null, name)?.boxes};
   };
-  U.reset(); U.record(project);
+  U.reset(); J.record(project);
   try {
     // The far end of the track, whose marker is out of the view: its outline shows while the track is there.
     const far = () => look(saved, publication, canvases[0], 40, 40).ink.length, before = far(), layered = look(saved, publication, canvases[0], 40, 40, ["Bottom"]).ink.length;
@@ -851,12 +851,12 @@ test("the list and publication from before a drag are read where the objects wer
 });
 
 test("a finding edited in place, or missed by more changes than the journal tells, is measured again", () => {
-  const U = WaffleUndoStore, items = Array.from({length:2600}, (_, i) => via("v" + i, "A", 400 + i, 400)), b = board(items), project = {library:[], documents:[b]};
+  const U = WaffleUndoStore, J = WaffleJournal, items = Array.from({length:2600}, (_, i) => via("v" + i, "A", 400 + i, 400)), b = board(items), project = {library:[], documents:[b]};
   const host = {doc:() => b, defs:() => defs, revision:() => 1};
   const at = (v, list, p) => M.groupAt(host, {docId:b.id, canvas:{getBoundingClientRect:() => ({left:0,top:0,width:300,height:200})},
     view:{scale:() => 10, worldToScreen:q => q.map(x => x * 10), worldViewport:() => [0, 0, 30, 20]}}, list, p[0] * 10, p[1] * 10, null, published)?.v === v;
   let published = {};
-  U.reset(); U.record(project);
+  U.reset(); J.record(project);
   try {
     const v = {type:"width", at:[300, 300]}, list = [v];
     assert.equal(at(v, list, [5, 5]), false);
@@ -868,7 +868,7 @@ test("a finding edited in place, or missed by more changes than the journal tell
     assert.deepEqual(M.visibleList(b, defs, held, {rev:1, publication:first, view:[399, 399, 400.1, 401]}).length, 1);
     for (const part of [items.slice(0, 1300), items.slice(1300)]) {
       for (const i of part) i.x += 1000;
-      U.record(project, {doc:b, items:part});
+      J.record(project, {doc:b, items:part});
       M.visibleList(b, defs, other, {rev:1, publication:first});
     }
     assert.deepEqual(M.visibleList(b, defs, held, {rev:1, publication:first, view:[399, 399, 400.1, 401]}), [], "2,600 moved objects later");
@@ -876,15 +876,15 @@ test("a finding edited in place, or missed by more changes than the journal tell
 });
 
 test("a pane that missed the frame after an edit asks again about what the edit changed", () => {
-  const U = WaffleUndoStore, line = track("t", "A", [[1, 1], [3, 1]]), b = board([line]), project = {library:[], documents:[b]};
+  const U = WaffleUndoStore, J = WaffleJournal, line = track("t", "A", [[1, 1], [3, 1]]), b = board([line]), project = {library:[], documents:[b]};
   const host = {doc:() => b, defs:() => defs, revision:() => 1}, options = {hidden:new Set(["Bottom"]), layer:"Top", layerMode:"all"}, one = {}, two = {};
   let list = [{type:"width", id:"t", at:[1, 1]}], publication = {};
   const ink = canvas => { const rec = WafflePDF.recorder(100, 100); M.renderFor(host, b, list, {publication}).overlay(rec.ctx,
     {canvas, width:100, height:100, scale:10, options, selectable:() => true, worldToScreen:p => p.map(x => x * 10)}); return rec.list.length; };
-  U.reset(); U.record(project);
+  U.reset(); J.record(project);
   try {
     assert.ok(ink(one) > 0);
-    line.layer = "Bottom"; U.record(project, {doc:b, items:[line]});
+    line.layer = "Bottom"; J.record(project, {doc:b, items:[line]});
     assert.equal(ink(two), 0);
     list = [{type:"width", at:[50, 50]}, ...list]; publication = {};
     assert.equal(ink(one), ink(two));
@@ -892,14 +892,14 @@ test("a pane that missed the frame after an edit asks again about what the edit 
 });
 
 test("a pane asks about the findings a publication brings, not about those it kept", () => {
-  const U = WaffleUndoStore, items = Array.from({length:400}, (_, i) => via("v" + i, "A", i % 20, i / 20 | 0)), b = board(items), canvas = {};
+  const U = WaffleUndoStore, J = WaffleJournal, items = Array.from({length:400}, (_, i) => via("v" + i, "A", i % 20, i / 20 | 0)), b = board(items), canvas = {};
   items.forEach((i, k) => { if (k % 2) items[k] = track("v" + k, "A", [[i.x, i.y], [i.x + .5, i.y]]); });
   let asked = 0, list = items.map(i => ({type:"width", id:i.id, at:i.points?.[0] || [i.x, i.y]}));
   const hidden = new (class extends Set { has(x) { asked++; return super.has(x); } })(["Bottom"]), options = {hidden, layer:"Top", layerMode:"all"};
   const host = {doc:() => b, defs:() => defs, revision:() => 1};
   const paint = () => { asked = 0; M.renderFor(host, b, list, {publication:{}}).overlay(WafflePDF.recorder(300, 300).ctx,
     {canvas, width:300, height:300, scale:10, options, selectable:() => true, worldToScreen:p => p.map(x => x * 10)}); return asked; };
-  U.reset(); U.record({library:[], documents:[b]});
+  U.reset(); J.record({library:[], documents:[b]});
   try {
     const first = paint();
     list = list.slice(3); list[10] = {...list[10], at:list[10].at.slice()};
@@ -908,24 +908,24 @@ test("a pane asks about the findings a publication brings, not about those it ke
 });
 
 test("a dense view makes rows only of the findings it draws with their objects, before and after an edit", () => {
-  const U = WaffleUndoStore, items = Array.from({length:2000}, (_, i) => via("v" + i, "A", 10 + i % 50 * .04, 10 + Math.floor(i / 50) * .04));
+  const U = WaffleUndoStore, J = WaffleJournal, items = Array.from({length:2000}, (_, i) => via("v" + i, "A", 10 + i % 50 * .04, 10 + Math.floor(i / 50) * .04));
   items.push(track("alone", "B", [[60, 5], [70, 5]]));
   const b = board(items), project = {library:[], documents:[b]}, canvas = {}, scale = 6;
   let list = items.map(i => ({type:"width", id:i.id, at:i.points ? [60, 5] : [i.x, i.y]})), publication = {};
   const host = {doc:() => b, defs:() => defs, revision:() => 1};
   const paint = () => { const before = M.overviewStats().rows; M.renderFor(host, b, list, {publication}).overlay(WafflePDF.recorder(600, 200).ctx,
     {canvas, width:600, height:200, scale, worldToScreen:p => p.map(x => x * scale), worldViewport:() => [0, 0, 100, 34]}); return M.overviewStats().rows - before; };
-  U.reset(); U.record(project);
+  U.reset(); J.record(project);
   try {
     assert.equal(paint(), 1, "the one finding that stands alone");
-    items[7].x += .01; U.record(project, {doc:b, items:[items[7]]});
+    items[7].x += .01; J.record(project, {doc:b, items:[items[7]]});
     list = list.slice(); list[7] = {...list[7], at:[items[7].x, items[7].y]}; publication = {};
     assert.equal(paint(), 0, "a publication after an edit keeps it");
   } finally { U.reset(); }
 });
 
 test("painting and picking over random publications, edits, drags, filters and cameras equal a first look", () => {
-  const U = WaffleUndoStore, lib = new Map([[r2.id, r2]]), layers = ["Top", "Bottom", "In1"];
+  const U = WaffleUndoStore, J = WaffleJournal, lib = new Map([[r2.id, r2]]), layers = ["Top", "Bottom", "In1"];
   const types = ["width", "clearance", "courtyard", "holeSize", "unrouted", "short", "pourClearance"];
   for (const [seed0, count] of [[5, 90], [23, 600]]) {
     let seed = seed0, focused = null, hover = null, drag = null, waived = null, publication = {}, saved = null, drawn = 0, picked = 0, restored = 0;
@@ -942,12 +942,12 @@ test("painting and picking over random publications, edits, drags, filters and c
     const held = Array.from({length:count}, finding), panes = [0, 1].map(() => ({canvas:{}, scale:6 + r(20), x:0, y:0, off:new Set(), options:{hidden:new Set(), layer:"Top", layerMode:"0", transientGeometry:true}}));
     let list = held.slice();
     const host = {doc:() => b, defs:() => lib, revision:() => 1, drag:() => drag}, first = {...host, revision:() => null};
-    U.reset(); U.record(project);
+    U.reset(); J.record(project);
     try {
       for (let step = 0; step < 300; step++) {
         const kind = r(11), item = items[r(60)], p = panes[r(2)];
         const shift = i => { if (i.points) i.points = i.points.map(([x, y]) => [x + 2, y]); else i.x += 2; };
-        if (kind === 0) { if (r(2)) shift(item); else if (r(2)) item.locked = !item.locked; else if (item.points) item.layer = layers[r(3)]; U.record(project, {doc:b, items:[item]}, drag?.before); }
+        if (kind === 0) { if (r(2)) shift(item); else if (r(2)) item.locked = !item.locked; else if (item.points) item.layer = layers[r(3)]; J.record(project, {doc:b, items:[item]}, drag?.before); }
         else if (kind < 3 && !saved) {
           for (let n = r(9); n > 0; n--) held[r(count)] = finding();
           list = held.filter(() => r(12)); if (!r(5)) list.reverse(); if (!r(4)) list.splice(0, r(list.length));
@@ -966,7 +966,7 @@ test("painting and picking over random publications, edits, drags, filters and c
           if (q !== drag.item) drag.preview = {pushed:[q.points ? {...q, points:q.points.map(([x, y]) => [x, y + 5]), layer:layers[r(3)]} : {...q, y:q.y + 5}]};
         }
         else if (drag) { // Escape
-          Object.assign(drag.item, drag.was); U.record(project, {doc:b, items:[drag.item]}); drag = null;
+          Object.assign(drag.item, drag.was); J.record(project, {doc:b, items:[drag.item]}); drag = null;
           if (saved) { ({list, waived, publication} = saved); saved = null; restored++; }
         }
         else { drag = {before:{}, item, was:item.points ? {points:item.points} : {x:item.x}, translation:{affected:[item]}}; shift(item); }
@@ -1162,7 +1162,7 @@ test("fly to a violation: WaffleCamera when present, else a jump with at least 4
 
 test("online DRC from the undo store's change journal equals re-signing and a full check, over random edits", () => {
   require("../../app/kernel/transactions/undo-store.js");
-  const U = globalThis.WaffleUndoStore;
+  const U = globalThis.WaffleUndoStore, J = globalThis.WaffleJournal;
   let seed = 11; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647, pickOf = a => a[Math.floor(rnd() * a.length)];
   const items = [];
   for (let k = 0; k < 240; k++) {
@@ -1173,15 +1173,15 @@ test("online DRC from the undo store's change journal equals re-signing and a fu
   let project = {format: "atrium", name: "P", library: [], documents: [board(items)]};
   U.reset();
   const history = [], future = [], doc = () => project.documents[0], rules = R.create();
-  const edit = fn => { const before = U.mark(project, {current: "b1"}); const r = fn(doc()); if (r) project = r; U.checkpoint(history, future, before, ""); U.touch(project); };
-  const go = n => { const here = U.mark(project, {current: "b1"}), t = U.jump(history, future, here, n); if (t) { project = U.root(); U.touch(project); } };
+  const edit = fn => { const before = U.mark(project, {current: "b1"}); const r = fn(doc()); if (r) project = r; U.checkpoint(history, future, before, ""); J.touch(project); };
+  const go = n => { const here = U.mark(project, {current: "b1"}), t = U.jump(history, future, here, n); if (t) { project = J.root(); J.touch(project); } };
   const tracked = V.online({budget: 1000, maxDirty: 60}), signed = V.online({budget: 1000, maxDirty: 60});
   const key = v => JSON.stringify([v.type, v.id, v.otherId, v.at, v.otherAt, v.actual]);
   // Shorts come from connectivity over whole islands, which a neighbourhood sub-board can cut (online DRC
   // already differs from batch DRC there, with or without the journal); every other local rule must match.
   const local = v => v.type !== "short";
   const check = label => {
-    const from = tracked.at(), ch = U.changed(doc(), from);
+    const from = tracked.at(), ch = J.changed(doc(), from);
     const a = tracked.update(doc(), defs, rules, {from, to: ch.seq, ids: ch.ids, items: ch.items}), b = signed.update(doc(), defs, rules);
     assert.deepEqual(a.violations.map(key), b.violations.map(key), label + ": same result as re-signing every object");
     assert.equal(a.mode, b.mode, label);
@@ -1217,7 +1217,7 @@ test("online DRC from the undo store's change journal equals re-signing and a fu
   check("before the last edit");
   const d = doc(), i = d.items.find(x => x.kind === "via");
   edit(() => { i.x += .5; });
-  const from = tracked.at(), ch = U.changed(d, from);
+  const from = tracked.at(), ch = J.changed(d, from);
   assert.deepEqual([...ch.ids], [i.id]);
   assert.equal(tracked.update(d, defs, rules, {from, to: ch.seq, ids: ch.ids, items: ch.items}).tracked, true);
   // A hint from another position (the engine missed a change) is ignored: every object is re-signed.
@@ -1278,7 +1278,7 @@ test("dense problem hover reuses the current marker boxes without walking the bo
   const distant = Array.from({length: 260}, (_, i) => track("distant-" + i, "N", [[1 + i, 100], [1.5 + i, 100]], .02));
   const items = nearby.concat(distant, Array.from({length: 11000 - nearby.length - distant.length}, (_, i) =>
     ({kind:"graphic", id:"body-" + i, layer:"Mechanical", points:[[100 + i, 100], [101 + i, 100]], width:.1})));
-  const d = board(items), project = {library: [], documents: [d]}, U = WaffleUndoStore;
+  const d = board(items), project = {library: [], documents: [d]}, U = WaffleUndoStore, J = WaffleJournal;
   d.ruleCheckSelection = {batch: Object.keys(R.types).filter(type => type !== "width")};
   const canvas = {getBoundingClientRect: () => ({left: 0, top: 0, width: 900, height: 700})};
   const pane = {docId:d.id, canvas, view:{scale: () => 1, worldToScreen: ([x,y]) => [x+400,y+300]}};
@@ -1286,7 +1286,7 @@ test("dense problem hover reuses the current marker boxes without walking the bo
   const host = {doc: () => d, project: () => project, panes: () => [pane], defs: () => defs, revision: () => 1,
     connections: () => null, units: () => "mm", hiddenLayers: () => hidden, drag: () => drag,
     info() {}, registerAction() {}, addRenderer() {}, invalidate() {}};
-  U.reset(); U.record(project); V.attach(host);
+  U.reset(); J.record(project); V.attach(host);
   assert.equal(V.run().violations.length, nearby.length + distant.length);
   const saved = {document:globalThis.document, hover:globalThis.WaffleCanvasHover, host:globalThis.WaffleNavHost};
   const groupAt = V.groupAt, iterate = items[Symbol.iterator];
@@ -1335,7 +1335,7 @@ test("dense problem hover reuses the current marker boxes without walking the bo
     const before = U.mark(project), history = [], future = [];
     U.checkpoint(history, future, before, "Change track");
     nearby[0].points = [[-6, 0], [6, 0]];
-    U.record(project);
+    J.record(project);
     assert.equal(hit(), null, "a board edit invalidates the old published hit");
     V.run();
     assert.ok(hit().boxes.some(b => b[0] < -5), "the republished hit uses the edited track box");
@@ -1359,8 +1359,8 @@ test("dense problem hover reuses the current marker boxes without walking the bo
 });
 
 test("listed findings draw only while focused, on the cell index and the immediate path alike", () => {
-  const U = WaffleUndoStore, b = board([]), defs = new Map();
-  U.reset(); U.record({library: [], documents: [b]});
+  const U = WaffleUndoStore, J = WaffleJournal, b = board([]), defs = new Map();
+  U.reset(); J.record({library: [], documents: [b]});
   try {
     // 260 findings (over LOD_ROWS) at a coarse scale: a publication takes the cached cell index, none the immediate path.
     const filler = Array.from({length: 260}, (_, i) => ({type: "width", at: [5 + 1.5 * i, 0]}));
@@ -1401,24 +1401,24 @@ test("listed findings draw only while focused, on the cell index and the immedia
 test("a chosen short lights its copper: the objects of its island that carry its nets, through the Filter's highlight", () => {
   require("../../app/kernel/transactions/undo-store.js");
   require("../../app/packages/connectivity/connectivity-live.js");
-  const U = globalThis.WaffleUndoStore, L = globalThis.WaffleConnectivityLive;
+  const U = globalThis.WaffleUndoStore, J = globalThis.WaffleJournal, L = globalThis.WaffleConnectivityLive;
   // A fill of GND over a track of S1 (joined to a part's pad), a track of S2, and a track of S1 apart.
   const fill = {kind: "graphic", id: "fill", net: "GND", layer: "Top", fill: true, closed: true, width: 0, points: [[0, 0], [6, 0], [6, 4], [0, 4]]};
   const d = board([fill, track("s1", "S1", [[1, 1], [1, 3]]), track("s1b", "S1", [[1, 3], [9, 3]]), part("p1", "R1", 9.5, 3, {"1": "S1", "2": "S9"}),
     track("s2", "S2", [[4, 1], [4, 2.5]]), track("far", "S1", [[20, 0], [22, 0]]), track("g2", "GND", [[30, 0], [32, 0]])]);
   const project = {documents: [d], library: [r2]};
   U.reset(); U.mark(project);
-  const conn = L.inspect(d, defs, U), found = R.shortFindings(d, defs, R.defaults(), conn);
+  const conn = L.inspect(d, defs, J), found = R.shortFindings(d, defs, R.defaults(), conn);
   const v = found.find(x => x.subject.nets.join() === "GND,S1");
   assert.deepEqual(found.map(x => x.subject.nets.join()).sort(), ["GND,S1", "GND,S2"]);
-  const copper = L.copperOf(d, defs, U, v);
+  const copper = L.copperOf(d, defs, J, v);
   assert.deepEqual([...new Set(copper.map(e => e.id))].sort(), ["fill", "p1", "s1", "s1b"], "the island's GND and S1 copper: not S2, not copper apart");
   assert.deepEqual(copper.filter(e => e.id === "p1").map(e => e.at), [[9, 3]], "of the part, its pad on S1");
   // The board changed since the last pass: nothing yet.
-  d.items.push(track("new", "S1", [[2, 1], [2, 2]])); U.record(project, {doc: d, items: [d.items.at(-1)]});
-  assert.equal(L.copperOf(d, defs, U, v), null, "asked again after the next pass");
-  L.inspect(d, defs, U);
-  assert.ok(L.copperOf(d, defs, U, v).some(e => e.id === "new"));
+  d.items.push(track("new", "S1", [[2, 1], [2, 2]])); J.record(project, {doc: d, items: [d.items.at(-1)]});
+  assert.equal(L.copperOf(d, defs, J, v), null, "asked again after the next pass");
+  L.inspect(d, defs, J);
+  assert.ok(L.copperOf(d, defs, J, v).some(e => e.id === "new"));
   // Through the Filter's highlight: no selection, no zoom, no dimming; another choice takes it away.
   let applied = null, cleared = 0;
   globalThis.WaffleQueryView = {applyIds: (doc, ids, subs, m, o) => { applied = {docId: doc, ids, subs, modes: m, owner: o?.owner}; }, owner: () => applied?.owner || null,

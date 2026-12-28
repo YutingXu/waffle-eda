@@ -313,7 +313,7 @@ globalThis.WaffleDesignQueryContext = (() => {
           (opts.allows?.(ref) ?? true)} : opts;
         geometry=project && api?.context ? api.context(project,doc,scoped) : api?.create?.({doc,defs,
           revision:typeof opts.revision==="function" ? opts.revision : ()=>opts.revision,
-          occurrence:opts.instanceId,allows:opts.allows,journal:opts.store || G.WaffleUndoStore});
+          occurrence:opts.instanceId,allows:opts.allows,journal:opts.store || G.WaffleJournal});
       }
       return geometry;
     }
@@ -373,7 +373,7 @@ globalThis.WaffleDesignQueryContext = (() => {
             // The journal's index of the document's items finds an id, a designator or a name without
             // reading the list. An occurrence renames its parts, and a journal that cannot be read has
             // no index: the list is read then.
-            const index = doc && project && !occurrence?.designator && canReadDoc(doc.id) ? (opts.store || G.WaffleUndoStore)?.documentItems?.(doc,project) : null;
+            const index = doc && project && !occurrence?.designator && canReadDoc(doc.id) ? (opts.store || G.WaffleJournal)?.documentItems?.(doc,project) : null;
             if (index?.named) {
               const found = new Set(index.named.get(name));
               if (index.byId.has(name)) found.add(name);

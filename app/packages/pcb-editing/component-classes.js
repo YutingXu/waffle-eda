@@ -165,7 +165,7 @@ globalThis.WaffleComponentClasses = (() => {
       if (!E && !summaryAsked) { summaryAsked = true; globalThis.WaffleLazy?.need?.("WaffleEditSummary")?.catch?.(() => { /* silent: optional-cache */ }); }
       return null;
     }
-    const store = o?.store || globalThis.WaffleUndoStore, env = o?.store ? {project, store} : {project};
+    const store = o?.store || globalThis.WaffleJournal, env = o?.store ? {project, store} : {project};
     const byProject = kept.get(doc), was = project ? byProject?.of.get(project) : byProject?.none;
     if (was && was.store === store) {
       const S = E.of(doc, was.cursor, env), what = S?.outside ? moved(S, was.sources, project) : "names";

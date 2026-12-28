@@ -51,7 +51,7 @@ globalThis.WaffleNoteFields = (() => {
   // and not yet edited: the journal is built at the first edit) the verified ones of the clean folder. Null while
   // an edit is not recorded yet: the caller reads the document again.
   function versionsOf(doc,project) {
-    const U=globalThis.WaffleUndoStore;
+    const U=globalThis.WaffleJournal;
     return U?.documentVersions?.(doc,project) ?? U?.verifiedDocumentVersions?.(doc,project) ?? null;
   }
   // (A board without versions whose list is frozen, as a pour solved ahead of a drop has, is kept by that list.)
@@ -61,7 +61,7 @@ globalThis.WaffleNoteFields = (() => {
     if (fixed && ix?.list===doc.items) return ix;
     if (ix && ix.rev===v.items && ix.floor===v.floor) return ix;
     if (v && ix?.floor===v.floor) {
-      const delta=globalThis.WaffleUndoStore?.recordedChanges?.(doc,ix.seq);
+      const delta=globalThis.WaffleJournal?.recordedChanges?.(doc,ix.seq);
       if (delta?.ids) {
         for (const id of delta.ids) remove(ix,id);
         for (const item of delta.items.values()) add(ix,item);
@@ -90,7 +90,7 @@ globalThis.WaffleNoteFields = (() => {
     const prepared=opts.instances || H?.peek?.(project)?.instances;
     if (prepared) return prepared.filter(i=>i.doc.id===doc.id);
     if (!H) return [];
-    const U=globalThis.WaffleUndoStore, v=U?.hierarchyVersion?.(project) ?? (U?.isCleanFolder?.(project) ? "clean" : null);
+    const U=globalThis.WaffleJournal, v=U?.hierarchyVersion?.(project) ?? (U?.isCleanFolder?.(project) ? "clean" : null);
     let cached=v!=null && trees.get(project);
     if (!cached || cached.version!==v) {
       const hierarchical=docsOf(project).some(d=>d.kind==="schematic" && d.items?.some(i=>i.kind==="sheetsymbol"));

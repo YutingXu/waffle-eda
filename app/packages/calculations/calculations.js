@@ -180,7 +180,7 @@ globalThis.WaffleCalculations = (() => {
   function session(project, host) {
     let s = sessions.get(project);
     if (!s) {
-      s = {model: design().create(project, host ? G.WaffleUndoStore : null), listeners: new Set(), ready: new Map()};
+      s = {model: design().create(project, host ? G.WaffleJournal : null), listeners: new Set(), ready: new Map()};
       sessions.set(project, s);
     }
     if (host) attach(host);

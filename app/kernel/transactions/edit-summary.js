@@ -24,7 +24,7 @@
 //                     box     "copper" (default): its lands and strokes, null when it has none;
 //                             "extent": everything it draws, body included
 //   S.ids, S.items    every id on either side; id -> live object for those present now (the shape
-//                     of WaffleUndoStore.changed, for a consumer that only needs that)
+//                     of WaffleJournal.changed, for a consumer that only needs that)
 //   S.nets, S.components   every net and designator on either side
 //   S.boxes(which)    the old and the new boxes
 //   S.outside         what changed outside the items since the cursor: {library, project, parameters,
@@ -43,7 +43,7 @@
 //   S.compiled()      WaffleRules.compiled for the board at S.to, compiled once for every consumer, and
 //                     kept for later positions while it still binds the board
 //
-// Every side is read from the journal (WaffleUndoStore.recordedSides): the value before the first
+// Every side is read from the journal (WaffleJournal.recordedSides): the value before the first
 // edit of the range and the value after the last. Nothing keeps a copy of the board to compare
 // with. Facts are worked out on first read and kept; summaries of the same range are shared, and
 // a summary that starts where another ended takes over what that one worked out, so an object
@@ -137,7 +137,7 @@ globalThis.WaffleEditSummary = (() => {
   }
   const recorded = v => v === undefined ? null : typeof v === "string" ? (stats.parses++, JSON.parse(v)) : v.table ? {id: v.id, kind: "textframe"} : v;
   // One side of an edit: an object at one journal position. Each fact is worked out on first read.
-  //   rec    its recorded value there (WaffleUndoStore.recordedSides), when the journal has one
+  //   rec    its recorded value there (WaffleJournal.recordedSides), when the journal has one
   //   live   the live object, for a side that is the object as it is now: it is read while
   //          env.current(), and its recorded value after that
   //   same   this object at this position as an earlier summary knew it: the facts that one
@@ -206,7 +206,7 @@ globalThis.WaffleEditSummary = (() => {
   const seqOf = (store, doc) => { try { return store.recordedChanges?.(doc, null)?.seq ?? null; } catch { return null; } };
   const projectOf = (store, env) => env.project ?? store.root?.() ?? null;
   function cursor(doc, env = {}) {
-    const store = env.store || G.WaffleUndoStore;
+    const store = env.store || G.WaffleJournal;
     if (!store || !doc) return null;
     if (env.settle && store.unrecorded?.()) store.changed?.(doc, null);
     const seq = seqOf(store, doc);
@@ -254,7 +254,7 @@ globalThis.WaffleEditSummary = (() => {
   // The id a recorded value carries, without parsing it when it is the live object's.
   const idIn = (v, id) => typeof v === "string" ? (v.includes('"id":"' + id + '"') ? id : recorded(v).id) : v.id;
   function of(doc, from, env = {}) {
-    const store = env.store || G.WaffleUndoStore;
+    const store = env.store || G.WaffleJournal;
     if (!store?.recordedSides || !doc) return null;
     const since = typeof from === "number" ? from : from?.seq;
     if (since == null) return null;
@@ -532,7 +532,7 @@ globalThis.WaffleEditSummary = (() => {
       return moved;
     }
     function read(doc, env = {}) {
-      const store = env.store || G.WaffleUndoStore, defs = env.defs ?? null, project = store ? projectOf(store, env) : null;
+      const store = env.store || G.WaffleJournal, defs = env.defs ?? null, project = store ? projectOf(store, env) : null;
       // (Another map of the same library gives the same keys: a library change is in S.outside.)
       let st = states.get(doc);
       if (st && (st.store !== store || st.project !== project)) st = null;
@@ -613,7 +613,7 @@ globalThis.WaffleEditSummary = (() => {
       return true;
     }
     function read(doc, env = {}) {
-      const store = env.store || G.WaffleUndoStore, defs = env.defs ?? null, project = store ? projectOf(store, env) : null;
+      const store = env.store || G.WaffleJournal, defs = env.defs ?? null, project = store ? projectOf(store, env) : null;
       let st = states.get(doc);
       if (st && (st.store !== store || st.project !== project)) st = null;
       if (st) {

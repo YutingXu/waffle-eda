@@ -12,7 +12,7 @@ for (const m of ["model", "nav-common", "spatial", "connectivity", "rules", "und
   "polygon-pour", "stroke-font", "vectorize", "calculation-intent", "calculation-core", "note-fields", "query-fields", "pcb-text-rich", "pcb-text", "pcb-draw", "kernel/geometry/mask-openings", "kernel/geometry/resolved-geometry-curves",
   "kernel/geometry/geometry-material", "kernel/geometry/resolved-geometry", "parts", "net-ties", "drc-certs", "drc-pours", "drc-findings", "checks", "drc", "drc-online", "drc-fixes", "drc-worker"])
   require(appFile(m + ".js"));
-const PP = WafflePolygonPour, DP = WaffleDRCPours, F = WaffleDRCFixes, R = WaffleRules, K = R.kit, U = WaffleUndoStore;
+const PP = WafflePolygonPour, DP = WaffleDRCPours, F = WaffleDRCFixes, R = WaffleRules, K = R.kit, U = WaffleUndoStore, J = WaffleJournal;
 const rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];
 // The pour session's last answer (its mode and the reason of a full run).
 let run;
@@ -83,9 +83,9 @@ require("../support/async-suite.cjs")(async () => {
     // The same journal read by the worker (its session and extras ask the engine where the objects are) and by a session and extras of their own.
     const alone = {pours: session(), extras: F.extras()};
     const ask = async (operation = "online") => {
-      U.touch(project); U.sync(project);
-      const v = U.documentVersions(doc, project, true), version = {...v, seq: U.recordedChanges(doc, null).seq};
-      return {version, ...await WaffleDRCWorker.check(project, doc, defs, {operation, checkPours: true, preferences: {}, version, outer: [v.floor, v.outer, v.project, v.parameters, v.library].join("/")}, {reader: U})};
+      J.touch(project); J.sync(project);
+      const v = J.documentVersions(doc, project, true), version = {...v, seq: J.recordedChanges(doc, null).seq};
+      return {version, ...await WaffleDRCWorker.check(project, doc, defs, {operation, checkPours: true, preferences: {}, version, outer: [v.floor, v.outer, v.project, v.parameters, v.library].join("/")}, {reader: J})};
     };
     const check = async step => {
       const at = where + ", " + step, r = await ask(), worker = run, rules = R.stored(doc, project);
@@ -93,10 +93,10 @@ require("../support/async-suite.cjs")(async () => {
       assert.deepEqual(keys(r.violations.filter(v => !extra(v))), online, at + ": online findings");
       assert.deepEqual(keys(r.pours), pours, at + ": pour clearance");
       assert.deepEqual(keys(r.violations.filter(v => v.type === "netAntennae")), ends, at + ": track ends");
-      const it = WaffleDRCOnline.pourSteps(alone.pours, doc, defs, rules, project, r.version, U);
+      const it = WaffleDRCOnline.pourSteps(alone.pours, doc, defs, rules, project, r.version, J);
       let own = it.next(); while (!own.done) own = it.next();
       assert.deepEqual(keys(own.value.violations), pours, at + ": pour clearance, a session of its own");
-      assert.deepEqual(keys(alone.extras.update(doc, defs, {store: U, project}).filter(v => v.type === "netAntennae")), ends, at + ": track ends, extras of their own");
+      assert.deepEqual(keys(alone.extras.update(doc, defs, {store: J, project}).filter(v => v.type === "netAntennae")), ends, at + ": track ends, extras of their own");
       return {online, pours, engine: r, session: [worker, own.value]};
     };
     const edit = (id, more) => Object.assign(doc.items.find(i => i.id === id), more);

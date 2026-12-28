@@ -347,7 +347,7 @@ globalThis.WaffleLinks = (() => {
       else index.anchor(value, id);
     };
     const decode=value=>{
-      const snapshot=G.WaffleUndoStore?.tableItemSnapshot?.(value);
+      const snapshot=G.WaffleJournal?.tableItemSnapshot?.(value);
       return typeof value==="string"?JSON.parse(value):snapshot?JSON.parse(snapshot.tableJSON()):value;
     };
     function updateRecord(row, put, remove) {

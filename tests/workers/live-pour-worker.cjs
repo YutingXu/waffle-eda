@@ -51,7 +51,7 @@ const bootstrap = `
   importScripts("live-pour-worker.js");
   parentPort.on("message", data => globalThis.onmessage({data}));
 `;
-const G = globalThis, P = WafflePolygonPour, U = WaffleUndoStore;
+const G = globalThis, P = WafflePolygonPour, U = WaffleUndoStore, J = WaffleJournal;
 G.document = {baseURI:"https://waffle.test/app/index.html"};
 G.Worker = Worker;
 let workers = 0, holdResult = false, held = null, releaseHeld = null, requests = 0, releases = 0, crashNext = false, solversStarted = 0;
@@ -117,21 +117,21 @@ const host = {
   show(doc) {activeDoc = doc;for (const fn of viewers) fn();},
   info(message) {messages.push(message);},
   edit(fn) {
-    U.checkpoint(previous,future,U.mark(project));fn();U.record(project);emit();
+    U.checkpoint(previous,future,U.mark(project));fn();J.record(project);emit();
   },
   derive(fn) {
     fn();
     firstAcceptedCopper ??= structuredClone(board.pcbDrawing.pours);
-    U.record(project);commits++;emit("pours");
+    J.record(project);commits++;emit("pours");
   },
   undo() {
     assert.ok(U.jump(previous,future,U.mark(project),-1));
-    assert.equal(U.root(),project);
+    assert.equal(J.root(),project);
     emit("undo");
   },
   redo() {
     assert.ok(U.jump(previous,future,U.mark(project),1));
-    assert.equal(U.root(),project);
+    assert.equal(J.root(),project);
     emit("undo");
   }
 };
@@ -845,10 +845,10 @@ async function dormantScope() {
     const liveProject=session.project,d=session.loadedDocument(pcb.id), map=new Map(liveProject.library.map(row=>[row.id,row]));
     const fns=new Map();let rev=0, derived=0;
     const H={project:()=>liveProject,doc:()=>d,defs:()=>map,revision:()=>rev,folderProject:()=>session,
-      on:(name,fn)=>fns.set(name,fn),onEdit(f, o) { return this.on("change", f, o); },derive(fn){fn();U.record(liveProject);rev++;derived++;}};
+      on:(name,fn)=>fns.set(name,fn),onEdit(f, o) { return this.on("change", f, o); },derive(fn){fn();J.record(liveProject);rev++;derived++;}};
     P.live.setMode("live");P.live.attach(H);
     U.mark(liveProject);
-    d.items[0].points[0][1]+=1;d.items[0].points[1][1]+=1;U.record(liveProject);rev++;fns.get("change")({});
+    d.items[0].points[0][1]+=1;d.items[0].points[1][1]+=1;J.record(liveProject);rev++;fns.get("change")({});
     const beforeRequests=requests, oldCopper=d.pcbDrawing.pours;
     await until(()=>!P.live.busy,"incomplete scope waits for a real folder dependency");
     assert.equal(requests,beforeRequests);
@@ -900,7 +900,7 @@ async function interruptedRefill(mode) {
   const retained = doc.pcbDrawing.pours, listeners = new Map();
   const outline = () => doc.items.find(i => i.id === "early");
   let rev = 0;
-  const change = source => {U.record(project);rev++;listeners.get("change")?.({source});};
+  const change = source => {J.record(project);rev++;listeners.get("change")?.({source});};
   const H = {
     project:() => project, doc:() => doc, defs:() => defs, revision:() => rev,
     on:(event,fn) => listeners.set(event,fn),
@@ -1004,7 +1004,7 @@ async function rejectedResult() {
   G.WaffleWorkerPool = {script:() => transport};
   const client = WaffleLivePourClient.create();
   try {
-    await assert.rejects(client.refill(board,defs,project,U,new Map(),{},()=>true),/invalid pour/);
+    await assert.rejects(client.refill(board,defs,project,J,new Map(),{},()=>true),/invalid pour/);
     const {counts} = WaffleDiagnostics.performanceSnapshot().rows.find(row=>row.component==="pours"&&row.operation==="request");
     assert.deepEqual([counts.started,counts.ready,counts.failed],[1,0,1],"a rejected worker reply publishes no ready result");
   } finally {
@@ -1025,7 +1025,7 @@ async function copperText() {
     {id:"cap",kind:"part",def:"none",ref:"C1",value:"1u",x:50,y:30,angle:0,layer:"Top",pinNets:{}}, {id:"via",kind:"via",layer:"Multi",net:"GND",x:30,y:30,diameter:.8,drill:.4}];
   WaffleSignals.attach(project);P.apply(doc,defs,{project,reuse:false});
   let rev = 0, fills = 0;
-  const change = source => {U.record(project);rev++;listeners.get("change")?.({source});};
+  const change = source => {J.record(project);rev++;listeners.get("change")?.({source});};
   const before = requests, single = WaffleSchAppearance.singleNegation();
   U.mark(project);P.live.setMode("live");
   P.live.attach({project:() => project, doc:() => doc, defs:() => defs, revision:() => rev, on:(event,fn) => listeners.set(event,fn),
@@ -1070,20 +1070,20 @@ async function drcCopperDelta() {
   worker.on("error",error => port.onerror?.(error));
   const client = WaffleLivePourClient.create(() => port);
   async function check() {
-    const version = U.documentVersions(doc,p,true);
-    const r = await client.check(doc,defs,p,U,() => true,{operation:"online",version,outer:version.outer,preferences:{},checkPours:true});
+    const version = J.documentVersions(doc,p,true);
+    const r = await client.check(doc,defs,p,J,() => true,{operation:"online",version,outer:version.outer,preferences:{},checkPours:true});
     assert.deepEqual(r.pours,WaffleDRCPours.verify(doc,defs,book,{project:p}).violations);
     return r.pours.some(v => v.otherId === signal.id);
   }
   try {
     assert.equal(await check(),false);
     const changed = region("left",rect(2,4,15,6));
-    doc.pcbDrawing.pours = [kept,changed]; U.record(p);
+    doc.pcbDrawing.pours = [kept,changed]; J.record(p);
     wire.length = 0;
     assert.equal(await check(),true);
     assert.ok(!wire.some(m => m.type === "reset"));
     assert.deepEqual(wire.filter(m => m.type === "copper").flatMap(m => m.rows),[1,changed]);
-    doc.pcbDrawing.pours = [old,kept]; U.record(p);
+    doc.pcbDrawing.pours = [old,kept]; J.record(p);
     assert.equal(await check(),false);
   } finally {client.close();}
   // A DRC check that is the first realm to look at copper signed by an earlier build returns what it settled to the page.
@@ -1125,8 +1125,8 @@ async function tileCap() {
   const tell = detail => {rev++;for (const fn of changed) fn(detail);};
   const H = {project:() => root,doc:() => doc,defs:() => map,revision:() => rev,info() {},redraw() {},
     on(name, fn) {if (name === "change") changed.add(fn);},onEdit(fn) {return this.on("change", fn);},
-    edit(fn) {U.checkpoint(before,after,U.mark(root));fn();U.record(root);tell({source:"edit"});},
-    derive(fn) {fn();U.record(root);tell({source:"pours"});},
+    edit(fn) {U.checkpoint(before,after,U.mark(root));fn();J.record(root);tell({source:"edit"});},
+    derive(fn) {fn();J.record(root);tell({source:"pours"});},
     stageEdit(phase, key, run) {if (key === "live-pour-tiles") staged++;run(() => true);return null;}};
   const real = {Worker:G.Worker,create:URL.createObjectURL,revoke:URL.revokeObjectURL,Blob:G.Blob};
   G.Blob = class {constructor(parts) {this.text = parts.join("");}};
@@ -1190,9 +1190,9 @@ async function basisOfOtherCopper(how) {
   const tell = source => {rev++;for (const fn of changed) fn({source});};
   const H = {project:() => root,doc:() => doc,defs:() => map,revision:() => rev,info() {},
     on(name, fn) {if (name === "change") changed.add(fn);},onEdit(fn) {return this.on("change", fn);},
-    edit(fn) {U.checkpoint(before,after,U.mark(root));fn();U.record(root);tell("edit");},
+    edit(fn) {U.checkpoint(before,after,U.mark(root));fn();J.record(root);tell("edit");},
     // (recorded by what the landing says it changed, as the editor does)
-    derive(fn, {touched}) {fn();U.record(root, touched);landed++;tell("pours");},
+    derive(fn, {touched}) {fn();J.record(root, touched);landed++;tell("pours");},
     jump(steps) {assert.ok(U.jump(before,after,U.mark(root),steps));tell("undo");}};
   const quiet = async (label, refills) => {
     const from = landed;

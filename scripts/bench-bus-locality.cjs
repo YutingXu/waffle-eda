@@ -36,8 +36,8 @@ board.items = new Proxy(board.items,{get(target,key,receiver) {
   if (typeof key === "string" && /^\d+$/.test(key)) reads++;
   return Reflect.get(target,key,receiver);
 }});
-const U = WaffleUndoStore, B = WaffleBusRoute, opts = {project,revision:1,halos:false}, phases = [];
-U.touch(project); U.sync(project);
+const U = WaffleUndoStore, J = WaffleJournal, B = WaffleBusRoute, opts = {project,revision:1,halos:false}, phases = [];
+J.touch(project); J.sync(project);
 function measure(phase, run) {
   reads = 0; region = {endpointComparisons:0,queries:0,candidates:0,exact:0,unique:new Set(),exactUnique:new Set()};
   const start = performance.now(), value = run(), ms = +(performance.now()-start).toFixed(3);
@@ -56,8 +56,8 @@ session("cold"); session("repeated");
 const index = globalThis.WaffleLength.routingIndex?.(board,defs,opts);
 const selected = index ? nets.map(net=>({net,sourceRows:index.itemsFor(net).length,endpoints:index.groups.get(net)?.endpoints?.length || 0})) : null;
 const undo = [], redo = [];
-function edit(fn) { const mark=U.mark(project,{}); fn(); U.checkpoint(undo,redo,mark); U.touch(project); U.sync(project); opts.revision++; }
-const back = () => { U.jump(undo,redo,U.mark(project,{}),-1); U.touch(project); U.sync(project); opts.revision++; };
+function edit(fn) { const mark=U.mark(project,{}); fn(); U.checkpoint(undo,redo,mark); J.touch(project); J.sync(project); opts.revision++; }
+const back = () => { U.jump(undo,redo,U.mark(project,{}),-1); J.touch(project); J.sync(project); opts.revision++; };
 const track=board.items.find(t=>t.kind==="track" && t.net===nets[0]);
 edit(()=>{track.width+=.02;}); session("selected track width");
 back(); session("undo selected track width");

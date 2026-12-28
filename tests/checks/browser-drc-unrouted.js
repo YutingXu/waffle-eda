@@ -389,7 +389,7 @@ async function storeAfterConnectivity(page) {
   });
   await page.waitForFunction(() => workerLog.includes("online") && WaffleDRCView.status() === null);
   await page.waitForTimeout(1000);
-  assert.deepEqual(await page.evaluate(() => [!!WaffleUndoStore.verifiedDocumentVersions(WaffleNavHost.doc(), WaffleNavHost.project()), workerLog.filter(o => o === "certificates").length]), [true, 0], "no store before the first edit of a folder");
+  assert.deepEqual(await page.evaluate(() => [!!WaffleJournal.verifiedDocumentVersions(WaffleNavHost.doc(), WaffleNavHost.project()), workerLog.filter(o => o === "certificates").length]), [true, 0], "no store before the first edit of a folder");
   await page.evaluate(() => { const h = WaffleNavHost; h.edit(() => { h.doc().items.find(i => i.id === "s2").width = .25; }); });
   await page.waitForFunction(() => workerLog.includes("certificates"), null, {timeout: 10000}).catch(() => {});
   assert.deepEqual(await page.evaluate(() => workerLog.filter(o => o === "certificates").length), 1, "its first edit asks for it");

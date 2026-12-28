@@ -611,7 +611,7 @@ interface BoardConnectivity {
 interface WaffleConnectivityAPI {
   /** Incremental per document: after a local edit only the changed objects are re-examined. */
   /** o.airwires === false: shorts only (DRC without the un-routed check), no airwires or missing counts. */
-  inspect(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, journal?: WaffleGen<"WaffleUndoStore">, o?: {airwires?: boolean; project?: Project; rules?: unknown}): BoardConnectivity;
+  inspect(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, journal?: WaffleGen<"WaffleJournal">, o?: {airwires?: boolean; project?: Project; rules?: unknown}): BoardConnectivity;
   /** The whole pass without the per-document cache (the reference for inspect; tests). */
   inspectFull(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, o?: {airwires?: boolean; project?: Project; rules?: unknown}): BoardConnectivity;
   /** The copper islands as the full pass joins them (pads, contacts, the stored pours' links unless pours is false; net ties not resolved). */
@@ -1323,6 +1323,8 @@ declare var WaffleTranslators: WaffleGen<"WaffleTranslators">; // app/translator
 declare var WaffleTranslatorTable: WaffleGen<"WaffleTranslatorTable">; // app/translator-table.js
 declare var WaffleTranslatorWorkerModules: WaffleGen<"WaffleTranslatorWorkerModules">; // app/translator-worker-modules.js
 declare var WaffleTutorial: WaffleGen<"WaffleTutorial">; // app/tutorial.js
+declare var WaffleFixedJournal: WaffleGen<"WaffleFixedJournal">; // app/kernel/journal/fixed-journal.js
+declare var WaffleJournal: WaffleGen<"WaffleJournal">; // app/kernel/journal/journal.js
 declare var WaffleUndoStore: WaffleGen<"WaffleUndoStore">; // app/undo-store.js
 declare var WaffleTooltip: WaffleGen<"WaffleTooltip">; // app/shell/ui/tooltip.js
 declare var WaffleSpatialMotion: WaffleGen<"WaffleSpatialMotion">; // app/shell/ui/spatial-motion.js

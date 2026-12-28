@@ -559,7 +559,7 @@ globalThis.WafflePCBPours=(()=>{
   // is an accessor: reading it joins the runs into the stored base64 text (kept for a while, bounded), so saving, exporting and every other reader of the text get the bytes they always
   // did, and writing it makes an ordinary region again. Code on the edit path reads the runs instead,
   // through this module only: dataKey(r) and sameData(a, b) (what a cache keys on), dataLength(r),
-  // contours and tables, copperOf(r) / withCopper(o, c) (the undo store's shared fields), copperRuns(c)
+  // contours and tables, copperOf(r) / withCopper(o, c) (the journal's shared fields), copperRuns(c)
   // and copperText(records) (recovery drafts), fieldsOf / fromRuns / runLookup (the live worker).
   // TEXT_BUDGET: the characters of copper text kept (textOf), and a sixteenth of it in arc numbers
   // (arcsOf). Each kept text also holds its copper. Every reader that is not on the edit path (save,
@@ -575,7 +575,7 @@ globalThis.WafflePCBPours=(()=>{
     }
     // The text of the data (Array.join and String() of a copper give it).
     toString(){return textOf(this);}
-    // Content, not text, for hashes over values that hold a copper (the undo store's checks).
+    // Content, not text, for hashes over values that hold a copper (the journal's checks).
     toJSON(){return "copper:"+this.count+":"+this.runs.map(r=>r.id).join(",");}
   }
   const isCopper=x=>x instanceof Copper;
@@ -636,8 +636,8 @@ globalThis.WafflePCBPours=(()=>{
   }
   // o (an ordinary region object, its other fields in place) now holds c; its data reads as c's text,
   // and its arcs (when c holds them) as c's arcs. Writing either makes it an ordinary field again.
-  // withCopper(o, c, k): only field k, as an object rebuilt field by field in its own order (the undo
-  // store's shared fields: heldFields named k for c) gets each held field when it reaches it.
+  // withCopper(o, c, k): only field k, as an object rebuilt field by field in its own order (the journal's
+  // shared fields: heldFields named k for c) gets each held field when it reaches it.
   function withCopper(o,c,k){
     const field=(k,read)=>{
       if(!(k in o))o[k]=null;
@@ -663,7 +663,7 @@ globalThis.WafflePCBPours=(()=>{
     return a;
   }
   const copperArcs=c=>c?.arcs?arcsOf(c):null;
-  // Which fields of o its copper holds, asked once per object so a consumer (the undo store, the save
+  // Which fields of o its copper holds, asked once per object so a consumer (the journal, the save
   // cache) names no field: null for an object that holds no copper (one WeakMap miss), else a frozen
   // {field: role} map, role "text" (the data text) or "arcs" (the true arcs, while o's arcs still read
   // them). The copper is copperOf(o).

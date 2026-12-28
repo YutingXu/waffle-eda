@@ -7,7 +7,7 @@ if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 const {appFile, inventoryFrom} = require("../support/app-source-paths.cjs");
 for (const name of ["model", "parts", "spatial", "sch-objects", "hierarchy", "altium-rules", "net-intent", "signals", "undo-store", "atrium-api", "proposal", "rules", "more-rules", "legacy-command-contract", "commands-headless",
   "pcb-edit", "router", "pcb-pours", "length-tuning", "bus-route", "annotate", "testpoint-manager", "eco", "xsignals", "component-swap", "project-session"]) require(appFile(name + ".js"));
-const A = Waffle, U = WaffleUndoStore, L = A.locks;
+const A = Waffle, U = WaffleUndoStore, J = WaffleJournal, L = A.locks;
 globalThis.ATRIUM_UNDO_VERIFY = "throw";
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
@@ -93,9 +93,9 @@ test("the changed and removed locked objects are found, declared or not, and thr
   const edit = (fn, hint) => {
     const before = U.mark(p, {}), held = L.held(p);
     const touched = fn() || hint;
-    const said = [ids(U.lockedChanges(touched).map(c => c.before)), ids(U.lockedChanges(undefined).map(c => c.before)), ids(L.changes(held, p).map(c => c.before))];
+    const said = [ids(J.lockedChanges(touched).map(c => c.before)), ids(J.lockedChanges(undefined).map(c => c.before)), ids(L.changes(held, p).map(c => c.before))];
     assert.deepEqual(said[0], said[1], "declared as undeclared"); assert.deepEqual(said[1], said[2], "the journal as the copy");
-    U.checkpoint(history, future, before, "e"); U.record(p, touched);
+    U.checkpoint(history, future, before, "e"); J.record(p, touched);
     return said[0];
   };
   const item = id => d.items.find(i => i.id === id), hint = (...xs) => ({doc: d, items: xs});

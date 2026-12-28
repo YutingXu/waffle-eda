@@ -438,7 +438,7 @@ module.exports = async function liveCommands(browser) {
       const H = WaffleNavHost, at = () => ["r1", "r2"].map(id => H.doc().items.find(i => i.id === id).x);
       await T.setup("pcb"); H.act("move-object"); await T.until(() => { if (!H.liveTool()) T.click([10, 10]); return H.liveTool(); }, "held"); T.fire("pointermove", [14, 14]);
       // The history arrives under the move, and what reads it first (doc-tabs.js, the saved moment) shows it the part held.
-      await WaffleLazy.need("WaffleUndoStore").catch(() => {}); globalThis.historyHere = true; WaffleUndoStore.sync(H.project()); const held = at();
+      await WaffleLazy.need("WaffleUndoStore").catch(() => {}); globalThis.historyHere = true; WaffleJournal.sync(H.project()); const held = at();
       H.putMoveBack(); const back = at(), r2 = H.doc().items.find(i => i.id === "r2"); H.edit(() => { r2.x = 40; }, undefined, [{doc:H.doc(), items:[r2]}]); H.act("undo");
       return [held, back, at()];
     });

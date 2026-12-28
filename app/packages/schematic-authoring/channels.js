@@ -886,7 +886,7 @@ globalThis.WaffleSchChannels = (() => {
     if (!doc || doc.kind !== "schematic") return touched;
     const before = groupsBefore.get(doc) ?? groupsText(doc);
     groupsBefore.delete(doc);
-    const wrote = () => globalThis.WaffleUndoStore?.wrote?.({doc, items: touched, ...(before !== groupsText(doc) && {fields: ["channelGroups"]})});
+    const wrote = () => globalThis.WaffleJournal?.wrote?.({doc, items: touched, ...(before !== groupsText(doc) && {fields: ["channelGroups"]})});
     if (!doc.channelGroups?.length) { wrote(); return touched; }
     claimOnce(doc);
     const markTouched = item => { if (item && !touched.includes(item)) touched.push(item); };

@@ -294,7 +294,7 @@ globalThis.WaffleLength = (() => {
   // Build their shared source index on demand. Only previously requested nets have derived records.
   const routingIndexes = new WeakMap();
   function routingIndex(board, defs, opts = {}) {
-    const journal = globalThis.WaffleUndoStore, host = globalThis.WaffleNavHost;
+    const journal = globalThis.WaffleJournal, host = globalThis.WaffleNavHost;
     const local = host?.doc?.() === board, moving = local && !!host.drag?.()?.before;
     const v = !moving && journal?.documentVersions?.(board, opts.project || undefined, true);
     const rev = moving ? null : opts.revision ?? (local ? host.revision() : null);

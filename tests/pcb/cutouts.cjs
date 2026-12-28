@@ -33,7 +33,7 @@ const track = (id, net, ...points) => ({id, kind: "track", layer: "Top", net, wi
 // ---- Undo, Redo and a folder's file: the shape answers for the outline the board has now ---------
 // Undo writes the earlier points into the outline's own list. Every edit, then every pair, against a parsed copy.
 {
-  const U = globalThis.WaffleUndoStore, ring = (a, b, c, d) => S.fromPolygon([[a, b], [c, b], [c, d], [a, d]]).contour;
+  const U = globalThis.WaffleUndoStore, J = globalThis.WaffleJournal, ring = (a, b, c, d) => S.fromPolygon([[a, b], [c, b], [c, d], [a, d]]).contour;
   const reshape = (doc, contour, cutouts) => S.apply(doc, {contour, cutouts}, "test"), poly = points => S.fromPolygon(points).contour;
   const edits = {
     corner: d => reshape(d, poly([[0, 0], [40, 0], [44, 33], [0, 30]]), d.boardShape.cutouts),
@@ -51,11 +51,11 @@ const track = (id, net, ...points) => ({id, kind: "track", layer: "Top", net, wi
     reshape(doc, poly(outline), [ring(15, 10, 25, 20)]);
     if (!signed) delete doc.boardShape.sig;
     U.reset();
-    const mark = () => U.mark(project, {current: "x"}), go = n => { U.jump(history, future, mark(), n); U.touch(project, undefined, true); U.sync(); };
+    const mark = () => U.mark(project, {current: "x"}), go = n => { U.jump(history, future, mark(), n); J.touch(project, undefined, true); J.sync(); };
     mark(); U.prime();
     for (const name of runs) {
       const before = mark();
-      edits[name](doc); U.checkpoint(history, future, before, name); U.record(project, [{doc, items: [], fields: ["outline", "boardShape"]}]);
+      edits[name](doc); U.checkpoint(history, future, before, name); J.record(project, [{doc, items: [], fields: ["outline", "boardShape"]}]);
       answers(doc);
     }
     for (const n of [...runs.map(() => -1), ...runs.map(() => 1), -1]) {

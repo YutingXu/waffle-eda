@@ -426,7 +426,7 @@ ADAPTERS.update({
 # readers kept their own copies of it; a copy, or a reading of the journal of their own, must not
 # come back. (signals.js keeps its own table of a part's nets for the branch without a journal.)
 OWN_FACTS = r"\b(?:function\s*\*?\s+(?:netsOf|boxOf|entry)\b|(?:const|let|var)\s+(?:netsOf|boxOf|entry)\s*=(?!=))"
-OWN_JOURNAL = r"\bWaffleUndoStore\s*(?:\?\.|\.)\s*changed\b"
+OWN_JOURNAL = r"\bWaffleJournal\s*(?:\?\.|\.)\s*changed\b"
 ADAPTERS["ES04"] = {
     **adapter_sites("WaffleEditSummary", OWN_FACTS + r"|\bremember\s*[:(]|\bremembers\b|\brulesSig\b|" + OWN_JOURNAL, "app/packages/insights/insights.js"),
     **adapter_sites("alsoNets", r"\bremember\s*[:(]", "app/packages/insights/insights-pcb.js"),
@@ -529,7 +529,7 @@ KIT_FAMILIES = {
         "packages/si/si.js": 2, "packages/translator-worker/board-shape-sources.js": 2, "shared/geometry-graphics/geometry.js": 2,
     }),
     "KIT04": ("FNV constants", "WaffleGeometry.fnv1a / fnvDjb2 / textDigest", re.compile(r'(?i)\b(?:16777619|0x0?1000193|2166136261|0x811c9dc5)\b'), {
-        "kernel/model/signals.js": 1, "kernel/transactions/undo-store.js": 5, "packages/bom/bom-optimiser.js": 2,
+        "kernel/model/signals.js": 1, "kernel/journal/journal.js": 5, "packages/bom/bom-optimiser.js": 2,
         "packages/collab-ui/collab-lock.js": 2, "packages/connectivity/connectivity-live.js": 2, "packages/drawings/drawing.js": 2,
         "packages/drc/rules.js": 2, "packages/eco-netlist/eco.js": 2, "packages/fab-outputs/fab-presets.js": 3, "packages/fab-outputs/ipc2581.js": 2,
         "packages/history-diff-merge/history-view.js": 2, "kernel/model/revision-store.js": 2,
@@ -1484,7 +1484,7 @@ def controls():
         ("ES04", "app/packages/query/design-query-index.js", "const E=G.WaffleEditSummary; for (const [id,edit] of S.objects) remove(cache,id);",
          "cache.netsByOwner.set(owner,names);"),
         ("ES04", "app/kernel/model/signals.js", "S = G.WaffleEditSummary.of(board, prev.cursor, env);",
-         "ch = G.WaffleUndoStore.changed(board, prev.seq);"),
+         "ch = G.WaffleJournal.changed(board, prev.seq);"),
         *(("ED08", "app/packages/pcb-placement/arrange.js", "WaffleBoardEdit.place(doc, o.project, moves, D); if (item.x === x) n++;", raw)
           for raw in ("item.x = m.to[0];", "item.x += dx;", "Object.assign(item, change);", "A().moveItem(item, dx, dy);")),
     )

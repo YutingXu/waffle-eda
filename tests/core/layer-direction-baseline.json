@@ -42,6 +42,11 @@
   "kernel/geometry/resolved-geometry.js|WafflePolygonPour": 1,
   "kernel/geometry/resolved-geometry.js|WaffleQueryExchange": 2,
   "kernel/geometry/resolved-geometry.js|WaffleRules": 1,
+  "kernel/journal/journal.js|WaffleNavHost": 1,
+  "kernel/journal/journal.js|WafflePCBPours": 1,
+  "kernel/journal/journal.js|WaffleSaveCache": 1,
+  "kernel/journal/journal.js|WaffleSchObjects": 1,
+  "kernel/journal/journal.js|WaffleStackup": 1,
   "kernel/model/board-edit.js|WaffleDesignators": 2,
   "kernel/model/board-edit.js|WafflePCBDraw": 1,
   "kernel/model/board-edit.js|WaffleRules": 1,
@@ -161,13 +166,8 @@
   "kernel/transactions/edit-summary.js|WaffleNavHost": 1,
   "kernel/transactions/edit-summary.js|WafflePCBAppearance": 2,
   "kernel/transactions/edit-summary.js|WaffleRules": 4,
-  "kernel/transactions/undo-store.js|WaffleNavHost": 1,
-  "kernel/transactions/undo-store.js|WafflePCBPours": 1,
   "kernel/transactions/undo-store.js|WafflePref": 1,
   "kernel/transactions/undo-store.js|WafflePrefs": 1,
-  "kernel/transactions/undo-store.js|WaffleSaveCache": 1,
-  "kernel/transactions/undo-store.js|WaffleSchObjects": 1,
-  "kernel/transactions/undo-store.js|WaffleStackup": 1,
   "shared/geometry-graphics/copper-solver.js|WaffleStackup": 1,
   "shared/parsers/altium-records.js|WaffleLibraryStore": 1,
   "shared/parsers/kicad-records.js|WaffleTranslatorPrecision": 1,
@@ -183,5 +183,8 @@
   "shared/parsers/sexpr.js|kernel/geometry/resolved-geometry-curves.js": 1,
   "shared/pdf-fonts/pdf.js|WaffleMathPDF": 2,
   "shared/pdf-fonts/pdf.js|WafflePCBText": 1
+ },
+ "moved": {
+  "kernel/journal/journal.js": "kernel/transactions/undo-store.js"
  }
 }

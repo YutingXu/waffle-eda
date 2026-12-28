@@ -2,7 +2,7 @@
 const assert=require("node:assert/strict");
 for(const name of ["model","source-file","sch-objects","hierarchy","multichannel","note-fields","notebook","diff","collab-crdt","undo-store",
   "widget-catalogue","sheet-widgets","table-data","table-exchange","table-visual"])require(require("../support/app-source-paths.cjs").appFile(name+".js"));
-const T=WaffleTableData,C=WaffleCollabCRDT,U=WaffleUndoStore;
+const T=WaffleTableData,C=WaffleCollabCRDT,U=WaffleUndoStore, Jn = WaffleJournal;
 let id=0,state=T.create(3,3,()=>String(++id));const [r1,r2,r3]=state.rows.map(r=>r.id),[c1,c2]=state.columns.map(r=>r.id);
 const p=Waffle.project("Review"),d=p.documents[0],item={kind:"textframe",id:"table",x:0,y:0,w:40,h:25,text:"Input",widget:{type:"table",state,fallback:{type:"text",text:"Input"}}};
 d.items=[item];
@@ -35,19 +35,19 @@ assert.deepEqual(T.presentationRows(sorted,values).map(r=>r.id),[r2,r3,r1]);
 function journal(replica, full) {
   const editor=structuredClone(replica.project()),doc=editor.documents[0],item=owner(editor),history=[],future=[];
   U.reset();U.mark(editor,{});U.prime();
-  let cursor=U.itemEdits(editor,null,true).cursor;
+  let cursor=Jn.itemEdits(editor,null,true).cursor;
   function patch(touched) {
     const patch=replica.preparePatch(editor,touched);
-    patch.apply();U.record(editor,patch.scopes);
-    cursor=U.itemEdits(editor,null,true).cursor;
+    patch.apply();Jn.record(editor,patch.scopes);
+    cursor=Jn.itemEdits(editor,null,true).cursor;
   }
   return {editor,patch,commit(edit,reconcile,inspect,compact=false) {
     const before=U.mark(editor,{});
     const prior=item.widget.state;
     edit(item);
     U.checkpoint(history,future,before,"Edit table");
-    U.record(editor,compact?T.cellUndoScope(doc,item,prior,item.widget.state):{doc,items:[item]});
-    const range=U.itemEdits(editor,cursor,true);
+    Jn.record(editor,compact?T.cellUndoScope(doc,item,prior,item.widget.state):{doc,items:[item]});
+    const range=Jn.itemEdits(editor,cursor,true);
     cursor=range.cursor;
     assert.equal(range.updates.length,1);
     inspect?.(range.updates[0]);

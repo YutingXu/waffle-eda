@@ -6,7 +6,7 @@ globalThis.WaffleDesignWorker = (() => {
   const abort = () => Object.assign(Error("The design request was cancelled."), {name:"AbortError"});
   const tick = () => new Promise(resolve => setTimeout(resolve,0));
   const now = () => G.performance?.now?.() ?? Date.now();
-  const journal = () => G.WaffleUndoStore;
+  const journal = () => G.WaffleJournal;
   // A journal record committed without an editor revision (Undo store sync, disk or peer) moves the mirror too.
   function position(host, epoch) {
     const store = journal();

@@ -436,8 +436,8 @@ require("../support/async-suite.cjs")(async () => {
   globalThis.WaffleCollabTransport.invitation = invitation;
   // Exercise the real Undo journal, publication timer and soft-lock reconciliation together.
   require("../../app/kernel/transactions/undo-store.js");
-  const store = globalThis.WaffleUndoStore, originalDerive = host.derive, derives = [];
-  host.derive = (fn, {touched} = {}) => { fn(); derives.push(touched); store.record(project, touched); };
+  const store = globalThis.WaffleUndoStore, J = globalThis.WaffleJournal, originalDerive = host.derive, derives = [];
+  host.derive = (fn, {touched} = {}) => { fn(); derives.push(touched); J.record(project, touched); };
   project = clone(base); project.documents[0].items.push({id: "joint", kind: "junction", x: 1, y: 2});
   await Live.start("local", "ABCD-EFGH-JKMN-PQRS-TUVW-XYZ2-3456");
   wire.onState("open", {peers: 1});
@@ -459,7 +459,7 @@ require("../support/async-suite.cjs")(async () => {
   function finishViaMove(cancel) {
     const touched = {doc: board, items: [via]};
     if (cancel) store.rollback(dragging.before, touched);
-    else { store.record(project, touched); signal(); }
+    else { J.record(project, touched); signal(); }
     dragging = null;
     for (const f of listeners.get("move-end") || []) f();
   }
@@ -472,16 +472,16 @@ require("../support/async-suite.cjs")(async () => {
     const reconcile = opts.reconcile;
     return orig(p, {...opts, reconcile: ops => { guards++; return reconcile(ops); }});
   };
-  sent.length = 0; via.x++; store.record(project, {doc: board, items: [via]}); signal(); Live.flush();
+  sent.length = 0; via.x++; J.record(project, {doc: board, items: [via]}); signal(); Live.flush();
   assert.equal(planned, 1); assert.equal(guards, 1);
   const valid = sent.filter(m => m.kind === "ops"); assert.equal(valid.length, 1);
   remote.receive(clone(valid[0].body)); assert.deepEqual(remote.raw(), r.raw());
   const previousVector = r.vv();
-  store.record(project, {doc: board, items: [via]}); signal(); Live.flush();
+  J.record(project, {doc: board, items: [via]}); signal(); Live.flush();
   assert.equal(planned, 1, "a no-op never installs a pending publication timer"); assert.deepEqual(r.vv(), previousVector);
   // A hit restores just the blocked geometry and still publishes a genuine independent edit.
   joint.x += 9; via.y++;
-  store.record(project, [{doc: sheet, items: [joint]}, {doc: board, items: [via]}]); signal();
+  J.record(project, [{doc: sheet, items: [joint]}, {doc: board, items: [via]}]); signal();
   const originalX = via.x;
   beginViaMove(); via.x += 12; // Begin a real Undo mark, but do not commit this pose.
   sent.length = 0; Live.flush();
@@ -541,7 +541,7 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(derives.length, beforeReplay, "a received same-value operation and its replay never refresh the editor");
   assert.equal(r.vv()[HOST], same.ops.at(-1).n, "the no-op still advances the causal clock");
   // Opening a new project between the edit and its debounced flush can publish only the old edit.
-  via.x++; store.record(project, {doc: board, items: [via]}); signal(); sent.length = 0;
+  via.x++; J.record(project, {doc: board, items: [via]}); signal(); sent.length = 0;
   project = A.project("Other");
   for (const f of listeners.get("replace") || []) f();
   assert.equal(Live.active(), false);
@@ -574,7 +574,7 @@ require("../support/async-suite.cjs")(async () => {
     const before = store.mark(project);
     fn(tableItem);
     store.checkpoint(history, future, before, "Edit table");
-    store.record(project, {doc: tableSheet, items: [tableItem]});
+    J.record(project, {doc: tableSheet, items: [tableItem]});
     signal(); Live.flush();
   };
   const sendToPeer = () => {

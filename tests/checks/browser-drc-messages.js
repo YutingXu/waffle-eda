@@ -91,7 +91,7 @@ async function incrementalWorker(page) {
       restores.push(() => {globalThis[name] = before;});
     }
     window.workerChecks = {calls,local,restore() {Worker.prototype.postMessage=post; for (const f of restores) f();}};
-    WaffleUndoStore.sync(h.project());
+    WaffleJournal.sync(h.project());
     const run = async () => {
       const result = await view.run();
       const {ms,...stats} = result.stats;
@@ -185,7 +185,7 @@ async function warmWorker(page) {
     await h.replaceProject(p,{force:true,dirty:false});
     log.terminated = 0; // the replaced project's worker
     h.selectDocument("warm-board");
-    WaffleUndoStore.sync(h.project());
+    WaffleJournal.sync(h.project());
     await WaffleDRCView.run();
   });
   const settle = want => page.waitForFunction(want => WaffleDRCView.status() === null &&
@@ -254,7 +254,7 @@ async function warmWorker(page) {
 // journal counts such records (documentVersions().meanders). Any other change outside the items does.
 async function meanderRecords(page) {
   await page.evaluate(async () => {
-    const h = WaffleNavHost, A = Waffle, U = WaffleUndoStore, p = A.project("Meanders", []);
+    const h = WaffleNavHost, A = Waffle, U = WaffleJournal, p = A.project("Meanders", []);
     const track = (id, net, y) => ({id,kind:"track",layer:"Top",net,width:.2,points:[[0,y],[10,y]]});
     p.documents = [{...A.sheet("pcb","Meander board"),id:"meander-board",outline:[[-2,-2],[12,-2],[12,12],[-2,12]],
       items:[track("a","A",0),track("b","B",.05),track("c","C",9)]}];
@@ -284,7 +284,7 @@ async function meanderRecords(page) {
     await settled();
     return page.evaluate(n => meander.modes.slice(n), before);
   };
-  const counts = () => page.evaluate(() => {const v = WaffleUndoStore.documentVersions(WaffleNavHost.doc()); return {outer:v.outer, meanders:v.meanders};});
+  const counts = () => page.evaluate(() => {const v = WaffleJournal.documentVersions(WaffleNavHost.doc()); return {outer:v.outer, meanders:v.meanders};});
   try {
     await settled();
     const start = await counts();
@@ -332,7 +332,7 @@ async function freshManual(page) {
       items:[{id:"a",kind:"track",layer:"Top",net:"A",width:.2,points:[[0,0],[10,0]]},
         {id:"b",kind:"track",layer:"Top",net:"B",width:.2,points:[[0,.05],[10,.05]]}]}];
     await h.replaceProject(p,{force:true,dirty:false});
-    const unrecorded = !WaffleUndoStore.documentVersions(h.doc(), h.project(), true);
+    const unrecorded = !WaffleJournal.documentVersions(h.doc(), h.project(), true);
     const result = await WaffleDRCView.run();
     return {unrecorded, total:result?.total ?? null, clearance:result?.violations.some(v => v.type === "clearance"),
       foot:document.querySelector(".msg-foot")?.textContent || ""};

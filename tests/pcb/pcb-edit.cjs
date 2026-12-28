@@ -770,7 +770,7 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
 // the undo store and the native format, which other blocks run without).
 {
   for (const m of ["undo-store", "format-2-codec", "format-2-units", "format-2-values", "format-2-model"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-  const U = WaffleUndoStore, M = WaffleFormat2Model, STYLE = {style: "straight", length: 120, width: 80};
+  const U = WaffleUndoStore, J = WaffleJournal, M = WaffleFormat2Model, STYLE = {style: "straight", length: 120, width: 80};
   const make = () => {
     const proj = A.project("rb", []), d = board(proj), defs = new Map();
     d.outline = [[0, 0], [30, 0], [30, 30], [0, 30]];
@@ -999,8 +999,8 @@ for (const [end, from] of [[[9.7, 10], [5, 10]], [[10, 10.3], [5, 10.3]]]) {
     const {proj, d, at, item} = make(), old = at("t1", "p1"), before = A.clone(old.points);
     const history = [], future = [], mark = U.mark(proj);
     let followed;
-    U.duringEdit(() => { item("t1").points[2] = [10.2, 5.4]; ({followed} = B.settle(d, proj)); });
-    U.record(proj, {doc: d, items: [item("t1"), ...followed]}); U.checkpoint(history, future, mark);
+    J.duringEdit(() => { item("t1").points[2] = [10.2, 5.4]; ({followed} = B.settle(d, proj)); });
+    J.record(proj, {doc: d, items: [item("t1"), ...followed]}); U.checkpoint(history, future, mark);
     const rebuiltPoints = A.clone(at("t1", "p1").points);
     assert.equal(history.length, 1, "one undo step for the edit and the rebuild");
     assert.deepEqual(rebuiltPoints, fresh(d, "t1", "p1").points, "the rebuilt shape sits at the moved end");

@@ -1,6 +1,6 @@
 "use strict";
-// Where the objects that came into a document's list stand (WaffleUndoStore.placedItems), and the
-// item projection that follows changes by id (WaffleUndoStore.documentItems). Seeded random changes
+// Where the objects that came into a document's list stand (WaffleJournal.placedItems), and the
+// item projection that follows changes by id (WaffleJournal.documentItems). Seeded random changes
 // of the list run through the real undo journal (objects added at the end and inside the list,
 // removed, moved within it, two changing places, an object put in place of another under its id,
 // several at once, undo and redo, declared and not), on a short list and on one of thousands; for
@@ -14,7 +14,7 @@
 const assert = require("node:assert/strict");
 require("../../app/kernel/model/model.js");
 require("../../app/kernel/transactions/undo-store.js");
-const U = WaffleUndoStore, quick = process.argv.includes("--quick");
+const U = WaffleUndoStore, J = WaffleJournal, quick = process.argv.includes("--quick");
 function rng(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 
 function run(size, steps, seed, label) {
@@ -25,7 +25,7 @@ function run(size, steps, seed, label) {
   const part = () => ({id: "p" + (++uid), kind: "part", ref: "R" + Math.floor(r() * 9), def: "def", x: r() * 50, y: 0});
   const make = () => r() < .15 ? part() : track();
   board.items.push(...Array.from({length: size}, make));
-  U.reset(); U.touch(project); U.sync(project);
+  U.reset(); J.touch(project); J.sync(project);
   const history = [], future = [], spare = [];
   const ops = [
     ["one comes at the end", () => { const i = make(); board.items.push(i); return [i]; }],
@@ -44,29 +44,29 @@ function run(size, steps, seed, label) {
     ["undo", () => { if (!history.length) return undefined; assert.ok(U.jump(history, future, U.mark(project), -1)); return "jump"; }],
     ["redo", () => { if (!future.length) return undefined; assert.ok(U.jump(history, future, U.mark(project), 1)); return "jump"; }]];
   // Readers of the places: one at every step, one three steps behind.
-  const readers = [1, 3].map(every => ({every, seq: U.recordedChanges(board, null).seq, list: board.items.slice()}));
+  const readers = [1, 3].map(every => ({every, seq: J.recordedChanges(board, null).seq, list: board.items.slice()}));
   let checked = 0, gaps = 0, placedSeen = 0, insideSeen = 0, walks = 0, kept = 0;
   let visits = 0;
   const project_ = () => {
     const items = board.items, iterator = items[Symbol.iterator];
     Object.defineProperty(items, Symbol.iterator, {configurable: true, value() { visits++; return iterator.call(this); }});
-    try { return U.documentItems(board, project); } finally { delete items[Symbol.iterator]; }
+    try { return J.documentItems(board, project); } finally { delete items[Symbol.iterator]; }
   };
   project_();
   for (let step = 0; step < steps; step++) {
     const [name, apply] = pick(ops), before = U.mark(project), told = apply();
     if (told === undefined) continue;
     if (told !== "jump") U.checkpoint(history, future, before, name);
-    if (Array.isArray(told) && r() < .7) U.record(project, {doc: board, items: told}); else U.record(project);
+    if (Array.isArray(told) && r() < .7) J.record(project, {doc: board, items: told}); else J.record(project);
     const tag = label + ", " + name + " (step " + step + ")", now = board.items;
     for (const reader of readers) {
       if (step % reader.every) continue;
       // (With no limit: a reader asks with one, and more objects than it says make it read the list.)
-      const placed = U.placedItems(board, reader.seq, Infinity);
+      const placed = J.placedItems(board, reader.seq, Infinity);
       if (!placed) {
         // Only where the journal cannot say what changed at all (a gap: it starts afresh).
-        assert.equal(U.recordedChanges(board, reader.seq).ids, null, tag + ": the journal says where");
-        reader.seq = U.recordedChanges(board, null).seq; reader.list = now.slice(); gaps++;
+        assert.equal(J.recordedChanges(board, reader.seq).ids, null, tag + ": the journal says where");
+        reader.seq = J.recordedChanges(board, null).seq; reader.list = now.slice(); gaps++;
         continue;
       }
       const was = new Set(reader.list), had = new Set(now);
@@ -77,7 +77,7 @@ function run(size, steps, seed, label) {
       const places = [...placed.values()];
       assert.deepEqual(places, [...places].sort((a, b) => a - b), tag + ": in the order of the list");
       placedSeen += placed.size; if (places.some(k => k < now.length - placed.size)) insideSeen++;
-      reader.seq = U.recordedChanges(board, null).seq; reader.list = now.slice();
+      reader.seq = J.recordedChanges(board, null).seq; reader.list = now.slice();
       checked++;
     }
     // The projection, against one made afresh.

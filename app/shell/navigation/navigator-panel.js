@@ -108,7 +108,7 @@ globalThis.WaffleNavigatorPanel = (() => {
     if (reuseNets) nets = memo.nets;
     else if (schematic.length && schematicsReady) {
       try {
-        const compiled = compiledHierarchy ?? (journal === globalThis.WaffleUndoStore && journal
+        const compiled = compiledHierarchy ?? (journal === globalThis.WaffleJournal && journal
           ? hierarchy.compileCached(project, {defs, publish:false}) : hierarchy.compile(project, {defs}));
         nets = compiled.nets.map(n => {
           const pins = n.pins.map(p => ({type:"pin", docId:p.doc.id, partId:p.part.id, instanceId:p.instance, pin:String(p.pin.number),
@@ -184,7 +184,7 @@ globalThis.WaffleNavigatorPanel = (() => {
     if (view?.project !== project || view.generation !== generation || view.hierarchy !== hierarchy || view.schematicsReady !== schematicsReady) {
       const modelCache = view?.project === project ? view.modelCache : new Map();
       view = {project, generation, hierarchy, schematicsReady, modelCache,
-        model:model(project, defs, modelCache, globalThis.WaffleUndoStore, schematicsReady, hierarchy)};
+        model:model(project, defs, modelCache, globalThis.WaffleJournal, schematicsReady, hierarchy)};
       cache.set(workerView, view);
     }
     const key = JSON.stringify([query, expanded, collapsed]);
@@ -250,8 +250,8 @@ globalThis.WaffleNavigatorPanel = (() => {
     const project = host.project(), defs = host.defs(), load = ensureLoaded(project);
     // A cancelled drag can restore the live geometry without an undo record.
     const live = host.drag?.()?.before;
-    current = model(project, defs, live ? undefined : cache, live ? undefined : globalThis.WaffleUndoStore || {}, !load);
-    modelOwner = {project, documents:project.documents.slice(), stamp:globalThis.WaffleUndoStore?.hierarchyVersion?.(project)};
+    current = model(project, defs, live ? undefined : cache, live ? undefined : globalThis.WaffleJournal || {}, !load);
+    modelOwner = {project, documents:project.documents.slice(), stamp:globalThis.WaffleJournal?.hierarchyVersion?.(project)};
     unfilteredRows = null;
     dirty = false;
   }
@@ -286,7 +286,7 @@ globalThis.WaffleNavigatorPanel = (() => {
         return;
       }
       viewRequest = null;
-      modelOwner = {project, documents:project.documents.slice(), stamp:globalThis.WaffleUndoStore?.hierarchyVersion?.(project)};
+      modelOwner = {project, documents:project.documents.slice(), stamp:globalThis.WaffleJournal?.hierarchyVersion?.(project)};
       dirty = false;
       const count = args.query.trim() ? view.matches + " of " + view.total : String(view.total);
       const next = new Array(view.rowCount);
@@ -690,7 +690,7 @@ globalThis.WaffleNavigatorPanel = (() => {
     else {unfilteredRows = null; host.canvas()?.focus();}
   }
   const canRefreshAfterFrame = () => globalThis.WaffleHierarchy?.canRefreshAfterFrame?.(host);
-  const canRequestWorker = () => globalThis.WaffleHierarchy?.foregroundSchematic?.(host) && !globalThis.WaffleUndoStore?.unrecorded?.();
+  const canRequestWorker = () => globalThis.WaffleHierarchy?.foregroundSchematic?.(host) && !globalThis.WaffleJournal?.unrecorded?.();
   function scheduleRefresh(phase) {
     if (!panel || panel.hidden || !dirty || cancelRefresh) return;
     const run = () => {
@@ -700,7 +700,7 @@ globalThis.WaffleNavigatorPanel = (() => {
       if (host.drag?.()?.before || (phase === "rules" && !canRefreshAfterFrame())) {scheduleRefresh("idle"); return;}
       // The undo recorder may be queued separately. Certify this generation once
       // here so Navigator and the live check can share the compiled result.
-      const journal = globalThis.WaffleUndoStore;
+      const journal = globalThis.WaffleJournal;
       if (journal?.unrecorded?.()) journal.sync?.(host.project());
       compute();
       refresh();
@@ -740,7 +740,7 @@ globalThis.WaffleNavigatorPanel = (() => {
     host.on("document", () => {
       pendingProbe = probeRequest = null;
       if (!panel || panel.hidden) return;
-      const project = host.project(), docs = project.documents, stamp = globalThis.WaffleUndoStore?.hierarchyVersion?.(project);
+      const project = host.project(), docs = project.documents, stamp = globalThis.WaffleJournal?.hierarchyVersion?.(project);
       // Native folders can hydrate another owner in the background before it is opened.
       if (modelOwner?.project !== project || modelOwner.stamp !== stamp ||
           modelOwner.documents.length !== docs.length || docs.some((d, i) => d !== modelOwner.documents[i])) changed();

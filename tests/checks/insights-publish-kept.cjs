@@ -26,7 +26,7 @@ const P = require("../support/app-source-paths.cjs");
 for (const m of ["model", "parts", "nav-common", "spatial", "sch-objects", "hierarchy", "board-shape", "stackup", "pcb-appearance", "pcb-pours", "altium-rules",
   "pcb-draw", "component-classes", "rules", "signals", "viastack", "polygon-pour", "net-ties", "connectivity", "messages", "erc", "drc", "undo-store",
   "insights", "insights-pcb", "insights-sch", "diagnostics", "drc-findings", "erc-findings", "dfm-findings", "insights-findings", "checks"]) require(P.appFile(m + ".js"));
-const U = WaffleUndoStore, I = WaffleInsights, K = WaffleChecks;
+const U = WaffleUndoStore, J = WaffleJournal, I = WaffleInsights, K = WaffleChecks;
 // Two checks of the board's tracks, by net (a pass re-runs them for the nets an edit touched): thin tracks
 // and very thin ones.
 const thin = (id, below, severity) => I.register({id, kind: "pcb", severity, title: id, why: "test", scope: "net",
@@ -65,13 +65,13 @@ function settle() {
   }
   throw Error("the scheduler does not settle");
 }
-const edit = fn => { fn(); U.touch(project); U.sync(project); emit("change"); settle(); };
+const edit = fn => { fn(); J.touch(project); J.sync(project); emit("change"); settle(); };
 let seed = 11;
 const rnd = k => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return Math.floor(((t ^ t >>> 14) >>> 0) / 4294967296 * k); };
 const ours = x => x.check === "testThinKept" || x.check === "testVeryThinKept";
 const keys = list => list.filter(ours).map(x => x.key);
 
-U.reset(); U.touch(project); U.sync(project);
+U.reset(); J.touch(project); J.sync(project);
 settle();
 assert.ok(UI.current().some(ours), "the first pass finds the thin tracks");
 let next = N, dismissed = 0;

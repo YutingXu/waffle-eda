@@ -133,7 +133,7 @@ globalThis.WaffleHistorySession = (() => {
           revision++;
           return true;
         } catch (error) {
-          U().record(project); U().rollback(mark); throw error;
+          G.WaffleJournal.record(project); U().rollback(mark); throw error;
         }
       },
       historyGo(steps) {

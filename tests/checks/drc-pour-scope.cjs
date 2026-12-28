@@ -79,7 +79,7 @@ try {
 // The check after an edit runs on the objects near it. What it reads of the copper (the layers that are planes, the
 // return copper of a via or a track) is the board's: it equals a full check with a pour far from the edit.
 {
-  const U = WaffleUndoStore, any = {languageVersion: 1, source: "object"}, base = {enabled: true, priority: 1, scope: any, scope2: any};
+  const U = WaffleUndoStore, J = WaffleJournal, any = {languageVersion: 1, source: "object"}, base = {enabled: true, priority: 1, scope: any, scope2: any};
   const online = (what, type, layer, items, rule, moved, expected) => {
     const board = Waffle.sheet("pcb", "Far"), project = Waffle.project("Far"), lib = new Map();
     project.documents = [board]; project.library = [];
@@ -87,16 +87,16 @@ try {
     board.items = [...items, {...PP.make(rect(150, 10, 190, 90), {net: "GND", layer, pourIndex: 0, removeDeadCopper: false}), id: "far"}];
     PP.apply(board, lib, {project});
     R.store(board, project, {...R.create(), list: [{...base, id: type, name: type, type, ...rule}]});
-    U.reset(); U.touch(project); U.sync(project);
+    U.reset(); J.touch(project); J.sync(project);
     const E = V.online(), rules = R.stored(board, project);
     const hint = from => {
-      const v = U.documentVersions(board, project, true), ch = U.changed(board, from, 8192);
+      const v = J.documentVersions(board, project, true), ch = J.changed(board, from, 8192);
       return {from, to: ch.seq, ids: from == null ? null : ch.ids, items: from == null ? null : ch.items, outer: [v.floor, v.outer, v.project, v.parameters, v.library].join("/"),
-        library: v.library, pours: v.pours, floor: v.floor, project, journal: U};
+        library: v.library, pours: v.pours, floor: v.floor, project, journal: J};
     };
     const found = r => r.violations.filter(v => v.type === type).map(v => JSON.stringify([v.id, v.title, v.detail])).sort();
     E.update(board, lib, rules, hint(null));
-    moved(board.items[0]); U.touch(project); U.sync(project);
+    moved(board.items[0]); J.touch(project); J.sync(project);
     const near = E.update(board, lib, rules, hint(E.at())), full = V.online().update(board, lib, rules, hint(null));
     assert.equal(near.mode, "incremental", what);
     assert.deepEqual(found(near), found(full), what + ": the check near the edit equals a full check");
@@ -105,7 +105,7 @@ try {
     const pour = board.items.at(-1);
     pour.cutout = true;
     WaffleBoardEdit.settle(board, project, lib, {touched: [{doc: board, items: [pour]}]});
-    U.touch(project, [{doc: board, items: [pour]}]); U.sync(project);
+    J.touch(project, [{doc: board, items: [pour]}]); J.sync(project);
     const without = found(E.update(board, lib, rules, hint(E.at())));
     assert.deepEqual(without, found(V.online().update(board, lib, rules, hint(null))), what + ": the only pour of a layer far from it goes");
     assert.equal(without.length, 1, what);
@@ -150,18 +150,18 @@ try {
 // Deleting or shelving a pour takes its copper off the board with the edit (board-edit.js settle). To the journal that
 // is a change of the copper and not of the board's settings, so the online check, Undo's too, stays near the edit.
 {
-  const U = WaffleUndoStore, project = Waffle.project("Gone"), board = Waffle.sheet("pcb", "Gone"), lib = new Map();
+  const U = WaffleUndoStore, J = WaffleJournal, project = Waffle.project("Gone"), board = Waffle.sheet("pcb", "Gone"), lib = new Map();
   project.documents = [board]; project.library = [];
   board.outline = rect(0, 0, 70, 40);
   const gnd = (id, pourIndex, points) => ({...PP.make(points, {net: "GND", layer: "Top", pourIndex, removeDeadCopper: false}), id});
   board.items = [gnd("a", 0, rect(2, 2, 12, 12)), gnd("b", 1, rect(30, 2, 60, 12)),
     ...[20, 20.25].map((y, k) => ({id: "t" + k, kind: "track", layer: "Top", net: "N" + k, width: .2, points: [[5, y], [50, y]]}))];
   PP.apply(board, lib, {project});
-  U.reset(); U.touch(project); U.sync(project);
+  U.reset(); J.touch(project); J.sync(project);
   const E = V.online(), rules = R.defaults(), hint = from => {
-    const v = U.documentVersions(board, project, true), ch = U.changed(board, from, 8192);
+    const v = J.documentVersions(board, project, true), ch = J.changed(board, from, 8192);
     return {from, to: ch.seq, ids: from == null ? null : ch.ids, items: from == null ? null : ch.items, outer: [v.floor, v.outer, v.project, v.parameters, v.library].join("/"),
-      library: v.library, pours: v.pours, floor: v.floor, project, journal: U};
+      library: v.library, pours: v.pours, floor: v.floor, project, journal: J};
   };
   const found = r => r.violations.map(v => JSON.stringify([v.type, v.id, v.otherId, v.title])).sort();
   const check = what => {
@@ -178,9 +178,9 @@ try {
     WaffleBoardEdit.settle(board, project, lib, {touched});
     assert.deepEqual(board.pcbDrawing.pours.map(g => g.polygon), ["b"], what);
     U.checkpoint(history, future, before, what);
-    U.touch(project, touched); U.sync(project);
+    J.touch(project, touched); J.sync(project);
     check(what);
-    U.jump(history, future, U.mark(U.root()), -1);
+    U.jump(history, future, U.mark(J.root()), -1);
     assert.deepEqual(board.pcbDrawing.pours.map(g => g.polygon), ["a", "b"], "Undo " + what);
     check("Undo " + what);
   }

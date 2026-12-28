@@ -890,7 +890,7 @@ globalThis.WaffleDRCPours = (() => {
   // ---------------------------------------------------------------- online: one session per board
   // session().steps(doc, defs, rules, {project, journal, key, seq}) gives what steps() gives, the same
   // violations in the same order, re-checking only what an edit can have changed:
-  //   journal  the journal of the board (the undo store, or a worker's mirror). The session reads the
+  //   journal  the journal of the board (the change journal, or a worker's mirror). The session reads the
   //            change summary (edit-summary.js) of the edits since its last completed run from it:
   //            the items changed, and the items a Clearance rule may now treat differently;
   //   changes  for a caller that reads its journal itself: the items changed since the last completed

@@ -9,7 +9,7 @@ const {nativeCADCases}=require("../support/native-cad.cjs");
 const {publicPiDP}=require("../support/public-pidp.cjs");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "parts", "sch-objects", "hierarchy", "net-ties", "multichannel", "messages", "erc", "undo-store"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const A = Waffle, E = WaffleERC, U = WaffleUndoStore, now = () => performance.now();
+const A = Waffle, E = WaffleERC, U = WaffleUndoStore, J = WaffleJournal, now = () => performance.now();
 let seed = 7;
 const rnd = n => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
 function synthetic(n = 8, parts = 24) {
@@ -32,9 +32,9 @@ function synthetic(n = 8, parts = 24) {
 }
 const key = m => [m.class, m.check, m.text, m.objectId, m.documentId, (m.point || []).join(",")].join("|");
 function liveRunner(p) {
-  const cache = new WeakMap(), ver = s => { const v = U.documentVersions(s, p); return v ? v.floor + "/" + v.items + "/" + v.outer + "/" + v.library : null; };
+  const cache = new WeakMap(), ver = s => { const v = J.documentVersions(s, p); return v ? v.floor + "/" + v.items + "/" + v.outer + "/" + v.library : null; };
   return () => {
-    const v0 = U.documentVersions(p.documents[0], p), it = E.steps(p, {cache, stamp: v0 ? v0.floor + "/" + v0.library + "/" + v0.project : "", sheetVersion: ver});
+    const v0 = J.documentVersions(p.documents[0], p), it = E.steps(p, {cache, stamp: v0 ? v0.floor + "/" + v0.library + "/" + v0.project : "", sheetVersion: ver});
     let r = it.next(); while (!r.done) r = it.next(); return r.value;
   };
 }
@@ -43,7 +43,7 @@ function same(p, live, label) {
   assert.deepEqual(a, b, label + ": the live result equals a fresh run");
 }
 function edits(p, rounds, label) {
-  U.reset(); U.touch(p); U.sync(p);
+  U.reset(); J.touch(p); J.sync(p);
   const live = liveRunner(p); live();
   const times = [];
   for (let k = 0; k < rounds; k++) {
@@ -56,7 +56,7 @@ function edits(p, rounds, label) {
     else if (op === 3) d.items = items.filter(x => x !== i);
     else if (op === 4 && i.kind === "part") i.ref = i.ref.endsWith("A") ? i.ref.slice(0, -1) : i.ref + "A";
     else if (op === 5) items.push({id: "nerc" + k, kind: "noerc", x: i.x ?? i.points?.[0]?.[0] ?? 0, y: i.y ?? i.points?.[0]?.[1] ?? 0});
-    U.touch(p); U.sync(p);
+    J.touch(p); J.sync(p);
     const t = now(); live(); times.push(now() - t);
     if (k % 7 === 6) same(p, live, label + " after edit " + (k + 1));
   }
@@ -82,7 +82,7 @@ async function workerTopology() {
   const project = synthetic(2, 2), [root, child] = project.documents;
   const symbol = WaffleSchObjects.make("sheetsymbol", [80, 20], {name:"Repeat(CH,1,2)", sheet:child.id});
   root.items.push(symbol);
-  U.record(project);
+  J.record(project);
   const fresh = E.run(project);
   const N = WaffleNetsPanel, compile = H.compileCached, summary = N.summary;
   let builds = 0, summaries = 0;
@@ -160,9 +160,9 @@ async function changedFindings() {
     assert.equal(K.problemReport(project).total, shown().length, label + ": the count follows the changes");
     return replies.at(-1);
   };
-  const edit = (sheet, ref) => { const doc = project.documents[sheet], item = doc.items.find(i => i.kind === "part"); if (ref) item.ref = ref; else doc.items.splice(doc.items.indexOf(item), 1); U.record(project, {doc, items:[item]}); revision++; };
+  const edit = (sheet, ref) => { const doc = project.documents[sheet], item = doc.items.find(i => i.kind === "part"); if (ref) item.ref = ref; else doc.items.splice(doc.items.indexOf(item), 1); J.record(project, {doc, items:[item]}); revision++; };
   try {
-    U.reset(); U.touch(project); U.sync(project); K.scheduler.reset(); K.clear();
+    U.reset(); J.touch(project); J.sync(project); K.scheduler.reset(); K.clear();
     WaffleNavCommon.hostReady(host);
     assert.ok((await settle("first")).messages, "the first pass sends every finding");
     assert.ok(!WaffleLiveSchematic.peek(host), "a check alone brings no compiled project");

@@ -529,14 +529,14 @@ function item(p, id) { return p.documents.flatMap(d => d.items).find(i => i.id =
 // burst, even when records arrive in a different order from the project lists.
 {
   require("../../app/kernel/transactions/undo-store.js");
-  const U = globalThis.WaffleUndoStore, p = fixture(), board = p.documents[1], sheet = p.documents[0];
+  const U = globalThis.WaffleUndoStore, J = globalThis.WaffleJournal, p = fixture(), board = p.documents[1], sheet = p.documents[0];
   const scoped = C.create({replica: "mine", project: p}), full = C.create({replica: "mine", project: p});
   const peer = C.create({replica: "peer", project: p}), target = clone(p);
   const keepBoard = target.documents[1].items, keepSheet = target.documents[0].items, keepLibrary = target.library;
   U.reset(); U.mark(p);
-  let cursor = U.itemEdits(p).cursor;
+  let cursor = J.itemEdits(p).cursor;
   const compare = () => {
-    const range = U.itemEdits(p, cursor, true); cursor = range.cursor;
+    const range = J.itemEdits(p, cursor, true); cursor = range.cursor;
     const a = scoped.commit(p, {updates: range.updates}), b = full.commit(p);
     assert.deepEqual(a, b);
     if (a) {
@@ -549,10 +549,10 @@ function item(p, id) { return p.documents.flatMap(d => d.items).find(i => i.id =
     return range.updates;
   };
   const track = board.items[2], wire = sheet.items[0], via = board.items.at(-1);
-  via.x += 1; U.record(p, {doc: board, items: [via]});
-  track.points.splice(1, 0, [2, 3], [3, 4]); U.record(p, {doc: board, items: [track]});
-  wire.points.splice(1, 1); U.record(p, {doc: sheet, items: [wire]});
-  via.x += 1; U.record(p, {doc: board, items: [via]});
+  via.x += 1; J.record(p, {doc: board, items: [via]});
+  track.points.splice(1, 0, [2, 3], [3, 4]); J.record(p, {doc: board, items: [track]});
+  wire.points.splice(1, 1); J.record(p, {doc: sheet, items: [wire]});
+  via.x += 1; J.record(p, {doc: board, items: [via]});
   assert.equal(compare().length, 3);
   assert.equal(target.library, keepLibrary); assert.equal(target.documents[1].items, keepBoard); assert.equal(target.documents[0].items, keepSheet);
   assert.deepEqual(compare(), [], "a settled no-op stamps nothing");
@@ -562,24 +562,24 @@ function item(p, id) { return p.documents.flatMap(d => d.items).find(i => i.id =
   full.receive(incoming, {author: "peer"});
   const effect = scoped.preparePatch(p, received.touched);
   assert.deepEqual(effect.scopes.map(s => [s.doc.id, s.items.map(it => it.id)]), [[sheet.id, [sheet.items[2].id]]]);
-  effect.apply(); U.record(p, effect.scopes); cursor = U.itemEdits(p).cursor;
+  effect.apply(); J.record(p, effect.scopes); cursor = J.itemEdits(p).cursor;
   peer.patch(target, peer.touches(incoming));
   for (const action of ["undo", "redo"]) {
     const a = scoped[action](), b = full[action](); assert.deepEqual(a, b);
-    scoped.patch(p, scoped.touches(a)); U.record(p); cursor = U.itemEdits(p).cursor;
+    scoped.patch(p, scoped.touches(a)); J.record(p); cursor = J.itemEdits(p).cursor;
     peer.patch(target, peer.receive(a).touched);
     assert.deepEqual(scoped.raw(), full.raw()); assert.deepEqual(target, p);
     assert.deepEqual(target.documents[0].items[2], other.documents[0].items[2]);
   }
   // A drag already previewing its next position must publish the saved value.
-  via.y += 3; U.record(p, {doc: board, items: [via]});
-  const saved = clone(p), range = U.itemEdits(p, cursor); via.y += 99;
+  via.y += 3; J.record(p, {doc: board, items: [via]});
+  const saved = clone(p), range = J.itemEdits(p, cursor); via.y += 99;
   assert.deepEqual(scoped.commit(p, {updates: range.updates}), full.commit(saved));
   via.y -= 99; cursor = range.cursor;
   // A reordered item list is reported as structure ({doc, items, added, removed}) and stamps the
   // same operations as the complete diff; non-item records still require the complete diff.
-  board.items.reverse(); U.record(p);
-  const reordered = U.itemEdits(p, cursor); cursor = reordered.cursor;
+  board.items.reverse(); J.record(p);
+  const reordered = J.itemEdits(p, cursor); cursor = reordered.cursor;
   assert.deepEqual(reordered.updates, []);
   assert.deepEqual(reordered.structure.map(s => [s.doc, s.removed.length, s.added.length]), [[board.id, 0, board.items.length]]);
   assert.deepEqual(scoped.commit(p, {updates: reordered.updates, structure: reordered.structure}), full.commit(p));
@@ -587,14 +587,14 @@ function item(p, id) { return p.documents.flatMap(d => d.items).find(i => i.id =
     () => { p.componentFamilies = [{id: "family"}]; },
     () => { p.parameters = {test: "changed"}; }, () => { sheet.name += " renamed"; }
   ]) {
-    mutate(); U.record(p); const range = U.itemEdits(p, cursor); cursor = range.cursor;
+    mutate(); J.record(p); const range = J.itemEdits(p, cursor); cursor = range.cursor;
     assert.equal(range.updates, null, "non-item records require a complete diff");
     assert.deepEqual(scoped.commit(p, {updates: range.updates}), full.commit(p));
   }
   const m = U.mark(p);
-  via.x += 1; U.record(p, {doc: board, items: [via]}); const abandoned = U.itemEdits(p).cursor;
-  U.rollback(m); via.y += 1; U.record(p, {doc: board, items: [via]});
-  assert.equal(U.itemEdits(p, abandoned).updates, null, "forking at the same absolute position expires the cursor");
+  via.x += 1; J.record(p, {doc: board, items: [via]}); const abandoned = J.itemEdits(p).cursor;
+  U.rollback(m); via.y += 1; J.record(p, {doc: board, items: [via]});
+  assert.equal(J.itemEdits(p, abandoned).updates, null, "forking at the same absolute position expires the cursor");
   U.reset();
 }
 
@@ -602,14 +602,14 @@ function item(p, id) { return p.documents.flatMap(d => d.items).find(i => i.id =
 // publication; the audit (a whole-project comparison at save or before leaving) publishes it and
 // counts it, and finds nothing when the replica already holds the editor's project.
 {
-  const U = globalThis.WaffleUndoStore, p = fixture(), board = p.documents[1];
+  const U = globalThis.WaffleUndoStore, J = globalThis.WaffleJournal, p = fixture(), board = p.documents[1];
   const a = C.create({replica: "alice", project: p}), b = C.create({replica: "bob", project: p}), seen = clone(p);
   U.reset(); U.mark(p);
-  const cursor = U.itemEdits(p).cursor, quiet = item(p, "v1"), hinted = item(p, "p1b"), verify = globalThis.ATRIUM_UNDO_VERIFY;
+  const cursor = J.itemEdits(p).cursor, quiet = item(p, "v1"), hinted = item(p, "p1b"), verify = globalThis.ATRIUM_UNDO_VERIFY;
   globalThis.ATRIUM_UNDO_VERIFY = false;
   quiet.x += 5;
-  hinted.x += 1; U.record(p, {doc: board, items: [hinted]});
-  const range = U.itemEdits(p, cursor, true), sent = a.commit(p, {updates: range.updates, structure: range.structure});
+  hinted.x += 1; J.record(p, {doc: board, items: [hinted]});
+  const range = J.itemEdits(p, cursor, true), sent = a.commit(p, {updates: range.updates, structure: range.structure});
   assert.deepEqual(sent.ops.map(o => o.o), ["p1b"], "the scoped publication carries the reported edit only");
   b.patch(seen, b.receive(sent, {author: "alice"}).touched);
   assert.notEqual(item(b.project(), "v1").x, quiet.x);

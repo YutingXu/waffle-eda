@@ -307,7 +307,7 @@ globalThis.WaffleSchObjects = (() => {
   // Enabled compile masks exclude enclosed schematic items from connectivity, ERC, ECO and BOM.
   function maskedIds(doc, defs) {
     if (!doc || doc.kind !== "schematic" || !Array.isArray(doc.items)) return EMPTY_MASK;
-    const ver = globalThis.WaffleUndoStore?.documentVersions?.(doc);
+    const ver = globalThis.WaffleJournal?.documentVersions?.(doc);
     if (ver) {
       const hit = maskCache.get(doc);
       if (hit && hit.itemsVer === ver.items && hit.libVer === ver.library && hit.items === doc.items && hit.len === doc.items.length && hit.defs === defs) return hit.set;
@@ -1171,7 +1171,7 @@ globalThis.WaffleSchObjects = (() => {
     session.finish();
     const touched = session.affected;
     if (WE?.finish) touched.push(...WE.finish(doc, defs, touched, {beforePolys}));
-    globalThis.WaffleUndoStore?.wrote?.({doc, items: touched});
+    globalThis.WaffleJournal?.wrote?.({doc, items: touched});
     return touched;
   }
   // The same as one edit by a person, who is told why it was refused. Returns whether it was made.

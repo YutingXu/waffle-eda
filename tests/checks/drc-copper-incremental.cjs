@@ -20,7 +20,7 @@ for (const m of ["model", "net-ties", "parts", "nav-common", "spatial", "board-s
   "rules", "viastack", "polygon-pour", "connectivity", "connectivity-live", "drc", "drc-pours", "drc-findings", "checks", "drc-view", "undo-store"]) require(P.appFile(m + ".js"));
 require("../support/drc-geometry.cjs");
 require("../pcb/dense-board.js");
-const A = Waffle, R = WaffleRules, V = WaffleDRCView, U = WaffleUndoStore, PP = WafflePolygonPour, DP = WaffleDRCPours;
+const A = Waffle, R = WaffleRules, V = WaffleDRCView, U = WaffleUndoStore, J = WaffleJournal, PP = WafflePolygonPour, DP = WaffleDRCPours;
 const quick = process.argv.includes("--quick");
 const clock = () => performance.now();
 let passed = 0;
@@ -33,14 +33,14 @@ const fresh = p => p + "-x" + (++uid);
 
 // A small editor over the undo store, as editor.js uses it (tests/checks/insights-incremental.cjs).
 function editor(project) {
-  U.reset(); U.touch(project); U.sync(project);
+  U.reset(); J.touch(project); J.sync(project);
   const history = [], future = [];
   return {
     get project() { return project; },
-    edit(fn, touched) { const before = U.mark(project); fn(project); U.checkpoint(history, future, before); U.touch(project, touched); },
-    derive(fn, touched) { fn(project); U.touch(project, touched); },
-    peer(fn, touched) { U.peerPatch(project, () => { fn(project); U.touch(project, touched); }); },
-    go(n) { const t = U.jump(history, future, U.mark(project), n); if (!t) return false; project = U.root(); U.touch(project, undefined, true); return true; }
+    edit(fn, touched) { const before = U.mark(project); fn(project); U.checkpoint(history, future, before); J.touch(project, touched); },
+    derive(fn, touched) { fn(project); J.touch(project, touched); },
+    peer(fn, touched) { J.peerPatch(project, () => { fn(project); J.touch(project, touched); }); },
+    go(n) { const t = U.jump(history, future, U.mark(project), n); if (!t) return false; project = J.root(); J.touch(project, undefined, true); return true; }
   };
 }
 
@@ -126,10 +126,10 @@ function run(label, project, {seed, steps}) {
   let found = {drc: 0, pours: 0, shorts: 0};
   const check = (step, kind) => {
     doc = docOf(ed);
-    const defs = defsOf(ed.project), ch = U.changed(doc, at), v = U.documentVersions(doc, ed.project, true);
+    const defs = defsOf(ed.project), ch = J.changed(doc, at), v = J.documentVersions(doc, ed.project, true);
     let t = clock();
     const res = E.update(doc, defs, rules, {from: at, to: ch.seq, ids: at == null ? null : ch.ids, items: at == null ? null : ch.items,
-      outer: [v.floor, v.outer, v.project, v.parameters, v.library].join("/"), library: v.library, pours: v.pours, project: ed.project, journal: U});
+      outer: [v.floor, v.outer, v.project, v.parameters, v.library].join("/"), library: v.library, pours: v.pours, project: ed.project, journal: J});
     note("drc", kind, res.mode, clock() - t);
     at = ch.seq;
     // (every type, Short-Circuit too: the engine takes the whole board's shorts from the connectivity the
@@ -142,9 +142,9 @@ function run(label, project, {seed, steps}) {
         (want.filter(x => !h.has(x)).slice(0, 2).join("\n          ") || "-") + "\n  extra   " + (have.filter(x => !w.has(x)).slice(0, 2).join("\n          ") || "-"));
     }
     // (changed() records an edit the journal has not read yet, as the check scheduler does before a run.)
-    const pch = U.changed(doc, S.since());
+    const pch = J.changed(doc, S.since());
     t = clock();
-    const it = S.steps(doc, defs, rules, {project: ed.project, journal: U, seq: pch.seq, key: versionKey(v), board: boardOf(doc, pch.seq)});
+    const it = S.steps(doc, defs, rules, {project: ed.project, journal: J, seq: pch.seq, key: versionKey(v), board: boardOf(doc, pch.seq)});
     let pr = it.next(); while (!pr.done) pr = it.next();
     note("pours", kind, pr.value.mode, clock() - t);
     const ref = DP.verify(doc, defs, rules, {project: ed.project});
@@ -164,8 +164,8 @@ function run(label, project, {seed, steps}) {
     // slice): it finishes on the board as it was when it started, and the next run continues from there.
     let running = null;
     if (r() < .25) {
-      const d0 = docOf(ed), pch = U.changed(d0, S.since()), v0 = U.documentVersions(d0, ed.project, true);
-      running = S.steps(d0, defsOf(ed.project), rules, {project: ed.project, journal: U, seq: pch.seq, key: versionKey(v0), board: boardOf(d0, pch.seq)});
+      const d0 = docOf(ed), pch = J.changed(d0, S.since()), v0 = J.documentVersions(d0, ed.project, true);
+      running = S.steps(d0, defsOf(ed.project), rules, {project: ed.project, journal: J, seq: pch.seq, key: versionKey(v0), board: boardOf(d0, pch.seq)});
       running.next();
     }
     let kind, guard = 0;

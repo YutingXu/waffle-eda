@@ -4,7 +4,7 @@ globalThis.WaffleLiveSchematic = (() => {
   const G = globalThis, states = new WeakMap(), bound = new WeakSet(); // bound: the hosts listened to
   let passes = 0;
   const cancelled = () => Object.assign(Error("The schematic request was superseded."), {name: "AbortError"});
-  const epoch = () => G.WaffleUndoStore.reconciledVersion(), {designMark, sameDesign} = G.WaffleProjectSession;
+  const epoch = () => G.WaffleJournal.reconciledVersion(), {designMark, sameDesign} = G.WaffleProjectSession;
   const visible = () => G.WafflePower?.visible?.() !== false;
   // The result holds live objects. Copper that lands moves the revision and none of them; a refused edit that is taken
   // back moves only the revision too, and can replace them, which the journal's count shows.

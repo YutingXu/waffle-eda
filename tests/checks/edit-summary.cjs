@@ -18,7 +18,7 @@ const B = require("./support/scope-board.cjs");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const m of ["geometry", "land-contours", "nav-common", "edit-summary"]) require(appFile(m + ".js"));
 const {rng, pick, defs, TYPES, NETS} = B;
-const U = WaffleUndoStore, E = WaffleEditSummary, R = WaffleRules, K = R.kit, A = Waffle, quick = process.argv.includes("--quick");
+const U = WaffleUndoStore, J = WaffleJournal, E = WaffleEditSummary, R = WaffleRules, K = R.kit, A = Waffle, quick = process.argv.includes("--quick");
 let passed = 0;
 const test = async (name, fn) => { await fn(); passed++; console.log("ok - " + name); };
 const sorted = list => [...list].sort();
@@ -37,7 +37,7 @@ function setup(seed, list = B.narrow()) {
     label: () => ({id: id("l"), kind: "label", layer: "Top Silk", x: r() * 60, y: r() * 40, text: "T" + uid, size: 1})};
   for (const make of Object.values(extra)) for (let k = 0; k < 4; k++) doc.items.push(make());
   assert.ok(doc.items.some(i => i.arc && A.pathArc(i)), "the board has a true arc");
-  U.reset(); U.touch(project); U.sync(project);
+  U.reset(); J.touch(project); J.sync(project);
   const history = [], future = [], parked = [];
   const kinds = k => doc.items.filter(i => i.kind === k);
   const ops = [...B.operations(S, r),
@@ -63,9 +63,9 @@ function setup(seed, list = B.narrow()) {
   function step() {
     for (;;) {
       const [name, apply] = pick(r, ops), before = U.mark(project), result = apply();
-      if (result === undefined && ["remove part", "add rule", "remove rule", "move anchor", "rename anchor", "rename part"].includes(name) && JSON.stringify(U.mark(project)) === JSON.stringify(before)) { U.record(project); continue; }
+      if (result === undefined && ["remove part", "add rule", "remove rule", "move anchor", "rename anchor", "rename part"].includes(name) && JSON.stringify(U.mark(project)) === JSON.stringify(before)) { J.record(project); continue; }
       if (result !== "jump") U.checkpoint(history, future, before, name);
-      U.record(project);
+      J.record(project);
       return name;
     }
   }
@@ -112,8 +112,8 @@ await test("each object as it was comes from the journal, for a reader at every 
         const S = E.of(doc, reader.cursor, env), label = "seed " + seed + " step " + k + " (" + name + ", reader " + reader.every + ")";
         assert.ok(S, label + ": the journal covers the range");
         same(label, S, reader.snap, now);
-        // The shape of WaffleUndoStore.changed, for a consumer that needs only that.
-        const ch = U.changed(doc, S.from);
+        // The shape of WaffleJournal.changed, for a consumer that needs only that.
+        const ch = J.changed(doc, S.from);
         // (changed() also lists an id an object bore only in between: on the board at neither end.)
         for (const id of ch.ids) assert.ok(S.ids.has(id) || !reader.snap.has(id) && !now.has(id), label + ": " + id);
         for (const id of S.ids) assert.ok(ch.ids.has(id), label + ": " + id);
@@ -141,11 +141,11 @@ await test("a side read later still describes its own position", () => {
   const T = setup(41), {doc, env} = T, c = E.cursor(doc, env), before = snapshot(doc);
   const via = doc.items.find(i => i.kind === "via"), part = doc.items.find(i => i.kind === "part");
   via.x += 3; part.pinNets = {...part.pinNets, "1": "N13"};
-  U.touch(T.project); U.sync(T.project);
+  J.touch(T.project); J.sync(T.project);
   const S = E.of(doc, c, env), at = snapshot(doc);
   // The board moves on before anything of the summary is read.
   via.x += 7; part.pinNets = {...part.pinNets, "1": "N2"}; doc.items.splice(doc.items.indexOf(part), 1);
-  U.touch(T.project); U.sync(T.project);
+  J.touch(T.project); J.sync(T.project);
   same("read after a later edit", S, before, at);
   assert.equal(S.scope(TYPES).why, "stale", "the scope table follows the board as it is, so a summary the journal has left cannot ask");
 });
@@ -159,7 +159,7 @@ await test("an object edited step after step is read once per step", () => {
     via.x += 1; part.x += .5; track.points = track.points.map(q => [q[0] + .25, q[1]]);
     if (k === 3) part.pinNets = {...part.pinNets, "1": "N7"};
     if (outside) doc.outline = [[0, 0], [61 + k, 0], [61, 40], [0, 40]];
-    U.touch(project); U.sync(project);
+    J.touch(project); J.sync(project);
     const now = snapshot(doc), before = E.stats(), S = E.of(doc, cursor, env);
     same("drag step " + k, S, snap, now);
     const after = E.stats(), d = key => after[key] - before[key];
@@ -186,9 +186,9 @@ await test("an object edited step after step is read once per step", () => {
   assert.deepEqual([d("carried"), d("parses")], [0, 3]);
   // A summary that ended before this one starts does not describe its start.
   {
-    via.x += 2; U.touch(project); U.sync(project);   // a step nobody reads
+    via.x += 2; J.touch(project); J.sync(project);   // a step nobody reads
     const c = E.cursor(doc, env), at = snapshot(doc);
-    via.x += 2; U.touch(project); U.sync(project);
+    via.x += 2; J.touch(project); J.sync(project);
     const before = E.stats(), S = E.of(doc, c, env);
     snap = snapshot(doc); cursor = S.cursor;
     same("after an unread step", S, at, snap);
@@ -197,13 +197,13 @@ await test("an object edited step after step is read once per step", () => {
   // Two objects under one id: what the last summary knew of one is not the other's.
   {
     const other = doc.items.find(i => i.kind === "via" && i !== via);
-    other.id = via.id; U.touch(project); U.sync(project);
+    other.id = via.id; J.touch(project); J.sync(project);
     cursor = E.cursor(doc, env);
-    via.x += 1; U.touch(project); U.sync(project);
+    via.x += 1; J.touch(project); J.sync(project);
     const first = E.of(doc, cursor, env);
     read(first.objects.get(via.id).now);
     const was = read(E.facts(other, doc, defs));
-    other.y += 3; U.touch(project); U.sync(project);
+    other.y += 3; J.touch(project); J.sync(project);
     const S = E.of(doc, first.cursor, env), o = S.objects.get(via.id);
     assert.equal(o.live, other);
     assert.deepEqual(read(o.was), was);
@@ -216,8 +216,8 @@ await test("the board's copper layers are read again when the stack-up changes",
   const pad = {id: "stacked", kind: "pad", net: "N1", layer: "Multi", x: 20, y: 20, w: 1, h: 1, shape: "rect", drill: .3, stackMode: "topMiddleBottom",
     padStack: {Top: {w: 1, h: 1}, Mid: {w: 3, h: 3}, Bottom: {w: 1, h: 1}}};
   doc.items.push(pad); doc.stackup = layers(2);
-  U.touch(project); U.sync(project);
-  const width = b => Math.round((b[2] - b[0]) * 100) / 100, edit = () => { pad.x += 1; U.touch(project); U.sync(project); };
+  J.touch(project); J.sync(project);
+  const width = b => Math.round((b[2] - b[0]) * 100) / 100, edit = () => { pad.x += 1; J.touch(project); J.sync(project); };
   edit();
   const first = E.of(doc, E.cursor(doc, env), env), c = first.cursor;
   edit();
@@ -235,8 +235,8 @@ await test("on a list of thousands, an object added, edited and removed is still
   // (The store looks positions up differently in lists of 512 elements and more.)
   const project = A.project("Large"), doc = project.documents.find(d => d.kind === "pcb") || project.documents[0];
   doc.kind = "pcb"; doc.items = Array.from({length: 2000}, (_, k) => ({id: "v" + k, kind: "via", x: k % 50, y: Math.floor(k / 50), net: "N" + k % 7, layer: "Multi", diameter: .6, drill: .3}));
-  U.reset(); U.touch(project); U.sync(project);
-  const env = {defs, project}, record = () => { U.touch(project); U.sync(project); };
+  U.reset(); J.touch(project); J.sync(project);
+  const env = {defs, project}, record = () => { J.touch(project); J.sync(project); };
   let cursor = E.cursor(doc, env), snap = snapshot(doc);
   const step = (label, change) => { change(); record(); const S = E.of(doc, cursor, env), now = snapshot(doc); assert.ok(S, label + ": the journal covers it"); same(label, S, snap, now); cursor = S.cursor; snap = now; return S; };
   for (let k = 0; k < 6; k++) step("warm " + k, () => { doc.items[k * 300].x += 1; });
@@ -273,7 +273,7 @@ await test("summaries of one range read an object once between them, each with i
   const T = setup(44), {doc, project} = T, part = doc.items.find(i => i.kind === "part"), track = doc.items.find(i => i.kind === "track");
   const c = E.cursor(doc, {project, defs});
   part.x += 1; track.width = .37;
-  U.touch(project, {doc, items: [part, track]}); U.sync(project);
+  J.touch(project, {doc, items: [part, track]}); J.sync(project);
   // The same definition with larger lands, as a reader with definitions of its own holds it.
   const other = new Map(defs), std = defs.get(part.def);
   other.set(part.def, {...std, footprint: {...std.footprint, pads: std.footprint.pads.map(p => ({...p, w: p.w + 4, h: p.h + 4}))}});
@@ -294,24 +294,24 @@ await test("summaries of one range read an object once between them, each with i
 await test("the journal says when it cannot tell", () => {
   const T = setup(42), {doc, project, env} = T, c = E.cursor(doc, env);
   const track = doc.items.find(i => i.kind === "track");
-  track.width = .31; U.touch(project);
+  track.width = .31; J.touch(project);
   assert.equal(E.of(doc, c, env), null, "an edit that is not recorded yet");
   assert.ok(E.of(doc, c, {...env, settle: true}), "settle records it first");
-  doc.items.filter(i => i.kind === "via").slice(0, 6).forEach((via, k) => { via.x = k; U.touch(project); U.sync(project); });
+  doc.items.filter(i => i.kind === "via").slice(0, 6).forEach((via, k) => { via.x = k; J.touch(project); J.sync(project); });
   assert.equal(E.of(doc, c, {...env, limit: 3}), null, "more items than the reader allows");
   assert.equal(E.of(doc, c, env).objects.size > 3, true);
   // An object replaced by a new one under its id is that id as it was and as it is.
   {
     const old = doc.items.find(i => i.kind === "via"), at = doc.items.indexOf(old), fresh = {...old, x: old.x + 3}, c1 = E.of(doc, c, env).cursor;
     doc.items[at] = fresh;
-    U.touch(project, {doc, items: [old, fresh]}); U.sync(project);
+    J.touch(project, {doc, items: [old, fresh]}); J.sync(project);
     const o = E.of(doc, c1, env)?.objects.get(old.id);
     assert.ok(o?.was && o.now, "a replaced object has both sides");
     assert.equal(o.was.item.x, old.x); assert.equal(o.now.item, fresh); assert.equal(o.live, fresh);
     assert.equal(E.of(doc, c1, env).items.get(old.id), fresh);
     // The same where the new object was on the board first, under an id of its own.
     const gone = doc.items.find(i => i.kind === "via" && i !== fresh), late = {...gone, id: "late-arrival", x: gone.x + 7}, c2 = E.of(doc, c, env).cursor, goneId = gone.id, goneX = gone.x;
-    const record = (...items) => { U.touch(project, {doc, items}); U.sync(project); };
+    const record = (...items) => { J.touch(project, {doc, items}); J.sync(project); };
     doc.items.push(late); record(late);
     doc.items.splice(doc.items.indexOf(gone), 1); record(gone);
     late.id = goneId; record(late);
@@ -323,12 +323,12 @@ await test("the journal says when it cannot tell", () => {
   // Two objects under one id.
   const twin = doc.items.find(i => i.kind === "via"), other = doc.items.find(i => i.kind === "via" && i !== twin), c2 = E.of(doc, c, env).cursor;
   other.id = twin.id; other.x = 55; twin.x = 54;
-  U.touch(project); U.sync(project);
+  J.touch(project); J.sync(project);
   assert.equal(E.of(doc, c2, env), null, "two edited objects share an id");
   // A change of the document list starts the journal afresh.
   const c3 = E.cursor(doc, env);
   project.documents.push(A.sheet("schematic", "Later"));
-  U.touch(project); U.sync(project);
+  J.touch(project); J.sync(project);
   assert.equal(E.of(doc, c3, env), null, "a journal gap");
   assert.equal(E.of(doc, null, env), null); assert.equal(E.of(doc, 1e9, env), null);
 });
@@ -337,9 +337,9 @@ await test("what changed outside the items is named", () => {
   const T = setup(43), {doc, project, env} = T;
   const sheet = A.sheet("schematic", "Sheet"); sheet.items = [{id: "w1", kind: "wire", points: [[0, 0], [1, 0]]}];
   project.documents.push(sheet);
-  U.touch(project); U.sync(project);
+  J.touch(project); J.sync(project);
   let c = E.cursor(doc, env);
-  const after = change => { change(); U.touch(project); U.sync(project); const S = E.of(doc, c, env); assert.ok(S); c = S.cursor; const {definitionsBefore, ...o} = S.outside; return {...o, keys: sorted(S.outside.keys), definitions: S.outside.definitions && sorted(S.outside.definitions), size: S.objects.size}; };
+  const after = change => { change(); J.touch(project); J.sync(project); const S = E.of(doc, c, env); assert.ok(S); c = S.cursor; const {definitionsBefore, ...o} = S.outside; return {...o, keys: sorted(S.outside.keys), definitions: S.outside.definitions && sorted(S.outside.definitions), size: S.objects.size}; };
   const quiet = {library: false, project: false, parameters: false, pours: false, documents: false, documentFields: false, keys: [], definitions: [], any: false, size: 0};
   assert.deepEqual(after(() => {}), quiet);
   assert.deepEqual(after(() => { doc.items.find(i => i.kind === "track").width = .33; }), {...quiet, size: 1});
@@ -364,18 +364,18 @@ await test("what changed outside the items is named", () => {
     const S = E.of(doc, behind, env);
     assert.deepEqual(sorted(S.outside.definitions), sorted([old, "renamed-def", b.id]));
     // A key of the project set: the journal has a gap there, and cannot name what changed the library.
-    project.memo = "x"; U.touch(project); U.sync(project); project.library[1].name += "!"; U.touch(project); U.sync(project);
+    project.memo = "x"; J.touch(project); J.sync(project); project.library[1].name += "!"; J.touch(project); J.sync(project);
     assert.equal(E.of(doc, behind, env), null, "across a gap there is no summary");
     c = E.cursor(doc, env);
     assert.deepEqual(after(() => { b.name += "?"; }), {...quiet, library: true, definitions: [b.id], any: true}, "after the gap");
   }
   // The definitions changed in place are also given as they were (definitionsBefore); one that comes or goes is not named there (null).
-  const before = change => { change(); U.touch(project); U.sync(project); const S = E.of(doc, c, env); assert.ok(S); c = S.cursor; const m = S.outside.definitionsBefore; return m && [...m.keys()].map(d => d.id); };
+  const before = change => { change(); J.touch(project); J.sync(project); const S = E.of(doc, c, env); assert.ok(S); c = S.cursor; const m = S.outside.definitionsBefore; return m && [...m.keys()].map(d => d.id); };
   assert.deepEqual(before(() => { project.library[0].name += " "; }), [project.library[0].id]);
   assert.deepEqual(before(() => { project.library[0].name += " "; project.library[1].name += " "; }), [project.library[0].id, project.library[1].id]);
   assert.equal(before(() => { project.library.push({...A.clone(project.library[0]), id: "copy"}); }), null);
   assert.deepEqual(before(() => { project.library[0].name += " "; }), [project.library[0].id], "after a definition came, the next change is named again");
-  project.library.pop(); U.touch(project); U.sync(project); c = E.cursor(doc, env);
+  project.library.pop(); J.touch(project); J.sync(project); c = E.cursor(doc, env);
   assert.deepEqual(after(() => { sheet.items[0].points = [[0, 0], [2, 0]]; }), {...quiet, documents: true, any: true}, "an object of another document");
   assert.deepEqual(after(() => { sheet.name = "Renamed"; }), {...quiet, documents: true, documentFields: true, any: true}, "a field of another document");
   // A position reads the journal's count for the other documents, not the documents: a folder project
@@ -383,7 +383,7 @@ await test("what changed outside the items is named", () => {
   {
     const at = project.documents.indexOf(sheet), slot = Object.getOwnPropertyDescriptor(project.documents, at);
     assert.ok(at > project.documents.indexOf(doc));
-    doc.items.find(i => i.kind === "track").width = .34; U.touch(project); U.sync(project);
+    doc.items.find(i => i.kind === "track").width = .34; J.touch(project); J.sync(project);
     Object.defineProperty(project.documents, at, {configurable: true, get() { throw Error("a position read another document"); }});
     try {
       assert.ok(E.cursor(doc, env)?.stamp);
@@ -399,7 +399,7 @@ await test("what changed outside the items is named", () => {
   {
     const quietly = E.of(doc, c, env);
     assert.equal(quietly.outside.pours, false); assert.equal(quietly.objects.size, 0);
-    doc.pcbDrawing.pours = [{id: "r2", polygon: "x", layer: "Top", net: "N0", data: "1"}]; U.touch(project); U.sync(project);
+    doc.pcbDrawing.pours = [{id: "r2", polygon: "x", layer: "Top", net: "N0", data: "1"}]; J.touch(project); J.sync(project);
     const refilled = E.of(doc, c, env);
     assert.notEqual(refilled, quietly); assert.equal(refilled.outside.pours, true); assert.equal(refilled.outside.any, false);
     assert.equal(E.of(doc, c, env), refilled, "asked again, the same summary");
@@ -559,11 +559,11 @@ await test("a reader the table's memory no longer reaches is told all", () => {
   E.reset(doc);
   const old = E.cursor(doc, env);
   // The table did not exist yet at the reader's position.
-  doc.items.find(i => i.kind === "track").net = "N12"; U.touch(T.project); U.sync(T.project);
+  doc.items.find(i => i.kind === "track").net = "N12"; J.touch(T.project); J.sync(T.project);
   const early = E.of(doc, old, env).scope(TYPES);
   assert.deepEqual([early.all, early.why], [true, "first"]);
   let cursor = E.cursor(doc, env);
-  for (let k = 0; k < 40; k++) { doc.items.find(i => i.kind === "via").x = k; U.touch(T.project); U.sync(T.project); const S = E.of(doc, cursor, env); S.scope(TYPES); cursor = S.cursor; }
+  for (let k = 0; k < 40; k++) { doc.items.find(i => i.kind === "via").x = k; J.touch(T.project); J.sync(T.project); const S = E.of(doc, cursor, env); S.scope(TYPES); cursor = S.cursor; }
   const late = E.of(doc, old, env).scope(TYPES);
   assert.equal(late.all, true);
   assert.equal(E.of(doc, cursor, env).scope(TYPES).all, false);
@@ -600,12 +600,12 @@ else await test("the design worker's mirror gives the same summary as the editor
   await sync();
   // In the worker: the summary since a position, as plain data.
   vm.runInContext(`globalThis.__summary = at => {
-    const store = WaffleUndoStore, project = store.root(), doc = project.documents[0], defs = new Map(project.library.map(d => [d.id, d]));
+    const store = WaffleJournal, project = store.root(), doc = project.documents[0], defs = new Map(project.library.map(d => [d.id, d]));
     const S = WaffleEditSummary.of(doc, at, {store, defs, project});
     const read = x => x && {kind: x.kind, nets: [...x.nets].sort(), ref: x.ref, layers: x.layers, copper: x.box("copper"), extent: x.box("extent")};
     return JSON.stringify(S && {to: S.to, objects: [...S.objects].map(([id, o]) => [id, read(o.was), read(o.now)]).sort((a, b) => a[0] < b[0] ? -1 : 1)});
   };
-  globalThis.__position = () => WaffleUndoStore.recordedChanges(WaffleUndoStore.root().documents[0], null).seq;`, ctx);
+  globalThis.__position = () => WaffleJournal.recordedChanges(WaffleJournal.root().documents[0], null).seq;`, ctx);
   const here = S => JSON.stringify({objects: [...S.objects].map(([id, o]) => [id, read(o.was), read(o.now)]).sort((a, b) => a[0] < b[0] ? -1 : 1)});
   let cursor = E.cursor(doc, env), there = ctx.__position(), checked = 0, objects = 0;
   const behind = {cursor, there, every: 4};

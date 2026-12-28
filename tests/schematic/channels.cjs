@@ -715,9 +715,9 @@ const centreIn = (f, x, y) => x >= f.x && x <= f.x + f.w && y >= f.y && y <= f.y
 
 // 9. Re-review of #373: what settling tells the undo journal, editor-made stubs, board-led designators
 function declaredBySettle(p, sch, defs) {
-  const keep = globalThis.WaffleUndoStore; let said;
-  globalThis.WaffleUndoStore = {wrote: hint => { said = hint; }};
-  try { C.settle(p, sch, defs); } finally { globalThis.WaffleUndoStore = keep; }
+  const keep = globalThis.WaffleJournal; let said;
+  globalThis.WaffleJournal = {wrote: hint => { said = hint; }};
+  try { C.settle(p, sch, defs); } finally { globalThis.WaffleJournal = keep; }
   return said;
 }
 {

@@ -10,7 +10,7 @@
 // Run: node tests/checks/rule-scope-membership.cjs [--quick]
 const assert = require("node:assert/strict");
 const {rng, pick, rec, TYPES, NETS, LAYERS, defs, templates, rule, narrow, board, operations} = require("./support/scope-board.cjs");
-const R = WaffleRules, K = R.kit, Q = WaffleDesignQuery, U = WaffleUndoStore, quick = process.argv.includes("--quick");
+const R = WaffleRules, K = R.kit, Q = WaffleDesignQuery, U = WaffleUndoStore, J = WaffleJournal, quick = process.argv.includes("--quick");
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
 const none = {all: false, nets: new Set(), components: new Set(), ids: new Set(), boxes: []};
@@ -87,7 +87,7 @@ function verify(label, table, answer, changes, before, after) {
 function run(seed, list, steps, check = () => {}, types = TYPES, options = {boxes: true}) {
   const r = rng(seed), S = board(r, list), table = K.membership(types, options), ops = operations(S, r), told = new Map();
   // The editor's journal: a distance scope reads the board's geometry at the journal's position.
-  U.reset(); U.touch(S.project); U.sync(S.project);
+  U.reset(); J.touch(S.project); J.sync(S.project);
   let before = answers(S.doc, S.project, types);
   const first = table.update(S.doc, before.compiled, null);
   assert.equal(first.all, true, "the first update of a board answers all"); assert.equal(first.why, "first");
@@ -95,7 +95,7 @@ function run(seed, list, steps, check = () => {}, types = TYPES, options = {boxe
   for (let step = 0; step < steps; step++) {
     const [name, apply] = pick(r, ops), changes = apply();
     if (changes === undefined) continue;
-    U.touch(S.project); U.sync(S.project);
+    J.touch(S.project); J.sync(S.project);
     const after = answers(S.doc, S.project, types), answer = table.update(S.doc, after.compiled, changes);
     const row = told.get(name) || {runs: 0, all: 0, nets: 0, components: 0, ids: 0, boxes: 0};
     row.runs++; row.all += +answer.all; row.nets += answer.nets.size; row.components += answer.components.size; row.ids += answer.ids.size; row.boxes += answer.boxes.length; told.set(name, row);

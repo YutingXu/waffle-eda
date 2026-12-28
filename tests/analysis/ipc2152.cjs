@@ -5,7 +5,7 @@
 // Current Capacity design rule (positive and negative cases, PDN-driven currents).
 const assert = require("node:assert/strict");
 for (const m of ["model", "stackup", "pcb-pours", "pdn", "thermal", "rules", "ipc2152", "undo-store"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const C = WaffleIPC2152, R = WaffleRules, S = WaffleStackup, P = WafflePDN, TH = WaffleThermal, U = WaffleUndoStore, MIL = .0254, UM2 = 1e6 * MIL * MIL;
+const C = WaffleIPC2152, R = WaffleRules, S = WaffleStackup, P = WafflePDN, TH = WaffleThermal, U = WaffleUndoStore, Jn = WaffleJournal, MIL = .0254, UM2 = 1e6 * MIL * MIL;
 const rel = (a, b) => Math.abs(a - b) / Math.abs(b);
 const near = (a, b, tol, m) => assert.ok(rel(a, b) <= tol, (m || "") + ": " + a + " vs " + b + " (" + (rel(a, b) * 100).toFixed(3) + " %)");
 const log = s => globalThis.print ? print(s) : console.log(s);
@@ -338,7 +338,7 @@ const rules = (props, extra = {}) => {
   // edit misses, and so does an edit the journal has not synced yet (the jobs are the key then).
   const p = Waffle.project("PDN cache"), d = structuredClone(doc);
   p.documents = [...p.documents.filter(x => x.kind !== "pcb"), d];
-  U.reset(); U.touch(p); U.sync(p);
+  U.reset(); Jn.touch(p); Jn.sync(p);
   let built = 0, serialised = 0;
   const stringify = JSON.stringify, counted = fn => {
     built = serialised = 0;
@@ -350,7 +350,7 @@ const rules = (props, extra = {}) => {
   assert.equal(counted(() => C.pdnCurrents(d, defs2)), first, "the journal key hits");
   assert.deepEqual([built, serialised], [0, 0], "a hit builds no job and serialises nothing");
   assert.deepEqual(missCost, [2, 0], "a miss builds the supply and return jobs once and serialises nothing");
-  item(d, "g2").layer = "Bottom"; U.touch(p); U.sync(p);
+  item(d, "g2").layer = "Bottom"; Jn.touch(p); Jn.sync(p);
   assert.equal(amps(C.pdnCurrents(d, defs2)), amps(C.pdnCurrents(d, defs2, {fresh: true})), "a committed edit misses the journal key");
   // The journal versions alone do not say which defs or which items array: another of either misses.
   const moved2 = new Map([["p2", {...defs2.get("p2"), footprint: {pads: [pad(1, 0, 0, 3, 3), pad(2, 0, -6, 3, 3)], shapes: []}}]]);
@@ -359,13 +359,13 @@ const rules = (props, extra = {}) => {
   d.items = d.items.map(i => i.id === "t3" ? {...i, layer: "Bottom"} : i);
   assert.equal(amps(C.pdnCurrents(d, defs2)), amps(C.pdnCurrents(d, defs2, {fresh: true})), "another items array misses the journal key");
   // A drag moves items outside the journal: while it runs the jobs are the key.
-  U.touch(p); U.sync(p); C.pdnCurrents(d, defs2);
+  Jn.touch(p); Jn.sync(p); C.pdnCurrents(d, defs2);
   globalThis.WaffleNavHost = {doc: () => d, drag: () => ({before: []})};
   item(d, "g2").layer = "Top";
   assert.equal(amps(C.pdnCurrents(d, defs2)), amps(C.pdnCurrents(d, defs2, {fresh: true})), "a drag in progress misses the journal key");
   delete globalThis.WaffleNavHost;
-  item(d, "g1").width = 1; U.touch(p);
-  assert.equal(U.documentVersions(d, undefined, true), null, "the journal has not synced the edit yet");
+  item(d, "g1").width = 1; Jn.touch(p);
+  assert.equal(Jn.documentVersions(d, undefined, true), null, "the journal has not synced the edit yet");
   assert.equal(amps(C.pdnCurrents(d, defs2)), amps(C.pdnCurrents(d, defs2, {fresh: true})), "an edit before the journal syncs misses the job key");
   // In the DRC worker the undo store has no root. The DRC engine's own journal (WaffleDRCOnline.snapshots;
   // the board mirror's in the worker) reaches the cache through WaffleRules.drc, so a pass over an

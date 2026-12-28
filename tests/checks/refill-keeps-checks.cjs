@@ -10,7 +10,7 @@ Object.defineProperty(globalThis, "performance", {configurable: true, value: {no
 globalThis.WafflePref = {get: (k, d) => d};
 for (const m of ["i18n", "power", "model", "parts", "nav-common", "spatial", "sch-objects", "hierarchy", "net-ties", "multichannel", "copper", "messages", "erc", "net-intent", "signals",
   "component-match", "eco", "undo-store", "project-session", "problem-marks", "drc-findings", "erc-findings", "checks", "erc-live", "eco-findings", "checks-cross"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const K = WaffleChecks, S = K.scheduler, U = WaffleUndoStore, E = WaffleERC;
+const K = WaffleChecks, S = K.scheduler, U = WaffleUndoStore, J = WaffleJournal, E = WaffleERC;
 const res = {id: "res", name: "R", prefix: "R", symbol: {shapes: [], pins: [{number: "1", name: "1", x: 0, y: 0, electrical: 4}, {number: "2", name: "2", x: 10, y: 0, electrical: 4}]},
   footprint: {name: "R", shapes: [], pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"}, {number: "2", x: 2, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"}]}};
 const part = (n, more) => ({kind: "part", id: "r" + n, def: "res", ref: "R" + n, x: n * 40, y: 0, angle: 0, ...more});
@@ -24,7 +24,7 @@ function editor() {
   const project = {format: "atrium", name: "Refill", library: [res], documents: [sheet, board]};
   const now = new Map(), framed = new Map(), jobs = new Map(), past = [], ahead = [];
   let revision = 1, authored = 1, copper = 0;
-  U.reset(); U.touch(project); U.sync(project); S.reset(); K.clear();
+  U.reset(); J.touch(project); J.sync(project); S.reset(); K.clear();
   const host = {project: () => project, doc: () => sheet, currentId: () => sheet.id, docById: id => project.documents.find(d => d.id === id), panes: () => [], defs: () => new Map([[res.id, res]]),
     revision: () => revision, authoredRevision: () => authored, info() {},
     on(name, f, o) { const all = o?.frame ? framed : now; (all.get(name) || all.set(name, []).get(name)).push(f); return () => {}; },
@@ -35,16 +35,16 @@ function editor() {
     edit(change, {record = true, frame = true} = {}) {
       const before = record && U.mark(project, {current: sheet.id});
       change(); revision++; authored++; jobs.clear();
-      if (record) { U.checkpoint(past, ahead, before); U.record(project); } else U.touch(project);
+      if (record) { U.checkpoint(past, ahead, before); J.record(project); } else J.touch(project);
       announce({}); if (frame) h.frame();
     },
     // named: false, as the first refill of an imported pour: it says nothing of what it changed, and waits to be recorded.
     refill({folder = false, frame = true, named = true} = {}) {
-      if (folder) U.sync(project);
+      if (folder) J.sync(project);
       copper++;
       board.pcbDrawing.pours = [{layer: "Top", net: "GND", polygon: "p", data: String(copper)}]; board.pcbDrawing.pourSignatures = {p: String(copper)};
       revision++;
-      if (named) U.record(project, {doc: board, items: [], fields: ["pcbDrawing", "sourcePourSignature"]}); else U.touch(project, undefined);
+      if (named) J.record(project, {doc: board, items: [], fields: ["pcbDrawing", "sourcePourSignature"]}); else J.touch(project, undefined);
       announce({source: "pours"}); if (frame) h.frame();
     },
     // One slice of a task (no time left: one step of it), or all that is left of it.
@@ -65,8 +65,8 @@ const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
 
 test("a client that says what it reads runs once over three refills; one that does not runs once per change", () => {
   const h = editor(), runs = {sheets: [0, 0], silent: [0, 0], copper: [0, 0]};
-  const versions = () => { const v = U.documentVersions(h.sheet, h.project); return v && v.items + "/" + v.outer; };
-  const copper = () => { const v = U.documentVersions(h.board, h.project); return v && versions() + "/" + v.pours; };
+  const versions = () => { const v = J.documentVersions(h.sheet, h.project); return v && v.items + "/" + v.outer; };
+  const copper = () => { const v = J.documentVersions(h.board, h.project); return v && versions() + "/" + v.pours; };
   for (const [id, reads] of [["sheets", versions], ["silent", undefined], ["copper", copper]]) {
     const stamp = reads || copper; let done = null;
     S.client({id, key: () => id, docs: () => [h.sheet], reads, due: () => done !== stamp(),
@@ -106,12 +106,12 @@ test("an edit announced with a refill, before it or after it starts the check ag
 });
 
 test("the journal's settled count: the same over a refill, other after an edit, null while something waits", () => {
-  const h = editor(), at = () => U.settledVersion(h.project), first = at();
-  assert.ok(first != null); assert.equal(U.settledVersion({...h.project}), null, "another project");
+  const h = editor(), at = () => J.settledVersion(h.project), first = at();
+  assert.ok(first != null); assert.equal(J.settledVersion({...h.project}), null, "another project");
   h.refill(); assert.equal(at(), first);
-  h.refill({named: false}); assert.equal(at(), null); assert.equal(U.recordedVersion(), first, "the plain count does not say so");
-  U.sync(h.project); assert.equal(at(), first, "it was copper alone");
-  h.board.items.pop(); h.refill({named: false}); assert.equal(at(), null); U.sync(h.project);
+  h.refill({named: false}); assert.equal(at(), null); assert.equal(J.recordedVersion(), first, "the plain count does not say so");
+  J.sync(h.project); assert.equal(at(), first, "it was copper alone");
+  h.board.items.pop(); h.refill({named: false}); assert.equal(at(), null); J.sync(h.project);
   assert.ok(at() != null && at() !== first, "it took an object of the board");
 });
 
@@ -120,7 +120,7 @@ test("an edit hidden behind a refill that waits to be recorded is found, during 
     const h = editor(); attachERC(h);
     h.edit(() => h.sheet.items.push(part(3)));
     if (running) h.slice("erc:live"); else h.finish("erc:live");
-    h.sheet.items.push(part(4)); h.refill({named: false}); if (recorded) U.sync(h.project);
+    h.sheet.items.push(part(4)); h.refill({named: false}); if (recorded) J.sync(h.project);
     h.finish("erc:live");
     assert.equal(passes, 2, [running, recorded].join()); assert.ok(shown().some(text => text.includes("R4"))); upToDate(h, "the hidden edit");
   }
@@ -131,7 +131,7 @@ test("an edit nobody announced is found when the refill records it, during a pas
     const h = editor(); attachERC(h);
     h.edit(() => h.sheet.items.push(part(3)));
     if (running) h.slice("erc:live"); else h.finish("erc:live");
-    h.sheet.items.push(part(4)); U.touch(h.project);
+    h.sheet.items.push(part(4)); J.touch(h.project);
     h.refill({folder: true}); h.finish("erc:live");
     assert.equal(passes, 2, running ? "during" : "after"); assert.ok(shown().some(text => text.includes("R4"))); upToDate(h, "the hidden edit");
   }
@@ -140,35 +140,35 @@ test("an edit nobody announced is found when the refill records it, during a pas
 test("a pass whose inputs the journal could not show starts again", () => {
   for (const later of [true, false]) {
     const h = editor(); attachERC(h);
-    const read = U.projectDocumentVersions, one = U.documentVersions;
+    const read = J.projectDocumentVersions, one = J.documentVersions;
     let known = false;
-    globalThis.WaffleUndoStore = {...U, projectDocumentVersions: (...a) => known ? read(...a) : null, documentVersions: (...a) => known ? one(...a) : null};
+    globalThis.WaffleJournal = {...J, projectDocumentVersions: (...a) => known ? read(...a) : null, documentVersions: (...a) => known ? one(...a) : null};
     try {
       h.edit(() => h.sheet.items.push(part(3))); h.slice("erc:live"); known = later;
       h.refill(); known = true; h.finish("erc:live");
-    } finally { globalThis.WaffleUndoStore = U; }
+    } finally { globalThis.WaffleJournal = J; }
     assert.equal(passes, 2); upToDate(h, "unrecorded");
   }
 });
 
 test("a pass that ends before the frame that plans the refills shows and keeps nothing out of date", () => {
-  const read = U.projectDocumentVersions, one = U.documentVersions;
+  const read = J.projectDocumentVersions, one = J.documentVersions;
   for (const known of [true, false]) {
     const h = editor(); attachERC(h); let hide = !known;
-    globalThis.WaffleUndoStore = {...U, projectDocumentVersions: (...a) => hide ? null : read(...a), documentVersions: (...a) => hide ? null : one(...a)};
+    globalThis.WaffleJournal = {...J, projectDocumentVersions: (...a) => hide ? null : read(...a), documentVersions: (...a) => hide ? null : one(...a)};
     try {
       h.edit(() => h.sheet.items.push(part(3))); h.slice("erc:live"); hide = false;
-      h.refill({frame: false}); h.sheet.items.push(part(4)); U.touch(h.project); h.refill({folder: true, frame: false});
+      h.refill({frame: false}); h.sheet.items.push(part(4)); J.touch(h.project); h.refill({folder: true, frame: false});
       while (S.running("erc")) h.slice("erc:live");
       assert.ok(!shown().some(text => text.includes("R3")), "known: " + known);
       h.frame(); h.finish("erc:live"); upToDate(h, "known: " + known);
-    } finally { globalThis.WaffleUndoStore = U; }
+    } finally { globalThis.WaffleJournal = J; }
   }
 });
 
 test("a pass that began after its edit was recorded goes on, though the edit was planned before that", () => {
   const h = editor(); attachERC(h);
-  h.edit(() => h.sheet.items.push(part(3)), {record: false}); U.sync(h.project); h.slice("erc:live");
+  h.edit(() => h.sheet.items.push(part(3)), {record: false}); J.sync(h.project); h.slice("erc:live");
   h.refill(); h.refill(); h.finish("erc:live");
   assert.equal(passes, 1); upToDate(h, "after the refills");
 });
@@ -231,7 +231,7 @@ require("../support/async-suite.cjs")(async () => {
       assert.equal(plans, 1);
       if (hidden) {
         // The comparison ends before the frame that plans the refill: what it found is not shown.
-        h.refill({frame: false}); h.sheet.items.push(part(unseen)); U.touch(h.project); h.refill({folder: named, named, frame: false});
+        h.refill({frame: false}); h.sheet.items.push(part(unseen)); J.touch(h.project); h.refill({folder: named, named, frame: false});
         await settle(h);
         assert.doesNotMatch(missing(), RegExp("R" + seen));
         h.frame(); S.plan("cross", {now: true}); // (its 0.8 s wait)
@@ -242,10 +242,10 @@ require("../support/async-suite.cjs")(async () => {
     }
     // The same for a comparison that began while the journal could not show what it read.
     h.edit(() => h.sheet.items.push(part(9)));
-    globalThis.WaffleUndoStore = {...U, projectDocumentVersions: () => null, documentVersions: () => null};
+    globalThis.WaffleJournal = {...J, projectDocumentVersions: () => null, documentVersions: () => null};
     S.plan("cross", {now: true}); h.slice("cross:live"); await turn();
-    globalThis.WaffleUndoStore = U;
-    h.refill({frame: false}); h.sheet.items.push(part(10)); U.touch(h.project); h.refill({folder: true, frame: false});
+    globalThis.WaffleJournal = J;
+    h.refill({frame: false}); h.sheet.items.push(part(10)); J.touch(h.project); h.refill({folder: true, frame: false});
     await settle(h);
     assert.doesNotMatch(missing(), /R9/);
     S.plan("cross", {now: true}); await settle(h);

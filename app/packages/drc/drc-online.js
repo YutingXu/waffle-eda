@@ -1,7 +1,7 @@
 "use strict";
 // Incremental PCB rules shared by the worker and standalone callers.
 // What an edit changed, and which objects a rule may now treat differently, come from the change
-// summary (edit-summary.js) of the journal the engine follows: the undo store, a worker's mirror, or,
+// summary (edit-summary.js) of the journal the engine follows: the change journal, a worker's mirror, or,
 // for a caller that has neither, a journal the engine keeps of its own (snapshots()).
 if (!globalThis.WaffleEditSummary && typeof require === "function") require("../../kernel/transactions/edit-summary.js");
 if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
@@ -285,7 +285,7 @@ globalThis.WaffleDRCOnline = (() => {
   function signature(i) {return JSON.stringify(i) ?? "";}
   // A journal for a caller that has none (a headless snapshot, a test that edits a board in place).
   // record() compares the board with the values it last saw, every object or only the ones named, and
-  // keeps what differs as one step. WaffleEditSummary reads it as it reads the undo store
+  // keeps what differs as one step. WaffleEditSummary reads it as it reads the change journal
   // (recordedSides, recordedChanges, documentVersions): a value is the object's signature, its JSON text.
   // Positions are numbered across every such journal, so one never repeats for a board that is
   // followed by a second journal later (the summary keeps what it worked out by position).
@@ -337,7 +337,7 @@ globalThis.WaffleDRCOnline = (() => {
         for (const [id, old] of first) { const now = seen.get(id); if (old || now) sides.push({item: now?.item ?? old.item, was: old?.text, now: undefined, present: !!now}); }
         return {seq, sides};
       },
-      // As the undo store's: the objects added at the end of the list since a position, when every
+      // As the change journal's: the objects added at the end of the list since a position, when every
       // other object kept its place; null when the order may have changed. A caller that names what
       // it edited says so by naming an object it took out and put back; a board compared whole is
       // not known to have kept its order.
@@ -377,7 +377,7 @@ globalThis.WaffleDRCOnline = (() => {
     doc.origin, doc.rooms, doc.hdi, doc.viaTemplates, doc.timing, doc.netClasses, doc.componentClasses, doc.sourceRules, doc.ruleCheckSelection,
     doc.pcbDrawing?.annotations, doc.pcbDrawing?.letterSets];
   function dependencies(doc, defs, rules, hint) {
-    // The undo journal tracks edits outside items. Headless callers without a journal can
+    // The change journal tracks edits outside items. Headless callers without a journal can
     // change the outline, stackup or a footprint in place, so compare their content instead.
     const geometry = hint?.outer ?? JSON.stringify([...docOuterFields(doc), hint?.project?.parameters,
       [...(defs?.values?.() || [])].map(def => [def.id, def.footprint])]);
@@ -530,7 +530,7 @@ globalThis.WaffleDRCOnline = (() => {
       return {boxes};
     }
     // The journal the engine reads its changes from, with the engine's position in it: the caller's
-    // (hint.reader, else hint.journal: the undo store, or a worker's mirror) when it can place this board,
+    // (hint.reader, else hint.journal: the change journal, or a worker's mirror) when it can place this board,
     // else one the engine keeps itself.
     function follow(doc, store, project, key) {
       const cursor = store?.recordedSides ? E().cursor(doc, {store, project}) : null;
@@ -617,7 +617,7 @@ globalThis.WaffleDRCOnline = (() => {
       return split(all), out;
     }
     // Shorts on the whole board: the editor's incremental connectivity (connectivity-live.js) through the
-    // undo journal, the cache the ratsnest keeps, so a check after the airwires were drawn reuses it.
+    // change journal, the cache the ratsnest keeps, so a check after the airwires were drawn reuses it.
     // (with the project, as a batch check reads them: the stored pours' contacts are read with its rules)
     const connections = (doc, defs, hint) => hint?.journal && globalThis.WaffleConnectivityLive && globalThis.WaffleConnectivity ? () => WaffleConnectivity.inspect(doc, defs, hint.journal, {project:hint.project}) : undefined;
     // A whole-board pass starts the engine's reading of the journal here. The scope table's first step
@@ -1358,7 +1358,7 @@ globalThis.WaffleDRCOnline = (() => {
     return {violations, ms: now() - t0, checkedIds: foundChangedIds, partial};
   }
 
-  // The pour checker reads the journal (the undo store, or a worker's mirror) from its own position:
+  // The pour checker reads the journal (the change journal, or a worker's mirror) from its own position:
   // other requests can advance the board in between two clearance checks.
   // order: the online engine's board order at this version, when it has it (engine.order).
   function pourSteps(session, doc, defs, rules, project, version, journal, features = null, board = null) {

@@ -831,7 +831,7 @@ globalThis.WafflePCBEdit = (() => {
     function itemsOf(ids) {
       // The journal's index of the document finds the selection without reading the item list
       // (it is withheld while an edit is unrecorded).
-      const d = ctx.doc(), view = globalThis.WaffleUndoStore?.documentItems?.(d, ctx.project?.()), want = new Set(ids);
+      const d = ctx.doc(), view = globalThis.WaffleJournal?.documentItems?.(d, ctx.project?.()), want = new Set(ids);
       return view ? [...want].map(id => view.byId.get(id)).filter(Boolean) : d.items.filter(i => want.has(i.id));
     }
     // A side or a rotation set on locked parts shows the padlock cue, as turning them on the board does.

@@ -99,7 +99,7 @@ globalThis.WaffleFolderProject = (() => {
     return value;
   }
   // The edits not saved yet, by owner, and the sequence that numbers them. A board edit can still wait in the undo store
-  // for its record (undo-store.js recordLater), and the session knows it once it is recorded. So every read here has it
+  // for its record (journal.js recordLater), and the session knows it once it is recorded. So every read here has it
   // recorded first (settle): nothing is decided, and no moment marked, without the last edit. Two answers leave it
   // waiting: whether an owner is deleted (an edit that waits changes objects only), and recorded, for the edit itself.
   // delete and clear give edits up without a save: the sequence is kept, so that a private draft with this work is not
@@ -1944,7 +1944,7 @@ globalThis.WaffleFolderProject = (() => {
     }
     // The frozen revisions' chunks, read on demand: every pack the manifest lists, each checked against its digest, joined
     // to the chunks already in memory (a revision frozen before the read). The chunks are outside the undo journal
-    // (undo-store.js UNTRACKED), so reading them is no edit. A pack that is missing or damaged leaves the revisions that
+    // (journal.js UNTRACKED), so reading them is no edit. A pack that is missing or damaged leaves the revisions that
     // read it unavailable (project.revisionsUnavailable), with the reason; the project and the other revisions work.
     const revisionModel = () => globalThis.WaffleRevisionStore || globalThis.WaffleLazy.need("WaffleRevisionStore");
     async function revisionStore() {

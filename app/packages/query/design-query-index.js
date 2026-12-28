@@ -268,7 +268,7 @@ globalThis.WaffleDesignQueryIndex = (() => {
     const denied=current(o) || (!plan.authorized() || !allows(o,doc) ? issue("denied","The requested design scope is unavailable.") : null);
     if(denied)return denied;
     if(o.budget && now()>o.budget.deadline)return issue("budget","The query work budget was reached.",plan.source);
-    const view=partition(project,doc,plan.kind,o.instanceId,o.authority),store=o.store || G.WaffleUndoStore;
+    const view=partition(project,doc,plan.kind,o.instanceId,o.authority),store=o.store || G.WaffleJournal;
     const ver=store?.documentVersions?.(doc,project,true), seq=ver?.seq;
     const derivedNets=ctx.derivedNets && view.mode==="net";
     const hierVer=derivedNets ? store?.hierarchyVersion?.(project) ?? o.revision : undefined;
@@ -384,7 +384,7 @@ globalThis.WaffleDesignQueryIndex = (() => {
     key.startsWith("field:") && !G.WaffleDesignQueryContext.populationField(key.slice(6)) && (!derivedNets || !schematicNetField(key.slice(6))));
   // A consumer may keep a projected result across revisions if the journal can
   // still certify every field's source. Derived values and occurrences need their own proofs.
-  function localProjectionCurrent(project,doc,plan,fields,context,{store = G.WaffleUndoStore} = {}) {
+  function localProjectionCurrent(project,doc,plan,fields,context,{store = G.WaffleJournal} = {}) {
     if (!localMembership(plan,context.derivedNets) || context.authority || context.instanceId || plan.kind === "net" ||
         fields.some(G.WaffleDesignQueryContext.signalField) || fields.some(G.WaffleDesignQueryContext.populationField) || context.derivedNets && fields.some(schematicNetField)) return null;
     const before = store?.documentVersions?.(doc,project), items = doc.items, library = project.library;

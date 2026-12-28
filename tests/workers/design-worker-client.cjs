@@ -24,7 +24,7 @@ globalThis.WaffleWorkerPool={script() {
   }};
 }};
 const stamp={floor:0,assembly:7,pours:2,outer:1,items:1};
-globalThis.WaffleUndoStore={projectDocumentVersions:project=>project.documents.map(()=>({...stamp}))};
+globalThis.WaffleJournal={projectDocumentVersions:project=>project.documents.map(()=>({...stamp}))};
 require("../../app/kernel/runtime/project-session.js");
 require("../../app/shell/loader-workers/design-worker-client.js");
 
@@ -110,7 +110,7 @@ require("../support/async-suite.cjs")(async()=>{
   // The journal takes a record without an editor edit while a request runs: no change event follows, so the
   // request is asked again as things are now, once per record. An edit still cancels it, and so does its caller.
   {
-    const S=globalThis.WaffleUndoStore, moved=host();
+    const S=globalThis.WaffleJournal, moved=host();
     let recorded=1, rev=1, wanted=true;
     S.recordedVersion=()=>recorded;moved.revision=()=>rev;
     const ask=()=>WaffleDesignWorker.run(moved,"find-search",{},{isCurrent:()=>wanted});
@@ -280,9 +280,10 @@ require("../support/async-suite.cjs")(async()=>{
   // A folder opened and not yet edited is sent once: the first edit, which takes the Undo baseline, is followed by the
   // object it changed. A change nobody recorded before that baseline still sends the design again.
   {
-    const stub=globalThis.WaffleUndoStore;
+    const stub=globalThis.WaffleJournal;
+    globalThis.WaffleJournal=undefined;
     for (const name of ["model","sch-objects","hierarchy","undo-store"]) require(require("../support/app-source-paths.cjs").appFile(name+".js"));
-    const U=globalThis.WaffleUndoStore, opened=()=>{
+    const U=globalThis.WaffleUndoStore, J = globalThis.WaffleJournal, opened=()=>{
       const project=Waffle.project("Opened"), doc=project.documents[0];
       for (let i=0;i<200;i++) doc.items.push({id:"label"+i,kind:"text",text:"A",x:i,y:0});
       U.reset(project);
@@ -290,36 +291,36 @@ require("../support/async-suite.cjs")(async()=>{
       return {doc,project:()=>project,revision:()=>revision,edited:()=>revision++};
     };
     const h=opened();
-    assert.ok(U.isCleanFolder(h.project()));
+    assert.ok(J.isCleanFolder(h.project()));
     await run(h);
     messages.length=0;
     const item=h.doc.items[3], before=U.mark(h.project());
-    item.text="B";U.checkpoint([],[],before);U.record(h.project(),{doc:h.doc,items:[item]});h.edited();
+    item.text="B";U.checkpoint([],[],before);J.record(h.project(),{doc:h.doc,items:[item]});h.edited();
     await run(h);
     assert.deepEqual(messages.map(m=>m.type),["begin","updates","commit","run"]);
     assert.deepEqual(messages[1].rows.map(([id,row])=>[id,row.text]),[["label3","B"]]);
     const other=opened();
     await run(other);
     messages.length=0;
-    other.doc.items[5].text="C";U.touch();U.mark(other.project());other.edited();
+    other.doc.items[5].text="C";J.touch();U.mark(other.project());other.edited();
     await run(other);
     assert.deepEqual([...new Set(messages.map(m=>m.type))],["begin","document","items","commit","run"]);
     // An object added and taken away between two requests never reached the worker, before or after the baseline: no
     // removal is sent for it. One the worker has is removed.
     for (const baseline of [false,true]) {
       const h=opened(), project=h.project(), past=[], ahead=[];
-      if (baseline) U.sync(project);
+      if (baseline) J.sync(project);
       await run(h);
       messages.length=0;
       const added={id:"added",kind:"text",text:"N",x:1,y:1}, mark=U.mark(project);
-      h.doc.items.push(added);U.checkpoint(past,ahead,mark);U.record(project,{doc:h.doc,items:[added]});h.edited();
+      h.doc.items.push(added);U.checkpoint(past,ahead,mark);J.record(project,{doc:h.doc,items:[added]});h.edited();
       U.jump(past,ahead,U.mark(project),-1);h.edited();
       assert.equal(h.doc.items.length,200);
       await run(h);
       assert.deepEqual(messages.map(m=>m.type),["begin","commit","run"]);
       messages.length=0;
       const [gone]=h.doc.items, from=U.mark(project);
-      h.doc.items.splice(0,1);U.checkpoint(past,ahead,from);U.record(project,{doc:h.doc,items:[gone]});h.edited();
+      h.doc.items.splice(0,1);U.checkpoint(past,ahead,from);J.record(project,{doc:h.doc,items:[gone]});h.edited();
       await run(h);
       assert.deepEqual(messages[1].rows,[["label0",null]]);
     }
@@ -329,7 +330,7 @@ require("../support/async-suite.cjs")(async()=>{
     loaded.project().revisionStore={chunk:"text"};
     messages.length=0;
     const row=loaded.doc.items[0], start=U.mark(loaded.project());
-    row.text="D";U.checkpoint([],[],start);U.record(loaded.project(),{doc:loaded.doc,items:[row]});loaded.edited();
+    row.text="D";U.checkpoint([],[],start);J.record(loaded.project(),{doc:loaded.doc,items:[row]});loaded.edited();
     await run(loaded);
     assert.deepEqual(messages.map(m=>m.type),["begin","updates","commit","run"]);
     assert.deepEqual(messages[0].fields.revisionStore,{chunk:"text"});
@@ -342,14 +343,14 @@ require("../support/async-suite.cjs")(async()=>{
       board.pcbDrawing={annotations:{},pours:["a","b","c"].map(region),pourSignatures:{p:"0"}};
       let revision=1, authored=1;
       const h={project:()=>project,revision:()=>revision,authoredRevision:()=>authored,on:(name,fn)=>{if (name==="change") listeners.push(fn);}};
-      U.reset(project);U.sync(project);
+      U.reset(project);J.sync(project);
       const land=pours=>{
         board.pcbDrawing.pours=pours;board.pcbDrawing.pourSignatures={p:String(++revision)};
-        U.record(project,{doc:board,items:[],fields:["pcbDrawing","sourcePourSignature"]});
+        J.record(project,{doc:board,items:[],fields:["pcbDrawing","sourcePourSignature"]});
         for (const fn of listeners) fn({source:"pours"});
       };
       const refill=()=>land([board.pcbDrawing.pours.at(-1),region("n"+revision)]);
-      const change=text=>{sheet.items[0].text=text;U.touch(project);U.sync(project);};
+      const change=text=>{sheet.items[0].text=text;J.touch(project);J.sync(project);};
       const edit=text=>{change(text);revision++;authored++;for (const fn of listeners) fn({});};
       const ask=(operation,o)=>WaffleDesignWorker.run(h,operation,{docId:sheet.id},o), types=()=>messages.map(m=>m.type);
       // What the worker holds of the board's regions after these messages (design-worker.js refield).
@@ -370,7 +371,7 @@ require("../support/async-suite.cjs")(async()=>{
         assert.equal(await stopped(ask(operation)),"AbortError","an edit cancels it");
         onRun=()=>{refill();edit(operation+" 2");refill();};
         assert.equal(await stopped(ask(operation)),"AbortError","also one between two refills");
-        onRun=()=>{sheet.items[1].text=operation;U.touch(project);U.sync(project);refill();};
+        onRun=()=>{sheet.items[1].text=operation;J.touch(project);J.sync(project);refill();};
         assert.equal(await stopped(ask(operation)),"AbortError","and one nobody announced");
         messages.length=0;
         assert.equal(await stopped(ask(operation)),null);
@@ -392,8 +393,8 @@ require("../support/async-suite.cjs")(async()=>{
       assert.ok(types().includes("fields"));
       // A copy is sent in slices: copper that lands between two of them neither stops it nor is lost.
       for (const type of ["begin","document","fields"]) {
-        if (type==="fields") {board.grid=.5;U.record(project);revision++;authored++;}
-        else {U.reset();elapse();regions=[];U.sync(project);}
+        if (type==="fields") {board.grid=.5;J.record(project);revision++;authored++;}
+        else {U.reset();elapse();regions=[];J.sync(project);}
         messages.length=0;
         let landed=0;
         onPost=m=>{if (m.type===type && (type!=="document" || m.fields.kind==="pcb")) {onPost=null;landed++;refill();}};
@@ -407,8 +408,8 @@ require("../support/async-suite.cjs")(async()=>{
       // recorded, between two messages of the copy: the rows move under it, so the copy is dropped and sent again.
       for (const operation of ["schematic-live","eco-compare"]) for (const [recorded,waiting] of [[false],[true],[false,true]]) {
         for (let i=0;i<400;i++) board.items.push({id:operation+recorded+i,kind:"track",layer:"Top",net:"N",width:1,points:[[i,0],[i,1]],...(i%2 && i<200 && {sourcePour:"p"})});
-        U.reset();elapse();U.sync(project);
-        if (waiting) U.touch(project,undefined); // (one before it waits too: two unknown states are not the same state)
+        U.reset();elapse();J.sync(project);
+        if (waiting) J.touch(project,undefined); // (one before it waits too: two unknown states are not the same state)
         let sent=0,held=null,next=null;
         onPost=m=>{
           if (m.type==="begin" || m.type==="discard") next=null;
@@ -418,17 +419,17 @@ require("../support/async-suite.cjs")(async()=>{
           next.push(...m.rows.map(row=>row.id));
           if (++sent!==2) return;
           board.items=Object.assign(board.items,{length:board.items.filter(i=>i.sourcePour==null).reduce((n,i)=>(board.items[n]=i,n+1),0)});
-          board.pcbDrawing.pours=[region("whole")];revision++;U.touch(project,undefined);
+          board.pcbDrawing.pours=[region("whole")];revision++;J.touch(project,undefined);
           for (const fn of listeners) fn({source:"pours"});
-          if (recorded) U.sync(project);
+          if (recorded) J.sync(project);
         };
         assert.equal(await stopped(ask(operation)),"AbortError",operation+" does not go on over changes nobody named");
         assert.equal(held,null,"nor is the copy committed");
-        U.sync(project);
+        J.sync(project);
         assert.equal(await stopped(ask(operation)),null);onPost=null;
         assert.deepEqual(held,board.items.map(i=>i.id),"the next copy has every object");
       }
-      U.reset();elapse();U.sync(project);await ask("schematic-live");
+      U.reset();elapse();J.sync(project);await ask("schematic-live");
       // Newer copper sent for a search stops what the worker runs: that is asked again, once.
       messages.length=0;held=[];
       const settle=async()=>{for (let i=0;i<40;i++) await new Promise(resolve=>wait(resolve,0));};
@@ -454,7 +455,7 @@ require("../support/async-suite.cjs")(async()=>{
       assert.equal(await joined,await later);assert.equal(await both,await later);
     }
     U.reset();
-    globalThis.WaffleUndoStore=stub;
+    globalThis.WaffleJournal=stub;
   }
   console.log("PASS design worker discards unused cold streams and shares its seed with a newer live requester");
 });

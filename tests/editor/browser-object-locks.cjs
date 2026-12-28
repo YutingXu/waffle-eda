@@ -118,7 +118,8 @@ async function open(browser) {
       },
       // The next projects open where the design takes no edit (a mode of REFUSES). "window" is a second window of a main
       // window that has the project (a stand-in, which counts the edits it is sent).
-      refuses: null, sent: 0, handed: 0,
+      // reason: what it says of the edit refused, when the action is known to make one.
+      refuses: null, reason: null, sent: 0, handed: 0,
       async showInWindow(project, tab) {
         project.id = "main";
         const client = await WaffleLazy.need("WaffleProjectWindowClient");
@@ -155,6 +156,9 @@ async function open(browser) {
         const controls = usable(dialogs().filter(d => !d.querySelector(".nav-palette-foot")).at(-1));
         const control = name ? controls.find(c => nameOf(c) === name) : controls.filter(b => b.matches("button:is(.primary,[data-variant=primary],[class*=primary])")).at(-1);
         if (control) { work(control); await frames(6); }
+        // An action can end before the work it started has its answer (a refill, a route): a refused edit has 10 s to say why.
+        const why = () => !this.reason || this.handed > handed || this.reason.test(status.textContent);
+        for (const until = performance.now() + 10000; !why() && performance.now() < until;) await wait(10);
         const dialog = dialogs().at(-1), line = lineOf();
         const after = host.docById(id)?.items || [], result = {changed: this.changed(before, after, true), open: this.changed(before, after), said: status.textContent + (dialog ? "\n" + dialog.textContent : ""),
           steps: host.undoSteps().history.length - steps, edits: edits - edited, failed: failures() - failed, sent: this.sent - sent, handed: this.handed - handed, dialog: !!dialog, line: line === ready ? null : line,
@@ -177,12 +181,12 @@ async function open(browser) {
 const EDITS = {pcb: ["delete", "cut", "swap-components", "swap-library", "union-create", "designators-place", "testpoint-manager"], schematic: ["delete", "cut", "annotate-reset"]};
 async function everyAction(browser, kind) {
   const items = ITEMS[kind], all = items.map(i => i.id), some = all.filter((_, k) => k % 2), faults = [], changing = [], skipping = new Set(), openOnly = new Set(), controls = new Map(), counts = {};
-  let page = await open(browser), refuses = null;
+  let page = await open(browser), refuses = null, reason = null;
   // An action without an answer in 30 s is tried once more in a new page, and is then a fault: it was not tested.
   const run = async (action, locked, name) => {
     for (let attempt = 0; attempt < 2; attempt++) {
       let timer;
-      try { return await Promise.race([page.evaluate(([refuses, ...a]) => { if (lockTest.refuses !== refuses) { lockTest.refuses = refuses; lockTest.clean = null; } return lockTest.act(...a); }, [refuses, action, kind, items, locked, name]), new Promise((_, no) => { timer = setTimeout(() => no(Error("no answer in 30 s")), 30000); })]); }
+      try { return await Promise.race([page.evaluate(([refuses, reason, ...a]) => { if (lockTest.refuses !== refuses) { lockTest.refuses = refuses; lockTest.clean = null; } lockTest.reason = reason; return lockTest.act(...a); }, [refuses, reason, action, kind, items, locked, name]), new Promise((_, no) => { timer = setTimeout(() => no(Error("no answer in 30 s")), 30000); })]); }
       catch (error) { if (attempt) faults.push(action + (locked.length ? " on locked objects: " : ": ") + error.message); await page.close().catch(() => {}); page = await open(browser); }
       finally { clearTimeout(timer); }
     }
@@ -190,10 +194,11 @@ async function everyAction(browser, kind) {
   };
   // Where the design takes no edit: an action that edits it (an undo step in the control) changes nothing and says why,
   // or is handed to the main window; one that asks first (a dialog) does not fail.
-  async function refusals(mode, {least, reason, edits}) {
+  async function refusals(mode, {least, reason: says, edits}) {
     let refused = 0; refuses = mode;
     for (const [label, control] of controls) {
       const {action, name} = control, stops = control.steps && edits(control, action);
+      reason = stops ? says : null;
       const got = (stops || control.dialog && !name && mode === "released") && await run(action, [], name);
       if (!got || got.missing) continue;
       const fault = text => faults.push(label + " (" + mode + ") " + text);
@@ -203,9 +208,10 @@ async function everyAction(browser, kind) {
       if (got.handed) continue;
       if (got.steps || got.edits || got.sent || got.wrote.length) fault("edited the design");
       if (got.made) fault("was answered that its edit was made");
-      if (!reason.test(got.said)) fault("gave no reason: " + JSON.stringify(got.said));
+      if (!says.test(got.said)) fault("gave no reason: " + JSON.stringify(got.said));
       if (control.line && got.line === control.line) fault("reported in its dialog what it had not done: " + got.line);
     }
+    reason = null;
     if (refused < least) faults.push("only " + refused + " actions were refused (" + mode + ")");
     return refused;
   }

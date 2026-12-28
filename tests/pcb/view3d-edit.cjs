@@ -18,7 +18,7 @@ const S = WaffleSTEP;
 const SI = WaffleSTEPImport;
 const V = Waffle3D;
 const E = WaffleView3DEdit;
-const U = WaffleUndoStore;
+const U = WaffleUndoStore, J = WaffleJournal;
 const ST = WaffleMCADStep;
 
 const near = (a, b, tol = 1e-4, msg = "") =>
@@ -50,7 +50,7 @@ function makeBoardFixture() {
   doc.stackup = WaffleStackup.build(["Signal", "Signal"]);
   const history = [], future = [];
   U.reset();
-  U.record(project);
+  J.record(project);
 
   const defsOf = () => new Map(project.library.map(d => [d.id, d]));
   const ctx = {
@@ -62,21 +62,21 @@ function makeBoardFixture() {
     info: () => {}, boardTurn: deg => deg,
     edit(fn, label, touchedFn) {
       const before = U.mark(project, {current: doc.id});
-      U.duringEdit(fn);
+      J.duringEdit(fn);
       U.checkpoint(history, future, before, label);
-      U.record(project, typeof touchedFn === "function" ? touchedFn() : undefined);
+      J.record(project, typeof touchedFn === "function" ? touchedFn() : undefined);
       return true;
     },
     undo() {
       const cur = U.mark(project, {current: doc.id});
       const restored = U.jump(history, future, cur, -1);
-      if (restored) { U.touch(project); U.record(project); }
+      if (restored) { J.touch(project); J.record(project); }
       return restored;
     },
     redo() {
       const cur = U.mark(project, {current: doc.id});
       const restored = U.jump(history, future, cur, 1);
-      if (restored) { U.touch(project); U.record(project); }
+      if (restored) { J.touch(project); J.record(project); }
       return restored;
     },
     history,
@@ -207,7 +207,7 @@ function buildWorldScene(project, doc) {
   for (const model of [null, {stepText: boxStep(-1, -1, 0, 1, 1, 1)}]) {
     for (const d of project.library) { delete d.model3d; delete d.footprint?.model3d; delete d.footprint?.bodies3d; }
     if (model) def.model3d = model;
-    U.record(project);
+    J.record(project);
     built = buildWorldScene(project, doc);
     calls.length = said.length = 0; press();
     upright = true; // seen from the side, the pointer's ray meets the upright drag plane 1.5 mm higher
@@ -377,7 +377,7 @@ function buildWorldScene(project, doc) {
   const stepText = boxStep(-2, -1.5, 0, 2, 1.5, 3, "ICBody");
   // Place component's STEP model hovering 0.85 mm above the board top!
   u1.model3d = {stepText, offset: [0, 0, 0.85], rotation: [0, 0, 0]};
-  U.record(project);
+  J.record(project);
 
   const built0 = buildWorldScene(project, doc);
   const u1Inst0 = built0.scene.parts.find(p => p.id === u1.id);
@@ -769,7 +769,7 @@ function buildWorldScene(project, doc) {
   const defR1 = ctx.defsOf().get(r1.def);
   delete r1.model3d; delete r1.bodies3d;
   delete defR1.model3d; delete defR1.footprint.model3d; delete defR1.footprint.bodies3d;
-  U.record(project);
+  J.record(project);
   const histBefore = ctx.history.length;
 
   // setPartStandoff on generated box is rejected with no undo entry
@@ -820,7 +820,7 @@ function buildWorldScene(project, doc) {
     rings: [[[-3, -2], [3, -2], [3, 2], [-3, 2]]]
   }];
   delete doc.bodyModels;
-  U.record(project);
+  J.record(project);
 
   const built0 = buildWorldScene(project, doc);
   const u1Inst0 = built0.scene.parts.find(p => p.id === u1.id);
@@ -865,7 +865,7 @@ function buildWorldScene(project, doc) {
   delete u1.model3d; delete u1.bodies3d;
   delete defU1.footprint.bodies3d; delete defU1.footprint.bodyModels;
   defU1.model3d = {file: "ic-native.step", model: nativeModelRef, flip: "y", offset: [0, 0, 0], rotation: [0, 0, 0]};
-  U.record(project);
+  J.record(project);
 
   const resA = E.setPartStandoff(ctx, [u1.id], 1.25);
   assert.equal(resA.ok, true);
@@ -909,7 +909,7 @@ function buildWorldScene(project, doc) {
   u1.model3d = {rotation: [0, 0, 90]};
   defU1.model3d = {file: "ic-native.step", model: nativeModelRef, flip: "y", offset: [0, 0, 0.4], rotation: [0, 0, 0]};
   near(E.readPartStandoff(u1, defU1), 0.4, 1e-6, "readPartStandoff merges defM3 offset into transform-only override");
-  U.touch(project); U.record(project);
+  J.touch(project); J.record(project);
 
   ctx.undo();
   assert.equal(u1.model3d, undefined, "undo cleanly removed instance model3d override");
@@ -934,7 +934,7 @@ function buildWorldScene(project, doc) {
     rotation: [0, 0, 0],
     rings: [[[-2, -2], [2, -2], [2, 2], [-2, 2]]]
   }];
-  U.record(project);
+  J.record(project);
 
   const resB = E.setPartStandoff(ctx, [u1.id], 0.75);
   assert.equal(resB.ok, true);

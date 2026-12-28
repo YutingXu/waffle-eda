@@ -12,7 +12,7 @@ const assert = require("node:assert/strict");
 let budgetMB = 64;
 globalThis.WafflePref = {get: (k, d) => k === "history.undoBudgetMB" ? budgetMB : d};
 require(require("../support/app-source-paths.cjs").appFile("undo-store.js"));
-const U = WaffleUndoStore, json = x => JSON.stringify(x);
+const U = WaffleUndoStore, J = WaffleJournal, json = x => JSON.stringify(x);
 const rng = seed => () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
 
 function project(n) {
@@ -27,12 +27,12 @@ const snapshot = p => new Map(p.documents.map(d => [d.id, json(d)]));
 function run(n, steps, seed, label, {inPlace = false} = {}) {
   const r = rng(seed), pick = a => a[Math.floor(r() * a.length)];
   let p = project(n), uid = 0;
-  U.reset(); U.touch(p); U.sync(p);
+  U.reset(); J.touch(p); J.sync(p);
   const history = [], future = [];
   const doc = id => p.documents.find(d => d.id === id);
   // A step the way editor.js makes one: the mark before it, the edit, its declaration.
-  const edit = (fn, name) => { const before = U.mark(p); const hint = fn(); U.checkpoint(history, future, before, name); U.record(p, hint); };
-  const go = (n, tip) => { const here = U.mark(p); const t = tip ? U.adopt(history, future, here, tip) : U.jump(history, future, here, n); if (t) { U.touch(p, undefined, true); U.sync(); } return t; };
+  const edit = (fn, name) => { const before = U.mark(p); const hint = fn(); U.checkpoint(history, future, before, name); J.record(p, hint); };
+  const go = (n, tip) => { const here = U.mark(p); const t = tip ? U.adopt(history, future, here, tip) : U.jump(history, future, here, n); if (t) { J.touch(p, undefined, true); J.sync(); } return t; };
   const ops = [
     ["move", () => { const d = doc(pick(["b", "b", "s"])), i = pick(d.items); if (i.points) i.points = i.points.map(q => [q[0] + 1, q[1]]); else i.x = (i.x ?? 0) + 1; return {doc: d, items: [i]}; }],
     ["move back", () => { const d = doc("b"), i = pick(d.items); if (i.points) i.points = i.points.map(q => [q[0] - 1, q[1]]); else i.x = (i.x ?? 0) - 1; return {doc: d, items: [i]}; }],
@@ -73,7 +73,7 @@ function run(n, steps, seed, label, {inPlace = false} = {}) {
     if (x < .12 && history.length) go(-1 - Math.floor(r() * 3));
     else if (x < .2 && future.length) go(1 + Math.floor(r() * 2));
     else if (x < .24 && U.branches().length) { const b = pick(U.branches()); go(0, pick(b.trees)); }
-    else { const [name, apply] = pick(ops); const before = U.mark(p); const hint = apply(); if (hint === null) continue; U.checkpoint(history, future, before, name); U.record(p, hint); }
+    else { const [name, apply] = pick(ops); const before = U.mark(p); const hint = apply(); if (hint === null) continue; U.checkpoint(history, future, before, name); J.record(p, hint); }
     if (r() < .08) take();
     check(label + ", step " + k);
   }
@@ -89,15 +89,15 @@ run(1200, 200, 9, "thousands of objects");
 // A moment from before a reset, or of another project, is not read; nor is one whose steps were dropped.
 {
   const p = project(4);
-  U.reset(); U.touch(p); U.sync(p);
+  U.reset(); J.touch(p); J.sync(p);
   const m = U.savedMark(p);
-  U.reset(); U.touch(p); U.sync(p);
+  U.reset(); J.touch(p); J.sync(p);
   assert.equal(U.savedChanges(m), null, "a moment from before a reset is unknown");
   assert.equal(U.savedView(m), null);
   const history = [], future = [], m2 = U.savedMark(p);
   budgetMB = 4;
   const big = "x".repeat(600000);
-  for (let k = 0; k < 20; k++) { const before = U.mark(p); p.documents[0].items[0].note = big + k; U.checkpoint(history, future, before, "big"); U.record(p, {doc: p.documents[0], items: [p.documents[0].items[0]]}); }
+  for (let k = 0; k < 20; k++) { const before = U.mark(p); p.documents[0].items[0].note = big + k; U.checkpoint(history, future, before, "big"); J.record(p, {doc: p.documents[0], items: [p.documents[0].items[0]]}); }
   assert.ok(history.length < 20, "the budget dropped steps");
   assert.equal(U.savedChanges(m2), null, "a moment whose steps were dropped is unknown");
   // A moment is read exactly while the history still reaches it, also when the steps dropped end where
@@ -105,7 +105,7 @@ run(1200, 200, 9, "thousands of objects");
   const marks = [], half = "y".repeat(300000);
   let heldAt = 0;
   for (let k = 0; k < 24; k++) {
-    const before = U.mark(p); p.documents[0].items[1].note = half + k; U.checkpoint(history, future, before, "note"); U.record(p, {doc: p.documents[0], items: [p.documents[0].items[1]]});
+    const before = U.mark(p); p.documents[0].items[1].note = half + k; U.checkpoint(history, future, before, "note"); J.record(p, {doc: p.documents[0], items: [p.documents[0].items[1]]});
     marks.push({mark: U.savedMark(p), docs: snapshot(p)});
     for (const m of marks) {
       const held = m.mark.pos >= history[0].pos, changed = U.savedChanges(m.mark);
@@ -116,7 +116,7 @@ run(1200, 200, 9, "thousands of objects");
   assert.ok(heldAt > 4, "moments where the dropped steps end are tested (" + heldAt + ")");
   // A moment after the dropped steps is still read.
   const m3 = U.savedMark(p), before = U.mark(p);
-  p.documents[1].name = "Renamed"; U.checkpoint(history, future, before, "rename"); U.record(p, {doc: p.documents[1], fields: ["name"]});
+  p.documents[1].name = "Renamed"; U.checkpoint(history, future, before, "rename"); J.record(p, {doc: p.documents[1], fields: ["name"]});
   assert.deepEqual([...U.savedChanges(m3)], ["s"]);
   assert.equal(U.savedView(m3).doc("s").name, "Sheet");
   budgetMB = 64; U.reset();

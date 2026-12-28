@@ -48,7 +48,7 @@ for test_path in $test_paths; do
     pour-partition-pool|pour-worker-source) reason="requires Node structuredClone transfers and node:vm (the Node inventory runs it)" ;;
     diff-worker) reason="requires URL to place diff-worker.js beside diff.js (the Node inventory runs it)" ;;
     drc-hosts) reason="runs each host in its own Node vm context and child process (the Node inventory runs it)" ;;
-    cursor-ownership) reason="walks app/ with fs.readdirSync to scan the sources (the Node inventory runs it)" ;;
+    cursor-ownership|journal-owner) reason="walks app/ with fs.readdirSync to scan the sources (the Node inventory runs it)" ;;
     revision-fidelity) reason="walks the Format 2 fixtures with fs.readdirSync (the Node inventory runs it)" ;;
     module-closure|silent-fallbacks|guarded-edits|code-size|headless-code) reason="lists mcp/ and tests/ with fs.readdirSync (the Node suites and the static step run it)" ;;
     layer-direction) reason="parses all of app/ (the Node suites and the static step run it)" ;;
@@ -89,6 +89,7 @@ for test_path in $test_paths; do
     notebook-foreign) reason="uses Node zlib to independently verify retained PNG bytes" ;;
     odb-output|odb-profile-conformance) reason="uses Node zlib to independently verify ODB++ gzip and tar bytes (runs in the Node suites)" ;;
     notebook-font-assets) reason="uses the Node crypto digest to verify the asset provider" ;;
+    ratchet) reason="requires Node child processes and Git (the Node inventory runs it)" ;;
     revision-performance) reason="requires Node child processes and process CPU and memory measurements" ;;
     add-existing-live|collab-session|folder-project-editor|integration|library-ui|library-sources-ui|revision-geometry|revision-ui|selection-edit|workbench|cohesion-ui|doc-views|doc-tabs-ui|live-operations|track-slide-ui) reason="requires the Node LinkeDOM test environment" ;;
     sch-restore-ui|wire-edit-ui) reason="requires Node, LinkeDOM and the external Level.Shifter.SchDoc fixture" ;;

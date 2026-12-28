@@ -153,7 +153,7 @@ globalThis.WaffleDynamicSymbol = (() => {
         if (renamed) { rebuild(def); changes++; library.push(def); }
       }
     }
-    globalThis.WaffleUndoStore?.wrote?.({library}, project);
+    globalThis.WaffleJournal?.wrote?.({library}, project);
     return changes;
   }
 

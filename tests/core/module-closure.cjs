@@ -158,7 +158,7 @@ assert.deepEqual(stale, [], "ELSEWHERE entries the check now sees, or that no lo
 {
   // Read only by code that no output reaches: dialogs and commands, the editor's own steps, and jobs the page makes.
   const PAGE = new Set(["WafflePCB", "WaffleCanvas", "WaffleCamera", "WaffleKeymap", "WaffleNavCommon", "WaffleShell", "WaffleLazy", "WaffleEngine",
-    "WaffleProjectSession", "WaffleUndoStore", "WaffleSchPlace", "WaffleEditSelection", "WaffleSourceFile", "WaffleTranslatorProvenance", "WaffleImport", "WaffleImportFormats",
+    "WaffleProjectSession", "WaffleJournal", "WaffleSchPlace", "WaffleEditSelection", "WaffleSourceFile", "WaffleTranslatorProvenance", "WaffleImport", "WaffleImportFormats",
     "WaffleUI", "WaffleUIKit", "WaffleLayer", "WafflePointerDrag", "WaffleNavHost", "WaffleIdle", "WaffleIDX"]);
   require("../../app/translator-worker-modules.js");
   const listed = globalThis.WaffleTranslatorWorkerModules.release;

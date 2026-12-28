@@ -62,7 +62,7 @@ const PP = globalThis.WafflePolygonPour;
 const Client = globalThis.WaffleLivePourClient;
 const Adaptive = globalThis.WaffleAdaptive;
 const Sensors = globalThis.WaffleAdaptiveSensors;
-const Undo = globalThis.WaffleUndoStore;
+const Undo = globalThis.WaffleUndoStore, J = globalThis.WaffleJournal;
 
 const workerPath = appFile("live-pour-worker.js");
 const workerSource = readFileSync(workerPath, "utf8");
@@ -247,13 +247,13 @@ function makeHost(project, doc, defs, canvas) {
     edit(fn, source) {
       Undo.mark(project);
       fn();
-      Undo.record(project);
+      J.record(project);
       rev++;
       emit("change", {source});
     },
     derive(fn, opts) {
       fn();
-      Undo.record(project);
+      J.record(project);
       rev++;
       emit("change", {source: opts?.source || "pours"});
     },
@@ -658,27 +658,27 @@ async function main() {
       Undo.mark(project);
 
       // Cold client: never starts a worker.
-      assert.equal(client.canSpeculate(doc, defs, project, Undo), null);
-      assert.equal(await client.speculate(doc, {overlay: [{id: sigVia.id, item: sigVia}], defs, project, journal: Undo}), null);
+      assert.equal(client.canSpeculate(doc, defs, project, J), null);
+      assert.equal(await client.speculate(doc, {overlay: [{id: sigVia.id, item: sigVia}], defs, project, journal: J}), null);
       assert.equal(created, 0, "speculate() never starts a worker when cold");
 
       // Warm up via real Undo-backed journal refill.
-      const r0 = await client.refill(doc, defs, project, Undo, new Set(), {}, () => true);
+      const r0 = await client.refill(doc, defs, project, J, new Set(), {}, () => true);
       assert.equal(created, 1);
       assert.deepEqual(r0.ids, []);
-      assert.ok(client.canSpeculate(doc, defs, project, Undo));
+      assert.ok(client.canSpeculate(doc, defs, project, J));
 
       // Hold speculative reply so specActive is in-flight when a committed refill arrives!
       workerPort.setHoldSpecReply(true);
-      const specPromise = client.speculate(doc, {overlay: [{id: sigVia.id, item: {...sigVia, x: 20, y: 15}}], defs, project, known: [], failed: {}, journal: Undo}, () => true);
+      const specPromise = client.speculate(doc, {overlay: [{id: sigVia.id, item: {...sigVia, x: 20, y: 15}}], defs, project, known: [], failed: {}, journal: J}, () => true);
       await until(() => workerPort.sentToWorker.some(m => m.type === "speculateRefill"), "speculateRefill posted");
       const specReqId = workerPort.sentToWorker.find(m => m.type === "speculateRefill").id;
 
       // Now start a real committed refill while specActive is pending!
       Undo.mark(project);
       sigVia.x = 14;
-      Undo.record(project);
-      const commitPromise = client.refill(doc, defs, project, Undo, new Set(), {}, () => true);
+      J.record(project);
+      const commitPromise = client.refill(doc, defs, project, J, new Set(), {}, () => true);
 
       // Speculative promise should resolve null immediately (cancelled) without resetting mirror!
       assert.equal(await specPromise, null, "committed ask cancels in-flight specActive cleanly");
@@ -688,7 +688,7 @@ async function main() {
       );
 
       // While committed refill is running, canSpeculate is null (busy mirror).
-      assert.equal(client.canSpeculate(doc, defs, project, Undo), null, "canSpeculate is null while active refill is running");
+      assert.equal(client.canSpeculate(doc, defs, project, J), null, "canSpeculate is null while active refill is running");
       workerPort.setHoldSpecReply(false);
       const committed = await commitPromise;
       assert.equal(committed.transport.mode, "journal", "committed refill preserved warm journal mirror (mirror was NOT nulled!)");
@@ -1011,7 +1011,7 @@ async function main() {
     try {
       doc.pcbDrawing.pours = [globalThis.WafflePCBPours.region([rect(2, 2, 30, 28)], "Top", "GND", {polygon: pour.id, source: "altium"})];
       const first = pour.copperBasis = PP.copperBases(doc, doc.pcbDrawing.pourSignatures, [pour.id]).get(pour.id);
-      Undo.record(project);
+      J.record(project);
       host.edit(() => { sigVia.x = 24; });
       await until(() => !PP.live.busy && h.workerPort !== null, "the refill away from its place settles");
       assert.equal(pour.copperBasis, first);
@@ -1388,7 +1388,7 @@ async function main() {
       const sent = type => h.workerPort.sentToWorker.filter(m => m.type === type), refills = sent("refill").length;
       drag.before = Undo.mark(project);
       place(by);
-      const lifted = text(project), seq = Undo.recordedChanges(doc, null).seq;
+      const lifted = text(project), seq = J.recordedChanges(doc, null).seq;
       host.setDrag(drag);
       h.fakeDoc.emit("pointerdown", {button: 0, target: h.canvas, clientX: 100, clientY: 100, pointerId: 1, pointerType: "mouse"});
       h.tick(20);
@@ -1398,19 +1398,19 @@ async function main() {
       for (let k = 0; k < 5 && !asked(); k++) await wait();
       if (asked()) { await until(() => h.workerPort.sentFromWorker.some(m => m.type === "result" && m.speculative), "the prediction is worked out"); await wait(10); }
       assert.equal(text(project), lifted, "planning what follows leaves the project as it was");
-      assert.deepEqual([Undo.unrecorded(), Undo.recordedChanges(doc, null).seq], [false, seq], "and the undo journal");
+      assert.deepEqual([J.unrecorded(), J.recordedChanges(doc, null).seq], [false, seq], "and the undo journal");
       between?.(board, host);
       h.tick(50);
       h.fakeDoc.emit("pointerup", {target: h.canvas, clientX: 140, clientY: 100, pointerId: 1, pointerType: "mouse"});
       host.setDrag(null);
-      const from = Undo.recordedChanges(doc, null).seq;
+      const from = J.recordedChanges(doc, null).seq;
       let changed = null;
-      if (cancel) { place([0, 0]); host.emit("move-end"); assert.deepEqual([...Undo.recordedChanges(doc, from).ids], []); }
+      if (cancel) { place([0, 0]); host.emit("move-end"); assert.deepEqual([...J.recordedChanges(doc, from).ids], []); }
       else host.edit(() => {
         place(dropAt);
         const items = B.inHand(drag) || held.items, made = settled([{doc, items}], B.designatorsOf(drag));
-        Undo.record(project, {doc, items: [...items, ...made.followed]});
-        const {ids} = Undo.recordedChanges(doc, from), now = new Map(doc.items.map(i => [i.id, i]));
+        J.record(project, {doc, items: [...items, ...made.followed]});
+        const {ids} = J.recordedChanges(doc, from), now = new Map(doc.items.map(i => [i.id, i]));
         changed = {rows: JSON.parse(text(rows([...ids].filter(id => now.has(id)).map(id => now.get(id))))), removed: [...ids].filter(id => !now.has(id)).sort()};
       });
       if (!cancel) host.emit("move-end");

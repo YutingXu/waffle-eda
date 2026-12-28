@@ -480,7 +480,7 @@ globalThis.WafflePackedStore = (() => {
   // edit not yet recorded, a drag in progress, a rule scope whose query module is not loaded), as
   // WaffleResolvedGeometry.readEditor.
   function read(project, doc) {
-    const U = G.WaffleUndoStore;
+    const U = G.WaffleJournal;
     if (doc?.kind !== "pcb" || G.WaffleGeometryReceipts.liveDrag(project)) return null;
     const v = U.documentVersions(doc, project, true);
     if (!v) return null;

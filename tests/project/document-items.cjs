@@ -3,7 +3,7 @@ const assert = require("node:assert/strict");
 require("../../app/kernel/model/model.js");
 require("../../app/kernel/transactions/undo-store.js");
 
-const A = Waffle, U = WaffleUndoStore;
+const A = Waffle, U = WaffleUndoStore, J = WaffleJournal;
 const project = A.project("Dense document items"), board = project.documents.find(d => d.kind === "pcb");
 const tracks = Array.from({length: 25596}, (_, i) => ({id: "track-" + i, kind: "track", width: .2, layer: "Top", points: [[i,0],[i,1]]}));
 const parts = Array.from({length: 4}, (_, i) => ({id: "part-" + i, kind: "part", ref: "R" + i, def: "def", x: i, y: 0}));
@@ -18,7 +18,7 @@ function projectItems() {
     visits += this.length;
     return iterator.call(this);
   }});
-  try { return U.documentItems(board, project); }
+  try { return J.documentItems(board, project); }
   finally { delete items[Symbol.iterator]; }
 }
 function compare() {
@@ -45,7 +45,7 @@ function edit(fn, items = []) {
   const before = U.mark(project, meta);
   fn();
   U.checkpoint(history, future, before);
-  U.record(project, {doc:board, items});
+  J.record(project, {doc:board, items});
 }
 function step(direction) {
   assert.ok(U.jump(history, future, U.mark(project,meta), direction));
@@ -138,9 +138,9 @@ edit(() => { board.items = [...board.items.slice(1), board.items[0]]; }, []);
 compare();
 assert.equal(visits,board.items.length,"a new list in another order uses the full projection");
 visits = 0;
-U.touch(project, {doc:board, items:[parts[0]]});
-assert.equal(U.documentItems(board,project),null,"the committed projection is withheld while an edit is unrecorded");
-U.record(project);
+J.touch(project, {doc:board, items:[parts[0]]});
+assert.equal(J.documentItems(board,project),null,"the committed projection is withheld while an edit is unrecorded");
+J.record(project);
 compare();
 // Seeded random edits through the journal: objects taken out and put in anywhere, labels given, shared and
 // taken away, Undo and Redo. After every step the kept projection equals one read afresh.

@@ -17,7 +17,7 @@ for (const m of ["model", "parts", "spatial", "connectivity", "sch-objects", "pc
 require("../pcb/dense-board.js");
 const {publicPiDP} = require("../support/public-pidp.cjs");
 const {nativeCAD} = require("../support/native-cad.cjs");
-const A = Waffle, I = WaffleInsights, U = WaffleUndoStore;
+const A = Waffle, I = WaffleInsights, U = WaffleUndoStore, J = WaffleJournal;
 const quick = process.argv.includes("--quick");
 const clock = () => globalThis.performance?.now?.() ?? Date.now();
 let passed = 0;
@@ -30,15 +30,15 @@ const drain = it => { let r = it.next(); while (!r.done) r = it.next(); return r
 
 // A small editor over the undo store, as editor.js uses it.
 function editor(project) {
-  U.reset(); U.touch(project); U.sync(project);
+  U.reset(); J.touch(project); J.sync(project);
   const history = [], future = [];
   return {
     get project() { return project; },
-    edit(fn, touched) { const before = U.mark(project); fn(project); U.checkpoint(history, future, before); U.touch(project, touched); },
-    derive(fn, touched) { fn(project); U.touch(project, touched); },
+    edit(fn, touched) { const before = U.mark(project); fn(project); U.checkpoint(history, future, before); J.touch(project, touched); },
+    derive(fn, touched) { fn(project); J.touch(project, touched); },
     // A collaboration peer's change (collab-presence.js): host.derive({touched}) inside peerPatch.
-    peer(fn, touched) { U.peerPatch(project, () => { fn(project); U.touch(project, touched); }); },
-    go(n) { const t = U.jump(history, future, U.mark(project), n); if (!t) return false; project = U.root(); U.touch(project, undefined, true); return true; }
+    peer(fn, touched) { J.peerPatch(project, () => { fn(project); J.touch(project, touched); }); },
+    go(n) { const t = U.jump(history, future, U.mark(project), n); if (!t) return false; project = J.root(); J.touch(project, undefined, true); return true; }
   };
 }
 // The editor's insights client: one engine, the journal read from its own cursor.
@@ -47,8 +47,8 @@ function client(ed, doc, efficient = false) {
   let since;
   return {
     pass(o = {}) {
-      const t = clock(), r = drain(e.update(ed.project, doc, new Map(ed.project.library.map(d => [d.id, d])), {store: U},
-        {prefs: false, skipHeavy: efficient && !o.heavy, sheetChanged: s => { const c = U.changed(s, since); return since == null || c.ids == null || c.ids.size > 0; }}));
+      const t = clock(), r = drain(e.update(ed.project, doc, new Map(ed.project.library.map(d => [d.id, d])), {store: J},
+        {prefs: false, skipHeavy: efficient && !o.heavy, sheetChanged: s => { const c = J.changed(s, since); return since == null || c.ids == null || c.ids.size > 0; }}));
       since = r.at;
       return {...r, wall: clock() - t};
     }, engine: e};

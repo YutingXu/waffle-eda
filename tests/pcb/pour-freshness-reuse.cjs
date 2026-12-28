@@ -212,15 +212,15 @@ try {
   let step = steps.next();
   while (!step.done) step = steps.next();
   assert.deepEqual(step.value,before,"the sliced live commit signs the same rows");
-  const U = WaffleUndoStore, history = [], future = [];
+  const U = WaffleUndoStore, J = WaffleJournal, history = [], future = [];
   U.reset(p);
   try {
     const originalX = sliding.points[0][0];
     for (const scoped of [true,false]) {
       const mark = U.mark(p);
-      U.duringEdit(() => { sliding.points[0][0] = 8; sliding.points[1][0] = 10; });
+      J.duringEdit(() => { sliding.points[0][0] = 8; sliding.points[1][0] = 10; });
       U.checkpoint(history,future,mark,"Cross a pour boundary");
-      U.record(p,scoped?{doc:d,items:[sliding]}:undefined);
+      J.record(p,scoped?{doc:d,items:[sliding]}:undefined);
       const moved = signature();
       assert.deepEqual(Object.keys(moved).filter(id => moved[id]!==before[id]),["zone-8","zone-0"],"in-place movement reaches both placement neighborhoods");
       U.jump(history,future,U.mark(p),-1);
