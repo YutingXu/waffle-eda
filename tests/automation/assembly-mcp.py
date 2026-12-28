@@ -969,6 +969,109 @@ class Assembly(Client, unittest.TestCase):
             dry = self.call("release_assembly", {"build": 1, "dry_run": True})
             self.assertEqual((dry["complete"], dry["ready"]), (True, True))
 
+    def test_try_reads_grandchildren_set_path_with_connect_and_choose_variant_on_chosen_revision(self):
+        sys.path.insert(0, str(SERVER.parent))
+        from server import Server
+
+        def run(path, fn, allow_write=True):
+            srv = Server(path, allow_write=allow_write, workspace_roots=[str(self.root)])
+            try:
+                return fn(srv.automation)
+            finally:
+                srv.close()
+
+        # 1. assembly_report(try=...) reads uncached grandchildren of an already-cached extra revision
+        #    (both after an update_revision proposal and after editing a grandchild on disk).
+        c1, c2 = self.root / "CardT1/CardT1.waffle", self.root / "CardT2/CardT2.waffle"
+        for p, name in ((c1, "CardT1"), (c2, "CardT2")):
+            write_design(p, model(name, [spring(1, "SIG")], [SPRING]))
+            run(p, lambda au: (
+                au.call("run_command", {"command": "publish_interface", "args": {"name": "Port", "contacts": [{"object": "X1", "pad": "1", "name": "P1"}]}, "mode": "write"}),
+                au.call("run_command", {"command": "release_revision", "args": {"letter": "A"}, "mode": "write"}),
+            ))
+        mod_t, top_t = self.root / "ModT/ModT.waffle", self.root / "TopT/TopT.waffle"
+        write_design(mod_t, model("ModT", []))
+        write_design(top_t, model("TopT", []))
+
+        def build_mod_t(au):
+            au.call("edit_assembly", {"edits": [{"op": "add_board", "name": "Card1", "project": "../CardT1/CardT1.waffle", "revision": "A"}], "mode": "write"})
+            bl = au.call("release_assembly", {"build": 1, "dry_run": True})["untrusted_design_text"]["blocking"]
+            au.call("release_assembly", {"build": 1, "freeze": {"letter": "A"}, "overrides": [{"check": k, "reason": "Test"} for k in bl]})
+            au.call("run_command", {"command": "new_revision", "args": {"letter": "B"}, "mode": "write"})
+            au.call("edit_assembly", {"edits": [{"op": "add_board", "name": "Card2", "project": "../CardT2/CardT2.waffle", "revision": "A"}], "mode": "write"})
+            bl = au.call("release_assembly", {"build": 1, "dry_run": True})["untrusted_design_text"]["blocking"]
+            au.call("release_assembly", {"build": 1, "freeze": {"letter": "B"}, "overrides": [{"check": k, "reason": "Test"} for k in bl]})
+
+        run(mod_t, build_mod_t)
+        run(top_t, lambda au: au.call("edit_assembly", {"edits": [{"op": "add_board", "name": "ModT", "project": "../ModT/ModT.waffle", "board": None, "revision": "A"}], "mode": "write"}))
+
+        def check_try_after_proposal(au):
+            self.assertTrue(au.call("assembly_report", {})["complete"])
+            au.call("edit_assembly", {"edits": [{"op": "update_revision", "id": "ModT", "revision": "B"}], "mode": "proposal"})
+            res = au.call("assembly_report", {"try": {"id": "ModT", "revision": "B"}})
+            self.assertTrue(res["complete"])
+            self.assertFalse(any(f["kind"] == "child-unavailable" for f in res["untrusted_design_text"]["findings"]["new"]))
+
+        run(top_t, check_try_after_proposal, allow_write=False)
+
+        def check_try_after_grandchild_edit(au):
+            self.assertTrue(au.call("assembly_report", {"try": {"id": "ModT", "revision": "B"}})["complete"])
+            run(c2, lambda au2: au2.call("run_command", {"command": "new_revision", "args": {"letter": "B"}, "mode": "write"}))
+            res = au.call("assembly_report", {"try": {"id": "ModT", "revision": "B"}})
+            self.assertTrue(res["complete"])
+            self.assertFalse(any(f["kind"] == "child-unavailable" for f in res["untrusted_design_text"]["findings"]["new"]))
+
+        run(top_t, check_try_after_grandchild_edit, allow_write=False)
+
+        # 2. edit_assembly combining set path with a tree-dependent edit (or another edit needing the child)
+        #    re-reads the pruned child at the new path when it was already cached.
+        shutil.copytree(self.root / "CardT1", self.root / "NewCardT1")
+        (self.root / "NewCardT1/CardT1.waffle").rename(self.root / "NewCardT1/NewCardT1.waffle")
+        top_path = self.root / "TopPath/TopPath.waffle"
+        write_design(top_path, model("TopPath", []))
+
+        def check_set_path_connect(au):
+            au.call("edit_assembly", {"edits": [
+                {"op": "add_board", "name": "H1", "project": "../CardT1/CardT1.waffle", "revision": "A"},
+                {"op": "add_board", "name": "C1", "project": "../CardT2/CardT2.waffle", "revision": "A"}], "mode": "write"})
+            self.assertTrue(au.call("assembly_report", {"section": "findings"})["complete"])
+            out = au.call("edit_assembly", {"edits": [
+                {"op": "set", "id": "CardT1", "path": "../NewCardT1/NewCardT1.waffle"},
+                {"op": "connect", "name": "Link", "from": ["H1", "Port"], "to": ["C1", "Port"]}], "mode": "write"})
+            self.assertEqual(out["rows"], 2)
+            self.assertEqual(len(au.call("assembly_report", {"section": "connections"})["untrusted_design_text"]["items"]), 1)
+
+        run(top_path, check_set_path_connect)
+
+        # 3. edit_assembly choose validates variant against the variant's already-chosen revision (and loads that source when uncached).
+        host_v, top_v = self.root / "HostV/HostV.waffle", self.root / "TopV/TopV.waffle"
+        write_design(host_v, model("HostV", [spring(1, "SIG")], [SPRING]))
+        write_design(top_v, model("TopV", []))
+        run(host_v, lambda au: (
+            au.call("run_command", {"command": "release_revision", "args": {"letter": "A"}, "mode": "write"}),
+            au.call("run_command", {"command": "new_revision", "args": {"letter": "B"}, "mode": "write"}),
+            au.call("run_command", {"command": "variant_edit", "args": {"op": "create", "name": "RevBOnly"}, "mode": "write"}),
+            au.call("run_command", {"command": "release_revision", "args": {"letter": "B"}, "mode": "write"}),
+        ))
+        run(top_v, lambda au: (
+            au.call("run_command", {"command": "variant_edit", "args": {"op": "create", "name": "Lite"}, "mode": "write"}),
+            au.call("edit_assembly", {"edits": [
+                {"op": "add_board", "name": "Host", "project": "../HostV/HostV.waffle", "revision": "A"},
+                {"op": "choose", "id": "Host", "in": "Lite", "revision": "B"}], "mode": "write"}),
+        ))
+
+        def check_choose_variant(au):
+            # Cold cache: sources() must load the choice source (Rev B) and EDITS.choose must validate against Rev B.
+            au.call("edit_assembly", {"edits": [{"op": "choose", "id": "Host", "in": "Lite", "variant": "RevBOnly"}], "mode": "write"})
+            items = au.call("assembly_report", {"section": "instances", "variant": "Lite"})["untrusted_design_text"]["items"]
+            self.assertEqual((items[0]["letter"], items[0]["variant_name"]), ("B", "RevBOnly"))
+            # Clearing revision in the same choose edit validates variant against Base Rev A (which lacks RevBOnly).
+            with self.assertRaisesRegex(Exception, 'no variant "RevBOnly"'):
+                au.call("edit_assembly", {"edits": [{"op": "choose", "id": "Host", "in": "Lite", "clear": ["revision"], "variant": "RevBOnly"}], "mode": "proposal"})
+            au.call("edit_assembly", {"edits": [{"op": "choose", "id": "Host", "in": "Lite", "clear": ["revision"], "variant": None}], "mode": "proposal"})
+
+        run(top_v, check_choose_variant)
+
     def test_command_line(self):
         def run(tool, args):
             return subprocess.run([sys.executable, "-B", str(SERVER), "--project", str(self.path), "--workspace-root", str(self.root), "--cli", tool, "--args", json.dumps(args)],

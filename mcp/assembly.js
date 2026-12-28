@@ -138,8 +138,29 @@ globalThis.WaffleAssemblyHeadless = (() => {
     }
     return [...out];
   }
+  function extraNeeds(extra, paths, out = new Map()) {
+    for (const [key, revisions] of extra) for (const ref of revisions) {
+      const child = children.get(key), {owner} = child ?? {};
+      if (!owner) continue;
+      try {
+        const entry = ref === "working" ? null : G.WaffleRevisionStore.find(owner, ref), revision = entry ? {id: entry.id, root: entry.root, letter: entry.letter} : "working", design = S.designAt(children, child, revision);
+        if (!S.read(design).instances.size) continue;
+        const source = G.WaffleUUID.next(), trial = {id: "", name: "", documents: [], library: [], ["assembly." + source]: {format: S.ROW, type: "source", name: owner.name, project: {id: owner.id, path: paths.get(key)}, pcb: null, revision}};
+        for (const variant of [null, ...G.Waffle.variants.list(design).map(v => v.id)]) trial["assembly." + G.WaffleUUID.next()] = {format: S.ROW, type: "instance", name: "One", source, variant};
+        const known = childOf(trial["assembly." + source]);
+        if (!children.has(known)) children.set(known, child);
+        for (const row of T.needs(trial, children)) if (!out.has(row.key)) out.set(row.key, row);
+      } catch {} // silent: probe. The edit says why the project cannot be used.
+    }
+    return out;
+  }
   function sources({edits = [], attempt, work = false, reset = false, drop = [], cached = {}, track = false}, ctx) {
-    const p = ctx.project(), model = S.read(p), rows = new Map(), names = new Map([...model.sources.values(), ...model.instances.values()].map(r => [r.id, {row: r.source ?? r.id, name: r.name}]));
+    const p = ctx.project(), model = S.read(p), rows = new Map();
+    const names = new Map([...model.sources.values(), ...model.instances.values()].map(r => [r.id, {
+      row: r.source ?? r.id,
+      sources: r.type === "instance" ? [...new Set([r.source, ...Object.values(r.choices ?? {}).map(c => c.source).filter(Boolean)])] : [r.id],
+      name: r.name
+    }]));
     if (reset) resetAll(ctx);
     else prune([...drop, ...[...children.keys()].filter(k => !Object.hasOwn(cached, k))]);
     const topNeeds = T.needs(p, new Map(), {work}), topMap = new Map(topNeeds.map(row => [row.key, row]));
@@ -147,7 +168,7 @@ globalThis.WaffleAssemblyHeadless = (() => {
       const valid = [row.project.path, ...(row.also ?? [])];
       if (!valid.includes(children.get(row.key).path)) prune([row.key]);
     }
-    const all = !edits.length || edits.some(needsTree), extra = new Map(), pathOverrides = new Map();
+    const all = !edits.length || edits.some(needsTree), extra = new Map(), pathOverrides = new Map(), needed = new Set();
     if (all) for (const row of T.needs(p, children, {work})) rows.set(row.key, wanted(row, work));
     const keyOf = id => { const s = model.sources.get(id); return s ? childOf(s) : id; };
     const ensure = key => {
@@ -167,6 +188,7 @@ globalThis.WaffleAssemblyHeadless = (() => {
       return base;
     };
     const ask = (key, revision, force = false) => {
+      needed.add(key);
       if (revision !== undefined) extra.set(key, [...(extra.get(key) || []), revision]);
       const had = cached[key], covered = !force && children.has(key) && had && (revision === "working" ? had.working : revision === undefined || had.revisions?.includes(revision));
       if (covered) return;
@@ -186,35 +208,36 @@ globalThis.WaffleAssemblyHeadless = (() => {
       if (revision !== undefined) // A name nothing has is refused by the edit itself. The source of an added board has its project's name, known only once it is read.
         for (const key of new Set([...named(id).map(e => keyOf(e.row)), ...[...rows.keys()].filter(k => k.startsWith("add:"))])) ask(key, revision);
       else if ((op === "set" || op === "choose") && variant != null)
-        for (const {row} of named(id)) { const k = keyOf(row); if (!children.has(k)) ensure(k); }
+        for (const entry of named(id)) for (const s of op === "choose" ? entry.sources : [entry.row]) {
+          const k = keyOf(s);
+          needed.add(k);
+          if (!children.has(k)) ensure(k);
+        }
       if (path !== undefined) for (const {row} of named(id)) {
         const k = keyOf(row);
         pathOverrides.set(k, path);
         if (children.has(k) && children.get(k).path !== path) prune([k]);
-        const at = rows.get(k); if (at) { at.path = path; delete at.also; }
+        const at = rows.get(k) || (!children.has(k) && (all || needed.has(k)) ? ensure(k) : null);
+        if (at) {
+          at.path = path;
+          delete at.also;
+          for (const rev of extra.get(k) || []) {
+            if (rev === "working") at.working = true;
+            else if (!at.revisions.includes(rev)) at.revisions.push(rev);
+          }
+        }
       }
       if (op === "set" && name !== undefined) for (const entry of named(id)) entry.name = name;
     }
-    asked = {all, work, extra, track, paths: new Map([...[...children].map(([k, c]) => [k, c.path]), ...[...rows].map(([key, {path}]) => [key, path])])};
+    const pathsOf = () => new Map([...[...children].map(([k, c]) => [k, c.path]), ...[...rows].map(([key, {path}]) => [key, path])]);
+    if (all && extra.size) for (const row of extraNeeds(extra, pathsOf()).values()) if (!rows.has(row.key)) rows.set(row.key, wanted(row, work));
+    asked = {all, work, extra, track, paths: pathsOf()};
     return {sources: [...rows.values()], ...(track && !rows.size && {used: usedKeys(p)})};
   }
   // What the products that were read contain, in the base design and in each variant, also those that an edit is about to add.
   function more(_, ctx) {
     if (!asked?.all) return {sources: [], ...(asked?.track && {used: usedKeys(ctx.project())})};
-    const out = new Map(T.needs(ctx.project(), children, {work: asked.work}).map(row => [row.key, row]));
-    for (const [key, revisions] of asked.extra) for (const ref of revisions) {
-      const child = children.get(key), {owner} = child ?? {};
-      if (!owner) continue;
-      try {
-        const entry = ref === "working" ? null : G.WaffleRevisionStore.find(owner, ref), revision = entry ? {id: entry.id, root: entry.root, letter: entry.letter} : "working", design = S.designAt(children, child, revision);
-        if (!S.read(design).instances.size) continue;
-        const source = G.WaffleUUID.next(), trial = {id: "", name: "", documents: [], library: [], ["assembly." + source]: {format: S.ROW, type: "source", name: owner.name, project: {id: owner.id, path: asked.paths.get(key)}, pcb: null, revision}};
-        for (const variant of [null, ...G.Waffle.variants.list(design).map(v => v.id)]) trial["assembly." + G.WaffleUUID.next()] = {format: S.ROW, type: "instance", name: "One", source, variant};
-        const known = childOf(trial["assembly." + source]);
-        if (!children.has(known)) children.set(known, child);
-        for (const row of T.needs(trial, children)) if (!out.has(row.key)) out.set(row.key, row);
-      } catch {} // silent: probe. The edit says why the project cannot be used.
-    }
+    const out = extraNeeds(asked.extra, asked.paths, new Map(T.needs(ctx.project(), children, {work: asked.work}).map(row => [row.key, row])));
     return {sources: [...out.values()].map(row => wanted(row, asked.work)), ...(asked.track && !out.size && {used: usedKeys(ctx.project())})};
   }
   // The clearance of the boards that have a position.
@@ -399,13 +422,14 @@ globalThis.WaffleAssemblyHeadless = (() => {
     // What one variant of the product has for a row. Nothing given: as in the base design again.
     choose(p, {id, in: which, clear, ...set}, at) {
       if (which === undefined) fail(at + ".in: Name the variant in which this counts, or null for the base design.");
+      const target = ownVariant(p, which, at + ".in");
       const model = S.read(p), boardOnly = set.variant !== undefined || set.revision !== undefined || clear?.some(k => k === "variant" || k === "revision");
       const row = boardOnly ? instance(model, id, at + ".id") : one([model.instances, model.mates, model.runs, model.parts].flatMap(rows => [...rows.values()]), id, at + ".id", "row", LISTED);
-      const values = {...set}, own = row.type === "instance" && model.sources.get(row.source);
+      const values = {...set}, own = row.type === "instance" && ((set.revision === undefined && target !== null && !clear?.includes("revision") && model.sources.get(row.choices?.[target]?.source)) || model.sources.get(row.source));
       if (set.revision !== undefined) values.revision = own ? revisionOf(loadedOf(own, at + ".revision"), set.revision, at + ".revision") : set.revision;
       if (set.variant !== undefined && own) values.variant = installedVariant(model, row, {...own, ...(values.revision && {revision: values.revision})}, set.variant, at);
       if (set.cable !== undefined) values.cable = cable(model, set.cable, at + ".cable").id;
-      return S.edit(p, {op: "choose", id: row.id, variant: ownVariant(p, which, at + ".in"), ...(Object.keys(values).length && {values}), ...(clear && {clear: clear.map(k => k === "revision" ? "source" : k)})}, children);
+      return S.edit(p, {op: "choose", id: row.id, variant: target, ...(Object.keys(values).length && {values}), ...(clear && {clear: clear.map(k => k === "revision" ? "source" : k)})}, children);
     },
     remove: (p, {id}, at) => S.edit(p, {op: "remove", id: anyRow(S.read(p), id, at + ".id").id}),
     connect(p, {id, name, from, to, pins, harness}, at) {
