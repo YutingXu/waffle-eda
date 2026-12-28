@@ -505,7 +505,7 @@ globalThis.WaffleStartPage = (() => {
 
     const title = el("h1", "sp-page-title", "Welcome to Waffle"); title.id = "sp-title";
     const rightHead = el("header", "sp-right-head"), filter = el("input", "ui-field");
-    filter.type = "search"; filter.placeholder = "Filter"; filter.setAttribute("aria-label", "Filter recent projects");
+    filter.type = "search"; filter.placeholder = "Filter recent projects"; filter.setAttribute("aria-label", "Filter recent projects");
     filter.oninput = () => paintRecent();
     const filterWrap = WaffleUI.searchField(filter); filterWrap.classList.add("sp-filter");
     rightHead.append(title, filterWrap);

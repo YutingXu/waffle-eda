@@ -111,8 +111,7 @@ globalThis.WaffleViewsPanel = (() => {
     const notice = noticeSlot(views);
     const list = K.list([], {label: "Saved views"}); list.tabIndex = 0;
     const status = K.statusLine("");
-    const empty = K.empty({title: "No saved views", text: "Save the camera, layers, selection and filter you are looking at, then come back to it in one step.",
-      actions: [K.button("Save current view", {run: () => void captureView()})]});
+    const empty = K.empty({title: "No saved views", text: "Save the camera, layers, selection and filter you are looking at, then come back to it in one step."});
     pane.append(bar, notice.slot, list, empty, status);
     list.addEventListener("keydown", viewKeys);
     return {pane, list, empty, status, present, exportPdf, notice: notice.paint};

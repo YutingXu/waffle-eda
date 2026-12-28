@@ -135,10 +135,10 @@ globalThis.WaffleNavigator = (() => {
       if(switched)scroller.scrollTop=remembered;
       if(!parts.length){
         nodes.clear();list.replaceChildren();
-        const empty=doc.createElement("p");empty.className="side-note";empty.textContent="No components placed";
+        const empty=doc.createElement("p");empty.className="ui-empty";empty.textContent="No components placed";
         list.append(empty);updateActive();
       }else{
-        list.querySelector(".side-note")?.remove();
+        list.querySelector(".ui-empty")?.remove();
         paint(true);
       }
       return parts.length;

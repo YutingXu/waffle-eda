@@ -88,6 +88,7 @@
 .lib-tree-more {justify-self:start;margin:var(--s-2) var(--s-8)}
 .lib-badges {display:flex;align-items:center;gap:var(--s-4)}
 .lib-detail {overflow:auto;min-height:0;padding:var(--s-8)}
+.lib-detail > .ui-empty {margin:0}
 .lib-inspector-body {display:flex;flex-direction:column;gap:var(--s-6)}
 .lib-detail-head {display:flex;align-items:flex-start;gap:var(--s-6)}
 .lib-detail-title {display:grid;flex:1 1 auto;min-width:0;overflow-wrap:anywhere}

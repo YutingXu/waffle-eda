@@ -639,6 +639,13 @@ function measureParts(root) {
       result.push({kind:"parts too close", label:name(before) + " | " + name(part), actual:Math.max(0, (section ? 12 : 8) - gap), expected:0});
     });
   }
+  // An empty state starts on the content edge: 8 px in from a pane that has no inset, and nothing further in from one that
+  // has. Rows carry their text 8 px in, so in a list it does too.
+  for (const empty of root.querySelectorAll(".ui-empty:not([data-centred],tr,td)")) if (visible(empty) && !empty.parentElement.matches(".ui-list")) {
+    let pane = empty.parentElement; while (pane !== root && getComputedStyle(pane).overflowY === "visible") pane = pane.parentElement;
+    const margin = parseFloat(getComputedStyle(empty).marginInlineStart), inset = empty.getBoundingClientRect().left - margin - pane.getBoundingClientRect().left - pane.clientLeft;
+    result.push({kind:"empty state off the content edge", label:empty.textContent.trim().slice(0, 40), actual:inset > .5 ? margin : 8 - margin, expected:0});
+  }
   return result;
 }
 const partGaps = scope => scope.evaluate(measureParts);

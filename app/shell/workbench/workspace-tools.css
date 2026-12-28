@@ -43,6 +43,7 @@
 .intel-query-echo {font-family:var(--mono);font-size:var(--fs-11);white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
 .intel-query-actions {display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-4)}
 .intel-query-actions > .ui-segmented {margin-inline-end:auto}
+.intel-panel > .intel-body > .ui-empty,.intel-query-results > .ui-empty,.intel-links .inspector-disclosure-body > .ui-empty {margin:0}
 .intel-query-results {display:grid;align-content:start;gap:var(--s-8);min-inline-size:0}
 .intel-completion {position:relative;inset:auto;inline-size:100%;max-block-size:12rem;overflow:auto}
 .intel-query-results > .ui-list[data-layout=flush] {--ui-list-outline:var(--focus-w) solid var(--focus);--ui-row-display:grid}

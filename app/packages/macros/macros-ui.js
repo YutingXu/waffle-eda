@@ -37,7 +37,7 @@ globalThis.WaffleMacrosUI = (() => {
     if (lastDraft && !lastDraft.steps.length) out.push(K.notice({title:"Nothing recorded.", text:"Run commands from the palette, change a track width or run DRC while recording."}));
     if (!records.length) {
       out.push(K.empty({title:"No macros yet", text:"Record a few commands, then name the macro and give it an alias or a shortcut.",
-        actions:[K.button("Record", {variant:"primary", size:"sm", run:toggleRecording}), K.button("Import…", {size:"sm", run:importRecord})], centred:true}));
+        actions:[K.button("Import…", {size:"sm", run:importRecord})]}));
       return out;
     }
     const rows = records.map(m => {

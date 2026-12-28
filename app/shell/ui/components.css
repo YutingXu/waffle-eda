@@ -1151,12 +1151,14 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 :is(tr.ui-empty) {display:table-row;margin:0}
 :is(td.ui-empty) {display:table-cell;margin:0}
 :is(.ui-empty)[data-centred] {justify-items:center;align-content:center;text-align:center;min-block-size:120px}
-/* An empty state sits at the top of what it describes, on its text edge: in a section, a settings group, a popover, a
-   dialog's body or a tool's content its text starts on the content edge; in a list, on the rows' text (their 8 px
-   inset). Its own 8 px margin stays for the panes a feature builds, which give it no inset; a centred one fills its
-   well or pane. One class of weight, the contexts in :where(): a feature's own margin for it still wins. */
-:where(.ui-section,.ui-settings-group,.ui-popover,.ui-dialog-body,.ui-tool-content,.ui-manager-detail) > .ui-empty:where(:not([data-centred])) {margin:0}
-:where(.ui-list) > .ui-empty:where(:not([data-centred])) {margin:0 var(--s-8)}
+/* An empty state sits at the top of what it describes, on its text edge: in a window, a popover, a section or a settings
+   group its text starts on the content edge, however deep the feature puts it; in a list and in a pane of a split, on the
+   rows' text (their 8 px inset). Its own 8 px margin stays for the panes a feature builds with no inset; a pane with an
+   inset of its own sets it to 0. A centred one fills its well or pane. One class of weight, the contexts in :where(): a
+   feature's own margin for it still wins. */
+:where(.ui-section,.ui-settings-group,.ui-popover,.ui-dialog-body,.ui-tool-content,.ui-manager-detail,td) .ui-empty:where(:not([data-centred])),
+:where(.ui-dialog-body).ui-empty:where(:not([data-centred])) {margin:0}
+:where(.ui-list,.ui-manager-side,.ui-split-pane) > .ui-empty:where(:not([data-centred])) {margin:0 var(--s-8)}
 :is(.ui-empty-title) {margin:0;color:var(--ink);font-weight:var(--fw-semibold)}
 :is(.ui-empty) > :where(p) {margin:0;max-inline-size:44ch}
 :is(.ui-empty-actions) {display:flex;flex-wrap:wrap;gap:var(--s-8);margin-block-start:var(--s-4)}
