@@ -516,13 +516,13 @@ globalThis.WaffleCamera = (() => {
   // The buttons table: [input, action], with their keys as WaffleKeymap.parts reads them. {tap} is the key for Pan where it
   // also turns the selection.
   const KEYS = [
-    ["Right button", "Hold and drag to pan; a still click (under 4 px and 250 ms) opens the context menu"],
+    ["Right button", "Drag to pan; click to open the context menu"],
     ["Middle button, {alt}+drag[, {pan-hold} held with a drag]", "Pan[. {tap} tapped turns the selection]"], ["{alt}+click", "Highlight the net under the pointer"],
     ["Back / forward thumb buttons", "Previous and next view"],
     ["Tilt wheel, thumb side wheel", "Scroll sideways (every preset)"]
   ];
   const CAMERA_KEYS = [["view-back", "Previous view"], ["view-forward", "Next view"],
-    ["camera-pan-left", "Pan when idle with nothing selected. Hold {fast} to pan faster."],
+    ["camera-pan-left", "Pan while nothing is selected. {fast} pans faster."],
     ["camera-recall-1", "Go to saved views[ ({camera-recall-1} … {camera-recall-9})]"],
     ["camera-store-1", "Save views[ ({camera-store-1} … {camera-store-9})]"], ["jump-alert", "Jump to the last alert or edit"],
     ["selmem-store-1", "Store selection memory 1 (… 9)"], ["selmem-add-1", "Add to selection memory 1"], ["selmem-recall-1", "Recall selection memory 1; twice flies to it"]];

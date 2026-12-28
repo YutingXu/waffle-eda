@@ -163,6 +163,8 @@ async function checkPageLayout(pane, title, narrow) {
         if (texts[i].text !== texts[j].text && overlap(texts[i].box, texts[j].box)) out.push("overlapping text " + texts[i].text.textContent + " / " + texts[j].text.textContent);
       }
     }
+    // A reference table's words fit their column (a narrow window shows the rest on hover).
+    if (!narrow) for (const cell of [...node.querySelectorAll("td")].filter(shown)) if (cell.scrollWidth > cell.clientWidth + 1) out.push("cut table text " + cell.textContent);
     // An action stands at the end of its heading or of a captioned row, never loose on the page.
     for (const action of [...node.querySelectorAll("button")].filter(shown))
       if (!action.closest(".prf-content-head,.ui-section-actions,.thg-tools,.thp-heading,.ui-settings-row,.prf-row,.thp-field,.thp-swatches,.ui-row")) out.push("loose action " + action.textContent);
