@@ -315,7 +315,9 @@ globalThis.WaffleDFM = (() => {
     // Slots read the board shape. Thermal reliefs read the stored pours and their connections.
     const needItems = CHECKS.some(c => c.id !== "slot" && c.id !== "thermal" && want.has(c.id));
     const thermal = want.has("thermal") && WaffleCopper.regions(doc).some(r => r.polygon != null);
-    if ((needItems || thermal) && !(defs instanceof Map)) defs = new Map((o.project?.library || []).map(d => [d.id, d]));
+    const drawing = doc.pcbDrawing;
+    const hasCopperDrawing = !!(drawing && (WaffleCopper.regions(doc).length || drawing.sourceFill || Object.keys(drawing.pourSignatures || {}).length || WaffleCopper.unverified(drawing)?.length));
+    if ((needItems || thermal || (hasCopperDrawing && (want.has("sliver") || want.has("thermal") || want.has("panel")))) && !(defs instanceof Map)) defs = new Map((o.project?.library || []).map(d => [d.id, d]));
     if (needItems) {
       const live = new Set(), footprints = new Map(), kinds = Object.keys(F);
       const copper=WaffleLandContours.copperLookup(doc,defs), stackKey=copper().join(",");
@@ -364,7 +366,7 @@ globalThis.WaffleDFM = (() => {
       }
     }
     if (want.has("slot")) slots(cutouts, L, add);
-    if ((want.has("sliver") || want.has("thermal") || want.has("panel")) && WaffleCopper.regions(doc).length) {
+    if ((want.has("sliver") || want.has("thermal") || want.has("panel")) && hasCopperDrawing) {
       const currency = WaffleCopper.currencyNote(doc, defs, {project: o.project});
       if (currency.note) notes.push(currency.note);
     }
@@ -657,8 +659,12 @@ globalThis.WaffleDFM = (() => {
           for (const x of edges) {
             if (rb && boxGap(rb, x.e.box) >= x.need) continue;
             const ea = x.e.core[0], eb = x.e.core[1];
-            let best = Infinity, pt = null;
-            for (const ring of rings) {
+            let best = Infinity, pt = null, inside = false;
+            if (globalThis.WaffleGeometry?.inFlatRing) {
+              for (const ring of rings) if (WaffleGeometry.inFlatRing(ea[0], ea[1], ring)) inside = !inside;
+            }
+            if (inside) { best = 0; pt = ea; }
+            else for (const ring of rings) {
               const n = ring.length >> 1;
               for (let i = 0, j = n - 1; i < n; j = i++) {
                 const pa = [ring[2 * j], ring[2 * j + 1]], pb = [ring[2 * i], ring[2 * i + 1]];

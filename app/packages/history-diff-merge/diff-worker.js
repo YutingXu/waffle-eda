@@ -14,6 +14,16 @@ globalThis.WaffleDiffWorker = (() => {
         "../drc/altium-rules.js", "../pcb-editing/pcb-appearance.js", "../../kernel/geometry/land-contours.js", "../pcb-editing/pcb-draw.js", "../../shared/geometry-graphics/stroke-font.js", "../../shared/geometry-graphics/vectorize.js", "../pcb-editing/pcb-text.js", "../pcb-editing/pcb-text-rich.js", "../schematic-authoring/sch-appearance.js", "../pcb-editing/component-classes.js", "../drc/rules.js", "../../kernel/geometry/pcb-pours.js", "../../kernel/model/spatial.js", "../drc/drc-pours.js", "../../kernel/records/project-rules.js");
     }
   }
+  // Boards with polygons or stored pours need connectivity + pour contours to flag pour-induced opens.
+  function loadCopper(...projects) {
+    if (globalThis.WaffleConnectivity) return;
+    if (!projects.some(p => p?.documents?.some(d => d.kind === "pcb" && (d.pcbDrawing?.pours?.length || d.items?.some(i => i.kind === "polygon"))))) return;
+    if (!globalThis.WafflePCBPours) importScripts("../../kernel/geometry/pcb-pours.js");
+    if (!globalThis.WaffleLandContours) importScripts("../../kernel/geometry/land-contours.js");
+    if (!globalThis.WaffleNetTies) importScripts("../../kernel/model/net-ties.js");
+    if (!globalThis.WafflePCBAppearance) importScripts("../pcb-editing/pcb-appearance.js");
+    importScripts("../connectivity/connectivity.js");
+  }
   // The rule check of a board with several stacks needs their readers.
   function loadStacks(...projects) {
     if (!globalThis.WaffleRigidFlex && projects.some(p => p?.documents?.some(d => WaffleLayers.splitStack(d))))
@@ -79,6 +89,7 @@ globalThis.WaffleDiffWorker = (() => {
         }
         const {before, after, opts} = e.data || {};
         load(!!opts?.drc);
+        loadCopper(before, after);
         if (opts?.drc) loadStacks(before, after);
         self.postMessage({result: strip(compare(before, after, {...(opts || {}), worker: false}))});
       } catch (error) {

@@ -153,7 +153,7 @@ globalThis.WaffleSI = (() => {
   function fillStamp(fills, cutouts, outline, type, planeNetName, evaluated) {
     let h = 2166136261, n = 0;
     const out = [type || "", type === "Plane" ? planeNetName || "" : ""];
-    for (const i of fills || []) { out.push(i.id, i.kind, i.net || "", i.kind === "polygon" && evaluated?.has(i.id) ? "1" : "0"); h = mixPoints(h, i.points); n += i.points.length; }
+    for (const i of fills || []) { out.push(i.id, i.kind, i.net || "", i.fillMode || "", i.kind === "polygon" && evaluated?.has(i.id) ? "1" : "0"); h = mixPoints(h, i.points); n += i.points.length; }
     if (type === "Plane") {
       for (const i of cutouts || []) { out.push("c:" + i.id); h = mixPoints(h, i.points); n += i.points.length; }
       if (outline) { h = mixPoints(h, outline); n += outline.length; }
@@ -244,7 +244,8 @@ globalThis.WaffleSI = (() => {
       for (let i = 0, o = 0; i < P; i++, o += 4) if (!(x1 < boxes[o] || y1 < boxes[o + 1] || x0 > boxes[o + 2] || y0 > boxes[o + 3])) parts[i].index.cuts(ax, ay, bx, by, out);
       return D.cuts(ax, ay, bx, by, out);
     };
-    return {key, regions: P + nets.length, edges, at, cuts, net: r => r < 0 ? null : r < P ? parts[r].net : drawn.nets[r - P], hatched: r => r < 0 ? false : r < P ? !!parts[r].hatched : !!drawn.hatched[r - P], empty: !(P + nets.length), parts: made, drawn};
+    const hasHatched = parts.some(q => q.hatched) || hatchedFlags.some(Boolean);
+    return {key, regions: P + nets.length, edges, at, cuts, hasHatched, net: r => r < 0 ? null : r < P ? parts[r].net : drawn.nets[r - P], hatched: r => r < 0 ? false : r < P ? !!parts[r].hatched : !!drawn.hatched[r - P], empty: !(P + nets.length), parts: made, drawn};
   }
   // Whether a layer's drawn copper as last indexed is this one: the same nets, and rings of the same sizes
   // (cutouts after the regions) and exactly the same points.
@@ -894,7 +895,7 @@ globalThis.WaffleSI = (() => {
     }
     const evaluated = WaffleCopper.evaluated(doc), storedRegs = WaffleCopper.regions(doc);
     const byId = new Map((doc.items || []).map(i => [i.id, i]));
-    const currency = WaffleCopper.currencyNote(doc, defs, {project: options.project, filter: id => !!(byId.get(id)?.net || storedRegs.some(r => r.polygon === id && r.net))});
+    const currency = WaffleCopper.currencyNote(doc, defs, {project: options.project, filter: (id, r) => r ? !!r.net : !!(byId.get(id)?.net || storedRegs.some(x => x.polygon === id && x.net))});
     if (currency.note) notes.add(currency.note);
     const copper = new Map(), kept = options.copper instanceof Map ? options.copper : null, trust = kept && options.trust instanceof Set ? options.trust : null;
     let pours = options.pours;
@@ -1864,11 +1865,18 @@ globalThis.WaffleSI = (() => {
     const solved = nets.flatMap(n => [...n.results.values()].flat()).filter(p => p.z != null);
     const hatchedRefs = new Set();
     for (const p of solved) {
-      const mid = lerp(p.a, p.b, .5);
       for (const rk of p.refs) {
         if (!rk || hatchedRefs.has(rk)) continue;
         const C = ctx.layer(rk);
-        if (C?.hatched?.(C.at(mid[0], mid[1]))) hatchedRefs.add(rk);
+        if (!C?.hasHatched) continue;
+        const ts = [0, 1];
+        C.cuts(p.a[0], p.a[1], p.b[0], p.b[1], ts);
+        ts.sort((x, y) => x - y);
+        for (let k = 1; k < ts.length; k++) {
+          if (ts[k] - ts[k - 1] < 1e-7) continue;
+          const m = lerp(p.a, p.b, (ts[k - 1] + ts[k]) / 2);
+          if (C.hatched(C.at(m[0], m[1]))) { hatchedRefs.add(rk); break; }
+        }
       }
     }
     const hatched = hatchedRefs.size ? I().hatchedReferenceNote(ctx.doc, [...hatchedRefs]) : null;

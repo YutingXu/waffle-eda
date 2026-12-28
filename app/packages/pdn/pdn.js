@@ -1073,7 +1073,7 @@ globalThis.WafflePDN = (() => {
     const shapes = [], tracks = [], pads = [], ids = {tracks: [], pads: []}, notes = [];
     const evaluated = WaffleCopper.evaluated(doc), storedRegs = WaffleCopper.regions(doc), corrupt = new Set();
     const byId = new Map((doc.items || []).map(i => [i.id, i]));
-    const currency = WaffleCopper.currencyNote(doc, defs, {project, filter: id => netIdx.has(byId.get(id)?.net) || storedRegs.some(r => r.polygon === id && netIdx.has(r.net))});
+    const currency = WaffleCopper.currencyNote(doc, defs, {project, filter: (id, r) => r ? netIdx.has(r.net) : netIdx.has(byId.get(id)?.net) || storedRegs.some(x => x.polygon === id && netIdx.has(x.net))});
     if (currency.note) notes.push(currency.note);
     const {missingReader} = readPourRings(
       doc,
@@ -1252,7 +1252,7 @@ globalThis.WafflePDN = (() => {
   function report(netSetup, setup, supply, ret, opts = {}) {
     const N = normalizeNet(netSetup), S = normalize(setup), V0 = N.voltage;
     const notes = [...(supply.meta?.notes || []), ...(ret?.meta?.notes || []), ...(supply.notes || []), ...(ret?.notes || [])];
-    const sj = supply.meta || {}, rj = ret?.meta || {};
+    const sj = supply.meta || {}, rj = ret?.meta || {}, copperUnverified = !!(sj.copperUnverified || rj.copperUnverified);
     const loadList = opts.loads || N.loads;
     const loadTermsFor = (res, li) => {
       if (!res) return [];
@@ -1276,7 +1276,6 @@ globalThis.WafflePDN = (() => {
       const atSrc = worst || st[0];
       const termIdx = atSrc?.b ? atSrc.b.termIdx : (sj.terms || []).findIndex(t => t.ref === ld.ref && t.pin === worstPin && t.kind === "sink");
       const pk = termIdx < 0 ? -1 : (supply.meta?.padOfTerm || [])[termIdx];
-      const copperUnverified = !!(sj.copperUnverified || rj.copperUnverified);
       return {ref: ld.ref, pins: st.map(x => x.b ? x.b.pin : x.t.pin), current: r6(current), supply: r6(vMin), ret: r6(gnd), voltage: r6(eff), drop: r6(drop), dropPct: r4(pct),
         worstPin, at: pk >= 0 ? sj.ids.pads[pk]?.at || null : null, ...(ld.derivedFrom ? {derivedFrom: ld.derivedFrom} : {}),
         status: unreached || retOpen || !st.length ? "fail" : pct != null && pct > N.maxDropPct ? "fail" : copperUnverified ? "unverified" : "ok", unreached, retOpen};
@@ -1292,7 +1291,7 @@ globalThis.WafflePDN = (() => {
         const prev = best.get(k);
         if (!prev || l.jMax > prev.jMax) {
           best.set(k, {net: netName, layer: l.key, jMax: r2(l.jMax), at: l.jMaxAt ? [r4(l.jMaxAt[0]), r4(l.jMaxAt[1])] : null,
-            status: l.jMax > N.maxDensity && N.maxDensity > 0 ? "fail" : "ok"});
+            status: l.jMax > N.maxDensity && N.maxDensity > 0 ? "fail" : copperUnverified ? "unverified" : "ok"});
         }
       }
       return [...best.values()];
@@ -1305,7 +1304,7 @@ globalThis.WafflePDN = (() => {
         const id = m.ids?.pads?.[k];
         if (!id?.via || !p.sections.length) return;
         const drill = m.padDrill?.[k] ?? .3, limit = N.viaCurrent != null ? N.viaCurrent : ipc2221(core.platedBarrelArea(drill, tp), S.viaRise);
-        out.push({net: id.net || (which === "supply" ? N.net : N.returnNet), id: id.id, at: [r4(id.at[0]), r4(id.at[1])], current: r4(Math.abs(p.i)), limit: r4(limit), status: Math.abs(p.i) > limit ? "fail" : "ok"});
+        out.push({net: id.net || (which === "supply" ? N.net : N.returnNet), id: id.id, at: [r4(id.at[0]), r4(id.at[1])], current: r4(Math.abs(p.i)), limit: r4(limit), status: Math.abs(p.i) > limit ? "fail" : copperUnverified ? "unverified" : "ok"});
       });
       return out;
     };
@@ -1313,10 +1312,11 @@ globalThis.WafflePDN = (() => {
     const series = (supply.series || []).map(s => ({
       ref: s.ref, kind: s.kind, netA: s.netA, netB: s.netB, r: r6(s.r), current: r6(Math.abs(s.current || 0)),
       signedCurrent: r6(s.current || 0), drop: r6(s.drop || 0), power: r6(s.power || 0), at: s.at,
-      status: !s.reached ? "fail" : "ok"
+      status: !s.reached ? "fail" : copperUnverified ? "unverified" : "ok"
     }));
     const current = loads.reduce((s, l) => s + (l.current || 0), 0);
     const out = {net: N.net, nets: sj.nets || [N.net], returnNet: ret ? N.returnNet : null, sharedGround: !!rj.shared,
+      ...(copperUnverified ? {verdict: "unverified"} : null),
       voltage: V0, current: r6(current), loads, series, density, vias,
       power: {supply: r6(supply.power), series: r6(supply.seriesPower || 0), ret: ret ? r6(ret.power) : null}, pitch: r4(supply.pitch),
       limits: {maxDropPct: N.maxDropPct, maxDensity: N.maxDensity, viaCurrent: N.viaCurrent, viaRule: N.viaCurrent == null ? "IPC-2221 external, " + S.viaRise + " °C rise" : "fixed"},

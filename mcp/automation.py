@@ -2279,7 +2279,7 @@ class Automation:
     def tool_impedance_plan(self, a):
         if not any(a.get(k) for k in ("spec", "profile", "signal", "tag")):
             raise ValueError("impedance_plan needs a spec or a profile (or a signal or tag with an impedance).")
-        modules = ("stackup", "impedance", "rigid-flex", "impedance-plan", "fab-presets", "fab-presets-jlcpcb")  # the board's fab preset gives the limits
+        modules = ("stackup", "pcb-pours", "impedance", "rigid-flex", "impedance-plan", "fab-presets", "fab-presets-jlcpcb")  # the board's fab preset gives the limits
         return dict(self.js("impedance_plan", a, modules=modules)[0], untrusted_design_text=True, file_revision=self.server.digest)
 
     def tool_field_solve(self, a):

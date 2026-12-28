@@ -269,7 +269,7 @@ globalThis.WaffleReturnPath = (() => {
     let h = fnv(String(p.length));
     for (let i = 0; i < p.length; i++) {
       const r = p[i], dk = P?.dataKey ? P.dataKey(r) : r.data;
-      const dks = typeof dk === "string" ? dk.length + ":" + dk.slice(0, 16) + dk.slice(-16) : dk?.id || "";
+      const dks = typeof dk?.toJSON === "function" ? dk.toJSON() : typeof dk === "string" ? dk : "";
       const b = r.bounds ? r.bounds.map(v => (v * 1e4) | 0).join(",") : "";
       h = fnv((r.count || 0) + "\u0001" + (r.layer || "") + "\u0001" + (r.net || "") + "\u0001" + dks + "\u0001" + b, h);
     }

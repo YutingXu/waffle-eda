@@ -79,7 +79,7 @@ globalThis.WaffleViaStubs = (() => {
     }
     for (const i of doc.items || []) {
       if (i.kind === "track" || i.kind === "graphic" && i.net) path(i.net, i.layer, i.points, i.width, i.fill, i.closed ?? !!i.fill);
-      else if (i.kind === "polygon" && i.net && !i.cutout && !i.shelved && !evaluated.has(i.id) && Array.isArray(i.points)) path(i.net, i.layer, i.points, 0, true, true);
+      else if (i.kind === "polygon" && i.net && !i.cutout && !i.shelved && (!evaluated.has(i.id) || !P?.contours) && Array.isArray(i.points)) path(i.net, i.layer, i.points, 0, true, true);
       else if (i.kind === "pad" && i.net) pad(i.net, i.drill > 0 || i.layer === "Multi" ? keys : [i.layer || "Top"], i);
       else if (i.kind === "part") {
         const def = globalThis.WafflePCBAppearance?.readDefinition?.(defs, i.def, doc, i) ?? defs?.get?.(i.def);

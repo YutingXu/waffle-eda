@@ -1812,6 +1812,7 @@ globalThis.WaffleDiff = (() => {
     for (const [id, B] of boardsB) {
       const Aa = boardsA.get(id);
       if (!Aa?.doc) continue;
+      const ren = boardMaps.get(id)?.rename || new Map();
       const dirty = [];
       for (const c of changes) if (c.kind !== "board.translated" && c.category === "pcb" && c.geometry?.doc === id) {
         const {before, after, box} = c.geometry;
@@ -1819,51 +1820,53 @@ globalThis.WaffleDiff = (() => {
         if (after?.box) dirty.push(after.box);
         if (!before?.box && !after?.box && box) dirty.push(box);
       }
-      if (!dirty.length) continue;
-      const cell = 5, dgrid = new Map();
-      for (const b of dirty) for (let x = Math.floor((b[0] - 1) / cell); x <= Math.floor((b[2] + 1) / cell); x++) for (let y = Math.floor((b[1] - 1) / cell); y <= Math.floor((b[3] + 1) / cell); y++) {
-        const k = x + "," + y; if (!dgrid.has(k)) dgrid.set(k, []); dgrid.get(k).push(b);
-      }
-      const near = p => p && (dgrid.get(Math.floor(p[0] / cell) + "," + Math.floor(p[1] / cell)) || []).some(b => p[0] >= b[0] - 1 && p[0] <= b[2] + 1 && p[1] >= b[1] - 1 && p[1] <= b[3] + 1);
-      const keys = new Set();
-      for (const [k, info] of Aa.nl.pins) if (info.pad && near(info.at)) keys.add(k);
-      for (const [k, info] of B.nl.pins) if (info.pad && near(info.at)) keys.add(k);
-      if (!keys.size) continue;
-      const ia = copperIndex(Aa.doc), ib = copperIndex(B.doc), ren = boardMaps.get(id)?.rename || new Map();
       const escalate = new Map();
-      for (const k of [...keys].sort()) {
-        const pa = Aa.nl.pins.get(k), pb = B.nl.pins.get(k);
-        if (!pa || !pb) continue;
-        const sameNet = pa.net === pb.net || ren.get(pa.net) === pb.net;
-        const xa = attachment(ia, pa, o), xb = attachment(ib, pb, o);
-        const foreignA = new Set([...xa.foreign].map(n => ren.get(n) ?? n));
-        const shorts = [...xb.foreign].filter(n => !foreignA.has(n)).sort(natural);
-        const cleared = [...foreignA].filter(n => !xb.foreign.has(n)).sort(natural);
-        const opened = sameNet && xa.own && !xb.own;
-        const restored = sameNet && !xa.own && xb.own;
-        if (!shorts.length && !cleared.length && !opened && !restored) continue;
-        const kind = shorts.length ? (cleared.length ? "pad.shortsChanged" : "pad.shorted") :
-          cleared.length ? "pad.shortCleared" : opened ? "pad.opened" : "pad.reconnected";
-        const details = [];
-        if (shorts.length) details.push("now touches " + list(shorts) + " copper" + (opened ? " and lost its own" : ""));
-        if (cleared.length) details.push("cleared contact with " + list(cleared) + " copper");
-        if (opened && !shorts.length) details.push("lost its " + pb.net + " copper (open)");
-        if (restored) details.push("reconnected to " + pb.net + " copper");
-        const text = "PCB " + B.doc.name + ": " + pb.label + " (" + pb.net + ") " + details.join(", ");
-        const padShape = p => ({box:[p.at[0]-p.pad.w/2-.3,p.at[1]-p.pad.h/2-.3,p.at[0]+p.pad.w/2+.3,p.at[1]+p.pad.h/2+.3],path:null,closed:false,width:0,round:true});
-        const before = padShape(pa), after = padShape(pb);
-        const c = push({kind, category: "connectivity", severity: "electrical", target: {type: "pin", id: null, net: pb.net, domain: "pcb:" + id, doc: id, docName: B.doc.name, pin: pb.label, part: pb.part, ref: pb.ref, shorts, cleared},
-          before: {own: xa.own, foreign: [...xa.foreign].sort(natural)}, after: {own: xb.own, foreign: [...xb.foreign].sort(natural)}, idSuffix: id + ":" + k, text,
-          geometry: {doc:id,box:unionBox(before.box,after.box),before,after}, match: null, fields: []});
-        touchedNets.add(pb.net); netEntry(pb.net).changes.push(c);
-        for (const n of [...shorts,...cleared]) { touchedNets.add(n); netEntry(n).changes.push(c); }
-        escalate.set(pb.part, pb.at);
-        for (const cid of [...xa.ids, ...xb.ids]) escalate.set(cid, pb.at);
+      if (dirty.length) {
+        const cell = 5, dgrid = new Map();
+        for (const b of dirty) for (let x = Math.floor((b[0] - 1) / cell); x <= Math.floor((b[2] + 1) / cell); x++) for (let y = Math.floor((b[1] - 1) / cell); y <= Math.floor((b[3] + 1) / cell); y++) {
+          const k = x + "," + y; if (!dgrid.has(k)) dgrid.set(k, []); dgrid.get(k).push(b);
+        }
+        const near = p => p && (dgrid.get(Math.floor(p[0] / cell) + "," + Math.floor(p[1] / cell)) || []).some(b => p[0] >= b[0] - 1 && p[0] <= b[2] + 1 && p[1] >= b[1] - 1 && p[1] <= b[3] + 1);
+        const keys = new Set();
+        for (const [k, info] of Aa.nl.pins) if (info.pad && near(info.at)) keys.add(k);
+        for (const [k, info] of B.nl.pins) if (info.pad && near(info.at)) keys.add(k);
+        if (keys.size) {
+          const ia = copperIndex(Aa.doc), ib = copperIndex(B.doc);
+          for (const k of [...keys].sort()) {
+            const pa = Aa.nl.pins.get(k), pb = B.nl.pins.get(k);
+            if (!pa || !pb) continue;
+            const sameNet = pa.net === pb.net || ren.get(pa.net) === pb.net;
+            const xa = attachment(ia, pa, o), xb = attachment(ib, pb, o);
+            const foreignA = new Set([...xa.foreign].map(n => ren.get(n) ?? n));
+            const shorts = [...xb.foreign].filter(n => !foreignA.has(n)).sort(natural);
+            const cleared = [...foreignA].filter(n => !xb.foreign.has(n)).sort(natural);
+            const opened = sameNet && xa.own && !xb.own;
+            const restored = sameNet && !xa.own && xb.own;
+            if (!shorts.length && !cleared.length && !opened && !restored) continue;
+            const kind = shorts.length ? (cleared.length ? "pad.shortsChanged" : "pad.shorted") :
+              cleared.length ? "pad.shortCleared" : opened ? "pad.opened" : "pad.reconnected";
+            const details = [];
+            if (shorts.length) details.push("now touches " + list(shorts) + " copper" + (opened ? " and lost its own" : ""));
+            if (cleared.length) details.push("cleared contact with " + list(cleared) + " copper");
+            if (opened && !shorts.length) details.push("lost its " + pb.net + " copper (open)");
+            if (restored) details.push("reconnected to " + pb.net + " copper");
+            const text = "PCB " + B.doc.name + ": " + pb.label + " (" + pb.net + ") " + details.join(", ");
+            const padShape = p => ({box:[p.at[0]-p.pad.w/2-.3,p.at[1]-p.pad.h/2-.3,p.at[0]+p.pad.w/2+.3,p.at[1]+p.pad.h/2+.3],path:null,closed:false,width:0,round:true});
+            const before = padShape(pa), after = padShape(pb);
+            const c = push({kind, category: "connectivity", severity: "electrical", target: {type: "pin", id: null, net: pb.net, domain: "pcb:" + id, doc: id, docName: B.doc.name, pin: pb.label, part: pb.part, ref: pb.ref, shorts, cleared},
+              before: {own: xa.own, foreign: [...xa.foreign].sort(natural)}, after: {own: xb.own, foreign: [...xb.foreign].sort(natural)}, idSuffix: id + ":" + k, text,
+              geometry: {doc:id,box:unionBox(before.box,after.box),before,after}, match: null, fields: []});
+            touchedNets.add(pb.net); netEntry(pb.net).changes.push(c);
+            for (const n of [...shorts,...cleared]) { touchedNets.add(n); netEntry(n).changes.push(c); }
+            escalate.set(pb.part, pb.at);
+            for (const cid of [...xa.ids, ...xb.ids]) escalate.set(cid, pb.at);
+          }
+        }
       }
       // Poured copper edits (e.g. shelving an inner-layer pour joining two vias) can split a net
-      // into more islands even when every pad still touches its own via or stub.
+      // into more islands even when no pad lies near the pour or every pad still touches its own stub.
       const C = globalThis.WaffleConnectivity;
-      if (C?.inspect && changes.some(c => c.category === "pcb" && c.geometry?.doc === id && /^(pour|copper)\./.test(c.kind))) {
+      if (C?.inspect && changes.some(c => c.category === "pcb" && (c.geometry?.doc === id || c.target?.doc === id) && /^(pour|copper)\./.test(c.kind))) {
         try {
           const ca = C.inspect(Aa.doc, IA.defs, undefined, {airwires: false, project: IA.p});
           const cb = C.inspect(B.doc, IB.defs, undefined, {airwires: false, project: IB.p});
@@ -1877,12 +1880,12 @@ globalThis.WaffleDiff = (() => {
               text: "PCB " + B.doc.name + ": net " + nb.name + " opened (" + na.islands + " → " + nb.islands + " islands)",
               geometry: {doc: id, box: null, before: null, after: null}, match: null, fields: []});
             touchedNets.add(nb.name); netEntry(nb.name).changes.push(c);
-            for (const ch of changes) if (ch.category === "pcb" && ch.geometry?.doc === id && /^(pour|copper)\./.test(ch.kind) && (ch.target?.net === nb.name || ch.before?.net === nb.name || ch.after?.net === nb.name)) ch.severity = "electrical";
+            for (const ch of changes) if (ch.category === "pcb" && (ch.geometry?.doc === id || ch.target?.doc === id) && /^(pour|copper)\./.test(ch.kind) && (ch.target?.net === nb.name || ch.before?.net === nb.name || ch.after?.net === nb.name)) ch.severity = "electrical";
           }
         } catch { /* connectivity optional */ }
       }
       // The edits behind an open or short are electrical too.
-      for (const c of changes) {
+      if (escalate.size) for (const c of changes) {
         if (c.severity === "electrical" || c.category !== "pcb" || c.geometry?.doc !== id) continue;
         if (escalate.has(c.target.afterId) || escalate.has(c.target.beforeId)) { c.severity = "electrical"; continue; }
         if (/^(track|arc|via|pour)\./.test(c.kind)) for (const p of escalate.values()) {

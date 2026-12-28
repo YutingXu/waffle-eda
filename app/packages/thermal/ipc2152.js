@@ -498,11 +498,13 @@ globalThis.WaffleIPC2152 = (() => {
     }
     const ev = rowsOf(collected, collected.pdn ? yield* currentsRun({doc, defs, opts: {journal}}) : null);
     const ms = (globalThis.performance?.now?.() ?? Date.now()) - t0;
+    const currency = WaffleCopper.currencyNote(doc, defs, {project});
+    if (currency.note) notes.push(currency.note);
     notes.push(...ev.notes);
     const violations = ev.failing.map(x => Waffle.units.record({kind: "current-capacity", severity: x.rise > 2 * x.maxRise ? "Error" : "Warning", id: x.id, net: x.net, at: x.at, title: "Current capacity: " + x.label, detail: detailOf(x)}, "detail"));
     const nets = [...new Set(ev.rows.map(r => r.net))];
     return {rows: ev.rows, violations, notes: [...new Set(notes)], method: base.method,
-      summary: {checked: ev.rows.length, failing: ev.failing.length, nets: nets.length, worstRise: ev.rows.reduce((m, r) => Math.max(m, r.rise || 0), 0), pdn: ev.pdnRan, ...(ev.failed.length ? {railsNotSolved: ev.failed} : {}), ...(ev.left.length ? {returnsNotSolved: ev.left} : {}), ms: Math.round(ms)}};
+      summary: {checked: ev.rows.length, failing: ev.failing.length, nets: nets.length, worstRise: ev.rows.reduce((m, r) => Math.max(m, r.rise || 0), 0), pdn: ev.pdnRan, ...(currency.unverified ? {verdict: "unverified"} : {}), ...(ev.failed.length ? {railsNotSolved: ev.failed} : {}), ...(ev.left.length ? {returnsNotSolved: ev.left} : {}), ms: Math.round(ms)}};
   }
   J.kind({id: "thermal.capacity", owner: "thermal", name: "analysis", record: "analysis", worker: globalThis.WafflePDN?.worker, run: capacityRun});
   const check = (doc, defs, opts, project) => J.runNow("thermal.capacity", {doc, defs, opts, project});

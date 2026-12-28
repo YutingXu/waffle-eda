@@ -186,7 +186,8 @@ def run(runner, before, after, request, timeout=120, memory=4 << 30):
     modules = ("diff-runner", "drc-pours") if request.get("options", {}).get("drc") else ("diff-runner",)
     # Only snapshots containing a typed notebook record need its reader in JavaScriptCore.
     for keys, module in ((("calculation",), "calculations"), (("widget",), "sheet-widgets"),
-                         (("sticky", "callout", "ink"), "review-notes-model")):
+                         (("sticky", "callout", "ink"), "review-notes-model"),
+                         (("polygon", "pours"), "connectivity")):
         if module not in MODULES:
             continue
         needles = [('"'+key+'"').encode() for key in keys]

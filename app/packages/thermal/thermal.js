@@ -646,7 +646,7 @@ globalThis.WaffleThermal = (() => {
     for (const [l, layer] of L.entries()) {
       if (layer.type !== "Plane" || own.has(l)) continue;
       const on = (doc.items || []).filter(i => i.layer === layer.key);
-      if (on.some(i => i.net && St.copperFill(i) && !(i.kind === "polygon" && evaluated.has(i.id)))) continue;
+      if (on.some(i => i.net && St.copperFill(i) && !(i.kind === "polygon" && evaluated.has(i.id) && !corrupt.has(i.id) && !missingReader))) continue;
       const cutouts = (doc.items || []).filter(i => (i.layer === layer.key || i.layer === "Multi") && i.kind === "polygon" && i.cutout && !i.shelved && Array.isArray(i.points) && i.points.length >= 3);
       layer.plane = {rings: outline, cuts: cutouts.map(i => flat(i.points))};
       notes.push(layer.key + " is a Plane layer without copper objects: assumed a solid plane.");

@@ -241,4 +241,98 @@ function baseProject(name, kinds, planeNets) {
   assert.ok(siOverHatched.notes.some(n => /hatched/i.test(n)), "hatched note emitted when track references a hatched pour");
 }
 
-console.log("copper-analyses-dfm: all 12 checks passed");
+// 13. Regression coverage for distant-pad inner-pour opens, unpoured-vs-stale separation, stale emptied pour in DFM,
+//     return-path liveContext repour invalidation, netAntennae boundary/half-width contact, panel-enclosing pour,
+//     and merged solid+hatched reference spans in SI.
+{
+  // Distant pads (> 10 mm outside pour bounds) joined only via inner-layer pour + vias
+  const {project, doc, defs} = baseProject("DiffDistantPads", ["Signal", "Signal", "Signal"]);
+  doc.items = [
+    part("p1", "U1", 2, 15, "SIG"), part("p2", "U2", 38, 15, "SIG"),
+    track("t1", "SIG", [[2, 15], [12, 15]], "Top", 0.25),
+    track("t2", "SIG", [[28, 15], [38, 15]], "Top", 0.25),
+    via("v1", "SIG", 12, 15), via("v2", "SIG", 28, 15),
+    P.make(rect(10, 12, 30, 18), {id: "mid", net: "SIG", layer: "Inner 1", connectStyle: "direct", viaConnectStyle: "direct", removeDeadCopper: false}),
+  ];
+  P.apply(doc, defs, {project});
+  const after = JSON.parse(JSON.stringify(project));
+  const ad = after.documents.find(d => d.kind === "pcb");
+  ad.items.find(i => i.id === "mid").shelved = true;
+  WaffleCopper.drop(ad, ["mid"]);
+  const d = WaffleDiff.compare(project, after);
+  assert.ok(d.changes.some(c => c.kind === "net.opened" && c.target?.net === "SIG"),
+    "shelving an inner-layer pour reports net.opened even when all pads lie far outside the pour bounds");
+}
+{
+  // Unpoured polygon on 3V3 alongside an unrelated stale GND pour is not marked stale
+  const {project, doc, defs} = baseProject("UnpouredNotStale");
+  doc.items = [
+    part("p1", "U1", 6, 10, "3V3"), part("p2", "U2", 26, 10, "3V3"),
+    P.make(rect(2, 6, 30, 14), {id: "p3v3", net: "3V3", layer: "Top"}),
+    P.make(rect(2, 16, 30, 26), {id: "pgnd", net: "GND", layer: "Bottom", removeDeadCopper: false}),
+  ];
+  P.apply(doc, defs, {project, ids: ["pgnd"]});
+  doc.items.push(track("cut", "OTHER", [[16, 15], [16, 27]], "Bottom", 0.3));
+  const rep = WafflePDN.analyze(doc, defs, {net: "3V3", voltage: 3.3, source: {ref: "U1"}, loads: [{ref: "U2", current: 0.2}]}, {}, {project}).report;
+  assert.ok(!rep.notes.some(n => /out of date/i.test(n)), "unpoured polygon is not falsely flagged as stale");
+  assert.notEqual(rep.loads[0].status, "unverified", "unpoured rail is not marked unverified by unrelated stale pour");
+}
+{
+  // Stale emptied pour (0 stored regions) is still flagged by DFM
+  const {project, doc, defs} = baseProject("StaleEmptiedDFM");
+  doc.items = [
+    {id: "cut", kind: "polygon", cutout: true, layer: "Top", points: rect(2, 2, 30, 20), closed: true},
+    P.make(rect(4, 4, 24, 16), {id: "ep", net: "GND", layer: "Top", removeDeadCopper: false}),
+  ];
+  P.apply(doc, defs, {project});
+  assert.equal(WaffleCopper.regions(doc).length, 0);
+  doc.items = doc.items.filter(i => i.id !== "cut");
+  const dfm = WaffleDFM.run(doc, defs, {vScoreClearance: 0.4}, {project, checks: ["sliver"]});
+  assert.ok(dfm.notes.some(n => /out of date/i.test(n)), "DFM flags stale emptied pour even with 0 stored regions");
+}
+{
+  // Return-path liveContext invalidates when a via inside a poured plane moves and repours
+  const {project, doc, defs} = baseProject("ReturnPathRepourCache");
+  doc.items = [
+    track("s", "SIG", [[4, 10], [28, 10]], "Top", 0.2),
+    via("v", "OTHER", 12, 10),
+    P.make(rect(2, 2, 34, 24), {id: "g", net: "GND", layer: "Bottom", removeDeadCopper: false}),
+  ];
+  P.apply(doc, defs, {project});
+  const c1 = WaffleReturnPath.liveContext(doc, defs, {project, revision: 1});
+  doc.items.find(i => i.id === "v").x = 20;
+  P.apply(doc, defs, {project});
+  const c2 = WaffleReturnPath.liveContext(doc, defs, {project, revision: 1});
+  assert.notEqual(c1, c2, "WaffleReturnPath.liveContext invalidates when repoured Copper changes");
+}
+{
+  // netAntennae accepts track ending on pour right boundary or within half-width; DFM panel flags pour enclosing edge
+  const {project, doc, defs} = baseProject("AntennaeBoundaryAndEnclosingPanel");
+  doc.pcbDrawing = {annotations: {}, pours: [PC.region([rect(10, 6, 20, 18)], "Top", "N1", {})]};
+  doc.items = [
+    track("tEdge", "N1", [[12, 10], [20, 10]], "Top", 0.2),
+    track("tHalf", "N1", [[12, 14], [20.1, 14]], "Top", 0.4),
+  ];
+  assert.equal(WaffleDRCFixes.checks(doc, defs, ["netAntennae"]).length, 0,
+    "netAntennae accepts track ends on pour right edge and within track half-width");
+  doc.pcbDrawing = {annotations: {}, pours: [PC.region([rect(-5, -5, 45, 35)], "Top", "GND", {})]};
+  const pd = WafflePanel.create(project, {board: doc.id, cols: 2, rows: 1, separation: "vscore"});
+  project.documents.push(pd);
+  const dfm = WaffleDFM.run(doc, defs, {vScoreClearance: 0.4}, {project, checks: ["panel"]});
+  assert.ok(dfm.issues.some(i => i.check === "panel" && /Poured copper/i.test(i.text)),
+    "DFM panel check flags poured copper enclosing a V-score edge");
+}
+{
+  // SI emits hatched note when a single track spans adjacent solid + hatched GND pours (midpoint over solid)
+  const {project, doc, defs} = baseProject("SIMergedHatchedSpan");
+  doc.items = [
+    track("sig", "SIG", [[4, 10], [34, 10]], "Top", 0.2),
+    P.make(rect(2, 4, 28, 16), {id: "solidG", net: "GND", layer: "Bottom", fillMode: "solid", pourIndex: 0, removeDeadCopper: false}),
+    P.make(rect(28, 4, 36, 16), {id: "hatchG", net: "GND", layer: "Bottom", fillMode: "hatched", hatchWidth: 0.3, hatchPitch: 1, pourIndex: 1, removeDeadCopper: false}),
+  ];
+  P.apply(doc, defs, {project});
+  const si = WaffleSI.analyze(doc, defs, {project});
+  assert.ok(si.notes.some(n => /hatched/i.test(n)), "SI emits hatched note even when merged piece midpoint sits over solid copper");
+}
+
+console.log("copper-analyses-dfm: all 13 checks passed");
