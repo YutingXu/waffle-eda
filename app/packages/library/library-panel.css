@@ -125,16 +125,17 @@
 .ld-svg .ld-old {fill:none;stroke:var(--muted);stroke-dasharray:4 3;opacity:.7}
 .ld-svg .ld-new {fill:none;stroke:var(--ink)}
 .ld-svg .ld-yard {stroke-dasharray:2 2}
-.ld-svg .ld-same {fill:var(--soft);stroke:var(--muted)}
-.ld-svg .ld-add {fill:var(--ok-ink);stroke:var(--ok-ink);fill-opacity:.55}
-.ld-svg .ld-del {fill:var(--error-ink);stroke:var(--error-ink);fill-opacity:.35}
-.ld-svg .ld-mod {fill:var(--warn-ink);stroke:var(--warn-ink);fill-opacity:.55}
-.ld-svg .ld-was {fill:none;stroke:var(--warn-ink);stroke-dasharray:3 2}
+/* The well's own inks (docs/ui-library.md, A drawing in a well). A light fill, so the numbers on it read. */
+.ld-svg .ld-same {fill:var(--muted);stroke:var(--muted);fill-opacity:.2}
+.ld-svg .ld-add {fill:var(--success);stroke:var(--success);fill-opacity:.25}
+.ld-svg .ld-del {fill:var(--danger);stroke:var(--danger);fill-opacity:.25}
+.ld-svg .ld-mod {fill:var(--warning);stroke:var(--warning);fill-opacity:.25}
+.ld-svg .ld-was {fill:none;stroke:var(--warning);stroke-dasharray:3 2}
 .ld-svg line.ld-add,.ld-svg line.ld-del,.ld-svg line.ld-mod,.ld-svg line.ld-same {stroke-width:2px}
 .ld-svg .ld-num {fill:var(--ink);stroke:none;text-anchor:middle;dominant-baseline:central;font-family:var(--mono)}
 .ld-legend {display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-4) var(--s-12);margin:var(--s-6) 0;color:var(--muted);font-size:var(--fs-11);line-height:round(var(--lh-loose) * 1em,1px)}
 .ld-key-label {display:inline-flex;align-items:center;gap:var(--s-4);white-space:nowrap}
-.ld-key {width:var(--s-12);border-top:3px solid}
+.ld-key {width:var(--s-24);border-top:2px solid}
 .ld-key.ld-add {color:var(--success)}
 .ld-key.ld-del {color:var(--error)}
 .ld-key.ld-mod,.ld-key.ld-was {color:var(--warning)}

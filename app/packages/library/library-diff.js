@@ -121,13 +121,13 @@ globalThis.WaffleLibraryDiff = (() => {
     if (label) s += '<text class="ld-num" x="' + f(p.x) + '" y="' + f(p.y) + '" font-size="' + f(Math.max(.35, Math.min(w, h) * .6)) + '">' + esc(p.number) + "</text>";
     return s;
   }
-  const DIRS = {left: [1, 0], right: [-1, 0], up: [0, 1], down: [0, -1]};
-  function pinEnd(p) {
-    const [dx, dy] = DIRS[p.orientation] || [0, 0], length = p.length || 2.54;
-    return [p.x + dx * length, p.y + dy * length];
+  // A pin's lead from its tip to the body, also where only a drawn line gives it (the built-in parts).
+  function pinEnd(p, sym) {
+    const {dir: [dx, dy], length} = L().pinGeometry(p, sym.shapes);
+    return [p.x - dx * length, p.y - dy * length];
   }
-  function pinSVG(p, cls, label) {
-    const [x2, y2] = pinEnd(p);
+  function pinSVG(p, sym, cls, label) {
+    const [x2, y2] = pinEnd(p, sym);
     let s = '<line class="' + cls + '" x1="' + f(p.x) + '" y1="' + f(p.y) + '" x2="' + f(x2) + '" y2="' + f(y2) + '"/><circle class="' + cls + ' ld-tip" cx="' + f(p.x) + '" cy="' + f(p.y) + '" r=".45"/>';
     if (label) s += '<text class="ld-num" x="' + f((p.x + x2) / 2) + '" y="' + f((p.y + y2) / 2 - .55) + '" font-size="1.1">' + esc(p.number) + "</text>";
     return s;
@@ -138,13 +138,13 @@ globalThis.WaffleLibraryDiff = (() => {
     if (side === "symbol") {
       const sa = a?.symbol, sb = b?.symbol;
       extent(sa); extent(sb);
-      for (const p of [...sa?.pins || [], ...sb?.pins || []]) pts.push([p.x, p.y], pinEnd(p));
+      for (const sym of [sa, sb]) for (const p of sym?.pins || []) pts.push([p.x, p.y], pinEnd(p, sym));
       for (const s of sa?.shapes || []) if (s.style !== "pin" && !s.pinArt) body.push(shapeSVG(s, "ld-old"));
       for (const s of sb?.shapes || []) if (s.style !== "pin" && !s.pinArt) body.push(shapeSVG(s, "ld-new"));
       const added = new Set(c.pins.added), moved = new Map(c.pins.moved.map(m => [m.pin, m.before])), changed = new Set(c.pins.changed.map(m => m.pin));
-      for (const q of c.pins.removed) body.push(pinSVG(q, "ld-del", true));
-      for (const [, q] of moved) body.push(pinSVG(q, "ld-was", false));
-      for (const p of sb?.pins || []) body.push(pinSVG(p, added.has(p) ? "ld-add" : moved.has(p) || changed.has(p) ? "ld-mod" : "ld-same", added.has(p) || moved.has(p) || changed.has(p)));
+      for (const q of c.pins.removed) body.push(pinSVG(q, sa, "ld-del", true));
+      for (const [, q] of moved) body.push(pinSVG(q, sa, "ld-was", false));
+      for (const p of sb?.pins || []) body.push(pinSVG(p, sb, added.has(p) ? "ld-add" : moved.has(p) || changed.has(p) ? "ld-mod" : "ld-same", added.has(p) || moved.has(p) || changed.has(p)));
     } else {
       const fa = a?.footprint, fb = b?.footprint;
       extent(fa); extent(fb);
