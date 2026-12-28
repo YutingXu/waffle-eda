@@ -65,13 +65,15 @@ globalThis.WaffleFormat2Values = (() => {
     if (result.residual && onResidual) onResidual(path.slice(), result.residual, kind === "length" ? "nm" : "nanodeg", result.value, value, kind);
     return result.value;
   }
-  function mapArray(value, convert, path) {
-    return value.map((part, index) => {
-      path.push(index);
-      const result = Array.isArray(part) ? mapArray(part, convert, path) : typeof part === "number" ? convert(part, path) : part;
+  function mapVector(value, kind, path, onResidual) {
+    const n = value.length, out = new Array(n);
+    for (let i = 0; i < n; i++) {
+      const part = value[i];
+      path.push(i);
+      out[i] = Array.isArray(part) ? mapVector(part, kind, path, onResidual) : typeof part === "number" ? physical(part, kind, path, onResidual) : part;
       path.pop();
-      return result;
-    });
+    }
+    return out;
   }
   // A bend's angle is a fold, not an orientation: +90 folds up and -90 down. `angle` is stored as every clockwise angle
   // is, in [0, 360), where a fold of up to half a turn keeps its direction; bendAngle, signed, says which way a half turn
@@ -89,19 +91,7 @@ globalThis.WaffleFormat2Values = (() => {
   }
   const arcShape = v => v.kind === "arc" && Array.isArray(v.c) && typeof v.r === "number";
   function encode(value, key = "", path = [], onResidual, geometry = true, stackup = false) {
-    if (key.startsWith("x-")) return value;
-    const nextStackup = stackup || STACKUP_OWNERS.has(key) || isLayerRecord(value, path.length);
-    if (Array.isArray(value)) {
-      if (geometry && vectors.has(key)) return mapArray(value, (v, p) => physical(v, "length", p, onResidual), path);
-      if (geometry && key === "rotation") return mapArray(value, (v, p) => physical(v, "angle", p, onResidual), path);
-      const folds = geometry && stackup && key === "bends";
-      return value.map((part, index) => {
-        path.push(index);
-        const result = encode(part, "", path, onResidual, geometry, nextStackup);
-        path.pop();
-        return folds && jsonObject(part) ? encodeFold(part, result) : result;
-      });
-    }
+    if (key.length >= 2 && key.charCodeAt(0) === 120 && key.charCodeAt(1) === 45) return value;
     if (typeof value === "number") {
       if (geometry && lengths.has(key)) return physical(value, "length", path, onResidual);
       if (geometry && clockwise.has(key)) return physical(value, "clockwise", path, onResidual);
@@ -110,11 +100,28 @@ globalThis.WaffleFormat2Values = (() => {
       if (Number.isSafeInteger(value)) return value || 0;
       return {[NUMBER]: U.decimal(value)};
     }
-    if (!jsonObject(value)) return value;
+    if (value === null || typeof value !== "object") return value;
+    if (Array.isArray(value)) {
+      if (geometry && vectors.has(key)) return mapVector(value, "length", path, onResidual);
+      if (geometry && key === "rotation") return mapVector(value, "angle", path, onResidual);
+      const nextStackup = stackup || STACKUP_OWNERS.has(key);
+      const folds = geometry && stackup && key === "bends";
+      const n = value.length, out = new Array(n);
+      for (let index = 0; index < n; index++) {
+        const part = value[index];
+        path.push(index);
+        const result = encode(part, "", path, onResidual, geometry, nextStackup);
+        path.pop();
+        out[index] = folds && jsonObject(part) ? encodeFold(part, result) : result;
+      }
+      return out;
+    }
+    const nextStackup = stackup || STACKUP_OWNERS.has(key) || isLayerRecord(value, path.length);
     const result = Object.create(null);
     const arc = geometry && arcShape(value) && typeof value.start === "number" && typeof value.end === "number" && typeof value.ccw === "boolean";
-    for (const name of Object.keys(value)) {
-      const part = value[name];
+    const keys = Object.keys(value);
+    for (let i = 0; i < keys.length; i++) {
+      const name = keys[i], part = value[name];
       if (part === undefined || arc && (name === "start" || name === "end" || name === "ccw")) continue;
       path.push(name);
       result[name] = encode(part, name, path, onResidual, geometry, nextStackup);
@@ -134,21 +141,15 @@ globalThis.WaffleFormat2Values = (() => {
   }
   // Reading a physical vector needs no residual path. It can convert its leaves directly.
   function decodeVector(value, convert) {
-    return value.map(part => Array.isArray(part) ? decodeVector(part, convert) :
-      typeof part === "number" ? convert(part) : part);
+    const n = value.length, out = new Array(n);
+    for (let i = 0; i < n; i++) {
+      const part = value[i];
+      out[i] = Array.isArray(part) ? decodeVector(part, convert) : typeof part === "number" ? convert(part) : part;
+    }
+    return out;
   }
   function decode(value, key = "", literal = false, geometry = true, omit, stackup = false, isRoot = true) {
-    if (key.startsWith("x-")) return value;
-    const nextStackup = stackup || STACKUP_OWNERS.has(key) || isLayerRecord(value, isRoot ? 0 : 1);
-    if (Array.isArray(value)) {
-      if (geometry && vectors.has(key)) return decodeVector(value, U.mm);
-      if (geometry && key === "rotation") return decodeVector(value, U.degrees);
-      const folds = geometry && stackup && key === "bends";
-      return value.map(part => {
-        const result = decode(part, "", false, geometry, undefined, nextStackup, false);
-        return folds ? decodeFold(part, result) : result;
-      });
-    }
+    if (key.length >= 2 && key.charCodeAt(0) === 120 && key.charCodeAt(1) === 45) return value;
     if (typeof value === "number") {
       if (geometry && lengths.has(key)) return U.mm(value);
       // Reverse the direction in exact nanodegrees and convert once, so 123.456 reads back as itself.
@@ -156,15 +157,29 @@ globalThis.WaffleFormat2Values = (() => {
       if (geometry && (key === "sweep" || key === "bendAngle")) return U.degrees(value);
       return value;
     }
-    if (!jsonObject(value)) return geometry && (scalar.has(key) || (stackup && stackupScalar.has(key))) && U.isDecimal(value) ? Number(value) : value;
+    if (value === null || typeof value !== "object") return geometry && (scalar.has(key) || (stackup && stackupScalar.has(key))) && U.isDecimal(value) ? Number(value) : value;
+    if (Array.isArray(value)) {
+      if (geometry && vectors.has(key)) return decodeVector(value, U.mm);
+      if (geometry && key === "rotation") return decodeVector(value, U.degrees);
+      const nextStackup = stackup || STACKUP_OWNERS.has(key);
+      const folds = geometry && stackup && key === "bends";
+      const n = value.length, out = new Array(n);
+      for (let i = 0; i < n; i++) {
+        const result = decode(value[i], "", false, geometry, undefined, nextStackup, false);
+        out[i] = folds ? decodeFold(value[i], result) : result;
+      }
+      return out;
+    }
     const keys = Object.keys(value);
     if (!literal && keys.length === 1) {
       if (Object.hasOwn(value, NUMBER) && U.isDecimal(value[NUMBER])) return Number(value[NUMBER]);
       if (Object.hasOwn(value, LITERAL)) return decode(value[LITERAL], key, true, geometry, omit, stackup, isRoot);
     }
+    const nextStackup = stackup || STACKUP_OWNERS.has(key) || isLayerRecord(value, isRoot ? 0 : 1);
     const arc = geometry && arcShape(value) && typeof value.start === "number" && typeof value.sweep === "number";
     const result = {};
-    for (const name of keys) {
+    for (let i = 0; i < keys.length; i++) {
+      const name = keys[i];
       if (omit?.has(name) || arc && (name === "start" || name === "sweep")) continue;
       const part = decode(value[name], name, false, geometry, undefined, nextStackup, false);
       // JSON properties are data even when the normal object prototype defines a setter.

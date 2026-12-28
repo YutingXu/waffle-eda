@@ -46,15 +46,38 @@ globalThis.WaffleFormat2Model = (() => {
   const IMAGE_EXT = Object.freeze({"image/heic": "heic", "image/jpeg": "jpg", "image/png": "png",
     "image/webp": "webp", "image/svg+xml": "svg", "image/gif": "gif"});
   const object = value => !!value && typeof value === "object" && !Array.isArray(value);
-  const clone = value => JSON.parse(JSON.stringify(value));
+  function clone(value, key = "", unwrapped = false) {
+    if (!unwrapped && value !== null && typeof value === "object" && typeof value.toJSON === "function") value = value.toJSON(key);
+    if (value instanceof Number || value instanceof String || value instanceof Boolean) value = value.valueOf();
+    if (value === null || typeof value !== "object") return typeof value === "number" ? (!Number.isFinite(value) ? null : value === 0 ? 0 : value) : value;
+    if (Array.isArray(value)) {
+      const n = value.length, out = new Array(n);
+      for (let i = 0; i < n; i++) {
+        let v = value[i];
+        if (v !== null && typeof v === "object" && typeof v.toJSON === "function") v = v.toJSON(String(i));
+        out[i] = v === undefined || typeof v === "function" || typeof v === "symbol" ? null : clone(v, "", true);
+      }
+      return out;
+    }
+    const out = {}, keys = Object.keys(value);
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      let v = value[k];
+      if (v !== null && typeof v === "object" && typeof v.toJSON === "function") v = v.toJSON(k);
+      if (v === undefined || typeof v === "function" || typeof v === "symbol") continue;
+      if (k === "__proto__") Object.defineProperty(out, k, {value: clone(v, "", true), writable: true, enumerable: true, configurable: true});
+      else out[k] = clone(v, "", true);
+    }
+    return out;
+  }
   const encodeText = text => new TextEncoder().encode(text);
   const typed = (kind, id, extra = {}) => ({...extra, kind, formatVersion: FORMAT, id});
   function fail(message) { throw new F.FormatError("invalid-model", message); }
   function missing(path) { throw new F.FormatError("missing-member", "Missing project member " + path + "."); }
   function fields(value, excluded) {
     if (Object.hasOwn(value, "__proto__")) return Object.fromEntries(Object.entries(value).filter(([key]) => !excluded.has(key)));
-    const out = {};
-    for (const key of Object.keys(value)) if (!excluded.has(key)) out[key] = value[key];
+    const out = {}, keys = Object.keys(value);
+    for (let i = 0; i < keys.length; i++) { const key = keys[i]; if (!excluded.has(key)) out[key] = value[key]; }
     return out;
   }
   function readOptions(kind, id, features) { return {kind, id, features, knownKinds: known[kind], nativeField: V.nativeField}; }
@@ -682,14 +705,18 @@ globalThis.WaffleFormat2Model = (() => {
     let settings;
     const tableOwners=file.header.requires?.includes(F.tableFeature) ? tableFormat().children(file) : null;
     const members = [], items = [], spellings = {}, board = kind === "pcb";
+    let itemsSorted = true, prevItem = null;
     for (const record of file.projectedRecords?.() ?? file.records()) {
       if (file.isOpaque(record.id)) continue;
       if (display) display.add(record);
       if (ITEM_KINDS.has(record.kind) || record.kind === "notebookTable") {
         options.onItem?.(record);
-        items.push({id:record.id, order:record.order, value:record.kind === "notebookTable"
+        const entry = {id:record.id, order:record.order, value:record.kind === "notebookTable"
           ? tableFormat().project(itemProjection({...record,kind:"widget"},options),tableOwners.get(record.id),ordered)
-          : board ? Layers.read(itemProjection(record,options),record.id,spellings) : itemProjection(record,options)});
+          : board ? Layers.read(itemProjection(record,options),record.id,spellings) : itemProjection(record,options)};
+        if (itemsSorted && prevItem && ordered(prevItem, entry) > 0) itemsSorted = false;
+        prevItem = entry;
+        items.push(entry);
       }
       else if (TABLE_ROWS.includes(record.kind)) continue;
       else if (record.kind === "documentSettings") {
@@ -707,10 +734,12 @@ globalThis.WaffleFormat2Model = (() => {
       Layers.readSettings(result);
       Layers.keep(result, spellings);
     }
-    items.sort(ordered);
+    if (!itemsSorted) items.sort(ordered);
     if (file.readOnly) result.atriumCompat = compatibility(file);
+    const outItems = new Array(items.length);
+    for (let i = 0; i < items.length; i++) outItems[i] = items[i].value;
     return {...documentDefaults(kind), ...result, id, kind,
-      name: options.name ?? kind, items: items.map(item => item.value)};
+      name: options.name ?? kind, items: outItems};
   }
   function retainOrders(rows, earlier) {
     const byKind = new Map();
@@ -1846,20 +1875,33 @@ globalThis.WaffleFormat2Model = (() => {
     if (project.documents.some(d => d.pcbDrawing?.sourceFill === true)) copperEngine().adoptSource(project);
   }
   // negation: the editor's Single "\" negation preference, where this is a worker.
-  function currentCertifiedPours(project, negation) {
+  function currentCertifiedPours(project, negation, adopted) {
     project.documents = project.documents.map(doc => G.WaffleCopper.asSaved(doc, project));
     // Only a verified import or a committed fill supplies a current input stamp. An
     // ordinary save after moving a track must preserve the old basis, even if stale.
     const current = new Map();
+    current.stamps = new Set();
+    current.artwork = new Set();
+    current.verifyCustom = new Set();
+    if (adopted?.size) {
+      for (const doc of project.documents) {
+        const entry = adopted.get(doc.id);
+        if (!entry) continue;
+        if (entry.stamp) current.stamps.add(doc.id);
+        if (entry.verifyCustom) current.verifyCustom.add(doc.id);
+        if (entry.ids.length || entry.verifyCustom) current.set(doc.id, entry.ids);
+      }
+    }
     // Verified source hatches already have per-polygon bases after adoption. Reissue only
     // contour-backed board stamps here. A raw hatch awaiting repair keeps its original stamp.
-    const certified = project.documents.filter(G.WaffleCopper.certified);
+    const certified = project.documents.filter(doc => !adopted?.has(doc.id) && G.WaffleCopper.certified(doc));
     if (!certified.length) return current;
     const stamped = certified.filter(doc => doc.sourcePourSignature), boards = certified.filter(doc => doc.pcbDrawing?.pourSignatures);
     const defs = new Map(project.library.map(d => [d.id, d]));
-    current.stamps = new Set(stamped.filter(doc => boardStamp().matchesSignature(doc, defs, project)).map(doc => doc.id));
-    current.artwork = new Set(stamped.filter(doc =>
-      boardStamp().heldArtwork(doc.pcbDrawing?.importedPourSignature, doc, defs, project)).map(doc => doc.id));
+    for (const doc of stamped) {
+      if (boardStamp().matchesSignature(doc, defs, project)) current.stamps.add(doc.id);
+      if (boardStamp().heldArtwork(doc.pcbDrawing?.importedPourSignature, doc, defs, project)) current.artwork.add(doc.id);
+    }
     const engine = boards.length ? copperEngine() : null;
     engine?.letterText(negation);
     for (const board of boards) {
@@ -1895,6 +1937,35 @@ globalThis.WaffleFormat2Model = (() => {
     // Text on copper can show a field of any document (=B2.Value of a part on another board).
     if (engine && [...boards.values()].some(board => engine.showsFields(board, nativeDefs)))
       for (const [id, member] of files) if (!boards.has(id)) native.documents.push(read(member, id));
+    for (const [documentId, ids] of current) {
+      const member = files.get(documentId), board = boards.get(documentId);
+      const checkCustom = !!current.verifyCustom?.has(documentId);
+      if (!ids.length && !checkCustom) continue;
+      // Physical source dimensions can fall between native nanometres. Establish the
+      // retained contour against the same canonical values a fresh reader will see.
+      // Share per-row hashes across the project and board-only passes (board is immutable here).
+      const mirrorSignatures = new WeakMap();
+      const inputs = engine.signatures(board, nativeDefs, {project:native, mirrorSignatures});
+      if (checkCustom && Object.values(inputs).includes(null)) {
+        // An unanswerable custom copper rule refuses adoption, leaving sourceFill intact and links empty.
+        if (board.pcbDrawing) {
+          board.pcbDrawing.sourceFill = true;
+          if (Array.isArray(board.pcbDrawing.pours)) for (const r of board.pcbDrawing.pours) if (Array.isArray(r.links) && r.links.length) r.links = [];
+        }
+        continue;
+      }
+      if (!ids.length) continue;
+      const boardInputs = native.rules != null && board.rules == null ? engine.signatures(board, nativeDefs, {boardOnly:true, mirrorSignatures}) : null;
+      const bases = engine.savedBases(board, inputs, ids, boardInputs), put = [];
+      for (const [id, basis] of bases) {
+        const row = member.value ? member.polygons.get(id) : member.file.get(id);
+        if (row?.kind === "polygon") put.push({...row, copperBasis:basis});
+      }
+      if (member.value) {
+        const certified = new Map(put.map(row => [row.id, itemProjection(F.written(row), {})]));
+        board.items = board.items.map(item => certified.get(item.id) ?? item);
+      } else if (put.length) member.file = F.edit(member.file, {put});
+    }
     for (const documentId of new Set([...(current.stamps || []), ...(current.artwork || [])])) {
       const member = files.get(documentId), board = boards.get(documentId);
       const settings = member.value ?? [...member.file.records()].find(row => row.kind === "documentSettings");
@@ -1909,23 +1980,6 @@ globalThis.WaffleFormat2Model = (() => {
       put(board);
       if (member.value) continue;
       member.file = F.edit(member.file, {put: [{...settings, value: V.encode(put(V.decode(settings.value)))}]});
-    }
-    for (const [documentId, ids] of current) {
-      const member = files.get(documentId), board = boards.get(documentId);
-      if (!ids.length) continue;
-      // Physical source dimensions can fall between native nanometres. Establish the
-      // retained contour against the same canonical values a fresh reader will see.
-      const inputs = engine.signatures(board, nativeDefs, {project:native});
-      const boardInputs = native.rules != null && board.rules == null ? engine.signatures(board, nativeDefs, {boardOnly:true}) : null;
-      const bases = engine.savedBases(board, inputs, ids, boardInputs), put = [];
-      for (const [id, basis] of bases) {
-        const row = member.value ? member.polygons.get(id) : member.file.get(id);
-        if (row?.kind === "polygon") put.push({...row, copperBasis:basis});
-      }
-      if (member.value) {
-        const certified = new Map(put.map(row => [row.id, itemProjection(F.written(row), {})]));
-        board.items = board.items.map(item => certified.get(item.id) ?? item);
-      } else if (put.length) member.file = F.edit(member.file, {put});
     }
   }
   // A save's members as the editor model: the project its manifest names, with every document and
@@ -1943,17 +1997,35 @@ globalThis.WaffleFormat2Model = (() => {
   // and image payloads, source bookkeeping). Of the fields only the file supplies, the import takes the
   // record IDs that name pins and pads (terminalProjection) and the copper basis a save certifies.
   const fileFields = new Set([...terminalProjection, "copperBasis"]);
+  const isComposite = value => value !== null && typeof value === "object";
   function asRead(live, read) {
-    const composite = value => value !== null && typeof value === "object";
-    if (!composite(live) || !composite(read)) return !composite(live) && !composite(read) && typeof live === typeof read ? read : live;
-    if (Array.isArray(live) || Array.isArray(read))
-      return Array.isArray(live) && Array.isArray(read) ? live.map((value, index) => asRead(value, read[index])) : live;
-    const out = {};
-    for (const key of Object.keys(read)) {
+    const lc = isComposite(live), rc = isComposite(read);
+    if (!lc || !rc) return !lc && !rc && typeof live === typeof read ? read : live;
+    if (Array.isArray(live) || Array.isArray(read)) {
+      if (!Array.isArray(live) || !Array.isArray(read)) return live;
+      const n = live.length;
+      if (n === read.length) {
+        let sameNums = true;
+        for (let i = 0; i < n; i++) {
+          if (typeof live[i] !== "number" || typeof read[i] !== "number") { sameNums = false; break; }
+        }
+        if (sameNums) return read;
+      }
+      const out = new Array(n);
+      for (let i = 0; i < n; i++) out[i] = asRead(live[i], read[i]);
+      return out;
+    }
+    const out = {}, rKeys = Object.keys(read);
+    for (let i = 0; i < rKeys.length; i++) {
+      const key = rKeys[i];
       if (Object.hasOwn(live, key)) out[key] = asRead(live[key], read[key]);
       else if (fileFields.has(key)) out[key] = read[key];
     }
-    for (const key of Object.keys(live)) if (!Object.hasOwn(out, key)) out[key] = live[key];
+    const lKeys = Object.keys(live);
+    for (let i = 0; i < lKeys.length; i++) {
+      const key = lKeys[i];
+      if (!Object.hasOwn(out, key)) out[key] = live[key];
+    }
     return out;
   }
   // An import holds what its native file will hold. The project is written as its first save writes it
@@ -1962,22 +2034,41 @@ globalThis.WaffleFormat2Model = (() => {
   // IDs of pins and pads; stored copper certified over those values as a save certifies it, so the
   // import itself makes no pour stale. Returns the exact values the rounding dropped, in one block
   // (format-2-units.js exactWriter; undefined without any). grid: the source's, which makes the block shorter.
-  function quantize(project, grid) {
+  function quantize(project, grid, adopted) {
     assignMissingIds(project);
     const state = {payloads: new Map(), models: new Map(), residuals: [], modelDiagnostics: [], trackResiduals: true, valuesOnly: true,
       exact: U.exactWriter(grid)};
-    const read = readBack(writeProject(project, {}, state));
+    const read = readBack(writeProject(project, {adopted}, state));
     const documents = new Map(read.documents.map(doc => [doc.id, doc])), library = new Map(read.library.map(def => [def.id, def]));
     project.documents = project.documents.map(doc => {
-      const back = documents.get(doc.id), live = doc.items, items = new Map(back.items.map(item => [item.id, item]));
+      const back = documents.get(doc.id), live = doc.items, backItems = back.items;
+      let itemsMap = null;
       back.items = doc.items = null;
       // Item by item in place: the live item and the one read back go as soon as they are one.
-      for (const [index, item] of live.entries()) {
-        live[index] = asRead(item, items.get(item.id));
-        items.delete(item.id);
+      for (let index = 0; index < live.length; index++) {
+        const item = live[index];
+        let backItem = !itemsMap && backItems[index]?.id === item.id ? backItems[index] : undefined;
+        if (backItem === undefined) {
+          if (!itemsMap) {
+            itemsMap = new Map();
+            for (let j = index; j < backItems.length; j++) {
+              const entry = backItems[j];
+              if (entry) itemsMap.set(entry.id, entry);
+            }
+          }
+          backItem = itemsMap.get(item.id);
+          itemsMap.delete(item.id);
+        } else {
+          backItems[index] = null;
+        }
+        live[index] = asRead(item, backItem);
       }
       const quantised = asRead(doc, back);
       quantised.items = live;
+      if (back.pcbDrawing?.sourceFill === true && quantised.pcbDrawing) {
+        quantised.pcbDrawing.sourceFill = true;
+        if (Array.isArray(quantised.pcbDrawing.pours)) for (const r of quantised.pcbDrawing.pours) if (Array.isArray(r.links) && r.links.length) r.links = [];
+      }
       if (!quantised.pcbDrawing?.pourSignatures && !quantised.pcbDrawing?.pourBoardSignatures) return quantised;
       // The file keeps no live signatures: a verified pour is known by its copper basis.
       const {pourSignatures, pourBoardSignatures, pourSignatureVersion, ...drawing} = quantised.pcbDrawing;
@@ -1991,7 +2082,7 @@ globalThis.WaffleFormat2Model = (() => {
   function writeProject(project, options, state) {
     // The live signature includes rule IDs. Verify it before assigning durable IDs,
     // and certify only those contours against the canonical native records afterward.
-    const currentCopper = currentCertifiedPours(project, options.negation);
+    const currentCopper = currentCertifiedPours(project, options.negation, options.adopted);
     assignRuleIds(project);
     return buildFiles(project, options, state, currentCopper);
   }

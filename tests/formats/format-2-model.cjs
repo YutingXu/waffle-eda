@@ -732,6 +732,20 @@ async function main() {
     M.quantize(project);
     assert.deepEqual(project.library.map(d => d.footprint.model3d.file), [kicad, kicad, "tray.step", "tray.step", "tray.step", "tray.step"]);
   }
+  {
+    // quantize() must handle items whose saved order sorts differently from doc.items after a matching prefix.
+    const doc = Waffle.sheet("pcb", "Reorder");
+    doc.items = [
+      {kind: "track", id: "t-a", order: "a", layer: "Top", width: 0.25, points: [[0, 0], [1, 0]]},
+      {kind: "track", id: "t-c", order: "c", layer: "Top", width: 0.25, points: [[0, 2], [1, 2]]},
+      {kind: "track", id: "t-b", order: "b", layer: "Top", width: 0.25, points: [[0, 1], [1, 1]]},
+    ];
+    const project = Waffle.project("Reorder");
+    project.documents = [doc];
+    M.quantize(project);
+    assert.deepEqual(project.documents[0].items.map(i => i.id), ["t-a", "t-c", "t-b"]);
+    assert.deepEqual(project.documents[0].items.map(i => i.points[0][1]), [0, 2, 1]);
+  }
   console.log("format-2-model: owner, asset, release, closure and worker cursor checks passed");
 }
 require("../support/async-suite.cjs")(main);
