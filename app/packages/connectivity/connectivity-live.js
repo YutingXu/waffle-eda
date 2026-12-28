@@ -14,9 +14,7 @@
 // components above the islands: an edit answers again the ties that read what it changed, at the cost
 // of their contacts.
 globalThis.WaffleConnectivityLive = (() => {
-  // An older connectivity.js (no kit, or one without the stable order of entities) keeps its full pass.
-  if(!globalThis.WaffleConnectivity?.kit?.order||!globalThis.WaffleConnectivity.kit.shortState)return Object.freeze({inspect:()=>null});
-  const {EPS,cmp,sets,contact,contactAt,builder,airwireEdges,joinIslandLinks,order,witness,lessPair,shortKey,pairKey,shortState,restate}=WaffleConnectivity.kit,terminals=WaffleConnectivity.kit.terminals||(g=>g);
+  const {EPS,cmp,sets,contact,contactAt,builder,airwireEdges,joinIslandLinks,order,witness,lessPair,shortKey,pairKey,shortState,restate,terminals}=WaffleConnectivity.kit;
   // (an entity's own features, and where two entities in contact meet: a short's marker)
   const featuresOf=e=>e.fs?e.fs.map(f=>f.shape):[],meetAt=(a,b)=>contactAt(a,b,featuresOf);
   const caches=new WeakMap(),BIG=24,CHUNK=2048,CUTOUT_CHUNK=64,SCOPE_MAX=256,NEXT_TASK=Symbol();

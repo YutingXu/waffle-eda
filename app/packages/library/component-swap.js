@@ -378,18 +378,20 @@ globalThis.WaffleSwap = (() => {
   let prefs={anchor:"centroid",text:false};
   try{const raw=globalThis.localStorage?.getItem(PREFS);if(raw)prefs={...prefs,...JSON.parse(raw)};}catch{}
   function setOptions(next){prefs={...prefs,...next};try{globalThis.localStorage?.setItem(PREFS,JSON.stringify(prefs));}catch{}return {...prefs};}
-  // ctx: {project(), doc(), defs(), selection(), edit(fn), info(text)}
+  // ctx: a WaffleProjectSession.command with selection(). A picker stays open through edits and refreshes, so its choice is
+  // planned on the project as it is then; one that comes too late says why.
   function run(action,ctx){
-    const project=ctx.project(),doc=ctx.doc(),defs=ctx.defs(),sel=ctx.selection(),chosen=doc.items.filter(i=>i.kind==="part"&&sel.includes(i.id));
+    const {project,doc,defs}=ctx,sel=ctx.selection(),chosen=doc.items.filter(i=>i.kind==="part"&&sel.includes(i.id));
     // Two parts that trade places are both needed; a new footprint or library part goes to the unlocked ones.
     const free=A().locks.group(chosen,{moves:new Set()}),parts=/^swap-components/.test(action)?chosen:free.items;
     const commit=plan=>{if(!plan.ok){ctx.info(plan.message);return false;}const touched=[],done=new Set(plan.ops.map(o=>o.id)),left=parts.filter(p=>!done.has(p.id)).map(p=>p.ref);
-      if(ctx.edit(()=>apply(ctx.project(),plan,touched),undefined,()=>touched)===false)return false;
+      if(ctx.edit(()=>apply(ctx.project,plan,touched),undefined,()=>touched)===false)return false;
       ctx.info(plan.message+(left.length?" Not changed, another library part: "+left.join(", ")+".":"")+free.kept);return true;};
     if(action==="swap-components"||action==="swap-components-origin")
       return commit(planSwap(doc,defs,sel,{...prefs,anchor:action==="swap-components-origin"?"origin":prefs.anchor}));
     const part=parts[0],same=parts.map(p=>p.id);
     if(free.refusal){ctx.info(free.refusal);return false;}
+    const replace=(plan,id)=>commit(ctx.doc.items.some(i=>i.id===part.id)?plan(ctx.doc,ctx.defs,part.id,id,{project:ctx.project,ids:same}):fail(part.ref+" is no longer in the design."));
     if(action==="swap-variant"||action==="swap-variant-back"){
       const next=nextVariant(doc,defs,part.id,action==="swap-variant-back"?-1:1);
       if(!next){ctx.info("No other sizes of "+fpName(defs.get(part.def))+" for "+part.ref+". Use Change footprint… for other footprints.");return false;}
@@ -399,7 +401,7 @@ globalThis.WaffleSwap = (() => {
       const list=variants(doc,defs,part.id);
       if(list.length<2){ctx.info("No compatible footprints for "+part.ref+".");return false;}
       return pick("Choose footprint · "+part.ref,list.map(v=>({id:v.id,label:v.footprint,detail:v.family?(v.synthetic?"new size":v.name):"same pads · "+v.name,current:v.current})),
-        id=>commit(planVariant(ctx.doc(),ctx.defs(),part.id,id,{project:ctx.project(),ids:same})),{verb:"Use footprint",things:"footprints"});
+        id=>replace(planVariant,id),{verb:"Use footprint",things:"footprints"});
     }
     if(action==="swap-library"){
       const also=targets(doc,defs,part,{ids:same}).items.length-1;
@@ -407,8 +409,9 @@ globalThis.WaffleSwap = (() => {
       if(!list.length){const n=terminals(defs.get(part.def),doc.kind).length;ctx.info("No library parts with "+n+(n===1?" pin.":" pins."));return false;}
       return pick("Replace "+part.ref+(also?" and "+also+" more":""),list.map(v=>({id:v.id,label:v.name,detail:v.footprint||v.category})),
         async id=>{
-          await WaffleLazy.forPart(project,doc.kind,defs.get(id));
-          if(ctx.project()===project&&ctx.doc()===doc)commit(planLibrary(doc,ctx.defs(),part.id,id,{project,ids:same}));
+          const def=ctx.defs.get(id);
+          if(def)await WaffleLazy.forPart(ctx.project,doc.kind,def);
+          replace(planLibrary,id);
         },{verb:"Replace",icon:"chip",things:"components"});
     }
     return false;

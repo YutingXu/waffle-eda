@@ -227,13 +227,15 @@ async function physicalConnectivityDemand(browser) {
   page.on("request",request => {if (request.url().endsWith("/packages/connectivity/connectivity.js")) requests.push(request.url());});
   try {
     await page.addInitScript(() => {
-      const append = Element.prototype.append;
+      // The scripts asked for after the held one wait behind it, as they do in a page whose first one is slow.
+      const append = Element.prototype.append, held = [];
       Element.prototype.append = function (...nodes) {
-        if (this !== document.head || nodes[0]?.getAttribute?.("src") !== "packages/connectivity/connectivity.js")
-          return append.apply(this,nodes);
-        globalThis.releasePhysicalConnectivity = () => {
+        if (this !== document.head || nodes[0]?.tagName !== "SCRIPT" ||
+          !held.length && nodes[0].getAttribute("src") !== "packages/connectivity/connectivity.js") return append.apply(this,nodes);
+        held.push(nodes);
+        globalThis.releasePhysicalConnectivity ||= () => {
           Element.prototype.append = append;
-          append.apply(this,nodes);
+          for (const nodes of held) append.apply(this,nodes);
         };
       };
     });
@@ -259,12 +261,12 @@ async function physicalConnectivityDemand(browser) {
     });
     assert.equal(identity.oneBase,true);
     assert.equal(identity.live,true);
-    assert.equal(identity.synchronous,true);
+    assert.deepEqual([identity.wires,identity.known],[true,true],"the graph has its airwires, and the ratsnest draws it");
     assert.ok(identity.nets > 0);
     assert.equal(identity.same,true,"the first explicit graph matches the full physical inspection");
     assert.equal(requests.length,1,"direct, live and workbench consumers share one actual load");
     assert.deepEqual(errors,[]);
-    console.log("PASS first PCB waits for one shared physical solver and returns the exact synchronous graph");
+    console.log("PASS first PCB waits for one shared physical solver and returns the exact graph");
   } finally {await page.close();}
 }
 
@@ -319,7 +321,34 @@ async function diffConnectivityRetry(browser) {
   });
 }
 
+// The first script a module still needs fails once, while what reads it is on its way. The module is there after the
+// next request all the same: what ran without that script ran again (lazy.js).
+async function everyLoadRetries(browser) {
+  await fresh(browser, async page => {
+    const never = await page.evaluate(async () => {
+      const L = WaffleLazy, append = document.head.append, asked = new Set(), never = [];
+      let fails = null;
+      document.head.append = function (...nodes) {
+        const src = nodes[0]?.tagName === "SCRIPT" && nodes[0].getAttribute("src");
+        if (src === fails && !asked.has(src)) { asked.add(src); nodes[0].src = "missing/" + src; }
+        return append.apply(this, nodes);
+      };
+      addEventListener("error", e => e.preventDefault()); // what a script says that stops without the one it reads
+      for (const name of L.modules()) {
+        const there = new Set([...document.querySelectorAll("script[src]")].map(s => s.getAttribute("src")));
+        fails = L.files(name).find(src => !there.has(src)) || null;
+        await L.need(name).catch(() => {});
+        await L.need(name).catch(error => never.push(name + ": " + error.message));
+      }
+      return never;
+    });
+    assert.deepEqual(never, []);
+    console.log("PASS every module loads after the first script it needs failed once");
+  });
+}
+
 module.exports = async browser => {
+  await everyLoadRetries(browser);
   await historyDemand(browser);
   await editingCommandDemand(browser);
   await physicalConnectivityDemand(browser);
@@ -484,3 +513,5 @@ module.exports.editingCommandDemand = editingCommandDemand;
 module.exports.physicalConnectivityDemand = physicalConnectivityDemand;
 
 module.exports.diffConnectivityRetry = diffConnectivityRetry;
+
+module.exports.everyLoadRetries = everyLoadRetries;

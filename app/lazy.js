@@ -434,7 +434,7 @@ globalThis.WaffleLazy = (() => {
     "kernel/runtime/atrium-api.js": "WaffleAPI", "extensions/manifests.js": "WaffleBuiltinExtensionManifests", "shell/extension-host/extension-palette.js": "WaffleExtensionPalette", "shell/extension-host/extensions.js": "WaffleExtensions", "shell/commands-keymap/scripting.js": "WaffleScripting",
     "packages/library/library-panel.js": "WaffleLibrary", "packages/library/library-panel-ui.js": "WaffleLibraryPanelUI", "packages/library/footprint-wizard.js": "WaffleFootprintWizard", "packages/library/footprint-wizard-ui.js": "WaffleFootprintWizardUI", "packages/library/footprint-editor.js": "WaffleFootprintEditor", "packages/library/symbol-editor.js": "WaffleSymbolEditor", "packages/insights/net-intent.js": "WaffleNetIntent", "packages/insights/net-intent-index.js": "WaffleNetIntentIndex"};
   for (const [name, m] of Object.entries(MODULES)) if (m.scripts.length === 1) DEFINES[m.scripts[0]] ??= name;
-  Object.assign(DEFINES, {"kernel/journal/fixed-journal.js": "WaffleFixedJournal", "kernel/journal/journal.js": "WaffleJournal", "kernel/transactions/undo-store.js": "WaffleUndoStore", "shell/problems-diagnostics/checks.js": "WaffleChecks", "packages/erc/erc-live.js": "WaffleERCLive", "packages/drc/drc-live.js": "WaffleDRCLive", "packages/dfm-dfa/dfm-live.js": "WaffleDFMLive", "shell/problems-diagnostics/checks-cross.js": "WaffleChecksCross", "shared/adaptive/adaptive-stats.js": "WaffleAdaptiveStats", "kernel/runtime/adaptive.js": "WaffleAdaptive", "shared/pdf-fonts/vendor/dejavu-sans.js": "WaffleFontDejaVuSans", "shared/pdf-fonts/truetype.js": "WaffleTrueType", "shared/pdf-fonts/pdf-fonts.js": "WafflePDFFonts", "packages/drawings/drawing-fab.js": "WaffleDrawingFab", "packages/drawings/drawing-templates.js": "WaffleDrawingTemplates", "packages/drawings/drawing-views.js": "WaffleDrawingViews", "packages/drawings/drawing-titleblock-ui.js": "WaffleDrawingTitleBlockUI", "packages/drawings/drawing.js": "WaffleDrawing"});
+  Object.assign(DEFINES, {"kernel/journal/fixed-journal.js": "WaffleFixedJournal", "kernel/journal/journal.js": "WaffleJournal", "kernel/transactions/undo-store.js": "WaffleUndoStore", "shell/problems-diagnostics/checks.js": "WaffleChecks", "shell/problems-diagnostics/problem-marks.js": "WaffleProblemMarks", "packages/schematic-authoring/sch-markers.js": "WaffleSchMarkers", "packages/eco-netlist/eco-findings.js": "WaffleECOFindings", "packages/drc/rules.js": "WaffleRules", "kernel/records/project-rules.js": "WaffleProjectRules", "packages/drc/drc-pours.js": "WaffleDRCPours", "packages/drc/creepage.js": "WaffleCreepage", "packages/erc/erc-live.js": "WaffleERCLive", "packages/drc/drc-live.js": "WaffleDRCLive", "packages/dfm-dfa/dfm-live.js": "WaffleDFMLive", "shell/problems-diagnostics/checks-cross.js": "WaffleChecksCross", "shared/adaptive/adaptive-stats.js": "WaffleAdaptiveStats", "kernel/runtime/adaptive.js": "WaffleAdaptive", "shared/pdf-fonts/vendor/dejavu-sans.js": "WaffleFontDejaVuSans", "shared/pdf-fonts/truetype.js": "WaffleTrueType", "shared/pdf-fonts/pdf-fonts.js": "WafflePDFFonts", "packages/drawings/drawing-fab.js": "WaffleDrawingFab", "packages/drawings/drawing-templates.js": "WaffleDrawingTemplates", "packages/drawings/drawing-views.js": "WaffleDrawingViews", "packages/drawings/drawing-titleblock-ui.js": "WaffleDrawingTitleBlockUI", "packages/drawings/drawing.js": "WaffleDrawing"});
   Object.assign(ALIAS, {WaffleJournal: "WaffleUndoStore", WaffleDrawingFab: "WaffleDrawing", WaffleDrawingTemplates: "WaffleDrawing", WaffleDrawingViews: "WaffleDrawing", WaffleDrawingTitleBlockUI: "WaffleDrawingUI", WaffleFontDejaVuSans: "WafflePDFFonts"});
 
   // Editor action -> modules it needs. {pcb:[...]} limits the need to one document kind.
@@ -804,14 +804,34 @@ globalThis.WaffleLazy = (() => {
     }
     return out;
   }
+  // A script that failed is let go and runs again at the next need(). So does one that read its global while it ran: it
+  // stopped, or holds nothing of it. broken: file -> the scripts that read its global since, null when that is not known.
+  const broken = new Map();
+  function letGo(src, s) {
+    const name = DEFINES[src], readers = name ? new Set() : null, own = {configurable: true, enumerable: true};
+    scripts.delete(src); done.delete(src); s.remove?.(); broken.set(src, readers);
+    // (A library's own var cannot be let go, and stays.)
+    if (name) Reflect.defineProperty(globalThis, name, {...own, get() { readers.add(doc()?.currentScript); },
+      set(value) { Reflect.defineProperty(globalThis, name, {...own, value, writable: true}); }});
+  }
+  // Whether a script ran without a failed one. Not so where a module that lists it does not load the failed one before it.
+  const without = (src, s) => [...broken].some(([file, readers]) => (!readers || readers.has(s)) &&
+    Object.keys(MODULES).filter(n => MODULES[n].scripts.includes(src)).every(n => {
+      const all = closure(n).flatMap(d => MODULES[d]?.scripts || []), at = all.indexOf(file);
+      return at >= 0 && at < all.indexOf(src);
+    }));
   function script(src) {
     if (scripts.has(src)) return scripts.get(src);
     const p = new Promise((resolve, reject) => {
       const d = doc(), s = d.createElement("script");
       s.src = src; s.async = false; // async=false: injected scripts run in insertion order.
-      // One that stopped before it defined its global (a script before it had not loaded) runs again at the next need().
-      s.onload = () => { if (DEFINES[src] && globalThis[DEFINES[src]] == null) scripts.delete(src); done.add(src); resolve(); };
-      s.onerror = () => { scripts.delete(src); s.remove?.(); reject(Error("Couldn't load " + src + ".")); };
+      // One that stopped before it defined its global runs again at the next need() too.
+      s.onload = () => {
+        if (without(src, s) || DEFINES[src] && globalThis[DEFINES[src]] == null) letGo(src, s);
+        else { done.add(src); broken.delete(src); }
+        resolve();
+      };
+      s.onerror = () => { letGo(src, s); reject(Error("Couldn't load " + src + ".")); };
       (d.head || d.body).append(s);
     });
     scripts.set(src, p);
@@ -858,19 +878,20 @@ globalThis.WaffleLazy = (() => {
     if (!files.length) return Promise.resolve(globalThis[n]);
     if (!doc()?.createElement) return Promise.reject(Error(n + " is not loaded."));
     const flight = {passive:!measure, span:measure ? beginLoad(n) : null, promise:null};
-    flight.promise = Promise.all([...files.map(script), ...(m.css || []).map(sheet)]).then(() => {
+    // Told when all of its files have ended, so that a request made then starts afresh.
+    flight.promise = Promise.allSettled([...files.map(script), ...(m.css || []).map(sheet)]).then(ends => {
       loads.delete(n);
       if (missing(m).length) {
         lost.add(n);
         flight.span?.end("failed");
-        throw Error(n + " did not load.");
+        throw ends.find(end => end.status === "rejected")?.reason || Error(n + " did not load.");
       }
       lost.delete(n);
       loaded(n);
       flight.span?.ready();
       flight.span?.end("completed");
       return globalThis[n];
-    }, e => { loads.delete(n); lost.add(n); flight.span?.end("failed"); throw e; });
+    });
     loads.set(n, flight);
     return flight.promise;
   }
@@ -899,7 +920,8 @@ globalThis.WaffleLazy = (() => {
   function need(names, options) {
     const wanted = list(names), measure = options?.measure !== false;
     // Dependencies are requested first; async=false keeps their execution order.
-    return Promise.all(closure(wanted).map(n => {
+    // A failure is told when all have ended, as in load().
+    return Promise.allSettled(closure(wanted).map(n => {
       // A name with no module of its own may be defined by another module of the same request
       // (WaffleProjectRules comes with WaffleRules): it is looked for once those have loaded.
       if (!MODULES[n] && wanted.length > 1) return null;
@@ -908,7 +930,9 @@ globalThis.WaffleLazy = (() => {
         if (wanted.length === 1) throw error;
         withoutEngine(error);
       });
-    })).then(() => {
+    })).then(ends => {
+      const failed = ends.find(end => end.status === "rejected");
+      if (failed) throw failed.reason;
       const out = wanted.map(n => { if (globalThis[n] == null && !(n === "WaffleEngine" && engineMissing)) throw Error(n + (MODULES[n] ? " did not load." : " is not available in this build.")); return globalThis[n]; });
       return Array.isArray(names) ? out : out[0];
     });

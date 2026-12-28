@@ -345,10 +345,11 @@ globalThis.WaffleContextMenu = (() => {
     return F ? !!F.canFix(v) : !!globalThis.WaffleLazy?.modules?.().includes("WaffleDRCFixesUI");
   }
   async function convertFrame(ctx) {
-    const project = ctx.host.project();
+    const same = WaffleProjectSession.capture(ctx.host, {document: true, object: false});
     try {
       const module = await WaffleLazy.need("WaffleFrameConversion");
-      if (ctx.host.project() === project && ctx.host.doc() === ctx.doc) await module.run(ctx.host, ctx.doc.id, ctx.item.id);
+      if (!same()) throw Error("The project or document changed. Convert the frame again.");
+      await module.run(ctx.host, ctx.doc.id, ctx.item.id);
     } catch (error) {ctx.host.info(error.message);}
   }
   function kindOfItem(item) {

@@ -72,6 +72,12 @@ const ended = () => assert.deepEqual(T.openSpans(), [], "nothing is left open");
   assert.throws(() => J.runNow("stray", 0), /may only yield a registered work or progress/);
   assert.throws(() => J.runNow("nothing", 0), /nothing is not registered/);
   assert.throws(() => J.work({id: "add"}), /add is registered twice/);
+  // (A script that runs again after a failed load brings the same, and what it had to do without.)
+  const kind = {id: "again", owner: "test", name: "again", record: "test", run: kinds.late};
+  J.kind({...kind, worker: undefined}); J.kind({...kind, worker: {file: "again"}});
+  assert.equal(J.workerOf("again").file, "again");
+  for (const other of [{name: "other"}, {record: "other"}, {owner: "other"}, {run: kinds.stops}, {worker: {file: "other"}}])
+    assert.throws(() => J.kind({...kind, worker: {file: "again"}, ...other}), /again is registered twice/, JSON.stringify(other));
   assert.equal(J.runNow("late"), "at once", "a body that asks for nothing");
   assert.equal(J.workerOf("sum").file, "sum");
   ended();

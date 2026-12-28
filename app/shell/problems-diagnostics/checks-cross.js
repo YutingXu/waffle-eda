@@ -26,7 +26,7 @@
 // there are several (problem-marks.js). PCB overviews group nearby projected components. A click goes
 // to a problem of the component whose badge is drawn.
 globalThis.WaffleChecksCross = (() => {
-  const G = globalThis, nav = G.WaffleNavCommon, K = () => G.WaffleChecks;
+  const G = globalThis, nav = G.WaffleNavCommon, K = () => G.WaffleChecks, {live} = WaffleChecks;
   const CHECKS = ["cross.sync", "cross.pinMatrix", "cross.intent", "cross.footprintPins"].map(id => ({id}));
   const up = s => String(s ?? "").trim().toUpperCase();
 
@@ -209,7 +209,7 @@ globalThis.WaffleChecksCross = (() => {
   function client(h) {
     const diskVersion = () => G.WaffleJournal?.reconciledVersion?.();
     const worker = () => typeof Worker === "function" && G.WaffleNavHost === h;
-    WaffleFollow.client({id: "cross", owner: "erc", key: () => "cross:live", unrecorded: () => worker() ? "idle" : "sync", efficiency: true, ...K().live("cross", e => K().t("checks.cross") + (e.board ? " (" + e.board + ")" : "")),
+    WaffleFollow.client({id: "cross", owner: "erc", key: () => "cross:live", unrecorded: () => worker() ? "idle" : "sync", efficiency: true, ...live("cross", e => K().t("checks.cross") + (e.board ? " (" + e.board + ")" : "")),
       delay: () => (G.WafflePower?.efficient?.() ? 3000 : 800),
       docs: () => { const p = h.project?.(); return p?.documents?.some(d => d.kind === "pcb") && p.documents.some(d => d.kind === "schematic") ? [p] : []; },
       reads: versionsOf,
@@ -476,6 +476,7 @@ globalThis.WaffleChecksCross = (() => {
       nav.press(h, e, b && (() => { h.info?.(b.text); K().focus(h, b.problems[0]); }));
     }, true);
   }
+  nav?.ready?.(attach);
   // They compare the sheets with the boards: a request for some documents, or for one domain, has nothing for them.
   WaffleFindings.provide({id: "cross", label: "Cross-domain checks", order: 30, reads: ["schematic", "pcb"], per: "project", checks: CHECKS, finding: v => v,
     run({project, request}) {
@@ -483,6 +484,5 @@ globalThis.WaffleChecksCross = (() => {
       const r = run(project, {checks: request.checks});
       return {raw: r.list, notes: r.notes};
     }});
-  nav?.ready?.(h => { if (K()) attach(h); });
   return Object.freeze({run, fromCross, intentSource, projected, badgeAt, attach, versionsOf});
 })();
