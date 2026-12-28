@@ -27,7 +27,7 @@ async function lazyConnectivity(browser) {
     });
     assert.equal(first.error, undefined, "asking for a board's connectivity before the solver has loaded does not throw");
     await page.waitForFunction(() => !!globalThis.WaffleConnectivity, null, {timeout: 15000});
-    await page.waitForFunction(() => Array.isArray(WaffleNavHost.connections?.()?.airwires), null, {timeout: 15000});
+    assert.ok(Array.isArray((await page.evaluate(() => WaffleNavHost.readConnections()))?.airwires), "the board has its connectivity once the solver has loaded");
     assert.deepEqual(errors, [], "drawing a board before the solver has loaded throws nothing");
     console.log("PASS lazy connectivity: a board added to an open project draws, loads the solver and then has its connectivity");
   } finally { await page.close(); }

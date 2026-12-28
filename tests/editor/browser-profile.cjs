@@ -47,7 +47,8 @@ require("../support/async-suite.cjs")(async () => {
       // Sampling slows the workers down, so nobody samples them unasked.
       assert.deepEqual([move.workers, (await readTrace(move.file, e => /^Profile/.test(e.name))).length], [[], 0], move.text);
     }
-    { // Copper that lands is an edit of its own, and stands under the edit it was solved for, with the check it needs.
+    { // Copper that lands is an edit of its own, and stands under the edit it was solved for. It starts no design rule
+      // check: the edit's own goes on with what depends on the copper, so one edit starts it once here too.
       await run("pour", () => {
         const H = WaffleNavHost, d = H.doc(), xs = d.outline.map(p => p[0]), ys = d.outline.map(p => p[1]), [a, b, c, e] = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
         const net = d.items.filter(i => i.kind === "part").flatMap(i => Object.values(i.pinNets || {})).find(Boolean);
@@ -57,7 +58,10 @@ require("../support/async-suite.cjs")(async () => {
       const moved = await run("move by copper", () => { const H = WaffleNavHost, part = H.doc().items.find(i => i.kind === "part"); H.edit(() => { part.x += 1; }, "Move", [part]); });
       const up = s => moved.spans.find(other => other.id === s?.parent), landed = moved.spans.find(s => s.type === "edit" && s.name === "pours");
       assert.deepEqual([landed, up(landed), up(up(landed))].map(s => s && [s.type, s.name]), [["edit", "pours"], ["check", "refill"], ["edit", ""]], moved.text);
-      assert.ok(moved.spans.some(s => s.type === "check" && s.name === "drc" && up(s) === landed), moved.text);
+      assert.deepEqual(["drc check drc", "drc check drc-shorts"].map(what => moved.count(what)), [1, 1], moved.text);
+      const drc = moved.spans.filter(s => s.type === "check" && s.name.startsWith("drc")), asked = moved.spans.filter(s => s.type === "request" && s.owner === "drc");
+      assert.deepEqual(drc.map(s => up(s)?.type), ["edit", "edit"], moved.text); assert.ok(!drc.some(s => up(s) === landed), moved.text);
+      assert.ok(asked.length >= 1 && asked.length <= 2, "what does not depend on the copper, then what does: " + moved.text);
     }
     { // Two in one task: the check is for the edit, not for the command after it. And a frame that nobody asked for
       // by name, in the page's own time, does not take over the one that shows the edit.

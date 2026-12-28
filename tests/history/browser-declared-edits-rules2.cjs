@@ -147,9 +147,9 @@ async function routing(browser) {
       await page.waitForFunction(n => WaffleNavHost.doc().items.length > n, n);
     });
     // A route suggestion (computed here, as the worker does it) is accepted as copper.
-    await step(page, "accept a route suggestion", () => page.evaluate(() => {
+    await step(page, "accept a route suggestion", () => page.evaluate(async () => {
       const h = WaffleNavHost; h.setTool("route");
-      const S = WaffleRouteSuggest._state, w = h.connections().airwires.find(w => w.net === "A1");
+      const S = WaffleRouteSuggest._state, w = (await h.readConnections()).airwires.find(w => w.net === "A1");
       const q = {net: w.net, from: w.from, to: w.to, fromLayer: "Top"};
       S.result = WaffleRouteSuggest.suggestFor(h.doc(), h.defs(), q, {project: h.project(), revision: h.revision()});
       S.query = {...q, doc: h.doc(), rev: h.revision()}; S.index = 0; S.key = "driver";

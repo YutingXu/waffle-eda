@@ -498,10 +498,10 @@ globalThis.WaffleMessages = (() => {
     thead.addEventListener("dblclick", e => {const g = e.target.closest?.(".msg-col-grip"); if (g) {e.stopPropagation(); autoFit(g.dataset.col);}});
     thead.addEventListener("click", e => {if (e.target.closest?.(".msg-col-grip")) e.stopPropagation();}, true);
     thead.addEventListener("contextmenu", e => {e.preventDefault(); e.stopPropagation(); columnMenu(e.target.closest?.("th") || thead.querySelector("th"));});
-    const foot = el("footer", null, "msg-foot"), summary = el("span"), hint = el("span", "Double-click a message to locate it.", "msg-hint");
-    summary.setAttribute("role", "status"); foot.append(summary, hint);
+    const foot = el("footer", null, "msg-foot"), line = el("span", null, "ui-status-line"), summary = el("span", null, "ui-status-text"), hint = el("span", "Double-click a message to locate it.", "msg-hint");
+    line.setAttribute("role", "status"); line.append(summary); foot.append(line, hint);
     panel.append(grip, head, grid, foot);
-    ui = {head, context, toggles, search, locateButton, rerun, options, extra, tbody, grid, summary, sorters, rows:[], tab, chip, chips, clearButton, hint, more, exportMenu, hr, colgroup, cols};
+    ui = {head, context, toggles, search, locateButton, rerun, options, extra, tbody, grid, line, summary, sorters, rows:[], tab, chip, chips, clearButton, hint, more, exportMenu, hr, colgroup, cols};
     layoutColumns();
     // Narrow docks: the table becomes a two-line list, and the header wraps with its actions in ⋯.
     if (typeof ResizeObserver === "function") new ResizeObserver(() => fit()).observe(panel);
@@ -767,7 +767,7 @@ globalThis.WaffleMessages = (() => {
     for (const [v, b] of Object.entries(ui.tab)) {b.setAttribute("aria-selected", String(state.view === v)); b.tabIndex = state.view === v ? 0 : -1; b.hidden = !K();}
     if (K()) {ui.grid.setAttribute("role", "tabpanel"); ui.grid.setAttribute("aria-labelledby", "msg-tab-" + state.view);}
     // The live Problems list changes with every edit: its count is not announced each time (Log's is).
-    ui.summary.setAttribute("aria-live", problems && !status ? "off" : "polite");
+    ui.line.setAttribute("aria-live", problems && !status ? "off" : "polite");
     ui.chips.hidden = !problems;
     for (const [k, b] of Object.entries(ui.chip)) b.setAttribute("aria-pressed", String(k === "fab" ? state.fab : k === "waived" ? state.waived : state.domain === k));
     ui.clearButton.hidden = problems;
@@ -949,6 +949,15 @@ globalThis.WaffleMessages = (() => {
     }
     return store;
   }
+  // A job that runs for what the panel shows (a WaffleJobHost handle): its progress and Cancel, in the place of the counts.
+  function follow(job, words) {
+    if (!panel) return;
+    globalThis.WaffleLazy.need("WaffleUIKit").then(kit => {
+      kit.jobProgress(ui.line, job, words);
+      const ended = () => render();   // (whoever started the job reports how it ended)
+      job.done.then(ended, ended);
+    }, error => state.ctx?.info?.(error.message));
+  }
   // Replace one group's rows and repaint, keeping the title, buttons, filters and focus.
   function update(group, list, {animate = true} = {}) {
     const reuseKeys = animate && panel && !panel.hidden && !state.query && globalThis.WaffleMotionUI?.enabled();
@@ -1053,7 +1062,7 @@ globalThis.WaffleMessages = (() => {
     panel.hidden = true;
   }
   const isOpen = () => !!panel && !panel.hidden;
-  return {CLASSES, LABEL, show, open, close:hide, isOpen, clear, set, update, focusWhere, reveal, revealProblem, messages, summarize, filter, sort, toCSV, toHTML, toReport, locate,
+  return {CLASSES, LABEL, show, follow, open, close:hide, isOpen, clear, set, update, focusWhere, reveal, revealProblem, messages, summarize, filter, sort, toCSV, toHTML, toReport, locate,
     problems:() => problemRows(), detail:() => state.detail,
     // The rows the list shows, in order: a painted row's data-no numbers this view (Problems or Log).
     shownRows:() => ui?.rows || [],

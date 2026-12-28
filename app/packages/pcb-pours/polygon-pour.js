@@ -11796,6 +11796,7 @@ globalThis.WafflePolygonPour=(()=>{
     bindDragPause();
     if(typeof live.offMoveEnd==="function")live.offMoveEnd();
     const offMoveEnd=host.on?.("move-end",()=>{
+      wakeSettle();
       // (A drop that changed the board has a refill coming, which looks at what was worked out ahead.)
       if(live.host===host&&specState.handle&&revisionOf(host)===specState.baseRev)cancelDragSpec("move-end",true);
     });
@@ -11990,6 +11991,14 @@ globalThis.WafflePolygonPour=(()=>{
     return turned.promise;
   }
   function wakeSettle(){const t=turned;turned=null;t?.resolve();}
+  // Whether a refill of the board is on its way: its poured copper may be replaced without another edit. A drag puts it off.
+  function owesCopper(doc){
+    const H=live.host;
+    return !!H&&H.project?.()?.documents?.includes(doc)===true&&
+      (refillPending(doc)||pooled?.whole===doc||liveEnabled()&&H.doc?.()===doc&&!!H.drag?.()?.before&&!refilled(H,doc,revisionOf(H)))&&
+      (doc.items||[]).some(i=>i.kind==="polygon");
+  }
+  async function copperSettled(doc){while(owesCopper(doc))await nextTurn();}
   function fillProgress(doc,p){for(const f of [...following])f(doc,p);}
   // fn({done, total}) for every pour filled on `doc` (null: on any board); returns the end of it.
   function onFill(doc,fn){
@@ -13027,7 +13036,7 @@ globalThis.WafflePolygonPour=(()=>{
       useWorker(v){tiles.useWorker=v;},enable(v){tiles.off=!v;if(!v)forgetTilePreview();},reset:tileReset}),
     displayPours,large,noteView,poolSize(n){POOL_SIZE.n=Math.max(0,Math.floor(+n||0));return POOL_SIZE.n||POOL_WORKERS;},
     live:Object.freeze({attach:attachLive,prepare:prepareLiveCopper,readStored,mode:liveMode,setMode:setLiveMode,schedule:()=>schedule(true),get running(){return live.running;},get busy(){return !!live.host&&refillDocs().some(refillPending);},get last(){return live.last;},usePool(v){if(v!=null)LIVE.pool=!!v;return LIVE.pool;},
-      useWorker(v){live.remoteEnabled=!!v;if(!v){cancelDragSpec("worker",false);live.client?.close();}},pendingSave,
+      useWorker(v){live.remoteEnabled=!!v;if(!v){cancelDragSpec("worker",false);live.client?.close();}},pendingSave,owes:owesCopper,settled:copperSettled,
       speculativeStats(){return {...specStats,active:!!specState.handle,hasBoardRef:!!specState.board};},
       reset(){known.clear();stateMemo=new WeakMap();pageSigning=null;ruleLoadFailures.clear();sourcePreparation=new WeakMap();unbindDragPause();if(typeof live.offMoveEnd==="function")live.offMoveEnd();live.offMoveEnd=null;cancelDragSpec("reset",false);resetSpecStats();live.offPower?.();live.client?.close();live.client=null;live.saving=null;live.folderWait?.off?.();live.folderWait=null;live.withheld=null;live.offPower=null;if(live.host)WaffleFollow.cancel("refill");live.unplanned=false;live.host=live.running=live.edited=live.asked=live.inputs=live.last=live.cache=live.mode=null;tileReset();}}),
     // Exact reuse of unchanged pours (Repour All, live and parallel repours): stats, on/off, clear; journal(j) for tests.

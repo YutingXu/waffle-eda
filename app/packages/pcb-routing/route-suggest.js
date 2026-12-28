@@ -31,7 +31,7 @@ globalThis.WaffleRouteSuggest = (() => {
   // State: the current query key, the result (alternatives), the chosen one, the remaining part
   // after partial accepts, and the accept flash.
   const S = {key: "", dismissed: "", query: null, result: null, index: 0, pinned: false, seq: 0, wantSeq: 0, timer: 0, trigger: 0,
-    lat: [], firstPaint: new Map(), flash: null, lastPointer: null, aw: null,
+    lat: [], firstPaint: new Map(), flash: null, lastPointer: null, aw: null, waiting: null,
     worker: null, workerState: "none", sentDefs: new Map(), sentStamp: null, pending: 0, left: 0, leftTimer: 0, installed: false, mainMs: []};
   const enabled = () => pref(PREFS.on, true) !== false;
   const efficient = () => !!globalThis.WafflePower?.efficient?.();
@@ -147,13 +147,12 @@ globalThis.WaffleRouteSuggest = (() => {
   }
 
   // ------------------------------------------------------------------ connections
+  // The board's airwires, indexed; null until its connections are read (whenWired).
   function airwires() {
-    const H = host(), stamp = boardStamp();
+    const stamp = boardStamp();
     if (sameBoard(S.aw)) return S.aw;
-    let res = null;
-    try { res = H.view?.()?.boardConnectivity?.(stamp.doc, H.defs(), globalThis.WaffleJournal) || H.connections?.(); }
-    catch { /* connectivity might not be available yet */ }
-    const list = res?.airwires || [];
+    const list = host().connections()?.airwires;
+    if (!list) return null;
     if (S.aw?.list === list) return Object.assign(S.aw, stamp);
     const grid = new Map();
     list.forEach((w, k) => {
@@ -162,6 +161,12 @@ globalThis.WaffleRouteSuggest = (() => {
       for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) { const key = x * 100003 + y; let l = grid.get(key); if (!l) grid.set(key, l = []); l.push(k); }
     });
     S.aw = {...stamp, list, grid}; return S.aw;
+  }
+  // Runs again() once the board's connections are read: the ratsnest's pass, or one that runs beside the editor's work.
+  function whenWired(again) {
+    const waiting = S.waiting = {};
+    host().readConnections().then(() => { if (S.waiting === waiting) { S.waiting = null; again(); } },
+      error => { if (S.waiting === waiting) { S.waiting = null; host()?.info?.(error.message); } });
   }
   function segD(p, a, b) { const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy; let t = L ? ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / L : 0; t = Math.max(0, Math.min(1, t)); return Math.hypot(a[0] + dx * t - p[0], a[1] + dy * t - p[1]); }
   function airwireAt(p, tol) {
@@ -207,6 +212,8 @@ globalThis.WaffleRouteSuggest = (() => {
   function probe(p) {
     S.lastPointer = p;
     if (!enabled() || !routeTool() || !onscreen() || efficient()) { if (S.result || S.key) clear(); return; }
+    if (S.query && !sameBoard(S.query)) clear();
+    if (!airwires()) { if (!S.waiting) whenWired(() => probe(S.lastPointer)); return; }
     const H = host(), v = H.view?.();
     let want = null;
     const an = sessionAnchor();
@@ -223,7 +230,6 @@ globalThis.WaffleRouteSuggest = (() => {
         want = {key: "a|" + w.net + "|" + from.map(x => x.toFixed(4)) + "|" + to.map(x => x.toFixed(4)) + "|" + layer, net: w.net, from, to, fromLayer: layer};
       }
     }
-    if (S.query && !sameBoard(S.query)) clear();
     if (!want) { if (!S.pinned && S.key) clear(); return; }
     if (want.key === S.key || connKey(want) === S.dismissed) return;
     cancelRequest();
@@ -612,6 +618,7 @@ globalThis.WaffleRouteSuggest = (() => {
   // Keep going: the unrouted connection nearest the accepted end.
   function nextNear(p) {
     if (!enabled() || !routeTool() || !onscreen() || efficient()) return;
+    if (!airwires()) { const stamp = boardStamp(); whenWired(() => { if (sameBoard(stamp)) nextNear(p); }); return; }
     const {list} = airwires(); let best = null, bd = 15;
     for (const w of list) for (const [a, b] of [[w.from, w.to], [w.to, w.from]]) { const d = dist(a, p); if (d < bd) { bd = d; best = {w, from: a, to: b}; } }
     if (!best) { host()?.info?.("No unrouted connection nearby."); return; }

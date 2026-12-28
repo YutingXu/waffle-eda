@@ -225,9 +225,9 @@ try {
   const inspect = WaffleConnectivity.inspect, savedW = WaffleDRCWaivers, savedP = WaffleDRCPours;
   WaffleConnectivity.inspect = () => { inspects++; return {shorts:[], airwires:[], ties:[]}; };
   // The manufacturing check reads poured copper as Manual DRC does.
-  WaffleDRCPours = {...savedP, verify(doc, lib, set, options) {
+  WaffleDRCPours = {...savedP, steps(doc, lib, set, options) {
     passed = options; limits.push(options.limit); assert.equal(options.checkMode, "all");
-    return savedP.verify(doc, lib, set, options);
+    return savedP.steps(doc, lib, set, options);
   }};
   try {
     const host = {connections:null};

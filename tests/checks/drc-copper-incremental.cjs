@@ -9,6 +9,9 @@
 //   - online DRC reads the journal from its own cursor (engine.update, as drc-view.js check() does) and
 //     must equal a full check of the same types (WaffleRules.drc), every field (shorts as in
 //     drc-certs-online.cjs: per sub-board);
+//   - a second engine hears of the edit before its refill, with hint.copper false, as the board worker does while a refill
+//     is owed: what does not read poured copper equals a full check then, the rest is as it was found last (but for
+//     objects that are gone), and once the copper is there all of it equals a full check, with every edit that waited;
 //   - the pour-clearance session reads the journal's change summary from its own cursor (as the pour-drc client does)
 //     and must equal WaffleDRCPours.verify(): the same violations, every field, in the same order.
 // Reports how each kind of edit reached the engines. SEEDS=n adds seeds; --quick runs fewer steps.
@@ -17,7 +20,7 @@ const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 const P = require("../support/app-source-paths.cjs");
 for (const m of ["model", "net-ties", "parts", "nav-common", "spatial", "board-shape", "stackup", "pcb-pours", "pcb-appearance", "altium-rules", "pcb-draw", "component-classes", "net-intent", "signals",
-  "rules", "viastack", "polygon-pour", "connectivity", "connectivity-live", "drc", "drc-pours", "drc-findings", "checks", "drc-view", "undo-store"]) require(P.appFile(m + ".js"));
+  "rules", "viastack", "polygon-pour", "connectivity", "connectivity-live", "drc", "drc-pours", "drc-findings", "checks", "drc-view", "undo-store", "via-fence", "si", "return-path", "ipc2152", "net-intent-index", "erc", "z-clearance", "creepage"]) require(P.appFile(m + ".js"));
 require("../support/drc-geometry.cjs");
 require("../pcb/dense-board.js");
 const A = Waffle, R = WaffleRules, V = WaffleDRCView, U = WaffleUndoStore, J = WaffleJournal, PP = WafflePolygonPour, DP = WaffleDRCPours;
@@ -55,6 +58,8 @@ function board(n) {
   for (let j = 0; j < 4; j++) polys.push([j % 2 ? "Top" : "Bottom", "N" + j, rect(3 + j * w / 4, 3, w / 4 * (j + 1) - 2, h / 4)]);
   polys.forEach(([layer, net, o], j) => d.items.push({...PP.make(o, {layer, net, pourIndex: j, removeDeadCopper: j % 3 === 0, ...(j === 1 || j === 4 ? {clearance: .1} : {})}), id: "poly" + j}));
   const p = A.project("Copper"); p.documents = [d]; p.library = [...defs.values()];
+  p.signals = {version: 1, signals: [], tags: [{name: "HV", params: {voltage: 60}}], nets: {VCC: {tags: ["HV"]}, N9: {tags: ["HV"]}}};
+  WaffleSignals.attach(p);
   return p;
 }
 // The editor keeps one definition index while the library is unchanged (editor.js syncDefinitionIndex).
@@ -106,7 +111,8 @@ function ops(docOf) {
   ];
 }
 
-const how = new Map(), seenTypes = new Set();
+const ANY = {languageVersion: 1, source: "object"}, POURED = [{type: "zClearance", gap: 1.65, pours: true}, {type: "returnPathVia", distance: 1}, {type: "returnPath", distance: 1}, {type: "currentCapacity", current: 3}, {type: "creepage"}];
+const how = new Map(), seenTypes = new Set(), seenPoured = new Set();
 function note(engine, kind, mode, ms) {
   const k = engine + " " + kind;
   let h = how.get(k); if (!h) how.set(k, h = {modes: {}, ms: []});
@@ -115,6 +121,8 @@ function note(engine, kind, mode, ms) {
 function run(label, project, {seed, steps}) {
   const ed = editor(project), docOf = e => e.project.documents[0], list = ops(docOf), r = rng(seed);
   let rules = R.kit.migrate(R.defaults());
+  if (seed === 1 || seed === 4) rules = {...rules, list: [...rules.list.filter(x => x.type !== "creepage"), ...POURED.map((x, k) => ({id: "poured" + k, name: "Poured " + k, enabled: true, priority: 1, scope: ANY, ...(R.types[x.type].two && {scope2: ANY}),
+    ...Object.fromEntries(R.types[x.type].fields.filter(f => !f.optional && f.def !== undefined).map(f => [f.key, f.def])), ...x}))]};
   // The engines, as the editor's clients read the journal: online DRC from its own cursor, the pour session from its own.
   let E = V.online(), S = DP.session(), at = null, doc = docOf(ed);
   refill(ed, doc);
@@ -124,6 +132,22 @@ function run(label, project, {seed, steps}) {
   const boardOf = (d, seq) => { const b = seed % 2 ? null : E.board(d, seq); assert.equal(!b, seed % 2 === 1); assert.equal(E.board(d, seq + 1), null, "no objects for a position the engine is not at"); return b && seed === 6 ? less(b) : b; };
   const versionKey = v => v ? [v.floor, v.outer, v.project, v.parameters, v.library].join("/") : null;
   let found = {drc: 0, pours: 0, shorts: 0};
+  // The engine that is asked before the refill too. Two of the boards have rules of each kind that reads poured copper.
+  const E2 = V.online({shorts: false}); let at2 = null, last2 = [];
+  const pass2 = (kind, step, later) => {
+    const doc = docOf(ed), defs = defsOf(ed.project), ch = J.changed(doc, at2), v = J.documentVersions(doc, ed.project, true);
+    const res = E2.update(doc, defs, rules, {from: at2, to: ch.seq, ids: at2 == null ? null : ch.ids, items: at2 == null ? null : ch.items, ...(later ? {copper: false} : null),
+      outer: [v.floor, v.outer, v.project, v.parameters, v.library].join("/"), library: v.library, pours: v.pours, floor: v.floor, project: ed.project, journal: J});
+    at2 = ch.seq;
+    const types = E2.types(), poured = new Set(R.rulesReadingPours(rules.list, types).keys()), now = types.filter(t => !later || !poured.has(t));
+    const same = (have, want, what) => assert.deepEqual(have.map(key).sort(), want.map(key).sort(), label + " seed " + seed + " step " + step + " (" + kind + ", " + res.mode + (res.why ? " " + res.why : "") + "): " + what);
+    same(res.violations.filter(x => now.includes(x.type)), R.drc(doc, defs, rules, {types: now, limit: 5000, project: ed.project}).violations, later ? "the checks that do not read poured copper" : "all checks, after the refill");
+    const ids = new Set(doc.items.map(i => i.id)), here = x => [x.id, x.otherId].every(id => id == null || ids.has(id));
+    if (later) same(res.violations.filter(x => poured.has(x.type)), last2.filter(x => poured.has(x.type) && here(x)), "the findings that wait for the copper are the last ones");
+    note(later ? "before the refill" : "after it", kind, res.mode, res.ms);
+    last2 = res.violations;
+    if (!later) for (const x of last2) if (poured.has(x.type)) seenPoured.add(x.type);
+  };
   const check = (step, kind) => {
     doc = docOf(ed);
     const defs = defsOf(ed.project), ch = J.changed(doc, at), v = J.documentVersions(doc, ed.project, true);
@@ -159,6 +183,7 @@ function run(label, project, {seed, steps}) {
     for (const x of res.violations) seenTypes.add(x.type);
   };
   check(0, "open");
+  pass2("open", 0, seed % 3 === 0); pass2("open", 0, false);
   for (let s = 1; s <= steps; s++) {
     // Sometimes the pour session is running when the edit lands (the refill of the last edit, an idle
     // slice): it finishes on the board as it was when it started, and the next run continues from there.
@@ -170,7 +195,11 @@ function run(label, project, {seed, steps}) {
     }
     let kind, guard = 0;
     do kind = pick(r, list); while (!kind[1](ed, r) && ++guard < 20);
+    // (A second edit can come before the refill of the first, and some have none.)
+    if (r() < .85) pass2(kind[0], s, true);
+    if (r() < .3) { let more; do more = pick(r, list); while (!more[1](ed, r)); pass2(more[0], s, true); }
     refill(ed, docOf(ed));
+    pass2(kind[0], s, false);
     if (running) { let x = running.next(); while (!x.done) x = running.next(); }
     check(s, kind[0] + (running ? " (during a run)" : ""));
   }
@@ -194,5 +223,7 @@ for (const [kind, h] of [...how].sort()) {
   const ms = h.ms.sort((a, b) => a - b), med = ms.length ? ms[ms.length >> 1].toFixed(1) : "-";
   console.log("  " + kind.padEnd(36) + JSON.stringify(h.modes).padEnd(40) + " median " + med + " ms");
 }
+assert.ok(seenPoured.size >= 4, "findings that waited for the copper: " + [...seenPoured]);
+console.log("types that waited for the copper: " + [...seenPoured].sort().join(", "));
 console.log("online DRC types seen: " + [...seenTypes].sort().join(", "));
 console.log(passed + " incremental copper tests passed");

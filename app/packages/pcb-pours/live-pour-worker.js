@@ -12,6 +12,8 @@
   // value as it was. Each reader (the compiled rules, query indexes, signals, online DRC, the pour
   // checker) keeps its own position in it.
   const history = [], KEEP = 2048;
+  // The messages after which the next design rule check reads the whole board again.
+  const REBUILDS = new Set(["reset", "definitions", "project", "fields"]);
   let position = 0, floor = 0, wasPos = 0, versions = null, docMeta = new WeakMap(), slotMeta = [], projectVer = 0, paramsVer = 0, libVer = 0, outerVer = 0;
   // The board's rows are packed (WafflePackedBoard), in this worker and in the design rule worker, which
   // shares this file. tables: what holds them. open: the plain row that sliced data is being added to, not
@@ -651,10 +653,13 @@
           G.WafflePolygonPour?._internal?.mirrorBoard?.(doc, mirrorSignatures ??= new WeakMap());
           running = m.id;
           G.postMessage({type:"started", id:m.id});
-          const result = await G.WaffleDRCWorker.check(project,doc,defs,{...m,from:changesFrom},{ids,items,was,reader:journal},() => cancelled.has(m.id));
+          // What waits does not start from this check: another kind of check is next, or more than items and copper changed.
+          // (With nothing waiting yet, the check of the edit that overtook this one is still on its way.)
+          const wasted = () => (queue.find(q => q.type === "drc" && !cancelled.has(q.id))?.operation ?? "online") !== "online" || queue.some(q => REBUILDS.has(q.type));
+          const result = await G.WaffleDRCWorker.check(project,doc,defs,{...m,from:changesFrom,tell:value => G.postMessage({type:"progress", id:m.id, value})},{ids,items,was,reader:journal},() => cancelled.has(m.id),wasted);
           running = 0;
-          // Online and batch checks advance the engine to this revision.
-          if (m.operation === "online" || m.operation === "batch") {ids.clear(); changesFrom = null; wasPos = position;}
+          // Online and batch checks advance the engine to this revision, unless they stopped before it (null).
+          if (result && (m.operation === "online" || m.operation === "batch")) {ids.clear(); changesFrom = null; wasPos = position;}
           // An editor that reads finding tables (m.tables) gets the lists as tables, their streams transferred.
           if (!cancelled.delete(m.id)) G.postMessage({type:"result",id:m.id,result,signed:G.WaffleLayers.signed.pairs()}, m.tables && G.WaffleFindingTable ? G.WaffleFindingTable.pack(result) : []);
         } else if (m.type === "refill") {

@@ -91,7 +91,7 @@ assert.equal(PCB.readDefinition(new Map([[saved.id,changedSaved],[source.id,sour
   const board = {...doc,items:[...doc.items,track]};
   // DFM and the mask film read one stated policy, openings at the land (with none, DFM opens masks by the
   // export's default expansion), so the corrected and the authored footprints are compared as plotted.
-  const DFM = WaffleDFM, Fab = WaffleFabOutputs, cache = DFM.createCache(), plotted = {maskExpansion:0,overrideExpansions:true};
+  const DFM = WaffleDFM, Fab = WaffleFabOutputs, plotted = {maskExpansion:0,overrideExpansions:true};
   const authored = def => points(def.footprint.pads[0].poly.map(q => A.world(A.world(q,def.footprint.pads[0]),part)));
   for (const [library, expected, overlap] of [
     [[saved,source],reflected,true],
@@ -101,9 +101,9 @@ assert.equal(PCB.readDefinition(new Map([[saved.id,changedSaved],[source.id,sour
   ]) {
     const snapshot = {...project,library,documents:project.documents.map(d => d === doc ? board : d)};
     const before = JSON.stringify(snapshot), lookup = new Map(library.map(d => [d.id,d]));
-    const check = DFM.run(board,lookup,{maskToTrace:.03},{checks:["maskTrace"],cache,project:snapshot,maskPolicies:[{...WaffleMaskOpenings.DEFAULTS,...plotted}]});
+    const check = DFM.run(board,lookup,{maskToTrace:.03},{checks:["maskTrace"],project:snapshot,maskPolicies:[{...WaffleMaskOpenings.DEFAULTS,...plotted}]});
     assert.deepEqual(check.issues.map(i => [i.id,i.maskSide,i.actual]),overlap ? [[track.id,"bottom",0]] : [],
-      "DFM checks the corrected first mask and invalidates its cached footprint on fallback or replacement");
+      "DFM checks the corrected first mask, and the authored one on fallback or replacement");
     const output = Fab.analyse(snapshot,board,{pourFill:"stored",pourCheck:false});
     const flash = output.layers.get("Bottom mask").find(f => f.pad?.shape === "custom");
     const aperture = Fab.plotPad(flash,plotted);

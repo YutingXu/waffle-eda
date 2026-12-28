@@ -99,6 +99,18 @@ require("../support/async-suite.cjs")(async () => {
   await null; await null;
   assert.ok(repaints>0,"the view draws again once the sliced pass is here");
   live.onRepaint(null);
+  // It does not load: that is told once, and the board has no connection lines. No pass takes its place in one task.
+  const told = [], failing = WaffleCanvas.create({getContext:()=>({})}), diagnostics = globalThis.WaffleDiagnostics;
+  WaffleLazy.need = async name => {needs.push(name);throw Error("not there");};
+  globalThis.WaffleDiagnostics = {...diagnostics,failed:error=>told.push(error.message)};
+  repaints = 0; needs.length = 0;
+  failing.onRepaint(()=>repaints++);
+  assert.equal(failing.internals().airwireConnectivity(big,defs),null);
+  await null; await null; await null;
+  assert.equal(failing.internals().airwireConnectivity(big,defs),null);
+  assert.deepEqual([needs,told,repaints>0,page.jobs.size,inspected],[["WaffleConnectivityLive"],["not there"],true,0,0]);
+  failing.onRepaint(null);
+  globalThis.WaffleDiagnostics = diagnostics;
   console.log("PASS a dense board waits for the sliced connectivity pass instead of reading the whole board in one task");
 });
 

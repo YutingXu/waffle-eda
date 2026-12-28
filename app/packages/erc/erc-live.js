@@ -205,9 +205,11 @@ globalThis.WaffleERCLive = (() => {
 
   // Its part of Check Design: Compile, at the configured severity.
   async function check(ctx) {
-    await G.WaffleLazy.need(["WaffleERCUI", "WaffleMessages"]);
-    if (!ctx.isCurrent()) return;
-    try { await G.WaffleERCUI.compile(ctx); } catch (e) { if (ctx.isCurrent()) ctx.info?.(e.message); }
+    try {
+      await G.WaffleLazy.need(["WaffleERCUI", "WaffleMessages"]);
+      if (!ctx.isCurrent()) return;
+      await G.WaffleERCUI.compile(ctx);
+    } catch (e) { if (ctx.isCurrent()) { ctx.info?.(e.message); return {unavailable: true}; } }
   }
 
   K.engine({id: "erc", domain: "schematic", attach, check, state: () => live.result, preferences, preference});

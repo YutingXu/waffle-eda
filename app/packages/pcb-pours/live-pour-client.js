@@ -5,8 +5,8 @@ if (!globalThis.WaffleI18n && typeof require === "function") require("../../shel
 // sends bounded messages; an ordinary edit sends only changed rows, in document order.
 globalThis.WaffleLivePourClient = (() => {
   const ROWS = 64, SLICE_MS = 4, IDLE_MS = 30000, TIMEOUT_MS = 120000;
-  // A DRC request waits behind any rule pass already running on the mirror, which cannot be
-  // interrupted. A full Manual DRC of the largest boards takes seconds, so only a hung worker
+  // A DRC request waits behind the rule pass already running on the mirror, which ends at its next step once it is
+  // cancelled. A full Manual DRC of the largest boards takes seconds, so only a hung worker
   // reaches these limits. The certificate store is idle work and may take longer.
   const DRC_TIMEOUT_MS = {online:90000, extra:90000, batch:180000, report:180000, certificates:300000};
   // A request the board's edit overtook. It is expected, many times a second while editing, and nothing
@@ -87,10 +87,10 @@ globalThis.WaffleLivePourClient = (() => {
     // Command macros receive read-only proxies. Project those to plain records one bounded
     // message at a time; editor documents already support native structured cloning.
     const post = data => worker.postMessage(copy ? copy(data) : data);
-    function ask(data, command, still, drive, onPost) {
+    function ask(data, command, still, drive, onPost, progress) {
       return new Promise((resolve, reject) => {
         const span = globalThis.WaffleDiagnostics?.performance?.queue(data.type === "drc" ? "drc" : "pours", "request");
-        const request = {id:++sequence, command, resolve, reject, rows:[], runs:new Map(), bytes:0, receive:0, span};
+        const request = {id:++sequence, command, resolve, reject, rows:[], runs:new Map(), bytes:0, receive:0, span, progress};
         active = request;
         if (specActive) cancelSpeculate();
         drive(request.id).then(() => {
@@ -269,6 +269,7 @@ globalThis.WaffleLivePourClient = (() => {
         const t = performance.now();
         WaffleLayers.signed.take(data.signed, true); // (what the worker found out of the copper of an earlier build)
         if (data.type === "started") heard(request.command);
+        else if (data.type === "progress") request.progress?.(data.value);
         else if (applyChunk(request, data)) { /* assembled */ }
         else if (isSpec) {
           if (data.skipped || (request.still && !request.still())) finishSpec(request, null, null);
@@ -388,7 +389,7 @@ globalThis.WaffleLivePourClient = (() => {
       const items = boardEdits(doc, journal, previous);
       return items && Object.assign(items, plan);
     }
-    async function send(doc, defs, project, journal, still, command) {
+    async function send(doc, defs, project, journal, still, command, progress) {
       if (!still()) throw moved();
       const start = performance.now();
       const versions = versionsFor(project, journal), v = versions.find(([d]) => d === doc)?.[1];
@@ -495,7 +496,7 @@ globalThis.WaffleLivePourClient = (() => {
         mirror = {doc,defs,project,ids,versions,seq:v?.seq,pours,pourRows:pours?.slice(),pourRuns,pourVersion:v?.pours,signatures,unverified,stamp:doc.sourcePourSignature,encKey:prevEncKey};
       }, () => {
         if (mirror) mirror.encKey = encKey;
-      });
+      }, progress);
       return {...result, transport:{...stats, receive:result.receive}};
     }
     function accept(r, doc, defs, project, journal) {
@@ -514,8 +515,9 @@ globalThis.WaffleLivePourClient = (() => {
     const refill = (doc, defs, project, journal, known, failed, still, probe) =>
       call(doc,defs,project,journal,still,{type:"refill",known:[...known],failed,probe});
     // (tables: the reply's findings come as finding tables, which this thread reads)
-    const check = (doc, defs, project, journal, still, options) =>
-      call(doc,defs,project,journal,still,{type:"drc",tables:true,...options});
+    // progress(value) hears how far a check is, from one that tells it.
+    const check = (doc, defs, project, journal, still, {progress, ...options}) =>
+      call(doc,defs,project,journal,still,{type:"drc",tables:true,...options},progress);
     // A command of the user is a reason to try again what was given up.
     const again = () => lasting.retry();
     return {refill, check, accept, cancel, release, close, again, speculate, cancelSpeculate, canSpeculate, versionsFor, sameVersions, running: () => !!worker};
@@ -568,13 +570,24 @@ globalThis.WaffleLivePourClient = (() => {
     return {run:lasting.run, clear() {worker?.postMessage({op:"clear"});}, close() {lasting.close(moved());},
       get running() {return !!worker;}, get waiting() {return waits.size;}, get failed() {return lasting.state === "failed";}};
   }
-  async function check(doc, defs, project, still, {copy,keep,retried,...options}, session) {
+  // drag (optional): {on(), over()}, whether objects are dragged now, and a promise of the end of it. A drag moves them in the
+  // document itself and no journal says so: a board copied then would hold them where they were never left. So it is
+  // copied with nothing in the hand, and from the start when a drag began meanwhile.
+  async function check(doc, defs, project, still, {copy,keep,retried,drag,...options}, session) {
     const client = session?.worker ?? create(() => WaffleWorkerPool.packaged("WaffleDRCWorkerSource", engineText), copy, keep, {...DRC,retried});
     if (session) session.worker = client;
     const preferences = Object.fromEntries(Object.values(WaffleRules.OPT_IN).map(key =>
       [key,globalThis.WafflePref?.get?.(key,false) === true]));
-    try {return await client.check(doc,defs,project,globalThis.WaffleJournal,still,{...options,preferences});}
-    finally {if (!session) client.close();}
+    try {
+      for (;;) {
+        let began = false;
+        const copying = () => still() && !(began = !!drag?.on());
+        try {return await client.check(doc,defs,project,globalThis.WaffleJournal,copying,{...options,preferences});}
+        catch (error) {if (!began || !error.cancelled) throw error;}   // silent: asked again
+        await drag.over();
+        if (!still()) throw moved();
+      }
+    } finally {if (!session) client.close();}
   }
   return Object.freeze({create,check,tiles,versionsFor,sameVersions,REFILL});
 })();

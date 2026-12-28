@@ -269,7 +269,7 @@ async function enclosureCancelEndToEnd() {
     postMessage: G.postMessage, onmessage: G.onmessage,
     WaffleDRCWorker: G.WaffleDRCWorker, WaffleSignals: G.WaffleSignals,
     WaffleDRCOnline: G.WaffleDRCOnline, WaffleDRCFixes: G.WaffleDRCFixes,
-    WaffleRules: G.WaffleRules, WaffleDRC: G.WaffleDRC, WafflePref: G.WafflePref
+    WaffleRules: G.WaffleRules, WafflePref: G.WafflePref
   };
   const seenEnc = [];
   let holdResolve = null, holdCalls = 0;
@@ -278,9 +278,8 @@ async function enclosureCancelEndToEnd() {
     G.WaffleDRCOnline = {create: () => ({update: () => ({complete:true, violations:[]}), seed: () => [], seeded: () => true, wantsStore: () => false})};
     G.WaffleDRCFixes = {EXTRA:{}, extras: () => ({}), checks: () => [], augment() {}};
     G.WaffleRules = {stored: () => ({list:[]}), defaults: () => ({list:[]}), compiled: () => ({}), checkSelected: () => false,
-      kit: {featureTable: () => ({key() {}, prune() {}, of() {}})}};
-    G.WaffleDRC = {
-      batch(doc, defs, rules, opts) {
+      kit: {featureTable: () => ({key() {}, prune() {}, of() {}})},
+      *checkBoardSteps(doc, defs, rules, opts) {
         seenEnc.push({op: opts.enclosure ? "enc" : "none", tris: opts.enclosure?.tris?.length || 0, name: opts.enclosure?.name || null});
         return {violations:[], rules:[], total:0, stats:{}, notes:[]};
       }
