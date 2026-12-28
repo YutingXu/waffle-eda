@@ -36,7 +36,7 @@ async function walk(browser, profile, shots) {
     await page.locator("dialog[open]").getByRole("searchbox").fill("VDD");
     await shot(page, "2-picker", "dialog[open]");
     await page.locator("dialog[open]").getByRole("searchbox").fill("");
-    await pickFirst(await page.evaluate(id => { const i = WaffleNavHost.doc().items.find(x => x.id === id); return "Track · " + i.net; }, ids[1]));
+    await pickFirst(await page.evaluate(id => { const i = WaffleNavHost.doc().items.find(x => x.id === id); return i.net + " Track"; }, ids[1]));
     await page.waitForFunction(() => Object.keys(WaffleNavHost.project().links ?? {}).length === 1);
     await page.evaluate(() => WaffleNavHost.act("undo"));
     assert.equal(await count(), 0, "one Undo removes the new link");
@@ -58,7 +58,7 @@ async function walk(browser, profile, shots) {
     await shot(page, "4-broken-dialog", "dialog[open]");
     await page.locator("dialog[open]").getByRole("button", {name:"Choose replacement…"}).click();
     await page.getByRole("dialog", {name:"Rebind link to", exact:true}).waitFor();
-    await pickFirst(await page.evaluate(id => "Track · " + WaffleNavHost.doc().items.find(x => x.id === id).net, ids[3]));
+    await pickFirst(await page.evaluate(id => WaffleNavHost.doc().items.find(x => x.id === id).net + " Track", ids[3]));
     await links.locator(".ui-row[data-state=broken]").waitFor({state:"detached"});
     await page.evaluate(() => WaffleNavHost.act("undo"));
     await links.locator(".ui-row[data-state=broken]").waitFor();

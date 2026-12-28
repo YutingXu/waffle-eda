@@ -189,7 +189,7 @@ globalThis.WaffleLinksUI = (() => {
   }
 
   // ------------------------------------------------------------------ target picker
-  // Every native record the project can address, with its kind, label and document. A net
+  // Every native record the project can address, with its name, kind and document. A net
   // can be linked through an explicit anchor that keeps a durable address.
   function candidates() {
     const h = host(), project = h.project(), out = [], seen = new Map();
@@ -200,14 +200,25 @@ globalThis.WaffleLinksUI = (() => {
       const nets = new Map();
       for (const item of doc.items) {
         if (id(item.id) && (item.ref || item.name || item.text || item.kind === "via" || item.kind === "track"))
-          add({objectId:item.id, kind:item.kind, label:U.describe({documentId:doc.id, id:item.id}).label, document:doc.name, documentId:doc.id});
+          add({objectId:item.id, kind:item.kind, label:item.ref || item.name || item.text || item.net || kindName(item.kind), document:doc.name, documentId:doc.id, item});
         if (item.net && id(item.id) && !nets.has(item.net)) nets.set(item.net, item.id);
       }
       for (const [net, ownerId] of nets) out.push({anchor:{documentId:doc.id, ownerId, kind:"net"}, kind:"net", label:net, document:doc.name, objectId:"net:" + doc.id + ":" + net});
     }
     for (const q of project.savedQueries ?? []) add({objectId:q.id, kind:"savedQuery", label:q.name, document:"Project"});
-    for (const row of out) row.duplicate = (seen.get(row.objectId) ?? 0) > 1;
+    const twins = new Map(), same = c => [c.documentId, c.kind, c.label].join("\0");
+    for (const row of out) {
+      row.duplicate = (seen.get(row.objectId) ?? 0) > 1;
+      if (row.item) twins.set(same(row), twins.has(same(row)));
+    }
+    for (const row of out) row.twin = !!row.item && twins.get(same(row));
     return out;
+  }
+  // Where an object of a sheet or board is, for a target that shares its name with another: the middle of its points.
+  function position({item}) {
+    const points = item.points ?? [[item.x, item.y]], middle = k => { const all = points.map(p => p[k]); return (Math.min(...all) + Math.max(...all)) / 2; };
+    const at = [middle(0), middle(1)];
+    return at.every(Number.isFinite) && G.Waffle.units.sentence([G.Waffle.units.point(at, 2)], host().units());
   }
   // A picker: search over the targets, a fixed list of eight rows, and the verb that links to the chosen one.
   async function pick(title, verb, {exclude} = {}) {
@@ -232,7 +243,7 @@ globalThis.WaffleLinksUI = (() => {
         if (c.duplicate) meta.append(K.badge("Duplicate identity", "warning"));
         if (c.anchor) meta.append(K.badge("Creates anchor"));
         if (c.unavailable) meta.append(K.badge("Not loaded"));
-        const row = K.row({title:c.label, detail:kindName(c.kind) + " · " + c.document, meta, selected:i === active});
+        const row = K.row({title:c.label, detail:[kindName(c.kind), c.document, c.twin && position(c)].filter(Boolean).join(" · "), meta, selected:i === active});
         if (c.unavailable || c.duplicate) row.setAttribute("aria-disabled", "true");
         row.addEventListener("click", () => { active = i; paint(); });
         row.addEventListener("dblclick", () => { if (!row.hasAttribute("aria-disabled")) dialog.querySelector(".is-primary")?.click(); });

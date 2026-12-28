@@ -55,6 +55,10 @@ function cases(page) {
       const picker = modal("Link to");
       await picker.getByRole("searchbox", {name:"Find target"}).waitFor();
       await picker.locator(".ui-row").first().waitFor();
+      // Two targets of one name are told apart, and a row says its kind once.
+      const rows = await picker.locator(".ui-row").evaluateAll(nodes => nodes.map(node => [".ui-row-title", ".ui-row-detail"].map(line => node.querySelector(line).textContent)));
+      assert.equal(new Set(rows.map(String)).size, rows.length, "Some targets read the same");
+      assert.deepEqual(rows.filter(([title, detail]) => title.startsWith(detail.split(" · ")[0] + " · ")), [], "A target says its kind twice");
     }},
     {name:"Remove a stored link from Properties", async open() {
       await enableLinks();
