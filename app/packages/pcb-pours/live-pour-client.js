@@ -199,7 +199,8 @@ globalThis.WaffleLivePourClient = (() => {
       worker = opened; generation = ++workers;
       const crashed = event => {
         event.preventDefault?.();
-        if (worker === opened) close(Error(event.message || "The board worker could not start."));
+        // Plain words until Part B's lasting worker retries the lost board worker.
+        if (worker === opened) close(Error("The board worker stopped unexpectedly. Try again."));
       };
       opened.onerror = crashed;
       opened.onmessageerror = crashed;

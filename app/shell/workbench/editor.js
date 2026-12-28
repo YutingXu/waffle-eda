@@ -2479,7 +2479,7 @@
           fileUI().then(ui=>target.isCurrent()&&imported.current?.()&&ui?.retireDraft?.(imported,navHost,at)).catch(()=>{});
         }
       },
-      readConnections,
+      connections:()=>pcb()?view.connections(doc(),defs):null,readConnections,
       showUnrouted:()=>showUnrouted,toggleUnrouted:()=>dispatchAction("unrouted"),
       locate:front.whileCurrent(locatePoint),
       select:front.whileCurrent(locateDocumentItem),selection:()=>[...selectedIds],currentProject:()=>project,

@@ -33,7 +33,7 @@ const nudge = id => {
 
 // A client over a worker of its own. steps: how many steps of each kind of pass the worker made. started: called as a check starts.
 function open() {
-  const steps = {board: 0, online: 0, pours: 0}, port = {terminate() {}};
+  const steps = {board: 0, online: 0, pours: 0}, pourModes = [], port = {terminate() {}};
   let now = 0;
   const G = vm.createContext({console, setTimeout: fn => setTimeout(fn, 20), clearTimeout, TextEncoder, TextDecoder, structuredClone, WebAssembly, URL, crypto: globalThis.crypto,
     performance: {now: () => now += 1000}});
@@ -42,7 +42,7 @@ function open() {
   vm.runInContext(WaffleDRCWorkerSource, G);
   const counted = (name, make) => (...args) => (function* () {
     const run = make(...args);
-    for (;;) { steps[name]++; const {done, value} = run.next(); if (done) return value; yield value; }
+    for (;;) { steps[name]++; const {done, value} = run.next(); if (done) { if (name === "pours" && value?.mode) pourModes.push(value.mode); return value; } yield value; }
   })();
   const {WaffleRules: R, WaffleDRCOnline: O} = G;
   G.WaffleRules = Object.freeze({...R, ...(R.checkBoardSteps && {checkBoardSteps: counted("board", R.checkBoardSteps)})});
@@ -50,7 +50,7 @@ function open() {
   G.WaffleDRCOnline = Object.freeze({...O, pourSteps: counted("pours", O.pourSteps),
     create: options => { const engine = O.create(options); return {...engine, ...(engine.updateSteps && {updateSteps: counted("online", engine.updateSteps)})}; }});
   port.postMessage = data => { data = structuredClone(data); data.type === "cancel" ? G.onmessage({data}) : setImmediate(() => G.onmessage({data})); };
-  const client = WaffleLivePourClient.create(() => port), it = {client, steps};
+  const client = WaffleLivePourClient.create(() => port), it = {client, steps, pourModes, crash: msg => port.onerror?.({message: msg, preventDefault() {}})};
   it.check = operation => {
     const version = U.documentVersions(doc, project, true), outer = [version.floor, version.outer, version.project, version.library].join("/");
     return client.check(doc, defs, project, U, () => true, {operation, version, outer, preferences: {}, checkPours: true, seedOnline: true, budget: 30, limits: {}, inputs: {mask: {policies: [], notes: []}, panels: []}});
@@ -113,6 +113,22 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual(await back(ask()), want, "a drag that begins while the board is copied");
     assert.deepEqual(found(await ask()), want, "and the copy is the board as it is");
     w.client.close();
+  }
+  { // The pour checker's second full run builds its index: a following edit does not throw it away, so the third run is incremental.
+    const p = open();
+    await p.check("online");
+    assert.deepEqual(p.pourModes, ["full"], "first run is cold");
+    nudge("t15");
+    const [r] = await p.overtaken("online", () => nudge("t16"), "online");
+    assert.deepEqual(p.pourModes, ["full", "full", "incremental"], "the index build completes and the next edit is incremental");
+    assert.deepEqual(found(r), await fresh());
+    p.client.close();
+  }
+  { // A worker lost during a check gives plain words, not raw error text.
+    const c = open();
+    c.started = () => { c.started = null; c.crash("raw internal failure"); };
+    await assert.rejects(c.check("dfm"), e => e.message === "The board worker stopped unexpectedly. Try again.");
+    c.client.close();
   }
   console.log("drc-worker-cancel: a cancelled check ends at its next step, and the next one finds what a new worker finds");
 });

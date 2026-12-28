@@ -72,7 +72,7 @@ globalThis.WaffleDRCWorker = (() => {
   // stopped(): the editor cancelled this request. -> null when it stopped before the online engine had read the
   // edits: they stay in the mirror for the next check. Every engine keeps its state until a pass is complete.
   // wasted(): the next check does not start from what this one makes for the first time (the engine's whole-board pass,
-  // the pour checker's first run). Else that is finished, cancelled or not, for the next check would make it again.
+  // the pour checker's first run and index build). Else that is finished, cancelled or not, for the next check would make it again.
   // changes: {ids, items, reader}. reader is the mirror's journal (live-pour-worker.js): the online
   // engine and the pour checker each read the edits since their own last pass from it.
   async function check(project, doc, defs, request, changes, stopped = () => false, wasted = () => true) {
@@ -130,7 +130,7 @@ globalThis.WaffleDRCWorker = (() => {
       let copper;
       if (request.checkPours && !later && WaffleRules.pourChecks(doc,onlineMode).length) {
         const session = state.copper ?? WaffleDRCPours.session();
-        copper = await inSlices(WaffleDRCOnline.pourSteps(session,doc,defs,rules,project,version,changes.reader,features,board),state.copper ? stopped : first);
+        copper = await inSlices(WaffleDRCOnline.pourSteps(session,doc,defs,rules,project,version,changes.reader,features,board),state.copper?.size() ? stopped : first);
         // (the engine has read the edits, and a session reads them from its own last complete run)
         if (!copper) return features.release(), {};
         state.copper = session; state.pours = copper.violations;

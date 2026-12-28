@@ -28,7 +28,7 @@ const open = name => {
 let {p: project, d: board} = open("Turn"), told = [], shown = null, jobs = [], asked = [], running = 0, held = null;
 const soon = (ms = 1) => new Promise(done => setTimeout(done, ms));
 globalThis.window = globalThis; globalThis.document = none; globalThis.WaffleStartPage = {isOpen: () => false};
-globalThis.WaffleMessages = {show: (ctx, o) => { shown = {...shown?.group === o.group ? shown : null, ...o}; }, update() {}, open() {}, isOpen: () => true, view: () => "log", detail: () => shown?.group ?? null, follow: job => jobs.push(job)};
+globalThis.WaffleMessages = {show: (ctx, o) => { shown = {...shown?.group === o.group ? shown : null, ...o}; }, clear(g) { if (g == null || shown?.group === g) shown = null; }, update() {}, open() {}, isOpen: () => true, view: () => "log", detail: () => shown?.group ?? null, follow: job => jobs.push(job)};
 globalThis.WaffleLazy = {need: async names => Array.isArray(names) ? names.map(n => globalThis[n]) : globalThis[names], modules: () => [], pending: () => false};
 // The board worker, on this thread. It answers in its own time, one request after the other, and an ended one not at all.
 let before = Promise.resolve();
@@ -116,4 +116,21 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual([said(), batch(), fab(), V.status()], [[], false, 0, null]);
   }
   console.log("ok - Check Design has every part, and another project ends them all");
+  {
+    // Clear DRC markers during a Manual DRC does not leave "Checking…" stuck, and an edit resumes online checks.
+    await afresh();
+    let go = hold(), r = DRC(); await soon(3);
+    actions.get("drc-clear")(); go(); assert.equal(await r, null);
+    assert.equal(V.status(), null, "Clear DRC markers during a DRC clears Checking…");
+    assert.notEqual(told.at(-1), "Checking…", "the status bar does not stay on Checking…");
+    assert.equal(shown, null, "Messages clears the DRC detail");
+    change(() => { const k = board.items.findIndex(i => i.id === "a"); board.items[k] = {...board.items[k], width: board.items[k].width + .001}; });
+    await quiet(); assert.equal(V.status(), null);
+    // Clear DRC markers during a Manual DRC with DFM queued behind it lets DFM run and finish cleanly.
+    await afresh();
+    go = hold(); r = DRC(); await soon(3); const d = DFM(); await soon(3);
+    actions.get("drc-clear")(); go(); await Promise.all([r, d]); await quiet();
+    assert.ok(fab() > 0 && !batch() && V.status() === null);
+  }
+  console.log("ok - Clear DRC markers during a DRC leaves nothing stuck");
 });

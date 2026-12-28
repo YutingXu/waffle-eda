@@ -659,7 +659,7 @@ async function asDrawn({page, errors, frame, key, act, state, open, open3D, at2,
   });
 }
 
-// A change to several objects is one change: one undo step, one announcement, one DRC pass (and one more when the
+// A change to several objects is one change: one undo step, one announcement, one DRC pass (even when the
 // pours it moved are published), and one undo brings everything back.
 async function oneChange({page, frame, key, act, state, open, open3D, drag, turnView, pixel, lift, check, loosePads}) {
   const items = [part("a", 20, 20), part("b", 32, 28, {pinNets: {2: "B"}}), track("tb", "B", [21.5, 20], [26, 20], [26, 24], [33.5, 24], [33.5, 28]), track("ta", "A", [8, 20], [19, 20]), via("v", 24, 27)];
@@ -696,7 +696,7 @@ async function oneChange({page, frame, key, act, state, open, open3D, drag, turn
     const after = await state(), {runs, events} = await page.evaluate(() => ({runs: __work.runs.reduce((n, id) => ({...n, [id]: (n[id] || 0) + 1}), {}), events: __events})), pours = events.filter(e => e === "pours").length, said = JSON.stringify({events, runs, status: after.status});
     if (refused) { assert.deepEqual(await board(), before); assert.deepEqual([after.steps - steps, events, runs.drc || 0], [0, [], 0], said); assert.equal(after.status, ONLY_2D); return; }
     assert.equal(after.steps - steps, 1, "one undo step " + said); assert.equal(events.length - pours, 1, "one announcement " + said);
-    assert.ok(pours <= (poured ? 1 : 0), "at most one pour publish " + said); assert.equal(runs.drc, 1 + pours, "one DRC pass for what changed " + said); published += pours;
+    assert.ok(pours <= (poured ? 1 : 0), "at most one pour publish " + said); assert.equal(runs.drc, 1, "one DRC pass for what changed " + said); published += pours;
     const now = await board(), moved = now.items.filter(i => JSON.stringify(i) !== JSON.stringify(before.items.find(k => k.id === i.id))).map(i => i.id);
     if (name === "standoff") { assert.deepEqual(moved.sort(), locked ? ["a"] : ["a", "b"], "a standoff leaves the tracks alone"); assert.match(after.status, locked ? /Moved 1 component \(ΔZ \+1\.000 mm\)/ : /Moved 2 components \(ΔZ \+1\.000 mm\)/); }
     if (locked) { assert.ok(!moved.includes("b"), "b stays"); assert.match(after.status, /\(1 locked kept\)/); }

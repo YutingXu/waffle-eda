@@ -82,5 +82,25 @@ require("../support/async-suite.cjs")(async () => {
   await actions.get("dfm-check")();
   assert.equal(told.at(-1), "Couldn't load dfm.js");
   WaffleLazy.need = need;
+  // Check Design never reports "0 errors" when DRC or DFM could not run.
+  K.clear(); board.fabPreset = FP.recordOf(FP.get("jlcpcb-2l"));
+  const origRun = WaffleDRCView.run, origBoardCheck = WaffleDRCView.boardCheck;
+  WaffleDRCView.boardCheck = () => ({done: Promise.reject(Error("The board worker could not start.")), cancel() {}});
+  let sum = await K.checkDesign(host, {domains: ["layout"]});
+  assert.deepEqual(sum.unavailable, ["DFM"]);
+  assert.match(told.at(-1), /incomplete: DFM unavailable/);
+  assert.doesNotMatch(told.at(-1), /0 errors/);
+  WaffleDRCView.run = async () => null;
+  sum = await K.checkDesign(host, {domains: ["layout"]});
+  assert.deepEqual(sum.unavailable, ["DRC", "DFM"]);
+  assert.match(told.at(-1), /incomplete: DRC and DFM unavailable/);
+  assert.doesNotMatch(told.at(-1), /0 errors/);
+  WaffleDRCView.boardCheck = origBoardCheck;
+  project.outputJobs = [];
+  sum = await K.checkDesign(host, {domains: ["layout"]});
+  assert.deepEqual(sum.unavailable, ["DRC"]);
+  assert.match(told.at(-1), /incomplete: DRC unavailable/);
+  assert.doesNotMatch(told.at(-1), /0 errors/);
+  WaffleDRCView.run = origRun;
   console.log("PASS dfm-live: both ways to run the manufacturing check agree");
 });

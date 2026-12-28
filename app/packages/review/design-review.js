@@ -10,15 +10,13 @@ globalThis.WaffleDesignReview = (() => {
   // Board connectivity: the filter in the toolbar band, the connections (or the empty state) and the geometry notes as
   // the body, the unrouted filter first in the footer and the counts as its status. Each row's First and Second locate
   // its ends; Enter or a double-click on a row runs First.
+  let connectivityDialog=null;
   async function connectivity(ctx){
-    const K=globalThis.WaffleUIKit;let result,d=null;
-    try{result=await ctx.readConnections();}catch(error){ctx.info(error.message);return;}
-    if(!ctx.isCurrent())return;
+    if(connectivityDialog?.isConnected){connectivityDialog.focus();return;}
+    const K=globalThis.WaffleUIKit;
+    let result=ctx.connections?.()??null,d=null;
     const search=el("input", null, "ui-field");search.type="search";search.placeholder="Filter nets or terminals";search.setAttribute("aria-label","Filter nets or terminals");
     const list=el("div");
-    const coverage=K.section("Geometry checked",{collapsible:true,open:false},
-      el("p",count(result.excluded,"unsupported copper object")+" excluded. "+count(result.unassigned,"unassigned copper object")+" checked for physical contact."),
-      ...result.sourceNotes.map(note=>el("p",note)));
     const unrouted=K.checkbox("Show unrouted connections",{checked:ctx.showUnrouted(),onChange:(on,box)=>{ctx.toggleUnrouted();box.checked=ctx.showUnrouted();}});
     const unfollow=globalThis.WaffleNavHost.on("unrouted",()=>{unrouted.querySelector("input").checked=ctx.showUnrouted();});
     function locate(id,at){d.close();ctx.locate(id,at);}
@@ -36,6 +34,7 @@ globalThis.WaffleDesignReview = (() => {
     }
     const owner=()=>ctx.project||globalThis.WaffleNavHost?.project?.();
     function paint(){
+      if(!result)return;
       const rawQ=search.value.trim(),q=rawQ.toLowerCase(),rows=[];let found=0;
       const qf=rawQ?globalThis.WaffleQueryFilter?.compile?.(rawQ,owner(),ctx.doc,{domain:"nets"}):null;
       const useQuery=!!(qf&&(qf.mode==="query"||qf.mode==="error"));
@@ -49,12 +48,28 @@ globalThis.WaffleDesignReview = (() => {
       if(!found)list.replaceChildren(q?K.empty({text:"No matching connections."}):K.empty({title:"No shorts or unrouted connections",text:"All named copper is connected within the checked geometry."}));
       else list.replaceChildren(K.list(rows,{label:"Shorts and unrouted connections"}),...found>100?[el("p","Showing 100 of "+found+" connections. Search to narrow the list.")]:[]);
     }
+    const coverageOf=r=>K.section("Geometry checked",{collapsible:true,open:false},
+      el("p",count(r.excluded,"unsupported copper object")+" excluded. "+count(r.unassigned,"unassigned copper object")+" checked for physical contact."),
+      ...r.sourceNotes.map(note=>el("p",note)));
+    const summaryOf=r=>count(r.nets.length,"net")+" · "+count(r.shorts.length,"short")+" · "+count(r.airwires.length,"unrouted connection");
     const disposeQF=globalThis.WaffleLazy?.queryFilter?.(search,{domain:"nets",project:owner,doc:()=>ctx.doc,onReady:paint,onAccept:paint});
-    search.oninput=paint;paint();
+    search.oninput=paint;
+    if(result)paint();
     // Enter in the filter commits nothing; Escape closes, as before.
-    d=globalThis.WaffleShell.dialog({title:"Board connectivity · "+ctx.doc.name,frame:"banded",toolbar:[WaffleUI.searchField(search)],body:[list,coverage],
-      footStart:[unrouted],status:count(result.nets.length,"net")+" · "+count(result.shorts.length,"short")+" · "+count(result.airwires.length,"unrouted connection"),
-      initialFocus:search,onClose:()=>{unfollow();disposeQF?.();},actions:[{label:"Close",role:"primary",default:false}]});
+    d=connectivityDialog=globalThis.WaffleShell.dialog({title:"Board connectivity · "+ctx.doc.name,frame:"banded",toolbar:[WaffleUI.searchField(search)],
+      body:result?[list,coverageOf(result)]:[K.statusLine("Reading board connectivity…",{busy:true})],
+      footStart:[unrouted],status:result?summaryOf(result):K.statusLine("Reading…",{busy:true}),
+      initialFocus:search,onClose:()=>{if(connectivityDialog===d)connectivityDialog=null;unfollow();disposeQF?.();},actions:[{label:"Close",role:"primary",default:false}]});
+    if(result)return;
+    try{result=await ctx.readConnections();}
+    catch(error){
+      if(d.isConnected)d.update({body:[K.notice({tone:"danger",text:error.message})],status:K.statusLine("Could not read connectivity.",{tone:"danger"})});
+      else ctx.info(error.message);
+      return;
+    }
+    if(!ctx.isCurrent()||!d.isConnected){if(d.isConnected)d.close();return;}
+    paint();
+    d.update({body:[list,coverageOf(result)],status:summaryOf(result)});
   }
   // Export design: the choices (documents, format) beside the export notes, the counts or the work under way as the
   // footer's status. Enter in the format select exports, as before.

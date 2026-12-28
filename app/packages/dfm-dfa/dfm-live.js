@@ -37,7 +37,7 @@ globalThis.WaffleDFMLive = (() => {
   const words = p => "DFM check: " + p.label;
 
   // Its part of Check Design: a board with a fab preset, against that preset's limits. -> false when the user cancelled
-  // it, which ends Check Design.
+  // it, which ends Check Design; {unavailable: true} when it could not run.
   async function check(ctx, board) {
     const h = WaffleFollowHost.host();
     if (!board.fabPreset?.id) return true;
@@ -50,7 +50,7 @@ globalThis.WaffleDFMLive = (() => {
       }
     } catch (e) {
       if (e.cancelled) return !ctx.isCurrent();
-      if (ctx.isCurrent()) ctx.info?.(e.message);
+      if (ctx.isCurrent()) { ctx.info?.(e.message); return {unavailable: true}; }
     }
     return true;
   }

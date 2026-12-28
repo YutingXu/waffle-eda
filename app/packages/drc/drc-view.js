@@ -278,7 +278,7 @@ globalThis.WaffleDRCView = (() => {
 
   // ------------------------------------------------------------------ UI state
   let host = null, enabled = true, budget = 30, last = null, manual = null;
-  let checks = new WeakMap(), checkedProject, fixesLoad = null;
+  let checks = new WeakMap(), cleared = new WeakMap(), checkedProject, fixesLoad = null;
   const shown = new Map();      // docId → violations drawn as markers
   const waivedShown = new Map(); // docId → waived violations ({...violation, waived:waiver})
   const markerPublications = new Map(); // Render rows stay stable until the next publication.
@@ -397,7 +397,11 @@ globalThis.WaffleDRCView = (() => {
   }
   function clearAllMarkers(resetProject, reason = resetProject ? "replace" : "clear") {
     cancelPrecommit(reason);
-    if (resetProject) { closeSessions(); fixesLoad?.clear(); adapters.clear(); } else cancelChecks();
+    if (resetProject) { closeSessions(); fixesLoad?.clear(); adapters.clear(); cleared = new WeakMap(); }
+    else {
+      cancelChecks();
+      if (reason === "clear") for (const d of host?.project?.().documents || []) if (d.kind === "pcb") cleared.set(d, stamp(d));
+    }
     restoreDrag();
     for (const request of [...asked, manual]) if (request && (resetProject || request.id === "drc")) end(request);
     clearPublished(null);
@@ -561,8 +565,8 @@ globalThis.WaffleDRCView = (() => {
   }
   function status() {
     if (!host || homeOpen()) return null;
-    const boards = visibleBoards(), failed = d => checks.get(d)?.errorAt === stamp(d);
-    if (boards.some(d => manual?.doc === d || enabled && !current(d) && !failed(d))) return checkingText;
+    const boards = visibleBoards(), failed = d => checks.get(d)?.errorAt === stamp(d), skip = d => cleared.get(d) === stamp(d);
+    if (boards.some(d => manual?.doc === d || enabled && !current(d) && !failed(d) && !skip(d))) return checkingText;
     if (boards.some(failed)) return "DRC unavailable";
     return null;
   }
@@ -575,7 +579,7 @@ globalThis.WaffleDRCView = (() => {
   }
   function needsCheck(d) {
     const s = stateFor(d), key = stamp(d);
-    if (s.errorAt === key) return false;
+    if (s.errorAt === key || cleared.get(d) === key) return false;
     if (hosted()) return (s.onlineAt !== authored(d) || halves(d) && s.poursAt !== key) && !(manual?.doc === d && manual.stays());
     const a = s.version, b = boardVersion(d);
     // A batch that omitted an online check leaves the engine unseeded at the same document version.
@@ -609,6 +613,7 @@ globalThis.WaffleDRCView = (() => {
       if (!board) {owner.info("Open a PCB layout to run the design rule check."); return null;}
       owner.selectDocument(board.id); d = owner.doc();
     }
+    cleared.delete(d);
     let currentTarget = null;
     const stays = () => host === owner && currentTarget();
     const request = {id:"drc", doc:d, stays};
@@ -1256,7 +1261,7 @@ globalThis.WaffleDRCView = (() => {
   function netWideOf(d) {return batchCurrent(d) ? unwaived(d, (last.result.violations || []).filter(x => netWideSet().has(x.type))) : [];}
   function setEnabled(on) {
     enabled = !!on; save(); C.setChecked("drc-online", enabled);
-    if (enabled) { cancelChecks(); checks = new WeakMap(); if (host) { invalidateResults(); schedule(); bindAdaptiveSensors(); } }
+    if (enabled) { cancelChecks(); checks = new WeakMap(); cleared = new WeakMap(); if (host) { invalidateResults(); schedule(); bindAdaptiveSensors(); } }
     else {
       cancelPrecommit("disabled"); unbindAdaptiveSensors(); restoreDrag();
       cancelChecks(); closeSessions(d => manual?.doc === d);
@@ -1693,7 +1698,7 @@ globalThis.WaffleDRCView = (() => {
     moveEndUnsub = typeof offMoveEnd === "function" ? offMoveEnd : null;
     host.registerAction("drc-online", () => setEnabled(!enabled));
     host.registerAction("drc-check-net", net => checkNet(net));
-    host.registerAction("drc-clear", () => { clearAllMarkers(false, "clear"); host.invalidate(); globalThis.WaffleMessages?.clear?.("DRC"); });
+    host.registerAction("drc-clear", () => { clearAllMarkers(false, "clear"); host.invalidate(); globalThis.WaffleMessages?.clear?.("DRC"); host.info("DRC markers cleared."); });
     host.registerAction("drc-waivers", async () => {
       if (!globalThis.WaffleDRCWaivers) {
         const current = WaffleProjectSession.capture(host, {document:true});

@@ -332,11 +332,26 @@ globalThis.WaffleNetsTable = (() => {
   function colourByClass() {
     const d = host.doc();
     if (d.kind !== "pcb") return;
-    const next = classColours(rows);
-    if (!Object.keys(next).length) {host.info("This board has no net classes. Define them in Design → Rules…"); return;}
-    host.edit(() => {d.netColors = {...colors(d), ...next};}, undefined, COLOURS(d));
-    setOverride(true);
-    host.info("Coloured " + WaffleI18n.plural(Object.keys(next).length, "net") + " by class");
+    const apply = () => {
+      const next = classColours(rows);
+      if (!Object.keys(next).length) {host.info("This board has no net classes. Define them in Design → Rules…"); return;}
+      host.edit(() => {d.netColors = {...colors(d), ...next};}, undefined, COLOURS(d));
+      setOverride(true);
+      host.info("Coloured " + WaffleI18n.plural(Object.keys(next).length, "net") + " by class");
+    };
+    if (dirty || !rows.length && boardRead) {
+      if (dirty) paint();
+      if (dirty || boardRead) {
+        const project = host.project(), revision = host.revision();
+        const ticket = action = {};
+        boardRead?.then(() => {
+          if (action !== ticket || dirty || panel.hidden || host.doc() !== d || host.project() !== project || host.revision() !== revision) return;
+          apply();
+        });
+        return;
+      }
+    }
+    apply();
   }
   function clearColours() {
     const d = host.doc();

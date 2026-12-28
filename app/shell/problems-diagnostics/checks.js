@@ -392,10 +392,13 @@ globalThis.WaffleChecks = (() => {
     if (!current()) return;
     const partsOf = per => [...engines.values()].filter(e => e.check && domains.includes(e.domain) && F.engine(e.id).per === per)
       .sort((a, b) => F.engine(a.id).order - F.engine(b.id).order);
+    const unavailable = new Set();
+    const record = (id, r) => { if (r?.unavailable) unavailable.add(F.engine(id)?.label || id.toUpperCase()); };
     for (const {id, check} of partsOf("project")) {
       if (!p.documents.some(d => F.engine(id).reads.includes(d.kind))) continue;
-      await check({...ctx, isCurrent: current});
-      if (!current()) return;
+      const r = await check({...ctx, isCurrent: current});
+      if (r === false || !current()) return;
+      record(id, r);
     }
     if (domains.includes("layout")) {
       await need("WaffleMessages");
@@ -407,7 +410,9 @@ globalThis.WaffleChecks = (() => {
           if (!current()) return;
         }
         for (const e of partsOf("document")) {
-          if (await e.check({...ctx, isCurrent: current}, b) === false || !current()) return;
+          const r = await e.check({...ctx, isCurrent: current}, b);
+          if (r === false || !current()) return;
+          record(e.id, r);
         }
       }
       if (start && target !== start) {
@@ -416,9 +421,16 @@ globalThis.WaffleChecks = (() => {
         if (!current()) return;
       }
     }
-    const s = summary(domains.length === 1 ? {domain: domains[0]} : {});
-    const text = s.fatal + s.error + " error" + (s.fatal + s.error === 1 ? "" : "s") + " · " + s.warning + " warning" + (s.warning === 1 ? "" : "s") + " · " + s.hint + " hint" + (s.hint === 1 ? "" : "s");
-    h.info?.("Check design: " + text + " · " + Math.round(now() - t0) + " ms");
+    const s = summary(domains.length === 1 ? {domain: domains[0]} : {}), ms = Math.round(now() - t0);
+    if (unavailable.size) {
+      s.unavailable = [...unavailable];
+      const parts = s.unavailable.length > 2 ? s.unavailable.slice(0, -1).join(", ") + " and " + s.unavailable.at(-1) : s.unavailable.join(" and ");
+      const found = s.total ? " · " + (s.fatal + s.error) + " error" + (s.fatal + s.error === 1 ? "" : "s") + " · " + s.warning + " warning" + (s.warning === 1 ? "" : "s") + (s.hint ? " · " + s.hint + " hint" + (s.hint === 1 ? "" : "s") : "") : "";
+      h.info?.("Check design incomplete: " + parts + " unavailable" + found + " · " + ms + " ms");
+    } else {
+      const text = s.fatal + s.error + " error" + (s.fatal + s.error === 1 ? "" : "s") + " · " + s.warning + " warning" + (s.warning === 1 ? "" : "s") + " · " + s.hint + " hint" + (s.hint === 1 ? "" : "s");
+      h.info?.("Check design: " + text + " · " + ms + " ms");
+    }
     G.WaffleMessages?.open?.(ctx, {view: "problems", domain: domains.length === 1 ? domains[0] : null, fab: false});
     return s;
   }
