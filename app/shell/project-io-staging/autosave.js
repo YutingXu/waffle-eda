@@ -74,12 +74,10 @@ globalThis.WaffleAutosave = (() => {
     return {action: prompt ? "prompt" : "none", slot, unclean: true, restarted: true, dismissed, snapshots: prompt ? snapshots : []};
   }
   const fmtSize = n => n >= 1048576 ? (n / 1048576).toFixed(1) + " MB" : n >= 1024 ? Math.round(n / 1024) + " KB" : n + " B";
-  // When a snapshot was taken: its clock time (with the date after the first hour) and, within the hour, its age.
+  // When a snapshot was taken and, within the hour, its age.
   function when(ts, now = Date.now()) {
-    const d = new Date(ts), age = now - ts, clock = d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", second: "2-digit"});
-    if (age < MIN) return {age: "just now", clock};
-    if (age < HOUR) return {age: Math.round(age / MIN) + " min ago", clock};
-    return {age: null, clock: d.toLocaleDateString([], {month: "short", day: "numeric", year: new Date(now).getFullYear() === d.getFullYear() ? undefined : "numeric"}) + " " + clock};
+    const age = now - ts;
+    return {age: age < MIN ? "just now" : age < HOUR ? Math.round(age / MIN) + " min ago" : null, clock: WaffleNavCommon.when(ts, {now})};
   }
   const fmtTime = (ts, now = Date.now()) => { const {age, clock} = when(ts, now); return age ? age + " · " + clock : clock; };
   const REASONS = {auto: "autosave", exit: "on close", saved: "after save", open: "on open", hidden: "autosave"};

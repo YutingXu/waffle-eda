@@ -526,7 +526,8 @@ globalThis.WaffleClipHistory = (() => {
   function staleThumbs() { epoch++; paint(); }
 
   // ------------------------------------------------------------------ DOM helpers
-  function el(tag, cls, text) { return WaffleNavCommon.classedElement(doc, tag, cls, text); }
+  const nav = () => globalThis.WaffleNavCommon;
+  function el(tag, cls, text) { return nav().classedElement(doc, tag, cls, text); }
   function icon(path) {
     const NS = "http://www.w3.org/2000/svg", s = doc.createElementNS(NS, "svg");
     s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("class", "icon"); s.setAttribute("aria-hidden", "true");
@@ -550,7 +551,7 @@ globalThis.WaffleClipHistory = (() => {
     if (s < 86400) return Math.round(s / 3600) + " h ago";
     if (s < 172800) return "yesterday";
     if (s < 7 * 86400) return Math.round(s / 86400) + " days ago";
-    try { return new Date(t).toLocaleDateString(); } catch { return Math.round(s / 86400) + " days ago"; }
+    return nav().when(t);
   }
   const binding = id => globalThis.WaffleKeymap?.hintKey?.(id, host?.doc?.()?.kind) || "";
   function emptyState() {

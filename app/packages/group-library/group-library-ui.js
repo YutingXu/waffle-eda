@@ -88,7 +88,7 @@ globalThis.WaffleGroupLibraryUI = (() => {
   const nameOf = e => e?.kind === "naming" ? t("group.naming.name") : e?.def?.name || e?.component || "Component";
   const author = e => e.author.publicKey ? e.author.name : e.author.name + (e.localOnly ? " (local only)" : " (unsigned)");
   const label = e => "rev " + e.rev + " · " + author(e);
-  const time = e => new Date(e.at).toLocaleString(undefined, {dateStyle: "medium", timeStyle: "short"});
+  const time = e => WaffleNavCommon.when(e.at, {full: true});
   const note = s => el("p", null, s);
   const LOCAL_ONLY = "This browser cannot store a signing key. This revision will stay on this device.";
   // A failure about the whole action goes to the dialog's footer status; the dialog stays open.

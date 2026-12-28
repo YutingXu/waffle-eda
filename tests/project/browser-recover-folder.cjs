@@ -76,7 +76,7 @@ require("../support/async-suite.cjs")(async () => {
     assert.match(await d.textContent(), /Nothing to recover/, "with a folder open, the list does not say that nothing is kept");
     await d.getByRole("button", {name: "Close", exact: true}).last().click();
     await open(second);
-    assert.match(await answer(second, "Keep for later"), /unsaved changes from another window\. .*Draft recorded today at/);
+    assert.match(await answer(second, "Keep for later"), /unsaved changes from another window\. .*Draft recorded \d+:\d\d [AP]M\./);
     await second.close();
     await crash(first);
 
@@ -113,7 +113,7 @@ require("../support/async-suite.cjs")(async () => {
     await press("Open project");
     await presented(third);
     const text = await answer(third, "Keep for later");
-    assert.match(text, /unsaved changes from when the project was last open\. .*Draft recorded today at/);
+    assert.match(text, /unsaved changes from when the project was last open\. .*Draft recorded \d+:\d\d [AP]M\./);
     assert.doesNotMatch(text, /another window/);
 
     // Open in one window with a crashed window's draft: another window says where to go.

@@ -19,6 +19,12 @@ require("../../app/shell/prefs-theme-i18n/i18n.js");
   assert.equal(S.available, undefined, "the locale list lives in the core");
   assert.ok(fs.readFileSync(path.join(app, "shell/prefs-theme-i18n/i18n.js")).length <= 1100, "the eager shim stays small");
 }
+require("../../app/shell/workbench/nav-common.js");
+{
+  const now = new Date(2026, 11, 28, 18).getTime(), when = (...date) => WaffleNavCommon.when(new Date(...date), {now});
+  assert.deepEqual([when(2026, 11, 28, 13, 58, 34), when(2026, 11, 26, 13, 58), when(2025, 11, 26, 13, 58), WaffleNavCommon.when(new Date(2026, 11, 28, 13, 58), {now, full:true}), when("no date")],
+    ["1:58 PM", "Dec 26, 1:58 PM", "Dec 26, 2025, 1:58 PM", "Dec 28, 2026, 1:58 PM", ""], "a time has one short and one full form");
+}
 require("../../app/shell/prefs-theme-i18n/i18n-core.js");
 const I = WaffleI18n;
 assert.ok(I.core && I === WaffleI18nCore, "the core replaces the shim");

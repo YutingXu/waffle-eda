@@ -232,11 +232,6 @@ globalThis.WaffleFolderProjectUI = (() => {
     if (host.project() === project) host.markUnsaved();
     return null;
   }
-  // When a draft was recorded: "today at 9:30 AM", or "on Dec 17, 2026 at 9:30 AM".
-  const recorded = date => {
-    const time = date.toLocaleTimeString([],{hour:"numeric",minute:"2-digit"});
-    return date.toDateString() === new Date().toDateString() ? "today at " + time : "on " + date.toLocaleDateString([],{dateStyle:"medium"}) + " at " + time;
-  };
   // True: a draft was offered.
   async function offerDrafts(session,ctx) {
     // Listed again after each answer: a draft that a discarded or damaged one had taken in is offered then.
@@ -253,7 +248,7 @@ globalThis.WaffleFolderProjectUI = (() => {
       const message = unsupported ? "A newer Waffle version created this private draft." :
         names + (changed ? " changed after this private draft began. Open the recovered documents and their linked sheets and libraries in a separate copy." :
         " has unsaved changes from " + (offer.open ? "another window" : "when the project was last open") + ". Restore them to continue editing.");
-      const written = offer.head.written && recorded(new Date(offer.head.written));
+      const written = offer.head.written && WaffleNavCommon.when(offer.head.written);
       const answer = await confirm(written ? message + " Draft recorded " + written + "." : message,"Recover private draft",options,{cancel:false});
       // (One that cannot be restored is kept, and the drafts it had taken in are offered.)
       if (answer && ctx.session() === session) await session.resolveDraft(offer,answer).catch(error => { if (ctx.session() === session) ctx.info(label(error)); });

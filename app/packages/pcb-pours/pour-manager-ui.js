@@ -182,7 +182,6 @@ globalThis.WafflePourManagerUI = (() => {
     } catch { /* the board changed */ }
     paintDetail();
   }
-  const ago = at => { try { return new Date(at).toLocaleTimeString(); } catch { return ""; } };
   function row(r) {
     const displayState = r.state === "poured" && !r.regions ? (r.fill === "outline" ? "outline" : "empty") : r.state;
     const on = selected.has(r.id), node = el("div", null, "ui-row pm-row pm-" + (displayState === "empty" ? "empty-copper" : displayState === "outline" ? "outlines-only" : displayState), {role: "option", "aria-selected": String(on), "data-id": r.id, id: "pm-opt-" + r.id});
@@ -195,7 +194,7 @@ globalThis.WafflePourManagerUI = (() => {
     const bits = [r.cutout ? t("pours.state.cutout") : (r.net || t("pours.no_net")), layerLabel(r)];
     if (!r.regions && r.fill !== "outline" && (r.state === "poured" || r.state === "stale")) bits.push(t("pours.no_copper"));
     if (r.regions) bits.push(U().sentence([U().area(r.area)], unit()), t(r.islands === 1 ? "pours.islands_one" : "pours.islands", {n: r.islands}) + (r.dead ? " (" + t("pours.dead", {n: r.dead}) + ")" : ""));
-    if (!r.cutout && r.enabled) bits.push(r.refill ? t("pours.refilled", {time: ago(r.refill.at), ms: Math.round(r.refill.ms) + " ms"}) : t("pours.never"));
+    if (!r.cutout && r.enabled) bits.push(r.refill ? t("pours.refilled", {time: WaffleNavCommon.when(r.refill.at), ms: Math.round(r.refill.ms) + " ms"}) : t("pours.never"));
     meta.textContent = bits.join(" · ");
     // A library list row: the pour's line and meta stack in the row's text column.
     const text = el("div", null, "ui-row-text"); text.append(line, meta); node.append(text);

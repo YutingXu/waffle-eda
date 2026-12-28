@@ -39,6 +39,7 @@ The user has approved these rules. A change to any of them needs the user's appr
 - A banner over the canvas is a floating notice (`.ui-notice[data-floating]`): a solid surface under the tone's tint, at `--elev-2`.
 - A data colour reaches the page through `--swatch`, never through a face set from script.
 - `.ui-tabs[data-strip]` is the standard tab strip for a panel's or a dialog's views.
+- A date or time has one form (the owner, 2026-12-28), written by `WaffleNavCommon.when(at)`: "1:58 PM" today, "Dec 26, 1:58 PM" this year, with the year before that. `{full: true}` always gives the date and the year. An age ("5 min ago") may stand before it. The lint (time) lists what is not such a moment, such as a log's clock.
 - A match count lives in its search field (`.ui-search-count`), not in the heading.
 - Scrolling never changes layout width (2026-11-23, the user's request). No native scrollbar takes space or paints a track; `shell/ui/overlay-scroll.js` draws a thin overlay thumb on the edge of what scrolls, as on the Mac, while it scrolls or while a mouse or pen is at that edge. Do not set `scrollbar-width` or `scrollbar-gutter` in feature CSS.
 - A panel header's buttons and their icons sit on the title row's centre line. `.ui-button` centres its content when a feature lays it out as flex.

@@ -22,6 +22,16 @@ globalThis.WaffleNavCommon = (() => {
     }
     return node;
   }
+  // The one form of a date and time: "1:58 PM" today, "Dec 26, 1:58 PM" this year, with the year before that. full always
+  // has the date and the year. It follows the language of the interface and, within it, the user's region.
+  function when(at, {full, now = Date.now()} = {}) {
+    const d = new Date(at), today = new Date(now), language = globalThis.WaffleI18n?.locale() || "en";
+    if (isNaN(d)) return "";
+    const region = globalThis.navigator?.languages?.find(l => l.split("-")[0] === language.split("-")[0]);
+    const year = full || d.getFullYear() !== today.getFullYear(), day = year || d.toDateString() !== today.toDateString();
+    return d.toLocaleString(region || language, {hour: "numeric", minute: "2-digit", ...day && {month: "short", day: "numeric"}, ...year && {year: "numeric"}});
+  }
+
   // Property rows (ui-library.md): read-only text, a switch, a unit inside a field.
   // A cut caption or value shows its full text as the tooltip (tooltip.js).
   function appendPropertyRow(parent, label, value, control = el("span", value, "ui-prop-value ui-selectable")) { const row = el("div", null, "ui-prop-row"); if (value != null) row.dataset.clip = ""; row.append(el("span", label), control); parent.append(row); return row; }
@@ -459,7 +469,7 @@ globalThis.WaffleNavCommon = (() => {
     });
     return false;
   }
-  return {crossSelectEnabled, onGrip, objectUnder, press, el, elementIn, classedElement, elWithAttributes, appendPropertyRow, setPropertyRow, appendSwitchRow, renderKeepoutRestrictions, measure, icon, button, actionButton, actionMenu, shortcutTitle, statusSnap, shortcutBadge, shortcutParts, openPalette, openPaletteAction, paletteInstance, isMac, itemBox, union, grow, overlaps, inside, cameraFor,
+  return {crossSelectEnabled, onGrip, objectUnder, press, when, el, elementIn, classedElement, elWithAttributes, appendPropertyRow, setPropertyRow, appendSwitchRow, renderKeepoutRestrictions, measure, icon, button, actionButton, actionMenu, shortcutTitle, statusSnap, shortcutBadge, shortcutParts, openPalette, openPaletteAction, paletteInstance, isMac, itemBox, union, grow, overlaps, inside, cameraFor,
     toast, ready, hostReady, menuItem, menuLabel, setMenuLabel, setChecked};
 })();
 globalThis.WaffleToast = {show:(t, o) => WaffleNavCommon.toast(t, o)};

@@ -791,11 +791,11 @@ globalThis.WaffleGitPicker = (() => {
     const previous = observed?.active() && observed.key === keyOf(st) ? lastSeen : null;
     const seen = [entry, previous, entry?.previous].find(value => value?.head && value.head !== st.head);
     if (!seen?.head) {
-      say("Nothing new since you last opened this project: HEAD is where it was" + (entry?.at ? " on " + new Date(entry.at).toLocaleString() : "") + ".");
+      say("Nothing new since you last opened this project: HEAD is where it was" + (entry?.at ? " on " + WaffleNavCommon.when(entry.at, {full: true}) : "") + ".");
       await compareSpecs({type: "commit", rev: st.head, label: "HEAD"}, {type: "working"}, {active});
       return;
     }
-    const before = {type: "commit", rev: seen.head, label: "Last opened " + new Date(seen.at).toLocaleString()};
+    const before = {type: "commit", rev: seen.head, label: "Last opened " + WaffleNavCommon.when(seen.at, {full: true})};
     await compareSpecs(before, {type: "working"}, {active});
   }
   async function setupMergeDriver() {

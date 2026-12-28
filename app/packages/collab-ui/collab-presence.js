@@ -84,7 +84,6 @@ globalThis.WaffleCollabPresence = (() => {
   const relayAddress = u => /^wss?:\/\/[^\s/@?#]+(?:\/[^\s?#]*)?$/i.test(u);
   const initial = n => (String(n || "?").trim().match(/[\p{L}\p{N}]/u) || ["?"])[0].toUpperCase();
   const colourIndex = s => { let h = 0; for (const c of String(s)) h = (h * 31 + c.codePointAt(0)) >>> 0; return h % COLOURS.length; };
-  const clock = t => { try { return new Date(t).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}); } catch { return ""; } };
   const say = (t, kind, ms = 4200) => { G.WaffleNavCommon?.toast?.(t, {kind, ms}); host?.info?.(t); };
   let host = null;
   // The live-session renderers load with the first session (lazy.js registers this module only).
@@ -136,7 +135,7 @@ globalThis.WaffleCollabPresence = (() => {
     const out = [], M = L()?.manager();
     if (M) {
       const s = M.docState(id);
-      if (s.owner) out.push(avatar(s.owner.name, s.stale ? "stale" : "active", (s.stale ? "Stale lock: " : "Locked by ") + s.owner.name + (s.owner.started ? " — editing since " + clock(s.owner.started) : ""), s.owner.session));
+      if (s.owner) out.push(avatar(s.owner.name, s.stale ? "stale" : "active", (s.stale ? "Stale lock: " : "Locked by ") + s.owner.name + (s.owner.started ? " — editing since " + WaffleNavCommon.when(s.owner.started) : ""), s.owner.session));
       for (const v of s.viewers.slice(0, 2)) if (v.session !== s.owner?.session) out.push(avatar(v.name, "away", v.name + " has this open", v.session));
       if (s.held && (s.viewers.length || s.askers.length)) { const me = el("span", null, "collab-held"); me.setAttribute("aria-label", "You hold the edit lock"); out.push(me); }
     }
@@ -330,7 +329,7 @@ globalThis.WaffleCollabPresence = (() => {
         if (s.stale) return show("warning", who + "'s lock on " + name + " looks stale (no heartbeat for over " + Math.round(L().constants.STALE / 1000) + " s). Waffle may have quit on their computer.", [
           ["Take Over", () => takeOver(id, who, M), true, "Take the lock. If " + who + " is still editing, their unsaved changes to this document will conflict."],
           ["Open Read-Only", () => { dismissed.add("ro:" + id); paintBar(); }, false]], "stale:" + id);
-        return show("info", who + " is editing " + name + (s.owner.started ? " (since " + clock(s.owner.started) + ")" : "") + ". You're viewing it read-only; it reloads when " + who + " saves.", [
+        return show("info", who + " is editing " + name + (s.owner.started ? " (since " + WaffleNavCommon.when(s.owner.started) + ")" : "") + ". You're viewing it read-only; it reloads when " + who + " saves.", [
           [s.asked ? "Asked…" : "Ask to Edit", () => lockAction(M, () => M.ask(id), () => { say("Asked " + who + " for " + name); paintBar(); }), !s.asked, "Ask " + who + " to hand the document over"]], "ro:" + id);
       }
       if (s.held && s.askers.length) {

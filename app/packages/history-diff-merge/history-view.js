@@ -36,11 +36,7 @@ globalThis.WaffleHistoryView = (() => {
     return ((words[0]?.[0] || "?") + (words.length > 1 ? words[words.length - 1][0] : "")).toUpperCase();
   }
   const ago = d => G.WaffleGit?.ago?.(d) || "";
-  function exact(d) {
-    const t = typeof d === "number" ? d : Date.parse(d);
-    if (!Number.isFinite(t)) return "";
-    return new Date(t).toLocaleString([], {year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit"});
-  }
+  const exact = d => d ? WaffleNavCommon.when(d, {full: true}) : "";
   function agoTs(t) { return t ? ago(new Date(t).toISOString()) : ""; }
   const plural = (n, w, p = w + "s") => n.toLocaleString() + " " + (n === 1 ? w : p);
   async function copy(text) {

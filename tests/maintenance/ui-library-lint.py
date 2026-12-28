@@ -38,6 +38,8 @@ Fails when feature code adds an ad hoc control instead of using the library in a
             be undone. DANGER_OK lists each file's red buttons with what they lose for good;
   system    a script opens the system's own box: confirm, alert or prompt of the window. Ask with WaffleShell.confirm,
             and for a name with K.nameRow or WaffleEditorFiles.promptValue;
+  time      a script formats a date or time of its own. WaffleNavCommon.when writes both forms, short and full. TIME_OK
+            lists the few that are not a moment told to the user;
 Each existing site is listed once in tests/maintenance/ui-library-legacy.json. A listed entry that no longer
 matches fails too, so the list only shrinks: delete the entry when the site moves to the library.
 Its "settled" map labels the entries the user kept as settled exceptions (docs/ui-library.md › Settled
@@ -130,6 +132,16 @@ DANGER_OK = {
     "app/shell/workbench/dock.js": ["a saved layout"],
 }
 DANGER = re.compile(r"""\bvariant\s*[:=]\s*(?:[^,;{}]*\?\s*)?["']danger["']|\bconfirm\([^;]*?\bdanger:\s*true|\bbutton\(.*["'][\w -]*["'],\s*["']danger["']\)""")
+OWN_TIME = re.compile(r"\.toLocale(?:Date|Time)String\(|\bDateTimeFormat\b|\bnew Date\([^;]*?\)\.toLocaleString\(")
+TIME_OK = {
+    "app/packages/pcb-autorouter/autorouter.js": "the log's clock, with seconds",
+    "app/packages/schematic-authoring/sch-appearance.js": "the sheet's date and time special strings",
+    "app/packages/widgets/sheet-widget-editor.js": "a due date without a time",
+    "app/shell/extension-host/extension-dev.js": "the log's clock, with seconds",
+    "app/shell/extension-host/extensions.js": "the log's clock, with seconds",
+    "app/shell/prefs-theme-i18n/i18n-core.js": "the formatter of translated messages",
+    "app/shell/workbench/start-page.js": "the recent list's calendar words: Today, Yesterday, a weekday",
+}
 SYSTEM_BOX = re.compile(r"(?:\b(?:window|globalThis|self|G)\.(confirm|alert|prompt)\b|(?<![\w.$])(confirm|alert|prompt)\s*(?:\?\.)?\()")
 MENU_HELPERS = {"context-menu.js", "nav-common.js"}
 MENU_ATTR = re.compile(r"""aria-haspopup["']?\s*(?:,|=)\s*["'](?:menu|true)["']""")
@@ -274,15 +286,14 @@ def feature_css():
 
 def feature_js():
     skip_dirs = {"vendor", "pdfjs", "notebook-fonts", "presets", "locales", "fab-presets", "node_modules", "extensions"}
-    assets = runpy.run_path(str(ROOT / "scripts/prepare-assets.py"))["APP_ASSETS"]
     paths = [
         p for ext in ("js", "mjs") for p in APP.rglob("*." + ext)
         if not (set(p.relative_to(APP).parts[:-1]) & skip_dirs)
         and p.relative_to(APP).parts[:2] != LIBRARY
     ]
     for path in sorted(paths + [APP / "index.html"]):
-        # The datasheet worker's authored modules are in this scan; its bundle also embeds pinned vendor code.
-        if str(path.relative_to(ROOT)) == DATASHEET_BUNDLE and DATASHEET_BUNDLE in assets:
+        # A generated worker bundle repeats authored modules that are in this scan (the datasheet worker's, vendor code too).
+        if path.name.endswith("-worker-source.js"):
             continue
         if path.name not in SKIP_FILES:
             yield path
@@ -321,6 +332,8 @@ def findings():
             found.append(("menu", rel, "", what))
         for _ in hand_built_dialogs(text, html=path.suffix == ".html"):
             found.append(("dialog", rel, "", "hand-built <dialog>"))
+        if rel not in TIME_OK and OWN_TIME.search(text):
+            found.append(("time", rel, "", "formats its own date or time"))
         for line in system_boxes(text):
             found.append(("system", rel, "line " + str(line), "the window's confirm, alert or prompt"))
         for _ in LIBRARY_DIALOG.findall(text):
@@ -445,6 +458,9 @@ def self_test():
                        ('<button class="layer-menu-button action-menu-button" aria-haspopup="menu">', 0)]:
         got = len(list(menu_findings("app/index.html", text, html=True)))
         assert got == want, f"ui-library-lint self-test: {got} menu finding(s), expected {want}, in: {text!r}"
+    for text, want in [('new Date(e.ts).toLocaleString()', True), ('new Date(new Date(t)).toLocaleTimeString()', True), ('n.toLocaleString() + " nodes"', False),
+                       ('WaffleNavCommon.when(new Date(t)) + n.toLocaleString()', False)]:
+        assert bool(OWN_TIME.search(text)) == want, f"ui-library-lint self-test: own time format in {text!r}"
     for text, want in [('if (!G.confirm?.("Apply?")) return;', [1]), ('const ok = typeof confirm !== "function" || confirm("Discard?");', [1]),
                        ('const run = () => {\n  const name = prompt?.("Name", "Via");\n};', [2]), ('window.alert(e.message)', [1]),
                        ('await WaffleShell.confirm("Gone.", {title:"Delete?"})', []), ('// the last alert (J E)\nconst a = 1;', []),
@@ -503,7 +519,7 @@ def main():
     for k, n in sorted(counts.items()):
         if n > legacy.get(k, 0):
             kind, rel, sel, what = k.split(" | ", 3)
-            fix = "open a new dialog with WaffleShell.dialog (docs/ui-library.md › Dialogs)" if kind == "dialog" else "ask with WaffleShell.confirm (docs/ui-library.md › Dialogs)" if kind == "system" else "use the UI library (docs/ui-library.md)"
+            fix = "open a new dialog with WaffleShell.dialog (docs/ui-library.md › Dialogs)" if kind == "dialog" else "ask with WaffleShell.confirm (docs/ui-library.md › Dialogs)" if kind == "system" else "write it with WaffleNavCommon.when (docs/ui-library.md › Settled rules)" if kind == "time" else "use the UI library (docs/ui-library.md)"
             problems.append(f"FAIL {rel}: {kind}: {sel} {what} — {fix}")
     for k, n in sorted(legacy.items()):
         if counts.get(k, 0) < n:

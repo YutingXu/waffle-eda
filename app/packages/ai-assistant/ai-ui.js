@@ -258,13 +258,12 @@ globalThis.WaffleAskUI = (() => {
       note:requests.length >= MAX_LOG ? "Full: the oldest request is dropped as each new one is added." :
         "The last " + MAX_LOG + " requests for this project, kept on this computer. Prompts and answers are shortened and redacted; keys and raw tool data are never kept."});
     if (!requests.length) { head.append(K.empty({text:"No requests yet for this project."})); return [head]; }
-    const time = at => new Date(at).toLocaleString(undefined, {month:"short", day:"numeric", hour:"2-digit", minute:"2-digit"});
     const tone = {answered:"success", stale_source:"warning", cancelled:undefined, permission_denied:"warning"};
     const label = {answered:"Answered", stale_source:"Out of date", permission_denied:"Not allowed", cancelled:"Stopped"};
     const rows = requests.map(r => {
       const fields = new Set((r.readTools ?? []).flatMap(t => t.fields ?? []));
       const rowsRead = (r.readTools ?? []).reduce((n, t) => n + t.rows, 0);
-      const detail = [time(r.at), WaffleI18n.plural(r.readTools?.length ?? 0, "tool"), WaffleI18n.plural(fields.size, "field"), WaffleI18n.plural(rowsRead, "row")].join(" · ");
+      const detail = [WaffleNavCommon.when(r.at), WaffleI18n.plural(r.readTools?.length ?? 0, "tool"), WaffleI18n.plural(fields.size, "field"), WaffleI18n.plural(rowsRead, "row")].join(" · ");
       const row = K.row({title:r.promptExcerpt || "(empty)", detail, meta:K.badge(label[r.result] ?? "Failed", r.result in tone ? tone[r.result] : "danger"),
         role:"listitem"});
       row.title = [names.get(r.provider) ?? r.provider, r.answerExcerpt].filter(Boolean).join("\n");
