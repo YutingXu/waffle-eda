@@ -141,15 +141,17 @@ globalThis.WaffleAssemblyHeadless = (() => {
   function extraNeeds(extra, paths, out = new Map()) {
     for (const [key, revisions] of extra) for (const ref of revisions) {
       const child = children.get(key), {owner} = child ?? {};
-      if (!owner) continue;
+      if (!owner || ref === "working" && !child.working) continue;
       try {
-        const entry = ref === "working" ? null : G.WaffleRevisionStore.find(owner, ref), revision = entry ? {id: entry.id, root: entry.root, letter: entry.letter} : "working", design = S.designAt(children, child, revision);
+        const entry = ref === "working" ? null : G.WaffleRevisionStore.find(owner, ref);
+        if (ref !== "working" && !entry) continue;
+        const revision = entry ? {id: entry.id, root: entry.root, letter: entry.letter} : "working", design = S.designAt(children, child, revision);
         if (!S.read(design).instances.size) continue;
         const source = G.WaffleUUID.next(), trial = {id: "", name: "", documents: [], library: [], ["assembly." + source]: {format: S.ROW, type: "source", name: owner.name, project: {id: owner.id, path: paths.get(key)}, pcb: null, revision}};
         for (const variant of [null, ...G.Waffle.variants.list(design).map(v => v.id)]) trial["assembly." + G.WaffleUUID.next()] = {format: S.ROW, type: "instance", name: "One", source, variant};
         const known = childOf(trial["assembly." + source]);
-        if (!children.has(known)) children.set(known, child);
-        for (const row of T.needs(trial, children)) if (!out.has(row.key)) out.set(row.key, row);
+        const view = children.has(known) ? children : T.beside(children, [[known, child]]);
+        for (const row of T.needs(trial, view)) if (!out.has(row.key)) out.set(row.key, row);
       } catch {} // silent: probe. The edit says why the project cannot be used.
     }
     return out;

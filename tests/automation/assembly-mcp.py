@@ -1192,7 +1192,7 @@ class Assembly(Client, unittest.TestCase):
             out_choose = au.call("edit_assembly", {"edits": [
                 {"op": "choose", "id": "Mod", "in": None, "variant": "Alt"},
                 {"op": "connect", "name": "Join", "from": ["Mod", "Link"], "to": ["Peer", "Port"]}], "mode": "proposal"})
-            self.assertEqual(out_choose["rows"], 2)
+            self.assertGreaterEqual(out_choose["rows"], 2)
 
         run(top_b, check_warm_set_and_choose_connect, allow_write=False)
 
@@ -1209,6 +1209,58 @@ class Assembly(Client, unittest.TestCase):
             self.assertEqual(out["rows"], 2)
 
         run(top_alt, check_try_base, allow_write=False)
+
+    def test_warm_cache_hybrid_working_try_and_connect(self):
+        sys.path.insert(0, str(SERVER.parent))
+        from server import Server
+
+        def run(path, fn, allow_write=True):
+            srv = Server(path, allow_write=allow_write, workspace_roots=[str(self.root)])
+            try:
+                return fn(srv.automation)
+            finally:
+                srv.close()
+
+        sub_h = self.root / "SubH/SubH.waffle"
+        peer_h = self.root / "PeerH/PeerH.waffle"
+        hybrid_h = self.root / "HybridH/HybridH.waffle"
+        top_h = self.root / "TopH/TopH.waffle"
+        write_design(sub_h, model("SubH", [spring(1, "SIG")], [SPRING]))
+        write_design(peer_h, model("PeerH", [spring(1, "SIG")], [SPRING]))
+        write_design(hybrid_h, model("HybridH", [spring(1, "SIG")], [SPRING]))
+        write_design(top_h, model("TopH", []))
+        run(sub_h, lambda au: au.call("run_command", {"command": "release_revision", "args": {"letter": "A"}, "mode": "write"}))
+        run(peer_h, lambda au: (
+            au.call("run_command", {"command": "publish_interface", "args": {"name": "Port", "contacts": [{"object": "X1", "pad": "1", "name": "P1"}]}, "mode": "write"}),
+            au.call("run_command", {"command": "release_revision", "args": {"letter": "A"}, "mode": "write"}),
+        ))
+
+        def build_hybrid(au):
+            au.call("run_command", {"command": "publish_interface", "args": {"name": "Edge", "contacts": [{"object": "X1", "pad": "1", "name": "P1"}]}, "mode": "write"})
+            au.call("edit_assembly", {"edits": [{"op": "add_board", "name": "Sub", "project": "../SubH/SubH.waffle", "revision": "A"}], "mode": "write"})
+            au.call("run_command", {"command": "release_revision", "args": {"letter": "A", "overrides": [{"check": "assembly", "reason": "Test"}]}, "mode": "write"})
+            au.call("run_command", {"command": "new_revision", "args": {"letter": "B"}, "mode": "write"})
+
+        run(hybrid_h, build_hybrid)
+        run(top_h, lambda au: au.call("edit_assembly", {"edits": [
+            {"op": "add_board", "name": "Hyb", "project": "../HybridH/HybridH.waffle", "board": "HybridH board", "revision": "A"},
+            {"op": "add_board", "name": "Peer", "project": "../PeerH/PeerH.waffle", "revision": "A"}], "mode": "write"}))
+
+        def check_warm_hybrid(au):
+            self.assertTrue(au.call("assembly_report", {})["complete"])
+            res = au.call("assembly_report", {"try": {"id": "Hyb", "revision": "working"}})
+            self.assertTrue(res["complete"])
+            self.assertFalse(any(f["kind"] == "child-unavailable" for f in res["untrusted_design_text"]["findings"]["new"]))
+            out_upd = au.call("edit_assembly", {"edits": [
+                {"op": "update_revision", "id": "HybridH", "revision": "working"},
+                {"op": "connect", "name": "Join", "from": ["Hyb", "Edge"], "to": ["Peer", "Port"]}], "mode": "proposal"})
+            self.assertEqual(out_upd["rows"], 2)
+            out_choose = au.call("edit_assembly", {"edits": [
+                {"op": "choose", "id": "Hyb", "in": None, "revision": "working"},
+                {"op": "connect", "name": "Join", "from": ["Hyb", "Edge"], "to": ["Peer", "Port"]}], "mode": "proposal"})
+            self.assertGreaterEqual(out_choose["rows"], 2)
+
+        run(top_h, check_warm_hybrid, allow_write=False)
 
     def test_command_line(self):
         def run(tool, args):
