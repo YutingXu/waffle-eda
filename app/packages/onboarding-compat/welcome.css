@@ -4,6 +4,8 @@
 .wl-main .wl-grid {grid-template-columns:repeat(auto-fill,minmax(240px,1fr));column-gap:var(--s-24);align-items:start}
 .wl-main .wl-accents {grid-template-columns:repeat(4,minmax(0,1fr));column-gap:var(--s-24);align-items:start}
 .wl-main .ui-radio-row[data-detail] > .wl-dot {margin-block-start:calc((1lh - 12px) / 2)}
+/* On touch the option with a second line keeps its first on the others' line. */
+@media (any-pointer:coarse) {.wl-main :is(.wl-grid,.wl-accents) > .ui-radio-row[data-detail] {padding-block-start:calc((var(--ctl-h-touch) - 1lh) / 2)}}
 .wl-main .wl-text {margin-block-end:var(--s-8)}
 .wl-main .wl-swatch {flex:none;inline-size:48px;block-size:var(--s-16)}
 /* Get set up (welcome.js), inside the start page's right column. Colours are theme tokens; motion uses the tokens, so Animations Off/Reduced apply. */

@@ -533,7 +533,7 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 :where(:root:not([data-pointer=touch])) :is(.ui-table) tr:not(:hover,:focus-within,[aria-selected=true],[aria-current]:where(:not([aria-current=false]))) > td > :is(.ui-row-actions[data-reveal]) {opacity:0}
 /* A pressable row runs a command: its title takes the accent text ink (an info row stays in ink). */
 :is(.ui-row)[data-press]:not([aria-selected=true],[aria-current]:where(:not([aria-current=false])),[aria-pressed=true]) > .ui-row-text > .ui-row-title {color:var(--accent-text)}
-:where(:root:not([data-pointer=touch])) :is(.ui-row):not(:where(.ui-list:is([data-layout=flush],[data-layout=stacked]) .ui-row)):is(button,a,[role=option],[role=treeitem],[tabindex]):hover:not(:disabled,[aria-disabled=true]),
+:where(:root:not([data-pointer=touch])) :is(.ui-row):not(:where(.ui-list:is([data-layout=flush],[data-layout=stacked]) .ui-row)):is(button,a,[role=option],[role=treeitem],[tabindex]):where(:not([aria-selected=true],[aria-current]:where(:not([aria-current=false])),[aria-pressed=true],[aria-checked=true])):hover:not(:disabled,[aria-disabled=true]),
 .ui-project-row:not([aria-current]:where(:not([aria-current=false]))):hover,.ui-project-more:hover,
 :where(.ui-list[data-select-on-focus]:not(:focus)) .ui-row[aria-selected=true]:hover,
 :where(.ui-list[data-layout=flush]) .ui-row[role=option]:hover:not([aria-selected=true]) {background:var(--ui-row-hover,var(--hover))}
