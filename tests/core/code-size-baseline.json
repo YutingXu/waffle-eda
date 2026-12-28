@@ -247,8 +247,5 @@
   "shell/workbench/pane-host.js|function": 1,
   "shell/workbench/shell.js|function": 1,
   "shell/workbench/toolbars-page.js|function": 1
- },
- "moved": {
-  "kernel/journal/journal.js": "kernel/transactions/undo-store.js"
  }
 }

@@ -1,5 +1,5 @@
 "use strict";
-// Cross-domain checks and projection (app/shell/problems-diagnostics/checks-cross.js):
+// Cross-domain checks and projection (app/packages/cross-checks/cross-findings.js, checks-cross.js):
 // cross.sync (Update PCB differences), cross.pinMatrix (the ERC matrix on board nets the schematic keeps
 // apart), cross.intent (signals missing on the board; the intent-source adapter seam),
 // cross.footprintPins (pads without pins and the reverse), and board problems projected onto the sheet
@@ -125,6 +125,16 @@ test("intent: the adapter seam for other modules' intent checks", () => {
   assert.equal(a.severity, "error"); assert.equal(a.measure.unit, "Ω"); assert.deepEqual(a.raw.origin, {kind: "intent", source: "test"});
   assert.equal(list.find(v => v.check === "cross.intent.width").subject.net, "OUT1");
   assert.equal(WaffleFindings.engineOf("cross.intent.width"), "cross", "a source's own kind is the cross checks', so its waiver can go stale");
+  // A throwing intent source or ECO plan records an engine-failed diagnostic so MCP `check` reports passed: false.
+  X.intentSource({id: "boom", run() { throw Error("intent broke"); }});
+  try {
+    const failed = K.headless("check", {checks: ["cross.intent"], hints: false}, {project: () => p, mutable: () => p, touched() {}, drcOf: () => ({violations: [], flexNotes: []})});
+    assert.equal(failed.passed, false, "a throwing intent source must fail MCP check");
+    assert.equal(failed.complete, false);
+    assert.ok(failed.diagnostics.some(d => d.code === "engine-failed" && d.engine === "cross" && /intent broke/.test(d.message)), JSON.stringify(failed.diagnostics));
+  } finally {
+    X.intentSource({id: "boom", run: () => []});
+  }
 });
 
 test("projection: board problems as one badge per net on the sheet, schematic problems on the footprint", () => {
@@ -356,6 +366,14 @@ async function live() {
     assert.ok(of(sync(), board.id).some(row => row.includes("X2")), "the board that can be compared");
     assert.equal(K.status(), "Cross checks (Board 2): results out of date");
     passed++; console.log("ok - live, a board that cannot be compared leaves the findings of the others");
+
+    // A throwing intent source in live mode surfaces as a cross-check fault rather than silently marking current.
+    X.intentSource({id: "boom", run() { throw Error("live intent broke"); }});
+    console.warn = () => {};
+    try { second.items[0].pinNets["1"] = "Q3"; edit(second, second.items[0]); await conflicts(); }
+    finally { X.intentSource({id: "boom", run: () => []}); console.warn = warn; }
+    assert.equal(K.status(), "Cross checks unavailable");
+    passed++; console.log("ok - live, a failing intent source marks cross checks unavailable");
 
     // An edit of what ERC does not read, while its check is under way: the answer counts.
     const {check} = WaffleLiveSchematic, answers = [];

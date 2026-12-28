@@ -149,8 +149,5 @@
   "shared/parsers/sexpr.js|kernel/geometry/resolved-geometry-curves.js": 1,
   "shared/pdf-fonts/pdf.js|WaffleMathPDF": 2,
   "shared/pdf-fonts/pdf.js|WafflePCBText": 1
- },
- "moved": {
-  "kernel/journal/journal.js": "kernel/transactions/undo-store.js"
  }
 }

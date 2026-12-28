@@ -343,7 +343,7 @@ ADAPTERS.update({
     "HS05": adapter_sites("netTransition(", r"""\b(?:objects\.push|e\.objects\.push)\([^\n]*["'] joined["']""",
         "app/packages/history-diff-merge/blame.js"),
     "MH05": adapter_sites(".badgeAt", r"\.badgeUnder\s*\(", "app/shell/problems-diagnostics/problem-hover.js app/packages/schematic-authoring/sch-markers.js"),
-    "MH06": adapter_sites(".paintBadges(", r"\b(?:M|P\(\))\.badge\(ctx, a, b\.at", "app/shell/problems-diagnostics/checks-cross.js app/packages/schematic-authoring/sch-markers.js"),
+    "MH06": adapter_sites(".paintBadges(", r"\b(?:M|P\(\))\.badge\(ctx, a, b\.at", "app/packages/cross-checks/checks-cross.js app/packages/schematic-authoring/sch-markers.js"),
     "PF03": adapter_sites(".reportInput(", r"\bconst run = globalThis\.WaffleDRC\?", "app/shell/project-io-staging/output-jobs.js app/shell/project-io-staging/release.js"),
     "PK03": {
         **adapter_sites("first_matching_row(", r"csv\.DictReader\(", "scripts/format-2-qa/archive.py"),
