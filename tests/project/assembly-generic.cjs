@@ -592,6 +592,121 @@ function makeProduct(list) {
   magProdSide.place("Hall", [0, 0, 0]);
   magProdSide.seat(mProdSense);
   assert.deepEqual(magProdSide.fit({gap: 0}).findings, [], "product-side contact-less joint statement resolves via stated and seats cleanly");
+
+  // (f) Single-row headers (1x2, 1x4, 1x10) and right-angle 1x6 Pmod rotated in-plane (15-85 deg) must not collapse onto 1D uAxis!
+  {
+    const {eulerPlacement} = globalThis.WaffleSTEP, {direction} = globalThis.WaffleGeometry.affine3D;
+    const sub3 = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+    const zTopOf = proj => {
+      const M = globalThis.WaffleGeometryMaterial, d = boardOf(proj), defs = new Map(proj.library.map(x => [x.id, x]));
+      const dat = M.datum(d, defs);
+      return (dat.copper.get("Top") || dat.substrate)[1];
+    };
+    // Vertical 1xN headers rotated in-plane around mating Z axis
+    const testVertical1xN = (n, angles, withRef = true) => {
+      const pins = Array.from({length: n}, (_, i) => String(i + 1));
+      const def = block("Hdr1x" + n, 2.54, n * 2.54, 2, pins);
+      def.footprint.pads = pins.map((p, i) => ({number: p, x: 0, y: (i - (n - 1) / 2) * 2.54, w: 0.8, h: 0.8, layer: "Top", shape: "rect"}));
+      const nets = Object.fromEntries(pins.map(p => [p, "N" + p]));
+      const bA = board("VH" + n + "A", [part(def, "J1", 20, 20, nets)], [def], [40, 40]);
+      const bB = board("VH" + n + "B", [part(def, "J1", 10, 10, nets)], [def], [20, 20]);
+      publish(bA, "J1", pins.map(p => contact("P" + p, "", boardOf(bA).items[0].id, p)));
+      publish(bB, "J1", pins.map(p => contact("P" + p, "", boardOf(bB).items[0].id, p)));
+      const q = makeProduct([{name: "A", owner: bA}, {name: "B", owner: bB}]);
+      const m = q.connect("H1x" + n, ["A", "J1"], ["B", "J1"]);
+      const opens = {at: [0, 0, 0], dir: [0, 0, 1], ...(withRef && {ref: [0, 1, 0]})};
+      q.joint("A", "J1", {opens, at: 2, play: {nearer: 0.2, farther: 0.2, beside: 0.2, bend: 2}});
+      q.joint("B", "J1", {opens, at: 2, play: {nearer: 0.2, farther: 0.2, beside: 0.2, bend: 2}});
+      q.place("A", [0, 0, 0]);
+      q.seat(m);
+      assert.deepEqual(q.fit({gap: 0}).findings.filter(f => f.kind === "contact-apart"), [], "1x" + n + " seated at 0 deg has 0 contact-apart");
+      const zA = zTopOf(bA), zB = zTopOf(bB), mA = [20, -20, zA + 2], mB = [10, -10, zB + 2];
+      for (const deg of angles) {
+        const turn = [180, 0, 180 + deg], R = eulerPlacement([0, 0, 0], turn).matrix, at = sub3(mA, direction(R, mB));
+        q.place("B", at, turn);
+        const ca = q.fit({gap: 0}).findings.filter(f => f.kind === "contact-apart");
+        assert.equal(ca.length, 1, "1x" + n + (withRef ? " (explicitRef)" : " (implicitRef)") + " twisted " + deg + " deg must emit contact-apart");
+        assert.equal(ca[0].reason, "mirrored");
+      }
+    };
+    testVertical1xN(2, [15, 30, 45, 60, 75, 85], true);
+    testVertical1xN(4, [15, 30, 45, 60], true);
+    testVertical1xN(4, [15, 45], false);
+    testVertical1xN(10, [15], true);
+
+    // Right-angle 1x6 Pmod rotated around its mating X axis (pz = 2.0) at 15, 30, 40 deg
+    const p6 = ["1", "2", "3", "4", "5", "6"], p6Nets = Object.fromEntries(p6.map(n => [n, "S" + n]));
+    const raHost = block("RA1x6H", 2.54, 16, 4, p6), raCard = block("RA1x6C", 2.54, 16, 4, p6);
+    raHost.footprint.pads = p6.map((n, i) => ({number: n, x: 0, y: (i - 2.5) * 2.54, w: 0.8, h: 0.8, layer: "Top", shape: "rect"}));
+    raCard.footprint.pads = p6.map((n, i) => ({number: n, x: 0, y: (i - 2.5) * 2.54, w: 0.8, h: 0.8, layer: "Top", shape: "rect"}));
+    const bRaH = board("Ra1x6H", [part(raHost, "J1", 37.5, 15, p6Nets)], [raHost], [40, 30]);
+    const bRaC = board("Ra1x6C", [part(raCard, "J1", 2.5, 15, p6Nets)], [raCard], [30, 30]);
+    publish(bRaH, "Pmod", p6.map(n => contact("P" + n, "", boardOf(bRaH).items[0].id, n)));
+    publish(bRaC, "Pmod", p6.map(n => contact("P" + n, "", boardOf(bRaC).items[0].id, n)));
+    const ra = makeProduct([{name: "Host", owner: bRaH}, {name: "Card", owner: bRaC}]);
+    const mRa = ra.connect("Pmod1x6", ["Host", "Pmod"], ["Card", "Pmod"]);
+    ra.joint("Host", "Pmod", {opens: {at: [2.54, 0, 2.0], dir: [1, 0, 0], ref: [0, 1, 0]}, at: 1, play: {nearer: 0.2, farther: 0.2, beside: 0.2, bend: 2}});
+    ra.joint("Card", "Pmod", {opens: {at: [-2.54, 0, 2.0], dir: [-1, 0, 0], ref: [0, 1, 0]}, at: 1, play: {nearer: 0.2, farther: 0.2, beside: 0.2, bend: 2}});
+    ra.place("Host", [0, 0, 0]);
+    ra.seat(mRa);
+    assert.deepEqual(ra.fit({gap: 0}).findings.filter(f => f.kind === "contact-apart"), [], "right-angle 1x6 Pmod seated at 0 deg is clean");
+    const mRaA = [37.5 + 2.54 + 1, -15, zTopOf(bRaH) + 2.0], mRaB = [2.5 - 2.54 - 1, -15, zTopOf(bRaC) + 2.0];
+    for (const deg of [15, 30, 40]) {
+      const R = eulerPlacement([0, 0, 0], [deg, 0, 0]).matrix, at = sub3(mRaA, direction(R, mRaB));
+      ra.place("Card", at, [deg, 0, 0]);
+      const ca = ra.fit({gap: 0}).findings.filter(f => f.kind === "contact-apart");
+      assert.equal(ca.length, 1, "right-angle 1x6 Pmod rolled " + deg + " deg around mating axis must emit contact-apart");
+      assert.equal(ca[0].reason, "mirrored");
+    }
+  }
+
+  // (g) Contact-less statedJointPart() must NEVER steal a contact-bearing connector's joint statement, and product-side set_connector must link to target child interface ID!
+  {
+    // (g1) HostMix: normal connector J1 has kind:'joint' statement, MagFace (contacts:[]) is unstated -> emit fit-unchecked/height Hint, NO false contact-apart Error!
+    const j1Def = block("J1Mix", 4, 4, 2, ["1", "2"]);
+    const bHostMix = board("HostMix", [part(j1Def, "J1", 10, 10, {1: "A", 2: "B"})], [j1Def], [30, 20]);
+    publish(bHostMix, "J1", ["1", "2"].map(n => contact("P" + n, "", boardOf(bHostMix).items[0].id, n)));
+    S.edit(bHostMix, {op: "publish", name: "MagFace", pcb: boardOf(bHostMix).id, contacts: []});
+    const bMagMix = board("MagMix", [part(magDef, "M1", 10, 10)], [magDef], [20, 20]);
+    S.edit(bMagMix, {op: "set_connector", pcb: boardOf(bMagMix).id, part: boardOf(bMagMix).items[0].id, kind: "joint", opens: {at: [0, 0, 2], dir: [0, 0, 1]}, at: 0, play: {}});
+    const fMagMix = [...S.read(bMagMix).interfaces.values()][0];
+    const mix = makeProduct([{name: "Host", owner: bHostMix}, {name: "Mag", owner: bMagMix}]);
+    mix.joint("Host", "J1", {opens: {at: [0, 0, 0], dir: [0, 0, 1]}, at: 2, play: {}});
+    mix.connect("MagRel", ["Host", "MagFace"], ["Mag", fMagMix.name], {pins: []});
+    mix.place("Host", [0, 0, 0]).place("Mag", [0, 0, 5], [180, 0, 0]);
+    const mixFit = mix.fit({gap: 0});
+    assert.deepEqual(mixFit.findings.filter(f => f.kind === "contact-apart"), [], "unstated contact-less MagFace must NOT steal J1's joint statement");
+    assert.ok(mixFit.findings.some(f => f.kind === "fit-unchecked" && f.reason === "height" && f.severity === "Hint"), "unstated contact-less MagFace emits fit-unchecked/height Hint");
+
+    // (g2) Child publishes two contact-less interfaces (CoilA, CoilB) plus unstated CoilC; product calls set_connector on [Host, CoilA] with L1 (x=10) and [Host, CoilB] with L2 (x=30)
+    const coilDef = block("Coil", 6, 6, 1, []);
+    const bCoilHost = board("CoilHost", [part(coilDef, "L1", 10, 10), part(coilDef, "L2", 30, 10)], [coilDef], [40, 20]);
+    S.edit(bCoilHost, {op: "publish", name: "CoilA", pcb: boardOf(bCoilHost).id, contacts: []});
+    S.edit(bCoilHost, {op: "publish", name: "CoilB", pcb: boardOf(bCoilHost).id, contacts: []});
+    S.edit(bCoilHost, {op: "publish", name: "CoilC", pcb: boardOf(bCoilHost).id, contacts: []});
+    const bSub = board("CoilSub", [part(coilDef, "L1", 10, 10)], [coilDef], [16, 16]);
+    S.edit(bSub, {op: "set_connector", pcb: boardOf(bSub).id, part: boardOf(bSub).items[0].id, kind: "joint", opens: {at: [0, 0, 1], dir: [0, 0, 1]}, at: 1, play: {nearer: 0.2, farther: 0.2, beside: 0.2, bend: 2}});
+    const fSubCoil = [...S.read(bSub).interfaces.values()][0];
+    const coils = makeProduct([{name: "Host", owner: bCoilHost}, {name: "Sub1", owner: bSub}, {name: "Sub2", owner: bSub}, {name: "Sub3", owner: bSub}]);
+    const fCoilA = faceOf(bCoilHost, "CoilA"), fCoilB = faceOf(bCoilHost, "CoilB"), fCoilC = faceOf(bCoilHost, "CoilC");
+    S.edit(coils.p, {op: "set_connector", on: [coils.id("Host"), fCoilA.id], part: boardOf(bCoilHost).items[0].id, kind: "joint", opens: {at: [0, 0, 1], dir: [0, 0, 1]}, at: 1, play: {nearer: 0.2, farther: 0.2, beside: 0.2, bend: 2}}, coils.children());
+    S.edit(coils.p, {op: "set_connector", on: [coils.id("Host"), fCoilB.id], part: boardOf(bCoilHost).items[1].id, kind: "joint", opens: {at: [0, 0, 1], dir: [0, 0, 1]}, at: 1, play: {nearer: 0.2, farther: 0.2, beside: 0.2, bend: 2}}, coils.children());
+    const mA = coils.connect("LinkA", ["Host", "CoilA"], ["Sub1", fSubCoil.name], {pins: []});
+    const mB = coils.connect("LinkB", ["Host", "CoilB"], ["Sub2", fSubCoil.name], {pins: []});
+    coils.connect("LinkC", ["Host", "CoilC"], ["Sub3", fSubCoil.name], {pins: []});
+    coils.place("Host", [0, 0, 0]).place("Sub3", [80, 0, 10]);
+    const pose1 = coils.seat(mA), pose2 = coils.seat(mB);
+    near(pose1.at[0], 0, 1e-3, "Sub1 seated over L1 (x=10) at x=0");
+    near(pose2.at[0], 20, 1e-3, "Sub2 seated over L2 (x=30) at x=20");
+    const cFit = coils.fit({gap: 0});
+    assert.deepEqual(cFit.findings.filter(f => f.kind === "contact-apart"), [], "CoilA and CoilB both resolve to their own parts with 0 contact-apart");
+    assert.ok(cFit.findings.some(f => f.kind === "fit-unchecked" && f.reason === "height" && /LinkC/.test(f.text)), "unstated CoilC does NOT steal CoilA or CoilB's statement");
+    // Format-2 round-trip preserves product-side interface links!
+    const coilsRt = reopen(coils.p), kidsRt = load(coilsRt, coils.owners);
+    near(Fit.seat(coilsRt, kidsRt, mA).at[0], 0, 1e-3, "reopened CoilA still seats at x=0");
+    near(Fit.seat(coilsRt, kidsRt, mB).at[0], 20, 1e-3, "reopened CoilB still seats at x=20");
+    assert.deepEqual(Fit.clearance(coilsRt, kidsRt, {gap: 0}).findings.filter(f => f.kind === "contact-apart"), [], "reopened multi-coil fit stays clean");
+  }
 }
 
 // ================================================================== 6. W10 (Unmatched mounting holes & multi-connection seat)

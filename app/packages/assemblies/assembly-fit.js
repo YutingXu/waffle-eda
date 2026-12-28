@@ -202,17 +202,22 @@ globalThis.WaffleAssemblyFit = (() => {
     const statedJointPart = () => {
       const allJoints = stated.filter(x => x.statement?.kind === "joint" && doc.items.some(i => i.id === x.statement.part));
       if (!allJoints.length) return null;
-      const ownJoints = allJoints.filter(x => x.own), pool = ownJoints.length ? ownJoints : allJoints;
+      const byOwn = list => { const own = list.filter(x => x.own); return own.length ? own : list; };
+      const exact = byOwn(allJoints.filter(x => x.face === face.id));
+      if (exact.length) return exact[0].statement.part;
       const contactParts = new Set(s.interfaces.flatMap(f => f.contacts.map(c => c.ownerId)));
-      const contactless = pool.filter(x => !contactParts.has(x.statement.part)), pick = contactless.length ? contactless : pool;
-      return pick[0].statement.part;
+      const knownFaces = new Set(s.interfaces.map(f => f.id));
+      const contactless = byOwn(allJoints.filter(x => !contactParts.has(x.statement.part) && !knownFaces.has(x.face)));
+      return contactless.length === 1 ? contactless[0].statement.part : null;
     };
-    const partId = partOwners.length === 1 ? partOwners[0] : (!partOwners.length ? (jointDecl ?? statedJointPart()) : null);
+    const partId = partOwners.length === 1 ? partOwners[0] : (!partOwners.length ? (statedJointPart() ?? jointDecl ?? null) : null);
     const item = partId ? doc.items.find(i => i.id === partId) : null;
     if (item && partId) {
       const about = s.contacts.part(partId);
       if (about) {
-        const said = Cable.statementFor(stated, "joint", partId, Cable.seenOf(about));
+        const hasExactFace = stated.some(x => x.face === face.id && x.statement?.kind === "joint" && x.statement.part === partId && (!partOwners.length || x.own));
+        const useStated = hasExactFace ? stated.filter(x => x.face === face.id) : stated;
+        const said = Cable.statementFor(useStated, "joint", partId, Cable.seenOf(about));
         const st = said.statement?.states;
         if (st && st[0] && typeof st[1] === "number" && Number.isFinite(st[1])) {
           const [opens, at, play] = st, tb = partToBoard(view, s, item);
@@ -273,24 +278,30 @@ globalThis.WaffleAssemblyFit = (() => {
     const sA = sideInfo("a", MA, dA), sB = sideInfo("b", MB, dB);
     const hasVA = sA.spanV > 0.2, hasVB = sB.spanV > 0.2, hasWA = sA.spanW > 0.2, hasWB = sB.spanW > 0.2;
     const twisted = (sA.spanU > 0.2 && sB.spanU <= 0.2 && hasVB) || (sB.spanU > 0.2 && sA.spanU <= 0.2 && hasVA);
-    let rA = sA.du.map(() => 0), rB = sB.du.map(() => 0), rowScale = 1;
+    let rA = sA.du.map(() => 0), rB = sB.du.map(() => 0), rowScale = 1, mappedRows = false;
     if (hasVA && hasVB) {
       rA = sA.normV; rB = sB.normV;
       rowScale = Math.max(1, Math.min(sA.spanV, sB.spanV) / 2);
+      mappedRows = true;
     } else if (!hasVA && hasWA && !hasVB && hasWB) {
       const sign = dot(sA.partNorm, sB.partNorm) >= 0 ? 1 : -1;
       rA = sA.normW; rB = sB.normW.map(x => sign * x);
       rowScale = Math.max(1, Math.min(sA.spanW, sB.spanW) / 2);
-    } else if (!hasVA && hasWA && hasVB && !twisted) {
+      mappedRows = true;
+    } else if (!hasVA && hasWA && hasVB && !hasWB && !twisted) {
       const sign = sA.normW.reduce((acc, x, i) => acc + x * sB.normV[i], 0) >= 0 ? 1 : -1;
       rA = sA.normW; rB = sB.normV.map(x => sign * x);
       rowScale = Math.max(1, Math.min(sA.spanW, sB.spanV) / 2);
-    } else if (hasVA && !hasVB && hasWB && !twisted) {
+      mappedRows = true;
+    } else if (hasVA && !hasWA && !hasVB && hasWB && !twisted) {
       const sign = sA.normV.reduce((acc, x, i) => acc + x * sB.normW[i], 0) >= 0 ? 1 : -1;
       rA = sA.normV; rB = sB.normW.map(x => sign * x);
       rowScale = Math.max(1, Math.min(sA.spanV, sB.spanW) / 2);
+      mappedRows = true;
     }
-    const coordA = i => [sA.du[i], rA[i] * rowScale], coordB = i => [sB.du[i], rB[i] * rowScale];
+    const useRaw2D = !mappedRows || twisted;
+    const coordA = i => useRaw2D ? [sA.du[i], sA.dv[i]] : [sA.du[i], rA[i] * rowScale];
+    const coordB = i => useRaw2D ? [sB.du[i], sB.dv[i]] : [sB.du[i], rB[i] * rowScale];
     const dist2 = (i, j) => { const p = coordA(i), q = coordB(j); return Math.hypot(p[0] - q[0], p[1] - q[1]); };
     let dDot = 0, dCross = 0, normA = 0, normB = 0;
     for (let i = 0; i < pairs.length; i++) {
@@ -300,10 +311,16 @@ globalThis.WaffleAssemblyFit = (() => {
       const ok = !(bestJ !== i && dBest < dWired - 0.05);
       pairsByPlace.push({index: i, nearest: bestJ, dWired: round(dWired, 4), dBest: round(dBest, 4), ok});
       if (!ok) mismatched.push(pairs[i]);
-      const p = twisted ? [sA.du[i], sA.dv[i]] : coordA(i), q = twisted ? [sB.du[i], sB.dv[i]] : coordB(i);
+      const p = coordA(i), q = coordB(i);
       dDot += p[0] * q[0] + p[1] * q[1]; dCross += p[0] * q[1] - p[1] * q[0]; normA += p[0] * p[0] + p[1] * p[1]; normB += q[0] * q[0] + q[1] * q[1];
     }
     if (pairs.length >= 2 && normA > EPS && normB > EPS) inPlaneAngle = Math.abs(Math.atan2(dCross, dDot)) * 180 / Math.PI;
+    if (jA.explicitRef && jB.explicitRef) {
+      const rAw = direction(MA, jA.ref), rBw = direction(MB, jB.ref);
+      const pA = sub(rAw, scale(dot(rAw, axis), axis)), pB = sub(rBw, scale(dot(rBw, axis), axis));
+      const lA = Math.hypot(...pA), lB = Math.hypot(...pB);
+      if (lA > EPS && lB > EPS) inPlaneAngle = Math.max(inPlaneAngle, Math.acos(Math.min(1, Math.abs(dot(pA, pB) / (lA * lB)))) * 180 / Math.PI);
+    }
     return {pairsByPlace, mismatched, inPlaneAngle};
   }
 
@@ -1083,7 +1100,9 @@ globalThis.WaffleAssemblyFit = (() => {
     const view = open(product, children, {variant}), at = S.open(product, children, {variant}).connector(end);
     if (!at) return null;
     const {instance, chosen, stated, face} = at, s = view.at.get(instance), doc = boardOf(s), defs = defsOf(s.project);
-    const partId = face.contacts.find(c => c.terminal !== undefined)?.ownerId ?? face.connectors?.find(c => c?.kind === "joint")?.part ?? null;
+    const partId = face.contacts.find(c => c.terminal !== undefined)?.ownerId
+      ?? stated.find(x => x.own && x.face === face.id && x.statement?.kind === "joint")?.statement.part
+      ?? face.connectors?.find(c => c?.kind === "joint")?.part ?? null;
     const item = partId ? doc.items.find(i => i.id === partId) : null;
     const pads = face.contacts.flatMap(c => s.contacts.of(c.ownerId).filter(p => p.terminal === c.terminal));
     if (!item) {

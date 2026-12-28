@@ -186,7 +186,7 @@ globalThis.WaffleWaivers = (() => {
     if (!v) return gone ? "stale" : "unused";
     if (Array.isArray(v.places) && v.places.length && !placesCover(rec.record?.places, v.places)) return "stale";
     const meaning = meaningOf(v), had = str(rec.record?.meaning) && rec.record.meaning ? rec.record.meaning : null;
-    if (holds !== "always" && (meaning || had) && meaning !== had) return "stale";
+    if ((holds !== "always" || v.origin?.kind === "calculation") && (meaning || had) && meaning !== had) return "stale";
     if (holds === "while-not-worse" && !noWorse(rec, v)) return "stale";
     return "holds";
   }

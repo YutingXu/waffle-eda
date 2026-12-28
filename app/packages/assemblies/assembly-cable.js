@@ -702,11 +702,17 @@ globalThis.WaffleAssemblyCable = (() => {
       const chosen = own ? null : view.selected.get(on[0]) || fail("The board of " + row.name + " cannot be read.");
       const board = own ? draft.own(pcb) : chosen.contacts, where = own ? null : view.sources.get(row.source), face = own ? null : view.faces.get(row.source).mine.get(on[1]) || fail(row.name + " has no interface " + on[1] + ".");
       const type = kind ?? (opens !== undefined || at !== undefined || play !== undefined ? "joint" : contacts === undefined || contacts === null ? "ribbon" : "ffc");
-      const owner = part ?? face?.contacts[0]?.ownerId ?? (type === "joint" ? face?.connectors?.find(c => c.kind === "joint")?.part : undefined);
+      const faces = [...draft.rows.interfaces.values()].filter(f => own ? f.project === undefined && f.pcb === pcb : f.project === where.project.id && f.pcb === where.pcb), said = f => (f.connectors || []).filter(readable);
+      const contactlessJoint = !own && type === "joint" && face && !face.contacts.length;
+      const linked = !own && face ? faces.find(f => f.id === face.id || f.info?.interface === face.id) : null;
+      const owner = part ?? face?.contacts[0]?.ownerId ?? (type === "joint" ? (linked && said(linked).find(s => s.kind === "joint")?.part) ?? face?.connectors?.find(c => c.kind === "joint")?.part : undefined);
       const about = owner && board.part(owner);
       if (!about) fail("Name a component" + (type === "joint" ? " on the board." : " with pads."));
-      const faces = [...draft.rows.interfaces.values()].filter(f => own ? f.project === undefined && f.pcb === pcb : f.project === where.project.id && f.pcb === where.pcb), said = f => (f.connectors || []).filter(readable);
-      const home = (own && faceId ? faces.find(f => f.id === faceId) : null) ?? faces.find(f => said(f).some(s => s.part === owner)) ?? faces.find(f => f.contacts.some(c => c.ownerId === owner)) ?? (type === "joint" && face ? faces.find(f => f.id === face.id) : null);
+      const home = own
+        ? (faceId ? faces.find(f => f.id === faceId) : null) ?? faces.find(f => said(f).some(s => s.part === owner)) ?? faces.find(f => f.contacts.some(c => c.ownerId === owner))
+        : contactlessJoint
+          ? linked
+          : linked ?? faces.find(f => (f.contacts.length || f.info?.interface || !said(f).some(s => s.kind === "joint")) && said(f).some(s => s.part === owner)) ?? faces.find(f => f.contacts.some(c => c.ownerId === owner));
       const seen = seenOf(about), mine = s => s.part === owner && s.kind === type;
       if (own && !home && type !== "joint") fail("Publish the contacts of " + about.ref + " first.");
       const old = home && said(home).find(s => mine(s) && canon(s.seen) === canon(seen)), was = old?.states ?? [null, null, null];
@@ -723,8 +729,10 @@ globalThis.WaffleAssemblyCable = (() => {
       }
       // The others stay while an installed board still has the part they were said for, or when that cannot be seen.
       const users = own ? null : [...view.instances.values()].filter(i => { const s = view.sources.get(i.source); return s?.project.id === where.project.id && s.pcb === where.pcb; }).map(i => view.selected.get(i.id)?.contacts.part(owner)), needed = users && !users.includes(undefined) && new Set(users.filter(Boolean).map(p => canon(seenOf(p))));
-      const statement = {part: owner, kind: type, states, seen, ...((source ?? old?.source) && {source: source ?? old.source})}, rest = (home?.connectors || []).filter(s => s !== old && !(readable(s) && mine(s) && needed && !needed.has(canon(s.seen))));
-      draft.put("interface", {...(home ?? {name: about.ref + " connector", pcb: own ? pcb : where?.pcb, ...(own ? {} : {project: where?.project.id}), contacts: []}), connectors: [...rest, statement]}, home?.id);
+      const statement = {part: owner, kind: type, states, seen, ...((source ?? old?.source) && {source: source ?? old.source})};
+      const rest = (home?.connectors || []).filter(s => s !== old && !(contactlessJoint && readable(s) && s.kind === "joint") && !(readable(s) && mine(s) && needed && !needed.has(canon(s.seen))));
+      const base = home ?? {name: about.ref + " connector", pcb: own ? pcb : where?.pcb, ...(own ? {} : {project: where?.project.id}), contacts: [], ...(!own && face && {info: {interface: face.id}})};
+      draft.put("interface", {...base, connectors: [...rest, statement]}, home?.id);
       return "describe " + about.ref;
     },
     // Keeps the present wiring of a run as the one that is wanted. wiring: the token of the report it was seen in.

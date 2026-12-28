@@ -111,10 +111,15 @@ globalThis.WaffleAssembly = (() => {
         // A child's interfaces, and those that the product which installs it keeps for it.
         const own = add(rows, design, () => read(design)), mine = new Map(), kept = [...model.keeps.get(source.id), ...[...own.interfaces.values()].filter(f => f.project === undefined && f.pcb === source.pcb)];
         const contactOwners = new Set(kept.flatMap(f => f.contacts.map(c => c.ownerId)));
-        for (const face of kept) if (!(face.project !== undefined && !face.contacts.length && face.connectors && !face.connectors.some(c => c?.kind === "joint" && !contactOwners.has(c.part)))) mine.set(face.id, face);
+        const hiddenCarrier = face => face.project !== undefined && !face.contacts.length && (
+          !!face.info?.interface ||
+          !!face.connectors && (!face.connectors.some(c => c?.kind === "joint") ||
+            face.name.endsWith(" connector") && !face.connectors.some(c => c?.kind === "joint" && !contactOwners.has(c.part)))
+        );
+        for (const face of kept) if (!hiddenCarrier(face)) mine.set(face.id, face);
         // What was said about connectors, there or in the child. Cable statements count for parts with contacts; joint statements also count for parts without contacts (magnets, coils).
         const owners = new Set([...mine.values()].flatMap(f => f.contacts.map(c => c.ownerId))), stated = kept
-          .filter(f => Array.isArray(f.connectors)).flatMap(f => f.connectors.filter(c => Cable.readable(c) && (c.kind === "joint" || owners.has(c.part))).map(statement => ({own: f.project !== undefined, statement})));
+          .filter(f => Array.isArray(f.connectors)).flatMap(f => f.connectors.filter(c => Cable.readable(c) && (c.kind === "joint" || owners.has(c.part))).map(statement => ({own: f.project !== undefined, face: f.info?.interface ?? f.id, statement})));
         faces.set(source.id, {own, mine, stated});
         for (const s of choose(placed)) {
           const views = add(boards, s.project, () => new Map());
