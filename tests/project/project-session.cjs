@@ -27,11 +27,13 @@ require("../support/async-suite.cjs")(async () => {
   loadScript(ctx, "app/kernel/records/revision-record.js");
   loadScript(ctx, "app/kernel/runtime/project-session.js");
   loadScript(ctx, "app/shell/project-io-staging/leave-project.js");
+  loadScript(ctx, "app/kernel/journal/fixed-journal.js");
+  loadScript(ctx, "app/kernel/journal/journal.js");
   loadScript(ctx, "app/kernel/transactions/undo-store.js");
 
   const PS = ctx.WaffleProjectSession;
   const Leave = ctx.WaffleLeaveProject;
-  const Undo = ctx.WaffleUndoStore;
+  const Undo = ctx.WaffleUndoStore, J = ctx.WaffleJournal;
 
   // 1. ProjectScope: LIFO disposal, AbortSignal, idempotence, error isolation, late add.
   {
@@ -210,20 +212,20 @@ require("../support/async-suite.cjs")(async () => {
     const m1 = Undo.mark(p1, {current: "d1"});
     p1.documents[0].items[0].x = 5;
     Undo.checkpoint(h1, f1, m1, "Move P1");
-    Undo.record(p1);
-    const lv1 = Undo.libraryVersion();
+    J.record(p1);
+    const lv1 = J.libraryVersion();
 
     Undo.use(u2);
     const m2 = Undo.mark(p2, {current: "d1"});
     p2.documents[0].items[0].x = 25;
     Undo.checkpoint(h2, f2, m2, "Move P2");
-    Undo.record(p2);
-    const lv2 = Undo.libraryVersion();
+    J.record(p2);
+    const lv2 = J.libraryVersion();
     assert.notEqual(lv1, lv2, "independent undo instances have non-colliding version epochs");
 
     // Switch back to u1 and undo ONLY p1 (also verify verifiedProject does not wipe populated root).
     Undo.use(u1, p1);
-    assert.equal(Undo.libraryVersion(), lv1, "warm switch back does not bump libraryVersion");
+    assert.equal(J.libraryVersion(), lv1, "warm switch back does not bump libraryVersion");
     Undo.jump(h1, f1, Undo.mark(p1, {current: "d1"}), -1);
     assert.equal(p1.documents[0].items[0].x, 0, "u1 undo restored p1 cleanly");
     assert.equal(p2.documents[0].items[0].x, 25, "p2 remained untouched");
@@ -231,10 +233,10 @@ require("../support/async-suite.cjs")(async () => {
     // Clean folder instance (root === null, cleanFolder === pClean) stays warm across use() round-trips.
     const uClean = Undo.create(), pClean = {name: "Clean", library: [], documents: [{id: "c1", kind: "pcb", items: []}]};
     Undo.use(uClean, pClean);
-    const cleanOuter = Undo.outer();
+    const cleanOuter = J.outer();
     Undo.use(u2);
     Undo.use(uClean, pClean);
-    assert.equal(Undo.outer(), cleanOuter, "clean native folder instance stays warm without gap() on switch back");
+    assert.equal(J.outer(), cleanOuter, "clean native folder instance stays warm without gap() on switch back");
 
     // Switch back to u2 and undo ONLY p2.
     Undo.use(u2);
@@ -252,8 +254,8 @@ require("../support/async-suite.cjs")(async () => {
 
     u1.dispose();
     uClean.dispose();
-    assert.equal(u1.root(), null);
-    assert.equal(u2.root(), null);
+    assert.equal(u1.journal.root(), null);
+    assert.equal(u2.journal.root(), null);
   }
 
   // Async results belong to the exact source they read. A panel can remain open
@@ -379,7 +381,7 @@ require("../support/async-suite.cjs")(async () => {
     const m = Undo.mark(p, {current: "d1", projectEpoch: 7});
     p.documents[0].items[0].x = 1;
     Undo.checkpoint(h, f, m, "Open");
-    Undo.record(p);
+    J.record(p);
     assert.equal(Undo.jump(h, f, Undo.mark(p, {current: "d1", projectEpoch: 8}), -1).projectEpoch, 7);
     assert.equal(Undo.jump(h, f, Undo.mark(p, {current: "d1", projectEpoch: 7}), 1).projectEpoch, 8);
     u.dispose();

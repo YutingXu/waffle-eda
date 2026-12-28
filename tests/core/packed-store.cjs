@@ -16,7 +16,7 @@ for (const name of ["undo-store", "edit-summary", "connectivity-live"]) require(
 require("../support/3d-geometry.cjs");
 require(appFile("packed-store.js"));
 require("../pcb/dense-board.js");
-const U = WaffleUndoStore, S = WafflePackedStore, PCB = WafflePCBAppearance, quick = process.argv.includes("--quick");
+const U = WaffleUndoStore, J = WaffleJournal, S = WafflePackedStore, PCB = WafflePCBAppearance, quick = process.argv.includes("--quick");
 require("v8").setFlagsFromString("--expose-gc");
 const gc = require("vm").runInNewContext("gc");
 const corpus = path.join(os.homedir(), ".cache/waffle/permissive-corpus/altium");
@@ -90,7 +90,7 @@ function equivalent(store, project, doc, label) {
 // connectivity's features (connectivity.js) and the DRC's (rules.js extract, physical). Per item and copper
 // plane, the union of each one's boxes; they agree within the flattening tolerance but for differences of
 // five kinds, counted here: a land its drill removes whole (resolved geometry keeps its flash; the two
-// packages drop it), the wall of a plated drill where no land covers it (connectivity's alone), a copper stroke of zero width (an imported outline: resolved geometry keeps it), copper
+// packages drop it), the wall of a plated drill where no land covers it (the two packages'), a copper stroke of zero width (an imported outline: resolved geometry keeps it), copper
 // text (the DRC's, read from the same placed texts, WafflePCBText.placedTexts; connectivity does not read
 // it), and a filled copper shape with an outline width (the packages grow the fill by half the width;
 // resolved geometry keeps the fill alone). items: the items compared (all of the board's by default).
@@ -117,12 +117,12 @@ function agreement(store, project, doc, label, items = doc.items) {
     B.item(item);
     for (const f of B.features) spanned(f.layerSpan || f.layers, p => union(connectivity, p, f.box));
     for (const f of WaffleRules.kit.extract({...doc, items: [item]}, defs, {physical: true, project}).copper) spanned(f.span, p => union(drc, p, f.box));
-    const inked = new Map(ours);
-    for (const [p, b] of text) union(inked, p, b);
     const walled = new Map(ours), parent = fp ? item : null;
     for (const pad of fp ? fp.pads || [] : ["pad", "via"].includes(item.kind) ? [item] : []) for (const layer of WaffleResolvedLand.bareLayers(pad, parent, () => WaffleStackup.copperLayers(doc, defs), doc)) {
       count("a bare barrel"); for (const [x, y] of WafflePCBAppearance.padDrillCore(pad, parent)) union(walled, WaffleLayers.index(layer), [x - pad.drill / 2, y - pad.drill / 2, x + pad.drill / 2, y + pad.drill / 2]);
     }
+    const inked = new Map(walled);
+    for (const [p, b] of text) union(inked, p, b);
     for (const [name, mine, theirs] of [["connectivity", walled, connectivity], ["the DRC", inked, drc]]) for (const p of new Set([...mine.keys(), ...theirs.keys()])) {
       const a = mine.get(p), b = theirs.get(p), at = label + ": " + (item.ref || item.kind + " " + item.id) + " on plane " + p;
       assert.ok(a && b, at + ": copper in both the store and " + name);
@@ -290,7 +290,7 @@ function script(project, doc) {
 }
 
 function run({project, board: doc}, label) {
-  U.reset(); U.touch(project); U.sync(project);
+  U.reset(); J.touch(project); J.sync(project);
   const store = S.read(project, doc);
   assert.ok(store, label + ": the store reads the board");
   assert.equal(store.counts.rebuilds, 1, label + ": built once");
@@ -305,7 +305,7 @@ function run({project, board: doc}, label) {
     const before = U.mark(project), was = {...store.counts}, at = store.revision;
     const told = edit();
     if (!told.jump) U.checkpoint(history, future, before, name);
-    U.record(project, told.hint);
+    J.record(project, told.hint);
     told.recorded?.();
     assert.equal(S.read(project, doc), store, label + ", " + name + ": the same store");
     equivalent(store, project, doc, label + ", " + name);
@@ -329,13 +329,13 @@ function run({project, board: doc}, label) {
   // An item removed and another placed: the new one takes the freed slot, and the old handle is stale.
   const gone = doc.items.find(i => i.kind === "via"), slot = store.slot(gone.id), held = store.generation(slot);
   const placed = {...Waffle.clone(gone), id: "placed-via"};
-  doc.items.splice(doc.items.indexOf(gone), 1, placed); U.record(project, {doc, items: [gone, placed]});
+  doc.items.splice(doc.items.indexOf(gone), 1, placed); J.record(project, {doc, items: [gone, placed]});
   S.read(project, doc);
   assert.equal(store.slot(placed.id), slot, label + ": a new item takes the freed slot");
   assert.ok(!store.current(slot, held), label + ": a removed item's slot handle is stale");
   // A project replaced (Open): the new board gets its own store, built once.
   const next = demo();
-  U.reset(); U.touch(next.project); U.sync(next.project);
+  U.reset(); J.touch(next.project); J.sync(next.project);
   const other = S.read(next.project, next.board);
   assert.ok(other && other !== store && other.counts.rebuilds === 1, label + ": a replaced project's board gets a new store");
   equivalent(other, next.project, next.board, label + ", project replaced");
@@ -348,11 +348,11 @@ function run({project, board: doc}, label) {
 // before its floor answers null) and is counted in the store's bytes. A drag in progress reads nothing.
 function churn() {
   const {project, board: doc} = demo();
-  U.reset(); U.touch(project); U.sync(project);
+  U.reset(); J.touch(project); J.sync(project);
   const store = S.read(project, doc), first = store.revision, track = doc.items.find(i => i.kind === "track");
   // A via moved 1,100 times keeps the length of each of its runs, so only the log (1,024 rows) grows.
   const via = doc.items.find(i => i.kind === "via"), bytes = store.bytes;
-  for (let k = 0; k < 1100; k++) { via.x += .001; U.record(project, {doc, items: [via]}); S.read(project, doc); }
+  for (let k = 0; k < 1100; k++) { via.x += .001; J.record(project, {doc, items: [via]}); S.read(project, doc); }
   assert.ok(store.bytes > bytes, "the store's bytes count its log");
   const base = track.points.map(p => p.slice()), [x, y] = base.at(-1), moved = store.counts.moved;
   const long = [...base, ...Array.from({length: 400}, (_, k) => [x + .01 * (k + 1), y + k % 2 * .01])];
@@ -360,7 +360,7 @@ function churn() {
   for (let k = 0; k < 1500; k++) {
     const at = store.revision;
     track.points = (k % 2 ? base : long).map(p => p.slice());
-    U.record(project, {doc, items: [track]});
+    J.record(project, {doc, items: [track]});
     S.read(project, doc);
     const {columns: C} = since(store, at);
     written += C.length[0] + C.fcount[0] + C.ilength[0];
@@ -381,7 +381,7 @@ function churn() {
 // The bytes of a store built afresh from a copy of the board: what the store holds without its history.
 function afresh(project, doc) {
   const copy = structuredClone(project);
-  U.reset(); U.touch(copy); U.sync(copy);
+  U.reset(); J.touch(copy); J.sync(copy);
   const bytes = S.read(copy, copy.documents[project.documents.indexOf(doc)]).bytes;
   U.reset();
   return bytes;
@@ -393,17 +393,17 @@ function afresh(project, doc) {
 // rebuild of tables that hold little more than the board uses keeps them, and a follower's delta.
 function interned() {
   const {project, board: doc} = demo();
-  U.reset(); U.touch(project); U.sync(project);
+  U.reset(); J.touch(project); J.sync(project);
   const store = S.read(project, doc), label = doc.items.find(i => i.kind === "label"), part = doc.items.find(i => i.kind === "part");
   const size = () => Object.fromEntries(Object.entries(posted(store.snapshot()).tables).map(([name, {values}]) => [name, values.length]));
   const at = size();
-  for (let k = 0; k < 200; k++) { label.x += .01; part.x += .01; U.record(project, {doc, items: [label, part]}); S.read(project, doc); }
+  for (let k = 0; k < 200; k++) { label.x += .01; part.x += .01; J.record(project, {doc, items: [label, part]}); S.read(project, doc); }
   assert.deepEqual(size(), at, "200 moves of a label and a part add no strings");
   equivalent(store, project, doc, "demo, after 200 moves of a label and a part");
   const m = mirror(posted(store.snapshot()));
-  for (let k = 0; k < 200; k++) { label.text = "Edited " + k; U.record(project, {doc, items: [label]}); S.read(project, doc); }
+  for (let k = 0; k < 200; k++) { label.text = "Edited " + k; J.record(project, {doc, items: [label]}); S.read(project, doc); }
   assert.ok(size().meta >= at.meta + 200, "text edited adds its strings");
-  const parameter = value => { project.parameters = {...project.parameters, Revision: value}; U.record(project, {fields: ["parameters"]}); S.read(project, doc); };
+  const parameter = value => { project.parameters = {...project.parameters, Revision: value}; J.record(project, {fields: ["parameters"]}); S.read(project, doc); };
   parameter("B");
   assert.ok(size().meta <= at.meta + 1, "a rebuild starts the tables afresh, with the strings the board uses (" + size().meta + ")");
   assert.equal(store.delta(m.revision), null, "a follower of the tables before is told to take a snapshot");
@@ -419,15 +419,15 @@ function interned() {
 // asked for after it is the row as it is, and a message sent before it decodes as it was sent.
 function reading() {
   const {project, board: doc} = demo();
-  U.reset(); U.touch(project); U.sync(project);
+  U.reset(); J.touch(project); J.sync(project);
   const store = S.read(project, doc);
   for (const key in store) if (typeof store[key] !== "function")
     assert.ok(typeof store[key] === "number" || Object.values(store[key]).every(v => typeof v === "number"), "the store hands out no array: " + key);
   const track = doc.items.find(i => i.kind === "track"), slot = store.slot(track.id), bytes = store.bytes;
   const before = {id: track.id, ...store.row(slot), made: store.made(slot)}, sent = posted(store.snapshot());
   const many = Array.from({length: 400}, (_, k) => ({...Waffle.clone(track), id: "grown-" + k, points: track.points.map(([x, y]) => [x + k, y + 1])}));
-  doc.items.push(...many); U.record(project, {doc, items: many}); S.read(project, doc);
-  track.points = track.points.map(([x, y]) => [x + 3, y]); U.record(project, {doc, items: [track]}); S.read(project, doc);
+  doc.items.push(...many); J.record(project, {doc, items: many}); S.read(project, doc);
+  track.points = track.points.map(([x, y]) => [x + 3, y]); J.record(project, {doc, items: [track]}); S.read(project, doc);
   assert.ok(store.bytes > 2 * bytes, "the reads grew the store's arrays");
   assert.notDeepEqual(store.row(slot), before, "a row asked for again is as it is now");
   equivalent(store, project, doc, "demo, after its arrays grew");
@@ -451,7 +451,7 @@ function shapes() {
     pads: [pad("1", 0, [[-.5, -.5], [.5, -.5], [.5, .5], [-0, .5]]), pad("2", 3, [[-.5, -.5], [.5, -.5], [.5, .5], [0, .5]])]}});
   const part = {id: "shapes-1", kind: "part", def: "shapes", ref: "P1", x: 20, y: 20, angle: 30, mirror: true};
   doc.items.push(part);
-  U.reset(); U.touch(project); U.sync(project);
+  U.reset(); J.touch(project); J.sync(project);
   const store = S.read(project, doc);
   equivalent(store, project, doc, "shapes");
   const {features} = store.made(store.slot(part.id)), slot = store.slot(part.id), sent = posted(store.snapshot());
@@ -464,8 +464,8 @@ function shapes() {
   assert.equal(sent.features.size[k], 1 + 5 + 3, "a stroke of two lines that meet: its count, the first line, then the second's end");
   for (let n = 0; n < 600; n++) {
     const copy = {...part, id: "copy-" + n};
-    doc.items.push(copy); U.record(project, {doc, items: [copy]}); S.read(project, doc);
-    doc.items.pop(); U.record(project, {doc, items: [copy]}); S.read(project, doc);
+    doc.items.push(copy); J.record(project, {doc, items: [copy]}); S.read(project, doc);
+    doc.items.pop(); J.record(project, {doc, items: [copy]}); S.read(project, doc);
   }
   equivalent(store, project, doc, "shapes, after a part placed and removed 600 times");
   const {columns: C} = posted(store.snapshot());
@@ -474,10 +474,10 @@ function shapes() {
   // Edits that change only what an item makes: a pin's net (its lands' nets), and a move below the
   // nanometre grid (the exact ink; the box and points round as before).
   const at = store.revision;
-  part.pinNets = {"1": "PIN-NET"}; U.record(project, {doc, items: [part]}); S.read(project, doc);
+  part.pinNets = {"1": "PIN-NET"}; J.record(project, {doc, items: [part]}); S.read(project, doc);
   assert.deepEqual(Array.from(since(store, at).changed), [slot], "a pin's net changes the part's row");
   const moved = store.revision;
-  part.x += 1e-9; U.record(project, {doc, items: [part]}); S.read(project, doc);
+  part.x += 1e-9; J.record(project, {doc, items: [part]}); S.read(project, doc);
   assert.deepEqual(Array.from(since(store, moved).changed), [slot], "a move below the nanometre grid changes the part's row");
   equivalent(store, project, doc, "shapes, after a pin's net and a move below the grid");
   const held = store.bytes, fresh = afresh(project, doc);
@@ -490,7 +490,7 @@ function shapes() {
 // A write that throws drops the store instead.
 function failed() {
   const {project, board: doc} = demo();
-  U.reset(); U.touch(project); U.sync(project);
+  U.reset(); J.touch(project); J.sync(project);
   const store = S.read(project, doc), history = [], future = [];
   const m = mirror(posted(store.snapshot()));
   // The store before a read that throws, and the same after it.
@@ -507,7 +507,7 @@ function failed() {
   const pasted = ["a", "b", "c"].map(id => ({...Waffle.clone(via), id: "pasted-" + id, x: via.x + 1, net: "PASTED-" + id}));
   const before = U.mark(project);
   doc.items.push(...pasted);
-  U.checkpoint(history, future, before, "paste"); U.record(project, {doc, items: pasted});
+  U.checkpoint(history, future, before, "paste"); J.record(project, {doc, items: pasted});
   hold();
   const layers = WaffleLayers;
   globalThis.WaffleLayers = {...layers, boardLayer: item => { if (item === pasted[1]) throw Error("an owner failed"); return layers.boardLayer(item); }};
@@ -524,20 +524,20 @@ function failed() {
   // The twin and the moved via are left out of the declaration on purpose, which a strict run refuses.
   const verify = globalThis.ATRIUM_UNDO_VERIFY;
   globalThis.ATRIUM_UNDO_VERIFY = false;
-  try { U.record(project, {fields: ["parameters"]}); U.sync(); } finally { globalThis.ATRIUM_UNDO_VERIFY = verify; }
+  try { J.record(project, {fields: ["parameters"]}); J.sync(); } finally { globalThis.ATRIUM_UNDO_VERIFY = verify; }
   hold();
   assert.throws(() => S.read(project, doc), /duplicate authored item IDs/, "a duplicate id is refused");
   unchanged("after a rebuild met a duplicate id");
-  doc.items.pop(); U.record(project, {doc, items: [twin, via]});
+  doc.items.pop(); J.record(project, {doc, items: [twin, via]});
   S.read(project, doc);
   equivalent(store, project, doc, "demo, after the duplicate left");
   // More distinct kinds than the kind column holds: refused before anything is written.
   const many = Array.from({length: 256}, (_, k) => ({id: "kind-" + k, kind: "kind-" + k, x: 0, y: 0}));
-  doc.items.push(...many); U.record(project, {doc, items: many});
+  doc.items.push(...many); J.record(project, {doc, items: many});
   hold();
   assert.throws(() => S.read(project, doc), /Too many distinct values of kind/, "a 256th kind is refused");
   unchanged("after too many kinds");
-  doc.items.length -= many.length; U.record(project, {doc, items: many});
+  doc.items.length -= many.length; J.record(project, {doc, items: many});
   S.read(project, doc);
   const d = store.delta(m.revision);
   follow(m, posted(d));
@@ -546,7 +546,7 @@ function failed() {
   // of 1,100 vias. The store is dropped, the next read builds a new one, and its receiver is told to take
   // a snapshot.
   const flood = Array.from({length: 1100}, (_, k) => ({...Waffle.clone(via), id: "flood-" + k, x: via.x + .01 * k}));
-  doc.items.push(...flood); U.record(project, {doc, items: flood});
+  doc.items.push(...flood); J.record(project, {doc, items: flood});
   starved(Uint32Array, 4096, () => assert.throws(() => S.read(project, doc), /allocation failed/, "the allocation's error reaches the reader"));
   const rebuilt = S.read(project, doc);
   assert.ok(rebuilt && rebuilt !== store && rebuilt.counts.rebuilds === 1, "after a write threw, the next read builds a new store");
@@ -572,7 +572,7 @@ function beyond() {
   ]) {
     const {project, board: doc} = demo();
     edit(doc);
-    U.reset(); U.touch(project); U.sync(project);
+    U.reset(); J.touch(project); J.sync(project);
     const store = S.read(project, doc);
     assert.ok(store, what + ": the store builds");
     equivalent(store, project, doc, what);
@@ -604,22 +604,22 @@ function beyond() {
 // through sync, a worker switching boards) is told to take a snapshot.
 function identity() {
   const {project, board: doc} = demo();
-  U.reset(); U.touch(project); U.sync(project);
+  U.reset(); J.touch(project); J.sync(project);
   const first = S.read(project, doc), r = first.revision;
   const same = {...project, documents: project.documents, library: project.library};
   doc.items.find(i => i.kind === "via").x += 3;
-  U.sync(same);
+  J.sync(same);
   const second = S.read(same, doc);
   assert.ok(second !== first && second.revision > r, "a new project object gets a new store, after every revision before it");
   assert.equal(second.delta(r), null, "the new store does not answer a follower of the old one");
   // Two boards read in turn: a revision one hands out falls between two of the other's.
   const other = demo(), board = {...Waffle.clone(other.board), id: "second-board"};
   other.project.documents.push(board);
-  U.reset(); U.touch(other.project); U.sync(other.project);
+  U.reset(); J.touch(other.project); J.sync(other.project);
   const third = S.read(other.project, other.board), fourth = S.read(other.project, board), edits = [];
   for (const [store, doc] of [[third, other.board], [fourth, board], [third, other.board]]) {
     const via = doc.items.find(i => i.kind === "via");
-    via.x += 1; U.record(other.project, {doc, items: [via]});
+    via.x += 1; J.record(other.project, {doc, items: [via]});
     assert.equal(S.read(other.project, doc), store);
     edits.push(store.revision);
   }
@@ -637,7 +637,7 @@ function used() { gc(); gc(); const m = process.memoryUsage(); return m.heapUsed
 // The owners' own caches (lands, text) are warmed first by an extent pass, as online DRC makes one.
 function measure({project, board: doc, defs}, label) {
   const n = doc.items.length, per = (a, b) => Math.round((b - a) / n), out = {}, held = [];
-  let t = used(); U.reset(); U.touch(project); U.sync(project); out["undo shadow"] = per(t, used());
+  let t = used(); U.reset(); J.touch(project); J.sync(project); out["undo shadow"] = per(t, used());
   const extent = WaffleGeometryReceipts.boardItemBounds(project, doc, defs);
   for (const item of doc.items) extent(item);
   t = used(); const store = S.read(project, doc); out["packed store"] = per(t, used());
@@ -646,7 +646,7 @@ function measure({project, board: doc, defs}, label) {
   // The editor's rows, and the same rows once every owner's result is kept (as a full read of the view keeps them).
   t = used(); const view = WaffleResolvedGeometry.readEditor(project, doc); held.push(view); out["resolved-geometry rows"] = per(t, used());
   t = used(); for (const feature of view.features()) void feature; out["resolved-geometry results"] = per(t, used());
-  t = used(); held.push(WaffleConnectivityLive.inspect(doc, defs, U, {project})); out["live connectivity"] = per(t, used());
+  t = used(); held.push(WaffleConnectivityLive.inspect(doc, defs, J, {project})); out["live connectivity"] = per(t, used());
   t = used(); held.push(structuredClone(project)); out["one worker mirror"] = per(t, used());
   console.log("  " + label + ": " + n + " items; bytes per item: " + Object.entries(out).map(([k, v]) => k + " " + v).join(", ") +
     "; the store's typed arrays " + Math.round(store.bytes / n) + " B per item");
@@ -661,12 +661,12 @@ function measure({project, board: doc, defs}, label) {
 function grown() {
   for (let L = 50; L <= 1200; L++) {
     const {project, board: doc} = demo();
-    U.reset(); U.touch(project); U.sync(project);
+    U.reset(); J.touch(project); J.sync(project);
     const store = S.read(project, doc), track = doc.items.find(i => i.kind === "track"), [x, y] = track.points[0];
     track.points = Array.from({length: L}, (_, k) => [x + .01 * k, y + k % 2 * .01]);
-    U.record(project, {doc, items: [track]}); S.read(project, doc);
+    J.record(project, {doc, items: [track]}); S.read(project, doc);
     track.points = [[x, y], [x + 1, y], [x + 1, y + 1]];
-    U.record(project, {doc, items: [track]}); S.read(project, doc);
+    J.record(project, {doc, items: [track]}); S.read(project, doc);
     equivalent(store, project, doc, "demo, a track grown to " + L + " points and shrunk");
   }
   U.reset();
@@ -676,7 +676,7 @@ function grown() {
 async function released() {
   const tick = () => new Promise(r => setImmediate(r));
   let {project, board} = demo();
-  U.reset(); U.touch(project); U.sync(project);
+  U.reset(); J.touch(project); J.sync(project);
   const held = new WeakRef(S.read(project, board));
   await tick(); gc();
   assert.ok(held.deref(), "the store lives while its project does");

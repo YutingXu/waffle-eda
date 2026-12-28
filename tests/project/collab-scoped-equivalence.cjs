@@ -13,7 +13,7 @@
 //     bad ids, clocks, shapes). After every delivery they accept or reject alike (same error),
 //     hold the same project and set the same objects aside, and their editors are equal.
 //   * commit side: an editor whose edits are published from the Undo journal (in place and
-//     structural: WaffleUndoStore.itemEdits {updates, structure}) against a copy of its replica
+//     structural: WaffleJournal.itemEdits {updates, structure}) against a copy of its replica
 //     that publishes the same edit with the complete diff: the same project, and the same
 //     operations (stamps included) apart from moves, whose keys may differ.
 //     The editor is patched with each commit's `related`, as collab-presence.js does; a commit
@@ -25,7 +25,7 @@ require("../../app/kernel/model/model.js");
 require("../../app/kernel/format2/format-2-codec.js");
 require("../../app/kernel/transactions/undo-store.js");
 require("../../app/kernel/collab/collab-crdt.js");
-const A = globalThis.Waffle, C = globalThis.WaffleCollabCRDT, U = globalThis.WaffleUndoStore;
+const A = globalThis.Waffle, C = globalThis.WaffleCollabCRDT, U = globalThis.WaffleUndoStore, J = globalThis.WaffleJournal;
 
 const argv = process.argv.slice(2), arg = (name, d) => { const i = argv.indexOf("--" + name); return i >= 0 ? argv[i + 1] : d; };
 const seeds = arg("seeds", "1-60").split(",").flatMap(s => { const [a, b] = s.split("-").map(Number); return b ? Array.from({length: b - a + 1}, (_, i) => a + i) : [a]; });
@@ -155,7 +155,7 @@ function run(seed) {
   const S = C.create({replica: "s", project: base}), F = C.create({replica: "f", project: base, incremental: false});
   const editor = clone(base), tS = clone(base), tF = clone(base);
   U.reset(); U.mark(editor);
-  let cursor = U.itemEdits(editor).cursor;
+  let cursor = J.itemEdits(editor).cursor;
   const sent = [], trace = [];
   const fail = msg => assert.fail(msg + " (seed " + seed + ")\n  reproduce: node tests/project/collab-scoped-equivalence.cjs --seeds " + seed + " --verbose" +
     (verbose ? "\n" + trace.slice(-25).join("\n") : ""));
@@ -190,8 +190,8 @@ function run(seed) {
       const kind = editorEdit(editor);
       if (!kind) continue;
       // (The forger can leave the shared project invalid as a whole; the author edits it anyway.)
-      U.record(editor);
-      const range = U.itemEdits(editor, cursor, true);
+      J.record(editor);
+      const range = J.itemEdits(editor, cursor, true);
       const reference = C.create({replica: "a", snapshot: author.snapshot(), resume: true});
       reference.hiddenCount();   // its view, as the author has one: set-aside objects are not diffed
       if (C.canon(reference.project()) !== C.canon(author.project())) fail("a replica's snapshot materialises differently from the replica");
@@ -199,8 +199,8 @@ function run(seed) {
       const b = author.commit(editor, {updates: range.updates, structure: range.structure});
       // As collab-presence.js commitNow: the editor takes the commit's related objects (dependencies,
       // and set-aside objects the commit brought back).
-      if (b?.related?.length) { author.preparePatch(editor, b.related).apply(); U.record(editor); }
-      cursor = U.itemEdits(editor, null, true).cursor;
+      if (b?.related?.length) { author.preparePatch(editor, b.related).apply(); J.record(editor); }
+      cursor = J.itemEdits(editor, null, true).cursor;
       if (range.updates) totals.scopedCommits++; else totals.fallbackCommits++;
       if (range.structure?.length) totals.structural++;
       if (C.canon(author.project()) !== C.canon(reference.project())) fail("a scoped commit (" + kind + ") materialises differently from the complete diff");
@@ -225,7 +225,7 @@ function run(seed) {
     } else if (r < .78 && author.canUndo()) {
       const b = rand() < .8 ? author.undo() : author.redo();
       if (b) {
-        author.preparePatch(editor, author.touches(b)).apply(); U.record(editor); cursor = U.itemEdits(editor, null, true).cursor; sent.push([b, "a"]); trace.push(step + " author undo/redo");
+        author.preparePatch(editor, author.touches(b)).apply(); J.record(editor); cursor = J.itemEdits(editor, null, true).cursor; sent.push([b, "a"]); trace.push(step + " author undo/redo");
         if (C.canon(author.project()) !== C.canon(editor)) fail("the author's editor differs from its replica after undo or redo");
       }
     }
@@ -237,7 +237,7 @@ function run(seed) {
       try {
         const other = who === "a" ? forger : author, res = other.receive(clone(b), {author: who});
         if (other === author) {
-          author.preparePatch(editor, res.touched).apply(); U.record(editor); cursor = U.itemEdits(editor, null, true).cursor;
+          author.preparePatch(editor, res.touched).apply(); J.record(editor); cursor = J.itemEdits(editor, null, true).cursor;
           if (C.canon(author.project()) !== C.canon(editor)) fail("the author's editor differs from its replica after a patch");
         }
       } catch { /* hostile copies */ }

@@ -7,6 +7,8 @@
   "kernel/format2/format-2-model.js|file": 1,
   "kernel/format2/source-file.js|function": 1,
   "kernel/geometry/land-contours.js|function": 1,
+  "kernel/journal/journal.js|file": 1,
+  "kernel/journal/journal.js|function": 1,
   "kernel/model/model.js|file": 1,
   "kernel/model/model.js|function": 1,
   "kernel/model/signals.js|function": 1,
@@ -14,8 +16,6 @@
   "kernel/runtime/atrium-api.js|file": 1,
   "kernel/runtime/atrium-api.js|function": 2,
   "kernel/runtime/extension-host-worker.js|function": 1,
-  "kernel/transactions/undo-store.js|file": 1,
-  "kernel/transactions/undo-store.js|function": 1,
   "lazy.js|file": 1,
   "packages/annotate/annotate.js|function": 1,
   "packages/bom/bom-optimiser.js|file": 1,
@@ -247,5 +247,8 @@
   "shell/workbench/pane-host.js|function": 1,
   "shell/workbench/shell.js|function": 1,
   "shell/workbench/toolbars-page.js|function": 1
+ },
+ "moved": {
+  "kernel/journal/journal.js": "kernel/transactions/undo-store.js"
  }
 }

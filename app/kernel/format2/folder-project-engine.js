@@ -22,7 +22,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
   }
   const dataOf = globalThis.WaffleBase64.encode;
   const isDoc = kind => KINDS.includes(kind) && kind !== "library";
-  // A step names what only an earlier worker held (folder-project.js lastingWorker). worker-restarted: its operation has
+  // A step names what only an earlier worker held (folder-project.js projectWorker). worker-restarted: its operation has
   // to begin again. worker-outdated: the window has already gone on from there, so this worker starts from it again.
   const replaced = code => Object.assign(Error("The project worker restarted during this step. Try again."),{code});
   const SPLICED_ABOVE = 65536; // bytes
@@ -267,6 +267,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
       const items = new Map((change.owner.items || []).map(editItem).map(item => [item.id,item]));
       for (const id of change.remove || []) items.delete(id);
       for (const item of put) items.set(item.id,item);
+      for (const [id,copperBasis] of change.copperBases || []) if (items.has(id)) items.set(id,{...items.get(id),copperBasis});
       return {...change.owner,...change.settings,items:[...items.values()]};
     }
     function convertOwner(change,state,put) {

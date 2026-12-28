@@ -7,6 +7,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path");
 const {pathToFileURL} = require("node:url");
 const {appFile} = require("../support/app-source-paths.cjs");
+const {watch} = require("../support/follow.cjs");
 const {openProjectZIP, saveProjectZIP} = require("../support/browser-native-project.cjs");
 
 const URL = pathToFileURL(path.join(__dirname, "../../app/index.html")).href;
@@ -53,7 +54,8 @@ async function session(browser, efficiency, body, init = () => {}) {
     await page.waitForFunction(() => globalThis.WaffleNavHost?.project?.());
     await page.evaluate(() => WaffleLazy.need(["WafflePCBEdit", "WaffleStackup", "WafflePastePlan", "WafflePCBDrawUI", "WaffleCanvasInput", "WaffleCamera", "WaffleAltiumKeys", "WaffleAltiumTools", "Waffle3D", "WaffleView3DEdit"]));
     // What the MCP server runs; the app itself does not load it.
-    for (const f of ["legacy-command-contract.js", "commands-headless.js"]) await page.addScriptTag({path: appFile(f)});
+    for (const f of ["headless-keeper.js", "legacy-command-contract.js", "commands-headless.js"]) await page.addScriptTag({path: appFile(f)});
+    await page.addScriptTag({content: "{const module = {};" + fs.readFileSync(path.join(__dirname, "../support/command-host.cjs"), "utf8") + "globalThis.testCommands = module.exports;}"});
     const frame = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0))));
     const key = async k => { await page.keyboard.press(k); await frame(); };
     const act = async a => { await page.evaluate(a => { WaffleNavHost.act(a); }, a); await frame(); };
@@ -139,7 +141,7 @@ async function sameAs2D({page, frame, key, act, state, open, open3D, at2, at3, s
     }
     const [flat, solid] = ran, names = ({items, status, steps, selection}) => ({items: plain(items).map(({id, def, ...i}) => i), status, steps, selection: selection.length});
     assert.deepEqual(names(solid), names(flat));
-    const locked = items.find(i => i.locked), command = () => page.evaluate(([name, o, ids]) => { const p = JSON.parse(JSON.stringify(WaffleNavHost.project())), d = p.documents.find(x => x.id === WaffleNavHost.doc().id); let error = ""; try { WaffleCommandsHeadless.run(p, name, {document_id: d.id, ids, ...o}); } catch (e) { error = e.message; } return {items: d.items, error}; }, [...mcp, selected]);
+    const locked = items.find(i => i.locked), command = () => page.evaluate(([name, o, ids]) => { const p = JSON.parse(JSON.stringify(WaffleNavHost.project())), d = p.documents.find(x => x.id === WaffleNavHost.doc().id); let error = ""; try { testCommands.run(p, name, {document_id: d.id, ids, ...o}); } catch (e) { error = e.message; } return {items: d.items, error}; }, [...mcp, selected]);
     if (locked) {
       // A locked part is no handle to drag the others by.
       const refused = board === "a union with a locked part" || by && locked.id === "a";
@@ -277,7 +279,7 @@ async function sameAs2D({page, frame, key, act, state, open, open3D, at2, at3, s
       assert.equal(await turned(() => key("Space")), other, "Space " + pitch);
       assert.equal(await turned(() => drag(true, [20, 20], MOVE, ["Space"])), other, "Space while dragging " + pitch);
       assert.equal(await turned(() => page.evaluate(() => { WaffleNavHost.executeKey("view3d-rotate", 30); })), 30, "typed " + pitch);
-      assert.equal(await page.evaluate(() => { const p = JSON.parse(JSON.stringify(WaffleNavHost.project())), d = p.documents.find(x => x.id === WaffleNavHost.doc().id), from = d.items[0].angle || 0; WaffleCommandsHeadless.run(p, "rotate", {document_id: d.id, ids: ["a"], angle: 90}); return (d.items[0].angle - from + 360) % 360; }), 90, "a program " + pitch);
+      assert.equal(await page.evaluate(() => { const p = JSON.parse(JSON.stringify(WaffleNavHost.project())), d = p.documents.find(x => x.id === WaffleNavHost.doc().id), from = d.items[0].angle || 0; testCommands.run(p, "rotate", {document_id: d.id, ids: ["a"], angle: 90}); return (d.items[0].angle - from + 360) % 360; }), 90, "a program " + pitch);
       for (const [action, x] of [["align-left", sign > 0 ? 20 : 40], ["align-right", sign > 0 ? 40 : 20]]) {
         await page.evaluate(() => WaffleLazy.need("WaffleGuides"));
         await open([via("a", 20, 12), via("b", 28, 20), via("c", 40, 28)], ["a", "b", "c"]); await open3D(); await turnView(yaw, pitch);
@@ -658,23 +660,15 @@ async function asDrawn({page, errors, frame, key, act, state, open, open3D, at2,
   });
 }
 
-// A change to several objects is one change: one undo step, one announcement, one DRC pass (and one more when the
+// A change to several objects is one change: one undo step, one announcement, one DRC pass (even when the
 // pours it moved are published), and one undo brings everything back.
-const COUNT = () => {
-  globalThis.__count = {runs: {}, events: []};
-  let checks;
-  Object.defineProperty(globalThis, "WaffleChecks", {configurable: true, get: () => checks, set: x => {
-    const S = x.scheduler, client = d => { const start = d.start; return S.client({...d, start(...a) { __count.runs[d.id] = (__count.runs[d.id] || 0) + 1; return start.apply(this, a); }}); };
-    checks = Object.create(x, {scheduler: {value: Object.create(S, {client: {value: client}})}});
-  }});
-};
 async function oneChange({page, frame, key, act, state, open, open3D, drag, turnView, pixel, lift, check, loosePads}) {
   const items = [part("a", 20, 20), part("b", 32, 28, {pinNets: {2: "B"}}), track("tb", "B", [21.5, 20], [26, 20], [26, 24], [33.5, 24], [33.5, 28]), track("ta", "A", [8, 20], [19, 20]), via("v", 24, 27)];
   const pour = {id: "p", kind: "polygon", layer: "Top", net: "GND", points: [[2, 2], [58, 2], [58, 38], [2, 38]], clearance: .2};
   await page.evaluate(() => WaffleLazy.need(["WafflePolygonPour", "WaffleDRCView", "WaffleRules", "WaffleRouter"]));
-  await page.evaluate(() => WaffleNavHost.on("change", d => __count.events.push(d?.source || "edit")));
-  const quiet = async () => { let last = "", same = 0; for (let k = 0; k < 150 && same < 6; k++) { await page.waitForTimeout(100); const s = await page.evaluate(() => JSON.stringify(__count) + WaffleChecks.scheduler.running()); same = s === last ? same + 1 : 0; last = s; } };
-  const reset = () => page.evaluate(() => { __count.runs = {}; __count.events = []; });
+  await page.evaluate(() => { globalThis.__events = []; WaffleNavHost.on("change", d => __events.push(d?.source || "edit")); });
+  const quiet = async () => { let last = "", same = 0; for (let k = 0; k < 150 && same < 6; k++) { await page.waitForTimeout(100); const s = await page.evaluate(() => JSON.stringify([__work.runs, __events]) + WaffleFollow.running()); same = s === last ? same + 1 : 0; last = s; } };
+  const reset = () => page.evaluate(() => { __work.runs.length = 0; __events = []; });
   const board = () => page.evaluate(() => JSON.parse(JSON.stringify({items: WaffleNavHost.doc().items.map(({pouredAt, copperBasis, ...i}) => i), models: WaffleNavHost.doc().bodyModels, library: WaffleNavHost.project().library})));
   // Puts a's right-hand face level with b's, by clicking the two.
   const snap = async () => {
@@ -700,10 +694,10 @@ async function oneChange({page, frame, key, act, state, open, open3D, drag, turn
     await page.evaluate(() => WaffleDRCView.run({})); if (poured) await act("repour"); if (in3D) await open3D(); await quiet();
     const before = await board(), steps = (await state()).steps; await reset();
     await run(); await page.waitForFunction(() => !WaffleNavHost.drag()); await quiet();
-    const after = await state(), {runs, events} = await page.evaluate(() => __count), pours = events.filter(e => e === "pours").length, said = JSON.stringify({events, runs, status: after.status});
+    const after = await state(), {runs, events} = await page.evaluate(() => ({runs: __work.runs.reduce((n, id) => ({...n, [id]: (n[id] || 0) + 1}), {}), events: __events})), pours = events.filter(e => e === "pours").length, said = JSON.stringify({events, runs, status: after.status});
     if (refused) { assert.deepEqual(await board(), before); assert.deepEqual([after.steps - steps, events, runs.drc || 0], [0, [], 0], said); assert.equal(after.status, ONLY_2D); return; }
     assert.equal(after.steps - steps, 1, "one undo step " + said); assert.equal(events.length - pours, 1, "one announcement " + said);
-    assert.ok(pours <= (poured ? 1 : 0), "at most one pour publish " + said); assert.equal(runs.drc, 1 + pours, "one DRC pass for what changed " + said); published += pours;
+    assert.ok(pours <= (poured ? 1 : 0), "at most one pour publish " + said); assert.equal(runs.drc, 1, "one DRC pass for what changed " + said); published += pours;
     const now = await board(), moved = now.items.filter(i => JSON.stringify(i) !== JSON.stringify(before.items.find(k => k.id === i.id))).map(i => i.id);
     if (name === "standoff") { assert.deepEqual(moved.sort(), locked ? ["a"] : ["a", "b"], "a standoff leaves the tracks alone"); assert.match(after.status, locked ? /Moved 1 component \(ΔZ \+1\.000 mm\)/ : /Moved 2 components \(ΔZ \+1\.000 mm\)/); }
     if (locked) { assert.ok(!moved.includes("b"), "b stays"); assert.match(after.status, /\(1 locked kept\)/); }
@@ -715,7 +709,7 @@ async function oneChange({page, frame, key, act, state, open, open3D, drag, turn
 }
 
 module.exports = async function run(browser) {
-  const halves = {"--view3d-table": ["always", sameAs2D], "--view3d-drawn": ["always", asDrawn], "--view3d-one-change": ["never", oneChange, COUNT]};
+  const halves = {"--view3d-table": ["always", sameAs2D], "--view3d-drawn": ["always", asDrawn], "--view3d-one-change": ["never", oneChange, watch]};
   const only = Object.keys(halves).filter(flag => process.argv.includes(flag));
   for (const [flag, [efficiency, body, init]] of Object.entries(halves)) if (!only.length || only.includes(flag)) await session(browser, efficiency, body, init);
   console.log("ok 3D editing: " + Object.keys(BOARDS).length + " boards × " + Object.keys(EDITS).length + " edits in 2D and 3D, refusals, the command sweep, selection, hints, turned views, what is held and drawn, one change per edit");

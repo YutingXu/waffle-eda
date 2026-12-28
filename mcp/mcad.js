@@ -39,7 +39,7 @@ globalThis.WaffleMCADHeadless = (() => {
     const pick = v => v === "all" ? r.proposals.filter(x => x.status === "pending").map(x => x.id) : Array.isArray(v) ? v.filter(id => ids.has(id)) : [];
     const {accepted} = MC.acceptAll(p, d, pick(a.accept), (e, id) => errors.push(id + ": " + e.message));
     for (const id of pick(a.reject)) { try { MC.reject(p, d, id, a.comment); rejected.push(id); } catch (e) { errors.push(id + ": " + e.message); } }
-    if (accepted.length) ctx.settled(p, d); else ctx.touched();
+    ctx.touched(accepted.length ? null : {doc: d, items: []}); // proposals that were only filed change no object
     return {document_id: d.id, format: fmt, kind: design.kind, batch: r.batch, proposals: r.proposals.map(x => brief(x)), accepted, rejected, errors,
       responses: design.responses?.length ? design.responses.map(x => ({number: x.ident?.number || null, accepted: x.accepted})) : undefined,
       untrusted_design_text: {labels: r.proposals.map(x => x.label), header: design.header || null, notes: design.notes || []}};

@@ -3,6 +3,7 @@
 // rotate, mirror, swap, copy/paste, undo and delete with their owning part without
 // stealing wires shared with stationary contacts.
 const assert = require("node:assert/strict");
+const WaffleCommandsHeadless = require("../support/command-host.cjs");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const name of [
   "model", "project-session", "connectivity", "parts", "sch-objects", "hierarchy", "spatial", "placement",
@@ -11,10 +12,10 @@ for (const name of [
   "sch-place", "wire-edit", "auto-wire", "sch-author", "sch-similar", "dynamic-symbol", "prefs",
   "smart-guides", "pcb-list", "query", "palette-actions", "legacy-command-contract", "commands-headless",
   "component-swap", "footprint-wizard", "library-panel", "generic-parts",
-  "rules", "pcb-edit", "eco", "pin-swap", "atrium-api"
+  "rules", "pcb-edit", "eco", "pin-swap", "proposal", "commit", "headless-keeper", "atrium-api"
 ]) require(appFile(name + ".js"));
 
-const A = Waffle, U = WaffleUndoStore, ES = WaffleEditSelection, PS = WafflePasteSpecial, SC = WaffleSelectionClipboard;
+const A = Waffle, U = WaffleUndoStore, J = WaffleJournal, ES = WaffleEditSelection, PS = WafflePasteSpecial, SC = WaffleSelectionClipboard;
 const SP = WaffleSchPlace, WE = WaffleWireEdit, SA = WaffleSchAuthor, SS = WaffleSchSimilar, DS = WaffleDynamicSymbol;
 const Prefs = WafflePrefs, G = WaffleGuides, PL = WafflePCBList, Q = WaffleQuery, XP = WaffleCrossProbe;
 const PA = WafflePaletteActions, CH = WaffleCommandsHeadless, SW = WaffleSwap, Lib = WaffleLibrary;
@@ -516,7 +517,7 @@ const TWO_PIN_DEF = (id, name = "PWR", extraPin2 = {electrical: 7, hidden: true}
   try {
     const {project, doc, defs, def, part, wEp, w7, pinAt, netOf} = makeFixture();
     const initial = A.clone(project), history = [], future = [];
-    const commit = (fn, items) => { const b = U.mark(project), h = fn(); U.record(project, items === null ? undefined : {doc, items: h || items}); U.checkpoint(history, future, b); };
+    const commit = (fn, items) => { const b = U.mark(project), h = fn(); J.record(project, items === null ? undefined : {doc, items: h || items}); U.checkpoint(history, future, b); };
     const jump = d => assert.ok(U.jump(history, future, U.mark(project), d));
 
     commit(() => A.transformPart(doc, part, def, {x: part.x + 5.08, y: part.y}, undefined, {defs}));

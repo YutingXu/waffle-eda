@@ -53,7 +53,7 @@ globalThis.WaffleChecksCross = (() => {
   // No scope: each board is compared with what it expects (Waffle.boardExpects).
   const plans = new WeakMap(), PLAN = {direction: "pcb", layout: false};
   function stampOf(p, b) {
-    const U = G.WaffleUndoStore, parts = [], copper = new Set();
+    const U = G.WaffleJournal, parts = [], copper = new Set();
     let stamp = "";
     for (const d of p.documents) {
       if (d.kind !== "schematic") continue;
@@ -201,16 +201,15 @@ globalThis.WaffleChecksCross = (() => {
   // ---------------------------------------------------------------- live
   let state = {project: null, versions: null, disk: null};
   function versionsOf(p) {
-    const U = G.WaffleUndoStore, parts = [];
+    const U = G.WaffleJournal, parts = [];
     for (const d of p?.documents || []) { const v = U?.documentVersions?.(d, p); if (!v) return null; parts.push(d.id + ":" + v.floor + "/" + v.items + "/" + v.outer); }
     const v0 = p?.documents?.[0] && U?.documentVersions?.(p.documents[0], p);
     return v0 ? parts.join(",") + "|" + v0.library + "|" + v0.project + "|" + v0.parameters : null;
   }
   function client(h) {
-    const S = K().scheduler;
-    const diskVersion = () => G.WaffleUndoStore?.reconciledVersion?.();
+    const diskVersion = () => G.WaffleJournal?.reconciledVersion?.();
     const worker = () => typeof Worker === "function" && G.WaffleNavHost === h;
-    S.client({id: "cross", key: () => "cross:live", phase: () => "idle", unrecorded: () => worker() ? "idle" : "sync", efficiency: true,
+    WaffleFollow.client({id: "cross", owner: "erc", key: () => "cross:live", unrecorded: () => worker() ? "idle" : "sync", efficiency: true, ...K().live("cross", e => K().t("checks.cross") + (e.board ? " (" + e.board + ")" : "")),
       delay: () => (G.WafflePower?.efficient?.() ? 3000 : 800),
       docs: () => { const p = h.project?.(); return p?.documents?.some(d => d.kind === "pcb") && p.documents.some(d => d.kind === "schematic") ? [p] : []; },
       reads: versionsOf,
@@ -218,13 +217,12 @@ globalThis.WaffleChecksCross = (() => {
         return state.project !== p || state.versions == null || state.versions !== versionsOf(p) || state.disk !== diskVersion();
       },
       *start(p) {
-        while (h.drag?.()?.before) yield S.WAIT;
         const versions = versionsOf(p), disk = diskVersion();
         // (No check here reads poured copper: a refill that lands leaves the pass standing, if the journal shows what it read.)
         const sameRevision = G.WaffleProjectSession.holdRevision(h, versions != null);
-        const current = () => h.project?.() === p && sameRevision() && diskVersion() === disk && !h.drag?.()?.before;
-        const retry = () => queueMicrotask(() => { if (h.project?.() === p) S.plan("cross"); });
-        const F = G.WaffleECOFindings, findings = [], notes = [], fresh = [], controller = new AbortController();
+        const current = () => h.project?.() === p && sameRevision() && diskVersion() === disk;
+        const F = G.WaffleECOFindings, findings = [], fresh = [], controller = new AbortController();
+        let failed = null;
         try {
           for (const b of F?.boards ? F.boards(p) : []) {
             const stamp = stampOf(p, b), hit = remembered(p, b, stamp);
@@ -232,35 +230,44 @@ globalThis.WaffleChecksCross = (() => {
             if (!result && worker()) {
               try {
                 const W = G.WaffleDesignWorker || (yield G.WaffleLazy?.need?.("WaffleDesignWorker"));
-                if (W && current()) result = yield W.run(h, "eco-compare", {boardId:b.id}, {signal:controller.signal, isCurrent:current});
-              } catch (e) { if (e?.name === "AbortError") return retry(); }
+                if (W && current()) result = yield W.run(h, "eco-compare", {boardId:b.id}, {signal:controller.signal, isCurrent:current, inDrag:true});
+              } catch (e) {
+                if (e?.name === "AbortError") return WaffleFollow.again();
+                if (e?.code === "service-failed") throw e;
+              }
             }
-            if (!current()) return retry();
+            if (!current()) return WaffleFollow.again();
             if (!result) try {
               const E = G.WaffleECO || (yield G.WaffleLazy?.need?.("WaffleECO"));
-              if (!current()) return retry();
-              const plan = E?.planAsync ? (yield E.planAsync(p, {...PLAN, board:b.id}, () => current() && !controller.signal.aborted)) : E?.plan && planOf(E, p, b);
+              if (!current()) return WaffleFollow.again();
+              const plan = E?.planAsync ? (yield E.planAsync(p, {...PLAN, board:b.id}, () => current() && !h.drag?.()?.before && !controller.signal.aborted)) : E?.plan && planOf(E, p, b);
+              if (E?.planAsync && !plan) return WaffleFollow.again(); // (a drag or an edit stopped it)
               if (plan && current()) result = {findings:F.forBoard(p, b, plan), plan};
             } catch (e) { result = {error:e.message}; }
-            if (result?.error) notes.push(b.name + ": " + result.error);
-            else if (!hit && result?.findings) fresh.push([b, stamp, {plan:result.plan, findings:result.findings}]);
+            // A board that cannot be compared keeps the findings of its last comparison, and the pass fails once the others are listed.
+            if (result?.error) {
+              const last = plans.get(b), kept = last?.project === p;
+              failed ??= Object.assign(Error(b.name + ": " + result.error), {board:b.name, kept});
+              result = kept ? {findings:last.findings || F.forBoard(p, b, last.plan)} : null;
+            } else if (!hit && result?.findings) fresh.push([b, stamp, {plan:result.plan, findings:result.findings}]);
             for (const row of result?.findings || []) findings.push(row);
           }
-          if (!current()) return retry();
+          if (!current()) return WaffleFollow.again();
           // The live check's reply has no compiled project: the design worker sends it when asked.
           const conflicts = pinConflicts(p);
           let hierarchy;
           if (conflicts.length) try { hierarchy = yield K().state?.("erc")?.requestHierarchy?.(controller.signal); }
-          catch (e) { if (e?.name !== "AbortError") throw e; return retry(); }
-          if (!current() || versions != null && versions !== versionsOf(p)) return retry();
+          catch (e) { if (e?.name !== "AbortError") throw e; return WaffleFollow.again(); }
+          if (!current() || versions != null && versions !== versionsOf(p)) return WaffleFollow.again();
           for (const [b, stamp, entry] of fresh) remember(p, b, stamp, entry);
-          const r = run(p, {}, {findings, notes, conflicts, hierarchy});
-          state = {project:p, versions:versionsOf(p), disk};
+          const r = run(p, {}, {findings, conflicts, hierarchy});
           K().publish("project", "cross", r.list, x => x);
+          if (failed) throw failed; // (still due: the next edit tries again)
+          state = {project:p, versions:versionsOf(p), disk};
           return r;
         } finally { controller.abort(); }
       }});
-    h.on?.("folder-owner", () => { state.versions = null; S.plan("cross"); });
+    h.on?.("folder-owner", () => { state.versions = null; WaffleFollow.plan("cross"); });
     h.on?.("replace", () => { if (state.project !== h.project?.()) state = {project:null, versions:null, disk:null}; });
   }
 
@@ -459,7 +466,7 @@ globalThis.WaffleChecksCross = (() => {
     if (host === h) return;
     host = h;
     client(h);
-    K().scheduler.plan("cross");
+    WaffleFollow.plan("cross");
     h.addRenderer?.(d => render(h, d));
     if (typeof document === "undefined") return;
     const paneOf = c => h.panes?.().find(p => p.canvas === c) || null;

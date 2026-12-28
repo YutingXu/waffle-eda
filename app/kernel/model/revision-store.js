@@ -24,7 +24,7 @@ if (!globalThis.WaffleRevisionRecord && typeof require === "function") require("
 //                           and reading or freezing a revision says so (NOT_LOADED). Saved as chunk packs
 //                           (format-2-model.js), what packPlan says a save writes. Chunks are immutable and named by
 //                           their content, so the store only grows in a session: the undo journal leaves it out
-//                           (undo-store.js UNTRACKED) and an undo leaves the chunks it no longer needs, which no save writes.
+//                           (journal.js UNTRACKED) and an undo leaves the chunks it no longer needs, which no save writes.
 //
 // Storage. A snapshot is the set of native files the folder writer produces for the design (format-2-model.js
 // revisionFiles): a manifest with the design's own rows and every member file; assets, 3D models and blobs are named by
@@ -235,7 +235,7 @@ globalThis.WaffleRevisionStore = (() => {
     return snap;
   }
   // Add a design's snapshot to the store (chunks are immutable and named by content: the store only grows; the undo
-  // journal leaves it out, undo-store.js UNTRACKED). Returns its root, what it added and the assets it names.
+  // journal leaves it out, journal.js UNTRACKED). Returns its root, what it added and the assets it names.
   const store = (p, design, opts) => keep(p, packDesign(p, design, opts));
   const storeSnapshot = (p, snap) => keep(p, pack(p, snap));
   // What an edit adds to the stored chunks and assets, taken back: called before the edit, markChunks(p) returns the

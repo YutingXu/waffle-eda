@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 for (const name of ["model", "parts", "board-shape", "net-ties", "undo-store", "engine-core", "connectivity", "connectivity-live"])
   require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 
-const A = Waffle, U = WaffleUndoStore, C = WaffleConnectivity, L = WaffleConnectivityLive;
+const A = Waffle, U = WaffleUndoStore, J = WaffleJournal, C = WaffleConnectivity, L = WaffleConnectivityLive;
 const d = A.sheet("pcb", "Grouped airwires"), defs = new Map();
 const via = (id, x, y, net) => ({id,kind:"via",x,y,net,diameter:.8,drill:.3,layer:"Multi"});
 const track = {id:"track",kind:"track",layer:"Top",net:"A",width:.2,points:[[0,0],[3,0]]};
@@ -17,7 +17,7 @@ const fields = r => [r.nets,r.airwires,r.shorts,r.excluded,r.unassigned,r.stats.
 
 let last, lastBytes;
 function check(label) {
-  const work = L.stages(d,defs,U);
+  const work = L.stages(d,defs,J);
   let next = work.next(), slices = 0;
   while (!next.done) { slices++; next = work.next(); }
   const result = next.value;
@@ -34,7 +34,7 @@ function commit(label, fn) {
   const mark = U.mark(project);
   fn();
   U.checkpoint(history,future,mark,label);
-  U.record(project);
+  J.record(project);
 }
 function edit(label, fn) {
   commit(label,fn);
@@ -42,7 +42,7 @@ function edit(label, fn) {
 }
 function jump(direction, label) {
   assert.ok(U.jump(history,future,U.mark(project),direction));
-  U.record(project);
+  J.record(project);
   return check(label);
 }
 function movePair(y) {
@@ -79,7 +79,7 @@ for (const direction of [-1,-1,-1,-1,1,1,1,1]) {
 const reordered = edit("reorder the existing array while changing an item",() => { d.items.reverse(); spare.x -= .05; });
 assert.equal(reordered.slices,1,"with no short on the board, the order of the items changes no island");
 commit("start projecting a group",() => { track.points[0][1] += .1; spare.x += .05; });
-const abandoned = L.stages(d,defs,U);
+const abandoned = L.stages(d,defs,J);
 assert.equal(abandoned.next().done,false);
 edit("supersede the staged group",() => { track.points[0][1] -= .04; spare.x -= .1; });
 abandoned.return();
@@ -90,7 +90,7 @@ const large = Array.from({length:40},(_,i) => via("group-" + i,i*2,30,"D"));
 assert.equal(edit("add a group",() => { d.items.push(...large); }).slices,1,"objects that come are named by the journal");
 {
   commit("move the group",() => { for (const item of large) item.y += .05; });
-  const older = L.stages(d,defs,U);
+  const older = L.stages(d,defs,J);
   assert.equal(older.next().done,false);
   edit("supersede the group",() => { for (const item of large) item.y += .05; });
   assert.deepEqual(older.next(),{value:undefined,done:true},"the superseded slice publishes no result");
@@ -100,7 +100,7 @@ const huge = Array.from({length:300},(_,i) => via("huge-" + i,i*2,40,"E"));
 assert.ok(edit("add a group beyond the kept scope",() => { d.items.push(...huge); }).slices>1);
 for (const steps of [1,2]) {
   commit("move the sliced group",() => { for (const item of huge) item.y += .05; });
-  const older = L.stages(d,defs,U);
+  const older = L.stages(d,defs,J);
   for (let i=0;i<steps;i++) assert.equal(older.next().done,false);
   edit("supersede slice " + steps,() => { for (const item of huge) item.y += .05; });
   assert.deepEqual(older.next(),{value:undefined,done:true},"the superseded slice publishes no result");

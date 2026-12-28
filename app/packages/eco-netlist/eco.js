@@ -223,7 +223,7 @@ globalThis.WaffleECO = (() => {
   // unchanged. Retain the last committed assignment per board for asynchronous dialog/status plans.
   // Validate/execute always recompute directly from the model, including uncommitted edits.
   function matchingVersion(project,board,sheets,scope){
-    const undo=globalThis.WaffleUndoStore;
+    const undo=globalThis.WaffleJournal;
     if(!undo?.documentVersions)return null;
     const v=undo.documentVersions(board,project);
     if(!v)return null;

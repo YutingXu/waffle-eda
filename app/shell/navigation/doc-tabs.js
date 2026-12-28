@@ -74,8 +74,8 @@ globalThis.WaffleDocTabs = (() => {
       if (baseFor !== p) { base = null; baseFor = null; }
       return;
     }
-    const J = U();
-    if (!J?.savedMark) {
+    const undo = U();
+    if (!undo) {
       // The journal loads with the tabs (editor-demand.js); the moment is taken when it is there.
       const authRev = host.authoredRevision?.();
       if (allowImport) pendingImports.set(p, authRev);
@@ -86,8 +86,8 @@ globalThis.WaffleDocTabs = (() => {
     }
     if (allowImport) pendingImports.delete(p);
     // (the journal records the open project; one it does not record yet starts with this state)
-    const r = J.root?.();
-    const mark = (allowImport || r == null || r === p) ? J.savedMark(p) : null;
+    const r = globalThis.WaffleJournal.root();
+    const mark = (allowImport || r == null || r === p) ? undo.savedMark(p) : null;
     base = mark ? {mark, draft: WaffleRevisionRecord.draftState(p)} : null; baseFor = base ? p : null;
     if (base) bases.set(p, base);
   }
@@ -104,7 +104,7 @@ globalThis.WaffleDocTabs = (() => {
     if (I?.idle) { pendingIdle = true; pending = I.idle(() => capture(gen), {timeout: 500}); }
     else { pendingIdle = false; pending = setTimeout(() => capture(gen), 0); }
   };
-  const current = () => base && baseFor === host?.project() && U()?.root?.() === baseFor ? base : null;
+  const current = () => base && baseFor === host?.project() && globalThis.WaffleJournal?.root() === baseFor ? base : null;
   // The project at the saved moment, or null.
   const savedView = () => { const b = current(); return b ? U().savedView(b.mark) : null; };
   function modified(id) {

@@ -352,7 +352,7 @@ globalThis.WaffleMessages = (() => {
     state.failedCheck = {
       host:h, project:h.project?.() || null, doc:h.doc?.() || null,
       rev:h.authoredRevision?.() ?? h.revision?.() ?? null,
-      wasUnavailable:state.detail === "DRC" && K()?.status() === "DRC unavailable"
+      wasUnavailable:state.detail === "DRC" && K()?.status("drc") === "DRC unavailable"
     };
     listenHost();
   }
@@ -363,7 +363,7 @@ globalThis.WaffleMessages = (() => {
     const stale = !h || h !== fc.host || (h.project?.() || null) !== fc.project || (h.doc?.() || null) !== fc.doc ||
       (h.authoredRevision?.() ?? h.revision?.() ?? null) !== fc.rev;
     const recovered = fromCheckEvent && fc.wasUnavailable && state.detail === "DRC" &&
-      K().status() === null && !globalThis.WaffleStartPage?.isOpen?.();
+      K().status("drc") === null && !globalThis.WaffleStartPage?.isOpen?.();
     if (!stale && !recovered) return false;
     state.failedCheck = null;
     state.status = state.detail === "DRC" ? STALE_DRC_STATUS : null;
@@ -498,10 +498,10 @@ globalThis.WaffleMessages = (() => {
     thead.addEventListener("dblclick", e => {const g = e.target.closest?.(".msg-col-grip"); if (g) {e.stopPropagation(); autoFit(g.dataset.col);}});
     thead.addEventListener("click", e => {if (e.target.closest?.(".msg-col-grip")) e.stopPropagation();}, true);
     thead.addEventListener("contextmenu", e => {e.preventDefault(); e.stopPropagation(); columnMenu(e.target.closest?.("th") || thead.querySelector("th"));});
-    const foot = el("footer", null, "msg-foot"), summary = el("span"), hint = el("span", "Double-click a message to locate it.", "msg-hint");
-    summary.setAttribute("role", "status"); foot.append(summary, hint);
+    const foot = el("footer", null, "msg-foot"), line = el("span", null, "ui-status-line"), summary = el("span", null, "ui-status-text"), hint = el("span", "Double-click a message to locate it.", "msg-hint");
+    line.setAttribute("role", "status"); line.append(summary); foot.append(line, hint);
     panel.append(grip, head, grid, foot);
-    ui = {head, context, toggles, search, locateButton, rerun, options, extra, tbody, grid, summary, sorters, rows:[], tab, chip, chips, clearButton, hint, more, exportMenu, hr, colgroup, cols};
+    ui = {head, context, toggles, search, locateButton, rerun, options, extra, tbody, grid, line, summary, sorters, rows:[], tab, chip, chips, clearButton, hint, more, exportMenu, hr, colgroup, cols};
     layoutColumns();
     // Narrow docks: the table becomes a two-line list, and the header wraps with its actions in ⋯.
     if (typeof ResizeObserver === "function") new ResizeObserver(() => fit()).observe(panel);
@@ -767,7 +767,7 @@ globalThis.WaffleMessages = (() => {
     for (const [v, b] of Object.entries(ui.tab)) {b.setAttribute("aria-selected", String(state.view === v)); b.tabIndex = state.view === v ? 0 : -1; b.hidden = !K();}
     if (K()) {ui.grid.setAttribute("role", "tabpanel"); ui.grid.setAttribute("aria-labelledby", "msg-tab-" + state.view);}
     // The live Problems list changes with every edit: its count is not announced each time (Log's is).
-    ui.summary.setAttribute("aria-live", problems && !status ? "off" : "polite");
+    ui.line.setAttribute("aria-live", problems && !status ? "off" : "polite");
     ui.chips.hidden = !problems;
     for (const [k, b] of Object.entries(ui.chip)) b.setAttribute("aria-pressed", String(k === "fab" ? state.fab : k === "waived" ? state.waived : state.domain === k));
     ui.clearButton.hidden = problems;
@@ -792,7 +792,7 @@ globalThis.WaffleMessages = (() => {
     if (motion) motion.layout(ui.tbody, ":scope > tr[data-motion-key]", row => row.dataset.motionKey, paint, {viewport:ui.grid});
     else paint();
     const shown = visible.length === list.length ? "" : " · " + visible.length + " shown";
-    ui.summary.textContent = status || (list.length ? all.text + shown : "");
+    ui.summary.textContent = [(!status || problems && !busy) && list.length ? all.text + shown : "", status].filter(Boolean).join(" · ");
     syncActions();
     const sig = [state.view, ui.context.textContent, ui.rerun.hidden, ui.rerun.textContent, ui.options.hidden, ui.extra.textContent, ui.clearButton.hidden,
       ...CLASSES.map(c => all.counts[c])].join("\u0001");
@@ -847,10 +847,10 @@ globalThis.WaffleMessages = (() => {
   function displayedStatus() {
     syncFailedStatus();
     if (state.view !== "problems") {
-      if (state.detail === "DRC" && state.status === STALE_DRC_STATUS && K()?.status() === "Checking…") return "Checking…";
+      if (state.detail === "DRC" && state.status === STALE_DRC_STATUS && K()?.status("drc") === "Checking…") return "Checking…";
       return state.status;
     }
-    return state.domain !== "schematic" && !state.fab ? K()?.status() || null : null;
+    return state.fab ? null : K()?.status(state.domain) || null; // (a failure stands beside the count: render())
   }
   function paintRows(force) {
     if (!panel || !ui?.rows) return;
@@ -948,6 +948,15 @@ globalThis.WaffleMessages = (() => {
       if (document.activeElement !== ui.grid && globalThis.WaffleDock?.reveal("messages")) queueMicrotask(focusList);
     }
     return store;
+  }
+  // A job that runs for what the panel shows (a WaffleJobHost handle): its progress and Cancel, in the place of the counts.
+  function follow(job, words) {
+    if (!panel) return;
+    globalThis.WaffleLazy.need("WaffleUIKit").then(kit => {
+      kit.jobProgress(ui.line, job, words);
+      const ended = () => render();   // (whoever started the job reports how it ended)
+      job.done.then(ended, ended);
+    }, error => state.ctx?.info?.(error.message));
   }
   // Replace one group's rows and repaint, keeping the title, buttons, filters and focus.
   function update(group, list, {animate = true} = {}) {
@@ -1053,7 +1062,7 @@ globalThis.WaffleMessages = (() => {
     panel.hidden = true;
   }
   const isOpen = () => !!panel && !panel.hidden;
-  return {CLASSES, LABEL, show, open, close:hide, isOpen, clear, set, update, focusWhere, reveal, revealProblem, messages, summarize, filter, sort, toCSV, toHTML, toReport, locate,
+  return {CLASSES, LABEL, show, follow, open, close:hide, isOpen, clear, set, update, focusWhere, reveal, revealProblem, messages, summarize, filter, sort, toCSV, toHTML, toReport, locate,
     problems:() => problemRows(), detail:() => state.detail,
     // The rows the list shows, in order: a painted row's data-no numbers this view (Problems or Log).
     shownRows:() => ui?.rows || [],

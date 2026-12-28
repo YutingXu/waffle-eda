@@ -616,7 +616,7 @@ else {
   const vm = require("node:vm"), app = path.join(__dirname, "../../app");
   const worker = vm.createContext({console, TextEncoder, TextDecoder, URL, performance, crypto: globalThis.crypto, setTimeout, clearTimeout, structuredClone, atob, btoa});
   const load = f => vm.runInContext(fs.readFileSync(path.join(app, f), "utf8"), worker, {filename: f});
-  load("translator-worker-modules.js"); vm.runInContext("WaffleTranslatorWorkerModules.release", worker).forEach(load); load("packages/library/parts.js");   // the example
+  load("translator-worker-modules.js"); vm.runInContext("WaffleTranslatorWorkerModules.design", worker).forEach(load); load("packages/library/parts.js");   // the example
   const written = vm.runInContext(`(() => {
     const project = WaffleParts.example(), sheet = project.documents.find(d => d.kind === "schematic");
     project.library.find(d => d.symbol?.shapes?.length).symbol.shapes.push({kind: "path", style: "body", points: [[0, 0], [1, -1], [2, 0]], closed: false, width: .2, arc: {x: 1, y: 0, r: 1, start: 180, end: 360}});

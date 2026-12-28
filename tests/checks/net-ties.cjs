@@ -80,7 +80,7 @@ const defs = new Map([[tie.id, tie]]);
 // A moved footprint bridge can join routes without either pad. Separate pieces can do the
 // same through unassigned board copper. Exercise the edit journal and the staged check path.
 {
-  const U = WaffleUndoStore, Live = WaffleConnectivityLive, tied = ["AGND", "DGND"];
+  const U = WaffleUndoStore, J = WaffleJournal, Live = WaffleConnectivityLive, tied = ["AGND", "DGND"];
   const results = {};
   function checkHistory(name, build, edit) {
     const doc = board(), project = A.project("Net tie contact", [A.clone(tie)]), def = project.library[0];
@@ -90,8 +90,8 @@ const defs = new Map([[tie.id, tie]]);
     const history = [], future = [], mark = () => U.mark(project, {current: doc.id});
     function read() {
       const defs = new Map(project.library.map(d => [d.id, d])), rules = R.create();
-      const near = C.inspect(doc, defs, U), full = C.inspectFull(doc, defs);
-      const work = Live.stages(doc, defs, U);
+      const near = C.inspect(doc, defs, J), full = C.inspectFull(doc, defs);
+      const work = Live.stages(doc, defs, J);
       let state = work.next();
       while (!state.done) state = work.next();
       // (the incremental pass counts the pairs it tested and the contacts it keeps, not the full pass's)
@@ -110,7 +110,7 @@ const defs = new Map([[tie.id, tie]]);
     const before = mark(), legal = read();
     U.checkpoint(history, future, before, name);
     edit(doc, def);
-    U.record(project);
+    J.record(project);
     const changed = read();
     assert.ok(U.jump(history, future, mark(), -1));
     const undone = read();
@@ -162,11 +162,11 @@ const defs = new Map([[tie.id, tie]]);
 {
   // An island a tie joins to another of its net (AGND copper on the bridge) is not kept from one pass to
   // the next: an edit of it assembles the board again, and equals the full pass.
-  const U = WaffleUndoStore, Live = WaffleConnectivityLive, doc = board([track("up", "AGND", [15, 10], [15, 15]), track("far", "AGND", [15, 15], [20, 15])]);
+  const U = WaffleUndoStore, J = WaffleJournal, Live = WaffleConnectivityLive, doc = board([track("up", "AGND", [15, 10], [15, 15]), track("far", "AGND", [15, 15], [20, 15])]);
   const project = {documents: [doc], library: [tie]}, up = doc.items.find(i => i.id === "up"), far = doc.items.find(i => i.id === "far");
   const answer = r => JSON.stringify([r.nets, r.airwires, r.shorts, r.ties]);
   const check = label => {
-    const w = Live.stages(doc, defs, U); let s = w.next(); while (!s.done) s = w.next();
+    const w = Live.stages(doc, defs, J); let s = w.next(); while (!s.done) s = w.next();
     const copy = A.clone(doc); copy.id += "-copy";
     assert.equal(answer(s.value), answer(C.inspectFull(copy, defs)), label);
     return s.value;
@@ -177,19 +177,19 @@ const defs = new Map([[tie.id, tie]]);
     ["and leaves the bridge", () => { up.points = [[15, 11], [15, 15]]; return [up]; }],
     ["and comes back", () => { up.points = [[15, 10], [15, 15]]; return [up]; }],
     ["the copper beyond it moves", () => { far.points = [[15, 15], [22, 15]]; return [far]; }]]) {
-    U.record(project, {doc, items: edit()});
+    J.record(project, {doc, items: edit()});
     check(label);
   }
   U.reset();
   // Copper of another net on the bridge (a short through the tie): an edit of its island away from the tie
   // changes the nets the tie sees there.
   const other = board([track("s1", "SIG", [15, 8], [15, 12]), track("s4", "SIG", [15, 8], [20, 8])]), s4 = other.items.find(i => i.id === "s4");
-  const run = label => { const w = Live.stages(other, defs, U); let s = w.next(); while (!s.done) s = w.next(); const copy = A.clone(other); copy.id += "-copy"; assert.equal(answer(s.value), answer(C.inspectFull(copy, defs)), label); return s.value; };
+  const run = label => { const w = Live.stages(other, defs, J); let s = w.next(); while (!s.done) s = w.next(); const copy = A.clone(other); copy.id += "-copy"; assert.equal(answer(s.value), answer(C.inspectFull(copy, defs)), label); return s.value; };
   const otherProject = {documents: [other], library: [tie]};
   U.reset(); U.mark(otherProject);
   assert.ok(run("first").shorts.some(x => x.netTie), "a short through the tie");
   for (const [label, edit] of [["the far copper takes another net", () => { s4.net = "OTHER"; }], ["and moves", () => { s4.points = [[15, 8], [21, 8]]; }], ["and takes its net back", () => { s4.net = "SIG"; }]]) {
-    edit(); U.record(otherProject, {doc: other, items: [s4]});
+    edit(); J.record(otherProject, {doc: other, items: [s4]});
     run(label);
   }
   U.reset();

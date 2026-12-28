@@ -55,16 +55,16 @@ assert.equal(raw.value(wide.rows[0].id,output).value,1);
 
 {
   require("../../app/kernel/transactions/undo-store.js");
-  const U=WaffleUndoStore,board=Waffle.sheet("pcb","Board"),part=doc.items[0],history=[],future=[];
+  const U=WaffleUndoStore, J = WaffleJournal,board=Waffle.sheet("pcb","Board"),part=doc.items[0],history=[],future=[];
   const track={id:"track",kind:"track",width:.2,x1:0,y1:0,x2:3,y2:0,layer:"F.Cu"};
   board.items=[track];p.documents.push(board);
   U.reset(p);
   U.mark(p);
-  const reportOptions={store:U};
+  const reportOptions={store:J};
   const item={id:"journal-table",widget:{state:s}};
   const read=revision=>R.report(p,doc,item,{...reportOptions,revision});
   const edit=(d,i,fn)=>{
-    const before=U.mark(p);fn();U.checkpoint(history,future,before);U.record(p,{doc:d,items:[i]});
+    const before=U.mark(p);fn();U.checkpoint(history,future,before);J.record(p,{doc:d,items:[i]});
   };
   const initial=read(10);
   edit(board,track,()=>{track.width=.3;});

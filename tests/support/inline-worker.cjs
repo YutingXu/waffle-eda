@@ -16,6 +16,6 @@ module.exports = function install() {
     started.push(worker);
     return worker;
   }};
-  for (const name of ["jobs", "job-host"]) page(name);
+  for (const name of ["layers", "jobs", "job-host"]) page(name);
   return {started, restore() { if (was) Object.defineProperty(globalThis, "WaffleWorkerPool", was); else delete globalThis.WaffleWorkerPool; }};
 };

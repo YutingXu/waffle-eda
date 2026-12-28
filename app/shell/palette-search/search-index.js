@@ -749,7 +749,7 @@ globalThis.WaffleSearchIndex = (() => {
   }
   // Diff the project against the last pass and re-index what changed. A generator: yields every
   // ~1,000 items (400 library parts) so runIdle() can spread a first build over idle slices.
-  // o.journal (WaffleUndoStore): a document whose items the change journal shows unchanged since the
+  // o.journal (WaffleJournal): a document whose items the change journal shows unchanged since the
   // last pass is not re-scanned (the same project, defs map and outer() count; else every document is).
   function* sync(ix, project, defs, o = {}) {
     const st = ix.state, docsNow = new Set(), geoCache = new WeakMap(), stats = {added: 0, removed: 0, scanned: 0};

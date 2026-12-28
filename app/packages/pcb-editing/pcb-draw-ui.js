@@ -324,11 +324,7 @@ globalThis.WafflePCBDrawUI = (() => {
     const S = globalThis.WaffleBoardShape, E = globalThis.WaffleBoardShapeEditing;
     if (!S || !next) return null;
     if (ci != null && ci >= 0 && E?.cutoutProblem) return E.cutoutProblem(before, next.cutouts?.[ci], ci);
-    if (!next.contour?.length || !(Math.abs(S.signedArea(next.contour)) >= 1e-9)) return "The board outline encloses no area.";
-    const cross = S.crossingProblem(next, next.contour);
-    if (cross) return cross;
-    const pre = new Set(S.misplacedCutouts(before));
-    return S.misplacedCutouts(next).some(i => !pre.has(i)) ? "A cutout would end up outside the board or inside another cutout." : null;
+    return S.outlineProblem(before, next);
   }
   // Rooms: the Bind to choice (Tab properties), else the components selected when the tool started, else
   // (WaffleRooms.add) the components whose origin lies inside the shape.
@@ -619,7 +615,7 @@ globalThis.WafflePCBDrawUI = (() => {
     if (!H || H.tool() !== "select" || !isPcb()) return null;
     const ids = H.selection(); if (ids.length !== 1) return null;
     // (By the journal's index of the board's objects; the list is read while it has none.)
-    const d = H.doc(), it = globalThis.WaffleUndoStore?.documentItems?.(d, H.project?.())?.byId.get(ids[0]) ?? d.items.find(i => i.id === ids[0]);
+    const d = H.doc(), it = globalThis.WaffleJournal?.documentItems?.(d, H.project?.())?.byId.get(ids[0]) ?? d.items.find(i => i.id === ids[0]);
     return editable(it) && !it.locked ? it : null;
   }
 

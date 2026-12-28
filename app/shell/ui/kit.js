@@ -912,6 +912,14 @@ globalThis.WaffleUIKit = (() => {
     job.done.then(end, end);
     return button => { if (held) button.focus(); };   // held: as the job ended, whatever the caller painted since
   }
+  /** The same in the window's status bar, for a command without a surface of its own. The job stands beside the bar's
+   *  message, which goes on saying what the tools say. (message: the gallery's own bar.) */
+  function statusJob(job, words, message = doc.getElementById("status")) {
+    const line = statusLine(""), end = () => line.remove();
+    message.after(line);
+    jobProgress(line, job, words);
+    job.done.then(end, end);
+  }
   /** A thumbnail tile. state: pending, failed or none; art: an <img>, <canvas> or nothing yet. face "print" is a
    *  printed page, white paper in every theme. */
   function thumb({label, art, current, state, face, run} = {}) {
@@ -1426,7 +1434,7 @@ globalThis.WaffleUIKit = (() => {
   G.WaffleLazy?.need?.("WaffleMotionUI")?.catch?.(e => G.WaffleNavHost.info(e.message));
 
   return {el, icon, button, menuButton, iconButton, overflowButton, closeButton, chip, chips, badge, count, dot, field, fieldWith, stepper, adoptStepper, nullableNumber, analysisField, select, switchRow, checkbox, slider, colorWell, radioGroup,
-    segmented, tabs, search, adoptSearch, section, propRow, settingGroup, settingRow, row, list, analysisTable, toolbar, toolbarField, notice, empty, progress, jobProgress, spinner, statusLine, thumb, pager, steps, codeBlock, diff,
+    segmented, tabs, search, adoptSearch, section, propRow, settingGroup, settingRow, row, list, analysisTable, toolbar, toolbarField, notice, empty, progress, jobProgress, statusJob, spinner, statusLine, thumb, pager, steps, codeBlock, diff,
     avatar, overlayLabel,
     splitter, dragHandle, dropState, keepFocus, redraw, reorderable, nameRow, turn, cite, recording, popover, panel};
 })();

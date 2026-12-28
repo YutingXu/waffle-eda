@@ -190,7 +190,7 @@ globalThis.WaffleProjectRules = (() => {
     if (!per) views.set(b, per = new Map());
     const key = board?.id || "__project__";
     const hit = per.get(key);
-    const undo = G.WaffleUndoStore;
+    const undo = G.WaffleJournal;
     const recorded = board && b === project?.rules && typeof undo?.outer === "function" && undo?.documentVersions?.(board, project);
     const version = recorded ? undo.outer() : null;
     if (hit && version != null && hit.undo === undo && hit.version === version) return hit.set;
@@ -307,7 +307,7 @@ globalThis.WaffleProjectRules = (() => {
         doc.appliedSourceRuleRecords = [...new Set([...saved,...records])].sort((a,b) => a-b);
     }
     // The book and, on each board, the waivers that follow a rule's new id and the record of the source rules made editable.
-    G.WaffleUndoStore?.wrote?.([{fields: ["rules"]}, ...boardsOf(project).map(doc => ({doc, fields: ["drcWaivers", "appliedSourceRuleRecords"]}))], project);
+    G.WaffleJournal?.wrote?.([{fields: ["rules"]}, ...boardsOf(project).map(doc => ({doc, fields: ["drcWaivers", "appliedSourceRuleRecords"]}))], project);
     return result;
   }
   // A working view groups types and fills defaults for controls. Keep saved records in their authored

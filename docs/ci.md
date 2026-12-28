@@ -192,6 +192,11 @@ one at `git merge-base HEAD origin/main`, and a key that is new or a count that 
 a baseline unseen. Without a merge base, as in a shallow clone, the step fails: fetch `origin/main` with its history
 (the macOS job checks out with `fetch-depth: 0`). The JavaScriptCore run skips these checks.
 
+A listed file may be split. Add `"moved": {"new/file.js": "old/file.js"}` to each baseline that lists it, spelled as in
+its keys, and move the counts by hand. The two files then count together, per target: a split passes, and a new case in
+either half fails. The entry works only while `main` lacks the new file. After that it does nothing, and `--update`
+drops it.
+
 The other checks with a baseline are in `tests/core/`; each file's header states its rules. They are `guarded-edits.cjs`,
 `code-size.cjs`, `layer-direction.cjs` (shared and kernel code may not gain uses of the shell or a package) and
 `headless-code.cjs` (a script that MCP or a worker loads may not gain uses of page code).

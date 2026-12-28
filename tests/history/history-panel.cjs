@@ -6,7 +6,7 @@
 const assert = require("node:assert/strict");
 require(globalThis.UNDO_STORE_PATH || "../../app/kernel/transactions/undo-store.js");
 require("../../app/packages/history-diff-merge/history-panel.js");
-const U = WaffleUndoStore, P = WaffleHistoryPanel;
+const U = WaffleUndoStore, J = WaffleJournal, P = WaffleHistoryPanel;
 
 function project() {
   const items = [];
@@ -25,7 +25,7 @@ const step = (fn, o = {}) => {
   const a = U.mark(p, {current: "b"});
   if (o.action) U.action(o.action);
   fn(p.documents[0].items, p);
-  U.checkpoint(h, f, a, o.label); U.touch(p);
+  U.checkpoint(h, f, a, o.label); J.touch(p);
   U.action(null);
   return P.label(a, U.live(++rev));
 };
@@ -59,7 +59,7 @@ assert.equal(step(() => { part("R12").x += 5; }, {action: "find-replace"}).label
 {
   const big = {format: "atrium", name: "B", documents: [{id: "b", kind: "pcb", name: "B", items: Array.from({length: 25600}, (_, i) => ({id: "o" + i, kind: "via", x: i, y: 0, net: "N"}))}]};
   U.reset(); h.length = f.length = 0;
-  const a = U.mark(big, {}); big.documents[0].items[12345].x += 1; U.checkpoint(h, f, a); U.touch(big); const b = U.live(++rev);
+  const a = U.mark(big, {}); big.documents[0].items[12345].x += 1; U.checkpoint(h, f, a); J.touch(big); const b = U.live(++rev);
   const t0 = Date.now(), info = P.label(a, b);
   assert.equal(info.label, "Move via");
   assert.ok(Date.now() - t0 < 200, "label in " + (Date.now() - t0) + " ms");

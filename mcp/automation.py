@@ -176,7 +176,7 @@ ECO_FILTER = {"type": "array", "maxItems": 5000, "uniqueItems": True, "items": {
 ERC_CLASSES = ["Fatal", "Error", "Warning", "Info"]
 # Loaded into each script's own context so WaffleAPI can reach checks and outputs.
 SCRIPT_MODULES = ("model", "parts", "rules", "blocks", "stackup", "connectivity", "spatial", "pcb-appearance", "erc", "annotate",
-                  "polygon-pour", "drc", "length", "api", "scripting")
+                  "polygon-pour", "drc", "length", "api", "scripting", "teardrops", "channels", "dynamic-symbol")  # the last three follow an edit
 FAB_KINDS = ["gerber", "drill", "drillmap", "drillreport", "pnp", "assembly", "ipc356", "readme"]
 FAB_OPTIONS = {"document_id": "documentId", "file_stem": "fileStem", "profile_width": "profileWidth", "mask_expansion": "maskExpansion",
                "paste_expansion": "pasteExpansion", "tent_vias": "tentVias", "drill_units": "drillUnits", "drill_format": "drillFormat",
@@ -1070,7 +1070,8 @@ class Automation:
                   mode=ai_mode, source_sha256=SHA), (), "edit")
         tool("run_script", "Run script code headlessly against a copy of the project in a fresh, isolated JavaScript context with a time limit. "
              "The code is the body of an async function receiving api (WaffleAPI v1), console and args; edits made through api.transaction are proposed. "
-             "Returns the log and the returned value.",
+             "What hangs on an edited object follows in the same transaction (attached dimensions, teardrops, linked channels, dynamic connectors). "
+             "Returns the log, the returned value and, under untrusted_design_text, notes of what followed.",
              dict(code={"type": "string", "minLength": 1, "maxLength": 200000}, args={"type": ["object", "array", "string", "number", "boolean", "null"]},
                   timeout_ms={"type": "integer", "minimum": 100, "maximum": 60000}, **edit), ["code"], "edit")
         tool("list_translators", "List the design translators shared by the editor, command line and MCP. Shows format IDs, filename extensions and supported directions. "
@@ -1620,7 +1621,9 @@ class Automation:
             encoding = json.detect_encoding(src)
             if encoding != "utf-8":
                 src = src.decode(encoding).encode("utf-8")
-            head, _ = runner.headless("load", {"digest": server.digest}, src, timeout=120, memory=4 << 30)
+            # Copper that an earlier build of Waffle signed is asked for before the first edit (headless.js look).
+            modules = ("polygon-pour", "length") if re.search(rb'"inputs": ?"5:|"pourSignatureVersion": ?[45]\b', src) else ()
+            head, _ = runner.headless("load", {"digest": server.digest}, src, modules=modules, timeout=120, memory=4 << 30)
             self.calculation_documents = set(head.get("calculationDocuments", ()))
             self.loaded = (server.digest, runner.generation)
             self.loaded_models = models
@@ -1671,6 +1674,10 @@ class Automation:
                                         modules=probe, timeout=timeout, memory=memory)
             modules = tuple(modules) + tuple(result["modules"])
         head, raw = runner.headless(op, args, body, modules, timeout=timeout, memory=memory)
+        if isinstance(head, dict) and (notes := head.pop("followNotes", None)):
+            # What followed the edit (WaffleCommit). It names objects of the design, so it is design text as they are.
+            told = head["result"] if isinstance(head.get("result"), dict) else head.setdefault("untrusted_design_text", {})
+            told["notes"] = [*(told.get("notes") or []), *notes]
         return refused(head), raw
 
     # ------------------------------------------------------------ dispatch
@@ -1948,7 +1955,7 @@ class Automation:
         path = publish_proposal(self.server.path.parent, prefix, data)
         return {"changes": head["ops"], "proposal_file": str(path), "proposal_version": head["version"], "bytes": len(data),
                 "sha256": _hash(data), "source_sha256": self.loaded[0], "edits": head["summary"],
-                "review": "In Waffle, open Project → AI integration → Review proposal.", **({"warnings": head["warnings"]} if head.get("warnings") else {})}
+                "review": "In Waffle, open Project → AI integration → Review proposal."}
 
     def write_project(self, tool, summary):
         if not self.allow_write:
@@ -1997,7 +2004,7 @@ class Automation:
                             folder.remove_if_same(pending.name, staged)
                     raise
                 self.loaded = None
-                warnings = list(head.get("warnings") or [])
+                warnings = []
                 backup = pending.with_name("backup-" + pending.name.removeprefix(".pending-"))
                 try:
                     folder.install_new(pending.name, backup.name)
@@ -2238,16 +2245,16 @@ class Automation:
         return dict(result, untrusted_design_text={"waivers": marked}, file_revision=self.server.digest)
 
     def tool_via_stub_report(self, a):
-        return dict(self.js("via_stubs", a, modules=("stackup", "viastack", "rules", "via-stubs"))[0], file_revision=self.server.digest, untrusted_design_text=True)
+        return dict(self.js("via_stubs", a, modules=("stackup", "pcb-pours", "viastack", "rules", "via-stubs"))[0], file_revision=self.server.digest, untrusted_design_text=True)
 
     def tool_pdn_analyze(self, a):
-        return dict(self.js("pdn_analyze", a, modules=("stackup", "pcb-pours", "pdn"))[0], file_revision=self.server.digest)
+        return dict(self.js("pdn_analyze", a, modules=("stackup", "pcb-pours", "polygon-pour", "pdn"))[0], file_revision=self.server.digest)
 
     def tool_thermal_map(self, a):
-        return dict(self.js("thermal_map", a, modules=("stackup", "pcb-pours", "board-shape", "variants", "pdn", "thermal"))[0], file_revision=self.server.digest)
+        return dict(self.js("thermal_map", a, modules=("stackup", "pcb-pours", "polygon-pour", "board-shape", "variants", "pdn", "thermal"))[0], file_revision=self.server.digest)
 
     def tool_current_capacity_check(self, a):
-        return dict(self.js("current_capacity_check", a, modules=("stackup", "pcb-pours", "rules", "pdn", "ipc2152"))[0], file_revision=self.server.digest)
+        return dict(self.js("current_capacity_check", a, modules=("stackup", "pcb-pours", "polygon-pour", "rules", "pdn", "ipc2152"))[0], file_revision=self.server.digest)
 
     def tool_signals(self, a):
         preview = a.get("mode") == "plan"
@@ -2277,17 +2284,17 @@ class Automation:
     def tool_impedance_plan(self, a):
         if not any(a.get(k) for k in ("spec", "profile", "signal", "tag")):
             raise ValueError("impedance_plan needs a spec or a profile (or a signal or tag with an impedance).")
-        modules = ("stackup", "impedance", "rigid-flex", "impedance-plan", "fab-presets", "fab-presets-jlcpcb")  # the board's fab preset gives the limits
+        modules = ("stackup", "pcb-pours", "impedance", "rigid-flex", "impedance-plan", "fab-presets", "fab-presets-jlcpcb")  # the board's fab preset gives the limits
         return dict(self.js("impedance_plan", a, modules=modules)[0], untrusted_design_text=True, file_revision=self.server.digest)
 
     def tool_field_solve(self, a):
-        return dict(self.js("field_solve", a, modules=("stackup", "impedance", "field-solver"))[0], file_revision=self.server.digest)
+        return dict(self.js("field_solve", a, modules=("stackup", "pcb-pours", "impedance", "field-solver"))[0], file_revision=self.server.digest)
 
     def tool_si_simulate(self, a):
-        return dict(self.js("si_simulate", a, modules=("stackup", "impedance", "field-solver", "via-stubs", "api", "si-sim"))[0], file_revision=self.server.digest)
+        return dict(self.js("si_simulate", a, modules=("stackup", "pcb-pours", "impedance", "field-solver", "via-stubs", "api", "si-sim"))[0], file_revision=self.server.digest)
 
     def tool_si_analysis(self, a):
-        return dict(self.js("si_analysis", a, modules=("stackup", "impedance", "rigid-flex", "rules", "si"))[0], file_revision=self.server.digest)
+        return dict(self.js("si_analysis", a, modules=("stackup", "pcb-pours", "polygon-pour", "impedance", "rigid-flex", "rules", "si"))[0], file_revision=self.server.digest)
 
     def tool_stress_check(self, a):
         return dict(self.js("stress_check", a, modules=("variants", "hierarchy", "stress"))[0], file_revision=self.server.digest)
@@ -2327,7 +2334,7 @@ class Automation:
         return self.edited("apply_fab_preset", dict(a, mode=mode), result)
 
     # Mask openings are read as the board's Gerber job set plots them (dfm.js maskPolicies).
-    DFM_MODULES = ("dfm", "panel", "output-jobs")
+    DFM_MODULES = ("dfm", "panel", "output-jobs", "polygon-pour")
 
     def tool_dfm_check(self, a):
         return dict(self.js("dfm_check", a, modules=self.DFM_MODULES)[0], file_revision=self.server.digest)
@@ -3149,7 +3156,7 @@ class Automation:
 
     def tool_replicate_layout(self, a):
         mode = a.get("mode", "plan")
-        result = self.js("replicate_layout", dict(self.args(a), mode=mode), modules=("multichannel", "rooms", "connectivity", "polygon-pour", "pcb-edit", "teardrops", "stackup", "board-shape-core"))[0]
+        result = self.js("replicate_layout", dict(self.args(a), mode=mode), modules=("multichannel", "rooms", "connectivity", "polygon-pour", "pcb-edit", "stackup", "board-shape-core"))[0]
         if mode == "plan":
             return dict(result, file_revision=self.server.digest)
         return self.edited("replicate_layout", dict(a, mode=mode), result)
@@ -3174,13 +3181,13 @@ class Automation:
         return self.edited(tool, a, result)
 
     def tool_propose_placement(self, a):
-        return self.planned("propose_placement", "autoplace", ("autoplace", "teardrops"), a)
+        return self.planned("propose_placement", "autoplace", ("autoplace",), a)
 
     def tool_propose_routing(self, a):
         return self.planned("propose_routing", "route_plan", ("route-planner",), a)
 
     def tool_place_support_components(self, a):
-        return self.planned("place_support_components", "support_place", ("support-placement", "teardrops"), a)
+        return self.planned("place_support_components", "support_place", ("support-placement",), a)
 
     def tool_propose_planes(self, a):
         return self.planned("propose_planes", "plane_plan", ("plane-planner",), a)
@@ -3203,6 +3210,8 @@ class Automation:
             raise ToolError(invalid, "tool_failed")
         refused(result)
         result["ms"] = round((time.perf_counter() - started) * 1000)
+        if notes := result.pop("notes", None):  # what followed its edits: design text
+            result["untrusted_design_text"] = {"notes": notes}
         if "unchanged" in result:
             unchanged = result.pop("unchanged")
             transactions = result.get("transactions")

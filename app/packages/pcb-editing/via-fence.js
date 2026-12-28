@@ -37,8 +37,8 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../../
 // Units are mm, Y down.
 globalThis.WaffleViaFence = (() => {
   const TOL = 1e-7, C_MM_PS = 0.299792458;
-  // Special net ids used by WaffleRouter worlds (router.js: HOLE, OUTLINE, KEEPOUT).
-  const HOLE = -4, OUTLINE = -3, KEEPOUT = -2;
+  // Special net ids used by WaffleRouter worlds (router.js: BORE, HOLE, OUTLINE, KEEPOUT).
+  const BORE = -5, HOLE = -4, OUTLINE = -3, KEEPOUT = -2;
   const KINDS = ["path", "edge", "area", "return"];
   const KIND_NAMES = {path:"Fence", edge:"Board edge", area:"Area stitching", return:"Return path vias"};
   // net-intent.js (isGround) when loaded; this regex is the fallback for one release (docs/design/net-intent.md §15).
@@ -243,10 +243,20 @@ globalThis.WaffleViaFence = (() => {
   // Poured copper of one net on one layer: ring edges bucketed by row (for
   // parity) and by cell (for the distance to the boundary).
   const pourCache = new WeakMap();
+  const pourStamp = pours => {
+    const P = globalThis.WafflePCBPours;
+    return pours.map(r => [r, r?.layer || "", r?.net || "", r?.count || 0, P?.dataKey ? P.dataKey(r) : r?.data]);
+  };
+  const samePourStamp = (a, b) => a.length === b.length && a.every((x, i) => {
+    const y = b[i];
+    return x[0] === y[0] && x[1] === y[1] && x[2] === y[2] && x[3] === y[3] && x[4] === y[4];
+  });
   function pourIndexes(board) {
     const pours = WaffleCopper.regions(board);
     if (!pours.length) return {byLayer:new Map(), get:() => null};
-    let c = pourCache.get(pours); if (c) return c;
+    const stamp = pourStamp(pours);
+    let c = pourCache.get(pours);
+    if (c && samePourStamp(c.stamp, stamp)) return c.value;
     const P = globalThis.WafflePolygonPour, byLayer = new Map(), built = new Map();
     for (const r of pours) {
       if (!r || !r.layer) continue;
@@ -307,13 +317,13 @@ globalThis.WaffleViaFence = (() => {
         }
       };
     }
-    c = {byLayer, get(layer, net) {
+    const value = {byLayer, get(layer, net) {
       const k = layer + "\u0000" + net;
       if (!built.has(k)) { const regs = byLayer.get(layer)?.get(net); built.set(k, regs ? build(regs) : null); }
       return built.get(k);
     }};
-    pourCache.set(pours, c);
-    return c;
+    pourCache.set(pours, {stamp, value});
+    return value;
   }
   function boardGeometry(board) {
     const BS = globalThis.WaffleBoardShape;
@@ -430,7 +440,7 @@ globalThis.WaffleViaFence = (() => {
         if (core.fdist(W, f, x, y, x, y) < req - TOL) {
           if (n === OUTLINE) return "edge";
           if (n === KEEPOUT) return "keepout";
-          if (n === HOLE) return "hole";
+          if (n === HOLE || n === BORE) return "hole";
           return W.owners[W.own[f]]?.kind || "copper";
         }
       }

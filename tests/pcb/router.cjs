@@ -353,7 +353,7 @@ test("the live router preserves variable via lands when it shoves the owner", ()
   assert.equal(clears(world,"Top",.4),false,"transient Top obstacle keeps the large land");
   assert.deepEqual([.1,.4].map(d=>clears(world,"Inner 2",d)),[false,true],"the barrel without a land moves along");
   assert.ok(route.click().anchored);
-  const original = Waffle.clone(via), plan=route.commit(), U=WaffleUndoStore, history=[], future=[];
+  const original = Waffle.clone(via), plan=route.commit(), U=WaffleUndoStore, J = WaffleJournal, history=[], future=[];
   const project={format:"atrium",version:1,name:"Via stack",documents:[board],library:[]};
   try {
     U.mark(project); U.prime();
@@ -361,7 +361,7 @@ test("the live router preserves variable via lands when it shoves the owner", ()
     assert.deepEqual(Object.keys(plan.modify[0]).sort(),["id","x","y"],"the plan moves the via without rewriting its dimensions");
     const touched=[];
     R.apply(board,plan,touched); U.checkpoint(history,future,before,"Route");
-    U.record(project,{doc:board,items:touched});
+    J.record(project,{doc:board,items:touched});
     const native=board.items.find(p=>p.id===via.id);
     assert.deepEqual(native.padStack,original.padStack);
     assert.equal(native.diameter,original.diameter);
@@ -369,14 +369,14 @@ test("the live router preserves variable via lands when it shoves the owner", ()
     assert.equal(clears(rebuilt,"Inner 1",.4),true,"committed inner row");
     assert.equal(clears(rebuilt,"Top",.4),false,"committed Top row");
     const routed = Waffle.clone(board.items);
-    assert.ok(U.jump(history,future,U.mark(project),-1)); U.record(project);
+    assert.ok(U.jump(history,future,U.mark(project),-1)); J.record(project);
     assert.deepEqual(board.items,[original],"Undo restores the original layered via and removes the trace");
-    assert.ok(U.jump(history,future,U.mark(project),1)); U.record(project);
+    assert.ok(U.jump(history,future,U.mark(project),1)); J.record(project);
     assert.deepEqual(board.items,routed,"Redo restores the trace and displaced via");
   } finally { U.reset(); }
 });
 
-test("the live router treats back-drilled layers as clear of via copper", () => {
+test("on back-drilled layers the live router keeps clear of the bore, not of the land that was there", () => {
   require("../../app/packages/pcb-stackup/stackup.js");
   require("../../app/packages/pcb-stackup/viastack.js");
   const via={id:"bd-via",kind:"via",x:0,y:0,layer:"Multi",net:"OTHER",diameter:1.2,drill:.3,
@@ -385,7 +385,7 @@ test("the live router treats back-drilled layers as clear of via copper", () => 
   const defs=new Map(), rules={clearance:.05,trackWidth:.08};
   const session=(layer,y)=>R.begin(board,defs,{net:"SIGNAL",layer,start:[-3,y],width:.08,
     mode:"stop",corner:"any",rules,pushBudgetMs:35,moveBudgetMs:35});
-  for (const [layer,y,expected] of [["Top",.4,"blocked"],["Inner 1",.4,"blocked"],["Inner 2",0,"ok"],["Bottom",0,"ok"]]) {
+  for (const [layer,y,expected] of [["Top",.4,"blocked"],["Inner 1",.4,"blocked"],["Inner 2",.4,"ok"],["Bottom",.4,"ok"],["Inner 2",0,"blocked"],["Bottom",0,"blocked"]]) {
     const r=session(layer,y).move([3,y]);
     assert.equal(r.status,expected,layer+" back-drilled via at y="+y);
   }
@@ -1632,7 +1632,7 @@ test("a tripped backstop stops the work itself, and a nested call never re-arms 
 test("MCP routing tools arm the backstop at ten times time_limit_ms (for each multi_route member) and fail with the time-limit text; direct calls stay unarmed", () => {
   for (const m of ["route-suggest-engine", "multi-route", "bus-route"]) require("../../app/packages/pcb-routing/" + m + ".js");
   require("../../app/kernel/transactions/proposal.js");
-  require("../../mcp/headless.js"); require("../../mcp/authoring.js");
+  require("../../app/kernel/transactions/commit.js");require("../../app/kernel/transactions/headless-keeper.js"); require("../../mcp/headless.js"); require("../../mcp/authoring.js");
   const call = (op, args = {}, body) => { try { return JSON.parse(globalThis.WaffleHeadless(JSON.stringify({op, args}), body).split("\n")[0]); } catch (e) { return {error:e.message}; } };
   const pad = (id, x, y, net) => ({id, kind:"pad", x, y, w:.6, h:.6, shape:"round", drill:0, layer:"Top", net});
   const d = {...globalThis.Waffle.sheet("pcb", "Board"), outline:[[0, 0], [40, 0], [40, 30], [0, 30]]};

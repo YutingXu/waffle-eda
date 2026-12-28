@@ -264,10 +264,15 @@ globalThis.WaffleReturnPath = (() => {
   // active routing layer (via WaffleSI.copperIndex), keeping per-frame pointer evaluation sub-millisecond.
   const liveCaches = new WeakMap();
   const pourSigOf = doc => {
-    const p = WaffleCopper.regions(doc);
+    const p = WaffleCopper.regions(doc), P = globalThis.WafflePCBPours, fnv = globalThis.WaffleGeometry.fnv1a;
     if (!p.length) return "0";
-    let h = p.length;
-    for (let i = 0; i < p.length; i++) h = Math.imul(h ^ ((p[i].count || 0) + i * 31), 16777619);
+    let h = fnv(String(p.length));
+    for (let i = 0; i < p.length; i++) {
+      const r = p[i], dk = P?.dataKey ? P.dataKey(r) : r.data;
+      const dks = typeof dk?.toJSON === "function" ? dk.toJSON() : typeof dk === "string" ? dk : "";
+      const b = r.bounds ? r.bounds.map(v => (v * 1e4) | 0).join(",") : "";
+      h = fnv((r.count || 0) + "\u0001" + (r.layer || "") + "\u0001" + (r.net || "") + "\u0001" + dks + "\u0001" + b, h);
+    }
     return p.length + ":" + (h >>> 0);
   };
   const optsSig = o => [o?.returnRadius ?? "", o?.capRadius ?? "", o?.antipad ?? "", o?.minVoid ?? ""].join("|");
@@ -601,7 +606,7 @@ globalThis.WaffleReturnPath = (() => {
           for (const [dx, dy] of [[off, 0], [-off, 0], [0, off], [0, -off]]) { r = C.at(pt[0] + dx, pt[1] + dy); if (r >= 0) break; }
         }
         const n = C.net(r);
-        if (n != null) out.push({layer: rk, net: n});
+        if (n) out.push({layer: rk, net: n});
       }
       return out;
     };

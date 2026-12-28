@@ -32,8 +32,8 @@ for(const name of names){
     const mark=WaffleUndoStore.mark(project),history=[],future=[];
     const move=WaffleEditSelection.translation(doc,defs,[frame],{query:b=>view.query(doc,defs,b)});
     move.apply(-3,1);assert.deepEqual([anchor.x,anchor.y],[-44,-41]);summary.groupedMoves++;
-    WaffleUndoStore.checkpoint(history,future,mark);WaffleUndoStore.record(project,{doc,items:move.affected});view.invalidate(doc,move.affected);check();
-    assert.ok(WaffleUndoStore.jump(history,future,WaffleUndoStore.mark(project),-1));WaffleUndoStore.record(project);view.invalidate(doc);check();
+    WaffleUndoStore.checkpoint(history,future,mark);WaffleJournal.record(project,{doc,items:move.affected});view.invalidate(doc,move.affected);check();
+    assert.ok(WaffleUndoStore.jump(history,future,WaffleUndoStore.mark(project),-1));WaffleJournal.record(project);view.invalidate(doc);check();
     const restored=doc.items.find(i=>i.id===anchor.id);
     assert.deepEqual([restored.x,restored.y],[-41,-42]);summary.undoRestorations++;
     doc.items.splice(before);if(settings===undefined)delete doc.sheet;else doc.sheet=settings;

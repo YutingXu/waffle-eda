@@ -456,7 +456,7 @@ globalThis.WaffleClipHistory = (() => {
     if (!clip) return false;
     try {
       const A = globalThis.Waffle, d = host.doc(), at = hit.point.map(v => A.snap(v, A.snapStep(d)));
-      const pending = WaffleEditSelection.demand(clip);
+      const pending = WaffleEditSelection.demand(clip,host.project());
       if (pending) {pending.then(() => {if (host.doc() === d) dropAt(id, canvas, x, y);}, error => say(error.message)); return true;}
       const owner=host.project(), held=WaffleProjectSession.capture(host, {document:true});
       const place=()=>{

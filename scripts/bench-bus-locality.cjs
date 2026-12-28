@@ -9,7 +9,7 @@ const bytes = fs.readFileSync(process.argv[2]);
 const source = require("../tests/altium-fidelity/fixtures.json").projects.find(p => p.id === "garganturam");
 assert.equal(crypto.createHash("sha256").update(bytes).digest("hex"), source.assets.find(a => a.path.endsWith("MainBoard_6_layers.PcbDoc")).sha256);
 globalThis.CFB = require(path.join(app, "shared/encoding-crypto/vendor/cfb.min.js"));
-for (const m of ["kernel/model/model","packages/library/parts","packages/connectivity/connectivity","packages/pcb-stackup/stackup","packages/drc/altium-rules","packages/pcb-editing/rooms","packages/pcb-editing/component-classes","packages/query/query","packages/insights/net-intent","kernel/model/signals","packages/drc/rules","packages/pcb-editing/pcb-draw","packages/pcb-editing/board-shape","packages/schematic-authoring/sch-objects","kernel/model/hierarchy","packages/pcb-pours/polygon-pour","packages/translator-worker/import-link","kernel/format2/source-file","packages/import-export-altium/sch-import","packages/pcb-pours/pcb-pours","packages/import-export-altium/pcb-import","packages/import-export-altium/io","kernel/transactions/undo-store","packages/impedance/impedance","packages/pcb-routing/timing-vision","packages/pcb-routing/xsignals","packages/pcb-routing/topology","packages/pcb-routing/length-tuning"]) require(path.join(app, m+".js"));
+for (const m of ["kernel/model/model","packages/library/parts","packages/connectivity/connectivity","packages/pcb-stackup/stackup","packages/drc/altium-rules","packages/pcb-editing/rooms","packages/pcb-editing/component-classes","packages/query/query","packages/insights/net-intent","kernel/model/signals","packages/drc/rules","packages/pcb-editing/pcb-draw","packages/pcb-editing/board-shape","packages/schematic-authoring/sch-objects","kernel/model/hierarchy","packages/pcb-pours/polygon-pour","packages/translator-worker/import-link","kernel/format2/source-file","packages/import-export-altium/sch-import","kernel/geometry/pcb-pours","packages/import-export-altium/pcb-import","packages/import-export-altium/io","kernel/transactions/undo-store","packages/impedance/impedance","packages/pcb-routing/timing-vision","packages/pcb-routing/xsignals","packages/pcb-routing/topology","packages/pcb-routing/length-tuning"]) require(path.join(app, m+".js"));
 let region;
 const hook = "    return m;\n  }\n  // Exact edge-to-centreline distance";
 let router = fs.readFileSync(path.join(app,"packages/pcb-routing/router.js"),"utf8");
@@ -36,8 +36,8 @@ board.items = new Proxy(board.items,{get(target,key,receiver) {
   if (typeof key === "string" && /^\d+$/.test(key)) reads++;
   return Reflect.get(target,key,receiver);
 }});
-const U = WaffleUndoStore, B = WaffleBusRoute, opts = {project,revision:1,halos:false}, phases = [];
-U.touch(project); U.sync(project);
+const U = WaffleUndoStore, J = WaffleJournal, B = WaffleBusRoute, opts = {project,revision:1,halos:false}, phases = [];
+J.touch(project); J.sync(project);
 function measure(phase, run) {
   reads = 0; region = {endpointComparisons:0,queries:0,candidates:0,exact:0,unique:new Set(),exactUnique:new Set()};
   const start = performance.now(), value = run(), ms = +(performance.now()-start).toFixed(3);
@@ -56,8 +56,8 @@ session("cold"); session("repeated");
 const index = globalThis.WaffleLength.routingIndex?.(board,defs,opts);
 const selected = index ? nets.map(net=>({net,sourceRows:index.itemsFor(net).length,endpoints:index.groups.get(net)?.endpoints?.length || 0})) : null;
 const undo = [], redo = [];
-function edit(fn) { const mark=U.mark(project,{}); fn(); U.checkpoint(undo,redo,mark); U.touch(project); U.sync(project); opts.revision++; }
-const back = () => { U.jump(undo,redo,U.mark(project,{}),-1); U.touch(project); U.sync(project); opts.revision++; };
+function edit(fn) { const mark=U.mark(project,{}); fn(); U.checkpoint(undo,redo,mark); J.touch(project); J.sync(project); opts.revision++; }
+const back = () => { U.jump(undo,redo,U.mark(project,{}),-1); J.touch(project); J.sync(project); opts.revision++; };
 const track=board.items.find(t=>t.kind==="track" && t.net===nets[0]);
 edit(()=>{track.width+=.02;}); session("selected track width");
 back(); session("undo selected track width");

@@ -1,7 +1,7 @@
 "use strict";
 const assert=require("node:assert/strict");
 for(const file of ["model","sch-objects","hierarchy","multichannel","undo-store","note-fields"]) require(require("../support/app-source-paths.cjs").appFile(file+".js"));
-const F=WaffleNoteFields,A=Waffle,U=WaffleUndoStore,p=A.project("Preamp",[{id:"res",prefix:"R",value:"1k",parameters:{Tolerance:"1%",Power:"0.25 W"},description:"Thin film"}]);
+const F=WaffleNoteFields,A=Waffle,U=WaffleUndoStore, J = WaffleJournal,p=A.project("Preamp",[{id:"res",prefix:"R",value:"1k",parameters:{Tolerance:"1%",Power:"0.25 W"},description:"Thin film"}]);
 const doc=p.documents[0], child=A.sheet("schematic","Outputs");p.documents.push(child);
 doc.parameters=[{name:"Owner",value:"Bench"}];doc.sheet={params:{Title:"Quiet input"}};
 p.parameters={Revision:"C",Current:{value:"10mA",unit:"A"}};p.signals={version:1,signals:[{id:"rail",name:"VDD",kind:"single",legs:[{nets:["CORE"]}],intent:{voltage:3.3,confirmed:"2026-01-01"}},
@@ -19,11 +19,11 @@ assert.equal(get("sheet.CurrentDate",null,{now:"2026-03-14T14:00:00Z"}).text,"20
 assert.deepEqual(F.complete(p,doc,"{U3.De").map(v=>[v.expression,v.binding.itemId]),[["U3.Description","chip"],["U3.Designator","chip"]]);
 assert.equal(F.altium("=Title"),"sheet.Title");assert.equal(F.altium("=CurrentDate"),"sheet.CurrentDate");
 const history=[],future=[];
-const m=U.mark(p);r.ref="R42";delete r.parameters.Tolerance;U.checkpoint(history,future,m);U.record(p,{doc,items:[r]});
+const m=U.mark(p);r.ref="R42";delete r.parameters.Tolerance;U.checkpoint(history,future,m);J.record(p,{doc,items:[r]});
 assert.equal(get("R1.Value",val.binding).label,"R42.Value");assert.equal(get("R42").tolerance,"1%");assert.equal(get("R42").toleranceSource,"library");
-const m2=U.mark(p);doc.items.splice(0,1,{...r,id:"different",ref:"R1",value:"22k"});U.checkpoint(history,future,m2);U.record(p,{doc,items:[r]});
+const m2=U.mark(p);doc.items.splice(0,1,{...r,id:"different",ref:"R1",value:"22k"});U.checkpoint(history,future,m2);J.record(p,{doc,items:[r]});
 assert.equal(get("R1").raw,"22k");assert.ok(get("R1.Value",val.binding).broken,"same name never repairs an authored ID");
-U.jump(history,future,U.mark(p),-1);U.record(p);assert.equal(get("R1.Value",val.binding).raw,"4k7");U.jump(history,future,U.mark(p),-1);U.record(p);assert.equal(get("R1.Value",val.binding).label,"R1.Value");
+U.jump(history,future,U.mark(p),-1);J.record(p);assert.equal(get("R1.Value",val.binding).raw,"4k7");U.jump(history,future,U.mark(p),-1);J.record(p);assert.equal(get("R1.Value",val.binding).label,"R1.Value");
 const rebased=F.remap(val.binding,{docIds:new Map([[doc.id,"d"]]),itemIds:{abc:"new"}},true);
 assert.equal(rebased.itemId,"new");assert.equal(rebased.docId,"d");assert.equal(rebased.detached,undefined);assert.ok(F.remap(val.binding,{},true).detached);
 const same={...r,id:"r2",value:"2k"};child.items.push(same);U.reset();assert.equal(get("R1.Value").code,"ambiguous");assert.equal(get("Outputs::R1.Value").raw,"2k");
@@ -47,11 +47,11 @@ assert.ok(F.complete(p,doc,"net").some(r=>r.expression===formatted+".voltage"));
   let walks=0;
   Object.defineProperty(board.items,Symbol.iterator,{configurable:true,value(){walks++;return Array.prototype.values.call(this);}});
   U.reset(q);
-  assert.ok(U.isCleanFolder(q) && U.verifiedDocumentVersions(board,q),"a folder opened and not edited");
+  assert.ok(J.isCleanFolder(q) && J.verifiedDocumentVersions(board,q),"a folder opened and not edited");
   for (let k=0; k<50; k++) { assert.equal(F.resolve(q,board,"C7.Value").raw,"100n"); F.resolveInlineText("{C7.Value}",q,board); }
   assert.ok(walks<=1,"the index of an unedited board is built at most once, not "+walks+" times");
   const target=board.items[7], before=U.mark(q);
-  target.ref="C700";U.checkpoint([],[],before);U.record(q,{doc:board,items:[target]});
+  target.ref="C700";U.checkpoint([],[],before);J.record(q,{doc:board,items:[target]});
   assert.equal(F.resolve(q,board,"C700.Value").raw,"100n","a rename in place is seen");
   assert.ok(F.resolve(q,board,"C7.Value").broken || F.resolve(q,board,"C7.Value").code==="missing","the old name no longer resolves");
   walks=0;

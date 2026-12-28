@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict");
 for (const m of ["model", "design-query-record", "project-rules", "rules", "viastack", "dfm", "insights", "insights-pcb", "drc-findings", "erc-findings", "dfm-findings", "insights-findings", "checks", "waivers", "undo-store"])
   require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const R = WaffleRules, Q = WaffleDesignQueryRecord, K = WaffleChecks, U = WaffleUndoStore, W = WaffleWaivers;
+const R = WaffleRules, Q = WaffleDesignQueryRecord, K = WaffleChecks, U = WaffleUndoStore, J = WaffleJournal, W = WaffleWaivers;
 // Waivers take findings: DRC's violations as drc-waivers.js hands them over, and those left active back as they came.
 const waive = (p, v, o) => W.waive(p, WaffleDRCFindings.fromDRC(v, o.doc), o);
 const match = (p, list, o) => { const m = W.match(p, list.map(v => WaffleDRCFindings.fromDRC(v, o.doc)), o); return {...m, active: m.active.map(v => v.raw)}; };
@@ -95,17 +95,17 @@ test("two coincident holes numbered the same each merge with their own stricter 
   item.x += 5;
   item.angle = 90;
   U.checkpoint(history, future, before, "Move part");
-  U.touch(p);
+  J.touch(p);
   const signature = rows => rows.map(x => [x.key, x.keys, x.subject]);
   const moved = findings(p, fab).problems;
   assert.deepEqual(signature(moved), signature(problems), "moving the parent preserves both source keys");
   assert.notDeepEqual(moved[0].at, problems[0].at);
   assert.ok(U.jump(history, future, U.mark(p), -1));
-  const undone = findings(U.root(), fab).problems;
+  const undone = findings(J.root(), fab).problems;
   assert.deepEqual(signature(undone), signature(problems));
   assert.deepEqual(undone.map(x => x.at), problems.map(x => x.at));
-  assert.ok(U.jump(history, future, U.mark(U.root()), 1));
-  assert.deepEqual(findings(U.root(), fab).problems.map(x => x.at), moved.map(x => x.at));
+  assert.ok(U.jump(history, future, U.mark(J.root()), 1));
+  assert.deepEqual(findings(J.root(), fab).problems.map(x => x.at), moved.map(x => x.at));
 });
 
 test("a simple via merges at the design limit, and a fab breakout shadows only the same hole's hint", () => {

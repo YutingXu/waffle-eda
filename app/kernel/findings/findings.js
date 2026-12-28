@@ -1,7 +1,7 @@
 "use strict";
 // WaffleFindings: what a finding is, who may report one, and how those of different engines become one list.
 // No UI and no engine by name: a package registers its engine with provide(), and hosts read what it found.
-// The live list, the scheduler and Problems are the shell's (shell/problems-diagnostics/checks.js); accepted
+// The live list and Problems are the shell's (shell/problems-diagnostics/checks.js); accepted
 // findings are waivers.js, beside this file. docs/design/unified-rules-and-checks.md §2.1, §2.2, §2.5.
 //
 // A finding, made by its engine's finding() from the engine's own shape (kept as the non-enumerable `raw`):

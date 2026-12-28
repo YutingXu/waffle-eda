@@ -50,7 +50,7 @@ test("dangling contacts follow the placed land through preview, commit and Undo"
   require("../../app/packages/pcb-stackup/stackup.js");
   require("../../app/packages/pcb-stackup/viastack.js");
   require("../../app/kernel/transactions/undo-store.js");
-  const A=Waffle, U=WaffleUndoStore, history=[], future=[];
+  const A=Waffle, U=WaffleUndoStore, J = WaffleJournal, history=[], future=[];
   const d=board([]), row={...mirroredTopRow,shape:"ellipse",w:F5.w,h:F5.h};
   d.stackup=WaffleStackup.build(Array(4).fill("Signal"));
   const def={id:"antenna-land",name:"Pad",footprint:{shapes:[],pads:[
@@ -71,7 +71,7 @@ test("dangling contacts follow the placed land through preview, commit and Undo"
   const expected=[["absent-via-land",-1],["antenna",1]];
   const keys=rows=>rows.filter(x=>x.type==="netAntennae").map(x=>[x.id,x.end]).sort();
   const e=F.extras();
-  const report=()=>keys(e.update(d,lib,{store:U,project:p}));
+  const report=()=>keys(e.update(d,lib,{store:J,project:p}));
   try {
     U.mark(p); U.prime();
     assert.deepEqual(keys(checks()),expected,"placed contour and blind span");
@@ -81,11 +81,11 @@ test("dangling contacts follow the placed land through preview, commit and Undo"
     assert.ok(preview.ok&&preview.clears);
     assert.ok(d.items.some(i=>i.id===antenna.id),"preview owns no live mutation");
     const before=U.mark(p);
-    F.apply(d,p,fix); U.checkpoint(history,future,before,fix.label); U.record(p,{doc:d,items:[antenna.id]});
+    F.apply(d,p,fix); U.checkpoint(history,future,before,fix.label); J.record(p,{doc:d,items:[antenna.id]});
     assert.deepEqual(report(),[["absent-via-land",-1]]);
-    assert.ok(U.jump(history,future,U.mark(p),-1)); U.record(p);
+    assert.ok(U.jump(history,future,U.mark(p),-1)); J.record(p);
     assert.deepEqual(report(),expected,"Undo reopens the actual dangling end");
-    assert.ok(U.jump(history,future,U.mark(p),1)); U.record(p);
+    assert.ok(U.jump(history,future,U.mark(p),1)); J.record(p);
     assert.deepEqual(report(),[["absent-via-land",-1]],"Redo applies the verified fix");
   } finally { U.reset(); }
 });

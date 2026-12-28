@@ -4,9 +4,10 @@
 // that would change it is refused and leaves the sheet as it was. The editor's own routes to these are in
 // browser-sch-transform.js.
 const assert = require("node:assert/strict");
+const WaffleCommandsHeadless = require("../support/command-host.cjs");
 const {load, defsOf} = require("./support/helpers.cjs");
 load(["model", "parts", "sch-objects", "sch-harness", "hierarchy", "wire-edit", "auto-wire", "edit-selection", "sch-place", "pcb-edit",
-  "smart-guides", "legacy-command-contract", "commands-headless"]);
+  "smart-guides", "legacy-command-contract", "proposal", "commit", "headless-keeper", "commands-headless"]);
 const A = Waffle, S = WaffleSchObjects, G = 2.54, run = WaffleCommandsHeadless.run;
 const R = WaffleParts.catalogue.find(d => d.id === "std-r");
 const IC = {id:"ic", name:"IC", prefix:"U", value:"", symbol:{shapes:[{kind:"path", points:[[-5.08, -5.08], [5.08, -5.08], [5.08, 5.08], [-5.08, 5.08]], closed:true}],

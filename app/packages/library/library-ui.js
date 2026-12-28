@@ -1296,7 +1296,7 @@ globalThis.WaffleLibraryDockUI = (() => {
       if (P.lib?.unopened) api.folderUI(u => u.restore([P.lib.folder]));
     };
 
-    const undo = () => globalThis.WaffleUndoStore;
+    const undo = () => globalThis.WaffleJournal;
     const versions = p => undo()?.documentVersions?.(p.documents[0], p);
 
     function placements(p, v) {

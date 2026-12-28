@@ -8,6 +8,7 @@
 // short journal a row that left it and is still read fails the suite.
 // Run: node tests/workers/live-pour-packed.cjs [--quick] [--only <board>] [--against <tree>]   (--quick: no downloaded boards)
 const assert = require("node:assert/strict");
+require("../support/follow.cjs").page({runs: true});
 const fs = require("node:fs"), path = require("node:path");
 const oracle = require("../support/pour-oracle.cjs");
 const {appFile} = require("../support/app-source-paths.cjs");
@@ -17,7 +18,7 @@ const only = process.argv.includes("--only") ? process.argv[process.argv.indexOf
 const against = process.argv.includes("--against") ? path.resolve(process.argv[process.argv.indexOf("--against") + 1], "app") : null;
 for (const f of ["rooms", "dfa", "query-exchange", "undo-store", "finding-table", "sch-appearance", "vectorize", "live-pour-client", "diagnostics", "edit-selection", "edit-summary", "board-edit", "prefs"]) require(appFile(f + ".js"));
 require("../pcb/dense-board.js");
-const G = globalThis, A = Waffle, P = WafflePolygonPour, U = WaffleUndoStore;
+const G = globalThis, A = Waffle, P = WafflePolygonPour, U = WaffleUndoStore, J = WaffleJournal;
 const rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];
 function random(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 
@@ -36,7 +37,7 @@ let sent = null, answers = null, asked = null; // (asked: called once, when the 
 // (no canvas, as in these workers: TrueType text without saved letters is in the stroke font on both sides)
 G.document = {baseURI: "https://waffle.test/app/index.html", createElement: () => ({getContext: () => null})};
 G.Worker = require("node:worker_threads").Worker;
-G.WaffleWorkerPool = {script() {
+G.WaffleWorkerPool = {start: file => WaffleWorkerPool.script(file), script() {
   const w = thread(bootstrap, {workerData: app});
   const client = {postMessage(data) { sent.push(data.type === "cancel" ? data : structuredClone(data)); w.postMessage(data); if (data.type === "refill") { const then = asked; asked = null; then?.(); } }, terminate: () => w.terminate()};
   w.on("message", data => { answers.push(data); client.onmessage?.({data}); });
@@ -166,7 +167,7 @@ async function session(name, project, steps) {
   let turn = 0, hand = null;
   const listeners = new Set(), previous = [], future = [], emit = source => { revision++; for (const fn of listeners) fn({source}); };
   const host = {project: () => project, doc: () => board, defs: () => defs, revision: () => revision, drag: () => hand, on(event, fn) { if (event === "change") listeners.add(fn); }, info() {},
-    edit(fn) { U.checkpoint(previous, future, U.mark(project)); fn(); U.record(project); emit(); }, derive(fn) { fn(); U.record(project); emit("pours"); }};
+    edit(fn) { U.checkpoint(previous, future, U.mark(project)); fn(); J.record(project); emit(); }, derive(fn) { fn(); J.record(project); emit("pours"); }};
   // A drag's pause, and what is solved ahead at it (WaffleAdaptive, WaffleAdaptiveSensors).
   let pause = null, ahead = null;
   G.WaffleAdaptiveSensors = {onDragPause(fn) { pause = fn; return () => { pause = null; }; }};
@@ -176,7 +177,7 @@ async function session(name, project, steps) {
   const shift = i => { const d = r() < .5 ? .25 : r() / 3; if (i.points) i.points = i.points.map(([x, y]) => [x + d, y - d]); else { i.x += d; i.y -= d; } };
   const live = () => board.items.filter(i => i.kind === "polygon" && !i.cutout && !i.shelved), size = p => { const [a, b, c, d] = A.bounds(p.points); return (c - a) * (d - b); };
   const copper = ["track", "via", "pad", "part"], nets = [...new Set(board.items.map(i => i.net).filter(Boolean)), "NEW"];
-  const prefer = (on = !WaffleSchAppearance.singleNegation()) => WafflePrefs.set("schematic.singleNegation", on), landed = async () => { const {live} = P._internal.keptState(); assert.ok(live.timer || live.running, name + ": a refill is asked for"); while (live.timer || live.running) await new Promise(setImmediate); };
+  const prefer = (on = !WaffleSchAppearance.singleNegation()) => WafflePrefs.set("schematic.singleNegation", on), landed = async () => { assert.ok(P.live.busy, name + ": a refill is asked for"); while (P.live.busy) await new Promise(setImmediate); };
   const row = id => board.items.find(i => i.id === id), far = project.documents.find(d => d.id === "far")?.items[0];
   const edits = {
     // What an object's text shows, and the net its copper has, without an edit of that object ("lettered").
@@ -220,7 +221,7 @@ async function session(name, project, steps) {
     replace: () => host.edit(() => { board.items = structuredClone(board.items); project.library = [...project.library]; })
   };
   sent = []; answers = [];
-  P.live.setMode("live"); P.live.attach(host); P.live.useWorker(true);
+  P.live.setMode("live"); WaffleFollowHost.attach(host); P.live.attach(host); P.live.useWorker(true);
   const names = Object.keys(edits), told = [], anchor = board.items.find(i => i.ref === "U1");
   // The copper and the signatures are those of a full repour of the board as it is.
   const repoured = change => {
@@ -238,7 +239,7 @@ async function session(name, project, steps) {
   // drag holds the part or the hole, and says which rule would stop the pours there.
   const held = async (id, change) => {
     const {client} = P._internal.keptState().live, item = structuredClone(board.items.find(i => i.id === id)); change(item);
-    const ahead = await client.speculate(board, {overlay: [{id, item}], removed: [], defs, project, known: new Set(live().map(p => p.id)), failed: P.failures(board), journal: U});
+    const ahead = await client.speculate(board, {overlay: [{id, item}], removed: [], defs, project, known: new Set(live().map(p => p.id)), failed: P.failures(board), journal: J});
     const {full, result} = repoured(copy => { copy.items[copy.items.findIndex(i => i.id === id)] = item; }), reasons = list => (list ?? []).map(f => [f.id, f.reason]).sort();
     assert.ok(ahead?.ids.length, name + ": solved ahead of the drop of " + id); assert.deepEqual(reasons(ahead.failed), reasons(result.failed));
     if (!result.failed.length) assert.deepEqual(ahead.drawing.pourSignatures, full.pcbDrawing.pourSignatures, name + ": signed as the drop of " + id + " signs it");

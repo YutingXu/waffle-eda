@@ -417,7 +417,7 @@ module.exports = async function workbenchTree(browser) {
       root.items.push(link, other);
       WaffleProjectRules.setNetScope(project, "hierarchical");
       await host.replaceProject(project, {force: true, copy: true, dirty: false});
-      WaffleUndoStore.sync(project);
+      WaffleJournal.sync(project);
       host.moduleLoaded();
 
       const explorer = document.getElementById("documents"), tabs = document.getElementById("document-tabs");

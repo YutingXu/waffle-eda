@@ -8,13 +8,14 @@
 // afresh gives. The two cases the kept state cannot see are shown at the end.
 // Run: node tests/pcb/pour-stale-stands.cjs [--quick]
 const assert = require("node:assert/strict");
+require("../support/follow.cjs").page({runs: true});
 const {appFile} = require("../support/app-source-paths.cjs");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const name of ["model", "parts", "spatial", "sch-objects", "hierarchy", "board-shape", "stackup", "impedance",
   "pcb-pours", "pcb-appearance", "altium-rules", "pcb-draw", "component-classes", "design-query-record",
   "query", "net-intent", "signals", "rules", "viastack", "undo-store", "edit-summary", "polygon-pour"]) require(appFile(name + ".js"));
 const {board} = require("../support/stitched-ground.cjs");
-const A = Waffle, P = WafflePolygonPour, U = WaffleUndoStore, R = WaffleRules, quick = process.argv.includes("--quick");
+const A = Waffle, P = WafflePolygonPour, U = WaffleUndoStore, J = WaffleJournal, R = WaffleRules, quick = process.argv.includes("--quick");
 function rng(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 
 // imported: the copper came with the board (the importer's artwork); else the engine poured it.
@@ -33,8 +34,8 @@ function setup(extra, seed, imported = true) {
   let revision = 0;
   const host = {project: () => project, doc: () => doc, defs: () => defs, revision: () => revision, isDirty: () => true, info() {}, registerAction() {},
     invalidate() {}, redraw() {}, on: () => () => {}, selection: () => [], drag: () => null, derive(fn) { fn(); }};
-  P.live.reset(); globalThis.WaffleNavHost = host; P.live.attach(host); P.live.setMode("manual");
-  U.reset(); U.touch(project); U.sync(project);
+  P.live.reset(); globalThis.WaffleNavHost = host; WaffleFollowHost.attach(host); P.live.attach(host); P.live.setMode("manual");
+  U.reset(); J.touch(project); J.sync(project);
   const history = [], future = [], moved = [];
   const kinds = k => doc.items.filter(i => i.kind === k);
   const ops = [
@@ -63,7 +64,7 @@ function setup(extra, seed, imported = true) {
     const before = U.mark(project), told = apply();
     if (told === undefined) return null;
     if (told !== "jump") U.checkpoint(history, future, before, name);
-    if (Array.isArray(told) && declared) U.record(project, {doc, items: told}); else U.record(project);
+    if (Array.isArray(told) && declared) J.record(project, {doc, items: told}); else J.record(project);
     revision++;
     return Array.isArray(told) ? "objects" : told === "jump" ? "jump" : "outside";
   }
@@ -154,7 +155,7 @@ run(0, quick ? 100 : 300, 15, "copper the engine poured, with the live refill's 
   // 2. A board opened stale (its copper was made for objects no report of this session has seen),
   // then given those objects by hand.
   const S = setup(0, 2), via = S.kinds("via").find(v => v.id === "s1"), x = via.x;
-  via.x += 1; U.reset(); U.touch(S.project); U.sync(S.project);
+  via.x += 1; U.reset(); J.touch(S.project); J.sync(S.project);
   assert.equal(S.kept(), "stale");
   S.edit("to the place the copper was made for", () => { via.x = x; return [via]; }, true);
   assert.equal(S.fresh(), "source");
@@ -171,7 +172,8 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(S.fresh(), "source");
   assert.ok(S.doc.pcbDrawing.sourceFill && !S.doc.pcbDrawing.pourSignatures, "the board's copper is the source file's");
   P.live.setMode("live");
-  await P.live.run(S.doc);
+  P.live.schedule();
+  await P.live.pendingSave(S.doc);
   assert.ok(!S.doc.pcbDrawing.sourceFill && S.doc.pcbDrawing.pourSignatures, "the live refill adopted the copper");
   assert.equal(S.fresh(), "source");
   P.live.setMode("manual"); U.reset();

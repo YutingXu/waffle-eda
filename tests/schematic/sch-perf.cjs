@@ -89,17 +89,17 @@ test("insights: net-name typo check matches the pairwise scan and is fast on 30 
 // eco.js cachedLocal keeps a sheet's own graph while the undo journal certifies the sheet
 // unchanged (the ECO status and Update PCB compile the project after every edit).
 test("hierarchy: compile with journal-cached sheet graphs equals a fresh compile through edits", () => {
-  const U = WaffleUndoStore, {project} = makeAtriumSchBenchProject({sheets: 30, name: "Cached"});
+  const U = WaffleUndoStore, J = WaffleJournal, {project} = makeAtriumSchBenchProject({sheets: 30, name: "Cached"});
   const summary = h => JSON.stringify(h.nets.map(n => [n.name, n.pins.map(p => p.ref + "." + p.pin.number).sort()]).sort((a, b) => a[0] < b[0] ? -1 : 1));
   const history = [], future = [];
-  U.mark(project, {}); U.record(project);
+  U.mark(project, {}); J.record(project);
   const cached = WaffleECO.cachedLocal(project), sheet = id => project.documents.find(d => d.id === id);
   let builds = 0;
   const counting = (doc, build) => cached(doc, () => { builds++; return build(); });
   const check = label => assert.equal(summary(H.compile(project, {local: counting})), summary(H.compile(project)), label);
   check("first compile");
   builds = 0; check("unchanged project"); assert.equal(builds, 0, "every sheet graph is reused");
-  const edit = (fn, commit = true) => { const before = U.mark(project, {}); fn(); U.checkpoint(history, future, before); if (commit) U.record(project); else U.touch(project); };
+  const edit = (fn, commit = true) => { const before = U.mark(project, {}); fn(); U.checkpoint(history, future, before); if (commit) J.record(project); else J.touch(project); };
   const s3 = sheet("sheet-s3"), s5 = sheet("sheet-s5"), m2 = sheet("sheet-m2");
   builds = 0; edit(() => { s3.items.find(i => i.kind === "part").y += 2.54; }); check("part moved off its wires"); assert.equal(builds, 1, "only the edited sheet is rebuilt");
   edit(() => { s5.items.find(i => i.kind === "netlabel" && /OUT/.test(i.text)).text = "RENAMED"; }); check("label renamed");
@@ -107,7 +107,7 @@ test("hierarchy: compile with journal-cached sheet graphs equals a fresh compile
   edit(() => { s3.items.push({id: "probe-wire", kind: "wire", points: [[0, 0], [400, 0]]}); }); check("wire added");
   edit(() => { project.library.find(d => d.id === "std-r").symbol.pins[0].x -= 1.27; }); check("library pin moved");
   edit(() => { s5.items.find(i => i.kind === "part").y -= 2.54; }, false); check("an edit not yet recorded");
-  U.record(project);
+  J.record(project);
   assert.ok(U.jump(history, future, U.mark(project, {}), -2)); check("undo two steps");
   assert.ok(U.jump(history, future, U.mark(project, {}), 1)); check("redo");
 });
@@ -116,14 +116,14 @@ test("hierarchy: compile with journal-cached sheet graphs equals a fresh compile
 // save-cache.js job(p, {journal: true}) takes the cached text of every item the undo journal does not
 // name as changed since the last pass, without stringifying it; the bytes must stay identical.
 test("save-cache: autosave passes certified by the undo journal are byte-identical and read only edited items", () => {
-  const U = WaffleUndoStore, SC = WaffleSaveCache, {project} = makeAtriumSchBenchProject({sheets: 30, name: "Autosave"});
+  const U = WaffleUndoStore, J = WaffleJournal, SC = WaffleSaveCache, {project} = makeAtriumSchBenchProject({sheets: 30, name: "Autosave"});
   const history = [], future = [], items = project.documents.reduce((n, d) => n + d.items.length, 0);
-  U.mark(project, {}); U.record(project);
+  U.mark(project, {}); J.record(project);
   const pass = () => { const j = SC.job(project, {journal: true}); while (!j.step(2)); return j.result(); };
   const same = label => { const st = pass(); assert.ok(SC.text(st) === WaffleECO.serialize(project), label + ": identical to a full serialisation"); return SC.stats().certified; };
   same("first pass");
   assert.equal(same("unchanged"), items, "every item certified");
-  const edit = (fn, commit = true) => { const before = U.mark(project, {}); fn(); U.checkpoint(history, future, before); if (commit) U.record(project); else U.touch(project); };
+  const edit = (fn, commit = true) => { const before = U.mark(project, {}); fn(); U.checkpoint(history, future, before); if (commit) J.record(project); else J.touch(project); };
   const s4 = project.documents.find(d => d.id === "sheet-s4"), m1 = project.documents.find(d => d.id === "sheet-m1");
   edit(() => { s4.items.find(i => i.kind === "part").x += 2.54; });
   assert.equal(same("part moved"), items - 1, "only the edited item is read: the journal names it");
@@ -131,7 +131,7 @@ test("save-cache: autosave passes certified by the undo journal are byte-identic
   same("label renamed, junction added");
   edit(() => { s4.items.find(i => i.kind === "part").value = "22k"; }, false);
   assert.equal(same("an unrecorded edit"), 0, "nothing is certified while the journal is behind");
-  U.record(project);
+  J.record(project);
   assert.ok(U.jump(history, future, U.mark(project, {}), -2)); same("undo");
   // A full pass (explicit save) never relies on the journal.
   const st = SC.state(project); assert.equal(SC.stats().certified, 0); assert.ok(SC.text(st) === WaffleECO.serialize(project));

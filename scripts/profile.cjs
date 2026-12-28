@@ -150,7 +150,7 @@ async function profiler(page, {keep, workers: all, quiet = QUIET, most = MOST} =
     // Over when no span is open and no check waits for its delay, and it has stayed so.
     const got = await page.evaluate(async ({quiet, most}) => {
       const seen = () => WaffleTrace.rows().reduce((sum, {counts}) => Object.values(counts).reduce((n, c) => n + c, sum), 0);
-      const waiting = () => globalThis.WaffleChecks?.scheduler.stats().armed || [], begun = performance.now();
+      const waiting = () => WaffleFollow.stats().armed, begun = performance.now();
       let still = begun, last = seen();
       for (let now = begun; now - still < quiet && now - begun < most; now = performance.now()) {
         await new Promise(done => setTimeout(done, 50));

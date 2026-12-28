@@ -134,7 +134,7 @@ globalThis.WaffleDRCMarkers = (() => {
   // replaces the per-list caches, including those belonging to inactive panes and waived rows.
   const boards = new WeakMap();
   function geometry(doc, defs, rev) {
-    const undo = rev != null && globalThis.WaffleUndoStore;
+    const undo = rev != null && globalThis.WaffleJournal;
     const version = undo?.documentVersions?.(doc);
     const store = (version || !undo?.documentVersions && undo?.root?.()?.documents?.includes(doc)) ? undo : null;
     const prior = rev != null && boards.get(doc), outer = version?.outer ?? store?.outer?.(), library = version?.library;
@@ -394,7 +394,7 @@ globalThis.WaffleDRCMarkers = (() => {
       if (old.seq !== seq) {
         // An object the journal recorded may now answer the pane's filter differently: forget its
         // answer, or every answer when the journal cannot say which objects changed.
-        const changed = old.seq != null && seq != null ? globalThis.WaffleUndoStore?.recordedChanges?.(doc, old.seq) : null;
+        const changed = old.seq != null && seq != null ? globalThis.WaffleJournal?.recordedChanges?.(doc, old.seq) : null;
         if (changed?.ids && changed.items) for (const id of changed.ids) { const item = changed.items.get(id); if (item) old.allowed.delete(item); }
         else old.allowed = new WeakMap();
         old.seq = seq;
@@ -411,7 +411,7 @@ globalThis.WaffleDRCMarkers = (() => {
     if (o.host) o = {...o, ...context(o.host, doc, defs, frame)};
     // A board opened from a folder and not yet edited has no journal yet: its clean folder's verified versions
     // keep the plan (as drc-view.js reads them), or every frame would make the rows of every finding again.
-    const U = globalThis.WaffleUndoStore, v = U?.documentVersions?.(doc) ?? U?.verifiedDocumentVersions?.(doc, o.host?.project?.());
+    const U = globalThis.WaffleJournal, v = U?.documentVersions?.(doc) ?? U?.verifiedDocumentVersions?.(doc, o.host?.project?.());
     // The painter and the pointer must describe the same board with the same key: a board with no
     // waived findings has no waived list, whichever way a caller spells that.
     const pKey = o.previewKey ?? (o.pushed?.length ? o.pushed : o.preview instanceof Set ? o.preview : null);
@@ -961,8 +961,8 @@ globalThis.WaffleDRCMarkers = (() => {
   // The live marker under a screen point of a pane, within the drawn marker's reach (P.hit). Markers
   // merged on screen answer as one: the group's worst (and first) violation; F8 still steps through each.
   function markerAt(host, pane, list, clientX, clientY, waived, publication) { return groupAt(host, pane, list, clientX, clientY, waived, publication)?.v || null; }
-  // The same marker as a group, with lazily projected world boxes for the hover card.
-  function groupAt(host, pane, list, clientX, clientY, waived, publication = null, focused = null, hover = null) {
+  // The same marker as a group, with lazily projected world boxes for the hover card. only(v): the findings that count.
+  function groupAt(host, pane, list, clientX, clientY, waived, publication = null, focused = null, hover = null, only = null) {
     if (!visible || !list?.length && !waived?.length) return null;
     const doc = host.docById?.(pane.docId) || host.doc();
     if (doc?.kind !== "pcb") return null;
@@ -971,9 +971,11 @@ globalThis.WaffleDRCMarkers = (() => {
     const plan = markerPlan(doc, host.defs(), list || NONE, {host, rev: revOf(host), waived, publication, focused, hover}, frame);
     const mark = P.pick(plan, clientX - b.left, clientY - b.top);
     if (!mark) return null;
-    const {index} = plan, rows = index ? [...mark.members].filter(i => index.state(i) === LIVE) : mark.members.filter(r => r.live);
-    const members = rows.map(index ? index.v : r => r.v);
-    return {v: mark.v, members, at: mark.at, reach: mark.reach,
+    const {index} = plan, of = index ? index.v : r => r.v, takes = x => !only || only(of(x));
+    const rows = (index ? [...mark.members].filter(i => index.state(i) === LIVE) : mark.members.filter(r => r.live)).filter(takes);
+    const members = rows.map(of);
+    if (only && !members.length) return null;
+    return {v: only && !only(mark.v) ? members[0] : mark.v, members, at: mark.at, reach: mark.reach,
       get boxes() { return rows.map(index ? index.box : r => r.row.box).filter(Boolean); },
       get findings() { return members.map(v => WaffleDRCFindings.fromDRC(v, doc.id)); }};
   }
@@ -1100,7 +1102,7 @@ globalThis.WaffleDRCMarkers = (() => {
     const padded = e => e.at && e.box.every(Number.isFinite);
     const go = mine.go = () => {
       if (lit !== mine || host.doc() !== doc) return;
-      const live = globalThis.WaffleConnectivityLive, Q = globalThis.WaffleQueryView, U = globalThis.WaffleUndoStore;
+      const live = globalThis.WaffleConnectivityLive, Q = globalThis.WaffleQueryView, U = globalThis.WaffleJournal;
       const copper = live?.copperOf?.(doc, host.defs(), U, v, mine.copper || undefined);
       if (!copper || !Q) {
         if (++mine.tries > 40) return;

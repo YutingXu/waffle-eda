@@ -69,6 +69,7 @@ MANUAL = {
     "tests/real-history/": "compares pinned public Git histories that tests/real-history/fetch.py prepares",
     "tests/real-repos/": "clones public design repositories",
     "tests/schematic/sch-wiring-interop.py": "needs olefile (through tests/formats/altium-copy-interop.py)",
+    "tests/workers/browser-disk-refill.js": CHANNEL,
 }
 
 PATH = re.compile(r"[\w.@-]+(?:/[\w.@-]+)+|[\w.@-]+\.(?:py|cjs|js|mjs|sh|ps1|json)\b")

@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 const {load, miniNode} = require("./support/helpers.cjs");
 load(["model", "sch-objects", "hierarchy", "sheet-connections", "undo-store"]);
-const A = Waffle, H = WaffleHierarchy, C = WaffleSheetConnections, S = WaffleSchObjects, U = WaffleUndoStore;
+const A = Waffle, H = WaffleHierarchy, C = WaffleSheetConnections, S = WaffleSchObjects, U = WaffleUndoStore, J = WaffleJournal;
 let project = A.project("Inter-sheet connections", []);
 const top = project.documents[0], child = A.sheet("schematic","Sensor"), peer = A.sheet("schematic","Control"), other = A.sheet("schematic","Elsewhere");
 project.documents = [top,child,peer,other];
@@ -46,11 +46,11 @@ function snapshot(index) { return index.targets.map(t=>{
 }); }
 const history=[],future=[];
 function change(fn,hint) {
-  const mark=U.mark(project); fn(); U.checkpoint(history,future,mark); U.record(project,hint);
+  const mark=U.mark(project); fn(); U.checkpoint(history,future,mark); J.record(project,hint);
   r=result(); assert.deepEqual(snapshot(r),snapshot(C.index(H.compile(A.clone(project)))));
 }
 function go(n) {
-  U.jump(history,future,U.mark(project),n); project=U.root(); U.record(project);
+  U.jump(history,future,U.mark(project),n); project=J.root(); J.record(project);
   r=result(); assert.deepEqual(snapshot(r),snapshot(C.index(H.compile(A.clone(project)))));
 }
 change(()=>{signal.text="CHANGED";},{doc:child,items:[signal]});

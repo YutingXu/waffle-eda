@@ -23,7 +23,7 @@ const closeTracks = () => {
   const h = WaffleNavHost, d = h.doc();
   d.items.push({kind: "track", id: "t1", net: "A1", layer: "Top", width: .25, points: [[5, 25], [15, 25]]},
     {kind: "track", id: "t2", net: "B2", layer: "Top", width: .25, points: [[5, 25.3], [15, 25.3]]});
-  WaffleUndoStore.record(h.project());
+  WaffleJournal.record(h.project());
 };
 const violations = async page => {
   await page.evaluate(async () => { await WaffleLazy.need(["WaffleDRCView", "WaffleDRCWaivers", "WaffleDRCFixesUI", "WaffleDRCInspector", "WaffleRules", "WaffleWaivers"]); await WaffleDRCView.check(); });
@@ -86,7 +86,7 @@ async function fixes(browser) {
       {kind: "track", id: "stub", net: "A1", layer: "Top", width: .25, points: [[6, 10], [6, 14], [8, 14]]},
       {kind: "track", id: "stub2", net: "B1", layer: "Top", width: .25, points: [[14, 10], [14, 14], [16, 14]]});
     WafflePref.set("checks.courtyard", true);
-    WaffleUndoStore.record(p);
+    WaffleJournal.record(p);
   }});
   try {
     const fix = (label, type, id, fixId) => step(page, label, async () => {
@@ -174,7 +174,7 @@ async function ruleRecords(browser) {
 // The change order: Execute (parts and nets arrive on an empty board), Never sync, Sync again and
 // Forget sync history.
 async function changeOrder(browser) {
-  const page = await open(browser, {setup: () => { const h = WaffleNavHost; h.doc().items = []; WaffleUndoStore.record(h.project()); }});
+  const page = await open(browser, {setup: () => { const h = WaffleNavHost; h.doc().items = []; WaffleJournal.record(h.project()); }});
   try {
     const eco = ".eco-dialog";
     await page.evaluate(() => WaffleNavHost.act("eco"));
@@ -206,7 +206,7 @@ async function annotation(browser) {
     const h = WaffleNavHost, p = h.project(), s = p.documents.find(d => d.kind === "schematic");
     for (const i of s.items) if (i.kind === "part") i.ref = "R?";
     s.items.push({id: "todo", kind: "frame", x: 30, y: 30, w: 20, h: 10, widget: {type: "todo", state: {rows: [{id: "r1", text: "check @R? first", done: false}]}}});
-    WaffleUndoStore.record(p);
+    WaffleJournal.record(p);
   };
   for (const quiet of [false, true]) {
     const page = await open(browser, {setup: unannotated});

@@ -1,6 +1,6 @@
 "use strict";
 // Waffle.takeItems (model.js) takes objects off a document's list and keeps the list the same array: by
-// the places the undo journal keeps (WaffleUndoStore.placeOf) when it places them all, else by one pass.
+// the places the undo journal keeps (WaffleJournal.placeOf) when it places them all, else by one pass.
 // Seeded random edits on lists of 40 and of 3000 objects (the journal indexes lists of 512 and more
 // differently): objects added at the end and in the middle, moved, replaced, given an id another bears,
 // and taken off by takeItems (a few, spliced out, and many, closed up), at times after an object the
@@ -12,7 +12,7 @@
 const assert = require("node:assert/strict");
 require("../../app/kernel/model/model.js");
 require("../../app/kernel/transactions/undo-store.js");
-const U = WaffleUndoStore, A = Waffle;
+const U = WaffleUndoStore, J = WaffleJournal, A = Waffle;
 globalThis.ATRIUM_UNDO_VERIFY = "throw";
 const json = v => JSON.stringify(v);
 let spliced = 0, filtered = 0;
@@ -21,10 +21,10 @@ for (const [n, rounds, seed0] of [[40, 300, 11], [3000, 300, 7]]) {
   const rnd = k => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % k; };
   const doc = {id: "b1", kind: "pcb", name: "Board", items: Array.from({length: n}, (_, k) => ({id: "o" + k, kind: "via", x: k, y: 0}))};
   const project = {name: "Take", documents: [doc]}, history = [], future = [], states = [json(project)];
-  U.reset(); U.record(project);
+  U.reset(); J.record(project);
   let serial = 0;
   const everTwin = new Set();
-  const edit = (fn, hint) => { const before = U.mark(project); fn(); U.checkpoint(history, future, before, "Edit"); U.record(project, hint); states.push(json(project)); };
+  const edit = (fn, hint) => { const before = U.mark(project); fn(); U.checkpoint(history, future, before, "Edit"); J.record(project, hint); states.push(json(project)); };
   for (let r = 0; r < rounds; r++) {
     const op = rnd(10), items = doc.items;
     if (op < 2) {
@@ -61,13 +61,13 @@ for (const [n, rounds, seed0] of [[40, 300, 11], [3000, 300, 7]]) {
     }
     // placeOf answers the journal's places, or -1.
     for (let k = 0; k < 3 && doc.items.length; k++) {
-      const at = rnd(doc.items.length), item = doc.items[at], p = U.placeOf(doc, item);
+      const at = rnd(doc.items.length), item = doc.items[at], p = J.placeOf(doc, item);
       assert.ok(p === -1 || p === at, "placeOf is the object's index or -1");
     }
   }
-  for (let k = states.length - 1; k > 0; k--) { const t = U.jump(history, future, U.mark(project), -1); assert.ok(t); doc.items = U.root().documents[0].items; assert.equal(json(U.root()), states[k - 1], "undo to " + (k - 1)); }
-  for (let k = 1; k < states.length; k++) { U.jump(history, future, U.mark(U.root()), 1); assert.equal(json(U.root()), states[k], "redo to " + k); }
-  assert.equal(U.stats().missed, 0);
+  for (let k = states.length - 1; k > 0; k--) { const t = U.jump(history, future, U.mark(project), -1); assert.ok(t); doc.items = J.root().documents[0].items; assert.equal(json(J.root()), states[k - 1], "undo to " + (k - 1)); }
+  for (let k = 1; k < states.length; k++) { U.jump(history, future, U.mark(J.root()), 1); assert.equal(json(J.root()), states[k], "redo to " + k); }
+  assert.equal(J.stats().missed, 0);
 }
 assert.ok(spliced > 50 && filtered > 10, "a few and many were taken: " + spliced + " and " + filtered);
 console.log("take-items: ok (" + spliced + " takes of a few, " + filtered + " of many)");

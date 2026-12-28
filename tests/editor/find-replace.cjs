@@ -49,7 +49,7 @@ A.validate(A.clone(p));
 // The worker retains the preview's matches, but only a checked edit on the live
 // project owns the write and journal records for both documents.
 async function workerReplace() {
-  const W = WaffleFindWorker, U = WaffleUndoStore, history = [], future = [];
+  const W = WaffleFindWorker, U = WaffleUndoStore, J = WaffleJournal, history = [], future = [];
   const options = {query:"^I2C_SDA_(\\w+)$",scope:"project",regex:true};
   const args = {key:JSON.stringify(options),options};
   const project = A.clone(p);
@@ -81,9 +81,9 @@ async function workerReplace() {
   const before = U.mark(p), edit = F.prepareChanges(p,job.changes);
   assert.deepEqual(edit.documents,[top.id,child.id]);
   assert.deepEqual(edit.items,[lbl.id,port.id]);
-  U.duringEdit(edit.apply);
+  J.duringEdit(edit.apply);
   U.checkpoint(history,future,before,"Replace All Text");
-  U.record(p,edit.touched);
+  J.record(p,edit.touched);
   assert.deepEqual([lbl.text,port.text],["SERIAL_1","SERIAL_IN"]);
   assert.ok(U.jump(history,future,U.mark(p),-1));
   assert.deepEqual([lbl.text,port.text],[d1,d2]);

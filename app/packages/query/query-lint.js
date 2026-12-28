@@ -130,7 +130,7 @@ globalThis.WaffleQueryLint = (() => {
   }
 
   function entityStamp(project, docs, opts = {}) {
-    const store = opts.store || (G.WaffleUndoStore?.root?.() === project ? G.WaffleUndoStore : null);
+    const store = opts.store || (G.WaffleJournal?.root?.() === project ? G.WaffleJournal : null);
     let hasStore = false;
     const parts = [];
     for (const d of docs) {

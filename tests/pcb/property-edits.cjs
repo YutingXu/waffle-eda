@@ -3,8 +3,9 @@
 // command set the same thing on the same object, refuse the same things for the same reason, and leave alone
 // what a lock holds. Then what fabrication sees of the edits that once made a wrong board.
 const assert = require("node:assert/strict");
+const WaffleCommandsHeadless = require("../support/command-host.cjs");
 for (const m of ["model", "parts", "sch-objects", "spatial", "pcb-pours", "pcb-appearance", "stackup", "viastack", "polygon-pour", "pour-manager", "wire-edit", "auto-wire", "edit-selection", "sch-place", "rules", "pcb-edit", "pcb-list", "find-replace", "sch-fields",
-  "erc", "legacy-command-contract", "commands-headless", "zip", "fab-outputs"])
+  "erc", "legacy-command-contract", "proposal", "commit", "headless-keeper", "commands-headless", "zip", "fab-outputs"])
   require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, B = WaffleBoardEdit, E = WafflePCBEdit, L = WafflePCBList, F = WaffleFindReplace, H = WaffleCommandsHeadless;
 

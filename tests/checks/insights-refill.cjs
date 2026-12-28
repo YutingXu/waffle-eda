@@ -5,7 +5,7 @@
 // Run: scripts/test-jsc.sh insights-refill   (or node tests/checks/insights-refill.cjs)
 const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
-const P = require("../support/app-source-paths.cjs"), timers = new Map(), jobs = new Map(), now = [], framed = [], doc = [];
+const P = require("../support/app-source-paths.cjs"), timers = new Map(), now = [], framed = [], doc = [];
 let serial = 0;
 const turn = (set => () => new Promise(resolve => set(resolve, 0)))(globalThis.setTimeout);
 globalThis.setTimeout = fn => { timers.set(++serial, fn); return serial; };
@@ -27,28 +27,29 @@ let shown = sheet, revision = 1, authored = 1, copper = 0, edits = 0, asked = 0,
 const said = [];
 globalThis.WaffleNavHost = {project: () => project, doc: () => shown, panes: () => [], docById: id => project.documents.find(d => d.id === id), defs: () => new Map(), revision: () => revision, authoredRevision: () => authored,
   invalidate() {}, invalidateDocument() {}, registerAction() {}, addRenderer() {}, units: () => "mm", info: text => said.push(text), edit() { edits++; return false; },
-  on(name, fn, o) { if (name === "document") doc.push(fn); if (name === "change") (o?.frame ? framed : now).push(fn); },
-  stageEdit(phase, key, fn) { const job = {key, fn}; jobs.set(key, job); return {cancel() { if (jobs.get(key) === job) jobs.delete(key); }}; }};
+  on(name, fn, o) { if (name === "document") doc.push(fn); if (name === "change") (o?.frame ? framed : now).push(fn); }};
+const paged = require("../support/follow.cjs").page(), {jobs} = paged;
+globalThis.WaffleFollowHost.attach(WaffleNavHost);
 globalThis.WaffleDesignWorker = {run: () => { asked++; return new Promise(resolve => { answer = resolve; }); }};
 for (const m of ["model", "parts", "nav-common", "spatial", "sch-objects", "hierarchy", "messages", "erc", "undo-store", "project-session", "insights", "insights-sch", "diagnostics", "drc-findings", "erc-findings", "dfm-findings", "insights-findings", "checks", "canvas-hover", "problem-marks"]) require(P.appFile(m + ".js"));
-const U = WaffleUndoStore;
-U.reset(); U.touch(project); U.sync(project);
+const U = WaffleUndoStore, J = WaffleJournal;
+U.reset(); J.touch(project); J.sync(project);
 globalThis.document = page; // (the modules above read none)
 require(P.appFile("insights-ui.js"));
 const UI = WaffleInsightsUI, check = WaffleInsights.enabledChecks("schematic").find(c => c.restoreFix).id;
 const announce = detail => { for (const f of now) f(detail); };
 const frame = () => { for (const f of framed) f(); };
-const edit = text => { sheet.items[0].text = text; U.touch(project); U.sync(project); revision++; authored++; announce({}); frame(); };
+const edit = text => { sheet.items[0].text = text; J.touch(project); J.sync(project); revision++; authored++; announce({}); frame(); };
 const refill = (hidden, named = true) => { // named: false, a refill that says nothing of what it changed and waits to be recorded
-  if (hidden) { sheet.items[0].text = hidden; U.touch(project); if (named) U.sync(project); }
+  if (hidden) { sheet.items[0].text = hidden; J.touch(project); if (named) J.sync(project); }
   board.pcbDrawing.pours = [{net: "GND", layer: "Top", data: String(++copper)}]; revision++;
-  if (named) U.record(project, {doc: board, items: [], fields: ["pcbDrawing", "sourcePourSignature"]}); else U.touch(project, undefined);
+  if (named) J.record(project, {doc: board, items: [], fields: ["pcbDrawing", "sourcePourSignature"]}); else J.touch(project, undefined);
   announce({source: "pours"});
 };
 async function settle() {
   for (let i = 0; i < 30; i++) {
     for (const [id, fn] of [...timers]) { timers.delete(id); fn(); }
-    for (const job of [...jobs.values()]) { jobs.delete(job.key); job.fn(() => true, {timeRemaining: () => 100}); }
+    paged.settle();
     await turn();
   }
 }
@@ -89,8 +90,8 @@ require("../support/async-suite.cjs")(async () => {
 
   // A pass that began while an edit waited to be recorded: a refill makes its Fix out of date.
   frame(); await settle(); reply("five"); await settle();
-  globalThis.WaffleUndoStore = {...U, projectDocumentVersions: () => null}; // (as the journal answers until then)
-  edit("six"); await settle(); globalThis.WaffleUndoStore = U;
+  globalThis.WaffleJournal = {...J, projectDocumentVersions: () => null}; // (as the journal answers until then)
+  edit("six"); await settle(); globalThis.WaffleJournal = J;
   reply("six"); await settle();
   assert.deepEqual(shows(), ["six"]);
   refill("hidden 6"); fix();
@@ -99,7 +100,7 @@ require("../support/async-suite.cjs")(async () => {
   // The disk brings in a page that no sheet reads, unannounced, and copper lands: the pass would refuse its own result.
   const page = {kind: "notebook", id: "n", name: "Page", items: []}; project.documents.push(page); edit("seven"); await settle(); reply("seven"); await settle();
   asked = 0; edit("eight"); await settle(); assert.equal(asked, 1);
-  const disk = U.reconciledVersion(); U.reconcile(project, () => { page.name = "From disk"; }, {doc: page}); assert.notEqual(U.reconciledVersion(), disk);
+  const disk = J.reconciledVersion(); U.reconcile(project, () => { page.name = "From disk"; }, {doc: page}); assert.notEqual(J.reconciledVersion(), disk);
   refill(); frame(); await settle(); reply("eight"); await settle();
   assert.deepEqual([asked, shows()], [2, ["eight"]], "asked again");
 
@@ -109,11 +110,11 @@ require("../support/async-suite.cjs")(async () => {
   shown = board; for (const f of doc) f(); await settle(); answer([]); await settle();
   asked = 0; board.items[0].width = 2; edit("nine"); await settle(); assert.equal(asked, 1);
   answer([]); await turn(); await turn(); assert.ok(jobs.has("insights:b"), "answered, and its next slice waits");
-  const count = U.documentVersions(board, project).pours;
-  revision++; U.record(project, {doc: board, items: [], fields: ["pcbDrawing", "sourcePourSignature"]}); announce({source: "pours"}); frame(); await settle();
-  assert.equal(U.documentVersions(board, project).pours, count, "nothing was recorded");
+  const count = J.documentVersions(board, project).pours;
+  revision++; J.record(project, {doc: board, items: [], fields: ["pcbDrawing", "sourcePourSignature"]}); announce({source: "pours"}); frame(); await settle();
+  assert.equal(J.documentVersions(board, project).pours, count, "nothing was recorded");
   answer([]); await settle();
   assert.equal(asked, 2, "the board's pass started again"); assert.equal(UI.lastPass().docId, "b");
-  assert.ok(!WaffleChecks.scheduler.pending("insights", board));
+  assert.ok(!WaffleFollow.pending("insights", board));
   console.log("PASS a sheet's insights and their Fix stand over a refill and not over an edit it records");
 }, {exit: true});

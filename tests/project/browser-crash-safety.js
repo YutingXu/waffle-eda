@@ -163,7 +163,7 @@ module.exports = async function crashSafety(browser) {
     await dialog.getByRole("button", {name: "Clear error counts"}).click();
     const clearedText = await dialog.locator(".ui-code-block").textContent();
     const cleared = Object.fromEntries(Object.keys(report.recordedEditorFailures).map(key => [key, "none"]));
-    assert.deepEqual(JSON.parse(clearedText), {...report, recordedEditorFailures: cleared});
+    assert.deepEqual(JSON.parse(clearedText), {...report, recordedEditorFailures: cleared, serviceFailures: []});
     assert.equal(await page.evaluate(() => window.__diagnosticProbe.native), 1, "clearing reuses the existing host snapshot");
     await dialog.getByRole("button", {name: "Copy report"}).click();
     await page.waitForFunction(() => window.__diagnosticProbe.copies.length === 3);
@@ -220,7 +220,7 @@ module.exports = async function crashSafety(browser) {
       let ticks = 0; const tick = setInterval(() => ticks++, 20);
       const error = await pool.run({}).then(() => null, e => e);
       clearInterval(tick); pool.close();
-      return {hung: !!error?.hung, ms: performance.now() - t0, ticks, timeouts: WaffleDiagnostics.failures().workerTimeouts};
+      return {hung: !!error?.hung, ms: performance.now() - t0, ticks, timeouts: WaffleDiagnostics.services().filter(row => row.service === "soak-hang" && row.kind === "silent").length};
     });
     assert.equal(hang.hung, true, "the hung job rejects");
     assert.ok(hang.ms < 3000 && hang.ticks >= 5, "the editor kept running while the worker hung " + JSON.stringify(hang));

@@ -55,7 +55,7 @@ async function navigator(env) {
 async function rename(env) {
   await netProject(env);
   const {page,repeat,measure}=env;
-  await page.evaluate(async()=>{await WaffleLazy.need("WaffleChecks");await WaffleLazy.need("WaffleERC");WaffleChecks.scheduler.plan("erc",{now:true});});
+  await page.evaluate(async()=>{await WaffleLazy.need("WaffleChecks");await WaffleLazy.need("WaffleERC");WaffleFollow.plan("erc",{now:true});});
   await page.waitForFunction(()=>WaffleERCLive.live().result?.graphs.some(g=>g.nets.some(n=>n.name==="FANOUT_A")));
   await page.evaluate(()=>WaffleNavHost.act("find-replace"));
   const dialog=page.locator('[data-tool-surface="find-replace"]'),find=dialog.locator(".fr-find"),replace=dialog.locator(".fr-replace");

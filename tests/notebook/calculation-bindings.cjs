@@ -4,7 +4,7 @@ for (const file of ["model", "parts", "sch-objects", "hierarchy", "undo-store", 
   "drc-findings", "erc-findings", "checks", "erc", "waivers", "note-fields", "calculation-intent", "calculation-core", "calculators", "calculation-helpers", "calculation-records",
   "calculation-graph", "calculation-design", "calculation-checks", "calculations", "output-jobs", "release"]) require(require("../support/app-source-paths.cjs").appFile(file + ".js"));
 
-const A = Waffle, C = WaffleCalculations, E = WaffleERC, K = WaffleChecks, R = WaffleCalculationRecords, U = WaffleUndoStore;
+const A = Waffle, C = WaffleCalculations, E = WaffleERC, K = WaffleChecks, R = WaffleCalculationRecords, U = WaffleUndoStore, J = WaffleJournal;
 const resistor = {id: "res", name: "Resistor", category: "Resistors", prefix: "R", symbol: {shapes: [], pins: []}};
 const capacitor = {id: "cap", name: "Capacitor", category: "Capacitors", prefix: "C", symbol: {shapes: [], pins: []}};
 const assertResult = (p, id) => C.evaluateSnapshot(p).records.find(r => r.blockId === id);
@@ -211,7 +211,7 @@ async function incremental() {
   await place(project, a, "leader", "LEADER = R5 + 0Ω");
   await place(project, b, "follower", "LEADER + 1Ω", ["assert LEADER > 1kΩ"]);
   for (let n = 0; n < 497; n++) (n % 2 ? a : b).items.push(R.backing({id:"independent-" + n, x:0, y:n, source:"2 + 2"}));
-  const D = WaffleCalculationDesign.create(project,U), history = [], future = [], mark = () => U.mark(project,{current:a.id});
+  const D = WaffleCalculationDesign.create(project,J), history = [], future = [], mark = () => U.mark(project,{current:a.id});
   mark();
   const read = revision => {
     D.sync(revision);
@@ -227,7 +227,7 @@ async function incremental() {
   const change = mark();
   U.checkpoint(history,future,change,"Edit one bound part");
   r.value = "5k";
-  U.record(project,{doc:a,items:[r]});
+  J.record(project,{doc:a,items:[r]});
   const next = read(1);
   assert.equal(next.sent, 3);
   assert.equal(next.known, 0);
@@ -242,7 +242,7 @@ async function incremental() {
   U.checkpoint(history,future,deleteAt,"Delete the calculation");
   const old = a.items.find(x=>x.id==="leader");
   a.items.splice(a.items.indexOf(old),1);
-  U.record(project,{doc:a,items:[old]});
+  J.record(project,{doc:a,items:[old]});
   assert.equal(read(4).snapshot.records.find(x=>x.blockId==="follower").result.ok,false);
   U.jump(history,future,mark(),-1);
   assert.equal(read(5).snapshot.records.find(x=>x.blockId==="follower").result.value,5001);

@@ -144,7 +144,7 @@ globalThis.WaffleProjectSession = (() => {
     return () => now() === held;
   }
   // The same between two moments, by the journal (settledVersion), for work that holds or mirrors the whole design.
-  const designMark = host => ({revision: host.revision?.(), authored: authoredRevision(host), settled: G.WaffleUndoStore?.settledVersion?.(host.project())});
+  const designMark = host => ({revision: host.revision?.(), authored: authoredRevision(host), settled: G.WaffleJournal?.settledVersion?.(host.project())});
   const sameDesign = (a, b) => a.revision === b.revision || a.settled != null && a.settled === b.settled && a.authored === b.authored;
 
   // Unlike hold(), a result computed from an object cannot be applied to its

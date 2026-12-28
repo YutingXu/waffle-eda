@@ -263,7 +263,7 @@ globalThis.WaffleNativeMemberUI = (() => {
         owner.name = uniqueName(owner.name || member.name,project.library.map(def => def.name));
       }
     } else {
-      await WaffleLazy.need(WaffleLazy.validatorsFor({documents:[owner],library:[]}));
+      await Promise.all([WaffleLazy.need(WaffleLazy.validatorsFor({documents:[owner],library:[]})),WaffleLazy.forContent(project,{documents:[owner]})]);
       if (owner.kind === "drawing" && !owner.drawing) owner.drawing = WaffleDrawing.normalize({});
       if (!raw) owner.name = uniqueName(owner.name,host.documentRefs().map(doc => doc.name));
     }

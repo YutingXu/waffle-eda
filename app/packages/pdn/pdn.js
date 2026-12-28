@@ -1050,7 +1050,7 @@ globalThis.WafflePDN = (() => {
   }
 
   // Shared copper/pour/track/pad extraction for supply, return and shared-return jobs.
-  function collectCopper(doc, defs, netList, baseLayers) {
+  function collectCopper(doc, defs, netList, baseLayers, project = null) {
     const baseIndex = new Map(baseLayers.map((l, i) => [l.key, i]));
     const netIdx = new Map(netList.map((n, k) => [n, k]));
     const multiNet = netList.length > 1;
@@ -1071,11 +1071,15 @@ globalThis.WafflePDN = (() => {
       return baseLayers.map((_, k) => off + k).filter((_, k) => k >= lo && k <= hi);
     };
     const shapes = [], tracks = [], pads = [], ids = {tracks: [], pads: []}, notes = [];
-    const {poured, pourKey, missingReader} = readPourRings(
+    const evaluated = WaffleCopper.evaluated(doc), storedRegs = WaffleCopper.regions(doc), corrupt = new Set();
+    const byId = new Map((doc.items || []).map(i => [i.id, i]));
+    const currency = WaffleCopper.currencyNote(doc, defs, {project, filter: (id, r) => r ? netIdx.has(r.net) : netIdx.has(byId.get(id)?.net) || storedRegs.some(x => x.polygon === id && netIdx.has(x.net))});
+    if (currency.note) notes.push(currency.note);
+    const {missingReader} = readPourRings(
       doc,
       r => netIdx.has(r.net) && baseIndex.has(r.layer),
       (r, rings) => shapes.push({layer: layerOf(r.net, r.layer), rings}),
-      r => notes.push("A pour region on " + r.layer + " could not be read.")
+      r => { if (r.polygon != null) corrupt.add(r.polygon); notes.push("A pour region on " + r.layer + " could not be read."); }
     );
     if (missingReader) notes.push("Poured copper could not be read in this build; polygons are assumed solid.");
     let assumed = 0, hatched = 0;
@@ -1084,7 +1088,7 @@ globalThis.WafflePDN = (() => {
       const lk = i.layer || "Top", l = layerOf(i.net, lk);
       if (l < 0 && i.kind !== "via" && i.kind !== "pad") continue;
       if (i.kind === "polygon") {
-        if (i.cutout || i.shelved || i.keepout || poured.has(i.id) || pourKey.has(i.net + "\u0001" + i.layer) || !Array.isArray(i.points) || i.points.length < 3) continue;
+        if (i.cutout || i.shelved || i.keepout || evaluated.has(i.id) && !corrupt.has(i.id) && !missingReader || !Array.isArray(i.points) || i.points.length < 3) continue;
         if (i.fillMode === "hatched" || i.fillMode === "none") hatched++;
         shapes.push({layer: l, rings: [flat(i.points)]}); assumed++;
       } else if ((i.kind === "track" || i.kind === "graphic") && Array.isArray(i.points) && !i.keepout) {
@@ -1123,7 +1127,7 @@ globalThis.WafflePDN = (() => {
         for (const p of fp?.pads || []) { const pn = pinNet(i, p); if (netIdx.has(pn) && (+(p.w ?? p.diameter) > 0)) addPad(p, i, i.ref || i.id, String(p.number), i.id, pn); }
       }
     }
-    return {layers, shapes, tracks, pads, ids, termOf, notes, multiNet};
+    return {layers, shapes, tracks, pads, ids, termOf, notes, multiNet, copperUnverified: currency.unverified};
   }
   function makeTermBinder(pads, terms) {
     const padTermIdx = new Map();
@@ -1153,7 +1157,7 @@ globalThis.WafflePDN = (() => {
     const stopNets = opts.stopNets instanceof Set ? opts.stopNets : new Set(S.nets.filter(x => x.enabled && x.net && x.net !== rootNet).map(x => x.net));
     const disc = which === "supply" ? discoverSeries(doc, defs, N, stopNets, opts) : {nets: [rootNet], parts: []};
     const netList = disc.nets;
-    const {layers, shapes, tracks, pads, ids, termOf, notes, multiNet} = collectCopper(doc, defs, netList, baseLayers);
+    const {layers, shapes, tracks, pads, ids, termOf, notes, multiNet, copperUnverified} = collectCopper(doc, defs, netList, baseLayers, opts.project);
     const terms = [], bindTerm = makeTermBinder(pads, terms), loadBindings = [];
     // Series part bridges between padA (on netA) and padB (on netB).
     const series = [];
@@ -1190,7 +1194,7 @@ globalThis.WafflePDN = (() => {
     return {rho: rhoAt(S.temperature), rho20: RHO20, alpha: ALPHA, ...(tf ? {tempField: tf} : {}),
       plating: S.plating, maxCells: S.maxCells, minPitch: S.minPitch, pitch: S.pitch, tol: 1e-10, maxIter: 20000,
       layers, shapes, tracks, pads, series, terms,
-      meta: {net: rootNet, nets: netList, which, loadBindings, ids, notes, voltage: which === "return" ? 0 : N.voltage, trackWidths: tracks.map(t => t.w), baseLayers: baseLayers.map(l => l.key)}};
+      meta: {net: rootNet, nets: netList, which, loadBindings, ids, notes, copperUnverified, voltage: which === "return" ? 0 : N.voltage, trackWidths: tracks.map(t => t.w), baseLayers: baseLayers.map(l => l.key)}};
   }
 
   // Shared-ground return job: superposes return currents from ALL rails sharing `returnNet` in one solve.
@@ -1200,7 +1204,7 @@ globalThis.WafflePDN = (() => {
     if (doc?.kind !== "pcb") fail("Choose a PCB layout for the PDN analysis.");
     if (!returnNet) fail("No shared return net.");
     const S = normalize(setup), baseLayers = copperStack(doc, defs);
-    const {layers, shapes, tracks, pads, ids, termOf, notes} = collectCopper(doc, defs, [returnNet], baseLayers);
+    const {layers, shapes, tracks, pads, ids, termOf, notes, copperUnverified} = collectCopper(doc, defs, [returnNet], baseLayers, opts.project);
     const terms = [], bindTerm = makeTermBinder(pads, terms);
     const rootSet = new Set([returnNet]);
     const stopNets = opts.stopNets instanceof Set ? opts.stopNets : new Set(railEntries.map(e => e.setup?.net).filter(Boolean));
@@ -1234,7 +1238,7 @@ globalThis.WafflePDN = (() => {
     return {rho: rhoAt(S.temperature), rho20: RHO20, alpha: ALPHA, ...(tf ? {tempField: tf} : {}),
       plating: S.plating, maxCells: S.maxCells, minPitch: S.minPitch, pitch: S.pitch, tol: 1e-10, maxIter: 20000,
       layers, shapes, tracks, pads, series: [], terms,
-      meta: {net: returnNet, which: "return", shared: true, rails: railEntries.map(e => e.setup.net), loadBindings, ids, notes, voltage: 0, trackWidths: tracks.map(t => t.w), baseLayers: baseLayers.map(l => l.key)}};
+      meta: {net: returnNet, which: "return", shared: true, rails: railEntries.map(e => e.setup.net), loadBindings, ids, notes, copperUnverified, voltage: 0, trackWidths: tracks.map(t => t.w), baseLayers: baseLayers.map(l => l.key)}};
   }
   const solve = j => core.solve(j);
 
@@ -1248,7 +1252,7 @@ globalThis.WafflePDN = (() => {
   function report(netSetup, setup, supply, ret, opts = {}) {
     const N = normalizeNet(netSetup), S = normalize(setup), V0 = N.voltage;
     const notes = [...(supply.meta?.notes || []), ...(ret?.meta?.notes || []), ...(supply.notes || []), ...(ret?.notes || [])];
-    const sj = supply.meta || {}, rj = ret?.meta || {};
+    const sj = supply.meta || {}, rj = ret?.meta || {}, copperUnverified = !!(sj.copperUnverified || rj.copperUnverified);
     const loadList = opts.loads || N.loads;
     const loadTermsFor = (res, li) => {
       if (!res) return [];
@@ -1274,7 +1278,7 @@ globalThis.WafflePDN = (() => {
       const pk = termIdx < 0 ? -1 : (supply.meta?.padOfTerm || [])[termIdx];
       return {ref: ld.ref, pins: st.map(x => x.b ? x.b.pin : x.t.pin), current: r6(current), supply: r6(vMin), ret: r6(gnd), voltage: r6(eff), drop: r6(drop), dropPct: r4(pct),
         worstPin, at: pk >= 0 ? sj.ids.pads[pk]?.at || null : null, ...(ld.derivedFrom ? {derivedFrom: ld.derivedFrom} : {}),
-        status: unreached || retOpen || !st.length ? "fail" : pct != null && pct > N.maxDropPct ? "fail" : "ok", unreached, retOpen};
+        status: unreached || retOpen || !st.length ? "fail" : pct != null && pct > N.maxDropPct ? "fail" : copperUnverified ? "unverified" : "ok", unreached, retOpen};
     });
     // Collapse virtual sub-net layers by physical layer key (keeping peak density per physical layer).
     const layerRows = (res, which) => {
@@ -1287,7 +1291,7 @@ globalThis.WafflePDN = (() => {
         const prev = best.get(k);
         if (!prev || l.jMax > prev.jMax) {
           best.set(k, {net: netName, layer: l.key, jMax: r2(l.jMax), at: l.jMaxAt ? [r4(l.jMaxAt[0]), r4(l.jMaxAt[1])] : null,
-            status: l.jMax > N.maxDensity && N.maxDensity > 0 ? "fail" : "ok"});
+            status: l.jMax > N.maxDensity && N.maxDensity > 0 ? "fail" : copperUnverified ? "unverified" : "ok"});
         }
       }
       return [...best.values()];
@@ -1300,7 +1304,7 @@ globalThis.WafflePDN = (() => {
         const id = m.ids?.pads?.[k];
         if (!id?.via || !p.sections.length) return;
         const drill = m.padDrill?.[k] ?? .3, limit = N.viaCurrent != null ? N.viaCurrent : ipc2221(core.platedBarrelArea(drill, tp), S.viaRise);
-        out.push({net: id.net || (which === "supply" ? N.net : N.returnNet), id: id.id, at: [r4(id.at[0]), r4(id.at[1])], current: r4(Math.abs(p.i)), limit: r4(limit), status: Math.abs(p.i) > limit ? "fail" : "ok"});
+        out.push({net: id.net || (which === "supply" ? N.net : N.returnNet), id: id.id, at: [r4(id.at[0]), r4(id.at[1])], current: r4(Math.abs(p.i)), limit: r4(limit), status: Math.abs(p.i) > limit ? "fail" : copperUnverified ? "unverified" : "ok"});
       });
       return out;
     };
@@ -1308,10 +1312,11 @@ globalThis.WafflePDN = (() => {
     const series = (supply.series || []).map(s => ({
       ref: s.ref, kind: s.kind, netA: s.netA, netB: s.netB, r: r6(s.r), current: r6(Math.abs(s.current || 0)),
       signedCurrent: r6(s.current || 0), drop: r6(s.drop || 0), power: r6(s.power || 0), at: s.at,
-      status: !s.reached ? "fail" : "ok"
+      status: !s.reached ? "fail" : copperUnverified ? "unverified" : "ok"
     }));
     const current = loads.reduce((s, l) => s + (l.current || 0), 0);
     const out = {net: N.net, nets: sj.nets || [N.net], returnNet: ret ? N.returnNet : null, sharedGround: !!rj.shared,
+      ...(copperUnverified ? {verdict: "unverified"} : null),
       voltage: V0, current: r6(current), loads, series, density, vias,
       power: {supply: r6(supply.power), series: r6(supply.seriesPower || 0), ret: ret ? r6(ret.power) : null}, pitch: r4(supply.pitch),
       limits: {maxDropPct: N.maxDropPct, maxDensity: N.maxDensity, viaCurrent: N.viaCurrent, viaRule: N.viaCurrent == null ? "IPC-2221 external, " + S.viaRise + " °C rise" : "fixed"},
@@ -1450,11 +1455,12 @@ globalThis.WafflePDN = (() => {
       const ck = layerKey + "\u0001" + (netSet === retSet ? 0 : 1);
       if (areaCache.has(ck)) return areaCache.get(ck);
       let a = 0;
-      const {poured, pourKey} = readPourRings(doc, r => r.layer === layerKey && netSet.has(r.net), (_r, rings) => {
+      const evaluated = WaffleCopper.evaluated(doc), corrupt = new Set();
+      const {missingReader} = readPourRings(doc, r => r.layer === layerKey && netSet.has(r.net), (_r, rings) => {
         let pa = CS.core.ringArea(rings[0]);
         for (let hi = 1; hi < rings.length; hi++) pa -= CS.core.ringArea(rings[hi]);
         a += Math.max(0, pa);
-      });
+      }, r => { if (r.polygon != null) corrupt.add(r.polygon); });
       const unpouredPolys = [], layerCutouts = [];
       for (const i of doc.items || []) {
         if (i.kind === "polygon" && i.cutout && !i.shelved && (i.layer === layerKey || i.layer === "Multi") && Array.isArray(i.points) && i.points.length >= 3) {
@@ -1462,7 +1468,7 @@ globalThis.WafflePDN = (() => {
           continue;
         }
         if ((i.layer || "Top") !== layerKey || !netSet.has(i.net)) continue;
-        const isPoly = i.kind === "polygon" && !i.cutout && !i.shelved && !i.keepout && !poured.has(i.id) && !pourKey.has(i.net + "\u0001" + i.layer);
+        const isPoly = i.kind === "polygon" && !i.cutout && !i.shelved && !i.keepout && (!evaluated.has(i.id) || corrupt.has(i.id) || missingReader);
         const isFill = (i.kind === "track" || i.kind === "graphic") && i.fill && i.closed !== false;
         if (isPoly || isFill) {
           const pa = polyAreaOf(i.points);

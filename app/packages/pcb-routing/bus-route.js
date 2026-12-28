@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleResolvedLand && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
+if (!globalThis.WafflePCBAppearance && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
 // Interactive Bus Routing (Route › Interactive bus routing, P M; MCP route_bus). Lazy: app/lazy.js loads it with the
 // router on the first use of "route-bus" (or the older "route-multi"). A whole memory byte lane or address/command group
 // is routed as one ribbon that follows the cursor like a single track. See docs/bus-routing.md.
@@ -2273,7 +2273,7 @@ globalThis.WaffleBusRoute = (() => {
     const d = host?.doc?.(), list = d && routes.get(d);
     if (!list?.length || typeof document === "undefined") return;
     const project = host.project?.();
-    const undoById = globalThis.WaffleUndoStore?.documentItems?.(d, project)?.byId;
+    const undoById = globalThis.WaffleJournal?.documentItems?.(d, project)?.byId;
     let liveIds = null, partMap = null;
     if (undoById) {
       partMap = {get: id => { const it = undoById.get(id); return it?.kind === "part" ? it : undefined; }};

@@ -297,7 +297,7 @@ async function randomEdits(seed, seen) {
 }
 
 require("../support/async-suite.cjs")(async () => {
-  for (const file of ["kernel/model/model", "packages/library/parts", "kernel/transactions/proposal", "kernel/runtime/atrium-api"]) require("../../app/"+file+".js");
+  for (const file of ["kernel/model/model", "packages/library/parts", "kernel/transactions/proposal", "kernel/transactions/commit", "kernel/transactions/headless-keeper", "kernel/runtime/atrium-api", "packages/pcb-autorouter/autorouter-calls"]) require("../../app/"+file+".js");
   // A planner of the whole board, as the autorouter is.
   globalThis.WaffleAutorouter = {routeBoard:(board, defs, {plan}) => plan(board), apply:(board, {ops}) => { board.items.push(ops[0].item); }};
   const seen = {};
@@ -513,7 +513,7 @@ require("../support/async-suite.cjs")(async () => {
   session.flushDrafts = async () => { authored++; };
   session.workspaceDocuments = async () => [{id:schematic}];
   const epochOf = (await WaffleProjectWindowClient.serve({operation:"snapshot",from:secondary,value:{document:schematic}})).epoch;
-  globalThis.WaffleLazy = {need:async () => ({inspect(){}, applyChecked:(p, proposal, {edit}) => edit(() => {}) ? 1 : 0})};
+  globalThis.WaffleLazy = {need:async () => ({inspect(){}, ready(){}, applyChecked:(p, proposal, {edit}) => edit(() => {}) ? 1 : 0})};
   globalThis.Waffle = {...Waffle, locks:{declared:(kind, change) => change}};
   const receipt = await WaffleProjectWindowClient.serve({from:secondary,value:{kind:"edit",
     data:{id:uuid(50),document:schematic,epoch:epochOf,revision:7,label:"Edit",ops:[{op:"set",target:"library"}]}}});
