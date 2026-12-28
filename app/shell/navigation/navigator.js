@@ -127,7 +127,7 @@ globalThis.WaffleNavigator = (() => {
       positions.clear();parts.forEach((i,index)=>positions.set(i.id,index));
       selected=id;cursor=positions.get(id)??(switched?0:Math.min(cursor,Math.max(0,parts.length-1)));
       windowed=parts.length>limit;
-      rowHeight=globalThis.WaffleNavCommon?.rowHeight(29)??29;pitch=rowHeight+gap;
+      rowHeight=globalThis.WaffleNavCommon.rowHeight(29);pitch=rowHeight+gap;
       list.tabIndex=parts.length?0:-1;
       list.style.position=windowed?"relative":"";
       list.style.display=windowed?"block":"";

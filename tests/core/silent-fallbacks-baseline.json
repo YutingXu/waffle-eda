@@ -282,7 +282,7 @@
   "packages/library/library-ui.js|.catch": 1,
   "packages/library/library-ui.js|catch": 1,
   "packages/library/library-ui.js|dependency": 19,
-  "packages/library/library-workspace.js|dependency": 7,
+  "packages/library/library-workspace.js|dependency": 6,
   "packages/library/part-inspector.js|dependency": 10,
   "packages/library/placeholder-parts.js|catch": 1,
   "packages/library/placeholder-ui.js|dependency": 2,
@@ -713,7 +713,7 @@
   "shell/ui/dialog.js|.catch": 1,
   "shell/ui/dialog.js|dependency": 6,
   "shell/ui/gallery.js|.catch": 2,
-  "shell/ui/gallery.js|dependency": 3,
+  "shell/ui/gallery.js|dependency": 2,
   "shell/ui/host-documents.js|catch": 2,
   "shell/ui/kit.js|dependency": 5,
   "shell/ui/motion.js|.catch": 2,
@@ -793,8 +793,5 @@
   "shell/workbench/workspace.js|.catch": 2,
   "shell/workbench/workspace.js|catch": 2,
   "shell/workbench/workspace.js|dependency": 2
- },
- "moved": {
-  "kernel/journal/journal.js": "kernel/transactions/undo-store.js"
  }
 }

@@ -229,7 +229,7 @@ globalThis.WaffleNavigatorPanel = (() => {
   const MODES_KEY = "atrium.navigator.modes.v1";
   let modes = {zoom:true, select:true, mask:false};
   try {modes = {...modes, ...JSON.parse(globalThis.localStorage?.getItem(MODES_KEY) || "{}")};} catch {}
-  const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
+  const common = () => WaffleNavCommon, el = (tag, text, cls) => common().el(tag, text, cls);
   const pool = [];
 
   function ensureLoaded(project) {
@@ -330,7 +330,7 @@ globalThis.WaffleNavigatorPanel = (() => {
     active = requestedActive ?? (prev ? rows.findIndex(r => r?.id === prev) : -1);
     if (active < 0 && rows.length) active = Math.min(rows.length - 1, Math.max(0, keepActive ? 0 : -1));
     if (ui.find.setCount) ui.find.setCount(counted); else ui.count.textContent = counted;
-    ROW = WaffleNavCommon.rowHeight(22);
+    ROW = common().rowHeight(22);
     ui.inner.style.height = rows.length * ROW + "px";
     ui.empty.hidden = rows.length > 0;
     paint();
