@@ -48,8 +48,11 @@ const curveKernel = "kernel/geometry/resolved-geometry-curves.js";
 assert.ok(!eager.includes(landContours), "physical land contours are absent from cold canvas startup");
 assert.deepEqual(L.files("WaffleLandContours"), [overlay, curveKernel, landContours]);
 assert.ok(L.files("WafflePolygonPour").includes(curveKernel), "a direct pour request prepares the pad curve sampler");
-const importFiles = L.files("WaffleImportFormats"), schCurves = "packages/schematic-authoring/sch-curves.js";
+const importFiles = L.files("WaffleImportFormats"), schCurves = "packages/schematic-authoring/sch-curves.js", kicadCopper = "packages/import-export-kicad/kicad-copper.js";
 assert.ok(importFiles.includes(schCurves) && importFiles.indexOf(schCurves) < importFiles.indexOf("packages/import-export-kicad/import-kicad.js"), "the KiCad importer's Bézier sampler loads before it");
+assert.ok(importFiles.includes(kicadCopper) && importFiles.indexOf(kicadCopper) < importFiles.indexOf("packages/import-export-kicad/import-kicad.js"), "the KiCad copper index loads before import-kicad.js");
+const kicadExportFiles = L.files("WaffleKiCad");
+assert.ok(kicadExportFiles.includes(kicadCopper) && kicadExportFiles.indexOf(kicadCopper) < kicadExportFiles.indexOf("packages/import-export-kicad/kicad-export.js"), "the KiCad copper index loads before kicad-export.js");
 
 
 const commitGraph = "shell/ui/commit-graph.js";
