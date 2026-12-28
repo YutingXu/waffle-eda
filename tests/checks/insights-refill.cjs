@@ -5,7 +5,7 @@
 // Run: scripts/test-jsc.sh insights-refill   (or node tests/checks/insights-refill.cjs)
 const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
-const P = require("../support/app-source-paths.cjs"), timers = new Map(), jobs = new Map(), now = [], framed = [], doc = [];
+const P = require("../support/app-source-paths.cjs"), timers = new Map(), now = [], framed = [], doc = [];
 let serial = 0;
 const turn = (set => () => new Promise(resolve => set(resolve, 0)))(globalThis.setTimeout);
 globalThis.setTimeout = fn => { timers.set(++serial, fn); return serial; };
@@ -27,8 +27,9 @@ let shown = sheet, revision = 1, authored = 1, copper = 0, edits = 0, asked = 0,
 const said = [];
 globalThis.WaffleNavHost = {project: () => project, doc: () => shown, panes: () => [], docById: id => project.documents.find(d => d.id === id), defs: () => new Map(), revision: () => revision, authoredRevision: () => authored,
   invalidate() {}, invalidateDocument() {}, registerAction() {}, addRenderer() {}, units: () => "mm", info: text => said.push(text), edit() { edits++; return false; },
-  on(name, fn, o) { if (name === "document") doc.push(fn); if (name === "change") (o?.frame ? framed : now).push(fn); },
-  stageEdit(phase, key, fn) { const job = {key, fn}; jobs.set(key, job); return {cancel() { if (jobs.get(key) === job) jobs.delete(key); }}; }};
+  on(name, fn, o) { if (name === "document") doc.push(fn); if (name === "change") (o?.frame ? framed : now).push(fn); }};
+const paged = require("../support/follow.cjs").page(), {jobs} = paged;
+globalThis.WaffleFollowHost.attach(WaffleNavHost);
 globalThis.WaffleDesignWorker = {run: () => { asked++; return new Promise(resolve => { answer = resolve; }); }};
 for (const m of ["model", "parts", "nav-common", "spatial", "sch-objects", "hierarchy", "messages", "erc", "undo-store", "project-session", "insights", "insights-sch", "diagnostics", "drc-findings", "erc-findings", "dfm-findings", "insights-findings", "checks", "canvas-hover", "problem-marks"]) require(P.appFile(m + ".js"));
 const U = WaffleUndoStore, J = WaffleJournal;
@@ -48,7 +49,7 @@ const refill = (hidden, named = true) => { // named: false, a refill that says n
 async function settle() {
   for (let i = 0; i < 30; i++) {
     for (const [id, fn] of [...timers]) { timers.delete(id); fn(); }
-    for (const job of [...jobs.values()]) { jobs.delete(job.key); job.fn(() => true, {timeRemaining: () => 100}); }
+    paged.settle();
     await turn();
   }
 }
@@ -114,6 +115,6 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(J.documentVersions(board, project).pours, count, "nothing was recorded");
   answer([]); await settle();
   assert.equal(asked, 2, "the board's pass started again"); assert.equal(UI.lastPass().docId, "b");
-  assert.ok(!WaffleChecks.scheduler.pending("insights", board));
+  assert.ok(!WaffleFollow.pending("insights", board));
   console.log("PASS a sheet's insights and their Fix stand over a refill and not over an edit it records");
 }, {exit: true});

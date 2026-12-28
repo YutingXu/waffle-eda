@@ -7,6 +7,7 @@
 // Run: node tests/pcb/pour-unanswered-rules.cjs
 if (!globalThis.process?.versions?.node) return;
 const assert = require("node:assert/strict"), {appFile} = require("../support/app-source-paths.cjs");
+require("../support/follow.cjs").page({runs: true});
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const m of ["model", "net-ties", "parts", "nav-common", "spatial", "sch-objects", "hierarchy", "board-shape", "board-shape-sources", "rooms", "stackup", "impedance", "pcb-pours", "pcb-appearance", "zip",
   "vectorize", "pcb-text-rich", "pcb-text", "query-exchange", "altium-rules", "pcb-draw", "component-classes", "query", "net-intent", "signals", "rules", "length-tuning", "design-query-record",

@@ -52,7 +52,7 @@ module.exports = async function oneChange(browser) {
       await page.waitForFunction(() => globalThis.WaffleChecks);
       for (let last = "", same = 0; same < 4;) {
         await page.waitForTimeout(80);
-        const now = await page.evaluate(() => JSON.stringify(__count) + WaffleChecks.scheduler.running());
+        const now = await page.evaluate(() => JSON.stringify(__count) + WaffleFollow.running());
         same = now === last ? same + 1 : 0; last = now;
       }
     };

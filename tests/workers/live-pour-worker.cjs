@@ -13,6 +13,7 @@ new Function(source)();
 for (const file of [...WaffleTranslatorWorkerModules["polygon-pour"], "viastack.js", "rooms.js", "dfa.js", "undo-store.js", "finding-table.js", "live-pour-client.js", "diagnostics.js",
   "zip.js", "fab-outputs.js"])
   require(appFileFrom(app,file));
+const page = require("../support/follow.cjs").page({runs: true});
 
 // POUR_SOLVERS=1 (tests/workers/live-pour-solvers.cjs): the refill worker gets nested workers, so it
 // hands its solves to solve workers as it does in a browser (live-pour-worker.js solverPool,
@@ -398,39 +399,20 @@ async function main() {
   await until(() => P.tiles.state && !P.tiles.busy, "the display tiles are ready again");
   assert.equal(P.tiles.previewing,false,"a settled board announces no preview");
   {
-    // As the edit pipeline: a ticket stays current after its job ran, until a newer one replaces it.
-    const staged = new Map();
-    let holds = 0;
-    host.stageEdit = (phase, key, fn) => {
-      const job = {phase, current:() => staged.get(key) === job, run:() => fn(job.current), cancel() {}};
-      staged.set(key,job);
-      return job;
-    };
-    host.holdEditFrom = phase => {
-      assert.equal(phase,"rules");
-      holds++;
-      let held = true;
-      return () => {if (held) {held = false; holds--;}};
-    };
-    try {
-      move(11.2);
-      assert.equal(staged.get("live-pour-tiles")?.phase,"pours","the edit stages its tile preview");
-      assert.equal(P.tiles.previewing,true,"a staged tile preview is announced");
-      staged.get("live-pour-tiles").run();
-      assert.equal(holds,1,"the preview holds the rules phase for its patch");
-      assert.equal(P.tiles.previewing,true,"and stays announced while it holds that phase");
-      await until(() => !holds && P.displayPours(board).some(r => r.patch), "the patch paints and releases the rules phase");
-      assert.equal(P.tiles.previewing,false,"a preview that ran and painted is over");
-      staged.get("exact-pour").run();
-      await settle("staged preview");
-      move(11.3);
-      assert.equal(P.tiles.previewing,true,"the next edit stages a preview again");
-      P.tiles.reset();
-      assert.equal(P.tiles.previewing,false,"a tile reset withdraws it");
-      staged.get("exact-pour").run();
-    } finally {
-      delete host.stageEdit; delete host.holdEditFrom;
-    }
+    const holds = () => WaffleFollow.stats().holds;
+    move(11.2);
+    assert.equal(page.jobs.get("live-pour-tiles")?.rank,"derive","the edit stages its tile preview");
+    assert.equal(P.tiles.previewing,true,"a staged tile preview is announced");
+    page.jobs.get("live-pour-tiles").run();
+    assert.deepEqual(holds().map(h => [h.rank,h.owner]),[["check","pours"]],"the preview holds the checks for its patch");
+    assert.equal(P.tiles.previewing,true,"and stays announced while it holds them");
+    await until(() => !holds().length && P.displayPours(board).some(r => r.patch), "the patch paints and lets the checks go");
+    assert.equal(P.tiles.previewing,false,"a preview that ran and painted is over");
+    await settle("staged preview");
+    move(11.3);
+    assert.equal(P.tiles.previewing,true,"the next edit stages a preview again");
+    P.tiles.reset();
+    assert.equal(P.tiles.previewing,false,"a tile reset withdraws it");
     await settle("preview withdrawn by a tile reset");
   }
 
@@ -1126,8 +1108,9 @@ async function tileCap() {
   const H = {project:() => root,doc:() => doc,defs:() => map,revision:() => rev,info() {},redraw() {},
     on(name, fn) {if (name === "change") changed.add(fn);},onEdit(fn) {return this.on("change", fn);},
     edit(fn) {U.checkpoint(before,after,U.mark(root));fn();J.record(root);tell({source:"edit"});},
-    derive(fn) {fn();J.record(root);tell({source:"pours"});},
-    stageEdit(phase, key, run) {if (key === "live-pour-tiles") staged++;run(() => true);return null;}};
+    derive(fn) {fn();J.record(root);tell({source:"pours"});}};
+  const F = WaffleFollow;
+  G.WaffleFollow = {...F, stage(rank, key, ...rest) {if (key === "live-pour-tiles") staged++;return F.stage(rank, key, ...rest);}};
   const real = {Worker:G.Worker,create:URL.createObjectURL,revoke:URL.revokeObjectURL,Blob:G.Blob};
   G.Blob = class {constructor(parts) {this.text = parts.join("");}};
   URL.createObjectURL = blob => blob.text.includes("const PourTiles=") ? "blob:tiles" : "blob:other";
@@ -1154,7 +1137,7 @@ async function tileCap() {
     console.log("tile cap: sessions are kept under it, let go when a refill crosses it, built again below it");
   } finally {
     P.live.reset();P.tiles.enable(false);P.tiles.enable(true);P.tiles.setPref("live");
-    G.Worker = real.Worker;G.Blob = real.Blob;URL.createObjectURL = real.create;URL.revokeObjectURL = real.revoke;
+    G.WaffleFollow = F;G.Worker = real.Worker;G.Blob = real.Blob;URL.createObjectURL = real.create;URL.revokeObjectURL = real.revoke;
     U.reset();
     workers = requests = releases = solversStarted = 0;
   }

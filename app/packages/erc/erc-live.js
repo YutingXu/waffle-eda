@@ -9,7 +9,7 @@
 // no red while wiring); a finding the last Compile reported keeps its configured severity. Preferences › Design checks › Live
 // schematic severities ("checks.liveSeverity": hint | real) shows real severities at once.
 globalThis.WaffleERCLive = (() => {
-  const G = globalThis, K = G.WaffleChecks, F = G.WaffleFindings, {scheduler} = K, {fromERC, keyOf, named} = G.WaffleERCFindings, {holdRevision} = G.WaffleProjectSession, now = () => G.performance?.now?.() ?? Date.now();
+  const G = globalThis, K = G.WaffleChecks, F = G.WaffleFindings, {fromERC, keyOf, named} = G.WaffleERCFindings, {holdRevision} = G.WaffleProjectSession, now = () => G.performance?.now?.() ?? Date.now();
   const t = G.WaffleI18n.define({
     "checks.pref.live": "Live checking",
     "checks.pref.live_severity": "Live schematic severities",
@@ -21,7 +21,7 @@ globalThis.WaffleERCLive = (() => {
   const blank = () => ({project: null, versions: null, result: null, compiled: new Set(), compiledAt: null, compiledResult: null, cache: null, ms: 0}), live = blank();
   const realSeverity = () => G.WafflePref.get("checks.liveSeverity", "hint") === "real";
   const liveOn = () => G.WafflePref.get("checks.liveErc", true) !== false;
-  const hasEditor = (h = scheduler.host()) => G.WaffleNavHost === h && !!h && typeof document !== "undefined";
+  const hasEditor = (h = WaffleFollowHost.host()) => G.WaffleNavHost === h && !!h && typeof document !== "undefined";
   // What live ERC reads: every sheet (items and other fields), the boards' parts (Components missing
   // from schematic or board), the library and the project settings (project.erc).
   function versionsOf(p) {
@@ -43,7 +43,7 @@ globalThis.WaffleERCLive = (() => {
       out.push(d.id + ":" + stamp);
     }
     const v0 = versions?.[0] ?? (docs[0] && store?.documentVersions?.(docs[0], p));
-    const gen = G.WaffleCalculations?.generationOf(p, scheduler.host()?.revision?.()) || 0;
+    const gen = G.WaffleCalculations?.generationOf(p, WaffleFollowHost.host()?.revision?.()) || 0;
     return v0 ? out.join(",") + "|" + v0.floor + "|" + v0.library + "|" + v0.project + "|" + gen : null;
   }
   const U = () => G.WaffleJournal;
@@ -89,7 +89,7 @@ globalThis.WaffleERCLive = (() => {
     K.publish("project", "erc", result.messages, adapter(), {summary: result.summary, counts: result.counts, compiled: live.compiledAt, ms: live.ms}, o.change);
   }
   function attach(h) {
-    let loading = null, planned = null;
+    let loading = null;
     const editor = () => hasEditor(h);
     const foreground = () => editor() ? G.WaffleHierarchy.foregroundSchematic(h) : G.WaffleHierarchy.canRefreshAfterFrame(h);
     const ready = p => {
@@ -100,28 +100,21 @@ globalThis.WaffleERCLive = (() => {
         !G.WaffleDesignQuery && L?.needsRuleQuery?.(p.rules,"schematic") ? "WaffleDesignQuery" : null;
       if (!needed) return true;
       if (L?.need && L.modules?.().includes(needed) && !loading)
-        loading=L.need(needed).then(()=>{loading=null;scheduler.plan("erc",{now:true});},e=>{loading=null;h.info?.(e.message);});
+        loading=L.need(needed).then(()=>{loading=null;WaffleFollow.plan("erc",{now:true});},e=>{loading=null;h.info?.(e.message);});
       return false;
     };
-    scheduler.client({id: "erc", key: () => "erc:live", efficiency: true,
-      phase: () => foreground() ? "rules" : "idle",
-      dispatch: phase => editor() && phase === "rules" && !U()?.unrecorded?.(),
+    WaffleFollow.client({id: "erc", owner: "erc", key: () => "erc:live", efficiency: true, ...K.live("erc", () => "ERC"),
+      rank: () => foreground() ? "check" : "idle",
+      dispatch: rank => editor() && rank === "check" && !U()?.unrecorded?.(),
       delay: () => G.WafflePower.efficient() ? 1500 : 0,
       enabled: () => liveOn(),
       reads: versionsOf,
       docs: () => { const p = h.project?.(); return p?.documents?.some(d => d.kind === "schematic") ? [p] : []; },
-      keepOnNavigation() {
-        const p = h.project?.();
-        return planned?.project === p && planned.versions != null && planned.versions === versionsOf(p) &&
-          (scheduler.pending("erc", p) || live.project === p && live.versions === planned.versions);
-      },
       // Leaving a project releases what the live check kept for it. A blank project plans no pass of
-      // its own, so nothing else would replace the plan and the pass state of the project just closed.
+      // its own, so nothing else would replace the pass state of the project just closed.
       // (A Compile may have published for the new project already: the store was cleared since, so that goes too.)
       onDocument(replaced) {
-        const p = h.project?.();
-        if (planned && planned.project !== p) planned = null;
-        if (replaced || live.project && live.project !== p) Object.assign(live, blank());
+        if (replaced || live.project && live.project !== h.project?.()) Object.assign(live, blank());
       },
       due(p) {
         // An unused blank project has no findings to publish. Once a pass has run,
@@ -130,28 +123,26 @@ globalThis.WaffleERCLive = (() => {
             !p.documents.some(d => (d.kind === "schematic" || d.kind === "pcb") && d.items?.length)) return false;
         if (!ready(p)) return false;
         const v = versionsOf(p);
-        planned = {project:p, versions:v};
         return live.project !== p || v == null || v !== live.versions;
       },
       *start(p, slice) {
-        if (slice.phase === "rules" && !foreground()) yield scheduler.WAIT;
-        while (h.drag?.()?.before) yield scheduler.WAIT;
+        if (slice.rank === "check" && !foreground()) yield WaffleFollow.WAIT;
         const t0 = now(), store = U(), worker = editor();
         if (!worker && store?.unrecorded?.()) store.sync?.(p);
         const versions = versionsOf(p); // what this pass reads
-        const journal = store?.outer?.(), revision = h.revision?.(), sameRevision = holdRevision(h, versions != null);
-        const retry = () => { queueMicrotask(() => {if (h.project?.() === p) scheduler.plan("erc");}); };
-        if (worker ? !G.WaffleLiveSchematic : !G.WaffleERC) return retry(); // due() loads it
-        planned = {project:p, versions};
+        // The versions alone decide whether that is as it was. Without them nothing shows what an edit changed, and any counts.
+        const journal = store?.outer?.(), revision = h.revision?.(), sameRevision = holdRevision(h, false);
+        const stands = () => h.project?.() === p && (versions != null ? versionsOf(p) === versions : sameRevision() && journal === store?.outer?.());
+        if (worker ? !G.WaffleLiveSchematic : !G.WaffleERC) return WaffleFollow.again(); // due() loads it
         if (live.project !== p) { live.project = p; live.compiled = new Set(); live.compiledAt = null; live.cache = new WeakMap(); }
         const calculationSnapshot = G.WaffleCalculations?.knownSnapshot(p, revision);
         let result, change;
         if (worker) {
           const controller = new AbortController(), service = G.WaffleLiveSchematic;
-          try { ({change, ...result} = yield service.check(h, {calculationSnapshot, signal:controller.signal, from:live.result})); }
+          try { ({change, ...result} = yield service.check(h, {calculationSnapshot, signal:controller.signal, from:live.result, stands})); }
           catch (error) {
             if (error?.name !== "AbortError") throw error;
-            return retry();
+            return WaffleFollow.again();
           } finally { controller.abort(); }
           result.requestHierarchy = signal => service.request(h, {signal}).then(r => r.hierarchy);
         } else {
@@ -159,34 +150,30 @@ globalThis.WaffleERCLive = (() => {
           const it = G.WaffleERC.steps(p, {cache: live.cache, redate: false, stamp: v0 ? v0.floor + "/" + v0.library + "/" + v0.project : null,
             calculationSnapshot, publishHierarchy:false});
           for (;;) {
-            while (h.drag?.()?.before) yield scheduler.WAIT;
             if (h.project?.() !== p) return;
-            if (journal !== store?.outer?.() || !sameRevision()) return retry();
+            if (!stands()) return WaffleFollow.again();
             const step = it.next();
             if (step.done) {result = step.value; break;}
             yield;
           }
         }
-        while (h.drag?.()?.before) yield scheduler.WAIT;
         if (h.project?.() !== p) return;
-        const current = versionsOf(p);
-        // The edit journal can settle while the worker runs. A certified input
-        // must still match, and a newer calculation snapshot needs a new pass.
-        if (!sameRevision() || versions != null && versions !== current ||
-            (calculationSnapshot?.generation ?? 0) !== (G.WaffleCalculations?.generationOf(p, h.revision?.()) || 0)) return retry(); // (at the revision versionsOf asks for)
+        // A newer calculation snapshot needs a new pass.
+        if (!stands() ||
+            (calculationSnapshot?.generation ?? 0) !== (G.WaffleCalculations?.generationOf(p, h.revision?.()) || 0)) return WaffleFollow.again(); // (at the revision versionsOf asks for)
         if (!worker && result.hierarchy) G.WaffleHierarchy.publish(p, result.hierarchy);
-        planned = {project:p, versions:current};
         live.ms = Math.round((now() - t0) * 1000) / 1000;
-        live.versions = current;
+        live.versions = versionsOf(p);
         publish(p, result, {change});
         return result;
       }});
-    h.on?.("folder-owner", () => scheduler.plan("erc"));
-    scheduler.plan("erc");
+    h.on?.("folder-owner", () => WaffleFollow.plan("erc"));
+    WaffleFollow.plan("erc");
   }
 
-  // Compile (C C) reports through here too: the same checks, at their configured severity.
-  function compiled(p, result) { if (!p || !result) return; live.project = p; live.versions = versionsOf(p); live.cache ||= new WeakMap(); publish(p, result, {compiled: true}); }
+  // Compile (C C) reports through here too: the same checks, at their configured severity. A live pass that failed, or is under way, is settled by it.
+  const attached = () => WaffleFollow.clients().includes("erc");
+  function compiled(p, result) { if (!p || !result) return; live.project = p; live.versions = versionsOf(p); live.cache ||= new WeakMap(); if (attached()) WaffleFollow.cancel("erc"); publish(p, result, {compiled: true}); }
 
   // ---------------------------------------------------------------- preferences (the Design checks page)
   function preferences(c, api, P) {
@@ -207,9 +194,9 @@ globalThis.WaffleERCLive = (() => {
     if (key === "checks.liveSeverity" && live.result && live.project) publish(live.project, live.result);
     if (key === "checks.liveErc") {
       // Live checking off: the last Compile's findings stay (at their severity); live ones go.
-      if (liveOn()) scheduler.plan("erc", {now: true});
+      if (liveOn()) { if (attached()) WaffleFollow.plan("erc", {now: true}); }
       else {
-        scheduler.cancel("erc");
+        if (attached()) WaffleFollow.cancel("erc");
         if (live.compiledResult && live.project) publish(live.project, live.compiledResult);
         else K.clear("project", "erc");
       }

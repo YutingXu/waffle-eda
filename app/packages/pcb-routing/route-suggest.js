@@ -662,11 +662,10 @@ globalThis.WaffleRouteSuggest = (() => {
   function changed() {
     const H = host(); clear();
     if (!enabled() || !routeTool() || !onscreen() || !(sessionAnchor() || !efficient() && S.lastPointer)) return;
-    if (H.stageEdit) S.refreshJob = H.stageEdit("idle", "route-suggestions", current => {
+    S.refreshJob = WaffleFollow.stage("idle", "route-suggestions", current => {
       S.refreshJob = null;
       if (current()) probe(S.lastPointer);
     });
-    else S.timer = setTimeout(() => probe(S.lastPointer), DEBOUNCE);
   }
   // Commands and default keys (lazy, so eager JS stays small; keymap.js only knows the contexts
   // "suggestion" and "suggestTab"). Users rebind them in Keyboard Shortcuts like any command.

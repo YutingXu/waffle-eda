@@ -9,6 +9,7 @@ const assert = require("node:assert/strict");
 globalThis.WafflePref = {get: (k, d) => d};
 for (const m of ["i18n", "model", "parts", "nav-common", "sch-objects", "hierarchy", "net-ties", "multichannel", "messages", "erc", "net-intent", "signals", "eco", "undo-store", "project-session", "problem-marks", "drc-findings", "erc-findings", "checks", "erc-live", "sch-markers", "eco-findings", "checks-cross"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const K = WaffleChecks, X = WaffleChecksCross, E = WaffleERC;
+require("../support/follow.cjs").page({runs: true});
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
 const pins = (n, type) => Array.from({length: n}, (_, i) => ({number: String(i + 1), name: "P" + (i + 1), x: 0, y: -i * 2.54, electrical: type}));
@@ -308,26 +309,28 @@ async function live() {
   for (const m of ["schematic-wire", "schematic-worker", "live-schematic"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
   const G = globalThis, U = WaffleUndoStore, J = WaffleJournal, p = design(), asked = [];
   const old = Object.fromEntries(["document", "Worker", "WaffleNavHost", "WafflePrefs", "WafflePower", "WaffleDesignWorker"].map(k => [k, G[k]]));
-  let revision = 1;
-  const host = {project: () => p, revision: () => revision, defs: () => null, doc: () => p.documents[0], panes: () => [], on() {}};
+  let revision = 1, opened = p;
+  const now = [], framed = [], host = {project: () => opened, revision: () => revision, authoredRevision: () => revision, defs: () => null, doc: () => opened.documents[0], panes: () => [], info() {},
+    on(name, f, o) { if (name === "change") (o?.frame ? framed : now).push(f); return () => {}; }};
+  const until = async (is, n = 2000) => { while (!is() && n--) await new Promise(done => setTimeout(done, 1)); }, say = list => { for (const f of list) f({}); };
   Object.assign(G, {document: {hidden: false, addEventListener() {}, getElementById: () => null, querySelector: () => null}, Worker: function () {}, WaffleNavHost: host,
-    WafflePrefs: {registerPage() {}, on() {}}, WafflePower: {visible: () => true, efficient: () => false},
+    WafflePrefs: {registerPage() {}, on() {}}, WafflePower: {visible: () => true, efficient: () => false, onChange: () => () => {}},
     WaffleDesignWorker: {run: async (_, operation, args) => {
       if (operation !== "schematic-live") throw Error("not here");
       if (!args.check) asked.push(revision);
-      return JSON.parse(JSON.stringify(await WaffleSchematicWorker.run(operation, args, {project: p, generation: revision, store: {documentIndex: id => p.documents.findIndex(d => d.id === id)}})));
+      return JSON.parse(JSON.stringify(await WaffleSchematicWorker.run(operation, args, {project: opened, generation: revision, store: {documentIndex: id => opened.documents.findIndex(d => d.id === id)}})));
     }}});
   const conflicts = async () => {
     for (const id of ["erc", "cross"]) {
-      K.scheduler.plan(id, {now: true});
-      for (let k = 0; k < 2000 && K.scheduler.pending(id, p); k++) await new Promise(done => setTimeout(done, 1));
+      WaffleFollow.plan(id, {now: true});
+      for (let k = 0; k < 2000 && WaffleFollow.pending(id, p); k++) await new Promise(done => setTimeout(done, 1));
     }
     assert.ok(K.state("erc") && !K.state("erc").hierarchy);
     return K.violations({source: "cross"}).filter(v => v.check === "cross.pinMatrix").length;
   };
   const edit = (doc, item) => { J.record(p, {doc, items: [item]}); revision++; };
   try {
-    U.reset(); J.touch(p); J.sync(p); K.scheduler.reset(); K.clear(); WaffleNavCommon.hostReady(host);
+    U.reset(); J.touch(p); J.sync(p); WaffleFollow.reset(); K.clear(); WaffleFollowHost.attach(host); WaffleNavCommon.hostReady(host);
     const [sheet, board] = p.documents;
     assert.equal(await conflicts(), 1, "the schematic keeps the pins apart");
     sheet.items[3].text = "OUT1"; edit(sheet, sheet.items[3]);
@@ -337,6 +340,41 @@ async function live() {
     assert.equal(await conflicts(), 0);
     assert.deepEqual(asked, [1, 2], "with no conflict on the board, the compiled project is not asked for");
     passed++; console.log("ok - live, the pin matrix reads the compiled project from the design worker, when a board net needs it");
-  } finally { K.scheduler.reset(); K.clear(); U.reset(); Object.assign(G, old); }
+
+    // The comparison of one board fails: the others are listed as they are now, that one as it was, and the status says so.
+    const second = {kind: "pcb", id: "b2", name: "Board 2", outline: [], items: [{...board.items[0], id: "q1", pinNets: {"1": "Q", "2": "", "3": ""}}]};
+    const {planAsync} = WaffleECO, warn = console.warn, sync = () => K.violations({source: "cross"}).filter(v => v.check === "cross.sync").map(v => v.doc + " " + v.text);
+    p.documents.push(second); J.record(p, {doc: second, items: second.items}); revision++;
+    await conflicts();
+    const before = sync(), of = (list, id) => list.filter(row => row.startsWith(id + " "));
+    assert.ok(of(before, "b2").length && of(before, board.id).length);
+    WaffleECO.planAsync = (project, o, ...rest) => o.board === "b2" ? Promise.reject(Error("cannot compare")) : planAsync(project, o, ...rest);
+    console.warn = () => {};
+    try { second.items[0].pinNets["1"] = "Q2"; edit(second, second.items[0]); board.items[0].pinNets["2"] = "X2"; edit(board, board.items[0]); await conflicts(); }
+    finally { WaffleECO.planAsync = planAsync; console.warn = warn; }
+    assert.deepEqual(of(sync(), "b2"), of(before, "b2"));
+    assert.ok(of(sync(), board.id).some(row => row.includes("X2")), "the board that can be compared");
+    assert.equal(K.status(), "Cross checks (Board 2): results out of date");
+    passed++; console.log("ok - live, a board that cannot be compared leaves the findings of the others");
+
+    // An edit of what ERC does not read, while its check is under way: the answer counts.
+    const {check} = WaffleLiveSchematic, answers = [];
+    globalThis.WaffleLiveSchematic = {...WaffleLiveSchematic, check: (...a) => new Promise(done => answers.push(() => done(check(...a))))};
+    sheet.items[3].text = "OUT2"; edit(sheet, sheet.items[3]); say(now); await until(() => answers.length); say(framed);
+    board.items.push({kind: "track", id: "t9", layer: "Top", width: .2, net: "Z", points: [[0, 0], [5, 0]]}); edit(board, board.items.at(-1)); say(now); await until(() => false, 20); say(framed);
+    answers.shift()(); await until(() => answers.length || !WaffleFollow.pending("erc", p));
+    assert.deepEqual([answers.length, WaffleFollow.state("erc", p)], [0, "current"], "asked once");
+    passed++; console.log("ok - live, ERC keeps its answer over a track");
+
+    // Another project comes with a plain change. Its check answers before the frame, which leaves the answer listed.
+    const other = design(); for (const d of other.documents) d.id += "-other";
+    WaffleFollow.edit(); opened = other; revision++; J.touch(other); J.sync(other); WaffleFollow.resume(); say(now); await until(() => answers.length);
+    answers.shift()(); await until(() => !WaffleFollow.pending("erc", other));
+    const found = K.violations({source: "erc"}).map(v => v.doc);
+    assert.ok(found.length && found.every(id => id.endsWith("-other")));
+    say(framed);
+    assert.deepEqual(K.violations({source: "erc"}).map(v => v.doc), found);
+    passed++; console.log("ok - live, the findings of a project that was swapped in stay after its frame");
+  } finally { WaffleFollow.reset(); K.clear(); U.reset(); Object.assign(G, old); }
 }
 require("../support/async-suite.cjs")(async () => { await live(); console.log(passed + " cross-domain tests passed"); });

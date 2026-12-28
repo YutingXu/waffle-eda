@@ -5,6 +5,7 @@
 // In the middle of an edit the answer is unknown ("?"), which a check reports.
 // Run: node tests/checks/near-scope-held.cjs
 const assert = require("node:assert/strict"), {appFile} = require("../support/app-source-paths.cjs");
+require("../support/follow.cjs").page({runs: true});
 globalThis.performance ??= {now: () => Date.now()};
 for (const m of ["model", "net-ties", "parts", "nav-common", "spatial", "board-shape", "rooms", "stackup", "pcb-pours", "pcb-appearance", "query-exchange", "altium-rules", "pcb-draw",
   "component-classes", "net-intent", "signals", "rules", "length-tuning", "design-query-record", "design-query-parser", "design-query-geometry", "design-query-context", "design-query-index",

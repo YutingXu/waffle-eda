@@ -20,12 +20,13 @@ for (const m of [
   "drc-view", "drc-worker", "adaptive", "adaptive-sensors"
 ]) require(appFile(m + ".js"));
 require("../support/drc-geometry.cjs");
+const page = require("../support/follow.cjs").page({runs: true});
 require("../../app/kernel/runtime/project-session.js");
 
 const A = globalThis.Waffle, R = globalThis.WaffleRules, D = globalThis.WaffleDRC;
 const O = globalThis.WaffleDRCOnline, V = globalThis.WaffleDRCView, K = globalThis.WaffleChecks;
 const M = globalThis.WaffleDRCMarkers, U = globalThis.WaffleUndoStore, J = globalThis.WaffleJournal, W = globalThis.WaffleDRCWorker;
-const Q = globalThis.WaffleDesignQueryRecord.selector;
+const Q = globalThis.WaffleDesignQueryRecord.selector, F = globalThis.WaffleFollow;
 
 let passed = 0;
 const asyncTests = [];
@@ -115,7 +116,7 @@ const withClean = fn => {
   } catch (e) { U.reset(); K.clear(); throw e; }
 };
 const checkNow = doc => V.check({timeRemaining: () => 50}, doc, true);
-const startOnline = (host, doc, run = true) => { V.attach(host); V.setEnabled(true); if (run) return checkNow(doc); };
+const startOnline = (host, doc, run = true) => { globalThis.WaffleFollowHost.attach(host); V.attach(host); V.setEnabled(true); if (run) return checkNow(doc); };
 const rec = (project, doc, items) => J.record(project, {doc, items: Array.isArray(items) ? items : [items]});
 const beginDrag = (host, drag) => { host.state.drag = drag; host.emit("move-intent", drag); };
 
@@ -261,7 +262,7 @@ test("adaptive onDragPause triggers preview without synchronous pointermove work
   const hasClr = () => V.violations(doc.id).some(v => v.type === "clearance" || v.type === "short");
 
   withFakeAdaptive(({fire}) => {
-    startOnline(host, doc); fakeTimers.clear();
+    startOnline(host, doc); fakeTimers.clear(); page.jobs.clear();
     const drag = {kind: "move", translation: {affected: [doc.items[0]]}};
     beginDrag(host, drag); doc.items[0].points = [[0, 4.05], [5, 4.05]];
     fire({type: "reset"}); host.emit("move-preview", drag);
@@ -275,13 +276,13 @@ test("adaptive onDragPause triggers preview without synchronous pointermove work
 
   withFakeAdaptive(() => {
     doc.items[0].points = [[0, 4.05], [5, 4.05]];
-    const stickyDrag = {kind: "move", sticky: true, translation: {affected: [doc.items[0]]}};
+    const stickyDrag = {kind: "move", sticky: true, before: {}, translation: {affected: [doc.items[0]]}};
     beginDrag(host, stickyDrag); host.emit("move-preview", stickyDrag);
     assert.equal(hasClr(), false, "pointermove does not stall synchronously under fallback");
     const armed = previewTimers();
     assert.equal(armed.length, 1, "fallback settle timer armed when adaptive is off / sticky");
     for (const [id, t] of armed) { fakeTimers.delete(id); t.fn(); }
-    for (const [id, t] of [...fakeTimers]) if (t.ms === 0) { fakeTimers.delete(id); t.fn(); }
+    page.settle();
     assert.equal(hasClr(), true, "fallback timer evaluates transient preview DRC");
     host.state.drag = null; doc.items[0].points = [[0, 0], [5, 0]]; host.emit("move-end");
     assert.equal(hasClr(), false, "fallback drag cancel clears preview");
@@ -289,7 +290,7 @@ test("adaptive onDragPause triggers preview without synchronous pointermove work
 
   withFakeAdaptive(() => {
     // Held between two clicks no button is down, so the sensor sees no pause: the timer has to show it.
-    globalThis.WaffleAdaptive.speculate = () => null; startOnline(host, doc); fakeTimers.clear();
+    globalThis.WaffleAdaptive.speculate = () => null; startOnline(host, doc); fakeTimers.clear(); page.jobs.clear();
     for (const sticky of [true, false]) {
       const drag = {kind: "move", sticky, before: {}, translation: {affected: [doc.items[0]]}};
       beginDrag(host, drag); host.emit("move-preview", drag);
@@ -523,17 +524,109 @@ test("un-routed findings publish while the board worker has sent no net-wide lis
     items: [track("t1", "OPEN", [[0, 0], [5, 0]]), track("t2", "OPEN", [[0, 10], [5, 10]])]
   }, R.create());
   J.touch(project); J.sync(project);
-  const checks = globalThis.WaffleChecks;
   await withHostedMock(async () => ({violations: [], complete: true}), async () => {
     let shorts;
     try {
-      globalThis.WaffleChecks = {...K, attach: null, scheduler: {client(c) { if (c.id === "drc-shorts") shorts = c; }}};
+      globalThis.WaffleFollow = {...F, client(c) { if (c.id === "drc-shorts") shorts = c; }};
       V.attach(makeHost({project, doc, defs})); V.setEnabled(true);
       await V.check(undefined, doc, true);
       assert.ok(shorts.due(doc));
       for (const work = shorts.start(doc); !work.next().done;);
       assert.deepEqual(K.violations({doc: doc.id, source: "drc-net"}).map(v => v.raw.type), ["unrouted"]);
-    } finally { globalThis.WaffleChecks = checks; }
+    } finally { globalThis.WaffleFollow = F; }
+  });
+}));
+
+test("a hold covers the answer of the check that is under way: it is shown at the release, and nothing is asked twice", async () => withClean(async () => {
+  const {project, doc, defs} = makeBoardProject("Held answer", [], {items: [track("t1", "N1", [[0, 0], [6, 0]])], ruleCheckSelection: {batch: [], online: ["short", "unrouted"]}}, R.defaults());
+  J.touch(project); J.sync(project);
+  const wide = {id: "t1", type: "width", typeTitle: "Width", severity: "warning", title: "Too wide", at: [1, 1]}, shown = () => V.violations(doc.id).map(v => v.id);
+  const wait = () => new Promise(done => setTimeout(done, 30));
+  let asked = 0, reply;
+  await withHostedMock(() => { asked++; return new Promise(done => { reply = () => done({violations: [wide], complete: true}); }); }, async () => {
+    startOnline(makeHost({project, doc, defs}), doc, false); F.plan("drc");
+    await wait();
+    assert.equal(asked, 1, "the check is under way");
+    const release = F.hold("check", {owner: "test", reason: "a preview is on its way"});
+    reply(); await wait();
+    assert.deepEqual([shown(), F.pending("drc", doc)], [[], true], "the answer waits");
+    F.plan("drc-certs");
+    release(); await wait();
+    assert.deepEqual([shown(), F.state("drc", doc), asked], [["t1"], "current", 1]);
+  });
+}));
+
+test("a check that failed says so, and WaffleFollow holds its error: the board worker's, the shorts' and the pours'", async () => withClean(async () => {
+  const live = globalThis.WaffleConnectivityLive, online = globalThis.WaffleDRCOnline, warn = console.warn, box = [[0, 2], [20, 2], [20, 12], [0, 12]], good = async () => ({violations: [], complete: true});
+  const fails = async (id, reply, before = () => {}) => {
+    const {project, doc, defs} = makeBoardProject("Failed " + id, [], {items: [track("t1", "N1", [[0, 0], [6, 0]]), globalThis.WafflePolygonPour.make(box, {id: "p", net: "GND", layer: "Top"})]}, R.defaults());
+    doc.pcbDrawing = {annotations: {}, pours: [globalThis.WafflePCBPours.region([box], "Top", "GND", {polygon: "p"})]};
+    J.touch(project); J.sync(project); before();
+    const told = [], host = makeHost({project, doc, defs}); host.info = text => told.push(text);
+    const check = async () => {
+      startOnline(host, doc, false); F.plan(id, {now: true});
+      for (let n = 0; n < 2000 && F.state(id, doc) !== "failed"; n++) await new Promise(done => setTimeout(done, 1));
+      assert.deepEqual([F.fault(id, doc)?.message, V.status(), told.filter(text => text === "no " + id).length], ["no " + id, "DRC unavailable", 1], id);
+    };
+    await (reply ? withHostedMock(reply, check) : check());
+    F.reset();
+  };
+  console.warn = () => {};
+  try {
+    await fails("drc", async () => { throw Error("no drc"); });
+    await fails("drc-shorts", good, () => { globalThis.WaffleConnectivityLive = {...live, stages() { throw Error("no drc-shorts"); }}; });
+    await fails("pour-drc", null, () => { globalThis.WaffleDRCOnline = {...online, pourSteps() { throw Error("no pour-drc"); }}; });
+  } finally { globalThis.WaffleConnectivityLive = live; globalThis.WaffleDRCOnline = online; console.warn = warn; }
+}));
+
+test("a connectivity pass that failed leaves its last findings listed, and says that they are out of date", async () => withClean(async () => {
+  const live = globalThis.WaffleConnectivityLive, warn = console.warn;
+  const {project, doc, defs} = makeBoardProject("Failed later", [], {items: [track("t1", "OPEN", [[0, 0], [5, 0]]), track("t2", "OPEN", [[0, 10], [5, 10]])]}, R.create());
+  J.touch(project); J.sync(project);
+  const said = async text => { for (let n = 0; n < 2000 && V.status() !== text; n++) await new Promise(done => setTimeout(done, 1)); return [V.status(), K.violations({doc: doc.id, source: "drc-net"}).map(v => v.raw.type)]; };
+  const move = () => { doc.items[0].points[1][0] += .1; rec(project, doc, doc.items[0]); };
+  console.warn = () => {};
+  await withHostedMock(async () => ({violations: [], complete: true}), async () => {
+    const host = makeHost({project, doc, defs}); startOnline(host, doc, false); F.plan("drc", {now: true});
+    assert.deepEqual(await said(null), [null, ["unrouted"]]);
+    try {
+      globalThis.WaffleConnectivityLive = {...live, stages() { throw Error("no connectivity"); }};
+      move(); host.emit("change"); F.plan("drc", {now: true}); F.plan("drc-shorts", {now: true});
+      assert.deepEqual(await said("DRC: results out of date"), ["DRC: results out of date", ["unrouted"]]);
+    } finally { globalThis.WaffleConnectivityLive = live; console.warn = warn; }
+    F.plan("drc-shorts", {now: true});
+    assert.deepEqual(await said(null), [null, ["unrouted"]], "the next pass ends well");
+  });
+}));
+
+test("switching Online DRC off cancels in-flight connectivity and clears its failure, and a failed board is not retried on replan", async () => withClean(async () => {
+  const live = globalThis.WaffleConnectivityLive, warn = console.warn;
+  const {project, doc, defs} = makeBoardProject("Cancel and retry", [], {items: [track("t1", "OPEN", [[0, 0], [5, 0]]), track("t2", "OPEN", [[0, 10], [5, 10]])]}, R.create());
+  J.touch(project); J.sync(project);
+  const tick = () => new Promise(done => setTimeout(done, 15));
+  console.warn = () => {};
+  await withHostedMock(async () => ({violations: [], complete: true}), async () => {
+    const host = makeHost({project, doc, defs});
+    let stepped = 0;
+    try {
+      globalThis.WaffleConnectivityLive = {...live, *stages(...a) { stepped++; yield true; return yield* live.stages(...a); }};
+      startOnline(host, doc, false); F.plan("drc", {now: true});
+      for (let n = 0; n < 200 && !stepped; n++) await new Promise(done => setTimeout(done, 1));
+      assert.equal(stepped, 1, "connectivity started and yielded");
+      V.setEnabled(false);
+      await tick(); await tick();
+      assert.equal(F.running("drc-shorts"), false, "in-flight connectivity was cancelled");
+      assert.deepEqual(K.violations({doc: doc.id, source: "drc-net"}), [], "nothing republished while Online DRC is off");
+      let tries = 0;
+      globalThis.WaffleConnectivityLive = {...live, stages() { tries++; throw Error("no connectivity"); }};
+      V.setEnabled(true); F.plan("drc", {now: true}); F.plan("drc-shorts", {now: true});
+      for (let n = 0; n < 2000 && F.state("drc-shorts", doc) !== "failed"; n++) await new Promise(done => setTimeout(done, 1));
+      assert.equal(tries, 1);
+      F.replan(); await tick(); await tick();
+      assert.equal(tries, 1, "replan does not retry a failed connectivity pass on the same revision");
+      V.setEnabled(false);
+      assert.equal(F.state("drc-shorts", doc), "old", "switching Online DRC off clears the failure");
+    } finally { globalThis.WaffleConnectivityLive = live; console.warn = warn; }
   });
 }));
 
@@ -572,13 +665,13 @@ test("net checks and waiver requests stay on their original board", async () => 
 test("pending DRC worker and short checks ignore a replacement board with matching IDs", async () => withClean(async () => {
   const source = makeBoardProject("Hosted", [], {items:[track("t1", "A", [[0, 0], [5, 0]])]}, R.defaults());
   const copy = A.clone(source.project), replacement = makeHost({project:copy, doc:copy.documents[0], defs:source.defs});
-  const saved = {WaffleLazy:globalThis.WaffleLazy, WaffleConnectivityLive, WaffleChecks};
+  const saved = {WaffleLazy:globalThis.WaffleLazy, WaffleConnectivityLive, WaffleFollow};
   const requests = [];
   await withHostedMock(async d => { requests.push(d); return {result:{violations:[]}}; }, async () => {
     let shorts;
     const worker = WaffleLivePourClient;
     try {
-      globalThis.WaffleChecks = {...K, attach:null, scheduler:{client(c) { if (c.id === "drc-shorts") shorts = c; }}};
+      globalThis.WaffleFollow = {...F, client(c) { if (c.id === "drc-shorts") shorts = c; }};
       globalThis.WaffleConnectivityLive = null;
       globalThis.WaffleLazy = {modules:() => ["WaffleConnectivityLive"], need:async name => {
         if (name === "WaffleConnectivityLive") throw Error("short check failed");

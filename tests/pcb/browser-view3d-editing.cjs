@@ -7,6 +7,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path");
 const {pathToFileURL} = require("node:url");
 const {appFile} = require("../support/app-source-paths.cjs");
+const {watch} = require("../support/follow.cjs");
 const {openProjectZIP, saveProjectZIP} = require("../support/browser-native-project.cjs");
 
 const URL = pathToFileURL(path.join(__dirname, "../../app/index.html")).href;
@@ -660,21 +661,13 @@ async function asDrawn({page, errors, frame, key, act, state, open, open3D, at2,
 
 // A change to several objects is one change: one undo step, one announcement, one DRC pass (and one more when the
 // pours it moved are published), and one undo brings everything back.
-const COUNT = () => {
-  globalThis.__count = {runs: {}, events: []};
-  let checks;
-  Object.defineProperty(globalThis, "WaffleChecks", {configurable: true, get: () => checks, set: x => {
-    const S = x.scheduler, client = d => { const start = d.start; return S.client({...d, start(...a) { __count.runs[d.id] = (__count.runs[d.id] || 0) + 1; return start.apply(this, a); }}); };
-    checks = Object.create(x, {scheduler: {value: Object.create(S, {client: {value: client}})}});
-  }});
-};
 async function oneChange({page, frame, key, act, state, open, open3D, drag, turnView, pixel, lift, check, loosePads}) {
   const items = [part("a", 20, 20), part("b", 32, 28, {pinNets: {2: "B"}}), track("tb", "B", [21.5, 20], [26, 20], [26, 24], [33.5, 24], [33.5, 28]), track("ta", "A", [8, 20], [19, 20]), via("v", 24, 27)];
   const pour = {id: "p", kind: "polygon", layer: "Top", net: "GND", points: [[2, 2], [58, 2], [58, 38], [2, 38]], clearance: .2};
   await page.evaluate(() => WaffleLazy.need(["WafflePolygonPour", "WaffleDRCView", "WaffleRules", "WaffleRouter"]));
-  await page.evaluate(() => WaffleNavHost.on("change", d => __count.events.push(d?.source || "edit")));
-  const quiet = async () => { let last = "", same = 0; for (let k = 0; k < 150 && same < 6; k++) { await page.waitForTimeout(100); const s = await page.evaluate(() => JSON.stringify(__count) + WaffleChecks.scheduler.running()); same = s === last ? same + 1 : 0; last = s; } };
-  const reset = () => page.evaluate(() => { __count.runs = {}; __count.events = []; });
+  await page.evaluate(() => { globalThis.__events = []; WaffleNavHost.on("change", d => __events.push(d?.source || "edit")); });
+  const quiet = async () => { let last = "", same = 0; for (let k = 0; k < 150 && same < 6; k++) { await page.waitForTimeout(100); const s = await page.evaluate(() => JSON.stringify([__work.runs, __events]) + WaffleFollow.running()); same = s === last ? same + 1 : 0; last = s; } };
+  const reset = () => page.evaluate(() => { __work.runs.length = 0; __events = []; });
   const board = () => page.evaluate(() => JSON.parse(JSON.stringify({items: WaffleNavHost.doc().items.map(({pouredAt, copperBasis, ...i}) => i), models: WaffleNavHost.doc().bodyModels, library: WaffleNavHost.project().library})));
   // Puts a's right-hand face level with b's, by clicking the two.
   const snap = async () => {
@@ -700,7 +693,7 @@ async function oneChange({page, frame, key, act, state, open, open3D, drag, turn
     await page.evaluate(() => WaffleDRCView.run({})); if (poured) await act("repour"); if (in3D) await open3D(); await quiet();
     const before = await board(), steps = (await state()).steps; await reset();
     await run(); await page.waitForFunction(() => !WaffleNavHost.drag()); await quiet();
-    const after = await state(), {runs, events} = await page.evaluate(() => __count), pours = events.filter(e => e === "pours").length, said = JSON.stringify({events, runs, status: after.status});
+    const after = await state(), {runs, events} = await page.evaluate(() => ({runs: __work.runs.reduce((n, id) => ({...n, [id]: (n[id] || 0) + 1}), {}), events: __events})), pours = events.filter(e => e === "pours").length, said = JSON.stringify({events, runs, status: after.status});
     if (refused) { assert.deepEqual(await board(), before); assert.deepEqual([after.steps - steps, events, runs.drc || 0], [0, [], 0], said); assert.equal(after.status, ONLY_2D); return; }
     assert.equal(after.steps - steps, 1, "one undo step " + said); assert.equal(events.length - pours, 1, "one announcement " + said);
     assert.ok(pours <= (poured ? 1 : 0), "at most one pour publish " + said); assert.equal(runs.drc, 1 + pours, "one DRC pass for what changed " + said); published += pours;
@@ -715,7 +708,7 @@ async function oneChange({page, frame, key, act, state, open, open3D, drag, turn
 }
 
 module.exports = async function run(browser) {
-  const halves = {"--view3d-table": ["always", sameAs2D], "--view3d-drawn": ["always", asDrawn], "--view3d-one-change": ["never", oneChange, COUNT]};
+  const halves = {"--view3d-table": ["always", sameAs2D], "--view3d-drawn": ["always", asDrawn], "--view3d-one-change": ["never", oneChange, watch]};
   const only = Object.keys(halves).filter(flag => process.argv.includes(flag));
   for (const [flag, [efficiency, body, init]] of Object.entries(halves)) if (!only.length || only.includes(flag)) await session(browser, efficiency, body, init);
   console.log("ok 3D editing: " + Object.keys(BOARDS).length + " boards × " + Object.keys(EDITS).length + " edits in 2D and 3D, refusals, the command sweep, selection, hints, turned views, what is held and drawn, one change per edit");

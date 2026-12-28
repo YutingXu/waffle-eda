@@ -8,9 +8,11 @@ const assert = require("node:assert/strict");
 let clock = 0;
 Object.defineProperty(globalThis, "performance", {configurable: true, value: {now: () => clock += 10}});
 globalThis.WafflePref = {get: (k, d) => d};
+globalThis.queueMicrotask = f => f(); // (the store tells its readers at once)
 for (const m of ["i18n", "power", "model", "parts", "nav-common", "spatial", "sch-objects", "hierarchy", "net-ties", "multichannel", "copper", "messages", "erc", "net-intent", "signals",
   "component-match", "eco", "undo-store", "project-session", "problem-marks", "drc-findings", "erc-findings", "checks", "erc-live", "eco-findings", "checks-cross"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const K = WaffleChecks, S = K.scheduler, U = WaffleUndoStore, J = WaffleJournal, E = WaffleERC;
+const page = require("../support/follow.cjs").page(), {jobs} = page;
+const K = WaffleChecks, S = WaffleFollow, U = WaffleUndoStore, J = WaffleJournal, E = WaffleERC;
 const res = {id: "res", name: "R", prefix: "R", symbol: {shapes: [], pins: [{number: "1", name: "1", x: 0, y: 0, electrical: 4}, {number: "2", name: "2", x: 10, y: 0, electrical: 4}]},
   footprint: {name: "R", shapes: [], pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"}, {number: "2", x: 2, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"}]}};
 const part = (n, more) => ({kind: "part", id: "r" + n, def: "res", ref: "R" + n, x: n * 40, y: 0, angle: 0, ...more});
@@ -22,35 +24,34 @@ function editor() {
   const board = {kind: "pcb", id: "b", name: "Board", outline: [[0, 0], [50, 0], [50, 50], [0, 50]], items: [part(1, {id: "b1", layer: "Top", pinNets: {}})],
     pcbDrawing: {annotations: {}, pours: [{layer: "Top", net: "GND", polygon: "p", data: "0"}], pourSignatures: {p: "0"}}};
   const project = {format: "atrium", name: "Refill", library: [res], documents: [sheet, board]};
-  const now = new Map(), framed = new Map(), jobs = new Map(), past = [], ahead = [];
+  const now = new Map(), framed = new Map(), past = [], ahead = [];
   let revision = 1, authored = 1, copper = 0;
   U.reset(); J.touch(project); J.sync(project); S.reset(); K.clear();
   const host = {project: () => project, doc: () => sheet, currentId: () => sheet.id, docById: id => project.documents.find(d => d.id === id), panes: () => [], defs: () => new Map([[res.id, res]]),
     revision: () => revision, authoredRevision: () => authored, info() {},
-    on(name, f, o) { const all = o?.frame ? framed : now; (all.get(name) || all.set(name, []).get(name)).push(f); return () => {}; },
-    stageEdit(phase, key, fn) { const job = {fn, phase}; jobs.set(key, job); return {current: () => jobs.get(key) === job, cancel() { if (jobs.get(key) === job) jobs.delete(key); }}; }};
+    on(name, f, o) { const all = o?.frame ? framed : now; (all.get(name) || all.set(name, []).get(name)).push(f); return () => {}; }};
   const announce = detail => { for (const f of now.get("change") || []) f(detail); };
   const h = {host, project, sheet, board,
     frame() { for (const f of framed.get("change") || []) f(); },
     edit(change, {record = true, frame = true} = {}) {
       const before = record && U.mark(project, {current: sheet.id});
-      change(); revision++; authored++; jobs.clear();
+      change(); revision++; authored++; S.edit();
       if (record) { U.checkpoint(past, ahead, before); J.record(project); } else J.touch(project);
-      announce({}); if (frame) h.frame();
+      announce({}); S.resume(); if (frame) h.frame();
     },
     // named: false, as the first refill of an imported pour: it says nothing of what it changed, and waits to be recorded.
     refill({folder = false, frame = true, named = true} = {}) {
       if (folder) J.sync(project);
       copper++;
       board.pcbDrawing.pours = [{layer: "Top", net: "GND", polygon: "p", data: String(copper)}]; board.pcbDrawing.pourSignatures = {p: String(copper)};
-      revision++;
+      revision++; S.edit(true);
       if (named) J.record(project, {doc: board, items: [], fields: ["pcbDrawing", "sourcePourSignature"]}); else J.touch(project, undefined);
-      announce({source: "pours"}); if (frame) h.frame();
+      announce({source: "pours"}); S.resume(); if (frame) h.frame();
     },
     // One slice of a task (no time left: one step of it), or all that is left of it.
-    slice(key) { const job = jobs.get(key); if (!job) return false; jobs.delete(key); job.fn(() => true, {timeRemaining: () => 0}); return true; },
+    slice(key) { const job = jobs.get(key); if (!job) return false; job.run({timeRemaining: () => 0}); return true; },
     finish(key) { let n = 0; while (h.slice(key)) assert.ok(n++ < 10000, key + " ends"); }};
-  S.attach(host);
+  WaffleFollowHost.attach(host);
   return h;
 }
 const steps = E.steps;
@@ -62,6 +63,14 @@ const attachERC = h => { K.attach(h.host); h.finish("erc:live"); passes = 0; };
 const upToDate = (h, label) => assert.deepEqual(shown(), texts(E.run(h.project).messages), label);
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
+// A page with a status line and preferences, for as long as fn runs.
+const line = {dataset: {}, setAttribute() {}, addEventListener() {}}, preferences = [];
+function badge(fn) {
+  const saved = [globalThis.document, globalThis.WafflePrefs];
+  globalThis.document = {getElementById: id => id === "status-problems" ? line : null, addEventListener() {}, removeEventListener() {}};
+  globalThis.WafflePrefs = {registerPage() {}, on: (prefix, f) => preferences.push(f)};
+  try { fn(); } finally { [globalThis.document, globalThis.WafflePrefs] = saved; }
+}
 
 test("a client that says what it reads runs once over three refills; one that does not runs once per change", () => {
   const h = editor(), runs = {sheets: [0, 0], silent: [0, 0], copper: [0, 0]};
@@ -69,7 +78,7 @@ test("a client that says what it reads runs once over three refills; one that do
   const copper = () => { const v = J.documentVersions(h.board, h.project); return v && versions() + "/" + v.pours; };
   for (const [id, reads] of [["sheets", versions], ["silent", undefined], ["copper", copper]]) {
     const stamp = reads || copper; let done = null;
-    S.client({id, key: () => id, docs: () => [h.sheet], reads, due: () => done !== stamp(),
+    S.client({id, owner: "test", key: () => id, docs: () => [h.sheet], reads: reads || (() => null), due: () => done !== stamp(),
       *start() { runs[id][0]++; const v = stamp(); for (let i = 0; i < 12; i++) yield; done = v; runs[id][1]++; }});
   }
   h.edit(() => h.sheet.items.push(part(3)));
@@ -94,7 +103,7 @@ test("an edit announced with a refill, before it or after it starts the check ag
   for (const order of ["edit, refill", "refill, edit"]) {
     const h = editor(); attachERC(h);
     h.edit(() => h.sheet.items.push(part(3))); h.slice("erc:live");
-    // Both reach the scheduler before it plans.
+    // Both are announced before they are planned.
     for (const what of order.split(", ")) what === "refill" ? h.refill({frame: false}) : h.edit(() => h.sheet.items.push(part(4)), {frame: false});
     h.frame(); h.finish("erc:live");
     assert.equal(passes, 2, order); assert.ok(shown().some(text => text.includes("R4")), order); upToDate(h, order);
@@ -166,6 +175,44 @@ test("a pass that ends before the frame that plans the refills shows and keeps n
   }
 });
 
+test("a pass that failed is told: what it found before stays, out of date, until a pass ends well", () => {
+  const h = editor(), told = [], quiet = console.warn, {steps} = WaffleERC;
+  h.host.info = text => told.push(text); attachERC(h);
+  h.edit(() => h.sheet.items.push(part(3))); h.finish("erc:live");
+  const before = shown();
+  assert.ok(before.length); assert.equal(K.status(), null);
+  WaffleERC.steps = function* () { yield; throw Error("the check broke"); }; console.warn = () => {};
+  try {
+    for (const n of [4, 5]) { h.edit(() => h.sheet.items.push(part(n))); h.finish("erc:live"); }
+    assert.deepEqual([S.state("erc", h.project), S.fault("erc", h.project).message, shown(), told], ["failed", "the check broke", before, ["the check broke"]], "told once");
+    assert.deepEqual([undefined, "schematic", "erc", "layout", "drc"].map(K.status), [...Array(3).fill("ERC: results out of date"), null, null]);
+    K.clear("project", "erc");
+    assert.equal(K.status(), "ERC unavailable");
+  } finally { WaffleERC.steps = steps; console.warn = quiet; }
+  h.edit(() => h.sheet.items.push(part(6)));
+  assert.equal(K.status(), "ERC unavailable", "it says so until the next answer"); h.finish("erc:live");
+  assert.equal(K.status(), null); upToDate(h, "after the failure");
+});
+
+test("the status keeps the count beside a failure, and says the same while the check runs again", () => badge(() => {
+  const h = editor(), {steps} = WaffleERC, quiet = console.warn, seen = []; attachERC(h);
+  h.edit(() => h.sheet.items.push(part(3))); h.finish("erc:live");
+  const count = line.textContent; assert.match(count, /^[1-9][0-9]* problems$/);
+  const fail = () => { WaffleERC.steps = function* () { yield; throw Error("the check broke"); }; h.edit(() => h.sheet.items.push(part(4))); h.finish("erc:live"); WaffleERC.steps = steps; };
+  const failed = count + " · ERC: results out of date";
+  console.warn = () => {};
+  try {
+    const off = K.on(() => { if (seen.at(-1) !== line.textContent) seen.push(line.textContent); });
+    fail(); seen.length = 0; fail();
+    assert.deepEqual(seen, [failed]); off();
+    // Compile settles it, and so does switching the live check off.
+    WaffleERCLive.compiled(h.project, E.run(h.project)); assert.match(line.textContent, /^[0-9]+ problems$/, "compiled");
+    fail(); assert.match(line.textContent, / · ERC: results out of date$/);
+    WafflePref.get = (k, d) => k === "checks.liveErc" ? false : d;
+    for (const f of preferences) f({key: "checks.liveErc"}); assert.doesNotMatch(line.textContent, /ERC/, "switched off");
+  } finally { WaffleERC.steps = steps; console.warn = quiet; WafflePref.get = (k, d) => d; }
+}));
+
 test("a pass that began after its edit was recorded goes on, though the edit was planned before that", () => {
   const h = editor(); attachERC(h);
   h.edit(() => h.sheet.items.push(part(3)), {record: false}); J.sync(h.project); h.slice("erc:live");
@@ -175,7 +222,7 @@ test("a pass that began after its edit was recorded goes on, though the edit was
 
 test("calculations that follow a refill with the same results leave the pass as it is", () => {
   const h = editor(); attachERC(h);
-  const had = globalThis.WaffleCalculations, at = revision => revision === S.host().revision() ? 1 : 0;
+  const had = globalThis.WaffleCalculations, at = revision => revision === h.host.revision() ? 1 : 0;
   globalThis.WaffleCalculations = {...had, generationOf: (p, revision) => at(revision), knownSnapshot: (p, revision) => ({revision, generation: at(revision), records: []})};
   try {
     h.edit(() => h.sheet.items.push(part(3))); h.slice("erc:live"); assert.ok(S.running("erc"));
@@ -184,30 +231,30 @@ test("calculations that follow a refill with the same results leave the pass as 
   } finally { if (had) globalThis.WaffleCalculations = had; else delete globalThis.WaffleCalculations; }
 });
 
-test("an announced edit is never taken for a refill, whatever the client says it reads", () => {
-  for (const order of ["edit, refill", "refill, edit"]) {
-    const h = editor(); let starts = 0, done = false;
-    S.client({id: "same", key: () => "same", docs: () => [h.sheet], reads: () => "same", due: () => !done, *start() { starts++; yield; yield; done = true; }});
+test("what a client reads decides, whoever moved it: an edit elsewhere leaves its work, one that moves it starts it again", () => {
+  for (const order of ["edit, refill", "refill, edit"]) for (const moves of [false, true]) {
+    const h = editor(); let starts = 0, done = false, version = 0;
+    S.client({id: "same", owner: "test", key: () => "same", docs: () => [h.sheet], reads: () => version, due: () => !done, *start() { starts++; yield; yield; done = true; }});
     h.edit(() => h.sheet.items.push(part(3))); h.slice("same"); h.refill({frame: false}); // (planned at once; what follows waits for the frame)
-    for (const what of order.split(", ")) what === "refill" ? h.refill({frame: false}) : h.edit(() => {}, {frame: false});
+    for (const what of order.split(", ")) what === "refill" ? h.refill({frame: false}) : h.edit(() => { if (moves) version++; }, {frame: false});
     h.frame(); h.finish("same");
-    assert.equal(starts, 2, order);
+    assert.equal(starts, moves ? 2 : 1, order);
   }
 });
 
 test("a check that failed is tried again when copper lands, as it was before", () => {
   const h = editor(); let starts = 0, done = false;
-  S.client({id: "fails", key: () => "fails", docs: () => [h.sheet], reads: () => "same", due: () => !done, *start() { if (starts++) done = true; else throw Error("expected: the first pass fails"); }});
+  S.client({id: "fails", owner: "test", key: () => "fails", docs: () => [h.sheet], reads: () => "same", due: () => !done, *start() { if (starts++) done = true; else throw Error("expected: the first pass fails"); }});
   const warn = console.warn; console.warn = () => {};
   try { h.edit(() => h.sheet.items.push(part(3))); h.finish("fails"); h.refill(); h.finish("fails"); } finally { console.warn = warn; }
   assert.equal(starts, 2);
 });
 
 test("calculated values that a refill drops start ERC again", () => {
-  const h = editor(); let generation = 3;
+  const h = editor(); let generation = 0;
   globalThis.WaffleCalculations = {generationOf: () => generation, knownSnapshot: () => null};
   try {
-    attachERC(h); generation = 0;
+    attachERC(h);
     h.edit(() => h.sheet.items.push(part(3))); h.slice("erc:live");
     generation = 4; h.refill(); generation = 0; h.finish("erc:live");
     assert.equal(passes, 2);
@@ -250,6 +297,15 @@ require("../support/async-suite.cjs")(async () => {
     assert.doesNotMatch(missing(), /R9/);
     S.plan("cross", {now: true}); await settle(h);
     assert.match(missing(), /R9.*R10/);
+    // A comparison that fails is told, and the findings of the last one stay.
+    const planSteps = WaffleECO.planAsync, found = missing(), quiet = console.warn;
+    globalThis.WaffleECO = {...WaffleECO, planAsync: async () => { throw Error("the comparison broke"); }}; console.warn = () => {};
+    h.edit(() => h.sheet.items.push(part(11))); S.plan("cross", {now: true}); await settle(h);
+    console.warn = quiet;
+    assert.deepEqual([K.status(), missing()], ["Cross checks (Board): results out of date", found]);
+    globalThis.WaffleECO = {...WaffleECO, planAsync: planSteps};
+    h.edit(() => {}); S.plan("cross", {now: true}); await settle(h);
+    assert.equal(K.status(), null); assert.notEqual(missing(), found);
   } finally { globalThis.WaffleECO = engine; S.reset(); U.reset(); }
   console.log(passed + 1 + " refill tests passed");
 }, {exit: true});

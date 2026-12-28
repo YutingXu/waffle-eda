@@ -1172,7 +1172,7 @@ globalThis.WaffleConnectivityLive = (() => {
     // Nothing the islands read changed since the last pass published (the journal names no object since it, the
     // pours, the library, the project and its rules and the other documents read the same, the board's
     // list of objects is the same array (a document replaced whole brings another), no feature waits): its result stands. (A
-    // second reader of the same board, the ratsnest and the short check, or a pass the edit pipeline runs again,
+    // second reader of the same board, the ratsnest and the short check, or a pass that runs again,
     // takes it as it is instead of assembling every island again.)
     // (and the pours' contacts are what they were: their state can come to current, or leave it, with nothing
     // edited, as the modules they read load)
@@ -1511,7 +1511,7 @@ globalThis.WaffleConnectivityLive = (() => {
       try{step(deadline);}
       catch(error){span?.end("failed");throw error;}
     }
-    const continueProjection=()=>stage("airwires",key,(_current,deadline)=>run(projectAirwires,deadline),{short:true});
+    const continueProjection=()=>stage("view",key,(_current,deadline)=>run(projectAirwires,deadline),{short:true});
     function projectAirwires(deadline){
       const at=clock(),budget=Math.min(4,deadline?.timeRemaining()??4);
       let result=work.next();while(!result.done&&result.value!==NEXT_TASK&&clock()-at<budget)result=work.next();
@@ -1538,7 +1538,7 @@ globalThis.WaffleConnectivityLive = (() => {
       work.next();cost+=clock()-at;
       job=continueProjection();
     }
-    job=stage("connectivity",key,()=>run(beginProjection));
+    job=stage("base",key,()=>run(beginProjection));
     return {current:()=>job.current(),cancel};
   }
   // The copper of a short, as the last pass of this board read it: the entities of the short's island

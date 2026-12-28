@@ -125,6 +125,43 @@ require("../support/async-suite.cjs")(async()=>{
     assert.equal(await sent(()=>{recorded++;wanted=false;}),"AbortError","a caller that moved on is not answered");
     delete S.recordedVersion;
   }
+  // A drag moves objects before any edit does. An answer about the design as it was sent stands for a caller that keeps it for
+  // the drop (inDrag), and only for that one; the design is not read again during the drag, for nobody.
+  for (const inDrag of [true, undefined]) {
+    const h=host(), ask=()=>WaffleDesignWorker.run(h,"schematic-live",{},{inDrag});
+    let dragging=false;
+    h.drag=()=>dragging ? {before:{}} : null;
+    await ask();
+    messages.length=0;onRun=()=>{dragging=true;};
+    assert.equal(await stopped(ask()),inDrag ? null : "AbortError","an answer that comes in the drag");
+    assert.equal(await stopped(ask()),"AbortError","no request starts in a drag");
+    dragging=false;h.revision=()=>2;messages.length=0;
+    const seeding=stopped(ask());dragging=true;
+    assert.equal(await seeding,"AbortError","a drag that begins while the design is sent stops it");
+    assert.ok(!messages.some(m=>m.type==="run"));
+    dragging=false;messages.length=0;
+  }
+  // A caller that knows what its request reads (stands) decides alone: an edit of something else, or a drag, leaves the
+  // answer. A copy of the design that such an edit cut short is sent again.
+  {
+    const h=host(), heard=[];
+    let rev=1, reads=1, at;
+    h.revision=()=>rev;h.on=(name,fn)=>{if (name==="change") heard.push(fn);};
+    const change=()=>{rev++;for (const fn of heard) fn({});};
+    const ask=()=>{at=reads;return stopped(WaffleDesignWorker.run(h,"schematic-live",{},{stands:()=>reads===at}));};
+    await ask();
+    messages.length=0;onRun=change;
+    assert.equal(await ask(),null,"an edit of what it does not read");
+    assert.deepEqual(messages.map(m=>m.type),["run"],"asked once");
+    messages.length=0;onRun=()=>{h.drag=()=>({before:{}});};
+    assert.equal(await ask(),null,"a drag");
+    h.drag=undefined;messages.length=0;rev++;
+    const seeding=ask();change();
+    assert.equal(await seeding,null);
+    assert.equal(messages.filter(m=>m.type==="run").length,1);
+    onRun=()=>{reads++;change();};
+    assert.equal(await ask(),"AbortError","an edit of what it reads");
+  }
   // Lazy per-document query-warm: warms only the opened sheet/PCB, deduplicates revisits, cancels on switch/edit.
   {
     const listeners = new Map();

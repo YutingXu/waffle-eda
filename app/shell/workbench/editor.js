@@ -572,9 +572,9 @@
   function setFolderSaving(on){
     if(folderSaving===on)return;
     folderSaving=on;updateFolderProjectionHold();
-    if(on)releaseSavedWork=editPipeline?.holdFrom("pours");
+    if(on)releaseSavedWork=WaffleFollow.hold("derive",{owner:"save",reason:"the project folder is being written"});
     else if(releaseSavedWork){
-      editPipeline.suspend();releaseSavedWork();releaseSavedWork=null;
+      WaffleFollow.repaint();releaseSavedWork();releaseSavedWork=null;
     }
   }
   function leaveFolder(){fileSession.close?.();setFolderPending(false);setFolderSaving(false);}
@@ -651,7 +651,7 @@
     // Navigator highlights describe the compiled design on the revision that was selected.
     const clearNet=!!schematicNetHighlight&&source!=="pours";
     if(clearNet){highlight="";schematicNetHighlight=null;highlightSelectionVersion=-1;}
-    if(source==="pours")editPipeline?.suspend();else editPipeline?.supersede();
+    WaffleFollow.edit(source==="pours");
     if(!undoRecorded){
       UNDO||=globalThis.WaffleUndoStore;const store=journal();
       folderDerived=!!folder()&&!(persistDerived??source!=="pours");
@@ -676,7 +676,7 @@
     apart(refreshDefs,false,source!=="pours");followAsked=markAsked=true;
     apart(refreshEdited,!source||source==="undo");
     apart(dirtyState,folder()?folder().recordedDirty:markDirty);
-    editPipeline?.resume();announceChange(shown?SHOWN:{source,touched});
+    WaffleFollow.resume();announceChange(shown?SHOWN:{source,touched});
     if(clearNet)navEmit("highlight");
     trace?.commit(started,performance.now());
   }
@@ -825,7 +825,6 @@
   function afterWait(moved,run){const outer=keyboardAsked;keyboardAsked=moved;try{return run();}finally{keyboardAsked=outer;}}
   const focusCanvas=(moved=focusMoved)=>{if(!moved())canvas.focus();};
   function noteStart(){if(replaying)startedAt=replaying.order;else {startedAt=++commandsAsked;takeBack("view-3d");}}
-  const editPipeline=globalThis.WaffleEditPipeline?.create(globalThis.WaffleIdle,()=>viewportVisible);
   let rendererPref;
   function renderedBoard(pane){
     if(!pane.canvas?.isConnected||in3D(pane))return null;
@@ -884,8 +883,8 @@
   globalThis.WafflePower?.onChange?.(({visible})=>{
     if(visible===viewportVisible)return;
     viewportVisible=visible;
-    if(visible){syncLayerControl();redraw(true);editPipeline?.resume();renderComponents();if(inspectorHost.isDirty())inspect();}
-    else {takeBack("view-3d");editPipeline?.suspend();if(frame){cancelAnimationFrame(frame);frame=0;}}
+    if(visible){syncLayerControl();redraw(true);renderComponents();if(inspectorHost.isDirty())inspect();}
+    else {takeBack("view-3d");if(frame){cancelAnimationFrame(frame);frame=0;}}
   });
   function renderActive(trace){let route=chain;
     const renderedPane=trace&&activePane;
@@ -2534,7 +2533,7 @@
       held:replaying?.held??!!(drag?.before||drag?.sticky),focusMoved:watchFocus()};
     if(a==="view-3d"){
       const pane=activePane,board=doc();
-      Object.assign(wait,{pane,release:editPipeline?.holdIdle(250),current:()=>current()&&pane===activePane&&board===doc()&&viewportVisible});
+      Object.assign(wait,{pane,release:holdFor3D(250),current:()=>current()&&pane===activePane&&board===doc()&&viewportVisible});
     }
     lazyWaiting.set(a,wait);info("Loading…");
     const take=()=>{
@@ -3576,6 +3575,7 @@
   const boardStep=v=>in3D(activePane)?Waffle3D.boardStep(v,activePane.stage):view.boardStep(v);
   function boardTurn(deg){const [a,b]=boardStep([1,0]),[c,d]=boardStep([0,1]);return a*d-b*c<0?-deg:deg;}
   let load3DBusy=false;
+  const holdFor3D=limit=>WaffleFollow.hold("idle",{owner:"3d",reason:"the 3D view is opening or its camera moves",limit});
   function load3D(then){
     const L=globalThis.WaffleLazy;
     if(L?.has("Waffle3D")){then();return;}
@@ -3589,7 +3589,7 @@
     const p=activePane,owner=project,ownerFolder=folder();
     const paneDoc=()=>project!==owner?null:p===activePane?doc():panes.includes(p)?docById(p.docId):null;
     return {doc:doc(),defs,defsOf:()=>defs,project:owner,stage:p.stage||$("canvas-stage"),info,revision:()=>revision,document:()=>paneDoc()||null,currentProject:()=>project,units:unit,
-      alive:()=>panes.includes(p)&&project===owner,holdIdle:editPipeline?.holdIdle,view2d:()=>p.view?.camera(),folder:()=>project===owner?folder():ownerFolder,activate:()=>{if(p!==activePane&&panes.includes(p))activatePane(p);},closed:()=>draw(),exportFile:WaffleIO.exportFile,
+      alive:()=>panes.includes(p)&&project===owner,holdIdle:holdFor3D,view2d:()=>p.view?.camera(),folder:()=>project===owner?folder():ownerFolder,activate:()=>{if(p!==activePane&&panes.includes(p))activatePane(p);},closed:()=>draw(),exportFile:WaffleIO.exportFile,
       edit:(fn,label,touched)=>{if(p!==activePane&&panes.includes(p))activatePane(p);return edit(fn,label,touched);},
       readOnly:()=>{if(p!==activePane&&panes.includes(p))activatePane(p);return readOnly();},
       only2D,refused,boardTurn,drag:drag3D,
@@ -4134,7 +4134,6 @@
     // project's fields. Pass the function itself, so that it names the documents the edit leaves. library: the
     // library as a whole (true, the default), the definitions the edit changed (a list), or none (false).
     touchedAll:(library=true)=>[...project.documents.map(d=>({doc:d,items:d.items,fields:true})),{library},{fields:true}],
-    stageEdit:editPipeline?.stage,holdEditFrom:editPipeline?.holdFrom,
     // {frame:true}: the listener shows something and need not run in the task that changed it (frameEmit).
     on(t,f,o){const all=o?.frame?frameListeners:navListeners;if(!all.has(t))all.set(t,new Set());all.get(t).add(f);return ()=>all.get(t).delete(f);},
     // Edits only: the "change" of an edit, without those that show a project (announceChange).
@@ -4216,7 +4215,7 @@
     // Paste Special / rubber stamp (paste-special.js): the clipboard and a ready paste plan on the cursor.
     clipboard:()=>clipboard,placePlan,activeLayer:()=>layer,copperLayers:()=>currentLayers(),pointer:()=>pointer,amend,inspect
   };
-  globalThis.WaffleNavHost=navHost;
+  globalThis.WaffleNavHost=navHost;WaffleFollowHost.attach(navHost);
   globalThis.__waffleCopyNativeDocuments=rows=>{
     const owner=PS.capture(navHost);
     const current=()=>{if(!owner())throw new DOMException("The project changed.","AbortError");};

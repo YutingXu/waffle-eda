@@ -141,7 +141,7 @@ function run(label, project, {seed, steps}) {
       assert.fail(label + " seed " + seed + " step " + step + " (" + kind + ", online " + res.mode + (res.why ? " " + res.why : "") + "): online DRC differs from a full check\n  missing " +
         (want.filter(x => !h.has(x)).slice(0, 2).join("\n          ") || "-") + "\n  extra   " + (have.filter(x => !w.has(x)).slice(0, 2).join("\n          ") || "-"));
     }
-    // (changed() records an edit the journal has not read yet, as the check scheduler does before a run.)
+    // (changed() records an edit the journal has not read yet, as WaffleFollow does before a run.)
     const pch = J.changed(doc, S.since());
     t = clock();
     const it = S.steps(doc, defs, rules, {project: ed.project, journal: J, seq: pch.seq, key: versionKey(v), board: boardOf(doc, pch.seq)});

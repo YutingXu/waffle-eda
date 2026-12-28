@@ -5,6 +5,7 @@
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const {pathToFileURL} = require("node:url");
+const {watch} = require("../support/follow.cjs");
 
 async function propertyEdits(browser) {
   const page = await browser.newPage({viewport: {width: 1280, height: 880}, reducedMotion: "reduce"});
@@ -142,14 +143,9 @@ async function oneChange(browser) {
   page.on("pageerror", err => errors.push(err.message));
   await page.addInitScript(() => {
     localStorage.setItem("atrium.prefs", JSON.stringify({format: "atrium-prefs", version: 1, values: {"general.efficiency": "never", "general.startPage": "never"}}));
-    // Every client of the checks' scheduler (the DRC and the pours among them) is counted where it starts a run.
-    const told = globalThis.__told = {runs: [], changes: []};
-    let checks;
-    Object.defineProperty(globalThis, "WaffleChecks", {configurable: true, get: () => checks, set(real) {
-      const client = def => real.scheduler.client({...def, start(...a) { told.runs.push(def.id); return def.start.apply(this, a); }});
-      checks = Object.create(real, {scheduler: {value: Object.create(real.scheduler, {client: {value: client}})}});
-    }});
+    globalThis.__changes = [];
   });
+  await page.addInitScript(watch);
   const act = name => page.evaluate(name => { WaffleNavHost.act(name); }, name);
   const fill = async (label, value) => { const f = page.locator(`#inspector [aria-label="${label}"]:visible`).first(); await f.fill(value); await f.press("Enter"); };
   const list = async (column, value) => {
@@ -197,7 +193,7 @@ async function oneChange(browser) {
     await page.waitForFunction(() => globalThis.WaffleNavHost?.project?.());
     await page.evaluate(async () => {
       await WaffleLazy.need(["WafflePolygonPour", "WafflePCBDrawUI", "WafflePCBEdit", "WafflePCBSelectionInspector", "WaffleDRCView", "WaffleRules", "WafflePCBList", "WaffleAltiumKeys", "WaffleContextMenu", "WaffleFindReplace", "WaffleViaStack"]);
-      WaffleNavHost.on("change", detail => { __told.changes.push(detail?.source || "edit"); });
+      WaffleNavHost.on("change", detail => { __changes.push(detail?.source || "edit"); });
       const h = WaffleNavHost, R = WaffleParts.catalogue.find(d => d.id === "std-r"), p = Waffle.project("One change", [R]), d = p.documents.find(x => x.kind === "pcb");
       const part = (ref, x, y, a, b) => ({id: ref, kind: "part", def: R.id, ref, value: "1k", x, y, pinNets: {1: a, 2: b}});
       d.outline = [[0, 0], [60, 0], [60, 40], [0, 40]];
@@ -207,10 +203,10 @@ async function oneChange(browser) {
         {id: "pour", kind: "polygon", layer: "Top", net: "GND", points: [[2, 2], [58, 2], [58, 38], [2, 38]], clearance: .2}];
       globalThis.__board = p;
     });
-    const quiet = async () => { for (let last = "", same = 0, k = 0; k < 100 && same < 6; k++) { await page.waitForTimeout(80); const now = await page.evaluate(() => JSON.stringify([__told, WaffleChecks.scheduler.running()])); same = now === last ? same + 1 : 0; last = now; } };
+    const quiet = async () => { for (let last = "", same = 0, k = 0; k < 100 && same < 6; k++) { await page.waitForTimeout(80); const now = await page.evaluate(() => JSON.stringify([__work.runs, __changes, WaffleFollow.running()])); same = now === last ? same + 1 : 0; last = now; } };
     const board = () => page.evaluate(() => JSON.stringify(WaffleNavHost.doc().items));
     const depth = () => page.evaluate(() => WaffleNavHost.undoSteps().history.length);
-    const reset = () => page.evaluate(() => { __told.runs = []; __told.changes = []; });
+    const reset = () => page.evaluate(() => { __work.runs.length = 0; __changes = []; });
     for (const [name, [ids, run]] of Object.entries(EDITS)) {
       await page.evaluate(async () => {
         const h = WaffleNavHost, p = structuredClone(__board); await h.openProject(p); await h.selectDocument(p.documents.find(d => d.kind === "pcb").id);
@@ -219,7 +215,7 @@ async function oneChange(browser) {
       await page.evaluate(ids => { const h = WaffleNavHost; h.select(ids); h.inspect(); h.flushChrome?.(); }, ids); await quiet();
       const before = await board(), steps = await depth();
       await reset(); await run(); await quiet();
-      const told = await page.evaluate(() => structuredClone(__told)), after = await board(), added = await depth() - steps;
+      const told = await page.evaluate(() => ({runs: [...__work.runs], changes: [...__changes]})), after = await board(), added = await depth() - steps;
       await act("undo"); await quiet();
       const count = (list, what) => list.filter(x => x === what).length, refills = count(told.changes, "pours"), edits = told.changes.length - refills, checks = count(told.runs, "drc");
       const wrong = [after === before && "nothing changed", added !== 1 && added + " undo steps", edits !== 1 && edits + " announcements", refills > 1 && refills + " refills",

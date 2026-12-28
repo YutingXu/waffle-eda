@@ -352,7 +352,7 @@ globalThis.WaffleMessages = (() => {
     state.failedCheck = {
       host:h, project:h.project?.() || null, doc:h.doc?.() || null,
       rev:h.authoredRevision?.() ?? h.revision?.() ?? null,
-      wasUnavailable:state.detail === "DRC" && K()?.status() === "DRC unavailable"
+      wasUnavailable:state.detail === "DRC" && K()?.status("drc") === "DRC unavailable"
     };
     listenHost();
   }
@@ -363,7 +363,7 @@ globalThis.WaffleMessages = (() => {
     const stale = !h || h !== fc.host || (h.project?.() || null) !== fc.project || (h.doc?.() || null) !== fc.doc ||
       (h.authoredRevision?.() ?? h.revision?.() ?? null) !== fc.rev;
     const recovered = fromCheckEvent && fc.wasUnavailable && state.detail === "DRC" &&
-      K().status() === null && !globalThis.WaffleStartPage?.isOpen?.();
+      K().status("drc") === null && !globalThis.WaffleStartPage?.isOpen?.();
     if (!stale && !recovered) return false;
     state.failedCheck = null;
     state.status = state.detail === "DRC" ? STALE_DRC_STATUS : null;
@@ -792,7 +792,7 @@ globalThis.WaffleMessages = (() => {
     if (motion) motion.layout(ui.tbody, ":scope > tr[data-motion-key]", row => row.dataset.motionKey, paint, {viewport:ui.grid});
     else paint();
     const shown = visible.length === list.length ? "" : " · " + visible.length + " shown";
-    ui.summary.textContent = status || (list.length ? all.text + shown : "");
+    ui.summary.textContent = [(!status || problems && !busy) && list.length ? all.text + shown : "", status].filter(Boolean).join(" · ");
     syncActions();
     const sig = [state.view, ui.context.textContent, ui.rerun.hidden, ui.rerun.textContent, ui.options.hidden, ui.extra.textContent, ui.clearButton.hidden,
       ...CLASSES.map(c => all.counts[c])].join("\u0001");
@@ -847,10 +847,10 @@ globalThis.WaffleMessages = (() => {
   function displayedStatus() {
     syncFailedStatus();
     if (state.view !== "problems") {
-      if (state.detail === "DRC" && state.status === STALE_DRC_STATUS && K()?.status() === "Checking…") return "Checking…";
+      if (state.detail === "DRC" && state.status === STALE_DRC_STATUS && K()?.status("drc") === "Checking…") return "Checking…";
       return state.status;
     }
-    return state.domain !== "schematic" && !state.fab ? K()?.status() || null : null;
+    return state.fab ? null : K()?.status(state.domain) || null; // (a failure stands beside the count: render())
   }
   function paintRows(force) {
     if (!panel || !ui?.rows) return;

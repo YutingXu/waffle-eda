@@ -6,6 +6,7 @@
 if (!globalThis.process?.versions?.node) return; // Worker threads are unavailable in the JSC test shim.
 
 const assert = require("node:assert/strict");
+require("../support/follow.cjs").page({runs: true});
 const {Worker} = require("node:worker_threads");
 const {readFileSync} = require("node:fs");
 const {resolve} = require("node:path");

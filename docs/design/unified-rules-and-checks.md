@@ -389,8 +389,11 @@ Old exports are then generated from the new shape. `run_drc` output stays byte-c
 
 ### 2.3 Scheduling: one scheduler, incremental first
 
-Today two schedulers exist, the online DRC in `drc-view.js` and the insights runner in `insights-ui.js`.
-ERC has none and runs only on Compile. Replace them with one:
+One service, `WaffleFollow` (`app/kernel/jobs/follow.js`), decides what runs after an edit and when. Each live check
+is a client of it (`drc`, `drc-shorts`, `pour-drc`, `erc`, `insights`, `cross`): it says which documents it is for, the
+version of what it reads, and when it is due. An edit that leaves that version as it was starts no check and stops none.
+A check that failed is a state, which the status and Problems show. The plan it was made
+to (the dirty sets are each check's own):
 
 1. **Trigger.** An edit commits, or a rule, signal or tag changes. The journal `seq` advances. Nothing runs
    while documents are unchanged. This is the same contract as today.
@@ -565,7 +568,7 @@ test, never by a comment.
 
 **Idle, and the Efficiency-mode heavy pass.** In Efficiency mode an insights pass skips the cached heavy checks
 (necks, return paths, pairs, crosstalk); the ones an edit concerned are *owed* (`AtriumInsights` state `owed`),
-and the scheduler queues one heavy pass 8 s after the plan only when the client `owes(doc)` work. It clears the
+and `WaffleFollow` queues one heavy pass 8 s after the plan only when the client `owes(doc)` work. It clears the
 timer when a pass ends with nothing owed. In 0.8.1 the heavy pass ran after every plan, and each of its idle
 slices restarted it (`restart` was passed on to the continuation), so on the benchmark board it never finished:
 about 95 starts a second at 99 % of one core, and the same on a 10k-item schematic sheet. `insights-incremental.cjs`

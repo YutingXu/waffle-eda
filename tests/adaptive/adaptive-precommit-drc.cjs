@@ -17,6 +17,7 @@ for (const m of [
   require(appFile(m + ".js"));
 }
 require("../../app/shared/adaptive/adaptive-stats.js");
+require("../../app/kernel/jobs/follow.js"); // (without a driver nothing runs by itself)
 require("../../app/kernel/runtime/adaptive.js");
 require("../../app/shell/workbench/adaptive-sensors.js");
 
@@ -332,15 +333,7 @@ async function withIntegrationEnv(fn) {
     publish(docId, source, list, adapter, opts) {
       publishedToChecks.push({docId, source, count: list?.length || 0, opts});
     },
-    clear() {},
-    scheduler: {
-      client() {},
-      plan() {},
-      cancel() {},
-      queue() {},
-      pending: () => false,
-      running: () => false
-    }
+    clear() {}
   };
 
   const fixture = makePcbFixture();
@@ -575,8 +568,7 @@ test("8. lazy binding on waffle-adaptive-sensors-ready works when sensors load a
   globalThis.removeEventListener = (t, fn) => globalEmitter.removeEventListener(t, fn);
   globalThis.WafflePower = {idle: () => false, efficient: () => false, onChange: () => () => {}};
   globalThis.WaffleChecks = {
-    attach() {}, publish() {}, clear() {},
-    scheduler: {client() {}, plan() {}, cancel() {}, queue() {}, pending: () => false, running: () => false}
+    attach() {}, publish() {}, clear() {}
   };
 
   try {
@@ -1150,8 +1142,7 @@ test("19. move-end firing BEFORE adaptive-sensors (Escape cancel order) records 
   Sensors.setClock(clock);
   globalThis.WafflePower = {idle: () => false, efficient: () => false, onChange: () => () => {}};
   globalThis.WaffleChecks = {
-    attach() {}, publish() {}, clear() {},
-    scheduler: {client() {}, plan() {}, cancel() {}, queue() {}, pending: () => false, running: () => false}
+    attach() {}, publish() {}, clear() {}
   };
 
   const fixture = makePcbFixture();

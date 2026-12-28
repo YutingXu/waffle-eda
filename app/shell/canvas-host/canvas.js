@@ -1787,7 +1787,7 @@ globalThis.WaffleCanvas = (() => {
         return connectivity?.doc===doc?connectivity.result:null;
       }
       const slow=connectivity?.doc===doc?connectivity.cost>12:doc.items.length>6000;
-      const stage=globalThis.WaffleNavHost?.stageEdit;
+      const stage=globalThis.WaffleNavHost&&WaffleFollow.stage;
       if(!repaint||!stage&&(!slow||typeof setTimeout!=="function"))return boardConnectivity(doc,defs);
       // The sliced pass (connectivity-live.js) is still loading: wait for it, as for the pours' contacts,
       // rather than read the whole board in one task, and draw again once it is there.
@@ -1808,7 +1808,7 @@ globalThis.WaffleCanvas = (() => {
           if(use){boardConnectivity(doc,cache.defs);repaint();}
         };
         if(stage)request.job=globalThis.WaffleConnectivityLive?.deferAirwires?.(doc,cache.defs,globalThis.WaffleJournal,stage,canvas,ready,
-          (result,cost,now)=>{deferred=null;saveConnectivity(doc,rev,result,cost);if(!now)repaint();},4,connectivityOptions(doc))||stage("airwires",canvas,run);
+          (result,cost,now)=>{deferred=null;saveConnectivity(doc,rev,result,cost);if(!now)repaint();},4,connectivityOptions(doc))||stage("view",canvas,run);
         else{const timer=setTimeout(run,30);request.job={current:()=>deferred===request,cancel:()=>clearTimeout(timer)};}
       }
       return connectivity?.doc===doc?connectivity.result:null;

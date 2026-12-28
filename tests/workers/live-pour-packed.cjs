@@ -8,6 +8,7 @@
 // short journal a row that left it and is still read fails the suite.
 // Run: node tests/workers/live-pour-packed.cjs [--quick] [--only <board>] [--against <tree>]   (--quick: no downloaded boards)
 const assert = require("node:assert/strict");
+require("../support/follow.cjs").page({runs: true});
 const fs = require("node:fs"), path = require("node:path");
 const oracle = require("../support/pour-oracle.cjs");
 const {appFile} = require("../support/app-source-paths.cjs");
