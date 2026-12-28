@@ -173,6 +173,21 @@ function cases(page) {
         for (const name of named) await target.getByRole("button", {name, exact:true}).click();
         assert.ok(await accept.isEnabled(), `“${said}” does not lead to Annotate`);
         assert.doesNotMatch(await target.locator(".ui-status-text").textContent(), /unannotated|duplicated/);
+        await target.getByRole("button", {name:"Close", exact:true}).click();
+        // Duplicates on a sheet that is off: nothing in the list is locked, so the reason is the sheet.
+        await demo();
+        await page.evaluate(async () => {
+          await WaffleNavHost.selectDocument(WaffleNavHost.project().documents.find(doc => doc.kind === "schematic").id);
+          const host = WaffleNavHost, part = host.doc().items.find(item => item.kind === "part"), sheet = Waffle.sheet("schematic", "Power");
+          for (const x of [0, 30]) sheet.items.push({...structuredClone(part), id:Waffle.id(), link:Waffle.id(), ref:"R90", x, y:0});
+          host.edit(() => { host.project().documents.push(sheet); });
+        });
+        await runLoaded("annotate");
+        await target.getByLabel("Annotate Power", {exact:true}).uncheck();
+        assert.match(await target.locator(".ui-status-text").textContent(), /duplicates are on sheets or parts left out/);
+        await target.getByRole("button", {name:"All off", exact:true}).click();
+        assert.equal(await target.locator(".ui-status-text").textContent(), await target.locator(".ann-changes-table .ui-empty").textContent());
+        await target.getByRole("button", {name:"All on", exact:true}).click();
       },
       finish:demo,
     },

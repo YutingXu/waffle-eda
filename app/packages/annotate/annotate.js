@@ -437,6 +437,7 @@ globalThis.WaffleAnnotate=(()=>{
     const dialog=WaffleShell.dialog({title:"Annotate schematics",size:"large",labelWidth:120,body:[split],actions,initialFocus:order.querySelector("select")});
     const say=text=>dialog.update({status:text});
 
+    const NO_ROWS="No parts in the selected sheets and scope.";
     let result=null,job=null,known=ctx.revision?.(),counts="";
     const stale=()=>ctx.isCurrent?.()===false;
     // Undo or edits elsewhere change the project behind the dialog.
@@ -447,9 +448,11 @@ globalThis.WaffleAnnotate=(()=>{
     // The footer status shows the counts, or why there is nothing to accept and what makes work; a message about the
     // last step takes its place until the next refresh.
     function nothingToDo(pendingCount){
-      if(!result.rows.length)return "There are no parts to annotate.";
-      const twice=result.duplicates.length,free=result.rows.some(r=>r.duplicate&&!r.locked);
-      if(!pendingCount&&!free)return twice||result.rows.some(r=>pending(r.proposed))?"The parts to renumber are locked. Clear a lock to change them.":"Every part is numbered. There is nothing to change.";
+      if(!result.rows.length)return NO_ROWS;
+      // The duplicates of the whole project, and the listed parts among them; those left are on sheets or parts out of the run.
+      const twice=result.duplicates.length,wrong=result.rows.filter(r=>r.duplicate||pending(r.proposed)),free=wrong.some(r=>r.duplicate&&!r.locked);
+      if(!pendingCount&&!free)return wrong.length?"The parts to renumber are locked. Clear a lock to change them.":
+        twice?"The duplicates are on sheets or parts left out. Include them under Sheets to annotate.":"Every part in the list is numbered. There is nothing to change.";
       return [pendingCount&&pendingCount+" unannotated",twice&&twice+" duplicated"].filter(Boolean).join(" · ")+". Press "+(free?"Reset duplicates, then ":"")+"Update change list.";
     }
     function refresh(action,text=""){
@@ -474,7 +477,7 @@ globalThis.WaffleAnnotate=(()=>{
         tr.append(...cells);frag.append(tr);
       }
       body.replaceChildren(frag);
-      if(!result.rows.length){const tr=node("tr"),td=node("td");td.colSpan=4;td.append(K.empty({text:"No parts in the selected sheets and scope."}));tr.append(td);body.append(tr);}
+      if(!result.rows.length){const tr=node("tr"),td=node("td");td.colSpan=4;td.append(K.empty({text:NO_ROWS}));tr.append(td);body.append(tr);}
       const pendingCount=result.rows.filter(r=>!r.locked&&pending(r.proposed)).length;
       const lockCount=result.rows.filter(r=>r.locked).length;
       counts=plural(result.rows.length, "part")+" · "+result.changes.length+" to change"+(lockCount?" · "+lockCount+" locked":"")+
