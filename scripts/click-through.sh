@@ -42,12 +42,31 @@ gpuflag=--disable-gpu; [[ ${RENDERER:-} == gpu ]] && gpuflag=--ignore-gpu-blockl
 wall=${CLICK_WALL_TIMEOUT:-300}
 cold_real=(save save-all save-as save-project-zip export-netlist-kicad export-netlist-protel export-netlist-csv export-idx-baseline export-idf
   messages navigator-panel library-panel find-similar start-page)
+timeout_bin=${commands[timeout]:-${commands[gtimeout]:-}}
+for t in /opt/homebrew/bin/gtimeout /usr/local/bin/gtimeout; do
+  [[ -z $timeout_bin && -x $t ]] && timeout_bin=$t
+done
 capture() {
   local label=$1 output=$2
   shift 2
-  local trace="$output.chrome.log" began=$SECONDS
-  timeout -k 5 "$wall" "$@" > "$output" 2> "$trace"
-  local rc=$?
+  local trace="$output.chrome.log" began=$SECONDS rc
+  if [[ -n $timeout_bin ]]; then
+    "$timeout_bin" -k 5 "$wall" "$@" > "$output" 2> "$trace"
+    rc=$?
+  else
+    python3 -c 'import subprocess,sys
+p=subprocess.Popen(sys.argv[2:])
+try:
+  rc=p.wait(timeout=float(sys.argv[1]))
+except subprocess.TimeoutExpired:
+  p.terminate()
+  try: p.wait(timeout=5)
+  except subprocess.TimeoutExpired:
+    p.kill(); p.wait()
+  sys.exit(124)
+sys.exit(128 - rc if rc < 0 else rc)' "$wall" "$@" > "$output" 2> "$trace"
+    rc=$?
+  fi
   if (( rc != 0 )); then
     if (( rc == 124 || rc == 137 )); then
       print -u2 -- "$label reached the ${wall}s Chromium wall-clock deadline"
