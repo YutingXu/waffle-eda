@@ -54,6 +54,8 @@ def verified_model(data, materialize):
 
 def _model_slots(project):
     owners = list(project["documents"])
+    for doc in project["documents"]:
+        owners.extend(doc.get("items") or [])
     for group in (project, *(project.get("layoutBlocks") or [])):
         for definition in group.get("library", []):
             owners.extend((definition, definition.get("footprint") or {}, *(definition.get("footprints") or [])))

@@ -9,10 +9,7 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../../
 // symbol's or footprint's, or a Height parameter). An estimate from the package name is not a height here.
 globalThis.WafflePartBody = (() => {
   function parseLength(v) {
-    if (typeof v === "number") return v > 0 && v < 1000 ? v : null;
-    const m = /^\s*([0-9]*\.?[0-9]+)\s*(mm|mil|mils|in|inch|")?\s*$/i.exec(String(v ?? ""));
-    if (!m) return null;
-    const n = +m[1], u = (m[2] || "mm").toLowerCase(), mm = u === "mm" ? n : u.startsWith("mil") ? n * 0.0254 : n * 25.4;
+    const mm = typeof v === "number" ? v : globalThis.Waffle?.units?.parse?.(v, "mm");
     return mm > 0 && mm < 1000 ? mm : null;
   }
   const HEIGHT_KEYS = ["HEIGHT", "COMPONENT HEIGHT", "BODY HEIGHT", "MAX HEIGHT", "3D HEIGHT", "PACKAGE HEIGHT"];
@@ -33,10 +30,17 @@ globalThis.WafflePartBody = (() => {
     const def = globalThis.WafflePCBAppearance?.readDefinition(defs, i.def, doc, i) ?? defs.get(i.def), fp = footprint(def);
     if (!fp) return null;
     const {altDef, item} = modelPart(project, doc, i, defs, variant), altFp = altDef ? footprint(altDef) : null, own = !altDef && !!i.bodies3d?.length;
-    const records = altDef ? altFp?.bodies3d : own ? i.bodies3d : fp.bodies3d, defM3 = altDef ? altDef.model3d || altFp?.model3d || null : def.model3d || fp.model3d;
+    const ownM3 = (d, f) => (!d?.footprint || f === d.footprint ? d?.model3d : null) || f?.model3d || null;
+    const records = altDef ? altFp?.bodies3d : own ? i.bodies3d : fp.bodies3d, defM3 = altDef ? ownM3(altDef, altFp) : ownM3(def, fp);
     const mDef = altDef || def;
     return {def, fp, item, altDef, altFp, mDef, records: records?.length ? records : null, own,
       owners: altDef ? [altFp] : own ? [doc, fp] : [fp], defM3, m3: records?.length ? null : W.pcbMirror.modelOn(item, mDef, defM3, defs)};
+  }
+  // Normalized iterable list of resolved 3D model entries for a bodySource (0 or 1 today; multi-model ready for PR #941).
+  function resolvedModels(source) {
+    if (!source) return [];
+    if (Array.isArray(source.models3d) && source.models3d.length) return source.models3d.filter(Boolean);
+    return source.m3 ? [source.m3] : [];
   }
   // The STEP file a body record names, in its owners' catalogues ([Map id -> asset]): {asset, at: which of them}, or null.
   // An entry that shares a file (assetId) which is not there gives {named}, the entry.
@@ -54,8 +58,8 @@ globalThis.WafflePartBody = (() => {
     const made = new Map();
     return owner => { if (!made.has(owner)) made.set(owner, new Map((owner?.bodyModels || []).map(a => [a.id, a]))); return made.get(owner); };
   }
-  // The STEP text of a part's model: inline, or stored once in project.blobs (format 1.4) by its SHA-256.
-  const modelText = (project, m3) => [m3?.stepText, project?.blobs?.[m3?.sha256]?.stepText].find(t => typeof t === "string") ?? null;
+  // The STEP text of a part's model: inline, in project.blobs (format 1.4), or via WaffleLibraryStore.
+  const modelText = (project, m3) => [m3?.stepText, project?.blobs?.[m3?.sha256]?.stepText, globalThis.WaffleLibraryStore?.stepTextOf?.(project, m3)].find(t => typeof t === "string") ?? null;
   // A STEP model is read at its own size, whatever scale the footprint gives it.
   const isScaled = m3 => m3.scale != null && [].concat(m3.scale).some(s => Math.abs(+s - 1) > 1e-9);
   // The stored object that holds a part's model as the scene reads it: its text, or the packed bytes of a file that is not UTF-8.
@@ -164,5 +168,5 @@ globalThis.WafflePartBody = (() => {
     for (const [reason, parts] of missed) skip("Height is not checked in full", parts, reason);
   }
 
-  return Object.freeze({parseLength, paramHeight, bodySource, bodyAsset, catalogues, modelText, fileHolder, isEmpty, isScaled, extent, heights, drc, partlyRead, UNREAD, PARTLY, UNDRAWN, NO_BODY, SCALED});
+  return Object.freeze({parseLength, paramHeight, bodySource, resolvedModels, bodyAsset, catalogues, modelText, fileHolder, isEmpty, isScaled, extent, heights, drc, partlyRead, UNREAD, PARTLY, UNDRAWN, NO_BODY, SCALED});
 })();

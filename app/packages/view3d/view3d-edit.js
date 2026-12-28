@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
+if (!globalThis.WaffleBodyModels && typeof require === "function") require("../../kernel/model/body-models.js");
 // 3D part editing and STEP face snapping (lazy-loaded on first use by view3d.js).
 //
 // Features:
@@ -161,32 +162,46 @@ globalThis.WaffleView3DEdit = (() => {
 
   // ------------------------------------------------------------------ model 3D offset helpers
   const NO_STANDOFF = "A standoff needs a 3D model or STEP body; a generated box sits flush on the board.";
-  function hasAdjustable3DModel(part, def) {
-    return !!(part?.model3d || def?.model3d || def?.footprint?.model3d || part?.bodies3d?.length || def?.footprint?.bodies3d?.length);
+  const fpOf = (def, part) => G.Waffle.resolveFootprint ? G.Waffle.resolveFootprint(def, part) : def?.footprint;
+  const defModel3d = (def, part) => {
+    const fp = fpOf(def, part);
+    return (!def?.footprint || fp === def.footprint ? def?.model3d : null) || fp?.model3d || null;
+  };
+  function partBodyInfo(part, def, defs) {
+    if (G.WafflePartBody?.bodySource && part) {
+      const map = defs || (def && part.def ? new Map([[part.def, def]]) : null);
+      const src = map ? G.WafflePartBody.bodySource(null, null, part, map) : null;
+      if (src) return src;
+    }
+    const fp = fpOf(def, part), records = part?.bodies3d?.length ? part.bodies3d : fp?.bodies3d?.length ? fp.bodies3d : null;
+    const defM3 = defModel3d(def, part);
+    return {def, fp, records, defM3, m3: records ? null : G.Waffle.pcbMirror.modelOn(part, def, defM3, defs)};
+  }
+  function hasAdjustable3DModel(part, def, defs) {
+    const src = partBodyInfo(part, def, defs);
+    return !!(part?.model3d || src.defM3 || src.records?.length);
   }
 
-  const bodySideSign = (part, body) => (body?.side === "Bottom") !== G.Waffle.pcbMirror.bodyFlipped(part, body) ? -1 : 1;
+  const bodySideSign = (part, body) => G.Waffle.pcbMirror.bodyOn(part, body)?.side === "Bottom" ? -1 : 1;
 
-  const defModel3d = def => def?.model3d || def?.footprint?.model3d || null;
   // The model a part is drawn with: none when it has bodies, which step-export.js draws instead.
-  const resolvedModel3d = (part, def, defs) => part.bodies3d?.length || def?.footprint?.bodies3d?.length ? null
-    : G.Waffle.pcbMirror.modelOn(part, def, defModel3d(def), defs);
+  const resolvedModel3d = (part, def, defs) => partBodyInfo(part, def, defs).m3;
 
   // Clone a component's inherited model3d or bodies3d onto the instance so edits affect only that instance.
   // For Format 2 native STEP models (owned by def.id), keep only transform overrides on part.model3d so
   // step-export.js preserves def.id ownership for folder.readModel verification.
   function ensureOwnModel3d(part, def, defs) {
-    const src = defModel3d(def), m3 = resolvedModel3d(part, def, defs);
+    const src = partBodyInfo(part, def, defs), base = src.defM3, m3 = src.m3;
     if (!m3) return null;
     const offset = Array.isArray(m3.offset) ? m3.offset.slice(0, 3).map(v => +v || 0) : [0, 0, 0];
     const rotation = Array.isArray(m3.rotation) ? m3.rotation.slice(0, 3).map(v => +v || 0) : [0, 0, 0];
-    part.model3d = {...(part.model3d || (src.model && !src.stepText && !src.zlib ? null : src)), offset, rotation, placed: m3.placed};
+    part.model3d = {...(part.model3d || (base?.model && !base.stepText && !base.zlib ? null : base)), offset, rotation, placed: m3.placed};
     if (m3.placed == null) delete part.model3d.placed;
     return part.model3d;
   }
 
   function ensureOwnBodies3d(doc, part, def, state) {
-    const fp = def?.footprint;
+    const fp = fpOf(def, part);
     if (!part.bodies3d?.length) {
       if (!fp?.bodies3d?.length) return null;
       part.bodies3d = fp.bodies3d.map(b => ({
@@ -194,21 +209,11 @@ globalThis.WaffleView3DEdit = (() => {
         at: Array.isArray(b.at) ? b.at.slice() : [0, 0],
         rotation: Array.isArray(b.rotation) ? b.rotation.slice() : [0, 0, 0]
       }));
-      // Copy only inline STEP body assets onto doc.bodyModels; leave Format 2 native assets (asset.model)
-      // on fp.bodyModels so def.id remains their verified owner in folder.readModel.
-      if (fp.bodyModels?.length) {
-        const inlineAssets = fp.bodyModels.filter(a => a && (a.zlib || a.stepText));
-        if (inlineAssets.length) {
-          doc.bodyModels ||= [];
-          const have = new Set(doc.bodyModels.map(a => a.id));
-          for (const asset of inlineAssets) {
-            if (!have.has(asset.id)) {
-              doc.bodyModels.push({...asset});
-              have.add(asset.id);
-              if (state) state.bodyModelsChanged = true;
-            }
-          }
-        }
+      // Copy only inline STEP body assets onto doc.bodyModels via WaffleBodyModels.add (preserving collision-safe
+      // ID renaming and assetId ordering); leave Format 2 native assets (asset.model) on fp.bodyModels so def.id
+      // remains their verified owner in folder.readModel.
+      if (fp.bodyModels?.length && G.WaffleBodyModels?.add(doc, [part], fp, {inlineOnly: true})) {
+        if (state) state.bodyModelsChanged = true;
       }
     } else {
       part.bodies3d = part.bodies3d.map(b => ({
@@ -220,19 +225,19 @@ globalThis.WaffleView3DEdit = (() => {
     return part.bodies3d;
   }
 
-  function readPartStandoff(part, def) {
-    const m3 = resolvedModel3d(part, def);
-    if (m3) return +m3.offset?.[2] || 0;
-    const bodies = part?.bodies3d?.length ? part.bodies3d : def?.footprint?.bodies3d;
+  function readPartStandoff(part, def, defs) {
+    const src = partBodyInfo(part, def, defs);
+    if (src.m3) return +src.m3.offset?.[2] || 0;
+    const bodies = src.records;
     const stepBody = bodies?.find(b => b.type === "step") || bodies?.[0];
     if (stepBody) return +stepBody.dz || 0;
     return null;
   }
 
   // Whether setting the standoff to z (applyLocalZDelta, absolute) would leave the part as it is.
-  function standsAt(part, def, z) {
-    const m3 = resolvedModel3d(part, def), bodies = part.bodies3d?.length ? part.bodies3d : def?.footprint?.bodies3d || [];
-    return (m3 ? [m3.offset?.[2]] : bodies.map(b => b.type === "step" ? b.dz : b.minZ)).every(at => nm(+at || 0) === z);
+  function standsAt(part, def, z, defs) {
+    const src = partBodyInfo(part, def, defs), bodies = src.records || [];
+    return (src.m3 ? [src.m3.offset?.[2]] : bodies.map(b => b.type === "step" ? b.dz : b.minZ)).every(at => nm(+at || 0) === z);
   }
 
   function applyLocalZDelta(doc, part, defs, dzWorld, opts = {}) {
@@ -282,10 +287,10 @@ globalThis.WaffleView3DEdit = (() => {
     if (!chosen.length) return {ok: false, changed: [], message: "Select a component with a 3D model."};
     const free = G.Waffle.locks.group(chosen), parts = free.items;
     if (free.refusal) return {ok: false, changed: [], message: free.refusal};
-    if (!parts.some(p => hasAdjustable3DModel(p, defs.get(p.def)))) {
+    if (!parts.some(p => hasAdjustable3DModel(p, defs.get(p.def), defs))) {
       return {ok: false, updated: 0, changed: [], message: NO_STANDOFF};
     }
-    if (opts.absolute !== false && parts.every(p => standsAt(p, defs.get(p.def), nm(+standoffZ || 0)))) {
+    if (opts.absolute !== false && parts.every(p => standsAt(p, defs.get(p.def), nm(+standoffZ || 0), defs))) {
       return {ok: false, updated: 0, changed: [], message: "The standoff is already set to that."};
     }
     let done;
@@ -737,7 +742,7 @@ globalThis.WaffleView3DEdit = (() => {
     if (!material || !G.WaffleSTEP || !doc) return bare;
     try {
       const datum = geometryView ? material.datumFromLayers(geometryView.layers) : material.datum(doc, defs);
-      return datum.substrate ? G.WaffleSTEP.seating(doc, defs, datum)(side, item, def?.footprint) : bare;
+      return datum.substrate ? G.WaffleSTEP.seating(doc, defs, datum)(side, item, fpOf(def, item)) : bare;
     } catch { return bare; }
   }
 
@@ -825,8 +830,9 @@ globalThis.WaffleView3DEdit = (() => {
     const side = item.layer === "Bottom" ? "Bottom" : "Top";
     const ownerFrame = ownerPlacementFrame(item, def, thickness, partCtx.seatingZ, partCtx);
     const P0 = ownerFrame.origin;
-    const m3Src = resolvedModel3d(item, def, partCtx.defs);
-    const bodiesSrc = item.bodies3d?.length ? item.bodies3d : (def?.footprint?.bodies3d?.length ? def.footprint.bodies3d : null);
+    const src = partBodyInfo(item, def, partCtx.defs);
+    const m3Src = src.m3;
+    const bodiesSrc = src.records;
 
     // Case 1: Both nS and nWant lie in the horizontal XY plane (vertical wall faces -> pure PCB Z-rotation + XY move!).
     if (Math.abs(nS[2]) < 1e-4 && Math.abs(nWant[2]) < 1e-4) {

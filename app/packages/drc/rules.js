@@ -41,12 +41,7 @@ globalThis.WaffleRules = (() => {
   const unitOf=u=>u==="mil"?"mil":"mm";
   const TO_MM={mm:1,mil:MIL,mils:MIL,th:MIL,thou:MIL,in:25.4,inch:25.4,inches:25.4,um:.001,"µm":.001,"μm":.001,cm:10};
   // Bare numbers are read in `unit`; an explicit suffix wins. Returns mm or NaN.
-  function parseLength(text,unit="mm"){
-    const m=/^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*(mm|mils?|thou|th|inch(?:es)?|in|um|µm|μm|cm)?$/i.exec(String(text??"").trim());
-    if(!m)return NaN;
-    const n=Number(m[1])*TO_MM[(m[2]||unitOf(unit)).toLowerCase()];
-    return Number.isFinite(n)?Math.round(n*1e6)/1e6+0:NaN;
-  }
+  const parseLength=(text,unit="mm")=>A.units.parse(text,unit);
   function lengthValue(mm,unit){const u=unitOf(unit);return Number((u==="mil"?mm/MIL:mm).toFixed(u==="mil"?3:4))+0;}
   function formatLength(mm,unit,compact){
     if(mm==null||!Number.isFinite(mm))return "—";

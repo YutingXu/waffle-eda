@@ -1368,7 +1368,7 @@ globalThis.Waffle = (() => {
     function drawnBelow(def,placed){
       if(def?.turnedOver===true||placed==="Top")return !!def?.turnedOver;
       // A component that came from a library has a state.
-      const read=!def?.state&&/^(PCB|KiCad|EasyEDA|Eagle) footprints$/.test(def?.category||""),faces=facing(def)==="Bottom";
+      const read=!def?.state&&(def?.source?.kind==="pcb-import"||!!def?.sourceRecord||/^(PCB|KiCad|EasyEDA|Eagle) footprints$/.test(def?.category||"")),faces=facing(def)==="Bottom";
       return placed?read||faces:faces&&(!!def.mirrorOf||read&&def.turnedOver!==false);
     }
     // Where the parts of a project have its definitions: the side and board of each that is no mirror, and the way to it.
@@ -1392,11 +1392,12 @@ globalThis.Waffle = (() => {
     const DRAWN={"Mechanical 13":"Mechanical 14","Mechanical 15":"Mechanical 16","Mechanical 17":"Mechanical 18"};
     for(const [a,b] of Object.entries(DRAWN))DRAWN[b]=a;
     function mechanicalTwin(def,names){
-      if(def.category!=="PCB footprints")return name=>DRAWN[name]||name;
-      const word=/bottom|bot(?![a-z])|top/i,plain=(name,swap)=>name.replace(word,w=>/^t/i.test(w)!==swap?"top":"bottom").toLowerCase();
-      const sided=Object.entries(names||{}).filter(([,name])=>word.test(name)),at=new Map(sided.map(([k,name])=>[plain(name,false),k]));
+      const word=/bottom|bot(?![a-z])|top/i,sided=Object.entries(names||{}).filter(([,name])=>word.test(name));
+      if(def.category!=="PCB footprints"&&!sided.length)return name=>DRAWN[name]||name;
+      const plain=(name,swap)=>name.replace(word,w=>/^t/i.test(w)!==swap?"top":"bottom").toLowerCase();
+      const at=new Map(sided.map(([k,name])=>[plain(name,false),k]));
       const twins=new Map(sided.map(([k,name])=>[k,at.get(plain(name,true))||k]));
-      return name=>twins.get(name)||name;
+      return name=>twins.get(name)||(def.category==="PCB footprints"?name:DRAWN[name]||name);
     }
     // def => the definition as a library holds it, drawn for the top. A board of another program has the footprints of its
     // bottom parts as they lie there.

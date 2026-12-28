@@ -1051,4 +1051,59 @@ function snapU1(set, axis, sign, faces = (face, top) => [face, top], options = {
   }
 }
 
+// ---- 17. Regression: switchable alternate footprints, colliding bodyModels, same-project Cut & Paste, and BodyModels.placed defaults ----
+{
+  const {project, doc, ctx} = makeBoardFixture();
+  const altStepA = boxStep(-1, -1, 0, 1, 1, 2, "AltA");
+  const altStepB = boxStep(-2, -2, 0, 2, 2, 4, "AltB");
+  const defSw = {
+    id: "def-sw", name: "Switchable", prefix: "U",
+    footprint: {name: "FP_A", pads: [], shapes: [], bodies3d: [{type: "step", side: "Top", ownerSide: "Top", layer: "Mechanical 13", identifier: "A", sourceRecord: "", modelId: "m1", at: [0, 0], angle: 0, dz: 0, minZ: 0, maxZ: 2, rotation: [0, 0, 0], rings: [[[-1, -1], [1, -1], [1, 1], [-1, 1]]]}], bodyModels: [{id: "m1", file: "a.step", stepText: altStepA}]},
+    footprints: [
+      {name: "FP_A", pads: [], shapes: [], bodies3d: [{type: "step", side: "Top", ownerSide: "Top", layer: "Mechanical 13", identifier: "A", sourceRecord: "", modelId: "m1", at: [0, 0], angle: 0, dz: 0, minZ: 0, maxZ: 2, rotation: [0, 0, 0], rings: [[[-1, -1], [1, -1], [1, 1], [-1, 1]]]}], bodyModels: [{id: "m1", file: "a.step", stepText: altStepA}]},
+      {name: "FP_B", pads: [], shapes: [], bodies3d: [{type: "step", side: "Top", ownerSide: "Top", layer: "Mechanical 13", identifier: "B", sourceRecord: "", modelId: "m1-alias", at: [0, 0], angle: 0, dz: 0.5, minZ: 0.5, maxZ: 4.5, rotation: [0, 0, 0], rings: [[[-2, -2], [2, -2], [2, 2], [-2, 2]]]}], bodyModels: [{id: "m1", file: "b.step", stepText: altStepB}, {id: "m1-alias", file: "b.step", assetId: "m1"}]}
+    ]
+  };
+  project.library.push(defSw);
+  const defs = new Map(project.library.map(d => [d.id, d]));
+  // Pre-seed doc.bodyModels with a DIFFERENT asset under colliding id "m1".
+  doc.bodyModels = [{id: "m1", file: "existing.step", stepText: altStepA}];
+  const uSw = {id: "p-sw", kind: "part", def: defSw.id, footprintName: "FP_B", ref: "U9", value: "SW", x: 10, y: 10, angle: 0, layer: "Top"};
+  doc.items.push(uSw);
+  U.record(project);
+
+  // readPartStandoff must read FP_B's dz (0.5), not FP_A's (0).
+  near(E.readPartStandoff(uSw, defSw, defs), 0.5, 1e-6, "readPartStandoff uses resolved alternate footprint");
+  const rSw = E.setPartStandoff(ctx, [uSw.id], 1.5);
+  assert.equal(rSw.ok, true);
+  assert.equal(uSw.bodies3d[0].identifier, "B", "ensureOwnBodies3d clones alternate footprint FP_B, not default FP_A");
+  near(uSw.bodies3d[0].dz, 1.5, 1e-6);
+  // Colliding id "m1" must be renamed (e.g. "m1:2") and assetId on "m1-alias" must follow it without overwriting existing "m1".
+  assert.equal(doc.bodyModels.find(a => a.id === "m1").file, "existing.step", "existing doc.bodyModels entry preserved");
+  const alias = doc.bodyModels.find(a => a.id === uSw.bodies3d[0].modelId);
+  assert.ok(alias?.assetId && alias.assetId !== "m1", "colliding asset renamed and alias updated");
+  assert.equal(doc.bodyModels.find(a => a.id === alias.assetId)?.stepText, altStepB, "renamed target holds FP_B STEP");
+
+  // Same-project Cut & Paste must preserve Format-2 STEP reference even when the cut part was its sole owner.
+  const BM = globalThis.WaffleBodyModels || require("../../app/kernel/model/body-models.js");
+  const P2 = A.project("cut-paste-f2"), d2 = P2.documents.find(d => d.kind === "pcb");
+  const refObj = {mediaType: "model/step", sha256: "a".repeat(64), byteLength: 123};
+  const clipSame = {kind: "pcb", doc: d2.id, cut: true, origin: [0, 0], modelProject: BM.projectToken(P2),
+    items: [{id: "cut1", kind: "part", def: "d-cut", ref: "R1", value: "", x: 0, y: 0, angle: 0, layer: "Top", model3d: {file: "r0603.step", model: refObj}}],
+    library: [{id: "d-cut", name: "R", prefix: "R", footprint: {name: "0603", pads: [], shapes: []}}]};
+  const arrivedSame = BM.arriving(clipSame, P2);
+  assert.equal(arrivedSame.left, "", "same-project Cut & Paste keeps Format-2 model reference");
+  assert.deepEqual(arrivedSame.source.items[0].model3d.model, refObj);
+  const P3 = A.project("other-proj");
+  const arrivedOther = BM.arriving(clipSame, P3);
+  assert.match(arrivedOther.left, /r0603\.step/, "cross-project paste still strips foreign Format-2 model ref");
+  assert.equal(arrivedOther.source.items[0].model3d.model, undefined);
+
+  // WaffleBodyModels.placed handles Top bodies missing at/angle/rings without throwing.
+  const placedTop = BM.placed([{type: "step", side: "Top", ownerSide: "Top", modelId: "m1"}], {x: 5, y: 6, angle: 90, layer: "Top"});
+  assert.deepEqual(placedTop[0].at, [5, 6]);
+  assert.equal(placedTop[0].angle, -90);
+  assert.equal(placedTop[0].rings, undefined);
+}
+
 console.log("PASS view3d-edit: ray-plane move, grid snap, rotate, flip, STEP face extraction, face mating, Format 2 safety, and guards.");
