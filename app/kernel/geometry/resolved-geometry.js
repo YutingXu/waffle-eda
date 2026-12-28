@@ -100,7 +100,23 @@ globalThis.WaffleResolvedGeometry = (() => {
       return;
     }
     if (item.kind === "track") {
-      const centerline = curves().pathEdges(item);
+      // When reading a shared live track without cloning, copy coordinates into fresh edge points
+      // so immutable() never freezes the editor's live point arrays.
+      const C = curves(), curve = G.Waffle.pathArc(item);
+      let centerline;
+      if (curve) {
+        centerline = [C.arcEdge(ctx.shared && curve.c ? {...curve, c: [curve.c[0], curve.c[1]]} : curve)];
+      } else if (ctx.shared) {
+        const pts = item.points || [];
+        if (pts.length === 1) { const p = [pts[0][0], pts[0][1]]; centerline = [{kind: "line", a: p, b: [p[0], p[1]]}]; }
+        else {
+          centerline = new Array(Math.max(0, pts.length - 1));
+          for (let i = 0; i < centerline.length; i++) {
+            const p0 = pts[i], p1 = pts[i + 1];
+            centerline[i] = {kind: "line", a: [p0[0], p0[1]], b: [p1[0], p1[1]]};
+          }
+        }
+      } else centerline = C.lineEdges(item.points);
       if (!centerline.length) return;
       const layer = WaffleLayers.boardLayer(item), width = L.boardStrokeWidth(item);
       if (width !== null) ctx.emit([], "track", layer, {kind: "stroke", centerline, width}, {net: item.net || null});
@@ -178,6 +194,7 @@ globalThis.WaffleResolvedGeometry = (() => {
   function resolved(row, artworkOnly = false, keep = true) {
     if (row.result) return artworkOnly ? row.result.value.features : row.result;
     const {owner, geometry} = row, item = itemOf(row), {project, doc, defs, defaults, layers, transform, landRules} = geometry;
+    const shared = !!row.shared && item === row.item;
     const features = [], nominalLands = [], diagnostics = [];
     const boxes = artworkOnly ? null : boxOf(), affected = artworkOnly ? null : new Set();
     const extent = (bounds, layer) => {
@@ -189,7 +206,7 @@ globalThis.WaffleResolvedGeometry = (() => {
     // Board rows: the inks of the regions the previous board row resolved (advance(): row.prior).
     const priorInks = !item && !artworkOnly ? row.prior?.result?.pourInks : null, pourInks = !item && !artworkOnly ? new Map() : null;
     if (pourInks) row.prior = null;
-    const ctx = {project, doc, defs, defaults, owner, item, layers, landRules,
+    const ctx = {project, doc, defs, defaults, owner, item, shared, layers, landRules,
       priorPour: priorInks ? pour => priorInks.get(pour) : null,
       emit(member, role, layer, artwork, {net = null, polarity = "add", text, source, prior} = {}) {
         const ink = prior ? prior.ink : mapInk(artwork, transform), bounds = prior ? prior.bounds : bounded(inkBounds(ink), owner);
@@ -362,14 +379,47 @@ globalThis.WaffleResolvedGeometry = (() => {
   function sourceBoard(project, doc, binding, transform, instancePath, panelProfile) {
     return withCopper(boardGeometry(project, doc, binding, transform, instancePath, panelProfile), project, doc, binding);
   }
-  // The board again after an edit of its items alone. Its other fields, its layers and its rules
-  // are those of `geometry` (nothing outside the items changed: advance() has compared the
-  // journal's versions and the layers), so none of them is copied, walked or compiled again. Only
-  // the copper is read afresh, as it is for a new board.
-  function sourceBoardAgain(geometry, project, doc, binding) {
+  // The board again after an edit of its items or poured copper alone. Its other fields, its layers
+  // and its rules are those of `geometry` (nothing outside items/pours changed: advance() has
+  // compared the journal's versions and the layers), so none of them is copied, walked or compiled
+  // again. When pours changed on a live board, only pcbDrawing is updated (using pourCopy).
+  function updateDrawingDoc(prevDoc, authored, detached) {
+    const drawing = authored.pcbDrawing, sig = authored.sourcePourSignature;
+    const syncSig = out => {
+      if (sig === undefined) delete out.sourcePourSignature;
+      else out.sourcePourSignature = detached ? sig : jsonValue(sig);
+      return out;
+    };
+    if (detached) {
+      const out = {...prevDoc};
+      if (drawing === undefined) delete out.pcbDrawing;
+      else out.pcbDrawing = drawing;
+      return syncSig(out);
+    }
+    if (drawing == null || typeof drawing !== "object") {
+      const out = {...prevDoc};
+      if (drawing === undefined) delete out.pcbDrawing;
+      else out.pcbDrawing = drawing;
+      return syncSig(out);
+    }
+    if (typeof drawing.toJSON === "function") return null;
+    const pours = drawing.pours, next = {};
+    for (const key of Object.keys(drawing)) {
+      const value = drawing[key];
+      if (value === undefined || typeof value === "function" || typeof value === "symbol") continue;
+      next[key] = key === "pours" && Array.isArray(pours) ? pours.map(pourCopy) : jsonValue(value);
+    }
+    return syncSig({...prevDoc, pcbDrawing: next});
+  }
+  function sourceBoardAgain(geometry, project, doc, binding, copperChanged = false) {
     const next = {};
     // (copper and copperProblem are read on demand: their accessors are not asked here.)
     for (const [key, field] of Object.entries(Object.getOwnPropertyDescriptors(geometry))) if (!field.get) next[key] = field.value;
+    if (copperChanged) {
+      const updated = updateDrawingDoc(geometry.doc, doc, binding.detached);
+      if (!updated) return null;
+      next.doc = updated;
+    }
     return withCopper(next, project, doc, binding);
   }
   function withCopper(geometry, project, doc, binding) {
@@ -424,7 +474,42 @@ globalThis.WaffleResolvedGeometry = (() => {
       return Object.freeze(this.item ? {documentId, instancePath, kind: "item", id: this.id} : {documentId, instancePath, kind: "board"});
     }
   }
-  const itemOf = row => row.shared ? clone(row.item) : row.item;
+  // A shared live item needs no deep clone when it has no nested objects that immutable() could alias
+  // or freeze (vias/pads with flat fields or a flat tent object, non-keepout polygons, simple labels
+  // and circles), or when it is a track/polyline whose point coordinates are copied directly.
+  function isFlatObject(item) {
+    if (!item || typeof item !== "object" || G.WafflePackedBoard.is(item)) return false;
+    for (const key in item) {
+      const v = item[key];
+      if (v === null || typeof v !== "object") continue;
+      if (key === "tent" && !Array.isArray(v)) {
+        let flat = true;
+        for (const tk in v) if (v[tk] !== null && typeof v[tk] === "object") { flat = false; break; }
+        if (flat) continue;
+      }
+      return false;
+    }
+    return true;
+  }
+  function isSimplePolylineGraphic(item) {
+    if (item.kind !== "graphic" || item.dimension || item.fill || item.arc || item.regionShape || item.text || item.richText || !Array.isArray(item.points)) return false;
+    for (const key in item) {
+      if (key === "points") continue;
+      const v = item[key];
+      if (v !== null && typeof v === "object") return false;
+    }
+    return true;
+  }
+  function itemOf(row) {
+    if (!row.shared) return row.item;
+    const item = row.item;
+    if (item && !G.WafflePackedBoard.is(item)) {
+      if (item.kind === "track" || item.kind === "polygon" && !item.keepout || isFlatObject(item)) return item;
+      if (isSimplePolylineGraphic(item)) return {...item, points: item.points.map(p => [p[0], p[1]])};
+      if (item.kind === "part" && item.bodies3d !== undefined) { const {bodies3d: _, ...rest} = item; return clone(rest); }
+    }
+    return clone(item);
+  }
   // A shared row's result is not kept while a drag moves live objects outside the journal: it may
   // have read an object the drag has moved, which no journal record will name when the drag ends
   // where it started.
@@ -717,9 +802,12 @@ globalThis.WaffleResolvedGeometry = (() => {
       if (copperVersion(v) !== copperVersion(old) || !input.panelProfile && (v?.items !== old?.items || definitionChanges?.size) &&
           (input.doc.pcbDrawing?.pours?.length || group.geometry.copper || group.geometry.copperProblem)) {
         const {doc: authored, instancePath, transform, panelProfile} = input;
-        // Only items changed (no field of the board, no pour, no definition): the board's geometry stands.
-        const itemsOnly = !definitionChanges?.size && copperVersion(v) === copperVersion(old) && v.outer === old.outer;
-        const nextBoard = rowFor(itemsOnly ? sourceBoardAgain(group.board.geometry, binding.project, authored, binding) :
+        // Only items or poured copper changed (no field of the board outside pours, no definition):
+        // the board's metadata, layers and mask rules stand without deep-cloning doc metadata.
+        const copperChanged = copperVersion(v) !== copperVersion(old);
+        const reuseBoard = !definitionChanges?.size && outside(v) === outside(old);
+        const reused = reuseBoard ? sourceBoardAgain(group.board.geometry, binding.project, authored, binding, copperChanged) : null;
+        const nextBoard = rowFor(reused ||
           sourceBoard(binding.project, authored, binding, transform, instancePath, panelProfile), null);
         // Its kept regions reuse the inks of the last resolved board row (resolved(): row.prior).
         nextBoard.prior = group.board.result ? group.board : group.board.prior;
@@ -864,13 +952,13 @@ globalThis.WaffleResolvedGeometry = (() => {
     // Only plain board rows have precisely the outline and the archived
     // copper below. Panel profile and transformed damage use resolved ink.
     if (!a.transform && !b.transform && !a.panelProfile && !b.panelProfile &&
-        JSON.stringify(a.doc.outline) === JSON.stringify(b.doc.outline) &&
-        JSON.stringify(a.doc.boardShape) === JSON.stringify(b.doc.boardShape)) {
+        (a.doc.outline === b.doc.outline || JSON.stringify(a.doc.outline) === JSON.stringify(b.doc.outline)) &&
+        (a.doc.boardShape === b.doc.boardShape || JSON.stringify(a.doc.boardShape) === JSON.stringify(b.doc.boardShape))) {
       const prior = a.copper?.regions || noRegions, next = b.copper?.regions || noRegions;
       // Equal copper (a kept region is the same copy) has no damage and resolves nothing.
       if (prior.length === next.length && prior.every((pour, index) => pour === next[index] || sameCopperInk(pour, next[index]))) return;
-      // A freshness transition can remove or restore the entire archive.
-      // The damage needs its exact outer bounds, not the resolved features.
+      // A freshness transition or partial pour change: match unchanged regions by identity then ink
+      // and compute exact bounds only for added/removed regions, without resolving all board pours.
       if (!prior.length || !next.length) {
         const row = prior.length ? before : after;
         for (const pour of prior.length ? prior : next) {
@@ -879,6 +967,41 @@ globalThis.WaffleResolvedGeometry = (() => {
         }
         return;
       }
+      const leftCounts = new Map();
+      for (let i = 0; i < prior.length; i++) leftCounts.set(prior[i], (leftCounts.get(prior[i]) || 0) + 1);
+      const rightRem = [];
+      for (let i = 0; i < next.length; i++) {
+        const p = next[i], c = leftCounts.get(p);
+        if (c > 0) leftCounts.set(p, c - 1);
+        else rightRem.push(p);
+      }
+      const leftRem = [];
+      for (const [p, c] of leftCounts) for (let k = 0; k < c; k++) leftRem.push(p);
+      if (leftRem.length && rightRem.length) {
+        const buckets = new Map();
+        const keyOf = p => (p.layer || "") + "\u0000" + (p.net || "") + "\u0000" + (p.count || 0);
+        for (let i = 0; i < leftRem.length; i++) {
+          const k = keyOf(leftRem[i]);
+          let list = buckets.get(k);
+          if (!list) buckets.set(k, list = []);
+          list.push(i);
+        }
+        const leftUsed = new Uint8Array(leftRem.length);
+        for (let i = 0; i < rightRem.length; i++) {
+          const p = rightRem[i], list = buckets.get(keyOf(p));
+          let matched = false;
+          if (list) for (let j = 0; j < list.length; j++) {
+            const li = list[j];
+            if (!leftUsed[li] && sameCopperInk(leftRem[li], p)) { leftUsed[li] = 1; matched = true; break; }
+          }
+          if (!matched) { const box = copperBounds(p, after); if (box) note(p.layer, box); }
+        }
+        for (let i = 0; i < leftRem.length; i++) if (!leftUsed[i]) { const box = copperBounds(leftRem[i], before); if (box) note(leftRem[i].layer, box); }
+      } else {
+        for (let i = 0; i < leftRem.length; i++) { const box = copperBounds(leftRem[i], before); if (box) note(leftRem[i].layer, box); }
+        for (let i = 0; i < rightRem.length; i++) { const box = copperBounds(rightRem[i], after); if (box) note(rightRem[i].layer, box); }
+      }
+      return;
     }
     // Copper replaced in part: matched by region, the kept regions' inks reused (changedPours).
     const was = resolved(before);

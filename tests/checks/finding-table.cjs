@@ -63,6 +63,33 @@ roundTrip([], "empty");
 // A finding's own "__proto__" field (structured clone keeps it as a field).
 roundTrip([JSON.parse('{"type":"width","title":"t","__proto__":{"a":1}}')], "own __proto__ field");
 roundTrip([{type: "width", title: "a ↔ b ↔ c", actual: -0, required: NaN, limit: undefined, at: [1, 2], otherAt: [1, 2, 3], subject: {nets: ["A"]}, warning: true, waived: null}], "odd values");
+// Equal points (SAME_POINT) preserve Object.is (-0 vs +0, NaN), repeated plain REF values deduplicate,
+// single-part strings take one Uint32 and small shape counts use Uint8Array.
+{
+  const repeated = Array.from({length: 40}, (_, k) => ({
+    type: "clearance", title: k & 1 ? "Track ↔ Pad" : "Track", at: [k & 2 ? -0 : 0, k & 4 ? NaN : 5],
+    otherAt: [0, k & 4 ? NaN : 5], subject: {nets: ["GND", "SIG"]}
+  }));
+  roundTrip(repeated, "same-point and deduped refs");
+  const t = T.of(repeated);
+  assert.ok(t.shape instanceof Uint8Array, "small shape count packs into Uint8Array");
+  assert.equal(t.refs.length, 1, "identical plain REF objects deduplicate (" + t.refs.length + ")");
+  assert.equal(T.of([{at: [-0, 1], otherAt: [0, 1]}]).nums.length, 4, "-0 and +0 do not collapse to SAME_POINT");
+  assert.equal(T.of([{at: [1, NaN], otherAt: [1, NaN]}]).nums.length, 2, "equal NaN points share coordinates via SAME_POINT");
+  // Sparse arrays with extra own properties must never collide with [undefined] or drop their properties.
+  const sparse = new Array(1); sparse.foo = "bar";
+  const sparseNested = new Array(1); sparseNested.tag = "baz";
+  const rows = [
+    {type: "custom", ref: [undefined]},
+    {type: "custom", ref: sparse},
+    {type: "custom", ref: {a: [undefined]}},
+    {type: "custom", ref: {a: sparseNested}}
+  ];
+  const st = T.of(rows), back = T.list(st);
+  assert.equal(st.refs.length, 4, "sparse arrays with own props do not deduplicate against [undefined]");
+  assert.equal(back[1].ref.foo, "bar", "sparse array own property preserved");
+  assert.equal(back[3].ref.a.tag, "baz", "nested sparse array own property preserved");
+}
 // A worker's reply gives its buffers away, the findings' numbers too, and reads the same where it lands.
 {
   const list = [{type: "width", title: "a"}, {type: "width", title: "b"}], reply = {list, serials: Float64Array.of(4, 9), pours: [], pourSerials: new Float64Array(0), seeded: true};

@@ -5,13 +5,15 @@
 // objects' labels of a pair finding, which recur across the findings of an object), its numbers and points
 // in a Float64 stream, and any other value (a subject, a fix) by reference. read(row) gives back an equal
 // finding: the same keys, in the same order, with the same values. A table is cloned whole (its streams and
-// lists) and read where it arrives. (Two fields holding one point array, as the certificate store's at and
-// otherAt, read back as two equal arrays; values held by reference keep what they share.)
+// lists) and read where it arrives. (Within a row, a second point Object.is-equal to the first shares that
+// point array via SAME_POINT; plain shallow REF values with equal contents, such as subject: {nets}, are
+// deduplicated in refs and shared across rows.)
 //   WaffleFindingTable.of(list) -> table;  WaffleFindingTable.read(table, row) -> finding;  .list(table) -> findings
 globalThis.WaffleFindingTable = (() => {
   const SEP = " \u2194 ";
-  // Kinds of a field's value.
-  const STR = 0, NUM = 1, POINT = 2, TRUE = 3, FALSE = 4, NULL = 5, UNDEF = 6, REF = 7;
+  // Kinds of a field's value. SAME_POINT repeats the row's first POINT (at === otherAt) without duplicating coordinates.
+  const STR = 0, NUM = 1, POINT = 2, TRUE = 3, FALSE = 4, NULL = 5, UNDEF = 6, REF = 7, SAME_POINT = 8;
+  const MULTI = 0x80000000, PAIR_SPAN = 67108864;
   class Grow {
     constructor(T, n = 256) {this.T = T; this.a = new T(n); this.n = 0;}
     push(v) {if (this.n === this.a.length) {const b = new this.T(this.a.length * 2); b.set(this.a); this.a = b;} this.a[this.n++] = v;}
@@ -27,53 +29,155 @@ globalThis.WaffleFindingTable = (() => {
     if (Array.isArray(v) && v.length === 2 && typeof v[0] === "number" && typeof v[1] === "number" && Object.keys(v).length === 2) return POINT;
     return REF;
   }
+  // Canonical key for plain shallow REF values (e.g. subject: {nets: [...]}) so repeated finding metadata
+  // is stored and sent once instead of tens of thousands of identical copies. Returns null for anything complex.
+  function primKey(v) {
+    if (typeof v === "string") return "s" + v.length + ":" + v;
+    if (typeof v === "number") return Number.isNaN(v) ? "nNaN" : Object.is(v, -0) ? "n-0" : "n" + v;
+    if (typeof v === "boolean") return v ? "t" : "f";
+    if (v === null) return "0";
+    if (v === undefined) return "u";
+    return null;
+  }
+  function refKey(v) {
+    if (!v || typeof v !== "object") return null;
+    if (Array.isArray(v)) {
+      if (Object.keys(v).length !== v.length) return null;
+      let out = "[";
+      for (let i = 0; i < v.length; i++) {
+        if (!Object.hasOwn(v, i)) return null;
+        const p = primKey(v[i]);
+        if (p === null) return null;
+        if (i) out += ",";
+        out += p;
+      }
+      return out + "]";
+    }
+    if (Object.getPrototypeOf(v) !== Object.prototype) return null;
+    const keys = Object.keys(v);
+    let out = "{";
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      if (k === "__proto__") return null;
+      const x = v[k];
+      let p = primKey(x);
+      if (p === null && Array.isArray(x) && Object.keys(x).length === x.length) {
+        p = "[";
+        for (let j = 0; j < x.length; j++) {
+          if (!Object.hasOwn(x, j)) {p = null; break;}
+          const e = primKey(x[j]);
+          if (e === null) {p = null; break;}
+          if (j) p += ",";
+          p += e;
+        }
+        if (p !== null) p += "]";
+      }
+      if (p === null) return null;
+      if (i) out += ";";
+      out += k.length + ":" + k + "=" + p;
+    }
+    return out + "}";
+  }
   // A builder: add(finding) appends a row; done() gives the table.
   function builder() {
-    const strings = [], stringId = new Map(), shapes = [], shapeId = new Map(), refs = [];
+    const strings = [], stringId = new Map(), shapes = [], shapeId = new Map(), refs = [], refId = new Map();
     const rowShape = new Grow(Uint32Array), rowInt = new Grow(Uint32Array), rowNum = new Grow(Uint32Array), ints = new Grow(Uint32Array), nums = new Grow(Float64Array);
     const intern = s => {let id = stringId.get(s); if (id === undefined) {id = strings.length; strings.push(s); stringId.set(s, id);} return id;};
+    const internRef = x => {
+      const rk = refKey(x);
+      if (rk === null) {const id = refs.length; refs.push(x); return id;}
+      let id = refId.get(rk);
+      if (id === undefined) {id = refs.length; refs.push(x); refId.set(rk, id);}
+      return id;
+    };
     function add(v) {
-      const keys = Object.keys(v), kinds = keys.map(k => kindOf(v[k])), sig = keys.join("\u0000") + "\u0001" + kinds.join(",");
+      const keys = Object.keys(v), kinds = new Array(keys.length);
+      let firstPt = null;
+      for (let k = 0; k < keys.length; k++) {
+        const x = v[keys[k]];
+        let kind = kindOf(x);
+        if (kind === POINT) {
+          if (!firstPt) firstPt = x;
+          else if (Object.is(x[0], firstPt[0]) && Object.is(x[1], firstPt[1])) kind = SAME_POINT;
+        }
+        kinds[k] = kind;
+      }
+      const sig = keys.join("\u0000") + "\u0001" + kinds.join(",");
       let shape = shapeId.get(sig);
       if (shape === undefined) {shape = shapes.length; shapes.push({keys, kinds}); shapeId.set(sig, shape);}
       rowShape.push(shape); rowInt.push(ints.n); rowNum.push(nums.n);
       for (let k = 0; k < keys.length; k++) {
         const x = v[keys[k]];
         switch (kinds[k]) {
-          case STR: {const parts = x.split(SEP); ints.push(parts.length); for (const p of parts) ints.push(intern(p)); break;}
+          case STR: {
+            if (x.indexOf(SEP) < 0) {ints.push(intern(x)); break;}
+            const parts = x.split(SEP);
+            ints.push((MULTI | parts.length) >>> 0);
+            for (let p = 0; p < parts.length; p++) ints.push(intern(parts[p]));
+            break;
+          }
           case NUM: nums.push(x); break;
           case POINT: nums.push(x[0]); nums.push(x[1]); break;
-          case REF: ints.push(refs.length); refs.push(x); break;
+          case REF: ints.push(internRef(x)); break;
         }
       }
       return rowShape.n - 1;
     }
-    const done = () => ({rows: rowShape.n, shape: rowShape.take(), int: rowInt.take(), num: rowNum.take(), ints: ints.take(), nums: nums.take(), strings, shapes, refs});
+    const done = () => {
+      const shape = shapes.length <= 255 ? new Uint8Array(rowShape.n) : shapes.length <= 65535 ? new Uint16Array(rowShape.n) : rowShape.take();
+      if (shape.length === rowShape.n && !(shape instanceof Uint32Array)) shape.set(rowShape.a.subarray(0, rowShape.n));
+      return {rows: rowShape.n, shape, int: rowInt.take(), num: rowNum.take(), ints: ints.take(), nums: nums.take(), strings, shapes, refs};
+    };
     return {add, done};
   }
   function of(list) {const b = builder(); for (const v of list) b.add(v); return b.done();}
-  function read(t, row) {
-    const {keys, kinds} = t.shapes[t.shape[row]], out = {};
-    let i = t.int[row], n = t.num[row];
+  function readRow(t, row, pairCache) {
+    const {keys, kinds} = t.shapes[t.shape[row]], out = {}, strings = t.strings, ints = t.ints, nums = t.nums, refs = t.refs;
+    let i = t.int[row], n = t.num[row], firstPt = null;
     for (let k = 0; k < keys.length; k++) {
       let x;
       switch (kinds[k]) {
-        case STR: {const parts = t.ints[i++]; x = t.strings[t.ints[i++]]; for (let p = 1; p < parts; p++) x += SEP + t.strings[t.ints[i++]]; break;}
-        case NUM: x = t.nums[n++]; break;
-        case POINT: x = [t.nums[n], t.nums[n + 1]]; n += 2; break;
+        case STR: {
+          const w = ints[i++];
+          if ((w & MULTI) === 0) x = strings[w];
+          else {
+            const parts = w & 0x7fffffff;
+            if (parts === 2) {
+              const a = ints[i++], b = ints[i++];
+              if (pairCache && b < PAIR_SPAN) {
+                const pk = a * PAIR_SPAN + b;
+                x = pairCache.get(pk);
+                if (x === undefined) {x = strings[a] + SEP + strings[b]; pairCache.set(pk, x);}
+              } else x = strings[a] + SEP + strings[b];
+            } else {
+              x = strings[ints[i++]];
+              for (let p = 1; p < parts; p++) x += SEP + strings[ints[i++]];
+            }
+          }
+          break;
+        }
+        case NUM: x = nums[n++]; break;
+        case POINT: x = [nums[n], nums[n + 1]]; n += 2; if (!firstPt) firstPt = x; break;
+        case SAME_POINT: x = firstPt; break;
         case TRUE: x = true; break;
         case FALSE: x = false; break;
         case NULL: x = null; break;
         case UNDEF: x = undefined; break;
-        case REF: x = t.refs[t.ints[i++]]; break;
+        case REF: x = refs[ints[i++]]; break;
       }
       // (A finding's own "__proto__" field stays a field.)
-      if (keys[k] === "__proto__") Object.defineProperty(out, "__proto__", {value: x, writable: true, enumerable: true, configurable: true});
-      else out[keys[k]] = x;
+      const key = keys[k];
+      if (key === "__proto__") Object.defineProperty(out, "__proto__", {value: x, writable: true, enumerable: true, configurable: true});
+      else out[key] = x;
     }
     return out;
   }
-  const list = t => Array.from({length: t.rows}, (_, k) => read(t, k));
+  const read = (t, row) => readRow(t, row, null);
+  function list(t) {
+    const n = t.rows, out = new Array(n), pairCache = n > 64 ? new Map() : null;
+    for (let k = 0; k < n; k++) out[k] = readRow(t, k, pairCache);
+    return out;
+  }
   // The table's typed streams, for a postMessage transfer list.
   const buffers = t => [t.shape, t.int, t.num, t.ints, t.nums].map(a => a.buffer);
   // A design rule worker's reply sends its lists of findings as tables (field + "Table"), their streams

@@ -315,4 +315,7 @@ if(process.argv.includes("--fixtures")){
     assert.deepEqual(got,want,"trial "+trial);joins+=got.length;
   }
   console.log("ok - pour links join the islands a map of every entity by key joins ("+joins+" joins)");
+  // order() handles plain non-Entity mock objects without .slot or .pt.
+  assert.ok(C.kit.order({key: "a", k: 0, label: "L", anchors: [{at: [1, 2]}]}, {key: "a", k: 0, label: "L", anchors: [{at: [2, 2]}]}) < 0);
+  assert.ok(C.kit.order({key: "a", k: 0, label: "L"}, {key: "b", k: 0, label: "L"}) < 0);
 }

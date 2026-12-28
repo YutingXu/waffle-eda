@@ -215,21 +215,28 @@ function compact() {
   const copy = A.clone(d); copy.id += "-copy";
   assert.deepEqual(fields(result), fields(C.inspectFull(copy, new Map(library.map(x => [x.id, A.clone(x)])))), "compact: the answer is the full inspection's");
   const c = cache.get(d);
-  let links = 0, anchors = 0, texts = 0;
+  let links = 0, entities = 0, materialized = 0, anchors = 0, texts = 0;
+  const linkList = l => !l ? [] : Array.isArray(l) ? l : [l];
   assert.equal(c.hot.length, 0, "compact: no record is left with its geometry");
   assert.ok(c.builder === null, "compact: nothing builds geometry after a pass");
   for (const [i, r] of c.items) {
     assert.equal(typeof r.print, "number", "compact: the print of " + i.id + " is a number");
     assert.ok(slow.includes(i.id) ? r.shapes : r.shapes === null, "compact: the geometry of " + i.id + " went with the pass, or stays when it is slow to make");
     for (const f of r.feats) {
-      assert.deepEqual(Object.keys(f), ["box", "layers", "e", "ord", "links", "q", "placed"], "compact: what a feature keeps");
-      for (const g of f.links || []) { links++; assert.ok(g.e && g.box && g.links.includes(f), "compact: a contact is two features listing each other"); }
+      assert.deepEqual(Object.keys(f), ["bi", "ls", "e", "ord", "links", "q", "placed"], "compact: what a feature keeps");
+      for (const g of linkList(f.links)) { links++; assert.ok(g.e && Number.isFinite(c.boxes[g.bi * 4]) && linkList(g.links).includes(f), "compact: a contact is two features listing each other"); }
     }
-    for (const e of r.ents) for (const a of e.anchors) { anchors++; assert.ok(!Object.hasOwn(a, "key"), "compact: an anchor's key is made when read"); if (a.text !== undefined) texts++; }
+    for (const e of r.ents) {
+      entities++;
+      if (e._anchors) {
+        materialized++;
+        for (const a of e._anchors) { anchors++; assert.ok(!Object.hasOwn(a, "key"), "compact: an anchor's key is made when read"); if (a.text !== undefined) texts++; }
+      }
+    }
   }
   for (const i of [d.items[0], d.items.at(-1)]) assert.throws(() => c.items.get(i).feats[0].shape, /outside a connectivity pass/, "compact: geometry read after the pass is an error (" + i.id + ")");
   let joined = 0;
-  for (const N of c.kept.nets.values()) { if (N.groups.size < 2) joined++; assert.equal(!!N.wires, N.groups.size > 1, "compact: net " + N.name + " of " + N.groups.size + " islands has a tree only when it has airwires"); }
+  for (const N of c.kept.nets.values()) { if (N.groups.size < 2) joined++; assert.ok(!N.wires, "compact: airwire trees wait until a net is edited"); }
   assert.ok(joined, "compact: the board has nets of one island");
   // (a filled region is one feature of packed pieces, as the builder makes it)
   const B = C.kit.builder(d, defs, false);
@@ -237,11 +244,12 @@ function compact() {
   assert.equal(B.features.length, 40, "compact: every fill is one feature");
   for (const f of B.features) assert.ok(f.flat instanceof Float64Array && f.flat[0] >= 2, "compact: a concave region is several packed pieces");
   assert.equal(links, 2 * result.stats.contacts, "compact: each contact is listed by both its features");
-  assert.ok(texts < anchors / 2, "compact: most anchors never made their key text (" + texts + " of " + anchors + ")");
+  assert.ok(materialized < entities / 2, "compact: most entities never made Anchor objects (" + materialized + " of " + entities + ")");
+  assert.ok(texts < entities / 2, "compact: most entities never made anchor key text (" + texts + " of " + entities + ")");
   if (gc) {
-    assert.ok(held / result.stats.features < 1150, "compact: the kept board holds " + Math.round(held / result.stats.features) + " bytes per feature (at most 1150)");
+    assert.ok(held / result.stats.features < 900, "compact: the kept board holds " + Math.round(held / result.stats.features) + " bytes per feature (at most 900)");
     // (the board let go before was still counted if something held it)
-    assert.ok(held / result.stats.features > 500, "compact: a board let go is held by nothing (" + Math.round(held / result.stats.features) + " bytes per feature came with the next)");
+    assert.ok(held / result.stats.features > 200, "compact: a board let go is held by nothing (" + Math.round(held / result.stats.features) + " bytes per feature came with the next)");
   }
   // A concave fill with a stroke reaches half its width past its outline, through every packed piece.
   const reach = A.sheet("pcb", "Reach");
@@ -533,8 +541,46 @@ function joinedNet(count) {
   U.reset();
   console.log("ok - a joined net of " + d.items.length + " objects: the edit that splits it makes its airwire tree");
 }
+// WaffleHoldings drops the connectivity cache after WARM ms idle and the next pass rebuilds seamlessly.
+function holdingsRelease() {
+  if (!globalThis.WaffleHoldingsHost) require(appFile("holdings-host.js"));
+  const d = A.sheet("pcb", "Holdings"), defs = new Map(), project = {documents: [d], library: []};
+  d.items.push(
+    {id: "v1", kind: "via", x: 0, y: 0, net: "N", diameter: .6, drill: .3, layer: "Multi"},
+    {id: "v2", kind: "via", x: 5, y: 0, net: "N", diameter: .6, drill: .3, layer: "Multi"}
+  );
+  U.reset(); U.mark(project); J.touch(project); J.sync(project);
+  const first = L.inspect(d, defs, J, {project});
+  assert.ok(L.kept(d), "cache is held after inspect");
+  assert.ok(WaffleHoldings.list().some(h => h.id === "connectivity-live"), "registered with WaffleHoldings");
+  WaffleHoldings.look(performance.now() + WaffleHoldings.WARM + 1000);
+  assert.equal(L.kept(d), null, "idle holding releases cache");
+  const after = L.inspect(d, defs, J, {project});
+  assert.deepEqual(fields(after), fields(first), "next inspect after release rebuilds identically");
+  assert.ok(WaffleHoldings.list().some(h => h.id === "connectivity-live"), "re-registers holding after rebuild");
+  // Updating cutouts replaces c without leaking the previous WaffleHoldings entry.
+  const countConn = () => WaffleHoldings.list().filter(h => h.id === "connectivity-live").length;
+  assert.equal(countConn(), 1, "exactly one connectivity-live holding");
+  d.items.push({id: "cut1", kind: "graphic", layer: "Outline", cutout: true, closed: true, points: [[10, 10], [12, 10], [12, 12], [10, 12]]});
+  J.touch(project); J.sync(project);
+  L.inspect(d, defs, J, {project});
+  assert.equal(countConn(), 1, "cutouts change ends prior holding without leaking");
+  // bytes() includes the slab buffer (at least 8192 bytes for initial Float64Array(1024)).
+  const entry = WaffleHoldings.list().find(h => h.id === "connectivity-live");
+  assert.ok(entry.bytes >= 8192, "bytes() includes c.boxes slab (" + entry.bytes + ")");
+  // First inspect without options.project, then second inspect with {project}: WaffleHoldings.shown(other) evicts "left".
+  WaffleHoldings.look(performance.now() + WaffleHoldings.WARM + 1000);
+  L.inspect(d, defs, J);
+  L.inspect(d, defs, J, {project});
+  WaffleHoldings.shown({documents: [], library: []});
+  assert.equal(L.kept(d), null, "shown(otherProject) evicts connectivity-live when project was supplied on later pass");
+  WaffleHoldings.look(performance.now() + WaffleHoldings.WARM + 1000);
+  U.reset();
+  console.log("ok - connectivity-live releases cache on WaffleHoldings rest and rebuilds on next inspect");
+}
 compact();
 joinedNet(3000);
+holdingsRelease();
 const verify = globalThis.ATRIUM_UNDO_VERIFY;
 globalThis.ATRIUM_UNDO_VERIFY = false; // These two leave changes unrecorded on purpose, which a strict run (scripts/test-undo-verified.py) throws.
 drags(12, quick ? 150 : 400, 21);
