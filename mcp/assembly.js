@@ -198,7 +198,7 @@ globalThis.WaffleAssemblyHeadless = (() => {
       else if (revision !== undefined && !row.revisions.includes(revision)) row.revisions.push(revision);
     };
     const named = ref => [...names].filter(([id, {name}]) => id === ref || name.toLowerCase() === String(ref).trim().toLowerCase()).map(([, entry]) => entry);
-    for (const {op, id, name, path, project, revision, variant} of [...edits, ...(attempt ? [attempt] : [])]) {
+    for (const {op, id, name, path, project, revision, variant, clear} of [...edits, ...(attempt ? [attempt] : [])]) {
       if (op === "add_board") {
         const key = added(project);
         if (!rows.has(key)) rows.set(key, {key, path: project, revisions: [], working: false, newest: work});
@@ -207,11 +207,17 @@ globalThis.WaffleAssemblyHeadless = (() => {
       }
       if (revision !== undefined) // A name nothing has is refused by the edit itself. The source of an added board has its project's name, known only once it is read.
         for (const key of new Set([...named(id).map(e => keyOf(e.row)), ...[...rows.keys()].filter(k => k.startsWith("add:"))])) ask(key, revision);
-      else if ((op === "set" || op === "choose") && variant != null)
-        for (const entry of named(id)) for (const s of op === "choose" ? entry.sources : [entry.row]) {
-          const k = keyOf(s);
-          needed.add(k);
-          if (!children.has(k)) ensure(k);
+      else if (variant !== undefined || all && op === "choose" && clear?.some(k => k === "variant" || k === "revision"))
+        for (const entry of named(id)) for (const sid of op === "choose" || all ? entry.sources : [entry.row]) {
+          const s = model.sources.get(sid), k = keyOf(sid);
+          if (variant != null || all) {
+            needed.add(k);
+            if (!children.has(k)) ensure(k);
+          }
+          if (all && s) {
+            const rev = s.revision === "working" ? "working" : s.revision.id, list = extra.get(k) || [];
+            if (!list.includes(rev)) extra.set(k, [...list, rev]);
+          }
         }
       if (path !== undefined) for (const {row} of named(id)) {
         const k = keyOf(row);
@@ -427,7 +433,7 @@ globalThis.WaffleAssemblyHeadless = (() => {
       const row = boardOnly ? instance(model, id, at + ".id") : one([model.instances, model.mates, model.runs, model.parts].flatMap(rows => [...rows.values()]), id, at + ".id", "row", LISTED);
       const values = {...set}, own = row.type === "instance" && ((set.revision === undefined && target !== null && !clear?.includes("revision") && model.sources.get(row.choices?.[target]?.source)) || model.sources.get(row.source));
       if (set.revision !== undefined) values.revision = own ? revisionOf(loadedOf(own, at + ".revision"), set.revision, at + ".revision") : set.revision;
-      if (set.variant !== undefined && own) values.variant = installedVariant(model, row, {...own, ...(values.revision && {revision: values.revision})}, set.variant, at);
+      if (set.variant !== undefined && own) values.variant = installedVariant(model, row, own, set.variant, at, values.revision ?? own.revision);
       if (set.cable !== undefined) values.cable = cable(model, set.cable, at + ".cable").id;
       return S.edit(p, {op: "choose", id: row.id, variant: target, ...(Object.keys(values).length && {values}), ...(clear && {clear: clear.map(k => k === "revision" ? "source" : k)})}, children);
     },
@@ -482,8 +488,8 @@ globalThis.WaffleAssemblyHeadless = (() => {
       return S.edit(p, {op: "publish", id: old?.id, name, pcb: row.pcb, project: row.project.id, contacts: S.named(hit.source, row.pcb, contacts, old?.contacts)});
     }
   };
-  // A variant of what is installed at a row, at the revision of source.
-  const installedVariant = (model, row, source, ref, at) => ref === null ? null : variantOf(S.designAt(children, loadedOf(source, at + ".variant"), source.revision), ref, at + ".variant");
+  // A variant of what is installed at a row, at the given revision of source.
+  const installedVariant = (model, row, source, ref, at, revision = source.revision) => ref === null ? null : variantOf(S.designAt(children, loadedOf(source, at + ".variant"), revision), ref, at + ".variant");
   function apply(p, {op, ...args}, at) {
     try { const out = EDITS[op](p, args, at); adopt(p); return out; }
     catch (error) { fail(error.message.startsWith(at) ? error.message : at + ": " + error.message); }

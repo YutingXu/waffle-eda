@@ -1072,6 +1072,144 @@ class Assembly(Client, unittest.TestCase):
 
         run(top_v, check_choose_variant)
 
+    def test_choose_revision_and_variant_together_and_variant_grandchildren(self):
+        sys.path.insert(0, str(SERVER.parent))
+        from server import Server
+
+        def run(path, fn, allow_write=True):
+            srv = Server(path, allow_write=allow_write, workspace_roots=[str(self.root)])
+            try:
+                return fn(srv.automation)
+            finally:
+                srv.close()
+
+        # 1. edit_assembly choose setting both revision and variant in one edit (named variant, base design, and working).
+        host_v, top_v = self.root / "HostRV/HostRV.waffle", self.root / "TopRV/TopRV.waffle"
+        write_design(host_v, model("HostRV", [spring(1, "SIG")], [SPRING]))
+        write_design(top_v, model("TopRV", []))
+        run(host_v, lambda au: (
+            au.call("run_command", {"command": "release_revision", "args": {"letter": "A"}, "mode": "write"}),
+            au.call("run_command", {"command": "new_revision", "args": {"letter": "B"}, "mode": "write"}),
+            au.call("run_command", {"command": "variant_edit", "args": {"op": "create", "name": "RevBOnly"}, "mode": "write"}),
+            au.call("run_command", {"command": "release_revision", "args": {"letter": "B"}, "mode": "write"}),
+            au.call("run_command", {"command": "new_revision", "args": {"letter": "C"}, "mode": "write"}),
+            au.call("run_command", {"command": "variant_edit", "args": {"op": "create", "name": "WorkOnly"}, "mode": "write"}),
+        ))
+        run(top_v, lambda au: (
+            au.call("run_command", {"command": "variant_edit", "args": {"op": "create", "name": "Lite"}, "mode": "write"}),
+            au.call("edit_assembly", {"edits": [{"op": "add_board", "name": "Host", "project": "../HostRV/HostRV.waffle", "revision": "A"}], "mode": "write"}),
+        ))
+
+        def check_choose_rev_and_var(au):
+            # (a) Named product variant choosing both Rev B and RevBOnly in one edit.
+            out = au.call("edit_assembly", {"edits": [{"op": "choose", "id": "Host", "in": "Lite", "revision": "B", "variant": "RevBOnly"}], "mode": "proposal"})
+            self.assertGreaterEqual(out["rows"], 1)
+            # (b) Base design (in: null) choosing both Rev B and RevBOnly in one edit.
+            out_base = au.call("edit_assembly", {"edits": [{"op": "choose", "id": "Host", "in": None, "revision": "B", "variant": "RevBOnly"}], "mode": "proposal"})
+            self.assertGreaterEqual(out_base["rows"], 1)
+            # (c) Named product variant choosing both working and WorkOnly in one edit.
+            out_work = au.call("edit_assembly", {"edits": [{"op": "choose", "id": "Host", "in": "Lite", "revision": "working", "variant": "WorkOnly"}], "mode": "proposal"})
+            self.assertGreaterEqual(out_work["rows"], 1)
+            # (d) Still rejects a variant that does not exist in the target revision.
+            with self.assertRaisesRegex(Exception, 'no variant "WorkOnly"'):
+                au.call("edit_assembly", {"edits": [{"op": "choose", "id": "Host", "in": "Lite", "revision": "B", "variant": "WorkOnly"}], "mode": "proposal"})
+            # (e) Writing the combined edit persists both revision and variant.
+            au.call("edit_assembly", {"edits": [{"op": "choose", "id": "Host", "in": "Lite", "revision": "B", "variant": "RevBOnly"}], "mode": "write"})
+            item, = au.call("assembly_report", {"section": "instances", "variant": "Lite"})["untrusted_design_text"]["items"]
+            self.assertEqual((item["letter"], item["variant_name"]), ("B", "RevBOnly"))
+
+        run(top_v, check_choose_rev_and_var)
+
+        # 2. assembly_report(try={id, variant}) and edit_assembly set/choose variant + connect
+        #    read grandchildren used only by the target sub-product variant (including variant: null).
+        card_b = self.root / "CardB/CardB.waffle"
+        write_design(card_b, model("CardB", [spring(1, "SIG")], [SPRING]))
+        run(card_b, lambda au: (
+            au.call("run_command", {"command": "publish_interface", "args": {"name": "Port", "contacts": [{"object": "X1", "pad": "1", "name": "P1"}]}, "mode": "write"}),
+            au.call("run_command", {"command": "release_revision", "args": {"letter": "A"}, "mode": "write"}),
+            au.call("run_command", {"command": "new_revision", "args": {"letter": "B"}, "mode": "write"}),
+            au.call("run_command", {"command": "release_revision", "args": {"letter": "B"}, "mode": "write"}),
+        ))
+        mod_b = self.root / "ModB/ModB.waffle"
+        write_design(mod_b, model("ModB", []))
+
+        def build_mod_b(au):
+            au.call("run_command", {"command": "variant_edit", "args": {"op": "create", "name": "Alt"}, "mode": "write"})
+            au.call("edit_assembly", {"edits": [
+                {"op": "add_board", "name": "Card", "project": "../CardB/CardB.waffle", "revision": "A"},
+                {"op": "choose", "id": "Card", "in": "Alt", "revision": "B"},
+                {"op": "publish", "name": "Link", "on": ["Card", "Port"]}], "mode": "write"})
+            bl = au.call("release_assembly", {"build": [{"variant": None, "quantity": 1}, {"variant": "Alt", "quantity": 1}], "dry_run": True})["untrusted_design_text"]["blocking"]
+            au.call("release_assembly", {"build": [{"variant": None, "quantity": 1}, {"variant": "Alt", "quantity": 1}], "freeze": {"letter": "A"},
+                                         "overrides": [{"check": k, "reason": "Test"} for k in bl]})
+
+        run(mod_b, build_mod_b)
+
+        top_b, top_alt = self.root / "TopB/TopB.waffle", self.root / "TopAlt/TopAlt.waffle"
+        write_design(top_b, model("TopB", []))
+        write_design(top_alt, model("TopAlt", []))
+        run(top_b, lambda au: (
+            au.call("run_command", {"command": "variant_edit", "args": {"op": "create", "name": "UseAlt"}, "mode": "write"}),
+            au.call("edit_assembly", {"edits": [
+                {"op": "add_board", "name": "Mod", "project": "../ModB/ModB.waffle", "board": None, "revision": "A", "variant": None},
+                {"op": "add_board", "name": "Peer", "project": "../CardB/CardB.waffle", "revision": "A"}], "mode": "write"}),
+        ))
+        run(top_alt, lambda au: au.call("edit_assembly", {"edits": [
+            {"op": "add_board", "name": "Mod", "project": "../ModB/ModB.waffle", "board": None, "revision": "A", "variant": "Alt"},
+            {"op": "add_board", "name": "Peer", "project": "../CardB/CardB.waffle", "revision": "B"}], "mode": "write"}))
+
+        # (a) assembly_report(try={id: "Mod", variant: "Alt"}) on cold cache and warm cache.
+        def check_try_alt_cold(au):
+            res = au.call("assembly_report", {"try": {"id": "Mod", "variant": "Alt"}})
+            self.assertTrue(res["complete"])
+            self.assertFalse(any(f["kind"] == "child-unavailable" for f in res["untrusted_design_text"]["findings"]["new"]))
+
+        run(top_b, check_try_alt_cold, allow_write=False)
+
+        def check_try_alt(au):
+            self.assertTrue(au.call("assembly_report", {})["complete"])
+            res = au.call("assembly_report", {"try": {"id": "Mod", "variant": "Alt"}})
+            self.assertTrue(res["complete"])
+            self.assertFalse(any(f["kind"] == "child-unavailable" for f in res["untrusted_design_text"]["findings"]["new"]))
+
+        run(top_b, check_try_alt, allow_write=False)
+
+        # (b) edit_assembly set variant + connect (cold cache, then warm cache with set/choose variant + connect).
+        def check_set_and_choose_connect(au):
+            out = au.call("edit_assembly", {"edits": [
+                {"op": "set", "id": "Mod", "variant": "Alt"},
+                {"op": "connect", "name": "Join", "from": ["Mod", "Link"], "to": ["Peer", "Port"]}], "mode": "proposal"})
+            self.assertEqual(out["rows"], 2)
+
+        run(top_b, check_set_and_choose_connect, allow_write=False)
+
+        def check_warm_set_and_choose_connect(au):
+            self.assertTrue(au.call("assembly_report", {})["complete"])
+            out = au.call("edit_assembly", {"edits": [
+                {"op": "set", "id": "Mod", "variant": "Alt"},
+                {"op": "connect", "name": "Join", "from": ["Mod", "Link"], "to": ["Peer", "Port"]}], "mode": "proposal"})
+            self.assertEqual(out["rows"], 2)
+            out_choose = au.call("edit_assembly", {"edits": [
+                {"op": "choose", "id": "Mod", "in": None, "variant": "Alt"},
+                {"op": "connect", "name": "Join", "from": ["Mod", "Link"], "to": ["Peer", "Port"]}], "mode": "proposal"})
+            self.assertEqual(out_choose["rows"], 2)
+
+        run(top_b, check_warm_set_and_choose_connect, allow_write=False)
+
+        # (c) Symmetrically, TopAlt warmed in variant "Alt" (CardB Rev B) trying variant: None (CardB Rev A)
+        #     and setting variant: None + connect.
+        def check_try_base(au):
+            self.assertTrue(au.call("assembly_report", {})["complete"])
+            res = au.call("assembly_report", {"try": {"id": "Mod", "variant": None}})
+            self.assertTrue(res["complete"])
+            self.assertFalse(any(f["kind"] == "child-unavailable" for f in res["untrusted_design_text"]["findings"]["new"]))
+            out = au.call("edit_assembly", {"edits": [
+                {"op": "set", "id": "Mod", "variant": None},
+                {"op": "connect", "name": "Join", "from": ["Mod", "Link"], "to": ["Peer", "Port"]}], "mode": "proposal"})
+            self.assertEqual(out["rows"], 2)
+
+        run(top_alt, check_try_base, allow_write=False)
+
     def test_command_line(self):
         def run(tool, args):
             return subprocess.run([sys.executable, "-B", str(SERVER), "--project", str(self.path), "--workspace-root", str(self.root), "--cli", tool, "--args", json.dumps(args)],
