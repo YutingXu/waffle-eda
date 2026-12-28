@@ -151,12 +151,16 @@ async function test(browser) {
     await scope.getByRole("radio", {name: "All", exact: true}).focus();
     await page.keyboard.press("ArrowRight");
     assert.deepEqual(await checked(scope), ["Net"], "ArrowRight chooses Net");
-    await dialog.getByRole("button", {name: "Route net", exact: true}).click();
-    await dialog.locator(".ar-log", {hasText: "Choose at least one net."}).waitFor();
+    // The demo's nets are all routed: the list and the footer say so, and Route waits.
+    const route = dialog.locator(".ui-dialog-actions [data-variant=primary]"), said = () => dialog.locator(".ui-dialog-status .ui-status-text").textContent();
+    const why = async () => [await route.isDisabled(), await said()];
+    assert.deepEqual(await why(), [true, "Nothing left to route."], "Route net says why it waits");
+    await dialog.locator(".ui-empty", {hasText: "Nothing left to route."}).waitFor();
     // A chooser (the components; the demo's nets are all routed): one tab stop, ArrowDown selects the next row alone
     // and Shift+ArrowDown extends the run, as main's select-multiple did.
     await scope.getByRole("radio", {name: "Component", exact: true}).click();
     const parts = dialog.getByRole("listbox", {name: "Components", exact: true});
+    assert.deepEqual(await why(), [true, "Choose at least one component."], "Route component says why it waits");
     assert.equal(await tabStops(parts), 1, "the chooser is one tab stop");
     const names = await parts.getByRole("option").evaluateAll(rows => rows.map(r => r.querySelector(".ui-row-title").textContent));
     assert.ok(names.length > 2, "the demo has parts");
@@ -167,6 +171,13 @@ async function test(browser) {
     assert.deepEqual(await selected(parts), [names[1], names[2]], "Shift+ArrowDown extends the run");
     assert.equal(await tabStops(parts), 1, "still one tab stop");
     await scope.getByRole("radio", {name: "All", exact: true}).click();
+    assert.deepEqual(await why(), [true, "Nothing left to route. Clear Lock all pre-routes to route the board again."], "Route all says why it waits");
+    await dialog.getByLabel("Lock all pre-routes").uncheck();
+    assert.deepEqual(await why(), [false, "Ready."], "Route all may route an unlocked board again");
+    for (const [engine, off] of [["v1", true], ["v2", false], ["v1", true]]) {
+      await dialog.getByLabel("Engine", {exact: true}).selectOption(engine);
+      assert.equal(await dialog.getByLabel("Teardrops (engine v2)").isDisabled(), off, "Teardrops are engine v2's: " + engine);
+    }
     const before = await undo(page);
     await dialog.getByRole("button", {name: "Route all", exact: true}).click();
     await dialog.locator(".ar-log", {hasText: /Routing finished|Nothing to route/}).waitFor({timeout: 60000});
@@ -244,6 +255,7 @@ async function test(browser) {
     });
     const dialog = page.getByRole("dialog", {name: /Autorouter/});
     await dialog.getByLabel("Engine", {exact:true}).selectOption("v2");
+    await dialog.getByLabel("Lock all pre-routes").uncheck();
     await dialog.getByRole("button", {name:"Route all", exact:true}).click();
     await page.keyboard.press("Escape");
     await dialog.waitFor({state:"detached"});
