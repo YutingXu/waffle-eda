@@ -378,7 +378,9 @@ globalThis.WaffleMessages = (() => {
         repaint = 0;
         // (A publication that left the Problems rows as they were gives the list painted: no repaint.)
         const rows = state.view === "problems" ? problemRows() : null;
-        if (cleared || ui.drcStatus !== displayedStatus() || ui.drcNote !== (ui.drcStatus ? null : displayedNote()) || rows && rows !== ui.paintedList) render();
+        const nextStatus = displayedStatus(), nextNote = nextStatus ? null : displayedNote();
+        const sameNote = ui.drcNote === nextNote || !!ui.drcNote && !!nextNote && ui.drcNote.text === nextNote.text && !!ui.drcNote.busy === !!nextNote.busy;
+        if (cleared || ui.drcStatus !== nextStatus || !sameNote || rows && rows !== ui.paintedList) render();
       };
       repaint = typeof requestAnimationFrame === "function" ? requestAnimationFrame(go) : setTimeout(go, 16);
     });

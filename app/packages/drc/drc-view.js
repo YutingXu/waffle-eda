@@ -214,7 +214,7 @@ globalThis.WaffleDRCView = (() => {
   // while none changed.
   function onlineNetWide(d) {
     const state = checks.get(d), nw = state?.netWide, un = hosted() && state && connectedNow(d, state) && state.unrouted || EMPTY;
-    const bodies = enabled && state?.wantsBodies?.clears ? globalThis.WaffleDRCBodiesLive?.findings?.(d) || state.seededBodies || EMPTY : null, c = state?.netWideOnline;
+    const bodies = enabled && state?.wantsBodies?.clears ? globalThis.WaffleDRCBodiesLive?.findings?.(d) ?? state.seededBodies ?? EMPTY : null, c = state?.netWideOnline;
     if (!un.length && !bodies) return nw;
     if (c && c.nw === nw && c.un === un && c.bodies === bodies) return c.list;
     return (state.netWideOnline = {nw, un, bodies, list: (nw || EMPTY).concat(un, bodies || EMPTY)}).list;

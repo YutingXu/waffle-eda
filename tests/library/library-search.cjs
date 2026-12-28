@@ -117,7 +117,7 @@ async function tables() {
     // What tells a file from another at its path: it is looked for again, and a change is counted once and told.
     let data = "SVNP", told = 0; const K = WaffleKiCadModels, dispatch = globalThis.dispatchEvent, stamp = async () => (await K.find(own, "p1")).stamp;
     globalThis.WaffleHost.libraryFolderRead = async () => [{data}]; globalThis.CustomEvent ||= class { constructor(type) { this.type = type; } }; // the shell of JavaScriptCore has none
-    globalThis.dispatchEvent = e => { told += e.type === "atrium-kicad-models-change"; return true; };
+    globalThis.dispatchEvent = e => { told += e.type === "atrium-kicad-models-refresh"; return true; };
     try {
       const first = await stamp(), at = K.changes(); await K.look(); assert.deepEqual([await stamp(), K.changes(), told], [first, at, 0]);
       data = "SVNQ"; await K.look(); assert.deepEqual([K.changes(), told], [at + 1, 1], "another file of the same size"); const second = await stamp(); assert.notEqual(second, first);

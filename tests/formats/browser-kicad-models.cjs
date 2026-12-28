@@ -501,20 +501,59 @@ module.exports = async function kicadModels(browser) {
         WaffleNavHost.act("view-3d");
       });
       await cPage.waitForFunction(() => /There is no such file in the folder reopen-3d.*gone\.step/.test(document.querySelector(".v3d-hud")?.textContent));
-      // Pure find(): replacing file on disk and calling find() must NOT synchronously dispatch atrium-kicad-models-change.
-      const pureEvents = await cPage.evaluate(async big => {
+      // Pure find() + read(): replacing a file on disk and calling find() / WafflePartModels.read() must NOT
+      // synchronously dispatch events or overwrite seen's announced stamp, so a subsequent look() still detects
+      // the on-disk replacement, bumps changes(), and emits atrium-kicad-models-refresh.
+      const pureAfterRead = await cPage.evaluate(async big => {
+        await WaffleLazy.need("WafflePartModels");
+        const H = WaffleNavHost, p = H.project(), link = "${KICAD8_3DMODEL_DIR}/Own.3dshapes/body.step";
         const root = await navigator.storage.getDirectory();
         const at = await (await root.getDirectoryHandle("reopen-3d")).getDirectoryHandle("Own.3dshapes");
         const out = await (await at.getFileHandle("body.step")).createWritable(); await out.write(big); await out.close();
-        let events = 0;
-        const on = () => { events++; };
-        addEventListener("atrium-kicad-models-change", on);
-        addEventListener("atrium-kicad-models-refresh", on);
-        try { await WaffleKiCadModels.find("${KICAD8_3DMODEL_DIR}/Own.3dshapes/body.step", WaffleNavHost.project().id); }
-        finally { removeEventListener("atrium-kicad-models-change", on); removeEventListener("atrium-kicad-models-refresh", on); }
-        return events;
+        const beforeChanges = WaffleKiCadModels.changes();
+        let readEvents = 0, refreshEvents = 0, refreshedLinks = [];
+        const onRead = () => { readEvents++; };
+        const onRefresh = e => { refreshEvents++; refreshedLinks.push(...(e.detail?.links || [])); };
+        addEventListener("atrium-kicad-models-change", onRead);
+        addEventListener("atrium-kicad-models-refresh", onRead);
+        let readRows;
+        try {
+          await WaffleKiCadModels.find(link, p.id);
+          readRows = await WafflePartModels.read(p, [H.doc()], H.folderProject());
+        } finally {
+          removeEventListener("atrium-kicad-models-change", onRead);
+          removeEventListener("atrium-kicad-models-refresh", onRead);
+        }
+        const afterReadChanges = WaffleKiCadModels.changes();
+        addEventListener("atrium-kicad-models-refresh", onRefresh);
+        let firstLook, secondLook;
+        try {
+          firstLook = await WaffleKiCadModels.look(p);
+          secondLook = await WaffleKiCadModels.look(p);
+        } finally {
+          removeEventListener("atrium-kicad-models-refresh", onRefresh);
+        }
+        return {
+          readEvents,
+          readGotBody: readRows.some(r => r.key === link && r.bytes?.length > 0),
+          readDelta: afterReadChanges - beforeChanges,
+          lookDelta: WaffleKiCadModels.changes() - afterReadChanges,
+          firstLook,
+          secondLook,
+          refreshEvents,
+          refreshedLinks
+        };
       }, box(9));
-      assert.equal(pureEvents, 0, "WaffleKiCadModels.find() must be pure and never dispatch events during reads");
+      assert.deepEqual(pureAfterRead, {
+        readEvents: 0,
+        readGotBody: true,
+        readDelta: 0,
+        lookDelta: 1,
+        firstLook: {changed: true, links: ["${KICAD8_3DMODEL_DIR}/Own.3dshapes/body.step"]},
+        secondLook: {changed: false, links: []},
+        refreshEvents: 1,
+        refreshedLinks: ["${KICAD8_3DMODEL_DIR}/Own.3dshapes/body.step"]
+      }, "replace -> find()/read() -> look() must stay pure during reads yet still detect replacement on look()");
     } finally { await cCtx.close(); }
 
     assert.deepEqual(errors, []);

@@ -45,7 +45,7 @@ globalThis.WaffleDRCBodiesLive = (() => {
     return !(entry.refit = entry.unfit !== unfitted(d, project));
   }
   const due = d => !!view?.wants?.(d) && view.current(d) && !judged(d, states.get(d));
-  const findings = d => states.get(d)?.bodies?.list || EMPTY;
+  const findings = d => states.get(d)?.bodies?.list ?? null;
   const seed = (d, list) => { stateFor(d).bodies = {token: null, list: list || EMPTY, failed: false, lacks: 0, partly: 0}; };
   const clear = d => { const s = states.get(d); if (s) { s.stopRead?.(); states.delete(d); } };
   const invalidate = d => { const s = states.get(d); if (s) { s.stopRead?.(); if (s.bodies) s.bodies.token = null; } };

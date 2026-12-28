@@ -258,6 +258,26 @@ test("live-pour-client learn() never posts stale model bytes after mid-read drop
   assert.equal(calls, 2);
 });
 
+test("WaffleDRCBodiesLive.findings(d) returns null for an unseeded board so seededBodies are not masked", async () => {
+  const prevI18n = globalThis.WaffleI18n;
+  globalThis.WaffleI18n ||= {define: dict => key => dict[key] || key};
+  try {
+    require(appFile("drc-bodies-live.js"));
+    const board = A.sheet("pcb", "Unseeded"), seeded = [{type: "componentClearance", id: "p1", otherId: "p2"}], EMPTY = Object.freeze([]);
+    assert.equal(WaffleDRCBodiesLive.findings(board), null, "unseeded board returns null, not a truthy empty array");
+    assert.equal(WaffleDRCBodiesLive.findings(board) ?? seeded ?? EMPTY, seeded, "nullish fallback preserves state.seededBodies");
+    WaffleDRCBodiesLive.seed(board, seeded);
+    assert.equal(WaffleDRCBodiesLive.findings(board), seeded, "seeded board returns seeded findings");
+    WaffleDRCBodiesLive.seed(board, []);
+    assert.deepEqual(WaffleDRCBodiesLive.findings(board), [], "explicit empty findings override seededBodies");
+    assert.notEqual(WaffleDRCBodiesLive.findings(board), null);
+    WaffleDRCBodiesLive.clear(board);
+    assert.equal(WaffleDRCBodiesLive.findings(board), null, "cleared board returns null again");
+  } finally {
+    if (prevI18n === undefined) delete globalThis.WaffleI18n; else globalThis.WaffleI18n = prevI18n;
+  }
+});
+
 require("../support/async-suite.cjs")(async () => {
   for (const [name, run] of cases) { await run(); console.log("ok - " + name); }
 });

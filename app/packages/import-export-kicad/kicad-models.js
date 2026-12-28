@@ -42,7 +42,8 @@ globalThis.WaffleKiCadModels = (() => {
   function recordSeen(id, link, projectId, stamp) {
     const had = seen.get(id), links = new Set(had?.links).add(link);
     if (had) seen.delete(id); else if (seen.size >= MAX_SEEN) seen.delete(seen.keys().next().value);
-    seen.set(id, {link, links, projectId, stamp});
+    // Keep the last announced stamp intact until look() reports any on-disk replacement.
+    seen.set(id, {link: had?.link || link, links, projectId, stamp: had ? had.stamp : stamp});
     return {had, links};
   }
   async function choose(name = DEFAULT, projectId = "") {
@@ -82,15 +83,18 @@ globalThis.WaffleKiCadModels = (() => {
   async function openFile(root, key, path, statOnly = false) {
     const gone = "There is no such file in the folder " + root.name + ".", again = "Choose the folder " + root.name + " again.";
     if (root.kind === "native") {
-      if (statOnly && globalThis.WaffleHost.libraryFolderStat) {
-        const [meta] = await globalThis.WaffleHost.libraryFolderStat(root.grant, [path]);
+      const stat = globalThis.WaffleHost.libraryFolderStat;
+      if (stat && statOnly) {
+        const [meta] = await stat(root.grant, [path]);
         if (!meta?.exists) throw Error(gone);
         return {size: meta.size || 0, stamp: (meta.size || 0) + "/" + (meta.mtime ?? 0), bytes: async () => (await openFile(root, key, path, false)).bytes()};
       }
-      const [result] = await globalThis.WaffleHost.libraryFolderRead(root.grant, [path]);
+      const [[result], [meta] = []] = stat
+        ? await Promise.all([globalThis.WaffleHost.libraryFolderRead(root.grant, [path]), stat(root.grant, [path])])
+        : [await globalThis.WaffleHost.libraryFolderRead(root.grant, [path])];
       if (!result?.data) throw Error(gone);
       const data = result.data, size = Math.floor(data.length * 3 / 4) - (data.endsWith("==") ? 2 : data.endsWith("=") ? 1 : 0);
-      const stamp = data.length + "/" + globalThis.WaffleGeometry.textDigest(data);
+      const stamp = meta?.exists ? (meta.size || 0) + "/" + (meta.mtime ?? 0) : data.length + "/" + globalThis.WaffleGeometry.textDigest(data);
       return {size, stamp, bytes: async () => Uint8Array.from(atob(data), c => c.charCodeAt(0))};
     }
     let handle = await (await db())?.get("handles", KEY + key);

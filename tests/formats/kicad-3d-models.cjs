@@ -243,5 +243,61 @@ require("../support/async-suite.cjs")(async () => { // A body drawn from the foo
     assert.equal(PM.learnt(), lc, "unchanged stamp does not bump learntCount");
     assert.equal(PM.learn([{key: k, stamp: "1/b", text: box(5)}], SI), true, "changed stamp updates shape in place");
   }
+  { // Native libraryFolderStat stamp parity & find() preserving seen's announced stamp until look().
+    const store = new Map();
+    const prevLS = globalThis.localStorage, prevHost = globalThis.WaffleHost, prevDispatch = globalThis.dispatchEvent, prevCE = globalThis.CustomEvent;
+    if (!globalThis.localStorage) globalThis.localStorage = {getItem: k => store.get(k) ?? null, setItem: (k, v) => { store.set(k, String(v)); }, removeItem: k => { store.delete(k); }};
+    for (const m of ["theme", "kicad-models"]) require(appFile(m + ".js"));
+    let file = {exists: true, size: 12, mtime: 1000, data: "SVNPLTEwMzAzLTIxOw=="}, reads = 0, stats = 0, events = [];
+    globalThis.WaffleHost = {
+      async chooseLibraryFolder() { return {grant: "stat-grant", name: "NativeModels"}; },
+      async libraryFolderRead() { reads++; return file.exists ? [{data: file.data}] : [{}]; },
+      async libraryFolderStat() { stats++; return [file.exists ? {exists: true, size: file.size, mtime: file.mtime} : {exists: false}]; }
+    };
+    globalThis.CustomEvent ||= class { constructor(type, init) { this.type = type; this.detail = init?.detail; } };
+    globalThis.dispatchEvent = e => { events.push(e); return true; };
+    try {
+      const K = WaffleKiCadModels, link = "${KIPRJMOD}/parts/native.step";
+      await K.choose("KIPRJMOD", "p-stat");
+      events.length = 0; reads = 0; stats = 0;
+      const first = (await K.find(link, "p-stat")).stamp, at = K.changes();
+      assert.equal(reads, 1); assert.equal(stats, 1);
+      // Unchanged file: look() uses libraryFolderStat only, produces the exact same stamp, and never false-positives.
+      assert.deepEqual(await K.look(), {changed: false, links: []});
+      assert.equal(reads, 1, "look() with libraryFolderStat does not call libraryFolderRead");
+      assert.equal(stats, 2);
+      assert.deepEqual([K.changes(), events.length], [at, 0], "unchanged native statOnly matches find() stamp");
+      // Replaced file: find() reads new stamp without overwriting seen's announced stamp or emitting events; look() still detects it.
+      file = {exists: true, size: 15, mtime: 2000, data: "SVNPLTEwMzAzLTIxO05FVw=="};
+      const second = (await K.find(link, "p-stat")).stamp;
+      assert.notEqual(second, first);
+      assert.deepEqual([K.changes(), events.length], [at, 0], "find() never emits or bumps changes()");
+      assert.deepEqual(await K.look(), {changed: true, links: [link]}, "look() detects replacement even after find() already read it");
+      assert.equal(K.changes(), at + 1);
+      assert.equal(events.length, 1);
+      assert.equal(events[0].type, "atrium-kicad-models-refresh");
+      assert.deepEqual(events[0].detail, {links: [link]});
+      // Subsequent look() is quiet again.
+      assert.deepEqual(await K.look(), {changed: false, links: []});
+      assert.equal(K.changes(), at + 1);
+      // File removed -> find() rejects without clobbering announced stamp -> look() announces removal.
+      file = {exists: false, size: 0, mtime: 0, data: ""};
+      await assert.rejects(K.find(link, "p-stat"), /There is no such file/);
+      assert.deepEqual(await K.look(), {changed: true, links: [link]});
+      assert.equal(K.changes(), at + 2);
+      assert.deepEqual(await K.look(), {changed: false, links: []});
+      // File restored -> find() reads -> look() announces restoration.
+      file = {exists: true, size: 15, mtime: 3000, data: "SVNPLTEwMzAzLTIxO05FVw=="};
+      await K.find(link, "p-stat");
+      assert.deepEqual(await K.look(), {changed: true, links: [link]});
+      assert.equal(K.changes(), at + 3);
+      for (const [key] of K.list()) await K.remove(key);
+    } finally {
+      globalThis.WaffleHost = prevHost;
+      globalThis.dispatchEvent = prevDispatch;
+      if (prevCE === undefined) delete globalThis.CustomEvent; else globalThis.CustomEvent = prevCE;
+      if (prevLS === undefined) delete globalThis.localStorage; else globalThis.localStorage = prevLS;
+    }
+  }
   console.log("PASS kicad-3d-models: links, several models, scale, visibility and files, in the scene, STEP, heights, KiCad and Altium");
 });
