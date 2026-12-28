@@ -65,7 +65,7 @@ async function netTags(browser) {
     }, world);
 
     // Context menu: every net tag gets the net menu, headed by its own kind and net.
-    for (const [id, heading] of [["offsheet-CLK", "Off Sheet Connector · CLK"], ["power-GND", "Power Port · GND"], ["port-DATA", "Port · DATA"]]) {
+    for (const [id, heading] of [["offsheet-CLK", "Off sheet connector · CLK"], ["power-GND", "Power port · GND"], ["port-DATA", "Port · DATA"]]) {
       const menu = await page.evaluate(id => {
         const H = WaffleNavHost, d = H.doc(), item = d.items.find(i => i.id === id);
         WaffleContextMenu.open(H, 300, 300, {hit:{item, doc:d, point:[item.x, item.y]}});
@@ -76,6 +76,20 @@ async function netTags(browser) {
       }, id);
       assert.deepEqual(menu, {head:heading, net:true}, id + " opens the net menu under its own heading");
     }
+    // On a selection of several the commands act on all of it, so the head counts them: one kind by its name.
+    assert.deepEqual(await page.evaluate(() => {
+      const H = WaffleNavHost, d = H.doc(), item = d.items.find(i => i.id === "offsheet-CLK"), twin = {...item, id:"offsheet-TWIN"};
+      H.edit(() => d.items.push(twin));
+      const heads = [[item.id, twin.id], [item.id, "power-GND"]].map(ids => {
+        H.select(ids, item.id);
+        WaffleContextMenu.open(H, 300, 300, {hit:{item, doc:d, point:[item.x, item.y]}});
+        const head = [...document.querySelectorAll(".nav-menu-head")].at(-1).textContent;
+        WaffleContextMenu.close(false);
+        return head;
+      });
+      H.act("undo"); H.select([]);
+      return heads;
+    }), ["2 off sheet connectors", "2 objects"]);
 
     // Signals panel: New makes a signal from the selected off-sheet connector's net.
     await page.evaluate(() => { WaffleNavHost.select(["offsheet-CLK"], "offsheet-CLK"); WaffleSignalsPanelUI.toggle(WaffleNavHost, true); });

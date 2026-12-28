@@ -432,6 +432,7 @@
   const gridText=()=>"Snap grid "+len(doc().grid);
   const overview=()=>pcb()?"Board layout":"Schematic";
   const propLabel={frame:"Frame",...(globalThis.WaffleSchObjects?.LABELS||{}),part:"Component",wire:"Wire",track:"Track",via:"Via",pad:"Pad",label:"Text",netlabel:"Net label",junction:"Junction",graphic:"Graphic"};
+  const kindName=i=>globalThis.WaffleSchObjects?.isFrame(i)?"Frame":propLabel[i.kind]||"Object";
   const lineOpts=()=>({hidden,hide:pcb()?null:globalThis.WaffleSchChannels?.hiddenItems?.(doc()),layer,layerMode,grid,selected,selectedIds,highlight,showUnrouted,transientGeometry:!!drag?.before,routing:routing()||tool==="via",width:routeWidth,
     ...(!pcb()&&globalThis.WaffleChannelTabs?WaffleChannelTabs.canvasOptions(navHost,doc()):{})});
   const blockOverlay=()=>globalThis.WaffleBlocks?.overlay(pointer)||null;
@@ -3945,7 +3946,7 @@
     return Promise.all([WaffleLazy.need(modules),follows]).then(install);
   }
   const navHost={
-    in3D:covered3D,only2D,mayStart,cursorTo,unlocked,
+    kindName,in3D:covered3D,only2D,mayStart,cursorTo,unlocked,
     setField(items,key,value,o){
       // A sheet that has just opened may still be loading its transform.
       if((o?.doc||doc()).kind==="schematic"&&["x","y","angle","mirror","vertex"].includes(key)&&!globalThis.WaffleSchPlace){

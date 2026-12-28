@@ -379,8 +379,16 @@ globalThis.WaffleContextMenu = (() => {
     const R = globalThis.WaffleRules;
     if (ctx.type === "marker") {const v = ctx.marker; return t("ctx.head_drc", {rule:v.ruleName || R?.types?.[v.type]?.title || v.type});}
     if (ctx.type === "canvas") return tx(ctx.kind === "pcb" ? "Board" : "Sheet");
-    const i = ctx.item, names = {frame:"Frame", part:ctx.kind === "pcb" ? "Component" : "Part", track:"Track", via:i?.kind === "pad" ? "Pad" : "Via", pour:i?.cutout ? "Polygon pour cutout" : "Polygon pour", region:"Region", wire:globalThis.Waffle.isNetTag(i) ? globalThis.WaffleSchObjects.kindLabel(i.kind, "title") : "Wire", object:ctx.sel.length + (ctx.sel.length === 1 ? " Object" : " Objects")};
-    return tx(names[ctx.type] || "Object") + (ctx.type === "frame" ? " " + i.text : i?.ref ? " " + i.ref : i?.name ? " " + i.name : "") + (ctx.net ? " · " + ctx.net : "");
+    const held = new Set(ctx.sel), items = ctx.item && !held.has(ctx.item.id) ? [ctx.item] : ctx.doc.items.filter(x => held.has(x.id)), i = items[0];
+    if (items.length === 1) return tx(kindName(ctx, i)) + (kindOfItem(i) === "frame" ? " " + i.text : i.ref ? " " + i.ref : i.name ? " " + i.name : "") + (ctx.net ? " · " + ctx.net : "");
+    // The commands act on the whole selection, so the head counts it: "3 components", or "4 objects" of several kinds.
+    const kinds = new Set(items.map(x => kindName(ctx, x))), one = kinds.size === 1 ? [...kinds][0].replace(/^./, c => c.toLowerCase()) : "object";
+    return G.WaffleI18n.plural(items.length, one, one.replace(/(s|x|ch)$/, "$1e").replace(/y$/, "ie") + "s");
+  }
+  // An object's kind as Properties names it; a polygon and a filled shape have menus of their own.
+  function kindName(ctx, i) {
+    const own = {pour:i.cutout ? "Polygon pour cutout" : "Polygon pour", region:"Region"}[kindOfItem(i)];
+    return own || (i.kind === "noerc" ? "No ERC marker" : ctx.host.kindName(i));
   }
 
   // ------------------------------------------------------------------ table (reachability)

@@ -1277,8 +1277,8 @@ globalThis.WaffleSchObjects = (() => {
   // Object kind names, as the inspector, Place menu and review rows show them.
   const LABELS = {netlabel:"Net label", power:"Power port", port:"Port", offsheet:"Off sheet connector", sheetsymbol:"Sheet symbol", bus:"Bus", busentry:"Bus entry",
     harnessconnector:"Harness connector", signalharness:"Signal harness", noerc:"No ERC", directive:"Directive", textframe:"Text frame", image:"Image", compilemask:"Compile mask", blanket:"Blanket"};
-  // A kind's name from LABELS in the case its place wants: "title" for menu headings, "lower" inside a sentence.
-  const kindLabel = (kind, style) => { const l = LABELS[kind] || ""; return style === "title" ? l.replace(/\b\w/g, c => c.toUpperCase()) : style === "lower" ? l.toLowerCase() : l; };
+  // A kind's name from LABELS, "lower" inside a sentence.
+  const kindLabel = (kind, style) => { const l = LABELS[kind] || ""; return style === "lower" ? l.toLowerCase() : l; };
   function addControls(parent, build, info) {
     if (globalThis.WaffleSchObjectInspector) build(globalThis.WaffleSchObjectInspector, parent);
     else globalThis.WaffleLazy?.appendOnLoad("WaffleSchObjectInspector", parent, build, info);
