@@ -15,10 +15,13 @@
 // (none), the viewport (1280 x 720) and the device scale factor (1), whatever the host's settings.
 //  - packed rows guarded (packed-mirror.cjs): a bundled worker that holds a board packed refuses a
 //    whole-row expression on a row. Workers served as files get the same from browser-app-server.cjs.
+//  - a script run in a page ends within EVALUATE_LIMIT seconds. Playwright limits every other wait, but not this one: a
+//    promise of the page that never settles left a suite with no word until its runner's own limit.
 const playwright = require("playwright-core");
 const {prelude} = require("./packed-mirror.cjs");
 
 const DEFAULTS = Object.freeze({locale: "en-US", timezoneId: "UTC"});
+const EVALUATE_LIMIT = 180;
 const PINNED = Symbol.for("waffle.tests.pinnedHost");
 
 function mainsPower() {
@@ -41,8 +44,25 @@ function contextOptions(options) {
   return result;
 }
 
+// Page.evaluate runs through its main frame's.
+function limitEvaluate(page) {
+  const frame = Object.getPrototypeOf(page.mainFrame());
+  if (Object.hasOwn(frame, PINNED)) return;
+  frame[PINNED] = true;
+  for (const name of ["evaluate", "evaluateHandle"]) {
+    const run = frame[name];
+    frame[name] = function (script, ...rest) {
+      const late = Error("The script given to " + name + "() did not end within " + EVALUATE_LIMIT + " s: " + String(script).replace(/\s+/g, " ").slice(0, 200));
+      let timer;
+      return Promise.race([run.call(this, script, ...rest), new Promise((_, reject) => { timer = setTimeout(reject, EVALUATE_LIMIT * 1000, late); })])
+        .finally(() => clearTimeout(timer));
+    };
+  }
+}
+
 function pinContext(context) {
   if (!context || context[PINNED]) return context;
+  context.on("page", limitEvaluate);
   context[PINNED] = Promise.all([context.addInitScript(mainsPower), context.addInitScript(guardWorkers, prelude)]);
   return context;
 }
