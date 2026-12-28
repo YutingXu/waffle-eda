@@ -745,8 +745,14 @@ globalThis.WaffleLibraryPanelUI = (() => {
     if (kind === "pcb" && def && S.hoisted(def)) def = S.inflate(owner, def);
     return {def, asTab: !!opts?.asTab, info: ctx.info, library: owner.library, reconcile, commit: finishEditorCommit(ctx, kind), currentDraft};
   }
+  // The inner copper layers of a project's boards.
+  function innerLayers(project) {
+    if (!project) return [];
+    const defs = new Map((project.library || []).map(d => [d.id, d]));
+    return [...new Set((project.documents || []).filter(d => d.kind === "pcb").flatMap(d => WaffleStackup.copperLayers(d, defs).slice(1, -1)))];
+  }
   function openFootprintEditor(ctx, def, opts) {
-    return WaffleFootprintEditor.open({...editorContext(ctx, def, opts, "pcb"), reopenWizard: d => openWizard(ctx, d)});
+    return WaffleFootprintEditor.open({...editorContext(ctx, def, opts, "pcb"), innerLayers: () => innerLayers(projectOf(ctx)), reopenWizard: d => openWizard(ctx, d)});
   }
   function openSymbolEditor(ctx, def, opts) {
     return WaffleSymbolEditor.open(editorContext(ctx, def, opts, "schematic"));

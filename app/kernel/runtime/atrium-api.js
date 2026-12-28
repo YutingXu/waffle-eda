@@ -11,6 +11,7 @@
 //
 // Every read returns a copy. Writes are collected as transaction operations and
 // applied in one ctx.edit (one undo step), then checked with Waffle.validate.
+if (!globalThis.WaffleBoardShape && typeof require === "function") require("../geometry/board-shape-core.js");
 globalThis.WaffleAPI = (() => {
   const VERSION = 1;
 
@@ -592,7 +593,7 @@ globalThis.WaffleAPI = (() => {
           for (const [k, v] of Object.entries(s)) {
             if (k === "name") { if (typeof v !== "string" || !v.trim()) throw Error(label + "a document name cannot be empty."); d.name = v; }
             else if (k === "grid") { if (!(v >= A.units.MIN_GRID - 1e-9 && v < 1e4)) throw Error(label + "invalid grid."); d.grid = v; }
-            else if (k === "outline") { if (!(Array.isArray(v) && (v.length === 0 || A.validOutline(v)))) throw Error(label + "the outline must enclose an area."); d.outline = JSON.parse(JSON.stringify(v)); }
+            else if (k === "outline") { if (!(Array.isArray(v) && (v.length === 0 || A.validOutline(v)))) throw Error(label + "the outline must enclose an area."); try { WaffleBoardShape.setOutline(d, v); } catch (e) { throw Error(label + e.message); } }
             else if (k === "sheet") {
               // A schematic's size and orientation, through the Properties inspector's writer, which replaces d.sheet.
               if (!plain(v) || Object.keys(v).some(f => f !== "size" && f !== "orientation")) throw Error(label + "sheet takes size and orientation.");

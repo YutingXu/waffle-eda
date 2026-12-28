@@ -1153,13 +1153,13 @@ globalThis.WaffleBoardShapeUI = (() => {
     const error = el("p");
     field.rows = Math.min(12, Math.max(4, points.length)); field.spellcheck = false;
     field.value = points.map(pair => pair.map(u.show).join(", ")).join("\n");
+    const report = message => { error.textContent = message; return false; };
     const apply = () => {
       const outline = field.value.trim().split(/\n/).map(line =>
         line.trim().replace(/(\d)\s+(?=[a-z"µμ])/gi, "$1").split(/[,\s]+/).map(u.parse));
-      if (outline.length < 3 || outline.some(p => p.length !== 2 || p.some(v => !Number.isFinite(v) || Math.abs(v) > 1e7)) || !globalThis.Waffle.validOutline(outline)) {
-        error.textContent = "Enter at least three coordinate pairs enclosing a nonzero area.";
-        return false;
-      }
+      if (outline.length < 3 || outline.some(p => p.length !== 2 || p.some(v => !Number.isFinite(v) || Math.abs(v) > 1e7)) || !globalThis.Waffle.validOutline(outline))
+        return report("Enter at least three coordinate pairs enclosing a nonzero area.");
+      try { globalThis.WaffleBoardShape.setOutline({...board}, outline); } catch (e) { return report(e.message); }
       ctx.apply(outline);
     };
     const box = el("div", null, "ui-field-row");
