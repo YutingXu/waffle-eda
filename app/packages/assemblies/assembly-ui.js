@@ -378,6 +378,7 @@ globalThis.WaffleAssemblyUI = (() => {
     "assembly-copy-pairing": async tab => (await D()).copyPairing(tab, mateId(tab)),
     "assembly-review-update": async tab => (await D()).reviewUpdate(tab, sourceId(tab)),
     "assembly-contacts": async tab => (await D()).contacts(tab, sourceId(tab)),
+    "assembly-publish-connector": async tab => (await D()).contacts(tab, null),
     "assembly-locate": async tab => (await D()).locate(tab, sourceId(tab)),
     "assembly-release": async tab => (await D()).release(tab),
     "assembly-releases": async tab => (await D()).releases(tab)

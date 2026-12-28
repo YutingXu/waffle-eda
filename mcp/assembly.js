@@ -600,7 +600,7 @@ globalThis.WaffleAssemblyHeadless = (() => {
   // The checks and board orders of a release, which is not made. ready: nothing stops it. complete: every board could be read and
   // looked at, also for the clearance when a board has a position, and the files have everything that is on the boards.
   function plan(a, ctx) {
-    const p = ctx.project(), D = G.WaffleAssemblyRelease, given = checked(p, a), {complete, builds, jobs} = D.plan(p, children, given.build, given), checks = D.gate(p, children, given);
+    const p = ctx.project(), D = G.WaffleAssemblyRelease, given = checked(p, a), {complete, builds, jobs} = D.plan(p, children, given.build, given), checks = D.gate(p, children, given).map(({waivable: _, ...c}) => c);
     const carried = checks.filter(c => c.carried).map(c => ({check: c.id, reason: c.carried.reason})), blockedRows = G.WaffleRelease.blocking(checks, [...carried, ...(a.overrides || [])]), blocking = blockedRows.map(c => c.id);
     const okKeys = new Set((a.overrides || []).filter(o => o?.check && o?.reason?.trim()).map(o => o.check));
     const allBlockingKeys = blockedRows.flatMap(c => (c.blocking_keys || []).filter(k => !okKeys.has(k)));

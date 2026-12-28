@@ -664,9 +664,15 @@ globalThis.WaffleUI = (() => {
           : event.key === "Home" ? 0 : event.key === "End" ? choices.length - 1 : -1;
         if (next < 0) return;
         event.preventDefault();
-        choices[next].click();
         const state = radio ? "aria-checked" : "aria-selected";
-        const live = items(), target = live.find(n => n.getAttribute(state) === "true") || live[next];
+        for (const n of choices) n.tabIndex = n === choices[next] ? 0 : -1;
+        choices[next].focus();
+        choices[next].click();
+        const liveGroup = group.isConnected ? group : d.activeElement?.closest?.(".ui-tabs[role=tablist],.ui-segmented[role=radiogroup]");
+        if (!liveGroup) return;
+        const live = [...liveGroup.querySelectorAll(selector)].filter(n =>
+          n.closest("[role=" + role + "]") === liveGroup && available(n) && n.getAttribute("aria-disabled") !== "true");
+        const target = live.find(n => n.getAttribute(state) === "true") || live[next];
         for (const n of live) n.tabIndex = n === target ? 0 : -1;
         target?.focus();
       };

@@ -966,7 +966,11 @@ globalThis.WaffleAssemblyDialogs = (() => {
     if (!instances.length) throw Error(t("assembly.dlg.add_board_first"));
     const src = model.sources.get(sourceId);
     if (!src || src.pcb === null) {
-      const draft = {name: "Link", instance: instances[0].id, iface: boardInterfaces(tab, instances[0].id)[0]?.id || ""}, box = K.el("div", "asm-dlg-col");
+      const chosen = tab.state.chosen;
+      const chosenInst = chosen?.kind === "instance" ? instances.find(i => i.id === String(chosen.id).split("/")[0])
+        : chosen?.kind === "source" ? instances.find(i => i.source === chosen.id) : null;
+      const startInst = chosenInst?.id || instances[0].id;
+      const draft = {name: "Link", instance: startInst, iface: boardInterfaces(tab, startInst)[0]?.id || ""}, box = K.el("div", "asm-dlg-col");
       function paint() {
         K.keepFocus(box, () => {
           const faces = boardInterfaces(tab, draft.instance); if (!faces.some(f => f.id === draft.iface)) draft.iface = faces[0]?.id || "";
@@ -1119,48 +1123,18 @@ globalThis.WaffleAssemblyDialogs = (() => {
     if (!session()) throw Error("This product changed while preparing the release.");
     if (typeof tab.reader.models === "function") await tab.reader.models(tab.given(), {use: "release", options: {build: bArg}, signal: tab.signal});
     if (!session()) throw Error("This product changed while loading 3D models.");
-    const date = new Date().toISOString(), overrides = [], keyReasons = new Map();
+    const date = new Date().toISOString(), overrides = [];
+    // Apply takes + worker-returned waivable findings BEFORE freeze() so Store.matchesDesign & designHash match 100% (findings.md §5).
+    const draftCopy = G.Waffle.clone(host.project());
+    let draftWaiversApplied = false;
     for (const g of gateRows) {
       const reason = (reasons.get(g.id) || "").trim();
       if (g.status !== "fail" || !reason) continue;
       overrides.push({check: g.id, reason});
-      if (g.blocking_keys?.length) for (const k of g.blocking_keys) keyReasons.set(k, reason);
-    }
-    // Apply takes + draft waivers BEFORE freeze() so Store.matchesDesign & designHash match 100% (findings.md §5).
-    const draftCopy = G.Waffle.clone(host.project()), byKey = new Map();
-    if (isDraft && keyReasons.size) {
-      const builds = Array.isArray(bArg) ? bArg : [{variant: null, quantity: bArg}];
-      const builtIds = new Set(builds.map(b => b.variant ?? null));
-      const allVariantIds = G.Waffle.variants.list(draftCopy).map(v => v.id);
-      const lists = [];
-      for (const vid of [...new Set([...builds.map(b => b.variant ?? null), null])]) {
-        const rep = await tab.reader.ask("assembly.report", {product: tab.given(), variant: vid}, {signal: tab.signal});
-        lists.push([vid ?? t("assembly.dlg.base"), rep?.report?.findings || [], new Map()]);
-      }
-      for (const vid of allVariantIds) {
-        if (builtIds.has(vid)) continue;
-        const rep = await tab.reader.ask("assembly.report", {product: tab.given(), variant: vid}, {signal: tab.signal});
-        const pinOnly = (rep?.report?.findings || []).filter(f => f.kind === "child-obsolete");
-        if (pinOnly.length) lists.push([vid, pinOnly, new Map()]);
-      }
-      for (const f of [...(fitData.fit || []), ...(fitData.baseFit ? [fitData.baseFit] : [])]) {
-        if (f?.findings?.length) lists.push(["fit", f.findings, new Map()]);
-      }
-      if (!session()) throw Error("This product changed while preparing waivers.");
-      const merged = typeof Rel.mergeFindings === "function" ? Rel.mergeFindings(lists) : [];
-      for (const {v} of merged) {
-        if (!v) continue;
-        let bucket = byKey.get(v.key);
-        if (!bucket) byKey.set(v.key, bucket = []);
-        bucket.push(v);
-      }
-    }
-    let draftWaiversApplied = false;
-    if (isDraft && keyReasons.size) {
-      for (const [key, reason] of keyReasons) {
-        for (const finding of byKey.get(key) || []) {
+      if (isDraft && g.waivable?.length) {
+        for (const finding of g.waivable) {
           if (finding && !finding.final && finding.places?.length && finding.places.every(p => G.WaffleWaivers.placed(draftCopy, p))) {
-            G.WaffleWaivers.waive(draftCopy, finding, {holds: finding.measure ? "while-not-worse" : "until-changed", note: reason, date});
+            G.WaffleWaivers.waive(draftCopy, finding, {note: reason, date});
             draftWaiversApplied = true;
           }
         }

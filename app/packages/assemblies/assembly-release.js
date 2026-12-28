@@ -394,11 +394,16 @@ globalThis.WaffleAssemblyRelease = (() => {
       const status = stillBlocks ? "fail" : stops ? "pass" : "warn";
       const lead = activeBlocking[0] || list[0].v || f, shownList = stillBlocks ? list.filter(x => x.activeStops) : list;
       const blocking_keys = [...new Set(activeBlocking.map(v => v.key))];
+      const waivable = activeBlocking.filter(v => !v.final).map(v => ({
+        key: v.key, check: v.check, domain: v.domain, source: v.source, text: v.text,
+        ...(v.places?.length && {places: v.places}), ...(v.meaning && {meaning: v.meaning}), ...(v.measure && {measure: v.measure})
+      }));
       return {...row(baseId, labelOf(kind), status, lead.text + (shownList.length > 1 ? " And " + (shownList.length - 1) + " more." : ""),
         {overridable, ...(list.some(x => x.f.incomplete) && {incomplete: true}),
           items: shownList.slice(0, 50).map(({f: rf, v: rv}) => ({key: rv?.key, text: (rv || rf).text, level: (rv ? af.stopsRelease(rv) : rf.severity === "Error" || rf.severity === "Fatal") ? "fail" : "warn", ends: rf.ends})),
           more: Math.max(0, shownList.length - 50),
-          ...(blocking_keys.length ? {blocking_keys} : {})}),
+          ...(blocking_keys.length ? {blocking_keys} : {}),
+          ...(waivable.length ? {waivable} : {})}),
         kind, ...(showVariants && {variants: names}), ...(owner && {owner: {project: owner.project, name: owner.name}}),
         ...(carried && !stillBlocks && {carried})};
     }).sort((a, b) => rank(a.kind) - rank(b.kind) || order(a.id, b.id));

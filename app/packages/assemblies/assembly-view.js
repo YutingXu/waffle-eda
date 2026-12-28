@@ -782,13 +782,16 @@ globalThis.WaffleAssemblyView = (() => {
         tab.choose({kind: "run", id: item.id, wire: item.wire.wire, contact: a ? {instance: a.instance, contact: a.contact} : undefined});
       }
     };
-    const settleTableFocus = () => {
+    const settleTableFocus = (restore = false, prevRow = null) => {
       const trs = [...tbody.querySelectorAll("tr[data-conn-row]")];
       if (!trs.length) return;
       const active = tbody.contains(document.activeElement) ? document.activeElement.closest("tr[data-conn-row]") : null;
-      const chosen = trs.find(r => r.getAttribute("aria-selected") === "true") || trs[0];
+      const chosen = trs.find(r => r.getAttribute("aria-selected") === "true")
+        || (prevRow != null && trs.find(r => r.dataset.r === prevRow))
+        || trs[0];
       const stop = active || chosen;
       for (const r of trs) r.tabIndex = r === stop ? 0 : -1;
+      if (restore && stop && document.activeElement !== stop) stop.focus({preventScroll: true});
     };
     tbody.addEventListener("keydown", ev => {
       const tr = ev.target?.closest?.("tr[data-conn-row]");
@@ -828,6 +831,8 @@ globalThis.WaffleAssemblyView = (() => {
     const grid = tab.windowedTable(scroller, tbody, () => 7, paintRow, {rowHeight: 28, overscan: 10});
 
     function update() {
+      const hadFocus = tbody.contains(document.activeElement);
+      const prevRow = hadFocus ? document.activeElement.closest?.("tr[data-conn-row]")?.dataset?.r ?? null : null;
       const {rows, totalPins, badPins} = buildConnectionRows(tab, query);
       const btns = seg.querySelectorAll(".ui-segment");
       if (btns[0]) btns[0].textContent = t("assembly.all_n", {n: totalPins});
@@ -835,7 +840,7 @@ globalThis.WaffleAssemblyView = (() => {
       seg.select?.(tab.state.filter);
       search.setCount?.(query.trim() ? String(rows.filter(r => !r.group).length) : "");
       grid.refresh(rows);
-      settleTableFocus();
+      settleTableFocus(hadFocus, prevRow);
     }
     return {update, close() { grid.dispose(); }};
   }
@@ -1226,7 +1231,7 @@ globalThis.WaffleAssemblyView = (() => {
     const addCtrl = hasContent ? K.menuButton(t("assembly.add_menu"), [
       {label: t("assembly.add"), enabled: !ro, run: () => tab.command("assembly-add-board")},
       {label: t("assembly.add_part"), enabled: !ro, run: () => tab.command("assembly-add-part")},
-      {label: t("assembly.publish_conn"), enabled: !ro, run: () => tab.command("assembly-contacts")}
+      {label: t("assembly.publish_conn"), enabled: !ro, run: () => tab.command("assembly-publish-connector")}
     ]) : K.button(t("assembly.add"), {size: "sm", disabled: ro, run: () => tab.command("assembly-add-board")});
     addCtrl.dataset.key = "bar-add";
     const items = [

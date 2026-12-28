@@ -90,8 +90,12 @@ require("../support/async-suite.cjs")(async () => {
   D.release(demo.card, "B");
 
   const nested = N.build({tidy: false});
+  const obsDemo = D.build({harness: true});
+  R.setStatus(obsDemo.card, obsDemo.revisions.card.id, "obsolete");
+  for (const cid of obsDemo.instances.cards) S.edit(obsDemo.product, {op: "set", id: cid, values: {installed: false}});
   const stress = buildStressProduct();
   const demoFolders = serializeFolders(demo.owners);
+  const obsFolders = serializeFolders(obsDemo.owners);
   const nestedFolders = serializeFolders(nested.owners);
   const stressFolders = serializeFolders(stress.owners);
 
@@ -257,6 +261,39 @@ require("../support/async-suite.cjs")(async () => {
     await page.waitForSelector(".asm .asm-scroll .asm-table tbody tr");
     const connRows = await page.locator(".asm .asm-scroll .asm-table tbody tr").count();
     assert.ok(connRows >= 16, "Windowed connections table shows 4 headers + 12 pin rows");
+
+    // Regression: pressing Enter on a Connections table row keeps keyboard focus inside tbody so ArrowDown continues navigating
+    const connFirstRow = page.locator(".asm .asm-scroll .asm-table tbody tr[data-conn-row][tabindex='0']").first();
+    await connFirstRow.focus();
+    await page.keyboard.press("ArrowDown");
+    const connBeforeEnter = await page.evaluate(() => {
+      const tb = document.querySelector(".asm .asm-scroll .asm-table tbody");
+      const tr = document.activeElement?.closest?.("tr[data-conn-row]");
+      return {inTbody: !!tb?.contains(document.activeElement), r: tr?.dataset?.r ?? null};
+    });
+    assert.equal(connBeforeEnter.inTbody, true, "ArrowDown kept focus inside Connections tbody");
+    await page.keyboard.press("Enter");
+    const connAfterEnter = await page.evaluate(() => {
+      const tb = document.querySelector(".asm .asm-scroll .asm-table tbody");
+      const tr = document.activeElement?.closest?.("tr[data-conn-row]");
+      return {
+        inTbody: !!tb?.contains(document.activeElement),
+        selected: tr?.getAttribute("aria-selected") === "true",
+        r: tr?.dataset?.r ?? null,
+        chosenKind: WaffleAssemblyUI.current()?.state?.chosen?.kind ?? null
+      };
+    });
+    assert.equal(connAfterEnter.inTbody, true, "Enter on Connections row kept focus inside tbody (did not drop to BODY)");
+    assert.equal(connAfterEnter.selected, true, "Focused row after Enter is the newly selected row");
+    assert.equal(connAfterEnter.chosenKind, "mate", "Enter updated tab.state.chosen");
+    await page.keyboard.press("ArrowDown");
+    const connAfterNextArrow = await page.evaluate(() => {
+      const tb = document.querySelector(".asm .asm-scroll .asm-table tbody");
+      const tr = document.activeElement?.closest?.("tr[data-conn-row]");
+      return {inTbody: !!tb?.contains(document.activeElement), r: tr?.dataset?.r ?? null};
+    });
+    assert.equal(connAfterNextArrow.inTbody, true, "ArrowDown after Enter still navigates inside tbody");
+    assert.notEqual(connAfterNextArrow.r, connAfterEnter.r, "ArrowDown after Enter advanced to the next row");
 
     // Switch to Quantities for 5 products
     await page.locator(".asm .ui-tab", {hasText: "Quantities"}).click();
@@ -514,6 +551,76 @@ require("../support/async-suite.cjs")(async () => {
     assert.ok(connectUiCheck.viaOpts.includes("4.7k"), "Wires mode Through part dropdown updated immediately after adding harness part: " + JSON.stringify(connectUiCheck.viaOpts));
     assert.ok(connectUiCheck.wireSelects >= 2, "Table mode renders editable wire-mapping selects");
 
+    // Regression: rebuilt K.segmented controls keep focus on the newly checked segment across ArrowRight/ArrowLeft in Add Board and Connect dialogs
+    {
+      const addP = page.evaluate(() => WaffleAssemblyUI.current().command("assembly-add-board"));
+      await page.waitForSelector("dialog[open] [data-key='add-supply']");
+      await page.locator("dialog[open] [data-key='add-supply'] button[aria-checked='true']").focus();
+      const addSteps = [];
+      for (const key of ["ArrowRight", "ArrowRight", "ArrowLeft"]) {
+        await page.keyboard.press(key);
+        addSteps.push(await page.evaluate(() => {
+          const a = document.activeElement;
+          return {text: a?.textContent?.trim(), checked: a?.getAttribute?.("aria-checked"), tabIndex: a?.tabIndex};
+        }));
+      }
+      await page.locator("dialog[open] button", {hasText: "Cancel"}).click();
+      await addP;
+      assert.deepEqual(addSteps, [
+        {text: "Bought", checked: "true", tabIndex: 0},
+        {text: "Not supplied", checked: "true", tabIndex: 0},
+        {text: "Bought", checked: "true", tabIndex: 0}
+      ], "Add Board Supply segmented control cycles cleanly via ArrowRight/ArrowLeft");
+
+      const connP = page.evaluate(() => WaffleAssemblyUI.current().command("assembly-connect"));
+      await page.waitForSelector("dialog[open] [data-key='conn-kind']");
+      await page.locator("dialog[open] [data-key='conn-kind'] button[aria-checked='true']").focus();
+      const connSteps = [];
+      for (let i = 0; i < 4; i++) {
+        await page.keyboard.press("ArrowRight");
+        connSteps.push(await page.evaluate(() => {
+          const a = document.activeElement;
+          return {text: a?.textContent?.trim(), checked: a?.getAttribute?.("aria-checked"), tabIndex: a?.tabIndex};
+        }));
+      }
+      await page.locator("dialog[open] button", {hasText: "Cancel"}).click();
+      await connP;
+      assert.deepEqual(connSteps, [
+        {text: "Wires", checked: "true", tabIndex: 0},
+        {text: "Ribbon", checked: "true", tabIndex: 0},
+        {text: "FFC", checked: "true", tabIndex: 0},
+        {text: "Table", checked: "true", tabIndex: 0}
+      ], "Connect Joined by segmented control cycles cleanly through all 5 options via ArrowRight");
+    }
+
+    // Regression: Add… -> Publish connector… always opens "Publish a connector of this product" even when a PCB board is selected, pre-selecting that board
+    {
+      const hostInstId = await page.evaluate(() => {
+        const tab = WaffleAssemblyUI.current();
+        const hostInst = [...tab.state.model.instances.values()].find(i => i.name === "Host");
+        tab.choose({kind: "instance", id: hostInst.id});
+        return hostInst.id;
+      });
+      await page.locator(".asm .asm-bar [data-key='bar-add']").click();
+      await page.locator(".menu-items button, [role=menuitem]", {hasText: "Publish connector"}).click();
+      await page.waitForSelector("dialog[open]");
+      const pubConnDlg = await page.evaluate(() => {
+        const dlg = document.querySelector("dialog[open]");
+        const sel = dlg?.querySelector("select[aria-label='Installed board']");
+        return {
+          text: dlg?.textContent || "",
+          hasInstalledSelect: !!sel,
+          selectedBoard: sel?.value || null
+        };
+      });
+      await page.locator("dialog[open] button", {hasText: "Cancel"}).click();
+      await page.waitForFunction(() => !document.querySelector("dialog[open]"));
+      assert.ok(pubConnDlg.text.includes("Publish a connector of this product"), "Opened Publish a connector of this product dialog while PCB board was selected");
+      assert.equal(pubConnDlg.text.includes("Product-side contacts"), false, "Did not open child-board Product-side contacts dialog");
+      assert.equal(pubConnDlg.hasInstalledSelect, true, "Installed board dropdown is present");
+      assert.equal(pubConnDlg.selectedBoard, hostInstId, "Installed board dropdown pre-selected the chosen PCB board instance");
+    }
+
     // P1 (UI) ARIA audit: zero nested buttons, zero role="option" inside role="list", zero unlabelled toolbars/listboxes
     const ariaAudit = await page.evaluate(() => ({
       nestedButtons: document.querySelectorAll(".asm button button").length,
@@ -613,7 +720,63 @@ require("../support/async-suite.cjs")(async () => {
     });
     assert.equal(afterTabClose.ok, true, "WaffleAssemblyLive.check() succeeds after closing the Assembly tab");
     assert.notEqual(afterTabClose.status, "Checking…", "Live status is not stuck at Checking… after closing the Assembly tab");
-    console.log("PASS 2. Draft 649 real folderOpenChild, Overview, Face, Connections, Quantities (5x), 3D + Fit/Position, Export STEP, Review Update, Undo, real Release (with Format-2 designFiles), and post-tab-close live check");
+
+    // Regression: Release dialog on a product with an obsolete uninstalled child source waives ladderFindings before freeze()
+    // so frozen snapshot matches live design (matchesDesign === true & checkWorkingRelease passes) with real Format-2 designFiles(override).
+    await page.evaluate(async ({product, folders}) => {
+      window.__exportedFiles.length = 0;
+      window.__installFolderHost(folders);
+      await WaffleNavHost.replaceProject(product, {force: true, dirty: false});
+      await WaffleAssemblyUI.open(WaffleNavHost);
+    }, {product: obsDemo.product, folders: obsFolders});
+    await page.waitForFunction(() => WaffleAssemblyUI.current()?.state?.report != null);
+    await page.evaluate(() => {
+      window.__origDesignFilesObs = WaffleNavHost.designFiles;
+      WaffleNavHost.designFiles = async (override = {}) => {
+        const merged = {...Waffle.clone(WaffleNavHost.project()), ...override};
+        const conv = WaffleFormat2Model.fromEditor(merged);
+        return {manifestPath: conv.manifestPath, files: conv.files.map(({path, file}) => ({path, bytes: WaffleFormat2.serialize(file)})), refs: [], payloads: []};
+      };
+    });
+    const obsRelRun = page.evaluate(() => WaffleAssemblyUI.current().command("assembly-release"));
+    obsRelRun.catch(() => {});
+    await page.waitForSelector("dialog[open]");
+    await page.waitForFunction(() => {
+      const dlg = document.querySelector("dialog[open]");
+      return dlg && !(dlg.textContent || "").includes("Checking…") && (dlg.textContent || "").includes("Obsolete revisions");
+    });
+    const obsReasonInputs = page.locator("dialog[open] .asm-reason input");
+    const obsReasonCount = await obsReasonInputs.count();
+    assert.ok(obsReasonCount >= 1, "Obsolete uninstalled child gate rendered waiver reason input");
+    for (let i = 0; i < obsReasonCount; i++) await obsReasonInputs.nth(i).fill("Obsolete uninstalled child accepted for Rev A");
+    await page.waitForFunction(() => {
+      const btn = document.querySelector("dialog[open] [data-variant=primary]");
+      return btn && !btn.disabled && /Release/i.test(btn.textContent || "");
+    });
+    await page.locator("dialog[open] [data-variant=primary]").click();
+    await obsRelRun;
+    const obsRelResult = await page.evaluate(() => {
+      WaffleNavHost.designFiles = window.__origDesignFilesObs;
+      const p = WaffleNavHost.project();
+      const frozenEntry = WaffleRevisionStore.find(p, p.revision?.id);
+      const frozenDesign = frozenEntry ? WaffleRevisionStore.designOf(p, frozenEntry.id) : null;
+      const matchesDesign = frozenDesign ? WaffleRevisionStore.matchesDesign(p, frozenDesign) : false;
+      let checkWorkingOk = true, checkWorkingErr = null;
+      try { if (frozenEntry) WaffleRevisionStore.checkWorkingRelease(p); }
+      catch (e) { checkWorkingOk = false; checkWorkingErr = e.message; }
+      return {
+        liveWaivers: (p.waivers?.list || []).length,
+        hasObsWaiver: (p.waivers?.list || []).some(w => w.check === "assembly.child-obsolete"),
+        frozenWaivers: (frozenDesign?.waivers?.list || []).length,
+        matchesDesign, checkWorkingOk, checkWorkingErr
+      };
+    });
+    assert.equal(obsRelResult.hasObsWaiver, true, "Uninstalled obsolete child waiver persisted on live project");
+    assert.equal(obsRelResult.frozenWaivers, obsRelResult.liveWaivers, "Frozen snapshot contains the exact same waivers as live project");
+    assert.equal(obsRelResult.matchesDesign, true, "Frozen revision matchesDesign === true with uninstalled obsolete child waiver");
+    assert.equal(obsRelResult.checkWorkingOk, true, "checkWorkingRelease passes with uninstalled obsolete child waiver: " + obsRelResult.checkWorkingErr);
+
+    console.log("PASS 2. Draft 649 real folderOpenChild, Overview, Face, Connections, Quantities (5x), 3D + Fit/Position, Export STEP, Review Update, Undo, real Release (with Format-2 designFiles + uninstalled obsolete child), and post-tab-close live check");
 
     // ------------------------------------------------------------------ 3. Nested product + Variants + Ribbon Cables + 3D + Release
     await page.evaluate(async ({product, folders}) => {
@@ -701,6 +864,26 @@ require("../support/async-suite.cjs")(async () => {
     assert.ok(varCheck.rows >= 10, "Variants matrix renders all assembly items");
     assert.ok(varCheck.tabbableInitially >= 1, "Variants grid has an initially tabbable cell");
     assert.ok(varCheck.varOpts.includes("Lite"), "Sub-product Module 3 Variant select includes Lite: " + JSON.stringify(varCheck.varOpts));
+
+    // Regression: Variants All/Changed rebuilt segmented control preserves focus on newly checked segment via ArrowRight/ArrowLeft
+    await page.locator(".asm [data-view=variants] .ui-segmented button[aria-checked='true']").focus();
+    await page.keyboard.press("ArrowRight");
+    const varSegRight = await page.evaluate(() => {
+      const a = document.activeElement;
+      return {text: a?.textContent?.trim(), checked: a?.getAttribute?.("aria-checked"), tabIndex: a?.tabIndex};
+    });
+    assert.match(varSegRight.text || "", /^Changed/, "ArrowRight moved focus to Changed segment in Variants");
+    assert.equal(varSegRight.checked, "true");
+    assert.equal(varSegRight.tabIndex, 0);
+    await page.keyboard.press("ArrowLeft");
+    const varSegLeft = await page.evaluate(() => {
+      const a = document.activeElement;
+      return {text: a?.textContent?.trim(), checked: a?.getAttribute?.("aria-checked"), tabIndex: a?.tabIndex};
+    });
+    assert.match(varSegLeft.text || "", /^All/, "ArrowLeft moved focus back to All segment in Variants");
+    assert.equal(varSegLeft.checked, "true");
+    assert.equal(varSegLeft.tabIndex, 0);
+
     await setTheme(page, "light");
     await shot(page, "08-nested-variants-light");
     await setTheme(page, "dark");
@@ -709,6 +892,25 @@ require("../support/async-suite.cjs")(async () => {
     // Switch to Quantities view -> check per-variant columns
     await page.locator(".asm .ui-tab", {hasText: "Quantities"}).click();
     await page.waitForFunction(() => WaffleAssemblyUI.current()?.state?.quantities?.cables?.length >= 1);
+
+    // Regression: Quantities One product / This build rebuilt segmented control preserves focus via ArrowRight
+    await page.locator(".asm .ui-segmented[aria-label='Count for'] button[aria-checked='true']").focus();
+    await page.keyboard.press("ArrowRight");
+    const qtySeg1 = await page.evaluate(() => {
+      const a = document.activeElement;
+      return {text: a?.textContent?.trim(), checked: a?.getAttribute?.("aria-checked"), tabIndex: a?.tabIndex};
+    });
+    assert.equal(qtySeg1.text, "One product", "ArrowRight moved focus to One product in Quantities");
+    assert.equal(qtySeg1.checked, "true");
+    assert.equal(qtySeg1.tabIndex, 0);
+    await page.keyboard.press("ArrowRight");
+    const qtySeg2 = await page.evaluate(() => {
+      const a = document.activeElement;
+      return {text: a?.textContent?.trim(), checked: a?.getAttribute?.("aria-checked"), tabIndex: a?.tabIndex};
+    });
+    assert.equal(qtySeg2.text, "This build", "Second ArrowRight wrapped focus back to This build in Quantities");
+    assert.equal(qtySeg2.checked, "true");
+    assert.equal(qtySeg2.tabIndex, 0);
     await setTheme(page, "light");
     await shot(page, "10-nested-quantities-light");
 

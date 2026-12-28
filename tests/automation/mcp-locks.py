@@ -120,7 +120,7 @@ class LockedObjects(unittest.TestCase):
     # Tools that cannot change an object of the open design, and what they write. Those that write the project have arguments
     # that do (ReleasedDesign); <violation>, <waiver> and <comment> name records of its sample.
     ELSEWHERE = {
-        "files beside the design": {"generate_fabrication", "generate_bom", "export_drawing", "import_design", "export_design", "export_kicad", "export_altium", "export_step", "render",
+        "files beside the design": {"generate_fabrication", "generate_bom", "export_drawing", "import_design", "export_design", "export_kicad", "export_altium", "export_step", "export_assembly_step", "render",
                                     "export_pdf", "release", "release_assembly", "run_output_job", "export_netlist", "export_idx"},
         "records of the project or a document": {
             "query": {"action": "save_query", "name": "Tracks", "query": "track"}, "waive": {"violation_key": "<violation>"}, "waivers": {"action": "remove", "ids": ["<waiver>"]},
