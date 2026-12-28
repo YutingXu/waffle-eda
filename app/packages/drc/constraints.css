@@ -1,6 +1,6 @@
 /* Constraint manager: a tool in the bottom dock (constraints.js): the sheets' strip, the toolbar band and the grid fill
    the tool's content, its status in the tool's footer. Colours come from theme tokens. */
-.cm-tool {display:flex;flex-direction:column;flex:1 1 auto;min-block-size:0;color:var(--ink)}
+.cm-tool {display:flex;flex-direction:column;flex:1 0 auto;color:var(--ink)}
 .cm-tool [hidden] {display:none !important}
 .cm-tool .cm-find {flex:0 1 260px;min-width:120px}
 .cm-tool .ui-sheet-grid th.editable {box-shadow:inset 0 2px var(--primary)}
