@@ -144,7 +144,15 @@ async function ruleRecords(browser) {
     await cell.waitFor();
     await step(page, "constraints: set a cell", async () => {
       await cell.evaluate(td => td.dispatchEvent(new MouseEvent("dblclick", {bubbles: true})));
-      await page.locator(".cm-tool input[data-grid-editing]").fill("0.5");
+      const field = page.locator(".cm-tool input[data-grid-editing]"), size = page.viewportSize();
+      await field.fill("0.5");
+      // The rows follow the height of the sheet; the one being typed in stays, with the keyboard.
+      const height = () => page.evaluate(() => document.querySelector(".cm-tool .ui-sheet-wrap").clientHeight), before = await height();
+      await page.setViewportSize({width: size.width, height: 480});
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))));
+      assert.ok(await height() < before, "the sheet is shorter");
+      assert.equal(await page.evaluate(() => document.activeElement.matches("[data-grid-editing]") && document.activeElement.value), "0.5", "a resize keeps the open cell");
+      await page.setViewportSize(size);
       await page.keyboard.press("Enter");
     });
     await closeDialogs(page);
