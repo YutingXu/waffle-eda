@@ -45,6 +45,7 @@ function note(source, registration) {
     kindOf[c.id] = c.builtin ? "builtin" : registration;
   });
 }
+LOAD(APP + "/kernel/trace/kernel-host.js");
 LOAD(APP + "/shell/prefs-theme-i18n/theme.js");
 LOAD(APP + "/shell/commands-keymap/command-rows.js");
 LOAD(APP + "/shell/commands-keymap/keymap.js");

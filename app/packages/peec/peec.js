@@ -237,9 +237,8 @@ globalThis.WafflePEEC = (() => {
 
   // ------------------------------------------------------------------ stackup & board geometry extraction
   function layerStack(doc, defs) {
-    const CS = globalThis.WaffleCopperSolver;
-    if (CS?.copperStack) return CS.copperStack(doc, defs);
     const S = globalThis.WaffleStackup;
+    if (S?.copperStack) return S.copperStack(doc, defs);
     let list = null;
     if (S?.get) { try { list = S.get(doc, defs).layers; } catch { /* silent: probe */ list = null; } }
     if (!list?.length) return [{key: "Top", t: 0.035, zMid: 0.0175}, {key: "Bottom", t: 0.035, zMid: 1.5825}];
