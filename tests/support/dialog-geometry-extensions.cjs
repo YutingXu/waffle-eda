@@ -139,6 +139,13 @@ function cases(page) {
       // A floating extension panel is a tool: its dock tab names it and closes it.
       await page.locator('[data-tool-surface^="ext:geometry.inspect-parts:"]').getByRole("table").waitFor();
     }},
+    {name:"Question asked by an extension", async open() {
+      await page.evaluate(async () => {
+        await WaffleLazy.need("WaffleExtensions");
+        void WaffleExtensions.runScript('await api.ui.confirm("Every label on the silkscreen is replaced.", {title:"Replace the labels?", confirm:"Replace"});');
+      });
+      await button(page.locator("dialog.ext-prompt[open]"), "Replace").waitFor();
+    }},
     {name:"Save a script in the current project without executing it", async open() {
       await action("scripting-console");
       const console = page.locator("#script-console");

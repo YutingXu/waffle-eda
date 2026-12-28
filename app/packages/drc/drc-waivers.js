@@ -214,7 +214,7 @@ globalThis.WaffleDRCWaivers = (() => {
         actions:[...(staleRows.length ? [{label:"Remove stale (" + staleRows.length + ")", role:"utility", run:() => removeRows(staleRows, "Stale waivers removed.")}] : []),
           {label:"Remove all", role:"utility", run:async () => {
             if (!await S.confirm("All waived violations on this board will be checked again.",
-              {title:"Remove all DRC waivers?", confirmLabel:"Remove all", danger:true})) return false;
+              {title:"Remove all DRC waivers?", confirmLabel:"Remove all"})) return false;
             return removeRows(rows, "All DRC waivers removed.");
           }}, close]};
     };

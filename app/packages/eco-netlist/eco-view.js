@@ -439,7 +439,6 @@ globalThis.WaffleECOView = (() => {
       run2.disabled=executed||stale||!on&&(!current||scopeStored(board(),current.scope))||!!current?.review?.pending;validate.disabled=run2.disabled;
       run2.textContent=executed?"Executed":confirmArmed?"Execute anyway":on?"Execute "+on+" change"+(on===1?"":"s"):"Execute changes";
       run2.classList.toggle("is-armed",confirmArmed);
-      run2.dataset.variant=confirmArmed?"danger":"primary";
     }
     function syncRow(c){const r=ui.rows.get(c.id);if(r){r.box.checked=!!c.selected;r.tr.classList.toggle("is-off",!c.selected);}}
     function setMany(list,on){

@@ -426,7 +426,7 @@ globalThis.WaffleViaStackUI = (() => {
       if (editable) {
         const name = K.field({value:t.name, label:"Template name"});
         name.onchange = () => {const v = name.value.trim(); if (!v) {name.value = t.name; return;} const tt = lib.list.find(x => x.id === t.id); tt.name = v; dirty = true; paintList();};
-        header.append(K.propRow("Name", name), K.button("Duplicate", {size:"sm", run:duplicateCurrent}), K.button("Delete", {size:"sm", variant:"danger", run:deleteCurrent}));
+        header.append(K.propRow("Name", name), K.button("Duplicate", {size:"sm", run:duplicateCurrent}), K.button("Delete", {size:"sm", run:deleteCurrent}));
       } else {
         header.append(el("h3", t.name, "ui-section-title"), K.badge(t.source === "builtin" ? "Standard · Read-only" : "Project · Read-only"),
           el("span", null, "ui-toolbar-spacer"), K.button("Duplicate to edit", {variant:"quiet", size:"sm", run:duplicateCurrent}));

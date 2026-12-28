@@ -80,7 +80,7 @@ async function confirmBulk(page, owner, label, title, read, {change, restore, re
   const before = await read(), initial = await steps();
   await action.click();
   const cancel = ask.getByRole("button", {name: "Cancel"});
-  assert.ok(await focused(page, cancel), "Cancel has the opening focus");
+  assert.ok(await focused(page, ask.getByRole("button", {name: label, exact: true})), "the primary has the opening focus: Undo brings the edit back");
   await cancel.click();
   await ask.waitFor({state: "detached"});
   assert.deepEqual(await read(), before, label + " leaves the board unchanged on Cancel");

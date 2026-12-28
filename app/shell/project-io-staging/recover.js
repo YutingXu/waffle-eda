@@ -72,8 +72,7 @@ globalThis.WaffleRecover = (() => {
     foot.append(button("Browse all snapshots…", () => { d.close(); browser(A, host); }, "recover-link"));
     if (!first || plan.unreadable) foot.append(button("Close", () => { if (plan.unreadable) A.dismiss(plan.unreadable); d.close(); }, first ? undefined : "is-primary"));
     else {
-      const discard = button("Discard", () => { A.dismiss(first.id); d.close(); host?.info?.("Recovery discarded. The snapshots stay in File › Recover… until they age out."); });
-      discard.dataset.variant = "danger"; foot.append(discard);
+      foot.append(button("Discard", () => { A.dismiss(first.id); d.close(); host?.info?.("Recovery discarded. The snapshots stay in File › Recover… until they age out."); }));
     }
     if (first) {
       d.append(list);

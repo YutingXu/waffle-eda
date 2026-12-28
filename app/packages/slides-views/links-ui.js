@@ -286,7 +286,7 @@ globalThis.WaffleLinksUI = (() => {
   }
   async function removeLink(record) {
     const d = G.WaffleShell.dialog({title:"Remove link?", body:[K.el("p", null, "The stored link to " + (record.label ?? label(record.target)) + " is removed. Undo restores it.")],
-      actions:[{label:"Cancel", role:"dismiss"}, {label:"Remove", role:"primary", variant:"danger", run:async () => { await apply("remove", {recordId:record.id}); }}]});
+      actions:[{label:"Cancel", role:"dismiss"}, {label:"Remove", role:"primary", run:async () => { await apply("remove", {recordId:record.id}); }}]});
     if (await d.done === "Remove") refresh();
   }
   async function inspectBroken(record, status) {
@@ -301,7 +301,7 @@ globalThis.WaffleLinksUI = (() => {
       "Choose a replacement to keep the link, or remove it. Either is one Undo step."));
     // Removing is the one answer when the source is gone; otherwise it is the alternative to a replacement.
     const gone = status.status === "missing-source";
-    const actions = [{label:"Cancel", role:"dismiss"}, gone ? {label:"Remove link", role:"primary", variant:"danger"} : {label:"Remove link"},
+    const actions = [{label:"Cancel", role:"dismiss"}, gone ? {label:"Remove link", role:"primary"} : {label:"Remove link"},
       ...(gone ? [] : [{label:"Choose replacement…", role:"primary"}])];
     const d = G.WaffleShell.dialog({title:"Broken link", labelWidth:120, body, actions});
     const done = await d.done;

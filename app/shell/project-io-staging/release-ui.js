@@ -120,7 +120,7 @@ globalThis.WaffleReleaseUI = (() => {
     }
     async function removeAfterConfirmation(message, title, confirmLabel, write, fields) {
       const unchanged = host && WaffleProjectSession.capture(host, {revision:true});
-      if (!await WaffleShell.confirm(message, {title, confirmLabel, danger: true})) return false;
+      if (!await WaffleShell.confirm(message, {title, confirmLabel})) return false;
       if (!active() || unchanged && !unchanged()) return false;
       if (typeof ctx.edit !== "function") write();
       else if (ctx.edit(write, undefined, fields) === false) { say(host.lastInfo(), true); return false; }

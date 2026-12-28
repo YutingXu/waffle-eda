@@ -466,7 +466,7 @@ globalThis.WaffleHistoryPanel = (() => {
         return false;
       }
     };
-    const actions = [{label: "Cancel", role: "dismiss"}, {label: "Restore for everyone", role: "primary", variant: "danger", default: false, run: restore}];
+    const actions = [{label: "Cancel", role: "dismiss"}, {label: "Restore for everyone", role: "primary", run: restore}];
     G.WaffleShell.dialog({title: "Restore for everyone?", body: [body], actions});
     const [{button: cancel}, {button: confirm}] = actions;
   }

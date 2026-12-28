@@ -444,7 +444,7 @@ globalThis.WaffleQueryUI = (() => {
     const current = G.WaffleProjectSession.capture(host(), {revision:true});
     const d = G.WaffleShell.dialog({title:"Delete " + record.name + "?", body:[K.el("p", null,
       "Views, tables and macros that use this group keep their reference and show it as missing. Undo restores it.")],
-    actions:[{label:"Cancel", role:"dismiss"}, {label:"Delete", role:"primary", variant:"danger", run:async () => {
+    actions:[{label:"Cancel", role:"dismiss"}, {label:"Delete", role:"primary", run:async () => {
       if (!current()) return;
       await G.WaffleButterEditor.apply("butter.query.delete-saved", {id:record.id});
     }}]});

@@ -247,7 +247,7 @@ globalThis.WaffleStackupUI = (() => {
     const subName = K.field({label:"Substack name"});
     const flexRow = K.checkbox("Flex"), subFlex = flexRow.querySelector("input");
     subFlex.setAttribute("aria-label", "Flex substack");
-    const delSub = button("Delete substack", () => deleteSub(), "", "Delete this substack; its regions return to the main stack", {variant:"danger", size:"sm"});
+    const delSub = button("Delete substack", () => deleteSub(), "", "Delete this substack; its regions return to the main stack", {variant:"quiet", size:"sm"});
     const flexLayersBtn = button("Use flex layers", () => useFlexLayers(), "", "Replace the solder mask and dielectrics of the main stack with coverlay and polyimide", {size:"sm"});
     const subEditBar = K.toolbar([K.toolbarField("Name", subName), flexRow, flexLayersBtn, delSub], {label:"Substack properties"});
     subEditBar.classList.add("stk-subbar");

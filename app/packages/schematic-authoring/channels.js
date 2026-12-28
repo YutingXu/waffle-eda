@@ -2695,7 +2695,7 @@ globalThis.WaffleSchChannels = (() => {
             }, "Unlink " + chLabel + " and " + verb.toLowerCase(), targetIds);
           };
         }},
-        {label: verb + " in all channels", role: "primary", variant: "danger", run: () => {
+        {label: verb + " in all channels", role: "primary", run: () => {
           choice = () => {
             // A channel frame goes in every channel; any other object goes from the master and settles out of the rest.
             const dropIds = new Set();

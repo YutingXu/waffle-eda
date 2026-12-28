@@ -34,6 +34,8 @@ Fails when feature code adds an ad hoc control instead of using the library in a
   dialog    a script builds its own <dialog> (el("dialog"), createElement("dialog")), index.html declares one,
             or the Library package opens one with its own ui.dialog, instead of opening it through
             WaffleShell.dialog (shell/ui/dialog.js, docs/ui-library.md › Dialogs).
+  danger    a script paints a button red (variant "danger", or WaffleShell.confirm's danger:true) for something that can
+            be undone. DANGER_OK lists each file's red buttons with what they lose for good;
 Each existing site is listed once in tests/maintenance/ui-library-legacy.json. A listed entry that no longer
 matches fails too, so the list only shrinks: delete the entry when the site moves to the library.
 Its "settled" map labels the entries the user kept as settled exceptions (docs/ui-library.md › Settled
@@ -98,6 +100,25 @@ def css_rules(text):
 MENU_OK = {
     "app/shell/palette-search/palette-view.js": "the command palette's Actions button switches the palette's own list to its actions view (Mod+K) and back",
 }
+# Red means that it cannot be undone (docs/ui-library.md › Buttons): file -> what each red button loses for good.
+DANGER_OK = {
+    "app/packages/ai-assistant/ai-ui.js": ["the request log", "a provider key"],
+    "app/packages/library/library-panel-ui.js": ["unsaved changes to a library"],
+    "app/packages/macros/macros-ui.js": ["a macro of the workspace"],
+    "app/packages/pcb-stackup/viastack-ui.js": ["unapplied template changes"],
+    "app/packages/schematic-authoring/parameter-manager.js": ["staged parameter changes"],
+    "app/shell/commands-keymap/keymap-editor.js": ["custom shortcuts"],
+    "app/shell/commands-keymap/keymap.js": ["custom shortcuts"],
+    "app/shell/extension-host/extensions.js": ["an extension's stored data"],
+    "app/shell/prefs-theme-i18n/adaptive-prefs.js": ["learned data"],
+    "app/shell/prefs-theme-i18n/prefs-controls.js": ["a page's settings"],
+    "app/shell/prefs-theme-i18n/prefs-storage.js": ["every setting"],
+    "app/shell/project-io-staging/folder-project-ui.js": ["a document whose file is gone"],
+    "app/shell/project-io-staging/project-archive-ui.js": ["retained import data"],
+    "app/shell/project-io-staging/recover.js": ["every snapshot", "a draft"],
+    "app/shell/project-io-staging/release-ui.js": ["unsaved changes to a job set"],
+}
+DANGER = re.compile(r"""\bvariant\s*[:=]\s*(?:[^,;{}]*\?\s*)?["']danger["']|\bconfirm\([^;]*?\bdanger:\s*true|\bbutton\(.*["'][\w -]*["'],\s*["']danger["']\)""")
 MENU_HELPERS = {"context-menu.js", "nav-common.js"}
 MENU_ATTR = re.compile(r"""aria-haspopup["']?\s*(?:,|=)\s*["'](?:menu|true)["']""")
 HTML_MENU_OK = re.compile(r"""^<summary\b|submenu-trigger|action-menu-button|data-project-menu|has-flyout""")
@@ -398,6 +419,9 @@ def self_test():
                        ('<button class="layer-menu-button action-menu-button" aria-haspopup="menu">', 0)]:
         got = len(list(menu_findings("app/index.html", text, html=True)))
         assert got == want, f"ui-library-lint self-test: {got} menu finding(s), expected {want}, in: {text!r}"
+    for text, want in [('{label:"Delete", variant:"danger"}', 1), ('variant:id==="discard"?"danger":undefined', 1), ('b.dataset.variant = "danger"', 1),
+                       ('ui.button("Remove", run, "lib-mini", "danger")', 1), ('S.confirm("Gone.", {title:"Delete?", danger:true})', 1), ('K.badge("Failed", "danger")', 0), ('K.button("Go", {run:() => say(text, "danger")})', 0), ('K.notice({tone:"danger"})', 0)]:
+        assert len(DANGER.findall(text)) == want, f"ui-library-lint self-test: red buttons in {text!r}"
     # The titlebar rule: pinned to the top fails; below the caption, auto, centred or the token passes.
     for value, want in [("0", True), ("0px", True), ("4px 8px auto", True), ("var(--math-top, 0px) 0 auto", True), ("-9999px", True),
                         ("44px", False), ("auto", False), ("50%", False), ("var(--import-save-y,50dvh)", False),
@@ -457,6 +481,11 @@ def main():
         if (rel, sel) not in TITLEBAR_OK:
             problems.append(f"FAIL {rel}: titlebar: {sel} {what} — the macOS window controls sit there; start at var(--window-safe-top) "
                             "or use .ui-fullwindow (docs/ui-library.md, Window safe area)")
+    red = {str(p.relative_to(ROOT)): len(DANGER.findall(p.read_text(encoding="utf-8"))) for p in feature_js()}
+    for rel in sorted({r for r, n in red.items() if n} | set(DANGER_OK)):
+        if red.get(rel, 0) != len(DANGER_OK.get(rel, ())):
+            problems.append(f"FAIL {rel}: danger: {red.get(rel, 0)} red button(s), {len(DANGER_OK.get(rel, ()))} listed in DANGER_OK "
+                            "(tests/maintenance/ui-library-lint.py) — red is for what cannot be undone (docs/ui-library.md › Buttons)")
     for rel in MENU_OK:
         text = (ROOT / rel).read_text(encoding="utf-8") if (ROOT / rel).exists() else ""
         if not MENU_ATTR.search(text):
