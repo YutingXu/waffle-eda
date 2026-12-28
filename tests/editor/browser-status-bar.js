@@ -281,6 +281,9 @@ async function statusBarCustomization(page) {
   // Inside the bar's own open Grid menu the key stays with that menu.
   await bar.locator("#status-grid-menu > summary").click();
   const gridItem = page.locator("#status-grid-menu .menu-items [role=menuitemcheckbox], #status-grid-menu .menu-items button").first();
+  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll(".work-menu > .menu-items")]
+    .filter(menu => getComputedStyle(menu).color !== getComputedStyle(document.body).color).map(menu => menu.parentElement.id || menu.parentElement.dataset.menu)), [],
+    "every menu has the normal ink, whatever bar it hangs from");
   await gridItem.focus();
   await page.keyboard.press("Shift+F10");
   await page.waitForTimeout(150);
