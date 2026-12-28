@@ -683,6 +683,7 @@ declare var WaffleAssemblyLive: WaffleGen<"WaffleAssemblyLive">; // app/packages
 declare var WaffleAssemblyRelease: WaffleGen<"WaffleAssemblyRelease">; // app/packages/assemblies/assembly-release.js
 declare var WaffleAssemblyRows: WaffleGen<"WaffleAssemblyRows">; // app/packages/assemblies/assembly-rows.js
 declare var WaffleAssemblySource: WaffleGen<"WaffleAssemblySource">; // app/packages/assemblies/assembly-source.js
+declare var WaffleAssemblyStep: WaffleGen<"WaffleAssemblyStep">; // app/packages/assemblies/assembly-step.js
 declare var WaffleAssemblyTree: WaffleGen<"WaffleAssemblyTree">; // app/packages/assemblies/assembly-tree.js
 declare var WaffleAssemblyUI: WaffleGen<"WaffleAssemblyUI">; // app/packages/assemblies/assembly-ui.js
 declare var WaffleAssemblyVariantsView: WaffleGen<"WaffleAssemblyVariantsView">; // app/packages/assemblies/assembly-variants-view.js

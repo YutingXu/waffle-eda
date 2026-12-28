@@ -635,7 +635,11 @@ globalThis.WaffleAssemblyHeadless = (() => {
     },
     assembly_missing: ({keys, reason, text}) => keep(keys, {missing: reason, text}, false),
     assembly_models: models, assembly_model: model, assembly_enclosure_files: enclosureFiles, assembly_enclosure: enclosure,
-    assembly_report: report, assembly_edit: edit, assembly_plan: plan, assembly_release: release, assembly_record: record
+    assembly_report: report, assembly_edit: edit, assembly_plan: plan, assembly_release: release, assembly_record: record,
+    assembly_step: (a, ctx) => {
+      const p = ctx.project(), variant = ownVariant(p, a.variant);
+      return G.WaffleAssemblyStep.export(p, children, {variant, ...a});
+    }
   };
   // Per-call transient state and STEP models are cleared once the call finishes; cached decoded children stay.
   const READING = new Set(["assembly_sources", "assembly_more", "assembly_child", "assembly_missing", "assembly_models", "assembly_model", "assembly_enclosure_files", "assembly_enclosure"]);
