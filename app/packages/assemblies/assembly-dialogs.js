@@ -1038,7 +1038,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
 
   async function collectFitBuilds(tab, buildArg) {
     const builds = Array.isArray(buildArg) ? buildArg : [{variant: null, quantity: buildArg}];
-    if (![...tab.state.model.instances.values()].some(i => i.pose)) return {fit: undefined, baseFit: undefined};
+    if (!G.WaffleAssemblyFindings.hasAnyPose(tab.host.project(), tab.state.report ?? tab.state.model)) return {fit: undefined, baseFit: undefined};
     const product = tab.given(), fit = [];
     for (const b of builds) fit.push(await tab.reader.ask("assembly.clearance", {product, variant: b.variant ?? null}, {signal: tab.signal}));
     const baseFit = builds.some(b => (b.variant ?? null) === null) ? undefined : await tab.reader.ask("assembly.clearance", {product, variant: null}, {signal: tab.signal});

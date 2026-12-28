@@ -309,5 +309,19 @@ const place = (r, path) => r.tree.find(t => t.path === path), row = (p, id) => p
   const rep3 = S.report(topP, map3, {variant: null});
   assert.equal(rep3.complete, false);
   assert.ok(rep3.findings.some(f => f.kind === "child-unavailable" && f.reason === "circle"), "3-product sub-cycle reports clean circle finding without RangeError");
+
+  // Tree.ladder() catches non-root cycles (Top -> SubB -> SubC -> SubB) even when SubB & SubC match released Rev A.
+  D.release(subB, "A"); D.release(subC, "A");
+  const ladCycle = T.ladder(topP, map3);
+  assert.equal(ladCycle.ready, false, "ladder() must not report ready on a non-root cycle");
+  assert.ok(ladCycle.steps.some(s => s.reason === "circle"), "ladder() emits blocking circle step for non-root cycle");
+
+  // Tree.ladder() must not let a bought/none source shadow a Made source for the same child project.
+  const mixP = A.project("MixSupply"), unRelBoard = D.project("UnrelB", [D.land("1", 10, 10, "SIG")], [], 20);
+  S.edit(mixP, {op: "add_board", name: "BoughtCopy", project: D.about(unRelBoard), pcb: boardOf(unRelBoard).id, revision: "working", variant: null, supply: "bought", bought: {comment: "Off-shelf", mpn: "M1"}});
+  S.edit(mixP, {op: "add_board", name: "MadeCopy", project: D.about(unRelBoard), pcb: boardOf(unRelBoard).id, revision: "working", variant: null});
+  const ladMix = T.ladder(mixP, load(mixP, [unRelBoard]));
+  assert.equal(ladMix.ready, false, "bought source must not shadow unreleased Made source in ladder()");
+  assert.ok(ladMix.steps.some(s => s.state === "never"), "Made source emits blocking 'never' step alongside bought source");
 }
 console.log("assembly-nested: ok");

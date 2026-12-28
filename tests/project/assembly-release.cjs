@@ -499,5 +499,25 @@ require("../support/async-suite.cjs")(async () => {
   // A later edit of the board, or of the product, leaves it as it was.
   S.edit(p, {op: "set", id: demo.instances.cards[0], values: {name: "Port"}});
   assert.equal(heldBy(L.list(p)[0])[1].name, "Left");
+
+  // 3-end Y-harness table cable omits spurious Open/no-pad rows in Connections.csv when a wire omits an end.
+  {
+    const mkB = (name, nets) => {
+      const def = D.component("J", ["1", "2"]);
+      const b = D.project(name, [D.placed(def, "J1", 10, 10, nets)], [def], 20);
+      D.publish(b, "J1", [D.contact("P1", "signal", boardOf(b).items[0].id, "1"), D.contact("P2", "signal", boardOf(b).items[0].id, "2")]);
+      return {b, rev: D.release(b, "A")};
+    };
+    const b1 = mkB("B1", {1: "S1", 2: "S2"}), b2 = mkB("B2", {1: "S1", 2: "S2"}), b3 = mkB("B3", {1: "S1", 2: "S2"});
+    const yp = A.project("YProd"), e1 = A.id(), e2 = A.id(), e3 = A.id();
+    for (const [nm, x] of [["B1", b1], ["B2", b2], ["B3", b3]]) install(yp, x.b, nm, x.rev);
+    const yKids = load(yp, [b1.b, b2.b, b3.b]);
+    S.edit(yp, {op: "connect_cable", name: "YRun", cable: {name: "YCab", kind: "table", supply: "ready", ends: [{id: e1, along: 0}, {id: e2, along: 50}, {id: e3, along: 100}],
+      wires: [{[e1]: "P1", [e2]: "P1"}, {[e2]: "P2", [e3]: "P2"}]},
+      plugs: [{on: [idOf(yp, "instance", "B1"), D.faceOf(b1.b, "J1").id]}, {on: [idOf(yp, "instance", "B2"), D.faceOf(b2.b, "J1").id]}, {on: [idOf(yp, "instance", "B3"), D.faceOf(b3.b, "J1").id]}]}, yKids);
+    const yCsv = B.csv(X.tables(yp, yKids, {build: 1, date: DATE}).connections[0].table).split("\r\n").slice(1).filter(Boolean);
+    assert.equal(yCsv.length, 2, "3-end Y-harness table cable emits exactly 2 connected wire rows (no spurious Open/no-pad): " + JSON.stringify(yCsv));
+    assert.ok(yCsv.every(line => line.endsWith(",Connected,")), "both Y-harness wires are Connected without no-pad: " + JSON.stringify(yCsv));
+  }
   console.log("assembly-release: ok");
 });

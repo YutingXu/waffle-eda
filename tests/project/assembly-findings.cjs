@@ -867,6 +867,21 @@ require("../support/async-suite.cjs")(async () => {
       assert.equal(Store.matchesDesign(mv, Store.designOf(mv, mv.revisions[0].id)), true, "multi-meaning draft release matchesDesign");
       assert.doesNotThrow(() => Store.checkWorkingRelease(mv), "multi-meaning checkWorkingRelease passes");
     }
+    // Waiving the same finding key at distinct places unions places (never clobbering prior variant/module places) and clears stale meaning.
+    {
+      const du = D.build({harness: false}), pU = copy(du.product), idA = du.instances.cards[0], idB = du.instances.cards[1];
+      const fA = {key: "assembly.same-key", check: "assembly.contact-open", domain: "assembly", source: "assembly", severity: "error", text: "Open A", objects: [], places: [{path: idA, id: "c1"}], meaning: "m1"};
+      const fB = {key: "assembly.same-key", check: "assembly.contact-open", domain: "assembly", source: "assembly", severity: "error", text: "Open B", objects: [], places: [{path: idB, id: "c1"}], meaning: "m1"};
+      W.waive(pU, fA, {note: "Accepted on A"});
+      W.waive(pU, fB, {note: "Accepted on A and B"});
+      assert.equal(pU.waivers.list.length, 1);
+      assert.equal(W.match(pU, [fA]).active.length, 0, "prior place idA remains waived after waiving idB");
+      assert.equal(W.match(pU, [fB]).active.length, 0, "new place idB is also waived");
+      const fNoMeaning = {key: "assembly.same-key", check: "assembly.contact-open", domain: "assembly", source: "assembly", severity: "error", text: "Open A", objects: [], places: [{path: idA, id: "c1"}]};
+      W.waive(pU, fNoMeaning, {note: "Updated without meaning"});
+      assert.equal(pU.waivers.list[0].meaning, undefined, "stale meaning is deleted when re-waiving without meaning");
+      assert.equal(W.match(pU, [fNoMeaning]).active.length, 0, "updated waiver without meaning holds cleanly");
+    }
   }
 
   console.log("assembly-findings: ok");

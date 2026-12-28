@@ -153,16 +153,19 @@ globalThis.WaffleAssembly3D = (() => {
     const chosen = tab.state.chosen, out = new Set();
     if (!chosen) return out;
     const model = tab.state.model, boards = tab.state.boards || [];
+    const expand = id => {
+      out.add(id);
+      const prefix = id + "/";
+      for (const b of boards) if (b.instance === id || b.instance.startsWith(prefix)) out.add(b.instance);
+    };
     if (chosen.kind === "instance") {
-      out.add(chosen.id);
-      const prefix = chosen.id + "/";
-      for (const b of boards) if (b.instance === chosen.id || b.instance.startsWith(prefix)) out.add(b.instance);
+      expand(chosen.id);
     } else if (chosen.kind === "source") {
-      for (const [id, row] of model?.instances || []) if (row.source === chosen.id) out.add(id);
-      for (const node of tab.state.report?.tree || []) if (node.source === chosen.id) out.add(node.path);
+      for (const [id, row] of model?.instances || []) if (row.source === chosen.id) expand(id);
+      for (const node of tab.state.report?.tree || []) if (node.source === chosen.id) expand(node.path);
     } else if (chosen.kind === "mate") {
       const m = model?.mates?.get(chosen.id);
-      if (m) { out.add(m.from[0]); out.add(m.to[0]); }
+      if (m) { expand(m.from[0]); expand(m.to[0]); }
     } else if (chosen.kind === "run" || chosen.kind === "part") {
       out.add(chosen.id);
     } else if (chosen.kind === "cable") {
@@ -171,10 +174,18 @@ globalThis.WaffleAssembly3D = (() => {
     return out;
   }
 
-  // Filter raw fit findings through shared WaffleWaivers so waived findings stay hidden in 3D overlays and Fit properties.
+  // Filter raw fit findings through cached WaffleChecks findings (falling back to WaffleWaivers when run standalone).
   function activeFitFindings(tab) {
     const rawList = tab.state.fit?.findings || [];
     if (!rawList.length) return [];
+    const cached = tab.state.findings;
+    if (cached && (cached.active?.length || cached.waived?.length)) {
+      const waivedKeys = new Set((cached.waived || []).map(w => (w.violation || w)?.raw?.key).filter(Boolean));
+      const activeKeys = new Set((cached.active || []).map(v => v?.raw?.key).filter(Boolean));
+      if (rawList.every(f => activeKeys.has(f.key) || waivedKeys.has(f.key))) {
+        return rawList.filter(f => activeKeys.has(f.key));
+      }
+    }
     const project = tab.host?.project?.(), W = G.WaffleWaivers, AF = G.WaffleAssemblyFindings;
     if (W && AF && project) {
       const adapted = [], byFinding = new Map(), rest = [];
@@ -184,10 +195,7 @@ globalThis.WaffleAssembly3D = (() => {
       }
       if (adapted.length) return [...W.match(project, adapted).active.map(v => byFinding.get(v)), ...rest];
     }
-    const waived = tab.state.findings?.waived;
-    if (!waived?.length) return rawList;
-    const keys = new Set(waived.map(w => (w.violation || w)?.raw?.key).filter(Boolean));
-    return keys.size ? rawList.filter(f => !keys.has(f.key)) : rawList;
+    return rawList;
   }
 
   // Expand folded module findings across all module copies in f.places (1..N).
@@ -213,7 +221,8 @@ globalThis.WaffleAssembly3D = (() => {
     return [mTo[0] * lx + mTo[4] * ly + mTo[8] * lz + mTo[12], mTo[1] * lx + mTo[5] * ly + mTo[9] * lz + mTo[13], mTo[2] * lx + mTo[6] * ly + mTo[10] * lz + mTo[14]];
   }
 
-  const pinTargetOf = (f, end) => f.run ? {kind: "run", id: f.run}
+  const pinTargetOf = (f, end) => f.mate ? {kind: "mate", id: f.mate}
+    : f.run ? {kind: "run", id: f.run}
     : end?.loose ? {kind: "part", id: end.part || end.instance}
     : end?.instance ? {kind: "instance", id: end.instance}
     : null;

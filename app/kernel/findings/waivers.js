@@ -315,9 +315,13 @@ globalThis.WaffleWaivers = (() => {
     const old = s.list.find(w => validProject(w) && w.key === v.key && (!isAssembly || !meaning || w.meaning === meaning));
     if (old) {
       old.note = note; old.geometry = geometry; old.holds = holds;
-      if (places) old.places = places;
-      if (meaning) old.meaning = meaning;
-      if (measure) old.measure = measure;
+      if (places) {
+        const merged = new Map();
+        for (const p of [...(Array.isArray(old.places) ? old.places.filter(x => placed(project, x)) : []), ...places]) merged.set(placeKey(p), p);
+        old.places = [...merged.values()].sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+      }
+      if (meaning) old.meaning = meaning; else delete old.meaning;
+      if (measure) old.measure = measure; else delete old.measure;
       if (o.author) old.author = String(o.author).slice(0, 80);
       editCount++;
       return old;

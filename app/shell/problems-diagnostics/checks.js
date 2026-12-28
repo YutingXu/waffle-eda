@@ -46,6 +46,8 @@ globalThis.WaffleChecks = (() => {
     "checks.status.one": "1 problem",
     "checks.status.many": "{count} problems",
     "checks.status.partly": "Not fully checked",
+    "checks.status.checking": "Checking…",
+    "checks.status.assembly_not_checked": "Assembly not checked",
     "checks.status.open": "{summary}. Open Problems.",
     "checks.pref.title": "Design checks"
   });
@@ -950,21 +952,30 @@ globalThis.WaffleChecks = (() => {
     engines.set(spec.id, spec);
     if (attachedTo) { spec.attach?.(attachedTo); notify(); }
   }
-  function assemblyStatus(p = attachedTo?.project?.()) {
-    if (!hasAssemblyRows(p)) return null;
-    const e = engines.get("assembly");
-    if (e) return e.status?.() || null;
-    return layers.has("project|assembly") ? null : "Assembly not checked";
+  function engineStatusInfo(e) {
+    if (typeof e.statusInfo === "function") return e.statusInfo() || null;
+    const text = e.status?.();
+    if (!text) return null;
+    return {kind: text === "Checking…" || text === t("checks.status.checking") ? "checking" : "unavailable", text};
   }
-  function status(domain = null) {
-    if (domain === "assembly") return assemblyStatus();
+  function assemblyStatusInfo(p = attachedTo?.project?.()) {
+    const e = engines.get("assembly");
+    if (e) return engineStatusInfo(e);
+    if (!hasAssemblyRows(p)) return null;
+    return layers.has("project|assembly") ? null : {kind: "unchecked", text: t("checks.status.assembly_not_checked")};
+  }
+  function statusInfo(domain = null) {
+    if (domain === "assembly") return assemblyStatusInfo();
     for (const e of engines.values()) {
       if (domain && e.domain !== domain) continue;
-      const s = e.status?.();
-      if (s) return s;
+      const info = engineStatusInfo(e);
+      if (info) return info;
     }
-    if (!domain && !engines.has("assembly")) return assemblyStatus();
+    if (!domain && !engines.has("assembly")) return assemblyStatusInfo();
     return null;
+  }
+  function status(domain = null) {
+    return statusInfo(domain)?.text || null;
   }
   function unchecked(domain = null) {
     for (const e of engines.values()) {
@@ -1001,12 +1012,13 @@ globalThis.WaffleChecks = (() => {
         const paint = () => {
           const {total, bad, assemblyHints} = problemReport(h.project?.());
           const shown = Math.max(0, total - (assemblyHints || 0));
-          const told = status() || ([...engines.values()].some(e => e.loading?.()) ? "Checking…" : null);
+          const info = statusInfo() || ([...engines.values()].some(e => e.loading?.()) ? {kind: "checking", text: t("checks.status.checking")} : null);
+          const told = info?.text || null;
           // What an engine has not looked at matters most when there is nothing else to tell.
           const rawNote = !told && unchecked(), note = !shown && rawNote;
-          const busy = told === "Checking…" || told === "Checking clearance…" || !!rawNote?.busy || !told && !shown && scheduler.pending("insights", h.doc?.());
+          const busy = info?.kind === "checking" || !!rawNote?.busy || !told && !shown && scheduler.pending("insights", h.doc?.());
           const state = busy ? "checking" : told ? "unavailable" : bad ? "bad" : shown || note ? "warning" : "ok";
-          const label = told || (busy ? "Checking…" : note ? t("checks.status.partly") : shown === 1 ? t("checks.status.one") : t("checks.status.many", {count:shown}));
+          const label = told || (busy ? t("checks.status.checking") : note ? t("checks.status.partly") : shown === 1 ? t("checks.status.one") : t("checks.status.many", {count:shown}));
           const summary = rawNote && !busy && shown ? label + " · " + rawNote.text : label;
           if (line.dataset.state !== state) {
             line.dataset.state = state;
@@ -1043,6 +1055,6 @@ globalThis.WaffleChecks = (() => {
   }
 
   return Object.freeze({shadowed, publish, clear, violations, summary, problemReport, meta, sources, on, revision: () => revision, shadowVersion: () => (shadows(), shadow.version),
-    scheduler, attach, engine, status, unchecked, note, hasAssemblyRows, formatter, formatters, state: id => engines.get(id)?.state?.() || null, t, focus, focusWaiver, inspect, navigable, checkDesign, docVersion, headless});
+    scheduler, attach, engine, status, statusInfo, unchecked, note, hasAssemblyRows, formatter, formatters, state: id => engines.get(id)?.state?.() || null, t, focus, focusWaiver, inspect, navigable, checkDesign, docVersion, headless});
 })();
 globalThis.WaffleNavCommon?.ready?.(h => globalThis.WaffleChecks.attach(h));

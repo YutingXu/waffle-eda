@@ -1381,12 +1381,12 @@ class Assembly(Client, unittest.TestCase):
                        {"op": "choose", "id": "Host", "in": "Single", "empty": ["Bay 2"]}], "write")
             chk_single = self.call("check", {"domains": ["assembly"], "variant": "Single"})
             self.assertTrue(chk_single["passed"], chk_single)
-            # W8: add a placed loose part (busbar with size) and check clearance + quantities!
+            # W8: add a placed loose part (busbar with box body) and check clearance + quantities!
             self.edit([{"op": "place", "id": "Host", "pose": {"at": [0, 0, 0]}},
                        {"op": "place", "id": "Left", "pose": {"at": [80, 0, 0]}},
                        {"op": "place", "id": "Right", "pose": {"at": [140, 0, 0]}},
                        {"op": "add_part", "name": "Busbar", "part": {"comment": "Copper bar", "mpn": "BAR-1"},
-                        "pose": {"at": [20, -10, 1]}, "size": [10, 4, 3]}], "write")
+                        "pose": {"at": [20, -10, 1]}, "body": {"shape": "box", "size": [10, 4, 3]}}], "write")
             clr = self.report(section="clearance")
             self.assertTrue(any(f["check"] == "assembly.boards-collide" and "Busbar" in f["text"] for f in clr["items"]), clr["items"])
             self.assertTrue(any(p["name"] == "Busbar" for p in clr.get("parts", [])))
@@ -1482,6 +1482,21 @@ class Assembly(Client, unittest.TestCase):
             self.assertIn("FILE_NAME('Instrument (US).step'", us_path.read_text(encoding="utf-8"))
             us_bbox = step_bbox(us_path)
             self.assertGreater(us_bbox[5], 14.5, "Format-2 external 14 mm STEP model included (not fallback box): %r" % (us_bbox,))
+
+    def test_read_child_missing_member_restore_and_release_journal(self):
+        # Missing working member on pinned child must not permanently poison per-session cache once restored.
+        host_dir = self.root / "Host"
+        pcb_file = next(host_dir.glob("*.wpcb"))
+        backup = host_dir / (pcb_file.name + ".bak")
+        with self.product():
+            pcb_file.rename(backup)
+            try:
+                rep_missing = self.report(section="before_release")
+                self.assertTrue(rep_missing["changed_after"], "missing working member reports uncompared/changed_after")
+            finally:
+                backup.rename(pcb_file)
+            rep_restored = self.report(section="before_release")
+            self.assertEqual(rep_restored["changed_after"], [], "restoring working member clears cached uncompared state immediately")
 
     def test_command_line(self):
         def run(tool, args):

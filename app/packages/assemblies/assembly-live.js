@@ -74,15 +74,7 @@ globalThis.WaffleAssemblyLive = (() => {
     return F.hash(JSON.stringify(out));
   }
 
-  function hasAnyPose(project, report) {
-    if (project) {
-      for (const k of Object.keys(project)) {
-        if (k.startsWith("assembly.") && project[k]?.type === "instance" && project[k]?.pose) return true;
-      }
-    }
-    if (report?.tree?.some?.(n => n.pose || n.depth > 0)) return true;
-    return false;
-  }
+  const hasAnyPose = (project, report) => AF.hasAnyPose(project, report);
 
   function releaseReader() {
     if (state.reader && state.ownsReader) {
@@ -199,18 +191,19 @@ globalThis.WaffleAssemblyLive = (() => {
     K.publish("project", "assembly", state.contactsRaw, AF.finding, {failed: state.failed});
   }
 
-  async function runContactsPass(project, reader) {
+  async function runContactsPass(project, reader, signal) {
     const product = Jobs.given(project), srcStamp = sourcesKey(project), stamp = assemblyStamp(project);
     try {
       if (state.loadedStamp !== srcStamp) {
         state.reading = true;
         K.publish("project", "assembly", state.contactsRaw, AF.finding, {reading: true});
-        await reader.load(product);
+        await reader.load(product, signal ? {signal} : undefined);
+        if (signal?.aborted) return null;
         state.loadedStamp = srcStamp;
         state.reading = false;
       }
       state.checkingContacts = true;
-      const ans = await reader.ask("assembly.report", {product, variant: activeVariantId(project)});
+      const ans = await reader.ask("assembly.report", {product, variant: activeVariantId(project)}, signal ? {signal} : undefined);
       return {ans, stamp};
     } finally {
       state.reading = false;
@@ -218,7 +211,7 @@ globalThis.WaffleAssemblyLive = (() => {
     }
   }
 
-  async function runSpacePass(project, reader) {
+  async function runSpacePass(project, reader, signal) {
     const product = Jobs.given(project), stamp = assemblyStamp(project);
     if (!hasAnyPose(project, state.report)) {
       publishNoPoses(project, stamp);
@@ -228,8 +221,9 @@ globalThis.WaffleAssemblyLive = (() => {
       state.checkingSpace = true;
       K.publish("project", "assembly-space", state.spaceRaw, AF.finding, {checking: true});
       const variant = activeVariantId(project);
-      if (typeof reader.models === "function") await reader.models(product, {use: "shape", variant});
-      const fit = await reader.ask("assembly.clearance", {product, variant});
+      if (typeof reader.models === "function") await reader.models(product, {use: "shape", variant, ...(signal && {signal})});
+      if (signal?.aborted) return null;
+      const fit = await reader.ask("assembly.clearance", {product, variant}, signal ? {signal} : undefined);
       return {fit, stamp};
     } finally {
       state.checkingSpace = false;
@@ -273,18 +267,19 @@ globalThis.WaffleAssemblyLive = (() => {
         if (replaced || (state.project && state.project !== p)) reset(p);
       },
       *start(p) {
-        const reader = ensureReader(p);
-        const held = PS.capture(h, {object: false});
-        const res = yield runContactsPass(p, reader).catch(error => ({error})); // silent: cancelled. Handled below via markFailed.
-        if (!held() || h.project?.() !== p) return null;
-        if (res.error) {
-          if (res.error.name === "AbortError" || res.error.cancelled) return null;
-          markFailed(p, res.error.message);
-          return null;
-        }
-        publishContacts(p, res.ans.report, res.stamp);
-        plan("assembly-space");
-        return res.ans;
+        const reader = ensureReader(p), held = PS.capture(h, {object: false}), ac = new AbortController();
+        try {
+          const res = yield runContactsPass(p, reader, ac.signal).catch(error => ({error})); // silent: cancelled. Handled below via markFailed.
+          if (ac.signal.aborted || !res || !held() || h.project?.() !== p) return null;
+          if (res.error) {
+            if (res.error.name === "AbortError" || res.error.cancelled) return null;
+            markFailed(p, res.error.message);
+            return null;
+          }
+          publishContacts(p, res.ans.report, res.stamp);
+          plan("assembly-space");
+          return res.ans;
+        } finally { ac.abort(); }
       }
     });
     follow({
@@ -296,17 +291,18 @@ globalThis.WaffleAssemblyLive = (() => {
       docs: () => { const p = h.project?.(); return p && hasRows(p) ? [p] : []; },
       due: spaceDue,
       *start(p) {
-        const reader = ensureReader(p);
-        const held = PS.capture(h, {object: false});
-        const res = yield runSpacePass(p, reader).catch(error => ({error})); // silent: cancelled. Handled below via markFailed.
-        if (!held() || h.project?.() !== p) return null;
-        if (res.error) {
-          if (res.error.name === "AbortError" || res.error.cancelled) return null;
-          markFailed(p, res.error.message);
-          return null;
-        }
-        if (res.fit) publishSpace(p, res.fit, res.stamp);
-        return res.fit;
+        const reader = ensureReader(p), held = PS.capture(h, {object: false}), ac = new AbortController();
+        try {
+          const res = yield runSpacePass(p, reader, ac.signal).catch(error => ({error})); // silent: cancelled. Handled below via markFailed.
+          if (ac.signal.aborted || !res || !held() || h.project?.() !== p) return null;
+          if (res.error) {
+            if (res.error.name === "AbortError" || res.error.cancelled) return null;
+            markFailed(p, res.error.message);
+            return null;
+          }
+          if (res.fit) publishSpace(p, res.fit, res.stamp);
+          return res.fit;
+        } finally { ac.abort(); }
       }
     });
   }
@@ -339,10 +335,11 @@ globalThis.WaffleAssemblyLive = (() => {
   }
 
   // Feed results directly (from the Assembly tab or tests) and activate live follow on subsequent edits.
-  function publish(project, {report, fit, diagnostics, notes, notChecked, failed, reader} = {}) {
+  function publish(project, {report, fit, diagnostics, notes, notChecked, failed, reader, loaded = false} = {}) {
     if (!project || !hasRows(project)) return;
     if (state.project !== project) reset(project);
     if (reader) ensureReader(project, reader);
+    if (loaded || report || fit) state.loadedStamp = sourcesKey(project);
     state.project = project;
     state.activated = true;
     const stamp = assemblyStamp(project);
@@ -363,10 +360,10 @@ globalThis.WaffleAssemblyLive = (() => {
     const contact = ends[0]?.instance && ends[0]?.contact ? {instance: ends[0].instance, contact: ends[0].contact} : undefined;
     const rowOf = id => id && project ? project["assembly." + id] || null : null;
 
-    if (meta.mate && rowOf(meta.mate)) return {view, chosen: {kind: "mate", id: meta.mate, ...(contact ? {contact} : {})}, missing: false};
-    if (meta.run && rowOf(meta.run)) return {view, chosen: {kind: "run", id: meta.run, ...(contact ? {contact} : {})}, missing: false};
-    if (meta.cable && rowOf(meta.cable)) return {view, chosen: {kind: "cable", id: meta.cable}, missing: false};
-    if (meta.source && rowOf(meta.source)) return {view, chosen: {kind: "source", id: meta.source}, missing: false};
+    if (meta.mate && rowOf(meta.mate)?.type === "mate") return {view, chosen: {kind: "mate", id: meta.mate, ...(contact ? {contact} : {})}, missing: false};
+    if (meta.run && rowOf(meta.run)?.type === "run") return {view, chosen: {kind: "run", id: meta.run, ...(contact ? {contact} : {})}, missing: false};
+    if (meta.cable && rowOf(meta.cable)?.type === "cable") return {view, chosen: {kind: "cable", id: meta.cable}, missing: false};
+    if (meta.source && rowOf(meta.source)?.type === "source") return {view, chosen: {kind: "source", id: meta.source}, missing: false};
 
     for (const pl of places) {
       if (pl.path) {
@@ -407,17 +404,18 @@ globalThis.WaffleAssemblyLive = (() => {
   }
 
   // ------------------------------------------------------------------ status, unchecked, covers, note
-  function status() {
+  function statusInfo() {
     const p = projectOf();
     if (!hasRows(p)) return null;
-    if (state.project !== p) return t("assembly.status.not_checked");
-    if (state.failed) return t("assembly.status.failed", {reason: state.failed});
-    if (state.reading || state.checkingContacts) return t("assembly.status.checking");
-    if (!state.contactsChecked) return t("assembly.status.not_checked");
-    if (state.checkingSpace) return state.spaceChecked ? t("assembly.status.checking") : t("assembly.status.checking_clearance");
-    if (state.activated && spaceDue(p)) return state.spaceChecked ? t("assembly.status.checking") : t("assembly.status.checking_clearance");
+    if (state.project !== p) return {kind: "unchecked", text: t("assembly.status.not_checked")};
+    if (state.failed) return {kind: "failed", text: t("assembly.status.failed", {reason: state.failed})};
+    if (state.reading || state.checkingContacts) return {kind: "checking", text: t("assembly.status.checking")};
+    if (!state.contactsChecked) return {kind: "unchecked", text: t("assembly.status.not_checked")};
+    if (state.checkingSpace) return {kind: "checking", text: state.spaceChecked ? t("assembly.status.checking") : t("assembly.status.checking_clearance")};
+    if (state.activated && spaceDue(p)) return {kind: "checking", text: state.spaceChecked ? t("assembly.status.checking") : t("assembly.status.checking_clearance")};
     return null;
   }
+  const status = () => statusInfo()?.text || null;
 
   function unchecked() {
     const p = projectOf();
@@ -446,6 +444,7 @@ globalThis.WaffleAssemblyLive = (() => {
     covers,
     open,
     status,
+    statusInfo,
     unchecked,
     note,
     state: () => ({
@@ -461,6 +460,6 @@ globalThis.WaffleAssemblyLive = (() => {
     })
   });
 
-  return Object.freeze({check, publish, open, status, unchecked, note, reset, detachReader, resolveTarget});
+  return Object.freeze({check, publish, open, status, statusInfo, unchecked, note, reset, detachReader, resolveTarget});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAssemblyLive;

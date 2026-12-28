@@ -250,15 +250,7 @@ globalThis.WaffleAssemblyHeadless = (() => {
     return {sources: [...out.values()].map(row => wanted(row, asked.work)), ...(asked.track && !out.size && {used: usedKeys(ctx.project())})};
   }
   // The clearance of the boards (or loose parts) that have a position (top-level or inside nested modules).
-  const placed = p => {
-    const r0 = S.read(p);
-    if ([...r0.instances.values()].some(i => i.pose) || [...r0.parts.values()].some(x => x.pose)) return true;
-    for (const v of [null, ...G.Waffle.variants.list(p).map(x => x.id)]) {
-      const {model} = T.flat(p, children, {variant: v, all: true});
-      if ([...model.instances.values()].some(i => i.pose) || [...model.modules.values()].some(m => m.pose) || [...model.parts.values()].some(x => x.pose)) return true;
-    }
-    return false;
-  };
+  const placed = p => G.WaffleAssemblyFindings.hasAnyPose(p, {children});
   const clearance = (p, more) => G.WaffleAssemblyFit.clearance(p, children, {variant: null, ...more});
   // A board is measured when it has a position; a release or STEP export asks for the model texts its files hold.
   function models({release, use, variant, ...a}, ctx) {
@@ -277,22 +269,14 @@ globalThis.WaffleAssemblyHeadless = (() => {
     return {};
   }
   function enclosureFiles({ref, digests}, _, body) {
-    const I = G.WaffleImportSidecars;
-    let entry;
-    try { entry = I.restore(I.parse(bytes(body), ref)); } catch { return {files: []}; } // silent: probe. The clearance names an enclosure that was not read.
-    const {provenance: from, index: {inputs}} = entry;
-    return {files: digests.flatMap(digest => {
-      const file = G.WaffleMCAD.enclosureFile(from, digest), input = file && inputs[from.files.indexOf(file)];
-      return input ? [{digest, kind: "source", path: I.logical(input.sha256), sha256: input.sha256, byteLength: input.byteLength, bindingPath: ref.path, inputId: input.id}] : [];
-    })};
+    return {files: G.WaffleAssemblyJobs.probeEnclosureImports([{ref, bytes: bytes(body), digests}])};
   }
-  function enclosure({key, pcb, digest}, ctx, body) {
-    const M = G.WaffleMCADStep, step = new TextDecoder().decode(bytes(body)), docs = lids.get([key, pcb, digest].join(" ")) ?? [];
-    if (M.digest(step) !== digest) return {};
-    for (const doc of docs) try {
-      if (!attachedEnclosures.some(([d]) => d === doc)) attachedEnclosures.push([doc, doc.mcad ? {...doc.mcad, enclosure: {...doc.mcad.enclosure}} : doc.mcad]);
-      M.attach(doc, M.enclosure(step, G.WaffleMCAD.peek(doc).enclosure));
-    } catch {} // silent: probe. The clearance names an enclosure that was not read.
+  function enclosure({key, pcb, digest}, _, body) {
+    G.WaffleAssemblyJobs.attachEnclosures([{key, pcb, digest, bytes: bytes(body)}], lids, {
+      onAttach(doc) {
+        if (!attachedEnclosures.some(([d]) => d === doc)) attachedEnclosures.push([doc, doc.mcad ? {...doc.mcad, enclosure: {...doc.mcad.enclosure}} : doc.mcad]);
+      }
+    });
     return {};
   }
   function keep(keys, child, cache = false) {
@@ -477,11 +461,11 @@ globalThis.WaffleAssemblyHeadless = (() => {
       const {id: pcb} = product ? {id: null} : board === undefined ? boards[0] : one(boards, board, at + ".board", "board", have);
       return S.edit(p, {op: "add_board", name, project: {id: owner.id, name: owner.name, path: project}, pcb, revision: pin, variant: variantOf(design, variant, at + ".variant"), ...(supply !== undefined && {supply}), ...(bought !== undefined && {bought}), ...(empty !== undefined && {empty})}, children);
     },
-    set(p, {id, name, variant, path, supply, bought, empty, partIsBoard, on, pose, thickness, size, body}, at) {
-      const model = S.read(p), partOnly = on !== undefined || pose !== undefined || thickness !== undefined || size !== undefined || body !== undefined;
+    set(p, {id, name, variant, path, supply, bought, empty, partIsBoard, on, pose, thickness, body}, at) {
+      const model = S.read(p), partOnly = on !== undefined || pose !== undefined || thickness !== undefined || body !== undefined;
       const row = (variant !== undefined || empty !== undefined ? instance : path !== undefined || supply !== undefined || bought !== undefined ? source : partIsBoard !== undefined ? mate : partOnly ? (m, r, a) => one(m.parts.values(), r, a, "loose part", LISTED) : anyRow)(model, id, at + ".id");
       const values = {...(name !== undefined && {name}), ...(supply !== undefined && {supply}), ...(bought !== undefined && {bought}), ...(empty !== undefined && {empty}), ...(partIsBoard !== undefined && {partIsBoard}),
-        ...(on !== undefined && {on: partOn(model, on, at)}), ...(pose !== undefined && {pose: partPose(p, pose, at)}), ...(thickness !== undefined && {thickness}), ...(size !== undefined && {size}), ...(body !== undefined && {body})};
+        ...(on !== undefined && {on: partOn(model, on, at)}), ...(pose !== undefined && {pose: partPose(p, pose, at)}), ...(thickness !== undefined && {thickness}), ...(body !== undefined && {body})};
       if (variant !== undefined) {
         if (path !== undefined) fail(at + ".path: Only a board source has a path, and " + quote(id) + " is an installed board, which has the variant. Use two edits.");
         values.variant = variant && installedVariant(model, row, model.sources.get(row.source), variant, at);
@@ -504,7 +488,11 @@ globalThis.WaffleAssemblyHeadless = (() => {
       if (set.variant !== undefined && own) values.variant = installedVariant(model, row, own, set.variant, at, values.revision ?? own.revision);
       if (set.cable !== undefined) values.cable = cable(model, set.cable, at + ".cable").id;
       if (set.on !== undefined) values.on = partOn(model, set.on, at);
-      if (set.pose !== undefined) values.pose = partPose(p, set.pose, at);
+      if (set.pose !== undefined) {
+        values.pose = row.type === "instance"
+          ? set.pose && {datum: set.pose.datum ? contactOf(p, [row.id, ...set.pose.datum], at + ".pose.datum").contact : null, on: set.pose.on ? contactOf(p, set.pose.on, at + ".pose.on") : null, at: set.pose.at || [0, 0, 0], turn: set.pose.turn || [0, 0, 0]}
+          : partPose(p, set.pose, at);
+      }
       return S.edit(p, {op: "choose", id: row.id, variant: target, ...(Object.keys(values).length && {values}), ...(clear && {clear: clear.map(k => k === "revision" ? "source" : k)})}, children);
     },
     remove: (p, {id}, at) => S.edit(p, {op: "remove", id: anyRow(S.read(p), id, at + ".id").id}),

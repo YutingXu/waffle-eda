@@ -122,6 +122,11 @@ require("../support/async-suite.cjs")(async () => {
   assert.ok(fit.findings.some(f => f.kind === "boards-collide" && /enclosure lid\.step/i.test(f.text)), "worker clearance detects collision with loaded child enclosure");
   const mesh = (await ask("assembly.meshes", {product: bGiven, child: bKey, pcb: D.boardOf(base).id, variant: null}, "step")).value;
   assert.ok(mesh.parts.length > 0 && mesh.parts[0].positions instanceof Float32Array, "worker transfers 3D mesh buffers");
+  const mesh2 = (await ask("assembly.meshes", {product: bGiven, child: bKey, pcb: D.boardOf(base).id, variant: null}, "step")).value;
+  assert.equal(mesh2.parts.length, mesh.parts.length, "second assembly.meshes call succeeds without detaching cached STEP/enclosure buffers");
+  assert.ok(mesh2.parts.every(p => p.positions.length > 0 && p.indices.length > 0), "second assembly.meshes call returns non-empty TypedArrays");
+  const fitAfterMeshes = (await ask("assembly.clearance", {product: bGiven, variant: null}, "step")).value;
+  assert.ok(fitAfterMeshes.findings.some(f => f.kind === "boards-collide" && /enclosure lid\.step/i.test(f.text)), "clearance after two assembly.meshes calls still detects enclosure collision");
 
   // 4. Cancellation drops worker state and next call returns "not-loaded".
   const cut = held.run("assembly.report", {product: bGiven, load: "step"});

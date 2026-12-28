@@ -404,9 +404,10 @@ globalThis.WaffleMessages = (() => {
         repaint = 0;
         // (A publication that left the Problems rows as they were gives the list painted: no repaint.)
         const rows = state.view === "problems" ? problemRows() : null;
-        const nextStatus = displayedStatus(), nextNote = nextStatus ? null : displayedNote();
+        const nextInfo = displayedStatusInfo(), nextStatus = nextInfo?.text || null, nextNote = nextStatus ? null : displayedNote(), nextAsm = assemblyNoticeInfo();
         const sameNote = ui.drcNote === nextNote || !!ui.drcNote && !!nextNote && ui.drcNote.text === nextNote.text && !!ui.drcNote.busy === !!nextNote.busy;
-        if (cleared || ui.drcStatus !== nextStatus || !sameNote || rows && rows !== ui.paintedList) render();
+        const sameAsm = ui.asmNotice === nextAsm || !!ui.asmNotice && !!nextAsm && ui.asmNotice.kind === nextAsm.kind && ui.asmNotice.text === nextAsm.text && !!ui.asmNotice.busy === !!nextAsm.busy;
+        if (cleared || ui.drcStatus !== nextStatus || !sameNote || !sameAsm || rows && rows !== ui.paintedList) render();
       };
       repaint = typeof requestAnimationFrame === "function" ? requestAnimationFrame(go) : setTimeout(go, 16);
     });
@@ -795,8 +796,8 @@ globalThis.WaffleMessages = (() => {
     const list = viewList(), problems = state.view === "problems", visible = visibleRows(list);
     if (ui.counted !== list) {ui.counted = list; ui.all = summarize(list);}
     const all = ui.all;
-    const status = ui.drcStatus = displayedStatus(), note = ui.drcNote = status ? null : displayedNote();
-    const busy = status === "Checking…" || status === "Checking clearance…";
+    const statusInfo = displayedStatusInfo(), status = ui.drcStatus = statusInfo?.text || null, note = ui.drcNote = status ? null : displayedNote();
+    const busy = statusInfo?.kind === "checking";
     ui.grid.setAttribute("aria-busy", String(busy));
     ui.exportMenu.hidden = busy || !!(state.detail && !problems && status);
     ui.paintedList = problems ? list : null;
@@ -815,8 +816,8 @@ globalThis.WaffleMessages = (() => {
     ui.chips.hidden = !problems;
     ui.chip.assembly.hidden = !hasAsm;
     for (const [k, b] of Object.entries(ui.chip)) b.setAttribute("aria-pressed", String(k === "fab" ? state.fab : k === "waived" ? state.waived : state.domain === k));
-    const asmBanner = problems && hasAsm && !state.fab && (state.domain === null || state.domain === "assembly") ? (K()?.status("assembly") || K()?.unchecked?.("assembly")?.text || null) : null;
-    const showAsmNotice = !!asmBanner && asmBanner !== "Checking…" && asmBanner !== "Checking clearance…";
+    const asmInfo = ui.asmNotice = assemblyNoticeInfo(hasAsm);
+    const showAsmNotice = !!asmInfo && asmInfo.kind !== "checking";
     ui.clearButton.hidden = problems;
     ui.hint.textContent = problems ? "Click a problem to go to it." : "Double-click a message to locate it.";
     ui.context.textContent = problems ? "" : state.title || "";
@@ -840,12 +841,12 @@ globalThis.WaffleMessages = (() => {
     else paint();
     const shown = visible.length === list.length ? "" : " · " + visible.length + " shown";
     if (showAsmNotice) {
-      const tone = asmBanner === "Assembly not checked" ? "info" : asmBanner.startsWith("Assembly could not be checked") ? "danger" : "warning";
+      const tone = asmInfo.kind === "unchecked" ? "info" : asmInfo.kind === "failed" ? "danger" : asmInfo.busy ? "info" : "warning";
       ui.notice.hidden = false; ui.notice.dataset.tone = ui.noticeDot.dataset.tone = tone;
-      delete ui.noticeDot.dataset.pulse;
-      ui.noticeText.textContent = asmBanner;
+      if (asmInfo.busy) ui.noticeDot.dataset.pulse = ""; else delete ui.noticeDot.dataset.pulse;
+      ui.noticeText.textContent = asmInfo.text;
       if (ui.noticeBtn !== ui.noticeCheck) { ui.noticeActs.replaceChildren(ui.noticeCheck); ui.noticeBtn = ui.noticeCheck; }
-      ui.noticeActs.hidden = tone === "warning";
+      ui.noticeActs.hidden = asmInfo.kind !== "unchecked" && asmInfo.kind !== "failed";
     } else if (note) {
       const tone = note.busy ? "info" : "warning";
       ui.notice.hidden = false; ui.notice.dataset.tone = ui.noticeDot.dataset.tone = tone;
@@ -907,17 +908,33 @@ globalThis.WaffleMessages = (() => {
     for (const [k] of COLUMNS) if (!hidden.has(k) || list && (k === "class" || k === "text")) tr.append(typeof cells[k] === "function" ? cells[k]() : cells[k]);
     return tr;
   }
-  function displayedStatus() {
+  function statusInfoOf(domain = null) {
+    if (typeof K()?.statusInfo === "function") return K().statusInfo(domain);
+    const text = K()?.status?.(domain) || null;
+    return text ? {kind: text === "Checking…" ? "checking" : "unavailable", text} : null;
+  }
+  function displayedStatusInfo() {
     syncFailedStatus();
     if (state.view !== "problems") {
-      if (state.detail === "DRC" && state.status === STALE_DRC_STATUS && K()?.status("layout") === "Checking…") return "Checking…";
-      return state.status;
+      if (state.detail === "DRC" && state.status === STALE_DRC_STATUS) {
+        const l = statusInfoOf("layout");
+        if (l?.kind === "checking") return l;
+      }
+      return state.status ? {kind: state.status === "Checking…" ? "checking" : "unavailable", text: state.status} : null;
     }
     if (state.fab) return null;
-    if (state.domain === "schematic") return K()?.status("schematic") || null;
-    if (state.domain === "layout") return K()?.status("layout") || null;
-    if (state.domain === "assembly") return K()?.status("assembly") || null;
-    return K()?.status() || null;
+    if (state.domain === "schematic" || state.domain === "layout" || state.domain === "assembly") return statusInfoOf(state.domain);
+    return statusInfoOf();
+  }
+  function displayedStatus() {
+    return displayedStatusInfo()?.text || null;
+  }
+  function assemblyNoticeInfo(hasAsm = !!K()?.hasAssemblyRows?.(project())) {
+    if (state.view !== "problems" || !hasAsm || state.fab || (state.domain !== null && state.domain !== "assembly")) return null;
+    const s = statusInfoOf("assembly");
+    if (s) return s;
+    const u = K()?.unchecked?.("assembly");
+    return u ? {kind: "unassessed", text: u.text, busy: !!u.busy} : null;
   }
   // What an engine's online check has not looked at (yet), shown as a notice above Problems.
   const displayedNote = () => state.view === "problems" && state.domain !== "schematic" && !state.fab ? K()?.unchecked?.(state.domain) || null : null;

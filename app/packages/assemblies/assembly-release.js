@@ -227,13 +227,15 @@ globalThis.WaffleAssemblyRelease = (() => {
     const wires = report.rows.map(r => [mates.get(r.mate).name, ...end(r.from), mates.get(r.mate).harness?.parts.find(p => p.id === r.via)?.comment ?? "", ...end(r.to), STATE[r.state], r.reason ?? ""]);
     // A conductor of a flat cable has a line for each plug after the first: from the one before it, or from the last one that it does join. The
     // state is that of the two ends of the line. The table has the column of the wires only then.
-    const flat = report.wires.length > 0, blank = ENDS.map(() => ""), plugged = new Map(report.cables.map(c => [c.run, c.plugs.map((p, i) => p.instance ? i : -1).filter(i => i >= 0)]));
+    const flat = report.wires.length > 0, blank = ENDS.map(() => ""), plugged = new Map(report.cables.map(c => [c.run, c.plugs.map((p, i) => p.instance ? {i, id: p.end} : null).filter(Boolean)]));
     if (flat) for (const row of wires) row.splice(1, 0, "");
     for (const w of report.wires) {
-      const at = plugged.get(w.run), told = w.state === "joined" || w.state === "open", cells = i => w.ends[i] ? end(w.ends[i]) : blank;
+      const runRow = runs.get(w.run), cableRow = model.cables.get(runRow.cable), tableWire = cableRow?.kind === "table" ? cableRow.wires?.[w.wire - 1] : null;
+      const entries = plugged.get(w.run), at = (tableWire ? entries.filter(e => Object.hasOwn(tableWire, e.id)) : entries).map(e => e.i);
+      const told = w.state === "joined" || w.state === "open", cells = i => w.ends[i] ? end(w.ends[i]) : blank;
       at.slice(1).forEach((to, k) => {
         const from = (told ? at.slice(0, k + 1).findLast(i => !w.lacks[i]) : undefined) ?? at[k], why = told ? w.lacks[from] ?? w.lacks[to] : w.reason ?? null;
-        wires.push([runs.get(w.run).name, w.wire, ...cells(from), "", ...cells(to), STATE[told ? why ? "open" : "joined" : w.state], why ?? ""]);
+        wires.push([runRow.name, w.wire, ...cells(from), "", ...cells(to), STATE[told ? why ? "open" : "joined" : w.state], why ?? ""]);
       });
     }
     return sheet(product, "Connections" + (builds.length > 1 || builds[which].id !== null ? ", " + builds[which].name : ""), date, report.complete ? [] : [UNREAD], [["connection", "Connection"], ...(flat ? [["wire", "Wire", true]] : []), ...heads("From"), ["via", "Through"], ...heads("To"), ["state", "State"], ["reason", "Reason"]],
@@ -344,12 +346,12 @@ globalThis.WaffleAssemblyRelease = (() => {
     }
     return out;
   }
-  const hasAnyPose = product => [...S.read(product).instances.values()].some(i => i.pose);
+  const hasAnyPose = (product, ctx = null) => AF()?.hasAnyPose ? AF().hasAnyPose(product, ctx) : [...S.read(product).instances.values()].some(i => i.pose);
   function resolveFits(product, children, reports, builds, options) {
     const raw = options.fit, fits = Array.isArray(raw) ? raw.slice(0, builds.length) : raw ? [raw] : [];
     let baseFit = options.baseFit ?? (Array.isArray(raw) && raw.length > builds.length ? raw[builds.length] : null);
     // Always check Base design clearance when Base is checked and clearance is running.
-    if (reports.base && !baseFit && (fits.some(Boolean) || options.fit === undefined && hasAnyPose(product) && G.WaffleAssemblyFit)) {
+    if (reports.base && !baseFit && (fits.some(Boolean) || options.fit === undefined && hasAnyPose(product, {children}) && G.WaffleAssemblyFit)) {
       if (fits.some(Boolean) && G.WaffleAssemblyFit) baseFit = G.WaffleAssemblyFit.clearance(product, children, {variant: null});
     }
     return {fits, baseFit};
@@ -520,7 +522,7 @@ globalThis.WaffleAssemblyRelease = (() => {
     const [given, kids] = takenPair(product, children), own = key => children.has(key) ? key : [...children].find(([, child]) => child === kids.get(key))[0];
     const ask = (child, {sha256, byteLength}, use) => { const id = child + " " + sha256 + "/" + byteLength; files.set(id, {...(files.get(id) || {child, sha256, byteLength}), [use]: true}); };
     const {jobs, reads} = jobsOf(given, kids, options.build, options);
-    const hasPose = options.step !== false && (hasAnyPose(given) || reads.some(({flat: {model}}) => [...model.instances.values()].some(i => i.pose)));
+    const hasPose = options.step !== false && (hasAnyPose(given) || reads.some(({flat: {model}}) => hasAnyPose(null, model)));
     for (const job of jobs) {
       const child = own(job.child);
       if (showsModels(job) || hasPose) for (const {slot: {model}} of unreadModels(job)) if (model) ask(child, model, "text");
@@ -553,15 +555,17 @@ globalThis.WaffleAssemblyRelease = (() => {
     }));
     return found.at(-1)?.id ?? null;
   }
-  // Puts the files that were read into the designs, before any of them is checked. unread of a job: what its boards still lack, or null.
+  // Puts the files that were read into the designs for the duration of release(), returning a cleanup callback so
+  // cached child designs are never mutated permanently. unread of a job: what its boards still lack, or null.
   function fillModels(jobs) {
-    const using = jobs.filter(showsModels);
-    for (const {design} of using) G.WafflePartModels.fill(design);
+    const using = jobs.filter(showsModels), undos = [];
+    for (const {design} of using) undos.push(G.WafflePartModels.fill(design));
     for (const job of using) {
       const lost = [...new Set(unreadModels(job).map(({slot}) => slot.file || slot.name || "without a name"))].sort(natural);
       job.unread = !lost.length ? null : count(lost.length, "3D model") + " could not be read: " + lost.slice(0, 5).join(", ") + (lost.length > 5 ? " and " + (lost.length - 5) + " more" : "") +
         ". The files show a body drawn from the footprint instead, or none.";
     }
+    return () => { for (let i = undos.length - 1; i >= 0; i--) undos[i]?.(); };
   }
   // The files of one bare board, and what is to be said of them.
   function boardFiles(job, make, {name, options}, tell) {
@@ -610,66 +614,70 @@ globalThis.WaffleAssemblyRelease = (() => {
     const reasons = () => [...given, ...rows.filter(r => r.carried && !given.some(o => o.check === r.id)).map(r => ({check: r.id, ...r.carried}))];
     const stop = () => { const blocked = R.blocking(rows, reasons()); if (blocked.length) throw Object.assign(Error("Not released. " + R.blockingMessage(blocked)), {gates: rows}); };
     stop();   // before the long checks of every board
-    fillModels(jobs);
-    const said = [REFERENCED, ...takes.map(t => t.name + " is at Rev " + t.revision.letter + " from now on. It is the same as its working design."), ...jobs.filter(job => job.unread).map(job => job.folder + ": " + job.unread)];
-    const step = (index, label) => tell?.({index, total: jobs.length * 2, label});
-    const makers = jobs.map((job, i) => { step(i, job.folder + ": checks"); const {rows: own, make} = childRows(job, options); rows.push(...own); return make; });
-    stop();
+    const undoFill = fillModels(jobs);
+    try {
+      const said = [REFERENCED, ...takes.map(t => t.name + " is at Rev " + t.revision.letter + " from now on. It is the same as its working design."), ...jobs.filter(job => job.unread).map(job => job.folder + ": " + job.unread)];
+      const step = (index, label) => tell?.({index, total: jobs.length * 2, label});
+      const makers = jobs.map((job, i) => { step(i, job.folder + ": checks"); const {rows: own, make} = childRows(job, options); rows.push(...own); return make; });
+      stop();
 
-    // Reasons for waivable assembly findings become waivers: on a draft copy BEFORE freeze() and designHash,
-    // or only in record.waivers on an already-released (read-only) revision.
-    const failed = new Map(rows.filter(r => r.status === "fail").map(r => [r.id, r]));
-    const releaseWaivers = new Map(appliedWaivers.map(({id, ...w}) => [id, w]));
-    const draftProduct = !isReleasedRevision(product) ? {...now.product, ...(now.product.waivers ? {waivers: JSON.parse(JSON.stringify(now.product.waivers))} : {})} : now.product;
-    const waivedRows = new Set(), wMod = W();
-    let draftWaiversChanged = false;
-    const acceptFinding = (v, reason) => {
-      if (!v || v.final) return false;
-      if (!isReleasedRevision(product) && wMod && v.places?.length && v.places.every(p => wMod.placed(draftProduct, p))) {
-        wMod.waive(draftProduct, v, {note: reason, date: date.toISOString()});
-        draftWaiversChanged = true;
+      // Reasons for waivable assembly findings become waivers: on a draft copy BEFORE freeze() and designHash,
+      // or only in record.waivers on an already-released (read-only) revision.
+      const failed = new Map(rows.filter(r => r.status === "fail").map(r => [r.id, r]));
+      const releaseWaivers = new Map(appliedWaivers.map(({id, ...w}) => [id, w]));
+      const draftProduct = !isReleasedRevision(product) ? {...now.product, ...(now.product.waivers ? {waivers: JSON.parse(JSON.stringify(now.product.waivers))} : {})} : now.product;
+      const waivedRows = new Set(), wMod = W();
+      let draftWaiversChanged = false;
+      const acceptFinding = (v, reason) => {
+        if (!v || v.final) return false;
+        if (!isReleasedRevision(product) && wMod && v.places?.length && v.places.every(p => wMod.placed(draftProduct, p))) {
+          wMod.waive(draftProduct, v, {note: reason, date: date.toISOString()});
+          draftWaiversChanged = true;
+        }
+        releaseWaivers.set(v.key + "\0" + (v.meaning || "") + "\0", {check: v.check, key: v.key, note: reason, text: v.text});
+        return true;
+      };
+      const nonFindingOverrides = [];
+      for (const o of reasons()) {
+        const directVs = byKey.get(o.check);
+        if (directVs?.length) { for (const v of directVs) acceptFinding(v, o.reason); continue; }
+        const r = failed.get(o.check);
+        if (!r) continue;
+        if (r.blocking_keys?.length) {
+          waivedRows.add(r.id);
+          for (const k of r.blocking_keys) for (const v of byKey.get(k) || []) acceptFinding(v, o.reason);
+        } else nonFindingOverrides.push(o);
       }
-      releaseWaivers.set(v.key + "\0" + (v.meaning || "") + "\0", {check: v.check, key: v.key, note: reason, text: v.text});
-      return true;
-    };
-    const nonFindingOverrides = [];
-    for (const o of reasons()) {
-      const directVs = byKey.get(o.check);
-      if (directVs?.length) { for (const v of directVs) acceptFinding(v, o.reason); continue; }
-      const r = failed.get(o.check);
-      if (!r) continue;
-      if (r.blocking_keys?.length) {
-        waivedRows.add(r.id);
-        for (const k of r.blocking_keys) for (const v of byKey.get(k) || []) acceptFinding(v, o.reason);
-      } else nonFindingOverrides.push(o);
+      const overrides = nonFindingOverrides, waivers = [...releaseWaivers.values()];
+      const gates = rows.map(({id, label, status, summary}) => ({id, label, status, summary}));
+      const targetProduct = draftWaiversChanged ? draftProduct : now.product;
+      const frozen = options.frozen ?? (options.freeze ? freeze(targetProduct, takes, {...options.freeze, date}) : null), pin = frozen && {letter: frozen.entry.letter, root: frozen.packed.root}, open = Store.find(product, product.revision?.id), revision = pin?.letter ?? R.revisionOf(product, {}, options);
+      const name = freeName(R.packageName(product, {}, {date, revision}), new Set((options.taken || []).map(nameKey))), files = [], packages = [], releases = new Map(), listed = [];
+      let tool = options.toolVersion || "";
+      jobs.forEach((job, i) => {
+        const at = jobs.length + i;
+        step(at, job.folder);
+        const out = boardFiles(job, makers[i], {name, options: {date, overrides: overrides.filter(o => failed.get(o.check)?.job === job.key).map(o => ({check: o.check.slice(job.key.length + 1), reason: o.reason}))}}, e => step(at, job.folder + ": " + e.label));
+        ({tool} = out);
+        said.push(...out.said); files.push(...out.files); listed.push(...out.listed); packages.push(...out.packages);
+        releases.set(job.key, out.own);
+      });
+      const build = Build.record(reads, builds, {reports: reports.made.map(r => r.report), root: pin ?? (open?.root ? {letter: open.letter, root: open.root} : null), orders: jobs.map(j => ({project: j.project, name: j.name, letter: j.revision.letter, root: j.revision.root,
+        pcb: {id: j.pcb, name: j.design.documents.find(d => d.id === j.pcb).name}, variant: j.fabrication ? {id: j.fabrication, name: A.variants.find(j.design, {id: j.fabrication}).name} : null, quantity: j.quantity, release: releases.get(j.key)}))});
+      const ok = packages.every(p => p.ok), own = ([path, data]) => { const bytes = J.utf8(data); files.push({name: name + "/" + path, data: bytes}); return {path, bytes: bytes.length, sha256: J.sha256(bytes), stable: R.stableHash(bytes)}; };
+      const mine = productFiles(targetProduct, now, {revision, date, step: options.step}).map(own);
+      mine.push(own(["assembly.json", JSON.stringify({format: "waffle-assembly-release-1", name, product: {id: product.id, name: product.name}, revision, date: date.toISOString(), ok, tool: {name: "Waffle", version: tool}, notes, about: said,
+        build, jobs: jobs.map(j => ({...shown(j), release: releases.get(j.key)})), gates, overrides, waivers, files: [...listed, ...mine.map(({stable, ...f}) => f)]}, null, 2) + "\n"]));
+      packages.push({variant: "Product", variantId: "", name, ok: true, files: mine, archive: null, bom: boughtOf(reads)});
+      const designHash = R.designHash(targetProduct);
+      const record = {id: "r" + J.sha256(R.canon([name, date.toISOString(), designHash, packages.map(p => p.files.map(f => f.sha256))])).slice(0, 12), name, date: date.toISOString(), revision, job: "Assembly", from: null,
+        package: {mode: "folder"}, tool, git: null, designHash, notes, overrides, waivers, gates: gates.map(({label, ...g}) => g), ok, packages, build};
+      const boards = new Set(rows.filter(r => r.job && r.status !== "fail").map(r => r.id)), passed = {checks: gates.filter(g => !boards.has(g.id)), overrides, waivers, outputs: name, release: record.id};
+      return {name, ok, complete: !rows.some(r => r.incomplete), files, record, notes: said,
+        edit: {pins: takes.map(({source}) => ["assembly." + source, targetProduct["assembly." + source]]), ...(draftWaiversChanged && {waivers: targetProduct.waivers}), frozen, passed, record}};
+    } finally {
+      undoFill();
     }
-    const overrides = nonFindingOverrides, waivers = [...releaseWaivers.values()];
-    const gates = rows.map(({id, label, status, summary}) => ({id, label, status, summary}));
-    const targetProduct = draftWaiversChanged ? draftProduct : now.product;
-    const frozen = options.frozen ?? (options.freeze ? freeze(targetProduct, takes, {...options.freeze, date}) : null), pin = frozen && {letter: frozen.entry.letter, root: frozen.packed.root}, open = Store.find(product, product.revision?.id), revision = pin?.letter ?? R.revisionOf(product, {}, options);
-    const name = freeName(R.packageName(product, {}, {date, revision}), new Set((options.taken || []).map(nameKey))), files = [], packages = [], releases = new Map(), listed = [];
-    let tool = options.toolVersion || "";
-    jobs.forEach((job, i) => {
-      const at = jobs.length + i;
-      step(at, job.folder);
-      const out = boardFiles(job, makers[i], {name, options: {date, overrides: overrides.filter(o => failed.get(o.check)?.job === job.key).map(o => ({check: o.check.slice(job.key.length + 1), reason: o.reason}))}}, e => step(at, job.folder + ": " + e.label));
-      ({tool} = out);
-      said.push(...out.said); files.push(...out.files); listed.push(...out.listed); packages.push(...out.packages);
-      releases.set(job.key, out.own);
-    });
-    const build = Build.record(reads, builds, {reports: reports.made.map(r => r.report), root: pin ?? (open?.root ? {letter: open.letter, root: open.root} : null), orders: jobs.map(j => ({project: j.project, name: j.name, letter: j.revision.letter, root: j.revision.root,
-      pcb: {id: j.pcb, name: j.design.documents.find(d => d.id === j.pcb).name}, variant: j.fabrication ? {id: j.fabrication, name: A.variants.find(j.design, {id: j.fabrication}).name} : null, quantity: j.quantity, release: releases.get(j.key)}))});
-    const ok = packages.every(p => p.ok), own = ([path, data]) => { const bytes = J.utf8(data); files.push({name: name + "/" + path, data: bytes}); return {path, bytes: bytes.length, sha256: J.sha256(bytes), stable: R.stableHash(bytes)}; };
-    const mine = productFiles(targetProduct, now, {revision, date, step: options.step}).map(own);
-    mine.push(own(["assembly.json", JSON.stringify({format: "waffle-assembly-release-1", name, product: {id: product.id, name: product.name}, revision, date: date.toISOString(), ok, tool: {name: "Waffle", version: tool}, notes, about: said,
-      build, jobs: jobs.map(j => ({...shown(j), release: releases.get(j.key)})), gates, overrides, waivers, files: [...listed, ...mine.map(({stable, ...f}) => f)]}, null, 2) + "\n"]));
-    packages.push({variant: "Product", variantId: "", name, ok: true, files: mine, archive: null, bom: boughtOf(reads)});
-    const designHash = R.designHash(targetProduct);
-    const record = {id: "r" + J.sha256(R.canon([name, date.toISOString(), designHash, packages.map(p => p.files.map(f => f.sha256))])).slice(0, 12), name, date: date.toISOString(), revision, job: "Assembly", from: null,
-      package: {mode: "folder"}, tool, git: null, designHash, notes, overrides, waivers, gates: gates.map(({label, ...g}) => g), ok, packages, build};
-    const boards = new Set(rows.filter(r => r.job && r.status !== "fail").map(r => r.id)), passed = {checks: gates.filter(g => !boards.has(g.id)), overrides, waivers, outputs: name, release: record.id};
-    return {name, ok, complete: !rows.some(r => r.incomplete), files, record, notes: said,
-      edit: {pins: takes.map(({source}) => ["assembly." + source, targetProduct["assembly." + source]]), ...(draftWaiversChanged && {waivers: targetProduct.waivers}), frozen, passed, record}};
   }
   // The parts of the leads and the flat cables, and the loose parts, in the form in which a release keeps its bill of materials.
   function boughtOf(reads) {

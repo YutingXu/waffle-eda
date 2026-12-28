@@ -1747,7 +1747,7 @@ class Automation:
             return self.run_pipeline(args)
         models = export_needs_models(name, args)
         reuse = butter_binding is not None and (butter_binding[1]["kind"] == "edit" or butter_binding[2] in ("read", "plan"))
-        scope = {"models": models, "write": args.get("mode") == "write", "reuse": reuse} if self.server.folder else {}
+        scope = {"models": models, "write": args.get("mode") == "write" or (name == "release_assembly" and not args.get("dry_run")), "reuse": reuse} if self.server.folder else {}
         runner = self.sync(**scope)
         self.check_source(args)
         is_pure_query_read = (

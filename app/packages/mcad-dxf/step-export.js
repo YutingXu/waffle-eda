@@ -502,11 +502,12 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     const seatingZ = seating(doc, defs, datum, places);
     const assetsOf = catalogues(), canonicalAssets = new Map();
     function canonicalAsset(asset, ownerId) {
-      const inline = asset?.zlib || asset?.stepText;
+      const kept = !asset?.zlib && !asset?.stepText && globalThis.WafflePartModels?.keptOf?.(asset);
+      const inline = asset?.zlib || asset?.stepText || kept?.zlib || kept?.stepText;
       const link = linkOf(asset), ref = o.deferBodyModels && o.deferNativeModels && (link || asset?.model);
       if (!inline && !ref) return null;
       const key = inline || link || "native model " + ref.sha256 + "/" + ref.byteLength;
-      if (!canonicalAssets.has(key)) canonicalAssets.set(key, inline ? asset : {...asset, ownerId, ...(link && {link})});
+      if (!canonicalAssets.has(key)) canonicalAssets.set(key, inline ? (kept ? {...asset, ...kept} : asset) : {...asset, ownerId, ...(link && {link})});
       return canonicalAssets.get(key);
     }
     let decodedBytes = 0;
@@ -1145,18 +1146,9 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
   const boardSolids = m => m.board.solids || globalThis.WaffleSTEPSolids.joined(m.board.bodies, flattenLoop);
   const stretched = p => p.model.placement.scale?.some((s, k, by) => Math.abs(s / by[0] - 1) > 1e-6);
   const stretchBox = p => stretched(p) ? globalThis.WaffleSTEPImport.ensure(p.model.text).bbox : null;
-  function step(m, opts = {}) {
-    const o = {...m.options, ...opts}, t0 = now();
-    // A STEP file has one unit for the three directions, so a model can be larger or smaller in it, but not stretched.
-    for (const p of m.parts) if (p.model && stretched(p)) {
-      const hasBox = !!stretchBox(p);
-      recordPart(m, p, hasBox ? "approximated" : "missing", hasBox
-        ? "the 3D model is scaled by a different amount in each direction, which a STEP file cannot hold. A box of its size stands in for it."
-        : "the 3D model is scaled by a different amount in each direction and has no drawable extents, so it was left out.");
-    }
-    tellParts(m);
+  function createWriter() {
     const out = [];
-    let n = 0;
+    let n = 0, instances = 0;
     const E = t => { out.push("#" + (++n) + "=" + t + ";"); return n; };
     const reserve = () => { out.push(null); return {id: ++n, at: out.length - 1}; };
     const fill = (r, t) => { out[r.at] = "#" + r.id + "=" + t + ";"; return r.id; };
@@ -1175,7 +1167,6 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     const pt = (x, y, z) => E("CARTESIAN_POINT('',(" + real(x) + "," + real(y) + "," + real(z) + "))");
     const a2pAt = (p, axis, ref) => E("AXIS2_PLACEMENT_3D(''," + R(p) + "," + R(dir(axis)) + "," + R(dir(ref)) + ")");
     const a2p = (o3, axis = [0, 0, 1], ref = [1, 0, 0]) => a2pAt(pt(o3[0], o3[1], o3[2]), axis, ref);
-    const Z = [0, 0, 1], X = [1, 0, 0];
 
     // Colour styles, one presentation style per colour.
     const styles = new Map(), styled = [];
@@ -1204,7 +1195,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     // A product whose shape is solids: {pd, rep, origin}.
     function solidProduct(name, description, prisms, color) {
       const pr = product(name, description), origin = a2p([0, 0, 0]), items = [];
-      prisms.forEach((q, k) => { const b = brep(q, prisms.length > 1 ? name + " " + (k + 1) : name); items.push(b); paint(b, color); });
+      prisms.forEach((q, k) => { const b = brep(q, prisms.length > 1 ? name + " " + (k + 1) : name); items.push(b); if (color) paint(b, color); });
       const rep = E("ADVANCED_BREP_SHAPE_REPRESENTATION(" + str(name) + "," + list([...items, origin]) + "," + R(ctx) + ")");
       E("SHAPE_DEFINITION_REPRESENTATION(" + R(pr.pds) + "," + R(rep) + ")");
       return {pd: pr.pd, rep, origin};
@@ -1215,7 +1206,6 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       return {pd: pr.pd, rep: rep.id, slot: rep, origin, items: [origin], name, sdr, ctx};
     }
     function closeAssembly(a) { fill(a.slot, "SHAPE_REPRESENTATION(" + str(a.name) + "," + list(a.items) + "," + R(a.ctx) + ")"); }
-    let instances = 0;
     // An occurrence is named for the part. Its description stays empty, as readers show that before the name; the Waffle ID is a property.
     function place(parent, child, id, name, pl, partId = null) {
       const target = pl ? a2p(pl.origin, pl.axis, pl.refDir) : a2p([0, 0, 0]);
@@ -1227,24 +1217,41 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       instances++;
       if (partId) E("PROPERTY_DEFINITION_REPRESENTATION(" + R(E("PROPERTY_DEFINITION('Waffle ID',''," + R(nauo) + ")")) + "," + R(E("REPRESENTATION('Waffle ID'," + list([E("DESCRIPTIVE_REPRESENTATION_ITEM('Waffle ID'," + str(partId) + ")")]) + "," + R(ctx) + ")")) + ")");
     }
-    const name = m.name;
-    const top = assembly(name, "PCB assembly exported by Waffle");
-    const boardColor = m.board.color;
-    const solids = boardSolids(m), used = new Map();
+    function finish(file, title, frame, o = {}) {
+      if (styled.length) E("MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION(''," + list(styled) + "," + R(ctx) + ")");
+      const head = ["ISO-10303-21;", "HEADER;",
+        "FILE_DESCRIPTION((" + str(title) + "," + frame.split(/ (?=Z = 0 is)/).map(str).join(",") + "),'2;1');", // a line holds 256 characters
+        "FILE_NAME(" + str(file) + "," + str(timestamp(o)) + ",(" + str(o.author || "") + "),(" + str(o.organization || "") + ")," + str(o.app || "Waffle STEP export " + VERSION) + ",'Waffle','');",
+        "FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 3 1 1 }'));", "ENDSEC;", "DATA;"];
+      return {text: head.join("\n") + "\n" + out.join("\n") + "\nENDSEC;\nEND-ISO-10303-21;\n", entities: n, faces: faces(), instances};
+    }
+    return {solidProduct, assembly, closeAssembly, place, copy, finish};
+  }
+  function writeBoard(W, target, m, name = m.name, {merged = new Map(), modelKey = null} = {}) {
+    // A STEP file has one unit for the three directions, so a model can be larger or smaller in it, but not stretched.
+    for (const p of m.parts) if (p.model && stretched(p)) {
+      const hasBox = !!stretchBox(p);
+      recordPart(m, p, hasBox ? "approximated" : "missing", hasBox
+        ? "the 3D model is scaled by a different amount in each direction, which a STEP file cannot hold. A box of its size stands in for it."
+        : "the 3D model is scaled by a different amount in each direction and has no drawable extents, so it was left out.");
+    }
+    tellParts(m);
+    const boardColor = m.board.color, solids = boardSolids(m), used = new Map();
     for (const b of solids) {
       const k = (used.get(b.name) || 0) + 1, own = b.name + (k > 1 ? " " + k : "");
       used.set(b.name, k); used.set(own, 1);
-      const bp = solidProduct(solids.length > 1 ? name + " " + own : name + " PCB", b.stiffener ? "Stiffener" : "Printed circuit board", [b], b.color || boardColor);
-      place(top, bp, own, own, undefined, m.documentId);
+      const bp = W.solidProduct(solids.length > 1 ? name + " " + own : name + " PCB", b.stiffener ? "Stiffener" : "Printed circuit board", [b], b.color || boardColor);
+      W.place(target, bp, own, own, undefined, m.documentId);
     }
-    const merged = new Map(), owners = new Map();
+    const owners = new Map();
     function mergedModel(p) {
-      const {data, placement: {scale = [1]}} = p.model, sizes = merged.get(data) || new Map(), box = stretchBox(p);
+      const {data, text, placement: {scale = [1]}} = p.model, key = modelKey ? modelKey(p.model) : data;
+      const sizes = merged.get(key) || new Map(), box = stretchBox(p);
       if (stretched(p) && !box) return [];
-      const by = box ? scale.join() : scale[0]; merged.set(data, sizes);
+      const by = box ? scale.join() : scale[0]; merged.set(key, sizes);
       if (!sizes.has(by)) {
         const [x0, y0, z0, x1, y1, z1] = (box || []).map((v, k) => v * scale[k % 3]);
-        sizes.set(by, box ? [solidProduct(p.name || p.ref, "", [{loops: [polyLoop([[x0, y0], [x1, y0], [x1, y1], [x0, y1]])], z0, z1}], p.color)] : copy(data, by));
+        sizes.set(by, box ? [W.solidProduct(p.name || p.ref, "", [{loops: [polyLoop([[x0, y0], [x1, y0], [x1, y1], [x0, y1]])], z0, z1}], p.color)] : W.copy(data, by));
       }
       return sizes.get(by);
     }
@@ -1254,40 +1261,39 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
         // One editable occurrence per placed component, including footprints
         // assembled from several extrusions and STEP models on different sides.
         if (!owners.has(p.id)) {
-          const owner = assembly(p.ref, desc);
+          const owner = W.assembly(p.ref, desc);
           owners.set(p.id, owner);
-          place(top, owner, p.ref, p.ref, p.ownerPlacement, p.id);
+          W.place(target, owner, p.ref, p.ref, p.ownerPlacement, p.id);
         }
         const world = p.model ? matrixPlacement(mulMat(p.matrix, p.model.placement.rigid)) : p.placement;
-        const children = p.model ? mergedModel(p) : [solidProduct(p.bodyName, desc, [p.body], p.color)], at = relativePlacement(p.ownerPlacement, world);
-        children.forEach((child, i) => place(owners.get(p.id), child, p.bodyRecord + (i ? "-" + (i + 1) : ""), p.bodyName, at));
+        const children = p.model ? mergedModel(p) : [W.solidProduct(p.bodyName, desc, [p.body], p.color)], at = relativePlacement(p.ownerPlacement, world);
+        children.forEach((child, i) => W.place(owners.get(p.id), child, p.bodyRecord + (i ? "-" + (i + 1) : ""), p.bodyName, at));
       } else if (p.source === "model") {
         const shown = mergedModel(p);
-        const wrap = assembly(p.ref, desc);
-        shown.forEach((mm, i) => place(wrap, mm, p.ref + "-model" + (i ? "-" + (i + 1) : ""), p.name || p.ref, p.model.placement));
-        closeAssembly(wrap);
-        place(top, wrap, p.ref, p.ref, p.placement, p.id); // stable names: MCAD re-links by designator, or by the Waffle ID
+        const wrap = W.assembly(p.ref, desc);
+        shown.forEach((mm, i) => W.place(wrap, mm, p.ref + "-model" + (i ? "-" + (i + 1) : ""), p.name || p.ref, p.model.placement));
+        W.closeAssembly(wrap);
+        W.place(target, wrap, p.ref, p.ref, p.placement, p.id); // stable names: MCAD re-links by designator, or by the Waffle ID
       } else {
-        const cp = solidProduct(p.ref, desc, [p.body], p.color);
-        place(top, cp, p.ref, p.ref, p.placement, p.id);
+        const cp = W.solidProduct(p.ref, desc, [p.body], p.color);
+        W.place(target, cp, p.ref, p.ref, p.placement, p.id);
       }
     }
-    for (const owner of owners.values()) closeAssembly(owner);
+    for (const owner of owners.values()) W.closeAssembly(owner);
     for (const l of m.layers) {
-      const lp = solidProduct(name + " " + l.name, l.kind === "copper" ? "Copper" : "Silkscreen", l.prisms, l.color);
-      place(top, lp, l.name, l.name);
+      const lp = W.solidProduct(name + " " + l.name, l.kind === "copper" ? "Copper" : "Silkscreen", l.prisms, l.color);
+      W.place(target, lp, l.name, l.name);
     }
-    closeAssembly(top);
-    if (styled.length) E("MECHANICAL_DESIGN_GEOMETRIC_PRESENTATION_REPRESENTATION(''," + list(styled) + "," + R(ctx) + ")");
-
+  }
+  function step(m, opts = {}) {
+    const o = {...m.options, ...opts}, t0 = now(), name = m.name, W = createWriter();
+    const top = W.assembly(name, "PCB assembly exported by Waffle");
+    writeBoard(W, top, m, name);
+    W.closeAssembly(top);
     const file = String(o.fileName || name.replace(/[\\/:*?"<>|\x00-\x1f]/g, "-") + ".step");
-    const head = ["ISO-10303-21;", "HEADER;",
-      "FILE_DESCRIPTION(('Waffle PCB assembly'," + m.frame.split(/ (?=Z = 0 is)/).map(str).join(",") + "),'2;1');", // a line holds 256 characters
-      "FILE_NAME(" + str(file) + "," + str(timestamp(o)) + ",(" + str(o.author || "") + "),(" + str(o.organization || "") + "),'Waffle STEP export " + VERSION + "','Waffle','');",
-      "FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 3 1 1 }'));", "ENDSEC;", "DATA;"];
-    const text = head.join("\n") + "\n" + out.join("\n") + "\nENDSEC;\nEND-ISO-10303-21;\n";
-    step.last = {entities: n, faces: faces(), instances, bytes: text.length, ms: Math.round((now() - t0) * 10) / 10};
-    return text;
+    const res = W.finish(file, "Waffle PCB assembly", m.frame, o);
+    step.last = {entities: res.entities, faces: res.faces, instances: res.instances, bytes: res.text.length, ms: Math.round((now() - t0) * 10) / 10};
+    return res.text;
   }
 
   // ---------------------------------------------------------------------------
@@ -1482,6 +1488,6 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
       actions: [{label: "Cancel", role: "dismiss"}, {label: "Export…", role: "primary", default: false, run: exportModel}]});
   }
 
-  return Object.freeze({VERSION, DEFAULTS, COLORS, model, boardSolids, seating, layersFor, layerStepsFor, mesh, step, glb, export: exportSTEP, build, buildModel, loadArtwork, resolveBodyGeometry, standIn, source, open, parse, parseBody, readModel, reading, extentOf, triangulate,
-    loopArea, circleLoop, bodyLoop, flattenLoop, packageHeight, eulerPlacement});
+  return Object.freeze({VERSION, DEFAULTS, COLORS, model, boardSolids, seating, layersFor, layerStepsFor, mesh, createWriter, writeBoard, step, glb, export: exportSTEP, build, buildModel, loadArtwork, resolveBodyGeometry, standIn, source, open, parse, parseBody, readModel, reading, extentOf, triangulate,
+    loopArea, circleLoop, bodyLoop, flattenLoop, packageHeight, placement, matrixPlacement, eulerPlacement, limits: reader.LIMITS});
 })(globalThis.WaffleSTEPImport.core, globalThis.WaffleGeometry.affine3D, globalThis.WaffleSTEPSolids.writer);

@@ -15,6 +15,7 @@ import os
 from pathlib import Path, PurePosixPath
 import posixpath
 import re
+import shutil
 import time
 import zlib
 
@@ -33,7 +34,7 @@ RECORDS = (*ENGINE, "assembly-build", "release")
 
 def release_engine(au):
     """What the release of a board needs, for each child."""
-    return (*ENGINE, *au.release_modules(), "assembly-release", "calculations", "assembly-fit", "assembly-step", "mcad-step", *(("odb",) if "odb" in au.butter_enabled else ()))
+    return (*ENGINE, *au.release_modules(), "folder-save-mcp", "assembly-release", "calculations", "assembly-fit", "assembly-step", "mcad-step", *(("odb",) if "odb" in au.butter_enabled else ()))
 
 
 class Unread(ValueError):
@@ -59,19 +60,19 @@ BOUGHT = {"comment": S(1024), "mpn": S(1024), "manufacturer": S(1024)}
 MANY = {"type": "integer", "minimum": 1, "maximum": 1000000}
 BUILD = {"type": ["integer", "array"], "minimum": 1, "maximum": 1000000, "minItems": 1, "maxItems": 200, "description": "Number of products, or how many of each variant.",
          "items": {"type": "object", "additionalProperties": False, "required": ["variant", "quantity"], "properties": {"variant": CHILD_VARIANT, "quantity": MANY}}}
-CHOICE = ("installed", "variant", "revision", "empty", "cable", "harness", "quantity", "part", "on", "pose", "thickness", "size", "body")
+CHOICE = ("installed", "variant", "revision", "empty", "cable", "harness", "quantity", "part", "on", "pose", "thickness", "body")
 HARNESS = {"type": "object", "additionalProperties": False, "required": ["name", "parts"], "description": "A cable between the boards. Without it they touch.",
            "properties": {"name": NAME, "length": {"type": "number", "exclusiveMinimum": 0, "maximum": 1000000}, "parts": {"type": "array", "maxItems": 2000, "items": PART}}}
 CONTACTS = dict(commands.CONTACTS, minItems=0, description="publish: as for run_command publish_interface (empty [] allowed for contact-less interfaces).",
                 items=dict(commands.CONTACTS["items"], properties={k: {n: v for n, v in p.items() if n != "description"} for k, p in commands.CONTACTS["items"]["properties"].items()}))
 # What each edit needs and what else it takes.
 EDITS = {"add_board": (("name", "project", "revision"), ("board", "variant", "supply", "bought", "empty")),
-         "set": (("id",), ("name", "variant", "path", "supply", "bought", "empty", "partIsBoard", "on", "pose", "thickness", "size", "body")),
+         "set": (("id",), ("name", "variant", "path", "supply", "bought", "empty", "partIsBoard", "on", "pose", "thickness", "body")),
          "remove": (("id",), ()),
          "connect": (("from", "to"), ("id", "name", "pins", "harness", "partIsBoard")), "copy_pairing": (("id", "copies"), ()),
          "update_revision": (("id", "revision"), ("instances",)), "place": (("id", "pose"), ()), "seat": (("id", "connection"), ("height",)), "publish": (("name",), ("id", "on", "contacts", "interface")),
          "connect_cable": ((), ("id", "name", "like", "cable", "plugs")), "set_cable": (("id", "cable"), ()), "set_connector": (("connector",), ("kind", "entry", "contact_side", "first", "opens", "at", "play", "part", "source")),
-         "accept_wiring": (("id", "wiring"), ("in",)), "add_part": (("name", "part"), ("quantity", "installed", "on", "pose", "thickness", "size", "body")), "choose": (("id", "in"), (*CHOICE, "clear")),
+         "accept_wiring": (("id", "wiring"), ("in",)), "add_part": (("name", "part"), ("quantity", "installed", "on", "pose", "thickness", "body")), "choose": (("id", "in"), (*CHOICE, "clear")),
          "set_clearance": (("gap",), ("severity", "name"))}
 MM = {"type": "number", "exclusiveMinimum": 0, "maximum": 1000}
 FACTS = {"entry": {"enum": ["up", "left", "right", None]}, "contact_side": {"enum": ["board", "away", "left", "right", "both", None]}}
@@ -131,7 +132,6 @@ def entry_schema():
         "empty": {"type": ["array", "null"], "items": NAME, "maxItems": 64, "uniqueItems": True, "description": "Interfaces of an installed board that stay empty on purpose."},
         "partIsBoard": {"enum": ["from", "to", None], "description": "Mark that the part on from or to IS the other board."},
         "thickness": {"type": ["number", "null"], "exclusiveMinimum": 0, "maximum": 1000000},
-        "size": {"type": ["array", "null"], "items": {"type": "number", "exclusiveMinimum": 0, "maximum": 1000000}, "minItems": 3, "maxItems": 3},
         "body": {"type": ["object", "null"], "additionalProperties": False, "properties": {"shape": {"enum": ["box", "cylinder"]}, "size": {"type": "array", "items": {"type": "number", "exclusiveMinimum": 0}, "minItems": 2, "maxItems": 3}}},
         "opens": {"type": ["object", "null"], "additionalProperties": False, "properties": {"at": XYZ, "dir": XYZ, "ref": XYZ}},
         "at": {"type": ["number", "null"], "minimum": -1000000, "maximum": 1000000},
@@ -383,10 +383,13 @@ def read_child(au, path, rows, release):
             manifest, notes = read(files.path.name), []
             imports = child.run("start", manifest, sourceRules=release)[0].get("imports") or []
             pinned, newest, uncompared = any(r["working"] for r in rows), any(r.get("newest") for r in rows), None
-            working = pinned or newest
+            working, tried = pinned or newest, []
             if working or imports:
                 try:
-                    child.read_members(manifest, lambda ref: child.member(read, ref))
+                    def read_member(ref):
+                        tried.append(ref["path"])
+                        return child.member(read, ref)
+                    child.read_members(manifest, read_member)
                 except ToolLimit:
                     raise
                 except (OSError, ValueError) as error:
@@ -404,7 +407,7 @@ def read_child(au, path, rows, release):
             child.read_packs(read, need["packs"], need["assets"])
             made = au.js("assembly_child", {"keys": keys, "path": rows[0]["path"], "working": working, "newest": newest, "uncompared": uncompared, "manufacturing": bool(imports), "notes": notes}, modules=ENGINE)[0]
         full_seen = dict(seen)
-        for p in (*(ref["path"] for ref in need["packs"]), *need["assets"]):
+        for p in (*tried, *(ref["path"] for ref in need["packs"]), *need["assets"]):
             full_seen.setdefault(p, None)
         return files.path, full_seen, {name: seen[name] for name in (files.path.name, *(ref["path"] for ref in imports)) if name in seen}, made["imported"], bool(working), bool(newest)
     finally:
@@ -537,9 +540,14 @@ def release_assembly(au, a):
         folder = au.output_dir(a, "releases")
         if not au.new_folder(folder, made["name"]):
             raise ToolError("Another release was written as " + made["name"] + " while this one was made. Nothing was written. Release it again.", "stale_source")
-        files = [au.save_tree(folder, name, data) for name, data in contents]
-        out = dict(made, written=True, files=files, output_dir=str(folder), ms=round((time.perf_counter() - started) * 1000))
-        saved = au.finish("release_assembly", {"mode": "write"}, result)
+        created_dir = folder / made["name"]
+        try:
+            files = [au.save_tree(folder, name, data) for name, data in contents]
+            out = dict(made, written=True, files=files, output_dir=str(folder), ms=round((time.perf_counter() - started) * 1000))
+            saved = au.finish("release_assembly", {"mode": "write"}, result)
+        except Exception:
+            shutil.rmtree(created_dir, ignore_errors=True)
+            raise
         return dict(saved, **out, recorded=True, release=result["release"])
     finally:
         au.js("release_done")

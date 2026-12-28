@@ -491,4 +491,20 @@ const direct = D.build({harness: false});
   row(x, source).revision.root = row(y, source).revision.root;
   assert.equal(only(S.report(x, D.load(x, d.owners)), "child-unavailable").reason, "revision-changed");
 }
+
+// ---- same-board incompatible supply short routed through another board (A:+5V -> B:BUS -> A:GND)
+{
+  const bA = D.project("BoardA", [D.land("1", 5, 5, "+5V"), D.land("2", 15, 5, "GND")], [], 30);
+  const bB = D.project("BoardB", [D.land("1", 5, 5, "BUS"), D.land("2", 15, 5, "BUS")], [], 30);
+  D.publish(bA, "J1", [D.contact("P1", "", boardOf(bA).items[0].id), D.contact("P2", "", boardOf(bA).items[1].id)]);
+  D.publish(bB, "J1", [D.contact("P1", "", boardOf(bB).items[0].id), D.contact("P2", "", boardOf(bB).items[1].id)]);
+  const rA = D.release(bA, "A"), rB = D.release(bB, "A"), sp = A.project("SupplyShort");
+  S.edit(sp, {op: "add_board", name: "A", project: D.about(bA), pcb: boardOf(bA).id, revision: rA, variant: null});
+  S.edit(sp, {op: "add_board", name: "B", project: D.about(bB), pcb: boardOf(bB).id, revision: rB, variant: null});
+  const iA = D.idOf(sp, "instance", "A"), iB = D.idOf(sp, "instance", "B"), fA = D.faceOf(bA, "J1"), fB = D.faceOf(bB, "J1");
+  S.edit(sp, {op: "connect", name: "Link", from: [iA, fA.id], to: [iB, fB.id], pins: [{from: fA.contacts[0].id, to: fB.contacts[0].id}, {from: fA.contacts[1].id, to: fB.contacts[1].id}]});
+  const sRep = S.report(sp, D.load(sp, [bA, bB]));
+  assert.ok(sRep.findings.some(f => f.kind === "supply" && f.severity === "Error" && /\+5V/.test(f.text) && /GND/.test(f.text)),
+    "same-board supply short through another board emits blocking supply Error: " + JSON.stringify(sRep.findings));
+}
 console.log("assembly: ok");

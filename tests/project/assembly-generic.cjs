@@ -67,9 +67,9 @@ function makeProduct(list) {
   const mEmpty = q.connect("StandOff", ["A", "J1"], ["B", "J1"], {pins: []});
   q.joint("A", "J1", {opens: {at: [0, 0, 0], dir: [0, 0, 1], ref: [1, 0, 0]}, at: 1.5, play: {nearer: 0.2, farther: 0.3, beside: 0.1, bend: 2}});
 
-  // Loose part with W8 fields (on, pose, thickness, size, body) + harness with W9 length + kind:"table" cable
+  // Loose part with W8 fields (on, pose, thickness, body) + harness with W9 length + kind:"table" cable
   S.edit(q.p, {op: "add_part", name: "Interposer", quantity: 1, part: {comment: "3mm interposer", mpn: "INT-3"}, on: mEmpty,
-    pose: {datum: null, on: null, at: [10, -10, 2], turn: [0, 0, 0]}, thickness: 3, size: [6, 6, 3], body: {shape: "box", size: [6, 6, 3]}});
+    pose: {datum: null, on: null, at: [10, -10, 2], turn: [0, 0, 0]}, thickness: 3, body: {shape: "box", size: [6, 6, 3]}});
   const mHar = q.connect("Lead", ["A", "J1"], ["B", "J1"], {harness: {name: "Wire", length: 120, parts: []}});
   const e1 = uuid(), e2 = uuid();
   S.edit(q.p, {op: "connect_cable", name: "T1", cable: {name: "Tab1", kind: "table", supply: "ready", ends: [{id: e1, along: 0}, {id: e2, along: 80}],
@@ -109,7 +109,11 @@ function makeProduct(list) {
   assert.throws(() => S.edit(q.p, {op: "copy_pairing", mate: mHar, to: [{from: [q.id("A"), fa.id], to: [q.id("A"), fa.id]}]}, q.children()), /cannot be connected to itself/);
   assert.throws(() => S.edit(q.p, {op: "connect_cable", name: "SelfCab", cable: {kind: "ribbon", ways: 6, pitch: 1.27, ends: [{}, {}]}, plugs: [{on: [q.id("A"), fa.id]}, {on: [q.id("A"), fa.id]}]}, q.children()),
     /cannot connect a board to itself.*not supported/);
-  assert.deepEqual(stateOf(c => { c[mateKey].to = [...c[mateKey].from]; }), ["damaged"]);
+  assert.deepEqual(stateOf(c => { c[mateKey].to = [...c[mateKey].from]; }), ["newer"], "future self-connection reads as newer (read-only), not damaged");
+  assert.deepEqual(stateOf(c => { c[faceKey].connectors[0].kind = "coax"; }), ["newer"], "unknown connector kind reads as newer");
+  assert.deepEqual(stateOf(c => { c[faceKey].connectors[0].states.push({}); }), ["newer"], "extended joint states tuple reads as newer");
+  assert.deepEqual(stateOf(c => { c[srcKey].project.name = "Board A"; }), [], "source.project.name is accepted per format-2.md");
+  assert.ok(q.p[faceKey].for && !q.p[faceKey].info?.interface, "product-side connector statement carrier uses explicit `for` field, not info.interface");
 }
 
 // ================================================================== 2. W3 (Through-hole plated pin has two ends)
@@ -892,8 +896,8 @@ function makeProduct(list) {
   publish(pBus, "Hall", [contact("S", "", boardOf(pBus).items[0].id, "1")]);
   const lp = makeProduct([{name: "Power", owner: pBus}]);
   lp.place("Power", [0, 0, 0]);
-  // Busbar clear of C1 (y = -18, z = 2, size [30, 2, 3])
-  S.edit(lp.p, {op: "add_part", name: "Busbar +48V", quantity: 2, part: {comment: "Copper busbar", mpn: "BUS-48"}, pose: {datum: null, on: null, at: [20, -18, 3], turn: [0, 0, 0]}, size: [30, 2, 3]});
+  // Busbar clear of C1 (y = -18, z = 2, box [30, 2, 3])
+  S.edit(lp.p, {op: "add_part", name: "Busbar +48V", quantity: 2, part: {comment: "Copper busbar", mpn: "BUS-48"}, pose: {datum: null, on: null, at: [20, -18, 3], turn: [0, 0, 0]}, body: {shape: "box", size: [30, 2, 3]}});
   // Magnet 5 mm above C1 (clear by 1 mm+)
   S.edit(lp.p, {op: "add_part", name: "Magnet", quantity: 1, part: {comment: "NdFeB D5x2", mpn: "MAG-52"},
     pose: {datum: null, on: {instance: lp.id("Power"), contact: faceOf(pBus, "Hall").contacts[0].id}, at: [0, 0, 6], turn: [0, 0, 0]}, body: {shape: "cylinder", size: [5, 2]}});
@@ -933,7 +937,7 @@ function makeProduct(list) {
     const rmP = copy(q.p), vAlt = V.create(rmP, {name: "Alt"}).id;
     const intId = idOf(rmP, "part", "Interposer 3mm");
     S.edit(rmP, {op: "add_part", name: "OnTop", quantity: 1, part: {comment: "Magnet", mpn: "M1"},
-      pose: {datum: null, on: {instance: q.id("Top"), contact: faceOf(bB, "Pad").contacts[0].id}, at: [0, 0, 2], turn: [0, 0, 0]}, size: [4, 4, 2]});
+      pose: {datum: null, on: {instance: q.id("Top"), contact: faceOf(bB, "Pad").contacts[0].id}, at: [0, 0, 2], turn: [0, 0, 0]}, body: {shape: "box", size: [4, 4, 2]}});
     const onTopId = idOf(rmP, "part", "OnTop");
     S.edit(rmP, {op: "choose", id: intId, variant: vAlt, values: {on: mInt}});
     S.edit(rmP, {op: "choose", id: onTopId, variant: vAlt, values: {pose: {datum: null, on: {instance: q.id("Top"), contact: faceOf(bB, "Pad").contacts[0].id}, at: [0, 0, 4], turn: [0, 0, 0]}}});
@@ -960,7 +964,7 @@ function makeProduct(list) {
     S.edit(topL, {op: "place", instance: m1, pose: {datum: null, on: null, at: [0, 0, 0], turn: [0, 0, 0]}});
     S.edit(topL, {op: "place", instance: m2, pose: {datum: null, on: null, at: [60, 0, 0], turn: [0, 0, 0]}});
     S.edit(topL, {op: "add_part", name: "TopBar", quantity: 1, part: {comment: "Bar", mpn: "BAR-1"},
-      pose: {datum: null, on: null, at: [10, -10, 2], turn: [0, 0, 0]}, size: [8, 8, 4]});
+      pose: {datum: null, on: null, at: [10, -10, 2], turn: [0, 0, 0]}, body: {shape: "box", size: [8, 8, 4]}});
     const topBarId = idOf(topL, "part", "TopBar");
     const kidsL = load(topL, [inB, subM]);
     const fitL = Fit.clearance(topL, kidsL);
@@ -1139,6 +1143,60 @@ function makeProduct(list) {
     pOwn.seat(mOwn);
     const subM = Fit.poses(pOwn.p, pOwn.children()).matrices.get(pOwn.id("Sub"));
     assert.ok(Math.abs(subM[12] - 20) < 1e-4, "Sub seats at L2 (x=20), not stale L1 (x=0): got " + subM[12]);
+  }
+
+  // Bottom-layer (pcbMirror) connector has a right-handed frame in partToBoard() and seats W2 joints on the true pad side.
+  {
+    const offDef = block("OffHdr", 2, 2, 2, ["1"]);
+    offDef.footprint.pads = [{number: "1", x: 5, y: 0, w: 1, h: 1, layer: "Top", shape: "rect"}];
+    const botDef = {...copy(offDef), id: uuid(), mirrorOf: offDef.id, footprint: A.pcbMirror.footprint(offDef.footprint)};
+    const bBot = board("BotHost", [{...part(botDef, "J1", 10, 10, {1: "SIG"}), layer: "Bottom"}], [offDef, botDef], [30, 20]);
+    const bMate = board("BotCard", [part(offDef, "J1", 10, 10, {1: "SIG"})], [offDef], [30, 20]);
+    publish(bBot, "J1", [contact("P1", "", boardOf(bBot).items[0].id, "1")]);
+    publish(bMate, "J1", [contact("P1", "", boardOf(bMate).items[0].id, "1")]);
+    const bp = makeProduct([{name: "Host", owner: bBot}, {name: "Card", owner: bMate}]);
+    const bm = bp.connect("Link", ["Host", "J1"], ["Card", "J1"]);
+    bp.joint("Host", "J1", {opens: {at: [5, 0, 0], dir: [0, 0, 1], ref: [1, 0, 0]}, at: 2, play: {nearer: 0.2, farther: 0.2, beside: 0.2, bend: 2}});
+    bp.joint("Card", "J1", {opens: {at: [5, 0, 0], dir: [0, 0, 1], ref: [1, 0, 0]}, at: 2, play: {nearer: 0.2, farther: 0.2, beside: 0.2, bend: 2}});
+    bp.place("Host", [0, 0, 0]);
+    bp.seat(bm);
+    assert.deepEqual(bp.fit({gap: 0}).findings.filter(f => f.kind === "contact-apart"), [], "Bottom-layer pcbMirror connector seats with 0 contact-apart errors");
+  }
+
+  // W3 flush (height = 0) Top-side two-board contact-twice detection + harness meta: {mate} + board-origin pose & variant choice pose.
+  {
+    const thDef = D.component("THPin", ["1"]);
+    thDef.footprint.pads = [{number: "1", x: 0, y: 0, w: 1.5, h: 1.5, drill: 0.8, layer: "Multi", shape: "circle"}];
+    const smdDef = D.component("SmdPin", ["1"]);
+    smdDef.footprint.pads = [{number: "1", x: 0, y: 0, w: 1.2, h: 1.2, layer: "Top", shape: "rect"}];
+    const bMain = board("Main", [part(thDef, "P1", 10, 10, {1: "S"})], [thDef], [25, 20]);
+    const bTop1 = board("Top1", [part(smdDef, "P1", 10, 10, {1: "S"})], [smdDef], [25, 20]);
+    const bTop2 = board("Top2", [part(smdDef, "P1", 10, 10, {1: "S"})], [smdDef], [25, 20]);
+    publish(bMain, "J1", [contact("1", "", boardOf(bMain).items[0].id, "1")]);
+    publish(bTop1, "J1", [contact("1", "", boardOf(bTop1).items[0].id, "1")]);
+    publish(bTop2, "J1", [contact("1", "", boardOf(bTop2).items[0].id, "1")]);
+    const w3p = makeProduct([{name: "Main", owner: bMain}, {name: "Top1", owner: bTop1}, {name: "Top2", owner: bTop2}]);
+    const m1 = w3p.connect("M1", ["Main", "J1"], ["Top1", "J1"]);
+    const m2 = w3p.connect("M2", ["Main", "J1"], ["Top2", "J1"]);
+    w3p.place("Main", [0, 0, 0]);
+    w3p.seat(m1, {height: 0});
+    w3p.seat(m2, {height: 2});
+    assert.ok(w3p.fit({gap: 0}).findings.some(f => f.kind === "contact-twice" && /top side/.test(f.text)), "W3 detects flush height=0 + height=2 double contact on Top side");
+
+    // pose.on.contact: null (board origin) & pose inside instance.choices
+    const vShift = V.create(w3p.p, {name: "Shifted"}).id;
+    S.edit(w3p.p, {op: "place", instance: w3p.id("Top1"), pose: {datum: null, on: {instance: w3p.id("Main"), contact: null}, at: [30, 0, 0], turn: [0, 0, 0]}});
+    S.edit(w3p.p, {op: "choose", id: w3p.id("Top1"), variant: vShift, values: {pose: {datum: null, on: {instance: w3p.id("Main"), contact: null}, at: [50, 0, 0], turn: [0, 0, 0]}}});
+    assert.deepEqual(Rows.read(w3p.p).problems, [], "pose.on.contact: null and instance.choices.pose validate cleanly");
+    assert.equal(Fit.poses(w3p.p, w3p.children(), {variant: null}).matrices.get(w3p.id("Top1"))[12], 30);
+    assert.equal(Fit.poses(w3p.p, w3p.children(), {variant: vShift}).matrices.get(w3p.id("Top1"))[12], 50);
+
+    // Harness findings emit meta: {mate: mate.id}, never meta: {run: mate.id}.
+    S.edit(w3p.p, {op: "remove", id: m1});
+    const mShort = w3p.connect("ShortH", ["Main", "J1"], ["Top1", "J1"], {harness: {name: "Lead", length: 5, parts: []}});
+    const hFind = w3p.fit({gap: 0, variant: null}).findings.find(f => f.kind === "cable-length");
+    assert.equal(hFind.meta.mate, mShort, "harness cable-length emits meta.mate");
+    assert.equal(hFind.meta.run, undefined, "harness cable-length omits meta.run");
   }
 }
 

@@ -281,6 +281,18 @@ require("../support/async-suite.cjs")(async () => {
       const aborted = await WaffleAssemblyLive.check({host, isCurrent: () => true});
       assert.equal(aborted, null);
       assert.notEqual(WaffleAssemblyLive.status(), "Checking…", "AbortError mid-load must not leave status() stuck at 'Checking…'");
+
+      // 4d. Locale-safe statusInfo() exposes structured kind ("unchecked", "failed") independent of translated text,
+      // and resolveTarget verifies row.type before returning kind "mate" vs "run".
+      WaffleAssemblyLive.reset(prod);
+      assert.equal(WaffleAssemblyLive.statusInfo()?.kind, "unchecked");
+      assert.equal(K.statusInfo("assembly")?.kind, "unchecked");
+      WaffleAssemblyLive.publish(prod, {failed: "Disk error"});
+      assert.equal(WaffleAssemblyLive.statusInfo()?.kind, "failed");
+      const mateTarget = WaffleAssemblyLive.resolveTarget(prod, {kind: "cable-length", meta: {mate: demo.mates[0]}, ends: []}, {check: "assembly.cable-length"});
+      assert.equal(mateTarget.chosen?.kind, "mate", "meta.mate resolves to kind 'mate'");
+      const wrongRunTarget = WaffleAssemblyLive.resolveTarget(prod, {kind: "cable-length", meta: {run: demo.mates[0]}, ends: []}, {check: "assembly.cable-length"});
+      assert.notEqual(wrongRunTarget.chosen?.kind, "run", "meta.run pointing at a mate row is never misclassified as kind 'run'");
       console.log("PASS 4. closing Assembly tab reader recovers cleanly in WaffleAssemblyLive.check() and never sticks at Checking…");
     } finally {
       globalThis.WaffleAssemblySource = Object.freeze({open: origOpen});

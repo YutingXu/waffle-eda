@@ -310,6 +310,26 @@ function verifyAP214Assembly(text) {
   assert.ok(stepEntry, "release writes whole-product STEP even when all boards are bought/none/enclosed");
   const relTess = SI.tessellate(new TextDecoder().decode(stepEntry.data));
   assert.ok(relTess.bbox[5] > 19, "release STEP contains full tall models of bought/none/enclosed boards (maxZ=" + relTess.bbox[5] + ")");
+
+  // Cached child designs are NEVER mutated in place with stepText/zlib after STEP export or release!
+  for (const proj of [bought.proj, noneB.proj, inner.proj]) {
+    const slot = proj.library[0].footprint.model3d;
+    assert.equal(slot.stepText, undefined, "cached child design slot.stepText was not mutated by release");
+    assert.equal(slot.zlib, undefined, "cached child design slot.zlib was not mutated by release");
+  }
+  const stepOnly = AS.export(relProd, relKids, {deterministic: true});
+  assert.ok(SI.tessellate(stepOnly.data).bbox[5] > 19, "standalone assembly-step reads kept models without mutating cached designs");
+  assert.equal(bought.proj.library[0].footprint.model3d.stepText, undefined, "assembly-step leaves cached child design unmutated");
+
+  // Unavailable enclosure (digest without attached text) records an explicit note in stats.notes.
+  const noEncBoard = D.project("NoEnc", []);
+  boardOf(noEncBoard).outline = [[0, 0], [20, 0], [20, 20], [0, 20]];
+  boardOf(noEncBoard).mcad = {enclosure: {name: "MissingLid.step", digest: "deadbeef", offset: [0, 0, 0], rz: 0}};
+  const noEncProd = A.project("NoEncProd");
+  S.edit(noEncProd, {op: "add_board", name: "Card", project: D.about(noEncBoard), pcb: boardOf(noEncBoard).id, revision: "working", variant: null});
+  S.edit(noEncProd, {op: "place", instance: idOf(noEncProd, "instance", "Card"), pose: {datum: null, on: null, at: [0, 0, 0], turn: [0, 0, 0]}});
+  const noEncExp = AS.export(noEncProd, D.load(noEncProd, [noEncBoard]), {deterministic: true});
+  assert.ok(noEncExp.notes.some(n => /MissingLid\.step.*unavailable/i.test(n)), "unavailable enclosure emits explicit note: " + JSON.stringify(noEncExp.notes));
 }
 
 console.log("PASS assembly-step: unique PRODUCT/SDR deduplication, NAUO+IDT, 3D models, folded flex, cables, loose parts, nested release & AP214 read-back");

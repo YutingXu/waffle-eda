@@ -79,6 +79,7 @@ globalThis.WaffleAssemblyFit = (() => {
     const say = (ids, ...rest) => { const f = finding("pose-unresolved", "Warning", ids, ...rest); findings.set(f.key, f); };
     // The place of a contact that a pose names, on its board, undefined when there is none. A board that could not be read is told elsewhere.
     function named(id, {instance, contact: wanted}, own) {
+      if (wanted === null) return [0, 0, 0];
       const c = contact(instance, wanted), s = at.get(instance);
       if (c.pads) return datumOf(view, s, c.pads);
       if (c.found !== "unread") say([id, wanted], nameOf(id) + " has no position. " + (own ? "Its own contact it is placed by" : "The contact of " + nameOf(instance) + " it stands on") + " is gone or is not one place on the board.", [c.end], {reason: "contact", meta: {instances: [id]}});
@@ -176,7 +177,8 @@ globalThis.WaffleAssemblyFit = (() => {
     const side = item.layer === "Bottom" ? "Bottom" : "Top", fold = flat ? null : view.fold(s);
     const F = fold?.folded ? foldMatrixAt(fold, [item.x, item.y]) : IDENTITY;
     const o = flat ? view.flatSpot(s, {at: [item.x, item.y]}, side) : view.spot(s, {at: [item.x, item.y]}, side);
-    const [wx, wy] = G.Waffle.world([1, 0], item), [vx, vy] = G.Waffle.world([0, -1], item);
+    // Bottom-layer footprints follow pcbMirror (local X -> -X) together with Z -> -Z, keeping a right-handed frame (det = +1).
+    const [wx, wy] = G.Waffle.world([side === "Bottom" ? -1 : 1, 0], item), [vx, vy] = G.Waffle.world([0, -1], item);
     const ex0 = [wx - item.x, -(wy - item.y), 0], ey0 = [vx - item.x, -(vy - item.y), 0], ez0 = [0, 0, side === "Top" ? 1 : -1];
     const ex = fold?.folded ? norm(direction(F, ex0)) : ex0, ey = fold?.folded ? norm(direction(F, ey0)) : ey0, ez = fold?.folded ? norm(direction(F, ez0)) : ez0;
     return {
@@ -720,7 +722,7 @@ globalThis.WaffleAssemblyFit = (() => {
     const tableRows = checkTableCableLengths(stage, findings);
     return {cables: [...rows.map(toldOf), ...tableRows], findings: S.folded(view, findings, false), diagnostics};
   }
-  // W8: Loose part 3D geometry (box, cylinder, size, or inferred from on + thickness).
+  // W8: Loose part 3D geometry (body: box/cylinder, or inferred from on + thickness).
   function loosePartShape(p, mateSpan) {
     let pts = null, h = null;
     if (p.body?.shape === "box") {
@@ -730,9 +732,6 @@ globalThis.WaffleAssemblyFit = (() => {
       const rx = p.body.size[0] / 2, ry = (p.body.size.length === 3 ? p.body.size[1] : p.body.size[0]) / 2;
       h = p.body.size.at(-1);
       pts = Array.from({length: 24}, (_, k) => [rx * Math.cos(k * Math.PI / 12), ry * Math.sin(k * Math.PI / 12)]);
-    } else if (Array.isArray(p.size)) {
-      const [w, d, z] = p.size;
-      pts = [[-w / 2, -d / 2], [w / 2, -d / 2], [w / 2, d / 2], [-w / 2, d / 2]]; h = z;
     } else if (p.thickness > 0) {
       const [w, d] = mateSpan || [4, 4];
       pts = [[-w / 2, -d / 2], [w / 2, -d / 2], [w / 2, d / 2], [-w / 2, d / 2]]; h = p.thickness;
@@ -814,10 +813,10 @@ globalThis.WaffleAssemblyFit = (() => {
   }
 
   // W9b: Straight-line length and obstacle clearance check shared by loose leads (harness.length) and table cables (along).
-  function checkLinearLead(stage, id, label, instA, instB, pA, pB, nA, nB, has, tolerance, ownSolids, ends, findings, idsPrefix) {
+  function checkLinearLead(stage, kind, id, label, instA, instB, pA, pB, nA, nB, has, tolerance, ownSolids, ends, findings, idsPrefix) {
     const {view, list} = stage, straight = Math.hypot(...sub(pB, pA)), needs = round(straight, 1), less = tolerance?.[0] ?? 0;
     const spanText = " between " + view.nameOf(instA) + " and " + view.nameOf(instB);
-    const meta = {run: id, instances: [instA, instB].filter(Boolean)};
+    const meta = {[kind]: id, instances: [instA, instB].filter(Boolean)};
     if (has < needs - EPS) {
       findings.push(finding("cable-length", "Error", [...idsPrefix, "short"], label + " is too short" + spanText + ". It is " + mm(has) + " long and needs at least " + needs + " mm.", ends, {reason: "short", values: [has, needs], meta}));
     } else if (has - less - NEAR < needs) {
@@ -842,7 +841,7 @@ globalThis.WaffleAssemblyFit = (() => {
           ? {instance: other.instance, project: view.at.get(other.instance).owner.id, pcb: view.at.get(other.instance).board, ...(other.ref === undefined ? {part: other.id} : {object: other.id, ref: other.ref})}
           : {instance: other.instance, part: other.id};
         findings.push(finding("cable-route", "Warning", [...idsPrefix, solid], label + " goes through " + view.nameOf(other.instance) + " (" + other.called + ")" + (round(depth, 3) > 0 ? ", by at least " + mm(depth) : "") + ".",
-          [endObj], {reason: "through", at, values: [depth], run: id, meta: {run: id, instances: [other.instance]}}));
+          [endObj], {reason: "through", at, values: [depth], [kind]: id, meta: {[kind]: id, instances: [other.instance]}}));
       }
     }
     return {needs, has, spare: round(has - needs, 1)};
@@ -865,7 +864,7 @@ globalThis.WaffleAssemblyFit = (() => {
       const a = endPointOf(view, matrices, mate.from[0], mate.from[1], pairs, "a"), b = endPointOf(view, matrices, mate.to[0], mate.to[1], pairs, "b");
       if (!a || !b) continue;
       const own = new Set([...a.parts, ...b.parts]), ends = [mate.from, mate.to].map(([instance, face]) => ({instance, interface: face}));
-      const res = checkLinearLead(stage, mate.id, mate.name, mate.from[0], mate.to[0], a.p, b.p, a.n, b.n, mate.harness.length, null, own, ends, findings, [mate.id]);
+      const res = checkLinearLead(stage, "mate", mate.id, mate.name, mate.from[0], mate.to[0], a.p, b.p, a.n, b.n, mate.harness.length, null, own, ends, findings, [mate.id]);
       out.push({mate: mate.id, name: mate.name, ...res});
     }
     return out;
@@ -885,7 +884,7 @@ globalThis.WaffleAssemblyFit = (() => {
         const a = endPointOf(view, matrices, p.instance, p.interface, [], "a"), b = endPointOf(view, matrices, q.instance, q.interface, [], "b");
         if (!a || !b) { spans.push({from: p.id, to: q.id, has, reason: "wires"}); continue; }
         const own = new Set([...a.parts, ...b.parts]), ends = [p, q].map(x => ({instance: x.instance, interface: x.interface, ...(x.part && {object: x.part, ref: x.ref})}));
-        const res = checkLinearLead(stage, run.id, run.name, p.instance, q.instance, a.p, b.p, a.n, b.n, has, cable.tolerance, own, ends, findings, [run.id, p.id, q.id]);
+        const res = checkLinearLead(stage, "run", run.id, run.name, p.instance, q.instance, a.p, b.p, a.n, b.n, has, cable.tolerance, own, ends, findings, [run.id, p.id, q.id]);
         spans.push({from: p.id, to: q.id, has, needs: res.needs, spare: res.spare});
       }
       out.push({run: run.id, cable: cable.id, kind: "table", spans});
@@ -1066,7 +1065,9 @@ globalThis.WaffleAssemblyFit = (() => {
     for (const list of touches.values()) {
       if (list.length !== 2 || list[0].mate === list[1].mate || list[0].other.end.instance === list[1].other.end.instance) continue;
       const {me: {end: end0, pads: pads0}} = list[0], M0 = matrices.get(end0.instance), s0 = view.at.get(end0.instance);
-      const zAxis = norm(direction(M0, view.normal(s0, pads0[0], "Top"))), p0 = point(M0, view.spot(s0, pads0[0], "Top"));
+      const zAxis = norm(direction(M0, view.normal(s0, pads0[0], "Top")));
+      const pTop = point(M0, view.spot(s0, pads0[0], "Top")), pBot = point(M0, view.spot(s0, pads0[0], "Bottom"));
+      const p0 = Math.hypot(...sub(pTop, pBot)) > C.CONTACT ? scale(0.5, add3(pTop, pBot)) : pTop;
       const sides = list.map(({other}) => {
         const Mo = matrices.get(other.end.instance), so = view.at.get(other.end.instance), po = point(Mo, view.spot(so, other.pads[0], facesOf(so, other.pads[0])[0]));
         const dz = dot(sub(po, p0), zAxis);
@@ -1337,7 +1338,7 @@ globalThis.WaffleAssemblyFit = (() => {
     const color = [0.62, 0.66, 0.72], name = enc.name || "Enclosure";
     if (enc.parts?.length) {
       const M = Float32Array.from(enc.matrix || IDENTITY);
-      return enc.parts.map((g, i) => ({name: name + (enc.parts.length > 1 ? " " + (i + 1) : ""), kind: "enclosure", color, opacity: 0.35, matrix: M, positions: g.positions, normals: g.normals, indices: g.indices}));
+      return enc.parts.map((g, i) => ({name: name + (enc.parts.length > 1 ? " " + (i + 1) : ""), kind: "enclosure", color, opacity: 0.35, matrix: M, positions: g.positions.slice(), normals: g.normals.slice(), indices: g.indices.slice()}));
     }
     if (!enc.tris?.length) return [];
     const T = enc.tris, nTris = T.length / 9, P = new Float32Array(nTris * 9), N = new Float32Array(nTris * 9), I = new Uint32Array(nTris * 3);
@@ -1387,7 +1388,15 @@ globalThis.WaffleAssemblyFit = (() => {
     });
     const model = G.WaffleSTEP.model(design, doc, {holes: true, vias: false, copper: false, silk: false, instead: true, deferBodyModels: true, deferNativeModels: true, fold: 0, variant});
     const meshed = G.WaffleSTEP.mesh(model, {tolerance: C.CHORD, modelMesh: resolveMesh});
-    const parts = isFolded ? FF.fold(meshed.parts, {doc, defs, t: 1}) : meshed.parts.map(boardWalls);
+    // Copy cached STEP TypedArrays (deduplicated per view within this call) so persistent worker postMessage transfers never detach cached shapes.
+    const copied = new Map(), ownCopy = arr => {
+      if (!ArrayBuffer.isView(arr)) return arr;
+      let hit = copied.get(arr);
+      if (!hit) copied.set(arr, hit = arr.slice());
+      return hit;
+    };
+    const rawParts = isFolded ? FF.fold(meshed.parts, {doc, defs, t: 1}) : meshed.parts.map(boardWalls);
+    const parts = rawParts.map(p => p.tessellated ? {...p, positions: ownCopy(p.positions), normals: ownCopy(p.normals), indices: ownCopy(p.indices)} : p);
     const enc = C.resolveEnclosure(doc).enc;
     if (enc) parts.push(...enclosureMeshParts(enc));
     return {parts, folded: isFolded, color: model.board.color, thickness: model.board.thickness, hasEnclosure: !!enc};

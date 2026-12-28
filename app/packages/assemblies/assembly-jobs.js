@@ -158,11 +158,31 @@ globalThis.WaffleAssemblyJobs = (() => {
     }
     return out;
   }
+  function attachEnclosures(items, docsMap, {onAttach} = {}) {
+    const MS = G.WaffleMCADStep, MCAD = G.WaffleMCAD, SF = G.WaffleSourceFile;
+    let attached = 0;
+    if (!MS || !MCAD) return attached;
+    for (const item of items || []) {
+      if (!item?.bytes) continue;
+      const raw = asBytes(item.bytes);
+      if (item.byteLength !== undefined && raw.length !== item.byteLength) continue;
+      if (item.sha256 && SF && SF.sha256(raw) !== item.sha256) continue;
+      const step = new TextDecoder("utf-8", {fatal: false, ignoreBOM: true}).decode(raw);
+      if (MS.digest(step) !== item.digest) continue;
+      const docs = docsMap.get([item.key ?? item.child, item.pcb, item.digest].join(" ")) ?? [];
+      for (const doc of docs) try {
+        onAttach?.(doc);
+        MS.attach(doc, MS.enclosure(step, MCAD.peek(doc).enclosure));
+        attached++;
+      } catch { /* silent: probe. Unreadable enclosure stays unread so clearance reports it. */ }
+    }
+    return attached;
+  }
   function applyFiles({files, enclosures, probeImports}) {
     if (probeImports) return {sources: probeEnclosureImports(probeImports)};
     const PM = G.WafflePartModels ?? fail("The assembly's worker has no part-models module.");
     const SI = G.WaffleSTEPImport, F2M = G.WaffleFormat2Models, SF = G.WaffleSourceFile;
-    let learned = 0, kept = 0, attached = 0;
+    let learned = 0, kept = 0;
     const failed = [];
     for (const item of files || []) {
       const {sha256, byteLength, shape, text, stored} = item, key = sha256 + "/" + byteLength;
@@ -191,20 +211,7 @@ globalThis.WaffleAssemblyJobs = (() => {
         kept++;
       }
     }
-    const MS = G.WaffleMCADStep, MCAD = G.WaffleMCAD;
-    for (const item of enclosures || []) {
-      if (!item.bytes || !MS || !MCAD) continue;
-      const raw = asBytes(item.bytes);
-      if (item.byteLength !== undefined && raw.length !== item.byteLength) continue;
-      if (item.sha256 && SF.sha256(raw) !== item.sha256) continue;
-      const step = new TextDecoder("utf-8", {fatal: false, ignoreBOM: true}).decode(raw);
-      if (MS.digest(step) !== item.digest) continue;
-      const docs = enclosureDocs.get([item.key ?? item.child, item.pcb, item.digest].join(" ")) ?? [];
-      for (const doc of docs) try {
-        MS.attach(doc, MS.enclosure(step, MCAD.peek(doc).enclosure));
-        attached++;
-      } catch { /* silent: probe. Unreadable enclosure stays unread so clearance reports it. */ }
-    }
+    const attached = attachEnclosures(enclosures, enclosureDocs);
     return {learned, kept, attached, failed};
   }
 
@@ -330,6 +337,6 @@ globalThis.WaffleAssemblyJobs = (() => {
       ...(project.releases?.length && {releases: project.releases.map(r => ({name: r?.name, date: r?.date}))}), ...(project.revision && {revision: project.revision}), ...(project.revisions?.length && {revisions: project.revisions.map(({id, letter, root, status}) => ({id, letter, root, status}))}), ...Object.fromEntries(Object.entries(project).filter(([key]) => ROW.test(key))),
       documents: project.documents.map(({id, name, kind, items}) => ({id, name, kind, items: (items || []).filter(i => i.kind === "part").map(({id, kind}) => ({id, kind}))}))};
   };
-  return Object.freeze({given, take, needs, compute, wantedModels});
+  return Object.freeze({given, take, needs, compute, wantedModels, probeEnclosureImports, attachEnclosures});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAssemblyJobs;

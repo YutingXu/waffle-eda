@@ -48,7 +48,7 @@ globalThis.WaffleAssemblyTree = (() => {
   }
   const keyOf = ({project, revision}, folder = "") => project.id + "@" + (revision === "working" ? joined(folder, project.path ?? "") : revision.root);
   // The decoded revisions of one set of loaded children, kept as long as the caller keeps the set.
-  const decoded = new WeakMap(), designsOf = children => add(decoded, children, () => new Map());
+  const decoded = new WeakMap(), designsOf = children => add(decoded, children, () => new WeakMap());
   // The same set with more keys. What is decoded stays decoded.
   function beside(children, more) { const kids = new Map([...children, ...more]); decoded.set(kids, designsOf(children)); return kids; }
   // The design of one loaded child at a stored revision ({id}), or its saved one.
@@ -267,6 +267,7 @@ globalThis.WaffleAssemblyTree = (() => {
     // A position with the places it names inside this product. datum of a product: a contact that it publishes.
     pose(pose, row) {
       const contact = (instance, id) => {
+        if (id === null) return {instance: this.id(instance), contact: null};
         const sub = this.subs.get(instance);
         for (const face of sub ? sub.rows.interfaces.values() : []) if (face.on && face.contacts.some(c => c.id === id)) { const end = this.end([instance, face.id]); if (!end.left) return {instance: end.on[0], contact: end.to(id)}; }
         return {instance: this.id(instance), contact: id};
@@ -375,15 +376,24 @@ globalThis.WaffleAssemblyTree = (() => {
   const IN_WAY = new Set(["never", "changed", "merged", "waits", "unreleased", "unpinned", "unread"]);
   function ladder(product, children) {
     const found = new Map(), list = [];
+    const onceKey = (source, folder = "") => keyOf(source, folder) + " " + (source.pcb === null) + " " + (source.supply || "");
     const used = (design, folder, above, ownerRow) => usedBy(design).map(s => look(s, folder, above, ownerRow));
     function look(source, folder, above, ownerRow) {
-      const key = keyOf(source, folder), once = key + " " + (source.pcb === null), known = found.get(once);
+      const key = keyOf(source, folder), once = onceKey(source, folder);
       const sourceRef = ownerRow ? ownerRow + "/" + source.id : source.id;
-      if (known) { if (!ownerRow) known.source = source.id; return known; }
-      const path = joined(folder, source.project.path ?? ""), child = children.get(key), root = source.revision === "working" ? "working" : (source.revision.root ?? null);
+      const path = joined(folder, source.project.path ?? ""), root = source.revision === "working" ? "working" : (source.revision.root ?? null);
+      if (above.includes(source.project.id)) {
+        const wrong = {reason: "circle"};
+        const step = {key, project: source.project.id, name: source.name, path, letter: source.revision.letter ?? null, source: sourceRef, root, state: "unread", reason: wrong.reason, text: refusal(source.name, wrong)};
+        list.push(step);
+        return step;
+      }
+      const known = found.get(once);
+      if (known && known.state !== undefined) { if (!ownerRow) known.source = source.id; return known; }
+      const child = children.get(key);
       const step = {key, project: source.project.id, name: source.name, path, letter: source.revision.letter ?? null, source: sourceRef, root}, below = [...above, source.project.id];
       found.set(once, step);
-      const wrong = above.includes(source.project.id) ? {reason: "circle"} : refused(source, child);
+      const wrong = refused(source, child);
       if (wrong) Object.assign(step, {state: "unread", reason: wrong.reason, text: refusal(source.name, wrong)});
       else if (source.supply === "bought" || source.supply === "none") Object.assign(step, {state: source.supply});
       else try { Object.assign(step, source.revision === "working" ? open(source, child, folderOf(path), below, sourceRef) : pinned(source, child, folderOf(path), below, sourceRef)); }
@@ -410,7 +420,7 @@ globalThis.WaffleAssemblyTree = (() => {
       return {...more, ...(after.length ? {state: "waits", after} : {state: entry.status === "obsolete" ? "obsolete" : "used"})};
     }
     const top = used(product, "", [product.id], ""), rows = Rows.read(product).sources, steps = list.filter(s => IN_WAY.has(s.state));
-    const takes = [...rows.values()].flatMap(s => { const step = s.revision === "working" && found.get(keyOf(s) + " " + (s.pcb === null)); return step?.take ? [{source: s.id, name: s.name, revision: step.take}] : []; });
+    const takes = [...rows.values()].flatMap(s => { const step = s.revision === "working" && !s.supply && found.get(onceKey(s)); return step?.take ? [{source: s.id, name: s.name, revision: step.take}] : []; });
     return {steps, used: list.filter(s => !IN_WAY.has(s.state)), newer: list.filter(s => s.newer), ahead: list.filter(s => s.ahead || s.uncompared), takes, ready: !steps.length && top.length > 0};
   }
   return Object.freeze({LIMIT, REASON, keyOf, joined, folderOf, designsOf, beside, designAt, refused, refusal, reasonOf, newerThan, flat, needs, outline, table, why, ladder});

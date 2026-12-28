@@ -279,6 +279,33 @@ globalThis.WaffleAssemblyFindings = (() => {
     return out;
   }
 
+  // Single authoritative pose presence check covering top-level instances/parts (including variant choices),
+  // a report tree, a flattened model/view, or loaded children.
+  function hasAnyPose(project, context = null) {
+    if (project) {
+      for (const k of Object.keys(project)) {
+        if (!k.startsWith("assembly.")) continue;
+        const r = project[k];
+        if (!r || (r.type !== "instance" && r.type !== "part")) continue;
+        if (r.pose) return true;
+        if (r.choices && Object.values(r.choices).some(c => c?.pose)) return true;
+      }
+    }
+    if (!context) return false;
+    if (Array.isArray(context.tree) && context.tree.some(n => n.pose || n.depth > 0)) return true;
+    if (context.instances && [...context.instances.values()].some(i => i.pose)) return true;
+    if (context.modules && [...context.modules.values()].some(m => m.pose)) return true;
+    if (context.parts && [...context.parts.values()].some(p => p.pose)) return true;
+    if (context.children && G.WaffleAssemblyTree && project) {
+      const variants = [null, ...(G.Waffle?.variants?.list?.(project) || []).map(v => v.id)];
+      for (const v of variants) {
+        const {model} = G.WaffleAssemblyTree.flat(project, context.children, {variant: v, all: true});
+        if ([...model.instances.values()].some(i => i.pose) || [...model.modules.values()].some(m => m.pose) || [...model.parts.values()].some(p => p.pose)) return true;
+      }
+    }
+    return false;
+  }
+
   function wantsSpace(checks) {
     return !checks?.length || SPACE_CHECKS.some(id => F.takes(checks, id));
   }
@@ -291,7 +318,7 @@ globalThis.WaffleAssemblyFindings = (() => {
     const raw = [...r.findings], diagnostics = [], notes = [...(r.notChecked || [])], notChecked = [...(r.notChecked || [])];
     let clearance = null;
     if (wantSpace && wantsSpace(checks)) {
-      const hasPose = [...view.instances.values()].some(i => i.pose) || [...view.modules.values()].some(m => m.pose) || [...view.parts.values()].some(p => p.pose);
+      const hasPose = hasAnyPose(null, view);
       if (!hasPose && !fit) {
         if (view.instances.size > 0) {
           notChecked.push("placement and clearance");
@@ -332,6 +359,6 @@ globalThis.WaffleAssemblyFindings = (() => {
     }
   });
 
-  return Object.freeze({CHECKS, BY_KIND, SPACE_CHECKS, FIT_FINDING_REASONS, hasAssemblyRows, kindOf, specOf, titleOf, isWaivable, stopsRelease, finding, carriedMap, evaluate, wantsSpace, canon});
+  return Object.freeze({CHECKS, BY_KIND, SPACE_CHECKS, FIT_FINDING_REASONS, hasAssemblyRows, hasAnyPose, kindOf, specOf, titleOf, isWaivable, stopsRelease, finding, carriedMap, evaluate, wantsSpace, canon});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAssemblyFindings;

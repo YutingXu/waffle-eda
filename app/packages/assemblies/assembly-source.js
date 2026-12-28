@@ -510,9 +510,16 @@ globalThis.WaffleAssemblySource = (() => {
     } catch (error) {
       if (error?.code !== "not-loaded" || !ctx.lastProduct) throw error;
       checkAlive();
-      // Worker was lost: reload children once, then retry the work once. A second loss fails with code "worker-lost".
-      await loadChildren(ctx, input.product || ctx.lastProduct, {compare: ctx.lastCompare, release: ctx.lastRelease, fresh: true, signal, progress});
+      // Worker was lost: reload children once (and re-hydrate STEP models/enclosures if previously loaded), then retry once.
+      const product = input.product || ctx.lastProduct;
+      await loadChildren(ctx, product, {compare: ctx.lastCompare, release: ctx.lastRelease, fresh: true, signal, progress});
       checkAlive();
+      if (ctx.lastModelArgs && work !== "assembly.wanted" && work !== "assembly.files" && !ctx.recoveringModels) {
+        ctx.recoveringModels = true;
+        try { await loadModels(ctx, product, {...ctx.lastModelArgs, signal, progress}); }
+        finally { ctx.recoveringModels = false; }
+        checkAlive();
+      }
       try {
         const retried = await send();
         checkAlive();
@@ -593,6 +600,7 @@ globalThis.WaffleAssemblySource = (() => {
   async function loadModels(ctx, product, {use = "shape", variant, options = {}, signal, progress} = {}) {
     const isCurrent = G.WaffleProjectSession.capture(ctx.host, {object: false}), checkAlive = makeGuard(ctx, isCurrent, signal);
     checkAlive();
+    ctx.lastModelArgs = {use, variant, options};
     if (use === "release" && [...ctx.loaded.values()].some(e => e.hasImports && !e.release)) {
       await loadChildren(ctx, product, {compare: ctx.lastCompare, release: true, fresh: false, signal, progress});
       checkAlive();

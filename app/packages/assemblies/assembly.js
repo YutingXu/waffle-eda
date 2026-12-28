@@ -110,16 +110,14 @@ globalThis.WaffleAssembly = (() => {
         const placed = at.get(source.id).filter(row => row.variant === null || design.variants?.some(v => v.id === row.variant) || void reject({reason: "variant-missing"}, row));
         // A child's interfaces, and those that the product which installs it keeps for it.
         const own = add(rows, design, () => read(design)), mine = new Map(), kept = [...model.keeps.get(source.id), ...[...own.interfaces.values()].filter(f => f.project === undefined && f.pcb === source.pcb)];
-        const contactOwners = new Set(kept.flatMap(f => f.contacts.map(c => c.ownerId)));
         const hiddenCarrier = face => face.project !== undefined && !face.contacts.length && (
-          !!face.info?.interface ||
-          !!face.connectors && (!face.connectors.some(c => c?.kind === "joint") ||
-            face.name.endsWith(" connector") && !face.connectors.some(c => c?.kind === "joint" && !contactOwners.has(c.part)))
+          face.for !== undefined ||
+          !!face.connectors && !face.connectors.some(c => c?.kind === "joint")
         );
         for (const face of kept) if (!hiddenCarrier(face)) mine.set(face.id, face);
         // What was said about connectors, there or in the child. Cable statements count for parts with contacts; joint statements also count for parts without contacts (magnets, coils).
         const owners = new Set([...mine.values()].flatMap(f => f.contacts.map(c => c.ownerId))), stated = kept
-          .filter(f => Array.isArray(f.connectors)).flatMap(f => f.connectors.filter(c => Cable.readable(c) && (c.kind === "joint" || owners.has(c.part))).map(statement => ({own: f.project !== undefined, face: f.info?.interface ?? f.id, statement})));
+          .filter(f => Array.isArray(f.connectors)).flatMap(f => f.connectors.filter(c => Cable.readable(c) && (c.kind === "joint" || owners.has(c.part))).map(statement => ({own: f.project !== undefined, face: f.for ?? f.id, statement})));
         faces.set(source.id, {own, mine, stated});
         for (const s of choose(placed)) {
           const views = add(boards, s.project, () => new Map());
@@ -410,10 +408,12 @@ globalThis.WaffleAssembly = (() => {
     }
   }
   function checkNetSupplies(members, instances, say, directSupplyPairs) {
+    const directlyClashed = m => members.some(other => other !== m && directSupplyPairs.has(supplyPairKey(m.instance, m.net, other.instance, other.net)));
     const clashes = [];
     for (let i = 0; i < members.length; i++) for (let j = i + 1; j < members.length; j++) {
       const a = members[i], b = members[j];
-      if (a.instance === b.instance || directSupplyPairs.has(supplyPairKey(a.instance, a.net, b.instance, b.net))) continue;
+      if (a.instance === b.instance && (a.net === b.net || directlyClashed(a) || directlyClashed(b))) continue;
+      if (directSupplyPairs.has(supplyPairKey(a.instance, a.net, b.instance, b.net))) continue;
       if (ERC.supplies(a.net, b.net, false)?.kind === "clash") clashes.push([a, b]);
     }
     if (!clashes.length) return;
@@ -682,15 +682,15 @@ globalThis.WaffleAssembly = (() => {
       return "add board";
     },
     // What has no board: a mains lead, screws, label, or placed loose part (interposer, busbar, bullet, magnet).
-    add_part(draft, {name, quantity = 1, part, installed, on, pose, thickness, size, body}) {
-      draft.put("assembly", {type: "part", name, quantity, part, ...(installed === false && {installed}), ...(on !== undefined && {on}), ...(pose !== undefined && {pose}), ...(thickness !== undefined && {thickness}), ...(size !== undefined && {size}), ...(body !== undefined && {body})});
+    add_part(draft, {name, quantity = 1, part, installed, on, pose, thickness, body}) {
+      draft.put("assembly", {type: "part", name, quantity, part, ...(installed === false && {installed}), ...(on !== undefined && {on}), ...(pose !== undefined && {pose}), ...(thickness !== undefined && {thickness}), ...(body !== undefined && {body})});
       return "add " + name;
     },
     // What one variant has for a row (null: the base design itself). values: installed, and variant, source or revision of a board, cable of an
     // installed cable, harness of a lead, quantity and part of a loose part. Without values the row is as in the base design again; clear
     // does that for the fields it names. A value counts as it stands, also when the base design has the same.
     choose(draft, {id, variant, values, clear = []}) {
-      const row = draft.any(id), {revision, ...set} = values ?? {}, takes = {instance: ["installed", "variant", "source", "empty"], mate: ["installed", "harness"], run: ["installed", "cable"], part: ["installed", "quantity", "part", "on", "pose", "thickness", "size", "body"]}[row.type] ?? fail(row.name + " is the same in every variant.");
+      const row = draft.any(id), {revision, ...set} = values ?? {}, takes = {instance: ["installed", "variant", "source", "empty", "pose"], mate: ["installed", "harness"], run: ["installed", "cable"], part: ["installed", "quantity", "part", "on", "pose", "thickness", "body"]}[row.type] ?? fail(row.name + " is the same in every variant.");
       const chosen = variant === null ? null : A.variants.find(draft.product, {id: variant}) ?? fail("There is no variant " + variant + " in this product.");
       const wrong = [...Object.keys(set), ...clear].find(k => !takes.includes(k));
       if (wrong) fail(wrong + " cannot be chosen for " + row.name + ". It takes " + takes.join(", ") + ".");
@@ -759,7 +759,18 @@ globalThis.WaffleAssembly = (() => {
       for (const r of runs.values()) if (!left.has(r.id)) for (const cable of cablesOf(r)) if (cables.has(cable) && ![...left.values()].some(o => cablesOf(o).includes(cable))) draft.drop("assembly." + cable);
       const droppedMates = new Set([...(mates.has(id) ? [id] : []), ...[...mates.values()].filter(m => gone.has(m.from[0]) || gone.has(m.to[0])).map(m => m.id)]);
       for (const mId of droppedMates) if (mId !== id) draft.drop("assembly." + mId);
-      for (const {pose, ...i} of instances.values()) if (!gone.has(i.id) && gone.has(pose?.on?.instance)) draft.put("assembly", i, i.id);
+      for (const i of instances.values()) {
+        if (gone.has(i.id)) continue;
+        let next = i, changed = false;
+        if (gone.has(next.pose?.on?.instance)) { const {pose, ...rest} = next; next = rest; changed = true; }
+        if (next.choices) for (const v of Object.keys(next.choices)) {
+          if (gone.has(next.choices[v]?.pose?.on?.instance)) {
+            next = withChoice(next, v, ({pose, ...old}) => old);
+            changed = true;
+          }
+        }
+        if (changed) draft.put("assembly", next, i.id);
+      }
       for (const p of draft.rows.parts.values()) {
         if (p.id === id) continue;
         let next = p, changed = false;

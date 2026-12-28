@@ -69,7 +69,7 @@ globalThis.WaffleAssemblyCable = (() => {
       if (!text(r.name)) return "has no name";
       if (!id(r.cable)) return "does not name its cable";
       if (!objects(r.plugs) || r.plugs.length > LIMIT.ends || !distinct(r.plugs) || !r.plugs.every(p => id(p.id) && Array.isArray(p.on) && p.on.length === 2 && p.on.every(id) && maybe(p.turned, flag) && maybe(p.behind, flag) && maybe(p.contacts, v => typeof v === "string"))) return "has a damaged plug";
-      if (r.plugs.length >= 2 && new Set(r.plugs.map(p => p.on[0])).size === 1) return "connects a board to itself, which is not supported";
+      if (r.plugs.length >= 2 && new Set(r.plugs.map(p => p.on[0])).size === 1) return "newer";
       const accepted = v => plain(v) && typeof v.net === "string" && (text(v.contact) || v.contact === undefined && text(v.pad)) && maybe(v.role, t => typeof t === "string");
       return maybe(r.info, plain) && maybe(r.want, w => Array.isArray(w) && w.length > 0 && w.length <= LIMIT.ways && w.every(x => plain(x) && Object.keys(x).length > 0 && Object.entries(x).every(([k, v]) => id(k) && accepted(v)))) ? null : "has a damaged accepted wiring";
     }
@@ -476,9 +476,10 @@ globalThis.WaffleAssemblyCable = (() => {
   }
   const round = v => Math.round(v * 100) / 100;
   function wiresOf({run, cable, plugs}, wires, {say, label, joined, sound, mated, place, padOf, lack, add, LACK, LOST}) {
-    const dark = plugs.find(p => p.reason && p.reason !== "free"), ways = cable.kind === "table" ? cable.wires.length : cable.ways;
+    const dark = plugs.find(p => p.reason && p.reason !== "free"), isTable = cable.kind === "table", ways = isTable ? cable.wires.length : cable.ways;
     for (let k = 0; k < ways; k++) {
-      const met = plugs.map(p => known(p) ? p.found[k] : null), ends = met.map(c => c?.end ?? null), row = {run: run.id, wire: k + 1, ends, state: "joined", lacks: met.map((c, i) => !c ? known(plugs[i]) ? "no-pad" : null : c.found in LOST ? "missing" : lack(c))}, all = met.filter(Boolean), good = all.filter(c => c.found === "yes" && !lack(c)), lost = all.filter(c => c.found in LOST);
+      const tableWire = isTable ? cable.wires[k] : null;
+      const met = plugs.map(p => known(p) ? p.found[k] : null), ends = met.map(c => c?.end ?? null), row = {run: run.id, wire: k + 1, ends, state: "joined", lacks: met.map((c, i) => !c ? (known(plugs[i]) && (!tableWire || Object.hasOwn(tableWire, plugs[i].id)) ? "no-pad" : null) : c.found in LOST ? "missing" : lack(c))}, all = met.filter(Boolean), good = all.filter(c => c.found === "yes" && !lack(c)), lost = all.filter(c => c.found in LOST);
       wires.push(row);
       for (const c of all) mated.add(padOf(c.end));
       if (lost.length) say("contact-missing", "Error", [run.id, k + 1], run.name + ", wire " + (k + 1) + ": " + lost.map(c => label(c.end) + " " + LOST[c.found]).join(", and ") + ".", lost.map(c => c.end), {reason: lost[0].found, meta: {run: run.id, surviving: all.filter(c => c.found !== "instance").map(c => c.end)}});
@@ -704,7 +705,7 @@ globalThis.WaffleAssemblyCable = (() => {
       const type = kind ?? (opens !== undefined || at !== undefined || play !== undefined ? "joint" : contacts === undefined || contacts === null ? "ribbon" : "ffc");
       const faces = [...draft.rows.interfaces.values()].filter(f => own ? f.project === undefined && f.pcb === pcb : f.project === where.project.id && f.pcb === where.pcb), said = f => (f.connectors || []).filter(readable);
       const contactlessJoint = !own && type === "joint" && face && !face.contacts.length;
-      const linked = !own && face ? faces.find(f => f.id === face.id || f.info?.interface === face.id) : null;
+      const linked = !own && face ? faces.find(f => f.id === face.id || f.for === face.id) : null;
       const owner = part ?? face?.contacts[0]?.ownerId ?? (type === "joint" ? (linked && said(linked).find(s => s.kind === "joint")?.part) ?? face?.connectors?.find(c => c.kind === "joint")?.part : undefined);
       const about = owner && board.part(owner);
       if (!about) fail("Name a component" + (type === "joint" ? " on the board." : " with pads."));
@@ -712,7 +713,7 @@ globalThis.WaffleAssemblyCable = (() => {
         ? (faceId ? faces.find(f => f.id === faceId) : null) ?? faces.find(f => said(f).some(s => s.part === owner)) ?? faces.find(f => f.contacts.some(c => c.ownerId === owner))
         : contactlessJoint
           ? linked
-          : linked ?? faces.find(f => (f.contacts.length || f.info?.interface || !said(f).some(s => s.kind === "joint")) && said(f).some(s => s.part === owner)) ?? faces.find(f => f.contacts.some(c => c.ownerId === owner));
+          : linked ?? faces.find(f => (f.contacts.length || f.for !== undefined || !said(f).some(s => s.kind === "joint")) && said(f).some(s => s.part === owner)) ?? faces.find(f => f.contacts.some(c => c.ownerId === owner));
       const seen = seenOf(about), mine = s => s.part === owner && s.kind === type;
       if (own && !home && type !== "joint") fail("Publish the contacts of " + about.ref + " first.");
       const old = home && said(home).find(s => mine(s) && canon(s.seen) === canon(seen)), was = old?.states ?? [null, null, null];
@@ -732,7 +733,7 @@ globalThis.WaffleAssemblyCable = (() => {
       const statement = {part: owner, kind: type, states, seen, ...((source ?? old?.source) && {source: source ?? old.source})};
       const replaceContactlessJoint = type === "joint" && (contactlessJoint || own && !!home && !home.contacts.length);
       const rest = (home?.connectors || []).filter(s => s !== old && !(replaceContactlessJoint && readable(s) && s.kind === "joint") && !(readable(s) && mine(s) && needed && !needed.has(canon(s.seen))));
-      const base = home ?? {name: about.ref + " connector", pcb: own ? pcb : where?.pcb, ...(own ? {} : {project: where?.project.id}), contacts: [], ...(!own && face && {info: {interface: face.id}})};
+      const base = home ?? {name: about.ref + " connector", pcb: own ? pcb : where?.pcb, ...(own ? {} : {project: where?.project.id}), contacts: [], ...(!own && face && {for: face.id})};
       draft.put("interface", {...base, connectors: [...rest, statement]}, home?.id);
       return "describe " + about.ref;
     },

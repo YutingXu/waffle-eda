@@ -37,7 +37,7 @@ globalThis.WaffleAssemblyUI = (() => {
   const sourcesStamp = model => JSON.stringify([...model.sources.values()].map(s => [s.id, s.project?.id, s.project?.path, s.pcb, s.revision, s.supply]).sort());
   const modelStamp = project => JSON.stringify([G.Waffle.variants.current(project)?.id ?? null, Rows.clearance(project),
     Object.keys(project || {}).filter(k => /^(?:assembly|interface)\./.test(k)).sort().map(k => [k, project[k]]),
-    project?.variants?.map(v => [v.id, v.name]) || []]);
+    project?.variants?.map(v => [v.id, v.name]) || [], (project?.releases || []).length]);
 
   function findingsOf(host) {
     const C = G.WaffleChecks;
@@ -157,31 +157,31 @@ globalThis.WaffleAssemblyUI = (() => {
       return JSON.stringify([name, modelGen, vid]);
     };
 
-    async function publishLive(report, fit) {
+    async function publishLive(report, fit, gen = modelGen) {
       const p = host.project();
       if (!AF.hasAssemblyRows(p)) return;
       try {
         const live = G.WaffleAssemblyLive || await G.WaffleLazy.need("WaffleAssemblyLive");
-        if (life.signal.aborted || host.project() !== p) return;
-        const hasPoses = [...state.model.instances.values()].some(i => i.pose);
+        if (life.signal.aborted || host.project() !== p || gen !== modelGen) return;
+        const hasPoses = AF.hasAnyPose(p, report ?? state.report ?? state.model);
         const hadSpace = G.WaffleChecks.violations({scope: "project", source: "assembly-space"}).length > 0;
         const spaceOpts = fit ? {fit} : (!hasPoses && report && !hadSpace ? {notChecked: ["placement and clearance"], notes: ["Placement and clearance not checked (boards have no positions)."]} : {});
-        live.publish(p, {report: report ?? undefined, ...spaceOpts, reader});
+        live.publish(p, {report: report ?? undefined, ...spaceOpts, reader, loaded: true});
         put({findings: findingsOf(host)});
       } catch (e) { if (!life.signal.aborted && e?.name !== "AbortError") host.info(e.message); }
     }
 
     async function runReport(seq) {
-      const p = host.project(), product = Jobs.given(p), variant = state.variant?.id ?? null;
+      const p = host.project(), product = Jobs.given(p), variant = state.variant?.id ?? null, gen = modelGen;
       const ans = await reader.ask("assembly.report", {product, variant}, {signal: life.signal});
       if (life.signal.aborted || seq !== refreshSeq) return null;
       put({report: ans.report, boards: ans.boards || [], missing: ans.missing || [], readAt: Date.now(), error: null});
-      await publishLive(ans.report, null);
+      await publishLive(ans.report, null, gen);
       if (life.signal.aborted || seq !== refreshSeq) return ans;
       if (state.view === "variants") void fetch("variants");
       if (state.view === "quantities") { void fetch("quantities"); void fetch("jobs"); }
       if (state.view === "3d" || state.view === "overview") void fetch("poses");
-      if ([...state.model.instances.values()].some(i => i.pose)) void fetch("fit");
+      if (AF.hasAnyPose(p, ans.report)) void fetch("fit");
       return ans;
     }
 
@@ -238,10 +238,11 @@ globalThis.WaffleAssemblyUI = (() => {
           if (name === "quantities") value = await reader.ask("assembly.quantities", {product, build: activeBuild(state.build)}, {signal: life.signal});
           else if (name === "jobs") value = await reader.ask("assembly.plan", {product, build: activeBuild(state.build), options: {}}, {signal: life.signal});
           else if (name === "fit") {
+            const gen = modelGen;
             if (typeof reader.models === "function") await reader.models(product, {use: "shape", variant, signal: life.signal});
             if (life.signal.aborted || fetchSeq.get(name) !== seq) return null;
             value = await reader.ask("assembly.clearance", {product, variant}, {signal: life.signal});
-            if (!life.signal.aborted && fetchSeq.get(name) === seq) await publishLive(null, value);
+            if (!life.signal.aborted && fetchSeq.get(name) === seq) await publishLive(null, value, gen);
           } else if (name === "poses") value = await reader.ask("assembly.poses", {product, variant}, {signal: life.signal});
           else if (name === "variants") value = await reader.ask("assembly.variants", {product, all: true}, {signal: life.signal});
           else if (name === "before") {
@@ -292,6 +293,9 @@ globalThis.WaffleAssemblyUI = (() => {
       if (nextKey === lastModelKey) { put({findings: nextFindings}); return; }
       lastModelKey = nextKey;
       loader.invalidate();
+      // The open Assembly tab drives refresh directly; cancel queued background live passes so the reader never runs duplicates.
+      G.WaffleChecks?.scheduler?.cancel?.("assembly");
+      G.WaffleChecks?.scheduler?.cancel?.("assembly-space");
       const nextModel = S.read(p), nextVs = variantsOf(host), clr = Rows.clearance(p), nextVariant = activeOf(host);
       const variantChanged = (nextVariant?.id ?? null) !== (state.variant?.id ?? null);
       const nextView = !nextVs.length && state.view === "variants" ? "overview" : state.view;
@@ -325,7 +329,7 @@ globalThis.WaffleAssemblyUI = (() => {
         if (safeView === "quantities") { void loader.fetch("quantities"); void loader.fetch("jobs"); }
         if (safeView === "3d") {
           void loader.fetch("poses");
-          if ([...state.model.instances.values()].some(i => i.pose)) void loader.fetch("fit");
+          if (AF.hasAnyPose(host.project(), state.report ?? state.model)) void loader.fetch("fit");
         }
         if (safeView === "overview") void loader.fetch("poses");
       },
