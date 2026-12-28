@@ -2,6 +2,7 @@
 // The checks dialogs through the real app (one builder, one language): what each one's actions do to the design and
 // what Enter, Escape and the first focus do.
 //   - Suggested fixes: the rows preview, Enter or a click applies the chosen fix as one edit, Escape applies nothing.
+//   - A violation explained: Fix… stands beside Close when the violation has a fix, and opens it.
 //   - Waive violation and DRC waivers: Waive stores the note, Cancel nothing; Apply to takes every problem of the rule at
 //     one part; a row's Remove removes that waiver and keeps the dialog open; Enter on a row removes nothing.
 //   - Testpoint manager: Enter in the filter assigns nothing; Auto-assign assigns; Close closes.
@@ -146,6 +147,26 @@ async function fixes(browser) {
     await page.keyboard.press("Escape");
     const narrow = () => page.evaluate(() => WaffleNavHost.doc().items.filter(i => i.kind === "track" && i.width < .1).length);
     await walks(page, async () => { await offer(); await pop.locator(".ui-row").first().waitFor(); }, narrow, 1, "Suggested fixes");
+    // The explanation offers what can be done from it, and only that.
+    const explain = async type => {
+      await page.evaluate(type => {
+        const h = WaffleNavHost, id = h.currentId(), v = type ? {...window.__v, type} : window.__v, view = window.__view ||= WaffleDRCView;
+        globalThis.WaffleDRCView = {...view, violations: () => [v]};
+        return WaffleLazy.need("WaffleContextMenu").then(() => h.act("drc-explain"));
+      }, type);
+      const dialog = page.locator("dialog.shell-dialog[open]");
+      await dialog.waitFor();
+      return {dialog, buttons: await dialog.locator(".ui-dialog-actions button").allTextContents()};
+    };
+    const plain = await explain("holeToHole");
+    assert.deepEqual(plain.buttons, ["Rules…", "Close"], "no Fix… for a violation without one");
+    await page.keyboard.press("Escape");
+    const {dialog: fixable, buttons} = await explain();
+    assert.deepEqual(buttons, ["Rules…", "Close", "Fix…"]);
+    await fixable.getByRole("button", {name: "Fix…", exact: true}).click();
+    await pop.waitFor();
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => { globalThis.WaffleDRCView = window.__view; });
     assert.deepEqual(page.errors, []);
     console.log("PASS suggested fixes: one title, the measurement, rows with verdicts, Escape and Enter");
   } finally { await page.close(); }

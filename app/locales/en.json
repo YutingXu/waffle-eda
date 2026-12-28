@@ -3002,7 +3002,6 @@
   "menu.text_frame": "Text frame",
   "menu.text_string_more": "Text string…",
   "menu.the_project_changed": "The project changed.",
-  "menu.the_rule_comes_from_design_rules_fix_applies_a_s": "The rule comes from Design › Rules. Fix applies a suggested change when one exists. Ignore until next check hides this marker.",
   "menu.the_working_design_against_the_commit_you_had_wh": "The working design against the commit you had when you last opened this project",
   "menu.theme": "Theme",
   "menu.thermal": "Thermal",

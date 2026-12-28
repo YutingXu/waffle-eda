@@ -1019,7 +1019,7 @@ globalThis.WaffleContextMenu = (() => {
     const S = globalThis.WaffleShell;
     if (!S?.dialog) {host.info(d.title + ": " + d.measured); return;}
     const current = canvasTarget(host);
-    const K = await globalThis.WaffleLazy.need("WaffleUIKit"), el = NC().el;
+    const L = globalThis.WaffleLazy, [K] = await Promise.all([L.need("WaffleUIKit"), L.need("WaffleDRCFixes")]), el = NC().el;
     if (!current()) return;
     // The facts as rows: what was measured, then the objects and the place when the marker has them.
     const facts = el("div");
@@ -1029,9 +1029,10 @@ globalThis.WaffleContextMenu = (() => {
     if (d.where) facts.append(K.propRow("Where", d.where.replace(/^at /, "")));
     // describe() titles a marker "<rule name> · <rule kind>"; the dialog names the violation, then the rule when it has its own name.
     const [name, kind = name] = d.title.split(" · ");
-    S.dialog({title:kind + " violation" + (name === kind ? "" : " · " + name), labelWidth:120, body:[facts, ...(d.detail ? [el("p", d.detail)] : []),
-      el("p", "The rule comes from Design › Rules. Fix applies a suggested change when one exists. Ignore until next check hides this marker.")],
-    actions:[{label:"Rules…", role:"utility", run:() => {if (current()) host.act("rules");}}, {label:"Close", role:"primary"}]});
+    const rules = {label:"Rules…", role:"utility", run:() => {if (current()) host.act("rules");}};
+    S.dialog({title:kind + " violation" + (name === kind ? "" : " · " + name), labelWidth:120, body:[facts, ...(d.detail ? [el("p", d.detail)] : [])],
+      actions:fixable(v) ? [rules, {label:"Close", role:"dismiss"}, {label:"Fix…", role:"primary", run:() => {if (current()) host.act("drc-fix");}}]
+        : [rules, {label:"Close", role:"primary"}]});
   }
   function drcIgnore(host) {
     const v = markerNow(host), list = globalThis.WaffleDRCView?.violations?.(host.currentId());
