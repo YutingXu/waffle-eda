@@ -50,7 +50,7 @@ const demo = D.build(), base = S.report(demo.product, demo.children);
   // The population without the ID spring of bay 3 opens exactly that contact.
   const missing = reported(demo, {op: "set", id: demo.instances.host, values: {variant: demo.noId}}), open = only(missing, "contact-open");
   assert.equal(missing.findings.length, 1);
-  assert.deepEqual([open.severity, open.reason, open.overridable, open.text], ["Error", "unfitted", true, "Bay 3: Host Bay 3 P3 to Centre right P3 is open. Host Bay 3 P3 is not fitted."]);
+  assert.deepEqual([open.severity, open.reason, globalThis.WaffleAssemblyFindings.isWaivable(open), open.text], ["Error", "unfitted", true, "Bay 3: Host Bay 3 P3 to Centre right P3 is open. Host Bay 3 P3 is not fitted."]);
   assert.deepEqual(open.ends.map(e => e.instance), [demo.instances.host, demo.instances.cards[2]]);
   assert.deepEqual(S.changes(base, missing).map(c => [c.mate, c.before.state, c.after.state]), [[demo.mates[2], "through", "open"]]);
 
@@ -187,7 +187,7 @@ const direct = D.build({harness: false});
     ["newer-format", changed(p => { p.revisionsUnavailable = [{id: demo.revisions.card.id, letter: "A", reason: "Made by a newer Waffle (waffle-revision-9)."}]; })]];
   const check = (reason, r) => {
     assert.equal(r.complete, false, reason + " is not a complete report");
-    assert.deepEqual(r.findings.filter(f => f.severity !== "Hint").map(f => [f.kind, f.reason, f.severity, f.overridable]), [["child-unavailable", reason, "Error", false]], JSON.stringify(r.findings));
+    assert.deepEqual(r.findings.filter(f => f.severity !== "Hint").map(f => [f.kind, f.reason, f.severity, globalThis.WaffleAssemblyFindings.isWaivable(f)]), [["child-unavailable", reason, "Error", false]], JSON.stringify(r.findings));
     assert.deepEqual([...new Set(r.rows.map(x => x.state))], ["unknown"]);
     assert.deepEqual(r.nets, [], "no net is claimed");
   };
@@ -209,7 +209,7 @@ const direct = D.build({harness: false});
   const mate = "assembly." + demo.mates[0], broken = (key, value) => { const p = copy(demo.product); p[key] = value; return p; };
   const unreadable = (p, reason, text) => {
     const r = S.report(p, demo.children), f = only(r, "row-unreadable");
-    assert.deepEqual([r.complete, f.reason, f.severity, f.overridable], [false, reason, "Error", false]);
+    assert.deepEqual([r.complete, f.reason, f.severity, globalThis.WaffleAssemblyFindings.isWaivable(f)], [false, reason, "Error", false]);
     assert.match(f.text, text);
     assert.equal(kinds(r).includes("contact-open"), false, "contacts of a row that was not read are not called open");
     return p;
@@ -330,7 +330,7 @@ const direct = D.build({harness: false});
   const p = copy(product), twin = uuid();
   p["assembly." + twin] = {...copy(bay), name: "Bay two"};
   const found = S.report(p, children).findings.filter(f => f.kind === "contact-twice");
-  assert.deepEqual([found.length, found[0].severity, found[0].overridable, found[0].ends.length], [3, "Error", true, 2]);
+  assert.deepEqual([found.length, found[0].severity, globalThis.WaffleAssemblyFindings.isWaivable(found[0]), found[0].ends.length], [3, "Error", true, 2]);
   assert.match(found[0].text, /^Host Bay 2 P1 and Centre left P1 are connected 2 times, by Bay (2 and Bay two|two and Bay 2)\.$/);
 }
 

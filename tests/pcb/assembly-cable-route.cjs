@@ -114,8 +114,8 @@ for (const [at, faces, needs] of [[[80, 15, 0], ["front", "back"], 88], [[80, 30
 {
   const at = (turn, along) => { const r = ribbon([100, 0, 0], turn, [{along: 0}, {along}], {def: SOLID(9)}).fit(); return [kinds(r).join(), r.cables[0].spans[0].reason, r.complete]; };
   for (const turn of [[0, 0, .1], [0, 0, 1], [1, 0, 0]]) { assert.deepEqual(at(turn, 120), ["", undefined, true]); assert.deepEqual(at(turn, 10), ["cable-length/short", undefined, true]); }
-  for (const turn of [[0, 0, 30], [10, 0, 0]]) { assert.deepEqual(at(turn, 150), ["fit-unchecked/cable", "angle", false]); assert.deepEqual(at(turn, 10), ["cable-length/short,fit-unchecked/cable", "angle", false]); }
-  const says = along => ribbon([100, 0, 0], [0, 0, 30], [{along: 0}, {along}]).fit().findings.filter(f => f.kind.startsWith("cable") || f.reason === "cable").map(f => f.text);
+  for (const turn of [[0, 0, 30], [10, 0, 0]]) { assert.deepEqual(at(turn, 150), ["", "angle", false]); assert.deepEqual(at(turn, 10), ["cable-length/short", "angle", false]); }
+  const says = along => { const r = ribbon([100, 0, 0], [0, 0, 30], [{along: 0}, {along}]).fit(); return [...r.findings.filter(f => f.kind.startsWith("cable")), ...(r.diagnostics || []).filter(d => d.reason === "cable")].map(f => f.text); };
   assert.deepEqual(says(150), ["The way of W1 between A J1 and B J1 is not worked out for boards at this angle to each other, so its length is not checked."]);
   assert.match(says(10)[0], /^W1 is too short between A J1 and B J1\. It is 10 mm long, and the ends are 1\d\d(\.\d)? mm apart in a straight line\.$/);
   // Nor is anything known of a cable that has to be twisted.
@@ -172,7 +172,7 @@ for (const [at, faces, needs] of [[[80, 15, 0], ["front", "back"], 88], [[80, 30
 }
 // ---- a missing fact makes the check incomplete, and is named
 {
-  const reason = q => { const r = q.fit(), f = r.findings.find(f => f.reason === "cable"); assert.equal(r.complete, false); assert.equal(f.kind, "fit-unchecked"); return r.cables[0].spans[0].reason; };
+  const reason = q => { const r = q.fit(), d = (r.diagnostics || []).find(f => f.reason === "cable"); assert.equal(r.complete, false); assert.equal(d.code, "unassessed"); return r.cables[0].spans[0].reason; };
   assert.equal(reason(ribbon([100, 0, 0], [0, 0, 0], undefined, {says: null})), "entry");
   assert.equal(reason(ribbon(null)), "position");
   assert.equal(reason(ribbon([100, 0, 0], [0, 0, 0], [{face: undefined}, {}])), "face");
@@ -187,7 +187,7 @@ for (const [at, faces, needs] of [[[80, 15, 0], ["front", "back"], 88], [[80, 30
   // A strain relief on the first socket leads the cable back over it: half a turn more.
   clamped(0);
   assert.ok(spans()[0] > 100 + PI * 9 - 1 && spans()[1] === 100, spans().join());
-  assert.deepEqual(F.cables(C.build().product, new Map()), {cables: [], findings: []});
+  assert.deepEqual(F.cables(C.build().product, new Map()), {cables: [], findings: [], diagnostics: []});
 }
 // ---- right-angle headers, boards on top of each other, and the edge of a board
 {

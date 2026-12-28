@@ -31,7 +31,14 @@ function product(...list) {
       S.edit(p, {op: "connect", name, from: [id(a[0]), from.id], to: [id(b[0]), to.id], pins: from.contacts.map(c => ({from: c.id, to: to.contacts.find(x => x.name === c.name).id})), ...more});
       return idOf(p, "mate", name);
     },
-    fit(o) { return F.clearance(p, this.children, o); }, poses() { return F.poses(p, this.children); },
+    fit(o) {
+      if (o && o.gap !== undefined) {
+        const {gap, ...rest} = o, clone = JSON.parse(JSON.stringify(p));
+        S.edit(clone, {op: "set_clearance", gap});
+        return F.clearance(clone, this.children, rest);
+      }
+      return F.clearance(p, this.children, o);
+    }, poses() { return F.poses(p, this.children); },
     seat(mate, o) { const pose = F.seat(p, this.children, mate, o); S.edit(p, {op: "place", instance: o?.instance ?? S.read(p).mates.get(mate).to[0], pose}); return pose; }
   };
 }
@@ -81,8 +88,8 @@ const through = (matrix, p) => globalThis.WaffleGeometry.affine3D.point(matrix, 
   assert.match(round.findings[0].text, /^(Host, Card|Card, Host) stand on each other in a circle/);
   const all = q.fit();
   assert.equal(all.complete, false);
-  assert.deepEqual(kinds(all), ["pose-unresolved/circle", "fit-unchecked/position"]);
-  assert.match(texts(all)[1], /^3 boards are not checked for clearance: .*Below has no position/);
+  assert.deepEqual(kinds(all), ["pose-unresolved/circle"]);
+  assert.match(all.diagnostics[0].text, /^3 boards are not checked for clearance: .*Below has no position/);
   // A contact that is gone, under the board or its own.
   q.place("Host", [0, 0, 0]).place("Card", [0, 0, 3], [0, 0, 0], ["Host", "gone"], edge).place("Below", [0, 0, -30], [0, 0, 0], null, "lost");
   const lost = q.poses();
@@ -95,7 +102,7 @@ const through = (matrix, p) => globalThis.WaffleGeometry.affine3D.point(matrix, 
   assert.deepEqual(F.poses(q.p, unread).findings, []);
   const partial = F.clearance(q.p, unread);
   assert.equal(partial.complete, false);
-  assert.match(texts(partial)[0], /^2 boards are not checked for clearance: Host cannot be read, Card has no position\.$/);
+  assert.match(partial.diagnostics[0].text, /^2 boards are not checked for clearance: Host cannot be read, Card has no position\.$/);
 }
 
 // ------------------------------------------------------------------ seat from a connection
@@ -234,7 +241,7 @@ const through = (matrix, p) => globalThis.WaffleGeometry.affine3D.point(matrix, 
   // The corner of a 2 mm square is 1.414 mm from the axis of a hole of 1.5 mm radius.
   near(over(host, 0, 0.5).findings[0].values, [0.0858, 0.5], 0.01);
   const hit = over(solid, 0, 0.5).findings, ends = hit[0].ends;
-  assert.deepEqual([hit.length, hit[0].kind, hit[0].severity, hit[0].overridable], [1, "boards-collide", "Error", true]);
+  assert.deepEqual([hit.length, hit[0].kind, hit[0].severity, globalThis.WaffleAssemblyFindings.isWaivable(hit[0])], [1, "boards-collide", "Error", true]);
   assert.match(hit[0].text, /^(Under \(the board\) and Card \(H1\)|Card \(H1\) and Under \(the board\)) go into each other by at least [\d.]+ mm\.$/);
   assert.deepEqual(ends.map(e => e.ref ?? e.part).sort(), ["H1", "board"]);
   assert.equal(ends.find(e => e.ref).object, boardOf(card).items[0].id);
@@ -260,8 +267,8 @@ const through = (matrix, p) => globalThis.WaffleGeometry.affine3D.point(matrix, 
   const face = globalThis.WaffleCollision3D.bodies(boardOf(chip), new Map([[marked.id, marked]]), {project: chip}).list[0].box[5];
   for (const names of [["Chip", "Lid"], ["Lid", "Chip"]]) for (const [z, found] of [[face, "boards-close"], [face - 0.05, "boards-collide"]])
     assert.deepEqual(kinds(product(...names.map(n => [n, n === "Chip" ? chip : lid])).place("Chip", [0, 0, 0]).place("Lid", [0, 0, z]).fit()), [found], names + " " + z);
-  assert.equal(F.GAP, 1);
-  assert.throws(() => spacer.fit({gap: -1}), /0 or more/);
+  assert.equal(globalThis.WaffleProjectRules.betweenBoards(A.project("Def")).gap, 1);
+  assert.throws(() => S.edit(spacer.p, {op: "set_clearance", gap: -1}), /clearance distance|0 or more/);
 }
 {
   // The spring of a direct connection may be pressed by the card it touches. Nothing else may.
@@ -318,8 +325,8 @@ const through = (matrix, p) => globalThis.WaffleGeometry.affine3D.point(matrix, 
   twin.place("Card", [0, 0, 20]);
   boardOf(card).items = [];
   const gone = twin.fit();
-  assert.deepEqual([gone.complete, kinds(gone)], [false, ["fit-unchecked/contact", "fit-unchecked/contact"]]);
-  assert.match(texts(gone)[0], /^(First|Second): 1 of 1 contact pair is not compared, because a contact is gone or cannot be read\.$/);
+  assert.deepEqual([gone.complete, kinds(gone), gone.diagnostics.map(d => d.reason)], [false, [], ["contact", "contact"]]);
+  assert.match(gone.diagnostics[0].text, /^(First|Second): 1 of 1 contact pair is not compared, because a contact is gone or cannot be read\.$/);
   boardOf(card).items = lands;
 
   // Two bare lands on each other: the boards may be as near as that, but not in each other.
@@ -452,9 +459,9 @@ const through = (matrix, p) => globalThis.WaffleGeometry.affine3D.point(matrix, 
   kept.footprint.model3d.model = ref;
   const card = board("Card", [part(kept, "U1", 10, 10), part(guess, "U2", 30, 20)], [kept, guess]), lid = board("Lid", []), q = product(["Card", card], ["Lid", lid]).place("Card", [0, 0, 0]).place("Lid", [0, 0, 5]);
   const unread = q.fit({gap: 0});
-  assert.deepEqual([unread.complete, kinds(unread)], [false, ["fit-unchecked/model", "fit-unchecked/size"]], "what was not looked at first");
-  assert.match(texts(unread)[0], /^Card is not checked in full: U1 \(3D model missing or not readable\)\.$/);
-  assert.match(texts(unread)[1], /^Card has 1 part without a 3D body or a height, so the size is only a guess: U2\.$/);
+  assert.deepEqual([unread.complete, kinds(unread), unread.diagnostics.map(d => d.reason)], [false, ["fit-unchecked/size"], ["model"]], "what was not looked at first");
+  assert.match(unread.diagnostics[0].text, /^Card is not checked in full: U1 \(3D model missing or not readable\)\.$/);
+  assert.match(texts(unread)[0], /^Card has 1 part without a 3D body or a height, so the size is only a guess: U2\.$/);
   // Its height makes it an estimate.
   card.library.find(d => d.id === guess.id).height = 2;
   assert.deepEqual(unread.simplified.map(s => [s.object, s.ref]), boardOf(card).items.map(i => [i.id, i.ref]), "each part once");
@@ -477,14 +484,14 @@ const through = (matrix, p) => globalThis.WaffleGeometry.affine3D.point(matrix, 
   assert.match(texts(cased([106, 0, 5]))[0], /(the enclosure Case\) and Lid \(the board\)|Lid \(the board\) and Card \(the enclosure Case\)) go into each other/);
   delete boardOf(card).mcad.enclosure.text;
   const missing = cased([106, 0, 5]);
-  assert.deepEqual([missing.complete, texts(missing)], [false, ["Card is not checked in full: Case (enclosure not loaded)."]]);
+  assert.deepEqual([missing.complete, missing.diagnostics.map(d => d.text)], [false, ["Card is not checked in full: Case (enclosure not loaded)."]]);
   delete boardOf(card).mcad;
 
   // A board without an outline has no solid, and one alone has nothing to be near to.
   boardOf(card).outline = [];
-  assert.deepEqual([cased([100, 0, 5]).complete, kinds(cased([100, 0, 5]))], [false, ["fit-unchecked/model"]]);
+  assert.deepEqual([cased([100, 0, 5]).complete, cased([100, 0, 5]).diagnostics.map(d => d.reason)], [false, ["model"]]);
   const alone = product(["Lid", lid]);
-  assert.deepEqual([alone.fit().complete, kinds(alone.fit())], [false, ["fit-unchecked/position"]]);
+  assert.deepEqual([alone.fit().complete, alone.fit().notChecked], [false, ["placement and clearance"]]);
   assert.deepEqual([alone.place("Lid", [0, 0, 0]).fit().complete, kinds(alone.fit())], [true, []]);
 }
 {

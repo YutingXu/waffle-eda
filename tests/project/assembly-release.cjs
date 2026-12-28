@@ -301,17 +301,17 @@ const gate = X.gate(demo.product, demo.children, {build: 5}), drc = hostJob + "/
   assert.deepEqual(fit([]), [["fit", "pass", true]]);
   assert.deepEqual(fit([{key: '["boards-collide","x"]', kind: "boards-collide", severity: "Error", overridable: true, text: "Left overlaps Host.", ends: []}, {key: '["boards-close","y"]', kind: "boards-close", severity: "Warning", overridable: true, text: "Close.", ends: []}]),
     [["boards-collide", "fail", true], ["boards-close", "warn", true]]);
-  // Of boards that stand somewhere (assembly-fit.js): a collision stops the release, and what was not looked at does not pass.
+  // Of boards that stand somewhere (assembly-fit.js): a collision stops the release; unplaced boards are not a finding.
   const {host: base, cards: [one]} = demo.instances, put = (instance, at) => ({op: "place", instance, pose: {datum: null, on: null, at, turn: [0, 0, 0]}});
-  const rows = (p, children = demo.children) => X.gate(p, children, {build: 1, fit: globalThis.WaffleAssemblyFit.clearance(p, children)}).filter(r => /^(fit|boards-)/.test(r.id)).map(r => [r.kind ?? r.id, r.status, r.overridable]);
-  assert.deepEqual(rows(demo.product), [["fit-unchecked", "warn", true]]);
+  const rows = (p, children = demo.children) => X.gate(p, children, {build: 1, fit: globalThis.WaffleAssemblyFit.clearance(p, children)}).filter(r => r.id === "fit" || r.kind?.startsWith("boards-") || r.kind === "fit-unchecked").map(r => [r.kind ?? r.id, r.status, r.overridable]);
+  assert.deepEqual(rows(demo.product), [["fit", "warn", true]]);
   assert.deepEqual(rows(edited(demo, put(base, [0, 0, 0]), put(one, [0, 0, 0.5]))), [["boards-collide", "fail", true], ["fit-unchecked", "warn", true]]);
   const alone = A.project("Alone");
   install(alone, demo.card, "Card", demo.revisions.card);
   assert.equal(X.gate(alone, load(alone, [demo.card]), {build: 1}).find(r => r.id === "connections").status, "skip", "nothing checked is not a pass");
   S.edit(alone, put(idOf(alone, "instance", "Card"), [0, 0, 0]));
   assert.deepEqual(rows(alone, load(alone, [demo.card])), [["fit", "pass", true]]);
-  assert.ok(Object.keys(X.LABEL).length >= 16);
+  assert.ok(globalThis.WaffleAssemblyFindings.CHECKS.length >= 16);
 }
 
 // ---- refusals, and what a reason may pass
@@ -327,17 +327,18 @@ const gate = X.gate(demo.product, demo.children, {build: 5}), drc = hostJob + "/
   const open = edited(demo, {op: "set", id: demo.instances.host, values: {variant: demo.noId}}), told = [];
   assert.throws(() => X.release(open, demo.children, {build: 1, overrides: own}, e => told.push(e)), /give a reason for Open contacts/);
   assert.deepEqual(told, []);
-  const {id} = kindOf(X.gate(open, demo.children, {build: 1}), "contact-open"), passed = X.release(open, demo.children, {build: 1, date: DATE, overrides: [...own, {check: id, reason: "Bay 3 has no card."}]});
-  assert.match(id, /^contact-open\/[0-9a-f]{12}$/);
-  assert.deepEqual([passed.ok, passed.record.overrides.map(o => o.check)], [true, [drc, id]]);
+  const {id, blocking_keys} = kindOf(X.gate(open, demo.children, {build: 1}), "contact-open"), passed = X.release(open, demo.children, {build: 1, date: DATE, overrides: [...own, {check: id, reason: "Bay 3 has no card."}]});
+  assert.equal(id, "assembly.contact-open");
+  assert.equal(blocking_keys.length, 1);
+  assert.deepEqual([passed.ok, passed.record.overrides.map(o => o.check), passed.record.waivers.map(w => w.check)], [true, [drc], ["assembly.contact-open"]]);
   // The reason counts for what was found then, and for nothing that comes later.
   const more = copy(open);
   S.edit(more, {op: "set", id: demo.mates[2], values: {pins: more["assembly." + demo.mates[2]].pins.slice(1)}});
-  refused(more, demo.children, {overrides: [...own, {check: id, reason: "Bay 3 has no card."}]}, /give a reason for Open contacts/);
+  refused(more, demo.children, {overrides: [...own, ...blocking_keys.map(check => ({check, reason: "Bay 3 has no card."}))]}, /give a reason for Open contacts/);
   assert.equal(passed.record.packages[0].variant, "Host Rev A / No ID");
 
   // These no reason can pass.
-  const any = [...own, ...Object.keys(X.LABEL).map(check => ({check, reason: "Please"}))], away = new Map([...demo.children].filter(([id]) => id !== cardKey)), every = (p, children) => [...any, ...X.gate(p, children, {build: 1}).map(r => ({check: r.id, reason: "Please"}))];
+  const any = [...own, ...globalThis.WaffleAssemblyFindings.CHECKS.map(c => ({check: c.id, reason: "Please"}))], away = new Map([...demo.children].filter(([id]) => id !== cardKey)), every = (p, children) => [...any, ...X.gate(p, children, {build: 1}).map(r => ({check: r.id, reason: "Please"}))];
   refused(demo.product, away, {overrides: every(demo.product, away)}, /Card has not been read/);
   const damaged = copy(demo.product);
   damaged["assembly." + demo.mates[0]].from = null;
@@ -349,7 +350,7 @@ const gate = X.gate(demo.product, demo.children, {build: 5}), drc = hostJob + "/
   refused(live, load(live, d.owners), {overrides: every(live, load(live, d.owners))}, /Card uses the working design, not a revision/);
   // An obsolete revision is frozen, so a reason can pass it.
   R.setStatus(d.card, d.revisions.card.id, "obsolete");
-  refused(d.product, d.children, {overrides: any}, /give a reason for Obsolete revisions/);
+  refused(d.product, d.children, {overrides: [{check: "child-obsolete", reason: "Please"}]}, /give a reason for Obsolete revisions/);
   assert.equal(X.release(d.product, d.children, {build: 1, date: DATE, overrides: reasons(d.product, d.children)}).ok, true);
   refused(A.project("Empty"), new Map(), {overrides: any}, /has no boards/);
   refused(demo.product, demo.children, {overrides: own, jobs: {[cardJob]: "No such set"}}, /no output job set called No such set/);

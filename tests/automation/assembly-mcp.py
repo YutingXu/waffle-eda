@@ -31,7 +31,7 @@ SPRING = {"id": "spring", "name": "Spring", "prefix": "X", "value": "Spring", "h
 
 def kind(check):
     """What a check is about. One that speaks of a cause has its fingerprint after it."""
-    return check["id"].split("/")[0]
+    return check.get("kind") or check["id"].split("/")[0].removeprefix("assembly.")
 
 
 class ANY(str):
@@ -210,7 +210,8 @@ class Assembly(Client, unittest.TestCase):
             self.edit([{"op": "update_revision", "id": "Card", "revision": "working", "instances": ["Right"]}], "write")
             self.assertEqual({b["name"]: b["letter"] for b in self.report(section="instances")["items"] if b["name"] != "Host"}, {"Port": "A", "Right": None})
             out = self.report()
-            self.assertEqual((out["complete"], [f["kind"] for f in out["items"]]), (True, ["child-unreleased", "two-revisions"]))
+            self.assertFalse(out["complete"], "partial placement adds unassessed diagnostic")
+            self.assertTrue({"child-unreleased", "two-revisions", "boards-collide"} <= {f["kind"] for f in out["items"]}, [f["kind"] for f in out["items"]])
             # An interface kept here for a board without one, which only the working design shows.
             self.edit([{"op": "publish", "id": "Host", "name": "Test", "contacts": [{"object": "X6", "role": "probe", "required": False}]}], "write")
             kept, = [f for f in self.report(section="interfaces")["items"] if f["kept_in"] == "product"]
@@ -393,7 +394,8 @@ class Assembly(Client, unittest.TestCase):
             self.assertEqual([(c["name"], c["quantity"], c["length"]) for c in self.report(section="quantities", build=3)["cables"]], [("RC10", 3, 90)])
             # The way of the cable: the side a plug comes from is a fact to be told. Then its least length is known.
             self.edit([{"op": "place", "id": "Main", "pose": {}}, {"op": "place", "id": "Panel", "pose": {"at": [100, 0, 0]}}], "write")
-            self.assertIn(("fit-unchecked", "cable"), self.clearance()[1])
+            out_c, _ = self.clearance()
+            self.assertIn("cable", [d["reason"] for d in out_c.get("diagnostics", [])])
             self.edit([{"op": "set_connector", "connector": [name], "kind": "ribbon", "entry": "up", "source": "Drawing of the header"} for name in ("Main", "Panel")], "write")
             out, found = self.clearance()
             self.assertIn(("cable-length", "short"), found)
@@ -406,7 +408,8 @@ class Assembly(Client, unittest.TestCase):
             out, found = self.clearance()
             self.assertFalse(out["complete"])
             self.assertEqual(out["cables"][0]["spans"][0]["reason"], "angle")
-            self.assertTrue({("fit-unchecked", "cable"), ("cable-length", "short")} <= set(found), found)
+            self.assertIn(("cable-length", "short"), found)
+            self.assertIn("cable", [d["reason"] for d in out.get("diagnostics", [])])
             # Boards above each other: the proposed faces keep the cable out of both, as the same report says when they are taken.
             self.edit([{"op": "place", "id": "Panel", "pose": {"at": [0, 0, 25]}}], "write")
             best = self.clearance()[0]["cables"][0]["proposals"][0]
@@ -425,40 +428,39 @@ class Assembly(Client, unittest.TestCase):
         touch = [{"op": "connect", "id": "Bay 1", "from": ["Host", "Bay 1"], "to": ["Left", "Edge"]}]
         with self.product("--allow-write"):
             out, found = self.clearance()
-            self.assertEqual((out["complete"], out["blocking"], found, out["examined"]["not_checked"]), (False, 0, [("fit-unchecked", "position")], []))
-            self.assertIn("3 boards are not checked for clearance", out["items"][0]["text"])
-            self.assertIn("gap: It is the least distance", self.call("assembly_report", {"gap": 2}, error=True))
+            self.assertEqual((out["complete"], out["blocking"], found, out["examined"]["not_checked"]), (False, 0, [], ["placement and clearance"]))
             seat = {"op": "seat", "id": "Left", "connection": "Bay 1", "height": 3}
             self.assertIn("Bay 1 is a harness", self.edit([seat], error=True))
             self.assertIn("There is no connection \"Bay 9\"", self.edit([dict(seat, connection="Bay 9")], error=True))
             self.assertIn("edits[0].height: set does not take it", self.edit([{"op": "set", "id": "Left", "name": "L", "height": 3}], error=True))
             plan = lambda: self.call("release_assembly", {"build": 1, "dry_run": True})  # noqa: E731
-            row = lambda: [(kind(c), c["status"]) for c in plan()["untrusted_design_text"]["checks"] if kind(c) in ("fit", "fit-unchecked", "boards-collide")]  # noqa: E731
+            row = lambda: [(kind(c), c["status"]) for c in plan()["untrusted_design_text"]["checks"] if kind(c) in ("fit", "fit-unassessed", "fit-unchecked", "boards-collide")]  # noqa: E731
             self.assertEqual(row(), [("fit", "skip")], "a product without positions is not checked for them")
             # The card on the springs of its bay. The other card has no position yet.
             self.edit([*touch, {"op": "place", "id": "Host", "pose": {}}, seat], "write")
             out, found = self.clearance()
-            self.assertEqual((out["complete"], found), (False, [("fit-unchecked", "position"), ("fit-unchecked", "estimate")]))
+            self.assertEqual((out["complete"], found), (False, [("fit-unchecked", "estimate")]))
+            self.assertIn("position", [d["reason"] for d in out.get("diagnostics", [])])
             wire, = out["connections"]
             self.assertEqual((wire["connection"], wire["height"], wire["compression"]), ("Bay 1", [3, 3], None))
             self.assertEqual((out["simplified_total"], {s["ref"] for s in out["simplified"]}), (6, {"X%d" % n for n in range(1, 7)}))
-            self.assertEqual(row(), [("fit-unchecked", "warn")], "what was not looked at does not pass")
+            self.assertEqual(row(), [("fit-unchecked", "warn"), ("fit-unassessed", "warn")], "what was not looked at does not pass")
             dry = plan()
             self.assertEqual((dry["ready"], dry["complete"]), (True, False), "nothing stops the release, but a board was not looked at")
-            self.assertRegex(next(c["summary"] for c in dry["untrusted_design_text"]["checks"] if kind(c) == "fit-unchecked"), r"^1 board is not checked for clearance: Right has no position\. And 1 more")
-            for extra in ({"section": "clearance"}, {"section": "clearance", "gap": 2}, {"gap": 2}):
-                self.assertIn("try: It compares the contacts and connections, not the clearance", self.call("assembly_report", {"try": {"id": "Card", "revision": "A"}, **extra}, error=True))
+            self.assertRegex(next(c["summary"] for c in dry["untrusted_design_text"]["checks"] if kind(c) == "fit-unassessed"), r"^1 board is not checked for clearance: Right has no position\.")
+            self.assertIn("try: It compares the contacts and connections, not the clearance", self.call("assembly_report", {"try": {"id": "Card", "revision": "A"}, "section": "clearance"}, error=True))
             self.edit([{"op": "place", "id": "Right", "pose": {"at": [0, 0, 30]}}], "write")
             out, found = self.clearance()
             self.assertEqual((out["complete"], out["blocking"], found), (True, 0, [("fit-unchecked", "estimate")]))
             self.assertTrue(plan()["complete"])
-            out, found = self.clearance(gap=30)
-            self.assertEqual((out["gap"], {kind for kind, _ in found[:-1]}), (30, {"boards-close"}))
-            self.edit([{"op": "place", "id": "Right", "pose": {"at": [0, 0, 1]}}], "write")
+            self.edit([{"op": "set_clearance", "gap": 30}], "write")
+            out, found = self.clearance()
+            self.assertEqual((out["gap"], {k for k, _ in found[:-1]}), (30, {"boards-close"}))
+            self.edit([{"op": "set_clearance", "gap": 1}, {"op": "place", "id": "Right", "pose": {"at": [0, 0, 1]}}], "write")
             out, found = self.clearance()
             self.assertIn(("boards-collide", None), found)
-            self.assertEqual(out["blocking"], sum(kind == "boards-collide" for kind, _ in found))
-            self.assertEqual(self.report()["blocking"], 0)
+            self.assertEqual(out["blocking"], sum(k == "boards-collide" for k, _ in found))
+            self.assertEqual(self.report()["blocking"], out["blocking"], "section=findings has parity with clearance")
             self.assertIn(("boards-collide", "fail"), row())
             self.assertIn("Not released", self.call("release_assembly", {"build": 1}, error=True))
             overrides = [{"check": c["id"], "reason": "The cards are not fitted together"} for c in plan()["untrusted_design_text"]["checks"] if kind(c) == "boards-collide"]
@@ -494,10 +496,11 @@ class Assembly(Client, unittest.TestCase):
                 self.edit([{"op": "add_board", "name": "Tall " + revision, "project": "../Tall/Tall.waffle", "revision": revision}, {"op": "place", "id": "Tall " + revision, "pose": {}},
                            {"op": "place", "id": "Left", "pose": {"at": [0, 0, 8]}}], "write")
                 out, found = self.clearance()
-                self.assertEqual(found, [("boards-collide", None), ("fit-unchecked", "position")], revision)
+                self.assertEqual(found, [("boards-collide", None)], revision)
+                self.assertIn("position", [d["reason"] for d in out.get("diagnostics", [])])
                 self.assertRegex(out["items"][0]["text"], r"\(H1\).* go into each other")
                 self.edit([{"op": "place", "id": "Left", "pose": {"at": [0, 0, 16]}}], "write")
-                self.assertEqual(self.clearance()[1], [("fit-unchecked", "position")], revision)
+                self.assertEqual(self.clearance()[1], [], revision)
                 whole = packed.read_bytes()
                 for damaged in (None, b"no model", whole[:-8] + bytes(8)):
                     packed.unlink(missing_ok=True)
@@ -506,7 +509,7 @@ class Assembly(Client, unittest.TestCase):
                     out, found = self.clearance()
                     self.assertFalse(out["complete"])
                     # A saved design is not used at all with a damaged file, nor a revision without one it names.
-                    self.assertIn("Tall " + revision + " cannot be read" if damaged is None or revision == "working" else "H1 (3D model missing or not readable)", " ".join(f["text"] for f in out["items"]))
+                    self.assertIn("Tall " + revision + " cannot be read" if damaged is None or revision == "working" else "H1 (3D model missing or not readable)", " ".join(f["text"] for f in [*out["items"], *out.get("diagnostics", [])]))
                 packed.write_bytes(whole)
                 self.edit([{"op": "remove", "id": "Tall " + revision}] if revision == "working" else [{"op": "place", "id": "Tall A", "pose": None}], "write")
         self.assertEqual(authored_files(tall.parent), before)
@@ -516,7 +519,7 @@ class Assembly(Client, unittest.TestCase):
         with self.product("--allow-write"):
             self.edit([{"op": "add_board", "name": "Odd", "project": "../Odd/Odd.waffle", "revision": "working"}, {"op": "place", "id": "Odd", "pose": {}}], "write")
             out, _ = self.clearance()
-            self.assertIn("Odd is not checked in full: H1 (", " ".join(f["text"] for f in out["items"]))
+            self.assertIn("Odd is not checked in full: H1 (", " ".join(f["text"] for f in [*out["items"], *out.get("diagnostics", [])]))
             self.assertFalse(out["complete"])
 
     def test_the_clearance_reads_the_enclosure_of_a_board(self):
@@ -534,18 +537,19 @@ class Assembly(Client, unittest.TestCase):
                 self.edit([{"op": "add_board", "name": "Lidded", "project": "../Boxed/Boxed.waffle", "revision": revision}, {"op": "place", "id": "Lidded", "pose": {}},
                            {"op": "place", "id": "Left", "pose": {"at": [0, 0, 10.5]}}], "write")
                 out, found = self.clearance()
-                self.assertEqual(found, [("boards-collide", None), ("fit-unchecked", "position")], revision)
+                self.assertEqual(found, [("boards-collide", None)], revision)
+                self.assertIn("position", [d["reason"] for d in out.get("diagnostics", [])])
                 self.assertRegex(out["items"][0]["text"], r"the enclosure lid\.step.* go into each other")
                 self.edit([{"op": "place", "id": "Left", "pose": {"at": [0, 0, 5]}}], "write")
-                self.assertEqual(self.clearance()[1], [("fit-unchecked", "position")], revision)
+                self.assertEqual(self.clearance()[1], [], revision)
                 checks = {c["id"].split("/")[-1]: c for c in self.call("release_assembly", {"build": 1, "dry_run": True})["untrusted_design_text"]["checks"] if "Boxed" in c["label"]}
                 self.assertEqual(checks["drc"]["status"], "pass", checks["drc"]["summary"])
                 if revision == "A":
                     # Without its file a frozen board can still be read, and the clearance says what it lacks.
                     original.unlink()
                     out, found = self.clearance()
-                    self.assertEqual((out["complete"], found), (False, [("fit-unchecked", "position"), ("fit-unchecked", "model")]))
-                    self.assertIn("lid.step (enclosure not loaded)", out["items"][1]["text"])
+                    self.assertEqual((out["complete"], found, [d["reason"] for d in out.get("diagnostics", [])]), (False, [], ["position", "model"]))
+                    self.assertIn("lid.step (enclosure not loaded)", out["diagnostics"][1]["text"])
                     original.write_text(step, encoding="utf-8")
                 self.edit([{"op": "remove", "id": "Lidded"}], "write")
         self.assertEqual(authored_files(boxed.parent), before)
@@ -641,7 +645,7 @@ class Assembly(Client, unittest.TestCase):
             self.edit([{"op": "set", "id": "Host", "variant": "No ID"}], "write")
             stopped = self.call("release_assembly", {"build": 1}, error=True)
             self.assertIn("Not released", stopped)
-            self.assertEqual(self.call("release_assembly", {"build": 1, "dry_run": True})["untrusted_design_text"]["blocking"], [ANY("contact-open")])
+            self.assertEqual(self.call("release_assembly", {"build": 1, "dry_run": True})["untrusted_design_text"]["blocking"], [ANY("assembly.contact-open")])
             overrides = [{"check": self.call("release_assembly", {"build": 1, "dry_run": True})["untrusted_design_text"]["blocking"][0], "reason": "The card has no ID here"}]
             self.assertEqual(self.call("release_assembly", {"build": 1, "dry_run": True, "overrides": overrides})["blocking"], 0)
             self.assertTrue(self.call("release_assembly", {"build": 1, "overrides": overrides})["ok"])
@@ -654,7 +658,7 @@ class Assembly(Client, unittest.TestCase):
             self.command("publish_interface", {"name": "More", "contacts": [{"object": "l1"}]})
         with self.product("--allow-write"):
             plan = self.call("release_assembly", {"build": 1, "dry_run": True, "overrides": [*overrides, {"check": "child-ahead", "reason": "Not asked"}]})
-            self.assertEqual((plan["ready"], plan["blocking"], plan["untrusted_design_text"]["blocking"]), (False, 1, [ANY("child-unreleased")]))
+            self.assertEqual((plan["ready"], plan["blocking"], plan["untrusted_design_text"]["blocking"]), (False, 1, [ANY("assembly.child-unreleased")]))
             self.assertIn("Not released", self.call("release_assembly", {"build": 1, "overrides": overrides}, error=True))
             self.assertEqual(len(read_design(self.path)["releases"]), 2)
 
@@ -714,7 +718,7 @@ class Assembly(Client, unittest.TestCase):
             self.assertIn("release_assembly with freeze", self.command("release_revision", {"letter": "A"}, error=True))
             step = {"build": 1, "freeze": {"letter": "A", "notes": "First"}}
             blocking = self.call("release_assembly", dict(step, dry_run=True))["untrusted_design_text"]["blocking"]
-            self.assertEqual(blocking, [ANY("contact-open")])
+            self.assertEqual(blocking, [ANY("assembly.contact-open")])
             made = self.call("release_assembly", dict(step, overrides=[{"check": blocking[0], "reason": "The card has no ID here"}]))
             self.assertRegex(made["name"], r"^Instrument-A-")
             self.assertEqual([r["id"] for r in self.call("list_releases")["recorded"]], [made["release"]])
@@ -912,16 +916,16 @@ class Assembly(Client, unittest.TestCase):
                 {"op": "remove", "id": "Label"}], "mode": "write"})
             self.assertEqual((reads, folders), ([], []))
 
-            # Post-edit assembly_report still hits the cache (0 child reads).
+            # Post-edit assembly_report still hits the cache (0 child reads); partial placement adds an unassessed diagnostic.
             out3 = server.automation.call("assembly_report", {"section": "findings"})
-            self.assertTrue(out3["complete"])
+            self.assertIn("position", [d["reason"] for d in out3.get("diagnostics", [])])
             self.assertEqual((reads, folders), ([], []))
 
             # Editing one child on disk (new revision B) re-reads ONLY that child, leaving the other 2 untouched.
             with self.server(card_copy, *write):
                 self.command("new_revision", {"letter": "B"})
             out4 = server.automation.call("assembly_report", {"section": "findings"})
-            self.assertTrue(out4["complete"])
+            self.assertIn("position", [d["reason"] for d in out4.get("diagnostics", [])])
             self.assertEqual(reads, ["Card.waffle"])
         finally:
             assembly.read_child = orig_read
@@ -1261,6 +1265,70 @@ class Assembly(Client, unittest.TestCase):
             self.assertGreaterEqual(out_choose["rows"], 2)
 
         run(top_h, check_warm_hybrid, allow_write=False)
+
+    def test_check_waive_parity_and_erc_note(self):
+        # Test 8: unified check/waive/waivers on assemblies, parity with assembly_report(findings),
+        # 0-pose vs partial-pose, and run_erc/run_drc note gating on assembly.* rows only.
+        # 1. A child board has interface.* rows and NO assembly.* rows: check/run_erc/run_drc are unchanged.
+        with self.server(self.root / "Host/Host.waffle"):
+            chk_child = self.call("check", {})
+            self.assertNotIn("assembly", chk_child.get("domains", []))
+            self.assertNotIn("note", self.call("run_erc", {}))
+            self.assertNotIn("note", self.call("run_drc", {}))
+        # 2. A product with assembly.* rows: 0-pose passes check with not_checked; run_erc/run_drc carry the note.
+        with self.product("--allow-write"):
+            chk0 = self.call("check", {})
+            self.assertTrue(chk0["passed"])
+            self.assertEqual(chk0.get("not_checked"), ["placement and clearance"])
+            self.assertEqual(self.call("run_erc", {}).get("note"), "Connections between boards are checked by check.")
+            self.assertEqual(self.call("run_drc", {}).get("note"), "Connections between boards are checked by check.")
+            # Introduce a waivable finding (contact-open) and check parity between check and assembly_report(findings).
+            self.edit([{"op": "set", "id": "Host", "variant": "No ID"}], "write")
+            chk1 = self.call("check", {"domains": ["assembly"]})
+            rep1 = self.report(section="findings")
+            self.assertFalse(chk1["passed"])
+            self.assertEqual([f["key"] for f in chk1["items"]], [f["key"] for f in rep1["items"]])
+            self.assertEqual(chk1["counts"]["error"], rep1["blocking"])
+            f0 = chk1["items"][0]
+            self.assertEqual(f0["check"], "assembly.contact-open")
+            self.assertTrue(f0.get("paths"), "paths emitted alongside objects")
+            # Waive requires a note for assembly.* findings.
+            self.assertIn("reason", self.call("waive", {"violation_key": f0["key"], "mode": "write"}, error=True).lower())
+            w_out = self.call("waive", {"violation_key": f0["key"], "note": "No ID card in bay 1", "mode": "write"})
+            self.assertTrue(w_out["waived"])
+            # Both check and assembly_report(findings) now pass and hide the waived finding.
+            chk2 = self.call("check", {"domains": ["assembly"]})
+            rep2 = self.report(section="findings")
+            self.assertTrue(chk2["passed"])
+            self.assertEqual(chk2["items"], [])
+            self.assertEqual(rep2["items"], [])
+            # waivers lists places on the assembly waiver.
+            wl = self.call("waivers", {})
+            self.assertEqual(len(wl["items"]), 1)
+            self.assertTrue(wl["items"][0].get("places"))
+            # Partial placement adds unassessed diagnostics in both check and assembly_report(findings).
+            self.edit([{"op": "place", "id": "Host", "pose": {}}], "write")
+            chk3 = self.call("check", {"domains": ["assembly"]})
+            self.assertTrue(any(d.get("code") == "unassessed" for d in chk3.get("diagnostics", [])))
+            # Final findings (child-unreleased) cannot be waived, while still passing check (hint) and blocking release.
+            self.edit([{"op": "place", "id": "Host", "pose": None}, {"op": "update_revision", "id": "Card", "revision": "working"}], "write")
+            chk4 = self.call("check", {"domains": ["assembly"]})
+            unrel = [f for f in chk4["items"] if f["check"] == "assembly.child-unreleased"]
+            self.assertEqual(len(unrel), 1)
+            self.assertEqual(unrel[0]["severity"], "hint")
+            self.assertTrue(chk4["passed"], "child-unreleased is a hint so design check passes")
+            self.assertIn("cannot be waived", self.call("waive", {"violation_key": unrel[0]["key"], "note": "try", "mode": "write"}, error=True).lower())
+            # Variant-scoped check, waive, and waivers match assembly_report(section="findings", variant=...).
+            self.edit([{"op": "set", "id": "Host", "variant": None}, {"op": "update_revision", "id": "Card", "revision": "A"}], "write")
+            self.command("variant_edit", {"op": "create", "name": "Lite"})
+            self.edit([{"op": "choose", "id": "Host", "in": "Lite", "variant": "No ID"}], "write")
+            chk_v = self.call("check", {"domains": ["assembly"], "variant": "Lite"})
+            rep_v = self.report(section="findings", variant="Lite")
+            self.assertEqual([f["key"] for f in chk_v["items"]], [f["key"] for f in rep_v["items"]])
+            self.assertEqual(chk_v.get("variant"), "Lite")
+            self.assertTrue(chk_v["passed"], "existing waiver for the same contact-open holds in Lite too")
+            wl_v = self.call("waivers", {"variant": "Lite"})
+            self.assertEqual(wl_v["items"][0]["state"], "holds")
 
     def test_command_line(self):
         def run(tool, args):

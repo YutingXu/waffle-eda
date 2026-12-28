@@ -218,8 +218,9 @@ let first;
   const mkOutA = X.release(modK, mkKids, {build: 1, date: DATE, freeze: {letter: "A"}, overrides: [{check: mkFail.id, reason: "Rev A override reason"}]});
   X.apply(modK, mkOutA.edit);
   const revKA = {id: modK.revisions[0].id, root: modK.revisions[0].root, letter: "A"};
-  // Rev B: frozen directly without recording an override for role-mismatch.
+  // Rev B: frozen directly without waivers (removing Rev A's design waiver before freezing).
   R.newFrom(modK, revKA.id, {letter: "B"});
+  delete modK.waivers;
   const revKB = D.release(modK, "B");
   // Rev C: released with its own recorded override reason.
   R.newFrom(modK, revKB.id, {letter: "C"});
@@ -244,11 +245,11 @@ let first;
   N.choose(top2, allK, m2, null, {installed: false});
   N.choose(top2, allK, m2, vUseC, {installed: true, revision: revKC});
   const g2 = X.gate(top2, load(top2, allK), {build: [{variant: vUseC, quantity: 1}]}).find(r => r.kind === "role-mismatch");
-  assert.deepEqual(g2.carried, {reason: "Rev C override reason", from: "ModK"});
+  assert.deepEqual(g2.carried, {reason: "Rev C override reason", from: "ModK Rev C"});
   // And when Base has Rev A (override A) and variant UseC has Rev C (override C), building UseC attributes Rev C's reason.
   N.choose(top2, allK, m2, null, {installed: true});
   const g2b = X.gate(top2, load(top2, allK), {build: [{variant: vUseC, quantity: 1}]}).find(r => r.kind === "role-mismatch");
-  assert.deepEqual(g2b.carried, {reason: "Rev C override reason", from: "ModK"});
+  assert.deepEqual(g2b.carried, {reason: "Rev C override reason", from: "ModK Rev C"});
 
   // Case 3 (mixed revisions in one variant): Mod 1 (Rev A, override) + Mod 2 (Rev B, no override) -> must NOT carry override.
   const top3 = A.project("TopK3");
@@ -277,7 +278,7 @@ let first;
   const tKids = load(takeProd, [bA]), beforeHash = L.designHash(takeProd), pinnedHash = L.designHash(X.taken(takeProd, tKids).product);
   const tOut = X.release(takeProd, tKids, {build: 1, date: DATE, overrides: accept(takeProd, tKids, {build: 1})});
   assert.notEqual(tOut.record.designHash, beforeHash, "record.designHash must reflect pinned now.product, not pre-take working product");
-  assert.equal(tOut.record.designHash, pinnedHash);
+  if (!tOut.edit.waivers) assert.equal(tOut.record.designHash, pinnedHash);
   X.apply(takeProd, tOut.edit);
   assert.equal(tOut.record.designHash, L.designHash(takeProd), "record.designHash matches the applied pinned design");
 

@@ -90,7 +90,7 @@ const two = (defs, ends, fields, plugs = [], options = [{}, {}], nets = [[], []]
   for (const name of ["A", "B"]) f.describe(name, {entry: "right", contacts: null, kind: "ffc"});
   unknown(f, "cable-unknown/contacts", "cable-unknown/contacts");
   for (const name of ["A", "B"]) f.describe(name, {contacts: "board"});
-  assert.equal(unknown(f, "cable-unknown/face")[0].overridable, false);
+  assert.equal(globalThis.WaffleAssemblyFindings.isWaivable(unknown(f, "cable-unknown/face")[0]), false);
   // Mirrored pads: contact 1 comes to pad 2 or to pad 9. Each answer has its own wiring.
   const m = two([header(10), header(10, {mirror: true, name: "MIRROR"})], [RIBBON, RIBBON], {kind: "ribbon"}), [said] = unknown(m, "cable-unknown/first");
   assert.match(said.text, /pad 2 or to pad 9/);
@@ -202,10 +202,10 @@ const verdict = q => { const {judged} = q.report().cables[0]; return judged.stat
       assert.match(f.text, /No wires join equal supplies\. The other way it would be 1\. /);
       assert.ok(f.text.endsWith(" Then " + (n > 1 ? "2 wires still join" : "1 wire still joins") + " supplies that must not meet: compare the pins of the two boards."), f.text);
     }
-    assert.equal(only(pair(a, b).report(), "cable-wiring").reason, "supply");
+    assert.equal(only(pair(a, b).report(), "supply").reason, "clash");
   }
-  const other = only(pair(H, ["+3V3", "DGND", "I2C_D", "I2C_C", "U_RX", "U_TX", "INT", "SEL", "ON", "NRST"]).report(), "cable-wiring");
-  assert.deepEqual([other.reason, other.values, other.repair], ["supply", [1], undefined], "a right cable is not mirrored for one supply");
+  const other = only(pair(H, ["+3V3", "DGND", "I2C_D", "I2C_C", "U_RX", "U_TX", "INT", "SEL", "ON", "NRST"]).report(), "supply");
+  assert.deepEqual([other.reason, other.values, other.repair], ["clash", [1], undefined], "a right cable is not mirrored for one supply");
 
   // A few equal roles settle only their own wires.
   const ends = {1: "return", 10: "return"}, S1 = ["GND", "+5V", "SDA", "SCL", "TX", "RX", "IRQ", "RESET", "+3V3", "GND"];
@@ -226,12 +226,12 @@ const verdict = q => { const {judged} = q.report().cables[0]; return judged.stat
   assert.match(role.text, /No change of the cable makes every wire right/);
 
   // A supply on a ground, or on another voltage, is an error whatever the cable, and says when no cable repairs it.
-  assert.match(only(pair(["+5V", "A", "B", "C", "D", "E", "F", "G", "H", "GND"], ["+12V", "A", "B", "C", "D", "E", "F", "G", "H", "I"]).report(), "cable-wiring/supply").text, /and no cable repairs that/);
-  assert.match(only(pair(["+5V", "A", "B", "C", "D", "E", "F", "G", "H", "I"], ["+12V", "A", "B", "C", "D", "E", "F", "G", "H", "I"]).report(), "cable-wiring/supply").text, /Compare the pins of the two boards, and which way round the cable is\.$/);
-  for (const [k, net] of [[0, "+12V"], [0, "-12V"]]) assert.match(only(pair(NET, NET.map((n, i) => i === k ? net : n)).report(), "cable-wiring/supply").text, /wire 1 joins .*The boards disagree on this contact, and no cable repairs that/);
-  const swapped = pair(NET, ["GND", "+5V", ...NET.slice(2)]), clash = only(swapped.report(), "cable-wiring/supply");
+  assert.match(only(pair(["+5V", "A", "B", "C", "D", "E", "F", "G", "H", "GND"], ["+12V", "A", "B", "C", "D", "E", "F", "G", "H", "I"]).report(), "supply/clash").text, /and no cable repairs that/);
+  assert.match(only(pair(["+5V", "A", "B", "C", "D", "E", "F", "G", "H", "I"], ["+12V", "A", "B", "C", "D", "E", "F", "G", "H", "I"]).report(), "supply/clash").text, /Compare the pins of the two boards, and which way round the cable is\.$/);
+  for (const [k, net] of [[0, "+12V"], [0, "-12V"]]) assert.match(only(pair(NET, NET.map((n, i) => i === k ? net : n)).report(), "supply/clash").text, /wire 1 joins .*The boards disagree on this contact, and no cable repairs that/);
+  const swapped = pair(NET, ["GND", "+5V", ...NET.slice(2)]), clash = only(swapped.report(), "supply/clash");
   assert.deepEqual([clash.severity, clash.values, verdict(swapped)], ["Error", [1, 2], "wrong by names"]);
-  assert.equal(pair(["GND", "+5V", "A", "B", "C", "GND"], ["AGND", "+5V", "A", "B", "C", "GND"]).report().findings.some(x => x.reason === "supply"), false, "two grounds may meet");
+  assert.equal(pair(["GND", "+5V", "A", "B", "C", "GND"], ["AGND", "+5V", "A", "B", "C", "GND"]).report().findings.some(x => x.kind === "supply"), false, "two grounds may meet");
 }
 // ---- three sockets: all pairs are compared, and the plug that is wrong gets the finding
 {
@@ -248,7 +248,7 @@ const verdict = q => { const {judged} = q.report().cables[0]; return judged.stat
   assert.match(only(on(["first", "first", "first"], {...all, A: bare}).report(), "cable-unjudged").text, /the wires at A J1 are/);
   // One board has a supply where the others have a ground. The socket of a right board is not blamed for it.
   const SWD = ["+3V3", "SWDIO", "GND", "SWCLK", "GND", "SWO", "KEY", "TDI", "GND", "RESET"], own = SWD.map(n => ({"+3V3": "VDD_3V3", GND: "DGND"})[n] ?? "U_" + n);
-  for (const k of [2, 4, 8]) assert.deepEqual(on(["first", "first", "first"], {A: board("A", header(10), SWD), B: board("B", header(10), own), C: board("C", header(10), SWD.map((n, i) => i === k ? "+5V" : n))}).report().findings.filter(f => f.kind === "cable-wiring").map(f => f.reason), ["supply"]);
+  for (const k of [2, 4, 8]) assert.deepEqual(on(["first", "first", "first"], {A: board("A", header(10), SWD), B: board("B", header(10), own), C: board("C", header(10), SWD.map((n, i) => i === k ? "+5V" : n))}).report().findings.filter(f => f.kind === "supply").map(f => f.reason), ["clash"]);
   // Two cards that each use a few wires of a bus share no ground. The host settles it. A reversed one is still seen.
   const BUS = count(10).map(k => k % 2 ? "GND" : "D" + k / 2), some = (...keep) => BUS.map((n, i) => keep.includes(i + 1) ? n : ""), bus = {A: board("A", header(10), BUS), B: board("B", header(10), some(1, 2)), C: board("C", header(10), some(9, 10))};
   const straight = on(["first", "first", "first"], bus).report();
@@ -296,8 +296,8 @@ const accept = q => q.edit({op: "accept_wiring", run: q.run, wiring: q.report().
   const reversed = pair(NET, NET, {ends: [RIBBON, LAST]});
   assert.throws(() => reversed.edit({op: "accept_wiring", run: reversed.run, wiring: "0".repeat(32)}), /is not the one that was looked at/);
   accept(reversed);
-  assert.deepEqual([kinds(reversed.report()).filter(k => k !== "cable-wiring/supply"), reversed.row(reversed.run).want.length], [[], 10]);
-  assert.equal(only(reversed.report(), "cable-wiring/supply").severity, "Error", "a supply on another one stays an error after Accept");
+  assert.deepEqual([kinds(reversed.report()).filter(k => k !== "supply/clash"), reversed.row(reversed.run).want.length], [[], 10]);
+  assert.equal(only(reversed.report(), "supply/clash").severity, "Error", "a supply on another one stays an error after Accept");
   // A role that is accepted and then changes is an error again; a net that changes is a warning.
   const roles = {3: "data", 4: "clock"}, q = pair(NET, NET, {roles: [roles, roles]});
   accept(q);
