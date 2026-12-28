@@ -2637,6 +2637,7 @@ globalThis.Waffle = (() => {
           !Array.isArray(b.rings)||b.rings.length>257)invalid();
         if(b.color!=null&&(!Number.isInteger(b.color)||b.color<0||b.color>0xffffff))invalid();
         if(b.opacity!=null&&(!xy(b.opacity)||b.opacity<0||b.opacity>1))invalid();
+        if(b.footprintModel!=null&&typeof b.footprintModel!=="boolean")invalid();
         for(const ring of b.rings){
           if(!Array.isArray(ring)||ring.length<3||ring.length>20000)invalid();
           points(ring);

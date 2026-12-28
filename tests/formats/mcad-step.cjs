@@ -593,4 +593,64 @@ async function rejectedImport() {
   assert.equal(ST.current(d), enc);
   assert.equal(provenance.enclosure, undefined);
 }
-require("../support/async-suite.cjs")(() => Promise.all([workerClearance(), rejectedImport()]));
+// Over-budget folder meshes (>128 MB combined) must not livelock runClearance(): models that cannot coexist within
+// MESH_LIMIT are recorded in leftOut so clearance completes and reports them as incomplete until room frees up.
+async function overBudgetFolderModels() {
+  const p = mcadBoard(), d = p.documents[0];
+  const refA = {mediaType: "model/step", sha256: "a".repeat(64), byteLength: 1001};
+  const refB = {mediaType: "model/step", sha256: "b".repeat(64), byteLength: 1002};
+  const pJ1 = d.items.find(i => i.id === "pJ1"), pR1 = d.items.find(i => i.id === "pR1");
+  const defJ1 = p.library.find(x => x.id === pJ1.def), defR1 = p.library.find(x => x.id === pR1.def);
+  defJ1.model3d = {file: "big-a.step", model: refA, offset: [0, 0, 0], rotation: [0, 0, 0]};
+  defR1.model3d = {file: "big-b.step", model: refB, offset: [0, 0, 0], rotation: [0, 0, 0]};
+  const make70MBMesh = () => ({
+    parts: [
+      {positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), indices: new Uint32Array([0, 1, 2])},
+      {positions: {byteLength: 70 * 1048576}, normals: {byteLength: 0}, indices: new Uint32Array(0)}
+    ],
+    bbox: [-1, -1, 0, 1, 1, 2],
+    notes: [],
+    stats: {}
+  });
+  let readCalls = 0;
+  const origJobs = globalThis.WaffleSTEPJobs;
+  globalThis.WaffleSTEPJobs = {
+    async readAssets(assets, opts, receive) {
+      readCalls++;
+      if (readCalls > 5) throw Error("Infinite livelock in WafflePartModels.meshes()");
+      for (const asset of assets) {
+        await opts.readModel(asset);
+        receive(asset, make70MBMesh());
+      }
+    }
+  };
+  try {
+    ST.attach(d, enc);
+    MC.store(d).enclosure = {name: enc.name, digest: enc.digest, gap: 0.5};
+    WaffleMCADPanel.attach({
+      project: () => p, doc: () => d, revision: () => 0, authoredRevision: () => 0,
+      folderProject: () => ({readModel: async () => new Uint8Array([1, 2, 3])})
+    });
+    WaffleMCADPanel.runClearance();
+    for (let i = 0; i < 20 && !WaffleMCADPanel.clearance(d); i++) await new Promise(r => setTimeout(r, 10));
+    const res1 = WaffleMCADPanel.clearance(d);
+    assert.ok(res1, "runClearance terminates when folder meshes exceed MESH_LIMIT");
+    assert.equal(readCalls, 1, "over-budget models are not re-queued in a loop");
+    assert.ok(!res1.incomplete.some(x => x.ref === "R1"), "first 70 MB model fits and is assessed");
+    assert.ok(res1.incomplete.some(x => x.ref === "J1"), "second 70 MB model exceeding 128 MB is reported incomplete");
+    // Deleting the first 70 MB part frees the budget so the previously omitted model loads and is assessed.
+    d.items = d.items.filter(i => i.id !== "pR1");
+    d.mcad.enclosure.gap = 0.6;
+    WaffleMCADPanel.runClearance();
+    for (let i = 0; i < 20 && !WaffleMCADPanel.clearance(d); i++) await new Promise(r => setTimeout(r, 10));
+    const res2 = WaffleMCADPanel.clearance(d);
+    assert.ok(res2, "clearance completes after freeing budget");
+    assert.equal(readCalls, 2, "previously omitted model is read once room opens up");
+    assert.ok(!res2.incomplete.some(x => x.ref === "J1"), "second model is now assessed within 128 MB");
+  } finally {
+    globalThis.WaffleSTEPJobs = origJobs;
+    ST.attach(d, null);
+  }
+}
+
+require("../support/async-suite.cjs")(() => Promise.all([workerClearance(), rejectedImport(), overBudgetFolderModels()]));

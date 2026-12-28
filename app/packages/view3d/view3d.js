@@ -1382,9 +1382,21 @@ void main(){
       body.push(section("Show", check("board", "Board"), check("components", "Components"), check("copper", "Copper"), check("innerLayers", "Inner layers"), check("barrels", "Plated barrels"), check("silk", "Silkscreen"),
         K.propRow("Sides", segments("Component sides", [["all", "Both"], ["Top", "Top"], ["Bottom", "Bottom"]], opt.sides, k => setOpt("sides", k)))));
       const opacity = K.slider({value: opt.boardOpacity, min: 0.15, max: 1, step: 0.05, label: "Board opacity", output: v => Math.round(v * 100) + " %", onInput: v => setOpt("boardOpacity", v)});
-      const mask = K.select([...MASKS, ...(MASKS.some(m => m[1] === opt.mask) ? [] : [["Custom", opt.mask]])].map(([n, c]) => [c, n]), {value: opt.mask, label: "Solder mask colour"});
-      const pick = K.colorWell({value: opt.mask, label: "Custom solder mask colour", onInput: value => setOpt("mask", value)});
-      mask.addEventListener("change", () => { pick.value = mask.value; setOpt("mask", mask.value); });
+      const isMaskPreset = c => MASKS.some(m => m[1].toLowerCase() === String(c || "").toLowerCase());
+      const mask = K.select([...MASKS, ...(isMaskPreset(opt.mask) ? [] : [["Custom", opt.mask]])].map(([n, c]) => [c, n]), {value: opt.mask, label: "Solder mask colour"});
+      const syncMask = value => {
+        const preset = MASKS.find(m => m[1].toLowerCase() === String(value || "").toLowerCase());
+        let custom = [...mask.options].find(o => !isMaskPreset(o.value));
+        if (preset) { custom?.remove(); mask.value = preset[1]; pick.value = preset[1]; }
+        else {
+          if (!custom) { custom = el("option", null, "Custom"); mask.append(custom); }
+          custom.value = value; mask.value = value; pick.value = value;
+        }
+      };
+      const pick = K.colorWell({value: opt.mask, label: "Custom solder mask colour",
+        onInput: value => { setOpt("mask", value); syncMask(value); },
+        onChange: value => { setOpt("mask", value); syncMask(value); }});
+      mask.addEventListener("change", () => { setOpt("mask", mask.value); syncMask(mask.value); });
       body.push(section("Board", K.propRow("Opacity", opacity), check("xray", "X-ray (translucent)"), K.propRow("Solder mask", K.fieldWith(mask, pick)), check("edge", "Edge shading")));
       const innerElev = cachedElevations();
       if (innerElev?.innerKeys?.length) {

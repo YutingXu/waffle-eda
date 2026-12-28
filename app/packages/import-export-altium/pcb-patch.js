@@ -1947,8 +1947,8 @@ globalThis.WafflePCBPatch = (() => {
     const bodyModelCatalog=new Map((context.afterDoc?.bodyModels||[]).map(a=>[a.id,a]));
     const ensureStepModel=(b,fp,label)=>{
       if(b.modelId&&existingModels.has(b.modelId.trim().toUpperCase()))return {id:b.modelId,embed:true};
-      const rawAsset=bodyModelCatalog.get(b.modelId)||fp?.bodyModels?.find(a=>a.id===b.modelId);
-      const actual=rawAsset?.assetId?(bodyModelCatalog.get(rawAsset.assetId)||rawAsset):rawAsset;
+      const rawAsset=b.footprintModel?fp?.bodyModels?.find(a=>a.id===b.modelId):(bodyModelCatalog.get(b.modelId)||fp?.bodyModels?.find(a=>a.id===b.modelId));
+      const actual=rawAsset?.assetId?((b.footprintModel?fp?.bodyModels?.find(a=>a.id===rawAsset.assetId):bodyModelCatalog.get(rawAsset.assetId))||rawAsset):rawAsset;
       let zlibBytes=null,checksum=rawAsset?.checksum;
       if(actual?.zlib){zlibBytes=decodeBase64Bytes(actual.zlib);}
       else if(typeof actual?.stepText==="string"){

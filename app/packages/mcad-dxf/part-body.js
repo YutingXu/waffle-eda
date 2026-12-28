@@ -33,8 +33,9 @@ globalThis.WafflePartBody = (() => {
     const ownM3 = (d, f) => (!d?.footprint || f === d.footprint ? d?.model3d : null) || f?.model3d || null;
     const records = altDef ? altFp?.bodies3d : own ? i.bodies3d : fp.bodies3d, defM3 = altDef ? ownM3(altDef, altFp) : ownM3(def, fp);
     const mDef = altDef || def;
+    const fpOwned = own && i.bodies3d.some(b => b.type === "step") && i.bodies3d.every(b => b.type !== "step" || b.footprintModel === true);
     return {def, fp, item, altDef, altFp, mDef, records: records?.length ? records : null, own,
-      owners: altDef ? [altFp] : own ? [doc, fp] : [fp], defM3, m3: records?.length ? null : W.pcbMirror.modelOn(item, mDef, defM3, defs)};
+      owners: altDef ? [altFp] : own ? (fpOwned ? [fp] : [doc, fp]) : [fp], defM3, m3: records?.length ? null : W.pcbMirror.modelOn(item, mDef, defM3, defs)};
   }
   // Normalized iterable list of resolved 3D model entries for a bodySource (0 or 1 today; multi-model ready for PR #941).
   function resolvedModels(source) {
@@ -44,10 +45,14 @@ globalThis.WafflePartBody = (() => {
   }
   // The STEP file a body record names, in its owners' catalogues ([Map id -> asset]): {asset, at: which of them}, or null.
   // An entry that shares a file (assetId) which is not there gives {named}, the entry.
-  function bodyAsset(files, id) {
+  // idOrBody may be a modelId string or a body record ({modelId, footprintModel}); footprintModel resolves against the
+  // footprint catalogue only (last owner when [doc, fp]) so doc.bodyModels cannot shadow Format-2 native footprint assets.
+  function bodyAsset(files, idOrBody) {
+    const id = typeof idOrBody === "string" ? idOrBody : idOrBody?.modelId;
+    const fpOnly = typeof idOrBody === "object" && idOrBody?.footprintModel === true && files.length > 1;
     let named = null;
-    for (const [at, assets] of files.entries()) {
-      const a = assets.get(id), asset = a?.assetId ? assets.get(a.assetId) : a;
+    for (let at = fpOnly ? files.length - 1 : 0; at < files.length; at++) {
+      const assets = files[at], a = assets.get(id), asset = a?.assetId ? assets.get(a.assetId) : a;
       if (asset) return {asset, at};
       named = a || named;
     }
@@ -135,7 +140,7 @@ globalThis.WafflePartBody = (() => {
       const own = part.layer === "Bottom" ? "Bottom" : "Top";
       for (const raw of s.records || []) {
         const b = globalThis.Waffle.pcbMirror.bodyOn(part, raw);
-        const e = b.type === "step" ? read(bodyAsset(s.owners.map(files), b.modelId)?.asset) : null;
+        const e = b.type === "step" ? read(bodyAsset(s.owners.map(files), b)?.asset) : null;
         stands(b.side === "Bottom" ? "Bottom" : "Top", e ? top(e, [0, 0, b.dz], b.rotation) : b.maxZ);
       }
       if (s.m3) {

@@ -1484,7 +1484,7 @@ globalThis.WaffleAltiumExport = (() => {
         const box = Atr.bounds(Atr.symbolPoints(fp)) || [0,0,0,0];
         const partBodies = i.bodies3d?.length ? i.bodies3d : fp.bodies3d;
         if (partBodies?.length) {
-          for (const b of partBodies) componentBody(b, id, i, i.bodies3d?.length ? doc : fp);
+          for (const b of partBodies) componentBody(b, id, i, i.bodies3d?.length && !b.footprintModel ? doc : fp);
         } else {
           const base = ((!def?.footprint || fp === def?.footprint) ? def?.model3d : null) || fp.model3d, m3 = Atr.pcbMirror.modelHolder(i, base);
           const synthetic = m3 && nativeModelBody(m3, Atr.pcbMirror.modelOn(i, def, base, defs), fp, def, i, box);

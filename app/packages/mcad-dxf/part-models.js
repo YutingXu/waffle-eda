@@ -76,16 +76,14 @@ globalThis.WafflePartModels = (() => {
   const clear = () => kept.clear();
 
   // ---------------------------------------------------------------- on the page
-  const shown = new WeakMap(), MESH_LIMIT = 128 * 1048576;   // document -> byte-bounded LRU of key -> {mesh, bytes}
+  const shown = new WeakMap(), MESH_LIMIT = 128 * 1048576;   // document -> byte-bounded cache of key -> {mesh, bytes}, plus over-budget leftOut
   const meshBytes = r => (r?.parts || []).reduce((n, p) => n + (p.positions?.byteLength || 0) + (p.normals?.byteLength || 0) + (p.indices?.byteLength || 0), 0);
   function putShown(own, key, mesh) {
     if (own.held.has(key)) { own.bytes -= own.held.get(key).bytes; own.held.delete(key); }
+    own.leftOut.delete(key);
     const bytes = meshBytes(mesh);
+    if (bytes && own.bytes + bytes > MESH_LIMIT) { own.leftOut.set(key, bytes); return; }
     own.held.set(key, {mesh, bytes}); own.bytes += bytes;
-    for (const [other, entry] of own.held) {
-      if (own.held.size <= 1 || own.bytes <= MESH_LIMIT) break;
-      own.bytes -= entry.bytes; own.held.delete(other);
-    }
   }
   function getShown(own, key) {
     const entry = own.held.get(key);
@@ -95,13 +93,20 @@ globalThis.WafflePartModels = (() => {
   }
   /** SI: the STEP reader (WaffleSTEPImport). J: the same in the background (step-jobs.js). modelMesh as WaffleSTEP.mesh
    *  takes it. reading: a promise while files are read that it does not have yet: ask again after it. A file that cannot be
-   *  read is without a shape in that answer, and the next check reads it again. */
+   *  read is without a shape in that answer, and the next check reads it again. Models that exceed MESH_LIMIT are recorded in
+   *  leftOut until there is room for them, so callers do not re-queue them in a loop. */
   function meshes(project, doc, folder, SI, J) {
-    if (!shown.has(doc)) shown.set(doc, {held: new Map(), bytes: 0, reading: null});
-    const own = shown.get(doc), wanted = files(project, [doc]).filter(r => !own.held.has(keyOf(r.slot)));
+    if (!shown.has(doc)) shown.set(doc, {held: new Map(), leftOut: new Map(), bytes: 0, reading: null});
+    const own = shown.get(doc), needed = files(project, [doc]);
+    if (!own.reading) {
+      const keep = new Set(needed.map(r => keyOf(r.slot)));
+      for (const [key, entry] of own.held) if (!keep.has(key)) { own.bytes -= entry.bytes; own.held.delete(key); }
+      for (const [key, bytes] of own.leftOut) if (!keep.has(key) || own.bytes + bytes <= MESH_LIMIT) own.leftOut.delete(key);
+    }
+    const wanted = needed.filter(r => !own.held.has(keyOf(r.slot)) && !own.leftOut.has(keyOf(r.slot)));
     if (wanted.length && !own.reading) own.reading = J.readAssets(wanted.map(({ownerId, slot}) => ({...slot, ownerId})),
       {readModel: a => { if (!folder?.readModel) throw Error("The project's folder is not open."); return folder.readModel({ownerId: a.ownerId, modelRef: a.model}); }},
-      (asset, mesh) => { putShown(own, keyOf(asset), mesh); }).catch(error => { for (const r of wanted) if (!own.held.has(keyOf(r.slot))) putShown(own, keyOf(r.slot), {parts: [], error: error.message}); }) // silent: probe. The held row says it, as for a file that cannot be read.
+      (asset, mesh) => { putShown(own, keyOf(asset), mesh); }).catch(error => { for (const r of wanted) if (!own.held.has(keyOf(r.slot)) && !own.leftOut.has(keyOf(r.slot))) putShown(own, keyOf(r.slot), {parts: [], error: error.message}); }) // silent: probe. The held row says it, as for a file that cannot be read.
       .finally(() => { own.reading = null; });
     const snap = new Map([...own.held].map(([k, v]) => [k, v.mesh]));
     if (!own.reading) for (const [key, mesh] of snap) if (mesh.error) { own.bytes -= own.held.get(key)?.bytes || 0; own.held.delete(key); }

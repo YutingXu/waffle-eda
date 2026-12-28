@@ -250,7 +250,7 @@ globalThis.WaffleMCAD = (() => {
     for (const raw of records || []) {
       let b = M.bodyOn(own, raw);
       if ((b.side === "Bottom") !== bottom) continue;
-      const guess = b.type === "step" && Math.abs(b.maxZ - b.minZ - 0.254) < 1e-3, asset = guess && P.bodyAsset(owners.map(files), b.modelId)?.asset, box = measured(asset);
+      const guess = b.type === "step" && Math.abs(b.maxZ - b.minZ - 0.254) < 1e-3, asset = guess && P.bodyAsset(owners.map(files), b)?.asset, box = measured(asset);
       if (guess) { stored.push([asset && fileId(asset) || b.modelId, b.at, b.angle, b.dz, b.rotation]); unread ||= !box; }
       if (box) b = placedBox(box, bottom, [0, 0, b.dz], b.rotation, {x: b.at[0], y: b.at[1], angle: -(b.angle || 0)});
       const ring = b.contour?.length ? BS().flattenContour(b.contour, .02) : b.rings?.[0];

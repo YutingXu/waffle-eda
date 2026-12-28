@@ -480,8 +480,8 @@ globalThis.WaffleMCADPanel = (() => {
     box.append(el("p", "mcad-note", e.name + (enc ? " · " + plural(enc.triangles, "triangle") : lost.get(d) === e.digest ? " · its STEP file is not in this project" : " · not loaded")));
     if (!enc) run(async () => { if (await G.WaffleMCADEnclosure.once(d)) schedule(); });
     if (!enc) box.append(lost.get(d) === e.digest ? btn("Import Enclosure…", "mcad-btn", () => current() && run(() => importEnclosure())) : btn("Load", "mcad-btn", () => current() && run(loadEnclosure)));
-    const num = (label, key, idx, step) => {
-      const l = el("label", "ui-prop-row mcad-field"), i = el("input", "ui-field"), angle = key === "rz"; i.type = "number"; i.dataset.numericUnit = angle ? "deg" : unit; i.step = angle || unit === "mm" ? String(step) : "any";
+    const num = (label, key, idx, step, wide = false) => {
+      const l = el("label", "ui-prop-row mcad-field" + (wide ? " mcad-field-wide" : "")), i = el("input", "ui-field"), angle = key === "rz"; i.type = "number"; i.dataset.numericUnit = angle ? "deg" : unit; i.step = angle || unit === "mm" ? String(step) : "any";
       const cur = idx == null ? e[key] ?? (key === "gap" ? 1 : 0) : (e[key] || [0, 0, 0])[idx];
       i.value = String(angle ? cur : U.value(cur, unit)); i.setAttribute("aria-label", label);
       i.onchange = () => {
@@ -497,7 +497,7 @@ globalThis.WaffleMCADPanel = (() => {
       l.append(el("span", null, label), measure(i, angle ? "°" : unit)); return l;
     };
     const grid = el("div", "mcad-grid");
-    grid.append(num("X", "offset", 0, 0.1), num("Y", "offset", 1, 0.1), num("Z", "offset", 2, 0.1), num("Turn", "rz", null, 1), num("Clearance", "gap", null, 0.1));
+    grid.append(num("X", "offset", 0, 0.1), num("Y", "offset", 1, 0.1), num("Z", "offset", 2, 0.1), num("Turn", "rz", null, 1), num("Clearance", "gap", null, 0.1, true));
     box.append(grid);
     if (enc) {
       box.append(btn("Check Clearance", "mcad-btn", () => current() && runClearance()));

@@ -663,7 +663,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
         // A fold takes a part's bodies along at the part, and a body of the board itself at the middle of its outline.
         const anchor = i ? base.anchor : boxMiddle(b.rings?.[0]) || b.at;
         const common = {...base, anchor, side, opacity: b.opacity, ownerPlacement, bodyName: b.identifier || b.sourceRecord, bodyRecord: b.sourceRecord, color, bodyId: b.modelId};
-        const envelope = o.bodyEnvelopes && b.type === "step" && (bodyAssets.has(b.modelId) || !!fallbackAssets?.has(b.modelId));
+        const envelope = o.bodyEnvelopes && b.type === "step" && !!bodyAsset(fallbackAssets ? [bodyAssets, fallbackAssets] : [bodyAssets], b);
         // The body's stored outline between its heights: all of an extruded body, the envelope of a STEP one.
         const solids = source => {
           const rings = (b.rings || []).map(r => polyLoop(r.map(p => [p[0], -p[1]])));
@@ -688,7 +688,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
         }
         if (b.type !== "step") { lost(UNDRAWN, "a 3D body is of a kind that Waffle cannot draw."); continue; }
         if (o.models === false) continue;
-        const found = bodyAsset(fallbackAssets ? [bodyAssets, fallbackAssets] : [bodyAssets], b.modelId), target = found?.asset;
+        const found = bodyAsset(fallbackAssets ? [bodyAssets, fallbackAssets] : [bodyAssets], b), target = found?.asset;
         const a = canonicalAsset(target, found?.at ? fallbackSourceId : sourceId);
         if (!a) { lost(UNREAD, "the 3D model " + (target?.file || found?.named?.file || b.modelId) + " " + lacking(target)); continue; }
         const angle = theta + b.angle * D2R, at = globalThis.Waffle.world(b.at, owner);
