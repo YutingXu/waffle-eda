@@ -1093,7 +1093,7 @@ globalThis.WaffleConnectivityLive = (() => {
     if(!globalThis.WafflePCBPours)return NO_COPPER;
     const list=WaffleCopper.regions(doc);
     let out=null;
-    for(let k=0;k<list.length;k++)if(list[k].polygon==null&&list[k].data!=null)(out||=[]).push([list[k],k]);
+    for(let k=0;k<list.length;k++)if(list[k].polygon==null&&!list[k].links?.length&&list[k].data!=null)(out||=[]).push([list[k],k]);
     return out||NO_COPPER;
   };
   const artworkKey=a=>a.map(([r,k])=>[r,k,r.layer,r.net||"",globalThis.WafflePCBPours?.dataKey?.(r)]);
@@ -1269,8 +1269,8 @@ globalThis.WaffleConnectivityLive = (() => {
         for(const [reg,idx] of artwork){
           B.entities.length=0;B.features.length=0;B.excluded=0;B.unassigned=0;
           B.copper(reg,idx);
-          const r={print:null,def:0,regions,defId:undefined,ents:B.entities.slice(),feats:B.features.map((s,k)=>new Feature(s,k)),shapes:B.features.slice(),item:reg,graph:c,excluded:0,unassigned:0,tie:false};
-          c.hot.push(r);for(const e of r.ents)e.rec=r;
+          const r={print:null,def:0,regions,defId:undefined,ents:B.entities.slice(),feats:B.features.map((s,k)=>new Feature(s,k)),shapes:B.features.slice(),item:reg,artwork:true,graph:c,excluded:0,unassigned:0,tie:false};
+          for(const e of r.ents)e.rec=r;
           for(const f of r.feats)f.e.fs=plus(f.e.fs,f);
           c.artwork.push(r);c.pend.add(r);
         }
@@ -1378,7 +1378,7 @@ globalThis.WaffleConnectivityLive = (() => {
     }
     // (a board whose pours join copper and has no net tie, read with the journal: its contact-only islands are kept
     // and the pours' contacts laid over them at the end, overlay)
-    const based=linked&&!tieCount&&delta?.seq!=null&&outer!=null;
+    const based=!artwork.length&&linked&&!tieCount&&delta?.seq!=null&&outer!=null;
     if(readsPours()&&!based){
       // Cutout boards with retained artwork can need a whole copper signature.
       if(cutouts){yield NEXT_TASK;if(!current())return;}

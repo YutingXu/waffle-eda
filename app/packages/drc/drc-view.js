@@ -739,8 +739,7 @@ globalThis.WaffleDRCView = (() => {
     if (!P?.inspectCopper || !d.pcbDrawing?.pours?.some(r => r.links?.length > 1)) return null;
     const report = P.inspectCopper(d, host.defs(), {project: host.project()});
     if (report.state === "pending") return "pending";
-    const current = WaffleCopper.currentRegions(report);
-    return report.state === "current" ? current : {state: report.state, regions: current};
+    return {state: report.state, regions: WaffleCopper.currentRegions(report)};
   }
   function sameCopperRead(a, b) {
     if (a === b) return true;

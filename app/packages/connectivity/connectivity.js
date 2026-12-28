@@ -524,7 +524,7 @@ globalThis.WaffleConnectivity = (() => {
   // and can short foreign nets or bridge two nets when it has no net, without creating islands on its own.
   function addCopperRegion(b,r,idx){
     const P=globalThis.WafflePCBPours;
-    if(!P||r?.polygon!=null||r.data==null)return;
+    if(!P||r?.polygon!=null||r.links?.length||r.data==null)return;
     const layerIdx=WaffleLayers.index(r.layer);
     if(layerIdx<0)return;
     let loops;
@@ -564,7 +564,8 @@ globalThis.WaffleConnectivity = (() => {
         const box=[Infinity,Infinity,-Infinity,-Infinity],v=view(),b4=new Float64Array(4);
         for(let k=0;k<shape.flat[0];k++){viewBox(pieceView(shape.flat,k,shape.radius,v),b4);box[0]=Math.min(box[0],b4[0]);box[1]=Math.min(box[1],b4[1]);box[2]=Math.max(box[2],b4[2]);box[3]=Math.max(box[3],b4[3]);}
         features.push({flat:shape.flat,radius:shape.radius,box,layers,node,e:entity});
-      }else features.push({...shape,box:boxOf(shape),layers,node,e:entity});
+      }else if(shape.rim)features.push({core:shape.core,radius:shape.radius,rim:shape.rim,cutouts:shape.cutouts,box:boxOf(shape),layers,node,e:entity});
+      else features.push({core:shape.core,radius:shape.radius,box:boxOf(shape),layers,node,e:entity});
     }
   }
   // Copper -> entities and features (feature.node indexes b.entities; feature.e is it).

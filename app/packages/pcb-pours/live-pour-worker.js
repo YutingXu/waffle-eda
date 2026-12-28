@@ -314,7 +314,7 @@
     const {pours} = drawing, rows = [], P = G.WafflePCBPours;
     let weight = 0, runs = [];
     result.drawing = {};
-    for (const key of ["importedPourSignature", "sourceHatchSignature", "pourSignatures", "pourSignatureVersion"])
+    for (const key of ["importedPourSignature", "sourceHatchSignature", "pourSignatures", "pourBoardSignatures", "pourSignatureVersion"])
       if (Object.hasOwn(drawing, key)) result.drawing[key] = drawing[key];
     result.hasPours = !!pours;
     // A new region held as runs (WafflePCBPours) goes as its fields and run keys: only the runs the

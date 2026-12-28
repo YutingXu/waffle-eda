@@ -182,7 +182,8 @@ async function incremental() {
     H.edit(()=>{H.doc().items.push(makeVia(10,10,"SIG"));});
     await wait(20);await settle();
     assert.ok(PP.stale(H.doc(),defs).includes(a),"manual: still stale");
-    assert.equal(PP.displayState(H.doc(),defs),"stale");
+    assert.equal(PP.displayState(H.doc(),defs),"partial");
+    assert.ok(!PP.displayPours(H.doc(),defs).some(r=>r.polygon===a)&&PP.displayPours(H.doc(),defs).length>0,"manual: hides only the stale pour");
     assert.equal(PP.stateOf(H.doc(),defs).mode,"manual");
     PP.live.setMode("live");await wait(5);await settle();
     assert.deepEqual(PP.stale(H.doc(),defs),[],"switching to live repours what is stale");

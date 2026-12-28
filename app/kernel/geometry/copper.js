@@ -30,22 +30,32 @@ globalThis.WaffleCopper = (() => {
     return Object.freeze({state: "unknown", reason: "provider", regions: list, source: null, stale: NONE, verified: NONE, unpoured: NONE, imported, owners: EMPTY_OWNERS});
   }
   // Whether one stored region is current according to a report from inspect().
-  // Ownerless artwork is static and never stale; an unadopted import is judged as a whole until adopted.
+  // An unadopted import is judged as a whole until adopted; otherwise ownerless artwork is static and never stale.
   function regionCurrent(report, r) {
     if (!report || !r) return false;
-    if (r.polygon == null) return true;
     if (report.source) return report.state === "current";
+    if (r.polygon == null) return true;
     return report.owners?.[r.polygon] === "poured";
   }
-  // The regions of a report that are current (returns report.regions itself when none are left out).
+  const currentCache = new WeakMap(), keptCurrent = new WeakMap();
+  // The regions of a report that are current (returns report.regions itself when none are left out,
+  // and keeps the same filtered list while the same regions stay current so retained frames keep identity).
   function currentRegions(report) {
     const list = report?.regions;
     if (!Array.isArray(list) || !list.length) return NONE;
     if (report.state === "current") return list;
+    const cached = currentCache.get(report);
+    if (cached) return cached;
     let all = true;
     for (let i = 0; i < list.length; i++) if (!regionCurrent(report, list[i])) { all = false; break; }
-    if (all) return list;
-    return list.filter(r => regionCurrent(report, r));
+    let out = all ? list : list.filter(r => regionCurrent(report, r));
+    if (!all) {
+      const last = keptCurrent.get(list);
+      if (last && last.length === out.length && last.every((r, k) => r === out[k])) out = last;
+      else { Object.freeze(out); keptCurrent.set(list, out); }
+    }
+    currentCache.set(report, out);
+    return out;
   }
 
   // ---- the pours whose copper is not verified

@@ -2948,6 +2948,8 @@ globalThis.WaffleRules = (() => {
   function drc(doc,defs,rules,options={}){
     if(doc?.kind!=="pcb")throw Error("Open a PCB layout to check board rules.");
     const scopeDoc=options.scopeDoc??doc,source=options.compiled?null:stored(scopeDoc,options.project);
+    const explicitRules=rules!=null;
+    const copperRules=!options.project&&explicitRules&&rules!==source&&(Array.isArray(rules?.list)||Object.keys(rules?.nets||{}).length>0||rules?.defaults?.clearance!==.2)?rules:undefined;
     validate(rules??=options.compiled?.set??source??defaults(),{allowFuture:true,allowUnknown:true});
     const started=now(),set=options.compiled?.set??migrate(rules,options.legacyLabels),
       compiled=options.compiled??compile(set,{doc:scopeDoc,defs,project:options.project,explicit:rules!==source,...(options.store&&{store:options.store})});
@@ -3201,7 +3203,7 @@ globalThis.WaffleRules = (() => {
       const P=globalThis.WafflePolygonPour;
       if(!P)notes.push("Modified Polygon checks need the polygon pour module.");
       else{
-        copperReport=P.inspectCopper(scopeDoc,defs,{project:options.project});
+        copperReport=P.inspectCopper(scopeDoc,defs,{project:options.project,...(copperRules?{rules:copperRules}:null)});
         if(copperReport.state==="pending"||copperReport.state==="unknown"){
           stats.copperPending=copperReport.state;
           notes.push("Modified Polygon checks are waiting for copper verification.");
@@ -3264,7 +3266,6 @@ globalThis.WaffleRules = (() => {
     if(begin("short")||begin("unrouted")){
       let conn=null;
       const connDoc=netSet&&active("unrouted")&&!active("short")?getNetDoc():doc;
-      const copperRules=!options.project&&rules!==source?rules:undefined;
       // Without the un-routed check only shorts are read: no airwires (connectivity.js).
       try{conn=typeof options.connections==="function"?options.connections():options.connections||globalThis.WaffleConnectivity?.inspect(connDoc,defs,undefined,{airwires:active("unrouted"),project:options.project,...(copperRules?{rules:copperRules}:null),...(scopeDoc!==connDoc?{scopeDoc}:null)})||null;}
       catch(e){notes.push("Connectivity was unavailable: "+e.message);}
@@ -3321,7 +3322,6 @@ globalThis.WaffleRules = (() => {
       else{
         // A caller's intervening callbacks can change the board or project.
         const canReuse=copperReport&&typeof options.connections!=="function"&&!options.onRulePair;
-        const copperRules=!options.project&&rules!==source?rules:undefined;
         const checked=canReuse?copperReport:P.inspectCopper(scopeDoc,defs,{project:options.project,...(copperRules?{rules:copperRules}:null)});
         if(checked.state==="stale")notes.push("Polygon pours are out of date. Repour them to check thermal relief connections.");
         else if(checked.state!=="current"){stats.copperPending=checked.state;notes.push("Thermal relief checks are waiting for copper verification.");}

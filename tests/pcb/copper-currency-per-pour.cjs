@@ -138,6 +138,19 @@ function twoPourProject() {
     assert.ok(res.shorts.some(s => s.bridge && s.nets.includes("NET_X") && s.nets.includes("NET_Y")),
       label + ": no-net ownerless region bridging two nets reports a bridge short");
   }
+  // Live connectivity with BOTH a linked pour and an ownerless region + subsequent edit touching the ownerless region.
+  {
+    const {project: p3, doc: d3, defs: defs3} = twoPourProject();
+    d3.pcbDrawing.pours.push(WafflePCBPours.region([rect(2, 20, 12, 26)], "Top", "ART", {}));
+    U.reset(); U.record(p3);
+    const live1 = C.inspect(d3, defs3, U, {project: p3});
+    assert.equal(live1.nets.find(n => n.name === "NET_A").islands, 1);
+    d3.items.push(track("artCross", "OTHER", [[5, 19], [5, 27]]));
+    U.record(p3, {doc: d3, items: ["artCross"]});
+    const live2 = C.inspect(d3, defs3, U, {project: p3});
+    assert.ok(live2.nets.find(n => n.name === "OTHER").shorted, "incremental edit touching ownerless region detects short");
+    assert.deepEqual(live2.shorts, C.inspectFull(d3, defs3, {project: p3}).shorts);
+  }
 }
 
 // 4. Per-pour thermal relief DRC (rules.js + drc-online.js)
@@ -203,9 +216,20 @@ function twoPourProject() {
     const drcWith = R.drc(d, lib, rules, {types: ["unrouted"], project: q}).violations.map(v => v.title).sort();
     const drcWithout = R.drc(d, lib, rules, {types: ["unrouted"]}).violations.map(v => v.title).sort();
     assert.deepEqual(drcWithout, drcWith, label + ": DRC unrouted matches with and without project");
+    const drcDefault = R.drc(d, lib, undefined, {types: ["unrouted"]}).violations.map(v => v.title).sort();
+    assert.deepEqual(drcDefault, drcWith, label + ": DRC with default rules without project keeps current pours");
+    // Tampering with stored copper contours must still invalidate in detached mode.
+    const tampered = JSON.parse(JSON.stringify(p)), td = tampered.documents.find(x => x.kind === "pcb");
+    const pb = td.pcbDrawing.pours.find(r => r.polygon === "pourB");
+    if (pb) pb.net = "TAMPERED";
+    assert.equal(P.inspectCopper(td, lib, {}).owners.pourB, "stale", label + ": contour tamper detected without project");
   };
   checkBare(project, "in-memory");
   checkBare(Native.nativeRoundTrip(project), "after format-2 round-trip");
+  // Cached array identity in partial display mode for WebGL2 gesture reuse.
+  const rep = P.inspectCopper(doc, defs, {project});
+  assert.equal(WaffleCopper.currentRegions(rep), WaffleCopper.currentRegions(rep), "currentRegions caches partial list per report");
+  assert.equal(P.displayPours(doc, defs), P.displayPours(doc, defs), "displayPours preserves list identity in partial state");
 }
 
 // 6. Problems check layers invalidate when a derived pour refill advances v.pours
