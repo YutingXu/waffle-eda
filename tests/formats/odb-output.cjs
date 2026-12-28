@@ -376,6 +376,17 @@ function clearAndSplitCutouts() {
     const lit = ([x, y]) => rasterize(shapes, {x0:x-.005, y0:-y-.005, w:1, h:1, s:.01})[0];
     assert.deepEqual([lit([8, 8]), lit([11, 8]), lit([14, 8])], [0, 1, 1], format + " contourless clear protruding hole");
   }
+  // Curved polarity:"clear" region whose holeContours include an empty degenerate ring alongside a valid square hole:
+  // profile() drops the empty ring and retains the arc edges; ODB++ must not crash and must preserve the curved clear + hole.
+  const curvedClear = disk(10, 8, 4), validHole = lines(rect(9, 7, 11, 9));
+  directModel.layers.get("Top").splice(1, 1, {t:"region", polarity:"clear", points:S.flattenContour(curvedClear),
+    contour:curvedClear, holes:[rect(9, 7, 11, 9)], holeContours:[[], validHole]});
+  const curvedOdb = R.read(G.WaffleODB.build(directProject, directBoard, directOpts).bytes);
+  const curvedTop = curvedOdb.steps.get("pcb").layers.get("top");
+  const litCurved = ([x, y]) => rasterize(curvedTop.shapes, {x0:x-.005, y0:-y-.005, w:1, h:1, s:.01})[0];
+  assert.deepEqual([litCurved([10, 8]), litCurved([12.5, 8]), litCurved([14.5, 8])], [1, 0, 1],
+    "curved clear with empty hole contour keeps valid hole and curved clearing");
+  assert.match(curvedOdb.entries.get("steps/pcb/layers/top/features"), /\nOC /, "curved clear retains native ODB++ arc records");
 }
 // Overlapping pours of a net, each with a hole over the other's copper: verify() compares both films.
 function overlappingPours() {

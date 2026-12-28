@@ -436,11 +436,11 @@ globalThis.WaffleODB = (() => {
     const quantized=points=>points.map(xy.raw).filter((p,i,all)=>!i||!same(p,all[i-1]));
     if (polarity==="N") {
       const holes=f.holeContours||f.holes;
-      const islands=holes?.length ? G.WaffleGeometryMaterial.profile(f.contour||f.points,holes)
-        .map(({outer,holes:inner})=>({outer:outer.map(e=>e.a),holes:inner.map(h=>h.map(e=>e.a))}))
-        : [{outer:f.points,holes:[]}];
-      for (const {outer,holes:inner} of islands)
-        surface(t,simple(quantized(outer),"I"),inner.map(h=>simple(quantized(h),"H")),polarity);
+      const ringOf=(loop,type)=>loop.some(e=>e.kind==="arc") ? contour(loop,xy.raw,type) : simple(quantized(loop.map(e=>e.a)),type);
+      if (holes?.length) {
+        for (const {outer,holes:inner} of G.WaffleGeometryMaterial.profile(f.contour||f.points,holes))
+          surface(t,ringOf(outer,"I"),inner.map(h=>ringOf(h,"H")),polarity);
+      } else surface(t,simple(quantized(f.points),"I"),[],polarity);
       return;
     }
     const outer=quantized(f.points);
