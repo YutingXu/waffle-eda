@@ -1,13 +1,4 @@
 {
   "comment": "Faults that main has today, found by tests/pcb/copper-truth.cjs. says is a whole regular expression over a failure's text: keep it as narrow as the fault, for it hides what it matches. board, {scene: its choices}, is a small board that shows the fault, and way how relation 5 says it again; an entry without one is shown by a public board. A failure that no entry covers fails the suite, and so does an entry whose board no longer fails: take it out when the fault is fixed.",
-  "faults": [
-    {"id": "altium-net", "relation": 4, "consumer": "Altium export", "says": "loses the net of a region without a pour that nothing else is on", "fault": "a net only copper without a pour is on is not written, and the copper loses it without a note", "board": {"joined by a region": []}},
-    {"id": "IO-8", "relation": 4, "consumer": "design comparison", "says": "does not call shelving the pour that joins a net an open", "fault": "shelving the pour that joins a net is not listed as an open", "board": {"joined by a pour": ["Top", "direct"]}},
-    {"id": "AE-1", "relation": 4, "consumer": "drop analysis|signal integrity|temperature map", "says": "changes when a pour that filled to nothing is taken away", "fault": "a pour that filled to nothing is analysed as solid copper", "board": {"emptied": []}},
-    {"id": "AE-2", "relation": 4, "consumer": "drop analysis|temperature map", "says": "changes when a pour that needs a fill is filled", "fault": "an analysis reads old copper without saying so", "board": {"edited after the fill": ["its net cleared", true]}},
-    {"id": "AE-3", "relation": 4, "consumer": "current capacity", "says": "changes when a shelved pour(, the only one,)? is taken away", "fault": "any polygon, even shelved, counts as a plane that spreads heat", "board": {"shelved": [false]}},
-    {"id": "AE-4", "relation": 4, "consumer": "signal integrity", "says": "changes when a pour of no net is taken away", "fault": "copper of no net is taken as a return path", "board": {"patch of no net": [], "plane": [false]}},
-    {"id": "AE-5", "relation": 4, "consumer": "signal integrity", "says": "changes when a cutout on every layer is written on the plane's own", "fault": "a cutout on all layers is not cut from a Plane layer", "board": {"plane": [false]}},
-    {"id": "AE-7", "relation": 4, "consumer": "via stubs", "says": "changes when a pour that filled to nothing is taken away", "fault": "the stub report reads polygon outlines, not poured copper", "board": {"emptied": []}}
-  ]
+  "faults": []
 }

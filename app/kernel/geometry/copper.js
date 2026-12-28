@@ -220,6 +220,39 @@ globalThis.WaffleCopper = (() => {
     return doc.items?.some(differs) ? {...doc, items: doc.items.map(item => differs(item) ? {...item, copperBasis: bases.get(item.id)} : item)} : doc;
   }
 
-  return Object.freeze({provide, provider, inspect, regionCurrent, currentRegions, priorBases, asSaved, savedAs, isDerived, markKey, unverified, setUnverified, part, read, regions, evaluated, isArtwork, planeLayers, replace, drop, certified, savedByEngine});
+  // Summary of copper currency for analyses and DFM checks: flags stale pours (named) or unverified state.
+  function currencyNote(doc, defs, options) {
+    const rep = inspect(doc, defs, options);
+    const filter = options?.filter;
+    if (rep.state === "stale") {
+      const rawStale = rep.owners ? rep.stale.filter(id => rep.owners[id] === "stale") : rep.stale;
+      const stale = filter ? rawStale.filter(id => filter(id, null)) : rawStale;
+      if (stale.length) {
+        const byId = new Map((doc?.items || NONE).map(i => [i.id, i]));
+        const names = stale.slice(0, 6).map(id => { const p = byId.get(id); return p ? (p.name || p.net || p.id) + (p.layer ? " (" + p.layer + ")" : "") : id; });
+        const more = stale.length > 6 ? " and " + (stale.length - 6) + " more" : "";
+        return {unverified: true, stale, note: "Poured copper is out of date (" + names.join(", ") + more + "); repour to verify.", report: rep};
+      }
+      if (rep.source && (!filter || rep.regions.some(r => filter(r.polygon ?? null, r)))) {
+        return {unverified: true, stale: NONE, note: "Imported poured copper is out of date; repour to verify.", report: rep};
+      }
+      return {unverified: false, stale: NONE, note: null, report: rep};
+    }
+    if (rep.state === "unknown" || rep.state === "pending") {
+      const evals = evaluated(doc);
+      const hasCopper = rep.regions.some(r => r.polygon != null || rep.source || rep.reason === "source-fill" || rep.reason === "source-adoption")
+        || (doc?.items || NONE).some(i => i.kind === "polygon" && !i.cutout && !i.shelved && evals.has(i.id));
+      if (hasCopper) {
+        const note = rep.reason === "provider"
+          ? "Poured copper currency could not be verified (the pour engine is not loaded)."
+          : rep.state === "pending"
+            ? "Poured copper currency is still being verified."
+            : "Poured copper currency could not be verified; repour to verify.";
+        return {unverified: true, stale: NONE, note, report: rep};
+      }
+    }
+    return {unverified: false, stale: NONE, note: null, report: rep};
+  }
+  return Object.freeze({provide, provider, inspect, regionCurrent, currentRegions, currencyNote, priorBases, asSaved, savedAs, isDerived, markKey, unverified, setUnverified, part, read, regions, evaluated, isArtwork, planeLayers, replace, drop, certified, savedByEngine});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleCopper;
