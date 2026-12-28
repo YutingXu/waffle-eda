@@ -162,6 +162,7 @@ async function fields(page, session, scope) {
         leftBorder:visualBorder, valueEnd, direction:style.direction, unitNumber:number && !boxed && !!node.parentElement.querySelector(".ui-field-unit,[data-field-unit]"),
         stepper:Boolean(stepper), pager, touch:matchMedia("(any-pointer:coarse)").matches,
         libraryFrame:!!node.closest(frame),
+        cell:(cell => cell && {x:cell.getBoundingClientRect().left, height:cell.clientHeight})(node.closest(".ui-sheet-grid tbody td")),
         search, palette, valueWidth:native ? box.width - ["Left", "Right"].reduce((sum, side) =>
           sum + parseFloat(style[`border${side}Width`]) + parseFloat(style[`padding${side}`]), 0) : null};
     });
@@ -215,6 +216,13 @@ function fieldResults(items) {
     if (item.pager) {
       metrics.push({kind:"pager field height", label:item.name, actual:item.height, expected:20});
       metrics.push({kind:"pager number centred", label:item.name, actual:item.text ? item.text.x + item.text.width / 2 : null, expected:item.x + item.width / 2});
+      continue;
+    }
+    // A field in a spreadsheet grid is its cell (shell/ui/spreadsheet.css): as tall as the row, its text 8 px from the
+    // cell's edge, on the column head's text.
+    if (item.cell) {
+      metrics.push({kind:"grid field height", label:item.name, actual:item.height, expected:item.cell.height});
+      metrics.push({kind:"grid field text inset", label:item.name, actual:item.text?.x - item.cell.x, expected:8});
       continue;
     }
     // On touch a stepper in a library frame (builder dialog, K.popover, tool surface) paints at 28 px and its −/+ are
@@ -625,7 +633,7 @@ function measureParts(root) {
   const visible = node => node.getClientRects().length && getComputedStyle(node).visibility === "visible" && node.getBoundingClientRect().height > 0 &&
     !/absolute|fixed/.test(getComputedStyle(node).position);
   const row = ".ui-prop-row,.ui-field-row,.ui-settings-row,.ui-checkbox-row,.ui-radio-row,label", words = "p,small,hr,.ui-prop-help,.ui-prop-error,.ui-section-note",
-    head = ".ui-section-head,.ui-section-title,summary,h2,h3", other = "button,a,span,.ui-section-foot,.ui-dialog-actions,.ui-dialog-head";
+    head = ".ui-section-head,.ui-section-title,summary,h2,h3", other = "button,a,span:not(.ui-field-measure),.ui-section-foot,.ui-dialog-actions,.ui-dialog-head";
   const result = [], bodies = [...root.querySelectorAll(".ui-split-dialog > .ui-dialog-body")], plain = root.matches(".shell-dialog:not(.ui-split-dialog)") ? [root] : [];
   for (const [list, sections] of [[[...plain, ...bodies], false], [[...root.querySelectorAll(".ui-section")], true]]) for (const box of list) {
     if (getComputedStyle(box).display !== "block" && sections) continue;   // a feature's own grid of parts
