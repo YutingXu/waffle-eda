@@ -107,7 +107,11 @@ globalThis.WaffleCalculationSheet = (() => {
       text.textContent = (doc.name || "Sheet") + " · " + item.ref + " · current Value " + before;
       preview.textContent = accepted.result.display === value ? value : accepted.result.display + "  (" + value + ")";
     };
-    const review = stale => {refresh.button.hidden = !stale; apply.button.disabled = stale;};
+    const review = stale => {
+      refresh.button.hidden = !stale;
+      if (stale && apply.button.matches(":focus")) refresh.button.focus();
+      apply.button.disabled = stale;
+    };
     const snap = K.select(["Use calculated value","E3","E6","E12","E24","E48","E96","E192"],{label:"Preferred value",onChange:async series => {
       const id = ++serial; apply.button.disabled = true;
       if (!snap.selectedIndex) {accepted = answer; update(); apply.button.disabled = false; say(""); return;}
@@ -143,7 +147,7 @@ globalThis.WaffleCalculationSheet = (() => {
         answer = accepted = next; context = refreshed; doc = t.doc; project = t.project;
         ({item,field} = t.selected); before = item.value; snap.selectedIndex = 0;
         dlg.update({title:"Apply calculation to " + item.ref});
-        update(); say("Review the updated value before applying."); review(false); apply.button.focus();
+        update(); say("Review the updated value before applying."); review(false);
       } catch (e) {if (dlg.open && id === serial) say(e.message,"danger");}
       return false;
     }};

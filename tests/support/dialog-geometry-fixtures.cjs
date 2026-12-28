@@ -212,6 +212,7 @@ function cases(page) {
       async open() {
         await repeatedChannels();
         await runLoaded("room-replicate");
+        await run("room-replicate"); // A second command while the first loads opens no second window.
         await dialog("Copy room formats").getByRole("combobox", {name:"Reference room", exact:true}).waitFor();
       },
       finish:demo,
@@ -225,6 +226,31 @@ function cases(page) {
         await page.evaluate(() => { WaffleBlocks.canvasClick([-100, -100]); WaffleBlocks.canvasClick([100, 100]); });
         await dialog("Save layout block").getByRole("textbox").waitFor();
       },
+    },
+    {
+      // The list of nets is long: the refusal shows where the window stands, at the button that was pressed.
+      name:"Place a layout block with two nets on one",
+      async open() {
+        await select("pcb");
+        await page.evaluate(async () => {
+          const B = await WaffleLazy.need("WaffleBlocks"), host = WaffleNavHost, board = host.doc();
+          const via = board.items.find(item => item.kind === "via") ?? {kind:"via", diameter:.6, drill:.3, fromLayer:"Top", toLayer:"Bottom"};
+          host.edit(() => { for (let n = 0; n < 36; n++) board.items.push({...structuredClone(via), id:Waffle.id(), net:"N" + n, x:500 + n * 2, y:500}); });
+          const block = B.capture(board, host.defs(), [490, 490], [600, 510], "Many nets");
+          host.edit(() => { host.project().layoutBlocks = [{...block, id:Waffle.id()}]; });
+        });
+        await runLoaded("blocks");
+        await dialog("Layout blocks").getByText("Many nets", {exact:true}).hover();
+        await dialog("Layout blocks").getByRole("button", {name:"Place", exact:true}).click();
+        const target = dialog("Place Many nets");
+        await target.locator("details > summary").click();
+        const nets = target.getByRole("combobox", {name:/^Connect /});
+        for (const at of [34, 35]) await nets.nth(at).selectOption("N1");
+        await nets.last().scrollIntoViewIfNeeded();
+        await target.getByRole("button", {name:"Choose position", exact:true}).click();
+        await assertRead(target.locator(".ui-notice"), "Choose position");
+      },
+      finish:demo,
     },
     {
       name:"Describe an assembly variant",

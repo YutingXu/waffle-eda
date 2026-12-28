@@ -234,6 +234,7 @@ globalThis.WaffleBlocks = (() => {
         if(new Set(mapping.values()).size!==mapping.size){
           shared.hidden=false;
           shared.replaceChildren(K.notice({tone:"danger",live:true,text:"Two block nets point at the same board net. Choose a different destination for each net, or leave one as a new isolated net."}));
+          shared.scrollIntoView({block:"nearest"});
           return false;
         }
         void start();

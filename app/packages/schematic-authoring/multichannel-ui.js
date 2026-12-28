@@ -175,7 +175,7 @@ globalThis.WaffleMultichannelUI = (() => {
       try {return replicatePlan(h.project(), board.id, h.defs(), o);} catch (e) {notify({tone:"danger", text:e.message}); return null;}
     }
     targets();
-    WaffleShell.dialog({title:"Copy room formats", frame:"banded", labelWidth:120, initialFocus:reference,
+    return WaffleShell.dialog({title:"Copy room formats", frame:"banded", labelWidth:120, initialFocus:reference,
       body:[K.propRow("Reference room", reference), K.section("Apply to", {}, applyTo),
         K.section("Copy", {}, ...[placement, routing, replace, locked, shape].map(o => o.row)), report],
       actions:[
@@ -189,10 +189,19 @@ globalThis.WaffleMultichannelUI = (() => {
           return false;
         }}]});
   }
-  const ACTIONS = {"multichannel":() => openManager(), "mc-sync":() => syncCommand(), "room-replicate":() => openReplicate()};
+  // A window waits for the library: a second command meanwhile, or while it is open, opens no second one.
+  const single = open => {
+    let opening = false, shown = null;
+    return async () => {
+      if (opening || shown?.open) return;
+      opening = true;
+      try {shown = await open();} catch (e) {HOST.info(e.message);} finally {opening = false;}
+    };
+  };
+  const ACTIONS = {"multichannel":single(openManager), "mc-sync":syncCommand, "room-replicate":single(openReplicate)};
   function install(host) {
     HOST = host;
-    for (const [a, f] of Object.entries(ACTIONS)) host.registerAction(a, () => {try {f();} catch (e) {host.info(e.message);}});
+    for (const [a, f] of Object.entries(ACTIONS)) host.registerAction(a, () => {f();});
   }
   const boot = () => globalThis.WaffleNavCommon?.ready?.(install);
   if (globalThis.WaffleNavCommon) boot(); else if (globalThis.document?.addEventListener) document.addEventListener("DOMContentLoaded", boot, {once:true});
