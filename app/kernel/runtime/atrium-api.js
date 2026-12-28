@@ -946,6 +946,7 @@ globalThis.WaffleAPI = (() => {
     const drafts = new Map();
     const DRAFT = Symbol(), MAX_DRAFT_BYTES = 8 * 1024 * 1024;
     let draftBytes = 0;
+    let said = null; // what followed the last edit, as the host tells it
     function runEdit(label, fn, touched, scope, planned) {
       const previous = group && group.revision === host.revision?.() && host.revision ? group.checkpoint : null;
       let ran = false;
@@ -955,6 +956,7 @@ globalThis.WaffleAPI = (() => {
       ownSince();
       const result = legacy ? host.amend(run, label, touched, scope) : host.edit(run, label, touched, {...scope, previous, planned, sending: ownSince});
       if (!ran || result === false) return false;
+      said = result?.notes?.length ? result.notes : null;
       const moved = alone => {
         ownEdits = {gen: (ownEdits?.gen ?? 0) + 1, unchanged: capture({document: false})};
         if (!alone) foreignAt = ownEdits.gen;
@@ -1035,7 +1037,7 @@ globalThis.WaffleAPI = (() => {
             propose && !permission["propose:edits"]) return {applied: 0, revoked: true};
         return null;
       };
-      return then(P.ready(proposal), () => atRest(() => {
+      return then(P.ready(proposal, project()), () => atRest(() => {
         const denied = ready();
         if (denied) return denied;
         const direct = !review && write === true;
@@ -1062,6 +1064,7 @@ globalThis.WaffleAPI = (() => {
           const denied = ready();
           if (denied) return denied;
           const select = Array.isArray(choice) ? choice : null;
+          said = null;
           const count = P.applyChecked(project(), proposal, {select, validate:A.validate, trial:false,
             edit:(fn, _, touched, scope) => runEdit(label, fn, touched, scope, !!valid)});
           if (count) host.info?.(label + " · " + count + " change" + (count === 1 ? "" : "s"));
@@ -1071,7 +1074,7 @@ globalThis.WaffleAPI = (() => {
             if (answer.unknown) return {applied: null, unknown: true, error: answer.error};
             const structural = select && proposal.ops.some(o => o.target === "item" && o.op !== "set");
             const chosen = structural && select.map(n => proposal.ops[n]).filter(o => o?.target === "item");
-            return {applied: count, ...(answer.error ? {error: answer.error} : {}), ...(chosen ? {added: chosen.filter(o => o.op === "add").map(o => o.value.id), removed: chosen.filter(o => o.op === "remove").length} : {})};
+            return {applied: count, ...(said ? {notes: said} : {}), ...(answer.error ? {error: answer.error} : {}), ...(chosen ? {added: chosen.filter(o => o.op === "add").map(o => o.value.id), removed: chosen.filter(o => o.op === "remove").length} : {})};
           };
           return count && arriving ? arriving.then(report) : report(count);
         };
@@ -1968,44 +1971,37 @@ globalThis.WaffleAPI = (() => {
     const A = globalThis.Waffle;
     let p = A.validate(typeof project === "string" ? JSON.parse(project) : project), rev = 0, selection = [...(options.selection || [])];
     let current = (options.documentId ? documentById(p, options.documentId) : p.documents.find(d => d.kind === "pcb") || p.documents[0]).id;
-    const steps = [];
+    const steps = [], notes = []; // notes: what followed the edits, for the agent that made them
     let readOnly = false; // an edit was refused because the open revision is read-only
-    // As the editor commits an edit: whole, or not at all on an error or (false, with the reason) for a locked object or
-    // a locked revision.
-    // Taking an edit back keeps the project object, as the editor's does, so work bound to the project stays bound.
-    function restore(before) {
-      for (const key of Object.keys(p)) delete p[key];
-      Object.assign(p, JSON.parse(before));
-    }
-    function step(fn, done) {
-      if (globalThis.WaffleRevisionRecord.blocked(p)) {
-        readOnly = true;
-        host.info(globalThis.WaffleRevisionRecord.message(p));
-        return false;
-      }
-      const before = JSON.stringify(p), held = A.locks.held(p);
+    // One commit as in the editor (WaffleCommit): whole, or not at all on an error or (false, with the reason) for a
+    // locked object or a locked revision.
+    const keeper = globalThis.WaffleHeadlessKeeper.inPlace(p, globalThis.WaffleProposal.changedDocuments);
+    function step(fn, touched, scope, done) {
       A.locks.begin();
-      try { fn(); } catch (e) {
-        restore(before);
-        if (!globalThis.WaffleRevisionRecord.refused(e)) throw e;
-        host.info(e.message);
+      let was;
+      const made = globalThis.WaffleCommit.run(keeper, fn, {touched, record(_, work) { ({was} = work.state); }, doc: documentById(p, current), documents: scope?.documents?.length ? scope.documents : [current],
+        scoped: !!scope, items: scope?.items});
+      if (made.refused) {
+        if (made.refused.code === "revision") readOnly = true;
+        host.info(made.refused.reason);
         return false;
       }
-      const locked = A.locks.refused(A.locks.changes(held, p));
-      if (locked.length) { restore(before); host.info(A.locks.message(locked)); return false; }
       rev++; done();
+      const told = globalThis.WaffleHeadlessKeeper.notes(was, made);
+      notes.push(...told);
+      return {notes: told};
     }
     const host = {
       project: () => p, documentId: () => current, revision: () => rev, selection: () => selection,
       select: ids => { selection = [...ids]; },
       activate: id => { current = id; },
-      edit: (fn, label = "Edit") => step(fn, () => steps.push(label)),
-      amend: (fn, label = "Edit") => step(fn, () => { steps[steps.length - 1] += " + " + label; }),
+      edit: (fn, label = "Edit", touched, scope) => step(fn, touched, scope, () => steps.push(label)),
+      amend: (fn, label = "Edit", touched, scope) => step(fn, touched, scope, () => { steps[steps.length - 1] += " + " + label; }),
       info: options.info || (() => {}),
       units: () => p.units
     };
     const made = create(host, options);
-    return {...made, host, steps, get project() { return p; }, get readOnly() { return readOnly; }};
+    return {...made, host, steps, notes, get project() { return p; }, get readOnly() { return readOnly; }};
   }
 
   // Documentation table: what each method needs. Used by README, MCP and tests.

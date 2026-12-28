@@ -548,7 +548,7 @@ globalThis.WaffleSupportPlace = (() => {
     const prop = propose(p, board, {set: a.set || "support", kinds: a.kinds, ids, scope: a.scope, side: a.side, termination: a.termination, connectors: a.connectors,
       maxDistance: a.max_distance_mm, gap: a.gap_mm});
     let applied = {moved: 0, vias: 0};
-    if (!planOnly && prop.moves.length) { applied = apply(p, board, prop, {vias: !!a.vias}); if (applied.moved) h.settled(p, board); }
+    if (!planOnly && prop.moves.length) { applied = apply(p, board, prop, {vias: !!a.vias}); if (applied.moved) h.touched(); }
     return {document_id: board.id, mode: planOnly ? "plan" : a.mode || "proposal", moved: applied.moved, vias: applied.vias, ...summary(prop)};
   }
 

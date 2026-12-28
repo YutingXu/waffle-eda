@@ -413,7 +413,7 @@ function mcp() {
 // A script or an extension pours a copy of the project: its rules are read as the editor reads them, and what a rule
 // stopped is in the report.
 async function extensions() {
-  for (const m of ["ipc2152", "calculators", "plane-planner", "autoplace", "atrium-api"]) require(appFile(m + ".js"));
+  for (const m of ["ipc2152", "calculators", "plane-planner", "autoplace", "board-edit", "commit", "headless-keeper", "atrium-api"]) require(appFile(m + ".js"));
   const open = c => WaffleAPI.headless(clone(c.project), {extension: {id: "script", permissions: {...WaffleAPI.SCRIPT_PERMISSIONS}}});
   const at = h => ({project: h.project, doc: h.project.documents[0], defs: defsOf(h.project)});
   const good = open(board()), poured = await good.api.pour({doc: "board"});
@@ -437,7 +437,7 @@ async function extensions() {
   // The compiler of the rules' scopes is loaded first.
   for (const [command, layer] of [["pour", "Top"], ["planes", "Bottom"]]) {
     const query = globalThis.WaffleDesignQuery, h = open(supplied(board())), asked = [];
-    globalThis.WaffleDesignQuery = undefined; globalThis.WaffleLazy = {needsRuleQuery: () => true, need: async name => { asked.push(name); globalThis.WaffleDesignQuery = query; }};
+    globalThis.WaffleDesignQuery = undefined; globalThis.WaffleLazy = {needsRuleQuery: () => true, forContent: () => null, need: async name => { asked.push(name); globalThis.WaffleDesignQuery = query; }};
     try { await h.api[command]({doc: "board"}); } finally { globalThis.WaffleDesignQuery = query; delete globalThis.WaffleLazy; }
     assert.deepEqual(asked, ["WaffleDesignQuery"], command); assert.ok(WaffleCopper.regions(at(h).doc).some(r => r.layer === layer), command);
   }

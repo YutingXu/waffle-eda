@@ -26,6 +26,7 @@ require("../support/async-suite.cjs")(async () => {
   const peer = globalThis.WaffleCollabCRDT.create({replica: "recipient", snapshot: Live.session().r.snapshot()});
 
   let replaced = 0;
+  const open = H.project(), steps = H.undoSteps().history.length;
   H.on("replace", () => replaced++);
   const first = H.currentId(), before = H.project().documents.length;
   // A view, a hidden layer and a message to keep.
@@ -58,5 +59,10 @@ require("../support/async-suite.cjs")(async () => {
   assert.ok(Live.active(), "still live after switching back");
 
   Live.leave(true);
+  // One edit of the open project (WaffleCommit), which one Undo takes back.
+  assert.equal(H.project(), open, "the open project is the same one");
+  assert.equal(H.undoSteps().history.length, steps + 1);
+  H.act("undo");
+  assert.deepEqual([H.project() === open, H.project().documents.length], [true, before]);
   console.log("Passed Add Existing to Project in a live session: no replace, session kept, views, hidden layers and messages kept.");
 }, {exit: true});

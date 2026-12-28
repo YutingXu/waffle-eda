@@ -152,7 +152,7 @@ globalThis.WaffleTouchPrecision = (() => {
           copy = WaffleEditSelection.capture(doc, h.defs(), ids, false, project.blobs);
           if (!copy) return;
           const prepare = () => { plan = WaffleEditSelection.prepare(project, doc, copy, h.defs()); };
-          const pending = WaffleEditSelection.demand(copy);
+          const pending = WaffleEditSelection.demand(copy, project);
           if (pending) pending.then(() => {
             if (!requested()) return;
             prepare();

@@ -224,6 +224,7 @@ const ALLOW = {
   "packages/calculations/calculation-sheet.js|identity|commit": "every caller asks just before commit(): Insert and Apply value through WaffleCalculationActions.target(), which refuses an answer computed at another revision, and the calculation editor's save through check(), which compares host.revision() with the revision it opened at",
   "packages/editor-tools/drop-editor.js|wait|prepareModel": "the edit runs inside editPlan, after the drop receiver's commit() re-checks live(): the project, document and revision the drop started on",
   "packages/editor-tools/drop-editor.js|wait|import-table": "the edit runs inside editPlan, after the drop receiver's commit() re-checks live(): the project, document and revision the drop started on",
+  "shell/workbench/editor.js|wait|adopt": "the reader calls it (design-reader.js open) in the task where unchanged() held: the project and revision the import was planned on",
   "shell/workbench/workspace-tools.js|identity|applyOps": "applyOps' one caller (macros-ui.js run) checks its WaffleProjectSession capture, with the revision, in the same task just before",
 };
 const found = new Map(), all = new Map(), allowed = new Set();

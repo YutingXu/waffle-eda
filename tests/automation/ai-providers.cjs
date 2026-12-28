@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 for (const file of ["model","parts","spatial","altium-rules","rules","connectivity","zip","keymap",
-  "uuid-v7","link-record","proposal","atrium-api","extension-host-worker","extensions","butter","butter-ai"]) require(require("../support/app-source-paths.cjs").appFile(file + ".js"));
+  "uuid-v7","link-record","proposal","commit", "headless-keeper", "atrium-api","extension-host-worker","extensions","butter","butter-ai"]) require(require("../support/app-source-paths.cjs").appFile(file + ".js"));
 require("../../app/extensions/manifests.js");
 const {realmWorker,realms} = require("../extensions/extension-realm.js");
 const X = WaffleExtensions, AI = WaffleAIProviders;

@@ -4,6 +4,7 @@
 // connectivity are the ones of the layer's own key. A file that names its layers so opens unchanged, and what was
 // signed over those names (stored copper, waivers, a release) still holds.
 const assert = require("node:assert/strict");
+const WaffleCommandsHeadless = require("../support/command-host.cjs");
 const path = require("node:path"), app = path.join(__dirname, "../../app");
 const {appFile, appFileFrom} = require("../support/app-source-paths.cjs");
 globalThis.performance ??= {now: () => Date.now()};
@@ -13,7 +14,7 @@ require(path.join(app, "translator-worker-modules.js"));
 for (const name of WaffleTranslatorWorkerModules["polygon-pour"]) require(appFileFrom(app, name));
 for (const name of ["format-2-closure", "import-sidecars", "project-archive", "browser-project", "folder-project-engine", "folder-project", "parts", "spatial", "undo-store",
   "sch-objects", "wire-edit", "edit-selection", "sch-place", "pcb-edit", "zip", "vectorize", "pcb-text-rich", "pcb-text", "bom", "fab-outputs", "connectivity", "drc",
-  "waivers", "drc-waivers", "legacy-command-contract", "variants", "output-jobs", "release", "proposal", "atrium-api", "commands-headless", "collab-crdt", "library-store", "library-panel", "signals", "path-record", "pdf", "sch-appearance", "canvas", "print", "gerber-parse", "kicad-records",
+  "waivers", "drc-waivers", "legacy-command-contract", "variants", "output-jobs", "release", "proposal", "commit", "headless-keeper", "atrium-api", "commands-headless", "collab-crdt", "library-store", "library-panel", "signals", "path-record", "pdf", "sch-appearance", "canvas", "print", "gerber-parse", "kicad-records",
   "altium-records", "altium-export", "altium-library-export", "altium-tools", "query-exchange", "query", "net-intent", "impedance",
   "layer-sets", "saved-views", "rule-sets", "generic-definitions", "generic-parts", "connector-gen", "diff", "merge3", "revision-review", "placement", "sexpr", "import-easyeda-log", "import-easyeda", "import-eagle", "export-eagle", "mcad-xml", "mcad", "mcad-idx"]) require(appFile(name + ".js"));
 const F = WaffleFormat2, M = WaffleFormat2Model, A = Waffle, L = WaffleLayers, P = WafflePolygonPour, copy = v => JSON.parse(JSON.stringify(v));

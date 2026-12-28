@@ -866,7 +866,7 @@ globalThis.WaffleAutoplace = (() => {
     const chosen = Math.min(a.alternative ?? 0, r.alternatives.length - 1);
     if (a.alternative != null && a.alternative >= r.alternatives.length) fail("alternative " + a.alternative + " does not exist (" + r.alternatives.length + " computed).");
     r.refOf = id => doc.items.find(i => i.id === id)?.ref;
-    if (!planOnly && r.alternatives[chosen]?.moves.length) { applyMoves(doc, p, r.alternatives[chosen].moves, defs); h.settled(p, doc); }
+    if (!planOnly && r.alternatives[chosen]?.moves.length) { applyMoves(doc, p, r.alternatives[chosen].moves, defs); h.touched(); }
     return {document_id: doc.id, mode: planOnly ? "plan" : a.mode || "proposal", ...summary(r, chosen, a)};
   }
 

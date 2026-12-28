@@ -1,6 +1,7 @@
 "use strict";
 // Assembly variants (app/packages/editor-tools/variants.js) and the outputs that follow them.
 const assert=require("node:assert/strict");
+const WaffleCommandsHeadless = require("../support/command-host.cjs");
 require("../../app/kernel/model/model.js");
 // Opening a project must not depend on having opened the assembly editor first.
 {
@@ -16,7 +17,7 @@ require("../../app/kernel/model/model.js");
   const stale = {...p, variants:[first]};
   Waffle.validate(stale);
   require("../../app/shell/commands-keymap/legacy-command-contract.js");
-  require("../../app/shell/commands-keymap/commands-headless.js");
+  require("../../app/kernel/transactions/proposal.js");require("../../app/kernel/transactions/commit.js");require("../../app/kernel/transactions/headless-keeper.js");require("../../app/shell/commands-keymap/commands-headless.js");
   assert.equal(WaffleCommandsHeadless.run(stale, "list_variants", {}).active, null);
   assert.equal(variants.current(stale), null, "a deleted active ID leaves the base design selected");
   assert.equal(variants.find(stale, second), null, "a stale object cannot select another variant by name");

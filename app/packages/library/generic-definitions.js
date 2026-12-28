@@ -5,16 +5,18 @@
 //
 //   WaffleGenericDefinitions.isGeneric(def) / digestOf(def) / customised(def)
 //   WaffleGenericDefinitions.removable(project, def)       -> a generic definition the rule may remove
-//   WaffleGenericDefinitions.before(project, journal)      -> before an edit (the journal reads the documents)
-//   WaffleGenericDefinitions.settle(project, touched, doc, journal)
+//   WaffleGenericDefinitions.before(project, journal)      -> before an edit: what settle() needs of the design as it was
+//   WaffleGenericDefinitions.settle(project, touched, doc, journal, was)
 //                                                          -> the definitions an edit left unused, removed
 //
 // A definition edited by hand (customised: its geometry no longer matches generic.digest) is the
 // person's own work and stays when its last part goes, as it stays when a part is regenerated (the
-// generator never regenerates over it); so does a definition a component family names. A project as
-// it is opened keeps every definition: only an edit removes one.
+// generator never regenerates over it); so does a definition a component family names. A definition and
+// the one its parts have on the other side of a board (mirrorOf, board-edit.js) are one: both stay while
+// either has a part, and leave together. A project as it is opened keeps every definition: only an edit
+// removes one.
 //
-// Loaded with the app (the editor settles every edit with it); generic-parts.js reads its helpers.
+// Loaded with the app and follows every edit (WaffleCommit); generic-parts.js reads its helpers.
 globalThis.WaffleGenericDefinitions = (() => {
   const obj = v => v !== null && typeof v === "object" && !Array.isArray(v);
   // ------------------------------------------------------------------ hashing (stable ids and digests)
@@ -69,11 +71,13 @@ globalThis.WaffleGenericDefinitions = (() => {
   }
   // Before an edit: the journal's reading of each document brought up to date with what it recorded, so
   // that inside the edit it answers as the documents were before it (it costs the objects changed since
-  // the last reading).
+  // the last reading). A host without a journal is told which generic definitions had parts.
   function before(project, journal) {
-    if (!journal?.recordedItems || !Array.isArray(project?.documents)) return;
+    if (!Array.isArray(project?.documents)) return;
+    if (!journal?.recordedItems) return project.library?.some(isGeneric) ? placed(project) : new Set();
     for (const d of project.documents) if (Array.isArray(d?.items)) journal.recordedItems(project, d);
   }
+  const placed = project => new Set(project.documents.flatMap(d => (d?.items || []).filter(i => i?.kind === "part").map(i => i.def)));
   // Inside an edit (the journal still holds the project as it was before it): the generic definitions
   // the edit took the last part from, removed from the library and returned. touched is the edit's
   // hint (journal.js); the definitions the named objects were placed with before the edit are the
@@ -81,8 +85,12 @@ globalThis.WaffleGenericDefinitions = (() => {
   // whether any part still uses one. An edit whose hint does not name its objects one by one takes the
   // definitions that had parts before it (the same index) and reads every placed part (what such an edit
   // costs the journal anyway). A definition no part used before the edit stays.
-  function settle(project, touched, doc, journal) {
-    if (!Array.isArray(project?.library) || !Array.isArray(project.documents) || !journal?.recordedItems || !journal.partsOf) return [];
+  function settle(project, touched, doc, journal, was) {
+    if (!Array.isArray(project?.library) || !Array.isArray(project.documents)) return [];
+    if (!journal?.recordedItems || !journal.partsOf) {
+      const now = was?.size ? placed(project) : null;
+      return now ? leave(project, new Set([...was].filter(id => !now.has(id)))) : [];
+    }
     const byDoc = named(project, touched, doc);
     if (byDoc && !byDoc.size) return [];
     let unused = null;
@@ -118,10 +126,26 @@ globalThis.WaffleGenericDefinitions = (() => {
       for (const d of project.documents) for (const i of d?.items || []) if (i?.kind === "part") had.delete(i.def);
       unused = had;
     }
-    if (!unused.size) return [];
-    const L = project.library, gone = [];
-    for (let k = L.length - 1; k >= 0; k--) if (unused.has(L[k]?.id) && removable(project, L[k])) gone.push(...L.splice(k, 1));
-    return gone.reverse();
+    return leave(project, unused);
   }
+  function leave(project, unused) {
+    if (!unused.size) return [];
+    const L = project.library, gone = new Set();
+    for (const id of unused) {
+      const def = L.find(d => d?.id === id), own = def?.mirrorOf ? L.find(d => d?.id === def.mirrorOf) : def;
+      if (!own || !removable(project, own)) continue;
+      const both = [own, ...L.filter(d => d?.mirrorOf === own.id)];
+      if (both.every(d => unused.has(d.id) || !used(project, d.id))) for (const d of both) gone.add(d);
+    }
+    for (let k = L.length - 1; k >= 0; k--) if (gone.has(L[k])) L.splice(k, 1);
+    return [...gone];
+  }
+  globalThis.WaffleCommit?.follower({id: "generic-definitions", title: "Generic parts", stage: "library", needs: ["WaffleGenericDefinitions"],
+    reads: (project, docs) => docs.some(d => d.items?.some(i => i.kind === "part")) && project.library.some(isGeneric),
+    before(work) { work.generics = before(work.project, work.journal); },
+    settle({project, touched, doc, journal, generics}) {
+      const did = settle(project, touched, doc, journal, generics);
+      return {did, ...(did.length ? {touched: [{library: did}]} : {})};
+    }});
   return Object.freeze({fnv, hash, canonical, digestOf, digestInKeys, isGeneric, customised, removable, before, settle});
 })();

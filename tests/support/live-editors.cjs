@@ -126,6 +126,7 @@ function editor(net, name, project, o = {}) {
     WafflePref: {get: (k, d) => prefs.has(k) ? prefs.get(k) : d, set: (k, v) => prefs.set(k, v)},
     WaffleCollabCursors: {create: () => ({refresh() {}, request() { counts.request++; }, sample() { counts.sample++; }, stop() {}}), waypoints: () => ({move() {}, reset() {}})},
     WaffleCollabObjectMotion: {create: () => ({change() {}, cancel() {}, localChange() {}, clear() {}, stop() {}}), limits: {items: 32, points: 2048}},
+    WaffleLazy: {forContent: async () => {}, forProject: async () => {}},
     WaffleCollabTransport: net.transport(name)
   });
   vm.runInContext(code["app/packages/collab-ui/collab-presence.js"], ctx, {filename: "app/packages/collab-ui/collab-presence.js"});

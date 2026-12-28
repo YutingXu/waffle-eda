@@ -54,7 +54,8 @@ async function session(browser, efficiency, body, init = () => {}) {
     await page.waitForFunction(() => globalThis.WaffleNavHost?.project?.());
     await page.evaluate(() => WaffleLazy.need(["WafflePCBEdit", "WaffleStackup", "WafflePastePlan", "WafflePCBDrawUI", "WaffleCanvasInput", "WaffleCamera", "WaffleAltiumKeys", "WaffleAltiumTools", "Waffle3D", "WaffleView3DEdit"]));
     // What the MCP server runs; the app itself does not load it.
-    for (const f of ["legacy-command-contract.js", "commands-headless.js"]) await page.addScriptTag({path: appFile(f)});
+    for (const f of ["headless-keeper.js", "legacy-command-contract.js", "commands-headless.js"]) await page.addScriptTag({path: appFile(f)});
+    await page.addScriptTag({content: "{const module = {};" + fs.readFileSync(path.join(__dirname, "../support/command-host.cjs"), "utf8") + "globalThis.testCommands = module.exports;}"});
     const frame = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => setTimeout(r, 0))));
     const key = async k => { await page.keyboard.press(k); await frame(); };
     const act = async a => { await page.evaluate(a => { WaffleNavHost.act(a); }, a); await frame(); };
@@ -140,7 +141,7 @@ async function sameAs2D({page, frame, key, act, state, open, open3D, at2, at3, s
     }
     const [flat, solid] = ran, names = ({items, status, steps, selection}) => ({items: plain(items).map(({id, def, ...i}) => i), status, steps, selection: selection.length});
     assert.deepEqual(names(solid), names(flat));
-    const locked = items.find(i => i.locked), command = () => page.evaluate(([name, o, ids]) => { const p = JSON.parse(JSON.stringify(WaffleNavHost.project())), d = p.documents.find(x => x.id === WaffleNavHost.doc().id); let error = ""; try { WaffleCommandsHeadless.run(p, name, {document_id: d.id, ids, ...o}); } catch (e) { error = e.message; } return {items: d.items, error}; }, [...mcp, selected]);
+    const locked = items.find(i => i.locked), command = () => page.evaluate(([name, o, ids]) => { const p = JSON.parse(JSON.stringify(WaffleNavHost.project())), d = p.documents.find(x => x.id === WaffleNavHost.doc().id); let error = ""; try { testCommands.run(p, name, {document_id: d.id, ids, ...o}); } catch (e) { error = e.message; } return {items: d.items, error}; }, [...mcp, selected]);
     if (locked) {
       // A locked part is no handle to drag the others by.
       const refused = board === "a union with a locked part" || by && locked.id === "a";
@@ -278,7 +279,7 @@ async function sameAs2D({page, frame, key, act, state, open, open3D, at2, at3, s
       assert.equal(await turned(() => key("Space")), other, "Space " + pitch);
       assert.equal(await turned(() => drag(true, [20, 20], MOVE, ["Space"])), other, "Space while dragging " + pitch);
       assert.equal(await turned(() => page.evaluate(() => { WaffleNavHost.executeKey("view3d-rotate", 30); })), 30, "typed " + pitch);
-      assert.equal(await page.evaluate(() => { const p = JSON.parse(JSON.stringify(WaffleNavHost.project())), d = p.documents.find(x => x.id === WaffleNavHost.doc().id), from = d.items[0].angle || 0; WaffleCommandsHeadless.run(p, "rotate", {document_id: d.id, ids: ["a"], angle: 90}); return (d.items[0].angle - from + 360) % 360; }), 90, "a program " + pitch);
+      assert.equal(await page.evaluate(() => { const p = JSON.parse(JSON.stringify(WaffleNavHost.project())), d = p.documents.find(x => x.id === WaffleNavHost.doc().id), from = d.items[0].angle || 0; testCommands.run(p, "rotate", {document_id: d.id, ids: ["a"], angle: 90}); return (d.items[0].angle - from + 360) % 360; }), 90, "a program " + pitch);
       for (const [action, x] of [["align-left", sign > 0 ? 20 : 40], ["align-right", sign > 0 ? 40 : 20]]) {
         await page.evaluate(() => WaffleLazy.need("WaffleGuides"));
         await open([via("a", 20, 12), via("b", 28, 20), via("c", 40, 28)], ["a", "b", "c"]); await open3D(); await turnView(yaw, pitch);

@@ -51,6 +51,12 @@ globalThis.WaffleProposal = (() => {
     return true;
   }
 
+  /** The documents that differ between two states of a design. */
+  function changedDocuments(was, now) {
+    const before = new Map(was.documents.map(d => [d.id, d]));
+    return now.documents.filter(d => !equal(before.get(d.id) ?? null, d));
+  }
+
   // ------------------------------------------------------------------ diff
   function fields(ops, base, x, y, path, depth, skip) {
     const keys = new Set(Object.keys(x));
@@ -527,10 +533,27 @@ globalThis.WaffleProposal = (() => {
   const revisionEdit = o => o?.op === "set" && o.target === "project" && ["id", "revision", "revisions", "revisionStore"].includes(o.path?.[0]);
   const revisionEdits = proposal => proposal.version === 1 ? [] : proposal.ops.filter(revisionEdit);
   const revisionStore = () => globalThis.WaffleRevisionStore || fail("The proposal changes the board revisions, which needs the revisions model.");
-  // Load what judges this proposal: a promise while the revision store it needs is loading, else undefined.
-  function ready(proposal) {
-    if (!globalThis.WaffleRevisionStore && Array.isArray(proposal?.ops) && proposal.ops.some(revisionEdit))
-      return globalThis.WaffleLazy.need("WaffleRevisionStore");
+  // The content a proposal brings into the project, as documents and definitions. A field it sets stands for its object.
+  function brought(project, ops) {
+    const documents = new Map(), library = [];
+    const on = id => { if (!documents.has(id)) documents.set(id, {kind: project.documents.find(d => d.id === id)?.kind, items: []}); return documents.get(id); };
+    for (const o of ops) {
+      const content = o.op === "add" ? o.value : o.op === "set" && o.path?.length === 1 ? {[o.path[0]]: o.after} : null;
+      if (!content) continue;
+      if (o.target === "item") on(o.document).items.push(content);
+      else if (o.target === "library") library.push({id: o.id, ...content});
+      else if (o.target === "document") { if (o.op === "add") documents.set(content.id, {...content, items: [...(content.items || [])]}); else Object.assign(on(o.id), content); }
+    }
+    return {documents: [...documents.values()], library};
+  }
+  // Load what judges this proposal and what follows it (WaffleCommit): a promise while any of it is loading, else
+  // undefined. (A host without the loader brings its code with the design.)
+  function ready(proposal, project) {
+    const loader = globalThis.WaffleLazy;
+    if (!loader || !Array.isArray(proposal?.ops)) return;
+    const code = [!globalThis.WaffleRevisionStore && proposal.ops.some(revisionEdit) && loader.need("WaffleRevisionStore"),
+      loader.forContent(project, brought(project, proposal.ops))].filter(Boolean);
+    if (code.length) return Promise.all(code);
   }
   // A proposal's write, under the revision lock: a refused one also leaves the stored chunks as they were (only a
   // revision edit adds any).
@@ -899,5 +922,5 @@ globalThis.WaffleProposal = (() => {
     return accepted === false ? 0 : count;
   }
 
-  return Object.freeze({diff, diffItemPairs, build, summarize, memberOwner, memberOwners, footprint, inspect, apply, inspectV1, applyChecked, applyReviewed, ready, revisionEdit, releasesAdded, editsRelease, guarded, prepare, stageSets, equal, CODE_FIELDS, V1_FIELDS});
+  return Object.freeze({diff, changedDocuments, diffItemPairs, build, summarize, memberOwner, memberOwners, footprint, inspect, apply, inspectV1, applyChecked, applyReviewed, ready, revisionEdit, releasesAdded, editsRelease, guarded, prepare, stageSets, equal, CODE_FIELDS, V1_FIELDS});
 })();

@@ -171,6 +171,7 @@ globalThis.WafflePlaceholderUI = (() => {
         d?.update({status: all.length ? "Choose a candidate to see how its pins map." : null});
         return;
       }
+      if (chosen.lib) WaffleLazy.forPart(project(), "schematic", chosen.def); // what follows it is there by Apply
       const m = current(), draw = el("div", null, "ui-cad-well ph-draw");
       draw.dataset.face = "paper";
       draw.innerHTML = mapSVG(ph, chosen.def, m);

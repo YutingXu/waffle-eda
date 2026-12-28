@@ -201,6 +201,9 @@ globalThis.WaffleFolderProjectUI = (() => {
       if (ctx.session() !== session || !current() || WaffleRevisionRecord.locked(session.project)) return false;
       // (The draft can hold a release.)
       // Undo takes the draft's work out again, and Redo puts it back (folder-drafts.js: what this window's own draft holds).
+      const rows = bundle.rows.filter(row => !row.deleted && row.kind !== "block"), owners = kind => rows.filter(row => (row.kind === "library") === kind).map(row => row.owner);
+      await WaffleLazy.forContent(session.project,{documents:owners(false),library:owners(true)});
+      if (ctx.session() !== session || !current()) return false;
       let installed = false, record, applied = true;
       (session.restoredDrafts ||= []).push((records,dir) => {
         if (installed) record ??= records.at(-1);
@@ -315,10 +318,12 @@ globalThis.WaffleFolderProjectUI = (() => {
     function prepareOwner(owner) {
       if (folder.standalone && owner.kind === "drawing" && !owner.drawing)
         return WaffleLazy.need("WaffleDrawing").then(drawing => { owner.drawing = drawing.normalize({}); });
-      if (owner.kind !== "pcb") return;
+      // What follows an edit of it. (While the folder opens, the whole project is asked about below.)
+      const follows = session && WaffleLazy.forContent(session.project,{documents:[owner]});
+      if (owner.kind !== "pcb") return follows;
       // What draws the board, and what an edit of it needs (its dimensions follow as it is installed).
-      const project = {documents:[owner]}, modules = globalThis.WaffleLazy?.boardRenderers(project);
-      return Promise.all([modules?.length && WaffleLazy.need(modules), ctx.host().prepareWorkbench?.(project,{starterView:false})]);
+      const project = {documents:[owner],library:[]}, modules = globalThis.WaffleLazy?.boardRenderers(project);
+      return Promise.all([follows, modules?.length && WaffleLazy.need(modules), ctx.host().prepareWorkbench?.(project,{starterView:false})]);
     }
     try {
       if (folder.status?.state === "conflict" && !await reviewJournal(folder,ctx)) {
@@ -348,7 +353,7 @@ globalThis.WaffleFolderProjectUI = (() => {
         prepareSidecars:async options => (await WaffleLazy.need("WaffleProjectArchiveUI")).sidecarPlan({host:ctx.host(),fileSession,...options})});
       if (expectedProjectId && session.project.id !== expectedProjectId) throw Error("The selected project does not match this link.");
       if (session.project.rules?.list?.length && !globalThis.WaffleDesignQueryRecord) await WaffleLazy.need("WaffleDesignQueryRecord");
-      await globalThis.WaffleLazy?.need?.(globalThis.WaffleLazy.validatorsFor(session.project));
+      await globalThis.WaffleLazy?.forProject(session.project);
       const editor = ctx.host(), edited = editor.authoredRevision?.();
       await editor.prepareWorkbench?.(session.project,{starterView:false});
       // A Save's reopen holds only what it saved: an edit made since stops it. Any other open asks again instead.
