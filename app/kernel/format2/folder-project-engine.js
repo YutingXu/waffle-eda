@@ -81,11 +81,13 @@ globalThis.WaffleFolderProjectEngine = (() => {
     const bytes = bytesOf(record);
     // A custom projection can derive references that have no corresponding on-disk property.
     const nativeDocument = isDoc(options.kind) && codec === globalThis.WaffleFormat2 && model === globalThis.WaffleFormat2Model;
-    let ownerLinks = true, file;
+    const nativeCodec = codec === globalThis.WaffleFormat2 && model === globalThis.WaffleFormat2Model;
+    let ownerLinks = !nativeDocument, file;
     try {
-      file = model.parse(bytes, nativeDocument ? {...options, onDecoded(header, body) {
-        ownerLinks = ownerReferenceKey.test(header) || ownerReferenceKey.test(body);
-      }} : options);
+      const parseOpts = nativeDocument ? {...options, release: true, onChunk(chunk) {
+        if (!ownerLinks && ownerReferenceKey.test(chunk)) ownerLinks = true;
+      }} : nativeCodec ? {...options, release: true} : options;
+      file = model.parse(bytes, parseOpts);
     } catch (error) {
       // The member's path travels with the error, so whoever reports it names the file.
       if (error && typeof error === "object" && !error.path) error.path = record.path;
@@ -565,8 +567,9 @@ globalThis.WaffleFolderProjectEngine = (() => {
           }
         }
         const base = {...current, sha256: hash};
+        codec.release(base.file);
         if (member.manifest) manifest = base;
-        else { codec.release(base.file); saved.set(id, base); }
+        else saved.set(id, base);
       }
       return true;
     }

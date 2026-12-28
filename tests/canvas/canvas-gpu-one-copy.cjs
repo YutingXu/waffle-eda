@@ -11,7 +11,7 @@ for (const m of ["model", "pcb-appearance"]) require(appFile(m + ".js"));
 const code = fs.readFileSync(path.join(__dirname, "../../app/shell/canvas-host/canvas-gpu.js"), "utf8"), sceneExport = "{render, damage, stats,";
 assert.ok(code.includes(sceneExport));
 const context = vm.createContext({Waffle, WaffleLayers, WafflePCBAppearance});
-vm.runInContext(code.replace(sceneExport, "{buffer, push, writeSlot, mark, kill, reorder, upload, trimBuffer, render, damage, stats,"), context);
+vm.runInContext(code.replace(sceneExport, "{buffer, push, writeSlot, mark, kill, reorder, upload, trimBuffer, fanOf, slabFanOf, freePourFan, cachePourAlternate, trimPourAlternates, render, damage, stats,"), context);
 const gpu = context.WaffleCanvasGPU;
 
 // Buffer objects as bytes, with the bounds and usage WebGL2 checks.
@@ -94,4 +94,89 @@ function run(kind, seed, steps) {
 }
 let frames = 0;
 for (const kind of ["seg", "blob", "tri"]) for (const seed of [1, 2, 3]) frames += run(kind, seed, 500);
-console.log("PASS a layer kept by the GPU alone holds what a kept copy would (" + frames + " frames)");
+
+// Empty buffers hold zero slots until first push, and net indices promote from Uint16 to Int32 above 65535.
+{
+  const b = gpu.buffer("tri");
+  assert.equal(b.cap, 0);
+  gpu.push(b, [1, 2, 0, 0], {id: "a"}, 42);
+  assert.equal(b.net.BYTES_PER_ELEMENT, 2);
+  assert.equal(b.net[0], 42);
+  gpu.push(b, [3, 4, 0, 0], {id: "b"}, 70000);
+  assert.equal(b.net.BYTES_PER_ELEMENT, 4);
+  assert.deepEqual([b.net[0], b.net[1]], [42, 70000]);
+}
+
+// Pour slab pooling packs many small/medium pours into shared 16-bit slabs while enforcing WebGL2's
+// ELEMENT_ARRAY_BUFFER target-separation rule and matching standalone fanOf vertex/index data exactly.
+{
+  const T = {ARRAY_BUFFER: 1, ELEMENT_ARRAY_BUFFER: 2, COPY_READ_BUFFER: 3, COPY_WRITE_BUFFER: 4,
+    FLOAT: 5, UNSIGNED_SHORT: 6, UNSIGNED_INT: 7, STATIC_DRAW: 8, DYNAMIC_DRAW: 9, STREAM_COPY: 10};
+  const bound = {}, liveBufs = new Set(), liveVaos = new Set();
+  const gl = {
+    ...T,
+    createBuffer: () => { const b = {data: null, kind: null}; liveBufs.add(b); return b; },
+    deleteBuffer: b => liveBufs.delete(b),
+    createVertexArray: () => { const v = {}; liveVaos.add(v); return v; },
+    deleteVertexArray: v => liveVaos.delete(v),
+    bindVertexArray() {}, enableVertexAttribArray() {}, vertexAttribPointer() {}, vertexAttribDivisor() {},
+    bindBuffer(target, b) {
+      if (b) {
+        const isElem = target === T.ELEMENT_ARRAY_BUFFER;
+        if (b.kind == null) b.kind = isElem ? "elem" : "array";
+        else assert.equal(b.kind, isElem ? "elem" : "array", "WebGL2 forbids binding ELEMENT_ARRAY_BUFFER to non-element targets");
+      }
+      bound[target] = b;
+    },
+    bufferData(target, value) {
+      const b = bound[target]; assert.ok(b && liveBufs.has(b));
+      b.data = typeof value === "number" ? new Uint8Array(value) : new Uint8Array(value.buffer, value.byteOffset, value.byteLength).slice();
+    },
+    bufferSubData(target, offset, view) {
+      const b = bound[target]; assert.ok(b && liveBufs.has(b));
+      const src = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
+      assert.ok(offset + src.length <= b.data.length);
+      b.data.set(src, offset);
+    },
+    copyBufferSubData(from, to, a, b, n) {
+      const src = bound[from], dst = bound[to];
+      assert.ok(src && dst && src !== dst && src.kind === "array" && dst.kind === "array");
+      dst.data.set(src.data.subarray(a, a + n), b);
+    }
+  };
+  const st = {gl, pourSlabs: new Set(), openSlab: new Map(), pourAlternates: new Map(), stats: {pourBytes: 0, pourCacheBytes: 0}};
+  const fans = [];
+  for (let i = 0; i < 80; i++) {
+    const x = i * 2, ring = new Float64Array([x, 0, x + 1, 0, x + 1, 1, x, 1]);
+    const ref = gpu.fanOf(gl, [ring], true);
+    const slabFan = gpu.slabFanOf(st, [ring], true, -1);
+    const refV = new Float32Array(ref.vb.data.buffer), refI = new Uint16Array(ref.ib.data.buffer);
+    const slabV = new Float32Array(slabFan.vb.data.buffer, slabFan.vBase * 12, refV.length);
+    const slabI = new Uint16Array(slabFan.ib.data.buffer, slabFan.indexByteOffset, refI.length);
+    assert.deepEqual(Array.from(slabV), Array.from(refV));
+    assert.deepEqual(Array.from(slabI), Array.from(refI, idx => idx + slabFan.vBase));
+    gl.deleteBuffer(ref.vb); gl.deleteBuffer(ref.ib); gl.deleteVertexArray(ref.vao); gl.deleteVertexArray(ref.evao);
+    fans.push(slabFan);
+  }
+  assert.equal(liveBufs.size, 2, "80 base pours share 1 slab (1 VB + 1 IB)");
+  assert.equal(liveVaos.size, 2, "80 base pours share 1 slab (1 VAO + 1 eVAO)");
+  const baseBytes = st.stats.pourBytes;
+  assert.ok(baseBytes > 0);
+  // Transient LOD alternates pack into a separate slab bucket so trimming alternates frees their GPU bytes even while base pours stay live.
+  for (let i = 0; i < 10; i++) {
+    const x = i * 2, ring = new Float64Array([x, 0, x + 1, 0, x + 1, 1, x, 1]);
+    const altFan = gpu.slabFanOf(st, [ring], true, 5);
+    gpu.cachePourAlternate(st, {id: "r" + i}, {level: 5, fan: altFan});
+  }
+  assert.equal(liveBufs.size, 4, "LOD alternates use a separate slab from permanent base pours");
+  assert.ok(st.stats.pourBytes > baseBytes);
+  gpu.trimPourAlternates(st, 0);
+  assert.equal(liveBufs.size, 2, "trimPourAlternates frees LOD alternate slab buffers while base pours remain live");
+  assert.equal(liveVaos.size, 2, "trimPourAlternates frees LOD alternate slab VAOs");
+  assert.equal(st.stats.pourBytes, baseBytes, "pourBytes returns to baseBytes after trimming LOD alternates");
+  for (const f of fans) gpu.freePourFan(st, f);
+  assert.equal(liveBufs.size, 0, "dropping all fans frees slab buffers");
+  assert.equal(liveVaos.size, 0, "dropping all fans frees slab VAOs");
+  assert.equal(st.stats.pourBytes, 0, "pourBytes returns to zero");
+}
+console.log("PASS a layer kept by the GPU alone holds what a kept copy would (" + frames + " frames) + pour slab pooling");

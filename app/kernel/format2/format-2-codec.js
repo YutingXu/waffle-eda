@@ -52,7 +52,8 @@ globalThis.WaffleFormat2 = (() => {
   const digestRE = /^[0-9a-f]{64}$/;
   const ascii = /^[\x00-\x7f]*$/;
   const escapedOrNonASCII = /[\u0000-\u001f\\\u007f-\uffff]/;
-  const encoded = () => new TextEncoder();
+  const utf8Encode = new TextEncoder();
+  const utf8Decode = new TextDecoder("utf-8", {fatal: true, ignoreBOM: true});
   const stored = new WeakMap();
   const own = (obj, key) => Object.hasOwn(obj, key);
   const object = value => value !== null && typeof value === "object" && !Array.isArray(value) &&
@@ -237,17 +238,18 @@ globalThis.WaffleFormat2 = (() => {
   function unsupportedMessage(file) {
     return (file.unsupportedFeatures ?? []).map(requirement => featureMessage(requirement,file.header.formatVersion)).join(" ");
   }
-  function byteLength(line) { return ascii.test(line) ? line.length : encoded().encode(line).byteLength; }
-  // One line of a file: its text without the delimiter, and its record. A released row (release) keeps only the
-  // text and the fields the tree is searched by, and parses its record again each time it is asked for.
+  function byteLength(line) { return ascii.test(line) ? line.length : utf8Encode.encode(line).byteLength; }
+  // One line of a file: its text without the delimiter, and its record. A released file packs canonical blocks
+  // into LZ4-compressed UTF-8 bytes and unpacks only the blocks a lookup or delta touches.
   class Row {
     constructor(record, text, bytes = byteLength(text) + 1) {
       this.held = record;
       this.text = text;
       this.bytes = bytes;
-      this.id = record.id;
-      this.kind = record.kind;
-      this.order = record.order;
+      this.id = record ? record.id : "";
+      this.kind = record ? record.kind : "";
+      this.order = record ? record.order : undefined;
+      this.orderKnown = record !== null;
       this.crlf = false;
     }
     get record() { return this.held ?? freeze(JSON.parse(this.text)); }
@@ -286,27 +288,27 @@ globalThis.WaffleFormat2 = (() => {
     }
     return copy;
   }
-  function freezeCompactASCII(value, depth = 0) {
+  function isCompactASCII(value, doFreeze, depth = 0) {
     if (depth > 512) return false;
     if (typeof value === "number") return Number.isSafeInteger(value);
     if (value === null || typeof value !== "object") return true;
     if (Array.isArray(value)) {
-      for (const element of value) if (!freezeCompactASCII(element, depth + 1)) return false;
+      for (const element of value) if (!isCompactASCII(element, doFreeze, depth + 1)) return false;
     } else {
       let previous = "", previousRank = -1;
       for (const key of Object.keys(value)) {
         const rank = keyRank(key);
         if (previousRank > rank || previousRank === rank && previous >= key ||
-            !freezeCompactASCII(value[key], depth + 1)) return false;
+            !isCompactASCII(value[key], doFreeze, depth + 1)) return false;
         previous = key;
         previousRank = rank;
       }
     }
-    Object.freeze(value);
+    if (doFreeze) Object.freeze(value);
     return true;
   }
   const unknownKind = (record, options) => options.knownKinds && !options.knownKinds.has(record?.kind);
-  function readRow(text, index, options) {
+  function readRow(text, index, options, releaseRow = false) {
     let record;
     try { record = JSON.parse(text); } catch { invalid("Invalid JSON at line " + index + "."); }
     const opaque = index !== 1 && unknownKind(record, options);
@@ -315,12 +317,18 @@ globalThis.WaffleFormat2 = (() => {
     // Retain the full encoder for escapes, Unicode and integer-index property enumeration.
     // Each row holds a text of its own: a slice would keep the whole file's text in memory.
     let kept;
-    if (!escapedOrNonASCII.test(text) && freezeCompactASCII(record) && (kept = JSON.stringify(record)) === text) {
-      return new Row(record, kept, kept.length + 1);
+    if (!escapedOrNonASCII.test(text) && isCompactASCII(record, !releaseRow) && (kept = JSON.stringify(record)) === text) {
+      const entry = new Row(releaseRow ? null : record, kept, kept.length + 1);
+      if (releaseRow) { entry.id = record.id; entry.kind = record.kind; entry.order = record.order; entry.orderKnown = true; }
+      return entry;
     }
     const retain = opaque || typeof options.nativeField === "function";
     try {
-      if ((kept = canonical(record)) === text) return row(record, kept);
+      if ((kept = canonical(record)) === text) {
+        const entry = new Row(releaseRow ? null : freeze(record), kept);
+        if (releaseRow) { entry.id = record.id; entry.kind = record.kind; entry.order = record.order; entry.orderKnown = true; }
+        return entry;
+      }
     } catch (error) {
       if (!retain || error?.code !== "invalid-format") throw error;
     }
@@ -445,144 +453,345 @@ globalThis.WaffleFormat2 = (() => {
     return readRow(updated, header ? 1 : 2, options);
   }
 
-  // AVL nodes hold the canonical byte lengths needed to locate a changed row.
-  // Edits copy the search path and retain the ancestors of any in-flight save.
-  const height = node => node?.height ?? 0;
-  const size = node => node?.size ?? 0;
-  const bytesBelow = node => node?.bytes ?? 0;
-  function node(value, left = null, right = null) {
-    let tailOrder = !value.opaque && typeof value.order === "string" ? value.order : "";
-    if (left?.tailOrder > tailOrder) tailOrder = left.tailOrder;
-    if (right?.tailOrder > tailOrder) tailOrder = right.tailOrder;
-    return {value, left, right, height: 1 + Math.max(height(left), height(right)),
-      size: 1 + size(left) + size(right), bytes: value.bytes + bytesBelow(left) + bytesBelow(right), tailOrder,
-      retainsSyntax: !!(value.retained || left?.retainsSyntax || right?.retainsSyntax),
-      crlf: Number(value.crlf) + (left?.crlf ?? 0) + (right?.crlf ?? 0)}; // how many of its rows end in CRLF
-  }
-  function rotateLeft(root) {
-    const pivot = root.right;
-    return node(pivot.value, node(root.value, root.left, pivot.left), pivot.right);
-  }
-  function rotateRight(root) {
-    const pivot = root.left;
-    return node(pivot.value, pivot.left, node(root.value, pivot.right, root.right));
-  }
-  function balance(root) {
-    const {left, right, value} = root;
-    if (height(left) - height(right) > 1) {
-      return rotateRight(height(left.left) < height(left.right) ? node(value, rotateLeft(left), right) : root);
+  // Fast synchronous LZ4 block codec for compact released blocks (~3x smaller, ~0.2 ms/block decode).
+  const LZ4_HASH_BITS = 14, LZ4_HASH_SHIFT = 32 - LZ4_HASH_BITS;
+  const lz4Table = new Int32Array(1 << LZ4_HASH_BITS);
+  let lz4Scratch = new Uint8Array(0);
+  function lz4Compress(src) {
+    const len = src.length;
+    if (len < 32) return null;
+    const maxOut = len + Math.floor(len / 255) + 16;
+    if (lz4Scratch.length < maxOut) lz4Scratch = new Uint8Array(Math.max(maxOut, 131072));
+    const dst = lz4Scratch;
+    const fail = () => { if (lz4Scratch.length > 262144) lz4Scratch = new Uint8Array(0); return null; };
+    lz4Table.fill(-1);
+    let ip = 0, anchor = 0, op = 0;
+    const mflimit = len - 12, matchlimit = len - 5;
+    while (ip < mflimit) {
+      const v = src[ip] | (src[ip + 1] << 8) | (src[ip + 2] << 16) | (src[ip + 3] << 24);
+      const h = Math.imul(v, 2654435761) >>> LZ4_HASH_SHIFT;
+      const ref = lz4Table[h];
+      lz4Table[h] = ip;
+      if (ref < 0 || ip - ref > 65535 || src[ref] !== src[ip] || src[ref + 1] !== src[ip + 1] ||
+          src[ref + 2] !== src[ip + 2] || src[ref + 3] !== src[ip + 3]) { ip++; continue; }
+      const litLen = ip - anchor;
+      const litHead = 1 + (litLen >= 15 ? Math.floor((litLen - 15) / 255) + 1 : 0);
+      if (op + litHead + litLen + 2 >= len) return fail();
+      const tokenPos = op++;
+      if (litLen >= 15) {
+        dst[tokenPos] = 0xf0;
+        let rem = litLen - 15;
+        while (rem >= 255) { dst[op++] = 255; rem -= 255; }
+        dst[op++] = rem;
+      } else dst[tokenPos] = litLen << 4;
+      if (litLen > 0) {
+        if (litLen <= 32) { for (let i = 0; i < litLen; i++) dst[op++] = src[anchor + i]; }
+        else { dst.set(src.subarray(anchor, ip), op); op += litLen; }
+      }
+      const offset = ip - ref;
+      dst[op++] = offset & 0xff; dst[op++] = (offset >>> 8) & 0xff;
+      ip += 4;
+      let rp = ref + 4;
+      while (ip < matchlimit && src[ip] === src[rp]) { ip++; rp++; }
+      const matchLen = ip - (anchor + litLen) - 4;
+      if (matchLen >= 15) {
+        const matchExtra = Math.floor((matchLen - 15) / 255) + 1;
+        if (op + matchExtra >= len) return fail();
+        dst[tokenPos] |= 0x0f;
+        let rem = matchLen - 15;
+        while (rem >= 255) { dst[op++] = 255; rem -= 255; }
+        dst[op++] = rem;
+      } else dst[tokenPos] |= matchLen;
+      anchor = ip;
     }
-    if (height(right) - height(left) > 1) {
-      return rotateLeft(height(right.right) < height(right.left) ? node(value, left, rotateRight(right)) : root);
+    const lastLit = len - anchor;
+    const lastHead = 1 + (lastLit >= 15 ? Math.floor((lastLit - 15) / 255) + 1 : 0);
+    if (op + lastHead + lastLit >= len) return fail();
+    const tokenPos = op++;
+    if (lastLit >= 15) {
+      dst[tokenPos] = 0xf0;
+      let rem = lastLit - 15;
+      while (rem >= 255) { dst[op++] = 255; rem -= 255; }
+      dst[op++] = rem;
+    } else dst[tokenPos] = lastLit << 4;
+    if (lastLit > 0) {
+      if (lastLit <= 32) { for (let i = 0; i < lastLit; i++) dst[op++] = src[anchor + i]; }
+      else { dst.set(src.subarray(anchor, len), op); op += lastLit; }
     }
-    return root;
+    const result = dst.slice(0, op);
+    if (lz4Scratch.length > 262144) lz4Scratch = new Uint8Array(0);
+    return result;
   }
-  function treeFromSorted(rows, start = 0, end = rows.length) {
-    if (start === end) return null;
-    const middle = start + Math.floor((end - start) / 2);
-    return node(rows[middle], treeFromSorted(rows, start, middle), treeFromSorted(rows, middle + 1, end));
-  }
-  const physicalBytes = row => row ? row.bytes + Number(row.crlf) : 0;
-  function locate(root, id) {
-    let offset = 0; // of the row in the file as it is on disk
-    while (root) {
-      const order = compare(id, root.value.id);
-      if (order < 0) root = root.left;
-      else {
-        offset += bytesBelow(root.left) + (root.left?.crlf ?? 0);
-        if (order === 0) return {offset, row: root.value};
-        offset += physicalBytes(root.value);
-        root = root.right;
+  function lz4Decompress(src, outLen) {
+    const dst = new Uint8Array(outLen);
+    let ip = 0, op = 0;
+    const sLen = src.length;
+    while (ip < sLen) {
+      const token = src[ip++];
+      let litLen = token >>> 4;
+      if (litLen === 15) { let b; do { b = src[ip++]; litLen += b; } while (b === 255); }
+      if (litLen > 0) {
+        if (litLen <= 32) {
+          for (let i = 0; i < litLen; i++) dst[op++] = src[ip++];
+        } else {
+          dst.set(src.subarray(ip, ip + litLen), op);
+          ip += litLen; op += litLen;
+        }
+      }
+      if (ip >= sLen) break;
+      const offset = src[ip] | (src[ip + 1] << 8);
+      ip += 2;
+      let matchLen = (token & 0x0f) + 4;
+      if (matchLen === 19) { let b; do { b = src[ip++]; matchLen += b; } while (b === 255); }
+      let mp = op - offset;
+      if (matchLen <= 32 || offset < matchLen) {
+        for (let i = 0; i < matchLen; i++) dst[op++] = dst[mp++];
+      } else {
+        dst.set(dst.subarray(mp, mp + matchLen), op);
+        op += matchLen;
       }
     }
-    return {offset, row: null};
+    return dst;
   }
-  function countBefore(root,id) {
-    let count=0;
-    while(root){
-      if(compare(root.value.id,id)<0){count+=1+size(root.left);root=root.right;}
-      else root=root.left;
+
+  // Immutable sorted blocks hold canonical row slices and their byte lengths.
+  // Edits share untouched blocks by reference; release() packs canonical blocks into LZ4 bytes.
+  const BLOCK_MAX_ROWS = 128, BLOCK_MAX_BYTES = 16384;
+  const fastKindId = /^\{"kind":"([^"\\]+)","id":"([^"\\]+)"/;
+  const physicalBytes = row => row ? row.bytes + Number(row.crlf) : 0;
+  const blockPhysical = block => block.bytes + block.crlf;
+  const unpackedCache = new Map();
+  function cacheUnpacked(block, list) {
+    if (block.rawLen > BLOCK_MAX_BYTES) return;
+    if (unpackedCache.has(block)) unpackedCache.delete(block);
+    else if (unpackedCache.size >= 32) unpackedCache.delete(unpackedCache.keys().next().value);
+    unpackedCache.set(block, list);
+  }
+  // Exact top-level "order" extraction from a canonical JSON line without invoking JSON.parse.
+  function topLevelOrder(line) {
+    if (!line.includes('"order":"')) return undefined;
+    let i = 1, n = line.length;
+    while (i < n && line.charCodeAt(i) === 34) {
+      let end = i + 1;
+      while (end < n && line.charCodeAt(end) !== 34) end += line.charCodeAt(end) === 92 ? 2 : 1;
+      const isOrder = end - i === 6 && line.slice(i + 1, end) === "order";
+      i = end + 2; // skip closing '"' and ':'
+      if (isOrder) {
+        if (line.charCodeAt(i) !== 34) return undefined;
+        let vEnd = i + 1;
+        while (vEnd < n && line.charCodeAt(vEnd) !== 34) vEnd += line.charCodeAt(vEnd) === 92 ? 2 : 1;
+        return line.slice(i + 1, vEnd);
+      }
+      // Skip value at top level (canonical JSON has no whitespace outside strings).
+      let depth = 0, inStr = false;
+      while (i < n) {
+        const c = line.charCodeAt(i++);
+        if (inStr) { if (c === 92) i++; else if (c === 34) inStr = false; }
+        else if (c === 34) inStr = true;
+        else if (c === 123 || c === 91) depth++;
+        else if (c === 125 || c === 93) { if (depth === 0) return undefined; depth--; }
+        else if (c === 44 && depth === 0) break;
+      }
     }
-    return count;
+    return undefined;
   }
-  function setRow(root, id, replacement) {
-    if (!root) return replacement ? node(replacement) : null;
-    const order = compare(id, root.value.id);
-    if (order < 0) return balance(node(root.value, setRow(root.left, id, replacement), root.right));
-    if (order > 0) return balance(node(root.value, root.left, setRow(root.right, id, replacement)));
-    if (replacement) return node(replacement, root.left, root.right);
-    if (!root.left) return root.right;
-    if (!root.right) return root.left;
-    let next = root.right;
-    while (next.left) next = next.left;
-    return balance(node(next.value, root.left, setRow(root.right, next.value.id, null)));
+  function unpackRows(block) {
+    if (block.rows) return block.rows;
+    const cached = unpackedCache.get(block);
+    if (cached) return cached;
+    const raw = block.compressed ? lz4Decompress(block.data, block.rawLen) : block.data;
+    const text = utf8Decode.decode(raw);
+    const isAscii = raw.length === text.length;
+    const list = new Array(block.count);
+    let start = 0, idx = 0;
+    while (start < text.length) {
+      const lf = text.indexOf("\n", start);
+      const crlf = lf > start && text.charCodeAt(lf - 1) === 13;
+      const line = text.slice(start, crlf ? lf - 1 : lf);
+      const entry = new Row(null, line, (isAscii ? line.length : byteLength(line)) + 1);
+      entry.crlf = crlf;
+      const m = fastKindId.exec(line);
+      if (m) { entry.kind = m[1]; entry.id = m[2]; }
+      else { const parsed = JSON.parse(line); entry.kind = parsed.kind; entry.id = parsed.id; }
+      list[idx++] = entry;
+      start = lf + 1;
+    }
+    cacheUnpacked(block, list);
+    return list;
   }
-  function *rows(root) {
-    const pending=[];
-    while(root || pending.length){
-      while(root){pending.push(root);root=root.left;}
-      root=pending.pop();
-      yield root.value;
-      root=root.right;
+  function packBlock(block) {
+    if (!block.rows) return;
+    if (block.retainsSyntax) { for (const r of block.rows) r.held = null; return; }
+    const raw = utf8Encode.encode(block.rows.map(r => r.physical).join(""));
+    const comp = lz4Compress(raw);
+    block.data = comp || raw;
+    block.rawLen = raw.length;
+    block.compressed = !!comp;
+    block.rows = null;
+  }
+  function makeBlock(list, opaque, rawBytes = null) {
+    let bytes = 0, crlf = 0, tailOrder = "", retainsSyntax = false;
+    const kinds = new Set();
+    for (const r of list) {
+      bytes += r.bytes;
+      if (r.crlf) crlf++;
+      if (r.retained) retainsSyntax = true;
+      kinds.add(r.kind);
+      if (!r.opaque && !(opaque?.has(r.id))) {
+        const ord = r.orderKnown ? r.order : topLevelOrder(r.text);
+        if (typeof ord === "string" && ord > tailOrder) tailOrder = ord;
+      }
+    }
+    const block = {
+      firstId: list[0].id, lastId: list[list.length - 1].id,
+      count: list.length, bytes, crlf, tailOrder, retainsSyntax, kinds,
+      rows: list, data: null, rawLen: 0, compressed: false,
+    };
+    if (rawBytes && !retainsSyntax) {
+      const comp = lz4Compress(rawBytes);
+      block.data = comp || rawBytes.slice();
+      block.rawLen = rawBytes.length;
+      block.compressed = !!comp;
+      block.rows = null;
+    }
+    return block;
+  }
+  function blocksFromRows(list, opaque) {
+    const out = [];
+    let start = 0;
+    while (start < list.length) {
+      let end = start, b = 0;
+      while (end < list.length && (end === start || end - start < BLOCK_MAX_ROWS && b + list[end].bytes <= BLOCK_MAX_BYTES)) {
+        b += list[end].bytes;
+        end++;
+      }
+      out.push(makeBlock(list.slice(start, end), opaque));
+      start = end;
+    }
+    return out;
+  }
+  function findBlockIndex(blocks, id) {
+    let lo = 0, hi = blocks.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (compare(blocks[mid].lastId, id) < 0) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  }
+  function locate(blocks, id) {
+    const bi = findBlockIndex(blocks, id);
+    let offset = 0;
+    for (let i = 0; i < bi; i++) offset += blockPhysical(blocks[i]);
+    if (bi >= blocks.length) return {offset, row: null};
+    const block = blocks[bi];
+    if (compare(id, block.firstId) < 0) return {offset, row: null};
+    const list = unpackRows(block);
+    let lo = 0, hi = list.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      const cmp = compare(list[mid].id, id);
+      if (cmp < 0) lo = mid + 1;
+      else hi = mid;
+    }
+    for (let i = 0; i < lo; i++) offset += physicalBytes(list[i]);
+    return lo < list.length && list[lo].id === id ? {offset, row: list[lo]} : {offset, row: null};
+  }
+  function countBefore(blocks, id) {
+    const bi = findBlockIndex(blocks, id);
+    let count = 0;
+    for (let i = 0; i < bi; i++) count += blocks[i].count;
+    if (bi >= blocks.length || compare(id, blocks[bi].firstId) <= 0) return count;
+    const list = unpackRows(blocks[bi]);
+    let lo = 0, hi = list.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (compare(list[mid].id, id) < 0) lo = mid + 1;
+      else hi = mid;
+    }
+    return count + lo;
+  }
+  function *rows(blocks) {
+    for (const block of blocks) for (const r of unpackRows(block)) yield r;
+  }
+  function blockHasKind(block, kinds) {
+    for (const k of block.kinds) if (kinds.has(k)) return true;
+    return false;
+  }
+  // kinds (optional, a Set): only the records of these kinds, so other blocks and rows of a released file are skipped.
+  function *records(blocks, kinds) {
+    for (const block of blocks) {
+      if (kinds && !blockHasKind(block, kinds)) continue;
+      for (const r of unpackRows(block)) if (!kinds || kinds.has(r.kind)) yield r.record;
     }
   }
-  // kinds (optional, a Set): only the records of these kinds, so the other rows of a released file are not parsed.
-  function *records(root, kinds) { for (const r of rows(root)) if (!kinds || kinds.has(r.kind)) yield r.record; }
-  // Lets go of the records of a file that was read or written: its rows answer from their text from here on.
-  function release(file) { for (const r of rows(get(file).root)) r.held = null; }
+  // Lets go of the records and uncompressed text of a file that was read or written.
+  function release(file) {
+    unpackedCache.clear();
+    for (const block of get(file).blocks) packBlock(block);
+  }
   function get(file) {
     const data = stored.get(file);
     if (!data) invalid("Expected a parsed native file.");
     return data;
   }
-  function handle(header, root, options, policy, opaque) {
-    const find = id => id === header.id ? header : locate(root, id).row;
+  function handle(header, blocks, options, policy, opaque) {
+    let totalSize = 0, totalBytes = header.bytes, tailOrder = "", hasCrlf = header.crlf, retainsSyntax = !!header.syntax;
+    for (const b of blocks) {
+      totalSize += b.count;
+      totalBytes += b.bytes;
+      if (b.tailOrder > tailOrder) tailOrder = b.tailOrder;
+      if (b.crlf) hasCrlf = true;
+      if (b.retainsSyntax) retainsSyntax = true;
+    }
+    const find = id => id === header.id ? header : locate(blocks, id).row;
     const file = Object.freeze({
       header: header.record,
       projectedHeader: header.projected ?? header.record,
-      size: size(root),
-      byteLength: header.bytes + bytesBelow(root),
-      tailOrder: root?.tailOrder ?? "",
-      transport: header.crlf || root?.crlf ? "crlf" : "lf",
+      size: totalSize,
+      byteLength: totalBytes,
+      tailOrder,
+      transport: hasCrlf ? "crlf" : "lf",
       readOnly: policy.readOnly,
       newer: policy.newer,
       unsupportedFeatures: policy.unsupportedFeatures,
-      retainsSyntax: !!(header.syntax || root?.retainsSyntax),
-      get(id) { return locate(root, id).row?.record; },
-      countRange(start,end) { return countBefore(root,end)-countBefore(root,start); },
-      records(kinds) { return records(root, kinds); },
-      *projectedRecords() { for (const entry of rows(root)) yield entry.projected ?? entry.record; },
+      retainsSyntax,
+      get(id) { return locate(blocks, id).row?.record; },
+      countRange(start,end) { return countBefore(blocks,end)-countBefore(blocks,start); },
+      records(kinds) { return records(blocks, kinds); },
+      *projectedRecords() { for (const entry of rows(blocks)) yield entry.projected ?? entry.record; },
       isOpaque(id) { return opaque.has(id); },
       hasRetainedSyntax(id) { return !!find(id)?.retained; },
       rawRecord(id) { return find(id)?.physical; },
       projectRecord(id) { const entry = find(id); return entry && (entry.projected ?? entry.record); },
     });
-    stored.set(file, {header, root, options, policy, opaque});
+    stored.set(file, {header, blocks, options, policy, opaque});
     return file;
   }
   function checkedRows(header, entries, options, policy) {
     let past = null;
     const opaque = new Set();
+    const headerId = header.id, headerKind = header.kind;
+    const allowTable = headerKind === "schematic" && header.record.requires?.includes(tableFeature);
     for (const entry of entries) {
-      const {record} = entry;
-      if (record.id === header.record.id || past !== null && compare(past, record.id) >= 0) {
+      if (entry.id === headerId || past !== null && compare(past, entry.id) >= 0) {
         invalid("Native record IDs must be unique and sorted.");
       }
-      if (tableKinds.has(record.kind) && (header.record.kind !== "schematic" || !header.record.requires?.includes(tableFeature)))
+      if (tableKinds.has(entry.kind) && !allowTable)
         invalid("Table records require the notebook.table.v1 schematic feature.");
-      if (unknownKind(record, options)) { entry.opaque = true; opaque.add(record.id); }
-      past = record.id;
+      if (unknownKind(entry, options)) { entry.opaque = true; opaque.add(entry.id); }
+      past = entry.id;
     }
-    return handle(header, treeFromSorted(entries), options, policy, opaque);
+    return handle(header, blocksFromRows(entries, opaque), options, policy, opaque);
   }
   function parseOptions(options) {
     return {...options, knownKinds: options.knownKinds == null ? null : new Set(options.knownKinds)};
   }
   function create(header, data = [], options = {}) {
     const explicit = documentKinds.has(header?.kind) && header.formatVersion === FORMAT && header.requires === undefined;
-    const entries = Array.from(data, writeRow).sort((a, b) => compare(a.record.id, b.record.id));
+    const entries = Array.from(data, writeRow).sort((a, b) => compare(a.id, b.id));
     if (header?.kind === "project") {
-      const formatVersion = manifestVersion(header, entries, entry => entry.record);
+      const formatVersion = manifestVersion(header, entries, entry => entry);
       if (formatVersion !== header.formatVersion) header = {...header, formatVersion};
     }
     const head = writeRow(explicit ? {...header, requires: []} : header);
@@ -597,7 +806,7 @@ globalThis.WaffleFormat2 = (() => {
   function decode(input) {
     if (typeof input === "string") return input;
     if (!ArrayBuffer.isView(input) && !(input instanceof ArrayBuffer)) invalid("Expected native project bytes.");
-    try { return new TextDecoder("utf-8", {fatal: true, ignoreBOM: true}).decode(input); }
+    try { return utf8Decode.decode(input); }
     catch { invalid("The native file is not valid UTF-8."); }
   }
   function splitHeader(input) {
@@ -614,9 +823,9 @@ globalThis.WaffleFormat2 = (() => {
     if (header.charCodeAt(0) === 0xfeff || byteLength(header) >= headerLimit) {
       invalid("A native file needs a bounded UTF-8 header without a BOM.");
     }
-    return {header, body: () => string ? input.slice(lf + 1) : decode(input.subarray(lf + 1))};
+    return {header, lf, binary: string ? null : input, body: () => string ? input.slice(lf + 1) : decode(input.subarray(lf + 1))};
   }
-  function parse(input, {onDecoded, ...options} = {}) {
+  function parse(input, {onDecoded, onChunk, release: packImmediate = false, ...options} = {}) {
     const settings = parseOptions(options);
     const parts = splitHeader(input), crlfHeader = parts.header.endsWith("\r");
     const header = readRow(crlfHeader ? parts.header.slice(0,-1) : parts.header, 1, settings);
@@ -625,46 +834,103 @@ globalThis.WaffleFormat2 = (() => {
     if (!settings.knownKinds && settings.kindsByFile && own(settings.kindsByFile, header.record.kind)) {
       settings.knownKinds = new Set(settings.kindsByFile[header.record.kind]);
     }
+    if (parts.binary && !onDecoded) {
+      const bytes = parts.binary, bodyStart = parts.lf + 1, total = bytes.length;
+      if (bodyStart < total && bytes[total - 1] !== 10) invalid("A native file needs final LF.");
+      onChunk?.(parts.header);
+      const blocks = [], opaque = new Set(), headerId = header.id;
+      const allowTable = header.kind === "schematic" && header.record.requires?.includes(tableFeature);
+      let pos = bodyStart, line = 1, past = null;
+      while (pos < total) {
+        const chunkStart = pos;
+        let rowsInChunk = 0;
+        while (pos < total && (rowsInChunk === 0 || rowsInChunk < BLOCK_MAX_ROWS && pos - chunkStart < BLOCK_MAX_BYTES)) {
+          const nextLf = bytes.indexOf(10, pos);
+          if (nextLf === -1) invalid("A native file needs final LF.");
+          pos = nextLf + 1;
+          rowsInChunk++;
+        }
+        const chunkBytes = bytes.subarray(chunkStart, pos);
+        const chunkText = decode(chunkBytes);
+        onChunk?.(chunkText);
+        const list = new Array(rowsInChunk);
+        let start = 0, idx = 0;
+        while (start < chunkText.length) {
+          const lf = chunkText.indexOf("\n", start);
+          const crlf = lf > start && chunkText.charCodeAt(lf - 1) === 13;
+          const value = readRow(chunkText.slice(start, crlf ? lf - 1 : lf), ++line, settings, packImmediate);
+          value.crlf = crlf;
+          if (value.id === headerId || past !== null && compare(past, value.id) >= 0) {
+            invalid("Native record IDs must be unique and sorted.");
+          }
+          if (tableKinds.has(value.kind) && !allowTable)
+            invalid("Table records require the notebook.table.v1 schematic feature.");
+          if (unknownKind(value, settings)) { value.opaque = true; opaque.add(value.id); }
+          past = value.id;
+          list[idx++] = value;
+          start = lf + 1;
+        }
+        blocks.push(makeBlock(list, opaque, packImmediate ? chunkBytes : null));
+      }
+      return handle(header, blocks, settings, policy, opaque);
+    }
     const text = parts.body();
     if (text && !text.endsWith("\n")) invalid("A native file needs final LF.");
-    onDecoded?.(parts.header,text);
+    onDecoded?.(parts.header, text);
+    onChunk?.(parts.header);
+    onChunk?.(text);
     let start = 0, line = 1;
     const entries = [];
     while (start < text.length) {
       const lf = text.indexOf("\n", start);
       const crlf = text.charCodeAt(lf - 1) === 13;
-      const value = readRow(text.slice(start, crlf ? lf - 1 : lf), ++line, settings);
+      const value = readRow(text.slice(start, crlf ? lf - 1 : lf), ++line, settings, packImmediate);
       value.crlf = crlf;
       entries.push(value);
       start = lf + 1;
     }
-    return checkedRows(header, entries, settings, policy);
+    const file = checkedRows(header, entries, settings, policy);
+    if (packImmediate) release(file);
+    return file;
   }
   function *lines(file, physical = false) {
-    const {header, root} = get(file);
+    const {header, blocks} = get(file);
     yield physical ? header.physical : header.line;
-    for (const r of rows(root)) yield physical ? r.physical : r.line;
+    for (const r of rows(blocks)) yield physical ? r.physical : r.line;
   }
   function rowTokens(file, id) {
-    const {header, root} = get(file), entry = header.id === id ? header : locate(root, id).row;
+    const {header, blocks} = get(file), entry = header.id === id ? header : locate(blocks, id).row;
     if (!entry) return null;
     const syntax = entry.syntax ?? retainedSyntax(entry.line, entry.record, entry === header ? 1 : 2);
     return freeze({text:entry.physical, ...syntax});
   }
   function serializeRows(file, physical) {
-    const {header, root} = get(file);
-    // The AVL tree bounds recursion and already knows how many lines to join.
-    const output = new Array(1 + size(root));
-    output[0] = physical ? header.physical : header.line;
-    let index = 1;
-    function append(node) {
-      if (!node) return;
-      append(node.left);
-      output[index++] = physical ? node.value.physical : node.value.line;
-      append(node.right);
+    const {header, blocks} = get(file);
+    let total = physical ? physicalBytes(header) : header.bytes;
+    for (const b of blocks) total += physical ? blockPhysical(b) : b.bytes;
+    const out = new Uint8Array(total);
+    const headBytes = utf8Encode.encode(physical ? header.physical : header.line);
+    out.set(headBytes, 0);
+    let at = headBytes.length;
+    for (const b of blocks) {
+      if (!b.rows) {
+        const raw = b.compressed ? lz4Decompress(b.data, b.rawLen) : b.data;
+        if (physical || b.crlf === 0) {
+          out.set(raw, at);
+          at += raw.length;
+        } else {
+          for (let i = 0; i < raw.length; i++) {
+            if (raw[i] === 13 && i + 1 < raw.length && raw[i + 1] === 10) continue;
+            out[at++] = raw[i];
+          }
+        }
+      } else {
+        const chunk = utf8Encode.encode(b.rows.map(r => physical ? r.physical : r.line).join(""));
+        out.set(chunk, at);
+        at += chunk.length;
+      }
     }
-    append(root);
-    return encoded().encode(output.join(""));
+    return out;
   }
   function serialize(file) {
     // Logical project framing reverses a Git CRLF checkout. Physical writers
@@ -678,6 +944,34 @@ globalThis.WaffleFormat2 = (() => {
       last.remove += remove;
       last.insert += insert;
     } else splices.push({offset, remove, insert});
+  }
+  function mergeBlockEdits(blocks, edits, opaque) {
+    if (!edits.length) return blocks;
+    const out = [];
+    let bi = 0, ei = 0;
+    while (ei < edits.length) {
+      const target = findBlockIndex(blocks, edits[ei].id);
+      const copyEnd = Math.min(target, blocks.length);
+      for (; bi < copyEnd; bi++) out.push(blocks[bi]);
+      const curBlock = bi < blocks.length ? blocks[bi++] : null;
+      const limitId = curBlock && bi < blocks.length ? curBlock.lastId : null;
+      const baseRows = curBlock ? unpackRows(curBlock) : [];
+      const merged = [];
+      let ri = 0;
+      while (ei < edits.length && (limitId === null || compare(edits[ei].id, limitId) <= 0)) {
+        const {id, after} = edits[ei++];
+        while (ri < baseRows.length && compare(baseRows[ri].id, id) < 0) merged.push(baseRows[ri++]);
+        if (ri < baseRows.length && baseRows[ri].id === id) ri++;
+        if (after) merged.push(after);
+      }
+      while (ri < baseRows.length) merged.push(baseRows[ri++]);
+      if (merged.length) {
+        const rebuilt = blocksFromRows(merged, opaque);
+        for (const b of rebuilt) out.push(b);
+      }
+    }
+    for (; bi < blocks.length; bi++) out.push(blocks[bi]);
+    return out;
   }
   function applyDelta(file, {put = [], remove = [], header, featureChange} = {}) {
     const base = get(file);
@@ -723,28 +1017,31 @@ globalThis.WaffleFormat2 = (() => {
       if (tableKinds.has(kind) && (head.record.kind !== "schematic" || !head.record.requires?.includes(tableFeature)))
         invalid("Table records require the notebook.table.v1 schematic feature.");
       if (base.options.knownKinds && !base.options.knownKinds.has(kind)) readonly("The record kind cannot be authored.");
-      const prior = locate(base.root, id).row;
-      const updated = prior?.syntax ? rewriteRetained(prior, record, false, base.options) : writeRow(record);
-      updated.crlf = (prior ?? base.header).crlf;
-      replacements.set(id, updated);
+      replacements.set(id, record);
     }
     const headerChanged = head.text !== base.header.text;
-    const splices = [];
+    const splices = [], applied = [];
     if (headerChanged) addSplice(splices, 0, physicalBytes(base.header), head.physical);
-    let root = base.root, changedRows = 0;
+    let changedRows = 0;
     for (const id of Array.from(replacements.keys()).sort(compare)) {
       if (base.opaque.has(id)) readonly("This record requires a newer reader.");
-      const before = locate(base.root, id), after = replacements.get(id);
+      const before = locate(base.blocks, id), record = replacements.get(id);
+      let after = null;
+      if (record) {
+        after = before.row?.syntax ? rewriteRetained(before.row, record, false, base.options) : writeRow(record);
+        after.crlf = (before.row ?? base.header).crlf;
+      }
       if (before.row?.text === after?.text) continue;
-      root = setRow(root, id, after);
+      applied.push({id, after});
       addSplice(splices, physicalBytes(base.header) + before.offset, physicalBytes(before.row), after?.physical ?? "");
       changedRows++;
     }
+    const nextBlocks = mergeBlockEdits(base.blocks, applied, base.opaque);
     if (changedFeature && !head.record.requires?.includes(tableFeature) && head.record.kind === "schematic")
-      for (const row of rows(root)) if (tableKinds.has(row.kind)) invalid("Remove all of the owned table records before removing notebook.table.v1.");
+      for (const block of nextBlocks) for (const k of block.kinds) if (tableKinds.has(k)) invalid("Remove all of the owned table records before removing notebook.table.v1.");
     if (!headerChanged && changedRows === 0) return {file, splices: [], physicalSplices: [], changedRows, headerChanged};
     return {
-      file: handle(head, root, base.options, policy, base.opaque),
+      file: handle(head, nextBlocks, base.options, policy, base.opaque),
       splices: file.transport === "lf" ? splices : null, // for a save, which writes a CRLF file whole
       physicalSplices: splices,
       changedRows,
@@ -841,14 +1138,13 @@ globalThis.WaffleFormat2 = (() => {
     return bytes;
   }
   function projectDigest(manifest, members) {
-    const encoder = encoded();
-    const prefix = encoder.encode("WAFFLE-PROJECT-V1\0");
+    const prefix = utf8Encode.encode("WAFFLE-PROJECT-V1\0");
     const body = serialize(manifest);
     const required = manifestMembers(manifest);
     const seen = new Set(), paths = new Set();
     let length = prefix.length + 16 + body.length;
     const entries = Array.from(members, ({path, sha256: digest}) => {
-      const name = encoder.encode(memberPath(path));
+      const name = utf8Encode.encode(memberPath(path));
       const key = pathKey(path);
       if (seen.has(key)) invalid("Duplicate project member path.");
       seen.add(key);

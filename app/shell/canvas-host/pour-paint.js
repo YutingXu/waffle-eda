@@ -257,44 +257,52 @@ globalThis.WafflePourPaint = (() => {
   // One closed ring (flat x,y) within tol: drop vertices closer than tol to the last kept one, then
   // Douglas-Peucker on the two halves split at the vertex farthest from the first. At least 3 vertices.
   const lodStack = [];
+  let lodKeep = new Uint8Array(0), lodCand = new Int32Array(0);
   function simplify(xy, tol) {
     const n = xy.length >> 1;
     if (n <= 4) return xy;
-    const t2 = tol * tol, keep = new Uint8Array(n);
-    const cand = [0]; let lx = xy[0], ly = xy[1];
-    for (let i = 1; i < n; i++) { const dx = xy[2 * i] - lx, dy = xy[2 * i + 1] - ly; if (dx * dx + dy * dy > t2) { cand.push(i); lx = xy[2 * i]; ly = xy[2 * i + 1]; } }
-    const m = cand.length;
-    if (m < 3) return tiny(xy, n);
-    let far = 1, fd = -1; for (let k = 1; k < m; k++) { const i = cand[k], dx = xy[2 * i] - xy[0], dy = xy[2 * i + 1] - xy[1], d = dx * dx + dy * dy; if (d > fd) { fd = d; far = k; } }
-    keep[cand[0]] = 1; keep[cand[far]] = 1;
-    const dp = (a, b) => {
-      lodStack.length = 0; lodStack.push(a, b);
-      while (lodStack.length) {
-        const z = lodStack.pop(), s = lodStack.pop(); if (z - s < 2) continue;
-        const i0 = cand[s], i1 = cand[z % m], ax = xy[2 * i0], ay = xy[2 * i0 + 1], bx = xy[2 * i1], by = xy[2 * i1 + 1], dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
-        let best = -1, bd = t2;
-        for (let k = s + 1; k < z; k++) {
-          const i = cand[k], px = xy[2 * i] - ax, py = xy[2 * i + 1] - ay;
-          let d;
-          if (l2 > 0) { const c = px * dy - py * dx; d = c * c / l2; } else d = px * px + py * py;
-          if (d > bd) { bd = d; best = k; }
+    const t2 = tol * tol;
+    if (lodKeep.length < n) lodKeep = new Uint8Array(n);
+    if (lodCand.length < n) lodCand = new Int32Array(n);
+    try {
+      const keep = lodKeep, cand = lodCand;
+      keep.fill(0, 0, n);
+      cand[0] = 0; let m = 1, lx = xy[0], ly = xy[1];
+      for (let i = 1; i < n; i++) { const dx = xy[2 * i] - lx, dy = xy[2 * i + 1] - ly; if (dx * dx + dy * dy > t2) { cand[m++] = i; lx = xy[2 * i]; ly = xy[2 * i + 1]; } }
+      if (m < 3) return tiny(xy, n);
+      let far = 1, fd = -1; for (let k = 1; k < m; k++) { const i = cand[k], dx = xy[2 * i] - xy[0], dy = xy[2 * i + 1] - xy[1], d = dx * dx + dy * dy; if (d > fd) { fd = d; far = k; } }
+      keep[cand[0]] = 1; keep[cand[far]] = 1;
+      const dp = (a, b) => {
+        lodStack.length = 0; lodStack.push(a, b);
+        while (lodStack.length) {
+          const z = lodStack.pop(), s = lodStack.pop(); if (z - s < 2) continue;
+          const i0 = cand[s], i1 = cand[z % m], ax = xy[2 * i0], ay = xy[2 * i0 + 1], bx = xy[2 * i1], by = xy[2 * i1 + 1], dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+          let best = -1, bd = t2;
+          for (let k = s + 1; k < z; k++) {
+            const i = cand[k], px = xy[2 * i] - ax, py = xy[2 * i + 1] - ay;
+            let d;
+            if (l2 > 0) { const c = px * dy - py * dx; d = c * c / l2; } else d = px * px + py * py;
+            if (d > bd) { bd = d; best = k; }
+          }
+          if (best >= 0) { keep[cand[best]] = 1; lodStack.push(s, best, best, z); }
         }
-        if (best >= 0) { keep[cand[best]] = 1; lodStack.push(s, best, best, z); }
-      }
-    };
-    dp(0, far); dp(far, m);
-    let c = 0; for (let i = 0; i < n; i++) c += keep[i];
-    if (c < 3) return tiny(xy, n);
-    if (c >= n * .9) return xy;
-    const out = new Float64Array(c * 2); let o = 0;
-    for (let i = 0; i < n; i++) if (keep[i]) { out[o++] = xy[2 * i]; out[o++] = xy[2 * i + 1]; }
-    return out;
+      };
+      dp(0, far); dp(far, m);
+      let c = 0; for (let i = 0; i < n; i++) c += keep[i];
+      if (c < 3) return tiny(xy, n);
+      if (c >= n * .9) return xy;
+      const out = new Float32Array(c * 2); let o = 0;
+      for (let i = 0; i < n; i++) if (keep[i]) { out[o++] = xy[2 * i]; out[o++] = xy[2 * i + 1]; }
+      return out;
+    } finally {
+      if (lodKeep.length > 65536) { lodKeep = new Uint8Array(0); lodCand = new Int32Array(0); }
+    }
   }
   function tiny(xy, n) {
     let a = 0, ad = -1; for (let i = 1; i < n; i++) { const dx = xy[2 * i] - xy[0], dy = xy[2 * i + 1] - xy[1], d = dx * dx + dy * dy; if (d > ad) { ad = d; a = i; } }
     const ax = xy[0], ay = xy[1], dx = xy[2 * a] - ax, dy = xy[2 * a + 1] - ay;
     let b = a === 1 ? 2 : 1, bd = -1; for (let i = 1; i < n; i++) { if (i === a) continue; const c = Math.abs((xy[2 * i] - ax) * dy - (xy[2 * i + 1] - ay) * dx); if (c > bd) { bd = c; b = i; } }
-    const idx = [0, a, b].sort((p, q) => p - q), out = new Float64Array(6);
+    const idx = [0, a, b].sort((p, q) => p - q), out = new Float32Array(6);
     idx.forEach((i, k) => { out[2 * k] = xy[2 * i]; out[2 * k + 1] = xy[2 * i + 1]; });
     return out;
   }
