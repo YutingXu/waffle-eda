@@ -23,7 +23,7 @@
 .rel-inspector.is-busy .rel-thumb {opacity:.55}
 .rel-insp-head {display:flex;align-items:center;gap:var(--s-8);min-block-size:var(--ctl-h)}
 .rel-insp-head > .ui-section-title {flex:1 1 auto;min-inline-size:0;font-size:var(--fs-13)}
-.rel-thumb.ui-cad-well {display:flex;align-items:center;justify-content:center;block-size:184px;color:var(--accent-text)}
+.rel-thumb.ui-cad-well {display:flex;align-items:center;justify-content:center;block-size:184px}
 .rel-summary {margin:0;font-size:var(--fs-11);color:var(--muted)}
 .rel-summary:empty {display:none}
 .rel-warn-list {margin:var(--s-2) 0;padding-inline-start:var(--s-16)}
@@ -35,8 +35,8 @@
 
 /* Thumbnails (release-preview.js) */
 .rp-svg {width:100%;height:100%;display:flex}
-.rel-thumb:has(.rp-gerber,.rp-plot) {background:var(--canvas-bg)}
 .rp-svg svg {width:100%;height:100%}
+.rp-gerber .rp-copper {color:var(--accent)}
 .rp-gerber .rp-outline {stroke:var(--canvas-ink);stroke-width:.25}
 .rp-gerber .rp-c {fill:var(--canvas-bg)}
 .rp-gerber .rp-cs {stroke:var(--canvas-bg)}

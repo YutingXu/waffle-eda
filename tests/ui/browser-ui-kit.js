@@ -1046,7 +1046,7 @@ async function captionTables(page) {
 // overlay label keeps the theme's ink on its own surface.
 async function cadWells(page) {
   const out = {};
-  for (const preset of ["light", "dark"]) {
+  for (const preset of ["light", "dark", "classic", "hc"]) {
     out[preset] = await page.evaluate(async preset => {
       WaffleTheme.set({preset, followSystem:false});
       const K = await WaffleLazy.need("WaffleUIKit"), result = {};
@@ -1055,14 +1055,18 @@ async function cadWells(page) {
         well.style.cssText = "inline-size:200px;block-size:120px";
         const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"); svg.setAttribute("viewBox", "0 0 20 12");
         svg.innerHTML = '<rect x="5" y="2" width="10" height="8" fill="none" stroke="var(--ink)"/><circle cx="3" cy="6" r="1" fill="currentColor"/>';
-        const label = K.overlayLabel("U3"); well.append(svg, label); document.body.append(well);
+        // Deeper in the well, as a preview that wraps its drawing: every accent and status colour a mark can take.
+        const deep = K.el("div"), marks = ["accent", "accent-text", "info", "success", "ok-mark", "warning", "danger", "error"];
+        const inner = svg.cloneNode(); inner.innerHTML = marks.map(name => '<path d="M0 0h9" stroke="var(--' + name + ')"/>').join(""); deep.append(inner);
+        const label = K.overlayLabel("U3"); well.append(svg, deep, label); document.body.append(well);
         // Computed colours come as rgb() (0 to 255) or color(srgb …) (0 to 1).
         const cs = n => getComputedStyle(n), rgb = c => c.match(/[\d.]+/g).slice(0, 3).map(Number).map(v => c.startsWith("color(") ? v * 255 : v);
         const lum = c => { const [r, g, b] = rgb(c).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
         const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + .05) / (y + .05); };
         const w = well.getBoundingClientRect(), l = label.getBoundingClientRect(), stroke = cs(svg.querySelector("rect")).stroke;
         result[face] = {positioned:cs(well).position !== "static", labelInCorner:Math.abs(w.right - 1 - l.right - 6) <= .5 && Math.abs(w.bottom - 1 - l.bottom - 6) <= .5,
-          drawingReads:ratio(stroke, cs(well).backgroundColor) >= 3 && cs(svg).color === stroke, labelReads:ratio(cs(label).color, cs(label).backgroundColor) >= 4.5};
+          drawingReads:ratio(stroke, cs(well).backgroundColor) >= 3 && cs(svg).color === stroke,
+          faintMarks:marks.filter((name, i) => ratio(cs(inner.children[i]).stroke, cs(well).backgroundColor) < 3), labelReads:ratio(cs(label).color, cs(label).backgroundColor) >= 4.5};
         well.remove();
       }
       return result;
@@ -2126,8 +2130,8 @@ async function libraryParts(browser, touch) {
       const out = [bar, inSection].map(t => +(t.firstElementChild.getBoundingClientRect().left - edge).toFixed(2)); d.close(); return out;
     }), [0, 0], "a toolbar in a body starts its first button on the content edge");
     assert.deepEqual(await captionTables(page), {96:[0, 0], 120:[0, 0], 160:[0, 0]}, "a caption table's second column stands on the dialog's caption line");
-    assert.deepEqual(await cadWells(page), Object.fromEntries(["light", "dark"].map(p => [p, Object.fromEntries(["canvas", "paper"].map(f => [f,
-      {positioned:true, labelInCorner:true, drawingReads:true, labelReads:true}]))])), "a CAD well holds an overlay label and gives its drawing the face's ink");
+    assert.deepEqual(await cadWells(page), Object.fromEntries(["light", "dark", "classic", "hc"].map(p => [p, Object.fromEntries(["canvas", "paper"].map(f => [f,
+      {positioned:true, labelInCorner:true, drawingReads:true, faintMarks:[], labelReads:true}]))])), "a CAD well holds an overlay label and gives its drawing the face's ink");
     {
       const edges = await toolbarEdges(page), near = v => Math.abs(v) <= .5;
       assert.ok(near(edges.body.lead) && near(edges.body.trail) && Object.values(edges.band).every(near) && near(edges.sectionHead.trail) && near(edges.managerBar.trail),

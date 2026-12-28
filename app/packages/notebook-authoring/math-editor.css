@@ -13,7 +13,7 @@
 .math-source-mark .math-eof {border-inline-start:2px solid var(--err-mark)}
 .math-live-preview {box-sizing:border-box;display:flex;align-items:center;block-size:116px;overflow:auto;padding:var(--s-12)}
 .math-live-preview svg {flex:none}
-.math-preview-error {margin:0;color:var(--muted);font-size:var(--fs-12)}
+.math-preview-error {margin:0;color:var(--sheet-ink);font-size:var(--fs-12)}
 .math-source-problem:empty {display:none}
 .math-source-problem button {border:0;padding:0;background:transparent;color:var(--error-ink);cursor:default;text-align:start}
 .math-completions {position:absolute;z-index:2;inset-inline:0;top:calc(116px + 1.5rem);display:grid;max-inline-size:none;max-block-size:10rem}

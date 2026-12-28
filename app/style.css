@@ -44,6 +44,9 @@
      muted like body text: light on the canvas and dark on the sheet, as the built-in themes draw them. Where the
      engine has relative colours (below) the ink follows the surface, so a theme with a light canvas keeps it legible. */
   --canvas-ink:#c4c4c4;--sheet-ink:#4a4846;
+  /* The accent and status colours of a drawing there, half way to that ink, so they read on the canvas and the sheet in every theme. */
+  --canvas-accent:color-mix(in srgb,var(--accent) 50%,var(--canvas-ink));--canvas-info:color-mix(in srgb,var(--info) 50%,var(--canvas-ink));--canvas-success:color-mix(in srgb,var(--ok-mark) 50%,var(--canvas-ink));--canvas-warning:color-mix(in srgb,var(--warning) 50%,var(--canvas-ink));--canvas-danger:color-mix(in srgb,var(--danger) 50%,var(--canvas-ink));
+  --sheet-accent:color-mix(in srgb,var(--accent) 50%,var(--sheet-ink));--sheet-info:color-mix(in srgb,var(--info) 50%,var(--sheet-ink));--sheet-success:color-mix(in srgb,var(--ok-mark) 50%,var(--sheet-ink));--sheet-warning:color-mix(in srgb,var(--warning) 50%,var(--sheet-ink));--sheet-danger:color-mix(in srgb,var(--danger) 50%,var(--sheet-ink));
   --printed-paper:#fff;--elev-print-tile:0 1px 4px rgba(0,0,0,.28);--elev-print-zoom:0 2px 10px rgba(0,0,0,.35);
   --z-sticky:1;--z-float:30;--z-toast:35;--z-popover:40;--z-alert:60;--z-top:1000;
   --ctl-h-sm:calc(20px + var(--d-row));--ctl-h:calc(24px + var(--d-row));--ctl-h-lg:calc(28px + var(--d-row));--ctl-h-touch:44px;--row-h-touch:36px;--ctl-px:8px;--status-min:min(9rem,16vw);--search-w:200px;
