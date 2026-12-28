@@ -463,7 +463,7 @@ globalThis.WaffleSyncStatus = (() => {
     const never = K.checkbox("Don’t show again", {onChange: on => { try { if (on) localStorage.setItem(HINT_KEY, "off"); else localStorage.removeItem(HINT_KEY); } catch {} }});
     closeHint();
     card = K.popover({title: "New parts are grouped by sheet", body: [text], footStart: [never], actions: [K.button("Got it", {variant: "primary", run: closeHint})], onClose: closeHint});
-    card.classList.add("sync-hint");
+    card.classList.add("sync-hint"); card.dataset.side = "start"; // View Configuration and Selection Memory open at the end
     H.canvas().parentElement.append(card);
     WafflePaneHost.watchCard(card, card, {follow: true});
     WafflePaneHost.placeCard(card);

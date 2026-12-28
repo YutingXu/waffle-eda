@@ -19,6 +19,19 @@ async function ownerLayers(browser) {
     await page.waitForFunction(() => globalThis.WaffleNavHost?.doc()?.kind === "pcb" && !!globalThis.WaffleDock?.current?.());
     const top = (x, y) => page.evaluate(([x, y]) => { const e = document.elementFromPoint(x, y); return e && (e.closest(".menu-items") ? "menu" : e.closest(".dock-float") ? "float" : e.className); }, [x, y]);
 
+    // The placement hint and a card opened at the canvas's end leave each other uncovered.
+    assert.deepEqual(await page.evaluate(async () => {
+      const [hints] = await WaffleLazy.need(["WaffleSyncStatus"]), h = WaffleNavHost, box = n => n.getBoundingClientRect(), out = [];
+      const over = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+      await hints.hint({board:h.doc().id});
+      for (const [id, card] of [["view-config", ".vc-panel"], ["selection-memory", ".selection-memory-card"]]) {
+        const need = WaffleLazy.forAction(id, "pcb"); if (need) await WaffleLazy.need(need);
+        h.act(id); let n; while (!(n = document.querySelector(card))?.checkVisibility()) await new Promise(done => setTimeout(done, 20));
+        out.push(!over(box(document.querySelector(".sync-hint")), box(n))); h.act(id);
+      }
+      hints.closeHint(); return out;
+    }), [true, true], "the placement hint and another card do not cover each other");
+
     // Floating notices, from their real callers: one shows at a time, a warning before the others, and none covers the
     // layer bar or the status bar, in a small window and over an open bottom dock too.
     const notices = await page.evaluate(async () => {

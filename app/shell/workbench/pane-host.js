@@ -384,7 +384,7 @@ globalThis.WafflePaneHost = (() => {
 
   // ---- floating cards: a .ui-popover card (channel cards, Selection Memory, View Configuration) in a pane's stage,
   // its parent. A card sits beside what it is about (anchor, a viewport rectangle): after it, else before it, else
-  // below or above it; with no anchor, at the stage's top end. It stays inside the stage and clear of the controls
+  // below or above it; with no anchor, at the stage's top end, or at its top start with data-side="start". It stays inside the stage and clear of the controls
   // floating over the canvas: the Active Bar at the top, and the minimap, Insert at pointer and the touch modifiers
   // at the bottom. When no place holds the whole card, its body scrolls in the height left. A card the user has
   // dragged (data-moved) keeps its place, inside the stage, and its body scrolls in the height below it.
@@ -418,7 +418,7 @@ globalThis.WafflePaneHost = (() => {
     const clampX = x => Math.max(EDGE, Math.min(W - EDGE - w, x)), clampY = y => Math.max(EDGE, Math.min(H - EDGE - h, y));
     const clear = ([x, y]) => [x, Math.max(y, room(x).top)];
     const a = anchor && {l: anchor.left - sb.left, t: anchor.top - sb.top, r: anchor.right - sb.left, b: anchor.bottom - sb.top};
-    const end0 = G.getComputedStyle(stage).direction === "rtl" ? EDGE : W - EDGE - w; // the stage's top end
+    const end0 = (G.getComputedStyle(stage).direction === "rtl") !== (card.dataset.side === "start") ? EDGE : W - EDGE - w;
     const spots = (a ? [[a.r + EDGE, clampY(a.t)], [a.l - EDGE - w, clampY(a.t)], [clampX(a.l), a.b + EDGE], [clampX(a.l), a.t - EDGE - h]] : [[end0, EDGE]]).map(clear);
     const fits = ([x, y]) => x >= EDGE && x + w <= W - EDGE && y >= room(x).top && y + h <= room(x).bottom;
     const moved = "moved" in card.dataset;
@@ -450,7 +450,7 @@ globalThis.WafflePaneHost = (() => {
     const size = () => [content.scrollHeight, card.offsetWidth, card.parentElement?.clientWidth, card.parentElement?.clientHeight].join();
     let last = size(), stage = null;
     const ro = new ResizeObserver(() => {
-      if (!card.isConnected) { ro.disconnect(); stage = null; return; }
+      if (!card.isConnected) { ro.disconnect(); stage = null; followers.delete(card); return; }
       if (size() === last) return;
       placeCard(card);
       last = size();
