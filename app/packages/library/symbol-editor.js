@@ -348,7 +348,7 @@ globalThis.WaffleSymbolEditor = (() => {
     };
     const frame = SH.editorFrame(ui, el, {asTab: !!ctx.asTab, tabId, icon: "schematic", editor: "Symbol editor", className: "se-dialog", rotateLabel: "Rotate pin",
       onSave: () => save(false), onSavePlace: () => save(true), onCancel: () => tryClose()});
-    const {dlg, saveButton, placeButton} = frame, K = globalThis.WaffleUIKit;
+    const {dlg, placeButton} = frame, K = globalThis.WaffleUIKit;
     let rotateKey = ""; // what turns a pin in the hand, in the chosen key set
     const shortcutText = text => WaffleNavCommon.shortcutParts(text, {enter: "Enter", escape: "Escape", rotate: rotateKey});
     let tool = "select", gate = 1, displayMode = 0, selection = {pins: new Set(), shapes: new Set()}, pointer = [0, 0], screenPointer = null, drag = null, drawing = null;
@@ -1211,7 +1211,7 @@ globalThis.WaffleSymbolEditor = (() => {
     }
     function refresh() {
       frame.setTitle(meta.name);
-      hist.refreshSaveButton(saveButton);
+      hist.sync();
       SH.syncPlaceButton(placeButton, meta.state === "obsolete");
       renderGates(); renderSide(); renderChecks(); stage.render();
     }

@@ -77,7 +77,7 @@ globalThis.WaffleLeaveProject = (() => {
     const notify = () => G.WaffleNavHost.syncHostDirty();
     function sync() {
       const next = unsaved();
-      if (dirty !== next) { dirty = next; if (reveal) notify(); }
+      if (dirty !== next) { dirty = next; if (reveal) { notify(); G.WaffleDocViews?.decorate(); } }
       return next;
     }
     function settle(answers = new Map()) {

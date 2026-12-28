@@ -85,9 +85,8 @@ globalThis.WaffleFootprintEditor = (() => {
         to.push(snapshot());
         restore(from.pop());
       },
-      refreshSaveButton(button) { button.textContent = sync() ? "Save •" : "Save"; },
       markSaved() { saved = snapshot(); },
-      tryClose, settle
+      tryClose, settle, sync
     };
   }
   const LIFE_STATES = ["draft", "review", "released", "deprecated", "obsolete"];
@@ -147,8 +146,8 @@ globalThis.WaffleFootprintEditor = (() => {
   }
   // The editor's frame. As a dialog it is the builder's workspace dialog, titled "<editor> · <object>", its footer the key
   // hints, then Save and place · Cancel · Save. As a document tab (asTab) the tab names it, so it has no head, and its
-  // footer has no Cancel: the tab's × closes it (createHistory asks first when it is dirty). Save reads "Save •" while
-  // there are unsaved changes (the editor's refresh). Enter in a field commits the field, never Save. mount(body) puts
+  // footer has no Cancel: the tab's × closes it (createHistory asks first when it is dirty). The dot on the tab
+  // marks unsaved changes. Enter in a field commits the field, never Save. mount(body) puts
   // the editor in the frame, show() opens the tab; setTitle names the object.
   function editorFrame(ui, el, {asTab, tabId, icon, editor, className, rotateLabel, onSave, onSavePlace, onCancel}) {
     const keys = el("span", null, "fe-keys");
@@ -175,7 +174,7 @@ globalThis.WaffleFootprintEditor = (() => {
       ui.shortcut(save.button, "Save", keyOf("save"));
       ui.editorKeys(keys, [["Save", keyOf("save")], ["Undo", keyOf("undo")], [rotateLabel, keyOf("rotate-ccw")], ["Fit", keyOf(["fit", "fit-document"])], ["Cancel tool", "Escape"]]);
     };
-    return {dlg, mount, nameKeys, saveButton: save.button, placeButton: place.button, setTitle: name => { title.textContent = editor + " · " + name; },
+    return {dlg, mount, nameKeys, placeButton: place.button, setTitle: name => { title.textContent = editor + " · " + name; },
       show: () => { if (asTab) ui.showSurface(dlg); }}; // the dialog is open already
   }
   // Puts back a drag that a lost pointer, Escape, Delete or Undo ends, with what was selected. False with none in the hand.
@@ -1434,7 +1433,7 @@ globalThis.WaffleFootprintEditor = (() => {
     const fp = () => draft.footprint;
     const frame = editorFrame(ui, el, {asTab: !!ctx.asTab, tabId, icon: "chip", editor: "Footprint editor", className: "fe-dialog", rotateLabel: "Rotate",
       onSave: () => save(false), onSavePlace: () => save(true), onCancel: () => tryClose()});
-    const {dlg, saveButton, placeButton} = frame;
+    const {dlg, placeButton} = frame;
     const shortcutText = text => WaffleNavCommon.shortcutParts(text, {enter: "Enter", escape: "Escape", shift: "Shift"});
     const endRenumber = " Press {enter} or {escape} to finish.";
 
@@ -2607,7 +2606,7 @@ globalThis.WaffleFootprintEditor = (() => {
       if (fp().pads.length < 300) issues = WaffleLibrary.checkFootprint(fp());
       else checkTimer = setTimeout(runChecks, 120);
       heading();
-      hist.refreshSaveButton(saveButton);
+      hist.sync();
       syncPlaceButton(placeButton, isObsolete(draft));
       invalidate3D();
       rebuildLayerToggles();

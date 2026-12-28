@@ -5,6 +5,16 @@
 .view-tab .view-tab-close {display:inline-grid;place-items:center;width:16px;height:16px;margin-left:2px;padding:0;border:0;background:none;color:inherit;opacity:.6;cursor:default}
 .view-tab .view-tab-close::before {content:"×";font-size:var(--fs-13);line-height:1}
 .view-tab .view-tab-close:hover {opacity:1}
+/* An editor with unsaved changes: a dot in the ×'s place until the pointer is on the tab. Touch shows both. */
+.view-tab .view-tab-close > .ui-dot {display:none}
+.view-tab[data-unsaved] .view-tab-close {opacity:1}
+.view-tab[data-unsaved]:not(:hover) .view-tab-close::before {content:none}
+.view-tab[data-unsaved]:not(:hover) .view-tab-close > .ui-dot {display:block}
+@media (any-pointer:coarse) {
+  .view-tab[data-unsaved] .view-tab-close {flex:none;inline-size:auto;grid-auto-flow:column;gap:var(--s-6)}
+  .view-tab[data-unsaved]:is(*,:hover) .view-tab-close::before {content:"×"}
+  .view-tab[data-unsaved]:is(*,:hover) .view-tab-close > .ui-dot {display:block;order:-1}
+}
 .view-tab.is-shown {color:var(--text)}
 
 /* Keep dock and tab-strip geometry when switching between editor tabs. */
