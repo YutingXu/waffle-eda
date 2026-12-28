@@ -456,7 +456,7 @@ globalThis.WaffleFabOutputs = (() => {
   }
   // The writers need cutouts that lie inside the outline and apart. Where one crosses the outline, or some meet, overlap
   // or lie inside another, the ink is what none of them covers.
-  const inkAreas = ({outer, holes}) => !holes.length || WaffleGeometryMaterial.cutoutsClear(outer, holes) ? [{outer, holes}] : WaffleGeometryMaterial.profile(outer, holes);
+  const inkAreas = ({outer, holes}) => holes.length ? WaffleGeometryMaterial.profile(outer, holes) : [{outer, holes}];
   const corners = loop => Array.isArray(loop[0]) ? loop : loop.map(edge => edge.a);
   function regionPlot({outer, holes}, placement, signed = false) {
     const S = globalThis.WaffleBoardShape, C = globalThis.WaffleGeometryCurves;
@@ -490,7 +490,7 @@ globalThis.WaffleFabOutputs = (() => {
         for (const stroke of outlineStrokes(ink)) yield {...stroke, polarity};
       } else yield {...trackPlot(feature, item), polarity};
     } else if (ink.kind === "region") {
-      for (const island of ink.islands) yield {...regionPlot(island, null, true), polarity};
+      for (const island of ink.islands) for (const area of inkAreas(island)) yield {...regionPlot(area, null, true), polarity};
     }
   }
   const outputCopper = (project, doc, defs, options) =>
@@ -665,7 +665,7 @@ globalThis.WaffleFabOutputs = (() => {
           add(layer, {t:"stroke", points:s.points.map(place), arc, width:ink.width, ...attributes});
         } else if (kind === "region") {
           for (const area of inkAreas(ink.islands[0]))
-            add(layer, {...(analytic ? regionPlot(area, placement) : {t:"region", points:area.outer.map(edge => edge.a)}), ...attributes});
+            add(layer, {...(analytic ? regionPlot(area, placement, !!clear) : {t:"region", points:area.outer.map(edge => edge.a)}), ...attributes});
         } else if (kind === "outline" && analytic) {
           for (const stroke of outlineStrokes(ink, placement, true)) add(layer, {...stroke, ...attributes});
         } else if (ink.kind === "stroke") {

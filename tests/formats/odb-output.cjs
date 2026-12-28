@@ -273,6 +273,96 @@ function overlappingCutouts() {
   const copper = /<LayerFeature layerRef="TOP">([\s\S]*?)<\/LayerFeature>/.exec(ipc)[1];
   assert.equal(copper.match(/<Cutout>/g).length, 6, "IPC-2581 has one cutout for each region that holds its cutouts");
 }
+// Board-level and footprint-level clear regions with nested/overlapping/crossing cutouts, multi-island split,
+// full coverage, and curved cutouts stay consistent across Gerber, ODB++ and IPC-2581.
+function clearAndSplitCutouts() {
+  const S = G.WaffleBoardShape, project = A.project("Clear and split cutouts"), board = project.documents.find(doc => doc.kind === "pcb");
+  const rect = (x, y, X, Y) => [[x,y],[X,y],[X,Y],[x,Y]], lines = pts => pts.map((a, i) => S.line(a, pts[(i + 1) % pts.length]));
+  const disk = (cx, cy, r) => [S.arc([cx, cy], r, 0, 180, true), S.arc([cx, cy], r, 180, 360, true)];
+  const makeShape = (contour, cutouts) => {
+    const points = S.flattenContour(contour);
+    return {points, regionShape:{version:1, contour, cutouts, sig:S.signature(points)}};
+  };
+  const dShape = (move, curved) => {
+    const sides = lines(rect(0, 0, 9, 8).map(move));
+    return curved ? [S.line(move([0,0]), move([9,0])), S.arc(move([9,4]), 4, 90, 270, false), ...sides.slice(2)] : sides;
+  };
+  board.outline = rect(0, 0, 160, 60);
+  // 1. Positive sheet on Top for clear-region tests (y: 1..25)
+  board.items.push({id:"sheet", kind:"graphic", layer:"Top", fill:true, closed:true, width:0, points:rect(1, 1, 155, 25)});
+  const clearCases = [
+    {cutouts:[rect(2,2,7,6), rect(3.5,3,5.5,5)], lit:[[4.5,4],[2.5,4]], dark:[[1,1],[8,4],[4.5,7],[.5,4]]},
+    {cutouts:[rect(2,2,5,5), rect(4,4,7,6)], lit:[[4.5,4.5],[3,3],[6,5]], dark:[[1,1],[8,4],[4.5,7]]},
+    {cutouts:[rect(2,5,7,9)], lit:[[4.5,6],[4.5,8.5]], dark:[[1.5,1],[8.5,4]]}
+  ];
+  const samples = [];
+  // Board-level polarity:"clear" regions (straight and curved)
+  for (const [col, {cutouts, lit, dark}] of clearCases.entries()) for (const curved of [false, true]) {
+    const [x, y] = [4 + 16 * (2 * col + curved), 4], move = ([px, py]) => [px + x, py + y], id = "board-clear-" + col + "-" + curved;
+    const contour = dShape(move, curved);
+    board.items.push({id, kind:"graphic", layer:"Top", fill:true, closed:true, width:0, polarity:"clear",
+      ...makeShape(contour, cutouts.map(c => lines(c.map(move))))});
+    samples.push({id, layer:"Top", open:dark.map(move), ink:lit.map(move)});
+  }
+  // Footprint-level polarity:"clear" regions (straight, curved, and plain polygon without regionShape) with rotated placement
+  const fpShapes = [];
+  for (const [idx, curved] of [false, true].entries()) {
+    const move = ([px, py]) => [px + idx * 14, py];
+    const contour = dShape(move, curved);
+    const cutouts = [rect(2,2,7,6), rect(3.5,3,5.5,5), rect(2,2,5,5), rect(4,4,7,6)].slice(idx * 2, idx * 2 + 2);
+    fpShapes.push({kind:"path", layer:"Top", fill:true, closed:true, polarity:"clear",
+      ...makeShape(contour, cutouts.map(c => lines(c.map(move))))});
+  }
+  fpShapes.push({kind:"path", layer:"Top", fill:true, closed:true, polarity:"clear", points:rect(30, 1, 35, 7)});
+  project.library.push({id:"fp-clear", name:"Clear footprint", footprint:{pads:[], shapes:fpShapes}});
+  const part = {id:"u-clear", kind:"part", def:"fp-clear", ref:"U1", value:"", layer:"Top", x:140, y:20, angle:180};
+  board.items.push(part);
+  const place = pt => A.world(pt, part);
+  samples.push(
+    {id:"fp-clear-straight", layer:"Top", open:[[1,1],[8,4],[4.5,7]].map(place), ink:[[4.5,4],[2.5,4]].map(place)},
+    {id:"fp-clear-curved", layer:"Top", open:[[1,1],[8,4],[4.5,7]].map(([px, py]) => place([px + 14, py])),
+      ink:[[4.5,4.5],[3,3],[6,5]].map(([px, py]) => place([px + 14, py]))},
+    {id:"fp-clear-plain", layer:"Top", open:[[32.5,4]].map(place), ink:[[29,4],[36,4]].map(place)}
+  );
+  // 2. Multi-island split, full coverage, and curved cutouts on Top (y: 30..50, outside the sheet)
+  const addPos = (id, x, y, contour, cutouts, open, ink, priorLine) => {
+    const move = ([px, py]) => [px + x, py + y];
+    if (priorLine) board.items.push({id:id + "-prior", kind:"graphic", layer:"Top", width:.2, points:priorLine.map(move)});
+    board.items.push({id, kind:"graphic", layer:"Top", fill:true, closed:true, width:0, ...makeShape(contour(move), cutouts(move))});
+    samples.push({id, layer:"Top", open:open.map(move), ink:ink.map(move)});
+  };
+  // Split into 2 disjoint islands by a vertical cutout strip
+  addPos("split-two", 4, 32, m => lines(rect(0, 0, 10, 8).map(m)), m => [lines(rect(4, -1, 6, 9).map(m))],
+    [[5, 4], [5, 0.5]], [[2, 4], [8, 4]]);
+  // Full coverage: cutout completely covers region -> 0 islands, prior artwork preserved
+  addPos("full-cover", 20, 32, m => lines(rect(0, 0, 8, 8).map(m)), m => [lines(rect(-1, -1, 9, 9).map(m))],
+    [[1, 1], [7, 7]], [[4, 4]], [[3.5, 4], [4.5, 4]]);
+  // Curved cutouts: overlapping circles, nested circles, and edge-crossing circle
+  addPos("curved-overlap", 36, 32, m => lines(rect(0, 0, 12, 10).map(m)),
+    m => [disk(...m([4.5, 5]), 2), disk(...m([7.5, 5]), 2)],
+    [[6, 5], [4.5, 5], [7.5, 5]], [[1, 1], [11, 9], [6, 1.5]]);
+  addPos("curved-nested", 54, 32, m => lines(rect(0, 0, 12, 10).map(m)),
+    m => [disk(...m([6, 5]), 3), disk(...m([6, 5]), 1.2)],
+    [[6, 5], [4, 5], [8, 5]], [[1, 1], [11, 9]]);
+  addPos("curved-edge", 72, 32, m => lines(rect(0, 0, 12, 10).map(m)),
+    m => [disk(...m([11, 5]), 2.5)],
+    [[10, 5], [12.5, 5]], [[2, 2], [2, 8], [8, 1]]);
+  const {result, model} = verify(project, board), step = result.steps.get("pcb");
+  const film = F.gerberLayers(model).find(row => row.key === "Top");
+  const gerber = parseGerber(F.gerber(model, film, F.settle({date, origin:"absolute"})).content);
+  for (const [format, {shapes}] of [["Gerber", gerber], ["ODB++", step.layers.get("top")]]) {
+    const lit = ([x, y]) => rasterize(shapes, {x0:x-.005, y0:-y-.005, w:1, h:1, s:.01})[0];
+    for (const {id, open, ink} of samples)
+      assert.deepEqual([open.map(lit), ink.map(lit)], [open.map(() => 0), ink.map(() => 1)], format + " " + id);
+  }
+  const ipc = G.WaffleIPC2581.build(project, board, {date, origin:"absolute", model}).content;
+  const copper = /<LayerFeature layerRef="TOP">([\s\S]*?)<\/LayerFeature>/.exec(ipc)[1];
+  const negSets = [...copper.matchAll(/<Set[^>]*polarity="NEGATIVE"[^>]*>([\s\S]*?)<\/Set>/g)].map(m => m[1]);
+  assert.equal(negSets.length, 9, "IPC-2581 emits a negative set for each board-level and footprint-level clear region");
+  // Nested (2) + overlapping (2) + crossing (0) for board-clear = 4 cutouts; fp-clear straight (1) + curved (1) + plain (0) = 2 cutouts
+  assert.equal(negSets.reduce((n, body) => n + (body.match(/<Cutout>/g)?.length || 0), 0), 6,
+    "IPC-2581 normalizes clear-region cutouts across board and footprint shapes");
+}
 // Overlapping pours of a net, each with a hole over the other's copper: verify() compares both films.
 function overlappingPours() {
   const project = A.project("Overlapping pours"), board = project.documents.find(doc => doc.kind === "pcb"), P = G.WafflePolygonPour;
@@ -1156,6 +1246,7 @@ function main() {
     nativeFilmNoop();
     signedFilms();
     overlappingCutouts();
+    clearAndSplitCutouts();
     overlappingPours();
     analyticFilms();
     analyticFilms("arc-first");

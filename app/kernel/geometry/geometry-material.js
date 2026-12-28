@@ -250,10 +250,11 @@ globalThis.WaffleGeometryMaterial = (() => {
   // Does an area, whose contours are given, need resolving because one crosses itself? Some imported outlines do, by
   // micrometres where two edges meet. A crossing finer than 0.1 um that the caller can build all the same stays exact.
   const crossing = new WeakMap();
-  function crossed(contours, builds) {
+  function crossed(contours, builds, rings) {
     let depth = 0;
-    for (const c of contours) {
-      if (!crossing.has(c)) crossing.set(c, G.WaffleGeometry.selfCrossing(pointsOf(c)));
+    for (let i = 0; i < contours.length; i++) {
+      const c = contours[i];
+      if (!crossing.has(c)) crossing.set(c, G.WaffleGeometry.selfCrossing(rings ? rings[i] : pointsOf(c)));
       depth = Math.max(depth, crossing.get(c));
     }
     return depth > 0 && (depth > 1e-4 || !!builds && !builds(contours));
@@ -265,25 +266,39 @@ globalThis.WaffleGeometryMaterial = (() => {
     return boolean([filled(area.map(i => i.outer)), filled(area.flatMap(i => i.holes))], w => w[0] !== 0 && w[1] === 0).filter(solid).sort((a, b) => size(b) - size(a));
   }
   const enters = (a, b) => G.WaffleGeometry.inRingAt(a[0][0], a[0][1], b);
-  const meets = (a, b) => G.WaffleGeometry.polylineDistance([...a, a[0]], [...b, b[0]], 2 * TOL) <= TOL;
-  // Whether the cutouts of a contour lie inside it and apart: none meets the contour or another cutout, or lies inside one.
-  function cutoutsClear(contour, cutouts) {
-    const P = pointsOf(contour), rings = cutouts.map(c => { const points = pointsOf(c); return {points, box: bounds(points)}; });
+  const meets = (a, b) => G.WaffleGeometry.polylineDistance(a, b, 3 * TOL) <= 2 * TOL;
+  function ringsClear(P, H) {
+    if (!H.length) return true;
+    if (P.length < 3 || H.some(p => p.length < 3)) return false;
+    const rings = H.map(points => ({points, closed: [...points, points[0]], box: bounds(points)}));
     const sides = G.WaffleSpatial.create(P.map((p, i) => [p, P[(i || P.length) - 1]]), bounds), rest = G.WaffleSpatial.create(rings, r => r.box);
     return rings.every(r => {
-      const near = extend(r.box, TOL);
+      const near = extend(r.box, 2 * TOL);
       rest.remove(r);
-      return enters(r.points, P) && !sides.query(near).some(side => meets(r.points, side)) &&
-        !rest.query(near).some(({points}) => meets(r.points, points) || enters(points, r.points) || enters(r.points, points));
+      return enters(r.points, P) && !sides.query(near).some(side => meets(r.closed, side)) &&
+        !rest.query(near).some(({points, closed}) => meets(r.closed, closed) || enters(points, r.points) || enters(r.points, points));
     });
+  }
+  // Whether the cutouts of a contour lie inside it and apart: none meets the contour or another cutout, or lies inside one.
+  function cutoutsClear(contour, cutouts) {
+    return !cutouts?.length || ringsClear(pointsOf(contour), cutouts.map(pointsOf));
   }
   // The board's material, or a drawn region's: its outline less its cutouts, as areas [{outer, holes}], the largest
   // first. Cutouts inside the outline and apart keep their exact contours; one that meets the edge (a notch) or another
   // cutout is merged by the boolean (as subtract does). Loops are board-shape contours or point rings.
   function profile(contour, cutouts = [], builds) {
-    const B = G.WaffleBoardShape, P = pointsOf(contour), H = cutouts.map(pointsOf);
-    const loop = c => Array.isArray(c[0]) ? ring(c) : c;
-    if (cutoutsClear(contour, cutouts) && !crossed([contour, ...cutouts], builds)) return [{outer: loop(contour), holes: cutouts.map(loop)}];
+    const B = G.WaffleBoardShape, loop = c => Array.isArray(c[0]) ? ring(c) : c;
+    let P, H, kept = cutouts;
+    if (cutouts.length) {
+      P = pointsOf(contour); H = cutouts.map(pointsOf);
+      if (H.some(p => p.length < 3)) {
+        kept = cutouts.filter((_, i) => H[i].length >= 3);
+        H = H.filter(p => p.length >= 3);
+      }
+    }
+    const clear = !kept.length || ringsClear(P, H);
+    if (clear && !crossed([contour, ...kept], builds, P && [P, ...H])) return [{outer: loop(contour), holes: kept.map(loop)}];
+    P ??= pointsOf(contour); H ??= [];
     const directed = p => B.polyArea(p) > 0 ? p : p.slice().reverse(), size = a => Math.abs(B.polyArea(a.outline));
     return G.WafflePolygonOverlay.boolean([[directed(P)], H.map(directed)], w => w[0] !== 0 && w[1] === 0, 1e7)
       .sort((a, b) => size(b) - size(a)).map(({outline, holes}) => ({outer: ring(outline), holes: holes.map(ring)}));

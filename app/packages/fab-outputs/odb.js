@@ -435,9 +435,13 @@ globalThis.WaffleODB = (() => {
     }
     const quantized=points=>points.map(xy.raw).filter((p,i,all)=>!i||!same(p,all[i-1]));
     const outer=quantized(f.points);
+    if (polarity==="N") {
+      surface(t,simple(outer,"I"),(f.holes||[]).map(h=>simple(quantized(h),"H")),polarity);
+      return;
+    }
     const holes=f.holes?.length ? F.cutIns(outer,f.holes.map(quantized)) : {contained:[],failed:[]};
     // ODB holes must be inside their island. Gerber's unattachable voids are explicit clears.
-    surface(t,simple(outer,"I"),holes.contained.map(h=>simple(h,"H")));
+    surface(t,simple(outer,"I"),holes.contained.map(h=>simple(h,"H")),polarity);
     for (const hole of holes.failed) surface(t,simple(hole,"I"),[],"N");
   }
   function symbolOf(g,xy,library) {
