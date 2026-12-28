@@ -507,7 +507,7 @@ globalThis.WaffleTutorial = (() => {
   function menuItem(step, kind) {
     const sel = step.menu || '[data-action="' + step.action + '"]', d = doc();
     const all = [...(d?.querySelectorAll?.(".menubar .menu-items " + sel.split(",").join(", .menubar .menu-items ")) || [])];
-    return all.find(n => !n.dataset.scope || n.dataset.scope === kind) || all[0] || null;
+    return all.find(n => globalThis.WaffleNavCommon.inScope(n.dataset.scope, kind)) || all[0] || null;
   }
   // "Place › Power port › GND", from the live menus.
   function menuPath(step, kind) {

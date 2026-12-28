@@ -21,7 +21,7 @@ async function run() {
 
   await test("Place › Component is one menu item in both editors, and the context menu names it the same", async () => {
     const items = [...document.querySelectorAll('[data-menu="place"] [data-action="library"]')];
-    assert.equal(items.length, 1); assert.equal(items[0].textContent, "Component"); assert.equal(items[0].dataset.scope, undefined);
+    assert.equal(items.length, 1); assert.equal(items[0].textContent, "Component"); assert.equal(items[0].dataset.scope, "schematic pcb");
     assert.ok(!document.querySelector('[data-menu="place"]').textContent.includes("Part…"));
     for (const kind of ["schematic", "pcb"]) {
       const place = globalThis.WaffleContextMenu.labels(kind).filter(e => e.type === "canvas" && e.action === "library");
@@ -33,6 +33,15 @@ async function run() {
     for (const a of ["sch-power", "sch-port", "sch-text"]) assert.ok(bar.some(([action, , scope]) => action === a && scope === "schematic"), a + " on the schematic Active Bar");
   });
 
+  await test("a panel and a drawing are documents of their own: icon, name and what can be placed", async () => {
+    const N = globalThis.WaffleNavCommon, kinds = ["schematic", "pcb", "panel", "drawing"], icons = kinds.map(N.documentIcon);
+    assert.equal(new Set(icons).size, 4, String(icons)); assert.deepEqual(icons.filter(i => !document.querySelector("symbol" + i)), []);
+    assert.deepEqual(kinds.map(N.documentName), ["Schematic", "Board layout", "Panel", "Drawing"]);
+    // Every row of Place names the documents it serves, so a kind that has nothing to place has no Place menu.
+    assert.deepEqual([...document.querySelectorAll('[data-menu="place"] .menu-items button')].filter(b => !b.closest("[data-scope]") && !b.dataset.scope).map(b => b.textContent), []);
+    const placed = kind => globalThis.WaffleContextMenu.labels(kind).filter(e => e.type === "canvas" && document.querySelector('[data-menu="place"] [data-action="' + e.action + '"]') || /^drawing-/.test(e.action)).map(e => e.action);
+    assert.deepEqual(placed("panel"), []); assert.ok(placed("drawing").length && placed("drawing").every(a => /^drawing-/.test(a)), String(placed("drawing")));
+  });
   await test("every object's menu keeps one order: Properties, its own commands, arrange, edit, its net, then comment, history and rules", async () => {
     // Listed by the type itself: rows between Properties and the first shared one. A shared row out of place, or an own row after one, breaks it.
     const shared = ["query-panel", "cross-probe", "cross-select", "lock", "unlock", "flip-side", "rotate-cw", "mirror-x", "mirror-y", "cut", "copy", "duplicate", "delete",

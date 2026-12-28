@@ -4,6 +4,12 @@ globalThis.WaffleNavCommon = (() => {
   const A = () => globalThis.Waffle;
   const hasDOM = () => typeof document !== "undefined" && !!document.createElement;
 
+  // data-scope on a menu row or a tool: the kinds of document it serves, separated by spaces. Without one it serves all.
+  const inScope = (scope, kind) => !scope || !kind || scope.split(" ").includes(kind);
+  // What a kind of document is called, and its icon: the tabs, the project tree, Quick search, the spoken document kind.
+  const DOCUMENT_KINDS = {schematic: ["Schematic", "#i-schematic"], pcb: ["Board layout", "#i-board"], panel: ["Panel", "#i-panel"], drawing: ["Drawing", "#i-drawing"]};
+  const documentName = kind => DOCUMENT_KINDS[kind]?.[0] || kind, documentIcon = kind => DOCUMENT_KINDS[kind]?.[1] || "#i-schematic";
+
   // DOM
   function elementIn(doc, tag, text, cls, classFirst = false) {
     const node = doc.createElement(tag);
@@ -338,7 +344,7 @@ globalThis.WaffleNavCommon = (() => {
     const b = el("button", globalThis.WaffleI18n?.text?.(text, "menu") ?? text); b.type = "button"; b.setAttribute("role", checkable ? "menuitemcheckbox" : "menuitem"); b.dataset.action = action; // i18n: menu label
     // Hidden at once on another kind of document: the command palette lists what is not hidden.
     const kind = document.body.dataset.kind;
-    if (scope) { b.dataset.scope = scope; b.hidden = !!kind && scope !== kind; }
+    if (scope) { b.dataset.scope = scope; b.hidden = !inScope(scope, kind); }
     if (checkable) {
       const state = String(!!checked);
       b.dataset.checkable = "true";
@@ -486,7 +492,7 @@ globalThis.WaffleNavCommon = (() => {
     });
     return false;
   }
-  return {crossSelectEnabled, onGrip, objectUnder, press, when, el, elementIn, classedElement, elWithAttributes, appendPropertyRow, setPropertyRow, appendSwitchRow, renderKeepoutRestrictions, measure, icon, button, actionButton, actionMenu, shortcutTitle, statusSnap, shortcutBadge, shortcutParts, openPalette, openPaletteAction, paletteInstance, isMac, itemBox, union, grow, overlaps, inside, cameraFor,
+  return {inScope, documentName, documentIcon, crossSelectEnabled, onGrip, objectUnder, press, when, el, elementIn, classedElement, elWithAttributes, appendPropertyRow, setPropertyRow, appendSwitchRow, renderKeepoutRestrictions, measure, icon, button, actionButton, actionMenu, shortcutTitle, statusSnap, shortcutBadge, shortcutParts, openPalette, openPaletteAction, paletteInstance, isMac, itemBox, union, grow, overlaps, inside, cameraFor,
     toast, floatNotice, rowHeight, ready, hostReady, menuItem, menuLabel, setMenuLabel, setChecked};
 })();
 globalThis.WaffleToast = {show:(t, o) => WaffleNavCommon.toast(t, o), notice: (node, gone) => WaffleNavCommon.floatNotice(node, gone)};

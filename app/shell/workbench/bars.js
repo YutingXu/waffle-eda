@@ -58,7 +58,7 @@ globalThis.WaffleBars = (() => {
   // The default list for a kind: the markup's entries [{id, scope} | {sep:true}] in order, then the
   // extension buttons [{id, when}] whose context allows that kind.
   function defaults(entries, kind, extra = [], allows = () => true) {
-    const list = entries.filter(e => e.sep || !e.scope || e.scope === kind).map(e => e.sep ? SEP : e.id);
+    const list = entries.filter(e => e.sep || G.WaffleNavCommon.inScope(e.scope, kind)).map(e => e.sep ? SEP : e.id);
     return tidy([...list, ...extra.filter(e => allows(e.when, kind)).map(e => e.id)]);
   }
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -142,7 +142,7 @@ globalThis.WaffleBars = (() => {
     if (!when) return true;
     try { const test = K()?.compileWhen(when); return !test || ever(test, k); } catch { return true; }
   }
-  const defaultList = k => defaults(entries().filter(e => e.sep || !hiddenOn(k).has(e.id)), k, extNodes().map(n => ({id:idOf(n), when:n.dataset.when || ""})), allows);
+  const defaultList = k => defaults(entries(), k, extNodes().map(n => ({id:idOf(n), when:n.dataset.when || ""})), allows);
   const effective = k => listFor(k) ?? defaultList(k);
   // Commands come and go (macros, extensions): a stored bar draws what exists now.
   // The bars and the faces change through their preferences (an edit, a flyout choice, Restore defaults,
@@ -169,9 +169,8 @@ globalThis.WaffleBars = (() => {
   function drawable(id, k) {
     if (!isId(id)) return false;
     if (id.startsWith("power:")) return k === "schematic";
-    if (hiddenOn(k).has(id)) return false;
     const n = template(id);
-    if (n) return !n.dataset.scope || n.dataset.scope === k;
+    if (n) return G.WaffleNavCommon.inScope(n.dataset.scope, k);
     if (extNodes().some(x => idOf(x) === id)) return true;
     if (known.get(id)?.group) return true;
     const c = command(id);
@@ -229,8 +228,6 @@ globalThis.WaffleBars = (() => {
   }
   const drawnIds = k => [...(listFor(k) || []).flatMap(x => x === SEP ? [] : object(x) ? [x.face] : [x]),
     ...Object.values(faces()[k] || {}).map(f => typeof f === "string" ? f : f.id)];
-  // Tools the markup hides on a kind (data-hide-kind: drawings hide the schematic and board tools).
-  const hiddenOn = k => new Set(pristine.filter(n => (n.dataset.hideKind || "").split(/\s+/).includes(k)).map(idOf));
   function iconOf(id, k) {
     const use = template(id)?.querySelector("use")?.getAttribute("href");
     if (use) return use.replace(/^#i-/, "");
@@ -353,7 +350,7 @@ globalThis.WaffleBars = (() => {
       for (const a of ["data-tool-group", "aria-haspopup", "aria-expanded", "aria-controls"]) n.removeAttribute(a);
     }
     const shown = list ? tidy(out, n => isDivider(n)) : out;
-    for (const n of shown) if (n.nodeType === 1 && n.dataset.scope && !n.classList.contains("ext-tool")) n.hidden = n.dataset.scope !== k;
+    for (const n of shown) if (n.nodeType === 1 && n.dataset.scope && !n.classList.contains("ext-tool")) n.hidden = !G.WaffleNavCommon.inScope(n.dataset.scope, k);
     for (const n of [...bar.children, ...pristine]) if (!shown.includes(n) && n !== more && !made.has(n) && n.parentNode !== parked) parked.append(n);
     const current = [...bar.childNodes].filter(n => n !== more), changed = current.length !== shown.length || current.some((n, i) => n !== shown[i]);
     if (changed) bar.replaceChildren(...shown);

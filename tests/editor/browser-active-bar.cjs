@@ -116,7 +116,7 @@ async function toolbarsPage(browser) {
     }, {title, key, mods});
     const first = await rows();
     assert.deepEqual(first.slice(0, 3), ["Select", "Pan", "Separator"]);
-    // Drawing: only the tools drawings show (style.css hides the schematic and board ones there).
+    // Drawing: only the tools drawings show.
     await page.evaluate(() => [...document.querySelectorAll(".prf-page .ui-segment")].find(b => b.textContent === "Drawing").click());
     await settle(page);
     assert.deepEqual(await rows(), ["Select", "Pan", "Separator", "Drawing view", "Dimension", "Note callout", "Table", "Text", "Line", "Separator", "Annotate"]);

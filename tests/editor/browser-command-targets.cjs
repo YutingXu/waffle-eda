@@ -88,7 +88,7 @@ const SURFACES = async actions => {
   const key = b => b.querySelector(".ui-shortcut")?.dataset.binding ?? "";
   for (const b of document.querySelectorAll("[data-action]")) {
     const a = b.dataset.action, scope = b.dataset.scope || b.closest("[data-scope]")?.dataset.scope;
-    if (want.has(a) && (!scope || scope === kind) && !b.closest(".nav-menu")) out.push({surface:b.closest(".menubar") ? "menu" : "toolbar", action:a, enabled:!b.disabled, key:b.dataset.hint ?? null});
+    if (want.has(a) && WaffleNavCommon.inScope(scope, kind) && !b.closest(".nav-menu")) out.push({surface:b.closest(".menubar") ? "menu" : "toolbar", action:a, enabled:!b.disabled, key:b.dataset.hint ?? null});
   }
   for (const e of WafflePalette.entries(">")) if (want.has(e.action)) out.push({surface:"palette", action:e.action, enabled:!e.disabled, key:e.hint});
   H.act("context-menu");

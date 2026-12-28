@@ -4,6 +4,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const {appFile} = require("../support/app-source-paths.cjs");
+const N = require(appFile("shell/workbench/nav-common.js")) && globalThis.WaffleNavCommon;
 const B = require(appFile("shell/workbench/bars.js"));
 const {SEP, LIMITS} = B;
 
@@ -21,8 +22,9 @@ const entries = [...bar.matchAll(/<span class="tool-divider"[^>]*>|<button\b([^>
   assert.deepEqual(B.defaults(entries, "schematic"),
     ["select", "pan", SEP, "library", "route", "junction", "label", "power:GND", "power:VDD", "insert-palette", SEP, "measure", "comment-mode"]);
   assert.deepEqual(B.defaults(entries, "pcb"), ["select", "pan", SEP, "library", "route", "via", "polygon-pour", "label", SEP, "measure", "comment-mode"]);
-  assert.deepEqual(B.defaults(entries, "drawing").filter(id => id.startsWith("drawing-")),
-    ["drawing-view", "drawing-dim-linear", "drawing-callout", "drawing-table", "drawing-text", "drawing-line"]);
+  assert.deepEqual(B.defaults(entries, "drawing"),
+    ["select", "pan", SEP, "drawing-view", "drawing-dim-linear", "drawing-callout", "drawing-table", "drawing-text", "drawing-line", SEP, "comment-mode"]);
+  assert.deepEqual(B.defaults(entries, "panel"), ["select", "pan", SEP, "measure", "comment-mode"]);
   // Extension buttons follow, for the kinds their context allows.
   const extra = [{id:"ext.a", when:""}, {id:"ext.pcb", when:"pcb"}];
   const allows = (when, kind) => !when || when === kind;
@@ -109,14 +111,14 @@ const entries = [...bar.matchAll(/<span class="tool-divider"[^>]*>|<button\b([^>
   // A markup tool advertises a flyout (corner mark, aria-haspopup, "hold for more") on a document kind only where its
   // built-in group has two rows or more for that kind (app/shell/workbench/active-bar.js). A group the markup names
   // that is not built in is a drawing's own (drawing tools only) or one a module provides (Widgets, schematic only).
-  // The tools the bar shows on each kind come from the markup's data-scope and data-hide-kind; titles() runs on a
+  // The tools the bar shows on each kind come from the markup's data-scope; titles() runs on a
   // stand-in for the page that holds those buttons.
   const tools = [...bar.matchAll(/<button\b([^>]*)>/g)].map(m => {
     const attrs = Object.fromEntries([...m[1].matchAll(/\s([\w-]+)="([^"]*)"/g)].map(([, k, v]) => [k, v]));
     const dataset = Object.fromEntries(Object.entries(attrs).filter(([k]) => k.startsWith("data-"))
       .map(([k, v]) => [k.slice(5).replace(/-(\w)/g, (_, c) => c.toUpperCase()), v]));
     const classes = new Set((attrs.class || "").split(/\s+/).filter(Boolean));
-    return {id:dataset.action, group:dataset.toolGroup, scope:dataset.scope || "", hide:(dataset.hideKind || "").split(/\s+/), dataset, title:attrs.title || "",
+    return {id:dataset.action, group:dataset.toolGroup, scope:dataset.scope || "", dataset, title:attrs.title || "",
       classList:{contains:c => classes.has(c), toggle:(c, on) => (on ? classes.add(c) : classes.delete(c), on), add:c => classes.add(c), remove:c => classes.delete(c)},
       getAttribute:k => k in attrs ? attrs[k] : null, setAttribute:(k, v) => { attrs[k] = String(v); }, removeAttribute:k => { delete attrs[k]; }};
   }).filter(t => t.group);
@@ -131,7 +133,7 @@ const entries = [...bar.matchAll(/<span class="tool-divider"[^>]*>|<button\b([^>
   for (const kind of ["schematic", "pcb", "drawing", "panel"]) {
     page.body.dataset.kind = kind;
     A.titles();
-    const shown = tools.filter(t => (!t.scope || t.scope === kind) && !t.hide.includes(kind));
+    const shown = tools.filter(t => N.inScope(t.scope, kind));
     advertised[kind] = shown.filter(t => t.getAttribute("aria-haspopup") === "menu").map(t => t.id);
     for (const t of shown) {
       const on = t.getAttribute("aria-haspopup") === "menu";

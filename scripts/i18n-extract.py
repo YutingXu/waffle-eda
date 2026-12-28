@@ -58,6 +58,7 @@ SOURCES = [
     ("app/*.js", "menu", MENU_ITEM),
     ("app/lazy.js", "menu", r'\[\s*"[a-z]+"\s*,\s*"[\w-]+"\s*,\s*' + STR + r'\s*(?:,\s*\{|\])'),
     ("app/shell/workbench/nav-common.js", "shell", r'"nav-command-centre", ' + STR),
+    ("app/shell/workbench/nav-common.js", "status", r'\[' + STR + r', "#i-'),
     ("app/shell/workbench/nav-common.js", "shell", r'cc\.append\(svg, el\("span", ' + STR + r'\)'),
     ("app/shell/workbench/editor.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),
     ("app/shell/workbench/pane-host.js", "status", r'\binfo\(\s*' + STR + r'\s*\)'),

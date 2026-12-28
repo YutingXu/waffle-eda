@@ -427,7 +427,7 @@ module.exports = async function workbenchTree(browser) {
       const get = selector => document.querySelector(selector);
       const check = (condition, text) => { if (!condition) throw Error(text); };
       const tree = H.instancesCached, syncExplorer = WaffleWorkbench.syncExplorer;
-      const iconName = (doc, isTab) => "#i-" + (doc.kind === "pcb" ? "board" : doc.kind === "drawing" && !isTab ? "drawing" : "schematic");
+      const iconName = doc => "#i-" + ({pcb: "board", panel: "panel", drawing: "drawing"}[doc.kind] || "schematic");
       const tooltip = b => b.getAttribute("title") || b.getAttribute("data-tooltip-label") || b.getAttribute("data-tooltip");
       const present = b => [b.dataset.doc, b.dataset.kind, b.querySelector(".tree-label").textContent, b.getAttribute("aria-current"),
         b.querySelector(".tree-icon use").getAttribute("href"), b.classList.contains("doc-child"), b.dataset.depth ?? null,
@@ -444,7 +444,7 @@ module.exports = async function workbenchTree(browser) {
           b.setAttribute("aria-current", String(doc.id === active && !first.has(doc.id))); first.add(doc.id);
           const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"), use = document.createElementNS(svg.namespaceURI, "use");
           svg.classList.add("tree-icon"); label.className = "tree-label";
-          use.setAttribute("href", iconName(doc, false)); svg.append(use);
+          use.setAttribute("href", iconName(doc)); svg.append(use);
           label.textContent = doc.name; b.append(svg, label);
           b.classList.toggle("doc-child", depth > 0);
           if (title) b.title = doc.name + " · " + title;
@@ -479,7 +479,7 @@ module.exports = async function workbenchTree(browser) {
         const tabView = [...tabs.children].map(b => [b.dataset.tab, b.dataset.kind, b.querySelector("span").textContent,
           tooltip(b), b.getAttribute("aria-selected"), b.tabIndex, b.querySelector("use").getAttribute("href"), b.draggable]);
         const expectedTabs = p.documents.map(d => [d.id, d.kind, d.name, d.sourceName || d.name,
-          String(d.id === id), d.id === id ? 0 : -1, iconName(d, true), true]);
+          String(d.id === id), d.id === id ? 0 : -1, iconName(d), true]);
         check(JSON.stringify(tabView) === JSON.stringify(expectedTabs), label + " tabs differ from current documents");
         check(get("#current-document-tab") === tab(id) && get("#doc-name").textContent === host.doc().name, label + " active tab label");
         check(get("#project-name").textContent === p.name, label + " project label");

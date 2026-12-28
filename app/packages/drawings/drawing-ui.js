@@ -658,28 +658,20 @@ globalThis.WaffleDrawingUI = (() => {
   }
 
   // ---------------------------------------------------------------- shell: Active Bar, tab, status
-  // Drawings get their own Active Bar tools (index.html, data-scope="drawing"; style.css hides the
-  // schematic and board ones), flyout groups, the drawing tab icon and the status-bar kind. All of
-  // it is set here, from this lazy module, so nothing eager grows.
+  // Drawings get their own Active Bar tools (index.html, data-scope="drawing") and flyout groups. What the
+  // tools show is set here, from this lazy module, so nothing eager grows.
   const GROUPS = {
     "drawing-view": [["drawing-view", "Drawing view…"], ["drawing-section", "Section view"], ["drawing-detail", "Detail view"], ["drawing-break", "Break lines"]],
     "drawing-dim-linear": [["drawing-dim-linear", "Linear dimension"], ["drawing-dim-radial", "Radial dimension"], ["drawing-dim-ordinate", "Ordinate dimension"]],
     "drawing-text": [["drawing-text", "Text"], ["drawing-line", "Line"]]
   };
-  const tr = globalThis.WaffleI18n?.define?.({"drawing.kind": "Drawing"});
-  const kindWord = () => { try { return tr ? tr("drawing.kind") : "Drawing"; } catch { return "Drawing"; } };
-  let shellBusy = false, lastKind = [0, 0];
+  let shellBusy = false;
   function shell() {
     if (!hasDOM() || shellBusy) return;
     shellBusy = true;
     try {
       const d = liveDoc();
-      for (const tab of document.querySelectorAll('[data-kind="drawing"] use[href="#i-schematic"]')) tab.setAttribute("href", "#i-drawing");
       if (d) {
-        // At most 8 rewrites a second, so another pass over the text (translation) can never ping-pong with it.
-        const k = document.getElementById("doc-kind"), word = kindWord(), now = Date.now();
-        if (now - lastKind[0] > 1000) lastKind = [now, 0];
-        if (k && k.textContent !== word && lastKind[1]++ < 8) k.textContent = word;
         const tv = document.getElementById("tool-value"), label = state.tool ? TOOLS[ACTION_OF[state.tool]]?.[2] || "" : "";
         if (tv && label && tv.textContent !== label) { tv.textContent = label; tv.title = "Active tool · Escape returns to Select"; }
       }
@@ -923,12 +915,10 @@ globalThis.WaffleDrawingUI = (() => {
       host.addRenderer?.((d, info) => d?.kind === "drawing" && info?.active ? {overlay: (c, env) => paintScreen(c, d, env)} : null);
       host.on?.("document", () => { endDrag(true);state.sel = null; state.tool = null; state.pending = null; state.flash = null; shell(); });
       host.on?.("change", shell);
-      // The editor rewrites the status-bar kind, the tool readout and tab icons on refresh: keep the
-      // drawing's own (a microtask after each rewrite, only while a drawing is open).
-      const watch = new MutationObserver(() => { if (!shellBusy) queueMicrotask(shell); });
-      for (const id of ["doc-kind", "tool-value"]) { const n = document.getElementById(id); if (n) watch.observe(n, {childList: true, characterData: true, subtree: true}); }
-      const tabs = document.querySelector('[role="tablist"]');
-      if (tabs) watch.observe(tabs, {subtree: true, attributes: true, attributeFilter: ["href", "data-kind"], childList: true});
+      // The editor rewrites the tool readout on refresh: keep the drawing's own (a microtask after each rewrite,
+      // only while a drawing is open).
+      const watch = new MutationObserver(() => { if (!shellBusy) queueMicrotask(shell); }), readout = document.getElementById("tool-value");
+      if (readout) watch.observe(readout, {childList: true, characterData: true, subtree: true});
       new MutationObserver(() => { accent = null; }).observe(document.documentElement, {attributes: true, attributeFilter: ["data-theme", "style", "class", "data-motion"]});
       // A drawing open before this module loaded: show it now.
       if (liveDoc()) refreshInspector();

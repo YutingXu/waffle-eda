@@ -349,7 +349,7 @@ globalThis.WafflePalette = (() => {
       // Keys that only act inside a routing or tuning session stay out of the palette.
       const recs = KM.table?.().byCommand.get(cmd.id) || [];
       if (!m && recs.length && recs.every(r => /\b(routing|tuning)\b/.test(r.when) && !/!\s*(routing|tuning)\b/.test(r.when))) continue;
-      if (m?.hidden && m.node?.dataset.scope && m.node.dataset.scope !== k) continue;
+      if (m?.hidden && !globalThis.WaffleNavCommon.inScope(m.node?.dataset.scope, k)) continue;
       // The menu's wording ("…" for dialogs) when the command is on a menu.
       const title = m && !m.hidden ? m.label : cmd.titles?.[k] || cmd.title;
       seen.add(cmd.action); seen.add(cmd.id);
@@ -399,7 +399,7 @@ globalThis.WafflePalette = (() => {
     const cur = host.currentId();
     return host.project().documents.map(d => {
       const id = d.id;
-      return withPreview({key:"doc:" + id, kind:"document", label:d.name, detail:(d.kind === "pcb" ? "Board layout" : d.kind === "drawing" ? "Drawing" : "Schematic") + (id === cur ? " · open" : "") + (d.sourceName ? " · " + d.sourceName : ""),
+      return withPreview({key:"doc:" + id, kind:"document", label:d.name, detail:globalThis.WaffleNavCommon.documentName(d.kind) + (id === cur ? " · open" : "") + (d.sourceName ? " · " + d.sourceName : ""),
         target:{type:"doc", docId:id}, run:() => host.selectDocument(id)});
     });
   }

@@ -430,7 +430,7 @@
   }
   const sayUnits=()=>info("Units "+(unit()==="mil"?"mils":"millimetres")+" · "+gridText());
   const gridText=()=>"Snap grid "+len(doc().grid);
-  const overview=()=>pcb()?"Board layout":"Schematic";
+  const overview=()=>WaffleNavCommon.documentName(doc().kind);
   const propLabel={frame:"Frame",...(globalThis.WaffleSchObjects?.LABELS||{}),part:"Component",wire:"Wire",track:"Track",via:"Via",pad:"Pad",label:"Text",netlabel:"Net label",junction:"Junction",graphic:"Graphic"};
   const kindName=i=>globalThis.WaffleSchObjects?.isFrame(i)?"Frame":propLabel[i.kind]||"Object";
   const lineOpts=()=>({hidden,hide:pcb()?null:globalThis.WaffleSchChannels?.hiddenItems?.(doc()),layer,layerMode,grid,selected,selectedIds,highlight,showUnrouted,transientGeometry:!!drag?.before,routing:routing()||tool==="via",width:routeWidth,

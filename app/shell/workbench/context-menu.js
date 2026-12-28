@@ -48,8 +48,8 @@ globalThis.WaffleContextMenu = (() => {
   const tx = s => globalThis.WaffleI18n?.text?.(s, "menu") ?? s;
   const sub = (label, items, o = {}) => ({sub: label, items, ...o});
   const SEP = "-";
-  // Entries: [label, action, {when, enabled, check, label, run, kind, borrowed}]. `kind` limits an entry
-  // to the schematic or the board; `when(ctx)` hides it, `enabled(ctx)` greys it out, as does the action's own
+  // Entries: [label, action, {when, enabled, check, label, run, kind, borrowed}]. `kind` names the
+  // kinds of document an entry serves, as data-scope does; `when(ctx)` hides it, `enabled(ctx)` greys it out, as does the action's own
   // refusal (keymap.js SELECTION). `borrowed`: the entry does something else than its action, so it shows no key.
   const net = ctx => !!ctx.net;
   const PROPERTIES = ["Properties", "toggle-right", {borrowed:true, run:showProperties}];
@@ -171,11 +171,14 @@ globalThis.WaffleContextMenu = (() => {
     canvas: [
       ["Paste", "paste"],
       sub("Place", [
-        ["Component", "library"], ["Wire", "route", {kind:"schematic"}], ["Net label", "label", {kind:"schematic"}], ["Power port", "sch-power", {kind:"schematic"}],
+        ["Component", "library", {kind:"schematic pcb"}], ["Wire", "route", {kind:"schematic"}], ["Net label", "label", {kind:"schematic"}], ["Power port", "sch-power", {kind:"schematic"}],
         ["Port", "sch-port", {kind:"schematic"}], ["Junction", "junction", {kind:"schematic"}], ["Dynamic connector", "dynamic-connector", {kind:"schematic"}],
         ["Text string…", "sch-text", {kind:"schematic"}],
         ["Track", "route", {kind:"pcb"}], ["Differential pair", "route-diffpair", {kind:"pcb"}], ["Via", "via", {kind:"pcb"}],
-        ["Polygon pour", "polygon-pour", {kind:"pcb"}], ["Polygon pour cutout", "pcb-pour-cutout", {kind:"pcb"}], ["Fill", "pcb-fill", {kind:"pcb"}], ["String", "label", {kind:"pcb"}], ["Linear dimension", "pcb-dim-linear", {kind:"pcb"}]]),
+        ["Polygon pour", "polygon-pour", {kind:"pcb"}], ["Polygon pour cutout", "pcb-pour-cutout", {kind:"pcb"}], ["Fill", "pcb-fill", {kind:"pcb"}], ["String", "label", {kind:"pcb"}], ["Linear dimension", "pcb-dim-linear", {kind:"pcb"}],
+        ["Drawing view…", "drawing-view", {kind:"drawing"}], ["Section view", "drawing-section", {kind:"drawing"}], ["Detail view", "drawing-detail", {kind:"drawing"}],
+        ["Linear dimension", "drawing-dim-linear", {kind:"drawing"}], ["Note callout", "drawing-callout", {kind:"drawing"}], ["Table…", "drawing-table", {kind:"drawing"}],
+        ["Text", "drawing-text", {kind:"drawing"}], ["Line", "drawing-line", {kind:"drawing"}]]),
       sub("View", [
         WaffleKeymap.documentFitEntry(), ["Fit all objects", "fit-objects"], SEP,
         ["Board planning mode", "view-planning", {kind:"pcb"}], ["2D layout mode", "view-2d", {kind:"pcb"}], ["3D layout mode", "view-3d", {kind:"pcb"}],
@@ -344,7 +347,7 @@ globalThis.WaffleContextMenu = (() => {
   function headOf(ctx) {
     const R = globalThis.WaffleRules;
     if (ctx.type === "marker") {const v = ctx.marker; return t("ctx.head_drc", {rule:v.ruleName || R?.types?.[v.type]?.title || v.type});}
-    if (ctx.type === "canvas") return tx(ctx.kind === "pcb" ? "Board" : "Sheet");
+    if (ctx.type === "canvas") return tx({pcb:"Board", schematic:"Sheet"}[ctx.kind] || NC().documentName(ctx.kind));
     const held = new Set(ctx.sel), items = ctx.item && !held.has(ctx.item.id) ? [ctx.item] : ctx.doc.items.filter(x => held.has(x.id)), i = items[0];
     if (items.length === 1) return tx(kindName(ctx, i)) + (kindOfItem(i) === "frame" ? " " + i.text : i.ref ? " " + i.ref : i.name ? " " + i.name : "") + (ctx.net ? " · " + ctx.net : "");
     // The commands act on the whole selection, so the head counts it: "3 components", or "4 objects" of several kinds.
@@ -365,7 +368,7 @@ globalThis.WaffleContextMenu = (() => {
       if (e.sub && e.when && ctx.item !== undefined && !e.when(ctx)) continue;
       if (e.sub) {const items = resolve(e.items, ctx); if (items.some(x => x !== SEP)) out.push({sub:e.sub, items:trim(items)}); continue;}
       const [label, action, o = {}] = e;
-      if (o.kind && o.kind !== ctx.kind) continue;
+      if (!NC().inScope(o.kind, ctx.kind)) continue;
       if (o.when && ctx.item !== undefined && !o.when(ctx, action)) continue;
       out.push({label:o.label && ctx.item !== undefined ? o.label(ctx) : label, action, run:o.run, borrowed:o.borrowed, keepInactive:!!o.keepInactive, enabled:ctx.item === undefined || (!o.enabled || o.enabled(ctx)) && (o.borrowed || !ctx.host.refusal?.(action)),
         checked:o.check && ctx.item !== undefined ? !!o.check(ctx, action) : null});
@@ -614,7 +617,7 @@ globalThis.WaffleContextMenu = (() => {
     const tabs = strip ? [...strip.querySelectorAll("[data-tab]")].filter(n => !n.hidden).map(n => n.dataset.tab) : [], at = tabs.indexOf(id);
     const pane = strip?.classList.contains("pane-tabs") ? +strip.dataset.pane : null, kinds = tabs.map(x => host.docById(x)?.kind);
     const close = cmd => projectAction("WaffleDocTabs", T => T.run(host, cmd, {id, pane}));
-    const ofKind = {schematic:"Close all schematic documents", pcb:"Close all PCB documents", drawing:"Close all Draftsman documents",
+    const ofKind = {schematic:"Close all schematic documents", pcb:"Close all PCB documents", drawing:"Close all drawings",
       panel:"Close all panel documents"}[doc?.kind] || "Close all " + (doc?.kind || "") + " documents";
     const closing = strip ? [
       ["Close", "close-document", {run:close("close")}],

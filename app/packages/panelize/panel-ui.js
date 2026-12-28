@@ -711,26 +711,26 @@ globalThis.WafflePanelUI = (() => {
     state.inspector = node;
     const doc = host.doc(), ui = host.ui;
     node.append(el("h2", doc.name));
+    const s = ui.section(node, "Panel");
     try {
       const r = checkOf(host.project(), doc), P = PN().normalize(doc.panel), names = [...new Set((layoutOf(doc)?.instances || []).map(i => i.board.name))];
       const e = r.items.filter(i => i.level === "error").length, w = r.items.filter(i => i.level === "warning").length;
-      const s = ui?.section ? ui.section(node, "Panel") : node;
-      const line = (label, value) => ui?.row ? ui.row(s, label, value) : s.append(el("p", label + ": " + value));
+      const line = (label, value) => ui.row(s, label, value);
       line("Boards", r.boards + " (" + (names.join(", ") || "none") + ", linked)");
       line("Array", P.rows + " × " + P.cols + (P.alternate ? ", alternating" : ""));
       line("Size", size(...r.size));
       line("Separation", P.separation === "vscore" ? "V-score, " + WaffleI18n.plural(r.vlines, "line") : "Mouse bites, " + WaffleI18n.plural(r.tabs, "tab"));
-      line("Check", e ? WaffleI18n.plural(e, "error") + ", " + WaffleI18n.plural(w, "warning") : w ? WaffleI18n.plural(w, "warning") : "ready for fab (approximate)");
-    } catch (e) { node.append(el("p", e.message)); }
-    if (state.sel) node.append(...cellEditor(doc, () => refreshInspector()));
+      line("Check", e ? WaffleI18n.plural(e, "error") + ", " + WaffleI18n.plural(w, "warning") : w ? WaffleI18n.plural(w, "warning") : "Ready for fab (approximate)");
+    } catch (e) { s.append(el("p", e.message)); }
+    if (state.sel) s.append(...cellEditor(doc, () => refreshInspector()));
     const G = layoutOf(doc), tab = state.tab && G?.tabs.find(t => t.key === state.tab.key && t.t === state.tab.t);
     if (tab) {
       const box = el("div", null, "panel-cell-editor");
       box.append(el("p", "Tab on board " + tab.instance + ", " + tab.side + " edge", "panel-cell-title"), el("p", "At " + len(tab.frac * tab.len) + " of " + len(tab.len) + (tab.manual ? " (dragged)" : " (automatic)"), "panel-hint"),
         WaffleNavCommon.actionButton("Remove tab", () => removeTab(doc, state.tab)));
-      node.append(box);
+      s.append(box);
     }
-    node.append(el("p", "Drag tabs, gaps and rails on the canvas; click a board to edit its cell.", "panel-hint"), WaffleNavCommon.actionButton("Edit panel…", () => open(host)));
+    s.append(el("p", "Drag tabs, gaps and rails on the canvas; click a board to edit its cell.", "panel-hint"), WaffleNavCommon.actionButton("Edit panel…", () => open(host)));
   }
 
   // ------------------------------------------------------------------ install
