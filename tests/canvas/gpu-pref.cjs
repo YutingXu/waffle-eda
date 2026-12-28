@@ -43,7 +43,7 @@ function page({renderer = "Apple M2", caveat = false, webgl2 = true, prefs = {},
   assert.deepEqual(requests[0], {powerPreference:"low-power",failIfMajorPerformanceCaveat:true,width:1,height:1});
   assert.equal(d.use, P.autoGPU); assert.equal(need.includes("WaffleCanvasGPU"), P.autoGPU, "canvas-gpu.js loads only when it is used");
   assert.ok(contexts.every(g => g.lost), "the probe context is released");
-  assert.deepEqual(pages.map(p => p.id), ["display"]);
+  assert.deepEqual(pages.map(p => p.id), ["display", "energy"]);
   globalThis.WafflePrefs.set("display.renderer", "gpu");
   P.request(() => true);
   assert.equal(P.decision().use, true); assert.ok(need.includes("WaffleCanvasGPU"));

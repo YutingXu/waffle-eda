@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
 if (!globalThis.WaffleCopper && typeof require === "function") require("../geometry/copper.js");
 if (!globalThis.WaffleJournal && typeof require === "function") require("../journal/journal.js");
 // WaffleUndoStore: undo for editor.js as per-object deltas. A step costs what it changed, and undo
@@ -37,12 +38,13 @@ globalThis.WaffleUndoStore = (() => {
   // edit would cost the edit more than the rest of the journal's bookkeeping).
   function followed(key, fallback) {
     let known = false, value;
-    return () => {
-      if (known) return value;
-      const P = G.WafflePrefs, v = G.WafflePref?.get?.(key, fallback);
-      if (typeof P?.on === "function") { known = true; value = v; P.on(key, e => { if (e?.key === key) value = e.value ?? fallback; }); }
-      return v;
-    };
+    WaffleKernelHost.when("prefs", P => {
+      if (typeof P?.on !== "function") return;
+      known = true;
+      value = WaffleKernelHost.pref(key, fallback);
+    }, "undo-pref-" + key);
+    WaffleKernelHost.onPref(key, e => { if (e?.key === key) { known = true; value = e.value ?? fallback; } });
+    return () => (known ? value : WaffleKernelHost.pref(key, fallback));
   }
   const budgetMB = followed("history.undoBudgetMB", 64), verifyHints = followed("history.verifyHints", false);
   const budget = () => Math.max(4, +budgetMB() || 64) * 1048576;

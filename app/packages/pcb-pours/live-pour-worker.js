@@ -30,6 +30,7 @@
   // The board's own fields as rules read them (drc-view.js outerOf): less the meander records no rule
   // reads; the imported-copper flag stays counted, as the pours read it.
   const ruleOuter = v => v.outer - (v.meanders || 0);
+  if (!G.WaffleKernelHost) importScripts("../../kernel/trace/kernel-host.js");
   if (!G.WaffleFixedJournal) importScripts("../../kernel/journal/fixed-journal.js");
   const journal = G.WaffleFixedJournal({
     root: () => project,

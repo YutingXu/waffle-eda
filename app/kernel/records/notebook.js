@@ -1,8 +1,9 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
 // Pure, display-only projections. Canvas, Compare, Smart PDF and MCP interpret each
 // field from the project revision being displayed. The projection is never saved.
 globalThis.WaffleNotebook = (() => {
-  const tokens=new WeakMap();
+  const Host = globalThis.WaffleKernelHost, tokens=new WeakMap();
   function projectToken(project){if(!project)return null;if(!tokens.has(project))tokens.set(project,globalThis.Waffle.id());return tokens.get(project);}
   const providers=new Map(), plain=o=>!!o && typeof o==="object" && !Array.isArray(o);
   const styles=["paragraph","h1","h2","h3","bullet","number","check"], fonts=["sans","serif","mono","hand"];
@@ -138,7 +139,7 @@ globalThis.WaffleNotebook = (() => {
     return rows;
   }
   function clipboardSource(doc,items,owner) {
-    const project=owner || globalThis.WaffleNavHost?.project?.();
+    const project=owner || Host.activeEditor()?.project?.();
     return items.some(i=>i.richText) && project?.documents.includes(doc)?{noteProject:projectToken(project),noteDoc:doc.id}:null;
   }
   // An image text markup's richText may be a plain string, which binds nothing.

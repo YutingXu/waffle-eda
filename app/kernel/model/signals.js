@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
 // Signals (docs/design/signal-model.md): one model for nets, differential pairs, xSignals and classes.
 //
 //   Net     physical connectivity, derived (pad pinNets and copper). Never declared here.
@@ -28,7 +29,7 @@
 // DOM-free. Lazy (app/lazy.js "WaffleSignals").
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 globalThis.WaffleSignals = (() => {
-  const G = globalThis, VERSION = 1;
+  const G = globalThis, Host = G.WaffleKernelHost, VERSION = 1;
   const plain = o => o !== null && typeof o === "object" && !Array.isArray(o);
   const own = (o, k) => o != null && Object.prototype.hasOwnProperty.call(o, k);
   const clone = v => v === undefined ? undefined : JSON.parse(JSON.stringify(v));
@@ -149,7 +150,7 @@ globalThis.WaffleSignals = (() => {
     if (!board) return null;
     const p = owners.get(board);
     if (p && p.documents?.includes(board)) return p;
-    try { const h = G.WaffleNavHost?.project?.(); if (h?.documents?.includes(board)) { owners.set(board, h); return h; } } catch { /* no editor */ }
+    try { const h = Host.activeEditor()?.project?.(); if (h?.documents?.includes(board)) { owners.set(board, h); return h; } } catch { /* no editor */ }
     return null;
   }
   const boardsOf = project => (project?.documents || []).filter(d => d?.kind === "pcb");

@@ -1,7 +1,8 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
 // Project-level schematic connectivity across sheets and the sheet hierarchy.
 globalThis.WaffleHierarchy = (() => {
-  const A = Waffle;
+  const A = Waffle, Host = globalThis.WaffleKernelHost;
   const SO = () => globalThis.WaffleSchObjects;
   const SH = () => globalThis.WaffleSchHarness;
   const SCOPES = ["automatic", "global", "flat", "hierarchical", "strict-hierarchical"];
@@ -220,7 +221,7 @@ globalThis.WaffleHierarchy = (() => {
 
   const structures = new WeakMap(), liveSizes = new WeakMap(), published = new WeakMap();
   function instancesCached(project) {
-    const host = globalThis.WaffleNavHost;
+    const host = Host.activeEditor();
     const stamp = host?.project?.() === project && host.drag?.()?.before ? null : hierVer(project);
     if (stamp == null) return instances(project);
     const docs = project.documents, old = structures.get(project), channels = globalThis.WaffleMultichannel, naming = mcNaming(project);
@@ -362,7 +363,7 @@ globalThis.WaffleHierarchy = (() => {
 
   // ------------------------------------------------------------------ compile
   function compile(project, opts = {}) {
-    const span = globalThis.WaffleDiagnostics?.performance?.begin("schematic", "build");
+    const span = Host.performance()?.begin("schematic", "build");
     return span ? span.run(compileInstances, project, opts) : compileInstances(project, opts);
   }
   function compileInstances(project, opts = {}) {
@@ -507,7 +508,7 @@ globalThis.WaffleHierarchy = (() => {
   }
 
   function publish(project, result) {
-    const host = globalThis.WaffleNavHost;
+    const host = Host.activeEditor();
     if (host?.project?.() === project && !host.drag?.()?.before && result.scope === scopeSetting(project)) {
       const rev = host.revision?.(), last = published.get(project);
       if (last?.result !== result || last.rev !== rev) published.set(project, {result, rev});
@@ -531,7 +532,7 @@ globalThis.WaffleHierarchy = (() => {
       owner.compiled = {scope, channels, tree, naming, entries: [...entries.values()], result};
       return opts.publish === false ? result : publish(project, result);
     }
-    return opts.publish !== false && opts.editorRevision != null && opts.editorRevision === globalThis.WaffleNavHost?.revision?.() ? publish(project, result) : result;
+    return opts.publish !== false && opts.editorRevision != null && opts.editorRevision === Host.activeEditor()?.revision?.() ? publish(project, result) : result;
   }
 
   function parentOf(project, docId) {

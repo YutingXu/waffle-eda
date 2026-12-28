@@ -1363,6 +1363,7 @@ declare var WaffleTranslatorWorkerModules: WaffleGen<"WaffleTranslatorWorkerModu
 declare var WaffleTutorial: WaffleGen<"WaffleTutorial">; // app/tutorial.js
 declare var WaffleFixedJournal: WaffleGen<"WaffleFixedJournal">; // app/kernel/journal/fixed-journal.js
 declare var WaffleJournal: WaffleGen<"WaffleJournal">; // app/kernel/journal/journal.js
+declare var WaffleKernelHost: WaffleGen<"WaffleKernelHost">; // app/kernel/trace/kernel-host.js
 declare var WaffleUndoStore: WaffleGen<"WaffleUndoStore">; // app/undo-store.js
 declare var WaffleTooltip: WaffleGen<"WaffleTooltip">; // app/shell/ui/tooltip.js
 declare var WaffleSpatialMotion: WaffleGen<"WaffleSpatialMotion">; // app/shell/ui/spatial-motion.js

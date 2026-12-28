@@ -4216,7 +4216,7 @@
     // Paste Special / rubber stamp (paste-special.js): the clipboard and a ready paste plan on the cursor.
     clipboard:()=>clipboard,placePlan,activeLayer:()=>layer,copperLayers:()=>currentLayers(),pointer:()=>pointer,amend,inspect
   };
-  globalThis.WaffleNavHost=navHost;WaffleFollowHost.attach(navHost);
+  globalThis.WaffleNavHost=navHost;WaffleKernelHost.provide("editor",navHost);WaffleFollowHost.attach(navHost);
   globalThis.__waffleCopyNativeDocuments=rows=>{
     const owner=PS.capture(navHost);
     const current=()=>{if(!owner())throw new DOMException("The project changed.","AbortError");};

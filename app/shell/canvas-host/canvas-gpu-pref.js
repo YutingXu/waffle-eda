@@ -139,6 +139,30 @@ globalThis.WaffleCanvasGPUPref = (() => {
         help.id = "prf-display-renderer-help"; sel.setAttribute("aria-describedby", help.id + " " + now.id + " " + detail.id);
         row.append(label, control, help, detail); g.append(row); show();
       }});
+    const AUTO_HELP = {
+      mac: "Automatic limits animation and background work while Low Power Mode is on.",
+      windows: "Automatic limits animation and background work while energy saver or battery saver is on.",
+      linux: "Automatic limits animation and background work in the Power Saver power mode.",
+      "": "Automatic limits animation and background work while the system saves power. A browser does not report that, so here only Always turns it on."
+    };
+    P.registerPage({id: "energy", title: "Energy", order: 3.3, keywords: "energy efficiency power saving low power mode energy saver battery saver power saver animation background",
+      render(c, api) {
+        const power = G.WafflePower;
+        const g = api.group(c, "Efficiency"), row = api.el("div", "prf-row");
+        row.dataset.search = "efficiency energy power saving low power mode energy saver battery saver power saver animation background";
+        const label = api.el("label", "prf-label", "Efficiency mode"); label.htmlFor = "prf-energy-efficiency";
+        const sel = api.el("select", "ui-field"); sel.id = "prf-energy-efficiency";
+        for (const [v, t] of [["auto", "Automatic"], ["always", "Always"], ["off", "Off"]]) { const o = api.el("option", null, t); o.value = v; sel.append(o); }
+        sel.value = power.mode();
+        const now = G.WaffleUI.badge(""), show = () => { now.textContent = power.efficient() ? "In effect" : "Not in effect"; };
+        now.setAttribute("aria-hidden", "true");
+        label.append(" ", now);
+        sel.onchange = () => { power.setMode(sel.value); show(); };
+        const control = api.el("span", "prf-control"); control.append(sel);
+        const help = api.el("small", "prf-help", AUTO_HELP[power.saver()] || AUTO_HELP[""]);
+        help.id = "prf-energy-efficiency-help"; now.id = help.id + "-now"; sel.setAttribute("aria-describedby", help.id + " " + now.id);
+        row.append(label, control, help); g.append(row); show();
+      }});
     G.WafflePower?.onChange?.(s => { if (!s.visible) cancel(); });
     P.on(KEY, () => {
       cancel(); cached = null; requested = false;
