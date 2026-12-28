@@ -7316,7 +7316,7 @@ globalThis.WafflePolygonPour=(()=>{
   function* writtenSteps(doc,defs,options,chunk){
     const project=copperProject(doc,options),written=WaffleLayers.asWritten(doc,defs,project);
     return written&&(yield* polygonSignatureSteps(written.doc,written.defs,{...options,project,rules:written.rules(pourRules(doc,options)),traced:true,
-      area:undefined,keepBasis:undefined,keepItemHashes:undefined,mirrorSignatures:options.mirrorSignatures&&new WeakMap()},chunk));
+      area:undefined,keepBasis:undefined,keepItemHashes:undefined,sharedTable:undefined,mirrorSignatures:options.mirrorSignatures&&new WeakMap()},chunk));
   }
   // The end of a signature that holds each row's own answers where the board's scopes would else be traced.
   const BY_ROW="r";
@@ -7624,14 +7624,16 @@ globalThis.WafflePolygonPour=(()=>{
     // signs; sums kept against an earlier stamp are not taken apart by difference).
     const genBefore=held?held.gen||0:0;
     if(held){held.gen=genBefore+1;for(let q=0;q<marked.length;q++)held.items[marked[q]]=rowsNow[q];}
-    const items=held?held.items:(doc.items||[]).filter(i=>{const {kind}=i;return kind!=="netlabel"&&!(kind==="polygon"&&!i.cutout);});
+    const shared=mirrored&&!held&&!mine&&options.sharedTable;
+    const reuseShared=!!(shared&&shared.doc===doc&&shared.version===version&&shared.items);
+    const items=reuseShared?shared.items:held?held.items:(doc.items||[]).filter(i=>{const {kind}=i;return kind!=="netlabel"&&!(kind==="polygon"&&!i.cutout);});
     // The words of each footprint: read in this pass, but for the ones the editor's kept signing
     // hands over (keptSigning: footprints of the project's own library, whose every change the
     // journal counts).
     const fps=options.area?.footprints||new Map();
-    const boxes=held?held.boxes:new Float64Array(items.length*4),words=held?held.words:new Uint32Array(items.length*2),layerOf=held?held.layerOf:new Array(items.length);
+    const boxes=reuseShared?shared.boxes:held?held.boxes:new Float64Array(items.length*4),words=reuseShared?shared.words:held?held.words:new Uint32Array(items.length*2),layerOf=reuseShared?shared.layerOf:held?held.layerOf:new Array(items.length);
     // The drills an earlier pour may have read otherwise (signedHoles), by the place of the row that brings them.
-    const holes=held?held.holes:new Map();
+    const holes=reuseShared?shared.holes:held?held.holes:new Map();
     if(options.keepItemHashes)options.keepItemHashes({items,boxes});
     // An item the undo journal certifies unchanged since this board's last pass keeps its entry
     // without a field check (its footprint words are still compared), so Undo and Redo after a small
@@ -7646,7 +7648,7 @@ globalThis.WafflePolygonPour=(()=>{
     const named=!mirrored&&options.area?.narrowed&&options.area.changedItems instanceof Set?options.area.changedItems:null;
     let unreported=false;
     // A kept table reads its changed rows; the others are as they were.
-    for(let q=0,n=held?marked.length:items.length;q<n;q++){
+    if(!reuseShared)for(let q=0,n=held?marked.length:items.length;q<n;q++){
       if(q&&q%chunk===0)yield;
       const k=held?marked[q]:q,row=items[k];
       let entry=mirrored?.get(row);
@@ -7683,7 +7685,8 @@ globalThis.WafflePolygonPour=(()=>{
     else if(!J&&!mirrored)sigs.certs.delete(doc);
     const paged=list.length>=8&&items.length>=128,pageSize=paged?16:items.length;
     let pages=null;
-    if(paged&&held?.pages&&held.pageSize===pageSize){
+    if(reuseShared&&shared.pageSize===pageSize)pages=shared.pages;
+    else if(paged&&held?.pages&&held.pageSize===pageSize){
       // The pages of the changed rows are bounded again.
       pages=held.pages;
       for(const k of marked){
@@ -7693,6 +7696,7 @@ globalThis.WafflePolygonPour=(()=>{
         const o=4*(start/pageSize);pages[o]=x0;pages[o+1]=y0;pages[o+2]=x1;pages[o+3]=y1;
       }
     }else if(paged)pages=yield* signaturePages(boxes,items.length,pageSize,chunk);
+    if(shared&&!reuseShared)Object.assign(shared,{doc,version,items,boxes,words,layerOf,holes,pages,pageSize});
     if(mine&&!held){
       // at: each row's place in the table by its place in doc.items (-1: not a row of the table).
       const at=new Int32Array(doc.items.length).fill(-1);

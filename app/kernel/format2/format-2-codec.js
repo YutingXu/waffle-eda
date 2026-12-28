@@ -887,7 +887,7 @@ globalThis.WaffleFormat2 = (() => {
     return sha256(framed);
   }
 
-  return Object.freeze({FORMAT, textRepairs, textRepairNote, tableFeature, withTable, tableReference, documentSuffix, headerKinds, isOptionalManifestKind:kind => own(manifestAdditions,kind),
+  return Object.freeze({FORMAT, textRepairs, textRepairNote, repaired, tableFeature, withTable, tableReference, documentSuffix, headerKinds, isOptionalManifestKind:kind => own(manifestAdditions,kind),
     FormatError, compare, canonical, written, portablePath, memberPath, pathKey,
     sha256, checkDigest, readVersion, checkMemberVersion, unsupportedMessage, decodeText: decode, parse, create, release, applyDelta, edit,
     lines, rowTokens, serialize, serializePhysical, manifestMembers, projectDigest});
