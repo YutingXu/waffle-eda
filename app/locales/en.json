@@ -3525,6 +3525,7 @@
   "plural.pin_swap": "{count, plural, one {# pin swap} other {# pin swaps}}",
   "plural.pin_tip_is": "{count, plural, one {# pin tip is} other {# pin tips are}}",
   "plural.placeholder": "{count, plural, one {# placeholder} other {# placeholders}}",
+  "plural.plane": "{count, plural, one {# plane} other {# planes}}",
   "plural.point": "{count, plural, one {# point} other {# points}}",
   "plural.polygon": "{count, plural, one {# polygon} other {# polygons}}",
   "plural.position": "{count, plural, one {# position} other {# positions}}",

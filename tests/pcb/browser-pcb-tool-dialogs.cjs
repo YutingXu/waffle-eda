@@ -509,7 +509,7 @@ async function test(browser) {
     const names = async () => (await dialog.getByRole("table", {name: "Layer stack, top to bottom", exact: true}).locator(".stk-name-line").allTextContents()).map(s => s.trim());
     await act(page, "stackup"); await dialog.waitFor(); const start = await rows().count();
     // Every way the rows change shows the new ones: a preset, a new layer, a move, a deletion, a substack.
-    await menu("Presets", "4 layers · Signal / GND / PWR / Signal"); assert.equal(await rows().count(), start + 4); assert.match(await status(dialog), /^Applied the 4 layers/);
+    await menu("Presets", "4 layers · 2 planes"); assert.equal(await rows().count(), start + 4); assert.match(await status(dialog), /^Applied the 4 layers/);
     await rows().last().click(); await menu("Add layer", "Stiffener"); assert.equal(await rows().count(), start + 5);
     await dialog.getByRole("button", {name: "Move the selected layer up", exact: true}).click(); assert.match((await names()).at(-2), /Stiffener/);
     await dialog.getByRole("button", {name: "Delete the selected layer", exact: true}).click(); assert.equal(await rows().count(), start + 4);

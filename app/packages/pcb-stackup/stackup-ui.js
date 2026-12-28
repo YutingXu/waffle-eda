@@ -137,7 +137,10 @@ globalThis.WaffleStackupUI = (() => {
     if (start.derived) {const b = K.badge("Default stack", "accent"); b.title = "Default stack · not yet saved with this board"; badges.unshift(b);}
     const importBtn = button("Import…", () => importStackupFile(), "", "Import an Altium .stackup file", {ariaLabel:"Import…", size:"sm"});
     const presetsBtn = K.menuButton("Presets", () => view ? [1, 2].map(n => ({label:"Flex · " + n + " layer" + (n > 1 ? "s" : "") + " (" + sharedRows(n).map(keyOfRow).join(", ") + ")", run:() => useFlexPreset(n)}))
-      : PRESETS.map(p => ({label:p.label, run:() => usePreset(p.id)})), {title:"Apply a preset stack"});
+      : PRESETS.map(p => {
+        const [count, order] = p.label.split(" · "), planes = p.kinds.filter(k => k === "Plane").length;
+        return {label:count + (planes ? " · " + WaffleI18n.plural(planes, "plane") : ""), title:order, run:() => usePreset(p.id)};
+      }), {title:"Apply a preset stack"});
     const TABS = [["stackup", "Stackup"], ["vias", "Via types"], ["impedance", "Impedance"], ["regions", "Board regions"]];
     const panels = Object.fromEntries(TABS.map(([id]) => [id, el("div", null, "stk-panel stk-panel-" + id)]));
     // Each tab's commands sit on the dialog's toolbar band; the band shows the front tab's.
