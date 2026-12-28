@@ -214,11 +214,13 @@ globalThis.WaffleLinksUI = (() => {
     for (const row of out) row.twin = !!row.item && twins.get(same(row));
     return out;
   }
-  // Where an object of a sheet or board is, for a target that shares its name with another: the middle of its points.
+  // Where an object of a sheet or board is, for a target that shares its name with another: its layer and the middle of
+  // its points.
   function position({item}) {
     const points = item.points ?? [[item.x, item.y]], middle = k => { const all = points.map(p => p[k]); return (Math.min(...all) + Math.max(...all)) / 2; };
     const at = [middle(0), middle(1)];
-    return at.every(Number.isFinite) && G.Waffle.units.sentence([G.Waffle.units.point(at, 2)], host().units());
+    return [item.layer && G.WaffleLayers.name(item.layer),
+      at.every(Number.isFinite) && G.Waffle.units.sentence([G.Waffle.units.point(at, 2)], host().units())].filter(Boolean).join(" · ");
   }
   // A picker: search over the targets, a fixed list of eight rows, and the verb that links to the chosen one.
   async function pick(title, verb, {exclude} = {}) {
