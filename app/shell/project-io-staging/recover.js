@@ -411,6 +411,6 @@ globalThis.WaffleRecover = (() => {
     bar.querySelector(".recover-warning-text").textContent = text;
     return bar;
   }
-  function hideWarning() { bar?.remove(); bar = null; }
+  function hideWarning() { if (bar) WaffleToast.notice(null, bar); bar = null; }
   return Object.freeze({prompt, browser, diagnostics, warning, hideWarning, report});
 })();

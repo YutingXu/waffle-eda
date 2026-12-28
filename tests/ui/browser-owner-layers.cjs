@@ -33,6 +33,37 @@ async function ownerLayers(browser) {
       return seen;
     });
     assert.deepEqual(notices, {released:["revision-banner"], hint:["sync-hint"], warning:["recover-warning"], fault:["fault-notice"], back:["recover-warning"]}, "one floating notice at a time");
+    // The keyboard in a notice that another covers, or that goes, moves to the one shown, else to the drawing: never to
+    // the page, and never onto a command that the next key would run.
+    const keyboard = await page.evaluate(async () => {
+      const at = () => { const n = document.activeElement; return n === WaffleNavHost.canvas() ? "drawing" : n === document.body ? "page" : n.className.replace(/ui-notice ?/, ""); };
+      const settled = () => new Promise(done => requestAnimationFrame(() => setTimeout(done, 0))), out = [], after = async run => { await run(); await settled(); out.push(at()); };
+      const hintGone = async () => { WaffleSyncStatus.closeHint(); while (document.querySelector(".sync-hint")) await new Promise(done => setTimeout(done, 20)); };
+      await hintGone(); WaffleRecover.hideWarning(); document.querySelector(".revision-banner-more").focus();
+      await after(() => WaffleRecover.warning({}, WaffleNavHost, "Autosave stopped."));
+      document.querySelector(".recover-warning button:last-child").focus();
+      await after(() => document.activeElement.click());
+      document.querySelector(".revision-banner-more").focus();
+      await after(() => { delete WaffleNavHost.project().revision; WaffleRevisionsUI.sync(true); });
+      WaffleSyncStatus.hint({board:WaffleNavHost.doc().id}); document.querySelector(".sync-hint-ok").focus();
+      await after(hintGone);
+      const key = WaffleFaults.service({id:"qa-keys", owner:"test", recovery:"rebuild", restarts:0, name:"qa", says:"A test worker stopped."});
+      WaffleFaults.lost(key, "crash"); document.querySelector(".fault-notice button").focus();
+      await after(() => document.activeElement.click()); WaffleFaults.close(key);
+      // Elsewhere, a notice takes nothing.
+      document.querySelector(".statusbar button:not([hidden])").focus(); const own = document.activeElement;
+      WaffleRecover.warning({}, WaffleNavHost, "Autosave stopped."); await settled(); out.push(document.activeElement === own);
+      return out;
+    });
+    assert.deepEqual(keyboard, ["recover-warning", "revision-banner", "drawing", "drawing", "drawing", true], "the keyboard after a notice is covered or goes");
+    // A notice that comes or goes beside a split leaves the second pane as it is.
+    assert.equal(await page.evaluate(async () => {
+      WaffleNavHost.openSplit("right"); await new Promise(done => setTimeout(done, 400));
+      const pane = [...document.querySelectorAll("#editor-panes > .split-pane")].at(-1); let played = 0;
+      pane.addEventListener("animationstart", e => { if (e.target === pane) played++; });
+      WaffleRecover.hideWarning(); await new Promise(done => setTimeout(done, 200)); WaffleRecover.warning({}, WaffleNavHost, "Autosave stopped.");
+      await new Promise(done => setTimeout(done, 200)); WaffleNavHost.closeSplit?.(); return played;
+    }), 0, "the second pane does not fade in again");
     const covered = () => page.evaluate(() => { const notice = [...document.querySelectorAll(".ui-notice[data-floating]")].find(n => n.checkVisibility()), r = notice.getBoundingClientRect();
       const bars = [...document.querySelectorAll(".layer-bar, .statusbar, #dock-bottom")].map(n => [n.className, n.getBoundingClientRect()]).filter(([, b]) => b.height);
       return {inView:r.height > 0 && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest(".ui-notice") === notice, over:bars.filter(([, b]) => r.bottom > b.top && r.top < b.bottom).map(([name]) => name)}; });

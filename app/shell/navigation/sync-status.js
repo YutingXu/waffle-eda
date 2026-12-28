@@ -450,7 +450,7 @@ globalThis.WaffleSyncStatus = (() => {
     if (!card) return;
     const c = card; card = null;
     c.classList.add("is-leaving");
-    setTimeout(() => c.remove(), globalThis.WaffleMotion?.duration?.("fast") ?? 140);
+    setTimeout(() => WaffleToast.notice(null, c), globalThis.WaffleMotion?.duration?.("fast") ?? 140);
   }
   function hint(o = {}) {
     if (!hasDOM() || hintOff() || !H) return false;
