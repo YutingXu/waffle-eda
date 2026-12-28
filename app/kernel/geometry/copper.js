@@ -7,8 +7,46 @@
 //              board removes it (board-edit.js settle).
 globalThis.WaffleCopper = (() => {
   // The fields of pcbDrawing that a repour writes (isDerived: with the mark of unverified pours).
-  const FIELDS = Object.freeze(["pours", "pourSignatures", "pourSignatureVersion", "importedPourSignature", "sourceHatchSignature"]);
+  const FIELDS = Object.freeze(["pours", "pourSignatures", "pourBoardSignatures", "pourSignatureVersion", "importedPourSignature", "sourceHatchSignature"]);
   const NONE = Object.freeze([]), NOTHING_LEFT = Object.freeze({regions: NONE, left: NONE});
+  const EMPTY_OWNERS = Object.freeze(Object.create(null));
+
+  // ---- provider slot (filled by polygon-pour.js when loaded)
+  let engine = null;
+  const provide = p => { engine = p || null; };
+  const provider = () => engine;
+
+  // Per-pour currency report. Without the pour provider, owned pours are never reported as current ("unknown").
+  function inspect(doc, defs, options) {
+    if (engine?.inspect) return engine.inspect(doc, defs, options);
+    const list = regions(doc);
+    const active = (doc?.items || NONE).filter(i => i.kind === "polygon" && !i.cutout && !i.shelved);
+    const artwork = list.filter(r => r.polygon == null).length;
+    const imported = artwork ? Object.freeze({count: artwork, fresh: false}) : null;
+    if (!list.length && !active.length)
+      return Object.freeze({state: "none", reason: null, regions: list, source: null, stale: NONE, verified: NONE, unpoured: NONE, imported: null, owners: EMPTY_OWNERS});
+    if (isArtwork(doc))
+      return Object.freeze({state: "current", reason: null, regions: list, source: null, stale: NONE, verified: NONE, unpoured: NONE, imported, owners: EMPTY_OWNERS});
+    return Object.freeze({state: "unknown", reason: "provider", regions: list, source: null, stale: NONE, verified: NONE, unpoured: NONE, imported, owners: EMPTY_OWNERS});
+  }
+  // Whether one stored region is current according to a report from inspect().
+  // Ownerless artwork is static and never stale; an unadopted import is judged as a whole until adopted.
+  function regionCurrent(report, r) {
+    if (!report || !r) return false;
+    if (r.polygon == null) return true;
+    if (report.source) return report.state === "current";
+    return report.owners?.[r.polygon] === "poured";
+  }
+  // The regions of a report that are current (returns report.regions itself when none are left out).
+  function currentRegions(report) {
+    const list = report?.regions;
+    if (!Array.isArray(list) || !list.length) return NONE;
+    if (report.state === "current") return list;
+    let all = true;
+    for (let i = 0; i < list.length; i++) if (!regionCurrent(report, list[i])) { all = false; break; }
+    if (all) return list;
+    return list.filter(r => regionCurrent(report, r));
+  }
 
   // ---- the pours whose copper is not verified
   // Native 2.0 could retain arbitrary optional drawing metadata under these names.
@@ -119,7 +157,7 @@ globalThis.WaffleCopper = (() => {
 
   // ---- the writer
   // The stored copper with what its owners' evidence and the board stamp say of it, all of it replaced.
-  function replace(doc, {pours, signatures, version, imported, unverified: marked, stamp}) {
+  function replace(doc, {pours, signatures, boardSignatures, version, imported, unverified: marked, stamp}) {
     const drawing = doc.pcbDrawing ||= {annotations: {}};
     const put = (into, key, value) => { if (value === undefined) delete into[key]; else into[key] = value; };
     delete drawing.sourceFill;
@@ -130,6 +168,8 @@ globalThis.WaffleCopper = (() => {
     const signed = signatures && Object.keys(signatures).length > 0;
     put(drawing, "pourSignatures", signed ? signatures : undefined);
     put(drawing, "pourSignatureVersion", signed ? version : undefined);
+    const boardSigned = boardSignatures && Object.keys(boardSignatures).length > 0;
+    put(drawing, "pourBoardSignatures", boardSigned ? boardSignatures : undefined);
     if (marked) setUnverified(drawing, marked);
   }
   // Removes the copper of the pours `ids` with its evidence; without ids, of every pour that is deleted, shelved or a
@@ -138,17 +178,20 @@ globalThis.WaffleCopper = (() => {
   function drop(doc, ids) {
     const d = doc?.pcbDrawing, marked = unverified(d) || NONE;
     if (!d) return;
-    if (!ids) ids = gone(doc, new Set([...ownersOf(d.pours), ...Object.keys(d.pourSignatures || {}), ...marked])).keys();
+    if (!ids) ids = gone(doc, new Set([...ownersOf(d.pours), ...Object.keys(d.pourSignatures || {}), ...Object.keys(d.pourBoardSignatures || {}), ...marked])).keys();
     ids = new Set(ids);
     if (!ids.size) return;
     const items = doc.items.filter(i => ids.has(i.id) && i.copperBasis), left = (d.pours || NONE).filter(r => !ids.has(r.polygon));
     const all = Object.entries(d.pourSignatures || {}), signatures = all.filter(([id]) => !ids.has(id));
-    if (!items.length && left.length === (d.pours?.length || 0) && signatures.length === all.length && !marked.some(id => ids.has(id))) return;
+    const allBoard = Object.entries(d.pourBoardSignatures || {}), boardSignatures = allBoard.filter(([id]) => !ids.has(id));
+    if (!items.length && left.length === (d.pours?.length || 0) && signatures.length === all.length && boardSignatures.length === allBoard.length && !marked.some(id => ids.has(id))) return;
     for (const i of items) delete i.copperBasis;
     if (left.length) d.pours = left; else { delete d.pours; delete doc.sourcePourSignature; }
     if (!left.some(r => r.polygon == null)) delete d.importedPourSignature;
     if (signatures.length) d.pourSignatures = Object.fromEntries(signatures);
     else { delete d.pourSignatures; delete d.pourSignatureVersion; }
+    if (boardSignatures.length) d.pourBoardSignatures = Object.fromEntries(boardSignatures);
+    else delete d.pourBoardSignatures;
     if (marked.length) setUnverified(d, marked.filter(id => !ids.has(id)));
     globalThis.WaffleUndoStore?.wrote?.({doc, items, fields: ["pcbDrawing", "sourcePourSignature"]});
   }
@@ -167,6 +210,6 @@ globalThis.WaffleCopper = (() => {
     return doc.items?.some(differs) ? {...doc, items: doc.items.map(item => differs(item) ? {...item, copperBasis: bases.get(item.id)} : item)} : doc;
   }
 
-  return Object.freeze({priorBases, asSaved, savedAs, isDerived, markKey, unverified, setUnverified, part, read, regions, evaluated, isArtwork, planeLayers, replace, drop, certified, savedByEngine});
+  return Object.freeze({provide, provider, inspect, regionCurrent, currentRegions, priorBases, asSaved, savedAs, isDerived, markKey, unverified, setUnverified, part, read, regions, evaluated, isArtwork, planeLayers, replace, drop, certified, savedByEngine});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleCopper;

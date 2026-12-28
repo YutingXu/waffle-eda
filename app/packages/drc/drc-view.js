@@ -738,7 +738,14 @@ globalThis.WaffleDRCView = (() => {
     const P = globalThis.WafflePolygonPour;
     if (!P?.inspectCopper || !d.pcbDrawing?.pours?.some(r => r.links?.length > 1)) return null;
     const report = P.inspectCopper(d, host.defs(), {project: host.project()});
-    return report.state === "current" ? report.regions : report.state;
+    if (report.state === "pending") return "pending";
+    const current = WaffleCopper.currentRegions(report);
+    return report.state === "current" ? current : {state: report.state, regions: current};
+  }
+  function sameCopperRead(a, b) {
+    if (a === b) return true;
+    if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+    return a.state === b.state && a.regions.length === b.regions.length && a.regions.every((r, k) => r === b.regions[k]);
   }
   // What that verdict reads beyond the board's revision: the modules it is made with (one can load after the
   // pass), and a folder project's members, for which it is "pending" (awaitCopper). A refill that lands moves
@@ -761,7 +768,7 @@ globalThis.WaffleDRCView = (() => {
     if (dragging(d)) return true;
     const readers = copperReaders(), was = state.connectedWith;
     if (was.length === readers.length && readers.every((m, k) => m === was[k])) return true;
-    if (state.connectedCopper !== copperRead(d)) return false;
+    if (!sameCopperRead(state.connectedCopper, copperRead(d))) return false;
     state.connectedWith = readers;
     return true;
   }

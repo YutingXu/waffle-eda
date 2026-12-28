@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 if (!globalThis.WafflePCBAppearance && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
 if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../../kernel/geometry/resolved-geometry-curves.js");
 if (!globalThis.WaffleLandContours && typeof require === "function") require("../../kernel/geometry/land-contours.js");
@@ -255,6 +256,7 @@ globalThis.WaffleConnectivity = (() => {
     if(p.box){out[0]=p.box[0];out[1]=p.box[1];out[2]=p.box[2];out[3]=p.box[3];}else out[0]=NaN;
     return p;
   }
+  const polyContains=(poly,p)=>globalThis.WaffleBoardShape?.polyContains?WaffleBoardShape.polyContains(poly,p):WaffleGeometry.inRing(p,poly);
   function contact(a,b){
     if(a.pieces||b.pieces||a.flat||b.flat){
       const na=pieceCount(a),nb=pieceCount(b);
@@ -271,8 +273,10 @@ globalThis.WaffleConnectivity = (() => {
     if(a.rim||b.rim){
       const [region,other]=a.rim?[a,b]:[b,a];
       if(region.rim.some(edge=>contact(edge,other)))return true;
-      const point=other.rim?other.core[0]:support(other,[1,0]),inside=WaffleBoardShape.polyContains;
-      return inside(region.core,point)&&!region.cutouts.some(loop=>inside(loop,point));
+      const point=other.rim?other.core[0]:support(other,[1,0]);
+      if(polyContains(region.core,point)&&!region.cutouts.some(loop=>polyContains(loop,point)))return true;
+      if(other.rim){const q=region.core[0];return polyContains(other.core,q)&&!other.cutouts.some(loop=>polyContains(loop,q));}
+      return false;
     }
     if(!outerContact(a,b))return false;
     if(inBore(a,b)||inBore(b,a))return false;
@@ -516,6 +520,53 @@ globalThis.WaffleConnectivity = (() => {
       }
     }
   }
+  // Ownerless stored copper region (imported artwork without a pour polygon): joins same-net copper
+  // and can short foreign nets or bridge two nets when it has no net, without creating islands on its own.
+  function addCopperRegion(b,r,idx){
+    const P=globalThis.WafflePCBPours;
+    if(!P||r?.polygon!=null||r.data==null)return;
+    const layerIdx=WaffleLayers.index(r.layer);
+    if(layerIdx<0)return;
+    let loops;
+    try{loops=P.contours(r);}catch{return; /* silent: probe */}
+    if(!loops?.length)return;
+    const toPts=arr=>{
+      const pts=[];
+      for(let k=0;k<arr.length;k+=2)pts.push([arr[k],arr[k+1]]);
+      if(pts.length>3&&A.same(pts[0],pts.at(-1)))pts.pop();
+      return pts;
+    };
+    const line=toPts(loops[0]);
+    if(line.length<3)return;
+    const holes=[];
+    for(let k=1;k<loops.length;k++){const h=toPts(loops[k]);if(h.length>=3)holes.push(h);}
+    const layers=shared([layerIdx,layerIdx]),net=r.net||"",key=JSON.stringify([null,"copper"+idx]);
+    const entities=b.entities,features=b.features,node=entities.length,shapes=[];
+    if(holes.length){
+      const rim=[line,...holes].flatMap(loop=>loop.map((p,j)=>({core:[p,loop[(j+1)%loop.length]],radius:0})));
+      shapes.push({core:line,radius:0,rim,cutouts:holes});
+    }else{
+      const pieces=fillPieces(line);
+      if(pieces)shapes.push({flat:packPieces(pieces),radius:0});
+      else for(let j=0;j<line.length;j++)shapes.push({core:[line[j],line[(j+1)%line.length]],radius:.0005});
+    }
+    const entity={key,id:null,label:net?"Copper region ("+net+")":"Copper region",net,kind:"region",pour:true,anchors:null,k:0,pin:undefined,twin:false,tie:null,fs:null,rec:null,g:null,n:0,m:null,v:null};
+    entity.anchors=[new Anchor(entity,[line[0][0],line[0][1]],0)];
+    entities.push(entity);
+    const boxOf=shape=>{
+      const c=shape.core,rad=shape.radius;
+      let x0=c[0][0],y0=c[0][1],x1=x0,y1=y0;
+      for(let k=1;k<c.length;k++){const x=c[k][0],y=c[k][1];if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;}
+      return [x0-rad,y0-rad,x1+rad,y1+rad];
+    };
+    for(const shape of shapes){
+      if(shape.flat){
+        const box=[Infinity,Infinity,-Infinity,-Infinity],v=view(),b4=new Float64Array(4);
+        for(let k=0;k<shape.flat[0];k++){viewBox(pieceView(shape.flat,k,shape.radius,v),b4);box[0]=Math.min(box[0],b4[0]);box[1]=Math.min(box[1],b4[1]);box[2]=Math.max(box[2],b4[2]);box[3]=Math.max(box[3],b4[3]);}
+        features.push({flat:shape.flat,radius:shape.radius,box,layers,node,e:entity});
+      }else features.push({...shape,box:boxOf(shape),layers,node,e:entity});
+    }
+  }
   // Copper -> entities and features (feature.node indexes b.entities; feature.e is it).
   const cutoutsOf=doc=>{const holes=globalThis.WaffleBoardShape?.holes?.(doc);return holes?.length?holes:null;};
   // cut: the board's cutouts (cutoutsOf), read once for all its objects.
@@ -634,6 +685,7 @@ globalThis.WaffleConnectivity = (() => {
       });
       if(!accepted)b.excluded++;
     }
+    b.copper=(r,idx)=>addCopperRegion(b,r,idx);
     // (k: an entity's place among those of its object)
     b.item=i=>{
       const start=b.entities.length;
@@ -698,6 +750,7 @@ globalThis.WaffleConnectivity = (() => {
     // Board cutouts (WaffleBoardShape.holes) remove copper: tracks are clipped, pads and vias inside are dropped.
     const B=builder(doc,defs,cutoutsOf(doc));
     for(const i of doc.items)B.item(i);
+    if(globalThis.WaffleCopper){const list=WaffleCopper.regions(doc);for(let k=0;k<list.length;k++)if(list[k].polygon==null)B.copper(list[k],k);}
     const {entities,features}=B,excluded=B.excluded,unassigned=B.unassigned;
     // Net ties (net-ties.js): contacts through a tie's own copper are resolved after the contacts.
     // (each entity's features, for where a short's entities meet: read when the board has a short)
@@ -738,7 +791,7 @@ globalThis.WaffleConnectivity = (() => {
     for(let n=0;n<entities.length;n++){
       const e=entities[n],r=union.root(n);
       if(!roots.has(r))roots.set(r,[]);roots.get(r).push(e);
-      if(!e.net)continue;
+      if(!e.net||e.pour)continue;
       if(e.pin)pinned.add(e.net);
       if(!byNet.has(e.net))byNet.set(e.net,new Map());
       const groups=byNet.get(e.net);if(!groups.has(r))groups.set(r,[]);groups.get(r).push(e);
@@ -781,11 +834,12 @@ globalThis.WaffleConnectivity = (() => {
   function islands(doc,defs,o){
     const B=builder(doc,defs,cutoutsOf(doc));
     for(const i of doc.items)B.item(i);
+    if(o?.pours!==false&&globalThis.WaffleCopper){const list=WaffleCopper.regions(doc);for(let k=0;k<list.length;k++)if(list[k].polygon==null)B.copper(list[k],k);}
     const union=sets(B.entities.length);
     visitCandidates(B.features,(a,b)=>{if(union.root(a.node)!==union.root(b.node)&&contact(a,b))union.join(a.node,b.node);});
     if(o?.pours!==false)joinIslandLinks(union,B.entities,globalThis.WafflePolygonPour?.contactRegions?.(o?.scopeDoc||doc,defs,o));
     const groups=new Map();
-    B.entities.forEach((e,n)=>{const r=union.root(n);const g=groups.get(r);if(g)g.push(e);else groups.set(r,[e]);});
+    B.entities.forEach((e,n)=>{if(e.pour)return;const r=union.root(n);const g=groups.get(r);if(g)g.push(e);else groups.set(r,[e]);});
     return [...groups.values()];
   }
   const inspect=(doc,defs,journal,o)=>doc.kind==="pcb"&&o?.airwires!==false&&globalThis.WaffleConnectivityLive?.inspect(doc,defs,journal,o)||inspectFull(doc,defs,o);

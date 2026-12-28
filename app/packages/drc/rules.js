@@ -3264,8 +3264,9 @@ globalThis.WaffleRules = (() => {
     if(begin("short")||begin("unrouted")){
       let conn=null;
       const connDoc=netSet&&active("unrouted")&&!active("short")?getNetDoc():doc;
+      const copperRules=!options.project&&rules!==source?rules:undefined;
       // Without the un-routed check only shorts are read: no airwires (connectivity.js).
-      try{conn=typeof options.connections==="function"?options.connections():options.connections||globalThis.WaffleConnectivity?.inspect(connDoc,defs,undefined,{airwires:active("unrouted"),project:options.project,...(scopeDoc!==connDoc?{scopeDoc}:null)})||null;}
+      try{conn=typeof options.connections==="function"?options.connections():options.connections||globalThis.WaffleConnectivity?.inspect(connDoc,defs,undefined,{airwires:active("unrouted"),project:options.project,...(copperRules?{rules:copperRules}:null),...(scopeDoc!==connDoc?{scopeDoc}:null)})||null;}
       catch(e){notes.push("Connectivity was unavailable: "+e.message);}
       if(!conn)notes.push("Short-circuit and un-routed net checks need the board connectivity module.");
       else{
@@ -3320,31 +3321,34 @@ globalThis.WaffleRules = (() => {
       else{
         // A caller's intervening callbacks can change the board or project.
         const canReuse=copperReport&&typeof options.connections!=="function"&&!options.onRulePair;
-        const checked=canReuse?copperReport:P.inspectCopper(scopeDoc,defs,{project:options.project});
+        const copperRules=!options.project&&rules!==source?rules:undefined;
+        const checked=canReuse?copperReport:P.inspectCopper(scopeDoc,defs,{project:options.project,...(copperRules?{rules:copperRules}:null)});
         if(checked.state==="stale")notes.push("Polygon pours are out of date. Repour them to check thermal relief connections.");
         else if(checked.state!=="current"){stats.copperPending=checked.state;notes.push("Thermal relief checks are waiting for copper verification.");}
-        else{
+        if(checked.state==="current"||checked.state==="stale"){
           // Polygon by polygon, each with the objects that can be its targets (thermalTargets): a pass costs
           // the polygons' nets, not the polygons times every object. options.thermalPolygons (ids): only
           // these; options.thermalsBy (a Map): each checked polygon's findings.
           const regions=new Map(),only=options.thermalPolygons,memo=P.padMemo();let cx=null;
-          for(const g of WaffleCopper.regions(doc))if(g.polygon!=null)(regions.get(g.polygon)||regions.set(g.polygon,[]).get(g.polygon)).push(g);
-          const targets=thermalTargets(doc,defs,doc===scopeDoc?(netIdx??=itemNetIndex(scopeDoc)):itemNetIndex(doc));
-          // (in pour order, as thermals() walks the board's polygons)
-          const order=doc.items.filter(i=>i.kind==="polygon"&&regions.has(i.id)&&(!only||only.has(i.id))).map(i=>[P.settings(i).pourIndex,i]).sort((a,b)=>a[0]-b[0]);
-          for(const [,polygon] of order){
-            cx??=P.connectContext(doc,defs,{project:options.project,compiled});
-            if(cx.unknown){notes.push("Thermal relief connections were not checked: "+cx.unknown.message);break;}
-            const start=violations.length,view={...doc,items:[polygon,...targets(P.settings(polygon).net)],pcbDrawing:{...doc.pcbDrawing,pours:regions.get(polygon.id)}};
-            for(const t of P.thermals(view,defs,{project:options.project,compiled,memo,connect:cx})){
-              const r=R.first("polygonConnect",{net:t.net,layer:t.layer,span:sideSpan(t.layer),component:t.component});if(!r)continue;
-              if(t.connected<r.minEntries)flag(r,{...A.about({id:t.id,parent:t.parent,item:t.pad}),title:t.label+" ("+layerLabel(t.layer)+") "+t.net,
-                detail:"Starved thermal: "+t.connected+" of "+t.entries+(t.entries===1?" relief spoke":" relief spokes")+" connected, minimum "+r.minEntries,at:t.at,connected:t.connected,entries:t.entries,required:r.minEntries,subject:subjectNets(t)});
+          for(const g of WaffleCopper.currentRegions(checked))if(g.polygon!=null)(regions.get(g.polygon)||regions.set(g.polygon,[]).get(g.polygon)).push(g);
+          if(regions.size){
+            const targets=thermalTargets(doc,defs,doc===scopeDoc?(netIdx??=itemNetIndex(scopeDoc)):itemNetIndex(doc));
+            // (in pour order, as thermals() walks the board's polygons)
+            const order=doc.items.filter(i=>i.kind==="polygon"&&regions.has(i.id)&&(!only||only.has(i.id))).map(i=>[P.settings(i).pourIndex,i]).sort((a,b)=>a[0]-b[0]);
+            for(const [,polygon] of order){
+              cx??=P.connectContext(doc,defs,{project:options.project,compiled});
+              if(cx.unknown){notes.push("Thermal relief connections were not checked: "+cx.unknown.message);break;}
+              const start=violations.length,view={...doc,items:[polygon,...targets(P.settings(polygon).net)],pcbDrawing:{...doc.pcbDrawing,pours:regions.get(polygon.id)}};
+              for(const t of P.thermals(view,defs,{project:options.project,compiled,memo,connect:cx})){
+                const r=R.first("polygonConnect",{net:t.net,layer:t.layer,span:sideSpan(t.layer),component:t.component});if(!r)continue;
+                if(t.connected<r.minEntries)flag(r,{...A.about({id:t.id,parent:t.parent,item:t.pad}),title:t.label+" ("+layerLabel(t.layer)+") "+t.net,
+                  detail:"Starved thermal: "+t.connected+" of "+t.entries+(t.entries===1?" relief spoke":" relief spokes")+" connected, minimum "+r.minEntries,at:t.at,connected:t.connected,entries:t.entries,required:r.minEntries,subject:subjectNets(t)});
+              }
+              options.thermalsBy?.set(polygon.id,violations.slice(start));
             }
-            options.thermalsBy?.set(polygon.id,violations.slice(start));
           }
         }
-        if(options.thermalsBy)options.thermalsBy.state=checked.state;
+        if(options.thermalsBy){options.thermalsBy.state=checked.state;options.thermalsBy.owners=checked.owners;}
       }
     }
     // All matched paths in this pass use the same per-net copper and pad graphs.

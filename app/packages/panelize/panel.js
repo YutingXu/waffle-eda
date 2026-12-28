@@ -1263,7 +1263,9 @@ globalThis.WafflePanel = (() => {
         let regions = [];
         try {
           if (artwork) { const c = (F() || fail("Fabrication outputs (fab-outputs.js) are not loaded.")).boardCopper(project, inst.board.id, options.fab); copperOf.set(inst.board, c); regions = c.regions || []; }
+          else if (globalThis.WafflePolygonPour?.inspectCopper) regions = WaffleCopper.currentRegions(WafflePolygonPour.inspectCopper(inst.board, defs, {project}));
           else if (F()?.pourStatus?.(inst.board, defs, project) === "current") regions = WaffleCopper.regions(inst.board);
+          else regions = WaffleCopper.regions(inst.board).filter(r => r.polygon == null);
         } catch (error) { copperError ||= error.message; /* said with the copper (fab-outputs.js copperFor) */ }
         placedPours.set(inst.board, regions);
       }
