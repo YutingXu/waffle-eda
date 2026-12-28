@@ -210,6 +210,21 @@ async function insightOverlap(page) {
   }, selectors.problem), [true, "Reworded while the card is open"], "the open card shows the new wording without closing");
   await page.clock.resume();
   await page.keyboard.press("Escape");
+  // The heads-up display has the place beside the pointer: turning it on closes a card, and none opens until it is off.
+  await page.evaluate(() => WaffleLazy.need("WafflePCBEdit"));
+  const shown = async () => {
+    await page.mouse.move(point.x, point.y + 35);
+    await page.mouse.move(point.x, point.y);
+    await page.clock.runFor(420);
+    return visible(page);
+  };
+  assert.deepEqual(await shown(), ["problem"]);
+  await page.evaluate(() => WaffleNavHost.act("hud"));
+  assert.deepEqual(await visible(page), [], "turning the heads-up display on closes the card");
+  assert.deepEqual(await shown(), [], "no card covers the heads-up display");
+  await page.evaluate(() => WaffleNavHost.act("hud"));
+  assert.deepEqual(await shown(), ["problem"], "the cards are back with the display off");
+  await page.keyboard.press("Escape");
   await page.evaluate(() => WafflePrefs.set("insights.expand", "hover"));
   await page.mouse.move(point.x, point.y + 35);
   // The card still opens after a pass during the pause, and the open card and its marker highlight

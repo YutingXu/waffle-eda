@@ -1076,7 +1076,7 @@ globalThis.WafflePCBEdit = (() => {
         case "find-similar": if (ctx.pcb()) openPropertiesDialog(ui => ui.findSimilarDialog()); else if (d?.kind === "schematic") schSimilar(); return true;
         case "snap-object": changeSnap("objects", !snapPrefs.objects); ctx.info("Object snap " + (snapPrefs.objects ? "on" : "off") + "."); return true;
         case "snap-options": openPropertiesDialog(ui => ui.snapPopover(document.querySelector('[data-action="snap-options"]'))); return true;
-        case "hud": hud = !hud; if (!hud) { overlay && overlayCanvas && overlay.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height); } else paintOverlay(); ctx.info("Heads-up display " + (hud ? "on" : "off") + "[ ({hud})]."); return true;
+        case "hud": hud = !hud; ctx.dismissHover(); if (!hud) { overlay && overlayCanvas && overlay.clearRect(0, 0, overlayCanvas.width, overlayCanvas.height); } else paintOverlay(); ctx.info("Heads-up display " + (hud ? "on" : "off") + "[ ({hud})]."); return true;
         case "teardrops":
           if (globalThis.WaffleTeardrops) WaffleTeardrops.open(Object.assign(WaffleProjectSession.command(ctx), {selection: [...ctx.selection()]}));
           else ctx.info("This feature is unavailable in this build.");

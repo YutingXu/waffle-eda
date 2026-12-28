@@ -3876,7 +3876,7 @@
   window.addEventListener("pagehide",()=>{if(isDirty())persist();flushParkedProjects("exit");});
   matchMedia("(max-width:620px)").addEventListener?.("change",e=>{
     document.body.classList.toggle("hide-left",e.matches);document.body.classList.toggle("hide-right",e.matches);syncTools();draw();});
-  const pcbEditContext={shared:globalThis.WaffleShared,doc,onLost:WaffleEditorKeys.onLost,defs:()=>defs,
+  const pcbEditContext={shared:globalThis.WaffleShared,doc,onLost:WaffleEditorKeys.onLost,defs:()=>defs,dismissHover:()=>globalThis.WaffleCanvasHover?.dismiss(),
     activeProjectId:()=>activeEntry?.id||null,projectEpoch:()=>activeEntry?.projectEpoch,authoredRevision:()=>authoredRevision,folderProject:folder,
     // selectable with the view's options read once, for a pass over many objects (an object snap).
     selector:()=>{const d=doc(),o=lineOpts();return i=>view.selectable(i,d,o,defs)&&(!pcbEdit||pcbEdit.selectable(i));},project:()=>project,pcb,view:()=>view,canvas:()=>canvas,stage:()=>activePane.stage,
@@ -4086,7 +4086,8 @@
       setVia(v){const r=routeSession?.setVia?.(v);routePointer=null;draw();return r;}}:null,
     showUnrouted:()=>showUnrouted,
     connections:()=>pcb()?view.connections(doc(),defs):null,readConnections,
-    allowsHover:c=>tool==="select"&&!drag&&!pan&&!panHeld()&&!in3D(panes.find(p=>p.canvas===c))&&!dialog?.open,
+    // (On a board the heads-up display has the place beside the pointer, and no card covers it.)
+    allowsHover:c=>{const p=panes.find(p=>p.canvas===c);return tool==="select"&&!drag&&!pan&&!panHeld()&&!in3D(p)&&!dialog?.open&&!(pcbEdit?.state?.hud&&p&&paneDoc(p)?.kind==="pcb");},
     hit(c,x,y,all){
       const p=panes.find(q=>q.canvas===c);if(!p?.view)return null;
       const b=c.getBoundingClientRect(),pt=p.view.screenToWorld([x-b.left,y-b.top]),d=paneDoc(p);if(!d)return null;
