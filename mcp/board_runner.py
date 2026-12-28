@@ -395,6 +395,7 @@ MODULES = ModuleTable({
     "assembly": _app("packages/assemblies/assembly", "assembly-tree", "multichannel", "erc", "mask-openings", "geometry", "assembly-findings", "waivers"),
     "assembly-cable-route": _app("packages/assemblies/assembly-cable-route", "headless", "mesh-distance"),
     "assembly-fit": _app("packages/assemblies/assembly-fit", "assembly", "assembly-cable-route", "collision-3d", "geometry-material", "part-models"),
+    "assembly-step": _app("packages/assemblies/assembly-step", "assembly-fit", "step-export", "step-solids"),
     "assembly-cable-sheet": _app("packages/assemblies/assembly-cable-sheet", "assembly-cable", "bom"),
     "assembly-build": _app("packages/assemblies/assembly-build", "assembly", "bom"),
     "assembly-release": _app("packages/assemblies/assembly-release", "assembly", "assembly-findings", "waivers", "assembly-cable-sheet", "assembly-build", "revisions", "release", "output-jobs", "dfm", "stackup", "bom", "part-models"),

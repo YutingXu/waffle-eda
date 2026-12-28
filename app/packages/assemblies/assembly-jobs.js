@@ -22,7 +22,7 @@ globalThis.WaffleAssemblyJobs = (() => {
   let load = null, children = new Map();
   const S = () => G.WaffleAssembly, brief = v => v && {id: v.id, name: v.name};
   // Loaded by the worker for the works that need them (needs), and never on the page.
-  const fit = () => G.WaffleAssemblyFit ?? fail("The assembly's worker has no placement module."), builds = () => G.WaffleAssemblyBuild ?? fail("The assembly's worker has no release module."), release = () => G.WaffleAssemblyRelease ?? fail("The assembly's worker has no release module.");
+  const fit = () => G.WaffleAssemblyFit ?? fail("The assembly's worker has no placement module."), step = () => G.WaffleAssemblyStep ?? fail("The assembly's worker has no STEP module."), builds = () => G.WaffleAssemblyBuild ?? fail("The assembly's worker has no release module."), release = () => G.WaffleAssemblyRelease ?? fail("The assembly's worker has no release module.");
   const childOf = key => { const child = children.get(key); return child?.owner ? child : fail(child?.text || "This board has not been read."); };
   const tree = () => G.WaffleAssemblyTree, design = ({key, revision}) => S().designAt(children, childOf(key), revision);
   // A child as one read of its folder gave it -> {owner, saved?, compared?, provenance?, notes?} (assembly-tree.js). One that is decoded already stays as it is.
@@ -50,7 +50,7 @@ globalThis.WaffleAssemblyJobs = (() => {
     // {product, variant} -> {report, missing, boards: [{instance: path, child: key, revision, variant, interfaces}]}
     "assembly.report": ({product, variant}) => {
       const view = S().open(product, children, {variant}), {selected, missing, flat: {model}} = view;
-      return {report: S().report(product, children, {variant}, view), missing, boards: [...selected.values()].map(s => ({instance: s.path[0], child: model.places.get(s.path[0]).key,
+      return {report: S().report(product, children, {variant}, view), missing, boards: [...selected.values()].map(s => ({instance: s.path[0], child: model.places.get(s.path[0]).key, pcb: s.board,
         revision: s.revision && {id: s.revision.id, root: s.revision.root, letter: s.revision.letter}, variant: brief(s.variant), interfaces: s.interfaces}))};
     },
     // {product, all} -> what each variant has of its own (WaffleAssemblyTree.table)
@@ -78,6 +78,10 @@ globalThis.WaffleAssemblyJobs = (() => {
     "assembly.clearance": ({product, variant}) => fit().clearance(product, children, {variant}),
     // {product, child, pcb, variant: of that board}
     "assembly.meshes": ({product, child, pcb, variant}) => fit().meshes(product, children, {child, pcb, variant}),
+    // {product, variant} -> tessellated flat/table cables and placed W8 loose parts
+    "assembly.cableMeshes": ({product, variant}) => fit().cableMeshes(product, children, {variant}),
+    // {product, variant, options} -> {name, data, stats, notes}, whole-product AP214 STEP assembly
+    "assembly.step": ({product, variant, options}, tell) => step().export(product, children, {variant, ...options}, tell),
     // ---- what is built. build: a number, or [{variant, quantity}] (assembly-release.js)
     "assembly.quantities": ({product, build}) => release().quantities(product, children, build),
     "assembly.plan": ({product, build, options}) => release().plan(product, children, build, options),
@@ -91,8 +95,8 @@ globalThis.WaffleAssemblyJobs = (() => {
   };
   function hold(keys, child) { children = tree().beside(children, keys.map(key => [key, child])); }
   // The module lists (translator-worker-modules.js) a work needs beside this file's own.
-  const FIT = ["assembly.poses", "assembly.seat", "assembly.clearance", "assembly.meshes"], BUILD = ["assembly.quantities", "assembly.plan", "assembly.tables", "assembly.gate", "assembly.release", "assembly.compare", "assembly.again"];
-  const needs = work => FIT.includes(work) ? ["assembly-fit"] : BUILD.includes(work) ? ["assembly-release"] : [];
+  const FIT = ["assembly.poses", "assembly.seat", "assembly.clearance", "assembly.meshes", "assembly.cableMeshes"], STEP_WORK = ["assembly.step"], BUILD = ["assembly.quantities", "assembly.plan", "assembly.tables", "assembly.gate", "assembly.release", "assembly.compare", "assembly.again"];
+  const needs = work => FIT.includes(work) ? ["assembly-fit"] : STEP_WORK.includes(work) ? ["assembly-step"] : BUILD.includes(work) ? ["assembly-release"] : [];
   function take({language, messages}) {
     if (language !== "en") { G.WaffleI18n.add(language, messages || {}); G.WaffleI18n.setLocale(language); }
   }
@@ -109,7 +113,7 @@ globalThis.WaffleAssemblyJobs = (() => {
   // ------------------------------------------------------------------ on the page
   const worker = Object.freeze({file: "packages/translator-worker/import-worker.js",
     source: () => (G.WaffleEngine?.workerSource?.() || "") + "\n" + G.WaffleImportWorkerSource});
-  const names = {"assembly.child": "reading of the boards", "assembly.release": "release", "assembly.clearance": "clearance check"};
+  const names = {"assembly.child": "reading of the boards", "assembly.release": "release", "assembly.clearance": "clearance check", "assembly.step": "STEP export"};
   for (const id of Object.keys(WORKS)) {
     J.work({id, owner: "assembly", compute: (input, tell) => compute(id, input, tell)});
     J.kind({id, owner: "assembly", name: names[id] || "assembly report", record: "manufacturing", worker, run: function* (input) { return yield {work: id, input}; }});

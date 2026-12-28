@@ -31,7 +31,7 @@ RECORDS = (*ENGINE, "assembly-build", "release")
 
 def release_engine(au):
     """What the release of a board needs, for each child."""
-    return (*ENGINE, *au.release_modules(), "assembly-release", "calculations", "assembly-fit", "mcad-step", *(("odb",) if "odb" in au.butter_enabled else ()))
+    return (*ENGINE, *au.release_modules(), "assembly-release", "calculations", "assembly-fit", "assembly-step", "mcad-step", *(("odb",) if "odb" in au.butter_enabled else ()))
 
 
 class Unread(ValueError):
