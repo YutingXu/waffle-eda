@@ -44,7 +44,7 @@ globalThis.WaffleECOView = (() => {
   const HELP={add:"Footprints the board does not have yet. They arrive grouped by schematic sheet beside the board.",remove:"Footprints with no schematic part. Locked footprints are never removed.",
     footprint:"The footprint (land pattern) differs between the schematic and the board.",component:"Designator (the name, such as R12) or comment (the value, such as 10k).",
     param:"Component parameters such as Tolerance or MPN.",nets:"Which net each pad is on.",rename:"A net with a new name; its copper follows.",classes:"Net classes from schematic directives.",
-    rules:"Differential pairs from schematic directives.",rooms:"A room (placement area) per sheet.",link:"The hidden link that ties a symbol to its footprint."};
+    rules:"Differential pairs from schematic directives.",rooms:"A room (placement area) per sheet, or removing a room whose channel is gone.",link:"The hidden link that ties a symbol to its footprint."};
   const ORIGIN={schematic:"Changed on the schematic",board:"Changed on the board",both:"Conflict"};
   // A row as the user reads it: the sentence for what Execute will do.
   function sentence(c){
@@ -182,6 +182,7 @@ globalThis.WaffleECOView = (() => {
     };
     populateDocs();
     const [removeLabel,removeBox]=check("Remove footprints without schematic parts",false,"Lists unlinked board footprints as Remove changes, ticked. Locked footprints are never removed.");
+    const [removeRoomsLabel,removeRoomsBox]=check("Remove rooms of deleted channels",false,"Lists rooms whose channel is no longer in the schematic as Remove room changes, ticked. Locked rooms are never removed.");
     const roomsAvailable=!!globalThis.WaffleRooms;
     // On by default only when a sheet has inline channel groups: their rooms are what Copy Room Formats pairs.
     const inline=sheets.some(s=>s.channelGroups?.length),hasChannels=inline||globalThis.WaffleMultichannel?.channels?.(project)?.length>0;
@@ -195,7 +196,7 @@ globalThis.WaffleECOView = (() => {
     // The direction is the tool's title; Swap direction turns it round.
     const swap=K.button("Swap direction",{variant:"quiet",size:"sm",run:()=>{direction=direction==="pcb"?"sch":"pcb";executed=false;compare();}});
     bar.append(route,swap);
-    const opts=node("div",null,"eco-opts");opts.append(removeLabel,roomsLabel,arrangeLabel);
+    const opts=node("div",null,"eco-opts");opts.append(removeLabel,removeRoomsLabel,roomsLabel,arrangeLabel);
     // Search and filters.
     const tools=node("div",null,"eco-tools"),search=node("input");search.type="search";search.placeholder="Search changes (R12, GND, footprint…)";search.setAttribute("aria-label","Search changes");
     const chips=node("div",null,"ui-chips eco-chips");chips.setAttribute("role","group");chips.setAttribute("aria-label","Show");
@@ -304,6 +305,9 @@ globalThis.WaffleECOView = (() => {
         const adds=c.action==="room"?current.changes.filter(x=>x.action==="addComponent"&&c.members?.includes(x.partId)):[c];
         for(const a of adds){const fp=A.placedFootprint(defs,a),b=fp&&footprintBox(fp);if(b)ghost.push([b[0]+a.at[0],b[1]+a.at[1],b[2]+a.at[0],b[3]+a.at[1]]);}
         boxes.push(...ghost);
+      }else if(c.action==="removeRoom"&&doc.kind==="pcb"){
+        const rm=(doc.rooms||[]).find(r=>r.id===c.roomId),rb=rm?.points?.length?A.bounds(rm.points):null;
+        if(rb){ghost.push(rb);boxes.push(rb);}
       }
       const items=doc.items.filter(i=>ids.has(i.id));
       for(const i of items){const b=itemBox(i,defs.get(i.def),doc.kind);if(b)boxes.push(b);}
@@ -414,7 +418,7 @@ globalThis.WaffleECOView = (() => {
       say("Comparing components…");
       shown.clear();
       try{
-        const next=await planAsync(proj(),{board:boardId,scope:planScopeOf(scope),direction,removeExtras:removeBox.checked,rooms:roomsBox.checked,matchDecisions},active);
+        const next=await planAsync(proj(),{board:boardId,scope:planScopeOf(scope),direction,removeExtras:removeBox.checked,removeRooms:removeRoomsBox.checked,rooms:roomsBox.checked,matchDecisions},active);
         if(!active()||!next)return;
         current=next;if(current.review.pending)matchBox.open=true;
         const off=memo();for(const c of current.changes)if(off.has(c.id)&&!c.conflict)c.selected=false;
@@ -652,6 +656,7 @@ globalThis.WaffleECOView = (() => {
       else {sub.textContent=totalChanges+" change"+(totalChanges===1?"":"s");sub.dataset.tone="accent";}
       gearLabel.textContent=settings?"Back to changes":"Sync settings…";gear.setAttribute("aria-label",gearLabel.textContent);gearIcon.toggleAttribute("hidden",settings);gear.dataset.variant=settings?"quiet":"secondary";
       removeLabel.hidden=roomsLabel.hidden=arrangeLabel.hidden=direction==="sch";
+      removeRoomsLabel.hidden=direction==="sch"||!(removeRoomsBox.checked||(current?.changes||[]).some(c=>c.action==="removeRoom"));
       for(const n of [controls,matchBox,wrap,notes,warnBox,diffBox,reportBox,validate,run2,ecoFileBtn])n?.classList.toggle("is-hidden",settings);
       staleBox.hidden=settings||!stale;
       page.hidden=!settings;
@@ -740,7 +745,7 @@ globalThis.WaffleECOView = (() => {
       if(globalThis.WaffleQueryFilter?.looksLikeQuery?.(query)) searchTimer=setTimeout(render,90);
       else render();
     };
-    source.onchange=removeBox.onchange=compare;
+    source.onchange=removeBox.onchange=removeRoomsBox.onchange=compare;
     // Another board opens on its own stored scope.
     target.onchange=()=>{boardId=target.value;scope=storedChoice(boardId);populateDocs();compare();};
     roomsBox.onchange=()=>{setPref("rooms",roomsBox.checked);compare();};

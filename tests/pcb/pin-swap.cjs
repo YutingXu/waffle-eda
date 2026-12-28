@@ -4,7 +4,7 @@
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 globalThis.CFB = require(appFile("shared/encoding-crypto/vendor/cfb.min.js"));
-for (const m of ["model", "connectivity", "parts", "library-panel", "footprint-wizard", "starter-library", "sch-objects", "wire-edit", "altium-rules", "rules", "pcb-edit", "eco", "sch-author", "pin-swap", "altium-records", "sch-import", "sch-appearance", "altium-rule-conversion", "altium-export"]) require(appFile(m + ".js"));
+for (const m of ["model", "connectivity", "parts", "placement", "library-panel", "footprint-wizard", "starter-library", "sch-objects", "wire-edit", "altium-rules", "rules", "pcb-edit", "rooms", "hierarchy", "multichannel", "component-match", "channels", "eco", "sch-author", "pin-swap", "altium-records", "sch-import", "sch-appearance", "altium-rule-conversion", "altium-export"]) require(appFile(m + ".js"));
 const A = Waffle, E = WaffleECO, W = WaffleSchAuthor, PS = WafflePinSwap;
 const cases = [];
 const test = (name, run) => cases.push({name, run});
@@ -338,6 +338,104 @@ test("the swap tool's overlay places pads and terminals once per board revision"
     revision = undefined;
     assert.deepEqual([frame(), frame()], [1 + parts, 1 + parts], "a host without a revision places them on every frame");
   } finally { A.pins = place; }
+});
+
+test("channel groups: Master pin & gate swaps propagate to linked channels, respect overrides, and settle via bus-route derive", () => {
+  const {p, sch, pcb} = project(), defs = defsOf(p), C = WaffleSchChannels;
+  pcb.items = []; delete pcb.sync;
+  const plan = C.buildPlan(p, sch, defs, sch.items.map(i => i.id), {count: 3, layout: "row", designatorMode: "suffix", netMode: "per-channel"});
+  const {group} = C.applyPlan(p, sch, plan, {defs});
+  E.update(p, {direction: "pcb", board: pcb.id, rooms: true});
+  const part = ref => pcb.items.find(i => i.kind === "part" && i.ref === ref);
+
+  // 1. Master pin swap on J1_CH1 propagates to J1_CH2 and J1_CH3 on BOTH PCB and schematic with zero overrides.
+  const j1c1 = part("J1_CH1"), j1c2 = part("J1_CH2"), j1c3 = part("J1_CH3");
+  const j3c1 = part("J3_CH1"), j3c2 = part("J3_CH2"), j3c3 = part("J3_CH3");
+  const rPin = PS.applyPlans(p, pcb, defs, [PS.planPin(pcb, defs, j1c1.id, "1", "2")]);
+  assert.equal(rPin.back.applied, 3, "all 3 channels back-annotated on schematic");
+  for (const [j1, j3, ch] of [[j1c1, j3c1, "CH1"], [j1c2, j3c2, "CH2"], [j1c3, j3c3, "CH3"]]) {
+    assert.equal(j1.pinNets["1"], j3.pinNets["2"], ch + " board pin 1 swapped");
+    assert.equal(j1.pinNets["2"], j3.pinNets["1"], ch + " board pin 2 swapped");
+    assert.equal(schNet(p, j1.ref, null, "1"), schNet(p, j3.ref, null, "2"), ch + " schematic pin 1 swapped");
+  }
+  assert.ok(C.inStep(p, sch, defs, group), "channel group stays in step with zero overrides");
+  assert.equal(C.overrideSummary(sch).length, 0);
+  assert.equal(E.plan(p, {direction: "pcb", board: pcb.id}).changes.filter(c => c.action === "padNet").length, 0);
+
+  // 2. Master gate swap on U1_CH1 propagates to U1_CH2 and U1_CH3.
+  const u1c1 = part("U1_CH1"), u1c2 = part("U1_CH2"), u1c3 = part("U1_CH3");
+  const rGate = PS.applyPlans(p, pcb, defs, [PS.planGate(pcb, defs, u1c1.id, 1, 2)]);
+  assert.equal(rGate.back.applied, 3, "all 3 channels gate-swapped");
+  assert.equal(u1c1.pinNets["1"], "NB_CH1"); assert.equal(u1c2.pinNets["1"], "NB_CH2"); assert.equal(u1c3.pinNets["1"], "NB_CH3");
+  assert.equal(C.overrideSummary(sch).length, 0);
+  assert.ok(C.inStep(p, sch, defs, group));
+
+  // 3. Direct gate swap on linked channel CH2 records overrides on CH2 only; subsequent Master swap updates CH3 and preserves CH2.
+  const rCh2 = PS.applyPlans(p, pcb, defs, [PS.planGate(pcb, defs, u1c2.id, 1, 2)]);
+  assert.equal(rCh2.back.applied, 1);
+  assert.equal(u1c2.pinNets["1"], "NA_CH2"); assert.equal(u1c1.pinNets["1"], "NB_CH1"); assert.equal(u1c3.pinNets["1"], "NB_CH3");
+  assert.ok(C.overrideSummary(sch).some(o => o.channel.label === "CH2" && o.field === "unit"), "CH2 gate override recorded");
+  const rMasterAgain = PS.applyPlans(p, pcb, defs, [PS.planGate(pcb, defs, u1c1.id, 1, 2)]);
+  assert.equal(rMasterAgain.back.applied, 2, "Master + CH3 swapped; overridden CH2 preserved");
+  assert.equal(u1c1.pinNets["1"], "NA_CH1"); assert.equal(u1c3.pinNets["1"], "NA_CH3"); assert.equal(u1c2.pinNets["1"], "NA_CH2");
+
+  // 4. Partial override on CH2 refuses Master swap rather than losing/corrupting overrides.
+  const ch2 = group.channels[1], u1GateKeys = Object.keys(ch2.overrides || {});
+  assert.equal(u1GateKeys.length, 2, "CH2 has both gates overridden");
+  delete ch2.overrides[u1GateKeys[1]];
+  const beforePartial = JSON.stringify(p);
+  assert.throws(() => PS.applyPlans(p, pcb, defs, [PS.planGate(pcb, defs, u1c1.id, 1, 2)]), /CH2 has channel-specific overrides/);
+  assert.equal(JSON.stringify(p), beforePartial, "refused swap leaves project untouched");
+  delete ch2.overrides;
+
+  // 5. Locked linked footprint refuses Master swap rather than desyncing board and schematic.
+  u1c3.locked = true;
+  const beforeLocked = JSON.stringify(p);
+  assert.throws(() => PS.applyPlans(p, pcb, defs, [PS.planGate(pcb, defs, u1c1.id, 1, 2)]), /U1_CH3.*locked/);
+  assert.equal(JSON.stringify(p), beforeLocked, "locked peer refusal leaves project untouched");
+  delete u1c3.locked;
+
+  // 6. Bus-route plan.applied() derive path: board swaps ONLY Master J1_CH1 pins 3 ↔ 4, then calls PS.backAnnotate.
+  const n3 = j1c1.pinNets["3"], n4 = j1c1.pinNets["4"];
+  j1c1.pinNets = {...j1c1.pinNets, "3": n4, "4": n3};
+  const touched = [];
+  const rBus = PS.backAnnotate(p, pcb, null, touched);
+  assert.equal(rBus.applied, 3, "bus-route backAnnotate propagates Master swap to all 3 channels");
+  for (const [j1, j3, ch] of [[j1c1, j3c1, "CH1"], [j1c2, j3c2, "CH2"], [j1c3, j3c3, "CH3"]]) {
+    assert.equal(j1.pinNets["3"], j3.pinNets["4"], ch + " board pin 3 follows bus-route back-annotation");
+    assert.equal(schNet(p, j1.ref, null, "3"), schNet(p, j3.ref, null, "4"), ch + " schematic pin 3 follows");
+  }
+  assert.ok(C.inStep(p, sch, defs, group), "channel group settled after bus-route back-annotation");
+
+  // 7. Multi-pair batch where plans include BOTH [Master: 1↔2 & 3↔4] AND [CH2: 1↔2]:
+  //    CH2 does not double-swap 1↔2 AND still receives 3↔4 so board and schematic stay in sync (0 padNet diffs).
+  const multiPlans = [
+    {kind: "pin", partId: j1c1.id, ref: j1c1.ref, pairs: [["1", "2"], ["3", "4"]], label: "J1_CH1 1↔2, 3↔4"},
+    PS.planPin(pcb, defs, j1c2.id, "1", "2")
+  ];
+  const rMulti = PS.applyPlans(p, pcb, defs, multiPlans);
+  assert.equal(rMulti.back.failed, 0);
+  assert.equal(E.plan(p, {direction: "pcb", board: pcb.id}).changes.filter(c => c.action === "padNet").length, 0, "multi-pair Master+CH2 batch leaves zero padNet diffs");
+  assert.ok(C.inStep(p, sch, defs, group));
+
+  // 8. Incompatible / non-swappable def override on linked channel CH2 refuses Master swap instead of mutating CH2.
+  const j1c2Sch = sch.items.find(i => i.kind === "part" && i.ref === "J1_CH2");
+  C.prepareSettle(sch);
+  j1c2Sch.def = "starter-hdr-1x4";
+  j1c2.def = "starter-hdr-1x4";
+  C.settle(p, sch, defs);
+  const beforeDefRefuse = JSON.stringify(p);
+  assert.throws(() => PS.applyPlans(p, pcb, defs, [PS.planPin(pcb, defs, j1c1.id, "1", "2")]), /J1_CH2.*incompatible|non-swappable/);
+  assert.equal(JSON.stringify(p), beforeDefRefuse, "incompatible def refusal mutates nothing");
+
+  // Restore CH2 def and check bus-route pre-commit swapPeers refusal (throwOnRefusal: false).
+  C.resetOverride(p, sch, defs, j1c2Sch.id, "def");
+  j1c2.def = j1c1.def;
+  j1c3.locked = true;
+  const checkBus = C.swapPeers(p, pcb, defs, PS.planPin(pcb, defs, j1c1.id, "1", "2"), {throwOnRefusal: false});
+  assert.match(checkBus.refused, /J1_CH3.*locked/, "non-throwing swapPeers reports refusal before board mutation");
+  delete j1c3.locked;
+  A.validate(p);
 });
 
 for (const c of cases) {

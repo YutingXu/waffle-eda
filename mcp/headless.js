@@ -1522,7 +1522,7 @@ globalThis.WaffleHeadless = (() => {
     const many = Array.isArray(a.scope), scope = a.scope == null || a.scope === "*" ? a.scope :
       (many ? a.scope : [a.scope]).map((id, k) => documentFor(p, id, "schematic", many ? "scope[" + k + "]" : "scope").id);
     const plan = E.plan(p, {board: a.document_id, scope, direction: a.direction === "schematic" ? "sch" : "pcb",
-      removeExtras: !!a.remove_extras, rooms: !!a.rooms, matchDecisions: a.match_decisions || []});
+      removeExtras: !!a.remove_extras, removeRooms: !!a.remove_rooms, rooms: !!a.rooms, matchDecisions: a.match_decisions || []});
     // only/exclude name change IDs, actions or groups; an entry that matches nothing is an error.
     const keys = new Set(plan.changes.flatMap(c => [c.id, c.action, c.group])), known = new Set([...Object.keys(E.ACTIONS), ...E.GROUPS]);
     for (const k of [...(a.only || []), ...(a.exclude || [])]) if (!keys.has(k) && !known.has(k)) fail("update_pcb: " + JSON.stringify(k) + " is not a change ID, action or group of this ECO.");
@@ -2394,6 +2394,8 @@ globalThis.WaffleHeadless = (() => {
     return out;
   };
   OPS.pdn_analyze = a => need("WafflePDN", "packages/pdn/pdn.js").headless(a, {project, board, defsOf, page}); // PDN Analyzer (DC drop)
+  OPS.extract_parasitics = a => need("WafflePEEC", "packages/peec/peec.js").headless(a, {project, board, defsOf}); // PEEC Layout Parasitics (R, L, M, SPICE .subckt)
+  OPS.emc_screen = a => need("WaffleEMC", "packages/emc/emc.js").headless(a, {project, board, defsOf}); // EMC Geometric Screening (8 quantitative rules)
   OPS.thermal_map = a => need("WaffleThermal", "packages/thermal/thermal.js").headless(a, {project, board, defsOf}); // Temperature Rise Map (estimate)
   OPS.current_capacity_check = a => need("WaffleIPC2152", "packages/thermal/ipc2152.js").headless(a, {project, board, defsOf}); // IPC-2152 current capacity
   OPS.stress_check = a => need("WaffleStress", "packages/stress/stress.js").headless(a, {project, page}); // component stress

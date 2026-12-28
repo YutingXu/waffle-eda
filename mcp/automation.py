@@ -139,7 +139,7 @@ STEP_TOOLS = STEP_TOOLS + ("find_parts", "add_library_part", "connect", "read_ne
 STEP_TOOLS = STEP_TOOLS + ("apply_fab_preset", "dfm_check", "check", "list_insights", "constraints", "signals", "waivers", "mcad_status")  # inspection, checks, signals, mcad
 STEP_TOOLS = STEP_TOOLS + ("notebook_widgets", "list_extensions", "run_extension_command")  # notebook widgets & sandboxed extensions
 STEP_TOOLS = STEP_TOOLS + ("query", "extract_layout_block", "transplant_layout_block", "round_trip_report")  # query, bridge & eval-kit transplant
-STEP_TOOLS = STEP_TOOLS + ("si_analysis", "si_simulate", "pdn_analyze", "thermal_map", "current_capacity_check", "field_solve")  # analyses of the edited copy
+STEP_TOOLS = STEP_TOOLS + ("si_analysis", "si_simulate", "pdn_analyze", "extract_parasitics", "emc_screen", "thermal_map", "current_capacity_check", "field_solve")  # analyses of the edited copy
 # The checks a pipeline reports under verification, each with the count of its blocking findings (errors).
 CHECK_ERRORS = {"run_drc": lambda r: sum(r["by_check"].values()), "run_erc": lambda r: r["counts"]["Fatal"] + r["counts"]["Error"],
                 "dfm_check": lambda r: r["errors"], "check": lambda r: r["counts"]["fatal"] + r["counts"]["error"]}
@@ -591,11 +591,32 @@ class Automation:
                   temperature={"type": "number", "minimum": -55, "maximum": 250}, plating_um={"type": "number", "minimum": 1, "maximum": 200},
                   pitch={"type": "number", "minimum": 0.005, "maximum": 10}, max_cells={"type": "integer", "minimum": 10000, "maximum": 20000000},
                   max_vias={"type": "integer", "minimum": 0, "maximum": 5000}))
-        tool("thermal_map", "Temperature Rise Map (Tools > Thermal > Temperature Rise Map): an ESTIMATE of the steady-state temperature rise per copper layer. A 2D finite-volume grid per layer with through-plane coupling: copper (k 385 W/m.K) by copper fraction per cell, dielectric k from the stack-up, vias and plated holes as copper barrels, convection h on both faces (air: natural 10, forced 25-80 W/m2.K, or h_top/h_bottom), board edges insulated/convective/held at ambient, optional heatsink regions; heat from part power (parameter Power Dissipation / Pd / Thermal Power / Power, the active variant counts; power overrides by designator) and the PDN Analyzer's I2R losses of the saved setups. Returns the peak rise and temperature, per-layer maxima, hotspots (local maxima, with the nearest part) and per-part board temperatures, plus the assumptions. Read-only.",
+        tool("extract_parasitics", "PEEC Layout Parasitics Extractor (Tools > PEEC layout parasitics): extracts pad-to-pad and switching-loop DC resistance R_dc (tracks, vias, zones) and Grover/Rosa 3D filament partial self & mutual inductance (L_ii, M_ij, k_ij), computes total switching loop inductance L_loop = sum(L_i) + sum(s_i s_j M_ij), and emits a ready-to-simulate SPICE .subckt with R, L, and K mutual coupling cards. Read-only.",
+             dict(document_id=DOC, net=STRING, nets=NAMES, return_net=STRING,
+                  from_terminal={"type": "object", "additionalProperties": False, "required": ["ref"], "properties": {"ref": STRING, "pin": STRING}},
+                  to_terminal={"type": "object", "additionalProperties": False, "required": ["ref"], "properties": {"ref": STRING, "pin": STRING}},
+                  legs={"type": "array", "maxItems": 16, "items": {"type": "object", "additionalProperties": False, "required": ["from", "to"], "properties": {
+                      "net": STRING,
+                      "from": {"type": "object", "additionalProperties": False, "required": ["ref"], "properties": {"ref": STRING, "pin": STRING}},
+                      "to": {"type": "object", "additionalProperties": False, "required": ["ref"], "properties": {"ref": STRING, "pin": STRING}}}}},
+                  temperature={"type": "number", "minimum": -55, "maximum": 250},
+                  plating_um={"type": "number", "minimum": 1, "maximum": 200},
+                  k_min={"type": "number", "minimum": 0, "maximum": 0.99},
+                  subckt_name=STRING, include_zones=BOOL,
+                  max_segments={"type": "integer", "minimum": 1, "maximum": 400},
+                  max_couplings={"type": "integer", "minimum": 0, "maximum": 2000}))
+        tool("emc_screen", "EMC Geometric Screening (Tools > EMC geometric screening): runs 8 quantitative geometric EMC checks directly on PCB copper: (1) plane_split_crossing, (2) switching_loop_area, (3) return_via_stitching, (4) decoupling_proximity, (5) board_edge_setback, (6) parallel_crosstalk, (7) isolation_barrier (reusing IEC 62368-1 creepage tables), and (8) stubs_and_islands. Returns scored findings with exact (x, y) coordinates, layer, item IDs, measured value vs limit, severity, and fix recommendation. Read-only.",
+             dict(document_id=DOC,
+                  checks={"type": "array", "items": {"enum": ["plane_split_crossing", "switching_loop_area", "return_via_stitching", "decoupling_proximity", "board_edge_setback", "parallel_crosstalk", "isolation_barrier", "stubs_and_islands"]}, "maxItems": 8},
+                  switching_nets=NAMES, victim_nets=NAMES, primary_nets=NAMES, secondary_nets=NAMES,
+                  thresholds={"type": "object", "additionalProperties": {"type": "number", "minimum": 0}},
+                  max_findings={"type": "integer", "minimum": 1, "maximum": 1000}))
+        tool("thermal_map", "Temperature Rise Map (Tools > Thermal > Temperature Rise Map): an ESTIMATE of the steady-state temperature rise per copper layer. A 2D finite-volume grid per layer with through-plane coupling: copper (k 385 W/m.K) by copper fraction per cell, dielectric k from the stack-up, vias and plated holes as copper barrels, convection h on both faces (air: natural 10, forced 25-80 W/m2.K, or h_top/h_bottom), board edges insulated/convective/held at ambient, optional heatsink regions; heat from part power (parameter Power Dissipation / Pd / Thermal Power / Power, the active variant counts; power overrides by designator; optional spice_losses from SPICE switching-loss integration without mutating design files) and the PDN Analyzer's I2R losses of the saved setups. Returns the peak rise and temperature, per-layer maxima, hotspots (local maxima, with the nearest part) and per-part board temperatures, plus the assumptions. Read-only.",
              dict(document_id=DOC, ambient={"type": "number", "minimum": -55, "maximum": 200}, air={"enum": ["natural", "forced-1", "forced-3", "forced-5"]},
                   h_top={"type": "number", "minimum": 0.1, "maximum": 100000}, h_bottom={"type": "number", "minimum": 0.1, "maximum": 100000},
                   edge={"enum": ["adiabatic", "convective", "fixed"]}, include_pdn=BOOL,
                   power={"type": "object", "additionalProperties": {"type": "number", "minimum": 0, "maximum": 10000}, "description": "Watts by designator; overrides the part parameters."},
+                  spice_losses={"type": ["object", "array"], "description": "SPICE steady-state switching losses ({window, losses:[{ref, powerW, ...}]}, array of {ref, powerW}, or {ref: watts}); overrides part Power Dissipation without mutating design files."},
                   heatsinks={"type": "array", "maxItems": 32, "items": {"type": "object", "additionalProperties": False, "required": ["box"], "properties": {
                       "box": {"type": "array", "items": {"type": "number"}, "minItems": 4, "maxItems": 4, "description": "[x0, y0, x1, y1] mm"}, "side": {"enum": ["top", "bottom"]},
                       "mode": {"enum": ["h", "fixed"]}, "h": {"type": "number", "minimum": 0, "maximum": 1000000}, "rise": {"type": "number", "minimum": -100, "maximum": 500}}}},
@@ -1220,7 +1241,7 @@ class Automation:
              [needs("rect", "points", "contour", "cutouts", "corners")], "edit")
         tool("update_pcb", "Engineering change order (Update PCB Document): add footprints for new schematic parts beside the board edge (grouped by sheet), "
              "change designators, comments, footprints and parameters, add, rename and remove nets, update pad nets, and create net classes and differential pairs "
-             "from directives. Removing footprints without schematic parts is opt-in (remove_extras) and never touches locked ones. "
+             "from directives. Removing footprints without schematic parts is opt-in (remove_extras) and removing rooms whose channel is gone is opt-in (remove_rooms); neither touches locked ones. "
              "direction schematic back-annotates designators, comments and footprints from the board. dry_run validates on a copy and changes nothing."
              " Nets are removed or renamed only when every pad on them was compared. Ambiguous component identities hold the entire ECO. "
              "dry_run returns component_review. Choose its source and target plus their stamps in match_decisions, "
@@ -1232,7 +1253,7 @@ class Automation:
                                           "uniqueItems": True, "description": "Schematic sheet ID or name, or a list of them, each with the sheets below it, or * for "
                                                                               "no stored scope (every sheet no other board's stored scope claims). Default: the board's stored scope, else *. "
                                                                               "The result's scope is * or the sheet IDs compared; stored_scope is what the board keeps after the call."},
-                  direction={"enum": ["pcb", "schematic"]}, dry_run=BOOL, remove_extras=BOOL, rooms=BOOL, only=ECO_FILTER, exclude=ECO_FILTER,
+                  direction={"enum": ["pcb", "schematic"]}, dry_run=BOOL, remove_extras=BOOL, remove_rooms=BOOL, rooms=BOOL, only=ECO_FILTER, exclude=ECO_FILTER,
                   match_decisions={"type": "array", "maxItems": 2000, "items": {"type": "object", "additionalProperties": False,
                       "properties": {"source": {"type": "string"}, "target": {"type": ["string", "null"]},
                                      "stamp": {"type": "string"}, "targetStamp": {"type": "string"},
@@ -1639,7 +1660,7 @@ class Automation:
     # Every in-process call runs under the JavaScriptCore watchdog: a time limit per call and a
     # cap on how much the server's peak memory may grow. Heavy geometry gets longer; both are
     # capped and configurable (ATRIUM_MCP_TIMEOUT_S, ATRIUM_MCP_MEMORY_MB).
-    SLOW_OPS = {"library_folder_update": 180, "library_import": 120, "pdn_analyze": 120, "thermal_map": 120, "current_capacity_check": 120, "autoroute": 300, "route": 120, "fanout": 120, "pour": 180, "step": 180, "fab_file": 120, "output_job_plan": 300,
+    SLOW_OPS = {"library_folder_update": 180, "library_import": 120, "pdn_analyze": 120, "extract_parasitics": 120, "emc_screen": 120, "thermal_map": 120, "current_capacity_check": 120, "autoroute": 300, "route": 120, "fanout": 120, "pour": 180, "step": 180, "fab_file": 120, "output_job_plan": 300,
                 "export_pdf": 180, "drc": 120, "bom_optimise": 120, "export_drawing": 180, "drawing_edit": 120, "release_run": 300, "release_plan": 120,
                 "export": 180, "folder_project": 180, "extension": 120}
 
@@ -2253,6 +2274,17 @@ class Automation:
 
     def tool_pdn_analyze(self, a):
         return dict(self.js("pdn_analyze", a, modules=("stackup", "pcb-pours", "polygon-pour", "pdn"))[0], file_revision=self.server.digest)
+
+    def tool_extract_parasitics(self, a):
+        args = dict(a)
+        if "from_terminal" in args:
+            args["from"] = args.pop("from_terminal")
+        if "to_terminal" in args:
+            args["to"] = args.pop("to_terminal")
+        return dict(self.js("extract_parasitics", args, modules=("stackup", "peec"))[0], file_revision=self.server.digest)
+
+    def tool_emc_screen(self, a):
+        return dict(self.js("emc_screen", a, modules=("stackup", "pcb-pours", "board-shape", "net-intent", "creepage", "emc"))[0], file_revision=self.server.digest)
 
     def tool_thermal_map(self, a):
         return dict(self.js("thermal_map", a, modules=("stackup", "pcb-pours", "polygon-pour", "board-shape", "variants", "pdn", "thermal"))[0], file_revision=self.server.digest)

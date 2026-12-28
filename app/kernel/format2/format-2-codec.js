@@ -68,6 +68,16 @@ globalThis.WaffleFormat2 = (() => {
   // UTF-8 byte order agrees with Unicode scalar order for valid strings.
   function compare(a, b) {
     if (a === b) return 0;
+    const minLen = a.length < b.length ? a.length : b.length;
+    let surrogate = false;
+    for (let i = 0; i < minLen; i++) {
+      const ac = a.charCodeAt(i), bc = b.charCodeAt(i);
+      if (ac === bc) continue;
+      if (ac < 0xd800 && bc < 0xd800) return ac < bc ? -1 : 1;
+      surrogate = true;
+      break;
+    }
+    if (!surrogate) return a.length < b.length ? -1 : 1;
     for (let ai = 0, bi = 0; ai < a.length && bi < b.length;) {
       const ac = a.codePointAt(ai), bc = b.codePointAt(bi);
       if (ac !== bc) return ac < bc ? -1 : 1;
@@ -90,7 +100,8 @@ globalThis.WaffleFormat2 = (() => {
   let repairs = 0;
   const textRepairs = () => repairs;
   const textRepairNote = n => n + (n === 1 ? " character was" : " characters were") + " half of a Unicode pair and saved as \ufffd.";
-  const repaired = value => /[\ud800-\udfff]/u.test(value) ? value.replace(/[\ud800-\udfff]/gu, () => { repairs++; return "\ufffd"; }) : value;
+  const SURROGATE_UNIT = /[\ud800-\udfff]/;
+  const repaired = value => SURROGATE_UNIT.test(value) && /[\ud800-\udfff]/u.test(value) ? value.replace(/[\ud800-\udfff]/gu, () => { repairs++; return "\ufffd"; }) : value;
   function quote(value) {
     if (!/["\\\u0000-\u001f\u2028\u2029\ud800-\udfff]/u.test(value)) return '"' + value + '"';
     value = repaired(value);
@@ -1172,7 +1183,7 @@ globalThis.WaffleFormat2 = (() => {
     return sha256(framed);
   }
 
-  return Object.freeze({FORMAT, textRepairs, textRepairNote, tableFeature, withTable, tableReference, documentSuffix, headerKinds, isOptionalManifestKind:kind => own(manifestAdditions,kind),
+  return Object.freeze({FORMAT, textRepairs, textRepairNote, repaired, tableFeature, withTable, tableReference, documentSuffix, headerKinds, isOptionalManifestKind:kind => own(manifestAdditions,kind),
     FormatError, compare, canonical, written, portablePath, memberPath, pathKey,
     sha256, checkDigest, readVersion, checkMemberVersion, unsupportedMessage, decodeText: decode, parse, create, release, applyDelta, edit,
     lines, rowTokens, serialize, serializePhysical, manifestMembers, projectDigest});

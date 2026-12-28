@@ -22,8 +22,8 @@
    field in its row: that is the field's own clear or remove control (Sheet templates) and keeps the adopted face. A menu opened from a control in a dialog
    or tool is placed in it (WaffleContextMenu.popup): its items keep the menu's own face, as everywhere else. */
 :where(.ui-button,
-  :is(.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog) button:not(.ui-tab,.ui-segment,.icon-button,.ui-close:not(:is(input,select,textarea,.ui-field-measure,.ui-stepper) ~ *),.nav-menu-item),
-  .ui-tool-surface button:not(.ui-tab,.ui-segment,.icon-button,.ui-icon-button,.ui-close,.ui-row,.ui-chip,.nav-menu-item)):is(button,a) {
+  :is(.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog) button:not(.ui-tab,.ui-segment,.icon-button,.ui-close:not(:is(input,select,textarea,.ui-field-measure,.ui-stepper) ~ *),.ui-chip-action,.ui-chip-remove,.nav-menu-item),
+  .ui-tool-surface button:not(.ui-tab,.ui-segment,.icon-button,.ui-icon-button,.ui-close,.ui-row,.ui-chip,.ui-chip-action,.ui-chip-remove,.nav-menu-item)):is(button,a) {
   box-sizing:border-box;
   /* A button a feature lays out as flex keeps its icon and label on the button's centre line. */
   align-items:center;
@@ -38,8 +38,8 @@
   transition:background-color var(--motion-instant) linear,color var(--motion-instant) linear,border-color var(--motion-instant) linear;
 }
 :where(.ui-button,
-  :is(.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog) button:not(.ui-tab,.ui-segment,.icon-button,.ui-close:not(:is(input,select,textarea,.ui-field-measure,.ui-stepper) ~ *),.nav-menu-item),
-  .ui-tool-surface button:not(.ui-tab,.ui-segment,.icon-button,.ui-icon-button,.ui-close,.ui-row,.ui-chip,.nav-menu-item)):hover:not(:disabled) {
+  :is(.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog) button:not(.ui-tab,.ui-segment,.icon-button,.ui-close:not(:is(input,select,textarea,.ui-field-measure,.ui-stepper) ~ *),.ui-chip-action,.ui-chip-remove,.nav-menu-item),
+  .ui-tool-surface button:not(.ui-tab,.ui-segment,.icon-button,.ui-icon-button,.ui-close,.ui-row,.ui-chip,.ui-chip-action,.ui-chip-remove,.nav-menu-item)):hover:not(:disabled) {
   background:var(--ui-button-hover,var(--button-secondary-hover,var(--button-hover)));
 }
 :where(.ui-button:not([data-variant]),.ui-button:is([data-variant=secondary],[data-variant=primary],[data-variant=danger])):active:not(:disabled) {

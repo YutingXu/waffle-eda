@@ -46,15 +46,38 @@ globalThis.WaffleFormat2Model = (() => {
   const IMAGE_EXT = Object.freeze({"image/heic": "heic", "image/jpeg": "jpg", "image/png": "png",
     "image/webp": "webp", "image/svg+xml": "svg", "image/gif": "gif"});
   const object = value => !!value && typeof value === "object" && !Array.isArray(value);
-  const clone = value => JSON.parse(JSON.stringify(value));
+  function clone(value, key = "", unwrapped = false) {
+    if (!unwrapped && value !== null && typeof value === "object" && typeof value.toJSON === "function") value = value.toJSON(key);
+    if (value instanceof Number || value instanceof String || value instanceof Boolean) value = value.valueOf();
+    if (value === null || typeof value !== "object") return typeof value === "number" ? (!Number.isFinite(value) ? null : value === 0 ? 0 : value) : value;
+    if (Array.isArray(value)) {
+      const n = value.length, out = new Array(n);
+      for (let i = 0; i < n; i++) {
+        let v = value[i];
+        if (v !== null && typeof v === "object" && typeof v.toJSON === "function") v = v.toJSON(String(i));
+        out[i] = v === undefined || typeof v === "function" || typeof v === "symbol" ? null : clone(v, "", true);
+      }
+      return out;
+    }
+    const out = {}, keys = Object.keys(value);
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      let v = value[k];
+      if (v !== null && typeof v === "object" && typeof v.toJSON === "function") v = v.toJSON(k);
+      if (v === undefined || typeof v === "function" || typeof v === "symbol") continue;
+      if (k === "__proto__") Object.defineProperty(out, k, {value: clone(v, "", true), writable: true, enumerable: true, configurable: true});
+      else out[k] = clone(v, "", true);
+    }
+    return out;
+  }
   const encodeText = text => new TextEncoder().encode(text);
   const typed = (kind, id, extra = {}) => ({...extra, kind, formatVersion: FORMAT, id});
   function fail(message) { throw new F.FormatError("invalid-model", message); }
   function missing(path) { throw new F.FormatError("missing-member", "Missing project member " + path + "."); }
   function fields(value, excluded) {
     if (Object.hasOwn(value, "__proto__")) return Object.fromEntries(Object.entries(value).filter(([key]) => !excluded.has(key)));
-    const out = {};
-    for (const key of Object.keys(value)) if (!excluded.has(key)) out[key] = value[key];
+    const out = {}, keys = Object.keys(value);
+    for (let i = 0; i < keys.length; i++) { const key = keys[i]; if (!excluded.has(key)) out[key] = value[key]; }
     return out;
   }
   function readOptions(kind, id, features) { return {kind, id, features, knownKinds: known[kind], nativeField: V.nativeField}; }
@@ -686,14 +709,18 @@ globalThis.WaffleFormat2Model = (() => {
     let settings;
     const tableOwners=file.header.requires?.includes(F.tableFeature) ? tableFormat().children(file) : null;
     const members = [], items = [], spellings = {}, board = kind === "pcb";
+    let itemsSorted = true, prevItem = null;
     for (const record of file.projectedRecords?.() ?? file.records()) {
       if (file.isOpaque(record.id)) continue;
       if (display) display.add(record);
       if (ITEM_KINDS.has(record.kind) || record.kind === "notebookTable") {
         options.onItem?.(record);
-        items.push({id:record.id, order:record.order, value:record.kind === "notebookTable"
+        const entry = {id:record.id, order:record.order, value:record.kind === "notebookTable"
           ? tableFormat().project(itemProjection({...record,kind:"widget"},options),tableOwners.get(record.id),ordered)
-          : board ? Layers.read(itemProjection(record,options),record.id,spellings) : itemProjection(record,options)});
+          : board ? Layers.read(itemProjection(record,options),record.id,spellings) : itemProjection(record,options)};
+        if (itemsSorted && prevItem && ordered(prevItem, entry) > 0) itemsSorted = false;
+        prevItem = entry;
+        items.push(entry);
       }
       else if (TABLE_ROWS.includes(record.kind)) continue;
       else if (record.kind === "documentSettings") {
@@ -711,10 +738,12 @@ globalThis.WaffleFormat2Model = (() => {
       Layers.readSettings(result);
       Layers.keep(result, spellings);
     }
-    items.sort(ordered);
+    if (!itemsSorted) items.sort(ordered);
     if (file.readOnly) result.atriumCompat = compatibility(file);
+    const outItems = new Array(items.length);
+    for (let i = 0; i < items.length; i++) outItems[i] = items[i].value;
     return {...documentDefaults(kind), ...result, id, kind,
-      name: options.name ?? kind, items: items.map(item => item.value)};
+      name: options.name ?? kind, items: outItems};
   }
   function retainOrders(rows, earlier) {
     const byKind = new Map();
@@ -1093,12 +1122,13 @@ globalThis.WaffleFormat2Model = (() => {
     {keys: ["footprint", "bodies3d"], kind: "boardBody"},
     {keys: ["footprint", "bodyModels"], kind: "modelAlias"},
   ];
+  const ATTRIBUTION_URL = /^https?:\/\/[^/\s?#@]+(?:[/?#]|$)/i;
   function attribution(value) {
     if (!object(value)) return undefined;
     const output = {};
     for (const key of ["credit", "licence", "licenceText"]) if (typeof value[key] === "string") output[key] = value[key];
     for (const key of ["sourceUrl", "licenceUrl"]) {
-      if (typeof value[key] === "string" && /^https?:\/\/[^/\s?#@]+(?:[/?#]|$)/i.test(value[key])) output[key] = value[key];
+      if (typeof value[key] === "string" && ATTRIBUTION_URL.test(value[key])) output[key] = value[key];
     }
     if (typeof value.modified === "boolean") output.modified = value.modified;
     return Object.keys(output).length ? output : undefined;
@@ -1891,20 +1921,33 @@ globalThis.WaffleFormat2Model = (() => {
     if (project.documents.some(d => d.pcbDrawing?.sourceFill === true)) copperEngine().adoptSource(project);
   }
   // negation: the editor's Single "\" negation preference, where this is a worker.
-  function currentCertifiedPours(project, negation) {
+  function currentCertifiedPours(project, negation, adopted) {
     project.documents = project.documents.map(doc => G.WaffleCopper.asSaved(doc, project));
     // Only a verified import or a committed fill supplies a current input stamp. An
     // ordinary save after moving a track must preserve the old basis, even if stale.
     const current = new Map();
+    current.stamps = new Set();
+    current.artwork = new Set();
+    current.verifyCustom = new Set();
+    if (adopted?.size) {
+      for (const doc of project.documents) {
+        const entry = adopted.get(doc.id);
+        if (!entry) continue;
+        if (entry.stamp) current.stamps.add(doc.id);
+        if (entry.verifyCustom) current.verifyCustom.add(doc.id);
+        if (entry.ids.length || entry.verifyCustom) current.set(doc.id, entry.ids);
+      }
+    }
     // Verified source hatches already have per-polygon bases after adoption. Reissue only
     // contour-backed board stamps here. A raw hatch awaiting repair keeps its original stamp.
-    const certified = project.documents.filter(G.WaffleCopper.certified);
+    const certified = project.documents.filter(doc => !adopted?.has(doc.id) && G.WaffleCopper.certified(doc));
     if (!certified.length) return current;
     const stamped = certified.filter(doc => doc.sourcePourSignature), boards = certified.filter(doc => doc.pcbDrawing?.pourSignatures);
     const defs = new Map(project.library.map(d => [d.id, d]));
-    current.stamps = new Set(stamped.filter(doc => boardStamp().matchesSignature(doc, defs, project)).map(doc => doc.id));
-    current.artwork = new Set(stamped.filter(doc =>
-      boardStamp().heldArtwork(doc.pcbDrawing?.importedPourSignature, doc, defs, project)).map(doc => doc.id));
+    for (const doc of stamped) {
+      if (boardStamp().matchesSignature(doc, defs, project)) current.stamps.add(doc.id);
+      if (boardStamp().heldArtwork(doc.pcbDrawing?.importedPourSignature, doc, defs, project)) current.artwork.add(doc.id);
+    }
     const engine = boards.length ? copperEngine() : null;
     engine?.letterText(negation);
     for (const board of boards) {
@@ -1940,6 +1983,35 @@ globalThis.WaffleFormat2Model = (() => {
     // Text on copper can show a field of any document (=B2.Value of a part on another board).
     if (engine && [...boards.values()].some(board => engine.showsFields(board, nativeDefs)))
       for (const [id, member] of files) if (!boards.has(id)) native.documents.push(read(member, id));
+    for (const [documentId, ids] of current) {
+      const member = files.get(documentId), board = boards.get(documentId);
+      const checkCustom = !!current.verifyCustom?.has(documentId);
+      if (!ids.length && !checkCustom) continue;
+      // Physical source dimensions can fall between native nanometres. Establish the
+      // retained contour against the same canonical values a fresh reader will see.
+      // Share per-row hashes across the project and board-only passes (board is immutable here).
+      const mirrorSignatures = new WeakMap(), sharedTable = {};
+      const inputs = engine.signatures(board, nativeDefs, {project:native, mirrorSignatures, sharedTable});
+      if (checkCustom && Object.values(inputs).includes(null)) {
+        // An unanswerable custom copper rule refuses adoption, leaving sourceFill intact and links empty.
+        if (board.pcbDrawing) {
+          board.pcbDrawing.sourceFill = true;
+          if (Array.isArray(board.pcbDrawing.pours)) for (const r of board.pcbDrawing.pours) if (Array.isArray(r.links) && r.links.length) r.links = [];
+        }
+        continue;
+      }
+      if (!ids.length) continue;
+      const boardInputs = native.rules != null && board.rules == null ? engine.signatures(board, nativeDefs, {boardOnly:true, mirrorSignatures, sharedTable}) : null;
+      const bases = engine.savedBases(board, inputs, ids, boardInputs), put = [];
+      for (const [id, basis] of bases) {
+        const row = member.value ? member.polygons.get(id) : member.file.get(id);
+        if (row?.kind === "polygon") put.push({...row, copperBasis:basis});
+      }
+      if (member.value) {
+        const certified = new Map(put.map(row => [row.id, itemProjection(F.written(row), {})]));
+        board.items = board.items.map(item => certified.get(item.id) ?? item);
+      } else if (put.length) member.file = F.edit(member.file, {put});
+    }
     for (const documentId of new Set([...(current.stamps || []), ...(current.artwork || [])])) {
       const member = files.get(documentId), board = boards.get(documentId);
       const settings = member.value ?? [...member.file.records()].find(row => row.kind === "documentSettings");
@@ -1954,23 +2026,6 @@ globalThis.WaffleFormat2Model = (() => {
       put(board);
       if (member.value) continue;
       member.file = F.edit(member.file, {put: [{...settings, value: V.encode(put(V.decode(settings.value)))}]});
-    }
-    for (const [documentId, ids] of current) {
-      const member = files.get(documentId), board = boards.get(documentId);
-      if (!ids.length) continue;
-      // Physical source dimensions can fall between native nanometres. Establish the
-      // retained contour against the same canonical values a fresh reader will see.
-      const inputs = engine.signatures(board, nativeDefs, {project:native});
-      const boardInputs = native.rules != null && board.rules == null ? engine.signatures(board, nativeDefs, {boardOnly:true}) : null;
-      const bases = engine.savedBases(board, inputs, ids, boardInputs), put = [];
-      for (const [id, basis] of bases) {
-        const row = member.value ? member.polygons.get(id) : member.file.get(id);
-        if (row?.kind === "polygon") put.push({...row, copperBasis:basis});
-      }
-      if (member.value) {
-        const certified = new Map(put.map(row => [row.id, itemProjection(F.written(row), {})]));
-        board.items = board.items.map(item => certified.get(item.id) ?? item);
-      } else if (put.length) member.file = F.edit(member.file, {put});
     }
   }
   // A save's members as the editor model: the project its manifest names, with every document and
@@ -1988,41 +2043,197 @@ globalThis.WaffleFormat2Model = (() => {
   // and image payloads, source bookkeeping). Of the fields only the file supplies, the import takes the
   // record IDs that name pins and pads (terminalProjection) and the copper basis a save certifies.
   const fileFields = new Set([...terminalProjection, "copperBasis"]);
+  const isComposite = value => value !== null && typeof value === "object";
   function asRead(live, read) {
-    const composite = value => value !== null && typeof value === "object";
-    if (!composite(live) || !composite(read)) return !composite(live) && !composite(read) && typeof live === typeof read ? read : live;
-    if (Array.isArray(live) || Array.isArray(read))
-      return Array.isArray(live) && Array.isArray(read) ? live.map((value, index) => asRead(value, read[index])) : live;
-    const out = {};
-    for (const key of Object.keys(read)) {
+    const lc = isComposite(live), rc = isComposite(read);
+    if (!lc || !rc) return !lc && !rc && typeof live === typeof read ? read : live;
+    if (Array.isArray(live) || Array.isArray(read)) {
+      if (!Array.isArray(live) || !Array.isArray(read)) return live;
+      const n = live.length;
+      if (n === read.length) {
+        let sameNums = true;
+        for (let i = 0; i < n; i++) {
+          if (typeof live[i] !== "number" || typeof read[i] !== "number") { sameNums = false; break; }
+        }
+        if (sameNums) return read;
+      }
+      const out = new Array(n);
+      for (let i = 0; i < n; i++) out[i] = asRead(live[i], read[i]);
+      return out;
+    }
+    const out = {}, rKeys = Object.keys(read);
+    for (let i = 0; i < rKeys.length; i++) {
+      const key = rKeys[i];
       if (Object.hasOwn(live, key)) out[key] = asRead(live[key], read[key]);
       else if (fileFields.has(key)) out[key] = read[key];
     }
-    for (const key of Object.keys(live)) if (!Object.hasOwn(out, key)) out[key] = live[key];
+    const lKeys = Object.keys(live);
+    for (let i = 0; i < lKeys.length; i++) {
+      const key = lKeys[i];
+      if (!Object.hasOwn(out, key)) out[key] = live[key];
+    }
     return out;
   }
-  // An import holds what its native file will hold. The project is written as its first save writes it
-  // and read back as a reopened project reads it, and takes the values the reader gives: lengths on the
-  // 1 nm grid, angles on the nanodegree and arcs as start and sweep, by format-2-values.js alone; record
-  // IDs of pins and pads; stored copper certified over those values as a save certifies it, so the
-  // import itself makes no pour stale. Returns the exact values the rounding dropped, in one block
-  // (format-2-units.js exactWriter; undefined without any). grid: the source's, which makes the block shorter.
-  function quantize(project, grid) {
-    assignMissingIds(project);
-    const state = {payloads: new Map(), models: new Map(), residuals: [], modelDiagnostics: [], trackResiduals: true, valuesOnly: true,
-      exact: U.exactWriter(grid)};
-    const read = readBack(writeProject(project, {}, state));
+  // Standard CAD items that quantize directly in place without special record projections
+  // (excludes textframe/math/richtext/widget/frame/calculation/image/imageMarkup/inkStroke).
+  const DIRECT_ITEM_KINDS = new Set(["part", "wire", "track", "graphic", "label", "netlabel", "junction", "via", "pad",
+    "polygon", "power", "port", "offsheet", "sheetsymbol", "bus", "busentry", "harnessconnector", "signalharness",
+    "noerc", "directive", "compilemask", "blanket", "notesLayer", "sticky", "callout", "reviewItem"]);
+  const DIRECT_LIB_OMIT = new Set(["id", "name", "sourceName", "source", "attribution", "layerSpellings"]);
+  const SYMBOL_MEMBER_KEYS = new Set(["pins", "shapes"]);
+  const FOOTPRINT_MEMBER_KEYS = new Set(["pads", "shapes", "bodies3d", "bodyModels"]);
+  const probeResidual = Object.assign(() => {}, {bailOnResidual: true});
+  function certifyCopperInPlace(current, project) {
+    if (![...current.values()].some(ids => ids.length) && !current.stamps?.size && !current.artwork?.size && !current.verifyCustom?.size) return;
+    const engine = [...current.values()].some(ids => ids.length) || current.verifyCustom?.size ? copperEngine() : null;
+    const defs = new Map(project.library.map(d => [d.id, d]));
+    const byId = new Map(project.documents.map(d => [d.id, d]));
+    for (const [documentId, ids] of current) {
+      const board = byId.get(documentId);
+      const checkCustom = !!current.verifyCustom?.has(documentId);
+      if (!board || (!ids.length && !checkCustom)) continue;
+      const mirrorSignatures = new WeakMap(), sharedTable = {};
+      const inputs = engine.signatures(board, defs, {project, mirrorSignatures, sharedTable});
+      if (checkCustom && Object.values(inputs).includes(null)) {
+        if (board.pcbDrawing) {
+          board.pcbDrawing.sourceFill = true;
+          if (Array.isArray(board.pcbDrawing.pours)) for (const r of board.pcbDrawing.pours) if (Array.isArray(r.links) && r.links.length) r.links = [];
+        }
+        continue;
+      }
+      if (!ids.length) continue;
+      const boardInputs = project.rules != null && board.rules == null ? engine.signatures(board, defs, {boardOnly: true, mirrorSignatures, sharedTable}) : null;
+      const bases = engine.savedBases(board, inputs, ids, boardInputs);
+      if (bases.size) {
+        for (let i = 0; i < board.items.length; i++) {
+          const item = board.items[i];
+          if (item.kind === "polygon") {
+            const basis = bases.get(item.id);
+            if (basis !== undefined) item.copperBasis = basis;
+          }
+        }
+      }
+    }
+    for (const documentId of new Set([...(current.stamps || []), ...(current.artwork || [])])) {
+      const board = byId.get(documentId);
+      if (!board) continue;
+      const stamp = current.stamps.has(documentId) && boardStamp().signature(board, defs, project) || board.sourcePourSignature;
+      const artwork = current.artwork.has(documentId) && boardStamp().artworkSignature(board, defs, project) || board.pcbDrawing?.importedPourSignature;
+      if (stamp === board.sourcePourSignature && artwork === board.pcbDrawing?.importedPourSignature) continue;
+      board.sourcePourSignature = stamp;
+      if (artwork) board.pcbDrawing.importedPourSignature = artwork;
+    }
+  }
+  function quantizeItemFallback(doc, item, state, board, spellings) {
+    const row = itemRecord(Layers.itemAsWritten(doc, item), doc.id, "a", state);
+    const projected = itemProjection(F.written(row), {nativeAssets: true});
+    const back = board ? Layers.read(projected, row.id, spellings) : projected;
+    return asRead(item, back);
+  }
+  function quantizeLibraryInPlace(definition, state, allocate) {
+    if (definition.layerSpellings || definition.model3d || definition.footprint?.model3d || definition.footprints ||
+        definition.footprint?.bodyModels?.length || typeof definition.id !== "string" || !definition.id) return false;
+    const owner = definition.id, path = [];
+    // Check anonymous member lists with probeResidual first: any sub-nm rounding residual requires exactAddress.
+    for (const {keys, kind, terminalIdentity} of libraryMembers) {
+      const parent = parentAt(definition, keys), field = keys.at(-1), list = parent?.[field];
+      if (list !== undefined && !Array.isArray(list)) return false;
+      if (!list?.length) continue;
+      for (let i = 0; i < list.length; i++) {
+        const entry = list[i];
+        if (!entry || typeof entry !== "object") return false;
+        const authored = typeof entry.id === "string" && entry.id ? entry.id : null;
+        const onRes = authored ? residual(state, owner, authored, kind) : probeResidual;
+        const r = V.quantize(entry, "", path, onRes, F.repaired, true, false, 0, terminalIdentity ? terminalProjection : null);
+        if (r === V.FALLBACK) return false;
+      }
+    }
+    // Quantize remaining top-level definition fields (skipping already-visited member lists and omitted keys).
+    const keys = Object.keys(definition);
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      if (DIRECT_LIB_OMIT.has(k)) continue;
+      if (F.repaired(k) !== k) return false;
+      const val = definition[k];
+      if (val === undefined) continue;
+      if (k === "symbol" || k === "footprint") {
+        if (!object(val)) {
+          const r = V.quantize(val, k, [k], undefined, F.repaired, true, false, 0);
+          if (r === V.FALLBACK) return false;
+          if (!Object.is(r, val)) definition[k] = r;
+          continue;
+        }
+        const skip = k === "symbol" ? SYMBOL_MEMBER_KEYS : FOOTPRINT_MEMBER_KEYS;
+        const r = V.quantize(val, k, [k], undefined, F.repaired, true, false, 0, skip);
+        if (r === V.FALLBACK) return false;
+      } else {
+        const r = V.quantize(val, k, [k], undefined, F.repaired, true, false, 0);
+        if (r === V.FALLBACK) return false;
+        if (!Object.is(r, val)) definition[k] = r;
+      }
+    }
+    if (typeof definition.name === "string") definition.name = F.repaired(definition.name);
+    // Repair strings inside kept attribution/source fields (matching librarySource/attribution).
+    const repairAttribution = v => {
+      for (const f of ["credit", "licence", "licenceText"]) if (typeof v[f] === "string") v[f] = F.repaired(v[f]);
+      for (const f of ["sourceUrl", "licenceUrl"]) if (typeof v[f] === "string" && ATTRIBUTION_URL.test(v[f])) v[f] = F.repaired(v[f]);
+    };
+    for (const k of ["source", "attribution"]) {
+      const v = definition[k];
+      if (object(v)) {
+        repairAttribution(v);
+        if (k === "source" && object(v.attribution)) repairAttribution(v.attribution);
+      }
+    }
+    // Assign terminal nativeId/nativeIdOwner from the project's allocate pool (matching buildFiles + memberRecords).
+    for (const {keys: mkeys, terminalIdentity} of libraryMembers) {
+      if (!terminalIdentity) continue;
+      const parent = parentAt(definition, mkeys), list = parent?.[mkeys.at(-1)];
+      if (!Array.isArray(list)) continue;
+      for (let i = 0; i < list.length; i++) {
+        const entry = list[i];
+        const owned = !entry.nativeIdOwner || entry.nativeIdOwner === owner;
+        const nativeId = owned && typeof entry.nativeId === "string" && entry.nativeId ? entry.nativeId : undefined;
+        entry.nativeId = allocate(nativeId, "owner/" + owner);
+        entry.nativeIdOwner = owner;
+      }
+    }
+    const readDef = Layers.readDefinition(definition);
+    delete readDef.layerSpellings;
+    return readDef;
+  }
+  function quantizeSlow(project, state, adopted) {
+    const read = readBack(writeProject(project, {adopted}, state));
     const documents = new Map(read.documents.map(doc => [doc.id, doc])), library = new Map(read.library.map(def => [def.id, def]));
     project.documents = project.documents.map(doc => {
-      const back = documents.get(doc.id), live = doc.items, items = new Map(back.items.map(item => [item.id, item]));
+      const back = documents.get(doc.id), live = doc.items, backItems = back.items;
+      let itemsMap = null;
       back.items = doc.items = null;
       // Item by item in place: the live item and the one read back go as soon as they are one.
-      for (const [index, item] of live.entries()) {
-        live[index] = asRead(item, items.get(item.id));
-        items.delete(item.id);
+      for (let index = 0; index < live.length; index++) {
+        const item = live[index];
+        let backItem = !itemsMap && backItems[index]?.id === item.id ? backItems[index] : undefined;
+        if (backItem === undefined) {
+          if (!itemsMap) {
+            itemsMap = new Map();
+            for (let j = index; j < backItems.length; j++) {
+              const entry = backItems[j];
+              if (entry) itemsMap.set(entry.id, entry);
+            }
+          }
+          backItem = itemsMap.get(item.id);
+          itemsMap.delete(item.id);
+        } else {
+          backItems[index] = null;
+        }
+        live[index] = asRead(item, backItem);
       }
       const quantised = asRead(doc, back);
       quantised.items = live;
+      if (back.pcbDrawing?.sourceFill === true && quantised.pcbDrawing) {
+        quantised.pcbDrawing.sourceFill = true;
+        if (Array.isArray(quantised.pcbDrawing.pours)) for (const r of quantised.pcbDrawing.pours) if (Array.isArray(r.links) && r.links.length) r.links = [];
+      }
       if (!quantised.pcbDrawing?.pourSignatures && !quantised.pcbDrawing?.pourBoardSignatures) return quantised;
       // The file keeps no live signatures: a verified pour is known by its copper basis.
       const {pourSignatures, pourBoardSignatures, pourSignatureVersion, ...drawing} = quantised.pcbDrawing;
@@ -2032,11 +2243,140 @@ globalThis.WaffleFormat2Model = (() => {
     for (const key of Object.keys(read)) if (key !== "documents" && key !== "library" && Object.hasOwn(project, key)) project[key] = asRead(project[key], read[key]);
     return state.exact.text();
   }
+  // An import holds what its native file will hold. The project is written as its first save writes it
+  // and read back as a reopened project reads it, and takes the values the reader gives: lengths on the
+  // 1 nm grid, angles on the nanodegree and arcs as start and sweep, by format-2-values.js alone; record
+  // IDs of pins and pads; stored copper certified over those values as a save certifies it, so the
+  // import itself makes no pour stale. Returns the exact values the rounding dropped, in one block
+  // (format-2-units.js exactWriter; undefined without any). grid: the source's, which makes the block shorter.
+  function quantize(project, grid, adopted) {
+    assignMissingIds(project);
+    const state = {payloads: new Map(), models: new Map(), residuals: [], modelDiagnostics: [], trackResiduals: true, valuesOnly: true,
+      exact: U.exactWriter(grid)};
+    // Projects with frozen revisions, layout blocks, legacy layerSpellings or notebook tables use the full codec path.
+    if (project.revisions?.length || project.layoutBlocks?.length || project.layerSpellings ||
+        project.documents.some(d => d.layerSpellings || !Array.isArray(d.items) || d.items.some(tableItem))) {
+      return quantizeSlow(project, state, adopted);
+    }
+    const claimedIds = new Set();
+    for (const owner of [...project.documents, ...project.library]) {
+      if (!owner.id || claimedIds.has(owner.id)) fail("Duplicate or missing owner ID.");
+      claimedIds.add(owner.id);
+      for (const item of owner.items ?? []) if (item.id) {
+        if (claimedIds.has(item.id)) fail("Duplicate project object ID.");
+        claimedIds.add(item.id);
+      }
+    }
+    const allocate = idPool(claimedIds);
+    const id = allocate(project.id);
+    const currentCopper = currentCertifiedPours(project, undefined, adopted);
+    assignRuleIds(project);
+    const manifestPath = namePart(project.name, "Project") + ".waffle";
+    const pathFor = pathPool([manifestPath]);
+    const references = [];
+    const docOrder = initialOrder(project.documents.length), libraryOrder = initialOrder(project.library.length);
+    for (let di = 0; di < project.documents.length; di++) {
+      const doc = project.documents[di];
+      const suffix = F.documentSuffix[doc.kind];
+      if (!suffix || typeof suffix !== "string") fail("Unknown document kind.");
+      if (doc.rules != null) fail("Board rules belong to the project rule book. Re-import this design.");
+      const path = pathFor("", doc.name, suffix), name = pathStem(path, suffix);
+      references.push({kind: "document", id: doc.id, docKind: doc.kind, name, path, order: docOrder[di]});
+      const live = doc.items, board = doc.kind === "pcb", spellings = {};
+      const pathBuf = [];
+      for (let i = 0; i < live.length; i++) {
+        const item = live[i];
+        if (!item || typeof item.id !== "string" || !item.id || !ITEM_KINDS.has(item.kind)) fail("Invalid editor item identity.");
+        const hasPoint = DIRECT_ITEM_KINDS.has(item.kind) && Number.isFinite(item.x) && Number.isFinite(item.y);
+        if (!DIRECT_ITEM_KINDS.has(item.kind) || Object.hasOwn(item, "at") || F.repaired(item.id) !== item.id) {
+          live[i] = quantizeItemFallback(doc, item, state, board, spellings);
+          continue;
+        }
+        const onRes = residual(state, doc.id, item.id, item.kind);
+        if (hasPoint && V.quantizePoint(item, onRes) === V.FALLBACK) {
+          live[i] = quantizeItemFallback(doc, item, state, board, spellings);
+          continue;
+        }
+        pathBuf.length = 0;
+        const r = V.quantize(item, "", pathBuf, onRes, F.repaired, true, false, 0, hasPoint ? placedEnvelope : itemEnvelope);
+        if (r === V.FALLBACK) {
+          live[i] = quantizeItemFallback(doc, item, state, board, spellings);
+          continue;
+        }
+        if (board) {
+          const readItem = Layers.read(item, item.id, spellings);
+          if (readItem !== item) live[i] = readItem;
+        }
+      }
+      // Quantize pcbDrawing.pours in place when every region is exact on the 1 nm grid (avoids cloning huge base64 rings);
+      // otherwise leave pours attached so createDocument's memberRecords handles exactAddress digests.
+      let detachedPours = null;
+      const rawPours = doc.pcbDrawing?.pours;
+      if (Array.isArray(rawPours) && rawPours.length) {
+        let poursOk = true;
+        for (let pi = 0; pi < rawPours.length; pi++) {
+          const region = rawPours[pi];
+          if (!region || typeof region !== "object") { poursOk = false; break; }
+          const authored = typeof region.id === "string" && region.id ? region.id : null;
+          const onRes = authored ? residual(state, doc.id, authored, "copperRegion") : probeResidual;
+          pathBuf.length = 0;
+          if (V.quantize(region, "", pathBuf, onRes, F.repaired, true, false, 0) === V.FALLBACK) { poursOk = false; break; }
+        }
+        if (poursOk) {
+          detachedPours = rawPours;
+          doc.pcbDrawing.pours = [];
+        }
+      }
+      // Document settings (outline, rooms, stackup, boardShape, sheet) stay on the full codec path so room key order is exact.
+      doc.items = [];
+      const settingsFile = createDocument(doc, {state, blobs: project.blobs, allocate});
+      const back = document(settingsFile, {name, nativeAssets: true});
+      const quantised = asRead(doc, back);
+      quantised.items = live;
+      if (detachedPours) {
+        quantised.pcbDrawing.pours = detachedPours;
+        if (board) {
+          Layers.readSettings(quantised);
+          delete quantised.layerSpellings;
+        }
+      }
+      if (quantised.pcbDrawing?.pourSignatures || quantised.pcbDrawing?.pourBoardSignatures) {
+        const {pourSignatures, pourBoardSignatures, pourSignatureVersion, ...drawing} = quantised.pcbDrawing;
+        void pourSignatures; void pourBoardSignatures; void pourSignatureVersion;
+        quantised.pcbDrawing = drawing;
+      }
+      project.documents[di] = quantised;
+    }
+    for (let li = 0; li < project.library.length; li++) {
+      if (li % 100 === 0) globalThis.gc?.();
+      const definition = project.library[li];
+      const path = pathFor("libraries/", definition.name, ".wlib");
+      references.push({kind: "library", id: definition.id, path, order: libraryOrder[li]});
+      const inPlace = quantizeLibraryInPlace(definition, state, allocate);
+      if (inPlace) {
+        project.library[li] = inPlace;
+      } else {
+        const file = createLibrary(definition, {state, blobs: project.blobs, allocate});
+        project.library[li] = asRead(definition, library(file));
+      }
+    }
+    // Manifest (rules, signals, variants, outputJobs, etc.) stays on the full codec path for exact rule key order and validation.
+    const root = createManifest(project, {id, references, state});
+    F.manifestMembers(root);
+    const {project: readManifest} = manifest(root);
+    for (const key of Object.keys(readManifest)) {
+      if (key !== "documents" && key !== "library" && Object.hasOwn(project, key)) {
+        project[key] = asRead(project[key], readManifest[key]);
+      }
+    }
+    certifyCopperInPlace(currentCopper, project);
+    return state.exact.text();
+  }
   // The save's writer: copper verified on the live values is certified again over the written ones.
   function writeProject(project, options, state) {
     // The live signature includes rule IDs. Verify it before assigning durable IDs,
     // and certify only those contours against the canonical native records afterward.
-    const currentCopper = currentCertifiedPours(project, options.negation);
+    const currentCopper = currentCertifiedPours(project, options.negation, options.adopted);
     assignRuleIds(project);
     return buildFiles(project, options, state, currentCopper);
   }
