@@ -209,8 +209,9 @@ globalThis.WaffleAssembly3D = (() => {
     const hits = (fit.findings || []).filter(f => f.ends?.some(e => e?.instance === instance) || f.places?.includes(instance));
     const hasErr = hits.some(f => /^(?:error|fatal)$/i.test(f.severity || "")), hasWarn = hits.some(f => /^warning$/i.test(f.severity || ""));
     const badge = hasErr ? K.badge(String(hits.length), "danger") : hasWarn ? K.badge(String(hits.length), "warning") : K.badge(t("assembly.3d.clear"), "success");
-    rows.push(K.propRow(t("assembly.3d.status"), badge));
-    for (const f of hits.slice(0, 5)) rows.push(K.propRow(f.kind || t("assembly.3d.fitSection"), f.text || ""));
+    const badgeWrap = K.el("span"); badgeWrap.style.justifySelf = "start"; badgeWrap.append(badge);
+    rows.push(K.propRow(t("assembly.3d.status"), badgeWrap));
+    for (const f of hits.slice(0, 5)) rows.push(K.propRow(f.severity || t("assembly.3d.fitSection"), f.text || ""));
     const mates = tab.state.model?.mates;
     for (const m of fit.mates || []) {
       const row = mates?.get(m.mate);
