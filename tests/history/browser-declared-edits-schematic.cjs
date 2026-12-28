@@ -324,7 +324,7 @@ async function drawings(page) {
   await step(page, "add a drawing sheet", () => act(page, "drawing-sheet"));
   await step(page, "drawing sheet size", () => row(page, "Sheet 1 size", "A4"));
   await step(page, "drawing sheet name", () => row(page, "Sheet 1 name", "Outline and drills"));
-  await step(page, "drawing note", () => press(page, "Add Note"));
+  await step(page, "drawing note", () => press(page, "Add note"));
 }
 
 // Copies retain their project, sheet and item IDs. An unanswered form belongs to just one copy.
