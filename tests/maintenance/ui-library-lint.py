@@ -41,6 +41,8 @@ Fails when feature code adds an ad hoc control instead of using the library in a
             and for a name with K.nameRow or WaffleEditorFiles.promptValue;
   time      a script formats a date or time of its own. WaffleNavCommon.when writes both forms, short and full. TIME_OK
             lists the few that are not a moment told to the user;
+  palette   a script draws from a list of colours of its own. A layer's colour is WafflePCBAppearance.color, a net class's
+            WaffleNetsPanel.classColours. PALETTE_OK lists what else has colours of its own;
 Each existing site is listed once in tests/maintenance/ui-library-legacy.json. A listed entry that no longer
 matches fails too, so the list only shrinks: delete the entry when the site moves to the library.
 Its "settled" map labels the entries the user kept as settled exceptions (docs/ui-library.md › Settled
@@ -146,6 +148,14 @@ TIME_OK = {
     "app/shell/extension-host/extensions.js": "the log's clock, with seconds",
     "app/shell/prefs-theme-i18n/i18n-core.js": "the formatter of translated messages",
     "app/shell/workbench/start-page.js": "the recent list's calendar words: Today, Yesterday, a weekday",
+}
+PALETTE = re.compile(r"""\[\s*(?:["']#[0-9a-fA-F]{3,8}["']\s*,\s*){3,}""")
+PALETTE_OK = {
+    "app/packages/library/symbol-editor.js": "swap groups",
+    "app/packages/pcb-editing/pcb-appearance.js": "the owner of the board's layer colours",
+    "app/packages/pcb-editing/rooms.js": "rooms without a colour of their own",
+    "app/packages/review/review-notes-model.js": "note paper and ink",
+    "app/shell/navigation/nets-panel.js": "the owner of net class colours",
 }
 SYSTEM_BOX = re.compile(r"(?:\b(?:window|globalThis|self|G)\.(confirm|alert|prompt)\b|(?<![\w.$])(confirm|alert|prompt)\s*(?:\?\.)?\()")
 MENU_HELPERS = {"context-menu.js", "nav-common.js"}
@@ -340,6 +350,8 @@ def findings():
             found.append(("dialog", rel, "", "hand-built <dialog>"))
         if rel not in TIME_OK and OWN_TIME.search(text):
             found.append(("time", rel, "", "formats its own date or time"))
+        if rel not in PALETTE_OK and PALETTE.search(text):
+            found.append(("palette", rel, "", "a list of colours of its own"))
         for line in system_boxes(text):
             found.append(("system", rel, "line " + str(line), "the window's confirm, alert or prompt"))
         for _ in LIBRARY_DIALOG.findall(text):
