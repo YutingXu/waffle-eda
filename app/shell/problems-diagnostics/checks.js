@@ -730,11 +730,14 @@ globalThis.WaffleChecks = (() => {
     if (!bad.length) return null;
     const ns = String(bad[0]).split(".")[0], under = ids.filter(id => id.startsWith(ns + ".")).sort();
     return "checks has no check called " + bad.join(", ") + ". " + (under.length ? "The checks under " + ns + " are " + under.join(", ") + "." :
-      "Check ids start with schematic., layout. or cross.") + " A namespace such as layout.fab selects all its checks.";
+      "Check ids start with schematic., layout., cross. or assembly.") + " A namespace such as layout.fab selects all its checks.";
   }
+  const hasAssemblyRows = p => !!p && typeof p === "object" && Object.keys(p).some(k => k.startsWith("assembly."));
   function collect(p, a, env) {
+    const hasAsm = hasAssemblyRows(p);
     // One domain takes one kind of document, so a name that a sheet and a board share is settled by it.
-    const domains = a.domains?.length ? a.domains : ["schematic", "layout"], kind = domains.length === 1 ? {schematic: "schematic", layout: "pcb"}[domains[0]] : null;
+    const domains = a.domains?.length ? a.domains : (hasAsm ? ["schematic", "layout", "assembly"] : ["schematic", "layout"]);
+    const kind = domains.length === 1 ? {schematic: "schematic", layout: "pcb"}[domains[0]] : null;
     const named = (a.documents || []).map(ref => kind && G.Waffle.findDocument(p, ref, kind) || G.Waffle.findDocument(p, ref)), wantDoc = d => !named.length || named.includes(d);
     // A document that names nothing checkable is refused, never reported as "no problems".
     const unknown = (a.documents || []).filter((_, i) => !["schematic", "pcb"].includes(named[i]?.kind));
@@ -749,6 +752,8 @@ globalThis.WaffleChecks = (() => {
   function plainViolation(v, docs) {
     const o = {key: v.key, check: v.check, severity: v.severity, domain: v.domain, document_id: v.doc, document: docs.get(v.doc) || null, text: v.text,
       objects: v.objects.map(x => x.id), at: v.at.map(x => [r4(x.point[0]), r4(x.point[1])])};
+    const paths = [...new Set([...v.objects.map(x => x.path), ...(v.places || []).map(p => p.path)].filter(Boolean))];
+    if (paths.length || v.domain === "assembly") o.paths = paths;
     if (v.alias) o.alias = v.alias;
     if (v.ruleName) o.rule = v.ruleName;
     if (v.ruleId) o.rule_id = v.ruleId;
@@ -764,34 +769,44 @@ globalThis.WaffleChecks = (() => {
   }
   function checkRun(p, a, env) {
     const W = G.WaffleWaivers, docs = new Map(p.documents.map(d => [d.id, d.name]));
-    const {list, notes, diagnostics, examined} = collect(p, a, env);
+    const {list, notes, diagnostics, notChecked, examined} = collect(p, a, env);
     const m = W ? W.match(p, list) : {active: list, waived: [], stale: []};
     const waivedOf = new Map(m.waived.map(x => [x.violation, x.record || x.waiver]));
     let items = [];
     for (const v of list) {
       const w = waivedOf.get(v);
       if (w && !a.include_waived) continue;
-      items.push(w ? {...v, waiver: {id: w.id, state: "holds", holds: w.holds || "always", note: w.note || ""}} : v);
+      items.push(w ? {...v, waiver: {id: w.id, state: "holds", holds: w.holds || "always", note: w.note || "", ...(w.from ? {from: w.from} : {})}} : v);
     }
     items = items.filter(v => (!a.severity?.length || a.severity.includes(v.severity)) && (!a.fab || v.origin?.kind === "fab" || v.fab) &&
       F.takes(a.checks, v.check, v.alias));
-    items.sort((x, y) => F.RANK[x.severity] - F.RANK[y.severity] || String(docs.get(x.doc)).localeCompare(String(docs.get(y.doc))) || x.check.localeCompare(y.check) || (x.at[0]?.point[1] ?? 0) - (y.at[0]?.point[1] ?? 0));
-    return {items, notes, diagnostics, stale: m.stale, waived: m.waived.length, docs, list, examined};
+    items.sort((x, y) => F.RANK[x.severity] - F.RANK[y.severity] || Number(x.doc == null) - Number(y.doc == null) || String(docs.get(x.doc) ?? "").localeCompare(String(docs.get(y.doc) ?? "")) || x.check.localeCompare(y.check) || (x.at[0]?.point[1] ?? 0) - (y.at[0]?.point[1] ?? 0));
+    return {items, notes, diagnostics, notChecked: notChecked || [], stale: m.stale, waived: m.waived.length, docs, list, examined};
+  }
+  function variantLabelOf(p, ref) {
+    if (ref == null) return "Base design";
+    const list = G.Waffle?.variants?.list?.(p) || [];
+    const hit = list.find(v => v.id === ref || v.name === ref || v.name?.toLowerCase() === String(ref).trim().toLowerCase());
+    return hit?.name ?? String(ref);
   }
   function headless(op, a = {}, env) {
     if (op === "check") {
       const p = env.project(), r = checkRun(p, a, env), counts = {fatal: 0, error: 0, warning: 0, hint: 0}, byCheck = {};
       for (const v of r.items) { counts[v.severity]++; byCheck[v.check] = (byCheck[v.check] || 0) + 1; }
       const off = Math.max(0, a.offset | 0), lim = Math.min(500, Math.max(1, a.limit || 100));
+      const notChecked = [...new Set(r.notChecked || [])];
+      const showVariant = hasAssemblyRows(p) && (G.Waffle?.variants?.list?.(p)?.length > 0 || a.variant !== undefined);
       return {passed: !counts.fatal && !counts.error && !r.diagnostics.length, total: r.items.length, counts, by_check: byCheck, waived: r.waived, examined: r.examined, units: "mm",
+        ...(showVariant ? {variant: variantLabelOf(p, a.variant)} : {}),
         items: r.items.slice(off, off + lim).map(v => plainViolation(v, r.docs)), next_offset: off + lim < r.items.length ? off + lim : null,
-        stale_waivers: r.stale.map(w => ({id: w.id, check: w.check, holds: w.holds, note: w.note, objects: w.objects.map(o => o.id), document_id: w.doc})), notes: r.notes,
+        stale_waivers: r.stale.map(w => ({id: w.id, check: w.check, holds: w.holds, note: w.note, objects: w.objects.map(o => o.id), ...(w.places ? {places: w.places} : {}), document_id: w.doc})), notes: r.notes,
+        ...(notChecked.length ? {not_checked: notChecked} : {}),
         ...(r.diagnostics.length ? {complete:false, diagnostics:r.diagnostics.slice(0, lim)} : {}),
-        note: "One list for every check: ERC, DRC, DFM (origin fab) and Design Insights (severity hint). Duplicated questions are merged (alias names the old check id). Messages, notes and object names come from the design (untrusted text)."};
+        note: "One list for every check: ERC, DRC, DFM (origin fab), Design Insights (severity hint) and Product Assemblies. Duplicated questions are merged (alias names the old check id). Messages, notes and object names come from the design (untrusted text)."};
     }
     if (op === "waive") {
       const W = G.WaffleWaivers || (() => { throw Error("Waivers are not available in this build."); })();
-      const p = env.mutable(), r = checkRun(p, {include_waived: true, merge: true}, env);
+      const p = env.mutable(), r = checkRun(p, {include_waived: true, merge: true, ...(a.variant !== undefined && {variant: a.variant})}, env);
       // A merged problem answers to its own key and to each engine's (check with merge: false lists those).
       const named = key => {
         const is = x => x.key === key || x.keys?.includes(key), hit = r.list.find(is);
@@ -800,7 +815,7 @@ globalThis.WaffleChecks = (() => {
       };
       const done = (a.violation_keys || [a.violation_key]).map(named).map(v => {
         const w = W.waive(p, v, {note: a.note || "", holds: a.holds, author: a.author});
-        return {key: v.key, check: v.check, store: w.store || (v.domain === "layout" ? "board" : "project"), waiver: {id: w.id, holds: w.holds || "always", note: w.note ?? a.note ?? "", measure: w.measure || null}};
+        return {key: v.key, check: v.check, store: w.store || (v.domain === "layout" ? "board" : "project"), waiver: {id: w.id, holds: w.holds || "always", note: w.note ?? a.note ?? "", ...(w.places ? {places: w.places} : {}), measure: w.measure || null}};
       });
       env.touched();
       return {waived: true, ...(a.violation_keys ? {waivers: done} : done[0])};
@@ -810,16 +825,17 @@ globalThis.WaffleChecks = (() => {
       // ids name waivers: one that names none is refused, so a remove or a list never quietly does nothing.
       const known = a.ids?.length ? new Set(W.records(env.project()).map(x => x.id)) : null, bad = known ? a.ids.filter(id => !known.has(id)) : [];
       if (bad.length) throw Error("ids has no waiver " + bad.join(", ") + ". The waivers tool with action list gives each waiver's ID.");
+      const checkArgs = {include_waived: true, merge: true, ...(a.variant !== undefined && {variant: a.variant})};
       if (action === "remove" || action === "remove_stale") {
-        const ids = action === "remove" ? a.ids || [] : checkRun(env.project(), {include_waived: true, merge: true}, env).stale.map(x => x.id);
+        const ids = action === "remove" ? a.ids || [] : checkRun(env.project(), checkArgs, env).stale.map(x => x.id);
         if (!ids.length) return {action, removed: 0};
         const removed = W.remove(env.mutable(), ids);
         env.touched();
         return {action, removed};
       }
-      const p = env.project(), r = checkRun(p, {include_waived: true, merge: true}, env), m = W.match(p, r.list);
+      const p = env.project(), r = checkRun(p, checkArgs, env), m = W.match(p, r.list);
       let recs = m.records.map(x => ({id: x.id, store: x.store, check: x.check, key: x.key, holds: x.holds, state: m.states.get(x.id), note: x.note, author: x.author || null,
-        created: x.created || null, objects: x.objects.map(o => o.id), document_id: x.doc, measure: x.measure || null}));
+        created: x.created || null, objects: x.objects.map(o => o.id), ...(x.places ? {places: x.places} : {}), document_id: x.doc, measure: x.measure || null}));
       if (action === "stale") recs = recs.filter(x => x.state === "stale");
       if (a.ids?.length) recs = recs.filter(x => a.ids.includes(x.id));
       const off = Math.max(0, a.offset | 0), lim = Math.min(500, Math.max(1, a.limit || 100));

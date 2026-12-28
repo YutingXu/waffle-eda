@@ -676,6 +676,7 @@ declare var WaffleAssemblyBuild: WaffleGen<"WaffleAssemblyBuild">; // app/packag
 declare var WaffleAssemblyCable: WaffleGen<"WaffleAssemblyCable">; // app/packages/assemblies/assembly-cable.js
 declare var WaffleAssemblyDialogs: WaffleGen<"WaffleAssemblyDialogs">; // app/packages/assemblies/assembly-dialogs.js
 declare var WaffleAssemblyFace: WaffleGen<"WaffleAssemblyFace">; // app/packages/assemblies/assembly-face.js
+declare var WaffleAssemblyFindings: WaffleGen<"WaffleAssemblyFindings">; // app/packages/assemblies/assembly-findings.js
 declare var WaffleAssemblyFit: WaffleGen<"WaffleAssemblyFit">; // app/packages/assemblies/assembly-fit.js
 declare var WaffleAssemblyJobs: WaffleGen<"WaffleAssemblyJobs">; // app/packages/assemblies/assembly-jobs.js
 declare var WaffleAssemblyRelease: WaffleGen<"WaffleAssemblyRelease">; // app/packages/assemblies/assembly-release.js

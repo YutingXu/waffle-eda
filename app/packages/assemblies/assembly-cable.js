@@ -236,14 +236,6 @@ globalThis.WaffleAssemblyCable = (() => {
     want?.forEach((wire, i) => { const v = wire[end]; if (v) at.set(v.contact === undefined ? "pad " + v.pad : "contact " + v.contact, i); });
     return e => at.get("contact " + e?.contact) ?? at.get("pad " + e?.terminal);
   }
-  // Two supplies, or a supply and a ground, that must not meet.
-  function clash(a, b) {
-    if (!a.net || !b.net || a.net === b.net || !Net.isSupply(a.net) || !Net.isSupply(b.net)) return false;
-    const [v, w] = [a.net, b.net].map(Net.voltage);
-    return Net.isGround(a.net) !== Net.isGround(b.net) || !Net.isGround(a.net) && v !== null && w !== null && v !== w;
-  }
-  // One net, or two grounds: boards name their ground in many ways.
-  const alike = (a, b) => !!a?.net && !!b?.net && (a.net === b.net || Net.isGround(a.net) && Net.isGround(b.net));
   // Compares two plugs p and q of one run, wire by wire. A map stands for the change of one plug that would give it.
   // -> {state: "right" | "wrong" | "unjudged", by: "want" | "roles" | "names" | null, wrong: [wire], best: the map that is right | null,
   //     same: {supplies, names: other equal names, clashes: supplies that must not meet}, could: the same with best, changed: [wire] whose accepted
@@ -263,7 +255,7 @@ globalThis.WaffleAssemblyCable = (() => {
     };
     const look = map => {
       const other = through(q.ends, map), said = p.ends.map((a, i) => meet(a, other[i])), out = {map, said, other, bad: said.flatMap((v, i) => v === "wanted" || v === "role" ? [i + 1] : []), s: 0, e: 0, c: 0};
-      p.ends.forEach((a, i) => { const b = other[i]; if (alike(a, b)) Net.isSupply(a.net) ? out.s++ : out.e++; else if (a && b && clash(a, b)) out.c++; });
+      p.ends.forEach((a, i) => { const b = other[i]; if (Net.alike(a?.net, b?.net)) Net.isSupply(a.net) ? out.s++ : out.e++; else if (a && b && Net.clash(a.net, b.net)) out.c++; });
       return out;
     };
     // More supplies that meet decide. Only when they are as many, fewer that clash: boards that differ in one voltage clash there with the right cable too.
@@ -276,7 +268,7 @@ globalThis.WaffleAssemblyCable = (() => {
     const used = mine.said.filter((_, i) => p.ends[i]?.net && q.ends[i]?.net), settled = used.length > 0 && used.every(v => v === "accepted" || v === "equal"), [best] = possible;
     // Fewer clashes must not cost as many equal names.
     const better = possible.find(m => m.s > mine.s || rank(m, mine) > 0 && m.e - m.c > mine.e - mine.c), differs = m => m.other.some((e, i) => e?.net !== q.ends[i]?.net);
-    if (better) return answer("wrong", "names", {wrong: p.ends.flatMap((a, i) => a?.net && !alike(a, q.ends[i]) && (Net.isSupply(a.net) || alike(a, better.other[i])) ? [i + 1] : []), ...could(better)});
+    if (better) return answer("wrong", "names", {wrong: p.ends.flatMap((a, i) => a?.net && !Net.alike(a.net, q.ends[i]?.net) && (Net.isSupply(a.net) || Net.alike(a.net, better.other[i]?.net)) ? [i + 1] : []), ...could(better)});
     if (applies && !possible.length) return answer("right", "want");
     if (settled && !possible.length) return answer("right", "roles");
     if (possible.some(m => !rank(m, mine) && (m.e > mine.e || m.e === mine.e && differs(m))) || !(mine.s + mine.e)) return answer("unjudged", null, could(best));
@@ -355,27 +347,28 @@ globalThis.WaffleAssemblyCable = (() => {
       if (!view.cables.has(run.cable)) continue; // The row that is missing or cannot be read is told as such.
       const made = install(view, run), {plugs} = made, nameOf = p => (view.instances.get(p.instance)?.name ?? "A removed board") + " " + (p.ref || p.face?.name || "connector"), ends = p => [{instance: p.instance, interface: p.interface, ...(p.part && {object: p.part, ref: p.ref})}];
       for (const p of plugs) {
-        if (p.reason === "free") { t.say("cable-plug", "Hint", [run.id, p.id, "free"], run.name + ": an end of " + made.cable.name + " is plugged nowhere.", [], {reason: "free"}); continue; }
-        if (p.part) t.add(holds, JSON.stringify([p.instance, p.part, !!p.plug.behind]), () => ({p, name: nameOf(p), by: []})).by.push(run.name);
-        if (p.differs) t.say("cable-plug", "Hint", [run.id, p.id, "stated"], run.name + ": " + nameOf(p) + " is described in another way in its own project. The description in this product counts.", ends(p), {reason: "stated"});
+        if (p.reason === "free") { t.say("cable-plug", "Hint", [run.id, p.id, "free"], run.name + ": an end of " + made.cable.name + " is plugged nowhere.", [], {reason: "free", meta: {run: run.id, end: p.id}}); continue; }
+        if (p.part) t.add(holds, JSON.stringify([p.instance, p.part, !!p.plug.behind]), () => ({p, name: nameOf(p), by: [], rows: []})).by.push(run.name);
+        if (p.part) holds.get(JSON.stringify([p.instance, p.part, !!p.plug.behind])).rows.push(run.id);
+        if (p.differs) t.say("cable-plug", "Hint", [run.id, p.id, "stated"], run.name + ": " + nameOf(p) + " is described in another way in its own project. The description in this product counts.", ends(p), {reason: "stated", meta: {run: run.id, end: p.id}});
         if (!p.reason) continue;
         out.unread++;
-        if (p.reason !== "unread") { const [kind, text] = misfit(made, p, nameOf(p)); t.say(kind, "Error", [run.id, p.id, p.reason], text, ends(p), {reason: p.reason, ...(p.mirrored && {values: p.mirrored})}); }
+        if (p.reason !== "unread") { const [kind, text] = misfit(made, p, nameOf(p)); t.say(kind, "Error", [run.id, p.id, p.reason], text, ends(p), {reason: p.reason, ...(p.mirrored && {values: p.mirrored}), meta: {run: run.id, end: p.id}}); }
         if (p.part) for (const c of view.selected.get(p.instance).contacts.of(p.part)) t.mated.add(t.padOf({instance: p.instance, object: p.part, terminal: c.terminal}));
       }
       const key = plugs.filter(p => known(p) && p.assumed);
-      if (key.length) t.say("cable-plug", "Hint", [run.id, "key"], run.name + ": assumed that contact 1 is " + assumedAt(key.map(p => [nameOf(p), p.one])) + ", as on a header with a key.", key.flatMap(ends), {reason: "key"});
+      if (key.length) t.say("cable-plug", "Hint", [run.id, "key"], run.name + ": assumed that contact 1 is " + assumedAt(key.map(p => [nameOf(p), p.one])) + ", as on a header with a key.", key.flatMap(ends), {reason: "key", meta: {run: run.id}});
       wiresOf(made, out.wires, t);
       const judged = verdict(made, nameOf, t);
       out.cables.push({run: run.id, cable: made.cable.id, wiring: tokenOf(made), judged, plugs: plugs.map(p => ({end: p.id, state: p.reason ?? "known", ...(p.instance && {instance: p.instance, interface: p.interface}), ...(p.part && {object: p.part, ref: p.ref}),
         ...(known(p) && {pins: p.ends.map(e => e && e.terminal), pattern: patternOf(p.ends), assumed: p.assumed, one: p.one}), stated: !!p.statement}))});
     }
-    for (const touching of t.direct.values()) for (const {instance, object} of touching) { const hit = holds.get(JSON.stringify([instance, object ?? null, false])); if (hit && !hit.touches) { hit.touches = true; hit.by.push("a connection without a cable"); } }
-    for (const [key, {p, name, by}] of holds) if (by.length > 1) t.say("cable-plug", "Error", ["twice", ...JSON.parse(key)], name + " holds " + by.length + " things at once: " + by.join(", ") + ".", [{instance: p.instance, interface: p.interface, object: p.part, ref: p.ref}], {reason: "twice"});
+    for (const entries of t.direct.values()) for (const {mate, end: {instance, object}} of entries) { const hit = holds.get(JSON.stringify([instance, object ?? null, false])); if (hit) { if (!hit.touches) { hit.touches = true; hit.by.push("a connection without a cable"); } if (mate && !hit.rows.includes(mate)) hit.rows.push(mate); } }
+    for (const [key, {p, name, by, rows}] of holds) if (by.length > 1) t.say("cable-plug", "Error", ["twice", ...JSON.parse(key)], name + " holds " + by.length + " things at once: " + by.join(", ") + ".", [{instance: p.instance, interface: p.interface, object: p.part, ref: p.ref}], {reason: "twice", meta: {rows}});
     for (const cable of view.cables.values()) {
-      if (view.idle.cables.has(cable.id)) t.say("cable-unused", "Hint", [cable.id], cable.name + " is not installed anywhere in this product.");
+      if (view.idle.cables.has(cable.id)) t.say("cable-unused", "Hint", [cable.id], cable.name + " is not installed anywhere in this product.", [], {meta: {rowId: cable.id}});
       const on = inOrder(cable.ends), near = cable.kind === "ribbon" && on.findIndex((e, i) => i && e.along !== undefined && on[i - 1].along !== undefined && e.along - on[i - 1].along < DEPTH);
-      if (near > 0) t.say("cable-plug", "Error", [cable.id, "close"], cable.name + ": two sockets are " + round(on[near].along - on[near - 1].along) + " mm apart, less than the depth of one (" + DEPTH + " mm).", [], {reason: "close"});
+      if (near > 0) t.say("cable-plug", "Error", [cable.id, "close"], cable.name + ": two sockets are " + round(on[near].along - on[near - 1].along) + " mm apart, less than the depth of one (" + DEPTH + " mm).", [], {reason: "close", meta: {cable: cable.id}});
     }
     return out;
   }
@@ -386,7 +379,7 @@ globalThis.WaffleAssemblyCable = (() => {
       const met = plugs.map(p => known(p) ? p.found[k] : null), ends = met.map(c => c?.end ?? null), row = {run: run.id, wire: k + 1, ends, state: "joined", lacks: met.map((c, i) => !c ? known(plugs[i]) ? "no-pad" : null : c.found in LOST ? "missing" : lack(c))}, all = met.filter(Boolean), good = all.filter(c => c.found === "yes" && !lack(c)), lost = all.filter(c => c.found in LOST);
       wires.push(row);
       for (const c of all) mated.add(padOf(c.end));
-      if (lost.length) say("contact-missing", "Error", [run.id, k + 1], run.name + ", wire " + (k + 1) + ": " + lost.map(c => label(c.end) + " " + LOST[c.found]).join(", and ") + ".", lost.map(c => c.end), {reason: lost[0].found});
+      if (lost.length) say("contact-missing", "Error", [run.id, k + 1], run.name + ", wire " + (k + 1) + ": " + lost.map(c => label(c.end) + " " + LOST[c.found]).join(", and ") + ".", lost.map(c => c.end), {reason: lost[0].found, meta: {run: run.id, surviving: all.filter(c => c.found !== "instance").map(c => c.end)}});
       for (const {end} of good) {
         add(add(sound, end.instance, () => new Map()), end.net, () => new Map()).set(end.contact ?? "pad " + padOf(end), end);
         joined.join(place(good[0].end.instance, good[0].end.net), place(end.instance, end.net));
@@ -396,13 +389,15 @@ globalThis.WaffleAssemblyCable = (() => {
       else if (good.length < 2) Object.assign(row, all.some(c => c.end.net || c.end.required) ? {state: "open", reason: lost.length ? "missing" : lack(all.find(lack) ?? {end: {fitted: true, net: "-"}}) ?? "alone"} : {state: "unused"});
       if (!open.length) continue;
       const why = all.filter(lack).map(c => label(c.end) + " " + LACK[lack(c)]);
-      say("contact-open", "Error", [run.id, k + 1], run.name + ", wire " + (k + 1) + ": " + open.map(c => label(c.end)).join(" and ") + (open.length > 1 ? " are" : " is") + " open. " + (why.length ? why.join(", and ") : "The wire reaches no other contact") + ".", ends.filter(Boolean), {reason: row.reason ?? lack(open[0])});
+      say("contact-open", "Error", [run.id, k + 1], run.name + ", wire " + (k + 1) + ": " + open.map(c => label(c.end)).join(" and ") + (open.length > 1 ? " are" : " is") + " open. " + (why.length ? why.join(", and ") : "The wire reaches no other contact") + ".", ends.filter(Boolean),
+        {reason: row.reason ?? lack(open[0]), meta: {run: run.id, states: all.map(c => ({net: c.end.net ?? "", role: c.end.role ?? "", fitted: !!c.end.fitted, covered: !!c.covered}))}});
     }
   }
   const pinOf = (p, e, nameOf) => nameOf(p) + (e ? "." + e.terminal + (e.net ? " (" + e.net + (e.role ? ", " + e.role : "") + ")" : e.role ? " (" + e.role + ")" : " (no net)") : " (no pad)");
   // The findings on the wiring of one run. -> {state: "right" | "wrong" | "unjudged" | "unknown", by}
-  function verdict({run, cable, plugs}, nameOf, {say}) {
-    const found = [], sure = plugs.map((p, at) => at).filter(at => known(plugs[at])), linked = G.WaffleGeometry.keyedUnionFind();
+  function verdict({run, cable, plugs}, nameOf, {say, directSupplyPairs, supplyPairKey}) {
+    const ERC = G.WaffleERC, found = [], sure = plugs.map((p, at) => at).filter(at => known(plugs[at])), linked = G.WaffleGeometry.keyedUnionFind();
+    const instances = [...new Set(plugs.filter(p => p.instance).map(p => p.instance))];
     for (const a of sure) for (const b of sure) if (a < b) found.push({a, b, ...judge(cable.kind, plugs[a], plugs[b], run.want)});
     const pairs = settle(found);
     for (const {a, b, state} of pairs) if (state !== "unjudged") linked.join(a, b);
@@ -415,28 +410,48 @@ globalThis.WaffleAssemblyCable = (() => {
           repair ? " A cable with its contacts on " + (cable.ends[0].face === cable.ends[1].face ? "opposite sides" : "the same side") + " would be right, or the pins of " + nameOf(p) + " in the other order on its board." :
             p.plug.behind ? " The plug comes from behind, which exchanges the rows. No cable repairs that." : " No cable repairs exchanged rows. Look at the footprint, or say which pad contact 1 comes to.";
       const still = repair && could?.clashes ? " Then " + (could.clashes === 1 ? "1 wire still joins" : could.clashes + " wires still join") + " supplies that must not meet: compare the pins of the two boards." : "";
+      const wrongPairs = all.map(idx => [idx, plugs[a].ends[idx - 1]?.net ?? "", plugs[a].ends[idx - 1]?.role ?? "", plugs[b].ends[idx - 1]?.net ?? "", plugs[b].ends[idx - 1]?.role ?? ""]);
       say("cable-wiring", "Error", [run.id, p.id], run.name + " " + (map ? ARRIVES[map] + " at " + nameOf(p) : "joins contacts that do not belong together at " + nameOf(p)) + (first ? ": " + wire(first, a, b) + (all.length > 1 ? ", and " + (all.length - 1) + " more " + (all.length > 2 ? "are" : "is") + " wrong" : "") + "." : ".") +
-        (by === "want" ? " Another wiring was accepted." : "") + counts + cure + still, first ? endsAt(first, a, b) : [], {reason: {want: "wanted", roles: "role", names: "names"}[by], values: all, end: p.id, map, ...(repair && {repair})});
+        (by === "want" ? " Another wiring was accepted." : "") + counts + cure + still, first ? endsAt(first, a, b) : [], {reason: {want: "wanted", roles: "role", names: "names"}[by], values: all, end: p.id, map, ...(repair && {repair}), meta: {run: run.id, instances, wrongPairs}});
     }
-    const bad = [];
+    const bad = [], crossed = [];
     let never = true;
-    for (const {a, b, state, never: always} of pairs) if (state !== "wrong") for (let i = 0; i < cable.ways; i++) { const [x, y] = [plugs[a].ends[i], plugs[b].ends[i]]; if (x && y && clash(x, y)) { bad.push([i + 1, a, b]); never &&= always; } }
-    if (bad.length) say("cable-wiring", "Error", [run.id, "supply"], run.name + ": " + wire(...bad[0]) + (bad.length > 1 ? ", and " + (bad.length - 1) + " more like it" : "") + (never ? ". The boards disagree on this contact, and no cable repairs that." : ". Compare the pins of the two boards, and which way round the cable is."), bad.slice(0, 20).flatMap(v => endsAt(...v)), {reason: "supply", values: [...new Set(bad.map(v => v[0]))]});
+    for (const {a, b, state, never: always} of pairs) if (state !== "wrong") {
+      const pairWires = [];
+      for (let i = 0; i < cable.ways; i++) { const [x, y] = [plugs[a].ends[i], plugs[b].ends[i]]; if (x?.net && y?.net) pairWires.push([x.net, y.net]); }
+      for (let i = 0; i < cable.ways; i++) {
+        const [x, y] = [plugs[a].ends[i], plugs[b].ends[i]];
+        if (!x?.net || !y?.net) continue;
+        const res = ERC?.supplies ? ERC.supplies(x.net, y.net, pairWires) : (Net.clash(x.net, y.net) ? {kind: "clash", severity: "error"} : null);
+        if (res?.kind === "clash") {
+          bad.push([i + 1, a, b]); never &&= always;
+          directSupplyPairs?.add(supplyPairKey(x.instance, x.net, y.instance, y.net));
+        } else if (res?.kind === "crossed") crossed.push([i + 1, a, b, res]);
+      }
+    }
+    if (bad.length) {
+      const allPairs = bad.map(([idx, a, b]) => { const x = plugs[a].ends[idx - 1], y = plugs[b].ends[idx - 1]; return [[x.instance, x.contact || x.terminal || "", x.net], [y.instance, y.contact || y.terminal || "", y.net]]; });
+      say("supply", "Error", [run.id, "supply"], run.name + ": " + wire(...bad[0]) + (bad.length > 1 ? ", and " + (bad.length - 1) + " more like it" : "") + (never ? ". The boards disagree on this contact, and no cable repairs that." : ". Compare the pins of the two boards, and which way round the cable is."),
+        bad.slice(0, 10).flatMap(v => endsAt(...v)), {reason: "clash", values: [...new Set(bad.map(v => v[0]))], meta: {run: run.id, instances, pairs: allPairs}});
+    } else if (crossed.length) {
+      const [idx, a, b, res] = crossed[0], otherPlug = res.supplySide === 0 ? plugs[b] : plugs[a];
+      const allPairs = crossed.map(([i, pa, pb]) => { const x = plugs[pa].ends[i - 1], y = plugs[pb].ends[i - 1]; return [[x.instance, x.contact || x.terminal || "", x.net], [y.instance, y.contact || y.terminal || "", y.net]]; });
+      say("supply", "Warning", [run.id, "crossed"], run.name + ": " + wire(idx, a, b) + (crossed.length > 1 ? ", and " + (crossed.length - 1) + " more like it" : "") + ". " + res.supply + " of " + nameOf(otherPlug) + " is unpaired on another wire.",
+        crossed.slice(0, 10).flatMap(v => endsAt(v[0], v[1], v[2])), {reason: "crossed", values: [...new Set(crossed.map(v => v[0]))], meta: {run: run.id, instances, pairs: allPairs}});
+    }
     const moved = new Set(pairs.flatMap(q => q.changed)), stale = run.want && sure.filter(x => pairs.some(q => (q.a === x || q.b === x) && q.stale) && !pairs.some(q => (q.a === x || q.b === x) && !q.stale));
-    if (moved.size) say("cable-changed", "Warning", [run.id, "net"], run.name + ": other nets than those that were accepted are on " + (moved.size === 1 ? "wire " : "wires ") + someOf([...moved].sort((a, b) => a - b), 12) + ". Look at the wiring and accept it again.", [], {reason: "net", values: [...moved]});
-    if (stale?.length) say("cable-changed", "Warning", [run.id, "gone"], run.name + ": the accepted wiring no longer applies to " + someOf(stale.map(x => nameOf(plugs[x]))) + ". It is judged by roles and net names.", [], {reason: "gone"});
-    // Single accepted contacts that are gone, and the wires on which they were.
+    if (moved.size) say("cable-changed", "Warning", [run.id, "net"], run.name + ": other nets than those that were accepted are on " + (moved.size === 1 ? "wire " : "wires ") + someOf([...moved].sort((a, b) => a - b), 12) + ". Look at the wiring and accept it again.", [], {reason: "net", values: [...moved], meta: {run: run.id, instances}});
+    if (stale?.length) say("cable-changed", "Warning", [run.id, "gone"], run.name + ": the accepted wiring no longer applies to " + someOf(stale.map(x => nameOf(plugs[x]))) + ". It is judged by roles and net names.", [], {reason: "gone", meta: {run: run.id, instances}});
     const lost = new Set(), without = !run.want ? [] : sure.filter(x => !stale.includes(x)).filter(x => {
       const here = new Set(plugs[x].ends.map(accepted(run.want, plugs[x].id))), gone = run.want.flatMap((w, i) => w[plugs[x].id] && !here.has(i) ? [i] : []);
       for (const y of sure) plugs[y].ends.map(accepted(run.want, plugs[y].id)).forEach((i, k) => { if (gone.includes(i)) lost.add(k + 1); });
       return gone.length;
     });
-    if (without.length) say("cable-changed", "Warning", [run.id, "gone", "contacts"], run.name + ": accepted contacts of " + someOf(without.map(x => nameOf(plugs[x]))) + " are gone." + (lost.size ? " Wire" + (lost.size > 1 ? "s " : " ") + someOf([...lost].sort((a, b) => a - b), 12) + (lost.size > 1 ? " are" : " is") + " judged by roles and net names." : "") + " Look at the wiring and accept it again.", [], {reason: "gone", values: [...lost]});
-    // The plugs that no evidence ties to the others: those outside the largest group.
+    if (without.length) say("cable-changed", "Warning", [run.id, "gone", "contacts"], run.name + ": accepted contacts of " + someOf(without.map(x => nameOf(plugs[x]))) + " are gone." + (lost.size ? " Wire" + (lost.size > 1 ? "s " : " ") + someOf([...lost].sort((a, b) => a - b), 12) + (lost.size > 1 ? " are" : " is") + " judged by roles and net names." : "") + " Look at the wiring and accept it again.", [], {reason: "gone", values: [...lost], meta: {run: run.id, instances}});
     const group = x => sure.filter(y => linked.root(y) === linked.root(x)), main = sure.reduce((m, x) => group(x).length > group(m).length ? x : m, sure[0]), apart = pairs.length ? sure.filter(x => !group(main).includes(x)) : [];
     if (apart.length) {
       const hint = pairs.some(q => q.state === "unjudged" && q.could?.names > q.same.names && apart.some(x => q.a === x || q.b === x)) ? " Another cable would join more equal names, but no more supplies." : "";
-      say("cable-unjudged", "Warning", [run.id], run.name + ": nothing says whether the wires at " + someOf(apart.map(x => nameOf(plugs[x]))) + " are the ones you want." + hint + " Look at the wire table and accept the wiring, or give the contacts roles.", []);
+      say("cable-unjudged", "Warning", [run.id], run.name + ": nothing says whether the wires at " + someOf(apart.map(x => nameOf(plugs[x]))) + " are the ones you want." + hint + " Look at the wire table and accept the wiring, or give the contacts roles.", [], {meta: {run: run.id, instances}});
     }
     const lead = pairs.find(q => q.state === "wrong") ?? pairs.find(q => q.state === "unjudged") ?? pairs[0];
     return {state: bad.length ? "wrong" : plugs.some(p => p.reason && p.reason !== "free") || !pairs.length ? "unknown" : lead.state === "unjudged" && !apart.length ? "right" : lead.state, by: lead?.by ?? null};

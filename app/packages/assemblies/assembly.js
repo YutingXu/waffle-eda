@@ -185,7 +185,6 @@ globalThis.WaffleAssembly = (() => {
   // End:     {instance: path, interface, contact, project, pcb, name, role, required, object, terminal, ref, net, side, at, fitted, as?: the
   //          published contact that a row names: {instance, interface, contact, name, connector}}
   // Everything is in the order of the row IDs, so renaming a row, or another order of the rows in the file, changes nothing.
-  const FINAL = new Set(["row-unreadable", "child-unavailable", "child-unreleased", "variant-choice", "cable-unknown"]);
   const LACK = {unfitted: "is not fitted", "no-net": "has no net", mask: "is covered by solder mask"};
   const LOST = {instance: "is on an installed board that was removed", interface: "is in an interface that no longer exists", contact: "is no longer in its interface",
     pad: "no longer has its pad on the board", nets: "has pads on different nets"};
@@ -194,6 +193,20 @@ globalThis.WaffleAssembly = (() => {
   // The pad of an end, whichever interface names it. The contact, when it is not known which pad that is.
   const padOf = ({instance, contact, object, terminal = null}) => JSON.stringify(object === undefined ? [instance, contact] : [instance, object, terminal]);
   const plainRole = v => (v || "").replace(/\s+/g, "").toLowerCase();
+  const supplyPairKey = (iA, nA, iB, nB) => {
+    const a = iA + "\0" + nA, b = iB + "\0" + nB;
+    return a <= b ? a + "\u0001" + b : b + "\u0001" + a;
+  };
+  // Deepest product (a nested module's design or the top product) containing both installed board paths.
+  function commonProduct(view, instA, instB) {
+    const pa = String(instA || "").split("/"), pb = String(instB || "").split("/");
+    let best = null;
+    for (let i = 0; i < Math.min(pa.length, pb.length) && pa[i] === pb[i]; i++) {
+      const prefix = pa.slice(0, i + 1).join("/");
+      if (view.modules.has(prefix)) best = view.modules.get(prefix).design;
+    }
+    return best || view.flat.product;
+  }
 
   function sourceState(source, {flat: {children}, missing, idle}) {
     const lost = missing.find(m => m.source === source.id && !m.instance), state = {source: source.id, name: source.name, letter: source.revision.letter ?? null, status: "working", from: "disk"};
@@ -203,33 +216,55 @@ globalThis.WaffleAssembly = (() => {
     const {owner} = children.get(source.id), pin = owner.revisions.find(r => r.id === source.revision.id), newer = Tree.newerThan(owner, pin);
     return {...state, letter: pin.letter, status: pin.status, ...(newer && {newer: {id: newer.id, root: newer.root, letter: newer.letter}})};
   }
-  // Pins of different boards on one joined net that the connection matrix does not allow together.
-  function pinClash(members, selected) {
-    const pins = members.flatMap(m => (selected.get(m.instance).contacts.pins().get(m.net) || []).map(p => ({...p, instance: m.instance}))), on = new Map();
-    for (const p of pins) add(on, p.type, () => new Set()).add(p.instance);
-    const ends = [];
-    let severity = null;
-    for (const {type, ...pin} of pins) {
-      const levels = [...on].filter(([, where]) => where.size > 1 || !where.has(pin.instance)).map(([other]) => ERC.MATRIX[ERC.pairKey(type, other)]).filter(Boolean);
-      if (!levels.length) continue;
-      severity = severity === "Error" || levels.includes("Error") ? "Error" : "Warning";
-      ends.push({...pin, type: ERC.PIN_TYPES[type]});
+  // Cross-board pins on one joined net that the deepest owning product's ERC connection matrix forbids.
+  function pinClashesOf(members, view, matrixOf) {
+    const byBoard = new Map();
+    for (const m of members) {
+      const list = view.selected.get(m.instance).contacts.pins().get(m.net) || [];
+      if (list.length) byBoard.set(m.instance, [...(byBoard.get(m.instance) || []), ...list.map(p => ({...p, instance: m.instance}))]);
     }
-    return severity && {severity, ends};
+    const boards = [...byBoard.keys()].sort(order), bad = new Map();
+    let worst = null;
+    for (let i = 0; i < boards.length; i++) for (let j = i + 1; j < boards.length; j++) {
+      const bA = boards[i], bB = boards[j], typed = new Map();
+      for (const p of [...byBoard.get(bA), ...byBoard.get(bB)]) add(typed, p.type, () => []).push(p);
+      for (const {a, b, severity, involved} of ERC.pinClashes(typed, matrixOf(commonProduct(view, bA, bB)))) {
+        const hasCross = a === b
+          ? involved.some(p => p.instance === bA) && involved.some(p => p.instance === bB)
+          : (involved.some(p => p.instance === bA && p.type === a) && involved.some(p => p.instance === bB && p.type === b)) ||
+            (involved.some(p => p.instance === bA && p.type === b) && involved.some(p => p.instance === bB && p.type === a));
+        if (!hasCross) continue;
+        worst = worst === "Error" || severity === "error" ? "Error" : "Warning";
+        for (const p of involved) {
+          const onA = p.instance === bA, otherType = p.type === a ? b : a;
+          if (!involved.some(q => (q.instance === bA) !== onA && q.type === otherType)) continue;
+          const k = p.instance + "\0" + p.object + "\0" + p.terminal;
+          if (!bad.has(k)) bad.set(k, {...p, type: ERC.PIN_TYPES[p.type]});
+        }
+      }
+    }
+    return worst ? {severity: worst, ends: [...bad.values()]} : null;
   }
   function report(product, children, options, view = open(product, children, options)) {
-    const {modules, loose, flat: f} = view, made = reported(view), rank = {Error: 0, Warning: 1, Hint: 2};
+    const {modules, loose, flat: f} = view, made = reported(view), rank = {Fatal: 0, Error: 1, Warning: 2, Hint: 3};
     return {...made, variant: f.variant && {id: f.variant.id, name: f.variant.name}, tree: Tree.outline(f), loose: loose.map(({path, name, type, because}) => ({path, name, type, because})),
       modules: [...modules].map(([instance, {faces}]) => ({instance, interfaces: [...faces.values()].map(({id, name, contacts}) => ({id, name, contacts}))})),
-      findings: folded(view, made.findings).sort((a, b) => rank[a.severity] - rank[b.severity] || order(a.key, b.key))};
+      findings: folded(view, made.findings).sort((a, b) => (rank[a.severity] ?? 9) - (rank[b.severity] ?? 9) || order(a.key, b.key))};
   }
-  // What a product inside says of itself: finding key -> {reason, text}. A revision never changes, so its answer stays with its design for as long as
-  // the children are the very same ones.
+  // What a product inside says of itself: finding key -> {severity, reason, text, meta, carried}. A revision never changes,
+  // so its answer stays with its design for as long as the children are the very same ones.
   const heard = new WeakMap();
-  function ownFindings({design, variant, folder, frozen}, given) {
-    const id = variant?.id ?? null, make = () => new Map(reported(open(design, given, {variant: id, folder, frozen})).findings.map(({key, reason, text}) => [key, {reason, text}]));
+  const moduleLabelOf = (m, spot) => m.title + (spot?.revision && spot.revision !== "working" && spot.revision.letter ? " Rev " + spot.revision.letter : "");
+  function ownFindings(m, given, label) {
+    const {design, variant, folder, frozen} = m, id = variant?.id ?? null;
+    const make = () => {
+      const subView = open(design, given, {variant: id, folder, frozen});
+      const list = folded(subView, reported(subView).findings);
+      const carried = G.WaffleAssemblyFindings?.carriedMap(design, label, list) || new Map();
+      return new Map(list.map(f => [f.key, {severity: f.severity, reason: f.reason, text: f.text, meta: f.meta, ...(carried.has(f.key) ? {carried: carried.get(f.key)} : f.carried ? {carried: f.carried} : {})}]));
+    };
     if (!frozen) return make();
-    const slot = add(heard, design, () => new Map()), tag = JSON.stringify([id, folder]), kids = [...given].flat(), had = slot.get(tag);
+    const slot = add(heard, design, () => new Map()), tag = JSON.stringify([id, folder, label]), kids = [...given].flat(), had = slot.get(tag);
     if (had?.kids.length === kids.length && kids.every((x, i) => x === had.kids[i])) return had.made;
     const made = make();
     slot.set(tag, {kids, made});
@@ -241,8 +276,9 @@ globalThis.WaffleAssembly = (() => {
     if (!modules.size) return findings;
     const tags = new Map(), reports = new Map(), out = [], told = new Map(), strings = v => Array.isArray(v) ? v.flatMap(strings) : typeof v === "string" ? [v] : [];
     for (const [path, {key}] of modules) add(tags, key, () => []).push(path);
-    const reportOf = m => add(reports, m.key + " " + (m.variant?.id ?? ""), () => ownFindings(m, f.given));
+    const reportOf = (m, path) => add(reports, m.key + " " + (m.variant?.id ?? ""), () => ownFindings(m, f.given, moduleLabelOf(m, f.model.places.get(path))));
     const inside = (v, path, key) => Array.isArray(v) ? v.map(x => inside(x, path, key)) : typeof v !== "string" ? v : v.startsWith(path + "/") ? v.slice(path.length + 1) : v.startsWith(key + "/") ? v.slice(key.length + 1) : v;
+    const stripMeta = (v, path, key) => v == null || typeof v !== "object" ? inside(v, path, key) : Array.isArray(v) ? v.map(x => stripMeta(x, path, key)) : Object.fromEntries(Object.entries(v).map(([k, val]) => [k, stripMeta(val, path, key)]));
     for (const finding of findings) {
       const key = JSON.parse(finding.key), at = new Set(), all = strings(key.slice(1));
       for (const s of all) {
@@ -251,17 +287,29 @@ globalThis.WaffleAssembly = (() => {
       }
       const deep = [...at].sort((a, b) => b.split("/").length - a.split("/").length || order(a, b)), mine = new Map();
       for (const path of deep) {
-        const m = modules.get(path), rel = JSON.stringify(inside(key, path, m.key)), theirs = own ? reportOf(m).get(rel) : all.every(s => !s.includes("/") && !f.model.instances.has(s) || s.startsWith(path + "/")) && finding;
+        const m = modules.get(path), rel = JSON.stringify(inside(key, path, m.key)), theirs = own ? reportOf(m, path).get(rel) : all.every(s => !s.includes("/") && !f.model.instances.has(s) || s.startsWith(path + "/")) && finding;
         if (!theirs || theirs.reason !== finding.reason || mine.size && !(mine.get("key") === m.key && mine.get("rel") === rel && (!own || mine.get("theirs").text === theirs.text))) continue;
         if (!mine.size) mine.set("key", m.key).set("rel", rel).set("paths", []).set("theirs", theirs).set("m", m);
         mine.get("paths").push(path);
       }
       if (!mine.size) { out.push(finding); continue; }
-      const m = mine.get("m"), {project, name: at0} = f.model.places.get(mine.get("paths")[0]), rel = JSON.parse(mine.get("rel"));
-      const text = own ? mine.get("theirs").text : finding.text.replaceAll(at0 + " › ", "");
+      const m = mine.get("m"), firstPath = mine.get("paths")[0], spot = f.model.places.get(firstPath), {project, name: at0} = spot, rel = JSON.parse(mine.get("rel"));
+      const theirs = mine.get("theirs"), text = own ? theirs.text : finding.text.replaceAll(at0 + " › ", "");
       const id = JSON.stringify(["in", project, {r: finding.reason ?? null, t: text}, ...rel]), known = told.get(id);
-      if (known) { for (const p of mine.get("paths")) if (!known.places.includes(p)) known.places.push(p); continue; }
-      const next = {...finding, key: id, text, owner: {project, name: m.title, path: mine.get("paths")[0]}, places: mine.get("paths")};
+      let carried = own ? theirs.carried : finding.carried;
+      if (!own && !carried && m.design?.waivers?.list?.length && G.WaffleAssemblyFindings) {
+        const relRaw = {...finding, key: JSON.stringify(rel), text, ends: (finding.ends || []).map(e => stripMeta(e, firstPath, m.key)), meta: stripMeta(finding.meta || {}, firstPath, m.key)};
+        carried = G.WaffleAssemblyFindings.carriedMap(m.design, moduleLabelOf(m, spot), [relRaw]).get(relRaw.key);
+      }
+      if (known) {
+        for (const p of mine.get("paths")) if (!known.places.includes(p)) known.places.push(p);
+        if (!carried) delete known.carried;
+        continue;
+      }
+      const relAnchor = strings(rel.slice(1)).find(s => s.length > 0) || finding.kind;
+      const meta = {...(own && theirs.meta ? theirs.meta : stripMeta(finding.meta || {}, firstPath, m.key)), relAnchor};
+      const next = {...finding, severity: own ? theirs.severity : finding.severity, key: id, stableKey: JSON.stringify(["in", project, ...rel]), text,
+        owner: {project, name: m.title, path: firstPath}, places: mine.get("paths"), meta, ...(carried && {carried})};
       told.set(id, next); out.push(next);
     }
     for (const x of told.values()) { x.places.sort(order); x.owner.path = x.places[0]; x.text = x.owner.name + ": " + x.text + (x.places.length > 1 ? " At " + x.places.length + " places." : ""); }
@@ -276,16 +324,16 @@ globalThis.WaffleAssembly = (() => {
     const states = [...sources.values()].map(s => sourceState(s, view));
     let unread = problems.length + missing.length + wrong.length;
     for (const {source, letter, status, newer} of states) {
-      const {name, project, revision} = sources.get(source), own = faces.get(source)?.own;
-      if (status === "unused" && whole) say("source-unused", "Hint", [source], name + (revision !== "working" && [...sources.values()].some(o => o.id !== source && o.project.id === project.id) ? " Rev " + revision.letter : "") + " is not installed anywhere in this product.");
+      const {name, project, revision} = sources.get(source), own = faces.get(source)?.own, root = revision === "working" ? "working" : revision.root;
+      if (status === "unused" && whole) say("source-unused", "Hint", [source], name + (revision !== "working" && [...sources.values()].some(o => o.id !== source && o.project.id === project.id) ? " Rev " + revision.letter : "") + " is not installed anywhere in this product.", [], {meta: {rowId: source, root}});
       if (own) for (const p of own.problems.filter(p => p.key.startsWith("interface."))) { unread++; say("row-unreadable", "Error", [source, p.id], name + ": " + p.text, [], {reason: p.reason}); }
-      if (status === "obsolete") say("child-obsolete", "Hint", [source], name + " Rev " + letter + " is obsolete.");
-      else if (!["unused", "unavailable", "released"].includes(status)) say("child-unreleased", "Hint", [source], status === "working" ? name + " uses the working design, not a revision." : name + " Rev " + letter + " is not released: " + G.WaffleRevisionStore.statusLabel(status) + ".");
-      if (newer) say("child-newer", "Hint", [source], name + " Rev " + newer.letter + " is released. This product uses Rev " + letter + ".", [], {values: [letter, newer.letter]});
+      if (status === "obsolete") say("child-obsolete", "Hint", [source], name + " Rev " + letter + " is obsolete.", [], {meta: {source, root}});
+      else if (!["unused", "unavailable", "released"].includes(status)) say("child-unreleased", "Hint", [source], status === "working" ? name + " uses the working design, not a revision." : name + " Rev " + letter + " is not released: " + G.WaffleRevisionStore.statusLabel(status) + ".", [], {meta: {source, root}});
+      if (newer) say("child-newer", "Hint", [source], name + " Rev " + newer.letter + " is released. This product uses Rev " + letter + ".", [], {values: [letter, newer.letter], meta: {source, root}});
     }
     for (const {path, name, because, ends} of loose) {
       const many = because.includes(", "), free = ends === 0 ? "with no board at either end" : "with one end free";
-      say("cable-loose", "Warning", [path], name + " is installed" + here + ", but " + because + (many ? " are" : " is") + " not. Leave out " + name.split(" › ").at(-1) + " too, or it is made " + free + ".");
+      say("cable-loose", "Warning", [path], name + " is installed" + here + ", but " + because + (many ? " are" : " is") + " not. Leave out " + name.split(" › ").at(-1) + " too, or it is made " + free + ".", [], {meta: {path, because}});
     }
     // One project at two revisions, and two designs under one letter. Both belong to the innermost product that has all of its places.
     const uses = new Map(), known = p => p.revision === "working" ? "the working design" : "Rev " + p.revision.letter;
@@ -296,14 +344,15 @@ globalThis.WaffleAssembly = (() => {
       if (by.size < 2) continue;
       const shared = steps[0].filter((_, i) => steps.every(s => steps[0].slice(0, i + 1).every((v, k) => s[k] === v))), id = [...shared, project].join("/"), at = [...by.values()].map(ps => known(ps[0]) + " at " + someOf(ps.map(p => p.name)));
       const letters = [...by.values()].map(ps => ps[0].revision.letter).filter(l => l !== undefined);
-      if (new Set(letters).size < letters.length) say("two-designs", "Warning", [id, pcb], title + " has two different designs under one revision letter in this product: " + at.join(", ") + ".", [], {values: letters});
-      else say("two-revisions", "Hint", [id, pcb], "Two revisions of " + title + " are in this product: " + at.join(", ") + ".", [], {values: letters});
+      const splitPlaces = list.map(p => ({path: p.path, source: p.source, root: p.revision === "working" ? "working" : p.revision.root, letter: p.revision === "working" ? "working" : p.revision.letter}));
+      if (new Set(letters).size < letters.length) say("two-designs", "Warning", [id, pcb], title + " has two different designs under one revision letter in this product: " + at.join(", ") + ".", [], {values: letters, meta: {splitPlaces}});
+      else say("two-revisions", "Hint", [id, pcb], "Two revisions of " + title + " are in this product: " + at.join(", ") + ".", [], {values: letters, meta: {splitPlaces}});
     }
-    if (loose.length || view.left.length) apart(view, (group, main) => say("board-apart", "Warning", group, someOf(group.map(id => instances.get(id).name)) + (group.length > 1 ? " are" : " is") + " installed" + here + ", but nothing connects " + (group.length > 1 ? "them" : "it") + " to " + (main ?? "the rest") + ".", group.map(instance => ({instance}))));
-    const live = A.variants.list(f.product), strays = Rows.strays(top, live.map(v => v.id));
-    if (strays.length) say("variant-left", "Hint", strays.map(r => r.id), someOf(strays.map(r => r.name)) + (strays.length > 1 ? " have" : " has") + " choices for a variant that was deleted. They count for nothing.");
+    if (loose.length || view.left.length) apart(view, (group, main) => say("board-apart", "Warning", group, someOf(group.map(id => instances.get(id).name)) + (group.length > 1 ? " are" : " is") + " installed" + here + ", but nothing connects " + (group.length > 1 ? "them" : "it") + " to " + (main ?? "the rest") + ".", group.map(instance => ({instance})), {meta: {group}}));
+    const live = A.variants.list(f.product), liveSet = new Set(live.map(v => v.id)), strays = Rows.strays(top, liveSet);
+    if (strays.length) say("variant-left", "Hint", strays.map(r => r.id), someOf(strays.map(r => r.name)) + (strays.length > 1 ? " have" : " has") + " choices for a variant that was deleted. They count for nothing.", [], {meta: {strays: strays.map(r => ({id: r.id, missing: Object.keys(r.choices ?? {}).filter(v => !liveSet.has(v)).sort(order)}))}});
     const chosen = v => [top.instances, top.mates, top.runs, top.parts].some(m => [...m.values()].some(r => Object.hasOwn(r.choices ?? {}, v.id))) || Object.keys(v.parts ?? {}).length;
-    if (top.instances.size) for (const v of live) if (!chosen(v)) say("variant-same", "Hint", [v.id], v.name + " is the same as the base design.");
+    if (top.instances.size) for (const v of live) if (!chosen(v)) say("variant-same", "Hint", [v.id], v.name + " is the same as the base design.", [], {meta: {variantId: v.id}});
     return {states, unread};
   }
   const someOf = (list, limit = 6) => list.slice(0, limit).join(", ") + (list.length > limit ? " and " + (list.length - limit) + " more" : "");
@@ -318,53 +367,102 @@ globalThis.WaffleAssembly = (() => {
       for (const group of others) tell(group, main.length > 1 ? null : instances.get(main[0]).name);
     }
   }
+  function checkMateSupplies(mate, mateWires, instances, label, say, directSupplyPairs) {
+    if (!mateWires.length) return;
+    const wireNets = mateWires.map(({a, b}) => [a.net, b.net]), clashes = [], crossed = [];
+    for (const {a, b} of mateWires) {
+      const res = ERC.supplies(a.net, b.net, wireNets);
+      if (res?.kind === "clash") { clashes.push({a, b}); directSupplyPairs.add(supplyPairKey(a.instance, a.net, b.instance, b.net)); }
+      else if (res?.kind === "crossed") crossed.push({a, b, res});
+    }
+    const fmt = e => label(e) + " (" + e.net + ")";
+    const pairKey = ({a, b}) => [[a.instance, a.contact || a.terminal || "", a.net], [b.instance, b.contact || b.terminal || "", b.net]];
+    if (clashes.length) {
+      const [{a, b}] = clashes;
+      say("supply", "Error", [mate.id, "clash"], mate.name + " joins " + fmt(a) + " to " + fmt(b) + (clashes.length > 1 ? ", and " + (clashes.length - 1) + " more like it" : "") + ". These supplies must not meet.",
+        clashes.slice(0, 10).flatMap(c => [c.a, c.b]), {reason: "clash", meta: {mate: mate.id, pairs: clashes.map(pairKey)}});
+    } else if (crossed.length) {
+      const [{a, b, res}] = crossed, supEnd = res.supplySide === 0 ? a : b, sigEnd = res.supplySide === 0 ? b : a;
+      const otherBoard = instances.get(sigEnd.instance)?.name ?? "the other board";
+      say("supply", "Warning", [mate.id, "crossed"], mate.name + " joins " + fmt(supEnd) + " to " + fmt(sigEnd) + (crossed.length > 1 ? ", and " + (crossed.length - 1) + " more like it" : "") + ". " + res.supply + " of " + otherBoard + " is unpaired on another wire.",
+        crossed.slice(0, 10).flatMap(c => [c.a, c.b]), {reason: "crossed", meta: {mate: mate.id, pairs: crossed.map(pairKey)}});
+    }
+  }
+  function checkNetSupplies(members, instances, say, directSupplyPairs) {
+    const clashes = [];
+    for (let i = 0; i < members.length; i++) for (let j = i + 1; j < members.length; j++) {
+      const a = members[i], b = members[j];
+      if (a.instance === b.instance || directSupplyPairs.has(supplyPairKey(a.instance, a.net, b.instance, b.net))) continue;
+      if (ERC.supplies(a.net, b.net, false)?.kind === "clash") clashes.push([a, b]);
+    }
+    if (!clashes.length) return;
+    const [[a, b]] = clashes, mediator = members.find(m => m.instance !== a.instance && m.instance !== b.instance);
+    const seenInst = new Map(), ends = [];
+    for (const [x, y] of clashes) for (const m of [x, y]) {
+      const k = m.instance + "\0" + m.net;
+      if (!seenInst.has(k)) { seenInst.set(k, {instance: m.instance, id: m.net}); ends.push(...m.ends); }
+    }
+    const idParts = [...seenInst.values()].sort((x, y) => order(x.instance, y.instance) || order(x.id, y.id)).flatMap(x => [x.instance, x.id]);
+    const pairs = clashes.map(([x, y]) => [[x.instance, "", x.net], [y.instance, "", y.net]].sort((p, q) => order(p[0], q[0]) || order(p[2], q[2])));
+    say("supply", "Error", ["net", ...idParts], "Joined net connects " + instances.get(a.instance).name + " (" + a.net + ") to " + instances.get(b.instance).name + " (" + b.net + ")" +
+      (mediator ? " through " + instances.get(mediator.instance).name + " (" + mediator.net + ")" : "") + (clashes.length > 1 ? ", and " + (clashes.length - 1) + " more like it" : "") + ". These supplies must not meet.",
+      ends.slice(0, 20), {reason: "clash", meta: {instances: [...seenInst.values()], pairs}});
+  }
   function reported(view) {
-    const {sources, instances, mates, problems, selected, faces, free, published, flat: f} = view;
-    const rows = [], findings = [], mated = new Set(), direct = new Map(), wired = new Map(), joined = G.WaffleGeometry.keyedUnionFind(), sound = new Map();
-    const say = (kind, severity, ids, text, ends = [], more) => findings.push({key: JSON.stringify([kind, ...ids]), kind, severity, overridable: !FINAL.has(kind), text, ends, ...more});
+    const {instances, mates, problems, selected, faces, free, published, flat: f} = view;
+    const rows = [], findings = [], mated = new Set(), direct = new Map(), wired = new Map(), joined = G.WaffleGeometry.keyedUnionFind(), sound = new Map(), directSupplyPairs = new Set();
+    const say = (kind, severity, ids, text, ends = [], more) => findings.push({key: JSON.stringify([kind, ...ids]), kind, severity, text, ends, ...more});
     const label = end => {
       if (end.as) return [view.places.get(end.as.instance)?.name, end.as.connector, end.as.name].filter(Boolean).join(" ");
       const row = instances.get(end.instance), mine = faces.get(row?.source)?.mine;
       return [(row ?? view.places.get(end.instance))?.name || "A removed board", mine?.size > 1 && mine.get(end.interface)?.name, end.name || "contact"].filter(Boolean).join(" ");
     };
-    // A row that could not be read may hold what looks unused or unconnected.
     const whole = problems.every(p => p.reason === "orphan"), said = treeFindings(view, say, whole);
     let {unread} = said;
 
-    for (const mate of mates.values()) for (const {from, to, via} of mate.pins) {
-      const pair = [view.contact(mate.from[0], from, mate.from[1]), view.contact(mate.to[0], to, mate.to[1])], ends = pair.map(c => c.end), ids = [mate.id, from, to];
-      const row = {mate: mate.id, from: ends[0], to: ends[1], state: "joined", ...(via !== undefined && {via})};
-      rows.push(row);
-      for (const end of ends) {
-        mated.add(padOf(end));
-        if (!mate.harness) add(direct, padOf(end), () => []).push(end);
+    for (const mate of mates.values()) {
+      const mateWires = [];
+      for (const {from, to, via} of mate.pins) {
+        const pair = [view.contact(mate.from[0], from, mate.from[1]), view.contact(mate.to[0], to, mate.to[1])], ends = pair.map(c => c.end), ids = [mate.id, from, to];
+        const row = {mate: mate.id, from: ends[0], to: ends[1], state: "joined", ...(via !== undefined && {via})};
+        rows.push(row);
+        ends.forEach((end, idx) => {
+          mated.add(padOf(end));
+          if (!mate.harness) add(direct, padOf(end), () => []).push({mate: mate.id, end, other: ends[1 - idx]});
+        });
+        add(wired, ends.map(padOf).sort(order).join(), () => []).push({mate, ends});
+        const lost = pair.filter(c => c.found in LOST);
+        if (lost.length) {
+          Object.assign(row, {state: "open", reason: "missing"});
+          say("contact-missing", "Error", ids, mate.name + ": " + lost.map(c => label(c.end) + " " + LOST[c.found]).join(", and ") + ".", ends, {reason: lost[0].found, meta: {mate: mate.id, surviving: pair.filter(c => c.found !== "instance").map(c => c.end)}});
+        }
+        if (pair.some(c => c.found !== "yes")) { if (!lost.length) row.state = "unknown"; continue; }
+        const [a, b] = ends, bad = pair.filter(lack), roleBad = a.role && b.role && plainRole(a.role) !== plainRole(b.role);
+        if (roleBad) say("role-mismatch", "Error", ids, mate.name + ": " + label(a) + " is " + a.role + ", but " + label(b) + " is " + b.role + ".", ends, {values: [a.role, b.role], meta: {mate: mate.id}});
+        if (bad.length) {
+          Object.assign(row, {state: "open", reason: lack(bad[0])});
+          if (a.required || b.required) say("contact-open", "Error", ids, mate.name + ": " + label(a) + " to " + label(b) + " is open. " +
+            bad.map(c => label(c.end) + " " + LACK[lack(c)]).join(", and ") + ".", ends, {reason: row.reason, meta: {mate: mate.id, states: pair.map(c => ({net: c.end.net ?? "", role: c.end.role ?? "", fitted: !!c.end.fitted, covered: !!c.covered}))}});
+          continue;
+        }
+        for (const end of ends) add(add(sound, end.instance, () => new Map()), end.net, () => new Map()).set(end.contact, end);
+        if (via === undefined) { joined.join(place(a.instance, a.net), place(b.instance, b.net)); if (!roleBad) mateWires.push({a, b}); }
+        else row.state = "through";
       }
-      add(wired, ends.map(padOf).sort(order).join(), () => []).push({mate, ends});
-      const lost = pair.filter(c => c.found in LOST);
-      if (lost.length) {
-        Object.assign(row, {state: "open", reason: "missing"});
-        say("contact-missing", "Error", ids, mate.name + ": " + lost.map(c => label(c.end) + " " + LOST[c.found]).join(", and ") + ".", ends, {reason: lost[0].found});
-      }
-      if (pair.some(c => c.found !== "yes")) { if (!lost.length) row.state = "unknown"; continue; }
-      const [a, b] = ends, bad = pair.filter(lack);
-      if (a.role && b.role && plainRole(a.role) !== plainRole(b.role))
-        say("role-mismatch", "Error", ids, mate.name + ": " + label(a) + " is " + a.role + ", but " + label(b) + " is " + b.role + ".", ends, {values: [a.role, b.role]});
-      if (bad.length) {
-        Object.assign(row, {state: "open", reason: lack(bad[0])});
-        if (a.required || b.required) say("contact-open", "Error", ids, mate.name + ": " + label(a) + " to " + label(b) + " is open. " +
-          bad.map(c => label(c.end) + " " + LACK[lack(c)]).join(", and ") + ".", ends, {reason: row.reason});
-        continue;
-      }
-      for (const end of ends) add(add(sound, end.instance, () => new Map()), end.net, () => new Map()).set(end.contact, end);
-      if (via === undefined) joined.join(place(a.instance, a.net), place(b.instance, b.net)); else row.state = "through";
+      checkMateSupplies(mate, mateWires, instances, label, say, directSupplyPairs);
     }
 
-    const flat = Cable.report(view, {say, label, joined, sound, mated, direct, place, padOf, lack, add, LACK, LOST});
+    const flat = Cable.report(view, {say, label, joined, sound, mated, direct, place, padOf, lack, add, LACK, LOST, directSupplyPairs, supplyPairKey});
     unread += flat.unread;
-    for (const ends of direct.values()) if (ends.length > 1) say("contact-twice", "Error", [ends[0].instance, ends[0].contact], label(ends[0]) + " touches " + ends.length + " contacts at once.", ends.slice(0, 1));
+    for (const entries of direct.values()) if (entries.length > 1) {
+      const mateIds = [...new Set(entries.map(e => e.mate))].sort(order), allEnds = [entries[0].end, ...entries.map(e => e.other)];
+      const participants = entries.map(e => [e.mate, e.other.instance, e.other.contact || e.other.object || ""]).sort((a, b) => order(a[0], b[0]) || order(a[1], b[1]) || order(a[2], b[2]));
+      say("contact-twice", "Error", [entries[0].end.instance, entries[0].end.contact], label(entries[0].end) + " touches " + entries.length + " contacts at once.", allEnds, {meta: {rows: mateIds, participants}});
+    }
     for (const same of wired.values()) if (same.length > 1 && same.some(w => w.mate.harness)) {
-      const [{ends}] = same;
-      say("contact-twice", "Error", [...same.map(w => w.mate.id), ...ends.map(e => e.contact)], label(ends[0]) + " and " + label(ends[1]) + " are connected " + same.length + " times, by " + same.map(w => w.mate.name).join(" and ") + ".", ends);
+      const [{ends}] = same, mateIds = same.map(w => w.mate.id);
+      const participants = same.map(w => [w.mate.id, w.ends[0].instance, w.ends[0].contact || "", w.ends[1].instance, w.ends[1].contact || ""]).sort((a, b) => order(a[0], b[0]));
+      say("contact-twice", "Error", [...mateIds, ...ends.map(e => e.contact)], label(ends[0]) + " and " + label(ends[1]) + " are connected " + same.length + " times, by " + same.map(w => w.mate.name).join(" and ") + ".", ends, {meta: {rows: mateIds, participants}});
     }
     const alone = new Map();
     if (whole) for (const instance of selected.keys()) for (const face of faces.get(instances.get(instance).source).mine.values())
@@ -372,16 +470,16 @@ globalThis.WaffleAssembly = (() => {
         const pad = padOf({instance, object: c.ownerId, terminal: c.terminal});
         if (c.required !== true || mated.has(pad)) continue;
         mated.add(pad);
-        const {end} = view.contact(instance, c.id, face.id), why = free.get(instance + " " + c.id) ?? free.get(instance + " " + face.id + " *");
-        if (published.has(instance + " " + c.id)) continue; // For the product around this one.
+        const {end, covered} = view.contact(instance, c.id, face.id), why = free.get(instance + " " + c.id) ?? free.get(instance + " " + face.id + " *");
+        if (published.has(instance + " " + c.id)) continue;
         if (why?.board) { add(alone, JSON.stringify([instance, why.path]), () => ({instance, why, ends: []})).ends.push(end); continue; }
-        say("contact-open", "Error", [instance, c.id], label(end) + " is required, but nothing connects to it." + (why ? " " + why.name + " is not installed" + (f.variant ? " in " + f.variant.name : "") + "." : ""), [end], {reason: "unmated", ...(why && {values: [why.path]})});
+        say("contact-open", "Error", [instance, c.id], label(end) + " is required, but nothing connects to it." + (why ? " " + why.name + " is not installed" + (f.variant ? " in " + f.variant.name : "") + "." : ""), [end],
+          {reason: "unmated", ...(why && {values: [why.path]}), meta: {states: [{net: end.net ?? "", role: end.role ?? "", fitted: !!end.fitted, covered: !!covered}]}});
       }
-    // The board at the other end is left out on purpose.
     for (const {instance, why, ends} of alone.values()) say("end-free", "Warning", [instance, why.path], (ends.length > 1 ? ends.length + " required contacts of " : "A required contact of ") + instances.get(instance).name + (ends.length > 1 ? " are" : " is") + " free" +
-      (f.variant ? " in " + f.variant.name : "") + ", because " + why.name + " is not installed.", ends);
+      (f.variant ? " in " + f.variant.name : "") + ", because " + why.name + " is not installed.", ends, {meta: {instance, missingPath: why.path}});
 
-    const groups = new Map();
+    const groups = new Map(), matrices = new Map(), matrixOf = owner => add(matrices, owner, () => ERC.settings(owner).matrix);
     for (const instance of [...sound.keys()].sort(order)) for (const net of [...sound.get(instance).keys()].sort(order))
       add(groups, joined.root(place(instance, net)), () => []).push({instance, net, ends: [...sound.get(instance).get(net).values()].sort((a, b) => order(a.contact, b.contact))});
     const nets = [...groups.values()];
@@ -389,10 +487,13 @@ globalThis.WaffleAssembly = (() => {
       const apart = new Map();
       for (const m of members) add(apart, m.instance, () => []).push(m);
       for (const [instance, own] of apart) if (own.length > 1) say("nets-joined", "Warning", [instance, ...own.map(m => m.net)],
-        instances.get(instance).name + " keeps " + own.map(m => m.net).join(" and ") + " apart, but the connections of this product join them.", own.flatMap(m => m.ends), {values: own.map(m => m.net)});
-      const clash = apart.size > 1 && pinClash(members, selected);
-      if (clash) say("pin-conflict", clash.severity, clash.ends.flatMap(e => [e.instance, e.object, e.terminal]), "These pins are on one net: " +
-        clash.ends.slice(0, 6).map(e => instances.get(e.instance).name + " " + e.ref + "." + e.terminal + " (" + e.type + ")").join(", ") + (clash.ends.length > 6 ? " and " + (clash.ends.length - 6) + " more" : "") + ".", clash.ends);
+        instances.get(instance).name + " keeps " + own.map(m => m.net).join(" and ") + " apart, but the connections of this product join them.", own.flatMap(m => m.ends), {values: own.map(m => m.net), meta: {instance}});
+      if (apart.size > 1) {
+        checkNetSupplies(members, instances, say, directSupplyPairs);
+        const clash = pinClashesOf(members, view, matrixOf);
+        if (clash) say("pin-conflict", clash.severity, clash.ends.flatMap(e => [e.instance, e.object, e.terminal]), "These pins are on one net: " +
+          clash.ends.slice(0, 6).map(e => instances.get(e.instance).name + " " + e.ref + "." + e.terminal + " (" + e.type + ")").join(", ") + (clash.ends.length > 6 ? " and " + (clash.ends.length - 6) + " more" : "") + ".", clash.ends);
+      }
     }
     return {complete: !unread, sources: said.states, rows, wires: flat.wires, cables: flat.cables, nets: nets.map(members => ({members: members.map(({instance, net, ends}) => ({instance, net, contacts: ends.map(e => e.contact).filter(c => c !== undefined)}))})), findings};
   }
@@ -694,6 +795,6 @@ globalThis.WaffleAssembly = (() => {
     const view = open(product, children, {variant: null, all: true}), at = view.connector(end), part = at?.face.contacts[0]?.ownerId;
     return part ? Cable.propose(at.chosen.contacts.of(part), kind, {about: at.chosen.contacts.part(part), stated: [...view.faces.values()].flatMap(f => f.stated)}) : null;
   }
-  return Object.freeze({ROW, FACE, LIMIT, read, contacts, named, designAt, open, select, report, folded, changes, compare, attempt, trace, cables, connector, edit});
+  return Object.freeze({ROW, FACE, LIMIT, read, contacts, named, designAt, open, select, report, folded, commonProduct, changes, compare, attempt, trace, cables, connector, edit});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAssembly;

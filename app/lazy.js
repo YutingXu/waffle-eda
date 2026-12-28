@@ -476,12 +476,14 @@ globalThis.WaffleLazy = (() => {
   register("WaffleRevisionStore", {scripts: ["kernel/format2/format-2-upgrades.js", "kernel/model/revision-store.js"], deps: ["WaffleSHA256", "WaffleFormat2Closure", "WaffleTranslatorProvenance"]});
   register("WaffleProjectSelection", {scripts: ["kernel/model/project-selection.js"], deps: ["WaffleRevisionStore"]});
   register("WaffleRevisions", {scripts: ["packages/history-diff-merge/revisions.js"], deps: ["WaffleProjectSelection"]});
-  // Product assemblies: the boards of other projects a product is made of, and how their contacts meet (assembly.js).
-  register("WaffleAssembly", {scripts: ["packages/assemblies/assembly-cable.js", "packages/assemblies/assembly-rows.js", "packages/assemblies/assembly-tree.js", "packages/assemblies/assembly.js"], deps: ["WaffleProjectSelection", "WaffleVariants", "WaffleMultichannel", "WaffleERC", "WaffleMaskOpenings", "WaffleNetIntent"]});
+  // Product assemblies: pure findings adapter (depends only on WaffleFindings, never pulls WaffleAssemblySource),
+  // and the boards of other projects a product is made of (assembly.js).
+  register("WaffleAssemblyFindings", {scripts: ["packages/assemblies/assembly-findings.js"], deps: ["WaffleFindings"]});
+  register("WaffleAssembly", {scripts: ["packages/assemblies/assembly-cable.js", "packages/assemblies/assembly-rows.js", "packages/assemblies/assembly-tree.js", "packages/assemblies/assembly.js"], deps: ["WaffleProjectSelection", "WaffleVariants", "WaffleMultichannel", "WaffleERC", "WaffleMaskOpenings", "WaffleNetIntent", "WaffleAssemblyFindings", "WaffleWaivers"]});
   register("WaffleAssemblyFit", {scripts: ["packages/assemblies/assembly-cable-route.js", "packages/assemblies/assembly-fit.js"], deps: ["WaffleAssembly", "WaffleCollision3D"]});
-  register("WaffleAssemblyRelease", {scripts: ["shell/project-io-staging/release.js", "packages/assemblies/assembly-cable-sheet.js", "packages/assemblies/assembly-build.js", "packages/assemblies/assembly-release.js"], deps: ["WaffleAssembly", "WaffleBOM", "WaffleRevisions", "WaffleOutputJobs", "WaffleDFM", "WaffleStackup", "WafflePartModels"]});
+  register("WaffleAssemblyRelease", {scripts: ["shell/project-io-staging/release.js", "packages/assemblies/assembly-cable-sheet.js", "packages/assemblies/assembly-build.js", "packages/assemblies/assembly-release.js"], deps: ["WaffleAssembly", "WaffleAssemblyFindings", "WaffleWaivers", "WaffleBOM", "WaffleRevisions", "WaffleOutputJobs", "WaffleDFM", "WaffleStackup", "WafflePartModels"]});
   // The Assembly tab: its boards wait in a worker (assembly-jobs.js), and its 3D view and connector face load when shown.
-  register("WaffleAssemblyJobs", {scripts: ["packages/assemblies/assembly-jobs.js"], deps: ["WaffleAssembly", "WaffleJobs"]});
+  register("WaffleAssemblyJobs", {scripts: ["packages/assemblies/assembly-jobs.js"], deps: ["WaffleAssembly", "WaffleAssemblyFindings", "WaffleWaivers", "WaffleJobs"]});
   register("WaffleAssemblySource", {scripts: ["packages/assemblies/assembly-source.js"], deps: ["WaffleAssemblyJobs", "WaffleJobHost", "WaffleTranslatorClient"]});
   register("WaffleAssemblyFace", {scripts: ["packages/assemblies/assembly-face.js"]});
   register("WaffleAssembly3D", {scripts: ["packages/assemblies/assembly-3d.js"], deps: ["Waffle3D", "WaffleUIKit"]});

@@ -22,11 +22,12 @@ globalThis.WaffleAssemblyHeadless = (() => {
   const quote = v => JSON.stringify(v);
   const text = (a, b) => a < b ? -1 : a > b ? 1 : 0, byName = (a, b) => text(a.name, b.name) || text(a.id, b.id);
   const added = path => "add:" + path; // the key of a child an add_board edit names by its path
-  let children = new Map(), asked = null, lids = new Map(), cachedKeys = new Set(), attachedEnclosures = []; // lids: the boards whose enclosures are still to be read, for enclosure()
+  let children = new Map(), asked = null, lids = new Map(), cachedKeys = new Set(), attachedEnclosures = [], readyForCall = false; // lids: the boards whose enclosures are still to be read, for enclosure()
   // Drop temporary keys, per-call enclosures and STEP models while keeping cached decoded children alive across calls.
   function afterCall(ctx) {
     asked = null;
     lids = new Map();
+    readyForCall = false;
     for (const [doc, prev] of attachedEnclosures) doc.mcad = prev;
     attachedEnclosures = [];
     if ([...children.keys()].some(k => !cachedKeys.has(k))) {
@@ -248,8 +249,16 @@ globalThis.WaffleAssemblyHeadless = (() => {
     const out = extraNeeds(asked.extra, asked.paths, new Map(T.needs(ctx.project(), children, {work: asked.work}).map(row => [row.key, row])));
     return {sources: [...out.values()].map(row => wanted(row, asked.work)), ...(asked.track && !out.size && {used: usedKeys(ctx.project())})};
   }
-  // The clearance of the boards that have a position.
-  const placed = p => [...S.read(p).instances.values()].some(i => i.pose), clearance = (p, more) => G.WaffleAssemblyFit.clearance(p, children, {variant: null, ...more});
+  // The clearance of the boards that have a position (top-level or inside nested modules).
+  const placed = p => {
+    if ([...S.read(p).instances.values()].some(i => i.pose)) return true;
+    for (const v of [null, ...G.Waffle.variants.list(p).map(x => x.id)]) {
+      const {model} = T.flat(p, children, {variant: v, all: true});
+      if ([...model.instances.values()].some(i => i.pose) || [...model.modules.values()].some(m => m.pose)) return true;
+    }
+    return false;
+  };
+  const clearance = (p, more) => G.WaffleAssemblyFit.clearance(p, children, {variant: null, ...more});
   // A board is measured when it has a position; a release asks for both what its checks measure and what its files hold.
   function models({release, variant, ...a}, ctx) {
     if (release) a.build = buildOf(ctx.project(), a.build);
@@ -305,11 +314,40 @@ globalThis.WaffleAssemblyHeadless = (() => {
   }
 
   // ------------------------------------------------------------------ the report
-  const RANK = ["Error", "Warning", "Hint"];
-  const countOf = findings => Object.fromEntries(RANK.map(s => [s.toLowerCase() + "s", findings.filter(f => f.severity === s).length]));
+  const RANK = ["Fatal", "Error", "Warning", "Hint"], SEV_LOW = {Fatal: "fatal", Error: "error", Warning: "warning", Hint: "hint", fatal: "fatal", error: "error", warning: "warning", hint: "hint"};
+  const countOf = findings => {
+    const out = {errors: 0, warnings: 0, hints: 0};
+    let fatals = 0;
+    for (const f of findings) {
+      const s = SEV_LOW[f.severity] || "warning";
+      if (s === "fatal") fatals++;
+      else if (s === "error") out.errors++;
+      else if (s === "warning") out.warnings++;
+      else out.hints++;
+    }
+    return fatals ? {fatals, ...out} : out;
+  };
+  const blockingCount = findings => findings.filter(f => { const s = SEV_LOW[f.severity]; return s === "fatal" || s === "error"; }).length;
   const CHECKS = ["rows", "children", "revisions", "contacts", "fitted parts", "nets", "roles", "pin types"];
   const flatOf = (p, variant) => S.select(p, children, {variant});
   const revisionText = r => r === "working" ? "working" : r.letter;
+  function formatFinding(v) {
+    const raw = v.raw || {}, paths = [...new Set([...(v.objects || []).map(x => x.path), ...(v.places || []).map(p => p.path)].filter(Boolean))];
+    return {
+      key: v.key, check: v.check, kind: G.WaffleAssemblyFindings.kindOf(v), severity: v.severity, text: v.text,
+      objects: (v.objects || []).map(x => x.id), paths,
+      ...(v.measure && {measure: v.measure}), ...(v.owner && {owner: v.owner}),
+      ...(raw.ends && {ends: raw.ends}), ...(raw.reason && {reason: raw.reason}), ...(raw.values && {values: raw.values})
+    };
+  }
+  function matchedFindings(p, rawList) {
+    const AF = G.WaffleAssemblyFindings, W = G.WaffleWaivers;
+    const adapted = rawList.map(AF.finding).filter(Boolean);
+    const m = W ? W.match(p, adapted) : {active: adapted, waived: [], stale: []};
+    const rank = {fatal: 0, error: 1, warning: 2, hint: 3};
+    const active = [...m.active].sort((a, b) => (rank[a.severity] ?? 9) - (rank[b.severity] ?? 9) || a.check.localeCompare(b.check) || (a.at?.[0]?.point?.[1] ?? 0) - (b.at?.[0]?.point?.[1] ?? 0));
+    return {active, waived: m.waived.length, stale: m.stale};
+  }
   function table(p, variant, report, section, uses, view = S.open(p, children, {variant})) {
     const {selected: at, flat: {model}} = view, state = new Map(report.sources.map(s => [s.source, s])), nameOf = id => (model.places.get(id) ?? model.instances.get(id))?.name;
     const used = uses === undefined ? null : new Set([...model.sources.values()].filter(s => [s.id, s.project.id].includes(uses) || s.name.toLowerCase() === uses.trim().toLowerCase()).map(s => s.id));
@@ -361,28 +399,33 @@ globalThis.WaffleAssemblyHeadless = (() => {
   }
   const LISTS = ["tree", "variants", "before_release", "releases"];
   function report(a, ctx) {
-    if (a.attempt && (a.section === "clearance" || a.gap !== undefined)) fail("try: It compares the contacts and connections, not the clearance. Leave out " + (a.gap !== undefined ? "gap" : "section clearance") + ", or change the product and ask for section clearance.");
-    const p = ctx.project(), section = a.section || (a.uses !== undefined ? "instances" : a.compare ? "releases" : "findings"), variant = ownVariant(p, a.variant), view = S.open(p, children, {variant}), r = S.report(p, children, {variant}, view), {flat: {model, name}} = view;
-    if (a.gap !== undefined && section !== "clearance") fail("gap: It is the least distance between boards in section clearance, not in " + section + ".");
+    if (a.gap !== undefined) fail("gap: Per-call gap was removed. Set board-to-board clearance on the product with edit_assembly set_clearance.");
+    if (a.attempt && a.section === "clearance") fail("try: It compares the contacts and connections, not the clearance. Leave out section clearance, or change the product and ask for section clearance.");
+    const p = ctx.project(), section = a.section || (a.uses !== undefined ? "instances" : a.compare ? "releases" : "findings"), variant = ownVariant(p, a.variant);
     if (a.uses !== undefined && section !== "instances") fail("uses: It lists the installed boards of one child, in section instances, not in " + section + ".");
     if (a.compare && section !== "releases") fail("compare: It compares two releases, in section releases, not in " + section + ".");
+    const AF = G.WaffleAssemblyFindings, ev = section === "findings" && !a.why && !a.attempt && !a.trace ? AF.evaluate(p, children, {variant, wantSpace: true}) : null;
+    const view = ev ? ev.view : S.open(p, children, {variant}), r = ev ? ev.report : S.report(p, children, {variant}, view), {flat: {model, name}} = view;
     const names = new Map([...model.sources.values()].map(s => [s.id, s.name])), design = {variant: name, sources: r.sources.map(s => ({...s, name: names.get(s.source)}))};
-    const head = {complete: r.complete, blocking: countOf(r.findings).errors, findings: countOf(r.findings),
-      examined: {...G.Waffle.examined([], CHECKS, r.rows.length + r.wires.length), sources: model.sources.size, instances: r.tree.filter(t => t.installed && !t.product).length, products: model.modules.size, connections: model.mates.size + model.runs.size, not_checked: ["placement and clearance"]}};
+    const baseMatch = matchedFindings(p, ev ? ev.raw : r.findings);
+    const head = {complete: r.complete && !(ev?.diagnostics?.length), blocking: blockingCount(baseMatch.active), findings: countOf(baseMatch.active),
+      ...(baseMatch.waived ? {waived: baseMatch.waived} : {}),
+      examined: {...G.Waffle.examined([], CHECKS, r.rows.length + r.wires.length), sources: model.sources.size, instances: r.tree.filter(t => t.installed && !t.product).length, products: model.modules.size, connections: model.mates.size + model.runs.size,
+        not_checked: ev ? [...new Set(ev.notChecked)] : ["placement and clearance"]},
+      ...(ev?.diagnostics?.length ? {diagnostics: ev.diagnostics} : {}), ...(ev?.notes?.length ? {notes: ev.notes} : {})};
     if (a.why) {
-      // Also what is inside a product that this variant leaves out.
       const [board, object] = a.why, rows = [...new Map([...S.select(p, children, {variant, all: true}).flat.model.places.values(), ...model.left, ...model.places.values()].map(x => [x.path, {...x, id: x.path}])).values()];
       return {...head, untrusted_design_text: {variant: name, why: T.why(p, children, {variant, path: one(rows, board, "why", "row", "Section tree lists them.").id, ...(object !== undefined && {object})})}};
     }
     if (a.attempt) {
       const {complete, counts, changes, findings, variants} = tried(p, a.attempt), {items, total, next_offset} = ctx.page(changes, a);
-      return {...head, complete, blocking: counts.errors, findings: counts, total, next_offset, untrusted_design_text: {...design, changes: items, findings, ...(variants.length && {variants})}};
+      return {...head, complete, blocking: (counts.fatals || 0) + counts.errors, findings: counts, total, next_offset, untrusted_design_text: {...design, changes: items, findings, ...(variants.length && {variants})}};
     }
     if (a.trace) {
       const at = contactOf(p, a.trace, "trace"), path = S.trace(r, at.instance, at.contact), parts = new Map([...model.mates.values()].flatMap(m => (m.harness?.parts || []).map(part => [m.id + " " + part.id, part])));
       return {...head, untrusted_design_text: {...design, ...at, net: path.group?.members ?? null, rows: [...path.rows, ...path.wires], through: path.through.map(t => ({...t, ...parts.get(t.mate + " " + t.part)}))}};
     }
-    let items = r.findings;
+    let items = baseMatch.active.map(formatFinding);
     if (section === "quantities" || section === "outputs") {
       const D = G.WaffleAssemblyRelease, build = buildOf(p, a.build ?? (a.variant === undefined ? 1 : [{variant: a.variant, quantity: 1}])), out = section === "outputs" ? D.plan(p, children, build, a) : D.quantities(p, children, build);
       head.complete &&= out.complete;
@@ -390,10 +433,13 @@ globalThis.WaffleAssemblyHeadless = (() => {
       items = section === "outputs" ? out.jobs : out.parts;
       if (section === "quantities") Object.assign(design, {boards: out.boards, harness: out.harness, cables: out.cables, unplaced: out.unplaced, unlisted: out.unlisted});
     } else if (section === "clearance") {
-      const fit = clearance(p, {gap: a.gap, variant, propose: true}), names = new Map([...model.mates.values()].map(m => [m.id, m.name]));
-      items = fit.findings;
-      Object.assign(head, {complete: r.complete && fit.complete, gap: fit.gap, findings: countOf(items), blocking: countOf(items).errors});
-      head.examined.not_checked = [];
+      const fit = clearance(p, {variant, propose: true}), names = new Map([...model.mates.values()].map(m => [m.id, m.name]));
+      const fitMatch = matchedFindings(p, fit.findings);
+      items = fitMatch.active.map(formatFinding);
+      Object.assign(head, {complete: r.complete && fit.complete, gap: fit.gap, findings: countOf(fitMatch.active), blocking: blockingCount(fitMatch.active),
+        ...(fitMatch.waived ? {waived: fitMatch.waived} : {}),
+        ...(fit.diagnostics?.length ? {diagnostics: fit.diagnostics} : {}), ...(fit.notes?.length ? {notes: fit.notes} : {})});
+      head.examined.not_checked = [...new Set(fit.notChecked || [])];
       Object.assign(design, {connections: fit.mates.map(m => ({connection: names.get(m.mate), ...m})), cables: fit.cables, simplified: fit.simplified.slice(0, 100), simplified_total: fit.simplified.length});
     } else if (LISTS.includes(section)) { const made = listed(p, section, variant, a, view); ({items} = made); Object.assign(design, made.head); }
     else if (section !== "findings") items = table(p, variant, r, section, a.uses, view);
@@ -488,7 +534,8 @@ globalThis.WaffleAssemblyHeadless = (() => {
       const own = [...model.interfaces.values()].filter(f => f.project === row.project.id && f.pcb === row.pcb);
       const old = which === undefined ? own.find(f => f.name === name) : one(own, which, at + ".interface", "interface kept in this product", "It keeps " + (own.map(f => f.name).join(", ") || "none") + " for this board.");
       return S.edit(p, {op: "publish", id: old?.id, name, pcb: row.pcb, project: row.project.id, contacts: S.named(hit.source, row.pcb, contacts, old?.contacts)});
-    }
+    },
+    set_clearance: (p, {gap, severity, name}) => S.edit(p, {op: "set_clearance", gap, ...(severity !== undefined && {severity}), ...(name !== undefined && {name})})
   };
   // A variant of what is installed at a row, at the given revision of source.
   const installedVariant = (model, row, source, ref, at, revision = source.revision) => ref === null ? null : variantOf(S.designAt(children, loadedOf(source, at + ".variant"), revision), ref, at + ".variant");
@@ -504,17 +551,24 @@ globalThis.WaffleAssemblyHeadless = (() => {
   }
 
   // ------------------------------------------------------------------ quantities, board orders and release
-  // What a release checks of the positions. A product without any has no such check, and its row says so.
-  const checked = (p, a, files) => { const build = buildOf(p, a.build); return {...a, build, ...(placed(p) && {fit: G.WaffleAssemblyRelease.builds(p, build).map(b => clearance(p, {variant: b.id}))}), ...(a.freeze && {freeze: {...(a.freeze === true ? {} : a.freeze), notes: a.freeze.notes ?? a.notes, files}})}; };
-  const fitted = given => !given.fit?.some(f => !f.complete);
+  // What a release checks of the positions (including Base design clearance whenever Base is checked).
+  const checked = (p, a, files) => {
+    const build = buildOf(p, a.build), builds = G.WaffleAssemblyRelease.builds(p, build), hasP = placed(p);
+    return {...a, build, ...(hasP && {fit: builds.map(b => clearance(p, {variant: b.id})), ...(!builds.some(b => b.id === null) && {baseFit: clearance(p, {variant: null})})}),
+      ...(a.freeze && {freeze: {...(a.freeze === true ? {} : a.freeze), notes: a.freeze.notes ?? a.notes, files}})};
+  };
+  const fitted = given => !given.fit?.some(f => !f.complete) && (!given.baseFit || given.baseFit.complete);
   // The checks and board orders of a release, which is not made. ready: nothing stops it. complete: every board could be read and
   // looked at, also for the clearance when a board has a position, and the files have everything that is on the boards.
   function plan(a, ctx) {
     const p = ctx.project(), D = G.WaffleAssemblyRelease, given = checked(p, a), {complete, builds, jobs} = D.plan(p, children, given.build, given), checks = D.gate(p, children, given);
-    const carried = checks.filter(c => c.carried).map(c => ({check: c.id, reason: c.carried.reason})), blocking = G.WaffleRelease.blocking(checks, [...carried, ...(a.overrides || [])]).map(c => c.id);
-    // The ID of a check has that of a child's variant in it, which is the child's own text.
+    const carried = checks.filter(c => c.carried).map(c => ({check: c.id, reason: c.carried.reason})), blockedRows = G.WaffleRelease.blocking(checks, [...carried, ...(a.overrides || [])]), blocking = blockedRows.map(c => c.id);
+    const okKeys = new Set((a.overrides || []).filter(o => o?.check && o?.reason?.trim()).map(o => o.check));
+    const allBlockingKeys = blockedRows.flatMap(c => (c.blocking_keys || []).filter(k => !okKeys.has(k)));
+    const keyPage = ctx.page(allBlockingKeys, {offset: 0, limit: 500});
     return {complete: complete && fitted(given) && !checks.some(c => c.incomplete), ready: complete && !blocking.length, blocking: blocking.length,
-      untrusted_design_text: {build: builds.map(({name, quantity}) => ({name, quantity})), before_release: T.ladder(p, children).steps.map(({name, state, letter, after, text, path}) => ({name, state, letter, ...(after?.length && {after}), ...(text && {text}), path})), blocking, jobs, checks}};
+      untrusted_design_text: {build: builds.map(({name, quantity}) => ({name, quantity})), before_release: T.ladder(p, children).steps.map(({name, state, letter, after, text, path}) => ({name, state, letter, ...(after?.length && {after}), ...(text && {text}), path})), blocking,
+        ...(allBlockingKeys.length ? {blocking_keys: keyPage.items, ...(keyPage.next_offset != null ? {blocking_keys_total: keyPage.total, blocking_keys_next_offset: keyPage.next_offset} : {})} : {}), jobs, checks}};
   }
   // The files wait in ctx.state for release_file, as those of a board's release do.
   function release(a, ctx) {
@@ -546,9 +600,19 @@ globalThis.WaffleAssemblyHeadless = (() => {
   };
   // Per-call transient state and STEP models are cleared once the call finishes; cached decoded children stay.
   const READING = new Set(["assembly_sources", "assembly_more", "assembly_child", "assembly_missing", "assembly_models", "assembly_model", "assembly_enclosure_files", "assembly_enclosure"]);
-  return Object.freeze({headless(op, a, ctx, body) {
-    const run = OPS[op] || fail("Unknown assembly operation " + op + ".");
-    try { return run(a, ctx, body); }
-    finally { if (!READING.has(op)) afterCall(ctx); }
-  }});
+  function evaluateForCheck(p, request) {
+    const variant = ownVariant(p, request.variant);
+    return G.WaffleAssemblyFindings.evaluate(p, children, {variant, checks: request.checks, wantSpace: request.wantSpace !== false});
+  }
+  return Object.freeze({
+    isReady: () => readyForCall,
+    afterCall,
+    evaluateForCheck,
+    headless(op, a, ctx, body) {
+      const run = OPS[op] || fail("Unknown assembly operation " + op + ".");
+      if (READING.has(op)) readyForCall = true;
+      try { return run(a, ctx, body); }
+      finally { if (!READING.has(op)) afterCall(ctx); }
+    }
+  });
 })();

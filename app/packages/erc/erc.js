@@ -1054,7 +1054,45 @@ globalThis.WaffleERC = (() => {
     return {messages, counts, summary, complete:!diagnostics.length, diagnostics, scope, effectiveScope:effective, hierarchy:hier, sheets:sheets.length, graphs, settings:cfg, passed:!counts.Fatal && !counts.Error};
   }
 
+  const MATRIX_SEV = {Warning: "warning", Error: "error", Fatal: "error"};
+  // Pairs of electrical pin types in `typed` (Map<pinType, entries[]>) forbidden by `matrix`.
+  // Shared by cross.pinMatrix and product assemblies; Fatal maps to "error" as cross.pinMatrix does.
+  function pinClashes(typed, matrix = MATRIX) {
+    const out = [], types = [...typed.keys()].sort((x, y) => x - y);
+    for (let i = 0; i < types.length; i++) for (let j = i; j < types.length; j++) {
+      const a = types[i], b = types[j], mode = matrix?.[pairKey(a, b)], severity = MATRIX_SEV[mode];
+      if (!severity) continue;
+      const left = typed.get(a), right = typed.get(b);
+      if (a === b ? left.length < 2 : !left.length || !right.length) continue;
+      out.push({a, b, mode, severity, involved: a === b ? left : [...left, ...right]});
+    }
+    return out;
+  }
+  // Supply rule (shared by direct/harness connections, flat cables and joined nets):
+  //   clash   -> Error when a supply meets ground or non-overlapping rail voltages.
+  //   crossed -> Warning when one side is a supply, the other is not, and the other side has an unpaired
+  //              compatible supply on another wire of the same connection (exempting compatible supplies & strapping pins).
+  function supplies(a, b, crossed = false) {
+    const Net = globalThis.WaffleNetIntent;
+    if (!Net || !a || !b) return null;
+    if (Net.clash(a, b)) return {kind: "clash", severity: "error", closing: "These supplies must not meet."};
+    if (!crossed || Net.compatibleSupply(a, b)) return null;
+    const aSup = Net.isSupply(a), bSup = Net.isSupply(b);
+    if (aSup === bSup) return null;
+    const sup = aSup ? a : b;
+    if (Array.isArray(crossed)) {
+      const otherIdx = aSup ? 1 : 0;
+      const hasUnpaired = crossed.some(w => {
+        const o = w[otherIdx], p = w[1 - otherIdx];
+        return o && Net.compatibleSupply(sup, o) && !Net.compatibleSupply(o, p);
+      });
+      if (!hasUnpaired) return null;
+    }
+    return {kind: "crossed", severity: "warning", supply: sup, supplySide: aSup ? 0 : 1,
+      closing: sup + " on the other side is unpaired on another wire."};
+  }
+
   // The dialog (erc-ui.js) also uses MATRIX_COUNT, ENTRY_IN, PORT_IN, pairKey and hasCalculations.
   return {CHECKS, LEVELS, PIN_TYPES, MATRIX_TYPES, MATRIX, MATRIX_COUNT, ENTRY_IN, PORT_IN, pairKey, SCOPES, entryMatrixType, portMatrixType, scopeOf, usesBoardScopes, scopedRules, defaults, settings, fromStored, stored, save, graph, run, runAsync, steps,
-    pinType, hasCalculations, loadCalculations, prepareCalculations, offGrid, offGridWarning};
+    pinType, pinClashes, supplies, hasCalculations, loadCalculations, prepareCalculations, offGrid, offGridWarning};
 })();

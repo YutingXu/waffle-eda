@@ -207,12 +207,32 @@ globalThis.WaffleNetIntent=(()=>{
     if(x.length!==y.length||x.slice(0,i)!==y.slice(0,i)||!/^(?:PN|NP|\+-|-\+)$/.test(e))return null;
     return {positive:p?x:y,negative:p?y:x,pattern:/[PN]/.test(e)?"P/N":"+/-",known:true};
   }
-  const role=n=>read(n).role;
+  const role=n=>read(n).role,isGround=n=>role(n)==="ground",isRail=n=>role(n)==="rail",isSupply=n=>/^(?:rail|ground)$/.test(role(n));
+  // Voltage interval [min, max] for a rail net: explicit voltage, or [nominal, max] (e.g. VBUS -> [5, 20]).
+  function voltageRange(n){
+    const r=read(n);
+    if(r.role!=="rail")return null;
+    if(Number.isFinite(r.voltage))return [r.voltage,r.voltage];
+    if(Number.isFinite(r.nominal))return [r.nominal,Number.isFinite(r.max)?r.max:r.nominal];
+    return null;
+  }
+  // Two supplies (or a supply and a ground) whose voltage ranges do not overlap.
+  function clash(a,b){
+    if(!a||!b||a===b||!isSupply(a)||!isSupply(b))return false;
+    if(isGround(a)!==isGround(b))return true;
+    if(isGround(a))return false;
+    const ra=voltageRange(a),rb=voltageRange(b);
+    return !!(ra&&rb&&(ra[1]<rb[0]-1e-6||rb[1]<ra[0]-1e-6));
+  }
+  // Same net, or two grounds (boards name ground in many ways).
+  const alike=(a,b)=>!!a&&!!b&&(a===b||isGround(a)&&isGround(b));
+  // Two net names that are electrically compatible supplies (or identical nets / grounds).
+  const compatibleSupply=(a,b)=>alike(a,b)||isSupply(a)&&isSupply(b)&&!clash(a,b);
   return Object.freeze({read,pairs,orient,tokens:s=>tokens(String(s??"")).map(t=>t.t),
     polarity:n=>{const p=member(n);return p&&{polarity:p.polarity,pattern:p.pattern,stem:p.stem,known:p.known};},
     explain:n=>{const r=read(n);return r.name+": "+r.role+" ("+r.level+")"+(r.explain.length?" — "+r.explain.join("; "):"");},
-    voltage:n=>{const v=read(n).voltage;return Number.isFinite(v)?v:null;},
-    isGround:n=>role(n)==="ground",isRail:n=>role(n)==="rail",isSupply:n=>/^(?:rail|ground)$/.test(role(n)),
+    voltage:n=>{const v=read(n).voltage;return Number.isFinite(v)?v:null;},voltageRange,
+    isGround,isRail,isSupply,clash,alike,compatibleSupply,
     isClock:n=>!!read(n).clock,isHighSpeed:n=>!!read(n).highSpeed});
 })();
 if(typeof module!=="undefined")module.exports=globalThis.WaffleNetIntent;

@@ -213,13 +213,9 @@ globalThis.WaffleAssemblyRelease = (() => {
   }
 
   // ------------------------------------------------------------------ the gate
-  const LABEL = Object.freeze({"row-unreadable": "Rows of the assembly", "child-unavailable": "Boards that cannot be read", "child-unreleased": "Unreleased boards", "child-newer": "Newer revisions",
-    "child-obsolete": "Obsolete revisions", "child-ahead": "Changes that are not released",
-    "source-unused": "Boards that are not installed", "two-revisions": "One board at two revisions", "two-designs": "Two designs under one letter", "variant-choice": "Choices of the variants", "variant-left": "Choices of deleted variants", "variant-same": "Variants without a choice",
-    "variant-unbuilt": "Variants that are not built", "end-free": "Contacts that are free on purpose", "board-apart": "Boards that nothing connects", "cable-loose": "Cables with a free end", "contact-missing": "Missing contacts", "contact-open": "Open contacts", "contact-twice": "Contacts used twice", "role-mismatch": "Contact roles",
-    "nets-joined": "Nets joined outside a board", "pin-conflict": "Pin types", "cable-plug": "Cable connectors", "cable-unknown": "Cable wiring not known", "cable-wiring": "Cable wiring", "cable-changed": "Accepted cable wiring", "cable-unjudged": "Cable wiring not judged", "cable-unused": "Cables that are not installed",
-    "cable-data": "Data for the cable maker", "cable-length": "Cable lengths", "cable-route": "Way of the cables", "pose-unresolved": "Board positions", "contact-apart": "Contacts that do not meet", "boards-collide": "Collisions",
-    "boards-close": "Clearance between boards", "fit-unchecked": "Clearance not fully checked"});
+  const EXTRA_LABEL = Object.freeze({"child-ahead": "Changes that are not released", "variant-unbuilt": "Variants that are not built", "cable-data": "Data for the cable maker"});
+  const AF = () => G.WaffleAssemblyFindings, W = () => G.WaffleWaivers;
+  const labelOf = kind => AF()?.titleOf(kind) || EXTRA_LABEL[kind] || kind;
   const row = (id, label, status, summary, more) => ({id, label, status, summary, overridable: true, items: [], more: 0, ...more});
   // What the product says as every build has it, and its base design in any case. A variant that is not built is looked at too, for a warning.
   function reportsOf(product, children, builds) {
@@ -231,12 +227,18 @@ globalThis.WaffleAssemblyRelease = (() => {
     const made = builds.map(b => run(b.id)), base = builds.some(b => b.id === null) ? null : run(null), others = variants.filter(v => !builds.some(b => b.id === v.id)).map(v => ({name: v.name, ...run(v.id)}));
     return {made, base, others};
   }
-  // The findings, each once, with the names of the builds that have it and the owning module revisions: [{f, on, at}].
+  // The findings, each once, with the names of the builds that have it and the owning module revisions: [{f, v, on, at}].
   function foundIn(lists) {
-    const found = new Map();
+    const af = AF(), found = new Map();
     for (const [name, list, places] of lists) for (const f of list) {
-      const slot = add(found, f.key, () => ({f, on: [], at: new Map()}));
-      if (!slot.on.includes(name)) slot.on.push(name);
+      const v = af ? af.finding(f) : null;
+      if (af && !v) continue;
+      const key = v ? v.key : f.key;
+      const slot = add(found, key, () => ({f, v, on: [], at: new Map()}));
+      // A module waiver carries up only when every build/revision contributing this finding has an active waiver.
+      if (slot.v?.carried && !v?.carried) { const {carried: _, ...rest} = slot.v; slot.v = rest; }
+      if (slot.f?.carried && !f?.carried) { const {carried: _, ...rest} = slot.f; slot.f = rest; }
+      if (name && !slot.on.includes(name)) slot.on.push(name);
       if (f.owner) for (const path of f.places ?? [f.owner.path]) { const spot = places.get(path); if (spot) slot.at.set(spot.key, spot); }
     }
     return [...found.values()];
@@ -252,76 +254,109 @@ globalThis.WaffleAssemblyRelease = (() => {
       if (step.state === "waits") continue;
       if (step.state === "unpinned") {
         if (unpinned.has(step.key)) continue;
-        out.push({key: JSON.stringify(["child-unavailable", step.key]), kind: "child-unavailable", severity: "Error", overridable: false, reason: "unpinned", incomplete: true,
+        out.push({key: JSON.stringify(["child-unavailable", step.key]), kind: "child-unavailable", severity: "Error", reason: "unpinned", incomplete: true,
           text: step.name + " Rev " + step.letter + " does not say which revision of " + step.after.join(", ") + " it holds. It needs a new revision.", ends: []});
         continue;
       }
       if (covered.has(step.key)) continue;
-      if (step.state === "unread") out.push({key: JSON.stringify(["child-unavailable", step.key]), kind: "child-unavailable", severity: "Error", overridable: false, reason: step.reason, incomplete: true, text: step.text, ends: []});
-      else if (step.state === "obsolete") out.push({key: JSON.stringify(["child-obsolete", step.key]), kind: "child-obsolete", severity: "Hint", overridable: true, text: step.name + " Rev " + step.letter + " is obsolete.", ends: []});
-      else out.push({key: JSON.stringify(["child-unreleased", step.key]), kind: "child-unreleased", severity: "Hint", overridable: false,
+      if (step.state === "unread") out.push({key: JSON.stringify(["child-unavailable", step.key]), kind: "child-unavailable", severity: "Error", reason: step.reason, incomplete: true, text: step.text, ends: []});
+      else if (step.state === "obsolete") out.push({key: JSON.stringify(["child-obsolete", step.key]), kind: "child-obsolete", severity: "Hint", text: step.name + " Rev " + step.letter + " is obsolete.", ends: [], meta: {source: step.source || step.key, root: step.root ?? null}});
+      else out.push({key: JSON.stringify(["child-unreleased", step.key]), kind: "child-unreleased", severity: "Hint",
         text: step.state === "unreleased" ? step.name + " Rev " + step.letter + " is not released." : step.name + " uses the working design, not a revision.", ends: []});
     }
     return out;
   }
-  // One row for each cause: the kind, the product that it belongs to, and the row that it is about. What only warns has one row for each
-  // kind and product. The ID of a row is made of its findings, so a reason holds for those that were there when it was given. It is the same
-  // in the release of the product inside, and a reason that was given there counts here too, only when every revision producing it recorded one.
-  function findingRows(product, children, reports, fits, builds, ladder) {
-    const {made, base, others} = reports;
-    const built = [...made.map((r, i) => [builds[i].name, [...r.report.findings, ...(fits[i]?.findings ?? [])], r.places]), ...(base ? [["Base design", base.report.findings, base.places]] : [])];
+  const hasAnyPose = product => [...S.read(product).instances.values()].some(i => i.pose);
+  function resolveFits(product, children, reports, builds, options) {
+    const raw = options.fit, fits = Array.isArray(raw) ? raw.slice(0, builds.length) : raw ? [raw] : [];
+    let baseFit = options.baseFit ?? (Array.isArray(raw) && raw.length > builds.length ? raw[builds.length] : null);
+    // Always check Base design clearance when Base is checked and clearance is running.
+    if (reports.base && !baseFit && (fits.some(Boolean) || options.fit === undefined && hasAnyPose(product) && G.WaffleAssemblyFit)) {
+      if (fits.some(Boolean) && G.WaffleAssemblyFit) baseFit = G.WaffleAssemblyFit.clearance(product, children, {variant: null});
+    }
+    return {fits, baseFit};
+  }
+  // One row per (owner, kind, cause) over the shared WaffleFindings + WaffleWaivers.match results.
+  // Exposes all blocking finding keys (never silently truncated at 50) and returns matched waivers for the release record.
+  function findingRows(product, reports, fits, baseFit, builds, ladder) {
+    const af = AF(), wMod = W(), {made, base, others} = reports;
+    const built = [...made.map((r, i) => [builds[i].name, [...r.report.findings, ...(fits[i]?.findings ?? [])], r.places]),
+      ...(base ? [["Base design", [...base.report.findings, ...(baseFit?.findings ?? [])], base.places]] : [])];
     const extra = others.map(({name, report, places}) => [name, report.findings.filter(f => PIN.has(f.kind)), places]).filter(([, list]) => list.length);
     const hidden = ladderFindings(ladder, reports, [...built, ...extra]);
-    const lists = [...built, ...extra, ...(hidden.length ? [[null, hidden, new Map()]] : [])], builtNames = new Set(built.map(([name]) => name)), causes = new Map(), kinds = Object.keys(LABEL), rank = k => (kinds.indexOf(k) + 1 || 99);
-    for (const x of foundIn(lists)) {
-      const {f} = x, key = JSON.parse(f.key), own = f.owner ? (typeof key[2] === "object" && key[2] !== null ? key.slice(3) : key.slice(2)) : key, stops = f.kind === "child-unreleased" || f.kind === "child-obsolete" || f.severity === "Error";
-      const cause = add(causes, JSON.stringify([f.owner?.project ?? "", f.kind, stops, stops ? own[1] ?? "" : ""]), () => ({stops, kind: f.kind, owner: f.owner, list: [], at: new Map()}));
-      cause.list.push({...x, own: JSON.stringify(own)});
-      for (const [k, spot] of x.at) if (!cause.at.has(k)) cause.at.set(k, spot);
+    const lists = [...built, ...extra, ...(hidden.length ? [[null, hidden, new Map()]] : [])], builtNames = new Set(built.map(([name]) => name));
+    const unique = foundIn(lists), violations = unique.map(x => x.v).filter(Boolean);
+    const matched = wMod && violations.length ? wMod.match(product, violations) : {active: violations, waived: [], stale: []};
+    const waivedByV = new Map(matched.waived.map(x => [x.violation, x.record || x.waiver]));
+    const appliedWaivers = matched.waived.map(({violation: v, record: rec}) => ({check: v.check, key: v.key, note: rec.note || "", text: v.text, ...(rec.from && {from: rec.from})}));
+    const rank = k => { const idx = af ? af.CHECKS.findIndex(c => c.kind === k) : -1; return idx >= 0 ? idx : 99; };
+    const causes = new Map(), byKey = new Map();
+    for (const x of unique) {
+      const {f, v} = x, waiver = v ? waivedByV.get(v) : null;
+      const stops = v ? af.stopsRelease(v) : (f.kind === "child-unreleased" || f.kind === "child-obsolete" || f.severity === "Error" || f.severity === "Fatal");
+      const activeStops = stops && !waiver;
+      const keyParts = JSON.parse(f.key), own = f.owner ? (typeof keyParts[2] === "object" && keyParts[2] !== null ? keyParts.slice(3) : keyParts.slice(2)) : keyParts;
+      const causePart = stops ? String(own[1] ?? "") : "";
+      const groupKey = JSON.stringify([f.owner?.project ?? "", f.kind, stops, causePart]);
+      const cause = add(causes, groupKey, () => ({stops, kind: f.kind, owner: f.owner, causePart, list: [], activeBlocking: [], carried: null}));
+      cause.list.push({...x, waiver, stops, activeStops});
+      if (activeStops && v) { cause.activeBlocking.push(v); byKey.set(v.key, v); }
+      if (waiver?.store === "child" && !cause.carried) cause.carried = {reason: waiver.note || "", from: waiver.from || f.owner?.name || ""};
     }
-    return [...causes.values()].map(({stops, kind, owner, list, at}) => {
-      const [{f}] = list, names = lists.map(([name]) => name).filter(name => name && list.some(x => x.on.includes(name))), id = kind + "/" + J.sha256(R.canon([...new Set(list.map(x => x.own))].sort())).slice(0, 12), overridable = list.every(x => x.f.overridable);
-      const owners = [...at.values()], reasons = stops && overridable && owner && owners.length ? owners.map(spot => given(children, spot, id)) : null;
-      const reason = reasons && reasons.every(Boolean) ? reasons[0] : null;
+    const perKindCount = new Map();
+    for (const c of causes.values()) { const k = (c.owner?.project ?? "") + "|" + c.kind + "|" + c.stops; perKindCount.set(k, (perKindCount.get(k) || 0) + 1); }
+    const rows = [...causes.values()].map(c => {
+      const {stops, kind, owner, causePart, list, activeBlocking, carried} = c, [{f}] = list;
+      const multi = perKindCount.get((owner?.project ?? "") + "|" + kind + "|" + stops) > 1;
+      const baseId = (owner ? owner.project + "/" : "") + "assembly." + kind + (multi && causePart ? "/" + causePart : "");
+      const names = lists.map(([name]) => name).filter(name => name && list.some(x => x.on.includes(name)));
       const showVariants = names.length > 0 && (names.some(n => !builtNames.has(n)) || built.length > 1 && names.length < built.length);
-      return {...row((owner ? owner.project + "/" : "") + id, LABEL[kind] ?? kind, stops ? "fail" : "warn", f.text + (list.length > 1 ? " And " + (list.length - 1) + " more." : ""),
-        {overridable, ...(list.some(x => x.f.incomplete) && {incomplete: true}), items: list.slice(0, 50).map(({f}) => ({text: f.text, level: f.severity === "Error" ? "fail" : "warn", ends: f.ends})), more: Math.max(0, list.length - 50)}),
-        kind, ...(showVariants && {variants: names}), ...(owner && {owner: {project: owner.project, name: owner.name}}), ...(reason && {carried: {reason, from: owner.name}})};
+      const stillBlocks = activeBlocking.length > 0;
+      const overridable = activeBlocking.length ? activeBlocking.every(v => !v.final) : list.every(x => !x.v?.final);
+      const status = stillBlocks ? "fail" : stops ? "pass" : "warn";
+      const lead = activeBlocking[0] || list[0].v || f, shownList = stillBlocks ? list.filter(x => x.activeStops) : list;
+      const blocking_keys = activeBlocking.map(v => v.key);
+      return {...row(baseId, labelOf(kind), status, lead.text + (shownList.length > 1 ? " And " + (shownList.length - 1) + " more." : ""),
+        {overridable, ...(list.some(x => x.f.incomplete) && {incomplete: true}),
+          items: shownList.slice(0, 50).map(({f: rf, v: rv}) => ({key: rv?.key, text: (rv || rf).text, level: (rv ? af.stopsRelease(rv) : rf.severity === "Error" || rf.severity === "Fatal") ? "fail" : "warn", ends: rf.ends})),
+          more: Math.max(0, shownList.length - 50),
+          ...(blocking_keys.length ? {blocking_keys} : {})}),
+        kind, ...(showVariants && {variants: names}), ...(owner && {owner: {project: owner.project, name: owner.name}}),
+        ...(carried && !stillBlocks && {carried})};
     }).sort((a, b) => rank(a.kind) - rank(b.kind) || order(a.id, b.id));
+    return {rows, byKey, appliedWaivers};
   }
-  // The reason that the release of a product inside has for one of these rows.
-  function given(children, at, id) {
-    if (!at || at.revision === "working") return null;
-    return children.get(at.key)?.owner?.revisions?.find(r => r.id === at.revision.id)?.overrides?.find(o => o.check === id)?.reason ?? null;
-  }
-  function productRows(product, children, {builds, reads}, reports, fit, {own, unplaced, unlisted}) {
-    const {instances, mates, runs} = S.read(product), fits = Array.isArray(fit) ? fit : fit ? [fit] : [], rows = [], {made, others} = reports, ladder = Tree.ladder(product, children);
+  function productRows(product, children, {builds, reads}, reports, options, {own, unplaced, unlisted}) {
+    const {instances, mates, runs} = S.read(product), {fits, baseFit} = resolveFits(product, children, reports, builds, options);
+    const rows = [], {made, others} = reports, ladder = Tree.ladder(product, children);
     if (!instances.size) rows.push(row("boards", "Boards", "fail", "This product has no boards.", {overridable: false}));
     else builds.forEach((b, i) => { if (!reads[i].flat.model.places.size) rows.push(row("boards/" + (b.id ?? "base"), "Boards", "fail", b.name + " has no boards.", {overridable: false})); });
-    rows.push(...findingRows(product, children, reports, fits, builds, ladder));
+    const found = findingRows(product, reports, fits, baseFit, builds, ladder);
+    rows.push(...found.rows);
     for (const {name, report} of others) {
-      const wrong = report.findings.filter(f => f.severity === "Error" && !PIN.has(f.kind) && !made.some(r => r.report.findings.some(x => x.key === f.key)));
-      if (wrong.length) rows.push(row("variant-unbuilt/" + name, LABEL["variant-unbuilt"], "warn", name + " is not built. It has " + count(wrong.length, "error") + ": " + wrong[0].text, {items: wrong.slice(0, 50).map(f => ({text: f.text, level: "warn", ends: f.ends})), more: Math.max(0, wrong.length - 50)}));
+      const wrong = report.findings.filter(f => (f.severity === "Error" || f.severity === "Fatal") && !PIN.has(f.kind) && !made.some(r => r.report.findings.some(x => x.key === f.key)));
+      if (wrong.length) rows.push(row("variant-unbuilt/" + name, EXTRA_LABEL["variant-unbuilt"], "warn", name + " is not built. It has " + count(wrong.length, "error") + ": " + wrong[0].text, {items: wrong.slice(0, 50).map(f => ({text: f.text, level: "warn", ends: f.ends})), more: Math.max(0, wrong.length - 50)}));
     }
-    // What is worked on beyond the revisions used is not in this release.
-    for (const step of ladder.ahead) rows.push(row("child-ahead/" + step.project, LABEL["child-ahead"], "warn", (step.ahead ? step.name + " has changes after its last released revision." : "Whether " + step.name + " has changes after its last released revision is not known. " + step.uncompared) + " This release uses Rev " + step.letter + "."));
+    for (const step of ladder.ahead) rows.push(row("child-ahead/" + step.project, EXTRA_LABEL["child-ahead"], "warn", (step.ahead ? step.name + " has changes after its last released revision." : "Whether " + step.name + " has changes after its last released revision is not known. " + step.uncompared) + " This release uses Rev " + step.letter + "."));
     const full = (product.releases?.length ?? 0) - R.MAX_RECORDS + 1, [oldest] = product.releases ?? [];
     if (full > 0) rows.push(row("records", "Release records", "warn", "A project keeps " + R.MAX_RECORDS + " releases. This one takes the place of " + oldest.name + " of " + String(oldest.date).slice(0, 10) + "."));
-    // Nobody can make a cable that is not told in full. One that is bought ready has its number for that.
     const cables = cablesOf(reads), unsaid = cables.flatMap(({row}) => { const lost = Sheet.lacks(row), bought = row.supply === "ready"; return lost.length ? [{text: row.name + ": " + lost.join(", ") + (lost.length > 1 ? " are" : " is") + " not known.", level: bought ? "warn" : "fail"}] : bought && !row.bought?.mpn ? [{text: row.name + " is bought ready and has no part number.", level: "warn"}] : []; });
-    // One number buys one kind of cable.
     const numbers = new Map();
     for (const {row} of cables) if (row.supply === "ready" && row.bought?.mpn && !Sheet.lacks(row).length) add(numbers, JSON.stringify([row.bought.mpn, row.bought.manufacturer ?? ""]), () => []).push(row);
     for (const [first, ...rest] of numbers.values()) { const other = rest.filter(r => !Sheet.alike(first, r)); if (other.length) unsaid.push({text: first.bought.mpn + " is the part number of " + [first, ...other].map(r => r.name).join(" and ") + ", which differ in length or wiring.", level: "fail"}); }
-    if (unsaid.length) rows.push(row("cable-data", LABEL["cable-data"], unsaid.some(i => i.level === "fail") ? "fail" : "warn", unsaid[0].text + (unsaid.length > 1 ? " And " + (unsaid.length - 1) + " more." : ""), {items: unsaid}));
+    if (unsaid.length) rows.push(row("cable-data", EXTRA_LABEL["cable-data"], unsaid.some(i => i.level === "fail") ? "fail" : "warn", unsaid[0].text + (unsaid.length > 1 ? " And " + (unsaid.length - 1) + " more." : ""), {items: unsaid}));
     if (!mates.size && !runs.size) rows.push(row("connections", "Connections", "skip", "This product has no connections, so none were checked."));
     else if (made.every(({report: r}) => r.complete && !r.findings.some(f => f.severity !== "Hint"))) rows.push(row("connections", "Connections", "pass", count(Math.max(...made.map(({report: r}) => r.rows.length + r.wires.filter(w => w.state !== "unused").length)), "wire") + " checked" + (made.length > 1 ? " in each variant" : "") + "."));
-    if (builds.some((_, i) => !fits[i])) rows.push(row("fit", "Positions and clearance", "skip", "Not checked" + (fits.some(Boolean) ? " in " + builds.filter((_, i) => !fits[i]).map(b => b.name).join(", ") : "") + "."));
-    else if (fits.every(f => !f.findings.length)) rows.push(row("fit", "Positions and clearance", "pass", "No board touches or comes too near another."));
+    const allFits = [...fits, ...(baseFit ? [baseFit] : [])].filter(Boolean);
+    const fitDiags = allFits.flatMap(f => f.diagnostics || []);
+    const zeroPose = allFits.some(f => f.notChecked?.includes("placement and clearance"));
+    if (fitDiags.length) rows.push(row("fit-unassessed", "Positions and clearance", "warn", fitDiags[0].text + (fitDiags.length > 1 ? " And " + (fitDiags.length - 1) + " more." : ""), {incomplete: true, items: fitDiags.slice(0, 50).map(d => ({text: d.text, level: "warn", ends: d.ends || []})), more: Math.max(0, fitDiags.length - 50)}));
+    else if (builds.some((_, i) => !fits[i]) || zeroPose) rows.push(row("fit", "Positions and clearance", zeroPose ? "warn" : "skip", "Not checked" + (fits.some(Boolean) && !zeroPose ? " in " + builds.filter((_, i) => !fits[i]).map(b => b.name).join(", ") : "") + "."));
+    else if (allFits.every(f => !f.findings.length)) rows.push(row("fit", "Positions and clearance", "pass", "No board touches or comes too near another."));
     if (own) rows.push(row("own-parts", "Parts of the product project", "warn", count(own, "part") + " in this project's own documents " + (own === 1 ? "is" : "are") + " on no installed board and not included."));
     if (unplaced.length) rows.push(row("unplaced-parts", "Parts on no board", "warn", refsOf(unplaced) + "In the schematic but on no board, and not included."));
     if (unlisted.length) rows.push(row("unlisted-parts", "Parts not in the schematic", "warn", refsOf(unlisted) + UNLISTED, {incomplete: true}));
-    return rows;
+    return {rows, byKey: found.byKey, appliedWaivers: found.appliedWaivers};
   }
   // What a bare board is made from.
   const BOARD_DATA = new Set(["gerber", "ipc2581", "odb"]);
@@ -376,7 +411,8 @@ globalThis.WaffleAssemblyRelease = (() => {
   // How far the checks and the release are the same.
   function checked(product, children, options) {
     const now = taken(product, children), chosen = jobsOf(now.product, now.children, options.build, options), reports = reportsOf(now.product, now.children, chosen.builds), amount = counted(now.product, chosen);
-    return {...now, chosen, reports, amount, rows: [...takeRows(now.takes), ...productRows(now.product, now.children, chosen, reports, options.fit, amount)]};
+    const prod = productRows(now.product, now.children, chosen, reports, options, amount);
+    return {...now, chosen, reports, amount, rows: [...takeRows(now.takes), ...prod.rows], byKey: prod.byKey, appliedWaivers: prod.appliedWaivers};
   }
   function gate(product, children, options) {
     const {chosen, rows} = checked(product, children, options);
@@ -457,8 +493,12 @@ globalThis.WaffleAssemblyRelease = (() => {
     }
     return out;
   }
+  function isReleasedRevision(product) {
+    const entry = Store.find(product, product.revision?.id);
+    return !!entry && (entry.status === "released" || entry.status === "obsolete");
+  }
   function release(product, children, options, tell) {
-    const notes = String(options.notes ?? "").slice(0, 4000), date = dateOf(options.date), now = checked(product, children, {...options, release: true}), {chosen, reports, amount, rows, takes} = now, {jobs, builds, reads} = chosen;
+    const notes = String(options.notes ?? "").slice(0, 4000), date = dateOf(options.date), now = checked(product, children, {...options, release: true}), {chosen, reports, amount, rows, takes, byKey, appliedWaivers} = now, {jobs, builds, reads} = chosen;
     const given = (options.overrides || []).filter(o => typeof o?.reason === "string" && o.reason.trim()).map(o => ({check: o.check, reason: o.reason.trim().slice(0, 500)}));
     const reasons = () => [...given, ...rows.filter(r => r.carried && !given.some(o => o.check === r.id)).map(r => ({check: r.id, ...r.carried}))];
     const stop = () => { const blocked = R.blocking(rows, reasons()); if (blocked.length) throw Object.assign(Error("Not released. " + R.blockingMessage(blocked)), {gates: rows}); };
@@ -469,15 +509,43 @@ globalThis.WaffleAssemblyRelease = (() => {
     const makers = jobs.map((job, i) => { step(i, job.folder + ": checks"); const {rows: own, make} = childRows(job, options); rows.push(...own); return make; });
     stop();
 
-    // A reason for a check that did not fail covers nothing, so the record does not have it.
-    const failed = new Map(rows.filter(r => r.status === "fail").map(r => [r.id, r])), overrides = reasons().filter(o => failed.has(o.check)), gates = rows.map(({id, label, status, summary}) => ({id, label, status, summary}));
-    const frozen = options.frozen ?? (options.freeze ? freeze(product, takes, {...options.freeze, date}) : null), pin = frozen && {letter: frozen.entry.letter, root: frozen.packed.root}, open = Store.find(product, product.revision?.id), revision = pin?.letter ?? R.revisionOf(product, {}, options);
+    // Reasons for waivable assembly findings become waivers: on a draft copy BEFORE freeze() and designHash,
+    // or only in record.waivers on an already-released (read-only) revision.
+    const failed = new Map(rows.filter(r => r.status === "fail").map(r => [r.id, r]));
+    const releaseWaivers = new Map(appliedWaivers.map(w => [w.key + "\0" + (w.from || ""), w]));
+    const draftProduct = !isReleasedRevision(product) ? {...now.product, ...(now.product.waivers ? {waivers: JSON.parse(JSON.stringify(now.product.waivers))} : {})} : now.product;
+    const waivedRows = new Set(), wMod = W();
+    let draftWaiversChanged = false;
+    const acceptFinding = (v, reason) => {
+      if (!v || v.final) return false;
+      if (!isReleasedRevision(product) && wMod && v.places?.length && v.places.every(p => wMod.placed(draftProduct, p))) {
+        wMod.waive(draftProduct, v, {note: reason, date: date.toISOString()});
+        draftWaiversChanged = true;
+      }
+      releaseWaivers.set(v.key + "\0", {check: v.check, key: v.key, note: reason, text: v.text});
+      return true;
+    };
+    const nonFindingOverrides = [];
+    for (const o of reasons()) {
+      const directV = byKey.get(o.check);
+      if (directV) { acceptFinding(directV, o.reason); continue; }
+      const r = failed.get(o.check);
+      if (!r) continue;
+      if (r.blocking_keys?.length) {
+        waivedRows.add(r.id);
+        for (const k of r.blocking_keys) acceptFinding(byKey.get(k), o.reason);
+      } else nonFindingOverrides.push(o);
+    }
+    const overrides = nonFindingOverrides, waivers = [...releaseWaivers.values()];
+    const gates = rows.map(({id, label, status, summary}) => ({id, label, status, summary}));
+    const targetProduct = draftWaiversChanged ? draftProduct : now.product;
+    const frozen = options.frozen ?? (options.freeze ? freeze(targetProduct, takes, {...options.freeze, date}) : null), pin = frozen && {letter: frozen.entry.letter, root: frozen.packed.root}, open = Store.find(product, product.revision?.id), revision = pin?.letter ?? R.revisionOf(product, {}, options);
     const name = freeName(R.packageName(product, {}, {date, revision}), new Set((options.taken || []).map(nameKey))), files = [], packages = [], releases = new Map(), listed = [];
     let tool;
     jobs.forEach((job, i) => {
       const at = jobs.length + i;
       step(at, job.folder);
-      const out = boardFiles(job, makers[i], {name, options: {date, overrides: overrides.filter(o => failed.get(o.check).job === job.key).map(o => ({check: o.check.slice(job.key.length + 1), reason: o.reason}))}}, e => step(at, job.folder + ": " + e.label));
+      const out = boardFiles(job, makers[i], {name, options: {date, overrides: overrides.filter(o => failed.get(o.check)?.job === job.key).map(o => ({check: o.check.slice(job.key.length + 1), reason: o.reason}))}}, e => step(at, job.folder + ": " + e.label));
       ({tool} = out);
       said.push(...out.said); files.push(...out.files); listed.push(...out.listed); packages.push(...out.packages);
       releases.set(job.key, out.own);
@@ -485,16 +553,16 @@ globalThis.WaffleAssemblyRelease = (() => {
     const build = Build.record(reads, builds, {reports: reports.made.map(r => r.report), root: pin ?? (open?.root ? {letter: open.letter, root: open.root} : null), orders: jobs.map(j => ({project: j.project, name: j.name, letter: j.revision.letter, root: j.revision.root,
       pcb: {id: j.pcb, name: j.design.documents.find(d => d.id === j.pcb).name}, variant: j.fabrication ? {id: j.fabrication, name: A.variants.find(j.design, {id: j.fabrication}).name} : null, quantity: j.quantity, release: releases.get(j.key)}))});
     const ok = packages.every(p => p.ok), own = ([path, data]) => { const bytes = J.utf8(data); files.push({name: name + "/" + path, data: bytes}); return {path, bytes: bytes.length, sha256: J.sha256(bytes), stable: R.stableHash(bytes)}; };
-    const mine = productFiles(now.product, now, {revision, date}).map(own);
+    const mine = productFiles(targetProduct, now, {revision, date}).map(own);
     mine.push(own(["assembly.json", JSON.stringify({format: "waffle-assembly-release-1", name, product: {id: product.id, name: product.name}, revision, date: date.toISOString(), ok, tool: {name: "Waffle", version: tool}, notes, about: said,
-      build, jobs: jobs.map(j => ({...shown(j), release: releases.get(j.key)})), gates, overrides, files: [...listed, ...mine.map(({stable, ...f}) => f)]}, null, 2) + "\n"]));
+      build, jobs: jobs.map(j => ({...shown(j), release: releases.get(j.key)})), gates, overrides, waivers, files: [...listed, ...mine.map(({stable, ...f}) => f)]}, null, 2) + "\n"]));
     packages.push({variant: "Product", variantId: "", name, ok: true, files: mine, archive: null, bom: boughtOf(reads)});
-    const designHash = R.designHash(now.product);
+    const designHash = R.designHash(targetProduct);
     const record = {id: "r" + J.sha256(R.canon([name, date.toISOString(), designHash, packages.map(p => p.files.map(f => f.sha256))])).slice(0, 12), name, date: date.toISOString(), revision, job: "Assembly", from: null,
-      package: {mode: "folder"}, tool, git: null, designHash, notes, overrides, gates: gates.map(({label, ...g}) => g), ok, packages, build};
-    // What a board passed is in the record of this release, not in that of the revision.
-    const boards = new Set(rows.filter(r => r.job && r.status !== "fail").map(r => r.id)), passed = {checks: gates.filter(g => !boards.has(g.id)), overrides, outputs: name, release: record.id};
-    return {name, ok, complete: !rows.some(r => r.incomplete), files, record, notes: said, edit: {pins: takes.map(({source}) => ["assembly." + source, now.product["assembly." + source]]), frozen, passed, record}};
+      package: {mode: "folder"}, tool, git: null, designHash, notes, overrides, waivers, gates: gates.map(({label, ...g}) => g), ok, packages, build};
+    const boards = new Set(rows.filter(r => r.job && r.status !== "fail").map(r => r.id)), passed = {checks: gates.filter(g => !boards.has(g.id)), overrides, waivers, outputs: name, release: record.id};
+    return {name, ok, complete: !rows.some(r => r.incomplete), files, record, notes: said,
+      edit: {pins: takes.map(({source}) => ["assembly." + source, targetProduct["assembly." + source]]), ...(draftWaiversChanged && {waivers: targetProduct.waivers}), frozen, passed, record}};
   }
   // The parts of the leads and the flat cables, and the loose parts, in the form in which a release keeps its bill of materials.
   function boughtOf(reads) {
@@ -510,14 +578,15 @@ globalThis.WaffleAssemblyRelease = (() => {
     await write(files);
     return apply(edit);
   }
-  // The rows of the product that take a revision up, its new revision, and the record. On a released revision there is only the record,
+  // The rows of the product that take a revision up, its draft waivers, its new revision, and the record. On a released revision there is only the record,
   // which is no part of its design (WaffleRevisionRecord.allow).
-  function apply(product, {pins, frozen, passed, record}) {
+  function apply(product, {pins, waivers, frozen, passed, record}) {
     for (const [key, row] of pins) product[key] = row;
+    if (waivers !== undefined) product.waivers = waivers;
     if (frozen) Store.applyFreeze(product, frozen, passed);
     R.add(product, record);
-    return {keys: [...pins.map(([key]) => key), ...(frozen ? ["revision", "revisions", "revisionStore"] : []), "releases"]};
+    return {keys: [...pins.map(([key]) => key), ...(waivers !== undefined ? ["waivers"] : []), ...(frozen ? ["revision", "revisions", "revisionStore"] : []), "releases"]};
   }
-  return Object.freeze({LABEL, builds: buildsOf, quantities, plan, tables, gate, models, taken, freeze, release, finish, apply});
+  return Object.freeze({builds: buildsOf, quantities, plan, tables, gate, models, taken, freeze, release, finish, apply});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAssemblyRelease;

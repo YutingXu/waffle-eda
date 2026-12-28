@@ -409,7 +409,7 @@ globalThis.WaffleRelease = (() => {
   // Failed checks that no override (with a reason) covers.
   function blocking(checks, overrides = []) {
     const ok = new Set(overrides.filter(o => o && str(o.check) && str(o.reason) && o.reason.trim()).map(o => o.check));
-    return checks.filter(c => c.status === "fail" && (c.overridable === false || !ok.has(c.id)));
+    return checks.filter(c => c.status === "fail" && (c.overridable === false || !(ok.has(c.id) || (c.blocking_keys?.length && c.blocking_keys.every(k => ok.has(k))))));
   }
 
   function blockingMessage(blocked) {
@@ -508,7 +508,15 @@ globalThis.WaffleRelease = (() => {
       L.push("- " + (g.status === "pass" ? "[x]" : g.status === "skip" ? "[-]" : "[ ]") + " **" + esc(g.label) + "**: " + esc(g.summary) + (o ? " *Overridden: " + esc(o.reason) + "*" : ""));
     }
     L.push("");
-    if (m.waivers.length) { L.push("## DRC waivers", ""); for (const w of m.waivers) L.push("- " + esc(w.board) + ": " + esc(w.rule || "rule") + (w.note ? ": " + esc(w.note) : "")); L.push(""); }
+    if (m.waivers?.length) {
+      const assembly = m.waivers.some(w => !w.board && w.check);
+      L.push(assembly ? "## Waivers" : "## DRC waivers", "");
+      for (const w of m.waivers) {
+        if (assembly) L.push("- " + esc(w.check) + ": " + esc(w.text || w.key) + (w.note ? " — " + esc(w.note) : "") + (w.from ? " (" + esc(w.from) + ")" : ""));
+        else L.push("- " + esc(w.board) + ": " + esc(w.rule || "rule") + (w.note ? ": " + esc(w.note) : ""));
+      }
+      L.push("");
+    }
     L.push("## Outputs", "", "| Output | Status | Summary |", "|---|---|---|");
     for (const o of m.outputs) {
       const label = o.variant ? o.label + " (" + o.variant.name + ")" : o.label;

@@ -67,7 +67,8 @@ EDITS = {"add_board": (("name", "project", "revision"), ("board", "variant")), "
          "connect": (("from", "to"), ("id", "name", "pins", "harness")), "copy_pairing": (("id", "copies"), ()),
          "update_revision": (("id", "revision"), ("instances",)), "place": (("id", "pose"), ()), "seat": (("id", "connection"), ("height",)), "publish": (("name",), ("id", "on", "contacts", "interface")),
          "connect_cable": ((), ("id", "name", "like", "cable", "plugs")), "set_cable": (("id", "cable"), ()), "set_connector": (("connector",), ("kind", "entry", "contact_side", "first", "source")),
-         "accept_wiring": (("id", "wiring"), ("in",)), "add_part": (("name", "part"), ("quantity", "installed")), "choose": (("id", "in"), (*CHOICE, "clear"))}
+         "accept_wiring": (("id", "wiring"), ("in",)), "add_part": (("name", "part"), ("quantity", "installed")), "choose": (("id", "in"), (*CHOICE, "clear")),
+         "set_clearance": (("gap",), ("severity", "name"))}
 MM = {"type": "number", "exclusiveMinimum": 0, "maximum": 1000}
 FACTS = {"entry": {"enum": ["up", "left", "right", None]}, "contact_side": {"enum": ["board", "away", "left", "right", "both", None]}}
 CABLE = {"type": ["string", "object"], "minLength": 1, "maxLength": 160, "additionalProperties": False, "description": "connect_cable: a cable of this product by ID or name, or a new one. set_cable: the fields to change; null takes one away.", "properties": {
@@ -98,7 +99,8 @@ publish {name, on: [installed board, interface], contacts?: [{name, of?: contact
 connect_cable {cable?: name or the fields below, plugs: [{on: [board, interface], end?: number, turned?, behind?, contacts?}], name?, id?, like?: the cable to repeat}; accept_wiring {id, wiring: of section cables, in?};
 set_cable {id, cable: {kind: ribbon|ffc, name, ways, pitch, supply: parts|drawing|ready, ends: [{along: mm, face: front|back, stripe: first|last, clamp, part}], ribbon: {thickness, radius, mpn}, bought: {mpn}, tolerance: [shorter, longer], note}};
 set_connector {connector: [board, interface], kind?, entry?: up|left|right, contact_side?: board|away|left|right|both, first?: pad, source?: where it was read};
-add_part {name, part: {comment, mpn, manufacturer}, quantity?, installed?}; choose {id, in: variant of this product or null for the base design, installed?, variant?, revision?, cable?, harness?, quantity?, part?, clear?: [these names, to be as in the base design]}"""
+add_part {name, part: {comment, mpn, manufacturer}, quantity?, installed?}; choose {id, in: variant of this product or null for the base design, installed?, variant?, revision?, cable?, harness?, quantity?, part?, clear?: [these names, to be as in the base design]};
+set_clearance {gap: mm >= 0, severity?: fatal|error|warning|hint|off, name?}"""
 
 
 def entry_schema():
@@ -137,7 +139,9 @@ def entry_schema():
         "entry": dict(FACTS["entry"], description="Where the plug or cable goes in, seen on the side the part is on, from pad 1 to the last pad."),
         "contact_side": dict(FACTS["contact_side"], description="FFC: where the contacts of the connector are. board: towards the board (bottom contact)."),
         "first": {"type": ["string", "null"], "maxLength": 160, "description": "The pad that contact 1 comes to."}, "source": S(1024, minLength=1, description="Where this was read, such as a datasheet page."),
-        "wiring": S(64, minLength=1, description="accept_wiring: the wiring of this cable in assembly_report section cables.")}}
+        "wiring": S(64, minLength=1, description="accept_wiring: the wiring of this cable in assembly_report section cables."),
+        "gap": {"type": "number", "minimum": 0, "maximum": 1000000, "description": "set_clearance: minimum clearance between boards in mm."},
+        "severity": {"enum": ["fatal", "error", "warning", "hint", "off"], "description": "set_clearance: severity of boards-close findings (off suppresses boards-close but never boards-collide)."}}}
 
 
 def tools(T, edit, page, allow_write=True):
@@ -154,8 +158,7 @@ def tools(T, edit, page, allow_write=True):
                    **{"try": {"type": "object", "additionalProperties": False, "required": ["id"], **AU.needs("revision", "variant", only=True), "properties": {
                        "id": dict(NAME, description="A board source or an installed board."), "revision": REVISION, "variant": CHILD_VARIANT}}},
                    why={"type": "array", "items": NAME, "minItems": 1, "maxItems": 2, "description": "[board or connection, designator]; the designator may be left out."},
-                   compare={"type": "array", "items": NAME, "minItems": 2, "maxItems": 2, "description": "Two releases of this product by name, the older first."}, build=BUILD,
-                   gap={"type": "number", "minimum": 0, "maximum": 1000, "description": "clearance: least distance in mm (default 1)."}, **page), [], "read"))
+                   compare={"type": "array", "items": NAME, "minItems": 2, "maxItems": 2, "description": "Two releases of this product by name, the older first."}, build=BUILD, **page), [], "read"))
     T.append(("edit_assembly", "Change which boards of other Waffle projects this product is made of and how they connect. Edits run in order, all or none, and take IDs or names of "
               "assembly_report. remove also takes away what depends on the row; connect with id replaces a connection; seat works out a position from the contacts of a connection; "
               "publish with on lets products that contain this one connect to a contact of it, and with id and contacts keeps contacts here for a board released without them. "
@@ -468,8 +471,9 @@ def assembly_report(au, a):
     args = {("attempt" if k == "try" else k): v for k, v in a.items()}
     args["odbEnabled"] = "odb" in au.butter_enabled
     section = a.get("section")
-    read_children(au, models={"modules": FIT, "variant": a.get("variant")} if section == "clearance" else None, work=section == "before_release", **({"attempt": a["try"]} if "try" in a else {}))
-    modules = release_engine(au) if section in ("quantities", "outputs") else FIT if section == "clearance" else RECORDS if section == "releases" or "compare" in a else ENGINE
+    need_space = section in (None, "findings", "clearance") and "try" not in a and "why" not in a and "trace" not in a
+    read_children(au, models={"modules": FIT, "variant": a.get("variant")} if need_space else None, work=section == "before_release", **({"attempt": a["try"]} if "try" in a else {}))
+    modules = release_engine(au) if section in ("quantities", "outputs") else FIT if need_space else RECORDS if section == "releases" or "compare" in a else ENGINE
     return dict(au.js("assembly_report", args, modules=modules)[0], file_revision=au.server.digest)
 
 

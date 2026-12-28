@@ -19,7 +19,7 @@ OMIT = {"engine-core.js", "shared/pdf-fonts/vendor/dejavu-sans.js", "shared/pdf-
 FRAMEWORK = ("translator-table.js", "shell/project-io-staging/translator-registry.js", "translator-worker-modules.js", "packages/translator-worker/translators.js")
 ADAPTERS = ("packages/translator-worker/translator-provenance.js", "packages/translator-worker/translator-adapters.js", "packages/translator-worker/translator-exports.js", "packages/translator-worker/translator-manufacturing.js")
 # What the worker of the Assembly tab loads: with the first call, and with the first that needs it (assembly-jobs.js needs).
-ASSEMBLY = {"assembly-jobs": ("findings", "assembly-jobs"), "assembly-fit": ("assembly-fit", "mcad-step", "panel"),
+ASSEMBLY = {"assembly-jobs": ("findings", "waivers", "assembly-findings", "assembly-jobs"), "assembly-fit": ("assembly-fit", "mcad-step", "panel"),
             "assembly-release": ("assembly-release", "calculations", "assembly-fit", "mcad-step", "odb")}
 NATIVE_OPEN = (".waffle", ".wpcb", ".wsch", ".wlib", ".wdraw", ".wpanel")
 CAM_OPEN = (

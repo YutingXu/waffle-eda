@@ -19,14 +19,16 @@
 globalThis.WaffleAssemblyFit = (() => {
   const G = globalThis, S = G.WaffleAssembly, C = G.WaffleCollision3D, Way = G.WaffleCableRoute, Land = G.WaffleResolvedLand, {EPS, dot, sub, inset, bvhDepthAlong} = G.WaffleMeshDistance;
   const {point, direction, bounds} = G.WaffleGeometry.affine3D, {eulerPlacement} = G.WaffleSTEP;
-  const GAP = 1, FACES = ["Top", "Bottom"];
+  const FACES = ["Top", "Bottom"], SEV_TITLE = {fatal: "Fatal", error: "Error", warning: "Warning", hint: "Hint"};
+  const ruleOf = p => G.WaffleProjectRules?.betweenBoards ? G.WaffleProjectRules.betweenBoards(p) : G.WaffleAssemblyRows.clearance(p);
   const fail = message => { throw Error(message); };
   const add = (map, key, make) => { let value = map.get(key); if (value === undefined) map.set(key, value = make()); return value; };
   const order = (a, b) => a < b ? -1 : a > b ? 1 : 0, round = (v, digits) => Math.round(v * 10 ** digits) / 10 ** digits + 0, mm = v => round(v, 3) + " mm";
   const some = (list, limit = 6) => list.slice(0, limit).join(", ") + (list.length > limit ? " and " + (list.length - limit) + " more" : "");
   const count = (n, one, many) => n + " " + (n === 1 ? one : many);
   const boardOf = s => s.project.documents.find(d => d.id === s.board), defsOf = project => new Map(project.library.map(d => [d.id, d]));
-  const finding = (kind, severity, ids, text, ends, more) => ({key: JSON.stringify([kind, ...ids]), kind, severity, overridable: true, text, ends, ...more});
+  const finding = (kind, severity, ids, text, ends, more) => ({key: JSON.stringify([kind, ...ids]), kind, severity, text, ends, ...more});
+  const unassessed = (reason, text, ends = []) => ({code: "unassessed", domain: "assembly", reason, text, ends});
 
   // ------------------------------------------------------------------ positions
   // The height of the outer copper of a board: (side, at) -> z. The places of a flexible board have their own.
@@ -61,14 +63,14 @@ globalThis.WaffleAssemblyFit = (() => {
     function named(id, {instance, contact: wanted}, own) {
       const c = contact(instance, wanted), s = at.get(instance);
       if (c.pads) return datumOf(view, s, c.pads);
-      if (c.found !== "unread") say([id, wanted], nameOf(id) + " has no position. " + (own ? "Its own contact it is placed by" : "The contact of " + nameOf(instance) + " it stands on") + " is gone or is not one place on the board.", [c.end], {reason: "contact"});
+      if (c.found !== "unread") say([id, wanted], nameOf(id) + " has no position. " + (own ? "Its own contact it is placed by" : "The contact of " + nameOf(instance) + " it stands on") + " is gone or is not one place on the board.", [c.end], {reason: "contact", meta: {instances: [id]}});
     }
     function place(id, root = null, chain = []) {
       const pose = row(id)?.pose, up = row(id)?.up ?? null, loop = chain.indexOf(id), key = root + " " + id;
       if (id === root) return IDENTITY;
       if (loop >= 0) {
         const round = chain.slice(loop).filter(i => row(i).pose?.on).sort(order);
-        say(round, round.map(nameOf).join(", ") + (round.length > 1 ? " stand on each other in a circle, so none of them has a position." : " stands on itself, so it has no position."), round.map(instance => ({instance})), {reason: "circle"});
+        say(round, round.map(nameOf).join(", ") + (round.length > 1 ? " stand on each other in a circle, so none of them has a position." : " stands on itself, so it has no position."), round.map(instance => ({instance})), {reason: "circle", meta: {instances: round}});
         return undefined;
       }
       if (done.has(key) || !pose || !at.has(id) && !modules.has(id)) return done.get(key);
@@ -306,20 +308,21 @@ globalThis.WaffleAssemblyFit = (() => {
   // Every flat cable: [{run, cable, stock, plugs, spans, proposals?}], and findings. A span is the cable from one plug to the next:
   // {from, to, needs, has: its length as made | null, spare, creases, way, drawn} or {from, to, reason: why its way is not known}.
   function cablesOf(stage, propose) {
-    const {view} = stage, findings = [], nameOf = p => view.nameOf(p.instance) + " " + (p.ref ?? "");
+    const {view} = stage, findings = [], diagnostics = [], nameOf = p => view.nameOf(p.instance) + " " + (p.ref ?? "");
     const rows = !view.runs.size ? [] : S.cables(view.flat.product, view.flat.children).map(({run, cable, plugs}) => {
       const stock = stockOf(cable), on = plugs.filter(p => p.plug), at = (p, frame) => { const end = endAt(stage, cable.kind, p, frame); return end && {...end, instance: p.instance}; };
       const lacks = p => p.reason ? p.reason === "face" ? "face" : "wires" : p.end.clamp && p !== plugs[0] && p !== plugs.at(-1) ? "clamp" : !stage.matrices.has(p.instance) ? "position" : p.lacks ?? null;
-      const say = (kind, severity, p, q, reason, text, values) => findings.push(finding(kind, severity, [run.id, p.id, q.id, reason], text, [p, q].map(x => ({instance: x.instance, interface: x.interface, ...(x.part && {object: x.part, ref: x.ref})})), {reason, ...(values && {values})}));
+      const plugEnds = (p, q) => [p, q].map(x => ({instance: x.instance, interface: x.interface, ...(x.part && {object: x.part, ref: x.ref})}));
+      const say = (kind, severity, p, q, reason, text, values) => findings.push(finding(kind, severity, [run.id, p.id, q.id, reason], text, plugEnds(p, q), {reason, ...(values && {values}), meta: {run: run.id, instances: [p.instance, q.instance].filter(Boolean)}}));
       const spans = on.slice(1).map((q, i) => {
         const p = on[i], out = {from: p.id, to: q.id}, ends = " between " + nameOf(p) + " and " + nameOf(q), has = p.end.along === undefined || q.end.along === undefined ? null : q.end.along - p.end.along, why = lacks(p) ?? lacks(q);
-        if (why) { say("fit-unchecked", "Hint", p, q, "cable", "The way and the length of " + run.name + ends + " are not checked, because " + UNKNOWN[why] + "."); return {...out, has, reason: why}; }
+        if (why) { diagnostics.push(unassessed("cable", "The way and the length of " + run.name + ends + " are not checked, because " + UNKNOWN[why] + ".", plugEnds(p, q))); return {...out, has, reason: why}; }
         const [a, b] = [at(p), at(q)], way = between(stage, a, b, stock);
         if (!way) {
           // No way is worked out, but no cable is shorter than the straight line.
           const least = round(straightOf(a, b), 1), angle = Way.lies(a, b, stock) === null, short = has !== null && has < least - EPS;
           if (short) say("cable-length", "Error", p, q, "short", run.name + " is too short" + ends + ". It is " + mm(has) + " long, and the ends are " + least + " mm apart in a straight line.", [has, least]);
-          if (angle) say("fit-unchecked", "Hint", p, q, "cable", "The way of " + run.name + ends + " is not worked out for boards at this angle to each other" + (short ? "." : ", so its length is not checked."));
+          if (angle) diagnostics.push(unassessed("cable", "The way of " + run.name + ends + " is not worked out for boards at this angle to each other" + (short ? "." : ", so its length is not checked."), plugEnds(p, q)));
           else say("cable-route", "Warning", p, q, "twist", run.name + " must be twisted" + ends + ". Turn a socket or a board, or plug it the other way round.");
           return {...out, has, reason: angle ? "angle" : "twist"};
         }
@@ -333,7 +336,7 @@ globalThis.WaffleAssemblyFit = (() => {
       });
       return {run, cable, stock, plugs, spans, ...(propose && {proposals: proposalsOf(stage, cable, on, at, stock)})};
     });
-    return {rows, findings};
+    return {rows, findings, diagnostics};
   }
   // The faces that give the shortest cable of those that keep out of the boards they are plugged into: [{faces: {<end>: face}, needs: [of each span], creases,
   // along: {<end>: proposed}, free: false when all of them go through one}]. For an FFC
@@ -356,9 +359,9 @@ globalThis.WaffleAssemblyFit = (() => {
   const toldOf = ({run, cable, stock: {width, thickness, radius, assumed}, spans, proposals}) => ({run: run.id, cable: cable.id, width, thickness, radius, assumed, spans: spans.map(({way, drawn, up, ...s}) => s), ...(proposals !== undefined && {proposals})});
   function cables(product, children, {variant, propose = false, modelMesh} = {}) {
     const view = open(product, children, {variant});
-    if (!view.runs.size) return {cables: [], findings: []};
-    const {rows, findings} = cablesOf(stageOf(view, modelMesh), propose);
-    return {cables: rows.map(toldOf), findings: S.folded(view, findings, false)};
+    if (!view.runs.size) return {cables: [], findings: [], diagnostics: []};
+    const {rows, findings, diagnostics} = cablesOf(stageOf(view, modelMesh), propose);
+    return {cables: rows.map(toldOf), findings: S.folded(view, findings, false), diagnostics};
   }
   // The cables as parts of a WaffleSTEP model, for the 3D view and a product file: parts have the ID and the name of the run, and one
   // ownerPlacement, so that a STEP file has one product for each installed cable. A span whose way is not known is not drawn.
@@ -396,7 +399,7 @@ globalThis.WaffleAssemblyFit = (() => {
       if (found?.depth !== undefined && !(worst.get(key)?.depth >= found.depth)) worst.set(key, {...found, other, solid, run: strip.run});
     });
     for (const {depth, at, other, solid, run} of worst.values()) out.push(finding("cable-route", "Warning", [run.id, solid], run.name + " goes through " + view.nameOf(other.instance) + " (" + other.called + ") as it is drawn" + (round(depth, 3) > 0 ? ", by at least " + mm(depth) : "") + ".",
-      [{instance: other.instance, project: view.at.get(other.instance).owner.id, pcb: view.at.get(other.instance).board, ...(other.ref === undefined ? {part: other.id} : {object: other.id, ref: other.ref})}], {reason: "through", at, values: [depth], run: run.id}));
+      [{instance: other.instance, project: view.at.get(other.instance).owner.id, pcb: view.at.get(other.instance).board, ...(other.ref === undefined ? {part: other.id} : {object: other.id, ref: other.ref})}], {reason: "through", at, values: [depth], run: run.id, meta: {run: run.id, instances: [other.instance]}}));
     return out;
   }
   // The boards of a product where they stand: {view, matrices, findings, boards: Map(selection -> its solids), list: every solid}
@@ -408,53 +411,46 @@ globalThis.WaffleAssemblyFit = (() => {
     }
     return {view, matrices, findings, boards, list};
   }
-  // complete: every row, board and contact of a direct connection was read, every board has a position, and every part has a body or
-  //   at least a height.
-  // findings: those of poses, contact-apart, boards-collide and boards-close with at: the place in the product, and fit-unchecked with a
-  //   reason of UNCHECKED. In the order of a report's, what was not looked at at all before what is only less exact.
-  // mates: [{mate, height: [least, most] | null, compression: at least | null}], the direct connections whose boards both stand: how
-  //   far apart their lands are, and how far a part with a contact goes into what it touches, square to the lands. A part whose
-  //   height is not known tells nothing of that.
-  // simplified: [{source, variant, object, ref, reason}], the parts that take part with less than their own body, or without one.
-  // cables: as cables() tells them, with proposals when propose is true.
-  // modelMesh: as WaffleCollision3D.bodies takes it, for STEP models a project only refers to.
-  const UNCHECKED = ["position", "contact", "cable", "model", "size", "flexible", "estimate"];
-  function clearance(product, children, {variant, gap = GAP, modelMesh, propose = false} = {}) {
-    if (!Number.isFinite(gap) || gap < 0) fail("Give the clearance between boards in mm, 0 or more.");
+  const UNCHECKED = ["size", "flexible", "estimate"];
+  const boxDigest = box => (box || []).map(v => round(v, 2));
+  function clearance(product, children, {variant, modelMesh, propose = false} = {}) {
     const view = open(product, children, {variant}), {instances, at, nameOf} = view, stage = stageOf(view, modelMesh), {matrices, findings, boards, list} = stage, simplified = [], flat = cablesOf(stage, propose);
+    const diagnostics = [...flat.diagnostics], notes = [], notChecked = [];
+    const rules = new Map(), clearanceFor = p => add(rules, p, () => ruleOf(p)), topRule = clearanceFor(view.flat.product);
+    const activeGaps = [view.flat.product, ...[...view.modules.values()].map(m => m.design)].map(clearanceFor).filter(r => r.severity !== "off").map(r => r.gap);
+    const maxGap = Math.max(0, ...activeGaps);
+    const rootOf = inst => at.get(inst)?.revision?.root ?? "working";
 
-    const unchecked = (reason, ids, text, ends = []) => findings.push(finding("fit-unchecked", "Hint", [reason, ...ids], text, ends, {reason}));
-    // What a contact is touched on: its part, or the board when no body stands there. Of a part with a guessed size nobody knows.
+    const unchecked = (reason, ids, text, ends = [], meta) => findings.push(finding("fit-unchecked", "Hint", [reason, ...ids], text, ends, {reason, meta}));
     const standsAt = new Map(list.map(v => [JSON.stringify([v.instance, v.id]), v])), touched = ({instance, object, ref}) => {
       const solid = ref !== undefined && standsAt.get(JSON.stringify([instance, object]));
       return !solid ? ["board"] : solid.guessed ? [object, "board"] : [object];
     };
-    // touching: two solids -> the connections they touch by, with the way the land of the board under them looks.
     const mates = [], touching = new Map(), pairKey = (a, b) => JSON.stringify([a, b].sort(([i, x], [j, y]) => order(i, j) || order(x, y)));
     for (const mate of view.mates.values()) if (!mate.harness && [mate.from, mate.to].every(([i]) => matrices.has(i))) {
       const row = {mate: mate.id, height: null, compression: null};
       mates.push(row);
       const pairs = pairsOf(view, mate), lost = mate.pins.length - pairs.length;
-      if (lost) unchecked("contact", [mate.id], mate.name + ": " + lost + " of " + count(mate.pins.length, "contact pair", "contact pairs") + (lost === 1 ? " is" : " are") + " not compared, because a contact is gone or cannot be read.",
-        [mate.from, mate.to].map(([instance, face]) => ({instance, interface: face})));
+      if (lost) diagnostics.push(unassessed("contact", mate.name + ": " + lost + " of " + count(mate.pins.length, "contact pair", "contact pairs") + (lost === 1 ? " is" : " are") + " not compared, because a contact is gone or cannot be read.",
+        [mate.from, mate.to].map(([instance, face]) => ({instance, interface: face}))));
       for (const {pin, a, b} of pairs) {
         const lie = facing(view, matrices, a, b), [X, Y] = [a, b].map(({end}) => touched(end));
-        // A part with a contact touches the other contact's part and board. Two bare lands touch board to board. Contacts that look
-        // away from each other excuse nothing.
         if (lie) for (const x of new Set([...X, "board"])) for (const y of new Set([...Y, "board"])) if (x !== "board" || y !== "board" || X.includes(x) && Y.includes(y))
           add(touching, pairKey([a.end.instance, x], [b.end.instance, y]), () => new Map()).set(row, {under: a.end.instance, n: lie.n});
         if (lie) row.height = [Math.min(row.height?.[0] ?? Infinity, round(lie.height, 4)), Math.max(row.height?.[1] ?? -Infinity, round(lie.height, 4))];
         if (!lie?.meets) findings.push(finding("contact-apart", "Error", [mate.id, pin.from, pin.to], mate.name + ": " + [a, b].map(({end}) => nameOf(end.instance) + " " + end.name).join(" and ") +
-          (lie ? " do not meet. They are " + mm(lie.off) + " beside each other." : " do not face each other."), [a.end, b.end], {reason: lie ? "beside" : "turned", ...(lie && {values: [round(lie.off, 4), round(lie.height, 4)]})}));
+          (lie ? " do not meet. They are " + mm(lie.off) + " beside each other." : " do not face each other."), [a.end, b.end],
+          {reason: lie ? "beside" : "turned", ...(lie && {values: [round(lie.off, 4), round(lie.height, 4)]}), meta: {mate: mate.id, childRoots: [rootOf(a.end.instance), rootOf(b.end.instance)]}}));
       }
     }
 
     findings.push(...flat.findings, ...throughOf(stage, flat.rows));
-    // A part may have several bodies: the worst of each two parts is told.
     const worst = new Map(), badness = f => f.depth ?? -1 - f.distance;
-    C.pairs(list, gap + EPS, true, (p, q) => {
+    C.pairs(list, maxGap + EPS, true, (p, q) => {
       if (p.instance === q.instance) return;
-      const [a, b] = order(p.instance, q.instance) < 0 ? [p, q] : [q, p], found = meet(a, b, gap), key = pairKey([a.instance, a.id], [b.instance, b.id]), rows = touching.get(key);
+      const [a, b] = order(p.instance, q.instance) < 0 ? [p, q] : [q, p];
+      const rule = clearanceFor(S.commonProduct(view, a.instance, b.instance)), pairGap = rule.severity === "off" ? 0 : rule.gap;
+      const found = meet(a, b, pairGap), key = pairKey([a.instance, a.id], [b.instance, b.id]), rows = touching.get(key);
       if (!found || rows && found.depth === undefined) return;
       if (rows && (a.id !== "board" || b.id !== "board")) {
         if (!a.guessed && !b.guessed) for (const [row, {under, n}] of rows) {
@@ -463,34 +459,48 @@ globalThis.WaffleAssemblyFit = (() => {
         }
         return;
       }
-      if (!worst.has(key) || badness(found) > badness(worst.get(key))) worst.set(key, {...found, a, b});
+      if (!worst.has(key) || badness(found) > badness(worst.get(key))) worst.set(key, {...found, a, b, rule});
     });
-    for (const {a, b, depth, distance, at: where} of worst.values()) {
+    for (const {a, b, depth, distance, at: where, rule} of worst.values()) {
       const ends = [a, b].map(({instance, id, ref}) => ({instance, project: at.get(instance).owner.id, pcb: at.get(instance).board, ...(ref === undefined ? {part: id} : {object: id, ref})}));
       const [x, y] = [a, b].map(v => nameOf(v.instance) + " (" + v.called + ")"), hit = depth !== undefined, told = round(depth, 3) > 0;
-      findings.push(finding(hit ? "boards-collide" : "boards-close", hit ? "Error" : "Warning", [a.instance, a.id, b.instance, b.id],
-        x + " and " + y + (hit ? " go into each other" + (told ? " by at least " + mm(depth) : "") + "." : distance ? " are " + mm(distance) + " apart. The clearance is " + mm(gap) + "." : " touch. The clearance is " + mm(gap) + "."),
-        ends, {at: where, values: hit ? told ? [depth] : [] : [distance, gap]}));
+      if (hit) {
+        findings.push(finding("boards-collide", "Error", [a.instance, a.id, b.instance, b.id],
+          x + " and " + y + " go into each other" + (told ? " by at least " + mm(depth) : "") + ".", ends,
+          {at: where, depth: round(depth, 4), values: told ? [depth] : [], meta: {bodies: {a: {root: rootOf(a.instance), id: a.id, box: boxDigest(a.own)}, b: {root: rootOf(b.instance), id: b.id, box: boxDigest(b.own)}}}}));
+      } else if (rule.severity !== "off") {
+        findings.push(finding("boards-close", SEV_TITLE[rule.severity] || "Warning", [a.instance, a.id, b.instance, b.id],
+          x + " and " + y + (distance ? " are " + mm(distance) + " apart. The clearance is " + mm(rule.gap) + "." : " touch. The clearance is " + mm(rule.gap) + "."), ends,
+          {at: where, distance: round(distance, 4), gap: rule.gap, values: [distance, rule.gap]}));
+      }
     }
 
     const apart = [...instances.keys()].filter(id => !matrices.has(id));
-    if (apart.length) unchecked("position", [], count(apart.length, "board is", "boards are") + " not checked for clearance: " + some(apart.map(id => nameOf(id) + (at.has(id) ? " has no position" : " cannot be read"))) + ".", apart.map(instance => ({instance})));
-    for (const {source, variant, gaps, estimated, flat: bends} of boards.values()) {
-      const ids = [source.id, variant?.id ?? null], name = source.name + (variant ? " (" + variant.name + ")" : "");
-      simplified.push(...[...gaps, ...estimated.map(p => ({...p, reason: p.guessed ? "no 3D body or height: its size is guessed from the footprint" : "no 3D body: its size is estimated from the footprint and its height"}))].map(({id, ref, reason}) => ({source: source.id, variant: ids[1], object: id, ref, reason})));
-      if (gaps.length) unchecked("model", ids, name + " is not checked in full: " + some(gaps.map(g => (g.ref || "a 3D body") + " (" + g.reason + ")")) + ".");
-      const [guesses, rest] = [true, false].map(v => estimated.filter(p => p.guessed === v).map(p => p.ref));
-      if (guesses.length) unchecked("size", ids, name + " has " + count(guesses.length, "part", "parts") + " without a 3D body or a height, so the size is only a guess: " + some(guesses) + ".");
-      if (rest.length) unchecked("estimate", ids, name + " has " + count(rest.length, "part", "parts") + " without a 3D body. The size is estimated from the footprint and the height: " + some(rest) + ".");
-      if (bends) unchecked("flexible", ids, name + " is flexible. It is placed and checked flat.");
+    if (apart.length) {
+      if (matrices.size === 0 && !findings.some(f => f.kind === "pose-unresolved") && !view.missing.length && !view.problems.length) {
+        notChecked.push("placement and clearance");
+        notes.push("Placement and clearance not checked (boards have no positions).");
+      } else {
+        diagnostics.push(unassessed("position", count(apart.length, "board is", "boards are") + " not checked for clearance: " + some(apart.map(id => nameOf(id) + (at.has(id) ? " has no position" : " cannot be read"))) + ".", apart.map(instance => ({instance}))));
+      }
     }
-    const rank = {Error: 0, Warning: 1, Hint: 2};
-    return {complete: !view.problems.length && !flat.rows.some(c => c.spans.some(s => s.reason)) && !findings.some(f => f.kind === "pose-unresolved" || f.kind === "fit-unchecked" && f.reason !== "estimate"), gap, mates, simplified, cables: flat.rows.map(toldOf),
-      findings: S.folded(view, findings, false).sort((a, b) => rank[a.severity] - rank[b.severity] || UNCHECKED.indexOf(a.reason) - UNCHECKED.indexOf(b.reason) || order(a.key, b.key))};
+    for (const {source, variant, gaps, estimated, flat: bends} of boards.values()) {
+      const ids = [source.id, variant?.id ?? null], name = source.name + (variant ? " (" + variant.name + ")" : ""), root = source.revision === "working" ? "working" : source.revision.root;
+      simplified.push(...[...gaps, ...estimated.map(p => ({...p, reason: p.guessed ? "no 3D body or height: its size is guessed from the footprint" : "no 3D body: its size is estimated from the footprint and its height"}))].map(({id, ref, reason}) => ({source: source.id, variant: ids[1], object: id, ref, reason})));
+      if (gaps.length) diagnostics.push(unassessed("model", name + " is not checked in full: " + some(gaps.map(g => (g.ref || "a 3D body") + " (" + g.reason + ")")) + "."));
+      const [guesses, rest] = [true, false].map(v => estimated.filter(p => p.guessed === v).map(p => p.ref));
+      if (guesses.length) unchecked("size", ids, name + " has " + count(guesses.length, "part", "parts") + " without a 3D body or a height, so the size is only a guess: " + some(guesses) + ".", [], {source: source.id, root, refs: [...guesses].sort(order)});
+      if (rest.length) unchecked("estimate", ids, name + " has " + count(rest.length, "part", "parts") + " without a 3D body. The size is estimated from the footprint and the height: " + some(rest) + ".", [], {source: source.id, root, refs: [...rest].sort(order)});
+      if (bends) unchecked("flexible", ids, name + " is flexible. It is placed and checked flat.", [], {source: source.id, root, refs: []});
+    }
+    const rank = {Fatal: 0, Error: 1, Warning: 2, Hint: 3};
+    return {complete: !view.problems.length && !diagnostics.length && !notChecked.length && !flat.rows.some(c => c.spans.some(s => s.reason)) && !findings.some(f => f.kind === "pose-unresolved" || f.kind === "fit-unchecked" && f.reason !== "estimate"),
+      gap: topRule.gap, mates, simplified, cables: flat.rows.map(toldOf), diagnostics, notes, notChecked,
+      findings: S.folded(view, findings, false).sort((a, b) => (rank[a.severity] ?? 9) - (rank[b.severity] ?? 9) || UNCHECKED.indexOf(a.reason) - UNCHECKED.indexOf(b.reason) || order(a.key, b.key))};
   }
 
   function meshes() { fail("The 3D view of a product is not built yet."); }
 
-  return Object.freeze({GAP, poses, seat, clearance, cables, cableBodies, meshes});
+  return Object.freeze({poses, seat, clearance, cables, cableBodies, meshes});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAssemblyFit;

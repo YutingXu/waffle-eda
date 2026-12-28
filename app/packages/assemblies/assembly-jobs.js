@@ -75,7 +75,7 @@ globalThis.WaffleAssemblyJobs = (() => {
     // ---- where the boards stand
     "assembly.poses": ({product, variant}) => fit().poses(product, children, {variant}),
     "assembly.seat": ({product, variant, mate, instance, height}) => fit().seat(product, children, mate, {instance, height, variant}),
-    "assembly.clearance": ({product, variant, gap}) => fit().clearance(product, children, {gap, variant}),
+    "assembly.clearance": ({product, variant}) => fit().clearance(product, children, {variant}),
     // {product, child, pcb, variant: of that board}
     "assembly.meshes": ({product, child, pcb, variant}) => fit().meshes(product, children, {child, pcb, variant}),
     // ---- what is built. build: a number, or [{variant, quantity}] (assembly-release.js)
@@ -115,11 +115,20 @@ globalThis.WaffleAssemblyJobs = (() => {
     J.kind({id, owner: "assembly", name: names[id] || "assembly report", record: "manufacturing", worker, run: function* (input) { return yield {work: id, input}; }});
   }
   const ROW = /^(?:assembly|interface)\./;
-  /** What the works read of the open product: its rows, its variants by name, its releases by name and date, its revisions by letter, and that it draws parts of its own,
-   *  which quantities says. */
-  const given = project => ({id: project.id, name: project.name, library: [], ...(project.variants?.length && {variants: project.variants.map(({id, name, parts}) => ({id, name, ...(parts && Object.keys(parts).length && {parts: {drawn: {}}})}))}),
-    ...(project.releases?.length && {releases: project.releases.map(r => ({name: r?.name, date: r?.date}))}), ...(project.revision && {revision: project.revision}), ...(project.revisions?.length && {revisions: project.revisions.map(({id, letter, root, status}) => ({id, letter, root, status}))}), ...Object.fromEntries(Object.entries(project).filter(([key]) => ROW.test(key))),
-    documents: project.documents.map(({id, name, kind, items}) => ({id, name, kind, items: (items || []).filter(i => i.kind === "part").map(({id, kind}) => ({id, kind}))}))});
+  const ercRulesOf = project => {
+    const list = Array.isArray(project?.rules?.list) ? project.rules.list.filter(r => r?.type === "ercPinMatrix") : [];
+    return list.length ? {format: project.rules.format, version: project.rules.version, units: project.rules.units, list} : null;
+  };
+  /** What the works read of the open product: its rows, ERC pin-matrix rules, legacy ERC settings, waivers, variants, releases, revisions,
+   *  and that it draws parts of its own, which quantities says. */
+  const given = project => {
+    const rules = ercRulesOf(project);
+    return {id: project.id, name: project.name, library: [],
+      ...(rules && {rules}), ...(project.erc && {erc: project.erc}), ...(project.waivers && {waivers: project.waivers}),
+      ...(project.variants?.length && {variants: project.variants.map(({id, name, parts}) => ({id, name, ...(parts && Object.keys(parts).length && {parts: {drawn: {}}})}))}),
+      ...(project.releases?.length && {releases: project.releases.map(r => ({name: r?.name, date: r?.date}))}), ...(project.revision && {revision: project.revision}), ...(project.revisions?.length && {revisions: project.revisions.map(({id, letter, root, status}) => ({id, letter, root, status}))}), ...Object.fromEntries(Object.entries(project).filter(([key]) => ROW.test(key))),
+      documents: project.documents.map(({id, name, kind, items}) => ({id, name, kind, items: (items || []).filter(i => i.kind === "part").map(({id, kind}) => ({id, kind}))}))};
+  };
   return Object.freeze({given, take, needs, compute});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAssemblyJobs;

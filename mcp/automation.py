@@ -756,27 +756,29 @@ class Automation:
         # Unified checks (app/shell/problems-diagnostics/checks.js, docs/design/unified-rules-and-checks.md): one tool for every check; run_drc, run_erc,
         # dfm_check, list_insights and drc_waivers stay as they are (permanent aliases with pinned output).
         CHECK_IDS = {"type": "array", "uniqueItems": True, "maxItems": 100, "items": {"type": "string", "maxLength": 80}}
-        tool("check", "Check the design: ERC, DRC, DFM (checks against the fab's limits, origin fab) and Design Insights (severity hint) in one list, "
-             "one shape per problem: key (stable, no position: use it with waive), check (layout.<rule type>, layout.fab.<dfm>, schematic.<erc>, *.hint.<insight>), "
-             "severity (fatal, error, warning, hint), domain, document, objects, locations (mm), measure {actual, required, limit, unit} and text. "
+        VARIANT = {"type": ["string", "null"], "maxLength": 300, "description": "Product variant by ID or name (null: Base design)."}
+        tool("check", "Check the design: ERC, DRC, DFM (checks against the fab's limits, origin fab), Design Insights (severity hint) and Product Assemblies in one list, "
+             "one shape per problem: key (stable, no position: use it with waive), check (layout.<rule type>, layout.fab.<dfm>, schematic.<erc>, *.hint.<insight>, assembly.<kind>), "
+             "severity (fatal, error, warning, hint), domain, document, objects, paths (for assemblies), locations (mm), measure {actual, required, limit, unit} and text. "
              "Duplicated questions (annular ring, hole to hole, silk over copper, copper to edge, acid traps, floating inputs, single-pin nets) are one check: "
              "the stricter limit is kept and alias names the old check id. Waived problems are left out unless include_waived; stale_waivers lists waivers to review.",
              dict(documents={"type": "array", "items": STRING, "maxItems": 100, "uniqueItems": True}, checks=CHECK_IDS,
-                  domains={"type": "array", "uniqueItems": True, "items": {"enum": ["schematic", "layout"]}},
+                  domains={"type": "array", "uniqueItems": True, "items": {"enum": ["schematic", "layout", "assembly"]}},
+                  variant=VARIANT,
                   severity={"type": "array", "uniqueItems": True, "items": {"enum": ["fatal", "error", "warning", "hint"]}},
                   fab=dict(BOOL, description="Fab sign-off: only checks the fab's limits answer."), include_waived=BOOL,
                   hints=dict(BOOL, description="false: leave Design Insights out."), merge=dict(BOOL, description="false: every engine's finding apart."),
                   offset=OFFSET, limit={"type": "integer", "minimum": 1, "maximum": 500}))
-        tool("waive", "Waive a problem by its check key (from check), or several with violation_keys, with a note. Each gets a waiver of its own. holds: while-not-worse (default for a measured problem: holds while "
+        tool("waive", "Waive a problem by its check key (from check), or several with violation_keys, with a note (required for assembly.* findings). Each gets a waiver of its own. holds: while-not-worse (default for a measured problem: holds while "
              "the value is no worse), until-changed (default otherwise: while its objects are unchanged) or always. Board waivers are saved with the board, "
-             "schematic ones with the project; a waiver that stops holding turns stale and is never removed silently.",
+             "schematic and assembly ones with the project; a waiver that stops holding turns stale and is never removed silently.",
              dict(violation_key={"type": "string", "maxLength": 200},
                   violation_keys={"type": "array", "items": {"type": "string", "maxLength": 200}, "minItems": 1, "maxItems": 500, "uniqueItems": True}, note={"type": "string", "maxLength": 500}, holds={"enum": ["while-not-worse", "until-changed", "always"]},
-                  author={"type": "string", "maxLength": 80}, **edit), [needs("violation_key", "violation_keys", only=True)], "edit")
-        tool("waivers", "Waivers in the project (board, schematic and dismissed insights): list (default) with each one's state (holds, stale, unused), "
+                  variant=VARIANT, author={"type": "string", "maxLength": 80}, **edit), [needs("violation_key", "violation_keys", only=True)], "edit")
+        tool("waivers", "Waivers in the project (board, schematic, assembly and dismissed insights): list (default) with each one's state (holds, stale, unused), "
              "stale (waivers to review), remove (ids) or remove_stale. ids also narrows list and stale.",
              dict(action={"enum": ["list", "stale", "remove", "remove_stale"]}, ids={"type": "array", "items": STRING, "maxItems": 500, "uniqueItems": True},
-                  offset=OFFSET, limit={"type": "integer", "minimum": 1, "maximum": 500}, **edit), (), "edit")
+                  variant=VARIANT, offset=OFFSET, limit={"type": "integer", "minimum": 1, "maximum": 500}, **edit), (), "edit")
         CM_TABS = ["nets", "signals", "classes", "tags", "pairs", "groups", "xsignals", "physical", "spacing", "mask", "plane", "manufacturing", "returnPath", "creepage", "dfa"]
         CM_SCOPE = {"type": "object", "additionalProperties": False, "required": ["kind"],
                     "properties": {"kind": {"enum": ["all", "net", "netclass", "diffpair", "diffpairclass", "layer"]}, "value": STRING}}
@@ -1680,9 +1682,17 @@ class Automation:
                                         modules=probe, timeout=timeout, memory=memory)
             modules = tuple(modules) + tuple(result["modules"])
         head, raw = runner.headless(op, args, body, modules, timeout=timeout, memory=memory)
-        while "modelsWanted" in head:  # a check that measures the bodies of parts (headless.js measureBodies)
-            for ref, text in __import__("kicad_models").shapes(self, head["modelsWanted"]):
-                runner.headless("model_shape", ref, text, modules, timeout=timeout, memory=memory)
+        while "modelsWanted" in head or "assemblyWanted" in head:
+            if "assemblyWanted" in head:
+                import assembly as ASM
+                want = head["assemblyWanted"]
+                space = bool(want.get("space"))
+                ASM.read_children(self, models={"modules": ASM.FIT, "variant": want.get("variant")} if space else None)
+                extra = ASM.FIT if space else ASM.ENGINE
+                modules = tuple(dict.fromkeys((*modules, *extra)))
+            else:
+                for ref, text in __import__("kicad_models").shapes(self, head["modelsWanted"]):
+                    runner.headless("model_shape", ref, text, modules, timeout=timeout, memory=memory)
             head, raw = runner.headless(op, args, body, modules, timeout=timeout, memory=memory)
         return refused(head), raw
 
