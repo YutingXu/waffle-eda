@@ -251,7 +251,7 @@ async function warmWorker(page) {
 }
 
 // A record that only changes stored length-tuning meanders does not repeat the whole-board pass: the
-// journal counts such records (documentVersions().meanders). Any other change outside the items does.
+// journal counts such records (documentVersions().meanders). Nor does a tuning target; a change that rules read does.
 async function meanderRecords(page) {
   await page.evaluate(async () => {
     const h = WaffleNavHost, A = Waffle, U = WaffleJournal, p = A.project("Meanders", []);
@@ -308,13 +308,13 @@ async function meanderRecords(page) {
     const second = await counts();
     assert.ok(second.outer > first.outer && second.outer - first.outer === second.meanders - first.meanders, "a later meander record is counted too: " + JSON.stringify([first, second]));
     assert.ok(again.length && again.every(mode => mode === "incremental" || mode === "none"), "a later tuning commit is checked incrementally: " + JSON.stringify(again));
-    // Changes outside the items that rules do read: a tuning target and the outline both check the whole board.
+    // A tuning target is read by length tuning alone, no rule reads it; the outline is read by rules and checks the whole board.
     const target = await step(() => {
       const h = WaffleNavHost, board = h.doc();
       h.edit(() => {board.lengthTuning.targets = {C:{length:12, tolerance:.1}};});
     });
     assert.equal((await counts()).meanders, second.meanders, "a tuning target is not a meander record");
-    assert.ok(target.includes("full"), "a tuning target repeats the whole-board pass: " + JSON.stringify(target));
+    assert.ok(target.length && target.every(mode => mode === "none"), "a tuning target checks nothing again: " + JSON.stringify(target));
     const outline = await step(() => {
       const h = WaffleNavHost, board = h.doc();
       h.edit(() => {board.outline = [[-2,-2],[12,-2],[12,12.5],[-2,12.5]];});

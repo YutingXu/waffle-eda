@@ -116,7 +116,11 @@ async function fixes(browser) {
 
 // Rule sets (project presets and the board's sets), a constraint cell and the ERC options.
 async function ruleRecords(browser) {
-  const page = await open(browser);
+  // Enough nets for the Constraint manager to scroll.
+  const page = await open(browser, {setup: () => {
+    for (let i = 0; i < 150; i++) WaffleNavHost.doc().items.push({kind: "track", id: "net" + i, net: "N" + i, layer: "Top", width: .25, points: [[1, 40 + i], [3, 40 + i]]});
+    WaffleJournal.record(WaffleNavHost.project());
+  }});
   try {
     await need(page, ["WaffleRuleSets", "WaffleRuleGroups", "WaffleRules", "WaffleProjectRules", "WaffleConstraints", "WaffleERC"]);
     await page.evaluate(() => { globalThis.prompt = () => "House rules"; WaffleNavHost.act("rule-sets"); });
@@ -143,8 +147,28 @@ async function ruleRecords(browser) {
     const cell = page.locator('.cm-tool tr[data-key="A1"] td.editable[data-c="widthMax"]');
     await cell.waitFor();
     await step(page, "constraints: set a cell", async () => {
-      await cell.evaluate(td => td.dispatchEvent(new MouseEvent("dblclick", {bubbles: true})));
-      await page.locator(".cm-tool input[data-grid-editing]").fill("0.5");
+      await cell.dblclick();
+      const field = page.locator(".cm-tool input[data-grid-editing]"), size = page.viewportSize();
+      await field.fill("0.5");
+      // The rows follow the height of the sheet; the one being typed in stays, with the keyboard.
+      const height = () => page.evaluate(() => document.querySelector(".cm-tool .ui-sheet-wrap").clientHeight), before = await height();
+      await page.setViewportSize({width: size.width, height: 480});
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(done)))));
+      assert.ok(await height() < before, "the sheet is shorter");
+      assert.equal(await page.evaluate(() => document.activeElement.matches("[data-grid-editing]") && document.activeElement.value), "0.5", "a resize keeps the open cell");
+      await page.setViewportSize(size);
+      // It also stays while it is scrolled out of view, and its taller row changes nothing for the others.
+      const scrolled = await page.evaluate(async () => {
+        const wrap = document.querySelector(".cm-tool .ui-sheet-wrap"), tall = wrap.scrollHeight, seen = [];
+        for (let top = 0; top <= 1200; top += 20) {
+          wrap.scrollTop = top;
+          await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+          const field = document.activeElement;
+          seen.push(field.matches("[data-grid-editing]") && field.value === "0.5" && Math.abs(wrap.scrollHeight - tall) < 40);
+        }
+        return {steps: seen.length, kept: seen.filter(Boolean).length, away: document.activeElement.getBoundingClientRect().bottom < wrap.getBoundingClientRect().top};
+      });
+      assert.deepEqual(scrolled, {steps: 61, kept: 61, away: true}, "scrolling keeps the open cell and the height of the sheet");
       await page.keyboard.press("Enter");
     });
     await closeDialogs(page);
