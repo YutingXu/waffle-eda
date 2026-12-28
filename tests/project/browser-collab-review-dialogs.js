@@ -331,13 +331,16 @@ async function exportDesign(page) {
   // Select all ticks every document (and bundles them as a KiCad project); Only current goes back to one.
   const ticked = () => d.getByRole("group", {name: "Documents to export"}).getByRole("checkbox", {checked: true}).count();
   assert.equal(await ticked(), 1, "Export design: the current document is ticked");
+  const ready = () => page.waitForFunction(() => [...document.querySelectorAll("dialog[open] button")].some(b => b.textContent === "Export" && !b.disabled), null, {timeout: 30000});
+  const box = async () => { await ready(); const {y, height} = await d.boundingBox(); return [y, height]; }, before = await box();
   await d.getByRole("button", {name: "Select all"}).click();
   assert.equal(await ticked(), await d.getByRole("group", {name: "Documents to export"}).getByRole("checkbox").count(), "Export design: Select all ticks every document");
   assert.match(await d.getByText(/^\d+ of \d+$/).textContent(), /^(\d+) of \1$/, "Export design: the count says all");
   assert.equal(await d.getByRole("combobox", {name: "Format"}).inputValue(), "kicad-project", "Export design: several documents export as a KiCad project");
+  assert.deepEqual(await box(), before, "Export design: the window keeps its size as the format and its notes change");
   await d.getByRole("button", {name: "Only current"}).click();
   assert.equal(await ticked(), 1, "Export design: Only current ticks one again");
-  await page.waitForFunction(() => [...document.querySelectorAll("dialog[open] button")].some(b => b.textContent === "Export" && !b.disabled), null, {timeout: 30000});
+  await ready();
   let downloads = 0;
   const count = () => { downloads++; };
   page.on("download", count);
