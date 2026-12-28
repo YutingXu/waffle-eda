@@ -722,10 +722,11 @@ const started=Date.now();out=R.drc(board(dense),defs,base,{types:["clearance","w
 const ms=Date.now()-started;
 assert.ok(ms<8000,"dense board took "+ms+" ms");assert.ok(out.total>0);
 {
-  // A back-drilled via has no land beyond its stop layer: DRC clearance and the short check agree.
+  // A back-drilled via has no land beyond its stop layer, only the bore: DRC clearance and the short check agree.
   require("../../app/packages/pcb-stackup/stackup.js");require("../../app/packages/pcb-stackup/viastack.js");
   const drilled={...via("v","A",0,0,.8,.3),fromLayer:"Top",toLayer:"Bottom",backdrill:{from:"bottom",toLayer:"Inner 1",stubMax:.2}};
-  assert.deepEqual(run([drilled,track("b","B",[[0,0],[2,0]],.2,"Bottom")],base,{types:["clearance","short"]}).violations,[]);
+  assert.deepEqual(run([drilled,track("b","B",[[0,.36],[2,.36]],.2,"Bottom")],base,{types:["clearance","short"]}).violations,[]);
+  assert.deepEqual(run([drilled,track("b","B",[[0,0],[2,0]],.2,"Bottom")],base,{types:["clearance","short"]}).violations.map(v=>[v.type,v.what]),[["clearance","Hole clearance"]]);
   assert.deepEqual(run([drilled,track("t","B",[[0,0],[2,0]])],base,{types:["clearance","short"]}).violations.map(v=>v.type).sort(),["clearance","short"]);
 }
 // A directional rule (an object against a set of references): the object answers to the highest-priority

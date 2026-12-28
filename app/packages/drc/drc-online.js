@@ -112,6 +112,9 @@ globalThis.WaffleDRCOnline = (() => {
   // What the openings leave of a region's coverlay (flex-drc.js, check "coverlay") takes every opening, so it is measured
   // again on the whole board after an edit of an object that can open it. A preview keeps what the last check said.
   const coverlayFinding = v => v.type === "flexBuild" && v.check === "coverlay";
+  // Whether an object may have a hole with no copper round it (WaffleResolvedLand.bores).
+  const mayBore = (i, defs, doc) => i.kind === "part" ? !!globalThis.Waffle.placedDefinition(defs, i, doc)?.footprint?.pads?.some(p => WaffleResolvedLand.mayBore(p, i)) :
+    (i.kind === "via" || i.kind === "pad") && WaffleResolvedLand.mayBore(i, null);
   const opensCoverlay = i => !!i && (i.kind === "via" || i.kind === "pad" || i.kind === "part" || i.layer === "Top mask" || i.layer === "Bottom mask" || Number.isFinite(i.maskExpansion));
   function coverlayBoxes(doc, defs, compiled) {
     if (doc.stackup == null || !compiled.byType.flexBuild?.length) return [];
@@ -1055,9 +1058,9 @@ globalThis.WaffleDRCOnline = (() => {
         // Authored checks (for example component height) also have subjects that
         // emit no physical geometry. Include them by id with no spatial neighbours.
         if ([...part].some(id => boxes.has(id) && !boxes.get(id))) items = state.order.pick(new Set([...items.map(i => i.id), ...part]));
-        // With the store, Clearance runs here only for what the store does not cover (keep-outs, teardrops, a pair no Clearance rule governs).
-        const skip = !!store && !items.some(i => isKeepout(i) || i.kind === "graphic" && i.teardrop === true || pairNeed && i.kind === "track" && state.compiled.pairOfNet.has(i.net)) &&
-          !(pairNeed && violations.some(v => v.what === R().PAIR_CLEARANCE && (part.has(v.id) || part.has(v.otherId))));
+        // With the store, Clearance runs here only for what the store does not cover (keep-outs, teardrops, copper across a hole, a pair no Clearance rule governs).
+        const skip = !!store && !items.some(i => isKeepout(i) || i.kind === "graphic" && i.teardrop === true || mayBore(i, defs, doc) || pairNeed && i.kind === "track" && state.compiled.pairOfNet.has(i.net)) &&
+          !violations.some(v => (v.type === "clearance" && v.what === "Hole clearance" || pairNeed && v.what === R().PAIR_CLEARANCE) && (part.has(v.id) || part.has(v.otherId)));
         const features = editFeatures(doc, defs, part, id => {
           const o = S.objects?.get?.(id);
           if (o) return [o.was?.item ?? null, o.now?.item ?? null];

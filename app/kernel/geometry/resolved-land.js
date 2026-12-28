@@ -222,15 +222,36 @@ globalThis.WaffleResolvedLand = (() => {
     const out = axis.filter(q => core.length < 3 || !inRing(q, core)), least = of => sides.reduce((d, side) => Math.min(d, of(side)), Infinity);
     return r + (out.length ? -Math.max(...out.map(q => least(([c, d]) => Waffle.nearSegment(q, c, d)))) : least(([c, d]) => segmentDistance(a, b, c, d))) - radius;
   }
-  function bareOn(p, parent, layer, board) {
-    if (!mayBeBare(p) || p.kind !== "via" && !padPlated(p, parent) || !WaffleLayers.holeOn(p, parent, layer, board)) return false;
+  function landless(p, parent, layer) {
     const land = WaffleLayers.onLayer(padLayer(parent, p), layer, p) ? landGeometry(p, layer) : null;
     return !land || land.holeOnly || wallRing(landCore(land, [land.x ?? p.x, land.y ?? p.y], land.angle, false, .000005), Waffle.drillCore(p, [p.x, p.y], p.angle || 0), p.drill / 2) < -.00001;
+  }
+  function bareOn(p, parent, layer, board) {
+    return !!mayBeBare(p) && (p.kind === "via" || padPlated(p, parent)) && WaffleLayers.holeOn(p, parent, layer, board) && landless(p, parent, layer);
   }
   // Whether a via joins the copper of its net on a copper layer: the barrel is there, or, where no drill is stated, a land.
   const viaOn = (via, layer, board) => via.drill > 0 ? WaffleLayers.holeOn(via, null, layer, board) :
     WaffleLayers.onLayer("Multi", layer, via) && landGeometry(via, layer) !== null && WaffleLayers.holeLayers(via, null, board)?.includes(layer) !== false;
   const bareLayers = (p, parent, copper, board) => mayBeBare(p) ? copper().filter(layer => bareOn(p, parent, layer, board)) : empty;
+  // A bore is a hole with neither barrel nor land round it: where a back-drill took a via's barrel, and where an unplated
+  // hole has no land covering it. It drills away the copper of every net that crosses it, the pad's or via's own too.
+  const mayBore = (p, parent) => p.kind === "via" ? !!p.backdrill : p.drill > 0 && !padPlated(p, parent);
+  // The bores of a pad or via as runs of a board's copper layers (`copper` lists them), each {span: [first, last], r}.
+  // here: the layers its board region has (WaffleLayers.holeLayers), or null for all.
+  function bores(p, parent, copper, here = null) {
+    if (!mayBore(p, parent)) return empty;
+    const span = WaffleLayers.holeSpan(p, parent);
+    if (!span) return empty;
+    const via = p.kind === "via", runs = []; let run = null;
+    for (const layer of copper()) {
+      const i = index(layer);
+      const drill = i < span[0] || i > span[1] ? 0 : via ? WaffleLayers.backdrillOn(p, layer)?.drill : here?.includes(layer) === false || landless(p, parent, layer) ? p.drill : 0;
+      if (!(drill > 0)) run = null;
+      else if (run?.r === drill / 2) run.span[1] = i;
+      else runs.push(run = {span: [i, i], r: drill / 2});
+    }
+    return runs;
+  }
   const landRadius = g => g.poly ? g.poly.reduce((r, [x, y]) => Math.max(r, Math.hypot(x, y)), 0) : Math.hypot(g.w, g.h) / 2;
   function filmLand(p, layer, copperLayers) {
     const land = landGeometry(p, layer, copperLayers);
@@ -276,7 +297,7 @@ globalThis.WaffleResolvedLand = (() => {
 
   return Object.freeze({
     row: padStackRow, effective: effectivePad, geometry: landGeometry, film: filmLand, taken: holeTakes,
-    mayBeBare, wallRing, bare: bareOn, bareLayers, viaOn,
+    mayBeBare, wallRing, bare: bareOn, bareLayers, mayBore, bores, viaOn,
     shape: padShape, profile: padProfile, place: padPlacement, ellipse, core: landCore, spine: landSpine, distance: landDistance, radius: landRadius,
     fromSource: geometry,
     setViaLandProvider, setFlatten,

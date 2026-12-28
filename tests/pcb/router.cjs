@@ -376,7 +376,7 @@ test("the live router preserves variable via lands when it shoves the owner", ()
   } finally { U.reset(); }
 });
 
-test("the live router treats back-drilled layers as clear of via copper", () => {
+test("on back-drilled layers the live router keeps clear of the bore, not of the land that was there", () => {
   require("../../app/packages/pcb-stackup/stackup.js");
   require("../../app/packages/pcb-stackup/viastack.js");
   const via={id:"bd-via",kind:"via",x:0,y:0,layer:"Multi",net:"OTHER",diameter:1.2,drill:.3,
@@ -385,7 +385,7 @@ test("the live router treats back-drilled layers as clear of via copper", () => 
   const defs=new Map(), rules={clearance:.05,trackWidth:.08};
   const session=(layer,y)=>R.begin(board,defs,{net:"SIGNAL",layer,start:[-3,y],width:.08,
     mode:"stop",corner:"any",rules,pushBudgetMs:35,moveBudgetMs:35});
-  for (const [layer,y,expected] of [["Top",.4,"blocked"],["Inner 1",.4,"blocked"],["Inner 2",0,"ok"],["Bottom",0,"ok"]]) {
+  for (const [layer,y,expected] of [["Top",.4,"blocked"],["Inner 1",.4,"blocked"],["Inner 2",.4,"ok"],["Bottom",.4,"ok"],["Inner 2",0,"blocked"],["Bottom",0,"blocked"]]) {
     const r=session(layer,y).move([3,y]);
     assert.equal(r.status,expected,layer+" back-drilled via at y="+y);
   }

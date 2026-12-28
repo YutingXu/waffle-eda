@@ -1016,16 +1016,37 @@ globalThis.WaffleLength = (() => {
       const p = points || t.points, r = (t.width || 0) / 2;
       for (let k = 1; k < p.length; k++) capsule(t.net || "", t.id, k - 1, l, l, p[k - 1][0], p[k - 1][1], p[k][0], p[k][1], r, subjectOf(t));
     }
+    // Where a back-drill took a via's barrel, or an unplated hole has no land covering it, its bore stops copper of every net.
+    function withoutSpans(lo,hi,bores,fn){
+      let cur=lo;
+      for(const {span:[a,b]} of bores){
+        if(b<cur||a>hi)continue;
+        if(a>cur)fn(cur,a-1);
+        cur=b+1;
+        if(cur>hi)return;
+      }
+      if(cur<=hi)fn(cur,hi);
+    }
+    function addBores(p,parent,net,id){
+      const bores=WaffleResolvedLand.bores(p,parent,copper,copper.here(p,parent));
+      if(!bores.length)return bores;
+      const axis=WaffleResolvedLand.padDrillCore(p,parent), back=p.kind==="via", subject=subjectOf(p,parent);
+      for(const {span,r} of bores)capsule(net,id,-1,...span,...axis[0],...axis.at(-1),r,subject&&{...subject,...(back&&{net:""}),span,ck:"hole",mechanical:true});
+      return bores;
+    }
     function addPad(rec,pad,parent){
-      const subject=subjectOf({...pad,kind:"pad"},parent), {holeOnly}=rec, hole=WafflePCBAppearance.padHole(pad,parent);
-      const bore=more=>capsule(rec.net,rec.id,-1,...hole.span,...hole.from,...hole.to,hole.r,subject&&{...subject,span:hole.span,...more});
+      const bores=addBores(pad,parent,rec.net,rec.id), bd=pad.kind==="via"?bores:[];
+      const subject=subjectOf(pad.kind==="via"?pad:{...pad,kind:"pad"},parent), {holeOnly}=rec, hole=WafflePCBAppearance.padHole(pad,parent);
+      const bore=more=>withoutSpans(hole.span[0],hole.span[1],bd,(a,b)=>capsule(rec.net,rec.id,-1,a,b,...hole.from,...hole.to,hole.r,subject&&{...subject,span:[a,b],...more}));
       if(hole&&(holeOnly||rules?.holeClearance))bore({ck:"hole",mechanical:holeOnly});
       if(hole?.bare&&!holeOnly)bore();
       else if(hole&&!holeOnly)for(const l of WaffleLayers.holeBeyond(pad,parent,copper(),copper.here(pad,parent)).map(layerIndex))capsule(rec.net,rec.id,-1,l,l,...hole.from,...hole.to,hole.r,subject);
       for(const {land,at,angle,mirror,lo,hi} of rec.lands){
         const {core,r}=WaffleResolvedLand.core(land,at,angle,mirror);
-        if(core.length>2)polygon(rec.net,rec.id,lo,hi,core,r,subject);
-        else capsule(rec.net,rec.id,-1,lo,hi,...core[0],...core.at(-1),r,subject);
+        withoutSpans(lo,hi,bd,(a,b)=>{
+          if(core.length>2)polygon(rec.net,rec.id,a,b,core,r,subject);
+          else capsule(rec.net,rec.id,-1,a,b,...core[0],...core.at(-1),r,subject);
+        });
       }
     }
     // Meanders are tracks: a keep-out restricted to other objects (vias, pads, copper) lets them through.
@@ -1048,10 +1069,11 @@ globalThis.WaffleLength = (() => {
         const hi = i.fromLayer && i.toLayer ? Math.max(layerIndex(i.fromLayer), layerIndex(i.toLayer)) : 127;
         const copperOn = (r, a, b) => capsule(i.net || "", i.id, -1, a, b, i.x, i.y, i.x, i.y, r, subjectOf(i)), here = copper.here(i);
         const land = Math.max(i.diameter || 0, i.drill || 0) / 2; // (its hole can be the wider)
-        if (here) for (const l of here.map(layerIndex)) copperOn(land, l, l);
-        else copperOn(land, lo, hi);
+        const bores = addBores(i,null,i.net||"",i.id);
+        if (here) for (const l of here.map(layerIndex)) withoutSpans(l, l, bores, (a, b) => copperOn(land, a, b));
+        else withoutSpans(lo, hi, bores, (a, b) => copperOn(land, a, b));
         for (const l of WaffleLayers.holeBeyond(i, null, copper(), here).map(layerIndex)) copperOn(i.drill / 2, l, l);
-        if(rules?.holeClearance && i.drill>0)capsule(i.net||"",i.id,-1,lo,hi,i.x,i.y,i.x,i.y,i.drill/2,{...subjectOf(i),ck:"hole"});
+        if(rules?.holeClearance && i.drill>0)withoutSpans(lo,hi,bores,(a,b)=>capsule(i.net||"",i.id,-1,a,b,i.x,i.y,i.x,i.y,i.drill/2,{...subjectOf(i),ck:"hole"}));
       } else if (i.kind === "pad") {
         const rec = padRecord(board, i, null, i.net || "", -1, copper); if (rec) addPad(rec,i,null);
       } else if (i.kind === "part") {
@@ -1127,8 +1149,9 @@ globalThis.WaffleLength = (() => {
           if(ob.net==="\0region")return distance(ob,ax,ay,bx,by)>=globalThis.WaffleRegionLimits.CLEAR;
           let req;
           if(ob.net==="\0keepout")req=0;
+          else if(ob.subject?.mechanical&&rules?.typedClearance)req=rules.clearanceBetween(subject,ob.subject) ?? (ob.net===net||ob.net===o.partner ? required(ob.net) : 0);
           else if(ob.net===net||ob.net===o.partner||!ob.subject||!rules?.typedClearance)req=required(ob.net);
-          else req=rules.clearanceBetween(subject,ob.subject) ?? (ob.subject.ck==="hole"&&!ob.subject.mechanical ? -Infinity : 0);
+          else req=rules.clearanceBetween(subject,ob.subject) ?? (ob.subject.ck==="hole" ? -Infinity : 0);
           const joint = near.get(ob.id)?.get(ob.seg);
           if (joint) {
             // Ignore the part of an adjacent segment within the trim radius of the joint.
@@ -1159,7 +1182,7 @@ globalThis.WaffleLength = (() => {
     return {checker, replace, count: () => list.length};
   }
   function clearanceFor(board, defs, o) {
-    const ob = obstacles(board, defs, {box: o.box});
+    const ob = obstacles(board, defs, {box: o.box, project: o.project});
     return ob.checker({...o, clearanceFor: other => clearanceRule(board, o.net, other, o.layer)});
   }
 
