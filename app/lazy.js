@@ -390,7 +390,7 @@ globalThis.WaffleLazy = (() => {
     WaffleCalculationHelpers: {scripts: ["packages/calculations/calculation-helpers.js"], deps: ["WafflePreferredValues"]},
     WaffleCalculationRecords: {scripts: ["kernel/records/calculation-records.js"], deps: ["WaffleNoteFields"]},
     WaffleCalculationActions: {scripts: ["packages/calculations/calculation-actions.js"], deps: ["WaffleCalculationCore", "WaffleNoteFields"]},
-    WaffleCalculationChecks: {scripts: ["packages/calculations/calculation-checks.js"], deps: ["WaffleCalculationRecords", "WaffleDesignQueryRecord", "WaffleFindings"]},
+    WaffleCalculationChecks: {scripts: ["packages/calculations/calculation-checks.js"], css: ["packages/calculations/calculation-checks.css"], deps: ["WaffleCalculationRecords", "WaffleDesignQueryRecord", "WaffleFindings"]},
     WaffleNumericFields: {scripts: ["packages/calculations/numeric-fields.js"], deps: ["WaffleCalculations"]},
     WaffleCalculationWorkerSource: {scripts: ["calculation-worker-source.js"]},
     WaffleCalculationDesign: {scripts: ["packages/calculations/calculation-graph.js", "packages/calculations/calculation-design.js"],

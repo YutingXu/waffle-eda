@@ -199,20 +199,8 @@ globalThis.WaffleRuleGroups = (() => {
 
   // ---------------------------------------------------------------- dialog section
   function el(tag, text, cls, attrs) { return WaffleNavCommon.elWithAttributes(tag, text, cls, attrs); }
-  // A rule's constraints in the rule sets' tables: R().constraintLabel's "key value · key value" with the sets' short
-  // words (Min, Max, Pref, Disallowed), two lines at most with the whole text as the tooltip (rule-sets.css).
-  function formatConstraint(r, unit) {
-    const raw = R().constraintLabel(r, unit);
-    if (raw === "No attributes") return el("span", "All nets routed", "rset-type");
-    const clean = raw
-      .replace(/\bMinimum\s+\w+\s+(?=[\d.-])/gi, "Min ")
-      .replace(/\bMaximum\s+\w+\s+(?=[\d.-])/gi, "Max ")
-      .replace(/\bPreferred\s+\w+\s+(?=[\d.-])/gi, "Pref ")
-      .replace(/\bAllow short circuit No\b/gi, "Disallowed")
-      .replace(/\bAllow short circuit Yes\b/gi, "Allowed")
-      .replace(/\bTopology /gi, "");
-    return el("span", clean, "rset-constraint", {title: clean});
-  }
+  // A rule's constraints in the rule sets' tables, as the Rules editor lists them.
+  const formatConstraint = (r, unit) => { const text = R().constraintLabel(r, unit); return el("span", text, "rset-constraint", {title: text}); };
   // o: {ctx, kit, project(), board(), say(text), onChange(), onCount(n)}; o.ctx.edit wraps each change in one undo step;
   // kit is WaffleUIKit, which the dialog loaded.
   function section(o) {

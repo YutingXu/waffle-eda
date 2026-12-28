@@ -13,10 +13,10 @@ globalThis.WaffleCalculationChecks = (() => {
     "calculations.rules.title": "Calculations",
     "calculations.rules.defaults": "Default part tolerances",
     "calculations.rules.defaults_help": "Used when a bound part has no tolerance. Leave a field blank to keep the tolerance unknown.",
-    "calculations.rules.resistor": "Resistors (%)",
-    "calculations.rules.capacitor": "Capacitors (%)",
-    "calculations.rules.inductor": "Inductors (%)",
-    "calculations.rules.empty": "No calculation assertions.",
+    "calculations.rules.resistor": "Resistors",
+    "calculations.rules.capacitor": "Capacitors",
+    "calculations.rules.inductor": "Inductors",
+    "calculations.rules.empty": "No calculation assertions",
     "calculations.rules.enabled": "Enable {predicate}",
     "calculations.rules.level": "Severity for {predicate}",
     "calculations.rules.enabled_header": "Enabled",
@@ -135,104 +135,34 @@ globalThis.WaffleCalculationChecks = (() => {
 
   function node(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
 
-  function stepTolerance(input, direction) {
-    if (input.disabled || input.readOnly) return;
-    const cur = input.value === "" ? 0 : Number(input.value);
-    const next = Math.max(0, Number(((Number.isFinite(cur) ? cur : 0) + direction).toPrecision(12)));
-    input.value = String(next);
-    input.dispatchEvent(new Event("change", {bubbles: true}));
-  }
-
-  function makeToleranceStepper(kind, ariaLabel, value, onchange) {
-    const input = node("input", null, "ui-field");
-    input.id = "erc-calc-tol-" + kind;
-    input.type = "number"; input.min = "0"; input.step = "any";
-    input.setAttribute("aria-label", ariaLabel);
-    input.value = value;
-    input.onchange = () => onchange(input);
-    const box = node("span", null, "ui-stepper"), val = node("span", null, "ui-stepper-value");
-    const unit = node("span", "%", "ui-field-unit");
-    unit.id = input.id + "-unit";
-    input.setAttribute("aria-describedby", unit.id);
-    val.append(input, unit);
-    box.append(val);
-    for (const [dir, iconName, verb] of [[-1, "minus", "Decrease"], [1, "plus", "Increase"]]) {
-      const b = G.WaffleUI?.nativeButton
-        ? WaffleUI.nativeButton(null, () => stepTolerance(input, dir), "ui-stepper-button", null, {variant: "quiet", ariaLabel: verb + " " + ariaLabel})
-        : (() => { const n = node("button", null, "ui-button ui-stepper-button"); n.type = "button"; n.dataset.variant = "quiet"; n.setAttribute("aria-label", verb + " " + ariaLabel); n.onclick = () => stepTolerance(input, dir); return n; })();
-      b.append(WaffleNavCommon.icon(iconName));
-      box.append(b);
-    }
-    input.addEventListener("keydown", event => {
-      if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
-      if (event.key === "ArrowUp" || event.key === "+") { event.preventDefault(); stepTolerance(input, 1); }
-      else if (event.key === "ArrowDown" || event.key === "-") { event.preventDefault(); stepTolerance(input, -1); }
-    });
-    return {box, input};
-  }
-
-  // layout "settings" (Project options) builds with kit, the WaffleUIKit that dialog loaded.
-  function render(root, {project, rules, defaults, documentId, onChange, onEdit, showDefaults = true, layout, kit}) {
+  // The tolerances and assertions of Project options and of the Rules editor: kit is the WaffleUIKit either one loaded.
+  // documentId: the assertions of that sheet alone, without the heading its page already has.
+  function render(root, {project, rules, defaults, documentId, onChange, onEdit, kit}) {
     const sources = new Map(sourceItems(project).map(s => [keyOf(s.item.id, s.clause.id), s]));
     const list = rules.filter(r => r.type === TYPE && (!documentId || r.origin.sheet === documentId));
-    const settingsLayout = layout === "settings";
-    if (showDefaults) {
-      const section = settingsLayout ? kit.section(t("calculations.rules.defaults"), {quiet: true, note: t("calculations.rules.defaults_help")}) : node("section");
-      if (settingsLayout) {
-        for (const [kind, labelKey] of typeLabels) {
-          const fullLabel = t(labelKey), cleanLabel = fullLabel.replace(/\s*\(%\)$/, "");
-          const row = node("div", null, "ui-settings-row");
-          const syncMod = () => {
-            if (Number.isFinite(defaults[kind])) row.dataset.modified = ""; else delete row.dataset.modified;
-            rst.hidden = !Number.isFinite(defaults[kind]);
-          };
-          const {box, input} = makeToleranceStepper(kind, cleanLabel, Number.isFinite(defaults[kind]) ? String(defaults[kind] * 100) : "", inp => {
-            if (inp.validity?.badInput || inp.validity?.rangeUnderflow) return;
-            if (!inp.value) delete defaults[kind]; else defaults[kind] = Number(inp.value) / 100;
-            syncMod(); onChange?.();
-          });
-          const caption = node("label", cleanLabel, "ui-settings-label");
-          caption.setAttribute("for", input.id);
-          const ctrl = node("div", null, "ui-settings-control");
-          ctrl.append(box);
-          const rst = G.WaffleUI?.nativeButton
-            ? WaffleUI.nativeButton("Reset", () => { delete defaults[kind]; input.value = ""; syncMod(); onChange?.(); }, "ui-settings-reset", null, {variant: "quiet", size: "sm", ariaLabel: "Reset " + cleanLabel})
-            : (() => { const b = node("button", "Reset", "ui-button ui-settings-reset"); b.type = "button"; b.dataset.variant = "quiet"; b.dataset.size = "sm"; b.onclick = () => { delete defaults[kind]; input.value = ""; syncMod(); onChange?.(); }; return b; })();
-          syncMod();
-          row.append(caption, ctrl, rst);
-          section.append(row);
-        }
-      } else {
-        section.append(node("h3", t("calculations.rules.defaults")), node("p", t("calculations.rules.defaults_help")));
-        for (const [kind, label] of typeLabels) {
-          const row = node("label", null, "work-row"), input = node("input", null, "ui-field");
-          input.type = "number"; input.min = "0"; input.step = "any";
-          input.value = Number.isFinite(defaults[kind]) ? String(defaults[kind] * 100) : "";
-          input.onchange = () => {
-            if (input.validity?.badInput || input.validity?.rangeUnderflow) return;
-            if (!input.value) delete defaults[kind]; else defaults[kind] = Number(input.value) / 100;
-            onChange?.();
-          };
-          row.append(node("span", t(label)), input);
-          section.append(row);
-        }
+    if (!documentId) {
+      const section = kit.section(t("calculations.rules.defaults"), {quiet: true, note: t("calculations.rules.defaults_help")});
+      for (const [kind, labelKey] of typeLabels) {
+        const label = t(labelKey), set = () => Number.isFinite(defaults[kind]);
+        const changed = () => { row.setModified(set()); onChange?.(); };
+        const box = kit.stepper({label, unit: "%", min: 0, step: "any", value: set() ? defaults[kind] * 100 : "", onChange: (_, input) => {
+          if (input.validity?.badInput || input.validity?.rangeUnderflow) return;
+          if (!input.value) delete defaults[kind]; else defaults[kind] = Number(input.value) / 100;
+          changed();
+        }});
+        const id = box.input.id = "calculation-tolerance-" + kind;
+        const row = kit.settingRow(label, box, {id, modified: set(), onReset: () => { delete defaults[kind]; box.input.value = ""; changed(); }});
+        section.append(row);
       }
       root.append(section);
     }
-    // In Project options: a library section, its empty line on the text edge (the kit is loaded with the dialog).
-    const K = settingsLayout ? kit : null;
-    const assertHost = settingsLayout ? K.section("Calculation assertions", {quiet: true}) : root;
-    if (settingsLayout) root.append(assertHost);
-    if (!list.length) {
-      if (K) assertHost.append(K.empty({text: t("calculations.rules.empty").replace(/\.$/, "")}));
-      else { const empty = node("div", null, "ui-empty"); empty.append(node("p", t("calculations.rules.empty"))); assertHost.append(empty); }
-      return;
-    }
+    const host = documentId ? root : kit.section("Calculation assertions", {quiet: true});
+    if (host !== root) root.append(host);
+    if (!list.length) { host.append(kit.empty({text: t("calculations.rules.empty")})); return; }
     for (const doc of project.documents) {
       const entries = list.filter(r => r.origin.sheet === doc.id);
       if (!entries.length) continue;
-      const section = node(settingsLayout || documentId ? "section" : "details", null, settingsLayout ? "erc-calc-sheet" : null);
-      const table = node("table", null, settingsLayout ? "ui-table erc-calc-table" : "rules-table"), body = node("tbody");
+      const table = node("table", null, "ui-table calc-assertions"), body = node("tbody");
       const header = node("thead"), labels = node("tr");
       for (const key of ["calculations.rules.enabled_header", "calculations.rules.predicate_header", "calculations.rules.severity_header", "calculations.rules.edit_header"]) {
         const label = node("th", t(key));
@@ -243,9 +173,7 @@ globalThis.WaffleCalculationChecks = (() => {
       for (const r of entries) {
         const source = sources.get(keyOf(r.origin.object, r.origin.assertion)), predicate = source?.clause.source || t("calculations.rules.missing");
         const tr = node("tr"), enabled = node("input", null, "ui-checkbox"), level = node("select", null, "ui-field");
-        const edit = G.WaffleUI?.nativeButton
-          ? WaffleUI.nativeButton(t("calculations.rules.edit"), () => onEdit?.({documentId: doc.id, blockId: r.origin.object, assertionId: r.origin.assertion, edit: true}), null, null, {variant: "quiet", size: "sm", disabled: !source})
-          : (() => { const b = node("button", t("calculations.rules.edit"), "ui-button"); b.type = "button"; b.dataset.variant = "quiet"; b.dataset.size = "sm"; b.disabled = !source; b.onclick = () => onEdit?.({documentId: doc.id, blockId: r.origin.object, assertionId: r.origin.assertion, edit: true}); return b; })();
+        const edit = WaffleUI.nativeButton(t("calculations.rules.edit"), () => onEdit?.({documentId: doc.id, blockId: r.origin.object, assertionId: r.origin.assertion, edit: true}), null, null, {variant: "quiet", size: "sm", disabled: !source});
         enabled.type = "checkbox"; enabled.checked = r.enabled !== false;
         enabled.setAttribute("aria-label", t("calculations.rules.enabled", {predicate}));
         enabled.onchange = () => { r.enabled = enabled.checked; onChange?.(); };
@@ -257,15 +185,12 @@ globalThis.WaffleCalculationChecks = (() => {
           level.append(option);
         }
         level.onchange = () => { r.severity = level.value; onChange?.(); };
-        for (const child of [enabled, node("code", predicate, settingsLayout ? "erc-predicate" : null), level, edit]) { const cell = node("td"); cell.append(child); tr.append(cell); }
+        for (const child of [enabled, node("code", predicate), level, edit]) { const cell = node("td"); cell.append(child); tr.append(cell); }
         body.append(tr);
       }
       table.append(header, body);
-      const heading = node(settingsLayout ? "h5" : documentId ? "h3" : "summary", doc.name, settingsLayout ? "erc-calc-sheet-title" : null);
-      WaffleUI.labelBy(heading, table);
-      if (section.tagName === "DETAILS") WaffleUI.labelBy(heading, section);
-      section.append(heading, table);
-      assertHost.append(section);
+      if (documentId) root.append(table);
+      else host.append(kit.section(doc.name, {quiet: true, level: 4}, table));
     }
   }
 

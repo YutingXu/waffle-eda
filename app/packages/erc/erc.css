@@ -86,15 +86,6 @@
 .erc-legend {display:flex;flex-wrap:wrap;gap:var(--s-16);color:var(--muted);font-size:var(--fs-11)}
 .erc-legend span {display:inline-flex;align-items:center;gap:var(--s-6)}
 
-.erc-calc-sheet {margin-block-start:var(--s-12)}
-.erc-calc-sheet:first-of-type {margin-block-start:0}
-.erc-calc-sheet-title {margin:0 0 var(--s-6);font:600 var(--fs-12)/18px var(--font-ui);color:var(--muted)}
-.erc-calc-table {inline-size:100%}
-.erc-calc-table td:first-child {inline-size:48px}
-.erc-calc-table td:nth-child(3) {inline-size:112px}
-.erc-calc-table td:last-child {inline-size:1%;white-space:nowrap}
-.erc-predicate {font:var(--fs-11)/1.4 var(--mono);color:var(--ink)}
-
 @container (max-width:560px) {
   .erc-body {flex-direction:column}
   .erc-nav .erc-page-groups {display:none}
