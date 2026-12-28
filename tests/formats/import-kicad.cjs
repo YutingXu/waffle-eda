@@ -1280,3 +1280,176 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   console.log("PASS geometry budgets, damaged records, archives, repeated sheets, pattern cost and unknown KiCad versions");
 }
 
+// Issue #874: KiCad remove_unused_layers, keep_end_layers, zone_layer_connections (KiCad 6-7 & 8-10),
+// shared footprint splitting, audit reporting, DRC on bare barrels, and stored KiCad copper currency.
+{
+  const S = WaffleSexpr;
+  assert.equal(S.flag(S.parse("(via (remove_unused_layers))"), "remove_unused_layers"), true, "KiCad 6-7 1-element list flag");
+  assert.equal(S.flag(S.parse("(via (remove_unused_layers yes))"), "remove_unused_layers"), true, "KiCad 8+ yes flag");
+  assert.equal(S.flag(S.parse("(via (remove_unused_layers no))"), "remove_unused_layers"), false, "KiCad 8+ no flag");
+
+  const board = `(kicad_pcb (version 20240108) (generator pcbnew)
+    (general (thickness 1.6))
+    (layers (0 "F.Cu" signal) (1 "In1.Cu" signal) (2 "In2.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
+    (net 0 "") (net 1 "NET_A") (net 2 "NET_B")
+    (gr_rect (start 0 0) (end 40 30) (stroke (width 0.1) (type solid)) (fill none) (layer "Edge.Cuts"))
+    (footprint "Conn:Header_1x02" (layer "F.Cu") (at 10 10)
+      (property "Reference" "J1" (at 0 -2) (layer "F.SilkS"))
+      (pad "1" thru_hole circle (at 0 0) (size 1.6 1.6) (drill 0.8) (layers "*.Cu" "*.Mask")
+        (remove_unused_layers yes) (keep_end_layers yes) (zone_layer_connections "In2.Cu") (net 1 "NET_A"))
+      (pad "2" thru_hole circle (at 2.54 0) (size 1.6 1.6) (drill 0.8) (layers "*.Cu" "*.Mask")
+        (remove_unused_layers yes) (keep_end_layers yes) (net 1 "NET_A")))
+    (footprint "Conn:Header_1x02" (layer "F.Cu") (at 25 10)
+      (property "Reference" "J2" (at 0 -2) (layer "F.SilkS"))
+      (pad "1" thru_hole circle (at 0 0) (size 1.6 1.6) (drill 0.8) (layers "*.Cu" "*.Mask")
+        (remove_unused_layers yes) (keep_end_layers yes) (net 1 "NET_A"))
+      (pad "2" thru_hole circle (at 2.54 0) (size 1.6 1.6) (drill 0.8) (layers "*.Cu" "*.Mask")
+        (remove_unused_layers yes) (keep_end_layers yes) (net 1 "NET_A")))
+    (footprint "Conn:Header_1x02" (layer "F.Cu") (at 25 5)
+      (property "Reference" "J3" (at 0 -2) (layer "F.SilkS"))
+      (pad "1" thru_hole circle (at 0 0) (size 1.6 1.6) (drill 0.8) (layers "*.Cu" "*.Mask")
+        (remove_unused_layers yes) (keep_end_layers yes) (net 1 "NET_A"))
+      (pad "2" thru_hole circle (at 2.54 0) (size 1.6 1.6) (drill 0.8) (layers "*.Cu" "*.Mask")
+        (remove_unused_layers yes) (keep_end_layers yes) (net 1 "NET_A")))
+    (via (at 10 18) (size 0.8) (drill 0.3) (layers "F.Cu" "B.Cu") (net 1)
+      (remove_unused_layers yes) (keep_end_layers yes) (zone_layer_connections "In2.Cu"))
+    (via (at 16 18) (size 0.8) (drill 0.3) (layers "F.Cu" "B.Cu") (net 1)
+      (remove_unused_layers) (keep_end_layers))
+    (via (at 20 18) (size 0.8) (drill 0.3) (layers "F.Cu" "B.Cu") (net 1)
+      (remove_unused_layers yes) (keep_end_layers no))
+    (via (at 24 18) (size 0.8) (drill 0.3) (layers "F.Cu" "B.Cu") (net 1)
+      (remove_unused_layers))
+    (via blind (at 30 18) (size 0.6) (drill 0.2) (layers "F.Cu" "In2.Cu") (net 1)
+      (remove_unused_layers yes) (keep_end_layers yes))
+    (segment (start 16 18) (end 16 22) (width 0.2) (layer "In2.Cu") (net 1))
+    (segment (start 20 18) (end 20 22) (width 0.2) (layer "In2.Cu") (net 1))
+    (segment (start 20 18) (end 20 22) (width 0.2) (layer "B.Cu") (net 1))
+    (segment (start 25 10) (end 25 14) (width 0.2) (layer "In1.Cu") (net 1))
+    (segment (start 25 5) (end 25 8) (width 0.2) (layer "In1.Cu") (net 1))
+    (segment (start 6 10.75) (end 14 10.75) (width 0.2) (layer "In1.Cu") (net 2))
+    (segment (start 6 18.55) (end 14 18.55) (width 0.2) (layer "In1.Cu") (net 2))
+    (zone (net 1) (net_name "NET_A") (layer "In2.Cu") (hatch edge 0.5)
+      (connect_pads (clearance 0.2)) (min_thickness 0.2) (filled_areas_thickness no)
+      (fill yes (thermal_gap 0.3) (thermal_bridge_width 0.3))
+      (polygon (pts (xy 22 15) (xy 28 15) (xy 28 22) (xy 22 22)))
+      (filled_polygon (layer "In2.Cu") (pts (xy 22.5 15.5) (xy 27.5 15.5) (xy 27.5 21.5) (xy 22.5 21.5)))))`;
+
+  const auditRows = [];
+  const audit = {
+    add(kind, status, source, reason) { auditRows.push({kind, status, source, reason}); },
+    track(kind, status, source, target, reason) { auditRows.push({kind, status, source, target, reason}); },
+    produced() {}
+  };
+  const parsed = WaffleKiCadImport.readBoard("unused-874.kicad_pcb", board, audit);
+  const doc = parsed.documents[0], defs = new Map(parsed.library.map(d => [d.id, d]));
+  const vias = doc.items.filter(i => i.kind === "via");
+  const byX = x => vias.find(v => Math.abs(v.x - x) < 1e-6);
+  const viaRow = (v, l) => v.padStack?.[l]?.diameter;
+
+  // V1 (x=10): KiCad 8+ syntax, keep_end_layers yes, zone_layer_connections In2.Cu -> In1.Cu removed.
+  const v1 = byX(10);
+  assert.equal(v1.stackMode, "full");
+  assert.deepEqual(["Top", "Inner 1", "Inner 2", "Bottom"].map(l => viaRow(v1, l)), [0.8, 0, 0.8, 0.8]);
+
+  // V2 (x=16): KiCad 6-7 1-element list syntax, track connects on In2.Cu -> In1.Cu removed, In2.Cu kept.
+  const v2 = byX(16);
+  assert.equal(v2.stackMode, "full");
+  assert.deepEqual(["Top", "Inner 1", "Inner 2", "Bottom"].map(l => viaRow(v2, l)), [0.8, 0, 0.8, 0.8]);
+
+  // V3 (x=20): keep_end_layers no, tracks on In2.Cu & B.Cu -> Top & In1.Cu removed.
+  const v3 = byX(20);
+  assert.equal(v3.stackMode, "full");
+  assert.deepEqual(["Top", "Inner 1", "Inner 2", "Bottom"].map(l => viaRow(v3, l)), [0, 0, 0.8, 0.8]);
+
+  // V4 (x=24): KiCad 6-7 bare (remove_unused_layers), no zone_layer_connections, inside In2.Cu stored fill -> only In2.Cu kept.
+  const v4 = byX(24);
+  assert.equal(v4.stackMode, "full");
+  assert.deepEqual(["Top", "Inner 1", "Inner 2", "Bottom"].map(l => viaRow(v4, l)), [0, 0, 0.8, 0]);
+
+  // Blind via (x=30): spans Top..Inner 2, keep_end_layers yes -> only span layers in padStack, Inner 1 removed.
+  const vb = byX(30);
+  assert.equal(vb.stackMode, "full");
+  assert.deepEqual(Object.keys(vb.padStack), ["Top", "Inner 1", "Inner 2"]);
+  assert.deepEqual(["Top", "Inner 1", "Inner 2"].map(l => viaRow(vb, l)), [0.6, 0, 0.6]);
+
+  // Shared footprint definitions: J1 (In2.Cu kept) vs J2 (In1.Cu kept) must split; J3 matches J2 and shares its def.
+  const partOf = ref => doc.items.find(i => i.kind === "part" && i.ref === ref);
+  const j1 = partOf("J1"), j2 = partOf("J2"), j3 = partOf("J3");
+  assert.notEqual(j1.def, j2.def, "placements with differing unused-layer stacks split definitions");
+  assert.equal(j2.def, j3.def, "placements with identical unused-layer stacks still share one definition");
+  const padWidths = (part, num) => {
+    const p = defs.get(part.def).footprint.pads.find(x => x.number === num);
+    return ["Top", "Inner 1", "Inner 2", "Bottom"].map(l => p.padStack?.[l]?.w);
+  };
+  assert.deepEqual(padWidths(j1, "1"), [1.6, 0, 1.6, 1.6], "J1 pad 1 keeps In2.Cu and drops In1.Cu");
+  assert.deepEqual(padWidths(j2, "1"), [1.6, 1.6, 0, 1.6], "J2 pad 1 keeps In1.Cu (track) and drops In2.Cu");
+  assert.deepEqual(padWidths(j1, "2"), [1.6, 0, 0, 1.6], "J1 pad 2 drops both inner layers");
+
+  // Audit: all vias and pads with remove_unused_layers / keep_end_layers / zone_layer_connections are kept (not approximated or dropped).
+  assert.equal(auditRows.filter(r => r.kind === "pad-field").length, 0, "no dropped pad-field rows for unused-layer flags");
+  assert.ok(auditRows.filter(r => r.kind === "via").every(r => r.status === "kept"), "all vias audited as kept");
+  assert.ok(auditRows.filter(r => r.kind === "pad").every(r => r.status === "kept"), "all pads audited as kept");
+
+  // Stored KiCad copper currency: regions tagged source: "kicad" stay current across adopt() even with bare barrels.
+  assert.equal(doc.pcbDrawing.pours.length, 1);
+  assert.equal(doc.pcbDrawing.pours[0].source, "kicad", "imported KiCad stored pour carries source: kicad");
+  const proj = {name: "Unused874", documents: [doc], library: parsed.library,
+    rules: WaffleRules.migrate({format: "atrium-rules", version: 1, units: "mm", defaults: {clearance: 0.2, trackWidth: 0.2, viaDrill: 0.2, holeClearance: 0.25}, nets: {}})};
+  WafflePCBPours.keepSigned([doc], proj.library, () => {}, proj);
+  WafflePolygonPour.adopt(doc, defs, {project: proj});
+  const copperStatus = WafflePolygonPour.inspectCopper(doc, defs, {project: proj});
+  assert.equal(copperStatus.state, "current", "stored KiCad copper stays current with bare barrels");
+  assert.equal(doc.pcbDrawing.pours[0].source, "kicad", "adopt preserves source: kicad");
+
+  // DRC: 0 false clearance/short violations on Inner 1 where lands were removed, 1 real hole-clearance violation near bare barrel.
+  const clearRule = proj.rules.list.find(r => r.type === "clearance");
+  clearRule.gap = 0.20;
+  clearRule.objects = Object.fromEntries(WaffleRules.clearanceKinds.filter(k => k.key !== "hole").map(k => [WaffleRules.clearanceKey(k.key, "hole"), 0.25]));
+  const drcClean = WaffleRules.check(doc, defs, proj.rules, {project: proj}).issues.filter(v => v.rule === "clearance" || v.rule === "short");
+  assert.deepEqual(drcClean, [], "no false violations against removed inner lands");
+  doc.items.push({id: "close-track", kind: "track", layer: "Inner 1", width: 0.2, net: "NET_B", points: [[9, 18.3], [11, 18.3]]});
+  const drcBare = WaffleRules.check(doc, defs, proj.rules, {project: proj}).issues.filter(v => v.rule === "clearance" || v.rule === "short");
+  assert.equal(drcBare.length, 1, "track 0.05 mm from V1 bare 0.3 mm barrel flags 1 real hole clearance violation");
+  assert.equal(drcBare[0].rule, "clearance");
+
+  console.log("PASS KiCad unused-layer removal (KiCad 6-10), shared footprint splitting, audit, DRC, and stored copper currency");
+}
+
+// Round 1 review regressions: adjacent removable vias/pads, NPTH holeOnly, and hollow fp_circle rings.
+{
+  const board = `(kicad_pcb (version 20240108) (generator pcbnew)
+    (layers (0 "F.Cu" signal) (1 "In1.Cu" signal) (2 "In2.Cu" signal) (31 "B.Cu" signal))
+    (net 0 "") (net 1 "GND")
+    (via (at 10 10) (size 0.8) (drill 0.3) (layers "F.Cu" "B.Cu") (net 1) (remove_unused_layers yes) (keep_end_layers yes))
+    (via (at 10.7 10) (size 0.8) (drill 0.3) (layers "F.Cu" "B.Cu") (net 1) (remove_unused_layers yes) (keep_end_layers yes))
+    (via (at 20 10) (size 0.8) (drill 0.3) (layers "F.Cu" "B.Cu") (net 1) (remove_unused_layers yes) (keep_end_layers yes))
+    (footprint "Conn:Pin" (layer "F.Cu") (at 20.9 10)
+      (property "Reference" "J1" (at 0 -2) (layer "F.SilkS"))
+      (pad "1" thru_hole circle (at 0 0) (size 1.6 1.6) (drill 0.8) (layers "*.Cu" "*.Mask") (remove_unused_layers yes) (keep_end_layers yes) (net 1 "GND")))
+    (via (at 30 10) (size 0.8) (drill 0.3) (layers "F.Cu" "B.Cu") (net 0) (remove_unused_layers yes) (keep_end_layers yes))
+    (footprint "MH:M3" (layer "F.Cu") (at 31.5 10)
+      (property "Reference" "H1" (at 0 -3) (layer "F.SilkS"))
+      (pad "" np_thru_hole circle (at 0 0) (size 3.2 3.2) (drill 3.2) (layers "*.Cu" "*.Mask")))
+    (footprint "Guard:Ring" (layer "F.Cu") (at 10 25)
+      (property "Reference" "U1" (at 0 -5) (layer "F.SilkS"))
+      (fp_circle (center 0 0) (end 4 0) (stroke (width 0.1) (type solid)) (fill none) (layer "In1.Cu"))
+      (pad "1" thru_hole circle (at 0 0) (size 1.2 1.2) (drill 0.4) (layers "*.Cu" "*.Mask") (remove_unused_layers yes) (keep_end_layers yes) (net 1 "GND"))
+      (pad "2" thru_hole circle (at 4 0) (size 1.2 1.2) (drill 0.4) (layers "*.Cu" "*.Mask") (remove_unused_layers yes) (keep_end_layers yes) (net 1 "GND"))))`;
+  const parsed = WaffleKiCadImport.readBoard("unused-874-edge.kicad_pcb", board);
+  const doc = parsed.documents[0], defs = new Map(parsed.library.map(d => [d.id, d]));
+  const viaAt = x => doc.items.find(i => i.kind === "via" && Math.abs(i.x - x) < 1e-6);
+  const layers = ["Top", "Inner 1", "Inner 2", "Bottom"];
+  const viaDims = x => layers.map(l => viaAt(x).padStack?.[l]?.diameter);
+  assert.deepEqual(viaDims(10), [0.8, 0, 0, 0.8], "adjacent removable via A drops inner lands");
+  assert.deepEqual(viaDims(10.7), [0.8, 0, 0, 0.8], "adjacent removable via B drops inner lands");
+  assert.deepEqual(viaDims(20), [0.8, 0, 0, 0.8], "removable via beside removable pad drops inner lands");
+  const j1 = doc.items.find(i => i.kind === "part" && i.ref === "J1");
+  const j1p1 = defs.get(j1.def).footprint.pads[0];
+  assert.deepEqual(layers.map(l => j1p1.padStack?.[l]?.w), [1.6, 0, 0, 1.6], "removable pad beside removable via drops inner lands");
+  assert.deepEqual(viaDims(30), [0.8, 0, 0, 0.8], "netless via beside NPTH mounting hole drops inner lands");
+  const u1 = doc.items.find(i => i.kind === "part" && i.ref === "U1");
+  const [u1p1, u1p2] = defs.get(u1.def).footprint.pads;
+  assert.deepEqual(layers.map(l => u1p1.padStack?.[l]?.w), [1.2, 0, 0, 1.2], "pad at centre of hollow fp_circle ring drops In1.Cu");
+  assert.deepEqual(layers.map(l => u1p2.padStack?.[l]?.w), [1.2, 1.2, 0, 1.2], "pad touching hollow fp_circle ring keeps In1.Cu");
+  console.log("PASS KiCad unused-layer edge cases: adjacent removable lands, NPTH holes, hollow fp_circle rings");
+}

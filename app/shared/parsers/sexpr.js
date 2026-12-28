@@ -87,8 +87,8 @@ globalThis.WaffleSexpr = (() => {
   const val = (node, head, i = 1) => one(node, head)?.[i];
   const num = (v, fallback = 0) => { const x = parseFloat(v); return Number.isFinite(x) ? x : fallback; };
   const xy = (node, head) => { const k = one(node, head); return k ? [num(k[1]), num(k[2])] : null; };
-  // A flag written as a bare atom (KiCad 6–8: "hide") or as (word yes) (KiCad 9).
-  const flag = (node, word) => !!node && (node.includes(word) || (one(node, word)?.[1] === "yes"));
+  // A flag written as a bare atom (KiCad 6–8: "hide"), an empty list (KiCad 6–7: "(remove_unused_layers)") or (word yes) (KiCad 8+).
+  const flag = (node, word) => !!node && (node.includes(word) || (l => !!l && (l.length === 1 || l[1] === "yes"))(one(node, word)));
   // A KiCad schematic bitmap is centered on its anchor. PNG pHYs, when
   // present in pixels/meter, supplies the physical pixel pitch.
   function pngInfo(bytes) {
