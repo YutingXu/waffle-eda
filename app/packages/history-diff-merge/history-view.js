@@ -403,8 +403,8 @@ globalThis.WaffleHistoryView = (() => {
         title.textContent = "Local snapshots"; text.append(title);
         meta.append(el("span", "hv-when", plural(it.count, "snapshot")));
       } else if (it.type === "snapshot") {
-        title.textContent = it.s.error ? it.s.title : it.s.title; text.append(title);
-        if (it.s.error) r.dataset.state = "broken";
+        title.textContent = it.s.title; text.append(title);
+        if (it.s.error) meta.append(K.dot("danger", {label: "Not readable"}));
         meta.append(el("span", "hv-when", agoTs(it.s.ts)));
       } else if (it.type === "revision") {
         text.append(K.badge(it.s.title, it.s.status === "released" ? "success" : null)); title.textContent = it.s.notes || "Board revision"; text.append(title);

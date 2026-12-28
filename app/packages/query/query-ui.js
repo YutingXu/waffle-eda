@@ -392,7 +392,7 @@ globalThis.WaffleQueryUI = (() => {
       if (r.columns?.length) meta.append(K.badge(WaffleI18n.plural(r.columns.length, "column")));
       const actions = [K.button("Run", {variant:"quiet", size:"sm", run:() => current() && openSaved(r)})];
       if (!readOnly) actions.push(U.more("More actions for " + r.name, [{label:"Rename…", run:() => current() && saveDialog(r)}, {label:"Delete…", run:() => current() && deleteSaved(r)}]));
-      const row = K.row({title:r.name, detail:r.documentName + " · " + r.query.source, meta, actions, state:code ? "broken" : undefined, role:"listitem"});
+      const row = K.row({title:r.name, detail:r.documentName + " · " + r.query.source, meta, actions, role:"listitem"});
       if (code) row.title = r.diagnostic.message;
       rowsOut.push(row);
     }

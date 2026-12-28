@@ -205,6 +205,8 @@ require("../support/async-suite.cjs")(async () => {
       const enter = async name => { await footer(d).getByRole("button", {name, exact: true}).focus(); await page.keyboard.press("Enter"); };
       await enter("Run checks"); assert.equal(await page.evaluate(() => document.activeElement === K.dialog), true, "the keyboard waits on the dialog"); await d.getByText(/Pre-flight passed|Fix or give a reason/).first().waitFor({timeout: 60000}); assert.equal(await at(), "Run checks");
       await d.getByRole("tab", {name: /Pre-flight/}).click(); await shot("release-checks");
+      const said = await d.locator(".ui-section .ui-list .ui-row-title").evaluateAll(all => all.map(t => getComputedStyle(t).textDecorationLine));
+      assert.ok(said.length && said.every(line => line === "none"), "what a check found reads as it is, not struck through as gone: " + said);
       for (const why of await d.getByRole("button", {name: "Override…"}).all()) { await d.getByRole("button", {name: "Override…"}).first().click(); await d.getByRole("textbox", {name: /^Reason for/}).fill("Bench board"); await d.getByRole("button", {name: "Override", exact: true}).click(); }
       await page.evaluate(() => { K.slow = 6000; });
       await enter("Release"); await d.locator(".ui-foot-job .ui-progress-row").waitFor({timeout: 20000}); await shot("release-progress"); assert.equal(await at(), "Cancel");
