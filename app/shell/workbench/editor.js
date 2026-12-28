@@ -2461,7 +2461,7 @@
     // Showing an item or arming a part follows the person to another tab of the project and draft that asked: the
     // Library panel outlives a change of document, and select opens the document the item is in.
     const front=PS.command(navHost,{live:true});
-    return Object.assign(target,{refresh,revision:()=>revision,folderProject:session,
+    return Object.assign(target,{refresh,revision:()=>revision,folderProject:session,confirm:navHost.confirm,
       exportBinaryCopy:WaffleIO.exportBinaryCopy,
       onBinaryCopySaved:saved=>{
         const at=typeof saved==="number"?saved:saved?.revision;
@@ -3987,7 +3987,7 @@
     selection:()=>[...selectedIds],selectedItems,fieldFocus,tool:()=>tool,
     // The tool buttons' pressed, disabled, hidden and named states, as after an action (bars.js redraws the Active Bar).
     // lastInfo: what the status bar was last told; after edit() returned false, why.
-    syncTools:()=>{syncToolTitles(true);syncTools();},syncChecks,units:unit,info,lastInfo:()=>said,edit,act,handOver,refusal,showing,commitFields,executeKey,keyState,toolShortcut,clearShortcuts,
+    syncTools:()=>{syncToolTitles(true);syncTools();},syncChecks,units:unit,info,confirm:(text,o)=>WaffleShell.confirm(text,o),lastInfo:()=>said,edit,act,handOver,refusal,showing,commitFields,executeKey,keyState,toolShortcut,clearShortcuts,
     // Whether a key sequence has begun and waits for its next key.
     sequencePending:shortcuts.pending,
     // Whether the key for Pan is held, or a presentation runs: a press then pans, so a tool leaves it alone. A surface
@@ -4245,7 +4245,7 @@
     project:navHost.project,documentId:navHost.currentId,defs:navHost.defs,revision:navHost.revision,selection:navHost.selection,
     documentRefs:navHost.documentRefs,folderProject:folder,projectEpoch:navHost.projectEpoch,capture:o=>PS.capture(navHost,o),
     select:ids=>{const have=new Set(doc().items.map(i=>i.id));assignSelection(ids.filter(id=>have.has(id)));inspect();syncTools();draw();},
-    edit,amend,editInProgress:()=>!!(drag||pan),afterWorkspaceGesture,info,lastInfo:navHost.lastInfo,units:unit,activate:id=>selectDocument(id),
+    edit,amend,editInProgress:()=>!!(drag||pan),afterWorkspaceGesture,info,confirm:navHost.confirm,lastInfo:navHost.lastInfo,units:unit,activate:id=>selectDocument(id),
     locate:locateDocumentItem,revealPanel:id=>WaffleWorkbench.revealPanel(id),
     runAction:a=>executeKey(a),handOver,exportFile:WaffleIO.exportFile,pickFile:WaffleIO.pickFile
   });attachExtensions();

@@ -587,13 +587,13 @@ async function insightStatus(page) {
   const again = await read();
   assertChecking(again);
   await release("d03-acute");
-  await page.locator('#status-problems[data-state="warning"]').waitFor();
+  await page.locator('#status-problems[data-state="hint"]').waitFor();
   const complete = await read();
   console.log("D03 first Insights publication", complete);
   assert.equal(complete.revision, again.revision);
   assert.deepEqual(complete.findings, [["d03-acute","layout.acuteAngle"]]);
   await page.evaluate(() => {checkStatus.rehold(); WaffleFollow.plan("insights",{force:true,now:true});});
-  assert.equal((await read()).state,"warning","pending Insights retains findings already known");
+  assert.equal((await read()).state,"hint","pending Insights retains findings already known");
   await page.evaluate(() => {WaffleInsightsUI.setEnabled(false,{quiet:true}); checkStatus.restore();});
   await page.locator('#status-problems[data-state="ok"]').waitFor();
   assert.equal((await read()).text,"0 problems");

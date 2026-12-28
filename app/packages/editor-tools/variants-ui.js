@@ -179,7 +179,7 @@ globalThis.WaffleVariantsUI = (() => {
       const v = state.selectedId ? find(c.live(), state.selectedId) : null;
       if (kind === "delete") {
         if (!v) { close(); return; }
-        const go = K.button("Delete " + v.name, {variant: "danger", run: () => {
+        const go = K.button("Delete " + v.name, {variant: "primary", run: () => {
           close();
           // The choice and the focus go to the next row, else the previous one (the base design heads the list).
           const ids = list(c.live()).map(x => x.id), at = ids.indexOf(v.id), next = at + 1 < ids.length ? ids[at + 1] : at > 0 ? ids[at - 1] : null;

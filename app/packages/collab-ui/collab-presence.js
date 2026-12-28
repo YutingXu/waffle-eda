@@ -84,7 +84,6 @@ globalThis.WaffleCollabPresence = (() => {
   const relayAddress = u => /^wss?:\/\/[^\s/@?#]+(?:\/[^\s?#]*)?$/i.test(u);
   const initial = n => (String(n || "?").trim().match(/[\p{L}\p{N}]/u) || ["?"])[0].toUpperCase();
   const colourIndex = s => { let h = 0; for (const c of String(s)) h = (h * 31 + c.codePointAt(0)) >>> 0; return h % COLOURS.length; };
-  const clock = t => { try { return new Date(t).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}); } catch { return ""; } };
   const say = (t, kind, ms = 4200) => { G.WaffleNavCommon?.toast?.(t, {kind, ms}); host?.info?.(t); };
   let host = null;
   // The live-session renderers load with the first session (lazy.js registers this module only).
@@ -136,7 +135,7 @@ globalThis.WaffleCollabPresence = (() => {
     const out = [], M = L()?.manager();
     if (M) {
       const s = M.docState(id);
-      if (s.owner) out.push(avatar(s.owner.name, s.stale ? "stale" : "active", (s.stale ? "Stale lock: " : "Locked by ") + s.owner.name + (s.owner.started ? " — editing since " + clock(s.owner.started) : ""), s.owner.session));
+      if (s.owner) out.push(avatar(s.owner.name, s.stale ? "stale" : "active", (s.stale ? "Stale lock: " : "Locked by ") + s.owner.name + (s.owner.started ? " — editing since " + WaffleNavCommon.when(s.owner.started) : ""), s.owner.session));
       for (const v of s.viewers.slice(0, 2)) if (v.session !== s.owner?.session) out.push(avatar(v.name, "away", v.name + " has this open", v.session));
       if (s.held && (s.viewers.length || s.askers.length)) { const me = el("span", null, "collab-held"); me.setAttribute("aria-label", "You hold the edit lock"); out.push(me); }
     }
@@ -330,7 +329,7 @@ globalThis.WaffleCollabPresence = (() => {
         if (s.stale) return show("warning", who + "'s lock on " + name + " looks stale (no heartbeat for over " + Math.round(L().constants.STALE / 1000) + " s). Waffle may have quit on their computer.", [
           ["Take Over", () => takeOver(id, who, M), true, "Take the lock. If " + who + " is still editing, their unsaved changes to this document will conflict."],
           ["Open Read-Only", () => { dismissed.add("ro:" + id); paintBar(); }, false]], "stale:" + id);
-        return show("info", who + " is editing " + name + (s.owner.started ? " (since " + clock(s.owner.started) + ")" : "") + ". You're viewing it read-only; it reloads when " + who + " saves.", [
+        return show("info", who + " is editing " + name + (s.owner.started ? " (since " + WaffleNavCommon.when(s.owner.started) + ")" : "") + ". You're viewing it read-only; it reloads when " + who + " saves.", [
           [s.asked ? "Asked…" : "Ask to Edit", () => lockAction(M, () => M.ask(id), () => { say("Asked " + who + " for " + name); paintBar(); }), !s.asked, "Ask " + who + " to hand the document over"]], "ro:" + id);
       }
       if (s.held && s.askers.length) {
@@ -356,7 +355,8 @@ globalThis.WaffleCollabPresence = (() => {
   }
   async function takeOver(id, who, manager = L()?.manager()) {
     if (!manager || manager !== L()?.manager() ||
-        G.confirm?.("Take the lock from " + who + "? If they are still editing, their unsaved changes to this document will conflict with yours when either of you saves.") !== true) return;
+        !await G.WaffleShell.confirm("If they are still editing, their unsaved changes to this document will conflict with yours when either of you saves.",
+          {title: "Take the lock from " + who + "?", confirmLabel: "Take lock"}) || manager !== L()?.manager()) return;
     const result = await L().takeOver(id, manager);
     if (manager === L().manager()) say(result?.state === "held" ? "You now hold the lock" : "Could not take the lock");
     soon();
@@ -462,8 +462,8 @@ globalThis.WaffleCollabPresence = (() => {
     if (!H?.gitQuery || !folder) return null;
     const current = () => H === G.WaffleHost && savedFolder() === folder && generation === H.projectGeneration;
     const out = el("p", "Checking Git LFS (local only)…");
-    const run = async (op, confirmText) => {
-      if (!current() || confirmText && (!open() || G.confirm?.(confirmText) !== true || !current())) return null;
+    const run = async (op, title, confirmLabel) => {
+      if (!current() || title && (!open() || !await G.WaffleShell.confirm(server, {title, confirmLabel}) || !current())) return null;
       try {
         const result = await H.gitQuery(op, op === "lfsStatus" ? {} : {confirm:true});
         return open() && current() ? result : null;
@@ -474,10 +474,10 @@ globalThis.WaffleCollabPresence = (() => {
     };
     let server = "", path = "";
     // Each asks before it contacts the server; a read-only folder offers only the check.
-    const commands = [quiet("Check locks…", async () => { const r = await run("lfsLocks", server + " Continue?"); if (r) out.textContent = r.locked ? "Locked by " + (r.owner || "someone") + (r.mine ? " (you)" : "") + "." : "Not locked on the server."; }),
+    const commands = [quiet("Check locks…", async () => { const r = await run("lfsLocks", "Check the lock on " + path + "?", "Check"); if (r) out.textContent = r.locked ? "Locked by " + (r.owner || "someone") + (r.mine ? " (you)" : "") + "." : "Not locked on the server."; }),
       ...folder.readOnly ? [] : [
-        quiet("Lock on server…", async () => { if (folder.readOnly) return; const r = await run("lfsLock", server + " Lock " + path + " for you?"); if (r) out.textContent = r.locked ? "Locked for you on the LFS server." : (r.message || "Not locked."); }),
-        quiet("Unlock on server…", async () => { if (folder.readOnly) return; const r = await run("lfsUnlock", server + " Release your LFS lock on " + path + "?"); if (r) out.textContent = r.unlocked ? "Unlocked." : (r.message || "Not unlocked."); })]];
+        quiet("Lock on server…", async () => { if (folder.readOnly) return; const r = await run("lfsLock", "Lock " + path + " for you?", "Lock"); if (r) out.textContent = r.locked ? "Locked for you on the LFS server." : (r.message || "Not locked."); }),
+        quiet("Unlock on server…", async () => { if (folder.readOnly) return; const r = await run("lfsUnlock", "Release your lock on " + path + "?", "Release"); if (r) out.textContent = r.unlocked ? "Unlocked." : (r.message || "Not unlocked."); })]];
     for (const b of commands) b.hidden = true;
     run("lfsStatus").then(s => {
       if (!s) return;
@@ -1839,10 +1839,8 @@ globalThis.WaffleCollabPresence = (() => {
       const people = K.chips([], "People in this session"), explain = el("p", ""), chips = new Map();
       explain.setAttribute("role", "status");
       let explained = null;
-      const asideText = el("p"), discard = button("Discard them", () => {
-        // A second press confirms: the objects go for everyone.
-        if (discard.dataset.confirm !== "1") { discard.dataset.confirm = "1"; discard.textContent = "Discard for everyone"; return; }
-        discard.dataset.confirm = ""; discard.textContent = "Discard them"; discardSetAside(session);
+      const asideText = el("p"), discard = button("Discard them…", async () => {
+        if (await WaffleShell.confirm("They go for everyone in the session. This cannot be undone.", {title: "Discard the objects set aside?", confirmLabel: "Discard", danger: true})) discardSetAside(session);
       });
       const aside = el("div");
       aside.append(asideText, discard);
@@ -1895,12 +1893,11 @@ globalThis.WaffleCollabPresence = (() => {
       d.addEventListener("close", () => { if (session.refreshDialog === refresh) session.refreshDialog = null; }, {once: true});
       return d;
     }
-    // Guards unsaved work: focus starts on Cancel, Enter presses the focused button and Escape cancels, as before.
     async function saveBeforeJoining(current, save) {
       const name = host.project()?.name || "Untitled";
       const message = el("p", "The shared project opens in this window. Save your project first to keep your changes.");
       message.setAttribute("role", "status");
-      const d = openDialog({title: "Save changes to “" + name + "” before joining?", body: [message], actions: [{label: "Cancel", role: "dismiss", focus: true},
+      const d = openDialog({title: "Save changes to “" + name + "” before joining?", body: [message], actions: [{label: "Cancel", role: "dismiss"},
         {label: "Save and join", role: "primary", value: "saved", async run(dialog) {
           if (!current()) { dialog.close(); return false; }
           const ok = await save();
@@ -1951,14 +1948,14 @@ globalThis.WaffleCollabPresence = (() => {
       const port = m[2] ? +m[2] : LAN_PORT;
       return port > 0 && port < 65536 ? "ws://" + m[1] + ":" + port : null;
     }
-    // macOS asks for Local Network access the first time: say why first (once). It grants a permission, so focus
-    // starts on Cancel and Enter presses the focused button, as before; only Continue remembers that it was explained.
+    // macOS asks for Local Network access the first time: say why first (once). Only Continue
+    // remembers that it was explained.
     async function explainLocalNetwork() {
       if (!/Mac/i.test(G.navigator?.platform || "") || pref("collab.lanExplained", false) === true) return true;
       const d = openDialog({title: "Let Waffle use the local network?", body: [
         el("p", "To share a session with people on this network, or to find theirs, Waffle needs macOS's permission to use your local network. macOS asks next."),
         el("small", "Waffle listens only while you share a session as Visible on this network, and announces only the session's name. Joining still needs its code.")],
-      actions: [{label: "Cancel", role: "dismiss", focus: true}, {label: "Continue", role: "primary", run() { setPref("collab.lanExplained", true); }}]});
+      actions: [{label: "Cancel", role: "dismiss"}, {label: "Continue", role: "primary", run() { setPref("collab.lanExplained", true); }}]});
       return await d.done === "Continue";
     }
     // The public facts of a session shared on the network (salt, name, host id), before joining.
@@ -2025,7 +2022,7 @@ globalThis.WaffleCollabPresence = (() => {
       // An invitation the user opened is consent to see the join form; joining turns live sessions on.
       if (!S && !o.invite && pref(PREF_LIVE, false) !== true) {
         const d = openDialog({title: "Live session", body: [el("p", "Turn on live sessions to edit a project together. Nothing is contacted until you start or join a session.")],
-          actions: [{label: "Close", role: "dismiss", focus: true}, {label: "Turn on live sessions", role: "primary", value: "on", run() { setPref(PREF_LIVE, true); }}]});
+          actions: [{label: "Close", role: "dismiss"}, {label: "Turn on live sessions", role: "primary", value: "on", run() { setPref(PREF_LIVE, true); }}]});
         d.done.then(v => { if (v === "on") dialogLive(o); });
         return d;
       }

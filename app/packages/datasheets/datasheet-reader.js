@@ -436,12 +436,8 @@ globalThis.WaffleDatasheetReader = (() => {
     }
   }
   function confirmDownload(url) {
-    return new Promise(resolve => {
-      const host_ = new URL(url).host;
-      // Focus starts on Cancel: a key press alone never sends a request to the supplier.
-      G.WaffleShell.dialog({title: "Download the datasheet from " + host_ + "?", body: [K.el("p", null, "Waffle sends no cookies or referrer, and checks the file against this datasheet’s recorded copy.")],
-        actions: [{label: "Cancel", role: "dismiss", focus: true, run: () => resolve(false)}, {label: "Download", role: "primary", run: () => resolve(true)}], onClose: () => resolve(false)});
-    });
+    return G.WaffleShell.confirm("Waffle sends no cookies or referrer, and checks the file against this datasheet’s recorded copy.",
+      {title: "Download the datasheet from " + new URL(url).host + "?", confirmLabel: "Download"});
   }
 
   // ------------------------------------------------------------------ pages, zoom & pan
@@ -1100,9 +1096,9 @@ globalThis.WaffleDatasheetReader = (() => {
   async function embed() {
     const o = open_; if (!o) return;
     try {
-      const ref = await D().chooseEmbedded({expected: o.ref, confirm: () => new Promise(resolve => G.WaffleShell.dialog({title: "Embed datasheet",
-        body: [K.el("p", null, "Copy this PDF into the project so everyone who opens it can read it offline. Embed only datasheets whose licence allows redistribution.")],
-        actions: [{label: "Cancel", role: "dismiss", focus: true, run: () => resolve(false)}, {label: "Choose PDF…", role: "primary", run: () => resolve(true)}], onClose: () => resolve(false)}))});
+      const ref = await D().chooseEmbedded({expected: o.ref, confirm: () => G.WaffleShell.confirm(
+        "The project gets a copy of the PDF, so everyone who opens it can read it offline. Embed only datasheets whose licence allows redistribution.",
+        {title: "Embed this datasheet?", confirmLabel: "Choose PDF…"})});
       if (ref && open_ === o) { G.WaffleToast?.show("Embedded “" + (ref.title || "datasheet") + "” in the project.", {kind: "ok"}); o.ref = ref; status(statusText()); }
     } catch (error) {
       if (open_ !== o) return;

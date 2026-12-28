@@ -371,8 +371,8 @@ globalThis.WaffleParameterManager = (() => {
     }
     scopeSel.onchange = async () => {
       if (scopeSel.value === scope) return;
-      if (session.preview().summary.total > 0 && globalThis.WaffleShell?.confirm &&
-          !await globalThis.WaffleShell.confirm("Discard staged parameter changes and switch scope?", {title: "Discard changes", confirmLabel: "Discard", danger: true})) {
+      if (session.preview().summary.total > 0 &&
+          !await WaffleShell.confirm("Another scope starts without them.", {title: "Discard the staged parameter changes?", confirmLabel: "Discard", danger: true})) {
         scopeSel.value = scope; return;
       }
       scope = scopeSel.value; pickedRows.clear(); session = makeSession(); render();

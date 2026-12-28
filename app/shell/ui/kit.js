@@ -326,6 +326,14 @@ globalThis.WaffleUIKit = (() => {
     optionText(row, label, detail, meta);
     return row;
   }
+  // The sliders of one form end together: before they paint, each output takes the width of the form's widest value.
+  function alignSliders(row) {
+    const form = row.closest("dialog,.ui-tool-surface,.ui-popover,#inspector");
+    if (!form) return;
+    const rows = /** @type {HTMLElement[]} */ ([...form.querySelectorAll(".ui-slider-row")]);
+    const width = Math.max(...rows.map(r => parseInt(r.style.getPropertyValue("--ui-slider-output"))));
+    for (const r of rows) r.style.setProperty("--ui-slider-output", width + "ch");
+  }
   /** A range slider: input.ui-slider[type=range] with a 4 px track and 14 px primary thumb. output shows its value
    *  beside it (true, or a function that formats the number): the node is then .ui-slider-row, with .input. */
   function slider({value = 0, min = 0, max = 100, step = 1, label, disabled, output, onInput, onChange} = {}) {
@@ -345,6 +353,7 @@ globalThis.WaffleUIKit = (() => {
     // moves as the value changes and "100 %" or "100 mm" never overflows.
     row.style.setProperty("--ui-slider-output", Math.max(text(min).length, text(max).length) + 1 + "ch");
     row.append(input, out);
+    requestAnimationFrame(() => alignSliders(row));
     return Object.assign(row, {input});
   }
   /** A compact color picker well matching field height and control radius. empty draws "No colour": the well with no
@@ -631,11 +640,17 @@ globalThis.WaffleUIKit = (() => {
     focusable(row).dataset.editing = "";
     title.replaceWith(input);
     input.focus(); input.select();
+    // Leaving the field keeps the name, but a press on the dialog's Close or Cancel is no answer: it comes before the blur.
+    const dialog = row.closest("dialog");
+    const leave = event => { if (event.target.closest?.("[data-ui-dismiss],.ui-close")) close(null); };
+    let close;
+    dialog?.addEventListener("pointerdown", leave, true);
     return new Promise(resolve => {
       let open = true;
-      const close = name => {
+      close = name => {
         if (!open) return;
         open = false;
+        dialog?.removeEventListener("pointerdown", leave, true);
         title.textContent = name ?? before;
         input.replaceWith(title);
         line?.remove();

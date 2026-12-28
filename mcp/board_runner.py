@@ -303,7 +303,7 @@ MODULES = ModuleTable({
     "drawing-templates": _app("packages/drawings/drawing-templates", "stackup", "drawing-fab", optional=True),
     "drawing-views": _app("packages/drawings/drawing-views", "geometry", "print", "bom", "stackup", "viastack", "impedance", "board-shape", "step-export", "drawing-fab", "drawing-templates", optional=True),
     "drawing": _app("packages/drawings/drawing", "drawing-views", "drawing-fab", "drawing-templates", "zip", optional=True),
-    "messages": _app("shell/problems-diagnostics/messages"),
+    "messages": _app("shell/problems-diagnostics/messages", "findings"),
     "sexpr": _app("shared/parsers/sexpr", "base64", "model", "geometry-curves"),
     "import-kicad": _app("packages/import-export-kicad/import-kicad", "sexpr", "kicad-records", "sch-curves", "land-contours"),
     # KiCad symbol and footprint libraries paired into components; folder libraries (library-sources.js).

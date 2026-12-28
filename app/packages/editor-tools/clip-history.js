@@ -526,7 +526,8 @@ globalThis.WaffleClipHistory = (() => {
   function staleThumbs() { epoch++; paint(); }
 
   // ------------------------------------------------------------------ DOM helpers
-  function el(tag, cls, text) { return WaffleNavCommon.classedElement(doc, tag, cls, text); }
+  const nav = () => globalThis.WaffleNavCommon;
+  function el(tag, cls, text) { return nav().classedElement(doc, tag, cls, text); }
   function icon(path) {
     const NS = "http://www.w3.org/2000/svg", s = doc.createElementNS(NS, "svg");
     s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("class", "icon"); s.setAttribute("aria-hidden", "true");
@@ -550,7 +551,7 @@ globalThis.WaffleClipHistory = (() => {
     if (s < 86400) return Math.round(s / 3600) + " h ago";
     if (s < 172800) return "yesterday";
     if (s < 7 * 86400) return Math.round(s / 86400) + " days ago";
-    try { return new Date(t).toLocaleDateString(); } catch { return Math.round(s / 86400) + " days ago"; }
+    return nav().when(t);
   }
   const binding = id => globalThis.WaffleKeymap?.hintKey?.(id, host?.doc?.()?.kind) || "";
   function emptyState() {
@@ -631,8 +632,8 @@ globalThis.WaffleClipHistory = (() => {
     panel = el("section", "panel ui-dock-panel"); panel.dataset.dock = "clipboard"; panel.setAttribute("aria-labelledby", "clip-heading"); panel.hidden = true;
     const head = el("header", "pane-heading"), h2 = el("h2", null, "Clipboard"); h2.id = "clip-heading";
     const count = el("span", "ui-dock-count");
-    const clearBtn = el("button", "clip-clear ui-button", "Clear"); clearBtn.type = "button"; clearBtn.dataset.size = "sm"; clearBtn.title = "Clear the history (pinned clips stay)";
-    clearBtn.onclick = () => { const n = entries.filter(e => !e.pinned).length; clear(false); say(n ? "Cleared " + n + (n === 1 ? " clip" : " clips") + " from the clipboard history; pinned clips stay." : "Nothing to clear; pinned clips stay."); };
+    const clearBtn = el("button", "clip-clear ui-button", "Clear…"); clearBtn.type = "button"; clearBtn.dataset.size = "sm"; clearBtn.title = "Clear the history (pinned clips stay)";
+    clearBtn.onclick = askClear;
     const close = el("button", "ui-close ui-dock-close", "×"); close.type = "button"; close.title = "Close Clipboard"; close.setAttribute("aria-label", "Close Clipboard");
     close.onclick = () => toggle(false);
     head.append(h2, count, clearBtn, close);
@@ -746,7 +747,7 @@ globalThis.WaffleClipHistory = (() => {
       const stop = () => { ev.preventDefault(); ev.stopPropagation(); };
       if (k === "Enter") { stop(); if (!o.panel) closePicker(); recopy(id, {paste: true}); }
       else if (k === " ") { stop(); if (!o.panel) closePicker(); recopy(id); }
-      else if (k === "Delete" || k === "Backspace") { stop(); const next = all[i + 1] ?? all[i - 1] ?? null; doRemove(id); setSel(next); }
+      else if (k === "Delete" || k === "Backspace") { stop(); const next = all[i + 1] ?? all[i - 1] ?? null; void doRemove(id).then(gone => { if (gone) setSel(next); }); }
       else if (k === "p" || k === "P") { stop(); doPin(id); }
       else if (k === "F2" && o.panel) { stop(); startRename(id); }
       else if (k === "Escape" && o.panel) { stop(); host?.canvas?.()?.focus?.(); }
@@ -765,10 +766,21 @@ globalThis.WaffleClipHistory = (() => {
     const e = pin(id); if (!e) return;
     say(e.pinned ? "Pinned “" + e.name + "”: it stays in the history and after restarts." : "Unpinned “" + e.name + "”.");
   }
-  function doRemove(id) {
-    const e = find(id); if (!e) return;
-    const name = quote(e); remove(id);
-    say("Deleted " + name + " from the clipboard history.");
+  // A pinned clip is kept on purpose, so deleting it asks; the others leave the history by themselves.
+  async function doRemove(id) {
+    const e = find(id); if (!e) return false;
+    const name = quote(e);
+    if (e.pinned && !await host.confirm("It is pinned, so it was kept after restarts. This cannot be undone.", {title: "Delete " + name + "?", scope: "app", confirmLabel: "Delete", danger: true})) return false;
+    remove(id); say("Deleted " + name + " from the clipboard history.");
+    if (e.pinned && !picker?.open) ui?.list.focus({preventScroll: true});
+    return true;
+  }
+  async function askClear() {
+    const n = WaffleI18n.plural(entries.filter(e => !e.pinned).length, "clip");
+    if (!entries.some(e => !e.pinned)) return say("Nothing to clear; pinned clips stay.");
+    if (!await host.confirm(n + " will be deleted. Pinned clips stay. This cannot be undone.", {title: "Clear the clipboard history?", scope: "app", confirmLabel: "Clear", danger: true})) return;
+    clear(false); say("Cleared " + n + " from the clipboard history; pinned clips stay.");
+    if (panel && !panel.hidden) ui.list.focus({preventScroll: true});
   }
   let renaming = null;
   function startRename(id) {
@@ -861,7 +873,7 @@ globalThis.WaffleClipHistory = (() => {
   function prefsPage(P) {
     P.on?.("butter.visualHistory", paint);
     P.registerPage({id: "clipboard", title: "Clipboard", order: 7, keywords: "clipboard history copy paste pin recent", render(c, api) {
-      const g = api.group(c, "Clipboard history", {actions: [api.headAction("Clear clipboard history", () => { clear(false); say("Clipboard history cleared; pinned clips stay."); })]});
+      const g = api.group(c, "Clipboard history", {actions: [api.headAction("Clear clipboard history…", askClear)]});
       g.dataset.search = "clear clipboard history";
       const n = api.el("div", "prf-row"); n.dataset.search = "history size clipboard entries recent copies";
       const l = api.el("label", "prf-label", "Recent copies to keep"); l.htmlFor = "prf-clip-size";

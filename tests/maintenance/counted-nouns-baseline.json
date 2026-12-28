@@ -10,7 +10,7 @@
   "app/packages/drc/constraints-view.js": 2,
   "app/packages/drc/drc.js": 1,
   "app/packages/drc/rules.js": 1,
-  "app/packages/editor-tools/clip-history.js": 2,
+  "app/packages/editor-tools/clip-history.js": 1,
   "app/packages/editor-tools/logo-creator.js": 2,
   "app/packages/editor-tools/paste-special.js": 1,
   "app/packages/editor-tools/signals-panel-ui.js": 1,

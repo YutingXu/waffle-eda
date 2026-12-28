@@ -6,6 +6,7 @@
 const assert = require("node:assert/strict");
 require("../../app/kernel/model/model.js");
 require("../../app/kernel/runtime/project-session.js");
+require("../../app/shell/workbench/nav-common.js");
 require("../../app/shell/project-io-staging/autosave.js");
 const AS = globalThis.WaffleAutosave, {KEEP, MAX_PER_SLOT} = AS.constants;
 const MIN = 60000, HOUR = 60 * MIN, DAY = 24 * HOUR;
@@ -145,7 +146,7 @@ async function nativeLaunchRecovery(now) {
     };
     const document = {readyState: "interactive", body: {}, querySelector: () => dialog};
     const context = vm.createContext({
-      ...eventTarget, document, Waffle, WaffleProjectSession, clearTimeout,
+      ...eventTarget, document, Waffle, WaffleProjectSession, WaffleNavCommon, clearTimeout,
       Event: class { constructor(type) { this.type = type; } },
       WafflePref: {get: () => mode}, WaffleNavHost: host,
       window: {...eventTarget, webkit: {messageHandlers: {atriumHost: {postMessage: text => messages.push(JSON.parse(text).action)}}}},

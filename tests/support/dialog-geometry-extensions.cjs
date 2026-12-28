@@ -82,7 +82,7 @@ function cases(page) {
       await button(install(), "Install").click();
       await target.getByText(sampleManifest.name + " " + sampleManifest.version + " installed.").waitFor();
       await button(target.locator(".ui-manager-bar"), "Uninstall").click();
-      await button(dialog("Uninstall " + sampleManifest.name), "Uninstall").waitFor();
+      await button(dialog("Uninstall " + sampleManifest.name + "?"), "Uninstall").waitFor();
     }, async finish() {
       await page.evaluate(id => WaffleExtensions.list().some(e => e.id === id) && WaffleExtensions.uninstall(id), sampleManifest.id);
     }},
@@ -138,6 +138,13 @@ function cases(page) {
       await page.evaluate(() => WaffleExtensions.execute("inspectParts.show"));
       // A floating extension panel is a tool: its dock tab names it and closes it.
       await page.locator('[data-tool-surface^="ext:geometry.inspect-parts:"]').getByRole("table").waitFor();
+    }},
+    {name:"Question asked by an extension", async open() {
+      await page.evaluate(async () => {
+        await WaffleLazy.need("WaffleExtensions");
+        void WaffleExtensions.runScript('await api.ui.confirm("Every label on the silkscreen is replaced.", {title:"Replace the labels?", confirm:"Replace"});');
+      });
+      await button(page.locator("dialog.ext-prompt[open]"), "Replace").waitFor();
     }},
     {name:"Save a script in the current project without executing it", async open() {
       await action("scripting-console");

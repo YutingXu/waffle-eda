@@ -89,7 +89,11 @@ globalThis.WaffleSchTemplates = (() => {
 
     const canDelete = id => list(cmd.project).some(t => t.id === id && t.source === "user");
     const tplSel = K.select([], {label: "Sheet template", onChange: () => { delBtn.disabled = !canDelete(tplSel.value); }});
-    const delBtn = K.button("Delete", {variant: "quiet", size: "sm", run: () => { if (canDelete(tplSel.value)) { deleteUserTemplate(tplSel.value); refillTemplates(); } }});
+    const delBtn = K.button("Delete…", {variant: "quiet", size: "sm", run: async () => {
+      const id = tplSel.value, name = list(cmd.project).find(t => t.id === id)?.name;
+      if (!canDelete(id) || !await WaffleShell.confirm("It is deleted for all your projects. This cannot be undone.", {title: "Delete the template " + name + "?", confirmLabel: "Delete", danger: true})) return;
+      deleteUserTemplate(id); refillTemplates();
+    }});
     function refillTemplates(pickId) {
       const all = list(cmd.project);
       tplSel.replaceChildren(...all.map(t => new Option(t.name + (t.builtin ? "" : t.source === "project" ? " (project)" : " (saved)"), t.id)));

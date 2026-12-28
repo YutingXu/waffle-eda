@@ -232,11 +232,6 @@ globalThis.WaffleFolderProjectUI = (() => {
     if (host.project() === project) host.markUnsaved();
     return null;
   }
-  // When a draft was recorded: "today at 9:30 AM", or "on Dec 17, 2026 at 9:30 AM".
-  const recorded = date => {
-    const time = date.toLocaleTimeString([],{hour:"numeric",minute:"2-digit"});
-    return date.toDateString() === new Date().toDateString() ? "today at " + time : "on " + date.toLocaleDateString([],{dateStyle:"medium"}) + " at " + time;
-  };
   // True: a draft was offered.
   async function offerDrafts(session,ctx) {
     // Listed again after each answer: a draft that a discarded or damaged one had taken in is offered then.
@@ -249,11 +244,11 @@ globalThis.WaffleFolderProjectUI = (() => {
       const options = unsupported ? [] : [{label:changed ? "Open as separate copy" : "Restore draft",value:changed ? "separate" : "restore",role:"primary"}];
       if (!changed && !unsupported && (offers.length > 1 || asked.size > 1)) options.push({label:"Open as separate copy",value:"separate"});
       // Keeping the draft for later is the way out (Escape too): it leaves the offer for the next open, as Cancel did.
-      options.push({label:"Discard draft",value:"discard"},{label:"Keep for later",value:"keep",role:"dismiss",focus:true});
+      options.push({label:"Discard draft",value:"discard"},{label:"Keep for later",value:"keep",role:"dismiss"});
       const message = unsupported ? "A newer Waffle version created this private draft." :
         names + (changed ? " changed after this private draft began. Open the recovered documents and their linked sheets and libraries in a separate copy." :
         " has unsaved changes from " + (offer.open ? "another window" : "when the project was last open") + ". Restore them to continue editing.");
-      const written = offer.head.written && recorded(new Date(offer.head.written));
+      const written = offer.head.written && WaffleNavCommon.when(offer.head.written);
       const answer = await confirm(written ? message + " Draft recorded " + written + "." : message,"Recover private draft",options,{cancel:false});
       // (One that cannot be restored is kept, and the drafts it had taken in are offered.)
       if (answer && ctx.session() === session) await session.resolveDraft(offer,answer).catch(error => { if (ctx.session() === session) ctx.info(label(error)); });
@@ -561,17 +556,14 @@ globalThis.WaffleFolderProjectUI = (() => {
     }
   }
   // A question: Cancel (the dismiss; cancel:false leaves it out) and the answers in options ({label, value, role,
-  // variant, default, focus}; a "Keep …" answer may be the dismiss when there is no Cancel). Focus starts on Cancel,
-  // so Enter on a question about the user's files changes nothing unless an answer asks for the focus. Resolves the
-  // value of the answer pressed, or null for Cancel and for Escape without a dismiss of its own.
+  // variant, default}; a "Keep …" answer may be the dismiss when there is no Cancel). Resolves the value of the answer
+  // pressed, or null for Cancel and for Escape without a dismiss of its own.
   async function confirm(message, name, options, {cancel = true} = {}) {
-    const Shell = globalThis.WaffleShell;
-    if (!Shell?.dialog) return globalThis.confirm?.(message) ? options[0]?.value : null;
     let value = null;
     const text = document.createElement("p");
     text.textContent = message;
-    const d = Shell.dialog({title:name, body:[text],
-      actions:[...(cancel ? [{label:"Cancel", role:"dismiss", focus:!options.some(option => option.focus), run:() => {}}] : []), ...options.map(({value:chosen, ...action}) => ({...action, run:() => { value = chosen; }}))]});
+    const d = WaffleShell.dialog({title:name, body:[text],
+      actions:[...(cancel ? [{label:"Cancel", role:"dismiss", run:() => {}}] : []), ...options.map(({value:chosen, ...action}) => ({...action, run:() => { value = chosen; }}))]});
     await d.done;
     return value;
   }
@@ -628,7 +620,7 @@ globalThis.WaffleFolderProjectUI = (() => {
     const message = names + (one ? " was removed from the project outside Waffle and has unsaved changes here. Keep it in the project to write it back on the next save, or discard it." :
       " were removed from the project outside Waffle and have unsaved changes here. Keep them in the project to write them back on the next save, or discard them.");
     const choice = await confirm(message, one ? "Document removed" : "Documents removed", [
-      {label:"Keep in Project", value:"keep", primary:true, focus:true},
+      {label:"Keep in Project", value:"keep", role:"primary"},
       {label:one ? "Discard Document" : "Discard Documents", value:"discard", variant:"danger", default:false}], {cancel:false});
     if (choice !== "discard" || !current()) return;
     const discarded = await session.discardRemoved(rows,current);

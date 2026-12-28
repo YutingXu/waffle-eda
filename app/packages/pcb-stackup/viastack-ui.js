@@ -219,12 +219,15 @@ globalThis.WaffleViaStackUI = (() => {
       if (t) applyTemplate(state, t); else delete state.template;
       d.update({body:[mount()]}); tplSel.value = t ? t.id : "";
     };
-    const saveAs = K.button("Save as template…", {size:"sm", title:"Store this construction as a board via template", run:() => {
-      const name = prompt?.("Template name", "Via " + round(state.diameter) + "/" + round(state.drill));
-      if (!name) return;
+    const saveAs = K.button("Save as template…", {size:"sm", title:"Store this construction as a board via template", run:async () => {
+      const files = await WaffleLazy.need("WaffleEditorFiles");
+      files.promptValue("Template name", "Via " + round(state.diameter) + "/" + round(state.drill), saveTemplate, "Save");
+    }});
+    const saveTemplate = name => {
+      if (!d.open || ctx.isCurrent?.() === false) return;
       try {let t; Waffle.editOrThrow(ctx, () => {t = addTemplate(ctx.doc, fromVia(state, {name}));}, undefined, TEMPLATES(ctx.doc)); state.template = t.id; tplSel.add(new Option(t.name, t.id)); tplSel.value = t.id; ctx.info?.("Template " + t.name + " saved on the board");}
       catch (e) {ctx.info?.(Waffle.units.told(e, "message", unitsFor(ctx).unit));}
-    }});
+    };
     const library = K.button("Templates…", {size:"sm", title:"Open the via template library", run:() => {d.close(); templatesDialog(ctx);}});
     const apply = () => {
       if (!(state.drill > 0) || !(state.diameter > state.drill)) {ctx.info?.("The diameter must exceed the drill."); return false;}
@@ -426,7 +429,7 @@ globalThis.WaffleViaStackUI = (() => {
       if (editable) {
         const name = K.field({value:t.name, label:"Template name"});
         name.onchange = () => {const v = name.value.trim(); if (!v) {name.value = t.name; return;} const tt = lib.list.find(x => x.id === t.id); tt.name = v; dirty = true; paintList();};
-        header.append(K.propRow("Name", name), K.button("Duplicate", {size:"sm", run:duplicateCurrent}), K.button("Delete", {size:"sm", variant:"danger", run:deleteCurrent}));
+        header.append(K.propRow("Name", name), K.button("Duplicate", {size:"sm", run:duplicateCurrent}), K.button("Delete", {size:"sm", run:deleteCurrent}));
       } else {
         header.append(el("h3", t.name, "ui-section-title"), K.badge(t.source === "builtin" ? "Standard · Read-only" : "Project · Read-only"),
           el("span", null, "ui-toolbar-spacer"), K.button("Duplicate to edit", {variant:"quiet", size:"sm", run:duplicateCurrent}));
@@ -446,18 +449,14 @@ globalThis.WaffleViaStackUI = (() => {
       Waffle.editOrThrow(ctx, () => {doc.viaTemplates = next;}, undefined, TEMPLATES(doc));
       unchanged = WaffleProjectSession.holdValue(stored); dirty = false;
     }
-    // Cancel asks before it drops changes; Escape drops them without asking, as it always has.
-    let escaping = false;
+    // Cancel, and Escape as Cancel, ask before they drop changes.
     const cancel = {label:"Cancel", role:"dismiss", run:async () => {
-      const ask = dirty && !escaping && globalThis.WaffleShell?.confirm;
-      escaping = false;
-      if (ask && !await globalThis.WaffleShell.confirm("Discard template changes?", {title:"Discard changes", confirmLabel:"Discard", danger:true})) return false;
+      if (dirty && !await WaffleShell.confirm("They are not saved on the board.", {title:"Discard the template changes?", confirmLabel:"Discard", danger:true})) return false;
     }};
     const save = {label:"Save", role:"primary", default:false, run:() => {try {commit(); ctx.info?.("Via templates saved");} catch (e) {ctx.info?.(Waffle.units.told(e, "message", ctx.project?.units)); return false;}}};
     paintList(); paintDetail();
     d = WaffleShell.dialog({title:"Via templates · " + (doc.name || "Board"), meta:P.keys.length + "-layer · " + u.fmt(P.total), size:"large", height:680, labelWidth:96,
       className:"vs-dialog vs-lib", headActions:[newBtn, importBtn, exportBtn], body:[body], actions:[applyAction, cancel, save]});
-    d.addEventListener("keydown", e => {if (e.key === "Escape") {escaping = true; setTimeout(() => {escaping = false;});}}, true);
     syncApply();
     return d;
   }

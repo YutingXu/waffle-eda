@@ -33,6 +33,14 @@
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 globalThis.WaffleFindings = (() => {
   const TIERS = Object.freeze(["fatal", "error", "warning", "hint"]), RANK = Object.freeze({fatal: 0, error: 1, warning: 2, hint: 3});
+  // How a severity is told, the same on every surface that shows one: its word, the word for several, the tone of the
+  // library part or token that colours it, its symbol, and its colour on the board's canvas (dark in every theme).
+  const SEVERITY = Object.freeze({
+    fatal: Object.freeze({word: "Fatal error", many: "fatal errors", tone: "danger", symbol: "octagon", canvas: "#ff5a52"}),
+    error: Object.freeze({word: "Error", many: "errors", tone: "danger", symbol: "cross", canvas: "#ff5a52"}),
+    warning: Object.freeze({word: "Warning", many: "warnings", tone: "warning", symbol: "triangle", canvas: "#ffb22e"}),
+    hint: Object.freeze({word: "Hint", many: "hints", tone: "insight", symbol: "diamond", canvas: "#b7a2ff"})
+  });
   const DOMAIN_OF = Object.freeze({schematic: "schematic", pcb: "layout"}), EMPTY = Object.freeze([]);
 
   // ---------------------------------------------------------------- one finding
@@ -272,6 +280,6 @@ globalThis.WaffleFindings = (() => {
     return out;
   }
 
-  return Object.freeze({TIERS, RANK, hash, keyRaw, keyOf, pairIds, padKeys, point, make, text,
+  return Object.freeze({TIERS, RANK, SEVERITY, hash, keyRaw, keyOf, pairIds, padKeys, point, make, text,
     provide, engine: id => ENGINES.get(id) || null, engineOf, check, checks, title, takes, mayTake, mergedId, mergesOf, groupKeyOf, rowsOf, placeOf, merge, run});
 })();

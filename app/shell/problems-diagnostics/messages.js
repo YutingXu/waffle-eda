@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleFindings && typeof require === "function") require("../../kernel/findings/findings.js");
 // An Altium-style Messages panel. Features feed it groups of messages:
 //   WaffleMessages.show(ctx, {title, group, messages:[{class, source, text, document, documentId, objectId, point, time, activate}]})
 // Showing a group replaces that group's earlier messages and keeps the others.
@@ -22,13 +23,12 @@ globalThis.WaffleMessages = (() => {
     "messages.net_pair.show_label": "Show all {count} findings for {pair}",
     "messages.net_pair.hide_label": "Collapse findings for {pair}"
   });
-  const CLASSES = ["Fatal", "Error", "Warning", "Info"];
-  const LABEL = {Fatal:"Fatal error", Error:"Error", Warning:"Warning", Info:"Info"};
+  // A message's class: a finding's severity (WaffleFindings.SEVERITY has its word, tone and symbol), or a note of the log.
+  const {fatal, error, warning, hint} = globalThis.WaffleFindings.SEVERITY;
+  const CLASS = {Fatal:fatal, Error:error, Warning:warning, Hint:hint, Info:{word:"Info", many:"info", tone:"info", symbol:"info"}};
+  const CLASSES = Object.keys(CLASS), LABEL = Object.fromEntries(CLASSES.map(c => [c, CLASS[c].word]));
   // Exports (CSV, HTML, the printed report) are data that other tools read: their class words stay as they were written.
-  const EXPORT_LABEL = {...LABEL, Fatal:"Fatal Error"};
-  const PLURAL = {Fatal:"fatal errors", Error:"errors", Warning:"warnings", Info:"info"};
-  const TONE = {Error:"danger", Warning:"warning", Info:"info"};
-  const RANK = {Fatal:0, Error:1, Warning:2, Info:3};
+  const EXPORT_LABEL = {...LABEL, Fatal:"Fatal Error", Hint:"Info"};
   const COLUMNS = [["class", "Class"], ["document", "Document"], ["source", "Source"], ["text", "Message"], ["time", "Time"], ["no", "No."]];
   const ROW_LIMIT = 5000;
   let store = [], panel = null, ui = null;
@@ -97,13 +97,13 @@ globalThis.WaffleMessages = (() => {
   }
   const messages = () => store.slice();
   function counts(list) {
-    const c = {Fatal:0, Error:0, Warning:0, Info:0};
+    const c = Object.fromEntries(CLASSES.map(k => [k, 0]));
     for (const m of list) c[m.class]++;
     return c;
   }
   function summarize(list) {
     const c = counts(list);
-    const parts = CLASSES.filter(k => c[k]).map(k => c[k] + " " + (c[k] === 1 ? LABEL[k].toLowerCase() : PLURAL[k]));
+    const parts = CLASSES.filter(k => c[k]).map(k => c[k] + " " + (c[k] === 1 ? LABEL[k].toLowerCase() : CLASS[k].many));
     return {counts:c, text:list.length ? list.length + " message" + (list.length === 1 ? "" : "s") + " · " + parts.join(", ") : "No messages"};
   }
   // perf-ui: the lower-case search text of a message is built once, not on every keystroke.
@@ -115,7 +115,7 @@ globalThis.WaffleMessages = (() => {
   }
   const natural = new Intl.Collator("en", {numeric:true});
   function sort(list, key = "no", dir = 1) {
-    const value = {class:m => RANK[m.class], time:m => m.time?.getTime?.() || 0, no:m => m.no};
+    const value = {class:m => CLASSES.indexOf(m.class), time:m => m.time?.getTime?.() || 0, no:m => m.no};
     return list.slice().sort((a, b) => {
       const f = value[key];
       const r = f ? f(a) - f(b) : natural.compare(String(a[key] ?? ""), String(b[key] ?? ""));
@@ -142,7 +142,7 @@ globalThis.WaffleMessages = (() => {
   }
 
   // ---- Problems (the check store) ------------------------------------------------------
-  const SEV_CLASS = {fatal:"Fatal", error:"Error", warning:"Warning", hint:"Info"};
+  const SEV_CLASS = {fatal:"Fatal", error:"Error", warning:"Warning", hint:"Hint"};
   let problemCache = {key:null, rows:[]};
   function unitOf() {try {return state.ctx?.units?.() || globalThis.WaffleNavHost?.units?.() || "mm";} catch {return "mm";}}
   function problemText(v, unit) {
@@ -388,10 +388,11 @@ globalThis.WaffleMessages = (() => {
   const SVG = "http://www.w3.org/2000/svg";
   function svg(tag, attrs) {const n = document.createElementNS(SVG, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); return n;}
   function icon(cls) {
-    const s = svg("svg", {viewBox:"0 0 12 12", class:"msg-icon msg-icon-" + cls.toLowerCase(), "aria-hidden":"true"});
-    if (cls === "Fatal") s.append(svg("path", {d:"M4 .5h4L11.5 4v4L8 11.5H4L.5 8V4z", class:"msg-shape"}), svg("path", {d:"M6 3v3.6M6 8.3v.3", class:"msg-glyph"}));
-    else if (cls === "Error") s.append(svg("circle", {cx:6, cy:6, r:5.5, class:"msg-shape"}), svg("path", {d:"M4 4l4 4M8 4l-4 4", class:"msg-glyph"}));
-    else if (cls === "Warning") s.append(svg("path", {d:"M6 .7l5.6 10.3H.4z", class:"msg-shape"}), svg("path", {d:"M6 4.3v3.3M6 9v.2", class:"msg-glyph"}));
+    const s = svg("svg", {viewBox:"0 0 12 12", class:"msg-icon", "data-tone":CLASS[cls].tone, "aria-hidden":"true"}), {symbol} = CLASS[cls];
+    if (symbol === "octagon") s.append(svg("path", {d:"M4 .5h4L11.5 4v4L8 11.5H4L.5 8V4z", class:"msg-shape"}), svg("path", {d:"M6 3v3.6M6 8.3v.3", class:"msg-glyph"}));
+    else if (symbol === "cross") s.append(svg("circle", {cx:6, cy:6, r:5.5, class:"msg-shape"}), svg("path", {d:"M4 4l4 4M8 4l-4 4", class:"msg-glyph"}));
+    else if (symbol === "diamond") s.append(svg("path", {d:"M6 .8L11.2 6 6 11.2.8 6z", class:"msg-shape"}));
+    else if (symbol === "triangle") s.append(svg("path", {d:"M6 .7l5.6 10.3H.4z", class:"msg-shape"}), svg("path", {d:"M6 4.3v3.3M6 9v.2", class:"msg-glyph"}));
     else s.append(svg("circle", {cx:6, cy:6, r:5.5, class:"msg-shape"}), svg("path", {d:"M6 5.3v3.6M6 3.2v.2", class:"msg-glyph"}));
     return s;
   }
@@ -433,10 +434,10 @@ globalThis.WaffleMessages = (() => {
       const b = button("", () => {
         if (state.classes.has(c)) state.classes.delete(c); else state.classes.add(c);
         render();
-      }, "msg-counter ui-chip", "Show " + PLURAL[c]);
+      }, "msg-counter ui-chip", "Show " + CLASS[c].many);
       // A severity chip: its mark and its count. Fatal keeps its octagon; the others take the library's status dot.
       const mark = c === "Fatal" ? icon(c) : el("span", null, "ui-dot");
-      if (c !== "Fatal") { mark.dataset.tone = TONE[c]; mark.setAttribute("aria-hidden", "true"); }
+      if (c !== "Fatal") { mark.dataset.tone = CLASS[c].tone; mark.setAttribute("aria-hidden", "true"); }
       b.append(mark, el("span", "0")); toggles[c] = b; filters.append(b);
     }
     const search = el("input", null, "ui-field"); search.type = "search"; search.placeholder = "Filter"; search.setAttribute("aria-label", "Filter messages");
@@ -775,8 +776,9 @@ globalThis.WaffleMessages = (() => {
     ui.context.textContent = problems ? "" : state.title || "";
     for (const c of CLASSES) {
       const b = ui.toggles[c]; b.lastChild.textContent = String(all.counts[c]);
+      b.hidden = !all.counts[c] && c === (problems ? "Info" : "Hint"); // a hint is a finding's, a note the log's
       b.setAttribute("aria-pressed", String(state.classes.has(c)));
-      b.setAttribute("aria-label", (state.classes.has(c) ? "Hide " : "Show ") + PLURAL[c] + " (" + all.counts[c] + ")");
+      b.setAttribute("aria-label", (state.classes.has(c) ? "Hide " : "Show ") + CLASS[c].many + " (" + all.counts[c] + ")");
     }
     for (const [key] of COLUMNS) ui.sorters[key].setAttribute("aria-sort", state.sort.key === key ? (state.sort.dir > 0 ? "ascending" : "descending") : "none");
     ui.rerun.hidden = !state.rerun; ui.rerun.disabled = busy; ui.options.hidden = !state.options;
@@ -820,13 +822,11 @@ globalThis.WaffleMessages = (() => {
     return tr;
   }
   function rowFor(m) {
-    const tr = el("tr", null, "msg-" + m.class.toLowerCase()); tr.dataset.no = m.no;
+    const tr = el("tr"); tr.dataset.no = m.no;
     tr.dataset.motionKey = motionKey(m); tr.setAttribute("aria-selected", String(m.no === state.selected)); tr.tabIndex = -1;
     if (placed(m) || m.activate) tr.classList.add("msg-locatable");
-    const severity = m.netGroup ? "hint" : m.problem?.severity;
     // The severity's word is plain text, the first item of the row's detail line; its mark carries the colour.
-    const cls = el("td", null, "msg-col-class"); cls.append(iconFor(m.class), el("span", severity === "hint" ? "Hint" : LABEL[m.class]));
-    if (severity) tr.dataset.sev = severity;
+    const cls = el("td", null, "msg-col-class"); cls.append(iconFor(m.class), el("span", LABEL[m.class]));
     const text = el("td", m.text, "msg-col-text"); // no title: no hover pop-ups (the full text is in the row)
     if (m.netGroup) {
       const {key, count, open} = m.netGroup, label = {count, pair:m.text};
@@ -1009,7 +1009,7 @@ globalThis.WaffleMessages = (() => {
     }
     if (state.view !== view) {state.view = view; ui.seen = null;}
     if (m) {
-      if (!state.classes.has(m.class)) {state.classes.add(m.class); cleared.push("hidden " + PLURAL[m.class]);}
+      if (!state.classes.has(m.class)) {state.classes.add(m.class); cleared.push("hidden " + CLASS[m.class].many);}
       if (state.query && !filter([m], state).length) {cleared.push("the filter “" + state.query.trim() + "”"); state.query = ""; ui.search.value = "";}
       const pair = pairOf(m);
       if (pair) state.expandedPairs.add(pair.key);

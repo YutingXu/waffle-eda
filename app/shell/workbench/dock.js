@@ -1131,7 +1131,8 @@ globalThis.WaffleDock = (() => {
       if (!names.length) { place.replaceChildren(K.empty({title: "No saved layouts yet", text: "Window › Layouts › Save current… adds one."})); return; }
       const rows = names.map(name => {
         const use = K.button("Apply", {size: "sm", run: () => {applyNamed(name); place.closest("dialog")?.close();}});
-        const del = K.button("Delete", {size: "sm", run: () => {
+        const del = K.button("Delete…", {size: "sm", run: async () => {
+          if (!await WaffleShell.confirm("This cannot be undone.", {title: "Delete the layout " + name + "?", scope: "app", confirmLabel: "Delete", danger: true})) return;
           const m = named(); delete m[name]; setPref(NAMED, m); if (L.name === name) L.name = null; syncMenus(); draw();
           (place.querySelector(".ui-row") || place.closest("dialog")?.querySelector(".ui-dialog-actions button"))?.focus();
         }});

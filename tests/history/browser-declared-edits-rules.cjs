@@ -123,7 +123,10 @@ async function ruleRecords(browser) {
     const sets = "dialog.rset-dialog[open]";
     await page.locator(sets).waitFor();
     await press(page, "Fab and library presets", sets);
-    await step(page, "rule sets: save the board rules as a set", () => press(page, "Save board rules", sets));
+    await step(page, "rule sets: save the board rules as a set", async () => {
+      await press(page, "Save board rules", sets);
+      await page.locator(sets).getByRole("textbox", {name: "Rule set name"}).press("Enter");
+    });
     await step(page, "rule sets: make a set active", () => press(page, "Make active", sets));
     await step(page, "rule sets: add a set to the board", () => press(page, "Add to board", sets));
     const menu = async (button, item) => {
@@ -163,7 +166,7 @@ async function ruleRecords(browser) {
       await step(page, "ERC options via " + source, async () => {
         await page.evaluate(erc => {
           const buttons = [...document.querySelectorAll(erc + " button")];
-          buttons.find(b => b.textContent.trim() === "Fatal" && b.getAttribute("aria-pressed") !== "true" && b.getAttribute("aria-checked") !== "true").click();
+          buttons.find(b => b.textContent.trim() === "Fatal error" && b.getAttribute("aria-pressed") !== "true" && b.getAttribute("aria-checked") !== "true").click();
         }, erc);
         await page.locator(erc).getByRole("button", {name: "Save", exact: true}).click();
       });

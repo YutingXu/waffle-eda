@@ -409,11 +409,9 @@ globalThis.WafflePrefs = (() => {
     if (page) {
       page.classList.add("prf-appearance"); c.append(page);
       // The gallery (theme-picker.js) has Import/Export theme, Customise… and the Colour theme picker.
-      const bar = el("div", "prf-inline-actions");
-      bar.append(button("Reset appearance", () => { T.reset(); status("Restored the default appearance."); }, null, "The Dark theme, theme accent, default density, font size, motion and canvas"));
       const vs = el("div", "prf-inline-actions"); vs.dataset.search = "vs code vscode theme import color theme json vsix";
       vs.append(button("Import VS Code theme…", () => vscode("themeDialog"), null, "Paste or open a VS Code colour theme (.json or .vsix), or try a built-in example"));
-      c.append(bar, vs);
+      c.append(vs);
     }
   }});
   registerPage({id: "keyboard", title: "Keyboard", order: 4, keywords: "shortcuts keys bindings keymap preset", render(c) {
@@ -815,7 +813,7 @@ globalThis.WafflePrefs = (() => {
   function newProject() { openStartPage({focus: "templates"}); return true; }
 
   // ------------------------------------------------------------------ boot
-  const api = {get, set, on, reset, changed, row, group, links, setting, actionRow, headAction, kit, el, button, act};
+  const api = {get, set, on, reset, changed, row, group, links, setting, actionRow, headAction, kit, el, button, act, confirm: (text, o) => WaffleShell.confirm(text, {scope: "app", ...o})};
   load();
   globalThis.WaffleLabs?.bind(api);
   function syncDropPreference() {

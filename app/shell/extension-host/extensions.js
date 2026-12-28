@@ -2297,7 +2297,6 @@ globalThis.WaffleExtensions = (() => {
       build(form, actions, done);
       if (owner && owner.origin !== "script" && exts.get(owner.id) === owner) {
         const stopIt = button("Disable " + owner.manifest.name, () => { done(null); setEnabled(owner.id, false, "Disabled from one of its dialogs.").catch(() => {}); }, "ext-prompt-stop");
-        stopIt.dataset.variant = "danger";
         actions.prepend(stopIt);
       }
       const hint = el("p", null, "ext-text is-muted ext-prompt-hint");
@@ -2336,13 +2335,13 @@ globalThis.WaffleExtensions = (() => {
     cancel.dataset.variant = "secondary";
     form.append(list); actions.append(cancel);
   }, owner, title);
-  const dialogConfirm = (title, text, label, owner) => modal(owner ? null : title, (form, actions, done) => {
+  const dialogConfirm = (title, text, label, owner) => modal(null, (form, actions, done) => {
     form.append(el("p", text)); actions.append(button("Cancel", () => done(false)), button(label, () => done(true)));
-  }, owner, owner ? title : null).then(v => v === true);
+  }, owner, title).then(v => v === true);
 
   // ------------------------------------------------------------ consent UI
   // Install or activate: one checkbox row per permission (its sentence, its id, its kind), each ticked unless it
-  // writes to the design directly, reaches the network or runs a program. Install is never the Enter default, and
+  // writes to the design directly, reaches the network or runs a program. Enter in a permission's row does not install, and
   // Escape, Cancel or pausing every extension grants nothing.
   async function consent(r) {
     const K = await kit(), m = r.manifest, verb = r.kind === "install" ? "Install" : "Allow";
@@ -2363,7 +2362,7 @@ globalThis.WaffleExtensions = (() => {
       body: [intro, r.developer && el("p", "Developer mode: loaded unpacked from a folder you chose. This load is pinned to " + r.developer.slice(0, 23) + "…; it runs in the same sandbox."),
         ...(boxes.length ? boxes.map(([, row]) => row) : [el("p", "No permissions. It cannot read or change the design.", "ui-section-note")]),
         el("p", "Extensions run in a sandbox with no access to your files, the network or the editor beyond these permissions. You can change them later in Tools › Extensions.", "ui-section-note")],
-      actions: [{label: "Cancel", role: "dismiss", focus: !boxes.length}, {label: verb, role: "primary", default: false, run: () => {
+      actions: [{label: "Cancel", role: "dismiss"}, {label: verb, role: "primary", default: false, run: () => {
         grants = {};
         for (const [perm, row] of boxes) if (row.querySelector("input").checked) grants[perm] = true; else if (perm !== "write:edits") grants[perm] = false;
       }}]});
@@ -2912,7 +2911,7 @@ globalThis.WaffleExtensions = (() => {
       if (e.status === "blocked") out.push(["Trust and enable", run(() => trust(e.id)), true]);
       else out.push([e.enabled ? "Disable" : "Enable", run(() => setEnabled(e.id, !e.enabled)), !e.enabled]);
       if (e.enabled && e.status !== "blocked") out.push([e.status === "active" ? "Reload" : "Activate", run(() => (e.status === "active" ? reload(e.id) : activate(e.id, "manager")))]);
-      if (e.origin === "user") out.push(["Add to project", run(() => addToProject(e.id))], ["Uninstall", run(async () => { if (await dialogConfirm("Uninstall " + m.name, "Remove this extension and its stored data?", "Uninstall")) { await uninstall(e.id); selected = null; } })]);
+      if (e.origin === "user") out.push(["Add to project", run(() => addToProject(e.id))], ["Uninstall", run(async () => { if (await host.confirm("The extension and its stored data are deleted. This cannot be undone.", {title: "Uninstall " + m.name + "?", confirmLabel: "Uninstall", scope: "app", danger: true})) { await uninstall(e.id); selected = null; } })]);
       if (e.origin === "dev") out.push(["Reload from folder", run(() => devUI("reload", e.id)), true], ["Console", run(() => devUI("console", e.id, {onOpen:() => d.close()}))],
         ["Unload", run(async () => { await unloadDev(e.id); selected = null; })]);
       return out;

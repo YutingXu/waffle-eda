@@ -31,6 +31,15 @@ test("Compile publishes at the configured severity; a check group opens Problems
   assert.ok(rows.length >= 4 && rows.every(m => m.problem?.domain === "schematic"), "ERC problems: " + rows.length);
   assert.ok(rows.every(m => m.class === "Warning"), "unconnected pins are warnings after Compile");
   assert.equal(M.messages().filter(m => m.group === "Compiler").length, r.messages.length, "the group's rows stay readable");
+  // Each severity has the word, the count and the mark's colour of the one table, on every surface.
+  const S = WaffleFindings.SEVERITY, classes = {fatal: "Fatal", error: "Error", warning: "Warning", hint: "Hint"};
+  assert.deepEqual(Object.keys(S), [...WaffleFindings.TIERS]);
+  for (const [id, c] of Object.entries(classes)) {
+    assert.equal(M.LABEL[c], S[id].word);
+    assert.equal(M.summarize([{class: c}]).text, "1 message · 1 " + S[id].word.toLowerCase());
+    assert.equal(M.summarize([{class: c}, {class: c}]).text, "2 messages · 2 " + S[id].many);
+    if (id !== "fatal") assert.equal(WaffleProblemMarks.BOARD[id], S[id].canvas);
+  }
   M.show({project}, {group: "Import", messages: [{class: "Info", text: "Imported 2 sheets"}]});
   assert.equal(M.view(), "log", "a one-shot output opens Log");
 });

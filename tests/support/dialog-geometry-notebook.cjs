@@ -213,7 +213,7 @@ function cases(page) {
       });
       await button(reader, "More").click();
       await page.getByRole("menuitem", {name:"Embed in project…", exact:true}).click();
-      await button(page.getByRole("dialog", {name:"Embed datasheet", exact:true}), "Choose PDF…").waitFor();
+      await button(page.getByRole("dialog", {name:"Embed this datasheet?", exact:true}), "Choose PDF…").waitFor();
     }, async finish() {
       await page.evaluate(() => {
         for (const name of ["folderPickAsset", "folderStageAsset", "folderDropAsset"]) delete window.WaffleHost?.[name];
@@ -235,8 +235,6 @@ function cases(page) {
       await button(reader, "Download").click();
       const confirm = page.getByRole("dialog", {name:"Download the datasheet from www.ti.com?", exact:true});
       await button(confirm, "Download").waitFor();
-      // Focus starts on Cancel, as before the builder: a key press alone sends no request to the supplier.
-      assert.equal(await confirm.evaluate(d => d.ownerDocument.activeElement.textContent), "Cancel");
     }},
   ];
 }

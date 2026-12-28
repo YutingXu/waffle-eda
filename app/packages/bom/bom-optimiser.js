@@ -1599,7 +1599,10 @@ globalThis.WaffleBOMOptimiser = (() => {
             input.onchange = () => { const value = input.value.trim(); change(c => { c[f.key] = value; }); };
             keys.append(input);
           }
-          keys.append(quiet("Forget key", () => { change(c => { for (const f of def.fields) delete c[f.key]; }); paintCost(); }));
+          keys.append(quiet("Forget key…", async () => {
+            if (!await ctx.confirm("Prices from this supplier stop until you add a key again.", {title: "Forget the key for " + def.name + "?", scope: "app", confirmLabel: "Forget", danger: true})) return;
+            change(c => { for (const f of def.fields) delete c[f.key]; }); paintCost();
+          }));
           row.append(keys);
         }
         if (def.id === "jlc-library" && conf.enabled) row.append(quiet(catalogue.value ? "Replace CSV…" : "Import CSV…", importCatalogue));

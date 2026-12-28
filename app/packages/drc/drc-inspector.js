@@ -22,7 +22,6 @@
 globalThis.WaffleDRCInspector = (() => {
   const C = () => globalThis.WaffleNavCommon, V = () => globalThis.WaffleDRCView, M = () => globalThis.WaffleDRCMarkers,
     F = () => globalThis.WaffleDRCFixes, FU = () => globalThis.WaffleDRCFixesUI, R = () => globalThis.WaffleRules;
-  const SEVERITY = {error: "Error", warning: "Warning", waived: "Waived"};
   let host = null, state = null;   // state: {v, el, hidRight, fixes, resolved}
   const el = (t, x, c) => C().el(t, x, c);
   const btn = (text, fn, cls, label) => { const b = C().button(text, fn, cls);
@@ -33,8 +32,9 @@ globalThis.WaffleDRCInspector = (() => {
   // Library parts for the head: the close button, the step arrows and the severity badge.
   const closeBtn = label => { const b = btn("×", () => closeInspector({reason: "button"}), "ui-close drc-insp-close", label); b.title = label; return b; };
   const stepBtn = (dir, label) => { const b = btn(null, () => step(dir), "ui-icon-button drc-insp-nav", label); b.dataset.size = "sm"; C().shortcutTitle(b, label, WaffleKeymap.hintKey(dir < 0 ? "drc-prev" : "drc-next", host.doc().kind)); b.append(C().icon(dir < 0 ? "left" : "right")); return b; };
-  const TONE = {error: "danger", warning: "warning", ok: "success"};
-  const badge = (text, sev) => { const b = el("span", text, "ui-badge drc-insp-sev"); b.dataset.sev = sev; if (TONE[sev]) b.dataset.tone = TONE[sev]; return b; };
+  const severityWord = sev => sev === "waived" ? "Waived" : globalThis.WaffleFindings.SEVERITY[sev].word;
+  const toneOf = sev => sev === "ok" ? "success" : globalThis.WaffleFindings.SEVERITY[sev]?.tone;
+  const badge = (text, sev) => { const b = el("span", text, "ui-badge drc-insp-sev"); b.dataset.sev = sev; if (toneOf(sev)) b.dataset.tone = toneOf(sev); return b; };
 
   // ------------------------------------------------------------------ pure helpers
   // Violations to step through on the current board, in Messages order.
@@ -91,7 +91,6 @@ globalThis.WaffleDRCInspector = (() => {
     node.append(...C().shortcutParts("{escape} or a click on the " + surface + " closes this[ · {drc-next} next, {drc-prev} previous]", {escape: "Escape"}));
     return node;
   }
-  const TIER = {fatal: "Fatal", error: "Error", warning: "Warning", hint: "Hint"};
   // A schematic problem: the same sections as a DRC violation.
   function renderProblem(root, v, list) {
     const d = host.doc(), at = list.findIndex(x => x.key === v.key), C = K();
@@ -107,7 +106,7 @@ globalThis.WaffleDRCInspector = (() => {
       root.replaceChildren(head, el("p", "The schematic check no longer reports this problem after the last edit." + (list.length ? " Next shows the next one." : " No problems are left on this sheet."), "drc-insp-note"));
       return;
     }
-    const sev = v.severity === "fatal" ? "error" : v.severity === "hint" ? "waived" : v.severity, chip = badge(TIER[v.severity] || v.severity, sev);
+    const sev = v.severity === "fatal" ? "error" : v.severity, chip = badge(severityWord(v.severity), sev);
     root.dataset.sev = sev;
     title.append(chip, el("span", WaffleFindings.title(v.check)));
     head.append(title, count, prev, next, close);
@@ -172,7 +171,7 @@ globalThis.WaffleDRCInspector = (() => {
       return;
     }
     const sev = M()?.severity?.(v) || "error", T = R()?.types?.[v.type], kind = T?.title || v.typeTitle || v.type;
-    const chip = badge(SEVERITY[sev], sev);
+    const chip = badge(severityWord(sev), sev);
     title.append(chip, el("span", kind));
     head.append(title, count, prev, next, close);
     const body = [head];

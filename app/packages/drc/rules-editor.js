@@ -14,6 +14,7 @@ globalThis.WaffleRulesEditor = (() => {
   const {replaceWithSource,sourceOrigin,sourceOrigins,sourceCheckSelection,withoutDefaults,defaultsNote,adoptSourcePours,sourceConversions}=globalThis.WaffleAltiumRuleConversion;
   const legacyCandidate={trackWidth:["width","min"],viaDrill:["viaStyle","holeMin"],clearance:["clearance","gap"]};
   // ---------------------------------------------------------------- editor dialog
+  const severityWord=s=>globalThis.WaffleFindings.SEVERITY[s].word;
   function el(tag,text,cls){ return WaffleNavCommon.el(tag, text, cls); }
   function button(text,click,cls){const b=el("button",text,cls);if(cls!=="ui-segment")b.classList.add("ui-button");b.type="button";b.onclick=click;return b;}
   // A cell that is one check box: all of the cell ticks it (the library's .ui-check-cell).
@@ -1008,7 +1009,7 @@ globalThis.WaffleRulesEditor = (() => {
     function v3Fields(r){
       if(!P)return [];
       const x=extras.get(r.id)||{},out=[],sev=el("select");sev.setAttribute("aria-label","Severity");
-      for(const [v,label] of [["","Error (default)"],["fatal","Fatal"],["error","Error"],["warning","Warning"],["hint","Hint"],["off","Off"]])sev.add(new Option(label,v));
+      for(const [v,label] of [["",severityWord("error")+" (default)"],...["fatal","error","warning","hint"].map(s=>[s,severityWord(s)]),["off","Off"]])sev.add(new Option(label,v));
       sev.value=x.severity||"";sev.onchange=()=>{const y={...(extras.get(r.id)||{})};if(sev.value)y.severity=sev.value;else delete y.severity;extras.set(r.id,y);};
       out.push(field("Severity",sev,"Off turns the rule off; Warning and Hint report without failing the check."));
       if(allBoards.length>1){
@@ -1060,7 +1061,7 @@ globalThis.WaffleRulesEditor = (() => {
       for(const h of ["Group","Check","Severity","Scoped rules"])hr.append(el("th",h));thead.append(hr);table.append(thead,tbody);
       for(const c of E.CHECKS.filter(c=>!c.authored)){
         const type=P.ercType(c.id),sev=el("select");sev.setAttribute("aria-label",c.name+" severity");
-        for(const [v,label] of [["off","Off"],["warning","Warning"],["error","Error"],["fatal","Fatal"]])sev.add(new Option(label,v));
+        for(const [v,label] of [["off","Off"],...["warning","error","fatal"].map(s=>[s,severityWord(s)])])sev.add(new Option(label,v));
         sev.value=P.LEVEL_SEVERITY[levels[c.id]]||"warning";
         const records=globalThis.WaffleDesignQueryRecord;
         sev.onchange=()=>{ercWork=ercWork.filter(r=>!(r.type===type&&records.isAll(r.scope)));if(sev.value!==P.LEVEL_SEVERITY[c.level])ercWork.push({id:"erc-"+c.id,type,name:type.slice(3),enabled:true,priority:1,scope:records.selector("all"),severity:sev.value,where:"schematic"});paintTree();};

@@ -250,7 +250,7 @@ globalThis.WaffleCalculationChecks = (() => {
         enabled.setAttribute("aria-label", t("calculations.rules.enabled", {predicate}));
         enabled.onchange = () => { r.enabled = enabled.checked; onChange?.(); };
         level.setAttribute("aria-label", t("calculations.rules.level", {predicate}));
-        for (const [value, label] of [["fatal", "Fatal"], ["error", "Error"], ["warning", "Warning"], ["hint", "Hint"], ["off", "Off"]]) {
+        for (const [value, label] of [...Object.entries(G.WaffleFindings.SEVERITY).map(([id, s]) => [id, s.word]), ["off", "Off"]]) {
           const option = node("option", label);
           option.value = value;
           if ((r.severity || "error") === value) option.setAttribute("selected", "");

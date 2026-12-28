@@ -72,8 +72,7 @@ globalThis.WaffleRecover = (() => {
     foot.append(button("Browse all snapshots…", () => { d.close(); browser(A, host); }, "recover-link"));
     if (!first || plan.unreadable) foot.append(button("Close", () => { if (plan.unreadable) A.dismiss(plan.unreadable); d.close(); }, first ? undefined : "is-primary"));
     else {
-      const discard = button("Discard", () => { A.dismiss(first.id); d.close(); host?.info?.("Recovery discarded. The snapshots stay in File › Recover… until they age out."); });
-      discard.dataset.variant = "danger"; foot.append(discard);
+      foot.append(button("Discard", () => { A.dismiss(first.id); d.close(); host?.info?.("Recovery discarded. The snapshots stay in File › Recover… until they age out."); }));
     }
     if (first) {
       d.append(list);
@@ -132,7 +131,7 @@ globalThis.WaffleRecover = (() => {
       ": the newest five of each project, then one per 10 minutes for 2 hours, one per 2 hours for 2 days and one per day for 2 weeks.");
     const draftIntro = el("p", "Waffle keeps a draft of unsaved changes until you save them or discard the draft.");
     const close = {label: "Close", role: "dismiss"}, clear = {label: "Delete all snapshots…", role: "utility", run: async () => {
-      if (WaffleShell.confirm && !await WaffleShell.confirm("Delete every recovery snapshot?", {title: "Delete snapshots", scope: "app", confirmLabel: "Delete all", danger: true})) return false;
+      if (!await WaffleShell.confirm("Every project's recovery snapshots are deleted. This cannot be undone.", {title: "Delete all snapshots?", scope: "app", confirmLabel: "Delete all", danger: true})) return false;
       await A.remove((await A.list()).map(m => m.id)); await A.refreshRecent(); await render();
       return false;
     }};
@@ -154,8 +153,8 @@ globalThis.WaffleRecover = (() => {
       try { kept = await A.folderDrafts?.(); }
       catch (e) { fail(unlisted = "The drafts of project folders could not be listed. Reopen this window to try again. " + e.message); }
       const {drafts = [], ...left} = kept || {}, discard = async head => {
-        if (!await WaffleShell.confirm("Discard the unsaved changes of “" + (head.name || "this project") + "”? The project folder stays as it was last saved.",
-          {title: "Discard draft", scope: "app", confirmLabel: "Discard draft", danger: true})) return;
+        if (!await WaffleShell.confirm("Its unsaved changes are lost. The project folder stays as it was last saved.",
+          {title: "Discard the draft of “" + (head.name || "this project") + "”?", scope: "app", confirmLabel: "Discard draft", danger: true})) return;
         await left.discard(head);
         await render();
       };
@@ -171,7 +170,7 @@ globalThis.WaffleRecover = (() => {
         const names = head.rows?.filter(r => !r.used).map(r => r.name || r.id) || [];
         const row = K.row({title: head.name || names[0] || "Project folder", detail: names.join(", ") || "Project settings", meta: A.fmtTimeNow(head.written), actions: [
           K.button("Open project", {size: "sm", run: act(host, () => openDraft(head, left.open, host), d, refused)}),
-          K.button("Discard draft", {size: "sm", run: () => discard(head).catch(e => fail(e.message))})]});
+          K.button("Discard draft…", {size: "sm", run: () => discard(head).catch(e => fail(e.message))})]});
         row.tabIndex = 0;
         return row;
       }), {label: "Unsaved changes in project folders"}));
@@ -180,12 +179,17 @@ globalThis.WaffleRecover = (() => {
         ? K.empty({title: "Nothing to recover", text: "Waffle keeps a draft of the unsaved changes in each open project folder."})
         : K.empty({title: "No snapshots yet", text: "Waffle autosaves a moment after each change."}));
       for (const [s, list] of groups) {
+        const minutes = list.map(m => A.parts(m).time);
         const rows = list.map(m => {
-          const {time, meta, detail} = A.parts(m), size = {size: "sm"};
+          const alike = minutes.filter(minute => minute === A.parts(m).time).length > 1;
+          const {time, meta, detail} = A.parts(m, {seconds: alike}), size = {size: "sm"};
           const row = K.row({title: time, detail, meta, actions: [
             K.button("Restore", {...size, run: act(host, () => A.restore(m.id), d, fail)}),
             K.button("Open as copy", {...size, run: act(host, () => A.restore(m.id, {copy: true}), d, fail)}),
-            K.button("Delete", {...size, run: async () => { await A.remove([m.id]); await A.refreshRecent(); render(); }})]});
+            K.button("Delete…", {...size, run: async () => {
+              if (!await WaffleShell.confirm("This cannot be undone.", {title: "Delete the snapshot of " + time + "?", scope: "app", confirmLabel: "Delete", danger: true})) return;
+              await A.remove([m.id]); await A.refreshRecent(); render();
+            }})]});
           row.tabIndex = 0;
           return row;
         });

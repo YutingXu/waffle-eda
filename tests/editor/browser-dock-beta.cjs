@@ -83,7 +83,7 @@ async function dockBeta(browser) {
       for (const b of panel.querySelectorAll(".msg-head > button:not(.msg-more,.msg-close,.msg-filter), .msg-extra > button, .msg-export")) if (visible(b)) out.actionsShown.push(b.textContent);
       const row = panel.querySelector("tbody tr[data-no]"), meta = row && [...row.querySelectorAll(".msg-col-class > span, .msg-col-document, .msg-col-source")].map(n => n.getBoundingClientRect().top);
       out.twoLines = !!meta && meta.every(t => t > row.querySelector(".msg-col-text").getBoundingClientRect().bottom - 1);
-      out.counters = [...panel.querySelectorAll(".msg-filters:not(.msg-tabs,.msg-chips) .msg-counter")].map(b => visible(b) && b.getBoundingClientRect().right <= box.right);
+      out.counters = [...panel.querySelectorAll(".msg-filters:not(.msg-tabs,.msg-chips) .msg-counter:not([hidden])")].map(b => visible(b) && b.getBoundingClientRect().right <= box.right);
       return out;
     });
     assert.ok(narrow.width < 400, "Messages sits in the right side dock: " + narrow.width);
@@ -93,7 +93,7 @@ async function dockBeta(browser) {
     assert.deepEqual(narrow.clipped, [], "nothing is clipped without an ellipsis");
     assert.deepEqual(narrow.narrowText, [], "the message line keeps the panel's width");
     assert.ok(narrow.twoLines, "class, document and source sit on the second line");
-    assert.deepEqual(narrow.counters, [true, true, true, true], "the four severity counters are visible");
+    assert.deepEqual(narrow.counters, [true, true, true, true], "the log's four counters are visible");
     assert.deepEqual(narrow.actionsShown, [], "the toolbar actions moved into ⋯");
     assert.ok(narrow.more, "the ⋯ menu button is visible");
     await page.locator(".msg-panel .msg-more").click();

@@ -290,7 +290,7 @@ globalThis.WaffleRouteHabits = (() => {
     ["routing.habits", "Learn my routing habits", "Learn from your routes while respecting design rules."],
     ["routing.habitsScope", "Keep habits", null, [["user", "For me, across projects"], ["project", "Per project"]]]
   ];
-  function renderPage(c, P, {el, group}) {
+  function renderPage(c, P, {el, group, confirm}) {
     const status = (msg, bad) => { const s = c.closest?.("dialog")?.querySelector?.(".prf-status"); if (s) { s.textContent = msg || ""; if (bad) s.dataset.tone = "danger"; else delete s.dataset.tone; } };
     const g = group(c, "Route suggestions");
     for (const [key, label, help, options] of ROWS) {
@@ -314,7 +314,7 @@ globalThis.WaffleRouteHabits = (() => {
       g.append(wrap);
     }
     const habits = group(c, "Learned habits");
-    renderProfile(habits, {status});
+    renderProfile(habits, {status, confirm});
   }
   function renderProfile(container, o = {}) {
     const d = container?.ownerDocument || globalThis.document; if (!d || !container) return;
@@ -325,7 +325,10 @@ globalThis.WaffleRouteHabits = (() => {
     fill();
     const bar = d.createElement("div"); bar.className = "prf-inline-actions";
     const btn = (text, fn, title) => { const b = d.createElement("button"); b.type = "button"; b.className = "ui-button"; b.textContent = text; if (title) b.title = title; b.onclick = fn; bar.append(b); return b; };
-    btn("Reset habits", () => { reset(project); fill(); o.status?.("Routing habits reset to the defaults."); }, "Forget everything learned; suggestions go back to the rule defaults.");
+    btn("Reset habits…", async () => {
+      if (!await o.confirm("Everything learned from your routing is forgotten, and suggestions go back to the rule defaults. This cannot be undone.",
+        {title: "Reset routing habits?", confirmLabel: "Reset habits", danger: true})) return;
+      reset(project); fill(); o.status?.("Routing habits reset to the defaults."); }, "Forget everything learned; suggestions go back to the rule defaults.");
     btn("Export…", async () => {
       try {
         const ok = await globalThis.WaffleIO?.exportFile?.("routing-habits.json", exportText(load(project)));

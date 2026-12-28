@@ -2520,7 +2520,7 @@ globalThis.WaffleFootprintEditor = (() => {
           field(bSec, "Opacity", Math.round((b.opacity ?? 1) * 100), v => upd({opacity: clamp(v / 100, .1, 1)}), {number: true, min: 10, unit: "%"});
           const rowActs = rowBox(bSec, "fe-inline-actions");
           if (b.type === "step") rowActs.append(ui.button("Replace STEP…", () => { stepReplaceIndex = selectedBody; stepInput.value = ""; stepInput.click(); }, "lib-mini", "quiet"));
-          rowActs.append(ui.button("Remove body", () => change(() => { removeBody3d(fp(), selectedBody); selectedBody = Math.max(0, selectedBody - 1); }), "lib-mini", "danger"));
+          rowActs.append(ui.button("Remove body", () => change(() => { removeBody3d(fp(), selectedBody); selectedBody = Math.max(0, selectedBody - 1); }), "lib-mini", "quiet"));
         }
       }
       quickAddSection();

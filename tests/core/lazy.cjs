@@ -250,7 +250,7 @@ async function main() {
   const readsAtLoad = {}; // a script that stops, defining nothing, unless this global is there when it runs
   const defines = {"shared/encoding-crypto/zip.js": "WaffleZip", "shared/encoding-crypto/base64.js": "WaffleBase64", "shell/ui/kit.js": "WaffleUIKit", "packages/bom/bom.js": "WaffleBOM", "packages/bom/bom-optimiser.js": "WaffleBOMOptimiser", "packages/pcb-routing/router.js": "WaffleRouter", "packages/pcb-routing/region-limits.js": "WaffleRegionLimits", "shared/geometry-graphics/geometry.js": "WaffleGeometry", [overlay]: "WafflePolygonOverlay", "kernel/geometry/land-contours.js": "WaffleLandContours", [curves]: "WaffleGeometryCurves",
     "packages/connectivity/connectivity.js": "WaffleConnectivity",
-    "shared/parsers/altium-records.js": "WaffleAltiumRecords", "packages/drc/altium-rules.js": "WaffleAltiumRules", "kernel/records/design-query-record.js":"WaffleDesignQueryRecord", "packages/pcb-placement/designator-place.js": "WaffleDesignators",
+    "shared/parsers/altium-records.js": "WaffleAltiumRecords", "packages/drc/altium-rules.js": "WaffleAltiumRules", "kernel/records/design-query-record.js":"WaffleDesignQueryRecord", "kernel/findings/findings.js": "WaffleFindings", "packages/pcb-placement/designator-place.js": "WaffleDesignators",
     "packages/pcb-routing/diffpair.js": "WaffleDiffPair", "packages/pcb-routing/route-feel.js": "WaffleRouteFeel", "packages/pcb-editing/teardrops.js": "WaffleTeardrops", "packages/impedance/impedance.js": "WaffleImpedance", "packages/drc/drc.js": "WaffleDRC",
     "shared/geometry-graphics/stroke-font.js": "WaffleStrokeFont", "kernel/geometry/pcb-pours.js": "WafflePCBPours", "shell/canvas-host/pour-paint.js": "WafflePourPaint",
     "shared/geometry-graphics/vectorize.js": "WaffleVectorize", "packages/pcb-editing/pcb-text-rich.js": "WafflePCBTextRich", "kernel/geometry/mask-openings.js": "WaffleMaskOpenings",
@@ -352,9 +352,9 @@ async function main() {
   const core = new Set(appended);
   appended.length = 0;
   assert.equal((await L.need("WaffleRulesEditor")).from, "packages/drc/rules-editor.js");
-  assert.deepEqual(appended, ["packages/query/query-exchange.js", "packages/drc/altium-rule-conversion.js",
+  assert.deepEqual(appended, ["kernel/findings/findings.js", "packages/query/query-exchange.js", "packages/drc/altium-rule-conversion.js",
     "shell/ui/motion.js", "shell/ui/spatial-motion.js", "shell/ui/spatial-motion.css", "shell/navigation/doc-views.js", "shell/navigation/doc-views.css",
-    ...L.files("WaffleNumericFields").filter(f => !core.has(f)), "packages/drc/rules-editor.js", "packages/drc/rules-editor.css"]);
+    ...L.files("WaffleNumericFields").filter(f => !core.has(f) && f !== "kernel/findings/findings.js"), "packages/drc/rules-editor.js", "packages/drc/rules-editor.css"]);
   // A failed load rejects, and a later need() retries.
   appended.length = 0; failNext = "packages/drc/drc.js"; // impedance.js already came in with stackup.js
   await assert.rejects(L.need("WaffleDRC"), /Couldn't load packages\/drc\/drc\.js/);

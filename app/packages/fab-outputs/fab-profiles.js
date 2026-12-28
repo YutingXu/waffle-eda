@@ -500,7 +500,9 @@ globalThis.WaffleFabProfiles = (() => {
       catch (e) {fail(e);}
     }});
     // Delete selects the next profile, else the one before it; the focus follows to its row.
-    const remove = K.iconButton("delete", "Delete", {size:"sm", run:() => {
+    const remove = K.iconButton("delete", "Delete…", {size:"sm", run:async () => {
+      const {name} = profiles.find(x => x.id === current);
+      if (!await ctx.confirm("It is deleted for all your projects. This cannot be undone.", {title:"Delete the profile " + name + "?", confirmLabel:"Delete", danger:true})) return;
       const at = profiles.findIndex(x => x.id === current);
       removeUser(current); profiles = list();
       const next = profiles[at] || profiles[at - 1];

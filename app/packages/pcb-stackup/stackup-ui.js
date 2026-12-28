@@ -247,7 +247,7 @@ globalThis.WaffleStackupUI = (() => {
     const subName = K.field({label:"Substack name"});
     const flexRow = K.checkbox("Flex"), subFlex = flexRow.querySelector("input");
     subFlex.setAttribute("aria-label", "Flex substack");
-    const delSub = button("Delete substack", () => deleteSub(), "", "Delete this substack; its regions return to the main stack", {variant:"danger", size:"sm"});
+    const delSub = button("Delete substack", () => deleteSub(), "", "Delete this substack; its regions return to the main stack", {variant:"quiet", size:"sm"});
     const flexLayersBtn = button("Use flex layers", () => useFlexLayers(), "", "Replace the solder mask and dielectrics of the main stack with coverlay and polyimide", {size:"sm"});
     const subEditBar = K.toolbar([K.toolbarField("Name", subName), flexRow, flexLayersBtn, delSub], {label:"Substack properties"});
     subEditBar.classList.add("stk-subbar");
@@ -1963,10 +1963,10 @@ globalThis.WaffleStackupUI = (() => {
       ctx.info?.("Layer stack saved · " + copperOf(result.stackup).length + " copper layers · " + both(total(result.stackup)) + (result.stackup.substacks ? " · " + (result.stackup.substacks.length + 1) + " substacks" : "") + (moved ? " · " + WaffleI18n.plural(moved, "layer reference") + " updated" : ""));
       dirty = false;
     }
-    // Escape asks before it drops changes, as it did; Cancel closes at once.
-    let escaping = false;
-    const cancel = {label:"Cancel", role:"dismiss", run:() => {const ask = escaping && dirty; escaping = false; if (ask && !confirmDiscard()) return false;}};
-    function confirmDiscard() {return typeof confirm !== "function" || confirm("Discard the layer stack changes?");}
+    // Cancel, and Escape as Cancel, ask before they drop changes.
+    const cancel = {label:"Cancel", role:"dismiss", run:async () => {
+      if (dirty && !await WaffleShell.confirm("They are not saved on the board.", {title:"Discard the layer stack changes?", confirmLabel:"Discard", danger:true})) return false;
+    }};
     const preImport = ctx.importStackup || ctx.importedStack;
     if (preImport) {
       try {loadImportedStack(preImport, {initial:true});}
@@ -1980,9 +1980,6 @@ globalThis.WaffleStackupUI = (() => {
       initialFocus:() => tbody.querySelector('[aria-selected="true"]'),
       actions:[cancel, {label:"Save stackup", role:"primary", default:false, run:commit}],
       onClose:() => {dialogClosed = true; cancelFieldSolve();}});
-    const closeRequest = () => {escaping = true; setTimeout(() => {escaping = false;});};
-    d.addEventListener("keydown", e => {if (e.key === "Escape") closeRequest();}, true);
-    d.addEventListener("cancel", closeRequest, true);
     paintViaColumn();
     const why = unreadable(doc), {skipped} = RF.regionsResolved(doc, defs);
     if (skipped) say("Not shown here, and kept when you save, because this version of Waffle cannot read the shape: " + skipped + ".", "error");

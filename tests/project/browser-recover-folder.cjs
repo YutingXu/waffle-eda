@@ -76,7 +76,7 @@ require("../support/async-suite.cjs")(async () => {
     assert.match(await d.textContent(), /Nothing to recover/, "with a folder open, the list does not say that nothing is kept");
     await d.getByRole("button", {name: "Close", exact: true}).last().click();
     await open(second);
-    assert.match(await answer(second, "Keep for later"), /unsaved changes from another window\. .*Draft recorded today at/);
+    assert.match(await answer(second, "Keep for later"), /unsaved changes from another window\. .*Draft recorded \d+:\d\d [AP]M\./);
     await second.close();
     await crash(first);
 
@@ -113,7 +113,7 @@ require("../support/async-suite.cjs")(async () => {
     await press("Open project");
     await presented(third);
     const text = await answer(third, "Keep for later");
-    assert.match(text, /unsaved changes from when the project was last open\. .*Draft recorded today at/);
+    assert.match(text, /unsaved changes from when the project was last open\. .*Draft recorded \d+:\d\d [AP]M\./);
     assert.doesNotMatch(text, /another window/);
 
     // Open in one window with a crashed window's draft: another window says where to go.
@@ -125,8 +125,8 @@ require("../support/async-suite.cjs")(async () => {
     await d.getByText(/Close “Sensor interface” in its other window, then open it here\. The draft is kept\./).waitFor();
 
     // Discard asks first.
-    await say("Discard draft");
-    await dialog(fourth, "Discard draft").getByRole("button", {name: "Cancel", exact: true}).click();
+    await say("Discard draft…");
+    await dialog(fourth, "Discard the draft of “Sensor interface”?").getByRole("button", {name: "Cancel", exact: true}).click();
     assert.equal(await listed.count(), 1);
     await fourth.close();
 
@@ -205,8 +205,8 @@ require("../support/async-suite.cjs")(async () => {
     d = await recover(sixth);
     for (let left = 1; left >= 0; left--) {
       await rows.first().hover();
-      await rows.first().getByRole("button", {name: "Discard draft", exact: true}).click();
-      await dialog(sixth, "Discard draft").getByRole("button", {name: "Discard draft", exact: true}).click();
+      await rows.first().getByRole("button", {name: "Discard draft…", exact: true}).click();
+      await dialog(sixth, "Discard the draft of “Sensor interface”?").getByRole("button", {name: "Discard draft", exact: true}).click();
       await rows.nth(left).waitFor({state: "detached"});
       assert.equal(await drafts(sixth), left);
     }

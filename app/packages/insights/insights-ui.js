@@ -29,8 +29,6 @@ globalThis.WaffleInsightsUI = (() => {
   WaffleI18n.scope?.('.prf-page[data-shown="insights"]', ["insights", "prefs"]);
   // ")" is ")" after a placeholder (scripts/i18n-extract.py ends a define() table at the first "})").
   const t = WaffleI18n.define({
-    "insights.ui.tip": "Tip",
-    "insights.ui.advice": "Advice",
     "insights.ui.fix_done": "{label}. Undo reverts it in one step.",
     "insights.ui.fix_stale": "The design changed. Check the insight again.",
     "insights.ui.dismiss": "Dismiss",
@@ -73,7 +71,7 @@ globalThis.WaffleInsightsUI = (() => {
     "insights.pref.restore_help": "Dismissals are saved with the open project, so collaborators share them. Undo reverts this."
   });
   // Board canvas palette (the board is dark in every theme); schematic markers read --insight.
-  const BOARD = Object.freeze({mark: "#b7a2ff", halo: "rgba(0,0,0,.72)", ring: "#ffffff", line: "#cbbcff"});
+  const BOARD = Object.freeze({mark: globalThis.WaffleFindings.SEVERITY.hint.canvas, halo: "rgba(0,0,0,.72)", ring: "#ffffff", line: "#cbbcff"});
   const PM = () => G.WaffleProblemMarks, HOVER_MS = 350, LEAVE_MS = 280, LOD = 300, PAUSE_MS = 3000;
   let planFor;
   const pref = (k, d) => { try { return G.WafflePref?.get?.(k, d) ?? d; } catch { return d; } };
@@ -519,7 +517,7 @@ globalThis.WaffleInsightsUI = (() => {
   function fillCard(ins, {learn: learnOpen = false} = {}) {
     const head = el("div", "insight-head"), mark = el("span", "insight-mark"); mark.dataset.severity = ins.severity; mark.setAttribute("aria-hidden", "true");
     const title = el("strong", "insight-title", ins.title); title.id = "insight-card-title";
-    const sev = el("span", "insight-sev", t(ins.severity === "advice" ? "insights.ui.advice" : "insights.ui.tip"));
+    const sev = el("span", "insight-sev", G.WaffleI18n.text(G.WaffleFindings.SEVERITY.hint.word, "messages"));
     const close = el("button", "ui-close insight-close", "×"); close.type = "button"; close.dataset.action = "close"; close.addEventListener("click", ev => { ev.stopPropagation(); closeCard({focus: true}); });
     close.setAttribute("aria-label", t("insights.ui.close")); close.title = t("insights.ui.close");
     head.append(mark, title, sev, close);

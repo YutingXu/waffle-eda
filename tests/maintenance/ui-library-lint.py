@@ -34,6 +34,13 @@ Fails when feature code adds an ad hoc control instead of using the library in a
   dialog    a script builds its own <dialog> (el("dialog"), createElement("dialog")), index.html declares one,
             or the Library package opens one with its own ui.dialog, instead of opening it through
             WaffleShell.dialog (shell/ui/dialog.js, docs/ui-library.md › Dialogs).
+  danger    a script paints a button red (variant "danger", or WaffleShell.confirm's danger:true) for something that can
+            be undone. DANGER_OK lists each file's red buttons with what they lose for good.
+            It cannot see the reverse, a final removal that does not ask: that takes a reader (docs/ui-library.md › Buttons);
+  system    a script opens the system's own box: confirm, alert or prompt of the window. Ask with WaffleShell.confirm,
+            and for a name with K.nameRow or WaffleEditorFiles.promptValue;
+  time      a script formats a date or time of its own. WaffleNavCommon.when writes both forms, short and full. TIME_OK
+            lists the few that are not a moment told to the user;
 Each existing site is listed once in tests/maintenance/ui-library-legacy.json. A listed entry that no longer
 matches fails too, so the list only shrinks: delete the entry when the site moves to the library.
 Its "settled" map labels the entries the user kept as settled exceptions (docs/ui-library.md › Settled
@@ -98,6 +105,49 @@ def css_rules(text):
 MENU_OK = {
     "app/shell/palette-search/palette-view.js": "the command palette's Actions button switches the palette's own list to its actions view (Mod+K) and back",
 }
+# Red means that it cannot be undone (docs/ui-library.md › Buttons): file -> what each red button loses for good.
+DANGER_OK = {
+    "app/packages/ai-assistant/ai-ui.js": ["the request log", "a provider key"],
+    "app/packages/collab-ui/collab-presence.js": ["the objects set aside in a session"],
+    "app/packages/drawings/drawing-titleblock-ui.js": ["a saved drawing template"],
+    "app/packages/fab-outputs/fab-profiles.js": ["a saved fab profile"],
+    "app/packages/bom/bom-optimiser.js": ["a supplier key"],
+    "app/packages/editor-tools/clip-history.js": ["a pinned clip", "the clipboard history"],
+    "app/packages/library/library-panel-ui.js": ["unsaved changes to a library", "a library no file holds"],
+    "app/packages/macros/macros-ui.js": ["a macro of the workspace"],
+    "app/packages/pcb-routing/route-habits.js": ["learned routing habits"],
+    "app/packages/pcb-stackup/stackup-ui.js": ["unapplied layer stack changes"],
+    "app/packages/pcb-stackup/viastack-ui.js": ["unapplied template changes"],
+    "app/packages/schematic-authoring/parameter-manager.js": ["staged parameter changes"],
+    "app/packages/schematic-authoring/sch-templates.js": ["a saved sheet template"],
+    "app/shell/commands-keymap/keymap-editor.js": ["custom shortcuts"],
+    "app/shell/commands-keymap/keymap.js": ["custom shortcuts"],
+    "app/shell/extension-host/extensions.js": ["an extension's stored data"],
+    "app/shell/prefs-theme-i18n/adaptive-prefs.js": ["timing data", "all learned data"],
+    "app/shell/prefs-theme-i18n/prefs-controls.js": ["a page's settings"],
+    "app/shell/prefs-theme-i18n/prefs-storage.js": ["every setting"],
+    "app/shell/prefs-theme-i18n/theme-picker.js": ["a theme of the user's own"],
+    "app/shell/project-io-staging/external-tools.js": ["an external tool's path and approved commands"],
+    "app/shell/project-io-staging/folder-project-ui.js": ["a document whose file is gone"],
+    "app/shell/project-io-staging/foreign-draft-ui.js": ["the only copy of an import"],
+    "app/shell/project-io-staging/leave-project.js": ["an editor's unapplied changes"],
+    "app/shell/project-io-staging/project-archive-ui.js": ["retained import data"],
+    "app/shell/project-io-staging/recover.js": ["every snapshot", "a draft", "a snapshot"],
+    "app/shell/project-io-staging/release-ui.js": ["unsaved changes to a job set"],
+    "app/shell/workbench/dock.js": ["a saved layout"],
+}
+DANGER = re.compile(r"""\bvariant\s*[:=]\s*(?:[^,;{}]*\?\s*)?["']danger["']|\bconfirm\([^;]*?\bdanger:\s*true|\bbutton\(.*["'][\w -]*["'],\s*["']danger["']\)""")
+OWN_TIME = re.compile(r"\.toLocale(?:Date|Time)String\(|\bDateTimeFormat\b|\bnew Date\([^;]*?\)\.toLocaleString\(")
+TIME_OK = {
+    "app/packages/pcb-autorouter/autorouter.js": "the log's clock, with seconds",
+    "app/packages/schematic-authoring/sch-appearance.js": "the sheet's date and time special strings",
+    "app/packages/widgets/sheet-widget-editor.js": "a due date without a time",
+    "app/shell/extension-host/extension-dev.js": "the log's clock, with seconds",
+    "app/shell/extension-host/extensions.js": "the log's clock, with seconds",
+    "app/shell/prefs-theme-i18n/i18n-core.js": "the formatter of translated messages",
+    "app/shell/workbench/start-page.js": "the recent list's calendar words: Today, Yesterday, a weekday",
+}
+SYSTEM_BOX = re.compile(r"(?:\b(?:window|globalThis|self|G)\.(confirm|alert|prompt)\b|(?<![\w.$])(confirm|alert|prompt)\s*(?:\?\.)?\()")
 MENU_HELPERS = {"context-menu.js", "nav-common.js"}
 MENU_ATTR = re.compile(r"""aria-haspopup["']?\s*(?:,|=)\s*["'](?:menu|true)["']""")
 HTML_MENU_OK = re.compile(r"""^<summary\b|submenu-trigger|action-menu-button|data-project-menu|has-flyout""")
@@ -242,15 +292,14 @@ def feature_css():
 
 def feature_js():
     skip_dirs = {"vendor", "pdfjs", "notebook-fonts", "presets", "locales", "fab-presets", "node_modules", "extensions"}
-    assets = runpy.run_path(str(ROOT / "scripts/prepare-assets.py"))["APP_ASSETS"]
     paths = [
         p for ext in ("js", "mjs") for p in APP.rglob("*." + ext)
         if not (set(p.relative_to(APP).parts[:-1]) & skip_dirs)
         and p.relative_to(APP).parts[:2] != LIBRARY
     ]
     for path in sorted(paths + [APP / "index.html"]):
-        # The datasheet worker's authored modules are in this scan; its bundle also embeds pinned vendor code.
-        if str(path.relative_to(ROOT)) == DATASHEET_BUNDLE and DATASHEET_BUNDLE in assets:
+        # A generated worker bundle repeats authored modules that are in this scan (the datasheet worker's, vendor code too).
+        if path.name.endswith("-worker-source.js"):
             continue
         if path.name not in SKIP_FILES:
             yield path
@@ -289,6 +338,10 @@ def findings():
             found.append(("menu", rel, "", what))
         for _ in hand_built_dialogs(text, html=path.suffix == ".html"):
             found.append(("dialog", rel, "", "hand-built <dialog>"))
+        if rel not in TIME_OK and OWN_TIME.search(text):
+            found.append(("time", rel, "", "formats its own date or time"))
+        for line in system_boxes(text):
+            found.append(("system", rel, "line " + str(line), "the window's confirm, alert or prompt"))
         for _ in LIBRARY_DIALOG.findall(text):
             found.append(("dialog", rel, "", "Library ui.dialog"))
     return found
@@ -302,6 +355,18 @@ HAND_BUILT_DIALOG, STATIC_DIALOG, LIBRARY_DIALOG = _INVENTORY["CONSTRUCTOR"], _I
 def hand_built_dialogs(text, *, html=False):
     """Hand-built <dialog> elements (see the dialog rule above): one per construction call, or per tag in HTML."""
     return (STATIC_DIALOG if html else HAND_BUILT_DIALOG).findall(text)
+
+
+def system_boxes(text):
+    """Lines that call the window's confirm, alert or prompt; a file's own function of that name is not one."""
+    text = re.sub(r"(?m)(?<![:\"'\w])//.*$", "", text)
+    out = []
+    for m in SYSTEM_BOX.finditer(text):
+        name = m.group(2)
+        if name and re.search(rf"\bfunction\s+{name}\b|(?<![\w.$?]){name}\s*=[^=]|[{{,]\s*{name}\s*[,}}]|(?<![\w.$]){name}\([^()]*\)\s*\{{", text):
+            continue
+        out.append(text.count("\n", 0, m.start()) + 1)
+    return out
 
 
 def script_faces(text):
@@ -399,6 +464,18 @@ def self_test():
                        ('<button class="layer-menu-button action-menu-button" aria-haspopup="menu">', 0)]:
         got = len(list(menu_findings("app/index.html", text, html=True)))
         assert got == want, f"ui-library-lint self-test: {got} menu finding(s), expected {want}, in: {text!r}"
+    for text, want in [('new Date(e.ts).toLocaleString()', True), ('new Date(new Date(t)).toLocaleTimeString()', True), ('n.toLocaleString() + " nodes"', False),
+                       ('WaffleNavCommon.when(new Date(t)) + n.toLocaleString()', False)]:
+        assert bool(OWN_TIME.search(text)) == want, f"ui-library-lint self-test: own time format in {text!r}"
+    for text, want in [('if (!G.confirm?.("Apply?")) return;', [1]), ('const ok = typeof confirm !== "function" || confirm("Discard?");', [1]),
+                       ('const run = () => {\n  const name = prompt?.("Name", "Via");\n};', [2]), ('window.alert(e.message)', [1]),
+                       ('await WaffleShell.confirm("Gone.", {title:"Delete?"})', []), ('// the last alert (J E)\nconst a = 1;', []),
+                       ('function prompt(s) {}\nH.info(prompt(s));', []), ('async ({confirm, name}) => await confirm()', []),
+                       ('const api = {async prompt({name}) { return name; }};', [])]:
+        assert system_boxes(text) == want, f"ui-library-lint self-test: system boxes in {text!r}: {system_boxes(text)}"
+    for text, want in [('{label:"Delete", variant:"danger"}', 1), ('variant:id==="discard"?"danger":undefined', 1), ('b.dataset.variant = "danger"', 1),
+                       ('ui.button("Remove", run, "lib-mini", "danger")', 1), ('S.confirm("Gone.", {title:"Delete?", danger:true})', 1), ('K.badge("Failed", "danger")', 0), ('K.button("Go", {run:() => say(text, "danger")})', 0), ('K.notice({tone:"danger"})', 0)]:
+        assert len(DANGER.findall(text)) == want, f"ui-library-lint self-test: red buttons in {text!r}"
     # The titlebar rule: pinned to the top fails; below the caption, auto, centred or the token passes.
     for value, want in [("0", True), ("0px", True), ("4px 8px auto", True), ("var(--math-top, 0px) 0 auto", True), ("-9999px", True),
                         ("44px", False), ("auto", False), ("50%", False), ("var(--import-save-y,50dvh)", False),
@@ -448,7 +525,7 @@ def main():
     for k, n in sorted(counts.items()):
         if n > legacy.get(k, 0):
             kind, rel, sel, what = k.split(" | ", 3)
-            fix = "open a new dialog with WaffleShell.dialog (docs/ui-library.md › Dialogs)" if kind == "dialog" else "use the UI library (docs/ui-library.md)"
+            fix = "open a new dialog with WaffleShell.dialog (docs/ui-library.md › Dialogs)" if kind == "dialog" else "ask with WaffleShell.confirm (docs/ui-library.md › Dialogs)" if kind == "system" else "write it with WaffleNavCommon.when (docs/ui-library.md › Settled rules)" if kind == "time" else "use the UI library (docs/ui-library.md)"
             problems.append(f"FAIL {rel}: {kind}: {sel} {what} — {fix}")
     for k, n in sorted(legacy.items()):
         if counts.get(k, 0) < n:
@@ -458,6 +535,11 @@ def main():
         if (rel, sel) not in TITLEBAR_OK:
             problems.append(f"FAIL {rel}: titlebar: {sel} {what} — the macOS window controls sit there; start at var(--window-safe-top) "
                             "or use .ui-fullwindow (docs/ui-library.md, Window safe area)")
+    red = {str(p.relative_to(ROOT)): len(DANGER.findall(p.read_text(encoding="utf-8"))) for p in feature_js()}
+    for rel in sorted({r for r, n in red.items() if n} | set(DANGER_OK)):
+        if red.get(rel, 0) != len(DANGER_OK.get(rel, ())):
+            problems.append(f"FAIL {rel}: danger: {red.get(rel, 0)} red button(s), {len(DANGER_OK.get(rel, ()))} listed in DANGER_OK "
+                            "(tests/maintenance/ui-library-lint.py) — red is for what cannot be undone (docs/ui-library.md › Buttons)")
     for rel in MENU_OK:
         text = (ROOT / rel).read_text(encoding="utf-8") if (ROOT / rel).exists() else ""
         if not MENU_ATTR.search(text):

@@ -321,7 +321,7 @@ async function testUI() {
   assert.deepEqual(list.querySelectorAll("li").map(li => li.textContent), summary);
 
   // Export and Import habits on the Learned locally heading row (quiet), the two clears as action rows (secondary)
-  const buttons = ["Clear timing data", "Clear all learned data…", "Export habits…", "Import habits…"].map(label => action(container, label));
+  const buttons = ["Clear timing data…", "Clear all learned data…", "Export habits…", "Import habits…"].map(label => action(container, label));
   assert.ok(buttons.every(Boolean), "all four actions are present");
   const learned = container.querySelectorAll("section")[1];
   for (const b of buttons.slice(2)) {
@@ -335,13 +335,20 @@ async function testUI() {
   }
   assert.deepEqual(learned.querySelectorAll(".ui-settings-label").map(l => l.textContent), ["Timing data", "All learned data"]);
 
-  // Click Clear timing data
-  buttons[0].onclick();
+  // Both clears ask through WaffleShell.confirm, in red; anything but yes keeps the data.
+  const asked = [];
+  let answer = false;
+  globalThis.WaffleShell = {confirm: async (_, o) => { asked.push([o.title, o.danger]); return answer; }};
+  for (const b of buttons.slice(0, 2)) await b.onclick();
+  assert.deepEqual(asked, [["Clear timing data?", true], ["Clear all learned data?", true]]);
+  assert.equal(clearCalls.length, 0, "Cancel clears nothing");
+  answer = true;
+
+  await buttons[0].onclick();
   assert.deepEqual(clearCalls[0], ["timing"]);
   assert.match(statusEl.textContent, /timing/i);
   assert.equal(list.querySelectorAll("li").length, 4, "Summary refreshed after clearing timing");
 
-  // Click Clear all learned data… (standalone without WaffleShell.dialog clears directly)
   await buttons[1].onclick();
   assert.deepEqual(clearCalls[1], ["all", {includeDomains: true}]);
   assert.match(statusEl.textContent, /cleared/i);
@@ -377,26 +384,6 @@ async function testUI() {
   assert.equal(pickCalls[0].opts?.doc, doc, "pickFile passes ownerDocument for torn-off windows");
   assert.deepEqual(importedPayload, {format: "waffle-adaptive-habits", version: 1, transitions: {wire: 9}});
   assert.deepEqual(list.querySelectorAll("li").map(li => li.textContent), ["Imported 6 tool transitions."]);
-
-  // Confirmation dialog via WaffleShell.dialog on Clear all learned data…
-  const dialogSpecs = [];
-  let nextDialogResult = "Cancel";
-  globalThis.WaffleShell = {
-    dialog(spec) {
-      dialogSpecs.push(spec);
-      return {done: Promise.resolve(nextDialogResult)};
-    }
-  };
-  const clearsBeforeConfirm = clearCalls.length;
-  await buttons[1].onclick();
-  assert.equal(dialogSpecs.length, 1, "Prompts confirmation dialog when WaffleShell.dialog is present");
-  assert.equal(dialogSpecs[0].actions[1].variant, "danger");
-  assert.equal(clearCalls.length, clearsBeforeConfirm, "Cancel does not clear learned data");
-  nextDialogResult = dialogSpecs[0].actions[1].label;
-  await buttons[1].onclick();
-  assert.equal(clearCalls.length, clearsBeforeConfirm + 1, "Confirming danger action clears learned data");
-  assert.deepEqual(clearCalls[clearCalls.length - 1], ["all", {includeDomains: true}]);
-  delete globalThis.WaffleShell;
 
   // Privacy note
   const note = container.querySelector(".ui-settings-note");
@@ -469,7 +456,7 @@ async function testUI() {
     assert.equal(dlg2.querySelectorAll(".prf-status").length, 1, "Appending into <dialog> produces no duplicate .prf-status");
 
     // Trigger status message: writes to dialog's own .prf-status, still no duplicate
-    action(detachedBody, "Clear timing data").onclick();
+    await action(detachedBody, "Clear timing data…").onclick();
     assert.match(dlg2Status.textContent, /timing/i);
     assert.equal(dlg2.querySelectorAll(".prf-status").length, 1, "Status update reuses dialog .prf-status");
 
@@ -510,7 +497,7 @@ async function testUI() {
   assert.equal(adaptiveListeners.size, 1);
   // Standalone render does NOT eagerly append .ui-status-line until status() is invoked
   assert.equal(container2.querySelector(".ui-status-line"), null, "No eager fallback .ui-status-line before status()");
-  action(container2, "Clear timing data").onclick();
+  await action(container2, "Clear timing data…").onclick();
   const fallbackSt = container2.querySelector(".ui-status-line");
   assert.ok(fallbackSt, "Standalone render lazily creates .ui-status-line fallback when status() is called");
   assert.equal(fallbackSt.getAttribute("role"), "status");
@@ -527,8 +514,8 @@ async function testUI() {
   const list3 = container3.querySelector("ul");
   assert.equal(list3.querySelectorAll("li").length, 1);
   assert.match(list3.querySelectorAll("li")[0].textContent, /Adaptive processing is ready/i);
-  const clearBtn3 = action(container3, "Clear timing data");
-  clearBtn3.onclick();
+  const clearBtn3 = action(container3, "Clear timing data…");
+  await clearBtn3.onclick();
   assert.equal(container3.querySelector(".ui-status-line").dataset.tone, "danger");
   dispose3();
 
@@ -701,13 +688,13 @@ async function testUI() {
     // 11e. Clear All confirmation dialog resolving after dispose() does NOT clear or mutate DOM/status
     {
       const dConfirm = defer();
-      globalThis.WaffleShell = {dialog: () => ({done: dConfirm.promise})};
+      globalThis.WaffleShell = {confirm: () => dConfirm.promise};
       staleContainer.replaceChildren();
       const disp = AdaptivePrefs.renderPage(staleContainer, P, fakePrefsApi(staleContainer));
       const clearAllBtn = action(staleContainer, "Clear all learned data…");
       const pending = clearAllBtn.onclick();
       disp();
-      dConfirm.resolve("Clear all learned data");
+      dConfirm.resolve(true);
       await pending;
       assert.equal(clearAfterDispose, 0, "Disposed dialog does not clear data after confirmation resolves");
       assert.equal(staleStatus.textContent, "initial status");

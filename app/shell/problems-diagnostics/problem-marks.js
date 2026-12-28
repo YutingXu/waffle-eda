@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleFindings && typeof require === "function") require("../../kernel/findings/findings.js");
 // One size for every problem marker on sheets and boards: ERC and check markers (sch-markers.js), DRC
 // markers (drc-markers.js), Design Insight diamonds (insights-ui.js) and the badge a problem shows on
 // the other document (checks-cross.js, drawn here). A marker is sized in world units, so it grows with
@@ -28,7 +29,8 @@ globalThis.WaffleProblemMarks = (() => {
   const scaleOf = view => (typeof view?.scale === "function" ? view.scale() : view?.scale) || 1;
   // Board canvas palette (the board is dark in every theme). Severity first; ring is the focus ring
   // of the pinned problem, halo the dark edge that keeps glyphs readable on copper.
-  const BOARD = Object.freeze({error: "#ff5a52", warning: "#ffb22e", waived: "#a3acb6", hint: "#b7a2ff", halo: "rgba(0,0,0,.7)", ring: "#ffffff", dim: "#7f8a7f"});
+  const {error, warning, hint} = globalThis.WaffleFindings.SEVERITY;
+  const BOARD = Object.freeze({error: error.canvas, warning: warning.canvas, waived: "#a3acb6", hint: hint.canvas, halo: "rgba(0,0,0,.7)", ring: "#ffffff", dim: "#7f8a7f"});
 
   // ---------------------------------------------------------------- merging close markers
   // cluster(rows, atOf, scale, kind, rank) -> [{rep, first, members, at}]: markers closer on screen than

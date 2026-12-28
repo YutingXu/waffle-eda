@@ -110,7 +110,7 @@ globalThis.WaffleUIGallery = (() => {
     const liveDialog = () => {
       const name = k.field({value: "VREF", label: "Name"});
       globalThis.WaffleShell?.dialog({title: "Rename Net", body: [name], status: k.statusLine("Used on 3 sheets"), initialFocus: name,
-        actions: [{label: "Cancel"}, {label: "Rename", primary: true, run: (d, signal) => new Promise(resolve => {
+        actions: [{label: "Cancel", role: "dismiss"}, {label: "Rename", role: "primary", run: (d, signal) => new Promise(resolve => {
           const timer = setTimeout(resolve, 600);
           signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); });
         })}]});

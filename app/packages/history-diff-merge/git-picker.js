@@ -791,11 +791,11 @@ globalThis.WaffleGitPicker = (() => {
     const previous = observed?.active() && observed.key === keyOf(st) ? lastSeen : null;
     const seen = [entry, previous, entry?.previous].find(value => value?.head && value.head !== st.head);
     if (!seen?.head) {
-      say("Nothing new since you last opened this project: HEAD is where it was" + (entry?.at ? " on " + new Date(entry.at).toLocaleString() : "") + ".");
+      say("Nothing new since you last opened this project: HEAD is where it was" + (entry?.at ? " on " + WaffleNavCommon.when(entry.at, {full: true}) : "") + ".");
       await compareSpecs({type: "commit", rev: st.head, label: "HEAD"}, {type: "working"}, {active});
       return;
     }
-    const before = {type: "commit", rev: seen.head, label: "Last opened " + new Date(seen.at).toLocaleString()};
+    const before = {type: "commit", rev: seen.head, label: "Last opened " + WaffleNavCommon.when(seen.at, {full: true})};
     await compareSpecs(before, {type: "working"}, {active});
   }
   async function setupMergeDriver() {
@@ -822,7 +822,7 @@ globalThis.WaffleGitPicker = (() => {
       return false;
     }};
     const d = G.WaffleShell.dialog({title: "Set up the Waffle merge driver", labelWidth: 120, body: [intro],
-      actions: [{label: "Cancel", role: "dismiss", focus: true}, setUp]});
+      actions: [{label: "Cancel", role: "dismiss"}, setUp]});
     GIT.q("mergeDriverPlan").then(p => {
       if (!d.open) return;
       plan = p;
@@ -869,7 +869,7 @@ globalThis.WaffleGitPicker = (() => {
     const dialog = G.WaffleShell.dialog({title: "Commit staged project files", labelWidth: 120, status: why,
       body: [K.propRow("Branch", preview.branch.replace(/^refs\/heads\//, ""), {clip: true}),
         K.propRow("Files", files, {help: "Choose the staged project files to include.", top: true}), K.propRow("Commit message", message)],
-      actions: [{label: "Cancel", role: "dismiss", focus: true}, commit]});
+      actions: [{label: "Cancel", role: "dismiss"}, commit]});
     // While Commit is disabled the status says why.
     const update = () => {
       const n = choose().length, ready = n && n <= 256 && message.value.trim();

@@ -98,6 +98,21 @@ module.exports = async function uiKit(browser) {
       assert.ok(await focused(confirm.getByRole("button", {name:"Cancel"})));
       await confirm.getByRole("button", {name:"Cancel"}).click();
       assert.equal(await page.evaluate(() => window.kit.done), "Cancel");
+      // A primary that is unavailable at opening (an export being prepared) takes the focus from the dismiss once it is
+      // ready, so Enter presses the blue button; not when the person has moved, and never one that destroys something.
+      for (const [name, primary, moved, expected] of [["ready", {}, false, "Export"], ["moved", {}, true, "Cancel"],
+        ["final", {variant:"danger"}, false, "Cancel"], ["no default", {default:false}, false, "Cancel"]]) {
+        await page.evaluate(primary => {
+          window.late = {label:"Export", role:"primary", disabled:true, ...primary};
+          window.kit = WaffleShell.dialog({title:"Export project", actions:[{label:"Preview", role:"utility"}, {label:"Cancel", role:"dismiss"}, window.late]});
+        }, primary);
+        const late = page.getByRole("dialog", {name:"Export project"});
+        assert.ok(await focused(late.getByRole("button", {name:"Cancel"})), name + ": the focus waits on Cancel");
+        if (moved) { await page.keyboard.press("Shift+Tab"); await page.keyboard.press("Tab"); }
+        await page.evaluate(async () => { window.late.button.disabled = false; await null; });
+        await page.keyboard.press("Enter");
+        assert.equal(await page.evaluate(() => window.kit.done), expected, name + ": what Enter answers");
+      }
       if (platform === "MacIntel") {
         await page.locator('dialog.sp-dialog[open] [data-start-action="demo"]').click();
         await page.locator("#doc-name", {hasText:"Sensor board"}).waitFor();
@@ -107,6 +122,15 @@ module.exports = async function uiKit(browser) {
         await rules.getByRole("textbox", {name:"Rule set name"}).fill("Board rule fixture");
         await page.keyboard.press("Enter");
         await rules.getByRole("option", {name:/Board rule fixture/, selected:true}).waitFor();
+        // A set named in the presets keeps the focus on its row; Close while a name is open saves nothing.
+        await rules.getByRole("tab", {name:/Fab and library presets/}).click();
+        const saveSet = rules.getByRole("button", {name:"Save board rules…", exact:true}), setName = rules.getByRole("textbox", {name:"Rule set name"});
+        const saved = () => page.evaluate(() => (WaffleNavHost.project().ruleSets?.sets || []).map(set => set.name));
+        await saveSet.click(); await setName.fill("Preset fixture"); await page.keyboard.press("Enter");
+        assert.ok(await focused(rules.getByRole("option", {name:/Preset fixture/, selected:true})), "the saved set has the focus");
+        await saveSet.click(); await setName.fill("Unwanted");
+        await rules.locator("[data-ui-dismiss]").click(); await rules.waitFor({state:"detached"});
+        assert.deepEqual(await saved(), ["Preset fixture"], "Close is no answer to the name");
       }
       assert.deepEqual(errors, []);
     } finally { await page.close(); }
@@ -1791,8 +1815,10 @@ async function smallParts(page) {
     caption.append(K.el("span", null, "Lifecycle"), badge); caption.style.inlineSize = "300px"; accent.style.color = "var(--accent-text)"; dialog.querySelector(".ui-dialog-body").append(caption, link, accent); accent.append(alone);
     const badgeFits = badge.getBoundingClientRect().width === alone.getBoundingClientRect().width, face = getComputedStyle(link);
     const linkFace = [face.color === getComputedStyle(accent).color, face.textDecorationLine];
+    await new Promise(requestAnimationFrame);
+    const ends = new Set(sliders.map(([, s]) => s.input.getBoundingClientRect().right));
     dialog.close(); legacy.remove();
-    return {bare, fits, badgeFits, linkFace};
+    return {bare, fits, ends:ends.size, badgeFits, linkFace};
   });
 }
 
@@ -2213,8 +2239,8 @@ async function libraryParts(browser, touch) {
       tabOut:{focus:"After", selected:["Evaluation kit"], picks:[], stops:1}, tabIn:{focus:"Evaluation kit", selected:["Evaluation kit"], picks:[], stops:1},
       click:{focus:"Base design", selected:["Base design"], picks:["Base design"], stops:1}, rowAction:{focus:"Delete Prototype", selected:["Base design"], picks:[], stops:1}},
       "a picker list: one tab stop, arrows move, Enter, Space and a click pick, the search field hands the focus in");
-    assert.deepEqual(await smallParts(page), {bare:[true, true, false], fits:{percent:true, decimal:true, millimetres:true}, badgeFits:true, linkFace:[true, "none"]},
-      "the close is bare at rest in dialogs; a slider's output holds its widest value; a badge is as wide as its word; a link has one face");
+    assert.deepEqual(await smallParts(page), {bare:[true, true, false], fits:{percent:true, decimal:true, millimetres:true}, ends:1, badgeFits:true, linkFace:[true, "none"]},
+      "the close is bare at rest in dialogs; a slider's output holds its widest value, and the sliders of one form end together; a badge is as wide as its word; a link has one face");
     for (const [check, off] of await listColumns(page)) assert.ok(Math.abs(off) <= .5, `list columns: ${check} is ${off} px off`);
     assert.deepEqual(await codeBlocks(page), {padding:"6px 8px", font:["11px", true], clipped:false}, "a code block keeps its face in a hand-built dialog and is not clipped in a property value");
     for (const [value, off] of Object.entries(await helpLines(page))) assert.ok(Math.abs(off) <= .5, `a help line under a ${value} value is ${off} px off its text`);
@@ -2625,8 +2651,8 @@ async function ownerDialog(browser) {
     }
     // WaffleShell.confirm reports through the action values.
     for (const [press, want] of [["Delete", true], ["Cancel", false], ["Escape", false]]) {
-      await page.evaluate(() => { window.asked = WaffleShell.confirm("Delete 3 parts?", {confirmLabel:"Delete", danger:true}); });
-      const ask = page.getByRole("dialog", {name:"Confirm"});
+      await page.evaluate(() => { window.asked = WaffleShell.confirm("Their tracks stay.", {title:"Delete 3 parts?", confirmLabel:"Delete", danger:true}); });
+      const ask = page.getByRole("dialog", {name:"Delete 3 parts?"});
       if (press === "Escape") await page.keyboard.press("Escape");
       else await ask.getByRole("button", {name:press}).click();
       assert.equal(await page.evaluate(() => window.asked), want, "confirm after " + press);
@@ -2873,12 +2899,49 @@ async function builderFrames(browser, platform) {
       {actions:[{label:"Resume", role:"primary dismiss"}, {label:"Cancel", role:"dismiss"}]},
       {meta:"6 layers"},
       {headActions:[WaffleUIKit.button("Import…")]},
+      {actions:[{label:"Cancel", role:"dismiss", focus:true}, {label:"Save", role:"primary"}]},
     ].map(options => { try { WaffleShell.dialog({title:"Refused", ...options}); return "opened"; } catch (error) { return error.message; } })
       .concat(document.querySelectorAll("dialog[open]").length));
     assert.deepEqual(refused, ['Dialog "Refused": it has two primary actions.', 'Dialog "Refused": a × and action buttons both close it.',
       'Dialog "Refused": a × and action buttons both close it.', 'Dialog "Refused": it has two dismiss actions.',
       'Dialog "Refused": meta, head actions, tabs and a toolbar need the banded frame.',
-      'Dialog "Refused": meta, head actions, tabs and a toolbar need the banded frame.', 0]);
+      'Dialog "Refused": meta, head actions, tabs and a toolbar need the banded frame.',
+      'Dialog "Refused": focus starts on the primary, not on the dismiss.', 0]);
+
+    // One rule for Enter: it presses the primary from where a question starts and from a box or an option in it.
+    for (const at of [null, "checkbox", "radio"]) {
+      await page.evaluate(() => {
+        const K = WaffleUIKit;
+        window.kit = WaffleShell.dialog({title:"Save changes to 2 documents?", body:[K.el("p", null, "Tick what to save."), K.checkbox("Top.SchDoc", {checked:true}),
+          K.radioGroup([["here", "Here"], ["copy", "As a copy"]], {value:"here", label:"Where"})],
+          actions:[{label:"Don’t save"}, {label:"Cancel", role:"dismiss"}, {label:"Save", role:"primary"}]});
+      });
+      if (at) await page.getByRole(at).first().focus();
+      await page.keyboard.press("Enter");
+      assert.equal(await done(), "Save", platform + " Enter presses the primary from " + (at || "the start"));
+    }
+    // A dialog that starts in a radio group starts on the chosen option, built by the shell or by hand, so Space changes nothing.
+    assert.deepEqual(await page.evaluate(() => [body => WaffleShell.dialog({title:"Scope", body, actions:[{label:"Apply", role:"primary"}]}), body => {
+      const d = document.createElement("dialog"), title = document.createElement("h2");
+      title.textContent = "Scope"; d.append(title, ...body); WaffleShell.openDialog(d);
+      return d;
+    }].map(open => {
+      const d = open([WaffleUIKit.radioGroup([["automatic", "Automatic"], ["global", "Global"]], {value:"global", label:"Scope"})]), at = document.activeElement.value;
+      d.close();
+      return at;
+    })), ["global", "global"], platform + " a dialog starts on the chosen option of its first radio group");
+    // The title of a yes/no question asks it, in any script.
+    assert.deepEqual(await page.evaluate(() => [undefined, "Delete draft", "Delete the draft?", "削除しますか？"].map(title => {
+      try { WaffleShell.confirm("Its edits go with it.", {title}); } catch (error) { return error.message; }
+      document.querySelector("dialog[open]").close();
+      return true;
+    })), ['Confirmation "undefined": its title asks the question.', 'Confirmation "Delete draft": its title asks the question.', true, true], platform + " a confirmation's title asks");
+    // The shell's yes/no question follows it too, and never presses a red answer.
+    for (const [danger, want] of [[false, true], [true, false]]) {
+      await page.evaluate(danger => { window.asked = WaffleShell.confirm("The design changes.", {title:"Apply the merge?", danger}); }, danger);
+      await page.keyboard.press("Enter");
+      assert.equal(await page.evaluate(() => window.asked), want, platform + (danger ? " a red answer is not Enter's" : " Enter gives the blue answer"));
+    }
 
     // update(): progress and its result share one frame. A Cancel that stops work is secondary; when the result
     // replaces it, focus moves to the new Close.

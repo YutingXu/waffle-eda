@@ -14,7 +14,8 @@ const root = path.join(__dirname, "../..");
 const sample = path.join(root, "extensions/examples/silk-labels");
 const manifest = JSON.parse(fs.readFileSync(path.join(sample, "waffle-extension.json"), "utf8"));
 manifest.contributes.keybindings = ["Ctrl+Alt+Shift+F8", "Ctrl+Alt+Shift+F9"].map(key => ({command:"silkLabels.generate", key}));
-const samplePackage = Buffer.from(JSON.stringify({manifest, files:{"main.js":fs.readFileSync(path.join(sample, "main.js"), "utf8")}}));
+const packageOf = manifest => Buffer.from(JSON.stringify({manifest, files:{"main.js":fs.readFileSync(path.join(sample, "main.js"), "utf8")}}));
+const samplePackage = packageOf(manifest);
 
 async function demo(browser) {
   const page = await browser.newPage({viewport:{width:1280, height:800}, reducedMotion:"reduce"});
@@ -42,10 +43,10 @@ async function choose(page, trigger, file) {
   const [chooser] = await Promise.all([page.waitForEvent("filechooser"), trigger.click()]);
   await chooser.setFiles(file);
 }
-async function consent(page, m) {
+async function consent(page, m, buffer = samplePackage) {
   await button(m, "Install").click();
   await choose(page, page.getByRole("menuitem", {name:"Install from package…", exact:true}),
-    {name:"silk-labels.waffle-extension", mimeType:"application/json", buffer:samplePackage});
+    {name:"silk-labels.waffle-extension", mimeType:"application/json", buffer});
   const d = dialog(page, "Install Silkscreen Label Generator?");
   await d.waitFor();
   return d;
@@ -102,8 +103,19 @@ async function installConsent(browser) {
     // Uninstall (on the detail bar) asks first, then removes it.
     await row.click();
     await button(m.locator(".ui-manager-bar"), "Uninstall").click();
-    await button(dialog(page, "Uninstall " + manifest.name), "Uninstall").click();
+    await button(dialog(page, "Uninstall " + manifest.name + "?"), "Uninstall").click();
     await page.waitForFunction(id => !WaffleExtensions.list().some(e => e.id === id), manifest.id);
+    // An extension that asks for nothing is installed, and allowed again after its answer is forgotten, by the same question.
+    d = await consent(page, m, packageOf({...manifest, permissions:[], contributes:{}}));
+    await d.getByText("No permissions. It cannot read or change the design.").waitFor();
+    await button(d, "Install").click();
+    await page.waitForFunction(id => WaffleExtensions.list().some(e => e.id === id), manifest.id);
+    await page.evaluate(id => { const all = JSON.parse(localStorage.getItem("atrium.ext.grants.v1")); delete all[id]; localStorage.setItem("atrium.ext.grants.v1", JSON.stringify(all)); }, manifest.id);
+    await row.click();
+    await button(m.locator(".ui-manager-bar"), "Activate").click();
+    d = dialog(page, "Allow " + manifest.name + "?");
+    await button(d, "Allow").click();
+    await m.locator('[data-extension="' + manifest.id + '"] .ui-badge', {hasText:"Active"}).waitFor();
   } finally { await page.close(); }
 }
 

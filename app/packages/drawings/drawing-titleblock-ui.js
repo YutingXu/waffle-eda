@@ -274,9 +274,10 @@ globalThis.WaffleDrawingTitleBlockUI = (() => {
         if (!tpl.builtin) {
           rowActions.push(K.iconButton("delete", "Delete template " + tpl.name, {
             size: "sm",
-            run: ev => {
+            run: async ev => {
               ev.stopPropagation();
               if (tpl.scope === "user") {
+                if (!await WaffleShell.confirm("It is deleted for all your projects. This cannot be undone.", {title: "Delete the template " + tpl.name + "?", confirmLabel: "Delete", danger: true})) return;
                 try {
                   DT.deleteTemplate(cmd.project, tpl.id, {scope: "user"});
                   status("Deleted user template “" + tpl.name + "”.");

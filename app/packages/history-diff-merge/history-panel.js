@@ -210,7 +210,7 @@ globalThis.WaffleHistoryPanel = (() => {
   // ------------------------------------------------------------------ host side
   let host = null, panel = null, ui = null, visual = null, visualLoading = null, tab = "undo", hover = null, paintTimer = 0, timeline = null;
   const hasDOM = () => typeof document !== "undefined" && !!document.createElement;
-  const el = (tag, cls, text) => WaffleNavCommon.classedElement(document, tag, cls, text);
+  const nav = () => G.WaffleNavCommon, el = (tag, cls, text) => nav().classedElement(document, tag, cls, text);
   const btn = (text, cls, fn, title) => {
     const b = el("button", cls, text); b.type = "button";
     if (cls === "hist-btn") { b.classList.add("ui-button"); b.dataset.size = "sm"; } b.onclick = e => { e.stopPropagation(); fn(e); };
@@ -221,8 +221,7 @@ globalThis.WaffleHistoryPanel = (() => {
   function ago(t) {
     const s = Math.max(0, Math.round((Date.now() - t) / 1000));
     if (s < 45) return "just now"; if (s < 3600) return Math.max(1, Math.round(s / 60)) + " min ago";
-    const d = new Date(t), today = new Date().toDateString() === d.toDateString();
-    return (today ? "" : d.toLocaleDateString() + " ") + d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+    return nav().when(t);
   }
   const mb = b => b < 1048576 ? Math.max(1, Math.round(b / 1024)) + " KB" : (b / 1048576).toFixed(b < 10485760 ? 1 : 0) + " MB";
   const states = () => U().timeline(host);
@@ -404,7 +403,7 @@ globalThis.WaffleHistoryPanel = (() => {
   // A small modal confirmation (no hover pop-ups; Escape or Cancel keeps things as they are).
   function confirmDialog(title, text, action, run) {
     const d = G.WaffleShell.dialog({title, body: [paragraph(text)],
-      actions: [{label: "Cancel", role: "dismiss", focus: true}, {label: action, role: "primary", default: false, run: d => { d.close(); run(); }}]});
+      actions: [{label: "Cancel", role: "dismiss"}, {label: action, role: "primary", run: d => { d.close(); run(); }}]});
     d.dataset.noCutTooltip = "";
     return d;
   }
@@ -442,7 +441,7 @@ globalThis.WaffleHistoryPanel = (() => {
   async function reviewRestore(e) {
     const live = G.WaffleCollabLive, review = await live.prepareRestore(e);
     if (!G.WaffleGit) await G.WaffleLazy.need("WaffleGitPicker");
-    const title = e.title + " · " + new Date(e.ts).toLocaleString();
+    const title = e.title + " · " + nav().when(e.ts, {full: true});
     if (!review.current()) throw Error("The shared project changed. Review it again.");
     await G.WaffleGit.compare({project: review.before, label: "Shared project now"}, {project: review.after, label: title}, {
       active: review.current, reviewAction: {label: "Restore for everyone…", run: () => confirmRestore(review, title)}
@@ -466,7 +465,7 @@ globalThis.WaffleHistoryPanel = (() => {
         return false;
       }
     };
-    const actions = [{label: "Cancel", role: "dismiss", focus: true}, {label: "Restore for everyone", role: "primary", variant: "danger", default: false, run: restore}];
+    const actions = [{label: "Cancel", role: "dismiss"}, {label: "Restore for everyone", role: "primary", run: restore}];
     G.WaffleShell.dialog({title: "Restore for everyone?", body: [body], actions});
     const [{button: cancel}, {button: confirm}] = actions;
   }

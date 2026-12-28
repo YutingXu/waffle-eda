@@ -10,7 +10,7 @@
 .insight-mark[data-severity=advice] {background:var(--insight)}
 .insight-title {flex:0 1 auto;min-width:0;font-weight:var(--fw-semibold);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .insight-sev {flex:none;padding:0 var(--s-6);border-radius:var(--r-pill);background:var(--tint-insight);color:var(--insight-ink);font-size:var(--fs-11)}
-/* The Tip or Advice badge follows the title; the × alone ends the head. */
+/* The Hint badge follows the title; the × alone ends the head. */
 .insight-close {flex:none;margin-inline-start:auto}
 .insight-msg {margin:0;color:var(--ink);overflow-wrap:anywhere}
 .insight-why,.insight-learn {margin:0;color:var(--soft-ink);font-size:var(--fs-11);overflow-wrap:anywhere}

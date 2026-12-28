@@ -369,7 +369,7 @@ require("../support/async-suite.cjs")(async () => {
       await page.waitForFunction(() => WaffleRevisions.working(WaffleNavHost.project()).letter === "D");
       await page.waitForFunction(() => !!document.activeElement?.closest("dialog.revisions-dialog tbody tr"));
       await rowAction(page, "Delete the draft Rev E");
-      await page.getByRole("dialog", {name: "Delete draft", exact: true}).getByRole("button", {name: "Delete", exact: true}).click();
+      await page.getByRole("dialog", {name: "Delete the draft Rev E?", exact: true}).getByRole("button", {name: "Delete", exact: true}).click();
       await page.waitForFunction(() => !WaffleRevisions.find(WaffleNavHost.project(), "E"));
       await page.waitForFunction(() => !!document.activeElement?.closest("dialog.revisions-dialog tbody tr"));
       assert.match(await status(page), /Undo brings it back/);

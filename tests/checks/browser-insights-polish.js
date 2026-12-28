@@ -234,7 +234,7 @@ async function groupedMarkers(browser) {
     assert.equal(await quiet.locator(".ui-tooltip-head strong").textContent(), "3 problems here");
     assert.deepEqual(await quiet.locator(".ui-tooltip-list strong").allTextContents(),
       ["Board advice", "First grouped tip", "Second grouped tip"]);
-    assert.deepEqual(await quiet.locator(".ui-tooltip-value").allTextContents(), ["Advice", "Tip", "Tip"]);
+    assert.deepEqual(await quiet.locator(".ui-tooltip-value").allTextContents(), [], "a hint has one word, which the heading says");
     // The object under the marker takes the first click; a click on it while selected opens the marker.
     const under = await page.evaluate(({x, y}) => { const h = WaffleNavHost, i = h.hit(h.canvas(), x, y, true)[0]; return i?.id; }, result.click);
     await page.mouse.click(result.click.x, result.click.y);

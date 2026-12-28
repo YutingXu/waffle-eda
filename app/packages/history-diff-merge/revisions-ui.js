@@ -34,8 +34,8 @@ globalThis.WaffleRevisionsUI = (() => {
     "revisions.release_title": "Open Rev {letter} and release it",
     "revisions.delete": "Delete",
     "revisions.delete_title": "Delete the draft Rev {letter}",
-    "revisions.delete_confirm": "Delete the draft Rev {letter} and its edits?",
-    "revisions.delete_heading": "Delete draft",
+    "revisions.delete_confirm": "Its edits go with it. Undo brings it back.",
+    "revisions.delete_heading": "Delete the draft Rev {letter}?",
     "revisions.deleted": "Rev {letter} is deleted. Undo brings it back.",
     "revisions.opened": "Rev {letter} is open. Rev {parked} is parked with its edits.",
     "revisions.opened_only": "Rev {letter} is open.",
@@ -588,7 +588,7 @@ globalThis.WaffleRevisionsUI = (() => {
     try {
       c.alone();
       const check = c.guard();
-      if (!await G.WaffleShell.confirm(T("revisions.delete_confirm", {letter: r.letter}), {title: T("revisions.delete_heading"), confirmLabel: T("revisions.delete"), danger: true})) return null;
+      if (!await G.WaffleShell.confirm(T("revisions.delete_confirm"), {title: T("revisions.delete_heading", {letter: r.letter}), confirmLabel: T("revisions.delete")})) return null;
       check();
       if (!c.edit(q => R.remove(q, r), "Delete revision " + r.letter, [{fields: ["revisions"]}])) throw Error(T("revisions.edit_refused"));
       c.info(T("revisions.deleted", {letter: r.letter}));

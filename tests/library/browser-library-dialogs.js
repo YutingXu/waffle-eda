@@ -182,7 +182,7 @@ module.exports = async function libraryDialogs(browser) {
     });
     assert.deepEqual(refused, {marked: false, attempts: 2, unchanged: true, messages: []}, "no success or missing result after a refused library edit");
 
-    // Library sources: New empty library adds a row and keeps the focus in the list; Remove takes it out again.
+    // Library sources: New empty library adds a row and keeps the focus in the list; Remove asks, as no file holds it, and takes it out again.
     const sources = () => page.evaluate(() => WaffleLibrary.sourceStore.list().map(l => l.name));
     const count = (await sources()).length;
     await page.evaluate(() => WaffleNavHost.act("library-sources"));
@@ -195,7 +195,14 @@ module.exports = async function libraryDialogs(browser) {
     assert.equal(await page.evaluate(() => !!document.activeElement.closest('[role="listbox"]')), true, "the new row has the focus");
     const row = target.getByRole("option").filter({hasText: "New library"}).first();
     await row.focus();
-    await button(row, "Remove").click();
+    const removal = dialog("Remove the library New library?");
+    await button(row, "Remove…").click();
+    await button(removal, "Cancel").click();
+    await closed(removal);
+    assert.equal((await sources()).length, count + 1, "Cancel keeps the library");
+    await row.focus();
+    await button(row, "Remove…").click();
+    await button(removal, "Remove").click();
     await page.waitForFunction(n => WaffleLibrary.sourceStore.list().length === n, count);
     assert.equal(await page.evaluate(() => !!document.activeElement.closest("dialog[open]")), true, "after Remove the focus stays in the dialog");
     await button(target, "Close").click();

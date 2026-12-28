@@ -1,6 +1,5 @@
 /* Messages panel (WaffleMessages) and Project Options → Error Reporting (WaffleERCUI). */
 .msg-panel,.erc-options {
-  --msg-fatal:#d9453d;--msg-error:#e2655b;--msg-warning:var(--accent);--msg-info:var(--focus);
   --erc-none:#3f5a3f;--erc-warning:#8a6a22;--erc-error:#94502a;--erc-fatal:#8f2f2f;
 }
 .msg-panel {
@@ -56,10 +55,12 @@
 /* The severity word is plain text (its mark carries the colour), so it never reads as a link. */
 .msg-icon {width:12px;height:12px;flex:none;overflow:visible}
 .msg-icon .msg-glyph {fill:none;stroke:var(--app);stroke-width:1.5;stroke-linecap:round}
-.msg-icon-fatal .msg-shape {fill:var(--msg-fatal)}
-.msg-icon-error .msg-shape {fill:var(--msg-error)}
-.msg-icon-warning .msg-shape {fill:var(--msg-warning);stroke:var(--msg-warning);stroke-linejoin:round}
-.msg-icon-info .msg-shape {fill:var(--msg-info)}
+.msg-icon[data-tone=danger] .msg-shape {fill:var(--error)}
+.msg-icon[data-tone=warning] .msg-shape {fill:var(--warning);stroke:var(--warning);stroke-linejoin:round}
+.msg-icon[data-tone=insight] .msg-shape {fill:var(--insight)}
+.msg-icon[data-tone=info] .msg-shape {fill:var(--info)}
+/* The segments of a severity are as wide as their words. */
+.erc-options .ui-settings-control > .ui-segmented > .ui-segment {flex:1 1 auto}
 /* Column widths live on <col> elements (messages.js, the user's widths); Message takes the rest. The
    divider on a header cell's end edge resizes the column: a 6 px hit area, an accent rule while used. */
 .msg-grid thead th {position:sticky}
@@ -113,7 +114,6 @@
 /* Messages › Problems and Log (messages.js): the view tabs and the hint tier (a quiet violet, as Design Insights). */
 /* One face for the whole panel: the view tabs, the counters, the chips and every row use --font-ui (no mono). */
 .msg-chips {margin-left:4px;gap:var(--s-4)}
-.msg-grid tr[data-sev=hint] .msg-icon .msg-shape {fill:var(--insight)}
 
 /* Narrow docks (messages.js fit()). msg-compact: the header no longer fits on one line, so it wraps into
    32 px rows (view tabs and counters, then chips and the filter field) and its actions move into ⋯.

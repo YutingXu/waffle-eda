@@ -144,6 +144,7 @@ SOURCES = [
     *((source, "prefs", r'(?:title: |api\.group\(c, |api\.el\("(?:label|small)", "prf-(?:label|help)", )' + STR) for source in
       ("app/shell/canvas-host/canvas-gpu-pref.js", "app/packages/editor-tools/clip-history.js", "app/packages/history-diff-merge/history-panel.js")),
     ("app/shell/problems-diagnostics/messages.js", "messages", "literals"),
+    ("app/kernel/findings/findings.js", "messages", r'\bword: ' + STR),
     ("app/shell/workbench/inspector-host.js", "props", r'\bsection\(\s*panel\s*,\s*(?:pcb\s*\?\s*' + STR + r'\s*:\s*)?' + STR + r'\s*\)'),
     ("app/shell/workbench/inspector-host.js", "props", r'\b(?:disclosure|documentControls)\(\s*\w+\s*,\s*' + STR),
     *((source, "props", r'\b(?:row|field)\(\s*s\s*,\s*' + STR) for source in

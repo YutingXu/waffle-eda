@@ -143,17 +143,18 @@ module.exports = async function outputDialogs(browser) {
     assert.ok(withCopper > plain, `Copper adds to the model: ${withCopper} > ${plain}`);
     console.log("PASS Export 3D model: Export… writes the chosen format; Enter and Cancel write nothing");
 
-    // The IDX changes notice without a baseline: the focus starts on Cancel; Export baseline… writes the baseline.
+    // The IDX changes notice without a baseline: the focus starts on the primary; Escape writes nothing.
     await run("export-idx-changes");
     d = top();
     await d.getByRole("button", {name: "Export baseline…"}).waitFor();
     assert.equal(await d.locator("h2").textContent(), "Export IDX changes");
-    assert.equal(await page.evaluate(() => document.activeElement.textContent), "Cancel");
-    await page.keyboard.press("Enter");
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), "Export baseline…");
+    await page.keyboard.press("Escape");
     await closed();
-    assert.deepEqual((await written()).exports, [], "Enter on the starting focus cancels");
+    assert.deepEqual((await written()).exports, [], "Escape cancels");
     await run("export-idx-changes");
-    await top().getByRole("button", {name: "Export baseline…"}).click();
+    await top().getByRole("button", {name: "Export baseline…"}).waitFor();
+    await page.keyboard.press("Enter");
     await page.waitForFunction(() => window.__exports.length === 1);
     assert.match((await written()).exports[0], /baseline\.idx$/);
     // With the baseline, nothing changed: a lone Close.
@@ -168,7 +169,7 @@ module.exports = async function outputDialogs(browser) {
     assert.deepEqual(await foot(d).getByRole("button").allTextContents(), ["Cancel", "Import MCAD changes…"]);
     await page.keyboard.press("Escape");
     await closed();
-    console.log("PASS IDX notices: Cancel starts the focus, Export baseline… exports, a lone Close when nothing changed");
+    console.log("PASS IDX notices: Enter exports the baseline, Escape writes nothing, a lone Close when nothing changed");
 
     // Export Altium project: counts read in the singular for one; Export… writes the ZIP.
     await run("export-altium");
@@ -176,7 +177,7 @@ module.exports = async function outputDialogs(browser) {
     const exportButton = foot(d).getByRole("button", {name: "Export…"});
     await page.waitForFunction(() => { const b = [...document.querySelectorAll("dialog[open] button")].find(x => x.textContent === "Export…"); return b && !b.disabled; }, null, {timeout: 60000});
     assert.equal(await d.locator("h2").textContent(), "Export Altium project (ASCII)");
-    assert.equal(await page.evaluate(() => document.activeElement.textContent), "Cancel", "the focus starts on Cancel, as before");
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), "Cancel", "the focus starts on Cancel while Export… is still off");
     const counts = await d.getByRole("list", {name: "Files"}).locator(".ui-row-detail").allTextContents();
     assert.ok(counts.some(c => /\b1 region\b/.test(c)), "one region reads in the singular: " + counts.join(" | "));
     assert.ok(!counts.some(c => /\b1 (arcs|regions|classes|components)\b/.test(c)), "no plural after 1");
@@ -391,7 +392,8 @@ module.exports = async function outputDialogs(browser) {
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => document.activeElement?.matches?.(".ui-row[aria-selected=true]"));
     assert.equal(await page.evaluate(() => document.activeElement.querySelector(".ui-row-title").textContent), "Probe rules", "the new profile's row has the focus");
-    await d.getByRole("button", {name: "Delete"}).click();
+    await d.getByRole("button", {name: "Delete…"}).click();
+    await page.getByRole("dialog", {name: "Delete the profile Probe rules?", exact: true}).getByRole("button", {name: "Delete", exact: true}).click();
     await page.waitForFunction(() => document.activeElement?.matches?.(".ui-row[aria-selected=true]"));
     assert.ok(!await page.evaluate(() => [...document.querySelectorAll(".ui-row-title")].some(t => t.textContent === "Probe rules")), "the profile is deleted");
     assert.ok(await page.evaluate(() => !!document.activeElement.closest("dialog")), "the focus stays in the dialog after Delete");

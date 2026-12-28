@@ -131,7 +131,7 @@ globalThis.WaffleEditorFiles = (() => {
     }
     const detail = element("p", "Opening this file here will close " + name + ". Use File › Open to keep both projects open.");
     return WaffleShell.dialog({title:"Replace current project?", body:[detail], actions:[
-      {label:"Cancel", role:"dismiss", focus:true}, {label:"Replace project", role:"primary", value:"replace"}]}).done.then(choice => choice === "replace");
+      {label:"Cancel", role:"dismiss"}, {label:"Replace project", role:"primary", value:"replace"}]}).done.then(choice => choice === "replace");
   }
   async function newProject({before,units,fab,show,info}) {
     promptValue("New project",globalThis.WaffleProjectSession.untitledName(),async name => {

@@ -251,7 +251,8 @@ globalThis.WaffleMergeUI = (() => {
     async function applyResult() {
       if (!ready()) return;
       const open_ = result.conflicts.filter(c => !choices[c.id]).length;
-      if (open_ && !G.confirm?.(open_ + (open_ === 1 ? " conflict is" : " conflicts are") + " unresolved and will keep our version. Apply anyway?")) return;
+      if (open_ && (!await G.WaffleShell.confirm(open_ === 1 ? "It keeps our version." : "They keep our version.",
+        {title: "Apply with " + open_ + (open_ === 1 ? " conflict" : " conflicts") + " unresolved?", confirmLabel: "Apply"}) || !ready())) return;
       const project = resolved();
       // A board one side deleted leaves the other side's rules for it in the merged book.
       const gone = [o.base, o.ours, o.theirs].flatMap(p => p?.documents || []).filter(d => d?.kind === "pcb" && !project.documents.some(x => x.id === d.id)).map(d => d.id);

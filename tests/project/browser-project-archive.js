@@ -263,15 +263,12 @@ module.exports=async function portable(browser,{instrumentOnly=false}={}){
       h.edit(()=>{track.width+=0.1;},"Change track width",[track.id],{documents:[doc.id],items:[track.id]});
     });
     const version=page.locator('dialog[open][aria-label="Use saved project"]');
-    // Alternatives, the dismiss, then the primary; focus starts on Cancel, so Enter and Escape both cancel.
+    // Alternatives, the dismiss, then the primary, where the focus starts. Escape and Cancel leave the project unzipped.
     await action("save-project-zip");
     assert.deepEqual(await version.getByRole("button").allTextContents(),["Zip last saved","Cancel","Save all and zip"]);
-    for(const key of ["Enter","Escape"]){
-      if(!await version.isVisible())await action("save-project-zip");
-      assert.equal(await version.getByRole("button",{name:"Cancel",exact:true}).evaluate(b=>b===document.activeElement),true);
-      await page.keyboard.press(key);await version.waitFor({state:"hidden"});
-      assert.equal(exportCount,2,key+" leaves the project unzipped");assert.equal(await page.evaluate(()=>WaffleNavHost.isDirty()),true);
-    }
+    assert.equal(await version.getByRole("button",{name:"Save all and zip",exact:true}).evaluate(b=>b===document.activeElement),true);
+    await page.keyboard.press("Escape");await version.waitFor({state:"hidden"});
+    assert.equal(exportCount,2,"Escape leaves the project unzipped");assert.equal(await page.evaluate(()=>WaffleNavHost.isDirty()),true);
     await action("save-project-zip");await version.getByRole("button",{name:"Cancel",exact:true}).click();
     await version.waitFor({state:"hidden"});assert.equal(exportCount,2);
     await action("save-project-zip");await version.getByRole("button",{name:"Zip last saved",exact:true}).click();

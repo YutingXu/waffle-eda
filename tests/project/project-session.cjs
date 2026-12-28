@@ -152,6 +152,7 @@ require("../support/async-suite.cjs")(async () => {
       on(t, fn) { if (t === "replace") listeners.add(fn); return () => listeners.delete(fn); }
     };
     let activeDraftAsked = false;
+    ctx.WaffleShell = {confirm: async () => true};
     const unreg = Leave.draft("test-active-draft", Leave.order.tabs, {
       state: () => "unsaved-tab",
       message: () => { activeDraftAsked = true; return "Discard?"; }
@@ -194,11 +195,6 @@ require("../support/async-suite.cjs")(async () => {
     const exportedSess = PS.create({name: "Exp"}, "e1", {dirty: false, fileSession: {imported: {id: "imp-e", state: "exported"}}});
     assert.equal(exportedSess.needsForeignReview(), false);
     assert.equal(exportedSess.info().needsForeignReview, false);
-    // confirmSave fallback without DOM uses confirm().
-    ctx.confirm = () => true;
-    assert.equal(await Leave.confirmSave("Board"), "Don’t Save");
-    ctx.confirm = () => false;
-    assert.equal(await Leave.confirmSave(), null);
   }
 
   // 5. WaffleUndoStore per-session instances: isolated undo stacks, non-colliding epochs, O(1) use() swap.
