@@ -1178,7 +1178,7 @@ globalThis.WaffleViaStack = (() => {
     const lineEl = (x1, y1, x2, y2, attrs) => parts.push("<line x1=\"" + n(x1) + "\" y1=\"" + n(y1) + "\" x2=\"" + n(x2) + "\" y2=\"" + n(y2) + "\" " + attrs + "/>");
     const text = (x, y0, str, cls, anchor, extra = "") => parts.push("<text x=\"" + n(x) + "\" y=\"" + n(y0) + "\" class=\"" + cls + "\"" + (anchor ? " text-anchor=\"" + anchor + "\"" : "") + (extra ? " " + extra : "") + ">" + esc(str) + "</text>");
     // Top pad diameter callout
-    const topD = diameterOn(via, a) || via.diameter || 0;
+    const topD = diameterOn(via, a);
     if (topD > 0) {
       const rTop = half(topD);
       lineEl(cx - rTop, 16, cx + rTop, 16, "class=\"vs-guide\"");

@@ -181,6 +181,8 @@ pcb.items.push(again);pcb.viaTemplates=V.library(other);Waffle.validate(JSON.par
 const svg=V.section({...target,ipc4761:"VII",viaInPad:true},six,new Map());
 assert.match(svg,/^<svg/);assert.match(svg,/Back-drill ⌀/);assert.match(svg,/IPC-4761 VII/);assert.match(svg,/>cut</);
 assert.ok(svg.length<20000,"cross-section stays small ("+svg.length+" bytes)");
+const noTopSvg=V.section({...plainVia,stackMode:"full",padStack:{Top:{diameter:0},Bottom:{diameter:.6}}},six,new Map());
+assert.doesNotMatch(noTopSvg,/Pad ⌀/,"removed Top land omits the top pad diameter callout");
 
 // ---- speed: 20k vias -----------------------------------------------------------
 const many=[];for(let i=0;i<20000;i++)many.push({...tmb,id:"m"+i,x:i%200,y:Math.floor(i/200)});

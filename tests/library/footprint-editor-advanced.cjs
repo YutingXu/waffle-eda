@@ -560,10 +560,13 @@ async function domTest() {
   ed.select([1], []);
   assert.ok(dlg.querySelector(".fe-stack-list"), "full padstack UI rendered for selected pad");
   const stacked = () => ed.draft.footprint.pads[1];
-  ed.change(() => Object.assign(stacked().padStack.Top, {w: 0, h: 0}));
+  ed.change(() => { stacked().shape = "roundrect"; Object.assign(stacked().padStack.Top, {w: 0, h: 0}); delete stacked().padStack.Top.roundrectRadiusRatio; });
   const width = dlg.querySelector('.fe-field [aria-label="Width"]');
   width.value = "2.4"; width.onchange();
   assert.deepEqual([stacked().w, stacked().padStack.Top.w], [2.4, 0], "Width leaves the removed Top land out");
+  const corner = dlg.querySelector('.fe-field [aria-label="Corner radius %"]');
+  corner.value = "40"; corner.onchange();
+  assert.deepEqual([stacked().roundrectRadiusRatio, stacked().padStack.Top.roundrectRadiusRatio], [0.2, undefined], "Corner radius % does not mutate a removed Top row");
   ed.select([], []);
   assert.ok(dlg.querySelector(".fe-body-list"), "multi-body 3D list rendered in footprint props");
   ed.save(false);

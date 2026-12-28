@@ -747,8 +747,9 @@ globalThis.WaffleLibraryPanelUI = (() => {
   }
   // The inner copper layers of a project's boards.
   function innerLayers(project) {
-    const defs = new Map(project.library.map(d => [d.id, d]));
-    return [...new Set(project.documents.filter(d => d.kind === "pcb").flatMap(d => WaffleStackup.copperLayers(d, defs).slice(1, -1)))];
+    if (!project) return [];
+    const defs = new Map((project.library || []).map(d => [d.id, d]));
+    return [...new Set((project.documents || []).filter(d => d.kind === "pcb").flatMap(d => WaffleStackup.copperLayers(d, defs).slice(1, -1)))];
   }
   function openFootprintEditor(ctx, def, opts) {
     return WaffleFootprintEditor.open({...editorContext(ctx, def, opts, "pcb"), innerLayers: () => innerLayers(projectOf(ctx)), reopenWizard: d => openWizard(ctx, d)});

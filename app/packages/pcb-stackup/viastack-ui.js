@@ -118,13 +118,16 @@ globalThis.WaffleViaStackUI = (() => {
         const cut = layerFor && backdrilled(state, layerFor);
         const dia = length(() => d, v => {
           if (!(v > 0)) return;
-          if (!key) state.diameter = v; else {state.padStack[key] = {...state.padStack[key], diameter:v}; sync(state, keys);}
+          if (!key) state.diameter = v; else {(state.padStack ||= {})[key] = {...state.padStack[key], diameter:v}; sync(state, keys);}
         }, {label:"Diameter on " + label, min:1e-9});
         const shape = select(SHAPES, (key ? row?.shape : state.shape) || "round", "Shape on " + label);
         shape.onchange = () => {
           if (readOnly) return;
           if (!key) {if (shape.value === "round") delete state.shape; else state.shape = shape.value;}
-          else {const r = state.padStack[key]; if (shape.value === "round") delete r.shape; else r.shape = shape.value;}
+          else {
+            const r = (state.padStack ||= {})[key] || (state.padStack[key] = {diameter:d});
+            if (shape.value === "round") delete r.shape; else r.shape = shape.value;
+          }
           changed();
         };
         const ring = round((d - (state.drill || 0)) / 2), bare = cut || !(d > 0);
