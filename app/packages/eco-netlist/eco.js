@@ -182,11 +182,11 @@ globalThis.WaffleECO = (() => {
   const changeId=(action,...keys)=>JSON.stringify([action,...keys.map(k=>k??"")]);
   const GROUP_OF={link:"Link Components",addComponent:"Add Components",removeComponent:"Remove Components",ref:"Change Components",
     channelOverride:"Change Components",value:"Change Components",footprint:"Change Components",param:"Change Components",channel:"Change Components",addNet:"Add Nets",renameNet:"Rename Nets",
-    removeNet:"Remove Nets",padNet:"Pad Nets",netClass:"Net Classes",diffPair:"Differential Pairs",pcbRule:"Design Rules",room:"Rooms"};
+    removeNet:"Remove Nets",padNet:"Pad Nets",netClass:"Net Classes",diffPair:"Differential Pairs",pcbRule:"Design Rules",room:"Rooms",removeRoom:"Rooms"};
   const GROUPS=[...new Set(Object.values(GROUP_OF))];
-  const RUN_ORDER=["link","removeComponent","ref","channelOverride","value","footprint","param","channel","addComponent","renameNet","addNet","padNet","removeNet","netClass","diffPair","pcbRule","room"];
+  const RUN_ORDER=["link","removeComponent","ref","channelOverride","value","footprint","param","channel","addComponent","renameNet","addNet","padNet","removeNet","netClass","diffPair","pcbRule","removeRoom","room"];
   const ACTION_LABEL={link:"Link",addComponent:"Add",removeComponent:"Remove",ref:"Modify designator",channelOverride:"Override channel designator",value:"Modify comment",footprint:"Change footprint",
-    param:"Modify parameter",channel:"Assign channel",addNet:"Add net",renameNet:"Rename net",removeNet:"Remove net",padNet:"Pad net",netClass:"Net class",diffPair:"Differential pair",pcbRule:"Design rule",room:"Add room"};
+    param:"Modify parameter",channel:"Assign channel",addNet:"Add net",renameNet:"Rename net",removeNet:"Remove net",padNet:"Pad net",netClass:"Net class",diffPair:"Differential pair",pcbRule:"Design rule",room:"Add room",removeRoom:"Remove room"};
   // Extra schematic-direction actions and planners (pin-swap.js: pin and gate swaps from the board).
   const SCH_PLANNERS=[];
   function extendSch(action,{group,label,run,plan}){GROUP_OF[action]=group;if(!GROUPS.includes(group))GROUPS.push(group);if(!RUN_ORDER.includes(action))RUN_ORDER.push(action);ACTION_LABEL[action]=label;SCH[action]=run;if(plan&&!SCH_PLANNERS.includes(plan))SCH_PLANNERS.push(plan);}
@@ -453,7 +453,7 @@ globalThis.WaffleECO = (() => {
       (scope==="*"||inScope.has(location(bp).sheet))&&!(bp.link&&allLinks.has(bp.link))&&!allRefs.has(up(bp.ref))));
     const review={sources,targets,pending:pending.size};
     if(review.pending)issues.add("Ambiguous component identity. Review component matches before executing changes.");
-    return {project,board,all,sheets,defs,issues,comps,matched,extras,parts,graphs,schNets,scope,inScope,review,matches,removals,inline:inlineByChannel};
+    return {project,board,all,sheets,defs,issues,comps,matched,extras,parts,graphs,schNets,scope,inScope,review,matches,removals,inline:inlineByChannel,hier};
   }
   const context=(project,scope,board,opts)=>globalThis.WaffleComponentMatch.finish(contextSteps(project,scope,board,opts));
   // Return validated decisions for a fresh plan; re-planning also recomputes all dependent net,
@@ -657,8 +657,13 @@ globalThis.WaffleECO = (() => {
       add({action:"removeComponent",id:changeId("removeComponent",bp.id),object:bp.ref,targetId:bp.id,document:board.name,before:bp.ref,after:"",selected:cx.removals.has(bp.id)||!!opts.removeExtras});
     }
     directives(cx,add,new Set([...addNets.keys(),...[...renames.values()].map(c=>c.after)]));
-    // An inline channel's room outlives its channel until removed by hand, as mc-sync reports for Repeat sheets.
-    for(const r of globalThis.WaffleMultichannel?.staleRooms?.(cx.project,board)||[])issues.add("Room "+r.name+" belongs to a channel that is no longer in the schematic.");
+    // A channel room outlives its channel until removed by hand or through the opt-in removeRoom ECO action.
+    for(const r of [...(globalThis.WaffleMultichannel?.staleRooms?.(cx.project,board,cx.hier?.instances||null)||[])].sort((a,b)=>cmp(a.name,b.name))){
+      issues.add("Room "+r.name+" belongs to a channel that is no longer in the schematic.");
+      if(r.locked){issues.add(board.name+" / Room "+r.name+" is locked and is kept.");continue;}
+      add({action:"removeRoom",id:changeId("removeRoom",r.id),object:r.name,roomId:r.id,channel:r.channel,
+        ...(r.channelGroup?{channelGroup:r.channelGroup}:{}),document:board.name,before:r.name,after:"",selected:!!opts.removeRooms});
+    }
     // A sheet's room from before the sheet became inline channels still lists footprints that now have their channel's room.
     const inlineParts=new Set([...matchedInline.values()].flat());
     for(const r of board.rooms||[])if(!r.channel&&r.members?.some(id=>inlineParts.has(id)))issues.add("Room "+r.name+" holds footprints of inline channels, which have their own rooms now. Delete it or remove them from it.");
@@ -975,7 +980,7 @@ globalThis.WaffleECO = (() => {
     r.changes.sort((a,b)=>g(a)-g(b)||cmp(a.component??a.object,b.component??b.object)||rank(a)-rank(b)||cmp(a.pin??a.key??"",b.pin??b.key??"")||(a.id<b.id?-1:a.id>b.id?1:0));
     if(opts.select)for(const c of r.changes)c.selected=opts.select.has?opts.select.has(c.id):!!opts.select[c.id];
     return {format:"atrium-eco",version:2,direction,scope:cx.scope,board:cx.board.id,boardName:cx.board.name,
-      options:{removeExtras:!!opts.removeExtras,rooms:!!opts.rooms,matchDecisions:opts.matchDecisions||[]},
+      options:{removeExtras:!!opts.removeExtras,removeRooms:!!opts.removeRooms,rooms:!!opts.rooms,matchDecisions:opts.matchDecisions||[]},
       matches:cx.matches,review:cx.review,changes:r.changes,clusters:r.clusters,issues:[...cx.issues].sort(cmp)};
   }
 
@@ -1193,6 +1198,13 @@ globalThis.WaffleECO = (() => {
       if(!R)throw Error("Rooms are not available in this build.");
       R.ecoRoom(env.board,{name:c.object,sheet:c.sheet,channelGroup:c.channelGroup||null,channel:c.channel||null,bounds:c.bounds,components:members,project:env.project});
       return plural(members.length,"component");
+    },
+    removeRoom(env,c){
+      const rooms=Array.isArray(env.board.rooms)?env.board.rooms:[],r=rooms.find(x=>x.id===c.roomId);
+      expect(r,"Room "+c.object+" is no longer on the board.");expect(!r.locked,"The room is locked.");
+      const next=rooms.filter(x=>x.id!==c.roomId);
+      if(next.length)env.board.rooms=next;else delete env.board.rooms;
+      return "Room removed";
     }
   };
   const SCH={
@@ -1362,8 +1374,10 @@ globalThis.WaffleECO = (() => {
     const rev=sel.filter(c=>c.use==="reverse");
     if(rev.length)out.push({kind:"reverse",ids:rev.map(c=>c.id),text:rev.length+" change"+(rev.length===1?"":"s")+" made on the "+(ecoPlan.direction==="sch"?"schematic":"board")+" will be copied to the "+(ecoPlan.direction==="sch"?"board":"schematic")+": "+list(rev.map(c=>c.object)),
       why:"These were edited on the "+(ecoPlan.direction==="sch"?"schematic":"board")+" since the last sync, so the newer value is kept on both sides instead of being overwritten."});
-    const locked=ecoPlan.issues.filter(i=>/locked/.test(i));
+    const lockedRooms=ecoPlan.issues.filter(i=>/Room .* is locked/.test(i));
+    const locked=ecoPlan.issues.filter(i=>/locked/.test(i)&&!/Room .* is locked/.test(i));
     if(locked.length)out.push({kind:"locked",ids:[],text:locked.length+" locked footprint"+(locked.length===1?" is":"s are")+" left unchanged.",why:"Locked parts and their copper are never moved, changed or removed. Unlock them on the board to include them."});
+    if(lockedRooms.length)out.push({kind:"locked",ids:[],text:lockedRooms.length+" locked room"+(lockedRooms.length===1?" is":"s are")+" left unchanged.",why:"Locked rooms are never removed by ECO. Unlock them on the board to include them."});
     if(check?.held)out.push({kind:"held",ids:check.rows.filter(r=>r.held).map(r=>r.id),text:check.held+" change"+(check.held===1?"":"s")+" will be skipped because a change "+(check.held===1?"it needs":"they need")+" is not ticked.",
       why:"For example a pad cannot join a net whose footprint is not added. See the Message column; tick the change it names."});
     if(check?.failed)out.push({kind:"failed",ids:check.rows.filter(r=>r.state==="failed").map(r=>r.id),text:check.failed+" change"+(check.failed===1?"":"s")+" cannot be executed.",why:"The Message column says why. The other changes still run."});
@@ -1396,6 +1410,7 @@ globalThis.WaffleECO = (() => {
       case "diffPair":return "Differential pair "+c.object+": "+a;
       case "pcbRule":return (c.op==="remove"?"Remove rule ":c.op==="update"?"Update rule ":"Add rule ")+c.object+(c.op==="remove"?" ("+b+")":": "+a);
       case "room":return "Add room "+c.object+" around "+(c.members?.length||0)+" part"+(c.members?.length===1?"":"s");
+      case "removeRoom":return "Remove room "+c.object+" from the board";
       default:return ACTION_LABEL[c.action]+" "+c.object+(c.before!=null||c.after!=null?": "+b+" → "+a:"");
     }
   }
@@ -1443,7 +1458,7 @@ globalThis.WaffleECO = (() => {
   /** @type {Array<[string,string,string[]]>} */
   const KINDS=[["add","Add parts",["addComponent"]],["remove","Remove parts",["removeComponent"]],["footprint","Change footprint",["footprint"]],
     ["component","Designators and comments",["ref","value","channel"]],["param","Parameters",["param"]],["nets","Change nets",["padNet","addNet","removeNet"]],
-    ["rename","Rename nets",["renameNet"]],["classes","Classes",["netClass"]],["rules","Rules",["diffPair"]],["rooms","Rooms",["room"]],["link","Links",["link"]]];
+    ["rename","Rename nets",["renameNet"]],["classes","Classes",["netClass"]],["rules","Rules",["diffPair"]],["rooms","Rooms",["room","removeRoom"]],["link","Links",["link"]]];
   const KIND_OF=new Map(KINDS.flatMap(([k,,acts])=>acts.map(a=>[a,k])));
   const kindOf=c=>KIND_OF.get(c.action)||"x:"+c.group;
   // The UI (eco-view.js) also reads show, up, own, footprintBox, executeHint, scopeStored, syncHint and baseOf.
