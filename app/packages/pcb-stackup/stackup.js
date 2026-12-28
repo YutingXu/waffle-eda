@@ -518,8 +518,19 @@ globalThis.WaffleStackup = (() => {
     globalThis.WafflePackedBoard.pointCount(i) >= 3;
   function referenceCopper(pours, items, isNet, outline) {
     const area = new Map(), drawn = new Set(), add = (k, a) => area.set(k, (area.get(k) || 0) + a);
+    const P = globalThis.WafflePCBPours;
+    const flatArea = q => { let a = 0; for (let i = 0, j = q.length - 2; i < q.length; j = i, i += 2) a += q[j] * q[i + 1] - q[i] * q[j + 1]; return Math.abs(a) / 2; };
+    const regionArea = r => {
+      if (P?.contours) {
+        try {
+          const rings = P.contours(r);
+          if (rings?.length) { let a = flatArea(rings[0]); for (let k = 1; k < rings.length; k++) a -= flatArea(rings[k]); return Math.max(0, a); }
+        } catch { /* fall back to bounds */ }
+      }
+      return r.bounds ? (r.bounds[2] - r.bounds[0]) * (r.bounds[3] - r.bounds[1]) : 0;
+    };
     for (const i of items || []) if (i.layer && copperFill(i) && isNet(i.net || "")) { add(i.layer, Math.abs(WaffleBoardShape.polyArea(i.points))); drawn.add(i.id); }
-    for (const r of pours || []) if (r?.layer && isNet(r.net || "") && !drawn.has(r.polygon)) add(r.layer, r.bounds ? (r.bounds[2] - r.bounds[0]) * (r.bounds[3] - r.bounds[1]) : 0);
+    for (const r of pours || []) if (r?.layer && isNet(r.net || "") && !drawn.has(r.polygon)) add(r.layer, regionArea(r));
     const half = outline?.length > 2 ? Math.abs(WaffleBoardShape.polyArea(outline)) / 2 : 0;
     return new Set([...area].filter(([, a]) => a >= half).map(([k]) => k));
   }

@@ -54,9 +54,32 @@ globalThis.WaffleViaStubs = (() => {
       }
     };
     const keys = layerKeys(doc, defs), regions = WaffleLayers.regionsOf(doc);
+    const evaluated = WaffleCopper.evaluated(doc), P = globalThis.WafflePCBPours;
+    const flatRingHit = (rings, box, p, r) => {
+      if (box && (p[0] < box[0] - r - EPS || p[0] > box[2] + r + EPS || p[1] < box[1] - r - EPS || p[1] > box[3] + r + EPS)) return false;
+      let odd = false;
+      for (let k = 0; k < rings.length; k++) if (globalThis.WaffleGeometry.inFlatRing(p[0], p[1], rings[k])) odd = !odd;
+      if (odd) return true;
+      const lim = (r + EPS) * (r + EPS), px = p[0], py = p[1], d2 = globalThis.WaffleGeometry.pointSegmentDistanceSquared;
+      for (let k = 0; k < rings.length; k++) {
+        const q = rings[k], n = q.length >> 1;
+        for (let i = 0, j = n - 1; i < n; j = i++) {
+          if (d2(px, py, q[2 * j], q[2 * j + 1], q[2 * i], q[2 * i + 1]) <= lim) return true;
+        }
+      }
+      return false;
+    };
+    if (P?.contours) {
+      for (const reg of WaffleCopper.regions(doc)) {
+        if (!reg.net || !reg.layer) continue;
+        let rings;
+        try { rings = P.contours(reg); } catch { continue; }
+        if (rings?.length) add(reg.net, reg.layer, (p, r) => flatRingHit(rings, reg.bounds, p, r));
+      }
+    }
     for (const i of doc.items || []) {
       if (i.kind === "track" || i.kind === "graphic" && i.net) path(i.net, i.layer, i.points, i.width, i.fill, i.closed ?? !!i.fill);
-      else if (i.kind === "polygon" && i.net && !i.cutout && !i.shelved && Array.isArray(i.points)) path(i.net, i.layer, i.points, 0, true, true);
+      else if (i.kind === "polygon" && i.net && !i.cutout && !i.shelved && (!evaluated.has(i.id) || !P?.contours) && Array.isArray(i.points)) path(i.net, i.layer, i.points, 0, true, true);
       else if (i.kind === "pad" && i.net) pad(i.net, i.drill > 0 || i.layer === "Multi" ? keys : [i.layer || "Top"], i);
       else if (i.kind === "part") {
         const def = globalThis.WafflePCBAppearance?.readDefinition?.(defs, i.def, doc, i) ?? defs?.get?.(i.def);

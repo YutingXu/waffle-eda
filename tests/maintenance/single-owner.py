@@ -537,7 +537,7 @@ KIT_FAMILIES = {
         "packages/library/generic-definitions.js": 2, "packages/library/library-panel.js": 3, "packages/mcad-dxf/mcad-step.js": 3,
         "packages/mcad-dxf/mcad.js": 2, "packages/pcb-editing/via-fence.js": 2,
         "kernel/geometry/pcb-pours.js": 12, "packages/pcb-pours/polygon-pour.js": 23, "packages/pcb-routing/length-tuning.js": 2,
-        "packages/si/return-path.js": 1, "packages/si/si.js": 4, "packages/thermal/ipc2152.js": 2, "shared/geometry-graphics/geometry.js": 7,
+        "packages/si/si.js": 4, "packages/thermal/ipc2152.js": 2, "shared/geometry-graphics/geometry.js": 7,
         "shared/parsers/altium-records.js": 1, "shared/pdf-fonts/pdf.js": 3, "shell/canvas-host/canvas.js": 5, "shell/navigation/sync-status.js": 7,
     }),
     "KIT05": ("CRC-32 polynomial", "WaffleZip.crc32", re.compile(r'(?i)\b0xedb88320\b'), {

@@ -2240,16 +2240,16 @@ class Automation:
         return dict(result, untrusted_design_text={"waivers": marked}, file_revision=self.server.digest)
 
     def tool_via_stub_report(self, a):
-        return dict(self.js("via_stubs", a, modules=("stackup", "viastack", "rules", "via-stubs"))[0], file_revision=self.server.digest, untrusted_design_text=True)
+        return dict(self.js("via_stubs", a, modules=("stackup", "pcb-pours", "viastack", "rules", "via-stubs"))[0], file_revision=self.server.digest, untrusted_design_text=True)
 
     def tool_pdn_analyze(self, a):
-        return dict(self.js("pdn_analyze", a, modules=("stackup", "pcb-pours", "pdn"))[0], file_revision=self.server.digest)
+        return dict(self.js("pdn_analyze", a, modules=("stackup", "pcb-pours", "polygon-pour", "pdn"))[0], file_revision=self.server.digest)
 
     def tool_thermal_map(self, a):
-        return dict(self.js("thermal_map", a, modules=("stackup", "pcb-pours", "board-shape", "variants", "pdn", "thermal"))[0], file_revision=self.server.digest)
+        return dict(self.js("thermal_map", a, modules=("stackup", "pcb-pours", "polygon-pour", "board-shape", "variants", "pdn", "thermal"))[0], file_revision=self.server.digest)
 
     def tool_current_capacity_check(self, a):
-        return dict(self.js("current_capacity_check", a, modules=("stackup", "pcb-pours", "rules", "pdn", "ipc2152"))[0], file_revision=self.server.digest)
+        return dict(self.js("current_capacity_check", a, modules=("stackup", "pcb-pours", "polygon-pour", "rules", "pdn", "ipc2152"))[0], file_revision=self.server.digest)
 
     def tool_signals(self, a):
         preview = a.get("mode") == "plan"
@@ -2279,17 +2279,17 @@ class Automation:
     def tool_impedance_plan(self, a):
         if not any(a.get(k) for k in ("spec", "profile", "signal", "tag")):
             raise ValueError("impedance_plan needs a spec or a profile (or a signal or tag with an impedance).")
-        modules = ("stackup", "impedance", "rigid-flex", "impedance-plan", "fab-presets", "fab-presets-jlcpcb")  # the board's fab preset gives the limits
+        modules = ("stackup", "pcb-pours", "impedance", "rigid-flex", "impedance-plan", "fab-presets", "fab-presets-jlcpcb")  # the board's fab preset gives the limits
         return dict(self.js("impedance_plan", a, modules=modules)[0], untrusted_design_text=True, file_revision=self.server.digest)
 
     def tool_field_solve(self, a):
-        return dict(self.js("field_solve", a, modules=("stackup", "impedance", "field-solver"))[0], file_revision=self.server.digest)
+        return dict(self.js("field_solve", a, modules=("stackup", "pcb-pours", "impedance", "field-solver"))[0], file_revision=self.server.digest)
 
     def tool_si_simulate(self, a):
-        return dict(self.js("si_simulate", a, modules=("stackup", "impedance", "field-solver", "via-stubs", "api", "si-sim"))[0], file_revision=self.server.digest)
+        return dict(self.js("si_simulate", a, modules=("stackup", "pcb-pours", "impedance", "field-solver", "via-stubs", "api", "si-sim"))[0], file_revision=self.server.digest)
 
     def tool_si_analysis(self, a):
-        return dict(self.js("si_analysis", a, modules=("stackup", "impedance", "rigid-flex", "rules", "si"))[0], file_revision=self.server.digest)
+        return dict(self.js("si_analysis", a, modules=("stackup", "pcb-pours", "polygon-pour", "impedance", "rigid-flex", "rules", "si"))[0], file_revision=self.server.digest)
 
     def tool_stress_check(self, a):
         return dict(self.js("stress_check", a, modules=("variants", "hierarchy", "stress"))[0], file_revision=self.server.digest)
@@ -2329,7 +2329,7 @@ class Automation:
         return self.edited("apply_fab_preset", dict(a, mode=mode), result)
 
     # Mask openings are read as the board's Gerber job set plots them (dfm.js maskPolicies).
-    DFM_MODULES = ("dfm", "panel", "output-jobs")
+    DFM_MODULES = ("dfm", "panel", "output-jobs", "polygon-pour")
 
     def tool_dfm_check(self, a):
         return dict(self.js("dfm_check", a, modules=self.DFM_MODULES)[0], file_revision=self.server.digest)

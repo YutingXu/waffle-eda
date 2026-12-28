@@ -1648,7 +1648,9 @@ globalThis.WaffleCanvas = (() => {
           heldPourDoc=doc;return pourCache.state;
         }
         // The pour engine also flags settings-only polygon changes as stale.
-        const state=globalThis.WafflePolygonPour?(WafflePolygonPour.displayState||WafflePolygonPour.state)(doc,defs):WaffleCopper.isArtwork(doc)||WafflePCBPours.matchesSignature(doc,defs)?"source":"stale";
+        const state=globalThis.WafflePolygonPour?(WafflePolygonPour.displayState||WafflePolygonPour.state)(doc,defs):
+          WaffleCopper.isArtwork(doc)||WafflePCBPours.matchesSignature(doc,defs)?"source":
+          WaffleCopper.regions(doc).some(r=>r.polygon==null)?"partial":"stale";
         pourCache={doc,rev,lettering,state,pourSig,engine:!!globalThis.WafflePolygonPour};
         if(heldPourDoc===doc)heldPourDoc=null;
       }
@@ -1664,8 +1666,8 @@ globalThis.WaffleCanvas = (() => {
           if(pours!==undefined)return pours;
           const live=globalThis.WafflePolygonPour;
           const show=!opts.hidden?.has("Source pours") &&
-            (!opts.transientGeometry || !!live?.tiles?.dragVisible?.(doc)) && this.state==="source";
-          return pours=show?(live?.displayPours?.(doc)||WaffleCopper.regions(doc)):null;
+            (!opts.transientGeometry || !!live?.tiles?.dragVisible?.(doc)) && (this.state==="source"||this.state==="partial");
+          return pours=show?(live?.displayPours?live.displayPours(doc,defs):this.state==="partial"?WaffleCopper.regions(doc).filter(r=>r.polygon==null):WaffleCopper.regions(doc)):null;
         }
       };
     }
