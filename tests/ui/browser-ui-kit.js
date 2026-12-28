@@ -1798,7 +1798,7 @@ async function smallParts(page) {
     const K = await WaffleLazy.need("WaffleUIKit"), closes = [K.closeButton(() => {}, "Close"), K.closeButton(() => {}, "Close"), K.closeButton(() => {}, "Remove field")];
     const formats = {"percent":v => v + "\u00a0%", "decimal":v => v.toFixed(1) + "\u00a0%", "millimetres":v => v + "\u00a0mm"};
     const sliders = Object.entries(formats).map(([k, output]) => [k, K.slider({value:100, min:0, max:100, output, label:k})]);
-    const dialog = WaffleShell.dialog({title:"Parts", size:"medium", body:sliders.map(([, s]) => s), actions:[{label:"Close", role:"dismiss"}]});
+    const parts = K.el("div"), dialog = WaffleShell.dialog({title:"Parts", size:"medium", body:[...sliders.map(([, s]) => s), parts], actions:[{label:"Close", role:"dismiss"}]});
     dialog.querySelector(".ui-dialog-title").after(closes[0]);
     const legacy = K.el("dialog", "work-dialog ui-dialog"), head = K.el("div", "legacy-head"), row = K.el("div", "legacy-field-row");
     head.append(K.el("h2", null, "Templates"), closes[1]); row.append(K.field({value:"Title", label:"Field caption"}), closes[2]);
@@ -1812,7 +1812,7 @@ async function smallParts(page) {
     }));
     // A badge in a property row is as wide as it is anywhere else; a real link takes the accent ink, with no line at rest.
     const caption = K.el("div", "ui-prop-row"), badge = K.badge("Draft"), alone = K.badge("Draft"), link = Object.assign(K.el("a", null, "The licence"), {href:"#licence"}), accent = K.el("span");
-    caption.append(K.el("span", null, "Lifecycle"), badge); caption.style.inlineSize = "300px"; accent.style.color = "var(--accent-text)"; dialog.querySelector(".ui-dialog-body").append(caption, link, accent); accent.append(alone);
+    caption.append(K.el("span", null, "Lifecycle"), badge); caption.style.inlineSize = "300px"; accent.style.color = "var(--accent-text)"; parts.append(caption, link, accent); accent.append(alone);
     const badgeFits = badge.getBoundingClientRect().width === alone.getBoundingClientRect().width, face = getComputedStyle(link);
     const linkFace = [face.color === getComputedStyle(accent).color, face.textDecorationLine];
     await new Promise(requestAnimationFrame);
