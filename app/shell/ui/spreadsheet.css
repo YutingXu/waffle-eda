@@ -16,13 +16,14 @@
 .ui-sheet-fields .ui-sheet-grid td:has(> :is(input:not([type=checkbox]),select)) {padding:0}
 .ui-sheet-fields .ui-sheet-grid td > :is(input:not([type=checkbox]),select) {display:block;block-size:calc(var(--sheet-row) - 1px);min-block-size:0;padding-inline:calc(var(--s-8) - 1px);border-radius:0}
 .ui-sheet-body {flex:1;min-height:0;display:flex}
-/* In a tool the table keeps its head and three rows. */
-.ui-tool-content .ui-sheet-body {flex:1 0 96px}
+/* In a tool the table keeps its head and three rows; a row of filters takes the place of one. */
+.ui-tool-content .ui-sheet-body {flex:1 0 calc(var(--sheet-head) + 1px + 3 * var(--sheet-row))}
 .ui-sheet-wrap {position:relative;flex:1;min-width:0;overflow:auto;overscroll-behavior:contain;outline:none}
 :root[data-focus-nav=keys] .ui-sheet-wrap:focus-visible {box-shadow:inset 0 0 0 calc(var(--focus-w) / 2) var(--focus)}
 /* The grid's density, once for every host: 23 px rows (36 px on touch) and a 27 px head, both with the hairline, and
    the text 8 px inside its cell. A feature sets its columns' widths and what its cells show, not their height or padding. */
-.ui-sheet-grid {--sheet-row:max(23px + var(--d-row),var(--row-h-min));--sheet-head:calc(26px * var(--fs-scale));table-layout:fixed;border-collapse:separate;border-spacing:0;font-size:var(--fs-12);line-height:1.3;font-variant-numeric:tabular-nums}
+:is(.ui-sheet-body,.ui-sheet-grid) {--sheet-row:max(23px + var(--d-row),var(--row-h-min));--sheet-head:calc(26px * var(--fs-scale))}
+.ui-sheet-grid {table-layout:fixed;border-collapse:separate;border-spacing:0;font-size:var(--fs-12);line-height:1.3;font-variant-numeric:tabular-nums}
 .ui-sheet-grid th {box-sizing:border-box;height:calc(var(--sheet-head) + 1px);position:sticky;top:0;z-index:2;padding:0 var(--s-8);text-align:left;font-size:var(--fs-11);font-weight:var(--fw-semibold);white-space:nowrap;background:var(--soft);border-bottom:1px solid var(--line);border-right:1px solid var(--line);-webkit-user-select:none;user-select:none}
 .ui-sheet-grid th:has(> .ui-sheet-sort) {padding:0}
 .ui-sheet-grid thead tr.ui-sheet-filter-row th {top:calc(var(--sheet-head) + 1px);padding:var(--s-2) var(--s-4)}
