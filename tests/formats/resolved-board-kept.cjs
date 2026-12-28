@@ -157,9 +157,10 @@ function run(extra, steps, seed, label) {
   assert.ok(kept.track.shared > kept.track.rows / 2, label + ": most rows read the live objects");
   // The rows of the editor's main view (features read at every step) keep results; the second view's tracks read once keep extents.
   if (extra) assert.ok(kept.track.extents > 0, label + ": tracks read once keep their extents");
-  // The views read the live objects and keep what they resolved: none of it may freeze an object.
+  // The views read the live objects and keep what they resolved: none of it may freeze an object or definition.
   const frozen = (v, depth = 0) => v !== null && typeof v === "object" && (Object.isFrozen(v) || depth < 8 && Object.values(v).some(x => frozen(x, depth + 1)));
   assert.ok(!doc.items.some(i => frozen(i)), label + ": no part of a live object is frozen");
+  assert.ok(!project.library.some(d => frozen(d)), label + ": no part of a live library definition is frozen");
   assert.ok(incremental > n * .5, label + ": most views were brought up to date, not rebuilt");
   assert.ok(copper > 0 && copper < n, label + ": the copper was current at some steps and not at others");
   U.reset();

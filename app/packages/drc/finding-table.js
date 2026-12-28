@@ -13,7 +13,7 @@ globalThis.WaffleFindingTable = (() => {
   const SEP = " \u2194 ";
   // Kinds of a field's value. SAME_POINT repeats the row's first POINT (at === otherAt) without duplicating coordinates.
   const STR = 0, NUM = 1, POINT = 2, TRUE = 3, FALSE = 4, NULL = 5, UNDEF = 6, REF = 7, SAME_POINT = 8;
-  const MULTI = 0x80000000, PAIR_SPAN = 67108864;
+  const MULTI = 0x80000000;
   class Grow {
     constructor(T, n = 256) {this.T = T; this.a = new T(n); this.n = 0;}
     push(v) {if (this.n === this.a.length) {const b = new this.T(this.a.length * 2); b.set(this.a); this.a = b;} this.a[this.n++] = v;}
@@ -131,7 +131,7 @@ globalThis.WaffleFindingTable = (() => {
     return {add, done};
   }
   function of(list) {const b = builder(); for (const v of list) b.add(v); return b.done();}
-  function readRow(t, row, pairCache) {
+  function readRow(t, row) {
     const {keys, kinds} = t.shapes[t.shape[row]], out = {}, strings = t.strings, ints = t.ints, nums = t.nums, refs = t.refs;
     let i = t.int[row], n = t.num[row], firstPt = null;
     for (let k = 0; k < keys.length; k++) {
@@ -142,14 +142,8 @@ globalThis.WaffleFindingTable = (() => {
           if ((w & MULTI) === 0) x = strings[w];
           else {
             const parts = w & 0x7fffffff;
-            if (parts === 2) {
-              const a = ints[i++], b = ints[i++];
-              if (pairCache && b < PAIR_SPAN) {
-                const pk = a * PAIR_SPAN + b;
-                x = pairCache.get(pk);
-                if (x === undefined) {x = strings[a] + SEP + strings[b]; pairCache.set(pk, x);}
-              } else x = strings[a] + SEP + strings[b];
-            } else {
+            if (parts === 2) x = strings[ints[i++]] + SEP + strings[ints[i++]];
+            else {
               x = strings[ints[i++]];
               for (let p = 1; p < parts; p++) x += SEP + strings[ints[i++]];
             }
@@ -172,10 +166,129 @@ globalThis.WaffleFindingTable = (() => {
     }
     return out;
   }
-  const read = (t, row) => readRow(t, row, null);
+  const read = (t, row) => readRow(t, row);
+  const LAZY_MIN = 64;
+  const tableMeta = new WeakMap(), rowOverrides = new WeakMap();
+  class FindingRef {
+    constructor(t, r) { this.t = t; this.r = r; }
+  }
+  function compileShape(s) {
+    const {keys, kinds} = s, n = keys.length;
+    const byKey = Object.create(null), numOff = new Uint16Array(n), intOff = new Int16Array(n);
+    let no = 0, io = 0, firstPt = -1, varInt = false;
+    for (let k = 0; k < n; k++) {
+      byKey[keys[k]] = k;
+      const kd = kinds[k];
+      if (kd === NUM) { numOff[k] = no; no += 1; }
+      else if (kd === POINT) { numOff[k] = no; if (firstPt < 0) firstPt = no; no += 2; }
+      else if (kd === SAME_POINT) numOff[k] = firstPt;
+      if (kd === STR || kd === REF) {
+        intOff[k] = varInt ? -1 : io;
+        if (kd === STR) varInt = true;
+        else io++;
+      }
+    }
+    return {keys, kinds, byKey, numOff, intOff};
+  }
+  function metaOf(t) {
+    let m = tableMeta.get(t);
+    if (!m) {
+      m = t.shapes.map(compileShape);
+      tableMeta.set(t, m);
+    }
+    return m;
+  }
+  function intPos(t, row, sm, target) {
+    const fixed = sm.intOff[target];
+    if (fixed >= 0) return t.int[row] + fixed;
+    const kinds = sm.kinds, ints = t.ints;
+    let i = t.int[row];
+    for (let k = 0; k < target; k++) {
+      const kd = kinds[k];
+      if (kd === REF) i++;
+      else if (kd === STR) {
+        const w = ints[i++];
+        if ((w & MULTI) !== 0) i += w & 0x7fffffff;
+      }
+    }
+    return i;
+  }
+  function readField(t, row, sm, k) {
+    switch (sm.kinds[k]) {
+      case STR: {
+        const ints = t.ints, strings = t.strings;
+        let i = intPos(t, row, sm, k);
+        const w = ints[i++];
+        if ((w & MULTI) === 0) return strings[w];
+        const parts = w & 0x7fffffff;
+        if (parts === 2) return strings[ints[i]] + SEP + strings[ints[i + 1]];
+        let s = strings[ints[i++]];
+        for (let p = 1; p < parts; p++) s += SEP + strings[ints[i++]];
+        return s;
+      }
+      case NUM: return t.nums[t.num[row] + sm.numOff[k]];
+      case POINT:
+      case SAME_POINT: {
+        const p = t.num[row] + sm.numOff[k];
+        return [t.nums[p], t.nums[p + 1]];
+      }
+      case TRUE: return true;
+      case FALSE: return false;
+      case NULL: return null;
+      case UNDEF: return undefined;
+      case REF: return t.refs[t.ints[intPos(t, row, sm, k)]];
+    }
+  }
+  function materialize(ref) {
+    let o = rowOverrides.get(ref);
+    if (!o) rowOverrides.set(ref, o = readRow(ref.t, ref.r));
+    return o;
+  }
+  const ROW_HANDLER = {
+    getPrototypeOf(ref) {
+      const o = rowOverrides.get(ref);
+      return o ? Object.getPrototypeOf(o) : Object.prototype;
+    },
+    ownKeys(ref) {
+      const o = rowOverrides.get(ref);
+      return o ? Reflect.ownKeys(o) : ref.t.shapes[ref.t.shape[ref.r]].keys;
+    },
+    has(ref, k) {
+      const o = rowOverrides.get(ref);
+      if (o) return k in o;
+      if (typeof k === "string" && metaOf(ref.t)[ref.t.shape[ref.r]].byKey[k] !== undefined) return true;
+      return k in Object.prototype;
+    },
+    getOwnPropertyDescriptor(ref, k) {
+      const o = rowOverrides.get(ref);
+      if (o) return Object.getOwnPropertyDescriptor(o, k);
+      if (typeof k !== "string") return undefined;
+      const sm = metaOf(ref.t)[ref.t.shape[ref.r]], idx = sm.byKey[k];
+      if (idx === undefined) return undefined;
+      return {value: readField(ref.t, ref.r, sm, idx), writable: true, enumerable: true, configurable: true};
+    },
+    get(ref, k, receiver) {
+      const o = rowOverrides.get(ref);
+      if (o) return Reflect.get(o, k, receiver);
+      if (typeof k === "string") {
+        const sm = metaOf(ref.t)[ref.t.shape[ref.r]], idx = sm.byKey[k];
+        if (idx !== undefined) return readField(ref.t, ref.r, sm, idx);
+      }
+      return Object.prototype[k];
+    },
+    set(ref, k, v) { return Reflect.set(materialize(ref), k, v); },
+    defineProperty(ref, k, d) { return Reflect.defineProperty(materialize(ref), k, d); },
+    deleteProperty(ref, k) { return Reflect.deleteProperty(materialize(ref), k); },
+    setPrototypeOf(ref, proto) { return Reflect.setPrototypeOf(materialize(ref), proto); },
+  };
   function list(t) {
-    const n = t.rows, out = new Array(n), pairCache = n > 64 ? new Map() : null;
-    for (let k = 0; k < n; k++) out[k] = readRow(t, k, pairCache);
+    const n = t.rows, out = new Array(n);
+    if (n <= LAZY_MIN) {
+      for (let k = 0; k < n; k++) out[k] = readRow(t, k);
+      return out;
+    }
+    metaOf(t);
+    for (let k = 0; k < n; k++) out[k] = new Proxy(new FindingRef(t, k), ROW_HANDLER);
     return out;
   }
   // The table's typed streams, for a postMessage transfer list.

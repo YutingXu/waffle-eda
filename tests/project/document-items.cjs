@@ -261,5 +261,23 @@ compare();
   assert.equal(J.placeOf(b2, "dup"), -1, "placeOf by ambiguous string id returns -1");
   assert.equal(J.placeOf(b2, d1), 0, "placeOf by object ref stays consistent after string-id lookup");
   assert.equal(J.placeOf(b2, d2), 1, "placeOf by object ref stays consistent after string-id lookup");
+
+  // Compressed shadow blocks (ValBank >= 256 items): Unicode & lone surrogate round-trip through prime() LZ4 + Undo/Redo.
+  const p3 = A.project("ValBank LZ4"), b3 = p3.documents.find(d => d.kind === "pcb");
+  for (let i = 0; i < 300; i++) {
+    b3.items.push({id: "u" + i, kind: "label", x: i, y: i, text: i === 150 ? "Ω ↔ \ud800 lone" : "L" + i, ...(i === 200 ? {locked: true} : null)});
+  }
+  U.reset(); J.touch(p3); J.sync(p3);
+  // Trigger idle LZ4 block compression via prime/hash.
+  const h0 = J.hash(p3);
+  assert.equal(J.elementText(b3, b3.items[150], 150), JSON.stringify(b3.items[150]), "UTF-16 + lone surrogate reads back bit-exact from LZ4 block");
+  const hist3 = [], fut3 = [];
+  const before3 = U.mark(p3);
+  b3.items[150].text = "changed";
+  J.record(p3, {doc: b3, items: [b3.items[150]]});
+  U.checkpoint(hist3, fut3, before3, "edit surrogate");
+  assert.ok(U.jump(hist3, fut3, U.mark(p3), -1), "undo restores surrogate item");
+  assert.equal(b3.items[150].text, "Ω ↔ \ud800 lone", "lone surrogate preserved across LZ4 block + undo");
+  assert.equal(J.hash(p3), h0, "root hash matches after LZ4 block undo");
 }
 console.log("PASS dense document item projection, membership, ordering, and Undo/Redo");

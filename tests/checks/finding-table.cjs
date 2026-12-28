@@ -99,4 +99,25 @@ roundTrip([{type: "width", title: "a ↔ b ↔ c", actual: -0, required: NaN, li
   assert.deepEqual([landed.list, [...landed.serials], landed.pours, landed.pourSerials.length], [list, [4, 9], [], 0]);
   assert.deepEqual(T.pack({pours: null, pourSerials: null}), [], "a reply without findings gives nothing away");
 }
+// Lazy finding views (>64 rows) match plain objects on keys, JSON, spread, __proto__, SAME_POINT,
+// WeakMap identity, and isolate mutations to the mutated row without mutating sibling rows.
+{
+  const many = Array.from({length: 100}, (_, k) => {
+    const row = {type: "clearance", title: "T" + (k % 7) + " ↔ P" + (k % 5), layer: "Top", at: [k * 0.25, -0], otherAt: [k * 0.25, -0], actual: 0.1, required: 0.2, subject: {nets: ["A", "B"]}};
+    if (k === 5) Object.defineProperty(row, "__proto__", {value: {tag: 5}, writable: true, enumerable: true, configurable: true});
+    return row;
+  });
+  roundTrip(many, "lazy >64 rows");
+  const lazy = T.list(T.of(many)), seen = new WeakMap();
+  seen.set(lazy[0], "id0");
+  assert.equal(seen.get(lazy[0]), "id0", "lazy row keeps WeakMap identity");
+  assert.deepStrictEqual({...lazy[5]}, {...many[5]}, "spread copies lazy row fields");
+  assert.equal(Object.hasOwn(lazy[5], "__proto__"), true, "own __proto__ stays own on lazy row");
+  lazy[10].waived = true;
+  delete lazy[10].layer;
+  assert.equal(lazy[10].waived, true, "mutated lazy row retains written property");
+  assert.equal(Object.hasOwn(lazy[10], "layer"), false, "deleted property stays deleted on mutated lazy row");
+  assert.equal(lazy[11].waived, undefined, "mutating one lazy row does not affect sibling rows");
+  assert.equal(lazy[11].layer, "Top", "sibling lazy row keeps original fields");
+}
 console.log("ok - findings read back from their tables equal, with the same Problems rows: " + JSON.stringify(out));

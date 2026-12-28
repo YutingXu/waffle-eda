@@ -34,7 +34,31 @@
   let canvasInput=null, inputLoad=null, pendingInput=[];
   const coldContacts=new Map();
   const SHOWN=Object.freeze({shown:true});// a "change" that edits nothing (announceChange)
-  function navEmit(t,detail){if(t==="replace"){globalThis.WaffleHoldings?.shown(project);rotateProjectScope(detail);if(!detail?.sameProject&&framed.has("change"))framed.set("change",SHOWN);}if(t==="replace"||t==="document")cancelInput();else if(t==="panes")canvasInput?.prune();for(const f of navListeners.get(t)||[])try{f(detail);}catch(e){globalThis.console?.error?.(e);}
+  let packPointsTimer=0,packPointsFollowup=0;
+  function pointListsOf(p,fresh){
+    const out=[];
+    const shadowRef=fresh?globalThis.WaffleJournal?.root?.()?.ref:null;
+    if(fresh&&shadowRef===p)return out;
+    for(const d of p?.documents||[])if(d.kind==="pcb"&&d.items?.length>=2000&&(!shadowRef||!shadowRef.documents?.includes(d)))out.push(d.items);
+    if(p?.library?.length>=100)for(const def of p.library)if(def?.footprint?.shapes?.length)out.push(def.footprint.shapes);
+    return out;
+  }
+  function runPackPoints(recheck=false){
+    if(drag||pan||openBusy)return;
+    const lists=pointListsOf(project,false);
+    if(!lists.length)return;
+    const res=WafflePackedBoard.packPoints(lists,{lists:true});
+    if(recheck&&res.packed>0&&!packPointsFollowup)packPointsFollowup=setTimeout(()=>{packPointsFollowup=0;runPackPoints(false);},20000);
+  }
+  function schedulePackPoints(delay=4000,followup=0){
+    if(packPointsTimer)clearTimeout(packPointsTimer);
+    packPointsTimer=setTimeout(()=>{packPointsTimer=0;runPackPoints(true);},delay);
+    if(followup){
+      if(packPointsFollowup)clearTimeout(packPointsFollowup);
+      packPointsFollowup=setTimeout(()=>{packPointsFollowup=0;runPackPoints(true);},followup);
+    }
+  }
+  function navEmit(t,detail){if(t==="replace"){globalThis.WaffleHoldings?.shown(project);rotateProjectScope(detail);if(!detail?.sameProject&&framed.has("change"))framed.set("change",SHOWN);schedulePackPoints(6000,20000);}else if(t==="change")schedulePackPoints(4000);if(t==="replace"||t==="document")cancelInput();else if(t==="panes")canvasInput?.prune();for(const f of navListeners.get(t)||[])try{f(detail);}catch(e){globalThis.console?.error?.(e);}
     if(frameListeners.get(t)?.size)frameEmit(t,detail);}
   // Events of one type between two frames reach a frame listener once: with their detail when they all carry the
   // same one (the same object, or objects with the same source), else with none. An edit and a project shown
@@ -2386,6 +2410,10 @@
       if(oldProject&&!workspaceProjects.some(e=>e.project===oldProject))evictProjectViews(oldProject);
     }
     if(replacement&&oldProject&&!history.length&&!future.length)workspace.clearProjectCacheIfUnused(oldProject);
+    if(replacement&&!same){
+      const lists=pointListsOf(p,true);
+      if(lists.length)WafflePackedBoard.packPoints(lists,{fresh:true,lists:true});
+    }
     if(clean||quiet)dirtyState(false,starter);
     WaffleCommit.arrived(p);
     navEmit("replace",replaced);documentViews.clear();globalThis.WaffleMessages?.clear?.(null,{replacement});

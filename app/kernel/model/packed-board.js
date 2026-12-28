@@ -326,9 +326,166 @@ globalThis.WafflePackedBoard = (() => {
     else for (const c of table.columns) set(c.key, table.read(c, slot));
     return out;
   }
+  // Page-thread coordinate packing: untouched plain board items keep their own object identity, key order,
+  // structuredClone/postMessage and JSON.stringify behavior while storing `points` in one typed pool.
+  // Installing the shared accessor on fresh objects at document load (`{fresh: true}`) keeps V8 fast
+  // hidden-class mode (never triggering dictionary-mode NameDictionary bloat). Any JS read of `item.points`
+  // materializes `PTS_LIVE` in place so mutations (`item.points[0][0] = v`, `item.points.push(...)`) never
+  // lose edits; idle `packPoints(items)` re-packs `PTS_LIVE` back into a typed pool in place without
+  // changing object identity or hidden class. `pointCount` and `readPoints` read directly from the pool
+  // without unpacking.
+  const PTS_POOL = Symbol("waffle.packedPoints"), PTS_SLOT = Symbol("waffle.packedPointsSlot"), PTS_LIVE = Symbol("waffle.packedPointsLive");
+  function unpackItemPoints(item) {
+    const pool = item[PTS_POOL], slot = item[PTS_SLOT];
+    const start = pool.start[slot], len = pool.count[slot], out = new Array(len);
+    if (pool.isWide[slot]) {
+      const w = pool.wide;
+      for (let i = 0, k = start * 2; i < len; i++, k += 2) out[i] = [w[k], w[k + 1]];
+    } else {
+      const g = pool.grid;
+      for (let i = 0, k = start * 2; i < len; i++, k += 2) out[i] = [g[k] / GRID, g[k + 1] / GRID];
+    }
+    return out;
+  }
+  function getPackedPoints() {
+    if (this[PTS_POOL] === null) return this[PTS_LIVE];
+    const out = unpackItemPoints(this);
+    if (Object.isExtensible(this) || !Object.isFrozen(this)) {
+      this[PTS_LIVE] = out;
+      this[PTS_POOL] = null;
+    }
+    return out;
+  }
+  function setPackedPoints(v) {
+    this[PTS_POOL] = null;
+    this[PTS_LIVE] = v;
+  }
+  const PACKED_POINTS_DESC = {get: getPackedPoints, set: setPackedPoints, enumerable: true, configurable: true};
+  function isPointsPacked(row) { return !!row && typeof row === "object" && row[PTS_POOL] != null; }
+  function fillPool(cand, candWide, exactPts, widePts, getPts) {
+    const n = cand.length;
+    const pool = {
+      grid: exactPts ? new Int32Array(exactPts * 2) : null,
+      wide: widePts ? new Float64Array(widePts * 2) : null,
+      start: new Uint32Array(n),
+      count: new Uint32Array(n),
+      isWide: new Uint8Array(n),
+    };
+    let gCur = 0, wCur = 0;
+    for (let s = 0; s < n; s++) {
+      const pts = getPts(cand[s]), len = pts.length, wide = candWide[s];
+      pool.count[s] = len;
+      pool.isWide[s] = wide;
+      if (wide) {
+        pool.start[s] = wCur;
+        const w = pool.wide;
+        for (let j = 0, k = wCur * 2; j < len; j++, k += 2) { w[k] = pts[j][0]; w[k + 1] = pts[j][1]; }
+        wCur += len;
+      } else {
+        pool.start[s] = gCur;
+        const g = pool.grid;
+        for (let j = 0, k = gCur * 2; j < len; j++, k += 2) { g[k] = Math.round(pts[j][0] * GRID); g[k + 1] = Math.round(pts[j][1] * GRID); }
+        gCur += len;
+      }
+    }
+    return pool;
+  }
+  function pointsAreWide(pts) {
+    for (let j = 0; j < pts.length; j++) if (!onGrid(pts[j][0]) || !onGrid(pts[j][1])) return 1;
+    return 0;
+  }
+  function packPoints(target, {minPoints = 1024, fresh = false, lists = false} = {}) {
+    const groups = lists ? target : [target];
+    if (!Array.isArray(groups) || !groups.length) return {packed: 0, points: 0};
+    if (fresh) {
+      const owners = [], idx = [], cand = [], candWide = [];
+      let exactPts = 0, widePts = 0;
+      for (let g = 0; g < groups.length; g++) {
+        const items = groups[g];
+        if (!Array.isArray(items) || !items.length) continue;
+        for (let i = 0; i < items.length; i++) {
+          const item = items[i];
+          if (!item || typeof item !== "object" || Row.is(item) || Object.getPrototypeOf(item) !== Object.prototype) continue;
+          if (PTS_POOL in item) continue;
+          const d = Object.getOwnPropertyDescriptor(item, "points");
+          if (!d || !("value" in d) || !d.writable || !d.enumerable || !d.configurable) continue;
+          if (Object.getOwnPropertySymbols(item).length) continue;
+          const pts = d.value;
+          if (!isPath(pts) || !pts.length) continue;
+          const wide = pointsAreWide(pts);
+          owners.push(items); idx.push(i); cand.push(item); candWide.push(wide);
+          if (wide) widePts += pts.length; else exactPts += pts.length;
+        }
+      }
+      const totalPts = exactPts + widePts;
+      if (!cand.length || totalPts < minPoints) return {packed: 0, points: 0};
+      const pool = fillPool(cand, candWide, exactPts, widePts, item => item.points);
+      for (let s = 0; s < cand.length; s++) {
+        const src = cand[s], o = {};
+        for (const k of Object.keys(src)) {
+          if (k === "points") Object.defineProperty(o, "points", PACKED_POINTS_DESC);
+          else if (k === "__proto__") Object.defineProperty(o, k, {value: src[k], writable: true, enumerable: true, configurable: true});
+          else o[k] = src[k];
+        }
+        Object.defineProperty(o, PTS_POOL, {value: pool, writable: true});
+        Object.defineProperty(o, PTS_SLOT, {value: s, writable: true});
+        Object.defineProperty(o, PTS_LIVE, {value: null, writable: true});
+        owners[s][idx[s]] = o;
+      }
+      return {packed: cand.length, points: totalPts};
+    }
+    // Repack-in-place mode: only re-packs items that already have fast-mode slots installed (zero
+    // identity changes, zero dictionary-mode transitions).
+    const cand = [], candWide = [];
+    let exactPts = 0, widePts = 0;
+    for (let g = 0; g < groups.length; g++) {
+      const items = groups[g];
+      if (!Array.isArray(items) || !items.length) continue;
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        if (!item || typeof item !== "object" || item[PTS_POOL] !== null) continue;
+        if (!Object.isExtensible(item)) continue;
+        const pts = item[PTS_LIVE];
+        if (!isPath(pts) || !pts.length) continue;
+        const wide = pointsAreWide(pts);
+        cand.push(item); candWide.push(wide);
+        if (wide) widePts += pts.length; else exactPts += pts.length;
+      }
+    }
+    const totalPts = exactPts + widePts;
+    if (!cand.length || totalPts < minPoints) return {packed: 0, points: 0};
+    const pool = fillPool(cand, candWide, exactPts, widePts, item => item[PTS_LIVE]);
+    for (let s = 0; s < cand.length; s++) {
+      const item = cand[s];
+      item[PTS_POOL] = pool;
+      item[PTS_SLOT] = s;
+      item[PTS_LIVE] = null;
+    }
+    return {packed: cand.length, points: totalPts};
+  }
+
   const pathOf = row => Row.is(row) ? Row.table(row).at[places.get("points")] : undefined;
-  const pointCount = row => { const c = pathOf(row); return c?.type === POINTS ? c.count[Row.slot(row)] : Array.isArray(row.points) ? row.points.length : 0; };
+  function pointCount(row) {
+    if (!row || typeof row !== "object") return 0;
+    const pool = row[PTS_POOL];
+    if (pool) return pool.count[row[PTS_SLOT]];
+    const c = pathOf(row);
+    return c?.type === POINTS ? c.count[Row.slot(row)] : Array.isArray(row.points) ? row.points.length : 0;
+  }
   function readPoints(row, out) {
+    if (!row || typeof row !== "object") return -1;
+    const pool = row[PTS_POOL];
+    if (pool) {
+      const slot = row[PTS_SLOT], start = pool.start[slot], len = pool.count[slot];
+      if (pool.isWide[slot]) {
+        const w = pool.wide;
+        for (let i = 0, k = start * 2; i < len * 2; i++, k++) out[i] = w[k];
+      } else {
+        const g = pool.grid;
+        for (let i = 0, k = start * 2; i < len * 2; i++, k++) out[i] = g[k] / GRID;
+      }
+      return len;
+    }
     const c = pathOf(row);
     if (c?.type !== POINTS) return -1;
     const table = Row.table(row), slot = Row.slot(row), n = c.count[slot];
@@ -345,6 +502,6 @@ globalThis.WafflePackedBoard = (() => {
     for (const row of items) if ((Row.is(row) ? Row.kind(row, place) : row.kind) === kind) out.push(row);
     return out;
   }
-  return {make, is: Row.is, has, plain, pointCount, readPoints, ofKind};
+  return {make, is: Row.is, has, plain, pointCount, readPoints, ofKind, packPoints, isPointsPacked};
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WafflePackedBoard;
