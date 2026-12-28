@@ -279,7 +279,7 @@ globalThis.WaffleIPC2152 = (() => {
     if (!setup.length) { out.notes.push("No PDN analyser setup is saved with this board (Tools › PDN analyser…), so there are no analysed currents."); pdnCache.set(doc, entry); return out; }
     const put = (map, id, v) => { const p = map.get(id); if (!p || v.current > p.current * (v.together ? 1 + 1e-6 : 1)) map.set(id, v); };
     const tMap = new Map(P.copperStack(doc, defs).map(l => [l.key, l.t]));
-    const nets = new Set(jobs.flat().map(j => j?.meta?.net)), lines = (doc.items || []).filter(it => it.kind === "track" && nets.has(it.net) && !it.fill && Array.isArray(it.points))
+    const nets = new Set(jobs.flat().flatMap(j => j?.meta?.nets || (j?.meta?.net ? [j.meta.net] : []))), lines = (doc.items || []).filter(it => it.kind === "track" && nets.has(it.net) && !it.fill && Array.isArray(it.points))
       .map(({id, net, layer, width, points}) => ({id, net, layer: layer || "Top", width, points: points.map(p => [p[0], p[1]])}));
     // The jobs built for the key are the ones solved: a rail whose supply job fails is named (failed)
     // and adds no current, a return job that fails is skipped. A job that could not be built is its error.
@@ -292,21 +292,21 @@ globalThis.WaffleIPC2152 = (() => {
     };
     const read = (res, set) => {
       out.ran = true;
-      const m = res.meta, ids = m.ids, ch = res.chain;
-      out.nets.add(m.net);
+      const m = res.meta, ids = m.ids, ch = res.chain, jobNets = m.nets || [m.net];
+      for (const n of jobNets) if (n) out.nets.add(n);
       for (let k = 0; k < ch.n; k++) {
         const cur = Math.abs(ch.i[k]);
         if (!(cur === cur)) continue;
-        put(out.tracks, ids.tracks[ch.track[k]], {current: cur, at: [(ch.geo[4 * k] + ch.geo[4 * k + 2]) / 2, (ch.geo[4 * k + 1] + ch.geo[4 * k + 3]) / 2], net: m.net, ...set});
+        put(out.tracks, ids.tracks[ch.track[k]], {current: cur, at: [(ch.geo[4 * k] + ch.geo[4 * k + 2]) / 2, (ch.geo[4 * k + 1] + ch.geo[4 * k + 3]) / 2], net: res.layers[ch.layer[k]]?.net || m.net, ...set});
       }
       // Wide tracks (on the grid): sample J along the centreline.
       const wide = new Set(), trackIndex = new Map(ids.tracks.map((id, k) => [id, k]));
       for (let k = 0; k < ch.n; k++) wide.add(ch.track[k]);
       for (const it of lines) {
-        if (it.net !== m.net) continue;
+        if (!jobNets.includes(it.net)) continue;
         const k = trackIndex.get(it.id) ?? -1;
         if (k < 0 || wide.has(k)) continue;
-        const li = res.layers.findIndex(l => l.key === it.layer), g = li >= 0 ? res.layers[li].grid : null;
+        const li = res.layers.findIndex(l => l.key === it.layer && (!l.net || l.net === it.net)), g = li >= 0 ? res.layers[li].grid : null;
         if (!g) continue;
         const t = tMap.get(it.layer) || .035;
         let best = 0, at = null;
@@ -319,9 +319,9 @@ globalThis.WaffleIPC2152 = (() => {
             if (j > best) { best = j; at = [x, y]; }
           }
         }
-        if (at) put(out.tracks, it.id, {current: best * it.width * t, at, net: m.net, sampled: true, ...set});
+        if (at) put(out.tracks, it.id, {current: best * it.width * t, at, net: it.net, sampled: true, ...set});
       }
-      res.pads.forEach((p, k) => { const id = ids.pads[k]; if (id?.via && p.sections.length) put(out.vias, id.id, {current: Math.abs(p.i), at: id.at, net: m.net, ...set}); });
+      res.pads.forEach((p, k) => { const id = ids.pads[k]; if (id?.via && p.sections.length) put(out.vias, id.id, {current: Math.abs(p.i), at: id.at, net: id.net || m.net, ...set}); });
     };
     let refused = false; // the solver refused a supply: the rails together carry its current, so they are not used
     const together = new Set(all.jobs), single = new Map(); // return net -> the rails whose own return in it was solved: [{rail, whole}]
