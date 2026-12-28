@@ -427,7 +427,7 @@ globalThis.WafflePrefs = (() => {
     pick.id = "prf-key-preset";
     pick.onchange = () => { try { K.setPreset(pick.value); status((K.presets().find(p => p.id === pick.value)?.title || pick.value) + " keys on."); } catch (e) { status(e.message, true); pick.value = K.preset(); } };
     setting(group(c, "Presets"), "Key preset", pick, {id: pick.id, help: "Changes defaults and keeps your custom shortcuts.", search: "key preset keymap vscode kicad allegro modern mac"});
-    row(group(c, "Shortcut reference"), "keyboard.peekCheatsheet", "Peek the shortcut reference while holding the primary modifier", "Hold Command or Ctrl for about half a second.");
+    row(group(c, "Shortcut reference"), "keyboard.peekCheatsheet", "Peek the shortcut reference while holding the primary modifier", "Hold Command or Ctrl for about half a second.", {keywords: "cheat sheet"});
     const shortcuts = group(c, "Shortcuts");
     links(shortcuts, [["Keyboard shortcuts", "keyboard-shortcuts", "Rebind, import or export keyboard shortcuts."], ["Shortcut reference", "shortcuts", "Look up keys and command sequences."]]);
     actionRow(shortcuts, "VS Code keybindings", "Import…", () => vscode("keysDialog"), {help: "Review conflicts before assigning matching shortcuts.", search: "vs code vscode keybindings json import", name: "Import VS Code keybindings…"});

@@ -12,7 +12,7 @@
 
 /* Cheat sheet: a calm, fast entrance (about 160 ms): the backdrop fades, the panel scales from 0.98 and
    the group columns follow with a small stagger. The exit is quicker. No motion when reduced. */
-.kcs-dialog {width:min(1100px,calc(100vw - 48px));height:min(84vh,820px);padding:0;overflow:hidden}
+.kcs-dialog {width:min(1100px,calc(100vw - 48px));--ui-dialog-max-height:min(84vh,820px);height:var(--ui-dialog-max-height);padding:0;overflow:hidden}
 .kcs-dialog[open] {display:flex;flex-direction:column;animation:kcs-in var(--motion-base) var(--ease-decelerate) both}
 .kcs-dialog::backdrop {background:var(--backdrop);animation:kcs-fade var(--motion-base) linear both}
 .kcs-dialog[open].is-closing {animation:kcs-out var(--motion-instant) var(--ease-accelerate) both}
