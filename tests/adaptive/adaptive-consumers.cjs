@@ -205,9 +205,9 @@ test("route-habits: defaults ON when pref unset, respects explicit opt-out, regi
 
 // The Preferences page's parts as renderProfile uses them (prefs.js api): a group with its heading's actions, a row with one.
 const prefsApi = status => ({status, confirm: async () => true, headAction: (textContent, onclick) => ({textContent, onclick}),
-  kit: () => ({empty: () => ({})}), actionRow() {},
+  actionRow() {}, facts: box => rows => { for (const _ of rows) box.ownerDocument.createElement("li"); },
   group(container, _title, {actions}) {
-    const box = container.ownerDocument.createElement("section"); box.append(...actions); container.append(box); return box;
+    const box = container.ownerDocument.createElement("section"); box.ownerDocument = container.ownerDocument; box.append(...actions); container.append(box); return box;
   }});
 
 test("route-habits: resetAll clears user + @project keys, clean() blocks prototype keys, renderProfile uses ownerDocument & pickFile array", async () => {

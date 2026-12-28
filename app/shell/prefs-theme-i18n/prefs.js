@@ -325,6 +325,15 @@ globalThis.WafflePrefs = (() => {
     container.append(section);
     return section;
   }
+  // What a group has learned, a row each ([caption, text]), or its empty state. Returns the function that shows the rows.
+  function facts(group, empty) {
+    const list = el("ul", "ui-list"), none = kit().empty(empty);
+    list.setAttribute("role", "list"); group.append(list, none);
+    return rows => {
+      list.replaceChildren(...rows.map(([caption, help]) => { const li = el("li"); li.append(kit().settingRow(caption, null, {help})); return li; }));
+      list.hidden = !rows.length; none.hidden = !!rows.length;
+    };
+  }
   const headAction = (label, run, title) => kit().button(label, {variant: "quiet", size: "sm", run, title});
   function links(container, items) {
     for (const [caption, action, help] of items) actionRow(container, caption, "Open", () => act(action), {help, name: "Open " + caption});
@@ -811,7 +820,7 @@ globalThis.WafflePrefs = (() => {
   function newProject() { openStartPage({focus: "templates"}); return true; }
 
   // ------------------------------------------------------------------ boot
-  const api = {get, set, on, reset, changed, row, group, links, setting, actionRow, headAction, kit, el, button, act, confirm: (text, o) => WaffleShell.confirm(text, {scope: "app", ...o})};
+  const api = {get, set, on, reset, changed, row, group, links, setting, actionRow, headAction, facts, kit, el, button, act, confirm: (text, o) => WaffleShell.confirm(text, {scope: "app", ...o})};
   load();
   globalThis.WaffleLabs?.bind(api);
   function syncDropPreference() {

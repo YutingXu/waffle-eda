@@ -252,25 +252,25 @@ globalThis.WaffleRouteHabits = (() => {
   }
 
   // ------------------------------------------------------------------ text
-  // One line per learned preference, for Preferences and the suggestion chip.
+  // Each learned preference as [caption, text], and as one line.
   const NONE = ["Nothing learned yet", "Accept suggestions or route by hand and your habits appear here."];
-  function describe(p, unit) {
+  const describe = (p, unit) => p?.routes ? learned(p, unit).map(parts => parts.join(": ")) : [NONE.join(". ")];
+  function learned(p, unit) {
     const len = mm => globalThis.Waffle.units.format(mm, unit);
-    if (!p?.routes) return [NONE.join(". ")];
-    const out = ["Learned from " + p.routes + " route" + (p.routes === 1 ? "" : "s") + (p.updated ? " (last " + p.updated + ")" : "") + "."];
+    const out = [["Learned from " + p.routes + " route" + (p.routes === 1 ? "" : "s") + (p.updated ? " (last " + p.updated + ")" : "") + "."]];
     for (const [cls, c] of Object.entries(p.classes)) {
       const ls = Object.entries(c.layers).sort((a, b) => b[1] - a[1]), t = ls.reduce((s, x) => s + x[1], 0);
       const ws = Object.entries(c.widths).sort((a, b) => b[1] - a[1]);
-      out.push(cls + ": " + c.routes + (c.routes === 1 ? " route" : " routes") + "; layers " + ls.slice(0, 3).map(([l, v]) => l + " " + Math.round(100 * v / (t || 1)) + "%").join(", ") +
-        (ws.length ? "; width " + len(+ws[0][0]) : "") + "; " + (c.routes ? (c.vias / c.routes).toFixed(1) : "0") + " vias per route" + (c.neck.seen ? "; necks down at " + c.neck.necked + "/" + c.neck.seen + (c.neck.seen === 1 ? " small pad" : " small pads") : ""));
+      out.push([cls, c.routes + (c.routes === 1 ? " route" : " routes") + "; layers " + ls.slice(0, 3).map(([l, v]) => l + " " + Math.round(100 * v / (t || 1)) + "%").join(", ") +
+        (ws.length ? "; width " + len(+ws[0][0]) : "") + "; " + (c.routes ? (c.vias / c.routes).toFixed(1) : "0") + " vias per route" + (c.neck.seen ? "; necks down at " + c.neck.necked + "/" + c.neck.seen + (c.neck.seen === 1 ? " small pad" : " small pads") : "")]);
     }
     const dirs = Object.entries(p.dirs).map(([l, d]) => { const t = d.h + d.v + d.d || 1; return l + " " + Math.round(100 * d.h / t) + "% horizontal, " + Math.round(100 * d.v / t) + "% vertical"; });
-    if (dirs.length) out.push("Directions: " + dirs.join("; ") + ".");
+    if (dirs.length) out.push(["Directions", dirs.join("; ") + "."]);
     const cs = p.corners, ct = cs["45"] + cs["90"] + cs.any + cs.arc;
-    if (ct) out.push("Corners: " + Math.round(100 * cs["45"] / ct) + "% 45°, " + Math.round(100 * cs["90"] / ct) + "% 90°, " + Math.round(100 * cs.arc / ct) + "% arcs.");
-    if (p.exit.long + p.exit.short) out.push("Pad exits: " + p.exit.long + " along the long side, " + p.exit.short + " from the short side.");
-    if (p.fanout.out + p.fanout.in) out.push("Fanout vias: " + p.fanout.out + " outward, " + p.fanout.in + " inward.");
-    if (p.spacing.samples) out.push("Spacing: " + len(p.spacing.extra) + " beyond the clearance rule on average.");
+    if (ct) out.push(["Corners", Math.round(100 * cs["45"] / ct) + "% 45°, " + Math.round(100 * cs["90"] / ct) + "% 90°, " + Math.round(100 * cs.arc / ct) + "% arcs."]);
+    if (p.exit.long + p.exit.short) out.push(["Pad exits", p.exit.long + " along the long side, " + p.exit.short + " from the short side."]);
+    if (p.fanout.out + p.fanout.in) out.push(["Fanout vias", p.fanout.out + " outward, " + p.fanout.in + " inward."]);
+    if (p.spacing.samples) out.push(["Spacing", len(p.spacing.extra) + " beyond the clearance rule on average."]);
     return out;
   }
   const exportText = p => JSON.stringify(p, null, 2);
@@ -334,14 +334,9 @@ globalThis.WaffleRouteHabits = (() => {
     const box = api.group(container, "Learned habits", {note: "Stored only in this browser's local storage (" + (scope() === "project" ? "for this project" : "for you, across projects") + "). Never sent anywhere and never saved in the project file unless you export it. Rules always win: habits only choose among routes that pass every design rule.",
       actions: [api.headAction("Export…", exportHabits, "Save the profile as a JSON file (it is not part of the project)."), api.headAction("Import…", importHabits, "Load a profile exported earlier.")]});
     box.dataset.search = "habits learned profile reset export import privacy";
-    const list = d.createElement("ul"); list.className = "ui-list"; list.dataset.layout = "stacked"; list.setAttribute("role", "list");
-    const none = api.kit().empty({title: NONE[0], text: NONE[1]});
-    const fill = () => {
-      const p = load(project), any = !!p?.routes;
-      list.replaceChildren(...(any ? describe(p, project?.units) : []).map(line => { const li = d.createElement("li"); li.textContent = line; return li; }));
-      list.hidden = !any; none.hidden = any;
-    };
-    fill(); box.append(list, none);
+    const show = api.facts(box, {title: NONE[0], text: NONE[1]});
+    const fill = () => { const p = load(project); show(p?.routes ? learned(p, project?.units) : []); };
+    fill();
     api.actionRow(box, "All habits", "Reset habits…", async () => {
       if (!await api.confirm("Everything learned from your routing is forgotten, and suggestions go back to the rule defaults. This cannot be undone.",
         {title: "Reset routing habits?", confirmLabel: "Reset habits", danger: true})) return;
