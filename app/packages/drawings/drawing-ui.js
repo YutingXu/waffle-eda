@@ -716,15 +716,24 @@ globalThis.WaffleDrawingUI = (() => {
     const text = (label, value, set, tag = "input") => { const i = el(tag); i.value = value; i.setAttribute("aria-label", label); i.onchange = () => set(i.value); return i; };
     const listed = (title, list, {add, added, empty = "", row, fields, remove = true, removed}) => {
       const s = section(title), K = globalThis.WaffleUIKit, items = D[list], head = s.querySelector("h3"), heading = el("div", null, "inspect-section-heading"), box = el("div", null, "drawing-fields");
-      head.replaceWith(heading);
+      s.dataset.list = list; head.replaceWith(heading);
       heading.append(head, K.iconButton("plus", add, {size: "sm", run: () => {
         const {op, said} = added(), id = run([op], said)?.at(-1)?.id;
         if (id) { state.chosen[list] = id; refreshInspector(); }
       }}));
       const at = Math.max(0, items.findIndex(x => x.id === state.chosen[list]));
+      // The next row, or at the end the one before, takes the place of a removed one, and the keyboard stays in the list.
+      const removeRow = i => {
+        const held = state.chosen[list];
+        if (held === items[i].id) state.chosen[list] = (items[i + 1] || items[i - 1])?.id;
+        if (!run([{op: "remove", id: items[i].id}], removed)) { state.chosen[list] = held; return; }
+        H.flushChrome?.();
+        const now = panel.querySelector(`[data-list=${list}]`);
+        (now?.querySelector("[role=option][aria-selected=true]") || now?.querySelector("button"))?.focus();
+      };
       const show = i => { state.chosen[list] = items[i]?.id; box.replaceChildren(...items[i] ? fields(items[i], i) : []); };
       const rows = items.map((x, i) => K.row({...row(x, i), selected: i === at,
-        actions: remove ? [K.iconButton("delete", "Remove " + name(list, i).toLowerCase(), {size: "sm", run: () => run([{op: "remove", id: x.id}], removed)})] : []}));
+        actions: remove ? [K.iconButton("delete", "Remove " + name(list, i).toLowerCase(), {size: "sm", run: () => removeRow(i)})] : []}));
       show(at);
       s.append(rows.length ? K.list(rows, {label: title, followFocus: true, onSelect: r => show(rows.indexOf(r))}) : K.empty({text: empty}), box);
     };

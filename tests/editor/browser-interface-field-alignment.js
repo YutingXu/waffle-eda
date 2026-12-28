@@ -291,6 +291,13 @@ async function surfaces(page, sample, profile) {
   await page.keyboard.press("ArrowDown");
   assert.equal(await inspector.getByRole("textbox",{name:"Note 2",exact:true}).inputValue(),await page.evaluate(() => WaffleNavHost.doc().drawing.notes[1].text));
   assert.equal(await inspector.locator("[data-variant=danger]").count(),0);
+  // The row after a removed one takes its place, chosen and with the keyboard; at the end, the one before.
+  const left = await notes.getByRole("option").count();
+  for (const [remove, next] of [[2, 2], [left - 1, left - 2]]) {
+    await click(notes.getByRole("option").nth(remove - 1));
+    await click(inspector.getByRole("button",{name:"Remove note " + remove,exact:true}));
+    await notes.getByRole("option").nth(next - 1).and(page.locator(":focus[aria-selected=true]")).waitFor();
+  }
   await changeDocument(page,"panel");
   await sample("Panel · document summary",inspector,[]);
   await panelCell(page);
