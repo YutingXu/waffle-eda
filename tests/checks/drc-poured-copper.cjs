@@ -362,7 +362,9 @@ test("a blind, buried or back-drilled via of a component has copper only on the 
     for (const layer of layers) if (layer !== but) {
       const on = lands.includes(layer);
       assert.deepEqual(seen(make(own, fields, [], [region("G", [10.2, 8, 14, 12], {layer})])).filter(v => !v.includes("Hole")), on ? [`pourClearance Pour clearance ${layer} 0`, "short  " + layer + " "] : [], `${what}: poured copper on ${layer}`);
-      assert.equal(batch(make(own, fields, [track("t", "G", [[5, 10.3], [15, 10.3]], layer)], [])).some(v => v.type === "clearance"), on, `${what}: a track on ${layer}`);
+      // (where the back-drill took the barrel, the track crosses the bore)
+      const near = batch(make(own, fields, [track("t", "G", [[5, 10.3], [15, 10.3]], layer)], [])).filter(v => v.type === "clearance").map(v => v.what);
+      assert.deepEqual(near, on ? [undefined] : fields.backdrill ? ["Hole clearance"] : [], `${what}: a track on ${layer}`);
     }
     const rings = min => batch(make(own, fields, [], [], [["annularRing", {min}]])).map(v => [v.type, +v.actual.toFixed(3)]);
     if (ring) assert.deepEqual(rings(ring), [], what + ": its ring is no less");

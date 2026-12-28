@@ -320,12 +320,12 @@ test("the canvas asks again whether the copper is current when its text prints s
   const {state} = P, mode = P.live.mode();
   P.live.setMode("manual");U.reset();U.mark(project);
   try {
-    for (const [what, change, answer] of [["the negation preference", () => WaffleSchAppearance.singleNegation(false, true), "stale"], ["a value on a sheet", () => { far.value = "4.75k 1%"; }, "stale"],
-      ["a project parameter", () => { project.parameters = {...project.parameters, Revision: "B27"}; }, "stale"], ["a parameter only the silkscreen shows", () => { project.parameters = {...project.parameters, Note: "B27"}; }, "source"]]) {
+    for (const [what, change, answer] of [["the negation preference", () => WaffleSchAppearance.singleNegation(false, true), "partial"], ["a value on a sheet", () => { far.value = "4.75k 1%"; }, "partial"],
+      ["a project parameter", () => { project.parameters = {...project.parameters, Revision: "B27"}; }, "partial"], ["a parameter only the silkscreen shows", () => { project.parameters = {...project.parameters, Note: "B27"}; }, "source"]]) {
       P.apply(doc, defs, {project});J.record(project);view.invalidate(doc, []);
       assert.equal(shown(), "source", "filled before " + what);
       change();J.record(project);
-      assert.equal(shown(), answer, what);assert.equal(stale(b).length > 0, answer === "stale", what);
+      assert.equal(shown(), answer, what);assert.equal(stale(b).length > 0, answer === "partial", what);
     }
   } finally { P.live.setMode(mode);WaffleSchAppearance.singleNegation(true, true);U.reset(); }
 });

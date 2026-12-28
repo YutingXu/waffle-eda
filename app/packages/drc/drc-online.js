@@ -112,6 +112,9 @@ globalThis.WaffleDRCOnline = (() => {
   // What the openings leave of a region's coverlay (flex-drc.js, check "coverlay") takes every opening, so it is measured
   // again on the whole board after an edit of an object that can open it. A preview keeps what the last check said.
   const coverlayFinding = v => v.type === "flexBuild" && v.check === "coverlay";
+  // Whether an object may have a hole with no copper round it (WaffleResolvedLand.bores).
+  const mayBore = (i, defs, doc) => i.kind === "part" ? !!globalThis.Waffle.placedDefinition(defs, i, doc)?.footprint?.pads?.some(p => WaffleResolvedLand.mayBore(p, i)) :
+    (i.kind === "via" || i.kind === "pad") && WaffleResolvedLand.mayBore(i, null);
   const opensCoverlay = i => !!i && (i.kind === "via" || i.kind === "pad" || i.kind === "part" || i.layer === "Top mask" || i.layer === "Bottom mask" || Number.isFinite(i.maskExpansion));
   function coverlayBoxes(doc, defs, compiled) {
     if (doc.stackup == null || !compiled.byType.flexBuild?.length) return [];
@@ -373,7 +376,7 @@ globalThis.WaffleDRCOnline = (() => {
     }
     return Math.max(gap, .25) + Math.max(.5, maskExpansion);
   }
-  const docOuterFields = doc => [doc.name, doc.parameters, doc.sheet?.params, doc.outline, doc.boardShape, doc.stackup, doc.layerNames, doc.thickness, doc.layers,
+  const docOuterFields = doc => [doc.parameters, doc.sheet?.params, doc.outline, doc.boardShape, doc.stackup, doc.layerNames, doc.thickness, doc.layers,
     doc.origin, doc.rooms, doc.hdi, doc.viaTemplates, doc.timing, doc.netClasses, doc.componentClasses, doc.sourceRules, doc.ruleCheckSelection,
     doc.pcbDrawing?.annotations, doc.pcbDrawing?.letterSets];
   function dependencies(doc, defs, rules, hint) {
@@ -676,10 +679,13 @@ globalThis.WaffleDRCOnline = (() => {
         ? runDrc(doc, defs, rules, compiled, hint?.project, nwTypes, {stackKeys, ...(lazyConn ? {connections: cachedConn || lazyConn} : null), scopes: false}).violations : [];
       const index = indexBoard(doc, bounds), here = id => id == null || !!index.boxes?.has(id);
       const violations = r.violations.concat(later.size ? last.filter(v => later.has(v.type) && here(v.id) && here(v.otherId)) : []);
+      const initialRegions = thermals.state === "current" || thermals.state === "stale" ? regionsBy(doc) : null;
+      const initialDue = new Set();
+      if (thermals.state === "stale" && initialRegions) for (const id of initialRegions.keys()) if (thermals.owners?.[id] !== "poured") initialDue.add(id);
       initState(doc, defs, rules, rulesSig, deps, {
         compiled, reader, ...copperLayers, issues: compiled.measurementIssues.size, ...index, revision: hint?.geometry?.revision, floor: hint?.floor,
         violations, netWide: nw, netIndex, reads: R().outsideReads?.(doc, hint?.project) ?? null, at, print: hint ? outerPrint(doc, hint.project) : null,
-        thermals: {by: thermals, regions: thermals.state === "current" ? regionsBy(doc) : null, due: {polygons: new Set(), nets: new Set()}, state: thermals.state, geometry: deps.geometry, defs: deps.defs, rulesSig},
+        thermals: {by: thermals, regions: initialRegions, due: {polygons: initialDue, nets: new Set()}, state: thermals.state, geometry: deps.geometry, defs: deps.defs, rulesSig},
         capped: new Set([...overCap(r.rules, doc), ...later.keys()]), pairs: pairTracks(doc, compiled),
         content: hint?.library == null ? (({geometry, copper}) => ({geometry, copper}))(hint?.outer != null ? dependencies(doc, defs, rules, null) : deps) : null
       });
@@ -880,12 +886,14 @@ globalThis.WaffleDRCOnline = (() => {
         // The copper's verification state, as rules.js drc reads it before checking any polygon (undefined when it
         // checks none). With nothing due, or while no polygon was checked since the copper was last verified, it is
         // all a pass reads until the copper is verified again (an edit can make it stale).
-        const copperState = () => state.compiled.byType.polygonConnect?.some(r => r.minEntries > 0) && WaffleCopper.regions(doc).some(r => r.polygon != null) && P
-          ? P.inspectCopper(doc, defs, {project: hint?.project}).state : undefined;
-        const unverified = !ids && !!held && held.geometry === deps.geometry && held.defs === deps.defs && held.rulesSig === rulesSig && held.state !== "current";
-        if (ids && !ids.size) by.state = copperState();
-        else if (unverified && (by.state = copperState()) !== "current") { /* nothing shows until the copper is verified */ }
-        else if (ids) {
+        const copperReport = () => state.compiled.byType.polygonConnect?.some(r => r.minEntries > 0) && WaffleCopper.regions(doc).some(r => r.polygon != null) && P
+          ? P.inspectCopper(doc, defs, {project: hint?.project}) : null;
+        const unverified = !ids && !!held && held.geometry === deps.geometry && held.defs === deps.defs && held.rulesSig === rulesSig && held.state !== "current" && held.state !== "stale";
+        if (ids && !ids.size) { const rep = copperReport(); by.state = rep?.state; by.owners = rep?.owners; }
+        else if (unverified) {
+          const rep = copperReport(); by.state = rep?.state; by.owners = rep?.owners;
+          if (by.state === "current" || by.state === "stale") runDrc(doc, defs, rules, state.compiled, hint?.project, ["polygonConnect"], {...geo, netIndex: state.netIndex, thermalsBy: by});
+        } else if (ids) {
           // The polygons due on a board of their own with the objects on their nets (their possible targets,
           // rules.js thermalTargets), in board order; the rules read the whole board (scopeDoc).
           const targets = R().kit.thermalTargets(doc, defs, state.netIndex), items = new Set(), rank = i => state.netIndex.rank.get(i.id) ?? Infinity;
@@ -896,14 +904,21 @@ globalThis.WaffleDRCOnline = (() => {
         // Manual DRC's seed, a whole-board pass) is replaced, by type, not by object.
         const keys = {geometry: deps.geometry, defs: deps.defs, rulesSig}, rest = violations.filter(v => !starved(v));
         if (!ids) state.capped.delete("polygonConnect");
-        if (by.state !== "current") {
+        if (by.state !== "current" && by.state !== "stale") {
           state.thermals = kept ? {...held, ...keys, due: {polygons: ids, nets}, state: by.state} : {by: new Map(), regions: null, due: noneDue(), state: by.state, ...keys};
           return rest;
         }
         const next = kept ? new Map(held.by) : new Map();
         if (ids) for (const id of ids) next.delete(id);
         for (const [id, list] of by) next.set(id, list);
-        state.thermals = {by: next, regions, due: noneDue(), state: by.state, ...keys};
+        const stillDue = new Set();
+        if (by.state === "stale") {
+          const owners = by.owners || {};
+          for (const id of [...next.keys()]) if (owners[id] !== "poured") { next.delete(id); stillDue.add(id); }
+          for (const id of regions.keys()) if (owners[id] !== "poured") stillDue.add(id);
+          if (ids) for (const id of ids) if (owners[id] !== "poured") stillDue.add(id);
+        }
+        state.thermals = {by: next, regions, due: {polygons: stillDue, nets: new Set()}, state: by.state, ...keys};
         return rest.concat([...next.values()].flat());
       };
       // Region Layer Availability reads the copper of the pours, on a board with regions (rigid-flex.js): a refill
@@ -1069,9 +1084,9 @@ globalThis.WaffleDRCOnline = (() => {
         const tp = now();
         if (k && time && time() < 2 * partMs) break;
         const at = around(parts[k], k ? unchanged : dirty), {partIds: part, items} = at;
-        // With the store, Clearance runs here only for what the store does not cover (keep-outs, teardrops, a pair no Clearance rule governs).
-        const skip = !!store && !items.some(i => isKeepout(i) || i.kind === "graphic" && i.teardrop === true || pairNeed && i.kind === "track" && state.compiled.pairOfNet.has(i.net)) &&
-          !(pairNeed && violations.some(v => v.what === R().PAIR_CLEARANCE && (part.has(v.id) || part.has(v.otherId))));
+        // With the store, Clearance runs here only for what the store does not cover (keep-outs, teardrops, copper across a hole, a pair no Clearance rule governs).
+        const skip = !!store && !items.some(i => isKeepout(i) || i.kind === "graphic" && i.teardrop === true || mayBore(i, defs, doc) || pairNeed && i.kind === "track" && state.compiled.pairOfNet.has(i.net)) &&
+          !violations.some(v => (v.type === "clearance" && v.what === "Hole clearance" || pairNeed && v.what === R().PAIR_CLEARANCE) && (part.has(v.id) || part.has(v.otherId)));
         const features = editFeatures(doc, defs, part, id => {
           const o = S.objects?.get?.(id);
           if (o) return [o.was?.item ?? null, o.now?.item ?? null];

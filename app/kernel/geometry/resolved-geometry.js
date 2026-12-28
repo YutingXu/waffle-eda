@@ -377,7 +377,10 @@ globalThis.WaffleResolvedGeometry = (() => {
     // The editor's own definition index for the editor's project: the copper report is then the one
     // online DRC and the live refill read (inspectCopper keeps one per revision and definition index).
     const host = !binding.detached && G.WaffleNavHost?.project?.() === project ? G.WaffleNavHost : null;
-    const inspect = () => module("WafflePolygonPour").inspectCopper(doc, host?.defs?.() ?? defs, {project});
+    const inspect = () => {
+      if (!G.WaffleCopper.provider() && !G.WaffleCopper.isArtwork(doc)) throw Error("The copper geometry verifier is not loaded.");
+      return G.WaffleCopper.inspect(doc, host?.defs?.() ?? defs, {project});
+    };
     const U = G.WaffleJournal, at = !binding.detached && source.pcbDrawing?.pours?.length ? U?.documentVersions?.(doc, project, true) : null;
     if (!at) return Object.assign(geometry, currentCopper(binding.outputRegions ? {state:"current", regions:binding.outputRegions} :
       source.pcbDrawing?.pours?.length ? inspect() : null, binding.detached));
@@ -397,8 +400,10 @@ globalThis.WaffleResolvedGeometry = (() => {
   }
   function currentCopper(report, owned) {
     if (!report || report.state === "none") return {copper: null, copperProblem: null};
-    if (report.state === "current") return {copper: {regions: owned ? report.regions : report.regions.map(pourCopy)}, copperProblem: null};
-    return {copper: null, copperProblem: report.reason || report.state};
+    const current = G.WaffleCopper.currentRegions(report);
+    const copper = current.length ? {regions: owned ? current : current.map(pourCopy)} : null;
+    if (report.state === "current") return {copper, copperProblem: null};
+    return {copper, copperProblem: report.reason || report.state};
   }
   // A row's object, by how the row holds it (hold):
   //   "copy"   a copy made now (a preview's edited object, which a drag goes on changing);

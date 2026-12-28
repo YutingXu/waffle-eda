@@ -767,7 +767,8 @@ globalThis.WaffleConnectivityLive = (() => {
   // The key a short is ordered by in the result's list (connectivity.js shortKey), once per short.
   const shortKeys=new WeakMap();
   const keyOfShort=row=>{let k=shortKeys.get(row);if(k===undefined)shortKeys.set(row,k=shortKey(row));return k;};
-  const sameShort=(a,b)=>a.direct===b.direct&&!a.bridge===!b.bridge&&a.at?.[0]===b.at?.[0]&&a.at?.[1]===b.at?.[1]&&a.fromId===b.fromId&&a.toId===b.toId&&a.fromLabel===b.fromLabel&&a.toLabel===b.toLabel&&
+  const sameSolid=(a,b)=>(a?.length||0)===(b?.length||0)&&(!a||a.every((x,i)=>{const y=b[i];return x.fromId===y.fromId&&x.fromLabel===y.fromLabel&&x.from[0]===y.from[0]&&x.from[1]===y.from[1]&&x.nets.length===y.nets.length&&x.nets.every((n,k)=>n===y.nets[k]);}));
+  const sameShort=(a,b)=>a.direct===b.direct&&!a.bridge===!b.bridge&&!a.poured===!b.poured&&sameSolid(a.solid,b.solid)&&a.at?.[0]===b.at?.[0]&&a.at?.[1]===b.at?.[1]&&a.fromId===b.fromId&&a.toId===b.toId&&a.fromLabel===b.fromLabel&&a.toLabel===b.toLabel&&
     a.island?.[0]===b.island?.[0]&&a.island?.[1]===b.island?.[1]&&
     a.from[0]===b.from[0]&&a.from[1]===b.from[1]&&a.to[0]===b.to[0]&&a.to[1]===b.to[1]&&a.nets.length===b.nets.length&&a.nets.every((n,k)=>n===b.nets[k]);
   // The rows of an island's state now, the rows that are the same as one before kept (was: the rows
@@ -794,18 +795,40 @@ globalThis.WaffleConnectivityLive = (() => {
   // netless), from the contacts in the graph: every contact of the island is there.
   function netlessRuns(ents){
     const seen=new Set(),out=[];
+    let hasPour=false;
+    for(const e of ents)if(e.pour){hasPour=true;break;}
     for(const s of ents){
       if(s.net||seen.has(s))continue;
-      const c={e:s,nets:new Set()},stack=[s];seen.add(s);
+      const c={e:s,nets:new Set()},stack=[s],members=[s];seen.add(s);
       while(stack.length){
         const e=stack.pop();if(order(e,c.e)<0)c.e=e;
         for(const f of e.fs||[])if(f.links)for(const h of f.links){
           const o=h.e;
           if(o===e||throughTie(e,o))continue;
-          if(o.net)c.nets.add(o.net);else if(!seen.has(o)){seen.add(o);stack.push(o);}
+          if(o.net)c.nets.add(o.net);else if(!seen.has(o)){seen.add(o);stack.push(o);if(hasPour)members.push(o);}
         }
       }
-      if(c.nets.size>1)out.push(c);
+      if(c.nets.size<=1)continue;
+      if(hasPour){
+        const subSeen=new Set(),subs=[];let solidAll=false;
+        for(const m of members){
+          if(m.pour||subSeen.has(m))continue;
+          const sn=new Set(),st=[m];let se=m;subSeen.add(m);
+          while(st.length){
+            const e=st.pop();if(order(e,se)<0)se=e;
+            for(const f of e.fs||[])if(f.links)for(const h of f.links){
+              const o=h.e;
+              if(o===e||o.pour||throughTie(e,o))continue;
+              if(o.net)sn.add(o.net);else if(!subSeen.has(o)){subSeen.add(o);st.push(o);}
+            }
+          }
+          if(sn.size===c.nets.size){solidAll=true;break;}
+          if(sn.size>1)subs.push({e:se,nets:[...sn].sort(cmp)});
+        }
+        c.poured=!solidAll;
+        if(!solidAll&&subs.length){subs.sort((a,b)=>order(a.e,b.e));c.solid=subs;}
+      }
+      out.push(c);
     }
     return out;
   }
@@ -1088,10 +1111,19 @@ globalThis.WaffleConnectivityLive = (() => {
   // (copper: the pours' contacts the islands were assembled with, contactRegions: the regions while the pours are
   // current, else none; two readings agree when they are the same list, or both empty)
   const NO_COPPER=Object.freeze([]);
-  const sameCopper=(a,b)=>a===b||!a.length&&!b.length;
-  const readOf=(seq,docv,doc,options,linked,ties,copper)=>seq==null||!docv?null:{copper,seq,floor:docv.floor,pours:docv.pours,library:docv.library,project:docv.project,parameters:docv.parameters,others:docv.others,
+  const sameCopper=(a,b)=>a===b||a.length===b.length&&a.every((r,k)=>r===b[k]);
+  const artworkOf=doc=>{
+    if(!globalThis.WafflePCBPours)return NO_COPPER;
+    const list=WaffleCopper.regions(doc);
+    let out=null;
+    for(let k=0;k<list.length;k++)if(list[k].polygon==null&&!list[k].links?.length&&list[k].data!=null)(out||=[]).push([list[k],k]);
+    return out||NO_COPPER;
+  };
+  const artworkKey=a=>a.map(([r,k])=>[r,k,r.layer,r.net||"",globalThis.WafflePCBPours?.dataKey?.(r)]);
+  const sameArtwork=(a,b)=>a.length===b.length&&a.every((x,i)=>x[0]===b[i][0]&&x[1]===b[i][1]&&x[2]===b[i][2]&&x[3]===b[i][3]&&x[4]===b[i][4]);
+  const readOf=(seq,docv,doc,options,linked,ties,copper,art)=>seq==null||!docv?null:{copper,art,seq,floor:docv.floor,pours:docv.pours,library:docv.library,project:docv.project,parameters:docv.parameters,others:docv.others,
     outer:docv.outer,items:doc.items,length:doc.items.length,options:options?.project??null,rules:options?.rules,linked,ties};
-  const sameRead=(r,seq,docv,doc,options,linked,ties,copper)=>!!r&&!!docv&&sameCopper(r.copper,copper)&&r.seq===seq&&r.floor===docv.floor&&r.pours===docv.pours&&r.library===docv.library&&r.project===docv.project&&
+  const sameRead=(r,seq,docv,doc,options,linked,ties,copper,art)=>!!r&&!!docv&&sameCopper(r.copper,copper)&&sameArtwork(r.art,art)&&r.seq===seq&&r.floor===docv.floor&&r.pours===docv.pours&&r.library===docv.library&&r.project===docv.project&&
     r.parameters===docv.parameters&&r.others===docv.others&&r.outer===docv.outer&&r.items===doc.items&&r.length===doc.items.length&&r.options===(options?.project??null)&&r.rules===options?.rules&&r.linked===linked&&r.ties===ties;
   // A pass; null when it has no answer (the caller takes the full pass). One that met an unrecorded change
   // leaves its graph as a pass cut short does: until the journal names that object, every later pass meets it
@@ -1114,7 +1146,7 @@ globalThis.WaffleConnectivityLive = (() => {
     if(c&&(c.cutouts!==cutouts||c.tieModule!==ties))c=null;
     if(!c){
       if(isView(doc))return null;
-      c={items:new Map(),grid:new Map(),big:new Set(),odd:new Set(),contacts:0,cell:0,air:new Map(),stamp:0,byDef:new Map(),pend:new Set(),hot:[],builder:null,cutouts,tieModule:ties};cache.set(doc,c);
+      c={items:new Map(),artwork:[],artworkKey:NO_COPPER,grid:new Map(),big:new Set(),odd:new Set(),contacts:0,cell:0,air:new Map(),stamp:0,byDef:new Map(),pend:new Set(),hot:[],builder:null,cutouts,tieModule:ties};cache.set(doc,c);
       if(Weak&&doc.id!=null)boards.set(doc.id,new Weak(doc));
     }
     const drop=()=>cache.delete(doc);
@@ -1163,7 +1195,8 @@ globalThis.WaffleConnectivityLive = (() => {
       }
       if(touched&&libraryParts?.size){const named=new Set([...touched,...went||[]]);for(const i of libraryParts)if(!named.has(i))touched.push(i);}
     }
-    const local=!!touched;
+    const artwork=artworkOf(doc),artKey=artwork.length?artworkKey(artwork):NO_COPPER,artSame=sameArtwork(c.artworkKey,artKey);
+    const local=!!touched&&artSame;
     // Pours that join copper change the islands of every net they reach when their state changes
     // (contactRegions): such a board is assembled whole. While the journal counts no change to the
     // pours, nor to anything else outside the objects, the last pass's reading of them stands.
@@ -1183,7 +1216,7 @@ globalThis.WaffleConnectivityLive = (() => {
         if(cutouts){yield NEXT_TASK;if(!current())return;}
         copper=P.contactRegions(doc,defs,options);
       }
-      if(sameRead(c.read,delta.seq,docv,doc,options,linked,ties,copper))return publish(c.result,c.kept,c.last,"same");
+      if(sameRead(c.read,delta.seq,docv,doc,options,linked,ties,copper,artKey))return publish(c.result,c.kept,c.last,"same");
       copper=NO_COPPER;
     }
     // A part's entities depend on its definition too: each definition's copper print gets a small number
@@ -1250,12 +1283,28 @@ globalThis.WaffleConnectivityLive = (() => {
     if(seen){
       for(const [i,r] of c.items)if(!seen.has(i))removed.push([i,r]);
       for(const [i,r] of removed)lose(i,r);
+      if(!artSame){
+        for(const r of c.artwork){
+          for(const f of r.feats){if(f.placed){unlink(c,f);unplace(c,f);}c.odd.delete(f);f.placed=false;}
+          c.pend.delete(r);
+        }
+        c.artwork=[];c.artworkKey=artKey;
+        for(const [reg,idx] of artwork){
+          B.entities.length=0;B.features.length=0;B.excluded=0;B.unassigned=0;
+          B.copper(reg,idx);
+          const r={print:null,def:0,regions,defId:undefined,ents:B.entities.slice(),feats:B.features.map((s,k)=>new Feature(s,k)),shapes:B.features.slice(),item:reg,artwork:true,graph:c,excluded:0,unassigned:0,tie:false};
+          for(const e of r.ents)e.rec=r;
+          for(const f of r.feats)f.e.fs=plus(f.e.fs,f);
+          c.artwork.push(r);c.pend.add(r);
+        }
+      }
+      for(const r of c.artwork)order.push(r);
       c.scanSeq=startSeq;c.scanJournal=journal;c.scanDefs=defs;c.scanDocv=docv;
     }
     if(went)for(const i of went)removed.push([i,c.items.get(i)]);
     // What the last pass kept (kept islands above) serves this one when the journal named the edit and
     // no pour joins copper.
-    const last=c.last,kept=local&&last&&c.kept&&delta.seq!=null&&outer!=null&&c.ties===ties&&removed.length+added.length<=SCOPE_MAX?c.kept:null;
+    const last=c.last,kept=!artwork.length&&local&&last&&c.kept&&delta.seq!=null&&outer!=null&&c.ties===ties&&removed.length+added.length<=SCOPE_MAX?c.kept:null;
     // Every changed object replaced in place: its neighbours before the graph changes.
     const inPlace=pairs.length===removed.length&&pairs.length===added.length;
     const plan=kept&&inPlace&&pairs.length?replacementPlan(pairs):null;
@@ -1277,10 +1326,11 @@ globalThis.WaffleConnectivityLive = (() => {
       c.cell=Math.min(50,Math.max(.25,2*Math.sqrt(area/Math.max(1,count))||1));
     }
     n=0;
+    const allRecs=local?(c.artwork.length?[...c.items.values(),...c.artwork]:c.items.values()):order;
     for(const r of c.pend){
       for(const f of r.feats){
         if(f.placed||c.odd.has(f))continue;
-        candidates+=connect(c,f,++c.stamp,local?c.items.values():order);
+        candidates+=connect(c,f,++c.stamp,allRecs);
         if(++n%chunk===0){yield;if(!current())return;}
       }
       c.pend.delete(r);
@@ -1301,7 +1351,7 @@ globalThis.WaffleConnectivityLive = (() => {
       (c.passes||={whole:0,kept:0,same:0})[how]++;
       for(const r of c.hot)if(!costly(r))r.shapes=null;
       c.hot=[];c.builder=null;
-      c.result=result;c.read=readOf(delta?.seq,docv,doc,options,linked,ties,copper);
+      c.result=result;c.read=readOf(delta?.seq,docv,doc,options,linked,ties,copper,artKey);
       c.kept=keeping;c.last=keeping?base:null;c.ties=ties;c.linked=linked;c.pourVersion=pourVersion;
       c.journal=journal;c.seq=delta?.seq;c.outer=outer;c.defs=defs;c.docItems=doc.items;c.docv=docv;
       c.scanSeq=delta?.seq??null;c.scanJournal=journal;c.scanDefs=defs;c.scanDocv=docv;
@@ -1336,6 +1386,7 @@ globalThis.WaffleConnectivityLive = (() => {
         if(!r)return;
         r.index=n;order.push(r);gather(r);
       }
+      for(let k=0;k<c.artwork.length;k++){const r=c.artwork[k];r.index=list.length+k;order.push(r);gather(r);}
     }
     // Islands: every contact edge but those through a net tie's own copper (net-ties.js: recorded for
     // the ties to answer), then pours that are current join their copper.
@@ -1350,7 +1401,7 @@ globalThis.WaffleConnectivityLive = (() => {
     }
     // (a board whose pours join copper and has no net tie, read with the journal: its contact-only islands are kept
     // and the pours' contacts laid over them at the end, overlay)
-    const based=linked&&!tieCount&&delta?.seq!=null&&outer!=null;
+    const based=!artwork.length&&linked&&!tieCount&&delta?.seq!=null&&outer!=null;
     if(readsPours()&&!based){
       // Cutout boards with retained artwork can need a whole copper signature.
       if(cutouts){yield NEXT_TASK;if(!current())return;}
@@ -1377,7 +1428,7 @@ globalThis.WaffleConnectivityLive = (() => {
     for(let n=0;n<entities.length;n++){
       if(n&&(n&2047)===0){yield;if(!current())return;}
       const e=entities[n];
-      if(!e.net)continue;
+      if(!e.net||e.pour)continue;
       if(e.pin)pinned.add(e.net);
       const r=union.root(n),key=top?.get(r)??r;
       let groups=byNet.get(e.net);if(!groups)byNet.set(e.net,groups=new Map());
@@ -1444,7 +1495,7 @@ globalThis.WaffleConnectivityLive = (() => {
     }
     c.air=air;
     const sourceNotes=(doc.notes||[]).filter(note=>/polygon|pour|plane|region|pad.stack/i.test(note));
-    const keeping=delta?.seq!=null&&outer!=null&&(!linked||based)?keep(roots,shortOf,shorts,{excluded,unassigned,objects:entities.length,features:featureCount},air,nets,tied):null;
+    const keeping=!artwork.length&&delta?.seq!=null&&outer!=null&&(!linked||based)?keep(roots,shortOf,shorts,{excluded,unassigned,objects:entities.length,features:featureCount},air,nets,tied):null;
     // Each net's airwire tree (kept airwires above), made with the islands: the first edit of a net then
     // costs what it changed, not the tree of the whole net (a net whose lands are joined into terminals
     // first is solved whole each time, and copper of one island waits for the edit that splits it).

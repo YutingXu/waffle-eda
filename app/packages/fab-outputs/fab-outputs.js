@@ -454,6 +454,10 @@ globalThis.WaffleFabOutputs = (() => {
     }
     return {t: "stroke", points, width, ...attrs};
   }
+  // The writers need cutouts that lie inside the outline and apart. Where one crosses the outline, or some meet, overlap
+  // or lie inside another, the ink is what none of them covers.
+  const inkAreas = ({outer, holes}) => holes.length ? WaffleGeometryMaterial.profile(outer, holes) : [{outer, holes}];
+  const corners = loop => Array.isArray(loop[0]) ? loop : loop.map(edge => edge.a);
   function regionPlot({outer, holes}, placement, signed = false) {
     const S = globalThis.WaffleBoardShape, C = globalThis.WaffleGeometryCurves;
     const path = loop => loop.map(edge => {
@@ -486,7 +490,7 @@ globalThis.WaffleFabOutputs = (() => {
         for (const stroke of outlineStrokes(ink)) yield {...stroke, polarity};
       } else yield {...trackPlot(feature, item), polarity};
     } else if (ink.kind === "region") {
-      for (const island of ink.islands) yield {...regionPlot(island, null, true), polarity};
+      for (const island of ink.islands) for (const area of inkAreas(island)) yield {...regionPlot(area, null, true), polarity};
     }
   }
   const outputCopper = (project, doc, defs, options) =>
@@ -640,8 +644,8 @@ globalThis.WaffleFabOutputs = (() => {
         if (ink.unsupported) note("Characters missing from the stroke font were plotted as \"?\".", ink.unsupported);
         if (ink.fallback) note(ink.fallback);
         for (const st of ink.strokes) add(layer, {t:"stroke",points:st.points,width:st.width,fn});
-        for (const {outer,holes} of ink.polygons)
-          add(layer, holes.length ? {t:"region",points:outer,holes,fn} : {t:"region",points:outer,fn});
+        for (const polygon of ink.polygons) for (const {outer,holes} of inkAreas(polygon))
+          add(layer, holes.length ? {t:"region",points:corners(outer),holes:holes.map(corners),fn} : {t:"region",points:corners(outer),fn});
         return;
       }
       const attributes = clear ? {polarity:"clear"} : {fn, ...net};
@@ -660,9 +664,8 @@ globalThis.WaffleFabOutputs = (() => {
           const arc = plotArc(placed, C.arcEndAngle(placed));
           add(layer, {t:"stroke", points:s.points.map(place), arc, width:ink.width, ...attributes});
         } else if (kind === "region") {
-          const island = ink.islands[0];
-          const region = analytic ? regionPlot(island, placement) : {t:"region", points:island.outer.map(edge => edge.a)};
-          add(layer, {...region, ...attributes});
+          for (const area of inkAreas(ink.islands[0]))
+            add(layer, {...(analytic ? regionPlot(area, placement, !!clear) : {t:"region", points:area.outer.map(edge => edge.a)}), ...attributes});
         } else if (kind === "outline" && analytic) {
           for (const stroke of outlineStrokes(ink, placement, true)) add(layer, {...stroke, ...attributes});
         } else if (ink.kind === "stroke") {

@@ -633,8 +633,10 @@ globalThis.WaffleImpedance = (() => {
   // Every model here takes its reference planes as solid copper. The note for the board's reference layers (copper
   // keys) that hold a hatched pour, or null. A hatched pour that was poured solid (hatchSkipped) is solid.
   function hatchedReferenceNote(doc, keys) {
-    const solid = new Set((doc ? WaffleCopper.regions(doc) : []).filter(p => p.hatchSkipped).map(p => p.polygon));
-    const on = new Set((doc?.items || []).filter(i => i.kind === "polygon" && i.fillMode === "hatched" && !i.cutout && !i.shelved && !solid.has(i.id)).map(i => i.layer));
+    const regs = doc ? WaffleCopper.regions(doc) : [], evals = doc ? WaffleCopper.evaluated(doc) : new Set();
+    const solid = new Set(regs.filter(p => p.hatchSkipped).map(p => p.polygon));
+    const filled = new Set(regs.filter(p => p.polygon != null).map(p => p.polygon));
+    const on = new Set((doc?.items || []).filter(i => i.kind === "polygon" && i.fillMode === "hatched" && !i.cutout && !i.shelved && !solid.has(i.id) && (!evals.has(i.id) || filled.has(i.id))).map(i => i.layer));
     const hit = [...new Set(keys)].filter(k => on.has(k));
     return hit.length ? "The reference copper on " + hit.join(" and ") + " is hatched. Impedance is calculated for a solid plane, so the real impedance is higher." : null;
   }

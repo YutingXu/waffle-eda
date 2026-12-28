@@ -31,8 +31,8 @@ function board(change) {
   doc.outline = rect(0, 0, 60, 40); doc.name = "I"; project.parameters = {Rev: "I"};
   const via = (id, net, x, y, lands) => ({id, kind: "via", layer: "Multi", net, x, y, diameter: .6, drill: .3, ...(lands && {stackMode: "full", padStack: lands})});
   const text = (id, y, more) => [{id, kind: "label", layer: "Top", x: 20, y, size: 1, net: "", ...more}, track("by-" + id, "Top", "T" + id, [[21, y - 2], [21, y + 2]])];
-  // Its back-drill leaves it a hole on Inner 1, which is measured where a land it keeps is within the drill: that on Inner 2,
-  // when that is a layer of the board. It is drilled after the fill, which would keep clear of it.
+  // Its land on Inner 2 is within the drill, so it has a ring only while that is no layer of the board. Its back-drill leaves
+  // it a hole on Inner 1. It is drilled after the fill, which would keep clear of it.
   const hole = {...via("hole", "A", 10, 10, {"Inner 2": {diameter: .2}}), backdrill: {from: "top", toLayer: "Inner 2", diameter: .5}};
   doc.items = [
     // Its land on Inner 2 is the largest.
@@ -49,12 +49,12 @@ function board(change) {
 const withTrack = ({doc}) => { doc.items.push(structuredClone(far)); };
 // [input, what changes it, the edit, what changes: "pours" findings, "online" findings, or nothing; the board it starts from]
 const CASES = [
-  ["copper layers", "the first track on a layer", withTrack, "pours"],
-  ["copper layers", "the first part with a pad on a layer", ({doc}) => { doc.items.push({id: "new", kind: "part", def: "inner", ref: "R9", x: 52, y: 20, angle: 0, layer: "Top", pinNets: {}}); }, "pours"],
-  ["copper layers", "a pad of the library moved to a layer", ({project, defs}) => { const d = structuredClone(defs.get("outer")); d.footprint.pads[0].layer = "Inner 2"; defs.set("outer", d); project.library[project.library.findIndex(x => x.id === "outer")] = d; }, "pours"],
+  ["copper layers", "the first track on a layer", withTrack, "online"],
+  ["copper layers", "the first part with a pad on a layer", ({doc}) => { doc.items.push({id: "new", kind: "part", def: "inner", ref: "R9", x: 52, y: 20, angle: 0, layer: "Top", pinNets: {}}); }, "online"],
+  ["copper layers", "a pad of the library moved to a layer", ({project, defs}) => { const d = structuredClone(defs.get("outer")); d.footprint.pads[0].layer = "Inner 2"; defs.set("outer", d); project.library[project.library.findIndex(x => x.id === "outer")] = d; }, "online"],
   ["copper layers", "the first copper without a pour on a layer", ({doc}) => { const r = {...structuredClone(doc.pcbDrawing.pours[0]), layer: "Inner 2", polygon: undefined}; doc.pcbDrawing = {...doc.pcbDrawing, pours: [...doc.pcbDrawing.pours, r]}; }, "pours"],
-  ["copper layers", "a stored stack", ({doc, defs}) => { doc.stackup = structuredClone(WaffleStackup.derive({...doc, items: [...doc.items, far]}, defs)); }, "pours"],
-  ["copper layers", "the last track leaves a layer", ({doc}) => { doc.items = doc.items.filter(i => i.id !== "new"); }, "pours", withTrack],
+  ["copper layers", "a stored stack", ({doc, defs}) => { doc.stackup = structuredClone(WaffleStackup.derive({...doc, items: [...doc.items, far]}, defs)); }, "online"],
+  ["copper layers", "the last track leaves a layer", ({doc}) => { doc.items = doc.items.filter(i => i.id !== "new"); }, "online", withTrack],
   ["lettering", "another glyph source", () => WafflePCBText.setGlyphSource(glyphs(1.2)), "online"],
   ["board dependencies", "a parameter of the project", ({project}) => { project.parameters = {Rev: "IIIIIIII"}; }, "online"],
   ["board dependencies", "a layer's name", ({doc}) => { doc.layerNames = {...doc.layerNames, Top: "Face"}; }, null],

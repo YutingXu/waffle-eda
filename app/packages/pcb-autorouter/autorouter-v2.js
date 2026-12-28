@@ -55,7 +55,7 @@ globalThis.WaffleAutorouterV2 = (() => {
     if (!fixed.size) return scope;
     if (scope.nets) { scope.nets = [...scope.nets].filter(n => !fixed.has(n)); return scope; }
     const nets = new Set();
-    try { for (const a of globalThis.WaffleConnectivity.inspect(doc, defs).airwires) if (!fixed.has(a.net)) nets.add(a.net); } catch { /* no connectivity */ }
+    try { for (const a of globalThis.WaffleConnectivity.inspect(doc, defs, undefined, options?.project ? {project: options.project} : undefined).airwires) if (!fixed.has(a.net)) nets.add(a.net); } catch { /* no connectivity */ }
     scope.nets = [...nets];
     return scope;
   }

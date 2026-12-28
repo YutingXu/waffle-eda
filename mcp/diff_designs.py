@@ -198,6 +198,12 @@ def run(runner, before, after, request, timeout=120, memory=4 << 30):
                    for d in data.get("documents", []) for i in d.get("items", [])):
                 modules += (module,)
                 break
+    if "connectivity" in MODULES and any(
+        (b'"polygon"' in side or b'"pours"' in side or b"\\u" in side) and any(
+            bool((d.get("pcbDrawing") or {}).get("pours")) or any(i.get("kind") == "polygon" for i in d.get("items", []))
+            for d in json.loads(side).get("documents", []))
+        for side in (before, after)):
+        modules += ("connectivity",)
     text = runner.call("WaffleDiffReport", modules, request, before, after, timeout=timeout, retry=True, memory=memory)
     return json.loads(text)
 

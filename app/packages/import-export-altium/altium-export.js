@@ -102,6 +102,7 @@ globalThis.WaffleAltiumExport = (() => {
       for (const s of fp?.shapes || []) if (s.net) nets.add(s.net);
     }
     for (const l of copper || []) { if (l.planeNet) nets.add(l.planeNet); if (l.net) nets.add(l.net); }
+    for (const r of WaffleCopper.regions(doc)) if (r.net) nets.add(r.net);
     return nets;
   }
   const listed = list => list.slice(0, 8).join(", ") + (list.length > 8 ? " and " + (list.length - 8) + " more" : "");

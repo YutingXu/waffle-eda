@@ -2934,6 +2934,7 @@ globalThis.WafflePolygonPour=(()=>{
   // mirror) compares the whole rule book as text to learn that its set is the same.
   const rulesHeld=(doc,options)=>{const held=options?.ruleSet;return held&&held.doc===doc&&held.project===options.project&&options.rules==null?held:null;};
   function pourRules(doc,options){
+    if(options?.boardOnly)return doc?.rules??null;
     if(options?.rules!=null)return options.rules;
     const held=rulesHeld(doc,options);
     if(held)return held.set;
@@ -9472,16 +9473,26 @@ globalThis.WafflePolygonPour=(()=>{
       const value=repoured.has(id)?signatures[id]:old[id];
       if(value!=null)next[id]=value;
     }
+    let nextBoard;
+    if(plan.boardSignatures){
+      const oldBoard=drawing?.pourBoardSignatures||{};
+      nextBoard={};
+      for(const id of Object.keys(signatures)){
+        const value=repoured.has(id)?plan.boardSignatures[id]:oldBoard[id];
+        if(value!=null&&value!==next[id])nextBoard[id]=value;
+      }
+      if(!Object.keys(nextBoard).length)nextBoard=undefined;
+    }
     if(!options.detached){noteFailures(doc,result);noteRefills(doc,result,repoured);}
-    WaffleCopper.replace(doc,{pours:all,signatures:next,version:SIGNATURE_VERSION,unverified:result.unverified,stamp:plan.sig||doc.sourcePourSignature,
+    WaffleCopper.replace(doc,{pours:all,signatures:next,boardSignatures:nextBoard,version:SIGNATURE_VERSION,unverified:result.unverified,stamp:plan.sig||doc.sourcePourSignature,
       imported:kept.length?imported:undefined});
     WaffleLayers.signed.made([plan.sig,...[...repoured].map(id=>signatures[id])],doc,defs,copperProject(doc,options));
     if (!options.detached && !options.derived) {
-      const bases = copperBases(doc, next, repoured);
+      const bases = copperBases(doc, next, repoured, nextBoard);
       writeBases(doc, bases);
       globalThis.WaffleJournal?.wrote?.(repourHint(doc, [...bases.keys()]));
     } else {
-      const bases = result.bases = replacedBases(doc, next, repoured);
+      const bases = result.bases = replacedBases(doc, next, repoured, nextBoard);
       // A copy of the board shares its rows with the board: a row whose basis changes is copied first.
       if (options.detached && bases.size) doc.items = doc.items.map(p => bases.has(p.id) ? {...globalThis.WafflePackedBoard.plain(p)} : p);
       writeBases(doc, bases);
@@ -9514,13 +9525,21 @@ globalThis.WafflePolygonPour=(()=>{
     const kept=keptArtwork(doc,defs,options,result.regions,filledBy(doc,options,result));
     const d={...drawing,pours:[...kept,...result.regions]};delete d.importedPourSignature;delete d.sourceFill;delete d.sourceHatchSignature;
     const view={...doc,pcbDrawing:d};
+    const rules=pourRules(doc,options);
     const signatures=basis?yield* regionSignatureSteps(basis,d.pours,chunk):
-      yield* polygonSignatureSteps(view,defs,scopedBoardView(doc,defs,{...options,rules:pourRules(doc,options)}),chunk);
+      yield* polygonSignatureSteps(view,defs,scopedBoardView(doc,defs,{...options,rules}),chunk);
+    let boardSignatures=null;
+    const proj=copperProject(doc,options);
+    if(!options.detached&&proj?.rules!=null&&doc.rules==null&&!options.boardOnly){
+      const keep=keptSigning(doc,defs,proj,null,copperModules(live.host,proj,globalThis.WaffleJournal),"board");
+      boardSignatures=yield* polygonSignatureSteps(view,defs,{boardOnly:true,...(keep?{area:keep.area,keepItemHashes:keep.keepItemHashes}:null)},chunk);
+      keep?.done();
+    }
     // options.boardSig: P.signatureSteps of this board, computed ahead (it reads no pour).
     // (With a measured copper rule it says whether the copper was poured here, so it is made with the new copper.)
-    const ahead=WafflePCBPours.measuredCopper(pourRules(doc,options))?null:options.boardSig;
+    const ahead=WafflePCBPours.measuredCopper(rules)?null:options.boardSig;
     const sig=ahead??(yield* WafflePCBPours.signatureSteps(view,defs,chunk,copperProject(doc,options),false,options.rules));
-    return {result,kept,signatures,sig};
+    return {result,kept,signatures,boardSignatures,sig};
   }
   // A stored contour is authored by a verified import or a committed repour. Bind its
   // exact packed rings and arcs to this polygon and the physical inputs of that fill.
@@ -9561,7 +9580,7 @@ globalThis.WafflePolygonPour=(()=>{
   // of a state seen before, so the copper is not hashed again (its arcs alone are about 10 ms on a large
   // island).
   const basisMemo = new WeakMap(), BASIS_STATES = 4;
-  function copperBases(doc, inputs, ids) {
+  function copperBases(doc, inputs, ids, boardInputs) {
     const parts = new Map();
     for (const id of ids) if (inputs[id]) parts.set(id, []);
     if (!parts.size) return new Map();
@@ -9583,13 +9602,14 @@ globalThis.WafflePolygonPour=(()=>{
         seen.unshift({docId: doc.id, list: list.map((x, k) => k % 6 === 5 ? null : x), contours});
         if (seen.length > BASIS_STATES) seen.pop();
       }
-      out.set(id, {inputs:inputs[id], contours});
+      const board = boardInputs?.[id];
+      out.set(id, board && board !== inputs[id] ? {inputs:inputs[id], contours, board} : {inputs:inputs[id], contours});
     }
     return out;
   }
   // The same for a file. A pour that is not filled keeps the basis an earlier build wrote for the copper and the board of now.
-  function savedBases(doc, inputs, ids) {
-    const bases = copperBases(doc, inputs, ids);
+  function savedBases(doc, inputs, ids, boardInputs) {
+    const bases = copperBases(doc, inputs, ids, boardInputs);
     for (const {id, copperBasis} of earlierPours(doc)) {
       const now = bases.get(id);
       if (now?.contours === copperBasis.contours && basisHolds(copperBasis, now.inputs)) bases.set(id, copperBasis);
@@ -9628,23 +9648,41 @@ globalThis.WafflePolygonPour=(()=>{
   // them can differ from that copper (the import's own, or one solved before a save rounded the board). The pour
   // would read stale behind each refill, without end, so the refill replaces the basis with that of its own copper.
   // The basis of an earlier build goes with any fill.
-  function replacedBases(doc, now, filled) {
+  function replacedBases(doc, now, filled, boardInputs) {
     const named = basisNames(doc, now).filter(p => filled.has(p.id)), before = earlierPours(doc).filter(p => filled.has(p.id));
-    const bases = copperBases(doc, now, [...named, ...before].map(p => p.id));
+    const bases = copperBases(doc, now, [...named, ...before].map(p => p.id), boardInputs);
     for (const p of named) if (!before.includes(p) && bases.get(p.id)?.contours === p.copperBasis.contours) bases.delete(p.id);
     return bases;
   }
-  function storedInputs(doc, now) {
+  function storedInputs(doc, now, boardOnly = false) {
     const drawing = doc.pcbDrawing;
     const stored = storedSignatures(drawing);
     const candidates = basisNames(doc, now);
     const result = {...stored};
     for (const id of Object.keys(stored)) if (signatureHolds(stored[id], now[id])) result[id] = now[id];
-    if (!candidates.length) return result;
-    const bases = copperBases(doc, now, candidates.map(p => p.id));
-    for (const p of candidates) {
-      if (bases.get(p.id)?.contours === p.copperBasis.contours) result[p.id] = now[p.id];
-      else delete result[p.id];
+    if (candidates.length) {
+      const bases = copperBases(doc, now, candidates.map(p => p.id));
+      for (const p of candidates) {
+        if (bases.get(p.id)?.contours === p.copperBasis.contours) result[p.id] = now[p.id];
+        else delete result[p.id];
+      }
+    }
+    if (boardOnly) {
+      const boardStored = drawing?.pourBoardSignatures;
+      if (boardStored && typeof boardStored === "object") {
+        for (const id of Object.keys(boardStored))
+          if (result[id] !== now[id] && signatureHolds(boardStored[id], now[id])) result[id] = now[id];
+      }
+      const boardCandidates = polygonRows(doc).filter(p =>
+        typeof p.copperBasis?.contours === "string" && typeof p.copperBasis?.board === "string" &&
+        signatureHolds(p.copperBasis.board, now[p.id]));
+      if (boardCandidates.length) {
+        const bases = copperBases(doc, now, boardCandidates.map(p => p.id));
+        for (const p of boardCandidates) {
+          if (bases.get(p.id)?.contours === p.copperBasis.contours) result[p.id] = now[p.id];
+          else delete result[p.id];
+        }
+      }
     }
     return result;
   }
@@ -9662,8 +9700,8 @@ globalThis.WafflePolygonPour=(()=>{
   function stale(doc,defs,options){
     return inspectCopper(doc,defs,options).stale.slice();
   }
-  function staleFromSignatures(doc,now){
-    const d=doc.pcbDrawing,stored=storedInputs(doc,now);
+  function staleFromSignatures(doc,now,boardOnly=false){
+    const d=doc.pcbDrawing,stored=storedInputs(doc,now,boardOnly);
     if(!readableVersion(d))return Object.keys(now);
     const owners=WaffleCopper.unverified(d),unverified=owners?.length?new Set(owners):null;
     return Object.keys(now).filter(id=>stored[id]!==now[id]||unverified?.has(id));
@@ -9728,6 +9766,7 @@ globalThis.WafflePolygonPour=(()=>{
   const ruleLoads=new Map(),ruleLoadFailures=new Set();
   const NO_REGIONS="The board's regions have their own layer stacks, and the rigid-flex module that reads them is not loaded.";
   function copperProject(doc,options){
+    if(options?.boardOnly)return undefined;
     const G=globalThis,H=live.host,active=H?.doc?.()===doc?H.project?.():G.WaffleNavHost?.project?.();
     return options?.project??G.WaffleSignals?.projectOf?.(doc)??(active?.documents?.includes(doc)?active:undefined);
   }
@@ -9844,7 +9883,7 @@ globalThis.WafflePolygonPour=(()=>{
     // Not the assembly version (it counts part edits, which are item changes), and the board's other
     // fields less its meander records (which tracks a tuning pattern owns: the copper is in the items).
     const key=versions.map((v,k)=>k===mine?[v.floor,v.outer-v.meanders,v.library,v.project,v.parameters].join(":"):v.items+":"+v.outer).join("|");
-    const by=(pageSigning||=[new WeakMap(),new WeakMap()])[+old];let st=by.get(doc);
+    const by=(pageSigning||=[new WeakMap(),new WeakMap(),new WeakMap()])[old==="board"?2:+old];let st=by.get(doc);
     if(!st||st.defs!==defs||st.project!==project||st.rules!==rules||st.key!==key||
         st.environment.length!==environment.length||!environment.every((v,k)=>v===st.environment[k])){
       st={defs,project,rules,key,environment:environment.slice(),seq:null,table:scopeTable(),basis:new Map(),footprints:new Map(),rows:null,stats:{passes:0,narrowed:0,stood:0,signed:0}};
@@ -9893,7 +9932,7 @@ globalThis.WafflePolygonPour=(()=>{
     const lengthModule=environment?.length-1;
     const sameEnvironment=environment&&m?.environment&&environment.every((v,k)=>k===lengthModule||v===m.environment[k]);
     // Everything the report reads but the board's objects, then the objects.
-    const sameBoard=sameEnvironment&&sameVersion&&m.doc===doc&&m.drawing===d&&m.pours===pours&&m.sigs===d?.pourSignatures&&
+    const sameBoard=sameEnvironment&&sameVersion&&m.doc===doc&&m.drawing===d&&m.pours===pours&&m.sigs===d?.pourSignatures&&m.boardSigs===d?.pourBoardSignatures&&
       m.unverified===unverified&&m.stamp===doc.sourcePourSignature&&m.sourceFill===d?.sourceFill&&
       m.importedStamp===d?.importedPourSignature&&m.hatchStamp===d?.sourceHatchSignature&&m.items===doc.items&&m.rules===rules&&equalDefs(m.defs,defs);
     let sameInputs=sameBoard&&m.seq===version?.seq&&m.n===doc.items.length;
@@ -9952,11 +9991,12 @@ globalThis.WafflePolygonPour=(()=>{
         let all;
         if(fromLive)all=c.all;
         else{
+          const boardOnly=!project&&options.rules==null&&doc.rules==null;
           const keep=environment&&version?keptSigning(doc,defs,project,rules,environment):null;
           const signing={...context,...(check?{keepBasis:b=>{check.basis=b;}}:null),...(keep?{area:keep.area,keepItemHashes:keep.keepItemHashes}:null),
             // (The first look at copper of an earlier build keeps nothing: most of it holds.)
             ...(keep&&m?{earlier:keptSigning5(doc,defs,project)}:null)};
-          all=staleFromSignatures(doc,polygonSignatures(doc,defs,signing));
+          all=staleFromSignatures(doc,polygonSignatures(doc,defs,signing),boardOnly);
           keep?.done();
         }
         const eligible=eligibleStale(doc,all,evaluated);
@@ -9976,7 +10016,7 @@ globalThis.WafflePolygonPour=(()=>{
     Object.freeze(report);
     const held=report.verified.length&&!H?.drag?.()?.before?earlierPours(doc).filter(p=>owners[p.id]==="poured"):[];
     if(held.length){if(!seenCurrent.has(doc))seenCurrent.set(doc,new Set());for(const p of held)seenCurrent.get(doc).add(evidenceOf(p.copperBasis));}
-    if(environment&&report.reason!=="project-members"&&(source||evaluated.size||imported))stateMemo.set(doc,{doc,rev,drawing:d,pours,sigs:d?.pourSignatures,unverified,stamp:doc.sourcePourSignature,
+    if(environment&&report.reason!=="project-members"&&(source||evaluated.size||imported))stateMemo.set(doc,{doc,rev,drawing:d,pours,sigs:d?.pourSignatures,boardSigs:d?.pourBoardSignatures,unverified,stamp:doc.sourcePourSignature,
       sourceFill:d?.sourceFill,importedStamp:d?.importedPourSignature,hatchStamp:d?.sourceHatchSignature,
       items:doc.items,n:doc.items.length,rules,defs,report,environment,outer,seq:version?.seq,pourVersion:version?.pours});
     // A board that came with its copper and is not stale: remembered by its content (staleStands).
@@ -10019,7 +10059,7 @@ globalThis.WafflePolygonPour=(()=>{
     const context=options?.rules!==undefined?{project:options.project,rules:options.rules}:
       options?.project?{project:options.project}:undefined;
     const report=inspectCopper(doc,defs,context);
-    return report.state==="current"?report.regions:[];
+    return WaffleCopper.currentRegions(report);
   }
   // A new pour from a drawn outline, poured at once with every pour it
   // affects: the placement and its copper are one edit (call inside edit()).
@@ -10161,6 +10201,7 @@ globalThis.WafflePolygonPour=(()=>{
       if(!globalThis.WafflePCBPours?.matchesSignature?.(doc,defs,copperProject(doc,options),options.rules,publication))return false;
       doc.pcbDrawing.sourceFill=true;
       delete doc.pcbDrawing.pourSignatures;
+      delete doc.pcbDrawing.pourBoardSignatures;
       delete doc.pcbDrawing.pourSignatureVersion;
     }
     const changed=adoptStored(doc,defs,options,repair,source==="legacy",publication);
@@ -10208,6 +10249,11 @@ globalThis.WafflePolygonPour=(()=>{
     for(const id of ids)if(sigs[id]!=null)next[id]=sigs[id];
     WaffleLayers.signed.made([...ids].map(id=>sigs[id]),doc,defs,copperProject(doc,options));
     d.pourSignatures=next;d.pourSignatureVersion=SIGNATURE_VERSION;
+    if(copperProject(doc,options)?.rules!=null&&doc.rules==null){
+      const boardSigs=polygonSignatures(doc,defs,{boardOnly:true}),nextBoard={...(d.pourBoardSignatures||{})};
+      for(const id of ids)if(boardSigs[id]!=null&&boardSigs[id]!==next[id])nextBoard[id]=boardSigs[id];
+      if(Object.keys(nextBoard).length)d.pourBoardSignatures=nextBoard;
+    }
     if(publication)publication.signatures=sigs;
     return true;
   }
@@ -10236,6 +10282,11 @@ globalThis.WafflePolygonPour=(()=>{
       for(const id of keep)if(signatures[id]!=null)next[id]=signatures[id];
       WaffleLayers.signed.made(keep.map(id=>signatures[id]),doc,defs,project);
       drawing.pourSignatures=next;drawing.pourSignatureVersion=SIGNATURE_VERSION;
+      if(project?.rules!=null&&doc.rules==null){
+        const boardSigs=polygonSignatures(doc,defs,{boardOnly:true}),nextBoard={...(drawing.pourBoardSignatures||{})};
+        for(const id of keep)if(boardSigs[id]!=null&&boardSigs[id]!==next[id])nextBoard[id]=boardSigs[id];
+        if(Object.keys(nextBoard).length)drawing.pourBoardSignatures=nextBoard;
+      }
       if(boardHeld&&doc.sourcePourSignature===boardStamp)doc.sourcePourSignature=WafflePCBPours.signature(doc,defs,project);
       if(importHeld&&drawing.importedPourSignature===importStamp)drawing.importedPourSignature=WafflePCBPours.artworkSignature(doc,defs,project);
     }
@@ -10948,7 +10999,7 @@ globalThis.WafflePolygonPour=(()=>{
         const start=now();
         publishLiveCopper(H,doc,()=>{
           noteFailures(doc,r);noteRefills(doc,r,new Set(r.ids));
-          WaffleCopper.replace(doc,{pours:r.hasPours?regions:null,signatures:r.drawing.pourSignatures,version:r.drawing.pourSignatureVersion,
+          WaffleCopper.replace(doc,{pours:r.hasPours?regions:null,signatures:r.drawing.pourSignatures,boardSignatures:r.drawing.pourBoardSignatures,version:r.drawing.pourSignatureVersion,
             imported:r.drawing.importedPourSignature,unverified:r.unverified,stamp:r.stamp});
           const bases=new Map(r.bases);writeBases(doc,bases);
           WaffleLayers.signed.made([r.stamp,...r.ids.map(id=>r.drawing.pourSignatures?.[id])],doc,defs,project);
@@ -11166,7 +11217,9 @@ globalThis.WafflePolygonPour=(()=>{
     const kept=inspectCopper(doc,defs,{},"stale"),report=kept===true?null:kept||inspectCopper(doc,defs);
     if(report?.reason==="source-adoption")return "source";
     const s=!report?"stale":report.state==="current"?"source":report.state==="none"?"none":"stale";
-    return s==="stale"&&liveMode()==="live"&&live.host?.doc?.()===doc&&!refillFault(doc)?"source":s;
+    if(s!=="stale")return s;
+    if(liveMode()==="live"&&live.host?.doc?.()===doc&&!refillFault(doc))return "source";
+    return (report?WaffleCopper.currentRegions(report).length:!doc?.pcbDrawing?.sourceFill&&WaffleCopper.regions(doc).some(r=>r.polygon==null))?"partial":"stale";
   }
   // A cold view can explicitly request preparation. Keep the initial graph
   // back until source links have been indexed, without adopting in a read.
@@ -11865,7 +11918,19 @@ globalThis.WafflePolygonPour=(()=>{
   // The pours the canvas paints: the stored regions plus a patch region per pour with tiles
   // shown. Stored regions of a patched pour are clipped out of its patch (pcb-pours.js paint).
   // What the canvas paints: displayTiles, through the Repour All progress display (pour-anim.js) when loaded.
-  function displayPours(doc){const l=displayTiles(doc),A=globalThis.WafflePourAnim;return A?.display?A.display(doc,l):l;}
+  function displayPours(doc,defs){
+    const l=displayTiles(doc),A=globalThis.WafflePourAnim;
+    const shown=A?.display?A.display(doc,l):l;
+    if(!defs||!shown.length||A?.active?.(doc))return shown;
+    if(liveMode()==="live"&&live.host&&live.host.doc?.()===doc&&!(live.failed&&live.failed.doc===doc)&&!doc?.pcbDrawing?.sourceFill)return shown;
+    const report=inspectCopper(doc,defs);
+    if(report.state==="current"||report.reason==="source-adoption")return shown;
+    const currentList=WaffleCopper.currentRegions(report);
+    if(shown===report.regions)return currentList;
+    const current=new Set(currentList);
+    if(current.size===shown.length&&shown.every(r=>current.has(r)))return shown;
+    return shown.filter(r=>r.patch||current.has(r));
+  }
   function displayTiles(doc){
     const pours=WaffleCopper.regions(doc);
     if(!tiles.patches.size||tiles.hold||!currentTilePreview(doc))return pours;
@@ -11912,8 +11977,8 @@ globalThis.WafflePolygonPour=(()=>{
     globalThis.WafflePCBPours.setDisplaySlot?.({paint:paintPatch,version:tileView,damage:tileViewDamage});
     globalThis.WafflePCBPours.setSourceScopeProvider?.({
       needsScopeTrace,
-      canVerify:()=>!!globalThis.WaffleDesignQuery,
-      canRun:()=>!!globalThis.WaffleRules?.kit,
+      canVerify:()=>!!globalThis.WafflePolygonPour&&!!globalThis.WaffleDesignQuery,
+      canRun:()=>!!globalThis.WafflePolygonPour&&!!globalThis.WaffleRules?.kit,
       sourceInputsSteps:(doc,defs,rules,project,chunk)=>polygonSignatureSteps(doc,defs,{rules,project,sourceInputs:true,signatureVersion:5},chunk),
     });
   }
@@ -12352,6 +12417,12 @@ globalThis.WafflePolygonPour=(()=>{
     let best="",most=0;for(const [n,c] of pads)if(c>most){best=n;most=c;}
     return best;
   }
+
+  WaffleCopper.provide({
+    inspect:(...a)=>(globalThis.WafflePolygonPour?.inspectCopper??inspectCopper)(...a),
+    signatures:(...a)=>(globalThis.WafflePolygonPour?.polygonSignatures??polygonSignatures)(...a),
+    savedBases,adoptSource:adoptSourceCopper,showsFields,letterText,
+  });
 
   return Object.freeze({DEFAULTS,COPPER,PLANE_ID,partFp,boxOf,planesFull,make,validate,planeLayer,planeSource,planeOnLayer,settings,outline:outlineOf,failures,refills,regionsWarning,pour,copperBefore,repourAll,repourParallel,pourDependencies,repour,repourHint,apply,stale,current,state,inspectCopper,copperModules,ownerState,contactRegions,place,affected,checkOrder,stateOf,displayState,verifying,queryPending,queryReady,outputCopper,settle,onFill,
     tiles:Object.freeze({engine:(core)=>PourTiles(core||CORE,offsetRing),spec:tileSpec,pack:packJob,build:(doc,defs,o={})=>{const g=tileBuildSteps(doc,defs,o);let r=g.next();while(!r.done)r=g.next();return r.value;},
