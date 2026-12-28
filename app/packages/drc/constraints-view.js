@@ -54,12 +54,12 @@ globalThis.WaffleConstraintsView = (() => {
     const find = WaffleUI.searchField(search, {cls: "cm-find", type: true});
     tools.append(find, failing, colsBtn, tplBtn, runBtn, el("span", null, "ui-toolbar-spacer"), csvBtn);
     const disposeQF = globalThis.WaffleLazy?.queryFilter?.(search, {domain: "nets", project, doc: board, onReady: () => repaint(), onAccept: () => { state.query = search.value; repaint(); }});
-    const body = el("div", null, "ui-sheet-body ui-dialog-body"), wrap = el("div", null, "ui-sheet-wrap"); wrap.tabIndex = 0;
+    const body = el("div", null, "ui-sheet-body ui-dialog-body"), wrap = el("div", null, "ui-sheet-wrap"); wrap.tabIndex = 0; wrap.setAttribute("role", "tabpanel");
     const table = el("table", null, "ui-sheet-grid"), colgroup = el("colgroup"), thead = el("thead"), tbody = el("tbody");
     const none = el("div"); // in place of the rows: what is missing and what makes it, or what hides it
     table.append(colgroup, thead, tbody); wrap.append(table, none);
     const side = el("div", null, "cm-side"); side.hidden = true;
-    const matrix = el("div", null, "ui-sheet-wrap cm-matrix"); matrix.hidden = true;
+    const matrix = el("div", null, "ui-sheet-wrap cm-matrix"); matrix.hidden = true; matrix.setAttribute("role", "tabpanel");
     body.append(wrap, matrix, side);
     // The footer: the sheet's summary, then the last message (an export, an edit, an error).
     const status = WaffleUI.statusLine(""), statusText = status.querySelector(".ui-status-text");
@@ -262,10 +262,12 @@ globalThis.WaffleConstraintsView = (() => {
       if (matrixTab()) { wrap.hidden = true; matrix.hidden = false; paintMatrix(); paintSummary(); return; }
       wrap.hidden = false; matrix.hidden = true;
       cols = visibleCols(); K.keepFocus(thead, paintHead);
-      try { rows = sortedRows(); } catch (e) { rows = []; say(e.message, true); }
-      grid.refresh(rows); paintNone(); paintSummary(); background();
+      let failed = false;
+      try { rows = sortedRows(); } catch (e) { rows = []; failed = true; say(e.message, true); }
+      grid.refresh(rows); paintNone(failed); paintSummary(); background();
     }
-    // An empty tab says what goes there; an empty result says what hides the rows and shows them again.
+    // An empty tab says what goes there; an empty result says what hides the rows and shows them again. (Rows that could
+    // not be read are neither: the footer says why.)
     const MAKE = {
       signals: ["No signals yet", "A signal carries one or more nets from end to end.", "Open Signals panel", "signals-panel"],
       classes: ["No net classes yet", "Tag nets in the Signals panel to give them the same rules.", "Open Signals panel", "signals-panel"],
@@ -274,21 +276,26 @@ globalThis.WaffleConstraintsView = (() => {
       groups: ["No matched groups yet", "A Matched Lengths rule makes a group of the nets it covers.", "Design rules…", "rules"],
       xsignals: ["No xSignals yet", "An xSignal is a path between two pins, through any series parts.", "xSignals…", "xsignal-wizard"]
     };
-    function paintNone() {
+    function paintNone(failed) {
       const made = getModel().rows(state.tab).length, p = per(state.tab), [title, text, label, action] = MAKE[state.tab] || ["No nets yet", "Nets appear here once pins are connected."];
       table.hidden = !made;
-      if (rows.length) return none.replaceChildren();
+      if (rows.length || failed) {
+        const held = none.contains(none.ownerDocument.activeElement);
+        none.replaceChildren();
+        if (held) wrap.focus({preventScroll: true});
+        return;
+      }
       const all = () => { state.failing = false; failing.setAttribute("aria-pressed", "false"); state.query = search.value = ""; p.filters = {}; repaint(); };
       const onlyFailing = state.failing && !state.query.trim() && !Object.keys(p.filters).length;
-      none.replaceChildren(made ? K.empty({text: onlyFailing ? "No row fails a constraint." : "No row matches the filter.", actions: [button("Show all rows", all)]})
-        : K.empty({title, text, actions: host && action && (board() || action !== "xsignal-wizard") ? [button(label, () => host.act(action))] : []}));
+      K.keepFocus(none, () => none.replaceChildren(made ? K.empty({text: onlyFailing ? "No row fails a constraint." : "No row matches the filter.", actions: [button("Show all rows", all)]})
+        : K.empty({title, text, actions: host && action && (board() || action !== "xsignal-wizard") ? [button(label, () => host.act(action))] : []})));
     }
     const clearCellSel = () => { state.cell = state.cellAnchor = state.range = null; };
     function switchTab(k) {
       state.tab = k; state.sel.clear(); state.anchor = null; clearCellSel(); closeEditor();
       for (const b of tabs.children) {
         const selected = b.dataset.tab === k;
-        if (selected) WaffleUI.labelBy(b, table);
+        if (selected) WaffleUI.labelBy(b, table, wrap, matrix);
         b.setAttribute("aria-selected", String(selected));
         b.tabIndex = selected ? 0 : -1;
       }
