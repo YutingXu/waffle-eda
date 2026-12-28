@@ -32,15 +32,16 @@ globalThis.WaffleAssemblyRows = (() => {
   // ------------------------------------------------------------------ fields
   // 1: any value, looked at by CHECK. [shape]: a list of these. {"*": shape}: any names. docs/format-2.md has the same list.
   const bought = {comment: 1, footprint: 1, mpn: 1, manufacturer: 1}, own = {format: 1, type: 1, name: 1, info: 1}, revision = {id: 1, root: 1, letter: 1};
-  const harness = {name: 1, parts: [{id: 1, ...bought, quantity: 1}]}, want = [{"*": {contact: 1, pad: 1, role: 1, net: 1}}], stock = {comment: 1, mpn: 1, manufacturer: 1};
+  const harness = {name: 1, length: 1, parts: [{id: 1, ...bought, quantity: 1}]}, want = [{"*": {contact: 1, pad: 1, role: 1, net: 1}}], stock = {comment: 1, mpn: 1, manufacturer: 1};
+  const poseShape = {datum: 1, on: {instance: 1, contact: 1}, at: 1, turn: 1}, bodyShape = {shape: 1, size: 1};
   const chosen = shape => ({installed: 1, choices: {"*": {installed: 1, ...shape}}});
   const SHAPE = {
-    source: {...own, project: {id: 1, path: 1}, pcb: 1, revision},
-    instance: {...own, source: 1, variant: 1, pose: {datum: 1, on: {instance: 1, contact: 1}, at: 1, turn: 1}, ...chosen({variant: 1, source: 1})},
-    mate: {...own, from: 1, to: 1, pins: [{from: 1, to: 1, via: 1}], harness, ...chosen({harness})},
-    cable: {...own, kind: 1, ways: 1, pitch: 1, ends: [{id: 1, along: 1, face: 1, stripe: 1, clamp: 1, part: stock}], supply: 1, ribbon: {...stock, thickness: 1, radius: 1}, bought: stock, tolerance: 1, note: 1},
+    source: {...own, project: {id: 1, path: 1}, pcb: 1, revision, supply: 1, bought: stock},
+    instance: {...own, source: 1, variant: 1, empty: 1, pose: poseShape, ...chosen({variant: 1, source: 1, empty: 1})},
+    mate: {...own, from: 1, to: 1, pins: [{from: 1, to: 1, via: 1}], partIsBoard: 1, harness, ...chosen({harness})},
+    cable: {...own, kind: 1, ways: 1, pitch: 1, ends: [{id: 1, along: 1, face: 1, stripe: 1, clamp: 1, part: stock}], wires: [{"*": 1}], supply: 1, ribbon: {...stock, thickness: 1, radius: 1}, bought: stock, tolerance: 1, note: 1},
     run: {...own, cable: 1, plugs: [{id: 1, on: 1, turned: 1, behind: 1, contacts: 1}], want, ...chosen({cable: 1, want})},
-    part: {...own, quantity: 1, part: bought, ...chosen({quantity: 1, part: bought})},
+    part: {...own, quantity: 1, part: bought, on: 1, pose: poseShape, thickness: 1, body: bodyShape, ...chosen({quantity: 1, part: bought, on: 1, pose: poseShape, thickness: 1, body: bodyShape})},
     clearance: {...own, gap: 1, severity: 1},
     interface: {format: 1, name: 1, info: 1, pcb: 1, project: 1, contacts: [{id: 1, name: 1, role: 1, required: 1, ownerId: 1, terminal: 1, land: 1}],
       connectors: [{part: 1, kind: 1, states: 1, seen: {footprint: 1, mpn: 1, pads: 1}, source: 1}]},
@@ -56,32 +57,90 @@ globalThis.WaffleAssemblyRows = (() => {
   // ------------------------------------------------------------------ checks
   // Each returns what is wrong with a row, or null.
   const triple = v => Array.isArray(v) && v.length === 3 && v.every(Number.isFinite);
+  const nonZero = v => triple(v) && Math.hypot(v[0], v[1], v[2]) > 1e-6;
+  const pos = v => typeof v === "number" && Number.isFinite(v) && v > 0 && v <= LIMIT.quantity;
+  const nonNeg = v => typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= LIMIT.quantity;
   const side = v => Array.isArray(v) && v.length === 2 && v.every(id => UUID.test(id));
   const unique = list => new Set(list.map(v => v?.id)).size === list.length;
+  const unknownWord = (v, list) => typeof v === "string" && !!v && !list.includes(v);
   const buys = p => plain(p) && Object.keys(bought).every(k => optional(p[k], LIMIT.path)), many = n => Number.isInteger(n) && n > 0 && n <= LIMIT.quantity;
+  const stocks = p => plain(p) && Object.keys(stock).every(k => optional(p[k], LIMIT.path));
   const pose = p => plain(p) && (p.datum === null || text(p.datum)) && (p.on === null || UUID.test(p.on?.instance) && text(p.on.contact)) && triple(p.at) && triple(p.turn);
+  const emptyList = e => Array.isArray(e) && e.length <= LIMIT.interfaces && new Set(e).size === e.length && e.every(v => text(v));
   const contacts = (r, test) => Array.isArray(r.contacts) && r.contacts.length <= LIMIT.contacts && unique(r.contacts) && r.contacts.every(c => text(c?.id) && text(c.name) && test(c));
+  const OPENS_KEYS = new Set(["at", "dir", "ref"]), PLAY_KEYS = new Set(["nearer", "farther", "beside", "bend"]);
+  function jointCheck(states) {
+    if (!Array.isArray(states) || states.length !== 3) return "has a damaged joint statement";
+    const [opens, at, play] = states;
+    if (opens !== null) {
+      if (!plain(opens)) return "has a damaged joint opening";
+      if (Object.keys(opens).some(k => !OPENS_KEYS.has(k))) return "newer";
+      if (!triple(opens.at) || !nonZero(opens.dir) || opens.ref !== undefined && !nonZero(opens.ref)) return "has a damaged joint opening";
+    }
+    if (at !== null && !(typeof at === "number" && Number.isFinite(at) && Math.abs(at) <= LIMIT.quantity)) return "has a damaged joint distance";
+    if (play !== null) {
+      if (!plain(play)) return "has a damaged joint play";
+      if (Object.keys(play).some(k => !PLAY_KEYS.has(k))) return "newer";
+      if (!["nearer", "farther", "beside"].every(k => play[k] === undefined || nonNeg(play[k])) || play.bend !== undefined && !(nonNeg(play.bend) && play.bend <= 180))
+        return "has a damaged joint play";
+    }
+    return null;
+  }
+  function bodyCheck(b) {
+    if (!plain(b)) return "has a damaged body";
+    if (unknownWord(b.shape, ["box", "cylinder"])) return "newer";
+    if (b.shape === "box") return Array.isArray(b.size) && b.size.length === 3 && b.size.every(pos) ? null : "has a damaged body";
+    if (b.shape === "cylinder") return Array.isArray(b.size) && (b.size.length === 2 || b.size.length === 3) && b.size.every(pos) ? null : "has a damaged body";
+    return "has a damaged body";
+  }
   const CHECK = {
-    source: r => !text(r.name) ? "has no name" : !text(r.project?.id) || !optional(r.project.path, LIMIT.path) || r.pcb !== null && !text(r.pcb) ? "does not name a project and a board" :
-      r.revision !== "working" && !(text(r.revision?.id) && /^[0-9a-f]{32}$/.test(r.revision.root) && optional(r.revision.letter)) ? "does not name a revision" : null,
+    source: r => {
+      if (unknownWord(r.supply, ["bought", "none"])) return "newer";
+      if (!text(r.name)) return "has no name";
+      if (!text(r.project?.id) || !optional(r.project.path, LIMIT.path) || r.pcb !== null && !text(r.pcb)) return "does not name a project and a board";
+      if (r.revision !== "working" && !(text(r.revision?.id) && /^[0-9a-f]{32}$/.test(r.revision.root) && optional(r.revision.letter))) return "does not name a revision";
+      if (r.supply !== undefined && !["bought", "none"].includes(r.supply)) return "has an unknown supply";
+      return r.bought !== undefined && !stocks(r.bought) ? "has a damaged bought part" : null;
+    },
     instance: r => !text(r.name) ? "has no name" : !UUID.test(r.source) ? "does not name its board" : r.variant !== null && !text(r.variant) ? "does not name its variant" :
+      r.empty !== undefined && !emptyList(r.empty) ? "has a damaged list of empty connectors" :
       r.pose !== undefined && !pose(r.pose) ? "has a damaged position" : null,
     mate: r => {
+      if (unknownWord(r.partIsBoard, ["from", "to"])) return "newer";
       if (!text(r.name)) return "has no name";
       if (!side(r.from) || !side(r.to)) return "does not name two connectors";
+      if (r.from[0] === r.to[0]) return "connects a board to itself, which is not supported";
       if (!Array.isArray(r.pins) || r.pins.length > LIMIT.contacts || !r.pins.every(p => text(p?.from) && text(p.to))) return "has a damaged list of pins";
+      if (r.partIsBoard !== undefined && !["from", "to"].includes(r.partIsBoard)) return "has an unknown mounted-board mark";
+      if (r.partIsBoard !== undefined && r.harness !== undefined) return "is a harness, so a part on it cannot be the other board";
       const parts = r.harness === undefined ? [] : r.harness?.parts;
-      if (!Array.isArray(parts) || r.harness && !text(r.harness.name) || parts.length > LIMIT.contacts || !unique(parts) || !parts.every(p => text(p?.id) && buys(p) && many(p.quantity))) return "has a damaged harness";
+      if (!Array.isArray(parts) || r.harness && !text(r.harness.name) || r.harness?.length !== undefined && !pos(r.harness.length) || parts.length > LIMIT.contacts || !unique(parts) || !parts.every(p => text(p?.id) && buys(p) && many(p.quantity))) return "has a damaged harness";
       if (r.harness === undefined && (r.installed !== undefined || r.choices !== undefined)) return "joins two boards that touch, so it cannot be left out by itself";
       return r.pins.every(p => p.via === undefined || parts.some(q => q.id === p.via)) ? null : "names a harness part that is not in its list";
     },
-    part: r => !text(r.name) ? "has no name" : !many(r.quantity) ? "does not say how many" : buys(r.part) ? null : "does not say what is bought",
+    part: r => {
+      if (!text(r.name)) return "has no name";
+      if (!many(r.quantity)) return "does not say how many";
+      if (!buys(r.part)) return "does not say what is bought";
+      if (r.on !== undefined && !UUID.test(r.on)) return "does not name its connection";
+      if (r.pose !== undefined && !pose(r.pose)) return "has a damaged position";
+      if (r.thickness !== undefined && !pos(r.thickness)) return "has a damaged thickness";
+      return r.body !== undefined ? bodyCheck(r.body) : null;
+    },
     clearance: r => !text(r.name) ? "has no name" :
       !(typeof r.gap === "number" && Number.isFinite(r.gap) && r.gap >= 0 && r.gap <= LIMIT.quantity) ? "does not state a clearance distance" :
       !SEVERITIES.has(r.severity) ? "has an unknown severity" : null,
-    interface: r => !text(r.name) ? "has no name" : r.on !== undefined ? !side(r.on) ? "does not name the connector that it publishes" : contacts(r, c => text(c.of)) ? null : "has a damaged list of contacts" :
-      !text(r.pcb) || r.project !== undefined && !text(r.project) ? "does not name its board" :
-        contacts(r, c => optional(c.role) && text(c.ownerId) && (c.terminal === undefined || typeof c.terminal === "string" && c.terminal.length <= LIMIT.name)) ? null : "has a damaged list of contacts",
+    interface: r => {
+      if (!text(r.name)) return "has no name";
+      if (r.on !== undefined) return !side(r.on) ? "does not name the connector that it publishes" : contacts(r, c => text(c.of)) ? null : "has a damaged list of contacts";
+      if (!text(r.pcb) || r.project !== undefined && !text(r.project)) return "does not name its board";
+      if (!contacts(r, c => optional(c.role) && text(c.ownerId) && (c.terminal === undefined || typeof c.terminal === "string" && c.terminal.length <= LIMIT.name))) return "has a damaged list of contacts";
+      if (r.connectors !== undefined) {
+        if (!Array.isArray(r.connectors)) return "has a damaged list of connectors";
+        for (const c of r.connectors) if (plain(c) && c.kind === "joint") { const bad = jointCheck(c.states); if (bad) return bad; }
+      }
+      return null;
+    },
     ...Cable.CHECK
   };
   // The row as a variant of its project has it (null: the base design): what the variant chose is written over it. A choice counts as it
@@ -145,12 +204,13 @@ globalThis.WaffleAssemblyRows = (() => {
 
   // Who uses a row, in the row itself or in what a variant chose: [{row, variant: null | id}]. variants: only the choices of these
   // (an iterable of IDs), as those of a variant that is gone count for nothing. The one place that knows which row names which.
-  function users({instances, mates, runs, interfaces}, id, variants) {
+  function users({instances, mates, runs, parts, interfaces}, id, variants) {
     const out = [], live = variants && new Set(variants), say = (row, variant = null) => out.push({row, variant});
     const each = (row, names) => { if (names(row)) say(row); for (const [v, c] of Object.entries(row.choices ?? {})) if ((!live || live.has(v)) && names(c)) say(row, v); };
     for (const row of instances.values()) { each(row, r => r.source === id); if (row.pose?.on?.instance === id) say(row); }
     for (const row of runs.values()) { each(row, r => r.cable === id); if (row.plugs.some(p => p.on.includes(id))) say(row); }
     for (const row of mates.values()) if (row.from.includes(id) || row.to.includes(id)) say(row);
+    for (const row of (parts ? parts.values() : [])) each(row, r => r.on === id || r.pose?.on?.instance === id);
     for (const row of interfaces.values()) if (row.on?.includes(id)) say(row);
     return out;
   }
@@ -159,6 +219,6 @@ globalThis.WaffleAssemblyRows = (() => {
     const live = new Set(variants);
     return [rows.instances, rows.mates, rows.runs, rows.parts].flatMap(m => [...m.values()]).filter(r => Object.keys(r.choices ?? {}).some(v => !live.has(v)));
   }
-  return Object.freeze({ROW, FACE, LIMIT, UUID, SEVERITIES, plain, text, order, read, settled, users, strays, flats, clearanceId, clearance});
+  return Object.freeze({ROW, FACE, LIMIT, UUID, SEVERITIES, plain, text, order, read, settled, users, strays, flats, clearanceId, clearance, jointCheck});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAssemblyRows;

@@ -39,17 +39,27 @@ globalThis.WaffleAssemblyCable = (() => {
   const objects = v => Array.isArray(v) && v.every(plain), distinct = list => new Set(list.map(v => v.id)).size === list.length;
   const CHECK = {
     cable(r) {
-      if (unknownWord(r.kind, ["ribbon", "ffc"]) || unknownWord(r.supply, ["parts", "drawing", "ready"])) return "newer";
+      if (unknownWord(r.kind, ["ribbon", "ffc", "table"]) || unknownWord(r.supply, ["parts", "drawing", "ready"])) return "newer";
       if (objects(r.ends) && r.ends.some(e => unknownWord(e.face, ["front", "back"]) || unknownWord(e.stripe, ["first", "last"]))) return "newer";
       if (!text(r.name)) return "has no name";
-      if (!["ribbon", "ffc"].includes(r.kind) || !["parts", "drawing", "ready"].includes(r.supply)) return "does not say what kind of cable it is";
-      const ribbon = r.kind === "ribbon";
-      if (!Number.isInteger(r.ways) || r.ways > LIMIT.ways || r.ways < (ribbon ? 6 : 2) || ribbon && r.ways % 2)
-        return ribbon ? "needs an even number of ways from 6 to " + LIMIT.ways + ". With 2 or 4 ways the pads do not show which side of the connector is the long one" : "needs 2 to " + LIMIT.ways + " ways";
-      if (!positive(r.pitch) || r.pitch > 100) return "has no pitch";
-      if (!objects(r.ends) || r.ends.length < 2 || r.ends.length > (ribbon ? LIMIT.ends : 2) || !distinct(r.ends)) return ribbon ? "needs 2 to " + LIMIT.ends + " sockets" : "needs two ends";
-      if (!r.ends.every(e => id(e.id) && maybe(e.along, v => Number.isFinite(v) && Math.abs(v) <= 1e6) && maybe(e.face, v => typeof v === "string") && maybe(e.stripe, v => typeof v === "string") && maybe(e.clamp, flag) && maybe(e.part, v => bought(v)))) return "has a damaged end";
-      if (!ribbon && r.ends.some(e => e.stripe || e.clamp)) return "is an FFC, which has no sockets with a contact 1 or a clamp";
+      if (!["ribbon", "ffc", "table"].includes(r.kind) || !["parts", "drawing", "ready"].includes(r.supply)) return "does not say what kind of cable it is";
+      const ribbon = r.kind === "ribbon", table = r.kind === "table";
+      if (table) {
+        if (!objects(r.ends) || r.ends.length < 2 || r.ends.length > LIMIT.ends || !distinct(r.ends)) return "needs 2 to " + LIMIT.ends + " ends";
+        if (!r.ends.every(e => id(e.id) && maybe(e.along, v => Number.isFinite(v) && Math.abs(v) <= 1e6) && maybe(e.face, v => typeof v === "string") && maybe(e.stripe, v => typeof v === "string") && maybe(e.clamp, flag) && maybe(e.part, v => bought(v)))) return "has a damaged end";
+        const endIds = new Set(r.ends.map(e => e.id));
+        if (!Array.isArray(r.wires) || r.wires.length < 1 || r.wires.length > LIMIT.ways || !r.wires.every(w => plain(w) && Object.keys(w).length >= 2 && Object.entries(w).every(([k, v]) => endIds.has(k) && text(v)))) return "has a damaged wire table";
+        if (!maybe(r.ways, v => Number.isInteger(v) && v >= 1 && v <= LIMIT.ways)) return "has a damaged way count";
+        if (!maybe(r.pitch, v => positive(v) && v <= 100)) return "has a damaged pitch";
+      } else {
+        if (r.wires !== undefined) return "only a table cable has a wire list";
+        if (!Number.isInteger(r.ways) || r.ways > LIMIT.ways || r.ways < (ribbon ? 6 : 2) || ribbon && r.ways % 2)
+          return ribbon ? "needs an even number of ways from 6 to " + LIMIT.ways + ". With 2 or 4 ways the pads do not show which side of the connector is the long one" : "needs 2 to " + LIMIT.ways + " ways";
+        if (!positive(r.pitch) || r.pitch > 100) return "has no pitch";
+        if (!objects(r.ends) || r.ends.length < 2 || r.ends.length > (ribbon ? LIMIT.ends : 2) || !distinct(r.ends)) return ribbon ? "needs 2 to " + LIMIT.ends + " sockets" : "needs two ends";
+        if (!r.ends.every(e => id(e.id) && maybe(e.along, v => Number.isFinite(v) && Math.abs(v) <= 1e6) && maybe(e.face, v => typeof v === "string") && maybe(e.stripe, v => typeof v === "string") && maybe(e.clamp, flag) && maybe(e.part, v => bought(v)))) return "has a damaged end";
+        if (!ribbon && r.ends.some(e => e.stripe || e.clamp)) return "is an FFC, which has no sockets with a contact 1 or a clamp";
+      }
       if (plain(r.ribbon) && positive(r.ribbon.radius) && r.ribbon.radius <= thickOf(r) / 2) return "has a least bend radius of " + r.ribbon.radius + " mm. It is measured to the middle of the cable, so it must be more than half the thickness, " + thickOf(r) / 2 + " mm";
       return maybe(r.ribbon, v => bought(v, "thickness", "radius")) && maybe(r.bought, v => bought(v)) && maybe(r.info, plain) && maybe(r.note, v => typeof v === "string" && v.length <= LIMIT.note) &&
         maybe(r.tolerance, t => Array.isArray(t) && t.length === 2 && t.every(v => Number.isFinite(v) && v >= 0)) ? null : "has a damaged description";
@@ -59,6 +69,7 @@ globalThis.WaffleAssemblyCable = (() => {
       if (!text(r.name)) return "has no name";
       if (!id(r.cable)) return "does not name its cable";
       if (!objects(r.plugs) || r.plugs.length > LIMIT.ends || !distinct(r.plugs) || !r.plugs.every(p => id(p.id) && Array.isArray(p.on) && p.on.length === 2 && p.on.every(id) && maybe(p.turned, flag) && maybe(p.behind, flag) && maybe(p.contacts, v => typeof v === "string"))) return "has a damaged plug";
+      if (r.plugs.length >= 2 && new Set(r.plugs.map(p => p.on[0])).size === 1) return "connects a board to itself, which is not supported";
       const accepted = v => plain(v) && typeof v.net === "string" && (text(v.contact) || v.contact === undefined && text(v.pad)) && maybe(v.role, t => typeof t === "string");
       return maybe(r.info, plain) && maybe(r.want, w => Array.isArray(w) && w.length > 0 && w.length <= LIMIT.ways && w.every(x => plain(x) && Object.keys(x).length > 0 && Object.entries(x).every(([k, v]) => id(k) && accepted(v)))) ? null : "has a damaged accepted wiring";
     }
@@ -196,6 +207,12 @@ globalThis.WaffleAssemblyCable = (() => {
   //        as(face): {slots, frame} if that face of the cable were there}
   function install(view, run) {
     const cable = view.cables.get(run.cable), ends = inOrder(cable.ends);
+    if (cable.kind === "table") {
+      return {run, cable, table: true, plugs: ends.map(end => {
+        const plug = run.plugs.find(p => p.id === end.id);
+        return {id: end.id, end, plug, ends: Array(cable.wires.length).fill(null), ...(plug ? {instance: plug.on[0], interface: plug.on[1], reason: "table"} : {reason: "free"})};
+      })};
+    }
     return {run, cable, plugs: ends.map((end, at) => {
       const plug = run.plugs.find(p => p.id === end.id), out = {id: end.id, end, plug, ends: Array(cable.ways).fill(null)};
       return plug ? Object.assign(out, plugIn(view, cable, end, plug, at === ends.length - 1)) : Object.assign(out, {reason: "free"});
@@ -346,6 +363,11 @@ globalThis.WaffleAssemblyCable = (() => {
     for (const run of view.runs.values()) {
       if (!view.cables.has(run.cable)) continue; // The row that is missing or cannot be read is told as such.
       const made = install(view, run), {plugs} = made, nameOf = p => (view.instances.get(p.instance)?.name ?? "A removed board") + " " + (p.ref || p.face?.name || "connector"), ends = p => [{instance: p.instance, interface: p.interface, ...(p.part && {object: p.part, ref: p.ref})}];
+      if (made.table) {
+        t.notChecked?.push(run.name + ": table cable wiring is not checked yet.");
+        out.cables.push({run: run.id, cable: made.cable.id, wiring: tokenOf(made), judged: {state: "unjudged", by: null}, plugs: plugs.map(p => ({end: p.id, state: p.reason ?? "table", ...(p.instance && {instance: p.instance, interface: p.interface}), stated: false}))});
+        continue;
+      }
       for (const p of plugs) {
         if (p.reason === "free") { t.say("cable-plug", "Hint", [run.id, p.id, "free"], run.name + ": an end of " + made.cable.name + " is plugged nowhere.", [], {reason: "free", meta: {run: run.id, end: p.id}}); continue; }
         if (p.part) t.add(holds, JSON.stringify([p.instance, p.part, !!p.plug.behind]), () => ({p, name: nameOf(p), by: [], rows: []})).by.push(run.name);
@@ -509,6 +531,7 @@ globalThis.WaffleAssemblyCable = (() => {
       const next = plugs ? plugs.map((p, k) => { const end = p.id ?? ends[k].id, base = was.find(x => x.id === end); return plugRow({...(base && keep(base, "turned", "behind", "contacts")), ...p}, end); }) : was;
       if (moved && !plugs) draft.note("The ends of " + before.name + " and " + row.name + " were matched by their order.");
       for (const p of next) onBoard(draft, p.on);
+      if (next.length >= 2 && new Set(next.map(p => p.on[0])).size === 1) fail("A cable cannot connect a board to itself. Splitting one board file into separate pieces is not supported.");
       const renamed = moved ? model.want?.map(w => Object.fromEntries(Object.entries(w).flatMap(([end, v]) => { const to = at({id: end}); return to ? [[to, v]] : []; }))).filter(w => Object.keys(w).length) : model?.want;
       const want = renamed?.length ? carried(draft, {want: renamed, plugs: was}, next) : undefined;
       if (model?.want && !want?.length) draft.note("The accepted wiring of " + model.name + " does not fit these connectors, so it was dropped. Look at the wires and accept them again.");
@@ -534,24 +557,35 @@ globalThis.WaffleAssemblyCable = (() => {
     },
     // What a person says about a connector that no drawing tells. on: [instance, interface] of this product, kept in the product; or
     // pcb and part of a board of this very project, kept with its interface and frozen with its revisions.
-    set_connector(draft, {on, pcb, part, kind, entry, contacts, first, source}) {
+    set_connector(draft, {on, pcb, part, kind, entry, contacts, first, opens, at, play, source}) {
       const view = draft.view(), own = on === undefined, row = own ? null : onBoard(draft, on), product = !own && view.places.get(on[0]);
       if (product?.product) fail(row.name + " is a product. What its connectors are is said in " + product.title + ".");
       const chosen = own ? null : view.selected.get(on[0]) || fail("The board of " + row.name + " cannot be read.");
       const board = own ? draft.own(pcb) : chosen.contacts, where = own ? null : view.sources.get(row.source), face = own ? null : view.faces.get(row.source).mine.get(on[1]) || fail(row.name + " has no interface " + on[1] + ".");
-      const owner = part ?? face?.contacts[0]?.ownerId, about = owner && board.part(owner), type = kind ?? (contacts === undefined || contacts === null ? "ribbon" : "ffc");
-      if (!about) fail("Name a component with pads.");
+      const type = kind ?? (opens !== undefined || at !== undefined || play !== undefined ? "joint" : contacts === undefined || contacts === null ? "ribbon" : "ffc");
+      const owner = part ?? face?.contacts[0]?.ownerId ?? (type === "joint" ? face?.connectors?.find(c => c.kind === "joint")?.part : undefined);
+      const about = owner && board.part(owner);
+      if (!about) fail("Name a component" + (type === "joint" ? " on the board." : " with pads."));
       const faces = [...draft.rows.interfaces.values()].filter(f => own ? f.project === undefined && f.pcb === pcb : f.project === where.project.id && f.pcb === where.pcb), said = f => (f.connectors || []).filter(readable);
-      const home = faces.find(f => said(f).some(s => s.part === owner)) ?? faces.find(f => f.contacts.some(c => c.ownerId === owner)), seen = seenOf(about), mine = s => s.part === owner && s.kind === type;
-      if (own && !home) fail("Publish the contacts of " + about.ref + " first.");
-      const old = home && said(home).find(s => mine(s) && canon(s.seen) === canon(seen)), was = old?.states ?? [null, null, null], states = [entry, contacts, first].map((v, i) => v === undefined ? was[i] : v);
-      if (![null, ...ENTRIES].includes(states[0]) || ![null, ...SIDES, "both"].includes(states[1])) fail("entry is up, left or right. contacts is board, away, left, right or both.");
-      if (states[2] !== null && !about.pads.some(([number]) => number === states[2])) fail(about.ref + " has no pad " + states[2] + ".");
-      if (type === "ribbon" && states[1] !== null) fail("contacts is a word for FFC connectors.");
+      const home = faces.find(f => said(f).some(s => s.part === owner)) ?? faces.find(f => f.contacts.some(c => c.ownerId === owner)) ?? (own && type === "joint" && face ? faces.find(f => f.id === face.id) : null);
+      const seen = seenOf(about), mine = s => s.part === owner && s.kind === type;
+      if (own && !home && type !== "joint") fail("Publish the contacts of " + about.ref + " first.");
+      const old = home && said(home).find(s => mine(s) && canon(s.seen) === canon(seen)), was = old?.states ?? [null, null, null];
+      let states;
+      if (type === "joint") {
+        states = [opens, at, play].map((v, i) => v === undefined ? was[i] : v);
+        const bad = G.WaffleAssemblyRows.jointCheck(states);
+        if (bad) fail("Joint statement " + (bad === "newer" ? "has an unknown field." : bad + "."));
+      } else {
+        states = [entry, contacts, first].map((v, i) => v === undefined ? was[i] : v);
+        if (![null, ...ENTRIES].includes(states[0]) || ![null, ...SIDES, "both"].includes(states[1])) fail("entry is up, left or right. contacts is board, away, left, right or both.");
+        if (states[2] !== null && !about.pads.some(([number]) => number === states[2])) fail(about.ref + " has no pad " + states[2] + ".");
+        if (type === "ribbon" && states[1] !== null) fail("contacts is a word for FFC connectors.");
+      }
       // The others stay while an installed board still has the part they were said for, or when that cannot be seen.
       const users = own ? null : [...view.instances.values()].filter(i => { const s = view.sources.get(i.source); return s?.project.id === where.project.id && s.pcb === where.pcb; }).map(i => view.selected.get(i.id)?.contacts.part(owner)), needed = users && !users.includes(undefined) && new Set(users.filter(Boolean).map(p => canon(seenOf(p))));
       const statement = {part: owner, kind: type, states, seen, ...((source ?? old?.source) && {source: source ?? old.source})}, rest = (home?.connectors || []).filter(s => s !== old && !(readable(s) && mine(s) && needed && !needed.has(canon(s.seen))));
-      draft.put("interface", {...(home ?? {name: about.ref + " connector", pcb: where?.pcb, project: where?.project.id, contacts: []}), connectors: [...rest, statement]}, home?.id);
+      draft.put("interface", {...(home ?? {name: about.ref + " connector", pcb: own ? pcb : where?.pcb, ...(own ? {} : {project: where?.project.id}), contacts: []}), connectors: [...rest, statement]}, home?.id);
       return "describe " + about.ref;
     },
     // Keeps the present wiring of a run as the one that is wanted. wiring: the token of the report it was seen in.
@@ -567,7 +601,13 @@ globalThis.WaffleAssemblyCable = (() => {
     }
   };
   function newCable(draft, {kind, ways, pitch, ends, supply, name, ...rest}, plugs) {
-    if (!["ribbon", "ffc"].includes(kind)) fail("Say what the cable is: ribbon or ffc.");
+    if (!["ribbon", "ffc", "table"].includes(kind)) fail("Say what the cable is: ribbon, ffc or table.");
+    if (kind === "table") {
+      const row = {type: "cable", name: name ?? "Cable", kind, ...(ways !== undefined && {ways}), ...(pitch !== undefined && {pitch}), supply: supply ?? "ready",
+        ends: (ends ?? plugs.map(() => ({}))).map(endRow), ...rest}, id = draft.put("assembly", row);
+      draft.rows.cables.set(id, {...row, id});
+      return id;
+    }
     let read = null;
     if (ways === undefined || pitch === undefined) {
       const at = onBoard(draft, plugs[0].on) && draft.view().connector(plugs[0].on), owner = at?.face.contacts[0]?.ownerId;
@@ -605,6 +645,6 @@ globalThis.WaffleAssemblyCable = (() => {
     return out;
   }
 
-  return Object.freeze({LIMIT, CHECK, MAP, DEPTH, thickOf, assumedAt, inOrder, orphans, readable, seenOf, install, report, trimmed, EDITS, propose});
+  return Object.freeze({LIMIT, CHECK, MAP, DEPTH, thickOf, assumedAt, inOrder, orphans, readable, seenOf, statementFor, install, report, trimmed, EDITS, propose});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAssemblyCable;

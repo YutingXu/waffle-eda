@@ -46,13 +46,14 @@ globalThis.WaffleAssemblyFindings = (() => {
     {kind: "boards-collide", title: "Component Clearance", waivable: true, stopsRelease: false},
     {kind: "boards-close", title: "Component Clearance", waivable: true, stopsRelease: false},
     {kind: "pose-unresolved", title: "Board positions", waivable: true, stopsRelease: false},
+    {kind: "mounting-hole", title: "Mounting holes", waivable: true, stopsRelease: false},
     {kind: "fit-unchecked", title: "Clearance not fully checked", waivable: true, stopsRelease: false}
   ].map(c => Object.freeze({...c, id: "assembly." + c.kind})));
 
   const BY_KIND = new Map(CHECKS.map(c => [c.kind, c]));
-  const FIT_FINDING_REASONS = new Set(["size", "estimate", "flexible"]);
+  const FIT_FINDING_REASONS = new Set(["size", "estimate", "flexible", "height"]);
   const SPACE_CHECKS = Object.freeze(["assembly.boards-close", "assembly.boards-collide", "assembly.contact-apart",
-    "assembly.pose-unresolved", "assembly.cable-length", "assembly.cable-route", "assembly.fit-unchecked"]);
+    "assembly.pose-unresolved", "assembly.mounting-hole", "assembly.cable-length", "assembly.cable-route", "assembly.fit-unchecked"]);
   const SEV = {Fatal: "fatal", Error: "error", Warning: "warning", Hint: "hint", fatal: "fatal", error: "error", warning: "warning", hint: "hint"};
 
   // Strictly assembly.* rows — never interface.* alone (child boards publish interfaces without being products).
@@ -103,16 +104,18 @@ globalThis.WaffleAssemblyFindings = (() => {
     },
     "contact-apart"(raw, m, ends) {
       const off = Number.isFinite(raw.values?.[0]) ? round(raw.values[0], 4) : null;
-      const height = Number.isFinite(raw.values?.[1]) ? round(raw.values[1], 2) : null;
+      const height = raw.reason !== "far" && raw.reason !== "near" && Number.isFinite(raw.values?.[1]) ? round(raw.values[1], 2) : null;
+      const measure = raw.measure ?? (raw.reason === "beside" && off !== null ? {actual: off, required: 0, limit: "max", unit: "mm"} : null);
       return {
         places: [rowAnchor(m.mate), ...endAnchors(ends)],
-        measure: raw.reason === "beside" && off !== null ? {actual: off, required: 0, limit: "max", unit: "mm"} : null,
-        meaning: canon({reason: raw.reason ?? null, height, ends: ends.map(e => [e.net ?? "", e.role ?? "", e.side ?? ""]), childRoots: m.childRoots ?? null})
+        measure,
+        meaning: canon({reason: raw.reason ?? null, height, count: m.count ?? null, ends: ends.map(e => [e.net ?? "", e.role ?? "", e.side ?? ""]), childRoots: m.childRoots ?? null})
       };
     },
     "contact-open": (raw, m, ends) => ({
-      places: [rowAnchor(m.mate || m.run), ...endAnchors(ends)],
-      meaning: canon({reason: raw.reason ?? null, ends: m.states ?? ends.map(e => ({net: e.net ?? "", role: e.role ?? "", fitted: e.fitted !== false, covered: !!e.covered}))})
+      places: [rowAnchor(m.mate || m.run), ...(m.instance ? [instAnchor(m.instance, m.face || raw.kind)] : []), ...endAnchors(ends)],
+      meaning: canon({reason: raw.reason ?? null, ...(m.partnered !== undefined ? {partnered: m.partnered, total: m.total, open: m.open ?? []} : {}),
+        ends: m.states ?? ends.map(e => ({net: e.net ?? "", role: e.role ?? "", fitted: e.fitted !== false, covered: !!e.covered}))})
     }),
     "contact-twice": (raw, m, ends) => ({
       places: [...(m.rows || []).map(rowAnchor), ...endAnchors(ends)],
@@ -189,9 +192,13 @@ globalThis.WaffleAssemblyFindings = (() => {
       places: (m.instances || ends.map(e => e.instance)).map(p => instAnchor(p)),
       meaning: canon({reason: raw.reason ?? null, instances: [...(m.instances || ends.map(e => e.instance))].sort(order)})
     }),
-    "fit-unchecked": (raw, m) => ({
-      places: [rowAnchor(m.source)],
-      meaning: canon({reason: raw.reason ?? null, root: m.root ?? null, refs: [...(m.refs || [])].sort(order)})
+    "mounting-hole": (raw, m, ends) => ({
+      places: (m.instances || ends.map(e => e.instance)).map(p => instAnchor(p, "mounting-hole")),
+      meaning: canon({unmatched: m.unmatched ?? null, total: m.total ?? null, holes: m.holes ?? []})
+    }),
+    "fit-unchecked": (raw, m, ends) => ({
+      places: raw.reason === "height" ? [rowAnchor(m.mate), ...(m.instances || []).map(p => instAnchor(p, "height")), ...endAnchors(ends)] : [rowAnchor(m.source)],
+      meaning: canon(raw.reason === "height" ? {reason: "height", mate: m.mate ?? null, parts: m.parts ?? []} : {reason: raw.reason ?? null, root: m.root ?? null, refs: [...(m.refs || [])].sort(order)})
     })
   };
 
@@ -281,7 +288,7 @@ globalThis.WaffleAssemblyFindings = (() => {
     const S = G.WaffleAssembly, Fit = G.WaffleAssemblyFit;
     if (!S) return null;
     const view = S.open(project, children, {variant}), r = S.report(project, children, {variant}, view);
-    const raw = [...r.findings], diagnostics = [], notes = [], notChecked = [];
+    const raw = [...r.findings], diagnostics = [], notes = [...(r.notChecked || [])], notChecked = [...(r.notChecked || [])];
     let clearance = null;
     if (wantSpace && wantsSpace(checks)) {
       const hasPose = [...view.instances.values()].some(i => i.pose) || [...view.modules.values()].some(m => m.pose);

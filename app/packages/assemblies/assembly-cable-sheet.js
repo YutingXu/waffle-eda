@@ -22,10 +22,13 @@ globalThis.WaffleCableSheet = (() => {
   }
   const contactsOf = ends => ends.some(e => !e.face) ? "contact sides not known" : ends[0].face === ends[1].face ? "contacts on the same side" : "contacts on opposite sides";
   function describe(cable) {
-    const ends = Cable.inOrder(cable.ends), length = lengthOf(ends), long = length === null ? "length not known" : cable.kind === "ffc" ? mm(length) : cable.supply === "parts" ? "cut " + mm(cutOf(cable)) : mm(length) + " between the outer sockets";
+    const ends = Cable.inOrder(cable.ends), length = lengthOf(ends);
+    if (cable.kind === "table") return "Cable, " + count(cable.wires?.length ?? cable.ways ?? 0, "wire") + ", " + (length === null ? "length not known" : mm(length));
+    const long = length === null ? "length not known" : cable.kind === "ffc" ? mm(length) : cable.supply === "parts" ? "cut " + mm(cutOf(cable)) : mm(length) + " between the outer sockets";
     return cable.kind === "ribbon" ? "Flat ribbon, " + count(cable.ways, "way") + ", " + long : "FFC, " + count(cable.ways, "way") + ", " + cable.pitch + " mm, " + contactsOf(ends) + ", " + long;
   }
   function lacks({kind, ends}) {
+    if (kind === "table") return lengthOf(ends) === null ? ["the length"] : [];
     return [...(lengthOf(ends) === null ? ["the length"] : []), ...(ends.some(e => !e.face) ? [kind === "ribbon" ? "the face of a socket" : "the side of the contacts"] : []), ...(kind === "ribbon" && ends.some(e => !e.stripe) ? ["where contact 1 of a socket is"] : [])];
   }
   // Contact 1 of a socket in the picture, seen from the front with conductor 1 at the top: its two rows stand side by side along the cable.

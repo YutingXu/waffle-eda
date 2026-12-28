@@ -83,6 +83,7 @@ const envOf = (project, children) => ({project: () => project, mutable: () => pr
     "boards-collide": {kind: "boards-collide", severity: "Error", depth: 0.4, values: [0.4], key: '["boards-collide","' + instA + '","' + instB + '"]', text: "Collide.", ends: [{instance: instA, part: "board"}, {instance: instB, part: "board"}], meta: {bodies: [["r1", [0, 0, 0, 1, 1, 1]], ["r2", [0, 0, 0, 1, 1, 1]]]}},
     "boards-close": {kind: "boards-close", severity: "Warning", distance: 0.4, gap: 1, values: [0.4, 1], key: '["boards-close","' + instA + '","' + instB + '"]', text: "Close.", ends: [{instance: instA, part: "board"}, {instance: instB, part: "board"}]},
     "pose-unresolved": {kind: "pose-unresolved", severity: "Warning", reason: "circle", key: '["pose-unresolved","' + instA + '"]', text: "Circle.", ends: [{instance: instA}], meta: {instances: [instA, instB]}},
+    "mounting-hole": {kind: "mounting-hole", severity: "Hint", key: '["mounting-hole","' + instA + '","' + instB + '"]', text: "2 of 4 mounting holes do not line up.", ends: [{instance: instA}, {instance: instB}], meta: {instances: [instA, instB], unmatched: 2, total: 4, holes: [[instA, "H1", 5, 5]]}},
     "fit-unchecked": {kind: "fit-unchecked", severity: "Hint", reason: "size", key: '["fit-unchecked","' + srcId + '","size"]', text: "Size.", meta: {source: srcId, root: "r1", refs: ["X1"]}}
   };
   assert.deepEqual(Object.keys(samples).sort(), AF.CHECKS.map(c => c.kind).sort(), "every check in CHECKS has a test case");

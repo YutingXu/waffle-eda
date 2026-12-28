@@ -121,9 +121,9 @@ const direct = D.build({harness: false});
   // A cable may feed two wires from one contact.
   assert.equal(kinds(reported(direct, {op: "set", id: mates[0], values: {pins: [wires[0], wires[1], {...wires[2], to: wires[0].to}], harness: {name: "Lead", parts: []}}})).includes("contact-twice"), false);
 
-  // contact-open: unmated
+  // contact-open: unmated (W6: grouped to one finding per connector with counts)
   const loose = reported(direct, set(wires.slice(0, 2)));
-  assert.deepEqual([loose.findings.map(f => [f.kind, f.reason, f.text])], [[["contact-open", "unmated", "Host Bay 1 P3 is required, but nothing connects to it."], ["contact-open", "unmated", "Left P3 is required, but nothing connects to it."]]]);
+  assert.deepEqual([loose.findings.map(f => [f.kind, f.reason, f.text])], [[["contact-open", "unmated", "Host Bay 1: 2 of 3 contacts have a partner."], ["contact-open", "unmated", "Left: 2 of 3 contacts have a partner."]]]);
   // contact-missing: a contact, an interface and an installed board that are gone
   const gone = reported(direct, set([{...wires[0], from: "gone"}, wires[1], wires[2]]));
   assert.deepEqual([only(gone, "contact-missing").reason, gone.rows[0].state, gone.rows[0].reason], ["contact", "open", "missing"]);
@@ -313,10 +313,10 @@ const direct = D.build({harness: false});
   const twice = copy(next), mate = row(next, mates[1]);
   S.edit(twice, {op: "set", id: mates[1], values: {to: [instances.cards[0], all.id], pins: mate.pins.map((w, k) => ({...w, to: all.contacts[k].id}))}});
   assert.deepEqual(S.report(twice, D.load(twice, d.owners)).findings.filter(f => f.kind === "contact-twice").map(f => f.text), ["P1", "P2", "P3"].map(n => "Left Edge " + n + " touches 2 contacts at once."));
-  // A pad with no wire is said once, although two interfaces require it.
+  // Unmated pads are grouped to one finding per connector, and deduplicated across interfaces sharing the same pads.
   const loose = copy(next);
   S.edit(loose, {op: "remove", id: mates[0]});
-  assert.equal(S.report(loose, D.load(loose, d.owners)).findings.filter(f => f.text.startsWith("Left ")).length, 3);
+  assert.equal(S.report(loose, D.load(loose, d.owners)).findings.filter(f => f.text.startsWith("Left ")).length, 1);
 }
 
 // ---- one lead made twice

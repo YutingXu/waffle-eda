@@ -55,7 +55,7 @@ globalThis.WaffleAssemblyBuild = (() => {
     const rows = Rows.read(design), on = map => [...map.values()].map(r => Rows.settled(r, variant)).filter(r => r.installed !== false).sort((a, b) => order(a.id, b.id));
     const mates = on(rows.mates), runs = on(rows.runs), cable = r => rows.cables.get(r.cable);
     const items = [...runs.filter(cable).map(r => [r.id, r.name, orderText(cable(r)), 1]), ...mates.filter(m => m.harness).map(m => [m.id, m.name, orderText(m), 1]), ...on(rows.parts).map(p => [p.id, p.name, orderText(p), p.quantity])];
-    const joins = [mates.map(({id, from, to, pins}) => [id, from, to, pins.map(p => [p.from, p.to, p.via ?? null])]),
+    const joins = [mates.map(({id, from, to, pins, partIsBoard}) => [id, from, to, ...(partIsBoard ? [partIsBoard] : []), pins.map(p => [p.from, p.to, p.via ?? null])]),
       runs.map(r => [r.id, r.plugs, r.want ?? null, cable(r) && {kind: cable(r).kind, ways: cable(r).ways, ends: Cable.inOrder(cable(r).ends).map(({id, along, face, stripe}) => [id, along ?? null, face ?? null, stripe ?? null])}])];
     return {...(items.length && {items}), ...((mates.length || runs.length) && {joins: hash(joins)})};
   }
@@ -72,7 +72,8 @@ globalThis.WaffleAssemblyBuild = (() => {
         return {...(holds.length && {holds}), ...add(own, key + " " + (variant?.id ?? ""), () => ownOf(design, variant?.id ?? null))};
       };
       const make = p => {
-        const m = modules.get(p.path), s = at.get(p.path), {letter, root} = pinned(p.revision), head = {project: p.project, name: p.title, letter, root};
+        const m = modules.get(p.path), s = at.get(p.path), src = f.model.sources.get(p.source), {letter, root} = pinned(p.revision);
+        const head = {project: p.project, name: p.title, letter, root, ...(src?.supply && {supply: src.supply}), ...(src?.supply === "bought" && src.bought && {bought: src.bought})};
         if (m) return thing({...head, pcb: null, variant: variantOf(m.variant), ...body(p.path, m.design, m.variant, p.key)});
         return thing({...head, pcb: p.pcb === null ? null : {id: p.pcb, name: s?.project.documents.find(d => d.id === p.pcb)?.name ?? ""}, variant: variantOf(s?.variant ?? (p.variant === null ? null : {id: p.variant, name: ""}))});
       };

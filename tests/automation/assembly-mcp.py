@@ -439,7 +439,7 @@ class Assembly(Client, unittest.TestCase):
             # The card on the springs of its bay. The other card has no position yet.
             self.edit([*touch, {"op": "place", "id": "Host", "pose": {}}, seat], "write")
             out, found = self.clearance()
-            self.assertEqual((out["complete"], found), (False, [("fit-unchecked", "estimate")]))
+            self.assertEqual((out["complete"], found), (False, [("fit-unchecked", "height"), ("fit-unchecked", "estimate")]))
             self.assertIn("position", [d["reason"] for d in out.get("diagnostics", [])])
             wire, = out["connections"]
             self.assertEqual((wire["connection"], wire["height"], wire["compression"]), ("Bay 1", [3, 3], None))
@@ -451,11 +451,11 @@ class Assembly(Client, unittest.TestCase):
             self.assertIn("try: It compares the contacts and connections, not the clearance", self.call("assembly_report", {"try": {"id": "Card", "revision": "A"}, "section": "clearance"}, error=True))
             self.edit([{"op": "place", "id": "Right", "pose": {"at": [0, 0, 30]}}], "write")
             out, found = self.clearance()
-            self.assertEqual((out["complete"], out["blocking"], found), (True, 0, [("fit-unchecked", "estimate")]))
+            self.assertEqual((out["complete"], out["blocking"], found), (True, 0, [("fit-unchecked", "height"), ("fit-unchecked", "estimate")]))
             self.assertTrue(plan()["complete"])
             self.edit([{"op": "set_clearance", "gap": 30}], "write")
             out, found = self.clearance()
-            self.assertEqual((out["gap"], {k for k, _ in found[:-1]}), (30, {"boards-close"}))
+            self.assertEqual((out["gap"], {k for k, _ in found if k != "fit-unchecked"}), (30, {"boards-close"}))
             self.edit([{"op": "set_clearance", "gap": 1}, {"op": "place", "id": "Right", "pose": {"at": [0, 0, 1]}}], "write")
             out, found = self.clearance()
             self.assertIn(("boards-collide", None), found)

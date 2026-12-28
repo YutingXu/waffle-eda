@@ -454,17 +454,18 @@ globalThis.WaffleAssemblyHeadless = (() => {
   const endRow = (row, ref, arg) => inOrder(row).find((e, k) => e.id === ref || String(k + 1) === String(ref)) || fail(arg + ": " + row.name + " has no end " + quote(ref) + ". Give a number from 1 to " + row.ends.length + ", or an ID.");
   // Each turns the names of one edit into IDs and hands it to WaffleAssembly.edit, which checks and applies it.
   const EDITS = {
-    add_board(p, {name, project, board, revision, variant}, at) {
+    add_board(p, {name, project, board, revision, variant, supply, bought, empty}, at) {
       const child = loaded(added(project), at + ".project"), {owner} = child, pin = revisionOf(child, revision, at + ".revision");
       const design = S.designAt(children, child, pin), boards = design.documents.filter(d => d.kind === "pcb"), have = "It has " + boards.map(d => d.name).join(", ") + ".", {instances} = S.read(design), drawn = boards.filter(d => d.items.length), product = board === null || board === undefined && !drawn.length && instances.size;
       if (product && !instances.size) fail(at + ".board: " + owner.name + " installs nothing, so it is no product.");
       if (board === undefined && instances.size && drawn.length) fail(at + ".board: " + owner.name + " is a product and has a board of its own. Give null for the product, or the name of the board. " + have);
       if (!product && board === undefined && boards.length !== 1) fail(at + ".board: " + (boards.length ? "Choose one board of " + owner.name + ". " + have : owner.name + " has no board."));
       const {id: pcb} = product ? {id: null} : board === undefined ? boards[0] : one(boards, board, at + ".board", "board", have);
-      return S.edit(p, {op: "add_board", name, project: {id: owner.id, name: owner.name, path: project}, pcb, revision: pin, variant: variantOf(design, variant, at + ".variant")}, children);
+      return S.edit(p, {op: "add_board", name, project: {id: owner.id, name: owner.name, path: project}, pcb, revision: pin, variant: variantOf(design, variant, at + ".variant"), ...(supply !== undefined && {supply}), ...(bought !== undefined && {bought}), ...(empty !== undefined && {empty})}, children);
     },
-    set(p, {id, name, variant, path}, at) {
-      const model = S.read(p), row = (variant !== undefined ? instance : path !== undefined ? source : anyRow)(model, id, at + ".id"), values = {...(name !== undefined && {name})};
+    set(p, {id, name, variant, path, supply, bought, empty, partIsBoard}, at) {
+      const model = S.read(p), row = (variant !== undefined || empty !== undefined ? instance : path !== undefined || supply !== undefined || bought !== undefined ? source : partIsBoard !== undefined ? mate : anyRow)(model, id, at + ".id");
+      const values = {...(name !== undefined && {name}), ...(supply !== undefined && {supply}), ...(bought !== undefined && {bought}), ...(empty !== undefined && {empty}), ...(partIsBoard !== undefined && {partIsBoard})};
       if (variant !== undefined) {
         if (path !== undefined) fail(at + ".path: Only a board source has a path, and " + quote(id) + " is an installed board, which has the variant. Use two edits.");
         values.variant = variant && installedVariant(model, row, model.sources.get(row.source), variant, at);
@@ -486,12 +487,12 @@ globalThis.WaffleAssemblyHeadless = (() => {
       return S.edit(p, {op: "choose", id: row.id, variant: target, ...(Object.keys(values).length && {values}), ...(clear && {clear: clear.map(k => k === "revision" ? "source" : k)})}, children);
     },
     remove: (p, {id}, at) => S.edit(p, {op: "remove", id: anyRow(S.read(p), id, at + ".id").id}),
-    connect(p, {id, name, from, to, pins, harness}, at) {
+    connect(p, {id, name, from, to, pins, harness, partIsBoard}, at) {
       const a = endOf(p, from, at + ".from"), b = endOf(p, to, at + ".to"), other = new Map(b.row.contacts.map(c => [c.name, c.id]));
-      const wires = pins ? pins.map((w, k) => ({from: contact(a.row, w.from, at + ".pins[" + k + "].from").id, to: contact(b.row, w.to, at + ".pins[" + k + "].to").id, ...(w.via !== undefined && {via: w.via})})) :
+      const wires = pins !== undefined ? pins.map((w, k) => ({from: contact(a.row, w.from, at + ".pins[" + k + "].from").id, to: contact(b.row, w.to, at + ".pins[" + k + "].to").id, ...(w.via !== undefined && {via: w.via})})) :
         a.row.contacts.filter(c => other.has(c.name)).map(c => ({from: c.id, to: other.get(c.name)}));
-      if (!wires.length) fail(at + ".pins: " + a.row.name + " and " + b.row.name + " have no contact name in common. Give the pairs.");
-      return S.edit(p, {op: "connect", ...(id !== undefined && {id: mate(S.read(p), id, at + ".id").id}), name, from: a.ids, to: b.ids, pins: wires, harness});
+      if (pins === undefined && !wires.length) fail(at + ".pins: " + a.row.name + " and " + b.row.name + " have no contact name in common. Give the pairs, or [] for a non-contact relation.");
+      return S.edit(p, {op: "connect", ...(id !== undefined && {id: mate(S.read(p), id, at + ".id").id}), name, from: a.ids, to: b.ids, pins: wires, ...(partIsBoard !== undefined && {partIsBoard}), harness});
     },
     copy_pairing: (p, {id, copies}, at) => S.edit(p, {op: "copy_pairing", mate: mate(S.read(p), id, at + ".id").id,
       to: copies.map(({name, from, to}, k) => ({name, from: endOf(p, from, at + ".copies[" + k + "].from").ids, to: endOf(p, to, at + ".copies[" + k + "].to").ids}))}, children),
@@ -519,7 +520,7 @@ globalThis.WaffleAssemblyHeadless = (() => {
       const row = cable(S.read(p), id, at + ".id"), ends = inOrder(row);
       return S.edit(p, {op: "set_cable", id: row.id, values: {...values, ...(values.ends && {ends: values.ends.map(({id, ...end}, k) => ({...end, id: id ?? ends[k]?.id}))})}}, children);
     },
-    set_connector: (p, {connector, contact_side: contacts, kind, entry, first, source}, at) => S.edit(p, {op: "set_connector", on: endOf(p, connector, at + ".connector").ids, ...Object.fromEntries(Object.entries({kind, entry, contacts, first, source}).filter(([, v]) => v !== undefined))}, children),
+    set_connector: (p, {connector, contact_side: contacts, kind, entry, first, opens, at: jointAt, play, source}, at) => S.edit(p, {op: "set_connector", on: endOf(p, connector, at + ".connector").ids, ...Object.fromEntries(Object.entries({kind, entry, contacts, first, opens, at: jointAt, play, source}).filter(([, v]) => v !== undefined))}, children),
     accept_wiring: (p, {id, wiring, in: which}, at) => S.edit(p, {op: "accept_wiring", run: installed(S.read(p), id, at + ".id").id, wiring, variant: ownVariant(p, which, at + ".in")}, children),
     // on: a connector of something installed here, for the products that contain this one. Else the contacts of a board released without them.
     publish(p, {id, name, interface: which, contacts, on}, at) {

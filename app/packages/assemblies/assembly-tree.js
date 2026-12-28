@@ -61,12 +61,12 @@ globalThis.WaffleAssemblyTree = (() => {
     const {revision} = source, {owner} = child;
     if (!owner) return {reason: Object.hasOwn(REASON, child.missing) ? child.missing : "not-read", detail: child.text};
     if (owner.id !== source.project.id) return {reason: "wrong-project"};
-    if (revision === "working") return release ? {reason: "unreleased"} : null;
+    if (revision === "working") return release && !source.supply ? {reason: "unreleased"} : null;
     const away = Store.unavailable(owner).find(x => x.id === revision.id), entry = owner.revisions?.find(r => r.id === revision.id);
     if (away) return {reason: reasonOf({message: away.reason}), detail: away.reason};
     if (!entry) return {reason: "revision-missing"};
     if (entry.root !== revision.root) return {reason: "revision-changed"};
-    return release && !["released", "obsolete"].includes(entry.status) ? {reason: "unreleased"} : null;
+    return release && !source.supply && !["released", "obsolete"].includes(entry.status) ? {reason: "unreleased"} : null;
   }
 
   // ------------------------------------------------------------------ one flat product
@@ -85,7 +85,7 @@ globalThis.WaffleAssemblyTree = (() => {
   //   links     [{ends: [path], on: [path]}], what holds the boards together: all ends, and those that are joined now. idle: {sources, cables} used by no row and no variant, top: the product's own rows
   // One source for each product that decides and row of it: what a product says about a connector counts for the boards it installs.
   const made = new WeakMap(), COLLECT = () => ({sources: new Map(), instances: new Map(), mates: new Map(), cables: new Map(), runs: new Map(), parts: new Map(), clearance: new Map(), interfaces: new Map(), problems: [], readOnly: false,
-    places: new Map(), modules: new Map(), left: [], loose: [], missing: [], dark: new Set(), wrong: [], keeps: new Map(), named: new Map(), free: new Map(), published: new Set(), links: [], idle: {sources: new Set(), cables: new Set()}});
+    places: new Map(), modules: new Map(), left: [], loose: [], missing: [], dark: new Set(), wrong: [], keeps: new Map(), named: new Map(), free: new Map(), empty: new Set(), published: new Set(), links: [], idle: {sources: new Set(), cables: new Set()}});
   function chosenOf(product, variant) {
     if (variant === undefined && A.variants.list(product).length) fail("Say which variant of " + (product.name || "the product") + " is meant, or null for the base design.");
     return A.variants.current(product, variant ?? null);
@@ -152,7 +152,7 @@ globalThis.WaffleAssemblyTree = (() => {
       if (known) return known;
       const key = keyOf(row, folder), pin = row.revision !== "working" && w.children.get(key)?.owner?.revisions?.find(r => r.id === row.revision.id);
       // The letter is the one that the project itself gives the revision.
-      const source = {...row, ...(pin && {revision: {...row.revision, letter: pin.letter}}), id, key, folder: folderOf(joined(folder, row.project.path ?? "")), by: this.by.name}, child = w.children.get(key), unpinned = frozen && row.revision === "working";
+      const source = {...row, ...(pin && {revision: {...row.revision, letter: pin.letter}}), id, key, folder: folderOf(joined(folder, row.project.path ?? "")), by: this.by.name}, child = w.children.get(key), unpinned = frozen && row.revision === "working" && !row.supply;
       if (!child && !unpinned && !ring) want(w.wanted, {key, project: {id: row.project.id, name: row.name, path: joined(folder, row.project.path ?? "")}, revision: row.revision, above: this.tag || null});
       out.sources.set(id, source);
       w.kids.set(id, child);
@@ -191,7 +191,14 @@ globalThis.WaffleAssemblyTree = (() => {
         const frozen = own.revision !== "working";
         const sub = new Level(w, {design, title: own.name, tag: source.key, folder: source.folder, at: [...this.at, row.id], names: [...this.names, row.name], variant, above: [...this.above, {id: own.project.id, name: own.name}], frozen}).walk();
         this.subs.set(row.id, sub);
-        out.modules.set(path, {design, title: own.name, key: source.key, folder: source.folder, frozen, variant, ...(r.pose && {pose: this.pose(r.pose, row.id)}), up: this.path || null, faces: sub.faces()});
+        const modFaces = sub.faces();
+        if (Array.isArray(r.empty) && r.empty.length) {
+          for (const f of modFaces.values()) if (r.empty.includes(f.id) || r.empty.includes(f.name)) {
+            if (!f.end.left && f.end.on) out.empty.add(f.end.on[0] + " " + f.end.on[1]);
+            for (const c of f.contacts) if (c.on) out.empty.add(c.on[0] + " " + c.on[1]);
+          }
+        }
+        out.modules.set(path, {design, title: own.name, key: source.key, folder: source.folder, frozen, variant, ...(r.pose && {pose: this.pose(r.pose, row.id)}), up: this.path || null, faces: modFaces});
       } catch (error) { put({source: source.id}); reject(reasonOf(error), refusal(own.name, {reason: reasonOf(error), detail: error.message}, name)); }
     }
     // The connectors that this product publishes, with the contacts inside that they are.
@@ -312,7 +319,7 @@ globalThis.WaffleAssemblyTree = (() => {
     const bom = p => [p?.comment, p?.manufacturer, p?.mpn].filter(Boolean).join(" ") || "nothing named";
     const sourceText = id => { const s = rows.sources.get(id); return !s ? "a revision that is gone" : s.revision === "working" ? "Working design" : "Rev " + s.revision.letter; };
     const variantText = (r, id) => { if (id === null) return "Base design"; const s = rows.sources.get(r.source), child = s && children.get(keyOf(s)); try { return A.variants.find(designAt(children, child, s.revision), {id}).name; } catch { /* silent: probe. The report says why. */ return "a variant that cannot be read"; } };
-    const say = (r, c) => [c.installed === false ? "Not installed" : c.installed === true && "Installed", c.source !== undefined && sourceText(c.source), c.variant !== undefined && variantText({...r, ...c}, c.variant), c.cable !== undefined && (rows.cables.get(c.cable)?.name ?? "a cable that is gone"),
+    const say = (r, c) => [c.installed === false ? "Not installed" : c.installed === true && "Installed", c.source !== undefined && sourceText(c.source), c.variant !== undefined && variantText({...r, ...c}, c.variant), c.empty !== undefined && (c.empty.length ? "Empty: " + c.empty.join(", ") : "No empty slots"), c.cable !== undefined && (rows.cables.get(c.cable)?.name ?? "a cable that is gone"),
       c.harness !== undefined && c.harness.name, c.part !== undefined && bom(c.part), c.quantity !== undefined && "× " + c.quantity, c.want !== undefined && "Own accepted wiring"].filter(Boolean).join(", ");
     const base = r => r.installed === false ? "Not installed" : {instance: () => say(r, {source: r.source, ...(r.variant !== null && {variant: r.variant})}), run: () => say(r, {cable: r.cable}), mate: () => r.harness?.name ?? "Direct", part: () => say(r, {part: r.part, ...(r.quantity > 1 && {quantity: r.quantity})})}[r.type]();
     const list = [rows.instances, rows.mates, rows.runs, rows.parts].flatMap(m => [...m.values()]).map(r => ({id: r.id, name: r.name, type: r.type, base: base(r), cells: Object.fromEntries(variants.filter(v => Object.hasOwn(r.choices ?? {}, v.id)).map(v => [v.id, say(r, r.choices[v.id])]))}));
@@ -368,6 +375,7 @@ globalThis.WaffleAssemblyTree = (() => {
       found.set(once, step);
       const wrong = above.includes(source.project.id) ? {reason: "circle"} : refused(source, child);
       if (wrong) Object.assign(step, {state: "unread", reason: wrong.reason, text: refusal(source.name, wrong)});
+      else if (source.supply === "bought" || source.supply === "none") Object.assign(step, {state: source.supply});
       else try { Object.assign(step, source.revision === "working" ? open(source, child, folderOf(path), below, sourceRef) : pinned(source, child, folderOf(path), below, sourceRef)); }
       catch (error) { /* silent: probe. The step has the reason. */ Object.assign(step, {state: "unread", reason: reasonOf(error), text: refusal(source.name, {reason: reasonOf(error), detail: error.message})}); }
       list.push(step);

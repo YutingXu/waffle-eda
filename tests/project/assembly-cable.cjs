@@ -375,7 +375,7 @@ const accept = q => q.edit({op: "accept_wiring", run: q.run, wiring: q.report().
   // To another cable: the ends are matched by their order, and that is said. Plugs on connectors without the names lose the accepted wiring.
   const m = abc();
   accept(m);
-  const other = m.cable("Spare", {kind: "ribbon", name: "RC2"}, [["D", {...RIBBON, along: 5}], ["D", {...RIBBON, along: 90}], ["D", {...LAST, along: 200}]]), next = m.row(other).cable;
+  const other = m.cable("Spare", {kind: "ribbon", name: "RC2"}, [["A", {...RIBBON, along: 5}], ["B", {...RIBBON, along: 90}], ["D", {...LAST, along: 200}]]), next = m.row(other).cable;
   const moved = m.edit({op: "connect_cable", id: m.run, cable: next});
   assert.match(moved.notes[0], /ends of RC and RC2 were matched by their order/);
   assert.deepEqual([m.row(m.run).plugs.map(p => p.id), m.row(m.run).plugs.map(p => p.on[0])], [m.row(next).ends.map(e => e.id), ["A", "B", "C"].map(m.id)]);
@@ -464,7 +464,7 @@ const accept = q => q.edit({op: "accept_wiring", run: q.run, wiring: q.report().
   assert.equal(globalThis.WaffleFormat2Model.createManifest(q.p).header.formatVersion, "2.0");
   const state = (key, change) => { const p = copy(q.p); change(p[key]); return S.read(p).problems.map(x => x.reason).join() || "read"; };
   // Unknown words and fields that may decide the wiring make the row one of a newer Waffle. The rest is kept.
-  for (const change of [r => { r.kind = "table"; }, r => { r.split = 3; }, r => { r.ends[0].twist = 1; }, r => { r.ends[0].face = "edge"; }, r => { r.ends[0].stripe = "middle"; }, r => { r.ribbon.weight = 3; }, r => { r.ends[0].part.colour = "black"; }]) assert.equal(state(id, change), "newer");
+  for (const change of [r => { r.kind = "coax"; }, r => { r.split = 3; }, r => { r.ends[0].twist = 1; }, r => { r.ends[0].face = "edge"; }, r => { r.ends[0].stripe = "middle"; }, r => { r.ribbon.weight = 3; }, r => { r.ends[0].part.colour = "black"; }]) assert.equal(state(id, change), "newer");
   for (const change of [r => { r.lefty = true; }, r => { r.plugs[0].on2 = 1; }, r => { r.plugs[0].contacts = "edge"; }]) assert.equal(state(run, change), "newer");
   for (const change of [r => { delete r.ends[0].face; delete r.ends[0].stripe; delete r.ends[0].along; }, r => { r.info.more = {}; }]) assert.equal(state(id, change), "read");
   for (const change of [r => { r.ribbon = null; }, r => { r.bought = 3; }, r => { r.ways = 4; }, r => { r.ways = 9; }, r => { r.ends = r.ends.slice(1); }, r => { r.ends[1].id = r.ends[0].id; }, r => { r.kind = "ffc"; }]) assert.match(state(id, change), /damaged/);

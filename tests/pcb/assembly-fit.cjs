@@ -134,15 +134,15 @@ const through = (matrix, p) => globalThis.WaffleGeometry.affine3D.point(matrix, 
   const wrong = product(["Host", faces[0]], ["Card", faces[1]]).place("Host", [0, 0, 0]), bay = wrong.connect("Bay", ["Host", "Face"], ["Card", "Face"]);
   wrong.seat(bay, {height: 3});
   const apart = wrong.fit().findings.filter(f => f.kind === "contact-apart");
-  assert.ok(apart.length >= 2);
-  assert.ok(apart.every(f => f.severity === "Error" && f.reason === "beside" && f.values[0] > 1 && Math.abs(f.values[1] - 3) < 1e-6 && f.ends.length === 2));
-  assert.match(apart[0].text, /^Bay: Host [ABC] and Card [ABC] do not meet\. They are [\d.]+ mm beside each other\.$/);
+  assert.equal(apart.length, 1, "grouped to one contact-apart finding per connection");
+  assert.ok(apart[0].severity === "Error" && apart[0].reason === "beside" && apart[0].values[0] > 1 && Math.abs(apart[0].values[1] - 3) < 1e-6 && apart[0].ends.length >= 4);
+  assert.match(apart[0].text, /^Bay: \d+ of 3 contacts do not meet \(up to [\d.]+ mm beside each other\)\.$/);
   // Boards that look away from each other, or have passed through each other.
   for (const [at, turn] of [[[0, 0, 5], [180, 0, 0]], [[0, 0, -9], [0, 0, 0]], [[0, 0, 5], [90, 0, 0]]]) {
     wrong.place("Card", at, turn, ["Host", on], own);
-    assert.deepEqual(wrong.fit().findings.filter(f => f.kind === "contact-apart").map(f => f.reason), ["turned", "turned", "turned"], JSON.stringify(turn));
+    assert.deepEqual(wrong.fit().findings.filter(f => f.kind === "contact-apart").map(f => f.reason), ["turned"], JSON.stringify(turn));
   }
-  assert.ok(texts(wrong.fit()).some(t => /^Bay: Host A and Card A do not face each other\.$/.test(t)));
+  assert.ok(texts(wrong.fit()).some(t => /^Bay: 3 of 3 contacts do not face each other\.$/.test(t)));
 
   const refuse = (q, mate, o, why) => assert.throws(() => F.seat(q.p, q.children, mate, o), why);
   refuse(wrong, bay, {height: -1}, /0 or more/);
@@ -167,7 +167,7 @@ const through = (matrix, p) => globalThis.WaffleGeometry.affine3D.point(matrix, 
   };
   for (const layer of ["Top", "Bottom"]) {
     const q = product(["Host", pin("Host", "Top")], ["Card", pin("Card", layer)]).place("Host", [0, 0, 0]), pose = q.seat(q.connect("Plug", ["Host", "Pins"], ["Card", "Pins"]), {height: 5});
-    assert.deepEqual([pose.turn[0], kinds(q.fit())], [layer === "Top" ? 180 : 0, []], "the side its part is on lies on the other board");
+    assert.deepEqual([pose.turn[0], kinds(q.fit())], [layer === "Top" ? 180 : 0, ["fit-unchecked/height"]], "the side its part is on lies on the other board; unstated connector emits Height not checked hint");
     assert.deepEqual(q.fit().mates[0].height, [5, 5]);
   }
 }
@@ -176,7 +176,7 @@ const through = (matrix, p) => globalThis.WaffleGeometry.affine3D.point(matrix, 
   const edge = D.component("Edge", ["1", "2"]), [one, two] = edge.footprint.pads;
   edge.footprint.pads = [{...one, x: 0, layer: "Top"}, {...one, x: 8, layer: "Bottom"}, {...two, x: 8, y: 6, layer: "Bottom"}];
   const card = board("Card", [part(edge, "J1", 10, 10)], [edge]), host = board("Host", [{...D.land("1", 20, 20, "N"), layer: "Top"}, {...D.land("2", 20, 26, "N"), layer: "Top"}]), items = boardOf(host).items;
-  publish(card, "One", [contact("P", "", boardOf(card).items[0].id, "1")]); publish(card, "Both", ["1", "2"].map(n => contact(n, "", boardOf(card).items[0].id, n)));
+  publish(card, "One", [{...contact("P", "", boardOf(card).items[0].id, "1"), land: true}]); publish(card, "Both", ["1", "2"].map(n => ({...contact(n, "", boardOf(card).items[0].id, n), land: true})));
   publish(host, "One", [contact("P", "", items[0].id)]); publish(host, "Both", items.map(i => contact(i.number, "", i.id)));
   const q = product(["Host", host], ["Card", card]).place("Host", [0, 0, 0]), met = () => q.fit().findings.filter(f => f.kind === "contact-apart").map(f => [f.reason, f.values?.[0]]);
   const mate = q.connect("Bay", ["Host", "One"], ["Card", "One"]);
@@ -274,7 +274,7 @@ const through = (matrix, p) => globalThis.WaffleGeometry.affine3D.point(matrix, 
   // The spring of a direct connection may be pressed by the card it touches. Nothing else may.
   const spring = block("Spring", 1, 1, 3), wall = block("Wall", 1, 1, 3), host = board("Host", [part(spring, "X1", 10, 10), part(wall, "W1", 20, 10)], [spring, wall]), card = board("Card", [D.land("1", 5, 5, "N")], [], [8, 8]);
   publish(host, "Bay", [contact("P", "", boardOf(host).items[0].id, "1")]); publish(card, "Edge", [contact("P", "", boardOf(card).items[0].id)]);
-  const q = product(["Host", host], ["Card", card]).place("Host", [0, 0, 0]), mate = q.connect("Bay", ["Host", "Bay"], ["Card", "Edge"]), bodies = r => r.findings.map(f => [f.kind, f.ends.map(e => e.ref ?? e.part).sort()]);
+  const q = product(["Host", host], ["Card", card]).place("Host", [0, 0, 0]), mate = q.connect("Bay", ["Host", "Bay"], ["Card", "Edge"]), bodies = r => r.findings.filter(f => f.kind !== "fit-unchecked").map(f => [f.kind, f.ends.map(e => e.ref ?? e.part).sort()]);
   const copper = M.datum(boardOf(card), new Map()).copper.get("Bottom")[0];
   // The spring stands 3 mm over the host's copper. The card's laminate is as far above its land as the copper is thick.
   q.seat(mate, {height: 2.6 + copper});
@@ -343,7 +343,7 @@ const through = (matrix, p) => globalThis.WaffleGeometry.affine3D.point(matrix, 
   const cast = soldered(lone("Base", "Top", {componentKind: 3}), lone("Module", "Bottom", {componentKind: 3})).fit();
   assert.deepEqual([cast.complete, kinds(cast)], [true, []]);
   const guessed = soldered(lone("Base", "Top"), lone("Module", "Bottom")).fit();
-  assert.deepEqual([guessed.complete, kinds(guessed), guessed.mates[0].compression], [false, ["fit-unchecked/size", "fit-unchecked/size"], null], "a guessed size tells no compression");
+  assert.deepEqual([guessed.complete, kinds(guessed), guessed.mates[0].compression], [false, ["fit-unchecked/size", "fit-unchecked/size", "fit-unchecked/height"], null], "a guessed size tells no compression");
   const bare = lone("Base", "Top", {}, block("Spring", 2, 2, 3)), V = globalThis.WaffleVariants;
   V.create(bare, {name: "Bare"});
   V.setParts(bare, V.find(bare, "Bare").id, [V.keyOf(boardOf(bare).items[0])], {fitted: false});
@@ -519,7 +519,7 @@ const through = (matrix, p) => globalThis.WaffleGeometry.affine3D.point(matrix, 
   mates.forEach((mate, k) => place(instances.cards[k], F.seat(p, children, mate, {height: 1.5})));
   // The bays are as wide as the cards, so the cards stand edge to edge.
   const r = F.clearance(p, children), saved = D.reopen(p);
-  assert.deepEqual([r.complete, kinds(r), r.mates.map(m => m.height)], [false, ["boards-close", "boards-close", "boards-close", "fit-unchecked/size"], mates.map(() => [1.5, 1.5])]);
+  assert.deepEqual([r.complete, kinds(r), r.mates.map(m => m.height)], [false, ["boards-close", "boards-close", "boards-close", "fit-unchecked/size", "fit-unchecked/height", "fit-unchecked/height", "fit-unchecked/height", "fit-unchecked/height"], mates.map(() => [1.5, 1.5])]);
   assert.deepEqual(F.clearance(saved, D.load(saved, d.owners)), r, "the same after save and reopen");
   // Rows in another order, and a board with another name, give the same findings.
   place(instances.cards[1], {...S.read(p).instances.get(instances.cards[0]).pose, at: [2, 0, 0.5]});

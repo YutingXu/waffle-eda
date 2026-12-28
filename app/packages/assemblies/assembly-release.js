@@ -66,7 +66,8 @@ globalThis.WaffleAssemblyRelease = (() => {
     const builds = buildsOf(product, build), reads = readAll(product, children, builds, options), jobs = new Map(), folders = new Set(), zeros = () => builds.map(() => 0);
     reads.forEach(({selected, flat: {model}}, at) => {
       for (const s of selected) {
-        const [path] = s.path, {source, pcb} = model.places.get(path), {key: child, name} = model.sources.get(source), variant = s.variant?.id ?? null;
+        const [path] = s.path, {source, pcb} = model.places.get(path), src = model.sources.get(source), {key: child, name} = src, variant = s.variant?.id ?? null;
+        if (src.supply === "bought" || src.supply === "none") continue;
         const revision = s.revision ? {id: s.revision.id, root: s.revision.root, letter: s.revision.letter} : "working", fabrication = R.fabricationVariant(s.source, variant && {id: variant})?.id ?? null;
         const job = add(jobs, JSON.stringify([s.owner.id, revision === "working" ? child : revision.root, pcb, fabrication]), () => ({key: s.owner.id + "/" + pcb + (fabrication ? "/" + fabrication : ""), child, name,
           project: s.owner.id, pcb, revision, fabrication, one: zeros(), facts: facts(s.source, pcb), variants: new Map(), design: s.source, owner: s.owner, entry: s.revision, loaded: children.get(child)}));
@@ -106,6 +107,21 @@ globalThis.WaffleAssemblyRelease = (() => {
   // harness: [{mate, name, wires, each, by, quantity, mates}], one for each lead
   // cables:  [{cable, name, supply, text, length: mm between the outer sockets or tips of one | null, cut: mm of ribbon or FFC in one | null, each, by, quantity, runs}], the flat cables that are installed,
   //          also with one end free. One that is bought ready is a line of parts. The parts of one that is made here are lines too.
+  // Host-board component designators suppressed from BOM/quantities because a mate marks partIsBoard (that part IS the mounted child board).
+  function suppressedHostRefs(model, on) {
+    const out = new Map();
+    for (const mate of model.mates.values()) {
+      if (!mate.partIsBoard) continue;
+      const side = mate.partIsBoard, [hostInst, hostFaceId] = mate[side], s = on.get(hostInst);
+      if (!s) continue;
+      const face = s.interfaces.find(f => f.id === hostFaceId), doc = s.project.documents.find(d => d.id === s.board);
+      if (!face || !doc) continue;
+      const pinIds = mate.pins.length ? new Set(mate.pins.map(p => p[side])) : null;
+      const owners = new Set(face.contacts.filter(c => c.terminal !== undefined && (!pinIds || pinIds.has(c.id))).map(c => c.ownerId));
+      for (const item of doc.items) if (item.kind === "part" && owners.has(item.id) && item.ref) add(out, hostInst, () => new Set()).add(item.ref);
+    }
+    return out;
+  }
   function quantities(product, children, build) { return counted(product, jobsOf(product, children, build)); }
   function counted(product, {complete, builds, jobs, reads}) {
     const lines = new Map(), {clean} = A.partParameters, FIELDS = ["comment", "footprint", "mpn", "manufacturer"], leads = new Map(), flat = cablesOf(reads), zeros = () => builds.map(() => 0);
@@ -113,17 +129,29 @@ globalThis.WaffleAssemblyRelease = (() => {
     const use = (l, at, count, what, times) => { const u = add(l.uses, JSON.stringify(what), () => ({...what, ...(times !== undefined && {quantity: times}), on: new Set()})); l.one[at] += count; u.on.add(at); };
     const lost = {unplaced: new Map(), unlisted: new Map()};
     reads.forEach(({selected, designs, flat: {model}}, at) => {
-      const placed = selected.map(s => ({id: s.path[0], project: s.owner, revision: s.revision?.id, variant: s.variant?.id ?? null, board: s.board})), on = new Map(selected.map(s => [s.path[0], s]));
-      const bom = G.WaffleRevisions.bom({id: product.id, name: product.name, documents: [], library: []}, {designs, children: s => s.path.length ? [] : placed});
+      const on = new Map(selected.map(s => [s.path[0], s])), suppressed = suppressedHostRefs(model, on);
+      const sourceOf = s => model.sources.get(model.places.get(s.path[0]).source);
+      const madeSelected = selected.filter(s => !sourceOf(s)?.supply);
+      const boughtSelected = selected.filter(s => sourceOf(s)?.supply === "bought");
+      const placed = madeSelected.map(s => ({id: s.path[0], project: s.owner, revision: s.revision?.id, variant: s.variant?.id ?? null, board: s.board}));
+      const bom = placed.length ? G.WaffleRevisions.bom({id: product.id, name: product.name, documents: [], library: []}, {designs, children: s => s.path.length ? [] : placed}) : {lines: [], unplacedOccurrences: [], unlistedOccurrences: []};
       for (const l of bom.lines) {
+        const kept = l.occurrences.filter(({path: [instance], ref}) => !suppressed.get(instance)?.has(ref));
+        if (!kept.length) continue;
         const row = line(l), refs = new Map();
-        for (const {path: [instance], ref} of l.occurrences) add(refs, instance, () => []).push(ref);
+        for (const {path: [instance], ref} of kept) add(refs, instance, () => []).push(ref);
         for (const [instance, list] of refs) use(row, at, 0, {instance, refs: list});
-        row.one[at] += l.quantity;
+        row.one[at] += kept.length;
       }
       for (const [kind, list] of [["unplaced", bom.unplacedOccurrences], ["unlisted", bom.unlistedOccurrences]]) for (const o of list) {
+        if (suppressed.get(o.path[0])?.has(o.ref)) continue;
         const {owner, revision} = on.get(o.path[0]), {name, key: child} = model.sources.get(model.places.get(o.path[0]).source);
         add(lost[kind], child, () => ({child, name, revision: revision ? {id: revision.id, root: revision.root, letter: revision.letter} : "working", project: owner.id, refs: new Set()})).refs.add(o.ref);
+      }
+      for (const s of boughtSelected) {
+        const path = s.path[0], src = sourceOf(s), b = src.bought || {};
+        const part = {comment: b.comment || src.name, footprint: "", mpn: b.mpn || "", manufacturer: b.manufacturer || ""};
+        use(line(part, b.mpn ? null : src.id), at, 1, {instance: path}, 1);
       }
       for (const {id, name, pins, harness} of leadsOf(model)) {
         const lead = add(leads, JSON.stringify([id, harness]), () => ({mate: id, name: harness.name, installed: name, wires: pins.length, one: zeros()}));
@@ -203,7 +231,7 @@ globalThis.WaffleAssemblyRelease = (() => {
   function quantitiesOf(product, {reads, complete, builds}, amount, date) {
     const names = new Map(reads.flatMap(({flat: {model: m}}) => [...m.places.values(), ...m.mates.values(), ...m.runs.values(), ...m.parts.values(), ...m.loose.map(l => ({...l, id: l.path}))].map(r => [r.path ?? r.id, r.name]))), nameOf = id => names.get(id) ?? "Removed board";
     const only = u => u.only ? " (" + u.only.map(i => builds[i].name).join(", ") + ")" : "", several = builds.length > 1, count = l => several ? [...l.by, l.quantity] : [l.each, l.quantity], installed = list => list.map(nameOf).sort(natural).join("; ");
-    const uses = l => l.uses.map(u => (u.instance ? nameOf(u.instance) + " " + B.compress(u.refs) : nameOf(u.mate ?? u.run ?? u.part) + (u.quantity > 1 ? " (" + u.quantity + ")" : "")) + only(u)).sort(natural).join("; ");
+    const uses = l => l.uses.map(u => (u.instance ? nameOf(u.instance) + (u.refs?.length ? " " + B.compress(u.refs) : "") : nameOf(u.mate ?? u.run ?? u.part) + (u.quantity > 1 ? " (" + u.quantity + ")" : "")) + only(u)).sort(natural).join("; ");
     return sheet(product, "Quantities", date, [...(complete ? [] : [UNREAD]), ...(amount.unlisted.length ? [refsOf(amount.unlisted) + UNLISTED] : [])], [["type", "Type"], ["item", "Item"], ["footprint", "Footprint"], ["mpn", "Manufacturer part number"], ["manufacturer", "Manufacturer"],
       ...(several ? builds.map((b, i) => ["build" + (i + 1), b.name + " × " + b.quantity, true]) : [["each", "Per product", true]]), ["quantity", several ? "Total" : "Quantity", true], ["uses", "Used on"]], [
       ...amount.boards.map(b => ["Board", revised(b) + (b.variant ? " (" + b.variant.name + ")" : ""), "", "", "", ...count(b), installed(b.instances)]),
@@ -579,7 +607,7 @@ globalThis.WaffleAssemblyRelease = (() => {
     const targetProduct = draftWaiversChanged ? draftProduct : now.product;
     const frozen = options.frozen ?? (options.freeze ? freeze(targetProduct, takes, {...options.freeze, date}) : null), pin = frozen && {letter: frozen.entry.letter, root: frozen.packed.root}, open = Store.find(product, product.revision?.id), revision = pin?.letter ?? R.revisionOf(product, {}, options);
     const name = freeName(R.packageName(product, {}, {date, revision}), new Set((options.taken || []).map(nameKey))), files = [], packages = [], releases = new Map(), listed = [];
-    let tool;
+    let tool = options.toolVersion || "";
     jobs.forEach((job, i) => {
       const at = jobs.length + i;
       step(at, job.folder);
@@ -605,7 +633,11 @@ globalThis.WaffleAssemblyRelease = (() => {
   // The parts of the leads and the flat cables, and the loose parts, in the form in which a release keeps its bill of materials.
   function boughtOf(reads) {
     const out = new Map(), put = (name, i, p) => { const line = [(name + " part " + (i + 1)).replace(/,/g, " "), p.comment ?? "", p.footprint ?? "", p.mpn ?? "", 0]; out.set(JSON.stringify(line), line); };
-    for (const {flat: {model}} of reads) { for (const m of leadsOf(model)) m.harness.parts.forEach((p, i) => put(m.name, i, p)); for (const p of model.parts.values()) put(p.name, 0, p.part ?? {}); }
+    for (const {flat: {model}} of reads) {
+      for (const m of leadsOf(model)) m.harness.parts.forEach((p, i) => put(m.name, i, p));
+      for (const p of model.parts.values()) put(p.name, 0, p.part ?? {});
+      for (const p of model.places.values()) { const src = model.sources.get(p.source); if (src?.supply === "bought") put(p.name, 0, {comment: src.bought?.comment || src.name, mpn: src.bought?.mpn, manufacturer: src.bought?.manufacturer}); }
+    }
     for (const {row} of cablesOf(reads)) (row.supply === "drawing" ? [{comment: Sheet.describe(row) + ", to drawing"}] : partsOf(row)).forEach((p, i) => put(row.name, i, p));
     return [...out.values()];
   }

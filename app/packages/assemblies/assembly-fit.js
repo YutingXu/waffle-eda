@@ -43,8 +43,8 @@ globalThis.WaffleAssemblyFit = (() => {
   // assembly.js, where the lands of a board are, and stand: the same with what is not installed, for the positions.
   function open(product, children, {variant} = {}) {
     const read = options => {
-      const {selected, missing, contact, flat} = S.select(product, children, options), rows = flat.model, heights = new Map();
-      return {...rows, flat, missing, contact, at: new Map(selected.map(s => [s.path[0], s])), nameOf: id => (rows.instances.get(id) ?? rows.places.get(id))?.name ?? "A removed board",
+      const {selected, missing, contact, connector, flat} = S.select(product, children, options), rows = flat.model, heights = new Map();
+      return {...rows, flat, missing, contact, connector, at: new Map(selected.map(s => [s.path[0], s])), nameOf: id => (rows.instances.get(id) ?? rows.places.get(id))?.name ?? "A removed board",
         spot: (s, {at}, side) => [at[0], -at[1], add(heights, s.contacts, () => surface(s))(side, at)]};
     }, view = read({variant});
     return {...view, stand: view.left.length ? read({variant, all: true}) : view};
@@ -97,12 +97,212 @@ globalThis.WaffleAssemblyFit = (() => {
     return [flat ? Math.atan2(-m[9], m[5]) : Math.atan2(m[6], m[10]), Math.atan2(-m[2], Math.hypot(m[0], m[1])), flat ? 0 : Math.atan2(m[1], m[0])].map(deg);
   }
 
+  const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const add3 = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]], scale = (k, v) => [k * v[0], k * v[1], k * v[2]];
+  const norm = v => { const l = Math.hypot(v[0], v[1], v[2]); return l > EPS ? [v[0] / l, v[1] / l, v[2] / l] : [0, 0, 1]; };
+  function orthoBasis(dir, ref) {
+    const z = norm(dir);
+    let r = ref ? sub(ref, scale(dot(ref, z), z)) : null;
+    if (!r || Math.hypot(r[0], r[1], r[2]) <= EPS) {
+      const alt = Math.abs(z[0]) < 0.9 ? [1, 0, 0] : [0, 1, 0];
+      r = sub(alt, scale(dot(alt, z), z));
+    }
+    const x = norm(r), y = cross(z, x);
+    return {x, y, z};
+  }
+  const frameMatrix = (o, {x, y, z}) => [...x, 0, ...y, 0, ...z, 0, ...o, 1];
+  function invertRigid(M) {
+    const t = [M[12], M[13], M[14]], rx = [M[0], M[4], M[8]], ry = [M[1], M[5], M[9]], rz = [M[2], M[6], M[10]];
+    return [...rx, 0, ...ry, 0, ...rz, 0, -(M[0] * t[0] + M[1] * t[1] + M[2] * t[2]), -(M[4] * t[0] + M[5] * t[1] + M[6] * t[2]), -(M[8] * t[0] + M[9] * t[1] + M[10] * t[2]), 1];
+  }
+  // Transform part-local 3D (footprint X right, -footprint Y up, Z away from part's board face) into board 3D.
+  function partToBoard(view, s, item) {
+    const side = item.layer === "Bottom" ? "Bottom" : "Top", o = view.spot(s, {at: [item.x, item.y]}, side);
+    const [wx, wy] = G.Waffle.world([1, 0], item), [vx, vy] = G.Waffle.world([0, -1], item);
+    const ex = [wx - item.x, -(wy - item.y), 0], ey = [vx - item.x, -(vy - item.y), 0], ez = [0, 0, side === "Top" ? 1 : -1];
+    return {
+      side, o, ex, ey, ez,
+      pt: p => [o[0] + p[0] * ex[0] + p[1] * ey[0] + p[2] * ez[0], o[1] + p[0] * ex[1] + p[1] * ey[1] + p[2] * ez[1], o[2] + p[0] * ex[2] + p[1] * ey[2] + p[2] * ez[2]],
+      vec: v => [v[0] * ex[0] + v[1] * ey[0] + v[2] * ez[0], v[0] * ex[1] + v[1] * ey[1] + v[2] * ez[1], v[0] * ex[2] + v[1] * ey[2] + v[2] * ez[2]]
+    };
+  }
+  const padAxisOf = (view, s, pads) => {
+    if (pads.length < 2) return null;
+    const pts = pads.map(p => view.spot(s, p, facesOf(s, p)[0])), d = sub(pts.at(-1), pts[0]);
+    return Math.hypot(...d) > EPS ? norm(d) : null;
+  };
+  // Resolve one side of a connection [instance, faceId] into a joint descriptor:
+  //   mode: "stated" (explicit kind:"joint" statement), "bare" (bare lands default), or "unstated" (part-mounted connector without statement).
+  function jointOf(view, inst, faceId) {
+    const conn = view.connector([inst, faceId]);
+    if (!conn) return null;
+    const {chosen: s, stated, face} = conn;
+    const doc = boardOf(s), defs = defsOf(s.project), Cable = G.WaffleAssemblyCable;
+    const partOwners = [...new Set(face.contacts.filter(c => c.terminal !== undefined && c.land !== true).map(c => c.ownerId))];
+    const jointDecl = face.connectors?.find(c => c?.kind === "joint")?.part;
+    const partId = partOwners.length === 1 ? partOwners[0] : (!partOwners.length && jointDecl ? jointDecl : null);
+    const item = partId ? doc.items.find(i => i.id === partId) : null;
+    if (item && partId) {
+      const about = s.contacts.part(partId);
+      if (about) {
+        const said = Cable.statementFor(stated, "joint", partId, Cable.seenOf(about));
+        const st = said.statement?.states;
+        if (st && st[0] && typeof st[1] === "number" && Number.isFinite(st[1])) {
+          const [opens, at, play] = st, tb = partToBoard(view, s, item);
+          const origin = tb.pt(opens.at), dir = norm(tb.vec(opens.dir));
+          const allPads = face.contacts.flatMap(c => s.contacts.of(c.ownerId).filter(p => p.terminal === c.terminal));
+          const ref = opens.ref ? norm(tb.vec(opens.ref)) : padAxisOf(view, s, allPads);
+          const mating = add3(origin, scale(at, dir));
+          return {mode: "stated", instance: inst, face: faceId, part: partId, refName: item.ref || face.name, origin, dir, ref, at, mating,
+            play: {nearer: play?.nearer ?? 0, farther: play?.farther ?? 0, beside: play?.beside ?? 0, bend: play?.bend ?? 0},
+            bare: false, basis: orthoBasis(dir, ref), explicitRef: !!opens.ref};
+        }
+      }
+    }
+    // Check if all contacts on this interface are bare lands (free pads, contact.land, unfitted, or mechanical componentKind === 3).
+    const allBare = face.contacts.length > 0 && face.contacts.every(c => {
+      if (c.terminal === undefined || c.land === true) return true;
+      const it = doc.items.find(i => i.id === c.ownerId), d = it && defs.get(it.def);
+      if (d?.componentKind === 3) return true;
+      const pads = s.contacts.of(c.ownerId).filter(p => p.terminal === c.terminal);
+      return pads.length > 0 && !pads[0].fitted;
+    });
+    if (allBare) {
+      const pads = face.contacts.flatMap(c => s.contacts.of(c.ownerId).filter(p => p.terminal === c.terminal));
+      if (!pads.length) return null;
+      const side = facesOf(s, pads[0])[0], pts = pads.map(p => view.spot(s, p, side));
+      const origin = scale(1 / pts.length, pts.reduce((acc, p) => add3(acc, p), [0, 0, 0]));
+      const dir = [0, 0, side === "Top" ? 1 : -1], ref = padAxisOf(view, s, pads);
+      return {mode: "bare", instance: inst, face: faceId, part: null, refName: face.name, origin, dir, ref, at: 0, mating: origin,
+        play: {nearer: 0, farther: 0, beside: 0, bend: 0}, bare: true, basis: orthoBasis(dir, ref), explicitRef: false};
+    }
+    return {mode: "unstated", instance: inst, face: faceId, part: partId, refName: item?.ref || face.name, bare: false};
+  }
+  const hasJointSpec = (jA, jB) => !!jA && !!jB && (jA.mode === "stated" || jB.mode === "stated") && jA.mode !== "unstated" && jB.mode !== "unstated";
+
+  // W2 ONE SHARED GEOMETRY FUNCTION: derives from two joint statements (or stated + bare land):
+  //   - seatBInA / seatAInB: rigid 4x4 seating transforms (supporting extra parallel joints for multi-connector seating)
+  //   - engaged: whether the two mating connector bodies may interpenetrate
+  //   - angleDeg, axial, lateral, separation, nominal
+  //   - pairsByPlace / mismatched / inPlaneAngle: spatial contact alignment in the mating plane
+  //   - problem: null or single grouped contact-apart descriptor for the connection
+  function evaluateJoint(jA, jB, {view, pairs = [], extraJoints = [], MA = null, MB = null, extraHeight = 0, name = ""} = {}) {
+    const nominal = jA.at + jB.at + extraHeight;
+    const nearer = jA.play.nearer + jB.play.nearer, farther = jA.play.farther + jB.play.farther;
+    const beside = jA.play.beside + jB.play.beside, bend = jA.play.bend + jB.play.bend;
+    const FA = frameMatrix(add3(jA.origin, scale(jA.at + extraHeight, jA.dir)), jA.basis), invFA = invertRigid(FA);
+    const FB = frameMatrix(jB.mating, jB.basis), invFB = invertRigid(FB);
+    // Solve roll angle theta around zA from contact pairs (centroid-centered so housing-to-pad offset on right-angle/angled
+    // connectors never biases roll) and any secondary joints between the same two boards (relative to the primary mating origin).
+    const samples = [];
+    const padLocal = (invF, s, pads) => point(invF, view.spot(s, pads[0], facesOf(s, pads[0])[0]));
+    if (view) {
+      if (pairs.length >= 2) {
+        const rawP = pairs.map(({a, b}) => [padLocal(invFA, view.at.get(a.end.instance), a.pads), padLocal(invFB, view.at.get(b.end.instance), b.pads)]);
+        const mA0 = scale(1 / rawP.length, rawP.reduce((acc, [p]) => add3(acc, p), [0, 0, 0]));
+        const mB0 = scale(1 / rawP.length, rawP.reduce((acc, [, q]) => add3(acc, q), [0, 0, 0]));
+        for (const [p, q] of rawP) samples.push([sub(p, mA0), sub(q, mB0)]);
+      }
+      for (const {a: eA, b: eB} of extraJoints) samples.push([point(invFA, eA.mating), point(invFB, eB.mating)]);
+    }
+    let sCos = 0, sSin = 0;
+    for (const [pa, pb] of samples) { sCos += pa[0] * pb[0] - pa[1] * pb[1]; sSin += pa[0] * pb[1] + pa[1] * pb[0]; }
+    const theta = Math.hypot(sCos, sSin) > EPS ? Math.atan2(sSin, sCos) : 0;
+    const ct = Math.cos(theta), st = Math.sin(theta);
+    const Rmate = [ct, st, 0, 0, st, -ct, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1];
+    const seatBInA = C.mul4(C.mul4(FA, Rmate), invFB), seatAInB = invertRigid(seatBInA);
+    if (!MA || !MB) return {nominal, seatBInA, seatAInB, engaged: false, problem: null};
+
+    const pA = point(MA, jA.origin), dA = norm(direction(MA, jA.dir)), mA = point(MA, jA.mating);
+    const pB = point(MB, jB.origin), dB = norm(direction(MB, jB.dir)), mB = point(MB, jB.mating);
+    const angleDeg = Math.acos(Math.max(-1, Math.min(1, -dot(dA, dB)))) * 180 / Math.PI;
+    const axisRaw = sub(dA, dB), axis = Math.hypot(...axisRaw) > EPS ? norm(axisRaw) : dA;
+    const delta = sub(mB, mA), axial = dot(delta, axis), separation = dot(sub(pB, pA), axis);
+    const lateral = Math.hypot(...sub(delta, scale(axial, axis)));
+    const TOL_MM = C.CONTACT, TOL_DEG = 0.5;
+    // Spatial pair alignment in the mating plane (catches mirrored slots & rotated connectors without penalizing right-angle fanout).
+    const pairsByPlace = [], mismatched = [];
+    let inPlaneAngle = 0;
+    if (pairs.length && view) {
+      const proj = p => sub(p, scale(dot(sub(p, mA), axis), axis));
+      const ptsA = pairs.map(({a}) => { const s = view.at.get(a.end.instance); return a.pads.map(pad => proj(point(MA, view.spot(s, pad, facesOf(s, pad)[0])))); });
+      const ptsB = pairs.map(({b}) => { const s = view.at.get(b.end.instance); return b.pads.map(pad => proj(point(MB, view.spot(s, pad, facesOf(s, pad)[0])))); });
+      const distPP = (listA, listB) => Math.min(...listA.flatMap(x => listB.map(y => Math.hypot(...sub(y, x)))));
+      const meanOf = list => scale(1 / list.length, list.reduce((acc, p) => add3(acc, p), [0, 0, 0]));
+      const cA = ptsA.map(meanOf), cB = ptsB.map(meanOf);
+      const mCA = meanOf(cA), mCB = meanOf(cB);
+      const uPtsA = ptsA.map(list => list.map(p => sub(p, mCA))), uPtsB = ptsB.map(list => list.map(p => sub(p, mCB)));
+      let dDot = 0, dCross = 0, normA = 0, normB = 0;
+      for (let i = 0; i < pairs.length; i++) {
+        const dWired = distPP(uPtsA[i], uPtsB[i]);
+        let bestJ = i, dBest = dWired;
+        for (let j = 0; j < pairs.length; j++) { const dj = distPP(uPtsA[i], uPtsB[j]); if (dj < dBest - 1e-6) { dBest = dj; bestJ = j; } }
+        const ok = !(bestJ !== i && dBest < dWired - 0.05);
+        pairsByPlace.push({index: i, nearest: bestJ, dWired: round(dWired, 4), dBest: round(dBest, 4), ok});
+        if (!ok) mismatched.push(pairs[i]);
+        const uA = sub(cA[i], mCA), uB = sub(cB[i], mCB);
+        dDot += dot(uA, uB); dCross += dot(cross(uA, uB), axis); normA += dot(uA, uA); normB += dot(uB, uB);
+      }
+      if (pairs.length >= 2 && normA > EPS && normB > EPS) inPlaneAngle = Math.abs(Math.atan2(dCross, dDot)) * 180 / Math.PI;
+    }
+    const engaged = angleDeg <= Math.max(bend, 15) + TOL_DEG && axial <= Math.max(farther, 2) + TOL_MM && axial >= -Math.max(nearer, 2) - TOL_MM && lateral <= Math.max(beside, 2) + TOL_MM;
+    let problem = null;
+    if (angleDeg > bend + TOL_DEG) {
+      problem = {reason: "turned", text: name + ": the connectors do not face each other (" + round(angleDeg, 1) + "° off" + (bend ? ", allowed " + round(bend, 1) + "°" : "") + ").",
+        values: [round(angleDeg, 2), round(separation, 4)]};
+    } else if (axial > farther + TOL_MM) {
+      problem = {reason: "far", text: name + ": connectors are " + mm(axial) + " too far apart (at " + mm(separation) + ", expected " + mm(nominal) + (farther ? " +" + mm(farther) : "") + ").",
+        values: [round(axial, 4), round(separation, 4)], measure: {actual: round(axial, 4), required: round(farther, 4), limit: "max", unit: "mm"}};
+    } else if (-axial > nearer + TOL_MM) {
+      problem = {reason: "near", text: name + ": connectors are " + mm(-axial) + " too close (at " + mm(separation) + ", expected " + mm(nominal) + (nearer ? " -" + mm(nearer) : "") + ").",
+        values: [round(-axial, 4), round(separation, 4)], measure: {actual: round(-axial, 4), required: round(nearer, 4), limit: "max", unit: "mm"}};
+    } else if (lateral > beside + TOL_MM) {
+      problem = {reason: "beside", text: name + ": connectors are " + mm(lateral) + " beside each other" + (beside ? " (allowed " + mm(beside) + ")" : "") + ".",
+        values: [round(lateral, 4), round(separation, 4)], measure: {actual: round(lateral, 4), required: round(beside, 4), limit: "max", unit: "mm"}};
+    } else if (mismatched.length > 0 || (pairs.length >= 2 && inPlaneAngle > Math.max(bend, 5) + TOL_DEG)) {
+      const badCount = mismatched.length || pairs.length;
+      problem = {reason: "mirrored", text: name + ": " + badCount + " of " + count(pairs.length, "contact", "contacts") + " do not line up by position.",
+        values: [badCount, pairs.length], count: badCount};
+    }
+    return {nominal, separation, angleDeg, axial, lateral, axis, engaged, pairsByPlace, mismatched, inPlaneAngle, seatBInA, seatAInB, problem};
+  }
+
   // The contacts of a connection, in pairs of which both are there.
   const pairsOf = (view, mate) => mate.pins.map(p => ({pin: p, a: view.contact(mate.from[0], p.from, mate.from[1]), b: view.contact(mate.to[0], p.to, mate.to[1])})).filter(({a, b}) => a.pads && b.pads);
 
-  // The pose of one board of a direct connection (instance, default the one it goes to) on the other, so that their lands
-  // face each other `height` apart and lie over each other as well as they can. One contact alone does not say how the board
-  // is turned: it is not. Whether every contact then meets, clearance tells.
+  // Seat moving onto base using joint statements (including any additional parallel joint-stated connections between them).
+  function seatWithJoints(view, moving, base, mate, raw, related, height) {
+    const orient = m => m.from[0] === base || m.from[0].startsWith(base + "/") ? {onEnd: m.from, ownEnd: m.to, flip: false} : {onEnd: m.to, ownEnd: m.from, flip: true};
+    const p0 = orient(mate), jBase = jointOf(view, ...p0.onEnd), jMoving = jointOf(view, ...p0.ownEnd);
+    const allPairs = [], extraJoints = [];
+    for (const rm of related) {
+      const m = view.mates.get(rm.id);
+      if (!m) continue;
+      const o = orient(m);
+      if (m.id !== mate.id) {
+        const eb = jointOf(view, ...o.onEnd), em = jointOf(view, ...o.ownEnd);
+        if (hasJointSpec(eb, em) && dot(eb.dir, jBase.dir) > 0.99 && dot(em.dir, jMoving.dir) > 0.99) extraJoints.push({a: eb, b: em});
+      }
+      for (const {a, b} of pairsOf(view, m)) allPairs.push(o.flip ? {a: b, b: a} : {a, b});
+    }
+    const ev = evaluateJoint(jBase, jMoving, {view, pairs: allPairs, extraJoints, extraHeight: height});
+    const places = placesOf({stand: view});
+    const innerBase = p0.onEnd[0] === base ? IDENTITY : places.at(p0.onEnd[0], base) ?? fail(view.nameOf(p0.onEnd[0]) + " has no position in " + view.places.get(base).title + ". Place it there first.");
+    const innerMoving = p0.ownEnd[0] === moving ? IDENTITY : places.at(p0.ownEnd[0], moving) ?? fail(view.nameOf(p0.ownEnd[0]) + " has no position in " + view.places.get(moving).title + ". Place it there first.");
+    const T = C.mul4(C.mul4(innerBase, ev.seatBInA), invertRigid(innerMoving));
+    const primaryPairs = pairsOf(view, mate).map(({a, b}) => p0.flip ? {own: a, on: b} : {own: b, on: a});
+    if (!primaryPairs.length) {
+      const Mbase = places.at(base) ?? IDENTITY, Tw = C.mul4(Mbase, T);
+      return {datum: null, on: null, at: Tw.slice(12, 15).map(v => round(v, 6)), turn: turnOf(Tw)};
+    }
+    const [{own: {end, pads: ownPads}, on: {end: stood, pads: onPads}}] = primaryPairs;
+    const s = view.at.get(end.instance), under = view.at.get(stood.instance);
+    const mine = point(innerMoving, datumOf(view, s, ownPads)), onPt = point(innerBase, datumOf(view, under, onPads));
+    return {datum: end.as?.contact ?? end.contact, on: {instance: base, contact: stood.as?.contact ?? stood.contact}, at: sub(point(T, mine), onPt).map(v => round(v, 6)), turn: turnOf(T)};
+  }
+
+  // The pose of one board of a direct connection (instance, default the one it goes to) on the other, using all touching
+  // connections between those two boards (W10) and joint statements when present (W2).
   function seat(product, children, id, {instance, height = 0, variant = null} = {}) {
     const {stand: view} = open(product, children, {variant}), mate = view.mates.get(id) || fail("There is no connection " + id + " in this product."), raw = view.top.mates.get(id), sides = [raw.from[0], raw.to[0]], moving = instance ?? sides[1];
     if (mate.harness) fail(mate.name + " is a harness, so it does not say where the boards are.");
@@ -114,8 +314,16 @@ globalThis.WaffleAssemblyFit = (() => {
       if (on === moving || on.startsWith(moving + "/")) fail(view.nameOf(base) + " stands on " + view.nameOf(moving) + ". Place " + view.nameOf(base) + " instead, or take its position away first.");
       seen.add(on);
     }
+    const related = [raw, ...[...view.top.mates.values()].filter(m => m.id !== raw.id && !m.harness && (m.from[0] === moving && m.to[0] === base || m.from[0] === base && m.to[0] === moving))];
+    const jFrom = jointOf(view, ...mate.from), jTo = jointOf(view, ...mate.to);
+    if (hasJointSpec(jFrom, jTo)) return seatWithJoints(view, moving, base, mate, raw, related, height);
+
     const pairs = pairsOf(view, mate).map(({a, b}) => moving === sides[0] ? {own: a, on: b} : {own: b, on: a});
     if (!pairs.length) fail("No contact of " + mate.name + " can be read on both boards.");
+    const extraPairs = related.slice(1).flatMap(rm => {
+      const m = view.mates.get(rm.id);
+      return m ? pairsOf(view, m).map(({a, b}) => rm.from[0] === moving ? {own: a, on: b} : {own: b, on: a}) : [];
+    });
     // The faces on which every contact of a board has a pad. A contact may have pads on both.
     const [faces, floors] = ["own", "on"].map(k => {
       const each = pairs.map(({[k]: {end, pads}}) => new Set(pads.flatMap(pad => facesOf(view.at.get(end.instance), pad)))), all = [...each[0]].filter(side => each.every(own => own.has(side)));
@@ -126,7 +334,9 @@ globalThis.WaffleAssemblyFit = (() => {
     for (const floor of floors) for (const face of faces) {
       // The board lies as it is when its contacts look the other way than those under it, else turned over about X.
       const over = face === floor, on = (pads, side, of, flip) => pads.filter(pad => facesOf(of, pad).includes(side)).map(pad => ({pad, p: [pad.at[0], flip ? pad.at[1] : -pad.at[1]]}));
-      const found = alignment(pairs.map(pair => [on(pair.own.pads, face, s, over), on(pair.on.pads, floor, under, false)]));
+      const use = [...pairs, ...extraPairs.filter(ep => ep.own.end.instance === pairs[0].own.end.instance && ep.on.end.instance === pairs[0].on.end.instance &&
+        on(ep.own.pads, face, s, over).length && on(ep.on.pads, floor, under, false).length)];
+      const found = alignment(use.map(pair => [on(pair.own.pads, face, s, over), on(pair.on.pads, floor, under, false)]));
       if (!best || better(found, best)) best = {...found, face, floor, over};
     }
     const {over, floor, face, angle, shift, first: [mine, its]} = best, turn = [over ? 180 : 0, 0, round(angle * 180 / Math.PI, 9)];
@@ -309,7 +519,7 @@ globalThis.WaffleAssemblyFit = (() => {
   // {from, to, needs, has: its length as made | null, spare, creases, way, drawn} or {from, to, reason: why its way is not known}.
   function cablesOf(stage, propose) {
     const {view} = stage, findings = [], diagnostics = [], nameOf = p => view.nameOf(p.instance) + " " + (p.ref ?? "");
-    const rows = !view.runs.size ? [] : S.cables(view.flat.product, view.flat.children).map(({run, cable, plugs}) => {
+    const rows = !view.runs.size ? [] : S.cables(view.flat.product, view.flat.children).filter(({cable}) => cable.kind !== "table").map(({run, cable, plugs}) => {
       const stock = stockOf(cable), on = plugs.filter(p => p.plug), at = (p, frame) => { const end = endAt(stage, cable.kind, p, frame); return end && {...end, instance: p.instance}; };
       const lacks = p => p.reason ? p.reason === "face" ? "face" : "wires" : p.end.clamp && p !== plugs[0] && p !== plugs.at(-1) ? "clamp" : !stage.matrices.has(p.instance) ? "position" : p.lacks ?? null;
       const plugEnds = (p, q) => [p, q].map(x => ({instance: x.instance, interface: x.interface, ...(x.part && {object: x.part, ref: x.ref})}));
@@ -411,8 +621,241 @@ globalThis.WaffleAssemblyFit = (() => {
     }
     return {view, matrices, findings, boards, list};
   }
-  const UNCHECKED = ["size", "flexible", "estimate"];
+  const UNCHECKED = ["size", "flexible", "height", "estimate"];
   const boxDigest = box => (box || []).map(v => round(v, 2));
+  const pairKey = (a, b) => JSON.stringify([a, b].sort(([i, x], [j, y]) => order(i, j) || order(x, y)));
+
+  // W5: Host parts marked partIsBoard represent the mounted child board itself (do not collide with child or double-collide).
+  function replacedPartsOf(view, matrices) {
+    const out = new Map();
+    for (const mate of view.mates.values()) {
+      if (!mate.partIsBoard) continue;
+      const side = mate.partIsBoard, other = side === "from" ? "to" : "from", [hostInst, hostFaceId] = mate[side], childInst = mate[other][0];
+      if (!matrices.has(hostInst) || !matrices.has(childInst)) continue;
+      const face = view.connector([hostInst, hostFaceId])?.face;
+      if (!face) continue;
+      const pinIds = mate.pins.length ? new Set(mate.pins.map(p => p[side])) : null;
+      for (const c of face.contacts) if (c.terminal !== undefined && (!pinIds || pinIds.has(c.id))) out.set(JSON.stringify([hostInst, c.ownerId]), childInst);
+    }
+    return out;
+  }
+
+  // Evaluate one direct mate in 3D: joint statements (W2), bare-land default, or unstated part-mounted hint ("Height not checked").
+  function checkMateFit(view, matrices, standsAt, rootOf, mate, mates, touching, findings, diagnostics) {
+    const row = {mate: mate.id, height: null, compression: null};
+    mates.push(row);
+    const pairs = pairsOf(view, mate), lost = mate.pins.length - pairs.length;
+    if (lost) diagnostics.push(unassessed("contact", mate.name + ": " + lost + " of " + count(mate.pins.length, "contact pair", "contact pairs") + (lost === 1 ? " is" : " are") + " not compared, because a contact is gone or cannot be read.",
+      [mate.from, mate.to].map(([instance, face]) => ({instance, interface: face}))));
+    if (mate.pins.length > 0 && !pairs.length) return;
+    const jA = jointOf(view, ...mate.from), jB = jointOf(view, ...mate.to);
+    const touched = ({instance, object, ref}) => {
+      const solid = ref !== undefined && standsAt.get(JSON.stringify([instance, object]));
+      return !solid ? ["board"] : solid.guessed ? [object, "board"] : [object];
+    };
+    const markTouch = (instA, idsA, instB, idsB, n) => {
+      for (const x of new Set([...idsA, "board"])) for (const y of new Set([...idsB, "board"]))
+        if (x !== "board" || y !== "board" || idsA.includes(x) && idsB.includes(y))
+          add(touching, pairKey([instA, x], [instB, y]), () => new Map()).set(row, {under: instA, n});
+    };
+    if (hasJointSpec(jA, jB)) {
+      const ev = evaluateJoint(jA, jB, {view, pairs, MA: matrices.get(mate.from[0]), MB: matrices.get(mate.to[0]), name: mate.name});
+      row.height = [round(ev.separation, 4), round(ev.separation, 4)];
+      if (ev.engaged) {
+        const idsA = jA.part && standsAt.has(JSON.stringify([mate.from[0], jA.part])) ? [jA.part] : ["board"];
+        const idsB = jB.part && standsAt.has(JSON.stringify([mate.to[0], jB.part])) ? [jB.part] : ["board"];
+        markTouch(mate.from[0], idsA, mate.to[0], idsB, ev.axis);
+      }
+      if (ev.problem) {
+        const ends = pairs.length ? pairs.slice(0, 10).flatMap(({a, b}) => [a.end, b.end]) :
+          [mate.from, mate.to].map(([instance, face]) => ({instance, interface: face}));
+        findings.push(finding("contact-apart", "Error", [mate.id], ev.problem.text, ends, {
+          reason: ev.problem.reason, values: ev.problem.values, ...(ev.problem.measure && {measure: ev.problem.measure}),
+          meta: {mate: mate.id, count: ev.problem.count ?? null, childRoots: [rootOf(mate.from[0]), rootOf(mate.to[0])]}
+        }));
+      }
+      return;
+    }
+    const bareJoint = jA?.mode === "bare" && jB?.mode === "bare";
+    if (!bareJoint) {
+      // Part-mounted connector (or contact-less relation) without joint statement: emit "Height not checked" Hint, NO false contact-apart!
+      for (const {a, b} of pairs) {
+        const lie = facing(view, matrices, a, b);
+        if (lie) {
+          markTouch(a.end.instance, touched(a.end), b.end.instance, touched(b.end), lie.n);
+          row.height = [Math.min(row.height?.[0] ?? Infinity, round(lie.height, 4)), Math.max(row.height?.[1] ?? -Infinity, round(lie.height, 4))];
+        }
+      }
+      const parts = [jA?.part, jB?.part].filter(Boolean);
+      findings.push(finding("fit-unchecked", "Hint", ["height", mate.id], mate.name + ": Height not checked. Describe how the connectors open to check engagement and height.",
+        [mate.from, mate.to].map(([instance, face]) => ({instance, interface: face})),
+        {reason: "height", meta: {mate: mate.id, instances: [mate.from[0], mate.to[0]], parts}}));
+      return;
+    }
+    // Bare-land-to-land default: facing + lateral check, grouped to ONE contact-apart per connection.
+    const turned = [], besideBad = [];
+    for (const {a, b} of pairs) {
+      const lie = facing(view, matrices, a, b);
+      if (lie) {
+        markTouch(a.end.instance, touched(a.end), b.end.instance, touched(b.end), lie.n);
+        row.height = [Math.min(row.height?.[0] ?? Infinity, round(lie.height, 4)), Math.max(row.height?.[1] ?? -Infinity, round(lie.height, 4))];
+      }
+      if (!lie) turned.push({a, b});
+      else if (!lie.meets) besideBad.push({a, b, lie});
+    }
+    if (turned.length) {
+      findings.push(finding("contact-apart", "Error", [mate.id], mate.name + ": " + turned.length + " of " + count(pairs.length, "contact", "contacts") + " do not face each other.",
+        turned.slice(0, 10).flatMap(({a, b}) => [a.end, b.end]),
+        {reason: "turned", meta: {mate: mate.id, count: turned.length, childRoots: [rootOf(mate.from[0]), rootOf(mate.to[0])]}}));
+    } else if (besideBad.length) {
+      const worst = besideBad.reduce((m, x) => x.lie.off > m.lie.off ? x : m);
+      findings.push(finding("contact-apart", "Error", [mate.id], mate.name + ": " + besideBad.length + " of " + count(pairs.length, "contact", "contacts") + " do not meet (up to " + mm(worst.lie.off) + " beside each other).",
+        besideBad.slice(0, 10).flatMap(({a, b}) => [a.end, b.end]),
+        {reason: "beside", values: [round(worst.lie.off, 4), round(worst.lie.height, 4)],
+          measure: {actual: round(worst.lie.off, 4), required: 0, limit: "max", unit: "mm"},
+          meta: {mate: mate.id, count: besideBad.length, childRoots: [rootOf(mate.from[0]), rootOf(mate.to[0])]}}));
+    }
+  }
+
+  // W3 in 3D: catch two different boards touching the SAME side of a plated through-hole pin when poses are known.
+  function checkThroughHoleSides(view, matrices, findings) {
+    const padKey = ({instance, contact, object, terminal = null}) => JSON.stringify(object === undefined ? [instance, contact] : [instance, object, terminal]);
+    const touches = new Map();
+    for (const mate of view.mates.values()) {
+      if (mate.harness || !matrices.has(mate.from[0]) || !matrices.has(mate.to[0])) continue;
+      for (const {a, b} of pairsOf(view, mate)) {
+        for (const [me, other] of [[a, b], [b, a]]) if (me.end.side === "Multi")
+          add(touches, padKey(me.end), () => []).push({mate: mate.id, me, other});
+      }
+    }
+    for (const list of touches.values()) {
+      if (list.length !== 2 || list[0].mate === list[1].mate || list[0].other.end.instance === list[1].other.end.instance) continue;
+      const {me: {end: end0, pads: pads0}} = list[0], M0 = matrices.get(end0.instance), s0 = view.at.get(end0.instance);
+      const zAxis = norm(M0.slice(8, 11)), p0 = point(M0, view.spot(s0, pads0[0], "Top"));
+      const sides = list.map(({other}) => {
+        const Mo = matrices.get(other.end.instance), so = view.at.get(other.end.instance), po = point(Mo, view.spot(so, other.pads[0], facesOf(so, other.pads[0])[0]));
+        const dz = dot(sub(po, p0), zAxis);
+        return Math.abs(dz) > C.CONTACT ? (dz > 0 ? "top" : "bottom") : null;
+      });
+      if (sides[0] && sides[0] === sides[1]) {
+        const mateIds = [...new Set(list.map(e => e.mate))].sort(order);
+        const participants = list.map(e => [e.mate, e.other.end.instance, e.other.end.contact || e.other.end.object || ""]).sort((a, b) => order(a[0], b[0]) || order(a[1], b[1]) || order(a[2], b[2]));
+        const key = JSON.stringify(["contact-twice", end0.instance, end0.contact]);
+        if (!findings.some(f => f.key === key)) findings.push(finding("contact-twice", "Error", [end0.instance, end0.contact],
+          view.nameOf(end0.instance) + " " + (end0.name || "contact") + " touches 2 contacts on the " + sides[0] + " side at once.",
+          [end0, ...list.map(e => e.other.end)], {reason: "same-side", meta: {rows: mateIds, participants}}));
+      }
+    }
+  }
+
+  // W10: Unmatched mounting holes between parallel mated/stacked boards emit a clear Hint.
+  function mountingHolesOf(s) {
+    const doc = boardOf(s), defs = defsOf(s.project), PCB = G.WafflePCBAppearance, fitted = G.WaffleVariants.includer(s.project, s.variant?.id ?? null, defs), holes = [];
+    for (const item of doc.items) {
+      if (item.kind === "pad" && item.drill >= 1.5 && !PCB.padPlated(item, null, item.layer)) {
+        holes.push({ref: item.number || "hole", x: item.x, y: item.y, drill: item.drill});
+      } else if (item.kind === "part" && fitted(item)) {
+        const fp = G.Waffle.placedFootprint(defs, item, doc), pads = fp?.pads?.filter(p => p.kind !== "via" && !p.thermalVia) || [];
+        if (pads.length >= 1 && pads.length <= 2 && pads.every(p => p.drill >= 1.5)) {
+          for (const p of pads) { const [x, y] = G.Waffle.world([p.x, p.y], item); holes.push({ref: item.ref || "hole", x, y, drill: p.drill}); }
+        }
+      }
+    }
+    return holes;
+  }
+  function checkMountingHoles(view, matrices, findings) {
+    const matedPairs = new Set();
+    for (const mate of view.mates.values()) {
+      if (mate.harness || !matrices.has(mate.from[0]) || !matrices.has(mate.to[0])) continue;
+      const [a, b] = order(mate.from[0], mate.to[0]) < 0 ? [mate.from[0], mate.to[0]] : [mate.to[0], mate.from[0]];
+      matedPairs.add(a + "\0" + b);
+    }
+    const cache = new Map(), holesOf = inst => add(cache, inst, () => mountingHolesOf(view.at.get(inst)));
+    const outlineBox = (s, M, invRef) => {
+      const pts = (boardOf(s).outline || []).map(([x, y]) => point(invRef, point(M, [x, -y, 0])));
+      if (!pts.length) return null;
+      return [Math.min(...pts.map(p => p[0])), Math.min(...pts.map(p => p[1])), Math.max(...pts.map(p => p[0])), Math.max(...pts.map(p => p[1]))];
+    };
+    const inside = ([x, y], b, pad = 2) => !b || x >= b[0] - pad && x <= b[2] + pad && y >= b[1] - pad && y <= b[3] + pad;
+    for (const pair of matedPairs) {
+      const [instA, instB] = pair.split("\0"), MA = matrices.get(instA), MB = matrices.get(instB);
+      if (Math.abs(dot(norm(MA.slice(8, 11)), norm(MB.slice(8, 11)))) < 0.99) continue;
+      const hA = holesOf(instA), hB = holesOf(instB);
+      if (!hA.length || !hB.length) continue;
+      const invA = invertRigid(MA), boxA = outlineBox(view.at.get(instA), MA, invA), boxB = outlineBox(view.at.get(instB), MB, invA);
+      const pA = hA.map(h => ({...h, p: [h.x, -h.y]})), pB = hB.map(h => { const q = point(invA, point(MB, [h.x, -h.y, 0])); return {...h, p: [q[0], q[1]]}; });
+      const overA = pA.filter(h => inside(h.p, boxB)), overB = pB.filter(h => inside(h.p, boxA));
+      if (!overA.length && !overB.length) continue;
+      const match = (h, list) => list.some(o => Math.hypot(h.p[0] - o.p[0], h.p[1] - o.p[1]) <= 0.5);
+      const missA = overA.filter(h => !match(h, pB)), missB = overB.filter(h => !match(h, pA));
+      const unmatched = missA.length + missB.length, total = overA.length + overB.length;
+      if (!unmatched) continue;
+      const holes = [...missA.map(h => [instA, h.ref, round(h.p[0], 1), round(h.p[1], 1)]), ...missB.map(h => [instB, h.ref, round(h.p[0], 1), round(h.p[1], 1)])];
+      findings.push(finding("mounting-hole", "Hint", [instA, instB], view.nameOf(instA) + " and " + view.nameOf(instB) + ": " + unmatched + " of " + count(total, "mounting hole", "mounting holes") + " do not line up.",
+        [{instance: instA}, {instance: instB}], {values: [unmatched, total], meta: {instances: [instA, instB], unmatched, total, holes}}));
+    }
+  }
+
+  // W2 helper: propose a joint statement from a connector's 3D body/orientation (or prior equal seen in the product) to ask the user.
+  // NEVER called automatically during checks!
+  function proposeJoint(product, children, end, {variant = null, modelMesh} = {}) {
+    const view = open(product, children, {variant}), at = S.open(product, children, {variant}).connector(end);
+    if (!at) return null;
+    const {instance, chosen, stated, face} = at, s = view.at.get(instance), doc = boardOf(s), defs = defsOf(s.project);
+    const partId = face.contacts.find(c => c.terminal !== undefined)?.ownerId ?? face.connectors?.find(c => c?.kind === "joint")?.part ?? null;
+    const item = partId ? doc.items.find(i => i.id === partId) : null;
+    const pads = face.contacts.flatMap(c => s.contacts.of(c.ownerId).filter(p => p.terminal === c.terminal));
+    if (!item) {
+      if (!pads.length) return null;
+      const side = facesOf(s, pads[0])[0], pts = pads.map(p => [p.at[0], -p.at[1]]);
+      const cx = pts.reduce((n, p) => n + p[0], 0) / pts.length, cy = pts.reduce((n, p) => n + p[1], 0) / pts.length;
+      return {proposal: true, part: null, ref: face.name, seen: null, states: [{at: [round(cx, 3), round(cy, 3), 0], dir: [0, 0, side === "Top" ? 1 : -1]}, 0, {}],
+        source: "Bare land on the board face", note: "Confirm with the user before saving; never used automatically."};
+    }
+    const about = chosen.contacts.part(partId), seen = G.WaffleAssemblyCable.seenOf(about);
+    const prior = stated.find(({statement: st}) => st.kind === "joint" && G.WaffleRevisionStore.canon(st.seen) === G.WaffleRevisionStore.canon(seen));
+    if (prior) return {proposal: true, part: partId, ref: item.ref || face.name, seen, states: JSON.parse(JSON.stringify(prior.statement.states)),
+      source: "Said before for the same part in this product", note: "Confirm with the user before saving; never used automatically."};
+    // Inspect part's 3D body and footprint in part-local 3D coordinates (X right, Y up, Z away from board copper).
+    const def = defs.get(item.def), localPads = about.pads.map(([, x, y]) => [x, -y]);
+    const px = localPads.length ? round(localPads.reduce((n, p) => n + p[0], 0) / localPads.length, 3) : 0;
+    const py = localPads.length ? round(localPads.reduce((n, p) => n + p[1], 0) / localPads.length, 3) : 0;
+    const refVec = localPads.length >= 2 && Math.hypot(localPads.at(-1)[0] - localPads[0][0], localPads.at(-1)[1] - localPads[0][1]) > EPS
+      ? norm([localPads.at(-1)[0] - localPads[0][0], localPads.at(-1)[1] - localPads[0][1], 0]).map(v => round(v, 4)) : [1, 0, 0];
+    const body = solidsOf(s, modelMesh).solids.find(b => b.id === partId);
+    const tb = partToBoard(view, s, item);
+    let height = null, source = "Pads on the board (no 3D body height)", dir = [0, 0, 1], openAt = [px, py, 0];
+    if (body) {
+      const zBase = tb.o[2], sign = tb.side === "Top" ? 1 : -1;
+      const zExtent = sign > 0 ? body.box[5] - zBase : zBase - body.box[2];
+      if (zExtent > 0.05) { height = round(zExtent, 3); source = body.guessed ? "Estimated from footprint (no 3D body height)" : "3D body height above the board"; }
+      // Check if body extends to/past a board edge (right-angle / edge-launch connector).
+      if (doc.outline?.length >= 3) {
+        const ob = G.Waffle.bounds(doc.outline); // [minX, minY, maxX, maxY] in PCB coords (Y down)
+        const bx = [body.box[0], body.box[3]], by = [-body.box[4], -body.box[1]]; // PCB X and Y bounds of body
+        const edges = [
+          {d: ob[2] - bx[1], wDir: [1, 0, 0], edgePt: [bx[1], -(by[0] + by[1]) / 2, zBase + sign * (zExtent / 2)]},
+          {d: bx[0] - ob[0], wDir: [-1, 0, 0], edgePt: [bx[0], -(by[0] + by[1]) / 2, zBase + sign * (zExtent / 2)]},
+          {d: by[0] - ob[1], wDir: [0, 1, 0], edgePt: [(bx[0] + bx[1]) / 2, -by[0], zBase + sign * (zExtent / 2)]},
+          {d: ob[3] - by[1], wDir: [0, -1, 0], edgePt: [(bx[0] + bx[1]) / 2, -by[1], zBase + sign * (zExtent / 2)]}
+        ].sort((a, b) => a.d - b.d);
+        if (edges[0].d <= 0.5 && height !== null) {
+          const e = edges[0], dRel = sub(e.edgePt, tb.o);
+          dir = [round(dot(e.wDir, tb.ex), 4), round(dot(e.wDir, tb.ey), 4), round(dot(e.wDir, tb.ez), 4)];
+          openAt = [round(dot(dRel, tb.ex), 3), round(dot(dRel, tb.ey), 3), round(dot(dRel, tb.ez), 3)];
+          height = 0;
+          source = "3D body sits at the board edge";
+        }
+      }
+    } else if (def?.height > 0) {
+      height = round(def.height, 3);
+      source = "Component height parameter";
+    }
+    return {proposal: true, part: partId, ref: item.ref || face.name, seen,
+      states: [{at: openAt, dir, ref: refVec}, height, {nearer: 0, farther: 0, beside: 0.2, bend: 2}],
+      source, note: "Confirm with the user before saving; never used automatically."};
+  }
+
   function clearance(product, children, {variant, modelMesh, propose = false} = {}) {
     const view = open(product, children, {variant}), {instances, at, nameOf} = view, stage = stageOf(view, modelMesh), {matrices, findings, boards, list} = stage, simplified = [], flat = cablesOf(stage, propose);
     const diagnostics = [...flat.diagnostics], notes = [], notChecked = [];
@@ -422,31 +865,25 @@ globalThis.WaffleAssemblyFit = (() => {
     const rootOf = inst => at.get(inst)?.revision?.root ?? "working";
 
     const unchecked = (reason, ids, text, ends = [], meta) => findings.push(finding("fit-unchecked", "Hint", [reason, ...ids], text, ends, {reason, meta}));
-    const standsAt = new Map(list.map(v => [JSON.stringify([v.instance, v.id]), v])), touched = ({instance, object, ref}) => {
-      const solid = ref !== undefined && standsAt.get(JSON.stringify([instance, object]));
-      return !solid ? ["board"] : solid.guessed ? [object, "board"] : [object];
-    };
-    const mates = [], touching = new Map(), pairKey = (a, b) => JSON.stringify([a, b].sort(([i, x], [j, y]) => order(i, j) || order(x, y)));
-    for (const mate of view.mates.values()) if (!mate.harness && [mate.from, mate.to].every(([i]) => matrices.has(i))) {
-      const row = {mate: mate.id, height: null, compression: null};
-      mates.push(row);
-      const pairs = pairsOf(view, mate), lost = mate.pins.length - pairs.length;
-      if (lost) diagnostics.push(unassessed("contact", mate.name + ": " + lost + " of " + count(mate.pins.length, "contact pair", "contact pairs") + (lost === 1 ? " is" : " are") + " not compared, because a contact is gone or cannot be read.",
-        [mate.from, mate.to].map(([instance, face]) => ({instance, interface: face}))));
-      for (const {pin, a, b} of pairs) {
-        const lie = facing(view, matrices, a, b), [X, Y] = [a, b].map(({end}) => touched(end));
-        if (lie) for (const x of new Set([...X, "board"])) for (const y of new Set([...Y, "board"])) if (x !== "board" || y !== "board" || X.includes(x) && Y.includes(y))
-          add(touching, pairKey([a.end.instance, x], [b.end.instance, y]), () => new Map()).set(row, {under: a.end.instance, n: lie.n});
-        if (lie) row.height = [Math.min(row.height?.[0] ?? Infinity, round(lie.height, 4)), Math.max(row.height?.[1] ?? -Infinity, round(lie.height, 4))];
-        if (!lie?.meets) findings.push(finding("contact-apart", "Error", [mate.id, pin.from, pin.to], mate.name + ": " + [a, b].map(({end}) => nameOf(end.instance) + " " + end.name).join(" and ") +
-          (lie ? " do not meet. They are " + mm(lie.off) + " beside each other." : " do not face each other."), [a.end, b.end],
-          {reason: lie ? "beside" : "turned", ...(lie && {values: [round(lie.off, 4), round(lie.height, 4)]}), meta: {mate: mate.id, childRoots: [rootOf(a.end.instance), rootOf(b.end.instance)]}}));
-      }
+    const standsAt = new Map(list.map(v => [JSON.stringify([v.instance, v.id]), v])), replacedParts = replacedPartsOf(view, matrices);
+    const mates = [], touching = new Map();
+    for (const mate of view.mates.values()) if (!mate.harness && [mate.from, mate.to].every(([i]) => matrices.has(i)))
+      checkMateFit(view, matrices, standsAt, rootOf, mate, mates, touching, findings, diagnostics);
+    checkThroughHoleSides(view, matrices, findings);
+    checkMountingHoles(view, matrices, findings);
+    for (const p of view.parts.values()) if (p.on !== undefined || p.pose !== undefined || p.thickness !== undefined || p.body !== undefined) {
+      const msg = "Loose part " + p.name + ": placement, thickness and body are not checked yet.";
+      notChecked.push(msg); notes.push(msg);
+    }
+    for (const m of view.mates.values()) if (m.harness?.length !== undefined) {
+      const msg = m.name + ": harness length is not checked yet.";
+      notChecked.push(msg); notes.push(msg);
     }
 
     findings.push(...flat.findings, ...throughOf(stage, flat.rows));
     const worst = new Map(), badness = f => f.depth ?? -1 - f.distance;
-    C.pairs(list, maxGap + EPS, true, (p, q) => {
+    const activeList = replacedParts.size ? list.filter(v => !replacedParts.has(JSON.stringify([v.instance, v.id]))) : list;
+    C.pairs(activeList, maxGap + EPS, true, (p, q) => {
       if (p.instance === q.instance) return;
       const [a, b] = order(p.instance, q.instance) < 0 ? [p, q] : [q, p];
       const rule = clearanceFor(S.commonProduct(view, a.instance, b.instance)), pairGap = rule.severity === "off" ? 0 : rule.gap;
@@ -494,13 +931,13 @@ globalThis.WaffleAssemblyFit = (() => {
       if (bends) unchecked("flexible", ids, name + " is flexible. It is placed and checked flat.", [], {source: source.id, root, refs: []});
     }
     const rank = {Fatal: 0, Error: 1, Warning: 2, Hint: 3};
-    return {complete: !view.problems.length && !diagnostics.length && !notChecked.length && !flat.rows.some(c => c.spans.some(s => s.reason)) && !findings.some(f => f.kind === "pose-unresolved" || f.kind === "fit-unchecked" && f.reason !== "estimate"),
+    return {complete: !view.problems.length && !diagnostics.length && !notChecked.length && !flat.rows.some(c => c.spans.some(s => s.reason)) && !findings.some(f => f.kind === "pose-unresolved" || f.kind === "fit-unchecked" && f.reason !== "estimate" && f.reason !== "height"),
       gap: topRule.gap, mates, simplified, cables: flat.rows.map(toldOf), diagnostics, notes, notChecked,
       findings: S.folded(view, findings, false).sort((a, b) => (rank[a.severity] ?? 9) - (rank[b.severity] ?? 9) || UNCHECKED.indexOf(a.reason) - UNCHECKED.indexOf(b.reason) || order(a.key, b.key))};
   }
 
   function meshes() { fail("The 3D view of a product is not built yet."); }
 
-  return Object.freeze({poses, seat, clearance, cables, cableBodies, meshes});
+  return Object.freeze({poses, seat, clearance, cables, cableBodies, meshes, evaluateJoint, proposeJoint});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAssemblyFit;
