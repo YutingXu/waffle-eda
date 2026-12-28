@@ -2084,7 +2084,7 @@ globalThis.WaffleCollabPresence = (() => {
       lanRow.hidden = true;
       const visibleRow = K.checkbox("Visible on this network", {onChange: on => { lanRow.hidden = !on; }}), visible = visibleRow.querySelector("input");
       visible.id = "collab-visible";
-      const start = quiet("Start session", run(async () => {
+      const startNow = run(async () => {
         if (!await prepare("start")) return;
         if (visible.checked && lanAvailable()) {
           if (!await explainLocalNetwork() || !d.open) return;
@@ -2098,8 +2098,8 @@ globalThis.WaffleCollabPresence = (() => {
           return;
         }
         if (await begin("start", relay || (canPair ? "pair" : "local"))) opened("start");
-      }));
-      const hostBox = K.section("Host this project", {actions: [start]}, el("p", relay
+      });
+      const hostBox = K.section("Host this project", {}, el("p", relay
         ? "Guests join with a link, through " + relay + " (directly when their networks allow). Keep this window open while hosting."
         : canPair ? "No relay server is set: guests join with a pairing code, computer to computer, with no server. Set one in Preferences › Collaboration to invite with a link."
         : "No relay server is set, so the session stays between windows on this computer. Set one in Preferences › Collaboration to invite others."),
@@ -2115,7 +2115,7 @@ globalThis.WaffleCollabPresence = (() => {
       codeInput.type = "text"; codeInput.autocomplete = "off"; codeInput.spellcheck = false; codeInput.placeholder = "ABCD-EFGH-JKMN-PQRS"; codeInput.maxLength = 24;
       const codeRow = K.propRow("Session code", codeInput, {help: "The code the host reads out or sends (16 letters and digits)."});
       codeRow.hidden = true;
-      const detect = () => { const what = recognise(invite.value); seen.textContent = what.label; seen.hidden = !what.label; codeRow.hidden = what.kind !== "address"; return what; };
+      const detect = () => { const what = recognise(invite.value); seen.textContent = what.label; seen.hidden = !what.label; codeRow.hidden = what.kind !== "address"; if (d && joining !== !!invite.value.trim()) d.update({actions: footer()}); return what; };
       invite.addEventListener("input", () => { if (invalidField === invite) clearError(); detect(); });
       const joinNow = run(async () => {
         const what = detect();
@@ -2162,8 +2162,7 @@ globalThis.WaffleCollabPresence = (() => {
         } catch (e) { nearbyState.textContent = e.message; }
         finally { find.disabled = false; }
       });
-      const joinBox = K.section("Join a session", {actions: [...lanAvailable() ? [find] : [], quiet("Join session", joinNow)]}, inviteRow, codeRow, nearbyState, nearby);
-      detect();
+      const joinBox = K.section("Join a session", {actions: lanAvailable() ? [find] : []}, inviteRow, codeRow, nearbyState, nearby);
       // Without an invitation: a relay and room key typed by hand (tests, local networks).
       const url = el("input", null, "ui-field"), key = el("input", null, "ui-field");
       url.type = "url"; url.placeholder = "wss://collab.example.org (empty: this computer)"; url.value = relay;
@@ -2179,8 +2178,17 @@ globalThis.WaffleCollabPresence = (() => {
       const manual = K.section("Use a room key instead", {collapsible: true, open: false},
         K.propRow("Relay server", url), K.propRow("Room key", K.fieldWith(key, gen), {help: "Share it privately. Anyone with it can join and edit. It is never saved."}),
         buttonRow(button("Start with this key", go("start")), button("Join with this key", go("join"))));
+      // The main action is the one the person came for: Join once there is an invitation, else Start. Enter in a field is
+      // the field's own.
+      const start = {label: "Start session", default: false, run: () => { startNow(); return false; }}, join = {label: "Join session", default: false, run: () => { joinNow(); return false; }};
+      let joining = null;
+      const footer = () => {
+        joining = !!invite.value.trim(); start.role = joining ? "alternative" : "primary"; join.role = joining ? "primary" : "alternative";
+        return [start, join, {label: "Close", role: "dismiss"}];
+      };
+      detect();
       d = openDialog({title: "Live session", body: [nameRow(K), ...o.invite ? [joinBox, hostBox] : [hostBox, joinBox], manual],
-        initialFocus: o.invite ? invite : start, actions: [{label: "Close", role: "primary", default: false}]});
+        actions: footer(), initialFocus: () => o.invite ? invite : start.button});
       const off = host.on("replace", detail => {
         // A first save adopts new objects from its folder in the same session and draft.
         if (detail?.sameProject && firstSave && firstSave()?.id === host.activeProjectId() && host.folderProject()) {

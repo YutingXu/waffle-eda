@@ -87,6 +87,8 @@ async function liveSession(page) {
   await d.getByRole("button", {name: "Start session"}).waitFor();
   assert.equal(await page.evaluate(() => WafflePref.get("collab.realtime")), true, "Live session (off): the primary turns live sessions on and opens the form");
   assert.equal(await focused(page), "Start session", "Live session: focus starts on Start session");
+  const main = () => d.locator('[data-variant="primary"]').allTextContents();
+  assert.deepEqual(await main(), ["Start session"], "Live session: the action the person came for is filled, not Close");
   await d.getByRole("textbox", {name: "Your display name"}).press("Enter");
   assert.ok(await d.isVisible(), "Live session: Enter in the name changes nothing");
   await d.getByRole("button", {name: "Join session"}).click();
@@ -97,6 +99,7 @@ async function liveSession(page) {
   assert.equal(await focused(page), "https://collab.example.org/join#…", "Live session: the refused field takes the focus");
   await invite.fill("atrium-reply.z.AAAA");
   assert.match(await row.locator(".ui-prop-help[aria-live]").textContent(), /pairing reply/, "Live session: the field says what was pasted");
+  assert.deepEqual(await main(), ["Join session"], "Live session: with an invitation, Join is the main action");
   await page.keyboard.press("Escape");
   await closed(page);
 }
