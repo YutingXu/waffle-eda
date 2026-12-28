@@ -32,7 +32,7 @@ globalThis.WaffleFaultNotice = (() => {
         K.button(t("faults.dismiss"), {size: "sm", run: () => { dismissed = new Set(F.failed().map(named)); show(); }}),
         K.button(t("faults.retry"), {size: "sm", variant: "primary", run: retry})]});
     shown.classList.add("fault-notice");
-    document.body.append(shown);
+    G.WaffleToast.notice(shown);
   }
   F.on(show);
   G.WaffleNavHost.on("change", detail => { if (detail?.source === "undo") retry(); });

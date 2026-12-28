@@ -526,7 +526,7 @@ The kit test measures each rule on the same specimen in a plain and a banded dia
 
 - **Use** to show a surface's state at the top of that surface: stale, offline, read-only, partial, denied, or waiting for consent.
 - **Markup** `.ui-notice[data-tone]` with `.ui-dot`, `.ui-notice-text` (`.ui-notice-title` and text) and `.ui-notice-actions`. `K.notice({tone, title, text, items, actions, live})`. Pass an array of strings as `items` for a list of warnings, one per line.
-- **Floating** `data-floating` (`K.notice({floating:true})`) is a banner over the canvas, such as the read-only revision banner or the recovery warning. It lays the tone's tint over a solid `--surface` at `--elev-2`, so the drawing never shows through. The feature places it (`position:fixed`, its inset and layer) and keeps no face of its own.
+- **Floating** `data-floating` (`K.notice({floating:true})`) is a banner over the canvas, such as the read-only revision banner or the recovery warning. It lays the tone's tint over a solid `--surface` at `--elev-2`, so the drawing never shows through. `WaffleToast.notice(node)` puts it in the one place the library owns: centred at the foot of the editing area, so it never covers the layer bar, the bottom dock or an editor's action band. One shows at a time: a danger or a warning before the others, else the newest; the other returns when that one closes. The feature sets no place, layer or face.
 - **Don't** add a border or stack notices. Use one notice per surface and put the most severe state first.
 
 <a id="empty"></a>

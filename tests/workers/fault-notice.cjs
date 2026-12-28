@@ -6,10 +6,10 @@ const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 
 const G = globalThis;
-const saved = Object.fromEntries(["document", "WaffleUIKit", "WaffleFollow", "WaffleNavHost"].map(k => [k, G[k]]));
+const saved = Object.fromEntries(["WaffleToast", "WaffleUIKit", "WaffleFollow", "WaffleNavHost"].map(k => [k, G[k]]));
 const attached = [], changeListeners = [];
 let replans = 0;
-G.document = {body: {append(el) { el.isConnected = true; attached.push(el); }}};
+G.WaffleToast = {notice(el) { el.isConnected = true; attached.push(el); }};
 G.WaffleUIKit = {
   button(label, opts) { return {label, ...opts}; },
   notice(opts) {

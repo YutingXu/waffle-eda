@@ -293,6 +293,10 @@ globalThis.WaffleNavCommon = (() => {
     return toastNode;
   }
 
+  // The one place of a floating notice (.ui-notice[data-floating]): over the editing area, clear of the layer bar and the
+  // bottom dock. The library places it and shows one of them at a time (shell/ui/components.css).
+  const floatNotice = node => { (document.querySelector("#editor-panes") || document.body).append(node); return node; };
+
   // host
   // The editor publishes WaffleNavHost (see the integration patch). Modules call
   // ready(fn) and run once it exists, whatever the script order.
@@ -460,8 +464,8 @@ globalThis.WaffleNavCommon = (() => {
     return false;
   }
   return {crossSelectEnabled, onGrip, objectUnder, press, el, elementIn, classedElement, elWithAttributes, appendPropertyRow, setPropertyRow, appendSwitchRow, renderKeepoutRestrictions, measure, icon, button, actionButton, actionMenu, shortcutTitle, statusSnap, shortcutBadge, shortcutParts, openPalette, openPaletteAction, paletteInstance, isMac, itemBox, union, grow, overlaps, inside, cameraFor,
-    toast, ready, hostReady, menuItem, menuLabel, setMenuLabel, setChecked};
+    toast, floatNotice, ready, hostReady, menuItem, menuLabel, setMenuLabel, setChecked};
 })();
-globalThis.WaffleToast = {show:(t, o) => WaffleNavCommon.toast(t, o)};
+globalThis.WaffleToast = {show:(t, o) => WaffleNavCommon.toast(t, o), notice: node => WaffleNavCommon.floatNotice(node)};
 // The PCB List loads from its menu or rail button on first use.
 globalThis.WaffleLazy?.register?.("WafflePCBList", {scripts:["packages/pcb-editing/pcb-list.js"],deps:["WaffleWindowedTable","WafflePCBEdit"]}, ["pcb-list"]);

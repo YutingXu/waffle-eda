@@ -19,6 +19,34 @@ async function ownerLayers(browser) {
     await page.waitForFunction(() => globalThis.WaffleNavHost?.doc()?.kind === "pcb" && !!globalThis.WaffleDock?.current?.());
     const top = (x, y) => page.evaluate(([x, y]) => { const e = document.elementFromPoint(x, y); return e && (e.closest(".menu-items") ? "menu" : e.closest(".dock-float") ? "float" : e.className); }, [x, y]);
 
+    // Floating notices, from their real callers: one shows at a time, a warning before the others, and none covers the
+    // layer bar or the status bar, in a small window and over an open bottom dock too.
+    const notices = await page.evaluate(async () => {
+      const [recover] = await WaffleLazy.need(["WaffleRecover", "WaffleRevisionsUI", "WaffleFaultNotice", "WaffleSyncStatus"]), h = WaffleNavHost, seen = {};
+      const shown = () => [...document.querySelectorAll(".ui-notice[data-floating]")].filter(n => n.checkVisibility()).map(n => n.className.replace(/ui-notice ?/, "") || "fault");
+      WaffleRevisionRecord.allow(() => h.edit(() => { h.project().revision = {letter:"A", status:"released"}; }, "Release", [{fields:["revision"]}]), h.project()); WaffleRevisionsUI.sync(true);
+      seen.released = shown();
+      WaffleSyncStatus.hint({board:h.doc().id}); seen.hint = shown();
+      recover.warning({}, h, "Autosave stopped."); seen.warning = shown();
+      const key = WaffleFaults.service({id:"qa-notice", owner:"test", recovery:"rebuild", restarts:0, name:"qa", says:"A test worker stopped."});
+      WaffleFaults.lost(key, "crash"); seen.fault = shown(); WaffleFaults.close(key); seen.back = shown();
+      return seen;
+    });
+    assert.deepEqual(notices, {released:["revision-banner"], hint:["sync-hint"], warning:["recover-warning"], fault:["fault-notice"], back:["recover-warning"]}, "one floating notice at a time");
+    const covered = () => page.evaluate(() => { const notice = [...document.querySelectorAll(".ui-notice[data-floating]")].find(n => n.checkVisibility()), r = notice.getBoundingClientRect();
+      const bars = [...document.querySelectorAll(".layer-bar, .statusbar, #dock-bottom")].map(n => [n.className, n.getBoundingClientRect()]).filter(([, b]) => b.height);
+      return {inView:r.height > 0 && document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)?.closest(".ui-notice") === notice, over:bars.filter(([, b]) => r.bottom > b.top && r.top < b.bottom).map(([name]) => name)}; });
+    for (const [width, height] of [[1400, 900], [1024, 720]]) {
+      await page.setViewportSize({width, height});
+      assert.deepEqual(await covered(), {inView:true, over:[]}, "a floating notice covers no bar at " + width + " px");
+    }
+    await page.setViewportSize({width:1400, height:900});
+    await page.evaluate(async () => { await WaffleLazy.need(WaffleLazy.forAction("constraints", "pcb")); WaffleNavHost.act("constraints"); });
+    await page.waitForFunction(() => document.getElementById("dock-bottom").offsetHeight > 60);
+    assert.deepEqual(await covered(), {inView:true, over:[]}, "nor the bottom dock");
+    await page.evaluate(() => { document.querySelector(".cm-tool").close(); WaffleRecover.hideWarning(); WaffleSyncStatus.closeHint(); delete WaffleNavHost.project().revision; WaffleRevisionsUI.sync(true); });
+    await page.waitForFunction(() => ![...document.querySelectorAll(".ui-notice[data-floating]")].some(n => n.checkVisibility()));
+
     // An open File menu draws above a floating panel under it.
     await page.evaluate(() => WaffleNavHost.act("messages"));
     const id = await page.evaluate(() => document.getElementById("inspector").closest("[data-dock-panel]").dataset.dockPanel);

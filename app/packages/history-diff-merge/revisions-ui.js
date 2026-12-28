@@ -149,7 +149,7 @@ globalThis.WaffleRevisionsUI = (() => {
     if (!banner) {
       // A floating library notice over the canvas (shell/ui/components.css): dot, text, actions.
       banner = el("div", null, "ui-notice revision-banner", {role: "status", "data-floating": "", "data-tone": "success"});
-      document.body.append(banner);
+      G.WaffleToast.notice(banner);
     }
     const text = el("div", null, "ui-notice-text"), actions = el("div", null, "ui-notice-actions");
     text.append(el("span", "Rev " + w.letter, "ui-notice-title"), " " + R.statusLabel(w.status) + " · read-only. Edits start in a new revision.");

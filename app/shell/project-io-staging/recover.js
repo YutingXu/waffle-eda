@@ -406,7 +406,7 @@ globalThis.WaffleRecover = (() => {
       actions.append(button("Save project", () => host?.act?.("save"), "ui-button"),
         button("Recover…", () => browser(A, host), "ui-button"), button("Dismiss", hideWarning, "ui-button"));
       bar.append(dot, el("span", "", "ui-notice-text recover-warning-text"), actions);
-      document.body.append(bar);
+      WaffleToast.notice(bar);
     }
     bar.querySelector(".recover-warning-text").textContent = text;
     return bar;

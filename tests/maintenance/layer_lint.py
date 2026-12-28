@@ -20,9 +20,9 @@ from pathlib import Path
 import css_style_lint
 
 # App-wide surfaces that may sit above everything else (tooltips, drag feedback, the switcher, the
-# Windows caption controls) or at the alert level (Preferences, the recovery warning, full-window views).
+# Windows caption controls) or at the alert level (Preferences, full-window views).
 TOP_SURFACES = {".dock-ghost", ".vsk-switch", ".window-controls", ".window-resize-edge", ".ui-tooltip"}
-ALERT_SURFACES = {".recover-warning", ":is(.ui-fullwindow)", ".prf-dialog", ".prefs-sheet"}
+ALERT_SURFACES = {":is(.ui-fullwindow)", ".prf-dialog", ".prefs-sheet"}
 # Resize cursors that are not panel or column handles: the window edge, the compare swipe handle (it draws
 # its own grip) and the constraint grip (a drawn bar).
 RESIZE_EXEMPT = {".window-resize-edge", ".dv-handle"}

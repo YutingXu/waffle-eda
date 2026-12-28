@@ -11,6 +11,4 @@
 .work-dialog .work-actions .recover-link:hover {color:var(--ink);text-decoration:underline}
 /* Crash diagnostics: the report scrolls inside a block of one fixed height. */
 .diagnostics-dialog .ui-code-block {block-size:220px}
-/* The storage warning is a floating library notice (.ui-notice[data-floating]); this places it. */
-.recover-warning {position:fixed;left:50%;bottom:34px;transform:translateX(-50%);z-index:var(--z-alert)}
 @media (max-width:620px) {.recover-name {max-width:none} .recover-row {flex-wrap:wrap}}

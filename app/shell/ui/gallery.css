@@ -12,6 +12,7 @@
 .ui-gallery-stage {display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-8);min-inline-size:0}
 .ui-gallery-stage > :is(.ui-list,.ui-table,.ui-toolbar,.ui-section,.ui-notice,.ui-progress-row,.ui-steps,.ui-transcript,.ui-thumbs,.ui-panel,.ui-prop-row,.ui-settings-group,.ui-gallery-split,.ui-search,.ui-empty,.ui-row) {flex:1 1 100%}
 .ui-gallery-stage > .ui-notice + .ui-notice {margin:0}
+.ui-gallery-canvas > .ui-notice {position:static;margin:0}
 .ui-gallery-static {position:static!important;inset:auto!important;margin:0;translate:none;transform:none;opacity:1;visibility:visible;animation:none}
 .ui-gallery-static[hidden] {display:block}
 .ui-gallery-dialog {inline-size:min(360px,100%);box-sizing:border-box;padding:var(--s-16) var(--s-24);border:1px solid var(--line-strong);border-radius:var(--r-lg);background:var(--surface);box-shadow:var(--elev-3)}

@@ -455,7 +455,6 @@ globalThis.WaffleSyncStatus = (() => {
   function hint(o = {}) {
     if (!hasDOM() || hintOff() || !H) return false;
     closeHint();
-    const host = document.querySelector("#editor-panes") || document.body;
     card = el("section", null, "ui-notice sync-hint"); card.dataset.floating = ""; card.dataset.tone = "accent"; card.setAttribute("role", "status"); card.setAttribute("aria-label", "Placement hint");
     const head = el("div", null, "sync-hint-head");
     head.append(el("h2", "New parts are grouped by sheet", "sync-hint-title"));
@@ -474,7 +473,7 @@ globalThis.WaffleSyncStatus = (() => {
     foot.append(never, ok);
     card.append(head, text, foot);
     card.addEventListener("keydown", e => { if (e.key === "Escape") { e.stopPropagation(); closeHint(); } });
-    host.append(card);
+    WaffleToast.notice(card);
     H.redraw?.();
     return true;
   }

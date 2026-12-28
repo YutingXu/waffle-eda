@@ -1128,11 +1128,18 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 :is(.ui-notice-title) {font-weight:var(--fw-semibold)}
 :is(.ui-notice-actions) {display:flex;flex-wrap:wrap;gap:var(--s-4);flex:none;margin-block:calc(-1 * var(--s-2));--ui-control-height:var(--ctl-h-sm)}
 /* A floating notice (data-floating) is a banner over the canvas: the tone's tint over a solid surface, at
-   --elev-2, so the drawing never shows through. The feature places it (position, inset, layer). */
+   --elev-2, so the drawing never shows through. All of them have one place, which the library owns: the foot of the
+   editing area (WaffleToast.notice puts them there), so above the layer bar and the bottom dock, and above the action
+   band of a document that is an editor. One shows at a time: a danger or warning before the others, else the newest. */
 :is(.ui-notice)[data-floating] {
-  flex-wrap:wrap;align-items:center;box-sizing:border-box;max-inline-size:calc(100vw - 2 * var(--s-16));padding-block:var(--s-6);padding-inline:var(--s-12) var(--s-6);
+  position:absolute;z-index:var(--z-float);inset-inline:0;inset-block-end:var(--s-12);margin-inline:auto;inline-size:max-content;animation:atrium-rise var(--motion-base) var(--ease-decelerate);
+  flex-wrap:wrap;align-items:center;box-sizing:border-box;max-inline-size:calc(100% - 2 * var(--s-16));padding-block:var(--s-6);padding-inline:var(--s-12) var(--s-6);
   background:linear-gradient(var(--ui-tone-fill),var(--ui-tone-fill)) var(--surface);box-shadow:var(--elev-2);
 }
+:where(.document-view-active) :is(.ui-notice)[data-floating] {inset-block-end:calc(var(--ctl-h-lg) + var(--s-24))}
+:is(.ui-notice)[data-floating]:has(~ .ui-notice[data-floating]):not([data-tone=danger],[data-tone=warning]),
+:is(.ui-notice)[data-floating]:is([data-tone=danger],[data-tone=warning]):has(~ .ui-notice[data-floating]:is([data-tone=danger],[data-tone=warning])),
+.ui-notice[data-floating]:is([data-tone=danger],[data-tone=warning]) ~ .ui-notice[data-floating]:not([data-tone=danger],[data-tone=warning]) {display:none}
 :is(.ui-notice)[data-floating] > :is(.ui-dot) {margin-block-start:0}
 :is(.ui-notice)[data-floating] > :is(.ui-notice-text) {flex-basis:16em}
 
