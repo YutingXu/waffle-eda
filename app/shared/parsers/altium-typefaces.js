@@ -6,7 +6,7 @@
 globalThis.WaffleAltiumTypefaces=(()=>{
   const tick=.00000254;
   function open(bytes,drawing,encode){
-    if(!bytes || !globalThis.WaffleImportFormats?.inflate || !globalThis.WafflePDFFonts)return null;
+    if(!bytes || !globalThis.WaffleZip?.inflate || !globalThis.WafflePDFFonts)return null;
     const v=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),fonts=new Map(),cache=new Map();
     let pos=0,budget=32*1024*1024;
     const u32=()=>{const value=v.getUint32(pos,true);pos+=4;return value;};
@@ -29,7 +29,7 @@ globalThis.WaffleAltiumTypefaces=(()=>{
         font.face=null;
         const limit=Math.min(budget,16*1024*1024);
         if(limit<=0)return null;
-        const data=WaffleImportFormats.inflate(font.data,0,limit);
+        const data=WaffleZip.inflate(font.data,0,limit);
         budget-=data.length;
         font.face=WafflePDFFonts.parse(data);
       }

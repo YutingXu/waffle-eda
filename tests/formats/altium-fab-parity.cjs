@@ -217,7 +217,7 @@ const rules = compareScenario("altium-rules"), asImported = compareScenario("as-
 
 // Read the saved native member bytes back into a separate model. Both rule choices
 // retain the physical artwork; node IDs and source provenance are independent.
-for (const name of ["sexpr", "format-2-codec", "format-2-units", "format-2-values", "format-2-model",
+for (const name of ["format-2-codec", "format-2-units", "format-2-values", "format-2-model",
   "import-sidecars", "import-reports", "revisions", "undo-store"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 function checkNativeCopper(source, edit) {
   const M = WaffleFormat2Model, C = WaffleFormat2, P = WafflePolygonPour;

@@ -354,7 +354,7 @@ try{
     assert.deepEqual([r.zones,r.pads],[[""],["2","","2","","2","2"]]);
   }
   { // Issue #874: remove_unused_layers / keep_end_layers / zone_layer_connections export and round-trip.
-    for (const f of ["sexpr", "import-kicad"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
+    for (const f of ["sexpr", "import-formats", "import-kicad"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
     const vNoEnd = {id: "v-no-end", kind: "via", x: 10, y: 10, diameter: 0.8, drill: 0.3, layer: "Multi", net: "A", stackMode: "full",
       padStack: {Top: {diameter: 0}, "Inner 1": {diameter: 0}, "Inner 2": {diameter: 0.8}, Bottom: {diameter: 0.8}}};
     const vTrack = {id: "v-track", kind: "via", x: 20, y: 10, diameter: 0.8, drill: 0.3, layer: "Multi", net: "A", stackMode: "full",

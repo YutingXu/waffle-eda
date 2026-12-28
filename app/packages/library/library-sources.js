@@ -589,7 +589,7 @@ globalThis.WaffleLibrarySources = (() => {
       const raw = await slice(e.source, start, start + e.csize);
       if (raw.length !== e.csize) throw Error("The ZIP entry " + path + " is damaged.");
       if (e.method === 0 && e.csize === e.size) return raw;
-      if (e.method === 8) return globalThis.WaffleImportFormats.inflate(raw, e.size, e.size);
+      if (e.method === 8) return globalThis.WaffleZip.inflate(raw, e.size, e.size);
       throw Error("Unsupported ZIP compression in " + path + ".");
     }
     return {kind: "zip", workerData: {kind: "zip", blobs},

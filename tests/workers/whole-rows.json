@@ -337,7 +337,7 @@
    "count": 6,
    "why": "Fields of an imported record, and texts and part fields as a file export writes them. No mirror exports to Altium."
   },
-  "shared/parsers/sexpr.js": {
+  "packages/translator-worker/import-formats.js": {
    "count": 2,
    "why": "Fields of a parsed net class, not rows."
   },

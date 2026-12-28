@@ -5,7 +5,7 @@
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 
-for (const f of ["model", "sexpr", "kicad-records", "pcb-appearance", "import-kicad", "library-pairing", "library-import-kicad"]) {
+for (const f of ["model", "sexpr", "import-formats", "kicad-records", "pcb-appearance", "import-kicad", "library-pairing", "library-import-kicad"]) {
   require(appFile(f + ".js"));
 }
 

@@ -43,7 +43,7 @@ globalThis.WaffleFormat2Models = (() => {
     const trailer = new DataView(stored.buffer, stored.byteOffset + stored.length - 8, 8);
     if (trailer.getUint32(4, true) !== byteLength) throw Error("The model gzip size differs from its reference.");
     // Exact mode consumes one complete DEFLATE stream and caps expansion at the declared length.
-    const raw = globalThis.WaffleImportFormats.inflate(stored.subarray(header.length, -8), byteLength, byteLength, true);
+    const raw = globalThis.WaffleZip.inflate(stored.subarray(header.length, -8), byteLength, byteLength, true);
     if (globalThis.WaffleZip.crc32(raw) !== trailer.getUint32(0, true)) throw Error("Invalid model gzip CRC32.");
     return raw;
   }
@@ -69,7 +69,7 @@ globalThis.WaffleFormat2Models = (() => {
   function inflateLegacy(input) {
     const stored = bytes(input);
     if (stored.length > maxStored) throw Error("The legacy model exceeds the STEP byte limit.");
-    return globalThis.WaffleImportFormats.inflateStepBytes(stored, true);
+    return globalThis.WaffleZip.inflateStepBytes(stored, true);
   }
   return Object.freeze({encode, decode, verify, inflateLegacy});
 })();

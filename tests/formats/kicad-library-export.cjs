@@ -12,7 +12,7 @@ for (const f of [
   "model", "parts", "sch-objects", "sch-curves", "hierarchy",
   "board-shape", "board-shape-sources", "pcb-appearance", "pcb-pours",
   "sha256", "source-file", "library-pairing", "library-store", "component-families",
-  "zip", "sexpr", "kicad-records", "import-kicad", "library-import-kicad",
+  "zip", "sexpr", "import-formats", "kicad-records", "import-kicad", "library-import-kicad",
   "kicad-export", "kicad-schematic", "kicad-library-export",
   "translator-table", "translator-registry", "translator-provenance", "translator-exports", "translators"
 ]) {

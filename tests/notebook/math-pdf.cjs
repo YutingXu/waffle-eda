@@ -52,4 +52,22 @@ if (process.argv[2]) {
   fs.writeFileSync(path.join(dir,"tall.pdf"),realBytes);fs.writeFileSync(path.join(dir,"tall-plain.txt"),tall.plain);
   fs.writeFileSync(path.join(dir,"original.ttf"),F.bytes());fs.writeFileSync(path.join(dir,"plain.txt"),plain);fs.writeFileSync(path.join(dir,"used.json"),JSON.stringify(commands.filter(c=>c.kind==="glyph")));
 }
+// Reverse load order (math-pdf.js before pdf.js) drains Symbol.for("waffle.pdfHooks"),
+// and rendering math without a registered handler throws explicitly.
+{
+  const vm = require("node:vm"), fs = require("node:fs");
+  const {appFile} = require("../support/app-source-paths.cjs");
+  const ctx = vm.createContext({TextEncoder, TextDecoder, Uint8Array, Int32Array, Uint16Array, Uint32Array, Float64Array, DataView, ArrayBuffer, Map, Set, Math, Date, Error, Symbol, Object, Array, String, Number, RegExp, JSON, console});
+  ctx.globalThis = ctx;
+  for (const f of ["geometry.js", "path-record.js", "stroke-font.js", "math-pdf.js", "pdf.js"])
+    vm.runInContext(fs.readFileSync(appFile(f), "utf8"), ctx, {filename: f});
+  assert.equal(ctx[Symbol.for("waffle.pdfHooks")], undefined, "pdf.js drains pending math hooks");
+  const docNoMath = vm.createContext({TextEncoder, TextDecoder, Uint8Array, Int32Array, Uint16Array, Uint32Array, Float64Array, DataView, ArrayBuffer, Map, Set, Math, Date, Error, Symbol, Object, Array, String, Number, RegExp, JSON, console});
+  docNoMath.globalThis = docNoMath;
+  for (const f of ["geometry.js", "path-record.js", "stroke-font.js", "pdf.js"])
+    vm.runInContext(fs.readFileSync(appFile(f), "utf8"), docNoMath, {filename: f});
+  const d = docNoMath.WafflePDF.document();
+  d.page(100, 100, [{k: "math", c: [0, 0, 0, 1], a: 1, m: [1, 0, 0, 1, 0, 0], layout: {glyphs: [], rules: [], plain: "x"}}]);
+  assert.throws(() => d.bytes(), /Math PDF renderer is not registered/);
+}
 console.log("PASS selectable STIX glyphs, semantic clusters, mathematical rules, SVG outlines, exact page clipping and deterministic PDF subsets");

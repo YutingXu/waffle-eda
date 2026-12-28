@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 const {nativeRoundTrip} = require("../support/native-cad.cjs");
 const {parseGerber} = require("./gerber-compare.cjs");
-for (const name of ["pcb-appearance", "board-shape", "stackup", "fab-outputs", "sexpr", "step-export", "step-import"]) {
+for (const name of ["pcb-appearance", "board-shape", "stackup", "fab-outputs", "zip", "step-export", "step-import"]) {
   require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 }
 

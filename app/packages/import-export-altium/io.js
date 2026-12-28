@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleImportScrub && typeof require === "function") require("../translator-worker/import-scrub.js");
 globalThis.WaffleAltiumIO = (() => {
   const signature=[0xd0,0xcf,0x11,0xe0,0xa1,0xb1,0x1a,0xe1];
   function streams(bytes, lazyModels = false) {
@@ -25,8 +26,8 @@ globalThis.WaffleAltiumIO = (() => {
     if(!(bytes[0]===0xef&&bytes[1]===0xbb&&bytes[2]===0xbf)){
       try{return {stepText:new TextDecoder("utf-8",{fatal:true}).decode(bytes)};}catch{/* silent: probe (not UTF-8 text: kept as bytes below) */}
     }
-    if(!globalThis.WaffleImportFormats?.stepZlib)throw Error("A STEP model that is not UTF-8 text requires WaffleImportFormats.");
-    return {zlib:globalThis.WaffleImportFormats.stepZlib(bytes)};
+    if(!globalThis.WaffleZip?.stepZlib)throw Error("A STEP model that is not UTF-8 text requires WaffleZip.");
+    return {zlib:globalThis.WaffleZip.stepZlib(bytes)};
   }
   function read(name,bytes,options = {}) {
     const ext=name.split(".").pop().toLowerCase();
@@ -157,15 +158,15 @@ globalThis.WaffleAltiumIO = (() => {
     }
     function unpackIntLibStream(raw) {
       if (raw.length >= 8 && signature.every((n, i) => raw[i] === n)) return raw;
-      const inflator = globalThis.WaffleImportFormats?.inflateZlib;
+      const inflator = globalThis.WaffleZip?.inflateZlib;
       const isZlibAt = i => raw.length >= i + 6 && (raw[i] & 15) === 8 && (raw[i] >> 4) <= 7 && !((raw[i] * 256 + raw[i + 1]) % 31) && !(raw[i + 1] & 32);
       if (raw[0] === 2 && isZlibAt(1)) {
-        if (!inflator) throw Error("Compressed IntLib streams require WaffleImportFormats.");
+        if (!inflator) throw Error("Compressed IntLib streams require WaffleZip.");
         return inflator(raw.subarray(1), 256 * 1048576, false, "IntLib stream");
       }
       if (raw[0] === 0 && raw.length >= 9) return raw.subarray(1);
       if (isZlibAt(0)) {
-        if (!inflator) throw Error("Compressed IntLib streams require WaffleImportFormats.");
+        if (!inflator) throw Error("Compressed IntLib streams require WaffleZip.");
         return inflator(raw, 256 * 1048576, false, "IntLib stream");
       }
       return raw;
@@ -176,7 +177,7 @@ globalThis.WaffleAltiumIO = (() => {
       if(ascii!==null&&!/(?:^|\|)(?:HEADER|RECORD)=/im.test(ascii))throw Error("Unrecognised Altium file header.");
       const importer=memberExt.startsWith("sch")?WaffleSCH:WafflePCB;
       const parsed=importer.read(memberName,binary?streams(memberBytes,memberExt==="pcbdoc"||memberExt==="pcblib"):null,ascii,options);
-      globalThis.WaffleImportFormats?.scrub?.(parsed,options.fidelity);
+      WaffleImportScrub.scrub(parsed,options.fidelity);
       if(!binary)for(const doc of parsed.documents)doc.sourceEncoding="ascii";
       if(binary && parsed.documents.length && globalThis.WaffleSourceFile){
         const digest=WaffleSourceFile.sha256(memberBytes);

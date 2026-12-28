@@ -14,7 +14,7 @@ for (const m of [
   "component-families", "library-pairing", "library-store", "library-panel",
   "library-diff", "component-match", "connectivity", "erc", "messages", "eco",
   "pin-swap", "pcb-edit", "sch-import", "pcb-import", "library-import-altium",
-  "sexpr", "import-kicad", "import-eagle", "export-eagle", "import-link", "io",
+  "sexpr", "import-formats", "import-kicad", "import-eagle", "export-eagle", "import-link", "io",
   "mcad-xml", "release-preview", "library-import-dblib", "library-import-kicad",
   "catalogue", "library-sources",
   "resolved-geometry-curves", "resolved-geometry", "geometry-material",

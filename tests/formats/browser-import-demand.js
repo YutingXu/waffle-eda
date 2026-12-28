@@ -6,7 +6,7 @@ const path = require("node:path");
 const {pathToFileURL} = require("node:url");
 const {openDocument} = require("../support/open-document.cjs");
 const {openProjectZIP,saveFirstProjectZIP,readProjectZIP,reshapeImportedPolygon} = require("../support/browser-native-project.cjs");
-require("../../app/shared/parsers/sexpr.js");
+require("../../app/shared/encoding-crypto/zip.js");
 require("../../app/kernel/format2/source-file.js");
 
 async function nativeTrackCopy(page, original) {
@@ -228,7 +228,7 @@ module.exports = async function coldImport(browser) {
     await exportDialog.getByRole("button", {name: "Export…", exact: true}).click();
     const download = await downloading;
     assert.equal(await download.failure(), null);
-    const archive = WaffleImportFormats.unzip(await fs.readFile(await download.path()));
+    const archive = WaffleZip.unzip(await fs.readFile(await download.path()));
     const stepFiles = [...archive.keys()].filter(name => /\.(?:stp|step)$/i.test(name));
     assert.equal(stepFiles.length, 8);
     for (const name of stepFiles) assert.match(Buffer.from(archive.get(name)).toString("ascii", 0, 16), /^ISO-10303-21;/);

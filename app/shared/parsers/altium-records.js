@@ -983,8 +983,8 @@ globalThis.WaffleAltiumRecords = (() => {
   function resolveStepModel(m3, project) {
     if (!m3 || typeof m3 !== "object") return null;
     const textData = typeof m3.stepText === "string" ? m3.stepText :
-      typeof project?.blobs?.[m3.sha256]?.stepText === "string" ? project.blobs[m3.sha256].stepText :
-      globalThis.WaffleLibraryStore?.stepTextOf?.(project, m3) ?? null;
+      typeof m3.sha256 === "string" && project?.blobs && Object.hasOwn(project.blobs, m3.sha256) && typeof project.blobs[m3.sha256]?.stepText === "string" ? project.blobs[m3.sha256].stepText :
+      null;
     if (textData != null) {
       const rawBytes = utf8Enc.encode(textData);
       return {text: textData, rawBytes, zlib: null, key: textData};
@@ -992,7 +992,7 @@ globalThis.WaffleAltiumRecords = (() => {
     const zlib = m3.zlib || (typeof m3.model === "object" ? m3.model?.zlib : null) || null;
     if (zlib) {
       try {
-        const rawBytes = globalThis.WaffleImportFormats?.stepBytes?.({zlib}) || null;
+        const rawBytes = globalThis.WaffleZip?.stepBytes?.({zlib}) || null;
         const text = rawBytes ? utf8.decode(rawBytes) : null;
         return {text, rawBytes, zlib, key: zlib};
       } catch (e) {

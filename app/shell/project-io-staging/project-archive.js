@@ -78,8 +78,8 @@ globalThis.WaffleProjectArchive = (() => {
             result.set(value,offset);offset+=value.length;}check(offset===e.size,"Truncated ZIP entry: "+path);}
           finally{await reader.cancel().catch(()=>{});}
         }else{
-          const format=G.WaffleImportFormats || await G.WaffleLazy.need("WaffleImportFormats");
-          result=format.inflate(payload,e.size,e.size);
+          const zip=G.WaffleZip || await G.WaffleLazy.need("WaffleZip");
+          result=zip.inflate(payload,e.size,e.size);
         }
       }
       check(result.length===e.size && Z().crc32(result)===e.crc,"Damaged ZIP member: "+path);return result;

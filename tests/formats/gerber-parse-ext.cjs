@@ -5,7 +5,6 @@ const {appFile} = require("../support/app-source-paths.cjs");
 
 require(appFile("gerber-parse.js"));
 require(appFile("zip.js"));
-require(appFile("sexpr.js"));
 require(appFile("worker-pool.js"));
 
 const P = globalThis.WaffleGerberParser;
@@ -165,7 +164,7 @@ assert.equal(P.isCamFilename("notes.txt"), false, "generic notes.txt is excluded
 assert.equal(P.isCamFilename("Board-Plated.TXT"), true, "Plated.TXT recognized as CAM drill file");
 assert.equal(P.isCamFilename("Board-NonPlated.TXT"), true, "NonPlated.TXT recognized as CAM drill file");
 
-// 5. ZIP extraction via WaffleImportFormats.unzip (sexpr.js)
+// 5. ZIP extraction via WaffleZip.unzip (zip.js)
 const zipBytes = globalThis.WaffleZip.create([
   { name: "Copper_Top.GTL", data: extGerber },
   { name: "Plated.TXT", data: drlText },

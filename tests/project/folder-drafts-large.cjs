@@ -7,7 +7,7 @@
 const assert = require("node:assert/strict");
 require("../support/native-cad.cjs");
 const {appFile} = require("../support/app-source-paths.cjs");
-for (const name of ["i18n", "zip", "sexpr", "zipjs-deflate", "format-2-models", "format-2-closure", "import-sidecars", "project-archive", "browser-project", "worker-pool", "folder-project-engine", "folder-project"])
+for (const name of ["i18n", "zip", "zipjs-deflate", "format-2-models", "format-2-closure", "import-sidecars", "project-archive", "browser-project", "worker-pool", "folder-project-engine", "folder-project"])
   require(appFile(name + ".js"));
 const {shelf} = require("./folder-drafts.cjs");
 const closeWorkers = require("../support/folder-worker.cjs")();

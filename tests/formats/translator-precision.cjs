@@ -1,6 +1,6 @@
 "use strict";
 const assert = require("node:assert/strict");
-for (const file of ["model", "source-file", "sexpr", "format-2-codec", "format-2-units", "format-2-values",
+for (const file of ["model", "source-file", "zip", "sexpr", "format-2-codec", "format-2-units", "format-2-values",
   "design-query-record", "format-2-model", "import-sidecars", "import-reports", "undo-store", "translator-precision"])
   require(require("../support/app-source-paths.cjs").appFile(file + ".js"));
 const cleanup = require("../support/import-worker.cjs")({client:true});
@@ -203,6 +203,7 @@ async function main() {
   assert.ok(R.discard("scope-altium"));
   assert.equal(R.provenance().some(g=>g.precision),false);
   assert.equal(await S.sha(input("src",sch).bytes),a.provenance.files[0].sha256);
+  for (const bad of [Infinity, -Infinity, "abc", "1e1000"]) assert.throws(() => WaffleGeometry.ccwAngle(bad), /Invalid decimal quantity/);
   console.log("Exact foreign precision passed for scoped native fields, grids, rotation, edit, Undo and discard.");
 }
 require("../support/async-suite.cjs")(async()=>{

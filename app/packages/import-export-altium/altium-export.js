@@ -1831,7 +1831,7 @@ globalThis.WaffleAltiumExport = (() => {
             const key = actual?.zlib || actual?.stepText;
             if (!key) continue;
             const member = registerStepSidecar(key, a.file || "body.step", () => {
-              const bytes = globalThis.WaffleImportFormats?.stepBytes(actual);
+              const bytes = globalThis.WaffleZip?.stepBytes(actual);
               return {bytes, content: actual.stepText || (bytes ? new TextDecoder().decode(bytes) : "")};
             });
             modelFiles.set(a, member);
