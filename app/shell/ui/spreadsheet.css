@@ -8,10 +8,10 @@
    A fixed grid's header sets the column. */
 .ui-sheet-fields select:not(.ui-sheet-grid select) {width:auto;min-inline-size:100%;max-inline-size:none}
 .ui-sheet-fields :is(input:not([type=checkbox]),select):focus,.ui-sheet-fields[data-checkbox-cells] input[type=checkbox]:focus {border-color:var(--focus);background-color:var(--field)}
-/* A cell field stands 4 px inside its cell on each side, as it does above and below, and its text on the head's text.
+/* A cell field fills its cell from side to side, so its own inset puts its text on the head's text.
    A tight table (pins) leaves its fields the 2 px between two columns, so it keeps the field's own inset. */
-.ui-table.ui-sheet-fields:not([data-tight]) td > :is(input:not([type=checkbox]),select) {margin-inline:calc(-1 * var(--s-4));width:calc(100% + 2 * var(--s-4));max-inline-size:none;padding-inline-start:calc(var(--s-4) - 1px)}
-.ui-table.ui-sheet-fields:not([data-tight]) td > select {width:auto;min-inline-size:calc(100% + 2 * var(--s-4))}
+.ui-table.ui-sheet-fields:not([data-tight]) td > :is(input:not([type=checkbox]),select) {margin-inline:calc(-1px - var(--s-8));width:calc(100% + 2 * (var(--s-8) + 1px));max-inline-size:none}
+.ui-table.ui-sheet-fields:not([data-tight]) td > select {width:auto;min-inline-size:calc(100% + 2 * (var(--s-8) + 1px))}
 /* In a grid the field is the cell: as tall as the row, its text on the head's text. */
 .ui-sheet-fields .ui-sheet-grid td:has(> :is(input:not([type=checkbox]),select)) {padding:0}
 .ui-sheet-fields .ui-sheet-grid td > :is(input:not([type=checkbox]),select) {display:block;block-size:calc(var(--sheet-row) - 1px);min-block-size:0;padding-inline:calc(var(--s-8) - 1px);border-radius:0}
