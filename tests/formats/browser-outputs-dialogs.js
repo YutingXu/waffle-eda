@@ -6,13 +6,11 @@
 // Every export answers an edit that lands in it, a cancelled save and a failed one alike (WaffleProjectSession.exportCheck, attempt).
 // node tests/formats/browser-outputs-dialogs.js
 const assert = require("node:assert/strict");
-const path = require("node:path");
-const {pathToFileURL} = require("node:url");
-
-const appUrl = pathToFileURL(path.join(__dirname, "../../app/index.html")).href;
+const serveApp = require("../support/browser-app-server.cjs");
 
 module.exports = async function outputDialogs(browser) {
-  const errors = [];
+  // Served, as the hosts serve the app: with a WaffleHost the workers load as files, which Chrome refuses a page from disk.
+  const errors = [], app = await serveApp();
   let page;
   async function openDemo() {
     await page?.close();
@@ -20,7 +18,7 @@ module.exports = async function outputDialogs(browser) {
     page.on("pageerror", e => errors.push(e.message));
     page.on("dialog", d => d.dismiss());
     page.setDefaultTimeout(20000);
-    await page.goto(appUrl);
+    await page.goto(app.url);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
     await page.waitForFunction(() => globalThis.WaffleNavHost?.project()?.documents?.length);
     await page.evaluate(async () => {
@@ -494,7 +492,7 @@ module.exports = async function outputDialogs(browser) {
       return run.boms.get("parts").length;
     }), 1);
     assert.deepEqual(errors, []);
-  } finally { await page?.close(); }
+  } finally { await page?.close(); await app.close(); }
 };
 
 if (require.main === module) {
