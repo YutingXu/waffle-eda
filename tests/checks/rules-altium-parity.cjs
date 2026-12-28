@@ -82,7 +82,8 @@ assert.equal(cl(R.drc(board([pad("h1", "A", 0, 0, 1.6, 1.6, 1)]), defs, withRule
   doc.items.push(keepout);
   for (const rules of [zero, zeroMatrix]) {
     const result = R.drc(doc, defs, rules, options);
-    assert.equal(result.stats.candidates, 0, "zero clearance runs no copper or hole neighborhood scan");
+    assert.equal(result.stats.candidates, 2, "zero clearance runs no copper or hole neighborhood scan, but for the two tracks across the unplated hole");
+    assert.equal(cl(result).filter(v => v.what === "Hole clearance").length, 2, "which drills both away");
     assert.ok(result.violations.some(v => v.id === "stale" && v.what === "Stale teardrop"));
     assert.ok(result.violations.some(v => v.otherId === keepout.id), "the keepout still flags touching copper");
     assert.ok(result.notes.some(n => n.includes("batch check selection")));
