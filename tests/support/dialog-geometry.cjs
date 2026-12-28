@@ -654,6 +654,9 @@ function measureParts(root) {
     const margin = parseFloat(getComputedStyle(empty).marginInlineStart), inset = empty.getBoundingClientRect().left - margin - pane.getBoundingClientRect().left - pane.clientLeft;
     result.push({kind:"empty state off the content edge", label:empty.textContent.trim().slice(0, 40), actual:inset > .5 ? margin : 8 - margin, expected:0});
   }
+  // Several messages are the lines of one notice (docs/ui-library.md, Notice), not notices one on another.
+  for (const notice of root.querySelectorAll(".ui-notice + .ui-notice")) if (visible(notice))
+    result.push({kind:"notices stacked", label:notice.textContent.trim().slice(0, 40), actual:1, expected:0});
   return result;
 }
 const partGaps = scope => scope.evaluate(measureParts);

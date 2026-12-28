@@ -4,7 +4,7 @@
    in the editor chrome. */
 
 /* ---- Shared dialog pattern (F13, #14) ------------------------------------------- */
-.shell-dialog ul {margin:0 0 4px;padding-inline-start:19px}
+.shell-dialog ul:where(:not(.ui-notice-text > ul)) {margin:0 0 4px;padding-inline-start:19px}
 .shell-dialog > form > input,.shell-dialog > input {display:block;width:100%}
 /* A busy dialog holds its running actions (WaffleUI.dialog): they look as a disabled button does (controls.css). */
 .ui-dialog-actions[aria-busy=true] button[inert] {opacity:.45;cursor:default}
