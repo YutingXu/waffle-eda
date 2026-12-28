@@ -348,14 +348,14 @@ globalThis.WaffleFabOutputs = (() => {
   // changed). Never stale copper and never none in its place. Regions imported without an editable
   // pour (noneditable artwork) are plotted as stored and reported. defer: report the pours that need
   // the fill ("pending", no regions) instead of solving here (the dialog settles them in the editor).
-  function copperFor(doc, defs, project, defer) {
+  function copperFor(doc, defs, project, defer, onProgress) {
     const P = globalThis.WafflePolygonPour, stored = WaffleCopper.regions(doc);
     // A flattened panel holds the copper of its boards (panel.js flatten): it is never filled as one board.
     if (doc.panelCopper?.error) throw Error(doc.panelCopper.error);
     if (doc.panelCopper) return {...doc.panelCopper, regions: stored};
     // "stored": the poured copper the design holds, as the editor draws it (the 3D view). Never fills.
     if (defer === "stored") return {state: stored.length ? "current" : "none", regions: stored, filled: [], pending: [], imported: null};
-    if (P?.outputCopper) return P.outputCopper(doc, defs, {project, solve: !defer});
+    if (P?.outputCopper) return P.outputCopper(doc, defs, {project, solve: !defer, onProgress});
     const imported = n => n ? {count: n, fresh: !!globalThis.WafflePCBPours?.matchesSignature?.(doc, defs, project)} : null;
     const engine = stored.some(r => r.polygon != null) || (doc.items || []).some(i => i.kind === "polygon" && !i.shelved && !i.cutout);
     if (!stored.length && !engine) return {state: "none", regions: [], filled: [], pending: [], imported: null};
@@ -489,7 +489,7 @@ globalThis.WaffleFabOutputs = (() => {
     }
   }
   const outputCopper = (project, doc, defs, options) =>
-    copperFor(doc, defs, project, options?.pourFill === "stored" ? "stored" : options?.pourFill === "defer");
+    copperFor(doc, defs, project, options?.pourFill === "stored" ? "stored" : options?.pourFill === "defer", options?.onProgress);
   // The copper the outputs of one board plot, for a panel that places it.
   function boardCopper(input, requested, options) {
     const {project, doc} = boardFor(input, requested, options);
@@ -2414,9 +2414,10 @@ globalThis.WaffleFabOutputs = (() => {
     }
     return {name: stemOf(model, p.options) + "-Fabrication.zip", files, warnings: [...new Set([...warnings(model), ...(p.extraWarnings || [])])], model, options: p.options};
   }
-  function build(project, requested, options) {
+  // onProgress(x): while it fills the copper pours that the board does not hold.
+  function build(project, requested, options, onProgress) {
     const steps = packageSteps(analyse(project, requested, {strictLayers:options?.strictLayers, provenance:options?.provenance,
-      omitUnconnectedMidLayerPads:options?.omitUnconnectedMidLayerPads}), options);
+      omitUnconnectedMidLayerPads:options?.omitUnconnectedMidLayerPads, onProgress}), options);
     let r; do { r = steps.next(); } while (!r.done); return r.value;
   }
   function zip(result) {

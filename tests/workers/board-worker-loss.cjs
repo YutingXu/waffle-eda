@@ -10,9 +10,9 @@ for (const name of ["rooms", "dfa", "query-exchange", "undo-store", "finding-tab
 const DRC_SOURCE = WaffleDRCWorkerSource, limits = {}, threads = require("../support/worker-loss.cjs").install({limits}), {lose} = threads;
 const {warn} = console, C = WaffleLivePourClient, F = WaffleFaults, U = WaffleUndoStore, J = WaffleJournal;
 let told = 0, sources = 0;
+F.on(({stopped}) => { if (stopped) told++; });
 globalThis.WaffleLazy = {release(name) { assert.equal(name, "WaffleDRCWorkerSource"); globalThis[name] = undefined; },
   async need(name) {
-    if (name === "WaffleFaultNotice") return {show() { told++; }};
     assert.equal(name, "WaffleDRCWorkerSource"); sources++; globalThis[name] = DRC_SOURCE;
   }};
 const ended = (promise, ms = 60000) => Promise.race([promise.then(value => ({value}), error => ({error})),

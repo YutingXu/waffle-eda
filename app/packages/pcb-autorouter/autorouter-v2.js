@@ -488,7 +488,7 @@ globalThis.WaffleAutorouterV2 = (() => {
         if (now() - S.t0 > budget * 0.8) break;
         const job = clone(base);
         job.options = {...job.options, ...alt, timeLimit: Math.max(2000, budget - (now() - S.t0))};
-        const r = A.core.runSync(job);
+        const r = A.core.runSync(job, options.onProgress);
         if (better(r, best)) { r.alternate = alt.name; best = r; }
         if (best.stats.routed === best.stats.total) break;
       }
@@ -498,7 +498,7 @@ globalThis.WaffleAutorouterV2 = (() => {
     if (out.report.pairViolations > 0 && options.alternates !== false) {
       const job = clone(base);
       job.options = {...job.options, ...PAIR_RETRY};
-      const r = A.core.runSync(job), o2 = finish(S, r, doc, defs, options);
+      const r = A.core.runSync(job, options.onProgress), o2 = finish(S, r, doc, defs, options);
       if (o2.report.pairViolations < out.report.pairViolations && o2.report.routed >= out.report.routed) { o2.report.alternate = PAIR_RETRY.name; out = o2; }
     }
     return out;

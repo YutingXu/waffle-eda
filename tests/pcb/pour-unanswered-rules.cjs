@@ -414,6 +414,7 @@ function mcp() {
 // stopped is in the report.
 async function extensions() {
   for (const m of ["ipc2152", "calculators", "plane-planner", "autoplace", "board-edit", "commit", "headless-keeper", "atrium-api"]) require(appFile(m + ".js"));
+  require("../support/api-calls.cjs");
   const open = c => WaffleAPI.headless(clone(c.project), {extension: {id: "script", permissions: {...WaffleAPI.SCRIPT_PERMISSIONS}}});
   const at = h => ({project: h.project, doc: h.project.documents[0], defs: defsOf(h.project)});
   const good = open(board()), poured = await good.api.pour({doc: "board"});

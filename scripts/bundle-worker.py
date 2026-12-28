@@ -90,7 +90,7 @@ def design_files():
 
 def build():
     table = json.loads((APP / "translators.json").read_text(encoding="utf-8"))
-    roots = {"source-copy", "altium-io", "import-formats", "frame-conversion", "notebook-output", "notebook", "calculations", "math", "sheet-widgets", "table-visual", "release-jobs", "revision-store"}
+    roots = {"source-copy", "altium-io", "import-formats", "frame-conversion", "notebook-output", "notebook", "calculations", "math", "sheet-widgets", "table-visual", "design-jobs", "revision-store"}
     for row in table:
         for direction in ("import", "export"):
             if row[direction]:
@@ -99,9 +99,9 @@ def build():
     for root in sorted(roots):
         files = (path.relative_to(APP).as_posix() for _, path in resolve([root]) if APP in path.parents)
         dependencies[root] = [file for file in files if file not in OMIT]
-    # The release's worker speaks the page's language. PDF pages are drawn by the page (print.js needs its fonts and images).
-    dependencies["release"] = ["shell/prefs-theme-i18n/i18n-core.js",
-                               *(name for name in dependencies.pop("release-jobs") if name != "packages/fab-outputs/print.js")]
+    # The design's worker (a release, extensions' engine calls) speaks the page's language. PDF pages are drawn by the page (print.js needs its fonts and images).
+    dependencies["design"] = ["shell/prefs-theme-i18n/i18n-core.js",
+                               *(name for name in dependencies.pop("design-jobs") if name != "packages/fab-outputs/print.js")]
     generated = {
         "translator-table.js": "// Generated from translators.json by scripts/bundle-worker.py.\n"
                                "globalThis.WaffleTranslatorTable = " + encoded(table) + ";\n",

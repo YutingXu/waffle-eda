@@ -35,9 +35,14 @@ AREAS = [
     ("slides", "Slides", "Presentation slides in the active project."),
     ("simulation", "Simulation", "Read-only signal-integrity inputs: routed copper per net, the field solver and the model files a project stores."),
     ("assets", "Files", ""),
+    ("jobs", "Long work", "Jobs that the extension declares in its manifest (`contributes.jobs`)."),
     ("external", "External programs", "Programs the user installed and chose in Preferences › External Tools (run:external, desktop app only)."),
     ("transfer", "Files", ""),
-    ("features", "Features", "Editor features exposed to extensions. Reads need read:project; edits go through proposals."),
+    ("features", "Features", "Editor features exposed to extensions. Reads need read:project; edits go through proposals. "
+        "Their engines work beside the editor, and your command's time limit stands still while it waits for one. "
+        "An answer about a design that changed meanwhile is refused, also when your own extension made the edit: wait for the answer before you edit. "
+        "One engine works at a time and extensions take turns, so a quick call can wait behind a long one of another extension. `length` and `query.connectivity` do not wait for an engine, but they wait while the user drags an object. "
+        "An extension can have 32 calls waiting, and an engine that says nothing for 5 minutes is stopped."),
     ("outputs", "Features", ""),
     ("log", "Logging", ""),
     ("version", "Logging", ""),
@@ -149,7 +154,7 @@ NOTES = {
         params=[("bounds", "[x0, y0, x1, y1]", "mm."), ("options", "object", "`{doc, kind, kinds, fields, limit}`.")], returns="`[object]`", limits=["MAX_ITEMS"],
         example='const near = await api.query.spatial([x - 1, y - 1, x + 1, y + 1], {kinds: ["track", "via"], fields: ["id", "net"]});'),
     "query.connectivity": dict(summary="Connectivity of a document.", params=[OPTS_DOC],
-        returns="Schematics: `{nets: [{name, pins, wires, conflict}], byPin: {\"partId/pin\": net}, byWire: {wireId: net}, byTag: {id: net}}` (`byTag`: each net label, power port, port, off-sheet connector and junction). Boards: the editor's connectivity report as plain data.",
+        returns="Schematics: `{nets: [{name, pins, wires, conflict}], byPin: {\"partId/pin\": net}, byWire: {wireId: net}, byTag: {id: net}}` (`byTag`: each net label, power port, port, off-sheet connector and junction). Boards: the editor's connectivity report as plain data. It reads poured copper with the project's rules, as the ratsnest and the rule check do.",
         example='const c = await api.query.connectivity();\nconst net = c.byPin[part.id + "/" + pin.number];'),
     "rules.query": dict(summary="The design rule that applies to a net or pair of nets.",
         params=[("type", "string", 'Rule type, e.g. `"width"`, `"clearance"`, `"viaStyle"`.'), ("options", "object", "`{doc, net, layer, net2}`.")],
@@ -300,6 +305,10 @@ NOTES = {
         example='const r = await api.simulation.fieldSolve({...layer.geometry, w: 0.2}, {fGHz: 1});\nconsole.log(r.z0.toFixed(1) + " Ω, " + r.delay.toFixed(2) + " ps/mm");'),
     "assets.read": dict(summary="Read a file bundled in your own package, such as a `.wasm` module.", params=[("path", "string", "Path inside the package.")], returns="`ArrayBuffer`",
         example='const {instance} = await WebAssembly.instantiate(await api.assets.read("solver.wasm"));'),
+    "jobs.run": dict(summary="Run a job this extension declares (`contributes.jobs`) in a worker of its own. The command's time limit stands still meanwhile, and the user sees the progress with Cancel.",
+        params=[("id", "string", "A job id from `contributes.jobs`."), ("args", "any JSON value", "What the job gets as `args` (default `null`).")], returns="What the job's `run` returned, as JSON data",
+        notes="Fails when the job fails, passes one of its limits or is cancelled, and when the design changed since a job with an `input` began. See [Long work](extensions.md#long-work).",
+        example='const {missing} = await api.jobs.run("audit", {ratio: 1.2});'),
     "external.tools": dict(summary="The external programs this extension declares (`contributes.externalTools`) and whether the user has chosen each one. The path is never revealed.",
         params=[], returns="`{available, reason, tools: [{id, name, configured}]}`; `available` is false in the browser build.", example='const {tools} = await api.external.tools();'),
     "external.run": dict(summary="Run a program the user chose in Preferences › External Tools. The desktop host runs it with your arguments as a list (no shell), in a new temporary folder that holds your input files, with a minimal environment, then returns its output and deletes the folder. The first run shows the full command; the user's Allow holds for this version of the extension (its content hash), this program file and the arguments the tool declares in `contributes.externalTools[].args` (besides your input and output file names). Any other argument shows the full command and asks for that exact command; an update, or another program file, asks again.",

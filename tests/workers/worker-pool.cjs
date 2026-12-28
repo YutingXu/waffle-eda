@@ -194,7 +194,7 @@ require("../support/async-suite.cjs")(async () => {
   const excerpt = JSON.stringify(diagnostics.performanceSnapshot({shareable:true}));
   assert.ok(!excerpt.includes("test-private-pool") && !excerpt.includes("pour-solve-2") && !excerpt.includes("packed"));
   recording.stop();
-  delete globalThis.WaffleDiagnostics; delete globalThis.WaffleNavHost;
+  delete globalThis.WaffleDiagnostics;
 
   // Real solver entry: blob construction rejects, the file worker is the fallback, cancel
   // rejects, and the object URL stays until 30000 ms. A successful sibling releases too.

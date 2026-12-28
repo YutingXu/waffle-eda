@@ -16,7 +16,7 @@ globalThis.WaffleDiagnostics = (() => {
   const within = (day, today) => Number.isInteger(day) && day >= today - 6 && day <= today;
   let lastNotice = -Infinity, lastHandledError = -Infinity;
   // The record is the kernel's once WaffleFaults is loaded (follow); until then, what was kept of it.
-  let faults = null, kept = [];
+  let faults = null, kept = [], faultHandler = null;
   const services = () => faults ? faults.record() : kept;
   const keep = rows => { if (faults) faults.recall(rows); else kept = rows; };
   let days = new Map(), generation = 0, lastRaw = null, legacyScanned = false, legacyRemoved = false, clearPending = false;
@@ -130,15 +130,18 @@ globalThis.WaffleDiagnostics = (() => {
     }
     return totals;
   }
+  function say(text) {
+    try { G.WaffleNavHost?.info?.(text); }
+    catch { /* the editor may be starting */ }
+  }
   function notify(at = now()) {
     if (at - lastNotice < 30000) return;
     lastNotice = at;
-    try { G.WaffleNavHost?.info?.("Internal error. See Help › Troubleshooting › Crash diagnostics."); }
-    catch { /* the editor may be starting */ }
+    say("Internal error. See Help › Troubleshooting › Crash diagnostics.");
   }
   // An error marked quiet is an expected refusal: a command that lets one through is answered with its reason.
   function refusal(error) {
-    if (error?.quiet) G.WaffleNavHost?.info?.(error.message);
+    if (error?.quiet) say(error.message);
     return !!error?.quiet;
   }
   function noteError(error, handled = false) {
@@ -178,14 +181,18 @@ globalThis.WaffleDiagnostics = (() => {
     failures,
     clearFailures,
     failed,
+    say,
+    onFault(fn) { faultHandler = fn; },
     autosaveFailure(kind) { if (autosaveKinds.has(kind)) increment("autosaveFailures"); },
     services() { sync(utcDay()); return services().map(serviceRow); },
     /** The record of WaffleFaults goes on from what was kept of it, and is kept with each failure. */
     follow(record) {
+      if (faults === record) return;
       const store = sync(utcDay()), before = kept, now = record.record();
       faults = record; keep([...before, ...now]);
       if (now.length) save(store);
-      record.on(({row}) => {
+      record.on(({row, stopped}) => {
+        if (stopped) faultHandler?.();
         if (!row) return;
         const store = sync(utcDay());   // (it may have read what another window kept, without this one)
         if (!services().includes(row)) keep([...services(), row]);

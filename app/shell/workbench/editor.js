@@ -616,6 +616,8 @@
   function forwardMirror(kind,data){return mirrorWorkspace().forward(kind,data).catch(e=>{info(e.message);return false;});}
   // Null unless someone records. carry: what fn asks for later, after a wait, still belongs to the work that runs now.
   const recorder=()=>globalThis.WaffleDiagnostics?.performance, carry=fn=>recorder()?.carry(fn)??fn;
+  // A background service that failed is told to the user, who can have it tried again.
+  WaffleDiagnostics.onFault(()=>{if(!globalThis.WaffleFaultNotice)WaffleLazy.need("WaffleFaultNotice").then(N=>N.show(),error=>info(error.message));});
   function change(options){
     const span=recorder()?.begin("editor","edit",options?.source??"");
     return span ? span.run(applyChange,options) : applyChange(options);

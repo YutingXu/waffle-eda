@@ -1285,7 +1285,7 @@ def incoming_requests(stream):
                                 if key in pending: pending[key].set()
                         continue
                     key = req.get("id")
-                    if req.get("method") == "tools/call" and params.get("name") in ("import_design", "export_design") and type(key) in (int, str):
+                    if req.get("method") == "tools/call" and params.get("name") in ("import_design", "export_design", "run_extension_command") and type(key) in (int, str):
                         token = Event()
                         with lock: pending[key] = token
                 received.put((None, req, key, token))

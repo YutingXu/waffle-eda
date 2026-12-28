@@ -10,6 +10,7 @@ let told = 0;
 globalThis.WaffleLazy = {need: async () => ({show() { told++; }})};
 const limits = {}, threads = require("../support/worker-loss.cjs").install({limits}), {lose} = threads;
 const D = WaffleDesignWorker, F = WaffleFaults, U = WaffleUndoStore, J = WaffleJournal;
+F.on(({stopped}) => { if (stopped) told++; });
 const run = op => m => m.type === "run" && m.operation === op, answer = (data, m) => data.type === "result" && data.id === m.id;
 
 function open() {

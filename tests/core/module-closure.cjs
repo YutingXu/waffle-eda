@@ -157,18 +157,18 @@ assert.deepEqual(unseen, [], "\n" + unseen.join("\n"));
 const stale = Object.keys(ELSEWHERE).filter(f => !noContext.includes(f) || off.has(f));
 assert.deepEqual(stale, [], "ELSEWHERE entries the check now sees, or that no longer exist: remove them");
 
-// ---- The Release worker ------------------------------------------------------------------------
+// ---- The design's worker (a release, extensions' engine calls) ----------------------------------
 // It runs the scripts of its list and nothing else, where require() is not there to load a missing one.
 {
   // Read only by code that no output reaches: dialogs and commands, the editor's own steps, and jobs the page makes.
   const PAGE = new Set(["WafflePCB", "WaffleCanvas", "WaffleCamera", "WaffleKeymap", "WaffleNavCommon", "WaffleShell", "WaffleLazy", "WaffleEngine",
     "WaffleProjectSession", "WaffleJournal", "WaffleSchPlace", "WaffleEditSelection", "WaffleSourceFile", "WaffleTranslatorProvenance", "WaffleImport", "WaffleImportFormats",
-    "WaffleUI", "WaffleUIKit", "WaffleLayer", "WafflePointerDrag", "WaffleNavHost", "WaffleIdle", "WaffleIDX", "WaffleFollow"]);
+    "WaffleUI", "WaffleUIKit", "WaffleLayer", "WafflePointerDrag", "WaffleNavHost", "WaffleIdle", "WaffleIDX", "WaffleFollow", "WaffleECOView"]);
   require("../../app/translator-worker-modules.js");
-  const listed = globalThis.WaffleTranslatorWorkerModules.release;
+  const listed = globalThis.WaffleTranslatorWorkerModules.design;
   const loaded = new Set(listed.flatMap(f => [...definedBy(f)]));
   const absent = listed.flatMap(f => readsIn(f).list.filter(r => r.use === "deref" && !loaded.has(r.name) && !PAGE.has(r.name)).map(r => "app/" + f + ":" + r.line + " dereferences " + r.name));
-  assert.deepEqual(absent, [], "\n" + absent.join("\n") + "\nAdd the script to the dependencies of release-jobs or its modules in mcp/board_runner.py, or its global to PAGE if no output reaches the line.");
+  assert.deepEqual(absent, [], "\n" + absent.join("\n") + "\nAdd the script to the dependencies of design-jobs or its modules in mcp/board_runner.py, or its global to PAGE if no output reaches the line.");
 }
 
 // ---- Suites that load app scripts by hand (a report) --------------------------------------------

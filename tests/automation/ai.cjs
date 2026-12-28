@@ -12,6 +12,7 @@ require("../../app/packages/library/parts.js");
 require("../../app/kernel/transactions/proposal.js");
 for (const name of ["pcb-appearance", "stackup", "sch-objects", "wire-edit", "auto-wire", "edit-selection", "sch-place", "pcb-edit"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 require("../../app/kernel/transactions/commit.js");require("../../app/kernel/transactions/headless-keeper.js");require("../../app/kernel/runtime/atrium-api.js");
+require("../support/api-calls.cjs");
 require("../../app/packages/ai-assistant/ai.js");
 
 const directory = fs.mkdtempSync(path.join(os.tmpdir(), "waffle-ai-"));

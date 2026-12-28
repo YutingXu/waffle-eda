@@ -633,6 +633,7 @@ require("../support/async-suite.cjs")(async () => {
   const {appFile} = require("../support/app-source-paths.cjs");
   for (const f of ["model", "parts", "spatial", "altium-rules", "stackup", "viastack", "query", "polygon-pour", "rules", "connectivity", "keymap", "proposal", "variants", "bom",
     "impedance", "field-solver", "via-stubs", "commit", "headless-keeper", "atrium-api"]) require(appFile(f + ".js"));
+  require("../support/api-calls.cjs");
   const BOARD = require("../fixtures/si/board.cjs");
 
   // 7a. simulation.fieldSolve rejects cyclic/non-JSON/oversized roughness

@@ -716,13 +716,13 @@ dialog[data-ui-covered]::backdrop {background:transparent}
 .ui-foot-job {display:flex;align-items:center;justify-content:space-between;gap:var(--s-16);min-inline-size:0}
 [data-job] > .ui-foot-job {position:absolute;inset:0;padding:inherit}
 .ui-foot-job > .ui-progress-row {flex:0 1 calc(var(--s-16) * 20)}
-/* In the status bar (K.statusJob) all of it is on the bar's one line. */
-.statusbar > :is(.ui-status-line,.ui-foot-job) {flex:0 1 auto;min-inline-size:0;margin-inline-start:var(--s-4)}
-.statusbar > .ui-foot-job {gap:var(--s-8);--ui-touch-face:calc(var(--chrome-row-height,var(--s-24)) - var(--s-4))}
-.statusbar > .ui-foot-job > .ui-progress-row {display:flex;flex:0 1 auto;min-inline-size:0}
-.statusbar > .ui-foot-job > .ui-button,.statusbar > .ui-foot-job .ui-progress-value {flex:none;white-space:nowrap}
-.statusbar > .ui-foot-job .ui-progress-label {font-size:var(--fs-11)}
-.statusbar > .ui-foot-job .ui-progress {order:-1;inline-size:calc(var(--s-16) * 4)}
+/* In the status bar (K.statusJob) all of it is on the bar's one line; labels give way before Cancel or the bar overflow. */
+.statusbar > :is(.ui-status-line,.ui-foot-job) {flex:0 10 auto;min-inline-size:0;margin-inline-start:var(--s-4)}
+.statusbar > .ui-foot-job {gap:var(--s-4);--ui-touch-face:calc(var(--chrome-row-height,var(--s-24)) - var(--s-4))}
+.statusbar > .ui-foot-job > .ui-progress-row {display:flex;flex:0 1 auto;min-inline-size:0;gap:var(--s-4)}
+.statusbar > .ui-foot-job > :is(button,.ui-button),.statusbar > .ui-foot-job .ui-progress-value {flex:none;white-space:nowrap}
+.statusbar > .ui-foot-job .ui-progress-label {font-size:var(--fs-11);flex:0 100 auto}
+.statusbar > .ui-foot-job .ui-progress {order:-1;flex:0 1 calc(var(--s-16) * 4);inline-size:auto;min-inline-size:var(--s-24)}
 /* A narrow bar has no room beside it: the job takes the place of the rest, as in a footer. */
 @media (max-width:1000px) {
   .statusbar:has(> .ui-foot-job) > :not(.ui-foot-job,.visually-hidden) {display:none!important}

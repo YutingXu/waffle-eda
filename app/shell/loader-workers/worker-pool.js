@@ -63,7 +63,7 @@ globalThis.WaffleWorkerPool = (() => {
     if (now - (told.get(kind + name) || -Infinity) < 60000) return;
     told.set(kind + name, now);
     try {
-      globalThis.WaffleNavHost?.info?.(kind === "hang" ? "A background task (" + name + ") stopped responding. Waffle restarted it; the editor kept running."
+      globalThis.WaffleDiagnostics?.say?.(kind === "hang" ? "A background task (" + name + ") stopped responding. Waffle restarted it; the editor kept running."
         : "A background task (" + name + ") stopped. Waffle restarted it; the editor kept running.");
     } catch { /* no editor */ }
   }

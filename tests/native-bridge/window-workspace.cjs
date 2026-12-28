@@ -297,7 +297,7 @@ async function randomEdits(seed, seen) {
 }
 
 require("../support/async-suite.cjs")(async () => {
-  for (const file of ["kernel/model/model", "packages/library/parts", "kernel/transactions/proposal", "kernel/transactions/commit", "kernel/transactions/headless-keeper", "kernel/runtime/atrium-api"]) require("../../app/"+file+".js");
+  for (const file of ["kernel/model/model", "packages/library/parts", "kernel/transactions/proposal", "kernel/transactions/commit", "kernel/transactions/headless-keeper", "kernel/runtime/atrium-api", "packages/pcb-autorouter/autorouter-calls"]) require("../../app/"+file+".js");
   // A planner of the whole board, as the autorouter is.
   globalThis.WaffleAutorouter = {routeBoard:(board, defs, {plan}) => plan(board), apply:(board, {ops}) => { board.items.push(ops[0].item); }};
   const seen = {};
