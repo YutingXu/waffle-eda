@@ -130,7 +130,7 @@ function host(files, dir = path.dirname(path.join(app, files[0]))) {
 const absent = G => WaffleDRCPours.NEEDS.filter(name => !G[name]);
 // The page's scripts for a module: those index.html starts with, but for the shell's own, and what the loader adds.
 function page(...names) {
-  require(appFile("lazy.js"));
+  require(appFile("lazy.js")); require(appFile("commit.js"));
   const html = fs.readFileSync(path.join(app, "index.html"), "utf8"), eager = [...html.matchAll(/<script src="([^"]+)"/g)].map(m => m[1]);
   // (index.html registers the release's modules itself.)
   if (!WaffleLazy.modules().includes("WaffleReleaseUI")) vm.runInThisContext([...html.matchAll(/<script>(.*?)<\/script>/g)].map(m => m[1]).find(text => text.includes('register("WaffleReleaseUI"')));

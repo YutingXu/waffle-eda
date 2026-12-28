@@ -86,7 +86,7 @@ globalThis.WafflePaletteActions = (() => {
     const ctx = request.context, {host} = ctx, source = request.library;
     if (!isPlaceableDef(def, host.defs?.())) throw Error(obsoleteMessage(def, host.defs?.()));
     const [library, placement] = await Promise.all([source ? need("WaffleLibrary") : null,
-      ctx.kind === "schematic" ? need("WaffleSchPlace") : null]);
+      ctx.kind === "schematic" ? need("WaffleSchPlace") : null, WaffleLazy.forPart(host.project(), ctx.kind, def)]);
     // The library panel's source-aware copy operation preserves attribution and family membership.
     const doc = owner(ctx), project = host.project(), defs = host.defs?.();
     if (!["schematic", "pcb"].includes(doc.kind) || !model().geometries(def, doc.kind)) throw Error("This part has no geometry for the active editor.");

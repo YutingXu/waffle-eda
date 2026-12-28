@@ -5,7 +5,7 @@
 const assert=require("node:assert/strict"),path=require("node:path");
 const posted=[];
 globalThis.postMessage=message=>posted.push(message);
-globalThis.importScripts=(...files)=>{for (const file of files) if (file.endsWith("packed-board.js")) require(path.join(__dirname,"../../app/shell/loader-workers",file));};
+globalThis.importScripts=(...files)=>{for (const file of files) if (/(?:packed-board|journal)\.js$/.test(file)) require(path.join(__dirname,"../../app/shell/loader-workers",file));};
 require("../support/packed-mirror.cjs").guard();
 require("../../app/shell/loader-workers/design-worker.js");
 const send=data=>globalThis.onmessage({data});
@@ -13,7 +13,7 @@ const settle=()=>new Promise(resolve=>setTimeout(resolve,0));
 const region=net=>({net,data:"copper of "+net});
 
 require("../support/async-suite.cjs")(async()=>{
-  const U=WaffleUndoStore;
+  const U=WaffleJournal;
   send({type:"begin",generation:1,reset:true,revision:1,ids:["b"],fields:{name:"Mirror"},library:true,assembly:1});
   send({type:"definitions",rows:[]});
   send({type:"document",index:0,pours:2,fields:{id:"b",kind:"pcb",grid:1,

@@ -130,7 +130,7 @@ globalThis.WaffleNetlistView = (() => {
         groups=fresh;
       }
       function local(doc, build) {
-        const v = G.WaffleUndoStore?.documentVersions(doc,h.project()), old = localCache.get(doc);
+        const v = G.WaffleJournal?.documentVersions(doc,h.project()), old = localCache.get(doc);
         if (v && old && old.floor===v.floor && old.items===v.items && old.outer===v.outer && old.library===v.library && old.project===v.project) return old.local;
         const l=build(); if (v) localCache.set(doc,{...v,local:l}); return l;
       }

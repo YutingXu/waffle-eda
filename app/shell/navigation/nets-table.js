@@ -7,7 +7,7 @@ globalThis.WaffleNetsTable = (() => {
   let host, panel = null, ui = null, rows = [], view = [], active = -1, dirty = true, timer = 0;
   const state = {query:"", cls:"", sort:"name", dir:1};
 
-  let projectLoad, schematicRequest, schematicDoc, schematicTotal = 0, schematicClasses = [], action, revealTarget;
+  let projectLoad, boardRead, boardDoc, schematicRequest, schematicDoc, schematicTotal = 0, schematicClasses = [], action, revealTarget;
   function cancelRequest() {
     schematicRequest?.controller.abort();
     schematicRequest = null;
@@ -78,8 +78,26 @@ globalThis.WaffleNetsTable = (() => {
       try {classes = globalThis.WaffleRules?.netClasses?.(d, {project:host.project()}) || null;} catch {classes = null;}
     }
     schematicDoc = null;
-    rows = summary(d, defs, {connections:d.kind === "pcb" ? host.connections() : null, lengths, classes, instanceId:C.paletteInstance(host, d.id)});
+    const connections = d.kind === "pcb" ? host.connections() : null;
+    if (d.kind === "pcb" && !connections) {
+      // The rows shown stay until the board's connections are read.
+      if (boardDoc !== d) rows = [];
+      boardDoc = d;
+      readBoard();
+      return;
+    }
+    boardDoc = d;
+    rows = summary(d, defs, {connections, lengths, classes, instanceId:C.paletteInstance(host, d.id)});
     dirty = false;
+  }
+  function readBoard() {
+    if (boardRead) return;
+    const settled = error => {
+      boardRead = null;
+      if (error) host.info(error.message);
+      else paint();
+    };
+    boardRead = host.readConnections().then(() => settled(), settled);
   }
   function refilter() {
     if (host.doc().kind === "schematic") {dirty = true; cancelRequest();}
@@ -237,7 +255,15 @@ globalThis.WaffleNetsTable = (() => {
   function withCompiledRow(row, use) {
     if (!row) return;
     const doc = host.doc();
-    if (doc.kind !== "schematic") {const current = currentRow(row); if (current) use(current); return;}
+    if (doc.kind !== "schematic") {
+      const now = currentRow(row);
+      if (now) use(now);
+      else boardRead?.then(() => {
+        const read = !dirty && !panel.hidden && host.doc() === doc && view.find(r => r.name === row.name);
+        if (read) use(read);
+      });
+      return;
+    }
     const project = host.project(), revision = host.revision(), service = globalThis.WaffleLiveSchematic;
     const ticket = action = {};
     const current = () => action === ticket && !panel.hidden && host.doc() === doc && host.project() === project &&
@@ -306,11 +332,26 @@ globalThis.WaffleNetsTable = (() => {
   function colourByClass() {
     const d = host.doc();
     if (d.kind !== "pcb") return;
-    const next = classColours(rows);
-    if (!Object.keys(next).length) {host.info("This board has no net classes. Define them in Design → Rules…"); return;}
-    host.edit(() => {d.netColors = {...colors(d), ...next};}, undefined, COLOURS(d));
-    setOverride(true);
-    host.info("Coloured " + WaffleI18n.plural(Object.keys(next).length, "net") + " by class");
+    const apply = () => {
+      const next = classColours(rows);
+      if (!Object.keys(next).length) {host.info("This board has no net classes. Define them in Design → Rules…"); return;}
+      host.edit(() => {d.netColors = {...colors(d), ...next};}, undefined, COLOURS(d));
+      setOverride(true);
+      host.info("Coloured " + WaffleI18n.plural(Object.keys(next).length, "net") + " by class");
+    };
+    if (dirty || !rows.length && boardRead) {
+      if (dirty) paint();
+      if (dirty || boardRead) {
+        const project = host.project(), revision = host.revision();
+        const ticket = action = {};
+        boardRead?.then(() => {
+          if (action !== ticket || dirty || panel.hidden || host.doc() !== d || host.project() !== project || host.revision() !== revision) return;
+          apply();
+        });
+        return;
+      }
+    }
+    apply();
   }
   function clearColours() {
     const d = host.doc();
@@ -330,11 +371,8 @@ globalThis.WaffleNetsTable = (() => {
   function reveal(net) {
     toggle(true);
     state.query = ""; ui.search.value = ""; state.cls = "";
-    if (host.doc().kind === "schematic") {revealTarget = {doc:host.doc(), name:net}; refilter(); return;}
-    paint();
-    const i = view.findIndex(r => r.name === net);
-    if (i >= 0) choose(i);
-    paint();
+    revealTarget = {doc:host.doc(), name:net};
+    refilter();
   }
   function schedule() {
     dirty = true;

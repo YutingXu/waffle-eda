@@ -308,7 +308,7 @@ globalThis.WaffleSignals = (() => {
   // version (or items identity and o.revision without one); patched from the change journal.
   const indexes = new WeakMap();
   function versionKey(board, project, o = {}) {
-    const U = o.store || G.WaffleUndoStore;
+    const U = o.store || G.WaffleJournal;
     let v = null;
     // As the journal's records stand: Undo and Redo move them at once.
     try { v = project && U?.documentVersions ? U.documentVersions(board, project, true) : null; } catch { v = null; }
@@ -383,7 +383,7 @@ globalThis.WaffleSignals = (() => {
     return changed;
   }
   // Where the journal stands for this board, as WaffleEditSummary reads it; null without one.
-  function journalCursor(board, project, seq, store = G.WaffleUndoStore) {
+  function journalCursor(board, project, seq, store = G.WaffleJournal) {
     const E = G.WaffleEditSummary, U = store;
     if (!E || !U?.recordedSides || seq == null) return null;
     let c = null;
@@ -393,7 +393,7 @@ globalThis.WaffleSignals = (() => {
   // Schematic netlist index when no PCB exists (Constraint Manager & rules from a schematic).
   const schIndexes = new WeakMap();
   function schematicIndex(project, o = {}) {
-    const U = o.store || G.WaffleUndoStore;
+    const U = o.store || G.WaffleJournal;
     const defs = o.defs || defsOf(project, null) || new Map();
     const sheets = (project?.documents || []).filter(d => d?.kind === "schematic");
     const sig = sheets.map(s => s.id + ":" + (s.items?.length || 0)).join(",") + "|" + (U?.outer?.() ?? "");
@@ -428,7 +428,7 @@ globalThis.WaffleSignals = (() => {
   }
   function index(board, project, o = {}) {
     if (!board) return schematicIndex(project, o);
-    const U = o.store || G.WaffleUndoStore, vk = versionKey(board, project, o), prev = indexes.get(board);
+    const U = o.store || G.WaffleJournal, vk = versionKey(board, project, o), prev = indexes.get(board);
     // With a journal position the journal says what changed, a replaced item list included (a delete
     // filters the list): the list's identity is compared only where there is no journal to ask.
     const journal = vk.seq != null;
@@ -1047,7 +1047,7 @@ globalThis.WaffleSignals = (() => {
     if (board && project) owners.set(board, project);
     // Replay can keep the store reference. Compare its content when the committed project inputs advance.
     const native = project && effective(project), base = native || (board ? fromLegacy(project || soloOf(board)) : {version: VERSION, signals: [], tags: [], nets: {}});
-    const undo = o.store || G.WaffleUndoStore, fullStore = typeof undo?.outer === "function" && typeof undo?.libraryVersion === "function";
+    const undo = o.store || G.WaffleJournal, fullStore = typeof undo?.outer === "function" && typeof undo?.libraryVersion === "function";
     const recorded = fullStore && board && project && undo.documentVersions?.(board, project);
     const input = native ? storeInput(base, undo, recorded ? undo.outer() : null) : base;
     const libraryVersion = recorded ? recorded.library : null;

@@ -4,7 +4,8 @@
 // (editor.js), with a move that this suite starts and ends. Extension code runs in a separate realm (extension-realm.js).
 const assert=require("node:assert/strict");
 const {appFile}=require("../support/app-source-paths.cjs");
-for(const m of ["model","parts","spatial","altium-rules","rules","connectivity","zip","keymap","proposal","diff-props","atrium-api","extension-host-worker","extensions","manifests","project-session"])require(appFile(m+".js"));
+for(const m of ["model","parts","spatial","altium-rules","rules","connectivity","zip","keymap","proposal","diff-props","commit","headless-keeper","atrium-api","extension-host-worker","extensions","manifests","project-session"])require(appFile(m+".js"));
+require("../support/api-calls.cjs");
 const {realmWorker}=require("./extension-realm.js"),X=WaffleExtensions,wait=ms=>new Promise(r=>setTimeout(r,ms)),LIMIT=600;
 const project=WaffleParts.example(),current=project.documents.find(d=>d.kind==="pcb").id;
 let revision=0,drag=null;

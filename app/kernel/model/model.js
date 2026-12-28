@@ -886,7 +886,7 @@ globalThis.Waffle = (() => {
     // none), so the same inputs give the same object everywhere. An edit in place moves the board's library
     // version where one is known; without one, the two definitions' content is compared with the read's.
     // A changed read that gives the same correction keeps the earlier object.
-    const version = doc && globalThis.WaffleUndoStore?.documentVersions?.(doc)?.library;
+    const version = doc && globalThis.WaffleJournal?.documentVersions?.(doc)?.library;
     const content = version == null ? JSON.stringify([def, source]) : undefined;
     let reads = mirrorReads.get(def);
     if (!reads) mirrorReads.set(def, reads = new Map());
@@ -937,7 +937,7 @@ globalThis.Waffle = (() => {
   function gate(g, item, count) {
     const parts = (typeof count === "number" ? (Number.isInteger(count) && count > 1 ? count : 0) : count ? (unitCount(count) || 0) : 0) || (Number.isInteger(g?.parts) && g.parts > 1 ? g.parts : 0);
     if (!g || !(parts > 1 || g.alternate || (Array.isArray(g.displayModes) && g.displayModes.length > 1))) return g;
-    const store = globalThis.WaffleUndoStore, version = store?.libraryVersion?.();
+    const store = globalThis.WaffleJournal, version = store?.libraryVersion?.();
     if (version !== gateVersion) { gateVersion = version; gateViews = new WeakMap(); }
     const part = unitOf(item) || 1, mode = partDisplayMode(item), key = parts + ":" + part + ":" + mode;
     let views = store?.root?.() && !store.unrecorded?.() ? gateViews.get(g) : new Map();
@@ -1686,7 +1686,7 @@ globalThis.Waffle = (() => {
     return {byPin,byWire,byTag,wireGroup,nets,autoNames};
   }
   function sheetEntry(project, doc, defs, host) {
-    return globalThis.WaffleUndoStore?.sheetEntry?.(project, doc, defs, host);
+    return globalThis.WaffleJournal?.sheetEntry?.(project, doc, defs, host);
   }
   function sheetNets(project, doc, defs, host) {
     const entry = sheetEntry(project, doc, defs, host);
@@ -2886,7 +2886,7 @@ globalThis.Waffle = (() => {
     if(packed)via.backdrill=packed;else delete via.backdrill;
     return via;
   }
-  const wroteMeanders=doc=>globalThis.WaffleUndoStore?.wrote?.({doc,fields:["lengthTuning"]});
+  const wroteMeanders=doc=>globalThis.WaffleJournal?.wrote?.({doc,fields:["lengthTuning"]});
   /** Drop orphaned parametric meander definitions whose source copper tracks were deleted. */
   function pruneOrphanMeanders(board, removedIds){
     const list=board?.lengthTuning?.meanders;
@@ -3050,12 +3050,12 @@ globalThis.Waffle = (() => {
   }
   // Takes the objects with these ids (a Set) out of a document's list, and returns them in list order. The
   // list stays the same array (the undo journal and the views then follow the removal as a change of those
-  // objects, not of the whole list). When the journal places each object (WaffleUndoStore.placeOf), a few
+  // objects, not of the whole list). When the journal places each object (WaffleJournal.placeOf), a few
   // are spliced out and more are closed up from the first of them on; otherwise one pass over the list
   // closes it up without every object under those ids.
   function takeItems(doc, ids) {
     if (!ids.size) return [];
-    const U = globalThis.WaffleUndoStore, list = doc.items, at = [];
+    const U = globalThis.WaffleJournal, list = doc.items, at = [];
     if (U?.placeOf) for (const id of ids) { const i = U.placeOf(doc, id); if (i < 0) { at.length = 0; break; } at.push(i); }
     if (at.length) at.sort((a, b) => a - b);
     else for (let i = 0; i < list.length; i++) if (ids.has(list[i]?.id)) at.push(i);

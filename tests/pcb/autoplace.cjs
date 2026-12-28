@@ -20,7 +20,8 @@ require("../../app/packages/pcb-pours/plane-planner.js");
 require("../../app/packages/thermal/ipc2152.js");
 require("../../app/packages/calculators/calculators.js"); // plane necks: IPC-2152 track widths (the editor loads them in WafflePlanePlanner.ready)
 require("../../app/kernel/transactions/proposal.js");
-require("../../app/kernel/runtime/atrium-api.js");
+require("../../app/kernel/transactions/commit.js");require("../../app/kernel/transactions/headless-keeper.js");require("../../app/kernel/runtime/atrium-api.js");
+require("../support/api-calls.cjs");
 const A = globalThis.Waffle, P = globalThis.WaffleAutoplace, D = globalThis.WaffleDFA;
 const {checkThroughput} = require("../analysis/timing-check.js");
 
@@ -332,7 +333,7 @@ test("headless op: plan leaves the project, proposal edits the working copy; unt
   const {project} = design({ics: 2});
   let work = null, touched = 0;
   const h = {project: () => work || project, mutable: () => (work ||= JSON.parse(JSON.stringify(project))), board: (p, id) => p.documents.find(d => d.kind === "pcb" && (!id || d.id === id)),
-    defsOf: p => new Map(p.library.map(d => [d.id, d])), settled: () => touched++};
+    defsOf: p => new Map(p.library.map(d => [d.id, d])), touched: () => touched++};
   const plan = P.headless({mode: "plan", seed: 1}, h);
   assert.equal(work, null);
   assert.equal(plan.mode, "plan");

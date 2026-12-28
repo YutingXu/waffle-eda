@@ -1960,7 +1960,7 @@ async function scenarios() {
     // its edit, including the unread schematic from the other window's saved B.
     const lazy = globalThis.WaffleLazy;
     delete globalThis.WaffleRevisionStore;
-    globalThis.WaffleLazy = {async need(name) {
+    globalThis.WaffleLazy = {...lazy, async need(name) {
       assert.equal(name,"WaffleRevisionStore");
       return globalThis.WaffleRevisionStore = RV;
     }};

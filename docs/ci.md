@@ -5,7 +5,7 @@ hardware runners:
 
 - **GitHub-hosted** (`ubuntu-24.04`, `macos-15`, `windows-latest`): static checks, Rust/WebAssembly
   kernels, JavaScript/Node/MCP suites, format equivalency, Altium fidelity, WebKitGTK and `.deb`
-  packaging, headless browser suites, five-minute editing soak, native macOS/Windows builds, and
+  packaging, headless browser suites, five-minute editing suite, native macOS/Windows builds, and
   all release packaging jobs. These run on every push to `main` and every pull request (including
   forks).
 - **Self-hosted** (`[self-hosted, macOS, ARM64, atrium]` and `[self-hosted, Windows, X64, atrium]`):
@@ -206,6 +206,11 @@ one at `git merge-base HEAD origin/main`, and a key that is new or a count that 
 a baseline unseen. Without a merge base, as in a shallow clone, the step fails: fetch `origin/main` with its history
 (`linux-static-rust` and `macos-core` both check out with `fetch-depth: 0`). The JavaScriptCore run skips these checks.
 
+A listed file may be split. Add `"moved": {"new/file.js": "old/file.js"}` to each baseline that lists it, spelled as in
+its keys, and move the counts by hand. The two files then count together, per target: a split passes, and a new case in
+either half fails. The entry works only while `main` lacks the new file. After that it does nothing, and `--update`
+drops it.
+
 The other checks with a baseline are in `tests/core/`; each file's header states its rules. They are `guarded-edits.cjs`,
 `code-size.cjs`, `layer-direction.cjs` (shared and kernel code may not gain uses of the shell or a package) and
 `headless-code.cjs` (a script that MCP or a worker loads may not gain uses of page code).
@@ -302,7 +307,7 @@ Self-hosted macOS jobs (`macos-interactive` in `ci.yml` and `performance.yml`, e
 - `linux-mcp-native`: `mcp` (against JavaScriptCore-GTK and Node) and `native` (Python syntax, imports, `native/tests/*.py`).
 - `linux-webkitgtk-deb`: `webkitgtk` (web view smoke test, `native/linux/waffle.py` under Xvfb, UI probes with real X input), `deb` (build and inspect), and `deb-install` (`sudo dpkg -i` and installed native smoke tests).
 - `linux-browser-suites` (sharded `1/3`, `2/3`, `3/3`) and `linux-browser-integration` (sharded by group): Chromium reachability, click-through, standalone browser suites, `integration-browser`, `palette-actions.browser`, and `browser-format-2-git` (with `WAFFLE_SKIP_PERF=1` and `WAFFLE_SKIP_GPU=1` so strict frame-budget probes and macOS-calibrated GPU pixel checks stay on dedicated hardware). `integration-browser` runs each step in a process and browser of its own, carries on after a failure and ends with the names of the failed steps. `node tests/integration-browser.cjs --list-steps` prints the groups and steps. `--group NAME` runs one group and `--step NAME` one step. The browser suites use `playwright-core` from the lockfile. The folder Git suite opens a real Git fixture in Chromium and its exit status directly determines its result.
-- `editing-soak.yml`: five-minute Chromium editing soak (`soak` step).
+- `editing-suite.yml`: five-minute Chromium editing suite (`editing-suite` step; `soak` alias kept for `scripts/ci-linux.sh`).
 
 **Windows (GitHub-hosted `windows-latest` + optional self-hosted `[self-hosted, Windows, X64, atrium]`)**:
 

@@ -6,7 +6,8 @@
 const assert = require("node:assert/strict");
 for (const m of ["model", "nav-common", "spatial", "connectivity", "rules", "drc", "pcb-edit", "drc-view", "problem-marks", "drc-markers", "drc-fixes", "drc-pours", "diagnostics", "drc-findings", "checks", "undo-store"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("../support/drc-geometry.cjs");
-const V = WaffleDRCView, U = WaffleUndoStore, F0 = WaffleDRCFixes, scheduler = WaffleChecks.scheduler;
+const V = WaffleDRCView, U = WaffleUndoStore, J = WaffleJournal, F0 = WaffleDRCFixes;
+const page = require("../support/follow.cjs").page(), {jobs} = page;
 // Missing Courtyard is off by default; this board's user has turned it on (Preferences › Design Checks).
 let courtyardPref = true;
 globalThis.WafflePref = {get: (key, fallback) => key === "checks.courtyard" ? courtyardPref : fallback};
@@ -27,24 +28,15 @@ test("a pour-only repour reuses the extra checks; real edits re-check", () => {
     pcbDrawing: {pours: [region(40)]}};
   let project = {format: "atrium", name: "P", library: [fp], documents: [doc]};
   let defs = new Map(project.library.map(d => [d.id, d]));
-  const jobs = new Map();
   const host = {doc: () => project.documents[0], docById: () => project.documents[0], defs: () => defs, project: () => project, units: () => "mm", info() {},
-    registerAction() {}, addRenderer() {}, on() {}, invalidate() {}, redraw() {}, act() {}, tool: () => "select",
-    stageEdit(phase, key, run) {
-      jobs.set(key,run);
-      return {cancel() {if (jobs.get(key) === run) jobs.delete(key);}};
-    }};
+    registerAction() {}, addRenderer() {}, on() {}, invalidate() {}, redraw() {}, act() {}, tool: () => "select"};
   function check(awaitsCopper = false) {
     const result = V.check();
     if (awaitsCopper) assert.deepEqual(V.violations(doc.id), [], "findings wait for current pour clearance");
-    scheduler.plan("pour-drc", {now:true});
+    WaffleFollow.plan("pour-drc", {now:true});
     const key = "pour-drc:" + host.doc().id;
-    for (let k = 0; jobs.has(key) && k < 30; k++) {
-      const run = jobs.get(key);
-      jobs.delete(key);
-      run(() => true,{timeRemaining:() => 100});
-    }
-    assert.ok(!jobs.has(key) && !scheduler.running("pour-drc"), "pour clearance finished through the scheduler");
+    page.settle();
+    assert.ok(!jobs.has(key) && !WaffleFollow.running("pour-drc"), "pour clearance finished");
     return result;
   }
   let calls = 0, updates = 0;
@@ -54,12 +46,12 @@ test("a pour-only repour reuses the extra checks; real edits re-check", () => {
       const engine = F0.extras();
       return {...engine, update(...args) {updates++; return engine.update(...args);}};
     }};
-  U.reset(); U.touch(project); U.sync();
+  U.reset(); J.touch(project); J.sync();
   const history = [], future = [];
   // An editor edit (an undo step) and a derived change (no step, as host.derive does), each followed
   // by the editor's change() (touch) and then the online check.
-  const edit = fn => { const before = U.mark(project, {current: "b1"}); fn(project.documents[0]); U.checkpoint(history, future, before, ""); U.touch(project); defs = new Map(project.library.map(d => [d.id, d])); };
-  const derive = fn => { fn(project.documents[0]); U.touch(project); defs = new Map(project.library.map(d => [d.id, d])); };
+  const edit = fn => { const before = U.mark(project, {current: "b1"}); fn(project.documents[0]); U.checkpoint(history, future, before, ""); J.touch(project); defs = new Map(project.library.map(d => [d.id, d])); };
+  const derive = fn => { fn(project.documents[0]); J.touch(project); defs = new Map(project.library.map(d => [d.id, d])); };
   const count = f => { const n = calls; const r = f(); return [calls - n, r]; };
   const types = () => V.violations("b1").map(v => v.type).sort();
   V.attach(host);
@@ -88,7 +80,7 @@ test("a pour-only repour reuses the extra checks; real edits re-check", () => {
     [n, r] = count(() => { derive(d => { Object.assign(d.pcbDrawing.pours[0],region(5)); d.pcbDrawing.pours.pop(); }); return check(); });
     assert.equal(n, 0, "pour edits in place");
     // Nothing changed at all (a redraw-only change()).
-    [n] = count(() => { U.touch(project); return check(); }); assert.equal(n, 0, "no change");
+    [n] = count(() => { J.touch(project); return check(); }); assert.equal(n, 0, "no change");
 
     // A real edit: a track moves; the extra checks run and see it.
     [n, r] = count(() => { edit(d => { d.items[1].points = [[0, 0], [5, 0]]; d.items[1].net = "A"; }); return check(); });
@@ -98,7 +90,7 @@ test("a pour-only repour reuses the extra checks; real edits re-check", () => {
     assert.equal(n, 1, "item + pour edit");
     assert.ok(V.violations("b1").some(v => v.id === "t3"), "the new stub is found");
     // Undo of that step (items and pours restored together).
-    [n] = count(() => { const here = U.mark(project, {current: "b1"}); U.jump(history, future, here, -1); project = U.root(); U.touch(project); return check(); });
+    [n] = count(() => { const here = U.mark(project, {current: "b1"}); U.jump(history, future, here, -1); project = J.root(); J.touch(project); return check(); });
     assert.equal(n, 1, "undo re-checks");
     assert.ok(!V.violations("b1").some(v => v.id === "t3"), "the undone stub is gone");
 
@@ -117,7 +109,7 @@ test("a pour-only repour reuses the extra checks; real edits re-check", () => {
     [n] = count(() => { derive(d => { d.pcbDrawing.note = "x"; }); return check(); });
     assert.equal(n, 1, "a pcbDrawing key other than pours re-checks");
     // A project replaced (Open): re-checks.
-    [n] = count(() => { project = JSON.parse(JSON.stringify(project)); U.touch(project); return check(); });
+    [n] = count(() => { project = JSON.parse(JSON.stringify(project)); J.touch(project); return check(); });
     assert.equal(n, 1, "a replaced project re-checks");
     // Repour after all that: reuse again.
     [n] = count(() => { derive(d => { d.pcbDrawing.pours = [region(10)]; }); return check(); });
@@ -129,7 +121,7 @@ test("a pour-only repour reuses the extra checks; real edits re-check", () => {
     [n] = count(() => { derive(d => { d.pcbDrawing.pours = [region(0,2,0)]; }); return check(true); });
     assert.equal(n,0,"pour clearance still reuses the extra checks");
     assert.ok(V.violations(doc.id).some(v => v.type === "pourClearance" && v.otherId === "t1"));
-  } finally { scheduler.reset(); U.reset(); globalThis.WaffleDRCFixes = F0; }
+  } finally { WaffleFollow.reset(); U.reset(); globalThis.WaffleDRCFixes = F0; }
 });
 
 // Preferences › Design Checks › Missing Courtyard on or off: only that type's findings join or leave the
@@ -143,12 +135,12 @@ test("the courtyard preference adds or drops only Missing Courtyard, online and 
   let redraws = 0, onlineCalls = 0;
   const host = {doc: () => doc, docById: () => doc, defs: () => defs, project: () => project, units: () => "mm", info() {},
     registerAction() {}, addRenderer() {}, on() {}, invalidate() {redraws++;}, redraw() {}, act() {}, tool: () => "select",
-    selectDocument() {}, currentId: () => doc.id, revision: () => 1, stageEdit() {return {cancel() {}};}};
+    selectDocument() {}, currentId: () => doc.id, revision: () => 1};
   globalThis.WaffleDRCFixes = {...F0, online(...args) {onlineCalls++; return F0.online(...args);}};
   const types = () => V.violations(doc.id).map(v => v.type).sort();
   const others = () => V.violations(doc.id).filter(v => v.type !== "courtyard");
   courtyardPref = true;
-  U.reset(); U.touch(project); U.sync();
+  U.reset(); J.touch(project); J.sync();
   try {
     V.attach(host);
     V.check();
@@ -179,34 +171,33 @@ test("the courtyard preference adds or drops only Missing Courtyard, online and 
       assert.equal(types().includes("courtyard"), on, "batch: Missing Courtyard follows the preference (" + on + ")");
       assert.deepEqual(others(), batch, "batch: the other findings stay with online DRC off");
     }
-  } finally { V.setEnabled(true); scheduler.reset(); U.reset(); globalThis.WaffleDRCFixes = F0; courtyardPref = true; }
+  } finally { V.setEnabled(true); WaffleFollow.reset(); U.reset(); globalThis.WaffleDRCFixes = F0; courtyardPref = true; }
 });
 
 // A board with pours that is open when the view attaches (the view loads lazily after the board opens,
-// so the scheduler's document event has passed): the online check waits for pour clearance, which must
+// so the document event has passed): the online check waits for pour clearance, which must
 // then be planned by the view itself. Before, the status stayed "Checking…" until some later edit.
 async function settlesWithoutAnEdit() {
   const doc = {kind: "pcb", id: "b2", name: "T", outline: [[-20, -20], [40, -20], [40, 20], [-20, 20]], layerNames: {},
     items: [track("t1", "A", [[0, 0], [5, 0]]), pour], pcbDrawing: {pours: [region(0, 2, 0)]}};
   const project = {format: "atrium", name: "P", library: [fp], documents: [doc]};
-  const defs = new Map(project.library.map(d => [d.id, d])), jobs = new Map();
+  const defs = new Map(project.library.map(d => [d.id, d]));
   const host = {doc: () => doc, docById: () => doc, defs: () => defs, project: () => project, units: () => "mm", info() {},
-    registerAction() {}, addRenderer() {}, on() {}, invalidate() {}, redraw() {}, act() {}, tool: () => "select",
-    stageEdit(phase, key, run) { jobs.set(key, run); return {cancel() {if (jobs.get(key) === run) jobs.delete(key);}}; }};
-  U.reset(); U.touch(project); U.sync();
+    registerAction() {}, addRenderer() {}, on() {}, invalidate() {}, redraw() {}, act() {}, tool: () => "select"};
+  U.reset(); J.touch(project); J.sync();
   try {
     V.attach(host);
     const t0 = Date.now();
-    // Run whatever the scheduler stages, the way idle slices would, and let its debounce timers fire.
+    // Give the turns that are asked for, and let the timers fire.
     while (V.status() !== null && Date.now() - t0 < 5000) {
-      for (const [key, run] of [...jobs]) { jobs.delete(key); run(() => true, {timeRemaining: () => 8}); }
+      page.settle({timeRemaining: () => 8});
       await new Promise(resolve => setTimeout(resolve, 20));
     }
     assert.equal(V.status(), null, "online DRC settles after opening, without another edit");
     assert.ok(Date.now() - t0 < 2000, "and promptly: " + (Date.now() - t0) + " ms");
     assert.ok(V.violations(doc.id).some(v => v.type === "pourClearance" && v.otherId === "t1"), "pour clearance is published");
     passed++; console.log("ok - a board open before the view attaches settles without an edit");
-  } finally { scheduler.reset(); U.reset(); }
+  } finally { WaffleFollow.reset(); U.reset(); }
 }
 
 require("../support/async-suite.cjs")(async () => {

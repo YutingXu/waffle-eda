@@ -8,7 +8,7 @@ const {appFile} = require("../support/app-source-paths.cjs");
 for (const mod of ["uuid-v7", "model", "parts", "pcb-text", "altium-rules", "component-classes", "stackup", "board-shape", "net-intent", "signals",
   "rules", "project-rules", "dfa", "length-tuning", "sch-objects", "hierarchy", "multichannel", "design-query", "undo-store", "butter-query-service",
   "viastack"]) require(appFile(mod + ".js"));
-const {WaffleQueryService: Q, WaffleUndoStore: U} = globalThis, copy = value => JSON.parse(JSON.stringify(value));
+const {WaffleQueryService: Q, WaffleUndoStore: U, WaffleJournal: J} = globalThis, copy = value => JSON.parse(JSON.stringify(value));
 
 const pads = (pitch, layer = "Top") => [1, 2, 3, 4].map(n => ({id: "p" + n, number: String(n), x: (n - 2.5) * pitch, y: n % 2 ? 1 : -1, w: .5, h: .6, shape: "rect", layer}));
 const definition = (id, pitch, layer, courtyard) => ({id, name: id, symbol: {pins: []}, footprint: {name: id, pads: pads(pitch, layer), ...(courtyard && {courtyard})}});
@@ -29,11 +29,11 @@ function open(project) { U.reset(project); U.mark(project); revision++; return p
 function edit(project, doc, items, change, hint = {doc, items}) {
   const before = U.mark(project);
   change();
-  U.checkpoint([], [], before); U.record(project, hint);
+  U.checkpoint([], [], before); J.record(project, hint);
   revision++;
 }
 async function ask(project, query, more) {
-  const {snapshotId, visited, cursor, ...said} = await Q.search(query, {project, documentId: "b", enabled: true, store: U, revision, limit: 200,
+  const {snapshotId, visited, cursor, ...said} = await Q.search(query, {project, documentId: "b", enabled: true, store: J, revision, limit: 200,
     budget: {remaining: 1e9, deadline: Infinity}, yieldTask: () => Promise.resolve(), ...more});
   return said;
 }
@@ -129,7 +129,7 @@ async function anyOrder() {
       () => { if (doc.stackup) delete doc.stackup; else doc.stackup = copy(WaffleStackup.build(["Signal", "Signal", "Signal", "Signal"])); return {doc, fields: ["stackup"]}; }];
     for (let turn = 0; turn < 40; turn++) {
       if (turn && random(8) === 0 && history.length) U.jump(history, future, U.mark(project), -1);
-      else if (turn) { const before = U.mark(project), hint = pick(kinds)(); U.checkpoint(history, future, before); U.record(project, hint); }
+      else if (turn) { const before = U.mark(project), hint = pick(kinds)(); U.checkpoint(history, future, before); J.record(project, hint); }
       revision++;
       const part = pick(doc.items.filter(item => item.kind === "part"))?.ref;
       const question = () => pick(["object", "via", "pad", "part", "polygon", "track"]) + pick([" near ", " where not near ", " near origin of "]) + part + " within " + pick([.3, 1, 3]) + " mm";

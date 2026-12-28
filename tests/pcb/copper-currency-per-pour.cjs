@@ -13,7 +13,7 @@ for (const m of [
 ]) require(appFile(m + ".js"));
 const Native = require("../support/native-cad.cjs");
 
-const A = Waffle, P = WafflePolygonPour, C = WaffleConnectivity, R = WaffleRules, U = WaffleUndoStore;
+const A = Waffle, P = WafflePolygonPour, C = WaffleConnectivity, R = WaffleRules, U = WaffleUndoStore, J = WaffleJournal;
 const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
 const track = (id, net, pts, layer = "Top", width = 0.3) => ({id, kind: "track", net, layer, width, points: pts});
 const pad = (id, net, x, y, more = {}) => ({id, kind: "pad", net, x, y, w: 1.2, h: 1.2, angle: 0, drill: 0, shape: "rect", number: "1", layer: "Top", ...more});
@@ -96,8 +96,8 @@ function twoPourProject() {
 {
   const {project, doc, defs} = twoPourProject();
   doc.items.push(track("late", "OTHER", [[10, 4], [10, 16]]));
-  U.reset(); U.record(project);
-  for (const res of [C.inspectFull(doc, defs, {project}), C.inspect(doc, defs, U, {project})]) {
+  U.reset(); J.record(project);
+  for (const res of [C.inspectFull(doc, defs, {project}), C.inspect(doc, defs, J, {project})]) {
     const a = res.nets.find(n => n.name === "NET_A");
     const b = res.nets.find(n => n.name === "NET_B");
     assert.equal(a.islands, 2, "stale pourA no longer joins NET_A");
@@ -125,8 +125,8 @@ function twoPourProject() {
     WafflePCBPours.region([rect(27, 5, 33, 15)], "Top", "NET_ART", {}),
     WafflePCBPours.region([rect(43, 5, 47, 15)], "Top", "", {}),
   ]};
-  U.reset(); U.record(p2);
-  for (const [label, res] of [["full", C.inspectFull(d2, defs, {project: p2})], ["live", C.inspect(d2, defs, U, {project: p2})]]) {
+  U.reset(); J.record(p2);
+  for (const [label, res] of [["full", C.inspectFull(d2, defs, {project: p2})], ["live", C.inspect(d2, defs, J, {project: p2})]]) {
     const join = res.nets.find(n => n.name === "NET_JOIN");
     assert.equal(join.islands, 1, label + ": ownerless region joins NET_JOIN and untouched region adds no island");
     const hole = res.nets.find(n => n.name === "NET_HOLE");
@@ -142,12 +142,12 @@ function twoPourProject() {
   {
     const {project: p3, doc: d3, defs: defs3} = twoPourProject();
     d3.pcbDrawing.pours.push(WafflePCBPours.region([rect(2, 20, 12, 26)], "Top", "ART", {}));
-    U.reset(); U.record(p3);
-    const live1 = C.inspect(d3, defs3, U, {project: p3});
+    U.reset(); J.record(p3);
+    const live1 = C.inspect(d3, defs3, J, {project: p3});
     assert.equal(live1.nets.find(n => n.name === "NET_A").islands, 1);
     d3.items.push(track("artCross", "OTHER", [[5, 19], [5, 27]]));
-    U.record(p3, {doc: d3, items: ["artCross"]});
-    const live2 = C.inspect(d3, defs3, U, {project: p3});
+    J.record(p3, {doc: d3, items: ["artCross"]});
+    const live2 = C.inspect(d3, defs3, J, {project: p3});
     assert.ok(live2.nets.find(n => n.name === "OTHER").shorted, "incremental edit touching ownerless region detects short");
     assert.deepEqual(live2.shorts, C.inspectFull(d3, defs3, {project: p3}).shorts);
   }
@@ -192,12 +192,12 @@ function twoPourProject() {
   baseDoc.items.pop();
   const proj2 = {...project, documents: [baseDoc]};
   WaffleSignals.attach(proj2);
-  U.reset(); U.record(proj2);
-  const r0 = online.update(baseDoc, defs, rules, {project: proj2, journal: U});
+  U.reset(); J.record(proj2);
+  const r0 = online.update(baseDoc, defs, rules, {project: proj2, journal: J});
   assert.equal(r0.violations.filter(v => v.type === "polygonConnect").length, 2);
   baseDoc.items.push(track("lateA2", "OTHER", [[5, 3], [5, 17]]));
-  U.record(proj2, {doc: baseDoc, items: ["lateA2"]});
-  const r1 = online.update(baseDoc, defs, rules, {project: proj2, journal: U});
+  J.record(proj2, {doc: baseDoc, items: ["lateA2"]});
+  const r1 = online.update(baseDoc, defs, rules, {project: proj2, journal: J});
   const pc1 = r1.violations.filter(v => v.type === "polygonConnect");
   assert.equal(pc1.length, 1, "online DRC keeps current pour_B thermal finding while pour_A is stale");
   assert.equal(pc1[0].id, "Bp");
@@ -235,14 +235,14 @@ function twoPourProject() {
 // 6. Problems check layers invalidate when a derived pour refill advances v.pours
 {
   const {project, doc, defs} = twoPourProject();
-  U.reset(); U.record(project);
+  U.reset(); J.record(project);
   doc.items.push(track("lateP", "OTHER", [[10, 4], [10, 16]]));
-  U.record(project, {doc, items: ["lateP"]});
+  J.record(project, {doc, items: ["lateP"]});
   const v0 = WaffleChecks.docVersion(doc, project);
   assert.ok(v0, "docVersion returns a version string");
   // Derived refill touches only pcbDrawing/sourcePourSignature (advances v.pours, not v.items or v.outer).
   P.apply(doc, defs, {project, derived: true});
-  U.record(project, {doc, items: [], fields: ["pcbDrawing", "sourcePourSignature"]});
+  J.record(project, {doc, items: [], fields: ["pcbDrawing", "sourcePourSignature"]});
   const v1 = WaffleChecks.docVersion(doc, project);
   assert.notEqual(v1, v0, "derived pour refill advances checks docVersion");
 }
@@ -269,8 +269,8 @@ function twoPourProject() {
   assert.equal(full.shorts.length, 1, "full connectivity detects ownerless bridge short");
   assert.equal(full.shorts[0].bridge, true);
   assert.equal(full.shorts[0].poured, true);
-  U.reset(); U.record(project);
-  const live = WaffleConnectivityLive.inspect(doc, defs, U, new WeakMap());
+  U.reset(); J.record(project);
+  const live = WaffleConnectivityLive.inspect(doc, defs, J, new WeakMap());
   assert.equal(live.shorts.length, 1, "live connectivity detects ownerless bridge short");
   assert.equal(live.shorts[0].poured, true);
   const drc = R.checkBoard(doc, defs, R.create(), {project});
@@ -294,8 +294,8 @@ function twoPourProject() {
   const mFull = C.inspectFull(md, defs);
   assert.equal(mFull.shorts.length, 1);
   assert.equal(mFull.shorts[0].poured, undefined, "solid witness beats ownerless witness in direct short");
-  U.reset(); U.record(mix);
-  const mLive = WaffleConnectivityLive.inspect(md, defs, U, new WeakMap());
+  U.reset(); J.record(mix);
+  const mLive = WaffleConnectivityLive.inspect(md, defs, J, new WeakMap());
   assert.deepEqual(mLive.shorts, mFull.shorts, "live connectivity matches full on mixed direct short");
   const mDrc = R.checkBoard(md, defs, R.create(), {project: mix}).violations.filter(v => v.type === "short");
   assert.equal(mDrc.length, 2, "checkBoard keeps solid track-to-track short alongside WaffleDRCPours short");

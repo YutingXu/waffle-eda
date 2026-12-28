@@ -862,7 +862,7 @@ module.exports = async function propertiesKeep(browser) {
         }
         h.select([]); h.flushChrome();
         __remove(d.items.filter(i => i.id.startsWith("big-"))); await __quiet();
-        return {bad, kept, steps, objects: added.length, missed: WaffleUndoStore.stats?.().missed ?? 0};
+        return {bad, kept, steps, objects: added.length, missed: WaffleJournal.stats?.().missed ?? 0};
       });
       assert.deepEqual(r.bad, [], "a random walk on a board of thousands reads as built afresh at every step");
       assert.ok(r.kept > r.steps / 2, "and most steps kept what was shown (" + r.kept + " of " + r.steps + ")");
@@ -950,7 +950,7 @@ module.exports = async function propertiesKeep(browser) {
         d.items.push({id: "del-two", kind: "via", x: 6, y: 5, net: "", layer: "Multi", diameter: .6, drill: .3}, {id: "del-two", kind: "via", x: 7, y: 5, net: "", layer: "Multi", diameter: .6, drill: .3});
         h.edit(() => {}, "Add twins");
         h.select(["del-two"]); h.act("delete"); await __frames();
-        return {one, back, twins: d.items.filter(i => i.id === "del-two").length, missed: WaffleUndoStore.stats?.().missed ?? 0};
+        return {one, back, twins: d.items.filter(i => i.id === "del-two").length, missed: WaffleJournal.stats?.().missed ?? 0};
       });
       assert.deepEqual(r.one, {sameList: true, length: 0, gone: true, selection: 0}, "one object deleted by its place");
       assert.equal(r.back, true, "undo brings it back");

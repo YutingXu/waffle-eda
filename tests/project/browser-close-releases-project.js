@@ -67,26 +67,42 @@ async function run() {
     assert.deepEqual(errors, []);
     await page.close();
     await denseBoard(browser);
-    console.log("PASS browser-close-releases-project: the closed demo project and its board were collected after 2D, 3D and Properties, and the closed 1,600-item board with DRC findings and every sampled object of it");
+    await editedBoard(browser);
+    console.log("PASS browser-close-releases-project: the closed demo project and its board were collected after 2D, 3D, Properties, and editing pours, and the closed 1,600-item board with DRC findings and every sampled object of it");
   } finally { await browser.close(); }
 }
 
 // Closes the project __closed names, then collects garbage until its project, board and sampled objects are
 // gone (a few tries: the editor lets go of some caches in idle tasks after the close).
-async function closeAndCollect(page, what) {
+async function closeAndCollect(page, what, {dirty = false, checkHoldings = false} = {}) {
   await page.locator('[data-action="close-project"]').first().evaluate(button => button.click());
+  if (dirty) {
+    const discard = page.locator(".close-project-dialog button", {hasText: /Don.t save/i});
+    await discard.waitFor();
+    await discard.click();
+  }
   await page.waitForFunction(() => WaffleNavHost.project()?.name !== __closed.name);
   await page.waitForTimeout(3000);
+  if (checkHoldings) {
+    const after = await page.evaluate(() => ({
+      list: globalThis.WaffleHoldings?.list?.() ?? [],
+      gone: globalThis.WaffleHoldings?.gone?.() ?? [],
+      name: __closed.name
+    }));
+    assert.deepEqual(after.list, [], what + ": no worker holdings remain after close");
+    assert.ok(after.gone.some(row => row.why === "left"), what + ": holdings recorded left on close");
+    assert.ok(!JSON.stringify(after.gone).includes(after.name), what + ": holdings gone record carries no project name");
+  }
   const cdp = await page.context().newCDPSession(page);
   await cdp.send("HeapProfiler.enable");
   let held;
   for (let attempt = 0; attempt < 5; attempt++) {
     await cdp.send("HeapProfiler.collectGarbage");
-    held = await page.evaluate(() => ({project: !!__closed.project.deref(), board: !!__closed.board.deref(), items: __closed.items.filter(r => r.deref()).length}));
-    if (!held.project && !held.board && !held.items) break;
+    held = await page.evaluate(() => ({project: !!__closed.project.deref(), board: !!__closed.board.deref(), pours: !!__closed.pours?.deref(), items: __closed.items.filter(r => r.deref()).length}));
+    if (!held.project && !held.board && !held.pours && !held.items) break;
     await page.waitForTimeout(1000);
   }
-  assert.deepEqual(held, {project: false, board: false, items: 0}, what + " are collected");
+  assert.deepEqual(held, {project: false, board: false, pours: false, items: 0}, what + " are collected");
 }
 
 async function denseBoard(browser) {
@@ -118,6 +134,50 @@ async function denseBoard(browser) {
   assert.ok(shown.problems > 0, "DRC has findings on the benchmark board");
   await page.waitForTimeout(2000);
   await closeAndCollect(page, "the closed benchmark board, its project and its " + shown.sample + " sampled objects");
+  assert.deepEqual(errors, []);
+  await page.close();
+}
+
+// An edited board with pours: exercises live refill, tile previews (tiles.list/listKey/clipped), Undo copper
+// accounting (logCopper), DRC, and WaffleHoldings. Closing without saving must release every worker holding
+// immediately and let the closed project, board, pours array and sampled objects be collected.
+async function editedBoard(browser) {
+  const page = await browser.newPage({viewport: {width: 1400, height: 900}, reducedMotion: "reduce"});
+  const errors = []; page.on("pageerror", e => errors.push(e.message)); page.setDefaultTimeout(60000);
+  await page.goto(url);
+  await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
+  await page.locator("#doc-name", {hasText: "Sensor board"}).waitFor();
+  const state = await page.evaluate(async () => {
+    const H = WaffleNavHost, wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+    WafflePower.setMode("off");
+    const project = H.project(), board = project.documents.find(d => d.kind === "pcb");
+    await H.selectDocument(board.id);
+    await WaffleLazy.need("WafflePolygonPour");
+    if (!board.items.some(i => i.kind === "polygon")) {
+      const box = board.outline?.length ? board.outline : [[0, 0], [40, 0], [40, 30], [0, 30]];
+      H.edit(() => { board.items.push(WafflePolygonPour.make(box, {net: "GND", layer: "Top", pourIndex: 0})); }, "Add pour");
+    }
+    for (let n = 0; n < 80 && !(board.pcbDrawing?.pours?.length && WafflePolygonPour._internal.keptState().tiles.state); n++) await wait(100);
+    const target = board.items.find(i => i.kind === "via" && !i.locked) || board.items.find(i => i.kind === "track" && !i.locked);
+    for (const delta of [0.25, -0.25]) {
+      H.edit(() => {
+        if (target.kind === "via") target.x += delta;
+        else target.points = target.points.map(([x, y]) => [x + delta, y]);
+      }, "Move", [target]);
+      // Let tile preview paint, live refill land, Undo record copper, and DRC settle.
+      for (let n = 0; n < 60 && (WafflePolygonPour.live.busy || WafflePolygonPour.tiles.busy); n++) await wait(100);
+      await wait(1200);
+    }
+    const holdings = globalThis.WaffleHoldings?.list?.().map(x => x.id) ?? [];
+    const sample = board.items.filter((_, j) => j % 8 === 0);
+    globalThis.__closed = {project: new WeakRef(project), board: new WeakRef(board),
+      pours: new WeakRef(board.pcbDrawing.pours), items: sample.map(i => new WeakRef(i)), name: project.name};
+    return {pours: board.pcbDrawing?.pours?.length || 0, holdings, sample: sample.length};
+  });
+  assert.ok(state.pours > 0, "the edited demo board has poured copper");
+  assert.ok(state.holdings.length > 0, "editing populated WaffleHoldings: " + state.holdings.join(", "));
+  await closeAndCollect(page, "the closed edited board, its project, pours and " + state.sample + " sampled objects",
+    {dirty: true, checkHoldings: true});
   assert.deepEqual(errors, []);
   await page.close();
 }

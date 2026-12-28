@@ -519,7 +519,7 @@ globalThis.WaffleAutosave = (() => {
       try { p = JSON.parse(json); } catch { throw invalid(); }
       if (!Array.isArray(p?.documents) || !p.documents.length || p.documents.some(d => !d || typeof d !== "object")) throw invalid();
       const L = G.WaffleLazy;
-      if (L) await L.need(L.validatorsFor(p));
+      if (L) await L.forProject(p);
       try { return G.Waffle?.validate ? G.Waffle.validate(p) : p; } catch { throw invalid(); }
     }
     const openSlots = (excludeActive = false) => openSlotsExcluding(excludeActive ? state : null);

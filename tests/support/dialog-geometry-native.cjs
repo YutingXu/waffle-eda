@@ -57,7 +57,7 @@ function cases(page) {
     });
     // The tabs keep the clean moment as a moment of the undo journal (b2e4093f), which takes up a replaced
     // project a little later: until then every document of the unsaved project counts as changed.
-    await page.waitForFunction(() => WaffleUndoStore.root() === WaffleNavHost.project());
+    await page.waitForFunction(() => WaffleJournal.root() === WaffleNavHost.project());
     await page.evaluate(async multi => {
       const host = WaffleNavHost, tabs = WaffleDocTabs;
       const docs = host.project().documents.slice(0,multi ? 2 : 1);

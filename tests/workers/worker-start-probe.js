@@ -152,7 +152,7 @@ globalThis.atriumWorkerProbe = (() => {
   const pageHost = host => ({...host, open({init}) {
     let told = false;
     const answer = (kind, input) => {
-      if (!told) { for (const part of init()) WaffleReleaseJobs.take(structuredClone(part)); told = true; }
+      if (!told) { for (const part of init()) WaffleDesignCopy.take(structuredClone(part)); told = true; }
       return {value: WaffleReleaseJobs.compute(kind, structuredClone(input), () => {})};
     };
     return {run: (kind, input) => ({id: 0, done: Promise.resolve().then(() => answer(kind, input)), cancel() {}, subscribe() { return () => {}; }}), fresh() { told = false; }, close() {}};

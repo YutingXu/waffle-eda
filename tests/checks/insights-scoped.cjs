@@ -18,7 +18,7 @@ const assert = require("node:assert/strict");
 const P = require("../support/app-source-paths.cjs");
 for (const m of ["model", "parts", "spatial", "connectivity", "sch-objects", "pcb-pours", "pcb-appearance", "stackup", "impedance", "rigid-flex", "altium-rules", "net-intent", "signals", "rules",
   "board-shape", "viastack", "polygon-pour", "pdn", "ipc2152", "erc", "design-query", "undo-store", "edit-summary", "net-intent-index", "insights", "insights-pcb", "insights-sch", "insights-intent"]) require(P.appFile(m + ".js"));
-const A = Waffle, I = WaffleInsights, U = WaffleUndoStore, S = WaffleStackup, PP = WafflePolygonPour, X = WaffleNetIntentIndex;
+const A = Waffle, I = WaffleInsights, U = WaffleUndoStore, J = WaffleJournal, S = WaffleStackup, PP = WafflePolygonPour, X = WaffleNetIntentIndex;
 const quick = process.argv.includes("--quick");
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
@@ -65,13 +65,13 @@ function makeProject(count, seed) {
 
 // A small editor over the undo store, as editor.js uses it, and the editor's insights client.
 function editor(project) {
-  U.reset(); U.touch(project); U.sync(project);
+  U.reset(); J.touch(project); J.sync(project);
   const history = [], future = [];
   return {
     get project() { return project; },
-    edit(fn, touched) { const before = U.mark(project); fn(project); U.checkpoint(history, future, before); U.touch(project, touched); },
-    derive(fn, touched) { fn(project); U.touch(project, touched); },
-    go(n) { const t = U.jump(history, future, U.mark(project), n); if (!t) return false; project = U.root(); U.touch(project, undefined, true); return true; }
+    edit(fn, touched) { const before = U.mark(project); fn(project); U.checkpoint(history, future, before); J.touch(project, touched); },
+    derive(fn, touched) { fn(project); J.touch(project, touched); },
+    go(n) { const t = U.jump(history, future, U.mark(project), n); if (!t) return false; project = J.root(); J.touch(project, undefined, true); return true; }
   };
 }
 // The panel's reader: it hides some findings (as dismissed ones are) and keeps its list from pass to pass.
@@ -80,7 +80,7 @@ function client(ed, docOf) {
   const e = I.engine();
   let mine = null;
   return {e, pass() {
-    const res = drain(e.update(ed.project, docOf(), defs, {store: U}, {prefs: false, checks: CHECKS}));
+    const res = drain(e.update(ed.project, docOf(), defs, {store: J}, {prefs: false, checks: CHECKS}));
     const all = e.list(docOf().id), delta = e.delta(docOf().id), keep = x => !hidden(x);
     const list = mine && mine.all === all ? mine.list : mine && delta && delta.from === mine.all ? I.follow(mine.list, delta, keep) : all.filter(keep);
     mine = {all, list, followed: !!(mine && delta && delta.from === mine.all)};
@@ -212,7 +212,7 @@ test("the engine's place index answers what a walk of the board answers, for any
     const giants = [700, 2500, 9000].map((L, k) => ({id: "giant" + k, kind: "graphic", layer: "Silk", width: .15, points: [[-L / 2, 5 + k], [L / 2, 6 + k]]}));
     ed.edit(() => { s.doc.items.splice(3, 0, ...giants); }, {doc: s.doc, items: giants});
     list.push(["move a giant", r => { const g = pick(r, s.doc.items.filter(i => /^giant/.test(i.id))); if (!g) return false; const dx = pick(r, [-2000, -5, 5, 2000]); ed.edit(() => { g.points = g.points.map(q => [q[0] + dx, q[1] + r()]); }, {doc: s.doc, items: [g]}); return true; }]);
-    const pass = where => { drain(e.update(ed.project, docOf(), defs, {store: U}, {prefs: false, checks: ["placeProbe", "acuteAngle"]})); assert.deepEqual(misses.slice(0, 2), [], where); };
+    const pass = where => { drain(e.update(ed.project, docOf(), defs, {store: J}, {prefs: false, checks: ["placeProbe", "acuteAngle"]})); assert.deepEqual(misses.slice(0, 2), [], where); };
     pass("open");
     for (let step = 1; step <= (quick ? 20 : 50); step++) {
       let kind, guard = 0;

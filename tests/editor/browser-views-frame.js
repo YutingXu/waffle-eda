@@ -238,7 +238,7 @@ module.exports = async function viewsFrame(browser) {
       const h = WaffleNavHost, d = h.doc(), D = WaffleDRCView;
       if (!D.enabled()) D.setEnabled(true);
       const settle = async test => { for (let k = 0; k < 200; k++) { await __frames(); if (test()) return true; } return false; };
-      await settle(() => D.status?.() !== "Checking…" && !WaffleChecks?.scheduler?.running?.("drc"));
+      await settle(() => D.status?.() !== "Checking…" && !WaffleFollow.running("drc"));
       const real = globalThis.WaffleLivePourClient;
       let asked = 0;
       globalThis.WaffleLivePourClient = {...real, check(...a) { asked++; return real.check(...a); }};
@@ -446,15 +446,16 @@ async function failingViews(browser) {
     await context.route(/^https?:/, route => route.abort());
     const page = await context.newPage(), errors = [];
     page.on("pageerror", error => errors.push(error.message));
-    // __step notes a step and fails the one named in __broken. (The editor keeps these three from its start.)
+    // __step notes a step and fails the one named in __broken. (The editor keeps these four from its start.)
     await page.addInitScript(() => {
       globalThis.__steps = new Set(); globalThis.__broken = null;
       globalThis.__step = name => { __steps.add(name); if (name === __broken) throw Error("broken: " + name); };
       globalThis.__tapped = (real, names) => Object.create(real, Object.fromEntries(Object.entries(names).filter(([k]) => typeof real[k] === "function").map(([k, name]) =>
         [k, {value(...a) { __step(name); return real[k](...a); }}])));
       const keep = (name, wrap) => { let held; Object.defineProperty(globalThis, name, {configurable: true, get: () => held, set(v) { held = wrap(v); }}); };
-      keep("WaffleUndoStore", v => __tapped(v, {recordLater: "journal", settleLater: "journal followed", prepareMark: "next mark"}));
-      keep("WaffleEditPipeline", v => ({create: (...a) => __tapped(v.create(...a), {supersede: "pipeline"})}));
+      keep("WaffleJournal", v => __tapped(v, {recordLater: "journal", settleLater: "journal followed"}));
+      keep("WaffleUndoStore", v => __tapped(v, {prepareMark: "next mark"}));
+      keep("WaffleFollow", v => ({...v, edit(...a) { __step("follow"); return v.edit(...a); }}));
       keep("WafflePaneHost", v => Object.create(v, {create: {value: (...a) => __tapped(v.create(...a), {validatePanes: "panes", syncSplit: "split"})}}));
     });
     await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
@@ -504,7 +505,7 @@ async function failingViews(browser) {
       const out = {};
       // The steps that fail for each edit: those named, or all the healthy edit takes. (Components is a tab beside
       // Properties: one of them is drawn.)
-      for (const [label, kind, panel, names] of [["first", "first", "properties", ["pipeline", "journal", "title", "library index"]], ["object", "object", "properties"], ["project", "project", "properties"],
+      for (const [label, kind, panel, names] of [["first", "first", "properties", ["follow", "journal", "title", "library index"]], ["object", "object", "properties"], ["project", "project", "properties"],
         ["sheet", "sheet", "properties", ["channel tabs"]], ["object, Components", "object", "components", ["parts list"]], ["project, Components", "project", "components", ["parts list"]]]) {
         WaffleWorkbench.revealPanel(panel); await show(kind === "sheet" ? "schematic" : "pcb"); await frames(4);
         const cases = out[label] = {healthy: await run(kind, null)};
@@ -555,14 +556,14 @@ async function failingViews(browser) {
         // (The status bar's marker is drawn with the title.)
         // An edit whose journal or pipeline fails is not announced, nor painted at once: its caller has the failure, and
         // the frame the mark.
-        const fails = name === "journal" || name === "pipeline", {drawn: still, ...got} = r;
+        const fails = name === "journal" || name === "follow", {drawn: still, ...got} = r;
         assert.deepEqual(got, fails ? {...whole, edited: "broken: " + name, host: null, edits: 0, framed: 0, painted: got.painted} : name === "title" ? {...whole, marker: got.marker} : whole, "with a failing step (" + kind + ", " + name + ")");
         if (!fails) assert.deepEqual(drawn.filter(d => d !== "edit summary" && !still.includes(d)), [], "every other view is drawn after it (" + kind + ", " + name + ")");
       }
     }
-    const steps = ["pipeline", "journal", "journal followed", "next mark", "scope review", "library index", "pane size", "edit summary", "title", "parts list", "Properties", "tool controls", "sheet look", "panes", "document tabs", "units", "project tree", "split", "channel tabs"];
+    const steps = ["follow", "journal", "journal followed", "next mark", "scope review", "library index", "pane size", "edit summary", "title", "parts list", "Properties", "tool controls", "sheet look", "panes", "document tabs", "units", "project tree", "split", "channel tabs"];
     assert.deepEqual(steps.filter(name => !tried.has(name)), [], "every step was made to fail");
-    for (const name of steps.filter(name => name !== "journal" && name !== "pipeline")) assert.ok(errors.includes("broken: " + name), "the failure is reported (" + name + ")");
+    for (const name of steps.filter(name => name !== "journal" && name !== "follow")) assert.ok(errors.includes("broken: " + name), "the failure is reported (" + name + ")");
     // (A view that fails is not drawn again without cause: a few reports for each of the runs, not one a frame.)
     assert.ok(errors.length < 150, errors.length + " reports");
     assert.deepEqual([gone, loaded, loadedPaints], [[], true, true], "a refresh goes on after a view that fails");

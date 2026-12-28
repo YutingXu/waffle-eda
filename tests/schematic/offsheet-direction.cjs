@@ -46,13 +46,13 @@ for (const io of S.IO) {
 assert.equal(seen.size, 4);
 assert.deepEqual(render(quiet), render({...quiet, io:"unspecified"}));
 assert.deepEqual(["bidi","I/O","in","out"].map(A.offsheetIO), ["bidirectional","bidirectional","input","output"]);
-const u = WaffleUndoStore, cache = new WeakMap();
-u.reset(); u.touch(p); u.sync(p);
+const u = WaffleUndoStore, J = WaffleJournal, cache = new WeakMap();
+u.reset(); J.touch(p); J.sync(p);
 const cached = () => matrix(E.run(p,{cache})).map(m => [m.text,m.class,m.sig]);
 assert.deepEqual(cached(), cached());
 for (const io of ["input", "bidirectional", "unspecified", "output"]) {
   b1.io = io;
-  u.touch(p,{doc:b,items:[b1]}); u.sync(p);
+  J.touch(p,{doc:b,items:[b1]}); J.sync(p);
   assert.deepEqual(cached(), matrix(E.run(p)).map(m => [m.text,m.class,m.sig]));
   assert.equal(cached().length, Number(io === "output"));
 }

@@ -12,7 +12,7 @@ const assert = require("node:assert/strict");
 for (const m of ["kernel/model/model.js", "packages/library/parts.js", "packages/connectivity/connectivity.js", "packages/drc/rules.js", "packages/drc/drc.js",
   "packages/pcb-routing/router.js", "kernel/transactions/undo-store.js"]) require("../../app/" + m);
 globalThis.ATRIUM_UNDO_VERIFY = "throw";
-const R = WaffleRouter, U = WaffleUndoStore, A = Waffle;
+const R = WaffleRouter, U = WaffleUndoStore, J = WaffleJournal, A = Waffle;
 const defs = new Map(WaffleParts.catalogue.map(p => [p.id, p]));
 // A footprint with a copper shape of its own (a routing obstacle).
 defs.set("test-shield", {...defs.get("std-r"), id: "test-shield", footprint: {...defs.get("std-r").footprint,
@@ -33,8 +33,8 @@ const makers = [
 const board = {id: "b", kind: "pcb", name: "World", outline: [[-5, -5], [50, -5], [50, 40], [-5, 40]], items: Array.from({length: 160}, () => makers[rnd(makers.length)]())};
 const project = {name: "Worlds", documents: [board], library: [...defs.values()]};
 const history = [], future = [];
-U.reset(); U.record(project);
-const edit = (fn, hint) => { const before = U.mark(project); fn(); U.checkpoint(history, future, before, "Edit"); U.record(project, hint); };
+U.reset(); J.record(project);
+const edit = (fn, hint) => { const before = U.mark(project); fn(); U.checkpoint(history, future, before, "Edit"); J.record(project, hint); };
 
 const ARRAYS = ["kind", "ax", "ay", "bx", "by", "r", "x0", "y0", "x1", "y1", "lo", "hi", "net", "own", "plen"];
 function face(W) {

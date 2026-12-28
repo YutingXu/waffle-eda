@@ -122,12 +122,12 @@ function hasCodeFieldOp(ops) {
   return null;
 }
 
-// Why the locked objects of `project` refuse `ops`, by the rule of every other edit (Waffle.locks), or null.
-function lockRefusal(ops, project) {
-  const L = globalThis.Waffle.locks, docs = new Map(project.documents.map(d => [d.id, d])), items = (ops || []).filter(o => o?.target === "item");
-  const opened = new Set(items.filter(o => o.path?.[0] === "locked" && o.after !== true).map(o => o.id));
-  const held = items.filter(o => !opened.has(o.id) && (o.op === "remove" || L.holds(o.path?.[0]))).map(o => docs.get(o.document)?.items.find(i => i.id === o.id)).filter(L.is);
-  return held.length ? L.headlessMessage([...new Set(held)]) : null;
+// The code-bearing field an extension's own edit wrote, or null. was, now: the design before and after it.
+function changedCodeField(was, now) {
+  const P = globalThis.WaffleProposal, before = new Map(was.documents.map(d => [d.id, d]));
+  for (const [a, b] of [[was, now], ...now.documents.map(d => [before.get(d.id), d])])
+    for (const field of P.CODE_FIELDS) if (!P.equal(a?.[field], b[field])) return field;
+  return null;
 }
 
 function collectManifestSurfaces(manifests, idsOut, cmdsOut, widgetsOut) {
@@ -252,8 +252,8 @@ async function run() {
   const exportedFiles = [];
   let totalExportBytes = 0;
   const logs = [];
-  const proposedEdits = [];
-  let blockedReason = null;
+  const proposedEdits = [], notes = []; // notes: what followed the edits (WaffleCommit)
+  let denial = null; // why the whole call is refused
 
   const trustedPinMap = new Map();
   const conflictedPins = new Set();
@@ -331,42 +331,32 @@ async function run() {
     return JSON.stringify(out);
   }
 
-  function runEdit(fn) {
-    if (readOnly) {
-      const trial = JSON.parse(JSON.stringify(project));
-      const real = project;
-      project = trial;
-      try {
-        fn();
-        const ops = P.diff(real, trial);
-        const codeField = hasCodeFieldOp(ops);
-        if (codeField) throw Object.assign(Error("Extensions cannot modify code-bearing field " + codeField + "."), {code: "invalid_arguments"});
-        const locked = lockRefusal(ops, real);
-        if (locked) throw Object.assign(Error(locked), {code: "invalid_arguments"});
-        if (ops.length) proposedEdits.push({label: "edit", total: ops.length, ops: ops.slice(0, 100)});
-      } finally {
-        project = real;
-      }
-      return;
-    }
-    const before = JSON.parse(JSON.stringify(project));
-    try {
+  const refuse = error => { throw Object.assign(Error(error), {code: "invalid_arguments"}); };
+  // An edit of an extension or a widget, as every host makes one (WaffleCommit): what follows it settles with it, a locked
+  // object or a released design refuses it, and nothing of a refused one stays. A call that only reads lists what it
+  // changed and takes it back. No extension writes a field that holds code.
+  function runEdit(fn, label = "edit", touched, scope) {
+    const C = globalThis.WaffleCommit, K = globalThis.WaffleHeadlessKeeper;
+    A.locks.begin();
+    const keeper = K.inPlace(project, P.changedDocuments);
+    const work = C.begin(keeper, {doc: project.documents.find(d => d.id === currentDocId), documents: scope?.documents, scoped: !!scope, items: scope?.items});
+    const {was} = work.state || {}, made = work.refused ? work : C.finish(work, {touched, change() {
       fn();
       A.validate(project, {normalize: false});
-      const ops = P.diff(before, project);
-      const codeField = hasCodeFieldOp(ops);
-      if (codeField) throw Object.assign(Error("Extensions cannot modify code-bearing field " + codeField + "."), {code: "invalid_arguments"});
-      const locked = lockRefusal(ops, before);
-      if (locked) throw Object.assign(Error(locked), {code: "invalid_arguments"});
-      if (ops.length) {
-        projectChanged = true;
-        revision++;
-        X.notify("documentChanged");
-      }
-    } catch (err) {
-      project = before;
-      throw err;
+      const codeField = changedCodeField(was, project);
+      if (codeField) refuse("Extensions cannot modify code-bearing field " + codeField + ".");
+    }});
+    if (made.refused?.code === "revision") {
+      denial = Object.assign(Error(made.refused.reason + " Use run_command new_revision."), {code: "read_only_revision"});
+      throw denial;
     }
+    if (made.refused) refuse(made.refused.code === "locked" ? A.locks.headlessMessage(made.refused.items) : made.refused.reason);
+    const {proposal} = P.build(was, project, {allowV1: false, summary: label}), said = K.notes(was, made);
+    notes.push(...said);
+    if (!proposal) return {notes: said};
+    if (readOnly) { proposedEdits.push({label, total: proposal.ops.length, rows: P.inspect(proposal, was, 100)}); keeper.putBack(work.state, "rollback"); }
+    else { projectChanged = true; revision++; X.notify("documentChanged"); }
+    return {notes: said};
   }
 
   const host = {
@@ -407,21 +397,14 @@ async function run() {
       return Object.fromEntries((req.permissions || []).map(p => [p, !p.startsWith("network:") && p !== "run:external"]));
     }
     if (req.kind === "write" || req.kind === "review") {
-      const ops = req.proposal?.ops || (req.rows || []).map(r => r?.op).filter(Boolean);
-      const codeField = hasCodeFieldOp(ops);
-      if (codeField) {
-        blockedReason = "Proposals cannot change " + codeField + ": it holds code the editor runs.";
-        return req.kind === "write" ? "never" : false;
+      const codeField = hasCodeFieldOp(req.proposal.ops);
+      if (codeField) denial = Error("Proposals cannot change " + codeField + ": it holds code the editor runs.");
+      else if (readOnly) {
+        // The proposal is made and taken back: refused for what it would be refused for, and listed with what follows it.
+        try { runEdit(() => P.apply(project, req.proposal), req.label || "Proposed edit"); }
+        catch (error) { denial = error; }
       }
-      const locked = lockRefusal(ops, project);
-      if (locked) {
-        blockedReason = locked;
-        return req.kind === "write" ? "never" : false;
-      }
-      if (readOnly) {
-        proposedEdits.push({label: req.label || "Proposed edit", total: req.total ?? req.rows?.length ?? 0, rows: (req.rows || []).slice(0, 100)});
-        return req.kind === "write" ? "never" : false;
-      }
+      if (denial || readOnly) return req.kind === "write" ? "never" : false;
       return req.kind === "write" ? "once" : true;
     }
     return null;
@@ -521,8 +504,10 @@ async function run() {
         return {ok: false, code: "untrusted_extension", error: untrustedExtensionError(blocked)};
       }
       const args = Array.isArray(request.args) ? request.args : [];
-      const value = await X.execute(cmd, ...args);
-      if (blockedReason) return {ok: false, code: "invalid_arguments", error: blockedReason};
+      let value;
+      try { value = await X.execute(cmd, ...args); }
+      catch (error) { if (!denial) throw error; }
+      if (denial) return {ok: false, code: denial.code || "invalid_arguments", error: denial.message};
       const out = {
         command: cmd,
         value: value === undefined ? null : value,
@@ -531,6 +516,7 @@ async function run() {
         exported_files: exportedFiles,
         logs,
         ...(proposedEdits.length ? {proposed_edits: proposedEdits} : {}),
+        ...(notes.length ? {notes} : {}),
       };
       return {ok: true, result: out, projectJson: serializeProjectIfChanged()};
     }
@@ -596,12 +582,11 @@ async function run() {
         };
         const ctx = ctxFor(doc);
         const res = await W.request(project, doc, item, ctx, event);
-        const targetItem = mode === "plan" ? JSON.parse(JSON.stringify(item)) : item;
-        targetItem.widget.state = res.state;
-        if (mode !== "plan") {
-          projectChanged = true;
-          A.validate(project, {normalize: false});
-        }
+        runEdit(() => {
+          const d = project.documents.find(d => d.id === doc.id), i = d.items.find(i => i.id === item.id);
+          i.widget = {...i.widget, state: res.state};
+        }, "Widget " + item.widget.type);
+        const targetItem = {...item, widget: {...item.widget, state: res.state}};
         let viewRes = await W.request(project, doc, targetItem, ctx, {type: "render"});
         if (!viewRes) {
           await new Promise(r => setTimeout(r, (globalThis.WaffleExtensionWidgetDeclarations?.limits?.interval || 250) + 15));
@@ -617,7 +602,8 @@ async function run() {
             state: res.state,
             view,
             changed: projectChanged,
-            ...(mode === "plan" ? {mode: "plan", changes: 1} : {}),
+            ...(mode === "plan" ? {mode: "plan", changes: proposedEdits.length} : {}),
+            ...(notes.length ? {notes} : {}),
           },
           projectJson: serializeProjectIfChanged(),
         };

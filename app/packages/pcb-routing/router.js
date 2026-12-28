@@ -349,7 +349,7 @@ globalThis.WaffleRouter = (() => {
   function rulesFor(board, user = {}, project = null, defs) {
     if (isResolvedRules(user)) return user;
     if (!user || typeof user !== "object") user = {};
-    const custom = Object.keys(user).length > 0, versions = globalThis.WaffleUndoStore?.documentVersions?.(board), stored = (globalThis.WaffleRules?.stored ? WaffleRules.stored(board, project) : board?.rules) || null;
+    const custom = Object.keys(user).length > 0, versions = globalThis.WaffleJournal?.documentVersions?.(board), stored = (globalThis.WaffleRules?.stored ? WaffleRules.stored(board, project) : board?.rules) || null;
     const stackSig = globalThis.WaffleStackup?.signature ? WaffleStackup.signature(board) : "";
     if (!custom && versions) {
       const c = ruleCache.get(board);
@@ -1186,7 +1186,7 @@ globalThis.WaffleRouter = (() => {
   // the one a build from scratch makes, feature for feature.
   const templates = new WeakMap();
   function templateFor(board, defs, holes, v) {
-    const T = v && templates.get(board), journal = globalThis.WaffleUndoStore;
+    const T = v && templates.get(board), journal = globalThis.WaffleJournal;
     if (!T || T.defs !== defs || T.holes !== holes || !sameWorldDependencies(T.v, v) || T.W.board !== board || !journal?.orderedItemChanges) return null;
     if (T.v.items === v.items && T.v.seq === v.seq) return {T, changed: new Set()};
     const ordered = journal.orderedItemChanges(board, T.v.seq, id => T.W.itemOwners.has(id));
@@ -2269,7 +2269,7 @@ globalThis.WaffleRouter = (() => {
   // The editor calls this just after the Undo mark, before the first translation.
   // A drag masks and appends features, so give it exclusive ownership of the world.
   function takeDragWorld(board, defs, o) {
-    const c = worlds.get(board), v = globalThis.WaffleUndoStore?.documentVersions?.(board, o.project, true);
+    const c = worlds.get(board), v = globalThis.WaffleJournal?.documentVersions?.(board, o.project, true);
     if (!v) return;
     const holes = !!rulesFor(board, o.rules, o.project, defs).holes;
     // A patched world may enumerate contacts in a different order from a fresh one: the drag then has a
@@ -2281,7 +2281,7 @@ globalThis.WaffleRouter = (() => {
   }
   function worldFor(board, defs, o = {}) {
     if (o.world) return o.world;
-    const journal = globalThis.WaffleUndoStore, host = globalThis.WaffleNavHost;
+    const journal = globalThis.WaffleJournal, host = globalThis.WaffleNavHost;
     const holes = o.holes !== undefined ? !!o.holes : !!(isResolvedRules(o.rules) ? o.rules.holes : rulesFor(board, o.rules, o.project, defs).holes);
     if (host?.doc?.() === board && host.drag?.()?.before) return buildWorld(board, defs, holes);
     const v = journal?.documentVersions?.(board, o.project || undefined, true), c = worlds.get(board);
@@ -2342,7 +2342,7 @@ globalThis.WaffleRouter = (() => {
   function apply(board, plan, touched) {
     const modify = plan.modify || [];
     if (modify.length) {
-      const byId = new Map(), U = globalThis.WaffleUndoStore;
+      const byId = new Map(), U = globalThis.WaffleJournal;
       for (const m of modify) byId.set(m.id, null);
       // Resolve only the requested IDs: by the places the undo journal keeps for them, else against the
       // destination array, preserving the last match when a board contains repeated IDs.

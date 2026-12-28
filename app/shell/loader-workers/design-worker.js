@@ -10,7 +10,8 @@
   const jobs=new Map(), latest=new Map(), dispatchTurns=new Map();
   const cancelled=()=>Object.assign(Error("The design request was cancelled."),{name:"AbortError"});
   const historyLimit=8192;
-  const store=G.WaffleUndoStore=Object.freeze({
+  importScripts("../../kernel/journal/fixed-journal.js");
+  const store=G.WaffleFixedJournal({
     root:()=>project,
     outer:()=>metadata,
     libraryVersion:()=>library,
@@ -55,7 +56,6 @@
       }
       return {seq,sides};
     },
-    changedSides:(doc,since,limit)=>store.recordedSides(doc,since,limit),
     onlyRecordedItemUpdates(doc,since,matches){
       const entry=byDocument.get(doc);
       if (!entry || since==null || since<entry.floor || since>generation) return false;

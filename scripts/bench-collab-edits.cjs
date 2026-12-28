@@ -4,7 +4,7 @@
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 const root = process.env.WAFFLE_BENCH_ROOT || path.resolve(__dirname, "..");
 for (const name of ["kernel/model/model", "packages/library/parts", "kernel/transactions/undo-store", "kernel/collab/collab-crdt"]) require(path.join(root, "app", name + ".js"));
-const A = Waffle, C = WaffleCollabCRDT, U = WaffleUndoStore;
+const A = Waffle, C = WaffleCollabCRDT, U = WaffleUndoStore, J = WaffleJournal;
 function load() {
   if (process.argv[2]) return A.validate(JSON.parse(fs.readFileSync(process.argv[2], "utf8")));
   require(path.join(root, "tests/pcb/dense-board.js"));
@@ -18,7 +18,7 @@ function session() {
   const local = A.clone(template), remote = A.clone(template);
   U.mark(local);
   return {local, remote, a: C.create({replica: "a", project: local}), b: C.create({replica: "b", project: remote}),
-    cursor: U.itemEdits?.(local)?.cursor, doc: local.documents.find(d => d.kind === "pcb" && d.items.some(i => i.kind === "via"))};
+    cursor: J.itemEdits?.(local)?.cursor, doc: local.documents.find(d => d.kind === "pcb" && d.items.some(i => i.kind === "via"))};
 }
 const times = {}, counts = {};
 function sample(name, count, f) {
@@ -36,12 +36,12 @@ function sample(name, count, f) {
 function edit(s, phase, count = false) {
   const via = s.doc.items.find(i => i.kind === "via"), unrelated = s.doc.items.find(i => i.id !== via.id).id;
   via.x += .05;
-  sample(phase + "Journal", count, () => U.record(s.local, {doc: s.doc, items: [via]}));
+  sample(phase + "Journal", count, () => J.record(s.local, {doc: s.doc, items: [via]}));
   const locks = new Set([unrelated]);
   const check = ops => { assert.ok(ops.every(op => !locks.has(op.o))); return false; };
   const batch = sample(phase + "LocalWithLock", count, () => {
-    const changes = U.itemEdits?.(s.local, s.cursor, true);
-    if (!U.itemEdits) check(s.a.diff(s.local)); // original live soft-lock path
+    const changes = J.itemEdits?.(s.local, s.cursor, true);
+    if (!J.itemEdits) check(s.a.diff(s.local)); // original live soft-lock path
     const result = s.a.commit(s.local, {updates: changes?.updates, reconcile: check});
     s.cursor = changes?.cursor;
     return result;

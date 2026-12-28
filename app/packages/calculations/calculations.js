@@ -180,7 +180,7 @@ globalThis.WaffleCalculations = (() => {
   function session(project, host) {
     let s = sessions.get(project);
     if (!s) {
-      s = {model: design().create(project, host ? G.WaffleUndoStore : null), listeners: new Set(), ready: new Map()};
+      s = {model: design().create(project, host ? G.WaffleJournal : null), listeners: new Set(), ready: new Map()};
       sessions.set(project, s);
     }
     if (host) attach(host);
@@ -211,7 +211,8 @@ globalThis.WaffleCalculations = (() => {
 
   function notify(s, project, host) {
     s.generation = ++generation;
-    if (host?.project?.() === project) G.WaffleChecks?.scheduler?.plan?.("erc", {now:true});
+    // (the live ERC, once it is loaded, reads the calculated values)
+    if (host?.project?.() === project && G.WaffleFollow?.clients().includes("erc")) WaffleFollow.plan("erc", {now:true});
     for (const fn of s.listeners) {
       try { fn(s.revision); } catch (e) { G.console?.error?.(e); }
     }

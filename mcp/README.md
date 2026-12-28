@@ -96,6 +96,15 @@ Outputs are written to `<project>-outputs/<kind>/` beside the project, or to `<p
 
 Editing tools accept `mode` and `source_sha256`. `mode` is `proposal` (default) or, with `--allow-write`, `write`. `annotate` and `stackup_propose` also accept `plan`, which reports the changes without writing anything. `plan` is the default for `annotate`. `source_sha256` refuses the call unless the saved file still has that revision.
 
+What hangs on an edited object follows in the same edit, whichever tool, command, script or extension makes it, as in the editor:
+
+- An attached dimension moves with what it measures, and a teardrop is made again or removed.
+- The copper of a removed polygon goes with it.
+- The linked channels of a Master channel take over its change. An edit of a linked channel becomes its override, and removing an object from one unlinks it.
+- A dynamic connector fits its symbol to the wires that reach it.
+
+The answer names objects as they are after that. `notes` says what else happened, such as a channel that was unlinked or a dimension that was already out of place before the edit. It is in `untrusted_design_text`, or in the command's `result`. A locked object can follow an edit, but an edit that changes a locked object itself is refused.
+
 | Tool | Arguments | Effect |
 | --- | --- | --- |
 | `annotate` | `order`, `action` (`update`, `annotate`, `reset-all`, `reset-duplicates`), `matching`, `location`, `back_annotate`, paging | Numbers schematic designators and renames linked PCB footprints. |

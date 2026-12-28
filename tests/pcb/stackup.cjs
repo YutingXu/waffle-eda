@@ -346,11 +346,11 @@ assert.equal(S.preset(4).layers.find(l=>l.key==="Inner 1").name,"GND");
   const plan=S.plan(doc,defs,layers);assert.equal(plan.ok,true,plan.problems?.join(" "));S.apply(doc,defs,plan);
   assert.ok(S.revision(doc)>before);close(S.profileValues(doc,"z50","Top",defs).width,v1.width,1e-9);
   // Undo and redo patch the stack in place (identity kept); the undo store bumps the revision.
-  const U=WaffleUndoStore;U.reset();
+  const U=WaffleUndoStore, J = WaffleJournal;U.reset();
   const project=A.project("Rev");project.documents.push(doc);
   const history=[],future=[],stackObj=doc.stackup;
   const mark=()=>U.mark(project,{current:doc.id});
-  let m=mark();pre().thickness/=1.5;S.touch(doc);U.checkpoint(history,future,m,"thinner");U.touch(project);
+  let m=mark();pre().thickness/=1.5;S.touch(doc);U.checkpoint(history,future,m,"thinner");J.touch(project);
   const thin=S.profileValues(doc,"z50","Top",defs).width;close(thin,v0.width,1e-9);
   U.jump(history,future,mark(),-1);
   assert.equal(doc.stackup,stackObj,"undo patched the stack in place");
@@ -358,7 +358,7 @@ assert.equal(S.preset(4).layers.find(l=>l.key==="Inner 1").name,"GND");
   U.jump(history,future,mark(),1);
   close(S.profileValues(doc,"z50","Top",defs).width,thin,1e-9,"redo invalidates the cache");
   // An edit recorded by the store's sync (no explicit touch) is seen once the store records it.
-  pre().thickness*=1.5;U.record(project);
+  pre().thickness*=1.5;J.record(project);
   close(S.profileValues(doc,"z50","Top",defs).width,v1.width,1e-9,"recorded in-place edit");
   U.reset();
 }
@@ -366,10 +366,10 @@ assert.equal(S.preset(4).layers.find(l=>l.key==="Inner 1").name,"GND");
 // use none, and grows (then shrinks) as soon as an edit uses one.
 {
   require("../../app/kernel/transactions/undo-store.js");
-  const U=WaffleUndoStore,project=A.project("Derived"),doc=board();project.documents.push(doc);
+  const U=WaffleUndoStore, J = WaffleJournal,project=A.project("Derived"),doc=board();project.documents.push(doc);
   const t={id:"t",kind:"track",layer:"Top",width:.2,points:[[0,0],[1,0]]};doc.items.push(t,{id:"v",kind:"via",x:2,y:2,layer:"Multi"});
-  U.reset();U.record(project);
-  const copper=()=>S.copperLayers(doc,new Map()).length,edit=fn=>{fn();U.record(project);};
+  U.reset();J.record(project);
+  const copper=()=>S.copperLayers(doc,new Map()).length,edit=fn=>{fn();J.record(project);};
   assert.equal(copper(),2);
   edit(()=>{t.points[1][0]=3;});assert.equal(copper(),2,"an edit on Top keeps two layers");
   edit(()=>{t.layer="Inner 2";});assert.equal(copper(),4,"an edit onto Inner 2 derives four layers");
@@ -381,7 +381,7 @@ assert.equal(S.preset(4).layers.find(l=>l.key==="Inner 1").name,"GND");
 // geometry-keyed cache validation & invalidation, delay integration, and undo/redo.
 {
   require(require("../support/app-source-paths.cjs").appFile("field-solver.js"));
-  const F=WaffleFieldSolver,I=WaffleImpedance,U=WaffleUndoStore;
+  const F=WaffleFieldSolver,I=WaffleImpedance,U=WaffleUndoStore, J = WaffleJournal;
   const st=S.preset(6);delete st.derived;
   // Give Inner 2 distinct dielectrics above (Dk 3.6, Df 0.01) and below (Dk 4.8, Df 0.025).
   const diels=st.layers.filter(l=>l.type==="Dielectric");
@@ -431,7 +431,7 @@ assert.equal(S.preset(4).layers.find(l=>l.key==="Inner 1").name,"GND");
   const m0=mark();
   doc.stackup.layers.find(l=>l.type==="Dielectric").thickness*=1.5;
   S.touch(doc);
-  U.checkpoint(history,future,m0,"thicken");U.touch(project);
+  U.checkpoint(history,future,m0,"thicken");J.touch(project);
   const afterEdit=S.profileValues(doc,"fs50","Top",defs);
   assert.equal(afterEdit.solver,"closed-form");assert.equal(afterEdit.stale,true,"thickness change invalidates field cache");
   assert.notEqual(afterEdit.fieldSig,staleTop.fieldSig);

@@ -38,7 +38,7 @@ globalThis.WaffleAI=(()=>{
       await session.requireClosure({purpose:"proposal",assets:false});
       if(Array.isArray(proposal.ops)&&proposal.ops.some(P().revisionEdit))await session.revisionStore();
     }
-    await P().ready(proposal);
+    await P().ready(proposal,ctx.project);
     if(ctx.currentProject&&ctx.currentProject()!==ctx.project)throw Error("The open project changed. Review the proposal again.");
   }
   function requireWholeProposal(proposal,select){

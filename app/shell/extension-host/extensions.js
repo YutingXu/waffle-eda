@@ -146,6 +146,30 @@ globalThis.WaffleExtensions = (() => {
     return bytes <= 16384;
   }
 
+  // contributes.jobs (extension-jobs.js runs them): why this list cannot be accepted, or "".
+  function jobsProblem(jobs, files) {
+    if (!Array.isArray(jobs) || jobs.length > 16) return "contributes.jobs must be a list of at most 16 jobs.";
+    const seen = new Set();
+    for (const job of jobs) {
+      if (typeof job?.id !== "string" || !/^[\w.-]{1,64}$/.test(job.id) || typeof job.title !== "string" || !job.title.trim() || job.title.length > 80) return "each job needs an id and a title.";
+      const says = text => "job " + job.id + ": " + text;
+      if (seen.has(job.id)) return says("this id is used twice.");
+      seen.add(job.id);
+      const unknown = Object.keys(job).find(k => !["id", "title", "entry", "input", "merge", "limits", "progress"].includes(k));
+      if (unknown) return says("unknown field " + unknown + ".");
+      if (typeof job.entry !== "string" || !/\.js$/.test(job.entry)) return says("entry must name a .js file.");
+      if (files && typeof files[norm(job.entry)] !== "string") return says("entry file " + job.entry + " is missing from the package.");
+      const reads = job.input ?? {};
+      if (!WaffleAPICalls.plain(reads) || Object.keys(reads).length > 16 || Object.entries(reads).some(([name, call]) => !/^[a-z]\w{0,63}$/i.test(name) || name === "args" || !Array.isArray(call) || typeof call[0] !== "string"))
+        return says("input must name each API read as [method, ...arguments].");
+      if (job.merge !== undefined && !["replace", "join", "queue"].includes(job.merge)) return says("merge must be replace, join or queue.");
+      const limits = job.limits ?? {};
+      if (!WaffleAPICalls.plain(limits) || Object.entries(limits).some(([k, v]) => !["ms", "silenceMs", "resultBytes"].includes(k) || !Number.isInteger(v) || v < 1)) return says("limits may hold ms, silenceMs and resultBytes, whole numbers above 0.");
+      if (job.progress !== undefined && typeof job.progress !== "boolean") return says("progress must be true or false.");
+    }
+    return "";
+  }
+
   // opts.builtin: the manifest came from the app bundle (app/extensions/<id>/manifest.json).
   function validateManifest(m, files, opts = {}) {
     const fail = msg => { throw Error("Invalid waffle-extension.json: " + msg); };
@@ -194,6 +218,8 @@ globalThis.WaffleExtensions = (() => {
       if (!/(?:Mod|Ctrl|Alt|Meta)\+|^(?:Shift\+)?F\d/.test(key.split(" ")[0])) fail("keybinding " + k.key + " needs Ctrl, Alt or Cmd, or a function key.");
     }
     for (const p of c.panels || []) if (typeof p?.id !== "string" || !/^[\w.-]+$/.test(p.id) || typeof p.title !== "string") fail("each panel needs id and title.");
+    const wrong = c.jobs !== undefined && jobsProblem(c.jobs, files);
+    if (wrong) fail(wrong);
     if (c.themes != null && (!Array.isArray(c.themes) || c.themes.length > MAX_THEMES)) fail("contributes.themes must be a list of at most 20 themes.");
     for (const th of c.themes || []) {
       if (typeof th?.id !== "string" || !/^[a-z0-9][\w.-]{0,62}$/i.test(th.id) || typeof th.label !== "string" || !th.label.trim() || th.label.length > 80) fail("each contributed theme needs an id and a label.");
@@ -214,6 +240,7 @@ globalThis.WaffleExtensions = (() => {
         (a.split("{input}").length - 1) + (a.split("{output}").length - 1) > 1))) fail("external tool " + t.id + ": args must list at most 64 arguments, each with at most one {input} or {output}.");
     }
     const has = p => perms.includes(p);
+    if ((c.jobs || []).some(job => Object.keys(job.input || {}).length) && !has("read:project")) fail("a job with an input needs the read:project permission.");
     if ((c.externalTools || []).length && !has("run:external")) fail("contributes.externalTools needs the run:external permission.");
     if (has("run:external") && !(c.externalTools || []).length) fail("run:external needs contributes.externalTools naming the programs it runs.");
     if (((c.commands || []).length || Object.keys(c.menus || {}).length || (c.keybindings || []).length) && !has("ui:command")) fail("commands, menus and keybindings need the ui:command permission.");
@@ -415,14 +442,15 @@ globalThis.WaffleExtensions = (() => {
   // ------------------------------------------------------------------- pools
   // A pool is one worker and the single principal it runs: an extension ("ext:<id>")
   // or one console script run ("script:<n>").
-  function workerSource(config, viaPort) {
+  function workerSource(config, viaPort, place) {
     const main = globalThis.WaffleExtensionHostWorker;
     if (typeof main !== "function") throw Error("The extension host runtime is unavailable.");
     const call = "(" + main.toString() + ")(self, " + WaffleAPI.facade.toString() + ", " + JSON.stringify(config);
-    if (!viaPort) return '"use strict";\n' + call + ");\n";
+    const last = place ? ", " + place : "";   // for a declared job (extension-jobs.js)
+    if (!viaPort) return '"use strict";\n' + call + (last && ", undefined" + last) + ");\n";
     // In the sandbox the first message carries the worker's private MessagePort.
     return '"use strict";\nself.addEventListener("message", function boot(ev) {\n  if (!ev.data || !ev.data.port) return;\n' +
-      '  self.removeEventListener("message", boot);\n  ' + call + ", ev.data.port);\n});\n";
+      '  self.removeEventListener("message", boot);\n  ' + call + ", ev.data.port" + last + ");\n});\n";
   }
   function loadRuntime() {
     if (globalThis.WaffleExtensionHostWorker || !doc) return Promise.resolve();
@@ -503,15 +531,15 @@ globalThis.WaffleExtensions = (() => {
   // Extension code only ever runs in a Worker (its own realm, no DOM and no editor
   // globals). Without Worker support extensions do not run at all: the editor realm
   // never evaluates extension or script text.
-  function createWorker(config) {
-    if (options.createWorker) return options.createWorker(workerSource(config, false), config);
-    return sandboxWorker(workerSource(config, true));
+  function createWorker(config, place) {
+    if (options.createWorker) return options.createWorker(workerSource(config, false, place), config);
+    return sandboxWorker(workerSource(config, true, place));
   }
   function pool(key, config, owner) {
     let p = pools.get(key);
     if (p) { if (!p.worker) p.config = config; return p; }
     p = {key, config, owner, worker: null, ready: null, queue: [], moving: [], scheduled: false, requests: new Map(), nextCid: 0,
-      members: new Set(), subs: new Map(), nets: new Map(), idle: null, inline: false, paused: 0, cpu: [], watch: 0, lastUse: Date.now()};
+      members: new Set(), subs: new Map(), nets: new Map(), idle: null, inline: false, paused: 0, pausedAt: 0, waited: 0, jobs: new Set(), atWork: 0, workMs: 0, workFrom: 0, cpu: [], watch: 0, lastUse: Date.now()};
     p.post = (m, transfer) => { p.queue.push(m); if (transfer) p.moving.push(...transfer); if (!p.scheduled) { p.scheduled = true; Promise.resolve().then(() => flush(p)); } };
     pools.set(key, p);
     return p;
@@ -583,6 +611,8 @@ globalThis.WaffleExtensions = (() => {
     for (const [cid, r] of p.requests) { p.requests.delete(cid); r.reject(error, outcome); }
     for (const n of p.nets.values()) { try { n.ctrl?.abort(); } catch {} }
     p.nets.clear();
+    for (const job of p.jobs) job.cancel();
+    p.jobs.clear();
     for (const id of p.members) { const e = exts.get(id); if (e) { deactivateLocal(e); if (e.status === "active" || e.status === "activating") e.status = "inactive"; touch(e); } }
     for (const off of p.subs.values()) off();
     p.members.clear(); p.subs.clear(); p.paused = 0; p.cpu = [];
@@ -600,6 +630,17 @@ globalThis.WaffleExtensions = (() => {
     stop(p, name + " " + why + " and was stopped.");
     if (e && e.strikes >= 3) setEnabled(e.id, false, "Disabled after repeatedly overrunning its limits.");
   }
+  // The declared jobs of an extension work for it: while no command of it runs, their time is its own in the background.
+  function countWork(p, more) {
+    const now = Date.now();
+    p.workMs += p.atWork * (now - p.workFrom); p.workFrom = now; p.atWork += more;
+  }
+  function jobWorker(p, place) {
+    const worker = createWorker({network: [], job: true}, place), end = worker.terminate;
+    countWork(p, 1);
+    worker.terminate = () => { worker.terminate = () => {}; countWork(p, -1); end.call(worker); };
+    return worker;
+  }
   function watch(p) {
     clearTimeout(p.watch);
     if (!p.worker || !(heartbeatMs())) return;
@@ -607,9 +648,11 @@ globalThis.WaffleExtensions = (() => {
   }
   const heartbeatMs = () => options.heartbeatMs ?? (options.createWorker ? 0 : cpu().beatMs);
   function onBeat(p, busy) {
-    watch(p);
+    watch(p); countWork(p, 0);
+    const ownWork = p.requests.size ? 0 : p.workMs;
+    p.workMs = 0;
     if (!unattended(p)) { p.cpu = []; return; }
-    p.cpu.push(Math.max(0, Number(busy) || 0));
+    p.cpu.push(Math.max(0, Number(busy) || 0) + ownWork);
     if (p.cpu.length > cpu().window) p.cpu.shift();
     if (p.cpu.length >= 3 && p.cpu.reduce((a, b) => a + b, 0) > cpu().budgetMs) cpuStop(p, "used too much processor time in the background");
   }
@@ -642,8 +685,8 @@ globalThis.WaffleExtensions = (() => {
     for (const x of p.requests.values()) x.slowShown = true;
     ui.status(r, "stop", {text: "■ Stop " + (exts.get(owner)?.manifest.name || "script"), tooltip: "Stop the running extension or script", _action: () => stop(p, "Stopped by the user.", "cancelled")});
   }
-  // Time spent waiting for the user (consent, review, dialogs, the end of a move) does not count: a pool's time limits
-  // stop with the first wait, and go on with what was left of them after the last.
+  // Time spent waiting for the user (consent, review, dialogs, the end of a move) or an engine does not count: a pool's
+  // time limits stop with the first wait, and go on with what was left of them after the last.
   const clock = () => globalThis.performance?.now?.() ?? Date.now();   // (no jump when the computer slept or was set right)
   function runLimit(entry) { entry.since = clock(); entry.timer = setTimeout(entry.fire, Math.max(0, entry.left)); }
   function hold(p, value) {
@@ -651,6 +694,43 @@ globalThis.WaffleExtensions = (() => {
     const worker = p.worker;
     if (!p.paused++) for (const entry of p.requests.values()) if (entry.pausable) { clearTimeout(entry.timer); entry.left -= Math.max(0, clock() - entry.since); }
     return value.finally(() => { if (p.worker === worker && !--p.paused) for (const entry of p.requests.values()) if (entry.pausable) runLimit(entry); });
+  }
+  let page = null;   // {engine, show} in an editor window (extension-page.js); a host without one runs an engine straight through
+  // An engine call of an extension or script (engine-calls.js). It ends with the extension's worker, and with signal.
+  async function runEngine(id, method, input, signal) {
+    const p = contexts.get(id)?.pool, worker = p?.worker, job = await page.engine(method, input);
+    if (!worker || p.worker !== worker || signal?.aborted) {
+      job.done.catch(() => {}); // silent: cancelled
+      job.cancel();
+      throw Error("The request was cancelled.");
+    }
+    signal?.addEventListener("abort", job.cancel, {once: true});
+    return track(p, job);
+  }
+  async function track(p, job) {
+    p.jobs.add(job);
+    try { return await job.done; } finally { p.jobs.delete(job); }
+  }
+  // A job that the extension declares (extension-jobs.js). What it reads goes through the extension's own API, so its
+  // permissions decide; an answer about a design that changed since is refused, as every read's is.
+  async function runJob(e, id, args) {
+    const spec = e.manifest.contributes?.jobs?.find(j => j.id === id), c = contexts.get(e.id), p = c?.pool, worker = p?.worker;
+    if (!spec) throw Error(e.manifest.name + " declares no job " + id + ".");
+    const reads = Object.entries(spec.input || {});
+    const files = await packageOf(e), E = globalThis.WaffleExtensionJobs || await globalThis.WaffleLazy.need("WaffleExtensionJobs");
+    if (!worker || p.worker !== worker) throw Error("The request was cancelled.");
+    const job = E.run({owner: e.id, spec: {...spec, entry: norm(spec.entry)}, begins: page && (job => page.show(job, spec, e.manifest.name)), args, worker: place => jobWorker(p, place),
+      files: Object.fromEntries(Object.entries(files).filter(([k]) => /\.(js|json)$/.test(k))),
+      async read(signal) {
+        const input = {}, current = reads.length ? globalThis.WaffleProjectSession.capture(host, {revision: true, object: false}) : () => true;
+        for (const [name, [method, ...given]] of reads) {
+          if (c.core.handlers[method]?.[0] !== "read:project") throw Error("Job " + id + " may only read: " + method + " is no read of the API.");
+          input[name] = await c.core.call(method, given, false, signal);
+        }
+        return {input, current};
+      }});
+    const end = nav()?.on ? globalThis.WaffleProjectSession.whenLeft(nav(), job.cancel) : () => {};
+    try { return await track(p, job); } finally { end(); }
   }
   function scheduleIdle(p) {
     clearTimeout(p.idle);
@@ -749,7 +829,10 @@ globalThis.WaffleExtensions = (() => {
       if (exporting) { c.core.assertAllowed(m.method); checkExportSize(m.args); }
       // Replies already queued hold live references; send them before an edit.
       if (perm === "edit") flush(p);
-      const v = hold(p, c.core.call(m.method, m.args, false));
+      // An engine that runs straight through took this time, not the extension.
+      const from = Date.now(), alone = !p.paused, value = c.core.call(m.method, m.args, false);
+      if (alone && WaffleAPICalls.find(m.method)) p.waited += Date.now() - from;
+      const v = hold(p, value);
       if (v && typeof v.then === "function") v.then(x => reply(true, x), e => reply(false, undefined, {message: e.message}));
       else reply(true, v);
     } catch (e) { reply(false, undefined, {message: e.message}); }
@@ -875,6 +958,8 @@ globalThis.WaffleExtensions = (() => {
       approve: e ? info => approve(e, info) : undefined,
       assets: e ? path => readAsset(e, path) : undefined,
       external: e ? externalFor(e) : undefined,
+      engines: page ? (method, input, signal) => runEngine(id, method, input, signal) : undefined,
+      job: e ? (name, args) => runJob(e, name, args) : undefined,
       alive: () => contexts.get(id)?.core === core && (!e || e.enabled && exts.get(id) === e) && !safeMode(),
       commandCurrent: extra.current,
       press: extra.press, leaving: () => !!e?.leaving,
@@ -915,7 +1000,7 @@ globalThis.WaffleExtensions = (() => {
     if (w === true) return true;
     if (w === "ask") {
       // While queued behind another prompt the user may already have decided.
-      const answer = await ask({kind: "write", manifest: e.manifest, target:targetName(), label, rows, total:proposal?.ops?.length ?? rows.length}, e,
+      const answer = await ask({kind: "write", manifest: e.manifest, target:targetName(), label, rows, proposal, total:proposal?.ops?.length ?? rows.length}, e,
         () => e.perms["write:edits"] === true ? "once" : e.perms["write:edits"] === false ? "never" : undefined);
       if (exts.get(e.id) !== e || !e.enabled || safeMode()) return {cancelled:true};
       if (writeTarget() !== bound) return {stale:true};
@@ -929,7 +1014,7 @@ globalThis.WaffleExtensions = (() => {
     if (e.perms["propose:edits"] === true) return review(e, label, rows, proposal);
     return false;
   }
-  const review = (e, label, rows, proposal) => ask({kind: "review", manifest: e.manifest, label, rows, total:proposal?.ops?.length ?? rows.length, summary: proposal?.summary ?? null}, e).then(v => { if (!v) dismissed(e); return v; });
+  const review = (e, label, rows, proposal) => ask({kind: "review", manifest: e.manifest, label, rows, proposal, total:proposal?.ops?.length ?? rows.length, summary: proposal?.summary ?? null}, e).then(v => { if (!v) dismissed(e); return v; });
   // run:external (external-tools.js): only tools the manifest declares, through the desktop host,
   // which runs the program the user chose and shows each new program's command for approval. Runs
   // are cancelled when the extension stops, is paused, or loses the permission.
@@ -2933,7 +3018,7 @@ globalThis.WaffleExtensions = (() => {
   }
 
   const api = Object.freeze({
-    attach, notify, execute, activate, deactivate, install, uninstall, setEnabled, reload, trust, addToProject, readyNotebook,
+    provide(given) { page = given; }, attach, notify, execute, activate, deactivate, install, uninstall, setEnabled, reload, trust, addToProject, readyNotebook,
     openManager, runScript, stopScripts, shutdown, stats, stopAll, setSafeMode, pauseAll, get safeMode() { return safeMode(); },
     installDev, unloadDev, get developerMode() { return developerMode(); },
     grant: (id, perm, value) => { const e = exts.get(id); if (!e) throw Error("Unknown extension " + id + "."); return setGrant(e, perm, value); },

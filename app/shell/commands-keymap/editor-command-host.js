@@ -260,7 +260,7 @@
       if (!transitioned && !(stateWrite && sameWorkspace())) check("The project changed during this Butter command.");
       if (ops?.length) {
         const proposal = proposalAPI.guarded(project, receipt.command, ops);
-        await proposalAPI.ready(proposal);
+        await proposalAPI.ready(proposal, project);
         check("The project changed during this Butter command.");
         const prepared = proposalAPI.prepare(project, proposal, G.Waffle.validate);
         if (mode === "write") {

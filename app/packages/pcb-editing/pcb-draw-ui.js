@@ -615,7 +615,7 @@ globalThis.WafflePCBDrawUI = (() => {
     if (!H || H.tool() !== "select" || !isPcb()) return null;
     const ids = H.selection(); if (ids.length !== 1) return null;
     // (By the journal's index of the board's objects; the list is read while it has none.)
-    const d = H.doc(), it = globalThis.WaffleUndoStore?.documentItems?.(d, H.project?.())?.byId.get(ids[0]) ?? d.items.find(i => i.id === ids[0]);
+    const d = H.doc(), it = globalThis.WaffleJournal?.documentItems?.(d, H.project?.())?.byId.get(ids[0]) ?? d.items.find(i => i.id === ids[0]);
     return editable(it) && !it.locked ? it : null;
   }
 

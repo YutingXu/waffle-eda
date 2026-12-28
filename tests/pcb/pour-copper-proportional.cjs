@@ -24,7 +24,7 @@ const P = require("../support/app-source-paths.cjs");
 for (const m of ["model", "net-ties", "parts", "nav-common", "spatial", "board-shape", "stackup", "pcb-pours", "pour-paint", "pcb-appearance", "altium-rules", "pcb-draw", "component-classes", "net-intent", "signals",
   "rules", "viastack", "polygon-pour", "connectivity", "undo-store"]) require(P.appFile(m + ".js"));
 require("../pcb/dense-board.js");
-const A = Waffle, U = WaffleUndoStore, PP = WafflePolygonPour, C = WafflePCBPours, D = WafflePourPaint;
+const A = Waffle, U = WaffleUndoStore, J = WaffleJournal, PP = WafflePolygonPour, C = WafflePCBPours, D = WafflePourPaint;
 const quick = process.argv.includes("--quick"), digestAt = process.argv.indexOf("--digest"), digestFile = digestAt > 0 ? process.argv[digestAt + 1] : null;
 const engine = typeof C.table === "function";   // the base branch has no runs: (c) is skipped there
 let passed = 0;
@@ -42,14 +42,14 @@ let uid = 0;
 const fresh = p => p + "-x" + (++uid);
 
 function editor(project) {
-  U.reset(); U.touch(project); U.sync(project);
+  U.reset(); J.touch(project); J.sync(project);
   const history = [], future = [];
   return {
     get project() { return project; },
-    edit(fn, touched) { const before = U.mark(project); fn(project); U.checkpoint(history, future, before); U.touch(project, touched); },
-    derive(fn, touched) { fn(project); U.touch(project, touched); },
-    peer(fn, touched) { U.peerPatch(project, () => { fn(project); U.touch(project, touched); }); },
-    go(n) { const t = U.jump(history, future, U.mark(project), n); if (!t) return false; project = U.root(); U.touch(project, undefined, true); return true; },
+    edit(fn, touched) { const before = U.mark(project); fn(project); U.checkpoint(history, future, before); J.touch(project, touched); },
+    derive(fn, touched) { fn(project); J.touch(project, touched); },
+    peer(fn, touched) { J.peerPatch(project, () => { fn(project); J.touch(project, touched); }); },
+    go(n) { const t = U.jump(history, future, U.mark(project), n); if (!t) return false; project = J.root(); J.touch(project, undefined, true); return true; },
     get position() { return history.length; }
   };
 }
@@ -266,13 +266,13 @@ async function run(label, project, {seed, steps}) {
       stats.restored = (stats.restored || 0) + 1;
     };
     if (/^(undo|redo)$/.test(kind[0])) restored(kind[0]);
-    refill(ed, docOf(ed)); U.sync(ed.project);
+    refill(ed, docOf(ed)); J.sync(ed.project);
     states.set(ed.position, snapshot());
     // Undo and Redo of this very edit, half the time, so every kind of edit is taken back and redone.
     if (!/^(undo|redo|peer)/.test(kind[0]) && r() < .5 && ed.go(-1)) {
       // A refill after Undo or Redo is part of the state it reached (history records it with that state).
-      restored("undo " + kind[0]); refill(ed, docOf(ed)); U.sync(ed.project); states.set(ed.position, snapshot());
-      if (ed.go(1)) { restored("redo " + kind[0]); refill(ed, docOf(ed)); U.sync(ed.project); states.set(ed.position, snapshot()); }
+      restored("undo " + kind[0]); refill(ed, docOf(ed)); J.sync(ed.project); states.set(ed.position, snapshot());
+      if (ed.go(1)) { restored("redo " + kind[0]); refill(ed, docOf(ed)); J.sync(ed.project); states.set(ed.position, snapshot()); }
     }
     // What the Undo store holds for a refilled island follows its changed runs, not the island.
     if (engine && /move part \(inside|bend track|add track/.test(kind[0])) {
@@ -297,14 +297,14 @@ if (digestFile) fs.writeFileSync(digestFile, JSON.stringify(stats.digests, null,
 // each of those ways must give the signatures of a cold copy, so a pour it reaches is stale.
 await test("the journal certifies only committed boards it covers", async () => {
   const p = board(40), ed = editor(p), doc = p.documents[0], defs = defsOf(p);
-  refill(ed, doc); U.sync(ed.project);
+  refill(ed, doc); J.sync(ed.project);
   const cold = d => PP.polygonSignatures(JSON.parse(JSON.stringify(d)), defs, {project: {...ed.project, documents: [JSON.parse(JSON.stringify(d))]}});
   const sigs = d => PP.polygonSignatures(d, defs, {project: ed.project});
   const viaIn = d => d.items.find(i => i.kind === "via" && i.x > 5 && i.x < 20 && i.y > 5 && i.y < 20);
   // The committed path: an edit the journal records.
   sigs(doc);
   const v = viaIn(doc);
-  ed.edit(() => { v.x += .8; }, {doc, items: [v]}); U.sync(ed.project);
+  ed.edit(() => { v.x += .8; }, {doc, items: [v]}); J.sync(ed.project);
   assert.deepEqual(sigs(doc), cold(doc), "a committed edit: the signatures equal a cold pass");
   // A detached copy of the board: the journal records nothing of it.
   const det = JSON.parse(JSON.stringify(doc));
@@ -338,14 +338,14 @@ await test("the Undo budget counts copper held by redo and alternate branches", 
     const big = C.regionLike(null, rings, "Top", "GND", {polygon: "budget", links: []}), size = C.copperBytes(C.copperOf(big));
     assert.ok(size > 5.5e6, "a large island: " + size);
     ed.edit(() => { doc().pcbDrawing.pours.push(big); });
-    U.sync(ed.project);
+    J.sync(ed.project);
     assert.ok(ed.go(-1), "Undo takes the island off the board");
-    U.sync(ed.project);
+    J.sync(ed.project);
     assert.equal(doc().pcbDrawing.pours.length, 0);
     assert.ok(U.stats().bytes >= size, "Redo still holds the island's copper: " + U.stats().bytes + " of " + size);
     // A new edit turns the Redo into an alternate branch; the budget drops it.
     ed.edit(() => { doc().items.push({id: "budget-t", kind: "track", layer: "Top", net: "A", width: .2, points: [[1, 1], [2, 2]]}); }, {doc: doc(), items: []});
-    U.sync(ed.project);
+    J.sync(ed.project);
     assert.equal(U.stats().branches, 0, "the alternate branch holding the island is dropped over the budget: " + JSON.stringify(U.stats()));
   } finally { globalThis.WafflePref = pref; U.reset(); }
 });
@@ -358,7 +358,7 @@ await test("the Undo budget counts the copper of a deleted board", async () => {
     const board = (id, layer) => ({id, kind: "pcb", items: [], pcbDrawing: {annotations: {}, pours: [C.regionLike(null, rings, layer, "GND", {polygon: id, links: []})]}});
     const p = A.project("Boards"); p.documents = [board("kept", "Top"), board("gone", "Bottom")];
     const size = C.copperBytes(C.copperOf(p.documents[1].pcbDrawing.pours[0])), ed = editor(p);
-    const counts = (n, what) => { U.sync(ed.project); assert.equal(U.copperBytes(), n, what); assert.equal(U.copperBytes(true), n, what + ", counted again"); };
+    const counts = (n, what) => { J.sync(ed.project); assert.equal(U.copperBytes(), n, what); assert.equal(U.copperBytes(true), n, what + ", counted again"); };
     ed.edit(() => { const d = ed.project.documents[0]; d.pcbDrawing = {...d.pcbDrawing, note: 1}; }); counts(0, "a drawing replaced that kept its copper");
     ed.edit(() => { ed.project.documents.pop(); }); counts(size, "a board deleted");
     ed.go(-1); counts(0, "the board back"); ed.go(1); counts(size, "deleted again");
@@ -393,15 +393,15 @@ await test("the kept Undo copper account equals a count from every retained reco
         else if (x < .72) {
           // A failed edit: recorded, then rolled back to the mark before it.
           const m = U.mark(ed.project);
-          doc().pcbDrawing.pours.push(pick(r, pool)); U.touch(ed.project); U.sync(ed.project);
+          doc().pcbDrawing.pours.push(pick(r, pool)); J.touch(ed.project); J.sync(ed.project);
           if (r() < .5) U.copperBytes();   // the failed edit's records counted before they go
           U.rollback(m);
           // A change made after it and recorded before anything reads the account.
-          if (r() < .5) { ed.derive(() => { doc().pcbDrawing.pours.push(pick(r, pool)); }); U.sync(ed.project); }
+          if (r() < .5) { ed.derive(() => { doc().pcbDrawing.pours.push(pick(r, pool)); }); J.sync(ed.project); }
         }
         else if (x < .86) ed.go(-1 - Math.floor(r() * 3));
         else ed.go(1 + Math.floor(r() * 2));
-        U.sync(ed.project);
+        J.sync(ed.project);
         // Not read after every step: records an edit added are then still uncounted when an Undo cuts them.
         if (r() < .4 || step === 119) assert.equal(U.copperBytes(), U.copperBytes(true), "seed " + seed + " step " + step + ": the kept account equals a fresh count " + JSON.stringify(U.stats()));
       }

@@ -544,6 +544,12 @@ globalThis.WaffleRevisionsUI = (() => {
     }
     throw Object.assign(Error(T("revisions.busy")), {quiet: true});
   }
+  // A revision's design brings its content with it: what follows that content loads before the edit.
+  async function followed(c, ref) {
+    const check = c.guard();
+    await G.WaffleLazy.forContent(c.live(), RV().designOf(c.live(), ref));
+    check();
+  }
   // A new draft from the working design or from a revision (ref). An open draft is parked, with its edits.
   async function newFrom(ctx = {}, ref) {
     const c = ctxOf(ctx), R = RV(), w = R.working(c.live());
@@ -552,6 +558,7 @@ globalThis.WaffleRevisionsUI = (() => {
     try {
       await c.whole();
       const src = ref ? R.find(c.live(), ref) : null;
+      if (src) await followed(c, src);
       const r = await parkingEdit(c, parks, opts => c.edit(q => R.newFrom(q, src || ref, opts), src ? "New revision from " + src.letter : "New revision", src || parks ? DESIGN() : REVISION));
       if (!r) throw Error(T("revisions.edit_refused"));
       const source = R.fromLabel(c.live(), r), from = source ? " from " + source : "";
@@ -566,6 +573,7 @@ globalThis.WaffleRevisionsUI = (() => {
     try {
       await c.whole();
       const target = R.find(c.live(), ref);
+      if (target) await followed(c, target);
       const r = await parkingEdit(c, R.isDraft(w), opts => c.edit(q => R.switchTo(q, target || ref, opts), "Open revision " + (target?.letter || ref), DESIGN()));
       if (!r) throw Error(T("revisions.edit_refused"));
       c.info(R.isDraft(w) ? T("revisions.opened", {letter: r.letter, parked: w.letter}) : T("revisions.opened_only", {letter: r.letter}));

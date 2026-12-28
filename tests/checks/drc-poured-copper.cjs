@@ -11,7 +11,7 @@ const {appFile} = require("../support/app-source-paths.cjs");
 for (const m of ["model", "nav-common", "spatial", "net-ties", "connectivity", "altium-rules", "component-classes", "net-intent", "signals", "design-query-record", "rules", "project-rules", "drc", "drc-findings", "checks", "drc-online", "drc-view",
   "waivers", "drc-waivers", "undo-store", "pcb-appearance", "stackup", "viastack", "board-shape", "pcb-pours", "polygon-pour", "stroke-font", "vectorize", "pcb-text-rich", "pcb-text", "pcb-draw",
   "kernel/geometry/mask-openings", "kernel/geometry/resolved-geometry-curves", "kernel/geometry/geometry-material", "kernel/geometry/resolved-geometry", "parts", "drc-pours", "z-clearance", "more-rules"]) require(appFile(m + ".js"));
-const PP = WafflePolygonPour, C = WafflePCBPours, U = WaffleUndoStore, R = WaffleRules, rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];
+const PP = WafflePolygonPour, C = WafflePCBPours, U = WaffleUndoStore, J = WaffleJournal, R = WaffleRules, rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
 const region = (net, box, o = {}) => C.region([rect(...box), ...(o.holes || [])], o.layer || "Top", net, o.polygon ? {polygon: o.polygon} : {});
@@ -495,10 +495,10 @@ test("a refill keeps the Board Outline Clearance rule where a pour's own distanc
 test("Repour All fills by the Board Outline Clearance rule that holds now, also where a part came near and went again", () => {
   const near = {languageVersion: 1, source: "polygon near U1 within 3 mm"};
   const b = board([{id: "u1", kind: "part", def: "std-r", ref: "U1", value: "", x: -20, y: 15, angle: 0, layer: "Bottom", pinNets: {}}, pour("p", "GND", [.1, .1, 39.9, 29.9])], [], [["boardOutlineClearance", {gap: 2, scope: near}]], {defs: [structuredClone(WaffleParts.catalogue.find(d => d.id === "std-r"))]});
-  U.reset(); U.mark(b.p); U.record(b.p);
+  U.reset(); U.mark(b.p); J.record(b.p);
   const left = [];
   for (const x of [-20, -1.5, -20, -1.5]) {
-    b.d.items[0].x = x; U.touch(b.p); U.record(b.p);
+    b.d.items[0].x = x; J.touch(b.p); J.record(b.p);
     const kept = PP.repourAll(b.d, b.defs, {project: b.p}), whole = PP.repourAll(b.d, b.defs, {project: b.p, reuse: false});
     assert.deepEqual([kept.failed, whole.failed], [[], []]);
     assert.deepEqual(kept.regions.map(r => r.data), whole.regions.map(r => r.data), "U1 at " + x);
@@ -535,14 +535,14 @@ test("of equally close places the one of the least x, then y, is reported, whate
 function online(b) {
   const engine = WaffleDRCView.online({budget: 30}), session = WaffleDRCPours.session();
   const hint = () => {
-    const from = engine.at(), changes = U.recordedChanges(b.d, from, 8192), v = U.documentVersions(b.d, b.p, true);
-    return {from, to: changes?.seq, ids: changes?.ids, items: changes?.items, outer: [v.floor, v.outer, v.project, v.parameters, v.library].join("/"), library: v.library, pours: v.pours, floor: v.floor, project: b.p, journal: U,
+    const from = engine.at(), changes = J.recordedChanges(b.d, from, 8192), v = J.documentVersions(b.d, b.p, true);
+    return {from, to: changes?.seq, ids: changes?.ids, items: changes?.items, outer: [v.floor, v.outer, v.project, v.parameters, v.library].join("/"), library: v.library, pours: v.pours, floor: v.floor, project: b.p, journal: J,
       geometry: WaffleResolvedGeometry.read({kind: "editor", project: b.p, root: b.d})};
   };
   return limit => {
-    U.touch(b.p); U.sync(b.p);
-    const {violations} = engine.update(b.d, b.defs, book(b), hint()), v = U.documentVersions(b.d, b.p, true);
-    const it = session.steps(b.d, b.defs, book(b), {project: b.p, limit, journal: U, key: [v.floor, v.outer, v.library].join("/"), seq: U.recordedChanges(b.d)?.seq});
+    J.touch(b.p); J.sync(b.p);
+    const {violations} = engine.update(b.d, b.defs, book(b), hint()), v = J.documentVersions(b.d, b.p, true);
+    const it = session.steps(b.d, b.defs, book(b), {project: b.p, limit, journal: J, key: [v.floor, v.outer, v.library].join("/"), seq: J.recordedChanges(b.d)?.seq});
     let r = it.next(); while (!r.done) r = it.next();
     return {pours: r.value, violations};
   };
@@ -606,14 +606,14 @@ test("the online check takes over a Manual DRC without its findings of poured co
   const b = board([track("t", "B", [[2, 5], [8, 5]]), track("u", "C", [[7, 5.3], [12, 5.3]]), track("e", "C", [[20, .15], [25, .15]]),
     {id: "k", kind: "graphic", layer: "Top", net: "", width: 0, fill: true, closed: true, keepout: true, points: rect(21, 5, 22, 6)}],
   [region("A", [4, 4, 6, 6]), region("A", [20, 4, 30, 8]), region("A", [20, 29.9, 30, 32])], [edge(.3)]);
-  U.reset(); U.touch(b.p); U.sync(b.p);
+  U.reset(); J.touch(b.p); J.sync(b.p);
   let pours;
-  const result = WaffleDRC.batch(b.d, b.defs, book(b), {project: b.p, onPours: list => { pours = list; }}), v = U.documentVersions(b.d, b.p, true);
+  const result = WaffleDRC.batch(b.d, b.defs, book(b), {project: b.p, onPours: list => { pours = list; }}), v = J.documentVersions(b.d, b.p, true);
   assert.deepEqual([...new Set(pours.map(v => v.what || v.type))].sort(), ["Board edge", "Keep-out", "Pour clearance", "short"]);
   const all = result.violations.map(says).sort();
   for (const seedOnline of [true, false]) {
-    const engine = WaffleDRCView.online({budget: 30}), local = engine.seed(b.d, b.defs, book(b), result.violations, U.recordedChanges(b.d)?.seq,
-      [v.floor, v.outer, v.project, v.parameters, v.library].join("/"), v.library, v.pours, b.p, {seedOnline, journal: U, summary: result.rules}, undefined, v.floor);
+    const engine = WaffleDRCView.online({budget: 30}), local = engine.seed(b.d, b.defs, book(b), result.violations, J.recordedChanges(b.d)?.seq,
+      [v.floor, v.outer, v.project, v.parameters, v.library].join("/"), v.library, v.pours, b.p, {seedOnline, journal: J, summary: result.rules}, undefined, v.floor);
     assert.equal(engine.seeded(), seedOnline);
     assert.deepEqual(local.filter(v => v.poured), []);
     assert.deepEqual([...local, ...pours].map(says).sort(), all, "each finding is listed once");

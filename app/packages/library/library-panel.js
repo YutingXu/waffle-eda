@@ -556,7 +556,7 @@ globalThis.WaffleLibrary = (() => {
   // Panel rows re-render often; defs are replaced, not mutated, when edited, so cache per object.
   function cachedValidate(def) {
     let v = validated.get(def);
-    const version = globalThis.WaffleUndoStore?.definitionVersion?.(def);
+    const version = globalThis.WaffleJournal?.definitionVersion?.(def);
     if (!v || v.version !== version || v.state !== def?.state) { v = {version, state: def?.state, result: validateDef(def)}; validated.set(def, v); }
     return v.result;
   }
@@ -634,11 +634,11 @@ globalThis.WaffleLibrary = (() => {
 
   // ------------------------------------------------------------------ project operations
   // The parts placed with the definitions `ids`, [[document, part], …] in document order. The undo journal's
-  // item projections answer it when they can (WaffleUndoStore.partsOf: the items changed since they were
+  // item projections answer it when they can (WaffleJournal.partsOf: the items changed since they were
   // last read, not every document); inside an edit, `left` names the definitions the edit has moved parts
   // away from so far. Otherwise every document is read.
   function partsUsing(project, ids, left) {
-    const known = globalThis.WaffleUndoStore?.partsOf?.(project, ids, left);
+    const known = globalThis.WaffleJournal?.partsOf?.(project, ids, left);
     if (known) return known;
     const want = new Set(ids), out = [];
     for (const d of project.documents || []) for (const i of d.items || []) if (i.kind === "part" && want.has(i.def)) out.push([d, i]);

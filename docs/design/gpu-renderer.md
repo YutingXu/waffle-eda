@@ -341,7 +341,7 @@ The grid is drawn by a fragment shader on a full-screen triangle.
 
 ### Incremental updates
 
-The editor and both renderers share the committed undo-store changes. The view reads `recordedChanges()` without forcing an undo snapshot during paint. When a cursor is unavailable, it compares its own item snapshots. Project replacement, changed library geometry or unknown structural edits rebuild the affected view. The `prints` comparison mode remains available for benchmarks.
+The editor and both renderers share the change journal's committed changes. The view reads `recordedChanges()` without forcing an undo snapshot during paint. When a cursor is unavailable, it compares its own item snapshots. Project replacement, changed library geometry or unknown structural edits rebuild the affected view. The `prints` comparison mode remains available for benchmarks.
 
 A retained view coalesces successive changes by item ID and keeps the union of their old and new paint bounds. Moving a track or pad overwrites its original slots. An insertion or expanded line that changes same-layer paint order reorders the affected buffer. The parked scene for another document remains available on return. A superseded scene for the same document releases its buffers immediately.
 

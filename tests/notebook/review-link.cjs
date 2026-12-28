@@ -8,7 +8,7 @@ const paths = require("../support/app-source-paths.cjs");
 require(paths.appFile("model.js")); // loaded by index.html, not lazily
 paths.needFrom(path.resolve(process.argv[2] || path.join(__dirname, "../.."), "app"), "WaffleReviewComments", "WaffleUndoStore", "WaffleSheetWidgets");
 
-const widgets = WaffleSheetWidgets, comments = WaffleReviewComments, undo = WaffleUndoStore;
+const widgets = WaffleSheetWidgets, comments = WaffleReviewComments, undo = WaffleUndoStore, J = WaffleJournal;
 const project = Waffle.project("Review"), sheet = Waffle.sheet("schematic", "Sheet");
 project.documents = [sheet];
 const checklist = widgets.make("todo", [5, 10], {argument: "Review the connector"});
@@ -19,15 +19,15 @@ const thread = comments.add(project, {doc: sheet.id, text: row.text, anchor: {ki
 comments.reply(project, thread.id, {text: "Check the orientation.", author: "Reviewer"});
 row.threadId = thread.id; row.assignee = "Reviewer"; row.due = "2026-12-10";
 const rowBefore = JSON.stringify(row), status = () => widgets.view(project, sheet, checklist).rows[0].checked;
-assert.equal(status(), false); undo.reset(); undo.record(project);
+assert.equal(status(), false); undo.reset(); J.record(project);
 const history = [], future = [];
 undo.checkpoint(history, future, undo.mark(project), "Resolve review");
-widgets.setDone(project, checklist, row.id, true, {author: "Reviewer"}); undo.record(project);
+widgets.setDone(project, checklist, row.id, true, {author: "Reviewer"}); J.record(project);
 assert.equal(status(), true); assert.equal(comments.thread(project, thread.id).status, "resolved");
 assert.equal(JSON.stringify(row), rowBefore, "resolution only edits the Review thread");
-undo.jump(history, future, undo.mark(project), -1); undo.record(project);
+undo.jump(history, future, undo.mark(project), -1); J.record(project);
 assert.equal(status(), false);
-undo.jump(history, future, undo.mark(project), 1); undo.record(project);
+undo.jump(history, future, undo.mark(project), 1); J.record(project);
 assert.equal(status(), true);
 comments.setStatus(project, thread.id, "open"); assert.equal(status(), false);
 assert.equal(comments.thread(project, thread.id).replies.length, 1);

@@ -2273,7 +2273,7 @@ globalThis.WaffleBusRoute = (() => {
     const d = host?.doc?.(), list = d && routes.get(d);
     if (!list?.length || typeof document === "undefined") return;
     const project = host.project?.();
-    const undoById = globalThis.WaffleUndoStore?.documentItems?.(d, project)?.byId;
+    const undoById = globalThis.WaffleJournal?.documentItems?.(d, project)?.byId;
     let liveIds = null, partMap = null;
     if (undoById) {
       partMap = {get: id => { const it = undoById.get(id); return it?.kind === "part" ? it : undefined; }};

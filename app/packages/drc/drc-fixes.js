@@ -123,7 +123,7 @@ globalThis.WaffleDRCFixes = (() => {
       for (const r of WaffleCopper.regions(doc)) {
         if (!r.net || nets && !nets.has(r.net)) continue;
         let rings;
-        try { rings = PC.contours(r); } catch { continue; }
+        try { rings = PC.contours(r); } catch { /* silent: probe */ continue; }
         if (rings?.length) add(r.net, {kind: "pourArea", rings, box: r.bounds || null, layer: r.layer || "Top"});
       }
     }
@@ -297,7 +297,7 @@ globalThis.WaffleDRCFixes = (() => {
   // The extras kept per board and re-checked per edit: the nets
   // of the changed objects (old and new nets) for net antennae, the changed components for courtyards.
   // update(doc, defs, journal) → the extras of the whole board; journal is {store, project, settle, board}: the
-  // undo journal (WaffleUndoStore, or a worker's mirror of it), which the engine reads from where its
+  // change journal (WaffleJournal, or a worker's mirror of it), which the engine reads from where its
   // last update ended as one summary of what changed (WaffleEditSummary): each edited object as it
   // was and as it is, with its nets and copper box. Without one, where the journal cannot say, or
   // after a change outside the objects, everything is checked again. Equal to checks() as a set
@@ -444,7 +444,7 @@ globalThis.WaffleDRCFixes = (() => {
     // fields (layer names, layer stack …). Length tuning's records are read by length tuning alone.
     const outsideMoved = o => o.library || o.project || o.parameters || [...o.keys].some(k => k !== "lengthTuning");
     function update(doc, defs, journal) {
-      const E = globalThis.WaffleEditSummary, store = journal && (journal.store || globalThis.WaffleUndoStore);
+      const E = globalThis.WaffleEditSummary, store = journal && (journal.store || globalThis.WaffleJournal);
       const env = store ? {store, project: journal.project, defs, settle: journal.settle !== false} : null;
       const S = env && st?.cursor ? E.of(doc, st.cursor, env) : null, cursor = S ? S.cursor : env ? E.cursor(doc, env) : null;
       // (st.loose is by the boxes of the board's objects it was found with: given ones or its own.)

@@ -92,7 +92,7 @@ globalThis.WaffleDesignQuery = (() => {
     const parsed = parse(record.source);
     if (!parsed.ok) return {...parsed,hints:[]};
     const ctx = supplied.__nativeContext ? supplied : scopeContext(supplied);
-    const activeStore=ctx.store || (G.WaffleUndoStore?.root?.()===ctx.project ? G.WaffleUndoStore : null);
+    const activeStore=ctx.store || (G.WaffleJournal?.root?.()===ctx.project ? G.WaffleJournal : null);
     const ver=activeStore?.documentVersions?.(ctx.doc,ctx.project);
     const seq=ver?.seq;
     const revision=typeof ctx.getRevision==="function" ? ctx.getRevision() : ctx.revision;

@@ -4,7 +4,7 @@
 // completion and the intent insights (insights-intent.js). net-intent.js reads one name; this module reads
 // the project. DOM-free, deterministic, lazy (loaded with WaffleNetIntent).
 //
-//   facts(project, defs?) -> F   per document, memoised on the undo journal (WaffleUndoStore):
+//   facts(project, defs?) -> F   per document, memoised on the change journal (WaffleJournal):
 //     a schematic sheet is re-read only when one of its electrical objects changed, a board part is patched
 //     alone; F = {names: Map(name -> {n, power, port, label, wire, board, items}), pins: Map(net -> [pin]),
 //     boardPins, twoPin, aliases, gen}
@@ -195,7 +195,7 @@ globalThis.WaffleNetIntentIndex = (() => {
   const docMemo = new WeakMap();
   let stats = {sheets: 0, boards: 0, patched: 0, reused: 0, buckets: 0};
   function docFacts(doc, defs, project) {
-    const U = G.WaffleUndoStore, e = docMemo.get(doc), lib = project?.library;
+    const U = G.WaffleJournal, e = docMemo.get(doc), lib = project?.library;
     const fresh = () => { const f = doc.kind === "pcb" ? (stats.boards++, boardFacts(doc, defs)) : (stats.sheets++, sheetFacts(project, doc, defs)); f.gen = (e?.f.gen || 0) + 1; return f; };
     let f = null, v = null, ch = null;
     if (U?.changed && U.documentVersions) {

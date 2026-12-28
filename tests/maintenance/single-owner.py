@@ -356,7 +356,7 @@ ADAPTERS.update({
         "app/packages/library/library-panel-ui.js"),
     "LA10": adapter_sites("WaffleElectricalMaterial.deratedPower(", r'\b(?:ambient|v\.ambient)\s*<=\s*(?:v\.)?knee',
         "app/packages/calculators/calculators.js app/packages/stress/stress.js"),
-    "BR05": adapter_sites("S.headlessStart(", r'\bjobs\s*=\s*new Map\(',"mcp/headless.js"),
+    "BR05": adapter_sites("WaffleScripting.headlessStart(", r'\bjobs\s*=\s*new Map\(',"mcp/headless.js"),
     "PF04": {
         **adapter_sites("WaffleRuleScopeDemand", r'\bconst disabled\s*=\s*new Set', "app/lazy.js"),
         **adapter_sites("WaffleRuleScopeDemand", r'\bconst simple\s*=\s*s=>!s\|\|s\.kind', "app/packages/pcb-pours/polygon-pour.js"),
@@ -426,7 +426,7 @@ ADAPTERS.update({
 # readers kept their own copies of it; a copy, or a reading of the journal of their own, must not
 # come back. (signals.js keeps its own table of a part's nets for the branch without a journal.)
 OWN_FACTS = r"\b(?:function\s*\*?\s+(?:netsOf|boxOf|entry)\b|(?:const|let|var)\s+(?:netsOf|boxOf|entry)\s*=(?!=))"
-OWN_JOURNAL = r"\bWaffleUndoStore\s*(?:\?\.|\.)\s*changed\b"
+OWN_JOURNAL = r"\bWaffleJournal\s*(?:\?\.|\.)\s*changed\b"
 ADAPTERS["ES04"] = {
     **adapter_sites("WaffleEditSummary", OWN_FACTS + r"|\bremember\s*[:(]|\bremembers\b|\brulesSig\b|" + OWN_JOURNAL, "app/packages/insights/insights.js"),
     **adapter_sites("alsoNets", r"\bremember\s*[:(]", "app/packages/insights/insights-pcb.js"),
@@ -529,7 +529,7 @@ KIT_FAMILIES = {
         "packages/si/si.js": 2, "packages/translator-worker/board-shape-sources.js": 2, "shared/geometry-graphics/geometry.js": 2,
     }),
     "KIT04": ("FNV constants", "WaffleGeometry.fnv1a / fnvDjb2 / textDigest", re.compile(r'(?i)\b(?:16777619|0x0?1000193|2166136261|0x811c9dc5)\b'), {
-        "kernel/model/signals.js": 1, "kernel/transactions/undo-store.js": 5, "packages/bom/bom-optimiser.js": 2,
+        "kernel/model/signals.js": 1, "kernel/journal/journal.js": 5, "packages/bom/bom-optimiser.js": 2,
         "packages/collab-ui/collab-lock.js": 2, "packages/connectivity/connectivity-live.js": 2, "packages/drawings/drawing.js": 2,
         "packages/drc/rules.js": 2, "packages/eco-netlist/eco.js": 2, "packages/fab-outputs/fab-presets.js": 3, "packages/fab-outputs/ipc2581.js": 2,
         "packages/history-diff-merge/history-view.js": 2, "kernel/model/revision-store.js": 2,
@@ -549,7 +549,7 @@ KIT_FAMILIES = {
     }),
     "KIT07": ("clamped segment projection", "WaffleGeometry.pointSegmentDistance / projectPointOnSegment / closestSegments",
               re.compile(r'Math\.(?:max\(\s*0\s*,\s*Math\.min\(\s*1|min\(\s*1\s*,\s*Math\.max\(\s*0)\s*,[^;]{0,24}?\*[^;]{0,40}?\+[^;]{0,40}?\*[^;]{0,30}?\)\s*/'), {
-        "kernel/geometry/board-shape-core.js": 1, "kernel/model/model.js": 1, "kernel/runtime/atrium-api.js": 2, "packages/drc/creepage.js": 1,
+        "kernel/geometry/board-shape-core.js": 1, "kernel/model/model.js": 1, "kernel/runtime/atrium-api.js": 1, "packages/drc/creepage.js": 1,
         "packages/drc/drc-fixes.js": 2, "packages/drc/drc-pours.js": 1, "packages/fab-outputs/gerber-parse.js": 1,
         "packages/history-diff-merge/diff.js": 2, "packages/impedance/field-solver.js": 1, "packages/import-export-eagle-easyeda/import-eagle.js": 1,
         "packages/insights/insights.js": 1, "packages/notebook-authoring/sch-note-markup.js": 1, "packages/pcb-pours/polygon-pour.js": 1,
@@ -1483,7 +1483,7 @@ def controls():
         ("ES04", "app/packages/query/design-query-index.js", "const E=G.WaffleEditSummary; for (const [id,edit] of S.objects) remove(cache,id);",
          "cache.netsByOwner.set(owner,names);"),
         ("ES04", "app/kernel/model/signals.js", "S = G.WaffleEditSummary.of(board, prev.cursor, env);",
-         "ch = G.WaffleUndoStore.changed(board, prev.seq);"),
+         "ch = G.WaffleJournal.changed(board, prev.seq);"),
         *(("ED08", "app/packages/pcb-placement/arrange.js", "WaffleBoardEdit.place(doc, o.project, moves, D); if (item.x === x) n++;", raw)
           for raw in ("item.x = m.to[0];", "item.x += dx;", "Object.assign(item, change);", "A().moveItem(item, dx, dy);")),
     )

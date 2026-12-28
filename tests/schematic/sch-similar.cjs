@@ -3,9 +3,10 @@
 // headless find_similar command on a schematic. Uses the shipped sample and the real Altium
 // fixture (tests/fixtures/altium/pidp11-io-expander, BSD-2-Clause; see its NOTICE).
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
+const WaffleCommandsHeadless = require("../support/command-host.cjs");
 const {load, defsOf} = require("./support/helpers.cjs");
 load(["model", "parts", "sch-objects", "hierarchy", "sch-import", "pcb-pours", "pcb-import", "altium-rules", "source-file", "io",
-  "pcb-appearance", "rules", "pcb-edit", "legacy-command-contract", "commands-headless", "sch-similar"], {cfb: true});
+  "pcb-appearance", "rules", "pcb-edit", "legacy-command-contract", "proposal", "commit", "headless-keeper", "commands-headless", "sch-similar"], {cfb: true});
 const A = Waffle, S = WaffleSchSimilar;
 const crit = (o = {}) => ({sheet: "same", ...o});
 

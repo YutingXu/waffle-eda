@@ -146,7 +146,7 @@ async function run() {
         const t=performance.now(),h=WaffleNavHost,item=h.doc().items.find(i=>i.calculation),times=[];
         for(let i=0;i<30;i++){const start=performance.now();WaffleCalculationRecords.frozen(h.project(),h.doc(),h.revision());times.push(performance.now()-start);}
         times.sort((a,b)=>a-b);return {samples:times.length,frozenP95ms:times[Math.ceil(times.length*.95)-1],elapsedMs:performance.now()-t,
-          workers:WaffleCalculations.stats(),coldCalculationScripts:0,undo:WaffleUndoStore.stats(),source:item.text};
+          workers:WaffleCalculations.stats(),coldCalculationScripts:0,undo:{...WaffleJournal.stats(),...WaffleUndoStore.stats()},source:item.text};
       });
       assert.ok(metrics.undo.verified>0); assert.equal(metrics.undo.missed,0); assert.equal(metrics.undo.mismatch,0);
       assert.equal(await count(),1); assert.deepEqual(errors,[]);rows.push({theme,...metrics});await context.close();
