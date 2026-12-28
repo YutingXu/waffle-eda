@@ -25,7 +25,7 @@ async function main() {
       // the compatibility corpus does. This first-use conversion is independent of browsing.
       for (const doc of p.documents) if (doc.kind === "pcb" && doc.pcbDrawing?.sourceFill)
         WafflePolygonPour.adopt(doc, host.defs(), {project:p});
-      WaffleUndoStore.sync(p);
+      WaffleJournal.sync(p);
       const beforeEdits = JSON.stringify(p);
       const button = document.querySelector('[data-project-menu="more"]'), tree = document.getElementById("documents");
       const scope = H.scopeSetting(p), effective = H.effectiveScope(p, scope);

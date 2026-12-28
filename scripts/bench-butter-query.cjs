@@ -4,7 +4,7 @@ const assert = require("node:assert/strict"), os = require("node:os");
 for (const mod of ["kernel/model/model","packages/library/parts","kernel/format2/source-file","kernel/format2/format-2-codec","packages/query/design-query","kernel/transactions/undo-store","packages/schematic-authoring/sch-objects","kernel/model/hierarchy","packages/schematic-authoring/multichannel","packages/query/query-service"])
   require("../app/"+mod+".js");
 require("../tests/pcb/dense-board.js");
-const Q = WaffleQueryService, U = WaffleUndoStore;
+const Q = WaffleQueryService, U = WaffleUndoStore, J = WaffleJournal;
 const simple = ref => "part where designator = " + JSON.stringify(ref);
 const complex = value => 'track where width < ' + value + ' mm and (layer = "Top" or width < 0.14 mm)';
 const local = "track where width < 0.23 mm";
@@ -30,9 +30,9 @@ function setup() {
   return {project,board};
 }
 async function run({project,board}, source, options = {}) {
-  const start = performance.now(), revision = () => U.recordedChanges(board).seq;
+  const start = performance.now(), revision = () => J.recordedChanges(board).seq;
   let first;
-  const result = await Q.search(source,{enabled:true,project,documentId:board.id,store:U,revision:revision(),getRevision:revision,limit:1,
+  const result = await Q.search(source,{enabled:true,project,documentId:board.id,store:J,revision:revision(),getRevision:revision,limit:1,
     onPage:() => { first ??= performance.now() - start; },...options});
   assert.equal(result.complete,true,JSON.stringify(result.diagnostic)); assert.ok(first != null);
   return {...result,first,final:performance.now()-start};
@@ -70,10 +70,10 @@ async function main() {
   }
   await run(state,local);
   const track = board.items.find(item => item.kind === "track");
-  track.width = .35; U.record(project,{doc:board,items:[track]});
+  track.width = .35; J.record(project,{doc:board,items:[track]});
   const changed = await run(state,local); assert.equal(changed.visited,1);
   const note = {id:Waffle.id(),kind:"graphic",shape:"text",x:0,y:0,layer:"Top Silk",text:"A benchmark note"};
-  board.items.push(note); U.record(project,{doc:board,items:[note]});
+  board.items.push(note); J.record(project,{doc:board,items:[note]});
   const unchanged = await run(state,local); assert.equal(unchanged.visited,0);
   const aggregate = await run(state,simple("R1"),{documentId:undefined});
   const warmAggregate = await run(state,simple("R1"),{documentId:undefined});

@@ -40,13 +40,14 @@ globalThis.WaffleForeignDrafts = (() => {
       await G.WaffleLazy.need("WaffleFolderProjectWorkerSource");
     return G.WaffleFolderProject.workerIO();
   }
-  async function encode(model, entries, record, originalScope, signal) {
+  async function encode(model, entries, record, originalScope, signal, stillCurrent) {
     const job = await G.WaffleFolderProject.conversionWorker(model), codec = G.WaffleFormat2, side = G.WaffleImportSidecars;
     const withoutBytes=file=>{ const {bytes,...identity}=file; return identity; };
     const cancel = () => job.close();
     signal?.addEventListener("abort", cancel, {once:true});
     try {
       signal?.throwIfAborted();
+      if (stillCurrent && !stillCurrent()) return null;
       requireValue(entries?.some(e => e.adopted !== false && e.provenance?.files?.length),
         "The original files are missing from this import.");
       // An import's exact values stay here: the worker converts the quantised model.
@@ -89,9 +90,9 @@ globalThis.WaffleForeignDrafts = (() => {
     const timing = G.WaffleDiagnostics?.performance?.begin("autosave","save"), began = Date.now();
     let outcome = "failed";
     try {
-      const next = await encode(model,entries,record,originalScope,signal);
+      const next = await encode(model,entries,record,originalScope,signal,stillCurrent);
       signal?.throwIfAborted();
-      if (!stillCurrent()) { outcome = "cancelled"; return false; }
+      if (!next || !stillCurrent()) { outcome = "cancelled"; return false; }
       const meta = metadata(pending), old = new Map(record.head?.rows.map(r => [r.id,r.hash]));
       const header = {version:G.WaffleFolderDrafts.version,scope,writer:meta.id,stamp:crypto.randomUUID(),written:Date.now(),
         session:G.WaffleAutosave?.session,pending:meta,projectVersion:next.version,assets:[],rows:next.rows.map(({id,hash})=>({id,hash}))};
@@ -151,12 +152,13 @@ globalThis.WaffleForeignDrafts = (() => {
     }
     return record;
   }
+  const autosaveOn = () => G.WafflePref?.get("general.autosave",true)!==false;
   function schedule(host=G.WaffleNavHost) {
     const p=pendingOf(host);
     if (!p || !needsReview(host)) return;
     const record=sessionRecord(p);
     record.edited=true; record.editSeq=(record.editSeq||0)+1;
-    if (G.WafflePref?.get("general.autosave",true)===false) return;
+    if (!autosaveOn()) return;
     const constants=G.WaffleAutosave?.constants || {}, now=Date.now();
     record.firstChange??=now;
     const quiet=G.WafflePower?.delay?.(constants.DEBOUNCE || 1500) ?? (constants.DEBOUNCE || 1500);
@@ -166,28 +168,37 @@ globalThis.WaffleForeignDrafts = (() => {
     clearTimeout(record.timer);
     record.timer=setTimeout(()=>{
       record.timer=null;
-      if (G.WafflePref?.get("general.autosave",true)!==false)
-        flush(host).catch(e=>host.info?.(e.message));
+      if (autosaveOn())
+        flush(host,true).catch(e=>host.info?.(e.message));
     },Math.max(0,due-now));
   }
   function configure(host=G.WaffleNavHost) {
     const p=pendingOf(host), record=p && records.get(p.id);
     if (!record?.edited) return;
     clearTimeout(record.timer); record.timer=null;
-    if (G.WafflePref?.get("general.autosave",true)!==false) schedule(host);
+    if (autosaveOn()) schedule(host);
   }
-  async function flush(host=G.WaffleNavHost) {
+  async function flush(host=G.WaffleNavHost, automatic=false) {
     const pending = pendingOf(host);
     if (!pending || !needsReview(host)) return false;
     const record=sessionRecord(pending);
     clearTimeout(record.timer); record.timer=null; record.firstChange=null;
     return serialized(record,async () => {
       for (;;) {
+        if (host.drag?.()?.before) {
+          if (!host.afterWorkspaceGesture) return false;
+          await host.afterWorkspaceGesture(() => {});
+        }
+        if (automatic && !autosaveOn()) return false;
         if (pendingOf(host)?.id !== pending.id || !record.head && record.discardedAt===host.revision()) return false;
         const model=host.project(), revision=host.revision(), entries=G.WaffleImportReports.retained();
         if (record.model===model && record.revision===revision) {record.edited=false;return true;}
-        const same=()=>pendingOf(host)?.id===pending.id && host.project()===model && host.revision()===revision;
-        const written=await checkpoint(record,pending,model,entries,revision,same);
+        let moved=false;
+        const off=host.on?.("move-end",changed=>{moved ||= changed;});
+        const same=()=>!moved && !host.drag?.()?.before && pendingOf(host)?.id===pending.id && host.project()===model && host.revision()===revision;
+        let written;
+        try { written=await checkpoint(record,pending,model,entries,revision,same); }
+        finally { off?.(); }
         if (written && same()) {record.edited=false;record.lastEditWrite=Date.now();return true;}
       }
     });

@@ -85,7 +85,7 @@ globalThis.WaffleSaveCache = (() => {
     // (env.chunkMask, env.chunkBytes: other sizes, for tests).
     const MASK = env.chunkMask ?? 63, MAX_BYTES = env.chunkBytes ?? 262144;
     let ids = new WeakMap(), byText = new Map(), held = 0;
-    // Journal-certified documents (WaffleUndoStore.documentVersions): the item versions of each
+    // Journal-certified documents (WaffleJournal.documentVersions): the item versions of each
     // document when a whole pass last read it. While the undo journal reports the same versions,
     // none of that document's items changed, so a later pass takes each item's cached entry by
     // identity without stringifying it again. After edits the journal names the items that changed
@@ -93,7 +93,7 @@ globalThis.WaffleSaveCache = (() => {
     // project the store does not track, an edit it has not recorded yet, or a range of edits it can
     // no longer name reads every item.
     let certified = new WeakMap();
-    const journal = () => G.WaffleUndoStore?.documentVersions ? G.WaffleUndoStore : null;
+    const journal = () => G.WaffleJournal?.documentVersions ? G.WaffleJournal : null;
     const sameVersion = (a, b) => !!a && !!b && a.floor === b.floor && a.items === b.items;
     const largeEntries = new Set();
     const stats = {passes: 0, nodes: 0, made: 0, reused: 0, shared: 0, relaid: 0, ms: 0};

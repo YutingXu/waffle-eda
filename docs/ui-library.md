@@ -57,7 +57,7 @@ panel.append(K.section("Links", {actions:[K.iconButton("plus", "Add link", {run:
   K.row({title:"Datasheet p. 12", icon:"book", detail:"Rev C", meta:"PDF"})));
 ```
 
-Eager modules have only a few hundred bytes of startup headroom (`tests/maintenance/startup-budget.py`). They should use the classes directly or load the kit on first use.
+Eager modules share a strict startup budget (`scripts/startup-budget.sh --static`). They should use the classes directly or load the kit on first use.
 
 **Other documents.** A [tool surface](#tool-surface) can be torn off into its own window, which moves its live DOM into another document. Code that can run inside a tool creates nodes in that document and reads state from it: the builders that make nodes take a `doc` option (`K.field({…, doc})`, `K.iconButton(icon, label, {doc})`, `WaffleUI.nativeButton(text, run, cls, title, {doc})`, `WaffleShell.dialog({…, doc})`), and a tool gets its document and window from `ctx.doc()` and `ctx.win()`. Read `element.ownerDocument` at each use instead of keeping it, and test nodes with `nodeType`, not `instanceof`. `WaffleHostDocuments` lists the open documents and tells shared services when one is attached or detached.
 
@@ -546,7 +546,7 @@ The kit test measures each rule on the same specimen in a plain and a banded dia
 ![Progress](ui-library/progress.png)
 
 - **Use** a bar when progress can be measured, such as an export, a transfer or a check. Use a spinner for a short wait that cannot be measured, and `.ui-skeleton` in place of a page or thumbnail that is still rendering.
-- **Markup** `.ui-progress[role=progressbar]` with `--ui-progress` (0–1) or `data-indeterminate`, usually inside `.ui-progress-row` with a label and value. `K.progress({value, label})` returns a node with `.set(value, text)`. Use `.ui-spinner` (`K.spinner()`) and `.ui-skeleton`. For a background job, `K.jobProgress(statusLine, job, words, from)` shows the spinner and then the row with Cancel, at the times and in the place given under [Progress or a long-running job](#composition-guide). It moves the keyboard from `from`, the button that started the job, to Cancel, and the function it returns gives it back. The gallery runs one.
+- **Markup** `.ui-progress[role=progressbar]` with `--ui-progress` (0–1) or `data-indeterminate`, usually inside `.ui-progress-row` with a label and value. `K.progress({value, label})` returns a node with `.set(value, text)`. Use `.ui-spinner` (`K.spinner()`) and `.ui-skeleton`. For a background job, `K.jobProgress(statusLine, job, words, from)` shows the spinner and then the row with Cancel, at the times and in the place given under [Progress or a long-running job](#composition-guide). It moves the keyboard from `from`, the button that started the job, to Cancel, and the function it returns gives it back. `K.statusJob(job, words)` shows the same in the window's status bar, for a command without a surface of its own; in a window of 1000 px or less it takes the place of the rest of the bar. The gallery runs both.
 - **Motion** loading indicators are the one exception to the [300 ms rule](motion.md): the spinner turns and the indeterminate bar sweeps until the wait ends. With Reduced motion they stay still (a still arc and a still third), and Off stops them. `tests/editor/motion.cjs` allows a loop only on these two. Show elapsed or remaining text when a wait is long.
 
 <a id="thumb"></a>

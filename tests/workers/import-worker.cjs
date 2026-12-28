@@ -54,7 +54,7 @@ if (!isMainThread) {
       assert.equal(out.at(-1).type, "result");
       assert.equal(built, 4, "export " + id + " builds the four gate views once");
     }
-    assert.equal(w.WaffleUndoStore.root(), null);
+    assert.equal(w.WaffleJournal.root(), null);
   }
   const workers = [];
   function host({bundle=true, broken=false, crash=false, noWorker=false, recording=false}={}) {
@@ -92,7 +92,7 @@ if (!isMainThread) {
     if(bundle)vm.runInContext(fileText("worker-source.js"),page);
     vm.runInContext(fileText("translator-table.js"),page);
     vm.runInContext(fileText("translator-registry.js"),page);
-    for (const file of ["trace.js", ...(recording ? ["performance-diagnostics.js", "diagnostics.js"] : []), "worker-pool.js", "jobs.js", "job-host.js",
+    for (const file of ["layers.js", "trace.js", ...(recording ? ["performance-diagnostics.js", "diagnostics.js"] : []), "worker-pool.js", "jobs.js", "job-host.js",
       "import-worker-client.js", "translator-jobs.js"]) vm.runInContext(fileText(file),page);
     return {api:page.WaffleImport,page,stats,diagnostics:page.WaffleDiagnostics,enableOdb() {odbEnabled = true;},disableOdb() {odbEnabled = false;}};
   }

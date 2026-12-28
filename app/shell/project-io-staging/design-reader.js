@@ -255,7 +255,7 @@ globalThis.WaffleDesignReader = (() => {
       options.beforeCommit?.();
       bar?.stage?.(.97, 1, 0, "Opening the project…");
       if (replacing && !adding && !host.hasOtherNativeBindings?.()) H?.clearProjectPath?.();
-      adopt(plan,imported);
+      if (adopt(plan,imported) === false) return false; // (the editor has said why)
       t?.commit();
       let entry;
       try {
@@ -292,7 +292,7 @@ globalThis.WaffleDesignReader = (() => {
   async function prepare(project, files, work, info, {read, replacing} = {}) {
     const L = globalThis.WaffleLazy, modules = L?.validatorsFor(project);
     work.bar?.stage?.(.55, .65, 0, "Preparing the design…");
-    if (L) await L.need(modules);
+    if (L) await L.forProject(project);
     work.check();
     (globalThis.WaffleSymbols || (L && await L.need("WaffleSymbols")))?.applyPreferences(project);
     try {globalThis.Waffle.validate(project);}

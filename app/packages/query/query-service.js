@@ -132,7 +132,7 @@ globalThis.WaffleQueryService = (() => {
   // The contexts of a document's present state, one for each occurrence and authority. No request can ask for an
   // earlier state: its revision and journal position are gone, and a request under way holds its own context.
   function contextFor(doc, selected, options) {
-    const {project,authority,revision} = options, store = options.store ?? G.WaffleUndoStore;
+    const {project,authority,revision} = options, store = options.store ?? G.WaffleJournal;
     const {instanceId,occurrence} = selected;
     const ver = store?.documentVersions?.(doc,project);
     const make = () => Q.context(project,doc,{authority,revision,store,instanceId,occurrence,
@@ -492,8 +492,9 @@ globalThis.WaffleQueryService = (() => {
       if (focus) {
         const geo = Rules.kit.extract(doc,defs,{padSlots:true,project});
         for (const list of Rules.kit.scopeObjects(doc,defs,DRC.set,geo)) for (const subject of list) {
-          if (focus.m1(subject)) remember(sides.scope,subject);
-          if (focus.m2?.(subject)) remember(sides.scope2,subject);
+          const read = stored.type === "clearance" ? Rules.kit.clearanceSubject(subject) : subject;
+          if (focus.m1(read)) remember(sides.scope,subject);
+          if (focus.m2?.(read)) remember(sides.scope2,subject);
         }
         const traced = {...DRC,
           first(type,subject) {

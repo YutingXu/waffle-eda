@@ -8,7 +8,7 @@ for(const name of ["model","parts","spatial","pcb-appearance","pcb-pours","pcb-t
   "zip","fab-outputs","undo-store"])require(require("../support/app-source-paths.cjs").appFile(name+".js"));
 try{require("../../app/engine-core.js");}catch{/* the JS core uses the same integer predicates */}
 
-const A=Waffle,P=WafflePolygonPour,U=WaffleUndoStore;
+const A=Waffle,P=WafflePolygonPour,U=WaffleUndoStore, J = WaffleJournal;
 const box=(x,y,X,Y)=>[[x,y],[X,y],[X,Y],[x,Y]];
 const via=(id,x,y,net="SIG")=>({kind:"via",id,layer:"Multi",x,y,net,diameter:1.1,drill:.45});
 const pour=(id,points,settings)=>Object.assign(P.make(points,{layer:"Top",removeDeadCopper:false,arcApproximation:.008,...settings}),{id});
@@ -40,11 +40,11 @@ function compare(name){
   return {result,exact};
 }
 function journalEdit(id,change){
-  const seq=U.changed(doc).seq,before=dirty(find(id)),mark=U.mark(project,{current:doc.id});
+  const seq=J.changed(doc).seq,before=dirty(find(id)),mark=U.mark(project,{current:doc.id});
   change();
   U.checkpoint(past,future,mark,"");
-  U.touch(project);U.sync();
-  const edits=U.changed(doc,seq);
+  J.touch(project);J.sync();
+  const edits=J.changed(doc,seq);
   assert.ok(edits.ids?.has(id),"undo store recorded "+id);
   area.changedItems=edits.ids;
   area.dirtyBoxes=[before,dirty(find(id))].filter(Boolean);
@@ -67,7 +67,7 @@ function fabrication(a,b){
   assert.deepEqual(gerber(a),reference,"plotted copper equals a full refill");
 }
 
-U.reset();U.touch(project);U.sync();
+U.reset();J.touch(project);J.sync();
 compare("warm full solve");
 journalEdit("moved",()=>{moved.x+=.2;moved.y-=.15;});
 const first=compare("overlapping clearance move");
@@ -81,9 +81,9 @@ fabrication(first.result,first.exact);
 
 journalEdit("moved",()=>doc.items.splice(doc.items.indexOf(moved),1));
 localWork(compare("deleted obstacle").result,"upper","stage1");
-const seq=U.changed(doc).seq,here=U.mark(project,{current:doc.id});
-U.jump(past,future,here,-1);U.touch(project);U.sync();
-area.changedItems=U.changed(doc,seq).ids;
+const seq=J.changed(doc).seq,here=U.mark(project,{current:doc.id});
+U.jump(past,future,here,-1);J.touch(project);J.sync();
+area.changedItems=J.changed(doc,seq).ids;
 assert.ok(area.changedItems?.has("moved")&&find("moved"),"undo restores the obstacle");
 area.dirtyBoxes=[dirty(find("moved"))];
 localWork(compare("undo of obstacle delete").result,"lower","stage2");
@@ -155,7 +155,7 @@ fabrication(plane.result,plane.exact);
 // A wide outline uses a coarser integer grid even inside a small pour.
 area.sessions.clear();area.dirtyBoxes=null;area.changedItems=null;
 doc.outline=box(-138,0,90,64);
-U.touch(project);U.sync();
+J.touch(project);J.sync();
 
 const coarse=compare("coarse grid initial fill").result;
 assert.ok(coarse.stats.polygons.lower.scale<1e5,"the lower pour uses a coarse grid");

@@ -55,7 +55,7 @@ globalThis.WaffleAutorouterV2 = (() => {
     if (!fixed.size) return scope;
     if (scope.nets) { scope.nets = [...scope.nets].filter(n => !fixed.has(n)); return scope; }
     const nets = new Set();
-    try { for (const a of globalThis.WaffleConnectivity.inspect(doc, defs).airwires) if (!fixed.has(a.net)) nets.add(a.net); } catch { /* no connectivity */ }
+    try { for (const a of globalThis.WaffleConnectivity.inspect(doc, defs, undefined, options?.project ? {project: options.project} : undefined).airwires) if (!fixed.has(a.net)) nets.add(a.net); } catch { /* no connectivity */ }
     scope.nets = [...nets];
     return scope;
   }
@@ -488,7 +488,7 @@ globalThis.WaffleAutorouterV2 = (() => {
         if (now() - S.t0 > budget * 0.8) break;
         const job = clone(base);
         job.options = {...job.options, ...alt, timeLimit: Math.max(2000, budget - (now() - S.t0))};
-        const r = A.core.runSync(job);
+        const r = A.core.runSync(job, options.onProgress);
         if (better(r, best)) { r.alternate = alt.name; best = r; }
         if (best.stats.routed === best.stats.total) break;
       }
@@ -498,7 +498,7 @@ globalThis.WaffleAutorouterV2 = (() => {
     if (out.report.pairViolations > 0 && options.alternates !== false) {
       const job = clone(base);
       job.options = {...job.options, ...PAIR_RETRY};
-      const r = A.core.runSync(job), o2 = finish(S, r, doc, defs, options);
+      const r = A.core.runSync(job, options.onProgress), o2 = finish(S, r, doc, defs, options);
       if (o2.report.pairViolations < out.report.pairViolations && o2.report.routed >= out.report.routed) { o2.report.alternate = PAIR_RETRY.name; out = o2; }
     }
     return out;

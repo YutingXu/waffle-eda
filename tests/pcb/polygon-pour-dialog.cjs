@@ -17,6 +17,7 @@ Object.defineProperty(proto("input"), "checked", {get() { return this._c ?? this
 Object.defineProperty(proto("input"), "value", {get() { return this._val ?? this.getAttribute("value") ?? ""; }, set(v) { this._val = String(v); }, configurable: true});
 globalThis.Option = function (t, v) { const o = w.document.createElement("option"); o.textContent = t; o.setAttribute("value", v); return o; };
 if (!globalThis.performance) globalThis.performance = require("node:perf_hooks").performance;
+globalThis.WaffleNavCommon = {ready() {}};
 for (const m of ["model", "project-session", "spatial", "pcb-appearance", "pcb-pours", "impedance", "stackup", "polygon-pour", "dialog", "polygon-pour-ui", "signals", "rules", "design-query-record", "design-query-parser", "design-query-geometry", "design-query-context", "design-query-index", "design-query"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const PP = WafflePolygonPour;
 const rect = [[0, 0], [30, 0], [30, 20], [0, 20]];

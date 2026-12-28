@@ -4,6 +4,7 @@
 // and secondary edit/transform/drop/paste paths (numeric-fields, pcb-edit, pcb-list,
 // smart-guides, sch-place, sch-author, commands-headless, library-panel, generic-parts).
 const assert = require("node:assert/strict");
+const WaffleCommandsHeadless = require("../support/command-host.cjs");
 const {load, defsOf, wire, nl} = require("./support/helpers.cjs");
 
 load([
@@ -11,7 +12,7 @@ load([
   "wire-edit", "auto-wire", "sch-place", "edit-selection", "sch-author",
   "pcb-appearance", "pcb-edit", "pcb-list", "smart-guides",
   "legacy-command-contract", "commands-headless",
-  "library-panel", "generic-definitions", "footprint-wizard", "generic-parts", "rules", "atrium-api", "proposal", "ai",
+  "library-panel", "generic-definitions", "footprint-wizard", "generic-parts", "rules", "commit", "headless-keeper", "atrium-api", "proposal", "ai",
   "paste-plan", "sha256", "source-file", "sexpr", "format-2-codec", "format-2-units", "format-2-values", "format-2-model", "collab-crdt"
 ]);
 

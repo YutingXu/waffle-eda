@@ -513,7 +513,7 @@ globalThis.WaffleDesignQueryGeometry = (() => {
     const canRead = () => !authority || !authority.revoked && authority.readProject !== false &&
       (!authority.projectId || authority.projectId === project.id) && (!authority.canReadDocument || authority.canReadDocument(doc.id)) &&
       (!authority.documentIds || (authority.documentIds.has?.(doc.id) ?? authority.documentIds.includes(doc.id)));
-    const getStore = () => store || (globalThis.WaffleUndoStore?.root?.() === project ? globalThis.WaffleUndoStore : undefined);
+    const getStore = () => store || (globalThis.WaffleJournal?.root?.() === project ? globalThis.WaffleJournal : undefined);
     const getRevision = () => readRevision?.() ?? (typeof revision === "function" ? revision() : revision);
     const definitionSource = () => explicitDefs || project.library;
     let entry, partition;

@@ -469,7 +469,8 @@ for(const side of [1,2]){
     ...["Top","Inner 1","Inner 2","Bottom"].map(layer=>({kind:"pad",id:layer,x:1.1,y:0,w:.15,h:.15,shape:"round",layer,net:"B"}))];
   const x=R.kit.extract(board,new Map());
   assert.equal(x.holes.length,1);
-  assert.deepEqual(x.copper.filter(p=>p.id==="th").map(p=>p.layer).sort(),["Bottom","Inner 1","Inner 2"]);
+  // (The outer face without a land has the wall of the plated drill.)
+  assert.deepEqual(x.copper.filter(p=>p.id==="th").map(p=>[p.layer,!!p.wall,p.radius]).sort(),[["Bottom",false,.5],["Inner 1",false,1],["Inner 2",false,1],["Top",true,.25]]);
   assert.deepEqual(R.drc(board,new Map(),rules,{types:["clearance"]}).violations.map(v=>v.id==="th"?v.otherId:v.id).sort(),["Inner 1","Inner 2"]);
 }
 
@@ -490,7 +491,7 @@ for(const side of [1,2]){
 }
 
 for(const f of ["altium-ids","sexpr","library-import-altium","translator-table","translator-registry","translator-provenance","translator-adapters","translators"])require(require("../support/app-source-paths.cjs").appFile(f+".js"));
-require("../../mcp/headless.js");
+require("../../app/kernel/transactions/proposal.js");require("../../app/kernel/transactions/commit.js");require("../../app/kernel/transactions/headless-keeper.js"); require("../../mcp/headless.js");
 const headless=(files,source_rules)=>{
   const ans=WaffleHeadless(JSON.stringify({op:"translate",args:{direction:"import",translator:"altium",options:{source_rules}}}),JSON.stringify(files));
   const split=ans.indexOf("\n");return {head:JSON.parse(ans.slice(0,split)),project:JSON.parse(ans.slice(split+1))};

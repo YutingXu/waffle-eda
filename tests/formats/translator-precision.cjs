@@ -165,14 +165,14 @@ async function main() {
   assert.equal(Number(field(labelLine,"LOCATION.X_FRAC"))%100000,59);
   assert.equal(Number(field(labelLine,"LOCATION.Y_FRAC"))%100000,1);
 
-  const history=[], redo=[], U=WaffleUndoStore;
+  const history=[], redo=[], U=WaffleUndoStore, J = WaffleJournal;
   U.reset();const mark=U.mark(project,{current:board.id});
   part.angle=-13.987654321;part.x=8.000003;
-  U.checkpoint(history,redo,mark,"Rotate and move");U.touch(project);
+  U.checkpoint(history,redo,mark,"Rotate and move");J.touch(project);
   out=await outputs();
   assert.equal(out.k.at[2],"13.987654321");assert.equal(out.rotation,"13.987654321");assert.equal(out.k.at[0],"8.000003");
   assert.equal(out.k.at[1],"3.000007");
-  assert.ok(U.jump(history,redo,U.mark(project,{current:board.id}),-1));U.touch(project);
+  assert.ok(U.jump(history,redo,U.mark(project,{current:board.id}),-1));J.touch(project);
   assert.equal((await outputs()).rotation,"12.1234567894");
 
   // Draft input can lie in the old integer's rounding cell and still be an authored edit.

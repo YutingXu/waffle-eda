@@ -18,7 +18,7 @@
 //   latency  local edit to the guest's first frame showing it, with the natural 16 ms publication.
 //   join     guest join to adopted project, snapshot bytes and the bytes the host sent.
 //   idle     after join and after the edits: time until both editors are quiet, then wake-ups per
-//            second (every timer, interval, frame and idle callback, edit-pipeline jobs named) and
+//            second (every timer, interval, frame and idle callback, the work after an edit named) and
 //            renderer CPU with both editors connected and nobody editing.
 //   drop     the relay stops (SIGSTOP) with an edit from each side in a socket that still looks
 //            open, then dies; both edit offline; the relay returns on the same port: reconnect and
@@ -108,16 +108,13 @@ function counters() {
   const wrap = (proto, key) => { if (!proto?.send && !proto?.postMessage) return; const name = proto.send ? "send" : "postMessage", f = proto[name];
     proto[name] = function (d, ...a) { sent[key]++; bytes[key] += size(typeof d === "object" && d && !d.byteLength ? JSON.stringify(d) : d); return f.call(this, d, ...a); }; };
   wrap(window.WebSocket?.prototype, "ws"); wrap(window.RTCDataChannel?.prototype, "dc"); wrap(window.BroadcastChannel?.prototype, "bc");
-  // Name the edit pipeline's jobs (app/shell/workbench/edit-pipeline.js) among the wake-up sources.
-  let pipeline;
-  Object.defineProperty(window, "WaffleEditPipeline", {configurable: true, get: () => pipeline, set(v) {
-    pipeline = v && typeof v.create === "function" ? Object.freeze({...v, create(...a) {
-      const p = v.create(...a);
-      return {...p, stage(phase, key, callback, o) {
-        const name = "job " + phase + " " + (typeof key === "string" ? key : key?.constructor?.name || typeof key);
-        return p.stage(phase, key, (...x) => { if (wake.counting) wake.sources.set(name, (wake.sources.get(name) || 0) + 1); return callback(...x); }, o);
-      }};
-    }}) : v;
+  // Name the work that follows an edit (app/kernel/jobs/follow.js) among the wake-up sources.
+  let follow;
+  Object.defineProperty(window, "WaffleFollow", {configurable: true, get: () => follow, set(v) {
+    follow = {...v, stage(rank, key, callback, o) {
+      const name = "job " + rank + " " + (typeof key === "string" ? key : key?.constructor?.name || typeof key);
+      return v.stage(rank, key, (...x) => { if (wake.counting) wake.sources.set(name, (wake.sources.get(name) || 0) + 1); return callback(...x); }, o);
+    }};
   }});
 }
 // In-page instrumentation of the live session (installed after start or join; again after a replica swap).
@@ -163,12 +160,12 @@ function scopeMark() {
     R.drc = function (doc, ...a) { pc.drc.calls++; pc.drc.items += doc?.items?.length || 0; return drc.call(this, doc, ...a); };
     R.pcWrapped = true;
   }
-  const U = WaffleUndoStore, board = WaffleNavHost.project().documents.find(d => d.kind === "pcb" && d.items.length > 1000);
+  const U = WaffleJournal, board = WaffleNavHost.project().documents.find(d => d.kind === "pcb" && d.items.length > 1000);
   const seq = U.changed(board, null).seq, st = U.stats();
   return {full: st.full, scoped: st.scoped, seq, drcCalls: pc.drc.calls, drcItems: pc.drc.items, drcWrapped: !!globalThis.WaffleRules?.pcWrapped};
 }
 function scopeSince(m) {
-  const U = WaffleUndoStore, board = WaffleNavHost.project().documents.find(d => d.kind === "pcb" && d.items.length > 1000);
+  const U = WaffleJournal, board = WaffleNavHost.project().documents.find(d => d.kind === "pcb" && d.items.length > 1000);
   const range = U.changed(board, m.seq), st = U.stats();
   return {fullSyncs: st.full - m.full, scopedSyncs: st.scoped - m.scoped, journalIds: range.ids ? range.ids.size : "unknown",
     drcCalls: pc.drc.calls - m.drcCalls, drcItems: pc.drc.items - m.drcItems, drcWrapped: m.drcWrapped};

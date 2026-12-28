@@ -182,7 +182,7 @@ function legacyVariant(kind) {
 // Without an undo store (as in a worker), the correction is read once per definition and inner-layer count:
 // the same inputs give the same object, with or without the board.
 {
-  assert.equal(globalThis.WaffleUndoStore, undefined, "this test runs without an undo store");
+  assert.equal(globalThis.WaffleJournal, undefined, "this test runs without an undo store");
   const {pcb, defs} = legacyVariant("legacy"), part = pcb.items.find(i => i.kind === "part");
   const mirror = Waffle.pcbMirror, derive = mirror.footprint;
   let derived = 0;

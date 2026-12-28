@@ -40,7 +40,11 @@ function check(file, seed) {
   for (const x of pairs(p, random(seed))) {
     let q; try { q = typeof x.b === "function" ? x.b() : x.b; } catch (e) { fails.push(V.refusal(e, x.says.replace("change when ", ""))); continue; }
     // (Copper of a net of its own is short to the net it touches; copper of no net is not.)
-    const named = f => x.says.endsWith("nothing else has") && (f.consumer === "connectivity" && /ALONE/.test(f.detail) || f.consumer === "DRC" && f.detail.startsWith("-short "));
+    const shortOnly = d => {
+      const parts = d.split(", "), minus = parts.filter(s => s.startsWith("-")), plus = parts.filter(s => s.startsWith("+"));
+      return minus.length > 0 && minus.length === plus.length && minus.every((s, i) => s.endsWith(" short") && "+" + s.slice(1, -5) === plus[i]);
+    };
+    const named = f => x.says.endsWith("nothing else has") && (f.consumer === "connectivity" && (/ALONE/.test(f.detail) || shortOnly(f.detail)) || f.consumer === "DRC" && f.detail.startsWith("-short "));
     for (const f of V.compare(V.observe(x.a, b), V.observe(q, b), "")) if (!named(f)) fails.push({...f, relation: x.relation, says: x.says, detail: `${name}: ${f.detail}`});
   }
   return fails;

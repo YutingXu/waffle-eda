@@ -1968,7 +1968,8 @@ globalThis.WaffleLayoutTransplant = (() => {
       }
     }
 
-    // 10c. What hangs off the objects moved or narrowed follows them, before the pours fill around it.
+    // 10c. What hangs off the objects moved or narrowed follows them now, not only when the commit ends: the pours below
+    // fill around it, and the checks and the report are of the board as it stays.
     globalThis.WaffleBoardEdit.settle(targetDoc, targetProject, defsMap(targetProject));
 
     // 11. Repour transplanted polygons automatically.

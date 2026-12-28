@@ -7,7 +7,7 @@ for (const mod of ["model","parts","board-shape","rooms","stackup","query-exchan
   "nav-common","spatial","connectivity","net-intent","signals","rules","altium-rule-conversion","project-rules","drc","drc-findings","erc-findings","checks","drc-view","drc-certs",
   "sch-objects","hierarchy","net-ties","multichannel","messages","erc","undo-store","xsignals","pcb-import","io"]) require(require("../support/app-source-paths.cjs").appFile(mod+".js"));
 require("../support/drc-geometry.cjs");
-const R = WaffleRules, E = WaffleERC, U = WaffleUndoStore, rec = source => ({languageVersion:1,source}), defs = new Map();
+const R = WaffleRules, E = WaffleERC, U = WaffleUndoStore, J = WaffleJournal, rec = source => ({languageVersion:1,source}), defs = new Map();
 const track = (id,net,y,width,layer="Top") => ({id,kind:"track",net,layer,width,points:[[0,y],[5,y]]});
 const p = Waffle.project("Scope checks"), board = Waffle.sheet("pcb","Board");
 board.items = [track("vdd","VDD",0,.16),track("sig","SIG",.35,.20),track("gnd","GND",.68,.18),
@@ -50,9 +50,9 @@ function assertBoard(expected,label) {
   assert.deepEqual(resultKeys(result),expected,label+" live geometry");
 }
 const history=[],future=[];
-U.reset(); U.touch(p); U.sync(p);
-function edit(action) {const from=U.mark(p);action();U.checkpoint(history,future,from);U.touch(p);U.sync(p);}
-function undo() {assert.ok(U.jump(history,future,U.mark(p),-1));U.touch(p);U.sync(p);}
+U.reset(); J.touch(p); J.sync(p);
+function edit(action) {const from=U.mark(p);action();U.checkpoint(history,future,from);J.touch(p);J.sync(p);}
+function undo() {assert.ok(U.jump(history,future,U.mark(p),-1));J.touch(p);J.sync(p);}
 const drain = g => {for(;;){const r=g.next();if(r.done)return r.value;}};
 assertBoard(oracle(),"class membership, both symmetric roles and priority");
 assert.ok(drain(live.buildStore()),"real certificate store");
@@ -107,9 +107,9 @@ const fixture = [
   er("matrix","ercPinMatrix",'object in class "Outputs"',1,{matrix:{"2,2":"off"}})];
 project.rules={format:"atrium-rules",version:3,units:"mm",keys:{netClasses:{Outputs:["SIG"]}},list:fixture};
 const eh=[],ef=[],cache=new WeakMap();
-U.reset();U.touch(project);U.sync(project);
-function ee(change) {const m=U.mark(project);change();U.checkpoint(eh,ef,m);U.touch(project);U.sync(project);}
-function eu() {assert.ok(U.jump(eh,ef,U.mark(project),-1));U.touch(project);U.sync(project);}
+U.reset();J.touch(project);J.sync(project);
+function ee(change) {const m=U.mark(project);change();U.checkpoint(eh,ef,m);J.touch(project);J.sync(project);}
+function eu() {assert.ok(U.jump(eh,ef,U.mark(project),-1));J.touch(project);J.sync(project);}
 const select = r => r.messages.filter(m=>["unconnectedPins","matrix","ruleScope"].includes(m.check)).map(m=>[m.check,m.class,m.objectId??"",m.net??""].join("|")).sort();
 function assertSheet(expected,label) {
   const full=E.run(project), cached=drain(E.steps(project,{cache}));
@@ -177,7 +177,7 @@ const source="track near origin of U3 within 0.1 mm", start=source.indexOf("U3")
 const bound={...rec(source),bindings:[{id:"selected-anchor",name:"U3",span:[start,start+2],target:{scope:"item",docId:spatialBoard.id,itemId:anchor.id}}]};
 const sr={...thin,id:"scoped-place",name:"Scoped near origin",scope:bound};
 spatialBoard.rules={...R.create(),list:[sr]};
-U.reset();U.touch(spatialProject);U.sync(spatialProject);
+U.reset();J.touch(spatialProject);J.sync(spatialProject);
 const spatialLive=WaffleDRCView.online();
 function spatialResults(expected,label,broken=false) {
   const full=R.drc(spatialBoard,defs,spatialBoard.rules,{project:spatialProject,types:["width"]});
@@ -191,15 +191,15 @@ function spatialResults(expected,label,broken=false) {
 }
 spatialResults(["near"],"physical width scope through normal entry");
 spatialBoard.items[2].width=.13;
-U.touch(spatialProject);U.sync(spatialProject);
+J.touch(spatialProject);J.sync(spatialProject);
 assert.equal(spatialResults(["near"],"unrelated remote feature stays local"),"incremental");
-anchor.y=4;anchor.ref="U7";U.touch(spatialProject);U.sync(spatialProject);
+anchor.y=4;anchor.ref="U7";J.touch(spatialProject);J.sync(spatialProject);
 spatialResults(["middle"],"bound anchor moved and renamed");
 const mark=U.mark(spatialProject), history2=[],future2=[];
 spatialBoard.items[3]={...anchor,id:"foreign",ref:"U3"};
-U.checkpoint(history2,future2,mark);U.touch(spatialProject);U.sync(spatialProject);
+U.checkpoint(history2,future2,mark);J.touch(spatialProject);J.sync(spatialProject);
 spatialResults([],"different ID reuses name",true);
-assert.ok(U.jump(history2,future2,U.mark(spatialProject),-1));U.touch(spatialProject);U.sync(spatialProject);
+assert.ok(U.jump(history2,future2,U.mark(spatialProject),-1));J.touch(spatialProject);J.sync(spatialProject);
 spatialResults(["middle"],"Undo restores stable anchor");
 console.log("ok - physical stable anchor, remote edit, movement, deletion, name reuse and Undo");
 

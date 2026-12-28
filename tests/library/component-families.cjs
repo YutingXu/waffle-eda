@@ -277,24 +277,24 @@ function electricalOutput(project) {
   return {images, boms, eco};
 }
 {
-  const p = A.validate(A.clone(fixture)), U = WaffleUndoStore, history = [], future = [];
+  const p = A.validate(A.clone(fixture)), U = WaffleUndoStore, J = WaffleJournal, history = [], future = [];
   delete p.componentFamilies;
   U.reset();
   const board = p.documents[1], states = [save(p)], expected = electricalOutput(p);
   U.mark(p, {});
-  const seq = U.changed(board, null).seq, outer = U.outer(), version = U.libraryVersion();
+  const seq = J.changed(board, null).seq, outer = J.outer(), version = J.libraryVersion();
   function checkOrganisation() {
-    const changed = U.changed(board, seq);
+    const changed = J.changed(board, seq);
     assert.deepEqual([...changed.ids], []);
     assert.equal(changed.seq, seq);
-    assert.equal(U.outer(), outer);
-    assert.equal(U.libraryVersion(), version);
+    assert.equal(J.outer(), outer);
+    assert.equal(J.libraryVersion(), version);
     assert.deepEqual(electricalOutput(p), expected);
     assert.deepEqual(electricalOutput(A.validate(nativeRoundTrip(p))), expected, "fresh build of both canvases, ECO and BOM");
   }
   const edit = fn => {
     const mark = U.mark(p, {});
-    fn(); U.checkpoint(history, future, mark); U.touch(p);
+    fn(); U.checkpoint(history, future, mark); J.touch(p);
     states.push(save(p)); checkOrganisation();
   };
   let id;
@@ -304,11 +304,11 @@ function electricalOutput(project) {
   for (const [direction, expected] of [[-1, states.slice(0, -1).reverse()], [1, states.slice(1)]]) for (const text of expected) {
     assert.ok(U.jump(history, future, U.mark(p, {}), direction));
     assert.equal(save(p), text);
-    U.touch(p); checkOrganisation();
+    J.touch(p); checkOrganisation();
   }
   const mark = U.mark(p, {});
   F.addPackage(p, "a-q", "b-q", {part: "A", name: "Extra land pattern"});
-  U.checkpoint(history, future, mark); U.touch(p); U.changed(board, seq);
-  assert.ok(U.libraryVersion() > version, "adding physical geometry invalidates the definition cache");
+  U.checkpoint(history, future, mark); J.touch(p); J.changed(board, seq);
+  assert.ok(J.libraryVersion() > version, "adding physical geometry invalidates the definition cache");
 }
 console.log("PASS component family organisation, exact package placement and nets, both BOMs, loose assets, project and source round trips, undo and redo");

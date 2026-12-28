@@ -28,7 +28,11 @@ const defs = new Map();
 PP.apply(d, defs, {project: p});
 assert.ok(d.pcbDrawing.pours.some(r => r.links?.length > 1), "the pour links copper (a linked pour)");
 assert.equal(PP.inspectCopper(d, defs, {project: p}).state, "current", "poured with the project's rules");
-assert.equal(PP.inspectCopper(d, defs).state, "stale", "read without the project, the pour is stale (what the test guards against)");
+assert.equal(PP.inspectCopper(d, defs).state, "current", "detached read of an unchanged board keeps its pour connections");
+{
+  const wide = {...p, rules: {...p.rules, list: p.rules.list.map(r => r.type === "clearance" ? {...r, gap: .8} : r)}};
+  assert.equal(PP.inspectCopper(d, defs, {project: wide}).state, "stale", "a rule change in the project marks the pour stale when project is passed");
+}
 
 const ctx = new Proxy({}, {get: (t, k) => t[k] ?? (() => {})});
 const view = WaffleCanvas.create({isConnected: true, getContext: () => ctx, getBoundingClientRect: () => ({width: 400, height: 300})}), I = view.internals();
@@ -43,17 +47,15 @@ const wires = list => list.map(w => [w.net, ...w.from, ...w.to].join()).sort();
 // step, and another reader of the same board's graph between two slices, so the pass starts again on a
 // graph of its own).
 function compare(label, mode) {
-  const queue = [], now = performance.now;
-  if (mode !== "now") globalThis.WaffleNavHost = {stageEdit: (phase, key, fn) => { const job = {fn, live: true, current: () => job.live, cancel() { job.live = false; }}; queue.push(job); return job; }};
+  const now = performance.now;
+  if (mode !== "now") globalThis.WaffleNavHost = {};
   let t = 0;
   if (mode === "sliced") performance.now = () => t += 5;
   try {
     view.invalidate(d);
     view.render(d, defs, {project: p, showUnrouted: true, grid: false});
     let shown = I.airwireConnectivity(d, defs), slices = 0;
-    while (!shown && queue.length) {
-      const job = queue.shift();
-      if (job.live) job.fn(() => job.live, {timeRemaining: () => 4});
+    while (!shown && page.turn({timeRemaining: () => 4})) {
       if (mode === "sliced" && ++slices === 1) WaffleConnectivityLive.inspect(d, defs, undefined, {project: p});
       shown = I.airwireConnectivity(d, defs);
     }
@@ -66,6 +68,7 @@ function compare(label, mode) {
     return want.length;
   } finally { performance.now = now; delete globalThis.WaffleNavHost; }
 }
+const page = require("../support/follow.cjs").page();
 const both = label => { const n = compare(label, "now"); assert.equal(compare(label, "staged"), n); assert.equal(compare(label, "sliced"), n); return n; };
 const refill = () => PP.apply(d, defs, {project: p, only: PP.inspectCopper(d, defs, {project: p}).stale});
 const g2 = d.items.find(i => i.id === "g2"), g3 = d.items.find(i => i.id === "g3");

@@ -63,6 +63,11 @@ assert.equal(spanningRule.scopePlan.test({...via,layer:"Multi",span:[0,127]}),tr
 assert.ok(!kinds(L.analyze(spanning,options).hints,"x").includes("impossible"));
 assert.deepEqual(kinds(lint([widthScope('track where net.name = "MISSING"')],options,
   {netClasses:{Spare:["MISSING"]}}),"x"),["empty"],"a class member with no actual instance is not a match");
+// A component's via is a via to a Clearance rule and a pad to any other.
+const viaPart = {id:"via-part",name:"Via part",prefix:"H",symbol:{pins:[],shapes:[]},footprint:{shapes:[],pads:[{number:"1",kind:"via",layer:"Multi",x:0,y:0,diameter:.6,drill:.3,net:"VIN"}]}};
+const inPart = {board:{...board,items:[{id:"H1P",kind:"part",def:"via-part",ref:"H1",x:5,y:5,angle:0,layer:"Top",pinNets:{}}]},project:{...project,library:[...project.library,viaPart]},defs:new Map([...defs,["via-part",viaPart]])};
+for (const [source, empty] of [["via","annularRing"],["pad","clearance"]]) for (const types of [["clearance","annularRing"],["annularRing","clearance"]])
+  assert.deepEqual(lint(types.map((type,i) => ({...width(type,scope(source),i+1),type,...(type === "clearance" && {scope2:all,gap:.2})})),inPart).map(h => [h.kind,h.rule]),[["empty",empty]],`${source}, ${types}`);
 assert.deepEqual(lint([widthScope('track where comment = "Missing"')],options),[],
   "unknown optional data does not prove exact emptiness");
 assert.deepEqual(lint([widthScope('track where not (comment = "Missing")')],options),[]);

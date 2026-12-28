@@ -611,7 +611,7 @@ interface BoardConnectivity {
 interface WaffleConnectivityAPI {
   /** Incremental per document: after a local edit only the changed objects are re-examined. */
   /** o.airwires === false: shorts only (DRC without the un-routed check), no airwires or missing counts. */
-  inspect(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, journal?: WaffleGen<"WaffleUndoStore">, o?: {airwires?: boolean; project?: Project; rules?: unknown}): BoardConnectivity;
+  inspect(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, journal?: WaffleGen<"WaffleJournal">, o?: {airwires?: boolean; project?: Project; rules?: unknown}): BoardConnectivity;
   /** The whole pass without the per-document cache (the reference for inspect; tests). */
   inspectFull(doc: WaffleDocument | DocumentBase, defs: Map<string, Definition>, o?: {airwires?: boolean; project?: Project; rules?: unknown}): BoardConnectivity;
   /** The copper islands as the full pass joins them (pads, contacts, the stored pours' links unless pours is false; net ties not resolved). */
@@ -644,6 +644,8 @@ declare var WaffleBoardMarks: WaffleGen<"WaffleBoardMarks">; // app/packages/edi
 declare var WaffleBOMUI: WaffleGen<"WaffleBOMUI">; // app/packages/bom/bom-ui.js
 declare var WaffleCanvasHover: WaffleGen<"WaffleCanvasHover">; // app/shell/canvas-host/canvas-hover.js
 declare var WaffleChannelTabs: WaffleGen<"WaffleChannelTabs">; // app/packages/schematic-authoring/channel-tabs.js
+declare var WaffleCommit: WaffleGen<"WaffleCommit">; // app/kernel/transactions/commit.js
+declare var WaffleHeadlessKeeper: WaffleGen<"WaffleHeadlessKeeper">; // app/kernel/transactions/headless-keeper.js
 declare var WaffleCommitGraph: WaffleGen<"WaffleCommitGraph">; // app/shell/ui/commit-graph.js
 declare var WaffleComponentClassesUI: WaffleGen<"WaffleComponentClassesUI">; // app/packages/pcb-editing/component-classes-ui.js
 declare var WaffleConstraintsView: WaffleGen<"WaffleConstraintsView">; // app/packages/drc/constraints-view.js
@@ -729,7 +731,7 @@ declare var WaffleQueryPresentation: WaffleGen<"WaffleQueryPresentation">; // ap
 declare var WaffleQueryService: WaffleGen<"WaffleQueryService">; // app/butter-query-service.js
 declare var WaffleQueryUI: WaffleGen<"WaffleQueryUI">; // app/packages/query/query-ui.js
 declare var WaffleQueryView: WaffleGen<"WaffleQueryView">; // app/packages/query/query-view.js
-declare var WaffleResolvedLand: WaffleGen<"WaffleResolvedLand">; // app/packages/pcb-editing/pcb-appearance.js
+declare var WaffleResolvedLand: WaffleGen<"WaffleResolvedLand">; // app/kernel/geometry/resolved-land.js
 declare var WaffleRuleScopeDemand: WaffleGen<"WaffleRuleScopeDemand">; // app/kernel/records/rule-scope-demand.js
 declare var WaffleSameNetClearance: WaffleGen<"WaffleSameNetClearance">; // app/packages/drc/same-net-clearance.js
 declare var WaffleSavedViews: WaffleGen<"WaffleSavedViews">; // app/saved-views.js
@@ -905,7 +907,6 @@ declare var WaffleEditorFiles: WaffleGen<"WaffleEditorFiles">; // app/editor-fil
 declare var WaffleEditorKeyDialogs: WaffleGen<"WaffleEditorKeyDialogs">; // app/editor-key-dialogs.js
 declare var WaffleEditorKeys: WaffleGen<"WaffleEditorKeys">; // app/editor-keys.js
 declare var WaffleEditorWorkflows: WaffleGen<"WaffleEditorWorkflows">; // app/editor-workflows.js
-declare var WaffleEditPipeline: WaffleGen<"WaffleEditPipeline">; // app/edit-pipeline.js
 declare var WaffleEditSelection: WaffleGen<"WaffleEditSelection">; // app/edit-selection.js
 declare var WaffleEngine: WaffleGen<"WaffleEngine">; // app/engine-core.js
 declare var WaffleERC: WaffleGen<"WaffleERC">; // app/erc.js
@@ -1009,7 +1010,11 @@ declare var WaffleIO: Partial<WaffleIOAPI>; // File controls and the Altium read
 declare var WaffleIPC2152: WaffleGen<"WaffleIPC2152">; // app/ipc2152.js
 declare var WaffleIPC2581: WaffleGen<"WaffleIPC2581">; // app/ipc2581.js
 declare var WaffleJobHost: WaffleGen<"WaffleJobHost">; // app/shell/loader-workers/job-host.js
+declare var WaffleHoldings: WaffleGen<"WaffleHoldings">; // app/kernel/holdings/holdings.js
+declare var WaffleHoldingsHost: WaffleGen<"WaffleHoldingsHost">; // app/shell/loader-workers/holdings-host.js
 declare var WaffleJobs: WaffleGen<"WaffleJobs">; // app/kernel/jobs/jobs.js
+declare var WaffleFollow: WaffleGen<"WaffleFollow">; // app/kernel/jobs/follow.js
+declare var WaffleFollowHost: WaffleGen<"WaffleFollowHost">; // app/shell/workbench/follow-host.js
 declare var WaffleKeymap: WaffleGen<"WaffleKeymap">; // app/keymap.js
 declare var WaffleKeymapEditor: WaffleGen<"WaffleKeymapEditor">; // app/keymap-editor.js
 declare var WaffleKeymapPresets: WaffleGen<"WaffleKeymapPresets">; // app/keymap-presets.js
@@ -1143,9 +1148,11 @@ declare var WafflePlacement: WaffleGen<"WafflePlacement">; // app/placement.js
 declare var WafflePlaceholders: WaffleGen<"WafflePlaceholders">; // app/placeholder-parts.js
 declare var WafflePlaceholderUI: WaffleGen<"WafflePlaceholderUI">; // app/placeholder-ui.js
 declare var WafflePlanePlanner: WaffleGen<"WafflePlanePlanner">; // app/plane-planner.js
+declare var WafflePolygonOverlay: WaffleGen<"WafflePolygonOverlay">; // app/shared/geometry-graphics/polygon-overlay.js
 declare var WafflePolygonPour: WaffleGen<"WafflePolygonPour">; // app/polygon-pour.js
 declare var WafflePourAnim: WaffleGen<"WafflePourAnim">; // app/pour-anim.js
 declare var WafflePourManager: WaffleGen<"WafflePourManager">; // app/pour-manager.js
+declare var WafflePourPaint: WaffleGen<"WafflePourPaint">; // app/shell/canvas-host/pour-paint.js
 declare var WafflePourPreview: WaffleGen<"WafflePourPreview">; // app/pour-preview.js
 declare var WafflePower: WaffleGen<"WafflePower">; // app/power.js
 declare var WafflePref: WaffleGen<"WafflePref">; // app/theme.js
@@ -1179,6 +1186,12 @@ declare var WaffleReleasePreview: WaffleGen<"WaffleReleasePreview">; // app/rele
 declare var WaffleReleaseUI: WaffleGen<"WaffleReleaseUI">; // app/release-ui.js
 declare var WaffleReleaseSession: WaffleGen<"WaffleReleaseSession">; // app/shell/project-io-staging/release-session.js
 declare var WaffleReleaseJobs: WaffleGen<"WaffleReleaseJobs">; // app/shell/project-io-staging/release-jobs.js
+declare var WaffleDesignCopy: WaffleGen<"WaffleDesignCopy">; // app/shell/project-io-staging/design-copy.js
+declare var WaffleDesignSession: WaffleGen<"WaffleDesignSession">; // app/shell/project-io-staging/design-session.js
+declare var WaffleEngineCalls: WaffleGen<"WaffleEngineCalls">; // app/shell/extension-host/engine-calls.js
+declare var WaffleExtensionJobs: WaffleGen<"WaffleExtensionJobs">; // app/shell/extension-host/extension-jobs.js
+declare var WaffleExtensionTurns: WaffleGen<"WaffleExtensionTurns">; // app/shell/extension-host/turns.js
+declare var WaffleAPICalls: WaffleGen<"WaffleAPICalls">; // app/kernel/runtime/api-calls.js
 declare var WaffleReturnPath: WaffleGen<"WaffleReturnPath">; // app/return-path.js
 declare var WaffleReviewAnnotate: WaffleGen<"WaffleReviewAnnotate">; // app/review-annotate.js
 declare var WaffleReviewComments: WaffleGen<"WaffleReviewComments">; // app/review-comments.js
@@ -1323,6 +1336,8 @@ declare var WaffleTranslators: WaffleGen<"WaffleTranslators">; // app/translator
 declare var WaffleTranslatorTable: WaffleGen<"WaffleTranslatorTable">; // app/translator-table.js
 declare var WaffleTranslatorWorkerModules: WaffleGen<"WaffleTranslatorWorkerModules">; // app/translator-worker-modules.js
 declare var WaffleTutorial: WaffleGen<"WaffleTutorial">; // app/tutorial.js
+declare var WaffleFixedJournal: WaffleGen<"WaffleFixedJournal">; // app/kernel/journal/fixed-journal.js
+declare var WaffleJournal: WaffleGen<"WaffleJournal">; // app/kernel/journal/journal.js
 declare var WaffleUndoStore: WaffleGen<"WaffleUndoStore">; // app/undo-store.js
 declare var WaffleTooltip: WaffleGen<"WaffleTooltip">; // app/shell/ui/tooltip.js
 declare var WaffleSpatialMotion: WaffleGen<"WaffleSpatialMotion">; // app/shell/ui/spatial-motion.js

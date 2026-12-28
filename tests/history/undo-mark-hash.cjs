@@ -11,7 +11,7 @@ const assert = require("node:assert/strict");
 globalThis.ATRIUM_UNDO_VERIFY = false; // It changes things unsignalled on purpose, which a strict run (scripts/test-undo-verified.py) throws.
 globalThis.WafflePref = {get: (k, d) => d};
 require(globalThis.UNDO_STORE_PATH || "../../app/kernel/transactions/undo-store.js");
-const U = WaffleUndoStore;
+const U = WaffleUndoStore, J = WaffleJournal;
 function rng(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 function project(n) {
   const items = [];
@@ -24,7 +24,7 @@ function run(n, seed) {
   U.reset();
   let p = project(n);
   const r = rng(seed), history = [], future = [], board = () => p.documents[0];
-  U.record(p); U.prime();
+  J.record(p); U.prime();
   const pick = () => board().items[Math.floor(r() * board().items.length)];
   const edits = [
     () => { const i = pick(); if (i.kind === "via") i.x += 1; else i.points = i.points.map(q => [q[0] + 1, q[1]]); return [i]; },
@@ -37,17 +37,17 @@ function run(n, seed) {
   const mark = () => U.mark(p, {current: "b"});
   for (let step = 0; step < 160; step++) {
     const x = r();
-    if (x < .15 && history.length) { const t = U.jump(history, future, mark(), -1); if (t) { p = U.root(); U.touch(p, undefined, true); } }
-    else if (x < .25 && future.length) { const t = U.jump(history, future, mark(), 1); if (t) { p = U.root(); U.touch(p, undefined, true); } }
+    if (x < .15 && history.length) { const t = U.jump(history, future, mark(), -1); if (t) { p = J.root(); J.touch(p, undefined, true); } }
+    else if (x < .25 && future.length) { const t = U.jump(history, future, mark(), 1); if (t) { p = J.root(); J.touch(p, undefined, true); } }
     else {
       const before = mark(), e = edits[Math.floor(r() * edits.length)], told = e();
       U.checkpoint(history, future, before);
-      U.record(p, told.some(h => h.kind) ? [{doc: board(), items: told}] : told);
+      J.record(p, told.some(h => h.kind) ? [{doc: board(), items: told}] : told);
     }
     // The editor's frame comes after some actions and not after others.
     if (r() < .6) U.prepareMark();
     if (r() < .5) {
-      const kept = mark().hash, fresh = U.hash(true);
+      const kept = mark().hash, fresh = J.hash(true);
       assert.ok(kept != null, "a warm store hashes its marks");
       assert.equal(kept, fresh, n + " objects, seed " + seed + ", step " + step + ": the mark's hash is the project's");
       checked++;
@@ -61,10 +61,10 @@ for (const [n, seed] of [[300, 1], [300, 7], [3000, 3], [3000, 11]]) run(n, seed
 function restoreCheck(framed) {
   U.reset();
   const p = project(300), history = [], future = [], via = p.documents[0].items[0];
-  U.record(p); U.prime();
+  J.record(p); U.prime();
   if (framed) U.prepareMark();
   const before = U.mark(p);
-  via.x += 5; U.checkpoint(history, future, before); U.record(p, [{doc: p.documents[0], items: [via]}]);
+  via.x += 5; U.checkpoint(history, future, before); J.record(p, [{doc: p.documents[0], items: [via]}]);
   history[history.length - 1].hash += 1;
   const quiet = console.error, said = [];
   console.error = m => said.push(String(m));
@@ -82,34 +82,35 @@ assert.deepEqual(restoreCheck(true), {atOnce: 0, after: 1, said: 1}, "with frame
 {
   U.reset();
   const p = project(300), history = [], future = [], via = p.documents[0].items[0];
-  U.record(p); U.prime(); U.prepareMark();
+  J.record(p); U.prime(); U.prepareMark();
   const before = U.mark(p);
-  via.x += 5; U.checkpoint(history, future, before); U.record(p, [{doc: p.documents[0], items: [via]}]);
+  via.x += 5; U.checkpoint(history, future, before); J.record(p, [{doc: p.documents[0], items: [via]}]);
   U.jump(history, future, U.mark(p), -1);
-  const q = U.root(), other = q.documents[0].items[1];
-  other.points = other.points.map(x => [x[0] + 1, x[1]]); U.record(q, [{doc: q.documents[0], items: [other]}]);
+  const q = J.root(), other = q.documents[0].items[1];
+  other.points = other.points.map(x => [x[0] + 1, x[1]]); J.record(q, [{doc: q.documents[0], items: [other]}]);
   U.prepareMark();
   assert.equal(U.stats().mismatch, 0, "a restore followed by an edit before the frame is not reported");
 }
 // recordLater: the same random edits, undos and redos recorded at once and left for later, read back between them
 // in random ways (a version, the recorded changes, a mark, an undo, the frame's settleLater, or nothing until the
 // next edit): every reading is the same, and so are the hashes and the project at the end.
-// (Each run with a store of its own: the journal's counts go on across a reset.)
+// (Each run with a journal and a store of its own: the journal's counts go on across a reset.)
 const STORE = require.resolve(globalThis.UNDO_STORE_PATH || "../../app/kernel/transactions/undo-store.js");
+const JOURNAL = require.resolve("../../app/kernel/journal/journal.js");
 function lazily(n, seed, later) {
-  const kept = globalThis.WaffleUndoStore;
-  delete require.cache[STORE]; require(STORE);
-  const U = globalThis.WaffleUndoStore;
-  globalThis.WaffleUndoStore = kept;
+  const kept = [globalThis.WaffleJournal, globalThis.WaffleUndoStore];
+  delete require.cache[STORE]; delete require.cache[JOURNAL]; require(JOURNAL); require(STORE);
+  const U = globalThis.WaffleUndoStore, J = globalThis.WaffleJournal;
+  [globalThis.WaffleJournal, globalThis.WaffleUndoStore] = kept;
   let p = project(n);
   const r = rng(seed), history = [], future = [], board = () => p.documents[0], seen = [];
-  U.record(p); U.prime();
+  J.record(p); U.prime();
   const pick = () => board().items[Math.floor(r() * board().items.length)];
   let made = 0;
   for (let step = 0; step < 220; step++) {
     const x = r();
-    if (x < .1 && history.length) { if (U.jump(history, future, U.mark(p, {current: "b"}), -1)) { p = U.root(); U.touch(p, undefined, true); } }
-    else if (x < .18 && future.length) { if (U.jump(history, future, U.mark(p, {current: "b"}), 1)) { p = U.root(); U.touch(p, undefined, true); } }
+    if (x < .1 && history.length) { if (U.jump(history, future, U.mark(p, {current: "b"}), -1)) { p = J.root(); J.touch(p, undefined, true); } }
+    else if (x < .18 && future.length) { if (U.jump(history, future, U.mark(p, {current: "b"}), 1)) { p = J.root(); J.touch(p, undefined, true); } }
     else {
       const before = U.mark(p, {current: "b"}), y = r();
       let told;
@@ -121,20 +122,20 @@ function lazily(n, seed, later) {
       else { const a = pick(), b = pick(); a.net = b.net = "M" + made++; told = [{doc: board(), items: [a, b]}]; }
       U.checkpoint(history, future, before);
       const hint = told.some(h => h.kind) ? [{doc: board(), items: told}] : told;
-      if (later) U.recordLater(p, hint); else U.record(p, hint);
+      if (later) J.recordLater(p, hint); else J.record(p, hint);
       // Nothing is left unrecorded for a reader, whichever way the edit was recorded.
-      seen.push(U.unrecorded());
+      seen.push(J.unrecorded());
     }
     const z = r();
-    if (z < .25) seen.push(JSON.stringify(U.documentVersions(board(), p)));
-    else if (z < .45) seen.push(U.recordedChanges(board(), null)?.seq ?? null);
-    else if (z < .55) { U.settleLater?.(); seen.push(U.stats().records); }
+    if (z < .25) seen.push(JSON.stringify(J.documentVersions(board(), p)));
+    else if (z < .45) seen.push(J.recordedChanges(board(), null)?.seq ?? null);
+    else if (z < .55) { J.settleLater?.(); seen.push(U.stats().records); }
     else if (z < .65) seen.push(U.mark(p, {current: "b"}).hash);
     // (The counts read without settling: an edit left for later cannot have moved them.)
-    else if (z < .8) seen.push(U.outer() + "/" + U.libraryVersion() + "/" + (U.root() === p));
+    else if (z < .8) seen.push(J.outer() + "/" + J.libraryVersion() + "/" + (J.root() === p));
   }
-  U.sync(p);
-  return {seen, hash: U.hash(true), project: JSON.stringify(p), records: U.stats().records};
+  J.sync(p);
+  return {seen, hash: J.hash(true), project: JSON.stringify(p), records: U.stats().records};
 }
 for (const [n, seed] of [[300, 5], [3000, 9]]) {
   const now = lazily(n, seed, false), later = lazily(n, seed, true);
@@ -147,9 +148,9 @@ for (const [n, seed] of [[300, 5], [3000, 9]]) {
 function steps(framed) {
   U.reset();
   const p = project(40), history = [], future = [], via = p.documents[0].items[0];
-  U.record(p); U.prime();
+  J.record(p); U.prime();
   if (framed) U.prepareMark();
-  for (let k = 0; k < 505; k++) { const before = U.mark(p); via.x += 1; U.checkpoint(history, future, before); U.record(p, [{doc: p.documents[0], items: [via]}]); }
+  for (let k = 0; k < 505; k++) { const before = U.mark(p); via.x += 1; U.checkpoint(history, future, before); J.record(p, [{doc: p.documents[0], items: [via]}]); }
   const pending = history.length;
   U.jump(history, future, U.mark(p), -1);
   const undone = history.length;

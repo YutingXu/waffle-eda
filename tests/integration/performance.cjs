@@ -28,41 +28,41 @@ function checkSharedLibrary(){
     footprint:{pads:[{x:0,y:0,w:1,h:1,layer:"Top"}],shapes:[]}}]);
   const d=p.documents[1],def=p.library[0],defs=new Map([[def.id,def]]);
   const part={id:"U1",kind:"part",def:def.id,x:2,y:2,showRef:false};d.items.push(part);
-  const U=WaffleUndoStore,v=viewport(),near=x=>v.query(d,defs,[x-.2,1.8,x+.2,2.2]).includes(part);
+  const U=WaffleUndoStore, J = WaffleJournal,v=viewport(),near=x=>v.query(d,defs,[x-.2,1.8,x+.2,2.2]).includes(part);
   U.mark(p);
   const layers=()=>WafflePCBAppearance.footprintLayers(part,def.footprint).map(x=>x.layer);
   assert.equal(near(2),true);assert.equal(near(12),false);assert.deepEqual(layers(),["Top"]);
   assert.equal(A.gate(def.symbol,part).pins.length,1);
   def.footprint.pads[0].x=10;def.footprint.pads[0].layer="Bottom";def.symbol.pins[0].part=2;
-  U.touch(p);WaffleCanvas.edited();
+  J.touch(p);WaffleCanvas.edited();
   assert.equal(near(2),false);assert.equal(near(12),true);assert.deepEqual(layers(),["Bottom"]);
   assert.equal(A.gate(def.symbol,part).pins.length,0);
-  let recorded=0;const off=U.onLibraryChange(()=>recorded++);
-  U.sync();
+  let recorded=0;const off=J.onLibraryChange(()=>recorded++);
+  J.sync();
   assert.equal(recorded,1);assert.equal(near(2),false);assert.equal(near(12),true);
   // Another same-identity mutation can be recorded before a pane receives an editor epoch.
-  def.footprint.pads[0].x=20;U.record(p);
+  def.footprint.pads[0].x=20;J.record(p);
   assert.equal(near(12),false);assert.equal(near(22),true);assert.equal(recorded,2);
-  part.x=3;U.record(p);assert.equal(recorded,2);
+  part.x=3;J.record(p);assert.equal(recorded,2);
   off();U.reset();
 }
 function checkPouredConnections(){
   require("../../app/packages/connectivity/connectivity.js");
-  require("../../app/packages/pcb-pours/pcb-pours.js");
+  require("../../app/kernel/geometry/pcb-pours.js");
   require("../../app/packages/pcb-pours/polygon-pour.js");
   const p=A.project("Poured link"),d=p.documents[1],defs=new Map();
   d.items=["a","b"].map((id,n)=>({id,kind:"pad",layer:"Top",x:n*8,y:0,w:1,h:1,net:"N"}));
   const region=WafflePCBPours.region([[[-1,-1],[9,-1],[9,1],[-1,1]]],"Top","N",{links:[["a",0],["b",0]]});
   d.pcbDrawing={annotations:{},pours:[region]};
   WafflePCBPours.storeSignature(d,defs,p);
-  const v=viewport(),U=WaffleUndoStore;
+  const v=viewport(),U=WaffleUndoStore, J = WaffleJournal;
   U.mark(p);
   try{
     const cached=v.boardConnectivity(d,defs);
     assert.equal(cached.airwires.length,0);
     assert.equal(v.boardConnectivity(d,defs),cached,"an unchanged board reuses the cached graph");
     // The connection links change while the contour and its input stamp stay current.
-    region.links=[["a",0]];U.record(p);WaffleCanvas.edited(false);
+    region.links=[["a",0]];J.record(p);WaffleCanvas.edited(false);
     assert.ok(WafflePCBPours.matchesSignature(d,defs,p));
     const fresh=WaffleConnectivity.inspectFull(d,defs);
     assert.equal(fresh.airwires.length,1);

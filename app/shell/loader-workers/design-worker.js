@@ -10,7 +10,8 @@
   const jobs=new Map(), latest=new Map(), dispatchTurns=new Map();
   const cancelled=()=>Object.assign(Error("The design request was cancelled."),{name:"AbortError"});
   const historyLimit=8192;
-  const store=G.WaffleUndoStore=Object.freeze({
+  importScripts("../../kernel/journal/fixed-journal.js");
+  const store=G.WaffleFixedJournal({
     root:()=>project,
     outer:()=>metadata,
     libraryVersion:()=>library,
@@ -55,7 +56,6 @@
       }
       return {seq,sides};
     },
-    changedSides:(doc,since,limit)=>store.recordedSides(doc,since,limit),
     onlyRecordedItemUpdates(doc,since,matches){
       const entry=byDocument.get(doc);
       if (!entry || since==null || since<entry.floor || since>generation) return false;
@@ -215,8 +215,8 @@
   function loadRules() {
     loadModel();loadCompiler();
     load("shared/geometry-graphics/geometry.js","kernel/model/spatial.js","shared/parsers/altium-records.js","packages/drc/altium-rules.js","packages/pcb-editing/component-classes.js",
-      "packages/pcb-editing/pcb-appearance.js","kernel/model/net-ties.js","kernel/geometry/land-contours.js",
-      "kernel/geometry/board-shape-core.js","packages/pcb-stackup/stackup-materials.js","packages/pcb-stackup/stackup.js","packages/pcb-stackup/rigid-flex.js","packages/pcb-stackup/viastack.js","kernel/geometry/resolved-geometry-curves.js",
+      "kernel/geometry/resolved-land.js","packages/pcb-editing/pcb-appearance.js","kernel/model/net-ties.js","kernel/geometry/land-contours.js",
+      "kernel/geometry/board-shape-core.js","packages/pcb-stackup/stackup-materials.js","packages/pcb-stackup/stackup.js","packages/pcb-stackup/rigid-flex.js","packages/pcb-stackup/viastack.js","shared/geometry-graphics/polygon-overlay.js","kernel/geometry/resolved-geometry-curves.js",
       "packages/insights/net-intent.js","kernel/model/signals.js","packages/connectivity/connectivity.js","packages/pcb-editing/rooms.js",
       "packages/drc/rules.js","kernel/records/project-rules.js");
   }
@@ -268,7 +268,7 @@
       else if (operation==="schematic-nets") load("shell/navigation/nets-panel.js");
       else if (operation==="schematic-connections") load("packages/schematic-authoring/sheet-connections.js");
       else if (operation==="schematic-insights") {
-        load("shell/prefs-theme-i18n/i18n-core.js","shared/geometry-graphics/geometry.js","packages/pcb-editing/pcb-appearance.js","kernel/model/net-ties.js","kernel/geometry/land-contours.js","kernel/model/signals.js",
+        load("shell/prefs-theme-i18n/i18n-core.js","shared/geometry-graphics/geometry.js","kernel/geometry/resolved-land.js","packages/pcb-editing/pcb-appearance.js","kernel/model/net-ties.js","kernel/geometry/land-contours.js","kernel/model/signals.js",
           "packages/insights/net-intent.js","packages/insights/net-intent-index.js","packages/erc/erc.js","packages/library/placeholder-parts.js",
           "kernel/transactions/edit-summary.js","packages/insights/insights.js","packages/insights/insights-sch.js","packages/insights/insights-intent.js");
       }

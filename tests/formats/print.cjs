@@ -13,7 +13,7 @@ const date = new Date(Date.UTC(2026, 10, 18));
 // render against a freshly loaded project for an edit, undo and redo.
 {
   require("../../app/kernel/transactions/undo-store.js");require("../../app/packages/drawings/drawing-views.js");
-  const u=WaffleUndoStore,p=Waffle.project("Title blocks",[]),history=[],future=[];
+  const u=WaffleUndoStore, J = WaffleJournal,p=Waffle.project("Title blocks",[]),history=[],future=[];
   p.parameters={CompanyName:"Atlas Devices"};
   const sch=p.documents[0];sch.sheet={size:"ANSI A",titleBlock:"ansi"};
   const drawing={name:"Assembly",kind:"drawing",id:"drawing-frame",items:[],drawing:{
@@ -25,25 +25,25 @@ const date = new Date(Date.UTC(2026, 10, 18));
     WaffleDrawingViews.frameAndTitle(page.ctx,{project:pr,doc:d,drawing:d.drawing,date},d.drawing.sheets[0],0,{ink:"#000",paper:"#fff",px:0});
     return [schPage.list,page.list];
   }
-  u.reset();u.record(p);
-  let revision=u.documentVersions(sch,p),outer=u.outer();
+  u.reset();J.record(p);
+  let revision=J.documentVersions(sch,p),outer=J.outer();
   const check=(company,changed)=>{
     const live=paint(p);assert.deepEqual(live,paint(JSON.parse(JSON.stringify(p))));
     for(const page of live)assert.ok(page.some(op=>op.k==="t" && op.u===company),"printed company "+company);
-    const next=u.documentVersions(sch,p);
+    const next=J.documentVersions(sch,p);
     if(changed){
       // A parameter edit has its own version: readers of other project records (rules) keep theirs.
-      assert.ok(next.parameters>revision.parameters && u.outer()>outer);
+      assert.ok(next.parameters>revision.parameters && J.outer()>outer);
       assert.equal(next.project,revision.project);
       assert.equal(next.library,revision.library);assert.equal(next.items,revision.items);
     }
-    revision=next;outer=u.outer();
+    revision=next;outer=J.outer();
   };
   check("Atlas Devices",false);
-  const before=u.mark(p);p.parameters.CompanyName="Orion Instruments";u.checkpoint(history,future,before,"Company");u.record(p);
+  const before=u.mark(p);p.parameters.CompanyName="Orion Instruments";u.checkpoint(history,future,before,"Company");J.record(p);
   check("Orion Instruments",true);
   for(const [dir,value] of [[-1,"Atlas Devices"],[1,"Orion Instruments"]]){
-    u.jump(history,future,u.mark(p),dir);u.record(p);check(value,true);
+    u.jump(history,future,u.mark(p),dir);J.record(p);check(value,true);
   }
   u.reset();
 }

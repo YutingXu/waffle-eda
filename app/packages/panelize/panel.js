@@ -1263,7 +1263,13 @@ globalThis.WafflePanel = (() => {
         let regions = [];
         try {
           if (artwork) { const c = (F() || fail("Fabrication outputs (fab-outputs.js) are not loaded.")).boardCopper(project, inst.board.id, options.fab); copperOf.set(inst.board, c); regions = c.regions || []; }
-          else if (F()?.pourStatus?.(inst.board, defs, project) === "current") regions = WaffleCopper.regions(inst.board);
+          else if (!options.canvas && F()?.pourStatus) {
+            const st = F().pourStatus(inst.board, defs, project);
+            regions = st === "current" ? WaffleCopper.regions(inst.board)
+              : globalThis.WafflePolygonPour?.inspectCopper ? WaffleCopper.currentRegions(WafflePolygonPour.inspectCopper(inst.board, defs, {project}))
+              : WaffleCopper.regions(inst.board).filter(r => r.polygon == null);
+          } else if (globalThis.WafflePolygonPour?.inspectCopper) regions = WaffleCopper.currentRegions(WafflePolygonPour.inspectCopper(inst.board, defs, {project}));
+          else regions = WaffleCopper.regions(inst.board).filter(r => r.polygon == null);
         } catch (error) { copperError ||= error.message; /* said with the copper (fab-outputs.js copperFor) */ }
         placedPours.set(inst.board, regions);
       }
@@ -1304,7 +1310,7 @@ globalThis.WafflePanel = (() => {
       const id=projectedItem(projection,owner), prior=projection.records.get(id);
       const inst=projection.instances.get(owner.instancePath[0]);
       if(!prior || !inst || !projection.project.documents.includes(inst.board))return false;
-      if(!boards.has(inst.board))boards.set(inst.board,globalThis.WaffleUndoStore.documentItems(inst.board,projection.project)?.byId);
+      if(!boards.has(inst.board))boards.set(inst.board,globalThis.WaffleJournal?.documentItems(inst.board,projection.project)?.byId);
       const source=boards.get(inst.board)?.get(owner.id);
       if(!source)return false;
       updates.push([prior.item,occurrenceItem(source,inst,defs,nextDefs)]);

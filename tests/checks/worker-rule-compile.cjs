@@ -6,6 +6,7 @@
 if (!globalThis.process?.versions?.node) return; // Worker threads are unavailable in the JSC test shim.
 
 const assert = require("node:assert/strict");
+require("../support/follow.cjs").page({runs: true});
 const {Worker} = require("node:worker_threads");
 const {readFileSync} = require("node:fs");
 const {resolve} = require("node:path");
@@ -22,7 +23,7 @@ for (const file of [
 require(resolve(app, "drc-worker-source.js"));
 
 const G = globalThis;
-const A = Waffle, P = WafflePolygonPour, R = WaffleRules, PR = WaffleProjectRules, Q = WaffleDesignQueryRecord, U = WaffleUndoStore;
+const A = Waffle, P = WafflePolygonPour, R = WaffleRules, PR = WaffleProjectRules, Q = WaffleDesignQueryRecord, U = WaffleUndoStore, J = WaffleJournal;
 G.document = {baseURI: "https://waffle.test/app/index.html"};
 G.Worker = Worker;
 
@@ -141,7 +142,7 @@ const WORKER_HOOKS = `
       return true;
     }
     if (data.type === "__inspect") {
-      const project = globalThis.WaffleUndoStore?.root?.();
+      const project = globalThis.WaffleJournal?.root?.();
       const doc = project?.documents?.find(d => d.kind === "pcb");
       const defs = capturedDefs || new Map((project?.library || []).map(d => [d.id, d]));
       const before = {...stats};
@@ -151,18 +152,18 @@ const WORKER_HOOKS = `
       const keptDigest = digest(doc, defs, kept);
       let coldDigest;
       paused = true;
-      const savedStore = globalThis.WaffleUndoStore, savedSummary = globalThis.WaffleEditSummary;
+      const savedStore = globalThis.WaffleJournal, savedSummary = globalThis.WaffleEditSummary;
       try {
         const coldProject = structuredClone({...project, documents: project.documents.map(d => ({...d, items: d.items.map(i => globalThis.WafflePackedBoard?.plain(i) ?? i)}))});
         const coldDoc = coldProject.documents.find(d => d.kind === "pcb");
         const coldDefs = new Map((coldProject.library || []).map(d => [d.id, d]));
-        globalThis.WaffleUndoStore = undefined;
+        globalThis.WaffleJournal = undefined;
         if (savedSummary) globalThis.WaffleEditSummary = {...savedSummary, cursor: () => null};
         globalThis.WaffleSignals.attach(coldProject);
         const cold = globalThis.WaffleRules.compiled(coldDoc, {defs: coldDefs, project: coldProject});
         coldDigest = digest(coldDoc, coldDefs, cold);
       } finally {
-        globalThis.WaffleUndoStore = savedStore;
+        globalThis.WaffleJournal = savedStore;
         globalThis.WaffleEditSummary = savedSummary;
         paused = false;
       }
@@ -470,6 +471,7 @@ async function testPourWorkerRescope() {
   `;
 
   G.WaffleWorkerPool = {
+    start: file => WaffleWorkerPool.script(file),
     script(name) {
       assert.equal(name, "packages/pcb-pours/live-pour-worker.js");
       const spawned = spawnWorker(bootstrap, {app}, data => {
@@ -489,13 +491,13 @@ async function testPourWorkerRescope() {
     project: () => project, doc: () => board, defs: () => defs, revision: () => revision,
     on(name, fn) { if (name === "change") listeners.add(fn); }, onEdit(f, o) { return this.on("change", f, o); },
     info() {},
-    edit(fn) { U.checkpoint(previous, future, U.mark(project)); fn(); U.record(project); emit(); },
-    derive(fn) { fn(); U.record(project); emit("pours"); }
+    edit(fn) { U.checkpoint(previous, future, U.mark(project)); fn(); J.record(project); emit(); },
+    derive(fn) { fn(); J.record(project); emit("pours"); }
   };
 
   try {
     P.live.setMode("live");
-    P.live.attach(host);
+    WaffleFollowHost.attach(host); P.live.attach(host);
 
     // Warm-up move triggers first snapshot + refill (rescope path on pure move once warmed).
     const trk = board.items.find(i => i.id === "trk-sig");
@@ -565,15 +567,15 @@ async function testDRCWorkerMirror() {
   P.apply(board, defs, {project, reuse: false});
   const H = [], F = [];
   U.reset(); U.mark(project);
-  const edit = fn => { U.checkpoint(H, F, U.mark(project)); fn(); U.record(project); };
+  const edit = fn => { U.checkpoint(H, F, U.mark(project)); fn(); J.record(project); };
 
   const key = v => JSON.stringify(Object.keys(v).sort().filter(k => k !== "detail").map(k => [k, v[k]]));
   const canonList = l => (l || []).filter(v => v.type !== "short").map(key).sort();
 
   async function runCheck(client, operation) {
-    const version = U.documentVersions(board, project, true);
+    const version = J.documentVersions(board, project, true);
     const outer = [version.floor, version.outer, version.project, version.parameters, version.library, version.others].join("/");
-    return client.check(board, defs, project, U, () => true, {
+    return client.check(board, defs, project, J, () => true, {
       operation, version, outer, preferences: {}, checkPours: true, seedOnline: true, budget: 30
     });
   }
@@ -615,7 +617,7 @@ async function testDRCWorkerMirror() {
       await warm.rpc("__statsReset");
       step.run();
       P.apply(board, defs, {project, reuse: true});
-      U.record(project);
+      J.record(project);
       await compareWithCold("drc-worker " + step.name);
       const stats = await warm.rpc("__stats");
       const warmMsgs = wires.filter(w => w.label === "warm").map(w => w.data);
@@ -707,7 +709,7 @@ async function testMirrorLifecycleAndThrowResilience() {
     }
     parentPort.on("message", data => {
       if (data.type === "__inspectMirror") {
-        const U = globalThis.WaffleUndoStore, E = globalThis.WaffleEditSummary;
+        const U = globalThis.WaffleJournal, E = globalThis.WaffleEditSummary;
         const proj = U.root(), b = proj.documents[0], s = proj.documents[1];
         const defs = new Map((proj.library || []).map(d => [d.id, d]));
         const cursor = E.cursor(b, {store: U, project: proj});
@@ -887,7 +889,7 @@ async function testMirrorLifecycleAndThrowResilience() {
         {...structuredClone(wBase), id: "w-ref-u", name: "w-ref-u", priority: 1, scope: WaffleDesignQuery.bind("track where width < U_PCB.MaxW", WaffleDesignQuery.context(p2, b2)).record, min: 0.15, preferred: 0.2, max: 1}
       );
     });
-    U.reset(); U.touch(p2); U.sync(p2);
+    U.reset(); J.touch(p2); J.sync(p2);
     const c0 = R.compiled(b2, {defs: d2, project: p2});
     const origSignals = WaffleSignals, origCC = WaffleComponentClasses;
     let envCalls = 0, ccCalls = 0;
@@ -896,13 +898,13 @@ async function testMirrorLifecycleAndThrowResilience() {
     try {
       const trk = b2.items.find(i => i.id === "trk-sig");
       trk.points = [[5, 7], [20, 7]];
-      U.touch(p2); U.sync(p2);
+      J.touch(p2); J.sync(p2);
       const c1 = R.compiled(b2, {defs: d2, project: p2});
       assert.equal(c1, c0, "non-part edit keeps compiled rules across signal, polarity, and item-scalar scopes");
       assert.deepEqual([envCalls, ccCalls], [0, 0], "compileStands skips signalsOf and classesOf when no part changed");
 
       uPcb.parameters = {...uPcb.parameters, MaxW: "0.25 mm"};
-      U.touch(p2); U.sync(p2);
+      J.touch(p2); J.sync(p2);
       const c2 = R.compiled(b2, {defs: d2, project: p2});
       assert.notEqual(c2, c1, "editing referenced item U_PCB invalidates scalar-reference compile");
     } finally {
@@ -935,11 +937,11 @@ async function testMirrorLifecycleAndThrowResilience() {
     assert.ok(netCalls > 1, "deleting a part refreshes nets");
 
     // edit-summary: stored {rules, compiled} shares one membership table with bare scope(types).
-    U.reset(); U.touch(p2); U.sync(p2);
+    U.reset(); J.touch(p2); J.sync(p2);
     E.reset(b2);
     const cur0 = E.cursor(b2, {project: p2});
     b2.items.find(i => i.id === "trk-pwr").width = 0.31;
-    U.touch(p2); U.sync(p2);
+    J.touch(p2); J.sync(p2);
     const sum = E.of(b2, cur0, {defs: d2, project: p2});
     const stored = R.stored(b2, p2);
     const su0 = E.stats().scopeUpdates;

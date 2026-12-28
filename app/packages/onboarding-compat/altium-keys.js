@@ -208,14 +208,14 @@ globalThis.WaffleAltiumKeys = (() => {
       if (maskCanvas.width !== cv.width || maskCanvas.height !== cv.height) {maskCanvas.width = cv.width; maskCanvas.height = cv.height; maskKey = null;}
       // Rebuilt only when the view, the canvas size, the net's shapes or its pours change.
       const t = ctx.getTransform(), pours = doc.kind === "pcb" ? WaffleCopper.regions(doc) : null;
-      const key = [cv.width, cv.height, t.a, t.b, t.c, t.d, t.e, t.f, paths, pours, pours?.length, net, c.alpha, c.dim, scale, !!globalThis.WafflePCBPours];
+      const key = [cv.width, cv.height, t.a, t.b, t.c, t.d, t.e, t.f, paths, pours, pours?.length, net, c.alpha, c.dim, scale, !!globalThis.WafflePourPaint];
       if (!maskKey || key.some((v, k) => v !== maskKey[k])) {
         const m = maskCanvas.getContext("2d");
         m.setTransform(1, 0, 0, 1, 0, 0); m.globalCompositeOperation = "source-over"; m.clearRect(0, 0, cv.width, cv.height);
         m.globalAlpha = c.alpha; m.fillStyle = c.dim; m.fillRect(0, 0, cv.width, cv.height);
         m.setTransform(t); m.globalAlpha = 1; m.globalCompositeOperation = "destination-out";
         m.fillStyle = "#000"; m.fill(paths.fill); m.lineCap = "round"; m.lineJoin = "round";
-        if (doc.kind === "pcb" && globalThis.WafflePCBPours) for (const r of pours || []) if (r.net === net) try {WafflePCBPours.paint(m, r);} catch {}
+        if (doc.kind === "pcb" && globalThis.WafflePourPaint) for (const r of pours || []) if (r.net === net) try {WafflePourPaint.paint(m, r);} catch {}
         for (const [w, p] of paths.strokes) {m.lineWidth = w + 3 / scale; m.stroke(p);}
         m.globalCompositeOperation = "source-over";
         maskKey = key;

@@ -27,7 +27,7 @@
       return {applied:G.WaffleProposal.applyChecked(p,proposal,{validate:G.Waffle.validate,
         edit:(fn,_,hint,scope) => host.edit(fn,args.label,hint,scope)})};
     };
-    const loading = G.WaffleProposal.ready(proposal);
+    const loading = G.WaffleProposal.ready(proposal, p);
     return loading ? loading.then(apply) : apply();
   }
   function getDocument(host, id) {
@@ -72,7 +72,7 @@
     // MCP keeps asset references in its bound scratch design without transferring original bytes.
     if (context.source === "mcp") return apply();
     if (session?.canEdit?.(doc.id) === false || G.WaffleCollabLock?.guard(doc.id)) return {ids:[]};
-    return Promise.resolve(G.WaffleEditSelection.demand(clip))
+    return Promise.resolve(G.WaffleEditSelection.demand(clip,owner))
       .then(()=>C().prepareAssets(args.entry,clip,{target:host,document:doc,isCurrent})).then(apply);
   }
   function compareModels(before, after, args) {

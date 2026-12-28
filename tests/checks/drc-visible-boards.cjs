@@ -5,12 +5,12 @@ for (const m of ["model","nav-common","spatial","connectivity","rules","drc","dr
   "drc-waivers","undo-store","pcb-appearance","stackup","viastack","board-shape","pcb-pours","polygon-pour","stroke-font","vectorize",
   "pcb-text-rich","pcb-text","pcb-draw","kernel/geometry/mask-openings","kernel/geometry/resolved-geometry-curves","kernel/geometry/geometry-material","kernel/geometry/resolved-geometry"])
   require(require("../support/app-source-paths.cjs").appFile(m+".js"));
-const V = globalThis.WaffleDRCView, U = globalThis.WaffleUndoStore, rules = globalThis.WaffleRules;
+const V = globalThis.WaffleDRCView, U = globalThis.WaffleUndoStore, J = globalThis.WaffleJournal, rules = globalThis.WaffleRules;
 // The findings the view gave a Problems row.
 let rowsMade = 0;
 {const K = globalThis.WaffleDRCFindings; globalThis.WaffleDRCFindings = {...K, fromDRC(...args) {rowsMade++; return K.fromDRC(...args);}};}
 const setTimer = globalThis.setTimeout, clearTimer = globalThis.clearTimeout;
-const timers = new Map(), jobs = new Map(), events = new Map(), repaints = [], camera={cx:0,cy:0,scale:12};
+const timers = new Map(), events = new Map(), repaints = [], camera={cx:0,cy:0,scale:12};
 const material=WaffleGeometryMaterial, certs=WaffleDRCCerts;
 let resolutions=0, certificateEdits=0;
 globalThis.WaffleGeometryMaterial={...material,collect(ctx){resolutions++;return material.collect(ctx);}};
@@ -21,7 +21,7 @@ globalThis.WaffleDRCCerts={...certs,*building(...args){
 let serial = 0, visible = true, visibleChanged;
 globalThis.setTimeout = (fn, delay) => {const id = ++serial; timers.set(id, {fn, delay}); return id;};
 globalThis.clearTimeout = id => timers.delete(id);
-globalThis.WafflePower = {visible:() => visible, onChange:fn => {visibleChanged = fn;}};
+globalThis.WafflePower = {visible:() => visible, efficient:() => false, onChange:fn => {visibleChanged = fn;}};
 const board = id => ({kind:"pcb", id, name:id, outline:[[-15,-15],[15,-15],[15,15],[-15,15]], items:[
   {kind:"part", id:"p", def:"pkg", ref:"U1", x:0, y:0, angle:0, layer:"Top", pinNets:{"1":"A"}},
   {kind:"track", id:"t", net:"B", width:.2, layer:"Top", points:[[.4,-.25],[.4,.25]]}
@@ -37,33 +37,30 @@ const defs = () => new Map(project.library.map(def => [def.id, def]));
 const host = {project:() => project, doc:() => panes[0], panes:() => panes.map(d => ({docId:d.id})),
   docById:id => project.documents.find(d => d.id === id), defs, invalidate() {}, invalidateDocument(id) {repaints.push(id);}, registerAction() {}, addRenderer() {},
   view:()=>({camera:()=>camera}), boardGeometry:root=>WaffleResolvedGeometry.read({kind:"editor",project,root}),
-  // Every listener hears an event, as on the editor host (the check scheduler and the DRC view both listen).
-  on(name, fn) {const prev = events.get(name); events.set(name, prev ? (...a) => {prev(...a); fn(...a);} : fn);},
-  stageEdit(phase, key, fn) {
-    const job = {phase, key, fn}; jobs.set(key, job);
-    return {cancel() {if (jobs.get(key) === job) jobs.delete(key);}};
-  }};
+  // Every listener hears an event, as on the editor host (WaffleFollow's driver and the DRC view both listen).
+  on(name, fn) {const prev = events.get(name); events.set(name, prev ? (...a) => {prev(...a); fn(...a);} : fn);}};
+const page = require("../support/follow.cjs").page(), {jobs} = page;
 const types = V.online().types(), signature = list => list.map(v => JSON.stringify(v)).sort();
 const batch = d => WaffleDRCWaivers.split(d,rules.drc(d,defs(),rules.stored(d,project)||rules.defaults(),{types,limit:5000,project}).violations).active;
 const same = d => assert.deepEqual(signature(V.violations(d.id)), signature(batch(d)), d.id + " matches an independent full check");
-const edit = fn => {fn(); U.touch(project); U.sync(project); events.get("change")();};
-function debounce() {
-  for (const [id, t] of [...timers]) if (t.delay === 150) {timers.delete(id); t.fn();}
+const edit = fn => {fn(); J.touch(project); J.sync(project); events.get("change")();};
+function debounce() { // (0: the plan of another project's work)
+  for (const [id, t] of [...timers]) if (t.delay === 150 || t.delay === 0) {timers.delete(id); t.fn();}
 }
 function finish() {
   debounce();
-  const keys = [...jobs.keys()];
-  for (const job of [...jobs.values()]) {jobs.delete(job.key); job.fn(() => true, {timeRemaining:() => 100});}
+  const keys = jobs.keys();
+  page.settle();
   return keys;
 }
 try {
-  U.reset(); U.touch(project); U.sync(project); V.attach(host);
+  U.reset(); J.touch(project); J.sync(project); WaffleFollowHost.attach(host); V.attach(host);
   assert.deepEqual(finish(), ["online-drc:a", "online-drc:b"]);
   assert.deepEqual(repaints.splice(0), ["a", "b"], "publishing markers repaints the corresponding boards only");
   same(first); same(second);
   assert.ok(V.violations(first.id).some(v => v.type === "clearance"));
   assert.deepEqual(V.violations(hidden.id), []);
-  assert.ok(resolutions>0,"the scheduler seeded its index from resolved physical owners");
+  assert.ok(resolutions>0,"the check seeded its index from resolved physical owners");
   {
     // A shown board keeps its findings, marked pending, until its check publishes. If the board
     // leaves the view first, no check comes and the findings are withdrawn.
@@ -87,8 +84,7 @@ try {
   finish(); same(first); assert.deepEqual(clearance(first),[]);
   const history=[], future=[], cursor=()=>U.mark(project,{current:first.id});
   const moving=first.items[1], before=cursor();
-  const scheduler=WaffleChecks.scheduler;
-  scheduler.queue("drc-certs",first,"idle");
+  WaffleFollow.queue("drc-certs",first,"idle");
   for(let i=0;jobs.size&&i<30;i++)finish();
   edit(()=>{moving.points=[[8.4,-.25],[8.4,.25]];moving.layer="Bottom";});
   U.checkpoint(history,future,before,"Move to Bottom");
@@ -133,12 +129,11 @@ try {
 
   edit(() => {first.items[1].points = [[8.4,-.25],[8.4,.25]];});
   debounce();
-  const stale = jobs.get("online-drc:a"); assert.ok(stale); assert.equal(jobs.size, 1);
+  assert.deepEqual(jobs.keys(), ["online-drc:a"]);
   edit(() => {first.items[1].points = [[6,-.25],[6,.25]];});
-  const prior = V.violations(first.id);
-  stale.fn(() => true, {timeRemaining:() => 100});
-  assert.equal(prior, V.violations(first.id), "superseded work cannot publish");
+  const checks = WaffleFollow.stats().runs;
   assert.deepEqual(finish(), ["online-drc:a"]); same(first);
+  assert.equal(WaffleFollow.stats().runs, checks + 1, "superseded work never runs");
 
   const original=host.boardGeometry(first).revision;
   for(let i=0;i<32;i++){
@@ -158,7 +153,7 @@ try {
   edit(() => {project.library[0].footprint.pads[0].x = 0;}); assert.deepEqual(finish(), []);
   panes = [sheet, second]; events.get("panes")();
   assert.deepEqual(finish(), ["online-drc:b"]); same(second);
-  project = JSON.parse(JSON.stringify(project)); U.touch(project); U.sync(project);
+  project = JSON.parse(JSON.stringify(project)); J.touch(project); J.sync(project);
   panes = [project.documents[0], project.documents[3]];
   events.get("document")(); assert.deepEqual(V.violations(first.id), []);
   assert.deepEqual(finish(), ["online-drc:hidden"]); same(panes[1]);
@@ -167,7 +162,7 @@ try {
   const pad = (id, x, net) => ({id, kind:"pad", number:"1", x, y:0, w:1, h:1, shape:"round", layer:"Top", net});
   const moved = Array.from({length:600}, (_, k) => pad("p" + k, k * 10, "A"));
   dense.items = [...moved, pad("begin", .9, "B"), pad("end", 5990.9, "B")];
-  U.touch(project); U.sync(project); V.check();
+  J.touch(project); J.sync(project); V.check();
   const count = () => V.violations(dense.id).filter(v => v.type === "clearance").length;
   assert.equal(count(), 2);
   rowsMade = 0;
@@ -175,7 +170,7 @@ try {
   assert.equal(rowsMade, 0, "findings that are only counted have no row");
   const published = WaffleChecks.violations({scope:dense.id, source:"drc"}).length;
   for (const item of moved) item.y = 4;
-  U.touch(project); U.sync(project);
+  J.touch(project); J.sync(project);
   const partial = V.check({timeRemaining:() => 0}, dense);
   assert.equal(partial.mode, "partial"); assert.equal(partial.violations.filter(v => v.type === "clearance").length, 1);
   V.refresh();
@@ -230,9 +225,9 @@ try {
   const inspect = WaffleConnectivity.inspect, savedW = WaffleDRCWaivers, savedP = WaffleDRCPours;
   WaffleConnectivity.inspect = () => { inspects++; return {shorts:[], airwires:[], ties:[]}; };
   // The manufacturing check reads poured copper as Manual DRC does.
-  WaffleDRCPours = {...savedP, verify(doc, lib, set, options) {
+  WaffleDRCPours = {...savedP, steps(doc, lib, set, options) {
     passed = options; limits.push(options.limit); assert.equal(options.checkMode, "all");
-    return savedP.verify(doc, lib, set, options);
+    return savedP.steps(doc, lib, set, options);
   }};
   try {
     const host = {connections:null};

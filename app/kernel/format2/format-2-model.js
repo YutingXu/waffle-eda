@@ -654,6 +654,7 @@ globalThis.WaffleFormat2Model = (() => {
     if (data.pcbDrawing) {
       delete data.pcbDrawing.pourSignatureVersion;
       delete data.pcbDrawing.pourSignatures;
+      delete data.pcbDrawing.pourBoardSignatures;
     }
     return data;
   }
@@ -892,7 +893,7 @@ globalThis.WaffleFormat2Model = (() => {
         if (changed !== absent) header.sheet = changed; else delete header.sheet;
       }
       const metadata = metadataEdits(base, doc, settingsBefore);
-      if (unverified.size || acceptedBases) {
+      if (unverified.size) {
         const written = new Set(rows.map(row => row.id));
         for (const id of unverified) {
           if (written.has(id) || removed.has(id)) continue;
@@ -902,15 +903,19 @@ globalThis.WaffleFormat2Model = (() => {
           delete row.copperBasis;
           rows.push(row);
         }
-        for (const [id,basis] of acceptedBases || []) {
-          if (written.has(id) || removed.has(id) || unverified.has(id)) continue;
-          const old = base.get(id);
-          if (old?.kind !== "polygon" || base.isOpaque(id) || sameNativeValue(old.copperBasis,basis)) continue;
-          rows.push({...old,copperBasis:basis});
-        }
       }
       rows.push(...metadata.rows);
       remove = [...remove, ...metadata.removed];
+    }
+    if (acceptedBases) {
+      const written = new Set(rows.map(row => row.id));
+      unverified ??= savedUnverified();
+      for (const [id,basis] of acceptedBases) {
+        if (written.has(id) || removed.has(id) || unverified.has(id)) continue;
+        const old = base.get(id);
+        if (old?.kind !== "polygon" || base.isOpaque(id) || sameNativeValue(old.copperBasis,basis)) continue;
+        rows.push({...old,copperBasis:basis});
+      }
     }
     if (count !== undefined && !!base.header.requires?.includes(F.tableFeature) !== (count > 0))
       return {put:rows,remove,header:F.withTable(header || base.header,count > 0),featureChange:F.tableFeature};
@@ -1846,12 +1851,13 @@ globalThis.WaffleFormat2Model = (() => {
     return result;
   }
   function copperEngine() {
-    if (!G.WafflePolygonPour && typeof importScripts === "function") {
+    if (!G.WaffleCopper.provider() && typeof importScripts === "function") {
       if (!G.WaffleTranslatorWorkerModules) importScripts("../../translator-worker-modules.js");
       importScripts(...G.WaffleTranslatorWorkerModules["polygon-pour"].map(path => "../../" + path));
     }
-    if (!G.WafflePolygonPour) fail("Load the copper geometry verifier before saving a filled polygon.");
-    return G.WafflePolygonPour;
+    const provider = G.WaffleCopper.provider();
+    if (!provider) fail("Load the copper geometry verifier before saving a filled polygon.");
+    return provider;
   }
   // The owner of the board stamp (pcb-pours.js), which the engine loads. A page that shows stored copper has it.
   function boardStamp() {
@@ -1859,10 +1865,11 @@ globalThis.WaffleFormat2Model = (() => {
     return G.WafflePCBPours;
   }
   function adoptSourceCopper(project) {
-    if (project.documents.some(d => d.pcbDrawing?.sourceFill === true)) copperEngine().adoptSourceCopper(project);
+    if (project.documents.some(d => d.pcbDrawing?.sourceFill === true)) copperEngine().adoptSource(project);
   }
   // negation: the editor's Single "\" negation preference, where this is a worker.
   function currentCertifiedPours(project, negation) {
+    project.documents = project.documents.map(doc => G.WaffleCopper.asSaved(doc, project));
     // Only a verified import or a committed fill supplies a current input stamp. An
     // ordinary save after moving a track must preserve the old basis, even if stale.
     const current = new Map();
@@ -1878,7 +1885,7 @@ globalThis.WaffleFormat2Model = (() => {
     const engine = boards.length ? copperEngine() : null;
     engine?.letterText(negation);
     for (const board of boards) {
-      const verified = new Set(engine.inspectCopper(board, defs, {project}).verified);
+      const verified = new Set(engine.inspect(board, defs, {project}).verified);
       const owners = new Set(board.pcbDrawing.pours?.map(r => r.polygon));
       for (const item of board.items) if (item.sourcePour != null) owners.add(item.sourcePour);
       const ids = board.items.filter(p => p.kind === "polygon" && verified.has(p.id) &&
@@ -1930,8 +1937,9 @@ globalThis.WaffleFormat2Model = (() => {
       if (!ids.length) continue;
       // Physical source dimensions can fall between native nanometres. Establish the
       // retained contour against the same canonical values a fresh reader will see.
-      const inputs = engine.polygonSignatures(board, nativeDefs, {project:native});
-      const bases = engine.copperBases(board, inputs, ids), put = [];
+      const inputs = engine.signatures(board, nativeDefs, {project:native});
+      const boardInputs = native.rules != null && board.rules == null ? engine.signatures(board, nativeDefs, {boardOnly:true}) : null;
+      const bases = engine.savedBases(board, inputs, ids, boardInputs), put = [];
       for (const [id, basis] of bases) {
         const row = member.value ? member.polygons.get(id) : member.file.get(id);
         if (row?.kind === "polygon") put.push({...row, copperBasis:basis});
@@ -1992,9 +2000,9 @@ globalThis.WaffleFormat2Model = (() => {
       }
       const quantised = asRead(doc, back);
       quantised.items = live;
-      if (!quantised.pcbDrawing?.pourSignatures) return quantised;
+      if (!quantised.pcbDrawing?.pourSignatures && !quantised.pcbDrawing?.pourBoardSignatures) return quantised;
       // The file keeps no live signatures: a verified pour is known by its copper basis.
-      const {pourSignatures, pourSignatureVersion, ...drawing} = quantised.pcbDrawing;
+      const {pourSignatures, pourBoardSignatures, pourSignatureVersion, ...drawing} = quantised.pcbDrawing;
       return {...quantised, pcbDrawing: drawing};
     });
     project.library = project.library.map(definition => asRead(definition, library.get(definition.id)));

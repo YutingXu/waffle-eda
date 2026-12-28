@@ -4,11 +4,18 @@ if (typeof require === "function") {
   if (!globalThis.WaffleSpatial) require("../../kernel/model/spatial.js");
   if (!globalThis.WaffleSignals) require("../../kernel/model/signals.js");
   if (!globalThis.WaffleNetTies) require("../../kernel/model/net-ties.js");
-  if (!globalThis.WafflePCBPours) require("../pcb-pours/pcb-pours.js");
+  if (!globalThis.WafflePCBPours) require("../../kernel/geometry/pcb-pours.js");
   if (!globalThis.WaffleViaStack) require("../pcb-stackup/viastack.js");
   if (!globalThis.WaffleRooms) require("../pcb-editing/rooms.js");
   if (!globalThis.WaffleComponentClasses) require("../pcb-editing/component-classes.js");
   if (!globalThis.WafflePCBDraw) require("../pcb-editing/pcb-draw.js");
+  if (!globalThis.WaffleVectorize) require("../../shared/geometry-graphics/vectorize.js");
+  if (!globalThis.WaffleNoteFields) require("../../kernel/records/note-fields.js");
+  if (!globalThis.WaffleCalculationIntent) require("../calculations/calculation-intent.js");
+  if (!globalThis.WaffleCalculationCore) require("../calculations/calculation-core.js");
+  if (!globalThis.WaffleQueryFields) require("../query/query-fields.js");
+  if (!globalThis.WafflePCBText) require("../pcb-editing/pcb-text.js");
+  if (!globalThis.WafflePCBTextRich) require("../pcb-editing/pcb-text-rich.js");
   if (!globalThis.WaffleSchAppearance) require("../schematic-authoring/sch-appearance.js");
   if (!globalThis.WaffleRules) require("./rules.js");
   if (!globalThis.WaffleProjectRules) require("../../kernel/records/project-rules.js");
@@ -33,8 +40,8 @@ if (typeof require === "function") {
 //   - Clearance ("pourClearance"): copper of another net closer to a region than the rule asks, or in it, another region
 //     included; a polygon whose own clearance is below the rule (the pour engine keeps the polygon's own, so its fill is
 //     then wrong wherever it is tight); a drilled object's barrel closer than the rule's hole cell (Poly-Hole), where one
-//     is authored; a drill the pour clears as a hole (unplated, or with no land) closer than the rule's Poly-Hole gap,
-//     from poured copper of any net but a plated hole's own. An internal plane (powerPlane) holds a drilled object of
+//     is authored; a drill the pour clears as a hole (unplated, with no land, or a back-drill) closer than the rule's
+//     Poly-Hole gap, from poured copper of any net but a plated hole's own. An internal plane (powerPlane) holds a drilled object of
 //     another net to its own clearance (the source's Plane Clearance) from the barrel, and the copper filled before it
 //     to the same, not to the rule;
 //   - Clearance ("clearance"): poured copper in a keep-out for copper on its layer;
@@ -42,7 +49,7 @@ if (typeof require === "function") {
 //     through a region (what the board's objects join without one is connectivity's to report);
 //   - Board Outline Clearance ("boardOutlineClearance"): a region nearer to the outline or a board cutout than the rule
 //     asks, or off the board. An internal plane that has an edge distance of its own is held to that.
-// It runs lazily in idle slices after a refill (drc-view.js, the check scheduler, through a session) and
+// It runs lazily in idle slices after a refill (drc-view.js, through a session) and
 // always in full before outputs (fab-outputs.js), which report what it finds. What it needs loaded is NEEDS: it throws
 // without one of them, and each loader names them (app/lazy.js WaffleRules, diff-worker.js and, for the MCP server and
 // the workers that scripts/bundle-worker.py lists, mcp/board_runner.py "drc-pours"; tests/checks/drc-hosts.cjs compares them).
@@ -53,7 +60,7 @@ globalThis.WaffleDRCPours = (() => {
   // holds the Single "\" negation preference, by which the rules engine letters copper text in the same whole check.
   const NEEDS = Object.freeze(["Waffle", "WaffleLayers", "WafflePackedBoard", "WaffleBase64", "WaffleCopper", "WaffleGeometry", "WaffleGeometryCurves", "WaffleSpatial", "WaffleBoardShape",
     "WaffleSignals", "WaffleNetTies", "WafflePCBPours", "WaffleStackup", "WaffleViaStack", "WaffleRooms", "WaffleComponentClasses", "WafflePCBAppearance", "WaffleResolvedLand", "WaffleLandContours",
-    "WafflePCBDraw", "WaffleSchAppearance", "WaffleDesignQueryRecord", "WaffleRules", "WaffleProjectRules"]);
+    "WafflePCBDraw", "WaffleStrokeFont", "WaffleVectorize", "WaffleNoteFields", "WaffleCalculationIntent", "WaffleCalculationCore", "WaffleQueryFields", "WafflePCBText", "WafflePCBTextRich", "WaffleSchAppearance", "WaffleDesignQueryRecord", "WaffleRules", "WaffleProjectRules"]);
   function loaded() {
     const absent = NEEDS.filter(name => !G[name]);
     if (absent.length) throw Error("Poured copper cannot be checked: " + absent.join(", ") + (absent.length > 1 ? " are" : " is") + " not loaded.");
@@ -412,34 +419,37 @@ globalThis.WaffleDRCPours = (() => {
   }
 
   // What a pour clears (rules.js extract): copper of every net, and the drills it clears as holes (an
-  // unplated hole, or one that may have no land on a layer to carry it), each after its object's copper, in board order.
-  // A hole has the spans of its lands wider than the drill (LANDS), whose own finding covers it. A via's other lands, which
-  // extract keeps, are covered by the hole's and have null.
-  const LANDS = new WeakMap();
-  function ordered(K, copper, all) {
-    if (!all.length) return copper;
+  // unplated hole, one that may have no land on a layer to carry it, or a back-drill), each after its object's copper, in
+  // board order.
+  // A hole has the spans of its object's copper (LANDS: its lands, and its wall where it has none), whose own finding
+  // covers it; BORED marks unplated holes that extend past a land on a layer so the hole is still checked there.
+  const LANDS = new WeakMap(), BORED = new WeakMap();
+  function ordered(copper, all, bores) {
+    if (!all.length && !bores.length) return copper;
     const out = [], holes = all.filter(h => !(h.ring > 0) || h.what === "Pad" && (h.item.stackMode || WaffleLayers.index(h.item.layer) >= 0)), lands = new Map();
     for (const h of holes) { const l = []; LANDS.set(h, l); lands.set(h.obj, l); }
-    for (const f of copper) {
-      const l = lands.get(f.obj); if (!l) continue;
-      if (f.kind === "via" && !f.wall && Math.min(f.box[2] - f.box[0], f.box[3] - f.box[1]) <= 2 * f.bore + K.EPS) LANDS.set(f, null); else l.push(f.span);
+    for (const f of copper) if (f.kind === "pad" || f.kind === "via") lands.get(f.obj)?.push(f.span);
+    const drilled = [];
+    for (const b of bores) {
+      if (b.backdrill) { LANDS.set(b, []); lands.get(b.obj)?.push(b.span); drilled.push(b); }
+      else { const h = holes.find(q => q.obj === b.obj); if (h) { let l = BORED.get(h); if (!l) BORED.set(h, l = []); l.push(b.span); } }
     }
+    if (drilled.length) { holes.push(...drilled); holes.sort((a, b) => a.obj - b.obj); }
     let k = 0;
     for (const f of copper) { while (k < holes.length && holes[k].obj < f.obj) out.push(holes[k++]); out.push(f); }
     while (k < holes.length) out.push(holes[k++]);
     return out;
   }
-  function cleared(K, doc, defs, items) {
-    const g = K.extract(doc, defs, {planeHoles: true, copperOnly: true, ...(items && {items})});
-    return ordered(K, g.copper, g.holes);
+  function cleared(K, doc, defs, items, project) {
+    const g = K.extract(doc, defs, {planeHoles: true, silk: false, lists: false, project, ...(items && {items})});
+    return ordered(g.copper, g.holes, g.bores);
   }
-  // One item's, from a thread's feature table (WaffleRules.kit.featureTable), its copper text left out (this
-  // check does not measure poured copper against it); kept as long as the table's entry.
+  // One item's, from a thread's feature table (WaffleRules.kit.featureTable); kept as long as the table's entry.
   const CLEARED = new WeakMap();
-  function clearedOf(K, doc, defs, item, features, project) {
+  function clearedOf(doc, defs, item, features, project) {
     const e = features.of(doc, defs, item, project);
     let list = CLEARED.get(e);
-    if (!list) CLEARED.set(e, list = ordered(K, e.copper.some(f => f.kind === "text") ? e.copper.filter(f => f.kind !== "text") : e.copper, e.holes));
+    if (!list) CLEARED.set(e, list = ordered(e.copper, e.holes, e.bores));
     return list;
   }
 
@@ -483,13 +493,13 @@ globalThis.WaffleDRCPours = (() => {
       while (byItem.has(key)) { key += "\u0000"; byItem.repeats = true; }
       byItem.set(key, F.map((f, seq) => {
         if (f.obj !== obj) { obj = f.obj; rank++; }
-        return {id, ref: key + "#" + rank, seq, f, net: f.ck === "hole" && f.plated === false ? null : f.net, span: f.span, box: f.box, ...(f.plated === false && {unplated: true})};
+        return {id, ref: key + "#" + rank, seq, f, net: f.ck === "hole" && f.plated === false ? null : f.net, span: f.span, box: f.box, ...(f.plated === false && {unplated: true}), ...(f.kind === "text" && {text: true})};
       }));
     };
     if (on.clearance || on.short) {
-      if (features) for (const item of items || doc.items) { const F = clearedOf(K, doc, defs, item, features, project); if (F.length) add(item.id, F); }
+      if (features) for (const item of items || doc.items) { const F = clearedOf(doc, defs, item, features, project); if (F.length) add(item.id, F); }
       else {
-        const F = cleared(K, doc, defs, items);
+        const F = cleared(K, doc, defs, items, project);
         for (let from = 0, to = 0; from < F.length; from = to) {
           while (to < F.length && F[to].id === F[from].id) to++;
           add(F[from].id, F.slice(from, to));
@@ -526,11 +536,50 @@ globalThis.WaffleDRCPours = (() => {
   const keyOf = ({region: r, rec, v}) => (rec.other ? [whose(r), whose(rec.other)].sort().join("|") : whose(r) + "|" + (rec.edge ? EDGE : rec.ref)) + (v?.what === "Hole clearance" ? "|hole" : "");
   const tooNear = (K, C, r, rule, other, title, what, g, need, more) => g.d + K.EPS >= C.least(need) ? null : {type: TYPE, typeTitle: TITLE, ruleId: rule.id, ruleName: rule.name,
     ...G.Waffle.about({id: r.polygon}, other, what === "Hole clearance" ? "hole" : ""), title, what, actual: g.d, required: need, limit: "min", at: g.at, otherAt: g.at, net: r.net, ...more};
-  // The gap a rule asks of a region from an object. A hole with no land on the layer (landless), or its wall where its board
-  // region lacks the layer (rules.js extract), keeps the gap the pour engine gives it (landlessGap), a footprint's via that
-  // of a via.
-  const pourGap = (K, C, rule, r, f, landless, row = f.row || f.item) =>
-    (landless || f.wall) && WaffleLayers.holeOn(row, f.parent, r.layer, null) ? K.landlessGap(rule, C, row) : K.clearanceGap(rule, "poly", f.ck);
+  // The gap a rule asks of a region from an object, as the pour engine keeps it: from the wall of a plated hole that no land
+  // covers the gap for such a wall (rules.js wallGap).
+  const wallNeed = (K, rule, f) => K.wallGap(rule, {kind: K.clearanceSubject(f).kind});
+  const pourGap = (K, rule, f) => f.wall ? wallNeed(K, rule, f) : K.clearanceGap(rule, "poly", f.ck);
+  // The gap from the barrel of a drilled object beside that from its land, as the pour engine cuts it: the rule's hole cell
+  // (Poly-Hole), where it has one and that reaches past the land; the wall's where a part of it is past the land (exposed in
+  // rules.js, the last piece).
+  const barrelNeed = (K, rule, f) => f.exposed ? wallNeed(K, rule, f) : f.planeHole ? K.clearanceLimit(rule, "poly", "hole") ?? 0 : 0;
+  // The gap of an internal plane from a drill through it: its own clearance (Altium's Plane Clearance, imported as the
+  // polygon's), else the rule's from a hole; a clearance that is only a minimum raises that, but for a rule that replaces
+  // others (polygon-pour.js clearanceFor).
+  function planeNeed(K, rule, {clearance, clearanceMode}) {
+    const own = Number.isFinite(clearance) && clearance >= 0 ? clearance : null, least = clearanceMode === "minimum";
+    if (own != null && !least) return own;
+    const gap = K.clearanceGap(rule, "poly", "hole");
+    return least && !rule.replaces ? Math.max(gap, own ?? 0) : gap;
+  }
+  // Whether the board region of a drilled object lacks the layer (rules.js extract).
+  const absent = (f, layer) => f.here?.includes(WaffleLayers.keyed(layer)) === false;
+  // The layers a rule by layer finds the hole or wall of an object on, as the pour does (spanOf in polygon-pour.js): idx alone
+  // where the hole has a land there (landed) of one apart from the others, or the wall of a plated one is there and the
+  // region lacks the layer; else every layer it is drilled through.
+  function spanAt(K, s, f, idx, landed) {
+    const own = K.layerSpan(s.item, f.parent), apart = own?.[0] === own?.[1] || WaffleLayers.landsApart(s.item, f.here ?? null);
+    return landed && apart ? [idx, idx] : WaffleLayers.holeSpan(s.item, f.parent) ?? f.span;
+  }
+  // The drill of an object as a rule's scopes are asked about it by the pour: at its own middle, whichever land or wall was met.
+  function barrelOf(K, f, idx, landed) {
+    const s = K.clearanceSubject(f), {at, core, radius, box} = f.planeHole;
+    return {...s, ck: "hole", at, layer: s.item?.layer || null, span: spanAt(K, s, f, idx, landed), pieces: undefined, core, radius, box};
+  }
+  // A land without the part of the wall past it (exposed in rules.js, the last piece), which has a gap of its own.
+  function landOnly(f) {
+    const pieces = f.pieces.slice(0, -1), box = f.box.map((_, k) => Math[k < 2 ? "min" : "max"](...pieces.map(q => q.box[k])));
+    return {...f, pieces, box};
+  }
+  // The object as the pour asks about it: the hole that a back-drill left of a plated one (the copper of its net is gone
+  // there) as one of no net, but where the region lacks the layer; a land of a drilled pad as on its pad's layer, by name.
+  function askedAs(K, f, idx, layer, landed, net) {
+    const s = K.clearanceSubject(f);
+    if (f.ck !== "hole") return f.kind === "pad" && f.item.drill > 0 ? {...s, layer: s.item.layer || null} : f;
+    const plated = f.plated !== false || f.backdrill, lacks = plated && absent(f, layer), span = spanAt(K, s, f, idx, landed || lacks);
+    return !plated || lacks && (!f.backdrill || f.net !== net) ? {...s, span} : {...s, net: "", span};
+  }
   // A polygon's own clearance below the rule: its fill keeps less than the rule asks everywhere it is tight.
   function ownClearances(K, C, polygons) {
     const out = [];
@@ -585,28 +634,30 @@ globalThis.WaffleDRCPours = (() => {
   // (links) that still holds. Gives {runOf: a contact's run, links: by object, {id, box, meets: what it touches}}.
   function tracer(K, doc, defs, ties) {
     const near = b => [b[0] - 2 * CONTACT, b[1] - 2 * CONTACT, b[2] + 2 * CONTACT, b[3] + 2 * CONTACT], within = (l, {span}) => l >= span[0] && l <= span[1];
-    const isCopper = rec => !rec.edge && !rec.f.keepout && rec.f.ck !== "hole", nodeOf = (rec, idx) => rec.unplated ? rec.ref + "@" + idx : rec.ref;
+    // Text letters share one ref for clearance deduplication, but each stroke or glyph conducts only where it touches another.
+    const isCopper = rec => !rec.edge && !rec.f.keepout && rec.f.ck !== "hole";
+    const nodeOf = (rec, idx) => rec.unplated ? rec.ref + "@" + idx : rec.text ? rec.ref + "#" + rec.seq : rec.ref;
     const nodeAt = ({region, rec}) => nodeOf(rec, K.copperIndex(region.layer));
     let layers = null;
-    function meeting(ref, idx, source) {
+    function meeting(ref, idx, seq, source) {
       layers ??= G.WaffleStackup.copperLayers(doc, defs).map(K.copperIndex);
-      const own = source.of(ref).filter(rec => isCopper(rec) && (!rec.unplated || within(idx, rec))), meets = new Map();
+      const own = source.of(ref).filter(rec => isCopper(rec) && (!rec.unplated || within(idx, rec)) && (seq == null || rec.seq === seq)), meets = new Map();
       for (const a of own) for (const b of source.near(near(a.box))) {
-        if (b.ref === ref || !isCopper(b) || ties && ties.skip(a.f, b.f)) continue;
+        if (b.ref === ref && (seq == null || b.seq === seq) || !isCopper(b) || ties && ties.skip(a.f, b.f)) continue;
         const on = layers.filter(l => within(l, a) && within(l, b) && (!a.unplated || l === idx));
         if (!on.length || K.pieceGap(a.f, b.f, 2 * CONTACT).d > CONTACT) continue;
-        for (const l of b.net || !b.unplated ? [on[0]] : on) meets.set(nodeOf(b, l), {node: nodeOf(b, l), ref: b.ref, idx: l, id: b.id, net: b.net, label: b.f.label});
+        for (const l of b.net || !b.unplated ? [on[0]] : on) meets.set(nodeOf(b, l), {node: nodeOf(b, l), ref: b.ref, idx: l, seq: b.text ? b.seq : null, id: b.id, net: b.net, label: b.f.label});
       }
-      return {id: own[0]?.id, box: near(around(own)), meets: [...meets.values()].sort((a, b) => a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : a.idx - b.idx)};
+      return {id: own[0]?.id, box: near(around(own)), meets: [...meets.values()].sort((a, b) => a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : (a.seq ?? -1) - (b.seq ?? -1) || a.idx - b.idx)};
     }
     return function* (touches, source, kept = new Map()) {
       const runs = new Map(), links = new Map();
       let work = 0;
       for (const e of touches) if (!runs.has(nodeAt(e))) {
-        const run = {nets: new Map()}, queue = [{node: nodeAt(e), ref: e.rec.ref, idx: K.copperIndex(e.region.layer)}];
+        const run = {nets: new Map()}, queue = [{node: nodeAt(e), ref: e.rec.ref, idx: K.copperIndex(e.region.layer), seq: e.rec.text ? e.rec.seq : null}];
         runs.set(queue[0].node, run);
-        for (const {node, ref, idx} of queue) {
-          const link = kept.get(node) || meeting(ref, idx, source);
+        for (const {node, ref, idx, seq} of queue) {
+          const link = kept.get(node) || meeting(ref, idx, seq, source);
           links.set(node, link);
           for (const m of link.meets) {
             if (m.net) { if (!run.nets.has(m.net)) run.nets.set(m.net, {id: m.id, label: m.label, loose: NONE}); }
@@ -684,6 +735,7 @@ globalThis.WaffleDRCPours = (() => {
     const own = [...polygons.values()].filter(p => p.powerPlane).flatMap(p => [on.clearance && p.clearance, edges && p.boardClearance]).filter(Number.isFinite);
     const {reach, cell, gcell} = distances(K, [...on.clearance ? rules("clearance").map(r => [r, K.clearanceMax(r)]) : [], ...edges ? rules("boardOutlineClearance").map(r => [r, r.gap]) : []], own);
     const grown = (b, d = reach) => [b[0] - d, b[1] - d, b[2] + d, b[3] + d];
+    const scoped = rules("clearance").some(r => !K.allScope(r.scope) || !K.allScope(r.scope2));
     const ties = G.WaffleNetTies.drcTies(doc, defs), places = new Map(regions.map((r, k) => [r, k]));
     const {pourOf, planeOf, planeGap, label, about} = naming(K, polygons);
     const edgeRecords = (edges?.features || []).map((f, k) => ({id: null, ref: EDGE + "#" + k, seq: k, f, edge: true, net: null, span: [0, 127], box: f.box}));
@@ -698,31 +750,30 @@ globalThis.WaffleDRCPours = (() => {
     // copper of another net. A hole's violation (what "Hole clearance") is kept apart from its land's (keyOf()).
     function against(r, idx, rings, rec, found) {
       const {f} = rec, b = r.bounds, net = r.net || "", hole = f.ck === "hole", pour = pourOf(r);
-      if (idx < f.span[0] || idx > f.span[1] || ties && ties.skip(pour, f)) return false;
-      // (a hole of another net with a land on this layer: the land's finding covers it)
-      const land = hole && LANDS.get(f).find(s => s[0] <= idx && idx <= s[1]), landless = hole && !land;
-      if (hole && !landless && f.net !== net) return false;
+      if (idx < f.span[0] || idx > f.span[1] || ties && !f.backdrill && ties.skip(pour, f)) return false;
+      // (landed: here, or drawn here where the region lacks the layer. The land's finding covers a hole of another net unless it extends past the land.)
+      const landed = hole ? LANDS.get(f).some(s => s[0] <= idx && idx <= s[1]) : !f.wall || absent(f, r.layer);
+      if (hole && landed && !f.backdrill && !BORED.get(f)?.some(s => s[0] <= idx && idx <= s[1]) && f.net !== net) return false;
       if (f.box[0] > b[2] + reach || f.box[2] < b[0] - reach || f.box[1] > b[3] + reach || f.box[3] < b[1] - reach) return false;
-      const rule = on.clearance && rec.net !== net && LANDS.get(f) !== null ? C.clearanceRule(pour, land ? {...f, span: land} : f) : null, touches = on.short && !hole;
-      if (!rule && !touches) return false;
-      // A drilled object passing through an internal plane has no land there: the plane keeps its own
-      // clearance (Altium's Plane Clearance, imported as the polygon's clearance) from the barrel, as the
-      // pour engine cuts it. The Clearance rule's polygon cells govern positive pours, not planes.
-      const plane = f.planeHole ? planeOf(r) : null;
-      const need = !rule ? 0 : plane && Number.isFinite(plane.clearance) && plane.clearance >= 0 ? plane.clearance : pourGap(K, C, rule, r, f, landless && !plane);
-      const violation = (g, need, what) => tooNear(K, C, r, rule, f, label(r) + " ↔ " + f.label + (what === "Hole clearance" ? " hole" : ""), what, g, need,
+      // A drilled object passing through an internal plane has no land there: the plane keeps its clearance from the
+      // barrel, as the pour engine cuts it. The Clearance rule's cells for pads and vias govern positive pours, not planes.
+      const plane = f.planeHole ? planeOf(r) : null, wall = f.exposed && !plane, land = wall ? landOnly(f) : f, foreign = on.clearance && rec.net !== net;
+      const drilled = foreign && f.planeHole && scoped ? C.clearanceRule(pour, barrelOf(K, f, idx, landed)) : null;
+      const rule = !foreign ? null : f.planeHole && scoped && (plane || f.wall) ? drilled : C.clearanceRule(pour, scoped ? askedAs(K, land, idx, r.layer, landed, net) : f);
+      const by = scoped && f.planeHole ? drilled : rule, touches = on.short && !hole;
+      if (!rule && !by && !touches) return false;
+      const need = !rule ? 0 : plane ? planeNeed(K, rule, plane) : pourGap(K, rule, f);
+      const violation = (g, need, what, by = rule) => tooNear(K, C, r, by, f, label(r) + " ↔ " + f.label + (what !== "Hole clearance" ? "" : f.backdrill ? " back-drill" : " hole"), what, g, need,
         {otherAt: f.at || g.at, ...about(r, [r.net, f.net])});
-      const g = gapTo(plane ? f.planeHole : f, rings, table, touches ? Math.max(C.least(need), 2 * CONTACT) : C.least(need));
-      const v = rule && violation(g, need, plane ? "Plane clearance" : hole ? "Hole clearance" : "Pour clearance");
-      if (v) found({v});
-      if (touches && g.d <= CONTACT) found({touch: g.at, label: f.label});
-      if (v || hole || !rule) return true;
-      // The barrel of a drilled object keeps the rule's hole cell (Poly-Hole) from the pour as well,
-      // wherever that reaches past its land (as the pour engine cuts it), where the rule authors
-      // one (rules.js clearanceLimit: no Hole cell, no hole clearance).
-      const holeNeed = !plane && f.planeHole ? K.clearanceLimit(rule, "poly", "hole") ?? 0 : 0;
-      const w = holeNeed > need + K.EPS && violation(gapTo(f.planeHole, rings, table, C.least(holeNeed)), holeNeed, "Hole clearance");
-      if (w) found({v: w});
+      // (Of a land and the wall past it the nearer is the one reported, the land where they are as near.)
+      const measure = (what, need) => gapTo(what, rings, table, touches ? Math.max(C.least(need), 2 * CONTACT) : C.least(need));
+      const g = measure(plane ? f.planeHole : land, need);
+      const v = rule && violation(g, need, plane ? "Plane clearance" : hole || f.wall ? "Hole clearance" : "Pour clearance");
+      const holeNeed = !by || plane || hole || v && !wall ? 0 : barrelNeed(K, by, f);
+      const h = wall || holeNeed > need + K.EPS ? measure(f.planeHole, holeNeed) : null, w = h && by && violation(h, holeNeed, "Hole clearance", by);
+      const worst = v && !(w && h.d < g.d - K.EPS) ? v : w, met = g.d <= CONTACT ? g : wall && h.d <= CONTACT ? h : null;
+      if (worst) found({v: worst});
+      if (touches && met) found({touch: met.at, label: f.label});
       return true;
     }
     // Poured copper in a keep-out (pcb-draw.js keepoutHit).
@@ -843,7 +894,7 @@ globalThis.WaffleDRCPours = (() => {
     if (waiting(C, on)) return done(0, {pending: true});
     const order = G.WaffleSpatial.boardOrder(doc).ranks();
     const check = checker(K, C, doc, defs, {regions, polygons, on, project: o.project, index: id => order.get(id) ?? -1});
-    const {checked, runOf} = regions.length && Object.values(on).some(Boolean) ? yield* check.all(records(K, doc, defs, on), facts) : {checked: 0};
+    const {checked, runOf} = regions.length && Object.values(on).some(Boolean) ? yield* check.all(records(K, doc, defs, on, null, null, o.project), facts) : {checked: 0};
     const found = check.findings(facts, runOf);
     // (batch DRC counts these with the rest of each rule's findings: drc.js)
     if (o.onViolation) found.forEach(v => o.onViolation(v)); else out = listed(found, o.limit);
@@ -854,7 +905,7 @@ globalThis.WaffleDRCPours = (() => {
   // ---------------------------------------------------------------- online: one session per board
   // session().steps(doc, defs, rules, {project, journal, key, seq}) gives what steps() gives, the same
   // violations in the same order, re-checking only what an edit can have changed:
-  //   journal  the journal of the board (the undo store, or a worker's mirror). The session reads the
+  //   journal  the journal of the board (the change journal, or a worker's mirror). The session reads the
   //            change summary (edit-summary.js) of the edits since its last completed run from it:
   //            the items changed, and the items a Clearance rule may now treat differently;
   //   changes  for a caller that reads its journal itself: the items changed since the last completed
@@ -876,10 +927,22 @@ globalThis.WaffleDRCPours = (() => {
   // and findings are ordered as steps() orders them: by their first violating region, then the first
   // grid cell of that region's scan holding the object, then the object's place on the board.
   // Each run has tables of its own for the copper it reads (edgeTable, reachOf), and none outlives it.
+  // Board items whose copper text shows a field of an edited item (WaffleNoteFields.shownNames), or any field after
+  // another document changed: their plotted ink can move with no edit of the item itself.
+  function fieldTexts(doc, S, env, holder) {
+    const F = G.WaffleNoteFields, E = G.WaffleEditSummary;
+    if (!F || !S || !E) return [];
+    const every = !!S.outside?.documents, names = new Set();
+    if (!every) for (const o of S.objects.values()) for (const side of [o.was, o.now]) if (side) for (const n of F.namesOf(side.item)) names.add(n);
+    if (!every && !names.size) return [];
+    const X = (holder.shown ??= E.index({keys: (item, doc, defs, add) => { for (const n of F.shownNames(item, defs, doc)) add(n); }, outside: o => o.library})).read(doc, env);
+    return [...new Set([...every ? X.lists.keys() : names].flatMap(n => X.get(n)).map(item => item.id))];
+  }
   function session() {
     // looks: the comparisons the last completed run made with boxes, edges and points, and of points in order, before
     // it measured a gap (tests).
     let st = null, looks = 0;
+    const holder = {};
     // Whether a box of the board's objects holds an object's copper; one it does not hold is asked of every query.
     // (To 1e-6 mm: a finding is short of its clearance by more than EPS, ten times that, so its box is found.)
     const holds = (b, recs) => !!b && recs.every(({box}) => b[0] - 1e-6 <= box[0] && b[1] - 1e-6 <= box[1] && b[2] + 1e-6 >= box[2] && b[3] + 1e-6 >= box[3]);
@@ -991,9 +1054,10 @@ globalThis.WaffleDRCPours = (() => {
           if (!list) made.set(id, list = item && records(K, doc, defs, on, [item], o.features, o.project).get(id) || []);
           return list;
         };
-        // (An unedited item a scope let in or out has the copper objects it had: they are checked again.)
-        for (const id of ids) for (const rec of recordsOf(id, changes.items?.get(id) || null)) refs.add(rec.ref);
-        for (const id of named) if (!ids.has(id)) for (const rec of recordsOf(id)) refs.add(rec.ref);
+        // (An unedited item a scope let in or out, or a text whose shown field changed, is re-checked against every region.)
+        const shown = fieldTexts(doc, S, env, holder), touched = shown.length ? new Set([...ids, ...shown]) : ids;
+        for (const id of touched) for (const rec of recordsOf(id, changes.items?.get(id) ?? order.get(id) ?? null)) refs.add(rec.ref);
+        for (const id of named) if (!touched.has(id)) for (const rec of recordsOf(id)) refs.add(rec.ref);
         const board = o.board || st.own;
         // (found: the items with every object found by an earlier box, of a Repour All's many)
         const found = new Set();
@@ -1040,18 +1104,18 @@ globalThis.WaffleDRCPours = (() => {
           if (!before.has(r)) check.outside(r, facts);
           if ((find || compared.length) && (yield* check.region(r, find, compared, facts, false))) checked++;
         }
-        for (const e of st.facts) if (!ids.has(e.rec.id) && !refs.has(e.rec.ref) && !(again.has(e.rec.ref) && replaced.has(e.region.polygon)) &&
+        for (const e of st.facts) if (!touched.has(e.rec.id) && !refs.has(e.rec.ref) && !(again.has(e.rec.ref) && replaced.has(e.region.polygon)) &&
           check.places.has(e.region) && (!e.rec.other || check.places.has(e.rec.other))) facts.push(e);
         // The contacts of copper of no net stand where neither side was edited and nothing edited is near. (An edited
         // object is found where it is now: the board's boxes of a session of its own are brought up to date below.)
-        const edited = G.WaffleSpatial.create([...ids].flatMap(id => made.get(id)), rec => rec.box, check.cell);
-        const stand = [...st.links].filter(([, {id, box, meets}]) => !ids.has(id) && !meets.some(m => ids.has(m.id)) && !edited.query(box).length);
+        const edited = G.WaffleSpatial.create([...touched].flatMap(id => made.get(id)), rec => rec.box, check.cell);
+        const stand = [...st.links].filter(([, {id, box, meets}]) => !touched.has(id) && !meets.some(m => touched.has(m.id)) && !edited.query(box).length);
         ({runOf, links} = yield* check.joined(facts, {of: ref => recordsOf(itemOf(ref)).filter(rec => rec.ref === ref),
           near: box => [...new Set([...board.near(box), ...st.loose].flatMap(id => recordsOf(id)).filter(rec => G.WaffleSpatial.overlaps(rec.box, box)).concat(edited.query(box)))]}, new Map(stand)));
         // Commit (no yield from here on): the edited objects' boxes, findings in steps() order.
         const {loose} = st;
         if (!o.board) own = st.own;
-        for (const id of ids) {
+        for (const id of touched) {
           const list = made.get(id);
           own?.set(id, list.length ? around(list) : undefined);
           if (list.length && !holds(board.box(id), list)) loose.add(id);

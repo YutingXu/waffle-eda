@@ -401,7 +401,61 @@ module.exports = async function liveCommands(browser) {
     "Changes since last save":[async () => {
       await WaffleLazy.need(["WaffleDiffView", "WaffleAutosave"]); const text = JSON.stringify(WaffleNavHost.project());
       globalThis.WaffleAutosave = {...WaffleAutosave, slot:() => "s", list:async () => [{id:"a", slot:"s", reason:"saved", ts:Date.now()}], read:async () => ({meta:{slot:"s"}, text})};
-    }, () => { void WaffleDiffView.sinceSave().then(() => { const s = WaffleDiffView.session(), {project:p} = [s?.a, s?.b].find(x => x?.working); T.read(p, p.documents.find(d => d.kind === "pcb")); }); }]
+    }, () => { void WaffleDiffView.sinceSave().then(() => { const s = WaffleDiffView.session(), {project:p} = [s?.a, s?.b].find(x => x?.working); T.read(p, p.documents.find(d => d.kind === "pcb")); }); }],
+    "Macros › Run":[async () => {
+      WafflePrefs.set("butter.macros", true); WafflePrefs.set("butter.query", true);
+      await T.until(() => globalThis.WaffleButterEditor && globalThis.WaffleMacros, "macros");
+    }, () => {
+      const H = WaffleNavHost, macro = {id:Waffle.id(), format:"waffle-macro", version:1, name:"Find held", alias:"find-held",
+        steps:[{id:Waffle.id(), command:"butter.query.search", select:true, args:{source:"part where designator = 'R1' and x < 12 mm", documentId:H.currentId()}}]};
+      void WaffleButter.run("butter.macros.run", {macro}, {mode:"proposal"}).then(r => { if (r.result?.status === "ready" && r.result.selection?.includes("r1")) T.read(H.project(), H.doc()); });
+    }],
+    "step-by-step macro replay":[async () => {
+      WafflePrefs.set("butter.macros", true); WafflePrefs.set("butter.query", true);
+      await T.until(() => globalThis.WaffleButterEditor && globalThis.WaffleMacros, "macros");
+    }, () => {
+      const H = WaffleNavHost, macro = {id:Waffle.id(), format:"waffle-macro", version:1, name:"Step held", alias:"step-held",
+        steps:[{id:Waffle.id(), command:"butter.query.search", select:true, args:{source:"part where designator = 'R1' and x < 12 mm", documentId:H.currentId()}}]};
+      void WaffleMacros.runStepwise({macro}, {approve:async () => true}).then(r => { if (r.status === "completed" && r.selection?.includes("r1")) T.read(H.project(), H.doc()); });
+    }],
+    "selection SVG export":[async () => {
+      WafflePrefs.set("butter.drop", true);
+      await T.until(() => globalThis.WaffleButterEditor, "drop");
+      const H = WaffleNavHost; H.select(["r1"]);
+      const orig = H.exportFile; H.exportFile = async (name, data) => {
+        const text = typeof data === "string" ? data : data?.text ? await data.text() : new TextDecoder().decode(data);
+        if (text.includes("<svg")) T.read(H.project(), H.doc());
+        H.exportFile = orig; return true;
+      };
+    }, () => {
+      void T.until(() => globalThis.historyHere, "history").then(() =>
+        WaffleButterEditor.apply("butter.drop.export-selection", {format:"svg", objectIds:["r1"]}));
+    }],
+    "saved views PDF export":[async () => {
+      WafflePrefs.set("butter.savedViews", true);
+      await T.until(() => globalThis.WaffleButterEditor, "savedViews");
+      const H = WaffleNavHost;
+      const orig = H.exportFile; H.exportFile = async (name, data) => { if (data?.byteLength > 100 || data?.size > 100) T.read(H.project(), H.doc()); H.exportFile = orig; return true; };
+      await WaffleButterEditor.apply("butter.savedViews.capture", {name:"Top"});
+    }, () => {
+      void WaffleButterEditor.apply("butter.savedViews.export-pdf", {});
+    }],
+    "the classic Filter panel":[async () => {
+      await WaffleLazy.need("WaffleQueryView");
+    }, () => {
+      const H = WaffleNavHost;
+      void WaffleQueryView.applyIndexed("IsComponent And X < 12mm").then(r => { if (r?.ok && r.count === 1 && r.ids.includes("r1")) T.read(H.project(), H.doc()); });
+    }],
+    "the Query panel":[async () => {}, () => {
+      const H = WaffleNavHost;
+      void (async () => {
+        await T.until(() => globalThis.historyHere, "history");
+        const Q = await WaffleLazy.need("WaffleQueryUI");
+        await Q.open({source:"part where designator = 'R1' and x < 12 mm"});
+        await T.until(() => Q.state().kind === "complete", "query complete");
+        if (Q.rows().length === 1) T.read(H.project(), H.doc());
+      })().catch(e => { H.info("ERR: " + e.message); });
+    }]
   };
   for (const [what, [prepare, ask]] of Object.entries(READERS)) await check(what + " puts a held part back and reads the board without it", async () => {
     await fresh(HISTORY_LATER);
@@ -438,7 +492,7 @@ module.exports = async function liveCommands(browser) {
       const H = WaffleNavHost, at = () => ["r1", "r2"].map(id => H.doc().items.find(i => i.id === id).x);
       await T.setup("pcb"); H.act("move-object"); await T.until(() => { if (!H.liveTool()) T.click([10, 10]); return H.liveTool(); }, "held"); T.fire("pointermove", [14, 14]);
       // The history arrives under the move, and what reads it first (doc-tabs.js, the saved moment) shows it the part held.
-      await WaffleLazy.need("WaffleUndoStore").catch(() => {}); globalThis.historyHere = true; WaffleUndoStore.sync(H.project()); const held = at();
+      await WaffleLazy.need("WaffleUndoStore").catch(() => {}); globalThis.historyHere = true; WaffleJournal.sync(H.project()); const held = at();
       H.putMoveBack(); const back = at(), r2 = H.doc().items.find(i => i.id === "r2"); H.edit(() => { r2.x = 40; }, undefined, [{doc:H.doc(), items:[r2]}]); H.act("undo");
       return [held, back, at()];
     });
@@ -564,7 +618,8 @@ module.exports = async function liveCommands(browser) {
       await inPage(() => T.until(() => T.status() !== "-", "answered")); return [now[0] === was, now[1] - tracks];
     };
     assert.deepEqual(await run("rules", "route"), [true, 0], "one that only reads leaves the route");
-    assert.deepEqual(await run("rules", "object"), [true, 0], "and what is held");
+    assert.deepEqual(await run("rules", "paste"), [true, 0], "and a paste");
+    assert.deepEqual(await run("rules", "object"), [false, 0], "while a held part is put back before reading the board");
     assert.deepEqual(await run("thinned", "route"), [true, 0], "one that has no selection to act on leaves the route");
     assert.equal((await run("thin", "route"))[0], false, "one that edits ends the route first");
   });

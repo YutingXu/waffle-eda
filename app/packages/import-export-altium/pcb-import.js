@@ -2492,6 +2492,34 @@ globalThis.WafflePCB = (() => {
       const raw=get("regions"),authored=get("shapebasedregions");
       if(raw?.length||authored?.length){
         const damaged=key=>(i,why)=>evidence?.("Region",dataPath(key)+"#"+i,"dropped",null,why);
+        // Regions6 stores the already tessellated result of the last Altium pour.
+        const readStoredRegions6=(bytes,zones,nets,toLayer,properties,pours,extended=false)=>{
+          const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),regions=[],none=0xffff;
+          const dec=new TextDecoder("windows-1252"),yes=s=>/^(true|1)$/i.test(s||"");
+          let pos=0,total=0;
+          while(pos<bytes.length){
+            if(pos+5>bytes.length||bytes[pos]!==11)throw Error("Unsupported Regions6 frame.");
+            const length=view.getUint32(pos+1,true)&0xffffff,base=pos+5,end=base+length;
+            if(end>bytes.length||length<22)throw Error("Truncated Regions6 record.");
+            const poly=view.getUint16(base+5,true),owner=view.getUint16(base+7,true),zone=zones[poly],ly=toLayer(bytes[base]);
+            pos=end;total++;
+            if(!zone || poly===none || owner!==none || (bytes[base+2]&2) || yes(zone.SHELVED) || yes(zone.KEEPOUT) ||
+                zone.HATCHSTYLE?.toLowerCase()!=="solid" || zone.POLYGONTYPE?.toLowerCase()!=="polygon" ||
+                toLayer(zone.LAYER)!==ly || !/^(?:Top|Bottom|Inner [1-9]\d?)$/.test(ly))continue;
+            const propertyLength=view.getUint32(base+18,true),start=base+22+propertyLength;
+            if(start+4>end)throw Error("Truncated Regions6 properties.");
+            const p=properties(dec.decode(bytes.subarray(base+22,start)));
+            if(p.KIND!=="0" || !/^\d+$/.test(p.SUBPOLYINDEX||"") || yes(p.ISBOARDCUTOUT) || yes(p.ISSHAPEBASED) || toLayer(p.V7_LAYER)!==ly)continue;
+            const count=1+view.getUint16(base+14,true),contours=bytes.subarray(start,end);
+            const net=zone.NET===undefined?view.getUint16(base+3,true):Number(zone.NET);
+            const island=extended?WafflePCBPours.region(regionGeometry(bytes,start,end,count-1,true).rings,ly,nets.get(net))
+              :WafflePCBPours.regionFromBytes(contours,count,ly,nets.get(net));
+            // links:[] until WafflePolygonPour.adopt() finds the copper the island touches.
+            if(pours?.[poly]){island.polygon=pours[poly].id;island.links=[];island.subPolygonIndex=Number(p.SUBPOLYINDEX);}
+            regions.push(island);
+          }
+          return {regions,total};
+        };
         const flats=regionRecords(raw,false,report,damaged("regions")),shapes=regionRecords(authored,true,report,damaged("shapebasedregions"));
         const byLayer=new Map(),stored=[],fillSources=[];let free=0,boards=0,cutouts=0,keepouts=0,pairs=0;
         let complete=!!(raw?.length&&!flats.damaged || authored?.length&&!shapes.damaged);
@@ -2510,7 +2538,7 @@ globalThis.WafflePCB = (() => {
           if(poly!==noOwner&&!overlay){
             if(kind==="region"&&drawing&&zones.length&&globalThis.WafflePCBPours){
               try{
-                const {regions}=WafflePCBPours.read(r.bytes.subarray(r.at,r.end),zones,nets,layer,props,pours,r.extended);
+                const {regions}=readStoredRegions6(r.bytes.subarray(r.at,r.end),zones,nets,layer,props,pours,r.extended);
                 if(regions.length){fillSources.push(ref);for(const island of regions){island.source="altium";stored.push(island);}continue;}
               }catch(error){complete=false;report("Unreadable stored polygon fill: "+error.message);evidence?.("Stored fill region",ref,"dropped",null,error.message);continue;}
             }

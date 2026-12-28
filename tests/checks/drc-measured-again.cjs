@@ -251,3 +251,15 @@ console.log("ok - a corner is measured again when the track that makes it is edi
   assert.deepEqual([0, 1].map(k => spread.reduce((n, c) => n + c[k], 0)), [388, 388], "objects checked by " + spread.length + " edits, and by their previews");
   console.log("ok - a wide mask opening is looked for where it lies, and only there");
 }
+
+// A pad whose hole left it no copper opens the mask like any other: moved beside overlay text, it is measured against it.
+for (const stored of [false, true]) {
+  const b = board(), pad = {id: "pad", kind: "pad", layer: "Multi", net: "", number: "1", x: 10, y: 0, w: 2, h: 2, drill: 2, plotLand: true, shape: "round"}, near = {...pad, x: 1.4};
+  b.doc.items.push({id: "line", kind: "graphic", layer: "Silk", width: .15, points: [[0, -1], [0, 1]]}, {id: "text", kind: "label", layer: "Silk", text: "I", x: .3, y: -.6, size: 1.2, net: ""}, pad);
+  const E = open(b, stored), silk = list => list.filter(v => v.type === "silkToMask").map(fact).sort();
+  assert.deepEqual(silk(E.violations()), []);
+  const {violations, mode} = commit(b, E, "pad", near), want = silk(R.drc(b.doc, b.defs, rules, {project: b.p, types: ["silkToMask"], limit: Infinity}).violations);
+  assert.equal(mode, "incremental"); assert.ok(want.length, "the text is too near the opening");
+  assert.deepEqual(silk(violations), want);
+}
+console.log("ok - a pad without copper is measured against the overlay it is moved to");

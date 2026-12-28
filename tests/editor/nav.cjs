@@ -201,7 +201,7 @@ if(KM.describeWhen){
 // The navigation consumers share net geometry during a committed editor revision.
 {
   require("../../app/kernel/transactions/undo-store.js");
-  const U=WaffleUndoStore, p=A.project("Net navigation",[{id:"driver",footprint:{pads:[
+  const U=WaffleUndoStore, J = WaffleJournal, p=A.project("Net navigation",[{id:"driver",footprint:{pads:[
     {number:"1",x:0,y:0,w:1,h:1}, {number:"2",x:2,y:0,w:1,h:1,net:"Pad fallback"}
   ]}}]);
   const [sheet,board]=p.documents, second=A.sheet("pcb","Second board");
@@ -237,7 +237,7 @@ if(KM.describeWhen){
 
   const before=U.mark(p);
   track.net="B"; part.x=10;
-  U.checkpoint(h,f,before); U.record(p,{doc:board,items:[track,part]});
+  U.checkpoint(h,f,before); J.record(p,{doc:board,items:[track,part]});
   assert.deepEqual(batch(board),scan(board));
   assert.deepEqual(batch(board).get("B").ids,["trace-a","trace-b"]);
   assert.equal(batch(board).get("A").box[2],10.5);
@@ -251,14 +251,14 @@ if(KM.describeWhen){
   assert.equal(batch(board).get("A").box[2],20.5);
   part.x=10;drag=null;
   assert.equal(batch(board).get("A").box[2],10.5);
-  U.duringEdit(()=>{
+  J.duringEdit(()=>{
     part.x=25;
     assert.equal(batch(board).get("A").box[2],25.5);
     part.x=10;
   });
   const libraryBefore=U.mark(p);
   p.library[0].footprint.pads[0].x=3;
-  U.checkpoint(h,f,libraryBefore); U.record(p,{doc:board,library:true});
+  U.checkpoint(h,f,libraryBefore); J.record(p,{doc:board,library:true});
   assert.equal(batch(board).get("A").box[2],13.5);
   assert.ok(U.jump(h,f,U.mark(p),-1));
   assert.equal(batch(board).get("A").box[2],10.5);

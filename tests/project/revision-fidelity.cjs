@@ -10,11 +10,12 @@
 //    never saved.
 // Run: node tests/project/revision-fidelity.cjs
 const assert = require("node:assert/strict");
+const WaffleCommandsHeadless = require("../support/command-host.cjs");
 const fs = require("node:fs");
 const path = require("node:path");
 for (const m of ["uuid-v7", "model", "project-session", "parts", "bom", "source-file", "sexpr", "zip", "zipjs-deflate", "format-2-models", "translator-provenance", "format-2-codec", "format-2-upgrades",
   "format-2-units", "format-2-values", "format-2-model", "revisions", "proposal", "collab-crdt", "widget-fallback", "widget-catalogue", "sheet-widgets", "table-data",
-  "table-format", "diff", "legacy-command-contract", "commands-headless"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "table-format", "diff", "legacy-command-contract", "commit", "headless-keeper", "commands-headless"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("../../mcp/folder-save.js");
 require("../../app/shell/project-io-staging/autosave.js");
 const F = WaffleFormat2, M = WaffleFormat2Model, RV = WaffleRevisions, P = WaffleProposal, Save = WaffleMCPFolderSave;

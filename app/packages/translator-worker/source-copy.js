@@ -174,7 +174,7 @@ globalThis.WaffleSourceCopy = (() => {
       original.pcbDrawing = Waffle.clone(original.pcbDrawing);
       WafflePolygonPour.adoptSourceCopper(source);
       // Signatures are not stored natively: keep them only where the working copy has them.
-      for (const key of ["pourSignatures","pourSignatureVersion"]) if (!Object.hasOwn(target.pcbDrawing || {},key)) delete original.pcbDrawing[key];
+      for (const key of ["pourSignatures","pourBoardSignatures","pourSignatureVersion"]) if (!Object.hasOwn(target.pcbDrawing || {},key)) delete original.pcbDrawing[key];
     }
     const owners = new Set([target.id,...defs.map(def=>def.id)]);
     const scope = group.precision;
@@ -536,7 +536,7 @@ globalThis.WaffleSourceCopy = (() => {
     const bases=engine.copperBases(doc,inputs,owners.map(p=>p.id));
     return new Set(owners.filter(p=>{
       const b=bases.get(p.id);
-      return b && engine.signatureHolds(p.copperBasis.inputs,b.inputs) && b.contours===p.copperBasis.contours;
+      return b && engine.basisHolds(p.copperBasis,b.inputs) && b.contours===p.copperBasis.contours;
     }).map(p=>p.id));
   }
   const sourcePourKey = r => [r.polygon || "", r.layer || "", r.net || "", r.count || 0, r.data || ""].join("\u0000");
@@ -588,7 +588,7 @@ globalThis.WaffleSourceCopy = (() => {
     // Inspecting a board indexes the imported copper for connectivity. The index lives in
     // the editor, as do regenerated fills. The native copy retains those source streams,
     // while standalone geometry, polygon definitions and annotations are still checked.
-    const {sourceFill,sourceHatchSignature,pourSignatures,pourSignatureVersion,...fields}=drawing;
+    const {sourceFill,sourceHatchSignature,pourSignatures,pourBoardSignatures,pourSignatureVersion,...fields}=drawing;
     if(islands||repoured.size){
       const linkFields=new Set(["links"]);
       const pours=(drawing.pours||[]).filter(r=>!repoured.has(r.polygon) || (Object.hasOwn(r,"source") && r.source!=="altium"))

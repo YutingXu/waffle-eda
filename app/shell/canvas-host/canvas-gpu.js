@@ -1657,7 +1657,7 @@ void main(){
   // same edges. Keep the previous level for a reversal around the threshold.
   function pourFan(st, region, k) {
     const entry = st.pours.get(region);
-    const lod = region.patch ? null : G.WafflePCBPours.lodRingsAt?.(region, k) || null, L = lod ? lod.level : -1;
+    const paint = G.WafflePourPaint, lod = region.patch ? null : paint?.lodRingsAt?.(region, k) || null, L = lod ? lod.level : -1;
     const same = entry && entry.data === dataKey(region) && entry.count === region.count && entry.patch === region.patch;
     if (same && entry.level === L) return entry.fan;
     if (entry) {
@@ -2691,7 +2691,7 @@ void main(){
   // the journal cannot name, asks the order again.
   function orderStands(I, S, doc, defs, c) {
     const E = G.WaffleEditSummary, at = S.orderAt;
-    if (!E || !at || at.doc !== doc || at.defs !== defs || at.size !== S.layers.size || at.lod !== c.lod || !I.paintLayers || G.WaffleUndoStore?.unrecorded?.()) return false;
+    if (!E || !at || at.doc !== doc || at.defs !== defs || at.size !== S.layers.size || at.lod !== c.lod || !I.paintLayers || G.WaffleJournal?.unrecorded?.()) return false;
     const B = c.bounds, v = at.viewport, whole = !!(B && v[0] <= B[0] && v[1] <= B[1] && v[2] >= B[2] && v[3] >= B[3]);
     if (whole !== at.whole) return false;
     const sum = E.of(doc, at.cursor, {defs});
@@ -2701,7 +2701,7 @@ void main(){
     const met = box => !!box && box.every(Number.isFinite) && (whole || box[0] <= v[2] && box[2] >= v[0] && box[1] <= v[3] && box[3] >= v[1]);
     // Whether no object the journal names was taken out of the list and put back (it may stand elsewhere in it): asked once.
     let stayed;
-    const inPlace = () => stayed ??= !!G.WaffleUndoStore?.orderedItemChanges?.(doc, sum.from, id => !!sum.objects.get(id)?.was);
+    const inPlace = () => stayed ??= !!G.WaffleJournal?.orderedItemChanges?.(doc, sum.from, id => !!sum.objects.get(id)?.was);
     for (const o of sum.objects.values()) {
       if (alone(o.was) && alone(o.now)) continue;
       if (!o.was || !o.now || !o.live || !I.itemBox || !inPlace()) return false;

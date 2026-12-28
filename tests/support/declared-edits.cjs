@@ -47,10 +47,10 @@ async function open(browser, {viewport = {width: 1400, height: 960}, setup} = {}
     await h.replaceProject(p, {force: true, dirty: false});
     globalThis.WaffleStartPage?.close();
     h.selectDocument(b.id); h.setTool("select"); h.view().fit(b, h.defs()); h.redraw();
-    WaffleUndoStore.record(p); WaffleUndoStore.prime();
+    WaffleJournal.record(p); WaffleUndoStore.prime();
   });
   if (setup) await page.evaluate(setup);
-  await page.evaluate(() => { WaffleUndoStore.sync(WaffleNavHost.project()); });
+  await page.evaluate(() => { WaffleJournal.sync(WaffleNavHost.project()); });
   page.declaredErrors = errors;
   return page;
 }
@@ -58,7 +58,7 @@ async function open(browser, {viewport = {width: 1400, height: 960}, setup} = {}
 // The project's bytes and the store's counters, after everything pending is recorded. Recording
 // throws here when an edit changed something it did not declare.
 const state = page => page.evaluate(() => {
-  const U = WaffleUndoStore, h = WaffleNavHost;
+  const U = WaffleJournal, h = WaffleNavHost;
   U.sync(h.project());
   const s = U.stats();
   return {json: JSON.stringify(h.project()), scoped: s.scoped, full: s.full, missed: s.missed, restored: s.restored, library: s.library, defs: s.defs, steps: h.undoSteps().history.length};
@@ -67,7 +67,7 @@ const state = page => page.evaluate(() => {
 // With verification on, an undo or redo leaves a whole-project check for the next sync (it throws when
 // the project differs from what the replay left); it runs here, so that it does not land inside the next
 // action.
-const idle = page => page.evaluate(() => { const U = WaffleUndoStore, p = WaffleNavHost.project(); U.sync(p); });
+const idle = page => page.evaluate(() => { const U = WaffleJournal, p = WaffleNavHost.project(); U.sync(p); });
 
 async function step(page, label, run, {steps = 1, full = 0, library = false} = {}) {
   await idle(page);

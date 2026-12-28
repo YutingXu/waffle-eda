@@ -197,7 +197,7 @@ globalThis.WaffleHistoryPanel = (() => {
   // A pour's name in tree b: find the chunk holding the polygon, parse only that one.
   function pourName(b, id) {
     if (id == null) return "";
-    if (!b.root) { const p = U()?.find?.(id); return p ? p.name || [p.net, p.layer].filter(Boolean).join(" · ") || "pour" : ""; }
+    if (!b.root) { const p = G.WaffleJournal.find(id); return p ? p.name || [p.net, p.layer].filter(Boolean).join(" · ") || "pour" : ""; }
     const needle = '"id":' + JSON.stringify(id);
     for (const d of b.root.c.documents?.l || []) for (const c of d.c.items?.a || []) {
       if (!c.s.includes(needle)) continue;

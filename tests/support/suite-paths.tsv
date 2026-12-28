@@ -176,7 +176,6 @@ tests/dynamic-symbol.cjs	tests/schematic/dynamic-symbol.cjs
 tests/e2e-fidelity.cjs	tests/integration/e2e-fidelity.cjs
 tests/eagle-export.cjs	tests/formats/eagle-export.cjs
 tests/eco.cjs	tests/schematic/eco.cjs
-tests/edit-pipeline.cjs	tests/editor/edit-pipeline.cjs
 tests/editor-demand.cjs	tests/editor/editor-demand.cjs
 tests/editor-keys.cjs	tests/editor/editor-keys.cjs
 tests/engine-drc.cjs	tests/checks/engine-drc.cjs

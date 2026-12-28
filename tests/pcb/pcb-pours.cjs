@@ -129,12 +129,12 @@ console.log("PASS stored island and hole geometry, rendering, visibility, viewpo
   sheet.items.push(label);
   board.items.push({id: "copper", kind: "track", layer: "Top", net: "GND", width: .3, points: [[1, 1], [2, 1]]});
   board.sourcePourSignature = P.signature(board, defs);
-  const design = Waffle.project("Stored copper"), U = WaffleUndoStore, history = [], future = [];
+  const design = Waffle.project("Stored copper"), U = WaffleUndoStore, J = WaffleJournal, history = [], future = [];
   design.documents = [sheet, board]; U.mark(design);
   assert.ok(WafflePolygonPour.adopt(board, defs, {project: design}, false));
   assert.ok(board.pcbDrawing.pours[0].links.some(l => l[0] === "copper"));
   const before = JSON.stringify(design);
-  U.checkpoint(history, future, U.mark(design)); label.text = "After"; U.record(design, {doc: sheet, items: [label]});
+  U.checkpoint(history, future, U.mark(design)); label.text = "After"; J.record(design, {doc: sheet, items: [label]});
   const after = JSON.stringify(design);
   U.jump(history, future, U.mark(design), -1);
   assert.equal(JSON.stringify(design) === before, true, "unrelated Undo preserves the materialized PCB copper exactly");

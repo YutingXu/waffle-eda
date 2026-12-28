@@ -6,12 +6,14 @@
   let project, board, defs, positions, area, carried, jobs = 0, order = 0, components = new Map(), scopes = null, pending, specPending = null, lastRow, previousCopper, incoming, mirrorSignatures, boardText, busy = false, running = 0, ready = false, engineTried = false;
   // DRC: the journal position where the board edits not yet read by the online engine begin.
   let changesFrom = null;
-  // Mirror journal, as WaffleEditSummary reads one (undo-store.js recordedSides, recordedChanges,
+  // Mirror journal, as WaffleEditSummary reads one (journal.js recordedSides, recordedChanges,
   // documentVersions, onlyRecordedItemUpdates): every replaced, removed or added row in order, each
   // with the row it replaced. A mirror row is never edited in place, so the replaced row is its own
   // value as it was. Each reader (the compiled rules, query indexes, signals, online DRC, the pour
   // checker) keeps its own position in it.
   const history = [], KEEP = 2048;
+  // The messages after which the next design rule check reads the whole board again.
+  const REBUILDS = new Set(["reset", "definitions", "project", "fields"]);
   let position = 0, floor = 0, wasPos = 0, versions = null, docMeta = new WeakMap(), slotMeta = [], projectVer = 0, paramsVer = 0, libVer = 0, outerVer = 0;
   // The board's rows are packed (WafflePackedBoard), in this worker and in the design rule worker, which
   // shares this file. tables: what holds them. open: the plain row that sliced data is being added to, not
@@ -28,12 +30,12 @@
   // The board's own fields as rules read them (drc-view.js outerOf): less the meander records no rule
   // reads; the imported-copper flag stays counted, as the pours read it.
   const ruleOuter = v => v.outer - (v.meanders || 0);
-  const journal = {
+  if (!G.WaffleFixedJournal) importScripts("../../kernel/journal/fixed-journal.js");
+  const journal = G.WaffleFixedJournal({
     root: () => project,
     outer: () => versions ? outerVer + "/" + [versions.floor, ruleOuter(versions), versions.project, versions.parameters, versions.library, versions.others ?? ""].join("/") : outerVer,
     libraryVersion: () => versions?.library ?? libVer,
     changed: (doc, since, limit) => journal.recordedChanges(doc, since, limit),
-    changedSides: (doc, since, limit) => journal.recordedSides(doc, since, limit),
     recordedChanges(doc, since, limit = 2000) {
       if (!mirrored(doc)) return {seq:null, ids:null, items:null};
       if (since == null || since < floor || since > position) return {seq:position, ids:null, items:null};
@@ -61,7 +63,7 @@
       }
       return {seq:position, sides};
     },
-    // As the undo store's: the rows added at the end of the list since a position, when every other row
+    // As the editor's journal: the rows added at the end of the list since a position, when every other row
     // kept its place (rows replaced in place or removed); null when one was put in the middle or taken
     // out and put back.
     orderedItemChanges(doc, since, hasOld) {
@@ -104,8 +106,7 @@
         ? {seq:position, floor, items:meta.items, outer:doc === d ? meta.outer + outerVer : meta.outer, pours:meta.pours, project:projectVer, parameters:paramsVer, library}
         : null;
     }
-  };
-  if (!G.WaffleUndoStore) G.WaffleUndoStore = journal;
+  });
   function load() {
     if (ready || G.WaffleDRCWorker) return;
     importScripts("../../translator-worker-modules.js");
@@ -220,15 +221,38 @@
   // and leaves more garbage than keeping them. A dense board with planes on many layers needs most of
   // this for one edit. Where the pours of an edit need more, the largest that fit are kept.
   const SESSION_BYTES = 320 * 1048576;
-  let solvers = null, solverStats = null;
-  function solverPool(P) {
+  let solvers = null, solverStats = null, nested = null;
+  // WebKit on file:// exposes Worker inside a Blob worker, but refuses to start nested Blob workers (onerror
+  // with no message). Probe once before handing a pour's solve to the nested pool.
+  function canNest() {
+    if (nested !== null) return nested;
+    if (typeof G.Worker !== "function" || typeof G.Blob !== "function" || !G.URL?.createObjectURL) return nested = Promise.resolve(false);
+    return nested = new Promise(resolve => {
+      let done = false, w = null, url = null;
+      const finish = ok => {
+        if (done) return; done = true; clearTimeout(timer);
+        try { w?.terminate(); } catch { /* silent: best-effort-cleanup */ }
+        if (url) try { G.URL.revokeObjectURL(url); } catch { /* silent: best-effort-cleanup */ }
+        resolve(ok);
+      };
+      const timer = setTimeout(() => finish(false), 1500);
+      try {
+        url = G.URL.createObjectURL(new G.Blob(["postMessage(0)"], {type: "text/javascript"}));
+        w = new G.Worker(url);
+        w.onmessage = () => finish(true);
+        w.onerror = e => { e?.preventDefault?.(); finish(false); };
+      } catch { /* silent: probe (nested Blob workers unavailable) */ finish(false); }
+    });
+  }
+  async function solverPool(P) {
     if (solvers !== null) return solvers || null;
     // The engine can come after this worker started (ensureServices): the next refill looks again.
     if (!G.WaffleEngine?.available) return null;
+    const cores = G.navigator?.hardwareConcurrency || 0, n = Math.min(SOLVERS, cores - 3);
+    if (n < 2 || !(await canNest())) { solvers = false; return null; }
+    if (solvers !== null) return solvers || null;
     solvers = false;
     try {
-      const cores = G.navigator?.hardwareConcurrency || 0, n = Math.min(SOLVERS, cores - 3);
-      if (n < 2 || typeof G.Worker !== "function" || typeof G.Blob !== "function" || !G.URL?.createObjectURL) return null;
       const source = P._internal.stickySolveSource?.();
       if (!source) return null;
       const url = G.URL.createObjectURL(new G.Blob([source], {type:"text/javascript"}));
@@ -314,7 +338,7 @@
     const {pours} = drawing, rows = [], P = G.WafflePCBPours;
     let weight = 0, runs = [];
     result.drawing = {};
-    for (const key of ["importedPourSignature", "sourceHatchSignature", "pourSignatures", "pourSignatureVersion"])
+    for (const key of ["importedPourSignature", "sourceHatchSignature", "pourSignatures", "pourBoardSignatures", "pourSignatureVersion"])
       if (Object.hasOwn(drawing, key)) result.drawing[key] = drawing[key];
     result.hasPours = !!pours;
     // A new region held as runs (WafflePCBPours) goes as its fields and run keys: only the runs the
@@ -447,7 +471,7 @@
       const scratchArea = {sessions:new Map(), basis:new Map()};
       const g = P._internal.liveWorkerSteps(doc, defs, {
         project: scratchProject, known: known || [], failed: failed || {}, area: scratchArea, ruleSet,
-        mirrorSignatures: new WeakMap(), boardText: {}, parallel: false
+        mirrorSignatures: new WeakMap(), boardText: {}, parallel: false, passing: true
       });
       const windowed = {};
       const value = await driveSteps(id, doc, P, g, null, new Map(), windowed);
@@ -465,7 +489,7 @@
     const {id, known, failed, incremental} = message;
     letterText(message);ensureServices(message);
     versions = null;
-    if (message.rescope && (!G.WaffleEditSummary || G.WaffleUndoStore !== journal)) {
+    if (message.rescope && (!G.WaffleEditSummary || G.WaffleJournal !== journal)) {
       // Fallback when no edit summary journal is installed on this thread.
       project = {...project, documents:project.documents.slice()};
       const d = project.documents[board];
@@ -510,7 +534,8 @@
     // A cancelled solve still advances the mirror's items. An incomplete area solve cannot
     // establish which sessions were updated, so the next job must use a full solve.
     area.dirtyBoxes = []; area.changedItems = new Set(); pending = specPending = null;
-    const pool = solverPool(P);
+    const pool = await solverPool(P);
+    if (cancelled.has(id)) { forget(); return; }
     const g = P._internal.liveWorkerSteps(doc, defs, {project, known, failed, area:useArea, ruleSet, probe:message.probe,
       mirrorSignatures:mirrorSignatures ??= new WeakMap(), boardText:boardText ??= {}, parallel:!!pool});
     // How many changed components were solved only around the change, and how many in full after trying.
@@ -518,7 +543,7 @@
     const value = await driveSteps(id, doc, P, g, pool, components, windowed, forget);
     if (!value) return;
     // Nothing was solved: as after a cancelled refill, the next one signs and solves in full.
-    if (value.engine) {forget(); G.postMessage({type:"result", id, result:value}); return;}
+    if (value.engine) {forget(); G.postMessage({type:"result", id, result:value, signed:G.WaffleLayers.signed.pairs()}); return;}
     P._internal.boundSessions(area.sessions, SESSION_BYTES, value.ids);
     if (components.size || solvers) {
       // Components of pours the board no longer has.
@@ -533,7 +558,7 @@
       pending = {id, drawing, stamp:result.stamp};
       streamDrawing(id, doc, drawing, result, null);
     }
-    G.postMessage({type:"result", id, result});
+    G.postMessage({type:"result", id, result, signed:G.WaffleLayers.signed.pairs()});
   }
 
   async function run() {
@@ -544,6 +569,7 @@
       try {
         load();
         if (open && m.type !== "field") seal();
+        G.WaffleLayers?.signed.take(m.signed);
         if (m.type === "reset") reset(m);
         else if (m.type === "release") area?.sessions.clear();
         else if (m.type === "document") {
@@ -637,7 +663,7 @@
           letterText(m);
           versions = m.version ?? null;
           // Without an edit summary journal on this thread, give a delta its own item array.
-          if (ids.size && (!G.WaffleEditSummary || G.WaffleUndoStore !== journal)) doc.items = doc.items.slice();
+          if (ids.size && (!G.WaffleEditSummary || G.WaffleJournal !== journal)) doc.items = doc.items.slice();
           const items = new Map(), was = new Map();
           for (const id of ids) {
             const at = index(doc.items).get(id);
@@ -651,12 +677,15 @@
           G.WafflePolygonPour?._internal?.mirrorBoard?.(doc, mirrorSignatures ??= new WeakMap());
           running = m.id;
           G.postMessage({type:"started", id:m.id});
-          const result = await G.WaffleDRCWorker.check(project,doc,defs,{...m,from:changesFrom},{ids,items,was,reader:journal},() => cancelled.has(m.id));
+          // What waits does not start from this check: another kind of check is next, or more than items and copper changed.
+          // (With nothing waiting yet, the check of the edit that overtook this one is still on its way.)
+          const wasted = () => (queue.find(q => q.type === "drc" && !cancelled.has(q.id))?.operation ?? "online") !== "online" || queue.some(q => REBUILDS.has(q.type));
+          const result = await G.WaffleDRCWorker.check(project,doc,defs,{...m,from:changesFrom,tell:value => G.postMessage({type:"progress", id:m.id, value})},{ids,items,was,reader:journal},() => cancelled.has(m.id),wasted);
           running = 0;
-          // Online and batch checks advance the engine to this revision.
-          if (m.operation === "online" || m.operation === "batch") {ids.clear(); changesFrom = null; wasPos = position;}
+          // Online and batch checks advance the engine to this revision, unless they stopped before it (null).
+          if (result && (m.operation === "online" || m.operation === "batch")) {ids.clear(); changesFrom = null; wasPos = position;}
           // An editor that reads finding tables (m.tables) gets the lists as tables, their streams transferred.
-          if (!cancelled.delete(m.id)) G.postMessage({type:"result",id:m.id,result}, m.tables && G.WaffleFindingTable ? G.WaffleFindingTable.pack(result) : []);
+          if (!cancelled.delete(m.id)) G.postMessage({type:"result",id:m.id,result,signed:G.WaffleLayers.signed.pairs()}, m.tables && G.WaffleFindingTable ? G.WaffleFindingTable.pack(result) : []);
         } else if (m.type === "refill") {
           running = m.id;
           if (!cancelled.has(m.id)) await refill(m);

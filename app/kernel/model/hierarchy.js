@@ -33,7 +33,7 @@ globalThis.WaffleHierarchy = (() => {
   const compareText = (a, b) => a < b ? -1 : a > b ? 1 : 0;
   const sheetPath = inst => inst.parent ? sheetPath(inst.parent) + inst.symbol.name + "/" : "/";
   const mcNaming = p => JSON.stringify(p.multichannel ?? null);
-  const hierVer = p => globalThis.WaffleUndoStore?.hierarchyVersion?.(p);
+  const hierVer = p => globalThis.WaffleJournal?.hierarchyVersion?.(p);
 
   function dsu() {
     const parent = new Map();
@@ -248,7 +248,7 @@ globalThis.WaffleHierarchy = (() => {
   function canRefreshAfterFrame(host) {
     if (!foregroundSchematic(host)) return false;
     const project = host.project(), defs = host.defs?.(), revision = host.revision?.();
-    const key = [project, defs, revision, globalThis.WaffleUndoStore?.reconciledVersion?.()];
+    const key = [project, defs, revision, globalThis.WaffleJournal?.reconciledVersion?.()];
     const prior = liveSizes.get(host);
     if (revision != null && prior?.key.every((v, i) => v === key[i])) return prior.small;
     const small = fitsLiveWork(project, defs);

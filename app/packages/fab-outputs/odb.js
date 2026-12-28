@@ -428,16 +428,25 @@ globalThis.WaffleODB = (() => {
     const simple=(points,type)=>pointRing(F.tidy(points),identity,type);
     if (f.contour) {
       const holes=f.holeContours||(f.holes||[]).map(linear);
-      if (polarity==="N" || !holes.length || G.WaffleBoardShapeSources.cutInContours(f.contour,holes)) {
+      if (!holes.length || (polarity==="N" ? G.WaffleGeometryMaterial.cutoutsClear(f.contour,holes) : G.WaffleBoardShapeSources.cutInContours(f.contour,holes))) {
         surface(t,contour(f.contour,xy.raw),holes.map(h=>contour(h,xy.raw,"H")),polarity);
         return;
       }
     }
     const quantized=points=>points.map(xy.raw).filter((p,i,all)=>!i||!same(p,all[i-1]));
+    if (polarity==="N") {
+      const holes=f.holeContours||f.holes;
+      const ringOf=(loop,type)=>loop.some(e=>e.kind==="arc") ? contour(loop,xy.raw,type) : simple(quantized(loop.map(e=>e.a)),type);
+      if (holes?.length) {
+        for (const {outer,holes:inner} of G.WaffleGeometryMaterial.profile(f.contour||f.points,holes))
+          surface(t,ringOf(outer,"I"),inner.map(h=>ringOf(h,"H")),polarity);
+      } else surface(t,simple(quantized(f.points),"I"),[],polarity);
+      return;
+    }
     const outer=quantized(f.points);
     const holes=f.holes?.length ? F.cutIns(outer,f.holes.map(quantized)) : {contained:[],failed:[]};
     // ODB holes must be inside their island. Gerber's unattachable voids are explicit clears.
-    surface(t,simple(outer,"I"),holes.contained.map(h=>simple(h,"H")));
+    surface(t,simple(outer,"I"),holes.contained.map(h=>simple(h,"H")),polarity);
     for (const hole of holes.failed) surface(t,simple(hole,"I"),[],"N");
   }
   function symbolOf(g,xy,library) {
@@ -801,7 +810,8 @@ globalThis.WaffleODB = (() => {
     files.set(root+"profile",shape.output());
     const featureIds=new Map(schema.layers.filter(l=>l.type!=="DIELECTRIC" && l.type!=="COMPONENT")
       .map(l=>[l,schema.layers.length*(index+1)+l.uid]));
-    const fids=G.WaffleODBData.electrical(model,schema,xy,assembly,featureIds);
+    const films=schema.films.get(model);
+    const fids=G.WaffleODBData.electrical(model,schema,xy,assembly,featureIds,settings,films);
     const repeats=(model.panel?.instances||[]).filter(inst=>!inst.mirror).map(inst=>{
       const child=children.get(inst.board.id);
       const datum=F.originFor(child.model,settings), at=xy.raw(inst.T(datum));
@@ -815,7 +825,6 @@ globalThis.WaffleODB = (() => {
       ...(rfStep?[".rigid_flex=yes",".stackup_zones="+rfStep.regions.length,".bend_count="+rfStep.bends.length]:[])];
     if (stepAttrs.length) files.set(root+"attrlist",text([xy.units,...stepAttrs]));
     const groups=new Map(schema.drills.get(model).map(({row,group})=>[row,group]));
-    const films=schema.films.get(model);
     for (const layer of schema.layers) {
       if (layer.type==="COMPONENT") continue;
       const path=root+"layers/"+layer.name+"/", attributes=[];
@@ -846,9 +855,7 @@ globalThis.WaffleODB = (() => {
         if (!film && !schema.rigidFlex) throw Error("ODB++ cannot resolve "+layer.key.toLowerCase()+" openings for "+model.doc.name+".");
         // Write the shared film's pad openings as clockwise clearance islands.
         for (const opening of film?.openings||[]) {
-          const before=t.rows.length;
           surface(t,pointRing(cwPoints(opening.poly),xy.raw));
-          fids.graphic({t:"flash",at:opening.at},layer,before,t.rows.length);
         }
       } else if (layer.subtype==="STIFFENER") {
         const side=layer.side==="BOTTOM"?"Bottom":"Top";

@@ -813,7 +813,7 @@ globalThis.WaffleInsights = (() => {
     const outsideMoved = (o, opts) => o.library || o.project || o.parameters || o.keys.size > 0 || o.documentFields || !!opts.documents && o.documents;
     // The rules, the layer stack or the layer names, which what a check keeps between passes (ctx.memo) follows.
     const rulesMoved = o => o.project || ["rules", "layerStack", "stackup", "layerNames", "*"].some(k => o.keys.has(k));
-    // journal: {store, settle} — the journal the engine reads from its own cursor (store: WaffleUndoStore
+    // journal: {store, settle} — the journal the engine reads from its own cursor (store: WaffleJournal
     // or a worker's mirror; settle: false leaves an edit that is not recorded yet alone, as a reader
     // that must not serialise the project does). Without one (headless) every pass is a full one.
     // What the signals model says of each net it names (its signal, leg, pair stage and tags), once
@@ -844,7 +844,7 @@ globalThis.WaffleInsights = (() => {
         active.map(c => JSON.stringify(settingsFor(c, opts))).join("|")]);
       let st = docs.get(doc.id);
       // What the edits since the last pass changed: null when the journal cannot say (or there is none).
-      const env = journal && (journal.store || G.WaffleUndoStore) ? {store: journal.store || G.WaffleUndoStore, project, defs, settle: journal.settle !== false} : null;
+      const env = journal && (journal.store || G.WaffleJournal) ? {store: journal.store || G.WaffleJournal, project, defs, settle: journal.settle !== false} : null;
       const S = env && st?.cursor ? E.of(doc, st.cursor, env) : null;
       const cursor = S ? S.cursor : env ? E.cursor(doc, env) : null, outside = S?.outside ?? null;
       const known = !!(st && st.project === project && S && outside && !outsideMoved(outside, opts) && st.optsSig === optsSig && st.ix);

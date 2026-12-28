@@ -8,6 +8,8 @@
 
 A land counts only when it is at least *ratio* × the track width (setting, default 1.2). Vias and pads can be left out in the settings. Teardrops are recognised as the Teardrops tool makes them: filled graphics tagged `teardrop`, `teardropTrack` and `teardropAnchor`.
 
+The comparison is a **declared job** (`contributes.jobs`, `audit.js`): it runs in a worker of its own, and a long one shows its progress with Cancel.
+
 It shows the idiom for a **read-only check that reports to Messages**: `api.ui.showMessage(summary, {level, messages: [{class, text, objectId, point}]})`. The rows appear under "Teardrop Audit (extension)", replacing the previous run, and can never pose as one of the editor's own checks.
 
 ## Permissions

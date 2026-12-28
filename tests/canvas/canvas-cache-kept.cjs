@@ -15,7 +15,7 @@ const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const m of ["model", "parts", "spatial", "pcb-appearance", "undo-store", "canvas", "pcb-net-labels"]) require(appFile(m + ".js"));
 require("../pcb/dense-board.js");
-const U = WaffleUndoStore, quick = process.argv.includes("--quick");
+const U = WaffleUndoStore, J = WaffleJournal, quick = process.argv.includes("--quick");
 function rng(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 const ctx = new Proxy({}, {get: (target, key) => target[key] ?? (() => {})});
 const view = () => { const v = WaffleCanvas.create({isConnected: true, getContext: () => ctx, getBoundingClientRect: () => ({width: 400, height: 300})}); v.onRepaint(() => {}); return v.internals(); };
@@ -35,7 +35,7 @@ function run(size, steps, seed, label) {
   // Poured regions, which the views read from the journal's count of pour changes while it can say.
   doc.pcbDrawing = {pours: Array.from({length: 4}, (_, k) => ({id: "pr" + k, layer: "Top", net: "N1", data: "d" + k, count: 1, polygon: "pg" + k, bounds: [0, 0, 1, 1]}))};
   globalThis.WaffleNavHost = {project: () => project};
-  U.reset(); U.touch(project); U.sync(project);
+  U.reset(); J.touch(project); J.sync(project);
   const history = [], future = [];
   let uid = 0, n = 0, tail = 0, inside = 0, named = 0, poured = 0;
   const via = () => ({id: "nv" + (++uid), kind: "via", x: r() * w, y: r() * h, diameter: .6, drill: .3, layer: "Multi"});
@@ -116,9 +116,9 @@ function run(size, steps, seed, label) {
     if (told === undefined) continue;
     if (told !== "jump") U.checkpoint(history, future, before, name);
     if (told === "pours") poured++;
-    if (Array.isArray(told) && r() < .6) U.record(project, {doc, items: told});
-    else if (told === "pours" && r() < .6) U.record(project, {doc, items: [], fields: ["pcbDrawing"]});
-    else U.record(project);
+    if (Array.isArray(told) && r() < .6) J.record(project, {doc, items: told});
+    else if (told === "pours" && r() < .6) J.record(project, {doc, items: [], fields: ["pcbDrawing"]});
+    else J.record(project);
     WaffleCanvas.edited(false);   // as the editor says after every edit
     // Now and then the spatial index is made again from the list as it is (as when a view first asks a region).
     if (k % 7 === 3) kept.sync(doc, defs).index = null;

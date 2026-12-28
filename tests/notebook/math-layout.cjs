@@ -24,7 +24,8 @@ for (const name of [
   "math-font",
   "math-tex",
   "math",
-  "lazy"
+  "lazy",
+  "commit"
 ])
   app(name);
 const M = WaffleMath;

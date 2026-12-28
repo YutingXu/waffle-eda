@@ -13,8 +13,9 @@ sys.path.insert(0, str(ROOT / "mcp"))
 from board_runner import resolve
 
 # The headless runner supplies the dependency order for the same serializers and readers.
+# Each worker loads the journal itself, before the modules that read it.
 # These optional accelerators and PDF display assets have JS/data-only paths in a worker.
-OMIT = {"engine-core.js", "shared/pdf-fonts/vendor/dejavu-sans.js", "shared/pdf-fonts/pdf.js", "shared/geometry-graphics/path-record.js",
+OMIT = {"kernel/journal/fixed-journal.js", "engine-core.js", "shared/pdf-fonts/vendor/dejavu-sans.js", "shared/pdf-fonts/pdf.js", "shared/geometry-graphics/path-record.js",
         "shell/prefs-theme-i18n/theme.js"}   # the page's preferences come with the work (release-session.js settings, drc-worker.js)
 FRAMEWORK = ("translator-table.js", "shell/project-io-staging/translator-registry.js", "translator-worker-modules.js", "packages/translator-worker/translators.js")
 ADAPTERS = ("packages/translator-worker/translator-provenance.js", "packages/translator-worker/translator-adapters.js", "packages/translator-worker/translator-exports.js", "packages/translator-worker/translator-manufacturing.js")
@@ -68,16 +69,16 @@ def packaged(scripts, generated=None):
 
 
 def drc_files():
-    """The files of the design rule and refill workers' bundle: the DOM-free rule modules the headless runner uses."""
+    """The files of the design rule and refill workers' bundle: the DOM-free rule modules the headless runner uses, and the DFM check."""
     names = [path.relative_to(APP).as_posix() for _, path in resolve(["drc", "drc-fixes", "polygon-pour"]) if APP in path.parents]
-    return list(dict.fromkeys([*(name for name in names if name not in OMIT), "shell/workbench/nav-common.js", "kernel/transactions/edit-summary.js", "packages/drc/drc-certs.js",
-                               "packages/drc/drc-online.js", "packages/drc/finding-table.js", "packages/drc/drc-worker.js", "packages/pcb-pours/live-pour-worker.js"]))
+    return list(dict.fromkeys(["kernel/journal/fixed-journal.js", *(name for name in names if name not in OMIT), "shell/workbench/nav-common.js", "kernel/transactions/edit-summary.js", "packages/drc/drc-certs.js",
+                               "packages/drc/drc-online.js", "packages/drc/finding-table.js", "packages/dfm-dfa/dfm.js", "packages/drc/drc-worker.js", "packages/pcb-pours/live-pour-worker.js"]))
 
 
 def refill_files():
     """The files the refill worker loads (packages/pcb-pours/live-pour-worker.js load, ensureServices). It is no bundle."""
     names = (path.relative_to(APP).as_posix() for _, path in resolve(["polygon-pour"]) if APP in path.parents)
-    return [*(name for name in names if name not in OMIT), "packages/pcb-routing/length-tuning.js", "packages/pcb-pours/live-pour-worker.js"]
+    return ["kernel/journal/fixed-journal.js", *(name for name in names if name not in OMIT), "packages/pcb-routing/length-tuning.js", "packages/pcb-pours/live-pour-worker.js"]
 
 
 def design_files():
@@ -89,7 +90,7 @@ def design_files():
 
 def build():
     table = json.loads((APP / "translators.json").read_text(encoding="utf-8"))
-    roots = {"source-copy", "altium-io", "import-formats", "frame-conversion", "notebook-output", "notebook", "calculations", "math", "sheet-widgets", "table-visual", "release-jobs", "revision-store"}
+    roots = {"source-copy", "altium-io", "import-formats", "frame-conversion", "notebook-output", "notebook", "calculations", "math", "sheet-widgets", "table-visual", "design-jobs", "revision-store"}
     for row in table:
         for direction in ("import", "export"):
             if row[direction]:
@@ -98,16 +99,16 @@ def build():
     for root in sorted(roots):
         files = (path.relative_to(APP).as_posix() for _, path in resolve([root]) if APP in path.parents)
         dependencies[root] = [file for file in files if file not in OMIT]
-    # The release's worker speaks the page's language. PDF pages are drawn by the page (print.js needs its fonts and images).
-    dependencies["release"] = ["shell/prefs-theme-i18n/i18n-core.js",
-                               *(name for name in dependencies.pop("release-jobs") if name != "packages/fab-outputs/print.js")]
+    # The design's worker (a release, extensions' engine calls) speaks the page's language. PDF pages are drawn by the page (print.js needs its fonts and images).
+    dependencies["design"] = ["shell/prefs-theme-i18n/i18n-core.js",
+                               *(name for name in dependencies.pop("design-jobs") if name != "packages/fab-outputs/print.js")]
     generated = {
         "translator-table.js": "// Generated from translators.json by scripts/bundle-worker.py.\n"
                                "globalThis.WaffleTranslatorTable = " + encoded(table) + ";\n",
         "translator-worker-modules.js": "// Generated from translator roots and their headless module dependencies.\n"
                                        "globalThis.WaffleTranslatorWorkerModules = " + encoded(dependencies) + ";\n",
     }
-    names = dict.fromkeys([*FRAMEWORK, *(file for files in dependencies.values() for file in files), *ADAPTERS])
+    names = dict.fromkeys(["kernel/journal/fixed-journal.js", *FRAMEWORK, *(file for files in dependencies.values() for file in files), *ADAPTERS])
     bootstrap = "globalThis.WaffleEmbeddedTranslatorScripts = {\n" + packaged(names, generated) + "\n};\n"
     bootstrap += (APP / "packages/translator-worker/import-worker.js").read_text(encoding="utf-8")
     generated["worker-source.js"] = ("// Generated by scripts/bundle-worker.py. Edit the individual translator sources.\n"

@@ -82,7 +82,7 @@ globalThis.WaffleMergeUI = (() => {
         let n = 0;
         for (const doc of boards) {
           const rules = G.WaffleRules.stored(doc, project) || G.WaffleRules.defaults();
-          n += (G.WaffleRules.checkBoard(doc, defs, rules, {limit: 1000}).violations || []).length;
+          n += (G.WaffleRules.checkBoard(doc, defs, rules, {limit: 1000, project}).violations || []).length;
           await new Promise(r => setTimeout(r, 0));
         }
         out.drc = n;
@@ -274,7 +274,7 @@ globalThis.WaffleMergeUI = (() => {
           if (!ready()) return;
           const {proposal} = P.build(o.ours, project, {allowV1:false});
           if (proposal) {
-            await P.ready(proposal);
+            await P.ready(proposal, host.project());
             if (!ready()) return;
             const edit = (fn, label, touched, scope) => G.WaffleFolderProjectUI.atomicEdit(o.folder, () =>
               host.edit(fn, "Resolve Git merge", touched, scope));
