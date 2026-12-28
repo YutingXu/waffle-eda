@@ -3,7 +3,7 @@
 // compaction, the build cache, GL resource lifetime against a recording mock
 // context, the WebGL fallback decision, and the editor's lazy loading.
 const assert=require("node:assert/strict"),fs=require("node:fs"),path=require("node:path");
-for(const m of ["model","parts","pcb-appearance","canvas","pcb-pours","stackup","board-shape","rigid-flex","zip","bom","variants","fab-outputs","step-export","step-import","part-models","part-files","undo-store","nav-common","view3d","diagnostics","altium-rules","pcb-draw","component-classes","query","rules","flex-fold","collision-3d"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+for(const m of ["i18n-core","model","parts","pcb-appearance","canvas","pcb-pours","stackup","board-shape","rigid-flex","zip","bom","variants","fab-outputs","step-export","step-import","part-models","part-files","undo-store","nav-common","view3d","diagnostics","altium-rules","pcb-draw","component-classes","query","rules","flex-fold","collision-3d"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 require("../support/3d-geometry.cjs");
 const A=Waffle,S=WaffleSTEP,V=Waffle3D,M=V.math;
 const log=(...a)=>(globalThis.console?.log||globalThis.print||(()=>{}))(...a);

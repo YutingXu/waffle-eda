@@ -2530,7 +2530,7 @@ class Automation:
         if translator == "odb" and "odb" not in self.butter_enabled:
             raise ToolError("ODB++ output is disabled for this workspace.", "butter_disabled")
         options = {**options, "odbEnabled": "odb" in self.butter_enabled}
-        # Component files need the part outlines of the STEP export, which no other fabrication file does.
+        # Component files load gerber-components only when X3 or components output is requested.
         notebook_modules = ("gerber-components",) if options.get("x3") or "components" in options.get("include", ()) else ()
         translator_ids = None
         manufacturing = translator in ("gerber", "fabrication", "odb")

@@ -742,5 +742,9 @@ for(const separation of ["vscore","mousebite"]) {
   assert.doesNotMatch(warn.message,/\bum\b/,"stack-difference must not hardcode ASCII um");
   assert.match(warn.message,/0\.3 mm.*0\.2 mm/,"mm message formats layer thickness");
   assert.match(Waffle.units.told(warn,"message","mil"),/mil.*mil/,"mil mode formats layer thickness in mil");
+  // Bottom-only (all-flipped) panel orderNotes reports "bottom", not "top and bottom".
+  const botOnly=withPanel({rows:1,cols:2,cells:{"0,0":{mirror:true},"0,1":{mirror:true}}});
+  for(const i of botOnly.b.items)if(i.kind==="part")i.layer="Top";
+  assert.match(P.orderNotes(botOnly.p,botOnly.d).text,/Assembly sides:\s+bottom, /,"all-flipped panel orderNotes reports bottom-only assembly");
 }
 console.log("PASS panel: layout, profile, embedded array, Gerber/drill/PnP (gerber-check), V-score, mixed boards, check, order notes, jobs, STEP");

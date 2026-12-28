@@ -2311,8 +2311,11 @@ globalThis.WaffleFabOutputs = (() => {
       : {name: "Pick Place for " + board + ".csv", kind: "pnp", title: "Pick and place (" + o.pnpUnits + ")"});
     if (o.assemblyTop) files.push({name: board + "-Assembly-Top.svg", kind: "assembly", side: "Top", title: "Top assembly drawing"});
     if (o.assemblyBottom && model.parts.some(p => p.side === "Bottom")) files.push({name: board + "-Assembly-Bottom.svg", kind: "assembly", side: "Bottom", title: "Bottom assembly drawing"});
-    if (o.x3) files.push(...["Top", "Bottom"].filter(side => side === "Top" || model.parts.some(p => p.side === side)).map(side => ({name: board + "-Components-" + side + ".gbr",
-      kind: "components", side, title: "Components on the " + side.toLowerCase() + " side (Gerber X3)"})), {name: board + ".gbrjob", kind: "components", title: "Gerber job file"});
+    if (o.x3) {
+      const fitted = prepared?.placements?.(model) ?? WafflePickAndPlace.fittedPlacements(model);
+      files.push(...["Top", "Bottom"].filter(side => side === "Top" || fitted.some(p => p.side === side)).map(side => ({name: board + "-Components-" + side + ".gbr",
+        kind: "components", side, title: "Components on the " + side.toLowerCase() + " side (Gerber X3)"})), {name: board + ".gbrjob", kind: "components", title: "Gerber job file"});
+    }
     if (o.ipc356) files.push({name: board + ".d356", kind: "ipc356", title: "IPC-D-356A bare-board test netlist (" + (o.units === "in" ? "in" : "mm") + ")"});
     if (o.readme) files.push({name: board + "-Fabrication-Readme.txt", kind: "readme", title: "File list and settings"});
     const seen = new Set();
@@ -2385,7 +2388,9 @@ globalThis.WaffleFabOutputs = (() => {
     if (file.kind === "assembly") return assembly(model, file.side, p.options);
     if (file.kind === "components") {
       if (!globalThis.WaffleGerberComponents) throw Error("Gerber X3 component files (gerber-components.js) are not available in this build.");
-      return WaffleGerberComponents.generate(model, p, file, prepared);
+      const r = WaffleGerberComponents.generate(model, p, file, prepared);
+      if (r.warnings?.length && p) (p.extraWarnings ??= []).push(...r.warnings);
+      return r;
     }
     if (file.kind === "ipc356") {
       if (!globalThis.WaffleIPC356) throw Error("IPC-D-356 export (ipc356.js) is not available in this build.");
@@ -2576,12 +2581,11 @@ globalThis.WaffleFabOutputs = (() => {
         "Use the values below instead of the solder mask and paste mask rules. Pad and via overrides still apply."));
       masks.push(row("Mask expansion", maskBox, model.expansionRules ? "Used where no rule applies, or with Override rules." : "Common default 0.1016 mm (4 mil)."),
         row("Tent vias", check(options.tentVias, "Tent vias", change(t => { options.tentVias = t.checked; })), "No mask openings over vias."), row("Paste expansion", pasteBox));
-      panel.gerber.replaceChildren(K.section("Files and format", {}, ...files), K.section("Layers to plot", {}, layers), K.section("Solder mask and paste", {}, ...masks),
+      panel.gerber.replaceChildren(K.section("Files and format", {}, ...files), K.section("Layers to plot", {}, layers, ...copperText(model).map(line => el("p", line, "ui-section-note"))), K.section("Solder mask and paste", {}, ...masks),
         K.section("Bare-board test", {}, row("IPC-D-356 test netlist", check(!!options.ipc356, "IPC-D-356 test netlist", change(t => { options.ipc356 = t.checked; })),
           "Include bare-board electrical test netlist (.d356).")),
         K.section("Assembly data", {}, row("Component files", check(!!options.x3, "Component files (Gerber X3)", change(t => { options.x3 = t.checked; })),
-          "Gerber X3: the place, rotation, pins and part number of every fitted component, one file per side, and a job file.")),
-        ...copperText(model).map(line => el("p", line, "ui-section-note")));
+          "Gerber X3: the place, rotation, pins and part number of every fitted component, one file per side, and a job file.")));
     }
     function renderDrill() {
       const units = select([["mm", "Millimetres"], ["in", "Inches"]], options.drillUnits, "Drill units", change(t => { options.drillUnits = t.value; options.drillFormat = "decimal"; renderDrill(); }));
@@ -2715,7 +2719,8 @@ globalThis.WaffleFabOutputs = (() => {
       return open.some(({points, bare, box: b}) => !(region && bare) && x >= b[0] && y >= b[1] && x <= b[2] && y <= b[3] && globalThis.WaffleGeometry.inRingAt(x, y, points));
     };
   }
-  return Object.freeze({open, exposedAt, analyse, plan, build, contourPlan, arcFits, generate, zip, gerber, drill, createPreparation, prepareDrills, drillGroups, drillTools, drillFunction, pinNamer, drillMapLayer, drillReport, x2Field, layerCheck, pickPlace, assembly, gerberLayers,
+  const filterPlan = (p, pred) => ({...p, files: p.files.filter(pred)});
+  return Object.freeze({open, exposedAt, analyse, plan, filterPlan, build, contourPlan, arcFits, generate, zip, gerber, drill, createPreparation, prepareDrills, drillGroups, drillTools, drillFunction, pinNamer, drillMapLayer, drillReport, x2Field, layerCheck, pickPlace, assembly, gerberLayers,
     strokeText, drawingText, regionDrawingNumber, padShape, padGeom, expandPad, padOutline, pourStatus, boardCopper, copperText, defaults, settle, glyphs, cutIns,
     plotPad, maskIndex, stepArtwork, tidy, simpleLoops, fracture, originFor, drillOriginFor, projectCam, originText, warnings, baseName, defaultStem, isoDate, csvCell, specialText, VERSION});
 })();

@@ -678,8 +678,8 @@ void main(){
     c.layers = null; c.layerError = null; c.layerGeneration++; c.layerJob?.cancel();
   }
   function cachedMesh(project, doc, revision, versions, folder, geometry, build = buildMesh) {
-    const c = cache.get(doc);
-    if (!c || c.invalid || c.project !== project || c.folder !== folder || modulesChanged(BODY_MODULES, c.bodyModules)) return null;
+    const c = cache.get(doc), mc = globalThis.WaffleKiCadModels?.changes?.() || 0;
+    if (!c || c.invalid || c.modelChanges !== mc || c.project !== project || c.folder !== folder || modulesChanged(BODY_MODULES, c.bodyModules)) return null;
     if (c.modelsReady || c.pendingModels.some(t => globalThis.WaffleSTEPImport?.cached(t)?.parts?.length)) return null;
     const old = c.versions, next = geometry.revision;
     // No part names the definition that the active variant fits in its place.
@@ -727,7 +727,8 @@ void main(){
     const model = S.model(project, doc, {copper: false, silk: false, include: i => !excluded.has(i),
       deferBodyModels: true, deferNativeModels: true, geometryView: geometry});
     const old = cache.get(doc), same = old?.project === project && old.folder === folder;
-    const {missingLinks, standing} = stillMissing(S.standIn, model, same && old.missingLinks);
+    const modelChanges = globalThis.WaffleKiCadModels?.changes?.() || 0, sameLinks = same && old.modelChanges === modelChanges;
+    const {missingLinks, standing} = stillMissing(S.standIn, model, sameLinks && old.missingLinks);
     // What this board uses stays with it, whatever the importer's shared cache drops.
     // The model keeps `include`, and with it what any function here names: `old` would keep every earlier state of the board.
     const known = same ? old.textModels : null, textModels = new Map(), getModel = text => {
@@ -743,7 +744,7 @@ void main(){
     for (const p of model.parts) {
       const a = p.model?.asset;
       if (!a) continue;
-      const key = bodyKey(a), retained = same && old.nativeBodies.get(key);
+      const key = bodyKey(a), retained = (a.link ? sameLinks : same) && old.nativeBodies.get(key);
       if (retained) {
         if (!nativeBodies.has(key)) { nativeBodies.set(key, retained); bodyBytes += retained.bytes; }
         continue;
@@ -780,7 +781,7 @@ void main(){
       profile: profile(geometry, doc), boreOwners: new Set(Array.from(geometry.bores(), bore => ownerId(bore.key.owner))),
       dirtyLayers: new Set(VIEW_LAYERS), dirtyAllInner: true, dirtyInnerLayers: new Set(), dirtyBarrels: true,
       layerMeshes: new Map(), elevations: null, partIds: new Set(model.parts.map(p => p.id)),
-      excluded, variantSig, variantModelSig, model, meshed, pendingModels, pendingBodies, nativeBodies, leftOut, awayBodies: new Map(), bodyBytes, bodyRevision: 0, bodyWarnings, missingLinks, standing, standIn: S.standIn, loadingModels: false,
+      excluded, variantSig, variantModelSig, model, meshed, pendingModels, pendingBodies, nativeBodies, leftOut, awayBodies: new Map(), bodyBytes, bodyRevision: 0, bodyWarnings, missingLinks, standing, standIn: S.standIn, loadingModels: false, modelChanges,
       textModels, modelsReady: false, layers: null, staleLayers: null, layerJob: null, layerGeneration: 0, layerError: null, layerWarnings: [], layerMs: 0, bodyModules: moduleRefs(BODY_MODULES), variants: globalThis.WaffleVariants, ms: now() - t0};
     tellMissing(c);
     if (same) c.staleLayers = old.layers || old.staleLayers;
@@ -859,7 +860,7 @@ void main(){
   function tellMissing(c) {
     const [[link, why] = [], ...more] = c.missingLinks, old = c.missingNote;
     const fate = !c.standing ? "" : more.length ? " Bodies drawn from the footprints stand in for them." : " A body drawn from the footprint stands in for it.";
-    c.missingNote = link && (more.length ? c.missingLinks.size + " KiCad 3D models were not found. " : "") + why + fate;
+    c.missingNote = link && (more.length ? WaffleI18n.plural(c.missingLinks.size, "KiCad 3D model") + " were not found. " : "") + why + fate;
     for (const list of [c.bodyWarnings, c.model.notes]) { if (old) list.splice(list.indexOf(old), 1); if (c.missingNote) list.push(c.missingNote); }
   }
   // The files that could not be read from the project folder are asked for again: one that was away may be back.
@@ -1057,7 +1058,7 @@ void main(){
   // session by document, and for a folder project in the folder's local workspace state (session.setView, by document id)
   // beside the 2D cameras, so it survives a reopen. UI state only: the design files are never written.
   const kept3d = {cameras3d: new WeakMap(), masks3d: new WeakMap()};
-  const recall = (ctx, d, kind) => d && (kept3d[kind].get(d) ?? ctx.folder?.()?.localState?.[kind]?.[d.id]) || null;
+  const recall = (ctx, d, kind) => d && (kept3d[kind].has(d) ? kept3d[kind].get(d) : ctx.folder?.()?.localState?.[kind]?.[d.id]) || null;
   function keep3d(ctx, d, kind, value) {
     if (!d) return;
     kept3d[kind].set(d, value);
@@ -1404,10 +1405,9 @@ void main(){
       const picked = recall(ctx, docOf(), "masks3d"), isPreset = c => !c || MASKS.some(m => m[1].toLowerCase() === String(c).toLowerCase());
       const mask = K.select([["", "Layer stack"], ...MASKS.map(([n, c]) => [c, n]), ...(isPreset(picked) ? [] : [[picked, "Custom"]])], {value: picked || "", label: "Solder mask colour"});
       const syncMask = value => {
-        const preset = value && MASKS.find(m => m[1].toLowerCase() === String(value).toLowerCase());
-        let custom = [...mask.options].find(o => !isPreset(o.value));
+        const preset = value && MASKS.find(m => m[1].toLowerCase() === String(value).toLowerCase()), custom = [...mask.options].find(o => !isPreset(o.value));
         if (!value || preset) { custom?.remove(); mask.value = preset ? preset[1] : ""; pick.value = setMask(preset ? preset[1] : null); }
-        else { if (!custom) { custom = el("option", null, "Custom"); mask.append(custom); } custom.value = value; mask.value = value; pick.value = setMask(value); }
+        else { const optEl = custom || mask.appendChild(el("option", null, "Custom")); optEl.value = value; mask.value = value; pick.value = setMask(value); }
       };
       const pick = K.colorWell({value: maskOf(ctx, docOf()), label: "Custom solder mask colour", onInput: syncMask, onChange: syncMask});
       mask.addEventListener("change", () => syncMask(mask.value));
@@ -1495,12 +1495,12 @@ void main(){
           for (const view of views()) view.refresh();
         }});
     }
-    const modelsChanged = () => {
-      const c = cache.get(docOf());
-      if (c) { c.invalid = true; c.missingLinks.clear(); for (const {model} of c.model.parts) if (model?.asset?.link) c.nativeBodies.delete(model.asset.link); }
+    const modelsChanged = e => {
+      const c = cache.get(docOf()), only = e?.detail?.links?.length ? new Set(e.detail.links) : null;
+      if (c) { c.invalid = true; for (const {model} of c.model.parts) { const l = model?.asset?.link; if (l && (!only || only.has(l))) { c.missingLinks.delete(l); c.nativeBodies.delete(l); } } if (!only) c.missingLinks.clear(); }
       rebuild();
     };
-    globalThis.addEventListener?.("atrium-kicad-models-change", modelsChanged);
+    for (const ev of ["atrium-kicad-models-change", "atrium-kicad-models-refresh"]) globalThis.addEventListener?.(ev, modelsChanged);
     function cancelBodies() { bodyJob?.controller.abort(); bodyJob = null; }
     function bodiesSoon(c, d) {
       if (bodyJob && (bodyJob.cache !== c || !opt.components)) cancelBodies();
@@ -2315,7 +2315,7 @@ void main(){
       globalThis.removeEventListener?.("blur", cancelInput);
       if (!offPower) document.removeEventListener?.("visibilitychange", powerChanged);
       globalThis.removeEventListener?.("atrium-theme", onTheme);
-      globalThis.removeEventListener?.("atrium-kicad-models-change", modelsChanged);
+      for (const ev of ["atrium-kicad-models-change", "atrium-kicad-models-refresh"]) globalThis.removeEventListener?.(ev, modelsChanged);
       canvas.removeEventListener("webglcontextlost", onLost); canvas.removeEventListener("webglcontextrestored", onRestored);
       const had = R.live(); R.dispose(); v.freed = {buffers: had, live: R.live()};
       if (scene) for (const b of scene.batches) b.gl = null;

@@ -1063,6 +1063,7 @@ globalThis.WaffleLibrary = (() => {
       if (!a.name) def.name = old.name;
       const keep = ["prefix", "value", "category", "parameters", "description", "model3d", "libraryRef", "footprints", "activeFootprint", "pinMap", "spiceModel", "ibisModel", "models", "partChoices", ...(isMcp ? [] : ["state", "verified", "releaseNote"])];
       for (const k of keep) if (a[k] == null && old[k] != null) def[k] = typeof old[k] === "object" ? JSON.parse(JSON.stringify(old[k])) : old[k];
+      globalThis.WafflePartBody?.cloneModels?.(old, def);
       if (Array.isArray(def.footprints) && old.footprint?.name && !def.activeFootprint) def.activeFootprint = old.footprint.name;
       globalThis.WaffleLibraryStore?.syncActiveFootprint?.(def);
       if (isMcp) {

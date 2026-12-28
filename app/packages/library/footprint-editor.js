@@ -1010,6 +1010,11 @@ globalThis.WaffleFootprintEditor = (() => {
     if (Array.isArray(patch.rotation) && patch.rotation.length === 3) {
       b.rotation = patch.rotation.map((v, i) => Number.isFinite(v) ? r6(v) : b.rotation[i]);
     }
+    if (typeof patch.hidden === "boolean") { if (patch.hidden) b.hidden = true; else delete b.hidden; }
+    if (Array.isArray(patch.scale) && patch.scale.length === 3) {
+      const s = patch.scale.map((v, i) => Number.isFinite(v) && v > 0 ? r6(v) : (b.scale?.[i] ?? 1));
+      if (s.every(v => Math.abs(v - 1) < 1e-6)) delete b.scale; else b.scale = s;
+    }
     if (Number.isInteger(patch.color)) b.color = clamp(patch.color, 0, 0xffffff);
     else if (typeof patch.hexColor === "string") b.color = hexToBgr(patch.hexColor);
     if (Number.isFinite(patch.opacity)) b.opacity = r6(clamp(patch.opacity, 0, 1));
@@ -2452,14 +2457,24 @@ globalThis.WaffleFootprintEditor = (() => {
 
       if (bodies.length) {
         selectedBody = clamp(selectedBody, 0, bodies.length - 1);
+        const projectId = ctx.project?.id || WaffleNavHost.project()?.id || "";
+        const isScaled = body => Array.isArray(body.scale) && body.scale.some(v => Math.abs((+v || 1) - 1) > 1e-6);
+        const linkOf = entry => WafflePartBody.linkOf(entry.asset);
+        const unmapped = link => !!link && !WaffleKiCadModels.known(link, projectId);
         const listEl = rowBox(bSec, "ui-list fe-body-list");
         listEl.setAttribute("role", "listbox"); listEl.setAttribute("aria-label", "3D bodies");
         bodies.forEach((entry, idx) => {
           const row = el("button", null, "ui-row");
           row.type = "button"; row.setAttribute("role", "option"); row.setAttribute("aria-selected", String(idx === selectedBody));
+          if (entry.body.hidden) row.dataset.hidden = "true";
           const sw = el("span", null, "fe-swatch"); sw.style.setProperty("--swatch", bgrToHex(entry.body.color));
           const txt = el("span", null, "ui-row-text"); txt.append(el("span", entry.body.identifier || ("Body " + (idx + 1)), "ui-row-title"));
-          row.append(sw, txt, el("span", entry.body.type === "step" ? "STEP" : `${r6(entry.body.maxZ - entry.body.minZ)} mm`, "ui-row-meta"));
+          const meta = el("span", null, "ui-row-meta fe-body-meta");
+          if (entry.body.hidden) meta.append(K.badge("Hidden"));
+          if (isScaled(entry.body)) meta.append(K.badge("Scaled"));
+          if (unmapped(linkOf(entry))) meta.append(K.badge("Folder not set", "warning"));
+          meta.append(el("span", entry.body.type === "step" ? "STEP" : `${r6(entry.body.maxZ - entry.body.minZ)} mm`));
+          row.append(sw, txt, meta);
           row.onclick = () => { selectedBody = idx; renderProps(); };
           listEl.append(row);
         });
@@ -2479,13 +2494,24 @@ globalThis.WaffleFootprintEditor = (() => {
             field(off, "Off X", b.at[0], v => upd({x: v}), {number: true});
             field(off, "Off Y", b.at[1], v => upd({y: v}), {number: true});
           } else {
-            bSec.append(el("p", (cur.file || "STEP") + (cur.stepText ? " · " + Math.round(cur.stepText.length / 1024) + " KB" : ""), "fe-note"));
+            const link = linkOf(cur);
+            bSec.append(el("p", (link || cur.file || "STEP") + (cur.stepText ? " · " + Math.round(cur.stepText.length / 1024) + " KB" : ""), "fe-note"));
+            if (unmapped(link)) bSec.append(K.notice({tone: "warning", text: "No KiCad 3D model folder is set for this path.",
+              actions: [K.button("Choose folder…", {variant: "quiet", size: "sm", run: async () => {
+                const UI = await globalThis.WaffleLazy.need("WaffleLibrarySourcesUI");
+                const md = await UI.modelFolders();
+                md?.addEventListener?.("close", () => { if (dlg.open) renderProps(); }, {once: true});
+              }})]}));
+            bSec.append(K.propRow("Visible", K.switchRow("Visible", {checked: !b.hidden, hideLabel: true, onChange: on => upd({hidden: !on})})));
             field(bSec, "Off X", b.at[0], v => upd({x: v}), {number: true});
             field(bSec, "Off Y", b.at[1], v => upd({y: v}), {number: true});
             field(bSec, "Off Z", b.dz, v => upd({dz: v}), {number: true});
             ["X", "Y", "Z"].forEach((ax, i) => field(bSec, "Rot " + ax, b.rotation[i] ?? 0, v => {
               const next = [...b.rotation]; next[i] = v; upd({rotation: next});
             }, {number: true, unit: "°"}));
+            if (isScaled(b)) ["X", "Y", "Z"].forEach((ax, i) => field(bSec, "Scale " + ax, b.scale[i] ?? 1, v => {
+              const next = [...(b.scale || [1, 1, 1])]; next[i] = Math.max(.001, v); upd({scale: next});
+            }, {number: true, min: .001}));
           }
           const colorInput = el("input", null, "ui-color-well");
           colorInput.type = "color"; colorInput.value = bgrToHex(b.color); colorInput.setAttribute("aria-label", "3D body colour");

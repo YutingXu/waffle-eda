@@ -131,7 +131,7 @@ globalThis.WaffleImport = (() => {
     if (models === false || manufacturing.has(id) || !hasModels(model)) return [];
     const M = globalThis.WafflePartModels || await globalThis.WaffleLazy.need("WafflePartModels"), doc = !panelId && scope !== "project" && model.documents.find(d => d.id === documentId);
     // KiCad finds the models of its own folders itself; those of the KiCad project the design came from go with the files.
-    return M.writers.has(id) ? M.read(model, doc ? [doc] : null, folder, {signal, ...(id === "kicad" && {links: link => link.startsWith("${KIPRJMOD}/")})}) : [];
+    return M.writers.has(id) ? M.read(model, doc ? [doc] : null, folder, {signal, ...(id === "kicad" && {links: link => M.isProjectLink(link)})}) : [];
   }
   // What this browser keeps for its user and an output reads: how names and special strings are written, and the user's own
   // fab profiles. A worker has no storage, so they go with every export and with a release's design.

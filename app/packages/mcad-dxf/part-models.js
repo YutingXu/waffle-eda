@@ -61,7 +61,7 @@ globalThis.WafflePartModels = (() => {
         continue;
       }
       const had = shapes.get(key), missing = !made && text == null || !!made?.error;
-      if (had && (missing ? had.missing || !key.startsWith("${") : !had.missing && !key.startsWith("${"))) continue;
+      if (had && (missing ? had.missing || !key.startsWith("${") : !had.missing && (!key.startsWith("${") || stamp != null && had.stamp === stamp))) continue;
       shapes.set(key, {stamp, missing, shape: made || (text == null ? SI.failure("The 3D model file could not be read.") : SI.shapeOf(text))});
       learntCount++;
       if (key.startsWith("${")) linkCount++;
@@ -122,6 +122,7 @@ globalThis.WafflePartModels = (() => {
     if (kept.size) for (const {slot} of references(project)) { const own = kept.get(keyOf(slot)), link = linkOf(slot); if (own) Object.assign(slot, own, link && {link}); }
   }
   const clear = () => kept.clear();
+  const isProjectLink = link => G.WafflePartBody.isProjectLink(link);
   // On the page part-files.js adds open, read, send, meshes and changes.
-  return {writers, measured, files, named, keyOf, unread, linkOf, contentOf, learn, learnt, linkChanges, shape, lacking, wanted, forget, keep, fill, clear};
+  return /** @type {any} */ ({writers, measured, files, named, keyOf, unread, linkOf, isProjectLink, contentOf, learn, learnt, linkChanges, shape, lacking, wanted, forget, keep, fill, clear});
 })();

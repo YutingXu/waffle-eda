@@ -81,27 +81,38 @@
     own.held.delete(key); own.held.set(key, entry);
     return entry.mesh;
   }
+  const linkRefresh = new Map();
+  let refreshSeq = 0;
   /** SI: the STEP reader (WaffleSTEPImport). J: the same in the background (step-jobs.js). modelMesh as WaffleSTEP.mesh
    *  takes it. reading: a promise while files are read that it does not have yet: ask again after it. A file that cannot be
    *  read is without a shape in that answer, and the next check reads it again. Models that exceed MESH_LIMIT are recorded in
    *  leftOut until there is room for them, so callers do not re-queue them in a loop. */
   function meshes(project, doc, folder, SI, J) {
-    if (!shown.has(doc)) shown.set(doc, {held: new Map(), leftOut: new Map(), bytes: 0, reading: null});
+    if (!shown.has(doc)) shown.set(doc, {held: new Map(), leftOut: new Map(), at: new Map(), bytes: 0, reading: null});
     const own = shown.get(doc), needed = files(project, [doc]);
     if (!own.reading) {
       const keep = new Set(needed.map(r => keyOf(r.slot)));
-      for (const [key, entry] of own.held) if (!keep.has(key)) { own.bytes -= entry.bytes; own.held.delete(key); }
-      for (const [key, bytes] of own.leftOut) if (!keep.has(key) || own.bytes + bytes <= MESH_LIMIT) own.leftOut.delete(key);
+      for (const [key, entry] of own.held) if (!keep.has(key) || (linkRefresh.get(key) || 0) > (own.at.get(key) || 0)) { own.bytes -= entry.bytes; own.held.delete(key); own.at.delete(key); }
+      for (const [key, bytes] of own.leftOut) if (!keep.has(key) || (linkRefresh.get(key) || 0) > (own.at.get(key) || 0) || own.bytes + bytes <= MESH_LIMIT) own.leftOut.delete(key);
     }
     const wanted = needed.filter(r => !own.held.has(keyOf(r.slot)) && !own.leftOut.has(keyOf(r.slot)));
-    if (wanted.length && !own.reading) own.reading = J.readAssets(wanted.map(({ownerId, slot}) => ({...slot, ownerId, link: linkOf(slot)})), {readModel: a => open({ownerId: a.ownerId, slot: a}, project, folder)},
-      (asset, mesh) => { putShown(own, keyOf(asset), mesh); }).catch(error => { for (const r of wanted) if (!own.held.has(keyOf(r.slot)) && !own.leftOut.has(keyOf(r.slot))) putShown(own, keyOf(r.slot), {parts: [], error: error.message}); }) // silent: probe. The held row says it, as for a file that cannot be read.
-      .finally(() => { own.reading = null; });
+    if (wanted.length && !own.reading) {
+      const gen = refreshSeq;
+      own.reading = J.readAssets(wanted.map(({ownerId, slot}) => ({...slot, ownerId, link: linkOf(slot)})), {readModel: a => open({ownerId: a.ownerId, slot: a}, project, folder)},
+        (asset, mesh) => { const k = keyOf(asset); own.at.set(k, gen); putShown(own, k, mesh); }).catch(error => { for (const r of wanted) if (!own.held.has(keyOf(r.slot)) && !own.leftOut.has(keyOf(r.slot))) putShown(own, keyOf(r.slot), {parts: [], error: error.message}); }) // silent: probe. The held row says it, as for a file that cannot be read.
+        .finally(() => { own.reading = null; });
+    }
     const snap = new Map([...own.held].map(([k, v]) => [k, v.mesh]));
     if (!own.reading) for (const [key, mesh] of snap) if (mesh.error) { own.bytes -= own.held.get(key)?.bytes || 0; own.held.delete(key); }
     return {reading: own.reading, modelMesh: (asset, text) => text ? SI.ensure(text) : unread(asset) && (getShown(own, keyOf(asset)) || snap.get(keyOf(asset))) || SI.cachedAsset(asset)};
   }
-  G.addEventListener?.("atrium-kicad-models-change", () => { shown = new WeakMap(); });
+  G.addEventListener?.("atrium-kicad-models-change", () => { linkRefresh.clear(); shown = new WeakMap(); });
+  G.addEventListener?.("atrium-kicad-models-refresh", e => {
+    const links = e?.detail?.links;
+    if (!links?.length) { linkRefresh.clear(); shown = new WeakMap(); return; }
+    refreshSeq++;
+    for (const k of links) linkRefresh.set(k, refreshSeq);
+  });
   // What a check has read of the files is out of date after a change.
   const changes = () => G.WaffleKiCadModels?.changes() || 0;
   Object.assign(globalThis.WafflePartModels, {open, read, send, meshes, changes});

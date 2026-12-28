@@ -148,7 +148,7 @@ globalThis.WaffleKiCadFootprint = (() => {
     const three = (v, or) => [0, 1, 2].map(i => inRange(v?.[i]) ? v[i] : or);
     // A file that KiCad finds in a folder of its own models keeps that path. One of the KiCad project goes with the board.
     const add = (m, asset) => {
-      const link = asset && (asset.link || P.linkOf(asset)), named = link && !link.startsWith("${KIPRJMOD}/");
+      const link = asset && (asset.link || P.linkOf(asset)), named = link && !P.isProjectLink(link);
       const model = {file: String(named || !m.file ? link : m.file), offset: three(m.offset, 0), rotation: three(m.rotation, 0).map(v => v ? -v : 0), scale: three(m.scale, 1), hidden: !!m.hidden};
       const key = JSON.stringify([model.file, model.offset.map(KR.r4), model.rotation.map(KR.r4), model.scale, model.hidden]);
       if (!seen.has(key)) { seen.add(key); models.push({...model, asset: asset && !named && (asset.stepText || asset.zlib || asset.sha256 || asset.model) ? asset : null}); }
@@ -166,7 +166,7 @@ globalThis.WaffleKiCadFootprint = (() => {
     let nameless = 0, below = 0;
     steps.forEach((b, i) => {
       // The first body of a footprint can stand for the model it names (footprint-editor.js).
-      const asset = assetOf(b) || (i ? null : named), file = b.file || asset?.file;
+      const asset = assetOf(b) || (i ? null : named), file = P.linkOf(asset) || b.file || asset?.file;
       if (!file) nameless++;
       else if (b.side === "Bottom") below++;
       else add({...b, file, offset: [b.at?.[0], -(b.at?.[1] || 0), b.dz ?? b.standoff ?? b.minZ], rotation: [b.rotation?.[0], b.rotation?.[1], (b.rotation?.[2] || 0) + (b.angle || 0)]}, asset);

@@ -192,7 +192,7 @@ globalThis.WaffleLibrarySourcesUI = (() => {
   }
 
   async function modelFolders() {
-    const M = globalThis.WaffleKiCadModels || await globalThis.WaffleLazy.need("WaffleKiCadModels");
+    const M = WaffleKiCadModels;
     const K = WaffleUIKit, project = WaffleNavHost.project(), variable = K.field({label: "Path variable", placeholder: "Optional"}), folders = K.section("Folders", {quiet: true});
     variable.spellcheck = false;
     // A folder that works until Waffle closes but could not be stored shows, with the reason.
@@ -213,7 +213,7 @@ globalThis.WaffleLibrarySourcesUI = (() => {
       if (focus) (folders.querySelector(".ui-row-actions button") || variable).focus();
     };
     const d = quiet(WaffleShell.dialog({scope: "app", title: "KiCad 3D model folders", labelWidth: 120,
-      body: [WaffleNavCommon.el("p", "Choose the folder that contains the KiCad .3dshapes folders. Leave the variable blank to use it for all versions. The 3D view and the exports read the models of KiCad parts from it."),
+      body: [WaffleNavCommon.el("p", "Choose the folder that contains the KiCad .3dshapes folders. Leave the variable blank to use it for all versions. The 3D view, 3D clearance checks and exports read the models of KiCad parts from it."),
         K.propRow("Path variable", variable, {help: "For example, KICAD10_3DMODEL_DIR. Enter KIPRJMOD to choose the folder of this project's KiCad files."}), folders],
       actions: [{label: "Close", role: "dismiss"}, {label: "Choose folder…", role: "primary", run: async () => {
         await change(() => M.choose(variable.value.trim().toUpperCase() || "*", project?.id)); return false;

@@ -375,7 +375,7 @@ MODULES = ModuleTable({
     "panel-geometry": _app("packages/panelize/panel-geometry", "board-shape", "pcb-text", optional=True),
     "panel": _app("packages/panelize/panel", "panel-geometry", "board-edit", "body-models", "fab-outputs", "board-shape", "fab-profiles", "stackup", "rules", optional=True),
     "ipc2581": _app("packages/fab-outputs/ipc2581", "mcad-xml", "fab-outputs", "stackup", "board-shape", "rigid-flex", "rules", optional=True),
-    "gerber-components": _app("packages/fab-outputs/gerber-components", "fab-outputs", "step-export", "part-body", "variants", "stackup", "kicad-records"),
+    "gerber-components": _app("packages/fab-outputs/gerber-components", "fab-outputs", "part-body", "variants", "stackup"),
     "ipc356": _app("packages/fab-outputs/ipc356", "fab-outputs", "stackup", "board-shape", "rules", optional=True),
     "odb-eda": _app("packages/fab-outputs/odb-eda"),
     "odb": _app("packages/fab-outputs/odb", "odb-eda", "fab-outputs", "stackup", "board-shape", "variants", "bom", "rigid-flex", "viastack", "panel", "zipjs-deflate"),

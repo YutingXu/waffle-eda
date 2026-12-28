@@ -498,10 +498,15 @@ globalThis.WaffleMessages = (() => {
     thead.addEventListener("dblclick", e => {const g = e.target.closest?.(".msg-col-grip"); if (g) {e.stopPropagation(); autoFit(g.dataset.col);}});
     thead.addEventListener("click", e => {if (e.target.closest?.(".msg-col-grip")) e.stopPropagation();}, true);
     thead.addEventListener("contextmenu", e => {e.preventDefault(); e.stopPropagation(); columnMenu(e.target.closest?.("th") || thead.querySelector("th"));});
+    const notice = el("div", null, "ui-notice msg-notice"), noticeDot = el("span", null, "ui-dot"), noticeText = el("div", null, "ui-notice-text"),
+      noticeActs = el("div", null, "ui-notice-actions"),
+      noticeRun = button("Run DRC", () => { if (globalThis.WaffleNavHost?.act) globalThis.WaffleNavHost.act("drc"); else globalThis.WaffleDRCView?.run?.(); }, "ui-button");
+    noticeRun.dataset.variant = "quiet"; noticeRun.dataset.size = "sm";
+    noticeActs.append(noticeRun); notice.append(noticeDot, noticeText, noticeActs); notice.hidden = true;
     const foot = el("footer", null, "msg-foot"), summary = el("span"), hint = el("span", "Double-click a message to locate it.", "msg-hint");
     summary.setAttribute("role", "status"); foot.append(summary, hint);
-    panel.append(grip, head, grid, foot);
-    ui = {head, context, toggles, search, locateButton, rerun, options, extra, tbody, grid, summary, sorters, rows:[], tab, chip, chips, clearButton, hint, more, exportMenu, hr, colgroup, cols};
+    panel.append(grip, head, notice, grid, foot);
+    ui = {head, context, toggles, search, locateButton, rerun, options, extra, notice, noticeDot, noticeText, noticeActs, tbody, grid, summary, sorters, rows:[], tab, chip, chips, clearButton, hint, more, exportMenu, hr, colgroup, cols};
     layoutColumns();
     // Narrow docks: the table becomes a two-line list, and the header wraps with its actions in ⋯.
     if (typeof ResizeObserver === "function") new ResizeObserver(() => fit()).observe(panel);
@@ -792,8 +797,13 @@ globalThis.WaffleMessages = (() => {
     if (motion) motion.layout(ui.tbody, ":scope > tr[data-motion-key]", row => row.dataset.motionKey, paint, {viewport:ui.grid});
     else paint();
     const shown = visible.length === list.length ? "" : " · " + visible.length + " shown";
-    // (the note first: the counts are in the buttons above too)
-    ui.summary.textContent = ui.summary.title = status || [note, list.length ? all.text + shown : ""].filter(Boolean).join(" · ");
+    if (note) {
+      const tone = note.busy ? "info" : "warning";
+      ui.notice.hidden = false; ui.notice.dataset.tone = ui.noticeDot.dataset.tone = tone;
+      if (note.busy) ui.noticeDot.dataset.pulse = ""; else delete ui.noticeDot.dataset.pulse;
+      ui.noticeText.textContent = note.text; ui.noticeActs.hidden = !!note.busy;
+    } else ui.notice.hidden = true;
+    ui.summary.textContent = status || (list.length ? all.text + shown : "");
     syncActions();
     const sig = [state.view, ui.context.textContent, ui.rerun.hidden, ui.rerun.textContent, ui.options.hidden, ui.extra.textContent, ui.clearButton.hidden,
       ...CLASSES.map(c => all.counts[c])].join("\u0001");
@@ -853,8 +863,8 @@ globalThis.WaffleMessages = (() => {
     }
     return state.domain !== "schematic" && !state.fab ? K()?.status() || null : null;
   }
-  // What the online DRC has not looked at (yet), beside the problems that it found.
-  const displayedNote = () => state.view === "problems" && state.domain !== "schematic" && !state.fab ? globalThis.WaffleDRCView?.unchecked?.()?.text || null : null;
+  // What an engine's online check has not looked at (yet), shown as a notice above Problems.
+  const displayedNote = () => state.view === "problems" && state.domain !== "schematic" && !state.fab ? K()?.unchecked?.() || null : null;
   function paintRows(force) {
     if (!panel || !ui?.rows) return;
     const list = ui.rows, active = document.activeElement;
@@ -862,7 +872,7 @@ globalThis.WaffleMessages = (() => {
     const focusedRow = !focusedPair && ui.tbody.contains(active) && active.matches?.("tr[data-no]");
     if (!list.length) {
       // One empty state: a status or a filter that matched nothing is its line; an empty list is its title.
-      const line = ui.drcStatus || (ui.counted?.length ? "No messages match the filter." : ui.drcNote);
+      const line = ui.drcStatus || (ui.counted?.length ? "No messages match the filter." : null);
       const tr = el("tr", null, "msg-empty"), td = el("td"), box = el("div", null, "ui-empty");
       box.append(line ? el("p", line) : el("p", state.view === "problems" ? "No problems" : "No messages", "ui-empty-title"));
       td.colSpan = shownColumns().length; td.append(box); tr.append(td);

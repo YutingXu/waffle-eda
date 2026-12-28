@@ -1513,7 +1513,7 @@ globalThis.WafflePanel = (() => {
     L.push("Min hole:            " + mm(f.minHole) + (f.minViaDrill != null ? " (min via drill " + mm(f.minViaDrill) + ")" : ""));
     L.push("Castellated holes:   " + (f.castellated ? "yes (" + f.castellated + (f.castellated === 1 ? " plated hole" : " plated holes") + " on the board edge)" : "no"));
     L.push("Impedance control:   " + (f.impedance ? "yes (routing rules use impedance profiles; send the stack-up)" : "no" + (f.impedanceProfiles ? " (profiles are defined but no rule uses them)" : "")));
-    L.push("Assembly sides:      " + (f.parts ? (f.bottomParts ? "top and bottom" : "top") + ", " + f.parts + (f.parts === 1 ? " placement" : " placements") + (whole ? " on the panel" : "") : "none"));
+    L.push("Assembly sides:      " + (f.parts ? (f.topParts && f.bottomParts ? "top and bottom" : f.bottomParts ? "bottom" : "top") + ", " + f.parts + (f.parts === 1 ? " placement" : " placements") + (whole ? " on the panel" : "") : "none"));
     const compare = prof => {
       const issues = [];
       if (f.minTrack != null && f.minTrack < prof.track - 1e-6) issues.push("min track below " + prof.track + " mm");

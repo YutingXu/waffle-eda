@@ -8,7 +8,7 @@ const {appFile} = require("../support/app-source-paths.cjs");
 for (const n of ["model", "parts", "sch-objects", "hierarchy", "spatial", "board-shape", "board-shape-editing", "board-shape-sources", "altium-rules", "pcb-draw", "component-classes", "query", "rules", "project-rules",
   "pcb-pours", "pcb-appearance", "stackup", "viastack", "rigid-flex", "polygon-pour", "pcb-text", "bom", "altium-ids", "source-file", "sexpr", "sch-import", "pcb-import", "import-kicad", "library-import-kicad", "import-easyeda-log", "import-easyeda",
   "import-link", "io", "translator-table", "translator-registry", "translator-provenance", "translator-adapters", "translator-exports", "translator-manufacturing", "translators", "zip", "fab-outputs", "variants", "step-import", "step-export", "part-models",
-  "kicad-export", "kicad-library-export", "altium-export", "altium-library-export", "design-query-record", "format-2-codec", "format-2-units", "format-2-values", "format-2-model", "view3d-edit", "board-edit", "library-store", "library-panel", "footprint-editor", "collision-3d"]) require(appFile(n + ".js"));
+  "kicad-export", "kicad-library-export", "altium-export", "altium-library-export", "design-query-record", "format-2-codec", "format-2-units", "format-2-values", "format-2-model", "view3d-edit", "board-edit", "library-store", "library-panel", "footprint-editor", "collision-3d", "mcad", "mcad-idf", "drop-data"]) require(appFile(n + ".js"));
 const A = Waffle, S = WaffleSTEP, P = WafflePartBody, M = WafflePartModels, X = WaffleSexpr, F = WaffleFormat2, F2 = WaffleFormat2Model;
 const near = (a, b, tol = 1e-3, what = "") => assert.ok(a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) <= tol), what + " " + a + " differs from " + b);
 // A box of w x h x t as a STEP file, its low corner at (0, 0, 0).
@@ -194,5 +194,54 @@ require("../support/async-suite.cjs")(async () => { // A body drawn from the foo
   // Also beside a model that the project itself holds.
   const mixed = filled(project, {[LID]: FILES[LID]}), later = S.model(mixed, pcb(mixed), {copper: false, silk: false, deferBodyModels: true, deferNativeModels: true}), lost = p => p.model?.asset?.link === BODY;
   assert.ok(later.parts.some(p => lost(p) || p.model?.text)); assert.deepEqual(kinds({parts: S.standIn(later.parts, lost)}), ["model", "model"]);
+
+  // Regressions: backslash links, ${KIPRJMOD}/<subdir>/ after Footprint Editor edits, MCAD bounds on waffle/model3d,
+  // cloneModels() carrying model3d.more bodyModels, non-uniformly scaled empty-bbox STEP, and learn() stamp idempotency.
+  assert.equal(WafflePartBody.linkOf({file: "${KICAD8_3DMODEL_DIR}\\R.3dshapes\\R.step"}), "${KICAD8_3DMODEL_DIR}/R.3dshapes/R.step", "linkOf normalizes backslashes");
+  assert.equal(WafflePartBody.isProjectLink("${kiprjmod}/sub/b.step"), true, "isProjectLink is case-insensitive");
+  {
+    const subP = JSON.parse(JSON.stringify(project)), subDef = defOf(subP, "U1");
+    subDef.footprint.model3d = {file: "b.step", link: "${KIPRJMOD}/sub/b.step", offset: [0, 0, 0], rotation: [0, 0, 0]};
+    delete subDef.model3d; delete subDef.footprint.bodies3d; delete subDef.footprint.bodyModels;
+    WaffleFootprintEditor.updateBody3d(subDef.footprint, 0, {dz: 1});
+    const kc = WaffleTranslators.export("kicad", subP, {scope: "document", documentId: pcb(subP).id});
+    assert.ok(kc.files[0].text.includes('(model "${KIPRJMOD}/sub/b.step"'), "KiCad re-export preserves ${KIPRJMOD}/<subdir>/ after Footprint Editor edit");
+  }
+  {
+    const edP = filled(project), edDef = defOf(edP, "U1");
+    edDef.footprint.model3d ||= edDef.model3d; delete edDef.model3d;
+    WaffleFootprintEditor.updateBody3d(edDef.footprint, 0, {dz: 0});
+    const snap = WaffleMCAD.snapshot(edP, pcb(edP)), u1 = snap.parts.find(o => o.ref === "U1");
+    // Real STEP height matches TOP (~6.32 mm), NOT the fake 2 mm envelope height.
+    assert.ok(u1 && Math.abs(u1.height - TOP) < 0.05, "MCAD snapshot measures real STEP bounds after Footprint Editor waffle/model3d edit, got " + u1?.height);
+    const drops = WaffleDropData.attach(edP, edDef, {file: "new.step", stepText: box(2, 2, 2), offset: [0, 0, 0], rotation: [0, 0, 0]});
+    assert.ok(drops.some(r => r.path.join(".") === "footprint.bodyModels" && r.after === undefined), "drop-data clears orphaned footprint.bodyModels");
+  }
+  {
+    const src = defOf(project, "U1"), dst = {id: "dst", name: "Dst", footprint: {name: "Dst", pads: [], shapes: []}};
+    WafflePartBody.cloneModels(src, dst);
+    assert.ok(dst.model3d?.more?.length >= 2 && dst.footprint.bodyModels?.length >= 2, "cloneModels carries bodyModels referenced by model3d.more");
+  }
+  {
+    const emptyStep = box(1, 1, 1).replace(/ADVANCED_FACE\([^;]+;/g, "CARTESIAN_POINT('',(0.,0.,0.));");
+    const ep = Waffle.project("EmptyScale", []), ed = Waffle.sheet("pcb", "B");
+    ed.outline = [[0, 0], [20, 0], [20, 20], [0, 20]];
+    ep.library = [{id: "e", name: "E", prefix: "U", footprint: {name: "E", pads: [{number: "1", x: 0, y: 0, w: 1, h: 1}], shapes: [],
+      model3d: {file: "e.step", stepText: emptyStep, offset: [0, 0, 0], rotation: [0, 0, 0], scale: [2, 1, 1]}}}];
+    ed.items = [{id: "p1", kind: "part", def: "e", ref: "U1", x: 10, y: 10, angle: 0, layer: "Top"}];
+    ep.documents = [ed];
+    const em = S.model(ep, ed, {copper: false, silk: false});
+    S.step(em, {deterministic: true});
+    assert.ok(em.notes.some(n => /has no drawable extents/.test(n)) && !em.notes.some(n => /box of its size stands in/.test(n)), "non-uniform empty-bbox STEP emits truthful note");
+  }
+  {
+    const PM = WafflePartModels, SI = WaffleSTEPImport, k = "${KIPRJMOD}/parts/idem.step";
+    PM.learn([{key: k, drop: true}], SI);
+    assert.equal(PM.learn([{key: k, stamp: "1/a", text: box(3)}], SI), true);
+    const lc = PM.learnt();
+    assert.equal(PM.learn([{key: k, stamp: "1/a", text: box(3)}], SI), false, "learn() is idempotent on identical stamp");
+    assert.equal(PM.learnt(), lc, "unchanged stamp does not bump learntCount");
+    assert.equal(PM.learn([{key: k, stamp: "1/b", text: box(5)}], SI), true, "changed stamp updates shape in place");
+  }
   console.log("PASS kicad-3d-models: links, several models, scale, visibility and files, in the scene, STEP, heights, KiCad and Altium");
 });

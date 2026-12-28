@@ -356,12 +356,12 @@ globalThis.WafflePanelUI = (() => {
     for (const t of G.tabs) s.append(svg("rect", {x: t.rect[0], y: t.rect[1], width: r4(t.rect[2] - t.rect[0]), height: r4(t.rect[3] - t.rect[1]), class: "pv-tab" + (t.manual ? " is-manual" : "")}, doc));
     const fs = Math.max(1.6, Math.min(G.W, G.H) * .05);
     for (const i of [...G.instances, ...G.empty]) {
-      const g = svg("g", {class: "pv-board" + (i.empty ? " is-empty" : "") + (state.sel === i.row + "," + i.col ? " is-selected" : ""), "data-cell": i.row + "," + i.col, tabindex: "0", role: "button",
+      const g = svg("g", {class: "pv-board" + (i.empty ? " is-empty" : "") + (i.mirror && !i.empty ? " is-flipped" : "") + (state.sel === i.row + "," + i.col ? " is-selected" : ""), "data-cell": i.row + "," + i.col, tabindex: "0", role: "button",
         "aria-label": (i.empty ? "Empty cell" : "Board " + i.index + ", " + i.board.name) + ", row " + (i.row + 1) + " column " + (i.col + 1) + (i.rotation ? ", " + i.rotation + " degrees" + (i.rotation % 180 ? " clockwise" : "") : "") + (i.mirror ? ", flipped" : "")}, doc);
       const [x0, y0, x1, y1] = i.box;
       g.append(svg("path", {d: path([i.poly || [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]])}, doc));
       if (!i.empty) { const t = svg("text", {x: r4((x0 + x1) / 2), y: r4((y0 + y1) / 2 + fs / 3), "font-size": r4(fs), "text-anchor": "middle"}, doc); t.textContent = String(i.index); g.append(t);
-        if (i.mirror) { const f = svg("text", {x: r4((x0 + x1) / 2), y: r4((y0 + y1) / 2 + fs * 1.05), "font-size": r4(fs * .75), "text-anchor": "middle"}, doc); f.textContent = "flipped"; g.append(f); } }
+        if (i.mirror) { const fSize = Math.min(fs * .75, Math.max(1.1, (x1 - x0) / 5.5)); const f = svg("text", {x: r4((x0 + x1) / 2), y: r4((y0 + y1) / 2 + fs * .35 + fSize * .95), "font-size": r4(fSize), "text-anchor": "middle"}, doc); f.textContent = "flipped"; g.append(f); } }
       if (onPick) { g.addEventListener("click", () => onPick(i)); g.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onPick(i); } }); }
       s.append(g);
     }
@@ -707,17 +707,22 @@ globalThis.WafflePanelUI = (() => {
     const change = (fn, msg) => { if (commit(doc.id, next => { const k = state.sel, o = {...(next.cells[k] || {})}; fn(o); if (Object.keys(o).length) next.cells[k] = o; else delete next.cells[k]; }, msg)) { syncDialog(); after?.(); } };
     const reset = button("Reset cell", () => change(o => { Object.keys(o).forEach(k => delete o[k]); }), null, "quiet", domDoc);
     cellHead.append(el("p", "Cell row " + (r + 1) + ", column " + (c + 1), "panel-cell-title", domDoc), reset);
+    const skip = !!cell.skip;
     const b = sel([["", "Panel board (" + (boards.find(x => x.id === P.board)?.name || "?") + ")"], ...boards.map(x => [x.id, x.name])], cell.board || "", "Board in this cell", domDoc);
+    b.disabled = skip;
     b.onchange = () => change(o => { if (b.value) o.board = b.value; else delete o.board; });
     const rot = sel([["", "Panel rotation"], [0, "0°"], [90, "90°"], [180, "180°"], [270, "270°"]], cell.rotation ?? "", "Rotation of this cell", domDoc);
+    rot.disabled = skip;
     rot.onchange = () => change(o => { if (rot.value === "") delete o.rotation; else o.rotation = +rot.value; });
-    const flag = (key, label) => {
-      const input = checkbox(cell[key], label, domDoc), row = el("label", null, "ui-checkbox-row panel-inline", domDoc);
+    const flag = (key, label, disabled = false) => {
+      const wrap = el("label", null, "ui-switch-row", domDoc), input = el("input", null, "ui-switch", domDoc);
+      input.type = "checkbox"; input.setAttribute("role", "switch"); input.setAttribute("aria-label", label);
+      input.checked = !!cell[key]; input.disabled = disabled;
       input.onchange = () => change(o => { if (input.checked) o[key] = true; else delete o[key]; });
-      row.append(input, el("span", label, null, domDoc));
-      return row;
+      wrap.append(input);
+      return propRow(label, wrap, domDoc);
     };
-    box.append(cellHead, propRow("Board", b, domDoc), propRow("Rotation", rot, domDoc), flag("mirror", "Flipped (bottom side up)"), flag("skip", "Leave this cell empty"));
+    box.append(cellHead, propRow("Board", b, domDoc), propRow("Rotation", rot, domDoc), flag("mirror", "Flipped (bottom side up)", skip), flag("skip", "Leave this cell empty"));
     return [box];
   }
 

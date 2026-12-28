@@ -237,6 +237,27 @@ test("a linked KiCad model is asked for, checked, and re-evaluated when dropped 
   assert.deepEqual([hit.later, hit.lacking, hit.violations.length], [0, [], 1]);
 });
 
-(async () => {
+test("live-pour-client learn() never posts stale model bytes after mid-read dropLinks()", async () => {
+  require(appFile("live-pour-client.js"));
+  const posted = [];
+  const fakeWorker = {postMessage(msg) { posted.push(msg); }, terminate() {}, addEventListener() {}, removeEventListener() {}};
+  const client = WaffleLivePourClient.create(() => fakeWorker, () => ({}), () => {});
+  let calls = 0;
+  await client.learn(async () => {
+    calls++;
+    if (calls === 1) {
+      // Simulate folder change dropping links while read() is still in flight.
+      client.dropLinks();
+      return [{key: "${KIPRJMOD}/parts/stale.step", stamp: "old/1", bytes: new Uint8Array([1, 2, 3])}];
+    }
+    return [{key: "${KIPRJMOD}/parts/stale.step", stamp: "new/2", bytes: new Uint8Array([4, 5, 6])}];
+  });
+  const modelMsgs = posted.filter(m => m.type === "models").flatMap(m => m.rows);
+  assert.ok(!modelMsgs.some(r => r.stamp === "old/1"), "stale pre-dropLinks bytes must never be posted to worker");
+  assert.ok(modelMsgs.some(r => r.stamp === "new/2"), "post-dropLinks fresh bytes are posted");
+  assert.equal(calls, 2);
+});
+
+require("../support/async-suite.cjs")(async () => {
   for (const [name, run] of cases) { await run(); console.log("ok - " + name); }
-})().catch(error => { console.error(error); process.exitCode = 1; });
+});

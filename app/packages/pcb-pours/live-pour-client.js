@@ -139,8 +139,11 @@ globalThis.WaffleLivePourClient = (() => {
         };
         for (let tries = 0; tries < 4; tries++) {
           const epoch = linkEpoch;
-          give(await read(known, give));
-          if (onlyRunning || worker !== to || linkEpoch === epoch) break;
+          const rows = await read(known, give);
+          if (worker !== to) break;
+          if (!onlyRunning && linkEpoch !== epoch) continue;
+          give(rows);
+          if (onlyRunning || linkEpoch === epoch) break;
         }
       };
       return reading = reading.then(next, next); // one after the other: the next finds what this one sent
@@ -526,8 +529,9 @@ globalThis.WaffleLivePourClient = (() => {
       if (["batch", "report"].includes(options.operation)) {
         const M = globalThis.WafflePartModels || await globalThis.WaffleLazy.need("WafflePartModels");
         if (M.measured(project,doc)) await client.learn(async known => {
+          const before = M.changes();
           const rows = await M.read(project,[doc],folder,{known});
-          models = M.changes();
+          models = before;
           return rows;
         });
         models ??= M.changes();

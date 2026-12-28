@@ -12,7 +12,7 @@ globalThis.WaffleGerberComponents = (() => {
   // The specification gives these apertures as text, in the units of the file.
   const APERTURES = {mm: {main: "C,0.300", outline: "C,0.100", key: "P,0.360X4X0.0", pin: "C,0.100"},
     in: {main: "C,0.012", outline: "C,0.004", key: "P,0.014X4X0.0", pin: "C,0.004"}};
-  // What the outline shows, by what bodyLoop (step-export.js) found drawn. The extents of the pads alone are no outline.
+  // What the outline shows, by what bodyLoop (part-body.js) found drawn. The extents of the pads alone are no outline.
   const OUTLINES = {outline: "Body", courtyard: "Courtyard"};
   const MOUNTS = {smd: "SMD", through: "TH"};
 
@@ -22,7 +22,7 @@ globalThis.WaffleGerberComponents = (() => {
 
   // A part's outline on the board, as the edges the Gerber writer draws. The loop is in the part's frame with Y up.
   function outlineOf({item, fp}) {
-    const body = WaffleSTEP.bodyLoop(A.pcbMirror.placed(item, fp).footprint);
+    const body = WafflePartBody.bodyLoop(A.pcbMirror.placed(item, fp).footprint);
     if (!body || !OUTLINES[body.from]) return null;
     const angle = -(item.angle || 0), c = Math.cos(angle * turn), s = Math.sin(angle * turn);
     const at = ([x, y]) => [item.x + x * c - y * s, item.y - x * s - y * c];
@@ -30,6 +30,20 @@ globalThis.WaffleGerberComponents = (() => {
     return {type: OUTLINES[body.from], contour: body.loop.map(e => e.c
       ? {kind: "arc", c: at(e.c), r: e.r, start: bearing(e.a, e.c), end: bearing(e.b, e.c), ccw: e.ccw}
       : {kind: "line", a: at(e.a), b: at(e.b)})};
+  }
+
+  // Height of a fitted part for .CHgt: honors variant Height parameter overrides, variant alternate defs, and stored extruded bodies3d.
+  function heightOf(model, item, def, fp) {
+    const V = globalThis.WaffleVariants, active = V?.find?.(model.project, model.project?.variantApplied);
+    const entry = active && V.partEntry?.(active, item);
+    const altDef = V?.modelDef?.(model.project, item, model.defs) || null;
+    const effDef = altDef || def, effFp = altDef ? (A.resolveFootprint ? A.resolveFootprint(altDef, item) : altDef.footprint) || fp : fp;
+    const override = entry && (WafflePartBody.paramHeight({parameters: entry.params}, null) || WafflePartBody.paramHeight({parameters: entry.alternate?.params}, null));
+    if (override) return override;
+    const bodies = altDef ? effFp?.bodies3d : item.bodies3d?.length ? item.bodies3d : effFp?.bodies3d;
+    const extruded = (bodies || []).reduce((m, b) => b && b.type !== "step" && b.hidden !== true && Number.isFinite(b.maxZ) ? Math.max(m, b.maxZ) : m, 0);
+    if (extruded > 0) return extruded;
+    return WafflePartBody.paramHeight(altDef ? {...item, height: undefined, model3d: undefined} : item, effDef);
   }
 
   // The film of one side, for the Gerber writer. rows: the fitted parts (pick-and-place.js fittedPlacements).
@@ -40,7 +54,7 @@ globalThis.WaffleGerberComponents = (() => {
     for (const p of list) {
       const {item, def, fp} = p, ref = String(p.ref).trim() || "UNNAMED", C = field(ref);
       refs.set(ref, (refs.get(ref) || 0) + 1);
-      const data = A.partParameters.fieldOf(readParams(item, def)), height = WafflePartBody.paramHeight(item, def);
+      const data = A.partParameters.fieldOf(readParams(item, def)), height = heightOf(model, item, def, fp);
       const text = v => field(String(v ?? "").trim()) || null;
       const supplier = text(data.supplier), order = text(data.supplierPn);
       features.push({t: "flash", at: p.centroid, aperture: apertures.main, fn: "ComponentMain", attributes: {C, CRot: String(+p.sideRotation.toFixed(6)),
@@ -71,7 +85,7 @@ globalThis.WaffleGerberComponents = (() => {
       : f.kind === "components" && f.side ? [[f.name, fileFunction(model, f.side), "Positive"]] : []);
     return JSON.stringify({
       Header: {GenerationSoftware: {Vendor: "Waffle", Application: "Waffle", Version: F.VERSION}, CreationDate: F.isoDate(plan.options.date)},
-      GeneralSpecs: {ProjectId: {Name: model.doc.name, GUID: WaffleKiCadRecords.uid(model.doc.id), Revision: revision},
+      GeneralSpecs: {ProjectId: {Name: model.doc.name, GUID: WaffleUUID.v5(model.doc.id), Revision: revision},
         Size: {X: round(b[2] - b[0]), Y: round(b[3] - b[1])}, LayerNumber: model.stack.length, BoardThickness: round(WaffleStackup.thickness(board, model.defs))},
       FilesAttributes: gerbers.map(([Path, FileFunction, FilePolarity]) => ({Path, FileFunction, FilePolarity}))}, null, 2) + "\n";
   }

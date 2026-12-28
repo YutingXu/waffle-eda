@@ -874,11 +874,11 @@ globalThis.WaffleChecks = (() => {
         const paint = () => {
           const {total, bad} = problemReport(h.project?.());
           const told = status() || ([...engines.values()].some(e => e.loading?.()) ? "Checking…" : null);
-          // What an engine has not looked at matters most when there is nothing else to tell.
-          const note = !told && !total && unchecked();
-          const busy = told === "Checking…" || !!note?.busy || !told && !total && scheduler.pending("insights", h.doc?.());
+          const rawNote = !told && unchecked(), note = !total && rawNote;
+          const busy = told === "Checking…" || !!rawNote?.busy || !told && !total && scheduler.pending("insights", h.doc?.());
           const state = busy ? "checking" : told ? "unavailable" : bad ? "bad" : total || note ? "warning" : "ok";
           const label = told || (busy ? "Checking…" : note ? t("checks.status.partly") : total === 1 ? t("checks.status.one") : t("checks.status.many", {count:total}));
+          const summary = rawNote && !busy && total ? label + " · " + rawNote.text : label;
           if (line.dataset.state !== state) {
             line.dataset.state = state;
             line.setAttribute("aria-busy", String(busy));
@@ -888,10 +888,9 @@ globalThis.WaffleChecks = (() => {
               if (busy) dot.dataset.pulse = ""; else delete dot.dataset.pulse;
             }
           }
-          if (textNode.textContent !== label) {
-            textNode.textContent = label;
-            line.setAttribute("aria-label", t("checks.status.open", {summary:label}));
-          }
+          const openText = t("checks.status.open", {summary});
+          if (textNode.textContent !== label) textNode.textContent = label;
+          if (line.getAttribute("aria-label") !== openText) { line.setAttribute("aria-label", openText); line.title = openText; }
         };
         on(paint);
         for (const event of ["replace", "document", "panes"]) h.on?.(event, paint);

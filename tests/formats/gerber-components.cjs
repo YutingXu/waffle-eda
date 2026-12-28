@@ -219,4 +219,51 @@ function onPads(components, {p, d}, per = 1) {
   assert.equal(+turned, 360 - flat, "at zero a bottom part is the top one turned over left to right");
   assert.equal(JSON.parse(named(r, ".gbrjob")).GeneralSpecs.Size.X > 80, true, "the job file is of the panel");
 }
+
+// Regressions: variant .CHgt (alternate + Height override), extruded bodies3d maxZ, duplicate-designator warnings
+// in build()/Readme.txt/sync OutputJobs, no empty bottom X3 file when all bottom parts are DNP, and decoupling from STEP/KiCad.
+{
+  const b = board();
+  // Add an alternate definition and variant with alternate R1 (height 1.8) + Height parameter override on R2 (2.5mm) + DNP bottom J1.
+  const rAlt = JSON.parse(JSON.stringify(b.p.library.find(d => d.id === "r")));
+  rAlt.id = "r_alt"; rAlt.name = "R_ALT"; rAlt.value = "47k"; rAlt.height = 1.8;
+  rAlt.parameters = {Manufacturer: "AltMfr", MPN: "ALT-47K", Height: "1.8mm"};
+  b.p.library.push(rAlt);
+  // Give U1 an extruded body of height 3.2 mm (no STEP decode needed).
+  const uDef = b.p.library.find(d => d.id === "u");
+  uDef.footprint.bodies3d = [{type: "extruded", side: "Top", minZ: 0, maxZ: 3.2, rings: [[[-2, -2], [2, -2], [2, 2], [-2, 2]]]}];
+  b.p.variants = [{id: "v1", name: "Var1", parts: {
+    "k_r1": {alternate: {def: "r_alt"}},
+    "k_r2": {params: {Height: "2.5mm"}},
+    "k_j1": {fitted: false}
+  }}];
+  b.d.items.find(i => i.ref === "R1").link = "k_r1";
+  b.d.items.find(i => i.ref === "R2").link = "k_r2";
+  b.d.items.find(i => i.ref === "J1").link = "k_j1";
+  b.p.activeVariant = "v1";
+  const r = WaffleFabOutputs.build(b.p, b.d, {date, x3: true});
+  assert.ok(!r.files.some(f => f.name.endsWith("-Components-Bottom.gbr")), "all-DNP bottom side omits empty -Components-Bottom.gbr");
+  const top = read(named(r, "-Components-Top.gbr"));
+  assert.equal(top.components.get("R1").main.CHgt?.[0], "1.8", "variant alternate height reflected in .CHgt");
+  assert.equal(top.components.get("R2").main.CHgt?.[0], "2.5", "variant Height param override beats base def.height in .CHgt");
+  assert.equal(top.components.get("U1").main.CHgt?.[0], "3.2", "extruded bodies3d maxZ reflected in .CHgt");
+
+  // Duplicate designators surface in build().warnings, Readme.txt, and sync OutputJobs.run().
+  b.p.activeVariant = null;
+  b.d.items.find(i => i.ref === "R2").ref = "R1";
+  const dupBuild = WaffleFabOutputs.build(b.p, b.d, {date, x3: true});
+  assert.ok(dupBuild.warnings.some(w => /2 fitted components on the top side are named R1/.test(w)), "build() keeps duplicate-designator warning");
+  assert.ok(/2 fitted components on the top side are named R1/.test(named(dupBuild, "Readme.txt")), "Readme.txt includes duplicate-designator warning");
+  const syncJob = WaffleOutputJobs.run(b.p, {name: "SyncX3", folder: "", outputs: [{id: "g", kind: "gerber", enabled: true, options: {x3: true, drill: false, readme: true}}]}, {date});
+  assert.ok(syncJob.report.outputs[0].warnings.some(w => /2 fitted components on the top side are named R1/.test(w)), "sync OutputJobs.run() keeps duplicate-designator warning");
+
+  // Gerber X3 must not require WaffleSTEP or WaffleKiCadRecords at runtime.
+  const savedStep = globalThis.WaffleSTEP, savedKC = globalThis.WaffleKiCadRecords;
+  globalThis.WaffleSTEP = undefined; globalThis.WaffleKiCadRecords = undefined;
+  try {
+    const decoupled = WaffleFabOutputs.build(b.p, b.d, {date, x3: true});
+    assert.ok(named(decoupled, "-Components-Top.gbr").includes("ComponentMain"), "X3 component file generates without WaffleSTEP/WaffleKiCadRecords");
+    assert.ok(/^[0-9a-f-]{36}$/.test(JSON.parse(named(decoupled, ".gbrjob")).GeneralSpecs.ProjectId.GUID), ".gbrjob GUID generates via WaffleUUID.v5");
+  } finally { globalThis.WaffleSTEP = savedStep; globalThis.WaffleKiCadRecords = savedKC; }
+}
 console.log("Gerber X3 component file tests passed.");
