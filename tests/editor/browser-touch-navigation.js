@@ -263,7 +263,7 @@ async function touchRows(browser) {
     const small = {}, check = async name => { const r = await rows(); assert.ok(r.seen, name + " has rows"); if (r.low.length) small[name] = r.low; };
     await check("Projects and Properties");
     await page.locator(".appbar .work-menu > summary").first().click(); await check("File menu"); await page.keyboard.press("Escape");
-    await page.locator("canvas").first().click({button:"right", position:{x:200, y:200}}); await page.locator(".nav-menu").first().waitFor(); await check("canvas menu"); await page.keyboard.press("Escape");
+    await page.locator("#canvas").click({button:"right", position:{x:200, y:200}}); await page.locator(".nav-menu").first().waitFor(); await check("canvas menu"); await page.keyboard.press("Escape");
     for (const action of ["pcb-list", "navigator-panel", "nets-panel", "signals-panel", "show-problems", "history-panel", "constraints", "bom", "rules"]) {
       await page.evaluate(async a => { const kind = WaffleNavHost.doc().kind, need = WaffleLazy.forAction(a, kind); if (need) await WaffleLazy.need(need); WaffleNavHost.act(a); }, action);
       await page.waitForTimeout(500); await check(action);
