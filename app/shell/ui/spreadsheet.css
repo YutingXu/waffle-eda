@@ -16,7 +16,7 @@
 .ui-sheet-fields .ui-sheet-grid td:has(> :is(input:not([type=checkbox]),select)) {padding:0}
 .ui-sheet-fields .ui-sheet-grid td > :is(input:not([type=checkbox]),select) {display:block;block-size:calc(var(--sheet-row) - 1px);min-block-size:0;padding-inline:calc(var(--s-8) - 1px);border-radius:0}
 .ui-sheet-body {flex:1;min-height:0;display:flex}
-/* In a tool the table keeps its head and three rows; a row of filters takes the place of one. */
+/* In a tool the table keeps its head and three rows, at any text size and density; a row of filters takes the place of one. */
 .ui-tool-content .ui-sheet-body {flex:1 0 calc(var(--sheet-head) + 1px + 3 * var(--sheet-row))}
 .ui-sheet-wrap {position:relative;flex:1;min-width:0;overflow:auto;overscroll-behavior:contain;outline:none}
 :root[data-focus-nav=keys] .ui-sheet-wrap:focus-visible {box-shadow:inset 0 0 0 calc(var(--focus-w) / 2) var(--focus)}
