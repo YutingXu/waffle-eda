@@ -1774,7 +1774,7 @@
       if(d!==doc())return;
       const current=PS.capture(navHost,{document:true,revision:true});
       ui.perimeter(d,{project,apply(points){
-        if(current()&&edit(()=>{d.outline=points;delete d.boardShape;},undefined,[{doc:d,items:[],fields:["outline","boardShape"]}]))fit();
+        if(current()&&edit(()=>WaffleBoardShape.setOutline(d,points),undefined,[{doc:d,items:[],fields:["outline","boardShape"]}]))fit();
       }});
     };
     if(globalThis.WaffleBoardShapeUI)show(WaffleBoardShapeUI);

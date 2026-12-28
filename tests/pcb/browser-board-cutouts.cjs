@@ -343,6 +343,28 @@ module.exports = async function run(browser) {
     assert.equal(next.stored, 4, "the next outline edit keeps the cutouts");
     assert.deepEqual(next.read, start.read);
 
+    // 7. Typed coordinates keep the cutouts, and an outline that leaves one outside is refused in the dialog.
+    await page.evaluate(() => { WaffleNavHost.select([]); WaffleNavHost.flushChrome?.(); });
+    await page.evaluate(() => {
+      const section = [...document.querySelectorAll("#inspector summary")].find(s => s.textContent.trim() === "Document settings");
+      if (!section.parentElement.open) section.click();
+    });
+    await page.locator("#inspector").getByRole("button", {name: "Edit perimeter"}).click();
+    const typed = page.locator('dialog[open][aria-label="Board perimeter"]'), apply = typed.getByRole("button", {name: "Apply"});
+    const [left, top, right, bottom] = await page.evaluate(() => WaffleBoardShape.boundsOf(WaffleNavHost.doc().outline));
+    const rows = (x, y) => [[left, top], [x, top], [x, y], [left, y]].map(p => p.join(" mm, ") + " mm").join("\n");
+    await typed.locator("textarea").fill(rows(left + 1, top + 1));
+    await apply.click();
+    await typed.getByText("A cutout would end up outside the board").waitFor();
+    assert.deepEqual(await shape(), next, "a refused outline changes nothing");
+    await typed.locator("textarea").fill(rows(right + 3, bottom + 3));
+    await apply.click();
+    await typed.waitFor({state: "detached"});
+    const keyed = await shape();
+    assert.deepEqual(keyed.corner, [right + 3, bottom + 3]);
+    assert.equal(keyed.stored, 4, "typed coordinates keep the cutouts");
+    assert.deepEqual(keyed.read, start.read);
+
     assert.deepEqual(errors, []);
     console.log("PASS browser-board-cutouts: menus, Active Bar, Cutouts tab, Inspector, canvas draw tools, vertex edit validation");
   } finally {

@@ -84,7 +84,7 @@ globalThis.WaffleViaStackUI = (() => {
     const spanBox = el("div", null, "vs-span");
     spanBox.append(from, el("span", "→", "vs-arrow"), to);
     const drillRow = K.propRow("Drill", length(() => state.drill, v => {state.drill = v;}, {min:.01, placeholder:"Drill", label:"Drill"}));
-    const diaRow = K.propRow("Pad diameter", length(() => state.diameter, v => {state.diameter = v; if (modeOf(state) !== "simple") {for (const r of Object.values(state.padStack || {})) r.diameter = v;}}, {min:.01, placeholder:"Pad", label:"Pad diameter"}));
+    const diaRow = K.propRow("Pad diameter", length(() => state.diameter, v => {state.diameter = v;}, {min:.01, placeholder:"Pad", label:"Pad diameter"}));
     const simpleShape = select(SHAPES, state.shape || "round");
     simpleShape.onchange = () => {if (readOnly) return; if (simpleShape.value === "round") delete state.shape; else state.shape = simpleShape.value; changed();};
     const shapeRow = K.propRow("Pad shape", simpleShape);
@@ -118,17 +118,20 @@ globalThis.WaffleViaStackUI = (() => {
         const cut = layerFor && backdrilled(state, layerFor);
         const dia = length(() => d, v => {
           if (!(v > 0)) return;
-          if (!key) state.diameter = v; else {state.padStack[key] = {...state.padStack[key], diameter:v}; sync(state, keys);}
+          if (!key) state.diameter = v; else {(state.padStack ||= {})[key] = {...state.padStack[key], diameter:v}; sync(state, keys);}
         }, {label:"Diameter on " + label, min:1e-9});
         const shape = select(SHAPES, (key ? row?.shape : state.shape) || "round", "Shape on " + label);
         shape.onchange = () => {
           if (readOnly) return;
           if (!key) {if (shape.value === "round") delete state.shape; else state.shape = shape.value;}
-          else {const r = state.padStack[key]; if (shape.value === "round") delete r.shape; else r.shape = shape.value;}
+          else {
+            const r = (state.padStack ||= {})[key] || (state.padStack[key] = {diameter:d});
+            if (shape.value === "round") delete r.shape; else r.shape = shape.value;
+          }
           changed();
         };
-        const ring = round((d - (state.drill || 0)) / 2);
-        tr.append(el("td", label + (cut ? " · cut" : ""), cut ? "vs-bad" : ""), wrapTd(dia), wrapTd(shape), el("td", cut ? "—" : u.fmt(ring), ring <= 0 ? "vs-bad" : ""));
+        const ring = round((d - (state.drill || 0)) / 2), bare = cut || !(d > 0);
+        tr.append(el("td", label + (cut ? " · cut" : ""), cut ? "vs-bad" : ""), wrapTd(dia), wrapTd(shape), el("td", bare ? "—" : u.fmt(ring), !bare && ring <= 0 ? "vs-bad" : ""));
         body.append(tr);
       }
     }

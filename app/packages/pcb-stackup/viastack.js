@@ -13,8 +13,9 @@ if (typeof require === "function") {
 //   padStack   tmb:  {Top:{diameter,shape?}, Mid:{...}, Bottom:{...}}  Top/Bottom are the
 //                    first and last copper layers of the via's span, Mid every layer between.
 //              full: {"<copper key>":{diameter,shape?}, ...}           keyed by Top, Inner n, Bottom.
-//              A missing row falls back to via.diameter. Editors keep via.diameter equal
-//              to the largest pad, so readers that ignore the stack stay conservative.
+//              A row of diameter 0 is a layer without a land; a missing row falls back to
+//              via.diameter. Editors keep via.diameter equal to the largest pad, so readers
+//              that ignore the stack stay conservative.
 //   shape      "round" (default) | "rect" | "octagon" for the simple stack.
 //   tent       {top:boolean|null, bottom:boolean|null}  true covers the via with solder mask,
 //              false opens it, null follows the fabrication output's "Tent vias" setting.
@@ -121,13 +122,15 @@ globalThis.WaffleViaStack = (() => {
   function backdrilled(via, layer) {
     return !!backdrillOn(via, layer);
   }
-  // {diameter, shape} of the via land on a copper layer; diameter 0 when the
-  // layer is outside the span or cut off by a back-drill.
+  // {diameter, shape} a pad stack row states; a missing row is the via's own land.
+  function rowLand(via, key) {
+    const row = key ? via.padStack?.[key] : null;
+    return {diameter:finite(row?.diameter) && row.diameter >= 0 ? row.diameter : via.diameter || 0, shape:row?.shape || via.shape || "round"};
+  }
+  // {diameter, shape} of the via land on a copper layer; diameter 0 when the land is
+  // removed, or the layer is outside the span or cut off by a back-drill.
   function padOn(via, layer) {
-    if (!inSpan(via, layer) || backdrilled(via, layer)) return {diameter:0, shape:"round"};
-    const key = rowKey(via, layer), row = key ? via.padStack?.[key] : null;
-    const diameter = finite(row?.diameter) && row.diameter >= 0 ? row.diameter : via.diameter || 0;
-    return {diameter, shape:row?.shape || via.shape || "round"};
+    return !inSpan(via, layer) || backdrilled(via, layer) ? {diameter:0, shape:"round"} : rowLand(via, rowKey(via, layer));
   }
   const diameterOn = (via, layer) => padOn(via, layer).diameter;
   // Smallest and largest land across the span (for ring checks and extents).
@@ -151,7 +154,7 @@ globalThis.WaffleViaStack = (() => {
     const out = {};
     for (const k of allowed) {
       const row = via.padStack?.[k];
-      out[k] = {diameter:finite(row?.diameter) && row.diameter > 0 ? round(row.diameter) : via.diameter};
+      out[k] = {diameter:round(rowLand(via, k).diameter)};
       if (row?.shape && row.shape !== "round") out[k].shape = row.shape;
     }
     via.padStack = out;
@@ -159,18 +162,19 @@ globalThis.WaffleViaStack = (() => {
     if (ds.length) via.diameter = round(Math.max(...ds));
     return via;
   }
-  // Switch stack mode, seeding new rows from the current lands.
+  // Switch stack mode, seeding new rows from the current lands. Mid takes the first middle layer with a land.
   function setMode(via, mode, keys) {
     keys = keys || keysOf(null, via);
     const before = {...via, padStack:via.padStack ? JSON.parse(JSON.stringify(via.padStack)) : undefined};
     via.stackMode = mode;
     if (mode === "simple") {via.diameter = extremes(before, keys).max || via.diameter; return sync(via, keys);}
     const span = layersIn(via, keys), rows = {};
-    const seed = k => ({diameter:diameterOn(before, k) || via.diameter, ...(padOn(before, k).shape !== "round" ? {shape:padOn(before, k).shape} : {})});
+    const land = k => rowLand(before, rowKey(before, k));
+    const seed = k => {const {diameter, shape} = land(k); return {diameter, ...(shape !== "round" ? {shape} : {})};};
     if (mode === "tmb") {
       rows.Top = seed(span[0]); rows.Bottom = seed(span.at(-1));
       const mid = span.slice(1, -1);
-      rows.Mid = mid.length ? seed(mid[0]) : {diameter:via.diameter};
+      rows.Mid = mid.length ? seed(mid.find(k => land(k).diameter > 0) ?? mid[0]) : {diameter:via.diameter};
     } else for (const k of span) rows[k] = seed(k);
     via.padStack = rows;
     return sync(via, keys);
@@ -920,7 +924,7 @@ globalThis.WaffleViaStack = (() => {
       if (!plain(raw.padStack) || Object.keys(raw.padStack).length > 40) throw Error(name + ": invalid pad stack.");
       t.padStack = {};
       for (const [k, row] of Object.entries(raw.padStack)) {
-        if (!(isCopper(k) || k === "Mid") || !plain(row) || !finite(row.diameter) || row.diameter <= 0 || row.diameter > 50) throw Error(name + ": invalid pad stack row " + k + ".");
+        if (!(isCopper(k) || k === "Mid") || !plain(row) || !finite(row.diameter) || row.diameter < 0 || row.diameter > 50) throw Error(name + ": invalid pad stack row " + k + ".");
         t.padStack[k] = {diameter:round(row.diameter), ...(SHAPES.some(([s]) => s === row.shape) && row.shape !== "round" ? {shape:row.shape} : {})};
       }
     }
@@ -1174,7 +1178,7 @@ globalThis.WaffleViaStack = (() => {
     const lineEl = (x1, y1, x2, y2, attrs) => parts.push("<line x1=\"" + n(x1) + "\" y1=\"" + n(y1) + "\" x2=\"" + n(x2) + "\" y2=\"" + n(y2) + "\" " + attrs + "/>");
     const text = (x, y0, str, cls, anchor, extra = "") => parts.push("<text x=\"" + n(x) + "\" y=\"" + n(y0) + "\" class=\"" + cls + "\"" + (anchor ? " text-anchor=\"" + anchor + "\"" : "") + (extra ? " " + extra : "") + ">" + esc(str) + "</text>");
     // Top pad diameter callout
-    const topD = diameterOn(via, a) || via.diameter || 0;
+    const topD = diameterOn(via, a);
     if (topD > 0) {
       const rTop = half(topD);
       lineEl(cx - rTop, 16, cx + rTop, 16, "class=\"vs-guide\"");
