@@ -88,6 +88,48 @@ const makeMockCtx = (onFill, onStroke) => ({
   console.log("PASS full padstack per layer: simple/tmb/full, shapes, corner ratio, offsets, move sync, validation");
 }
 
+// 2b. A land of size 0 is removed: only a size given to its own row brings it back.
+{
+  const copper = ["Top", "Inner 1", "Inner 2", "Inner 3", "Inner 4", "Bottom"], inners = copper.slice(1, -1), land = size => ({w: size, h: size, shape: "round"});
+  const lands = p => copper.map(layer => RL.geometry(p, layer, copper)?.w ?? 0);
+  const pad = (stackMode, rows) => ({number: "1", x: 0, y: 0, ...land(1.8), drill: .8, layer: "Multi", plated: true, stackMode, padStack: rows});
+  const p = pad("tmb", {Top: land(1.8), Mid: land(0), Bottom: land(1.8)});
+  F.normalizePadStack(p, "tmb");
+  assert.deepEqual(lands(p), [1.8, 0, 0, 0, 0, 1.8]);
+  F.normalizePadStack(p, "full", inners);
+  assert.deepEqual(lands(p), [1.8, 0, 0, 0, 0, 1.8], "Full has a row for each inner layer of the board");
+  assert.deepEqual(F.padStackLayers(p), copper);
+  F.setPadStackLayer(p, "Inner 2", {shape: "rect", offsetX: .1});
+  assert.deepEqual(lands(p), [1.8, 0, 0, 0, 0, 1.8], "a shape or an offset is no size");
+  F.setPadStackLayer(p, "Inner 2", {w: 1.4});
+  assert.deepEqual([p.padStack["Inner 2"].w, p.padStack["Inner 2"].h], [1.4, 1.4]);
+  assert.deepEqual(lands(p), [1.8, 0, 1.4, 0, 0, 1.8]);
+  F.normalizePadStack(p, "tmb", inners);
+  assert.deepEqual(lands(p), [1.8, 1.4, 1.4, 1.4, 1.4, 1.8], "Mid keeps the land some middle layers have");
+  F.normalizePadStack(p, "full", inners);
+  assert.deepEqual(lands(p), [1.8, 1.4, 1.4, 1.4, 1.4, 1.8], "Full keeps the size of Mid on every layer");
+  delete p.padStack["Inner 1"];
+  assert.deepEqual(lands(p), [1.8, 1.8, 1.4, 1.4, 1.4, 1.8], "a layer whose row is taken away has the pad's own size");
+
+  // A layer without a row has the pad's own land, which counts among the middle ones.
+  const full = rows => pad("full", {Top: land(1.8), ...rows, Bottom: land(1.8)}), tmb = (p, layers) => lands(F.normalizePadStack(p, "tmb", layers));
+  assert.deepEqual(tmb(full({"Inner 2": land(0)})), lands(full({})), "above the last row");
+  assert.deepEqual(tmb(full({"Inner 1": land(0), "Inner 2": land(0)}), inners), lands(full({})), "below it, on a board with more layers");
+  assert.deepEqual(tmb(full({"Inner 1": land(0), "Inner 2": land(0)}), ["Inner 1", "Inner 2"]), [1.8, 0, 0, 0, 0, 1.8]);
+  assert.deepEqual(tmb(full(Object.fromEntries(inners.map(k => [k, land(0)])))), [1.8, 0, 0, 0, 0, 1.8]);
+
+  const inner = pad("full", {Top: land(1.8), "Inner 1": land(1.8), "Inner 2": land(1.8), "Inner 3": land(0), "Inner 4": land(1.8), Bottom: land(1.8)});
+  F.normalizePadStack(inner, "full");
+  assert.deepEqual(lands(inner), [1.8, 1.8, 1.8, 0, 1.8, 1.8], "Full keeps the rows it has");
+
+  const top = pad("tmb", {Top: land(0), Mid: land(1.8), Bottom: land(1.8)});
+  F.updateCustomPadPolygon(top, [[-1, -1], [1, -1], [1, 1], [-1, 1]]);
+  F.recenterCustomPad(top);
+  F.setPadStackLayer(top, "Top", {offsetY: .1});
+  assert.deepEqual([top.w, lands(top)[0]], [2, 0], "the pad's own outline is not the size of its Top row");
+  console.log("PASS removed lands stay removed through mode changes and edits of the pad");
+}
+
 // 3. Slots (plated and non-plated)
 {
   const platedSlot = {number: "1", x: 0, y: 0, w: 1.6, h: 3.0, shape: "oval", drill: 0.8};
@@ -517,6 +559,14 @@ async function domTest() {
   });
   ed.select([1], []);
   assert.ok(dlg.querySelector(".fe-stack-list"), "full padstack UI rendered for selected pad");
+  const stacked = () => ed.draft.footprint.pads[1];
+  ed.change(() => { stacked().shape = "roundrect"; Object.assign(stacked().padStack.Top, {w: 0, h: 0}); delete stacked().padStack.Top.roundrectRadiusRatio; });
+  const width = dlg.querySelector('.fe-field [aria-label="Width"]');
+  width.value = "2.4"; width.onchange();
+  assert.deepEqual([stacked().w, stacked().padStack.Top.w], [2.4, 0], "Width leaves the removed Top land out");
+  const corner = dlg.querySelector('.fe-field [aria-label="Corner radius %"]');
+  corner.value = "40"; corner.onchange();
+  assert.deepEqual([stacked().roundrectRadiusRatio, stacked().padStack.Top.roundrectRadiusRatio], [0.2, undefined], "Corner radius % does not mutate a removed Top row");
   ed.select([], []);
   assert.ok(dlg.querySelector(".fe-body-list"), "multi-body 3D list rendered in footprint props");
   ed.save(false);
