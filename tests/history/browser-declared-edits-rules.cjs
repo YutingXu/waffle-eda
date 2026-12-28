@@ -123,7 +123,7 @@ async function ruleRecords(browser) {
   }});
   try {
     await need(page, ["WaffleRuleSets", "WaffleRuleGroups", "WaffleRules", "WaffleProjectRules", "WaffleConstraints", "WaffleERC"]);
-    await page.evaluate(() => { globalThis.prompt = () => "House rules"; WaffleNavHost.act("rule-sets"); });
+    await page.evaluate(() => { WaffleNavHost.act("rule-sets"); });
     const sets = "dialog.rset-dialog[open]";
     await page.locator(sets).waitFor();
     await press(page, "Fab and library presets", sets);

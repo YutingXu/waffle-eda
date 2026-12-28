@@ -9,7 +9,7 @@ globalThis.WaffleWindowedTable = (() => {
   return function windowed(scroller, tbody, columns, paint, {rowHeight = 22, overscan = 8, editable = false} = {}) {
     let rows = [], rowH = rowHeight, frame = 0, view = 0;
     const spacer = h => {const tr = el("tr", null, "nav-spacer"), td = el("td"); tr.setAttribute("aria-hidden", "true"); td.colSpan = columns(); td.style.height = h + "px"; tr.append(td); return tr;};
-    function draw(refresh) {
+    function draw(refresh, measured) {
       view = scroller.clientHeight || 400;
       const top = Math.min(scroller.scrollTop, Math.max(0, rows.length * rowH - view));
       const first = Math.max(0, Math.floor(top / rowH) - overscan), last = Math.min(rows.length, Math.ceil((top + view) / rowH) + overscan);
@@ -47,7 +47,8 @@ globalThis.WaffleWindowedTable = (() => {
       } else tbody.replaceChildren(...next);
       // The row being typed in is taller for its field, so it says nothing about the others.
       const h = next.find(tr => tr.dataset.r != null && tr !== held)?.getBoundingClientRect().height;
-      if (h && Math.abs(h - rowH) > .5) {rowH = h; draw(refresh);}
+      // Drawn again once at the measured height, never more: rows of unequal height would go on without end.
+      if (h && !measured && Math.abs(h - rowH) > .5) {rowH = h; draw(refresh, true);}
     }
     function schedule() {
       if (frame) return;
