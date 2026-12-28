@@ -1898,7 +1898,7 @@ globalThis.WaffleCollabPresence = (() => {
       const name = host.project()?.name || "Untitled";
       const message = el("p", "The shared project opens in this window. Your changes to “" + name + "” are lost if you join without saving.");
       message.setAttribute("role", "status");
-      const d = openDialog({title: "Save changes to “" + name + "” before joining?", body: [message], actions: [{label: "Don’t save", value: "discard", run: current}, {label: "Cancel", role: "dismiss"},
+      const d = openDialog({title: "Save changes to “" + name + "” before joining?", body: [message], actions: [{label: "Don’t save", value: "discard", run(dialog) { if (current()) return true; dialog.close(); return false; }}, {label: "Cancel", role: "dismiss"},
         {label: "Save and join", role: "primary", value: "saved", async run(dialog) {
           if (!current()) { dialog.close(); return false; }
           const ok = await save();

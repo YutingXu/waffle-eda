@@ -197,7 +197,13 @@ async function saveBeforeJoining(page) {
   await page.waitForFunction(() => !WaffleCollabLive.active() && /Kept your current project/.test(document.getElementById("status").textContent));
   assert.deepEqual(await page.evaluate(() => [leftDirty, WaffleNavHost.project() === left, saves]), [true, true, 0], "Save before joining: a change made after Don't save is not lost");
   await closed(page);
-  await page.evaluate(() => { WaffleNavHost.saveProject = async () => { saves++; return false; }; });
+  // Another project opened meanwhile: the answer belongs to the one that left, so the question closes and nothing joins.
+  save = await ask();
+  await page.evaluate(async () => { const h = WaffleNavHost, other = structuredClone(h.project()); other.id = crypto.randomUUID(); window.left = h.project(); await h.replaceProject(other, {force: true}); });
+  await save.getByRole("button", {name: "Don’t save"}).click();
+  await closed(page);
+  assert.equal(await page.evaluate(() => WaffleCollabLive.active()), false, "Save before joining: an answer for a project that left joins nothing");
+  await page.evaluate(() => { const h = WaffleNavHost; h.edit(() => { h.project().name += " again"; }, "Edit project name"); h.saveProject = async () => { saves++; return false; }; });
   save = await ask();
   await save.getByRole("button", {name: "Save and join"}).click();
   await save.getByText(/still open, with its changes unsaved/).waitFor();
