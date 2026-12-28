@@ -3084,6 +3084,25 @@
    "target": "update_pcb"
   },
   {
+   "action": "emc-screen",
+   "commands": [
+    "emc-screen"
+   ],
+   "labels": [
+    "EMC geometric screening\u2026"
+   ],
+   "menus": [
+    "tools"
+   ],
+   "sources": [
+    "packages/emc/emc-view.js registerAction",
+    "shell/commands-keymap/keymap.js",
+    "lazy.js menuItem"
+   ],
+   "status": "tool",
+   "target": "emc_screen"
+  },
+  {
    "action": "erc",
    "commands": [
     "erc"
@@ -6640,6 +6659,26 @@
    ],
    "status": "tool",
    "target": "pdn_analyze"
+  },
+  {
+   "action": "peec-parasitics",
+   "commands": [
+    "peec-parasitics"
+   ],
+   "labels": [
+    "PEEC layout parasitics (R, L, M, SPICE .subckt)\u2026",
+    "PEEC layout parasitics\u2026"
+   ],
+   "menus": [
+    "tools"
+   ],
+   "sources": [
+    "packages/peec/peec-view.js registerAction",
+    "shell/commands-keymap/keymap.js",
+    "lazy.js menuItem"
+   ],
+   "status": "tool",
+   "target": "extract_parasitics"
   },
   {
    "action": "phase-tune-static",
@@ -11621,10 +11660,10 @@
  ],
  "summary": {
   "command": 141,
-  "headless": 320,
+  "headless": 322,
   "interactive": 347,
   "missing": 0,
-  "tool": 179,
-  "total": 667
+  "tool": 181,
+  "total": 669
  }
 }

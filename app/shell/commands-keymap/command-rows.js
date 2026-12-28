@@ -78,6 +78,8 @@ commands:[
 ["autoplace-proposal","Auto place (proposal)…","Tools",{"when":"pcb","short":"Auto place"}],
 ["plan-power-planes","Plan power planes…","Tools",{"when":"pcb","short":"Power planes"}],
 ["pdn-analysis","PDN analyser (DC voltage drop, current density)…","Tools",{"when":"pcb","short":"PDN analyser"}],
+["peec-parasitics","PEEC layout parasitics (R, L, M, SPICE .subckt)…","Tools",{"when":"pcb","short":"PEEC parasitics"}],
+["emc-screen","EMC geometric screening…","Tools",{"when":"pcb","short":"EMC screening"}],
 ["calculators","Calculators (track width, via, impedance, E-series …)","Tools",{"short":"Calculators"}],
 ["pour-manager","Polygon pour manager (pours panel)","Design",{"when":"pcb","short":"Pours"}],
 ["smart-guides","Toggle smart guides","View"],

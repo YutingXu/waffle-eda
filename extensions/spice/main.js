@@ -1,7 +1,7 @@
 // SPICE Simulation: a first-party extension running in a sandboxed worker with no network,
 // through the public API. Benches and model assignments are reviewed project edits.
-let S = null, X = null, MD = null, V = null;
-const lib = () => { S ||= require("./spice.js"); X ||= require("./export.js"); MD ||= require("./models.js"); };
+let S = null, X = null, MD = null, V = null, PW = null;
+const lib = () => { S ||= require("./spice.js"); X ||= require("./export.js"); MD ||= require("./models.js"); PW ||= require("./power.js"); };
 const vendor = () => (V ||= require("./vendor.js"));
 const PANEL = "waffle.spice", MAX_TRACES = 8, PLOT_POINTS = 1200, MAX_ROWS = 400;
 const ANALYSES = [["op", "Operating point"], ["dc", "DC sweep"], ["ac", "AC"], ["tran", "Transient"], ["noise", "Noise"]];
@@ -39,7 +39,7 @@ exports.activate = function (api, context) {
 
   const clearResult = (bump = false, dropWizard = false) => {
     if (bump) generation++;
-    st.result = null; st.view = null; st.error = null; st.errorRefs = [];
+    st.result = null; st.lastPowerLoss = null; st.view = null; st.error = null; st.errorRefs = [];
     if (dropWizard) st.wizard = null;
   };
   const applyFields = (values = {}) => {
@@ -210,7 +210,8 @@ exports.activate = function (api, context) {
       const mc = st.mcMode !== "off" ? {distribution: st.mcMode, runs: st.mcRuns, seed: st.mcSeed} : null;
       const res = await solve(engine, out.text, an, out, mc ? {monteCarlo: mc} : {});
       if (token !== generation) return {error: "The bench changed during the run."};
-      st.result = {res, an, engine: res.engine || engine, deck: out.text, nodeMap: out.nodeMap, nodeOf: out.nodeOf};
+      st.result = {res, an, engine: res.engine || engine, deck: out.text, out, nodeMap: out.nodeMap, nodeOf: out.nodeOf,
+        powerLoss: res.type === "tran" ? safePowerLoss(res, out) : null};
       st.view = initialView(res); forms.view++;
     } catch (e) {
       if (token !== generation) return {error: "The bench changed during the run."};
@@ -262,6 +263,9 @@ exports.activate = function (api, context) {
       }
     }).catch(e => api.log(e.message));
     return paintQueue;
+  }
+  function safePowerLoss(res, circuit, opts = {}) {
+    try { return PW.integratePower(res, circuit, opts); } catch { return null; }
   }
   function traces(res) {
     const want = st.probes.length ? st.probes : Object.values(st.result.nodeMap).filter(n => !/^NC_|^Net/i.test(n)).slice(0, 4), out = [];
@@ -359,6 +363,12 @@ exports.activate = function (api, context) {
         extra.push(hdr("Monte Carlo · " + mc.runs + (mc.runs === 1 ? " run" : " runs") + " (" + mc.distribution + ", seed " + mc.seed + ")"));
         if (mEntries.length) extra.push(tbl(cols(["name", "Measure"], ["min", "Min", "right"], ["mean", "Mean", "right"], ["std", "σ", "right"], ["max", "Max", "right"]),
           mEntries.map(([k, s]) => ({name: k, min: S.eng(s.min), mean: S.eng(s.mean), std: S.eng(s.std), max: S.eng(s.max)}))));
+      }
+      if (R.powerLoss?.losses?.length) {
+        const pl = R.powerLoss, w = pl.window;
+        extra.push(hdr("Steady-state power loss · " + S.eng(pl.totalW, "W") + " (" + S.eng(w.startS, "s") + " – " + S.eng(w.endS, "s") + ")"),
+          tbl(cols(["ref", "Part"], ["type", "Type"], ["power", "Avg power", "right"], ["peak", "Peak", "right"], ["irms", "Irms", "right"]),
+            pl.losses.slice(0, 40).map(l => ({ref: l.ref, type: l.type, power: S.eng(l.powerW, "W"), peak: S.eng(l.peakW, "W"), irms: S.eng(l.rmsCurrentA, "A")}))));
       }
       return extra;
     };
@@ -705,7 +715,61 @@ exports.activate = function (api, context) {
     else if (bench?.mcMode && bench.mcMode !== "off") simOpts.monteCarlo = {distribution: bench.mcMode, runs: bench.mcRuns || 20, seed: bench.mcSeed ?? 1};
     if (args.four) simOpts.four = args.four;
     const res = await solve(engine, text, a, out || {}, simOpts);
-    return summary({res, an: a, nodeOf, nodeMap: out?.nodeMap || {}}, args.probes || (!args.netlist ? bench?.probes : null), text, !args.netlist);
+    const outSummary = summary({res, an: a, nodeOf, nodeMap: out?.nodeMap || {}}, args.probes || (!args.netlist ? bench?.probes : null), text, !args.netlist);
+    if (res.type === "tran") {
+      const pl = safePowerLoss(res, out || text);
+      if (pl) {
+        outSummary.powerLoss = pl;
+        st.lastPowerLoss = pl;
+      }
+    }
+    return outSummary;
+  });
+  reg("powerLoss", async (args = {}) => {
+    lib();
+    const o = args && typeof args === "object" ? args : {};
+    const numOpt = (name, v) => {
+      if (v == null) return undefined;
+      const n = typeof v === "string" ? S.num(v) : typeof v === "number" ? v : NaN;
+      if (!Number.isFinite(n)) throw Error(name + " must be a finite number (got \"" + v + "\").");
+      return n;
+    };
+    const startS = numOpt("startS", o.startS), endS = numOpt("endS", o.endS), periodS = numOpt("periodS", o.periodS);
+    if (startS != null && endS != null && startS >= endS) throw Error("startS must be less than endS.");
+    const lossOpts = {
+      ...(startS != null ? {startS} : {}),
+      ...(endS != null ? {endS} : {}),
+      ...(o.tailFraction != null ? {tailFraction: numOpt("tailFraction", o.tailFraction)} : {}),
+      ...(o.cycles != null ? {cycles: numOpt("cycles", o.cycles)} : {}),
+      ...(periodS != null ? {periodS} : {}),
+      ...(o.includeSources ? {includeSources: true} : {})
+    };
+    if (o.netlist || o.tstop != null || o.bench) {
+      if (o.bench || !o.netlist) await syncBenches();
+      const bench = o.bench ? st.benches.find(b => b?.id === o.bench) : null;
+      if (o.bench && !bench) throw Error("Unknown SPICE bench.");
+      const a = {type: "tran", tstep: numOpt("tstep", o.tstep) ?? 1e-6, tstop: numOpt("tstop", o.tstop) ?? 1e-3,
+        ...(o.tstart != null ? {tstart: numOpt("tstart", o.tstart)} : {}), ...(o.tmax != null ? {tmax: numOpt("tmax", o.tmax)} : {}),
+        ...(o.method ? {method: o.method} : {}), ...(o.uic ? {uic: true} : {})};
+      let text = o.netlist, out = null;
+      if (!text) { out = await netlist(a); text = out.text; }
+      const engine = o.engine || (Object.hasOwn(ENGINES, bench?.engine) ? bench.engine : "builtin");
+      const res = await solve(engine, text, a, out || {}, {});
+      const pl = PW.integratePower(res, out || text, lossOpts);
+      st.lastPowerLoss = pl;
+      return pl;
+    }
+    if (st.result?.res?.type === "tran") {
+      const pl = PW.integratePower(st.result.res, st.result.out || st.result.deck, lossOpts);
+      st.result.powerLoss = pl;
+      st.lastPowerLoss = pl;
+      return pl;
+    }
+    const hasCustomOpts = Object.keys(lossOpts).length > 0;
+    if (st.lastPowerLoss && !hasCustomOpts) return st.lastPowerLoss;
+    throw Error(hasCustomOpts
+      ? "Custom window/integration options require an active transient (.tran) result or a netlist."
+      : "No transient (.tran) SPICE result available yet. Run a transient simulation first.");
   });
   regG("coverage", async () => { await syncBenches(); await netlist(analysisSpecSafe()); await render(); return JSON.parse(JSON.stringify(st.design.out.coverage)); });
   regG("useGeneric", useGeneric);

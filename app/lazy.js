@@ -540,6 +540,10 @@ globalThis.WaffleLazy = (() => {
   register("WaffleCopperSolver", {scripts: ["shared/geometry-graphics/copper-solver.js"], deps: ["WaffleElectricalMaterial"]});
   register("WafflePDN", {scripts: ["packages/pdn/pdn.js"], deps: ["WaffleJobs", "WaffleCopperSolver", "WaffleLandContours", "WaffleNetIntent", "WaffleVariants", "WaffleSignals"]});
   register("WafflePDNView", {scripts: ["packages/pdn/pdn-view.js"], css: ["shell/ui/analysis-panels.css", "packages/pdn/pdn.css"], deps: ["WafflePDN", "WaffleJobHost", "WaffleStackup", "WaffleMessages", "WaffleUIKit"]}, ["pdn-analysis"]);
+  register("WafflePEEC", {scripts: ["packages/peec/peec.js"], deps: ["WaffleCopperSolver", "WaffleStackup"]});
+  register("WafflePEECView", {scripts: ["packages/peec/peec-view.js"], css: ["shell/ui/analysis-panels.css", "packages/peec/peec.css"], deps: ["WafflePEEC", "WaffleUIKit"]}, ["peec-parasitics"]);
+  register("WaffleEMC", {scripts: ["packages/emc/emc.js"], deps: ["WaffleStackup", "WaffleNetIntent", "WaffleRules", "WaffleBoardShapeAuthoring", "WafflePCBPours"]});
+  register("WaffleEMCView", {scripts: ["packages/emc/emc-view.js"], css: ["shell/ui/analysis-panels.css", "packages/emc/emc.css"], deps: ["WaffleEMC", "WaffleMessages", "WaffleUIKit"]}, ["emc-screen"]);
   // Impedance plan (app/packages/impedance/impedance-plan.js): the layout transplant's width adaptation reads it.
   // plan() reads the stack (WaffleStackup) and solves it (WaffleImpedance); it reads nothing at load.
   register("WaffleImpedancePlan", {scripts: ["packages/impedance/impedance-plan.js"], deps: ["WaffleStackup", "WaffleImpedance"]});
@@ -1135,6 +1139,8 @@ globalThis.WaffleLazy = (() => {
         ["project", "collab-live", "Live session…", {after: "collab-status"}], ["project", "collab-ask", "Ask to edit document", {after: "collab-live"}],
         ["project", "collab-release", "Release document lock", {after: "collab-ask"}]],
       WaffleComponentClassesUI: [["design", "component-classes", "Classes…", {after: "constraints", scope: "pcb"}]],
+      WafflePEECView: [["tools", "peec-parasitics", "PEEC layout parasitics…", {after: "pdn-analysis", scope: "pcb"}]],
+      WaffleEMCView: [["tools", "emc-screen", "EMC geometric screening…", {after: "peec-parasitics", scope: "pcb"}]],
       WaffleDynamicSymbol: [["place", "dynamic-connector", "Dynamic connector", {after: "sch-power", scope: "schematic"}],
         ["design", "dynamic-connector-pins", "Dynamic connector pins…", {after: "symbol-editor", scope: "schematic"}]],
       WaffleVariants: [["project", "variants", "Variants…", {after: "compare"}]],

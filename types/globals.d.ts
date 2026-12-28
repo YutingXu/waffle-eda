@@ -1343,6 +1343,10 @@ declare var WaffleTheme: WaffleGen<"WaffleTheme">; // app/theme.js
 declare var WaffleThemeEditor: WaffleGen<"WaffleThemeEditor">; // app/theme-editor.js
 declare var WaffleThemePicker: WaffleGen<"WaffleThemePicker">; // app/theme-picker.js
 declare var WaffleThemes: WaffleGen<"WaffleThemes">; // app/theme-library.js
+declare var WaffleEMC: WaffleGen<"WaffleEMC">; // app/packages/emc/emc.js
+declare var WaffleEMCView: WaffleGen<"WaffleEMCView">; // app/packages/emc/emc-view.js
+declare var WafflePEEC: WaffleGen<"WafflePEEC">; // app/packages/peec/peec.js
+declare var WafflePEECView: WaffleGen<"WafflePEECView">; // app/packages/peec/peec-view.js
 declare var WaffleThermal: WaffleGen<"WaffleThermal">; // app/thermal.js
 declare var WaffleThermalView: WaffleGen<"WaffleThermalView">; // app/thermal-view.js
 declare var WaffleTiming: WaffleGen<"WaffleTiming">; // app/timing-vision.js

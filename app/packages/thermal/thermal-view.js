@@ -16,9 +16,9 @@ globalThis.WaffleThermalView = (() => {
   // The setup belongs to the project and draft the panel opened on (owner, a WaffleProjectSession command). It is
   // written back only when it differs from what it was when last read from or written to the board (synced). The
   // board's own setup when last seen (stored): when Undo, Redo or another window changes it, the panel reads it again.
-  let owner = null, synced = null, stored = null, saving = false;
+  let owner = null, synced = null, stored = null, saving = false, unsubLeave = null, spiceReqId = 0;
   const view = {tab: "map", show: "on", layer: "active", sub: "hotspots", fade: 1};
-  const state = {map: null, check: null, opts: {max_rise: 10, method: "ipc2152", source: "both"}};
+  const state = {map: null, check: null, spiceLosses: null, spiceDocId: null, spiceValid: null, spiceEdited: new Set(), opts: {max_rise: 10, method: "ipc2152", source: "both"}};
   const images = new Map();
   const WARN_C = 100;   // absolute °C at which a hotspot becomes a Warning in Messages
 
@@ -105,6 +105,10 @@ globalThis.WaffleThermalView = (() => {
         const footEnd = el("div", null, "ui-split-foot-end");
 
         ui = {tDoc, tWin, badge, tabs, status, msgBtn, body, footEnd, readout: null, redrawMap: null};
+        unsubLeave?.();
+        unsubLeave = WaffleProjectSession.whenLeft(H, () => {
+          state.spiceLosses = null; state.spiceDocId = null; state.spiceValid = null; state.spiceEdited.clear();
+        });
         paint();
         (tWin().requestAnimationFrame || globalThis.requestAnimationFrame)(() => ui?.redrawMap?.());
 
@@ -130,6 +134,7 @@ globalThis.WaffleThermalView = (() => {
       },
       onClose() {
         const running = job; job = null; running?.cancel();
+        unsubLeave?.(); unsubLeave = null;
         save();
         isOpen = false;
         ui = null;
@@ -462,10 +467,55 @@ globalThis.WaffleThermalView = (() => {
   }
 
   // ---------------------------------------------------------------- Temperature Rise Map
+  function fmtWinS(s) {
+    if (!fin(s)) return "—";
+    const a = Math.abs(s);
+    if (a >= 1) return s.toFixed(3) + " s";
+    if (a >= 1e-3) return (s * 1e3).toFixed(2) + " ms";
+    if (a >= 1e-6) return (s * 1e6).toFixed(1) + " µs";
+    return (s * 1e9).toFixed(1) + " ns";
+  }
+  const activeSpiceLosses = doc => (doc && state.spiceLosses && state.spiceDocId === doc.id && (!state.spiceValid || state.spiceValid()) ? state.spiceLosses : null);
+  async function importSpiceLosses() {
+    const doc = board();
+    if (!doc) return;
+    const reqId = ++spiceReqId;
+    const held = WaffleProjectSession.capture(H, {document: true});
+    const ext = globalThis.WaffleExtensions;
+    if (!ext?.execute) {
+      say("SPICE extension is not loaded. Run a transient simulation in Tools › SPICE simulation first.", "warn");
+      return;
+    }
+    try {
+      const pl = await ext.execute("spice.powerLoss", [{}]);
+      if (reqId !== spiceReqId || !held() || !isOpen) return;
+      if (!pl || pl.error || !Array.isArray(pl.losses) || !pl.losses.length) {
+        say(pl?.error || "No SPICE switching losses available. Run a transient (.tran) simulation first.", "warn");
+        return;
+      }
+      state.spiceLosses = pl;
+      state.spiceDocId = doc.id;
+      state.spiceValid = held;
+      state.spiceEdited.clear();
+      const matchedList = TH().powers(doc, H.defs(), H.project(), setup, null, {spiceLosses: pl, spiceOverrides: true, manualOverrideRefs: state.spiceEdited});
+      const matched = matchedList.spice?.count || 0, matchedW = matchedList.spice?.totalW || 0;
+      view.added = "power";
+      const w = pl.window;
+      if (!matched) {
+        say("Imported SPICE losses: 0 of " + pl.losses.length + " part" + (pl.losses.length === 1 ? "" : "s") + " matched on this board.", "warn");
+      } else {
+        say("Imported SPICE losses: matched " + matched + " of " + pl.losses.length + " part" + (pl.losses.length === 1 ? "" : "s") +
+          " (" + r2(matchedW) + " W" + (w ? ", " + fmtWinS(w.startS) + "–" + fmtWinS(w.endS) : "") + ").", "ok");
+      }
+      paint();
+    } catch (e) {
+      if (reqId === spiceReqId && held() && isOpen) say(e.message || "Could not import SPICE losses.", "warn");
+    }
+  }
   function paintMap() {
-    const S = setup, doc = board(), R = current();
+    const S = setup, doc = board(), R = current(), spice = activeSpiceLosses(doc);
     let list = [];
-    try { list = TH().powers(doc, H.defs(), H.project(), S); } catch { list = []; }
+    try { list = TH().powers(doc, H.defs(), H.project(), S, null, {spiceLosses: spice, spiceOverrides: !!spice, manualOverrideRefs: state.spiceEdited}); } catch { list = []; } // silent: probe
     const totalPower = r2(list.reduce((s, p) => s + p.power, 0));
 
     // Header badge
@@ -503,11 +553,25 @@ globalThis.WaffleThermalView = (() => {
     const th = el("thead"); th.append(hr); pt.append(th, tb);
     for (const p of list) {
       const tr = el("tr");
-      const inp = numInput(p.power, v => { S.power[p.ref] = Math.max(0, v ?? 0); ui?.redrawMap?.(); }, {min: "0", unit: "W", label: p.ref + " power (W)"});
+      const inp = numInput(p.power, v => {
+        S.power[p.ref] = Math.max(0, v ?? 0);
+        if (spice) state.spiceEdited.add(p.ref.toUpperCase());
+        ui?.redrawMap?.();
+      }, {min: "0", unit: "W", label: p.ref + " power (W)"});
       const td = el("td"); td.append(withUnit(inp, "W"));
-      tr.append(el("td", p.ref), td, el("td", p.source));
+      const srcTd = el("td");
+      if (p.source === "spice") {
+        const b = el("span", "SPICE", "ui-badge");
+        b.dataset.tone = "accent";
+        srcTd.append(b);
+      } else srcTd.textContent = p.source;
+      tr.append(el("td", p.ref), td, srcTd);
       tb.append(tr);
     }
+    const importSpiceBtn = action("Import SPICE", () => { importSpiceLosses(); }, "Import steady-state device power dissipation from the latest SPICE transient run");
+    const clearSpiceBtn = spice ? action("Clear SPICE", () => {
+      state.spiceLosses = null; state.spiceDocId = null; state.spiceValid = null; state.spiceEdited.clear(); paint();
+    }, "Clear imported SPICE switching losses") : null;
     const addSelected = action("Add selected", () => {
       const ids = new Set(H.selection()), parts = doc.items.filter(i => ids.has(i.id) && i.kind === "part" && i.ref);
       if (!parts.length) { say("Select parts on the board first."); return; }
@@ -516,9 +580,15 @@ globalThis.WaffleThermalView = (() => {
     }, "Give the selected parts a power (0.5 W; edit it in the table)");
     // A section the user just added to opens, so the addition shows.
     const added = view.added; view.added = null;
+    const spiceBanner = spice?.window
+      ? el("p", "SPICE window " + fmtWinS(spice.window.startS) + "–" + fmtWinS(spice.window.endS) +
+          (spice.window.cycles ? " (" + spice.window.cycles + " cycle" + (spice.window.cycles === 1 ? "" : "s") + ")" : "") +
+          " · " + (list.spice?.count || 0) + " matched · " + r2(list.spice?.totalW || 0) + " W", "thm-note")
+      : null;
     left.append(WaffleUIKit.section("Part power (" + list.length + " part" + (list.length === 1 ? "" : "s") + ", " + totalPower + " W)",
-      {collapsible: true, open: added === "power" || list.length > 0 && list.length <= 6, actions: [addSelected]},
-      list.length ? pt : WaffleUIKit.empty({text: "No part has a power. Add \"Power Dissipation\" (W) to parts, or add selected parts."})));
+      {collapsible: true, open: added === "power" || list.length > 0 && list.length <= 6, actions: [importSpiceBtn, ...(clearSpiceBtn ? [clearSpiceBtn] : []), addSelected]},
+      ...(spiceBanner ? [spiceBanner] : []),
+      list.length ? pt : WaffleUIKit.empty({text: "No part has a power. Add \"Power Dissipation\" (W) to parts, import SPICE losses, or add selected parts."})));
 
     // Heatsinks
     const sinks = S.sinks.map((s, i) => {
@@ -663,7 +733,11 @@ globalThis.WaffleThermalView = (() => {
     const doc = board();
     if (!doc) return;
     save();
-    const t0 = now(), out = await analyse("thermal.map", {doc, setup: TH().normalize(setup), opts: {project: H.project()}});
+    const spice = activeSpiceLosses(doc);
+    const t0 = now(), out = await analyse("thermal.map", {
+      doc, setup: TH().normalize(setup),
+      opts: {project: H.project(), ...(spice ? {spiceLosses: spice, spiceOverrides: true, manualOverrideRefs: new Set(state.spiceEdited)} : {})}
+    });
     if (!out) return;
     const {result, report, coupled: c} = out.value, rs = report.summary, ms = now() - t0;
     state.map = {docId: doc.id, revision: out.revision, res: result, report, stamp: ++stamp, ms};

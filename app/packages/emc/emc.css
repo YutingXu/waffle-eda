@@ -1,0 +1,10 @@
+/* EMC Geometric Screening panel (packages/emc/emc-view.js), on the library's tool surface. */
+.emc-dialog {--ui-prop-label:132px}
+.emc-stats {--ui-stat-cols:4}
+.emc-res-body {flex:1 1 auto;min-block-size:160px;overflow:auto;overscroll-behavior:contain;background:var(--field)}
+.emc-res-body .ui-tool-table-wrap {margin:0;border:0;border-radius:0}
+.emc-res-body .ui-tool-table {font-variant-numeric:tabular-nums}
+.emc-detail {margin:0;padding:var(--s-8) var(--s-12);font-size:var(--fs-11);color:var(--muted);line-height:var(--lh-loose);border-top:1px solid var(--border)}
+@container ui-tool (max-width: 719px) {
+  .emc-stats {--ui-stat-cols:2}
+}

@@ -204,6 +204,13 @@
         else if (cmd === ".options" || cmd === ".option") Object.assign(deck.options, kv(tk.slice(1)));
         else if (cmd === ".param") Object.assign(deck.params, kv(tk.slice(1)));
         else if (/^\.(?:probe|print|plot|save)$/.test(cmd)) { for (const [, k, n] of t.matchAll(/\b([vi])\(\s*([^)\s]+)\s*\)/gi)) deck.probes.push(k.toLowerCase() + "(" + n + ")"); }
+        else if (cmd === ".control_loop") {
+          // .control_loop <name> <nodes...> <ZOH|PI|PID|PWM> <params...>
+          if (tk.length < 4) fail(where + ": .control_loop needs name, nodes, type (ZOH/PI/PID/PWM), and parameters.");
+          const aName = /^a/i.test(tk[1]) ? tk[1] : "A" + tk[1];
+          target.push({letter: "A", name: aName, tokens: [aName, ...tk.slice(2)], where});
+          continue;
+        }
         else if (cmd === ".include" || cmd === ".lib") deck.warnings.push(where + ": " + cmd + " is ignored (the sandbox reads no files); paste the models into the netlist.");
         else if (/^\.(?:global|control|endc|title)$/.test(cmd)) deck.warnings.push(where + ": " + cmd + " is ignored.");
         else deck.warnings.push(where + ": unknown control card " + cmd + " ignored.");
@@ -211,7 +218,7 @@
       }
       if (/^b/i.test(t)) { pendingB.push({target, idx: target.length, raw: t, where}); target.push(null); continue; }
       const tk = tokens(t), name = tk[0], letter = name[0].toUpperCase();
-      if (!"RCLVIEFGHDQMXKSW".includes(letter)) fail(where + ": unsupported element " + name + ".");
+      if (!"RCLVIEFGHDQMXKSWA".includes(letter)) fail(where + ": unsupported element " + name + ".");
       target.push({letter, name, tokens: tk, where});
     }
     if (sub) fail("A .subckt " + sub.name + " is missing its .ends.");
@@ -343,7 +350,7 @@
     const a = w.args, out = [];
     if (w.type === "pulse") {
       const td = a[2] || 0, tr = a[3] || step, tf = a[4] || step, pw = a[5] != null ? a[5] : stop, per = a[6] || Infinity;
-      for (let base = td; base <= stop && out.length < 20000; base += per) { out.push(base, base + tr, base + tr + pw, base + tr + pw + tf); if (!Number.isFinite(per)) break; }
+      for (let base = td; base <= stop && out.length < 100000; base += per) { out.push(base, base + tr, base + tr + pw, base + tr + pw + tf); if (!Number.isFinite(per)) break; }
     } else if (w.type === "pwl") for (let i = 0; i < a.length; i += 2) out.push(a[i]);
     else if (w.type === "exp") out.push(a[2] || 0, a[4] != null ? a[4] : (a[2] || 0) + step);
     else if (w.type === "sin") out.push(a[3] || 0);
@@ -391,6 +398,7 @@
     const evalOpts = {funcs: deck.funcs, temp, rng: options.rng || null, mcMode: options.mcMode || "nominal", wcSign: options.wcSign ?? 1, nextSign: options.nextSign || null};
     const rootParams = resolveParams(deck.params, options.paramOverrides, evalOpts);
     const rows = new Map(), names = [], devices = [], byName = new Map(), couplings = [], warnings = [...deck.warnings], branchOwners = [];
+    const switches = [], dynamicDevices = [];
     let internal = 0, expanded = 0;
 
     const node = n => {
@@ -646,20 +654,255 @@
         }
         case "S": {
           const m = model(tk[5], ["sw", "vswitch"], where), sw = swParams(m.params, "von", "voff", "vt", "vh", 0.5, 0.05, 1e-3);
-          dev.a = n(1); dev.b = n(2); dev.cp = n(3); dev.cn = n(4); dev.model = m.name;
+          dev.a = n(1); dev.b = n(2); dev.cp = n(3); dev.cn = n(4); dev.model = m.name; dev.sw = sw; dev.acceptedCtrl = 0; dev.iterCtrl = 0;
+          dev.ctrlVal = x => V(x, dev.cp) - V(x, dev.cn);
+          dev.init = x => { dev.acceptedCtrl = dev.iterCtrl = dev.ctrlVal(x); };
+          dev.resetIter = x => { dev.iterCtrl = x ? dev.ctrlVal(x) : dev.acceptedCtrl; };
+          dev.accept = x => { dev.acceptedCtrl = dev.iterCtrl = dev.ctrlVal(x); };
           dev.load = ctx => {
-            const va = V(ctx.x, dev.a), vb = V(ctx.x, dev.b), vcp = V(ctx.x, dev.cp), vcn = V(ctx.x, dev.cn), {g, i, di} = swEval(sw, vcp - vcn, va - vb);
-            stampNL(ctx, [dev.a, dev.b, dev.cp, dev.cn], [i, -i, 0, 0], [[g, -g, di, -di], [-g, g, -di, di], [0, 0, 0, 0], [0, 0, 0, 0]], [va, vb, vcp, vcn]);
+            const va = V(ctx.x, dev.a), vb = V(ctx.x, dev.b), vcp = V(ctx.x, dev.cp), vcn = V(ctx.x, dev.cn);
+            let ctrl = vcp - vcn;
+            if (!ctx.noLimit) {
+              const maxStep = Math.max(2 * sw.span, 0.25 * Math.abs(sw.th) + 0.5);
+              if (Math.abs(ctrl - dev.iterCtrl) > maxStep) {
+                ctrl = dev.iterCtrl + Math.sign(ctrl - dev.iterCtrl) * maxStep;
+                ctx.limited = true;
+              }
+            }
+            dev.iterCtrl = ctrl;
+            const {g, i, di} = swEval(sw, ctrl, va - vb);
+            stampNL(ctx, [dev.a, dev.b, dev.cp, dev.cn], [i, -i, 0, 0], [[g, -g, di, -di], [-g, g, -di, di], [0, 0, 0, 0], [0, 0, 0, 0]], [va, vb, vcn + ctrl, vcn]);
           };
+          switches.push(dev);
           break;
         }
         case "W": {
           const m = model(tk[4], ["csw", "iswitch"], where), sw = swParams(m.params, "ion", "ioff", "it", "ih", 0.001, 1e-4, 1e-6);
-          dev.a = n(1); dev.b = n(2); dev.ctrl = (prefix + tk[3]).toLowerCase(); dev.ctrlWhere = where; dev.model = m.name;
+          dev.a = n(1); dev.b = n(2); dev.ctrl = (prefix + tk[3]).toLowerCase(); dev.ctrlWhere = where; dev.model = m.name; dev.sw = sw; dev.acceptedCtrl = 0; dev.iterCtrl = 0;
+          dev.ctrlVal = x => V(x, dev.ctrlDev.row);
+          dev.init = x => { dev.acceptedCtrl = dev.iterCtrl = dev.ctrlVal(x); };
+          dev.resetIter = x => { dev.iterCtrl = x ? dev.ctrlVal(x) : dev.acceptedCtrl; };
+          dev.accept = x => { dev.acceptedCtrl = dev.iterCtrl = dev.ctrlVal(x); };
           dev.load = ctx => {
-            const va = V(ctx.x, dev.a), vb = V(ctx.x, dev.b), ic = V(ctx.x, dev.ctrlDev.row), {g, i, di} = swEval(sw, ic, va - vb);
+            const va = V(ctx.x, dev.a), vb = V(ctx.x, dev.b);
+            let ic = V(ctx.x, dev.ctrlDev.row);
+            if (!ctx.noLimit) {
+              const maxStep = Math.max(2 * sw.span, 0.25 * Math.abs(sw.th) + 0.1);
+              if (Math.abs(ic - dev.iterCtrl) > maxStep) {
+                ic = dev.iterCtrl + Math.sign(ic - dev.iterCtrl) * maxStep;
+                ctx.limited = true;
+              }
+            }
+            dev.iterCtrl = ic;
+            const {g, i, di} = swEval(sw, ic, va - vb);
             stampNL(ctx, [dev.a, dev.b, dev.ctrlDev.row], [i, -i, 0], [[g, -g, di], [-g, g, -di], [0, 0, 0]], [va, vb, ic]);
           };
+          switches.push(dev);
+          break;
+        }
+        case "A": {
+          // Sampled discrete-time control & PWM primitives: ZOH, PI, PID, PWM.
+          const {items: pos, params: rawP} = splitParams(tk.slice(1));
+          const p = {};
+          for (const [k, v] of Object.entries(rawP)) {
+            const nv = evalToken(v, P, where);
+            p[k] = Number.isFinite(nv) ? nv : String(v).toLowerCase();
+          }
+          let kind = typeof p.type === "string" ? p.type.toUpperCase() : "";
+          const nodesList = pos.slice();
+          // Match primitive keyword at the LAST positional token so earlier node names like "pwm" or "pi" never collide.
+          if (!kind && nodesList.length && /^(zoh|pi|pid|pwm)$/i.test(nodesList[nodesList.length - 1])) {
+            kind = nodesList.pop().toUpperCase();
+          }
+          if (!kind || !/^(ZOH|PI|PID|PWM)$/.test(kind)) fail(where + ": A-device needs a primitive type (ZOH, PI, PID, or PWM).");
+          const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+          const epsT = 1e-13;
+          if (kind === "ZOH") {
+            if (nodesList.length < 2) fail(where + ": ZOH needs at least input and output nodes.");
+            const fs = p.fs;
+            if (!Number.isFinite(fs) || !(fs > 0)) fail(where + ": ZOH needs fs > 0.");
+            const Ts = 1 / fs, t0 = Number.isFinite(p.t0) ? p.t0 : 0, hasV0 = Number.isFinite(p.v0);
+            if (t0 < 0) fail(where + ": ZOH t0 must be >= 0.");
+            const inp = nodeOf(nodesList[0]);
+            const inn = nodesList.length >= 4 ? nodeOf(nodesList[1]) : -1;
+            const out = nodeOf(nodesList.length >= 4 ? nodesList[2] : nodesList[1]);
+            const ref = nodesList.length >= 4 ? nodeOf(nodesList[3]) : nodesList.length === 3 ? nodeOf(nodesList[2]) : -1;
+            branch();
+            const st = {y: hasV0 ? p.v0 : 0, k: 0, nextSample: t0 + Ts};
+            dev.a = out; dev.b = ref; dev.kind = "ZOH";
+            dev.load = ctx => {
+              incidence(ctx, out, ref, dev.row);
+              const val = ctx.mode === "tran" ? st.y : (hasV0 ? p.v0 : 0) * ctx.srcScale;
+              rhs(ctx, dev.row, val);
+            };
+            dev.init = x => {
+              st.y = hasV0 ? p.v0 : (t0 > 0 ? 0 : V(x, inp) - V(x, inn));
+              st.k = 0;
+              st.nextSample = t0 > 0 ? t0 : Ts;
+            };
+            dev.accept = (x, ctx) => {
+              if (ctx.t >= st.nextSample - epsT) {
+                st.y = V(x, inp) - V(x, inn);
+                st.k = Math.floor((ctx.t - t0) / Ts + 1e-9) + 1;
+                st.nextSample = t0 + st.k * Ts;
+              }
+            };
+            dev.nextBreakpoint = (t, stop) => (st.nextSample > t + epsT && st.nextSample < stop ? st.nextSample : Infinity);
+            dynamicDevices.push(dev);
+          } else if (kind === "PI" || kind === "PID") {
+            if (nodesList.length < 2) fail(where + ": " + kind + " needs at least 2 nodes.");
+            const fs = p.fs;
+            if (!Number.isFinite(fs) || !(fs > 0)) fail(where + ": " + kind + " needs fs > 0.");
+            const Ts = 1 / fs, t0 = Number.isFinite(p.t0) ? p.t0 : 0;
+            if (t0 < 0) fail(where + ": " + kind + " t0 must be >= 0.");
+            const kp = Number.isFinite(p.kp) ? p.kp : 0, ki = Number.isFinite(p.ki) ? p.ki : 0, kd = Number.isFinite(p.kd) ? p.kd : 0;
+            const umin = Number.isFinite(p.umin) ? p.umin : -Infinity, umax = Number.isFinite(p.umax) ? p.umax : Infinity;
+            if (umin > umax) fail(where + ": " + kind + " umin (" + umin + ") must be <= umax (" + umax + ").");
+            const aw = p.aw !== 0, hasVref = Number.isFinite(p.vref), vref = hasVref ? p.vref : 0;
+            const hasU0 = Number.isFinite(p.u0) || Number.isFinite(p.ic);
+            const u0 = hasU0 ? clamp(Number.isFinite(p.u0) ? p.u0 : p.ic, umin, umax) : clamp(0, umin, umax);
+            let refNode = -1, fbNode = -1, outNode = -1, gndNode = -1, directErr = false;
+            if (nodesList.length >= 4) {
+              refNode = nodeOf(nodesList[0]); fbNode = nodeOf(nodesList[1]); outNode = nodeOf(nodesList[2]); gndNode = nodeOf(nodesList[3]);
+            } else if (nodesList.length === 3) {
+              refNode = nodeOf(nodesList[0]); fbNode = nodeOf(nodesList[1]); outNode = nodeOf(nodesList[2]);
+            } else {
+              fbNode = nodeOf(nodesList[0]); outNode = nodeOf(nodesList[1]); directErr = !hasVref;
+            }
+            branch();
+            const st = {u: u0, integ: u0, prevE: 0, k: 0, nextSample: t0 + Ts};
+            const sampleErr = x => directErr ? V(x, fbNode) : ((hasVref ? vref : V(x, refNode)) - V(x, fbNode));
+            const stepControl = x => {
+              const e = sampleErr(x);
+              const pTerm = kp * e;
+              const dTerm = kd > 0 && st.k > 0 ? kd * (e - st.prevE) / Ts : 0;
+              const iCand = st.integ + ki * Ts * e;
+              const uRaw = pTerm + iCand + dTerm;
+              const uClamped = clamp(uRaw, umin, umax);
+              if (!aw || uRaw === uClamped || (uRaw > umax && e < 0) || (uRaw < umin && e > 0)) {
+                st.integ = aw && uRaw !== uClamped ? clamp(uClamped - pTerm - dTerm, umin - 1e6, umax + 1e6) : iCand;
+              }
+              st.u = clamp(pTerm + st.integ + dTerm, umin, umax);
+              st.prevE = e;
+              st.k++;
+            };
+            dev.a = outNode; dev.b = gndNode; dev.kind = kind;
+            dev.load = ctx => {
+              incidence(ctx, outNode, gndNode, dev.row);
+              const val = ctx.mode === "tran" ? st.u : u0 * ctx.srcScale;
+              rhs(ctx, dev.row, val);
+            };
+            dev.init = x => {
+              st.u = u0; st.integ = u0; st.prevE = sampleErr(x); st.k = 0;
+              if (!hasU0 && t0 <= 0) stepControl(x);
+              st.nextSample = t0 > 0 ? t0 : Ts;
+            };
+            dev.accept = (x, ctx) => {
+              if (ctx.t >= st.nextSample - epsT) {
+                stepControl(x);
+                const cyc = Math.floor((ctx.t - t0) / Ts + 1e-9) + 1;
+                st.nextSample = t0 + cyc * Ts;
+              }
+            };
+            dev.nextBreakpoint = (t, stop) => (st.nextSample > t + epsT && st.nextSample < stop ? st.nextSample : Infinity);
+            dynamicDevices.push(dev);
+          } else if (kind === "PWM") {
+            if (nodesList.length < 2) fail(where + ": PWM needs duty input and at least one gate output node.");
+            const fsw = p.fsw;
+            if (!Number.isFinite(fsw) || !(fsw > 0)) fail(where + ": PWM needs fsw > 0.");
+            const Tsw = 1 / fsw, t0 = Number.isFinite(p.t0) ? p.t0 : 0;
+            if (t0 < 0) fail(where + ": PWM t0 must be >= 0.");
+            const rawTd = p.deadtime != null ? p.deadtime : (p.td != null ? p.td : 0);
+            if (!Number.isFinite(rawTd) || rawTd < 0) fail(where + ": PWM deadtime must be >= 0.");
+            if (rawTd >= Tsw * 0.5) fail(where + ": PWM deadtime (" + rawTd + " s) must be less than half the switching period (" + (Tsw * 0.5) + " s).");
+            const td = rawTd;
+            const vlow = Number.isFinite(p.vlow) ? p.vlow : 0, vhigh = Number.isFinite(p.vhigh) ? p.vhigh : 10;
+            if (vlow === vhigh) fail(where + ": PWM output vlow and vhigh must differ.");
+            const tr = Math.max(1e-12, Number.isFinite(p.tr) ? p.tr : Math.min(Tsw * 0.005, 20e-9));
+            const tf = Math.max(1e-12, Number.isFinite(p.tf) ? p.tf : tr);
+            const dmin = Number.isFinite(p.dmin) ? p.dmin : 0, dmax = Number.isFinite(p.dmax) ? p.dmax : 1;
+            if (dmin > dmax || dmin < 0 || dmax > 1) fail(where + ": PWM requires 0 <= dmin <= dmax <= 1.");
+            const vlo = Number.isFinite(p.vlo) ? p.vlo : 0, vhi = Number.isFinite(p.vhi) ? p.vhi : 1;
+            if (vlo === vhi) fail(where + ": PWM carrier vlo and vhi must differ.");
+            const tri = p.mode === "tri" || p.mode === "triangle";
+            const dutyNode = nodeOf(nodesList[0]), hiNode = nodeOf(nodesList[1]);
+            const loNode = nodesList.length >= 3 ? nodeOf(nodesList[2]) : null;
+            branch();
+            const st = {started: false, cycStart: t0, cycEnd: t0, hiWin: [], loWin: [], bps: []};
+            // Works for both active-high (vhigh > vlow) and active-low (vlow > vhigh).
+            const rampEval = (wins, t) => {
+              let level = 0;
+              for (const [onT, offT] of wins) {
+                if (t <= onT || t >= offT + tf) continue;
+                if (t < onT + tr) level = Math.max(level, (t - onT) / tr);
+                else if (t <= offT) level = 1;
+                else level = Math.max(level, 1 - (t - offT) / tf);
+              }
+              return vlow + (vhigh - vlow) * level;
+            };
+            const latchCycle = (x, cycStart) => {
+              const rawD = (V(x, dutyNode) - vlo) / (vhi - vlo);
+              const d = clamp(rawD, dmin, dmax);
+              const cycEnd = cycStart + Tsw;
+              const hiWin = [], loWin = [], bps = [cycEnd];
+              const pushWin = (arr, a, b) => {
+                if (b - a > Math.max(tr * 0.5, 1e-12)) {
+                  arr.push([a, b]);
+                  bps.push(a, a + tr, b, b + tf);
+                }
+              };
+              if (!tri) {
+                const tOff = cycStart + d * Tsw;
+                pushWin(hiWin, cycStart + td, Math.min(tOff, cycEnd - tf));
+                if (loNode != null) pushWin(loWin, tOff + td, Math.max(tOff + td, cycEnd - tf));
+              } else {
+                const tc = cycStart + 0.5 * Tsw, hw = 0.5 * d * Tsw, htd = 0.5 * td;
+                pushWin(hiWin, tc - hw + htd, tc + hw - htd);
+                if (loNode != null) {
+                  pushWin(loWin, cycStart + htd, tc - hw - htd);
+                  pushWin(loWin, tc + hw + htd, cycEnd - htd - tf);
+                }
+              }
+              st.started = true; st.cycStart = cycStart; st.cycEnd = cycEnd; st.hiWin = hiWin; st.loWin = loWin;
+              st.bps = [...new Set(bps.filter(bt => bt > cycStart + epsT && bt <= cycEnd + epsT))].sort((a, b) => a - b);
+            };
+            dev.a = hiNode; dev.b = -1; dev.kind = "PWM";
+            dev.load = ctx => {
+              incidence(ctx, hiNode, -1, dev.row);
+              const val = ctx.mode === "tran" && st.started ? rampEval(st.hiWin, ctx.t) : vlow * ctx.srcScale;
+              rhs(ctx, dev.row, val);
+            };
+            dev.init = x => {
+              if (t0 > 0) {
+                st.started = false; st.cycStart = t0; st.cycEnd = t0; st.hiWin = []; st.loWin = []; st.bps = [t0];
+              } else {
+                latchCycle(x, 0);
+              }
+            };
+            dev.accept = (x, ctx) => {
+              if (!st.started) {
+                if (ctx.t >= t0 - epsT) latchCycle(x, t0);
+              } else if (ctx.t >= st.cycEnd - epsT) {
+                const cyc = Math.floor((ctx.t - t0) / Tsw + 1e-9);
+                latchCycle(x, t0 + cyc * Tsw);
+              }
+            };
+            dev.nextBreakpoint = (t, stop) => {
+              for (const bt of st.bps) if (bt > t + epsT && bt < stop) return bt;
+              return st.cycEnd > t + epsT && st.cycEnd < stop ? st.cycEnd : Infinity;
+            };
+            dynamicDevices.push(dev);
+            if (loNode != null) {
+              const loDev = {name: name + "#lo", letter: "A", key: (name + "#lo").toLowerCase(), a: loNode, b: -1, br: true};
+              branchOwners.push(loDev);
+              loDev.load = ctx => {
+                incidence(ctx, loNode, -1, loDev.row);
+                const val = ctx.mode === "tran" && st.started ? rampEval(st.loWin, ctx.t) : vlow * ctx.srcScale;
+                rhs(ctx, loDev.row, val);
+              };
+              devices.push(loDev);
+            }
+          }
           break;
         }
         case "B": behavioural(dev, el, n, nodeOf, prefix, where, P); break;
@@ -703,7 +946,7 @@
     if (!nNodes) fail("The circuit has no nodes besides ground.");
     const unknowns = nNodes + branchOwners.length;
     if (unknowns > LIMITS.unknowns) fail("The circuit has " + unknowns + " unknowns; the dense solver is limited to " + LIMITS.unknowns + ".");
-    return {names, rows, devices, byName, nNodes, n: unknowns, branches: branchOwners, warnings, temp, TK, params: rootParams};
+    return {names, rows, devices, byName, nNodes, n: unknowns, branches: branchOwners, switches, dynamicDevices, warnings, temp, TK, params: rootParams};
   }
 
   // ------------------------------------------------------------------ Newton-Raphson
@@ -711,6 +954,7 @@
   function newton(ckt, x0, ctx, maxIter) {
     const n = ckt.n, opt = ckt.opt;
     let x = Float64Array.from(x0), polished = !ctx.polish;
+    for (const swDev of ckt.switches || []) if (swDev.resetIter) swDev.resetIter(x);
     ctx.n = n;
     for (let it = 0; it < maxIter; it++) {
       if (ctx.A?.length === n * n) ctx.A.fill(0); else ctx.A = new Float64Array(n * n);
@@ -723,10 +967,18 @@
       try { xn = solveReal(ctx.A, ctx.b, n); }
       catch (e) { if (e.message === "singular") throw Error("The circuit matrix is singular near " + rowName(ckt, e.row) + " (a floating node, a loop of voltage sources or inductors, or a cut set of current sources)."); throw e; }
       ckt.iterations++;
-      let ok = !ctx.limited;
+      let ok = !ctx.limited, nonFinite = false, maxDelta = 0;
       for (let i = 0; i < n; i++) {
-        if (!Number.isFinite(xn[i])) throw Error("The solution diverged.");
-        if (ok && Math.abs(xn[i] - x[i]) > opt.reltol * Math.max(Math.abs(xn[i]), Math.abs(x[i])) + (i < ckt.nNodes ? opt.vntol : opt.abstol)) ok = false;
+        if (!Number.isFinite(xn[i])) { nonFinite = true; break; }
+        const d = Math.abs(xn[i] - x[i]);
+        if (d > maxDelta) maxDelta = d;
+        if (ok && d > opt.reltol * Math.max(Math.abs(xn[i]), Math.abs(x[i])) + (i < ckt.nNodes ? opt.vntol : opt.abstol)) ok = false;
+      }
+      if (nonFinite) throw Error("The solution diverged.");
+      // Damped step protection when oscillating late in iterations on stiff switching circuits.
+      if (!ok && it >= 12 && maxDelta > 50) {
+        const alpha = Math.max(0.25, 50 / maxDelta);
+        for (let i = 0; i < n; i++) xn[i] = x[i] + alpha * (xn[i] - x[i]);
       }
       x = xn;
       if (ok && it > 0) { if (polished) return x; polished = true; }
@@ -738,7 +990,7 @@
     let x = newton(ckt, x0 || new Float64Array(ckt.n), {...base}, opt.itl1);
     if (x) return x;
     x = new Float64Array(ckt.n); let ok = true;
-    for (let g = 1e-2; g >= opt.gmin * 0.99; g /= 10) { const r = newton(ckt, x, {...base, gdiag: g}, opt.itl1); if (!r) { ok = false; break; } x = r; }
+    for (let g = 1e-2; g >= opt.gmin * 0.99; g /= 10) { const r = newton(ckt, x, {...base, gmin: Math.max(g, opt.gmin), gdiag: g}, opt.itl1); if (!r) { ok = false; break; } x = r; }
     if (ok) { const r = newton(ckt, x, {...base}, opt.itl1); if (r) return r; }
     x = new Float64Array(ckt.n); let s = 0, ds = 0.1;
     while (s < 1) {
@@ -746,6 +998,17 @@
       if (r) { x = r; s = next; ds = Math.min(ds * 2, 0.25); } else if ((ds /= 4) < 1e-6) break;
     }
     if (s >= 1) return x;
+    // Combined source + GMIN continuation for stiff high-voltage power circuits.
+    x = new Float64Array(ckt.n); s = 0; ds = 0.1;
+    while (s < 1) {
+      const next = Math.min(1, s + ds), r = newton(ckt, x, {...base, gmin: 1e-4, gdiag: 1e-3, srcScale: next}, opt.itl1);
+      if (r) { x = r; s = next; ds = Math.min(ds * 2, 0.25); } else if ((ds /= 4) < 1e-6) break;
+    }
+    if (s >= 1) {
+      let gOk = true;
+      for (let g = 1e-3; g >= opt.gmin * 0.99; g /= 10) { const r = newton(ckt, x, {...base, gmin: Math.max(g, opt.gmin), gdiag: g}, opt.itl1); if (!r) { gOk = false; break; } x = r; }
+      if (gOk) { const r = newton(ckt, x, {...base}, opt.itl1); if (r) return r; }
+    }
     throw Error("No DC operating point: Newton iterations did not converge, even with gmin and source stepping.");
   }
 
@@ -910,20 +1173,44 @@
     const bps = new Set([tstop]);
     for (const d of ckt.devices) if (d.spec?.wave) for (const t of breakpoints(d.spec.wave, tstop, tstep)) bps.add(t);
     const bpList = [...bps].sort((a, b) => a - b), sig = signals(ckt), times = [];
+    const nextDynamicBp = curT => {
+      let best = Infinity;
+      for (const d of ckt.dynamicDevices || []) {
+        const bt = d.nextBreakpoint(curT, tstop);
+        if (bt > curT + hmin && bt < best) best = bt;
+      }
+      return best;
+    };
     const record = (t, xv) => { if (t >= tstart - hmin) { times.push(t); push(sig, xv); } };
     record(0, x);
     ckt.stateRows = [...Array(ckt.nNodes).keys(), ...ckt.devices.filter(d => d.letter === "L").map(d => d.row)];
-    let t = 0, h = Math.min(tmax, (bpList[0] || tstop) / 10), afterBp = true, hist = [{t: 0, x}], bi = 0, rejected = 0, steps = 0;
+    const firstBp = Math.min(bpList[0] || tstop, nextDynamicBp(0));
+    let t = 0, h = Math.min(tmax, firstBp / 10), afterBp = true, hist = [{t: 0, x}], bi = 0, rejected = 0, steps = 0, swBisect = 0;
+    const hSwitchMin = Math.max(hmin * 100, tstep * 1e-3);
     const ctxBase = {mode: "tran", gmin: opt.gmin, gdiag: opt.gmin, srcScale: 1, step: tstep, stop: tstop};
     while (t < tstop - hmin) {
       while (bi < bpList.length && bpList[bi] <= t + hmin) bi++;
-      const nextBp = bpList[bi] ?? tstop;
+      const dynBp = nextDynamicBp(t);
+      const nextBp = Math.min(bpList[bi] ?? tstop, dynBp);
       let hit = false;
       if (t + h >= nextBp - hmin) { h = nextBp - t; hit = true; }
       else if (t + 2 * h > nextBp) h = (nextBp - t) / 2;
       const m = method === "be" || afterBp || hist.length < 2 ? "be" : "trap";
       const ctx = {...ctxBase, t: t + h, h, method: m}, xn = newton(ckt, x, ctx, opt.itl4);
       if (!xn) { rejected++; h /= 8; if (h < hmin) fail("Transient analysis failed at t = " + eng(t, "s") + ": the time step became too small."); continue; }
+      // Switch threshold crossing detection: refine step to exact crossing if a switch flipped across a coarse step.
+      if (ckt.switches?.length && !hit && h > hSwitchMin && swBisect < 4) {
+        let frac = 1;
+        for (const swDev of ckt.switches) {
+          const c0 = swDev.ctrlVal(x) - swDev.sw.th, c1 = swDev.ctrlVal(xn) - swDev.sw.th;
+          if ((c0 < -swDev.sw.span && c1 > swDev.sw.span) || (c0 > swDev.sw.span && c1 < -swDev.sw.span)) {
+            const f = Math.abs(c0) / (Math.abs(c0) + Math.abs(c1));
+            if (f > 0.05 && f < 0.95 && f < frac) frac = f;
+          }
+        }
+        if (frac < 1) { rejected++; swBisect++; h = Math.max(hSwitchMin, h * frac); continue; }
+      }
+      swBisect = 0;
       const order = m === "trap" ? 2 : 1, ratio = afterBp ? 0 : lteRatio(ckt, hist, t + h, xn, order);
       if (ratio > 1 && h > hmin * 10) { rejected++; h *= Math.max(0.2, 0.9 * Math.pow(ratio, -1 / (order + 1))); continue; }
       for (const d of ckt.devices) if (d.accept) d.accept(xn, ctx);
@@ -931,7 +1218,14 @@
       record(t, x);
       if (times.length > 500000) fail("Transient analysis would store more than 500 000 points; raise the step.");
       if (times.length * sig.length > sampleLimit) fail("Transient analysis would store more than " + sampleLimit.toLocaleString("en") + " samples; raise the step or simulate a smaller circuit.");
-      if (hit) { afterBp = true; hist = [{t, x}]; const gap = (bpList[bi + 1] ?? tstop) - t; h = Math.min(h, tmax, gap > 0 ? gap / 10 : tmax); continue; }
+      if (hit) {
+        afterBp = true; hist = [{t, x}];
+        while (bi < bpList.length && bpList[bi] <= t + hmin) bi++;
+        const nextAfter = Math.min(bpList[bi] ?? tstop, nextDynamicBp(t));
+        const gap = nextAfter - t;
+        h = Math.min(h, tmax, gap > 0 ? gap / 10 : tmax);
+        continue;
+      }
       hist.push({t, x}); if (hist.length > 4) hist.shift();
       afterBp = false;
       h = Math.min(tmax, h * Math.max(ratio > 0 ? Math.min(2, 0.9 * Math.pow(ratio, -1 / (order + 1))) : 2, 0.5));
@@ -1222,7 +1516,13 @@
     return ys[lo] + (ys[hi] - ys[lo]) * ((x - xs[lo]) / ((xs[hi] - xs[lo]) || 1));
   }
 
-  const api = {version: "1.1.0", VT, num, eng, parse, simulate, signal, mag, db, phase, at, solveReal, solveComplex, fourier, evaluateMeasures, expandStep, statsOf};
+  function integratePower(result, circuit, opts) {
+    const P = typeof require === "function" ? require("./power.js") : globalThis.WaffleSpicePower;
+    if (!P?.integratePower) fail("power.js is not loaded.");
+    return P.integratePower(result, circuit, opts);
+  }
+
+  const api = {version: "1.1.0", VT, num, eng, parse, simulate, integratePower, signal, mag, db, phase, at, solveReal, solveComplex, fourier, evaluateMeasures, expandStep, statsOf};
   if (typeof module === "object" && module && module.exports) module.exports = api;
   if (typeof globalThis === "object" && globalThis) globalThis.WaffleSpice = api;
 })();
