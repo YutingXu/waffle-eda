@@ -92,19 +92,13 @@ globalThis.WafflePartInspector = (() => {
     const canEdit = typeof ctx.edit === "function";
     // What each row shows of the part, for the next part a kept form serves (Properties in editor.js, showForm).
     const next = [];
-    // Immediately applied settings are switches. On a board they sit under "Show on board"; the names stay.
-    const shown = group("Show on board"), grouped = shown !== section && shown !== group();
-    const PA = globalThis.WafflePCBAppearance, docOf = () => ctx.doc || host?.doc?.();
-    const fieldShown = (p, field) => pcb && PA?.labelVisible ? PA.labelVisible(docOf(), p, field) : p[field === "ref" ? "showRef" : "showValue"] !== false;
-    const setFieldShown = (p, field, on) => {
-      if (pcb && PA?.setLabelVisible) PA.setLabelVisible(docOf(), p, field, on);
-      else { const prop = field === "ref" ? "showRef" : "showValue"; if (on) delete p[prop]; else p[prop] = false; }
-    };
-    const showRef = WaffleNavCommon.appendSwitchRow(grouped ? shown : section, grouped ? "Designator" : "Show designator", fieldShown(part, "ref"),
-      on => edit(p => setFieldShown(p, "ref", on)), "Show designator");
-    const showValue = WaffleNavCommon.appendSwitchRow(grouped ? shown : section, grouped ? "Comment" : "Show comment", fieldShown(part, "value"),
-      on => edit(p => setFieldShown(p, "value", on)), "Show comment");
-    next.push(() => { showRef.checked = fieldShown(part, "ref"); showValue.checked = fieldShown(part, "value"); });
+    // On a board the shown fields are switches under "Show on board"; a sheet lists its own (sch-object-inspector.js).
+    if (pcb) {
+      const shown = group("Show on board"), PA = globalThis.WafflePCBAppearance, docOf = () => ctx.doc || host?.doc?.();
+      const boxes = [["ref", "Designator", "Show designator"], ["value", "Comment", "Show comment"]].map(([field, caption, name]) =>
+        [field, WaffleNavCommon.appendSwitchRow(shown, caption, PA.labelVisible(docOf(), part, field), on => edit(p => PA.setLabelVisible(docOf(), p, field, on)), name)]);
+      next.push(() => { for (const [field, box] of boxes) box.checked = PA.labelVisible(docOf(), part, field); });
+    }
     // The library component: where it comes from, its lifecycle state and the way to change it.
     const S = globalThis.WaffleLibraryStore;
     const lifeStates = S?.LIFECYCLE_STATES || ["draft", "review", "released", "deprecated", "obsolete"];

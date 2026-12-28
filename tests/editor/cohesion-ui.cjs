@@ -90,7 +90,8 @@ async function run() {
     const alike = async (kind, ids) => {
       H.select([ids[0]]); H.flushChrome();
       await until(() => label("Locked"), kind + ": one");
-      const one = rows();
+      const one = rows(), said = [...inspector().querySelectorAll(".ui-prop-row :is(input,select,textarea)")].map(input => input.getAttribute("aria-label"));
+      assert.deepEqual(said.filter((name, k) => said.indexOf(name) !== k), [], kind + ": no property twice");
       H.select(ids); H.flushChrome();
       await until(() => label("Locked") && /· 2/.test(inspector().textContent), kind + ": two");
       const both = rows(), names = both.map(r => r.name).filter(name => name !== "Locked" && one.some(r => r.name === name));
