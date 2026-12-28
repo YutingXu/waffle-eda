@@ -7,12 +7,8 @@
 .bom-dialog .ui-sheet-grid th.pin {z-index:3}
 .bom-dialog .ui-sheet-grid th.drop-before {box-shadow:inset 2px 0 var(--focus)}
 .bom-dialog .ui-sheet-grid th.drop-after {box-shadow:inset -2px 0 var(--focus)}
-.work-dialog.bom-dialog .ui-sheet-sort {display:flex;align-items:center;gap:4px;min-height:calc(26px*var(--fs-scale));padding:4px 8px 4px 8px;color:var(--ink)}
-.bom-dialog .ui-sheet-grid th.num .ui-sheet-sort {justify-content:flex-end}
-.bom-dialog .ui-sheet-sort[data-dir]::after {content:attr(data-dir) attr(data-rank);flex:none}
-.bom-dialog .ui-sheet-sort.grouped::before {content:"";width:3px;height:11px;border-radius:var(--r-sm);background:var(--primary);flex:none}
+.bom-dialog .ui-sheet-sort.grouped::before {content:"";display:inline-block;width:3px;height:11px;margin-inline-end:var(--s-4);vertical-align:-1px;border-radius:var(--r-sm);background:var(--primary)}
 .bom-dialog .ui-sheet-grid td {height:max(23px + var(--d-row),var(--row-h-min));padding:2px 8px}
-.bom-dialog .ui-sheet-grid .num {text-align:right}
 .bom-dialog .ui-sheet-grid tbody tr:hover td {background:color-mix(in srgb,var(--selection) 30%,var(--paper))}
 .bom-dialog .ui-sheet-grid tbody tr.bom-part td {color:var(--muted)}
 .bom-dialog .ui-sheet-grid tbody tr.bom-part td.bom-lead {box-shadow:inset -2px 0 var(--line-strong)}

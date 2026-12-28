@@ -439,6 +439,9 @@ async function gridLayout(browser, url = appUrl, evidence) {
         const sheets = {bom:"packages/bom/bom.css", constraints:"packages/drc/constraints.css"};
         assert.deepEqual(links.filter(href => Object.values(sheets).includes(href)), order.map(feature => sheets[feature]));
         assert.ok(links.filter(href => href === "shell/ui/spreadsheet.css").length <= 1);
+        // One part, one look in every host: a dialog and a tool paint the same head, however it is opened.
+        const face = ({height, background, color, radius, padding, font}) => ({height, background, color, radius, padding, font});
+        for (const part of ["sort"]) assert.deepEqual(face(grids.constraints[part]), face(grids.bom[part]), mode + " " + part + " is the same in both grids");
         results[key] = grids;
       } finally { await page.close(); }
     }

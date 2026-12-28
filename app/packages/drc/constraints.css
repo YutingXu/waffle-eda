@@ -10,11 +10,7 @@
 .cm-tool .ui-sheet-grid thead tr.ui-sheet-filter-row th {top:calc(25px*var(--fs-scale));box-shadow:none}
 .cm-tool .ui-sheet-grid th.drop-before {box-shadow:inset 2px 0 var(--focus)}
 .cm-tool .ui-sheet-grid th.drop-after {box-shadow:inset -2px 0 var(--focus)}
-.cm-tool .ui-sheet-sort {display:block;white-space:nowrap;min-height:calc(25px*var(--fs-scale));padding:2px 8px 2px 8px}
-.cm-tool .ui-sheet-grid th.num .ui-sheet-sort {text-align:right}
-.cm-tool .ui-sheet-sort[data-dir]::after {content:" " attr(data-dir)}
 .cm-tool .ui-sheet-grid td {height:max(22px + var(--d-row),var(--row-h-min));padding:1px 8px}
-.cm-tool .ui-sheet-grid td.num {text-align:right}
 .cm-tool .ui-sheet-grid tbody tr:hover td {background:color-mix(in srgb,var(--selection) 28%,var(--paper))}
 .cm-tool .ui-sheet-grid tbody tr.sel td {background:color-mix(in srgb,var(--selection) 70%,var(--paper));color:var(--selection-ink)}
 .cm-tool .ui-sheet-grid tbody tr.sel td.cell-sel {background:color-mix(in srgb,var(--selection) 85%,var(--paper))}
