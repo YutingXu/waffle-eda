@@ -111,11 +111,15 @@ globalThis.WaffleLivePourClient = (() => {
     // it runs. One that could not be read is asked for again by the next check. known: each file's key and stamp.
     // read(known, give) returns the rows, or gives them one by one with the buffers to transfer; give is false once this worker is gone.
     let known = new Map(), reading = Promise.resolve(), linkEpoch = 0;
-    function dropLinks(key = "${") {
+    function dropLinks(keys = ["${"]) {
+      const list = keys == null ? ["${"] : Array.isArray(keys) ? keys : [keys];
+      if (!list.length) return;
       linkEpoch++;
-      if (key === "${") { for (const k of [...known.keys()]) if (k.startsWith("${")) known.delete(k); }
-      else known.delete(key);
-      if (worker) worker.postMessage({type:"models", rows:[{key, drop:true}]});
+      for (const key of list) {
+        if (key === "${") { for (const k of [...known.keys()]) if (k.startsWith("${")) known.delete(k); }
+        else known.delete(key);
+      }
+      if (worker) worker.postMessage({type:"models", rows:list.map(key => ({key, drop:true}))});
     }
     function learn(read, onlyRunning = false) {
       const next = async () => {

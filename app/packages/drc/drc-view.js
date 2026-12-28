@@ -471,10 +471,10 @@ globalThis.WaffleDRCView = (() => {
       else if (state.wantsStore) S()?.plan?.("drc-certs");
     }};
   function modelsChanged(e) {
-    const project = host?.project?.(), link = e?.detail?.link;
+    const project = host?.project?.(), links = e?.detail?.links;
     if (!project) return;
     for (const d of project.documents) checks.get(d)?.stopRead?.();
-    for (const session of sessions.values()) if (session.worker?.running()) session.worker.dropLinks(link);
+    for (const session of sessions.values()) if (session.worker?.running()) session.worker.dropLinks(links);
     for (const d of project.documents) {
       const s = checks.get(d);
       if (!s) continue;

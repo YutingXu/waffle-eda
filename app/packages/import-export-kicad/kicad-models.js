@@ -11,7 +11,7 @@ globalThis.WaffleKiCadModels = (() => {
   // PROJECT is the folder of a KiCad project. Two projects can have different files at one path, so each has its own.
   const KEY = "atrium.kicad-model-folders.v1", LIBRARY = /^(KICAD[0-9]*_3DMODEL_DIR|KISYS3DMOD)$/, VARIABLE = /^[A-Z_][A-Z0-9_]{0,63}$/, PROJECT = "KIPRJMOD", DEFAULT = "*", MAX_BYTES = 32 << 20;
   let mappings = {}, folders = 0, replaced = 0;
-  const seen = new Map();   // folder and path -> its link, its project and the stamp of the file last found there ("" for none)
+  const seen = new Map();   // folder and path -> its link, every alias link seen for it, its project and the stamp last found there ("" for none)
   const shared = globalThis.WaffleShared(KEY, {changed, text: () => JSON.stringify(mappings), read(text) {
     mappings = Object.fromEntries(Object.entries(JSON.parse(text || "{}")).filter(([key, folder]) =>
       (key === DEFAULT || key.startsWith(PROJECT + ":") || VARIABLE.test(key)) && folder?.name && (folder.kind === "native" || folder.kind === "directory")));
@@ -99,8 +99,9 @@ globalThis.WaffleKiCadModels = (() => {
     try { file = await openFile(root, key, ref.path); } catch (e) { why = e.message; } // silent: probe (thrown below, once the change is counted)
     const id = key + "/" + ref.path, stamp = file ? chosen + "/" + file.stamp : "", had = seen.get(id);
     if (chosen === folders) {
-      seen.set(id, {link, projectId, stamp});
-      if (had && had.stamp !== stamp) { replaced++; tell(had.link === link ? {link} : undefined); }
+      const links = new Set(had?.links).add(link);
+      seen.set(id, {link, links, projectId, stamp});
+      if (had && had.stamp !== stamp) { replaced++; tell({links: [...links]}); }
     }
     if (!file) throw lost(why);
     if (file.size > MAX_BYTES) throw Error("The KiCad 3D model " + link + " is larger than 32 MB.");

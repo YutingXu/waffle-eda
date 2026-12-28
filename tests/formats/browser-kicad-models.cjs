@@ -371,7 +371,106 @@ module.exports = async function kicadModels(browser) {
         "folder change during in-flight batch DRC retries and publishes the post-change violation instead of stale 0 violations");
     } finally { await fCtx.close(); }
 
+    // Cross-alias in-place replacement: two path-variable aliases resolving to the same file must both be dropped and updated
+    // under Online DRC + WaffleKiCadModels.look() and Batch DRC, while an unrelated linked model stays cached.
+    const aliasBoard = `(kicad_pcb (version 20241229) (generator "pcbnew") (general (thickness 1.6)) (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
+      (gr_rect (start 0 0) (end 100 40) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts") (uuid "00000000-0000-4000-8000-0000000000ad"))
+      ${print("U1", 15, model("${KICAD8_3DMODEL_DIR}/Own.3dshapes/body.step", 0))}
+      ${print("U3", 25, model("${KICAD8_3DMODEL_DIR}/Own.3dshapes/body.step", 0))}
+      ${print("U2", 55, model("${KISYS3DMOD}/Own.3dshapes/body.step", 0))}
+      ${print("U4", 80, model("${KIPRJMOD}/parts/lid.step", 0))})`;
+    const aCtx = await browser.newContext({viewport: {width: 1280, height: 900}}), aPage = await aCtx.newPage();
+    aPage.on("pageerror", e => errors.push(e.message));
+    aPage.setDefaultTimeout(30000);
+    try {
+      await aPage.goto("http://127.0.0.1:" + server.address().port + "/index.html");
+      await aPage.waitForFunction(() => globalThis.WaffleNavHost && globalThis.WaffleLazy);
+      const waitAliasSettled = () => aPage.waitForFunction(() => {
+        const d = WaffleNavHost.doc();
+        return !!d && !!globalThis.WaffleDRCBodiesLive && WaffleDRCView.status() === null && WaffleDRCView.unchecked() === null;
+      });
+      await aPage.evaluate(async ({board, small, lid}) => {
+        const root = await navigator.storage.getDirectory();
+        const putFile = async (folders, name, text) => {
+          let at = root; for (const f of folders) at = await at.getDirectoryHandle(f, {create: true});
+          const out = await (await at.getFileHandle(name, {create: true})).createWritable(); await out.write(text); await out.close();
+        };
+        await putFile(["alias-3d", "Own.3dshapes"], "body.step", small);
+        await putFile(["alias-proj", "parts"], "lid.step", lid);
+        globalThis.showDirectoryPicker = () => root.getDirectoryHandle(globalThis.folderToPick);
+        await WaffleLazy.need(["WaffleDRCView", "WaffleRules", "WaffleProjectRules", "WaffleKiCadModels"]);
+        WaffleDRCView.setEnabled(true);
+        await WaffleNavHost.openFiles([new File([board], "Alias.kicad_pcb")]);
+        const H = WaffleNavHost, d = H.project().documents.find(x => x.kind === "pcb");
+        H.selectDocument(d.id);
+        H.edit(() => {
+          const rules = structuredClone(WaffleRules.stored(d, H.project()));
+          rules.list = [
+            {id: "h", type: "componentHeight", name: "Height", comment: "", enabled: true, priority: 1, scope: {kind: "all"}, min: 0, max: 12},
+            {id: "cc", type: "componentClearance", name: "Bodies", comment: "", enabled: true, priority: 1, scope: {kind: "all"}, scope2: {kind: "all"}, gap: 0.5, vertical: 0.5}
+          ];
+          WaffleProjectRules.store(H.project(), d, rules);
+        }, "alias rules");
+        globalThis.folderToPick = "alias-3d"; await WaffleKiCadModels.choose("KICAD10_3DMODEL_DIR", H.project().id);
+        globalThis.folderToPick = "alias-proj"; await WaffleKiCadModels.choose("KIPRJMOD", H.project().id);
+      }, {board: aliasBoard, small: box(4), lid: box(4)});
+      await waitAliasSettled();
+      const aliasSnap = () => aPage.evaluate(() => {
+        const d = WaffleNavHost.doc();
+        return {
+          heights: WaffleDRCView.violations(d.id).filter(v => v.type === "componentHeight").map(v => v.title).sort(),
+          cc: WaffleChecks.violations({doc: d.id, source: "drc-net"}).filter(v => v.raw?.type === "componentClearance").length,
+          status: WaffleDRCView.status(),
+          unchecked: WaffleDRCView.unchecked()
+        };
+      });
+      assert.deepEqual(await aliasSnap(), {heights: [], cc: 0, status: null, unchecked: null}, "cross-alias initial settle");
+      await aPage.evaluate(async big => {
+        const root = await navigator.storage.getDirectory();
+        const at = await (await root.getDirectoryHandle("alias-3d")).getDirectoryHandle("Own.3dshapes");
+        const out = await (await at.getFileHandle("body.step")).createWritable(); await out.write(big); await out.close();
+        globalThis._aliasTrace = {dropped: [], sent: []};
+        globalThis._origPost = Worker.prototype.postMessage;
+        Worker.prototype.postMessage = function (msg, ...rest) {
+          if (msg?.type === "models" && Array.isArray(msg.rows)) {
+            for (const r of msg.rows) (r.drop ? globalThis._aliasTrace.dropped : globalThis._aliasTrace.sent).push(r.key);
+          }
+          return globalThis._origPost.call(this, msg, ...rest);
+        };
+        await WaffleKiCadModels.look();
+      }, box(15));
+      await waitAliasSettled();
+      const afterLook = await aPage.evaluate(() => ({
+        dropped: [...new Set(globalThis._aliasTrace.dropped)].sort(),
+        sent: [...new Set(globalThis._aliasTrace.sent)].sort()
+      }));
+      const bothAliases = ["${KICAD8_3DMODEL_DIR}/Own.3dshapes/body.step", "${KISYS3DMOD}/Own.3dshapes/body.step"];
+      assert.deepEqual(await aliasSnap(), {heights: ["U1", "U2", "U3"], cc: 1, status: null, unchecked: null},
+        "cross-alias in-place replace updates both aliases under Online DRC + look()");
+      assert.deepEqual(afterLook, {dropped: bothAliases, sent: bothAliases},
+        "cross-alias look() drops and reloads only the two aliases while keeping unrelated lid.step cached");
+      const afterBatch = await aPage.evaluate(async small => {
+        try {
+          globalThis._aliasTrace = {dropped: [], sent: []};
+          const root = await navigator.storage.getDirectory();
+          const at = await (await root.getDirectoryHandle("alias-3d")).getDirectoryHandle("Own.3dshapes");
+          const out = await (await at.getFileHandle("body.step")).createWritable(); await out.write(small); await out.close();
+          await WaffleDRCView.run();
+          const d = WaffleNavHost.doc();
+          return {
+            heights: WaffleDRCView.violations(d.id).filter(v => v.type === "componentHeight").map(v => v.title).sort(),
+            cc: WaffleChecks.violations({doc: d.id, source: "drc-net"}).filter(v => v.raw?.type === "componentClearance").length,
+            batchMeta: WaffleChecks.meta(d.id, "drc-net")?.batch,
+            dropped: [...new Set(globalThis._aliasTrace.dropped)].sort(),
+            sent: [...new Set(globalThis._aliasTrace.sent)].sort()
+          };
+        } finally { Worker.prototype.postMessage = globalThis._origPost; }
+      }, box(3));
+      assert.deepEqual(afterBatch, {heights: [], cc: 0, batchMeta: true, dropped: bothAliases, sent: bothAliases},
+        "cross-alias in-place replace during Batch DRC drops and reloads only the two aliases while keeping unrelated lid.step cached");
+    } finally { await aCtx.close(); }
+
     assert.deepEqual(errors, []);
-    console.log("PASS KiCad 3D models: stand-ins and the reason, the folders, the 3D view, online clearance/height, background tab, online-off, multi-model replacement, in-flight folder switch and the STEP file");
+    console.log("PASS KiCad 3D models: stand-ins and the reason, the folders, the 3D view, online clearance/height, background tab, online-off, multi-model replacement, in-flight folder switch, cross-alias replacement and the STEP file");
   } finally { await context.close(); server.closeAllConnections?.(); await new Promise(done => server.close(done)); }
 };
