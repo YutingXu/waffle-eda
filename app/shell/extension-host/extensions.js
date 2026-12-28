@@ -2893,10 +2893,10 @@ globalThis.WaffleExtensions = (() => {
     const side = el("div", null, "ui-manager-side"), main = el("div", null, "ui-manager-main"), split = el("div", null, "ui-split-manager");
     side.append(K.section("Extensions", {quiet: true}, list));
     split.append(side, main);
-    const output = K.codeBlock("", {wrap: true}), Shell = WaffleShell;
+    const output = K.codeBlock("", {wrap: true});
     output.classList.add("ext-output");
     // Enter on a tab or a row changes nothing more than it did before the builder: Close is not the Enter default.
-    const d = Shell.dialog({scope: "app", title: "Extensions", size: "large", height: 640, labelWidth: 96, className: "ext-manager",
+    const d = WaffleShell.dialog({scope: "app", title: "Extensions", size: "large", height: 640, labelWidth: 96, className: "ext-manager",
       tabs: {items: [["installed", "Installed"], ["project", "Project"], ["output", "Output"]], value: tab, onChange: value => { tab = value; render(); }},
       toolbar: [pause, "|", quiet("Stop all", () => { stopAll(); notice("All extensions and scripts were stopped."); render(); }), quiet("Browse…", openRegistry),
         quiet("New extension…", () => devUI("scaffold")), installMenu],
@@ -2911,7 +2911,7 @@ globalThis.WaffleExtensions = (() => {
       if (e.status === "blocked") out.push(["Trust and enable", run(() => trust(e.id)), true]);
       else out.push([e.enabled ? "Disable" : "Enable", run(() => setEnabled(e.id, !e.enabled)), !e.enabled]);
       if (e.enabled && e.status !== "blocked") out.push([e.status === "active" ? "Reload" : "Activate", run(() => (e.status === "active" ? reload(e.id) : activate(e.id, "manager")))]);
-      if (e.origin === "user") out.push(["Add to project", run(() => addToProject(e.id))], ["Uninstall", run(async () => { if (await Shell.confirm("The extension and its stored data are deleted. This cannot be undone.", {title: "Uninstall " + m.name + "?", confirmLabel: "Uninstall", scope: "app", danger: true})) { await uninstall(e.id); selected = null; } })]);
+      if (e.origin === "user") out.push(["Add to project", run(() => addToProject(e.id))], ["Uninstall", run(async () => { if (await host.confirm("The extension and its stored data are deleted. This cannot be undone.", {title: "Uninstall " + m.name + "?", confirmLabel: "Uninstall", scope: "app", danger: true})) { await uninstall(e.id); selected = null; } })]);
       if (e.origin === "dev") out.push(["Reload from folder", run(() => devUI("reload", e.id)), true], ["Console", run(() => devUI("console", e.id, {onOpen:() => d.close()}))],
         ["Unload", run(async () => { await unloadDev(e.id); selected = null; })]);
       return out;

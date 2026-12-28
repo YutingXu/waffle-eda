@@ -575,17 +575,22 @@ globalThis.WaffleLibraryPanelUI = (() => {
   // Settings → Library sources: the library files this browser knows, with their paths.
   function manageLibraries(ctx, done) {
     const K = WaffleUIKit, files = ui.el("div");
+    const onlyCopy = l => l.modified || !l.path; // no file holds what this browser has
     // After a change the focus stays in the list: on the row at `at`, or on Open library file… when none is left.
     function render(at) {
       const list = sourceStore.list();
       const rows = list.map(l => K.row({title: l.name + (l.modified ? " •" : ""), detail: l.path || "Not saved", meta: count(l.defs.length, "part"), actions: [
         ...(canReload(l) ? [K.button("Reload", {size: "sm", run: () => reloadLibraryFile(ctx, l).then(() => { render(list.indexOf(l)); done?.(); })})] : []), // native-library-reload-button
         K.button("Save…", {size: "sm", run: () => exportLibrary(ctx, l).then(() => render(list.indexOf(l)))}),
-        K.button("Remove", {size: "sm", run: () => writeSources(all => {
-          const i = all.findIndex(x => x.id === l.id);
-          if (!sameSource(all[i], l)) throw changedSource();
-          all.splice(i, 1); storeSources(all); render(i); done?.();
-        }).catch(e => ctx.info?.(e.message))})]}));
+        K.button(onlyCopy(l) ? "Remove…" : "Remove", {size: "sm", run: async () => {
+          if (onlyCopy(l) && !await WaffleShell.confirm((l.path ? "Its unsaved changes are" : "It is not saved in a file, so it is") + " deleted. This cannot be undone.",
+            {title: "Remove the library " + l.name + "?", scope: "app", confirmLabel: "Remove", danger: true})) return;
+          await writeSources(all => {
+            const i = all.findIndex(x => x.id === l.id);
+            if (!sameSource(all[i], l)) throw changedSource();
+            all.splice(i, 1); storeSources(all); render(i); done?.();
+          }).catch(e => ctx.info?.(e.message));
+        }})]}));
       files.replaceChildren(rows.length ? K.list(rows, {label: "Library files"}) : K.empty({text: "No library files yet. Open a .atrlib file, or use Save to library on a project component."}));
       if (at != null) queueMicrotask(() => (rows[Math.min(at, rows.length - 1)] || open).focus());
     }

@@ -39,6 +39,7 @@ globalThis.WaffleThemePicker = (() => {
     "themes.n_contrast_warnings": "{n} contrast warnings: Customise… shows them.", "themes.n_contrast_warnings_one": "{n} contrast warning: Customise… shows it.",
     "themes.import_failed_why": "Import failed: {why}", "themes.exported_file": "Exported {file}.", "themes.export_failed_why": "Export failed: {why}",
     "themes.what_use_the_theme_default": "{what}: use the theme default", "themes.removed_name": "Removed {name}.", "themes.remove_name": "Remove {name}",
+    "themes.remove_question": "Remove the theme {name}?",
     "themes.accent_on_panels_r": "Accent on panels {r}:1"});
   // Rendered text in these roots is matched against the catalogue, so a live language switch updates it.
   globalThis.WaffleI18n?.scope?.(".thq-dialog, .thg-page", ["themes", "prefs"]);
@@ -386,7 +387,12 @@ globalThis.WaffleThemePicker = (() => {
         card.append(input, thumb(x.id), name);
         if (x.description) card.title = x.description;
         if (x.source === "user") {
-          const del = button("×", () => { if (Lib().removeUser(x.id)) { forget(x.id); refresh(); status(t("themes.removed_name", {name: x.name})); } }, "ui-button ui-close thg-remove", t("themes.remove_name", {name: x.name}));
+          const del = button("×", async () => {
+            if (!await globalThis.WaffleShell.confirm(t("It is deleted from your themes. This cannot be undone."), {title: t("themes.remove_question", {name: x.name}), scope: "app", confirmLabel: t("Remove"), danger: true})) return;
+            if (!Lib().removeUser(x.id)) return;
+            forget(x.id); refresh(); status(t("themes.removed_name", {name: x.name}));
+            c.grid.querySelector("input:checked")?.focus({preventScroll: true});
+          }, "ui-button ui-close thg-remove", t("themes.remove_name", {name: x.name}));
           del.dataset.variant = "quiet"; del.dataset.fill = "overlay";
           del.setAttribute("aria-label", t("themes.remove_name", {name: x.name})); card.append(del);
         }

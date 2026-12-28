@@ -92,7 +92,24 @@ async function removals(browser) {
     await page.getByRole("button", {name:"Reset habits…", exact:true}).waitFor();
     await page.evaluate(() => WaffleRouteHabits.save(WaffleNavHost.project(), {...WaffleRouteHabits.empty(), corners:{"45":9}}));
     await asks("routing habits", () => page.getByRole("button", {name:"Reset habits…", exact:true}).click(), "Reset routing habits?", "Reset habits", habits);
+    await page.evaluate(async () => {
+      (await WaffleLazy.need("WaffleThemes")).saveUser({...WaffleThemes.get("dark").doc, name:"Mine"});
+      WafflePrefs.open("appearance");
+    });
+    await asks("a theme of the user's own", async () => { await page.locator(".thg-card", {hasText:"Mine"}).hover(); await page.locator(".thg-remove").click(); }, "Remove the theme Mine?", "Remove",
+      () => page.evaluate(() => WaffleThemes.list().filter(theme => theme.source === "user").length));
     await page.evaluate(() => WafflePrefs.close?.());
+    const clips = () => page.evaluate(() => WaffleClipHistory.list().length);
+    await page.evaluate(async () => {
+      await WaffleLazy.need("WaffleClipHistory");
+      const host = WaffleNavHost, parts = host.doc().items.filter(item => item.kind === "part");
+      for (const part of parts.slice(0, 2)) { host.select([part.id], part.id); host.act("copy"); await new Promise(done => setTimeout(done, 100)); }
+      WaffleClipHistory.pin(WaffleClipHistory.list()[0].id, true);
+      host.act("clipboard-panel");
+    });
+    await asks("the clipboard history", () => page.locator(".clip-clear").click(), "Clear the clipboard history?", "Clear", clips);
+    assert.equal(await clips(), 1, "a pinned clip stays");
+    await asks("a pinned clip", async () => { await page.locator(".clip-item").hover(); await page.locator(".clip-item .clip-delete").click(); }, /^Delete “.+”\?$/, "Delete", clips);
     await open("Private imported drafts recovery");
     const draft = page.locator(".foreign-import-draft").first();
     await asks("an imported draft", async () => { await draft.hover(); await draft.getByRole("button", {name:"Discard draft…", exact:true}).click(); },
@@ -105,7 +122,7 @@ module.exports = async browser => {
   await removals(browser);
   await changedOnDisk(browser, "Use disk version");
   for (const answer of ["Keep for later", "Don’t save"]) await closeImport(browser, answer);
-  console.log("PASS project prompts: Use disk version, Keep for later and Don’t save each do what they say; a snapshot, an imported draft and learned habits go only after a yes");
+  console.log("PASS project prompts: Use disk version, Keep for later and Don’t save each do what they say; a snapshot, an imported draft, learned habits, a theme and a kept clip go only after a yes");
 };
 
 if (require.main === module) require("../support/standalone-chromium.cjs")(

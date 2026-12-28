@@ -35,7 +35,8 @@ Fails when feature code adds an ad hoc control instead of using the library in a
             or the Library package opens one with its own ui.dialog, instead of opening it through
             WaffleShell.dialog (shell/ui/dialog.js, docs/ui-library.md › Dialogs).
   danger    a script paints a button red (variant "danger", or WaffleShell.confirm's danger:true) for something that can
-            be undone. DANGER_OK lists each file's red buttons with what they lose for good;
+            be undone. DANGER_OK lists each file's red buttons with what they lose for good.
+            It cannot see the reverse, a final removal that does not ask: that takes a reader (docs/ui-library.md › Buttons);
   system    a script opens the system's own box: confirm, alert or prompt of the window. Ask with WaffleShell.confirm,
             and for a name with K.nameRow or WaffleEditorFiles.promptValue;
   time      a script formats a date or time of its own. WaffleNavCommon.when writes both forms, short and full. TIME_OK
@@ -110,7 +111,9 @@ DANGER_OK = {
     "app/packages/collab-ui/collab-presence.js": ["the objects set aside in a session"],
     "app/packages/drawings/drawing-titleblock-ui.js": ["a saved drawing template"],
     "app/packages/fab-outputs/fab-profiles.js": ["a saved fab profile"],
-    "app/packages/library/library-panel-ui.js": ["unsaved changes to a library"],
+    "app/packages/bom/bom-optimiser.js": ["a supplier key"],
+    "app/packages/editor-tools/clip-history.js": ["a pinned clip", "the clipboard history"],
+    "app/packages/library/library-panel-ui.js": ["unsaved changes to a library", "a library no file holds"],
     "app/packages/macros/macros-ui.js": ["a macro of the workspace"],
     "app/packages/pcb-routing/route-habits.js": ["learned routing habits"],
     "app/packages/pcb-stackup/stackup-ui.js": ["unapplied layer stack changes"],
@@ -123,6 +126,8 @@ DANGER_OK = {
     "app/shell/prefs-theme-i18n/adaptive-prefs.js": ["timing data", "all learned data"],
     "app/shell/prefs-theme-i18n/prefs-controls.js": ["a page's settings"],
     "app/shell/prefs-theme-i18n/prefs-storage.js": ["every setting"],
+    "app/shell/prefs-theme-i18n/theme-picker.js": ["a theme of the user's own"],
+    "app/shell/project-io-staging/external-tools.js": ["an external tool's path and approved commands"],
     "app/shell/project-io-staging/folder-project-ui.js": ["a document whose file is gone"],
     "app/shell/project-io-staging/foreign-draft-ui.js": ["the only copy of an import"],
     "app/shell/project-io-staging/leave-project.js": ["an editor's unapplied changes"],

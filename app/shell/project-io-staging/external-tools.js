@@ -116,7 +116,12 @@ globalThis.WaffleExternalTools = (() => {
             const say = e => { row.append(api.el("small", "prf-help", e.message)); };
             const actions = api.el("div", "prf-inline-actions");
             actions.append(api.button("Choose\u2026", () => H().externalToolChoose({id: t.id, name: t.name}).then(paint, say), "prf-button"));
-            if (path) actions.append(api.button("Forget", () => H().externalToolForget(t.id).then(paint, say), "prf-button"));
+            if (path) actions.append(api.button("Forget…", async () => {
+              if (!await api.confirm("Its path and the commands you approved for it are deleted. This cannot be undone.", {title: "Forget " + t.name + "?", confirmLabel: "Forget", danger: true})) return;
+              const at = [...body.children].indexOf(row);
+              await H().externalToolForget(t.id).then(paint, say);
+              body.children[at]?.querySelector("button")?.focus();
+            }, "prf-button"));
             if (!path) for (const p of await candidates(t.id).catch(() => []))
               actions.append(api.button("Use " + p, () => H().externalToolChoose({id: t.id, name: t.name, path: p}).then(paint, say), "prf-button"));
             row.append(actions); body.append(row);
