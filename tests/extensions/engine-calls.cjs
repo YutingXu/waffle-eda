@@ -132,26 +132,28 @@ require("../support/async-suite.cjs")(async () => {
 
     // A copper refill that lands while the design is sent is no edit: what changed is sent again, and the answer is about
     // the copper as it is now. An edit refuses the call, and so does a design that never comes to rest.
-    const real = WaffleDesignCopy, refill = () => { editor.doc().name = "Refill " + ++refills; };
+    WaffleUndoStore.reset(); WaffleUndoStore.record(project);
+    const real = WaffleDesignCopy, refill = () => { editor.doc().name = "Refill " + ++refills; WaffleUndoStore.record(project); };
     const during = (change, always) => {   // once the board's name is sent
       let once = true;
-      globalThis.WaffleDesignCopy = {...real, *design(...given) {
-        const all = real.design(...given), at = project.documents.indexOf(editor.doc());
+      const wrap = gen => function* (...given) {
+        const all = gen.apply(real, given), at = project.documents.indexOf(editor.doc());
         for (let took, first = true;;) {
           const {done, value} = all.next(took);
           if (done) return;
           took = yield value;
-          if (first && +value.path?.[2] === at && (once || always)) { first = once = false; change(); }
+          if (first && (value.path ? +value.path[2] === at : true) && (once || always)) { first = once = false; change(); }
         }
-      }};
+      };
+      globalThis.WaffleDesignCopy = {...real, design: wrap(real.design), again: wrap(real.again)};
     };
     during(refill);
-    editor.edit(() => {});
+    editor.edit(() => { WaffleUndoStore.record(project); });
     const workers = page.started.length;
     assert.equal((await core.api.simulation.channel(net, {doc: board})).doc.name, "Refill 1", "the refill is in the copy");
     assert.equal((await core.api.simulation.channel(net, {doc: board})).doc.name, "Refill 1");
     assert.equal(page.started.length, workers + 1, "by the same worker, which is kept");
-    for (const [what, change, always] of [["an edit", () => editor.edit(() => {}), false], ["a refill without end", refill, true]]) {
+    for (const [what, change, always] of [["an edit", () => editor.edit(() => { WaffleUndoStore.record(project); }), false], ["a refill without end", refill, true]]) {
       during(change, always); editor.edit(() => {});
       await assert.rejects(core.api.erc(), /The design changed while preparing the request/, what);
     }
@@ -161,11 +163,14 @@ require("../support/async-suite.cjs")(async () => {
     await copy.ready(new AbortController().signal);
     await assert.rejects(copy.run("api.erc", {options: {}, files: ALL}).done, /while preparing the release/);
     copy.close(); globalThis.WaffleDesignCopy = real;
+    WaffleUndoStore.reset();
 
     // ---- turns
     const ask = tool => { const c = WaffleEngineCalls.run("erc", {options: {}, tool}); return {...c, done: c.done.then(() => ended.push(tool), error => error.message)}; }, ended = [];
     const many = Array.from({length: 40}, () => ask("greedy")), other = ask("other");
-    await other.done;
+    const otherOut = await other.done;
+    assert.equal(typeof otherOut, "number", "other extension is answered, not refused: " + otherOut);
+    assert.equal(ended.at(-1), "other", "other extension was answered");
     assert.ok(ended.length <= 3, "another extension has its turn after the call at work, not after all of them: " + ended);
     const refused = (await Promise.all(many.map(c => c.done))).filter(x => typeof x === "string");
     assert.equal(refused.length, 7, "one at work and 32 that wait"); assert.match(refused[0], /already has 32 calls waiting/);
@@ -297,6 +302,17 @@ require("../support/async-suite.cjs")(async () => {
       await assert.rejects(late.done, /The design changed while preparing the request/, method);
       const refilled = ask(method); await new Promise(setImmediate); refills++;
       assert.ok(await refilled.done, method + ": a refill");
+      if (method === "length") {
+        // A refill between two steps of a page read restarts the read and returns the new measurement.
+        const target = doc.items.find(i => i.kind === "track" && i.net === nets[0]), was = target.points[0][0];
+        const before = (await ask("length").done).find(r => r.net === nets[0]).length;
+        const duringRefill = ask("length");
+        await new Promise(setImmediate);
+        target.points[0][0] = was + (was >= target.points[1][0] ? 20 : -20); WaffleLength.invalidate(doc); refills++;
+        const after = (await duringRefill.done).find(r => r.net === nets[0]).length;
+        target.points[0][0] = was; WaffleLength.invalidate(doc); refills++;
+        assert.ok(after > before + 15, "length refill between steps restarted and returned new length: " + before + " -> " + after);
+      }
       drag = {before: {}};
       let given = false; const held = ask(method); held.done.then(() => { given = true; });
       await wait(150); assert.equal(given, false, method + ": a drag moves objects without an edit"); drag = null;
@@ -304,7 +320,46 @@ require("../support/async-suite.cjs")(async () => {
       const stopped = ask(method); await new Promise(setImmediate); stopped.cancel();
       await assert.rejects(stopped.done, {cancelled: true});
     }
+    // Page reads also take turns per extension and enforce the 32-waiting cap.
+    await wait(10);
+    {
+      const pageEnded = [], pageAsk = tool => { const c = WaffleEngineCalls.run("length", {document: board, options: {doc: board}, tool}); return {...c, done: c.done.then(() => pageEnded.push(tool), error => error.message)}; };
+      const greedy = Array.from({length: 40}, () => pageAsk("greedy")), other = pageAsk("other");
+      const otherOut = await other.done;
+      assert.equal(typeof otherOut, "number", "page read: other extension is answered: " + otherOut);
+      assert.ok(pageEnded.length <= 3, "page read: other gets its turn promptly: " + pageEnded);
+      const refused = (await Promise.all(greedy.map(c => c.done))).filter(x => typeof x === "string");
+      assert.equal(refused.length, 7, "page read: one at work and 32 waiting");
+      assert.match(refused[0], /already has 32 calls waiting/);
+    }
     delete performance.now; assert.equal(page.started.length, started, "no copy was sent");
+    // Caller-supplied revision/project/routingIndex cannot pollute WaffleLength's shared cache.
+    {
+      const target = doc.items.find(i => i.kind === "track" && i.net === nets[0]), was = target.points[0][0];
+      const baseLen = WaffleLength.netLength(doc, editor.defs(), nets[0], {revision: 999}).length;
+      WaffleLength.invalidate(doc);
+      await WaffleEngineCalls.run("length", {document: board, options: {nets: [], revision: 1001, project: {documents: [], library: []}, routingIndex: {board: 1}}, tool: "test"}).done;
+      target.points[0][0] = was + (was >= target.points[1][0] ? 10 : -10);
+      const afterLen = WaffleLength.netLength(doc, editor.defs(), nets[0], {revision: 1001}).length;
+      target.points[0][0] = was; WaffleLength.invalidate(doc);
+      assert.ok(afterLen > baseLen + 5, "api.length cannot poison WaffleLength cache with caller revision: " + baseLen + " -> " + afterLen);
+    }
+    // query.connectivity passes {project} so poured copper follows project-level rules even on an unattached project.
+    {
+      const p = WaffleParts.example(), b = p.documents.find(d => d.kind === "pcb"), defs = WaffleAPICalls.defsOf(p);
+      b.items = b.items.filter(i => !(["track", "via"].includes(i.kind) && i.net === "GND"));
+      Waffle.validate(p);
+      WaffleProjectRules.edit(p, set => {
+        const base = set.list.find(r => r.type === "clearance"); base.priority = 5;
+        set.list.push({...base, id: "mine", name: "Mine", priority: 1, scope: {kind: "query", value: "InNet('GND')"}, scope2: {kind: "all"}, gap: 0.6, objects: {}});
+      });
+      b.items.push(...["Top", "Bottom"].map((layer, k) => WafflePolygonPour.make(b.outline?.length ? b.outline : [[0, 0], [60, 0], [60, 40], [0, 40]], {net: "GND", layer, pourIndex: k})));
+      if (WafflePolygonPour.queryPending(b, {project: p})) await WafflePolygonPour.queryReady(b, {project: p});
+      WafflePolygonPour.apply(b, defs, {project: p});
+      const loose = JSON.parse(JSON.stringify(p)), lb = loose.documents.find(d => d.kind === "pcb");
+      const conn = WaffleAPICalls.compute("query.connectivity", {document: lb.id, options: {}}, {project: loose, defs: WaffleAPICalls.defsOf(loose)});
+      assert.equal(conn.airwires.filter(a => a.net === "GND").length, 0, "query.connectivity reads stored pours with project rules");
+    }
     // One large net is no single step.
     const net = {...doc, items: Array.from({length: 400}, (_, i) => ({id: "v" + i, kind: "via", net: "GND", x: i % 20, y: Math.floor(i / 20), diameter: 0.6, drill: 0.3, fromLayer: "Top", toLayer: "Bottom"}))};
     assert.ok([...WaffleLength.lengthSteps(net, editor.defs())].length > 50, "one net in steps");

@@ -96,6 +96,10 @@ require("../support/async-suite.cjs")(async () => {
   let jobs = [1, 2, 3].map(mark => direct("queue", {ms: 120, mark}));
   let row = await mostOf(jobs, () => { assert.deepEqual(begun, [1], "a job that waits has not begun: no bar yet"); jobs[1].cancel(); });
   assert.deepEqual(row, {most: 1, answers: [1, "Cancelled.", 3]}, "queue: the end of one that waits starts none");
+  // Queued calls of one extension run first in, first out (FIFO).
+  begun.length = 0;
+  row = await mostOf([1, 2, 3].map(mark => direct("queue", {ms: 40, mark})));
+  assert.deepEqual(begun, [1, 2, 3], "FIFO per extension");
   jobs = [direct("join", {ms: 150, mark: 1}), direct("join", {ms: 50, mark: 2})]; jobs[1].done.catch(() => {}); jobs[1].cancel();
   await wait(10);
   assert.equal(direct("join", {ms: 150, mark: 1}), jobs[0], "join: the run at work, though a newer one was cancelled");

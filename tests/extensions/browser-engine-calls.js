@@ -166,6 +166,26 @@ module.exports = async function engineCalls(browser) {
     await bar.getByRole("button", {name: "Cancel", exact: true}).click();
     assert.equal((await long).error, "Cancelled.");
     await bar.locator(".ui-progress-row").waitFor({state: "detached"});
+    // Two concurrent jobs with long labels fit cleanly at 1024, 1280 and 1440 px without pushing Cancel offscreen.
+    const pairPkg = {"waffle-extension.json": JSON.stringify({id: "test.bar2", name: "LongBar", version: "1.0.0", apiVersion: 1, main: "main.js", timeoutMs: 2000,
+      permissions: ["ui:command"], activationEvents: ["onCommand:test.bar2.go"], contributes: {commands: [{command: "test.bar2.go", title: "Go"}],
+        jobs: [0, 1].map(i => ({id: "m" + i, title: "Counting " + i, entry: "w.js", progress: true}))}}),
+      "main.js": `exports.activate = api => { api.commands.register("test.bar2.go", () => Promise.all([0, 1].map(i => api.jobs.run("m" + i).catch(() => 0)))); };`,
+      "w.js": `exports.run = async (_, {progress}) => { for (let i = 0; i < 90; i++) { progress({done: i, total: 90, label: "Counting tracks with a long long long long name " + i}); await new Promise(g => setTimeout(g, 100)); } return 1; };`};
+    const installing2 = page.evaluate(async files => { await WaffleExtensions.install(files); }, pairPkg);
+    await page.getByRole("dialog", {name: "Install LongBar?", exact: true}).getByRole("button", {name: "Install", exact: true}).click();
+    await installing2;
+    const both = page.evaluate(() => WaffleExtensions.execute("test.bar2.go").catch(() => 0));
+    await page.waitForFunction(() => document.querySelectorAll(".statusbar .ui-foot-job").length === 2);
+    for (const width of [1440, 1280, 1024]) {
+      await page.setViewportSize({width, height: 720});
+      const fit = await page.evaluate(() => ({wide: document.documentElement.scrollWidth - innerWidth, barWide: document.querySelector(".statusbar").scrollWidth - document.querySelector(".statusbar").clientWidth,
+        cancels: [...document.querySelectorAll(".statusbar button")].filter(b => b.textContent === "Cancel").map(b => b.getBoundingClientRect().right <= innerWidth)}));
+      assert.deepEqual(fit, {wide: 0, barWide: 0, cancels: [true, true]}, "two jobs fit at " + width + " px: " + JSON.stringify(fit));
+    }
+    while (await bar.getByRole("button", {name: "Cancel", exact: true}).count()) await bar.getByRole("button", {name: "Cancel", exact: true}).first().click();
+    await both;
+    await bar.locator(".ui-progress-row").waitFor({state: "detached"});
     assert.deepEqual(await open(), [], "after Cancel");
     assert.deepEqual(errors, []);
     console.log("PASS engine calls and declared jobs in the editor: " + Math.round(checked.ms) + " ms of rule check held the window for at most " + Math.round(checked.held) + " ms; Stop and Cancel end the work");
