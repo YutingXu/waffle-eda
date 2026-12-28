@@ -205,6 +205,8 @@ globalThis.WaffleDRCView = (() => {
       return kept;
     }));
     identities.set(d, {worker:checked.worker, mark:checked.mark, byNumber});
+    const T = globalThis.WaffleFindingTable;
+    if (T) T.compact(byNumber.values());
     return out;
   }
   // An online reply leaves out the findings of the reply the request named (have), which the editor

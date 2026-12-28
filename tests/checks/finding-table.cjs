@@ -119,5 +119,34 @@ roundTrip([{type: "width", title: "a ↔ b ↔ c", actual: -0, required: NaN, li
   assert.equal(Object.hasOwn(lazy[10], "layer"), false, "deleted property stays deleted on mutated lazy row");
   assert.equal(lazy[11].waived, undefined, "mutating one lazy row does not affect sibling rows");
   assert.equal(lazy[11].layer, "Top", "sibling lazy row keeps original fields");
+  // Blocker 5: POINT/SAME_POINT identity & mutation parity, __proto__, Object.create(f), freeze/seal/preventExtensions, compact/detach, plain.
+  const ptA = lazy[2].at, ptB = lazy[2].otherAt;
+  assert.strictEqual(ptA, lazy[2].at, "repeated .at read returns identical array reference");
+  assert.strictEqual(ptA, ptB, "SAME_POINT shares identical array reference between .at and .otherAt");
+  lazy[2].at[0] = 999;
+  assert.equal(lazy[2].at[0], 999, "in-place point mutation persists on lazy row");
+  assert.equal(lazy[2].otherAt[0], 999, "in-place point mutation reflects on SAME_POINT alias");
+  assert.strictEqual(lazy[3].__proto__, Object.prototype, "unmaterialized lazy row __proto__ is Object.prototype");
+  const child = Object.create(lazy[4]);
+  child.foo = 123;
+  assert.equal(child.foo, 123, "write on Object.create(lazy) writes to child");
+  assert.equal(lazy[4].foo, undefined, "write on Object.create(lazy) does not mutate prototype finding");
+  Object.preventExtensions(lazy[6]);
+  assert.deepStrictEqual(Object.keys(lazy[6]), Object.keys(many[6]), "Object.preventExtensions keeps Object.keys valid");
+  Object.seal(lazy[7]);
+  lazy[7].layer = "Bottom";
+  assert.equal(lazy[7].layer, "Bottom", "Object.seal allows modifying existing fields");
+  Object.freeze(lazy[8]);
+  assert.deepStrictEqual(Object.keys(lazy[8]), Object.keys(many[8]), "Object.freeze keeps Object.keys valid");
+  assert.throws(() => { "use strict"; lazy[8].layer = "X"; }, TypeError, "Object.freeze rejects mutation");
+  // Sparse survivor compaction detaches old table while keeping exact === identity.
+  const tBig = T.of(many), listBig = T.list(tBig), survivor = listBig[0];
+  assert.equal(T.compact([survivor]), 1, "compact detaches sparse survivor from large table");
+  assert.strictEqual(survivor, listBig[0], "detach preserves exact === identity");
+  assert.equal(survivor.title, many[0].title, "detached survivor still reads fields");
+  assert.equal(T.compact([survivor]), 0, "already-detached survivor is a no-op");
+  const cloned = structuredClone(T.plain(lazy[2]));
+  assert.equal(cloned.at[0], 999, "plain() produces structuredClone-able object with mutated point");
+  assert.deepStrictEqual(structuredClone(T.plain(lazy[9])), many[9], "plain() on unmaterialized row clones cleanly");
 }
 console.log("ok - findings read back from their tables equal, with the same Problems rows: " + JSON.stringify(out));

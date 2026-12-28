@@ -79,12 +79,13 @@ globalThis.WaffleJournal = (() => {
   // ---- chunked LZ4 shadow value bank for large JSON-string lists (>= 256 items) ----------------------
   const BLOCK_SHIFT = 7, BLOCK_SIZE = 1 << BLOCK_SHIFT, BLOCK_MASK = BLOCK_SIZE - 1, COMPACT_MIN = 256;
   const lz4Hash = new Int32Array(4096);
+  const lz4Extra = len => len >= 15 ? ((len - 15) / 255 | 0) + 1 : 0;
   function lz4Compress(src) {
     const n = src.length;
     if (n < 32) return null;
     lz4Hash.fill(-1);
     const maxOut = n - (n >> 3);
-    const out = new Uint8Array(maxOut + 16);
+    const out = new Uint8Array(maxOut);
     let ip = 0, anchor = 0, op = 0;
     const limit = n - 12, mflimit = n - 5;
     while (ip < limit) {
@@ -103,7 +104,7 @@ globalThis.WaffleJournal = (() => {
       if (next > limit) break;
       while (ip > anchor && ref > 0 && src[ip - 1] === src[ref - 1]) { ip--; ref--; }
       const litLen = ip - anchor;
-      if (op + litLen + 8 >= maxOut) return null;
+      if (op + 1 + lz4Extra(litLen) + litLen + 2 >= maxOut) return null;
       const tokPos = op++;
       if (litLen >= 15) {
         out[tokPos] = 0xf0;
@@ -120,6 +121,7 @@ globalThis.WaffleJournal = (() => {
       while (ip < mflimit && src[ip] === src[ref]) { ip++; ref++; }
       const mLen = ip - mStart;
       if (mLen >= 15) {
+        if (op + lz4Extra(mLen) >= maxOut) return null;
         out[tokPos] |= 15;
         let rem = mLen - 15;
         while (rem >= 255) { out[op++] = 255; rem -= 255; }
@@ -128,7 +130,7 @@ globalThis.WaffleJournal = (() => {
       anchor = ip;
     }
     const lastLit = n - anchor;
-    if (op + lastLit + 4 >= maxOut) return null;
+    if (op + 1 + lz4Extra(lastLit) + lastLit >= maxOut) return null;
     if (lastLit >= 15) {
       out[op++] = 0xf0;
       let rem = lastLit - 15;
@@ -267,6 +269,47 @@ globalThis.WaffleJournal = (() => {
       }
       flush();
       this.ov = nextOv;
+      this.reclaimBlocks();
+    }
+    reclaimBlocks() {
+      const nb = this.blocks.length;
+      if (nb < 4) return;
+      const slots = this.slots, used = new Uint16Array(nb);
+      let liveInBlocks = 0;
+      for (let i = 0; i < slots.length; i++) if (slots[i] >= 0) { used[slots[i] >>> BLOCK_SHIFT]++; liveInBlocks++; }
+      let dead = 0;
+      for (let b = 0; b < nb; b++) if (used[b] === 0) dead++;
+      if (!dead && liveInBlocks >= ((nb * BLOCK_SIZE) >> 1)) return;
+      const nextBlocks = [], remap = new Int32Array(nb).fill(-1);
+      let nextBytes = 0;
+      for (let b = 0; b < nb; b++) {
+        if (used[b] === 0) continue;
+        if (used[b] < (BLOCK_SIZE >> 1)) { remap[b] = -2; continue; }
+        remap[b] = nextBlocks.length;
+        nextBlocks.push(this.blocks[b]);
+        nextBytes += this.blocks[b].buf.byteLength;
+      }
+      let buf = [], bufIdx = [];
+      const flush = () => {
+        if (!buf.length) return;
+        const b = nextBlocks.length, blk = packStringBlock(buf, true);
+        nextBlocks.push(blk); nextBytes += blk.buf.byteLength;
+        for (let k = 0; k < bufIdx.length; k++) slots[bufIdx[k]] = (b << BLOCK_SHIFT) | k;
+        buf = []; bufIdx = [];
+      };
+      for (let i = 0; i < slots.length; i++) {
+        const s = slots[i];
+        if (s < 0) continue;
+        const b = s >>> BLOCK_SHIFT, r = remap[b];
+        if (r >= 0) slots[i] = (r << BLOCK_SHIFT) | (s & BLOCK_MASK);
+        else {
+          buf.push(this.readBlock(b)[s & BLOCK_MASK]); bufIdx.push(i);
+          if (buf.length === BLOCK_SIZE) flush();
+        }
+      }
+      flush();
+      this.blocks = nextBlocks; this.blockBytes = nextBytes; this.uncompressedFrom = 0;
+      this.cIdx.fill(-1); this.cVal.fill(null);
     }
     set(i, val) {
       const s = this.slots[i], sz = size(val);
@@ -292,11 +335,19 @@ globalThis.WaffleJournal = (() => {
           next[j] = this.putOv(val); nextSz[j] = sz; lb += sz;
           continue;
         }
-        while (r < removed.length && removed[r][0] === i) { r++; i++; }
+        while (r < removed.length && removed[r][0] === i) {
+          if (old[i] < 0) this.ov[~old[i]] = null;
+          r++; i++;
+        }
         next[j] = old[i]; nextSz[j] = oldSz[i]; lb += oldSz[i]; i++;
+      }
+      while (r < removed.length && removed[r][0] === i) {
+        if (old[i] < 0) this.ov[~old[i]] = null;
+        r++; i++;
       }
       this.slots = next; this.elemSizes = nextSz; this.logicalBytes = lb;
       if (this.ov.length >= 2048) this.compactOv();
+      else if (removed.length && this.blocks.length >= 4 && total < ((this.blocks.length * BLOCK_SIZE) >> 1)) this.reclaimBlocks();
     }
     compressIdle(deadline) {
       const blocks = this.blocks;
@@ -326,6 +377,18 @@ globalThis.WaffleJournal = (() => {
   const valSet = (n, i, v) => { if (n.vb) n.vb.set(i, v); else n.vals[i] = v; };
   const valEdit = (n, rem, ins, applyEdit) => { if (n.vb) n.vb.edit(rem, ins); else applyEdit(n.vals, rem, ins, 2); };
   const valSlice = n => n.vb ? n.vb.slice() : n.vals.slice();
+  function nodeValuesSome(n, fn) {
+    if (!n) return false;
+    if (n.vb) {
+      const vb = n.vb, len = vb.slots.length;
+      for (let i = 0; i < len; i++) if (fn(vb.get(i), i)) return true;
+      return false;
+    }
+    if (Array.isArray(n.vals)) {
+      for (let i = 0; i < n.vals.length; i++) if (fn(n.vals[i], i)) return true;
+    }
+    return false;
+  }
   const libraryListeners = new Set();
   let instanceSeq = 0;
   // The change journal of one project. host, what its owner is told (each optional):
@@ -1529,18 +1592,22 @@ globalThis.WaffleJournal = (() => {
         if (!hasOwn.call(o, k)) continue;
         if (n >= keys.length || keys[n++] !== k) { same = false; break; }
       }
-      if (!same || n !== keys.length) for (const k of Object.keys(o)) delete o[k];
+      if (!same || n !== keys.length) {
+        if (hasOwn.call(o, "points")) o.points = null;
+        for (const k of Object.keys(o)) delete o[k];
+      }
       for (let i = 0; i < keys.length; i++) { const k = keys[i]; o[k] = v[k]; }
       liveTables.delete(o);
       return;
     }
     const h = text.sh ? heldOf(v) : null, c = h && P().copperOf(v);
     const keys = Object.keys(v), put = k => text.sh ? setField(o, k, h?.[k] ? c : v[k]) : o[k] = v[k];
-    for (const k of Object.keys(o)) if (!(k in v)) delete o[k];
+    for (const k of Object.keys(o)) if (!(k in v)) { if (k === "points") o.points = null; delete o[k]; }
     for (const k of keys) put(k);
     if(text.table)liveTables.set(o,{state:o.widget.state,value:text});else liveTables.delete(o);
     const now = Object.keys(o);
     if (now.length === keys.length && now.every((k, i) => k === keys[i])) return;
+    if (hasOwn.call(o, "points")) o.points = null;
     for (const k of now) delete o[k];
     for (const k of keys) put(k);
   }
@@ -2808,6 +2875,7 @@ globalThis.WaffleJournal = (() => {
     create,
     use(journal) { active = journal; globalThis.WaffleJournal = facade; },
     currentInstance: () => active,
+    nodeValuesSome,
     onLibraryChange(f) { libraryListeners.add(f); return () => libraryListeners.delete(f); }
   };
   for (const k of Object.keys(active)) facade[k] = (a, b, c, d, e) => active[k](a, b, c, d, e);

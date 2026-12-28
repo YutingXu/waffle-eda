@@ -365,5 +365,33 @@ function cost(wanted) {
   assert.deepEqual(list[0].points[3], [99, 100], "repacked mutated points read back identically");
   list[0].points = null;
   assert.equal(list[0].points, null, "setting points to null works cleanly");
+  // Blocker 1: delete item.points + reassign must disarm stale pool/live slots so readPoints & repack never corrupt.
+  const delList = [
+    {id: "d0", kind: "track", points: [[1, 2], [3, 4]]},
+    {id: "d1", kind: "track", points: [[5, 6], [7, 8]]},
+  ];
+  P.packPoints(delList, {fresh: true, minPoints: 1});
+  assert.equal(P.isPointsPacked(delList[0]), true);
+  delete delList[0].points;
+  delList[0].points = [[99, 100]];
+  assert.equal(P.isPointsPacked(delList[0]), false, "deleted accessor disarms packed state");
+  assert.equal(P.pointCount(delList[0]), 1, "pointCount reads reassigned plain points");
+  assert.equal(P.readPoints(delList[0], new Float64Array(4)), -1, "readPoints refuses stale pool after delete");
+  // Unpacked before delete -> stale PTS_LIVE must not be repacked.
+  void delList[1].points;
+  assert.equal(P.isPointsPacked(delList[1]), false);
+  delete delList[1].points;
+  delList[1].points = [[77, 88]];
+  assert.deepEqual(P.packPoints(delList, {minPoints: 1}), {packed: 0, points: 0}, "repack skips deleted-accessor items");
+  assert.deepEqual(delList[1].points, [[77, 88]], "reassigned points stay intact after repack");
+  // Polish 3: Object.create(Object.freeze(packedItem)) must not throw on read or write.
+  const frz = [{id: "f0", kind: "track", points: [[1, 2], [3, 4]]}];
+  P.packPoints(frz, {fresh: true, minPoints: 1});
+  Object.freeze(frz[0]);
+  const child = Object.create(frz[0]);
+  assert.deepEqual(child.points, [[1, 2], [3, 4]], "prototype-delegating read on frozen packed item works");
+  child.points = [[9, 10]];
+  assert.deepEqual(child.points, [[9, 10]], "write on child shadows points without throwing on frozen prototype");
+  assert.deepEqual(frz[0].points, [[1, 2], [3, 4]], "frozen prototype points stay unchanged");
 }
 require("../support/async-suite.cjs")(async () => { for (const many of [1, undefined, 1e9]) await releasedLater(many); await memory(); console.log("packed board: passed"); });

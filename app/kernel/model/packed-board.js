@@ -348,20 +348,42 @@ globalThis.WafflePackedBoard = (() => {
     return out;
   }
   function getPackedPoints() {
+    if (!Object.hasOwn(this, PTS_POOL)) {
+      if (this[PTS_POOL] === null) return this[PTS_LIVE];
+      return unpackItemPoints(this);
+    }
     if (this[PTS_POOL] === null) return this[PTS_LIVE];
     const out = unpackItemPoints(this);
-    if (Object.isExtensible(this) || !Object.isFrozen(this)) {
+    const pd = Object.getOwnPropertyDescriptor(this, PTS_POOL), ld = Object.getOwnPropertyDescriptor(this, PTS_LIVE);
+    if (pd?.writable && ld?.writable) {
       this[PTS_LIVE] = out;
       this[PTS_POOL] = null;
     }
     return out;
   }
   function setPackedPoints(v) {
+    if (!Object.hasOwn(this, PTS_POOL)) {
+      Object.defineProperty(this, "points", {value: v, writable: true, enumerable: true, configurable: true});
+      return;
+    }
     this[PTS_POOL] = null;
     this[PTS_LIVE] = v;
   }
   const PACKED_POINTS_DESC = {get: getPackedPoints, set: setPackedPoints, enumerable: true, configurable: true};
-  function isPointsPacked(row) { return !!row && typeof row === "object" && row[PTS_POOL] != null; }
+  function disarmPoints(row) {
+    if (!row || typeof row !== "object" || !Object.hasOwn(row, PTS_POOL)) return;
+    const pd = Object.getOwnPropertyDescriptor(row, PTS_POOL), ld = Object.getOwnPropertyDescriptor(row, PTS_LIVE);
+    if (pd?.writable) row[PTS_POOL] = null;
+    if (ld?.writable) row[PTS_LIVE] = null;
+  }
+  function hasPackedPoints(row) {
+    if (!row || typeof row !== "object" || !Object.hasOwn(row, PTS_POOL)) return false;
+    const d = Object.getOwnPropertyDescriptor(row, "points");
+    if (d && d.get === getPackedPoints) return true;
+    disarmPoints(row);
+    return false;
+  }
+  function isPointsPacked(row) { return hasPackedPoints(row) && row[PTS_POOL] != null; }
   function fillPool(cand, candWide, exactPts, widePts, getPts) {
     const n = cand.length;
     const pool = {
@@ -443,8 +465,10 @@ globalThis.WafflePackedBoard = (() => {
       if (!Array.isArray(items) || !items.length) continue;
       for (let i = 0; i < items.length; i++) {
         const item = items[i];
-        if (!item || typeof item !== "object" || item[PTS_POOL] !== null) continue;
-        if (!Object.isExtensible(item)) continue;
+        if (!hasPackedPoints(item) || item[PTS_POOL] !== null) continue;
+        if (!Object.getOwnPropertyDescriptor(item, PTS_POOL)?.writable ||
+            !Object.getOwnPropertyDescriptor(item, PTS_SLOT)?.writable ||
+            !Object.getOwnPropertyDescriptor(item, PTS_LIVE)?.writable) continue;
         const pts = item[PTS_LIVE];
         if (!isPath(pts) || !pts.length) continue;
         const wide = pointsAreWide(pts);
@@ -467,15 +491,14 @@ globalThis.WafflePackedBoard = (() => {
   const pathOf = row => Row.is(row) ? Row.table(row).at[places.get("points")] : undefined;
   function pointCount(row) {
     if (!row || typeof row !== "object") return 0;
-    const pool = row[PTS_POOL];
-    if (pool) return pool.count[row[PTS_SLOT]];
+    if (hasPackedPoints(row) && row[PTS_POOL] != null) return row[PTS_POOL].count[row[PTS_SLOT]];
     const c = pathOf(row);
     return c?.type === POINTS ? c.count[Row.slot(row)] : Array.isArray(row.points) ? row.points.length : 0;
   }
   function readPoints(row, out) {
     if (!row || typeof row !== "object") return -1;
-    const pool = row[PTS_POOL];
-    if (pool) {
+    if (hasPackedPoints(row) && row[PTS_POOL] != null) {
+      const pool = row[PTS_POOL];
       const slot = row[PTS_SLOT], start = pool.start[slot], len = pool.count[slot];
       if (pool.isWide[slot]) {
         const w = pool.wide;
@@ -502,6 +525,6 @@ globalThis.WafflePackedBoard = (() => {
     for (const row of items) if ((Row.is(row) ? Row.kind(row, place) : row.kind) === kind) out.push(row);
     return out;
   }
-  return {make, is: Row.is, has, plain, pointCount, readPoints, ofKind, packPoints, isPointsPacked};
+  return {make, is: Row.is, has, plain, pointCount, readPoints, ofKind, packPoints, isPointsPacked, disarmPoints};
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WafflePackedBoard;

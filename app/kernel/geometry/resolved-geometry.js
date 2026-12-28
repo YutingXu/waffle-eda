@@ -263,7 +263,8 @@ globalThis.WaffleResolvedGeometry = (() => {
       else if (row.geometry.extentOwner) {
         const owner = row.geometry.extentOwner;
         owner.extents ??= new ExtentTable(owner.initCap);
-        row.ext = owner.extents.put(row.ext, result.bounds, result.layers);
+        const s = owner.extents.put(row.ext, result.bounds, result.layers);
+        if (s >= 0) row.ext = s; else { row.ext = -1; row.extent = extentOf(result); }
       } else row.extent = extentOf(result);
     }
     return result;
@@ -274,23 +275,27 @@ globalThis.WaffleResolvedGeometry = (() => {
     if (row.ext >= 0) return row.geometry.extentOwner.extents.get(row.ext);
     return row.extent || resolved(row);
   }
-  // Layer lists are few and shared by many rows: one frozen copy of each, indexed by Uint16 id.
-  const layerListById = [Object.freeze([])], layerListIds = new Map([["", 0]]);
-  function layerListId(layers) {
-    const key = layers.join("\u0001");
-    let id = layerListIds.get(key);
-    if (id === undefined) {
-      if (layerListById.length >= 65535) return 0;
-      layerListIds.set(key, id = layerListById.length); layerListById.push(Object.freeze(layers.slice()));
-    }
-    return id;
-  }
-  const extentOf = ({bounds, layers}) => ({bounds, layers: layerListById[layerListId(layers)]});
-  // Flat typed columns for read-once row extents (bounds + interned layer list id).
+  const extentOf = ({bounds, layers}) => ({bounds, layers: Object.freeze(layers.slice())});
+  // Flat typed columns for read-once row extents (bounds + per-table interned layer list id + free-list).
   class ExtentTable {
-    constructor(cap = 16) { this.bounds = new Float64Array(cap * 4); this.layers = new Uint16Array(cap); this.end = 0; }
+    constructor(cap = 16) {
+      this.bounds = new Float64Array(cap * 4); this.layers = new Uint16Array(cap); this.end = 0; this.free = [];
+      this.layerListById = [Object.freeze([])]; this.layerListIds = new Map([["", 0]]);
+    }
+    layerListId(layers) {
+      const key = layers.join("\u0001");
+      let id = this.layerListIds.get(key);
+      if (id === undefined) {
+        if (this.layerListById.length >= 65535) return -1;
+        this.layerListIds.set(key, id = this.layerListById.length); this.layerListById.push(Object.freeze(layers.slice()));
+      }
+      return id;
+    }
+    release(slot) { if (slot >= 0) { this.layers[slot] = 0; this.bounds[slot * 4] = NaN; this.free.push(slot); } }
     put(slot, bounds, layers) {
-      const s = slot >= 0 ? slot : this.end++;
+      const lid = this.layerListId(layers);
+      if (lid < 0) { this.release(slot); return -1; }
+      const s = slot >= 0 ? slot : this.free.length ? this.free.pop() : this.end++;
       if (s >= this.layers.length) {
         const cap = this.layers.length + (this.layers.length >> 1) + 16;
         const nb = new Float64Array(cap * 4); nb.set(this.bounds); this.bounds = nb;
@@ -299,15 +304,16 @@ globalThis.WaffleResolvedGeometry = (() => {
       const p = s * 4;
       if (bounds) { this.bounds[p] = bounds[0]; this.bounds[p + 1] = bounds[1]; this.bounds[p + 2] = bounds[2]; this.bounds[p + 3] = bounds[3]; }
       else this.bounds[p] = NaN;
-      this.layers[s] = layerListId(layers);
+      this.layers[s] = lid;
       return s;
     }
     get(slot) {
       const p = slot * 4, b0 = this.bounds[p];
-      return {bounds: Number.isNaN(b0) ? null : Object.freeze([b0, this.bounds[p + 1], this.bounds[p + 2], this.bounds[p + 3]]), layers: layerListById[this.layers[slot]]};
+      return {bounds: Number.isNaN(b0) ? null : Object.freeze([b0, this.bounds[p + 1], this.bounds[p + 2], this.bounds[p + 3]]), layers: this.layerListById[this.layers[slot]]};
     }
     intersects(slot, q) { const p = slot * 4, b0 = this.bounds[p]; return Number.isNaN(b0) || (b0 <= q[2] && this.bounds[p + 2] >= q[0] && this.bounds[p + 1] <= q[3] && this.bounds[p + 3] >= q[1]); }
   }
+  function releaseRow(row) { if (row && row.ext >= 0) { row.geometry.extentOwner?.extents?.release(row.ext); row.ext = -1; } }
 
   function defaultsOf(values = {}) {
     return Object.freeze(Object.fromEntries(filmFields.filter(k => values[k] !== undefined).map(k => [k, values[k]])));
@@ -805,6 +811,20 @@ globalThis.WaffleResolvedGeometry = (() => {
       cold(binding, plan);
       return null;
     }
+    // Editor bindings keep live library definitions instead of deep-cloning every definition up front.
+    // If a definition changed while any affected row (byDefinition, shown, or retained history) was never
+    // resolved, fall back to cold so no stale before-extent reads the mutated live definition.
+    if (definitionChanges?.size) {
+      const unresolved = r => r && !r.result && r.ext < 0 && !r.extent;
+      let unsafe = false;
+      for (const group of binding.groups.values()) {
+        for (const id of definitionChanges) for (const itemId of group.byDefinition.get(id) || []) if (unresolved(group.rows.get(itemId))) { unsafe = true; break; }
+        if (!unsafe) for (const itemId of group.shown?.dependents([], true).keys() || []) if (unresolved(group.rows.get(itemId))) { unsafe = true; break; }
+        if (unsafe) break;
+      }
+      if (!unsafe) for (const entry of binding.history) for (const {before, after} of entry.owners.values()) if (unresolved(before) || unresolved(after)) { unsafe = true; break; }
+      if (unsafe) { cold(binding, plan); return null; }
+    }
     const broadChange = plan !== binding.activePlan || [...next.versions].some(([doc, v]) => geometryRebuilds(previous.versions.get(doc), v));
     if (broadChange) {
       const old = binding.groups;
@@ -828,7 +848,7 @@ globalThis.WaffleResolvedGeometry = (() => {
         const a = rows.get(id)?.item, b = delta.change.items.get(id);
         return ["kind", "layer", "fromLayer", "toLayer", "def"].some(key => a?.[key] !== b?.[key]) && !sameLayers(group, a, b, delta.append);
       }) || delta.reorder && (!placed || [...placed.keys()].some(item => !sameLayers(group, item, null, []))));
-      const mayChangeLayers = objectsMay && !firstsStand(group, doc, delta, old?.seq, v?.seq) || copperVersion(v) !== copperVersion(old) || definitionChanges?.size && [...definitionChanges].some(id => group.byDefinition.has(id));
+      const mayChangeLayers = objectsMay && (!!definitionChanges?.size || !firstsStand(group, doc, delta, old?.seq, v?.seq)) || copperVersion(v) !== copperVersion(old) || definitionChanges?.size && [...definitionChanges].some(id => group.byDefinition.has(id));
       if (mayChangeLayers && JSON.stringify(material().layers(input.doc, binding.project)) !== JSON.stringify(group.geometry.layers)) {
         const old = binding.groups;
         cold(binding, plan);
@@ -855,13 +875,6 @@ globalThis.WaffleResolvedGeometry = (() => {
         group.board = nextBoard;
       }
       if (definitionChanges?.size) {
-        // Editor bindings keep live library definitions instead of deep-cloning every definition up front.
-        // If a changed definition's part was never resolved (neither result nor compact extent recorded),
-        // fall back to a cold rebuild so no stale history entry reads the mutated live definition.
-        for (const id of definitionChanges) for (const itemId of group.byDefinition.get(id) || []) {
-          const before = rows.get(itemId);
-          if (before && !before.result && before.ext < 0 && !before.extent) { cold(binding, plan); return null; }
-        }
         group.geometry = {...group.geometry, defs: binding.defs};
         for (const id of definitionChanges) for (const itemId of group.byDefinition.get(id) || []) {
           const before = rows.get(itemId), after = rowFor(group.geometry, before.item, before.shared ? "share" : "own");
@@ -888,7 +901,7 @@ globalThis.WaffleResolvedGeometry = (() => {
             } else {
               const row = rowFor(group.geometry, item, "share");
               indexItem(group, row);
-              if (samePolygonGeometry(before.item, row.item)) { row.result = before.result; row.extent = before.extent; row.ext = before.ext; }
+              if (samePolygonGeometry(before.item, row.item)) { row.result = before.result; row.extent = before.extent; row.ext = before.ext; before.ext = -1; }
               else remember(changed, before, row);
             }
           } else if (reorder && item) {
@@ -1272,7 +1285,11 @@ globalThis.WaffleResolvedGeometry = (() => {
       const count = (list, of) => { let n = 0; for (const x of list) n += of(x); return n; };
       const most = Math.max(historyRows, count(binding.groups.values(), group => group.rows.size) / 2);
       let held = count(binding.history, entry => entry.owners.size);
-      while (binding.history.length > historyLimit || held > most && binding.history.length > 1) held -= binding.history.shift().owners.size;
+      while (binding.history.length > historyLimit || held > most && binding.history.length > 1) {
+        const evicted = binding.history.shift();
+        held -= evicted.owners.size;
+        for (const {before} of evicted.owners.values()) releaseRow(before);
+      }
     }
     const assertCurrent = () => {
       const v = stamp(project, root, binding.sources, next.shown);
@@ -1344,13 +1361,13 @@ globalThis.WaffleResolvedGeometry = (() => {
     }
     const rows = overlayRows(fromRows, replace);
     if (definitions.size) for (const [key, row] of rows) if (definitions.has(row.item?.def))
-      put(key, row.owner, rowFor({...row.geometry, defs: binding.defs}, row.item));
+      put(key, row.owner, rowFor({...row.geometry, defs: binding.defs, extentOwner: null}, row.item));
     for (const edit of edits) {
       if (edit.kind !== "item") continue;
       const group = binding.groups.get(occurrenceKey(edit.owner));
       if (!group || edit.owner.kind !== "item" || edit.value && edit.value.id !== edit.owner.id)
         throw TypeError("Invalid preview item owner");
-      put(ownerKey(edit.owner), edit.owner, edit.value ? rowFor({...group.geometry, defs: binding.defs}, edit.value) : undefined);
+      put(ownerKey(edit.owner), edit.owner, edit.value ? rowFor({...group.geometry, defs: binding.defs, extentOwner: null}, edit.value) : undefined);
     }
     const changed = [];
     for (const [key, row] of replace) {

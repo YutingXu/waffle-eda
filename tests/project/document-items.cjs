@@ -279,5 +279,74 @@ compare();
   assert.ok(U.jump(hist3, fut3, U.mark(p3), -1), "undo restores surrogate item");
   assert.equal(b3.items[150].text, "Ω ↔ \ud800 lone", "lone surrogate preserved across LZ4 block + undo");
   assert.equal(J.hash(p3), h0, "root hash matches after LZ4 block undo");
+
+  // Blocker 1: Undo/Redo patch() when keys change on packed-points items (both packed & unpacked at undo).
+  require("../../app/kernel/model/packed-board.js");
+  const PB = globalThis.WafflePackedBoard;
+  const pPack = A.project("PackedPatch"), bPack = pPack.documents.find(d => d.kind === "pcb");
+  bPack.items.push(
+    {id: "pt0", kind: "track", layer: "Top", width: 0.2, points: [[1, 2], [3, 4]]},
+    {id: "pt1", kind: "track", layer: "Top", width: 0.2, points: [[5, 6], [7, 8]]}
+  );
+  PB.packPoints(bPack.items, {fresh: true, minPoints: 1});
+  U.reset(); J.touch(pPack); J.sync(pPack);
+  const hPack = [], fPack = [], mPack0 = U.mark(pPack);
+  bPack.items[0].points = [[10, 20], [30, 40]];
+  bPack.items[0].locked = true; // adds a key so patch() deletes & rewrites keys on Undo
+  bPack.items[1].points = [[50, 60], [70, 80]];
+  bPack.items[1].locked = true;
+  J.record(pPack, {doc: bPack, items: [bPack.items[0], bPack.items[1]]});
+  U.checkpoint(hPack, fPack, mPack0, "edit packed with key change");
+  // Leave item 0 packed at undo time, item 1 unpacked at undo time.
+  PB.packPoints([bPack.items[0]], {minPoints: 1});
+  assert.equal(PB.isPointsPacked(bPack.items[0]), true);
+  assert.equal(PB.isPointsPacked(bPack.items[1]), false);
+  assert.ok(U.jump(hPack, fPack, U.mark(pPack), -1), "undo packed items with key deletion");
+  assert.deepEqual(bPack.items[0].points, [[1, 2], [3, 4]], "item 0 restored points");
+  assert.deepEqual(bPack.items[1].points, [[5, 6], [7, 8]], "item 1 restored points");
+  assert.equal(PB.isPointsPacked(bPack.items[0]), false, "patch() disarmed packed item 0");
+  assert.equal(PB.readPoints(bPack.items[0], new Float64Array(4)), -1, "readPoints does not read stale pool after patch()");
+  PB.packPoints(bPack.items, {minPoints: 1});
+  assert.deepEqual(bPack.items[0].points, [[1, 2], [3, 4]], "repack after patch() keeps restored item 0 points");
+  assert.deepEqual(bPack.items[1].points, [[5, 6], [7, 8]], "repack after patch() does not overwrite with stale PTS_LIVE");
+
+  // Blocker 2: LZ4 exact bounds on incompressible tail after compressible prefix (~80 KB block, no \0 corruption).
+  const pLz = A.project("LZ4Bounds"), bLz = pLz.documents.find(d => d.kind === "pcb");
+  let seed = 0x12345678;
+  const randAscii = len => {
+    let s = "";
+    for (let i = 0; i < len; i++) { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; s += String.fromCharCode(35 + (seed % 90)); }
+    return s;
+  };
+  for (let i = 0; i < 260; i++) {
+    const payload = i === 0 ? "A".repeat(10000) : i < 128 ? randAscii(555) : "s" + i;
+    bLz.items.push({id: "lz" + i, kind: "label", x: i, y: 0, text: payload});
+  }
+  U.reset(); J.touch(pLz); J.sync(pLz);
+  // Prime compresses all blocks via lz4Compress (block 0 is ~80 KB: 10 KB repeated + ~70 KB incompressible).
+  U.prime();
+  for (const idx of [0, 1, 64, 126, 127, 259]) {
+    const got = J.elementText(bLz, bLz.items[idx], idx);
+    assert.equal(got, JSON.stringify(bLz.items[idx]), "LZ4 incompressible-tail block item " + idx + " stays bit-exact");
+  }
+
+  // Blocker 3: numericExpressions >= 256 uses ValBank; WaffleJournal.nodeValuesSome reads it without .vals.
+  const pNum = A.project("NumericExpr256");
+  pNum.numericExpressions = Array.from({length: 270}, (_, k) => ({target: {scope: "document", documentId: k === 265 ? "doc-hit" : "other"}, source: "1+" + k}));
+  const inst = J.create();
+  inst.sync(pNum);
+  const exprNode = inst.node().kids.get("numericExpressions");
+  assert.ok(exprNode.vb && exprNode.vals === undefined, "numericExpressions >= 256 is stored in ValBank");
+  assert.equal(J.nodeValuesSome(exprNode, s => JSON.parse(s).target.documentId === "doc-hit"), true, "nodeValuesSome finds target in ValBank");
+  assert.equal(J.nodeValuesSome(exprNode, s => JSON.parse(s).target.documentId === "missing"), false, "nodeValuesSome returns false when absent");
+
+  // Polish 2: ValBank reclaims dead blocks and nulls removed ov entries on bulk deletion.
+  const blocksBefore = exprNode.vb.blocks.length;
+  assert.ok(blocksBefore >= 2);
+  pNum.numericExpressions.splice(0, 260);
+  inst.api.record(pNum);
+  assert.equal(exprNode.vb.slots.length, 10, "bulk delete shrinks ValBank slots");
+  for (let i = 0; i < 10; i++) assert.equal(exprNode.vb.get(i), JSON.stringify(pNum.numericExpressions[i]), "surviving ValBank entry " + i + " intact");
+  inst.dispose();
 }
 console.log("PASS dense document item projection, membership, ordering, and Undo/Redo");

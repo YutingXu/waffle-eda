@@ -137,6 +137,11 @@ for (const size of [.5, 3]) {
   assert.deepEqual(got, ["0>2", "1>3"], "hot: far boxes meet each other directly");
   const point = {box: [1e17, 1, 1e17, 1]}, index = WaffleSpatial.create([point], item => item.box, 4);
   assert.deepEqual(index.query([1e17 - 1, 0, 1e17 + 1, 2]), [point], "hot: a far box is stored at a coarser size");
+  // Polish 1: finite coordinate past 4^256 (~1.3e154) must not overflow itemLevel Uint16Array on remove().
+  const huge = {box: [1e200, 0, 1e200, 0]}, hugeIdx = WaffleSpatial.create([huge], item => item.box, 4);
+  assert.deepEqual(hugeIdx.query([1e200 - 1e190, -1, 1e200 + 1e190, 1]), [huge], "extreme finite coordinate queries cleanly");
+  assert.equal(hugeIdx.remove(huge), 0, "extreme finite coordinate removes without Uint8 level wrap crash");
+  assert.deepEqual(hugeIdx.query([1e200 - 1e190, -1, 1e200 + 1e190, 1]), [], "removed extreme coordinate is gone");
 }
 // An emptied grid answers as a new one, also after boxes were removed, and keeps no id or cell.
 {

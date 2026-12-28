@@ -167,10 +167,10 @@ globalThis.WaffleFindingTable = (() => {
     return out;
   }
   const read = (t, row) => readRow(t, row);
-  const LAZY_MIN = 64;
-  const tableMeta = new WeakMap(), rowOverrides = new WeakMap();
+  const LAZY_MIN = 64, REF_SYM = Symbol("waffle.findingRef");
+  const tableMeta = new WeakMap(), rowOverrides = new WeakMap(), frozenSelf = new WeakMap();
   class FindingRef {
-    constructor(t, r) { this.t = t; this.r = r; }
+    constructor(t, r) { this.t = t; this.r = r; this.p = null; }
   }
   function compileShape(s) {
     const {keys, kinds} = s, n = keys.length;
@@ -193,10 +193,17 @@ globalThis.WaffleFindingTable = (() => {
   function metaOf(t) {
     let m = tableMeta.get(t);
     if (!m) {
-      m = t.shapes.map(compileShape);
+      m = {shapes: t.shapes.map(compileShape), ptWeak: typeof WeakRef === "function" ? new Map() : null, ptPrune: 4096, ptTimer: 0};
       tableMeta.set(t, m);
     }
     return m;
+  }
+  function sweepPoints(m) {
+    m.ptTimer = 0;
+    const map = m.ptWeak;
+    if (!map || !map.size) return;
+    for (const [k, wr] of map) if (!wr.deref()) map.delete(k);
+    m.ptPrune = Math.max(4096, map.size * 2);
   }
   function intPos(t, row, sm, target) {
     const fixed = sm.intOff[target];
@@ -213,7 +220,40 @@ globalThis.WaffleFindingTable = (() => {
     }
     return i;
   }
-  function readField(t, row, sm, k) {
+  function readPoint(ref, sm, k) {
+    const t = ref.t, m = metaOf(t), pIdx = t.num[ref.r] + sm.numOff[k];
+    const map = m.ptWeak;
+    if (map) {
+      const live = map.get(pIdx)?.deref();
+      if (live) return live;
+    }
+    const arr = [t.nums[pIdx], t.nums[pIdx + 1]];
+    let promoted = false;
+    const promote = () => { if (!promoted && ref.t) { promoted = true; materialize(ref, pIdx, ptProxy); } };
+    const ptProxy = new Proxy(arr, {
+      set(a, prop, v, receiver) {
+        const ok = Reflect.set(a, prop, v, receiver === ptProxy ? a : receiver);
+        if (ok) promote();
+        return ok;
+      },
+      defineProperty(a, prop, desc) { const ok = Reflect.defineProperty(a, prop, desc); if (ok) promote(); return ok; },
+      deleteProperty(a, prop) { const ok = Reflect.deleteProperty(a, prop); if (ok) promote(); return ok; },
+      setPrototypeOf(a, proto) { const ok = Reflect.setPrototypeOf(a, proto); if (ok) promote(); return ok; },
+    });
+    if (map) {
+      map.set(pIdx, new WeakRef(ptProxy));
+      if (map.size >= m.ptPrune) {
+        sweepPoints(m);
+        if (map.size >= 4096 && !m.ptTimer && typeof setTimeout === "function") {
+          m.ptTimer = setTimeout(() => sweepPoints(m), 2000);
+          m.ptTimer.unref?.();
+        }
+      }
+    }
+    return ptProxy;
+  }
+  function readField(ref, sm, k) {
+    const t = ref.t, row = ref.r;
     switch (sm.kinds[k]) {
       case STR: {
         const ints = t.ints, strings = t.strings;
@@ -228,10 +268,7 @@ globalThis.WaffleFindingTable = (() => {
       }
       case NUM: return t.nums[t.num[row] + sm.numOff[k]];
       case POINT:
-      case SAME_POINT: {
-        const p = t.num[row] + sm.numOff[k];
-        return [t.nums[p], t.nums[p + 1]];
-      }
+      case SAME_POINT: return readPoint(ref, sm, k);
       case TRUE: return true;
       case FALSE: return false;
       case NULL: return null;
@@ -239,9 +276,26 @@ globalThis.WaffleFindingTable = (() => {
       case REF: return t.refs[t.ints[intPos(t, row, sm, k)]];
     }
   }
-  function materialize(ref) {
+  function materialize(ref, pinIdx = -1, pinPt = null) {
     let o = rowOverrides.get(ref);
-    if (!o) rowOverrides.set(ref, o = readRow(ref.t, ref.r));
+    if (o) return o;
+    const t = ref.t, r = ref.r, m = metaOf(t), sm = m.shapes[t.shape[r]];
+    o = readRow(t, r);
+    const map = m.ptWeak;
+    if (pinPt || map?.size) {
+      for (let k = 0; k < sm.keys.length; k++) {
+        const kd = sm.kinds[k];
+        if (kd !== POINT && kd !== SAME_POINT) continue;
+        const pIdx = t.num[r] + sm.numOff[k];
+        const pt = pIdx === pinIdx && pinPt ? pinPt : map?.get(pIdx)?.deref();
+        if (pt) {
+          const key = sm.keys[k];
+          if (key === "__proto__") Object.defineProperty(o, "__proto__", {value: pt, writable: true, enumerable: true, configurable: true});
+          else o[key] = pt;
+        }
+      }
+    }
+    rowOverrides.set(ref, o);
     return o;
   }
   const ROW_HANDLER = {
@@ -256,31 +310,93 @@ globalThis.WaffleFindingTable = (() => {
     has(ref, k) {
       const o = rowOverrides.get(ref);
       if (o) return k in o;
-      if (typeof k === "string" && metaOf(ref.t)[ref.t.shape[ref.r]].byKey[k] !== undefined) return true;
+      if (typeof k === "string" && metaOf(ref.t).shapes[ref.t.shape[ref.r]].byKey[k] !== undefined) return true;
       return k in Object.prototype;
     },
     getOwnPropertyDescriptor(ref, k) {
       const o = rowOverrides.get(ref);
       if (o) return Object.getOwnPropertyDescriptor(o, k);
       if (typeof k !== "string") return undefined;
-      const sm = metaOf(ref.t)[ref.t.shape[ref.r]], idx = sm.byKey[k];
+      const sm = metaOf(ref.t).shapes[ref.t.shape[ref.r]], idx = sm.byKey[k];
       if (idx === undefined) return undefined;
-      return {value: readField(ref.t, ref.r, sm, idx), writable: true, enumerable: true, configurable: true};
+      return {value: readField(ref, sm, idx), writable: true, enumerable: true, configurable: true};
     },
     get(ref, k, receiver) {
+      if (k === REF_SYM) return ref;
       const o = rowOverrides.get(ref);
-      if (o) return Reflect.get(o, k, receiver);
+      if (o) return Reflect.get(o, k, receiver === (ref.p ?? frozenSelf.get(ref)) ? o : receiver);
       if (typeof k === "string") {
-        const sm = metaOf(ref.t)[ref.t.shape[ref.r]], idx = sm.byKey[k];
-        if (idx !== undefined) return readField(ref.t, ref.r, sm, idx);
+        const sm = metaOf(ref.t).shapes[ref.t.shape[ref.r]], idx = sm.byKey[k];
+        if (idx !== undefined) return readField(ref, sm, idx);
       }
-      return Object.prototype[k];
+      return Reflect.get(Object.prototype, k, receiver);
     },
-    set(ref, k, v) { return Reflect.set(materialize(ref), k, v); },
+    set(ref, k, v, receiver) {
+      const self = ref.p ?? frozenSelf.get(ref);
+      if (receiver !== self) {
+        const o = rowOverrides.get(ref);
+        return Reflect.set(o || Object.prototype, k, v, receiver);
+      }
+      const o = materialize(ref);
+      return Reflect.set(o, k, v, o);
+    },
     defineProperty(ref, k, d) { return Reflect.defineProperty(materialize(ref), k, d); },
     deleteProperty(ref, k) { return Reflect.deleteProperty(materialize(ref), k); },
     setPrototypeOf(ref, proto) { return Reflect.setPrototypeOf(materialize(ref), proto); },
+    preventExtensions(ref) {
+      const o = materialize(ref), self = ref.p;
+      if (o !== ref) {
+        if (self) frozenSelf.set(ref, self);
+        delete ref.t; delete ref.r; delete ref.p;
+        Object.defineProperties(ref, Object.getOwnPropertyDescriptors(o));
+        Object.setPrototypeOf(ref, Object.getPrototypeOf(o));
+        rowOverrides.set(ref, ref);
+      }
+      return Reflect.preventExtensions(ref);
+    },
   };
+  function detach(f) {
+    const ref = f && typeof f === "object" ? f[REF_SYM] : null;
+    if (!ref || !ref.t) return f;
+    materialize(ref);
+    ref.t = null;
+    return f;
+  }
+  function compact(items) {
+    if (!items) return 0;
+    const counts = new Map();
+    for (const f of items) {
+      const ref = f && typeof f === "object" ? f[REF_SYM] : null;
+      if (ref?.t) counts.set(ref.t, (counts.get(ref.t) || 0) + 1);
+    }
+    let sparse = null;
+    for (const [t, n] of counts) if (n < t.rows / 4 || n <= 32 && n < t.rows / 2) (sparse ??= new Set()).add(t);
+    if (!sparse) return 0;
+    let detached = 0;
+    for (const f of items) {
+      const ref = f && typeof f === "object" ? f[REF_SYM] : null;
+      if (ref?.t && sparse.has(ref.t)) { detach(f); detached++; }
+    }
+    return detached;
+  }
+  function plain(f) {
+    const ref = f && typeof f === "object" ? f[REF_SYM] : null;
+    if (!ref) return f;
+    const o = rowOverrides.get(ref);
+    if (!o) return readRow(ref.t, ref.r);
+    const out = {}, pts = new Map();
+    for (const k of Object.keys(o)) {
+      const v = o[k];
+      let val = v;
+      if (Array.isArray(v) && v.length === 2 && typeof v[0] === "number" && typeof v[1] === "number") {
+        val = pts.get(v);
+        if (!val) pts.set(v, val = [v[0], v[1]]);
+      }
+      if (k === "__proto__") Object.defineProperty(out, "__proto__", {value: val, writable: true, enumerable: true, configurable: true});
+      else out[k] = val;
+    }
+    return out;
+  }
   function list(t) {
     const n = t.rows, out = new Array(n);
     if (n <= LAZY_MIN) {
@@ -288,7 +404,10 @@ globalThis.WaffleFindingTable = (() => {
       return out;
     }
     metaOf(t);
-    for (let k = 0; k < n; k++) out[k] = new Proxy(new FindingRef(t, k), ROW_HANDLER);
+    for (let k = 0; k < n; k++) {
+      const ref = new FindingRef(t, k);
+      out[k] = ref.p = new Proxy(ref, ROW_HANDLER);
+    }
     return out;
   }
   // The table's typed streams, for a postMessage transfer list.
@@ -309,6 +428,6 @@ globalThis.WaffleFindingTable = (() => {
     for (const f of TABLED) if (out[f + "Table"]) { out[f] = list(out[f + "Table"]); delete out[f + "Table"]; }
     return out;
   }
-  return {of, builder, read, list, buffers, pack, unpack, SEP};
+  return {of, builder, read, list, detach, compact, plain, buffers, pack, unpack, SEP};
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleFindingTable;

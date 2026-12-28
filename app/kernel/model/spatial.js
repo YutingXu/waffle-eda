@@ -12,7 +12,7 @@ globalThis.WaffleSpatial = (() => {
     const {boxGrid,safeCell}=globalThis.WaffleGeometry;
     const entries=new Map(), levels=new Map(), byId=[], freeIds=[], levelSizes=[];
     const initCap=Math.max(16,items.length);
-    let boxes=new Float64Array(initCap*4), orders=new Float64Array(initCap), itemLevel=new Uint8Array(initCap);
+    let boxes=new Float64Array(initCap*4), orders=new Float64Array(initCap), itemLevel=new Uint16Array(initCap);
     let denseRows=null, denseBox=null;
     let entryCount=0; // The item map can omit older repeated inserts.
     const span=(box,size)=>(Math.floor(box[2]/size)-Math.floor(box[0]/size)+1)*(Math.floor(box[3]/size)-Math.floor(box[1]/size)+1);
@@ -24,7 +24,7 @@ globalThis.WaffleSpatial = (() => {
       while(cap<need)cap=cap+(cap>>1)+16;
       const nb=new Float64Array(cap*4);nb.set(boxes);boxes=nb;
       const no=new Float64Array(cap);no.set(orders);orders=no;
-      const nl=new Uint8Array(cap);nl.set(itemLevel);itemLevel=nl;
+      const nl=new Uint16Array(cap);nl.set(itemLevel);itemLevel=nl;
     }
     function store(item,order){
       const box=getBox(item);
