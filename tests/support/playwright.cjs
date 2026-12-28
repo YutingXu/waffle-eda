@@ -62,7 +62,7 @@ function limitEvaluate(page) {
 
 function pinContext(context) {
   if (!context || context[PINNED]) return context;
-  context.on("page", limitEvaluate);
+  context.pages().forEach(limitEvaluate); context.on("page", limitEvaluate);   // (a persistent context has its first page)
   context[PINNED] = Promise.all([context.addInitScript(mainsPower), context.addInitScript(guardWorkers, prelude)]);
   return context;
 }
