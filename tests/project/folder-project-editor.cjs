@@ -204,7 +204,7 @@ require("../support/async-suite.cjs")(async () => {
   // the dimension on the track, as one opened does, and that is no unsaved change.
   assert.deepEqual(H.doc().items.find(i=>i.id==="left-behind").points,[[1,0],[5,0]]);
   assert.deepEqual([session.modified(board.id),session.dirty,H.isDirty(),H.undoSteps().history.length],[false,false,false,0]);
-  const graph = H.connections();
+  const graph = H.view().boardConnectivity(H.doc(),H.defs());
   assert.deepEqual(graph,atMaterialization.solver.inspectFull(H.doc(),H.defs()));
   assert.equal(graph.airwires.length,1,"the first synchronous graph joins the two separate tracks");
   WafflePower.host({occluded:initialPower.occluded});
@@ -281,7 +281,17 @@ require("../support/async-suite.cjs")(async () => {
   await until(()=>!session.dirty,"Undo to the saved row clears the unsaved marker");
   const disk = M.parse(paths.get(board.path),{kind:"pcb"});
   paths.set(board.path,C.serialize(C.edit(disk,{put:[{...disk.get("name-board"),text:"External edit"}]})));
+  // What is shown anew without an edit says so ("reread"): copper that is worked out from the board follows it.
+  // (During a drag: tests/project/browser-folder-outside-change.cjs.)
+  let rereads = 0;
+  H.on("reread",() => { rereads++; });
   await session.synchronize([board.path]);
+  assert.ok(rereads,"a board read from disk is told");
+  rereads = 0; H.moduleLoaded("WaffleStackup");
+  assert.equal(rereads,1,"a module that loaded is told");
+  rereads = 0; H.edit(() => {},"Nothing");
+  assert.equal(rereads,0,"an edit is told as an edit");
+  H.act("undo");
   assert.equal(H.doc().items[0],item,"disk refresh retains the authoring identity used by Undo");
   assert.equal(item.text,"External edit");
   assert.equal(H.isDirty(),false);
@@ -307,7 +317,9 @@ require("../support/async-suite.cjs")(async () => {
   for (const [name,text] of Object.entries(additive.files)) paths.set(name,te.encode(text));
   const withFuture = {grant:"additive",manifest:additive.manifest,name:"Forward sensor"};
   const beforeAdditive = reads.length;
+  rereads = 0;
   assert.equal(await H.openFiles([{name:additive.manifest,folderProject:withFuture}]),true);
+  assert.ok(rereads,"a project shown is told");
   const sense = H.doc().items[0];
   assert.deepEqual([sense.x,sense.y,sense.text],[0.001,0.002,"SENSE"]);
   H.edit(() => Object.assign(sense,{x:0.0011,y:0.0022,text:"DRIVE"}),"Edit label",[sense.id],
@@ -429,15 +441,15 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual(sentPlans.at(-1),[{id:b.id,owners:0,cells:1}]);
     const manifestSaved=paths.get(root),ownerPath=refPath(b.id);
     for(const scoped of benchTables?[true,false]:[true]){
-      const samples=[],retained=globalThis.WaffleUndoStore;
-      if(!scoped)globalThis.WaffleUndoStore={...retained,tableCellEdit:()=>null};
+      const samples=[],retained=globalThis.WaffleJournal;
+      if(!scoped)globalThis.WaffleJournal={...retained,tableCellEdit:()=>null};
       try{
         for(let i=0;i<(benchTables?30:1);i++){
           const text=String(11+i),started=performance.now();
-          const beforeRecord=globalThis.WaffleUndoStore.stats();
+          const beforeRecord=globalThis.WaffleJournal.stats();
           editCell(text,scoped);
           const recordMs=performance.now()-started;
-          const afterRecord=globalThis.WaffleUndoStore.stats();
+          const afterRecord=globalThis.WaffleJournal.stats();
           assert.equal(afterRecord.tableCells-beforeRecord.tableCells,Number(scoped));
           if(scoped)assert.equal(afterRecord.tableSnapshots,beforeRecord.tableSnapshots);
           assert.equal(await H.saveProject(),true);
@@ -448,7 +460,7 @@ require("../support/async-suite.cjs")(async () => {
           assert.equal(measured.splices,1);
           assert.deepEqual(writes.at(-1),[ownerPath]);
         }
-      }finally{globalThis.WaffleUndoStore=retained;}
+      }finally{globalThis.WaffleJournal=retained;}
       if(benchTables){
         const summary=Object.fromEntries(Object.keys(samples[0]).map(key=>{
           const values=samples.map(row=>row[key]).sort((a,b)=>a-b);
@@ -473,12 +485,12 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual(sentPlans.at(-1),[{id:b.id,owners:0,cells:1}]);
     assert.equal(active.metrics().lastSave.rowsEncoded,1);
     verify({...H.project(),documents:[M.document(M.parse(paths.get(ownerPath)))]},second,"101",undefined);
-    const beforeUnsaved=WaffleUndoStore.stats().tableSnapshots;
+    const beforeUnsaved=WaffleJournal.stats().tableSnapshots;
     editCell("102");
     H.act("undo");assert.equal(active.modified(b.id),false);
     H.act("redo");assert.equal(active.modified(b.id),true);
     H.act("undo");assert.equal(active.modified(b.id),false);
-    assert.equal(WaffleUndoStore.stats().tableSnapshots,beforeUnsaved);
+    assert.equal(WaffleJournal.stats().tableSnapshots,beforeUnsaved);
     if(!benchTables){
       H.edit(()=>{H.doc().items.splice(H.doc().items.indexOf(target),1);},"Remove table",[target]);
       assert.equal(await H.saveProject(),true);

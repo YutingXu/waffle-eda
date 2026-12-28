@@ -153,7 +153,7 @@ globalThis.WaffleDynamicSymbol = (() => {
         if (renamed) { rebuild(def); changes++; library.push(def); }
       }
     }
-    globalThis.WaffleUndoStore?.wrote?.({library}, project);
+    globalThis.WaffleJournal?.wrote?.({library}, project);
     return changes;
   }
 
@@ -227,6 +227,14 @@ globalThis.WaffleDynamicSymbol = (() => {
   }
 
   // ------------------------------------------------------------------ headless (MCP run_command dynamic_symbol)
+  const row = d => ({def_id: d.id, name: d.name, rows: d.dynamic?.rows, pins: (d.dynamic?.pins || d.symbol?.pins || []).map(p => ({number: p.number, name: p.name, x: p.x, y: p.y, side: p.orientation})),
+    footprint_pads: d.footprint?.pads?.length || 0, dynamic: isDynamic(d)});
+  // What headless() answered, read again once the edit has settled: the connector may have grown with what it joined, and
+  // a part placed in a Master has its channel's designator.
+  function settledRow(project, r) {
+    const def = project.library.find(d => d.id === r.def_id), part = r.designator && project.documents.find(d => d.id === r.document_id)?.items.find(i => i.id === r.part_id);
+    return {...r, ...(def && row(def)), ...(part && {designator: part.ref})};
+  }
   function headless(project, a = {}) {
     const op = a.op || "list";
     const sheet = () => {
@@ -236,8 +244,6 @@ globalThis.WaffleDynamicSymbol = (() => {
       if (d.kind !== "schematic") fail("Choose a schematic document.");
       return d;
     };
-    const row = d => ({def_id: d.id, name: d.name, rows: d.dynamic?.rows, pins: (d.dynamic?.pins || d.symbol?.pins || []).map(p => ({number: p.number, name: p.name, x: p.x, y: p.y, side: p.orientation})),
-      footprint_pads: d.footprint?.pads?.length || 0, dynamic: isDynamic(d)});
     const target = () => {
       if (a.def_id) {
         const d = project.library.find(x => x.id === a.def_id);
@@ -360,5 +366,5 @@ globalThis.WaffleDynamicSymbol = (() => {
   const boot = () => globalThis.WaffleNavCommon?.ready?.(install);
   if (globalThis.WaffleNavCommon) boot(); else if (globalThis.document?.addEventListener) document.addEventListener("DOMContentLoaded", boot, {once: true});
 
-  return Object.freeze({isDynamic, make, place, settle, rebuild, rename, reorder, move, setRows, addPart, freeze, headless, edgeOf, local, header, install});
+  return Object.freeze({isDynamic, make, place, settle, rebuild, rename, reorder, move, setRows, addPart, freeze, headless, settledRow, edgeOf, local, header, install});
 })();

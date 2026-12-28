@@ -712,7 +712,7 @@ test("copper text conducts per touching stroke or glyph, never across disconnect
 test("online pour session re-checks copper text when a shown field, another document or negation preference changes", () => {
   const {appFile} = require("../support/app-source-paths.cjs");
   for (const m of ["undo-store", "edit-summary", "drc-online"]) require(appFile(m + ".js"));
-  const U = WaffleUndoStore, O = WaffleDRCOnline, S = WaffleSchAppearance;
+  const U = WaffleUndoStore, J = WaffleJournal, O = WaffleDRCOnline, S = WaffleSchAppearance;
   const project = Waffle.project("TextSession"), doc = project.documents.find(d => d.kind === "pcb"), sheet = project.documents.find(d => d.kind === "schematic");
   const def = {id: "r1", name: "R", pins: [{number: "1", x: 0, y: 0}], footprint: {name: "R", pads: [{number: "1", x: 0, y: 0, w: .6, h: .6, shape: "rect", layer: "Top"}], shapes: []}};
   project.library.push(def);
@@ -736,8 +736,8 @@ test("online pour session re-checks copper text when a shown field, another docu
   U.reset(); U.mark(project);
   const session = P.session();
   const run = () => {
-    const v = U.documentVersions(doc, project, true);
-    const it = O.pourSteps(session, doc, defs, book, project, v, U);
+    const v = J.documentVersions(doc, project, true);
+    const it = O.pourSteps(session, doc, defs, book, project, v, J);
     let r = it.next(); while (!r.done) r = it.next();
     assert.deepEqual(r.value.violations, P.verify(doc, defs, book, {project}).violations, "online matches verify");
     return r.value;
@@ -749,41 +749,41 @@ test("online pour session re-checks copper text when a shown field, another docu
     assert.equal(run().mode, "full"); // second run builds index
     // 1. Growing U1.value makes {U1.Value} reach into the pour incrementally without editing lbl.
     doc.items[1].value = "100000000";
-    U.record(project);
+    J.record(project);
     const r1 = run();
     assert.equal(r1.mode, "incremental");
     assert.deepEqual(r1.violations.map(v => v.otherId), ["lbl"]);
     // Shrinking U1.value clears it again incrementally.
     doc.items[1].value = "1";
-    U.record(project);
+    J.record(project);
     const r2 = run();
     assert.equal(r2.mode, "incremental");
     assert.deepEqual(r2.violations, []);
     // 2. Editing another document (schematic R9.value and sheet title) reaches into the pour incrementally.
     sheet.items[0].value = "100000000";
-    U.record(project);
+    J.record(project);
     const r3 = run();
     assert.equal(r3.mode, "incremental");
     assert.deepEqual(r3.violations.map(v => v.otherId), ["ext"]);
     sheet.items[0].value = "1";
     sheet.sheet = {params: {Title: "LONG_SHEET_TITLE_12345"}};
-    U.record(project);
+    J.record(project);
     const r3b = run();
     assert.equal(r3b.mode, "incremental");
     assert.deepEqual(r3b.violations.map(v => v.otherId), ["shf"]);
     sheet.sheet = {params: {Title: "1"}};
-    U.record(project);
+    J.record(project);
     assert.deepEqual(run().violations, []);
     // 3. Editing doc.parameters or project.revision invalidates outerPrint and re-checks.
     doc.parameters = {MyParam: "100000000"};
-    U.record(project);
+    J.record(project);
     assert.deepEqual(run().violations.map(v => v.otherId), ["docp"]);
     doc.parameters = {MyParam: "1"};
     project.revision = "LONG_REVISION_12345";
-    U.record(project);
+    J.record(project);
     assert.deepEqual(run().violations.map(v => v.otherId), ["prev"]);
     project.revision = "1";
-    U.record(project);
+    J.record(project);
     assert.deepEqual(run().violations, []);
     // 4. Toggling singleNegation (even without redraw=true) makes \A wider so it reaches into the pour.
     S.singleNegation(false);

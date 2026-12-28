@@ -4,6 +4,7 @@
 // the Tab key policy in the keymap, and the router's all-layer holes and edges.
 // The evaluation against human routing is tests/pcb/route-suggest-eval.cjs (thresholds there).
 const assert = require("node:assert/strict");
+require("../support/follow.cjs").page({runs: true});
 const fs = require("node:fs"), path = require("node:path");
 globalThis.CFB ??= (() => { try { return require("../../app/shared/encoding-crypto/vendor/cfb.min.js"); } catch { return undefined; } })();
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "board-shape", "stackup", "viastack", "pcb-pours", "import-link", "connectivity", "net-ties", "rules", "router", "keymap"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
@@ -169,7 +170,7 @@ function fakeHost(d, defs, wires) {
   const history = [], infos = [], listeners = new Map();
   const emit = event => listeners.get(event)?.forEach(fn => fn());
   const host = {canvas: () => CANVAS, setTool() {}, doc: () => d, defs: () => defs, project: () => ({name: "Fake", documents: [d], library: []}), tool: () => "route", revision: () => history.length,
-    view: () => ({scale: () => 20}), connections: () => ({airwires: wires()}), activeLayer: () => "Top", units: () => "mil",
+    view: () => ({scale: () => 20}), connections: () => ({airwires: wires()}), readConnections: async () => ({airwires: wires()}), activeLayer: () => "Top", units: () => "mil",
     edit(fn) { history.push(JSON.stringify(d.items)); fn(); emit("change"); }, undo() { d.items = JSON.parse(history.pop()); emit("change"); },
     on(event, fn) { if (!listeners.has(event)) listeners.set(event, []); listeners.get(event).push(fn); },
     info: t => infos.push(t), redrawOverlay() {}, history, infos};
@@ -180,6 +181,22 @@ const wiresOf = d => () => {
   const routed = d.items.some(i => i.kind === "track" && i.net === "SIG" && i.points.some(p => Math.hypot(p[0] - 35, p[1] - 15) < 1e-6));
   return routed ? [] : [{net: "SIG", from: [pads[0].x, pads[0].y], to: [pads[1].x, pads[1].y], fromLabel: "pa", toLabel: "pb"}];
 };
+
+test("a hover waits for the board's connections, which the pointer never has read in one call", async () => {
+  const {d, defs} = board(), h = fakeHost(d, defs, wiresOf(d));
+  let known = null, reads = 0, answer;
+  Object.assign(h, {connections: () => known, readConnections: () => { reads++; return new Promise(resolve => { answer = resolve; }); }});
+  globalThis.WaffleNavHost = h;
+  try {
+    RS.probe([12, 15]); RS.probe([12.1, 15]); RS.probe([12.2, 15]);
+    assert.equal(reads, 1, "one read for all the pointer's moves");
+    assert.equal(RS._state.key, "");
+    known = {airwires: wiresOf(d)()}; answer(known);
+    await until(() => RS._state.key);
+    assert.equal(RS._state.query.net, "SIG", "where the pointer is now");
+    await until(() => RS.visible());
+  } finally { h.tool = () => "select"; RS.probe([0, 0]); RS.stopWorker(); delete globalThis.WaffleNavHost; }
+});
 
 test("a moved obstacle invalidates the preview with the same net and endpoints", async () => {
   const {d, defs} = board();
@@ -549,7 +566,7 @@ test("route-suggest guards partial accept on push suggestions and validates shov
   const prevHost = globalThis.WaffleNavHost;
   globalThis.WaffleNavHost = {
     doc: () => d, defs: () => defs, revision: () => rev, project: () => null, tool: () => "route",
-    activeLayer: () => "Top", view: () => ({scale: () => 10}), redrawOverlay: () => {},
+    activeLayer: () => "Top", view: () => ({scale: () => 10}), redrawOverlay: () => {}, connections: () => ({airwires: []}),
     info: m => { lastInfo = m; }, edit: fn => { fn(); rev++; }
   };
   try {
@@ -654,7 +671,7 @@ test("validatePush reuses cached world + W.scene and enforces project clearance 
   const prevHost = globalThis.WaffleNavHost;
   globalThis.WaffleNavHost = {
     doc: () => d, defs: () => defs, revision: () => rev, project: () => project, tool: () => "route",
-    activeLayer: () => "Top", view: () => ({scale: () => 10}), redrawOverlay: () => {},
+    activeLayer: () => "Top", view: () => ({scale: () => 10}), redrawOverlay: () => {}, connections: () => ({airwires: []}),
     info: m => { lastInfo = m; }, edit: fn => { fn(); rev++; }
   };
   try {

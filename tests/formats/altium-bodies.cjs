@@ -8,7 +8,7 @@ for (const module of ["model", "board-shape", "source-file", "altium-ids", "alti
 
 const {reopenAltium} = require("../support/altium-folder.cjs");
 require("../support/3d-geometry.cjs");
-const A = Waffle, S = WaffleSTEP, I = WaffleSTEPImport, J = WaffleSTEPJobs, V = Waffle3D, U = WaffleUndoStore;
+const A = Waffle, S = WaffleSTEP, I = WaffleSTEPImport, J = WaffleSTEPJobs, V = Waffle3D, U = WaffleUndoStore, Jn = WaffleJournal;
 const background = require("../support/inline-worker.cjs")();
 const dir = path.join(__dirname, "../fixtures/altium/pidp11-io-expander");
 const name = "PiDP11IOExpander.PcbDoc", original = new Uint8Array(fs.readFileSync(path.join(dir, name)));
@@ -173,9 +173,9 @@ async function run() {
   assert.equal(cache.pendingBodies.size, 8); assert.equal(cache.bodyBytes, 0);
   assert.ok(cache.model.parts.filter(p => p.bodyRecord).every(p => assets.includes(p.model.asset) && !p.model.text && !p.model.data));
   assert.ok(!cache.meshed.parts.some(p => p.bodyRecord));
-  track.width += .01; U.checkpoint(history, future, before, "Track width"); U.touch(project); U.sync();
+  track.width += .01; U.checkpoint(history, future, before, "Track width"); Jn.touch(project); Jn.sync();
   for (const direction of [0, -1, 1]) {
-    if (direction) { U.jump(history, future, mark(), direction); U.touch(project); U.record(project, {doc, items: [track]}); }
+    if (direction) { U.jump(history, future, mark(), direction); Jn.touch(project); Jn.record(project, {doc, items: [track]}); }
     assert.equal(doc.bodyModels, assets);
     const next = V.meshFor(project, doc, direction + 3, false);
     assert.ok(next === cache, "the shared revision preserves the body cache on " + direction);

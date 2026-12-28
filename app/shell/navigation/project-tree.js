@@ -40,7 +40,7 @@ globalThis.WaffleProjectTree = (() => {
     return globalThis.WaffleI18n?.t("project.connection_scope", {value}) || "Connections: " + value;
   }
   function structureChanged(project, revision, stamp, previous) {
-    if (previous?.project !== project || previous.store !== globalThis.WaffleUndoStore || !Waffle.sameDocumentMetadata(project.documents, previous.documents)) return true;
+    if (previous?.project !== project || previous.store !== globalThis.WaffleJournal || !Waffle.sameDocumentMetadata(project.documents, previous.documents)) return true;
     if (stamp != null && previous.stamp != null) return stamp !== previous.stamp;
     return revision !== previous.revision;
   }
@@ -50,7 +50,7 @@ globalThis.WaffleProjectTree = (() => {
     const H = globalThis.WaffleHierarchy, previous = panelStates.get(project);
     if (!step || previous?.project !== project || !previous.complete || previous.setting !== "automatic" || H.scopeSetting(project) !== "automatic" ||
         globalThis.WaffleProjectConnections?.deciding()) return false;
-    const stamp = globalThis.WaffleUndoStore?.hierarchyVersion?.(project);
+    const stamp = globalThis.WaffleJournal?.hierarchyVersion?.(project);
     if (!structureChanged(project, revision, stamp, previous)) return false;
     const from = previous.effective, to = H.effectiveScope(project, "automatic");
     if (from === to) return false;
@@ -63,7 +63,7 @@ globalThis.WaffleProjectTree = (() => {
     return true;
   }
   function syncPanel(container, icon, project, id, select, revision, refs) {
-    const st = stateFor(container), H = globalThis.WaffleHierarchy, store = globalThis.WaffleUndoStore, previous = st.panelState;
+    const st = stateFor(container), H = globalThis.WaffleHierarchy, store = globalThis.WaffleJournal, previous = st.panelState;
     const stamp = store?.root?.() === project ? store?.hierarchyVersion?.(project) ?? null : null;
     const changed = structureChanged(project, revision, stamp, previous);
     const setting = H?.scopeSetting(project) || "global";

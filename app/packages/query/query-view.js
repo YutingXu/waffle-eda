@@ -74,7 +74,7 @@ globalThis.WaffleQueryView = (() => {
   // The objects of a document by id: the journal's projection while it has one (no list is read),
   // else an index of the list.
   function itemsById(doc) {
-    const U = globalThis.WaffleUndoStore;
+    const U = globalThis.WaffleJournal;
     const byId = !host?.drag?.()?.before && U?.documentItems?.(doc, host?.project?.())?.byId;
     if (byId) return byId;
     const m = new Map();

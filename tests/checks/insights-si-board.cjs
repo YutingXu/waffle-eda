@@ -21,7 +21,7 @@ const assert = require("node:assert/strict");
 const P = require("../support/app-source-paths.cjs");
 for (const m of ["model", "parts", "spatial", "connectivity", "sch-objects", "pcb-pours", "pcb-appearance", "stackup", "impedance", "rigid-flex", "altium-rules", "net-intent", "signals", "rules",
   "board-shape", "viastack", "polygon-pour", "pdn", "ipc2152", "si", "return-path", "erc", "design-query", "undo-store", "edit-summary", "insights", "insights-pcb", "insights-sch"]) require(P.appFile(m + ".js"));
-const A = Waffle, I = WaffleInsights, U = WaffleUndoStore, S = WaffleStackup, PP = WafflePolygonPour, SI = WaffleSI, SG = WaffleSignals, R = WaffleRules;
+const A = Waffle, I = WaffleInsights, U = WaffleUndoStore, J = WaffleJournal, S = WaffleStackup, PP = WafflePolygonPour, SI = WaffleSI, SG = WaffleSignals, R = WaffleRules;
 const quick = process.argv.includes("--quick");
 function rng(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 const pick = (r, list) => list[Math.floor(r() * list.length)];
@@ -68,13 +68,13 @@ function makeProject(count, seed) {
   return {project: p, make, W, H};
 }
 function editor(project) {
-  U.reset(); U.touch(project); U.sync(project);
+  U.reset(); J.touch(project); J.sync(project);
   const history = [], future = [];
   return {
     get project() { return project; },
-    edit(fn, touched) { const before = U.mark(project); fn(project); U.checkpoint(history, future, before); U.touch(project, touched); },
-    derive(fn, touched) { fn(project); U.touch(project, touched); },
-    go(n) { const t = U.jump(history, future, U.mark(project), n); if (!t) return false; project = U.root(); U.touch(project, undefined, true); return true; }
+    edit(fn, touched) { const before = U.mark(project); fn(project); U.checkpoint(history, future, before); J.touch(project, touched); },
+    derive(fn, touched) { fn(project); J.touch(project, touched); },
+    go(n) { const t = U.jump(history, future, U.mark(project), n); if (!t) return false; project = J.root(); J.touch(project, undefined, true); return true; }
   };
 }
 const CHECKS = ["returnPlane", "diffPair", "crosstalk"];
@@ -200,7 +200,7 @@ function soak(count, seed, steps) {
   const Bp = makeProject(count, seed), ed = editor(Bp.project), docOf = () => ed.project.documents[0], e = I.engine();
   const s = {ed, touched: [], get doc() { return docOf(); }};
   ed.edit(() => { PP.apply(s.doc, defs, {project: ed.project}); });
-  const r = rng(seed * 31 + 7), list = ops(Bp, s), pass = () => drain(e.update(ed.project, docOf(), defs, {store: U}, {prefs: false, checks: CHECKS}));
+  const r = rng(seed * 31 + 7), list = ops(Bp, s), pass = () => drain(e.update(ed.project, docOf(), defs, {store: J}, {prefs: false, checks: CHECKS}));
   const K0 = () => e.state(docOf().id)?.memo?.get("si.kept") || null;
   pass();
   let compared = 0, kept = 0, settled = 0;
@@ -232,7 +232,7 @@ function soak(count, seed, steps) {
 // made again.
 function crowd(seed) {
   const Bp = makeProject(60, seed), ed = editor(Bp.project), docOf = () => ed.project.documents[0], e = I.engine(), r = rng(seed);
-  const pass = () => drain(e.update(ed.project, docOf(), defs, {store: U}, {prefs: false, checks: CHECKS}));
+  const pass = () => drain(e.update(ed.project, docOf(), defs, {store: J}, {prefs: false, checks: CHECKS}));
   pass();
   const anchor = docOf().items.find(i => i.kind === "track" && i.net && SIGNAL.includes(i.layer));
   let compared = 0;
@@ -254,7 +254,7 @@ function crowd(seed) {
 // met already.
 function churn(seed) {
   const Bp = makeProject(60, seed), ed = editor(Bp.project), docOf = () => ed.project.documents[0], e = I.engine(), r = rng(seed);
-  const pass = () => drain(e.update(ed.project, docOf(), defs, {store: U}, {prefs: false, checks: CHECKS}));
+  const pass = () => drain(e.update(ed.project, docOf(), defs, {store: J}, {prefs: false, checks: CHECKS}));
   pass();
   const parked = [];
   let compared = 0, steps = 0;

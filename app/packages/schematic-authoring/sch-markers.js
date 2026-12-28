@@ -24,7 +24,7 @@ globalThis.WaffleSchMarkers = (() => {
   function list(docId) {
     const C = K();
     if (!C) return [];
-    const p = host?.project?.(), d = p?.documents?.find(x => x.id === docId), v = d && G.WaffleUndoStore?.documentVersions?.(d, p);
+    const p = host?.project?.(), d = p?.documents?.find(x => x.id === docId), v = d && G.WaffleJournal?.documentVersions?.(d, p);
     const cache = sheetCache();
     const stamp = C.revision() + "|" + (v ? v.floor + "/" + v.project + "/" + v.items + "/" + v.outer + "/" + v.library : "?"), hit = cache.get(docId);
     if (hit && hit.stamp === stamp && hit.project === p && v) return hit.list;

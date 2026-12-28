@@ -8,6 +8,7 @@
 // that may not make it): it changes nothing, its edit is answered false, and the status says why. Neither the status nor
 // the dialog says that it worked or that something failed inside. Then gestures, history and the refused edit itself, which starts no check and no pour refill. tests/core/object-locks.cjs has the rule; tests/automation/headless-parity.py the MCP commands.
 const assert = require("node:assert/strict"), path = require("node:path"), {pathToFileURL} = require("node:url"), {isDeepStrictEqual} = require("node:util");
+const {watch} = require("../support/follow.cjs");
 const {actions} = require("../../docs/headless-parity.json");
 
 const ACTIONS = actions.filter(a => !/^view state only|^navigation between|^per-user editor/.test(a.reason || "") && !a.menus.includes("file")
@@ -63,6 +64,7 @@ async function open(browser) {
     localStorage.setItem("atrium.prefs", JSON.stringify({format: "atrium-prefs", version: 1, values: {"general.efficiency": "always", "general.startPage": "never"}}));
     globalThis.open = () => null;
   });
+  await page.addInitScript(watch);
   await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
   await page.waitForFunction(() => globalThis.WaffleNavHost?.project?.());
   await page.evaluate(async ([defs, HELD]) => {
@@ -118,7 +120,8 @@ async function open(browser) {
       },
       // The next projects open where the design takes no edit (a mode of REFUSES). "window" is a second window of a main
       // window that has the project (a stand-in, which counts the edits it is sent).
-      refuses: null, sent: 0, handed: 0,
+      // reason: what it says of the edit refused, when the action is known to make one.
+      refuses: null, reason: null, sent: 0, handed: 0,
       async showInWindow(project, tab) {
         project.id = "main";
         const client = await WaffleLazy.need("WaffleProjectWindowClient");
@@ -155,6 +158,9 @@ async function open(browser) {
         const controls = usable(dialogs().filter(d => !d.querySelector(".nav-palette-foot")).at(-1));
         const control = name ? controls.find(c => nameOf(c) === name) : controls.filter(b => b.matches("button:is(.primary,[data-variant=primary],[class*=primary])")).at(-1);
         if (control) { work(control); await frames(6); }
+        // An action can end before the work it started has its answer (a refill, a route): a refused edit has 10 s to say why.
+        const why = () => !this.reason || this.handed > handed || this.reason.test(status.textContent);
+        for (const until = performance.now() + 10000; !why() && performance.now() < until;) await wait(10);
         const dialog = dialogs().at(-1), line = lineOf();
         const after = host.docById(id)?.items || [], result = {changed: this.changed(before, after, true), open: this.changed(before, after), said: status.textContent + (dialog ? "\n" + dialog.textContent : ""),
           steps: host.undoSteps().history.length - steps, edits: edits - edited, failed: failures() - failed, sent: this.sent - sent, handed: this.handed - handed, dialog: !!dialog, line: line === ready ? null : line,
@@ -177,12 +183,12 @@ async function open(browser) {
 const EDITS = {pcb: ["delete", "cut", "swap-components", "swap-library", "union-create", "designators-place", "testpoint-manager"], schematic: ["delete", "cut", "annotate-reset"]};
 async function everyAction(browser, kind) {
   const items = ITEMS[kind], all = items.map(i => i.id), some = all.filter((_, k) => k % 2), faults = [], changing = [], skipping = new Set(), openOnly = new Set(), controls = new Map(), counts = {};
-  let page = await open(browser), refuses = null;
+  let page = await open(browser), refuses = null, reason = null;
   // An action without an answer in 30 s is tried once more in a new page, and is then a fault: it was not tested.
   const run = async (action, locked, name) => {
     for (let attempt = 0; attempt < 2; attempt++) {
       let timer;
-      try { return await Promise.race([page.evaluate(([refuses, ...a]) => { if (lockTest.refuses !== refuses) { lockTest.refuses = refuses; lockTest.clean = null; } return lockTest.act(...a); }, [refuses, action, kind, items, locked, name]), new Promise((_, no) => { timer = setTimeout(() => no(Error("no answer in 30 s")), 30000); })]); }
+      try { return await Promise.race([page.evaluate(([refuses, reason, ...a]) => { if (lockTest.refuses !== refuses) { lockTest.refuses = refuses; lockTest.clean = null; } lockTest.reason = reason; return lockTest.act(...a); }, [refuses, reason, action, kind, items, locked, name]), new Promise((_, no) => { timer = setTimeout(() => no(Error("no answer in 30 s")), 30000); })]); }
       catch (error) { if (attempt) faults.push(action + (locked.length ? " on locked objects: " : ": ") + error.message); await page.close().catch(() => {}); page = await open(browser); }
       finally { clearTimeout(timer); }
     }
@@ -190,10 +196,11 @@ async function everyAction(browser, kind) {
   };
   // Where the design takes no edit: an action that edits it (an undo step in the control) changes nothing and says why,
   // or is handed to the main window; one that asks first (a dialog) does not fail.
-  async function refusals(mode, {least, reason, edits}) {
+  async function refusals(mode, {least, reason: says, edits}) {
     let refused = 0; refuses = mode;
     for (const [label, control] of controls) {
       const {action, name} = control, stops = control.steps && edits(control, action);
+      reason = stops ? says : null;
       const got = (stops || control.dialog && !name && mode === "released") && await run(action, [], name);
       if (!got || got.missing) continue;
       const fault = text => faults.push(label + " (" + mode + ") " + text);
@@ -203,9 +210,10 @@ async function everyAction(browser, kind) {
       if (got.handed) continue;
       if (got.steps || got.edits || got.sent || got.wrote.length) fault("edited the design");
       if (got.made) fault("was answered that its edit was made");
-      if (!reason.test(got.said)) fault("gave no reason: " + JSON.stringify(got.said));
+      if (!says.test(got.said)) fault("gave no reason: " + JSON.stringify(got.said));
       if (control.line && got.line === control.line) fault("reported in its dialog what it had not done: " + got.line);
     }
+    reason = null;
     if (refused < least) faults.push("only " + refused + " actions were refused (" + mode + ")");
     return refused;
   }
@@ -520,15 +528,15 @@ async function aftermath(browser) {
       WafflePrefs.set("general.efficiency", "never"); WafflePrefs.set("pcb.livePours", "live");
       await lockTest.openNew("pcb", items, locked);
       host.edit(() => { lockTest.item("l1").text = "First"; }, "First", [lockTest.item("l1")]); await wait(1500);
-      const stage = host.stageEdit, queued = []; host.stageEdit = (phase, key, ...rest) => { queued.push(phase + " " + key); return stage(phase, key, ...rest); };
+      __work.stages.length = __work.runs.length = 0;
       const steps = host.undoSteps().history.length, edits = lockTest.edits(), revision = host.revision();
       const done = host.edit(() => { for (const id of ["p1", "v1"]) lockTest.item(id).x += 25; }, "Move", [lockTest.item("p1"), lockTest.item("v1")]);
-      await wait(1500); host.stageEdit = stage;
-      return {done, queued: [...new Set(queued)].filter(q => /^(pours|rules) |pour|drc/.test(q)).sort(), steps: host.undoSteps().history.length - steps, edits: lockTest.edits() - edits, revised: host.revision() !== revision};
+      await wait(1500); const queued = [...__work.stages, ...__work.runs];
+      return {done, queued: [...new Set(queued)].filter(q => /refill|pour|drc/.test(q)).sort(), steps: host.undoSteps().history.length - steps, edits: lockTest.edits() - edits, revised: host.revision() !== revision};
     }, [ITEMS.pcb, locked]);
     const free = await run([]), refused = await run(["p1"]);
     assert.equal(free.steps, 1, "two objects moved by one edit are one undo step");
-    assert.ok(free.edits >= 1 && free.queued.some(q => /pour/.test(q)) && free.queued.some(q => /drc/.test(q)), "an accepted edit queues the checks and the refill: " + free.queued);
+    assert.ok(free.edits >= 1 && free.queued.some(q => /refill|pour/.test(q)) && free.queued.some(q => /drc/.test(q)), "an accepted edit queues the checks and the refill: " + free.queued);
     assert.deepEqual(refused, {done: false, queued: [], steps: 0, edits: 0, revised: false}, "a refused edit starts nothing");
     // A command is one undo step, one announcement, and one pass of the checks and refill, with or without locked objects to skip.
     const command = (action, locked) => page.evaluate(async ([items, action, locked]) => {
@@ -536,11 +544,11 @@ async function aftermath(browser) {
       await lockTest.openNew("pcb", items, locked); await wait(300);
       host.edit(() => { lockTest.item("l1").text = "First"; }, "First", [lockTest.item("l1")]); await wait(1500);
       host.select(["p1", "p2", "p3"], "p2"); host.canvas().focus(); await wait(100);
-      const stage = host.stageEdit, queued = []; host.stageEdit = (phase, key, ...rest) => { queued.push(phase + " " + key); return stage(phase, key, ...rest); };
+      __work.stages.length = __work.runs.length = 0;
       const steps = host.undoSteps().history.length, edits = lockTest.edits();
       if (action === "nudge") host.executeKey("nudge", [0, 1]); else host.act(action);
-      await wait(1500); host.stageEdit = stage;
-      return {steps: host.undoSteps().history.length - steps, edits: lockTest.edits() - edits, queued: queued.filter(q => /pour|drc/.test(q)).map(q => q.replace(/:.*/, "")).sort()};
+      await wait(1500); const queued = [...__work.stages, ...__work.runs];
+      return {steps: host.undoSteps().history.length - steps, edits: lockTest.edits() - edits, queued: queued.filter(q => /refill|pour|drc/.test(q)).map(q => q.replace(/:.*/, "")).sort()};
     }, [ITEMS.pcb, action, locked]);
     for (const action of ["nudge", "rotate-cw", "align-left", "delete"]) {
       const all = await command(action, []), some = await command(action, ["p1"]);

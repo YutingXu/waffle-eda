@@ -45,9 +45,9 @@ async function routeSuggestionWorker(browser) {
     const disabled = await page.evaluate(() => WaffleRouteSuggest.debug());
     assert.equal(disabled.worker, "none", "arming the tool creates no idle worker");
     const hover = async () => {
-      const point = await page.evaluate(() => {
+      const point = await page.evaluate(async () => {
         const host = WaffleNavHost, box = host.canvas().getBoundingClientRect();
-        const wire = host.connections().airwires.find(wire => wire.net === "Worker scope");
+        const wire = (await host.readConnections()).airwires.find(wire => wire.net === "Worker scope");
         const middle = wire.from.map((coordinate, i) => (coordinate + wire.to[i]) / 2);
         const [x, y] = host.view().worldToScreen(middle);
         return [box.left + x, box.top + y];

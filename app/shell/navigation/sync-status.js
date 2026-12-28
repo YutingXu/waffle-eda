@@ -29,7 +29,7 @@ globalThis.WaffleSyncStatus = (() => {
   // A committed document version lets an unchanged sheet keep its print without rereading items.
   // Its local graph also depends on the definitions it references, which can change in place.
   const keptBoards = new WeakMap(), keptSheets = new WeakMap();
-  const versions = (doc, project) => globalThis.WaffleUndoStore?.documentVersions?.(doc, project) || null;
+  const versions = (doc, project) => globalThis.WaffleJournal?.documentVersions?.(doc, project) || null;
   function unchanged(d, c, v) {
     return c?.version && v && c.items === d.items && c.length === d.items.length &&
       c.version.seq >= v.floor && c.version.seq <= v.seq && c.version.items === v.items;
@@ -40,7 +40,7 @@ globalThis.WaffleSyncStatus = (() => {
         old.version.floor !== version.floor) return false;
     // The ECO reads component evidence and the presence of routed copper on each net.
     // Geometry-only in-place edits leave both alone. Splices and unknown journal ranges rebuild.
-    return globalThis.WaffleUndoStore?.onlyRecordedItemUpdates?.(board, old.version.seq, (before, after) =>
+    return globalThis.WaffleJournal?.onlyRecordedItemUpdates?.(board, old.version.seq, (before, after) =>
       before.id === after.id && before.kind === after.kind && before.kind !== "part" && before.net === after.net &&
       !before.pinNets && !after.pinNets);
   }
@@ -187,8 +187,7 @@ globalThis.WaffleSyncStatus = (() => {
         cancelIdle = null;
         refresh().catch(() => {});
       };
-      const job = H.stageEdit?.("idle", "sync-status", run);
-      cancelIdle = job ? () => job.cancel() : onIdle(run);
+      cancelIdle = WaffleFollow.stage("idle", "sync-status", run).cancel;
     }, globalThis.WafflePower?.delay?.(delay) ?? delay);
   }
   function schedule(delay = 900) {
@@ -363,7 +362,7 @@ globalThis.WaffleSyncStatus = (() => {
   let groupCache = null, labelDoc = null;
   function groupArtwork(doc, defs) {
     const project = H.project(), revision = H.revision?.(), groups = doc.sync.clusters, old = groupCache;
-    const store = globalThis.WaffleUndoStore, version = store?.documentVersions?.(doc, project, true);
+    const store = globalThis.WaffleJournal, version = store?.documentVersions?.(doc, project, true);
     const transient = H.drag?.()?.before;
     const sameOwner = old?.project === project && old.doc === doc && old.groups === groups && old.outline === doc.outline &&
       old.defs === defs && old.items === doc.items && old.length === doc.items.length;

@@ -6,7 +6,7 @@
 //   * the patch goes through host.derive({touched: scopes}): the Undo journal records it with a
 //     scoped comparison, never a full one (undo-store stats().full);
 //   * the board's journal range names only the changed items (what online DRC, the redraw, the
-//     minimap, live pours and Design Insights read through WaffleUndoStore.changed/recordedChanges);
+//     minimap, live pours and Design Insights read through WaffleJournal.changed/recordedChanges);
 //   * online DRC hands WaffleRules.drc at most a neighbourhood (here 2,000 of 25,600 items).
 // Then, on a saved (folder) project: no whole-project audit runs while both editors are idle; an
 // item changed without its Undo hint is not published until the host saves, when the audit

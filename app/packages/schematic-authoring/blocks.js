@@ -257,11 +257,15 @@ globalThis.WaffleBlocks = (() => {
       }
     }
     const r=footer(dlg);button(r,"Cancel",()=>dlg.close());
-    primary(button(r,"Choose position",()=>{
+    primary(button(r,"Choose position",async()=>{
       if(ctx.isCurrent?.()===false)return;
       if(new Set(mapping.values()).size!==mapping.size){ctx.info("Each block net needs a separate destination.");say(dlg,"Two block nets point at the same board net. Choose a different destination for each net, or leave one as a new isolated net.");return;}
       dlg.close();
-      try{ctx.placePlan(placement(ctx,block,mapping));}catch(error){ctx.info(error.message);return;}
+      try{
+        await WaffleLazy.forContent(ctx.project,{documents:[{kind:"pcb",items:block.items}],library:block.library});
+        if(ctx.isCurrent?.()===false)return;
+        ctx.placePlan(placement(ctx,block,mapping));
+      }catch(error){ctx.info(error.message);return;}
       ctx.info("Click to place the block’s top-left corner. Escape cancels.");
     }));show(dlg);
   }

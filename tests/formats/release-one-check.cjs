@@ -15,7 +15,7 @@ const boardOf = p => p.documents.find(d => d.kind === "pcb");
 // adds to its findings.
 const check = WaffleRules.checkBoard, pours = WaffleDRCPours;
 let runs = 0, during = () => {};
-globalThis.WaffleDRCPours = {...pours, verify: (doc, defs, rules, o) => { runs++; during(o); return pours.verify(doc, defs, rules, o); }};
+globalThis.WaffleDRCPours = {...pours, steps: (doc, defs, rules, o) => { runs++; during(o); return pours.steps(doc, defs, rules, o); }};
 const counted = async make => { runs = 0; const result = await make(); return {result, runs}; };
 const bytes = out => JSON.stringify([out.record, out.files.map(f => [f.name, J.sha256(f.data)])]);
 const force = {date, force: true};
@@ -255,6 +255,7 @@ require("../support/async-suite.cjs")(async () => {
       "the electrical rules of the rule book": "WaffleERC",
       "schedules work or runs it elsewhere": "WaffleWorkerPool WaffleLivePourClient WaffleAdaptive WaffleAdaptiveSensors WaffleTranslatorClient WaffleJobs WaffleJobHost WaffleTrace",
       "the same answer, kept up to date": "WaffleConnectivityLive",
+      "loads the change journal, which the list has by its own name": "WaffleUndoStore",
       "import, export and tables": "WaffleBase64 WaffleXML WaffleBoardShapeSources WaffleImportFormats WaffleFabOutputs WaffleImportReports WafflePanel WafflePickAndPlace WaffleTableData",
     };
     require(appFile("lazy"));

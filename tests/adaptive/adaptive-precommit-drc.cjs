@@ -17,6 +17,7 @@ for (const m of [
   require(appFile(m + ".js"));
 }
 require("../../app/shared/adaptive/adaptive-stats.js");
+require("../../app/kernel/jobs/follow.js"); // (without a driver nothing runs by itself)
 require("../../app/kernel/runtime/adaptive.js");
 require("../../app/shell/workbench/adaptive-sensors.js");
 
@@ -332,15 +333,7 @@ async function withIntegrationEnv(fn) {
     publish(docId, source, list, adapter, opts) {
       publishedToChecks.push({docId, source, count: list?.length || 0, opts});
     },
-    clear() {},
-    scheduler: {
-      client() {},
-      plan() {},
-      cancel() {},
-      queue() {},
-      pending: () => false,
-      running: () => false
-    }
+    clear() {}
   };
 
   const fixture = makePcbFixture();
@@ -575,8 +568,7 @@ test("8. lazy binding on waffle-adaptive-sensors-ready works when sensors load a
   globalThis.removeEventListener = (t, fn) => globalEmitter.removeEventListener(t, fn);
   globalThis.WafflePower = {idle: () => false, efficient: () => false, onChange: () => () => {}};
   globalThis.WaffleChecks = {
-    attach() {}, publish() {}, clear() {},
-    scheduler: {client() {}, plan() {}, cancel() {}, queue() {}, pending: () => false, running: () => false}
+    attach() {}, publish() {}, clear() {}
   };
 
   try {
@@ -638,14 +630,14 @@ test("9. zero-idle-CPU static check: drc-online.js and drc-view.js introduce zer
 
 test("10. previewTentative compiles rules fresh via kit.compile and never shares or mutates committed WaffleRules.compiled() cache", () => {
   const {doc, defs, rules, project} = makePcbFixture();
-  const U = globalThis.WaffleUndoStore;
+  const U = globalThis.WaffleUndoStore, J = globalThis.WaffleJournal;
   const E = globalThis.WaffleEditSummary;
-  assert.ok(U && E, "WaffleUndoStore and WaffleEditSummary must be loaded");
+  assert.ok(J && E, "WaffleJournal and WaffleEditSummary must be loaded");
 
   Rules.store(doc, project, rules);
   U.reset();
-  U.touch(project);
-  U.sync(project);
+  J.touch(project);
+  J.sync(project);
 
   const cursor = E.cursor(doc, {project});
   assert.ok(cursor && cursor.stamp, "expected real edit-summary cursor with stamp");
@@ -1150,8 +1142,7 @@ test("19. move-end firing BEFORE adaptive-sensors (Escape cancel order) records 
   Sensors.setClock(clock);
   globalThis.WafflePower = {idle: () => false, efficient: () => false, onChange: () => () => {}};
   globalThis.WaffleChecks = {
-    attach() {}, publish() {}, clear() {},
-    scheduler: {client() {}, plan() {}, cancel() {}, queue() {}, pending: () => false, running: () => false}
+    attach() {}, publish() {}, clear() {}
   };
 
   const fixture = makePcbFixture();
@@ -1304,7 +1295,7 @@ test("21. the preview shows the board after the drop: what follows the drag is i
 // The rules find "near U77" on the board itself, also when the board after the drop is another one.
 test("22. a rule scoped by a distance holds in the preview when something follows the drag", async () => {
   await withIntegrationEnv(async ({fixture, host, clock, domDoc}) => {
-    const {doc, project, defs} = fixture, via = doc.items.find(i => i.id === "via-a"), B = globalThis.WaffleBoardEdit, U = globalThis.WaffleUndoStore;
+    const {doc, project, defs} = fixture, via = doc.items.find(i => i.id === "via-a"), B = globalThis.WaffleBoardEdit, U = globalThis.WaffleUndoStore, J = globalThis.WaffleJournal;
     const Q = globalThis.WaffleDesignQuery, record = globalThis.WaffleDesignQueryRecord;
     doc.items.push({kind: "part", id: "anchor", def: "pkg1", ref: "U77", x: -3, y: 4, angle: 0, layer: "Top", pinNets: {}},
       {kind: "track", id: "trk-c", net: "NET_C", width: 0.1, layer: "Top", points: [[-4, 1], [-2, 1]]}, {kind: "track", id: "trk-via", net: "NET_A", width: 0.1, layer: "Top", points: [[5, 0], [8, 0]]},
@@ -1313,7 +1304,7 @@ test("22. a rule scoped by a distance holds in the preview when something follow
     base.priority = 20;
     rules.list.push({...base, id: "near", name: "Near U77", priority: 1, gap: 1.5, scope: Q.bind("object near U77 within 5 mm", Q.context(project, doc)).record, scope2: record.selector("all")});
     Rules.store(doc, project, rules);
-    U.reset(); U.mark(project); U.record(project);
+    U.reset(); U.mark(project); J.record(project);
     domDoc.dispatch("pointerdown", {target: host._canvas, button: 0, pointerId: 71, pointerType: "mouse", clientX: 10, clientY: 10});
     const drag = {kind: "move", before: U.mark(project), translation: {affected: [via]}};
     via.x = -3;
@@ -1326,7 +1317,7 @@ test("22. a rule scoped by a distance holds in the preview when something follow
     domDoc.dispatch("pointerup", {target: host._canvas, pointerId: 71, pointerType: "mouse"});
     host._setDrag(null);
     const made = B.settle(doc, project, defs, {touched: [via]});
-    U.record(project, {doc, items: [via, ...made.followed]});
+    J.record(project, {doc, items: [via, ...made.followed]});
     assert.deepEqual(made.teardrops, ["drop"], "a teardrop goes with the drop");
     assert.deepEqual(near(Rules.drc(doc, defs, rules, {project}).violations), ["trk-c via-a"]);
     assert.deepEqual(preview, ["trk-c via-a"], "the preview shows what the check after the drop finds");

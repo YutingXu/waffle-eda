@@ -53,53 +53,33 @@ globalThis.WaffleReleaseSession = (() => {
   const task = body => WaffleJobHost.task(x => body({...x, show: p => x.show({...p, done: p.index, within: share(p.part)})}));
   const words = ({label, part}) => label + (part && !part.label ? ": " + part.index + " of " + part.total : "");
   /** A copy of the design without its history, made with turns for the page between the parts. Null if it changed meanwhile. */
-  async function copy(project) {
-    const revision = WaffleProjectSession.capture(WaffleNavHost, {revision: true}), out = {}, parts = WaffleReleaseJobs.cut(WaffleRevisionRecord.withoutSnapshotData(project), ["project"]);
+  async function plain(project) {
+    const revision = WaffleProjectSession.capture(WaffleNavHost, {revision: true}), out = {}, parts = WaffleDesignCopy.cut(WaffleRevisionRecord.withoutSnapshotData(project), ["project"]);
     for (let took = 0, turn = performance.now();;) {
       if (!revision()) return null;
       const from = performance.now(), {done, value} = parts.next(took);
       if (done) return out.project;
-      WaffleReleaseJobs.place(out, structuredClone(value)); took = performance.now() - from;
+      WaffleDesignCopy.place(out, structuredClone(value)); took = performance.now() - from;
       if (performance.now() - turn > 12) { await new Promise(r => setTimeout(r)); turn = performance.now(); }
     }
   }
   function open() {
-    let session = null, told = null, scripts = 0, clean = true, checked = false, current = null, closed = false;
+    const copy = WaffleDesignSession.open("The design changed while preparing the release.", {holding: {id: "release", owner: "app",
+      of: () => WaffleNavHost.project(),
+      bytes: () => 40e6 + 4e3 * (WaffleNavHost.project()?.documents?.reduce((n, d) => n + (d.items?.length || 0), 0) || 0)}});
+    let clean = true, checked = false, current = null, closed = false;
     // The next one ends the one before it, and closing ends the last: what the page does for it stops at its next step.
     const begin = body => {
       if (closed) throw Error("The release's session is closed.");
       current?.cancel();
       return current = task(body);
     };
-    // All that the worker's copy holds of the open design: its edits, what changes without one (WaffleRules.unrecorded: a
-    // loaded enclosure or 3D model, adopted copper, the day, the language) and the user's settings.
-    const state = () => {
-      const H = WaffleNavHost, project = H.project();
-      return JSON.stringify([H.projectEpoch?.(), H.authoredRevision?.(), H.revision?.(), project.activeVariant, WaffleTranslatorClient.userSettings(),
-        project.documents.filter(d => d.kind === "pcb").map(WaffleRules.unrecorded)]);
-    };
-    // The page edits on between two parts; half of one design and half of another is no design.
-    function* parts(project, files) {
-      const all = WaffleReleaseJobs.design(project, {files, settings: WaffleTranslatorClient.userSettings()});
-      for (let took;;) {
-        const {done, value} = all.next(took);
-        if (done) return;
-        if (state() !== told) throw Error("The design changed while preparing the release.");
-        took = yield value;
-      }
-    }
     // The worker's copy is good for one state of the design. A check also needs the page's own modules, no more and no
     // fewer, so it has a worker that made nothing yet: an exporter may load modules that the page does not have.
-    async function worker(project, signal, checks) {
-      await WaffleLazy.need("WaffleImportWorkerSource");
-      signal.throwIfAborted();   // no worker for a release that is over
-      const files = WaffleLazy.loadedFiles(), now = state();
-      if (!session || told !== now || checks && !(clean && scripts === files.length)) {
-        session?.close();
-        session = WaffleJobHost.open({init: () => parts(project, files)}); told = now; scripts = files.length; checked = false;
-      }
+    async function worker(signal, checks) {
+      if (await copy.ready(signal, more => checks && (more || !clean))) checked = false;
       clean = !!checks; checked ||= !!checks;   // checked: it keeps each board's rule check for the reports
-      return session;
+      return copy;
     }
     const filling = show => e => show({index: 0, total: 1, label: "Filling copper pours", part: {index: e.done, total: e.total || 1}});
     const input = (project, ref, options) => ({ref, options, revision: project.revision});
@@ -110,7 +90,7 @@ globalThis.WaffleReleaseSession = (() => {
       return job;
     }
     const examine = (project, use, show) => async (ref, {signal, progress, examine, pack, landing, provenance, preflight, freeze, ...options}) =>
-      use(heard((await worker(project, signal, true)).run("release.check", input(project, ref, options)), show));
+      use(heard((await worker(signal, true)).run("release.check", input(project, ref, options)), show));
 
     const check = (project, ref, opts = {}) => begin(async ({signal, show, use}) => {
       show({index: 0, total: 1, label: "Preparing"});   // not counted: the checks give their own count
@@ -138,7 +118,7 @@ globalThis.WaffleReleaseSession = (() => {
         examine: examine(project, use, part => at(1, part.label, part)),
         pack: async ({set, packages, options}) => {
           judged = options.preflight.checks;
-          held = await worker(project, signal);   // as the checks read it, whatever loads while the page draws; an edit refuses the release
+          held = await worker(signal);   // as the checks read it, whatever loads while the page draws; an edit refuses the release
           if (opts.outputs === false) return null;
           const pages = await drawings(project, packages, options, {signal, show: (index, label) => at(2 + index, label)});
           const given = await sources(project, packages, options, signal);
@@ -162,12 +142,12 @@ globalThis.WaffleReleaseSession = (() => {
       return WaffleRelease.previewAsync(project, ref, {...opts, signal, progress: filling(show),
         make: async ({set, options}) => {
           const first = [{set}], pages = await drawings(project, first, options, {signal, show() {}}), given = await sources(project, first, options, signal);
-          const s = await worker(project, signal, !checked && set.outputs.some(o => o.enabled && o.kind === "drc"));
+          const s = await worker(signal, !checked && set.outputs.some(o => o.enabled && o.kind === "drc"));
           clean = false;
           return use(heard(s.run("release.preview", {...input(project, set, options), given, drawn: pages}), show));
         }});
     });
-    return Object.freeze({check, release, preview, words, close() { closed = true; current?.cancel(); session?.close(); session = null; }});
+    return Object.freeze({check, release, preview, words, close() { closed = true; current?.cancel(); copy.close(); }});
   }
-  return Object.freeze({open, copy});
+  return Object.freeze({open, copy: plain});
 })();

@@ -5,11 +5,12 @@
 // typed edit to that, and every wire a script draws to its dots (issue 862). Then the API's layer on a board component
 // (issue 631).
 const assert = require("node:assert/strict");
+const WaffleCommandsHeadless = require("../support/command-host.cjs");
 const {load, defsOf} = require("./support/helpers.cjs");
 load(["model", "parts", "source-file", "format-2-codec", "sch-objects", "sch-harness", "hierarchy", "pcb-appearance", "stackup", "viastack",
   "wire-edit", "auto-wire", "edit-selection", "sch-place", "sheet-sync", "paste-special", "pcb-edit", "pcb-list", "rules", "project-rules", "note-fields", "calculation-intent", "calculation-core",
   "query-fields", "calculators", "calculation-helpers", "calculation-records", "calculation-graph", "calculation-design", "calculations", "numeric-fields",
-  "legacy-command-contract", "commands-headless", "erc", "proposal", "atrium-api", "ai"]);
+  "legacy-command-contract", "commands-headless", "erc", "proposal", "commit", "headless-keeper", "atrium-api", "ai"]);
 let AI;
 globalThis.WaffleButter = {register: (feature, commands) => { AI = commands; }};
 load(["ai-service"]);

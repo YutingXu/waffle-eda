@@ -359,6 +359,14 @@ class ExtensionsAndWidgetsTests(Client, unittest.TestCase):
         sheet = self.tool("run_extension_command", {"command": "netLengths.export", "document_id": kinds["schematic"]})
         self.assertFalse(sheet.get("exported_files"), "a board command does nothing on a sheet")
 
+    def test_command_with_a_declared_job(self):
+        # The job (contributes.jobs) runs in an unprivileged process of its own, as the extension's worker does.
+        source = ROOT / "extensions" / "examples" / "teardrop-audit"
+        self.open_project(make_sample(self.root / "job", "Sensor.waffle"), "--extension", str(source))
+        board = next(d["id"] for d in self.tool("project_summary")["documents"] if d["kind"] == "pcb")
+        answer = self.tool("run_extension_command", {"command": "teardropAudit.run", "document_id": board})
+        self.assertEqual(sorted(answer["value"]), ["ends", "missing", "stale"])
+
     def test_builtin_widgets_and_v1_table_in_list_notebook(self):
         sample = make_sample(self.root / "widgets_builtin", "Sensor.waffle")
         self.open_project(sample, "--allow-write")

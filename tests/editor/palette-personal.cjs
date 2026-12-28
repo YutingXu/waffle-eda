@@ -4,6 +4,7 @@ const data = new Map();
 globalThis.localStorage = {getItem:key=>data.get(key) ?? null,setItem:(key,value)=>data.set(key,String(value)),removeItem:key=>data.delete(key)};
 for (const m of ["i18n", "model", "project-session", "prefs", "blocks", "edit-selection", "selection-clipboard", "clip-history", "palette-personal"])
   require(require("../support/app-source-paths.cjs").appFile(m+".js"));
+globalThis.WaffleLazy = {forContent: () => null}; // (nothing in these blocks waits for code)
 const P = WafflePalettePersonal, C = WaffleClipHistory, A = Waffle;
 
 assert.deepEqual(P.saveAliases("cmd:grid","wire dot, Wire dot, layout-grid"),["wire dot","layout-grid"]);

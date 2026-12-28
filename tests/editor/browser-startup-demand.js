@@ -185,10 +185,10 @@ async function physicalConnectivityDemand(browser) {
       return h.doc().kind;
     }),"schematic");
     assert.equal(requests.length,1);
-    const dormant = await page.evaluate(() => {
+    const dormant = await page.evaluate(async () => {
       const h = WaffleNavHost, board = h.project().documents.find(doc => doc.kind === "pcb");
       h.selectDocument(board.id);
-      const graph = h.connections();
+      const graph = await h.readConnections();
       return {kind:h.doc().kind, empty:graph.airwires.length};
     });
     assert.deepEqual(dormant,{kind:"pcb",empty:0});
@@ -213,11 +213,11 @@ async function physicalConnectivityDemand(browser) {
         return action === "add-pcb" ? h.doc().kind === "pcb" : h.project().name === "Untitled";
       },action);
       assert.equal(requests.length,1);
-      assert.equal(await page.evaluate(() => {
+      assert.equal(await page.evaluate(async () => {
         const h = WaffleNavHost, board = h.project().documents.find(doc => doc.kind === "pcb");
         h.selectDocument(board.id);
-        return h.connections()?.airwires.length;
-      }),0,"the new board can synchronously read its physical connectivity");
+        return (await h.readConnections()).airwires.length;
+      }),0,"the new board's physical connectivity is read");
     });
   }
   console.log("PASS Add PCB and New Project load the solver after confirmation from a schematic-only project");
@@ -252,9 +252,9 @@ async function physicalConnectivityDemand(browser) {
     await page.waitForFunction(() => WaffleNavHost.doc().name === "Sensor board");
     const identity = await page.evaluate(async () => {
       const [base,live,second] = await concurrentConnectivity;
-      const h = WaffleNavHost, graph = h.connections(), exact = base.inspectFull(h.doc(),h.defs());
+      const h = WaffleNavHost, graph = await h.readConnections(), exact = base.inspectFull(h.doc(),h.defs());
       return {oneBase:base === second && base === WaffleConnectivity, live:live === WaffleConnectivityLive,
-        synchronous:Array.isArray(graph.airwires), nets:graph.nets.length,
+        wires:Array.isArray(graph.airwires), known:h.connections() === graph, nets:graph.nets.length,
         same:JSON.stringify([graph.nets,graph.shorts,graph.airwires]) === JSON.stringify([exact.nets,exact.shorts,exact.airwires])};
     });
     assert.equal(identity.oneBase,true);

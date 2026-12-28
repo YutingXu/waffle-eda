@@ -348,7 +348,7 @@ globalThis.WaffleInspectorHost = (() => {
       const d = h.doc(), selectedIds = h.selectedIds(), project = h.project();
       const overview = h.pcb() && h.tool() === "select" && !selectedIds.size && !G.WafflePCBDrawUI?.inspected;
       const facts = overview && overviewFacts(d), shown = stamp, aside = !shown && overviewAside || null;
-      stamp = facts && G.WaffleUndoStore?.trackOverview?.(d, project, aside ? aside.stamp : shown,
+      stamp = facts && G.WaffleJournal?.trackOverview?.(d, project, aside ? aside.stamp : shown,
         [h.unit(), G.WaffleBoardShape, G.WaffleComponentClasses, G.WaffleRooms,
           h.pcbEdit(), JSON.stringify(G.WafflePCBEdit?.filters?.pcb), ...facts],
         aside ? true : reuseOverview && !panel.querySelector("details[open]:not(.intel-links)"));

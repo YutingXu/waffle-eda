@@ -195,7 +195,7 @@ async function fanoutProject(page) {
     await WaffleLazy.need(["WaffleNavigatorPanel", "WaffleConnectionPreview", "WaffleChecks", "WaffleERC",
       "WaffleFindReplace", "WaffleNetsPanel"]);
     h.act("navigator-panel");
-    WaffleChecks.scheduler.plan("erc", {now:true});
+    WaffleFollow.plan("erc", {now:true});
     h.on("frame", () => { window.waffleWorkerFrame = {doc:h.currentId(), net:h.highlight(), selection:h.selection()}; });
   });
 }
@@ -388,13 +388,13 @@ async function eco(page, cdp) {
     await page.evaluate(name => waffleWorkerProbe.begin(name), name);
     try {
       await page.evaluate(({name, net}) => {
-        globalThis.waffleCrossRun = WaffleChecks.scheduler.stats().last.cross;
+        globalThis.waffleCrossRun = WaffleFollow.stats().last.cross;
         const h = WaffleNavHost, board = h.project().documents.find(d => d.kind === "pcb");
         const id = name + "-" + board.items.length;
         h.edit(() => { board.items.push({kind:"track", id, net:net ?? board.items.find(i => i.kind === "track" && i.net).net, layer:"Top", width:0.2, points:[[1, 1], [2, 2]]}); }, "Add track");
       }, {name, net});
       await page.waitForFunction(() => {
-        const stats = WaffleChecks.scheduler.stats();
+        const stats = WaffleFollow.stats();
         return stats.last.cross !== globalThis.waffleCrossRun && !stats.armed.includes("cross");
       });
       await page.evaluate(() => WaffleSyncStatus.refresh());
@@ -418,7 +418,7 @@ async function eco(page, cdp) {
   }));
   // A record the journal commits without an editor revision still moves the worker mirror.
   const recorded = await page.evaluate(async () => {
-    const h = WaffleNavHost, p = h.project(), U = WaffleUndoStore, board = p.documents.find(d => d.kind === "pcb");
+    const h = WaffleNavHost, p = h.project(), U = WaffleJournal, board = p.documents.find(d => d.kind === "pcb");
     const revision = h.revision(), before = U.recordedVersion();
     p.library.find(d => d.id === "worker-board-resistor").footprint.name = "Recorded footprint";
     U.touch(p); U.sync(p);

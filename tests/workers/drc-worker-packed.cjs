@@ -15,7 +15,7 @@ const {appFile} = require("../support/app-source-paths.cjs"), {thread, refillSou
 const option = name => process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : null, only = option("--only"), against = option("--against");
 for (const f of ["rooms", "dfa", "query-exchange", "undo-store", "finding-table", "live-pour-client", "diagnostics", "stackup", "rigid-flex", "sch-appearance", "drc-worker-source"]) require(appFile(f + ".js"));
 require("../pcb/dense-board.js");
-const G = globalThis, A = Waffle, P = WafflePolygonPour, U = WaffleUndoStore, R = WaffleRules, SOURCE = WaffleDRCWorkerSource;
+const G = globalThis, A = Waffle, P = WafflePolygonPour, U = WaffleUndoStore, J = WaffleJournal, R = WaffleRules, SOURCE = WaffleDRCWorkerSource;
 const rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];
 function random(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 
@@ -114,7 +114,7 @@ async function session(name, project, steps, every, shows = [], hides = []) {
   P.apply(board, defs, {project, reuse: false});
   const previous = [], future = [], sent = [], answers = [], modes = {}, found = new Set();
   U.reset(); U.mark(project);
-  const edit = fn => { U.checkpoint(previous, future, U.mark(project)); fn(); U.record(project); };
+  const edit = fn => { U.checkpoint(previous, future, U.mark(project)); fn(); J.record(project); };
   const go = n => assert.ok(U.jump(previous, future, U.mark(project), n));
   const one = (...kinds) => { const list = board.items.filter(i => (!kinds.length || kinds.includes(i.kind)) && !i.cutout); return list[Math.floor(r() * list.length)] ?? board.items[0]; };
   const shift = i => { const d = (r() - .5) / 2; if (i.points) i.points = i.points.map(([x, y]) => [x + d, y - d]); else if (Number.isFinite(i.x)) { i.x += d; i.y -= d; } };
@@ -145,8 +145,8 @@ async function session(name, project, steps, every, shows = [], hides = []) {
     return port;
   });
   const ask = (operation, options) => {
-    const version = U.documentVersions(board, project, true), outer = [version.floor, version.outer, version.project, version.parameters, version.library].join("/");
-    return client.check(board, defs, project, U, () => true, {operation, version, outer, preferences: {"checks.courtyard": true}, checkPours: true, seedOnline: true, budget: 30, ...options});
+    const version = J.documentVersions(board, project, true), outer = [version.floor, version.outer, version.project, version.parameters, version.library].join("/");
+    return client.check(board, defs, project, J, () => true, {operation, version, outer, preferences: {"checks.courtyard": true}, checkPours: true, seedOnline: true, budget: 30, ...options});
   };
   // Not of these two types, for which an online check in the worker reads only the objects near an edit, however the
   // rows are held: a short, and a back-drill's connected layers. (The workers' answers are compared with them.)

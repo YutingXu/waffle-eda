@@ -12,10 +12,11 @@
 //   - the real undo store (app/kernel/transactions/undo-store.js) through edits, undo and redo.
 // Run: scripts/test-jsc.sh repour-incremental   (ATRIUM_ENGINE=wasm|js picks the core) or node.
 const assert=require("node:assert/strict");
+require("../support/follow.cjs").page({runs: true});
 for(const m of ["model","parts","spatial","pcb-appearance","pcb-pours","board-shape","rules","polygon-pour","undo-store"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 try{require("../../app/engine-core.js");}catch{/* JS core */}
 if(!globalThis.performance)globalThis.performance={now:()=>Date.now()};
-const PP=WafflePolygonPour,A=Waffle,U=WaffleUndoStore;
+const PP=WafflePolygonPour,A=Waffle,U=WaffleUndoStore, Jn = WaffleJournal;
 const defs=new Map(WaffleParts.catalogue.map(p=>[p.id,p]));
 let seed=4242;const rnd=()=>{seed=(Math.imul(seed,1103515245)+12345)>>>0;return seed/4294967296;};
 const pick=a=>a[Math.floor(rnd()*a.length)];
@@ -202,12 +203,12 @@ async function main(){
     let reads=0;
     const points=[[.2,.5],[1,.5]];
     filled.items.push({id:"track",kind:"track",layer:"Top",net:"OTHER",width:.2,get points(){reads++;return points;}});
-    const previous={documents:[filled,tab]},next={documents:[empty]},events=new Map();
+    const previous={documents:[filled,tab]},next={documents:[empty]},events=require("../support/follow.cjs").listeners();
     let project=previous,current=filled;
     PP.apply(filled,defs,{project,reuse:false});
     reads=0;
-    PP.live.attach({project:()=>project,doc:()=>current,defs:()=>defs,revision:()=>4,derive(){},invalidate(){},
-      on(name,fn){events.set(name,fn);}});
+    const host={project:()=>project,doc:()=>current,defs:()=>defs,revision:()=>4,derive(){},invalidate(){},on:events.on};
+    WaffleFollowHost.attach(host); PP.live.attach(host);
     PP.live.setMode("manual");
     assert.equal(PP.state(filled,defs),"source");
     const firstReads=reads;
@@ -227,11 +228,11 @@ async function main(){
   {
     PP.reuse.journal(null);PP.reuse.clear();
     const d=board(1);let project={format:"atrium",name:"P",library:[],documents:[d]};
-    U.reset();U.touch(project);U.sync();
+    U.reset();Jn.touch(project);Jn.sync();
     const history=[],future=[];
     const doc=()=>project.documents[0];
-    const step=fn=>{const before=U.mark(project,{current:doc().id});fn(doc());U.checkpoint(history,future,before,"");U.touch(project);};
-    const derive=fn=>{fn(doc());U.touch(project);};
+    const step=fn=>{const before=U.mark(project,{current:doc().id});fn(doc());U.checkpoint(history,future,before,"");Jn.touch(project);};
+    const derive=fn=>{fn(doc());Jn.touch(project);};
     derive(x=>PP.apply(x,defs,{}));
     const before=PP.reuse.stats.inputHits;
     // The editor's signing keeps what it signed, by polygon (keptSigning): after each step its
@@ -239,7 +240,7 @@ async function main(){
     // not read.
     let last=null,keptRuns=0,stood=0,read=0;
     const signed=text=>{
-      U.sync();
+      Jn.sync();
       const kept=PP._internal.signedKept(doc(),defs,project);
       assert.ok(kept,"the journal covers the board, "+text);
       assert.equal(J(kept.signatures),J(PP.polygonSignatures(doc(),defs,{project})),"kept signatures, "+text);
@@ -251,7 +252,7 @@ async function main(){
     for(let k=0;k<40;k++){
       const r=rnd();
       if(r<.6||!history.length)step(x=>edit(x,()=>{},null));
-      else{const here=U.mark(project,{current:doc().id});U.jump(history,future,here,r<.85?-1:1);project=U.root();U.touch(project);}
+      else{const here=U.mark(project,{current:doc().id});U.jump(history,future,here,r<.85?-1:1);project=Jn.root();Jn.touch(project);}
       signed("undo store step "+k);
       const ref=full(doc());let got=null;
       derive(x=>{PP.apply(x,defs,{});got=J(x.pcbDrawing.pours.filter(g=>g.polygon!=null));});

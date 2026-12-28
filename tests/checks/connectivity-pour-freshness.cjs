@@ -1,10 +1,11 @@
 "use strict";
 const assert = require("node:assert/strict");
+require("../support/follow.cjs").page({runs: true});
 for (const f of ["model", "parts", "sch-objects", "hierarchy", "spatial", "pcb-pours", "pcb-appearance", "pcb-text-rich", "pcb-text",
   "vectorize", "stackup", "net-intent", "signals", "rules", "viastack", "board-shape", "undo-store",
   "component-classes", "rooms", "polygon-pour", "connectivity", "connectivity-live"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 
-const A = Waffle, P = WafflePolygonPour, R = WaffleProjectRules, S = WaffleSignals, U = WaffleUndoStore;
+const A = Waffle, P = WafflePolygonPour, R = WaffleProjectRules, S = WaffleSignals, U = WaffleUndoStore, J = WaffleJournal;
 const C = WaffleConnectivity, Q = WaffleDesignQueryRecord;
 const clearance = book => book.list.find(rule => rule.type === "clearance" && Q.isAll(rule.scope));
 const semantic = ({stats, ...result}) => ({...result, objects: stats.objects, features: stats.features});
@@ -29,11 +30,11 @@ function fixture(name, prepare, fn) {
     ];
     prepare(project, board);
     for (const definition of project.library) defs.set(definition.id, definition);
-    P.live.attach(host);
+    WaffleFollowHost.attach(host); P.live.attach(host);
     P.apply(board, defs, {project});
     assert.ok(board.pcbDrawing.pours.some(region => region.links.length > 1));
-    U.record(project);
-    function check(label, airwires, journal = U) {
+    J.record(project);
+    function check(label, airwires, journal = J) {
       const live = C.inspect(board, defs, journal);
       const full = C.inspectFull(board, defs);
       assert.equal(full.airwires.length, airwires, label + " full sweep");
@@ -42,14 +43,14 @@ function fixture(name, prepare, fn) {
     }
     function edit(label, change, hint) {
       const before = U.mark(project);
-      U.duringEdit(change);
+      J.duringEdit(change);
       U.checkpoint(history, future, before, label);
-      U.record(project, hint);
+      J.record(project, hint);
       revision++;
     }
     function jump(direction) {
       assert.ok(U.jump(history, future, U.mark(project), direction));
-      U.touch(project);
+      J.touch(project);
       revision++;
     }
     check("initial fill", 0);
@@ -112,9 +113,9 @@ fixture("Signal scope", project => {
     check("in-place signal, direction " + direction, direction === -1 ? 0 : 1);
   }
   signal.legs[0].nets[0] = "OTHER";
-  U.touch(project);
+  J.touch(project);
   check("unrecorded signal edit at the same editor revision", 0);
-  assert.ok(U.unrecorded(), "checking connectivity leaves the unrecorded edit alone");
+  assert.ok(J.unrecorded(), "checking connectivity leaves the unrecorded edit alone");
 });
 
 fixture("Board rule overrides and library", (project, board) => {
@@ -309,12 +310,12 @@ for (const kind of ["signal", "tag"]) {
   }, ({project, board, defs, check, edit}) => {
     edit("Create component browsing metadata", () => { project.componentFamilies = []; });
     visits = 0;
-    assert.equal(C.inspect(board, defs, U).airwires.length, 0);
+    assert.equal(C.inspect(board, defs, J).airwires.length, 0);
     assert.equal(visits, 0, "the unchanged edit skips all copper geometry reads");
     check("component browsing metadata", 0);
     edit("Change clearance", () => { clearance(project.rules).gap = 1.4; });
     visits = 0;
-    assert.equal(C.inspect(board, defs, U).airwires.length, 1);
+    assert.equal(C.inspect(board, defs, J).airwires.length, 1);
     assert.ok(visits >= 256, "a changed pour input needs to read copper geometry");
   });
 }
@@ -323,7 +324,7 @@ for (const kind of ["signal", "tag"]) {
 // same board: the ratsnest and the short check) takes that result; one read differently, or after an edit or a
 // refill, assembles the islands again and equals the full sweep.
 fixture("Unchanged board read twice", () => {}, ({project, board, defs, edit}) => {
-  const L = WaffleConnectivityLive, pass = options => { const w = L.stages(board, defs, U, undefined, options); let s = w.next(); while (!s.done) s = w.next(); return s.value; };
+  const L = WaffleConnectivityLive, pass = options => { const w = L.stages(board, defs, J, undefined, options); let s = w.next(); while (!s.done) s = w.next(); return s.value; };
   const full = () => semantic(C.inspectFull(board, defs)), a = pass({project});
   assert.equal(pass({project}), a, "a second reader of the same board takes the published result");
   assert.deepEqual(semantic(a), full());
@@ -370,11 +371,11 @@ fixture("Unchanged board read twice", () => {}, ({project, board, defs, edit}) =
     board.outline = [[0, 0], [50, 0], [50, 40], [0, 40]];
     board.items = [P.make([[1, 1], [30, 1], [30, 30], [1, 30]], {id: "fill", net: "GND", layer: "Top", removeDeadCopper: false}), via("a", 7, 7, "GND"), via("b", 12, 7, "GND")];
     tagged(project);
-    P.live.attach(globalThis.WaffleNavHost);
+    WaffleFollowHost.attach(globalThis.WaffleNavHost); P.live.attach(globalThis.WaffleNavHost);
     P.apply(board, defs, {project});
-    U.record(project);
+    J.record(project);
     loaded(false);
-    const pass = () => { const w = L.stages(board, defs, U, undefined, {project}); let s = w.next(); while (!s.done) s = w.next(); return s.value; };
+    const pass = () => { const w = L.stages(board, defs, J, undefined, {project}); let s = w.next(); while (!s.done) s = w.next(); return s.value; };
     const a = pass();
     assert.equal(a.airwires.length, C.inspectFull(board, defs, {project}).airwires.length, "while the module loads, as a full sweep");
     loaded(true);
@@ -397,19 +398,19 @@ fixture("Unchanged board read twice", () => {}, ({project, board, defs, edit}) =
       P.make([[32, 1], [58, 1], [58, 38], [32, 38]], {id: "fill2", net: "VCC", layer: "Bottom", removeDeadCopper: r() < .5})];
     for (let k = 0; k < 12; k++) board.items.push(via("v" + k, 2 + r() * 56, 2 + r() * 36, pick(["GND", "GND", "VCC", "SIG"])));
     tagged(project);
-    P.live.attach(host);
-    loaded(true); P.apply(board, defs, {project}); U.record(project);
-    const edit = (change) => { const before = U.mark(project); U.duringEdit(change); U.checkpoint(history, future, before, "edit"); U.record(project); revision++; };
+    WaffleFollowHost.attach(host); P.live.attach(host);
+    loaded(true); P.apply(board, defs, {project}); J.record(project);
+    const edit = (change) => { const before = U.mark(project); J.duringEdit(change); U.checkpoint(history, future, before, "edit"); J.record(project); revision++; };
     const own = new WeakMap(), last = new Map();
     try {
       for (let step = 0; step < 30; step++) {
         const op = pick(["move", "move", "refill", "undo", "redo", "module", "module", "none"]);
         if (op === "move") { const v = pick(board.items.filter(i => i.kind === "via")); edit(() => { v.x = Math.min(58, Math.max(2, v.x + (r() - .5) * 8)); }); }
         else if (op === "refill") { const was = !!globalThis.WaffleDesignQuery; loaded(true); edit(() => P.apply(board, defs, {project})); loaded(was); }
-        else if (op === "undo" || op === "redo") { if (U.jump(history, future, U.mark(project), op === "undo" ? -1 : 1)) { U.touch(project); revision++; } }
+        else if (op === "undo" || op === "redo") { if (U.jump(history, future, U.mark(project), op === "undo" ? -1 : 1)) { J.touch(project); revision++; } }
         else if (op === "module") loaded(!globalThis.WaffleDesignQuery);
         for (const cache of [undefined, undefined, own]) {
-          const w = L.stages(board, defs, U, cache, {project}); let s = w.next(); while (!s.done) s = w.next();
+          const w = L.stages(board, defs, J, cache, {project}); let s = w.next(); while (!s.done) s = w.next();
           if (last.get(cache) === s.value) kept++;
           last.set(cache, s.value); served++;
           assert.deepEqual(semantic(s.value), semantic(C.inspectFull(board, defs, {project})), "seed " + seed + " step " + step + " (" + op + ")");
@@ -455,10 +456,10 @@ fixture("Unchanged board read twice", () => {}, ({project, board, defs, edit}) =
     for (let k = 0; k < 8; k++) { const x = 2 + r() * 50, y = 2 + r() * 34; board.items.push({id: "t" + k, kind: "track", net: pick(NETS), layer: pick(["Top", "Bottom"]), width: .3, points: [[x, y], [x + 2 + r() * 8, y + (r() - .5) * 5]]}); }
     R.edit(project, book => { const base = clearance(book); base.priority = 2; book.list.push({...base, id: "tag", name: "Tagged", priority: 1, gap: .3, scope: Q.selector("tag", "Wide"), scope2: Q.selector("all")}); });
     S.edit(project, store => { store.tags.push({name: "Wide"}); store.signals.push({id: "w", name: "W", kind: "single", tags: ["Wide"], legs: [{nets: ["OTHER"]}]}); });
-    P.live.attach(host);
-    loaded(true); P.apply(board, defs, {project}); U.record(project);
+    WaffleFollowHost.attach(host); P.live.attach(host);
+    loaded(true); P.apply(board, defs, {project}); J.record(project);
     assert.ok(board.pcbDrawing.pours.some(x => x.links?.length > 1), "a pour joins copper");
-    const edit = change => { const before = U.mark(project); U.duringEdit(change); U.checkpoint(history, future, before, "edit"); U.record(project); revision++; };
+    const edit = change => { const before = U.mark(project); J.duringEdit(change); U.checkpoint(history, future, before, "edit"); J.record(project); revision++; };
     const refill = () => { const was = !!globalThis.WaffleDesignQuery; loaded(true); const stale = P.inspectCopper(board, defs, {project}).stale.slice(); if (stale.length) edit(() => P.apply(board, defs, {project, only: stale, derived: true})); loaded(was); };
     const pours = () => board.items.filter(i => i.kind === "polygon");
     const ops = [
@@ -471,11 +472,11 @@ fixture("Unchanged board read twice", () => {}, ({project, board, defs, edit}) =
       ["pour removed", () => { const p = pours().length > 1 ? pick(pours()) : null; if (!p) return; edit(() => { board.items.splice(board.items.indexOf(p), 1); }); if (r() < .7) refill(); }],
       ["pour added", () => { const x0 = 2 + r() * 40, y0 = 2 + r() * 25; const p = P.make([[x0, y0], [x0 + 6 + r() * 12, y0], [x0 + 6 + r() * 12, y0 + 5 + r() * 8], [x0, y0 + 5 + r() * 8]], {id: "p" + Math.floor(r() * 1e9), net: pick(["GND", "VCC"]), layer: pick(["Top", "Bottom"]), removeDeadCopper: false}); edit(() => { board.items.push(p); }); if (r() < .7) refill(); }],
       ["repour all", () => { const was = !!globalThis.WaffleDesignQuery; loaded(true); edit(() => P.apply(board, defs, {project})); loaded(was); }],
-      ["undo", () => { if (U.jump(history, future, U.mark(project), -1)) { U.touch(project); revision++; board = project.documents.find(d => d.kind === "pcb"); } }],
-      ["redo", () => { if (U.jump(history, future, U.mark(project), 1)) { U.touch(project); revision++; board = project.documents.find(d => d.kind === "pcb"); } }],
+      ["undo", () => { if (U.jump(history, future, U.mark(project), -1)) { J.touch(project); revision++; board = project.documents.find(d => d.kind === "pcb"); } }],
+      ["redo", () => { if (U.jump(history, future, U.mark(project), 1)) { J.touch(project); revision++; board = project.documents.find(d => d.kind === "pcb"); } }],
       ["objects replaced whole", () => { board.items = board.items.map(i => i.kind === "via" && r() < .3 ? {...i, x: Math.min(58, i.x + .5)} : i); }],
       ["module", () => loaded(!globalThis.WaffleDesignQuery)],
-      ["cut short", () => { const w = L.stages(board, defs, U, undefined, {project}); for (let k = Math.floor(r() * 4); k > 0; k--) if (w.next().done) break; w.return(); }]
+      ["cut short", () => { const w = L.stages(board, defs, J, undefined, {project}); for (let k = Math.floor(r() * 4); k > 0; k--) if (w.next().done) break; w.return(); }]
     ];
     const own = new WeakMap();
     try {
@@ -484,7 +485,7 @@ fixture("Unchanged board read twice", () => {}, ({project, board, defs, edit}) =
         op();
         const where = "seed " + seed + " step " + step + " (" + name + ")", full = C.inspectFull(board, defs, {project});
         for (const cache of [undefined, undefined, own]) {
-          const w = L.stages(board, defs, U, cache, {project}); let s = w.next(); while (!s.done) s = w.next();
+          const w = L.stages(board, defs, J, cache, {project}); let s = w.next(); while (!s.done) s = w.next();
           assert.deepEqual(semantic(s.value), semantic(full), where + ": the answer equals a full sweep");
           answered++;
         }

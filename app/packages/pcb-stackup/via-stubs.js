@@ -73,7 +73,7 @@ globalThis.WaffleViaStubs = (() => {
       for (const reg of WaffleCopper.regions(doc)) {
         if (!reg.net || !reg.layer) continue;
         let rings;
-        try { rings = P.contours(reg); } catch { continue; }
+        try { rings = P.contours(reg); } catch { /* silent: probe */ continue; }
         if (rings?.length) add(reg.net, reg.layer, (p, r) => flatRingHit(rings, reg.bounds, p, r));
       }
     }

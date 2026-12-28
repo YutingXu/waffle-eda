@@ -9,7 +9,7 @@ const {nativeCADCases}=require("../support/native-cad.cjs");
 const {publicPiDP}=require("../support/public-pidp.cjs");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "parts", "sch-objects", "hierarchy", "net-ties", "multichannel", "messages", "erc", "undo-store"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const A = Waffle, E = WaffleERC, U = WaffleUndoStore, now = () => performance.now();
+const A = Waffle, E = WaffleERC, U = WaffleUndoStore, J = WaffleJournal, now = () => performance.now();
 let seed = 7;
 const rnd = n => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
 function synthetic(n = 8, parts = 24) {
@@ -32,9 +32,9 @@ function synthetic(n = 8, parts = 24) {
 }
 const key = m => [m.class, m.check, m.text, m.objectId, m.documentId, (m.point || []).join(",")].join("|");
 function liveRunner(p) {
-  const cache = new WeakMap(), ver = s => { const v = U.documentVersions(s, p); return v ? v.floor + "/" + v.items + "/" + v.outer + "/" + v.library : null; };
+  const cache = new WeakMap(), ver = s => { const v = J.documentVersions(s, p); return v ? v.floor + "/" + v.items + "/" + v.outer + "/" + v.library : null; };
   return () => {
-    const v0 = U.documentVersions(p.documents[0], p), it = E.steps(p, {cache, stamp: v0 ? v0.floor + "/" + v0.library + "/" + v0.project : "", sheetVersion: ver});
+    const v0 = J.documentVersions(p.documents[0], p), it = E.steps(p, {cache, stamp: v0 ? v0.floor + "/" + v0.library + "/" + v0.project : "", sheetVersion: ver});
     let r = it.next(); while (!r.done) r = it.next(); return r.value;
   };
 }
@@ -43,7 +43,7 @@ function same(p, live, label) {
   assert.deepEqual(a, b, label + ": the live result equals a fresh run");
 }
 function edits(p, rounds, label) {
-  U.reset(); U.touch(p); U.sync(p);
+  U.reset(); J.touch(p); J.sync(p);
   const live = liveRunner(p); live();
   const times = [];
   for (let k = 0; k < rounds; k++) {
@@ -56,7 +56,7 @@ function edits(p, rounds, label) {
     else if (op === 3) d.items = items.filter(x => x !== i);
     else if (op === 4 && i.kind === "part") i.ref = i.ref.endsWith("A") ? i.ref.slice(0, -1) : i.ref + "A";
     else if (op === 5) items.push({id: "nerc" + k, kind: "noerc", x: i.x ?? i.points?.[0]?.[0] ?? 0, y: i.y ?? i.points?.[0]?.[1] ?? 0});
-    U.touch(p); U.sync(p);
+    J.touch(p); J.sync(p);
     const t = now(); live(); times.push(now() - t);
     if (k % 7 === 6) same(p, live, label + " after edit " + (k + 1));
   }
@@ -82,7 +82,7 @@ async function workerTopology() {
   const project = synthetic(2, 2), [root, child] = project.documents;
   const symbol = WaffleSchObjects.make("sheetsymbol", [80, 20], {name:"Repeat(CH,1,2)", sheet:child.id});
   root.items.push(symbol);
-  U.record(project);
+  J.record(project);
   const fresh = E.run(project);
   const N = WaffleNetsPanel, compile = H.compileCached, summary = N.summary;
   let builds = 0, summaries = 0;
@@ -131,18 +131,20 @@ async function workerTopology() {
 // The editor's live check with the design worker's code behind a copy of each message: after an edit the worker sends only the
 // findings that differ from the list the page holds, and the page shows what a fresh run finds.
 async function changedFindings() {
+  require("../support/follow.cjs").page({runs: true});
   for (const m of ["i18n", "nav-common", "project-session", "diagnostics", "erc-findings", "checks", "live-schematic", "erc-live"])
     require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
   const G = globalThis, K = WaffleChecks, F = WaffleERCFindings, project = synthetic(), prefs = {}, replies = [], copy = v => JSON.parse(JSON.stringify(v));
   const host = {project:() => project, revision:() => revision, defs:() => null, doc:() => project.documents[0], panes:() => [], on() {}};
   const old = Object.fromEntries(["document", "WaffleNavHost", "WafflePref", "WafflePrefs", "WafflePower", "WaffleDesignWorker"].map(k => [k, G[k]]));
-  let revision = 1, lost = false, restarted = false, changed, compiled = new Set();
+  let revision = 1, lost = false, restarted = false, serviceFailed = false, changed, compiled = new Set();
   G.document = {hidden:false, addEventListener() {}, getElementById:() => null, querySelector:() => null};
   G.WaffleNavHost = host;
   G.WafflePref = {get:(k, d) => prefs[k] ?? d};
   G.WafflePrefs = {registerPage() {}, on:(keys, f) => { if (keys === "checks.") changed = f; }};
-  G.WafflePower = {visible:() => true, efficient:() => false};
+  G.WafflePower = {visible:() => true, efficient:() => false, onChange:() => () => {}};
   G.WaffleDesignWorker = {run: async (_, operation, args) => {
+    if (serviceFailed) throw Object.assign(Error("Search, navigation and the schematic checks stopped working."), {code:"service-failed"});
     const store = {documentIndex:id => project.documents.findIndex(doc => doc.id === id)};
     const reply = await WaffleSchematicWorker.run(operation, {...copy(args), ...(restarted && {from:-1})}, {project, generation:revision, store});
     if (lost) { lost = false; throw Object.assign(Error("superseded"), {name:"AbortError"}); }
@@ -152,18 +154,18 @@ async function changedFindings() {
   }};
   const text = v => JSON.stringify({...v, raw:{...v.raw, time:undefined}}), shown = () => K.violations({source:"erc"});
   const settle = async label => {
-    K.scheduler.plan("erc", {now:true});
-    for (let k = 0; k < 2000 && K.scheduler.pending("erc", project); k++) await new Promise(done => setTimeout(done, 1));
+    WaffleFollow.plan("erc", {now:true});
+    for (let k = 0; k < 2000 && WaffleFollow.pending("erc", project); k++) await new Promise(done => setTimeout(done, 1));
     const options = {live:true, compiled, real:prefs["checks.liveSeverity"] === "real"};
     const fresh = E.run(project).messages.map(m => F.fromERC(m, options)).filter(Boolean).map(text);
     assert.ok(fresh.length > 20 && shown().map(text).join("\n") === fresh.join("\n"), label + ": the page shows what a fresh run finds");
     assert.equal(K.problemReport(project).total, shown().length, label + ": the count follows the changes");
     return replies.at(-1);
   };
-  const edit = (sheet, ref) => { const doc = project.documents[sheet], item = doc.items.find(i => i.kind === "part"); if (ref) item.ref = ref; else doc.items.splice(doc.items.indexOf(item), 1); U.record(project, {doc, items:[item]}); revision++; };
+  const edit = (sheet, ref) => { const doc = project.documents[sheet], item = doc.items.find(i => i.kind === "part"); if (ref) item.ref = ref; else doc.items.splice(doc.items.indexOf(item), 1); J.record(project, {doc, items:[item]}); revision++; };
   try {
-    U.reset(); U.touch(project); U.sync(project); K.scheduler.reset(); K.clear();
-    WaffleNavCommon.hostReady(host);
+    U.reset(); J.touch(project); J.sync(project); WaffleFollow.reset(); K.clear();
+    WaffleFollowHost.attach(host); WaffleNavCommon.hostReady(host);
     assert.ok((await settle("first")).messages, "the first pass sends every finding");
     assert.ok(!WaffleLiveSchematic.peek(host), "a check alone brings no compiled project");
     const {hierarchy} = await WaffleLiveSchematic.request(host), names = h => Array.from(h.nets, n => n.name);
@@ -189,7 +191,20 @@ async function changedFindings() {
     assert.ok(shown().some(v => v.severity === "hint"));
     prefs["checks.liveSeverity"] = "real"; changed({key:"checks.liveSeverity"});
     await settle("at real severities");
-    console.log("ok - a live pass sends the findings that changed, through lost replies, Compile, a new worker and a preference");
-  } finally { K.scheduler.reset(); K.clear(); U.reset(); Object.assign(G, old); }
+    // When the design worker has failed, existing findings stay published and WaffleFollow marks ERC out of date until a later pass succeeds.
+    const kept = shown().map(text);
+    serviceFailed = true; edit(0, "X5");
+    WaffleFollow.plan("erc", {now:true});
+    for (let k = 0; k < 2000 && WaffleFollow.pending("erc", project); k++) await new Promise(done => setTimeout(done, 1));
+    assert.deepEqual(shown().map(text), kept, "existing findings stay shown when the worker has failed");
+    assert.equal(WaffleFollow.state("erc", project), "failed");
+    assert.equal(WaffleFollow.fault("erc", project)?.code, "service-failed");
+    assert.equal(K.status(), "ERC: results out of date", "the status bar names the out-of-date ERC checks");
+    serviceFailed = false;
+    await settle("after recovery from service-failed");
+    assert.equal(K.status(), null, "a fresh pass clears the out-of-date status");
+    assert.equal(WaffleFollow.state("erc", project), "current");
+    console.log("ok - a live pass sends the findings that changed, through lost replies, Compile, a new worker, service-failed and a preference");
+  } finally { WaffleFollow.reset(); K.clear(); U.reset(); Object.assign(G, old); }
 }
 require("../support/async-suite.cjs")(async () => { await workerTopology(); await changedFindings(); });

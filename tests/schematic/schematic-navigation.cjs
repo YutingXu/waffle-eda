@@ -8,7 +8,7 @@ require("../../app/shell/navigation/crossprobe.js");
 require("../../app/packages/onboarding-compat/altium-keys.js");
 require("../../app/kernel/transactions/undo-store.js");
 
-const A = Waffle, X = WaffleCrossProbe, K = WaffleAltiumKeys, U = WaffleUndoStore;
+const A = Waffle, X = WaffleCrossProbe, K = WaffleAltiumKeys, U = WaffleUndoStore, J = WaffleJournal;
 const full = A.connectivity, mapDefs = lib => new Map(lib.map(d => [d.id, d]));
 function sheet(id) {
   return {id, kind:"schematic", name:id, items:[
@@ -42,12 +42,12 @@ function changed() {
 function edit(fn, pending = false) {
   const s = U.mark(project);
   fn(); U.checkpoint(history, future, s);
-  if (pending) U.touch(project); else U.record(project);
+  if (pending) J.touch(project); else J.record(project);
   changed();
 }
 function go(n) {
   assert.ok(U.jump(history, future, U.mark(project), n));
-  project = U.root(); U.record(project); changed();
+  project = J.root(); J.record(project); changed();
 }
 function expectBuilds(ids, fn) {
   const pos = builds.length;
@@ -92,7 +92,7 @@ expectBuilds([], () => {
   check(a); check(b);
   assert.equal(X.schematicNets(a, defs), original);
   board.pcbDrawing.pours[0].data = "b";
-  U.touch(project); changed(); U.sync();
+  J.touch(project); changed(); J.sync();
   check(a); check(b);
 });
 const label = a.items[4], wire = a.items[2], symbol = a.items[5];
@@ -117,12 +117,12 @@ for (const n of [-1,-1,1,1]) expectBuilds(["A"], () => {go(n); check(b); check(a
 // and same defs Map must observe the new pin array.
 edit(() => {project.library[0].symbol.pins.splice(0, 1, {part:1, number:"new", x:4, y:0});}, true);
 expectBuilds(["B"], () => check(b));
-assert.equal(U.unrecorded(), true);
+assert.equal(J.unrecorded(), true);
 assert.equal(X.pinNet(b, defs, b.items[3], "new"), "SIGNAL");
-U.sync();
+J.sync();
 expectBuilds(["A","B"], () => {check(a); check(b);});
 project.library[0].symbol.pins[0].x = 20;
-U.record(project); // even without a new paint/edit revision
+J.record(project); // even without a new paint/edit revision
 expectBuilds(["B","A"], () => {check(b); check(a);});
 assert.equal(X.pinNet(b, defs, b.items[3], "new"), "");
 
@@ -160,7 +160,7 @@ delete globalThis.Path2D; delete globalThis.document;
 const oldProject = project;
 project = A.clone(project); defs = mapDefs(project.library);
 project.documents[1].items[4].text = "REPLACEMENT";
-U.record(project); changed();
+J.record(project); changed();
 expectBuilds(["B"], () => check(project.documents[1]));
 assert.equal(X.netOf(project.documents[1], defs, project.documents[1].items[2]), "REPLACEMENT");
 assert.notEqual(X.schematicNets(oldProject.documents[1], defs), X.schematicNets(project.documents[1], defs));

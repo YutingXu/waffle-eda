@@ -608,7 +608,7 @@ globalThis.WafflePalette = (() => {
     requestIndex();
   }
   function syncProject() {
-    return IX.sync(host.project(),host.defs(),{journal:globalThis.WaffleUndoStore,notebook:true,documentRefs:() => host.documentRefs?.()});
+    return IX.sync(host.project(),host.defs(),{journal:globalThis.WaffleJournal,notebook:true,documentRefs:() => host.documentRefs?.()});
   }
   let loadingFamilies, syncSeq = 0;
   function requestIndex() {

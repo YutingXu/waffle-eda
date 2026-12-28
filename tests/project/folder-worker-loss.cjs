@@ -734,7 +734,7 @@ checks["a folder that cannot be read during a restart fails the step, and the ne
 
 require("../support/async-suite.cjs")(async () => {
   const {warn} = console, unhandled = [];
-  console.warn = (...args) => { if (!/project worker is replaced/.test(args[0])) warn(...args); };
+  console.warn = (...args) => { if (!/^A background worker was lost \(project worker\)/.test(args[0])) warn(...args); };
   process.on("unhandledRejection", error => unhandled.push(error));
   try {
     const project = Waffle.project("Loss"), layout = project.documents.find(d => d.kind === "pcb");

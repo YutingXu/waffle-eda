@@ -274,7 +274,7 @@ globalThis.WaffleResolvedGeometry = (() => {
   // shown: some object prints a field of a named object (group.shown), so an edit to another document
   // (a schematic part it names) is counted too.
   function stamp(project, doc, sources, shown = false) {
-    const U = G.WaffleUndoStore;
+    const U = G.WaffleJournal;
     if (!U) return null;
     const docs = [doc, ...sources.filter(src => src !== doc)];
     const versions = docs.map(d => U.documentVersions(d, project, true) || U.verifiedDocumentVersions(d, project));
@@ -297,7 +297,7 @@ globalThis.WaffleResolvedGeometry = (() => {
   }
 
   // Poured regions are replaced, never edited in place (the pour engine writes new region objects;
-  // undo-store.js shares them by reference). A live revision copies each region once: a later
+  // journal.js shares them by reference). A live revision copies each region once: a later
   // revision that keeps the region keeps its copy, so its decoded contours (pcb-pours.js caches them
   // by region), its resolved ink and its identity carry over, and a refill costs the regions it
   // changed, not a serialisation of all poured copper. A region whose fields were reassigned is
@@ -381,7 +381,7 @@ globalThis.WaffleResolvedGeometry = (() => {
       if (!G.WaffleCopper.provider() && !G.WaffleCopper.isArtwork(doc)) throw Error("The copper geometry verifier is not loaded.");
       return G.WaffleCopper.inspect(doc, host?.defs?.() ?? defs, {project});
     };
-    const U = G.WaffleUndoStore, at = !binding.detached && source.pcbDrawing?.pours?.length ? U?.documentVersions?.(doc, project, true) : null;
+    const U = G.WaffleJournal, at = !binding.detached && source.pcbDrawing?.pours?.length ? U?.documentVersions?.(doc, project, true) : null;
     if (!at) return Object.assign(geometry, currentCopper(binding.outputRegions ? {state:"current", regions:binding.outputRegions} :
       source.pcbDrawing?.pours?.length ? inspect() : null, binding.detached));
     // A live board's copper report (whether its stored copper is current) is read when the board's
@@ -606,9 +606,9 @@ globalThis.WaffleResolvedGeometry = (() => {
   // from the list once). The layers stand over an edit when no object that came, went or moved was
   // the first met on one of its layers, none becomes the first (it stands after the first), and none
   // brings a layer the board does not have. The places follow the list through the journal
-  // (WaffleUndoStore.placedItems).
+  // (WaffleJournal.placedItems).
   function firstsStand(group, doc, delta, since, seq) {
-    const U = G.WaffleUndoStore, M = material(), defs = group.geometry.defs ?? M.defsOf(group.input?.project);
+    const U = G.WaffleJournal, M = material(), defs = group.geometry.defs ?? M.defsOf(group.input?.project);
     if (!U?.placedItems || !M.itemLayers || seq == null) return false;
     const own = name => !!name && name !== "Multi" && WaffleLayers.index(name) < 0 && !FIXED_LAYERS.has(name);
     const layersOf = item => { const out = new Set(); if (item) M.itemLayers(doc, defs, item, name => { if (own(name)) out.add(name); }); return out; };
@@ -649,7 +649,7 @@ globalThis.WaffleResolvedGeometry = (() => {
   // object had then (the journal's record of it), so the row resolves as it was even after the object
   // was edited in place. A cost of what changed. False: the journal cannot say.
   function holdRecorded(binding, previous, next) {
-    const U = G.WaffleUndoStore, values = new Map();
+    const U = G.WaffleJournal, values = new Map();
     for (const group of binding.groups.values()) {
       const {doc, rows} = group, old = previous.versions.get(doc), v = next.versions.get(doc);
       if (v?.items === old?.items) continue;
@@ -673,8 +673,8 @@ globalThis.WaffleResolvedGeometry = (() => {
     return true;
   }
   function advance(binding, next, plan, definitionChanges) {
-    const U = G.WaffleUndoStore, previous = binding.stamp;
-    if (!previous) { cold(binding, plan); return null; }
+    const U = G.WaffleJournal, previous = binding.stamp;
+    if (!previous || !U) { cold(binding, plan); return null; }
     const rootVersion = next.versions.get(binding.root);
     if (rootVersion.floor !== previous.versions.get(binding.root)?.floor || !holdRecorded(binding, previous, next)) {
       cold(binding, plan);
@@ -1030,7 +1030,7 @@ globalThis.WaffleResolvedGeometry = (() => {
   }
   function captureDefinitions(binding) {
     const versions = new Map(), defs = new Map(), changed = new Set(binding.defs?.keys());
-    const U = G.WaffleUndoStore;
+    const U = G.WaffleJournal;
     for (const def of binding.project.library) {
       const version = U?.definitionVersion?.(def) ?? 0, prior = binding.definitionSources?.get(def.id);
       const unchanged = prior?.def === def && prior.version === version;
@@ -1266,9 +1266,7 @@ globalThis.WaffleResolvedGeometry = (() => {
   async function prepareEditor(host, project, root, defaults) {
     const current = () => host.project() === project && project.documents.includes(root);
     if (!current()) return null;
-    const services = ["WaffleUndoStore"];
-    if (root.kind === "panel") services.push("WafflePanel");
-    const [journal] = await G.WaffleLazy.need(services);
+    await G.WaffleLazy.need(root.kind === "panel" ? ["WaffleJournal", "WafflePanel"] : "WaffleJournal");
     if (!current()) return null;
     if (requiresRuleQuery(project, root)) {
       await G.WaffleLazy.need(["WaffleDesignQuery", "WaffleQueryExchange"]);
@@ -1276,7 +1274,7 @@ globalThis.WaffleResolvedGeometry = (() => {
     }
     // A verified folder already has a receipt. A replacement outside a folder may still have
     // the previous project's Undo baseline until the idle journal catches up.
-    if (!host.drag() && !stamp(project, root, [])) journal.sync(project);
+    if (!host.drag() && !stamp(project, root, [])) G.WaffleJournal.sync(project);
     return readEditor(project, root, defaults);
   }
 

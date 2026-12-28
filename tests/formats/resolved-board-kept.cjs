@@ -14,7 +14,7 @@ for (const name of ["model", "parts", "spatial", "sch-objects", "hierarchy", "bo
   "panel", "net-intent", "signals", "rules", "viastack", "undo-store", "edit-summary", "polygon-pour"]) require(appFile(name + ".js"));
 require("../support/3d-geometry.cjs");
 const {board} = require("../support/stitched-ground.cjs");
-const P = WafflePolygonPour, U = WaffleUndoStore, R = WaffleRules, G = WaffleResolvedGeometry, quick = process.argv.includes("--quick");
+const P = WafflePolygonPour, U = WaffleUndoStore, J = WaffleJournal, R = WaffleRules, G = WaffleResolvedGeometry, quick = process.argv.includes("--quick");
 
 // Before query support loads, editor geometry must request it for exactly the boards in use.
 {
@@ -55,7 +55,7 @@ function run(extra, steps, seed, label) {
     shapes: [{kind: "path", layer: "Mechanical 5", width: .1, points: [[-1, -1], [1, -1]]}]}};
   project.library.push(pkg); defs.set(pkg.id, pkg);
   if (extra) P.apply(doc, defs, {project});
-  P.live.reset(); U.reset(); U.touch(project); U.sync(project);
+  P.live.reset(); U.reset(); J.touch(project); J.sync(project);
   const history = [], future = [];
   const kinds = k => doc.items.filter(i => i.kind === k);
   const ops = [
@@ -101,7 +101,7 @@ function run(extra, steps, seed, label) {
     assert.deepEqual(view.layers, fresh.layers, label + ", " + name + ": the layers");
     // The first object met on each layer of its own, kept from edit to edit, where it stood when last brought up to date.
     const kept = G.keptFirsts(project, doc);
-    if (kept && kept.seq === U.recordedChanges(doc, null).seq) {
+    if (kept && kept.seq === J.recordedChanges(doc, null).seq) {
       const M = WaffleGeometryMaterial, first = new Map();
       const own = name => !!name && name !== "Multi" && WaffleLayers.index(name) < 0 && !["Outline", "Top mask", "Bottom mask", "Top paste", "Bottom paste", "Silk", "Bottom silk"].includes(name);
       doc.items.forEach((item, k) => M.itemLayers(doc, defs, item, name => { if (own(name) && !first.has(name)) first.set(name, [name, item.id, k]); }));
@@ -146,7 +146,7 @@ function run(extra, steps, seed, label) {
     const [name, apply] = pick(ops), before = U.mark(project), told = apply();
     if (told === undefined) continue;
     if (told !== "jump") U.checkpoint(history, future, before, name);
-    if (Array.isArray(told) && r() < .6) U.record(project, {doc, items: told}); else U.record(project);
+    if (Array.isArray(told) && r() < .6) J.record(project, {doc, items: told}); else J.record(project);
     check(name + " (step " + k + ")");
   }
   console.log("ok - " + label + ": " + doc.items.length + " objects, " + n + " views equal a fresh snapshot, " + incremental + " brought up to date from the journal, " + copper + " with current copper, " + firsts + " kept first objects checked, " + damaged + " changes of objects no one resolved");
@@ -169,7 +169,7 @@ function run(extra, steps, seed, label) {
 // equals a fresh snapshot.
 {
   const {project, doc} = board({twoNets: true});
-  P.live.reset(); U.reset(); U.touch(project); U.sync(project);
+  P.live.reset(); U.reset(); J.touch(project); J.sync(project);
   const view = G.readEditor(project, doc), host = globalThis.WaffleNavHost;
   const moved = doc.items.filter(i => i.kind === "track" || i.kind === "via");
   let dragging = false;
@@ -192,8 +192,8 @@ function run(extra, steps, seed, label) {
 {
   const {project, doc} = board({}), tracks = [];
   for (let k = 0; k < 5000; k++) { const t = {id: "many" + k, kind: "track", layer: "Top", net: "S1", width: .1, points: [[k * .01, 40], [k * .01, 41]]}; tracks.push(t); doc.items.push(t); }
-  U.reset(); U.touch(project); U.sync(project);
-  const step = items => { if (items) for (const t of items) t.points = t.points.map(q => [q[0], q[1] + .5]); U.touch(project, items ? {doc, items} : undefined); U.sync(project); return G.readEditor(project, doc); };
+  U.reset(); J.touch(project); J.sync(project);
+  const step = items => { if (items) for (const t of items) t.points = t.points.map(q => [q[0], q[1] + .5]); J.touch(project, items ? {doc, items} : undefined); J.sync(project); return G.readEditor(project, doc); };
   const first = G.readEditor(project, doc).revision;
   doc.outline = doc.outline.map((q, k) => k === 1 ? [q[0] + 1, q[1]] : q);
   const whole = step(null), second = whole.revision;

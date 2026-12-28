@@ -12,7 +12,7 @@ globalThis.WaffleConnectionThumbnails = (() => {
     return G.WaffleNavCommon.itemBox(t.doc, G.WaffleNavHost.defs(), t.item);
   }
   function state(host, doc) {
-    const v = G.WaffleUndoStore?.documentVersions(doc, host.project());
+    const v = G.WaffleJournal?.documentVersions(doc, host.project());
     const stamp = v ? [v.floor, v.items, v.outer, v.library, v.parameters].join("/") : "r" + host.revision();
     let s = sheets.get(doc);
     if (!s || s.stamp !== stamp || s.items !== doc.items) sheets.set(doc, s = {stamp, items: doc.items, scanned: 0});

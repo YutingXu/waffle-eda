@@ -5,7 +5,8 @@ const vm = require("node:vm"), fs = require("node:fs"), path = require("node:pat
 const root = path.resolve(__dirname, "../..");
 const FILES = ["app/shared/geometry-graphics/geometry.js", "app/shared/encoding-crypto/uuid-v7.js", "app/kernel/records/revision-record.js", "app/kernel/model/layers.js", "app/kernel/geometry/copper.js", "app/kernel/model/model.js", "app/kernel/format2/format-2-codec.js", "app/kernel/collab/collab-crdt.js", "app/shell/workbench/nav-common.js",
   "app/kernel/geometry/resolved-land.js", "app/kernel/geometry/resolved-geometry-curves.js", "app/packages/pcb-editing/pcb-appearance.js", "app/packages/pcb-editing/pcb-draw.js", "app/kernel/model/board-edit.js"];
-const code = Object.fromEntries([...FILES, "app/kernel/transactions/undo-store.js", "app/packages/collab-ui/collab-presence.js"].map(f => [f, fs.readFileSync(path.join(root, f), "utf8")]));
+const JOURNAL = ["app/kernel/journal/fixed-journal.js", "app/kernel/journal/journal.js", "app/kernel/transactions/undo-store.js"];
+const code = Object.fromEntries([...FILES, ...JOURNAL, "app/packages/collab-ui/collab-presence.js"].map(f => [f, fs.readFileSync(path.join(root, f), "utf8")]));
 const tick = () => new Promise(r => setImmediate(r));
 const paint = () => new Promise(r => setTimeout(r, 60));   // the bar repaints 30 ms after a change
 async function until(test, what, n = 400) { for (let i = 0; i < n; i++) { if (test()) return; await tick(); await new Promise(r => setTimeout(r, 2)); } throw Error("timed out: " + what); }
@@ -102,7 +103,7 @@ function editor(net, name, project, o = {}) {
       let followed;
       const change = () => { fn(); followed = ctx.WaffleBoardEdit.followDimensions(current, touched); };
       if (o.derived) o.derived(change); else change();
-      U?.record(current);
+      ctx.WaffleJournal?.record(current);
       return followed;
     },
     folderProject: () => folder, markUnsaved() { e.unsaved = true; }, info(text) { notes.push(String(text)); }, undoSteps: () => ({history: [], future: []}), redraw() {},
@@ -117,7 +118,7 @@ function editor(net, name, project, o = {}) {
   for (const f of FILES) vm.runInContext(code[f], ctx, {filename: f});
   // (The folder session and the live session of a window ask one record module, as in the app.)
   if (o.folder) ctx.WaffleRevisionRecord = globalThis.WaffleRevisionRecord;
-  if (o.journal) { ctx.ATRIUM_UNDO_VERIFY = "throw"; vm.runInContext(code["app/kernel/transactions/undo-store.js"], ctx, {filename: "app/kernel/transactions/undo-store.js"}); U = ctx.WaffleUndoStore; U.mark(current); }
+  if (o.journal) { ctx.ATRIUM_UNDO_VERIFY = "throw"; for (const f of JOURNAL) vm.runInContext(code[f], ctx, {filename: f}); U = ctx.WaffleUndoStore; U.mark(current); }
   const prefs = new Map([["collab.realtime", true], ["collab.displayName", name]]), stored = new Map();
   Object.assign(ctx.WaffleNavCommon, {ready: fn => fn(host), toast() {}});
   Object.assign(ctx, {
@@ -125,13 +126,14 @@ function editor(net, name, project, o = {}) {
     WafflePref: {get: (k, d) => prefs.has(k) ? prefs.get(k) : d, set: (k, v) => prefs.set(k, v)},
     WaffleCollabCursors: {create: () => ({refresh() {}, request() { counts.request++; }, sample() { counts.sample++; }, stop() {}}), waypoints: () => ({move() {}, reset() {}})},
     WaffleCollabObjectMotion: {create: () => ({change() {}, cancel() {}, localChange() {}, clear() {}, stop() {}}), limits: {items: 32, points: 2048}},
+    WaffleLazy: {forContent: async () => {}, forProject: async () => {}},
     WaffleCollabTransport: net.transport(name)
   });
   vm.runInContext(code["app/packages/collab-ui/collab-presence.js"], ctx, {filename: "app/packages/collab-ui/collab-presence.js"});
   const e = {name, id, ctx, up: true, unsaved: false, notes, acts, counts, area, Live: ctx.WaffleCollabLive, parse: vm.runInContext("JSON.parse", ctx),
     get project() { return current; }, set project(p) { current = p; },
     session: () => ctx.WaffleCollabLive.session(),
-    edit(fn, {flush = true} = {}) { U?.mark(current); fn(current); ctx.WaffleBoardEdit.followDimensions(current); U?.record(current); for (const f of listeners.get("change") || []) f(); if (flush) ctx.WaffleCollabLive.flush(); },
+    edit(fn, {flush = true} = {}) { U?.mark(current); fn(current); ctx.WaffleBoardEdit.followDimensions(current); ctx.WaffleJournal?.record(current); for (const f of listeners.get("change") || []) f(); if (flush) ctx.WaffleCollabLive.flush(); },
     outside(p, fn, doc) { if (p === current) U.reconcile(p, fn, {doc, structureChanged: true, library: true, fields: true}); else fn(); },
     fire(type, ...args) { for (const f of listeners.get(type) || []) f(...args); },
     saved() { for (const f of folderListeners) f("saved"); },

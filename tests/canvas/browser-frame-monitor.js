@@ -72,7 +72,7 @@ module.exports = async function frameMonitor(browser, screenshot) {
     await openMenu();
     const editState = () => page.evaluate(() => {
       const {history, future} = WaffleNavHost.undoSteps();
-      return {marks: window.__frameMonitorWork.journalMarks, version: WaffleUndoStore.libraryVersion(),
+      return {marks: window.__frameMonitorWork.journalMarks, version: WaffleJournal.libraryVersion(),
         undo: history.length, redo: future.length, revision: WaffleNavHost.revision(), dirty: WaffleNavHost.isDirty()};
     });
     const beforeOpen = await editState();

@@ -12,13 +12,13 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const m of ["model", "parts", "pcb-appearance", "resolved-geometry-curves", "spatial", "undo-store", "edit-summary"]) require(appFile(m + ".js"));
-const PCB = WafflePCBAppearance, U = WaffleUndoStore, quick = process.argv.includes("--quick");
+const PCB = WafflePCBAppearance, U = WaffleUndoStore, J = WaffleJournal, quick = process.argv.includes("--quick");
 function rng(seed) { return () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 const gpuCode = fs.readFileSync(path.join(__dirname, "../../app/shell/canvas-host/canvas-gpu.js"), "utf8"), sceneExport = "{render, damage, stats,";
 assert.ok(gpuCode.includes(sceneExport));
 // The renderer's own scope(), with the real change summary and journal.
 function renderer() {
-  const context = vm.createContext({Waffle, WaffleLayers, WafflePCBAppearance, WaffleSpatial, WaffleEditSummary, WaffleUndoStore});
+  const context = vm.createContext({Waffle, WaffleLayers, WafflePCBAppearance, WaffleSpatial, WaffleEditSummary, WaffleJournal});
   vm.runInContext(gpuCode.replace(sceneExport, "{scope, render, damage, stats,"), context);
   return context.WaffleCanvasGPU.scope;
 }
@@ -35,7 +35,7 @@ function run(size, steps, seed, label) {
     graphic: () => { const [x, y] = at(); return {id: "g" + (++uid), kind: "graphic", layer: pick([...MECH, "Top Silk"]), width: .1, points: [[x, y], [x + 1, y]]}; }};
   doc.items = [];
   for (let k = 0; k < size; k++) doc.items.push(make[k % 7 === 0 ? "graphic" : k % 2 ? "track" : "via"]());
-  U.reset(); U.touch(project); U.sync(project);
+  U.reset(); J.touch(project); J.sync(project);
   const history = [], future = [];
   // The painter's answers, as canvas.js gives them: the layers an object paints, and the layers of
   // the objects in view in the order they are met, by rank.
@@ -121,7 +121,7 @@ function run(size, steps, seed, label) {
     if (told === "select") { const before = kept.asked; check(name + " (step " + k + ")"); if (st.scene.order) { selections++; if (kept.asked === before) selectionStood++; } continue; }
     if (told === "view") { if (r() < .5) { check(name + " (step " + k + ")"); continue; } const v = pick(kinds("via")); [v.x, v.y] = at(); }
     if (told !== "jump") U.checkpoint(history, future, before, name);
-    if (Array.isArray(told) && r() < .6) U.record(project, {doc, items: told}); else U.record(project);
+    if (Array.isArray(told) && r() < .6) J.record(project, {doc, items: told}); else J.record(project);
     rev++;
     check(name + " (step " + k + ")");
   }

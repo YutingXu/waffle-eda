@@ -30,7 +30,7 @@ globalThis.WaffleSchematicWorker = (() => {
     }
   }
   function check(project, state, topology, args, signal) {
-    const store = G.WaffleUndoStore;
+    const store = G.WaffleJournal;
     const v0 = project.documents[0] && store?.documentVersions?.(project.documents[0], project);
     const stamp = v0 ? v0.floor + "/" + v0.library + "/" + v0.project : null;
     return drain(G.WaffleERC.steps(project, {cache:state.erc, redate:false, defs:state.defs, stamp, calculationSnapshot:args.calculationSnapshot,

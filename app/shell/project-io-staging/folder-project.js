@@ -3,6 +3,7 @@ if (!globalThis.WaffleBase64 && typeof require === "function") require("../../sh
 if (!globalThis.WaffleRevisionRecord && typeof require === "function") require("../../kernel/records/revision-record.js");
 if (!globalThis.WaffleFormat2Units && typeof require === "function") require("../../kernel/format2/format-2-units.js");
 if (!globalThis.WaffleFormat2Values && typeof require === "function") require("../../kernel/format2/format-2-values.js");
+if (!globalThis.WaffleJobHost && typeof require === "function") require("../loader-workers/job-host.js");
 // The live editor owns visited document projections. The worker owns canonical saved cursors.
 // Native hosts own permissions, coherent read leases and durable multi-file transactions.
 globalThis.WaffleFolderProject = (() => {
@@ -99,7 +100,7 @@ globalThis.WaffleFolderProject = (() => {
     return value;
   }
   // The edits not saved yet, by owner, and the sequence that numbers them. A board edit can still wait in the undo store
-  // for its record (undo-store.js recordLater), and the session knows it once it is recorded. So every read here has it
+  // for its record (journal.js recordLater), and the session knows it once it is recorded. So every read here has it
   // recorded first (settle): nothing is decided, and no moment marked, without the last edit. Two answers leave it
   // waiting: whether an owner is deleted (an edit that waits changes objects only), and recorded, for the edit itself.
   // delete and clear give edits up without a save: the sequence is kept, so that a private draft with this work is not
@@ -119,19 +120,19 @@ globalThis.WaffleFolderProject = (() => {
   }
   for (const read of ["get","has","keys","values","entries","forEach",Symbol.iterator])
     UnsavedEdits.prototype[read] = function (...args) { this.settle(); return Map.prototype[read].apply(this,args); };
-  function workerIO(copperSource = "") {
+  // gone(error), if it is given, hears that the worker is lost, and closes this; else its requests fail with that error.
+  function workerIO(gone, copperSource = "") {
     const source = !globalThis.WaffleHost && globalThis.WaffleFolderProjectWorkerSource;
-    const workerBlob = source ? URL.createObjectURL(new Blob([copperSource,source],{type:"text/javascript"})) : null;
-    const worker = workerBlob ? new Worker(workerBlob) : globalThis.WaffleWorkerPool.script("kernel/format2/folder-project-worker.js");
+    const worker = source ? globalThis.WaffleWorkerPool.blobWorker(copperSource + source) : globalThis.WaffleWorkerPool.script("kernel/format2/folder-project-worker.js");
+    if (!worker) throw Error("The project worker could not start.");
     const requests = new Map();
     let seq = 0, failed;
     function stop(error) {
       failed = error; worker.terminate();
-      if (workerBlob) URL.revokeObjectURL(workerBlob);
       for (const job of requests.values()) job.reject(error);
       requests.clear();
     }
-    const lost = message => stop(Object.assign(Error(message),{code:"worker-lost"}));
+    const lost = message => (gone || stop)(Object.assign(Error(message),{code:"worker-lost"}));
     worker.onerror = e => lost(e.message ? "The project worker stopped (" + e.message + ")." : "The project worker could not start.");
     worker.onmessageerror = () => lost("The project worker returned an unreadable result.");
     worker.onmessage = ({data: m}) => {
@@ -163,78 +164,41 @@ globalThis.WaffleFolderProject = (() => {
           catch (error) { requests.delete(id); reject(error); }
         });
       },
-      close() { stop(stopped()); }
+      close(error = stopped()) { if (!failed) stop(error); }
     };
   }
   // Word of what the window has done. A worker that replaces the one it was sent to starts from there: nothing to repeat.
-  const told = ({op,value}) => op === "finishRead" ? !value.review :
+  const told = (op, value) => op === "finishRead" ? !value.review :
     ["accepted","aborted","settleRead","endFollow","forget","dropExternal","invalidateAsset"].includes(op);
   // What cannot be planned as it was captured once these members changed on disk: a save that writes one, and a snapshot or
   // a draft, which begins again with the whole of them.
-  const outrun = ({op,value}, changed) => changed.size > 0 && (op === "designFiles" || op === "draftOwners" ||
+  const outrun = (op, value, changed) => changed.size > 0 && (op === "designFiles" || op === "draftOwners" ||
     op === "plan" && [value.upgradeOwnerId,...value.changes.map(change => change.id)].some(id => changed.has(id)));
-  // The one project worker of a session, for as long as it is open. One that is lost (it crashed, or its answer could not
-  // be read) is replaced once something needs it: restore(io, held) gives the new one what the window holds, and what the
-  // lost one left unanswered is asked again. Each request then goes alone, so one that loses the worker again is known, and
-  // fails; the others go on. restore answers the members whose files changed meanwhile: what was planned from one is refused.
-  // A busy worker is never replaced: one step of a large save can take as long as a hang would.
-  function lastingWorker(start, restore) {
-    const jobs = new Set();
-    let io = start(), restoring = false, closed = false, starts = 0, newIds = [];
-    const done = (job, value) => { if (jobs.delete(job)) job.resolve(value); };
-    const fail = (job, error) => { if (jobs.delete(job)) job.reject(error); };
-    function send() {
-      if (restoring || closed || !jobs.size) return;
-      if (!io) { renew(); return; }
-      const alone = [...jobs].some(job => job.losses);
-      for (const job of jobs) {
-        if (!job.asked) ask(job);
-        if (alone) break;
-      }
-    }
-    function ask(job) {
-      const asked = job.asked = io;
-      asked.run(job.op,job.value,job.read,job.readBatch).then(value => {
-        if (value?.newIds) ({newIds} = value);
-        done(job,value);
-      }, error => {
-        const lost = error?.code === "worker-lost";
-        if (closed || !lost && error?.code !== "worker-outdated") { fail(job,error); return; }
-        job.asked = null;
-        if (told(job)) done(job,true);
-        else if (lost && ++job.losses > 1)
-          fail(job,Object.assign(Error("The project worker stopped twice on the same step. If memory is short, close other projects, then try again. " + error.message,{cause:error}),{code:"worker-stopped"}));
-        if (asked !== io) return;
-        if (lost) { io = null; globalThis.console?.warn?.("The project worker is replaced. " + error.message); } else renew();
-      }).then(send);
-    }
-    async function renew() {
-      if (restoring) return;
-      restoring = true;
-      let next = io;
-      try {
-        if (!next) { next = io = start(); starts++; }
-        // (Its plans are numbered apart from those of the workers before it.)
-        const changed = await restore(next,{tokens:starts * 2 ** 32,newIds});
-        for (const job of jobs) if (outrun(job,changed))
-          fail(job,Object.assign(Error("The project changed on disk, or could not be read, while the project worker restarted. This window reads it now: try again."),{code:"worker-restarted"}));
-      } catch (error) {
-        next?.close(); io = null;
-        for (const job of jobs) if (told(job)) done(job,true); else fail(job,error);
-      }
-      restoring = false;
-      if (closed) next?.close(); else send();
-    }
-    return {
-      run(op, value = {}, read, readBatch) {
-        if (closed) return Promise.reject(stopped());
-        return new Promise((resolve, reject) => { jobs.add({op,value,read,readBatch,resolve,reject,asked:null,losses:0}); send(); });
+  const coded = (text, code) => Object.assign(Error(text),{code});
+  // The one project worker of a session, for as long as it is open. restore(io, held) gives one that replaces a lost one
+  // what the window holds, and answers the members whose files changed meanwhile: what was planned from one is refused.
+  // A busy worker is never replaced, so there is no limit to its silence: one step of a large save can take as long as a
+  // hang would. Nor is it ever given up: the next save tries again.
+  function projectWorker(start, restore, of) {
+    let newIds = [], closed = false;
+    const worker = globalThis.WaffleJobHost.lasting({
+      service:{id:"folder-project",owner:"app",recovery:"replay",restarts:Infinity,name:"project worker"}, told,
+      // (What it knows of the files, up to a limit of its own: fitted to projects of 400, 24,000 and 72,000 objects.)
+      holding:{of,bytes:() => 2e6 + Math.min(65e6,2.7e3 * (of()?.documents || []).reduce((n,d) => n + (d.items?.length || 0),0))},
+      start(heard, lost) {
+        const io = start(lost);
+        return {...io,run:(...args) => io.run(...args).then(value => { if (value?.newIds) ({newIds} = value); return value; })};
       },
-      close() {
-        closed = true;
-        for (const job of jobs) fail(job,stopped());
-        io?.close();
+      // (Its plans are numbered apart from those of the workers before it.)
+      async restore(io, n) {
+        const changed = await restore(io,{tokens:n * 2 ** 32,newIds});
+        return (op, value) => outrun(op,value,changed) ? coded("The project changed on disk, or could not be read, while the project worker restarted. This window reads it now: try again.","worker-restarted") : null;
       }
+    });
+    worker.open();
+    return {
+      run:(op, value = {}, ...read) => closed ? Promise.reject(stopped()) : worker.run(op,value,...read),
+      close() { closed = true; worker.close(stopped()); }
     };
   }
   // An operation of several requests begins again, once, when the worker was replaced between them.
@@ -248,10 +212,10 @@ globalThis.WaffleFolderProject = (() => {
     const needsCopper = project.documents.some(WaffleCopper.savedByEngine);
     const [,copperSource] = await Promise.all([globalThis.WaffleLazy.need("WaffleFolderProjectWorkerSource"),
       needsCopper ? globalThis.WaffleLazy.need("WaffleFolderCopperWorkerSource") : ""]);
-    return workerIO(copperSource);
+    return workerIO(null,copperSource);
   }
   async function open(folder, o = {}) {
-    const host = o.host || globalThis.WaffleHost, worker = lastingWorker(o.workerFactory || workerIO,restoreWorker);
+    const host = o.host || globalThis.WaffleHost, worker = projectWorker(o.workerFactory || workerIO,restoreWorker,() => project);
     if (!host?.folderRead || !folder?.grant || !folder.manifest) { worker.close(); throw Error("Open a Waffle project folder."); }
     const {grant} = folder, listeners = new Set(), saved = new Map(), assets = new Map(), owners = new Map();
     const loads = new Map(), assetLoads = new Map(), staged = new Map(), dirty = new UnsavedEdits(o.settle || (() => {})), conflicts = new Map();
@@ -564,7 +528,7 @@ globalThis.WaffleFolderProject = (() => {
       }
       return changed;
     }
-    // What a project worker starts from when it replaces a lost one (lastingWorker): the project file as this window goes by
+    // What a project worker starts from when it replaces a lost one (projectWorker): the project file as this window goes by
     // it, and each member whose file is still the one this window read or wrote. Returns the others. (What the window takes
     // in meanwhile ends in word to the worker of what it never had, and it starts from the window again.) If this worker is
     // lost too, the files are compared all the same, and the error names the documents that are out of date here.
@@ -1947,7 +1911,7 @@ globalThis.WaffleFolderProject = (() => {
     }
     // The frozen revisions' chunks, read on demand: every pack the manifest lists, each checked against its digest, joined
     // to the chunks already in memory (a revision frozen before the read). The chunks are outside the undo journal
-    // (undo-store.js UNTRACKED), so reading them is no edit. A pack that is missing or damaged leaves the revisions that
+    // (journal.js UNTRACKED), so reading them is no edit. A pack that is missing or damaged leaves the revisions that
     // read it unavailable (project.revisionsUnavailable), with the reason; the project and the other revisions work.
     const revisionModel = () => globalThis.WaffleRevisionStore || globalThis.WaffleLazy.need("WaffleRevisionStore");
     async function revisionStore() {

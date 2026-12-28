@@ -652,7 +652,7 @@ globalThis.waffleGpuPixels = async function (o = {}) {
   // A retained edit must match a fresh GPU scene byte for byte, including draw order after a
   // mid-list insert, repeated changes before paint and undo of both membership and geometry.
   if (wholeSuite && H().doc()?.kind === "pcb") {
-    const h = H(), doc = h.doc(), v = h.view(), U = globalThis.WaffleUndoStore;
+    const h = H(), doc = h.doc(), v = h.view(), U = globalThis.WaffleUndoStore, J = globalThis.WaffleJournal;
     const opts = {editorPane: true, noReuse: true, layer: "Top", layerMode: "all", hidden: new Set(["Source pours"]), showUnrouted: false};
     const [x, y] = v.screenToWorld([cv().clientWidth / 2, cv().clientHeight / 2]), scale = v.camera().scale;
     const id = "gpu-edit-test-" + Date.now(), size = 20 / scale;
@@ -669,7 +669,7 @@ globalThis.waffleGpuPixels = async function (o = {}) {
     };
     const check = (name, mutate, before) => {
       const builds = GPU().stats().builds;
-      mutate(); U?.sync(); const actual = frame(), retained = GPU().stats();
+      mutate(); J?.sync(); const actual = frame(), retained = GPU().stats();
       v.invalidate(); const fresh = frame();
       const diff = differentBytes(actual, fresh);
       results[name] = {differentBytes: diff, builds: retained.builds - builds, upload: retained.frameUpload, dead: retained.dead};
@@ -680,13 +680,13 @@ globalThis.waffleGpuPixels = async function (o = {}) {
       return actual;
     };
     try {
-      GPU().enable(true); U?.mark(h.project()); U?.sync(); v.invalidate(); frame();
+      GPU().enable(true); U?.mark(h.project()); J?.sync(); v.invalidate(); frame();
       check("append", () => h.edit(() => doc.items.push(a, b, label)));
       check("move", () => h.edit(() => { b.x += size / 3; }));
       check("label", () => h.edit(() => { label.x += size; label.text = "T17"; }));
       check("grow", () => h.edit(() => { a.points.push([x + size, y + size]); }));
       check("coalesced", () => {
-        h.edit(() => { b.y -= size; }); U?.sync(); v.hit(doc, h.defs(), [x, y]);
+        h.edit(() => { b.y -= size; }); J?.sync(); v.hit(doc, h.defs(), [x, y]);
         h.edit(() => { b.y += size / 2; });
       });
       check("remove", () => h.edit(() => doc.items.splice(doc.items.indexOf(a), 1)));
@@ -730,7 +730,7 @@ globalThis.waffleGpuPixels = async function (o = {}) {
       if (results.unchangedFrame.upload !== 0) out.failures.push("an unchanged GPU frame uploaded " + results.unchangedFrame.upload + " bytes");
       const origin = doc.origin;
       try {
-        h.edit(() => { doc.origin = [x + size, y - size]; }); U?.sync();
+        h.edit(() => { doc.origin = [x + size, y - size]; }); J?.sync();
         const moved = frame(), upload = GPU().stats().frameUpload;
         opts.origin = false; frame(); delete opts.origin;
         results.origin = {upload, differentBytes: differentBytes(moved, frame())};
@@ -2066,7 +2066,7 @@ globalThis.waffleGpuPixels = async function (o = {}) {
         const c=GPU().composite();return c.getContext("2d").getImageData(0,0,c.width,c.height).data;};
       GPU().enable(true);const before=paint();
       h.edit(()=>{Object.assign(regs[0],area(12));Object.assign(regs[1],solid(22));});
-      globalThis.WaffleUndoStore?.sync();const after=paint(),repeated=differentBytes(after,paint());
+      globalThis.WaffleJournal?.sync();const after=paint(),repeated=differentBytes(after,paint());
       act("undo");const undoBytes=differentBytes(before,paint());
       act("redo");const redoBytes=differentBytes(after,paint());
       const doc=h.doc(), edited=doc.pcbDrawing.pours;
@@ -2091,7 +2091,7 @@ globalThis.waffleGpuPixels = async function (o = {}) {
         });
         PCB.setOpacity("track",.5);
         v.restoreCamera({...v.camera(),cx:16,cy:9,scale:4/window.devicePixelRatio});
-        globalThis.WaffleUndoStore?.sync();P.release([region],[]);v.invalidate();
+        globalThis.WaffleJournal?.sync();P.release([region],[]);v.invalidate();
         const exact=paint(),version=detail.version,render=v.render;
         // Capture this exact view again once display detail is ready. A scheduled editor paint
         // with different visibility options would replace the texture for an unrelated reason.

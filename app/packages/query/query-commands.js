@@ -8,7 +8,7 @@ if (globalThis.WaffleButter) {
     return {
       project:live ?? context.project, revision:context.sourceRevision ?? context.revision, isCurrent:context.isCurrent, signal:context.signal,
       enabled:() => context.services.enabled("query"),
-      ...(live ? {store:G.WaffleUndoStore,getRevision:host.revision} : {}),
+      ...(live ? {store:G.WaffleJournal,getRevision:host.revision} : {}),
       ...(context.source === "mcp" || !G.document ? {yieldTask:() => Promise.resolve()} : {}),
       documentId:args.documentId, instanceId:args.instanceId, fields:args.fields, cursor:args.cursor, limit:args.limit,
       suggestions:args.suggestions,

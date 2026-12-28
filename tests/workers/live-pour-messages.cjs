@@ -6,6 +6,7 @@
 // Run: node tests/workers/live-pour-messages.cjs   (Node worker threads; skipped in JavaScriptCore)
 if (!globalThis.process?.versions?.node) return; // Worker threads are unavailable in the JSC test shim.
 const assert = require("node:assert/strict");
+require("../support/follow.cjs").page({runs: true});
 const {Worker} = require("node:worker_threads");
 const {readFileSync} = require("node:fs");
 const {resolve} = require("node:path");
@@ -27,7 +28,7 @@ const bootstrap = `
   importScripts("live-pour-worker.js");
   parentPort.on("message", data => globalThis.onmessage({data}));
 `;
-const G = globalThis, P = WafflePolygonPour, U = WaffleUndoStore;
+const G = globalThis, P = WafflePolygonPour, U = WaffleUndoStore, J = WaffleJournal;
 G.document = {baseURI: "https://waffle.test/app/index.html"};
 G.Worker = Worker;
 // Bytes of a message as structured clone carries them (strings, typed arrays, numbers).
@@ -35,7 +36,7 @@ const weigh = v => typeof v === "string" ? v.length : ArrayBuffer.isView(v) ? v.
   Array.isArray(v) ? v.reduce((n, x) => n + weigh(x), 8) : v && typeof v === "object" ? Object.values(v).reduce((n, x) => n + weigh(x), 8) : 8;
 let sizes = [], parts = 0;
 const posted = [];   // what the editor sends the mirror
-G.WaffleWorkerPool = {script() {
+G.WaffleWorkerPool = {start: file => WaffleWorkerPool.script(file), script() {
   const w = thread(bootstrap, {workerData: app});
   const client = {postMessage: data => { posted.push(data); w.postMessage(data); }, terminate: () => w.terminate()};
   w.on("message", data => { if (data.type === "regions" || data.type === "regionField") sizes.push(weigh(data)); if (data.runs?.some(r => r.more)) parts++; client.onmessage?.({data}); });
@@ -60,8 +61,8 @@ const listeners = new Set(), previous = [], future = [];
 const emit = source => { revision++; for (const fn of listeners) fn({source}); };
 const host = {project: () => project, doc: () => board, defs: () => defs, revision: () => revision,
   on(name, fn) { if (name === "change") listeners.add(fn); }, info() {},
-  edit(fn) { U.checkpoint(previous, future, U.mark(project)); fn(); U.record(project); emit(); },
-  derive(fn) { fn(); U.record(project); emit("pours"); }};
+  edit(fn) { U.checkpoint(previous, future, U.mark(project)); fn(); J.record(project); emit(); },
+  derive(fn) { fn(); J.record(project); emit("pours"); }};
 const MAX = 131072 + 4096;
 
 async function fill(label) {
@@ -79,7 +80,7 @@ async function fill(label) {
 }
 
 require("../support/async-suite.cjs")(async () => {
-  P.live.setMode("live"); P.live.attach(host); P.live.useWorker(true);
+  P.live.setMode("live"); WaffleFollowHost.attach(host); P.live.attach(host); P.live.useWorker(true);
   host.edit(() => { board.items.find(i => i.id === "v1").x += .01; });
   await fill("first fill");
   // The board's copper reaches the mirror as runs (bytes) with each region's fields: no region's text
@@ -110,8 +111,8 @@ require("../support/async-suite.cjs")(async () => {
     const made = [], ended = [], sent = [], session = {};
     delete G.WaffleEngine;
     G.WaffleRules = {OPT_IN: {}};
-    G.WaffleLazy = {release() {}, engine() { throw Error("a check asked for the engine"); }, need: async () => { G.WaffleDRCWorkerSource = "RULES"; }};
-    G.WaffleWorkerPool = {blobWorker(source) { const k = made.push(source) - 1; return {postMessage(m) { sent.push(m); }, terminate() { ended.push(k); }}; }};
+    G.WaffleLazy = {release() {}, engine() { throw Error("a check asked for the engine"); }, };
+    G.WaffleWorkerPool = {packaged(name, before) { assert.equal(name, "WaffleDRCWorkerSource"); const k = made.push(before() + "RULES") - 1; return {postMessage(m) { sent.push(m); }, terminate() { ended.push(k); }}; }};
     // The board goes to the worker in time slices: a check is on its way once its own message has been sent.
     const answers = [], checks = () => sent.filter(m => m.type === "drc").length, check = async () => {
       const before = checks();

@@ -339,7 +339,7 @@ for (const center of copies) for (const side of ["Top", "Bottom"])
 }
 {
   require("../../app/kernel/transactions/undo-store.js");
-  const R = WaffleResolvedGeometry, U = WaffleUndoStore;
+  const R = WaffleResolvedGeometry, U = WaffleUndoStore, J = WaffleJournal;
   const {project, doc} = design();
   const track = {id:"moved",kind:"track",layer:"Top",width:.2,points:[[2,3],[6,3]]};
   const stable = {id:"steady",kind:"track",layer:"Bottom",width:.3,points:[[4,6],[9,6]]};
@@ -359,13 +359,13 @@ for (const center of copies) for (const side of ["Top", "Bottom"])
 
   U.reset(project);
   const initial = read(), steady = initial.owner(owner(stable)), initialRevision = initial.revision;
-  assert.equal(U.root(), null, "reading verified geometry leaves the Undo shadow deferred");
+  assert.equal(J.root(), null, "reading verified geometry leaves the Undo shadow deferred");
   assert.equal(U.stats().shadow, 0);
   assert.equal(U.stats().records, 0);
   const before = U.mark(project);
   track.points[0] = [2.25,3];
   U.checkpoint(history,future,before,"Move endpoint");
-  U.record(project,{doc,items:[track]});
+  J.record(project,{doc,items:[track]});
   let revision = initialRevision;
   function checkEndpoint(x) {
     const view = read(), changes = view.changes(revision);
@@ -388,7 +388,7 @@ for (const center of copies) for (const side of ["Top", "Bottom"])
   U.mark(project);
   assert.equal(read(),libraryView,"an unchanged verified floor retains its binding when the Undo shadow is first marked");
   land.w = 1.75;
-  U.record(project,{library:true});
+  J.record(project,{library:true});
   const libraryAfter = read();
   assert.deepEqual(libraryAfter.changes(libraryBefore).owners,[owner(part)],"a first definition edit reaches its placed owner");
   assert.notDeepEqual(libraryAfter.owner(owner(part)).nominalLands,oldLands);
@@ -397,7 +397,7 @@ for (const center of copies) for (const side of ["Top", "Bottom"])
   const paramsBefore = read().revision;
   U.mark(project);
   project.parameters.job = "edited";
-  U.record(project);
+  J.record(project);
   const paramsAfter = read();
   assert.ok(paramsAfter.changes(paramsBefore).owners.some(row => row.id===stable.id),
     "a first project parameter edit still takes the broad dependency path");
@@ -406,7 +406,7 @@ for (const center of copies) for (const side of ["Top", "Bottom"])
   U.reset(project);
   const prior = read().revision, other = {...project,documents:[...project.documents]};
   assert.equal(R.readEditor(other,doc),null,"a foreign project cannot borrow a verified document object");
-  U.touch(project,{doc,items:[track]});
+  J.touch(project,{doc,items:[track]});
   assert.equal(read(),null,"unrecorded changes cannot reuse the verified snapshot");
   U.reset();
   assert.equal(read(),null,"an unverified folder has no edit certificate");

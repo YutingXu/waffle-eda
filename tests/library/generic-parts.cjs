@@ -295,7 +295,7 @@ function board() {
 // ------------------------------------------------------------ 9. headless (MCP)
 {
   let S = {base: board()};
-  const ctx = {project: () => S.work || S.base, mutable: () => (S.work ||= JSON.parse(JSON.stringify(S.base))), touched() { S.touched = (S.touched || 0) + 1; }};
+  const ctx = {project: () => S.work || S.base, mutable: () => (S.work ||= JSON.parse(JSON.stringify(S.base))), touched() { S.touched = (S.touched || 0) + 1; }, afterwards: read => read()};
   const placed = GP.headless("place", {family: "capacitor", value: "4u7", package: "0805", x: 60, y: 60, parameters: {Dielectric: "X5R"}}, ctx);
   assert.equal(placed.family, "capacitor"); assert.equal(placed.untrusted_design_text.value, "4.7 µF"); assert.equal(placed.untrusted_design_text.parameters.Dielectric, "X5R");
   const ed = GP.headless("edit", {designator: placed.untrusted_design_text.designator, value: "10u", package: "1206"}, ctx);
@@ -388,11 +388,11 @@ function board() {
 
 // ------------------------------------------------------------ the parts of a definition from the undo journal
 // A generic part's edit reads its component (gates and board copies) and the definitions it can prune
-// from the undo journal's item projections when the journal holds the project (WaffleUndoStore.partsOf),
+// from the undo journal's item projections when the journal holds the project (WaffleJournal.partsOf),
 // as the project stood when the edit began; the result is the one a pass over every document gives.
 {
   require(require("../support/app-source-paths.cjs").appFile("undo-store"));
-  const U = WaffleUndoStore;
+  const U = WaffleUndoStore, J = WaffleJournal;
   for (const extra of [0, 1200]) {
     const p = A.project("Journal", []), sch = p.documents[0], brd = p.documents.find(d => d.kind === "pcb") || (p.documents.push({...A.sheet("pcb", "Board"), id: "brd"}), p.documents.at(-1));
     const {part} = GP.place(p, sch, [0, 0], {family: "resistor", value: "1k"});
@@ -405,9 +405,9 @@ function board() {
     U.reset(); U.mark(p);
     const history = [], future = [], m = U.mark(p);
     let report;
-    U.duringEdit(() => { report = GP.edit(p, part, {package: "0805", value: "4k7"}); });
-    U.checkpoint(history, future, m); U.record(p);
-    assert.ok(U.partsOf(p, [part.def]), "the journal answered");
+    J.duringEdit(() => { report = GP.edit(p, part, {package: "0805", value: "4k7"}); });
+    U.checkpoint(history, future, m); J.record(p);
+    assert.ok(J.partsOf(p, [part.def]), "the journal answered");
     assert.equal(JSON.stringify(p), JSON.stringify(clone), "the same project as a pass over every document gives (" + extra + ")");
     assert.deepEqual(report.library.map(d => d.id), scanned.library.map(d => d.id));
     assert.equal(brd.items.find(i => i.id === "copy").value, "4.7 kΩ", "the board copy follows");

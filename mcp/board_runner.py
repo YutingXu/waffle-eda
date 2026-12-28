@@ -26,6 +26,9 @@ SI_PACKAGE = APP / "extensions" / "packages" / "waffle.si.js"
 SI_SUPPORT = ("api", "stackup", "impedance", "field-solver", "via-stubs")
 
 
+NODE_OWN = ("headless", "fixed-journal")  # what headless.js loads itself when it is Node's main script
+
+
 def _app(name, *deps, optional=False):
     return (APP / (name + ".js"), ("headless",) + deps, optional)
 
@@ -52,8 +55,15 @@ class ModuleTable(dict):
         raise TypeError(f"Register engine module {name!r} with MODULES[name] = entry; setdefault would hide a second entry.")
 
 
+API_CALLS = {name + "-calls": "packages/" + path for name, path in {
+    "drc": "drc/drc-calls", "erc": "erc/erc-calls", "bom": "bom/bom-calls", "annotate": "annotate/annotate-calls",
+    "connectivity": "connectivity/connectivity-calls", "output": "fab-outputs/output-calls", "length": "pcb-routing/length-calls",
+    "stackup": "pcb-stackup/stackup-calls", "pour": "pcb-pours/pour-calls", "autorouter": "pcb-autorouter/autorouter-calls",
+    "plan": "pcb-placement/plan-calls", "channel": "si/channel-calls"}.items()}
 MODULES = ModuleTable({
-    "headless": (HERE / "headless.js", (), False),
+    "fixed-journal": (APP / "kernel/journal/fixed-journal.js", (), False),  # first: headless.js puts its own in front of the kernel's caches
+    "journal": (APP / "kernel/journal/journal.js", ("fixed-journal",), False),
+    "headless": (HERE / "headless.js", ("fixed-journal",), False),
     "diagnostic-failures": _app("shell/problems-diagnostics/diagnostics"),
     "diagnostics": _app("shell/problems-diagnostics/performance-diagnostics", "diagnostic-failures", "trace"),
     "motion": _app("shell/workbench/editor-motion"),
@@ -95,6 +105,16 @@ MODULES = ModuleTable({
     "layout-transplant": _app("packages/pcb-placement/layout-transplant", "model", "placement", "blocks", "rooms", "pcb-edit", "stackup", "polygon-pour", "impedance", "impedance-plan", "si", "ipc2152", "drc", "drc-waivers", "connectivity", "query"),
     "paste-plan": _app("packages/editor-tools/paste-plan", "placement", "notebook", "calculations"),
     "edit-selection": _app("shell/workbench/edit-selection", "sch-objects", "paste-plan"),
+    # The one path for a change to a design, with what follows a change; the followers' code loads with a design that has
+    # the content (headless.js FOLLOW_MODULES).
+    "commit": _app("kernel/transactions/commit", "model", "revision-record", "proposal"),
+    "headless-keeper": _app("kernel/transactions/headless-keeper", "model"),  # how a host with no journal keeps its design
+    "generic-definitions": _app("packages/library/generic-definitions", "commit", "layers"),  # hashing and digests generic-parts.js reads
+    "sheet-followers": _app("packages/schematic-authoring/sheet-followers", "commit"),
+    "board-followers": _app("packages/pcb-editing/board-followers", "commit"),
+    "commit-followers": (None, ("generic-definitions", "sheet-followers", "board-followers"), False),
+    "teardrops": _app("packages/pcb-editing/teardrops", "model", "rules", "router"),
+    "dynamic-symbol": _app("packages/schematic-authoring/dynamic-symbol", "model", "library", "footprint-wizard"),
     "channels": _app("packages/schematic-authoring/channels", "model", "sch-objects", "wire-edit"),
     "notebook-image-format": _app("packages/notebook-authoring/notebook-image-format", "mcad-xml"),
     "notebook-images": _app("packages/notebook-authoring/notebook-images", "model", "notebook-image-format"),
@@ -158,7 +178,7 @@ MODULES = ModuleTable({
     "variants": _app("packages/editor-tools/variants", "model"),
     "multichannel": _app("packages/schematic-authoring/multichannel", "model", "sch-objects", "hierarchy", "spatial", optional=True),  # spatial: Copy Room Formats screens copies
     "rooms": _app("packages/pcb-editing/rooms", "model", optional=True),
-    "core": (None, ("model", "sch-objects", "hierarchy", "altium-rules", "rules", "signals", "blocks", "proposal", "variants", "multichannel", "rooms"), False),
+    "core": (None, ("model", "commit-followers", "headless-keeper", "sch-objects", "hierarchy", "altium-rules", "rules", "signals", "blocks", "proposal", "variants", "multichannel", "rooms"), False),
     "parts": _app("packages/library/parts", "model"),
     "zip": _app("shared/encoding-crypto/zip"),
     "zipjs-deflate": _app("shared/encoding-crypto/vendor/zipjs-deflate"),
@@ -253,6 +273,13 @@ MODULES = ModuleTable({
     "command-rows": _app("shell/commands-keymap/command-rows"),
     "keymap": _app("shell/commands-keymap/keymap", "theme", "command-rows"),
     "extensions": _app("shell/extension-host/extensions", "keymap", "sha256", "base64", "api", "extension-host-worker", "extension-palette-declarations", "extension-widget-declarations", "extension-notebook-host"),
+    "faults": _app("kernel/faults/faults"),
+    "holdings": _app("kernel/holdings/holdings"),
+    "holdings-host": _app("shell/loader-workers/holdings-host", "holdings"),
+    "job-host": _app("shell/loader-workers/job-host", "worker-pool", "jobs", "faults", "holdings-host", "diagnostics"),
+    "worker-pool": _app("shell/loader-workers/worker-pool", "faults"),
+    "extension-jobs": _app("shell/extension-host/extension-jobs", "job-host", "design-copy", "api-calls", "extension-turns"),
+    "extension-turns": _app("shell/extension-host/turns"),
     "extension-manifests": _app("extensions/manifests", optional=True),
     "extension-bundled": _app("extensions/bundled", optional=True),
     "table-data": _app("kernel/records/table-data", "source-file"),
@@ -376,9 +403,12 @@ MODULES = ModuleTable({
     "output-jobs": _app("shell/project-io-staging/output-jobs", "sha256", "fab-outputs", "ipc2581", "ipc356", "bom", "zip", "stackup", "board-shape", "rigid-flex", "step-export", "kicad-export",
                         "kicad-schematic", "erc", "drc", "connectivity", "pcb-appearance", "fab-profiles", "panel", "drawing", optional=True),
     "release": _app("shell/project-io-staging/release", "layers", "output-jobs", "variants", "drc-waivers", "erc-findings", optional=True),  # output-jobs-v2: release / list_releases
-    # The release's worker runs what an agent's release calls (packages/translator-worker/import-worker.js).
-    "release-jobs": _app("shell/project-io-staging/release-jobs", "jobs", "release", "dfm", "multichannel", "mcad-step",
+    # The design's worker runs what an agent's release calls (packages/translator-worker/import-worker.js).
+    "design-copy": _app("shell/project-io-staging/design-copy", "signals"),
+    "release-jobs": _app("shell/project-io-staging/release-jobs", "jobs", "design-copy", "release", "dfm", "multichannel", "mcad-step",
                          "sch-harness", "calculations", "library-store", "router", optional=True),
+    # What the worker with a copy of the open design can run: a release, and the engine calls of WaffleAPI.
+    "design-jobs": (None, ("release-jobs", *API_CALLS, "annotate", "autorouter", "fanout", "autoplace", "route-planner", "plane-planner"), False),
     # fab-presets: Fab Capability Presets (data in app/fab-presets/) and the DFM check
     "fab-presets": _app("packages/fab-outputs/fab-presets", "rules", "query", "stackup", "impedance", optional=True),
     "fab-presets-jlcpcb": _app("packages/fab-outputs/presets/jlcpcb", "fab-presets", optional=True),
@@ -415,8 +445,14 @@ MODULES = ModuleTable({
     "route-suggest": _app("packages/pcb-routing/route-suggest-engine", "geometry", "router", "route-habits", "stackup", "viastack", optional=True),
     "fanout": _app("packages/pcb-autorouter/fanout", "rules", "pcb-appearance", "region-limits", optional=True),
     "autorouter": _app("packages/pcb-autorouter/autorouter", "geometry", "rules", "connectivity", "pcb-appearance", "region-limits", "fanout", optional=True),
+    "autoplace": _app("packages/pcb-placement/autoplace", "model", "rules", "dfa", "rooms", "connectivity", "pcb-appearance", "pcb-draw", "board-shape", "board-edit", optional=True),
+    "route-planner": _app("packages/pcb-routing/route-planner", "autoplace", "autorouter", "fanout", "router", optional=True),
+    "plane-planner": _app("packages/pcb-pours/plane-planner", "autoplace", "stackup", "impedance", "calculators", "polygon-pour", "autorouter", optional=True),
     "autorouter-v2": _app("packages/pcb-autorouter/autorouter-v2", "autorouter", "fanout", "router", "length", "viastack", optional=True),
-    "api": _app("kernel/runtime/atrium-api", "model", "rules", "proposal", "sch-appearance", "board-shape-core", "pcb-edit", "sch-place", optional=True),  # sch-appearance, board-shape-core: setDocument sheet, outline
+    # Each package's calls of WaffleAPI (api-calls.js). They load without their engine, which they name; a caller lists it.
+    "api-calls": _app("kernel/runtime/api-calls", "model", "jobs", "proposal"),
+    **{name: _app(path, "api-calls") for name, path in API_CALLS.items()},
+    "api": _app("kernel/runtime/atrium-api", "api-calls", *API_CALLS, "model", "commit-followers", "headless-keeper", "rules", "proposal", "sch-appearance", "board-shape-core", "pcb-edit", "sch-place", optional=True),  # sch-appearance, board-shape-core: setDocument sheet, outline
     "scripting": _app("shell/commands-keymap/scripting", "model", "api", optional=True),
     # Library tools (create_footprint, create_symbol, validate_library_def, update_parts_from_library).
     "component-families": _app("packages/library/component-families", "model"),
@@ -1098,6 +1134,11 @@ class BoardRunner:
             raise ValueError("Invalid project JSON.")
         text = self.call("WaffleHeadless", ("headless", "core") + tuple(modules), payload, *parts, timeout=timeout, retry=True, memory=memory)
         head, raw = _split(text)
+        if isinstance(head, dict) and (wanted := head.get("followModules")):
+            # Nothing was done yet: what follows the edit has to load first.
+            if set(wanted) <= set(modules):
+                raise ValueError("What follows this edit could not be loaded: " + ", ".join(wanted) + ".")
+            return self.headless(op, args, body, modules=(*modules, *wanted), timeout=timeout, memory=memory)
         if isinstance(head, dict) and (requested := head.pop("settlementModules", None)):
             deadline = time.monotonic() + (timeout or 60)
             while True:
@@ -1139,7 +1180,7 @@ class BoardRunner:
                 self.generation += 1
                 self.comparison_loaded = False
                 raise
-        files = [str(path) for name, path in resolve(modules) if name != "headless"]
+        files = [str(path) for name, path in resolve(modules) if name not in NODE_OWN]
         if self.worker is None or self.worker.poll() is not None:
             self.stop_worker()
             if not retry:
@@ -1248,7 +1289,7 @@ class BoardRunner:
                                  separators=(",", ":")).encode("utf-8")
             command = [sys.executable, "-I", str(Path(__file__).resolve()), "--script"]
         else:
-            files = [str(path) for name, path in resolve(modules) if name != "headless"]
+            files = [str(path) for name, path in resolve(modules) if name not in NODE_OWN]
             request = json.dumps(dict(header, modules=files, timeoutMs=int(timeout*1000)), ensure_ascii=True).encode("utf-8")
             command = [self.node, *_node_sandbox_flags(self.node), str(MODULES["headless"][0]), "--sandbox"]
         text = _run_child(command, (request, project_text), timeout)
@@ -1290,7 +1331,7 @@ class BoardRunner:
         if request.get("args", {}).get("direction") == "import":
             request["args"]["inPieces"] = True  # The child writes the project's text a piece at a time.
         if self.node:
-            request["modules"] = [str(path) for name, path in resolve(modules) if name != "headless"]
+            request["modules"] = [str(path) for name, path in resolve(modules) if name not in NODE_OWN]
             command = [self.node, "--expose-gc", *_node_sandbox_flags(self.node, memory), str(MODULES["headless"][0]), "--translate"]
         else:
             request.update(modules=modules, timeoutS=timeout, memory=memory, memoryHint=_memory_hint(memory))

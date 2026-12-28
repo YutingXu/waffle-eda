@@ -100,17 +100,17 @@ function scopedBoard(source){
 {
   const {doc,p,project}=scopedBoard("track near origin of U3 within 16 mm"),defs=new Map(),opts={project};
   const anchor={id:"external-anchor",kind:"part",ref:"U3",x:60,y:15,angle:0};doc.items.push(anchor);
-  require("../../app/kernel/transactions/undo-store.js");const U=WaffleUndoStore;
-  U.reset();U.touch(project);U.sync(project);
+  require("../../app/kernel/transactions/undo-store.js");const U=WaffleUndoStore, J = WaffleJournal;
+  U.reset();J.touch(project);J.sync(project);
   PP.apply(doc,defs,opts);
   assert.ok(copperAt(20,15.8,doc.pcbDrawing.pours));
-  anchor.x=45;U.touch(project);U.sync(project);
+  anchor.x=45;J.touch(project);J.sync(project);
   assert.deepEqual(PP.stale(doc,defs,opts),[p.id]);
   const fresh=PP.pour(doc,defs,p,opts),out=PP.outputCopper(doc,defs,opts);
   assert.ok(!copperAt(20,15.8,fresh));assert.deepEqual(out.filled,[p.id]);
   assert.deepEqual(out.regions.map(r=>r.data),fresh.map(r=>r.data),"the spatially scoped copy emits the complete physical solve");
   assert.ok(copperAt(20,15.8,doc.pcbDrawing.pours),"a fabrication preview preserves the saved design");
-  anchor.x=60;U.touch(project);U.sync(project);assert.deepEqual(PP.stale(doc,defs,opts),[]);
+  anchor.x=60;J.touch(project);J.sync(project);assert.deepEqual(PP.stale(doc,defs,opts),[]);
   U.reset();
 }
 // 2. Polygon cells: track-poly .5 and via-poly .8 (keys follow the kind order: track arc smd th via fill poly ...).

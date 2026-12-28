@@ -153,7 +153,7 @@ globalThis.WaffleQueryFilter = (() => {
   const filterCache = new WeakMap();
   function cacheStamp(project, rawDocs, opts) {
     const rev = opts.revision ?? G.WaffleNavHost?.revision?.() ?? null;
-    const store = opts.store || (G.WaffleUndoStore?.root?.() === project ? G.WaffleUndoStore : null);
+    const store = opts.store || (G.WaffleJournal?.root?.() === project ? G.WaffleJournal : null);
     let hasVersion = rev != null;
     const parts = [rev ?? "", store?.libraryVersion?.() ?? (project.library?.length || 0),
       project.signals?.signals?.length || 0, project.signals?.tags?.length || 0, project.rules?.list?.length || 0];

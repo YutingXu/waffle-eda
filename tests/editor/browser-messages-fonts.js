@@ -36,7 +36,7 @@ module.exports = async function messagesFonts(browser) {
     // pass publishes them after the board opens, so wait for that pass before reading Problems.
     await page.waitForFunction(() => {
       const d = WaffleNavHost.doc(), insights = WaffleInsightsUI;
-      return insights.enabled() && insights.lastPass()?.docId === d.id && !insights.running() && !WaffleChecks.scheduler.pending("insights", d);
+      return insights.enabled() && insights.lastPass()?.docId === d.id && !insights.running() && !WaffleFollow.pending("insights", d);
     });
     // Rows from every source: the checks (Problems), and one log group per tool, as each tool reports them.
     await page.evaluate(logs => {

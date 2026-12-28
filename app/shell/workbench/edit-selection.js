@@ -34,12 +34,14 @@ globalThis.WaffleEditSelection = (() => {
     if(!globalThis.WafflePastePlan && typeof require==="function")require("../../packages/editor-tools/paste-plan.js");
     return globalThis.WafflePastePlan;
   }
-  function demand(clip) {
+  // The code still to load before this clip can be pasted into the project: a promise, or null.
+  function demand(clip,project) {
     const needed=[];
     if(!planner())needed.push("WafflePastePlan");
     if(!globalThis.WaffleNotebook && clip.items.some(i=>i.richText))needed.push("WaffleNotebook");
     if(!globalThis.WaffleCalculations && clip.items.some(i=>i.calculation))needed.push("WaffleCalculations");
-    return needed.length?globalThis.WaffleLazy?.need(needed):null;
+    const L=globalThis.WaffleLazy,code=[needed.length&&L?.need(needed),L?.forContent(project,{documents:[clip],library:clip.library})].filter(Boolean);
+    return code.length?Promise.all(code):null;
   }
   const prepare=(project,doc,clip,defs)=>planner().prepare(project,doc,clip,defs);
   // Wires that only join moving terminals to each other, with their junctions and net labels: they go along whole.

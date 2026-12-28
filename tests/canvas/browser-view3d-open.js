@@ -746,7 +746,7 @@ async function checkFolder(page, {project, manifest, files}) {
   await page.waitForFunction(() => WaffleNavHost.doc().kind === "schematic" && !Waffle3D.isOpen());
   await page.evaluate(() => releaseModelRead());
   await select("pcb");
-  await page.evaluate(() => WaffleUndoStore.sync(WaffleNavHost.project()));
+  await page.evaluate(() => WaffleJournal.sync(WaffleNavHost.project()));
   await enter();
   await page.waitForFunction(() => {
     const view = [...Waffle3D.viewers.values()][0];
@@ -792,16 +792,16 @@ async function checkFolder(page, {project, manifest, files}) {
   }), 0, "the first resize observation does not redraw a warm 3D view at the same size");
 
   const unrelated = await page.evaluate(async () => {
-    const h = WaffleNavHost, project = h.project(), board = h.doc(), U = WaffleUndoStore;
+    const h = WaffleNavHost, project = h.project(), board = h.doc(), U = WaffleUndoStore, J = WaffleJournal;
     const v = [...Waffle3D.viewers.values()][0], render = v.R.draw;
-    U.sync(project);
-    const before = U.documentVersions(board), scene = v.scene();
+    J.sync(project);
+    const before = J.documentVersions(board), scene = v.scene();
     let draws = 0;
     v.R.draw = (...args) => { draws++; return render(...args); };
     try {
       const definition = {...WaffleParts.catalogue[0], id:WaffleUUID.next()};
       U.reconcile(project, () => project.library.push(definition), {library:true});
-      const after = U.documentVersions(board);
+      const after = J.documentVersions(board);
       Waffle3D.refresh();
       const queued = v.renderPending();
       await new Promise(resolve => requestAnimationFrame(resolve));
@@ -857,16 +857,16 @@ async function checkFolder(page, {project, manifest, files}) {
   await cdp.detach();
 
   const setDrill = value => page.evaluate(value => {
-    const h = WaffleNavHost, project = h.project(), U = WaffleUndoStore;
+    const h = WaffleNavHost, project = h.project(), U = WaffleUndoStore, J = WaffleJournal;
     const v = [...Waffle3D.viewers.values()][0];
     const used = new Set(h.doc().items.filter(i => i.kind === "part").map(i => i.def));
     const definition = project.library.find(d => used.has(d.id) && d.footprint?.pads.some(p => p.drill > 0));
     const pad = definition?.footprint.pads.find(p => p.drill > 0);
-    const drill = pad.drill, version = U.definitionVersion(definition);
+    const drill = pad.drill, version = J.definitionVersion(definition);
     window.previousScene = v.scene();
     U.reconcile(project, () => { pad.drill = value ?? drill * 0.94; }, {library:true});
     Waffle3D.refresh();
-    return {drill, marked:U.definitionVersion(definition) > version};
+    return {drill, marked:J.definitionVersion(definition) > version};
   }, value);
   const original = await page.evaluate(boardSubstrate), {drill, marked} = await setDrill();
   assert.ok(marked, "a changed footprint advances its definition version");
@@ -885,13 +885,13 @@ async function checkFolder(page, {project, manifest, files}) {
   await page.mouse.move(x + 25, y - 12, {steps:4});
   const hydration = await page.evaluate(async () => {
     const h = WaffleNavHost, folder = h.folderProject(), background = folder.documents().find(d => d.name === "Background sheet");
-    const before = WaffleUndoStore.documentVersions(h.doc()).library;
+    const before = WaffleJournal.documentVersions(h.doc()).library;
     const loaded = !!folder.loadedDocument(background.id);
     window.previousScene = [...Waffle3D.viewers.values()][0].scene();
     holdModelReads();
     await folder.ensureDocument(background.id, {purpose:"view"});
     Waffle3D.refresh();
-    return {loaded, before, after:WaffleUndoStore.documentVersions(h.doc()).library};
+    return {loaded, before, after:WaffleJournal.documentVersions(h.doc()).library};
   });
   await page.mouse.move(x + 75, y - 37, {steps:8});
   await page.mouse.up();

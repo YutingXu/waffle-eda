@@ -46,7 +46,7 @@ async function setup() {
   const shared = clone(c); shared.id = "src-a"; shared.name = "Source cap"; shared.rev = 1;
   if (!WaffleLibrary.sourceStore.save([{id: "lib1", name: "Shared", description: "", defs: [shared], path: "", added: new Date().toISOString()}])) throw Error("The library source could not be stored.");
   h.selectDocument("sheet"); h.setTool("select"); h.view().fit(s, h.defs()); h.redraw();
-  WaffleUndoStore.record(p);
+  WaffleJournal.record(p);
 }
 
 // The component list and detail of the Library dock or of the Library tab: choose a component by name,
@@ -74,7 +74,7 @@ async function components(page, at) {
   await step(page, at.name + ": duplicate a component", () => more(page, at, /^Duplicate/));
   await choose(page, at, "Resistor copy");
   await step(page, at.name + ": delete a component", () => more(page, at, /^Delete/));
-  await page.evaluate(() => { WaffleNavHost.project().documents.find(d => d.id === "board").items.find(i => i.id === "br2").pinNets["9"] = "STALE"; WaffleUndoStore.record(WaffleNavHost.project()); });
+  await page.evaluate(() => { WaffleNavHost.project().documents.find(d => d.id === "board").items.find(i => i.id === "br2").pinNets["9"] = "STALE"; WaffleJournal.record(WaffleNavHost.project()); });
   await choose(page, at, "Resistor");
   await step(page, at.name + ": update placed parts", () => more(page, at, /^Update placed parts/));
 }
@@ -159,7 +159,7 @@ async function genericSetup() {
   s.items.push({id: "gwire", kind: "wire", points: [[pin[0] - 10, pin[1]], pin]});
   await h.replaceProject(p, {force: true, dirty: false});
   h.selectDocument("sheet"); h.setTool("select"); h.view().fit(s, h.defs()); h.redraw();
-  WaffleUndoStore.record(p); WaffleUndoStore.prime();
+  WaffleJournal.record(p); WaffleUndoStore.prime();
 }
 const box = "#inspector .gp-inspector";
 async function generics(page) {
@@ -259,7 +259,7 @@ async function sources(page) {
     const h = WaffleNavHost, p = h.project(), all = WaffleLibrary.sourceStore.list(), a = all[0].defs[0];
     a.rev = rev; a.value = rev + "n"; a.symbol.pins[0].y += dy;
     if (!WaffleLibrary.sourceStore.save(all)) throw Error("The library source could not be stored.");
-    WaffleUndoStore.record(p);
+    WaffleJournal.record(p);
   }, [rev, dy]);
   await page.evaluate(() => {
     const A = Waffle, h = WaffleNavHost, p = h.project(), s = p.documents.find(d => d.id === "sheet"), def = p.library.find(d => d.name === "Source cap");

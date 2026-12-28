@@ -375,7 +375,7 @@ async function coldDragReroute(browser) {
       await page.evaluate(() => {
         const h = WaffleNavHost, track = h.doc().items.find(i => i.id === "t1");
         track.points = [[-2, 0], [-4, 0], [-8, 0]];
-        WaffleUndoStore.touch(h.project(), {doc:h.doc(), items:[track]});
+        WaffleJournal.touch(h.project(), {doc:h.doc(), items:[track]});
       });
       await page.mouse.move(...coords.target);
       const changed = await page.evaluate(() => {

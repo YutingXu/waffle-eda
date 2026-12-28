@@ -250,13 +250,13 @@ async function autosave() {
 // some left to the journal to find), on a small board and on one of thousands of objects.
 {
   require(require("../support/app-source-paths.cjs").appFile("undo-store.js"));
-  const U = WaffleUndoStore;
+  const U = WaffleUndoStore, J = WaffleJournal;
   const rng = seed => () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
   for (const [size, steps, seed, label] of [[5, 300, 3, "small board"], [70, 120, 9, "board of thousands"]]) {
     const r = rng(seed), pick = list => list[Math.floor(r() * list.length)];
     const S = SC.create(), {d} = makeWaffleBenchmarkBoard(size), p = {name: "Certified", documents: [d], library: []};
     const sheet = Waffle.sheet("schematic", "Other"); sheet.items.push({id: "s1", kind: "label", text: "A", x: 0, y: 0}); p.documents.push(sheet);
-    U.reset(); U.touch(p); U.sync(p);
+    U.reset(); J.touch(p); J.sync(p);
     const history = [], future = [];
     let uid = 0, passes = 0, read = 0, kept = 0;
     const ops = [
@@ -280,7 +280,7 @@ async function autosave() {
       const [name, apply] = pick(ops), before = U.mark(p), told = apply();
       if (told === undefined) continue;
       if (told !== "jump") U.checkpoint(history, future, before, name);
-      if (Array.isArray(told) && r() < .6) U.record(p, {doc: d, items: told}); else U.record(p);
+      if (Array.isArray(told) && r() < .6) J.record(p, {doc: d, items: told}); else J.record(p);
       // Several edits between two passes, as a burst before the autosave runs.
       if (r() < .3) continue;
       const st = pass(name + " (step " + k + ")");

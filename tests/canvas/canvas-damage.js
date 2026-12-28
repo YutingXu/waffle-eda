@@ -2,7 +2,7 @@
 // The exact composed pixels of the retained 2D frame versus a fresh independent view. Open
 // canvas-damage.html, or run it with headless Chrome --dump-dom --disable-accelerated-2d-canvas.
 globalThis.waffleCanvasDamage = async function () {
-  const A = Waffle, U = WaffleUndoStore, original = WaffleCanvasFast;
+  const A = Waffle, U = WaffleUndoStore, J = WaffleJournal, original = WaffleCanvasFast;
   const trace = new WeakMap(), cases = [], failures = [];
   const efficient = WafflePower.mode();
   WafflePower.setMode("always");
@@ -28,12 +28,12 @@ globalThis.waffleCanvasDamage = async function () {
   const load = (doc, defs, position = camera, drawing = opts, verified = false) => {
     const p = project(doc, defs), canvas = surface(), view = WaffleCanvas.create(canvas), history = [], future = [];
     U.reset(verified ? p : null);
-    if (!verified) U.sync(p);
+    if (!verified) J.sync(p);
     view.restoreCamera(position); view.render(doc, defs, drawing);
     function edit(change) {
       const before = U.mark(p);
       change(); U.checkpoint(history, future, before);
-      U.record(p); WaffleCanvas.edited();
+      J.record(p); WaffleCanvas.edited();
     }
     function undo(n) { U.jump(history, future, U.mark(p), n); WaffleCanvas.edited(); }
     return {doc, defs, canvas, view, edit, undo, drawing, history, future};

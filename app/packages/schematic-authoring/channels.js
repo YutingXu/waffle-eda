@@ -882,11 +882,11 @@ globalThis.WaffleSchChannels = (() => {
   // prepareSettle() or captureBaselines() recorded before it. Returns the items it changed;
   // `message`, when set, says which channels the edit unlinked.
   function settle(project, doc, defs) {
-    const touched = [], notes = [];
+    const touched = [], notes = [], own = new Map(); // own: channel -> the fields this edit made its own
     if (!doc || doc.kind !== "schematic") return touched;
     const before = groupsBefore.get(doc) ?? groupsText(doc);
     groupsBefore.delete(doc);
-    const wrote = () => globalThis.WaffleUndoStore?.wrote?.({doc, items: touched, ...(before !== groupsText(doc) && {fields: ["channelGroups"]})});
+    const wrote = () => globalThis.WaffleJournal?.wrote?.({doc, items: touched, ...(before !== groupsText(doc) && {fields: ["channelGroups"]})});
     if (!doc.channelGroups?.length) { wrote(); return touched; }
     claimOnce(doc);
     const markTouched = item => { if (item && !touched.includes(item)) touched.push(item); };
@@ -1095,7 +1095,10 @@ globalThis.WaffleSchChannels = (() => {
             const cur = readField(cItem, f);
             if (bCh && !sameVal(cur, bCh[f])) {
               if (sameVal(cur, deriveExpected(project, doc, defs, group, ch, mItem, f, cItem))) ovrSet.delete(f);
-              else ovrSet.add(f);
+              else {
+                if (!ovrSet.has(f)) own.set(ch, [...(own.get(ch) || []), (cItem.ref || cItem.text || cItem.kind) + " " + (FIELD_LABELS[f] || f).toLowerCase()]);
+                ovrSet.add(f);
+              }
             } else if (masterChanged.has(f) && !ovrSet.has(f)) {
               const exp = deriveExpected(project, doc, defs, group, ch, mItem, f, cItem, usedRefs);
               if (!sameVal(cur, exp)) {
@@ -1127,6 +1130,9 @@ globalThis.WaffleSchChannels = (() => {
       for (const id of emptyGroups) groupBaselines.delete(id);
     }
     if (notes.length) touched.message = notes.join(" ");
+    // (For the hosts with no view of the sheet; the editor marks an override on the object.)
+    if (own.size) touched.overridden = [...own].map(([ch, fields]) => ch.label + " keeps its own " + fields.slice(0, 20).join(", ") + (fields.length > 20 ? " and " + (fields.length - 20) + " more" : "") +
+      " from now on; the Master no longer sets " + (fields.length === 1 ? "it." : "them.")).join(" ");
     wrote();
     return touched;
   }

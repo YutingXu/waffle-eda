@@ -194,6 +194,8 @@ async function open(browser) {
           // (An export of an older design is made again, and says so: the second press writes it.)
           for (let n = 0; exports && !files.length && n < 160; n++) { await wait(50); if (n % 40 === 20) buttons(live() || document.createElement("p")).find(b => nameOf(b) === press)?.click(); }
           result.files = files.slice();
+          // (Copper that a press made stale is stored by the refill it starts.)
+          for (let n = 0; globalThis.WaffleFollow?.pending("refill", host.doc()) && n < 200; n++) await wait(15);
           result.wrote = wrote(before);
           written = structuredClone(host.project()); result.open = !!live(); result.said = [status, ...live()?.querySelectorAll(".ui-dialog-status,.ui-status-text") || []].map(n => n.textContent).filter(Boolean).join(" | ");
         }

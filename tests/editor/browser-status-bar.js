@@ -54,6 +54,49 @@ async function checkRenderedMarkers(page) {
   assert.notDeepEqual(projected.samples,cleared.samples,"the stacked schematic badge paints in the board's overlay");
 }
 
+// A job of a command without a surface of its own (K.statusJob): it and its Cancel are inside the bar at every width,
+// also with two concurrent long-label jobs.
+async function jobInTheBar(page) {
+  const was = page.viewportSize();
+  await page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit"), H = await WaffleLazy.need("WaffleJobHost");
+    globalThis.barJob = H.task(({show}) => { show({done:3,total:12}); return new Promise(() => {}); });
+    barJob.done.catch(() => {});
+    K.statusJob(barJob, () => "Repouring polygon pours");
+  });
+  const cancel = page.locator(".statusbar > .ui-foot-job").getByRole("button",{name:"Cancel"});
+  await cancel.waitFor();
+  for (const width of [1440,1001,1000,740,390]) {
+    await page.setViewportSize({width,height:was.height});
+    const [bar,button] = [await page.locator("body > .statusbar").boundingBox(),await cancel.boundingBox()];
+    assert.ok(button.x >= bar.x && button.x + button.width <= bar.x + bar.width && button.y >= bar.y && button.y + button.height <= bar.y + bar.height,
+      "Cancel is inside the bar at " + width + " px: " + JSON.stringify({bar,button}));
+  }
+  await page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit"), H = await WaffleLazy.need("WaffleJobHost");
+    globalThis.barJob2 = H.task(({show}) => { show({done:5,total:90}); return new Promise(() => {}); });
+    barJob2.done.catch(() => {});
+    K.statusJob(barJob2, () => "Counting tracks with a long long long long name 2");
+  });
+  const cancels = page.locator(".statusbar > .ui-foot-job").getByRole("button",{name:"Cancel"});
+  await cancels.nth(1).waitFor();
+  for (const width of [1440,1280,1024,1001,1000,740,390]) {
+    await page.setViewportSize({width,height:was.height});
+    const bar = await page.locator("body > .statusbar").boundingBox();
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    assert.ok(overflow <= 0, "two status-bar jobs do not widen the page at " + width + " px (overflow " + overflow + ")");
+    for (let i = 0; i < 2; i++) {
+      const button = await cancels.nth(i).boundingBox();
+      assert.ok(button.x >= bar.x && button.x + button.width <= bar.x + bar.width && button.y >= bar.y && button.y + button.height <= bar.y + bar.height,
+        "Cancel " + i + " is inside the bar at " + width + " px: " + JSON.stringify({bar,button}));
+    }
+  }
+  await page.setViewportSize(was);
+  await cancels.nth(1).click();
+  await cancels.nth(0).click();
+  assert.equal(await page.locator(".statusbar :is(.ui-foot-job,.ui-spinner)").count(),0,"nothing is left of a cancelled job");
+}
+
 async function snapGrid(page) {
   const state = () => page.evaluate(() => WaffleNavHost.doc().grid);
   const open = async (kind, custom = false) => {
@@ -630,6 +673,7 @@ module.exports = async function statusBar(browser) {
     await problems.click();
     await page.waitForFunction(() => !WaffleMessages.isOpen());
     await statusBarCustomization(page);
+    await jobInTheBar(page);
     await checkRenderedMarkers(page);
     await statusBarReload(page);
     assert.deepEqual(errors, []);

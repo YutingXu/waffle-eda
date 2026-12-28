@@ -108,7 +108,7 @@ for (const direct of [true,false]) {
 // One stored-island link union. Edit the smaller island, then Undo and Redo.
 // P5 is a one-link island and stays isolated while the smaller island changes.
 {
-  const U=WaffleUndoStore,defs=new Map(),d=Waffle.sheet("pcb","Stored islands"),history=[],future=[];
+  const U=WaffleUndoStore, J = WaffleJournal,defs=new Map(),d=Waffle.sheet("pcb","Stored islands"),history=[],future=[];
   const PP=globalThis.WafflePolygonPour;
   d.items=["P1","P2","P3","P4","P5","P6"].map((id,n)=>({id,kind:"pad",w:1,h:1,x:n*5,y:0,layer:"Top",net:"N"}));
   const link=id=>[id,0],pours=small=>[{links:["P1","P2","P3"].map(link)},{links:small.map(link)},{links:[link("P5")]}];
@@ -122,31 +122,31 @@ for (const direct of [true,false]) {
   try{
     U.reset();
     const before=U.mark(project);
-    check(d,defs,"stored islands before the edit",U);
+    check(d,defs,"stored islands before the edit",J);
     d.pcbDrawing.pours=pours(["P4","P2"]);
     U.checkpoint(history,future,before,"Edit the smaller stored island");
-    U.touch(project);
-    assert.ok(WaffleConnectivityLive.inspect(d,defs,U),"the incremental pass owns the stored-island edit");
+    J.touch(project);
+    assert.ok(WaffleConnectivityLive.inspect(d,defs,J),"the incremental pass owns the stored-island edit");
     const edited=C.inspectFull(d,defs);
-    check(d,defs,"stored island edit",U);
+    check(d,defs,"stored island edit",J);
     assert.equal(edited.nets.find(n=>n.name==="N").islands,3,"edit keeps the large island, the smaller island and isolated P5");
     assert.ok(edited.airwires.length>0&&edited.airwires.every(w=>w.fromId==="P5"||w.toId==="P5"),"isolated P5 stays its own island in the edited airwires");
     assert.ok(U.jump(history,future,U.mark(project),-1),"undo restores the stored island");
-    U.touch(project);
+    J.touch(project);
     const undone=C.inspectFull(d,defs);
-    check(d,defs,"stored island undo",U);
+    check(d,defs,"stored island undo",J);
     assert.notDeepEqual(wires(undone),wires(edited),"undo splits the smaller island back off the edit");
     assert.equal(undone.nets.find(n=>n.name==="N").islands,3,"undo keeps isolated P5");
     assert.ok(U.jump(history,future,U.mark(project),1),"redo reapplies the stored-island edit");
-    U.touch(project);
+    J.touch(project);
     const redone=C.inspectFull(d,defs);
-    check(d,defs,"stored island redo",U);
+    check(d,defs,"stored island redo",J);
     assert.deepEqual(wires(redone),wires(edited),"redo matches the edited full airwires");
   }finally{globalThis.WafflePolygonPour=PP;U.reset();}
 }
 // ---- committed journal, including undo, redo and copper dependencies ---------------------------------
 {
-  const U = WaffleUndoStore, R = WaffleRules, AR = WaffleAutorouter, defs = new Map(), history = [], future = [];
+  const U = WaffleUndoStore, J = WaffleJournal, R = WaffleRules, AR = WaffleAutorouter, defs = new Map(), history = [], future = [];
   const d = Waffle.sheet("pcb", "Curved contact");
   const track = {...F2.track, id:"curve", net:"TRACE", layer:"Top", arc:{...F2.track.arc}};
   const pad = ([x,y], id) => ({kind:"pad", id, net:id.toUpperCase(), x, y, w:.2, h:.2, shape:"round", layer:"Top"});
@@ -155,7 +155,7 @@ for (const direct of [true,false]) {
   const project = {documents:[d], library:[]};
   function contact(curved) {
     const padId = curved ? "inside" : "outside";
-    const live = WaffleConnectivityLive.inspect(d,defs,U);
+    const live = WaffleConnectivityLive.inspect(d,defs,J);
     assert.deepEqual(live?.shorts.map(s => s.nets), [[padId.toUpperCase(),"TRACE"]]);
     assert.equal(pick(live),pick(C.inspectFull(d,defs)));
     const {violations} = R.drc(d,defs,R.create(),{types:["clearance"]});
@@ -173,17 +173,17 @@ for (const direct of [true,false]) {
   contact(true);
   track.arc.end = F2.staleEnd;
   U.checkpoint(history,future,before,"Edit retained arc endpoint");
-  U.touch(project);
+  J.touch(project);
   contact(false);
   for (const [direction, curved] of [[-1,true],[1,false]]) {
     assert.ok(U.jump(history,future,U.mark(project),direction));
-    U.touch(project);
+    J.touch(project);
     contact(curved);
   }
   U.reset();
 }
 {
-  const U = WaffleUndoStore, defs = new Map(), history = [], future = [];
+  const U = WaffleUndoStore, J = WaffleJournal, defs = new Map(), history = [], future = [];
   const d = Waffle.sheet("pcb", "Via endpoint edits");
   const planes = ["Top", "Inner 1", "Inner 2", "Bottom"];
   d.stackup = WaffleStackup.build(planes.map(() => "Signal"));
@@ -194,7 +194,7 @@ for (const direct of [true,false]) {
     fromLayer:"Inner 1", toLayer:"Top"});
   const project = {documents:[d], library:[]};
   function contacts(expected) {
-    const live = WaffleConnectivityLive.inspect(d, defs, U);
+    const live = WaffleConnectivityLive.inspect(d, defs, J);
     assert.ok(live, "the live graph answers the edit");
     const full = C.inspectFull(Waffle.clone(d), defs);
     assert.equal(pick(live), pick(full));
@@ -207,22 +207,22 @@ for (const direct of [true,false]) {
   d.items.at(-1).fromLayer = "Inner 2";
   d.items.at(-1).toLayer = "Inner 1";
   U.checkpoint(history, future, prior, "Change the via span");
-  U.touch(project);
+  J.touch(project);
   contacts(["Inner 1", "Inner 2"]);
   for (const [direction, expected] of [[-1, ["Top", "Inner 1"]], [1, ["Inner 1", "Inner 2"]]]) {
     assert.ok(U.jump(history, future, U.mark(project), direction));
-    U.touch(project);
+    J.touch(project);
     contacts(expected);
   }
   U.reset();
 }
 {
-  const {d,defs} = makeWaffleBenchmarkBoard(24), U = WaffleUndoStore;
+  const {d,defs} = makeWaffleBenchmarkBoard(24), U = WaffleUndoStore, J = WaffleJournal;
   const project = {documents:[d], library:[...defs.values()]}, history = [], future = [];
   const mark = () => U.mark(project, {current:d.id});
-  const edit = (name, fn) => {const before = mark(); fn(); U.checkpoint(history, future, before, name); U.touch(project); check(d, defs, name, U);};
+  const edit = (name, fn) => {const before = mark(); fn(); U.checkpoint(history, future, before, name); J.touch(project); check(d, defs, name, J);};
   for (const i of d.items) if (i.kind !== "part") i.net = "N1";
-  U.reset(); mark(); check(d, defs, "journal seed", U);
+  U.reset(); mark(); check(d, defs, "journal seed", J);
   const via = d.items.find(i => i.kind === "via"), moved = d.items.find(i => i.kind === "track");
   edit("journal move", () => {via.x += .5; moved.points[0][1] += .4;});
   edit("journal replace with the same id", () => {
@@ -231,15 +231,15 @@ for (const direct of [true,false]) {
   edit("journal library edit in place", () => {const pad = defs.get("std-r").footprint.pads[0]; pad.w += .9;});
   edit("journal insert/remove", () => {d.items = d.items.filter(i => i !== via); d.items.push({...via, id:"new-via", x:via.x + .4});});
   for (const direction of [-1,-1,1,1]) {
-    U.jump(history, future, mark(), direction); U.touch(project);
-    check(d, defs, direction < 0 ? "journal after undo" : "journal after redo", U);
+    U.jump(history, future, mark(), direction); J.touch(project);
+    check(d, defs, direction < 0 ? "journal after undo" : "journal after redo", J);
   }
   edit("journal gap", () => {project.documents.push(Waffle.sheet("schematic", "Another sheet"));});
-  d.items.find(i => i.kind === "via").y += .4; U.touch(project);
-  const oldWork = WaffleConnectivityLive.stages(d, defs, U);
+  d.items.find(i => i.kind === "via").y += .4; J.touch(project);
+  const oldWork = WaffleConnectivityLive.stages(d, defs, J);
   assert.equal(oldWork.next().done, false, "the contact graph is prepared before returning the airwires");
-  d.items.find(i => i.kind === "pad").x += .4; U.touch(project);
-  const latest = WaffleConnectivityLive.stages(d, defs, U);
+  d.items.find(i => i.kind === "pad").x += .4; J.touch(project);
+  const latest = WaffleConnectivityLive.stages(d, defs, J);
   assert.equal(latest.next().done, false);
   oldWork.return();
   let result = latest.next(); while (!result.done) result = latest.next();
@@ -248,7 +248,7 @@ for (const direct of [true,false]) {
 }
 // ---- unplated lands: one node per layer with the pad's net, one ratsnest terminal per pad ----------------
 {
-  const U = WaffleUndoStore, defs = new Map([["MH", {id:"MH", footprint:{pads:[{number:"1", x:0, y:0, w:6, h:6, shape:"round", layer:"Multi", drill:3.2, plated:false}], shapes:[]}}]]);
+  const U = WaffleUndoStore, J = WaffleJournal, defs = new Map([["MH", {id:"MH", footprint:{pads:[{number:"1", x:0, y:0, w:6, h:6, shape:"round", layer:"Multi", drill:3.2, plated:false}], shapes:[]}}]]);
   const d = {...Waffle.sheet("pcb", "Unplated"), items:[
     {id:"H1", kind:"part", def:"MH", ref:"H1", x:0, y:0, pinNets:{"1":"GND"}},
     {id:"mh", kind:"pad", number:"1", net:"GND", x:30, y:0, w:6, h:6, shape:"round", layer:"Multi", drill:3.2, plated:false},
@@ -260,17 +260,17 @@ for (const direct of [true,false]) {
     {id:"v", kind:"track", net:"VCC", layer:"Top", width:.2, points:[[25, 5], [35, 5]]}]};
   const project = {documents:[d], library:[...defs.values()]}, history = [], future = [];
   const mark = () => U.mark(project, {current:d.id}), byId = id => d.items.find(i => i.id === id);
-  const edit = (name, fn) => {const before = mark(); fn(); U.checkpoint(history, future, before, name); U.touch(project); return check(d, defs, name, U);};
-  U.reset(); mark(); check(d, defs, "unplated seed", U);
-  assert.equal(C.inspect(d, defs, U).airwires.length, 0, "the footprint's lands are one terminal");
+  const edit = (name, fn) => {const before = mark(); fn(); U.checkpoint(history, future, before, name); J.touch(project); return check(d, defs, name, J);};
+  U.reset(); mark(); check(d, defs, "unplated seed", J);
+  assert.equal(C.inspect(d, defs, J).airwires.length, 0, "the footprint's lands are one terminal");
   edit("unplated: a track of another net crosses a land", () => {byId("v").points = [[25, 2.5], [35, 2.5]];});
-  assert.deepEqual(C.inspect(d, defs, U).shorts.map(s => s.nets), [["GND", "VCC"]]);
+  assert.deepEqual(C.inspect(d, defs, J).shorts.map(s => s.nets), [["GND", "VCC"]]);
   edit("unplated: the bottom track leaves the land", () => {byId("b").points = [[4, 0], [10, 0]];});
   edit("unplated: it moves along, with the same neighbours", () => {byId("b").points = [[4.5, 0], [10, 0]];});
   edit("unplated: the land bridges two nets", () => {byId("v").net = "B"; d.items.push({id:"c", kind:"track", net:"C", layer:"Bottom", width:.2, points:[[60, -5], [60, -2.5]]}, {id:"e", kind:"track", net:"B", layer:"Bottom", width:.2, points:[[55, 2.5], [65, 2.5]]});});
-  assert.deepEqual(C.inspect(d, defs, U).shorts.map(s => s.nets), [["B", "C"], ["B", "GND"]]);
+  assert.deepEqual(C.inspect(d, defs, J).shorts.map(s => s.nets), [["B", "C"], ["B", "GND"]]);
   edit("unplated: the footprint's pin changes net", () => {byId("H1").pinNets = {"1":"N2"};});
-  for (const direction of [-1, -1, 1, 1]) {U.jump(history, future, mark(), direction); U.touch(project); check(d, defs, "unplated undo/redo", U);}
+  for (const direction of [-1, -1, 1, 1]) {U.jump(history, future, mark(), direction); J.touch(project); check(d, defs, "unplated undo/redo", J);}
   U.reset();
 }
 // ---- the 25.6k board: cost of a local edit ------------------------------------------------------------
@@ -292,15 +292,15 @@ for (const direct of [true,false]) {
     measure(undefined, times, prepTimes);
   }
   times.sort((a, b) => a - b);
-  const U = WaffleUndoStore, p = {documents:[d], library:[...defs.values()]}, journalTimes = [];
-  U.reset(); U.mark(p); C.inspect(d, defs, U);
+  const U = WaffleUndoStore, J = WaffleJournal, p = {documents:[d], library:[...defs.values()]}, journalTimes = [];
+  U.reset(); U.mark(p); C.inspect(d, defs, J);
   for (let n = 0; n < 8; n++) {
     const v = d.items.filter(i => i.kind === "via")[n * 97]; v.x += .2;
-    U.touch(p); U.sync();
-    measure(U, journalTimes, journalPrep);
+    J.touch(p); J.sync();
+    measure(J, journalTimes, journalPrep);
   }
   journalTimes.sort((a, b) => a - b);
-  check(d, defs, "25.6k after edits", U); U.reset();
+  check(d, defs, "25.6k after edits", J); U.reset();
   console.log("25.6k board: full pass " + full.toFixed(0) + " ms, first incremental " + first.toFixed(0) + " ms, after a one-via edit " + times[4].toFixed(1) + " ms or " + journalTimes[4].toFixed(1) + " ms with the prepared journal (median of 8)");
   prepTimes.sort((a,b)=>a-b); journalPrep.sort((a,b)=>a-b);
   console.log("25.6k contact preparation: " + prepTimes[4].toFixed(2) + " ms without the journal, " + journalPrep[4].toFixed(2) + " ms with it");
@@ -317,14 +317,14 @@ for (const direct of [true,false]) {
   Waffle.validate(p);
   const defs = new Map(p.library.map(x => [x.id, x])), board = p.documents.find(x => x.kind === "pcb");
   if (board.pcbDrawing?.sourceFill) WafflePolygonPour.adopt(board, defs);
-  const U = WaffleUndoStore;
-  U.reset(); U.mark(p); check(board, defs, "fixture", U);
+  const U = WaffleUndoStore, J = WaffleJournal;
+  U.reset(); U.mark(p); check(board, defs, "fixture", J);
   const tracks = board.items.filter(i => i.kind === "track");
-  for (let n = 0; n < 12; n++) { const t = tracks[rnd(tracks.length)]; t.points = t.points.map(q => [q[0] + .05, q[1]]); U.touch(p); check(board, defs, "fixture edit " + n, U); }
+  for (let n = 0; n < 12; n++) { const t = tracks[rnd(tracks.length)]; t.points = t.points.map(q => [q[0] + .05, q[1]]); J.touch(p); check(board, defs, "fixture edit " + n, J); }
   if (board.pcbDrawing?.pours?.length) {
     const exact = board.pcbDrawing.pours;
-    board.pcbDrawing.pours = []; U.touch(p); check(board, defs, "fixture without poured copper", U);
-    board.pcbDrawing.pours = exact; U.touch(p); check(board, defs, "fixture with exact copper restored", U);
+    board.pcbDrawing.pours = []; J.touch(p); check(board, defs, "fixture without poured copper", J);
+    board.pcbDrawing.pours = exact; J.touch(p); check(board, defs, "fixture with exact copper restored", J);
   }
   U.reset();
   console.log("Altium fixture: 12 edits equal the full pass");

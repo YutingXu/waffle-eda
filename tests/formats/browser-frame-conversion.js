@@ -36,7 +36,7 @@ module.exports = async function checkFrameConversion(browser) {
           const sheet=d.id;
           WaffleProjectRules.setNetScope(p,scope);
           await h.replaceProject(p,{force:true,copy:true,dirty:false});h.selectDocument(sheet);h.act("fit-objects");
-          WaffleUndoStore.sync(h.project());
+          WaffleJournal.sync(h.project());
           return {docs:p.documents.length,sheet,frame:f.id,part:a.id,netlist:WaffleNetlist.extract(p,{source:"schematic"}).nets,
             history:h.undoSteps().history.length,items:JSON.stringify(d.items),rules:JSON.stringify(p.rules)};
         },{theme,scope,scenario});

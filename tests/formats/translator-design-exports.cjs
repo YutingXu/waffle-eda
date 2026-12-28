@@ -415,9 +415,9 @@ assert.equal(nativeDef.source,undefined); assert.equal(nativeDef.libraryRef.libr
   {
     // One plan per export: each writer searches a sheet with a mask once, and a sheet without one never, at 20
     // and 40 sheets. maskedIds asks the undo store for the sheet's version once per run.
-    const had = globalThis.WaffleUndoStore;
+    const had = globalThis.WaffleJournal;
     let runs = 0;
-    globalThis.WaffleUndoStore = {documentVersions(d) { if (d.kind === "schematic") runs++; return null; }};
+    globalThis.WaffleJournal = {documentVersions(d) { if (d.kind === "schematic") runs++; return null; }};
     const sheets = (n, mask) => {
       const q = A.project("Sheets", WaffleParts.catalogue), res = q.library.find(d => d.symbol?.pins?.length === 2 && /^R/.test(d.prefix || ""));
       for (let k = 0; k < n; k++) {
@@ -432,7 +432,7 @@ assert.equal(nativeDef.source,undefined); assert.equal(nativeDef.libraryRef.libr
     try {
       for (const [id, options] of [["kicad", {scope: "project"}], ["eagle", {}], ["easyeda", {}], ["easyeda", {edition: "pro"}]]) for (const n of [20, 40])
         assert.equal(count(id, options, sheets(n, true)) - count(id, options, sheets(n, false)), n, id + (options.edition ? " pro" : "") + ", " + n + " sheets: one search per masked sheet");
-    } finally { if (had) globalThis.WaffleUndoStore = had; else delete globalThis.WaffleUndoStore; }
+    } finally { if (had) globalThis.WaffleJournal = had; else delete globalThis.WaffleJournal; }
   }
 }
 {

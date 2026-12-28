@@ -30,7 +30,7 @@ async function setup() {
   s.items.push({id: "ewire", kind: "wire", points: [[at[0] - 10, at[1]], at]});
   s.items.find(i => i.id === "R1").parameters = {MPN: "RC0402"};
   h.selectDocument("sheet"); h.setTool("select"); h.view().fit(s, h.defs()); h.redraw();
-  WaffleUndoStore.record(p);
+  WaffleJournal.record(p);
 }
 
 // Properties: select the object, then change the row named by its accessible label.
@@ -287,7 +287,7 @@ async function channelSetup() {
   for (const [id, x] of [["C1", 0], ["C2", 20]]) channel.items.push({id, kind: "part", ref: id.replace("C", "R1"), def: "std-r", value: "1k", x, y: 0, angle: 0, pinNets: {}, link: "l" + id});
   p.documents.push(channel);
   s.items.push({...S.make("sheetsymbol", [80, 0], {name: "Repeat(CH,1,2)", sheet: "channel"}), id: "rep"});
-  h.selectDocument("sheet"); WaffleUndoStore.record(p);
+  h.selectDocument("sheet"); WaffleJournal.record(p);
 }
 async function multichannel(browser) {
   const page = await open(browser, {setup: channelSetup});

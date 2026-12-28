@@ -446,6 +446,7 @@ const commandTests = (async () => {
 // 5. TypedArray / ArrayBuffer memory safety via WaffleAPI.cleanBinaryPayload (loaded via appFile).
 {
   require(appFile("model.js"));
+  require(appFile("commit.js"));require(appFile("headless-keeper.js"));
   require(appFile("atrium-api.js"));
   const {cleanBinaryPayload} = globalThis.WaffleAPI;
 

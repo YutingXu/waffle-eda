@@ -6,6 +6,7 @@
 // same-version book from a newer minor format set aside rule by rule and written back unchanged; every
 // corpus file's boards read their view of the book.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
+const WaffleCommandsHeadless = require("../support/command-host.cjs");
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const f of ["model", "parts", "spatial", "sch-objects", "hierarchy", "board-shape", "stackup", "pcb-appearance", "pcb-pours", "altium-rules",
@@ -227,7 +228,7 @@ for (const design of [nativeCAD("sample-sensor"),nativeCAD("signal-board"),nativ
 // rule set, a class name, a board rule set) leaves every other view as it was, to the byte; an edit of a shared rule
 // changes that rule there and nothing else.
 {
-  for (const f of ["board-shape", "rigid-flex", "zip", "fab-outputs", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "rule-sets", "rule-groups", "legacy-command-contract", "commands-headless", "panel", "drawing"])
+  for (const f of ["board-shape", "rigid-flex", "zip", "fab-outputs", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "rule-sets", "rule-groups", "legacy-command-contract", "proposal", "commit", "headless-keeper", "commands-headless", "panel", "drawing"])
     require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
   const FP = WaffleFabPresets, FF = WaffleFabProfiles, H = WaffleCommandsHeadless, Q = WaffleDesignQueryRecord, {declared} = require("../support/declared-edit.cjs");
   const J = JSON.stringify, body = list => list.map(({id, ...r}) => r);
