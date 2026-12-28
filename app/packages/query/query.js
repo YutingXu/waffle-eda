@@ -398,7 +398,7 @@ globalThis.WaffleQuery = (() => {
 
   // Only the shared native plan evaluates expressions. These callbacks project the editor's
   // component sub-pins, layer spans and membership stores onto its typed subject interface.
-  function planContext(c, env) {
+  function planContext(c, env, options) {
     const X=globalThis.WaffleQueryExchange, design=globalThis.WaffleDesignQuery;
     if (!X || !design) throw new QueryError("The design query compiler is unavailable.");
     const binder=c ? itemBinder(c) : ruleBinder(env), getters=new Map(), memberships=new Map();
@@ -416,7 +416,7 @@ globalThis.WaffleQuery = (() => {
     const fns=new Map(Object.keys(X.relations).map(key=>[X.relations[key][0],key]));
     fns.set("net","InNet");fns.set("component","InComponent");fns.set("polygon","InNamedPolygon");
     return design.context(c?.project || env?.project,c?.doc || env?.doc?.(),{
-      defs:c?.defs, revision:c?.revision,
+      defs:c?.defs, revision:c?.revision, retainGeometry:false, ...(options?.store ? {store:options.store} : null),
       fieldValue(row,key) {return getters.get(key.toLowerCase())?.(row.sub ? row : row.item || row);},
       relation(row,family,target) {
         const fn=fns.get(family);if (!fn) return undefined;
@@ -427,9 +427,9 @@ globalThis.WaffleQuery = (() => {
     });
   }
   function queryContext(text,c,options) {
-    if (typeof text !== "string" || !X.nativeInput(text)) return planContext(c || null);
+    if (typeof text !== "string" || !X.nativeInput(text)) return planContext(c || null, null, options);
     // A prepared native context can carry a particular channel and its BOM population.
-    return c?.__nativeContext ? c : D.context(c?.project,c?.doc,{defs:c?.defs,revision:c?.revision,...options});
+    return c?.__nativeContext ? c : D.context(c?.project,c?.doc,{defs:c?.defs,revision:c?.revision,retainGeometry:false,...options});
   }
   function suggestionsOf(text,sourceMap,alternatives) {
     const native = X.nativeInput(text);
@@ -460,7 +460,7 @@ globalThis.WaffleQuery = (() => {
     return {...globalThis.WaffleQueryExchange.translateResult(result,lowered.map),scope:lowered.scope,sourceMap:lowered.map};
   }
   function matcher(text,c,o={}) {
-    const ctx=queryContext(text,c), result=checked(text,ctx);
+    const ctx=queryContext(text,c,o.store ? {store:o.store} : undefined), result=checked(text,ctx);
     const problem=result.diagnostics?.[0];
     if (!result.ok || !result.plan) throw new QueryError(problem?.message || "Invalid query.",problem?.span?.[0] ?? 0);
     const native=X.nativeInput(text);
@@ -502,7 +502,7 @@ globalThis.WaffleQuery = (() => {
     const withSubs = o.subs !== false && (planKind === "object" || planKind === "pad" || planKind === "pin");
     function* subjects() {
       if (planKind === "net") {
-        const ctx = queryContext(text, c), seen = new Set();
+        const ctx = queryContext(text, c, o.store ? {store: o.store} : undefined), seen = new Set();
         for (const item of doc.items) for (const name of D.projectOwner(doc, item, ctx, {nets:true})) {
           if (seen.has(name)) continue;
           seen.add(name);
@@ -550,7 +550,7 @@ globalThis.WaffleQuery = (() => {
       normalized:f.normalized,diagnostics,unknown:f.unknown(),suggestions};
   }
   async function runIndexed(project,doc,text,o = {}) {
-    const c=context(project,doc,o), ctx=queryContext(text,c,{signal:o.signal});
+    const c=context(project,doc,o), ctx=queryContext(text,c,{signal:o.signal,...(o.store ? {store:o.store} : null)});
     const lowered=X.fromClassic(text,{layer:layerKey});
     if (!lowered.ok) return lowered;
     const native=X.nativeInput(text);

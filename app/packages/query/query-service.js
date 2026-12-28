@@ -136,8 +136,10 @@ globalThis.WaffleQueryService = (() => {
     const {instanceId,occurrence} = selected;
     const ver = store?.documentVersions?.(doc,project);
     const make = () => Q.context(project,doc,{authority,revision,store,instanceId,occurrence,
+      retainGeometry:!!options.libraryMap,
       population:options.population,bomDnp:options.bomDnp,defs:authority ? undefined : options.definitions()});
-    if (options.bomDnp || revision == null || authority && stamp(authority) == null) return make();
+    if (options.bomDnp || revision == null || authority && stamp(authority) == null ||
+        store?.dragging?.(doc) || store?.unrecorded?.()) return make();
     let documents = contexts.get(project);
     if (!documents) contexts.set(project,documents = new WeakMap());
     const state = [revision,ver?.seq,ver?.outer,ver?.parameters,ver?.project,ver?.others,store?.libraryVersion?.()];

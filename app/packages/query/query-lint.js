@@ -412,6 +412,7 @@ globalThis.WaffleQueryLint = (() => {
       const compiled = opts.compiled && !classicNormalized ? opts.compiled :
         G.WaffleDesignQuery.compile(parseSource, {
           project, doc,
+          retainGeometry: false,
           ...(authority ? {authority} : {}),
           ...(opts.revision != null ? {revision: opts.revision} : {}),
           ...(opts.store ? {store: opts.store} : {}),
