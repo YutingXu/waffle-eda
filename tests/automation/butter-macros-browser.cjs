@@ -319,7 +319,7 @@ async function run(browser) {
       await Promise.all([invoke(value), (async () => {
         await review.waitFor();
         assert.deepEqual(await getWidths(), originals, "the sandboxed command waits for existing edit approval");
-        await review.getByRole("button", {name:accept ? "Apply selected" : "Discard", exact:true}).click();
+        await review.getByRole("button", {name:accept ? "Apply selected" : "Discard changes", exact:true}).click();
       })()]);
       assert.deepEqual(await getWidths(), accept ? [value, value] : originals);
     }

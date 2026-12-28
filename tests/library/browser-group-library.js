@@ -410,7 +410,7 @@ module.exports = async function groupLibrary(browser, {theme = "light", capture}
     const snapshot = await page.evaluate(() => WaffleAutosave.flush());
     assert.equal(snapshot?.dirty, true);
     await page.reload();
-    const recovery = page.getByRole("dialog", {name: "Recover unsaved work", exact: true});
+    const recovery = page.getByRole("dialog", {name: "Recover unsaved work?", exact: true});
     await recovery.getByRole("button", {name: "Restore", exact: true}).click();
     await recovery.waitFor({state: "hidden"});
     const restored = await page.evaluate(id => WaffleNavHost.project().library.find(d => d.id === id), copy.id);

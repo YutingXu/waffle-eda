@@ -558,7 +558,7 @@
   "shell/canvas-host/canvas.js|catch": 2,
   "shell/canvas-host/frame-monitor.js|dependency": 9,
   "shell/canvas-host/input-diagnostics.js|catch": 2,
-  "shell/canvas-host/input-diagnostics.js|dependency": 3,
+  "shell/canvas-host/input-diagnostics.js|dependency": 2,
   "shell/canvas-host/minimap.js|catch": 1,
   "shell/canvas-host/minimap.js|dependency": 18,
   "shell/canvas-host/pcb-net-labels.js|catch": 1,

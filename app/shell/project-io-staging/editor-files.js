@@ -83,27 +83,10 @@ globalThis.WaffleEditorFiles = (() => {
     if (text) node.textContent = text;
     return node;
   }
-  function button(text, run) {
-    const b = element("button", text);
-    b.type = "button"; b.className = "ui-button"; b.onclick = run;
-    return b;
-  }
-  function dialog({title, body, actions, initialFocus}) {
-    const d = element("dialog");
-    actions.classList.add("ui-sticky-actions");
-    d.append(title, ...body, actions);
-    WaffleShell.adoptDialog(d, {title, body, actions, sheet:true, initialFocus});
-    document.body.append(d);
-    return d;
-  }
+  // What an open, an import or an export has to say: each message a paragraph, then the caller's own sections.
   function report(messages, heading = "Import details", sections = []) {
-    const title = element("h2",heading), list = element("ul"), actions = element("div");
-    for (const message of messages) list.append(element("li",message));
-    const done = button("Done",() => d.close());
-    done.dataset.variant = "primary";
-    actions.append(done);
-    const d = dialog({title, body:[list,...sections], actions, initialFocus:done});
-    d.addEventListener("close",() => d.remove(),{once:true}); d.showModal();
+    WaffleShell.dialog({title:heading, size:"small", body:[...messages.map(message => element("p", message)), ...sections],
+      actions:[{label:"Close", role:"dismiss", focus:true}]});
   }
   // One name or value: the title names the field, its text selected; confirm is the verb that takes it. An empty
   // value keeps the dialog open. The dialog closes before submit runs. The field sits in a form: a numeric field

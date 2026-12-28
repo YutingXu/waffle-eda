@@ -15,10 +15,8 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/calculations/calculation-sheet.js | modal | 1 | Apply calculation to a part |
 | app/packages/calculations/calculation-sheet.js | shell | 1 | Place calculation and Edit calculation |
 | app/packages/schematic-authoring/channels.js | popover | 1 | Channel group card |
-| app/shell/project-io-staging/editor-files.js | modal | 1 | Import report and file compatibility confirmation |
 | app/packages/erc/erc-ui.js | shell | 1 | Project options |
-| app/shell/extension-host/extensions.js | modal | 1 | Extension UI prompts (input, pick, confirm, write and review) |
-| app/shell/canvas-host/input-diagnostics.js | modeless | 1 | Input diagnostics (Help › Troubleshooting) |
+| app/shell/canvas-host/input-diagnostics.js | shell | 1 | Input diagnostics (Help › Troubleshooting) |
 | app/index.html | modal | 1 | Command palette in palette.js |
 | app/packages/insights/insights-ui.js | popover | 1 | Insight details |
 | app/packages/library/library-editor.js | shell | 1 | New component |
@@ -27,7 +25,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/editor-tools/paste-special.js | modal | 1 | Smart paste |
 | app/packages/pcb-pours/polygon-pour-ui.js | modal | 1 | Polygon pour |
 | app/shell/prefs-theme-i18n/prefs.js | modeless | 1 | Preferences (its Toolbars page is app/shell/workbench/toolbars-page.js, registered by app/shell/workbench/bars.js) |
-| app/shell/project-io-staging/recover.js | modal | 1 | Recover unsaved work |
 | app/packages/drc/rule-sets.js | shell | 1 | Design rule sets |
 | app/packages/drc/rules-editor.js | modal | 1 | Rules and Constraints Editor |
 | app/packages/schematic-authoring/sch-object-forms.js | modal | 1 | Place sheet symbol and Add sheet entry |
@@ -99,7 +96,7 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | app/shell/commands-keymap/scripting.js | shell | 1 | Save script |
 | app/shell/extension-host/extension-dev.js | shell | 2 | New extension and the modeless extension console |
 | app/shell/extension-host/extension-registry.js | shell | 1 | Browse extensions |
-| app/shell/extension-host/extensions.js | shell | 2 | Extensions manager and install or activate consent |
+| app/shell/extension-host/extensions.js | shell | 3 | Extensions manager, install or activate consent, and what an extension asks (input, pick, confirm, write and review) |
 | app/packages/query/query-ui.js | shell | 2 | Query: save or rename a saved group and delete it |
 | app/shell/project-io-staging/window-commands-ui.js | shell | 2 | Windows (butter.windows) and Pending edit review |
 | app/shell/workbench/about.js | shell | 2 | About Waffle EDA and Licences and notices |
@@ -128,12 +125,12 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | app/packages/history-diff-merge/history-entry.js | shell | 1 | Retry opening History |
 | app/shell/project-io-staging/import-save-view.js | shell | 1 | First Save for imported Altium, KiCad, EAGLE and EasyEDA designs |
 | app/shell/project-io-staging/native-member-ui.js | shell | 1 | Standalone library component details and editing |
-| app/shell/project-io-staging/editor-files.js | shell | 2 | Name prompt (New project, Add PCB layout, Add schematic sheet, Rename document) and Replace current project |
+| app/shell/project-io-staging/editor-files.js | shell | 3 | Import details, Name prompt (New project, Add PCB layout, Add schematic sheet, Rename document) and Replace current project |
 | app/shell/project-io-staging/release-ui.js | shell | 1 | Release |
 | app/shell/project-io-staging/foreign-draft-ui.js | shell | 2 | Close an unsaved import and Recover imported projects |
 | app/shell/project-io-staging/project-archive-ui.js | shell | 2 | Archive and project file selection |
 | app/shell/project-io-staging/project-windows.js | shell | 1 | Project window location |
-| app/shell/project-io-staging/recover.js | shell | 2 | Recover and Crash diagnostics |
+| app/shell/project-io-staging/recover.js | shell | 3 | Recover unsaved work at launch, Recover and Crash diagnostics |
 | app/shell/prefs-theme-i18n/prefs-controls.js | shell | 1 | Enable selected settings from imports |
 | app/shell/prefs-theme-i18n/theme-editor.js | shell | 1 | Customise theme |
 | app/shell/navigation/project-connections.js | shell | 1 | Project connections |

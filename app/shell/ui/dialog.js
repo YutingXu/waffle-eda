@@ -216,7 +216,7 @@ globalThis.WaffleUI = (() => {
     modalStacks.set(owner, stack);
   }
   // beforeRemove still sees the connected dialog. onClose runs after it leaves the document.
-  function openDialog(d, {onClose, beforeRemove, ...options} = {}) {
+  function openDialog(d, {onClose, beforeRemove, quiet, ...options} = {}) {
     adoptDialog(d, options);
     d.addEventListener("close", () => {
       beforeRemove?.();
@@ -224,7 +224,8 @@ globalThis.WaffleUI = (() => {
       onClose?.();
     }, {once:true});
     (docOf(d) || doc).body.append(d);
-    if (options.modeless) d.show();
+    if (quiet) d.setAttribute("open", ""); // open, without show()'s focus
+    else if (options.modeless) d.show();
     else { d.showModal(); restack(d, {opened:true}); }
     return d;
   }
@@ -256,7 +257,7 @@ globalThis.WaffleUI = (() => {
   // it says scope:"app".
   function dialog({title, body = [], actions = [{label:"Close", role:"primary"}], status, footStart = [], initialFocus, className = "",
     label, onClose, sheet = false, size = sheet ? "small" : "medium", frame, badges = [], meta, headActions = [], close, tabs, toolbar,
-    labelWidth, height, form = false, modeless = false, scope, place, doc: targetDoc = doc} = {}) {
+    labelWidth, height, form = false, modeless = false, focusMoved, scope, place, doc: targetDoc = doc} = {}) {
     const fail = why => { throw Error(`Dialog "${title}": ${why}.`); };
     const el = (tag, cls, text) => make(targetDoc, tag, cls, text);
     frame ??= tabs || toolbar || size === "large" || size === "workspace" || (body.length === 1 && body[0]?.matches?.(SPLIT)) ? "banded" : "plain";
@@ -560,10 +561,12 @@ globalThis.WaffleUI = (() => {
     // The native open focuses a body start point and scrolls it into view, so a tall dialog does not scroll to
     // its first control first. An action is focused after opening: the action row is sticky and already in view.
     if (initialFocus && !footer.contains(initialFocus)) initialFocus.autofocus = true;
-    openDialog(d, {title:heading, modeless, body:banded ? [region] : parts, actions:footer, sheet:size === "small", scope, onClose:settle});
+    // A panel that waited for its code leaves the keyboard where the person has put it since (WaffleNavHost.watchFocus).
+    const quiet = modeless && !!focusMoved?.();
+    openDialog(d, {title:heading, modeless, quiet, body:banded ? [region] : parts, actions:footer, sheet:size === "small", scope, onClose:settle});
     const opened = targetDoc.activeElement;
     if (!available(initialFocus)) initialFocus = inBody(opened) && available(opened) ? chosenOf(opened) : null;
-    if (initialFocus) initialFocus.focus({preventScroll:true}); else focusStart();
+    if (quiet) { /* the keyboard stays */ } else if (initialFocus) initialFocus.focus({preventScroll:true}); else focusStart();
     // Before the first frame, once the caller has filled it.
     if (place) G.WaffleLazy.need("WaffleLayer").then(layer => { if (d.open) layer.placed(d, place); });
     return d;

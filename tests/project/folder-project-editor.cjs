@@ -553,7 +553,7 @@ require("../support/async-suite.cjs")(async () => {
       assert.equal(closed.at(-1),invalid.grant);
       assert.equal(H.folderProject(),largeSession);
       assert.equal(H.currentId(),target.id);
-      [...document.querySelectorAll("dialog\u005bopen\u005d button")].find(button => button.textContent === "Done").click();
+      [...document.querySelectorAll("dialog\u005bopen\u005d button")].find(button => button.textContent === "Close").click();
     }
   } finally {stopObserving(); WafflePower.setMode(power);}
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(),"waffle-sibling-proof-"));

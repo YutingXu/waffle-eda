@@ -248,7 +248,7 @@ module.exports = async function outputDialogs(browser) {
     const FAB_FILE = {ready: () => top().getByRole("tab", {name: "Files"}).click(), press: () => top().getByRole("listitem").filter({hasText: ".GTL"}).getByRole("button")};
     const DXF = {press: () => dxfTool.locator(".bsh-primary"), status: () => dxfTool.locator(".bsh-message"), close: () => page.locator("#dock-tab-board-shape").press("Delete")};
     const VIEWS = {press: () => views.getByRole("button", {name: "Export PDF…"}), status: () => views.locator(".docs-notice-slot"), close: () => run("butter.savedViews.panel")};
-    const NOTES = {close: () => page.getByRole("dialog", {name: "Export notes"}).getByRole("button", {name: "Done"}).click()};
+    const NOTES = {close: () => page.getByRole("dialog", {name: "Export notes"}).getByRole("button", {name: "Close", exact: true}).click()};
     // [action, its button (none: the command exports at once), files, on the page: what shows that it has started, place]
     for (const [action, button, count, started, place = {}] of [["export-pdf", "Export PDF…", 1, ""], ["export-pdf", "Print…", 1, ""], ["fab", "Export fab ZIP", 1], ["fab", "Export", 1, undefined, FAB_FILE], ["step", "Export…", 1],
       ["export-dxf", "Export DXF…", 1, undefined, DXF], ["butter.savedViews.panel", "Export PDF…", 1, preparing, VIEWS], ["export-ipc356", null, 1], ["export-idf", null, 2], ["export-idx-baseline", null, 1], ["export-idx-response", null, 1],
