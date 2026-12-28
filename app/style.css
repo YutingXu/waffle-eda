@@ -101,7 +101,9 @@ body {margin:0;height:100vh;height:100dvh;min-height:260px;display:flex;flex-dir
 button,input,select,textarea {font:inherit;color:inherit}
 /* Buttons use the arrow, as on macOS; only text links use the pointing hand. */
 button {background:transparent;border:0;padding:0;cursor:default;line-height:1.25}
-:where(a[href]) {cursor:pointer}
+/* A text link: the accent ink, with a line under the pointer only. */
+:where(a[href]) {cursor:pointer;color:var(--accent-text);text-decoration:none}
+:where(a[href]:hover) {text-decoration:underline}
 :where(:focus-visible) {outline:var(--focus-w) solid var(--focus);outline-offset:calc(-1 * var(--focus-w))}
 button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible,textarea:focus-visible,[role="listbox"]:focus-visible {outline:var(--focus-w) solid var(--focus);outline-offset:calc(-1 * var(--focus-w))}
 button:disabled {opacity:.38;cursor:default}
