@@ -1,8 +1,23 @@
 "use strict";
-importScripts("../trace/kernel-host.js", "../../shared/encoding-crypto/base64.js", "../../shared/encoding-crypto/order-keys.js", "../../shared/geometry-graphics/geometry.js", "../../shared/encoding-crypto/sha256.js", "./source-file.js", "../../shared/encoding-crypto/uuid-v7.js", "../geometry/copper.js", "../model/layers.js", "./format-2-codec.js", "./format-2-upgrades.js", "./format-2-units.js", "./format-2-values.js", "../records/link-record.js", "./format-2-model.js", "./folder-project-engine.js");
+importScripts("../../kernel/trace/kernel-host.js", "../../shared/encoding-crypto/base64.js", "../../shared/encoding-crypto/order-keys.js", "../../shared/geometry-graphics/geometry.js", "../../shared/encoding-crypto/sha256.js", "../../kernel/format2/source-file.js", "../../shared/encoding-crypto/uuid-v7.js", "../../kernel/geometry/copper.js", "../../kernel/model/layers.js", "../../kernel/format2/format-2-codec.js", "../../kernel/format2/format-2-upgrades.js", "../../kernel/format2/format-2-units.js", "../../kernel/format2/format-2-values.js", "../../kernel/records/link-record.js", "../../kernel/format2/format-2-model.js", "../../kernel/format2/folder-project-engine.js");
 const session = globalThis.WaffleFolderProjectEngine.create();
 const reads = new Map();
 let nextRead = 0;
+function prepare(message) {
+  const H = globalThis.WaffleKernelHost;
+  if (message.op === "archiveSaved" && !H.get("projectArchive"))
+    importScripts("../../packages/translator-worker/import-sidecars.js", "../../kernel/format2/format-2-closure.js", "../../shared/encoding-crypto/zip.js", "../../shell/project-io-staging/project-archive.js");
+  else if (message.op === "probeRecords" && !H.get("importSidecars"))
+    importScripts("../../packages/translator-worker/import-sidecars.js");
+  else if (message.op === "closure" && message.full && !globalThis.WaffleFormat2Closure)
+    importScripts("../../packages/translator-worker/import-sidecars.js", "../../kernel/format2/format-2-closure.js");
+  else if (message.op === "convert" && !H.get("translatorProvenance"))
+    importScripts("../../packages/translator-worker/translator-provenance.js");
+}
+// The error's code and member path, where its thrower gave them, travel with its message.
+function fail(requestId, e) {
+  self.postMessage({requestId, ok: false, error: e?.message || String(e), code: e?.code, path: e?.path});
+}
 self.onmessage = async ({data: message}) => {
   const {requestId} = message;
   if (message.readId !== undefined) {
@@ -13,6 +28,7 @@ self.onmessage = async ({data: message}) => {
     return;
   }
   try {
+    prepare(message);
     const requestRead = fields => {
       const readId = ++nextRead;
       return new Promise((resolve,reject) => {
@@ -38,7 +54,6 @@ self.onmessage = async ({data: message}) => {
       self.postMessage({requestId,ok:true,result:value},[value.bytes.buffer]);
     } else self.postMessage({requestId,ok:true,result:value});
   } catch (e) {
-    // The error's code and member path, where its thrower gave them, travel with its message.
-    self.postMessage({requestId,ok:false,error:e?.message || String(e),code:e?.code,path:e?.path});
+    fail(requestId, e);
   }
 };

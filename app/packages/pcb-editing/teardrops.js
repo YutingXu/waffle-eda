@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 // Teardrops (Tools → Teardrops…). Adds a same-net copper region where a track meets a
@@ -393,5 +394,7 @@ globalThis.WaffleTeardrops = (() => {
     WaffleShell.dialog({title: "Teardrops", size: "small", labelWidth: 120, className: "teardrop-dialog", body: [rows, note], initialFocus: scope,
       actions: [{label: "Remove", run: remove}, {label: "Cancel", role: "dismiss"}, {label: "Add", role: "primary", default: false, run: add}]});
   }
-  return Object.freeze({DEFAULTS, isTeardrop, shape, plan, rebuild, removePlan, apply, open});
+  const exported = Object.freeze({DEFAULTS, isTeardrop, shape, plan, rebuild, removePlan, apply, open});
+  WaffleKernelHost.provide("teardrops", exported);
+  return exported;
 })();

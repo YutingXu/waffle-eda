@@ -633,11 +633,15 @@ require("../support/async-suite.cjs")(async () => {
   const host = {project:() => project, defs:() => library, info() {}, edit(fn) {edits++; fn();}};
   assert.ok(compiler);
   delete globalThis.WaffleDesignQuery;
-  globalThis.WafflePrefs = {get:() => "use"};
+  const prevDQ = WaffleKernelHost.provide("designQuery", null);
+  const usePrefs = {get:() => "use"};
+  globalThis.WafflePrefs = usePrefs;
+  const prevPrefs = WaffleKernelHost.provide("prefs", usePrefs);
   globalThis.WaffleLazy = {async need(module) {
     assert.equal(module, "WaffleDesignQuery");
     if (++attempts === 1) throw Error("injected compiler failure");
     globalThis.WaffleDesignQuery = compiler;
+    WaffleKernelHost.provide("designQuery", compiler);
   }};
   try {
     await assert.rejects(I.offer(host), /injected compiler failure/);
@@ -668,6 +672,8 @@ require("../support/async-suite.cjs")(async () => {
     console.log("PASS imported rules compiler failure preserves stored copper and a retry uses the same source rules");
   } finally {
     globalThis.WaffleDesignQuery = compiler;
+    WaffleKernelHost.provide("designQuery", prevDQ);
+    WaffleKernelHost.provide("prefs", prevPrefs);
     globalThis.WaffleLazy = oldLazy;
     globalThis.WafflePrefs = oldPrefs;
   }

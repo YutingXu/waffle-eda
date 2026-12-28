@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 // Only the 1.x compatibility boundary restores source records. Object IDs survive edits and
 // reordering; removing a placed part or a document must never resurrect it on export.
 globalThis.WaffleTranslatorProvenance = (() => {
@@ -500,5 +501,7 @@ globalThis.WaffleTranslatorProvenance = (() => {
       return stock.get(id)!==current;
     };
   }
-  return Object.freeze({adoptIdentities, adoptVariantIdentities, separate, toLegacy, schematicSourceKey, drillDrawing, usedRule, defaultRuleKeys});
+  const exported = Object.freeze({adoptIdentities, adoptVariantIdentities, separate, toLegacy, schematicSourceKey, drillDrawing, usedRule, defaultRuleKeys});
+  WaffleKernelHost.provide("translatorProvenance", exported);
+  return exported;
 })();

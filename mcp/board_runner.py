@@ -118,7 +118,7 @@ MODULES = ModuleTable({
     "teardrops": _app("packages/pcb-editing/teardrops", "model", "rules", "router"),
     "dynamic-symbol": _app("packages/schematic-authoring/dynamic-symbol", "model", "library", "footprint-wizard"),
     "channels": _app("packages/schematic-authoring/channels", "model", "sch-objects", "wire-edit"),
-    "notebook-image-format": _app("packages/notebook-authoring/notebook-image-format", "mcad-xml"),
+    "notebook-image-format": _app("shared/parsers/notebook-image-format", "mcad-xml"),
     "notebook-images": _app("packages/notebook-authoring/notebook-images", "model", "notebook-image-format"),
     "preferred-values": _app("shared/engineering-constants/preferred-values"),
     "electrical-material": _app("shared/engineering-constants/electrical-material"),

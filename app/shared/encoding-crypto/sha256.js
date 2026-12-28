@@ -73,8 +73,17 @@ globalThis.WaffleSHA256 = (() => {
     return out.subarray(0, n);
   }
 
+  async function bytesAsync(input) {
+    const data = input instanceof Uint8Array ? input : new Uint8Array(input);
+    if (globalThis.crypto?.subtle) {
+      const digest = await globalThis.crypto.subtle.digest("SHA-256", data);
+      return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");
+    }
+    return bytes(data);
+  }
+
   const text = value => bytes(utf8(value));
-  return Object.freeze({bytes, text});
+  return Object.freeze({bytes, bytesAsync, text});
 })();
 
 if (typeof module === "object" && module.exports) module.exports = globalThis.WaffleSHA256;

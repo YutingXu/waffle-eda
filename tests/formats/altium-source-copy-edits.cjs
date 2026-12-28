@@ -7,7 +7,7 @@ globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const mod of [
   "model", "parts", "board-shape", "source-file", "altium-rules",
-  "sch-import", "pcb-pours", "pcb-import", "pcb-edit", "board-edit",
+  "sch-import", "pcb-pours", "pcb-import", "pcb-edit", "stackup", "board-edit",
   "sch-patch", "pcb-patch", "source-copy", "io", "sch-objects", "wire-edit", "pcb-appearance", "stroke-font", "pcb-text", "hierarchy"
 ]) require(appFile(mod));
 

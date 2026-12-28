@@ -1,8 +1,10 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
 if (!globalThis.WaffleBase64 && typeof require === "function") require("../../shared/encoding-crypto/base64.js");
 // A folder window's saved canonical owners live here, in the worker. Rendering receives only a
 // projection. A save stages an immutable next cursor and installs it only at native durable ack.
 globalThis.WaffleFolderProjectEngine = (() => {
+  const Host = globalThis.WaffleKernelHost;
   const utf8 = new TextEncoder();
   const DIR = {schematic: ".wsch", pcb: ".wpcb", drawing: ".wdraw", panel: ".wpanel", library: ".wlib"};
   const KINDS = Object.keys(DIR);
@@ -575,9 +577,8 @@ globalThis.WaffleFolderProjectEngine = (() => {
         isDoc(ref?.kind) ? "documents" : null;
     }
     async function archiveSaved({record,read,readBatch,strictModels,snapshotId}) {
-      if (!globalThis.WaffleProjectArchive && typeof importScripts === "function")
-        importScripts("../../packages/translator-worker/import-sidecars.js","../../kernel/format2/format-2-closure.js","../../shared/encoding-crypto/zip.js","../../shell/project-io-staging/project-archive.js");
-      const archive = globalThis.WaffleProjectArchive, side = globalThis.WaffleImportSidecars;
+      const archive = Host.get("projectArchive"), side = Host.get("importSidecars");
+      if (!archive || !side) throw Error("Project archive support is not loaded.");
       const {path:manifestPath} = record;
       let refs;
       const checked = await archive.verifyClosure({manifestPath,
@@ -600,10 +601,11 @@ globalThis.WaffleFolderProjectEngine = (() => {
         return ignore == null ? side.ignoreText : bytesOf(ignore);
       }});
     }
-    // The import records a project opens without (import-sidecars.js probe), off the editor's thread.
+    // The import records a project opens without (probe), off the editor's thread.
     function probeRecords({records}) {
-      if (!globalThis.WaffleImportSidecars && typeof importScripts === "function") importScripts("../../packages/translator-worker/import-sidecars.js");
-      return records.map(({ref,file}) => globalThis.WaffleImportSidecars.probe(bytesOf(file),ref)).filter(Boolean);
+      const side = Host.get("importSidecars");
+      if (!side) throw Error("Import provenance support is not loaded.");
+      return records.map(({ref,file}) => side.probe(bytesOf(file),ref)).filter(Boolean);
     }
     async function readClosure({record,full,read,readBatch,verifyOnly,proveModels}) {
       const root = applyManifest(record), refs = new Map(root.members.map(r => [r.path,r]));
@@ -611,7 +613,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
       if (full) {
         const owners = new Map();
         if (!globalThis.WaffleFormat2Closure && typeof importScripts === "function")
-          importScripts("../../packages/translator-worker/import-sidecars.js","../../kernel/format2/format-2-closure.js");
+          importScripts("../../kernel/format2/format-2-closure.js");
         const verify = globalThis.WaffleFormat2Closure.verify;
         const checked = await verify(manifest.file,async (path,ref) => { const value = await read(path,ref); return value == null && ref.guessed ? null : bytesOf(value); },{
           accelerateDigests:true,
@@ -935,7 +937,6 @@ globalThis.WaffleFolderProjectEngine = (() => {
         }
         case "copy": return copyPlan(m);
         case "convert": {
-          if (typeof importScripts === "function" && !globalThis.WaffleTranslatorProvenance) importScripts("../../packages/translator-worker/translator-provenance.js");
           const modelCodec = loadModelCodec(), source = m.provenance ? {model:m.project,provenance:m.provenance} : m.project;
           const repairedBefore = codec.textRepairs();
           conversion = model.fromEditor(source,{
