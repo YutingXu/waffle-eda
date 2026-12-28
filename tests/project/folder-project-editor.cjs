@@ -281,7 +281,17 @@ require("../support/async-suite.cjs")(async () => {
   await until(()=>!session.dirty,"Undo to the saved row clears the unsaved marker");
   const disk = M.parse(paths.get(board.path),{kind:"pcb"});
   paths.set(board.path,C.serialize(C.edit(disk,{put:[{...disk.get("name-board"),text:"External edit"}]})));
+  // What is shown anew without an edit says so ("reread"): copper that is worked out from the board follows it.
+  // (During a drag: tests/project/browser-folder-outside-change.cjs.)
+  let rereads = 0;
+  H.on("reread",() => { rereads++; });
   await session.synchronize([board.path]);
+  assert.ok(rereads,"a board read from disk is told");
+  rereads = 0; H.moduleLoaded("WaffleStackup");
+  assert.equal(rereads,1,"a module that loaded is told");
+  rereads = 0; H.edit(() => {},"Nothing");
+  assert.equal(rereads,0,"an edit is told as an edit");
+  H.act("undo");
   assert.equal(H.doc().items[0],item,"disk refresh retains the authoring identity used by Undo");
   assert.equal(item.text,"External edit");
   assert.equal(H.isDirty(),false);
@@ -307,7 +317,9 @@ require("../support/async-suite.cjs")(async () => {
   for (const [name,text] of Object.entries(additive.files)) paths.set(name,te.encode(text));
   const withFuture = {grant:"additive",manifest:additive.manifest,name:"Forward sensor"};
   const beforeAdditive = reads.length;
+  rereads = 0;
   assert.equal(await H.openFiles([{name:additive.manifest,folderProject:withFuture}]),true);
+  assert.ok(rereads,"a project shown is told");
   const sense = H.doc().items[0];
   assert.deepEqual([sense.x,sense.y,sense.text],[0.001,0.002,"SENSE"]);
   H.edit(() => Object.assign(sense,{x:0.0011,y:0.0022,text:"DRIVE"}),"Edit label",[sense.id],

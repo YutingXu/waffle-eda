@@ -9970,10 +9970,10 @@ globalThis.WafflePolygonPour=(()=>{
       const before=earlierPours(doc).length;
       if(up?.value&&!before&&rev0===revisionOf(H)){info("Polygon pours are up to date");return;}
       // This run fills every pour. A live refill beside it would fill them all twice, and its commit
-      // would start this run again: the live refill is stopped, none starts until this run is over
-      // (run(); a Save waits for this one: pendingSave), and the refill worker lets go of what it kept
+      // would start this run again: the live refill is stopped, none is due until this run is over
+      // (refillDue; a Save waits for this one: pendingSave), and the refill worker lets go of what it kept
       // from the copper replaced here.
-      if(!options.only){token.whole=doc;stopRun(live.running?.control);live.client?.cancel();live.client?.release();}
+      if(!options.only){token.whole=doc;WaffleFollow.cancel("refill");live.client?.release();}
       if(up)main+=up.main;rev=revisionOf(H);if(rev!==rev0||H.drag?.()?.before)basis=null;
       info("Repouring polygon pours…");
       let showing=false;try{showing=!!pool&&!!A?.begin?.({doc,ids:options.only||polygons(doc).map(p=>p.id),estimateMs:expectMs(doc),token});}catch{/* display only */}
@@ -10004,7 +10004,7 @@ globalThis.WafflePolygonPour=(()=>{
         const ta=now();let applied=null;
         edit(()=>{applied=apply(doc,currentDefs,{...opts,result,plan:plan.value},ahead.out.publication);});
         if(!applied)return;
-        token.waiting=false;
+        token.whole=null;
         restamp(doc,result.stats.reuseSeq);
         const commit=now()-ta,ms=now()-t0;main+=commit;
         // The last Repour All's wall time and CPU (this thread: prepare, reuse checks, finish, signatures, the commit; workers: the solves).
@@ -10021,8 +10021,8 @@ globalThis.WafflePolygonPour=(()=>{
       if(pooled===token)pooled=null;
       // The user has asked for the copper: live refills that were given up are tried again too.
       if(!options.only&&owned())live.client?.again();
-      // A live refill waited, and this run ended without its copper.
-      if(token.waiting)schedule();
+      // The live refill stood aside. It is due again when this run ended without its copper.
+      if(token.whole)schedule();
       signal?.removeEventListener?.("abort",stop);
       try{A?.end?.(token,{committed:false});}catch{/* display only */}
       wakeSettle();
@@ -10431,8 +10431,8 @@ globalThis.WafflePolygonPour=(()=>{
         ruleLoadFailures.delete(name);
       },error=>{ruleLoadFailures.add(name);throw error;}).finally(()=>{
         ruleLoads.delete(name);stateMemo=new WeakMap();pageSigning=null;live.cache=null;
-        if(!ruleLoadFailures.has(name))schedule();
-        live.host?.redraw?.();wakeSettle();
+        if(!ruleLoadFailures.has(name))schedule(true);
+        live.host?.redraw?.();
       });
       ruleLoads.set(name,load);
     }
@@ -11027,7 +11027,7 @@ globalThis.WafflePolygonPour=(()=>{
   // The editor's revision, as copper is worked out at it: with the lettering of its text, which a preference, or a module
   // that draws text, changes with no edit.
   const revisionOf=H=>{const rev=H?.revision?.();return rev==null?null:rev+":"+globalThis.WafflePCBText?.lettering();};
-  const live={mode:null,host:null,timer:null,running:null,again:false,failed:null,last:null,cache:null,worker:null,workerBroken:false,seq:0,waiters:new Map()};
+  const live={mode:null,host:null,running:null,edited:null,unplanned:false,asked:null,inputs:null,last:null,cache:null};
   const workersRun=()=>typeof Worker==="function"&&workerPool()?.canStart?.()!==false;
   const canMirror=()=>live.remoteEnabled!==false&&workersRun()&&
     !!globalThis.document?.baseURI&&!!(globalThis.WaffleLivePourClient||globalThis.WaffleLazy?.need);
@@ -11084,7 +11084,7 @@ globalThis.WafflePolygonPour=(()=>{
         if(event!=="loaded"||live.host!==host||host.folderProject?.()!==folder)return;
         if(live.withheld)sourcePreparation.delete(live.withheld.doc);
         stateMemo=new WeakMap();pageSigning=null;live.cache=null;
-        live.withheld=null;host.redraw?.();schedule();wakeSettle();
+        live.withheld=null;host.redraw?.();schedule(true);
       })};
     }
     live.withheld={doc,project,rev:revisionOf(host)};
@@ -11185,7 +11185,6 @@ globalThis.WafflePolygonPour=(()=>{
   // Live slices: about SLICE_MS of work each; signatures hash SLICE_CHUNK items between checks.
   const SLICE_MS=8,SLICE_MAX=40,SLICE_CHUNK=1500;
   const slot=fn=>globalThis.requestIdleCallback?globalThis.requestIdleCallback(fn,{timeout:50}):setTimeout(fn,0);
-  // Without requestIdleCallback (WebKit) the repour starts after the edit's frame is drawn (idle.js).
   const idle=fn=>globalThis.requestIdleCallback?globalThis.requestIdleCallback(fn,{timeout:150}):globalThis.WaffleIdle?.afterFrame?WaffleIdle.afterFrame(fn):setTimeout(fn,0);
   function liveMode(){
     if(live.mode)return live.mode;
@@ -11197,49 +11196,9 @@ globalThis.WafflePolygonPour=(()=>{
     try{globalThis.WafflePrefs?.set?.("pcb.livePours",live.mode);}catch{/* not stored */}
     try{globalThis.WaffleNavCommon?.setChecked?.("pour-live",live.mode==="live");}catch{/* no menu */}
     stateMemo=new WeakMap();pageSigning=null;live.cache=null;live.host?.invalidate?.();
-    if(live.mode==="live")schedule();
-    else{cancelDragSpec("mode",false);live.client?.close();cancelExact();stopRun(live.running?.control);forgetTilePreview();}
+    if(live.mode==="live")schedule(true);
+    else{cancelDragSpec("mode",false);if(live.host)WaffleFollow.cancel("refill");live.client?.close();forgetTilePreview();}
     return live.mode;
-  }
-  function makeWorker(){
-    if(live.workerBroken||!workersRun()||typeof Blob!=="function"||typeof globalThis.URL?.createObjectURL!=="function")return null;
-    try{
-      const url=URL.createObjectURL(new Blob([solveSource()],{type:"text/javascript"})),w=new Worker(url);
-      setTimeout(()=>URL.revokeObjectURL(url),30000);
-      w.onmessage=e=>{const f=live.waiters.get(e.data.id);live.waiters.delete(e.data.id);live.workerJobs=(live.workerJobs||0)+1;f?.(e.data);};
-      // A crash drops this worker; the next solve starts a fresh one. Two crashes before any solve
-      // ever finished: workers do not run here.
-      w.onerror=e=>{e?.preventDefault?.();if(live.worker===w)live.worker=null;live.crashes=(live.crashes||0)+1;if(!live.workerJobs&&live.crashes>=2)live.workerBroken=true;
-        const ws=[...live.waiters.values()];live.waiters.clear();for(const f of ws)f({error:"worker"});};
-      return w;
-    }catch{live.workerBroken=true;return null;}
-  }
-  // Solve one task off the input path: in the live worker; a crash is retried once in a fresh
-  // worker, then the pour fails (error.crashed: it keeps its copper). Only where no worker can start
-  // does the solve run on this thread, in idle time with its budget (mainSolve).
-  function solveAsync(task,retried=false){
-    return new Promise((resolve,reject)=>{
-      const local=()=>{const p=mainSolve(task);live.localSolve=p;p.then(v=>{if(live.localSolve===p)live.localSolve=null;resolve(v);},e=>{if(live.localSolve===p)live.localSolve=null;reject(e?.cancelled?"moved":e);});};
-      if(!live.worker)live.worker=makeWorker();
-      if(!live.worker){local();return;}
-      const id=++live.seq;
-      live.waiters.set(id,d=>{
-        if(d.error==="moved")reject("moved");
-        else if(d.error==="worker"){if(!retried)solveAsync(task,true).then(resolve,reject);else reject(Object.assign(Error("crashed"),{crashed:true}));}
-        else if(d.error)reject(Error(d.error));else resolve(d.result);
-      });
-      // Structured clone (no transfer): the task stays readable if the worker dies.
-      try{live.worker.postMessage({id,task});}catch{live.waiters.delete(id);live.workerBroken=true;live.worker=null;local();}
-    });
-  }
-  // Latest wins: an edit cancels the exact solve in flight (the worker is replaced; its job is
-  // answered "moved" and repoured for the new revision).
-  function cancelExact(){
-    if(live.localSolve){const p=live.localSolve;live.localSolve=null;p.cancel();}
-    if(!live.worker||!live.waiters.size)return false;
-    try{live.worker.terminate();}catch{/* gone */}
-    live.worker=null;const w=[...live.waiters.values()];live.waiters.clear();for(const f of w)f({error:"moved"});
-    return true;
   }
   // Stale polygons that were poured before, cached per document revision.
   function liveStale(doc,defs){const g=liveStaleSteps(doc,defs);let r=g.next();while(!r.done)r=g.next();return r.value;}
@@ -11271,48 +11230,56 @@ globalThis.WafflePolygonPour=(()=>{
     const c=live.cache;
     return !!c&&c.doc===doc&&c.rev===rev&&rev!=null&&c.defs===H.defs?.()&&Array.isArray(c.ids)&&!c.ids.length;
   }
-  function schedule(){
-    const H=live.host;
-    if(live.timer?.current?.()===false){live.timer=null;live.timerDoc=null;}
-    if(!H||!liveEnabled()||live.timer)return;
-    const saved=live.saving?.doc;
-    const doc=saved&&stillHere(H,saved)?saved:H.doc?.(),rev=revisionOf(H);
-    const withheld=live.withheld;
-    if(withheld?.doc===doc&&withheld.rev===rev&&withheld.project===H.project?.())return;
-    if(refilled(H,doc,rev))return;
-    if(live.running){if(live.running.doc!==doc||live.running.rev!==rev)live.again=true;return;}
-    // The legacy fill waits while a tile pass paints, to keep its own main-thread slices out of that
-    // frame. The dedicated board worker can start independently of the tile worker.
-    live.timerDoc=doc;
-    // A board whose mirror worker is already open posts its refill before the edit's frame: the post
-    // is the journal's delta, and the worker solves while the frame paints.
-    // A document left before its turn (a Save may still ask for its copper) gives the turn to the one shown now.
-    const turn=current=>{live.timer=null;live.timerDoc=null;if(current())stillHere(H,doc)?run(doc):schedule();};
-    const start=current=>{
-      if(!current()||!stillHere(H,doc)||canMirrorBoard(doc,H.project?.())||!tiles.busy&&!tiles.painting){turn(current);return;}
-      const wait={current};live.timer=wait;
-      afterTiles(()=>{if(live.timer===wait)turn(current);});
-    };
-    live.timer=WaffleFollow.stage("derive","exact-pour",start,{dispatch:!!live.client&&!live.running&&canMirrorBoard(doc,H.project?.())});
+  // ---- the live refill, a client of WaffleFollow ("refill")
+  // What a refill reads, as one value: the board, its rules, the library, the parameters and the sheets its scopes ask
+  // about. The editor's revision covers them all, so any edit starts it again (the worker is sent only what changed).
+  function refillReads(){
+    const H=live.host,project=H.project?.(),docs=project?.documents,rev=revisionOf(H),now=[H,rev,H.defs?.(),project,docs,docs?.length];
+    if(rev==null)return null;
+    if(!live.inputs||now.some((v,k)=>v!==live.inputs[k]))live.inputs=now;
+    return live.inputs;
   }
-  // A board comes into view. The canvas asks for a refill (displayState) only when the board changed since it
-  // last drew it; one that stopped when the board was left, or was due while a sheet was shown, is asked for here.
-  function scheduleShown(){
-    const H=live.host,doc=H?.doc?.();
-    if(doc?.kind!=="pcb"||doc.pcbDrawing?.sourceFill||!liveEnabled())return;
-    if(inspectCopper(doc,H.defs(),{project:H.project?.()},true)?.state!=="current"&&WaffleCopper.evaluated(doc).size)schedule();
+  // The board a Save waits for, else the one shown. A board left while its refill was due (live.asked) keeps it until
+  // its turn: a Save may still ask for it.
+  function refillDocs(){
+    const H=live.host,saved=live.saving?.doc,shown=H?.doc?.(),left=live.asked;
+    if(saved&&stillHere(H,saved))return [saved];
+    return [shown,left!==shown?left:null].filter(d=>d?.kind==="pcb");
   }
+  // asked: whatever was found when the board was last looked at. Without it, a board that comes into view or is read
+  // again is due when it was edited, or when its stored copper is not known to match it.
+  function refillDue(doc,asked){
+    const H=live.host,rev=revisionOf(H),withheld=live.withheld;
+    if(!stillHere(H,doc)&&live.asked!==doc||pooled?.whole===doc||refilled(H,doc,rev)||!(doc.items||[]).some(i=>i.kind==="polygon"))return false;
+    if(withheld?.doc===doc&&withheld.rev===rev&&withheld.project===H.project?.())return false;
+    if(asked||live.edited===rev&&(!live.asked||live.asked===doc))return true;
+    const defs=H.defs(),options={project:H.project?.()};
+    // Copper of another tool that its board no longer matches is filled here; what matches is adopted where it is read.
+    if(doc.pcbDrawing?.sourceFill){
+      if(!WaffleCopper.regions(doc).length)return false;
+      const {state,reason}=inspectCopper(doc,defs,options);
+      return state!=="none"&&state!=="current"&&reason!=="source-adoption";
+    }
+    return WaffleCopper.evaluated(doc).size>0&&inspectCopper(doc,defs,options,true)?.state!=="current";
+  }
+  /** Asks for a refill that no edit asks for. One under way or due already is that refill. */
+  function schedule(asked=false){if(live.host&&!WaffleFollow.pending("refill",refillDocs()[0]))WaffleFollow.plan("refill",{asked});}
+  // Whether a refill is on its way. An edit is planned in a task of its own: until then its refill is due and not yet
+  // asked for. While the window is hidden a refill rests, and whoever needs the copper does not wait for it.
+  const refillPending=doc=>liveEnabled()&&(WaffleFollow.pending("refill",doc)||live.unplanned&&refillDue(doc));
+  const refillFault=doc=>live.host?WaffleFollow.fault("refill",doc):null;
   // A timed-out or interrupted job has no result whose signatures can be trusted.
   // Track its intended work on this exact revision before an ordinary Save can proceed.
+  // Resolves to the step that writes the marks, or null when the board changed meanwhile.
   async function interruptedRefill(H,doc,defs,project,still,error,lost){
-    const options={project};
+    const options={project},nothing=()=>{};
     // A missing dependency cannot establish that retained copper is stale.
-    if(queryPending(doc,options)||folderPourDependencies(H,doc,project))return still();
+    if(queryPending(doc,options)||folderPourDependencies(H,doc,project))return still()?nothing:null;
     const list=polygons(doc),available=list.map(p=>p.id);
     let signatures,all,marked;
     try{
       const check=await driveSlices(polygonSignatureSteps(doc,defs,options,SLICE_CHUNK),still);
-      if(!check||!still())return false;
+      if(!check||!still())return null;
       signatures=check.value;all=staleFromSignatures(doc,signatures);
       const eligible=new Set(eligibleStale(doc,available)),dirty=new Set(all.filter(id=>eligible.has(id)));
       const deps=dirty.size?pourDependencies(doc,defs,list,options,doc.pcbDrawing?.pours):null;
@@ -11322,24 +11289,24 @@ globalThis.WafflePolygonPour=(()=>{
       // A failure while inspecting the inputs cannot establish which prior copper is valid.
       signatures=null;all=available;marked=eligibleStale(doc,all);
     }
-    if(!still())return false;
-    if(!error&&!marked.length)return true;
-    if(marked.length)H.derive(()=>{
+    if(!still())return null;
+    if(!error&&!marked.length)return nothing;
+    return ()=>{
+      if(marked.length)H.derive(()=>{
+        if(error){
+          // Keep failed inputs dormant. An ordinary pause can retry on resume.
+          const eligible=new Set(marked);
+          if(!lost)noteFailures(doc,{failed:all.filter(id=>eligible.has(id)).map(id=>({id,reason:error})),signatures});
+        }
+        WaffleCopper.setUnverified(doc.pcbDrawing||={annotations:{}},marked);
+      },{source:"pours",touched:hintFor(doc),persistDerived:true});
+      const rev=revisionOf(H);
       if(error){
-        // Keep failed inputs dormant. An ordinary pause can retry on resume.
-        const eligible=new Set(marked);
-        if(!lost)noteFailures(doc,{failed:all.filter(id=>eligible.has(id)).map(id=>({id,reason:error})),signatures});
-      }
-      WaffleCopper.setUnverified(doc.pcbDrawing||={annotations:{}},marked);
-    },{source:"pours",touched:hintFor(doc),persistDerived:true});
-    const rev=revisionOf(H);
-    if(error){
-      const staleIds=new Set([...all,...marked]);
-      live.failed={doc,rev,error};
-      live.cache={doc,rev,defs:H.defs(),all:available.filter(id=>staleIds.has(id)),ids:[],runnable:true};
-    }else live.cache=null;
-    tileSettled(doc,rev);
-    return true;
+        const staleIds=new Set([...all,...marked]);
+        live.cache={doc,rev,defs:H.defs(),all:available.filter(id=>staleIds.has(id)),ids:[],runnable:true};
+      }else live.cache=null;
+      tileSettled(doc,rev);
+    };
   }
   // A refill nobody asked for says what the regions leave open once, not after every edit (the Pours panel keeps it).
   const saidOfRegions=new WeakMap();
@@ -11527,108 +11494,139 @@ globalThis.WafflePolygonPour=(()=>{
       try{globalThis.addEventListener("waffle-adaptive-sensors-ready",onReady,{once:true});}catch{/* no DOM */}
     }
   }
-  async function run(doc=live.host?.doc?.()){
-    const land=globalThis.WaffleDiagnostics?.performance?.carry(publishLiveCopper)??publishLiveCopper;
-    if(storedReads.has(doc))await waitingReader(doc);
-    const H=live.host;
-    if(!H||!liveEnabled()||!stillHere(H,doc)||H.drag?.()?.before){
-      if(!H?.drag?.()?.before&&!live.running&&specState.handle)cancelDragSpec("abort",false);
-      return;
-    }
-    if(live.running){live.again=true;return;}
-    if(pooled?.whole===doc){pooled.waiting=true;return;}
-    if(doc?.kind!=="pcb"||!(doc.items||[]).some(i=>i.kind==="polygon")){
-      if(specState.handle)cancelDragSpec("abort",false);
-      return;
-    }
+  // One refill. What WaffleFollow waits for is worked out beside the editor; the copper it brings is stored in one short
+  // step of its own, and only while everything it was made from stands (refillReads).
+  function* refillSteps(doc,_slice,o){
+    while(storedReads.has(doc))yield waitingReader(doc);
+    const H=live.host,stop=()=>{if(specState.handle)cancelDragSpec("abort",false);};
+    if(!stillHere(H,doc)){stop();if(live.asked===doc)live.asked=null;return WaffleFollow.again(o);}
     const project=H.project?.();
     // Both live refill paths wait for the compiler to interpret scoped rules.
     const dependency=ruleDependency(doc,{project});
     if(dependency){
-      if(specState.handle)cancelDragSpec("abort",false);
+      stop();
       if(!ruleLoadFailures.has(dependency))loadRuleDependency(dependency)?.catch(error=>globalThis.WaffleDiagnostics?.failed?.(error));
       return;
     }
-    if(doc?.kind==="pcb"&&folderPourDependencies(H,doc,project)){
-      if(specState.handle)cancelDragSpec("abort",false);
-      waitForFolder(H,doc,project);wakeSettle();return;
-    }
+    if(folderPourDependencies(H,doc,project)){stop();waitForFolder(H,doc,project);return;}
     live.withheld=null;
-    if(!canMirrorBoard(doc,project)){cancelDragSpec("fallback",false);return runLegacy(doc);}
-    const defs=H.defs(),rev=revisionOf(H),journal=journalOf(),control={},t0=now();
-    const docs=project.documents,n=docs.length;
-    const still=()=>!control.stopped&&live.host===H&&liveEnabled()&&!H.drag?.()?.before&&
-      revisionOf(H)===rev&&H.defs()===defs&&stillHere(H,doc)&&H.project()===project&&project.documents===docs&&docs.length===n;
-    const request={doc,rev,ids:[],control};
-    live.running=request;live.again=false;
-    let fallback=false,again=false;
+    const reads=refillReads(),control={},request=live.running={doc,ids:[],control};
+    const still=()=>!control.stopped&&live.host===H&&liveEnabled()&&stillHere(H,doc)&&refillReads()===reads;
     try{
-      const lazy=globalThis.WaffleLazy;
-      const C=await liveClient();
-      // Body-distance scopes need the same measured outlines in the editor's
-      // direct inspections and in the worker. Demand their reader on first use.
-      if(scopedWorkerSnapshot(doc,project)&&!globalThis.WaffleDFA&&lazy?.need)await lazy.need("WaffleDFA");
-      if(!globalThis.WaffleLength&&readsNetLength(doc,defs,{project})){
-        if(lazy?.need)await lazy.need("WaffleLength");
-        else if(typeof module!=="undefined"&&typeof require==="function")require("../pcb-routing/length-tuning.js");
+      const mirrored=canMirrorBoard(doc,project);
+      let copper=null;
+      if(!mirrored)cancelDragSpec("fallback",false);
+      else try{copper=yield refillInWorker(doc,request,still);}
+      catch(e){
+        // None runs in this page: fall back to refillInPage without failing the board.
+        if(e?.unavailable&&!workersRun())live.client?.close();
+        else throw e;
       }
-      if(!still())return;
-      const client=live.client??=C.create(undefined,undefined,keepRefillWorker,{...C.REFILL,retried:retryRefill});
-      let r=null,promoted=false;
-      const matched=matchSpecState(doc,defs,project,journal);
-      if(matched){
-        let candidate=null;
-        const st=matched.handle.status?.();
-        if(st==="resolved")candidate=matched.handle.peek?.();
-        else if(st==="pending"){
-          const cancelSpec=()=>{matched.handle.cancel?.("user");live.client?.cancelSpeculate?.();};
-          control.cancel=cancelSpec;
-          try{candidate=await matched.handle.promise;}
-          catch{candidate=null;}
-          finally{if(control.cancel===cancelSpec)control.cancel=null;}
+      if(!copper){
+        // (Copper that stands as stale does not match its board: there is nothing to adopt, and the board is not signed to find that out.)
+        if(sourceMode(doc)&&sourceMode(doc)!=="fill"&&inspectCopper(doc,H.defs(),{project},"stale")!==true){
+          adopt(doc,H.defs(),{project,liveHost:H},false);
+          if(refillReads()!==reads)return WaffleFollow.again({asked:true});
         }
-        if(!still())return;
-        if(validLiveWorkerResult(candidate)){
-          r=candidate;promoted=true;matched.recorded=true;
-          specStats.hits++;specStats.promotions++;
-          globalThis.WaffleAdaptive?.timing?.recordOutcome?.("pour-refill","hit",{savedMs:matched.handle.elapsedMs?.()||0});
-        }else{
-          recordDragSpecMiss(matched,matched.handle.elapsedMs?.()||Math.max(0,now()-matched.startedAt));
-        }
-      }else if(specState.handle){
-        cancelDragSpec("user",true);
+        copper=yield refillInPage(doc,request,still,mirrored);
       }
-      const refill=probe=>client.refill(doc,defs,project,journal,known.get(doc.id)||new Set(),failures(doc),still,probe);
-      if(!promoted){
-        // The solves run on the engine, as Repour All's do (without it, on the JS core). It loads when the
-        // worker has found stale pours, so a board whose copper is current leaves it unloaded.
-        const loadEngine=lazy?.engine?.();
-        r=await refill(!!loadEngine);
-        if(r.engine){await loadEngine();r=await refill(false);}
+      while(storedReads.has(doc))yield waitingReader(doc);
+      if(!still())throw "moved"; // (its board was left meanwhile)
+      if(copper.store())return WaffleFollow.again({asked:true});
+      if(live.asked===doc)live.asked=null;
+    }catch(e){
+      if(e?.cancelled||e==="moved"||!still()){if(!stillHere(H,doc)&&live.asked===doc)live.asked=null;return WaffleFollow.again(o);}
+      const lost=e?.unavailable||e?.code==="service-failed";
+      const error=e?.message||String(e),mark=yield interruptedRefill(H,doc,H.defs(),project,still,error,lost);
+      if(!mark)return WaffleFollow.again(o);
+      while(storedReads.has(doc))yield waitingReader(doc);
+      if(!still())return WaffleFollow.again(o);
+      mark();
+      if(e?.code!=="service-failed")H.info?.(e?.hung?error+" Repour all to retry.":"Live repour failed ("+error+"); the pours are marked stale. Repour all to retry.");
+      throw e;
+    }finally{
+      stopRun(control);
+      if(live.running===request)live.running=null;
+    }
+  }
+  // Both ways resolve to {store()}: stores the copper, and answers whether more pours are due now. The worker's resolves
+  // to null when it cannot take this board.
+  async function refillInWorker(doc,request,still){
+    const H=live.host,project=H.project?.(),control=request.control;
+    const defs=H.defs(),journal=journalOf(),t0=now();
+    const lazy=globalThis.WaffleLazy;
+    const C=await liveClient();
+    // Body-distance scopes need the same measured outlines in the editor's
+    // direct inspections and in the worker. Demand their reader on first use.
+    if(scopedWorkerSnapshot(doc,project)&&!globalThis.WaffleDFA&&lazy?.need)await lazy.need("WaffleDFA");
+    if(!globalThis.WaffleLength&&readsNetLength(doc,defs,{project})){
+      if(lazy?.need)await lazy.need("WaffleLength");
+      else if(typeof module!=="undefined"&&typeof require==="function")require("../pcb-routing/length-tuning.js");
+    }
+    if(!still())throw "moved";
+    const client=live.client??=C.create(undefined,undefined,keepRefillWorker,{...C.REFILL,retried:retryRefill});
+    let r=null,promoted=false;
+    const matched=matchSpecState(doc,defs,project,journal);
+    if(matched){
+      let candidate=null;
+      const st=matched.handle.status?.();
+      if(st==="resolved")candidate=matched.handle.peek?.();
+      else if(st==="pending"){
+        const cancelSpec=()=>{matched.handle.cancel?.("user");live.client?.cancelSpeculate?.();};
+        control.cancel=cancelSpec;
+        try{candidate=await matched.handle.promise;}
+        catch{candidate=null;}
+        finally{if(control.cancel===cancelSpec)control.cancel=null;}
       }
-      if(!still())return;
-      if(r.unsupported){fallback=true;return;}
-      if(!validLiveWorkerResult(r)){
-        throw Error("The live pour worker returned an incomplete refill.");
+      if(!still())throw "moved";
+      if(validLiveWorkerResult(candidate)){
+        r=candidate;promoted=true;matched.recorded=true;
+        specStats.hits++;specStats.promotions++;
+        globalThis.WaffleAdaptive?.timing?.recordOutcome?.("pour-refill","hit",{savedMs:matched.handle.elapsedMs?.()||0});
+      }else{
+        recordDragSpecMiss(matched,matched.handle.elapsedMs?.()||Math.max(0,now()-matched.startedAt));
       }
-      request.ids=r.ids;
+    }else if(specState.handle){
+      cancelDragSpec("user",true);
+    }
+    // A drag moves the board as it goes: nothing more of it is sent then. Once the worker has it all, the answer stands.
+    const refill=async probe=>{
+      control.cancel=()=>client.cancel();
+      try{return await client.refill(doc,defs,project,journal,known.get(doc.id)||new Set(),failures(doc),()=>still()&&!tileDragging(),probe);}
+      finally{control.cancel=null;}
+    };
+    if(!promoted){
+      // The solves run on the engine, as Repour All's do (without it, on the JS core). It loads when the
+      // worker has found stale pours, so a board whose copper is current leaves it unloaded.
+      const loadEngine=lazy?.engine?.();
+      r=await refill(!!loadEngine);
+      if(r.engine){await loadEngine();r=await refill(false);}
+    }
+    if(!still())throw "moved";
+    if(r.unsupported)return null;
+    if(!validLiveWorkerResult(r)){
+      throw Error("The live pour worker returned an incomplete refill.");
+    }
+    request.ids=r.ids;
+    let regions=null;
+    const previous=doc.pcbDrawing?.pours||[];
+    if(r.drawing){
+      // Keep the original objects for unchanged regions; the canvas and its GPU
+      // buffers can continue to use them. All new regions arrive encoded.
+      // A region held as runs comes as its fields and run keys; its runs are the ones sent with it or
+      // the ones the regions here already hold (WafflePCBPours.fromRuns, runLookup).
+      const C=WafflePCBPours,lookup=r.rows.some(row=>row?.fields)?C.runLookup(previous):null;
+      regions=r.rows.map(row=>typeof row==="number"?previous[row]:row?.fields?C.fromRuns(row.fields,row.runs,r.runs,lookup):row);
+      if(regions.some(region=>!region||!C.hasData(region)))throw Error("The live pour worker returned incomplete copper.");
+      // The commit is short and its copper is ready: it takes the next task, after any input
+      // already queued, and does not wait for an idle period.
+      await yieldTurn();
+    }
+    return {store(){
       let commit=0;
       if(r.drawing){
-        // Keep the original objects for unchanged regions; the canvas and its GPU
-        // buffers can continue to use them. All new regions arrive encoded.
-        const previous=doc.pcbDrawing?.pours||[];
-        // A region held as runs comes as its fields and run keys; its runs are the ones sent with it or
-        // the ones the regions here already hold (WafflePCBPours.fromRuns, runLookup).
-        const C=WafflePCBPours,lookup=r.rows.some(row=>row?.fields)?C.runLookup(previous):null;
-        const regions=r.rows.map(row=>typeof row==="number"?previous[row]:row?.fields?C.fromRuns(row.fields,row.runs,r.runs,lookup):row);
-        if(regions.some(region=>!region||!C.hasData(region)))throw Error("The live pour worker returned incomplete copper.");
-        // The commit is short and its copper is ready: it takes the next task, after any input
-        // already queued, and does not wait for an idle period.
-        await yieldTurn();
-        if(storedReads.has(doc))await waitingReader(doc);
-        if(!still())return;
         const start=now();
-        land(H,doc,()=>{
+        publishLiveCopper(H,doc,()=>{
           noteFailures(doc,r);noteRefills(doc,r,new Set(r.ids));
           WaffleCopper.replace(doc,{pours:r.hasPours?regions:null,signatures:r.drawing.pourSignatures,version:r.drawing.pourSignatureVersion,
             imported:r.drawing.importedPourSignature,unverified:r.unverified,stamp:r.stamp});
@@ -11642,10 +11640,8 @@ globalThis.WafflePolygonPour=(()=>{
       }
       if(r.drawing||promoted)client.accept(r,doc,H.defs(),project,journal);
       const committedRev=revisionOf(H);
-      live.failed=null;
       live.cache={doc,rev:committedRev,defs:H.defs(),all:r.all,ids:r.next,runnable:true};
-      if(r.next.length)again=true;
-      else{
+      if(!r.next.length){
         tileSettled(doc,committedRev);
         // Sessions built before a refill loaded the engine are built again: their worker's source has none.
         if(tiles.bare&&!tiles.busy&&!tiles.building&&globalThis.WaffleEngine?.available)dropTileWorker();
@@ -11654,35 +11650,17 @@ globalThis.WafflePolygonPour=(()=>{
       if(r.ids.length)live.last={ids:r.ids,ms:now()-t0,main:r.transport.ms+commit,
         longest:Math.max(r.transport.longest,r.transport.receive,commit),commit,polygons:r.stats.polygons,components:r.stats.components,at:Date.now(),transport:r.transport,
         received:r.bytes,regions:r.rows.length,kept:r.rows.filter(row=>typeof row==="number").length};
-    }catch(e){
-      if(!still()||e?.cancelled)return;
-      if(e?.unavailable&&!workersRun()){again=true;return;}   // none runs in this page: it refills by itself
-      // A worker that was lost, or could not start, says nothing of these pours: the next refill has them again.
-      const lost=e?.unavailable||e?.code==="service-failed";
-      if(await interruptedRefill(H,doc,defs,project,still,e.message,lost)&&e.code!=="service-failed")H.info?.(e.message+" Repour all to retry.");
-    }finally{
-      if(live.running===request){
-        live.running=null;wakeSettle();
-        if(fallback&&still())runLegacy(doc,true);
-        else if(again||live.again||(!still()&&!tileDragging())){live.again=false;schedule();}
-      }
-    }
+      return r.next.length>0;
+    }};
   }
   const tileDragging=()=>!!live.host?.drag?.()?.before;
-  async function runLegacy(doc,fallback=false){
-    const H=live.host;if(!H||!liveEnabled()||!stillHere(H,doc))return;
-    if(live.running){live.again=true;return;}
-    if(!doc||doc.kind!=="pcb"||!(doc.items||[]).some(i=>i.kind==="polygon"))return;
-    const defs=H.defs(),project=H.project?.(),t0=now();let main=0,steps=0;const slices=[];
-    // (Copper that stands as stale does not match its board: there is nothing to adopt, and the board is not signed to find that out.)
-    if(sourceMode(doc)&&sourceMode(doc)!=="fill"&&inspectCopper(doc,defs,{project},"stale")!==true)adopt(doc,defs,{project,liveHost:H},false);
-    const rev=revisionOf(H);
+  async function refillInPage(doc,request,stands,fallback){
+    const H=live.host,defs=H.defs(),project=H.project?.(),rev=revisionOf(H),t0=now();let main=0,steps=0;const slices=[];
     const timed=(fn,what="step")=>{const t=now();try{return fn();}finally{const d=now()-t;main+=d;steps=Math.max(steps,d);slices.push([what,+d.toFixed(2)]);}};
     // Every main-thread step runs in its own idle slice and the job is dropped as soon as the
     // board changes (cancellable). The canvas keeps showing the last good copper meanwhile
     // (displayState), and the new copper replaces it in one short commit.
-    const control={},moved=()=>control.stopped||live.host!==H||!liveEnabled()||revisionOf(H)!==rev||
-      H.defs()!==defs||H.project?.()!==project||!stillHere(H,doc);
+    const control=request.control,moved=()=>!stands()||tileDragging();
     // A pause gives the browser its turn; the idle deadline after it sets the next slice's budget:
     // SLICE_MS while frames are due, up to SLICE_MAX when the editor is really idle.
     let budget=SLICE_MS;
@@ -11695,15 +11673,14 @@ globalThis.WafflePolygonPour=(()=>{
         await pause();if(moved())throw "moved";
       }
     };
-    live.running={doc,rev,ids:[],control};
     const span=globalThis.WaffleDiagnostics?.performance?.begin("pours",fallback?"fallback":"build");
     let outcome="cancelled";
     try{
       const ids=await drive(liveStaleSteps(doc,defs,SLICE_CHUNK),"stale");
-      if(!ids.length){tileSettled(doc,rev);outcome="completed";return;}
+      if(!ids.length){outcome="completed";return {store(){tileSettled(doc,rev);return false;}};}
       const loadEngine=globalThis.WaffleLazy?.engine?.();
       if(loadEngine)await loadEngine();
-      live.running.ids=ids;live.again=false;
+      request.ids=ids;
       let result;
       // With a worker pool: the two-stage scheduler of Repour All (repourParallel: every stale pour's
       // stage 1 at once, stage 2 as the pours it reads are done, main-thread steps in short slices),
@@ -11726,7 +11703,11 @@ globalThis.WafflePolygonPour=(()=>{
           // A solve that fails (crash, budget) fails its pour only: thrown into its steps (guardedPourSteps).
           let solved,failed=null;
           if(r.value===PAUSE)solved=await pause();
-          else try{solved=await solveAsync(r.value.task);}catch(e){if(e==="moved")throw e;failed=e;}
+          else{
+            const p=mainSolve(r.value.task);
+            control.cancel=()=>p.cancel();
+            try{solved=await p;}catch(e){if(e?.cancelled)throw "moved";failed=e;}finally{control.cancel=null;}
+          }
           if(moved())throw "moved";
           r=timed(()=>step(()=>failed?gen.throw(failed):gen.next(solved)),"prepare");
         }
@@ -11745,46 +11726,26 @@ globalThis.WafflePolygonPour=(()=>{
       }
       await pause();if(moved())throw "moved";
       span?.ready();
-      const tc=now();timed(()=>{publishLiveCopper(H,doc,()=>apply(doc,defs,{project:H.project(),only:ids,result,plan,derived:true}).bases);restamp(doc,result.stats.reuseSeq);},"commit");
-      // Earlier copper can change a previously current neighbour's signature. The commit plan
-      // already hashed the new geometry; continue the dependency chain without waiting for paint.
-      const staleAfter=staleFromSignatures(doc,result.signatures),eligible=new Set(eligibleStale(doc,staleAfter));
-      const next=runnableStale(doc,defs,{project:H.project()},staleAfter,result.signatures,failures(doc),id=>eligible.has(id));
-      const committedRev=revisionOf(H);
-      live.failed=null;
-      live.cache={doc,rev:committedRev,defs,all:staleAfter,ids:next,runnable:true};
-      if(next.length)live.again=true;else tileSettled(doc,committedRev);
-      live.last={ids,ms:now()-t0,main,longest:steps,commit:now()-tc,polygons:result.stats.polygons,at:Date.now(),slices};
       outcome="completed";
+      return {store(){
+        const tc=now();timed(()=>{publishLiveCopper(H,doc,()=>apply(doc,defs,{project:H.project(),only:ids,result,plan,derived:true}).bases);restamp(doc,result.stats.reuseSeq);},"commit");
+        // Earlier copper can change a previously current neighbour's signature. The commit plan
+        // already hashed the new geometry; continue the dependency chain without waiting for paint.
+        const staleAfter=staleFromSignatures(doc,result.signatures),eligible=new Set(eligibleStale(doc,staleAfter));
+        const next=runnableStale(doc,defs,{project:H.project()},staleAfter,result.signatures,failures(doc),id=>eligible.has(id));
+        const committedRev=revisionOf(H);
+        live.cache={doc,rev:committedRev,defs,all:staleAfter,ids:next,runnable:true};
+        if(!next.length)tileSettled(doc,committedRev);
+        live.last={ids,ms:now()-t0,main,longest:steps,commit:now()-tc,polygons:result.stats.polygons,at:Date.now(),slices};
+        return next.length>0;
+      }};
     }catch(e){
-      if(e!=="moved"&&!moved()){
-        outcome="failed";
-        const error=e?.message||String(e);
-        if(await interruptedRefill(H,doc,defs,project,()=>!moved(),error))
-          H.info?.("Live repour failed ("+error+"); the pours are marked stale. Repour all to retry.");
-      }else live.again=true;
-    }finally{
-      span?.end(outcome);
-      live.running=null;wakeSettle();
-      if(live.again){live.again=false;schedule();}
-    }
-  }
-  // Repour Selected (pour context menu, Tools › Polygon pours): the selected pours only.
-  async function repourSelected(host){
-    const d=host.doc?.();
-    if(!d||d.kind!=="pcb"){host.info?.("Open a board layout first.");return;}
-    const sel=new Set(host.selection?.()||[]),picked=(d.items||[]).filter(i=>i.kind==="polygon"&&sel.has(i.id)&&!i.cutout);
-    host.settle?.();
-    const defs=host.defs(),only=affected(d,picked.map(i=>i.id),defs);
-    let r;
-    try{r=await repour(d,defs,{project:host.project?.(),only},fn=>host.edit(fn,undefined,()=>repourHint(d,only)),m=>host.info?.(m));}catch(e){host.info?.(e.message);return;}
-    if(!r)return;
-    const name=p=>p.name||((p.net||"No Net")+" on "+p.layer),more=only.length-picked.length;
-    host.info?.(repouredText(r,"Repoured "+(picked.length===1?name(picked[0]):picked.length+" pours")+(more>0?" and "+more+" later pour"+(more===1?"":"s")+" on the same layer":"")+".",d,defs));
+      if(e!=="moved"&&!moved())outcome="failed";
+      throw e==="moved"||moved()?"moved":e;
+    }finally{span?.end(outcome);}
   }
   function attachLive(host){
     if(!host)return;
-    host.registerAction?.("repour-selected",()=>repourSelected(host));
     if(typeof host.derive!=="function")return;
     if(live.host!==host){cancelDragSpec("replace",false);live.client?.close();}
     live.host=host;
@@ -11794,22 +11755,25 @@ globalThis.WafflePolygonPour=(()=>{
       if(project===owner)return;
       owner=project;
       forgetTilePreview();
-      stateMemo=new WeakMap();pageSigning=null;live.cache=null;live.failed=null;
+      stateMemo=new WeakMap();pageSigning=null;live.cache=live.asked=live.inputs=null;live.unplanned=false;
       cancelDragSpec("replace",false);
-      live.client?.close();cancelExact();
-      specOnChange();stopRun(pooled?.control);stopRun(live.running?.control);
-      clearTimeout(live.timer);live.timer=null;live.again=false;
-      known.clear();noteKnown();
+      live.client?.close();
+      specOnChange();stopRun(pooled?.control);
+      known.clear();noteKnown();wakeSettle();
     }
-    // A project shown drops the refills staged before its "change", so its board asks then.
-    let projectShown=false;
-    host.on?.("replace",()=>{live.folderWait?.off?.();live.folderWait=null;live.withheld=null;cancelDragSpec("replace",false);bindProject();projectShown=true;});
-    host.on?.("change",()=>{if(projectShown){projectShown=false;scheduleShown();}});
+    WaffleFollow.client({id:"refill",owner:"pours",key:d=>"exact-pour:"+d.id,docs:refillDocs,reads:refillReads,rank:()=>"derive",unrecorded:"sync",
+      enabled:()=>liveMode()==="live",due(d,o){live.unplanned=false;const due=refillDue(d,o.asked);if(!due)wakeSettle();return due;},start:refillSteps,
+      // A board whose mirror worker is already open posts its refill before the edit's frame: the post
+      // is the journal's delta, and the worker solves while the frame paints.
+      dispatch:rank=>rank==="derive"&&!!live.client&&refillDocs().every(d=>canMirrorBoard(d,host.project?.())),
+      moved(){const d=host.doc?.();if(!live.asked&&WaffleFollow.pending("refill",d))live.asked=d;wakeSettle();}});
+    host.on?.("replace",()=>{live.folderWait?.off?.();live.folderWait=null;live.withheld=null;cancelDragSpec("replace",false);bindProject();});
+    // Read again from disk, by a module that loaded, or shown as it was: the board may be due with no edit.
+    host.on?.("reread",()=>schedule());
     host.on?.("document",()=>{
       if(specState.board&&specState.board!==host.doc?.())cancelDragSpec("document",false);
       const owner=tiles.state?.doc||tiles.building?.doc||tiles.warm?.doc;
       if(owner&&owner!==host.doc?.())forgetTilePreview();
-      scheduleShown();
     });
     live.offPower?.();
     let wasVisible=editorVisible();
@@ -11821,13 +11785,10 @@ globalThis.WafflePolygonPour=(()=>{
       if(!state.visible||state.efficient)forgetTilePreview();
       if(!state.visible){
         live.client?.close();
-        cancelExact();
         stopRun(live.running?.control);
-      }else if(!wasVisible&&liveEnabled()){
-        if(!tiles.off&&!canMirrorBoard(host.doc?.(),host.project?.()))scheduleTileEdit(host);
-        schedule();
-      }
+      }else if(!wasVisible&&liveEnabled()&&!tiles.off&&!canMirrorBoard(host.doc?.(),host.project?.()))scheduleTileEdit(host);
       wasVisible=state.visible;
+      wakeSettle(); // (a hidden window's refill rests, so a Save stops waiting for it)
     });
     host.registerAction?.("pour-live",()=>{const m=setLiveMode(liveMode()==="live"?"manual":"live");host.info?.(m==="live"?"Live pours on: pours repour after each edit.":"Live pours off: repour from Tools → Polygon pours or the Pour Manager.");});
     noteKnown();
@@ -11835,9 +11796,8 @@ globalThis.WafflePolygonPour=(()=>{
     bindDragPause();
     if(typeof live.offMoveEnd==="function")live.offMoveEnd();
     const offMoveEnd=host.on?.("move-end",()=>{
-      if(live.host===host&&specState.handle&&!live.timer&&!live.running&&!live.again){
-        cancelDragSpec("move-end",revisionOf(host)===specState.baseRev);
-      }
+      // (A drop that changed the board has a refill coming, which looks at what was worked out ahead.)
+      if(live.host===host&&specState.handle&&revisionOf(host)===specState.baseRev)cancelDragSpec("move-end",true);
     });
     live.offMoveEnd=typeof offMoveEnd==="function"?offMoveEnd:null;
     // After an edit (a project shown has its "replace", and keeps its pours and their tiles as it left them).
@@ -11847,18 +11807,11 @@ globalThis.WafflePolygonPour=(()=>{
       if(specState.board&&specState.board!==host.doc?.())cancelDragSpec("document",false);
       noteKnown();specOnChange();
       stopRun(pooled?.control);
-      stopRun(live.running?.control);
+      live.edited=revisionOf(host);live.asked=host.doc?.();live.unplanned=liveEnabled()&&refillDocs().length>0;
       if(!liveEnabled()){cancelDragSpec("mode",false);return;}
-      if(live.running&&cancelExact())live.again=true;
-      live.client?.cancel();
-      if(canMirrorBoard(host.doc?.(),host.project?.())){
-        scheduleMirrorTileEdit(host);
-        schedule();
-        return;
-      }
-      // The tile pass is staged first: the refill waits for it when its own turn comes (schedule).
-      if(!tiles.off)scheduleTileEdit(host);
-      schedule();
+      // The tile pass is staged here, before WaffleFollow plans the refill of this edit: it goes first.
+      if(canMirrorBoard(host.doc?.(),host.project?.()))scheduleMirrorTileEdit(host);
+      else if(!tiles.off)scheduleTileEdit(host);
     });
     // A drag starts without an editor event: the first pointer move of a drag starts the tile loop.
     try{globalThis.document?.addEventListener?.("pointermove",dragWatch,{capture:true,passive:true});}catch{/* no DOM */}
@@ -11869,14 +11822,15 @@ globalThis.WafflePolygonPour=(()=>{
       const prefs=globalThis.WafflePrefs;
       prefs?.on?.("pcb.livePours",e=>{if((e.value==="manual"?"manual":"live")!==liveMode())setLiveMode(e.value);});
       prefs?.on?.("pcb.livePourDrag",e=>{tiles.pref=e.value==="drop"||e.value==="off"?e.value:"live";host.redraw?.();});
-      // (The canvas asks for a refill too, but not while a sheet is shown or after a failed one.)
-      prefs?.on?.("schematic.singleNegation",()=>scheduleShown());
+      prefs?.on?.("schematic.singleNegation",()=>schedule());
     }catch{/* no preferences */}
     try{
       globalThis.WaffleNavCommon?.menuItem?.("tools","repour-selected","Polygon pours → Repour selected",{after:"repour",scope:"pcb"});
       globalThis.WaffleNavCommon?.menuItem?.("tools","pour-live","Polygon pours → Live pours",{after:"repour-selected",scope:"pcb",checkable:true});
       globalThis.WaffleNavCommon?.setChecked?.("pour-live",liveMode()==="live");
     }catch{/* no menu */}
+    // The board shown before this engine loaded.
+    schedule();
   }
   // What the canvas should show. In live mode, stale engine pours are about
   // to be replaced, so the last copper stays visible instead of vanishing
@@ -11884,16 +11838,13 @@ globalThis.WafflePolygonPour=(()=>{
   function displayState(doc,defs){
     // In live mode, with no failed repour, the answer is "source" whether or not the copper is stale (a stale
     // pour is about to be replaced), so the signature check moves out of the frame into the live job's idle slice.
-    if(liveMode()==="live"&&live.host&&live.host.doc?.()===doc&&!(live.failed&&live.failed.doc===doc)&&!doc?.pcbDrawing?.sourceFill&&
-      WaffleCopper.regions(doc).length){schedule();return "source";}
+    if(liveMode()==="live"&&live.host&&live.host.doc?.()===doc&&!refillFault(doc)&&!doc?.pcbDrawing?.sourceFill&&
+      WaffleCopper.regions(doc).length)return "source";
     // The kept report where it is current; true where its stale verdict stands over the edits since (staleStands).
     const kept=inspectCopper(doc,defs,{},"stale"),report=kept===true?null:kept||inspectCopper(doc,defs);
     if(report?.reason==="source-adoption")return "source";
     const s=!report?"stale":report.state==="current"?"source":report.state==="none"?"none":"stale";
-    if(s!=="stale"||liveMode()!=="live"||!live.host||live.host.doc?.()!==doc)return s;
-    if(live.failed&&live.failed.doc===doc)return s;
-    schedule();
-    return "source";
+    return s==="stale"&&liveMode()==="live"&&live.host?.doc?.()===doc&&!refillFault(doc)?"source":s;
   }
   // A cold view can explicitly request preparation. Keep the initial graph
   // back until source links have been indexed, without adopting in a read.
@@ -11915,7 +11866,7 @@ globalThis.WafflePolygonPour=(()=>{
         adopt(doc,H.defs?.()||defs,{...options,liveHost:H},false);
         if(H===live.host&&H.doc()===doc&&H.project()===project){revision=revisionOf(H);preparation.revision=revision;}
       }
-      schedule();
+      schedule(true);
     }).catch(error=>globalThis.WaffleDiagnostics?.failed?.(error)).finally(()=>{
       preparation.promise=null;
       if(still()){H.invalidate?.();H.redraw?.();}
@@ -11939,7 +11890,7 @@ globalThis.WafflePolygonPour=(()=>{
     }
     return {mode:liveMode(),state:checked.state==="current"?"source":checked.state,reason:checked.reason,pending:[...pending],
       stale:checked.stale.filter(id=>polygonsOut[id]==="stale"),polygons:polygonsOut,last:live.last,
-      failed:live.failed?.doc===doc?live.failed.error:null};
+      failed:refillFault(doc)?.message??null};
   }
   // ------------------------------------------------ copper for fabrication outputs
   // What Gerber, drill, IPC-2581, STEP and the drawings plot (fab-outputs.js analyse): never copper
@@ -12031,20 +11982,27 @@ globalThis.WafflePolygonPour=(()=>{
   // Repour All this call started). Resolves
   // outputCopper(..., {solve: false}). Away from the editor (no live host showing `doc`) it resolves at
   // once and outputCopper fills on a copy.
-  const SETTLE={wake:new Set(),progress:new Set()};
-  function wakeSettle(){for(const f of [...SETTLE.wake])f();}
-  function fillProgress(doc,p){for(const f of [...SETTLE.progress])f(doc,p);}
+  // Whoever waits for copper (a save, outputs) waits on one promise: the next turn. wakeSettle ends it wherever a refill is asked for
+  // or a Repour All ends, gives up or is dropped, and the waiters look again.
+  const following=new Set();let turned=null;
+  function nextTurn(){
+    if(!turned){turned={};turned.promise=new Promise(resolve=>{turned.resolve=resolve;});}
+    return turned.promise;
+  }
+  function wakeSettle(){const t=turned;turned=null;t?.resolve();}
+  function fillProgress(doc,p){for(const f of [...following])f(doc,p);}
+  // fn({done, total}) for every pour filled on `doc` (null: on any board); returns the end of it.
+  function onFill(doc,fn){
+    const told=(d,p)=>{if(!doc||d===doc)try{fn(p);}catch{/* display only */}};
+    following.add(told);return ()=>following.delete(told);
+  }
   async function settle(doc,defs,options={}){
     const H=live.host,signal=options.signal,o={project:options.project,rules:options.rules};
     const abort=()=>Object.assign(Error("Cancelled."),{name:"AbortError"});
-    const progress=(d,p)=>{if(d===doc)try{options.onProgress?.(p);}catch{/* display only */}};
-    const nap=()=>new Promise(resolve=>{
-      const done=()=>{clearTimeout(t);SETTLE.wake.delete(done);signal?.removeEventListener?.("abort",done);resolve();};
-      const t=setTimeout(done,100);SETTLE.wake.add(done);signal?.addEventListener?.("abort",done,{once:true});
-    });
+    const off=onFill(doc,p=>options.onProgress?.(p));
     let told=false;
-    const waits=()=>{if(!told)progress(doc,{done:0,total:polygons(doc).length});told=true;};
-    SETTLE.progress.add(progress);
+    const waits=()=>{if(!told)options.onProgress?.({done:0,total:polygons(doc).length});told=true;};
+    signal?.addEventListener?.("abort",wakeSettle,{once:true});
     let started=false;
     try{
       for(;;){
@@ -12069,15 +12027,13 @@ globalThis.WafflePolygonPour=(()=>{
             throw Error("The copper rules need unavailable project members. No outputs were made.");
           continue;
         }
-        // A staged live job whose revision has passed never runs (schedule() drops it): not waited for.
-        const staged=!!live.timer&&live.timer.current?.()!==false;
-        if(here&&(pooled!=null||live.running||staged)){waits();await nap();continue;}
+        if(here&&(pooled!=null||refillPending(doc))){waits();await nextTurn();continue;}
         if(!options.dueOnly&&here&&sourceMode(doc)&&sourceMode(doc)!=="fill")adopt(doc,d,o,false);
         const out=outputCopper(doc,d,{...o,solve:false});
         if(out.state!=="pending"||!here||started)return out;
         // Live pours repour what edits made stale; a pour they leave (a failed run, never poured) gets Repour All.
-        if(liveEnabled()&&!(live.failed&&live.failed.doc===doc)&&eligibleStale(doc,out.pending).length===out.pending.length){
-          schedule();if(live.timer&&live.timer.current?.()!==false||live.running){waits();await nap();continue;}
+        if(liveEnabled()&&!refillFault(doc)&&eligibleStale(doc,out.pending).length===out.pending.length){
+          schedule(true);if(refillPending(doc))continue;
         }
         if(options.dueOnly)return out;
         started=true;
@@ -12085,14 +12041,16 @@ globalThis.WafflePolygonPour=(()=>{
         const land=options.landing||(edit=>edit());
         await repour(doc,d,{...o,signal},fn=>land(()=>H.edit(fn,undefined,()=>repourHint(doc,o.only))),m=>H.info?.(m));
       }
-    }finally{SETTLE.progress.delete(progress);}
+    }finally{off();signal?.removeEventListener?.("abort",wakeSettle);}
   }
   // Save waits for an already-requested fill, or records stale copper when it is paused.
-  function pendingSave(doc=live.running?.doc||live.timerDoc||live.host?.doc?.(),only){
+  function pendingSave(asked,only){
     const H=live.host,project=H?.project?.();
+    if(!H)return null;
+    const candidate=d=>d?.kind==="pcb"&&project?.documents?.includes(d)&&(!only||only.includes(d.id))&&(refillPending(d)||pooled?.whole===d);
+    const doc=asked||[live.asked,...refillDocs(),H.doc?.()].find(candidate)||H.doc?.();
     const owned=()=>live.host===H&&H?.project?.()===project&&project?.documents?.includes(doc);
-    const pending=()=>owned()&&(live.running?.doc===doc||liveEnabled()&&
-      (live.timerDoc===doc&&live.timer?.current?.()!==false||pooled?.whole===doc));
+    const pending=()=>owned()&&liveEnabled()&&(refillPending(doc)||pooled?.whole===doc);
     if(doc?.kind!=="pcb"||only&&!only.includes(doc.id)||!pending()||
       !(doc.items||[]).some(i=>i.kind==="polygon"))return null;
     if(live.saving?.doc===doc)return live.saving.promise;
@@ -12101,19 +12059,14 @@ globalThis.WafflePolygonPour=(()=>{
     saving.promise=(async()=>{
       try{
         while(owned()){
-          if(pending()){
-            await new Promise(resolve=>{
-              const done=()=>{clearTimeout(timer);SETTLE.wake.delete(done);resolve();};
-              const timer=setTimeout(done,50);SETTLE.wake.add(done);
-            });
-            continue;
-          }
+          if(pending()){await nextTurn();continue;}
           if(liveEnabled())break;
           const rev=revisionOf(H),defs=H.defs();
           const still=()=>owned()&&!liveEnabled()&&revisionOf(H)===rev&&H.defs()===defs;
-          if(await interruptedRefill(H,doc,defs,project,still))break;
+          const mark=await interruptedRefill(H,doc,defs,project,still);
+          if(mark){mark();break;}
         }
-      }finally{if(live.saving===saving)live.saving=null;}
+      }finally{if(live.saving===saving){live.saving=null;schedule();}}
     })();
     return saving.promise;
   }
@@ -12202,7 +12155,7 @@ globalThis.WafflePolygonPour=(()=>{
         'const reply=r=>postMessage(r.msg,r.transfer);onmessage=e=>{try{reply(tileMessage(T,e.data,reply));}catch(err){postMessage({id:e.data.id,error:String(err&&err.stack||err)});}};';
   }
   // (Here, not where the first request is made: they are kept, and would hold its board.)
-  const retryRefill=()=>{live.failed=live.cache=null;schedule();};
+  const retryRefill=()=>{live.cache=null;schedule(true);};
   const TILE_SERVICE={source:tileWorkerSource,lost(){tiles.state=null;},
     retried(){const H=live.host;if(canMirrorBoard(H?.doc?.(),H?.project?.()))warmMirrorTiles(H);else tileSchedule();}};
   const liveClient=()=>globalThis.WaffleLivePourClient||globalThis.WaffleLazy.need("WaffleLivePourClient");
@@ -12628,7 +12581,7 @@ globalThis.WafflePolygonPour=(()=>{
     globalThis.WafflePCBPours.paintHook=paintPatch;
     globalThis.WafflePCBPours.displayHook={version:tileView,damage:tileViewDamage};
   }catch{/* frozen */}
-  function tileReset(){tiles.state=null;tiles.patches.clear();bumpTiles(null);tiles.busy=false;tiles.again=false;tiles.full=false;tiles.quick=false;tiles.only=null;tiles.recorded=null;tiles.building=null;tiles.warm=null;tiles.fullTimer=0;tiles.hold=false;tiles.settle=null;tiles.staged=null;releaseAfterTiles();}
+  function tileReset(){tiles.state=null;tiles.patches.clear();bumpTiles(null);tiles.busy=false;tiles.again=false;tiles.full=false;tiles.quick=false;tiles.only=null;tiles.recorded=null;tiles.building=null;tiles.warm=null;tiles.fullTimer=0;tiles.hold=false;tiles.settle=null;tiles.staged=null;releaseHeld();}
   // ---- the fast path: diff, tile worker, patch
   function tilePref(){
     if(tiles.pref)return tiles.pref;
@@ -12839,12 +12792,13 @@ globalThis.WafflePolygonPour=(()=>{
     const start=(current,deadline)=>{
       if(!current()||H!==live.host||!liveEnabled())return;
       const st=tiles.state,doc=H.doc?.(),J=journalOf();
+      if(canMirrorBoard(doc,H.project?.()))return; // (shown since the edit: its refill prepares its tiles)
       const locate=J?.recordedChanges||J?.changed,limit=deadline?12:8192;
       const changes=st?.doc===doc&&st.at!=null?locate?.(doc,st.at,limit):null,outer=J?.outer?.();
       if(deadline&&(!changes?.ids||changes.ids.size>limit||st.outer!==outer||deadline.timeRemaining()<1)){
         WaffleFollow.stage("derive","live-pour-tiles",start);
-        // Staged again, the pass now comes after the refill that is to wait for it: that is staged again too.
-        if(live.timer?.cancel){live.timer.cancel();schedule();}
+        // Staged again, the pass now comes after the refill that is to wait for it: that takes its turn again too.
+        if(WaffleFollow.pending("refill",doc)&&!WaffleFollow.running("refill"))WaffleFollow.queue("refill",doc,"derive");
         return;
       }
       if(changes?.ids&&st.outer===outer){
@@ -12888,7 +12842,13 @@ globalThis.WafflePolygonPour=(()=>{
     if(!quick&&!only&&!full)return;
     tiles.busy=true;tiles.syncRev=revisionOf(H);
     // Checks and idle work resume when the worker's patch paints, or after 250 ms when the reply or the frame takes longer.
-    if(staged&&!tiles.releaseRules)tiles.releaseRules=WaffleFollow.hold("check",{owner:"pours",reason:"the preview of the copper is on its way",limit:250});
+    // So does a refill that runs in the page: its slices would take that frame. One in its worker goes on beside it.
+    const inPage=!canMirrorBoard(doc,options.project);
+    if(staged||quick&&inPage){
+      const prev=tiles.release;
+      tiles.release=WaffleFollow.hold(inPage?"derive":"check",{owner:"pours",reason:"the preview of the copper is on its way",limit:250});
+      prev?.();
+    }
     try{
       // The quick pass starts after the edit frame. Unknown changes are verified in idle slices.
       const t0=now();let d,tScan=0;
@@ -12943,7 +12903,7 @@ globalThis.WafflePolygonPour=(()=>{
         if(st.unshown?.size){retainTileOut(st,r.out);showTileOut(st,doc,reveal,staged);}
         else if(Object.keys(r.out).length)applyTileOut(r.out,doc,reveal,staged);
         H.redraw?.();shown=true;
-        if(!tiles.painting){tiles.painting=true;afterFrame(()=>{tiles.painting=false;if(!tiles.busy)releaseAfterTiles();});}
+        if(!tiles.painting){tiles.painting=true;afterFrame(()=>{tiles.painting=false;if(!tiles.busy)releaseHeld();});}
         tiles.last={t0,ms:now()-t0,diff:tDiff,reply:r.arrived!=null?r.arrived-t0:null,worker:r.stats?.ms,apply:now()-t1,tiles:r.stats?.tiles,items:d.changed.length+d.removed.length,drag:!!only,at:Date.now()};
         return true;
       });
@@ -12964,13 +12924,10 @@ globalThis.WafflePolygonPour=(()=>{
       if(st&&!tiles.again&&!tiles.quick&&!tiles.only&&!tiles.recorded){tiles.settle=null;tileSettled(st.doc,st.rev);}
       if(tiles.again||tiles.quick||tiles.only||tiles.recorded?.st===tiles.state){tiles.again=false;tileRun();}
       else if(tiles.full&&!tiles.fullTimer)tiles.fullTimer=idle(()=>{tiles.fullTimer=0;if(!tiles.busy)tileRun();});
-      if(!tiles.busy&&!tiles.painting)releaseAfterTiles();
+      if(!tiles.busy&&!tiles.painting)releaseHeld();
     }
   }
-  // Work that waits for the tile pass in flight and the frame that shows its patches (at most 250 ms:
-  // a reply that never comes holds nothing back).
-  function afterTiles(fn){let done=false;const once=()=>{if(!done){done=true;fn();}};(tiles.after||(tiles.after=[])).push(once);setTimeout(once,250);}
-  function releaseAfterTiles(){tiles.releaseRules?.();tiles.releaseRules=null;const l=tiles.after;tiles.after=null;for(const f of l||[])setTimeout(f,0);}
+  function releaseHeld(){tiles.release?.();tiles.release=null;}
   const afterFrame=fn=>globalThis.WaffleIdle?.afterFrame?WaffleIdle.afterFrame(fn):setTimeout(fn,0);
   // The stored copper is exact for this revision: the patches show the same copper, drop them.
   function tileSettled(doc,rev){
@@ -13013,7 +12970,6 @@ globalThis.WafflePolygonPour=(()=>{
         // Cancel and a zero-distance drop have no authored change to supersede these tiles.
         if(tiles.dragRevision===H.revision?.())forgetTilePreview();
       }else tileSchedule();
-      schedule();// (a refill whose turn came during the drag did not run)
       return;
     }
     if(!tiles.dragging)tiles.dragRevision=H.revision?.();
@@ -13061,19 +13017,19 @@ globalThis.WafflePolygonPour=(()=>{
     return best;
   }
 
-  return Object.freeze({DEFAULTS,COPPER,PLANE_ID,partFp,boxOf,planesFull,make,validate,planeLayer,planeSource,planeOnLayer,settings,outline:outlineOf,failures,refills,regionsWarning,pour,copperBefore,repourAll,repourParallel,pourDependencies,repour,repourHint,apply,stale,current,state,inspectCopper,copperModules,ownerState,contactRegions,place,affected,checkOrder,stateOf,displayState,verifying,queryPending,queryReady,outputCopper,settle,
+  return Object.freeze({DEFAULTS,COPPER,PLANE_ID,partFp,boxOf,planesFull,make,validate,planeLayer,planeSource,planeOnLayer,settings,outline:outlineOf,failures,refills,regionsWarning,pour,copperBefore,repourAll,repourParallel,pourDependencies,repour,repourHint,apply,stale,current,state,inspectCopper,copperModules,ownerState,contactRegions,place,affected,checkOrder,stateOf,displayState,verifying,queryPending,queryReady,outputCopper,settle,onFill,
     tiles:Object.freeze({engine:(core)=>PourTiles(core||CORE,offsetRing),spec:tileSpec,pack:packJob,build:(doc,defs,o={})=>{const g=tileBuildSteps(doc,defs,o);let r=g.next();while(!r.done)r=g.next();return r.value;},
       diff:tileDiff,message:tileMessage,displayPours,dragVisible,paint:paintPatch,rebuild:tileRebuild,schedule:tileSchedule,
       get version(){return tiles.version;},get corrections(){return tiles.corrections||0;},get state(){return tiles.state;},get last(){return tiles.last;},get history(){return tiles.history||[];},get patches(){return tiles.patches;},get busy(){return tiles.busy||!!tiles.building||!!tiles.quick||!!tiles.full;},get pending(){return tiles.busy||!!tiles.quick||!!tiles.only;},get waiting(){return tiles.worker?.waiting??0;},
-      // A tile preview of the last edit is staged, or holds the rules phase until its patch paints.
-      get previewing(){return !!(tiles.state&&tiles.staged?.current?.()||tiles.releaseRules);},
+      // A tile preview of the last edit is staged, or holds the check rank (derive in the page) until its patch paints.
+      get previewing(){return !!(tiles.state&&tiles.staged?.current?.()||tiles.release);},
       setPref(v){tiles.pref=v==="drop"||v==="off"||v==="always"?v:"live";if(tiles.pref!=="always")try{globalThis.WafflePrefs?.set?.("pcb.livePourDrag",tiles.pref);}catch{/* not stored */}return tiles.pref;},
       useWorker(v){tiles.useWorker=v;},enable(v){tiles.off=!v;if(!v)forgetTilePreview();},reset:tileReset}),
     displayPours,large,noteView,poolSize(n){POOL_SIZE.n=Math.max(0,Math.floor(+n||0));return POOL_SIZE.n||POOL_WORKERS;},
-    live:Object.freeze({attach:attachLive,prepare:prepareLiveCopper,readStored,mode:liveMode,setMode:setLiveMode,schedule,run,get running(){return live.running;},get busy(){return !!(live.timer||live.running);},get last(){return live.last;},usePool(v){if(v!=null)LIVE.pool=!!v;return LIVE.pool;},
+    live:Object.freeze({attach:attachLive,prepare:prepareLiveCopper,readStored,mode:liveMode,setMode:setLiveMode,schedule:()=>schedule(true),get running(){return live.running;},get busy(){return !!live.host&&refillDocs().some(refillPending);},get last(){return live.last;},usePool(v){if(v!=null)LIVE.pool=!!v;return LIVE.pool;},
       useWorker(v){live.remoteEnabled=!!v;if(!v){cancelDragSpec("worker",false);live.client?.close();}},pendingSave,
       speculativeStats(){return {...specStats,active:!!specState.handle,hasBoardRef:!!specState.board};},
-      reset(){known.clear();stateMemo=new WeakMap();pageSigning=null;ruleLoadFailures.clear();sourcePreparation=new WeakMap();unbindDragPause();if(typeof live.offMoveEnd==="function")live.offMoveEnd();live.offMoveEnd=null;cancelDragSpec("reset",false);resetSpecStats();live.offPower?.();live.client?.close();live.client=null;live.saving=null;live.folderWait?.off?.();live.folderWait=null;live.withheld=null;live.offPower=null;live.host=null;live.running=null;live.failed=null;live.last=null;live.cache=null;live.mode=null;tileReset();}}),
+      reset(){known.clear();stateMemo=new WeakMap();pageSigning=null;ruleLoadFailures.clear();sourcePreparation=new WeakMap();unbindDragPause();if(typeof live.offMoveEnd==="function")live.offMoveEnd();live.offMoveEnd=null;cancelDragSpec("reset",false);resetSpecStats();live.offPower?.();live.client?.close();live.client=null;live.saving=null;live.folderWait?.off?.();live.folderWait=null;live.withheld=null;live.offPower=null;if(live.host)WaffleFollow.cancel("refill");live.unplanned=false;live.host=live.running=live.edited=live.asked=live.inputs=live.last=live.cache=live.mode=null;tileReset();}}),
     // Exact reuse of unchanged pours (Repour All, live and parallel repours): stats, on/off, clear; journal(j) for tests.
     reuse:Object.freeze({get stats(){return {...REUSE.stats,entries:[...reuseEntries()].length};},get last(){return REUSE.last||null;},enable(v){REUSE.on=!!v&&!!EntryRef;if(!REUSE.on)clearReuse();},clear:clearReuse,journal(j){REUSE.journal=j||null;},get on(){return REUSE.on;}}),
     // Speculative Repour All (energy-aware): mode, intent(kind, strong), run(), stats.

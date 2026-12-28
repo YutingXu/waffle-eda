@@ -554,7 +554,7 @@ function makeLiveWorkerHarness({withRaf = false, onMessage} = {}) {
   const until = async (pred, msg) => { for (let k = 0; k < 2000 && !pred(); k++) await wait(2); assert.ok(pred(), msg); };
   const settleLive = async label => {
     await until(() => {
-      page.jobs.get("exact-pour")?.run();
+      page.jobs.get("exact-pour:" + board.id)?.run();
       return !PP.live.busy && !PP.tiles.busy && PP.stale(board, defs, {project}).length === 0;
     }, label);
     const ref = PP.repourAll(board, defs, {project, reuse: false});
@@ -586,7 +586,7 @@ async function runLiveTileAndTransportTests() {
     U.reset(project);
     PP.live.setMode("live");
     PP.live.useWorker(true);
-    PP.live.attach(host);
+    WaffleFollowHost.attach(host); PP.live.attach(host);
     PP.tiles.useWorker(false);
     PP.tiles.enable(true);
     PP.apply(board, defs, {project, reuse: false});
@@ -866,7 +866,7 @@ async function runRegressionTests() {
       const folderHost = {project: () => project, doc: () => doc, defs: () => defs, derive() {}, on() {},
         folderProject: () => ({standalone: false, ownerReady: () => true, completeFor: k => k !== "erc"})};
       G.WaffleNavHost = folderHost;
-      PP.live.attach(folderHost);
+      WaffleFollowHost.attach(folderHost); PP.live.attach(folderHost);
       assert.equal(PP.stateOf(doc, defs, {project}).reason, "project-members", `folderPourDependencies waits for sheets under rule-driven auto (kinds=${kindAuto})`);
       // Nor is a pour made before the sheets that say which nets a Board Outline Clearance rule is for.
       const kept = structuredClone(project.rules);
@@ -892,7 +892,7 @@ async function runRegressionTests() {
     try {
       PP.live.reset(); U.reset(project);
       G.WaffleNavHost = host;
-      PP.live.setMode("live"); PP.live.useWorker(true); PP.live.attach(host);
+      PP.live.setMode("live"); PP.live.useWorker(true); WaffleFollowHost.attach(host); PP.live.attach(host);
       PP.tiles.useWorker(false); PP.tiles.enable(true);
 
       // 3a. Forced scope -> dragTick builds !eligible state, dragVisible is false, edit drops stale state
@@ -1061,7 +1061,7 @@ async function runRegressionTests() {
       U.reset(project); J.record(project);
       G.WaffleNavHost = {project: () => null, doc: () => doc, defs: () => defs, revision: () => rev,
         drag: () => ({kind: "move", before: "snap"}), derive() {}, on() {}};
-      PP.live.attach(G.WaffleNavHost);
+      WaffleFollowHost.attach(G.WaffleNavHost); PP.live.attach(G.WaffleNavHost);
       const st = PP.tiles.build(doc, defs, {});
       const anchor = doc.items.find(i => i.id === "anchor-conn"), pad = doc.items.find(i => i.id === "pad-drag");
       // Frame 1 at rev=1: anchor at (12,15), pad at (24.9,15) -> outside 3.5mm -> relief (populates st.connect)
@@ -1137,7 +1137,7 @@ async function runRegressionTests() {
       PP.apply(tb, td, {project: tp, reuse: false});
       globalThis.WaffleNavHost = th;
       U.reset(tp); J.record(tp);
-      PP.live.setMode("live"); PP.live.useWorker(true); PP.live.attach(th);
+      PP.live.setMode("live"); PP.live.useWorker(true); WaffleFollowHost.attach(th); PP.live.attach(th);
       PP.tiles.useWorker(false); PP.tiles.enable(true);
       await PP.tiles.rebuild();
       assert.ok(PP.tiles.state?.eligible && PP.tiles.state?.baseConnect, "scoped board without near has baseConnect");

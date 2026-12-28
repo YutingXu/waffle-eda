@@ -11,7 +11,7 @@ require("../support/follow.cjs").page({runs: true});
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
 for (const m of ["model", "net-ties", "parts", "nav-common", "spatial", "sch-objects", "hierarchy", "board-shape", "board-shape-sources", "rooms", "stackup", "impedance", "pcb-pours", "pcb-appearance", "zip",
   "vectorize", "pcb-text-rich", "pcb-text", "query-exchange", "altium-rules", "pcb-draw", "component-classes", "query", "net-intent", "signals", "rules", "length-tuning", "design-query-record",
-  "design-query-parser", "design-query-geometry", "design-query-context", "design-query-index", "design-query", "viastack", "polygon-pour", "pour-manager", "connectivity", "drc", "drc-pours",
+  "design-query-parser", "design-query-geometry", "design-query-context", "design-query-index", "design-query", "viastack", "polygon-pour", "polygon-pour-ui", "job-host", "pour-manager", "connectivity", "drc", "drc-pours",
   "import-link", "source-file", "sch-import", "pcb-import", "io", "save-cache", "bom", "altium-rule-conversion", "import-rules", "fab-outputs", "undo-store", "geometry", "land-contours", "edit-summary",
   "dfa", "project-session", "proposal", "via-fence", "plane-planner"]) require(appFile(m + ".js"));
 const {nativeRoundTrip} = require("../support/native-cad.cjs");
@@ -145,7 +145,7 @@ async function tried(list) {
   try {
     globalThis.WaffleNavHost = {doc: () => l.doc, project: () => l.project, defs: () => l.defs, revision: () => revision, info() {}, on(name, fn) { if (name === "change") listeners.push(fn); }, onEdit: fn => listeners.push(fn),
       edit(fn) { const mark = U.mark(l.project); fn(); J.record(l.project); U.checkpoint(history, future, mark); emit(); }, derive(fn) { derived++; fn(); J.record(l.project); emit("pours"); }};
-    PP.live.attach(globalThis.WaffleNavHost);
+    WaffleFollowHost.attach(globalThis.WaffleNavHost); PP.live.attach(globalThis.WaffleNavHost);
     const kept = copperOf(l), move = () => globalThis.WaffleNavHost.edit(() => { l.doc.items.find(i => i.id === "t").points = [[19, 18], [23, 18]]; });
     move(); await idle();
     assert.equal(copperOf(l), kept); assert.deepEqual(PP.failures(l.doc).top?.reason.slice(0, 13), "a design rule");
@@ -368,17 +368,18 @@ async function afterwards() {
   s.doc.sourcePourSignature = B.signature(s.doc, s.defs, s.project);
   assert.equal(stamped(s), false);
   // Repour Selected says it as Repour All does.
-  const h = board(), actions = new Map(), said = [], saved = globalThis.WaffleNavHost;
+  const h = board(), said = [], saved = globalThis.WaffleNavHost;
   refill(h); strip(h); follow(h);
   PP.live.reset(); PP.live.useWorker(false); PP.tiles.useWorker(false); PP.live.setMode("manual");
   try {
     const host = globalThis.WaffleNavHost = {doc: () => h.doc, project: () => h.project, defs: () => h.defs, revision: () => 0, info: m => said.push(m), on() {}, onEdit() {}, invalidate() {}, redraw() {},
-      drag: () => null, selection: () => ["top"], registerAction: (name, run) => actions.set(name, run), edit(fn) { fn(); J.record(h.project); }, derive(fn) { fn(); }};
-    PP.live.attach(host);
-    await actions.get("repour-selected")();
+      drag: () => null, selection: () => ["top"], registerAction() {}, edit(fn) { fn(); J.record(h.project); }, derive(fn) { fn(); }};
+    WaffleFollowHost.attach(host); PP.live.attach(host);
+    globalThis.WaffleUIKit = {statusJob() {}};
+    await WafflePolygonPourUI.repourSelected(host);
     assert.match(said.at(-1), /^The GND on Top pour kept its previous copper and stays stale: a design rule could not be applied \(Wide gap/);
     assert.ok(!said.some(m => /repoured/i.test(m)), said.join(" | "));
-  } finally { PP.live.reset(); globalThis.WaffleNavHost = saved; U.reset(); }
+  } finally { PP.live.reset(); globalThis.WaffleNavHost = saved; delete globalThis.WaffleUIKit; U.reset(); }
   console.log("ok - a rule that could not be asked leaves no signature, stamp or claim behind");
 }
 
@@ -464,7 +465,7 @@ async function unsigned() {
     try {
       const host = globalThis.WaffleNavHost = {doc: () => l.doc, project: () => l.project, defs: () => l.defs, revision: () => revision, info: m => said.push(m), on(event, fn) { if (event === "change") listeners.push(fn); }, onEdit: fn => listeners.push(fn),
         edit(fn) { fn(); J.record(l.project); emit(); }, derive(fn) { commits++; fn(); J.record(l.project); emit("pours"); }};
-      PP.live.attach(host);
+      WaffleFollowHost.attach(host); PP.live.attach(host);
       const of = id => JSON.stringify(WaffleCopper.regions(l.doc).filter(r => r.polygon === id)), kept = failing.map(of);
       const move = y => host.edit(() => { for (const [id, x] of [["t", 19], ["odd", 33]]) l.doc.items.find(i => i.id === id).points = [[x, y], [x + 3, y]]; });
       globalThis.WaffleRules = {...rules, ...engine};
@@ -492,7 +493,7 @@ async function unsigned() {
   const host = {doc: () => m.doc, project: () => m.project, defs: () => m.defs, revision: () => revision, info() {}, on() {}, onEdit() {}, edit(fn) { fn(); J.record(m.project); revision++; }, derive(fn) { fn(); }};
   PP.live.reset(); PP.live.setMode("manual");
   try {
-    globalThis.WaffleNavHost = host; PP.live.attach(host);
+    globalThis.WaffleNavHost = host; WaffleFollowHost.attach(host); PP.live.attach(host);
     globalThis.WaffleRules = {...rules, ...failsFor(o => breaks && o.net === "ODD")};
     assert.deepEqual(stale(m), []); move("far", [[3, 25], [6.1, 25]]); assert.deepEqual(stale(m), ["top"]);
     breaks = true; move("odd", [[33, 9], [36, 9]]); assert.deepEqual(stale(m), ["top", "low"]);
@@ -580,7 +581,7 @@ async function pooledStamp() {
   try {
     globalThis.WaffleWorkerPool = {get: () => pool, find: () => pool};
     globalThis.WaffleNavHost = {doc: () => c.doc, project: () => c.project, defs: () => c.defs, revision: () => revision, info() {}, on() {}, onEdit() {}, edit(fn) { fn(); revision++; J.record(c.project); }, derive(fn) { this.edit(fn); }};
-    PP.live.attach(globalThis.WaffleNavHost);
+    WaffleFollowHost.attach(globalThis.WaffleNavHost); PP.live.attach(globalThis.WaffleNavHost);
     const {doc, defs, project} = c, edit = fn => globalThis.WaffleNavHost.edit(fn);
     const current = (b, when) => { assert.deepEqual(stale(b), [], when); assert.equal(stamped(b), true, when + ": the board's stamp says what the pours' say"); };
     await PP.repour(doc, defs, {project}, edit, () => {});

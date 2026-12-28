@@ -13,7 +13,7 @@ new Function(source)();
 for (const file of [...WaffleTranslatorWorkerModules["polygon-pour"], "viastack.js", "rooms.js", "dfa.js", "project-session.js", "undo-store.js", "finding-table.js", "live-pour-client.js", "diagnostics.js",
   "zip.js", "fab-outputs.js"])
   require(appFileFrom(app,file));
-const page = require("../support/follow.cjs").page({runs: true});
+const {page: drive, listeners: hearing} = require("../support/follow.cjs"), page = drive({runs: true});
 
 // POUR_SOLVERS=1 (tests/workers/live-pour-solvers.cjs): the refill worker gets nested workers, so it
 // hands its solves to solve workers as it does in a browser (live-pour-worker.js solverPool,
@@ -126,13 +126,14 @@ board.items.push(P.make(rect(1,1,39,29), {id:"bottom",net:"GND",layer:"Bottom"})
 WaffleSignals.attach(project);
 P.apply(board, defs, {project,reuse:false});
 
-let activeDoc = board;
+let activeDoc = board, hand = null;
 let revision = 0, commits = 0, messages = [], previous = [], future = [], firstAcceptedCopper;
 const emit = source => {revision++;for (const fn of listeners) fn({source});};
-const listeners = new Set(), viewers = new Set();
+const listeners = new Set(), viewers = new Set(), drops = new Set();
 const host = {
   project:() => project, doc:() => activeDoc, defs:() => defs, revision:() => revision,
-  on(name, fn) {({change:listeners,document:viewers})[name]?.add(fn);}, onEdit(f, o) { return this.on("change", f, o); },
+  on(name, fn) {({change:listeners,document:viewers,"move-end":drops})[name]?.add(fn);}, onEdit(f, o) { return this.on("change", f, o); },
+  drag:() => hand,
   show(doc) {activeDoc = doc;for (const fn of viewers) fn();},
   info(message) {messages.push(message);},
   edit(fn) {
@@ -215,7 +216,7 @@ async function settle(label, fabrication) {
 
 async function main() {
   const recording = WaffleDiagnostics.startPerformance();
-  P.live.setMode("live");P.live.attach(host);
+  P.live.setMode("live");WaffleFollowHost.attach(host); P.live.attach(host);
   assert.equal(workers,0,"Attaching does not start the worker");
   move(6);
   await settle("first worker fill");
@@ -368,6 +369,26 @@ async function main() {
     await settle("after a Repour All that stored nothing", true);
   }
 
+  // Copper that comes during a drag waits for its end. The drag was cancelled, so it is stored as it came: nothing is
+  // solved again.
+  {
+    const asked = requests, before = commits;
+    holdResult = true;
+    move(12);
+    await until(() => held, "the edit's live refill has its reply held back");
+    hand = {before:"snapshot"};
+    holdResult = false;
+    held(); held = null;
+    await wait(30);
+    assert.equal(commits, before, "nothing is stored under a drag");
+    assert.ok(P.live.pendingSave(board), "and a Save waits for it");
+    hand = null;
+    for (const fn of drops) fn();
+    await until(() => commits > before, "the copper is stored when the drag ends");
+    assert.equal(requests, asked + 1, "one request for the edit");
+    await settle("a drag cancelled during the refill");
+  }
+
   // An edit told while a sheet is already in view and the board still has its tile sessions, as adding a
   // sheet from the board does: the tile pass has no board to run on, and the board's next edit is poured.
   await P.tiles.rebuild();
@@ -418,6 +439,7 @@ async function main() {
   assert.equal(P.tiles.previewing,false,"a settled board announces no preview");
   {
     const holds = () => WaffleFollow.stats().holds;
+    holdResult = true; // (the exact copper, which drops the patch, comes after it)
     move(11.2);
     assert.equal(page.jobs.get("live-pour-tiles")?.rank,"derive","the edit stages its tile preview");
     assert.equal(P.tiles.previewing,true,"a staged tile preview is announced");
@@ -426,6 +448,9 @@ async function main() {
     assert.equal(P.tiles.previewing,true,"and stays announced while it holds them");
     await until(() => !holds().length && P.displayPours(board).some(r => r.patch), "the patch paints and lets the checks go");
     assert.equal(P.tiles.previewing,false,"a preview that ran and painted is over");
+    await until(() => held, "the exact copper follows");
+    holdResult = false;
+    held(); held = null;
     await settle("staged preview");
     move(11.3);
     assert.equal(P.tiles.previewing,true,"the next edit stages a preview again");
@@ -843,10 +868,10 @@ async function dormantScope() {
     assert.equal(session.ownerReady(sheet.id),false,"opening the PCB leaves the sibling dormant");
     assert.equal(session.ownerReady(unrelated.id),false,"opening the PCB leaves unrelated boards dormant");
     const liveProject=session.project,d=session.loadedDocument(pcb.id), map=new Map(liveProject.library.map(row=>[row.id,row]));
-    const fns=new Map();let rev=0, derived=0;
+    const fns=hearing();let rev=0, derived=0;
     const H={project:()=>liveProject,doc:()=>d,defs:()=>map,revision:()=>rev,folderProject:()=>session,
-      on:(name,fn)=>fns.set(name,fn),onEdit(f, o) { return this.on("change", f, o); },derive(fn){fn();J.record(liveProject);rev++;derived++;}};
-    P.live.setMode("live");P.live.attach(H);
+      on:fns.on,onEdit(f, o) { return this.on("change", f, o); },derive(fn){fn();J.record(liveProject);rev++;derived++;}};
+    P.live.setMode("live");WaffleFollowHost.attach(H); P.live.attach(H);
     U.mark(liveProject);
     d.items[0].points[0][1]+=1;d.items[0].points[1][1]+=1;J.record(liveProject);rev++;fns.get("change")({});
     const beforeRequests=requests, oldCopper=d.pcbDrawing.pours;
@@ -897,13 +922,13 @@ async function interruptedRefill(mode) {
     add("tail","CONTROL",2,43.3,4,69,33),add("independent","ISOLATED",3,75,4,89,33)];
   WaffleSignals.attach(project);
   P.apply(doc,defs,{project,reuse:false});
-  const retained = doc.pcbDrawing.pours, listeners = new Map();
+  const retained = doc.pcbDrawing.pours, told = hearing();
   const outline = () => doc.items.find(i => i.id === "early");
   let rev = 0;
-  const change = source => {J.record(project);rev++;listeners.get("change")?.({source});};
+  const change = source => {J.record(project);rev++;told.get("change")?.({source});};
   const H = {
     project:() => project, doc:() => doc, defs:() => defs, revision:() => rev,
-    on:(event,fn) => listeners.set(event,fn),
+    on:told.on,
     onEdit(f, o) { return this.on("change", f, o); },
     derive(fn, options) {
       fn();
@@ -913,13 +938,14 @@ async function interruptedRefill(mode) {
     }
   };
   const previousPower = G.WafflePower;
-  let visible = true, onVisibility;
+  let visible = true;
+  const power = hearing();
   if (mode === "occluded") G.WafflePower = {
-    visible:() => visible, onChange(fn) { onVisibility = fn; return () => { onVisibility = null; }; }
+    visible:() => visible, efficient:() => false, onChange(fn) { return power.on("change", fn); }
   };
   U.mark(project);
   P.live.setMode("live");
-  P.live.attach(H);
+  WaffleFollowHost.attach(H); P.live.attach(H);
   P.live.useWorker(true);
   const setTimeoutOriginal = globalThis.setTimeout;
   const recording = WaffleDiagnostics.startPerformance();
@@ -940,7 +966,7 @@ async function interruptedRefill(mode) {
       assert.ok(fireTimeout,"the real client installed its watchdog");
       fireTimeout();
     } else if (mode === "manual") P.live.setMode("manual");
-    else {visible = false;onVisibility({visible});}
+    else {visible = false;power.get("change")({visible});}
     await save;
     const rows = WaffleDiagnostics.performanceSnapshot().rows;
     const counts = rows.find(row => row.component === "pours" && row.operation === "request").counts;
@@ -976,7 +1002,7 @@ async function interruptedRefill(mode) {
       assert.equal(out.state,"current");
     } else {
       if (mode === "manual") P.live.setMode("live");
-      else {visible = true;onVisibility({visible});}
+      else {visible = true;power.get("change")({visible});}
       await until(() => !P.live.busy && !P.stale(doc,defs,{project}).length,"resuming live refill settles the saved revision");
       assert.equal(outline().reliefAirGap,.85,"resume takes no authored edit");
     }
@@ -1018,18 +1044,19 @@ async function rejectedResult() {
 // letters a leading backslash as the editor's preference has it.
 async function copperText() {
   P.live.reset();U.reset();
-  const project = Waffle.project("Text on copper"), doc = project.documents.find(d => d.kind === "pcb"), defs = new Map(), listeners = new Map();
+  const project = Waffle.project("Text on copper"), doc = project.documents.find(d => d.kind === "pcb"), defs = new Map(), told = hearing();
   const find = id => doc.items.find(i => i.id === id), text = (id, y, text) => ({id, kind:"label", layer:"Top", x:4, y, angle:0, size:2, text});
   doc.outline = rect(0,0,60,40);
   doc.items = [P.make(rect(1,1,59,39),{id:"pour",net:"GND",layer:"Top",clearance:.3}), text("shows",8,"=C1.Value"), text("bar",16,"\\RESET"),
     {id:"cap",kind:"part",def:"none",ref:"C1",value:"1u",x:50,y:30,angle:0,layer:"Top",pinNets:{}}, {id:"via",kind:"via",layer:"Multi",net:"GND",x:30,y:30,diameter:.8,drill:.4}];
   WaffleSignals.attach(project);P.apply(doc,defs,{project,reuse:false});
   let rev = 0, fills = 0;
-  const change = source => {J.record(project);rev++;listeners.get("change")?.({source});};
+  const change = source => {J.record(project);rev++;told.get("change")?.({source});};
   const before = requests, single = WaffleSchAppearance.singleNegation();
   U.mark(project);P.live.setMode("live");
-  P.live.attach({project:() => project, doc:() => doc, defs:() => defs, revision:() => rev, on:(event,fn) => listeners.set(event,fn),
-    onEdit(f, o) {return this.on("change",f,o);}, derive(fn) {fn();fills++;change("pours");}});
+  const H = {project:() => project, doc:() => doc, defs:() => defs, revision:() => rev, on:told.on,
+    onEdit(f, o) {return this.on("change",f,o);}, derive(fn) {fn();fills++;change("pours");}};
+  WaffleFollowHost.attach(H); P.live.attach(H);
   try {
     for (const [what, edit] of [["a value another part's text shows", () => {find("cap").value = "4.7u/25V";}], ["the text's own size", () => {find("shows").size = 2.5;}],
       ["no single backslash negation", () => {WaffleSchAppearance.singleNegation(false,true);find("bar").x += .5;}]]) {
@@ -1043,7 +1070,7 @@ async function copperText() {
       assert.deepEqual(doc.pcbDrawing.pourSignatures,P.polygonSignatures(doc,defs,{project}),what + ": which the editor signs as the worker did");
     }
     assert.ok(requests > before,"the refill worker filled it");
-  } finally {WaffleSchAppearance.singleNegation(single,true);}
+  } finally {WaffleSchAppearance.singleNegation(single,true);P.live.reset();}
 }
 
 async function drcCopperDelta() {
@@ -1104,8 +1131,8 @@ async function drcCopperDelta() {
   const drcClient = WaffleLivePourClient.create(() => drcPort);
   try {
     assert.equal(WaffleLayers.signed.standsFor(key5), undefined, "not yet settled on the page");
-    const v5 = U.documentVersions(board5,root,true);
-    await drcClient.check(board5,map5,root,U,() => true,{operation:"batch",version:v5,outer:v5.outer,preferences:{},checkPours:true});
+    const v5 = J.documentVersions(board5,root,true);
+    await drcClient.check(board5,map5,root,J,() => true,{operation:"batch",version:v5,outer:v5.outer,preferences:{},checkPours:true});
     assert.ok(WaffleLayers.signed.standsFor(key5)?.startsWith("6:"), "the DRC worker returned what it settled");
   } finally {drcClient.close();}
 }
@@ -1129,7 +1156,7 @@ async function tileCap() {
   const F = WaffleFollow;
   G.WaffleFollow = {...F, stage(rank, key, ...rest) {if (key === "live-pour-tiles") staged++;return F.stage(rank, key, ...rest);}};
   try {
-    P.tiles.enable(true);P.live.setMode("live");P.live.attach(H);
+    P.tiles.enable(true);P.live.setMode("live");WaffleFollowHost.attach(H); P.live.attach(H);
     U.mark(root);
     await cap.run({host:H,defs:map,options:{project:root},settled:() => !P.live.busy && !P.tiles.busy,tileWorkers:() => tileWorkers,staged:() => staged,
       holdTiles() {heldTiles = [];return () => {const list = heldTiles;heldTiles = null;for (const send of list) send();};}});
@@ -1183,7 +1210,7 @@ async function basisOfOtherCopper(how) {
     assert.deepEqual(stale(), [], label);
   };
   U.mark(root);
-  P.live.setMode("live");P.live.useWorker(how !== "page");P.live.attach(H);
+  P.live.setMode("live");P.live.useWorker(how !== "page");WaffleFollowHost.attach(H); P.live.attach(H);
   try {
     H.edit(() => {sig.x = x + 1;});
     await quiet("moved away", 1);
@@ -1238,7 +1265,7 @@ async function earlierCopper(how) {
   const known = () => doc.items.filter(row => row.copperBasis).every(({copperBasis: b}) => WaffleLayers.signed.standsFor(b.inputs + "|" + b.contours));
   try {
     J.record(root);
-    P.live.setMode("live");P.live.useWorker(how === "worker");P.live.attach(H);P.live.schedule();
+    P.live.setMode("live");P.live.useWorker(how === "worker");WaffleFollowHost.attach(H);P.live.attach(H);P.live.schedule();
     await until(() => known() && !P.live.busy, "the copper is judged");
     assert.equal(doc.pcbDrawing.pours, copper, "the copper there is stays");
     assert.deepEqual(E.inputs(doc), ["5:","5:"], "and so do the rows");
@@ -1308,7 +1335,7 @@ async function speculatePassing() {
 async function failedRefillRecovery() {
   P.live.reset(); U.reset();
   const project = Waffle.project("Failed refill"), doc = project.documents.find(d => d.kind === "pcb");
-  const defs = new Map(project.library.map(d => [d.id, d])), listeners = new Map();
+  const defs = new Map(project.library.map(d => [d.id, d])), told = hearing();
   const via = {id:"v1", kind:"via", layer:"Multi", net:"SIG", x:10, y:10, diameter:.8, drill:.4};
   const anchor = {id:"v0", kind:"via", layer:"Multi", net:"GND", x:30, y:20, diameter:.8, drill:.4};
   const pour = P.make(rect(1,1,39,29), {id:"p1", net:"GND", layer:"Top", clearance:.3});
@@ -1316,16 +1343,16 @@ async function failedRefillRecovery() {
   doc.items = [anchor, via, pour];
   WaffleSignals.attach(project); P.apply(doc, defs, {project, reuse:false});
   let rev = 0;
-  const change = source => { J.record(project); rev++; for (const fn of listeners.get("change") || []) fn({source}); };
+  const change = source => { J.record(project); rev++; told.get("change")?.({source}); };
   const H = {
     project: () => project, doc: () => doc, defs: () => defs, revision: () => rev, drag: () => null,
-    info() {}, on(event, fn) { if (!listeners.has(event)) listeners.set(event, new Set()); listeners.get(event).add(fn); return () => listeners.get(event).delete(fn); },
+    info() {}, on: told.on,
     onEdit(f, o) { return this.on("change", f, o); },
     derive(fn) { fn(); change("pours"); }
   };
   const savedLazy = G.WaffleLazy;
   G.WaffleLazy = {...savedLazy, need: async name => { if (name === "WaffleFaultNotice") return {show() {}}; return savedLazy?.need?.(name); }};
-  U.mark(project); P.live.setMode("live"); P.live.attach(H); P.live.useWorker(true);
+  U.mark(project); P.live.setMode("live"); WaffleFollowHost.attach(H); P.live.attach(H); P.live.useWorker(true);
   try {
     // 1. Two crashes on the same edit -> service-failed; Try Again refills without another edit.
     crashCount = 2;

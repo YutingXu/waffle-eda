@@ -522,7 +522,7 @@
       // What is read from disk into the project shown (run), and all of it that comes together, as an outside change.
       outside(run){
         const {resume}=clearForEdit(undefined,{derived:true,disk:true});
-        try{return run();}finally{if(resume){refreshDefs();refresh();resume();}}
+        try{return run();}finally{if(resume){refreshDefs();refresh();resume();navEmit("reread");}}
       },
       // Disk edits invalidate the same pending commands and release checks as local edits.
       updated(detail){if(detail?.purpose==="disk")advanceRevision();followLive();refreshDefs();refresh();
@@ -530,6 +530,7 @@
         if(schematic)WaffleHierarchy.invalidatePublished(project);
         // A board reloaded from disk can change the ECO without an editor edit or navigation.
         if(schematic||detail?.kind==="pcb"&&detail.purpose==="disk")navEmit("folder-owner",detail);
+        navEmit("reread");
       },explorer:renderExplorer,
       // fromSave: the project just saved, reopened from its folder; its editor tabs stay (doc-views.js).
       adopt(session,close,{fromSave=false,nativeHost=false}={}){
@@ -684,7 +685,8 @@
   // be stale". An edit's detail is {source,touched}. SHOWN marks one that edits nothing in this window: a project
   // shown (a workspace tab, an open, a window's refresh from its owner) or put back as it was (a refused edit, a
   // branch that was not there); a module that works only after edits subscribes with onEdit and never sees it.
-  function announceChange(detail){apart(followLive);globalThis.WaffleExtensions?.notify("documentChanged");navEmit("change",detail);}
+  // "reread": what is shown is read anew with no edit (SHOWN, a file read from disk, a module that loaded).
+  function announceChange(detail){apart(followLive);globalThis.WaffleExtensions?.notify("documentChanged");navEmit("change",detail);if(detail?.shown)navEmit("reread");}
   // Keep JSON snapshots until the lazy undo store can lift them into shared history.
   let UNDO=globalThis.WaffleUndoStore;const journal=()=>UNDO&&globalThis.WaffleJournal;
   // Back to a state (way: the store's rollback, or reject for an edit that was refused), the project and what is in it
@@ -2403,7 +2405,7 @@
       if(!target)return false;
       const commitSave=()=>fileSession===session&&project===owner&&docById(documentId)===target&&saveCommitted(o,pending,documentId);
       const copper=globalThis.WafflePolygonPour?.live?.pendingSave?.(whole||o.only?undefined:target,o.only);
-      if(copper){info("Updating copper pours…");return copper.then(commitSave,fail);}
+      if(copper)return WaffleLazy.need("WafflePolygonPourUI").then(ui=>ui.finishPours(copper)).then(commitSave,e=>fail(e.cancelled?Error("Save cancelled."):e));
       return commitSave();
     });
     return commit?commit.then(ok=>ok&&write(),fail):write();
@@ -4157,7 +4159,7 @@
     restoreImportSession:input=>fileUI().then(ui=>ui.restoreImported(input,navHost)),
     showImportReport(result,ids,names,options){const s=fileSession;return WaffleLazy.need("WaffleImportReports").then(r=>s===fileSession&&r.show(r.remember(s,result,ids,names,options)));},
     isDirty,markUnsaved(){starter=false;autosaveAsked=true;dirtyState(true);viewsLater();},openFiles:importFiles,openFilePicker,finishedOpening,saveProject:save,
-    moduleLoaded(name){const lazy=!!name;refreshDefs(!lazy);refresh(lazy,!lazy||name==="WaffleMultichannel");},
+    moduleLoaded(name){const lazy=!!name;refreshDefs(!lazy);refresh(lazy,!lazy||name==="WaffleMultichannel");navEmit("reread");},
     async openProject(p,o={}){
       if(workspaceProjects.length===1&&starter&&!o.forceNewSlot)return navHost.replaceProject(p,{force:true,...o});
       const t=o.leave||leave({reason:"activate",settled:true});

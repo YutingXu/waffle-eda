@@ -7,6 +7,7 @@ const assert = require("node:assert/strict");
 const path = require("node:path"), app = path.join(__dirname, "../../app");
 const {appFile, appFileFrom} = require("../support/app-source-paths.cjs");
 globalThis.performance ??= {now: () => Date.now()};
+require("../support/follow.cjs").page({runs: true});
 require("../support/native-cad.cjs");
 require(path.join(app, "translator-worker-modules.js"));
 for (const name of WaffleTranslatorWorkerModules["polygon-pour"]) require(appFileFrom(app, name));
@@ -375,7 +376,7 @@ async function main() {
       J.touch(p, [{doc: d, items: [item]}]); U.checkpoint([], [], before, "Edit"); J.sync(p); revision++;
     };
     const stale = () => P.inspectCopper(d, defs, options).stale;
-    U.reset(); U.mark(p); P.live.setMode("manual"); P.live.attach(host); globalThis.WaffleNavHost = host;
+    U.reset(); U.mark(p); P.live.setMode("manual"); WaffleFollowHost.attach(host); P.live.attach(host); globalThis.WaffleNavHost = host;
     try {
       const own = d.items.find(i => i.id === "a").width;
       width("a", own + .1); assert.deepEqual(stale(), ["pour"]);

@@ -2512,21 +2512,36 @@ globalThis.WaffleFabOutputs = (() => {
       if (model && model.pours !== "pending") return Promise.resolve(model);
       if (settling) return settling.promise;
       const P = globalThis.WafflePolygonPour, ac = new AbortController(), board = doc;
+      let last = {done: 0, total: 0}, follow = null;
       say("Filling copper pours before making outputs…");
-      const progress = p => { if (settling?.ac === ac && p.total) say("Filling copper pours: " + p.done + " of " + p.total + "…"); };
+      const progress = p => {
+        if (settling?.ac !== ac || !p.total) return;
+        last = p;
+        if (follow) follow(p); else say("Filling copper pours: " + p.done + " of " + p.total + "…");
+      };
       const promise = (P?.settle ? P.settle(board, new Map(ctx.project.library.map(x => [x.id, x])), {project: ctx.project, signal: ac.signal, onProgress: progress}) : Promise.resolve())
         .then(async () => {
           if (ac.signal.aborted) throw Object.assign(Error("Cancelled."), {name: "AbortError"});
-          settling = null;
-          if (board !== doc) return ready();
+          if (board !== doc) { if (settling?.ac === ac) settling = null; return ready(); }
           say("");
           // Whatever is still out of date (a pour Repour All left, another board) is filled on a copy.
           await load(true);
+          if (settling?.ac === ac) settling = null;
           if (!model) throw Error(message || "The outputs could not be analysed.");
           return model;
         }, e => { if (settling?.ac === ac) { settling = null; if (!ac.signal.aborted) say(e?.name === "AbortError" ? "" : e.message); } throw e; });
-      settling = {ac, promise, abort: () => ac.abort()};
+      settling = {ac, promise, abort: () => ac.abort(), subscribe(fn) { follow = fn; fn(last); }};
       return promise;
+    }
+    // An export that waits for the copper shows its progress in the footer, with Cancel, which ends the export and the fill.
+    async function filled() {
+      const done = ready(), fill = settling;
+      if (!fill) return done;
+      const line = K.statusLine(message || stats), active = d.ownerDocument?.activeElement;
+      let stopped = false;
+      d.update({status: line});
+      K.jobProgress(line, {done, subscribe: fill.subscribe, cancel() { stopped = true; fill.abort(); }}, () => "Filling copper pours", active && d.contains(active) ? active : null);
+      try { return await done; } catch (e) { throw stopped ? Error("Export cancelled.") : e; }
     }
     function remember() { const {date, ...rest} = options; void date; boardOptions.set(doc.id, rest); }
     function render() {
@@ -2674,7 +2689,7 @@ globalThis.WaffleFabOutputs = (() => {
           checkDownload(selected);
         }
         if (!model) throw Error(message || "The outputs could not be analysed.");
-        await ready();
+        await filled();
         const source = modelVersion, check = () => checkDownload(selected, source);
         check();
         say("Generating…");

@@ -12,6 +12,7 @@
 //   - the real undo store (app/kernel/transactions/undo-store.js) through edits, undo and redo.
 // Run: scripts/test-jsc.sh repour-incremental   (ATRIUM_ENGINE=wasm|js picks the core) or node.
 const assert=require("node:assert/strict");
+require("../support/follow.cjs").page({runs: true});
 for(const m of ["model","parts","spatial","pcb-appearance","pcb-pours","board-shape","rules","polygon-pour","undo-store"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
 try{require("../../app/engine-core.js");}catch{/* JS core */}
 if(!globalThis.performance)globalThis.performance={now:()=>Date.now()};
@@ -202,12 +203,12 @@ async function main(){
     let reads=0;
     const points=[[.2,.5],[1,.5]];
     filled.items.push({id:"track",kind:"track",layer:"Top",net:"OTHER",width:.2,get points(){reads++;return points;}});
-    const previous={documents:[filled,tab]},next={documents:[empty]},events=new Map();
+    const previous={documents:[filled,tab]},next={documents:[empty]},events=require("../support/follow.cjs").listeners();
     let project=previous,current=filled;
     PP.apply(filled,defs,{project,reuse:false});
     reads=0;
-    PP.live.attach({project:()=>project,doc:()=>current,defs:()=>defs,revision:()=>4,derive(){},invalidate(){},
-      on(name,fn){events.set(name,fn);}});
+    const host={project:()=>project,doc:()=>current,defs:()=>defs,revision:()=>4,derive(){},invalidate(){},on:events.on};
+    WaffleFollowHost.attach(host); PP.live.attach(host);
     PP.live.setMode("manual");
     assert.equal(PP.state(filled,defs),"source");
     const firstReads=reads;

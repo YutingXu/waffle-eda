@@ -497,7 +497,7 @@ async function testPourWorkerRescope() {
 
   try {
     P.live.setMode("live");
-    P.live.attach(host);
+    WaffleFollowHost.attach(host); P.live.attach(host);
 
     // Warm-up move triggers first snapshot + refill (rescope path on pure move once warmed).
     const trk = board.items.find(i => i.id === "trk-sig");

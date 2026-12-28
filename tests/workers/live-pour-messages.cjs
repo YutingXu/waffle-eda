@@ -80,7 +80,7 @@ async function fill(label) {
 }
 
 require("../support/async-suite.cjs")(async () => {
-  P.live.setMode("live"); P.live.attach(host); P.live.useWorker(true);
+  P.live.setMode("live"); WaffleFollowHost.attach(host); P.live.attach(host); P.live.useWorker(true);
   host.edit(() => { board.items.find(i => i.id === "v1").x += .01; });
   await fill("first fill");
   // The board's copper reaches the mirror as runs (bytes) with each region's fields: no region's text

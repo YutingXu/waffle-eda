@@ -224,7 +224,6 @@ const ALLOW = {
   "packages/calculations/calculation-sheet.js|identity|commit": "every caller asks just before commit(): Insert and Apply value through WaffleCalculationActions.target(), which refuses an answer computed at another revision, and the calculation editor's save through check(), which compares host.revision() with the revision it opened at",
   "packages/editor-tools/drop-editor.js|wait|prepareModel": "the edit runs inside editPlan, after the drop receiver's commit() re-checks live(): the project, document and revision the drop started on",
   "packages/editor-tools/drop-editor.js|wait|import-table": "the edit runs inside editPlan, after the drop receiver's commit() re-checks live(): the project, document and revision the drop started on",
-  "packages/pcb-pours/polygon-pour.js|wait|settle": "the edit is the callback repour() applies with: it takes its own document capture when called, and its worker path applies only while still() (that capture and the revision) holds; settle reads the board in front again after every wait",
   "shell/workbench/workspace-tools.js|identity|applyOps": "applyOps' one caller (macros-ui.js run) checks its WaffleProjectSession capture, with the revision, in the same task just before",
 };
 const found = new Map(), all = new Map(), allowed = new Set();

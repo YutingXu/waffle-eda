@@ -177,7 +177,7 @@ async function session(name, project, steps) {
   const shift = i => { const d = r() < .5 ? .25 : r() / 3; if (i.points) i.points = i.points.map(([x, y]) => [x + d, y - d]); else { i.x += d; i.y -= d; } };
   const live = () => board.items.filter(i => i.kind === "polygon" && !i.cutout && !i.shelved), size = p => { const [a, b, c, d] = A.bounds(p.points); return (c - a) * (d - b); };
   const copper = ["track", "via", "pad", "part"], nets = [...new Set(board.items.map(i => i.net).filter(Boolean)), "NEW"];
-  const prefer = (on = !WaffleSchAppearance.singleNegation()) => WafflePrefs.set("schematic.singleNegation", on), landed = async () => { const {live} = P._internal.keptState(); assert.ok(live.timer || live.running, name + ": a refill is asked for"); while (live.timer || live.running) await new Promise(setImmediate); };
+  const prefer = (on = !WaffleSchAppearance.singleNegation()) => WafflePrefs.set("schematic.singleNegation", on), landed = async () => { assert.ok(P.live.busy, name + ": a refill is asked for"); while (P.live.busy) await new Promise(setImmediate); };
   const row = id => board.items.find(i => i.id === id), far = project.documents.find(d => d.id === "far")?.items[0];
   const edits = {
     // What an object's text shows, and the net its copper has, without an edit of that object ("lettered").
@@ -221,7 +221,7 @@ async function session(name, project, steps) {
     replace: () => host.edit(() => { board.items = structuredClone(board.items); project.library = [...project.library]; })
   };
   sent = []; answers = [];
-  P.live.setMode("live"); P.live.attach(host); P.live.useWorker(true);
+  P.live.setMode("live"); WaffleFollowHost.attach(host); P.live.attach(host); P.live.useWorker(true);
   const names = Object.keys(edits), told = [], anchor = board.items.find(i => i.ref === "U1");
   // The copper and the signatures are those of a full repour of the board as it is.
   const repoured = change => {
