@@ -1404,8 +1404,11 @@ globalThis.WaffleFolderProject = (() => {
     // revisions with work of this window (revision-store.js ownWork).
     async function draftSnapshot(changes,capture,existing) {
       await writeQueue;
-      const snapshot = changes.length ? await throughRestart(() => worker.run("draftOwners",{changes:changes.map(whole).map(row=>row.put ? captureChange(row) : row),attachments:capture.attachments,omit:omitted(changes),
-        bases:changes.map(row => row.baseHash).filter(hash => existing.includes("base/" + hash + "/0"))})) :
+      const snapshot = changes.length ? await throughRestart(async () => {
+        if (o.afterMove) await o.afterMove();
+        return worker.run("draftOwners",{changes:changes.map(whole).map(row=>row.put ? captureChange(row) : row),attachments:capture.attachments,omit:omitted(changes),
+          bases:changes.map(row => row.baseHash).filter(hash => existing.includes("base/" + hash + "/0"))});
+      }) :
         {rows:[],held:[],bases:[]};
       const assets = snapshot.bases.flatMap(({sha256,bytes}) => Array.from({length:Math.ceil(bytes.length / BASE_PART)},(_,i) =>
         ({key:"base/" + sha256 + "/" + i,bytes:bytes.subarray(i * BASE_PART,(i + 1) * BASE_PART)}))), previous = new Set(existing);
@@ -2931,7 +2934,7 @@ globalThis.WaffleFolderProject = (() => {
       const service = globalThis.WaffleFolderDrafts;
       if (!readOnly && service && folder.draftScope) {
         drafts = service.bind({scope:folder.draftScope,projectId:project.id,name:() => project.name,cursor:draftCursor,snapshot:draftSnapshot,
-          classify:classifyDraft,restore:restoreDraft,store:o.draftStore,diagnose:message => notify("diagnostic",{message})});
+          classify:classifyDraft,restore:restoreDraft,store:o.draftStore,atRest:o.afterMove,diagnose:message => notify("diagnostic",{message})});
       } else if (!readOnly && service && !folder.draftScope) {
         let warned = false;
         api.on(event => { if (event === "dirty" && api.dirty && !warned) { warned=true; notify("diagnostic",{message:"This host cannot keep private drafts of this folder. Save to preserve your changes."}); } });
