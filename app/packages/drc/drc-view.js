@@ -1383,6 +1383,26 @@ globalThis.WaffleDRCView = (() => {
     dragState = null;
     if (!current(ds.doc) && stateFor(ds.doc).pendingAt !== cur) pending(ds.doc);
   }
+  const isRichText = t => !!t && ((t.font && t.font !== "stroke") || !!t.inverted);
+  function hasRichCopperText(board, defs) {
+    const onCopper = l => R()?.kit?.copperIndex?.(l) != null, T = globalThis.WafflePCBText;
+    for (const i of board?.items || []) {
+      if (i?.kind === "label" || i?.kind === "text") { if (isRichText(i) && onCopper(i.layer)) return true; }
+      else if (i?.kind === "part") {
+        if (T?.placedTexts) { for (const p of T.placedTexts(i, board, defs, onCopper)) if (isRichText(p.source)) return true; }
+        else if ((globalThis.Waffle?.placedFootprint?.(defs, i, board)?.shapes || []).some(s => s.kind === "text" && isRichText(s) && onCopper(s.layer))) return true;
+      }
+    }
+    return false;
+  }
+  let richTextLoad = null;
+  function ensureRichTextForPreview(board, defs, refresh) {
+    const L = globalThis.WaffleLazy;
+    if (globalThis.WafflePCBTextRich || !L?.need || !hasRichCopperText(board, defs)) return true;
+    const still = WaffleProjectSession.capture(host, {document: true});
+    richTextLoad ??= L.need("WafflePCBTextRich").then(() => { richTextLoad = null; if (enabled && still()) refresh(); }, e => { richTextLoad = null; host?.info?.(e?.message || String(e)); });
+    return false;
+  }
   function previewDrag(opts = {}) {
     if (!enabled || !host) return null;
     const board = opts.doc || dragState?.doc || host.doc(), d = opts.drag || dragState?.drag || host.drag?.();
@@ -1391,8 +1411,15 @@ globalThis.WaffleDRCView = (() => {
       rulesLoad ??= globalThis.WaffleLazy?.need?.("WaffleRules").then(() => { rulesLoad = null; if (dragState) previewDrag(); }, () => { rulesLoad = null; });
       return null;
     }
+    const defs = opts.defs || host.defs();
+    if (!ensureRichTextForPreview(board, defs, () => {
+      if (dragState?.doc !== board) return;
+      dragState.oldBoxes?.clear();
+      stateFor(board).previewCache = null;
+      previewDrag();
+    })) return null;
     if (dragState?.doc === board && dragState.drag === d) syncDragItems(dragState, d, board);
-    const defs = opts.defs || host.defs(), project = host.project(), state = stateFor(board), key = stamp(board);
+    const project = host.project(), state = stateFor(board), key = stamp(board);
     // The board as a drop here would leave it, while that is known.
     const next = opts.items ? null : globalThis.WaffleBoardEdit?.afterDrop(d, board, project, defs, O().PREVIEW_MAX_ITEMS);
     const rules = opts.rules || rulesOf(board, project), items = opts.items || next?.rows || dragItems(d, board, host?.selection?.());
@@ -1573,6 +1600,7 @@ globalThis.WaffleDRCView = (() => {
     const doc = host.doc?.();
     if (!canPreview(doc)) return;
     const defs = host.defs?.(), project = host.project?.();
+    if (!ensureRichTextForPreview(doc, defs, () => { if (host?.drag?.()) onDragPause(event); })) return;
     // What a drop here would leave different on the board, or null when that is not known.
     const next = globalThis.WaffleBoardEdit?.afterDrop(host.drag?.(), doc, project, defs, O().PREVIEW_MAX_ITEMS);
     if (!next) return;
