@@ -312,7 +312,7 @@ globalThis.WaffleWaivers = (() => {
     const geometry = {};
     for (const ob of objects) { const d = docOf(project, ob.doc), now = d ? signatures(d, ob.id) : []; if (now.length) geometry[ob.id] = now[0]; }
     const meaning = meaningOf(v);
-    const old = s.list.find(w => validProject(w) && w.key === v.key && (!meaning || w.meaning === meaning));
+    const old = s.list.find(w => validProject(w) && w.key === v.key && (!isAssembly || !meaning || w.meaning === meaning));
     if (old) {
       old.note = note; old.geometry = geometry; old.holds = holds;
       if (places) old.places = places;

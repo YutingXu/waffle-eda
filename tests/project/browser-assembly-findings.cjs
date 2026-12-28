@@ -206,6 +206,27 @@ require("../support/async-suite.cjs")(async () => {
     await page.locator('[data-dock-tab="messages"]').click();
     console.log("PASS 6. inspect waived unified finding -> Remove Waiver -> Undo round-trip");
 
+    // Re-waive the SAME published finding object (no republish) with a new note -> Messages rowCache.waived invalidates on report.stamp
+    const rewaiveText = await page.evaluate(async () => {
+      const h = WaffleNavHost, p = h.project();
+      const v = WaffleChecks.problemReport(p).active.find(x => x.check === "assembly.boards-close");
+      const w1 = WaffleWaivers.waive(p, v, {note: "FIRST NOTE"});
+      WaffleMessages.open(h.messageContext(), {view: "problems", waived: true});
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const first = [...document.querySelectorAll(".msg-panel tbody tr")].map(tr => tr.textContent).find(t => t.includes("0.40 mm apart")) || "";
+      WaffleWaivers.remove(p, w1.id);
+      WaffleWaivers.waive(p, v, {note: "SECOND NOTE"});
+      WaffleMessages.open(h.messageContext(), {view: "problems", waived: true});
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const second = [...document.querySelectorAll(".msg-panel tbody tr")].map(tr => tr.textContent).find(t => t.includes("0.40 mm apart")) || "";
+      WaffleWaivers.remove(p, WaffleWaivers.records(p).filter(r => r.note === "SECOND NOTE").map(r => r.id));
+      return {first, second};
+    });
+    assert.match(rewaiveText.first, /FIRST NOTE/);
+    assert.match(rewaiveText.second, /SECOND NOTE/, "Messages rowCache.waived invalidates on report.stamp after re-waive");
+    assert.ok(!rewaiveText.second.includes("FIRST NOTE"), "stale FIRST NOTE is no longer shown");
+    console.log("PASS 6b. Messages rowCache.waived refreshes note on re-waive without republishing");
+
     // ------------------------------------------------------------------ 5. Unassessed diagnostic banner vs healthy hints-only green "0 problems"
     const diagState = await page.evaluate(async () => {
       const h = WaffleNavHost;

@@ -2544,7 +2544,7 @@ globalThis.Waffle = (() => {
     // field may take there (an enum value, a frame shape kind) is accepted and kept; renderers fall back.
     const lenient=!!(p&&typeof p==="object"&&p.atriumCompat&&(p.atriumCompat.newer||p.atriumCompat.readOnly));
     const invalid=()=>{throw Error("Invalid Waffle editor model.");};
-    if(!obj(p)||p.format!=="atrium"||p.version!==1||!str(p.name)||!Array.isArray(p.library)||!Array.isArray(p.documents)||!p.documents.length)invalid();
+    if(!obj(p)||p.format!=="atrium"||p.version!==1||!str(p.name)||!Array.isArray(p.library)||!Array.isArray(p.documents)||!p.documents.length&&!Object.keys(p).some(k=>k.startsWith("assembly.")))invalid();
     if(normalize)WaffleLayers.readProject(p);
     if(p.importNotes!=null&&(!Array.isArray(p.importNotes)||!p.importNotes.every(str)))invalid();
     if(p.rules!=null){if(!obj(p.rules))invalid();globalThis.WaffleProjectRules?.validate(p.rules,invalid,lenient);}if(p.ruleSets!=null&&globalThis.WaffleRuleSets)WaffleRuleSets.validateStore(p.ruleSets);

@@ -358,38 +358,40 @@ globalThis.WaffleAssemblyTree = (() => {
   const IN_WAY = new Set(["never", "changed", "merged", "waits", "unreleased", "unpinned", "unread"]);
   function ladder(product, children) {
     const found = new Map(), list = [];
-    const used = (design, folder, above) => usedBy(design).map(s => look(s, folder, above));
-    function look(source, folder, above) {
+    const used = (design, folder, above, ownerRow) => usedBy(design).map(s => look(s, folder, above, ownerRow));
+    function look(source, folder, above, ownerRow) {
       const key = keyOf(source, folder), once = key + " " + (source.pcb === null), known = found.get(once);
-      if (known) return known;
-      const path = joined(folder, source.project.path ?? ""), child = children.get(key), step = {key, project: source.project.id, name: source.name, path, letter: source.revision.letter ?? null}, below = [...above, source.project.id];
+      const sourceRef = ownerRow ? ownerRow + "/" + source.id : source.id;
+      if (known) { if (!ownerRow) known.source = source.id; return known; }
+      const path = joined(folder, source.project.path ?? ""), child = children.get(key), root = source.revision === "working" ? "working" : (source.revision.root ?? null);
+      const step = {key, project: source.project.id, name: source.name, path, letter: source.revision.letter ?? null, source: sourceRef, root}, below = [...above, source.project.id];
       found.set(once, step);
       const wrong = above.includes(source.project.id) ? {reason: "circle"} : refused(source, child);
       if (wrong) Object.assign(step, {state: "unread", reason: wrong.reason, text: refusal(source.name, wrong)});
-      else try { Object.assign(step, source.revision === "working" ? open(source, child, folderOf(path), below) : pinned(source, child, folderOf(path), below)); }
+      else try { Object.assign(step, source.revision === "working" ? open(source, child, folderOf(path), below, sourceRef) : pinned(source, child, folderOf(path), below, sourceRef)); }
       catch (error) { /* silent: probe. The step has the reason. */ Object.assign(step, {state: "unread", reason: reasonOf(error), text: refusal(source.name, {reason: reasonOf(error), detail: error.message})}); }
       list.push(step);
       return step;
     }
     const waiting = steps => steps.filter(s => IN_WAY.has(s.state) && s.state !== "unread").map(s => s.name);
-    function open(source, child, folder, below) {
-      const {owner} = child, after = source.pcb === null ? waiting(used(owner, folder, below)) : [], last = Store.releasedOf(owner).at(-1);
+    function open(source, child, folder, below, ownerRow) {
+      const {owner} = child, after = source.pcb === null ? waiting(used(owner, folder, below, ownerRow)) : [], last = Store.releasedOf(owner).at(-1);
       if (after.length) return {state: "waits", after, letter: last?.letter ?? null};
       if (!last) return {state: "never"};
       if (Store.matchesDesign(owner, designAt(children, child, last))) return {state: "same", letter: last.letter, take: brief(last)};
       return {state: owner.revision?.id === last.id || owner.revision?.status === "released" ? "merged" : "changed", letter: last.letter};
     }
-    function pinned(source, child, folder, below) {
+    function pinned(source, child, folder, below, ownerRow) {
       const entry = child.owner.revisions.find(r => r.id === source.revision.id), newer = newerThan(child.owner, entry), last = Store.releasedOf(child.owner).at(-1), more = {letter: entry.letter, ...(newer && {newer: brief(newer)})};
       if (child.saved && last && !Store.matchesDesign(child.saved, designAt(children, child, last))) more.ahead = true;
       if (child.uncompared) more.uncompared = child.uncompared;
       if (!["released", "obsolete"].includes(entry.status)) return {...more, state: "unreleased"};
       const design = source.pcb === null ? designAt(children, child, source.revision) : null, loose = design ? usedBy(design).filter(s => s.revision === "working") : [];
       if (loose.length) return {...more, state: "unpinned", after: loose.map(s => s.name)};
-      const after = design ? waiting(used(design, folder, below)) : [];
+      const after = design ? waiting(used(design, folder, below, ownerRow)) : [];
       return {...more, ...(after.length ? {state: "waits", after} : {state: entry.status === "obsolete" ? "obsolete" : "used"})};
     }
-    const top = used(product, "", [product.id]), rows = Rows.read(product).sources, steps = list.filter(s => IN_WAY.has(s.state));
+    const top = used(product, "", [product.id], ""), rows = Rows.read(product).sources, steps = list.filter(s => IN_WAY.has(s.state));
     const takes = [...rows.values()].flatMap(s => { const step = s.revision === "working" && found.get(keyOf(s) + " " + (s.pcb === null)); return step?.take ? [{source: s.id, name: s.name, revision: step.take}] : []; });
     return {steps, used: list.filter(s => !IN_WAY.has(s.state)), newer: list.filter(s => s.newer), ahead: list.filter(s => s.ahead || s.uncompared), takes, ready: !steps.length && top.length > 0};
   }

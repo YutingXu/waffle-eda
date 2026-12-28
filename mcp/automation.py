@@ -1487,7 +1487,7 @@ class Automation:
         "waivers": (
             ("list", "stale"),
             {"mode", "source_sha256", "ids"},
-            lambda props, req: ({**{k: v for k, v in props.items() if k in ("action", "offset", "limit")},
+            lambda props, req: ({**{k: v for k, v in props.items() if k in ("action", "variant", "offset", "limit")},
                                  "action": {"enum": ["list", "stale"]}}, []),
         ),
         "notebook_widgets": (

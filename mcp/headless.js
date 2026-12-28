@@ -255,7 +255,7 @@ globalThis.WaffleHeadless = (() => {
   const calculationSheets = p => p.documents.filter(d => d.kind === "schematic" && d.items.some(i => i.kind === "textframe" && i.calculation)).map(d=>d.id);
   function load(a, body) {
     const parsed = JSON.parse(body);
-    if (parsed && typeof parsed === "object" && parsed.format === "atrium" && parsed.version === 1 && typeof parsed.name === "string" && parsed.name.length > 0 && Array.isArray(parsed.library) && Array.isArray(parsed.documents) && parsed.documents.length === 0) {
+    if (parsed && typeof parsed === "object" && parsed.format === "atrium" && parsed.version === 1 && typeof parsed.name === "string" && parsed.name.length > 0 && Array.isArray(parsed.library) && Array.isArray(parsed.documents) && parsed.documents.length === 0 && !Object.keys(parsed).some(k => k.startsWith("assembly."))) {
       throw Error("Empty Waffle project: documents is empty. A valid Waffle project requires at least one document (e.g., an empty schematic or PCB sheet) before editor tools can run.");
     }
     const p = Waffle.validate(parsed);

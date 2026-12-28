@@ -528,5 +528,171 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(colRow.more, 10);
   assert.equal(colRow.blocking_keys.length, 60, "all 60 blocking finding keys exposed without truncation");
 
+  // ------------------------------------------------------------------ 7. Regression: format-2 revisionFiles() preserves seededId() for 0.8.9 snapshot identity
+  {
+    const M = globalThis.WaffleFormat2Model, F2 = globalThis.WaffleFormat2;
+    const plain = A.project("Plain089");
+    plain.units = "mm";
+    plain.erc = {matrix: {}};
+    plain.waivers = {version: 1, list: []};
+    const revA = R.freeze(plain, {date: DATE, letter: "A"});
+    // Verify revisionFiles() assigns seededIds (derived from waffle-revision-id) to non-revision projectSettings,
+    // NOT projectSettingId(manifestId, key), so 0.8.9 frozen snapshots keep byte-identical manifest row IDs.
+    const {revisions: _r, revisionStore: _rs, ...design} = plain;
+    const rf = M.revisionFiles(design);
+    const rfManifest = M.parse(rf.files[0].bytes, {kind: "project"});
+    const settingRows = [...rfManifest.records()].filter(r => r.kind === "projectSetting" && r.key !== "revision");
+    assert.ok(settingRows.length >= 3, "plain project has units, erc, waivers settings");
+    const derived = text => {
+      const h = F2.sha256(new TextEncoder().encode(text));
+      return h.slice(0, 8) + "-" + h.slice(8, 12) + "-7" + h.slice(13, 16) + "-" + (8 | parseInt(h[16], 16) & 3).toString(16) + h.slice(17, 20) + "-" + h.slice(20, 32);
+    };
+    const seededSet = new Set(Array.from({length: 20}, (_, i) => derived("waffle-revision-id\0manifest\0" + (i + 1))));
+    for (const row of settingRows) {
+      const psId = derived("waffle-project-setting\0" + rfManifest.header.id + "\0" + row.key);
+      assert.notEqual(row.id, psId, "revisionFiles() must use seededId(), not projectSettingId(), for " + row.key);
+      assert.ok(seededSet.has(row.id), "revisionFiles() setting row uses exact 0.8.9 seededId() for " + row.key);
+    }
+    // Normal save (fromEditor) still uses deterministic projectSettingId for new project settings.
+    const saved = M.fromEditor(design);
+    const savedUnits = [...saved.manifest.records()].find(r => r.kind === "projectSetting" && r.key === "units");
+    assert.equal(savedUnits.id, derived("waffle-project-setting\0" + saved.manifest.header.id + "\0units"), "normal save uses deterministic projectSettingId");
+    // Unchanged draft matches Rev A snapshot: keepDraft returns null (no spurious Rev B draft) and sameDesign holds.
+    const snap = Store.snapshot(plain, design);
+    assert.equal(Store.keepDraft(plain, snap, {record: plain.revision, base: revA}), null, "keepDraft creates no spurious draft on unchanged design");
+    assert.equal(Store.sameDesign(snap, rf), true, "sameDesign matches frozen Rev A");
+  }
+
+  // ------------------------------------------------------------------ 8. Regression: direct role-mismatch and wrong flat cables never double-report assembly.supply
+  {
+    // 8a. Direct mate joining +5V (role power) to GND (role ground) emits role-mismatch and 0 assembly.supply errors.
+    const h = C.header(2), bA = C.board("A", h, ["+5V", "SIG"], {roles: {1: "power", 2: "signal"}});
+    const bB = C.board("B", h, ["GND", "SIG"], {roles: {1: "ground", 2: "signal"}});
+    const qDirect = C.product({A: bA, B: bB});
+    const faceA = faceOf(bA, "J1"), faceB = faceOf(bB, "J1");
+    qDirect.edit({op: "connect", name: "M1", from: [qDirect.id("A"), faceA.id], to: [qDirect.id("B"), faceB.id],
+      pins: [{from: faceA.contacts[0].id, to: faceB.contacts[0].id}, {from: faceA.contacts[1].id, to: faceB.contacts[1].id}]});
+    const rDirect = qDirect.report();
+    assert.equal(rDirect.findings.filter(f => f.kind === "role-mismatch").length, 1, "direct power-vs-ground emits role-mismatch");
+    assert.equal(rDirect.findings.filter(f => f.kind === "supply").length, 0, "direct role-mismatch does not double-report assembly.supply");
+
+    // 8b. Reversed 10-way ribbon cable (+5V pin 1, GND pin 10) emits cable-wiring and 0 assembly.supply errors.
+    const h10 = C.header(10), nets10 = ["+5V", "SDA", "SCL", "TX", "RX", "IRQ", "CS", "SPARE", "SIG", "GND"];
+    const qRev = C.product({A: C.board("A", h10, nets10), B: C.board("B", h10, nets10)});
+    qRev.cable("W1", {kind: "ribbon", ways: 10, pitch: 1.27, supply: "parts"}, [["A", {along: 0, face: "front", stripe: "first"}], ["B", {along: 60, face: "front", stripe: "last"}]]);
+    const rRev = qRev.report();
+    assert.equal(rRev.findings.filter(f => f.kind === "cable-wiring").length, 1, "reversed 10-way ribbon emits cable-wiring");
+    assert.equal(rRev.findings.filter(f => f.kind === "supply").length, 0, "reversed 10-way ribbon does not double-report assembly.supply");
+
+    // 8c. Row-exchanged 6-way ribbon cable (+5V/+3V3) emits cable-wiring and 0 assembly.supply errors.
+    const h6 = C.header(6), nets6 = ["+5V", "+3V3", "SDA", "SCL", "TX", "RX"];
+    const qRow = C.product({A: C.board("A", h6, nets6), B: C.board("B", h6, nets6)});
+    qRow.cable("W1", {kind: "ribbon", ways: 6, pitch: 1.27, supply: "parts"}, [["A", {along: 0, face: "front", stripe: "first"}], ["B", {along: 60, face: "front", stripe: "first"}, {behind: true}]]);
+    const rRow = qRow.report();
+    assert.equal(rRow.findings.filter(f => f.kind === "cable-wiring").length, 1, "row-exchanged 6-way ribbon emits cable-wiring");
+    assert.equal(rRow.findings.filter(f => f.kind === "supply").length, 0, "row-exchanged 6-way ribbon does not double-report assembly.supply");
+  }
+
+  // ------------------------------------------------------------------ 9. Regression: release gate keeps distinct (key, meaning), unions places, keeps worst measure
+  {
+    // 9a. Multi-variant same v.key with distinct v.meaning (Europe wire 3 wrong role, US wire 4 wrong role).
+    const h6m = C.header(6);
+    const bHost = C.board("HostMV", h6m, ["SIG1", "SIG2", "SIG3", "SIG4", "SIG5", "SIG6"], {roles: {1: "a", 2: "b", 3: "c", 4: "d", 5: "e", 6: "f"}});
+    const bCard = C.board("CardMV", h6m, ["SIG1", "SIG2", "SIG3", "SIG4", "SIG5", "SIG6"], {roles: {1: "a", 2: "b", 3: "wrong_eu", 4: "d", 5: "e", 6: "f"}});
+    const rHost = D.release(bHost, "A"), rEU = D.release(bCard, "A");
+    R.newFrom(bCard, rEU.id, {letter: "B"});
+    const cardFaceKey = Object.keys(bCard).find(k => k.startsWith("interface."));
+    bCard[cardFaceKey].contacts.find(c => c.terminal === "3").role = "c";
+    bCard[cardFaceKey].contacts.find(c => c.terminal === "4").role = "wrong_us";
+    const rUS = D.release(bCard, "B");
+    const mv = A.project("MultiVar"), mvOwners = [bHost, bCard];
+    const mvEdit = op => S.edit(mv, op, load(mv, mvOwners));
+    mvEdit({op: "add_board", name: "Host", project: D.about(bHost), pcb: boardOf(bHost).id, revision: rHost, variant: null});
+    mvEdit({op: "add_board", name: "Card", project: D.about(bCard), pcb: boardOf(bCard).id, revision: rEU, variant: null});
+    const mvHost = idOf(mv, "instance", "Host"), mvCard = idOf(mv, "instance", "Card");
+    mvEdit({op: "connect_cable", name: "W1", cable: {kind: "ribbon", ways: 6, pitch: 1.27, supply: "parts", ends: [{along: 0, face: "front", stripe: "first"}, {along: 60, face: "front", stripe: "first"}]},
+      plugs: [{on: [mvHost, faceOf(bHost, "J1").id]}, {on: [mvCard, faceOf(bCard, "J1").id]}]});
+    const vEU = V.create(mv, {name: "Europe"}).id, vUS = V.create(mv, {name: "US"}).id;
+    mvEdit({op: "choose", id: mvCard, variant: vUS, values: {revision: rUS}});
+    const mvKids = load(mv, mvOwners);
+    const fEU = AF.finding(S.report(mv, mvKids, {variant: vEU}).findings.find(f => f.kind === "cable-wiring"));
+    const fUS = AF.finding(S.report(mv, mvKids, {variant: vUS}).findings.find(f => f.kind === "cable-wiring"));
+    assert.equal(fEU.key, fUS.key, "Europe and US share identical finding key");
+    assert.notEqual(fEU.meaning, fUS.meaning, "Europe and US have distinct meanings");
+    // Waive ONLY Europe -> gate for [Europe, US] must STILL fail for unwaived US!
+    const mvOnlyEU = copy(mv);
+    W.waive(mvOnlyEU, fEU, {note: "EU accepted"});
+    const gOnlyEU = X.gate(mvOnlyEU, mvKids, {build: [{variant: vEU, quantity: 1}, {variant: vUS, quantity: 1}]});
+    assert.equal(gOnlyEU.find(r => r.kind === "cable-wiring")?.status, "fail", "unwaived US meaning blocks gate even when EU meaning is waived");
+    // Override the row in release() -> waives BOTH distinct (key, meaning) findings on draft before freeze()!
+    const mvBoth = copy(mv);
+    const gBoth = X.gate(mvBoth, mvKids, {build: [{variant: vEU, quantity: 1}, {variant: vUS, quantity: 1}]});
+    const cwRow = gBoth.find(r => r.kind === "cable-wiring");
+    const relBoth = X.release(mvBoth, mvKids, {build: [{variant: vEU, quantity: 1}, {variant: vUS, quantity: 1}], date: DATE, freeze: {letter: "A"},
+      overrides: [{check: cwRow.id, reason: "Accepted both variants"}]});
+    X.apply(mvBoth, relBoth.edit);
+    assert.equal(mvBoth.waivers.list.length, 2, "both distinct (key, meaning) waivers persisted on draft");
+    assert.equal(relBoth.record.waivers.length, 2, "both distinct (key, meaning) waivers recorded in release record");
+    assert.equal(X.gate(mvBoth, mvKids, {build: [{variant: vEU, quantity: 1}, {variant: vUS, quantity: 1}]}).find(r => r.kind === "cable-wiring")?.status, "pass", "gate passes once both meanings waived");
+
+    // 9b. Nested product: Demo installs 3 copies, Base installs 4 copies -> waiving Demo (3 places) must NOT let Base's 4th copy pass gate!
+    const n4 = N.build();
+    // Break a wire inside Sensor module Rev B so every copy of Sensor module has an error.
+    R.newFrom(n4.module, n4.revisions.module.id, {letter: "B"});
+    const modRun = n4.module["assembly." + n4.inside.cable];
+    const modCab = n4.module["assembly." + modRun.cable];
+    modCab.ends[1].stripe = "last"; // reversed cable inside module
+    const revModB = D.release(n4.module, "B");
+    const modSrcId = Object.keys(n4.product).find(k => k.startsWith("assembly.") && n4.product[k].type === "source" && n4.product[k].pcb === null).slice("assembly.".length);
+    n4.edit({op: "update_revision", source: modSrcId, revision: revModB});
+    const n4Kids = n4.children;
+    const fDemo3 = AF.finding(S.report(n4.product, n4Kids, {variant: n4.ids.demo}).findings.find(f => f.kind === "cable-wiring"));
+    const fBase4 = AF.finding(S.report(n4.product, n4Kids, {variant: null}).findings.find(f => f.kind === "cable-wiring"));
+    assert.equal(fDemo3.places.length, 3);
+    assert.equal(fBase4.places.length, 4);
+    const n4Waived3 = copy(n4.product);
+    W.waive(n4Waived3, fDemo3, {note: "Waived 3 copies in Demo"});
+    const gDemo3 = X.gate(n4Waived3, n4Kids, {build: [{variant: n4.ids.demo, quantity: 1}]});
+    assert.equal(gDemo3.find(r => r.kind === "cable-wiring")?.status, "fail", "Base's unwaived 4th copy blocks gate even when Demo's 3 copies were waived");
+    // Overriding in release() updates waiver to all 4 places so subsequent gate passes.
+    const rel4 = X.release(n4Waived3, n4Kids, {build: [{variant: n4.ids.demo, quantity: 1}], date: DATE,
+      overrides: gDemo3.filter(r => r.status === "fail").map(r => ({check: r.id, reason: "Accept all 4 copies"}))});
+    X.apply(n4Waived3, rel4.edit);
+    assert.equal(n4Waived3.waivers.list.find(w => w.check === "assembly.cable-wiring").places.length, 4, "waiver updated to cover all 4 places");
+    assert.equal(X.gate(n4Waived3, n4Kids, {build: [{variant: n4.ids.demo, quantity: 1}]}).find(r => r.kind === "cable-wiring")?.status, "pass");
+
+    // 9c. Same (key, meaning) across two variants keeps the worst measure (0.3 mm beats 0.6 mm).
+    const pWorst = copy(demo.product);
+    S.edit(pWorst, {op: "set_clearance", gap: 1, severity: "error"});
+    const vWide = V.create(pWorst, {name: "Wide"}).id, vTight = V.create(pWorst, {name: "Tight"}).id;
+    const closeAt = dist => ({findings: [{key: JSON.stringify(["boards-close", demo.instances.host, "board", demo.instances.cards[0], "board"]), kind: "boards-close", severity: "Error", distance: dist, gap: 1, values: [dist, 1], text: "Boards " + dist + " mm apart.", ends: [{instance: demo.instances.host, part: "board"}, {instance: demo.instances.cards[0], part: "board"}]}]});
+    W.waive(pWorst, AF.finding(closeAt(0.6).findings[0]), {note: "0.6 mm accepted"});
+    const gWorst = X.gate(pWorst, demo.children, {build: [{variant: vWide, quantity: 1}, {variant: vTight, quantity: 1}], fit: [closeAt(0.6), closeAt(0.3)], baseFit: {findings: []}});
+    assert.equal(gWorst.find(r => r.kind === "boards-close")?.status, "fail", "worse measure 0.3 mm in second variant fails gate even when 0.6 mm is waived");
+  }
+
+  // ------------------------------------------------------------------ 10. Regression: ladderFindings child-obsolete carries source row UUID & root so draft waivers persist
+  {
+    const pObs = copy(demo.product);
+    const cardObs = copy(demo.card);
+    R.setStatus(cardObs, demo.revisions.card.id, "obsolete");
+    for (const cid of demo.instances.cards) S.edit(pObs, {op: "set", id: cid, values: {installed: false}});
+    const obsKids = load(pObs, [demo.host, cardObs]);
+    const lad = globalThis.WaffleAssemblyTree.ladder(pObs, obsKids);
+    const cardSrcId = Object.keys(pObs).find(k => k.startsWith("assembly.") && pObs[k].type === "source" && pObs[k].name === "Card").slice("assembly.".length);
+    const obsStep = lad.used.find(s => s.state === "obsolete");
+    assert.equal(obsStep.source, cardSrcId, "ladder obsolete step carries top-level source row UUID");
+    assert.equal(obsStep.root, demo.revisions.card.root, "ladder obsolete step carries revision root");
+    const gObs = X.gate(pObs, obsKids, {build: 1});
+    const obsRow = gObs.find(r => r.kind === "child-obsolete");
+    assert.equal(obsRow?.status, "fail", "uninstalled obsolete child blocks gate");
+    const relObs = X.release(pObs, obsKids, {build: 1, date: DATE, freeze: {letter: "A"},
+      overrides: gObs.filter(r => r.status === "fail").map(r => ({check: r.id, reason: "Card Rev A obsolete accepted"}))});
+    X.apply(pObs, relObs.edit);
+    assert.ok(pObs.waivers?.list?.some(w => w.check === "assembly.child-obsolete" && w.places[0].id === cardSrcId), "child-obsolete draft waiver persisted with valid source row UUID");
+    assert.equal(Store.matchesDesign(pObs, Store.designOf(pObs, pObs.revisions[0].id)), true, "frozen snapshot matches design with persisted child-obsolete waiver");
+    assert.equal(X.gate(pObs, obsKids, {build: 1}).find(r => r.kind === "child-obsolete")?.status, "pass", "re-running gate passes after child-obsolete waiver persists");
+  }
+
   console.log("assembly-findings: ok");
 });

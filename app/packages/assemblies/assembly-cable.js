@@ -416,7 +416,15 @@ globalThis.WaffleAssemblyCable = (() => {
     }
     const bad = [], crossed = [];
     let never = true;
-    for (const {a, b, state, never: always} of pairs) if (state !== "wrong") {
+    for (const {a, b, state, never: always} of pairs) {
+      if (state === "wrong") {
+        for (let i = 0; i < cable.ways; i++) {
+          const [x, y] = [plugs[a].ends[i], plugs[b].ends[i]];
+          if (x?.net && y?.net && (ERC?.supplies ? ERC.supplies(x.net, y.net, false)?.kind === "clash" : Net.clash(x.net, y.net)))
+            directSupplyPairs?.add(supplyPairKey(x.instance, x.net, y.instance, y.net));
+        }
+        continue;
+      }
       const pairWires = [];
       for (let i = 0; i < cable.ways; i++) { const [x, y] = [plugs[a].ends[i], plugs[b].ends[i]]; if (x?.net && y?.net) pairWires.push([x.net, y.net]); }
       for (let i = 0; i < cable.ways; i++) {

@@ -1333,7 +1333,7 @@ globalThis.WaffleFormat2Model = (() => {
     const savedSettings = new Map(), prior = previous && priorMembers(previous);
     if (previous) for (const row of previous.records()) if (row.kind === "projectSetting") savedSettings.set(row.key, row.id);
     function setting(key, value) {
-      const kind = "projectSetting", id = allocate(savedSettings.get(key) ?? (key === "revision" ? revisionSettingId(manifestId) : projectSettingId(manifestId, key)), "manifest/" + manifestId + "/" + key);
+      const kind = "projectSetting", id = allocate(savedSettings.get(key) ?? (key === "revision" ? revisionSettingId(manifestId) : seededIds ? undefined : projectSettingId(manifestId, key)), "manifest/" + manifestId + "/" + key);
       const encode = (source, path = []) => V.encode(source, key, path, residual(state, manifestId, id, kind));
       rows.push({kind, id, key, value:key === "ruleSets" ?
         ruleSetValue(value, encode, {newer:previous?.newer, previous:previous?.get(id)?.value}) : encode(value)});

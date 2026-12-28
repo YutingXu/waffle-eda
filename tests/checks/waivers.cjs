@@ -227,4 +227,24 @@ test("assembly waivers: places, final refusal, note required, meaning/always, mu
   assert.equal(p.waivers, undefined, "empty project.waivers is deleted");
 });
 
+test("re-waiving a non-assembly calculation finding with updated meaning updates in place without permanent stale waiver", () => {
+  const {p, sheet} = fixture();
+  const calc = meaning => WaffleFindings.make({
+    key: "schematic.calculation:calc-r1", check: "schematic.calculation", source: "erc",
+    severity: "warning", domain: "schematic", doc: sheet.id,
+    objects: [{doc: sheet.id, id: "u1"}], at: [], text: "Calculation " + meaning,
+    origin: {kind: "calculation"}
+  }, {meaning});
+  const v1 = calc("R=1k"), v2 = calc("R=2k");
+  const w1 = W.waive(p, v1, {note: "first"});
+  assert.equal(p.waivers.list.length, 1);
+  assert.equal(W.match(p, [v2], {complete: () => true}).stale.length, 1, "changed calculation meaning turns waiver stale");
+  const w2 = W.waive(p, v2, {note: "second"});
+  assert.equal(w2.id, w1.id, "non-assembly calculation re-waive updates existing waiver in place");
+  assert.equal(p.waivers.list.length, 1, "no duplicate waiver appended for non-assembly calculation finding");
+  const m = W.match(p, [v2], {complete: () => true});
+  assert.equal(m.waived.length, 1);
+  assert.equal(m.stale.length, 0, "no permanent stale waiver remains after re-waiving");
+});
+
 console.log(passed + " waivers tests passed");

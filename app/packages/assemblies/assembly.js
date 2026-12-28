@@ -446,7 +446,11 @@ globalThis.WaffleAssembly = (() => {
           continue;
         }
         for (const end of ends) add(add(sound, end.instance, () => new Map()), end.net, () => new Map()).set(end.contact, end);
-        if (via === undefined) { joined.join(place(a.instance, a.net), place(b.instance, b.net)); if (!roleBad) mateWires.push({a, b}); }
+        if (via === undefined) {
+          joined.join(place(a.instance, a.net), place(b.instance, b.net));
+          if (!roleBad) mateWires.push({a, b});
+          else if (ERC.supplies(a.net, b.net, false)?.kind === "clash") directSupplyPairs.add(supplyPairKey(a.instance, a.net, b.instance, b.net));
+        }
         else row.state = "through";
       }
       checkMateSupplies(mate, mateWires, instances, label, say, directSupplyPairs);

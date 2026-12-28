@@ -227,16 +227,44 @@ globalThis.WaffleAssemblyRelease = (() => {
     const made = builds.map(b => run(b.id)), base = builds.some(b => b.id === null) ? null : run(null), others = variants.filter(v => !builds.some(b => b.id === v.id)).map(v => ({name: v.name, ...run(v.id)}));
     return {made, base, others};
   }
-  // The findings, each once, with the names of the builds that have it and the owning module revisions: [{f, v, on, at}].
+  function mergePlaces(a, b) {
+    if (!b?.length) return a;
+    if (!a?.length) return b;
+    const seen = new Map();
+    for (const p of [...a, ...b]) seen.set(p.path + "\0" + p.id, p);
+    return [...seen.values()].sort((x, y) => order(x.path, y.path) || order(x.id, y.id));
+  }
+  function worseMeasure(a, b) {
+    if (!b || !Number.isFinite(b.actual)) return a;
+    if (!a || !Number.isFinite(a.actual)) return b;
+    const max = (b.limit || a.limit) === "max";
+    const aReq = Number.isFinite(a.required), bReq = Number.isFinite(b.required);
+    if (aReq && bReq) {
+      const sa = max ? a.actual - a.required : a.required - a.actual;
+      const sb = max ? b.actual - b.required : b.required - b.actual;
+      if (sb !== sa) return sb > sa ? b : a;
+      return (max ? b.required < a.required : b.required > a.required) ? b : a;
+    }
+    return (max ? b.actual > a.actual : b.actual < a.actual) ? b : a;
+  }
+  // The findings, each once per (key, meaning), with merged places, worst measure, build names, and owning module revisions: [{f, v, on, at}].
   function foundIn(lists) {
     const af = AF(), found = new Map();
     for (const [name, list, places] of lists) for (const f of list) {
       const v = af ? af.finding(f) : null;
       if (af && !v) continue;
-      const key = v ? v.key : f.key;
+      const key = (v ? v.key : f.key) + "\0" + (v?.meaning || "");
+      const had = found.has(key);
       const slot = add(found, key, () => ({f, v, on: [], at: new Map()}));
-      // A module waiver carries up only when every build/revision contributing this finding has an active waiver.
-      if (slot.v?.carried && !v?.carried) { const {carried: _, ...rest} = slot.v; slot.v = rest; }
+      // When the same (key, meaning) occurs across variants, union places and keep the worst measure.
+      if (had && slot.v && v) {
+        const mergedPlaces = mergePlaces(slot.v.places, v.places);
+        if (mergedPlaces?.length) slot.v.places = mergedPlaces;
+        const worst = worseMeasure(slot.v.measure, v.measure);
+        if (worst) slot.v.measure = worst;
+        // A module waiver carries up only when every build/revision contributing this finding has an active waiver.
+        if (slot.v.carried && !v.carried) delete slot.v.carried;
+      }
       if (slot.f?.carried && !f?.carried) { const {carried: _, ...rest} = slot.f; slot.f = rest; }
       if (name && !slot.on.includes(name)) slot.on.push(name);
       if (f.owner) for (const path of f.places ?? [f.owner.path]) { const spot = places.get(path); if (spot) slot.at.set(spot.key, spot); }
@@ -288,7 +316,7 @@ globalThis.WaffleAssemblyRelease = (() => {
     const unique = foundIn(lists), violations = unique.map(x => x.v).filter(Boolean);
     const matched = wMod && violations.length ? wMod.match(product, violations) : {active: violations, waived: [], stale: []};
     const waivedByV = new Map(matched.waived.map(x => [x.violation, x.record || x.waiver]));
-    const appliedWaivers = matched.waived.map(({violation: v, record: rec}) => ({check: v.check, key: v.key, note: rec.note || "", text: v.text, ...(rec.from && {from: rec.from})}));
+    const appliedWaivers = matched.waived.map(({violation: v, record: rec}) => ({id: v.key + "\0" + (v.meaning || "") + "\0" + (rec.from || ""), check: v.check, key: v.key, note: rec.note || "", text: v.text, ...(rec.from && {from: rec.from})}));
     const rank = k => { const idx = af ? af.CHECKS.findIndex(c => c.kind === k) : -1; return idx >= 0 ? idx : 99; };
     const causes = new Map(), byKey = new Map();
     for (const x of unique) {
@@ -300,7 +328,7 @@ globalThis.WaffleAssemblyRelease = (() => {
       const groupKey = JSON.stringify([f.owner?.project ?? "", f.kind, stops, causePart]);
       const cause = add(causes, groupKey, () => ({stops, kind: f.kind, owner: f.owner, causePart, list: [], activeBlocking: [], carried: null}));
       cause.list.push({...x, waiver, stops, activeStops});
-      if (activeStops && v) { cause.activeBlocking.push(v); byKey.set(v.key, v); }
+      if (activeStops && v) { cause.activeBlocking.push(v); add(byKey, v.key, () => []).push(v); }
       if (waiver?.store === "child" && !cause.carried) cause.carried = {reason: waiver.note || "", from: waiver.from || f.owner?.name || ""};
     }
     const perKindCount = new Map();
@@ -315,7 +343,7 @@ globalThis.WaffleAssemblyRelease = (() => {
       const overridable = activeBlocking.length ? activeBlocking.every(v => !v.final) : list.every(x => !x.v?.final);
       const status = stillBlocks ? "fail" : stops ? "pass" : "warn";
       const lead = activeBlocking[0] || list[0].v || f, shownList = stillBlocks ? list.filter(x => x.activeStops) : list;
-      const blocking_keys = activeBlocking.map(v => v.key);
+      const blocking_keys = [...new Set(activeBlocking.map(v => v.key))];
       return {...row(baseId, labelOf(kind), status, lead.text + (shownList.length > 1 ? " And " + (shownList.length - 1) + " more." : ""),
         {overridable, ...(list.some(x => x.f.incomplete) && {incomplete: true}),
           items: shownList.slice(0, 50).map(({f: rf, v: rv}) => ({key: rv?.key, text: (rv || rf).text, level: (rv ? af.stopsRelease(rv) : rf.severity === "Error" || rf.severity === "Fatal") ? "fail" : "warn", ends: rf.ends})),
@@ -512,7 +540,7 @@ globalThis.WaffleAssemblyRelease = (() => {
     // Reasons for waivable assembly findings become waivers: on a draft copy BEFORE freeze() and designHash,
     // or only in record.waivers on an already-released (read-only) revision.
     const failed = new Map(rows.filter(r => r.status === "fail").map(r => [r.id, r]));
-    const releaseWaivers = new Map(appliedWaivers.map(w => [w.key + "\0" + (w.from || ""), w]));
+    const releaseWaivers = new Map(appliedWaivers.map(({id, ...w}) => [id, w]));
     const draftProduct = !isReleasedRevision(product) ? {...now.product, ...(now.product.waivers ? {waivers: JSON.parse(JSON.stringify(now.product.waivers))} : {})} : now.product;
     const waivedRows = new Set(), wMod = W();
     let draftWaiversChanged = false;
@@ -522,18 +550,18 @@ globalThis.WaffleAssemblyRelease = (() => {
         wMod.waive(draftProduct, v, {note: reason, date: date.toISOString()});
         draftWaiversChanged = true;
       }
-      releaseWaivers.set(v.key + "\0", {check: v.check, key: v.key, note: reason, text: v.text});
+      releaseWaivers.set(v.key + "\0" + (v.meaning || "") + "\0", {check: v.check, key: v.key, note: reason, text: v.text});
       return true;
     };
     const nonFindingOverrides = [];
     for (const o of reasons()) {
-      const directV = byKey.get(o.check);
-      if (directV) { acceptFinding(directV, o.reason); continue; }
+      const directVs = byKey.get(o.check);
+      if (directVs?.length) { for (const v of directVs) acceptFinding(v, o.reason); continue; }
       const r = failed.get(o.check);
       if (!r) continue;
       if (r.blocking_keys?.length) {
         waivedRows.add(r.id);
-        for (const k of r.blocking_keys) acceptFinding(byKey.get(k), o.reason);
+        for (const k of r.blocking_keys) for (const v of byKey.get(k) || []) acceptFinding(v, o.reason);
       } else nonFindingOverrides.push(o);
     }
     const overrides = nonFindingOverrides, waivers = [...releaseWaivers.values()];

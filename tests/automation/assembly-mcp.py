@@ -1329,6 +1329,27 @@ class Assembly(Client, unittest.TestCase):
             self.assertTrue(chk_v["passed"], "existing waiver for the same contact-open holds in Lite too")
             wl_v = self.call("waivers", {"variant": "Lite"})
             self.assertEqual(wl_v["items"][0]["state"], "holds")
+        # 3. --read-only mode accepts waivers(action="list"|"stale", variant=...) matching check(variant=...).
+        with self.server(self.path, "--read-only", "--workspace-root", str(self.root)):
+            wl_ro = self.call("waivers", {"action": "list", "variant": "Lite"})
+            self.assertEqual(len(wl_ro["items"]), 1)
+            self.assertEqual(wl_ro["items"][0]["state"], "holds")
+            st_ro = self.call("waivers", {"action": "stale", "variant": "Lite"})
+            self.assertEqual(st_ro["items"], [])
+        # 4. Boardless Format-2 product folder (documents: []) with assembly.* rows loads and runs check + assembly_report in MCP.
+        boardless_dir = self.root / "Boardless"
+        boardless_path = boardless_dir / "Boardless.waffle"
+        base_data = read_design(self.path)
+        boardless_model = {k: v for k, v in base_data.items() if k != "revisions" and not k.startswith("boardRevision.")}
+        boardless_model["name"] = "Boardless"
+        boardless_model["documents"] = []
+        boardless_model["library"] = []
+        write_design(boardless_path, boardless_model)
+        with self.server(boardless_path, "--read-only", "--workspace-root", str(self.root)):
+            chk_bl = self.call("check", {"domains": ["assembly"]})
+            self.assertTrue(chk_bl["passed"])
+            rep_bl = self.call("assembly_report", {"section": "findings"})
+            self.assertTrue(rep_bl["complete"])
 
     def test_command_line(self):
         def run(tool, args):

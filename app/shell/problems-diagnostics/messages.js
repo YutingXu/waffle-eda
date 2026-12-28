@@ -197,14 +197,15 @@ globalThis.WaffleMessages = (() => {
     m.no = 0; m.group = "Problems";
     return titled(C, m);
   }
-  function waivedNoteOf(v, p) {
+  function waivedNoteOf(v, p, notes) {
     if (v.raw?.waived?.note) return v.raw.waived.note;
+    if (notes?.has(v)) return notes.get(v);
     if (v.carried?.note) return v.carried.note;
     const W = globalThis.WaffleWaivers;
     return W && p ? W.match(p, [v]).waived[0]?.record?.note || "" : "";
   }
-  const waivedRow = (C, v, docs, unit, p) => {
-    const note = waivedNoteOf(v, p);
+  const waivedRow = (C, v, docs, unit, p, notes) => {
+    const note = waivedNoteOf(v, p, notes);
     return titled(C, {class:"Info", source:"Waived · " + WaffleFindings.title(v.check), text:problemText(v, unit) + (note ? " · " + note : ""),
       document:docs.get(v.doc) || (v.domain === "assembly" ? "Assembly" : ""), documentId:v.doc, objectId:v.objects[0]?.id || null, point:v.at[0]?.point || null, time:null, problem:v, waivedRow:true, no:0, group:"Problems"});
   };
@@ -226,8 +227,9 @@ globalThis.WaffleMessages = (() => {
     const names = (p?.documents || []).map(d => d.id + "\u0001" + d.name).join("\u0002");
     const formats = C.formatters();
     if (rowCache?.unit !== unit || rowCache.names !== names || rowCache.project !== p || rowCache.formats !== formats)
-      rowCache = {unit, names, project:p, formats, active:new WeakMap(), waived:new WeakMap(), sources:new Map(), titles:new WeakMap(), again:new WeakMap(), stale:new Map()};
+      rowCache = {unit, names, project:p, formats, waivedStamp:report.stamp, active:new WeakMap(), waived:new WeakMap(), waivedNotes:null, sources:new Map(), titles:new WeakMap(), again:new WeakMap(), stale:new Map()};
     const docs = new Map((p?.documents || []).map(d => [d.id, d.name])), kept = rowCache;
+    if (kept.waivedStamp !== report.stamp) { kept.waivedStamp = report.stamp; kept.waived = new WeakMap(); kept.waivedNotes = null; }
     const STALE_PREFIX = {layout: "layout.", schematic: "schematic.", assembly: "assembly."};
     const inDomain = v => !state.domain || v.domain === state.domain;
     const all = state.domain || state.fab ? report.active.filter(v => inDomain(v) && (!state.fab || v.origin?.kind === "fab" || v.fab)) : report.active;
@@ -240,10 +242,22 @@ globalThis.WaffleMessages = (() => {
       if (!m || retitled(m)) kept.active.set(v, m = activeRow(C, v, docs, unit));
       rows[n] = m;
     }
-    if (state.waived) for (const v of report.waived) if (inDomain(v)) {
-      let m = kept.waived.get(v);
-      if (!m || retitled(m)) kept.waived.set(v, m = waivedRow(C, v, docs, unit, p));
-      rows.push(m);
+    let waivedNotes = kept.waivedNotes;
+    if (state.waived) {
+      if (!waivedNotes) {
+        waivedNotes = new WeakMap();
+        const W = globalThis.WaffleWaivers;
+        if (W && p && report.waived.length) {
+          const list = report.waived.filter(v => !v.raw?.waived?.note);
+          if (list.length) for (const x of W.match(p, list).waived) waivedNotes.set(x.violation, x.record?.note || "");
+        }
+        kept.waivedNotes = waivedNotes;
+      }
+      for (const v of report.waived) if (inDomain(v)) {
+        let m = kept.waived.get(v);
+        if (!m || retitled(m)) kept.waived.set(v, m = waivedRow(C, v, docs, unit, p, waivedNotes));
+        rows.push(m);
+      }
     }
     const stales = new Map();
     for (const r of stale) {
@@ -266,7 +280,7 @@ globalThis.WaffleMessages = (() => {
         places.set(m, k + 1);
         let more = kept.again.get(m);
         if (!more) kept.again.set(m, more = []);
-        m = rows[n] = more[k] ??= m.waivedRow ? waivedRow(C, m.problem, docs, unit, p) : m.staleWaiver ? {...m} : activeRow(C, m.problem, docs, unit);
+        m = rows[n] = more[k] ??= m.waivedRow ? waivedRow(C, m.problem, docs, unit, p, waivedNotes) : m.staleWaiver ? {...m} : activeRow(C, m.problem, docs, unit);
       }
       m.no = n + 1;
     }
