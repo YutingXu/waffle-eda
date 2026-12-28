@@ -241,10 +241,12 @@ globalThis.WaffleAdaptivePrefs = (() => {
     };
     refresh();
 
-    api.actionRow(learnedGroup, "Timing data", "Clear timing data", () => {
+    api.actionRow(learnedGroup, "Timing data", "Clear timing data…", async () => {
       const A = active("clear");
       if (!A) return;
       try {
+        if (!await globalThis.WaffleShell.confirm("The drag and hover timing measured on this device is forgotten. Workflow habits are kept.",
+          {title: "Clear timing data?", scope: "app", confirmLabel: "Clear timing data", danger: true}) || disposed) return;
         A.clear("timing");
         refresh();
         status("Local timing data cleared.");
@@ -256,21 +258,8 @@ globalThis.WaffleAdaptivePrefs = (() => {
       const A = active("clear");
       if (!A) return;
       try {
-        if (globalThis.WaffleShell?.dialog) {
-          const accept = "Clear all learned data";
-          const warning = globalThis.WaffleShell.dialog({
-            title: "Clear all learned data?",
-            scope: "app",
-            body: [el("p", null, "Clear all locally measured timing, workflow habits, naming priors, and registered adaptive domains? Your preferences and projects are kept.")],
-            actions: [
-              {label: "Cancel", default: false},
-              {label: accept, variant: "danger", default: false}
-            ]
-          });
-          const choice = await warning.done;
-          if (disposed) return;
-          if (choice !== accept) return;
-        }
+        if (!await globalThis.WaffleShell.confirm("The timing measured on this device, workflow habits, naming priors and registered adaptive domains are forgotten. Your preferences and projects are kept.",
+          {title: "Clear all learned data?", scope: "app", confirmLabel: "Clear all learned data", danger: true}) || disposed) return;
         A.clear("all", {includeDomains: true});
         refresh();
         status("All locally learned adaptive data cleared.");

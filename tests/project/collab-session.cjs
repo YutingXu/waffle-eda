@@ -51,7 +51,8 @@ Object.assign(globalThis.WaffleNavCommon, {ready: fn => fn(host), toast() {}});
 // Dialogs are the shared builder's (app/shell/ui/dialog.js), built from the UI kit.
 require("../../app/shell/ui/dialog.js");
 require("../../app/shell/ui/kit.js");
-globalThis.WaffleShell = {dialog: globalThis.WaffleUI.dialog};
+let answer = false;
+globalThis.WaffleShell = {dialog: globalThis.WaffleUI.dialog, confirm: async () => answer};
 const prefs = new Map([["collab.realtime", true]]), stored = new Map();
 globalThis.localStorage = {getItem: k => stored.has(k) ? stored.get(k) : null, setItem: (k, v) => stored.set(k, String(v)), removeItem: k => stored.delete(k)};
 globalThis.WafflePref = {get: (k, d) => prefs.has(k) ? prefs.get(k) : d, set: (k, v) => prefs.set(k, v)};
@@ -379,11 +380,11 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(Live.session().r.hiddenCount(), 1);
   assert.ok(!item("odd"), "not shown here");
   await Live.dialog();
-  const discard = [...document.querySelectorAll("dialog[open] button")].find(b => b.textContent === "Discard them");
+  const discard = [...document.querySelectorAll("dialog[open] button")].find(b => b.textContent === "Discard them…");
   assert.ok(discard && !discard.hidden && /1 object from a newer Waffle/.test(discard.parentElement.textContent));
   sent.length = 0;
-  discard.onclick(); assert.ok(!sent.length, "the first press asks again");
-  discard.onclick();
+  await discard.onclick(); assert.ok(!sent.length, "Cancel keeps them");
+  answer = true; await discard.onclick();
   const gone = sent.find(m => m.kind === "ops");
   assert.ok(gone && gone.body.ops.some(op => op.t === "rem" && op.o === "odd"), "discarding is an edit for everyone");
   assert.equal(Live.session().r.hiddenCount(), 0);

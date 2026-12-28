@@ -170,7 +170,7 @@ globalThis.WaffleRecover = (() => {
         const names = head.rows?.filter(r => !r.used).map(r => r.name || r.id) || [];
         const row = K.row({title: head.name || names[0] || "Project folder", detail: names.join(", ") || "Project settings", meta: A.fmtTimeNow(head.written), actions: [
           K.button("Open project", {size: "sm", run: act(host, () => openDraft(head, left.open, host), d, refused)}),
-          K.button("Discard draft", {size: "sm", run: () => discard(head).catch(e => fail(e.message))})]});
+          K.button("Discard draft…", {size: "sm", run: () => discard(head).catch(e => fail(e.message))})]});
         row.tabIndex = 0;
         return row;
       }), {label: "Unsaved changes in project folders"}));
@@ -184,7 +184,10 @@ globalThis.WaffleRecover = (() => {
           const row = K.row({title: time, detail, meta, actions: [
             K.button("Restore", {...size, run: act(host, () => A.restore(m.id), d, fail)}),
             K.button("Open as copy", {...size, run: act(host, () => A.restore(m.id, {copy: true}), d, fail)}),
-            K.button("Delete", {...size, run: async () => { await A.remove([m.id]); await A.refreshRecent(); render(); }})]});
+            K.button("Delete…", {...size, run: async () => {
+              if (!await WaffleShell.confirm("This cannot be undone.", {title: "Delete the snapshot of " + time + "?", scope: "app", confirmLabel: "Delete", danger: true})) return;
+              await A.remove([m.id]); await A.refreshRecent(); render();
+            }})]});
           row.tabIndex = 0;
           return row;
         });

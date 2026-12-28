@@ -2461,7 +2461,7 @@
     // Showing an item or arming a part follows the person to another tab of the project and draft that asked: the
     // Library panel outlives a change of document, and select opens the document the item is in.
     const front=PS.command(navHost,{live:true});
-    return Object.assign(target,{refresh,revision:()=>revision,folderProject:session,
+    return Object.assign(target,{refresh,revision:()=>revision,folderProject:session,confirm:(text,o)=>WaffleShell.confirm(text,o),
       exportBinaryCopy:WaffleIO.exportBinaryCopy,
       onBinaryCopySaved:saved=>{
         const at=typeof saved==="number"?saved:saved?.revision;

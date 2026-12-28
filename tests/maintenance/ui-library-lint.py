@@ -103,20 +103,27 @@ MENU_OK = {
 # Red means that it cannot be undone (docs/ui-library.md › Buttons): file -> what each red button loses for good.
 DANGER_OK = {
     "app/packages/ai-assistant/ai-ui.js": ["the request log", "a provider key"],
+    "app/packages/collab-ui/collab-presence.js": ["the objects set aside in a session"],
+    "app/packages/drawings/drawing-titleblock-ui.js": ["a saved drawing template"],
+    "app/packages/fab-outputs/fab-profiles.js": ["a saved fab profile"],
     "app/packages/library/library-panel-ui.js": ["unsaved changes to a library"],
     "app/packages/macros/macros-ui.js": ["a macro of the workspace"],
+    "app/packages/pcb-routing/route-habits.js": ["learned routing habits"],
     "app/packages/pcb-stackup/viastack-ui.js": ["unapplied template changes"],
     "app/packages/schematic-authoring/parameter-manager.js": ["staged parameter changes"],
+    "app/packages/schematic-authoring/sch-templates.js": ["a saved sheet template"],
     "app/shell/commands-keymap/keymap-editor.js": ["custom shortcuts"],
     "app/shell/commands-keymap/keymap.js": ["custom shortcuts"],
     "app/shell/extension-host/extensions.js": ["an extension's stored data"],
-    "app/shell/prefs-theme-i18n/adaptive-prefs.js": ["learned data"],
+    "app/shell/prefs-theme-i18n/adaptive-prefs.js": ["timing data", "all learned data"],
     "app/shell/prefs-theme-i18n/prefs-controls.js": ["a page's settings"],
     "app/shell/prefs-theme-i18n/prefs-storage.js": ["every setting"],
     "app/shell/project-io-staging/folder-project-ui.js": ["a document whose file is gone"],
+    "app/shell/project-io-staging/foreign-draft-ui.js": ["the only copy of an import"],
     "app/shell/project-io-staging/project-archive-ui.js": ["retained import data"],
-    "app/shell/project-io-staging/recover.js": ["every snapshot", "a draft"],
+    "app/shell/project-io-staging/recover.js": ["every snapshot", "a draft", "a snapshot"],
     "app/shell/project-io-staging/release-ui.js": ["unsaved changes to a job set"],
+    "app/shell/workbench/dock.js": ["a saved layout"],
 }
 DANGER = re.compile(r"""\bvariant\s*[:=]\s*(?:[^,;{}]*\?\s*)?["']danger["']|\bconfirm\([^;]*?\bdanger:\s*true|\bbutton\(.*["'][\w -]*["'],\s*["']danger["']\)""")
 MENU_HELPERS = {"context-menu.js", "nav-common.js"}

@@ -87,7 +87,7 @@ Route Suggestions previews rule-checked ghost completions while you hover an unr
 Open **Route › Routing habits…** (or **Preferences › Route Suggestions**) to turn suggestions on or off, choose whether ghosts appear on hover or only after starting a route, choose what the **Properties key** does while a suggestion shows, and optionally enable **Learn my routing habits**.
 
 - **Rules always win.** Learned habits only weigh legal choices (preferred layer per net class, direction bias, corner style, pad exit, via fanout); they never weaken a clearance, width or corner rule.
-- **Local only.** The profile is stored solely in local storage (for you across projects, or per project). It is never written into the project file unless you choose **Export…**, and **Reset habits** clears it at any time.
+- **Local only.** The profile is stored solely in local storage (for you across projects, or per project). It is never written into the project file unless you choose **Export…**, and **Reset habits…** clears it at any time.
 
 ## Interactive differential pair routing (`P I`)
 

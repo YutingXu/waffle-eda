@@ -125,7 +125,7 @@ require("../support/async-suite.cjs")(async () => {
     await d.getByText(/Close “Sensor interface” in its other window, then open it here\. The draft is kept\./).waitFor();
 
     // Discard asks first.
-    await say("Discard draft");
+    await say("Discard draft…");
     await dialog(fourth, "Discard the draft of “Sensor interface”?").getByRole("button", {name: "Cancel", exact: true}).click();
     assert.equal(await listed.count(), 1);
     await fourth.close();
@@ -205,7 +205,7 @@ require("../support/async-suite.cjs")(async () => {
     d = await recover(sixth);
     for (let left = 1; left >= 0; left--) {
       await rows.first().hover();
-      await rows.first().getByRole("button", {name: "Discard draft", exact: true}).click();
+      await rows.first().getByRole("button", {name: "Discard draft…", exact: true}).click();
       await dialog(sixth, "Discard the draft of “Sensor interface”?").getByRole("button", {name: "Discard draft", exact: true}).click();
       await rows.nth(left).waitFor({state: "detached"});
       assert.equal(await drafts(sixth), left);

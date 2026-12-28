@@ -392,7 +392,8 @@ module.exports = async function outputDialogs(browser) {
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => document.activeElement?.matches?.(".ui-row[aria-selected=true]"));
     assert.equal(await page.evaluate(() => document.activeElement.querySelector(".ui-row-title").textContent), "Probe rules", "the new profile's row has the focus");
-    await d.getByRole("button", {name: "Delete"}).click();
+    await d.getByRole("button", {name: "Delete…"}).click();
+    await page.getByRole("dialog", {name: "Delete the profile Probe rules?", exact: true}).getByRole("button", {name: "Delete", exact: true}).click();
     await page.waitForFunction(() => document.activeElement?.matches?.(".ui-row[aria-selected=true]"));
     assert.ok(!await page.evaluate(() => [...document.querySelectorAll(".ui-row-title")].some(t => t.textContent === "Probe rules")), "the profile is deleted");
     assert.ok(await page.evaluate(() => !!document.activeElement.closest("dialog")), "the focus stays in the dialog after Delete");

@@ -113,7 +113,6 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | app/packages/pcb-editing/pcb-selection-inspector.js | shell | 1 | Apply values that break the design rules? |
 | app/packages/pcb-editing/teardrops.js | shell | 1 | Teardrops |
 | app/packages/pcb-routing/xsignals.js | shell | 1 | xSignals |
-| app/packages/datasheets/datasheet-reader.js | shell | 2 | Download a datasheet and Embed a datasheet |
 | app/packages/drawings/drawing-ui.js | shell | 1 | Add drawing, Add drawing view or table, and Place or Edit text |
 | app/packages/drawings/drawing-titleblock-ui.js | shell | 2 | Title block editor and Drawing templates |
 | app/packages/notebook-authoring/math-editor.js | shell | 1 | Insert or edit an equation |
@@ -135,9 +134,8 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | app/shell/project-io-staging/project-archive-ui.js | shell | 2 | Archive and project file selection |
 | app/shell/project-io-staging/project-windows.js | shell | 1 | Project window location |
 | app/shell/project-io-staging/recover.js | shell | 2 | Recover and Crash diagnostics |
-| app/shell/prefs-theme-i18n/prefs-controls.js | shell | 2 | Confirm Restore defaults and enable selected settings from imports |
+| app/shell/prefs-theme-i18n/prefs-controls.js | shell | 1 | Enable selected settings from imports |
 | app/shell/prefs-theme-i18n/theme-editor.js | shell | 1 | Customise theme |
-| app/shell/prefs-theme-i18n/prefs-storage.js | shell | 1 | Confirm Reset all settings |
 | app/shell/navigation/project-connections.js | shell | 1 | Project connections |
 | app/packages/fab-outputs/release-odb.js | shell | 1 | ODB++ fidelity report (butter.odb) |
 | app/packages/spice/sim-menu.js | shell | 1 | Simulate |
@@ -147,7 +145,6 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | app/shell/workbench/whats-new.js | shell | 1 | What’s new |
 | app/packages/fab-outputs/pick-and-place.js | shell | 1 | Pick-and-place centroids and rotation offsets |
 | app/packages/schematic-authoring/sch-templates.js | shell | 1 | Sheet templates and title block |
-| app/shell/prefs-theme-i18n/adaptive-prefs.js | shell | 1 | Clear all learned data |
 | app/packages/review/design-review.js | shell | 2 | Board connectivity and Export design |
 | app/packages/collab-ui/collab-presence.js | shell | 1 | Collaboration, Live session, People here, Let Waffle use the local network?, save before joining and Restoring a shared version |
 | app/packages/review/revision-panel.js | shell | 1 | Change table |

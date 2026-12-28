@@ -1839,10 +1839,8 @@ globalThis.WaffleCollabPresence = (() => {
       const people = K.chips([], "People in this session"), explain = el("p", ""), chips = new Map();
       explain.setAttribute("role", "status");
       let explained = null;
-      const asideText = el("p"), discard = button("Discard them", () => {
-        // A second press confirms: the objects go for everyone.
-        if (discard.dataset.confirm !== "1") { discard.dataset.confirm = "1"; discard.textContent = "Discard for everyone"; return; }
-        discard.dataset.confirm = ""; discard.textContent = "Discard them"; discardSetAside(session);
+      const asideText = el("p"), discard = button("Discard them…", async () => {
+        if (await WaffleShell.confirm("They go for everyone in the session. This cannot be undone.", {title: "Discard the objects set aside?", confirmLabel: "Discard", danger: true})) discardSetAside(session);
       });
       const aside = el("div");
       aside.append(asideText, discard);
