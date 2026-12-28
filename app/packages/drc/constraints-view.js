@@ -203,7 +203,7 @@ globalThis.WaffleConstraintsView = (() => {
         const c = typeof x === "number" && typeof y === "number" ? x - y : natural(String(x), String(y)); return (c || natural(a[1].name, b[1].name)) * dir; });
       return decorated.map(x => x[1]);
     }
-    const grid = WaffleWindowedTable(wrap, tbody, () => cols.length, paintRow, {rowHeight: 24});
+    const grid = WaffleWindowedTable(wrap, tbody, () => cols.length, paintRow);
     function inCellRange(rIdx, cIdx) {
       if (!state.range) return false;
       const {r0, r1, c0, c1} = normRange(state.range, rows.length, cols.length);

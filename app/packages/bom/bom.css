@@ -3,13 +3,10 @@
 .bom-dialog .ui-sheet-toolbar > .ui-search {flex:1 1 200px;min-width:110px;max-width:340px}
 /* The lines over the detail and the notes. In a small window those two give way first: the lines keep 60 %. */
 .bom-split {grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(min(240px,60%),1fr) minmax(0,auto) minmax(0,auto);block-size:100%}
-.bom-dialog .ui-sheet-grid thead tr.ui-sheet-filter-row th {top:calc(26px*var(--fs-scale))}
 .bom-dialog .ui-sheet-grid th.pin {z-index:3}
 .bom-dialog .ui-sheet-grid th.drop-before {box-shadow:inset 2px 0 var(--focus)}
 .bom-dialog .ui-sheet-grid th.drop-after {box-shadow:inset -2px 0 var(--focus)}
 .bom-dialog .ui-sheet-sort.grouped::before {content:"";display:inline-block;width:3px;height:11px;margin-inline-end:var(--s-4);vertical-align:-1px;border-radius:var(--r-sm);background:var(--primary)}
-.bom-dialog .ui-sheet-grid td {height:max(23px + var(--d-row),var(--row-h-min));padding:2px 8px}
-.bom-dialog .ui-sheet-grid tbody tr:hover td {background:color-mix(in srgb,var(--selection) 30%,var(--paper))}
 .bom-dialog .ui-sheet-grid tbody tr.bom-part td {color:var(--muted)}
 .bom-dialog .ui-sheet-grid tbody tr.bom-part td.bom-lead {box-shadow:inset -2px 0 var(--line-strong)}
 .bom-dialog .ui-sheet-grid tbody tr.is-dnp td:not(.bom-lead) {color:var(--faint);text-decoration:line-through;text-decoration-color:var(--faint)}

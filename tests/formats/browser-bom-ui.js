@@ -383,7 +383,7 @@ async function gridLayout(browser, url = appUrl, evidence) {
               dialog: ".", body: ".ui-sheet-body", wrap: ".ui-sheet-wrap:not([hidden])",
               sort: ".ui-sheet-sort", resize: ".ui-sheet-resize",
               filterCell: ".ui-sheet-filter-row th", filter: ".ui-sheet-filter",
-              rowCell: ".ui-sheet-grid tbody tr:not(.ui-sheet-spacer) td",
+              rowCell: ".ui-sheet-grid tbody tr:not(.ui-sheet-spacer) td:nth-child(3)",
               search: prefix === "bom" ? 'input[aria-label="Search BOM lines"]' : ".cm-search"
             };
             if (prefix === "bom") Object.assign(watch, {
@@ -441,7 +441,17 @@ async function gridLayout(browser, url = appUrl, evidence) {
         assert.ok(links.filter(href => href === "shell/ui/spreadsheet.css").length <= 1);
         // One part, one look in every host: a dialog and a tool paint the same head, however it is opened.
         const face = ({height, background, color, radius, padding, font}) => ({height, background, color, radius, padding, font});
-        for (const part of ["sort"]) assert.deepEqual(face(grids.constraints[part]), face(grids.bom[part]), mode + " " + part + " is the same in both grids");
+        for (const part of ["sort", "rowCell"]) assert.deepEqual(face(grids.constraints[part]), face(grids.bom[part]), mode + " " + part + " is the same in both grids");
+        // The Parameter manager's grid of fields has the same head and rows, from edge to edge.
+        await page.evaluate(() => WaffleNavHost.act("sch-parameter-manager"));
+        const manager = page.locator("dialog.pm-dialog[open]");
+        await manager.locator("tr[data-r]").nth(1).waitFor();
+        assert.deepEqual(await manager.evaluate(d => {
+          const wrap = d.querySelector(".ui-sheet-wrap"), row = wrap.querySelector("tr[data-r]"), text = row.querySelector("td:nth-child(2)"), field = row.querySelector("td > input:not([type=checkbox])");
+          return {head: wrap.querySelector("th").getBoundingClientRect().height - 1, row: row.getBoundingClientRect().height, padding: getComputedStyle(text).padding,
+            inset: field.getBoundingClientRect().x + 1 + parseFloat(getComputedStyle(field).paddingLeft) - field.parentNode.getBoundingClientRect().x, edge: wrap.getBoundingClientRect().x - d.getBoundingClientRect().x};
+        }), {head: grids.bom.sort.height, row: grids.bom.rowCell.height, padding: grids.bom.rowCell.padding, inset: 8, edge: 1}, mode + " Parameter manager keeps the grids' density");
+        await manager.evaluate(d => d.close());
         results[key] = grids;
       } finally { await page.close(); }
     }

@@ -7,11 +7,9 @@
 .cm-tool .cm-find {flex:0 1 260px;min-width:120px}
 .cm-tool .ui-sheet-grid th.editable {box-shadow:inset 0 2px var(--primary)}
 .cm-tool .ui-sheet-grid th.actual .ui-sheet-sort {color:var(--muted)}
-.cm-tool .ui-sheet-grid thead tr.ui-sheet-filter-row th {top:calc(25px*var(--fs-scale));box-shadow:none}
+.cm-tool .ui-sheet-grid thead tr.ui-sheet-filter-row th {box-shadow:none}
 .cm-tool .ui-sheet-grid th.drop-before {box-shadow:inset 2px 0 var(--focus)}
 .cm-tool .ui-sheet-grid th.drop-after {box-shadow:inset -2px 0 var(--focus)}
-.cm-tool .ui-sheet-grid td {height:max(22px + var(--d-row),var(--row-h-min));padding:1px 8px}
-.cm-tool .ui-sheet-grid tbody tr:hover td {background:color-mix(in srgb,var(--selection) 28%,var(--paper))}
 .cm-tool .ui-sheet-grid tbody tr.sel td {background:color-mix(in srgb,var(--selection) 70%,var(--paper));color:var(--selection-ink)}
 .cm-tool .ui-sheet-grid tbody tr.sel td.cell-sel {background:color-mix(in srgb,var(--selection) 85%,var(--paper))}
 .cm-tool .ui-sheet-grid td.cell-active {outline:2px solid var(--focus);outline-offset:-2px}

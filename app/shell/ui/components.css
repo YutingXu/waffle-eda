@@ -816,7 +816,7 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 /* The builder's banded frame (WaffleShell.dialog): between the head (and its tabs and toolbar) and the foot, one body
    region that scrolls with a 16 px inset; a split layout in it fills it edge to edge. */
 .shell-dialog.ui-split-dialog > .ui-dialog-body {flex:1 1 auto;min-block-size:0;overflow:auto;overscroll-behavior:contain;padding:var(--s-16)}
-.shell-dialog.ui-split-dialog > .ui-dialog-body:has(> :is(.ui-split-manager,.ui-split-workspace,.ui-split)) {display:flex;flex-direction:column;overflow:hidden;padding:0}
+.shell-dialog.ui-split-dialog > .ui-dialog-body:has(> :is(.ui-split-manager,.ui-split-workspace,.ui-split,.ui-sheet-body:only-child)) {display:flex;flex-direction:column;overflow:hidden;padding:0}
 .shell-dialog.ui-split-dialog > .ui-dialog-body > .ui-split {flex:1 1 auto}
 .shell-dialog.ui-split-dialog > .ui-sheet-toolbar {flex:none}
 .shell-dialog > .ui-split-foot {margin:0}
