@@ -91,9 +91,10 @@ require("../support/async-suite.cjs")(async () => {
     const set = {name:"Cold", variants:"base", outputs:["bom", "pnp"].map(kind => ({kind, options:{variant:lite.id}}))};
     try {
       delete globalThis.WaffleVariants;
+      WaffleKernelHost.provide("variants", null);
       await assert.rejects(generate(p, set, {date}), /load assembly variants/i);
       assert.throws(() => R.releaseSync(p, set, {date, force:true}), /load assembly variants/i);
-    } finally { globalThis.WaffleVariants = V; }
+    } finally { globalThis.WaffleVariants = V; WaffleKernelHost.provide("variants", V); }
     const run = await release(p, set, {date});
     assert.ok(run.ok);
     for (const file of [/BOM.*\.csv$/, /Pick Place.*\.csv$/]) {

@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 
 globalThis.WaffleBlocks = (() => {
   const A=Waffle;
@@ -285,5 +286,8 @@ globalThis.WaffleBlocks = (() => {
     const [x,y,x1,y1]=rectangle(gesture.start,cursor);
     return {kind:"graphic",layer:"Mechanical",width:.12,closed:true,points:[[x,y],[x1,y],[x1,y1],[x,y1]]};
   }
+  WaffleKernelHost.when("model", W => W.registerValidator("blocks", {
+    project(p) { if (p.layoutBlocks != null) p.layoutBlocks.forEach(b => validate(b)); }
+  }), "validator:blocks");
   return {open,canvasClick,cancel,overlay,capture,prepare,validate,find,store,netNames};
 })();

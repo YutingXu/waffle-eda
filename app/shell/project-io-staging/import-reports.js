@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 
 // Import reports and source bytes belong to the open file session. Undo can return to a
 // previous session with the same document IDs. Closing a report tab only closes its view.
@@ -537,5 +538,7 @@ globalThis.WaffleImportReports = (() => {
     h.registerAction("import-report", () => openDocument());
   }
   globalThis.WaffleNavCommon?.ready?.(attach);
-  return Object.freeze({remember, show, showImport, recent, available, availableForSession, retained, retainedForSession, installRetained, discard, withOriginals, selectedFile:f=>fileGrants.get(f), capture:state, restore, setSourceRules, needsProjection, snapshot, storageVersion, openDocument, sourceDocument, comparison, restoreAppearance, bindSource, provenance, kicadHistoryScope, attach});
+  const exported = Object.freeze({remember, show, showImport, recent, available, availableForSession, retained, retainedForSession, installRetained, discard, withOriginals, selectedFile:f=>fileGrants.get(f), capture:state, restore, setSourceRules, needsProjection, snapshot, storageVersion, openDocument, sourceDocument, comparison, restoreAppearance, bindSource, provenance, kicadHistoryScope, attach});
+  WaffleKernelHost.provide("importReports", exported);
+  return exported;
 })();

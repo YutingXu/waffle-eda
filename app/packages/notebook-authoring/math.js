@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 
 // TeX atom spacing and OpenType MATH layout. All display-list positions share one baseline,
 // in source ems. Cached commands carry original font GIDs and UTF-16 source ranges.
@@ -712,7 +713,7 @@ globalThis.WaffleMath = (() => {
       d = noteDimensions(l, size);
     draw(ctx, l, { x: item.x + d.dx, y: item.y + d.dy, size, ink });
   }
-  return Object.freeze({
+  const exported = Object.freeze({
     layout,
     draw,
     svg,
@@ -722,4 +723,6 @@ globalThis.WaffleMath = (() => {
     DEFAULT_SIZE,
     commands: T.commands
   });
+  WaffleKernelHost.provide("mathLayout", exported);
+  return exported;
 })();

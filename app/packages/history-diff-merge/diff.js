@@ -1143,6 +1143,38 @@ globalThis.WaffleDiff = (() => {
     return out;
   }
 
+  const NOTEBOOK_READERS = {
+    calculation: {name: "WaffleCalculations", files: ["shared/engineering-constants/preferred-values","packages/calculations/calculation-intent","packages/calculations/calculation-helpers","packages/calculations/calculation-core","kernel/records/calculation-records","packages/calculations/calculation-design","packages/calculations/calculation-graph","packages/calculations/calculation-checks","packages/calculations/calculation-actions","packages/calculations/calculations"]},
+    table: {name: "WaffleTableVisual", files: ["kernel/format2/source-file","kernel/records/table-data","packages/calculations/calculation-intent","packages/calculations/calculation-core","packages/calculations/calculation-graph","packages/calculations/calculation-design","kernel/records/widget-fallback","packages/widgets/widget-catalogue","packages/widgets/sheet-widgets","packages/tables/table-exchange","packages/tables/table-formulas","packages/tables/table-visual"]},
+    widget: {name: "WaffleSheetWidgets", files: ["shared/engineering-constants/preferred-values","packages/calculators/calculators","kernel/records/widget-fallback","packages/widgets/widget-catalogue","packages/widgets/sheet-widgets","shell/extension-host/extension-widget-declarations","shell/extension-host/extension-widgets"]},
+    markup: {name: "WaffleMarkup", files: ["packages/review/review-comments","packages/notebook-authoring/sch-note-ink","packages/notebook-authoring/sch-note-leader","packages/notebook-authoring/sch-note-layer","packages/review/review-notes-model"]}
+  };
+  function loadNotebookReaders(projects) {
+    const N = globalThis.WaffleNotebook;
+    if (!N) return;
+    for (const kind of N.contentKinds(projects)) {
+      const m = NOTEBOOK_READERS[kind];
+      if (!m || globalThis[m.name]) continue;
+      if (typeof importScripts === "function") {
+        try { importScripts(...m.files.map(n => "../../" + n + ".js")); } catch (error) {
+          if (error.name !== "NetworkError") throw error;
+        }
+      // @ts-ignore CommonJS is available to the Node headless reader.
+      } else if (typeof require === "function") {
+        // Older builds can still show a newer note's saved plain-text projection.
+        // @ts-ignore Node's module resolver checks for the optional reader without loading it.
+        try { require.resolve("../../" + m.files.at(-1) + ".js"); } catch (error) { if (error.code === "MODULE_NOT_FOUND") continue; throw error; }
+        // @ts-ignore The current record's reader is present.
+        for (const name of m.files) require("../../" + name + ".js");
+      }
+    }
+  }
+  async function demandNotebookReaders(projects) {
+    const N = globalThis.WaffleNotebook, lazy = globalThis.WaffleLazy, available = lazy?.modules?.();
+    if (!N || !available) return;
+    const names = N.contentKinds(projects).map(k => NOTEBOOK_READERS[k]?.name).filter(name => name && !globalThis[name] && available.includes(name));
+    if (names.length) await lazy.need(names);
+  }
   // ------------------------------------------------------------------ the comparison
   function *compareSteps(before, after, opts, cache) {
     const t0 = now(), o = options(opts), phases = {};
@@ -1159,6 +1191,7 @@ globalThis.WaffleDiff = (() => {
       else if(typeof importScripts==="function") importScripts("../../kernel/records/note-fields.js","../../kernel/records/notebook.js");
     }
     const notebook=hasNotes && globalThis.WaffleNotebook;
+    if(notebook) loadNotebookReaders([before, after]);
     const noteA=notebook && notebook.prepare(before,opts?.notebookBefore),noteB=notebook && notebook.prepare(after,opts?.notebookAfter);
     const previously = {...IA.prepared};
     phase("index");
@@ -2438,7 +2471,7 @@ globalThis.WaffleDiff = (() => {
   }
   async function compareInBackground(before, after, opts, active) {
     if(!globalThis.WaffleNotebook && globalThis.WaffleLazy && [before,after].some(p=>p?.documents?.some(d=>d.items?.some(noteOwner)))) await globalThis.WaffleLazy.need("WaffleNotebook");
-    if(globalThis.WaffleNotebook) await WaffleNotebook.demand([before,after]);
+    if(globalThis.WaffleNotebook) await demandNotebookReaders([before,after]);
     const o = {...DEFAULTS, ...opts};
     if (wantsWorker(before, after, o)) {
       try { const r = await inWorker(before, after, opts, active); return active() ? r : null; } catch { /* fall back to slices */ }

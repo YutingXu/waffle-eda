@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
 
 // Sparse Butter tables. Axis IDs are authored once. A cell is identified by its
 // two axes, including when two collaborators fill the same empty cell offline.
@@ -489,7 +490,7 @@ globalThis.WaffleTableData = (() => {
     if(!resolved)return null;
     const {item,rowId,columnId,content}=resolved,s=item.widget.state,axes=index(s),row=s.rows[axes.rows.get(rowId)];
     if(row.removed||row.queryEmpty||row.object&&s.query?.fields.some(f=>f.columnId===columnId)||content&&content.kind!=="literal")return null;
-    if(content){const raw=content.text.trim();if(raw && !(G.WaffleCalculationCore?.parseBoundValue(raw)?.ok ?? Number.isFinite(Number(raw))))return null;}
+    if(content){const raw=content.text.trim();if(raw && !(G.WaffleKernelHost.get("quantityParser")?.parseBoundValue(raw)?.ok ?? Number.isFinite(Number(raw))))return null;}
     return {...resolved,unit:s.columns[axes.columns.get(columnId)].unit||""};
   }
   function registerNumericFields(api) {
@@ -539,9 +540,10 @@ globalThis.WaffleTableData = (() => {
     if(retained.length)project.numericExpressions=retained;
     else delete project.numericExpressions;
   }
-  if(G.WaffleNumericFields?.registerTargetResolver)registerNumericFields(G.WaffleNumericFields);
-  return Object.freeze({feature,version,limits,is,isItem,create,upgrade,fallback,preview,validate,validateNativeCells,index,axisIndex,get,change,cellId,savedQueryScope,
+  const exported = Object.freeze({feature,version,limits,is,isItem,create,upgrade,fallback,preview,validate,validateNativeCells,index,axisIndex,get,change,cellId,savedQueryScope,
     letters,label,range,merged,join,split,target,resolveTarget,readTarget,writeTarget,contentOK,styleOK,refOK,batch,axis,compareTables,presentationRows,equal,
     changedFrom,changedCells,recentCellEdit,cellTransition,cellUndoScope,replayCell,contentKinds,assertEditable,validateView,registerNumericFields,clearReplacedNumericTargets});
+  G.WaffleKernelHost.provide("tableData", exported);
+  return exported;
 })();
 if(typeof module!=="undefined")module.exports=globalThis.WaffleTableData;

@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 // Channeled schematics (single-sheet inline repeater): select a region, frame, or
 // components/wires/nets on a schematic sheet and repeat them N times as self-contained
 // channels — no separate child schematic sheet needed.
@@ -3584,6 +3585,10 @@ globalThis.WaffleSchChannels = (() => {
   const boot = () => G.WaffleNavCommon?.ready?.(install);
   if (G.WaffleNavCommon) boot();
   else if (G.document?.addEventListener) G.document.addEventListener("DOMContentLoaded", boot, {once: true});
+
+  WaffleKernelHost.when("model", W => W.registerValidator("schChannels", {
+    document(d, {invalid, lenient}) { if (!lenient && d.channelGroups != null) validateGroups(d.channelGroups, invalid); }
+  }), "validator:schChannels");
 
   return Object.freeze({
     collectSelection,

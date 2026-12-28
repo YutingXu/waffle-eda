@@ -1796,5 +1796,8 @@ globalThis.WafflePanel = (() => {
   const exported = Object.freeze({VERSION, DEFAULTS, GENERIC, APPROX, VCUT, PRESETS, THIEVING, applyPreset, startPreset, fillet, features, drawing, fitArray, headless, report, normalize, validate, create, layout, trace, prepare, analyse, build, describe, flatten, resolvedPlacement, definitionsFor, projectionOf, projectedItem, projectedChanges, bindGeometry, view, stepInput, step,
     check, orderNotes, facts, profileFor, open, inspect, panelOf, sourceBoards, boardEdges, panelBoards: boardsOf, panelBom, expandRefs, routed, boardProblems});
   WaffleKernelHost.provide("panel", exported);
+  WaffleKernelHost.when("model", W => W.registerValidator("panel", {
+    document(d, {invalid, lenient}) { if (d.kind === "panel") try { validate(d.panel, lenient); } catch { throw invalid(); } }
+  }), "validator:panel");
   return exported;
 })();

@@ -883,5 +883,8 @@ globalThis.WafflePCBText = (() => {
     props, layout, layoutItem, hasProjectText, hasDynamicText, shownText, projectItem, withLetters, toPrimitives, physicalInk, placedTexts, placedInk, placedBox, inkKey, lettering, collect, hitBox, paintBox, hitDistance, corners, draw, kicad, valid, inspector,
     setGlyphSource: src => { richText(true).setGlyphSource(src); }, signature, clearCache};
   WaffleKernelHost.provide("pcbText", exported);
+  WaffleKernelHost.when("model", W => W.registerValidator("pcbText", {
+    item(i, _d, {invalid, lenient}) { if (i.kind === "label" && !valid(i, lenient)) invalid(); }
+  }), "validator:pcbText");
   return exported;
 })();

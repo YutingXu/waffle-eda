@@ -44,7 +44,7 @@ globalThis.WaffleSignals = (() => {
   // Two-pin series parts (SERIES2) and resistor networks (NETWORK).
   const SERIES2 = /^(R|C|L|FB|JP|NT|Z)\d/i, NETWORK = /^(RN|RA|RP|RR)\d/i;
   const POWER = /^(?:[ADPS]?GND\w*|GND\w*|VSS\w*|VCC\w*|VDD\w*|VEE\w*|VBUS\w*|VBAT\w*|VIN\w*|VREF\w*|VTT\w*|VPP\w*|PWR\w*|[+-]?\d+V\d*\w*|[+-]?\d+(?:\.\d+)?V\w*|P\d+V\d*\w*|\+\w+)$/i;
-  const supply = net => { const I = G.WaffleNetIntent; if (I?.isSupply) { try { return !!I.isSupply(net); } catch { /* fallback */ } } return POWER.test(net); };
+  const supply = net => { const I = Host.get("netIntent"); if (I?.isSupply) { try { return !!I.isSupply(net); } catch { /* fallback */ } } return POWER.test(net); };
 
   // ------------------------------------------------------------------ hashing
   // The canonical JSON in two lanes, FNV-1a and a length-seeded multiplicative lane: ids and memo keys.
@@ -524,10 +524,10 @@ globalThis.WaffleSignals = (() => {
   }
   const sourceCache = new WeakMap();
   function sourceClasses(board) {
-    const lines = board?.sourceClasses;
-    if (!Array.isArray(lines) || !lines.length || !G.WaffleAltiumRules?.classes) return null;
+    const lines = board?.sourceClasses, AR = Host.get("altiumRules");
+    if (!Array.isArray(lines) || !lines.length || !AR?.classes) return null;
     const hit = sourceCache.get(lines); if (hit) return hit;
-    let c = null; try { c = G.WaffleAltiumRules.classes(lines); } catch { c = null; }
+    let c = null; try { c = AR.classes(lines); } catch { c = null; }
     if (c) sourceCache.set(lines, c);
     return c;
   }
@@ -793,11 +793,11 @@ globalThis.WaffleSignals = (() => {
   const EMPTY_DIRECTIVES = Object.freeze({records: Object.freeze([]), issues: Object.freeze([]), stamp: null});
   const directiveResults = new WeakMap();
   function blanketNetsOf(sheet, defs, blanket, g, masked) {
-    try { return [...new Set([...(G.WaffleSchObjects?.blanketNets?.(sheet, defs, blanket, g, masked)?.nets || [])].filter(n => validName(n)))].sort(natural); }
+    try { return [...new Set([...(Host.get("schObjects")?.blanketNets?.(sheet, defs, blanket, g, masked)?.nets || [])].filter(n => validName(n)))].sort(natural); }
     catch { return []; }
   }
   function inferDiffLeg(net) {
-    const NI = G.WaffleNetIntent;
+    const NI = Host.get("netIntent");
     if (NI?.polarity) {
       try {
         const p = NI.polarity(net);
@@ -811,7 +811,7 @@ globalThis.WaffleSignals = (() => {
     const records = [], issues = [];
     if (!project?.documents) return EMPTY_DIRECTIVES;
     let defs = null, hier;
-    const hierarchy = G.WaffleHierarchy, A = G.Waffle, SO = G.WaffleSchObjects;
+    const hierarchy = G.WaffleHierarchy, A = G.Waffle, SO = Host.get("schObjects");
     // A wire's or placed directive's net can come from another sheet. Share the hierarchy's
     // certified electrical graph only when a directive needs its connectivity map.
     function wireGraph(version) {
@@ -989,7 +989,7 @@ globalThis.WaffleSignals = (() => {
     const pol = typeof polOf === "function" ? nets.map(polOf) : nets.map(n => polOf?.get?.(n) ?? null);
     if (pol[0] === 1 || pol[1] === -1) return {positive: nets[0], negative: nets[1], assumed: false};
     if (pol[0] === -1 || pol[1] === 1) return {positive: nets[1], negative: nets[0], assumed: false};
-    try { const o = G.WaffleNetIntent?.orient?.(nets); if (o) return {positive: o.positive, negative: o.negative, assumed: o.known === false}; } catch {}
+    try { const o = Host.get("netIntent")?.orient?.(nets); if (o) return {positive: o.positive, negative: o.negative, assumed: o.known === false}; } catch {}
     const [positive, negative] = [...nets].sort(cmpFn);
     return {positive, negative, assumed: true};
   }
@@ -1315,8 +1315,7 @@ globalThis.WaffleSignals = (() => {
       }
     });
   };
-  if (G.Waffle) registerWithModel(G.Waffle);
-  else (G[Symbol.for("waffle.modelHooks")] ??= []).push(registerWithModel);
+  Host.when("model", registerWithModel, "validator:signals");
 
   return Object.freeze({VERSION, KINDS, validate, attach, bindOwner, projectOf, series, seriesPairs, channelPairs, seriesAcross, model, scopeEnv, fromLegacy, toLegacy, canonicalLegacy, legacyOf, effective,
     edit, applyClasses, xsView, renameNet, hash, exportName, supply, hasDirective, directives, orientPair,

@@ -249,6 +249,7 @@ async function outputsCoverTheirTarget() {
   const missing = "Load assembly variants before generating this output.";
   try {
     delete globalThis.WaffleVariants;
+    WaffleKernelHost.provide("variants", null);
     for (const [name, output] of Object.entries(both)) {
       assert.throws(() => output("Lite"), {message: missing}, name);
       assert.throws(() => output("Nope"), {message: "There is no assembly variant called Nope. Variants: Lite."}, name);
@@ -256,7 +257,7 @@ async function outputsCoverTheirTarget() {
     }
     p.activeVariant = lite.id;
     for (const [name, output] of Object.entries(page)) if (name !== "job") assert.throws(() => output(undefined), {message: missing}, name);
-  } finally { globalThis.WaffleVariants = V; }
+  } finally { globalThis.WaffleVariants = V; WaffleKernelHost.provide("variants", V); }
   assert.equal(B.report(p).variant, "Lite");
 }
 
