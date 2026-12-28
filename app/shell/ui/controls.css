@@ -8,6 +8,7 @@
    kept only where contrast is the point: the high-contrast themes and forced colours. */
 :root:not([data-theme=hc],[data-theme-id=hc-light],[data-hc]) {
   --button-face:color-mix(in srgb, var(--ink) 9%, transparent);
+  --segment-on:light-dark(var(--field),color-mix(in srgb,var(--raised),var(--ink) 18%)); /* the chosen segment on its --button-face track */
   --button-face-hover:color-mix(in srgb, var(--ink) 14%, transparent);
   --button-secondary-hover:color-mix(in srgb, var(--ink) 16%, transparent);
   --button-face-pressed:color-mix(in srgb, var(--ink) 19%, transparent);
@@ -833,9 +834,9 @@ p:where(.ui-dialog-body),:where(.ui-dialog-body,.work-dialog,.message-dialog) p 
 :root:not([data-theme=hc],[data-theme-id=hc-light],[data-hc]) {
   /* Segmented control: a soft track; the chosen segment is raised, not outlined or blue. */
   & .ui-segmented {gap:2px;padding:2px;border-radius:var(--chrome-control-radius);background:var(--button-face)}
-  & .ui-segmented > .ui-segment:is(button,label) {--ui-seg-fill:light-dark(var(--field),var(--raised));min-height:calc(var(--ui-control-height) - 4px);margin:0;border-color:transparent;border-radius:var(--r-md);background:transparent;color:var(--muted);font-weight:var(--fw-medium)}
+  & .ui-segmented > .ui-segment:is(button,label) {--ui-seg-fill:var(--segment-on);min-height:calc(var(--ui-control-height) - 4px);margin:0;border-color:transparent;border-radius:var(--r-md);background:transparent;color:var(--muted);font-weight:var(--fw-medium)}
   & .ui-segmented > .ui-segment:hover:not(:disabled,:has(:disabled)) {background:var(--button-face);color:var(--ink)}
-  & .ui-segmented > .ui-segment[data-tone=warning] {--ui-seg-fill:color-mix(in srgb,var(--warn-line) 34%,light-dark(var(--field),var(--raised)))}
+  & .ui-segmented > .ui-segment[data-tone=warning] {--ui-seg-fill:color-mix(in srgb,var(--warn-line) 34%,var(--segment-on))}
   & .ui-segmented > .ui-segment[data-tone=danger] {--ui-seg-fill:light-dark(color-mix(in srgb,var(--danger) 15%,var(--field)),color-mix(in srgb,var(--danger-fill) 32%,var(--field)))}
   & .ui-segmented > .ui-segment[data-tone=danger][data-strong] {--ui-seg-fill:var(--danger-fill)}
   & .ui-segmented > .ui-segment:is([aria-pressed=true],[aria-checked=true],:has(input:checked)) {background:var(--ui-seg-fill);border-color:transparent;color:var(--ink)}
@@ -849,7 +850,7 @@ p:where(.ui-dialog-body),:where(.ui-dialog-body,.work-dialog,.message-dialog) p 
   & .ui-segmented {position:relative}
   & .ui-segmented[data-sliding]::before {content:"";position:absolute;inset-block:2px;left:0;right:0;
     clip-path:inset(0 calc(100% - var(--ui-thumb-x) - var(--ui-thumb-w)) 0 var(--ui-thumb-x) round var(--r-md));
-    background:var(--ui-thumb-bg,light-dark(var(--field),var(--raised)));pointer-events:none}
+    background:var(--ui-thumb-bg,var(--segment-on));pointer-events:none}
   & .ui-segmented[data-sliding=go]::before {transition:clip-path calc(var(--motion-toggle) * var(--motion-move)) var(--ease-decelerate),
     background-color calc(var(--motion-toggle) * var(--motion-move)) var(--ease-decelerate)}
   & .ui-segmented[data-sliding] > .ui-segment:is(button,label) {background:transparent}

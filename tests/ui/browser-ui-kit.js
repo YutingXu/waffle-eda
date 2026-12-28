@@ -1041,14 +1041,19 @@ async function captionTables(page) {
   });
 }
 
+// Switch the theme and wait for it: a change cross-fades, so the new colours come after the call returns.
+async function useTheme(page, preset) {
+  await page.evaluate(preset => WaffleTheme.set({preset, followSystem:false}), preset);
+  await page.waitForFunction(preset => document.documentElement.dataset.theme === preset, preset);
+}
 // A CAD well is positioned, so K.overlayLabel sits in its end corner (6 px in); a drawing inside it (svg or canvas) takes
 // the face's ink (--canvas-ink on the canvas face, --sheet-ink on paper), readable on the well in light and dark; the
 // overlay label keeps the theme's ink on its own surface.
 async function cadWells(page) {
   const out = {};
   for (const preset of ["light", "dark", "classic", "hc"]) {
+    await useTheme(page, preset);
     out[preset] = await page.evaluate(async preset => {
-      WaffleTheme.set({preset, followSystem:false});
       const K = await WaffleLazy.need("WaffleUIKit"), result = {};
       for (const face of ["canvas", "paper"]) {
         const well = K.el("div", "ui-cad-well"); if (face === "paper") well.dataset.face = "paper";
@@ -1072,7 +1077,7 @@ async function cadWells(page) {
       return result;
     }, preset);
   }
-  await page.evaluate(() => WaffleTheme.set({preset:"light", followSystem:false}));
+  await useTheme(page, "light");
   return out;
 }
 
@@ -1081,8 +1086,8 @@ async function cadWells(page) {
 async function wellEmpties(page) {
   const out = {};
   for (const preset of ["light", "dark"]) {
+    await useTheme(page, preset);
     out[preset] = await page.evaluate(async preset => {
-      WaffleTheme.set({preset, followSystem:false});
       const K = await WaffleLazy.need("WaffleUIKit"), wells = ["canvas", "paper"].map(face => {
         const w = K.el("div", "ui-cad-well"); if (face === "paper") w.dataset.face = "paper"; w.style.blockSize = "120px";
         w.append(K.empty({title:"No preview", text:"Pick a part to see it here.", centred:true})); return [face, w]; });
@@ -1096,7 +1101,7 @@ async function wellEmpties(page) {
       return result;
     }, preset);
   }
-  await page.evaluate(() => WaffleTheme.set({preset:"light", followSystem:false}));
+  await useTheme(page, "light");
   return out;
 }
 
@@ -1798,8 +1803,8 @@ async function helpLines(page) {
 async function quietPressed(page) {
   const out = {};
   for (const preset of ["light", "dark", "hc"]) {
+    await useTheme(page, preset);
     out[preset] = await page.evaluate(async preset => {
-      WaffleTheme.set({preset, followSystem:false});
       const K = await WaffleLazy.need("WaffleUIKit"), quiet = K.button("Pin", {variant:"quiet", pressed:true}), secondary = K.button("Pin", {pressed:true}), off = K.button("Pin", {variant:"quiet"});
       const bar = K.toolbar([quiet, secondary, off]);
       // On looks on from the state alone: a button without a variant, a small one, and one outside a toolbar.
@@ -1813,11 +1818,16 @@ async function quietPressed(page) {
       const result = {anyPlace:alone.every(b => cs(b).backgroundColor === cs(secondary).backgroundColor), current:steps.map(r => cs(r).backgroundColor === cs(steps[0]).backgroundColor),
         sameFace:cs(quiet).backgroundColor === cs(secondary).backgroundColor && cs(quiet).borderTopColor === cs(secondary).borderTopColor,
         filled:cs(quiet).backgroundColor !== cs(off).backgroundColor, readable:ratio(cs(quiet).color, cs(quiet).backgroundColor) >= 4.5};
+      // The chosen segment stands off its track, and its label reads on it (the light theme's white on grey is 1.26:1).
+      if (preset !== "hc") { const seg = K.segmented([["a", "A"], ["b", "B"]], {value:"a"}), page = K.el("div"); page.style.background = "var(--surface)"; page.append(seg); document.body.append(page);
+        const [r, g, b, a] = cs(seg).backgroundColor.match(/[\d.]+/g).map(Number), base = rgb(cs(page).backgroundColor), on = cs(seg.firstChild);
+        const track = "rgb(" + [r, g, b].map((v, i) => v * 255 * a + base[i] * (1 - a)).join(" ") + ")";
+        result.segment = ratio(on.backgroundColor, track) >= (preset === "dark" ? 1.5 : 1.2) && ratio(on.color, on.backgroundColor) >= 4.5; page.remove(); }
       for (const n of [bar, ...alone, ...steps]) n.remove();
       return result;
     }, preset);
   }
-  await page.evaluate(() => WaffleTheme.set({preset:"light", followSystem:false}));
+  await useTheme(page, "light");
   return out;
 }
 
@@ -2173,7 +2183,7 @@ async function libraryParts(browser, touch) {
     for (const [check, off] of await listColumns(page)) assert.ok(Math.abs(off) <= .5, `list columns: ${check} is ${off} px off`);
     assert.deepEqual(await codeBlocks(page), {padding:"6px 8px", font:["11px", true], clipped:false}, "a code block keeps its face in a hand-built dialog and is not clipped in a property value");
     for (const [value, off] of Object.entries(await helpLines(page))) assert.ok(Math.abs(off) <= .5, `a help line under a ${value} value is ${off} px off its text`);
-    assert.deepEqual(await quietPressed(page), Object.fromEntries(["light", "dark", "hc"].map(p => [p, {anyPlace:true, current:[true, true, true, false], sameFace:true, filled:true, readable:true}])),
+    assert.deepEqual(await quietPressed(page), Object.fromEntries(["light", "dark", "hc"].map(p => [p, {anyPlace:true, current:[true, true, true, false], sameFace:true, filled:true, readable:true, ...(p === "hc" ? {} : {segment:true})}])),
       "a pressed quiet button shows the pressed face, readable, in light, dark and high contrast");
     for (const [where, unit] of Object.entries(await fieldUnits(page)))
       assert.deepEqual(unit, {face:["1px", "0px"], height:28, unitEnd:9, baseline:true}, `a number's unit inside its field in a ${where} (${touch ? "touch" : "desktop"})`);
