@@ -105,6 +105,42 @@ globalThis.WaffleDRCMarkers = (() => {
     return b;
   }
   function box(doc, defs, v, ids) { return boundsOf(shapes(doc, defs, v, ids), v); }
+  function cachedBox(doc, defs, v, rev = null, preferPrior = false) {
+    if (!v) return null;
+    const g = geometry(doc, defs, rev);
+    if (preferPrior) {
+      const prev = g.latest[v.waived ? "waived" : "active"], s = prev?.byFinding?.get(v);
+      if (s !== undefined && prev.columns.table === prev) {
+        const at = prev.box.subarray(4 * s, 4 * s + 4);
+        if (at[0] === at[0]) return [...at];
+      }
+      if ((v.id && !g.ids.has(v.id)) || (v.otherId && !g.ids.has(v.otherId))) return null;
+    }
+    return box(doc, defs, v, g.ids);
+  }
+  // In coarse overview, adding or removing a finding in a cell can retire or restore a singleton's
+  // outline in that cell; check whether any touched cell's joint bounds reach `view`.
+  function cellDamageReaches(canvas, doc, boxes, view) {
+    if (!view || !boxes?.length) return true;
+    const index = canvas && paneEligibility.get(canvas)?.get(doc)?.index;
+    if (!index) return true;
+    const {cell, columns} = index;
+    for (const b of boxes) {
+      if (reaches(b, view)) return true;
+      const x0 = Math.floor(b[0] / cell), x1 = Math.floor(b[2] / cell);
+      const y0 = Math.floor(b[1] / cell), y1 = Math.floor(b[3] / cell);
+      if ((x1 - x0 + 1) * (y1 - y0 + 1) > 64) return true;
+      for (let x = x0; x <= x1; x++) {
+        const col = columns.get(x);
+        if (!col) continue;
+        for (let y = y0; y <= y1; y++) {
+          const bin = col.get(y);
+          if (bin && reaches(bin.bounds, view)) return true;
+        }
+      }
+    }
+    return false;
+  }
 
   // ------------------------------------------------------------------ visibility and filter
   const shown = (s, hidden) => !hidden || !hidden.size || s.layer === "Multi" || !hidden.has(s.layer);
@@ -113,13 +149,17 @@ globalThis.WaffleDRCMarkers = (() => {
   // `rev` (the editor's revision) keeps the findings' table between frames; `view` (a world box) leaves out
   // the rows that cannot reach it. owner: the pane's answers (eligibilityFor).
   function visibleList(doc, defs, list, o = {}, owner = null, kind = "active", pass = {}) {
-    const t = tableOf(doc, defs, list, o, pass), out = [];
+    const t = tableOf(doc, defs, list, o, pass, kind === "waived" ? o.waivedChange : o.change), out = [];
     if (!t) return out;
-    const states = statesOf(owner, kind, t), {view = null, focused = null} = o;
+    const states = statesOf(owner, kind, t), {view = null, focused = null} = o, slots = t.outOfSlotOrder ? [] : null;
     for (let k = 0; k < t.found.length; k++) {
       if (!t.drawn[k] || listedOut(t.found[k], focused) || !boxReaches(t, k, view)) continue;
       const state = stateAt(t, k, states, o);
-      if (state !== HIDDEN) out.push(viewAt(t, k, state, o.hidden, pass));
+      if (state !== HIDDEN) { out.push(viewAt(t, k, state, o.hidden, pass)); if (slots) slots.push(k); }
+    }
+    if (slots && out.length > 1) {
+      const idx = slots.map((_, i) => i).sort((a, b) => t.order[slots[a]] - t.order[slots[b]]);
+      return idx.map(i => out[i]);
     }
     return out;
   }
@@ -194,12 +234,41 @@ globalThis.WaffleDRCMarkers = (() => {
   // places names the set of places; was and from, the set it was carried from and each finding's place there.
   // A list of the same findings in the same order (another publication, a drag preview) goes on in the columns it
   // finds: they say what the last table to write them does (columns.table), and an earlier one is not read again.
-  const HIDDEN = 1, DIM = 2, LIVE = 3, NEAR = 64;
+  const HIDDEN = 1, DIM = 2, LIVE = 3, NEAR = 64, MAX_EDIT_LOG = 32, MAX_EDIT_SLOTS = 2048, ORDER_STEP = 65536;
   let stamps = 0, placeSets = 0;
-  const makeColumns = n => ({drawn: new Uint8Array(n), box: new Float64Array(4 * n), layer: new Uint16Array(2 * n), print: new Float64Array(n), stamp: new Uint32Array(n)});
+  const makeColumns = (cap, editBase = 0) => ({cap, drawn: new Uint8Array(cap), box: new Float64Array(4 * cap), layer: new Uint16Array(2 * cap), print: new Float64Array(cap), stamp: new Uint32Array(cap), order: new Float64Array(cap), maxOrder: 0, edits: [], editBase, table: null});
+  function recordEdits(columns, at, slots) {
+    if (!slots.length) return;
+    columns.edits.push({at, slots});
+    let total = 0;
+    for (const e of columns.edits) total += e.slots.length;
+    while (columns.edits.length > MAX_EDIT_LOG || total > MAX_EDIT_SLOTS) {
+      const dropped = columns.edits.shift();
+      total -= dropped.slots.length;
+      columns.editBase = dropped.at;
+    }
+  }
+  function addItemSlot(byItem, id, s) {
+    if (!id) return;
+    const cur = byItem.get(id);
+    if (cur === undefined) byItem.set(id, s);
+    else if (typeof cur === "number") { if (cur !== s) byItem.set(id, new Set([cur, s])); }
+    else cur.add(s);
+  }
+  function removeItemSlot(byItem, id, s) {
+    if (!id) return;
+    const cur = byItem.get(id);
+    if (cur === undefined) return;
+    if (cur === s) byItem.delete(id);
+    else if (typeof cur !== "number") {
+      cur.delete(s);
+      if (!cur.size) byItem.delete(id);
+      else if (cur.size === 1) byItem.set(id, cur.values().next().value);
+    }
+  }
   const boxReaches = ({box}, k, view) => !view || box[k *= 4] <= view[2] && box[k + 1] <= view[3] && box[k + 2] >= view[0] && box[k + 3] >= view[1];
   const boxAt = (t, k) => {
-    if (t.columns.table !== t) return box(t.doc, t.defs, t.found[k], t.ids);
+    if (t.columns.table !== t) { const v = t.found[k]; return v ? box(t.doc, t.defs, v, t.ids) : null; }
     const at = t.box.subarray(4 * k, 4 * k + 4);
     return at[0] === at[0] ? [...at] : null;
   };
@@ -219,14 +288,99 @@ globalThis.WaffleDRCMarkers = (() => {
       else {
         for (let w = next, end = Math.min(next + NEAR, earlier.length); w < end; w++) if (earlier[w] === list[k]) { j = w; break; }
         if (j >= 0) missed = 0;
-        else if (++missed > NEAR) { index = new Map(); earlier.forEach((v, i) => index.set(v, i)); k -= missed; continue; }
+        else if (++missed > NEAR) { index = new Map(); earlier.forEach((v, i) => { if (v) index.set(v, i); }); k -= missed; continue; }
       }
       if (j >= 0) { out[k] = j; next = j + 1; }
     }
     return out;
   }
+  function planDeltaOrders(c, list, change, previewIds, pushed) {
+    if (!change || !(change.keptOrdered || change.ordered) || !c || c.list !== change.from || c.columns.table !== c || !c.byFinding || !c.byItem) return null;
+    if (previewIds || c.previewIds || pushed?.length) return null;
+    const gone = change.gone || NONE, added = change.added || NONE, moved = change.moved || NONE;
+    if (c.used + added.length > c.columns.cap || c.tombstones + gone.length > list.length + 256) return null;
+    if (list.length !== c.liveCount - gone.length + added.length) return null;
+    const goneSet = gone.length ? new Set() : null;
+    for (let i = 0; i < gone.length; i++) {
+      const v = gone[i];
+      if (!c.byFinding.has(v) || goneSet.has(v)) return null;
+      goneSet.add(v);
+    }
+    if (!added.length && !moved.length) return {addedKeys: NONE, movedKeys: NONE, maxOrder: c.columns.maxOrder, outOfOrder: false};
+    const at = change.addedAt, movedAt = change.movedAt, tailBase = list.length - added.length;
+    const addedSet = added.length ? new Set() : null;
+    if (added.length) {
+      if (at) {
+        if (at.length !== added.length) return null;
+        for (let i = 0; i < added.length; i++) {
+          const p = at[i], v = added[i];
+          if (p < 0 || p >= list.length || (i > 0 && p <= at[i - 1]) || list[p] !== v || c.byFinding.has(v) || addedSet.has(v)) return null;
+          addedSet.add(v);
+        }
+      } else if (change.ordered) {
+        for (let i = 0; i < added.length; i++) {
+          const v = added[i];
+          if (list[tailBase + i] !== v || c.byFinding.has(v) || addedSet.has(v)) return null;
+          addedSet.add(v);
+        }
+      } else return null;
+    }
+    const movedSet = moved.length ? new Set() : null;
+    if (moved.length) {
+      if (!movedAt || movedAt.length !== moved.length) return null;
+      for (let i = 0; i < moved.length; i++) {
+        const p = movedAt[i], v = moved[i];
+        if (p < 0 || p >= list.length || (i > 0 && p <= movedAt[i - 1]) || list[p] !== v || !c.byFinding.has(v) || goneSet?.has(v) || movedSet.has(v)) return null;
+        movedSet.add(v);
+      }
+    }
+    // Merge added and moved placements in ascending list index so contiguous runs share one midpoint interval.
+    const placed = [];
+    for (let i = 0; i < added.length; i++) placed.push({pos: at ? at[i] : tailBase + i, idx: i, isMoved: false});
+    for (let i = 0; i < moved.length; i++) placed.push({pos: movedAt[i], idx: i, isMoved: true});
+    if (added.length && moved.length) placed.sort((a, b) => a.pos - b.pos);
+    const order = c.columns.order, addedKeys = added.length ? new Float64Array(added.length) : NONE;
+    const movedKeys = moved.length ? new Float64Array(moved.length) : NONE;
+    let maxOrder = c.columns.maxOrder, outOfOrder = false;
+    for (let start = 0; start < placed.length;) {
+      let end = start;
+      while (end + 1 < placed.length && placed[end + 1].pos === placed[end].pos + 1) end++;
+      const firstIdx = placed[start].pos, lastIdx = placed[end].pos, runLen = end - start + 1;
+      const prevV = firstIdx > 0 ? list[firstIdx - 1] : null, nextV = lastIdx + 1 < list.length ? list[lastIdx + 1] : null;
+      let lo = 0;
+      if (prevV) {
+        const ps = c.byFinding.get(prevV);
+        if (ps === undefined || goneSet?.has(prevV) || movedSet?.has(prevV)) return null;
+        lo = order[ps];
+      }
+      if (!nextV) {
+        for (let j = 0; j < runLen; j++) {
+          maxOrder += ORDER_STEP;
+          const item = placed[start + j];
+          (item.isMoved ? movedKeys : addedKeys)[item.idx] = maxOrder;
+          if (item.isMoved) outOfOrder = true;
+        }
+      } else {
+        const ns = c.byFinding.get(nextV);
+        if (ns === undefined || goneSet?.has(nextV) || movedSet?.has(nextV)) return null;
+        const hi = order[ns];
+        if (!(hi > lo)) return null;
+        outOfOrder = true;
+        const step = (hi - lo) / (runLen + 1);
+        let prevKey = lo;
+        for (let j = 0; j < runLen; j++) {
+          const val = lo + step * (j + 1);
+          if (!(val > prevKey && val < hi)) return null;
+          const item = placed[start + j];
+          (item.isMoved ? movedKeys : addedKeys)[item.idx] = prevKey = val;
+        }
+      }
+      start = end + 1;
+    }
+    return {addedKeys, movedKeys, maxOrder, outOfOrder};
+  }
   // Only live DRC publications carry a snapshot identity. Ad-hoc lists may change entries in place.
-  function tableOf(doc, defs, list, {rev = null, preview = null, publication = null, pushed = null}, pass) {
+  function tableOf(doc, defs, list, {rev = null, preview = null, publication = null, pushed = null}, pass, change = null) {
     if (!list?.length) return null;
     // Some hosts expose a live drag without identifying the objects it moves: skip the committed board cache without wiping it.
     if (preview === true) { rev = null; preview = null; }
@@ -241,14 +395,82 @@ globalThis.WaffleDRCMarkers = (() => {
     const dirty = previewIds || c?.previewIds ? new Set([...(changed?.ids || []), ...(c?.previewIds || []), ...(previewIds || [])]) : changed?.ids;
     const pushedMap = pushed?.length ? new Map(pushed.filter(i => i?.id).map(i => [i.id, i])) : null;
     const ids = pushedMap?.size ? {get: id => pushedMap.get(id) ?? g.ids.get(id)} : g.ids;
-    const n = list.length, from = c && placesIn(c.found, list), stay = c && !from, stamp = ++stamps;
-    const columns = stay ? c.columns : makeColumns(n), {drawn, box, layer, print: prints, stamp: stamped} = columns;
-    const t = {doc, defs, g, ids, seq: g.seq, preview, previewIds, publication, passing: previewIds && new Map(), columns, drawn, box, layer, print: prints, stamp: stamped,
+    // Incremental delta path: tombstone removed slots, append added slots with midpoint order keys,
+    // and re-place only dirty-object slots.
+    const deltaPlan = publication ? planDeltaOrders(c, list, change, previewIds, pushed) : null;
+    if (deltaPlan) {
+      const stamp = ++stamps, {columns, found, byFinding, byItem} = c, {drawn, box, layer, print: prints, stamp: stamped, order} = columns;
+      const gone = change.gone || NONE, added = change.added || NONE, moved = change.moved || NONE, touched = [];
+      let used = c.used, tombstones = c.tombstones;
+      const t = {doc, defs, g, ids, seq: g.seq, preview, previewIds, publication, passing: null, columns, drawn, box, layer, print: prints, stamp: stamped, order,
+        found, list, used, liveCount: list.length, tombstones, outOfSlotOrder: !!(c.outOfSlotOrder || deltaPlan.outOfOrder), byFinding, byItem, places: c.places, was: c.was, from: c.from};
+      for (const v of gone) {
+        const s = byFinding.get(v);
+        byFinding.delete(v);
+        removeItemSlot(byItem, v.id, s);
+        if (v.otherId && v.otherId !== v.id) removeItemSlot(byItem, v.otherId, s);
+        found[s] = null; drawn[s] = 0; stamped[s] = stamp;
+        tombstones++; touched.push(s);
+      }
+      for (let i = 0; i < moved.length; i++) {
+        const s = byFinding.get(moved[i]);
+        order[s] = deltaPlan.movedKeys[i];
+        touched.push(s);
+      }
+      for (let i = 0; i < added.length; i++) {
+        const v = added[i], s = used++;
+        found[s] = v; order[s] = deltaPlan.addedKeys[i]; byFinding.set(v, s);
+        addItemSlot(byItem, v.id, s);
+        if (v.otherId && v.otherId !== v.id) addItemSlot(byItem, v.otherId, s);
+        const draws = v && v.type !== "unrouted" ? 1 : 0;
+        drawn[s] = draws; prints[s] = draws ? pointPrint(v) : 0; stamped[s] = stamp;
+        if (draws) place(t, s, v, pass);
+        touched.push(s);
+      }
+      columns.maxOrder = deltaPlan.maxOrder;
+      if (dirty?.size) {
+        for (const id of dirty) {
+          const slots = byItem.get(id);
+          if (slots === undefined) continue;
+          const visit = s => {
+            if (stamped[s] === stamp) return;
+            const v = found[s];
+            if (!v) return;
+            const draws = v.type !== "unrouted" ? 1 : 0;
+            drawn[s] = draws; prints[s] = draws ? pointPrint(v) : 0; stamped[s] = stamp;
+            if (draws) place(t, s, v, pass);
+            touched.push(s);
+          };
+          if (typeof slots === "number") visit(slots);
+          else for (const s of slots) visit(s);
+        }
+      }
+      t.used = used; t.tombstones = tombstones;
+      recordEdits(columns, stamp, touched);
+      lists.set(list, t); columns.table = t; g.latest[kind] = t;
+      return t;
+    }
+    const n = list.length, from = c && placesIn(c.found, list), stay = c && !from && !c.tombstones && !c.outOfSlotOrder, stamp = ++stamps;
+    const indexed = !!publication && !previewIds && !pushed?.length;
+    const cap = stay ? c.columns.cap : indexed ? Math.max(n + 64, n + (n >> 2)) : n;
+    const columns = stay ? c.columns : makeColumns(cap, stamp), {drawn, box, layer, print: prints, stamp: stamped, order} = columns;
+    const byFinding = stay ? c.byFinding : indexed ? new Map() : null, byItem = stay ? c.byItem : indexed ? new Map() : null;
+    const t = {doc, defs, g, ids, seq: g.seq, preview, previewIds, publication, passing: previewIds && new Map(), columns, drawn, box, layer, print: prints, stamp: stamped, order,
+      list, used: n, liveCount: n, tombstones: 0, outOfSlotOrder: stay ? !!c.outOfSlotOrder : false, byFinding, byItem,
       ...(stay ? {found: c.found, places: c.places, was: c.was, from: c.from} : {found: list.slice(), places: ++placeSets, was: c?.places, from})};
+    const touched = stay ? [] : null;
     // Each violation still selects its own nearest pad. The transformed footprint
     // is shared only inside this pass, including when a live drag bypasses Undo.
     for (let k = 0; k < n; k++) {
       const v = list[k], j = stay ? k : from ? from[k] : -1, draws = v && v.type !== "unrouted" ? 1 : 0, print = draws && pointPrint(v);
+      if (!stay) {
+        order[k] = (k + 1) * ORDER_STEP;
+        if (indexed && v) {
+          byFinding.set(v, k);
+          addItemSlot(byItem, v.id, k);
+          if (v.otherId && v.otherId !== v.id) addItemSlot(byItem, v.otherId, k);
+        }
+      }
       if (j >= 0 && c.drawn[j] === draws && (!draws || c.print[j] === print && !dirty?.has(v.id) && !dirty?.has(v.otherId))) {
         if (stay) continue;
         t.drawn[k] = draws; t.print[k] = print; t.stamp[k] = c.stamp[j];
@@ -258,7 +480,10 @@ globalThis.WaffleDRCMarkers = (() => {
       }
       t.drawn[k] = draws; t.print[k] = print; t.stamp[k] = stamp;
       if (draws) place(t, k, v, pass);
+      if (touched) touched.push(k);
     }
+    if (!stay) columns.maxOrder = n * ORDER_STEP;
+    if (touched?.length) recordEdits(columns, stamp, touched);
     lists.set(list, t); columns.table = t;
     if (publication) g.latest[kind] = t;
     return t;
@@ -277,10 +502,17 @@ globalThis.WaffleDRCMarkers = (() => {
   // eligibilityFor): carried to the next publication's places, and asked again where a pass made a place anew.
   function statesOf(owner, kind, t) {
     if (!t) return null;
-    const old = owner?.states[kind], n = t.found.length, same = old?.places === t.places;
-    const bytes = same ? old.bytes : new Uint8Array(n);
-    if (same) { if (old.at !== stamps) for (let k = 0; k < n; k++) if (t.stamp[k] > old.at) bytes[k] = 0; }
-    else if (old && t.from && old.places === t.was)
+    const old = owner?.states[kind], cap = t.columns.cap, n = t.found.length, same = old?.places === t.places;
+    const bytes = same ? old.bytes : new Uint8Array(cap);
+    if (same) {
+      if (old.at !== stamps) {
+        if (old.at >= t.columns.editBase) {
+          for (const e of t.columns.edits) if (e.at > old.at) for (const s of e.slots) bytes[s] = 0;
+        } else {
+          for (let k = 0; k < n; k++) if (t.stamp[k] > old.at) bytes[k] = 0;
+        }
+      }
+    } else if (old && t.from && old.places === t.was)
       for (let k = 0; k < n; k++) if (t.from[k] >= 0 && t.stamp[k] <= old.at) bytes[k] = old.bytes[t.from[k]];
     if (owner) owner.states[kind] = {places: t.places, bytes, at: stamps};
     return bytes;
@@ -612,52 +844,118 @@ globalThis.WaffleDRCMarkers = (() => {
   }
   // Every finding of the active list, then of the waived one, by the world cell of its anchor. The cells hold
   // for the publication, whatever the camera shows; which of them a view admits is cellGroups'.
+  // When active/waived stay in the same slot pool (places), only slots edited since prior.at are updated.
+  function removeCellSlot(index, i, dirtyBins) {
+    index.anchorless.delete(i); index.listed.delete(i);
+    const bin = index.slotBin[i];
+    if (!bin) return;
+    index.slotBin[i] = null;
+    const {prev, next, columns, cells} = index, p = prev[i], nx = next[i];
+    if (p >= 0) next[p] = nx; else bin.first = nx;
+    if (nx >= 0) prev[nx] = p; else bin.last = p;
+    prev[i] = next[i] = -1;
+    if (bin.first < 0) {
+      const col = columns.get(bin.x);
+      if (col) { col.delete(bin.y); if (!col.size) columns.delete(bin.x); }
+      const pos = bin.cellPos, tail = cells.pop();
+      if (tail !== bin) { cells[pos] = tail; tail.cellPos = pos; }
+      dirtyBins.delete(bin);
+    } else dirtyBins.add(bin);
+  }
+  const cmpSlot = (index, a, b) => {
+    const c = index.count;
+    if (a < c) return b < c ? index.active.order[a] - index.active.order[b] : -1;
+    return b < c ? 1 : index.waived.order[a - c] - index.waived.order[b - c];
+  };
+  function insertCellSlot(index, i, t, k, dirtyBins) {
+    if (!t.drawn[k] || !t.found[k]) return;
+    // Listed findings (LISTED) stay out of the cells and their cached groups: whether one draws
+    // depends on the focus, which changes without a new index. cellGroups adds the focused one.
+    if (LISTED.has(t.found[k].type)) { index.listed.add(i); return; }
+    const at = index.at(i);
+    if (!at) { index.anchorless.add(i); return; }
+    const {cell, columns, cells, prev, next, slotBin} = index;
+    const x = Math.floor(at[0] / cell), y = Math.floor(at[1] / cell);
+    let column = columns.get(x);
+    if (!column) columns.set(x, column = new Map());
+    let bin = column.get(y);
+    if (!bin) {
+      bin = {x, y, first: i, last: i, witness: -1, bounds: [Infinity, Infinity, -Infinity, -Infinity], group: null, relevant: false, cellPos: cells.length};
+      prev[i] = next[i] = -1;
+      column.set(y, bin); cells.push(bin);
+    } else if (cmpSlot(index, i, bin.last) > 0) {
+      next[bin.last] = i; prev[i] = bin.last; next[i] = -1; bin.last = i;
+    } else {
+      let cur = bin.first;
+      while (cur >= 0 && cmpSlot(index, cur, i) < 0) cur = next[cur];
+      if (cur < 0) { next[bin.last] = i; prev[i] = bin.last; next[i] = -1; bin.last = i; }
+      else {
+        const p = prev[cur];
+        prev[i] = p; next[i] = cur; prev[cur] = i;
+        if (p >= 0) next[p] = i; else bin.first = i;
+      }
+    }
+    slotBin[i] = bin;
+    if (dirtyBins) { dirtyBins.add(bin); return; }
+    // On a later band, the pane may already have filtered all members.
+    // Build those groups in the same pass, without consulting a new object (undefined: one is not asked yet).
+    if (bin.group !== undefined) {
+      if (!index.state(i)) bin.group = undefined;
+      else if (index.shown(i)) { if (bin.group) bin.group.add(i); else bin.group = new CellGroup(index, bin, i); }
+    }
+    // Union is only a rejection bound. Long objects and gaps between objects
+    // still use their own boxes before a whole cell is admitted.
+    const b = t.box, m = 4 * k, a = bin.bounds;
+    if (b[m] < a[0]) a[0] = b[m]; if (b[m + 1] < a[1]) a[1] = b[m + 1];
+    if (b[m + 2] > a[2]) a[2] = b[m + 2]; if (b[m + 3] > a[3]) a[3] = b[m + 3];
+  }
   function cellIndex(owner, active, waived, cell) {
     const prior = owner.index;
     if (prior?.active === active && prior.waived === waived && prior.cell === cell) return prior;
-    const count = active?.found.length || 0, total = count + (waived?.found.length || 0);
     const states = statesOf(owner, "active", active), waivedStates = statesOf(owner, "waived", waived);
-    const next = new Int32Array(total).fill(-1), columns = new Map(), cells = [], anchorless = [], listed = [];
+    const activePlaces = active ? active.places : 0, waivedPlaces = waived ? waived.places : 0;
+    if (prior && prior.cell === cell && prior.activePlaces === activePlaces && prior.waivedPlaces === waivedPlaces &&
+        (!active || prior.stampAt >= active.columns.editBase) && (!waived || prior.stampAt >= waived.columns.editBase)) {
+      const prevAt = prior.stampAt, count = prior.count, dirtyBins = new Set();
+      prior.active = active; prior.waived = waived; prior.states = states; prior.waivedStates = waivedStates; prior.stampAt = stamps;
+      // Two passes: remove every edited slot first so re-inserting never compares against another
+      // moved slot still sitting at its pre-move position with its new order key.
+      const seen = new Set(), activeSlots = [], waivedSlots = [];
+      if (active) for (const e of active.columns.edits) if (e.at > prevAt) for (const s of e.slots) if (!seen.has(s)) { seen.add(s); activeSlots.push(s); }
+      if (waived) for (const e of waived.columns.edits) if (e.at > prevAt) for (const s of e.slots) { const i = count + s; if (!seen.has(i)) { seen.add(i); waivedSlots.push(s); } }
+      for (const s of activeSlots) removeCellSlot(prior, s, dirtyBins);
+      for (const s of waivedSlots) removeCellSlot(prior, count + s, dirtyBins);
+      for (const s of activeSlots) insertCellSlot(prior, s, active, s, dirtyBins);
+      for (const s of waivedSlots) insertCellSlot(prior, count + s, waived, s, dirtyBins);
+      for (const bin of dirtyBins) {
+        bin.witness = -1; bin.group = undefined;
+        const a = bin.bounds;
+        a[0] = Infinity; a[1] = Infinity; a[2] = -Infinity; a[3] = -Infinity;
+        for (let i = bin.first; i >= 0; i = prior.next[i]) {
+          const t = i < count ? active : waived, k = i < count ? i : i - count, b = t.box, m = 4 * k;
+          if (b[m] < a[0]) a[0] = b[m]; if (b[m + 1] < a[1]) a[1] = b[m + 1];
+          if (b[m + 2] > a[2]) a[2] = b[m + 2]; if (b[m + 3] > a[3]) a[3] = b[m + 3];
+        }
+      }
+      return prior;
+    }
+    const count = active ? active.columns.cap : 0, totalCap = count + (waived ? waived.columns.cap : 0);
+    const next = new Int32Array(totalCap).fill(-1), prev = new Int32Array(totalCap).fill(-1), slotBin = new Array(totalCap).fill(null);
+    const columns = new Map(), cells = [], anchorless = new Set(), listed = new Set();
     const index = owner.index = {
-      active, waived, cell, cells, columns, count, next, anchorless, listed,
-      v: i => i < count ? active.found[i] : waived.found[i - count],
+      active, waived, activePlaces, waivedPlaces, stampAt: stamps, states, waivedStates, cell, cells, columns, count, next, prev, slotBin, anchorless, listed,
+      v: i => i < count ? index.active.found[i] : index.waived.found[i - count],
       at: i => { const v = index.v(i); return v.at || v.otherAt; },
-      state: i => i < count ? states[i] : waivedStates[i - count],
+      state: i => i < count ? index.states[i] : index.waivedStates[i - count],
       shown: i => index.state(i) !== HIDDEN,
       score: i => scoreFor(index.v(i), index.state(i)),
-      box: i => i < count ? boxAt(active, i) : boxAt(waived, i - count),
-      reaches: (i, view) => i < count ? boxReaches(active, i, view) : boxReaches(waived, i - count, view),
-      ask: (i, o) => (i < count ? stateAt(active, i, states, o) : stateAt(waived, i - count, waivedStates, o)) !== HIDDEN,
-      view: (i, o, pass) => i < count ? viewAt(active, i, states[i], o.hidden, pass) : viewAt(waived, i - count, waivedStates[i - count], o.hidden, pass)
+      box: i => i < count ? boxAt(index.active, i) : boxAt(index.waived, i - count),
+      reaches: (i, view) => i < count ? boxReaches(index.active, i, view) : boxReaches(index.waived, i - count, view),
+      ask: (i, o) => (i < count ? stateAt(index.active, i, index.states, o) : stateAt(index.waived, i - count, index.waivedStates, o)) !== HIDDEN,
+      view: (i, o, pass) => i < count ? viewAt(index.active, i, index.states[i], o.hidden, pass) : viewAt(index.waived, i - count, index.waivedStates[i - count], o.hidden, pass)
     };
-    for (let i = 0; i < total; i++) {
-      const t = i < count ? active : waived, k = i < count ? i : i - count;
-      if (!t.drawn[k]) continue;
-      // Listed findings (LISTED) stay out of the cells and their cached groups: whether one draws
-      // depends on the focus, which changes without a new index. cellGroups adds the focused one.
-      if (LISTED.has(t.found[k].type)) { listed.push(i); continue; }
-      const at = index.at(i);
-      if (!at) { anchorless.push(i); continue; }
-      const x = Math.floor(at[0] / cell), y = Math.floor(at[1] / cell);
-      let column = columns.get(x);
-      if (!column) columns.set(x, column = new Map());
-      let bin = column.get(y);
-      if (!bin) {
-        bin = {first: i, last: i, witness: -1, bounds: [Infinity, Infinity, -Infinity, -Infinity], group: null, relevant: false};
-        column.set(y, bin); cells.push(bin);
-      } else { next[bin.last] = i; bin.last = i; }
-      // On a later band, the pane may already have filtered all members.
-      // Build those groups in the same pass, without consulting a new object (undefined: one is not asked yet).
-      if (bin.group !== undefined) {
-        if (!index.state(i)) bin.group = undefined;
-        else if (index.shown(i)) { if (bin.group) bin.group.add(i); else bin.group = new CellGroup(index, bin, i); }
-      }
-      // Union is only a rejection bound. Long objects and gaps between objects
-      // still use their own boxes before a whole cell is admitted.
-      const b = t.box, m = 4 * k, a = bin.bounds;
-      if (b[m] < a[0]) a[0] = b[m]; if (b[m + 1] < a[1]) a[1] = b[m + 1];
-      if (b[m + 2] > a[2]) a[2] = b[m + 2]; if (b[m + 3] > a[3]) a[3] = b[m + 3];
-    }
+    if (active) for (let k = 0; k < active.found.length; k++) insertCellSlot(index, k, active, k, null);
+    if (waived) for (let k = 0; k < waived.found.length; k++) insertCellSlot(index, count + k, waived, k, null);
     return index;
   }
   // The cells a view admits (one with a finding whose own box reaches it), and the findings without an anchor.
@@ -683,14 +981,15 @@ globalThis.WaffleDRCMarkers = (() => {
     }
     // The focused listed finding, if any, joins its cell for this plan only (a new group object: the
     // cached cell group stays without it).
-    const focus = o.focused && LISTED.has(o.focused.type) ? listed.find(i => index.v(i) === o.focused) ?? -1 : -1;
+    let focus = -1;
+    if (o.focused && LISTED.has(o.focused.type)) for (const i of listed) if (index.v(i) === o.focused) { focus = i; break; }
     let hasRows = false;
     if (focus >= 0) {
       const at = index.at(focus), bin = at && columns.get(Math.floor(at[0] / cell))?.get(Math.floor(at[1] / cell));
       if (bin?.relevant || index.reaches(focus, view)) {
         if (!at) { if (index.ask(focus, o)) { hasRows = true; if (focus < count) loose.push(focus); } }
         else {
-          const own = [...(bin ? chain(bin.first) : []), focus].sort((a, b) => a - b), group = gather(bin, own);
+          const own = [...(bin ? chain(bin.first) : []), focus].sort((a, b) => cmpSlot(index, a, b)), group = gather(bin, own);
           const slot = bin ? groups.indexOf(bin.group) : -1;
           if (slot >= 0) groups.splice(slot, 1);
           if (group) { group.own = own; groups.push(group); }
@@ -699,17 +998,18 @@ globalThis.WaffleDRCMarkers = (() => {
     }
     // A hidden early member must not reorder a cell ahead of an earlier
     // eligible member in another cell. Ties follow active rows then waivers.
-    groups.sort((a, b) => a.first - b.first);
+    groups.sort((a, b) => cmpSlot(index, a.first, b.first));
     hasRows ||= groups.length > 0;
     for (const i of anchorless) {
       if (!index.reaches(i, view) || !index.ask(i, o)) continue;
       hasRows = true;
       if (i < count) loose.push(i);
     }
+    if (loose.length > 1) loose.sort((a, b) => cmpSlot(index, a, b));
     return {groups, loose, hasRows};
   }
   function coarsePlan(doc, defs, list, o, frame, z, cell, owner) {
-    const pass = {}, active = tableOf(doc, defs, list, o, pass), exceptions = tableOf(doc, defs, o.waived, o, pass);
+    const pass = {}, active = tableOf(doc, defs, list, o, pass, o.change), exceptions = tableOf(doc, defs, o.waived, o, pass, o.waivedChange);
     const index = cellIndex(owner, active, exceptions, cell), {groups, loose, hasRows} = cellGroups(index, o);
     const view = i => index.view(i, o, pass), outlines = loose.map(view);
     const ordinary = [], single = [], inspected = [];
@@ -953,10 +1253,10 @@ globalThis.WaffleDRCMarkers = (() => {
   }
   const revOf = host => { try { return host?.revision?.() ?? null; } catch { return null; } };
   // drc-view.js renderer: null when markers are off.
-  function renderFor(host, doc, list, {focused = null, hover = null, waived = null, publication = null, preview = false} = {}) {
+  function renderFor(host, doc, list, {focused = null, hover = null, waived = null, publication = null, preview = false, change = null, waivedChange = null} = {}) {
     if (!list?.length && !waived?.length && boards.has(doc)) boards.get(doc).latest = {};
     if (!visible || !list?.length && !waived?.length) return null;
-    return {overlay: overlay(doc, host.defs(), list || NONE, {host, focused, hover, waived, publication, ...(preview ? {preview} : null), unit: host.units?.() || "mm", rev: revOf(host)})};
+    return {overlay: overlay(doc, host.defs(), list || NONE, {host, focused, hover, waived, publication, ...(preview ? {preview} : null), ...(change ? {change} : null), ...(waivedChange ? {waivedChange} : null), unit: host.units?.() || "mm", rev: revOf(host)})};
   }
 
   // ------------------------------------------------------------------ pointer
@@ -964,13 +1264,13 @@ globalThis.WaffleDRCMarkers = (() => {
   // merged on screen answer as one: the group's worst (and first) violation; F8 still steps through each.
   function markerAt(host, pane, list, clientX, clientY, waived, publication) { return groupAt(host, pane, list, clientX, clientY, waived, publication)?.v || null; }
   // The same marker as a group, with lazily projected world boxes for the hover card. only(v): the findings that count.
-  function groupAt(host, pane, list, clientX, clientY, waived, publication = null, focused = null, hover = null, only = null) {
+  function groupAt(host, pane, list, clientX, clientY, waived, publication = null, focused = null, hover = null, only = null, change = null, waivedChange = null) {
     if (!visible || !list?.length && !waived?.length) return null;
     const doc = host.docById?.(pane.docId) || host.doc();
     if (doc?.kind !== "pcb") return null;
     const b = pane.canvas.getBoundingClientRect();
     const frame = P.paneFrame(pane, b);
-    const plan = markerPlan(doc, host.defs(), list || NONE, {host, rev: revOf(host), waived, publication, focused, hover}, frame);
+    const plan = markerPlan(doc, host.defs(), list || NONE, {host, rev: revOf(host), waived, publication, focused, hover, ...(change ? {change} : null), ...(waivedChange ? {waivedChange} : null)}, frame);
     const mark = P.pick(plan, clientX - b.left, clientY - b.top);
     if (!mark) return null;
     const {index} = plan, of = index ? index.v : r => r.v, takes = x => !only || only(of(x));
@@ -1158,6 +1458,6 @@ globalThis.WaffleDRCMarkers = (() => {
   }
   globalThis.WaffleNavCommon?.ready?.(attach);
 
-  return Object.freeze({overviewStats: () => ({...layerStats}), COLORS, glyph, severity, shapes, box, visibleList, overlay, renderFor, markerAt, groupAt, describe, statusText, shortObject, zoom, fly, pick:(...args) => globalThis.WaffleDRCView.pick(...args),
+  return Object.freeze({overviewStats: () => ({...layerStats}), COLORS, glyph, severity, shapes, box, cachedBox, cellDamageReaches, visibleList, overlay, renderFor, markerAt, groupAt, describe, statusText, shortObject, zoom, fly, pick:(...args) => globalThis.WaffleDRCView.pick(...args),
     hovered, clicked, clickedEmpty, setLine, visible: () => visible, setVisible, lightShort, attach});
 })();
