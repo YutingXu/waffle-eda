@@ -543,10 +543,6 @@ globalThis.WaffleLibraryView = (() => {
 
     function renderInspector() {
       const p = project();
-      // Without a component there is nothing to inspect: the table has the width. (A library's own page stays.)
-      const idle = !S.lib && !(S.selected && getRowDef(S.selected));
-      if (idle && insp.contains(insp.ownerDocument.activeElement)) tableWrap.focus({preventScroll: true});
-      splitRight.hidden = insp.hidden = idle;
       const loadGuard = () => { const token = intent; return () => !closed && token === intent; };
       DOCK().renderDetailPane(insp, {
         ctx, api, project, kind: currentKind(), lib: S.lib, libraries: S.libraries,

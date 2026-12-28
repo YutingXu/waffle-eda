@@ -23,13 +23,13 @@
 .lib-ws-insp {display:flex;flex-direction:column;min-inline-size:0;min-block-size:0;overflow:auto}
 .lib-ws-insp > .lib-inspector-body {padding:var(--s-8)}
 /* Too narrow for the whole table beside the sources and the inspector (a tab beside both side bars): the inspector
-   goes under the table. */
+   goes under the table. It keeps its place while nothing is selected: were it to open on the first click, the second
+   click of a double-click would land on it. */
 @container (max-width:1099px) {
   .lib-ws-inner {grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(0,45%)}
   .lib-ws-inner > .ui-splitter {display:none}
   .lib-ws-insp {border-block-start:1px solid var(--line)}
 }
-.lib-ws-inner:has(> .lib-ws-insp[hidden]) {grid-template:minmax(0,1fr) / minmax(0,1fr)}
 @media (max-width:960px) {
   .lib-ws {grid-template-columns:minmax(0,1fr)}
   .lib-ws-side,.lib-ws > .ui-splitter {display:none}
