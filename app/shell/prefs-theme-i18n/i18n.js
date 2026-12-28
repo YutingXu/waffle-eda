@@ -12,6 +12,6 @@ globalThis.WaffleI18n = (() => {
   const b = s => s.split("-")[0].toLowerCase();
   if (p != "system" ? p != "en" : (g.navigator?.languages || []).some(l => REAL.split(" ").includes(b(l))))
     g.addEventListener?.("DOMContentLoaded", () => api.setLocale(p).catch(e => console.warn(e)));
-  WaffleKernelHost.provide("i18n", api);
+  if (!WaffleKernelHost.get("i18n")?.core) WaffleKernelHost.provide("i18n", api);
   return api;
 })();

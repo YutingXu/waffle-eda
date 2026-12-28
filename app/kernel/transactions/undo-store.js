@@ -37,14 +37,17 @@ globalThis.WaffleUndoStore = (() => {
   // A preference read once the preferences have loaded, then followed by their change event (a read per
   // edit would cost the edit more than the rest of the journal's bookkeeping).
   function followed(key, fallback) {
-    let known = false, value;
+    let known = false, value, seenVer = -1;
     WaffleKernelHost.when("prefs", P => {
-      if (typeof P?.on !== "function") return;
+      seenVer = WaffleKernelHost.version("prefs");
+      if (typeof P?.on !== "function") { known = false; return; }
       known = true;
       value = WaffleKernelHost.pref(key, fallback);
     }, "undo-pref-" + key);
-    WaffleKernelHost.onPref(key, e => { if (e?.key === key) { known = true; value = e.value ?? fallback; } });
-    return () => (known ? value : WaffleKernelHost.pref(key, fallback));
+    WaffleKernelHost.onPref(key, e => {
+      if (e?.key === key) { known = true; value = e.value ?? fallback; seenVer = WaffleKernelHost.version("prefs"); }
+    }, "undo-pref-on-" + key);
+    return () => (known && seenVer === WaffleKernelHost.version("prefs") ? value : WaffleKernelHost.pref(key, fallback));
   }
   const budgetMB = followed("history.undoBudgetMB", 64), verifyHints = followed("history.verifyHints", false);
   const budget = () => Math.max(4, +budgetMB() || 64) * 1048576;

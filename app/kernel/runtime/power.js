@@ -28,9 +28,16 @@ globalThis.WafflePower = (() => {
   const G = globalThis, KEY = "general.efficiency", MODES = Object.freeze(["auto", "always", "off"]), doc = G.document;
   const st = {hidden: doc?.visibilityState === "hidden", occluded: false, lowPower: false};
   const fns = new Set();
-  let modeNow = null, sig = "";
+  let modeNow = null, prefsVer = -1, pendingMode = null, sig = "";
   const read = () => { const v = WaffleKernelHost.pref(KEY); return MODES.includes(v) ? v : "auto"; };
-  const mode = () => modeNow ??= read();
+  const mode = () => {
+    const v = WaffleKernelHost.version("prefs");
+    if (modeNow === null || prefsVer !== v) {
+      prefsVer = v;
+      modeNow = pendingMode ?? read();
+    }
+    return modeNow;
+  };
   const efficient = () => { const m = mode(); return m === "always" || (m === "auto" && st.lowPower); };
   const visible = () => !st.hidden && !st.occluded;
   // The app's hosts report a power-saving mode (native/bridge.js defines WaffleHost); a browser reports none.
@@ -54,7 +61,14 @@ globalThis.WafflePower = (() => {
   }
   function setMode(m) {
     modeNow = MODES.includes(m) ? m : "auto";
-    WaffleKernelHost.setPref(KEY, modeNow);
+    prefsVer = WaffleKernelHost.version("prefs");
+    const P = WaffleKernelHost.get("prefs");
+    if (P && typeof P.set === "function") {
+      pendingMode = null;
+      WaffleKernelHost.setPref(KEY, modeNow);
+    } else {
+      pendingMode = modeNow;
+    }
     update();
     return modeNow;
   }
@@ -68,9 +82,17 @@ globalThis.WafflePower = (() => {
     doc.addEventListener("visibilitychange", () => { st.hidden = doc.visibilityState === "hidden"; update(); });
     G.addEventListener?.("atrium-power", e => host(e.detail));
     if (G.__wafflePowerState) host(G.__wafflePowerState);
-    WaffleKernelHost.onPref(KEY, () => { modeNow = null; update(); }, "power-pref-on");
-    WaffleKernelHost.when("prefs", () => { modeNow = null; update(); }, "power-prefs");
   }
+  WaffleKernelHost.onPref(KEY, () => { pendingMode = null; modeNow = null; update(); }, "power-pref-on");
+  WaffleKernelHost.when("prefs", P => {
+    if (pendingMode !== null && typeof P?.set === "function") {
+      const m = pendingMode;
+      pendingMode = null;
+      WaffleKernelHost.setPref(KEY, m);
+    }
+    modeNow = null;
+    update();
+  }, "power-prefs");
   update();
   return Object.freeze({key: KEY, modes: MODES, visible, efficient, idle: () => !visible() || efficient(), state, saver, mode, setMode, frame, host,
     delay: ms => efficient() ? ms * 2 : ms,

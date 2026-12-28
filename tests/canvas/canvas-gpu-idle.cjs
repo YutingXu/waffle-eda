@@ -1232,7 +1232,7 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
   if (hz !== 60) continue;
   {
     // A deterministic delivery delay is recorded once per accepted posted step, and stops at the recorder boundary.
-    for(const file of ["kernel/trace/trace.js","shell/problems-diagnostics/performance-diagnostics.js"])
+    for(const file of ["kernel/trace/kernel-host.js","kernel/trace/trace.js","shell/problems-diagnostics/performance-diagnostics.js"])
       vm.runInContext(fs.readFileSync(path.join(__dirname,"../../app",file),"utf8"),sliceVM);
     const diagnostics=sliceVM.WaffleDiagnostics=sliceVM.WafflePerformanceDiagnostics;
     const stage=name=>diagnostics.performanceSnapshot().rows.find(row=>row.operation===name);
@@ -1633,7 +1633,7 @@ function renderStageAttribution() {
     assert.match(code, declaration, "the production render leaf exists");
     return code.replace(declaration, "$1 return G.stageLeaves." + name + "(...arguments);");
   }, gpuCode).replace(sceneExport, "{render, damage, stats, views, scene, L,");
-  const diagnostics = ["kernel/trace/trace.js", "shell/problems-diagnostics/performance-diagnostics.js", "shell/problems-diagnostics/diagnostics.js"].map(file =>
+  const diagnostics = ["kernel/trace/kernel-host.js", "kernel/trace/trace.js", "shell/problems-diagnostics/performance-diagnostics.js", "shell/problems-diagnostics/diagnostics.js"].map(file =>
     fs.readFileSync(path.join(__dirname, "../../app", file), "utf8")).join("\n");
   function rendererContext(userAgent) {
     const context = vm.createContext({

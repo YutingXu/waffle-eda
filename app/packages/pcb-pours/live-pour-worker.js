@@ -111,7 +111,8 @@
   function load() {
     if (ready || G.WaffleDRCWorker) return;
     importScripts("../../translator-worker-modules.js");
-    importScripts(...G.WaffleTranslatorWorkerModules["polygon-pour"].map(path => "../../" + path));
+    const files = G.WaffleTranslatorWorkerModules["polygon-pour"].filter(p => !(p === "kernel/trace/kernel-host.js" && G.WaffleKernelHost));
+    importScripts(...files.map(path => "../../" + path));
     ready = true;
   }
   const held = row => tables.add(row);

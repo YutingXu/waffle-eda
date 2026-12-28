@@ -10,7 +10,9 @@
 // Runs under Node and JavaScriptCore (scripts/test-jsc.sh undo-saved-moment).
 const assert = require("node:assert/strict");
 let budgetMB = 64;
+require("../../app/kernel/trace/kernel-host.js");
 globalThis.WafflePref = {get: (k, d) => k === "history.undoBudgetMB" ? budgetMB : d};
+globalThis.WaffleKernelHost.provide("prefs", globalThis.WafflePref);
 require(require("../support/app-source-paths.cjs").appFile("undo-store.js"));
 const U = WaffleUndoStore, J = WaffleJournal, json = x => JSON.stringify(x);
 const rng = seed => () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };

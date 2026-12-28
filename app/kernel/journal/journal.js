@@ -1931,14 +1931,19 @@ globalThis.WaffleJournal = (() => {
   function replayNotify(r) {
     if (r.t === "r" || !r.node.doc || !pathReplayHooks.size) return;
     const n = r.node, key = r.t === "k" ? r.key : null;
-    for (const fn of pathReplayHooks.values()) fn(n.doc.ref, n.path, key);
+    for (const fn of [...pathReplayHooks.values()]) {
+      try { fn(n.doc.ref, n.path, key); } catch (e) { G.console?.error?.(e); } // silent: best-effort-cleanup (isolate hook failure)
+    }
   }
   // held: false when nothing outside the store held what the records put back (a project built from text).
   function run(recs, dir, held = true) {
     index = new Map();
-    if (dir > 0) for (const r of recs) { play(r, 1); replayNotify(r); }
-    else for (let i = recs.length - 1; i >= 0; i--) { play(recs[i], -1); replayNotify(recs[i]); }
-    index = new Map();
+    try {
+      if (dir > 0) for (const r of recs) { play(r, 1); replayNotify(r); }
+      else for (let i = recs.length - 1; i >= 0; i--) { play(recs[i], -1); replayNotify(recs[i]); }
+    } finally {
+      index = new Map();
+    }
     if (held) {
       const came = new Set();
       for (const r of recs) for (const n of broughtBack(r, dir)) came.add(n);

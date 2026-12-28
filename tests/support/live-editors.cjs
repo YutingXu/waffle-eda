@@ -129,6 +129,8 @@ function editor(net, name, project, o = {}) {
     WaffleLazy: {forContent: async () => {}, forProject: async () => {}},
     WaffleCollabTransport: net.transport(name)
   });
+  ctx.WaffleKernelHost.provide("editor", host);
+  ctx.WaffleKernelHost.provide("prefs", ctx.WafflePref);
   vm.runInContext(code["app/packages/collab-ui/collab-presence.js"], ctx, {filename: "app/packages/collab-ui/collab-presence.js"});
   const e = {name, id, ctx, up: true, unsaved: false, notes, acts, counts, area, Live: ctx.WaffleCollabLive, parse: vm.runInContext("JSON.parse", ctx),
     get project() { return current; }, set project(p) { current = p; },

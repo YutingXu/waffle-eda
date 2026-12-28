@@ -38,7 +38,7 @@ globalThis.WaffleLazy = (() => {
     WaffleNotebook: {scripts:["kernel/records/notebook.js"],deps:["WaffleNoteFields","WaffleLinkRecord","WaffleMentions"]},
     WaffleNotebookFonts: {scripts:["packages/notebook-authoring/notebook-fonts/faces.js","packages/notebook-authoring/notebook-fonts.js"],deps:["WaffleBase64"]},
     WaffleRichTextView: {scripts:["packages/notebook-authoring/rich-text-view.js"],deps:["WaffleNotebookFonts","WaffleNoteFields","WaffleMentions"]},
-    WaffleRichText: {scripts:["packages/notebook-authoring/rich-text.js"],deps:["WaffleNotebook","WaffleRichTextView"]},
+    WaffleRichText: {scripts:["packages/notebook-authoring/rich-text.js"],deps:["WaffleNotebook","WaffleRichTextView","WaffleMentions"]},
     WaffleRichTextEditor: {scripts:["packages/notebook-authoring/rich-text-editor.js"],css:["packages/notebook-authoring/rich-text-editor.css"],deps:["WaffleLayer","WaffleRichText","WaffleMentions"]},
     WaffleWireEdit: {scripts: ["packages/schematic-authoring/wire-edit.js"]}, WaffleSchCurves: {scripts: ["packages/schematic-authoring/sch-curves.js"]},
     WaffleSchClusters: {scripts: ["packages/schematic-authoring/sch-clusters.js"], deps: ["WaffleNetIntent"]},

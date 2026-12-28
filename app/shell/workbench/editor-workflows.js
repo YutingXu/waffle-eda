@@ -70,14 +70,13 @@ globalThis.WaffleEditorWorkflows = (() => {
   function open(a,{selectBoard,retry,context,info}){
     if (a === "drc") return selectBoard() ? checkDRC(context()) : null;
     const shapeTab=boardShapeTabs[a];
-    if(shapeTab && !selectBoard())return;
     const shapeUI=shapeTab && (globalThis.WaffleLazy?.pending?.("WaffleBoardShapeUI") ? null : globalThis.WaffleBoardShapeUI);
     const mod=shapeTab?shapeUI&&{open:c=>shapeUI.open(c,{tab:shapeTab})}:{compare:globalThis.WaffleRevisionReview,connectivity:globalThis.WaffleDesignReview&&{open:WaffleDesignReview.connectivity},export:globalThis.WaffleDesignReview&&{open:WaffleDesignReview.exportDesign},symbols:globalThis.WaffleSymbols,blocks:globalThis.WaffleBlocks,eco:globalThis.WaffleECOView,...(globalThis.WaffleECOView?.workflows||{}),rules:globalThis.WaffleRulesEditor,"import-rules":globalThis.WaffleRulesEditor&&{open:c=>importRules(c)},bom:globalThis.WaffleBOMUI,annotate:globalThis.WaffleAnnotate,...(globalThis.WaffleAnnotate?.workflows||{}),...(globalThis.WafflePCBAnnotate?.workflows||{}),"fab-outputs":globalThis.WaffleFabOutputs,print:globalThis.WafflePrintUI&&{open:c=>WafflePrintUI.open(c,{mode:"print"})},"export-pdf":globalThis.WafflePrintUI&&{open:c=>WafflePrintUI.open(c,{mode:"pdf"})},fab:globalThis.WaffleFabOutputs,"output-jobs":globalThis.WaffleOutputJobs,step:globalThis.WaffleSTEP,logo:globalThis.WaffleLogo,...(globalThis.WaffleLogo?.workflows||{}),stackup:globalThis.WaffleStackupUI,"import-stackup":globalThis.WaffleAltiumStackup&&globalThis.WaffleStackupUI&&{open:c=>importStackup(c)},viaStack:globalThis.WaffleViaStackUI,viaTemplates:globalThis.WaffleViaStackUI&&{open:WaffleViaStackUI.templatesDialog},fabProfiles:globalThis.WaffleFabProfiles,"rule-sets":globalThis.WaffleRuleSets,"via-stubs":globalThis.WaffleViaStubs,compile:globalThis.WaffleERCUI,erc:globalThis.WaffleERCUI&&{open:WaffleERCUI.options},messages:globalThis.WaffleMessages&&{open:c=>WaffleMessages.isOpen?.()?WaffleMessages.close():WaffleMessages.open(c)/* integ-msg */},length:globalThis.WaffleLengthUI,...(globalThis.WaffleAutorouter?.workflows||{}),mcp:globalThis.WaffleAI,...(globalThis.WaffleLibraryPanelUI?.workflows||{}),...(globalThis.WaffleSymbolWizardUI?.workflows||{}),"component-new":globalThis.WaffleLibraryPanelUI?.openSymbolEditor&&{open:c=>WaffleLibraryPanelUI.openSymbolEditor(c,null)}}[a];
     if(!mod){
       if(retry(WORKFLOW_NEEDS[a]))return;
       info("This feature is unavailable in this build.");return;
     }
-    if(boardActions.has(a) && !selectBoard())return;
+    if((shapeTab || boardActions.has(a)) && !selectBoard())return;
     // These tools refresh their targets from currentProject() on undo.
     const live=!!shapeTab || a==="eco" || a==="eco-reverse" || a==="bom";
     mod.open(context(live));

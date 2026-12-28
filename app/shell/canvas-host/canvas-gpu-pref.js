@@ -145,9 +145,9 @@ globalThis.WaffleCanvasGPUPref = (() => {
       linux: "Automatic limits animation and background work in the Power Saver power mode.",
       "": "Automatic limits animation and background work while the system saves power. A browser does not report that, so here only Always turns it on."
     };
-    P.registerPage({id: "energy", title: "Energy", order: 3.3, keywords: "energy efficiency power saving low power mode energy saver battery saver power saver animation background",
+    const power = G.WafflePower;
+    if (power && typeof power.mode === "function") P.registerPage({id: "energy", title: "Energy", order: 3.3, keywords: "energy efficiency power saving low power mode energy saver battery saver power saver animation background",
       render(c, api) {
-        const power = G.WafflePower;
         const g = api.group(c, "Efficiency"), row = api.el("div", "prf-row");
         row.dataset.search = "efficiency energy power saving low power mode energy saver battery saver power saver animation background";
         const label = api.el("label", "prf-label", "Efficiency mode"); label.htmlFor = "prf-energy-efficiency";

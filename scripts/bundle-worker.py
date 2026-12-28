@@ -78,7 +78,7 @@ def drc_files():
 def refill_files():
     """The files the refill worker loads (packages/pcb-pours/live-pour-worker.js load, ensureServices). It is no bundle."""
     names = (path.relative_to(APP).as_posix() for _, path in resolve(["polygon-pour"]) if APP in path.parents)
-    return ["kernel/trace/kernel-host.js", "kernel/journal/fixed-journal.js", *(name for name in names if name not in OMIT), "packages/pcb-routing/length-tuning.js", "packages/pcb-pours/live-pour-worker.js"]
+    return list(dict.fromkeys(["kernel/trace/kernel-host.js", "kernel/journal/fixed-journal.js", *(name for name in names if name not in OMIT), "packages/pcb-routing/length-tuning.js", "packages/pcb-pours/live-pour-worker.js"]))
 
 
 def design_files():
@@ -100,8 +100,8 @@ def build():
         files = (path.relative_to(APP).as_posix() for _, path in resolve([root]) if APP in path.parents)
         dependencies[root] = [file for file in files if file not in OMIT]
     # The design's worker (a release, extensions' engine calls) speaks the page's language. PDF pages are drawn by the page (print.js needs its fonts and images).
-    dependencies["design"] = ["shell/prefs-theme-i18n/i18n-core.js",
-                               *(name for name in dependencies.pop("design-jobs") if name != "packages/fab-outputs/print.js")]
+    dependencies["design"] = list(dict.fromkeys(["kernel/trace/kernel-host.js", "shell/prefs-theme-i18n/i18n-core.js",
+                               *(name for name in dependencies.pop("design-jobs") if name != "packages/fab-outputs/print.js")]))
     generated = {
         "translator-table.js": "// Generated from translators.json by scripts/bundle-worker.py.\n"
                                "globalThis.WaffleTranslatorTable = " + encoded(table) + ";\n",

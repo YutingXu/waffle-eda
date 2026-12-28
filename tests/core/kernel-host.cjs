@@ -189,8 +189,160 @@ const H = globalThis.WaffleKernelHost;
     // Direct mock object also works.
     H.provide("performance", rec);
     assert.equal(H.performance(), rec);
+
+    // Getter returning undefined normalizes to null.
+    H.provide("performance", () => undefined);
+    assert.equal(H.performance(), null);
   } finally {
     H.provide("performance", prevPerf);
+  }
+}
+
+// ---- double off(), same-ref no-op, re-entrant provide(), unsubscribe during emit -----
+{
+  const slot = "test.edge";
+  // Double-calling off() must not delete a newer watcher set created for the same slot.
+  const off1 = H.when(slot, () => {});
+  off1();
+  const seen = [];
+  const off2 = H.when(slot, s => seen.push(s.v));
+  off1(); // idempotent repeat
+  const v1 = {v: 1};
+  H.provide(slot, v1);
+  assert.deepEqual(seen, [1], "double off() keeps newer watcher alive");
+
+  // Same-reference provide() is a no-op and does not re-emit.
+  H.provide(slot, v1);
+  assert.deepEqual(seen, [1], "same-ref provide() does not re-emit");
+  off2();
+
+  // Unsubscribing a sibling during emit prevents the sibling from running.
+  const order = [];
+  let offB = () => {};
+  const offA = H.when(slot, s => { order.push("A:" + s.v); offB(); });
+  offB = H.when(slot, s => order.push("B:" + s.v));
+  order.length = 0;
+  H.provide(slot, {v: 2});
+  assert.deepEqual(order, ["A:2"], "unsubscribed sibling does not run");
+  offA();
+
+  // Re-entrant provide() inside a watcher does not deliver stale values afterwards.
+  const delivered = [];
+  let triggered = false;
+  const offR1 = H.when(slot, s => {
+    if (!triggered && s.v === 3) { triggered = true; H.provide(slot, {v: 4}); }
+  });
+  const offR2 = H.when(slot, s => delivered.push(s.v));
+  delivered.length = 0;
+  H.provide(slot, {v: 3});
+  assert.deepEqual(delivered, [4], "re-entrant provide delivers only latest value");
+  offR1(); offR2();
+  H.provide(slot, null);
+}
+
+// ---- onPref(): unsubscribes on clear (null) and on keyed replacement -----------------
+{
+  const prevPrefs = H.get("prefs");
+  try {
+    let activeListeners = 0;
+    const listeners = new Set();
+    const store = {
+      get: () => "auto",
+      on: (_k, fn) => {
+        activeListeners++;
+        listeners.add(fn);
+        return () => { activeListeners--; listeners.delete(fn); };
+      }
+    };
+    H.provide("prefs", store);
+    const seen = [];
+    const off1 = H.onPref("k", e => seen.push("first:" + e.value), "watch-k");
+    assert.equal(activeListeners, 1);
+
+    // Keyed replacement tears down prior P.on() subscription.
+    const off2 = H.onPref("k", e => seen.push("second:" + e.value), "watch-k");
+    assert.equal(activeListeners, 1, "keyed replacement unsubscribes previous listener");
+    for (const fn of [...listeners]) fn({key: "k", value: "x"});
+    assert.deepEqual(seen, ["second:x"]);
+
+    // Clearing prefs slot tears down active P.on() subscription.
+    H.provide("prefs", null);
+    assert.equal(activeListeners, 0, "clearing prefs unsubscribes active onPref listeners");
+    off1(); off2();
+  } finally {
+    H.provide("prefs", prevPrefs);
+  }
+}
+
+// ---- define()/t() prototype-key safety & idempotent re-execution ---------------------
+{
+  const prevI18n = H.provide("i18n", null);
+  try {
+    const tf = H.define({"kh.proto.ok": "Val {x} {toString}"});
+    assert.equal(tf("constructor"), "constructor");
+    assert.equal(tf("kh.proto.ok", {x: 0}), "Val 0 {toString}", "0 interpolates and prototype props do not");
+  } finally {
+    H.provide("i18n", prevI18n);
+  }
+  const before = globalThis.WaffleKernelHost;
+  const hostPath = require.resolve("../../app/kernel/trace/kernel-host.js");
+  delete require.cache[hostPath];
+  require(hostPath);
+  assert.equal(globalThis.WaffleKernelHost, before, "re-loading kernel-host.js is idempotent");
+}
+
+// ---- WafflePower DOM-less setMode before prefs + WaffleUndoStore followed() downgrade -
+{
+  const prevPrefs = H.provide("prefs", null);
+  try {
+    require("../../app/kernel/runtime/power.js");
+    const P = globalThis.WafflePower;
+    P.setMode("always");
+    assert.equal(P.mode(), "always");
+    const backing = new Map();
+    const prefs = {
+      get: (k, fb) => (backing.has(k) ? backing.get(k) : fb),
+      set: (k, v) => { backing.set(k, v); return v; },
+      on: () => () => {}
+    };
+    H.provide("prefs", prefs);
+    assert.equal(backing.get("general.efficiency"), "always", "pending setMode flushes when prefs arrives");
+    assert.equal(P.mode(), "always");
+    P.setMode("auto");
+    H.provide("prefs", null);
+  } finally {
+    H.provide("prefs", prevPrefs);
+  }
+}
+
+// ---- WaffleJournal.onPathReplay hook exception isolation -----------------------------
+{
+  require("../../app/kernel/transactions/undo-store.js");
+  const J = globalThis.WaffleJournal, U = globalThis.WaffleUndoStore;
+  const savedError = console.error;
+  const logged = [];
+  console.error = (...args) => logged.push(args);
+  const offBad = J.onPathReplay("test-bad", () => { throw new Error("hook boom"); });
+  const goodHits = [];
+  const offGood = J.onPathReplay("test-good", (_doc, path) => goodHits.push(path));
+  try {
+    const doc = {id: "b1", kind: "pcb", items: [{id: "v1", kind: "via", x: 1, y: 2}], stackup: {version: 1}};
+    const proj = {name: "Isolate", library: [], documents: [doc]};
+    U.reset();
+    const history = [], future = [];
+    const mark = U.mark(proj);
+    doc.items[0].x = 5;
+    U.checkpoint(history, future, mark);
+    J.record(proj);
+    assert.ok(U.jump(history, future, U.mark(proj), -1), "undo completes despite throwing replay hook");
+    assert.equal(J.root().documents[0].items[0].x, 1);
+    assert.equal(future.length, 1, "redo step preserved");
+    assert.ok(goodHits.length >= 2, "sibling hook still runs on commit and undo");
+    assert.ok(logged.length >= 2, "hook error logged");
+  } finally {
+    offBad(); offGood();
+    U.reset();
+    console.error = savedError;
   }
 }
 

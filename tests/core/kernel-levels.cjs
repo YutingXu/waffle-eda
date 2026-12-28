@@ -102,6 +102,7 @@ function upward(tok, file, level, homes) {
   const homes = new Map([["WaffleTrace", 0], ["WaffleJournal", 1], ["Waffle", 2], ["WaffleCopper", 3], ["WaffleJobs", 6]]);
   const of = (src, file = "kernel/model/model.js") => [...upward(scan(src), file, levelOf(file), homes)].map(([t, l]) => t + ":" + l.join());
   assert.deepEqual(of("WaffleCopper.f();\nglobalThis.WaffleJobs?.g();"), ["WaffleCopper:1", "WaffleJobs:2"]);
+  assert.equal(levelOf("kernel/trace/kernel-host.js"), 0, "kernel-host.js is Level 0 (Ground)");
   assert.deepEqual(of("WaffleTrace.f(); WaffleJournal.f(); Waffle.f(); // WaffleJobs.f()\n/* ../jobs/jobs.js */"), []);
   assert.deepEqual(of("need('WaffleJobs'); G[\"WaffleCopper\"]; say('WaffleJobs is missing');"), ["WaffleJobs:1", "WaffleCopper:1"]);
   assert.deepEqual(of("require('../geometry/copper.js'); load('kernel/jobs/jobs.js?v=2'); load('app/kernel/faults/faults.js');"),

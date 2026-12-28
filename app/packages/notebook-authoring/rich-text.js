@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 // Editing and canvas input are optional. Saved and printed notes use the same
 // world-coordinate layout without installing this controller.
 globalThis.WaffleRichText = (() => {
@@ -39,7 +40,7 @@ globalThis.WaffleRichText = (() => {
     if(!item?.richText)return;
     const target=hit(host.project(),host.doc(),item,pt);
     if(target?.check!=null && e.type==="click") toggle(host,item,target.check);
-    else if((e.ctrlKey || e.metaKey) && target?.field) { const m = WaffleKernelHost.get("mentions"); if (m) m.followField(host,target.field); }
+    else if((e.ctrlKey || e.metaKey) && target?.field) { const m = WaffleKernelHost.get("mentions"); if (!m || !m.followField(host,target.field)) return; }
     else if(!(e.ctrlKey || e.metaKey) || !followLink(host,target)) return;
     e.preventDefault();e.stopImmediatePropagation();
   }

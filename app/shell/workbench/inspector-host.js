@@ -585,7 +585,11 @@ globalThis.WaffleInspectorHost = (() => {
           if (ui) ui.properties(s, ctx, {compact: true});
           else {
             s.replaceChildren();
-            WaffleLazy.need("WaffleBoardShapeUI").then(U => { if (s.isConnected !== false) U.properties(s, ctx, {compact: true}); }, e => { h.info?.(e.message); });
+            const current = WaffleProjectSession.capture(navHost, {document: true});
+            WaffleLazy.need("WaffleBoardShapeUI").then(
+              U => { if (s.isConnected !== false && current()) U.properties(s, ctx, {compact: true}); },
+              e => { if (s.isConnected !== false && current()) h.info?.(e.message); }
+            );
           }
         });
       }
