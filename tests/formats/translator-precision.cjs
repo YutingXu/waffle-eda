@@ -1,6 +1,6 @@
 "use strict";
 const assert = require("node:assert/strict");
-for (const file of ["model", "source-file", "sexpr", "format-2-codec", "format-2-units", "format-2-values",
+for (const file of ["model", "source-file", "zip", "sexpr", "format-2-codec", "format-2-units", "format-2-values",
   "design-query-record", "format-2-model", "import-sidecars", "import-reports", "undo-store", "translator-precision"])
   require(require("../support/app-source-paths.cjs").appFile(file + ".js"));
 const cleanup = require("../support/import-worker.cjs")({client:true});

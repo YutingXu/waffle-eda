@@ -3,7 +3,7 @@
 // source meshes. The asymmetric two-body component covers holes and both sides.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
-for (const module of ["model", "board-shape", "source-file", "altium-ids", "altium-rules", "pcb-import", "pcb-patch", "source-copy", "sexpr", "io",
+for (const module of ["model", "board-shape", "source-file", "altium-ids", "altium-rules", "pcb-import", "pcb-patch", "source-copy", "sexpr", "import-formats", "io",
   "step-import", "step-export", "undo-store", "view3d", "altium-library-export", "altium-export", "jobs", "import-worker-client", "translator-jobs", "step-jobs"]) require(require("../support/app-source-paths.cjs").appFile(module + ".js"));
 
 const {reopenAltium} = require("../support/altium-folder.cjs");

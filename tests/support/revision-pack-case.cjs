@@ -4,7 +4,7 @@
 // is released, so the save writes a new pack, drops the old one from Rev A's setting (its file stays) and rewrites the
 // manifest. Prints {before, after, request} (paths to base64 bytes, the host's commit request). Every manifest, before
 // and after, names only packs that are present beside it.
-for (const name of ["model", "source-file", "sexpr", "zip", "format-2-models", "zipjs-deflate", "translator-provenance", "format-2-codec", "format-2-upgrades", "format-2-units",
+for (const name of ["model", "source-file", "zip", "format-2-models", "zipjs-deflate", "translator-provenance", "format-2-codec", "format-2-upgrades", "format-2-units",
   "format-2-values", "format-2-model", "revisions", "folder-project-engine"]) require(require("./app-source-paths.cjs").appFile(name + ".js"));
 const F = WaffleFormat2, M = WaffleFormat2Model, RV = WaffleRevisions, E = WaffleFolderProjectEngine;
 const b64 = bytes => Buffer.from(bytes).toString("base64");

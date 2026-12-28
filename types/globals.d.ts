@@ -1018,7 +1018,7 @@ declare var WaffleImpedanceChecks: WaffleGen<"WaffleImpedanceChecks">; // app/im
 declare var WaffleImpedancePlan: WaffleGen<"WaffleImpedancePlan">; // app/impedance-plan.js
 declare var WaffleImport: WaffleGen<"WaffleImport">; // app/import-worker-client.js
 declare var WaffleImportExport: WaffleGen<"WaffleImportExport">; // app/import-export.js
-declare var WaffleImportFormats: WaffleGen<"WaffleImportFormats">; // app/sexpr.js
+declare var WaffleImportFormats: WaffleGen<"WaffleImportFormats">; // app/packages/translator-worker/import-formats.js
 declare var WaffleImportLink: WaffleGen<"WaffleImportLink">; // app/import-link.js
 declare var WaffleImportReports: WaffleGen<"WaffleImportReports">;
 declare var WaffleImportRules: WaffleGen<"WaffleImportRules">; // app/import-rules.js

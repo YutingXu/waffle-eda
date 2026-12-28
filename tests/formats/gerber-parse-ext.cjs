@@ -5,7 +5,6 @@ const {appFile} = require("../support/app-source-paths.cjs");
 
 require(appFile("gerber-parse.js"));
 require(appFile("zip.js"));
-require(appFile("sexpr.js"));
 require(appFile("worker-pool.js"));
 
 const P = globalThis.WaffleGerberParser;

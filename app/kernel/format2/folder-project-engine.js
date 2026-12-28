@@ -973,7 +973,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
   }
   function loadModelCodec(encode = true) {
     if (typeof importScripts === "function") {
-      if (!globalThis.WaffleFormat2Models) importScripts("../../shared/encoding-crypto/zip.js", "../../shared/parsers/sexpr.js", "../../kernel/format2/format-2-models.js");
+      if (!globalThis.WaffleFormat2Models) importScripts("../../shared/encoding-crypto/zip.js", "../../kernel/format2/format-2-models.js");
       if (encode && !globalThis.WaffleZipDeflate) importScripts("../../shared/encoding-crypto/vendor/zipjs-deflate.js");
     }
     if (!globalThis.WaffleFormat2Models) throw Error("The native 3D model codec is unavailable.");

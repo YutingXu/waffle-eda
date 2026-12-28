@@ -101,7 +101,6 @@
   "packages/view3d/view3d.js|WaffleFlexFold": 1,
   "packages/view3d/view3d.js|WaffleSTEP": 3,
   "packages/widgets/sheet-widget-editor.js|WaffleExtensionWidgets": 1,
-  "shared/parsers/sexpr.js|WaffleGeometryCurves": 1,
   "shell/canvas-host/canvas-fast.js|WafflePCBPours": 1,
   "shell/canvas-host/canvas-gpu.js|WafflePCBDraw": 1,
   "shell/canvas-host/canvas-gpu.js|WafflePanel": 1,

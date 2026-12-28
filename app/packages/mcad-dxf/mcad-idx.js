@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleImportFormats && typeof require === "function") require("../../shared/parsers/sexpr.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 // IDX (ProSTEP iViP EDMD, the "Incremental Design Exchange" XML of PSI 5) for ECAD-MCAD collaboration
 // with SolidWorks, Creo, NX, Fusion and Altium's MCAD CoDesigner. Written from public knowledge of
 // the EDMD 3.0 schemas (IDX 3.0 / 4.0 "simplified" representation, geometryType on items); see
@@ -371,7 +371,7 @@ globalThis.WaffleIDX = (() => {
         const c = pt(ref(node, "CenterPoint")), d = val(x.child(node, "Diameter"));
         if (c && d > 0) r = {circle: {c, d: d * k}, pts: ring(c, d * k / 2), closed: true};
       } else if (kind === "Circle3Point" || /Circle3Point$/.test(type)) {
-        const a = pt(ref(node, "Point1")), b = pt(ref(node, "Point2")), c = pt(ref(node, "Point3")), cc = a && b && c && G.WaffleImportFormats.geom.circle3(a, b, c);
+        const a = pt(ref(node, "Point1")), b = pt(ref(node, "Point2")), c = pt(ref(node, "Point3")), cc = a && b && c && G.WaffleGeometry.circle3(a, b, c);
         if (cc) r = {circle: {c: cc.c, d: 2 * cc.r}, pts: ring(cc.c, cc.r), closed: true};
       } else if (kind === "Arc" || /Arc$/.test(type)) {
         const a = pt(ref(node, "StartPoint")), m = pt(ref(node, "MidPoint")), b = pt(ref(node, "EndPoint"));
@@ -446,7 +446,7 @@ globalThis.WaffleIDX = (() => {
       for (const arc of s.arcs) {
         for (; i < arc.from; i++) edges.push({a: point(i), b: point(i + 1)});
         const a = point(arc.from), b = point(arc.to);
-        edges.push({a, b, arc: G.WaffleImportFormats.geom.arcFrom3(a, at(arc.m), b)});
+        edges.push({a, b, arc: G.WaffleGeometry.arcFrom3(a, at(arc.m), b)});
         i = arc.to;
       }
       for (; i < s.pts.length - 1; i++) edges.push({a: point(i), b: point(i + 1)});
@@ -549,7 +549,7 @@ globalThis.WaffleIDX = (() => {
   const ring = (c, r) => M().projectArc(c, r, 0, 360, 16, 1024);
   // Points along the arc a -> m -> b (Y up), ending at b; a straight line when the three are collinear.
   function arcPoints(a, m, b) {
-    const k = G.WaffleImportFormats.geom.through3(a, m, b);
+    const k = G.WaffleGeometry.through3(a, m, b);
     if (!k) return [a, b];
     const out = M().projectArc(k.c, k.r, k.start, k.sweep, 2, 1024);
     out[0] = a; out[out.length - 1] = b;

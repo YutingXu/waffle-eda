@@ -12,7 +12,7 @@ if (!globalThis.WaffleTranslators && fs.existsSync(path.join(app, "translator-wo
   for (const name of ["translator-table", "translator-registry", "translator-provenance", "translator-adapters", "translators"])
     require(require("../support/app-source-paths.cjs").appFileFrom(app, name + ".js"));
 }
-if (!globalThis.WaffleKiCadImport) for (const name of ["model", "rules", "board-shape","board-shape-sources", "sch-objects", "source-file", "pcb-pours", "sexpr", "import-kicad", "library-import-kicad"])
+if (!globalThis.WaffleKiCadImport) for (const name of ["model", "rules", "board-shape","board-shape-sources", "sch-objects", "source-file", "pcb-pours", "sexpr", "import-formats", "import-kicad", "library-import-kicad"])
   require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 const K = WaffleKiCadImport, L = WaffleLibraryImportKiCad, F = WaffleImportFormats;
 const fixed = run => Waffle.withRevisionIds("b".repeat(64), run);

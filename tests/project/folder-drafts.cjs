@@ -79,7 +79,7 @@ async function restoreLayoutBlocks() {
 // it was written; if the folder has since lost them (another window undid a release and saved), the draft's revision
 // whose chunks are gone is left out with a note, the folder's saved revisions stay as saved, and the rest saves.
 async function recoverRevisions() {
-  for (const m of ["i18n","model","source-file","sexpr","zip","format-2-models","zipjs-deflate","revisions","format-2-codec","format-2-units","format-2-values","format-2-model","leave-project","folder-project","folder-project-ui"])
+  for (const m of ["i18n","model","source-file","zip","format-2-models","zipjs-deflate","revisions","format-2-codec","format-2-units","format-2-values","format-2-model","leave-project","folder-project","folder-project-ui"])
     require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
   const A=Waffle, RV=WaffleRevisions;
   // Saved: Rev A released. The draft: Rev A obsolete, Rev B released, its chunks partly in the draft.

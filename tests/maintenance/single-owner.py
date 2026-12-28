@@ -33,7 +33,7 @@ G03 = {
     "app/packages/mcad-dxf/mcad-idf.js": "",
     "app/packages/mcad-dxf/mcad-idx.js": "",
     "app/packages/import-export-altium/pcb-import.js": "",
-    "app/shared/parsers/sexpr.js": "arcPoints",
+    "app/packages/translator-worker/import-formats.js": "arcPoints",
     "app/packages/mcad-dxf/step-export.js": "arcSteps",
     "app/kernel/geometry/board-shape-core.js": "",
     "app/packages/pcb-editing/board-shape-editing.js": "",
@@ -405,7 +405,7 @@ ADAPTERS.update({
     "CR02": {
         **adapter_sites("WaffleBase64", r'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789\+/|\bfunction\s+(?:toBase64|fromBase64)\s*\(',
             "app/shell/extension-host/extensions.js app/shell/project-io-staging/external-tools.js app/packages/history-diff-merge/diff.js app/packages/datasheets/datasheet-commands.js app/packages/notebook-authoring/math-font.js app/packages/notebook-authoring/notebook-fonts.js"
-            " app/shared/pdf-fonts/pdf-fonts.js app/shared/parsers/sexpr.js app/kernel/format2/format-2-model.js app/kernel/geometry/pcb-pours.js app/packages/notebook-authoring/notebook-media.js"),
+            " app/shared/pdf-fonts/pdf-fonts.js app/shared/encoding-crypto/zip.js app/packages/translator-worker/import-formats.js app/kernel/format2/format-2-model.js app/kernel/geometry/pcb-pours.js app/packages/notebook-authoring/notebook-media.js"),
         **adapter_sites("WaffleBase64.pngDataUri", r'0x49484452|IHDR',
             "app/shell/palette-search/palette-view.js app/shell/workbench/start-page.js app/shell/extension-host/extension-palette-view.js"),
     },
@@ -492,7 +492,7 @@ ENFORCED["G03"] = (
     "app/packages/mcad-dxf/mcad-idf.js",
     "app/packages/mcad-dxf/mcad-idx.js",
     "app/packages/import-export-altium/pcb-import.js",
-    "app/shared/parsers/sexpr.js",
+    "app/packages/translator-worker/import-formats.js",
     "app/packages/mcad-dxf/step-export.js",
     "app/kernel/geometry/board-shape-core.js",
     "app/packages/pcb-editing/board-shape-editing.js",

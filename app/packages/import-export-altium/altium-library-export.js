@@ -976,7 +976,7 @@ globalThis.WaffleAltiumLibraryExport = (() => {
               }, () => {
                 if (actual.zlib) {
                   const zlibBytes = decodeBase64(actual.zlib);
-                  const rawBytes = rawAsset?.checksum == null ? globalThis.WaffleImportFormats?.stepBytes?.(actual) || null : null;
+                  const rawBytes = rawAsset?.checksum == null ? globalThis.WaffleZip?.stepBytes?.(actual) || null : null;
                   return {zlibBytes, rawBytes};
                 }
                 const rawBytes = new TextEncoder().encode(actual.stepText);

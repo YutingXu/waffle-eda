@@ -16,7 +16,7 @@ for (const name of ["format-2-closure", "import-sidecars", "project-archive", "b
   "sch-objects", "wire-edit", "edit-selection", "sch-place", "pcb-edit", "zip", "vectorize", "pcb-text-rich", "pcb-text", "bom", "fab-outputs", "connectivity", "drc",
   "waivers", "drc-waivers", "legacy-command-contract", "variants", "output-jobs", "release", "proposal", "commit", "headless-keeper", "atrium-api", "commands-headless", "collab-crdt", "library-store", "library-panel", "signals", "path-record", "pdf", "sch-appearance", "canvas", "print", "gerber-parse", "kicad-records",
   "altium-records", "altium-export", "altium-library-export", "altium-tools", "query-exchange", "query", "net-intent", "impedance",
-  "layer-sets", "saved-views", "rule-sets", "generic-definitions", "generic-parts", "connector-gen", "diff", "merge3", "revision-review", "placement", "sexpr", "import-easyeda-log", "import-easyeda", "import-eagle", "export-eagle", "mcad-xml", "mcad", "mcad-idx"]) require(appFile(name + ".js"));
+  "layer-sets", "saved-views", "rule-sets", "generic-definitions", "generic-parts", "connector-gen", "diff", "merge3", "revision-review", "placement", "sexpr", "import-formats", "import-easyeda-log", "import-easyeda", "import-eagle", "export-eagle", "mcad-xml", "mcad", "mcad-idx"]) require(appFile(name + ".js"));
 require("../support/api-calls.cjs");
 const F = WaffleFormat2, M = WaffleFormat2Model, A = Waffle, L = WaffleLayers, P = WafflePolygonPour, copy = v => JSON.parse(JSON.stringify(v));
 

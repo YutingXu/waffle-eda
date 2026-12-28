@@ -100,7 +100,7 @@ function ascii(p) {const out=WaffleAltiumExport.exportBoard(p,p.documents[0]);re
     assert.equal(area(board(family, 0, 56)).keepoutRestrictions, undefined, family + " on the dedicated Keep-Out layer");
     assert.equal(area(board(family, 0x10, 1, true, false)), undefined, family + " ordinary copper");
   }
-  for (const m of ["sha256", "source-file", "sexpr", "format-2-codec", "format-2-units", "format-2-values", "format-2-model"])
+  for (const m of ["sha256", "source-file", "format-2-codec", "format-2-units", "format-2-values", "format-2-model"])
     require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
   const C = WaffleFormat2, M = WaffleFormat2Model, R = WaffleRules;
   function restore(input) {

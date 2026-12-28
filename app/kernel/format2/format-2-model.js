@@ -282,10 +282,10 @@ globalThis.WaffleFormat2Model = (() => {
   function legacyZlib(text) {
     const bytes = base64(text);
     if (G.WaffleFormat2Models?.inflateLegacy) return G.WaffleFormat2Models.inflateLegacy(bytes);
-    if (!G.WaffleImportFormats && typeof importScripts === "function") importScripts("../../shared/parsers/sexpr.js");
-    if (!G.WaffleImportFormats || bytes.length < 6 || (bytes[0] & 15) !== 8 ||
+    if (!G.WaffleZip && typeof importScripts === "function") importScripts("../../shared/encoding-crypto/zip.js");
+    if (!G.WaffleZip?.inflate || bytes.length < 6 || (bytes[0] & 15) !== 8 ||
         (bytes[0] * 256 + bytes[1]) % 31 !== 0 || (bytes[1] & 32) !== 0) fail("Invalid legacy compressed STEP payload.");
-    const raw = G.WaffleImportFormats.inflate(bytes.subarray(2, -4), 0, 32 * 1024 * 1024);
+    const raw = G.WaffleZip.inflate(bytes.subarray(2, -4), 0, 32 * 1024 * 1024);
     let a = 1, b = 0;
     for (const v of raw) { a = (a + v) % 65521; b = (b + a) % 65521; }
     if (((b << 16 | a) >>> 0) !== new DataView(bytes.buffer, bytes.byteOffset, bytes.length).getUint32(bytes.length - 4)) {
@@ -1483,10 +1483,10 @@ globalThis.WaffleFormat2Model = (() => {
   }
   function packCodec() {
     if (!G.WaffleFormat2Models && typeof importScripts === "function")
-      importScripts("../../shared/encoding-crypto/zip.js", "../../shared/parsers/sexpr.js", "../../kernel/format2/format-2-models.js", "../../shared/encoding-crypto/vendor/zipjs-deflate.js");
+      importScripts("../../shared/encoding-crypto/zip.js", "../../kernel/format2/format-2-models.js", "../../shared/encoding-crypto/vendor/zipjs-deflate.js");
     // @ts-ignore Standalone CommonJS format tests use the same codec.
-    if (typeof require === "function") for (const m of ["../../shared/encoding-crypto/zip.js", "../../shared/parsers/sexpr.js", "./format-2-models.js", "../../shared/encoding-crypto/vendor/zipjs-deflate.js"])
-      if (!G.WaffleFormat2Models || !G.WaffleZipDeflate || !G.WaffleImportFormats) require(m);
+    if (typeof require === "function") for (const m of ["../../shared/encoding-crypto/zip.js", "./format-2-models.js", "../../shared/encoding-crypto/vendor/zipjs-deflate.js"])
+      if (!G.WaffleFormat2Models || !G.WaffleZipDeflate || !G.WaffleZip) require(m);
     return G.WaffleFormat2Models || fail("Load the chunk pack codec (format-2-models.js).");
   }
   function revisionPackRef(value) {
@@ -1686,10 +1686,10 @@ globalThis.WaffleFormat2Model = (() => {
     // DEFLATE expands at most 1032 to 1: a length beyond that is a broken trailer (a truncated pack), not a big one.
     if (n > (stored.length - at) * 1032) damaged();
     if (n > PACK_READ) fail("A revision chunk pack is larger than this Waffle reads.");
-    const I = G.WaffleImportFormats, Z = G.WaffleZip;
-    if (!I?.inflate || !Z?.crc32) fail("Load the chunk pack codec (format-2-models.js).");
+    const Z = G.WaffleZip;
+    if (!Z?.inflate || !Z?.crc32) fail("Load the chunk pack codec (format-2-models.js).");
     let raw;
-    try { raw = I.inflate(stored.subarray(at, -8), n, n, true); } catch { /* silent: probe (the stream is the answer) */ damaged(); }
+    try { raw = Z.inflate(stored.subarray(at, -8), n, n, true); } catch { /* silent: probe (the stream is the answer) */ damaged(); }
     if (raw.length !== n || Z.crc32(raw) !== trailer.getUint32(0, true)) damaged();
     return raw;
   }

@@ -1,7 +1,8 @@
 "use strict";
+if (!globalThis.WaffleBase64 && typeof require === "function") require("./base64.js");
 
-// Store-only ZIP writer. Entries are written without compression, so the
-// archive needs no inflate code and opens in every ZIP reader.
+// ZIP writer (store-only), RFC 1951 DEFLATE/zlib inflater, ZIP reader, and
+// STEP zlib payload helpers.
 //   WaffleZip.create([{name, data}], {date}) -> Uint8Array
 // `data` is a string (encoded as UTF-8) or a Uint8Array. `date` (optional, on
 // the options or on each entry) sets the DOS modification time; it defaults
@@ -88,5 +89,185 @@ globalThis.WaffleZip = (() => {
     u32(0x06054b50); u16(0); u16(0); u16(files.length); u16(files.length); u32(centralSize); u32(central); u16(0);
     return out;
   }
-  return Object.freeze({create, crc32, utf8});
+
+  // Raw DEFLATE (RFC 1951): stored, fixed and dynamic Huffman blocks.
+  const base64 = text => globalThis.WaffleBase64.decode(String(text || ""));
+  const LBASE = [3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258];
+  const LEXT = [0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0];
+  const DBASE = [1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,1025,1537,2049,3073,4097,6145,8193,12289,16385,24577];
+  const DEXT = [0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13];
+  const ORDER = [16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15];
+  function huffman(lengths, strict) {
+    const count = new Uint16Array(16), offs = new Uint16Array(16), sym = new Uint16Array(lengths.length);
+    for (const l of lengths) count[l]++;
+    count[0] = 0;
+    if (strict) {
+      let unused = 1, symbols = 0;
+      for (let l = 1; l <= 15; l++) {
+        unused = unused * 2 - count[l]; symbols += count[l];
+        if (unused < 0) throw Error("Oversubscribed compressed code table.");
+      }
+      if (unused && !(strict === "distance" && symbols === 0) && !(strict !== "codes" && symbols === 1 && count[1] === 1))
+        throw Error("Incomplete compressed code table.");
+    }
+    for (let l = 1; l < 15; l++) offs[l + 1] = offs[l] + count[l];
+    for (let s = 0; s < lengths.length; s++) if (lengths[s]) sym[offs[lengths[s]]++] = s;
+    return {count, sym};
+  }
+  let fixed = null;
+  function inflate(data, expected = 0, limit = 256 * 1024 * 1024, exact = false) {
+    let pos = 0, bitbuf = 0, bitcnt = 0, out = new Uint8Array(Math.min(limit, Math.max(1024, expected))), len = 0;
+    const need = n => {
+      if (len + n > limit) throw Error("A compressed entry expands beyond its declared size.");
+      if (len + n > out.length) { const g = new Uint8Array(Math.min(limit, Math.max(out.length * 2, len + n))); g.set(out.subarray(0, len)); out = g; }
+    };
+    const bits = n => {
+      while (bitcnt < n) { if (pos >= data.length) throw Error("The compressed data is truncated."); bitbuf |= data[pos++] << bitcnt; bitcnt += 8; }
+      const v = bitbuf & ((1 << n) - 1); bitbuf >>>= n; bitcnt -= n; return v;
+    };
+    const decode = h => {
+      let code = 0, first = 0, index = 0;
+      for (let l = 1; l <= 15; l++) {
+        code |= bits(1);
+        const c = h.count[l];
+        if (code - c < first) return h.sym[index + (code - first)];
+        index += c; first += c; first <<= 1; code <<= 1;
+      }
+      throw Error("Invalid compressed data.");
+    };
+    if (!fixed) {
+      const l = new Uint8Array(288); l.fill(8, 0, 144); l.fill(9, 144, 256); l.fill(7, 256, 280); l.fill(8, 280, 288);
+      fixed = {lit: huffman(l), dist: huffman(new Uint8Array(32).fill(5))};
+    }
+    let last = 0;
+    while (!last) {
+      last = bits(1);
+      const type = bits(2);
+      if (type === 0) {
+        bitbuf = 0; bitcnt = 0;
+        if (pos + 4 > data.length) throw Error("The compressed data is truncated.");
+        const n = data[pos] | data[pos + 1] << 8;
+        if ((n ^ (data[pos + 2] | data[pos + 3] << 8)) !== 0xffff) throw Error("Invalid compressed data.");
+        pos += 4;
+        if (pos + n > data.length) throw Error("The compressed data is truncated.");
+        need(n); out.set(data.subarray(pos, pos + n), len); len += n; pos += n;
+        continue;
+      }
+      let lit, dist;
+      if (type === 1) ({lit, dist} = fixed);
+      else if (type === 2) {
+        const hlit = bits(5) + 257, hdist = bits(5) + 1, hclen = bits(4) + 4, cl = new Uint8Array(19);
+        if (exact && hlit > 286) throw Error("Invalid number of compressed literal codes.");
+        for (let i = 0; i < hclen; i++) cl[ORDER[i]] = bits(3);
+        const ch = huffman(cl, exact && "codes"), lengths = new Uint8Array(hlit + hdist);
+        for (let i = 0; i < hlit + hdist;) {
+          const s = decode(ch);
+          if (s < 16) lengths[i++] = s;
+          else {
+            let rep, v = 0;
+            if (s === 16) { if (!i) throw Error("Invalid compressed data."); v = lengths[i - 1]; rep = 3 + bits(2); }
+            else rep = s === 17 ? 3 + bits(3) : 11 + bits(7);
+            if (i + rep > hlit + hdist) throw Error("Invalid compressed data.");
+            lengths.fill(v, i, i + rep); i += rep;
+          }
+        }
+        if (exact && !lengths[256]) throw Error("The compressed block has no end marker.");
+        lit = huffman(lengths.subarray(0, hlit), exact && "literal");
+        dist = huffman(lengths.subarray(hlit), exact && "distance");
+      } else throw Error("Invalid compressed block type.");
+      for (;;) {
+        const s = decode(lit);
+        if (s < 256) { need(1); out[len++] = s; continue; }
+        if (s === 256) break;
+        const k = s - 257;
+        if (k >= 29) throw Error("Invalid compressed data.");
+        const n = LBASE[k] + bits(LEXT[k]), dk = decode(dist);
+        if (dk >= 30) throw Error("Invalid compressed data.");
+        const d = DBASE[dk] + bits(DEXT[dk]);
+        if (d > len) throw Error("Invalid compressed back-reference.");
+        need(n);
+        for (let i = 0; i < n; i++, len++) out[len] = out[len - d];
+      }
+    }
+    if (exact && (pos !== data.length || expected != null && len !== expected)) throw Error("The compressed entry has trailing bytes or the wrong expanded length.");
+    return out.subarray(0, len);
+  }
+  function inflateZlib(b, limit = 32 * 1048576, exact = false, label = "zlib") {
+    if (b.length < 6 || (b[0] & 15) !== 8 || (b[0] >> 4) > 7 || ((b[0] * 256 + b[1]) % 31) || (b[1] & 32)) throw Error(`Invalid ${label} header.`);
+    const raw = inflate(b.subarray(2, -4), null, limit, exact);
+    let a = 1, sum = 0;
+    for (let k = 0; k < raw.length; k++) { a = (a + raw[k]) % 65521; sum = (sum + a) % 65521; }
+    const checksum = new DataView(b.buffer, b.byteOffset + b.length - 4, 4).getUint32(0);
+    if (checksum !== ((sum << 16 | a) >>> 0)) throw Error(`Invalid ${label} checksum.`);
+    return raw;
+  }
+  function inflateStepBytes(b, exact = false) {
+    return inflateZlib(b, 32 * 1048576, exact, "STEP zlib");
+  }
+  // Altium Models/N is an RFC 1950 zlib stream around a Part 21 file. Its
+  // compressed payload stays on the board until an actual 3D output requests it.
+  function stepBytes(asset) {
+    const limit = 32 * 1048576;
+    if (typeof asset?.stepText === "string" && asset.stepText.length <= limit) {
+      const bytes = new TextEncoder().encode(asset.stepText);
+      if (bytes.byteLength > limit) throw Error("The STEP body exceeds the byte limit.");
+      return bytes;
+    }
+    if (typeof asset?.zlib !== "string" || asset.zlib.length > Math.ceil(limit / 3) * 4) throw Error("Invalid compressed STEP size.");
+    return inflateStepBytes(base64(asset.zlib));
+  }
+  function stepText(asset) {
+    return new TextDecoder().decode(stepBytes(asset));
+  }
+  // STEP bytes as the base64 zlib payload stepBytes reads back unchanged: stored (uncompressed)
+  // blocks, for a model file whose bytes are not UTF-8 text (io.js read).
+  function stepZlib(bytes) {
+    const blocks = Math.max(1, Math.ceil(bytes.length / 65535)), out = new Uint8Array(2 + 5 * blocks + bytes.length + 4);
+    out[0] = 0x78; out[1] = 0x01;
+    let at = 2, a = 1, b = 0;
+    for (let k = 0; k < blocks; k++) {
+      const n = Math.min(65535, bytes.length - k * 65535);
+      out.set([k === blocks - 1 ? 1 : 0, n & 255, n >> 8, ~n & 255, ~n >> 8 & 255], at);
+      out.set(bytes.subarray(k * 65535, k * 65535 + n), at + 5);
+      at += 5 + n;
+    }
+    for (const x of bytes) { a = (a + x) % 65521; b = (b + a) % 65521; }
+    new DataView(out.buffer).setUint32(at, (b << 16 | a) >>> 0);
+    return globalThis.WaffleBase64.encode(out);
+  }
+  // ZIP archives (.epro, Gerber ZIPs, XLSX): central directory, stored and deflated entries.
+  // Entry count, per-entry and total sizes and the compression ratio are capped (ZIP bombs).
+  const ZIP = {entries: 10000, entry: 128 * 1024 * 1024, total: 512 * 1024 * 1024, ratio: 400};
+  function unzip(bytes) {
+    const v = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength), files = new Map();
+    let end = -1;
+    for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65557); i--) if (v.getUint32(i, true) === 0x06054b50) { end = i; break; }
+    if (end < 0) throw Error("This is not a ZIP archive.");
+    const count = v.getUint16(end + 10, true);
+    if (count > ZIP.entries) throw Error("The archive has too many entries.");
+    let p = v.getUint32(end + 16, true), total = 0;
+    const dec = new TextDecoder("utf-8");
+    for (let k = 0; k < count; k++) {
+      if (p + 46 > bytes.length || v.getUint32(p, true) !== 0x02014b50) throw Error("The ZIP directory is damaged.");
+      const method = v.getUint16(p + 10, true), csize = v.getUint32(p + 20, true), size = v.getUint32(p + 24, true);
+      const nl = v.getUint16(p + 28, true), el = v.getUint16(p + 30, true), cl = v.getUint16(p + 32, true), local = v.getUint32(p + 42, true);
+      const name = dec.decode(bytes.subarray(p + 46, p + 46 + nl));
+      p += 46 + nl + el + cl;
+      if (name.endsWith("/")) continue;
+      if (files.has(name) || /(^|\/)\.\.(\/|$)/.test(name)) continue;
+      total += size;
+      if (size > ZIP.entry || total > ZIP.total) throw Error("The archive expands beyond " + (ZIP.total >> 20) + " MB.");
+      if (size > 1024 * 1024 && size > csize * ZIP.ratio) throw Error("The archive has a suspicious compression ratio (possible ZIP bomb).");
+      if (local + 30 > bytes.length || v.getUint32(local, true) !== 0x04034b50) throw Error("The ZIP entry " + name + " is damaged.");
+      const start = local + 30 + v.getUint16(local + 26, true) + v.getUint16(local + 28, true);
+      if (start + csize > bytes.length) throw Error("The ZIP entry " + name + " is truncated.");
+      const raw = bytes.subarray(start, start + csize);
+      if (method === 0) { if (csize !== size) throw Error("The ZIP entry " + name + " is damaged."); files.set(name, raw); }
+      else if (method === 8) files.set(name, inflate(raw, size, size));
+      else throw Error("Unsupported ZIP compression method " + method + ".");
+    }
+    return files;
+  }
+
+  return Object.freeze({create, crc32, utf8, inflate, inflateZlib, inflateStepBytes, stepBytes, stepText, stepZlib, unzip});
 })();

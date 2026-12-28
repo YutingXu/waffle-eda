@@ -992,7 +992,7 @@ globalThis.WaffleAltiumRecords = (() => {
     const zlib = m3.zlib || (typeof m3.model === "object" ? m3.model?.zlib : null) || null;
     if (zlib) {
       try {
-        const rawBytes = globalThis.WaffleImportFormats?.stepBytes?.({zlib}) || null;
+        const rawBytes = globalThis.WaffleZip?.stepBytes?.({zlib}) || null;
         const text = rawBytes ? utf8.decode(rawBytes) : null;
         return {text, rawBytes, zlib, key: zlib};
       } catch (e) {

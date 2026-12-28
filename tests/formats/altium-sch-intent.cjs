@@ -4,7 +4,7 @@
 // points. Synthetic ASCII SchDoc records only.
 const assert = require("node:assert/strict");
 globalThis.CFB = require("../../app/shared/encoding-crypto/vendor/cfb.min.js");
-for (const name of ["model", "parts", "sch-objects", "sch-harness", "hierarchy", "net-intent", "signals", "board-shape", "board-shape-sources", "stackup", "sexpr", "import-kicad", "import-link", "sch-import", "io",
+for (const name of ["model", "parts", "sch-objects", "sch-harness", "hierarchy", "net-intent", "signals", "board-shape", "board-shape-sources", "stackup", "sexpr", "import-formats", "import-kicad", "import-link", "sch-import", "io",
   "spatial", "pcb-appearance", "sch-appearance", "sch-curves", "altium-export"])
   require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 const {nativeRoundTrip} = require("../support/native-cad.cjs");

@@ -1032,7 +1032,7 @@ require("../support/async-suite.cjs")(async () => {
   }
   // Loading a folder's frozen revision chunks does not change the working design.
   {
-    for (const m of ["source-file", "sexpr", "format-2-codec", "format-2-units", "format-2-values", "format-2-model", "revisions"])
+    for (const m of ["source-file", "format-2-codec", "format-2-units", "format-2-values", "format-2-model", "revisions"])
       require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
     const p = project(), set = {name:"History", outputs:[{kind:"pnp"}, {kind:"bom"}]};
     WaffleRevisions.freeze(p, {letter:"A"});

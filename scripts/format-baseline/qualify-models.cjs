@@ -6,7 +6,7 @@ const assert = require("node:assert/strict"), fs = require("node:fs"), path = re
 const {createHash} = require("node:crypto"), {spawnSync} = require("node:child_process"), {gunzipSync} = require("node:zlib");
 const [directory, encoder, baselineInputs] = process.argv.slice(2);
 if (!directory || !encoder || !baselineInputs) throw Error("Supply the frozen snapshot directory, stock gzip reference executable, and pinned input TSV.");
-for (const name of ["shared/encoding-crypto/zip", "kernel/format2/source-file", "shared/parsers/sexpr", "shared/encoding-crypto/vendor/zipjs-deflate", "kernel/format2/format-2-models"]) require("../../app/" + name + ".js");
+for (const name of ["shared/encoding-crypto/zip", "kernel/format2/source-file", "shared/encoding-crypto/vendor/zipjs-deflate", "kernel/format2/format-2-models"]) require("../../app/" + name + ".js");
 const digest = data => createHash("sha256").update(data).digest("hex");
 const rows = fs.readFileSync(baselineInputs, "utf8").trimEnd().split(/\r?\n/);
 const columns = rows.shift().split("\t");
@@ -15,7 +15,7 @@ function* modelBytes(value, body = false) {
   if (Array.isArray(value)) {
     for (const child of value) yield* modelBytes(child, body);
   } else if (value && typeof value === "object") {
-    if ((body && typeof value.zlib === "string") || typeof value.stepText === "string") yield WaffleImportFormats.stepBytes(value);
+    if ((body && typeof value.zlib === "string") || typeof value.stepText === "string") yield WaffleZip.stepBytes(value);
     for (const [key, child] of Object.entries(value)) if (key !== "zlib" && key !== "stepText") yield* modelBytes(child, key === "bodyModels");
   }
 }

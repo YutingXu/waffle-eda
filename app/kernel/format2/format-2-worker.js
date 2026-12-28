@@ -28,7 +28,7 @@ globalThis.WaffleFormat2Worker = (() => {
     }
     function models() {
       if (!G.WaffleFormat2Models && typeof importScripts === "function") {
-        importScripts("../../shared/encoding-crypto/zip.js", "../../shared/parsers/sexpr.js", "../../shared/encoding-crypto/vendor/zipjs-deflate.js", "./format-2-models.js");
+        importScripts("../../shared/encoding-crypto/zip.js", "../../shared/encoding-crypto/vendor/zipjs-deflate.js", "./format-2-models.js");
       }
       if (!G.WaffleFormat2Models) throw Error("The model compression codec is unavailable.");
       return G.WaffleFormat2Models;

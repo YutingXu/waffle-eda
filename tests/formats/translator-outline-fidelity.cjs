@@ -1,6 +1,6 @@
 "use strict";
 const assert = require("node:assert/strict");
-for (const mod of ["model", "sexpr", "board-shape","board-shape-sources"]) require(require("../support/app-source-paths.cjs").appFile(mod + ".js"));
+for (const mod of ["model", "sexpr", "import-formats", "board-shape","board-shape-sources"]) require(require("../support/app-source-paths.cjs").appFile(mod + ".js"));
 const trace = WaffleImportFormats.geom.setOutline;
 const outline = [{kind: "path", points: [[0,0], [6,0], [6,6], [0,6], [0,0]]}];
 const cutout = {kind: "circle", c: [2,2], r: .5};

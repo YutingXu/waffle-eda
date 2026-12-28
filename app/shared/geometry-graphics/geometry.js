@@ -628,7 +628,42 @@ globalThis.WaffleGeometry = (() => {
     if (value === (360 - deg) % 360 || value === -deg) return formatFraction(wrapped, NDEG);
     return formatFraction(num, den);
   }
-  return {...base, simplifyPolyline, convexHull, polylineLength, polylineDistance, pouredCopper, ccwAngle, create, createAffine3D, affine3D: createAffine3D()};
+  // Pure 2D circle and circular-arc fitting helpers.
+  const round6 = v => Math.round(v * 1e6) / 1e6 + 0;
+  const roundPoint6 = p => [round6(p[0]), round6(p[1])];
+  const circleInRange = (c, r) => r > 0 && r < 1e8 && c.every(v => Math.abs(v) < 1e8);
+  function circle3(a, b, c) {
+    const d = 2 * (a[0] * (b[1] - c[1]) + b[0] * (c[1] - a[1]) + c[0] * (a[1] - b[1]));
+    if (Math.abs(d) < 1e-12) return null;
+    const a2 = a[0] * a[0] + a[1] * a[1], b2 = b[0] * b[0] + b[1] * b[1], c2 = c[0] * c[0] + c[1] * c[1];
+    const x = (a2 * (b[1] - c[1]) + b2 * (c[1] - a[1]) + c2 * (a[1] - b[1])) / d;
+    const y = (a2 * (c[0] - b[0]) + b2 * (a[0] - c[0]) + c2 * (b[0] - a[0])) / d;
+    return {c: [x, y], r: Math.hypot(a[0] - x, a[1] - y)};
+  }
+  function through3(a, m, b) {
+    const k = circle3(a, m, b);
+    if (!k) return null;
+    const ang = p => Math.atan2(p[1] - k.c[1], p[0] - k.c[0]) * 180 / Math.PI, n = x => ((x % 360) + 360) % 360;
+    const s = ang(a), e = ang(b), ccw = n(ang(m) - s) < n(e - s);
+    return {c: k.c, r: k.r, start: s, end: e, sweep: ccw ? n(e - s) || 360 : -(n(s - e) || 360)};
+  }
+  function arcFrom3(a, m, b) {
+    const k = through3(a, m, b);
+    if (!k || !circleInRange(k.c, k.r)) return null;
+    return {kind: /** @type {"arc"} */ ("arc"), c: roundPoint6(k.c), r: k.r, start: -k.start, end: -k.end, ccw: k.sweep < 0};
+  }
+  function chordCircle(a, b, angle) {
+    const chord = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (!angle || !(chord > 0) || !(Math.abs(angle) < 360)) return null;
+    const r = chord / 2 / Math.sin(Math.abs(angle) * Math.PI / 360), h = Math.sqrt(Math.max(0, r * r - chord * chord / 4)) * Math.sign(angle) * (Math.abs(angle) > 180 ? -1 : 1);
+    const c = [(a[0] + b[0]) / 2 - (b[1] - a[1]) / chord * h, (a[1] + b[1]) / 2 + (b[0] - a[0]) / chord * h];
+    return circleInRange(c, r) ? {c, r, start: Math.atan2(a[1] - c[1], a[0] - c[0]) * 180 / Math.PI} : null;
+  }
+  function arcFromChord(a, b, angle) {
+    const k = chordCircle([a[0], -a[1]], [b[0], -b[1]], angle);
+    return k && {kind: /** @type {"arc"} */ ("arc"), c: [k.c[0], -k.c[1]], r: k.r, start: k.start, end: k.start + angle, ccw: angle > 0};
+  }
+  return {...base, simplifyPolyline, convexHull, polylineLength, polylineDistance, pouredCopper, ccwAngle, circle3, through3, arcFrom3, chordCircle, arcFromChord, create, createAffine3D, affine3D: createAffine3D()};
 })();
 
 if (typeof module === "object" && module.exports) module.exports = globalThis.WaffleGeometry;
