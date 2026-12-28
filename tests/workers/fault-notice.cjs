@@ -9,7 +9,7 @@ const G = globalThis;
 const saved = Object.fromEntries(["WaffleToast", "WaffleUIKit", "WaffleFollow", "WaffleNavHost"].map(k => [k, G[k]]));
 const attached = [], changeListeners = [];
 let replans = 0;
-G.WaffleToast = {notice(el) { el.isConnected = true; attached.push(el); }};
+G.WaffleToast = {notice(el, gone) { gone?.remove(); if (el) { el.isConnected = true; attached.push(el); } }};
 G.WaffleUIKit = {
   button(label, opts) { return {label, ...opts}; },
   notice(opts) {
