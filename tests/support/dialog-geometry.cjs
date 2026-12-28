@@ -79,9 +79,7 @@ async function fields(page, session, scope) {
       // A field's one trailing control (.ui-field-with) keeps its width at the row's end: those ends line up.
       const withField = node.closest(".ui-field-with");
       if (withField && !withField.firstElementChild.contains(node)) return "trailing controls of fields";
-      if (node.matches("input[type=search]") && !node.closest("label") &&
-          node.parentElement.querySelector(":scope > .work-form")) return `standalone form search ${group(node.parentElement)}`;
-      const landmark = node.closest("aside[aria-label],[role=toolbar][aria-label],[role=region][aria-label],.work-toolbar");
+      const landmark = node.closest("aside[aria-label],[role=toolbar][aria-label],[role=region][aria-label]");
       const layout = landmark && root.contains(landmark) ? landmark : root;
       const cell = node.closest("td,th"), table = cell?.closest("table");
       if (table && layout.contains(table)) {

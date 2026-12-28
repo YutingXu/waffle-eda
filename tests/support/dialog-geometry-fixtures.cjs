@@ -262,7 +262,7 @@ function cases(page) {
           host.act("copy");
         });
         await runLoaded("sch-smart-paste");
-        await dialog("Smart Paste").getByRole("combobox").first().waitFor();
+        await dialog("Smart paste").getByRole("combobox").first().waitFor();
       },
     },
   ];

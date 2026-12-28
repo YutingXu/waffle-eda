@@ -1,13 +1,5 @@
-/* Schematic place objects (WaffleSchObjects): placement dialogs, sheet symbol entries,
+/* Schematic place objects (WaffleSchObjects): sheet symbol entries,
    the part Parameters grid, and the hierarchy indent in the Projects panel. */
-.sch-ask {min-width:min(380px,92vw)}
-.sch-ask .field-row {display:flex;align-items:center;gap:8px;margin:6px 0}
-.sch-ask .field-row > span {width:110px}
-.sch-ask .field-row input,.sch-ask .field-row select,.sch-ask .field-row textarea {flex:1;min-width:0}
-.sch-ask .side-note {margin:0 0 8px;max-width:46ch}
-.sch-quick {display:flex;flex-wrap:wrap;gap:4px;margin:0 0 8px}
-.sch-quick > .ui-button {min-inline-size:56px}
-
 #inspector .sch-subhead {margin:8px 0 2px;font-size:var(--fs-11);font-weight:600;color:var(--muted)}
 #inspector .sch-entries {display:flex;flex-direction:column;gap:2px}
 #inspector .sch-entry-row {display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr) minmax(0,.9fr) 20px;gap:4px;align-items:center}

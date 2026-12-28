@@ -10,10 +10,8 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 
 | Source | Kind | Sites | Surface |
 | --- | --- | ---: | --- |
-| app/packages/schematic-authoring/blocks.js | modal | 1 | Save layout block and Place layout block |
 | app/packages/bom/bom-ui.js | shell | 1 | Bill of materials |
-| app/packages/calculations/calculation-sheet.js | modal | 1 | Apply calculation to a part |
-| app/packages/calculations/calculation-sheet.js | shell | 1 | Place calculation and Edit calculation |
+| app/packages/calculations/calculation-sheet.js | shell | 2 | Place calculation, Edit calculation and Apply calculation to a part |
 | app/packages/schematic-authoring/channels.js | popover | 1 | Channel group card |
 | app/shell/project-io-staging/editor-files.js | modal | 1 | Import report and file compatibility confirmation |
 | app/packages/erc/erc-ui.js | shell | 1 | Project options |
@@ -23,14 +21,12 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/insights/insights-ui.js | popover | 1 | Insight details |
 | app/packages/library/library-editor.js | shell | 1 | New component |
 | app/packages/library/library-panel-ui.js | factory | 1 | The Symbol and Footprint editor tabs (a non-modal dialog in a document view) |
-| app/packages/schematic-authoring/multichannel-ui.js | modal | 1 | Copy room formats |
-| app/packages/editor-tools/paste-special.js | modal | 1 | Smart paste |
 | app/packages/pcb-pours/polygon-pour-ui.js | modal | 1 | Polygon pour |
 | app/shell/prefs-theme-i18n/prefs.js | modeless | 1 | Preferences (its Toolbars page is app/shell/workbench/toolbars-page.js, registered by app/shell/workbench/bars.js) |
 | app/shell/project-io-staging/recover.js | modal | 1 | Recover unsaved work |
 | app/packages/drc/rule-sets.js | shell | 1 | Design rule sets |
 | app/packages/drc/rules-editor.js | modal | 1 | Rules and Constraints Editor |
-| app/packages/schematic-authoring/sch-object-forms.js | modal | 1 | Place sheet symbol and Add sheet entry |
+| app/packages/schematic-authoring/sch-object-forms.js | shell | 1 | Place sheet symbol, Place text, Place harness connector and Add sheet entry |
 | app/packages/schematic-authoring/sch-place.js | popover | 1 | Placement properties when a dock is unavailable |
 | app/shell/workbench/start-page.js | modal | 1 | New project and project templates |
 | app/packages/stress/stress.js | shell | 1 | Component stress |
@@ -40,7 +36,6 @@ Design Rule Check results appear in the Messages dock. The Dock surface inventor
 | app/packages/view3d/view3d.js | popover | 1 | 3D view options |
 | app/packages/onboarding-compat/vscode-keys.js | modal | 1 | Import VS Code keybindings |
 | app/packages/onboarding-compat/vscode-theme.js | shell | 2 | Import VS Code colour theme and Import VS Code keybindings |
-| app/packages/annotate/pcb-annotate.js | modal | 1 | Board-level channel designators |
 | app/packages/drc/testpoint-manager.js | shell | 1 | Testpoint manager |
 | app/packages/spice/spice-import-ui.js | shell | 1 | Import vendor SPICE model |
 
@@ -69,16 +64,16 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | --- | --- | ---: | --- |
 | app/packages/schematic-authoring/altium-tools.js | shell | 1 | Align objects |
 | app/packages/annotate/annotate.js | shell | 1 | Annotate schematics |
-| app/packages/annotate/pcb-annotate.js | shell | 1 | Positional re-annotate PCB |
+| app/packages/annotate/pcb-annotate.js | shell | 2 | Positional re-annotate PCB and Board-level channel designators |
 | app/packages/editor-tools/clip-history.js | shell | 1 | Clipboard history |
 | app/packages/editor-tools/find-similar-dialog.js | shell | 1 | Find similar objects on boards and schematics |
-| app/packages/editor-tools/paste-special.js | shell | 1 | Paste special and Paste array |
+| app/packages/editor-tools/paste-special.js | shell | 2 | Paste special, Paste array and Smart paste |
 | app/packages/editor-tools/logo-creator.js | shell | 1 | Logo creator |
 | app/packages/editor-tools/variants-ui.js | shell | 2 | Variant management and a variant's description |
 | app/packages/eco-netlist/eco-view.js | shell | 1 | Sync settings (the change order in a dialog) |
-| app/packages/schematic-authoring/blocks.js | shell | 1 | Layout blocks |
+| app/packages/schematic-authoring/blocks.js | shell | 2 | Layout blocks, Save layout block and Place layout block |
 | app/packages/schematic-authoring/dynamic-symbol.js | shell | 1 | Dynamic connector pins |
-| app/packages/schematic-authoring/multichannel-ui.js | shell | 1 | Multichannel |
+| app/packages/schematic-authoring/multichannel-ui.js | shell | 2 | Multichannel and Copy room formats |
 | app/packages/schematic-authoring/parameter-manager.js | shell | 1 | Parameter manager |
 | app/packages/schematic-authoring/sheet-sync.js | shell | 1 | Synchronise sheet entries and ports |
 | app/packages/schematic-authoring/channels.js | shell | 1 | Delete or cut in a linked channel |

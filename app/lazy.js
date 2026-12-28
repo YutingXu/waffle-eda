@@ -95,7 +95,7 @@ globalThis.WaffleLazy = (() => {
     WaffleFrameConversion: {scripts: ["packages/translator-worker/frame-conversion.js"], deps: ["WaffleERC"]},
     WaffleMath: {scripts: ["shared/pdf-fonts/vendor/stix-two-math.js", "shared/pdf-fonts/truetype.js", "packages/notebook-authoring/math-font.js", "packages/notebook-authoring/math-tex.js", "packages/notebook-authoring/math.js", "packages/notebook-authoring/math-pdf.js"], deps: ["WaffleBase64"]},
     WaffleMathEditor: {scripts: ["packages/notebook-authoring/math-editor.js"], css: ["packages/notebook-authoring/math-editor.css"], deps: ["WaffleMath"]},
-    WaffleSchObjectForms: {scripts: ["packages/schematic-authoring/sch-object-forms.js"]},
+    WaffleSchObjectForms: {scripts: ["packages/schematic-authoring/sch-object-forms.js"], deps: ["WaffleUIKit"]},
     WaffleTableData: {scripts:["kernel/records/table-data.js"],deps:["WaffleSourceFile"]},
     WaffleTableFormat: {scripts:["kernel/records/table-format.js"],deps:["WaffleTableData","WaffleFormat2Closure"]},
     WaffleTableExchange: {scripts:["packages/tables/table-exchange.js"],deps:["WaffleTableData"]},
