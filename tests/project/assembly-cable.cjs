@@ -492,6 +492,27 @@ const accept = q => q.edit({op: "accept_wiring", run: q.run, wiring: q.report().
   // Two people who correct one connector differently get a conflict, not a mixture.
   const words = copy(q.p), say = states => { const p = copy(words); p[said].connectors[0].states = states; return p; };
   assert.equal(globalThis.WaffleMerge3.merge(copy(words), say(["left", null, null]), say(["right", null, "1"])).conflicts.length, 1);
+  // W9: ready-made kind:"table" cable across bare lands (Tag-Connect TC2030) and a 10-pin header: no pitch/way mismatch, catches supply clashes & crossed supplies!
+  const tcLands = [1, 2, 3, 4, 5, 6].map((n, i) => ({...C.land(String(n), 5 + (i % 3) * 1.27, 5 + Math.floor(i / 3) * 1.27, ["3V3", "SWDIO", "RST", "SWCLK", "GND", "SWO"][i]), layer: "Top"}));
+  const dut = C.project("DUT", tcLands, []);
+  C.publish(dut, "TC2030", tcLands.map((l, i) => ({name: "P" + (i + 1), role: i === 0 ? "pwr" : i === 4 ? "gnd" : "", required: true, ownerId: l.id})));
+  const dbg = board("Debugger", header(10), ["3V3", "SWDIO", "GND", "SWCLK", "GND", "SWO", "", "", "GND", "RST"]);
+  const tc = product({D: dut, P: dbg}), tcE1 = uuid(), tcE2 = uuid();
+  tc.edit({op: "connect_cable", name: "TC", cable: {name: "TC2030-IDC", kind: "table", supply: "ready", ends: [{id: tcE1, along: 0}, {id: tcE2, along: 150}],
+    wires: [{[tcE1]: "P1", [tcE2]: "1"}, {[tcE1]: "P2", [tcE2]: "2"}, {[tcE1]: "P3", [tcE2]: "10"}, {[tcE1]: "P4", [tcE2]: "4"}, {[tcE1]: "P5", [tcE2]: "3"}, {[tcE1]: "P6", [tcE2]: "6"}]},
+    plugs: [{on: [C.idOf(tc.p, "instance", "D"), faceOf(dut, "TC2030").id]}, {on: [C.idOf(tc.p, "instance", "P"), faceOf(dbg, "J1").id]}]});
+  const tcRep = tc.report();
+  assert.deepEqual(tcRep.findings.filter(f => f.severity === "Error"), [], "TC2030 table cable across 6 bare lands and 10-pin header has 0 errors");
+  assert.equal(tcRep.cables[0].judged.state, "right");
+  // Swap GND and SWDIO -> crossed-supply Warning; swap 3V3 and GND -> supply Error!
+  const tcCab = [...S.read(tc.p).cables.keys()][0];
+  tc.edit({op: "set_cable", id: tcCab, values: {wires: [{[tcE1]: "P1", [tcE2]: "1"}, {[tcE1]: "P2", [tcE2]: "3"}, {[tcE1]: "P5", [tcE2]: "2"}]}});
+  assert.ok(tc.report().findings.some(f => f.kind === "supply" && f.severity === "Warning" && f.reason === "crossed"), "table cable catches crossed supply");
+  tc.edit({op: "set_cable", id: tcCab, values: {wires: [{[tcE1]: "P1", [tcE2]: "3"}, {[tcE1]: "P5", [tcE2]: "1"}]}});
+  assert.ok(tc.report().findings.some(f => f.kind === "supply" && f.severity === "Error" && f.reason === "clash"), "table cable catches supply clash");
+  // Missing contact name in table wire -> contact-missing Error!
+  tc.edit({op: "set_cable", id: tcCab, values: {wires: [{[tcE1]: "NO_SUCH_PIN", [tcE2]: "1"}]}});
+  assert.ok(tc.report().findings.some(f => f.kind === "contact-missing" && f.severity === "Error"), "table cable catches missing contact");
   // A product that has no cable is not told anything about cables.
   const none = C.build();
   assert.deepEqual((({wires, cables}) => [wires, cables])(S.report(none.product, none.children)), [[], []]);

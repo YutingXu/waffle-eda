@@ -72,10 +72,21 @@ dl{display:grid;grid-template-columns:max-content auto;gap:2px 14px;margin:0 0 1
 svg{width:100%;font-size:13px}.strip{fill:var(--strip);stroke:var(--stroke)}.wire{stroke:var(--wire);fill:none}.one{fill:var(--one);opacity:.6}.front{fill:var(--front);stroke:var(--black)}.back{fill:none;stroke:var(--black);stroke-dasharray:5 3;stroke-width:1.5}.pin{fill:var(--bg)}.pinback{fill:none;stroke:var(--black)}
 .bare{fill:var(--bare);stroke:var(--stroke)}.stiff{fill:var(--stiff);stroke:var(--stroke)}.measure{stroke:var(--measure);fill:none}.paper{fill:var(--bg)}.bold{font-weight:700}.small{font-size:11px}.missing{border:1px solid var(--missing);padding:6px 10px}@media print{body{margin:0}tr{break-inside:avoid}}`;
   function page(cable, {product, revision, date, quantity, installed = [], assumed = ""}) {
-    const ends = Cable.inOrder(cable.ends), ribbon = cable.kind === "ribbon", ready = cable.supply === "ready", lost = lacks(cable), length = lengthOf(ends);
+    const ends = Cable.inOrder(cable.ends), ribbon = cable.kind === "ribbon", isTable = cable.kind === "table", ready = cable.supply === "ready", lost = lacks(cable), length = lengthOf(ends);
     const row = (cells, tag = "td") => "<tr>" + cells.map(v => `<${tag}>${xml(v)}</${tag}>`).join("") + "</tr>", table = (heads, rows) => `<table><thead>${row(heads, "th")}</thead><tbody>${rows.map(r => row(r)).join("")}</tbody></table>`;
-    const facts = [["Product", product + (revision ? " Rev " + revision : "")], ["Date", date], ["Quantity", quantity], ["Cable", (ribbon ? "Flat ribbon" : "FFC") + ", " + count(cable.ways, "way") + ", " + cable.pitch + " mm pitch" + (ribbon ? "" : ", " + contactsOf(ends))],
-      ...(ready ? [["Part", part(cable.bought, "Not chosen")]] : [["Wire", part(cable.ribbon, "Not chosen")]]), ["Length", length === null ? "Not known" : mm(length) + (ribbon ? " between the middles of the outer sockets" + (cable.supply === "parts" ? ". Cut the ribbon to about " + mm(cutOf(cable)) : "") : " from tip to tip")], ["Installed as", installed.join(", ")], ...(cable.note ? [["Note", cable.note]] : [])];
+    const desc = isTable ? "Table cable, " + count(cable.wires?.length ?? 0, "wire") : (ribbon ? "Flat ribbon" : "FFC") + ", " + count(cable.ways, "way") + ", " + cable.pitch + " mm pitch" + (ribbon ? "" : ", " + contactsOf(ends));
+    const facts = [["Product", product + (revision ? " Rev " + revision : "")], ["Date", date], ["Quantity", quantity], ["Cable", desc],
+      ...(ready ? [["Part", part(cable.bought, "Not chosen")]] : [["Wire", part(cable.ribbon, "Not chosen")]]), ["Length", length === null ? "Not known" : mm(length) + (ribbon ? " between the middles of the outer sockets" + (cable.supply === "parts" ? ". Cut the ribbon to about " + mm(cutOf(cable)) : "") : isTable ? "" : " from tip to tip")], ["Installed as", installed.join(", ")], ...(cable.note ? [["Note", cable.note]] : [])];
+    if (isTable) {
+      const wires = (cable.wires || []).map((w, k) => [k + 1, ...ends.map(e => w[e.id] ?? "—")]);
+      return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>${xml(cable.name)}</title><style>${STYLE}</style></head><body>
+<h1>${xml(cable.name)}${ready ? ": check on arrival" : ""}</h1>
+<dl>${facts.map(([k, v]) => `<dt>${xml(k)}</dt><dd>${xml(v)}</dd>`).join("")}</dl>
+${lost.length ? `<p class="missing">Not known: ${xml(lost.join(", "))}. Do not ${ready ? "accept" : "make"} this cable before it is.</p>\n` : ""}<h2>Wires</h2><p>Contact-by-contact wire list. Test every cable against it.</p>${table(["Wire", ...ends.map((_, i) => "End " + (i + 1))], wires)}
+</body></html>
+`;
+    }
     const sockets = ends.map((e, i) => ["S" + (i + 1), part(e.part, "Not chosen"), !e.face ? "Not known" : e.face === "front" ? "this side" : "the other side", !e.stripe ? "Not known" : e.stripe === "first" ? "conductor 1, the marked edge" : "conductor " + cable.ways,
       e.clamp ? "yes" : "no", e.along === undefined || ends[0].along === undefined ? "Not known" : mm(e.along - ends[0].along)]);
     const wires = Array.from({length: cable.ways}, (_, k) => [k + 1, ...ends.map(e => !e.stripe ? "Not known" : Cable.MAP[e.stripe === "first" ? "straight" : "ends"](k + 1, cable.ways))]);

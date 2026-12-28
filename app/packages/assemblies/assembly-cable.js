@@ -200,6 +200,74 @@ globalThis.WaffleAssemblyCable = (() => {
     return same(rank) ? {facts: factsOf(rank[0].statement.states), statement: rank[0].statement, differs: !same(fit)} : lost("differ", rank);
   }
 
+  // Whether a board has a flexible stack or region, and which perpendicular direction ("left" | "right") reaches its outline edge first.
+  const isFlexBoard = doc => !!doc?.stackup?.main?.flex || (doc?.stackup?.substacks || []).some(st => st?.flex);
+  function edgeEntryOf(doc, slots, s, up) {
+    const outline = doc?.outline;
+    if (!Array.isArray(outline) || outline.length < 3) return null;
+    const own = slots.filter(Boolean), mid = times(1 / own.length, own.reduce((n, q) => n.map((v, i) => v + q.p[i]), [0, 0, 0]));
+    const left = cross(up, s), right = times(-1, left), ox = mid[0], oy = -mid[1];
+    const cast = dir => {
+      const dx = dir[0], dy = -dir[1];
+      let best = Infinity;
+      for (let i = 0, j = outline.length - 1; i < outline.length; j = i++) {
+        const [x1, y1] = outline[j], [x2, y2] = outline[i], sx = x2 - x1, sy = y2 - y1, det = dx * sy - dy * sx;
+        if (Math.abs(det) < 1e-9) continue;
+        const t = ((x1 - ox) * sy - (y1 - oy) * sx) / det, u = ((x1 - ox) * dy - (y1 - oy) * dx) / det;
+        if (t > 1e-4 && u >= -1e-6 && u <= 1 + 1e-6 && t < best) best = t;
+      }
+      return best;
+    };
+    const dl = cast(left), dr = cast(right);
+    return dl === Infinity && dr === Infinity ? null : dl <= dr ? "left" : "right";
+  }
+  function flexFingerInfo(chosen, face, part, pads) {
+    const doc = chosen.project.documents.find(d => d.id === chosen.board);
+    if (!isFlexBoard(doc)) return null;
+    let synth = null, padSide = null;
+    if (part && pads.length && pads[0].terminal !== undefined) {
+      const item = doc.items.find(i => i.id === part), def = item && chosen.project.library.find(d => d.id === item.def);
+      const bare = def?.componentKind === 3 || face.contacts.every(c => c.land === true) || !def?.footprint?.bodies3d?.length && !def?.footprint?.model3d;
+      const sig = numbered(pads);
+      if (!bare || !sig.length) return null;
+      const sides = new Set(sig.map(q => q.pad.side));
+      if (sides.size !== 1 || !["Top", "Bottom"].includes([...sides][0])) return null;
+      padSide = [...sides][0]; synth = pads;
+    } else {
+      const collected = [];
+      for (const c of face.contacts) {
+        const ps = chosen.contacts.of(c.ownerId).filter(p => p.terminal === c.terminal);
+        if (ps.length !== 1 || !["Top", "Bottom"].includes(ps[0].side)) return null;
+        collected.push({...ps[0], terminal: ps[0].terminal ?? c.name, _contactId: c.id});
+      }
+      const sides = new Set(collected.map(p => p.side));
+      if (collected.length < 2 || sides.size !== 1) return null;
+      padSide = [...sides][0]; synth = collected;
+    }
+    return {doc, pads: synth, side: padSide, bareFree: !part || pads[0]?.terminal === undefined};
+  }
+  function resolveTableRef(view, instance, chosen, face, ref) {
+    const c = face.contacts.find(x => x.id === ref) || face.contacts.find(x => x.name === ref) ||
+      face.contacts.find(x => x.name.toLowerCase() === ref.toLowerCase()) || face.contacts.find(x => x.terminal === ref);
+    if (c) return view.contact(instance, c.id, face.id);
+    const owners = new Set(face.contacts.map(x => x.ownerId));
+    if (owners.size === 1) {
+      const [owner] = owners;
+      if (chosen.contacts.of(owner).some(p => p.terminal === ref)) return view.pin(instance, owner, ref, face.id);
+    }
+    return {found: "contact", end: {instance, interface: face.id, contact: ref, name: ref, role: "", required: false}};
+  }
+  function plugTable(view, cable, end, plug) {
+    const [instance, interfaceId] = plug.on, row = view.instances.get(instance), chosen = view.selected.get(instance), out = {instance, interface: interfaceId};
+    if (!row) return {...out, reason: view.dark.has(instance) ? "unread" : view.modules.has(instance) ? "interface" : "board"};
+    const faces = view.faces.get(row.source), face = faces?.mine.get(interfaceId);
+    if (!chosen) return {...out, reason: "unread"};
+    if (!face) return {...out, reason: view.dark.has(interfaceId) || faces.own.problems.some(p => p.id === interfaceId) ? "unread" : "interface"};
+    const owners = new Set(face.contacts.map(c => c.ownerId)), part = owners.size === 1 ? [...owners][0] : null;
+    const about = part && chosen.contacts.part(part);
+    const found = cable.wires.map(w => Object.hasOwn(w, end.id) ? resolveTableRef(view, instance, chosen, face, w[end.id]) : null);
+    return {...out, face, ...(part && {part}), ref: about?.ref || face.name, ...(about && {about}), found, ends: found.map(c => c && c.end)};
+  }
   // ------------------------------------------------------------------ one installed cable
   // pin(instance, part, terminal, interface) and contacts are those of assembly.js. -> {run, cable, plugs: [Plug]}, in the order along the cable.
   // Plug: {id, end, plug, instance, face, part, ref, reason?: why its wires are not known, frame, ends: [the contact of each conductor | null],
@@ -209,8 +277,8 @@ globalThis.WaffleAssemblyCable = (() => {
     const cable = view.cables.get(run.cable), ends = inOrder(cable.ends);
     if (cable.kind === "table") {
       return {run, cable, table: true, plugs: ends.map(end => {
-        const plug = run.plugs.find(p => p.id === end.id);
-        return {id: end.id, end, plug, ends: Array(cable.wires.length).fill(null), ...(plug ? {instance: plug.on[0], interface: plug.on[1], reason: "table"} : {reason: "free"})};
+        const plug = run.plugs.find(p => p.id === end.id), out = {id: end.id, end, plug, ends: Array(cable.wires.length).fill(null)};
+        return plug ? Object.assign(out, plugTable(view, cable, end, plug)) : Object.assign(out, {reason: "free"});
       })};
     }
     return {run, cable, plugs: ends.map((end, at) => {
@@ -226,16 +294,29 @@ globalThis.WaffleAssemblyCable = (() => {
     if (!face) return {...out, reason: view.dark.has(interfaceId) || faces.own.problems.some(p => p.id === interfaceId) ? "unread" : "interface"};
     const parts = new Set(face.contacts.map(c => c.ownerId)), [part] = parts, pads = parts.size === 1 ? chosen.contacts.of(part) : [];
     out.face = face;
-    if (!pads.length || pads[0].terminal === undefined) return {...out, reason: "parts", has: parts.size, gone: parts.size === 1 && !pads.length};
-    const about = chosen.contacts.part(part), seen = seenOf(about), said = statementFor(faces.stated, cable.kind, part, seen);
-    Object.assign(out, {part, ref: about.ref, seen, about, statement: said.statement ?? null, differs: !!said.differs});
-    const k = connector(cable, pads, about.side, said.facts, plug);
+    const finger = cable.kind === "ffc" ? flexFingerInfo(chosen, face, parts.size === 1 ? part : null, pads) : null;
+    if (!finger && (!pads.length || pads[0].terminal === undefined)) return {...out, reason: "parts", has: parts.size, gone: parts.size === 1 && !pads.length};
+    const usePads = finger ? finger.pads : pads;
+    const about = finger?.bareFree ? {ref: face.name, side: finger.side} : chosen.contacts.part(part);
+    const seen = finger?.bareFree ? null : seenOf(about);
+    const said = finger?.bareFree ? {facts: {}} : statementFor(faces.stated, cable.kind, part, seen);
+    const side = finger ? finger.side : about.side;
+    Object.assign(out, {...(!finger?.bareFree && {part, seen}), ref: about.ref, about: {...about, side}, side, ...(finger && {finger: true}), statement: said.statement ?? null, differs: !!said.differs});
+    let facts = said.facts;
+    if (finger && !said.reason) {
+      const pre = single(numbered(usePads), cable.ways, facts.first);
+      if (!pre.reason) {
+        const up = [0, 0, side === "Bottom" ? -1 : 1], autoEntry = edgeEntryOf(finger.doc, pre.slots, pre.s, up);
+        facts = {contacts: "away", ...(autoEntry && {entry: autoEntry}), ...Object.fromEntries(Object.entries(facts).filter(([, v]) => v !== undefined))};
+      }
+    }
+    const k = connector(cable, usePads, side, facts, plug);
     if (k.reason) return {...out, ...k, reason: said.reason && ["entry", "contacts", "first"].includes(k.reason) ? said.reason : k.reason, lacks: k.reason};
     // Pads that can be read alone do not make up for a first pad that was told and does not count any more.
     if (said.reason && said.first) return {...out, reason: said.reason, lacks: "first"};
     const as = face => plugged(k, cable.kind, {...end, face}, plug, last), met = as(end.face);
     if (met.reason) return {...out, ...met, as};
-    const found = met.slots.map(q => q && view.pin(instance, part, q.name, interfaceId));
+    const found = met.slots.map(q => !q ? null : q.pad._contactId ? view.contact(instance, q.pad._contactId, interfaceId) : view.pin(instance, part, q.name, interfaceId));
     return {...out, as, frame: met.frame, lacks: met.lacks, assumed: !!k.assumed, one: k.slots[0]?.name ?? null, found, ends: found.map(c => c && c.end)};
   }
   const known = p => !p.reason;
@@ -363,15 +444,14 @@ globalThis.WaffleAssemblyCable = (() => {
     for (const run of view.runs.values()) {
       if (!view.cables.has(run.cable)) continue; // The row that is missing or cannot be read is told as such.
       const made = install(view, run), {plugs} = made, nameOf = p => (view.instances.get(p.instance)?.name ?? "A removed board") + " " + (p.ref || p.face?.name || "connector"), ends = p => [{instance: p.instance, interface: p.interface, ...(p.part && {object: p.part, ref: p.ref})}];
-      if (made.table) {
-        t.notChecked?.push(run.name + ": table cable wiring is not checked yet.");
-        out.cables.push({run: run.id, cable: made.cable.id, wiring: tokenOf(made), judged: {state: "unjudged", by: null}, plugs: plugs.map(p => ({end: p.id, state: p.reason ?? "table", ...(p.instance && {instance: p.instance, interface: p.interface}), stated: false}))});
-        continue;
-      }
       for (const p of plugs) {
         if (p.reason === "free") { t.say("cable-plug", "Hint", [run.id, p.id, "free"], run.name + ": an end of " + made.cable.name + " is plugged nowhere.", [], {reason: "free", meta: {run: run.id, end: p.id}}); continue; }
-        if (p.part) t.add(holds, JSON.stringify([p.instance, p.part, !!p.plug.behind]), () => ({p, name: nameOf(p), by: [], rows: []})).by.push(run.name);
-        if (p.part) holds.get(JSON.stringify([p.instance, p.part, !!p.plug.behind])).rows.push(run.id);
+        const holdObj = p.part ?? (p.finger ? p.interface : null);
+        if (holdObj) {
+          const hKey = JSON.stringify([p.instance, holdObj, !!p.plug.behind]);
+          t.add(holds, hKey, () => ({p, name: nameOf(p), by: [], rows: []})).by.push(run.name);
+          holds.get(hKey).rows.push(run.id);
+        }
         if (p.differs) t.say("cable-plug", "Hint", [run.id, p.id, "stated"], run.name + ": " + nameOf(p) + " is described in another way in its own project. The description in this product counts.", ends(p), {reason: "stated", meta: {run: run.id, end: p.id}});
         if (!p.reason) continue;
         out.unread++;
@@ -381,9 +461,9 @@ globalThis.WaffleAssemblyCable = (() => {
       const key = plugs.filter(p => known(p) && p.assumed);
       if (key.length) t.say("cable-plug", "Hint", [run.id, "key"], run.name + ": assumed that contact 1 is " + assumedAt(key.map(p => [nameOf(p), p.one])) + ", as on a header with a key.", key.flatMap(ends), {reason: "key", meta: {run: run.id}});
       wiresOf(made, out.wires, t);
-      const judged = verdict(made, nameOf, t);
+      const judged = made.table ? verdictTable(made, nameOf, t) : verdict(made, nameOf, t);
       out.cables.push({run: run.id, cable: made.cable.id, wiring: tokenOf(made), judged, plugs: plugs.map(p => ({end: p.id, state: p.reason ?? "known", ...(p.instance && {instance: p.instance, interface: p.interface}), ...(p.part && {object: p.part, ref: p.ref}),
-        ...(known(p) && {pins: p.ends.map(e => e && e.terminal), pattern: patternOf(p.ends), assumed: p.assumed, one: p.one}), stated: !!p.statement}))});
+        ...(known(p) && {pins: p.ends.map(e => e && (e.terminal ?? e.name)), ...(!made.table && {pattern: patternOf(p.ends), assumed: p.assumed, one: p.one})}), stated: !!p.statement}))});
     }
     for (const entries of t.direct.values()) for (const {mate, end: {instance, object}} of entries) { const hit = holds.get(JSON.stringify([instance, object ?? null, false])); if (hit) { if (!hit.touches) { hit.touches = true; hit.by.push("a connection without a cable"); } if (mate && !hit.rows.includes(mate)) hit.rows.push(mate); } }
     for (const [key, {p, name, by, rows}] of holds) if (by.length > 1) t.say("cable-plug", "Error", ["twice", ...JSON.parse(key)], name + " holds " + by.length + " things at once: " + by.join(", ") + ".", [{instance: p.instance, interface: p.interface, object: p.part, ref: p.ref}], {reason: "twice", meta: {rows}});
@@ -396,8 +476,8 @@ globalThis.WaffleAssemblyCable = (() => {
   }
   const round = v => Math.round(v * 100) / 100;
   function wiresOf({run, cable, plugs}, wires, {say, label, joined, sound, mated, place, padOf, lack, add, LACK, LOST}) {
-    const dark = plugs.find(p => p.reason && p.reason !== "free");
-    for (let k = 0; k < cable.ways; k++) {
+    const dark = plugs.find(p => p.reason && p.reason !== "free"), ways = cable.kind === "table" ? cable.wires.length : cable.ways;
+    for (let k = 0; k < ways; k++) {
       const met = plugs.map(p => known(p) ? p.found[k] : null), ends = met.map(c => c?.end ?? null), row = {run: run.id, wire: k + 1, ends, state: "joined", lacks: met.map((c, i) => !c ? known(plugs[i]) ? "no-pad" : null : c.found in LOST ? "missing" : lack(c))}, all = met.filter(Boolean), good = all.filter(c => c.found === "yes" && !lack(c)), lost = all.filter(c => c.found in LOST);
       wires.push(row);
       for (const c of all) mated.add(padOf(c.end));
@@ -415,7 +495,64 @@ globalThis.WaffleAssemblyCable = (() => {
         {reason: row.reason ?? lack(open[0]), meta: {run: run.id, states: all.map(c => ({net: c.end.net ?? "", role: c.end.role ?? "", fitted: !!c.end.fitted, covered: !!c.covered}))}});
     }
   }
-  const pinOf = (p, e, nameOf) => nameOf(p) + (e ? "." + e.terminal + (e.net ? " (" + e.net + (e.role ? ", " + e.role : "") + ")" : e.role ? " (" + e.role + ")" : " (no net)") : " (no pad)");
+  const pinOf = (p, e, nameOf) => nameOf(p) + (e ? "." + (e.terminal ?? e.name ?? "?") + (e.net ? " (" + e.net + (e.role ? ", " + e.role : "") + ")" : e.role ? " (" + e.role + ")" : " (no net)") : " (no pad)");
+  // Judging a kind:"table" cable: contact-by-contact wire list across arbitrary connectors.
+  // Checks roles, supply clashes & crossed supplies via WaffleERC.supplies, and accepted wiring (want) without comparing pitch or way count.
+  function verdictTable({run, cable, plugs}, nameOf, {say, directSupplyPairs, supplyPairKey}) {
+    const ERC = G.WaffleERC, ways = cable.wires.length, sure = plugs.map((p, at) => at).filter(at => known(plugs[at]));
+    const instances = [...new Set(plugs.filter(p => p.instance).map(p => p.instance))];
+    const wire = (idx, a, b) => "wire " + idx + " joins " + pinOf(plugs[a], plugs[a].ends[idx - 1], nameOf) + " to " + pinOf(plugs[b], plugs[b].ends[idx - 1], nameOf);
+    const endsAt = (idx, a, b) => [a, b].map(x => plugs[x].ends[idx - 1]).filter(Boolean);
+    const roleBad = [], supplyBad = [], crossed = [], wantChanged = new Set();
+    let pairCount = 0;
+    for (const a of sure) for (const b of sure) if (a < b) {
+      pairCount++;
+      const [p, q] = [plugs[a], plugs[b]], pairWires = [];
+      for (let i = 0; i < ways; i++) {
+        const [x, y] = [p.ends[i], q.ends[i]];
+        if (x?.net && y?.net) pairWires.push([x.net, y.net]);
+      }
+      for (let i = 0; i < ways; i++) {
+        const [x, y] = [p.ends[i], q.ends[i]];
+        if (!x || !y) continue;
+        const [rx, ry] = [plainRole(x.role), plainRole(y.role)];
+        const roleClash = !!(rx && ry && rx !== ry);
+        if (roleClash) roleBad.push([i + 1, a, b]);
+        if (x.net && y.net) {
+          const res = ERC?.supplies ? ERC.supplies(x.net, y.net, pairWires) : (Net.clash(x.net, y.net) ? {kind: "clash", severity: "error"} : null);
+          if (res?.kind === "clash") {
+            supplyBad.push([i + 1, a, b]);
+            directSupplyPairs?.add(supplyPairKey(x.instance, x.net, y.instance, y.net));
+          } else if (res?.kind === "crossed" && !roleClash) {
+            crossed.push([i + 1, a, b, res]);
+          }
+        }
+        if (run.want?.[i]) {
+          const [wa, wb] = [run.want[i][p.id], run.want[i][q.id]];
+          if (wa && wa.net !== x.net || wb && wb.net !== y.net) wantChanged.add(i + 1);
+        }
+      }
+    }
+    if (roleBad.length) {
+      const [first, a, b] = roleBad[0], all = [...new Set(roleBad.map(v => v[0]))];
+      const wrongPairs = roleBad.map(([idx, pa, pb]) => [idx, plugs[pa].ends[idx - 1]?.net ?? "", plugs[pa].ends[idx - 1]?.role ?? "", plugs[pb].ends[idx - 1]?.net ?? "", plugs[pb].ends[idx - 1]?.role ?? ""]);
+      say("cable-wiring", "Error", [run.id, "role"], run.name + " joins contacts with different roles: " + wire(first, a, b) + (roleBad.length > 1 ? ", and " + (roleBad.length - 1) + " more." : "."),
+        roleBad.slice(0, 10).flatMap(v => endsAt(...v)), {reason: "role", values: all, meta: {run: run.id, instances, wrongPairs}});
+    }
+    if (supplyBad.length) {
+      const allPairs = supplyBad.map(([idx, a, b]) => { const x = plugs[a].ends[idx - 1], y = plugs[b].ends[idx - 1]; return [[x.instance, x.contact || x.terminal || "", x.net], [y.instance, y.contact || y.terminal || "", y.net]]; });
+      say("supply", "Error", [run.id, "supply"], run.name + ": " + wire(...supplyBad[0]) + (supplyBad.length > 1 ? ", and " + (supplyBad.length - 1) + " more like it" : "") + ". These supplies must not meet.",
+        supplyBad.slice(0, 10).flatMap(v => endsAt(...v)), {reason: "clash", values: [...new Set(supplyBad.map(v => v[0]))], meta: {run: run.id, instances, pairs: allPairs}});
+    } else if (crossed.length) {
+      const [idx, a, b, res] = crossed[0], otherPlug = res.supplySide === 0 ? plugs[b] : plugs[a];
+      const allPairs = crossed.map(([i, pa, pb]) => { const x = plugs[pa].ends[i - 1], y = plugs[pb].ends[i - 1]; return [[x.instance, x.contact || x.terminal || "", x.net], [y.instance, y.contact || y.terminal || "", y.net]]; });
+      say("supply", "Warning", [run.id, "crossed"], run.name + ": " + wire(idx, a, b) + (crossed.length > 1 ? ", and " + (crossed.length - 1) + " more like it" : "") + ". " + res.supply + " of " + nameOf(otherPlug) + " is unpaired on another wire.",
+        crossed.slice(0, 10).flatMap(v => endsAt(v[0], v[1], v[2])), {reason: "crossed", values: [...new Set(crossed.map(v => v[0]))], meta: {run: run.id, instances, pairs: allPairs}});
+    }
+    if (wantChanged.size) say("cable-changed", "Warning", [run.id, "net"], run.name + ": other nets than those that were accepted are on " + (wantChanged.size === 1 ? "wire " : "wires ") + someOf([...wantChanged].sort((a, b) => a - b), 12) + ". Look at the wiring and accept it again.", [], {reason: "net", values: [...wantChanged], meta: {run: run.id, instances}});
+    const hasUnknown = plugs.some(p => p.reason && p.reason !== "free") || !pairCount;
+    return {state: roleBad.length || supplyBad.length ? "wrong" : hasUnknown ? "unknown" : "right", by: "table"};
+  }
   // The findings on the wiring of one run. -> {state: "right" | "wrong" | "unjudged" | "unknown", by}
   function verdict({run, cable, plugs}, nameOf, {say, directSupplyPairs, supplyPairKey}) {
     const ERC = G.WaffleERC, found = [], sure = plugs.map((p, at) => at).filter(at => known(plugs[at])), linked = G.WaffleGeometry.keyedUnionFind();
@@ -557,7 +694,7 @@ globalThis.WaffleAssemblyCable = (() => {
     },
     // What a person says about a connector that no drawing tells. on: [instance, interface] of this product, kept in the product; or
     // pcb and part of a board of this very project, kept with its interface and frozen with its revisions.
-    set_connector(draft, {on, pcb, part, kind, entry, contacts, first, opens, at, play, source}) {
+    set_connector(draft, {on, pcb, interface: faceId, part, kind, entry, contacts, first, opens, at, play, source}) {
       const view = draft.view(), own = on === undefined, row = own ? null : onBoard(draft, on), product = !own && view.places.get(on[0]);
       if (product?.product) fail(row.name + " is a product. What its connectors are is said in " + product.title + ".");
       const chosen = own ? null : view.selected.get(on[0]) || fail("The board of " + row.name + " cannot be read.");
@@ -567,7 +704,7 @@ globalThis.WaffleAssemblyCable = (() => {
       const about = owner && board.part(owner);
       if (!about) fail("Name a component" + (type === "joint" ? " on the board." : " with pads."));
       const faces = [...draft.rows.interfaces.values()].filter(f => own ? f.project === undefined && f.pcb === pcb : f.project === where.project.id && f.pcb === where.pcb), said = f => (f.connectors || []).filter(readable);
-      const home = faces.find(f => said(f).some(s => s.part === owner)) ?? faces.find(f => f.contacts.some(c => c.ownerId === owner)) ?? (own && type === "joint" && face ? faces.find(f => f.id === face.id) : null);
+      const home = (own && faceId ? faces.find(f => f.id === faceId) : null) ?? faces.find(f => said(f).some(s => s.part === owner)) ?? faces.find(f => f.contacts.some(c => c.ownerId === owner)) ?? (own && type === "joint" && face ? faces.find(f => f.id === face.id) : null);
       const seen = seenOf(about), mine = s => s.part === owner && s.kind === type;
       if (own && !home && type !== "joint") fail("Publish the contacts of " + about.ref + " first.");
       const old = home && said(home).find(s => mine(s) && canon(s.seen) === canon(seen)), was = old?.states ?? [null, null, null];
@@ -610,8 +747,10 @@ globalThis.WaffleAssemblyCable = (() => {
     }
     let read = null;
     if (ways === undefined || pitch === undefined) {
-      const at = onBoard(draft, plugs[0].on) && draft.view().connector(plugs[0].on), owner = at?.face.contacts[0]?.ownerId;
-      read = owner ? propose(at.chosen.contacts.of(owner), kind) : null;
+      const at = onBoard(draft, plugs[0].on) && draft.view().connector(plugs[0].on), parts = at ? new Set(at.face.contacts.map(c => c.ownerId)) : new Set(), [owner] = parts;
+      const pads = at ? (parts.size === 1 ? at.chosen.contacts.of(owner) : null) : null;
+      const finger = at && kind === "ffc" ? flexFingerInfo(at.chosen, at.face, parts.size === 1 ? owner : null, pads || []) : null;
+      read = finger ? propose(finger.pads, kind) : pads?.length ? propose(pads, kind) : null;
       if (!read) fail("The ways and the pitch cannot be read from the pads of the first connector. Give both.");
     }
     const row = {type: "cable", name: name ?? (kind === "ribbon" ? "Ribbon " : "FFC ") + (ways ?? read.ways), kind, ways: ways ?? read.ways, pitch: pitch ?? read.pitch, supply: supply ?? (kind === "ribbon" ? "parts" : "ready"),
@@ -645,6 +784,6 @@ globalThis.WaffleAssemblyCable = (() => {
     return out;
   }
 
-  return Object.freeze({LIMIT, CHECK, MAP, DEPTH, thickOf, assumedAt, inOrder, orphans, readable, seenOf, statementFor, install, report, trimmed, EDITS, propose});
+  return Object.freeze({LIMIT, CHECK, MAP, DEPTH, thickOf, assumedAt, inOrder, orphans, readable, seenOf, statementFor, flexFingerInfo, install, report, trimmed, EDITS, propose});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAssemblyCable;

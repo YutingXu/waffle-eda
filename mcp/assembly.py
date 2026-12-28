@@ -57,29 +57,33 @@ BOUGHT = {"comment": S(1024), "mpn": S(1024), "manufacturer": S(1024)}
 MANY = {"type": "integer", "minimum": 1, "maximum": 1000000}
 BUILD = {"type": ["integer", "array"], "minimum": 1, "maximum": 1000000, "minItems": 1, "maxItems": 200, "description": "Number of products, or how many of each variant.",
          "items": {"type": "object", "additionalProperties": False, "required": ["variant", "quantity"], "properties": {"variant": CHILD_VARIANT, "quantity": MANY}}}
-CHOICE = ("installed", "variant", "revision", "empty", "cable", "harness", "quantity", "part")
+CHOICE = ("installed", "variant", "revision", "empty", "cable", "harness", "quantity", "part", "on", "pose", "thickness", "size", "body")
 HARNESS = {"type": "object", "additionalProperties": False, "required": ["name", "parts"], "description": "A cable between the boards. Without it they touch.",
            "properties": {"name": NAME, "length": {"type": "number", "exclusiveMinimum": 0, "maximum": 1000000}, "parts": {"type": "array", "maxItems": 2000, "items": PART}}}
 CONTACTS = dict(commands.CONTACTS, description="publish: as for run_command publish_interface.",
                 items=dict(commands.CONTACTS["items"], properties={k: {n: v for n, v in p.items() if n != "description"} for k, p in commands.CONTACTS["items"]["properties"].items()}))
 # What each edit needs and what else it takes.
-EDITS = {"add_board": (("name", "project", "revision"), ("board", "variant", "supply", "bought", "empty")), "set": (("id",), ("name", "variant", "path", "supply", "bought", "empty", "partIsBoard")), "remove": (("id",), ()),
+EDITS = {"add_board": (("name", "project", "revision"), ("board", "variant", "supply", "bought", "empty")),
+         "set": (("id",), ("name", "variant", "path", "supply", "bought", "empty", "partIsBoard", "on", "pose", "thickness", "size", "body")),
+         "remove": (("id",), ()),
          "connect": (("from", "to"), ("id", "name", "pins", "harness", "partIsBoard")), "copy_pairing": (("id", "copies"), ()),
          "update_revision": (("id", "revision"), ("instances",)), "place": (("id", "pose"), ()), "seat": (("id", "connection"), ("height",)), "publish": (("name",), ("id", "on", "contacts", "interface")),
          "connect_cable": ((), ("id", "name", "like", "cable", "plugs")), "set_cable": (("id", "cable"), ()), "set_connector": (("connector",), ("kind", "entry", "contact_side", "first", "opens", "at", "play", "source")),
-         "accept_wiring": (("id", "wiring"), ("in",)), "add_part": (("name", "part"), ("quantity", "installed", "on", "pose", "thickness", "body")), "choose": (("id", "in"), (*CHOICE, "clear")),
+         "accept_wiring": (("id", "wiring"), ("in",)), "add_part": (("name", "part"), ("quantity", "installed", "on", "pose", "thickness", "size", "body")), "choose": (("id", "in"), (*CHOICE, "clear")),
          "set_clearance": (("gap",), ("severity", "name"))}
 MM = {"type": "number", "exclusiveMinimum": 0, "maximum": 1000}
 FACTS = {"entry": {"enum": ["up", "left", "right", None]}, "contact_side": {"enum": ["board", "away", "left", "right", "both", None]}}
 CABLE = {"type": ["string", "object"], "minLength": 1, "maxLength": 160, "additionalProperties": False, "description": "connect_cable: a cable of this product by ID or name, or a new one. set_cable: the fields to change; null takes one away.", "properties": {
-    "kind": {"enum": ["ribbon", "ffc"]}, "name": S(160, minLength=1),
-    "ways": {"type": "integer", "minimum": 2, "maximum": 100, "description": "Omitted: read from the pads of the first connector."}, "pitch": dict(MM, maximum=100, description="mm between conductors, 1.27 for the usual ribbon. Omitted: read from the pads."),
+    "kind": {"enum": ["ribbon", "ffc", "table"]}, "name": S(160, minLength=1),
+    "ways": {"type": "integer", "minimum": 1, "maximum": 100, "description": "Omitted: read from the pads of the first connector (or wires.length for table)."}, "pitch": dict(MM, maximum=100, description="mm between conductors, 1.27 for the usual ribbon. Omitted: read from the pads."),
     "supply": {"enum": ["parts", "drawing", "ready"], "description": "Made here from its parts, made by a cable maker to the drawing in the release, or bought ready (then bought has its part number)."},
-    "ends": {"type": "array", "minItems": 2, "maxItems": 16, "description": "The whole list of sockets, or the two ends of an FFC. Leave out what is not known: the report asks for it.", "items": {"type": "object", "additionalProperties": False, "properties": {
+    "ends": {"type": "array", "minItems": 2, "maxItems": 16, "description": "The whole list of sockets, or the ends of an FFC/table cable. Leave out what is not known: the report asks for it.", "items": {"type": "object", "additionalProperties": False, "properties": {
         "id": S(36, minLength=1, description="ID of an end that is there. Omitted in set_cable: the end at this place."), "along": {"type": "number", "minimum": -1000000, "maximum": 1000000, "description": "Place along the cable in mm. The length is the distance of the outer ones."},
         "face": {"enum": ["front", "back"], "description": "Ribbon: the face the socket is pressed on. FFC: the face with the bare contacts, so equal faces are a same-side cable. front is the face seen when the cable runs to the right with conductor 1 at the top."},
         "stripe": {"enum": ["first", "last"], "description": "Ribbon: contact 1 of the socket is at conductor 1 (the marked edge) or at the last one."},
         "clamp": {"const": True, "description": "A strain relief leads the cable back over the socket."}, "part": {"type": "object", "additionalProperties": False, "properties": BOUGHT}}}},
+    "wires": {"type": "array", "minItems": 1, "maxItems": 100, "description": "table cables only: contact-by-contact wire list [{<end ID or 1-based end number>: <contact name or pad number>}].",
+              "items": {"type": "object", "minProperties": 2, "maxProperties": 16, "additionalProperties": NAME}},
     "ribbon": {"type": ["object", "null"], "additionalProperties": False, "properties": dict(BOUGHT, thickness=MM, radius=dict(MM, description="Least bend radius of the maker in mm."))},
     "bought": {"type": ["object", "null"], "additionalProperties": False, "properties": BOUGHT},
     "tolerance": {"type": ["array", "null"], "items": {"type": "number", "minimum": 0, "maximum": 1000}, "minItems": 2, "maxItems": 2, "description": "mm the cable may be shorter and longer."}, "note": {"type": ["string", "null"], "maxLength": 4000}}}
@@ -92,14 +96,14 @@ PLUGS = {"type": "array", "minItems": 1, "maxItems": 16, "description": "connect
 # What the tool list says of an edit. The whole schema (entry) is checked in the call: listing it would cost every session more than all other
 # assembly tools together.
 FIELDS = """add_board {name, project: path relative to this project's folder and inside the workspace roots, revision: letter, ID or "working" (the saved design), board?: PCB name, null when the project is a product itself, variant?: null is the base design, supply?: bought|none, bought?: {comment, mpn, manufacturer}, empty?: [interface names/IDs]};
-set {id, name?, variant?, path?: where the project of a board source is now, supply?: bought|none|null, bought?, empty?: [interface names/IDs]|null, partIsBoard?: from|to|null}; remove {id}; update_revision {id, revision, instances?: only these};
+set {id, name?, variant?, path?: where the project of a board source is now, supply?: bought|none|null, bought?, empty?: [interface names/IDs]|null, partIsBoard?: from|to|null, on?, pose?, thickness?, size?, body?}; remove {id}; update_revision {id, revision, instances?: only these};
 connect {from: [installed board, interface?], to: [same], pins?: [{from, to, via?: ID of a harness part}] (omitted: equal names, or [] to stand opposite), partIsBoard?: from|to, harness?: {name, length?, parts: [{id, quantity, comment?, footprint?, mpn?, manufacturer?}]}, name?, id?}; copy_pairing {id, copies: [{from, to, name?}]};
 place {id, pose: null or {at?: [x, y, z] mm, turn?: degrees about X, then Y, then Z, on?: [board, interface, contact], datum?: [interface, contact] of its own}}; seat {id, connection: one without a harness, height?: mm};
 publish {name, on: [installed board, interface], contacts?: [{name, of?: contact}]} or {name, id, contacts: [{object, pad?, name?, role?, required?}]}, interface?: the one to change;
 connect_cable {cable?: name or the fields below, plugs: [{on: [board, interface], end?: number, turned?, behind?, contacts?}], name?, id?, like?: the cable to repeat}; accept_wiring {id, wiring: of section cables, in?};
-set_cable {id, cable: {kind: ribbon|ffc|table, name, ways, pitch, supply: parts|drawing|ready, ends: [{along: mm, face: front|back, stripe: first|last, clamp, part}], ribbon: {thickness, radius, mpn}, bought: {mpn}, tolerance: [shorter, longer], note}};
+set_cable {id, cable: {kind: ribbon|ffc|table, name, ways, pitch, supply: parts|drawing|ready, ends: [{along: mm, face: front|back, stripe: first|last, clamp, part}], wires?: [{<end>: <contact>}], ribbon: {thickness, radius, mpn}, bought: {mpn}, tolerance: [shorter, longer], note}};
 set_connector {connector: [board, interface], kind?: ribbon|ffc|joint, entry?: up|left|right, contact_side?: board|away|left|right|both, first?: pad, opens?: {at, dir, ref?}, at?: mm, play?: {nearer?, farther?, beside?, bend?}, source?: where it was read};
-add_part {name, part: {comment, mpn, manufacturer}, quantity?, installed?, on?, pose?, thickness?, body?}; choose {id, in: variant of this product or null for the base design, installed?, variant?, revision?, empty?, cable?, harness?, quantity?, part?, clear?: [these names, to be as in the base design]};
+add_part {name, part: {comment, footprint?, mpn, manufacturer}, quantity?, installed?, on?: connection, pose?, thickness?: mm, size?: [w, d, h], body?: {shape: box|cylinder, size}}; choose {id, in: variant of this product or null for the base design, installed?, variant?, revision?, empty?, cable?, harness?, quantity?, part?, on?, pose?, thickness?, size?, body?, clear?: [these names, to be as in the base design]};
 set_clearance {gap: mm >= 0, severity?: fatal|error|warning|hint|off, name?}"""
 
 
@@ -124,13 +128,14 @@ def entry_schema():
         "bought": {"type": ["object", "null"], "additionalProperties": False, "properties": BOUGHT},
         "empty": {"type": ["array", "null"], "items": NAME, "maxItems": 64, "uniqueItems": True, "description": "Interfaces of an installed board that stay empty on purpose."},
         "partIsBoard": {"enum": ["from", "to", None], "description": "Mark that the part on from or to IS the other board."},
-        "thickness": {"type": "number", "exclusiveMinimum": 0, "maximum": 1000000},
+        "thickness": {"type": ["number", "null"], "exclusiveMinimum": 0, "maximum": 1000000},
+        "size": {"type": ["array", "null"], "items": {"type": "number", "exclusiveMinimum": 0, "maximum": 1000000}, "minItems": 3, "maxItems": 3},
         "body": {"type": ["object", "null"], "additionalProperties": False, "properties": {"shape": {"enum": ["box", "cylinder"]}, "size": {"type": "array", "items": {"type": "number", "exclusiveMinimum": 0}, "minItems": 2, "maxItems": 3}}},
         "opens": {"type": ["object", "null"], "additionalProperties": False, "properties": {"at": XYZ, "dir": XYZ, "ref": XYZ}},
         "at": {"type": ["number", "null"], "minimum": -1000000, "maximum": 1000000},
         "play": {"type": ["object", "null"], "additionalProperties": False, "properties": {"nearer": {"type": "number", "minimum": 0}, "farther": {"type": "number", "minimum": 0}, "beside": {"type": "number", "minimum": 0}, "bend": {"type": "number", "minimum": 0, "maximum": 180}}},
         "in": dict(CHILD_VARIANT, description="choose, accept_wiring: the variant of this product in which it counts, or null for the base design."),
-        "installed": BOOL, "quantity": dict(PART["properties"]["quantity"], description="add_part, choose: in one product."), "part": {"type": "object", "additionalProperties": False, "properties": BOUGHT},
+        "installed": BOOL, "quantity": dict(PART["properties"]["quantity"], description="add_part, choose: in one product."), "part": {"type": "object", "additionalProperties": False, "properties": dict(BOUGHT, footprint=S(1024))},
         "clear": {"type": "array", "items": {"enum": list(CHOICE)}, "minItems": 1, "uniqueItems": True, "description": "choose: what is as in the base design again. Without this and without a value: everything."},
         "copies": {"type": "array", "minItems": 1, "maxItems": 500, "description": "copy_pairing: where to repeat the wires.",
                    "items": {"type": "object", "additionalProperties": False, "required": ["from", "to"], "properties": {"name": NAME, "from": END, "to": END}}},
@@ -139,9 +144,9 @@ def entry_schema():
             "datum": dict(END, description="[interface, contact] of its own that is put there. Omitted: its origin."),
             "at": dict(XYZ, description="Offset in mm."), "turn": dict(XYZ, description="Degrees about X, then Y, then Z.")}},
         "connection": dict(NAME, description="seat: a connection without a harness."),
-        "height": {"type": "number", "minimum": 0, "maximum": 1000, "description": "seat: mm between the contacts (default 0)."},
+        "height": {"type": "number", "minimum": 0, "maximum": 1000, "description": "seat: mm between the contacts (default 0, or interposer thickness)."},
         "interface": dict(NAME, description="publish: the one to change, when name is new."),
-        "on": dict(END, description="publish: [installed board, interface] whose contacts products that contain this one connect to."),
+        "on": {"oneOf": [END, {"type": ["string", "null"], "minLength": 1, "maxLength": 160}], "description": "publish: [installed board, interface]. add_part/set/choose: connection ID or name (null clears)."},
         "contacts": CONTACTS,
         "like": dict(NAME, description="connect_cable: the installed cable to repeat at the places in plugs, with its turns and accepted wiring."), "cable": CABLE, "plugs": PLUGS,
         "connector": dict(END, description="set_connector: [installed board, interface]."), "kind": {"enum": ["ribbon", "ffc", "joint"]},
@@ -267,13 +272,15 @@ def _needs_children(edits):
     """Whether any edit in the batch requires reading child projects."""
     for entry in edits:
         op = entry["op"]
-        if op in ("remove", "add_part", "set_cable"):
+        if op in ("remove", "set_cable", "set_clearance"):
             continue
-        if op == "set" and entry.get("variant") is None:
+        if op == "add_part" and not (entry.get("pose") and entry["pose"].get("on")):
+            continue
+        if op == "set" and entry.get("variant") is None and not (entry.get("pose") and entry["pose"].get("on")):
             continue
         if op == "place" and not (entry.get("pose") and (entry["pose"].get("on") or entry["pose"].get("datum"))):
             continue
-        if op == "choose" and entry.get("revision") is None and entry.get("variant") is None:
+        if op == "choose" and entry.get("revision") is None and entry.get("variant") is None and not (entry.get("pose") and entry["pose"].get("on")):
             continue
         return True
     return False

@@ -1351,6 +1351,66 @@ class Assembly(Client, unittest.TestCase):
             rep_bl = self.call("assembly_report", {"section": "findings"})
             self.assertTrue(rep_bl["complete"])
 
+    def test_generic_w2_w5_w6_w8_w9_edits_and_findings(self):
+        # Live MCP coverage for W2 (joint statements + publish_interface connector), W5 (supply bought/none + partIsBoard),
+        # W6 (empty slots in base and variants), W8 (placed loose parts with on/pose/thickness/size/body), and
+        # W9 (table cables with 1-based end keys + harness length + check/waive parity).
+        with self.server(self.root / "Host/Host.waffle", "--allow-write"):
+            self.command("new_revision", {"letter": "B"})
+            pub = self.command("publish_interface", {"name": "MagnetRef", "contacts": [],
+                                                     "connector": {"object": "X1", "kind": "joint",
+                                                                   "opens": {"at": [0, 0, 2], "dir": [0, 0, 1]}, "at": 0, "play": {}}})
+            self.assertTrue(pub.get("written") or pub.get("ok"), pub)
+            saved_if = [v for k, v in read_design(self.root / "Host/Host.waffle").items() if k.startswith("interface.") and v.get("name") == "MagnetRef"]
+            self.assertEqual(len(saved_if), 1)
+            self.assertEqual(saved_if[0]["connectors"][0]["kind"], "joint")
+            self.command("release_revision", {"letter": "B", "overrides": [{"check": "drc", "reason": "Bench fixture"}]})
+        with self.product("--allow-write"):
+            # W5: mark Card source as bought with MPN -> listed in Parts to buy, omitted from PCB orders!
+            self.edit([{"op": "set", "id": "Card", "supply": "bought", "bought": {"comment": "Bought Card", "mpn": "CARD-B1", "manufacturer": "Acme"}}], "write")
+            qty = self.report(section="quantities", build=2)
+            self.assertEqual([b["name"] for b in qty["boards"]], ["Host"])
+            self.assertTrue(any(p["mpn"] == "CARD-B1" and p["quantity"] == 4 for p in qty["items"]))
+            # W2: record a joint statement on Host Bay 1 and mark partIsBoard on a direct connection!
+            self.edit([{"op": "set_connector", "connector": ["Host", "Bay 1"], "kind": "joint",
+                        "opens": {"at": [0, 0, 0], "dir": [0, 0, 1]}, "at": 2, "play": {"nearer": 0.2, "farther": 0.2, "beside": 0.2, "bend": 2}}], "write")
+            # W6: create a variant that leaves Right empty on Host Bay 2 without false contact-open errors!
+            self.command("variant_edit", {"op": "create", "name": "Single"})
+            self.edit([{"op": "choose", "id": "Right", "in": "Single", "installed": False},
+                       {"op": "choose", "id": "Bay 2", "in": "Single", "installed": False},
+                       {"op": "choose", "id": "Host", "in": "Single", "empty": ["Bay 2"]}], "write")
+            chk_single = self.call("check", {"domains": ["assembly"], "variant": "Single"})
+            self.assertTrue(chk_single["passed"], chk_single)
+            # W8: add a placed loose part (busbar with size) and check clearance + quantities!
+            self.edit([{"op": "place", "id": "Host", "pose": {"at": [0, 0, 0]}},
+                       {"op": "place", "id": "Left", "pose": {"at": [80, 0, 0]}},
+                       {"op": "place", "id": "Right", "pose": {"at": [140, 0, 0]}},
+                       {"op": "add_part", "name": "Busbar", "part": {"comment": "Copper bar", "mpn": "BAR-1"},
+                        "pose": {"at": [20, -10, 1]}, "size": [10, 4, 3]}], "write")
+            clr = self.report(section="clearance")
+            self.assertTrue(any(f["check"] == "assembly.boards-collide" and "Busbar" in f["text"] for f in clr["items"]), clr["items"])
+            self.assertTrue(any(p["name"] == "Busbar" for p in clr.get("parts", [])))
+            # Move Busbar clear and add W9 harness.length (too short -> cable-length Error, waivable via waive!).
+            self.edit([{"op": "set", "id": "Busbar", "pose": {"at": [20, -10, 20]}},
+                       {"op": "connect", "id": "Bay 1", "from": ["Host", "Bay 1"], "to": ["Left", "Edge"],
+                        "harness": {"name": "ShortLead", "length": 40, "parts": []}}], "write")
+            chk_len = self.call("check", {"domains": ["assembly"]})
+            short_f = [f for f in chk_len["items"] if f["check"] == "assembly.cable-length"]
+            self.assertEqual(len(short_f), 1, chk_len["items"])
+            self.assertEqual(short_f[0]["severity"], "error")
+            w_len = self.call("waive", {"violation_key": short_f[0]["key"], "note": "Short test lead", "mode": "write"})
+            self.assertTrue(w_len["waived"])
+            # W9: install a ready-made table cable using 1-based end keys ("1", "2")!
+            self.edit([{"op": "remove", "id": "Bay 1"},
+                       {"op": "connect_cable", "name": "TabLead",
+                        "cable": {"name": "Adapter", "kind": "table", "supply": "ready",
+                                  "ends": [{"along": 0}, {"along": 120}],
+                                  "wires": [{"1": "P1", "2": "P1"}, {"1": "P2", "2": "P2"}, {"1": "P3", "2": "P3"}]},
+                        "plugs": [{"on": ["Host", "Bay 1"]}, {"on": ["Left", "Edge"]}]}], "write")
+            cabs = self.report(section="cables")["items"]
+            self.assertEqual(len(cabs), 1)
+            self.assertEqual((cabs[0]["cable"]["kind"], cabs[0]["cable"]["wires"], cabs[0]["judged"]["state"]), ("table", 3, "right"))
+
     def test_command_line(self):
         def run(tool, args):
             return subprocess.run([sys.executable, "-B", str(SERVER), "--project", str(self.path), "--workspace-root", str(self.root), "--cli", tool, "--args", json.dumps(args)],

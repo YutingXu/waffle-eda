@@ -56,7 +56,7 @@ globalThis.WaffleAssemblyBuild = (() => {
     const mates = on(rows.mates), runs = on(rows.runs), cable = r => rows.cables.get(r.cable);
     const items = [...runs.filter(cable).map(r => [r.id, r.name, orderText(cable(r)), 1]), ...mates.filter(m => m.harness).map(m => [m.id, m.name, orderText(m), 1]), ...on(rows.parts).map(p => [p.id, p.name, orderText(p), p.quantity])];
     const joins = [mates.map(({id, from, to, pins, partIsBoard}) => [id, from, to, ...(partIsBoard ? [partIsBoard] : []), pins.map(p => [p.from, p.to, p.via ?? null])]),
-      runs.map(r => [r.id, r.plugs, r.want ?? null, cable(r) && {kind: cable(r).kind, ways: cable(r).ways, ends: Cable.inOrder(cable(r).ends).map(({id, along, face, stripe}) => [id, along ?? null, face ?? null, stripe ?? null])}])];
+      runs.map(r => [r.id, r.plugs, r.want ?? null, cable(r) && {kind: cable(r).kind, ways: cable(r).ways, ...(cable(r).wires && {wires: cable(r).wires}), ends: Cable.inOrder(cable(r).ends).map(({id, along, face, stripe}) => [id, along ?? null, face ?? null, stripe ?? null])}])];
     return {...(items.length && {items}), ...((mates.length || runs.length) && {joins: hash(joins)})};
   }
   // root: {letter, root} of the product itself.

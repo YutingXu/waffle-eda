@@ -291,7 +291,7 @@ globalThis.WaffleAssemblyFindings = (() => {
     const raw = [...r.findings], diagnostics = [], notes = [...(r.notChecked || [])], notChecked = [...(r.notChecked || [])];
     let clearance = null;
     if (wantSpace && wantsSpace(checks)) {
-      const hasPose = [...view.instances.values()].some(i => i.pose) || [...view.modules.values()].some(m => m.pose);
+      const hasPose = [...view.instances.values()].some(i => i.pose) || [...view.modules.values()].some(m => m.pose) || [...view.parts.values()].some(p => p.pose);
       if (!hasPose && !fit) {
         if (view.instances.size > 0) {
           notChecked.push("placement and clearance");

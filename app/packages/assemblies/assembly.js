@@ -509,10 +509,6 @@ globalThis.WaffleAssembly = (() => {
       (f.variant ? " in " + f.variant.name : "") + ", because " + why.name + " is not installed.", ends, {meta: {instance, missingPath: why.path}});
   }
   function collectNotChecked(view, notChecked) {
-    for (const p of view.parts.values()) if (p.on !== undefined || p.pose !== undefined || p.thickness !== undefined || p.body !== undefined)
-      notChecked.push("Loose part " + p.name + ": placement, thickness and body are not checked yet.");
-    for (const m of view.mates.values()) if (m.harness?.length !== undefined)
-      notChecked.push(m.name + ": harness length is not checked yet.");
     return notChecked;
   }
   function reported(view) {
@@ -688,16 +684,16 @@ globalThis.WaffleAssembly = (() => {
       draft.put("assembly", {type: "instance", name, source: sourceFor(draft, {name: project?.name ?? name, project: {id: project?.id, path: project?.path ?? ""}, pcb, revision, supply, bought}), variant, ...(empty !== undefined && {empty})});
       return "add board";
     },
-    // What has no board and no position: a mains lead, screws, a label (and optional W8 on/pose/thickness/body).
-    add_part(draft, {name, quantity = 1, part, installed, on, pose, thickness, body}) {
-      draft.put("assembly", {type: "part", name, quantity, part, ...(installed === false && {installed}), ...(on !== undefined && {on}), ...(pose !== undefined && {pose}), ...(thickness !== undefined && {thickness}), ...(body !== undefined && {body})});
+    // What has no board: a mains lead, screws, label, or placed loose part (interposer, busbar, bullet, magnet).
+    add_part(draft, {name, quantity = 1, part, installed, on, pose, thickness, size, body}) {
+      draft.put("assembly", {type: "part", name, quantity, part, ...(installed === false && {installed}), ...(on !== undefined && {on}), ...(pose !== undefined && {pose}), ...(thickness !== undefined && {thickness}), ...(size !== undefined && {size}), ...(body !== undefined && {body})});
       return "add " + name;
     },
     // What one variant has for a row (null: the base design itself). values: installed, and variant, source or revision of a board, cable of an
     // installed cable, harness of a lead, quantity and part of a loose part. Without values the row is as in the base design again; clear
     // does that for the fields it names. A value counts as it stands, also when the base design has the same.
     choose(draft, {id, variant, values, clear = []}) {
-      const row = draft.any(id), {revision, ...set} = values ?? {}, takes = {instance: ["installed", "variant", "source", "empty"], mate: ["installed", "harness"], run: ["installed", "cable"], part: ["installed", "quantity", "part", "on", "pose", "thickness", "body"]}[row.type] ?? fail(row.name + " is the same in every variant.");
+      const row = draft.any(id), {revision, ...set} = values ?? {}, takes = {instance: ["installed", "variant", "source", "empty"], mate: ["installed", "harness"], run: ["installed", "cable"], part: ["installed", "quantity", "part", "on", "pose", "thickness", "size", "body"]}[row.type] ?? fail(row.name + " is the same in every variant.");
       const chosen = variant === null ? null : A.variants.find(draft.product, {id: variant}) ?? fail("There is no variant " + variant + " in this product.");
       const wrong = [...Object.keys(set), ...clear].find(k => !takes.includes(k));
       if (wrong) fail(wrong + " cannot be chosen for " + row.name + ". It takes " + takes.join(", ") + ".");
@@ -898,8 +894,12 @@ globalThis.WaffleAssembly = (() => {
   function cables(product, children, options, view = open(product, children, options)) { return [...view.runs.values()].filter(r => view.cables.has(r.cable)).map(r => Cable.install(view, r)); }
   // What a flat cable needs to fit a connector of an installed board, and what is proposed for the rest: WaffleAssemblyCable.propose.
   function connector(product, children, end, kind) {
-    const view = open(product, children, {variant: null, all: true}), at = view.connector(end), part = at?.face.contacts[0]?.ownerId;
-    return part ? Cable.propose(at.chosen.contacts.of(part), kind, {about: at.chosen.contacts.part(part), stated: [...view.faces.values()].flatMap(f => f.stated)}) : null;
+    const view = open(product, children, {variant: null, all: true}), at = view.connector(end);
+    if (!at) return null;
+    const parts = new Set(at.face.contacts.map(c => c.ownerId)), [part] = parts, pads = parts.size === 1 ? at.chosen.contacts.of(part) : [];
+    const finger = (!kind || kind === "ffc") ? Cable.flexFingerInfo(at.chosen, at.face, parts.size === 1 ? part : null, pads) : null;
+    if (finger) return Cable.propose(finger.pads, "ffc", {about: finger.bareFree ? {ref: at.face.name, side: finger.side} : {...at.chosen.contacts.part(part), side: finger.side}, stated: [...view.faces.values()].flatMap(f => f.stated)});
+    return parts.size === 1 && pads.length ? Cable.propose(pads, kind, {about: at.chosen.contacts.part(part), stated: [...view.faces.values()].flatMap(f => f.stated)}) : null;
   }
   return Object.freeze({ROW, FACE, LIMIT, read, contacts, named, designAt, open, select, report, folded, commonProduct, changes, compare, attempt, trace, cables, connector, edit});
 })();

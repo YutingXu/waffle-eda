@@ -324,9 +324,24 @@ COMMANDS = {
                                  overrides=release_overrides(include_git=False)),
                             group="revisions and variants"),
     "publish_interface": cmd("Publish an interface of a board: the named contacts, with their roles, at which other boards of a product connect to it (assembly_report). "
-                             "One of the same name is changed; its contacts keep their identity by name. Each revision freezes its interfaces.", "edit", ("assembly", "format-2-models"),
+                             "One of the same name is changed; its contacts keep their identity by name. Optional connector records a board-side ribbon, ffc or joint statement (opens, at, play). Each revision freezes its interfaces.", "edit", ("assembly", "format-2-models"),
                              dict(document_id=DOC, name=S(160, minLength=1), interface=S(160, minLength=1, description="ID or name of the interface to change, when name is a new name for it."),
-                                  contacts=CONTACTS), ["name", "contacts"], group="revisions and variants"),
+                                  contacts=dict(CONTACTS, minItems=0, description="Contacts of the interface; empty [] is allowed for non-contact parts (e.g. magnet or coil) with a joint statement."),
+                                  connector={"type": "object", "additionalProperties": False, "required": ["object"], "description": "Optional board-side connector or joint statement frozen with the board.", "properties": {
+                                      "object": S(256, minLength=1, description="Component ID or designator."),
+                                      "kind": {"enum": ["ribbon", "ffc", "joint"]},
+                                      "entry": {"enum": ["up", "left", "right", None]},
+                                      "contact_side": {"enum": ["board", "away", "left", "right", "both", None]},
+                                      "first": {"type": ["string", "null"], "maxLength": 160},
+                                      "opens": {"type": ["object", "null"], "additionalProperties": False, "properties": {
+                                          "at": {"type": "array", "items": {"type": "number", "minimum": -100000, "maximum": 100000}, "minItems": 3, "maxItems": 3},
+                                          "dir": {"type": "array", "items": {"type": "number", "minimum": -100000, "maximum": 100000}, "minItems": 3, "maxItems": 3},
+                                          "ref": {"type": "array", "items": {"type": "number", "minimum": -100000, "maximum": 100000}, "minItems": 3, "maxItems": 3}}},
+                                      "at": {"type": ["number", "null"], "minimum": -1000000, "maximum": 1000000},
+                                      "play": {"type": ["object", "null"], "additionalProperties": False, "properties": {
+                                          "nearer": {"type": "number", "minimum": 0}, "farther": {"type": "number", "minimum": 0},
+                                          "beside": {"type": "number", "minimum": 0}, "bend": {"type": "number", "minimum": 0, "maximum": 180}}},
+                                      "source": S(1024, minLength=1)}}), ["name", "contacts"], group="revisions and variants"),
     "set_revision_status": cmd("Mark a frozen revision obsolete or released again. Its snapshot never changes.", "edit", (),
                                dict(revision=S(80, minLength=1), status={"enum": ["released", "obsolete"]}), ["revision", "status"],
                                group="revisions and variants"),

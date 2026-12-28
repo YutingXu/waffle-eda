@@ -508,8 +508,17 @@ const through = (matrix, p) => globalThis.WaffleGeometry.affine3D.point(matrix, 
   near([z(rigid), z(tail)], [-at(10), -at(90)]);
   assert.ok(Math.abs(at(10) - at(90)) > 0.05, "the two heights differ");
   RF.addBend(b, {a: [70, 0], b: [70, 30], angle: 90, radius: 2, name: "B1"});
+  // W7: A valid bend folds the board (contact 2 moves up in Z and inward in X; no false fit-unchecked/flexible).
   const bent = q.fit();
-  assert.deepEqual([bent.complete, texts(bent)], [false, ["Tail is flexible. It is placed and checked flat."]]);
+  assert.deepEqual([bent.complete, texts(bent)], [true, []]);
+  const zFolded = q.place("Tail", [0, 0, 0], [0, 0, 0], null, tail).poses().matrices.get(q.id("Tail"))[14];
+  assert.ok(Math.abs(zFolded - (-at(90))) > 5, "folded tail contact shifts significantly in Z after 90-degree bend");
+  // An unevaluable bend (inside a rigid region) is reported honestly as not checked (Hint, never an Error).
+  RF.addBend(b, {a: [20, 0], b: [20, 30], angle: 90, radius: 2, name: "BadBend"});
+  const badFold = q.fit();
+  assert.equal(badFold.complete, false);
+  assert.deepEqual(kinds(badFold), ["fit-unchecked/flexible"]);
+  assert.equal(badFold.findings[0].severity, "Hint");
 }
 
 // ------------------------------------------------------------------ the demonstration product

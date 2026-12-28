@@ -67,9 +67,9 @@ function makeProduct(list) {
   const mEmpty = q.connect("StandOff", ["A", "J1"], ["B", "J1"], {pins: []});
   q.joint("A", "J1", {opens: {at: [0, 0, 0], dir: [0, 0, 1], ref: [1, 0, 0]}, at: 1.5, play: {nearer: 0.2, farther: 0.3, beside: 0.1, bend: 2}});
 
-  // Loose part with W8 reserved fields (on, pose, thickness, body) + harness with W9 length + kind:"table" cable
+  // Loose part with W8 fields (on, pose, thickness, size, body) + harness with W9 length + kind:"table" cable
   S.edit(q.p, {op: "add_part", name: "Interposer", quantity: 1, part: {comment: "3mm interposer", mpn: "INT-3"}, on: mEmpty,
-    pose: {datum: null, on: null, at: [10, -10, 2], turn: [0, 0, 0]}, thickness: 3, body: {shape: "box", size: [6, 6, 3]}});
+    pose: {datum: null, on: null, at: [10, -10, 2], turn: [0, 0, 0]}, thickness: 3, size: [6, 6, 3], body: {shape: "box", size: [6, 6, 3]}});
   const mHar = q.connect("Lead", ["A", "J1"], ["B", "J1"], {harness: {name: "Wire", length: 120, parts: []}});
   const e1 = uuid(), e2 = uuid();
   S.edit(q.p, {op: "connect_cable", name: "T1", cable: {name: "Tab1", kind: "table", supply: "ready", ends: [{id: e1, along: 0}, {id: e2, along: 80}],
@@ -81,11 +81,11 @@ function makeProduct(list) {
   assert.deepEqual(Rows.read(rt).problems, []);
   const r = S.report(rt, load(rt, q.owners));
   assert.equal(r.rows.filter(x => x.mate === mEmpty).length, 0, "pins: [] means stand opposite, not joined");
-  assert.ok(r.notChecked?.some(s => /Interposer/.test(s)), "W8 unjudged loose-part fields named as not checked");
-  assert.ok(r.notChecked?.some(s => /Lead: harness length/.test(s)), "W9 unjudged harness.length named as not checked");
-  assert.ok(r.notChecked?.some(s => /T1: table cable/.test(s)), "W9 unjudged table cable named as not checked");
+  assert.equal(r.wires.length, 2, "W9 table cable produces 2 wires");
+  assert.equal(r.cables[0].judged.state, "right", "W9 table cable judged cleanly");
+  assert.equal(r.notChecked, undefined, "W8 and W9 are now judged, not left unjudged");
   const ev = AF.evaluate(rt, load(rt, q.owners));
-  assert.ok(ev.notChecked.some(s => /Interposer/.test(s)) && ev.notChecked.some(s => /harness length/.test(s)) && ev.notChecked.some(s => /table cable/.test(s)));
+  assert.ok(ev.fit, "placed loose part triggers space evaluation cleanly");
 
   // Unknown enum/field values read as "newer", damaged values as "damaged".
   const stateOf = mut => { const c = copy(q.p); mut(c); return Rows.read(c).problems.map(x => x.reason); };
@@ -500,6 +500,278 @@ function makeProduct(list) {
     rf.joint(b, f, {opens: {at: [0, 0, 0], dir: [0, 0, 1]}, at: 2, play: {nearer: 0.2, farther: 0.2, beside: 0.2, bend: 2}});
   rf.seat(mCoax1);
   assert.deepEqual(rf.fit({gap: 0}).findings, [], "dual coax bullets seated by seat(Coax1) align BOTH connectors with 0 errors");
+}
+
+// ================================================================== 7. W7 (Folded flexible boards stand folded)
+{
+  const ST = globalThis.WaffleStackup, RF = globalThis.WaffleRigidFlex;
+  const makeRigidFlex = (angle, badBend = false) => {
+    const pDef = block("Plug", 4, 4, 1.5, ["1", "2"]), sDef = block("Sock", 4, 4, 1.5, ["1", "2"]);
+    pDef.footprint.pads = [{number: "1", x: -1, y: 0, w: 0.6, h: 0.6, layer: "Top", shape: "rect"}, {number: "2", x: 1, y: 0, w: 0.6, h: 0.6, layer: "Top", shape: "rect"}];
+    sDef.footprint.pads = [{number: "1", x: -1, y: 0, w: 0.6, h: 0.6, layer: "Top", shape: "rect"}, {number: "2", x: 1, y: 0, w: 0.6, h: 0.6, layer: "Top", shape: "rect"}];
+    const gen = board("Generator", [part(pDef, "J1", 88, 15, {1: "SDA", 2: "GND"}, {layer: "Bottom"})], [pDef], [100, 30]);
+    const doc = boardOf(gen), st = ST.preset(2);
+    delete st.derived;
+    const cu = st.layers.filter(ST.isCopper);
+    st.substacks = [{id: "flex", name: "Flex", flex: true, layers: ST.flexLayers(["Top", "Bottom"], cu)}];
+    doc.stackup = copy(st);
+    ST.splitRegion(doc, {a: [60, -1], b: [60, 31]});
+    ST.splitRegion(doc, {a: [74, -1], b: [74, 31]});
+    ST.assignStack(doc, RF.regions(doc).find(g => RF.geometry.inside([67, 15], g.points)).id, "flex");
+    if (angle) RF.addBend(doc, {a: [67, 0], b: [67, 30], angle, radius: 2, name: "Fold1"});
+    if (badBend) RF.addBend(doc, {a: [20, 0], b: [20, 30], angle: 90, radius: 2, name: "BadRigidBend"});
+    publish(gen, "J1", ["1", "2"].map(n => contact("P" + n, "", doc.items[0].id, n)));
+    const chg = board("Charger", [part(sDef, "J1", 20, 20, {1: "SDA", 2: "GND"})], [sDef], [40, 40]);
+    publish(chg, "J1", ["1", "2"].map(n => contact("P" + n, "", boardOf(chg).items[0].id, n)));
+    const q = makeProduct([{name: "Generator", owner: gen}, {name: "Charger", owner: chg}]);
+    const m = q.connect("Dock", ["Generator", "J1"], ["Charger", "J1"]);
+    q.joint("Generator", "J1", {opens: {at: [0, 0, 0], dir: [0, 0, 1]}, at: 1.5, play: {nearer: 0.2, farther: 0.2, beside: 0.2, bend: 1}});
+    q.joint("Charger", "J1", {opens: {at: [0, 0, 0], dir: [0, 0, 1]}, at: 1.5, play: {nearer: 0.2, farther: 0.2, beside: 0.2, bend: 1}});
+    q.place("Generator", [0, 0, 0]);
+    return {q, m, gen, chg};
+  };
+  // Rigid-flex at 90° and 180°: 0 errors in folded pose, errors in flat pose, and folded meshes generated!
+  for (const angle of [90, 180]) {
+    const {q, m, gen} = makeRigidFlex(angle);
+    q.seat(m);
+    const fitFolded = q.fit({gap: 0});
+    assert.deepEqual(fitFolded.findings, [], "folded rigid-flex at " + angle + "° has 0 errors in folded pose");
+    assert.equal(fitFolded.complete, true);
+    // Mesh generation produces folded geometry!
+    const srcKey = T.keyOf([...S.read(q.p).sources.values()].find(s => s.name === "Generator"));
+    const mesh = Fit.meshes(q.p, q.children(), {child: srcKey, pcb: boardOf(gen).id});
+    assert.equal(mesh.folded, true);
+    assert.ok(mesh.parts.length > 0);
+    // Placing Charger in the FALSE flat position (under x=88, z=-3) fails with contact-apart!
+    q.place("Charger", [68, 5, -3], [0, 0, 0]);
+    assert.ok(q.fit({gap: 0}).findings.some(f => f.kind === "contact-apart"), "flat pose on folded " + angle + "° rigid-flex emits contact-apart error");
+  }
+  // Unevaluable fold (bend inside rigid region): reported honestly as not checked (Hint, NEVER an Error!)
+  {
+    const {q, m} = makeRigidFlex(90, true);
+    q.place("Charger", [68, 5, -3], [0, 0, 0]);
+    const fitBad = q.fit({gap: 0});
+    assert.equal(fitBad.complete, false);
+    assert.deepEqual(fitBad.findings.filter(f => f.severity === "Error"), [], "unevaluable fold never emits a false Error");
+    assert.ok(fitBad.findings.some(f => f.kind === "fit-unchecked" && f.reason === "flexible" && f.severity === "Hint"));
+    assert.ok(fitBad.notChecked.some(s => /not checked/.test(s)));
+  }
+
+  // Flexible jumper folded 180°: both plugs on Bottom face -> 0 errors and NO collision when folded 180°!
+  {
+    const plug = block("JPlug", 4, 4, 1.5, ["1", "2"]), sock = block("JSock", 4, 4, 1.5, ["1", "2"]);
+    plug.footprint.pads = [{number: "1", x: -1, y: 0, w: 0.6, h: 0.6, layer: "Top", shape: "rect"}, {number: "2", x: 1, y: 0, w: 0.6, h: 0.6, layer: "Top", shape: "rect"}];
+    sock.footprint.pads = [{number: "1", x: -1, y: 0, w: 0.6, h: 0.6, layer: "Top", shape: "rect"}, {number: "2", x: 1, y: 0, w: 0.6, h: 0.6, layer: "Top", shape: "rect"}];
+    const mainB = board("Main", [part(sock, "J1", 30, 15, {1: "S1", 2: "GND"})], [sock], [40, 30]);
+    const trigB = board("Trigger", [part(sock, "J1", 10, 10, {1: "S1", 2: "GND"})], [sock], [20, 20]);
+    const flexB = board("Jumper", [part(plug, "J1", 6, 6, {1: "S1", 2: "GND"}, {layer: "Bottom"}), part(plug, "J2", 34, 6, {1: "S1", 2: "GND"}, {layer: "Bottom"})], [plug], [40, 12]);
+    const st = ST.preset(2); delete st.derived;
+    st.main = {...st.main, flex: true}; st.layers = ST.flexLayers(["Top", "Bottom"], st.layers.filter(ST.isCopper));
+    boardOf(flexB).stackup = copy(st);
+    RF.addBend(boardOf(flexB), {a: [20, 0], b: [20, 12], angle: 180, radius: 3, name: "Fold180"});
+    publish(mainB, "J1", ["1", "2"].map(n => contact("P" + n, "", boardOf(mainB).items[0].id, n)));
+    publish(trigB, "J1", ["1", "2"].map(n => contact("P" + n, "", boardOf(trigB).items[0].id, n)));
+    publish(flexB, "J1", ["1", "2"].map(n => contact("P" + n, "", boardOf(flexB).items[0].id, n)));
+    publish(flexB, "J2", ["1", "2"].map(n => contact("P" + n, "", boardOf(flexB).items[1].id, n)));
+    const jmp = makeProduct([{name: "Main", owner: mainB}, {name: "Flex", owner: flexB}, {name: "Trigger", owner: trigB}]);
+    const m1 = jmp.connect("MainFlex", ["Main", "J1"], ["Flex", "J1"]), m2 = jmp.connect("FlexTrig", ["Flex", "J2"], ["Trigger", "J1"]);
+    for (const [b, f] of [["Main", "J1"], ["Flex", "J1"], ["Flex", "J2"], ["Trigger", "J1"]])
+      jmp.joint(b, f, {opens: {at: [0, 0, 0], dir: [0, 0, 1]}, at: 1.5, play: {nearer: 0.2, farther: 0.2, beside: 0.2, bend: 1}});
+    jmp.place("Main", [0, 0, 0]);
+    jmp.seat(m1);
+    jmp.seat(m2);
+    assert.deepEqual(jmp.fit({gap: 0}).findings, [], "180° folded flex jumper between Main and Trigger has 0 errors and 0 collisions");
+  }
+
+  // Spring pins on a bent ring: bare land on a multi-bend flex ring seats and mates cleanly!
+  {
+    const ring = board("Ring", [{...D.land("1", 40, 5, "CHG"), layer: "Top"}], [], [60, 10]);
+    const st = ST.preset(2); delete st.derived;
+    st.main = {...st.main, flex: true}; st.layers = ST.flexLayers(["Top", "Bottom"], st.layers.filter(ST.isCopper));
+    boardOf(ring).stackup = copy(st);
+    for (const x of [15, 30, 45]) RF.addBend(boardOf(ring), {a: [x, 0], b: [x, 10], angle: 60, radius: 5, name: "B" + x});
+    publish(ring, "Pad", [contact("P1", "", boardOf(ring).items[0].id)]);
+    const dock = board("Dock", [{...D.land("1", 5, 5, "CHG"), layer: "Top"}], [], [10, 10]);
+    publish(dock, "Pin", [contact("P1", "", boardOf(dock).items[0].id)]);
+    const rg = makeProduct([{name: "Ring", owner: ring}, {name: "Dock", owner: dock}]);
+    const mRing = rg.connect("Spring", ["Ring", "Pad"], ["Dock", "Pin"]);
+    rg.place("Ring", [0, 0, 0]);
+    rg.seat(mRing, {height: 2});
+    assert.deepEqual(rg.fit({gap: 0}).findings, [], "spring pin seated on bent flex ring at 120° has 0 errors");
+  }
+}
+
+// ================================================================== 8. W8 (Loose parts with a place)
+{
+  // (a) Compression interposer (3 mm) between two bare-land boards: auto-seats at 3 mm, in poses/clearance/cableBodies/quantities!
+  const bA = board("Base", [{...D.land("1", 10, 10, "S1"), layer: "Top"}, {...D.land("2", 14, 10, "GND"), layer: "Top"}], [], [30, 20]);
+  const bB = board("Top", [{...D.land("1", 10, 10, "S1"), layer: "Bottom"}, {...D.land("2", 14, 10, "GND"), layer: "Bottom"}], [], [30, 20]);
+  publish(bA, "Pad", boardOf(bA).items.map((it, i) => contact("P" + (i + 1), "", it.id)));
+  publish(bB, "Pad", boardOf(bB).items.map((it, i) => contact("P" + (i + 1), "", it.id)));
+  const q = makeProduct([{name: "Base", owner: bA}, {name: "Top", owner: bB}]);
+  const mInt = q.connect("Comp", ["Base", "Pad"], ["Top", "Pad"]);
+  S.edit(q.p, {op: "add_part", name: "Interposer 3mm", quantity: 1, part: {comment: "Compression interposer", mpn: "ZA8H-3", manufacturer: "Samtec"}, on: mInt, thickness: 3});
+  q.place("Base", [0, 0, 0]);
+  q.seat(mInt); // defaults height to interposer thickness (3 mm)!
+  const ps = Fit.poses(q.p, q.children());
+  assert.equal(ps.parts.size, 1, "interposer included in poses().parts");
+  assert.deepEqual(q.fit().findings, [], "seated at 3 mm interposer height: 0 collisions and 0 boards-close");
+  const bodies = Fit.cableBodies(q.p, q.children());
+  assert.equal(bodies.length, 1, "interposer included in cableBodies()");
+  assert.equal(bodies[0].name, "Interposer 3mm");
+  assert.equal(bodies[0].parts[0].source, "part");
+  const qty = X.quantities(q.p, q.children(), 4);
+  assert.equal(qty.parts.find(x => x.mpn === "ZA8H-3")?.quantity, 4, "interposer counted in quantities");
+  // Squeeze to 0 mm -> boards-collide AND contact-apart/near!
+  q.seat(mInt, {height: 0});
+  const sq = q.fit();
+  assert.ok(sq.findings.some(f => f.kind === "boards-collide"), "0 mm collides with 3 mm interposer");
+  assert.ok(sq.findings.some(f => f.kind === "contact-apart" && f.reason === "near"), "0 mm is too close for 3 mm interposer");
+  // Pull to 30 mm -> contact-apart/far!
+  q.seat(mInt, {height: 30});
+  assert.ok(q.fit().findings.some(f => f.kind === "contact-apart" && f.reason === "far"), "30 mm is too far for 3 mm interposer");
+
+  // (b) Power busbar (explicit pose + size), coax bullet (on + cylinder body), and magnet over sensor (pose on contact + cylinder)!
+  const pBus = board("Power", [part(block("Cap", 4, 4, 4, ["1"]), "C1", 20, 10, {1: "GND"})], [], [40, 20]);
+  const capDef = block("Cap", 4, 4, 4, ["1"]);
+  pBus.library = [capDef]; boardOf(pBus).items[0].def = capDef.id;
+  publish(pBus, "Hall", [contact("S", "", boardOf(pBus).items[0].id, "1")]);
+  const lp = makeProduct([{name: "Power", owner: pBus}]);
+  lp.place("Power", [0, 0, 0]);
+  // Busbar clear of C1 (y = -18, z = 2, size [30, 2, 3])
+  S.edit(lp.p, {op: "add_part", name: "Busbar +48V", quantity: 2, part: {comment: "Copper busbar", mpn: "BUS-48"}, pose: {datum: null, on: null, at: [20, -18, 3], turn: [0, 0, 0]}, size: [30, 2, 3]});
+  // Magnet 5 mm above C1 (clear by 1 mm+)
+  S.edit(lp.p, {op: "add_part", name: "Magnet", quantity: 1, part: {comment: "NdFeB D5x2", mpn: "MAG-52"},
+    pose: {datum: null, on: {instance: lp.id("Power"), contact: faceOf(pBus, "Hall").contacts[0].id}, at: [0, 0, 6], turn: [0, 0, 0]}, body: {shape: "cylinder", size: [5, 2]}});
+  assert.equal(Fit.poses(lp.p, lp.children()).parts.size, 2);
+  assert.equal(Fit.partBodies(lp.p, lp.children()).length, 2);
+  assert.deepEqual(lp.fit({gap: 1}).findings, [], "busbar and magnet clear of board and cap");
+  // Drop magnet into C1 -> boards-collide Error, and waiver holds on real loose-part anchor!
+  const magId = idOf(lp.p, "part", "Magnet");
+  S.edit(lp.p, {op: "set", id: magId, values: {pose: {datum: null, on: {instance: lp.id("Power"), contact: faceOf(pBus, "Hall").contacts[0].id}, at: [0, 0, 2], turn: [0, 0, 0]}}});
+  const colF = lp.fit({gap: 1}).findings.find(f => f.kind === "boards-collide");
+  assert.ok(colF && /Magnet/.test(colF.text), "magnet colliding with C1 caught");
+  const vMag = AF.finding(colF), wMag = W.waive(lp.p, vMag, {note: "Magnet sits in sensor recess"});
+  assert.equal(W.match(lp.p, [vMag]).states.get(wMag.id), "holds", "loose part waiver holds cleanly");
+  S.edit(lp.p, {op: "remove", id: magId});
+  assert.equal(W.match(lp.p, []).states.get(wMag.id), "stale", "removing loose part turns its waiver stale");
+
+  // (c) Coax bullet (cylinder loose part on a joint-stated mate between two SMP connector housings): engages receptacles cleanly, still catches collisions with unrelated parts!
+  const smpDef = block("SMP", 3, 3, 2, ["1"]), tallDef = block("Tall", 4, 4, 3, ["1"]);
+  const cxA = board("CxHost", [part(smpDef, "J1", 10, 10, {1: "RF"}), part(tallDef, "U1", 25, 10, {1: "RF"})], [smpDef, tallDef], [40, 20]);
+  const cxB = board("CxCard", [part(smpDef, "J1", 10, 10, {1: "RF"})], [smpDef], [40, 20]);
+  publish(cxA, "RF", [contact("RF", "", boardOf(cxA).items[0].id, "1")]);
+  publish(cxB, "RF", [contact("RF", "", boardOf(cxB).items[0].id, "1")]);
+  const cx = makeProduct([{name: "Host", owner: cxA}, {name: "Card", owner: cxB}]);
+  const mCx = cx.connect("BulletLink", ["Host", "RF"], ["Card", "RF"]);
+  cx.joint("Host", "RF", {opens: {at: [0, 0, 0], dir: [0, 0, 1]}, at: 2, play: {nearer: 0.2, farther: 0.2, beside: 0.2, bend: 2}});
+  cx.joint("Card", "RF", {opens: {at: [0, 0, 0], dir: [0, 0, 1]}, at: 2, play: {nearer: 0.2, farther: 0.2, beside: 0.2, bend: 2}});
+  S.edit(cx.p, {op: "add_part", name: "SMP Bullet", quantity: 1, part: {comment: "SMP bullet 4mm", mpn: "SMP-BUL-4"}, on: mCx, body: {shape: "cylinder", size: [3, 4]}});
+  cx.place("Host", [0, 0, 0]);
+  cx.seat(mCx);
+  assert.deepEqual(cx.fit({gap: 0}).findings, [], "coax bullet seated between two SMP housings has 0 collisions");
+  // Move unrelated tall component U1 into the bullet -> boards-collide Error!
+  boardOf(cxA).items[1].x = 11;
+  assert.ok(cx.fit({gap: 0}).findings.some(f => f.kind === "boards-collide" && /SMP Bullet/.test(f.text)), "unrelated part hitting coax bullet still caught");
+}
+
+// ================================================================== 9. W9 (Table cables, loose lead length, flex finger tail)
+{
+  // (a) Ready-made table cable: Eurorack 10-to-16 adapter & Tag-Connect TC2030 (unequal connectors, pitches, way counts, bare lands)!
+  const makeBus = (name, nets, pitch) => {
+    const def = block("H" + nets.length, 4, nets.length * pitch, 5, nets.map((_, i) => String(i + 1)));
+    def.footprint.pads = nets.map((_, i) => ({number: String(i + 1), x: (i % 2 ? 1 : -1) * pitch / 2, y: Math.floor(i / 2) * pitch, w: 0.8, h: 0.8, layer: "Top", shape: "rect"}));
+    const pinNets = Object.fromEntries(nets.map((n, i) => [String(i + 1), n]));
+    const p = board(name, [part(def, "J1", 15, 15, pinNets)], [def], [40, 40]);
+    publish(p, "J1", nets.map((_, i) => contact("P" + (i + 1), i === 0 ? "neg" : i === 4 ? "pos" : "", boardOf(p).items[0].id, String(i + 1))));
+    return p;
+  };
+  const bus16 = makeBus("Bus16", ["-12V", "-12V", "GND", "GND", "+12V", "+12V", "+5V", "+5V"], 2.54);
+  const mod10 = makeBus("Mod10", ["-12V", "-12V", "GND", "GND", "+12V", "+12V"], 1.27);
+  const tab = makeProduct([{name: "Bus", owner: bus16}, {name: "Mod", owner: mod10}]);
+  const eA = uuid(), eB = uuid();
+  S.edit(tab.p, {op: "connect_cable", name: "Euro10-16", cable: {name: "EuroAdapter", kind: "table", supply: "ready",
+    bought: {comment: "Eurorack 10 to 16", mpn: "EURO-1016"},
+    ends: [{id: eA, along: 0}, {id: eB, along: 150}],
+    wires: [1, 2, 3, 4, 5, 6].map(k => ({[eA]: "P" + k, [eB]: "P" + k}))},
+    plugs: [{on: [tab.id("Bus"), faceOf(bus16, "J1").id]}, {on: [tab.id("Mod"), faceOf(mod10, "J1").id]}]}, tab.children());
+  const rOk = tab.report();
+  assert.deepEqual(rOk.findings.filter(f => f.severity === "Error"), [], "table cable across different pitches (2.54 vs 1.27) and way counts (8 vs 6) has 0 errors");
+  assert.equal(rOk.cables[0].judged.state, "right");
+  // Cable sheet page renders cleanly for table cable!
+  const sheetHtml = globalThis.WaffleCableSheet.page(S.read(tab.p).cables.values().next().value, {product: "Rack", revision: "A", date: "2026-12-28", quantity: 1});
+  assert.match(sheetHtml, /Table cable, 6 wires/);
+  // Reversed table cable (-12V on +12V) -> supply Error!
+  const cabId = [...S.read(tab.p).cables.keys()][0];
+  S.edit(tab.p, {op: "set_cable", id: cabId, values: {wires: [{[eA]: "P1", [eB]: "P5"}, {[eA]: "P5", [eB]: "P1"}, {[eA]: "P3", [eB]: "P3"}]}});
+  const rBad = tab.report();
+  assert.ok(rBad.findings.some(f => f.kind === "supply" && f.severity === "Error"), "table cable catches -12V on +12V supply clash");
+  assert.ok(rBad.findings.some(f => f.kind === "cable-wiring" && f.reason === "role"), "table cable catches role mismatch");
+  // Table cable length checked when boards have poses!
+  tab.place("Bus", [0, 0, 0]).place("Mod", [200, 0, 0]);
+  assert.ok(tab.fit().findings.some(f => f.kind === "cable-length" && f.severity === "Error" && f.reason === "short"), "table cable too short caught");
+
+  // (b) Loose lead (harness.length): ok, tight (Warning + while-not-worse waiver), short (Error), and obstacle (cable-route/through)!
+  const qCtrl = board("Ctrl", [{...D.land("1", 10, 10, "GND"), layer: "Top"}, {...D.land("2", 12, 10, "3V3"), layer: "Top"}], [], [20, 20]);
+  const qSens = board("Sens", [{...D.land("1", 10, 10, "GND"), layer: "Top"}, {...D.land("2", 12, 10, "3V3"), layer: "Top"}], [], [20, 20]);
+  const qWall = board("Wall", [], [], [5, 30]);
+  publish(qCtrl, "Q", boardOf(qCtrl).items.map((it, i) => contact("P" + (i + 1), "", it.id)));
+  publish(qSens, "Q", boardOf(qSens).items.map((it, i) => contact("P" + (i + 1), "", it.id)));
+  const leadP = makeProduct([{name: "Ctrl", owner: qCtrl}, {name: "Sens", owner: qSens}, {name: "Wall", owner: qWall}]);
+  leadP.connect("Qwiic1", ["Ctrl", "Q"], ["Sens", "Q"], {harness: {name: "Qwiic 100mm", length: 100, parts: []}});
+  leadP.place("Ctrl", [0, 0, 0]).place("Sens", [50, 0, 0]).place("Wall", [200, 0, 0]);
+  assert.deepEqual(leadP.fit().findings, [], "100 mm lead across 50 mm gap has 0 findings");
+  // Tight (99 mm gap with 100 mm lead -> within 3 mm tolerance -> Warning, while-not-worse waiver holds at 98 mm, stale at 105 mm!)
+  leadP.place("Sens", [99, 0, 0]);
+  const tightF = leadP.fit().findings.find(f => f.kind === "cable-length" && f.reason === "tight");
+  assert.ok(tightF && tightF.severity === "Warning", "tight loose lead emits cable-length Warning");
+  const vTight = AF.finding(tightF), wTight = W.waive(leadP.p, vTight, {note: "Direct run"});
+  leadP.place("Sens", [98, 0, 0]);
+  assert.equal(W.match(leadP.p, [AF.finding(leadP.fit().findings.find(f => f.kind === "cable-length"))]).states.get(wTight.id), "holds", "closer boards hold tight-lead waiver");
+  // Short (120 mm gap with 100 mm lead -> Error!)
+  leadP.place("Sens", [120, 0, 0]);
+  const shortF = leadP.fit().findings.find(f => f.kind === "cable-length" && f.reason === "short");
+  assert.ok(shortF && shortF.severity === "Error", "short loose lead emits cable-length Error");
+  // Obstacle: place Wall upright right between Ctrl (x=11, y=-10, z~3) and Sens (x=61, y=-10, z~3) at x=35 -> cable-route/through Warning!
+  leadP.place("Sens", [50, 0, 0]).place("Wall", [35, 5, 0], [0, -90, 0]);
+  const thruF = leadP.fit().findings.find(f => f.kind === "cable-route" && f.reason === "through");
+  assert.ok(thruF && thruF.severity === "Warning", "loose lead through wall emits cable-route Warning");
+
+  // (c) Flex finger tail as a valid FFC connector end (both 1-part finger footprint AND bare free SMD pads)!
+  const ST = globalThis.WaffleStackup;
+  const ffcNets = ["GND", "D1", "D2", "GND", "3V3", "D3"];
+  const fhDef = D.component("FH12-6", ffcNets.map((_, i) => String(i + 1)));
+  fhDef.footprint.pads = ffcNets.map((_, i) => ({number: String(i + 1), x: (i - 2.5) * 0.5, y: -1.5, w: 0.3, h: 1.2, layer: "Top", shape: "rect"}));
+  const ffcHost = board("Jetson", [part(fhDef, "J1", 20, 20, Object.fromEntries(ffcNets.map((n, i) => [String(i + 1), n])))], [fhDef], [40, 30]);
+  publish(ffcHost, "J1", ffcNets.map((_, i) => contact("P" + (i + 1), "", boardOf(ffcHost).items[0].id, String(i + 1))));
+
+  // Form 1: 1-part bare finger footprint on Bottom of a flex board
+  const finDef = D.component("Fingers6", ffcNets.map((_, i) => String(i + 1)));
+  finDef.footprint.pads = ffcNets.map((_, i) => ({number: String(i + 1), x: (i - 2.5) * 0.5, y: 0, w: 0.3, h: 3.5, layer: "Bottom", shape: "rect"}));
+  const flexTail1 = board("CamFlex1", [part(finDef, "J1", 10, 2, Object.fromEntries(ffcNets.map((n, i) => [String(i + 1), n])))], [finDef], [20, 60]);
+  const fst = ST.preset(2); delete fst.derived; fst.main = {...fst.main, flex: true}; fst.layers = ST.flexLayers(["Top", "Bottom"], fst.layers.filter(ST.isCopper));
+  boardOf(flexTail1).stackup = copy(fst);
+  publish(flexTail1, "Tail", ffcNets.map((_, i) => ({...contact("P" + (i + 1), "", boardOf(flexTail1).items[0].id, String(i + 1)), land: true})));
+
+  // Form 2: 6 bare free SMD pads on Top edge of a flex board
+  const freePads = ffcNets.map((n, i) => ({id: uuid(), kind: "pad", number: String(i + 1), x: 8.75 + i * 0.5, y: 2, w: 0.3, h: 3.5, layer: "Top", shape: "rect", drill: 0, net: n}));
+  const flexTail2 = board("CamFlex2", freePads, [], [20, 60]);
+  boardOf(flexTail2).stackup = copy(fst);
+  publish(flexTail2, "Tail", freePads.map((pd, i) => contact(String(i + 1), "", pd.id)));
+
+  for (const [label, tailBoard, rightFace] of [["footprint fingers", flexTail1, "front"], ["free-pad fingers", flexTail2, "back"]]) {
+    const cam = makeProduct([{name: "Jetson", owner: ffcHost}, {name: "Flex", owner: tailBoard}]);
+    S.edit(cam.p, {op: "set_connector", on: [cam.id("Jetson"), faceOf(ffcHost, "J1").id], kind: "ffc", entry: "right", contacts: "board"}, cam.children());
+    S.edit(cam.p, {op: "connect_cable", name: "Tail", cable: {kind: "ffc", ends: [{face: "front", along: 0}, {face: rightFace, along: 50}]},
+      plugs: [{on: [cam.id("Jetson"), faceOf(ffcHost, "J1").id]}, {on: [cam.id("Flex"), faceOf(tailBoard, "Tail").id]}]}, cam.children());
+    const repRight = cam.report();
+    assert.deepEqual(repRight.findings.filter(f => f.kind !== "child-unreleased"), [], label + " right orientation: 0 errors, auto-detected ways/pitch/edge/copper side");
+    assert.equal(repRight.cables[0].judged.state, "right");
+    // Flip the finger tail face -> reversed wiring caught as cable-wiring Error!
+    const cabId = [...S.read(cam.p).cables.keys()][0], cabRow = S.read(cam.p).cables.get(cabId);
+    S.edit(cam.p, {op: "set_cable", id: cabId, values: {ends: [cabRow.ends[0], {...cabRow.ends[1], face: rightFace === "front" ? "back" : "front"}]}});
+    assert.ok(cam.report().findings.some(f => f.kind === "cable-wiring" && f.severity === "Error"), label + " flipped tail caught as cable-wiring Error");
+  }
 }
 
 console.log("assembly-generic: ok");

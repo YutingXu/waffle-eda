@@ -830,8 +830,18 @@ globalThis.WaffleCommandsHeadless = (() => {
       const old = a.interface == null ? own.find(f => f.name === a.name) : own.find(f => f.id === a.interface) || own.find(f => f.name === a.interface) ||
         fail("interface: " + doc.name + " has no interface " + JSON.stringify(a.interface) + (own.length ? ". It has " + own.map(f => f.name).join(", ") : "") + ".");
       S.edit(p, {op: "publish", id: old?.id, name: a.name, pcb: doc.id, contacts: S.named(p, doc.id, a.contacts, old?.contacts)});
-      const {id, name, contacts} = [...S.read(p).interfaces.values()].find(f => f.name === a.name && f.pcb === doc.id && f.project === undefined);
-      return {document_id: doc.id, interface: id, name, contacts};
+      const saved = [...S.read(p).interfaces.values()].find(f => f.name === a.name && f.pcb === doc.id && f.project === undefined);
+      if (a.connector) {
+        const ref = a.connector.object, key = ref.trim().toUpperCase(), parts = doc.items.filter(i => i.kind === "part");
+        const hits = parts.filter(i => i.id === ref);
+        const match = hits.length ? hits : parts.filter(i => (i.ref || "").trim().toUpperCase() === key);
+        if (!match.length) fail("connector.object: There is no component " + JSON.stringify(ref) + " on this board.");
+        if (match.length > 1) fail("connector.object: Several components are called " + JSON.stringify(ref) + ". Give the ID of one.");
+        const {contact_side: contacts, kind, entry, first, opens, at, play, source} = a.connector;
+        S.edit(p, {op: "set_connector", pcb: doc.id, interface: saved?.id, part: match[0].id, ...Object.fromEntries(Object.entries({kind, entry, contacts, first, opens, at, play, source}).filter(([, v]) => v !== undefined))});
+      }
+      const {id, name, contacts, connectors} = [...S.read(p).interfaces.values()].find(f => f.id === saved?.id);
+      return {document_id: doc.id, interface: id, name, contacts, ...(connectors?.length && {connectors})};
     }},
     related_components: {run(p, a) { return need("WaffleRelated", "packages/library/related-parts.js").headless(p, a, docOf); }},
     board_rule_sets: {run(p, a) {

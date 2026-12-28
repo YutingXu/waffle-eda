@@ -132,7 +132,7 @@ globalThis.WaffleAssemblyTree = (() => {
       for (const row of rows.instances.values()) if (!this.w.full) this.place(row);
       for (const row of rows.mates.values()) this.mate(row);
       for (const row of rows.runs.values()) this.run(row);
-      for (const row of rows.parts.values()) { const r = this.now(row); if (r) out.parts.set(this.id(row.id), {...r, id: this.id(row.id), name: this.label(row)}); }
+      for (const row of rows.parts.values()) { const r = this.now(row); if (r) out.parts.set(this.id(row.id), {...r, id: this.id(row.id), name: this.label(row), up: this.path || null, ...(r.on && {on: this.id(r.on)}), ...(r.pose && {pose: this.pose(r.pose, row.id)})}); }
       if (!at.length) for (const face of rows.interfaces.values()) if (face.on) { const end = this.end(face.on); if (!end.left) for (const c of face.contacts) out.published.add(end.on[0] + " " + end.to(c.of)); }
       return this;
     }
@@ -320,7 +320,7 @@ globalThis.WaffleAssemblyTree = (() => {
     const sourceText = id => { const s = rows.sources.get(id); return !s ? "a revision that is gone" : s.revision === "working" ? "Working design" : "Rev " + s.revision.letter; };
     const variantText = (r, id) => { if (id === null) return "Base design"; const s = rows.sources.get(r.source), child = s && children.get(keyOf(s)); try { return A.variants.find(designAt(children, child, s.revision), {id}).name; } catch { /* silent: probe. The report says why. */ return "a variant that cannot be read"; } };
     const say = (r, c) => [c.installed === false ? "Not installed" : c.installed === true && "Installed", c.source !== undefined && sourceText(c.source), c.variant !== undefined && variantText({...r, ...c}, c.variant), c.empty !== undefined && (c.empty.length ? "Empty: " + c.empty.join(", ") : "No empty slots"), c.cable !== undefined && (rows.cables.get(c.cable)?.name ?? "a cable that is gone"),
-      c.harness !== undefined && c.harness.name, c.part !== undefined && bom(c.part), c.quantity !== undefined && "× " + c.quantity, c.want !== undefined && "Own accepted wiring"].filter(Boolean).join(", ");
+      c.harness !== undefined && c.harness.name, c.part !== undefined && bom(c.part), c.quantity !== undefined && "× " + c.quantity, c.thickness !== undefined && c.thickness + " mm", c.want !== undefined && "Own accepted wiring"].filter(Boolean).join(", ");
     const base = r => r.installed === false ? "Not installed" : {instance: () => say(r, {source: r.source, ...(r.variant !== null && {variant: r.variant})}), run: () => say(r, {cable: r.cable}), mate: () => r.harness?.name ?? "Direct", part: () => say(r, {part: r.part, ...(r.quantity > 1 && {quantity: r.quantity})})}[r.type]();
     const list = [rows.instances, rows.mates, rows.runs, rows.parts].flatMap(m => [...m.values()]).map(r => ({id: r.id, name: r.name, type: r.type, base: base(r), cells: Object.fromEntries(variants.filter(v => Object.hasOwn(r.choices ?? {}, v.id)).map(v => [v.id, say(r, r.choices[v.id])]))}));
     return {variants, rows: list.filter(r => all || Object.keys(r.cells).length), total: list.length};

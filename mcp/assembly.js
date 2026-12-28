@@ -130,7 +130,7 @@ globalThis.WaffleAssemblyHeadless = (() => {
   const wanted = ({key, project, revision, also}, work) => ({key, path: project.path, ...(also && {also}), revisions: revision === "working" ? [] : [revision.id], working: revision === "working", newest: work});
   const hasNested = v => typeof v === "string" ? /^[0-9a-f-]{36}\//.test(v) : v && typeof v === "object" && Object.values(v).some(hasNested);
   const needsTree = e => ["add_board", "connect", "copy_pairing", "seat", "connect_cable", "set_connector", "accept_wiring", "publish"].includes(e.op)
-    || e.op === "place" && Boolean(e.pose?.on || e.pose?.datum) || hasNested(e);
+    || ["place", "add_part", "set", "choose"].includes(e.op) && Boolean(e.pose?.on || e.pose?.datum) || hasNested(e);
   function usedKeys(p) {
     const out = new Set();
     for (const v of [null, ...G.Waffle.variants.list(p).map(x => x.id)]) {
@@ -249,12 +249,13 @@ globalThis.WaffleAssemblyHeadless = (() => {
     const out = extraNeeds(asked.extra, asked.paths, new Map(T.needs(ctx.project(), children, {work: asked.work}).map(row => [row.key, row])));
     return {sources: [...out.values()].map(row => wanted(row, asked.work)), ...(asked.track && !out.size && {used: usedKeys(ctx.project())})};
   }
-  // The clearance of the boards that have a position (top-level or inside nested modules).
+  // The clearance of the boards (or loose parts) that have a position (top-level or inside nested modules).
   const placed = p => {
-    if ([...S.read(p).instances.values()].some(i => i.pose)) return true;
+    const r0 = S.read(p);
+    if ([...r0.instances.values()].some(i => i.pose) || [...r0.parts.values()].some(x => x.pose)) return true;
     for (const v of [null, ...G.Waffle.variants.list(p).map(x => x.id)]) {
       const {model} = T.flat(p, children, {variant: v, all: true});
-      if ([...model.instances.values()].some(i => i.pose) || [...model.modules.values()].some(m => m.pose)) return true;
+      if ([...model.instances.values()].some(i => i.pose) || [...model.modules.values()].some(m => m.pose) || [...model.parts.values()].some(x => x.pose)) return true;
     }
     return false;
   };
@@ -353,10 +354,10 @@ globalThis.WaffleAssemblyHeadless = (() => {
     const used = uses === undefined ? null : new Set([...model.sources.values()].filter(s => [s.id, s.project.id].includes(uses) || s.name.toLowerCase() === uses.trim().toLowerCase()).map(s => s.id));
     if (used && !used.size) fail("uses: No board source has the ID, project ID or name " + quote(uses) + ". " + LISTED);
     const rows = [...model.instances.values(), ...[...model.modules].map(([id, m]) => ({...m, ...model.places.get(id), id}))].filter(i => !used || used.has(i.source)).sort(byName);
-    if (section === "instances") return rows.map(({id, name, source: from, variant, pose}) => {
+    if (section === "instances") return rows.map(({id, name, source: from, variant, pose, empty}) => {
       const s = model.sources.get(from), chosen = at.get(id), m = model.modules.get(id);
-      return {instance: id, name, source: from, source_name: s?.name ?? null, project: s?.project.id ?? null, pcb: s?.pcb ?? null, ...(({letter, status, newer, reason}) => ({letter, status, newer, reason}))(state.get(from) || {}),
-        variant: variant?.id ?? variant, variant_name: (chosen ?? m)?.variant?.name ?? null, read: !!(chosen ?? m), placed: !!pose, ...(id.includes("/") && {decided_in: model.places.get(id).by.name})};
+      return {instance: id, name, source: from, source_name: s?.name ?? null, project: s?.project.id ?? null, pcb: s?.pcb ?? null, ...(s?.supply && {supply: s.supply}), ...(({letter, status, newer, reason}) => ({letter, status, newer, reason}))(state.get(from) || {}),
+        variant: variant?.id ?? variant, variant_name: (chosen ?? m)?.variant?.name ?? null, ...(empty?.length && {empty}), read: !!(chosen ?? m), placed: !!pose, ...(id.includes("/") && {decided_in: model.places.get(id).by.name})};
     });
     if (section === "interfaces") {
       const seen = new Set();
@@ -370,8 +371,8 @@ globalThis.WaffleAssemblyHeadless = (() => {
   // the user to confirm. It is used nowhere.
   const cables = (p, model, report, nameOf) => report.cables.map(({run, cable: id, wiring, judged, plugs}) => {
     const row = model.cables.get(id), {kind, ways, pitch, supply} = row;
-    return {name: model.runs.get(run).name, run, cable: {id, name: row.name, kind, ways, pitch, supply}, wiring, judged, ends: plugs.map((plug, k) => {
-      const {along, face, stripe, clamp} = row.ends.find(e => e.id === plug.end), asks = ["entry", "contacts", "first", "changed", "differ"].includes(plug.state);
+    return {name: model.runs.get(run).name, run, cable: {id, name: row.name, kind, ...(ways !== undefined && {ways}), ...(row.wires && {wires: row.wires.length}), ...(pitch !== undefined && {pitch}), supply}, wiring, judged, ends: plugs.map((plug, k) => {
+      const {along, face, stripe, clamp} = row.ends.find(e => e.id === plug.end), asks = kind !== "table" && ["entry", "contacts", "first", "changed", "differ"].includes(plug.state);
       return {number: k + 1, ...plug, along, face, stripe, clamp, ...(plug.instance && {board: nameOf(plug.instance)}), ...(asks && {proposal: S.connector(p, children, [plug.instance, plug.interface], kind)})};
     })};
   });
@@ -440,7 +441,7 @@ globalThis.WaffleAssemblyHeadless = (() => {
         ...(fitMatch.waived ? {waived: fitMatch.waived} : {}),
         ...(fit.diagnostics?.length ? {diagnostics: fit.diagnostics} : {}), ...(fit.notes?.length ? {notes: fit.notes} : {})});
       head.examined.not_checked = [...new Set(fit.notChecked || [])];
-      Object.assign(design, {connections: fit.mates.map(m => ({connection: names.get(m.mate), ...m})), cables: fit.cables, simplified: fit.simplified.slice(0, 100), simplified_total: fit.simplified.length});
+      Object.assign(design, {connections: fit.mates.map(m => ({connection: names.get(m.mate), ...m})), ...(fit.harnesses?.length && {harnesses: fit.harnesses}), ...(fit.parts?.length && {parts: fit.parts.map(({part, name}) => ({part, name}))}), cables: fit.cables, simplified: fit.simplified.slice(0, 100), simplified_total: fit.simplified.length});
     } else if (LISTS.includes(section)) { const made = listed(p, section, variant, a, view); ({items} = made); Object.assign(design, made.head); }
     else if (section !== "findings") items = table(p, variant, r, section, a.uses, view);
     const shown = ctx.page(items, a);
@@ -452,6 +453,32 @@ globalThis.WaffleAssemblyHeadless = (() => {
   // ------------------------------------------------------------------ edits
   const inOrder = row => G.WaffleAssemblyCable.inOrder(row.ends);
   const endRow = (row, ref, arg) => inOrder(row).find((e, k) => e.id === ref || String(k + 1) === String(ref)) || fail(arg + ": " + row.name + " has no end " + quote(ref) + ". Give a number from 1 to " + row.ends.length + ", or an ID.");
+  const partPose = (p, pose, at) => {
+    if (pose === undefined || pose === null) return pose;
+    if (pose.datum) fail(at + ".pose.datum: A loose part has no contact of its own. Leave datum out.");
+    const on = pose.on && contactOf(p, pose.on, at + ".pose.on");
+    return {datum: null, on: on || null, at: pose.at || [0, 0, 0], turn: pose.turn || [0, 0, 0]};
+  };
+  const partOn = (model, ref, at) => {
+    if (ref === undefined || ref === null) return ref;
+    if (typeof ref !== "string") fail(at + ".on: Name a connection by its ID or name.");
+    return mate(model, ref, at + ".on").id;
+  };
+  function resolveTableWires(ends, wires, at) {
+    if (!Array.isArray(wires)) return wires;
+    const byId = new Set(ends.map(e => e.id));
+    return wires.map((w, wi) => Object.fromEntries(Object.entries(w).map(([k, v]) => {
+      if (byId.has(k)) return [k, v];
+      const idx = Number(k) - 1;
+      if (Number.isInteger(idx) && idx >= 0 && idx < ends.length) return [ends[idx].id, v];
+      fail(at + ".wires[" + wi + "]: There is no cable end " + quote(k) + ". Give a 1-based end number or end ID.");
+    })));
+  }
+  function normalizeNewCable(c, plugs, at) {
+    if (c.kind !== "table") return c;
+    const ends = (c.ends ?? (plugs || []).map(() => ({}))).map(e => ({...e, id: e.id ?? G.WaffleUUID.next()}));
+    return {...c, ends, ...(c.wires !== undefined && {wires: resolveTableWires(ends, c.wires, at)})};
+  }
   // Each turns the names of one edit into IDs and hands it to WaffleAssembly.edit, which checks and applies it.
   const EDITS = {
     add_board(p, {name, project, board, revision, variant, supply, bought, empty}, at) {
@@ -463,9 +490,11 @@ globalThis.WaffleAssemblyHeadless = (() => {
       const {id: pcb} = product ? {id: null} : board === undefined ? boards[0] : one(boards, board, at + ".board", "board", have);
       return S.edit(p, {op: "add_board", name, project: {id: owner.id, name: owner.name, path: project}, pcb, revision: pin, variant: variantOf(design, variant, at + ".variant"), ...(supply !== undefined && {supply}), ...(bought !== undefined && {bought}), ...(empty !== undefined && {empty})}, children);
     },
-    set(p, {id, name, variant, path, supply, bought, empty, partIsBoard}, at) {
-      const model = S.read(p), row = (variant !== undefined || empty !== undefined ? instance : path !== undefined || supply !== undefined || bought !== undefined ? source : partIsBoard !== undefined ? mate : anyRow)(model, id, at + ".id");
-      const values = {...(name !== undefined && {name}), ...(supply !== undefined && {supply}), ...(bought !== undefined && {bought}), ...(empty !== undefined && {empty}), ...(partIsBoard !== undefined && {partIsBoard})};
+    set(p, {id, name, variant, path, supply, bought, empty, partIsBoard, on, pose, thickness, size, body}, at) {
+      const model = S.read(p), partOnly = on !== undefined || pose !== undefined || thickness !== undefined || size !== undefined || body !== undefined;
+      const row = (variant !== undefined || empty !== undefined ? instance : path !== undefined || supply !== undefined || bought !== undefined ? source : partIsBoard !== undefined ? mate : partOnly ? (m, r, a) => one(m.parts.values(), r, a, "loose part", LISTED) : anyRow)(model, id, at + ".id");
+      const values = {...(name !== undefined && {name}), ...(supply !== undefined && {supply}), ...(bought !== undefined && {bought}), ...(empty !== undefined && {empty}), ...(partIsBoard !== undefined && {partIsBoard}),
+        ...(on !== undefined && {on: partOn(model, on, at)}), ...(pose !== undefined && {pose: partPose(p, pose, at)}), ...(thickness !== undefined && {thickness}), ...(size !== undefined && {size}), ...(body !== undefined && {body})};
       if (variant !== undefined) {
         if (path !== undefined) fail(at + ".path: Only a board source has a path, and " + quote(id) + " is an installed board, which has the variant. Use two edits.");
         values.variant = variant && installedVariant(model, row, model.sources.get(row.source), variant, at);
@@ -473,7 +502,10 @@ globalThis.WaffleAssemblyHeadless = (() => {
       if (path !== undefined) values.project = {...row.project, path};
       return S.edit(p, {op: "set", id: row.id, values});
     },
-    add_part: (p, args) => S.edit(p, {op: "add_part", ...args}),
+    add_part(p, {on, pose, ...args}, at) {
+      const model = S.read(p);
+      return S.edit(p, {op: "add_part", ...args, ...(on !== undefined && on !== null && {on: partOn(model, on, at)}), ...(pose !== undefined && pose !== null && {pose: partPose(p, pose, at)})});
+    },
     // What one variant of the product has for a row. Nothing given: as in the base design again.
     choose(p, {id, in: which, clear, ...set}, at) {
       if (which === undefined) fail(at + ".in: Name the variant in which this counts, or null for the base design.");
@@ -484,6 +516,8 @@ globalThis.WaffleAssemblyHeadless = (() => {
       if (set.revision !== undefined) values.revision = own ? revisionOf(loadedOf(own, at + ".revision"), set.revision, at + ".revision") : set.revision;
       if (set.variant !== undefined && own) values.variant = installedVariant(model, row, own, set.variant, at, values.revision ?? own.revision);
       if (set.cable !== undefined) values.cable = cable(model, set.cable, at + ".cable").id;
+      if (set.on !== undefined) values.on = partOn(model, set.on, at);
+      if (set.pose !== undefined) values.pose = partPose(p, set.pose, at);
       return S.edit(p, {op: "choose", id: row.id, variant: target, ...(Object.keys(values).length && {values}), ...(clear && {clear: clear.map(k => k === "revision" ? "source" : k)})}, children);
     },
     remove: (p, {id}, at) => S.edit(p, {op: "remove", id: anyRow(S.read(p), id, at + ".id").id}),
@@ -513,19 +547,21 @@ globalThis.WaffleAssemblyHeadless = (() => {
     connect_cable(p, {id, name, like, cable: which, plugs}, at) {
       const model = S.read(p), known = ref => ref === undefined ? undefined : installed(model, ref, at + (ref === id ? ".id" : ".like")), old = known(id), copy = known(like), made = which && typeof which === "object";
       const row = made ? null : which === undefined ? model.cables.get((old || copy)?.cable) : cable(model, which, at + ".cable");
-      return S.edit(p, {op: "connect_cable", ...(old && {id: old.id}), ...(copy && {like: copy.id}), ...(name !== undefined && {name}), ...(which !== undefined && {cable: made ? which : row.id}),
+      return S.edit(p, {op: "connect_cable", ...(old && {id: old.id}), ...(copy && {like: copy.id}), ...(name !== undefined && {name}), ...(which !== undefined && {cable: made ? normalizeNewCable(which, plugs, at + ".cable") : row.id}),
         ...(plugs && {plugs: plugs.map(({on, end, ...plug}, k) => (made && end !== undefined ? fail(at + ".plugs[" + k + "].end: The plugs of a new cable go in the order of its ends. Leave end out.") : {...plug, on: endOf(p, on, at + ".plugs[" + k + "].on").ids, ...(end !== undefined && row && {id: endRow(row, end, at + ".plugs[" + k + "].end").id})}))})}, children);
     },
     set_cable(p, {id, cable: values}, at) {
       const row = cable(S.read(p), id, at + ".id"), ends = inOrder(row);
-      return S.edit(p, {op: "set_cable", id: row.id, values: {...values, ...(values.ends && {ends: values.ends.map(({id, ...end}, k) => ({...end, id: id ?? ends[k]?.id}))})}}, children);
+      const nextEnds = values.ends ? values.ends.map(({id, ...end}, k) => ({...end, id: id ?? ends[k]?.id ?? G.WaffleUUID.next()})) : ends;
+      return S.edit(p, {op: "set_cable", id: row.id, values: {...values, ...(values.ends && {ends: nextEnds}), ...(values.wires && {wires: resolveTableWires(nextEnds, values.wires, at + ".cable")})}}, children);
     },
     set_connector: (p, {connector, contact_side: contacts, kind, entry, first, opens, at: jointAt, play, source}, at) => S.edit(p, {op: "set_connector", on: endOf(p, connector, at + ".connector").ids, ...Object.fromEntries(Object.entries({kind, entry, contacts, first, opens, at: jointAt, play, source}).filter(([, v]) => v !== undefined))}, children),
     accept_wiring: (p, {id, wiring, in: which}, at) => S.edit(p, {op: "accept_wiring", run: installed(S.read(p), id, at + ".id").id, wiring, variant: ownVariant(p, which, at + ".in")}, children),
     // on: a connector of something installed here, for the products that contain this one. Else the contacts of a board released without them.
     publish(p, {id, name, interface: which, contacts, on}, at) {
       const model = S.read(p);
-      if (on) {
+      if (on !== undefined) {
+        if (!Array.isArray(on)) fail(at + ".on: Give [installed board, interface].");
         const {ids, row} = endOf(p, on, at + ".on"), own = [...model.interfaces.values()].filter(f => f.on), old = which === undefined ? own.find(f => f.name === name) : one(own, which, at + ".interface", "interface that this product publishes", "It publishes " + (own.map(f => f.name).join(", ") || "none") + ".");
         return S.edit(p, {op: "publish", id: old?.id, name, on: ids, ...(contacts && {contacts: contacts.map((c, k) => ({name: c.name, of: contact(row, c.of ?? c.name, at + ".contacts[" + k + "]").id}))})}, children);
       }

@@ -41,7 +41,7 @@ globalThis.WaffleAssemblyRows = (() => {
     mate: {...own, from: 1, to: 1, pins: [{from: 1, to: 1, via: 1}], partIsBoard: 1, harness, ...chosen({harness})},
     cable: {...own, kind: 1, ways: 1, pitch: 1, ends: [{id: 1, along: 1, face: 1, stripe: 1, clamp: 1, part: stock}], wires: [{"*": 1}], supply: 1, ribbon: {...stock, thickness: 1, radius: 1}, bought: stock, tolerance: 1, note: 1},
     run: {...own, cable: 1, plugs: [{id: 1, on: 1, turned: 1, behind: 1, contacts: 1}], want, ...chosen({cable: 1, want})},
-    part: {...own, quantity: 1, part: bought, on: 1, pose: poseShape, thickness: 1, body: bodyShape, ...chosen({quantity: 1, part: bought, on: 1, pose: poseShape, thickness: 1, body: bodyShape})},
+    part: {...own, quantity: 1, part: bought, on: 1, pose: poseShape, thickness: 1, size: 1, body: bodyShape, ...chosen({quantity: 1, part: bought, on: 1, pose: poseShape, thickness: 1, size: 1, body: bodyShape})},
     clearance: {...own, gap: 1, severity: 1},
     interface: {format: 1, name: 1, info: 1, pcb: 1, project: 1, contacts: [{id: 1, name: 1, role: 1, required: 1, ownerId: 1, terminal: 1, land: 1}],
       connectors: [{part: 1, kind: 1, states: 1, seen: {footprint: 1, mpn: 1, pads: 1}, source: 1}]},
@@ -125,6 +125,7 @@ globalThis.WaffleAssemblyRows = (() => {
       if (r.on !== undefined && !UUID.test(r.on)) return "does not name its connection";
       if (r.pose !== undefined && !pose(r.pose)) return "has a damaged position";
       if (r.thickness !== undefined && !pos(r.thickness)) return "has a damaged thickness";
+      if (r.size !== undefined && !(Array.isArray(r.size) && r.size.length === 3 && r.size.every(pos))) return "has a damaged size";
       return r.body !== undefined ? bodyCheck(r.body) : null;
     },
     clearance: r => !text(r.name) ? "has no name" :
