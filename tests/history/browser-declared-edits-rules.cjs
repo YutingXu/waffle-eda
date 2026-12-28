@@ -147,7 +147,7 @@ async function ruleRecords(browser) {
     const cell = page.locator('.cm-tool tr[data-key="A1"] td.editable[data-c="widthMax"]');
     await cell.waitFor();
     await step(page, "constraints: set a cell", async () => {
-      await cell.evaluate(td => td.dispatchEvent(new MouseEvent("dblclick", {bubbles: true})));
+      await cell.dblclick();
       const field = page.locator(".cm-tool input[data-grid-editing]"), size = page.viewportSize();
       await field.fill("0.5");
       // The rows follow the height of the sheet; the one being typed in stays, with the keyboard.

@@ -55,6 +55,12 @@ globalThis.WaffleWindowedTable = (() => {
       frame = raf(() => {frame = 0; draw();});
     }
     scroller.addEventListener("scroll", schedule);
+    // A click that repaints the rows takes the clicked cell away, and the browser sends no dblclick for a cell that
+    // is gone: the cell now in its place gets it.
+    tbody.addEventListener("click", e => {
+      const td = e.detail === 2 && e.target.closest("td"), r = td && td.parentNode.dataset.r, c = td && td.cellIndex;
+      if (r) setTimeout(() => {if (!td.isConnected) tbody.querySelector(`tr[data-r="${r}"]`)?.cells[c]?.dispatchEvent(new MouseEvent("dblclick", e));});
+    });
     const observer = globalThis.ResizeObserver ? new ResizeObserver(() => {
       if ((scroller.clientHeight || 400) !== view) schedule();
     }) : null;
