@@ -1045,7 +1045,9 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 :is(.ui-tool-surface):is([data-dock-tabbed=true],[data-dock-host=window]) > :is(.ui-tool-head) > :is(.ui-tool-head-actions:not([hidden])) {margin-inline-start:auto}
 :is(.ui-tool-surface):is([data-dock-tabbed=true],[data-dock-host=window]) > :is(.ui-tool-head) > :is(.ui-tool-head-actions:not([hidden])) + :is(.ui-tool-controls) {margin-inline-start:0}
 /* Responsive container query breakpoints driven by actual panel width (not viewport width). */
-:is(.ui-tool-surface).ui-split-dialog > :is(.ui-tool-content) {padding:0;display:flex;flex-direction:column;overflow:hidden}
+/* A tool in the banded frame: its bands stay and the part under them scrolls. A dock too short for that part's floor scrolls
+   the whole tool instead. */
+:is(.ui-tool-surface).ui-split-dialog > :is(.ui-tool-content) {padding:0;display:flex;flex-direction:column;overflow:auto}
 @container ui-tool (max-width:599px) {
   :is(.ui-tool-surface) > :is(.ui-tool-head) {padding-inline:var(--s-8);gap:var(--s-4)}
   :is(.ui-tool-surface) > :is(.ui-tool-content) {padding:var(--s-8)}
