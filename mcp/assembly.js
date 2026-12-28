@@ -28,7 +28,7 @@ globalThis.WaffleAssemblyHeadless = (() => {
     asked = null;
     lids = new Map();
     readyForCall = false;
-    for (const [doc, prev] of attachedEnclosures) doc.mcad = prev;
+    for (const [doc, prev] of attachedEnclosures) { doc.mcad = prev; G.WaffleMCADStep?.attach?.(doc, null); }
     attachedEnclosures = [];
     if ([...children.keys()].some(k => !cachedKeys.has(k))) {
       const next = T.beside(children, []);
@@ -260,11 +260,11 @@ globalThis.WaffleAssemblyHeadless = (() => {
     return false;
   };
   const clearance = (p, more) => G.WaffleAssemblyFit.clearance(p, children, {variant: null, ...more});
-  // A board is measured when it has a position; a release asks for both what its checks measure and what its files hold.
-  function models({release, variant, ...a}, ctx) {
+  // A board is measured when it has a position; a release or STEP export asks for the model texts its files hold.
+  function models({release, use, variant, ...a}, ctx) {
     if (release) a.build = buildOf(ctx.project(), a.build);
     const {models: list, enclosures, docs} = G.WaffleAssemblyJobs.wantedModels(ctx.project(), children, {
-      use: release ? "release" : "shape",
+      use: use || (release ? "release" : "shape"),
       ...(!release && {variant: ownVariant(ctx.project(), variant)}),
       ...a
     });
@@ -638,7 +638,17 @@ globalThis.WaffleAssemblyHeadless = (() => {
     assembly_report: report, assembly_edit: edit, assembly_plan: plan, assembly_release: release, assembly_record: record,
     assembly_step: (a, ctx) => {
       const p = ctx.project(), variant = ownVariant(p, a.variant);
-      return G.WaffleAssemblyStep.export(p, children, {variant, ...a});
+      const {matrices} = G.WaffleAssemblyFit.poses(p, children, {variant});
+      const extra = (a.cables !== false || a.parts !== false)
+        ? G.WaffleAssemblyFit.cableBodies(p, children, {variant}).filter(g => g.parts?.length && (g.run ? a.cables !== false : a.parts !== false))
+        : [];
+      const vName = variant ? (G.Waffle.variants.list(p).find(v => v.id === variant)?.name ?? null) : null;
+      if (!matrices.size && !extra.length) {
+        return [{written: false, name: null, variant: vName, stats: {placedBoards: 0, uniqueBoards: 0, cables: 0, looseParts: 0, entities: 0, faces: 0, instances: 0, bytes: 0},
+          notes: ["No boards in this product have a position. Place at least one board before exporting STEP."]}, ""];
+      }
+      const out = G.WaffleAssemblyStep.export(p, children, {deterministic: true, ...a, variant});
+      return [{written: true, name: out.name, variant: vName, stats: out.stats, notes: out.notes}, out.data];
     }
   };
   // Per-call transient state and STEP models are cleared once the call finishes; cached decoded children stay.

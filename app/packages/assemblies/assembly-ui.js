@@ -111,14 +111,25 @@ globalThis.WaffleAssemblyUI = (() => {
 
   function makeLoader(ctx) {
     const {host, reader, state, life, put} = ctx;
-    let loadedSources = null, refreshSeq = 0;
+    let loadedSources = null, refreshSeq = 0, modelGen = 0;
     const inflight = new Map(), fetchSeq = new Map();
+
+    const drop = names => {
+      for (const name of names) {
+        fetchSeq.set(name, (fetchSeq.get(name) || 0) + 1);
+        inflight.delete(name);
+      }
+    };
+    const invalidate = () => {
+      modelGen++;
+      drop(new Set([...fetchSeq.keys(), ...inflight.keys()]));
+    };
 
     const requestKeyOf = name => {
       const vid = state.variant?.id ?? null;
-      if (name === "quantities" || name === "jobs") return JSON.stringify([name, activeBuild(state.build)]);
-      if (name === "fit" || name === "poses") return JSON.stringify([name, vid, state.gap, state.gapSeverity]);
-      return name;
+      if (name === "quantities" || name === "jobs") return JSON.stringify([name, modelGen, activeBuild(state.build)]);
+      if (name === "fit" || name === "poses") return JSON.stringify([name, modelGen, vid, state.gap, state.gapSeverity]);
+      return JSON.stringify([name, modelGen, vid]);
     };
 
     async function publishLive(report, fit) {
@@ -152,6 +163,7 @@ globalThis.WaffleAssemblyUI = (() => {
     async function refresh({compare = false, forceLoad = true, quiet = false} = {}) {
       const seq = ++refreshSeq, p = host.project(), model = S.read(p), srcKey = sourcesStamp(model);
       const needsLoad = forceLoad || loadedSources !== srcKey;
+      if (needsLoad) invalidate();
       put({model, variant: activeOf(host), productVariants: variantsOf(host), error: null,
         ...(needsLoad ? {reading: {done: 0, total: Math.max(1, model.sources.size), name: ""}} : {})});
       if (!model.sources.size && !model.instances.size && !model.parts.size) {
@@ -224,7 +236,7 @@ globalThis.WaffleAssemblyUI = (() => {
       return task;
     }
 
-    return {refresh, fetch, sourcesMatch: model => loadedSources === sourcesStamp(model), resetLoaded: () => { loadedSources = null; }};
+    return {refresh, fetch, invalidate, drop, sourcesMatch: model => loadedSources === sourcesStamp(model), resetLoaded: () => { loadedSources = null; }};
   }
 
   function create(host) {
@@ -254,6 +266,7 @@ globalThis.WaffleAssemblyUI = (() => {
       const p = host.project(), nextKey = modelStamp(p), nextFindings = findingsOf(host);
       if (nextKey === lastModelKey) { put({findings: nextFindings}); return; }
       lastModelKey = nextKey;
+      loader.invalidate();
       const nextModel = S.read(p), nextVs = variantsOf(host), clr = Rows.clearance(p), nextVariant = activeOf(host);
       const variantChanged = (nextVariant?.id ?? null) !== (state.variant?.id ?? null);
       const nextView = !nextVs.length && state.view === "variants" ? "overview" : state.view;
@@ -279,6 +292,8 @@ globalThis.WaffleAssemblyUI = (() => {
       set({view = state.view, filter = state.filter, build = state.build, gap = state.gap} = {}) {
         const safeView = view === "variants" && !state.productVariants.length ? "overview" : view;
         const buildChanged = JSON.stringify(build) !== JSON.stringify(state.build), gapChanged = gap !== state.gap;
+        if (buildChanged) loader.drop(["quantities", "jobs"]);
+        if (gapChanged) loader.drop(["fit"]);
         put({view: safeView, filter, build, gap, ...(buildChanged && {quantities: null, jobs: null}), ...(gapChanged && {fit: null})});
         if (safeView === "variants") void loader.fetch("variants");
         if (safeView === "quantities") { void loader.fetch("quantities"); void loader.fetch("jobs"); }

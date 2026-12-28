@@ -205,6 +205,10 @@ function verifyAP214Assembly(text) {
   N.modules(true);
   const d = N.build(), {ids} = d, BUILD = [{variant: ids.europe, quantity: 2}, {variant: ids.us, quantity: 1}];
   const usOut = AS.export(d.product, d.children, {variant: ids.us, deterministic: true});
+  assert.equal(usOut.name, "Instrument (US).step", "export() filename includes active variant name matching FILE_NAME header");
+  assert.ok(usOut.data.includes("FILE_NAME('Instrument (US).step'"), "FILE_NAME matches returned export().name");
+  assert.equal(AS.export(d.product, d.children, {variant: null, deterministic: true}).name, "Instrument.step", "base design omits variant suffix");
+  assert.equal(AS.export(d.product, d.children, {variant: ids.us, fileName: "Custom.step", deterministic: true}).name, "Custom.step", "explicit fileName respected");
   assert.ok(usOut.stats.placedBoards >= 10 && usOut.stats.uniqueBoards < usOut.stats.placedBoards, "nested product deduplicates repeated boards (" + usOut.stats.uniqueBoards + " unique for " + usOut.stats.placedBoards + " placed)");
   const graph = verifyAP214Assembly(usOut.data);
   assert.ok(graph.nauos.some(n => n.name.includes("Module 1") && n.name.includes("Carrier")), "preserves nested board names");
@@ -232,6 +236,80 @@ function verifyAP214Assembly(text) {
   // Zero posed boards throws a clear message.
   const empty = A.project("Empty");
   assert.throws(() => AS.step(empty, new Map()), /No boards in this product have a position/);
+}
+
+// ------------------------------------------------------------------ 5. Format-2 attached child enclosures (no inline .text) & release STEP models on bought/none/enclosed boards
+{
+  for (const name of ["zipjs-deflate", "format-2-models"]) require(appFile(name + ".js"));
+  const F2 = globalThis.WaffleFormat2, F2M = globalThis.WaffleFormat2Model, FM = globalThis.WaffleFormat2Models, MS = globalThis.WaffleMCADStep, PM = globalThis.WafflePartModels;
+  const solidStep = (w, d, h) => {
+    const doc = {id: "b", kind: "pcb", name: "S", grid: 1, outline: [[0, 0], [1, 0], [1, 1]], items: [], notes: []};
+    const m = STEP.model({name: "S", documents: [doc], library: []}, "b", {components: false});
+    const r = [[0, 0], [w, 0], [w, d], [0, d]], loop = r.map((p, i) => ({a: p, b: r[(i + 1) % 4]}));
+    Object.assign(m, {parts: [], layers: []});
+    m.board.bodies = [{name: "Solid0", prism: {loops: [loop], z0: 0, z1: h}}];
+    return STEP.step(m, {deterministic: true});
+  };
+  // 5a. Format-2 digest-only enclosure attached via WaffleMCADStep.attach (working board, doc.mcad.enclosure.text stays undefined!)
+  const encStep = solidStep(15, 15, 2), encDigest = MS.digest(encStep);
+  const encBoard = D.project("EncCard", []);
+  boardOf(encBoard).outline = [[0, 0], [20, 0], [20, 20], [0, 20]];
+  boardOf(encBoard).mcad = {enclosure: {name: "CaseLid", digest: encDigest, offset: [0, 0, 10], rz: 0}};
+  MS.attach(boardOf(encBoard), MS.enclosure(encStep, boardOf(encBoard).mcad.enclosure));
+  assert.equal(boardOf(encBoard).mcad.enclosure.text, undefined, "saved doc.mcad.enclosure is never mutated with inline text");
+  const encProd = A.project("EncProd");
+  S.edit(encProd, {op: "add_board", name: "Card", project: D.about(encBoard), pcb: boardOf(encBoard).id, revision: "working", variant: null});
+  S.edit(encProd, {op: "place", instance: idOf(encProd, "instance", "Card"), pose: {datum: null, on: null, at: [0, 0, 0], turn: [0, 0, 0]}});
+  const encExp = AS.export(encProd, D.load(encProd, [encBoard]), {deterministic: true});
+  const encTess = SI.tessellate(encExp.data);
+  assert.ok(encTess.stats.solids >= 2 && encTess.bbox[5] > 11.5, "attached Format-2 digest enclosure exports into product STEP (solids=" + encTess.stats.solids + ", maxZ=" + encTess.bbox[5] + ")");
+
+  // 5b. Release STEP models on supply: "bought", supply: "none", and enclosed boards (all excluded from PCB jobsOf!)
+  const mkExtBoard = (name, h) => {
+    const def = D.component(name + "Chip", ["1"]);
+    def.footprint.model3d = {file: name.toLowerCase() + ".step", stepText: solidStep(4, 4, h), offset: [0, 0, 0], rotation: [0, 0, 0]};
+    const proj = D.project(name, [D.placed(def, "U1", 8, 8, {"1": "SIG"})], [def]);
+    boardOf(proj).outline = [[0, 0], [20, 0], [20, 20], [0, 20]];
+    const rev = D.release(proj, "A");
+    const conv = F2M.fromEditor(proj, {encodeModel: FM.encode});
+    const map = new Map(conv.files.map(({path, file}) => [path, F2.serialize(file)]));
+    for (const {path, bytes} of [...conv.models, ...conv.assets]) map.set(path, bytes);
+    const reopened = F2M.projectOfFiles(map, conv.manifestPath);
+    reopened.revisionStore = {};
+    const mf = F2M.manifest(F2M.parse(map.get(conv.manifestPath), {kind: "project"}));
+    for (const ref of mf.revisionPacks) Object.assign(reopened.revisionStore, F2M.revisionPackChunks(map.get(F2M.assetPath(ref)), ref));
+    globalThis.WaffleRevisionStore.checkSnapshots(reopened, reopened.revisionStore, {packsOf: mf.revisionPacksOf});
+    return {proj: reopened, rev, files: map};
+  };
+  const bought = mkExtBoard("BoughtSOM", 14), noneB = mkExtBoard("NoneFixture", 16), inner = mkExtBoard("InnerCard", 18);
+  const subMod = A.project("BoughtSub");
+  S.edit(subMod, {op: "add_board", name: "Inner", project: D.about(inner.proj), pcb: boardOf(inner.proj).id, revision: inner.rev, variant: null});
+  S.edit(subMod, {op: "place", instance: idOf(subMod, "instance", "Inner"), pose: {datum: null, on: null, at: [0, 0, 0], turn: [0, 0, 0]}});
+  const subRev = D.release(subMod, "A");
+  const relProd = A.project("SupplyRelease");
+  S.edit(relProd, {op: "add_board", name: "SOM", project: D.about(bought.proj), pcb: boardOf(bought.proj).id, revision: bought.rev, variant: null, supply: "bought", bought: {comment: "SOM", mpn: "SOM-1", manufacturer: "ACME"}});
+  S.edit(relProd, {op: "add_board", name: "Fixture", project: D.about(noneB.proj), pcb: boardOf(noneB.proj).id, revision: noneB.rev, variant: null, supply: "none"});
+  S.edit(relProd, {op: "add_board", name: "Mod", project: D.about(subMod), pcb: null, revision: subRev, variant: null, supply: "bought", bought: {comment: "SubMod", mpn: "MOD-1", manufacturer: "ACME"}});
+  S.edit(relProd, {op: "place", instance: idOf(relProd, "instance", "SOM"), pose: {datum: null, on: null, at: [0, 0, 0], turn: [0, 0, 0]}});
+  S.edit(relProd, {op: "place", instance: idOf(relProd, "instance", "Fixture"), pose: {datum: null, on: null, at: [40, 0, 0], turn: [0, 0, 0]}});
+  S.edit(relProd, {op: "place", instance: idOf(relProd, "instance", "Mod"), pose: {datum: null, on: null, at: [80, 0, 0], turn: [0, 0, 0]}});
+  const relKids = D.load(relProd, [bought.proj, noneB.proj, subMod, inner.proj]);
+  PM.clear(); PM.forget(relProd);
+  const relModels = X.models(relProd, relKids, {build: 1});
+  assert.equal(relModels.filter(m => m.text).length, 3, "X.models requests text:true for bought, none, and enclosed placed boards: " + JSON.stringify(relModels));
+  const wantedRel = J.wantedModels(relProd, relKids, {use: "release", build: 1});
+  assert.equal(wantedRel.models.filter(m => m.text).length, 3, "wantedModels(use:release) requests text:true for bought, none, and enclosed boards");
+  for (const m of relModels) {
+    const mp = F2M.modelPath({sha256: m.sha256, byteLength: m.byteLength, mediaType: F2M.MEDIA.step});
+    const stored = [bought, noneB, inner].map(s => s.files.get(mp)).find(Boolean);
+    assert.ok(stored, "stored model bytes found for " + mp);
+    PM.keep([{key: m.sha256 + "/" + m.byteLength, bytes: FM.decode(stored, m)}]);
+  }
+  const relOut = X.release(relProd, relKids, {build: 1, date: "2026-12-28T00:00:00Z", overrides: X.gate(relProd, relKids, {build: 1}).filter(r => r.status === "fail").map(r => ({check: r.id, reason: "Test"}))});
+  const stepEntry = relOut.files.find(f => f.name.endsWith(".step"));
+  assert.ok(stepEntry, "release writes whole-product STEP even when all boards are bought/none/enclosed");
+  const relTess = SI.tessellate(new TextDecoder().decode(stepEntry.data));
+  assert.ok(relTess.bbox[5] > 19, "release STEP contains full tall models of bought/none/enclosed boards (maxZ=" + relTess.bbox[5] + ")");
 }
 
 console.log("PASS assembly-step: unique PRODUCT/SDR deduplication, NAUO+IDT, 3D models, folded flex, cables, loose parts, nested release & AP214 read-back");

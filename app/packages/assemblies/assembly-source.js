@@ -10,7 +10,7 @@
 //     projects() -> Promise<[{id, name, path, used}]>       recent projects and those of the product, for Add Board. Opens no dialog
 //     offer({project} | {choose: true}, {revision, signal}) -> {key, project: {id, name, path}} | null
 //     locate(source, {signal}) -> the new path | null       after a click only: it may open the folder chooser
-//     models(product, {use: "shape" | "release", variant?, options?, signal, progress}) -> {models, enclosures}
+//     models(product, {use: "shape" | "step" | "release", variant?, options?, signal, progress}) -> {models, enclosures}
 //     show(source, {document, object}) -> {status}          opens the child's working design and shows the object
 //     close()
 globalThis.WaffleAssemblySource = (() => {

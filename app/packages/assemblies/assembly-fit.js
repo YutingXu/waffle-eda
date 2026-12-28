@@ -1377,7 +1377,14 @@ globalThis.WaffleAssemblyFit = (() => {
   function meshes(product, children, {child, pcb, variant = null, modelMesh} = {}) {
     const {design, doc} = resolveChildBoard(product, children, child, pcb);
     const defs = defsOf(design), fold = foldStateOf(doc, defs), isFolded = !!(fold.ok && fold.folded);
-    const resolveMesh = modelMesh || (assetOrText => typeof assetOrText === "string" ? G.WaffleSTEPImport?.ensure(assetOrText) : G.WafflePartModels?.shape(assetOrText));
+    const resolveMesh = modelMesh || ((assetOrText, text) => {
+      const raw = typeof assetOrText === "string" ? assetOrText
+        : typeof text === "string" ? text
+        : typeof assetOrText?.stepText === "string" ? assetOrText.stepText
+        : typeof assetOrText?.zlib === "string" ? G.WaffleImportFormats?.stepText?.(assetOrText)
+        : null;
+      return typeof raw === "string" ? G.WaffleSTEPImport?.ensure(raw) : G.WafflePartModels?.shape(assetOrText);
+    });
     const model = G.WaffleSTEP.model(design, doc, {holes: true, vias: false, copper: false, silk: false, instead: true, deferBodyModels: true, deferNativeModels: true, fold: 0, variant});
     const meshed = G.WaffleSTEP.mesh(model, {tolerance: C.CHORD, modelMesh: resolveMesh});
     const parts = isFolded ? FF.fold(meshed.parts, {doc, defs, t: 1}) : meshed.parts.map(boardWalls);

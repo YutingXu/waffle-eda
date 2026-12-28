@@ -205,10 +205,11 @@ globalThis.WaffleAssemblyStep = (() => {
     }
     for (const owner of owners.values()) W.closeAssembly(owner);
     for (const l of m.layers) W.place(sub, W.solidProduct(boardName + " " + l.name, l.kind === "copper" ? "Copper" : "Silkscreen", l.prisms, l.color), l.name, l.name);
-    if (opts.enclosures !== false && typeof doc.mcad?.enclosure?.text === "string") {
+    const e = doc.mcad?.enclosure, attached = G.WaffleMCADStep?.current?.(doc), encText = typeof e?.text === "string" ? e.text : attached?.text;
+    if (opts.enclosures !== false && typeof encText === "string") {
       try {
-        const e = doc.mcad.enclosure, data = STEP.readModel(e.text), off = Array.isArray(e.offset) ? e.offset.map(v => +v || 0) : [0, 0, 0], rz = (+e.rz || 0) * D2R;
-        const pl = placement(off, Z, [Math.cos(rz), Math.sin(rz), 0]), eName = e.name || "Enclosure";
+        const data = STEP.readModel(encText), off = Array.isArray(e?.offset) ? e.offset.map(v => +v || 0) : Array.isArray(attached?.offset) ? attached.offset.map(v => +v || 0) : [0, 0, 0];
+        const rz = (+(e?.rz ?? attached?.rz) || 0) * D2R, pl = placement(off, Z, [Math.cos(rz), Math.sin(rz), 0]), eName = e?.name || attached?.name || "Enclosure";
         const copied = W.copy(data, 1);
         copied.forEach((c, i) => W.place(sub, c, eName + (i ? "-" + (i + 1) : ""), eName, pl));
       } catch (err) { notes.push(boardName + ": enclosure could not be exported (" + err.message + ")."); } // silent: probe. Reported in notes.
@@ -269,16 +270,16 @@ globalThis.WaffleAssemblyStep = (() => {
     const file = String(opts.fileName || safeName(prodName) + ".step");
     const frame = "Millimetres, right-handed, Y up, Z up. Z = 0 is the product origin plane.";
     const res = W.finish(file, frame, opts);
+    lastFile = file;
     step.last = {entities: res.entities, faces: res.faces, instances: res.instances, uniqueBoards: boardDefs.size,
       placedBoards: placedPaths.length, cables, looseParts, bytes: res.text.length, ms: Math.round((now() - t0) * 10) / 10, notes};
     return res.text;
   }
 
+  let lastFile = "";
   function exportStep(product, children, opts = {}, tell = null) {
     const data = step(product, children, opts, tell);
-    const prodName = String(opts.name || product.name || "Product");
-    const name = String(opts.fileName || safeName(prodName) + ".step");
-    return {name, data, stats: {...step.last}, notes: step.last.notes};
+    return {name: lastFile, data, stats: {...step.last}, notes: step.last.notes};
   }
 
   return Object.freeze({step, export: exportStep});

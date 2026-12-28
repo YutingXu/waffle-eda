@@ -607,5 +607,29 @@ const through = (matrix, p) => globalThis.WaffleGeometry.affine3D.point(matrix, 
   const cm = F.cableMeshes(tq.p, tq.children);
   assert.ok(cm.parts.some(p => p.kind === "strip" && p.positions instanceof Float32Array && p.indices.length > 0), "cableMeshes tessellates table cable");
   assert.ok(cm.parts.some(p => p.kind === "part" && p.name === "Spacer" && p.positions instanceof Float32Array && p.indices.length > 0), "cableMeshes tessellates W8 loose part");
+
+  // Finding 5: WaffleAssemblyFit.meshes() renders inline Altium bodyModels STEP components (not silently dropped).
+  const altStep = (() => {
+    const sDoc = {id: "s", kind: "pcb", name: "Body", grid: 1, outline: [[0, 0], [1, 0], [1, 1]], items: [], notes: []};
+    const m = globalThis.WaffleSTEP.model({name: "Body", documents: [sDoc], library: []}, "s", {components: false});
+    const r = [[-2, -2], [2, -2], [2, 2], [-2, 2]], loop = r.map((p, i) => ({a: p, b: r[(i + 1) % 4]}));
+    Object.assign(m, {parts: [], layers: []});
+    m.board.bodies = [{name: "Solid0", prism: {loops: [loop], z0: 0, z1: 9}}];
+    return globalThis.WaffleSTEP.step(m, {deterministic: true});
+  })();
+  const altDef = D.component("AltChip", ["1"]);
+  altDef.footprint.bodyModels = [{id: "bm-1", file: "alt.step", stepText: altStep}];
+  altDef.footprint.bodies3d = [{sourceRecord: "b3d-1", type: "step", modelId: "bm-1", side: "Top", at: [0, 0], dz: 0, angle: 0, rotation: [0, 0, 0]}];
+  const altBoard = board("AltBoard", [part(altDef, "U1", 10, 10)], [altDef], [25, 25]);
+  const aq = product(["Alt", altBoard]).place("Alt", [0, 0, 0]);
+  const am = F.meshes(aq.p, aq.children, {child: D.keyOf(aq.p, [...S.read(aq.p).sources.keys()][0]), pcb: boardOf(altBoard).id, variant: null});
+  const altComps = am.parts.filter(p => p.kind === "component" && p.tessellated);
+  assert.ok(altComps.length > 0, "inline Altium bodyModels STEP component is meshed in 3D view");
+  let altMaxZ = -Infinity;
+  for (const p of altComps) for (let i = 0; i < p.positions.length; i += 3) {
+    const z = p.matrix[2] * p.positions[i] + p.matrix[6] * p.positions[i + 1] + p.matrix[10] * p.positions[i + 2] + p.matrix[14];
+    if (z > altMaxZ) altMaxZ = z;
+  }
+  assert.ok(altMaxZ > 9, "inline Altium bodyModels STEP height preserved in 3D mesh (maxZ=" + altMaxZ + ")");
 }
 console.log("assembly-fit: ok");

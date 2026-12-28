@@ -1,8 +1,9 @@
 """Product assembly tools of the Waffle MCP server (the JavaScript side is mcp/assembly.js over app/packages/assemblies/):
 
-  assembly_report   read-only: the boards of a product, how their contacts meet, findings, variants, quantities, releases
-  edit_assembly     change the rows of the product: boards, revisions, connections, positions, what each variant has
-  release_assembly  the release packages of every board of a build, in <project>-outputs/releases/
+  assembly_report       read-only: the boards of a product, how their contacts meet, findings, variants, quantities, releases
+  edit_assembly         change the rows of the product: boards, revisions, connections, positions, what each variant has
+  export_assembly_step  whole-product AP214 STEP (.step) into <project>-outputs/3d/
+  release_assembly      the release packages of every board of a build, in <project>-outputs/releases/
 
 A product is an ordinary project whose rows name boards of other projects, its children. A child may be a product itself,
 so the children are read in rounds until no more are named. A child is found by the path its row holds, resolved against the product's folder and confined to the workspace roots like open_project, and it
@@ -26,6 +27,7 @@ from foreign_design import resolve_workspace_path
 MODULES["assembly-mcp"] = (HERE / "assembly.js", ("headless", "assembly", "assembly-jobs", "folder-project-mcp", "revision-store"), False)
 ENGINE = ("assembly-mcp",)
 FIT = (*ENGINE, "assembly-fit", "mcad-step")
+STEP = (*FIT, "assembly-step")
 RECORDS = (*ENGINE, "assembly-build", "release")
 
 
@@ -95,15 +97,15 @@ PLUGS = {"type": "array", "minItems": 1, "maxItems": 16, "description": "connect
 
 # What the tool list says of an edit. The whole schema (entry) is checked in the call: listing it would cost every session more than all other
 # assembly tools together.
-FIELDS = """add_board {name, project: path relative to this project's folder and inside the workspace roots, revision: letter, ID or "working" (the saved design), board?: PCB name, null when the project is a product itself, variant?: null is the base design, supply?: bought|none, bought?: {comment, mpn, manufacturer}, empty?: [interface names/IDs]};
-set {id, name?, variant?, path?: where the project of a board source is now, supply?: bought|none|null, bought?, empty?: [interface names/IDs]|null, partIsBoard?: from|to|null, on?, pose?, thickness?, size?, body?}; remove {id}; update_revision {id, revision, instances?: only these};
-connect {from: [installed board, interface?], to: [same], pins?: [{from, to, via?: ID of a harness part}] (omitted: equal names, or [] to stand opposite), partIsBoard?: from|to, harness?: {name, length?, parts: [{id, quantity, comment?, footprint?, mpn?, manufacturer?}]}, name?, id?}; copy_pairing {id, copies: [{from, to, name?}]};
-place {id, pose: null or {at?: [x, y, z] mm, turn?: degrees about X, then Y, then Z, on?: [board, interface, contact], datum?: [interface, contact] of its own}}; seat {id, connection: one without a harness, height?: mm};
-publish {name, on: [installed board, interface], contacts?: [{name, of?: contact}]} or {name, id, contacts: [{object, pad?, name?, role?, required?}]}, interface?: the one to change;
-connect_cable {cable?: name or the fields below, plugs: [{on: [board, interface], end?: number, turned?, behind?, contacts?}], name?, id?, like?: the cable to repeat}; accept_wiring {id, wiring: of section cables, in?};
-set_cable {id, cable: {kind: ribbon|ffc|table, name, ways, pitch, supply: parts|drawing|ready, ends: [{along: mm, face: front|back, stripe: first|last, clamp, part}], wires?: [{<end>: <contact>}], ribbon: {thickness, radius, mpn}, bought: {mpn}, tolerance: [shorter, longer], note}};
-set_connector {connector: [board, interface], kind?: ribbon|ffc|joint, entry?: up|left|right, contact_side?: board|away|left|right|both, first?: pad, opens?: {at, dir, ref?}, at?: mm, play?: {nearer?, farther?, beside?, bend?}, part?: component ID or designator, source?: where it was read};
-add_part {name, part: {comment, footprint?, mpn, manufacturer}, quantity?, installed?, on?: connection, pose?, thickness?: mm, size?: [w, d, h], body?: {shape: box|cylinder, size}}; choose {id, in: variant of this product or null for the base design, installed?, variant?, revision?, empty?, cable?, harness?, quantity?, part?, on?, pose?, thickness?, size?, body?, clear?: [these names, to be as in the base design]};
+FIELDS = """add_board {name, project: relative path inside workspace roots, revision: letter|ID|"working", board?: PCB name or null for nested product, variant?: null=base, supply?: bought|none, bought?: {comment, mpn, manufacturer}, empty?: [interfaces]};
+set {id, name?, variant?, path?, supply?: bought|none|null, bought?, empty?: [interfaces]|null, partIsBoard?: from|to|null, on?, pose?, thickness?, size?, body?}; remove {id}; update_revision {id, revision, instances?};
+connect {from: [board, interface?], to: [same], pins?: [{from, to, via?}] (omitted: equal names, []: stand opposite), partIsBoard?: from|to, harness?: {name, length?, parts: [{id, quantity, comment?, footprint?, mpn?, manufacturer?}]}, name?, id?}; copy_pairing {id, copies: [{from, to, name?}]};
+place {id, pose: null|{at?: [x,y,z] mm, turn?: [rx,ry,rz] deg, on?: [board, interface, contact], datum?: [interface, contact]}}; seat {id, connection, height?: mm};
+publish {name, on: [board, interface], contacts?: [{name, of?}]} or {name, id, contacts: [{object, pad?, name?, role?, required?}]}, interface?;
+connect_cable {cable?: name|object, plugs: [{on: [board, interface], end?, turned?, behind?, contacts?}], name?, id?, like?}; accept_wiring {id, wiring, in?};
+set_cable {id, cable: {kind: ribbon|ffc|table, name, ways, pitch, supply: parts|drawing|ready, ends: [{along, face: front|back, stripe: first|last, clamp, part}], wires?: [{<end>: <contact>}], ribbon: {thickness, radius, mpn}, bought: {mpn}, tolerance: [short, long], note}};
+set_connector {connector: [board, interface], kind?: ribbon|ffc|joint, entry?: up|left|right, contact_side?: board|away|left|right|both, first?, opens?: {at, dir, ref?}, at?: mm, play?: {nearer?, farther?, beside?, bend?}, part?, source?};
+add_part {name, part: {comment, footprint?, mpn, manufacturer}, quantity?, installed?, on?, pose?, thickness?, size?: [w,d,h], body?: {shape: box|cylinder, size}}; choose {id, in: variant|null, installed?, variant?, revision?, empty?, cable?, harness?, quantity?, part?, on?, pose?, thickness?, size?, body?, clear?: [fields]};
 set_clearance {gap: mm >= 0, severity?: fatal|error|warning|hint|off, name?}"""
 
 
@@ -174,16 +176,13 @@ def tools(T, edit, page, allow_write=True):
                        "id": dict(NAME, description="A board source or an installed board."), "revision": REVISION, "variant": CHILD_VARIANT}}},
                    why={"type": "array", "items": NAME, "minItems": 1, "maxItems": 2, "description": "[board or connection, designator]; the designator may be left out."},
                    compare={"type": "array", "items": NAME, "minItems": 2, "maxItems": 2, "description": "Two releases of this product by name, the older first."}, build=BUILD, **page), [], "read"))
-    T.append(("edit_assembly", "Change which boards of other Waffle projects this product is made of and how they connect. Edits run in order, all or none, and take IDs or names of "
-              "assembly_report. remove also takes away what depends on the row; connect with id replaces a connection; seat works out a position from the contacts of a connection; "
-              "publish with on lets products that contain this one connect to a contact of it, and with id and contacts keeps contacts here for a board released without them. "
-              "choose sets what one variant has: whether a row is installed, and its variant, revision, cable, lead or part. connect_cable installs a ribbon or an FFC, whose wires follow from the cable, the pads and the connectors. set_connector records what no drawing tells "
-              "about a connector: ask the user for a fact the report calls not known, and never guess it. set_cable changes a cable everywhere it is installed. The other projects are never changed." + AU.UNTRUSTED_NOTE,
-              dict(edits={"type": "array", "minItems": 1, "maxItems": 500, "items": {"type": "object", "required": ["op"], "properties": {"op": {"enum": list(EDITS)}}, "description": "op and its fields, ? where one may be left out. id is the ID or name of a row. " + FIELDS}}, **edit), ["edits"], "edit"))
-    T.append(("release_assembly", "Make the release packages of every board of a product, down to the boards of the products in it, with its connections and quantities, in <project>-outputs/releases/. Everything it contains must be released first, "
-              "each in its own project: before_release of dry_run says what and in which order. "
-              "Every check must pass or have an override. dry_run writes nothing and returns the board orders and checks: ready means that nothing stops the release, complete that "
-              "everything was checked and is in the files. The release is recorded in the product, which needs --allow-write." + AU.UNTRUSTED_NOTE,
+    T.append(("edit_assembly", "Edit the boards, connections, positions, cables, loose parts and variant choices of a product assembly (all or none; IDs or names from assembly_report). Never modifies child projects." + AU.UNTRUSTED_NOTE,
+              dict(edits={"type": "array", "minItems": 1, "maxItems": 500, "items": {"type": "object", "required": ["op"], "properties": {"op": {"enum": list(EDITS)}}, "description": "op and fields (? optional). " + FIELDS}}, **edit), ["edits"], "edit"))
+    T.append(("export_assembly_step", "Export a whole product assembly as one AP214 STEP (.step) into <project>-outputs/3d/ (boards, 3D models, folded flex, child enclosures, cables, loose parts).",
+              dict(variant=dict(CHILD_VARIANT, description="Product variant ID or name; omitted: base design."),
+                   components=BOOL, generated_bodies=BOOL, models=BOOL, copper=BOOL, silkscreen=BOOL,
+                   holes=BOOL, vias=BOOL, cables=BOOL, parts=BOOL, enclosures=BOOL, output_dir=AU.OUTPUT, date=AU.DATE), (), "output"))
+    T.append(("release_assembly", "Build release packages for every board in a product tree (plus Connections.csv, Quantities.csv, Cables/ and whole-product STEP) in <project>-outputs/releases/. All children must be released first (see before_release). dry_run checks without writing; real release records in the product and needs --allow-write." + AU.UNTRUSTED_NOTE,
               dict(build=BUILD, dry_run=BOOL if allow_write else {"enum": [True], "description": "Required without --allow-write."}, revision=S(80, description="Revision label of the product."),
                    freeze={"type": ["object", "boolean"], "additionalProperties": False, "properties": {"letter": S(80, minLength=1), "notes": S(4000)}, "description": "Also release the next revision of the product, as products that contain it need."},
                    notes=S(4000), date=AU.DATE,
@@ -546,7 +545,20 @@ def release_assembly(au, a):
         au.js("release_done")
 
 
-RUN = {"assembly_report": assembly_report, "edit_assembly": edit_assembly, "release_assembly": release_assembly}
+def export_assembly_step(au, a):
+    names = {"generated_bodies": "generated", "silkscreen": "silk", "date": "timestamp"}
+    options = {names.get(k, k): v for k, v in a.items() if k != "output_dir"}
+    read_children(au, models={"modules": STEP, "use": "step", "variant": a.get("variant")})
+    head, body = au.js("assembly_step", options, modules=STEP)
+    folder = au.output_dir(a, "3d")
+    if not head.get("written"):
+        return dict(head, output_dir=str(folder), file_revision=au.server.digest, untrusted_design_text=True)
+    saved = au.save_file(folder, head["name"], au.payload(head, body))
+    return dict(saved, name=head["name"], written=True, variant=head.get("variant"), stats=head["stats"], notes=head["notes"],
+                output_dir=str(folder), file_revision=au.server.digest, untrusted_design_text=True)
+
+
+RUN = {"assembly_report": assembly_report, "edit_assembly": edit_assembly, "export_assembly_step": export_assembly_step, "release_assembly": release_assembly}
 
 
 def run(au, name, a):

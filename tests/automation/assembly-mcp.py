@@ -42,7 +42,7 @@ class ANY(str):
         return str(other).split("/")[0] == str(self)
 
 
-ASSEMBLY = {"assembly_report", "edit_assembly", "release_assembly"}
+ASSEMBLY = {"assembly_report", "edit_assembly", "export_assembly_step", "release_assembly"}
 HOST, CARD = "../Host/Host.waffle", "../Card/Card.waffle"
 BUILD = [
     {"op": "add_board", "name": "Host", "project": HOST, "revision": "A", "variant": None},
@@ -1418,6 +1418,70 @@ class Assembly(Client, unittest.TestCase):
             self.assertGreaterEqual(pub_empty["rows"], 1)
             ifaces = self.report(section="interfaces")["items"]
             self.assertTrue(any(f["name"] == "NoContactFace" and f["kept_in"] == "product" and f["contacts"] == [] for f in ifaces), ifaces)
+
+    def test_export_assembly_step(self):
+        # Finding 10 (+ Findings 2 & 11): standalone whole-product STEP export via MCP export_assembly_step
+        # without --allow-write or full release_assembly, preserving Format-2 external 3D STEP models and child enclosures.
+        def step_bbox(step_path):
+            code = """const fs = require("node:fs");
+            const {appFile} = require("./tests/support/app-source-paths.cjs");
+            require(appFile("step-import.js"));
+            const res = globalThis.WaffleSTEPImport.tessellate(fs.readFileSync(process.argv[1], "utf8"));
+            if (res.error) throw Error(res.error);
+            process.stdout.write(JSON.stringify(res.bbox));"""
+            out = subprocess.run(["node", "-e", code, str(step_path)], cwd=str(Path(__file__).resolve().parents[2]), capture_output=True, text=True, check=True)
+            return json.loads(out.stdout)
+
+        tall_step = self.plate(4, 14)
+        enc_step = self.plate(12, 12)
+        # Make a fresh child project with a Format-2 external stored 14 mm STEP model AND a Format-2 imported enclosure at z=+20 mm.
+        ext_path = self.root / "ExtBox/ExtBox.waffle"
+        ext_def = dict(SPRING, id="tall", name="Tall", footprint=dict(SPRING["footprint"], model3d={"file": "tall.step", "stepText": tall_step, "offset": [0, 0, 0], "rotation": [-90, 0, 0]}))
+        ext_doc = model("ExtBox", [{"id": "u1", "kind": "part", "def": "tall", "ref": "U1", "x": 10, "y": 10, "angle": 0, "value": "Tall", "pinNets": {"1": "SIG"}}], [ext_def])
+        ext_doc["documents"][0]["mcad"] = {"enclosure": {"name": "ExtLid", "digest": enclosure_digest(enc_step), "offset": [0, 0, 20], "rz": 0}}
+        write_design(ext_path, ext_doc)
+        keep_enclosure(ext_path, "extbox-pcb", enc_step, enclosure_digest(enc_step))
+
+        # 1. Unplaced product returns written: False cleanly.
+        with self.product():
+            empty_res = self.call("export_assembly_step", {})
+            self.assertFalse(empty_res["written"])
+            self.assertEqual(empty_res["stats"]["placedBoards"], 0)
+            self.assertIn("position", empty_res["notes"][0].lower())
+            # Unknown variant refuses actionably naming variant.
+            self.assertIn("variant", self.call("export_assembly_step", {"variant": "NoSuchVar"}, error=True))
+
+        # 2. Place boards (including ExtBox with external model + enclosure) and create a variant US.
+        with self.product("--allow-write"):
+            self.edit([
+                {"op": "add_board", "name": "Ext", "project": "../ExtBox/ExtBox.waffle", "revision": "working"},
+                {"op": "place", "id": "Host", "pose": {"at": [0, 0, 0]}},
+                {"op": "place", "id": "Ext", "pose": {"at": [60, 0, 0]}}
+            ], "write")
+            self.command("variant_edit", {"op": "create", "name": "US"})
+
+        # 3. Export standalone whole-product STEP WITHOUT --allow-write!
+        with self.product():
+            res = self.call("export_assembly_step", {})
+            self.assertTrue(res["written"])
+            self.assertEqual(res["name"], "Instrument.step")
+            self.assertEqual(res["stats"]["placedBoards"], 2)
+            self.assertFalse(any("not read from the project" in n for n in res["notes"]), res["notes"])
+            step_path = Path(res["path"])
+            self.assertTrue(step_path.is_file())
+            bbox = step_bbox(step_path)
+            self.assertGreater(bbox[3], 95, "placed Ext board at x=60 mm appears in STEP")
+            self.assertGreater(bbox[5], 21.0, "attached Format-2 enclosure at z=+20 mm appears in STEP: %r" % (bbox,))
+
+            # Export without enclosures still reaches > 14.5 mm from the 14 mm Format-2 external STEP model (not dropped to a ~3 mm box!).
+            res_no_enc = self.call("export_assembly_step", {"enclosures": False, "variant": "US"})
+            self.assertTrue(res_no_enc["written"])
+            self.assertEqual(res_no_enc["name"], "Instrument (US).step")
+            self.assertEqual(res_no_enc["variant"], "US")
+            us_path = Path(res_no_enc["path"])
+            self.assertIn("FILE_NAME('Instrument (US).step'", us_path.read_text(encoding="utf-8"))
+            us_bbox = step_bbox(us_path)
+            self.assertGreater(us_bbox[5], 14.5, "Format-2 external 14 mm STEP model included (not fallback box): %r" % (us_bbox,))
 
     def test_command_line(self):
         def run(tool, args):

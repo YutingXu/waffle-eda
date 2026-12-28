@@ -618,7 +618,7 @@ globalThis.WaffleAssemblyView = (() => {
   async function exportStep(tab) {
     try {
       const product = tab.given(), variant = tab.state.variant?.id ?? null;
-      if (typeof tab.reader.models === "function") await tab.reader.models(product, {use: "shape", variant, signal: tab.signal});
+      if (typeof tab.reader.models === "function") await tab.reader.models(product, {use: "step", variant, signal: tab.signal});
       if (tab.signal.aborted) return;
       const res = await tab.reader.ask("assembly.step", {product, variant}, {signal: tab.signal});
       if (tab.signal.aborted || !res) return;

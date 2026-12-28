@@ -106,7 +106,7 @@ globalThis.WaffleUIKit = {
   empty(opts = {}) { const e = makeEl("div", "ui-empty", opts.title || ""); for (const a of opts.actions || []) e.append(a); return e; }
 };
 
-for (const m of ["step-export", "flex-fold", "step-import", "pcb-draw", "pcb-edit", "mcad-xml", "mcad", "collision-3d", "mcad-step", "part-models", "view3d", "assembly-cable-route", "assembly-fit", "assembly-jobs", "assembly-3d"]) {
+for (const m of ["findings", "waivers", "assembly-findings", "step-export", "flex-fold", "step-import", "pcb-draw", "pcb-edit", "mcad-xml", "mcad", "collision-3d", "mcad-step", "part-models", "view3d", "assembly-cable-route", "assembly-fit", "assembly-jobs", "assembly-3d"]) {
   require(appFile(m + ".js"));
 }
 const reader = require("../support/assembly-reader.cjs");
@@ -278,10 +278,53 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(tab.editLog.length, beforeEdits + 1, "Seat commits one place edit");
     assert.equal(tab.editLog.at(-1)[0].op, "place");
     assert.equal(tab.editLog.at(-1)[0].instance, movedId);
+
+    // Finding 6: Waived clearance findings do NOT render 3D danger pins, danger toolbar badge, Fit danger badge, or red board tints!
+    S.edit(prod, {op: "place", instance: movedId, pose: {datum: null, on: null, at: [5, 0, 0], turn: [0, 0, 0]}});
+    const realFit = F.clearance(prod, D.load(prod, [pA, pB]), {variant: null});
+    const collideRaws = realFit.findings.filter(f => f.kind === "boards-collide" || f.kind === "boards-close");
+    assert.ok(collideRaws.length >= 1, "real clearance reports boards-collide");
+    tab.set({fit: realFit});
+    v.renderNow();
+    const unwaivedPins = v.stats().pins;
+    assert.ok(unwaivedPins >= 1, "unwaived collision renders pin(s)");
+    const baseInst = v.scene().batches.flatMap(b => b.instances).find(x => x.id === baseId && x.kind === "board");
+    const dangerRgba = [...baseInst.rgba];
+    assert.ok(el.querySelectorAll(".ui-badge").some(b => b.dataset.tone === "danger"), "toolbar shows danger badge before waiver");
+    const waivedEntries = [];
+    for (const raw of realFit.findings) {
+      const fv = globalThis.WaffleAssemblyFindings.finding(raw);
+      if (fv && !fv.final) { globalThis.WaffleWaivers.waive(prod, fv, {note: "Intentional mechanical overlap"}); waivedEntries.push({violation: fv}); }
+    }
+    tab.set({findings: {active: [], waived: waivedEntries}});
+    v.renderNow();
+    assert.equal(v.stats().pins, 0, "waived clearance findings hide all 3D pins");
+    assert.equal(el.querySelectorAll(".ui-badge").some(b => b.dataset.tone === "danger"), false, "waived findings clear toolbar danger badge");
+    assert.notDeepEqual(baseInst.rgba, dangerRgba, "waived findings clear red danger tint on board");
+    assert.ok(allText(V3.sections(tab, baseId)[0]).includes("Clear"), "Fit section shows Clear when findings are waived");
+
+    // Finding 9: Seat refusal (circular dependency: Moved stands on Base -> seating Base refuses) is caught cleanly via tab.host.info with zero unhandled Promise rejection!
+    S.edit(prod, {op: "place", instance: movedId, pose: {datum: null, on: {instance: baseId, contact: fA.contacts[0].id}, at: [0, 0, 2], turn: [0, 0, 0]}});
+    await tab.sync();
+    let unhandled = null;
+    const onUnhandled = err => { unhandled = err; };
+    if (typeof process !== "undefined" && process.on) process.on("unhandledRejection", onUnhandled);
+    try {
+      const baseSecs = V3.sections(tab, baseId);
+      const baseSeatBtn = findBtn(baseSecs[1], "Seat");
+      assert.ok(baseSeatBtn, "Base Position section has Seat button");
+      tab.infoLog.length = 0;
+      baseSeatBtn.click();
+      await new Promise(r => setTimeout(r, 20));
+      assert.equal(unhandled, null, "Seat refusal causes no unhandled Promise rejection");
+      assert.ok(tab.infoLog.some(msg => /stands on|Place/i.test(msg)), "Seat refusal surfaced via tab.host.info: " + JSON.stringify(tab.infoLog));
+    } finally {
+      if (typeof process !== "undefined" && process.off) process.off("unhandledRejection", onUnhandled);
+    }
     v.close();
   }
 
-  // ---- 4. Routed flat ribbon cable + W8 loose part in 3D scene & picking
+  // ---- 4. Routed flat ribbon cable + W8 loose part in 3D scene & picking + Finding 7 (loose-part collision pin selects {kind:"part"})
   {
     const C = require("../support/cable-demo.cjs"), TEN = C.header(10);
     const bA = C.board("A", TEN), bB = C.board("B", TEN);
@@ -300,16 +343,28 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual(V3.nextPickTarget(cableInst, null), {kind: "run", id: runId}, "clicking a cable selects its run");
     const partInst = v.scene().batches.flatMap(b => b.instances).find(x => x.kind === "part");
     assert.deepEqual(V3.nextPickTarget(partInst, null), {kind: "part", id: partId}, "clicking a loose part selects its part");
+    // Finding 7: clicking a 3D clearance pin for a loose-part collision selects {kind: "part", id: partId}.
+    tab.set({fit: {complete: true, gap: 1, mates: [],
+      findings: [{kind: "boards-collide", key: "loose-hit", severity: "Error", text: "Spacer collides with A.", at: [45, -10, 5],
+        ends: [{instance: partId, part: partId, loose: true}, {instance: idOf(rc.p, "instance", "A")}]}]}});
+    v.renderNow();
+    const loosePin = el.querySelectorAll("button").find(b => b.title === "Spacer collides with A.");
+    assert.ok(loosePin, "loose-part collision pin rendered");
+    loosePin.click();
+    assert.deepEqual(tab.state.chosen, {kind: "part", id: partId}, "clicking loose-part collision pin selects {kind: part}");
     v.close();
   }
 
-  // ---- 5. Nested module 1st-click module / 2nd-click board inside module + nested read-only Position section
+  // ---- 5. Nested module 1st-click module / 2nd-click board + Finding 8 (folded overlays 1..N & module Fit section) + Finding 11 (variant passed to reader.models)
   {
     N.modules(true);
     const d = N.build();
     const tab = makeTab(d.product, d.owners, {variant: {id: d.ids.us, name: "US"}});
+    const modelCalls = [];
+    tab.reader.models = async (product, opts) => { modelCalls.push(opts); return {models: 0, enclosures: 0}; };
     await tab.sync();
     const el = makeEl("div"), v = V3.open(el, tab); await v.ready();
+    assert.ok(modelCalls.length >= 1 && modelCalls[0].variant === d.ids.us, "assembly-3d passes active variant to reader.models");
     assert.ok(v.stats().instances >= 10, "nested product builds all boards");
     const nestedPath = d.ids.modules[0] + "/" + d.inside.carrier;
     const nestedInst = v.scene().batches.flatMap(b => b.instances).find(x => x.id === nestedPath);
@@ -324,6 +379,33 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(nestedSecs.length, 2);
     assert.ok(allText(nestedSecs[1]).includes("Decided in"), "nested board Position section names deciding module");
     assert.equal(findBtn(nestedSecs[1], "Clear position"), undefined, "nested board Position section has no edit button");
+
+    // Finding 8a: Folded module finding tints AND places pins on ALL copies 1..4 (not just copy 1)!
+    const carrierPaths = d.ids.modules.map(m => m + "/" + d.inside.carrier);
+    const carrierInsts = carrierPaths.map(p => v.scene().batches.flatMap(b => b.instances).find(x => x.id === p && x.kind === "board"));
+    const baseColors = carrierInsts.map(x => [...x.rgba]);
+    const p1Pos = F.poses(d.product, d.children, {variant: d.ids.us}).matrices.get(carrierPaths[0]).slice(12, 15);
+    tab.set({fit: {complete: true, gap: 1, mates: [], findings: [{
+      kind: "boards-collide", key: "folded-mod-hit", severity: "Error", text: "Sensor module: Carrier and Sensor collide. At 4 places.",
+      at: p1Pos, owner: {project: d.module.id, name: "Sensor module", path: d.ids.modules[0]}, places: d.ids.modules,
+      ends: [{instance: carrierPaths[0]}, {instance: d.ids.modules[0] + "/" + d.inside.sensor}]
+    }]}});
+    v.renderNow();
+    for (let i = 0; i < 4; i++) {
+      assert.notDeepEqual(carrierInsts[i].rgba, baseColors[i], "folded finding tints copy " + (i + 1) + " of 4 in 3D");
+    }
+    assert.equal(v.stats().pins, 4, "folded finding renders 3D pins on ALL 4 module copies");
+    assert.ok(allText(V3.sections(tab, carrierPaths[2])[0]).includes("Sensor module: Carrier and Sensor collide"), "Fit section on copy 3 board shows folded finding");
+
+    // Finding 8b: Unfolded collision between mod1/carrier and Backplane shows on parent module mod1 Fit section (NOT Clear!), while mod2 stays Clear!
+    tab.set({fit: {complete: true, gap: 1, mates: [], findings: [{
+      kind: "boards-collide", key: "mod1-vs-bp", severity: "Error", text: "Module 1 › Carrier collides with Backplane.",
+      at: p1Pos, ends: [{instance: carrierPaths[0]}, {instance: d.ids.backplane}]
+    }]}});
+    const mod1Fit = V3.sections(tab, d.ids.modules[0])[0], mod2Fit = V3.sections(tab, d.ids.modules[1])[0];
+    assert.ok(mod1Fit.querySelectorAll(".ui-badge").some(b => b.dataset.tone === "danger"), "Module 1 Fit section reports danger badge for child-board collision");
+    assert.equal(allText(mod1Fit).includes("Clear"), false, "Module 1 Fit section does NOT falsely report Clear");
+    assert.ok(allText(mod2Fit).includes("Clear"), "Unaffected Module 2 Fit section still reports Clear");
     v.hide(); v.show(); v.close();
   }
 

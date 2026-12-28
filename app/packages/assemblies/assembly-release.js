@@ -511,16 +511,31 @@ globalThis.WaffleAssemblyRelease = (() => {
   }
   // The STEP files a release needs and a child only refers to: text for what its files hold, shape for what its checks measure.
   function models(product, children, options) {
-    const PM = G.WafflePartModels, files = new Map();
+    const PM = G.WafflePartModels, V = G.WaffleVariants, files = new Map();
     const [given, kids] = takenPair(product, children), own = key => children.has(key) ? key : [...children].find(([, child]) => child === kids.get(key))[0];
     const ask = (child, {sha256, byteLength}, use) => { const id = child + " " + sha256 + "/" + byteLength; files.set(id, {...(files.get(id) || {child, sha256, byteLength}), [use]: true}); };
-    for (const job of jobsOf(given, kids, options.build, options).jobs) {
+    const {jobs, reads} = jobsOf(given, kids, options.build, options);
+    const hasPose = options.step !== false && (hasAnyPose(given) || reads.some(({flat: {model}}) => [...model.instances.values()].some(i => i.pose)));
+    for (const job of jobs) {
       const child = own(job.child);
-      const hasPose = options.step !== false && hasAnyPose(given);
       if (showsModels(job) || hasPose) for (const {slot: {model}} of unreadModels(job)) if (model) ask(child, model, "text");
       if (job.set.gates?.drc !== false || job.set.outputs.some(o => o.enabled !== false && o.kind === "drc")) {
         const measured = J.selection(job.design, job.set).sourceBoards.filter(d => PM.measured(job.design, d));
         if (measured.length) for (const ref of PM.wanted(job.design, measured)) if (ref.sha256) ask(child, ref, "shape");
+      }
+    }
+    if (options.step !== false) {
+      for (const {selected, flat: {model}} of reads) {
+        for (const {path, project, board, variant} of selected) {
+          const inst = model.instances.get(path[0]);
+          if (!inst?.pose) continue;
+          const child = own(model.sources.get(inst.source).key), doc = project.documents.find(d => d.id === board);
+          if (!doc) continue;
+          const defs = new Map(project.library.map(d => [d.id, d])), vid = variant?.id ?? null;
+          const fitted = V.includer(project, vid, defs), shown = i => { const other = V.modelDef(project, i, defs, vid); return other ? {kind: "part", def: other.id} : i; };
+          const activeDoc = {...doc, items: doc.items.filter(i => i.kind === "part" && fitted(i)).map(shown)};
+          for (const {slot: {model: ref}} of PM.files({...project, variants: []}, [activeDoc])) if (ref) ask(child, ref, "text");
+        }
       }
     }
     return [...files.values()];

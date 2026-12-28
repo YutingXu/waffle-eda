@@ -167,16 +167,21 @@ require("../support/async-suite.cjs")(async () => {
   assert.deepEqual(plain(J.compute("assembly.gate", {load: "erc", product: J.given(pProd), options: {build: 1}}).value),
     plain(B.gate(pProd, pKids, {build: 1})), "worker gate matches direct gate with forwarded rules & waivers");
 
-  // Shared wantedModels + assembly.wanted + assembly.files for STEP models (use: shape & release).
-  const boxDoc = {id: "s", kind: "pcb", name: "Pin", grid: 1, outline: [[0, 0], [1, 0], [1, 1]], items: [], notes: []};
-  const boxModel = globalThis.WaffleSTEP.model({name: "Pin", documents: [boxDoc], library: []}, "s", {components: false});
-  const boxRect = [[0, 0], [3, 0], [3, 3], [0, 3]], boxLoop = boxRect.map((p, i) => ({a: p, b: boxRect[(i + 1) % 4]}));
-  Object.assign(boxModel, {parts: [], layers: []});
-  boxModel.board.bodies = [{name: "Solid0", prism: {loops: [boxLoop], z0: 0, z1: 5}}];
-  const stepText = globalThis.WaffleSTEP.step(boxModel, {deterministic: true});
+  // Shared wantedModels + assembly.wanted + assembly.files for STEP models (use: shape, step, & release) and Format-2 enclosures.
+  for (const name of ["step-solids", "assembly-step"]) require(appFile(name + ".js"));
+  const boxStep = (w, d, h) => {
+    const boxDoc = {id: "s", kind: "pcb", name: "Pin", grid: 1, outline: [[0, 0], [1, 0], [1, 1]], items: [], notes: []};
+    const boxModel = globalThis.WaffleSTEP.model({name: "Pin", documents: [boxDoc], library: []}, "s", {components: false});
+    const boxRect = [[0, 0], [w, 0], [w, d], [0, d]], boxLoop = boxRect.map((p, i) => ({a: p, b: boxRect[(i + 1) % 4]}));
+    Object.assign(boxModel, {parts: [], layers: []});
+    boxModel.board.bodies = [{name: "Solid0", prism: {loops: [boxLoop], z0: 0, z1: h}}];
+    return globalThis.WaffleSTEP.step(boxModel, {deterministic: true});
+  };
+  const stepText = boxStep(3, 3, 12), encStepText = boxStep(12, 12, 2), encDigest = globalThis.WaffleMCADStep.digest(encStepText);
   const mDef = D.component("Tall", ["1"]);
-  mDef.footprint.model3d = {file: "pin.step", stepText, offset: [0, 0, 0], rotation: [0, 0, 0]};
+  mDef.footprint.model3d = {file: "tall.step", stepText, offset: [0, 0, 0], rotation: [0, 0, 0]};
   const mBoard = D.project("TallBoard", [D.placed(mDef, "U1", 5, 5, {"1": "SIG"})], [mDef]);
+  D.boardOf(mBoard).mcad = {enclosure: {name: "FrozenLid", digest: encDigest, offset: [0, 0, 18], rz: 0}};
   D.publish(mBoard, "J1", [D.contact("P1", "signal", D.boardOf(mBoard).items[0].id, "1")]);
   const mRev = D.release(mBoard, "A"), mDisk = packOf(mBoard);
   const mProd = globalThis.Waffle.project("ModelProd", []);
@@ -189,10 +194,25 @@ require("../support/async-suite.cjs")(async () => {
   const wantedShape = J.compute("assembly.wanted", {load: "models", product: J.given(mProd), use: "shape", variant: null}).value;
   assert.equal(wantedShape.models.length, 1);
   assert.equal(wantedShape.models[0].shape, true);
+  assert.equal(wantedShape.enclosures.length, 1);
   const gzBytes = mDisk.files.get(F2M.modelPath({sha256: wantedShape.models[0].sha256, byteLength: wantedShape.models[0].byteLength, mediaType: F2M.MEDIA.step}));
-  const applied = J.compute("assembly.files", {load: "models", files: [{...wantedShape.models[0], bytes: gzBytes, stored: true, shape: true, text: true}]}).value;
-  assert.deepEqual([applied.learned, applied.kept, applied.failed.length], [1, 1, 0]);
+  const encBytes = new TextEncoder().encode(encStepText);
+  // First learn shape only (as 3D view / clearance does) + attach Format-2 enclosure:
+  const appliedShape = J.compute("assembly.files", {load: "models",
+    files: [{...wantedShape.models[0], bytes: gzBytes, stored: true, shape: true, text: false}],
+    enclosures: [{...wantedShape.enclosures[0], bytes: encBytes}]}).value;
+  assert.deepEqual([appliedShape.learned, appliedShape.kept, appliedShape.attached, appliedShape.failed.length], [1, 0, 1, 0]);
   assert.equal(J.compute("assembly.wanted", {load: "models", product: J.given(mProd), use: "shape", variant: null}).value.models.length, 0, "learnt model is not requested again for shape");
+  // Now request use: "step" (as Export › Product 3D (.step)… does) — MUST still ask for text: true even after shape was learned!
+  const wantedStep = J.compute("assembly.wanted", {load: "models", product: J.given(mProd), use: "step", variant: null}).value;
+  assert.equal(wantedStep.models.length, 1, "use: step still requests text for external model even after shape was learned");
+  assert.equal(wantedStep.models[0].text, true);
+  const appliedStep = J.compute("assembly.files", {load: "models", files: [{...wantedStep.models[0], bytes: gzBytes, stored: true, shape: false, text: true}]}).value;
+  assert.deepEqual([appliedStep.learned, appliedStep.kept, appliedStep.failed.length], [0, 1, 0]);
+  const exportedModelStep = J.compute("assembly.step", {load: "models", product: J.given(mProd), variant: null, options: {deterministic: true}}).value;
+  assert.equal(exportedModelStep.notes.some(n => n.includes("not read from the project")), false, "no fallback warning for external STEP model: " + JSON.stringify(exportedModelStep.notes));
+  const exportedTess = globalThis.WaffleSTEPImport.tessellate(exportedModelStep.data);
+  assert.ok(exportedTess.bbox[5] > 19, "STEP export includes both 12 mm external STEP model and z=+18 mm Format-2 attached enclosure (maxZ=" + exportedTess.bbox[5] + ")");
 
   console.log("PASS assembly-jobs: " + report.rows.length + " rows, raw Format-2 decoding, ERC/waiver parity, wantedModels/files, quantities and edits");
 });

@@ -432,8 +432,33 @@ require("../support/async-suite.cjs")(async () => {
     await page.evaluate(async ({product, folders}) => {
       WaffleDocViews.close("assembly");
       window.__installFolderHost(folders);
+      const origOpen = WaffleAssemblySource.open;
+      window.__readerHooks = {models: [], gateClearance: null, clearanceCalls: 0, posesCalls: 0};
+      window.WaffleAssemblySource = {
+        ...WaffleAssemblySource,
+        open(h) {
+          const r = origOpen(h);
+          return Object.freeze({
+            ...r,
+            models(p, opts) { window.__readerHooks.models.push({use: opts?.use, variant: opts?.variant}); return r.models(p, opts); },
+            ask(work, input, opts) {
+              if (work === "assembly.clearance") {
+                window.__readerHooks.clearanceCalls++;
+                if (window.__readerHooks.gateClearance) {
+                  const gate = window.__readerHooks.gateClearance;
+                  window.__readerHooks.gateClearance = null;
+                  return gate(() => r.ask(work, input, opts));
+                }
+              }
+              if (work === "assembly.poses") window.__readerHooks.posesCalls++;
+              return r.ask(work, input, opts);
+            }
+          });
+        }
+      };
       await WaffleNavHost.replaceProject(product, {force: true, dirty: false});
       await WaffleAssemblyUI.open(WaffleNavHost);
+      window.WaffleAssemblySource = {...WaffleAssemblySource, open: origOpen};
     }, {product: nested.product, folders: nestedFolders});
 
     await page.waitForFunction(() => WaffleAssemblyUI.current()?.state?.report?.tree?.length >= 10);
@@ -498,6 +523,51 @@ require("../support/async-suite.cjs")(async () => {
     await shot(page, "12-nested-3d-light");
     await setTheme(page, "dark");
     await shot(page, "13-nested-3d-dark");
+
+    // Finding 1 & 11: UI Export › Product 3D (.step)… requests use: "step" with active variant and exports variant-qualified filename!
+    await page.evaluate(() => {
+      window.__exportedFiles.length = 0;
+      window.__readerHooks.models.length = 0;
+    });
+    await page.locator(".asm .asm-bar button", {hasText: "Export"}).click();
+    await page.locator(".ui-menu button, [role=menuitem]", {hasText: "Product 3D (.step)"}).click();
+    await page.waitForFunction(() => window.__exportedFiles.some(x => x.name.endsWith(".step")));
+    const uiStepExport = await page.evaluate(() => ({
+      modelCalls: [...window.__readerHooks.models],
+      stepName: window.__exportedFiles.find(x => x.name.endsWith(".step"))?.name
+    }));
+    assert.ok(uiStepExport.modelCalls.some(c => c.use === "step" && c.variant === nested.ids.europe), "Export Product 3D (.step) requests use:'step' with active variant: " + JSON.stringify(uiStepExport.modelCalls));
+    assert.equal(uiStepExport.stepName, "Instrument (Europe).step", "Exported STEP filename includes active variant name");
+
+    // Finding 3: Stale in-flight fetch("fit") / fetch("poses") is invalidated after placement edit so collisions are never missed and banners never stay stale!
+    const staleFitCheck = await page.evaluate(async () => {
+      const tab = WaffleAssemblyUI.current();
+      const ids = [...tab.state.model.instances.keys()];
+      const aId = ids[0], bId = ids[1];
+      // Clear B's pose first so we start with A placed, B unplaced.
+      await tab.edit([{op: "place", instance: bId, pose: null}]);
+      for (let i = 0; i < 60 && !tab.state.fit; i++) await new Promise(r => setTimeout(r, 25));
+      let releaseFirst = null;
+      window.__readerHooks.clearanceCalls = 0;
+      window.__readerHooks.gateClearance = run => new Promise(resolve => { releaseFirst = () => run().then(resolve); });
+      const firstFit = tab.need("fit", {force: true});
+      for (let i = 0; i < 40 && !releaseFirst; i++) await new Promise(r => setTimeout(r, 15));
+      // While firstFit is still in-flight (pre-edit, B unplaced), place B into direct collision with A!
+      const aPose = tab.state.model.instances.get(aId).pose;
+      await tab.edit([{op: "place", instance: bId, pose: {datum: null, on: null, at: [...(aPose?.at || [0, 0, 0])], turn: [0, 0, 0]}}]);
+      releaseFirst?.();
+      await firstFit;
+      // Wait for the post-edit clearance to settle.
+      for (let i = 0; i < 80 && (!tab.state.fit || window.__readerHooks.clearanceCalls < 2); i++) await new Promise(r => setTimeout(r, 25));
+      return {
+        clearanceCalls: window.__readerHooks.clearanceCalls,
+        hasCollision: (tab.state.fit?.findings || []).some(f => f.kind === "boards-collide"),
+        staleDiag: (tab.state.findings?.diagnostics || []).some(d => /has no position/i.test(d.text || ""))
+      };
+    });
+    assert.ok(staleFitCheck.clearanceCalls >= 2, "in-flight fit was NOT reused after placement edit (calls=" + staleFitCheck.clearanceCalls + ")");
+    assert.equal(staleFitCheck.hasCollision, true, "post-edit collision detected after superseding stale in-flight fit");
+    assert.equal(staleFitCheck.staleDiag, false, "no stale 'has no position' diagnostic banner remains");
 
     // Open Release dialog on nested product -> inspect Checks, Builds, & Whole product tree
     await setTheme(page, "light");

@@ -170,20 +170,77 @@ globalThis.WaffleAssembly3D = (() => {
     return out;
   }
 
+  // Filter raw fit findings through shared WaffleWaivers so waived findings stay hidden in 3D overlays and Fit properties.
+  function activeFitFindings(tab) {
+    const rawList = tab.state.fit?.findings || [];
+    if (!rawList.length) return [];
+    const project = tab.host?.project?.(), W = G.WaffleWaivers, AF = G.WaffleAssemblyFindings;
+    if (W && AF && project) {
+      const adapted = [], byFinding = new Map(), rest = [];
+      for (const raw of rawList) {
+        const v = AF.finding(raw);
+        if (v) { adapted.push(v); byFinding.set(v, raw); } else rest.push(raw);
+      }
+      if (adapted.length) return [...W.match(project, adapted).active.map(v => byFinding.get(v)), ...rest];
+    }
+    const waived = tab.state.findings?.waived;
+    if (!waived?.length) return rawList;
+    const keys = new Set(waived.map(w => (w.violation || w)?.raw?.key).filter(Boolean));
+    return keys.size ? rawList.filter(f => !keys.has(f.key)) : rawList;
+  }
+
+  // Expand folded module findings across all module copies in f.places (1..N).
+  function expandedFindingEnds(f) {
+    const ends = f.ends || [], places = f.owner?.path && Array.isArray(f.places) && f.places.length ? f.places : null;
+    if (!places) return ends;
+    const out = [];
+    for (const e of ends) {
+      const inst = e?.instance;
+      if (!inst) continue;
+      const base = places.find(p => inst === p || inst.startsWith(p + "/")) || (inst === f.owner.path || inst.startsWith(f.owner.path + "/") ? f.owner.path : null);
+      if (!base) { out.push(e); continue; }
+      const suffix = inst.slice(base.length);
+      for (const pl of places) out.push({...e, instance: pl + suffix, ...(e.loose && e.part ? {part: pl + suffix} : {})});
+    }
+    return out;
+  }
+
+  function transformFoldedPoint(pt, mFrom, mTo) {
+    if (!mFrom || !mTo) return null;
+    const dx = pt[0] - mFrom[12], dy = pt[1] - mFrom[13], dz = pt[2] - mFrom[14];
+    const lx = mFrom[0] * dx + mFrom[1] * dy + mFrom[2] * dz, ly = mFrom[4] * dx + mFrom[5] * dy + mFrom[6] * dz, lz = mFrom[8] * dx + mFrom[9] * dy + mFrom[10] * dz;
+    return [mTo[0] * lx + mTo[4] * ly + mTo[8] * lz + mTo[12], mTo[1] * lx + mTo[5] * ly + mTo[9] * lz + mTo[13], mTo[2] * lx + mTo[6] * ly + mTo[10] * lz + mTo[14]];
+  }
+
+  const pinTargetOf = (f, end) => f.run ? {kind: "run", id: f.run}
+    : end?.loose ? {kind: "part", id: end.part || end.instance}
+    : end?.instance ? {kind: "instance", id: end.instance}
+    : null;
+
   // Map instance IDs -> worst clearance finding tone ("danger" | "warning"), and collect located 3D pins.
-  function findingOverlaysOf(tab) {
-    const tones = new Map(), pins = [], list = tab.state.fit?.findings || [];
+  function findingOverlaysOf(tab, matrices = null) {
+    const tones = new Map(), pins = [], list = activeFitFindings(tab);
     for (const f of list) {
       const sev = String(f.severity || "").toLowerCase();
       const tone = sev === "error" || sev === "fatal" ? "danger" : sev === "warning" ? "warning" : null;
       if (!tone) continue;
-      for (const e of f.ends || []) {
+      for (const e of expandedFindingEnds(f)) {
         if (!e?.instance) continue;
         if (tones.get(e.instance) !== "danger") tones.set(e.instance, tone);
       }
       if (Array.isArray(f.at) && f.at.length === 3 && f.at.every(Number.isFinite)) {
-        const target = f.run ? {kind: "run", id: f.run} : f.ends?.[0]?.instance ? {kind: "instance", id: f.ends[0].instance} : null;
-        pins.push({at: f.at, tone, text: f.text || f.kind, target});
+        const end0 = f.ends?.[0], places = f.owner?.path && Array.isArray(f.places) && f.places.length > 1 ? f.places : null;
+        if (places && end0?.instance) {
+          const base = places.find(p => end0.instance === p || end0.instance.startsWith(p + "/")) || f.owner.path;
+          const suffix = end0.instance.startsWith(base) ? end0.instance.slice(base.length) : "", mBase = matrices?.get(end0.instance);
+          for (const pl of places) {
+            const copyInst = suffix || end0.instance === base ? pl + suffix : end0.instance;
+            const at = pl === base ? f.at : transformFoldedPoint(f.at, mBase, matrices?.get(copyInst));
+            if (at) pins.push({at, tone, text: f.text || f.kind, target: pinTargetOf(f, {...end0, instance: copyInst, ...(end0.loose && end0.part ? {part: copyInst} : {})})});
+          }
+        } else {
+          pins.push({at: f.at, tone, text: f.text || f.kind, target: pinTargetOf(f, end0)});
+        }
       }
     }
     return {tones, pins};
@@ -207,7 +264,8 @@ globalThis.WaffleAssembly3D = (() => {
       rows.push(K.propRow(t("assembly.3d.status"), K.button(t("assembly.3d.checkNow"), {variant: "quiet", size: "sm", run: () => fetchTab(tab, "fit")})));
       return K.section(t("assembly.3d.fitSection"), {quiet: true}, ...rows);
     }
-    const hits = (fit.findings || []).filter(f => f.ends?.some(e => e?.instance === instance) || f.places?.includes(instance));
+    const matchesInstance = id => typeof id === "string" && (id === instance || id.startsWith(instance + "/"));
+    const hits = activeFitFindings(tab).filter(f => expandedFindingEnds(f).some(e => matchesInstance(e?.instance)) || f.places?.some(matchesInstance));
     const hasErr = hits.some(f => /^(?:error|fatal)$/i.test(f.severity || "")), hasWarn = hits.some(f => /^warning$/i.test(f.severity || ""));
     const badge = hasErr ? K.badge(String(hits.length), "danger") : hasWarn ? K.badge(String(hits.length), "warning") : K.badge(t("assembly.3d.clear"), "success");
     const badgeWrap = K.el("span"); badgeWrap.style.justifySelf = "start"; badgeWrap.append(badge);
@@ -233,7 +291,9 @@ globalThis.WaffleAssembly3D = (() => {
     const row = model?.instances?.get(instance);
     if (!row) return null;
     const pose = row.pose || null, rows = [];
-    const applyPose = next => tab.edit([{op: "place", instance, pose: next}]);
+    const applyPose = next => Promise.resolve(tab.edit([{op: "place", instance, pose: next}])).catch(err => {
+      if (err?.name !== "AbortError") tab.host?.info?.(err?.message || String(err));
+    });
     const headActions = pose
       ? [K.button(t("assembly.3d.clearPos"), {variant: "quiet", size: "sm", disabled: readOnly, run: () => applyPose(null)})]
       : [K.button(t("assembly.3d.placeOrigin"), {variant: "quiet", size: "sm", disabled: readOnly, run: () => applyPose({datum: null, on: null, at: [0, 0, 0], turn: [0, 0, 0]})})];
@@ -265,10 +325,15 @@ globalThis.WaffleAssembly3D = (() => {
       const sel = K.select(directMates.map(m => [m.id, m.name]), {value: chosenMate, disabled: readOnly, label: t("assembly.3d.seatFrom"), onChange: v => { chosenMate = v; }});
       const hField = K.field({type: "number", value: "", unit: "mm", placeholder: "0", disabled: readOnly, label: t("assembly.3d.height"), onInput: v => { seatHeight = v; }});
       const seatBtn = K.button(t("assembly.3d.seat"), {variant: "secondary", size: "sm", disabled: readOnly, run: async () => {
-        const product = productGiven(tab), variant = tab.state.variant?.id ?? null;
-        const h = seatHeight.trim() === "" ? undefined : Number(seatHeight);
-        const nextPose = await tab.reader.ask("assembly.seat", {product, variant, mate: chosenMate, instance, ...(Number.isFinite(h) && {height: h})});
-        await applyPose(nextPose);
+        try {
+          const product = productGiven(tab), variant = tab.state.variant?.id ?? null;
+          const h = seatHeight.trim() === "" ? undefined : Number(seatHeight);
+          const nextPose = await tab.reader.ask("assembly.seat", {product, variant, mate: chosenMate, instance, ...(Number.isFinite(h) && {height: h})}, {signal: tab.signal});
+          if (tab.signal?.aborted) return;
+          await applyPose(nextPose);
+        } catch (err) {
+          if (err?.name !== "AbortError") tab.host?.info?.(err?.message || String(err));
+        }
       }});
       const seatBox = K.el("div"); seatBox.style.display = "flex"; seatBox.style.gap = "4px"; seatBox.style.alignItems = "center";
       seatBox.append(sel, hField, seatBtn);
@@ -367,10 +432,10 @@ globalThis.WaffleAssembly3D = (() => {
     });
   }
 
-  function applySceneColors(root, tab, scene, renderer, toolbar, harnessNote) {
+  function applySceneColors(root, tab, scene, renderer, toolbar, harnessNote, matrices = null) {
     if (!scene) return [];
     const focus = cssRgb(root, "--focus", FALLBACK_FOCUS), danger = cssRgb(root, "--error", FALLBACK_DANGER), warn = cssRgb(root, "--warning", FALLBACK_WARN);
-    const selected = highlightedIds(tab), {tones, pins} = findingOverlaysOf(tab);
+    const selected = highlightedIds(tab), {tones, pins} = findingOverlaysOf(tab, matrices);
     for (const b of scene.batches) {
       const isEnc = b.kind === "enclosure";
       b.translucent = isEnc;
@@ -479,7 +544,7 @@ globalThis.WaffleAssembly3D = (() => {
       toolbar.sync();
       if (!product || !tab.reader) return;
       try {
-        if (typeof tab.reader.models === "function") await tab.reader.models(product, {use: "shape", signal: tab.signal});
+        if (typeof tab.reader.models === "function") await tab.reader.models(product, {use: "shape", variant, signal: tab.signal});
         if (closed || seq !== loadSeq) return;
         const poseRes = await tab.reader.ask("assembly.poses", {product, variant}, {signal: tab.signal});
         if (closed || seq !== loadSeq) return;
@@ -500,7 +565,7 @@ globalThis.WaffleAssembly3D = (() => {
         if (renderer) { if (scene) renderer.upload(scene); else renderer.release(); }
         renderUnplacedPanel(K, tab, panes, boards, new Set(matrices.keys()), !!scene?.batches?.length);
         if (scene) {
-          lastPins = applySceneColors(root, tab, scene, renderer, toolbar, lastHarnessNote);
+          lastPins = applySceneColors(root, tab, scene, renderer, toolbar, lastHarnessNote, lastMatrices);
           if (firstFrame || !cam) { fitCamera(M.HOME); firstFrame = false; } else invalidate();
           if (tab.state.fit == null) fetchTab(tab, "fit");
         } else { lastPins = []; toolbar.statusBadge.replaceChildren(); }
@@ -523,16 +588,16 @@ globalThis.WaffleAssembly3D = (() => {
     const ro = typeof ResizeObserver === "function" ? new ResizeObserver(() => invalidate()) : null;
     ro?.observe(stage);
     const mo = typeof MutationObserver === "function" && typeof document !== "undefined" && document.documentElement
-      ? new MutationObserver(() => { lastPins = applySceneColors(root, tab, scene, renderer, toolbar, lastHarnessNote); invalidate(); })
+      ? new MutationObserver(() => { lastPins = applySceneColors(root, tab, scene, renderer, toolbar, lastHarnessNote, lastMatrices); invalidate(); })
       : null;
     mo?.observe(document.documentElement, {attributes: true, attributeFilter: ["data-theme", "data-theme-id", "data-hc", "class"]});
     const stopTab = tab.on(changed => {
       if (changed.has("model") || changed.has("variant") || changed.has("report") || changed.has("boards") || changed.has("readAt")) {
         if (changed.has("readAt")) meshCache.clear();
         rebuild();
-      } else if (changed.has("chosen") || changed.has("fit") || changed.has("gap")) {
+      } else if (changed.has("chosen") || changed.has("fit") || changed.has("gap") || changed.has("findings")) {
         toolbar.sync();
-        lastPins = applySceneColors(root, tab, scene, renderer, toolbar, lastHarnessNote);
+        lastPins = applySceneColors(root, tab, scene, renderer, toolbar, lastHarnessNote, lastMatrices);
         renderUnplacedPanel(K, tab, panes, lastBoards, new Set(lastMatrices.keys()), !!scene?.batches?.length);
         invalidate();
       }

@@ -97,12 +97,12 @@ globalThis.WaffleAssemblyJobs = (() => {
       ...(notes.length && {notes})
     };
   }
-  /** What STEP models and enclosures the children only refer to, for clearance/3D (use: "shape") or release (use: "release").
+  /** What STEP models and enclosures the children only refer to, for clearance/3D (use: "shape"), whole-product STEP (use: "step") or release (use: "release").
    *  Returns {models: [{key, child, sha256, byteLength, shape?, text?}], enclosures: [{key, child, pcb, digest}], docs: Map}.
    *  Shared owner called by both mcp/assembly.js and the worker work assembly.wanted. */
   function wantedModels(product, kids, {use = "shape", release: forRelease = use === "release", variant, build, ...options} = {}) {
     const PM = G.WafflePartModels ?? fail("The assembly's worker has no part-models module.");
-    const MCAD = G.WaffleMCAD, D = forRelease ? release() : null;
+    const MCAD = G.WaffleMCAD, MS = G.WaffleMCADStep, D = forRelease ? release() : null, forStep = use === "step";
     const files = new Map(), enclosures = new Map(), docs = new Map();
     const {product: p, children: active} = forRelease ? D.taken(product, kids) : {product, children: kids};
     const own = key => kids.has(key) ? key : [...kids].find(([, child]) => child === active.get(key))?.[0] ?? key;
@@ -120,8 +120,14 @@ globalThis.WaffleAssemblyJobs = (() => {
         if (!inst) continue;
         const {source, pose} = inst, key = own(model.sources.get(source).key);
         const doc = project.documents.find(d => d.id === board), enc = MCAD?.peek(doc)?.enclosure;
-        if (pose) for (const ref of PM.wanted(project, [doc])) if (ref.sha256) ask(key, ref, "shape");
-        if ((pose || forRelease) && enc?.digest && typeof enc.text !== "string") {
+        if (pose) {
+          if (forStep) {
+            for (const {slot} of PM.files(project, [doc])) if (slot?.model?.sha256) ask(key, slot.model, "text");
+          } else {
+            for (const ref of PM.wanted(project, [doc])) if (ref.sha256) ask(key, ref, "shape");
+          }
+        }
+        if ((pose || forRelease) && enc?.digest && typeof enc.text !== "string" && typeof MS?.current?.(doc)?.text !== "string") {
           const row = {key, child: key, pcb: board, digest: enc.digest}, at = [key, board, enc.digest].join(" ");
           enclosures.set(at, row);
           let set = docs.get(at);
@@ -254,7 +260,7 @@ globalThis.WaffleAssemblyJobs = (() => {
     // which that is something else. Review Update shows it.
     "assembly.try": ({product, edits}) => S().attempt(product, children, next => { for (const e of edits) S().edit(next, e, children); }),
     // ---- the STEP files a child only refers to
-    // {product, use: "shape" | "release", variant?, options?} -> {models: [{key, child, sha256, byteLength, shape?, text?}], enclosures: [{key, child, pcb, digest}]}
+    // {product, use: "shape" | "step" | "release", variant?, options?} -> {models: [{key, child, sha256, byteLength, shape?, text?}], enclosures: [{key, child, pcb, digest}]}
     "assembly.wanted": ({product, use = "shape", variant, options = {}}) => {
       const {models, enclosures, docs} = wantedModels(product, children, {use, ...(variant !== undefined && {variant}), ...options});
       enclosureDocs = docs;
