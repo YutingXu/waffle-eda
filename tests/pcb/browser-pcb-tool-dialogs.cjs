@@ -582,11 +582,16 @@ async function test(browser) {
     assert.notEqual(await x(), 45, "Place moves the capacitor next to its pin");
   });
 
+
   await section(browser, "Panelize", async page => {
     await act(page, "panelize");
     const tool = page.locator(".panel-dialog");
     await tool.locator(".panel-form").waitFor();
     const rows = () => page.evaluate(() => WaffleNavHost.doc().panel?.rows);
+    // The board tools share one caption column, and a check says all it found in one notice.
+    assert.equal(await tool.locator(".ui-prop-row", {hasText: "Column gap"}).first().evaluate(row => getComputedStyle(row).gridTemplateColumns.split(" ")[0]), "120px", "the caption column");
+    const check = tool.locator(".ui-section", {hasText: "Panel check"});
+    assert.equal(await check.locator(".ui-notice").count(), 1, "one notice");
     const n = await rows();
     await tool.getByRole("button", {name: "Increase Rows", exact: true}).click();
     await page.waitForFunction(n => WaffleNavHost.doc().panel?.rows === n + 1, n);

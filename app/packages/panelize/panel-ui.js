@@ -403,6 +403,7 @@ globalThis.WafflePanelUI = (() => {
       rememberPosition: true,
       tearable: true,
       className: "ui-split-dialog panel-dialog",
+      labelWidth: 120,
       args: {...options, docId: doc.id},
       build(sctx) {
         if (!current()) return sctx.close();
@@ -527,8 +528,8 @@ globalThis.WafflePanelUI = (() => {
         const FP = globalThis.WaffleFabProfiles, profs = FP?.list ? (() => { try { return FP.list(); } catch { return FP.BUILTIN || []; } })() : FP?.BUILTIN || [];
         const fab = pSel([["", "From board (default JLCPCB 2-layer)"], ...profs.map(x => [x.id, x.name])], p0.fabProfile || "", "Check against");
         fab.onchange = () => set(p => { if (fab.value) p.fabProfile = fab.value; else delete p.fabProfile; });
-        const drcList = pel("ul", null, "panel-drc");
-        const chk = section("Panel check (approximate)", row("Fab profile", fab), drcList);
+        const findings = pel("div");
+        const chk = section("Panel check (approximate)", row("Fab profile", fab), findings);
         const more = K.section("Panel name", {collapsible: true, open: false}, row("Name", name));
 
         const form = pel("div", null, "ui-workspace-controls panel-form"), blocks = pel("div");
@@ -601,12 +602,15 @@ globalThis.WafflePanelUI = (() => {
             cadDim.textContent = size(...r.size) + sizeText;
             statusBadge.textContent = e ? e + " error" + (e === 1 ? "" : "s") : w ? w + " warning" + (w === 1 ? "" : "s") : "Ready for fab";
             statusBadge.dataset.tone = e ? "danger" : w ? "warning" : "success";
-            drcList.replaceChildren(...(r.items.length ? r.items : [{level: "ok", message: "No panel problems found."}]).map(i => {
-              const li = pel("li", null); li.dataset.level = i.level;
-              const text = (i.level === "error" ? "Error: " : i.level === "warning" ? "Warning: " : "") + Waffle.units.told(i, "message", unit());
-              if (i.at) { const b = K.button(text, {variant: "quiet", size: "sm", run: () => zoomTo(i.at)}); b.classList.add("panel-finding"); li.append(b); } else li.textContent = text;
-              return li;
-            }));
+            // One notice, errors first; a finding with a place has a button that zooms to it.
+            const rank = {error: 0, warning: 1}, found = [...r.items].sort((a, b) => (rank[a.level] ?? 2) - (rank[b.level] ?? 2));
+            const said = found.map(i => (i.level === "error" ? "Error: " : i.level === "warning" ? "Warning: " : "") + Waffle.units.told(i, "message", unit()));
+            const notice = K.notice({tone: e ? "danger" : w ? "warning" : found.length ? "info" : "success", ...(found.length ? {items: said} : {text: "No panel problems found."}), doc: tDoc()});
+            notice.querySelectorAll("li").forEach((li, k) => {
+              const {at} = found[k];
+              if (at) li.append(" ", K.button("Show", {variant: "quiet", size: "sm", ariaLabel: "Show: " + said[k], run: () => zoomTo(at)}));
+            });
+            findings.replaceChildren(notice);
           } catch (e) { sizeText = ""; cadDim.textContent = e.message; statusBadge.textContent = "Error"; statusBadge.dataset.tone = "danger"; }
         }
         function fill() {

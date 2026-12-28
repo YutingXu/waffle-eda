@@ -282,7 +282,6 @@ const CUT_LEFTOVERS = {
     ["Apply fab profile · Sensor board", "td", "the rows' own tooltips (the rule, the source) hide the cut text"],
     ["Extensions", ".ui-row-title / Silkscreen Label Generator", "the unpacked extension's own tooltip hides the cut text"],
     ["Extensions", ".ui-row-detail / Waffle samples · 1.0.0", "the unpacked extension's own tooltip hides the cut text"],
-    ["Panelize", "Check against", "a long option; its tooltip shows it in full"],
     ["To-do list", "Linked object", "a long option; its tooltip shows it in full"],
   ],
   docks:[
