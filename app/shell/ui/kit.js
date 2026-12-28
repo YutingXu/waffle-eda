@@ -46,7 +46,6 @@ globalThis.WaffleUIKit = (() => {
    *  (or a function that returns them), opened through WaffleNavCommon.actionMenu like every menu button. */
   function menuButton(label, commands, {variant = "quiet", size = "sm", title} = {}) {
     const b = button("", {variant, size, title});
-    b.dataset.menuIndicator = "custom"; // the chevron is its indicator, not the action menu's caret
     b.append(el("span", null, label), icon("chevron"));
     return G.WaffleNavCommon.actionMenu(b, commands);
   }

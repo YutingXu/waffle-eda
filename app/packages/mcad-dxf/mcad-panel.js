@@ -372,7 +372,7 @@ globalThis.WaffleMCADPanel = (() => {
   function paintEnclosure(d) {
     const current = ui.current, box = ui.encBox, e = MC().peek(d)?.enclosure, enc = ST()?.current(d);
     box.replaceChildren(el("h3", "mcad-sub", "Enclosure"));
-    if (!e) { box.append(el("p", "mcad-note", "No enclosure. File › Import › Enclosure (STEP)… shows one in the 3D view and checks clearance.")); box.append(btn("Import Enclosure…", "mcad-btn", () => current() && run(() => importEnclosure()))); return; }
+    if (!e) { box.append(WaffleUIKit.empty({text: "No enclosure. File › Import › Enclosure (STEP)… shows one in the 3D view and checks clearance.", actions: [btn("Import Enclosure…", "mcad-btn", () => current() && run(() => importEnclosure()))]})); return; }
     box.append(el("p", "mcad-note", e.name + (enc ? " · " + plural(enc.triangles, "triangle") : storedEnclosure(d) ? " · stored, not loaded" : " · import it again to view")));
     if (!enc && storedEnclosure(d)) box.append(btn("Load", "mcad-btn", () => current() && run(() => importEnclosure(true))));
     const U = Waffle.units, unit = U.normal(host.units?.()), len = mm => U.format(mm, unit);
@@ -448,7 +448,7 @@ globalThis.WaffleMCADPanel = (() => {
     ui.status.textContent = problem || (s.baseline ? "Baseline " + s.baseline.sequence + (s.baseline.at ? " · " + s.baseline.at.replace("T", " ") : "") + (ch ? " · " + (ch.added + ch.changed + ch.removed) + " changed since" : "") : "No IDX baseline yet") +
       " · " + plural(s.inbox.pending, "pending proposal");
     const inbox = MC().peek(d)?.inbox || [], live = inbox.filter(x => x.status === "pending"), done = inbox.filter(x => x.status !== "pending").slice(-200).reverse();
-    ui.list.replaceChildren(...(live.length ? live.map(x => row(x, true, stale)) : [el("p", "mcad-note", "No pending MCAD proposals. Import an IDX or IDF file from MCAD, or derive the outline from an enclosure.")]));
+    ui.list.replaceChildren(...(live.length ? live.map(x => row(x, true, stale)) : [WaffleUIKit.empty({text: "No pending MCAD proposals. Import an IDX or IDF file from MCAD, or derive the outline from an enclosure."})]));
     ui.bulk.hidden = !live.length;
     ui.decided.hidden = !done.length;
     ui.decided.querySelector("summary").textContent = "Decided and notes (" + done.length + ")";

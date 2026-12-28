@@ -223,7 +223,6 @@ globalThis.WaffleRuleGroups = (() => {
     const root = el("section", null, "ui-split-manager rgrp", {"aria-label": "Rule sets on this board"}), split = root;
     const side = el("div", null, "ui-manager-side");
     const moreBtn = K.iconButton("more", "Board set actions", {size: "sm"});
-    moreBtn.dataset.menuIndicator = "custom";
     const items = K.list([], {label: "Board rule sets"});
     const addBtn = K.iconButton("plus", "New rule set", {size: "sm", run: () => addSet()});
     side.append(K.section("Sets on board", {quiet: true, actions: [addBtn, moreBtn]}, items));

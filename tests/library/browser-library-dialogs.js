@@ -80,7 +80,7 @@ module.exports = async function libraryDialogs(browser) {
     await page.evaluate(() => WaffleNavHost.act("swap-library"));
     target = dialog("Replace R1");
     // The filter hands the focus into the list with ArrowDown; the list is one tab stop; Enter on a row picks it.
-    await target.getByRole("searchbox", {name: "Filter"}).fill("Bench resistor");
+    await target.getByRole("searchbox", {name: /^Filter /}).fill("Bench resistor");
     await page.keyboard.press("ArrowDown");
     assert.match(await page.evaluate(() => document.activeElement.textContent), /Bench resistor A/);
     await page.keyboard.press("ArrowDown");
@@ -93,14 +93,14 @@ module.exports = async function libraryDialogs(browser) {
     // Enter on a row replaces with it, as on main (and as a double-click does).
     await page.evaluate(() => { const r = WaffleNavHost.doc().items.find(i => i.ref === "R1"); WaffleNavHost.select([r.id], r.id); WaffleNavHost.act("swap-library"); });
     target = dialog("Replace R1");
-    await target.getByRole("searchbox", {name: "Filter"}).fill("Bench resistor A");
+    await target.getByRole("searchbox", {name: /^Filter /}).fill("Bench resistor A");
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Enter");
     await closed(target);
     assert.equal(await placedDef(), "bench-A", "Enter on a row replaces");
     await page.evaluate(() => { const r = WaffleNavHost.doc().items.find(i => i.ref === "R1"); WaffleNavHost.select([r.id], r.id); WaffleNavHost.act("swap-library"); });
     target = dialog("Replace R1");
-    await target.getByRole("searchbox", {name: "Filter"}).fill("Bench resistor B");
+    await target.getByRole("searchbox", {name: /^Filter /}).fill("Bench resistor B");
     await page.keyboard.press("Enter");
     await closed(target);
     assert.equal(await placedDef(), "bench-B", "Enter in the filter takes the first match");
@@ -110,7 +110,7 @@ module.exports = async function libraryDialogs(browser) {
     target = dialog("Choose footprint · R1");
     assert.deepEqual(await footer(target), ["Cancel", "Use footprint*"]);
     const was = await boardDef();
-    await target.getByRole("searchbox", {name: "Filter"}).fill("0402");
+    await target.getByRole("searchbox", {name: /^Filter /}).fill("0402");
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Enter");
     await closed(target);

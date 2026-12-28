@@ -726,10 +726,7 @@ globalThis.WaffleReleaseUI = (() => {
           for (const it of c.items.slice(0, 30)) {
             const text = Waffle.units.told(it, "text", projectNow().units);
             const show = it.target?.id || it.target?.doc ? [button("Show", () => fix(c, it), null, "Show " + text, {variant: "quiet", size: "sm"})] : [];
-            const line = K.row({title: text, actions: show, role: "listitem"});
-            line.dataset.state = (it.level || (c.status === "fail" ? "fail" : "warn")) === "fail" ? "broken" : "";
-            if (!line.dataset.state) delete line.dataset.state;
-            items.append(line);
+            items.append(K.row({icon: K.dot(TONE[it.level || c.status]), title: text, actions: show, role: "listitem"}));
           }
           if (c.items.length + c.more > 30) items.append(K.row({title: "and " + (c.items.length + c.more - 30) + " more", role: "listitem"}));
           checks.append(K.section(plural(c.items.length + c.more, "item"), {collapsible: true, open: c.status === "fail" && c.items.length <= 6, level: 4}, items));

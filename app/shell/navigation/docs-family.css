@@ -27,12 +27,11 @@
 .docs-pane > .ui-list,.docs-pane > .docs-scroll {flex:1 1 auto;min-block-size:0;overflow:auto;overscroll-behavior:contain}
 .docs-pane > .ui-list {padding:var(--s-2) var(--s-4)}
 .docs-pane > .ui-status-line,.docs-pane > .ui-progress-row {flex:none;padding:var(--s-2) var(--s-8) var(--s-4)}
-.docs-pane > .ui-empty,.docs-empty-slot > .ui-empty,.docs-scroll > .ui-empty {padding:var(--s-16) var(--s-8)}
 .docs-pane > .ui-empty[hidden] {display:none}
 .docs-pane > .docs-strip[data-strip=row] {flex:none;--ui-thumb-size:128px;padding-inline:var(--s-8);border-block-end:1px solid var(--line)}
 .docs-detail {flex:1 1 auto;min-block-size:0;overflow:auto;overscroll-behavior:contain;padding:0 var(--s-8) var(--s-8)}
 .docs-detail > .ui-section {padding-block-start:var(--s-8)}
-.docs-detail textarea.ui-field {inline-size:100%;box-sizing:border-box;min-block-size:72px;resize:vertical}
+.docs-detail textarea.ui-field {min-block-size:72px;resize:vertical}
 .docs-detail .ui-row {padding-inline:0}
 .docs-detail .ui-prop-row > .ui-segmented {justify-self:start}
 .docs-rename {inline-size:100%;min-inline-size:0}
@@ -58,7 +57,6 @@
 .docs-rail > .docs-strip[hidden] {display:none}
 .docs-outline {flex:1 1 auto;min-block-size:0;overflow:auto;overscroll-behavior:contain;padding:var(--s-4)}
 .docs-outline[hidden] {display:none}
-.docs-outline > .ui-empty {padding:var(--s-16) var(--s-8)}
 @container (max-width:340px) {
   .docs-pane > .ui-toolbar {flex-wrap:wrap;row-gap:var(--s-4)}
   .docs-zoom {inline-size:calc(8ch + var(--s-24))}
@@ -81,6 +79,7 @@
 .docs-pages[data-snip=true] .docs-page:not([data-state]) {cursor:crosshair;touch-action:none}
 .docs-snip-mark {position:absolute;outline:var(--focus-w) solid var(--accent);background:color-mix(in srgb,var(--accent) 12%,transparent);pointer-events:none}
 .docs-scroll {padding:0 var(--s-8)}
+.docs-scroll > .ui-empty {margin-inline:0}
 .docs-scroll[hidden] {display:none}
 .docs-foot {flex:none;display:flex;align-items:center;gap:var(--s-4);padding:var(--s-2) var(--s-8) var(--s-4) var(--s-4);border-block-start:1px solid var(--line)}
 .docs-foot > .ui-status-line {flex:1 1 auto;min-inline-size:0}

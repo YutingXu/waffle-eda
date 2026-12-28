@@ -114,7 +114,8 @@ def menu_findings(rel, text, html=False):
     name = rel.rsplit("/", 1)[-1]
     if name in MENU_HELPERS or rel in MENU_OK:
         return
-    helper = re.search(r"\.dropdown\(|\bactionMenu\(", text)
+    # A package never wires the attribute itself: K.menuButton or WaffleNavCommon.actionMenu does.
+    helper = not rel.startswith("app/packages/") and re.search(r"\.dropdown\(|\bactionMenu\(", text)
     for m in MENU_ATTR.finditer(text):
         line = text[text.rfind("\n", 0, m.start()) + 1:text.find("\n", m.end())]
         if helper or re.search(r"""["']menuitem["']|submenu-trigger|has-flyout""", line):

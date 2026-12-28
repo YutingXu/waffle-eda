@@ -8,6 +8,7 @@
    kept only where contrast is the point: the high-contrast themes and forced colours. */
 :root:not([data-theme=hc],[data-theme-id=hc-light],[data-hc]) {
   --button-face:color-mix(in srgb, var(--ink) 9%, transparent);
+  --segment-on:light-dark(var(--field),color-mix(in srgb,var(--raised),var(--ink) 18%)); /* the chosen segment on its --button-face track */
   --button-face-hover:color-mix(in srgb, var(--ink) 14%, transparent);
   --button-secondary-hover:color-mix(in srgb, var(--ink) 16%, transparent);
   --button-face-pressed:color-mix(in srgb, var(--ink) 19%, transparent);
@@ -45,13 +46,6 @@
 :where(.ui-button:not([data-variant]),.ui-button:is([data-variant=secondary],[data-variant=primary],[data-variant=danger])):active:not(:disabled) {
   background:var(--ui-button-active,var(--button-face-pressed,var(--pressed)));
 }
-:where(.ui-button[data-variant=secondary][aria-pressed=true]) {
-  --ui-button-fill:var(--selection);
-  --ui-button-border:var(--accent);
-  --ui-button-ink:var(--selection-ink);
-  --ui-button-hover:var(--button-selected-hover,color-mix(in srgb, var(--selection), var(--focus-edge-dark) 12%));
-  --ui-button-active:var(--button-selected-active,color-mix(in srgb, var(--selection), var(--focus-edge-dark) 24%));
-}
 :where(.ui-button, :is(.work-dialog,.lib-dialog,.lib-editor-surface,.message-dialog) button:not(.nav-menu-item), .ui-tool-surface button:not(.ui-icon-button,.ui-close,.nav-menu-item)):is(button,a):disabled {opacity:.45;cursor:default}
 :where(.ui-button[data-variant=primary], .message-dialog button[type=submit]:not([data-variant]),
   :is(.work-actions,.lib-actions,.dialog-actions) button.is-primary:not([data-variant]),
@@ -72,10 +66,9 @@
 /* A quiet button that ends (or starts) with a glyph (a menu button's chevron) has its ink a glyph inset further in. */
 :where(.ui-button[data-variant=quiet]:has(> :is(svg,.icon):last-child)) {--ui-edge-outdent:calc(var(--ctl-px) + 1px + var(--ui-glyph-inset))}
 :where(.ui-button[data-variant=quiet]:has(> :is(svg,.icon):first-child)) {--ui-edge-outdent-start:calc(var(--ctl-px) + 1px + var(--ui-glyph-inset))}
-/* A quiet toggle button (aria-pressed, one label: a lone mode or state in a toolbar the library builds, K.toolbar) shows
-   its on state with the pressed face every button uses: the selection fill and the accent edge. A feature's own tool
-   strip keeps its face. */
-:where(.ui-toolbar) :where(.ui-button[data-variant=quiet][aria-pressed=true]) {
+/* A button that is on (aria-pressed=true) shows it from the state alone, whatever its variant, size or place: the
+   selection fill and the accent edge. */
+:where(.ui-button[aria-pressed=true]) {
   --ui-button-fill:var(--selection);
   --ui-button-border:var(--accent);
   --ui-button-ink:var(--selection-ink);
@@ -180,6 +173,8 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
 #inspector input:not([type="checkbox"],[type="range"],[type="color"]):focus,#inspector select:focus {border-color:var(--focus);outline:none}
 .ui-field[data-field-face=paper] {min-height:36px;max-width:100%;color:var(--ink);background:var(--sheet);border:1px solid var(--line)}
 :where(.ui-field)::placeholder {color:var(--muted)}
+/* A text box is as wide as what holds it, whether it is the dialog's whole answer or one part of a row. */
+:where(textarea.ui-field) {box-sizing:border-box;inline-size:100%}
 /* A dialog, popover or tool sizes its text boxes; none has a resize grip. */
 /* A textarea's lines are whole pixels and it stands on no text line (top-aligned, so the line it sits in is exactly as
    tall as it is), so what follows it starts on a whole pixel too. */
@@ -516,7 +511,7 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
 }
 :where(.ui-button,.ui-tab)[data-size=sm] {font-size:var(--fs-11)}
 /* A labelled menu button's chevron (K.menuButton) points down, small and muted, after its label. */
-.ui-button[data-menu-indicator=custom][aria-haspopup=menu] > .icon:last-child {inline-size:var(--s-12);block-size:var(--s-12);color:var(--muted);rotate:90deg}
+.ui-button.action-menu-button > .icon:last-child {inline-size:var(--s-12);block-size:var(--s-12);color:var(--muted);rotate:90deg}
 :where(.ui-tab):is(:hover,:focus-visible):not(:disabled) {color:var(--tab-hover-ink)}
 :where(.ui-tab):is([aria-selected=true],[aria-pressed=true]) {color:var(--ink)}
 :where(.ui-tab-wrap:has(> .ui-tab:is([aria-selected=true],[aria-pressed=true])),.ui-tab:is([aria-selected=true],[aria-pressed=true]):not(.ui-tab-wrap > .ui-tab))::after {
@@ -738,6 +733,8 @@ dialog[data-ui-covered]::backdrop {background:transparent}
 :where(.ui-dialog-body) {min-inline-size:0;line-height:var(--lh)}
 :where(.ui-dialog-body,.work-dialog,.message-dialog) :where(p,small) {color:var(--muted);line-height:var(--lh-loose)}
 p:where(.ui-dialog-body),:where(.ui-dialog-body,.work-dialog,.message-dialog) p {margin:var(--s-8) 0 var(--s-12)}
+/* A banded body has its own 16 px inset, so a sentence that opens it starts where a heading would. */
+p:where(.shell-dialog.ui-split-dialog > .ui-dialog-body > :first-child) {margin-block-start:0}
 :where(.ui-dialog-body,.work-dialog) :where(small) {display:block;font-size:var(--fs-11)}
 :where(.ui-dialog-actions,.work-actions) {
   display:flex;
@@ -777,7 +774,7 @@ p:where(.ui-dialog-body),:where(.ui-dialog-body,.work-dialog,.message-dialog) p 
 @media (any-pointer:coarse) {
   /* In library frames a 28 px face and its transparent hit area share a 44 px line. A row
      supplies its own height and padding (components.css). Keep navigation and editor strips at 44 px. */
-  :where(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface) {
+  :where(.shell-dialog,.doc-view > dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface) {
     --ui-touch-face:var(--field-height);
     & :where(nav,.ui-editor-tab-strip) {--ui-touch-face:var(--ctl-h-touch)}
     & :where(.ui-button:not(.ui-close,:is(nav,.ui-editor-tab-strip) *),.ui-tab:not(:is(nav,.ui-editor-tab-strip) *),.ui-segmented,.ui-stepper) {
@@ -833,7 +830,11 @@ p:where(.ui-dialog-body),:where(.ui-dialog-body,.work-dialog,.message-dialog) p 
    placed inside a stage or a pane sets --ui-popover-room to 100%, so it stays 8 px clear of that box, not the window. */
 .ui-popover:has(> .ui-popover-head) {box-sizing:border-box;max-inline-size:min(340px,calc(var(--ui-popover-room,100vw) - 2 * var(--s-8)));padding:var(--s-8) var(--s-12) var(--s-12)}
 .ui-popover[data-table]:has(> .ui-popover-head) {max-inline-size:min(480px,calc(var(--ui-popover-room,100vw) - 2 * var(--s-8)))}
-.ui-popover > .ui-popover-head {margin-block-end:var(--s-8)}
+/* A popover shorter than its content scrolls under its head: the title and × keep their place (0: a sticky box
+   keeps clear of its scroller's padding), and a control the keyboard reaches stops under them. */
+.ui-popover:has(> .ui-popover-head) {scroll-padding-block-start:calc(var(--ctl-h) + 2 * var(--s-8))}
+.ui-popover > .ui-popover-head {position:sticky;inset-block-start:0;z-index:var(--z-sticky);margin-block-end:var(--s-8);background:var(--overlay);
+  box-shadow:0 calc(-1 * var(--s-8)) 0 var(--overlay),calc(-1 * var(--s-12)) 0 0 var(--overlay),var(--s-12) 0 0 var(--overlay)}
 .ui-popover > .ui-dialog-actions {margin-block-start:var(--s-12)}
 
 /* One face per component, everywhere (2026-11-22 beta pass). The high-contrast themes keep their
@@ -841,9 +842,9 @@ p:where(.ui-dialog-body),:where(.ui-dialog-body,.work-dialog,.message-dialog) p 
 :root:not([data-theme=hc],[data-theme-id=hc-light],[data-hc]) {
   /* Segmented control: a soft track; the chosen segment is raised, not outlined or blue. */
   & .ui-segmented {gap:2px;padding:2px;border-radius:var(--chrome-control-radius);background:var(--button-face)}
-  & .ui-segmented > .ui-segment:is(button,label) {--ui-seg-fill:light-dark(var(--field),var(--raised));min-height:calc(var(--ui-control-height) - 4px);margin:0;border-color:transparent;border-radius:var(--r-md);background:transparent;color:var(--muted);font-weight:var(--fw-medium)}
+  & .ui-segmented > .ui-segment:is(button,label) {--ui-seg-fill:var(--segment-on);min-height:calc(var(--ui-control-height) - 4px);margin:0;border-color:transparent;border-radius:var(--r-md);background:transparent;color:var(--muted);font-weight:var(--fw-medium)}
   & .ui-segmented > .ui-segment:hover:not(:disabled,:has(:disabled)) {background:var(--button-face);color:var(--ink)}
-  & .ui-segmented > .ui-segment[data-tone=warning] {--ui-seg-fill:color-mix(in srgb,var(--warn-line) 34%,light-dark(var(--field),var(--raised)))}
+  & .ui-segmented > .ui-segment[data-tone=warning] {--ui-seg-fill:color-mix(in srgb,var(--warn-line) 34%,var(--segment-on))}
   & .ui-segmented > .ui-segment[data-tone=danger] {--ui-seg-fill:light-dark(color-mix(in srgb,var(--danger) 15%,var(--field)),color-mix(in srgb,var(--danger-fill) 32%,var(--field)))}
   & .ui-segmented > .ui-segment[data-tone=danger][data-strong] {--ui-seg-fill:var(--danger-fill)}
   & .ui-segmented > .ui-segment:is([aria-pressed=true],[aria-checked=true],:has(input:checked)) {background:var(--ui-seg-fill);border-color:transparent;color:var(--ink)}
@@ -857,7 +858,7 @@ p:where(.ui-dialog-body),:where(.ui-dialog-body,.work-dialog,.message-dialog) p 
   & .ui-segmented {position:relative}
   & .ui-segmented[data-sliding]::before {content:"";position:absolute;inset-block:2px;left:0;right:0;
     clip-path:inset(0 calc(100% - var(--ui-thumb-x) - var(--ui-thumb-w)) 0 var(--ui-thumb-x) round var(--r-md));
-    background:var(--ui-thumb-bg,light-dark(var(--field),var(--raised)));pointer-events:none}
+    background:var(--ui-thumb-bg,var(--segment-on));pointer-events:none}
   & .ui-segmented[data-sliding=go]::before {transition:clip-path calc(var(--motion-toggle) * var(--motion-move)) var(--ease-decelerate),
     background-color calc(var(--motion-toggle) * var(--motion-move)) var(--ease-decelerate)}
   & .ui-segmented[data-sliding] > .ui-segment:is(button,label) {background:transparent}
@@ -876,7 +877,7 @@ p:where(.ui-dialog-body),:where(.ui-dialog-body,.work-dialog,.message-dialog) p 
 /* Focus shows as the active option, as in a menu. */
 .ui-select-list[role=listbox]:focus-visible {outline:none}
 .ui-select-option,.ui-select-group {
-  display:flex;align-items:center;min-block-size:24px;padding-inline:var(--s-4) var(--s-24);
+  display:flex;align-items:center;min-block-size:max(24px,var(--row-h-min));padding-inline:var(--s-4) var(--s-24);
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-radius:var(--r-sm);cursor:default;position:relative
 }
 .ui-select-group {color:var(--muted);font-size:var(--fs-11);font-weight:var(--fw-semibold)}

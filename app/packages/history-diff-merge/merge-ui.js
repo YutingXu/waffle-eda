@@ -43,7 +43,8 @@ globalThis.WaffleMergeUI = (() => {
     s.setAttribute("viewBox", [x0, y0, x1 - x0, y1 - y0].join(" ")); s.setAttribute("class", "mg-sketch"); s.setAttribute("role", "img");
     s.setAttribute("aria-label", "Base, ours and theirs overlaid: " + sides.map(([k, v]) => k + " at " + pointsOf(v)[0].map(n => n.toFixed(2)).join(", ")).join("; "));
     const r = Math.max(x1 - x0, y1 - y0) / 40;
-    for (const [side, v] of sides) {
+    // The base last: its dashed line shows on the wider lines of the two sides.
+    for (const [side, v] of sides.reverse()) {
       const pts = pointsOf(v), g = document.createElementNS(SVG, "g");
       g.setAttribute("class", "mg-" + side);
       if (pts.length > 1) {
@@ -188,7 +189,9 @@ globalThis.WaffleMergeUI = (() => {
       if (picture) {
         const fig = el("figure", null, "mg-figure"), well = el("div", null, "ui-cad-well mg-well");
         well.append(picture);
-        fig.append(well, el("figcaption", "Base (dashed), ours and theirs overlaid"));
+        const caption = el("figcaption");
+        caption.append("Base (dashed), ", K.dot("accent"), " ours and ", K.dot("warning"), " theirs overlaid");
+        fig.append(well, caption);
         cols.append(fig);
       }
       const t = el("table", null, "ui-table mg-fields"), hr = el("tr");

@@ -214,7 +214,7 @@ globalThis.WaffleLibraryFamiliesUI = (() => {
       }
       validity();
     }
-    const assetPicker = picker(assets, {placeholder: "Find " + noun + " by name or package", label: selectFootprint ? "Footprints" : "Symbols",
+    const assetPicker = picker(assets, {placeholder: selectFootprint ? "Filter footprints" : "Filter symbols", label: selectFootprint ? "Footprints" : "Symbols",
       list: true, onSelect: inspect, onPick: () => commit.button?.click()});
     name.oninput = validity;
     assetPicker.refresh();

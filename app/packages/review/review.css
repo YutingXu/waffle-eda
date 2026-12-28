@@ -14,7 +14,7 @@
 .rc-text {margin:var(--s-2) 0 0;white-space:pre-wrap;overflow-wrap:anywhere;line-height:var(--lh);color:var(--ink)}
 .rc-replies-count,.rc-note {margin:var(--s-4) 0 0;color:var(--muted);font-size:var(--fs-11)}
 .rc-reply {margin-top:var(--s-6);padding-left:var(--s-8);border-left:2px solid var(--line)}
-.rc-input {display:block;width:100%;margin-top:var(--s-6);min-height:44px;resize:vertical}
+.rc-input {display:block;margin-top:var(--s-6);min-height:44px;resize:vertical}
 .rc-buttons {display:flex;justify-content:flex-end;gap:var(--s-4);margin-top:var(--s-4)}
 .rc-buttons .rc-delete {margin-right:auto;color:var(--error)}
 
@@ -29,7 +29,7 @@
 .ann-composer[data-side=below] {transform-origin:center top}
 .ann-composer[data-side=above] {transform-origin:center bottom}
 /* The text fills the popover's width. */
-.ann-c-text {display:block;inline-size:100%}
+.ann-c-text {display:block}
 .ann-hint {position:absolute;left:0;top:0;z-index:var(--z-float);padding:var(--s-2) var(--s-8);border:1px solid var(--line);border-radius:var(--r-pill);background:var(--overlay);color:var(--ink);
   box-shadow:var(--elev-1);font-size:var(--fs-11);white-space:nowrap;pointer-events:none;opacity:0;transition:opacity var(--motion) var(--ease)}
 .ann-hint.is-shown {opacity:1}

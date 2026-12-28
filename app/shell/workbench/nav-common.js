@@ -275,6 +275,9 @@ globalThis.WaffleNavCommon = (() => {
     return {cx:(box[0] + box[2]) / 2, cy:(box[1] + box[3]) / 2, scale, referenceScale:ref};
   }
 
+  // The height of a row placed by script: its own, or more where a finger may press (--row-h-min, style.css).
+  const rowHeight = h => Math.max(h, hasDOM() && parseFloat(globalThis.getComputedStyle?.(document.documentElement).getPropertyValue("--row-h-min")) || 0);
+
   // toast
   // A brief, polite notice above the status bar. One at a time; it never takes focus.
   let toastNode = null, toastTimer = null;
@@ -291,6 +294,20 @@ globalThis.WaffleNavCommon = (() => {
     if (globalThis.WaffleMotion?.afterVisible) toastTimer = WaffleMotion.afterVisible(ms, expire);
     else { const timer = setTimeout(expire, ms); toastTimer = {cancel: () => clearTimeout(timer)}; }
     return toastNode;
+  }
+
+  // The one place of a floating notice (.ui-notice[data-floating]): over the editing area, clear of the layer bar and the
+  // bottom dock. The library places it and shows one of them at a time (shell/ui/components.css). `gone` leaves as `node`
+  // comes; either may be null. The keyboard in a notice that goes or is covered moves to the one now shown, not onto one of
+  // its commands, which the next key would run; with none shown, to the drawing.
+  function floatNotice(node, gone = null) {
+    const FLOATING = ".ui-notice[data-floating]", from = document.activeElement?.closest(FLOATING);
+    gone?.remove();
+    if (node) (document.querySelector("#editor-panes") || document.body).append(node);
+    if (!from || from.isConnected && from.checkVisibility()) return node;
+    const next = /** @type {HTMLElement | undefined} */ ([...document.querySelectorAll(FLOATING)].find(n => n.checkVisibility()));
+    if (next) { next.tabIndex = -1; next.focus({preventScroll:true}); } else globalThis.WaffleShell?.focusEditor();
+    return node;
   }
 
   // host
@@ -365,8 +382,8 @@ globalThis.WaffleNavCommon = (() => {
     trigger.onclick = async () => {
       try {
         const menu = await globalThis.WaffleLazy.need("WaffleContextMenu");
-        if (trigger.isConnected && !trigger.disabled) menu.dropdown(trigger,
-          typeof commands === "function" ? commands() : commands, options);
+        const entries = typeof commands === "function" ? await commands() : commands;
+        if (trigger.isConnected && !trigger.disabled) menu.dropdown(trigger, entries, options);
       } catch (err) { globalThis.WaffleNavHost?.info(err.message); }
     };
     trigger.addEventListener("keydown", event => {
@@ -460,8 +477,8 @@ globalThis.WaffleNavCommon = (() => {
     return false;
   }
   return {crossSelectEnabled, onGrip, objectUnder, press, el, elementIn, classedElement, elWithAttributes, appendPropertyRow, setPropertyRow, appendSwitchRow, renderKeepoutRestrictions, measure, icon, button, actionButton, actionMenu, shortcutTitle, statusSnap, shortcutBadge, shortcutParts, openPalette, openPaletteAction, paletteInstance, isMac, itemBox, union, grow, overlaps, inside, cameraFor,
-    toast, ready, hostReady, menuItem, menuLabel, setMenuLabel, setChecked};
+    toast, floatNotice, rowHeight, ready, hostReady, menuItem, menuLabel, setMenuLabel, setChecked};
 })();
-globalThis.WaffleToast = {show:(t, o) => WaffleNavCommon.toast(t, o)};
+globalThis.WaffleToast = {show:(t, o) => WaffleNavCommon.toast(t, o), notice: (node, gone) => WaffleNavCommon.floatNotice(node, gone)};
 // The PCB List loads from its menu or rail button on first use.
 globalThis.WaffleLazy?.register?.("WafflePCBList", {scripts:["packages/pcb-editing/pcb-list.js"],deps:["WaffleWindowedTable","WafflePCBEdit"]}, ["pcb-list"]);

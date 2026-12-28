@@ -305,7 +305,7 @@ module.exports = async function documentsDialogs(browser) {
       await chooser.setFiles({name: "LMV321 datasheet.pdf", mimeType: "application/pdf", buffer: datasheetPdf(4)});
       await reader.locator(".docs-page img").first().waitFor();
     }
-    await button(reader, "More…").click();
+    await button(reader, "More").click();
     await page.getByRole("menuitem", {name: "Show all datasheets", exact: true}).click();
     await reader.locator(".ui-row", {hasText: "TPS7A20"}).click();
     await reader.locator(".ui-notice", {hasText: "Not on this computer"}).waitFor();

@@ -60,12 +60,7 @@ globalThis.WaffleDatasheetReader = (() => {
     find.dataset.tooltipShortcut = "Mod+F";
     const snip = K.button("Snip", {variant: "quiet", size: "sm", pressed: false, run: () => toggleSnip()});
     snip.dataset.tooltip = "Drag over a page to copy or place a region";
-    const more = K.button("More…", {variant: "quiet", size: "sm"});
-    more.setAttribute("aria-haspopup", "menu");
-    more.onclick = async () => {
-      const reader = open_, M = await G.WaffleLazy.need("WaffleContextMenu");
-      if (reader && open_ === reader) M.dropdown(more, menuEntries().map(e => e === "-" ? e : {...e, enabled: e.enabled ?? true}));
-    };
+    const more = K.menuButton("More", () => menuEntries().map(e => e === "-" ? e : {...e, enabled: e.enabled ?? true}));
     const bar = K.toolbar([railBtn, zoomGroup, "->", find, snip, more], {label: "Datasheet"});
 
     const findRow = K.el("div", "docs-find");
@@ -904,13 +899,11 @@ globalThis.WaffleDatasheetReader = (() => {
     let closed = false;
     // Save PNG…, Copy text and Extract pins… wait in the More menu until the snip is drawn.
     let extra = null;
-    const more = K.iconButton("more", "More snip actions", {size: "sm"});
-    more.setAttribute("aria-haspopup", "menu");
-    more.onclick = () => void G.WaffleLazy.need("WaffleContextMenu").then(M => !closed && M.dropdown(more, [
+    const more = G.WaffleNavCommon.actionMenu(K.iconButton("more", "More snip actions", {size: "sm"}), () => [
       {label: "Save PNG…", enabled: !!extra, run: () => extra.save()},
       {label: "Copy text", enabled: !!extra, run: () => extra.copyText()},
       {label: "Extract pins…", enabled: !!extra, run: () => extra.extractPins()}
-    ]));
+    ]);
     const copy = K.button("Copy PNG", {disabled: true});
     const place = K.button("Place on sheet", {variant: "primary", disabled: true});
     // The ×, Escape and a press outside the reader's pages close the popover.

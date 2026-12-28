@@ -47,8 +47,9 @@ async function editorChrome(browser) {
         };
       });
       assert.equal(projects.header,32);
-      assert.equal(projects.title,24);
-      assert.equal(projects.row,24);
+      // Every tree row is 36 px high on touch (docs/ui-library.md › Touch).
+      assert.equal(projects.title,touch ? 36 : 24);
+      assert.equal(projects.row,touch ? 36 : 24);
       assert.equal(projects.headerActions,0);
       assert.equal(projects.rail,0,"no icon rail on the right edge");
       assert.equal(projects.dockMenu,true);
@@ -124,7 +125,7 @@ async function touchProjects(browser) {
     await heading.waitFor();
     assert.equal((await heading.boundingBox()).height,32);
     const row = panel.getByRole("treeitem", {name:"Sensor board", exact:true});
-    assert.equal((await row.boundingBox()).height,24);
+    assert.equal((await row.boundingBox()).height,36);
     await panel.getByRole("button", {name:"Project actions for Sensor interface",exact:true}).tap();
     const menu = page.getByRole("menu", {name:"Project actions for Sensor interface",exact:true});
     await menu.getByRole("menuitem", {name:/^Connections: /}).tap();

@@ -294,7 +294,6 @@ globalThis.WaffleRuleSets = (() => {
     const libSplit = el("div", null, "ui-split-manager");
     const libSide = el("div", null, "ui-manager-side");
     const libMore = K.iconButton("more", "Library preset actions", {size: "sm"});
-    libMore.dataset.menuIndicator = "custom";
     const items = K.list([], {label: "Rule sets"});
     const saveBtn = K.button("Save board rules…", {size: "sm", title: "Store the board's current rules as a named set in this project", run: safe(() => {
       const name = globalThis.prompt?.("Rule set name", (board().name || "Board") + " rules");

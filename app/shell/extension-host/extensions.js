@@ -2942,7 +2942,6 @@ globalThis.WaffleExtensions = (() => {
       const shown = actionsOf(e).filter(([label]) => !(label === "Disable" && e.status === "inactive"));
       const bar = el("div", null, "ui-manager-bar"), name = el("h3", m.name, "ui-section-title");
       const more = K.iconButton("more", "More extension actions", {size: "sm"});
-      more.dataset.menuIndicator = "custom";
       WaffleNavCommon.actionMenu(more, () => actionsOf(e).map(([label, run]) => ({label, run})));
       const acts = K.toolbar([...shown.map(([label, run, primary]) => K.button(label, {size: "sm", variant: primary ? "primary" : "secondary", run})), more], {label: m.name});
       bar.append(name, acts);

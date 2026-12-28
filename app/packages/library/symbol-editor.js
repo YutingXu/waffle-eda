@@ -1130,10 +1130,10 @@ globalThis.WaffleSymbolEditor = (() => {
       const box = section(pane, "Pin list");
       const ta = el("textarea", null, "ui-field se-paste"); ta.rows = 6; ta.placeholder = "Number, Name, Type, Side — paste CSV or TSV from a datasheet or spreadsheet.\n1\tVDD\tpower\n2\tPA0\tio\n3\tGND\tpower";
       ta.setAttribute("aria-label", "Pin list"); ta.spellcheck = false; box.append(ta);
-      const parsed = el("p", null, "fe-note"); box.append(parsed);
-      ta.oninput = () => { const rows = L.pinsFromTable(ta.value); parsed.textContent = rows.length ? WaffleI18n.plural(rows.length, "pin") + ": " + rows.slice(0, 6).map(r => r.number + " " + r.name).join(", ") + (rows.length > 6 ? "…" : "") : ""; };
+      const parsed = el("p", null, "fe-note"), say = text => { parsed.textContent = text; parsed.hidden = !text; }; say(""); box.append(parsed);
+      ta.oninput = () => { const rows = L.pinsFromTable(ta.value); say(rows.length ? WaffleI18n.plural(rows.length, "pin") + ": " + rows.slice(0, 6).map(r => r.number + " " + r.name).join(", ") + (rows.length > 6 ? "…" : "") : ""); };
       rowBox(box, "se-table-actions").append(
-        K.button("Generate symbol", {size: "sm", run: () => { const rows = L.pinsFromTable(ta.value); if (!rows.length) { parsed.textContent = "Paste at least one pin."; return; } change(() => generate(rows)); stage.fit(); }}),
+        K.button("Generate symbol", {size: "sm", run: () => { const rows = L.pinsFromTable(ta.value); if (!rows.length) { say("Paste at least one pin."); return; } change(() => generate(rows)); stage.fit(); }}),
         K.button("Update pins by number", {size: "sm", run: () => { change(() => applyRows(L.pinsFromTable(ta.value), 0, true)); }}),
         K.button("Symbol wizard…", {size: "sm", run: async () => {
           const current = captureDraft();

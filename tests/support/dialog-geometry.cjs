@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict");
 const {measureFieldText, fieldTextResults, assertFieldTextPerturbations, assertStackedCaptionPerturbation,
   FIELD_TEXT_CONTROL, textReaderSource} = require("./field-text-alignment.cjs");
-const LIBRARY_FRAME = ".shell-dialog, .ui-popover:has(> .ui-popover-head), .ui-tool-surface";
+const LIBRARY_FRAME = ".shell-dialog, .doc-view > dialog, .ui-popover:has(> .ui-popover-head), .ui-tool-surface";
 const FIELD = "input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=reset],[type=hidden],[type=file],[type=range],[type=color],[type=image]),select:not([multiple]),[role=combobox]:not(:has(input,select))";
 const TOLERANCE = 0.5;
 
@@ -162,6 +162,7 @@ async function fields(page, session, scope) {
         leftBorder:visualBorder, valueEnd, direction:style.direction, unitNumber:number && !boxed && !!node.parentElement.querySelector(".ui-field-unit,[data-field-unit]"),
         stepper:Boolean(stepper), pager, touch:matchMedia("(any-pointer:coarse)").matches,
         libraryFrame:!!node.closest(frame),
+        cell:(cell => cell && {x:cell.getBoundingClientRect().left, height:cell.clientHeight})(node.closest(".ui-sheet-grid tbody td")),
         search, palette, valueWidth:native ? box.width - ["Left", "Right"].reduce((sum, side) =>
           sum + parseFloat(style[`border${side}Width`]) + parseFloat(style[`padding${side}`]), 0) : null};
     });
@@ -215,6 +216,13 @@ function fieldResults(items) {
     if (item.pager) {
       metrics.push({kind:"pager field height", label:item.name, actual:item.height, expected:20});
       metrics.push({kind:"pager number centred", label:item.name, actual:item.text ? item.text.x + item.text.width / 2 : null, expected:item.x + item.width / 2});
+      continue;
+    }
+    // A field in a spreadsheet grid is its cell (shell/ui/spreadsheet.css): as tall as the row, its text 8 px from the
+    // cell's edge, on the column head's text.
+    if (item.cell) {
+      metrics.push({kind:"grid field height", label:item.name, actual:item.height, expected:item.cell.height});
+      metrics.push({kind:"grid field text inset", label:item.name, actual:item.text?.x - item.cell.x, expected:8});
       continue;
     }
     // On touch a stepper in a library frame (builder dialog, K.popover, tool surface) paints at 28 px and its −/+ are
@@ -618,6 +626,38 @@ async function sectionHeads(scope) {
   return scope.evaluate(measureSectionHeads, {...textReaderSource(), tolerance:SECTION_HEAD_TOLERANCE});
 }
 
+// A window's parts (docs/ui-library.md, Body rhythm): a section stands 12 px from what comes before and after it, a box
+// (a list, a table, a picture, a text box, a group a feature builds) 8 px from what is next to it, or more. Rows follow
+// one another as one group, and a sentence brings its own margins, so the space between those is not judged here.
+function measureParts(root) {
+  const visible = node => node.getClientRects().length && getComputedStyle(node).visibility === "visible" && node.getBoundingClientRect().height > 0 &&
+    !/absolute|fixed/.test(getComputedStyle(node).position);
+  const row = ".ui-prop-row,.ui-field-row,.ui-settings-row,.ui-checkbox-row,.ui-radio-row,label", words = "p,small,hr,.ui-prop-help,.ui-prop-error,.ui-section-note",
+    head = ".ui-section-head,.ui-section-title,summary,h2,h3", other = "button,a,span:not(.ui-field-measure),.ui-section-foot,.ui-dialog-actions,.ui-dialog-head";
+  const result = [], bodies = [...root.querySelectorAll(".ui-split-dialog > .ui-dialog-body")], plain = root.matches(".shell-dialog:not(.ui-split-dialog)") ? [root] : [];
+  for (const [list, sections] of [[[...plain, ...bodies], false], [[...root.querySelectorAll(".ui-section")], true]]) for (const box of list) {
+    if (getComputedStyle(box).display !== "block" && sections) continue;   // a feature's own grid of parts
+    const parts = [...box.children].filter(visible);
+    parts.slice(1).forEach((part, i) => {
+      const before = parts[i], gap = part.getBoundingClientRect().top - before.getBoundingClientRect().bottom;
+      if (gap < -1 || [part, before].some(n => n.matches(head) || n.matches(other))) return;
+      const section = [part, before].some(n => n.matches(".ui-section"));
+      if (!section && (part.matches(words) || before.matches(words) || part.matches(row) && before.matches(row))) return;
+      const name = n => n.tagName.toLowerCase() + [...n.classList].map(c => "." + c).join("");
+      result.push({kind:"parts too close", label:name(before) + " | " + name(part), actual:Math.max(0, (section ? 12 : 8) - gap), expected:0});
+    });
+  }
+  // An empty state starts on the content edge: 8 px in from a pane that has no inset, and nothing further in from one that
+  // has. Rows carry their text 8 px in, so in a list it does too.
+  for (const empty of root.querySelectorAll(".ui-empty:not([data-centred],tr,td)")) if (visible(empty) && !empty.parentElement.matches(".ui-list")) {
+    let pane = empty.parentElement; while (pane !== root && getComputedStyle(pane).overflowY === "visible") pane = pane.parentElement;
+    const margin = parseFloat(getComputedStyle(empty).marginInlineStart), inset = empty.getBoundingClientRect().left - margin - pane.getBoundingClientRect().left - pane.clientLeft;
+    result.push({kind:"empty state off the content edge", label:empty.textContent.trim().slice(0, 40), actual:inset > .5 ? margin : 8 - margin, expected:0});
+  }
+  return result;
+}
+const partGaps = scope => scope.evaluate(measureParts);
+
 // Tables (docs/ui-library.md#table, 2026-12-19). The header and a text row are 28 px, a row that holds a field 36 px,
 // a table of title-over-detail rows 36 px, each a whole pixel; a row that holds something taller than a field (an empty
 // state, stacked fields) is only a whole pixel. No cell wraps. Each text cell's capitals are centred on its row, within
@@ -946,5 +986,5 @@ async function shiftsByPixel(locator, axis, measure, label) {
 module.exports = {FIELD, near, fields, fieldResults, measureFieldText, fieldTextResults, assertFieldTextPerturbations,
   assertStackedCaptionPerturbation, FIELD_TEXT_CONTROL,
   preferenceGeometry, keyListGeometry, dialogSections, viewportGeometry, assertLauncher, failures, changesByPixel, shiftsByPixel,
-  sectionHeads, tableGeometry, fieldClipResults, cutText, allowedCut, staleCuts,
+  sectionHeads, partGaps, tableGeometry, fieldClipResults, cutText, allowedCut, staleCuts,
   fitMinimum, inMinimumWindow, resizeWindow};

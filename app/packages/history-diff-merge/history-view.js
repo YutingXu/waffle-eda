@@ -403,8 +403,8 @@ globalThis.WaffleHistoryView = (() => {
         title.textContent = "Local snapshots"; text.append(title);
         meta.append(el("span", "hv-when", plural(it.count, "snapshot")));
       } else if (it.type === "snapshot") {
-        title.textContent = it.s.error ? it.s.title : it.s.title; text.append(title);
-        if (it.s.error) r.dataset.state = "broken";
+        title.textContent = it.s.title; text.append(title);
+        if (it.s.error) meta.append(K.dot("danger", {label: "Not readable"}));
         meta.append(el("span", "hv-when", agoTs(it.s.ts)));
       } else if (it.type === "revision") {
         text.append(K.badge(it.s.title, it.s.status === "released" ? "success" : null)); title.textContent = it.s.notes || "Board revision"; text.append(title);
@@ -835,7 +835,6 @@ globalThis.WaffleHistoryView = (() => {
         title: pair ? "Compare the two selected commits" : c.parents.length ? "Compare with its first parent" : "Compare with an empty design",
         run: () => pair ? compareCommits(pair.older, pair.newer) : compareCommits(parentOf(c), c)});
       const more = K.iconButton("more", "More commit actions", {size: "sm"});
-      more.dataset.menuIndicator = "custom";
       G.WaffleNavCommon.actionMenu(more, commands(items[keyIndex.get(c.revision)] || {type: "commit", c}));
       out.push(actionsRow(compare, K.button("With working design", {size: "sm", run: () => compareWithWorking(c), title: "Compare with the working design, unsaved edits included"}),
         K.button("Restore as copy", {size: "sm", run: () => restoreCommit(c), title: "Open this commit as a new unsaved copy; the project stays as it is"}), more));

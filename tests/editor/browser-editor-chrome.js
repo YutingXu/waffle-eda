@@ -332,7 +332,7 @@ function geometryProblems(m) {
   check(m.tree.length>=4,"real tree rows are present",m.tree.length);
   const depthX = new Map();
   for (const row of m.tree) {
-    rect(row.row,null,24,"tree depth "+row.depth+" row");
+    rect(row.row,null,m.coarse ? 36 : 24,"tree depth "+row.depth+" row");
     rect(row.glyph,16,16,"tree depth "+row.depth+" icon");
     if (row.depth<2) rect(row.chevron,12,12,"tree depth "+row.depth+" chevron");
     check(!!row.label,"tree depth "+row.depth+" has a label");

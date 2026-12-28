@@ -446,7 +446,7 @@ async function run(){
   node("dialog[open] button.is-primary").click();
   await until(()=>node("#project-name").textContent==="Fresh board","new project");
   await openPanel("components");
-  await until(()=>document.querySelector("#parts .side-note")?.textContent==="No components placed","empty component list");
+  await until(()=>document.querySelector("#parts .ui-empty")?.textContent==="No components placed","empty component list");
   assert.equal(document.querySelectorAll("#parts button").length,0);
   await openPanel("properties");
   host.edit(()=>{host.doc().name="Unsaved replacement";});

@@ -44,9 +44,12 @@
      muted like body text: light on the canvas and dark on the sheet, as the built-in themes draw them. Where the
      engine has relative colours (below) the ink follows the surface, so a theme with a light canvas keeps it legible. */
   --canvas-ink:#c4c4c4;--sheet-ink:#4a4846;
+  /* The accent and status colours of a drawing there, half way to that ink, so they read on the canvas and the sheet in every theme. */
+  --canvas-accent:color-mix(in srgb,var(--accent) 50%,var(--canvas-ink));--canvas-info:color-mix(in srgb,var(--info) 50%,var(--canvas-ink));--canvas-success:color-mix(in srgb,var(--ok-mark) 50%,var(--canvas-ink));--canvas-warning:color-mix(in srgb,var(--warning) 50%,var(--canvas-ink));--canvas-danger:color-mix(in srgb,var(--danger) 50%,var(--canvas-ink));
+  --sheet-accent:color-mix(in srgb,var(--accent) 50%,var(--sheet-ink));--sheet-info:color-mix(in srgb,var(--info) 50%,var(--sheet-ink));--sheet-success:color-mix(in srgb,var(--ok-mark) 50%,var(--sheet-ink));--sheet-warning:color-mix(in srgb,var(--warning) 50%,var(--sheet-ink));--sheet-danger:color-mix(in srgb,var(--danger) 50%,var(--sheet-ink));
   --printed-paper:#fff;--elev-print-tile:0 1px 4px rgba(0,0,0,.28);--elev-print-zoom:0 2px 10px rgba(0,0,0,.35);
   --z-sticky:1;--z-float:30;--z-toast:35;--z-popover:40;--z-alert:60;--z-top:1000;
-  --ctl-h-sm:calc(20px + var(--d-row));--ctl-h:calc(24px + var(--d-row));--ctl-h-lg:calc(28px + var(--d-row));--ctl-h-touch:44px;--row-h-touch:36px;--ctl-px:8px;--status-min:min(9rem,16vw);--search-w:200px;
+  --ctl-h-sm:calc(20px + var(--d-row));--ctl-h:calc(24px + var(--d-row));--ctl-h-lg:calc(28px + var(--d-row));--ctl-h-touch:44px;--row-h-touch:36px;--row-h-min:0px;--ctl-px:8px;--status-min:min(9rem,16vw);--search-w:200px;
   /* Editor chrome uses a fixed default grid, independently of the dialog Field and control heights. */
   /* Visual rules never take space away from a bar's controls. */
   --chrome-rule-top:inset 0 1px;--chrome-rule-bottom:inset 0 -1px;--chrome-rule-left:inset 1px 0;
@@ -81,6 +84,9 @@
     --sheet-ink:color-mix(in srgb,oklch(from var(--sheet) clamp(0,(.6 - l) * 1000,1) 0 0) 72%,var(--sheet));
   }
 }
+/* The least height of a row that takes a tap: a menu entry, a panel's list, tree or table row, a grid row. A row's own
+   height is max(its height, var(--row-h-min)), so no row needs a touch rule of its own. */
+@media (any-pointer:coarse) {:root {--row-h-min:var(--row-h-touch)}}
 * {box-sizing:border-box}
 /* Native behaviour (docs/design-system.md): the window behaves like a Mac app, not a page.
    Chrome is not selectable, shows the arrow, never rubber-bands, scrolls or pinch-zooms as a
@@ -95,7 +101,9 @@ body {margin:0;height:100vh;height:100dvh;min-height:260px;display:flex;flex-dir
 button,input,select,textarea {font:inherit;color:inherit}
 /* Buttons use the arrow, as on macOS; only text links use the pointing hand. */
 button {background:transparent;border:0;padding:0;cursor:default;line-height:1.25}
-:where(a[href]) {cursor:pointer}
+/* A text link: the accent ink, with a line under the pointer only. */
+:where(a[href]) {cursor:pointer;color:var(--accent-text);text-decoration:none}
+:where(a[href]:hover) {text-decoration:underline}
 :where(:focus-visible) {outline:var(--focus-w) solid var(--focus);outline-offset:calc(-1 * var(--focus-w))}
 button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible,textarea:focus-visible,[role="listbox"]:focus-visible {outline:var(--focus-w) solid var(--focus);outline-offset:calc(-1 * var(--focus-w))}
 button:disabled {opacity:.38;cursor:default}
@@ -133,7 +141,7 @@ h1,h2,h3,h4,p {margin:0}
 .work-menu > summary {list-style:none;cursor:default}
 .work-menu > summary::-webkit-details-marker {display:none}
 .menu-items {position:absolute;z-index:6;top:calc(100% + 2px);inset-inline-start:0;width:max-content;min-width:190px;max-width:min(300px,85vw);max-height:calc(100vh - 60px);overflow:auto;padding:4px;border:1px solid var(--line-strong);border-radius:var(--r-lg);background:var(--menu-bg);box-shadow:var(--elev-2)}
-.menu-items button {display:flex;align-items:center;justify-content:space-between;gap:22px;width:100%;min-height:var(--ctl-h);padding:3px 10px 3px 22px;text-align:left;font-size:var(--fs-12);position:relative}
+.menu-items button {display:flex;align-items:center;justify-content:space-between;gap:22px;width:100%;min-height:max(var(--ctl-h),var(--row-h-min));padding:3px 10px 3px 22px;text-align:left;font-size:var(--fs-12);position:relative}
 .menu-items :is([role=menuitemcheckbox],[role=menuitemradio])[aria-checked=true]::before {content:"✓";content:"✓" / "";position:absolute;left:7px;font-size:var(--fs-11);color:currentColor}
 .menu-items button > .ui-shortcut {flex:none;margin-inline-start:var(--s-8)}
 .menu-items hr {border:0;border-top:1px solid var(--line);margin:4px 4px}
@@ -246,7 +254,7 @@ h1,h2,h3,h4,p {margin:0}
 /* The title row sits in a band as tall as a touch target, so the actions' hit areas cover no other row. */
 .project-entry {
   position:relative;--project-action-size:var(--chrome-row-height);--project-action-gap:var(--s-2);--project-title-band:var(--chrome-row-height);
-  --project-title-gutter:calc((var(--project-title-band) - var(--chrome-row-height)) / 2);
+  --project-title-gutter:calc((var(--project-title-band) - max(var(--chrome-row-height),var(--row-h-min))) / 2);
   padding-block-start:var(--project-title-gutter)
 }
 .project-entry + .project-entry {margin-block-start:var(--s-4);padding-block-start:calc(var(--project-title-gutter) + var(--s-4));border-block-start:1px solid var(--divider)}

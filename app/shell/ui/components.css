@@ -26,7 +26,7 @@
    The trailing edge: a control with no fill at rest ends a row with its ink, not its box. Each such control names how
    far its ink sits inside its box (--ui-edge-outdent): an icon button, the space around its 16 px icon plus the
    keyline inset of the bank's glyphs (--ui-glyph-inset); a quiet button, its padding and border; the close, the room
-   around its × (--ui-close-ink-inset). The last control of a heading row, a row's actions, a builder dialog's head, a
+   around its × (--ui-close-ink-inset). The last control on show of a heading row, a row's actions, a builder dialog's head, a
    workspace stage or section head, a field-with or a toolbar band (and a library panel's head and toolbars) is
    outdented by that much, so its ink is on the content edge and its hover fill reaches into the inset. A control
    with a fill at rest (secondary, primary) keeps its box on the edge. The leading edge is the same rule mirrored: a
@@ -37,19 +37,18 @@
   --ui-glyph-inset:2.4px; /* the bank's 24-unit glyphs keep 3.2 to 4.2 units (2.1 to 2.8 px at 16 px) inside their box; one value for all */
 }
 :is(.ui-icon-button) {--ui-edge-outdent:calc((var(--ui-control-height,var(--ctl-h)) - var(--s-16)) / 2 + var(--ui-glyph-inset))}
-:is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface) :is(.ui-section-actions,.ui-row-actions,.ui-split-head-actions):not(:is(.ui-split-manager,.ui-split) *) > :last-child,
-.ui-manager-side:has(> .ui-section > .ui-list[data-columns]) :is(.ui-section-actions,.ui-row-actions) > :last-child,
+:is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface) :is(.ui-section-actions,.ui-row-actions,.ui-split-head-actions):not(:is(.ui-split-manager,.ui-split) *) > :nth-last-child(1 of :not([hidden])),
+.ui-manager-side:has(> .ui-section > .ui-list[data-columns]) :is(.ui-section-actions,.ui-row-actions) > :nth-last-child(1 of :not([hidden])),
 .shell-dialog :is(.ui-dialog-head) > .ui-close:last-child,
-:is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface) :is(.ui-workspace-stage-hd,.ui-workspace-sec-hd,.ui-field-with,.ui-toolbar:not([data-floating],[data-table])) > :last-child,
-:where(.shell-dialog) > .ui-sheet-toolbar > :last-child,
-:is(.ui-panel,.ui-dock-panel) :is(.ui-panel-head,.ui-toolbar:not([data-floating],[data-table])) > :last-child {margin-inline-end:calc(-1 * var(--ui-edge-outdent,0px))}
+:is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface) :is(.ui-workspace-stage-hd,.ui-workspace-sec-hd,.ui-field-with,.ui-toolbar:not([data-floating],[data-table])) > :nth-last-child(1 of :not([hidden])),
+:where(.shell-dialog) > .ui-sheet-toolbar > :nth-last-child(1 of :not([hidden])),
+:is(.ui-panel,.ui-dock-panel) :is(.ui-panel-head,.ui-toolbar:not([data-floating],[data-table])) > :nth-last-child(1 of :not([hidden])) {margin-inline-end:calc(-1 * var(--ui-edge-outdent,0px))}
 :where(.shell-dialog > .ui-dialog-body,.ui-popover:has(> .ui-popover-head),.ui-tool-surface > .ui-tool-content) .ui-toolbar:where(:not([data-floating],[data-table],.ui-split *,:is(.ui-manager-bar,.ui-section-actions,.ui-split-head-actions,.ui-field-with) > :not(:first-child))) > :first-child,
 :where(.shell-dialog) > .ui-sheet-toolbar > :first-child,
 :where(.ui-panel,.ui-dock-panel) .ui-toolbar:where(:not([data-floating],[data-table])) > :first-child,
 :where(.shell-dialog) > .ui-toolbar:where(:not([data-floating],[data-table])) > :first-child {margin-inline-start:calc(-1 * var(--ui-edge-outdent-start,var(--ui-edge-outdent,0px)))}
 
-/* Menu choices share the highlighted row; a trigger may supply its own indicator. */
-.action-menu-button:where(:not([data-menu-indicator=custom]))::after {content:"";display:inline-block;margin-inline-start:var(--s-6);vertical-align:middle;border-inline:3px solid transparent;border-top:4px solid currentColor}
+/* Menu choices share the highlighted row. */
 :is(.nav-menu-item,.menu-items button,.ui-menu-buttons > button,.ui-menu-picks button,.ui-chrome-action-compact) {border-radius:var(--r-sm)}
 /* One active item: hover lights a row only when it is the focused item or its menu does not hold focus
    (a menu opened by the mouse), so a key-opened menu never shows a second highlight under the pointer.
@@ -100,7 +99,7 @@ details[open] > [data-hover=raised]:not([aria-expanded=false]) {background:var(-
 @media (hover:hover) and (pointer:fine) {
   .ui-layer-action:is([aria-expanded=false]:hover:not(:disabled),:not([aria-expanded],.copper[aria-pressed=true]):hover) {background:var(--hover);color:var(--ink-bright)}
 }
-.ui-layer-action:not(.copper,[aria-expanded])[aria-current=true] {box-shadow:inset 0 calc(-1 * var(--s-2)) 0 var(--accent);color:var(--ink-bright)}
+.ui-layer-action:not(.copper,[aria-expanded])[aria-current]:where(:not([aria-current=false])) {box-shadow:inset 0 calc(-1 * var(--s-2)) 0 var(--accent);color:var(--ink-bright)}
 
 /* ---- Chip: a compact toggle or token (filters, scopes, picked values) ---------------------------
    22 px, the control radius, a hairline when off and a raised neutral fill when on. Never a pill and
@@ -218,6 +217,10 @@ details[open] > [data-hover=raised]:not([aria-expanded=false]) {background:var(-
    the detail a muted line under it that wraps, one meta (a badge or swatch) at the row's end. */
 :is(.ui-checkbox-row,.ui-radio-row)[data-detail] {align-items:start;padding-block:var(--s-4)}
 :is(.ui-checkbox-row,.ui-radio-row)[data-detail] > input {margin-block-start:calc((1lh - var(--ui-check-size)) / 2)}
+/* A plain label that wraps keeps its box on the first line too. The two stand in the row's middle together, so one line
+   stays where it was. */
+:is(.ui-checkbox-row,.ui-radio-row):where(:not([data-detail])):has(> input:first-child + span:last-child) {display:grid;grid-template-columns:auto minmax(0,1fr);align-content:center;align-items:start}
+:is(.ui-checkbox-row,.ui-radio-row):where(:not([data-detail])) > input:first-child:has(+ span:last-child) {margin-block-start:calc((1lh - var(--ui-check-size)) / 2)}
 :is(.ui-option-text) {display:grid;flex:1 1 auto;min-inline-size:0}
 :is(.ui-option-text) > :is(.ui-row-detail) {white-space:normal}
 :is(.ui-checkbox-row,.ui-radio-row)[data-detail] > :not(input,.ui-option-text) {margin-block-start:calc((1lh - var(--s-16)) / 2)}
@@ -269,8 +272,9 @@ details[open] > [data-hover=raised]:not([aria-expanded=false]) {background:var(-
 :is(.ui-section) {min-inline-size:0}
 :is(.ui-section) + :is(.ui-section) {margin-block-start:var(--s-12)}
 /* A container that spaces its children with a 12 px gap (a workspace rail) is the rhythm itself: its sections add no
-   margin, so they stand 12 px apart there too, not 24. */
+   margin, so they stand 12 px apart there too, not 24; a stage spaces its children by 8 px. */
 :is(.ui-workspace-controls) > :is(.ui-section) + :is(.ui-section) {margin-block-start:0}
+:is(.ui-workspace-stage) > :is(.ui-section) + :is(.ui-section) {margin-block-start:var(--s-4)}
 :is(.ui-section-head) {
   min-block-size:var(--ctl-h);margin:0 0 var(--s-4);border-block-end:1px solid var(--line);color:var(--head-ink);
 }
@@ -323,7 +327,8 @@ details.ui-section:not([open]) > summary.ui-section-head {border-block-end:0}
 /* A value that stacks several lines (data-top) starts with a field: the caption sits on that field's centre line. */
 :is(.ui-prop-row)[data-top] {align-items:start}
 :is(.ui-prop-row)[data-top] > :first-child {padding-block-start:calc((var(--field-height) - 1lh) / 2)}
-:is(.ui-prop-row) > :is(.ui-button) {justify-self:start;min-inline-size:0;max-inline-size:100%}
+/* A button or a badge in the value column is as wide as its words. */
+:is(.ui-prop-row) > :is(.ui-button,.ui-badge) {justify-self:start;min-inline-size:0;max-inline-size:100%}
 :is(.ui-prop-row)[data-stacked] {grid-template-columns:minmax(0,1fr);row-gap:var(--s-2)}
 /* A help or error line: one face wherever it sits, under a property row's value, under a stacked value, or after a
    field with no caption (R21). It starts on the value's text edge: a field's text (9 px in: its padding and border),
@@ -354,25 +359,24 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 :is(.ui-field-with) > :not(:first-child) {flex:none}
 :is(.ui-prop-row) > :is(.ui-segmented) > :is(.ui-segment),.ui-segmented[data-fill] > .ui-segment {flex:1 1 0;min-inline-size:0}
 /* A number keeps its unit inside the field's box, at the trailing edge (R15): in property rows, settings rows, table
-   cells, toolbar fields and option rows; a .ui-field-measure elsewhere keeps the unit beside the field. The box
+   cells, toolbar fields, option rows and where the field is a dialog's own part; a .ui-field-measure elsewhere keeps the unit beside the field. The box
    carries the field's face and states (controls.css › disabled and read-only fields), so the input inside stays
    clear. It is the field's height everywhere; it fills the value column in property and settings rows and its cell
    in a table, and holds the number and its unit in a toolbar or an option row. */
-.ui-field-measure:is(.ui-prop-row > *,.ui-prop-row > :not(.ui-prop-value,.ui-prop-error) > *,.ui-table td > *,.ui-toolbar-field > *,.ui-settings-row *,:is(.ui-checkbox-row,.ui-radio-row) > *) {
+.ui-field-measure:is(.ui-dialog-body,.ui-prop-row > *,.ui-prop-row > :not(.ui-prop-value,.ui-prop-error) > *,.ui-table td > *,.ui-toolbar-field > *,.ui-settings-row *,:is(.ui-checkbox-row,.ui-radio-row) > *) {
   box-sizing:border-box;inline-size:100%;align-self:center;block-size:var(--field-height);min-block-size:0;gap:var(--s-4);
   padding-inline-end:var(--s-8);border:1px solid var(--input-line);border-radius:var(--chrome-control-radius);background-color:var(--field);
 }
-.ui-field-measure:is(.ui-prop-row > *,.ui-prop-row > :not(.ui-prop-value,.ui-prop-error) > *,.ui-table td > *,.ui-toolbar-field > *,.ui-settings-row *,:is(.ui-checkbox-row,.ui-radio-row) > *) > input {flex:1 1 auto;inline-size:0;min-inline-size:0;block-size:100%;min-block-size:0;border:0;background:none;box-shadow:none;outline:0}
-.ui-field-measure:is(.ui-prop-row > *,.ui-prop-row > :not(.ui-prop-value,.ui-prop-error) > *,.ui-table td > *,.ui-toolbar-field > *,.ui-settings-row *,:is(.ui-checkbox-row,.ui-radio-row) > *):is(.ui-toolbar-field > *,:is(.ui-checkbox-row,.ui-radio-row) > *) {inline-size:auto;flex:none}
-.ui-field-measure:is(.ui-prop-row > *,.ui-prop-row > :not(.ui-prop-value,.ui-prop-error) > *,.ui-table td > *,.ui-toolbar-field > *,.ui-settings-row *,:is(.ui-checkbox-row,.ui-radio-row) > *):is(.ui-toolbar-field > *,:is(.ui-checkbox-row,.ui-radio-row) > *) > input {flex:none;inline-size:var(--field-number-width)}
-.ui-field-measure:is(.ui-prop-row > *,.ui-prop-row > :not(.ui-prop-value,.ui-prop-error) > *,.ui-table td > *,.ui-toolbar-field > *,.ui-settings-row *,:is(.ui-checkbox-row,.ui-radio-row) > *):has(> input:focus-visible) {outline:var(--focus-w) solid var(--focus);outline-offset:calc(-1 * var(--focus-w))}
-:is(.ui-prop-row) > :is(.ui-field-measure):has(> input:is([aria-invalid=true],:user-invalid)),
-:is(.ui-prop-row) > :not(.ui-prop-value,.ui-prop-error) > :is(.ui-field-measure):has(> input:is([aria-invalid=true],:user-invalid)) {border-color:var(--error)}
-.ui-field-measure:is(.ui-prop-row > *,.ui-prop-row > :not(.ui-prop-value,.ui-prop-error) > *,.ui-table td > *,.ui-toolbar-field > *,.ui-settings-row *,:is(.ui-checkbox-row,.ui-radio-row) > *):has(> input[data-edit-rejected]) {border-color:var(--ui-field-error,var(--err-mark))}
-.ui-field-measure:is(.ui-prop-row > *,.ui-prop-row > :not(.ui-prop-value,.ui-prop-error) > *,.ui-table td > *,.ui-toolbar-field > *,.ui-settings-row *,:is(.ui-checkbox-row,.ui-radio-row) > *):has(> input[data-edit-rejected=ink]) {--ui-field-error:var(--error-ink)}
-.ui-field-measure:is(.ui-prop-row > *,.ui-prop-row > :not(.ui-prop-value,.ui-prop-error) > *,.ui-table td > *,.ui-toolbar-field > *,.ui-settings-row *,:is(.ui-checkbox-row,.ui-radio-row) > *):has(> input:disabled) {border-color:var(--line);background-color:color-mix(in srgb,var(--field) 55%,var(--soft))}
-.ui-field-measure:is(.ui-prop-row > *,.ui-prop-row > :not(.ui-prop-value,.ui-prop-error) > *,.ui-table td > *,.ui-toolbar-field > *,.ui-settings-row *,:is(.ui-checkbox-row,.ui-radio-row) > *):has(> input[readonly]:not(:disabled)) {border-color:transparent;background-color:color-mix(in srgb,var(--ink) 6%,transparent)}
-.ui-field-measure:is(.ui-prop-row > *,.ui-prop-row > :not(.ui-prop-value,.ui-prop-error) > *,.ui-table td > *,.ui-toolbar-field > *,.ui-settings-row *,:is(.ui-checkbox-row,.ui-radio-row) > *) > input[readonly]:not(:disabled) {background:none}
+.ui-field-measure:is(.ui-dialog-body,.ui-prop-row > *,.ui-prop-row > :not(.ui-prop-value,.ui-prop-error) > *,.ui-table td > *,.ui-toolbar-field > *,.ui-settings-row *,:is(.ui-checkbox-row,.ui-radio-row) > *) > input {flex:1 1 auto;inline-size:0;min-inline-size:0;block-size:100%;min-block-size:0;border:0;background:none;box-shadow:none;outline:0}
+.ui-field-measure:is(.ui-dialog-body,.ui-prop-row > *,.ui-prop-row > :not(.ui-prop-value,.ui-prop-error) > *,.ui-table td > *,.ui-toolbar-field > *,.ui-settings-row *,:is(.ui-checkbox-row,.ui-radio-row) > *):is(.ui-toolbar-field > *,:is(.ui-checkbox-row,.ui-radio-row) > *) {inline-size:auto;flex:none}
+.ui-field-measure:is(.ui-dialog-body,.ui-prop-row > *,.ui-prop-row > :not(.ui-prop-value,.ui-prop-error) > *,.ui-table td > *,.ui-toolbar-field > *,.ui-settings-row *,:is(.ui-checkbox-row,.ui-radio-row) > *):is(.ui-toolbar-field > *,:is(.ui-checkbox-row,.ui-radio-row) > *) > input {flex:none;inline-size:var(--field-number-width)}
+.ui-field-measure:is(.ui-dialog-body,.ui-prop-row > *,.ui-prop-row > :not(.ui-prop-value,.ui-prop-error) > *,.ui-table td > *,.ui-toolbar-field > *,.ui-settings-row *,:is(.ui-checkbox-row,.ui-radio-row) > *):has(> input:focus-visible) {outline:var(--focus-w) solid var(--focus);outline-offset:calc(-1 * var(--focus-w))}
+.ui-field-measure:is(.ui-dialog-body,.ui-prop-row > *,.ui-prop-row > :not(.ui-prop-value,.ui-prop-error) > *,.ui-table td > *,.ui-toolbar-field > *,.ui-settings-row *,:is(.ui-checkbox-row,.ui-radio-row) > *):has(> input:is([aria-invalid=true],:user-invalid)) {border-color:var(--error)}
+.ui-field-measure:is(.ui-dialog-body,.ui-prop-row > *,.ui-prop-row > :not(.ui-prop-value,.ui-prop-error) > *,.ui-table td > *,.ui-toolbar-field > *,.ui-settings-row *,:is(.ui-checkbox-row,.ui-radio-row) > *):has(> input[data-edit-rejected]) {border-color:var(--ui-field-error,var(--err-mark))}
+.ui-field-measure:is(.ui-dialog-body,.ui-prop-row > *,.ui-prop-row > :not(.ui-prop-value,.ui-prop-error) > *,.ui-table td > *,.ui-toolbar-field > *,.ui-settings-row *,:is(.ui-checkbox-row,.ui-radio-row) > *):has(> input[data-edit-rejected=ink]) {--ui-field-error:var(--error-ink)}
+.ui-field-measure:is(.ui-dialog-body,.ui-prop-row > *,.ui-prop-row > :not(.ui-prop-value,.ui-prop-error) > *,.ui-table td > *,.ui-toolbar-field > *,.ui-settings-row *,:is(.ui-checkbox-row,.ui-radio-row) > *):has(> input:disabled) {border-color:var(--line);background-color:color-mix(in srgb,var(--field) 55%,var(--soft))}
+.ui-field-measure:is(.ui-dialog-body,.ui-prop-row > *,.ui-prop-row > :not(.ui-prop-value,.ui-prop-error) > *,.ui-table td > *,.ui-toolbar-field > *,.ui-settings-row *,:is(.ui-checkbox-row,.ui-radio-row) > *):has(> input[readonly]:not(:disabled)) {border-color:transparent;background-color:color-mix(in srgb,var(--ink) 6%,transparent)}
+.ui-field-measure:is(.ui-dialog-body,.ui-prop-row > *,.ui-prop-row > :not(.ui-prop-value,.ui-prop-error) > *,.ui-table td > *,.ui-toolbar-field > *,.ui-settings-row *,:is(.ui-checkbox-row,.ui-radio-row) > *) > input[readonly]:not(:disabled) {background:none}
 /* A switch starts at the value column, like every other control (elsewhere it sits at its row's end). */
 :is(.ui-prop-row) > :is(.ui-switch-row) {justify-self:start;inline-size:var(--ui-switch-w);min-block-size:var(--ui-switch-h);padding-inline-end:0}
 :is(.ui-prop-row) > :is(.ui-switch-row) > .ui-switch {inset-inline:0 auto}
@@ -482,8 +486,7 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 .ui-list[data-columns][role=tree]:not([data-layout],[data-reorder]):not(:has(> .ui-row > .ui-row-actions)) {grid-template-columns:minmax(0,1fr) auto}
 /* A picker's list of fixed height (K.list(rows, {fixed})): eight rows that scroll inside the plain dialog's body, so the
    frame stays plain. */
-.ui-list[data-fixed] {block-size:calc(8 * var(--chrome-row-height));overflow:hidden auto}
-@media (any-pointer:coarse) {.ui-list[data-fixed] {block-size:calc(8 * var(--ui-list-row-height,var(--ctl-h-lg)))}}
+.ui-list[data-fixed] {block-size:calc(8 * max(var(--chrome-row-height),var(--row-h-min)));overflow:hidden auto}
 .ui-list[data-layout=flush] {display:var(--ui-list-display,block)}
 .ui-list[data-layout=stacked] {display:flex;flex-direction:column;gap:var(--s-2)}
 .ui-list[data-layout=flush][tabindex="0"] {outline:none}
@@ -491,12 +494,12 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 :is(.ui-row):not(:where(.ui-list:is([data-layout=flush],[data-layout=stacked]) .ui-row)) {
   --ui-depth:0;
   box-sizing:border-box;display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center;column-gap:var(--s-6);
-  inline-size:100%;min-block-size:var(--chrome-row-height);padding-block:var(--s-2);
+  inline-size:100%;min-block-size:max(var(--chrome-row-height),var(--row-h-min));padding-block:var(--s-2);
   padding-inline:calc(var(--s-8) + var(--ui-depth) * var(--s-16)) var(--s-8);
   border:0;border-radius:var(--chrome-control-radius);background:transparent;color:var(--ink);
   font:var(--fs-12)/var(--lh) var(--font-ui);text-align:start;
 }
-:where(.ui-list[data-layout=flush]) .ui-row {display:var(--ui-row-display,flex);align-items:center;cursor:default}
+:where(.ui-list[data-layout=flush]) .ui-row {min-block-size:var(--row-h-min);display:var(--ui-row-display,flex);align-items:center;cursor:default}
 /* Framed rows and native detail cards share the hairline and four-pixel corner. */
 :is(.ui-card-row,.ui-disclosure-card) {border:1px solid var(--line);border-radius:var(--r-md)}
 .ui-disclosure-card {box-sizing:border-box;display:flex;align-items:center;min-height:44px;padding:var(--s-4) var(--s-8);cursor:default}
@@ -523,29 +526,29 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 :is(.ui-row-detail,.ui-row-subtitle) {color:var(--muted);font-size:var(--fs-11)}
 :is(.ui-row) > :is(.ui-row-meta) {grid-column:3;color:var(--muted);font-size:var(--fs-11);font-variant-numeric:tabular-nums;white-space:nowrap}
 :is(.ui-row) > :is(.ui-row-actions) {grid-column:4;display:flex;gap:var(--s-2);--ui-control-height:var(--ctl-h-sm)}
-:where(:root:not([data-pointer=touch])) :is(.ui-row):not(:hover,:focus-within,[aria-selected=true],[aria-current=true],[aria-checked=true]) > :is(.ui-row-actions[data-reveal]) {visibility:hidden}
+:where(:root:not([data-pointer=touch])) :is(.ui-row):not(:hover,:focus-within,[aria-selected=true],[aria-current]:where(:not([aria-current=false])),[aria-checked=true]) > :is(.ui-row-actions[data-reveal]) {visibility:hidden}
 /* A table row is no tab stop, so Tab must reach the actions that its focus shows. */
-:where(:root:not([data-pointer=touch])) :is(.ui-table) tr:not(:hover,:focus-within,[aria-selected=true],[aria-current=true]) > td > :is(.ui-row-actions[data-reveal]) {opacity:0}
+:where(:root:not([data-pointer=touch])) :is(.ui-table) tr:not(:hover,:focus-within,[aria-selected=true],[aria-current]:where(:not([aria-current=false]))) > td > :is(.ui-row-actions[data-reveal]) {opacity:0}
 /* A pressable row runs a command: its title takes the accent text ink (an info row stays in ink). */
-:is(.ui-row)[data-press]:not([aria-selected=true],[aria-current=true],[aria-pressed=true]) > .ui-row-text > .ui-row-title {color:var(--accent-text)}
+:is(.ui-row)[data-press]:not([aria-selected=true],[aria-current]:where(:not([aria-current=false])),[aria-pressed=true]) > .ui-row-text > .ui-row-title {color:var(--accent-text)}
 :where(:root:not([data-pointer=touch])) :is(.ui-row):not(:where(.ui-list:is([data-layout=flush],[data-layout=stacked]) .ui-row)):is(button,a,[role=option],[role=treeitem],[tabindex]):hover:not(:disabled,[aria-disabled=true]),
-.ui-project-row:not([aria-current=true]):hover,.ui-project-more:hover,
+.ui-project-row:not([aria-current]:where(:not([aria-current=false]))):hover,.ui-project-more:hover,
 :where(.ui-list[data-select-on-focus]:not(:focus)) .ui-row[aria-selected=true]:hover,
 :where(.ui-list[data-layout=flush]) .ui-row[role=option]:hover:not([aria-selected=true]) {background:var(--ui-row-hover,var(--hover))}
 :where(.ui-list[data-layout=stacked]) .ui-row[role=option]:hover:not([aria-selected=true]) {background:var(--ui-row-hover,transparent)}
 /* Project tree rows retain their document and collaboration columns. */
 .ui-project-row {
   display:grid;grid-template-columns:var(--s-12) var(--s-16) minmax(0,1fr) auto auto;align-items:center;column-gap:var(--s-4);
-  block-size:var(--chrome-row-height);min-block-size:var(--chrome-row-height);margin-inline:var(--s-6);list-style:none;
+  block-size:max(var(--chrome-row-height),var(--row-h-min));min-block-size:max(var(--chrome-row-height),var(--row-h-min));margin-inline:var(--s-6);list-style:none;
   padding-inline:calc(var(--s-4) + 14px * var(--project-row-depth,0)) var(--project-row-end,var(--s-4));
   border-radius:var(--chrome-control-radius);color:var(--chrome-ink);font-size:var(--fs-12);text-align:start;cursor:default;
 }
 .ui-project-row::-webkit-details-marker {display:none}
 .ui-project-row > .tree-label {grid-column:3;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ui-project-row > .tree-icon {grid-column:2;width:var(--s-16);height:var(--s-16);color:var(--icon-sch)}
-:is(.ui-row,.ui-project-row):where(:not(.ui-list[data-select-on-focus]:not(:focus) .ui-row)):is([aria-selected=true],[aria-current=true],[aria-pressed=true],[aria-checked=true]) {background:var(--ui-row-selected-fill,var(--selection));color:var(--ui-row-selected-ink,var(--selection-ink))}
-:is(.ui-row):where(:not(.ui-list[data-select-on-focus]:not(:focus) .ui-row)):is([aria-selected=true],[aria-current=true],[aria-pressed=true],[aria-checked=true]) :is(.ui-row-detail,.ui-row-subtitle,.ui-row-meta,.ui-row-icon) {color:var(--ui-row-selected-meta,inherit)}
-:is(.ui-row):where(:not(.ui-list[data-select-on-focus]:not(:focus) .ui-row)):is([aria-selected=true],[aria-current=true],[aria-pressed=true],[aria-checked=true]) :is(.ui-badge:where(:not([data-outline])),.ui-count:not([data-strong])) {background:transparent;outline:1px solid color-mix(in srgb,var(--selection-ink) 45%,transparent);outline-offset:-1px;color:var(--selection-ink)}
+:is(.ui-row,.ui-project-row):where(:not(.ui-list[data-select-on-focus]:not(:focus) .ui-row)):is([aria-selected=true],[aria-current]:where(:not([aria-current=false])),[aria-pressed=true],[aria-checked=true]) {background:var(--ui-row-selected-fill,var(--selection));color:var(--ui-row-selected-ink,var(--selection-ink))}
+:is(.ui-row):where(:not(.ui-list[data-select-on-focus]:not(:focus) .ui-row)):is([aria-selected=true],[aria-current]:where(:not([aria-current=false])),[aria-pressed=true],[aria-checked=true]) :is(.ui-row-detail,.ui-row-subtitle,.ui-row-meta,.ui-row-icon) {color:var(--ui-row-selected-meta,inherit)}
+:is(.ui-row):where(:not(.ui-list[data-select-on-focus]:not(:focus) .ui-row)):is([aria-selected=true],[aria-current]:where(:not([aria-current=false])),[aria-pressed=true],[aria-checked=true]) :is(.ui-badge:where(:not([data-outline])),.ui-count:not([data-strong])) {background:transparent;outline:1px solid color-mix(in srgb,var(--selection-ink) 45%,transparent);outline-offset:-1px;color:var(--selection-ink)}
 :is(.ui-row):is(:disabled,[aria-disabled=true]) {color:var(--ui-row-disabled-ink,var(--muted))}
 /* A row's name edited in place (K.nameRow): the field takes the title's place, its text on the title's x and baseline,
    and fills the row's height without changing it. It reaches back over the title's inset and ends with the title's
@@ -567,7 +570,7 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 :is(.ui-row)[data-state=broken] :is(.ui-row-title) {color:var(--error);text-decoration:line-through var(--error)}
 :is(.ui-row)[data-state=pending] {color:var(--muted)}
 :is(.ui-row):not(:where(.ui-list[data-layout=stacked] .ui-row)):focus-visible {outline:var(--focus-w) solid var(--focus);outline-offset:calc(-1 * var(--focus-w))}
-:is(.ui-row):not(:where(.ui-list[data-layout=stacked] .ui-row)):is([aria-selected=true],[aria-current=true],[aria-checked=true]):focus-visible {outline-color:var(--selection-ink)}
+:is(.ui-row):not(:where(.ui-list[data-layout=stacked] .ui-row)):is([aria-selected=true],[aria-current]:where(:not([aria-current=false])),[aria-checked=true]):focus-visible {outline-color:var(--selection-ink)}
 /* Tree rows add a disclosure chevron in the leading column; --ui-depth indents by 16 px a level. */
 :is(.ui-tree-row) {grid-template-columns:var(--s-12) auto minmax(0,1fr) auto auto}
 :is(.ui-tree-row) > :is(.ui-disclosure) {grid-column:1}
@@ -585,12 +588,10 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 :where([dir=rtl] [aria-expanded=false]) > :is(.ui-disclosure) {transform:rotate(90deg)}
 :is(.ui-tree-row:not([aria-expanded])) > :is(.ui-disclosure) {visibility:hidden}
 @media (any-pointer:coarse) {
-  :is(.ui-row):not(:where(.ui-list:is([data-layout=flush],[data-layout=stacked]) .ui-row)) {min-block-size:var(--ui-list-row-height,var(--ctl-h-lg))}
-  :where(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface) {
-    --ui-list-row-height:var(--row-h-touch);
+  :where(.shell-dialog,.doc-view > dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface) {
     & .ui-row {--ui-hit-height:var(--row-h-touch);--ui-hit-pad:var(--s-2)}
     & .ui-table :where(tbody > tr) {
-      block-size:var(--row-h-touch);--ui-hit-height:var(--row-h-touch);--ui-hit-pad:1px;
+      --ui-hit-height:var(--row-h-touch);--ui-hit-pad:1px;
       --ui-table-field-height:var(--ctl-h-touch);
     }
     /* Keep the full hit area, including the hairline. Only a lone glyph gets the full 44 px
@@ -622,6 +623,9 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 .ui-choice-focus:has(> input:focus-visible) {outline:var(--ui-choice-focus-width,var(--focus-w)) solid var(--focus);outline-offset:var(--ui-choice-focus-offset,2px)}
 /* ---- Table: a plain data table (lists with columns; the editable grid is shell/ui/spreadsheet.css) ---- */
 :is(.ui-table) {inline-size:100%;border-collapse:separate;border-spacing:0;font-size:var(--fs-12);line-height:var(--lh);font-variant-numeric:tabular-nums}
+:is(.ui-table) :where(tbody > tr) {block-size:var(--row-h-min)}
+/* A cell that is one check box is all of it the target: the box stands alone in a label.ui-check-cell. */
+:is(.ui-table) :is(.ui-check-cell) {display:grid;place-items:center;min-block-size:max(var(--ctl-h),var(--row-h-min));margin:calc(-1 * var(--s-2)) calc(-1 * var(--s-8))}
 :is(.ui-table) :where(th,td) {padding:var(--s-2) var(--s-8);text-align:start;border-block-end:1px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 :is(.ui-table) :where(thead th) {position:sticky;inset-block-start:0;z-index:var(--z-sticky);background:var(--panel-head);color:var(--muted);font-size:var(--fs-11);font-weight:var(--fw-medium);line-height:round(var(--lh) * 1em,1px)}
 /* In a dialog, a popover or a tool (the owner's design of 2026-12-19; the gallery shows it in a .ui-dialog): the
@@ -816,7 +820,7 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 /* The builder's banded frame (WaffleShell.dialog): between the head (and its tabs and toolbar) and the foot, one body
    region that scrolls with a 16 px inset; a split layout in it fills it edge to edge. */
 .shell-dialog.ui-split-dialog > .ui-dialog-body {flex:1 1 auto;min-block-size:0;overflow:auto;overscroll-behavior:contain;padding:var(--s-16)}
-.shell-dialog.ui-split-dialog > .ui-dialog-body:has(> :is(.ui-split-manager,.ui-split-workspace,.ui-split)) {display:flex;flex-direction:column;overflow:hidden;padding:0}
+.shell-dialog.ui-split-dialog > .ui-dialog-body:has(> :is(.ui-split-manager,.ui-split-workspace,.ui-split,.ui-sheet-body:only-child)) {display:flex;flex-direction:column;overflow:hidden;padding:0}
 .shell-dialog.ui-split-dialog > .ui-dialog-body > .ui-split {flex:1 1 auto}
 .shell-dialog.ui-split-dialog > .ui-sheet-toolbar {flex:none}
 .shell-dialog > .ui-split-foot {margin:0}
@@ -839,11 +843,6 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 .shell-dialog.ui-split-dialog > .ui-dialog-body > .ui-list:not([data-layout]):only-child > .ui-row {padding-inline:var(--s-16)}
 .shell-dialog.ui-split-dialog > .ui-dialog-body > .ui-table:only-child :where(th,td):first-child {padding-inline-start:var(--s-16)}
 .shell-dialog.ui-split-dialog > .ui-dialog-body > .ui-table:only-child :where(th,td):last-child {padding-inline-end:var(--s-16)}
-/* A section in a plain dialog's body (the builder marks each body part .ui-dialog-body) stands 12 px from the part
-   before and after it, whatever that part is, as two sections do. The other parts keep their own rhythm. One class of
-   weight, after the parts' own rules, so a feature's own margin for its part still wins. */
-:where(.shell-dialog > .ui-dialog-body) + .ui-section:where(.ui-dialog-body),
-:where(.shell-dialog > .ui-section.ui-dialog-body) + .ui-dialog-body {margin-block-start:var(--s-12)}
 :is(.ui-split-dialog) > :is(.ui-tabs)[data-strip],
 :is(.ui-tool-surface).ui-split-dialog > :is(.ui-tool-content) > :is(.ui-tabs)[data-strip] {flex:none;padding-inline:var(--s-8)}
 
@@ -942,12 +941,13 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 :is(.ui-cad-well) :is(.ui-empty-title,.ui-empty > p) {color:inherit}
 :is(.ui-cad-well) > :where(img) {display:block;max-inline-size:100%;max-block-size:100%;object-fit:contain}
 :is(.ui-cad-well) > :where(canvas,svg) {display:block;inline-size:100%;block-size:auto}
-/* A drawing in a well takes the well's ink, as its empty state does: --canvas-ink on the canvas face, --sheet-ink on
-   paper, as --ink, --muted and currentColor, so a symbol, a footprint and their labels read in every theme. The well
+/* A drawing in a well, at any depth, takes the well's inks, as its empty state does: --canvas-ink on the canvas face,
+   --sheet-ink on paper, as --ink, --muted and currentColor, and that face's accent and status colours, so a symbol, a
+   footprint, a mark and their labels read in every theme. A button's or a label's glyph is no drawing. The well
    is positioned, so its overlay label (K.overlayLabel, appended to the well) sits in its end corner on its own
    surface, in the theme's ink. */
-:is(.ui-cad-well) > :where(canvas,svg) {--ink:var(--canvas-ink);--muted:var(--canvas-ink);color:var(--canvas-ink)}
-:is(.ui-cad-well)[data-face=paper] > :where(canvas,svg) {--ink:var(--sheet-ink);--muted:var(--sheet-ink);color:var(--sheet-ink)}
+.ui-cad-well :where(canvas,svg):where(:not(button *,.ui-overlay-label *)) {--ink:var(--canvas-ink);--muted:var(--canvas-ink);--accent:var(--canvas-accent);--accent-text:var(--canvas-accent);--info:var(--canvas-info);--success:var(--canvas-success);--ok-mark:var(--canvas-success);--warning:var(--canvas-warning);--danger:var(--canvas-danger);--error:var(--canvas-danger);color:var(--canvas-ink)}
+.ui-cad-well[data-face=paper] :where(canvas,svg):where(:not(button *,.ui-overlay-label *)) {--ink:var(--sheet-ink);--muted:var(--sheet-ink);--accent:var(--sheet-accent);--accent-text:var(--sheet-accent);--info:var(--sheet-info);--success:var(--sheet-success);--ok-mark:var(--sheet-success);--warning:var(--sheet-warning);--danger:var(--sheet-danger);--error:var(--sheet-danger);color:var(--sheet-ink)}
 
 /* Compact hairline-divided metric strip under a live preview or analysis map (no boxes inside boxes). */
 :is(.ui-stat-grid) {
@@ -1044,7 +1044,9 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 :is(.ui-tool-surface):is([data-dock-tabbed=true],[data-dock-host=window]) > :is(.ui-tool-head) > :is(.ui-tool-head-actions:not([hidden])) {margin-inline-start:auto}
 :is(.ui-tool-surface):is([data-dock-tabbed=true],[data-dock-host=window]) > :is(.ui-tool-head) > :is(.ui-tool-head-actions:not([hidden])) + :is(.ui-tool-controls) {margin-inline-start:0}
 /* Responsive container query breakpoints driven by actual panel width (not viewport width). */
-:is(.ui-tool-surface).ui-split-dialog > :is(.ui-tool-content) {padding:0;display:flex;flex-direction:column;overflow:hidden}
+/* A tool in the banded frame: its bands stay and the part under them scrolls. A dock too short for that part's floor scrolls
+   the whole tool instead. */
+:is(.ui-tool-surface).ui-split-dialog > :is(.ui-tool-content) {padding:0;display:flex;flex-direction:column;overflow:auto}
 @container ui-tool (max-width:599px) {
   :is(.ui-tool-surface) > :is(.ui-tool-head) {padding-inline:var(--s-8);gap:var(--s-4)}
   :is(.ui-tool-surface) > :is(.ui-tool-content) {padding:var(--s-8)}
@@ -1128,11 +1130,18 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 :is(.ui-notice-title) {font-weight:var(--fw-semibold)}
 :is(.ui-notice-actions) {display:flex;flex-wrap:wrap;gap:var(--s-4);flex:none;margin-block:calc(-1 * var(--s-2));--ui-control-height:var(--ctl-h-sm)}
 /* A floating notice (data-floating) is a banner over the canvas: the tone's tint over a solid surface, at
-   --elev-2, so the drawing never shows through. The feature places it (position, inset, layer). */
+   --elev-2, so the drawing never shows through. All of them have one place, which the library owns: the foot of the
+   editing area (WaffleToast.notice puts them there), so above the layer bar and the bottom dock, and above the action
+   band of a document that is an editor. One shows at a time: a danger or warning before the others, else the newest. */
 :is(.ui-notice)[data-floating] {
-  flex-wrap:wrap;align-items:center;box-sizing:border-box;max-inline-size:calc(100vw - 2 * var(--s-16));padding-block:var(--s-6);padding-inline:var(--s-12) var(--s-6);
+  position:absolute;z-index:var(--z-float);inset-inline:0;inset-block-end:var(--s-12);margin-inline:auto;inline-size:max-content;animation:atrium-rise var(--motion-base) var(--ease-decelerate);
+  flex-wrap:wrap;align-items:center;box-sizing:border-box;max-inline-size:calc(100% - 2 * var(--s-16));padding-block:var(--s-6);padding-inline:var(--s-12) var(--s-6);
   background:linear-gradient(var(--ui-tone-fill),var(--ui-tone-fill)) var(--surface);box-shadow:var(--elev-2);
 }
+:where(.document-view-active) :is(.ui-notice)[data-floating] {inset-block-end:calc(var(--ctl-h-lg) + var(--s-24))}
+:is(.ui-notice)[data-floating]:has(~ .ui-notice[data-floating]):not([data-tone=danger],[data-tone=warning]),
+:is(.ui-notice)[data-floating]:is([data-tone=danger],[data-tone=warning]):has(~ .ui-notice[data-floating]:is([data-tone=danger],[data-tone=warning])),
+.ui-notice[data-floating]:is([data-tone=danger],[data-tone=warning]) ~ .ui-notice[data-floating]:not([data-tone=danger],[data-tone=warning]) {display:none}
 :is(.ui-notice)[data-floating] > :is(.ui-dot) {margin-block-start:0}
 :is(.ui-notice)[data-floating] > :is(.ui-notice-text) {flex-basis:16em}
 
@@ -1141,12 +1150,14 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 :is(tr.ui-empty) {display:table-row;margin:0}
 :is(td.ui-empty) {display:table-cell;margin:0}
 :is(.ui-empty)[data-centred] {justify-items:center;align-content:center;text-align:center;min-block-size:120px}
-/* An empty state sits at the top of what it describes, on its text edge: in a section, a settings group, a popover, a
-   dialog's body or a tool's content its text starts on the content edge; in a list, on the rows' text (their 8 px
-   inset). Its own 8 px margin stays for the panes a feature builds, which give it no inset; a centred one fills its
-   well or pane. One class of weight, the contexts in :where(): a feature's own margin for it still wins. */
-:where(.ui-section,.ui-settings-group,.ui-popover,.ui-dialog-body,.ui-tool-content,.ui-manager-detail) > .ui-empty:where(:not([data-centred])) {margin:0}
-:where(.ui-list) > .ui-empty:where(:not([data-centred])) {margin:0 var(--s-8)}
+/* An empty state sits at the top of what it describes, on its text edge: in a window, a popover, a section or a settings
+   group its text starts on the content edge, however deep the feature puts it; in a list and in a pane of a split, on the
+   rows' text (their 8 px inset). Its own 8 px margin stays for the panes a feature builds with no inset; a pane with an
+   inset of its own sets it to 0. A centred one fills its well or pane. One class of weight, the contexts in :where(): a
+   feature's own margin for it still wins. */
+:where(.ui-section,.ui-settings-group,.ui-popover,.ui-dialog-body,.ui-tool-content,.ui-manager-detail,td) .ui-empty:where(:not([data-centred])),
+:where(.ui-dialog-body).ui-empty:where(:not([data-centred])) {margin:0}
+:where(.ui-list,.ui-manager-side,.ui-split-pane) > .ui-empty:where(:not([data-centred])) {margin:0 var(--s-8)}
 :is(.ui-empty-title) {margin:0;color:var(--ink);font-weight:var(--fw-semibold)}
 :is(.ui-empty) > :where(p) {margin:0;max-inline-size:44ch}
 :is(.ui-empty-actions) {display:flex;flex-wrap:wrap;gap:var(--s-8);margin-block-start:var(--s-4)}
@@ -1221,8 +1232,8 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 :is(.ui-thumb) > :is(.ui-thumb-art) > :where(img,canvas,svg) {display:block;inline-size:100%;block-size:100%;object-fit:contain}
 :is(.ui-thumb) > :is(.ui-thumb-label) {max-inline-size:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}
 :where(:root:not([data-pointer=touch])) :is(.ui-thumb):hover {background:var(--hover)}
-:is(.ui-thumb):is([aria-current=true],[aria-selected=true]) {color:var(--ink)}
-:is(.ui-thumb):is([aria-current=true],[aria-selected=true]) > :is(.ui-thumb-art) {outline:var(--focus-w) solid var(--accent);outline-offset:0}
+:is(.ui-thumb):is([aria-current]:where(:not([aria-current=false])),[aria-selected=true]) {color:var(--ink)}
+:is(.ui-thumb):is([aria-current]:where(:not([aria-current=false])),[aria-selected=true]) > :is(.ui-thumb-art) {outline:var(--focus-w) solid var(--accent);outline-offset:0}
 :is(.ui-thumb)[data-state=pending] > :is(.ui-thumb-art) {background:var(--button-face,var(--soft))}
 :is(.ui-thumb)[data-state=failed] > :is(.ui-thumb-art) {outline-color:var(--error)}
 /* A printed page is white paper in every theme, as the PDF it stands for. */
@@ -1325,3 +1336,22 @@ button:is(.ui-mention) {appearance:none;position:relative;display:inline;border:
 .ui-scroll-thumb[data-hot] {scale:1;pointer-events:auto;background:color-mix(in srgb, var(--ink) 52%, transparent)}
 :root:is([data-motion=reduce],[data-efficient]) .ui-scroll-thumb {transition-property:opacity}
 @media (prefers-reduced-motion:reduce) {:root .ui-scroll-thumb {transition-property:opacity}}
+
+/* The rhythm of a window's parts (approved 2026-12-28), once for every dialog, tool and section: a section stands 12 px from what
+   comes before and after it, and so do two boxes in a window's body. A box is a list, a table, a picture, a text box, or
+   a group a feature builds: anything but a row, a sentence or a small inline part. It stands 8 px from the field, the row
+   or the note next to it, and in a section from any box. Rows follow one another as one group, and a sentence keeps its
+   own margins. The builder marks each part of a plain body .ui-dialog-body; a banded body holds its parts. A hidden part
+   takes no room. One class of weight and after every part's own face, so a
+   feature's own margin for its part still wins. */
+:where(.shell-dialog > .ui-dialog-body,.ui-split-dialog > .ui-dialog-body > *,.ui-section > :not(.ui-section-head,summary)):where(:not([hidden],p,small,hr,.ui-prop-help,.ui-prop-error)) {
+  /* a box after it; a row after it, when it is a box */
+  :where(&,& + [hidden]) + :nth-child(n):where(:not(.ui-prop-row,.ui-field-row,.ui-settings-row,.ui-checkbox-row,.ui-radio-row,:where(p,small,hr,.ui-prop-help,.ui-prop-error):not(.ui-section-note),button,a,span:not(.ui-field-measure),.ui-section-foot,.ui-dialog-actions)),
+  :where(&:not(.ui-prop-row,.ui-field-row,.ui-settings-row,.ui-checkbox-row,.ui-radio-row,button,a,span:not(.ui-field-measure)),&:not(.ui-prop-row,.ui-field-row,.ui-settings-row,.ui-checkbox-row,.ui-radio-row,button,a,span:not(.ui-field-measure)) + [hidden]) + :is(.ui-prop-row,.ui-field-row,.ui-settings-row,.ui-checkbox-row,.ui-radio-row) {margin-block-start:var(--s-8)}
+}
+:where(.shell-dialog > .ui-dialog-body,.ui-split-dialog > .ui-dialog-body > *):where(:not([hidden],.ui-prop-row,.ui-field-row,.ui-settings-row,.ui-checkbox-row,.ui-radio-row,p,small,hr,.ui-prop-help,.ui-prop-error,button,a,span:not(.ui-field-measure),input,select,.ui-search,.ui-field-measure,.ui-stepper,.ui-segmented,.ui-toolbar,.ui-status-line,.ui-section-note)) {
+  :where(&,& + [hidden]) + :nth-child(n):where(:not(.ui-prop-row,.ui-field-row,.ui-settings-row,.ui-checkbox-row,.ui-radio-row,:where(p,small,hr,.ui-prop-help,.ui-prop-error):not(.ui-section-note),button,a,span:not(.ui-field-measure),.ui-section-foot,.ui-dialog-actions)):where(:not(input,select,.ui-search,.ui-field-measure,.ui-stepper,.ui-segmented,.ui-toolbar,.ui-status-line,.ui-section-note)) {margin-block-start:var(--s-12)}
+}
+:where(.shell-dialog > .ui-dialog-body,.ui-split-dialog > .ui-dialog-body > *,.ui-section > :not(.ui-section-head,summary),.ui-tool-content > *,.ui-popover > :not(.ui-section-head)):where(:not([hidden])) {
+  & ~ .ui-section,&:where(.ui-section) + :nth-child(n):where(:not(.ui-dialog-actions)) {margin-block-start:var(--s-12)}
+}

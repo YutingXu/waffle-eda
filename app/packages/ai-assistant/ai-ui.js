@@ -95,9 +95,8 @@ globalThis.WaffleAskUI = (() => {
     const b = blocker();
     if (b?.code === "loading") return [K.statusLine("Checking providers…", {busy:true})];
     if (b?.code === "none") return [K.empty({title:"No AI provider", text:"Providers come from extensions. Install one, then allow it for this project.",
-      actions:[K.button("Extensions…", {size:"sm", run:() => G.WaffleExtensions?.openManager?.()})], centred:true})];
-    if (!turns.length) return [K.empty({text:"Ask about " + host().doc().name + ". Answers list the objects they used; select a source to find it on the canvas.",
-      centred:true})];
+      actions:[K.button("Extensions…", {size:"sm", run:() => G.WaffleExtensions?.openManager?.()})]})];
+    if (!turns.length) return [K.empty({text:"Ask about " + host().doc().name + ". Answers list the objects they used; select a source to find it on the canvas."})];
     const transcript = K.el("div", "ui-transcript intel-transcript");
     transcript.setAttribute("aria-live", "polite");
     for (const turn of turns) transcript.append(...renderTurn(turn));

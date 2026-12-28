@@ -13,7 +13,7 @@
 .intel-panel [hidden] {display:none}
 
 /* Ask AI */
-.intel-composer-input {inline-size:100%;min-block-size:calc(var(--field-height) * 1.75);resize:vertical}
+.intel-composer-input {min-block-size:calc(var(--field-height) * 1.75);resize:vertical}
 .intel-composer-row {display:flex;align-items:center;gap:var(--s-8)}
 .intel-composer-context {flex:1 1 auto;min-inline-size:0;color:var(--muted);font-size:var(--fs-11);
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -37,12 +37,13 @@
 
 /* Query */
 .intel-query-editor {display:grid;gap:var(--s-4)}
-.intel-panel .intel-query-source {inline-size:100%;font-family:var(--mono);resize:vertical;min-block-size:calc(var(--field-height) * 1.75)}
+.intel-panel .intel-query-source {font-family:var(--mono);resize:vertical;min-block-size:calc(var(--field-height) * 1.75)}
 /* The typed query is code; its placeholder is UI text. */
 .intel-panel .intel-query-source::placeholder {font-family:var(--font-ui)}
 .intel-query-echo {font-family:var(--mono);font-size:var(--fs-11);white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
 .intel-query-actions {display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-4)}
 .intel-query-actions > .ui-segmented {margin-inline-end:auto}
+.intel-panel > .intel-body > .ui-empty,.intel-query-results > .ui-empty,.intel-links .inspector-disclosure-body > .ui-empty {margin:0}
 .intel-query-results {display:grid;align-content:start;gap:var(--s-8);min-inline-size:0}
 .intel-completion {position:relative;inset:auto;inline-size:100%;max-block-size:12rem;overflow:auto}
 .intel-query-results > .ui-list[data-layout=flush] {--ui-list-outline:var(--focus-w) solid var(--focus);--ui-row-display:grid}

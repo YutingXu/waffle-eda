@@ -339,11 +339,11 @@ globalThis.WaffleParameterManager = (() => {
     const revertBtn = K.button("Revert all", {variant: "quiet", size: "sm", run: () => { session.revertAll(); render(); }});
 
     const bodyWrap = el("div", null, "ui-sheet-body");
-    const editWrap = el("div", null, "ui-sheet-wrap ui-sheet-fields pm-grid-wrap");
+    const editWrap = el("div", null, "ui-sheet-wrap ui-sheet-fields");
     const editTable = el("table", null, "ui-sheet-grid pm-table"), editHead = el("thead"), editBody = el("tbody");
     editTable.append(editHead, editBody); editWrap.append(editTable);
 
-    const previewWrap = el("div", null, "ui-sheet-wrap pm-preview-wrap"); previewWrap.hidden = true;
+    const previewWrap = el("div", null, "ui-sheet-wrap"); previewWrap.hidden = true;
     const previewTable = el("table", null, "ui-sheet-grid pm-table"), previewHead = el("thead"), previewBody = el("tbody");
     const previewAll = mkCheck("Accept all changes", on => { session.setAllAccepted(on); render(); });
     const phr = el("tr"); phr.append(mkColTh(previewAll, "pm-check-col"), ...["Sheet", "Target", "Parameter", "Action", "Before", "After"].map(h => mkColTh(h)));
@@ -418,7 +418,7 @@ globalThis.WaffleParameterManager = (() => {
         return {td, input};
       });
     }
-    const editWindow = WaffleWindowedTable(editWrap, editBody, () => 1 + (isPartScope() ? 3 : 1) + curCols.length, paintEditRow, {rowHeight: 28, overscan: 8, editable: true});
+    const editWindow = WaffleWindowedTable(editWrap, editBody, () => 1 + (isPartScope() ? 3 : 1) + curCols.length, paintEditRow, {editable: true});
 
     function paintPreviewRow(tr, c, idx) {
       tr.className = idx % 2 ? "odd" : ""; tr.replaceChildren();
@@ -428,7 +428,7 @@ globalThis.WaffleParameterManager = (() => {
       tdAct.append(K.badge(lbl, tone));
       tr.append(td0, el("td", c.sheet), el("td", c.target), el("td", c.param), tdAct, el("td", c.before || "—"), el("td", c.after || "—"));
     }
-    const previewWindow = WaffleWindowedTable(previewWrap, previewBody, () => 7, paintPreviewRow, {rowHeight: 26, overscan: 8});
+    const previewWindow = WaffleWindowedTable(previewWrap, previewBody, () => 7, paintPreviewRow);
 
     function renderEdit() {
       const cols = session.columns(), nextSig = scope + "|" + cols.join("\0"), colsChanged = nextSig !== curColsSig;

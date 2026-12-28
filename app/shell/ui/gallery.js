@@ -489,7 +489,7 @@ globalThis.WaffleUIGallery = (() => {
       family("menu", "Menus", "Menus and context menus come from WaffleContextMenu (popup, dropdown); shortcuts sit at the end.",
         specimen("Menu", menu()), specimen("Entries that explain", k.menuButton("Export", [{label: "Report (HTML)", title: "Every change with its before and after.", run: () => {}},
           {label: "Patch", title: "Only the changed objects, to apply to another copy.", run: () => {}}])), specimen("Menu button", (() => {
-          const t = b("Options…"); globalThis.WaffleNavCommon?.actionMenu?.(t, [{label: "Rename", run: () => {}}, {label: "Duplicate", run: () => {}}]); return t;
+          const t = k.menuButton("Options", [{label: "Rename", run: () => {}}, {label: "Duplicate", run: () => {}}]); return t;
         })()), specimen("Command picks", (() => { const group = k.el("details", "ui-menu-picks"); group.open = true; group.append(WaffleNavCommon.elWithAttributes("summary", "Resistors", "ui-chrome-action ui-chrome-action-compact", {"data-fill": "soft"}), k.el("button", "selected", "10 kΩ, 0402")); return group; })())),
       family("popover", "Popovers, tooltips and hover cards", "Tooltips and hover cards are WaffleTooltip: small, never in the way, gone on camera moves.",
         specimen("Tooltip", tooltip(false)), specimen("Hover card", tooltip(true)), specimen("Problem card", problemCard()),

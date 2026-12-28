@@ -211,7 +211,7 @@ function cases(page) {
         const refuse = async () => { throw Error("The geometry fixture does not embed files."); };
         window.WaffleHost = {...window.WaffleHost, folderPickAsset:async () => null, folderStageAsset:refuse, folderDropAsset:refuse};
       });
-      await button(reader, "More…").click();
+      await button(reader, "More").click();
       await page.getByRole("menuitem", {name:"Embed in project…", exact:true}).click();
       await button(page.getByRole("dialog", {name:"Embed datasheet", exact:true}), "Choose PDF…").waitFor();
     }, async finish() {
@@ -228,7 +228,7 @@ function cases(page) {
             byteLength:4096, title:"TPS7A20 regulator", version:"C", sourceURL:"https://www.ti.com/lit/ds/symlink/tps7a20.pdf"});
         }, "Reference a missing datasheet");
       });
-      await button(reader, "More…").click();
+      await button(reader, "More").click();
       await page.getByRole("menuitem", {name:"Show all datasheets", exact:true}).click();
       await reader.locator(".ui-row", {hasText:"TPS7A20"}).click();
       await reader.locator(".ui-notice", {hasText:"Not on this computer"}).waitFor();

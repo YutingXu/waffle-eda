@@ -2442,13 +2442,14 @@ globalThis.WaffleFootprintEditor = (() => {
       field(bSec, "Default height", fp().height ?? "", v => change(() => { if (v == null) delete fp().height; else fp().height = v; }), {number: true, optional: true, min: 0, unit: "mm", title: "Used when no explicit 3D body is defined."});
       const stepInput = el("input"); stepInput.type = "file"; stepInput.accept = ".step,.stp,.STEP,.STP"; stepInput.hidden = true;
       let stepReplaceIndex = -1;
-      const stepNote = el("p", null, "fe-note"); // reading a STEP model, or why it failed
+      const stepNote = el("p", null, "fe-note"), say = text => { stepNote.textContent = text; stepNote.hidden = !text; }; // reading a STEP model, or why it failed
+      say("");
       stepInput.onchange = async () => {
         const f = stepInput.files?.[0]; if (!f) return;
-        if (f.size > 32 * 1048576) { stepNote.textContent = "That STEP model is larger than 32 MB."; return; }
+        if (f.size > 32 * 1048576) { say("That STEP model is larger than 32 MB."); return; }
         const request = ++stepRequest;
         try {
-          stepNote.textContent = "Reading " + f.name + "…";
+          say("Reading " + f.name + "…");
           const lazy = globalThis.WaffleLazy, client = await lazy.need("WaffleTranslatorClient");
           const r = await client.import([await client.open(f)], {translator: "step"});
           const reader = await lazy.need("WaffleSTEPImport");
@@ -2467,9 +2468,9 @@ globalThis.WaffleFootprintEditor = (() => {
               selectedBody = addBody3d(fp(), nb, model);
             }
           });
-        } catch (e) { if (request === stepRequest) stepNote.textContent = e.message; }
+        } catch (e) { if (request === stepRequest) say(e.message); }
       };
-      bSec.append(stepInput, stepNote);
+      bSec.firstElementChild.append(stepInput); bSec.append(stepNote);
       if (!bodies.length) bSec.append(K.empty({title: "No 3D bodies yet", text: "Add an extruded body or embed one or more STEP models."}));
 
       if (bodies.length) {

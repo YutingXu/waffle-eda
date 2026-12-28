@@ -644,8 +644,32 @@ async function constraintManager(browser) {
     await tool.waitFor({state: "detached"});
     const rules = () => page.evaluate(() => WaffleRules.effective(WaffleNavHost.doc(), WaffleNavHost.project()).list.length);
     await walks(page, async () => { await open(); await tool.waitFor(); }, rules, 0, "Constraint manager");
+    // With many nets only the grid scrolls, under a wheel too, and rows fill it wherever it stands; an empty sheet says so.
+    await page.evaluate(() => { const h = WaffleNavHost; h.edit(() => { for (let i = 0; i < 100; i++) h.doc().items.push({id: "qa-net" + i, kind: "track", layer: "Top", net: "QA" + i, width: .2, points: [[2, 2 + i / 10], [3, 2 + i / 10]]}); }, "Add nets"); });
+    await open(); await tool.waitFor();
+    const grid = tool.locator(".ui-sheet-wrap").first(), box = await tool.locator(".ui-tool-content").boundingBox();
+    await page.mouse.move(box.x + 200, box.y + box.height - 40); await page.mouse.wheel(0, 1500);
+    await page.waitForFunction(() => document.querySelector(".cm-tool .ui-sheet-wrap").scrollTop > 1000);
+    const under = await grid.evaluate(n => { const r = n.getBoundingClientRect(); return [90, r.height / 2 + 20, r.height - 12].map(y => !!document.elementFromPoint(r.x + 60, r.y + y)?.closest("tr[data-r]")); });
+    assert.deepEqual(under, [true, true, true], "rows fill the grid after a scroll");
+    assert.equal(await tool.locator(".ui-tool-content").evaluate(n => n.scrollHeight - n.clientHeight), 0, "the tool itself does not scroll");
+    for (const tab of await tool.locator(".cm-tab").all()) { await tab.click();
+      const [rows, empty] = await tool.evaluate(n => ["tr[data-r], .cm-mtx", ".ui-empty"].map(s => [...n.querySelectorAll(s)].filter(e => e.checkVisibility()).length));
+      assert.equal(empty, rows ? 0 : 1, "an empty state exactly where there are no rows: " + await tab.textContent());
+      assert.ok(await tool.getByRole("tabpanel", {name: await tab.textContent(), exact: true}).isVisible(), "the sheet shown is the tab's panel"); }
+    // The keyboard stays in an empty state while the design changes, and goes to the grid when its rows come.
+    const edit = net => page.evaluate(net => { const h = WaffleNavHost; h.edit(() => { h.doc().items.push({id: "qa-more" + net, kind: "track", layer: "Top", net, width: .2, points: [[4, 2], [5, 2]]}); }, "Add a net"); }, net);
+    const keyboard = () => page.evaluate(() => { const n = document.activeElement; return n.matches(".ui-sheet-wrap") ? "grid" : n.textContent.trim().slice(0, 20); });
+    await tool.getByRole("tab", {name: "xSignals", exact: true}).click();
+    const make = tool.getByRole("button", {name: "xSignals…", exact: true}); await make.focus(); await edit("QAX");
+    await page.waitForTimeout(300);
+    assert.equal(await keyboard(), "xSignals…", "an edit leaves the keyboard on the empty tab's command");
+    await tool.getByRole("tab", {name: "Nets", exact: true}).click();
+    await tool.locator(".cm-search").fill("no such net");
+    const all = tool.getByRole("button", {name: "Show all rows", exact: true}); await all.press("Enter"); await all.waitFor({state: "detached"});
+    assert.equal(await keyboard(), "grid", "Show all rows gives the keyboard to the rows");
     assert.deepEqual(page.errors, []);
-    console.log("PASS constraint manager: dock tab and badge, sentence-case sheets, units in cells, Escape, key walks");
+    console.log("PASS constraint manager: dock tab and badge, sentence-case sheets, units in cells, Escape, key walks, 100 nets, empty sheets");
   } finally { await page.close(); }
 }
 

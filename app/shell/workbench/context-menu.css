@@ -31,7 +31,7 @@
    bottom edge appear only while there is more to scroll to (local covers slide over fixed shadows). */
 .menu-items.menu-scroll,.nav-menu.menu-scroll {overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;background:linear-gradient(var(--menu-bg) 30%,transparent) top/100% 20px no-repeat local,linear-gradient(transparent,var(--menu-bg) 70%) bottom/100% 20px no-repeat local,radial-gradient(farthest-side at 50% 0,var(--shadow-lg),transparent) top/100% 14px no-repeat,radial-gradient(farthest-side at 50% 100%,var(--shadow-lg),transparent) bottom/100% 14px no-repeat,var(--menu-bg)}
 
-.action-menu .nav-menu-item {border:0;background:transparent;justify-content:flex-start}
+.action-menu .nav-menu-item {border:0;background:transparent}
 /* What's new: a feature's sentence wraps; on a row that runs its command the path is in the accent ink, as the link was. */
 .whats-new-list .ui-row-detail {white-space:normal}
 .whats-new-list .whats-new-go .whats-new-where {color:var(--accent-text)}

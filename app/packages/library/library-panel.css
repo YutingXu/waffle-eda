@@ -55,8 +55,8 @@
 .se-table tr.sel td {background:var(--selection)}
 .se-table td:first-child input {width:44px}
 .se-table input[data-col=length] {min-inline-size:calc(5ch + 2 * var(--s-8) + 2px)}
-.se-table-actions {display:flex;gap:var(--s-6);flex-wrap:wrap;margin:var(--s-6) 0}
-.se-paste {width:100%;font-family:var(--mono);resize:vertical}
+.se-table-actions {display:flex;gap:var(--s-6);flex-wrap:wrap}
+.se-paste {font-family:var(--mono);resize:vertical}
 .se-param .fe-field {grid-template-columns:minmax(0,1fr)}
 .se-param .fe-field span {display:none}
 
@@ -88,6 +88,7 @@
 .lib-tree-more {justify-self:start;margin:var(--s-2) var(--s-8)}
 .lib-badges {display:flex;align-items:center;gap:var(--s-4)}
 .lib-detail {overflow:auto;min-height:0;padding:var(--s-8)}
+.lib-detail > .ui-empty {margin:0}
 .lib-inspector-body {display:flex;flex-direction:column;gap:var(--s-6)}
 .lib-detail-head {display:flex;align-items:flex-start;gap:var(--s-6)}
 .lib-detail-title {display:grid;flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
@@ -112,7 +113,7 @@
 .lib-editor-surface input:not([type=checkbox],[type=radio]),.lib-editor-surface select,.panel-library select {font-variant-numeric:tabular-nums}
 
 /* Symbol editor: "Use footprint of" preview of the current footprint */
-.se-fp-preview {display:block;width:100%;height:96px;margin:4px 0;border:1px solid var(--line);border-radius:var(--r-md);background:var(--canvas-bg)}
+.se-fp-preview {display:block;width:100%;height:96px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--canvas-bg)}
 
 /* ---------------- library status, update review (library-diff.js) and checks */
 .lib-credit {overflow-wrap:anywhere;font-size:var(--fs-11);color:var(--muted)}

@@ -62,8 +62,8 @@
 .mg-sketch polyline {fill:none;stroke-linecap:round;stroke-linejoin:round}
 .mg-base circle,.mg-base polyline {fill:none;stroke:var(--muted);stroke-dasharray:4 3;vector-effect:non-scaling-stroke}
 .mg-base polyline {stroke-width:1.5}
-.mg-ours circle {fill:var(--accent)} .mg-ours polyline {stroke:var(--accent);opacity:.85}
-.mg-theirs circle {fill:var(--info)} .mg-theirs polyline {stroke:var(--info);opacity:.85}
+.mg-ours circle {fill:var(--accent)} .mg-ours polyline {stroke:var(--accent)}
+.mg-theirs circle {fill:var(--warning)} .mg-theirs polyline {stroke:var(--warning)}
 .mg-sketch text {fill:currentColor}
 .mg-fields td.is-changed {color:var(--ink-strong);font-weight:var(--fw-semibold)}
 /* A field changed on both sides (the library table has no state for it). */

@@ -5,7 +5,6 @@
 
 /* ---- Shared dialog pattern (F13, #14) ------------------------------------------- */
 .shell-dialog ul {margin:0 0 4px;padding-inline-start:19px}
-.shell-dialog > p,.shell-dialog > form > p {margin:0 0 8px}
 .shell-dialog > form > input,.shell-dialog > input {display:block;width:100%}
 /* A busy dialog holds its running actions (WaffleUI.dialog): they look as a disabled button does (controls.css). */
 .ui-dialog-actions[aria-busy=true] button[inert] {opacity:.45;cursor:default}
@@ -67,7 +66,7 @@ button.sch-entry-remove {display:inline-flex;align-items:center;justify-content:
 /* Floating panels pop out of the dock. */
 .dock-float {animation:atrium-pop var(--motion-fast) var(--ease-decelerate)}
 /* Split view: the second pane fades in when the editor splits. */
-.editor-panes.is-split > .split-pane:last-child {animation:atrium-fade var(--motion-fast) linear}
+.editor-panes.is-split > .split-pane ~ .split-pane {animation:atrium-fade var(--motion-fast) linear}
 /* The outgoing workspace fades above the live, interactive editor. */
 :root[data-theme-live] {view-transition-name:none}
 :root[data-theme-fading]::view-transition {pointer-events:none}
