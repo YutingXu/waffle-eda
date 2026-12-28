@@ -241,6 +241,18 @@ module.exports = async function analysisDialogs(browser) {
       await page.evaluate(() => WaffleNavHost.setTool("select"));
     }
 
+    // 7d. One click in a list of findings marks that row alone, also when its net has more of them.
+    const si = page.locator(".si-dialog");
+    await page.evaluate(() => { const H = WaffleNavHost, d = H.doc(); H.edit(() => { for (let n = 0; n < 4; n++) d.items.push({id: "sig-" + n, kind: "track", layer: "Top", net: "SIG", width: .2, points: [[10 + 5 * n, 30 + n % 2], [15 + 5 * n, 31 - n % 2]]}); }, "Signal"); return H.act("si-analysis"); });
+    await page.waitForFunction(() => WaffleSI.state().result?.events.filter(e => e.net === "SIG").length > 2);
+    await si.getByRole("tab", {name: /^Reference/}).click();
+    const finding = si.locator(".si-main tbody tr"), found = await finding.count();
+    assert.ok(found > 2 && new Set(await finding.locator("td:first-child").allInnerTexts()).size < found, "a net has more than one finding");
+    await finding.last().focus(); await page.keyboard.press("Enter");
+    assert.deepEqual(await finding.evaluateAll(rows => rows.map((r, i) => r.getAttribute("aria-selected") === "true" ? i : -1).filter(i => i >= 0)), [found - 1], "Enter marks the one row");
+    await finding.first().click();
+    assert.equal(await si.locator(".si-main tbody tr[aria-selected=true]").count(), 1, "a click moves the mark");
+
     // 8. A dialog uses the same row: its action's run awaits the job, and its footer is as it was afterwards.
     for (const frame of ["plain", "banded"]) {
       await page.evaluate(frame => {
