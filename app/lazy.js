@@ -266,7 +266,7 @@ globalThis.WaffleLazy = (() => {
     // overlay install as it loads. Its menu item is stubbed below.
     WaffleVariants: {scripts: ["packages/editor-tools/variants.js", "packages/editor-tools/variants-ui.js"], css: ["packages/editor-tools/variants.css"]},
     // PDF writer and printing (pdf.js, print.js). The Path2D recorder stays eager (path-record.js).
-    WafflePDF: {scripts: ["shared/pdf-fonts/pdf.js"], deps: ["WafflePCBText"]},
+    WafflePDF: {scripts: ["shared/pdf-fonts/pdf.js"], deps: ["WaffleStrokeFont"]},
     WafflePrint: {scripts: ["packages/fab-outputs/print.js"], deps: ["WafflePDF", "WafflePDFFonts", "WaffleFabOutputs", "WaffleSchCurves", "WaffleVariants"]},
     // The Print and Export PDF dialog and the system print (print-ui.js) on the print engine.
     WafflePrintUI: {scripts: ["packages/fab-outputs/print-ui.js"], css: ["packages/fab-outputs/print.css"], deps: ["WafflePrint"]},
@@ -531,8 +531,8 @@ globalThis.WaffleLazy = (() => {
   register("WaffleEngineCalls", {scripts: ["shell/extension-host/engine-calls.js"], deps: ["WaffleAPICalls", "WaffleDesignSession", "WaffleExtensionTurns"]});
   register("WaffleExtensionJobs", {scripts: ["shell/extension-host/extension-jobs.js"], deps: ["WaffleAPICalls", "WaffleDesignSession", "WaffleExtensionTurns"]});
   // PDN Analyzer & Thermal (copper-solver.js shared base + independent pdn / thermal packages).
-  register("WaffleCopperSolver", {scripts: ["shared/geometry-graphics/copper-solver.js"], deps: ["WaffleLandContours", "WaffleElectricalMaterial"]});
-  register("WafflePDN", {scripts: ["packages/pdn/pdn.js"], deps: ["WaffleJobs", "WaffleCopperSolver", "WaffleNetIntent", "WaffleVariants", "WaffleSignals"]});
+  register("WaffleCopperSolver", {scripts: ["shared/geometry-graphics/copper-solver.js"], deps: ["WaffleElectricalMaterial"]});
+  register("WafflePDN", {scripts: ["packages/pdn/pdn.js"], deps: ["WaffleJobs", "WaffleCopperSolver", "WaffleLandContours", "WaffleNetIntent", "WaffleVariants", "WaffleSignals"]});
   register("WafflePDNView", {scripts: ["packages/pdn/pdn-view.js"], css: ["shell/ui/analysis-panels.css", "packages/pdn/pdn.css"], deps: ["WafflePDN", "WaffleJobHost", "WaffleStackup", "WaffleMessages", "WaffleUIKit"]}, ["pdn-analysis"]);
   // Impedance plan (app/packages/impedance/impedance-plan.js): the layout transplant's width adaptation reads it.
   // plan() reads the stack (WaffleStackup) and solves it (WaffleImpedance); it reads nothing at load.

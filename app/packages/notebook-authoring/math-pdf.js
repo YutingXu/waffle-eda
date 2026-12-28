@@ -59,5 +59,8 @@ globalThis.WaffleMathPDF = (() => {
     return '<g transform="matrix(' + matrix(op.m) + ')" fill="' + fill + '"' + alpha +
       ' role="img" aria-label="' + escape(op.layout.plain) + '"><title>' + escape(op.layout.plain) + '</title>' + shapes + '</g>';
   }
-  return Object.freeze({content,svg,font});
+  const api = Object.freeze({content,svg,font});
+  if (globalThis.WafflePDF) globalThis.WafflePDF.useMath(api);
+  else (globalThis[Symbol.for("waffle.pdfHooks")] ??= []).push(P => P.useMath(api));
+  return api;
 })();

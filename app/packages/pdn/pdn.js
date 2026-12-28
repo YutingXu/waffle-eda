@@ -617,7 +617,17 @@ globalThis.WafflePDN = (() => {
   const VERSION = 1;
   const CS = globalThis.WaffleCopperSolver;
   const {RHO20, ALPHA, rhoAt} = globalThis.WaffleElectricalMaterial;
-  const {ipc2221K, ipc2221Current, copperStack, paletteRamp} = CS;
+  const {ipc2221K, ipc2221Current, paletteRamp} = CS;
+  const COPPER_KEY = /^(Top|Bottom|Inner (?:[1-9]\d?|1[01]\d|12[0-6]))$/;
+  function copperStack(doc, defs) {
+    const St = globalThis.WaffleStackup;
+    if (St?.copperStack) return St.copperStack(doc, defs);
+    const keys = new Set(["Top", "Bottom"]);
+    for (const i of doc.items || []) for (const k of [i.layer, i.fromLayer, i.toLayer]) if (COPPER_KEY.test(k || "")) keys.add(k);
+    const idx = k => k === "Top" ? 0 : k === "Bottom" ? 999 : +k.slice(6);
+    const list = [...keys].sort((a, b) => idx(a) - idx(b));
+    return list.map((key, i) => ({key, t: .035, zMid: 1.6 * i / Math.max(1, list.length - 1), type: "Signal"}));
+  }
   const MIL = 0.0254;
   // net-intent.js (isGround) when loaded; this regex is the fallback for one release (docs/design/net-intent.md §15).
   const GROUND_RE = /^(?:[ADPSC]?GND\w*|GND\w*|VSS\w*|0V|EARTH\w*|CHASSIS\w*)$/i;

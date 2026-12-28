@@ -595,7 +595,40 @@ globalThis.WaffleGeometry = (() => {
     }
     return {outline: [...parts[0].boxes.subarray(0, 4)], first: parts[0].first, count: parts.reduce((n, p) => n + p.count, 0), box: unionBox(parts.map(p => p.box)), where, each};
   }
-  return {...base, simplifyPolyline, convexHull, polylineLength, polylineDistance, pouredCopper, create, createAffine3D, affine3D: createAffine3D()};
+  // Exact clockwise-to-counterclockwise [0, 360) decimal angle string (nanodegree snap when exact).
+  function ccwAngle(clockwise) {
+    const value = Number(clockwise || 0);
+    if (Number.isInteger(value)) {
+      const signed = -value % 360;
+      return String(signed < 0 ? signed + 360 : signed || 0);
+    }
+    const formatFraction = (n, d) => {
+      const turn = 360n * d;
+      let rem = ((n % turn) + turn) % turn;
+      const whole = rem / d;
+      rem %= d;
+      let digits = "";
+      while (rem && digits.length < 2058) { rem *= 10n; digits += String(rem / d); rem %= d; }
+      return rem ? null : String(whole) + (digits ? "." + digits : "");
+    };
+    const m = /^([+-]?)(?:(\d+)(?:\.(\d*))?|\.(\d+))(?:[eE]([+-]?\d+))?$/.exec(String(-value));
+    if (!m) return String(((-value % 360) + 360) % 360 + 0);
+    const frac = m[3] ?? m[4] ?? "", rawDigits = ((m[2] || "") + frac).replace(/^0+/, "") || "0";
+    const shift = Number(m[5] || 0) - frac.length, neg = m[1] === "-" && rawDigits !== "0";
+    let num = BigInt(rawDigits) * (neg ? -1n : 1n), den = 1n;
+    if (shift < 0) den = 10n ** BigInt(-shift);
+    else if (shift > 0) num *= 10n ** BigInt(shift);
+    const NDEG = 1000000000n, TURN = 360000000000n;
+    const scaled = num * NDEG;
+    let q = scaled / den;
+    const rem = scaled % den, twice = (rem < 0n ? -rem : rem) * 2n;
+    if (twice > den || twice === den && (q < 0n ? -q : q) % 2n === 1n) q += scaled < 0n ? -1n : 1n;
+    const wrapped = ((q % TURN) + TURN) % TURN;
+    const deg = Number(wrapped) / 1e9;
+    if (value === (360 - deg) % 360 || value === -deg) return formatFraction(wrapped, NDEG);
+    return formatFraction(num, den);
+  }
+  return {...base, simplifyPolyline, convexHull, polylineLength, polylineDistance, pouredCopper, ccwAngle, create, createAffine3D, affine3D: createAffine3D()};
 })();
 
 if (typeof module === "object" && module.exports) module.exports = globalThis.WaffleGeometry;

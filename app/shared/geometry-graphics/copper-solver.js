@@ -200,29 +200,9 @@ function* WaffleSolverStep(work, {meta, ...input}) { return Object.assign(yield 
 
 globalThis.WaffleCopperSolver = (() => {
   const {RHO20, ALPHA, rhoAt} = globalThis.WaffleElectricalMaterial;
-  const COPPER = /^(Top|Bottom|Inner (?:[1-9]\d?|1[01]\d|12[0-6]))$/;
   const core = WaffleCopperRasterCore();
   const ipc2221K = internal => internal ? .024 : .048;
   const ipc2221Current = (areaMil2, rise, internal) => ipc2221K(internal) * Math.pow(rise, .44) * Math.pow(areaMil2, .725);
-
-  function copperStack(doc, defs) {
-    const St = globalThis.WaffleStackup;
-    if (St?.get) {
-      try {
-        const out = St.layerDepths(St.get(doc, defs)).filter(({row}) => St.isCopper(row) && row.key)
-          .map(({row, z}) => {
-            const t = +row.thickness || .035;
-            return {key: row.key, t, zMid: z + t / 2, type: row.type};
-          });
-        if (out.length) return out;
-      } catch { /* fall back */ }
-    }
-    const keys = new Set(["Top", "Bottom"]);
-    for (const i of doc.items || []) for (const k of [i.layer, i.fromLayer, i.toLayer]) if (COPPER.test(k || "")) keys.add(k);
-    const idx = k => k === "Top" ? 0 : k === "Bottom" ? 999 : +k.slice(6);
-    const list = [...keys].sort((a, b) => idx(a) - idx(b));
-    return list.map((key, i) => ({key, t: .035, zMid: 1.6 * i / Math.max(1, list.length - 1), type: "Signal"}));
-  }
 
   // What a job's progress says: its label and the phase of the solve under way.
   const PHASE = {raster: "rasterising copper", mesh: "meshing", assemble: "assembling", factor: "factorising", solve: "solving", post: "finishing"};
@@ -239,6 +219,6 @@ globalThis.WaffleCopperSolver = (() => {
     return {ramp, rgb, gradient};
   }
 
-  return Object.freeze({RHO20, ALPHA, rhoAt, ipc2221K, ipc2221Current, copperStack, paletteRamp, progressText, sampleTempField: core.sampleTempField, core,
+  return Object.freeze({RHO20, ALPHA, rhoAt, ipc2221K, ipc2221Current, paletteRamp, progressText, sampleTempField: core.sampleTempField, core,
     coreFactory: WaffleCopperRasterCore, serve: WaffleSolverServe, step: WaffleSolverStep});
 })();
