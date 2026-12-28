@@ -203,7 +203,7 @@ The `.ui-choice` label paints checked borders or halos around its native radio. 
 - **Use** for a continuous bounded setting such as opacity, zoom speed, section plane position, or fold sequence.
 - **Markup** `<input class="ui-slider" type="range">`, or `K.slider({value, min, max, step, label, disabled, onInput, onChange})`. Bare `input[type=range]` inside adopted dialogs, popovers and `#inspector` shares the same face.
 - **Face** 4 px hairline track (`--line-strong`, `--r-pill`), 14 px circular thumb (`--primary` with a 2 px `--surface` rim and `--elev-1`). 24 px desktop hit height, 44 px on touch (`--ctl-h-touch`), keyboard focus ring and `forced-colors` fallback.
-- **With its value** `K.slider({output})` returns `.ui-slider-row` (with `.input`): the slider and an `<output>` of 5ch tabular figures at its end that follows it. `output` is `true` or a function that formats the number (`v => v + " %"`). The output is as wide as its widest value (the range's ends, plus 1ch), so "100 %" never overflows and the track never moves.
+- **With its value** `K.slider({output})` returns `.ui-slider-row` (with `.input`): the slider and an `<output>` of 5ch tabular figures at its end that follows it. `output` is `true` or a function that formats the number (`v => v + " %"`). The output is as wide as its widest value (the range's ends, plus 1ch), so "100 %" never overflows and the track never moves. The sliders of one form take the widest of these widths, so their tracks end together.
 
 <a id="color-well"></a>
 ### Color wells

@@ -1750,8 +1750,10 @@ async function smallParts(page) {
       s.input.value = "0"; s.input.dispatchEvent(new Event("input"));
       return [k, text <= atMax && width() === atMax];
     }));
+    await new Promise(requestAnimationFrame);
+    const ends = new Set(sliders.map(([, s]) => s.input.getBoundingClientRect().right));
     dialog.close(); legacy.remove();
-    return {bare, fits};
+    return {bare, fits, ends:ends.size};
   });
 }
 
@@ -2159,8 +2161,8 @@ async function libraryParts(browser, touch) {
       tabOut:{focus:"After", selected:["Evaluation kit"], picks:[], stops:1}, tabIn:{focus:"Evaluation kit", selected:["Evaluation kit"], picks:[], stops:1},
       click:{focus:"Base design", selected:["Base design"], picks:["Base design"], stops:1}, rowAction:{focus:"Delete Prototype", selected:["Base design"], picks:[], stops:1}},
       "a picker list: one tab stop, arrows move, Enter, Space and a click pick, the search field hands the focus in");
-    assert.deepEqual(await smallParts(page), {bare:[true, true, false], fits:{percent:true, decimal:true, millimetres:true}},
-      "the close is bare at rest in dialogs; a slider's output holds its widest value");
+    assert.deepEqual(await smallParts(page), {bare:[true, true, false], fits:{percent:true, decimal:true, millimetres:true}, ends:1},
+      "the close is bare at rest in dialogs; a slider's output holds its widest value, and the sliders of one form end together");
     for (const [check, off] of await listColumns(page)) assert.ok(Math.abs(off) <= .5, `list columns: ${check} is ${off} px off`);
     assert.deepEqual(await codeBlocks(page), {padding:"6px 8px", font:["11px", true], clipped:false}, "a code block keeps its face in a hand-built dialog and is not clipped in a property value");
     for (const [value, off] of Object.entries(await helpLines(page))) assert.ok(Math.abs(off) <= .5, `a help line under a ${value} value is ${off} px off its text`);
