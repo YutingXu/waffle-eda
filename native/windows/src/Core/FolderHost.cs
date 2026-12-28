@@ -72,6 +72,7 @@ namespace Waffle.Windows
         {
             internal FolderProject Project;
             internal FolderWatch Watch;
+            internal bool ReadOnly;
             internal NotebookDropOffer Drop;
             internal string DropOwner;
             internal long DropEpoch;
@@ -79,6 +80,10 @@ namespace Waffle.Windows
             internal readonly CancellationTokenSource Cancellation = new CancellationTokenSource();
             internal readonly Dictionary<string, Stream> Selected = new Dictionary<string, Stream>();
         }
+        static readonly HashSet<string> ChildAllowedActions = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "folderReadLease", "folderRead", "folderRelease", "folderClose"
+        };
         readonly Dictionary<string, FolderGrant> folders = new Dictionary<string, FolderGrant>();
         volatile string adoptedFolder;
         FolderProject failedProject;   // of a page that ended, perhaps during a save
@@ -135,15 +140,18 @@ namespace Waffle.Windows
             foreach (var g in folders.Values) Retire(g);
             folders.Clear(); adoptedFolder = null;
         }
-        void Register(FolderProject project, int generation)
+        void Register(FolderProject project, int generation, bool readOnly = false)
         {
-            if (folders.Count >= 8) throw new HostError("Close an open folder project first.");
-            var grant = new FolderGrant { Project = project };
-            grant.Watch = new FolderWatch(project.Root, project.Manifest, (seq, paths, overflow) => ui.Main(() =>
+            if (folders.Count >= 8) throw new HostError("Close an open folder project first.", "no-access");
+            var grant = new FolderGrant { Project = project, ReadOnly = readOnly };
+            if (!readOnly)
             {
-                if (generation != pageGeneration || !folders.ContainsKey(project.Grant)) return;
-                ui.Post(Json.Write(new Map { ["type"] = "folderChanged", ["grant"] = project.Grant, ["seq"] = ++grant.Sequence, ["paths"] = paths, ["overflow"] = overflow }));
-            }));
+                grant.Watch = new FolderWatch(project.Root, project.Manifest, (seq, paths, overflow) => ui.Main(() =>
+                {
+                    if (generation != pageGeneration || !folders.ContainsKey(project.Grant)) return;
+                    ui.Post(Json.Write(new Map { ["type"] = "folderChanged", ["grant"] = project.Grant, ["seq"] = ++grant.Sequence, ["paths"] = paths, ["overflow"] = overflow }));
+                }));
+            }
             folders.Add(project.Grant, grant);
         }
         void CheckProjectSelection(string selection)
@@ -265,9 +273,45 @@ namespace Waffle.Windows
         {
             if (action == "chooseProjectFolder") { ChooseFolder(id, r); return; }
             var key = Str(r, "grant");
-            if (key == null || !folders.TryGetValue(key, out var g)) throw new HostError("Open a folder project first.");
+            if (key == null || !folders.TryGetValue(key, out var g)) throw new HostError("Open a folder project first.", "no-access");
             int generation = pageGeneration;
             bool Current() => generation == pageGeneration && folders.ContainsKey(key);
+            if (g.ReadOnly && !ChildAllowedActions.Contains(action))
+                throw new HostError("This folder grant is read-only.", "no-access");
+            if (action == "folderOpenChild")
+            {
+                if (folders.Count >= 8) throw new HostError("Close an open folder project first.", "no-access");
+                string childPath = Str(r, "path"), childId = Str(r, "projectId");
+                if (childPath == null || childId == null) throw new HostError("Invalid child project request.", "no-access");
+                var cancellation = mediaPage.Token;
+                ui.Background(() =>
+                {
+                    FolderProject child = null;
+                    try
+                    {
+                        child = g.Project.OpenChild(childPath, childId);
+                        var opened = child;
+                        var pending = cancellation.Register(() => { opened.BeginClose(); ui.Background(opened.Dispose); });
+                        ui.Main(() =>
+                        {
+                            pending.Dispose();
+                            if (cancellation.IsCancellationRequested || !Current()) { opened.Dispose(); return; }
+                            try
+                            {
+                                Register(opened, generation, readOnly: true);
+                                Reply(id, opened.Info);
+                            }
+                            catch (Exception e) { opened.Dispose(); ReplyError(id, e); }
+                        });
+                    }
+                    catch (Exception e)
+                    {
+                        child?.Dispose();
+                        ui.Main(() => { if (Current()) ReplyError(id, e); });
+                    }
+                });
+                return;
+            }
             if (action.StartsWith("notebookDrop", StringComparison.Ordinal)) { NotebookDropAction(id, action, key, g, r); return; }
             if (action == "folderClose")
             {
@@ -391,7 +435,7 @@ namespace Waffle.Windows
                         Reply(id, result);
                     });
                 }
-                catch (Exception e) { ui.Main(() => { if (Current()) Reply(id, null, Message(e)); }); }
+                catch (Exception e) { ui.Main(() => { if (Current()) ReplyError(id, e); }); }
                 finally
                 {
                     selection?.Dispose();

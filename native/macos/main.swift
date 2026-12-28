@@ -2404,7 +2404,13 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     // Only the serialized host queue may resolve an opaque, window-scoped grant.
     func folderService(grant: String) throws -> FolderTransactions {
         dispatchPrecondition(condition:.onQueue(folderQueue))
-        guard let f = folders[grant] else { throw FolderFailure("The selected project grant has expired.") }
+        guard let f = folders[grant] else { throw FolderFailure("The selected project grant has expired.", code: "no-access") }
+        return f
+    }
+
+    func writableFolderService(grant: String) throws -> FolderTransactions {
+        let f = try folderService(grant: grant)
+        if f.readOnly { throw FolderFailure("This folder grant is read-only.", code: "no-access") }
         return f
     }
 
@@ -2774,7 +2780,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             do {
                 guard let grant=request["grant"] as? String, let lease=request["lease"] as? String,
                       let binding=request["bindingPath"] as? String, let input=request["inputId"] as? String else {throw FolderFailure("Invalid source request.")}
-                let store=try self.folderService(grant:grant)
+                let store=try self.writableFolderService(grant:grant)
                 _ = try store.read(lease:lease,paths:[])
                 let result=try Self.archiveHelper("original",["root":store.rootURL.path,"manifest":store.manifest,"bindingPath":binding,"inputId":input])
                 _ = try store.read(lease:lease,paths:[])
@@ -2826,7 +2832,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             guard response == .OK, let url = panel.url else { self.reply(id,false); return }
             self.folderQueue.async {
                 do {
-                    _ = try self.folderService(grant:grant)
+                    _ = try self.writableFolderService(grant:grant)
                     guard self.folderSources.count < 64 else { throw FolderFailure("Finish or cancel the pending attachments first.") }
                     let fd = Darwin.open(url.path,O_NOFOLLOW | O_RDONLY | O_CLOEXEC | O_NONBLOCK)
                     guard fd >= 0 else { throw FolderFailure("The selected attachment could not be opened.") }
@@ -2841,16 +2847,20 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         }
     }
 
+    private static let childAllowedActions: Set<String> = ["folderReadLease", "folderRead", "folderRelease", "folderClose"]
+
     private func performFolderAction(_ action: String, id: Int, request: [String:Any]) {
         let verifiedRead = action == "folderReadVerified"
-        func refuse(_ message: String) {
+        func refuse(_ message: String, code: String? = nil) {
             let context: Any
             if verifiedRead, let identity = FolderTransactions.modelReadIdentity(request) {
                 context = ["lease":identity.lease,"verificationNonce":identity.nonce]
+            } else if let code = code {
+                context = ["code":code]
             } else { context = NSNull() }
             self.reply(id,context,error:message,verifiedRead:verifiedRead)
         }
-        guard let grant = request["grant"] as? String else { refuse("Choose a project folder first."); return }
+        guard let grant = request["grant"] as? String else { refuse("Choose a project folder first.", code: "no-access"); return }
         if action == "folderStatus", applyingFolders.contains(grant) { reply(id,["state":"applying","paths":[]]); return }
         guard pendingFolderRequests < 64 else { refuse("The project is busy. Retry after the current reads and writes finish."); return }
         let approvedCopies: [String:ApprovedDocumentCopy]
@@ -2862,8 +2872,28 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             var acknowledged = false
             do {
                 let store = try self.folderService(grant:grant)
+                if store.readOnly && !Self.childAllowedActions.contains(action) {
+                    throw FolderFailure("This folder grant is read-only.", code: "no-access")
+                }
                 let result: Any
                 switch action {
+                case "folderOpenChild":
+                    guard self.folders.count < 8 else {
+                        throw FolderFailure("Close a project before opening another child folder.", code: "no-access")
+                    }
+                    guard let path = request["path"] as? String, let projectId = request["projectId"] as? String else {
+                        throw FolderFailure("Invalid child project request.", code: "no-access")
+                    }
+                    let (child, selection) = try store.openChild(path: path, projectId: projectId)
+                    self.folders[child.grant] = child
+                    DispatchQueue.main.async {
+                        guard self.currentRequest(id) else {
+                            self.folderQueue.async { self.revokeFolder(child.grant) }
+                            return
+                        }
+                        self.reply(id, selection)
+                    }
+                    return
                 case "folderReadLease": result = try store.desktopReadLease()
                 case "folderReadVerified": result = try store.readVerified(request)
                 case "folderRead":
@@ -2956,7 +2986,10 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
                     self.folderEventSequence += 1
                     let status = self.folders[grant]?.status() ?? ["state":"recoveryPending"]
                     self.sendFolderEvent(["type":"folderChanged","grant":grant,"seq":self.folderEventSequence,"paths":status["paths"] ?? [],"overflow":false,"status":status])
-                } else { DispatchQueue.main.async { refuse(error.localizedDescription) } }
+                } else {
+                    let code = (error as? FolderFailure)?.code
+                    DispatchQueue.main.async { refuse(error.localizedDescription, code: code) }
+                }
             }
         }
     }
@@ -3652,7 +3685,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
                 if response == .alertFirstButtonReturn { self.performFolderAction(action,id:id,request:request) }
                 else { self.reply(id,false) }
             }
-        case "folderAdopt", "folderReadLease", "folderRead", "folderReadVerified", "folderRelease", "folderStatus", "folderClose", "folderCommit",
+        case "folderAdopt", "folderOpenChild", "folderReadLease", "folderRead", "folderReadVerified", "folderRelease", "folderStatus", "folderClose", "folderCommit",
              "folderLocalState", "folderStageAsset", "folderDropAsset", "folderReadAsset", "folderDraftAssetProof", "folderRestoreDraftAsset", "folderConflict", "folderConflictRead":
             performFolderAction(action,id:id,request:request)
         case "externalToolList": reply(id, ExternalTools.shared.listing())
@@ -3827,7 +3860,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             var args=request;args["origin"]="paste";args["mediaType"]=media;args["data"]=data.base64EncodedString()
             NotebookFolderMedia.run(action:"notebookTransfer",request:args,queue:folderQueue,resolve:{[weak self] grant in
                 guard let self=self else {throw NotebookMedia.Failure("This project has closed.")}
-                return try self.folderService(grant:grant)
+                return try self.writableFolderService(grant:grant)
             }) {[weak self] result in DispatchQueue.main.async {
                 switch result {
                 case .success(var out):out["name"]="Clipboard."+((media=="image/svg+xml") ? "svg":String(media.split(separator:"/").last ?? "png"));self?.reply(id,out)
@@ -3837,7 +3870,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         case "notebookTransfer", "notebookClip", "notebookDerivative":
             NotebookFolderMedia.run(action:action,request:request,queue:folderQueue,resolve:{[weak self] grant in
                 guard let self = self else {throw NotebookMedia.Failure("This project has closed.")}
-                return try self.folderService(grant:grant)
+                return try self.writableFolderService(grant:grant)
             }) {[weak self] result in DispatchQueue.main.async {
                 switch result {case .success(let out):self?.reply(id,out);case .failure(let error):self?.reply(id,error:error.localizedDescription)}
             }}

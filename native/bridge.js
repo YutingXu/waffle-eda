@@ -130,6 +130,7 @@
       failure = Error("The verified read did not match its native lease.");
     else if (error) {
       failure = Error(error);
+      if (typeof result?.code === "string" && result.code) failure.code = result.code;
       if (/^The export destination (?:changed|grant expired)/.test(error))
         Object.assign(failure,{code:"stale_destination"});
     }
@@ -743,6 +744,7 @@
     toolWindow(payload){return request("toolWindow", payload);},
     workspaceWindow(payload){return request("workspaceWindow", payload);},
     chooseProjectFolder(payload){return request("chooseProjectFolder", payload);},
+    folderOpenChild(payload){return request("folderOpenChild", payload);},
     async folderAdopt({fromSave = false,...payload}){
       const generation = projectGeneration;
       const attempt = pendingAdopt = {grant:payload.grant};

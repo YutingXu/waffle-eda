@@ -27,7 +27,9 @@ namespace Waffle.Windows
 
     public sealed class HostError : Exception
     {
+        public string Code { get; }
         public HostError(string message) : base(message) { }
+        public HostError(string message, string code) : base(message) { Code = code; }
     }
 
     public enum EntryKind { None, File, FileLink, Directory, Other }

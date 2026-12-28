@@ -314,6 +314,9 @@ namespace Waffle.Windows
 
         void Reply(int id, object value = null, string error = null) => ui.Post(ReplyPacket(id, value, error));
 
+        void ReplyError(int id, Exception e) =>
+            Reply(id, e is HostError he && he.Code != null ? new Dictionary<string, object> { { "code", he.Code } } : null, Message(e));
+
         void ReplyLater(int id, object value = null, string error = null) => ui.Main(() => Reply(id, value, error));
 
         static string Message(Exception e) =>
@@ -477,7 +480,7 @@ namespace Waffle.Windows
             if (idValue < 1 || idValue > int.MaxValue || idValue != Math.Floor(idValue)) return;
             int id = (int)idValue;
             try { Dispatch(id, action, request); }
-            catch (Exception e) { Reply(id, null, Message(e)); }
+            catch (Exception e) { ReplyError(id, e); }
         }
 
         partial void ArchiveAction(int id,string action,Dictionary<string,object> request,ref bool handled);
@@ -510,7 +513,7 @@ namespace Waffle.Windows
                 case "notebookMedia": DecodeNotebook(id,request); return;
                 case "notebookTransfer": case "notebookClip": case "notebookDerivative": case "notebookPaste":
                 case "notebookDropTarget": case "notebookDropAccept": case "notebookDropCancel": case "notebookDrop":
-                case "chooseProjectFolder": case "folderReadLease": case "folderRead": case "folderRelease":
+                case "chooseProjectFolder": case "folderOpenChild": case "folderReadLease": case "folderRead": case "folderRelease":
                 case "folderCommit": case "folderStatus": case "folderClose": case "folderLocalState":
                 case "folderStageAsset": case "folderDropAsset": case "folderReadAsset": case "folderPickAsset":
                 case "folderDraftAssetProof": case "folderRestoreDraftAsset":

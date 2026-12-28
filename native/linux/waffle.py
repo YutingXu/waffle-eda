@@ -2235,6 +2235,10 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         args = ", ".join(json.dumps(v, ensure_ascii=True) for v in (request_id, value, error))
         editor.run_javascript("window.__waffleReceive(" + args + ")", None, None, None)
 
+    def reply_error(request_id, error):
+        code = getattr(error, "code", None)
+        reply(request_id, {"code": code} if isinstance(code, str) and code else None, refusal(error))
+
     def answer(request_id, work):
         """Run work() on a worker thread and answer the page on the GTK thread: every request gets a reply."""
         try:
@@ -2297,30 +2301,38 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             record["scheduled"] = GLib.timeout_add(75, flush_folder_events, grant)
         return True
 
-    def grant_folder(root):
+    def grant_folder(root, *, read_only=False):
         if len(folders) >= 8:
             root.close()
-            raise HostError("Close a Waffle project folder before opening another.")
+            raise folder_project.FolderError("Close a Waffle project folder before opening another.", code="no-access")
         grant = uuid.uuid4().hex
-        record = {"root": root, "watch": None, "watch_id": 0, "scheduled": 0, "events": set(), "overflow": False, "seq": 0}
+        record = {"root": root, "watch": None, "watch_id": 0, "scheduled": 0, "events": set(), "overflow": False, "seq": 0,
+                  "read_only": bool(read_only), "recover_on_read": not read_only}
         folders[grant] = record
-        try:
-            observer = folder_project.FolderWatch(root)
-            record["watch"] = observer
-            record["watch_id"] = GLib.io_add_watch(observer.fd, GLib.PRIORITY_DEFAULT,
-                                                   GLib.IO_IN | GLib.IO_ERR | GLib.IO_HUP, native_folder_event, grant)
-        except (OSError, ValueError, AttributeError):
-            # Read and save remain available when the kernel cannot supply watch notifications.
-            GLib.idle_add(folder_event, grant, record, (), True)
+        if not read_only:
+            try:
+                observer = folder_project.FolderWatch(root)
+                record["watch"] = observer
+                record["watch_id"] = GLib.io_add_watch(observer.fd, GLib.PRIORITY_DEFAULT,
+                                                       GLib.IO_IN | GLib.IO_ERR | GLib.IO_HUP, native_folder_event, grant)
+            except (OSError, ValueError, AttributeError):
+                # Read and save remain available when the kernel cannot supply watch notifications.
+                GLib.idle_add(folder_event, grant, record, (), True)
         return root.selection(grant)
 
     def folder_service(grant):
         record = folders.get(grant) if isinstance(grant, str) else None
         if record is None:
-            raise HostError("Open the Waffle project folder again.")
+            raise folder_project.FolderError("Open the Waffle project folder again.", code="no-access")
         return record["root"]
 
-    notebook = notebook_media.Bridge(folder_queue, folder_service)
+    def writable_folder_service(grant):
+        root = folder_service(grant)
+        if folders[grant].get("read_only"):
+            raise folder_project.FolderError("This folder grant is read-only.", code="no-access")
+        return root
+
+    notebook = notebook_media.Bridge(folder_queue, writable_folder_service)
 
     def close_folder(grant):
         notebook.close_grant(grant)
@@ -2372,7 +2384,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             GLib.idle_add(reply, request["id"], value, error)
         if action != "notebookPaste":
             return notebook.run(action, request, finished)
-        folder_service(request.get("grant"))
+        writable_folder_service(request.get("grant"))
         clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
         def targets(_clipboard, atoms, *_args):
             names = {atom.name():atom for atom in atoms or []}
@@ -2392,10 +2404,36 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             clipboard.request_contents(names[media],contents,None)
         clipboard.request_targets(targets,None)
 
+    CHILD_FOLDER_ACTIONS = frozenset(("folderReadLease", "folderRead", "folderRelease", "folderClose"))
+
     def perform_folder_action(action, request):
         grant, request_id = request.get("grant"), request["id"]
         root = folder_service(grant)
         record = folders[grant]
+        if record.get("read_only") and action not in CHILD_FOLDER_ACTIONS:
+            raise folder_project.FolderError("This folder grant is read-only.", code="no-access")
+        if action == "folderOpenChild":
+            if len(folders) >= 8:
+                raise folder_project.FolderError("Close a Waffle project folder before opening another.", code="no-access")
+            child_path, child_id = request.get("path"), request.get("projectId")
+            def open_child_work():
+                try:
+                    child_root = root.open_child(child_path, child_id)
+                except Exception as error:
+                    GLib.idle_add(reply_error, request_id, error)
+                    return
+                def register_child():
+                    if closed or renderer_failed or folders.get(grant) is not record:
+                        folder_queue.submit(child_root.close)
+                        return False
+                    try:
+                        reply(request_id, grant_folder(child_root, read_only=True))
+                    except Exception as error:
+                        reply_error(request_id, error)
+                    return False
+                GLib.idle_add(register_child)
+            folder_queue.submit(open_child_work)
+            return
         if action == "folderClose":
             close_folder(grant)
             return reply(request_id, True)
@@ -2542,7 +2580,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                     root._set_error(error)
                     GLib.idle_add(folder_event, grant, record, root.paths, False, root.status())
                 else:
-                    GLib.idle_add(reply, request_id, None, refusal(error))
+                    GLib.idle_add(reply_error, request_id, error)
             finally:
                 folder_saving = False
                 if picked is not None and not claimed:
@@ -2800,7 +2838,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
 
         conversion_op = None
         conversion_stop = None
-        root = folder_service(request["grant"]) if request.get("grant") is not None else None
+        root = writable_folder_service(request["grant"]) if request.get("grant") is not None else None
         token = request.get("sourceToken")
         source = selected(token)
         if action in ("installProjectArchive", "folderConvertSibling"):
@@ -3173,7 +3211,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                 return
             elif action == "chooseProjectFolder":
                 value = choose_project_folder(request)
-            elif action in ("folderAdopt", "folderConflict", "folderConflictRead", "folderResolve",
+            elif action in ("folderAdopt", "folderOpenChild", "folderConflict", "folderConflictRead", "folderResolve",
                             "folderReadLease", "folderRead", "folderRelease", "folderCommit", "folderStatus", "folderLocalState", "folderClose",
                             "folderPickAsset", "folderStageAsset", "folderDropAsset", "folderReadAsset", "folderDraftAssetProof", "folderRestoreDraftAsset"):
                 perform_folder_action(action, request)
@@ -3345,7 +3383,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                 raise ValueError("Unknown file action.")
             reply(request["id"], value)
         except Exception as error:
-            reply(request.get("id"), error=refusal(error))
+            reply_error(request.get("id"), error)
 
     def policy(_editor, decision, kind):
         if kind == WebKit2.PolicyDecisionType.NEW_WINDOW_ACTION:

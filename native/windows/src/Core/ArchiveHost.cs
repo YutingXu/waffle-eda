@@ -92,6 +92,7 @@ namespace Waffle.Windows
             var grant=Str(request,"grant");
             if(grant==null)throw new HostError("The saved project grant has expired.");
             var project=FolderService(grant);
+            if(project.ReadOnly)throw new HostError("This folder grant is read-only.","no-access");
             ui.Background(()=>{
                 try{
                     var result=project.WithLease<object>(Str(request,"lease"),(directory,manifest)=>runner.Archive("original",new Map{

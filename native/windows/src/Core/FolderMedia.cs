@@ -33,6 +33,7 @@ namespace Waffle.Windows
     {
         internal Map Transfer(Map r)
         {
+            RequireWritable();
             if (!new[] { "drop", "paste", "camera" }.Contains(FolderFormat.Text(r, "origin"))) throw FolderFormat.Invalid("attachment origin");
             using (var input = new MemoryStream(NotebookInput.Bytes(r), false))
             {
@@ -44,6 +45,7 @@ namespace Waffle.Windows
         }
         internal Map Clip(INotebookMedia renderer, Map r, CancellationToken cancellation)
         {
+            RequireWritable();
             if (!(FolderFormat.Get(r, "assetRef") is Map source) || FolderFormat.Text(source, "mediaType") != "application/pdf")
                 throw FolderFormat.Invalid("datasheet source");
             string owner = FolderFormat.Id(FolderFormat.Text(r, "ownerId"));
