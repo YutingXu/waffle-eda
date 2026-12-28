@@ -1397,6 +1397,12 @@ globalThis.WaffleJournal = (() => {
     // The display units say how lengths are shown, and change no object, definition or rule: a change of
     // the project (the editor puts them back after every undo that would change them), not a gap.
     if (r.t === "k" && r.node.path === "" && r.key === "units") { outer++; projectVersion++; return; }
+    // Project design rules live in project.rules (WaffleProjectRules.store replaces project.rules):
+    // changing them changes no document items or library definitions, so it is a project change, not a gap.
+    if (r.t !== "r" && !r.node.doc && (r.node.path === "rules" || r.node.path.startsWith("rules.") ||
+        r.t === "k" && r.node.path === "" && r.key === "rules")) {
+      outer++; projectVersion++; return;
+    }
     if (r.t === "r" || r.t === "s" && r.node.t === "l" || r.t === "k" && (!r.node.doc || r.node.doc === r.node && r.key === "items")) return gap();
     const n = r.node, d = n.doc?.ref;
     if (!d || n.path !== "items" || r.t === "k") {
@@ -2305,7 +2311,7 @@ globalThis.WaffleJournal = (() => {
       }
       return h;
     },
-    dragging, unrecorded: () => dirty || !!scope && !later, outer: () => outer, libraryVersion: () => libraryVersion, libraryChanges, reconciledVersion: () => diskEpoch,
+    dragging, unrecorded: () => dirty || !!scope && !later, outer: () => outer, outerOf: WaffleFixedJournal.outerOf, libraryVersion: () => libraryVersion, libraryChanges, reconciledVersion: () => diskEpoch,
     // Advances with every committed record (items, outer and family browsing), with or without an editor revision.
     recordedVersion,
     // The same count, or null while it does not say what the live project is: an edit or a refill that named nothing
@@ -2323,7 +2329,7 @@ globalThis.WaffleJournal = (() => {
     for (const m of sc.tableCells.values()) for (const v of m.values()) if (v) return true;
     return false;
   }
-  const settles = new Set(["wrote", "dragging", "unrecorded", "root", "outer", "libraryVersion", "isCleanFolder"]);
+  const settles = new Set(["wrote", "dragging", "unrecorded", "root", "outer", "outerOf", "libraryVersion", "isCleanFolder"]);
   for (const k of Object.keys(api)) {
     const f = api[k];
     if (typeof f !== "function" || settles.has(k)) continue;

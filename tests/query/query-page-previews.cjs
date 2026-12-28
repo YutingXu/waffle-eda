@@ -5,10 +5,10 @@
 // Node: node tests/query/query-page-previews.cjs
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
-for (const mod of ["uuid-v7", "model", "parts", "pcb-text", "altium-rules", "component-classes", "stackup", "board-shape", "net-intent", "signals",
-  "rules", "project-rules", "dfa", "length-tuning", "sch-objects", "hierarchy", "multichannel", "design-query", "undo-store", "butter-query-service",
-  "viastack"]) require(appFile(mod + ".js"));
-const {WaffleQueryService: Q, WaffleUndoStore: U, WaffleJournal: J} = globalThis, copy = value => JSON.parse(JSON.stringify(value));
+for (const mod of ["uuid-v7", "geometry", "model", "parts", "pcb-text", "altium-rules", "component-classes", "stackup", "board-shape", "net-intent", "signals",
+  "rules", "project-rules", "dfa", "length-tuning", "sch-objects", "hierarchy", "multichannel", "query-exchange", "design-query", "query", "query-lint",
+  "query-filter", "undo-store", "edit-summary", "butter-query-service", "viastack"]) require(appFile(mod + ".js"));
+const {WaffleQueryService: Q, WaffleQuery: F, WaffleQueryFilter: QF, WaffleQueryLint: QL, WaffleDesignQuery: DQ, WaffleRules: R, WaffleDesignQueryGeometry: G, WaffleUndoStore: U, WaffleJournal: J} = globalThis, copy = value => JSON.parse(JSON.stringify(value));
 
 const pads = (pitch, layer = "Top") => [1, 2, 3, 4].map(n => ({id: "p" + n, number: String(n), x: (n - 2.5) * pitch, y: n % 2 ? 1 : -1, w: .5, h: .6, shape: "rect", layer}));
 const definition = (id, pitch, layer, courtyard) => ({id, name: id, symbol: {pins: []}, footprint: {name: id, pads: pads(pitch, layer), ...(courtyard && {courtyard})}});
@@ -153,10 +153,261 @@ async function anyOrder() {
   return asked;
 }
 
+// 1. Filter WaffleQuery.run with a shared defs map (host.defs()) across Escape, drop-where-it-began, and undeclared edits.
+function filterRunSharedDefs() {
+  const query = "part near U20 within 1 mm";
+  const runFresh = (project, q) => {
+    const p = copy(project), d = p.documents[0];
+    return F.run(p, d, q, {defs: new Map(p.library.map(x => [x.id, x])), revision: revision + 999}).ids.slice().sort();
+  };
+  for (const withHost of [true, false]) for (const warm of [false, true]) {
+    for (const [name, preview] of Object.entries(previews)) for (const [way, back] of Object.entries(ways)) {
+      const project = design(), doc = open(project), defs = new Map(project.library.map(x => [x.id, x]));
+      const held = doc.items.find(item => item.id === "i25"), last = doc.items.at(-1), was = copy(held);
+      const savedHost = globalThis.WaffleNavHost;
+      let activeDrag = null;
+      if (withHost) globalThis.WaffleNavHost = {doc: () => doc, project: () => project, defs: () => defs, revision: () => revision, drag: () => activeDrag};
+      try {
+        const before = warm ? F.run(project, doc, query, {defs, revision}).ids.slice().sort() : null;
+        const state = U.mark(project);
+        if (withHost) activeDrag = {kind: "move", before: state};
+        preview(held);
+        const during = F.run(project, doc, query, {defs, revision}).ids.slice().sort();
+        for (const key of Object.keys(held)) delete held[key];
+        Object.assign(held, was);
+        activeDrag = null;
+        back(state, project, {doc, items: [held]});
+        if (before) {
+          assert.deepEqual(F.run(project, doc, query, {defs, revision}).ids.slice().sort(), before,
+            "WaffleQuery.run (" + (withHost ? "host drag" : "no host") + ", warm=" + warm + ") immediately after " + name + ", " + way);
+        }
+        edit(project, doc, [last], () => shift(last, .1, 0));
+        const after = F.run(project, doc, query, {defs, revision}).ids.slice().sort();
+        assert.deepEqual(after, runFresh(project, query),
+          "WaffleQuery.run (" + (withHost ? "host drag" : "no host") + ", warm=" + warm + ") after edit: " + name + ", " + way);
+        assert.notDeepEqual(during, after, "WaffleQuery.run sees " + name + " while it lasts");
+      } finally {
+        if (savedHost === undefined) delete globalThis.WaffleNavHost;
+        else globalThis.WaffleNavHost = savedHost;
+      }
+    }
+  }
+  // Undeclared mutation of another object with shared defs.
+  const project = design(), doc = open(project), defs = new Map(project.library.map(x => [x.id, x]));
+  const [quiet, said] = [doc.items[25], doc.items.at(-1)];
+  F.run(project, doc, query, {defs, revision});
+  const verify = globalThis.ATRIUM_UNDO_VERIFY;
+  globalThis.ATRIUM_UNDO_VERIFY = false;
+  try {
+    edit(project, doc, [said], () => { shift(quiet, -14, 0); shift(said, .1, 0); });
+    assert.deepEqual(F.run(project, doc, query, {defs, revision}).ids.slice().sort(), runFresh(project, query),
+      "WaffleQuery.run with shared defs sees an undeclared object mutation");
+  } finally { globalThis.ATRIUM_UNDO_VERIFY = verify; U.reset(); }
+}
+
+// 2. Filter validate() path (WaffleQuery.check) while dragging the anchor part itself.
+function filterValidateDraggingAnchor() {
+  const query = "part near U20 within 1 mm";
+  const project = design(), doc = open(project), defs = new Map(project.library.map(x => [x.id, x]));
+  const anchor = doc.items.find(item => item.ref === "U20"), target = doc.items.find(item => item.id === "i25"), last = doc.items.at(-1);
+  const was = copy(anchor), savedHost = globalThis.WaffleNavHost;
+  let activeDrag = null;
+  globalThis.WaffleNavHost = {doc: () => doc, project: () => project, defs: () => defs, revision: () => revision, drag: () => activeDrag};
+  try {
+    const restIds = F.run(project, doc, query, {defs, revision}).ids.slice().sort();
+    const state = U.mark(project);
+    activeDrag = {kind: "move", before: state};
+    anchor.x = target.x; anchor.y = target.y;
+    const c = F.context(project, doc, {defs, revision});
+    assert.equal(F.check(query, c).ok, true, "WaffleQuery.check validates while dragging anchor");
+    const duringIds = F.run(project, doc, query, {defs, revision}).ids.slice().sort();
+    assert.ok(duringIds.includes(target.id), "dragged anchor reaches target during drag");
+    Object.assign(anchor, was);
+    activeDrag = null;
+    U.rollback(state, {doc, items: [anchor]});
+    edit(project, doc, [last], () => shift(last, .1, 0));
+    const afterIds = F.run(project, doc, query, {defs, revision}).ids.slice().sort();
+    assert.deepEqual(afterIds, restIds, "WaffleQuery.check during anchor drag does not poison later Filter runs");
+    // Even direct geometry context sharing the same defs map must not see the dragged anchor position.
+    const geo = G.context(project, doc, {defs, revision});
+    assert.ok(geo.distanceMm({id: target.id}, {id: anchor.id}) > 5, "retained geometry keeps restored anchor position");
+  } finally {
+    if (savedHost === undefined) delete globalThis.WaffleNavHost;
+    else globalThis.WaffleNavHost = savedHost;
+    U.reset();
+  }
+}
+
+// 3. WaffleQueryFilter.compile (PCB List / Component Classes path) while dragging is active.
+function queryFilterCompileDuringDrag() {
+  const query = "part near U20 within 1 mm";
+  const project = design(), doc = open(project), defs = new Map(project.library.map(x => [x.id, x]));
+  const held = doc.items.find(item => item.id === "i25"), last = doc.items.at(-1), was = copy(held);
+  const savedHost = globalThis.WaffleNavHost;
+  let activeDrag = null;
+  globalThis.WaffleNavHost = {doc: () => doc, project: () => project, defs: () => defs, revision: () => revision, drag: () => activeDrag};
+  try {
+    const state = U.mark(project);
+    activeDrag = {kind: "move", before: state};
+    shift(held, -14, 0);
+    // Compile during drag at the rest-state (revision, seq): must see preview position, and MUST NOT cache it in filterCache.
+    const during = QF.compile(query, project, doc, {defs, revision});
+    assert.equal(during.mode, "query");
+    assert.equal(during.matchesItem(held), true, "WaffleQueryFilter.compile matches dragged item at preview position");
+    Object.assign(held, was);
+    activeDrag = null;
+    U.rollback(state, {doc, items: [held]});
+    // Same (revision, seq) immediately after Escape: must NOT hit a cached drag-preview entry!
+    const afterEscape = QF.compile(query, project, doc, {defs, revision});
+    assert.equal(afterEscape.matchesItem(held), false, "WaffleQueryFilter.compile after Escape does not return cached drag match");
+    // And after a later unrelated edit:
+    edit(project, doc, [last], () => shift(last, .1, 0));
+    const afterEdit = QF.compile(query, project, doc, {defs, revision});
+    assert.equal(afterEdit.matchesItem(held), false, "WaffleQueryFilter.compile after unrelated edit stays clean");
+  } finally {
+    if (savedHost === undefined) delete globalThis.WaffleNavHost;
+    else globalThis.WaffleNavHost = savedHost;
+    U.reset();
+  }
+}
+
+// 4. Reused authority object in WaffleQueryService.search across drag cancel and later edit.
+async function reusedAuthoritySearch() {
+  const query = "part near U20 within 1 mm";
+  for (const authority of [{readProject: true, version: 1}, {readProject: true}]) {
+    for (const withHost of [true, false]) {
+      for (const [way, back] of [["Escape", ways["Escape"]], ["drop where it began", ways["a drop where it began"]]]) {
+        const project = design(), doc = open(project);
+        const held = doc.items.find(item => item.id === "i25"), last = doc.items.at(-1), was = copy(held);
+        const savedHost = globalThis.WaffleNavHost;
+        let activeDrag = null;
+        if (withHost) globalThis.WaffleNavHost = {doc: () => doc, project: () => project, revision: () => revision, drag: () => activeDrag};
+        try {
+          const rest = withHost ? await ask(project, query, {authority}) : null;
+          const state = U.mark(project);
+          if (withHost) activeDrag = {kind: "move", before: state};
+          shift(held, -14, 0);
+          const during = await ask(project, query, {authority});
+          Object.assign(held, was);
+          activeDrag = null;
+          back(state, project, {doc, items: [held]});
+          if (withHost) {
+            assert.deepEqual(await ask(project, query, {authority}), rest,
+              "reused authority immediately after " + way + " (same revision)");
+          }
+          edit(project, doc, [last], () => shift(last, .1, 0));
+          const after = await ask(project, query, {authority});
+          assert.deepEqual(after, await afresh(project, query),
+            "reused authority after " + way + " and edit (" + (withHost ? "host drag" : "no host") + ")");
+          assert.notDeepEqual(during, after, "reused authority sees preview while drag lasts");
+        } finally {
+          if (savedHost === undefined) delete globalThis.WaffleNavHost;
+          else globalThis.WaffleNavHost = savedHost;
+          U.reset();
+        }
+      }
+    }
+  }
+}
+
+// 5. Main-thread WaffleRules (near-scoped clearance rule) cross-contamination after drag cancel.
+function rulesCrossContamination() {
+  const tpl = R.create().list.find(t => t.type === "clearance");
+  const nearScope = {languageVersion: 1, source: "object near U20 within 1 mm"};
+  const allScope = {languageVersion: 1, source: "object"};
+  const subjectFor = item => ({id: item.id, kind: item.kind, item, layer: item.layer, net: item.net});
+  for (const preCompile of [true, false]) {
+    const project = design(), doc = open(project), defs = new Map(project.library.map(x => [x.id, x]));
+    const ruleSet = {...R.create(), list: [{...tpl, id: "near-u20", name: "Near U20", enabled: true, priority: 1, scope: nearScope, scope2: allScope, gap: .5}]};
+    R.store(doc, project, ruleSet);
+    U.reset(project); U.mark(project); J.record(project);
+    const held = doc.items.find(item => item.id === "i25"), last = doc.items.at(-1), was = copy(held);
+    const savedHost = globalThis.WaffleNavHost;
+    let activeDrag = null;
+    globalThis.WaffleNavHost = {doc: () => doc, project: () => project, defs: () => defs, revision: () => revision, drag: () => activeDrag};
+    try {
+      const preRule = preCompile ? R.compiled(doc, {defs, project}).byType.clearance.find(r => r.id === "near-u20") : null;
+      if (preRule) assert.equal(preRule.m1(subjectFor(doc.items.find(item => item.ref === "U20"))), true);
+      const state = U.mark(project);
+      activeDrag = {kind: "move", before: state};
+      shift(held, -14, 0);
+      // Both Filter (sharing host.defs()) and main-thread WaffleRules.compiled run during the drag.
+      const duringFilter = F.run(project, doc, "object near U20 within 1 mm", {defs, revision});
+      assert.ok(duringFilter.ids.includes(held.id), "Filter sees dragged item near U20");
+      assert.equal(F.check("object near U20 within 1 mm", F.context(project, doc, {defs, revision})).ok, true);
+      const duringRule = R.compiled(doc, {defs, project}).byType.clearance.find(r => r.id === "near-u20");
+      assert.equal(duringRule.m1(subjectFor(held)), true, "drag-time rule compile sees dragged item near U20");
+      // Evaluating a pre-drag retained rule during the drag must never cache the drag-preview position either.
+      if (preRule) preRule.m1(subjectFor(held));
+      // Cancel drag (Escape) and edit an unrelated object.
+      Object.assign(held, was);
+      activeDrag = null;
+      U.rollback(state, {doc, items: [held]});
+      edit(project, doc, [last], () => shift(last, .1, 0));
+      const afterRule = R.compiled(doc, {defs, project}).byType.clearance.find(r => r.id === "near-u20");
+      assert.equal(afterRule.m1(subjectFor(held)), false,
+        "WaffleRules near-scoped rule (preCompile=" + preCompile + ") is not poisoned after drag cancel + edit");
+      if (preRule) {
+        assert.equal(preRule.m1(subjectFor(held)), false, "held pre-drag rule is not poisoned after drag cancel + edit");
+      }
+    } finally {
+      if (savedHost === undefined) delete globalThis.WaffleNavHost;
+      else globalThis.WaffleNavHost = savedHost;
+      U.reset();
+    }
+  }
+}
+
+// 6. WaffleQueryLint.lint undeclared anchor preview isolation and DQ.compile(..., {retainGeometry: false}) bypassing plansByOwner.
+function lintAndRetainGeometryOptOut() {
+  const query = "part near U20 within 1 mm";
+  const project = design(), doc = open(project);
+  const anchor = doc.items.find(item => item.ref === "U20"), target = doc.items.find(item => item.id === "i25"), last = doc.items.at(-1);
+  const subjectFor = item => ({id: item.id, kind: item.kind, item, layer: item.layer, net: item.net});
+  const wasAnchor = copy(anchor), wasTarget = copy(target);
+  try {
+    // Undeclared/in-place anchor preview without WaffleNavHost.drag(): WaffleQueryLint.lint must not poison
+    // WaffleDesignQueryGeometry's retained cache or plansByOwner across rollback + unrelated edit.
+    const state = U.mark(project);
+    anchor.x = target.x; anchor.y = target.y;
+    const linted = QL.lint(query, {project, doc, revision, context: "read"});
+    assert.equal(linted.ok, true, "WaffleQueryLint.lint succeeds during undeclared anchor preview");
+    Object.assign(anchor, wasAnchor);
+    U.rollback(state, {doc, items: [anchor]});
+    edit(project, doc, [last], () => shift(last, .1, 0));
+    const compiled = DQ.compile(query, {project, doc, revision});
+    assert.equal(compiled.ok, true);
+    assert.equal(compiled.plan.matches(subjectFor(target)), false,
+      "WaffleQueryLint.lint during undeclared anchor preview does not poison retained geometry or plansByOwner");
+
+    // DQ.compile(..., {retainGeometry: false}) must bypass plansByOwner both for reads and writes.
+    const cached = DQ.compile(query, {project, doc, revision});
+    assert.equal(cached, compiled, "default DQ.compile hits plansByOwner at same revision");
+    const state2 = U.mark(project);
+    shift(target, -14, 0);
+    const uncached = DQ.compile(query, {project, doc, revision, retainGeometry: false});
+    assert.notEqual(uncached, compiled, "DQ.compile with retainGeometry:false bypasses plansByOwner");
+    assert.equal(uncached.plan.matches(subjectFor(target)), true,
+      "DQ.compile with retainGeometry:false sees live in-place position");
+    Object.assign(target, wasTarget);
+    U.rollback(state2, {doc, items: [target]});
+    assert.equal(DQ.compile(query, {project, doc, revision}).plan.matches(subjectFor(target)), false,
+      "retained plansByOwner entry stays unpoisoned after retainGeometry:false compile");
+  } finally {
+    U.reset();
+  }
+}
+
 require("../support/async-suite.cjs")(async () => {
   await putBack();
   await startedDuringBuild();
   const asked = await anyOrder();
+  filterRunSharedDefs();
+  filterValidateDraggingAnchor();
+  queryFilterCompileDuringDrag();
+  await reusedAuthoritySearch();
+  rulesCrossContamination();
+  lintAndRetainGeometryOptOut();
   U.reset();
-  console.log("PASS " + Object.keys(previews).length + " previews put back three ways, a drag begun during the index build, and " + asked + " answers across edits and drags");
+  console.log("PASS " + Object.keys(previews).length + " previews put back three ways, a drag begun during the index build, " + asked + " answers across edits and drags, and Filter/check/QueryFilter/authority/Rules/Lint drag-cache regressions");
 });

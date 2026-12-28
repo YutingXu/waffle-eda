@@ -30,7 +30,7 @@ def prepare(path, count):
     items = [{"kind":"track", "id":f"t{i}", "net":f"N{i%25}", "layer":"Top", "width":0.2,
               "points":[[i,0],[i+1,0]]} for i in range(count)]
     board = {"id":"pcb", "name":"Board", "kind":"pcb", "grid":0.25, "outline":[], "notes":[], "items":items}
-    project = {"format":"atrium", "version":1, "name":"Saved", "library":[], "documents":[board]}
+    project = {"format":"atrium", "version":1, "id":"mcp-review-performance", "name":"Saved", "library":[], "documents":[board]}
     git("init", "-q")
     write_design(path, project)
     git("add", "--", ".")

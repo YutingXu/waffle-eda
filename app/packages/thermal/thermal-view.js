@@ -412,7 +412,7 @@ globalThis.WaffleThermalView = (() => {
       if (R.revision !== H.revision()) resBox.append(el("p", "Board changed since the analysis; analyse again.", "thm-readout"));
       resBox.append(table(["Object", "Net", "Size", "Current", "Allowed", "Rise", ""], R.res.rows.slice(0, 500).map(x => ({id: x.id, at: x.at, status: x.ok ? "ok" : "fail",
         cells: [x.kind === "via" ? "Via" : x.kind === "pad" ? x.label.replace(/ \S+$/, "") : "Track " + x.layer, x.net, x.kind === "via" ? Waffle.units.format(x.drill, H.units(), 2) + " hole" : Waffle.units.format(x.width, H.units(), 2),
-          x.together ? [fmtA(x.current) + " all", "PDN, all rails together"] : fmtA(x.current) + (x.basis === "pdn" ? " PDN" : ""), fmtA(x.allowed), fmtT(x.rise), x.ok ? "OK" : "Over"]})), "No net has a current. Set one in a current capacity rule, or analyse power nets in Tools › PDN analyser."));
+          x.partial ? [fmtA(x.current) + " part", "PDN, some rails off" + (x.rails?.length ? " (" + x.rails.join(", ") + ")" : "")] : x.together ? [fmtA(x.current) + " all", "PDN, all rails together"] : fmtA(x.current) + (x.basis === "pdn" ? " PDN" : ""), fmtA(x.allowed), fmtT(x.rise), x.ok ? "OK" : "Over"]})), "No net has a current. Set one in a current capacity rule, or analyse power nets in Tools › PDN analyser."));
       const notes = el("ul", null, "ui-tool-notes");
       for (const n of R.res.notes) notes.append(el("li", n));
       notes.append(el("li", "Each conductor is treated as isolated in still air (IPC-2152). Neighbouring heat adds to the rise: see Temperature rise map."));

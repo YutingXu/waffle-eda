@@ -1866,7 +1866,10 @@ globalThis.WafflePDN = (() => {
         } else {
           rj = decorate(jobSharedReturn(doc, defs, rNet, list.map(entry), rawSetup, {...runOpts, stopNets}));
         }
-        returnJobs.push({rNet, rails: list, job: rj, error: null, flows: planFlows(rNet, list, rj, entry)});
+        const flowCtx = {doc, defs, rawSetup, runOpts, stopNets, parentOf, effectiveLoads, stageInfo, discByRail, notes};
+        const flows = planFlows(rNet, list, rj, entry, flowCtx);
+        const railFlows = opts.byRail ? planRailReturns(rNet, list, rj, flows, flowCtx) : null;
+        returnJobs.push({rNet, rails: list, job: rj, error: null, flows, ...(railFlows ? {railFlows} : {})});
       } catch (e) {
         returnJobs.push({rNet, rails: list, job: null, error: e.message});
       }
@@ -1882,43 +1885,116 @@ globalThis.WafflePDN = (() => {
         else if (first.key !== copperKey(j)) notes.push(net + " is reached by " + first.n.net + " and by " + n.net + " through different series parts: the two currents in it are not added.");
       }
     }
-    // The solves whose signed sum is the current in a return net with all rails on: one for each supply, with the
-    // return of all that it feeds. [{rails, job, sign}]. One supply is the return job as it is.
-    function planFlows(rNet, list, whole, entry) {
-      const bySupply = new Map(), sign = n => n.voltage < 0 ? -1 : 1, onNet = ref => whole.terms.some(t => t.kind === "source" && t.ref === ref);
-      for (const n of list) {
-        let root = n;
-        const seen = new Set();
-        while (!entry(root).isRoot && !seen.has(root)) { seen.add(root); root = parentOf.get(root.id); }
-        const ref = root.source.ref;
-        if (!bySupply.has(ref)) bySupply.set(ref, {root, rails: []});
-        bySupply.get(ref).rails.push(n);
-      }
-      const supplies = [...bySupply.values()], others = supplies.filter(s => onNet(s.root.source.ref));
-      return supplies.map(({root, rails}) => {
-        const mixed = rails.some(n => sign(n) !== sign(rails[0])), own = onNet(root.source.ref);
-        if (supplies.length === 1 && !mixed) return {rails, job: whole, sign: sign(rails[0])};
-        const entries = rails.map(entry);
-        if (mixed) for (const e of entries) {
-          const st = stageInfo.get(e.setup.id), up = parentOf.get(e.setup.id);
-          e.sign = sign(e.setup);
-          if (up) e.regReturnCurrent = r6(e.sign * (st.totalCurrent || 0) - sign(up) * (st.inputCurrent || 0));
-        }
-        // Nothing says which supply takes a return whose own supply has no pin on the net.
-        let assumedNote = null;
-        if (!own) {
-          const to = [...new Set(others.map(s => s.root.source.ref))].sort(natural).join(", ");
-          entries.push(...others.map(s => ({setup: s.root, loads: [], isRoot: true})));
-          assumedNote = rails.map(n => n.net).join(", ") + ": " + root.source.ref + " has no pin on " + rNet + ", so the return current is assumed to go to " + to + ".";
-          notes.push(assumedNote);
-        }
-        const job1 = own && rails.length === 1 ? job(doc, defs, rails[0], rawSetup, "return", {...runOpts, stopNets, loads: effectiveLoads.get(rails[0].id)})
-          : jobSharedReturn(doc, defs, rNet, entries, rawSetup, {...runOpts, stopNets});
-        if (assumedNote) job1.meta.notes.push(assumedNote);
-        return {rails, job: decorate(job1), sign: mixed ? 1 : sign(rails[0])};
-      });
-    }
     return {rawSetup, railsOrder, stageInfo, supplyJobs, returnJobs, notes, solves: supplyJobs.size + returnJobs.reduce((s, r) => s + (r.flows?.length || 0), 0)};
+  }
+
+  // The solves whose signed sum is the current in a return net with all rails on: one for each supply, with the
+  // return of all that it feeds. [{rails, job, sign}]. One supply is the return job as it is.
+  function planFlows(rNet, list, whole, entry, {doc, defs, rawSetup, runOpts, stopNets, parentOf, effectiveLoads, stageInfo, notes}) {
+    const bySupply = new Map(), sign = n => n.voltage < 0 ? -1 : 1, onNet = ref => whole.terms.some(t => t.kind === "source" && t.ref === ref);
+    for (const n of list) {
+      let root = n;
+      const seen = new Set();
+      while (!entry(root).isRoot && !seen.has(root)) { seen.add(root); root = parentOf.get(root.id); }
+      const ref = root.source.ref;
+      if (!bySupply.has(ref)) bySupply.set(ref, {root, rails: []});
+      bySupply.get(ref).rails.push(n);
+    }
+    const supplies = [...bySupply.values()], others = supplies.filter(s => onNet(s.root.source.ref));
+    return supplies.map(({root, rails}) => {
+      const mixed = rails.some(n => sign(n) !== sign(rails[0])), own = onNet(root.source.ref);
+      if (supplies.length === 1 && !mixed) return {rails, job: whole, sign: sign(rails[0])};
+      const entries = rails.map(entry);
+      if (mixed) for (const e of entries) {
+        const st = stageInfo.get(e.setup.id), up = parentOf.get(e.setup.id);
+        e.sign = sign(e.setup);
+        if (up) e.regReturnCurrent = r6(e.sign * (st.totalCurrent || 0) - sign(up) * (st.inputCurrent || 0));
+      }
+      // Nothing says which supply takes a return whose own supply has no pin on the net.
+      let assumedNote = null;
+      if (!own) {
+        const to = [...new Set(others.map(s => s.root.source.ref))].sort(natural).join(", ");
+        entries.push(...others.map(s => ({setup: s.root, loads: [], isRoot: true})));
+        assumedNote = rails.map(n => n.net).join(", ") + ": " + root.source.ref + " has no pin on " + rNet + ", so the return current is assumed to go to " + to + ".";
+        notes.push(assumedNote);
+      }
+      const job1 = own && rails.length === 1 ? job(doc, defs, rails[0], rawSetup, "return", {...runOpts, stopNets, loads: effectiveLoads.get(rails[0].id)})
+        : jobSharedReturn(doc, defs, rNet, entries, rawSetup, {...runOpts, stopNets});
+      if (assumedNote) job1.meta.notes.push(assumedNote);
+      return {rails, job: decorate(job1), sign: mixed ? 1 : sign(rails[0])};
+    });
+  }
+
+  // Per-rail basis return flows for a shared return net whose signed sum identically equals the
+  // all-rails-on shared return (no double-counting in regulator cascades). Each basis flow models
+  // one rail's own non-derived loads plus the KCL return of any ancestor regulators feeding it up
+  // to the root supply on rNet (and, for a derived load whose child returns on another net, that
+  // derived load alone). Because sum_k (sign_k * basis_k) == all-on, taking max(posSum, negSum)
+  // across basis flows gives the exact maximum magnitude over all 2^N rail on/off combinations.
+  function planRailReturns(rNet, list, whole, flows, {doc, defs, rawSetup, runOpts, stopNets, parentOf, effectiveLoads, stageInfo, discByRail}) {
+    const sign = n => n.voltage < 0 ? -1 : 1;
+    const onNet = ref => whole.terms.some(t => t.kind === "source" && t.ref === ref);
+    const inList = new Set(list.map(n => n.id));
+    const rootOf = n => {
+      let cur = n;
+      const seen = new Set();
+      while (inList.has(parentOf.get(cur.id)?.id) && !seen.has(cur)) { seen.add(cur); cur = parentOf.get(cur.id); }
+      return cur;
+    };
+    const allRoots = [...new Map(list.map(n => { const r = rootOf(n); return [r.source.ref, r]; })).values()];
+    const others = allRoots.filter(r => onNet(r.source.ref));
+    const out = [];
+    for (const f of flows) {
+      const root = rootOf(f.rails[0]), own = onNet(root.source.ref);
+      const externalDerived = f.rails.flatMap(n => (effectiveLoads.get(n.id) || []).filter(l => l.derivedFrom && !inList.has(l.rail)).map(l => ({parent: n, load: l})));
+      if (f.rails.length === 1 && !externalDerived.length) {
+        out.push({rail: f.rails[0], rails: f.rails, job: f.job, sign: f.sign});
+        continue;
+      }
+      const group = [];
+      const addBasis = (n, loads, labelRails) => {
+        const supplyNets = new Set(discByRail.get(n.id).nets);
+        const ownI = loads.reduce((s, l) => s + loadCurrent(doc, l, supplyNets), 0);
+        if (!(ownI > 0)) return;
+        const chain = [n], seen = new Set([n]);
+        while (inList.has(parentOf.get(chain.at(-1).id)?.id)) {
+          const p = parentOf.get(chain.at(-1).id);
+          if (seen.has(p)) break;
+          seen.add(p); chain.push(p);
+        }
+        const r = chain.at(-1);
+        if (chain.length === 1) {
+          if (own) {
+            const j = decorate(job(doc, defs, n, rawSetup, "return", {...runOpts, stopNets, loads}));
+            group.push({rail: labelRails[0], rails: labelRails, job: j, sign: sign(n)});
+          } else {
+            const entries = [{setup: n, loads, supplyNets, isRoot: true, sign: sign(n)}, ...others.map(o => ({setup: o, loads: [], isRoot: true}))];
+            const j = decorate(jobSharedReturn(doc, defs, rNet, entries, rawSetup, {...runOpts, stopNets}));
+            group.push({rail: labelRails[0], rails: labelRails, job: j, sign: 1});
+          }
+          return;
+        }
+        const entries = [];
+        let iOut = ownI;
+        for (let idx = 0; idx < chain.length - 1; idx++) {
+          const c = chain[idx], p = chain[idx + 1], st = stageInfo.get(c.id);
+          const iIn = st?.totalCurrent > 0 && st.inputCurrent > 0 ? st.inputCurrent * (iOut / st.totalCurrent) : 0;
+          const regReturnCurrent = r6(sign(c) * iOut - sign(p) * iIn);
+          entries.push({setup: c, loads: idx === 0 ? loads : [], supplyNets: new Set(discByRail.get(c.id).nets), isRoot: false, sign: sign(c), regReturnCurrent});
+          iOut = iIn;
+        }
+        if (own) entries.push({setup: r, loads: [], isRoot: true, sign: sign(r)});
+        else entries.push(...others.map(o => ({setup: o, loads: [], isRoot: true})));
+        const j = decorate(jobSharedReturn(doc, defs, rNet, entries, rawSetup, {...runOpts, stopNets}));
+        group.push({rail: labelRails[0], rails: labelRails, job: j, sign: 1});
+      };
+      for (const n of f.rails) addBasis(n, (effectiveLoads.get(n.id) || []).filter(l => !l.derivedFrom), [n]);
+      for (const {parent, load} of externalDerived) addBasis(parent, [load], [{id: load.rail, net: load.derivedFrom}]);
+      if (group.length === 1) out.push({rail: group[0].rail, rails: group[0].rails, job: f.job, sign: f.sign});
+      else if (group.length > 1) out.push(...group);
+      else out.push({rail: f.rails[0], rails: f.rails, job: f.job, sign: f.sign});
+    }
+    return out;
   }
 
   function trackSharedViolation(seen, rep, v) {
@@ -1938,25 +2014,33 @@ globalThis.WafflePDN = (() => {
   // null says that the job failed, for the reason given, and its net has no field. The field of a single solve is its result;
   // of more, the superposed field (u, J, chain, pads, series, exact copper power, bounds and stats).
   // left: the return nets whose current is not in any field, [{net, reason}], from the plan and from the solves.
-  function currentsOf(plan) {
+  function currentsOf(plan, opts = {}) {
     const nets = new Map(), of = new Map(), left = (plan?.returnJobs || []).filter(r => r.error).map(r => ({net: r.rNet, reason: r.error}));
     const join = (job, sign, rails) => {
-      const key = copperKey(job), net = nets.get(key) || {open: 0, sum: null, lost: false};
+      const key = copperKey(job), net = nets.get(key) || {open: 0, sum: null, lost: false, parts: opts.byRail ? [] : null};
       net.open++; nets.set(key, net); of.set(job, {net, sign, rails});
     };
     for (const s of plan?.supplyJobs.values() || []) join(s.job, s.setup.voltage < 0 ? -1 : 1, [s.setup]);
-    for (const r of plan?.returnJobs || []) for (const f of r.flows || []) join(f.job, f.sign, f.rails);
+    for (const r of plan?.returnJobs || []) for (const f of (opts.byRail && r.railFlows) || r.flows || []) join(f.job, f.sign, f.rails);
     const add = (job, res, notes, reason) => {
       const {net, sign, rails} = of.get(job), single = !net.sum && net.open === 1;
       net.open--;
       if (!res && !net.lost) { net.lost = true; if (job.meta.which === "return") left.push({net: job.meta.net, reason}); }
-      if (net.lost) { net.sum = null; return null; }
+      if (net.lost) { net.sum = null; if (net.parts) net.parts.length = 0; return null; }
       if (job.meta.which === "return" && res.unreached.length) notes?.push(cutNote(rails, job.meta.net));
+      if (net.parts) net.parts.push({res, sign, rails});
       if (single) return res;
       net.sum = addSolve(net.sum, res, sign, job);
       return net.open ? null : finishSum(net.sum);
     };
-    return {jobs: [...of.keys()], add, left, notes: plan?.notes || []};
+    const takeParts = job => {
+      const net = of.get(job)?.net;
+      if (!net || net.open || net.lost || !(net.parts?.length > 1)) return null;
+      const parts = net.parts;
+      net.parts = null;
+      return parts;
+    };
+    return {jobs: [...of.keys()], add, takeParts, left, notes: plan?.notes || []};
   }
   // Copper that a solve's supply does not reach has no potential in it (NaN) and none of its current.
   function plus(a, b, sign) { for (let k = 0; k < a.length; k++) { const v = b[k]; if (v === v) a[k] = a[k] === a[k] ? a[k] + sign * v : sign * v; } }

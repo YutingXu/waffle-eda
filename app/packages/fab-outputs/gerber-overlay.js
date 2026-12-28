@@ -90,7 +90,7 @@ globalThis.WaffleGerberOverlay = (() => {
         }
         cache = { key: baseKey + ":ref", model: pkg.model, byPcb, byLayer, refByLayer: true };
       } else {
-        const model = fab.analyse(project, doc);
+        const model = fab.analyse(project, doc, {pourCheck: false});
         cache = { key: baseKey, model, byPcb: null, byLayer: null, refByLayer: false };
       }
       return cache;

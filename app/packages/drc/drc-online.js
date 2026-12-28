@@ -332,8 +332,74 @@ globalThis.WaffleDRCOnline = (() => {
     return Math.max(gap, .25) + Math.max(.5, maskExpansion);
   }
   const docOuterFields = doc => [doc.parameters, doc.sheet?.params, doc.outline, doc.boardShape, doc.stackup, doc.layerNames, doc.thickness, doc.layers,
-    doc.origin, doc.rooms, doc.hdi, doc.viaTemplates, doc.timing, doc.netClasses, doc.componentClasses, doc.sourceRules, doc.ruleCheckSelection,
+    doc.origin, doc.rooms, doc.hdi, doc.viaTemplates, doc.viaFences, doc.timing, doc.netClasses, doc.componentClasses, doc.sourceRules, doc.sourceClasses,
+    doc.ruleCheckSelection, doc.fabPreset, doc.mcad, doc.panelView, doc.sourceArcVersion, tuningDrcSig(doc), doc.pdn,
     doc.pcbDrawing?.annotations, doc.pcbDrawing?.letterSets];
+  // Explicit conservative allowlist of top-level board keys that Online DRC provably does not read.
+  // Any other outer key (or "*" when a journal cannot name keys) triggers a whole-board rebuild.
+  const IGNORED_OUTER_KEYS = new Set([
+    "drcWaivers", "grid", "layerSets", "thermal", "si", "notes",
+    "views", "view3d", "camera", "bookmarks", "comments", "reviewComments", "guides",
+    "appliedSourceRuleRecords"
+  ]);
+  const TUNING_IGNORED = new Set(["version", "meanders", "targets", "groups"]);
+  function tuningDrcSig(doc) {
+    const t = doc?.lengthTuning;
+    if (!t || typeof t !== "object") return "";
+    const keys = Object.keys(t).filter(k => !TUNING_IGNORED.has(k) && t[k] !== undefined).sort();
+    return keys.length ? JSON.stringify(keys.map(k => [k, t[k]])) : "";
+  }
+  function readsBoardName(compiled) {
+    if (compiled?.recheckBoardItems?.bound) return true;
+    const deps = compiled?.dependencies;
+    if (!deps) return false;
+    for (const d of deps) if (d === "field:sheet" || d.startsWith("field:sheet.") || d === "relation:sheet") return true;
+    return false;
+  }
+  function outerKeysIgnored(doc, state, keys) {
+    if (!keys?.size || keys.has("*")) return false;
+    for (const k of keys) {
+      if (IGNORED_OUTER_KEYS.has(k)) continue;
+      if (k === "name") { if (readsBoardName(state.compiled)) return false; continue; }
+      if (k === "lengthTuning") { if (tuningDrcSig(doc) !== state.tuningSig) return false; continue; }
+      if (k === "pdn") { if (state.compiled?.byType?.currentCapacity?.some(r => r.source === "pdn" || r.source === "both")) return false; continue; }
+      return false;
+    }
+    return true;
+  }
+  function outerAllowed(doc, state, outside, ruleBridge, rulesChanged, hasGeometry) {
+    if (!outside) return false;
+    if (!outside.any) return ruleBridge;
+    if (outside.library && !hasGeometry) return false;
+    if (outside.parameters) return false;
+    if (outside.project && !ruleBridge) return false;
+    if (outside.keys.size) {
+      if (outerKeysIgnored(doc, state, outside.keys)) return true;
+      if (ruleBridge && rulesChanged) {
+        if (outside.keys.size === 1 && outside.keys.has("*")) return true;
+        const rest = new Set(outside.keys);
+        if (rest.delete("rules") && (!rest.size || outerKeysIgnored(doc, state, rest))) return true;
+      }
+      return false;
+    }
+    return true;
+  }
+  const SHEET_TEXT_KEY = "\u0000name";
+  function hasSheetRef(text) {
+    if (typeof text !== "string" || !text.includes(".")) return false;
+    const F = globalThis.WaffleNoteFields;
+    return !!F?.scanInlineRefs?.(text).some(ref => { const p = F.parse(ref.expr); return p.head?.toLowerCase() === "sheet" || !!p.sheet; });
+  }
+  function hasSheetText(item, doc, defs) {
+    if (item.kind === "label") return hasSheetRef(item.text);
+    if (item.kind !== "part") return false;
+    if (hasSheetRef(item.value)) return true;
+    const A = globalThis.Waffle, def = A?.placedDefinition?.(defs, item, doc) ?? defs?.get?.(item.def);
+    const shapes = A?.placedFootprint?.(defs, item, doc)?.shapes || def?.footprint?.shapes;
+    if (!shapes?.length) return false;
+    for (const s of shapes) if (s.kind === "text" && hasSheetRef(A?.special ? A.special(s, item, def)?.text : s.text)) return true;
+    return false;
+  }
   function dependencies(doc, defs, rules, hint) {
     // The change journal tracks edits outside items. Headless callers without a journal can
     // change the outline, stackup or a footprint in place, so compare their content instead.
@@ -533,11 +599,15 @@ globalThis.WaffleDRCOnline = (() => {
     // certificate store finds to print other ink than it holds, whatever a text reads (the board's name, a parameter).
     let shownIndex = null;
     function textsShowing(doc, S, env, named) {
-      const F = globalThis.WaffleNoteFields, names = new Set(), every = !!S.outside?.documents;
+      const F = globalThis.WaffleNoteFields, names = new Set(), every = !!S.outside?.documents, renamed = !!S.outside?.keys?.has("name");
       const changed = state.certs?.changedTexts(id => S.ids.has(id)) ?? [];
       if (F && named && !every) for (const o of S.objects.values()) for (const side of [o.was, o.now]) if (side) for (const n of F.namesOf(side.item)) names.add(n);
+      if (F && renamed && !every) names.add(SHEET_TEXT_KEY);
       if (!F || !names.size && !every) return changed;
-      const X = (shownIndex ??= E().index({keys: (item, doc, defs, add) => { for (const n of F.shownNames(item, defs, doc)) add(n); }, outside: o => o.library})).read(doc, env);
+      const X = (shownIndex ??= E().index({keys: (item, doc, defs, add) => {
+        for (const n of F.shownNames(item, defs, doc)) add(n);
+        if (hasSheetText(item, doc, defs)) add(SHEET_TEXT_KEY);
+      }, outside: o => o.library})).read(doc, env);
       return [...new Set([...[...every ? X.lists.keys() : names].flatMap(n => X.get(n)), ...changed])];
     }
     // The old and the new extent of each of these objects. The old one is what the candidate index
@@ -598,7 +668,7 @@ globalThis.WaffleDRCOnline = (() => {
     const initState = (doc, defs, rules, rulesSig, deps, extra) => {
       const plane = planeKeeper(doc, defs);
       features?.layers(extra.stackKeys);
-      return state = {rulesSig, rulesObj: rules, lib: defs, ...deps, ...extra, certs: null, plane, planeSig: plane.text(), rpvRefSig: W.rpvRefKey(doc, defs, extra.compiled), carriers: carriersOf(doc), order: globalThis.WaffleSpatial.boardOrder(doc),
+      return state = {rulesSig, rulesObj: rules, lib: defs, ...deps, ...extra, certs: null, plane, planeSig: plane.text(), rpvRefSig: W.rpvRefKey(doc, defs, extra.compiled), tuningSig: tuningDrcSig(doc), carriers: carriersOf(doc), order: globalThis.WaffleSpatial.boardOrder(doc),
         inputs: R().kit.boardInputs(doc, defs, extra.stackKeys)};
     };
     // journal: the one this pass reads the board's edits from, for checks that cache on its versions
@@ -639,10 +709,21 @@ globalThis.WaffleDRCOnline = (() => {
     // sub-board re-check skips Clearance unless it holds a keep-out or a teardrop (the rest of Clearance).
     const CERTS = () => globalThis.WaffleDRCCerts;
     const isKeepout = i => !!globalThis.WafflePCBDraw?.isKeepout?.(i);
-    // A rule-only change: only the checks whose rules changed run
-    // again, Clearance from the store; these per-object checks read no other type's rules. Any other
-    // change (rule set fields, other rule types) is a full check.
-    const SELF = new Set(["clearance", "sameNetClearance", "width", "routingLayers", "viaStyle", "holeSize", "annularRing", "solderMaskSliver", "smtToCorner", "smtToPlane", "smtNeckDown", "viaCount", "fabricationTestpoint", "fabricationTestpointUsage", "assemblyTestpoint", "assemblyTestpointUsage", "acuteAngle", "viasUnderSmd"]);
+    // A rule-only change: only the checks whose rules changed run again, Clearance from the store;
+    // these self-contained non-poured checks read no other type's rules (and batch-only/steering types
+    // run zero online checks). Any other change (rule set fields, mask/pour/pair/short/rpv types) is a full check.
+    const SELF = new Set([
+      "clearance", "sameNetClearance", "width", "routingLayers", "viaStyle", "holeSize", "annularRing",
+      "solderMaskSliver", "smtToCorner", "smtToPlane", "smtNeckDown", "viaCount",
+      "fabricationTestpoint", "fabricationTestpointUsage", "assemblyTestpoint", "assemblyTestpointUsage",
+      "acuteAngle", "viasUnderSmd",
+      "componentHeight", "layerPairs", "hdiVias", "boardOutlineClearance",
+      "silkToMask", "silkToSilk", "viaStub", "dfaSpacing", "parallelSegment",
+      "flexVias", "bendKeepout", "bendCrossing", "bendRadius", "stiffener", "flexRouting",
+      "length", "matchedLengths", "delay", "matchedDelays", "relativeDelay",
+      "routingPriority", "routingCorners", "fanoutControl", "supplyNets",
+      "modifiedPolygon", "componentClearance"
+    ]);
     function rulesChange(doc, defs, rules, project, S) {
       const X = R().kit;
       if (!X || state.pending?.length) return null;
@@ -723,29 +804,36 @@ globalThis.WaffleDRCOnline = (() => {
         }
         state.content = null;
       }
-      // The outer journal counts both relevant changes (outline, rules, etc.)
-      // and unrelated metadata. Only the board's check inputs need a rebuild.
-      const bridge = state && state.doc === doc && state.geometry !== deps.geometry &&
-        (state.rulesSig !== rulesSig || geometry) && state.print != null && hint?.outer != null &&
-        outerPrint(doc, hint.project) === state.print;
-      if (bridge) state.geometry = deps.geometry;
       if (!state || state.doc !== doc || !!state.revision !== !!geometry ||
-          state.geometry !== deps.geometry || state.polygons !== deps.polygons || state.paths !== deps.paths) {
+          state.polygons !== deps.polygons || state.paths !== deps.paths) {
         return rebuild(state ? "board dependencies changed" : "first check");
       }
-      const metadataOnly = bridge && known && !hint.ids.size && state.floor === hint.floor &&
-        state.defs === deps.defs && state.copper === deps.copper;
+      // The outer journal counts both DRC-relevant changes (outline, rules, etc.) and unrelated
+      // metadata. Check rule/geometry bridges and per-key journal versions against the allowlist.
+      const outerMoved = state.geometry !== deps.geometry, rulesChanged = state.rulesSig !== rulesSig;
+      const reader = state.reader;
+      journal = reader.store;
+      const ruleBridge = outerMoved && (rulesChanged || !!geometry) && state.print != null && hint?.outer != null &&
+        outerPrint(doc, hint.project) === state.print;
+      const canInspectOuter = outerMoved && !reader.own && typeof reader.store?.documentKeyVersions === "function";
+      if (outerMoved && !ruleBridge && !canInspectOuter) return rebuild("board dependencies changed");
+      // What changed since the engine's last pass (edit-summary.js), from the journal it follows.
+      reader.own?.record(doc, known ? hint.ids : null, known ? hint.items : null, outsideKey(rulesSig, deps));
+      const S = E().of(doc, reader.cursor, {store:reader.store, defs, project:hint?.project});
+      if (!S) return rebuild("change history unavailable");
+      if (outerMoved) {
+        if (!outerAllowed(doc, state, S.outside, ruleBridge, rulesChanged, !!geometry)) return rebuild("board dependencies changed");
+        state.geometry = deps.geometry;
+        if (state.print != null) state.print = outerPrint(doc, hint.project);
+      }
+      const metadataOnly = outerMoved && known && !hint.ids.size && !S.outside?.keys?.has("name") &&
+        !S.outside?.documents && !S.outside?.documentFields &&
+        state.floor === hint.floor && state.defs === deps.defs && state.copper === deps.copper;
       const delta = geometry && !metadataOnly ? geometry.changes(state.revision) : null;
       if (delta?.kind === "cold")
         return rebuild("geometry history unavailable");
       if (state.defs !== deps.defs && (!geometry || delta?.owners.some(o => o.kind === "item")))
         return rebuild("board dependencies changed");
-      // What changed since the engine's last pass (edit-summary.js), from the journal it follows.
-      const reader = state.reader;
-      journal = reader.store;
-      reader.own?.record(doc, known ? hint.ids : null, known ? hint.items : null, outsideKey(rulesSig, deps));
-      const S = E().of(doc, reader.cursor, {store:reader.store, defs, project:hint?.project});
-      if (!S) return rebuild("change history unavailable");
       // Another document's edit reaches the board only through what its rules read there (rules.js outsideReads).
       if ((S.outside?.documents || S.outside?.documentFields) && !R().sameOutsideReads?.(state.reads, R().outsideReads?.(doc, hint?.project)))
         return rebuild("other document changed");
@@ -938,8 +1026,6 @@ globalThis.WaffleDRCOnline = (() => {
           if (bound.diagnostics.length) return incomplete();
           state.compiled = bound;
         }
-      } else if (bridge && !rulesRun && S.outside?.keys?.has?.("*")) {
-        return rebuild("other document changed");
       }
       // (kept with the parts still pending, until the last part)
       const due = dueOf(dirty, S, changedItems, state.thermalDue ? {polygons: new Set(state.thermalDue.polygons), nets: new Set(state.thermalDue.nets)} : undefined);
