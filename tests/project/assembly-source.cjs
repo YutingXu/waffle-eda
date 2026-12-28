@@ -52,7 +52,7 @@ function serializeFolder(project, {enclosure} = {}) {
 // Stand-in Worker pool driving the real WaffleJobHost.open + WaffleJobs + WaffleAssemblyJobs.compute in-process,
 // with hooks to simulate worker crashes / state loss.
 function installWorkerPool() {
-  const state = {created: 0, crashNext: 0, loseLoad: 0};
+  const state = {created: 0, crashNext: 0, loseLoad: 0, loseNextChild: 0};
   class FakeWorker {
     constructor() {
       this.id = ++state.created;
@@ -75,6 +75,11 @@ function installWorkerPool() {
             state.crashNext--;
             this.dead = true;
             this.onerror?.({preventDefault() {}});
+            return;
+          }
+          if (state.loseNextChild > 0 && msg.work === "assembly.child") {
+            state.loseNextChild--;
+            this.onmessage?.({data: {type: "result", id: msg.id, value: {refused: {message: "Worker lost.", code: "not-loaded"}}}});
             return;
           }
           if (state.loseLoad > 0 && msg.work !== "assembly.begin" && msg.work !== "assembly.needs" && msg.work !== "assembly.child") {
@@ -665,6 +670,247 @@ require("../support/async-suite.cjs")(async () => {
       reader.close();
     }
     storage.clear();
+  }
+
+  // ---- 13. Regression (P1-2): Desktop child STEP enclosure loading via folderReadImportSource & fallback to read([src.path]) ----
+  {
+    const partStep = stepBox(4, 4, 8), encStep = stepBox(30, 30, 6);
+    const postDef = D.component("Post", ["1"]);
+    postDef.footprint.model3d = {file: "post.step", stepText: partStep, offset: [0, 0, 0], rotation: [0, 0, 0]};
+    const base = D.project("Base", [D.placed(postDef, "U1", 10, 10, {"1": "SIG"})], [postDef], 40);
+    D.publish(base, "J1", [D.contact("P1", "signal", D.boardOf(base).items[0].id, "1")]);
+    D.boardOf(base).mcad = {enclosure: {name: "lid.step", digest: MS.digest(encStep), bytes: encStep.length, offset: [0, -35, 12], rz: 0, gap: 1}};
+    const lid = D.project("Lid", [D.land("1", 10, 10, "SIG")], [], 40);
+    D.publish(lid, "J1", [D.contact("P1", "signal", D.boardOf(lid).items[0].id)]);
+    const revBase = D.release(base, "A"), revLid = D.release(lid, "A");
+    const product = A.project("BoxedEncFallback", []);
+    S.edit(product, {op: "add_board", name: "Base", project: D.about(base), pcb: D.boardOf(base).id, revision: revBase, variant: null});
+    S.edit(product, {op: "add_board", name: "Lid", project: D.about(lid), pcb: D.boardOf(lid).id, revision: revLid, variant: null});
+    S.edit(product, {op: "place", instance: D.idOf(product, "instance", "Base"), pose: {datum: null, on: null, at: [0, 0, 0], turn: [0, 0, 0]}});
+    S.edit(product, {op: "place", instance: D.idOf(product, "instance", "Lid"), pose: {datum: null, on: null, at: [0, 0, 14], turn: [0, 0, 0]}});
+    const baseFolder = serializeFolder(base, {enclosure: {boardId: D.boardOf(base).id, step: encStep, file: "lid.step"}});
+    const lidFolder = serializeFolder(lid);
+
+    // 13a. When desktop folderReadImportSource rejects on a read-only grant, readChildEnclosures safely falls back to read([src.path]).
+    let importSourceCalls = 0;
+    const {native, stats} = createNativeHost({
+      folders: new Map([["grant:product", serializeFolder(product)]]),
+      children: new Map([["Base/Base.waffle", baseFolder], ["Lid/Lid.waffle", lidFolder]]),
+      withOpenChild: true
+    });
+    native.folderReadImportSource = async () => {
+      importSourceCalls++;
+      throw Object.assign(Error("This folder grant is read-only."), {code: "no-access"});
+    };
+    globalThis.WaffleHost = native;
+    const reader = SRC.open(createEditorHost(product));
+    const given = J.given(product);
+    PM.forget(product); PM.clear();
+    await reader.load(given);
+    const shaped = await reader.models(given, {use: "shape"});
+    assert.equal(importSourceCalls, 1, "tried folderReadImportSource first");
+    assert.equal(shaped.enclosures, 1, "fell back to read([src.path]) and attached child enclosure");
+    assert.equal(stats().openGrants, 0);
+    const fitBefore = await reader.ask("assembly.clearance", {product: given, variant: null});
+    assert.ok(fitBefore.findings.some(f => f.kind === "boards-collide" && /enclosure lid\.step/i.test(f.text)));
+    assert.equal(fitBefore.diagnostics.length, 0);
+
+    // 13b. Regression (P1-1 / Item 4): worker-lost recovery re-hydrates STEP part models AND enclosures.
+    pool.loseLoad = 1;
+    PM.clear();
+    const fitAfterLoss = await reader.ask("assembly.clearance", {product: given, variant: null});
+    assert.ok(fitAfterLoss.findings.some(f => f.kind === "boards-collide" && /enclosure lid\.step/i.test(f.text)),
+      "clearance after worker-lost recovery still sees re-hydrated child enclosure");
+    assert.equal(fitAfterLoss.diagnostics.length, 0, "no unassessed model/enclosure diagnostics after worker-lost recovery");
+    assert.equal(stats().openGrants, 0);
+    reader.close();
+  }
+
+  // ---- 14. Regression (P1-3): Real desktop host contracts (no folder.path, opaque locator, bare-path fallback, projectId in recents) ----
+  {
+    storage.clear();
+    const demo = D.build();
+    const hostFolder = serializeFolder(demo.host), cardFolder = serializeFolder(demo.card);
+    const locatedStore = new Map();
+    let locSeq = 0, openLocatedCalls = 0, refreshOpts = [];
+    const {native, stats, setChooser} = createNativeHost({
+      folders: new Map([["grant:product", serializeFolder(demo.product)], ["/recents/Host/Host.waffle", hostFolder]]),
+      children: new Map(),
+      recents: new Map([[demo.host.id, [{path: "/recents/Host/Host.waffle"}]]]),
+      withOpenChild: true
+    });
+    // Real desktop hosts reject bare manifest filenames ("Host.waffle") with code: "no-access",
+    // NEVER return folder.path from chooseProjectFolder, and reject non-recent paths in openRecent!
+    const origOpenChild = native.folderOpenChild;
+    native.folderOpenChild = async req => {
+      if (!req.path.includes("/") && /\.waffle$/i.test(req.path)) {
+        throw Object.assign(Error("A child project must live in a subfolder below the parent project."), {code: "no-access"});
+      }
+      return origOpenChild(req);
+    };
+    const origChoose = native.chooseProjectFolder;
+    native.chooseProjectFolder = async payload => {
+      const sel = await origChoose(payload);
+      if (!sel) return null;
+      const locator = "loc-" + (++locSeq);
+      locatedStore.set(locator, {folder: sel.path === "CARD" ? cardFolder : hostFolder});
+      // Strip path to match real macOS/Linux/Windows selection shape: {grant, manifest, name, draftScope, locator}.
+      return {grant: sel.grant, manifest: sel.manifest, name: sel.manifest.replace(/\.waffle$/i, ""), draftScope: "ds-" + locSeq, locator};
+    };
+    native.folderOpenLocated = async ({locator, projectId}) => {
+      openLocatedCalls++;
+      const hit = locatedStore.get(locator);
+      if (!hit) throw Object.assign(Error("The located project folder is no longer available."), {code: "not-found"});
+      const actualId = M.parse(hit.folder.files.get(hit.folder.manifest), {kind: "project"}).header.id;
+      if (projectId && actualId !== projectId) throw Object.assign(Error("Wrong project"), {code: "wrong-project"});
+      // Open through a child-like read-only grant via choose helper without modifying recents.
+      const prev = native.chooseProjectFolder;
+      setChooser({folder: hit.folder, path: "REOPEN"});
+      const reopened = await origChoose({mode: "open", readOnly: true});
+      native.chooseProjectFolder = prev;
+      return {grant: reopened.grant, manifest: hit.folder.manifest, name: hit.folder.manifest.replace(/\.waffle$/i, ""), draftScope: "ds", locator};
+    };
+    native.refreshRecentFiles = async opts => {
+      refreshOpts.push(opts || null);
+      return [{name: "Host.waffle", path: "/recents/Host/Host.waffle", openedAt: 1, projectId: demo.host.id}];
+    };
+    globalThis.WaffleHost = native;
+
+    // 14a. listProjects() fetches recentFiles with projectId and strips .waffle suffix.
+    const host = createEditorHost(demo.product, {productPath: undefined});
+    const reader = SRC.open(host);
+    const listed = await reader.projects();
+    assert.ok(listed.some(p => p.id === demo.host.id && p.name === "Host"), "listProjects() surfaces desktop recent projects with projectId");
+    assert.notEqual(refreshOpts.at(-1)?.metadataOnly, true, "listProjects() refreshes recentFiles with availability/projectId check");
+
+    // 14b. Add Board -> Choose Folder (no folder.path, not in recent-projects.json):
+    //      persists opaque locator so follow-up offer({project}, {revision}) succeeds via folderOpenLocated!
+    setChooser({folder: cardFolder, path: "CARD"});
+    const offeredWorking = await reader.offer({choose: true}, {revision: "working"});
+    assert.equal(offeredWorking.project.id, demo.card.id);
+    assert.equal(stats().openGrants, 0);
+    // Immediately inspect a released revision of that chosen folder (exactly what assembly-dialogs.js does).
+    const offeredRev = await reader.offer({project: offeredWorking.project}, {revision: demo.revisions.card});
+    assert.equal(offeredRev.project.id, demo.card.id);
+    assert.ok(openLocatedCalls >= 1, "offer({project}) reopened chosen folder via opaque folderOpenLocated");
+    assert.equal(stats().openGrants, 0);
+
+    // 14c. Bare-path ("Host.waffle") must NOT short-circuit on no-access before falling through to recents/located!
+    const bareProduct = structuredClone(demo.product);
+    const hostSrc = [...S.read(bareProduct).sources.values()].find(s => s.project.id === demo.host.id);
+    bareProduct["assembly." + hostSrc.id] = {...bareProduct["assembly." + hostSrc.id], project: {...hostSrc.project, path: "Host.waffle"}};
+    const host2 = createEditorHost(bareProduct, {productPath: undefined});
+    const reader2 = SRC.open(host2);
+    const loaded = await reader2.load(J.given(bareProduct));
+    assert.deepEqual([loaded.read, loaded.missing], [2, 0], "bare path falls through to recents and located Card resolves via folderOpenLocated");
+    assert.equal(await reader2.current(), true, "current() works for opaque located children");
+    assert.equal(stats().openGrants, 0);
+
+    // 14d. Locate with opaque locator (no folder.path, not in recents) + worker-lost recovery during locate().
+    storage.clear();
+    const cardSrc = [...S.read(bareProduct).sources.values()].find(s => s.project.id === demo.card.id);
+    setChooser({folder: cardFolder, path: "CARD"});
+    pool.loseNextChild = 1;
+    const hint = await reader2.locate(cardSrc);
+    assert.equal(pool.loseNextChild, 0, "locate() actually encountered and recovered from not-loaded on assembly.child");
+    assert.ok(typeof hint === "string" && hint.includes("Card.waffle"));
+    assert.equal(await reader2.current(), true, "current() succeeds after locate() with opaque locator");
+    assert.equal(stats().openGrants, 0);
+    reader.close();
+    reader2.close();
+    storage.clear();
+  }
+
+  // ---- 15. Regression (P2-10): showSource grant leaks, uncaught per-child errors, concurrent load(), stale ctx.loaded pruning, browser checkCurrent() ----
+  {
+    storage.clear();
+    const demo = D.build();
+    const hostFolder = serializeFolder(demo.host), cardFolder = serializeFolder(demo.card);
+
+    // 15a. showSource must NOT leak writable grant if host.openFiles or matchesFolder throws!
+    {
+      const {native, stats, setChooser} = createNativeHost({
+        folders: new Map([["grant:product", serializeFolder(demo.product)]]),
+        children: new Map(), recents: new Map(), withOpenChild: false
+      });
+      globalThis.WaffleHost = native;
+      const throwingHost = createEditorHost(demo.product);
+      throwingHost.openFiles = async () => { throw Error("UI openFiles failed"); };
+      setChooser({folder: hostFolder, path: "/picked/Host.waffle"});
+      const reader = SRC.open(throwingHost);
+      const hostSrc = [...S.read(demo.product).sources.values()].find(s => s.project.id === demo.host.id);
+      await assert.rejects(reader.show(hostSrc), /UI openFiles failed/);
+      assert.equal(stats().openGrants, 0, "showSource closes writable grant when host.openFiles throws");
+      reader.close();
+    }
+
+    // 15b. Single bad child (I/O error in folderRead OR non-UUIDv7 rejection from linkRecentProjects) must NOT abort load() for sibling children!
+    {
+      const {native, stats} = createNativeHost({
+        folders: new Map([["grant:product", serializeFolder(demo.product)]]),
+        children: new Map([["Host/Host.waffle", hostFolder], ["Card/Card.waffle", cardFolder]]),
+        withOpenChild: true
+      });
+      const origRead = native.folderRead;
+      native.folderRead = async req => {
+        if (req.paths.includes(cardFolder.manifest)) throw Error("Simulated disk I/O failure");
+        return origRead(req);
+      };
+      native.linkRecentProjects = async () => { throw Error("Choose a valid Waffle project identity."); };
+      globalThis.WaffleHost = native;
+      const reader = SRC.open(createEditorHost(demo.product));
+      const res = await reader.load(J.given(demo.product));
+      assert.deepEqual([res.read, res.missing], [1, 1], "healthy child still loads when sibling fails with I/O error and linkRecentProjects rejects");
+      assert.equal(stats().openGrants, 0);
+      reader.close();
+    }
+
+    // 15c. Concurrent load() serialization + pruning removed children from ctx.loaded on fresh: false!
+    {
+      const childMap = new Map([["Host/Host.waffle", hostFolder], ["Card/Card.waffle", cardFolder]]);
+      const {native, stats} = createNativeHost({
+        folders: new Map([["grant:product", serializeFolder(demo.product)]]),
+        children: childMap,
+        withOpenChild: true,
+        onRead: async () => { await new Promise(r => setTimeout(r, 2)); }
+      });
+      globalThis.WaffleHost = native;
+      const reader = SRC.open(createEditorHost(demo.product));
+      const given = J.given(demo.product);
+      const [r1, r2] = await Promise.all([reader.load(given, {fresh: true}), reader.load(given, {fresh: false})]);
+      assert.equal(r1.missing, 0);
+      assert.equal(r2.missing, 0);
+      assert.equal(stats().openGrants, 0, "concurrent load() leaves zero leaked grants");
+      assert.equal(await reader.current(), true);
+
+      // Remove Card from product and load with fresh: false; then mutate Card on disk -> current() must stay true!
+      const oneBoardProduct = structuredClone(demo.product);
+      const cardSrc = [...S.read(oneBoardProduct).sources.values()].find(s => s.project.id === demo.card.id);
+      for (const [k, v] of Object.entries(oneBoardProduct)) {
+        if (!k.startsWith("assembly.")) continue;
+        if (v.type === "mate" || v.type === "run" || (v.type === "instance" && v.source === cardSrc.id) || k === "assembly." + cardSrc.id) {
+          delete oneBoardProduct[k];
+        }
+      }
+      await reader.load(J.given(oneBoardProduct), {fresh: false});
+      const oldCardBytes = cardFolder.files.get(cardFolder.manifest);
+      cardFolder.files.set(cardFolder.manifest, new Uint8Array([...oldCardBytes, 10]));
+      assert.equal(await reader.current(), true, "pruned removed child is no longer probed by current()");
+      cardFolder.files.set(cardFolder.manifest, oldCardBytes);
+      reader.close();
+    }
+
+    // 15d. Browser mode in-memory checkCurrent() detects edits to an open child tab!
+    {
+      delete globalThis.WaffleHost;
+      const openChildSession = {project: demo.host, disposed: false, authoredRevision: 1, revision: 1, isDirty: () => false};
+      const browserReader = SRC.open(createEditorHost(demo.product, {productGrant: null, sessions: [openChildSession]}));
+      await browserReader.load(J.given(demo.product));
+      assert.equal(await browserReader.current(), true, "browser current() is true before editing open child tab");
+      openChildSession.authoredRevision = 2;
+      assert.equal(await browserReader.current(), false, "browser current() returns false after open child tab is edited");
+      browserReader.close();
+    }
   }
 
   console.log("PASS assembly-source: folderOpenChild, multi-round nested, also, recents fallback, 10-child 8-grant limit, compare/uncompared, local Locate, STEP models+enclosures, worker-lost, session capture, browser mode, readOnly & refusals");

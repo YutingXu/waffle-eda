@@ -133,7 +133,13 @@ globalThis.WaffleLinksDesktop = (() => {
    *  Calls visit(candidate, row) one at a time, closing each grant after visit finishes unless visit returns {keep: true}. */
   async function searchRecentById(native, projectId, visit, {readOnly = false, onError} = {}) {
     if (!native?.linkRecentProjects || !native.openRecent) return null;
-    const matches = await native.linkRecentProjects(projectId) || [];
+    let matches;
+    try { matches = await native.linkRecentProjects(projectId) || []; }
+    catch (error) {
+      if (error?.name === "AbortError" || error?.cancelled) throw error;
+      onError?.(error, null);
+      return null;
+    }
     for (const row of matches) {
       let candidate, kept = false;
       try {

@@ -64,7 +64,7 @@ def build_windows(scratch, dotnet):
 def drivers(args, scratch):
     """{name: (command or None, capabilities, command names, reason when unavailable)}"""
     found = {}
-    full = {"create", "open", "commit", "kill", "status", "conflict", "resolve", "read", "openChild"}
+    full = {"create", "open", "open-readonly", "commit", "kill", "status", "conflict", "resolve", "read", "openChild"}
     if "macos" in args.only:
         swift, why = ([args.swift_driver], None) if args.swift_driver else build_swift(scratch)
         found["macos"] = (swift, full, {}, why)
@@ -119,8 +119,9 @@ def subset(expected, actual):
 
 
 def call(cmd, names, root, manifest, command, request, env):
+    run_env = {**os.environ, "WAFFLE_PROJECT_ARCHIVE": str(ROOT / "native/project_archive.py"), **env}
     proc = subprocess.run(cmd + [str(root), manifest, names.get(command, command)], input=json.dumps(request),
-                          capture_output=True, text=True, timeout=120, env={**os.environ, **env})
+                          capture_output=True, text=True, timeout=120, env=run_env)
     # Not splitlines: U+0085 and U+2028 are text inside a line.
     lines = [json.loads(line) for line in proc.stdout.split("\n") if line.startswith("{")]
     errors = [r["error"] for r in lines if isinstance(r.get("error"), str) and r["error"]]

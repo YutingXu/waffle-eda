@@ -244,6 +244,7 @@ namespace Waffle.Windows
                         {
                             Register(opened, generation, readOnly: ro);
                             var info = opened.Info;
+                            if (ro && !asFile) info["locator"] = Located.Remember(Path.Combine(opened.Root, opened.Manifest));
                             if (conflict != null) info["status"] = conflict;
                             var file = new Map { ["name"] = selectedDocument == null ? opened.Manifest : Path.GetFileName(selectedDocument),
                                                  ["folderProject"] = info };
@@ -279,6 +280,45 @@ namespace Waffle.Windows
         void FolderAction(int id, string action, Map r)
         {
             if (action == "chooseProjectFolder") { ChooseFolder(id, r); return; }
+            if (action == "folderOpenLocated")
+            {
+                var native = fs as IFolderPlatform ?? throw new HostError("Folder projects are unavailable here.");
+                if (folders.Count >= 8) throw new HostError("Close an open folder project first.", "no-access");
+                string locator = Str(r, "locator"), childId = Str(r, "projectId");
+                if (locator == null || childId == null) throw new HostError("Invalid located project request.", "no-access");
+                int locGen = pageGeneration;
+                var locCancel = mediaPage.Token;
+                ui.Background(() =>
+                {
+                    FolderProject child = null;
+                    try
+                    {
+                        var path = Located.Resolve(locator);
+                        child = FolderProject.OpenLocated(native, path, childId);
+                        var opened = child;
+                        var pending = locCancel.Register(() => { opened.BeginClose(); ui.Background(opened.Dispose); });
+                        ui.Main(() =>
+                        {
+                            pending.Dispose();
+                            if (locCancel.IsCancellationRequested || locGen != pageGeneration) { opened.Dispose(); return; }
+                            try
+                            {
+                                Register(opened, locGen, readOnly: true);
+                                var info = opened.Info;
+                                info["locator"] = locator;
+                                Reply(id, info);
+                            }
+                            catch (Exception e) { opened.Dispose(); ReplyError(id, e); }
+                        });
+                    }
+                    catch (Exception e)
+                    {
+                        child?.Dispose();
+                        ui.Main(() => { if (locGen == pageGeneration) ReplyError(id, e); });
+                    }
+                });
+                return;
+            }
             var key = Str(r, "grant");
             if (key == null || !folders.TryGetValue(key, out var g)) throw new HostError("Open a folder project first.", "no-access");
             int generation = pageGeneration;

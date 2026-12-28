@@ -244,6 +244,21 @@ async function main() {
   const badChild=host.folderOpenChild({grant:"selected-A",path:"../Outside/Outside.waffle",projectId:"out1"});
   reply({code:"no-access"},"The child project path is not allowed.");
   await assert.rejects(badChild,err=>err.code==="no-access" && /not allowed/.test(err.message));
+  // folderOpenLocated: opaque read-only locator contract, preserving parent folderGitGrant and propagating error.code.
+  const locatedFolder=host.folderOpenLocated({locator:"loc-uuid-1",projectId:"c1"});
+  assert.equal(calls.at(-1).action,"folderOpenLocated");assert.equal(calls.at(-1).locator,"loc-uuid-1");assert.equal(calls.at(-1).projectId,"c1");
+  reply({grant:"located-1",manifest:"Card.waffle",name:"Card",draftScope:"scope2",locator:"loc-uuid-1"});
+  const gotLocated=await locatedFolder;
+  assert.equal(gotLocated.grant,"located-1");assert.equal(gotLocated.locator,"loc-uuid-1");assert.equal(host.folderGitGrant,"selected-A");
+  const childImportSrc=host.folderReadImportSource({grant:"located-1",lease:"lease-ro",bindingPath:".waffle/imports/abc/bindings-1.json",inputId:"input-000001"});
+  assert.equal(calls.at(-1).action,"folderReadImportSource");assert.equal(calls.at(-1).grant,"located-1");assert.equal(calls.at(-1).lease,"lease-ro");
+  reply({data:"SVNPLTEwMzAzLTIxOwo=",length:14,sha256:"0".repeat(64)});
+  assert.equal((await childImportSrc).length,14);
+  const closeLocated=host.folderClose({grant:"located-1"});reply(true);assert.equal(await closeLocated,true);
+  assert.equal(host.folderGitGrant,"selected-A","closing a located read-only grant leaves the parent folderGitGrant untouched");
+  const badLocated=host.folderOpenLocated({locator:"unknown-loc",projectId:"c1"});
+  reply({code:"not-found"},"The located project folder is no longer available.");
+  await assert.rejects(badLocated,err=>err.code==="not-found" && /no longer available/.test(err.message));
   const local=host.folderLocalState({grant:"selected-A",localState:{activeDocument:"owner"}});
   assert.equal(calls.at(-1).grant,"selected-A");reply({activeDocument:"owner"});assert.equal((await local).activeDocument,"owner");
   // A Git request pins the folder while git runs, and the host refuses a write meanwhile ("A project reader or

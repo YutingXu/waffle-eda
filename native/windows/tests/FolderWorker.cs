@@ -73,15 +73,41 @@ namespace Waffle.Windows.Tests
                     if (result != null) Output(result);
                     return result != null ? 0 : 1;
                 }
-                bool creating = args[3] == "create";
+                bool creating = args[3] == "create", openReadOnly = args[3] == "open-readonly";
                 if (creating) Directory.CreateDirectory(args[1]);
                 ui.Saves.Enqueue(args[1]);
                 var choose = new Map { ["action"] = "chooseProjectFolder", ["mode"] = creating ? "create" : "open" };
                 if (creating) choose["name"] = args[2];
+                if (openReadOnly) choose["readOnly"] = true;
                 var chosen = Send(choose);
                 if (creating || args[3] == "open" || !(chosen.TryGetValue("result", out var opened) && opened is Map)) return Answer(chosen);
                 var grant = ((Map)opened)["grant"];
                 var request = Json.Parse(Console.In.ReadToEnd()) as Map ?? new Map();
+                if (openReadOnly)
+                {
+                    var roInfo = new Map((Map)opened);
+                    if (Equals(FolderFormat.Get(request, "probeRefused"), true))
+                    {
+                        foreach (var probe in new[] {
+                            new Map { ["action"] = "folderAdopt", ["grant"] = grant },
+                            new Map { ["action"] = "folderCommit", ["grant"] = grant, ["manifest"] = roInfo["manifest"], ["projectId"] = "p1", ["plan"] = new List<object>() },
+                            new Map { ["action"] = "folderLocalState", ["grant"] = grant }
+                        })
+                        {
+                            var pr = Send(probe);
+                            var pcode = pr.TryGetValue("result", out var rr) && rr is Map rm && rm.TryGetValue("code", out var c) ? c as string : null;
+                            if (!pr.TryGetValue("error", out var pe) || pe == null || pcode != "no-access")
+                            {
+                                Output(new Map { ["error"] = "Read-only open unexpectedly allowed " + probe["action"] });
+                                return 1;
+                            }
+                        }
+                        roInfo["refusedAll"] = true;
+                    }
+                    Send(new Map { ["action"] = "folderClose", ["grant"] = grant });
+                    Output(roInfo);
+                    return 0;
+                }
                 if (args[3] == "folderOpenChild")
                 {
                     Send(new Map { ["action"] = "folderAdopt", ["grant"] = grant });
@@ -132,6 +158,17 @@ namespace Waffle.Windows.Tests
                             Send(new Map { ["action"] = "folderRelease", ["grant"] = childGrant, ["lease"] = leaseId });
                             if (readReply.TryGetValue("error", out var re) && re != null) return Answer(readReply);
                             childInfo["files"] = ((Map)readReply["result"])["files"];
+                        }
+                        if (request.TryGetValue("readImportSource", out var rawSpec) && rawSpec is Map spec)
+                        {
+                            var leaseReply = Send(new Map { ["action"] = "folderReadLease", ["grant"] = childGrant });
+                            if (leaseReply.TryGetValue("error", out var le) && le != null) return Answer(leaseReply);
+                            var leaseId = ((Map)leaseReply["result"])["lease"];
+                            var srcReply = Send(new Map { ["action"] = "folderReadImportSource", ["grant"] = childGrant, ["lease"] = leaseId,
+                                ["bindingPath"] = FolderFormat.Get(spec, "bindingPath"), ["inputId"] = FolderFormat.Get(spec, "inputId") });
+                            Send(new Map { ["action"] = "folderRelease", ["grant"] = childGrant, ["lease"] = leaseId });
+                            if (srcReply.TryGetValue("error", out var se) && se != null) return Answer(srcReply);
+                            childInfo["importSource"] = srcReply["result"];
                         }
                         if (Equals(FolderFormat.Get(request, "probeRefused"), true))
                         {
@@ -198,7 +235,7 @@ namespace Waffle.Windows.Tests
         }
         internal static int Run(string[] args)
         {
-            if (args[3] == "create" || args[3] == "open" || HostActions.Contains(args[3])) return Session(args);
+            if (args[3] == "create" || args[3] == "open" || args[3] == "open-readonly" || HostActions.Contains(args[3])) return Session(args);
             var fs = new PortableFs();
             using (var project = new FolderProject(fs, args[1], args[2], Event))
             {

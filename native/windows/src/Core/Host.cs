@@ -81,6 +81,7 @@ namespace Waffle.Windows
         readonly SerialQueue collab = new SerialQueue();
         readonly CollabLocks locks;
         public readonly RecentProjects Recent;
+        public readonly LocatedProjects Located;
         readonly LibraryReads libraryReads;
         // run:external (ExternalTools.cs): the window's dialogs; null means programs cannot be run here.
         public IExternalUi ExternalUi;
@@ -144,6 +145,7 @@ namespace Waffle.Windows
             this.supportArchitecture = supportArchitecture;
             this.supportFolder = supportFolder;
             Recent = recent ?? new RecentProjects(fs, supportFolder);
+            Located = new LocatedProjects(fs, supportFolder);
             libraryReads = new LibraryReads(fs, supportFolder);
             locks = new CollabLocks(fs, supportFolder);
             external = new ExternalTools(supportFolder, fs);
@@ -513,7 +515,7 @@ namespace Waffle.Windows
                 case "notebookMedia": DecodeNotebook(id,request); return;
                 case "notebookTransfer": case "notebookClip": case "notebookDerivative": case "notebookPaste":
                 case "notebookDropTarget": case "notebookDropAccept": case "notebookDropCancel": case "notebookDrop":
-                case "chooseProjectFolder": case "folderOpenChild": case "folderReadLease": case "folderRead": case "folderRelease":
+                case "chooseProjectFolder": case "folderOpenChild": case "folderOpenLocated": case "folderReadLease": case "folderRead": case "folderRelease":
                 case "folderCommit": case "folderStatus": case "folderClose": case "folderLocalState":
                 case "folderStageAsset": case "folderDropAsset": case "folderReadAsset": case "folderPickAsset":
                 case "folderDraftAssetProof": case "folderRestoreDraftAsset":

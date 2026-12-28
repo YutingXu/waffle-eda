@@ -70,7 +70,28 @@ do {
     guard args.count == 4 else { throw FolderFailure("Expected root, manifest name and command.") }
     // chooseProjectFolder's selection, from the same call main.swift makes; ROOT is the path the user chose.
     if args[3] == "create" || args[3] == "open" || args[3] == "open-readonly" {
-        output(try FolderTransactions.chosen(URL(fileURLWithPath:args[1]), creating:args[3] == "create", readOnly:args[3] == "open-readonly").selection)
+        let query = (try? request()) ?? [:]
+        let (opened, rawSelection) = try FolderTransactions.chosen(URL(fileURLWithPath:args[1]), creating:args[3] == "create", readOnly:args[3] == "open-readonly")
+        var result = rawSelection
+        if args[3] == "open-readonly" {
+            guard opened.readOnly else { throw FolderFailure("chosen(..., readOnly: true) returned a writable FolderTransactions.") }
+            if query["probeRefused"] as? Bool == true {
+                for (label, work) in [
+                    ("recover", { try opened.recover() }),
+                    ("commit", { try opened.commit(["manifest": opened.manifest, "projectId": "p1", "plan": []], acknowledged: { _ in }) }),
+                    ("localState", { _ = try opened.localState(nil) })
+                ] {
+                    do {
+                        try work()
+                        throw FolderFailure("Read-only open unexpectedly allowed \(label).")
+                    } catch let f as FolderFailure {
+                        guard f.code == "no-access" else { throw FolderFailure("Read-only open \(label) returned wrong code \(String(describing: f.code)).") }
+                    }
+                }
+                result["refusedAll"] = true
+            }
+        }
+        output(result)
         exit(0)
     }
     let store = try FolderTransactions(root:URL(fileURLWithPath:args[1]),manifest:args[2],checkpoint:checkpoint)
@@ -156,6 +177,30 @@ do {
             let l = try child.acquire()
             defer { try? child.release(l) }
             result["files"] = try child.read(lease: l, paths: readPaths)
+        }
+        if let spec = query["readImportSource"] as? [String:Any],
+           let bindingPath = spec["bindingPath"] as? String,
+           let inputId = spec["inputId"] as? String,
+           let helper = env["WAFFLE_PROJECT_ARCHIVE"] {
+            let l = try child.acquire()
+            defer { try? child.release(l) }
+            _ = try child.read(lease: l, paths: [])
+            let proc = Process(), inp = Pipe(), out = Pipe(), err = Pipe()
+            proc.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+            proc.arguments = ["python3", "-I", "-B", helper, "original"]
+            proc.standardInput = inp; proc.standardOutput = out; proc.standardError = err
+            let payload = try JSONSerialization.data(withJSONObject: ["root": child.rootURL.path, "manifest": child.manifest, "bindingPath": bindingPath, "inputId": inputId])
+            try proc.run()
+            inp.fileHandleForWriting.write(payload); inp.fileHandleForWriting.closeFile()
+            let stdout = out.fileHandleForReading.readDataToEndOfFile()
+            let stderr = err.fileHandleForReading.readDataToEndOfFile()
+            proc.waitUntilExit()
+            guard proc.terminationStatus == 0,
+                  let parsed = try JSONSerialization.jsonObject(with: stdout) as? [String:Any] else {
+                throw FolderFailure(String(data: stderr, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "Import source read failed.")
+            }
+            _ = try child.read(lease: l, paths: [])
+            result["importSource"] = parsed
         }
         if query["probeRefused"] as? Bool == true {
             func expectRefused(_ label: String, _ work: () throws -> Void) throws {

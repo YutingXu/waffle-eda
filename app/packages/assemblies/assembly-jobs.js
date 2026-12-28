@@ -230,9 +230,18 @@ globalThis.WaffleAssemblyJobs = (() => {
       load = input.load;
       return {};
     },
-    // {product, compare} -> {needs: [{key, project: {id, name, path}, revision, above, also?}]}: what must still be read of the tree. Read, and ask again until it is empty.
+    // {product, compare} -> {needs: [{key, project: {id, name, path}, revision, above, also?}], active: [key]}: what must still be read of the tree. Read, and ask again until it is empty.
     // compare: also what assembly.ladder compares, the saved design and the newest released revision of each child, which then has compared: true
-    "assembly.needs": ({product, compare}) => ({needs: tree().needs(product, children, {work: compare})}),
+    "assembly.needs": ({product, compare}) => {
+      const needs = tree().needs(product, children, {work: compare});
+      const active = new Set(needs.map(n => n.key));
+      for (const variant of [null, ...G.Waffle.variants.list(product).map(v => v.id)]) {
+        const f = tree().flat(product, children, {variant, all: true});
+        for (const s of f.model.sources.values()) if (s.key) active.add(s.key);
+        for (const p of f.model.places.values()) if (p.key) active.add(p.key);
+      }
+      return {needs, active: [...active]};
+    },
     // {keys: of the children (assembly-tree.js keyOf), …} -> {id, name}
     "assembly.child": ({keys, ...read}) => { const child = decode(read); hold(keys, child); return brief(child.owner); },
     "assembly.missing": ({keys, reason, text}) => { hold(keys, {missing: reason, text}); return {}; },

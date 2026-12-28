@@ -765,19 +765,54 @@ def open_selected(path, *, read_only=False):
     do. A save that cannot finish stays in its journal and reaches the page as the selection's status, so
     the page can offer conflict review before it reads. When read_only is True, recovery is never run and
     an unfinished active journal is rejected as damaged without writing to the folder."""
-    root = RootFolder.selected(path)
-    if read_only:
-        if root._active() is not None:
-            root.close()
-            raise FolderError("The child project has an unfinished save and cannot be read.", code="damaged")
-        return root
+    ro = bool(read_only)
+    root = RootFolder.selected(path, read_only=ro)
     try:
-        root.recover()
-    except (OSError, ValueError):
-        if root._active() is None:
-            root.close()
-            raise
-    return root
+        if ro:
+            if root._active() is not None:
+                raise FolderError("The child project has an unfinished save and cannot be read.", code="damaged")
+            return root
+        try:
+            root.recover()
+        except (OSError, ValueError):
+            if root._active() is None:
+                raise
+        return root
+    except BaseException:
+        root.close()
+        raise
+
+
+def open_located(path, expected_project_id):
+    """Reopen a previously user-chosen folder strictly read-only and verify its manifest identity."""
+    expected_id = child_project_id(expected_project_id)
+    root = RootFolder.selected(path, read_only=True)
+    try:
+        if root._active() is not None:
+            raise FolderError("The child project has an unfinished save and cannot be read.", code="damaged")
+        try:
+            mfd = os.open(root.manifest, FILE_FLAGS, dir_fd=root.fd)
+        except OSError as error:
+            if error.errno in (errno.ELOOP, errno.EMLINK):
+                raise FolderError("Symbolic links are not allowed in a child project path.", code="no-access") from None
+            if error.errno in (errno.EACCES, errno.EPERM):
+                raise FolderError("Permission denied opening the child project manifest.", code="no-access") from None
+            if error.errno in (errno.ENOENT, errno.ENOTDIR):
+                raise FolderError("The child project manifest was not found.", code="not-found") from None
+            raise FolderError("The child project manifest could not be opened.", code="no-access") from None
+        with root._closing(mfd):
+            minfo = os.fstat(mfd)
+            if not stat.S_ISREG(minfo.st_mode) or minfo.st_nlink != 1:
+                raise FolderError("The child project manifest is linked or is not a regular file.", code="no-access")
+            header = format_child_header(os.read(mfd, HEADER_CAP + 1))
+            child_id = header["id"]
+            if child_id != expected_id:
+                raise FolderError("The child project has a different identifier than expected.", code="wrong-project")
+            root.project_identity = child_id
+        return root
+    except BaseException:
+        root.close()
+        raise
 
 
 def chosen(path, creating, *, read_only=False):
@@ -898,15 +933,23 @@ class RootFolder:
     journal = JOURNAL
 
     def __init__(self, directory, manifest, *, create=False, checkpoint=None, read_only=False, root_fd=None, project_identity=None):
-        self.directory = Path(directory)
-        if len(relative(manifest)) != 1 or manifest.startswith(".") or not self._valid_bound_name(manifest):
-            if root_fd is not None:
+        self.fd = None
+        try:
+            self.directory = Path(directory)
+            if len(relative(manifest)) != 1 or manifest.startswith(".") or not self._valid_bound_name(manifest):
+                raise FolderError("Choose a .waffle manifest in its project folder.")
+            self.manifest = manifest
+            self.checkpoint = checkpoint or (lambda _name: None)
+            self.fd = root_fd if root_fd is not None else open_root(self.directory)
+            root_fd = None
+            self.root_id = inode(os.fstat(self.fd))
+        except BaseException:
+            if self.fd is not None:
+                os.close(self.fd)
+                self.fd = None
+            elif root_fd is not None:
                 os.close(root_fd)
-            raise FolderError("Choose a .waffle manifest in its project folder.")
-        self.manifest = manifest
-        self.checkpoint = checkpoint or (lambda _name: None)
-        self.fd = root_fd if root_fd is not None else open_root(self.directory)
-        self.root_id = inode(os.fstat(self.fd))
+            raise
         self.create = create
         self.read_only = bool(read_only)
         self.leases = {}
@@ -1004,6 +1047,8 @@ class RootFolder:
                 except OSError as error:
                     if error.errno in (errno.ELOOP, errno.EMLINK):
                         raise FolderError("Symbolic links are not allowed in a child project.", code="no-access") from None
+                    if error.errno in (errno.EACCES, errno.EPERM):
+                        raise FolderError("Permission denied inspecting the child project.", code="no-access") from None
                     if error.errno == errno.ENOTDIR:
                         try:
                             if stat.S_ISLNK(os.stat(sub_name, dir_fd=parent_fd, follow_symlinks=False).st_mode):
@@ -1118,12 +1163,13 @@ class RootFolder:
         return name.endswith(".waffle")
 
     @classmethod
-    def selected(cls, path):
+    def selected(cls, path, *, read_only=False):
         """Find the one authored manifest or the committed creation of it."""
+        ro = bool(read_only)
         path = Path(path)
         if not path.is_dir():
-            return cls(path.parent, path.name)
-        probe = cls(path, "Project.waffle")
+            return cls(path.parent, path.name, read_only=ro)
+        probe = cls(path, "Project.waffle", read_only=True)
         try:
             names = [name for name in os.listdir(probe.fd) if not name.startswith(".") and name.endswith(".waffle")]
             if len(names) > 64:
@@ -1133,16 +1179,18 @@ class RootFolder:
                 if probe.header(name) is not None:
                     candidates.append(name)
             if len(candidates) == 1:
-                return cls(path, candidates[0])
+                return cls(path, candidates[0], read_only=ro)
             if not candidates:
                 raw = probe._active()
                 if raw is not None:
+                    if ro:
+                        raise FolderError("The child project has an unfinished save and cannot be read.", code="damaged")
                     try:
                         proposed = json.loads(raw.split(b"\n", 2)[2])
                         final = proposed["plan"][-1]["path"]
                         if (len(relative(final)) == 1 and not final.startswith(".") and final.endswith(".waffle")
                                 and unpack_descriptor(raw, final)):
-                            return cls(path, final)
+                            return cls(path, final, read_only=ro)
                     except (ValueError, TypeError, KeyError, IndexError, RecursionError):
                         raise FolderError("A committed project creation has an unreadable journal.") from None
             raise FolderError("Choose a folder containing exactly one .waffle manifest.")
@@ -1303,6 +1351,8 @@ class RootFolder:
                 raise
 
     def _lock(self, exclusive, *, before_bootstrap=None):
+        if exclusive:
+            self._require_writable_grant()
         self._root_current()
         if exclusive:
             require_local_volume(self.fd)

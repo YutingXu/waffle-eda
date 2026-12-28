@@ -310,14 +310,38 @@ enum HostFiles {
 /// Recent projects: canonical paths of native projects and Altium manifests chosen by the user.
 final class RecentProjects {
     private let file = "recent-projects.json"
-    private(set) var entries: [(name: String, path: String, openedAt: Double)] = []
+    private(set) var entries: [(name: String, path: String, openedAt: Double, projectId: String?)] = []
 
     init() { reload() }
+
+    private static func validProjectId(_ value: Any?) -> String? {
+        guard let s = value as? String, !s.isEmpty, s.utf8.count <= 1024,
+              !s.unicodeScalars.contains(where: { $0.value < 32 || $0.value == 127 }) else { return nil }
+        return s
+    }
+
+    static func manifestProjectId(_ path: String) -> String? {
+        guard (path as NSString).pathExtension.lowercased() == "waffle" else { return nil }
+        let fd = Darwin.open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        defer { Darwin.close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return nil }
+        var buf = [UInt8](repeating: 0, count: 65536)
+        let n = Darwin.read(fd, &buf, buf.count)
+        guard n > 0 else { return nil }
+        let slice = buf[..<n]
+        let end = slice.firstIndex(of: 10) ?? slice.endIndex
+        guard let head = try? JSONSerialization.jsonObject(with: Data(slice[..<end])) as? [String: Any],
+              head["kind"] as? String == "project",
+              (head["formatVersion"] as? String)?.hasPrefix("2.") == true else { return nil }
+        return validProjectId(head["id"])
+    }
 
     func reload() {
         entries = HostFiles.loadJSON(file).compactMap { item in
             guard let path = item["path"] as? String, path.hasPrefix("/"), (ProjectFileType.readable + ["prjpcb"]).contains((path as NSString).pathExtension.lowercased()) else { return nil }
-            return ((path as NSString).lastPathComponent, path, item["openedAt"] as? Double ?? 0)
+            return ((path as NSString).lastPathComponent, path, item["openedAt"] as? Double ?? 0, Self.validProjectId(item["projectId"]))
         }
         entries = Array(entries.prefix(HostFiles.recentLimit))
     }
@@ -325,8 +349,9 @@ final class RecentProjects {
     func note(_ url: URL, at date: Date = Date()) {
         let path = ProjectWrites.canonical(url).path
         guard (ProjectFileType.readable + ["prjpcb"]).contains((path as NSString).pathExtension.lowercased()) else { return }
+        let pid = Self.manifestProjectId(path)
         entries.removeAll { $0.path == path }
-        entries.insert((url.lastPathComponent, path, (date.timeIntervalSince1970 * 1000).rounded()), at: 0)
+        entries.insert((url.lastPathComponent, path, (date.timeIntervalSince1970 * 1000).rounded(), pid), at: 0)
         entries = Array(entries.prefix(HostFiles.recentLimit))
         save()
     }
@@ -336,7 +361,13 @@ final class RecentProjects {
     /// Cached Welcome metadata skips filesystem checks. Opening validates the selected path.
     func listing(checkAvailability: Bool = true) -> [[String: Any]] {
         entries.filter { !checkAvailability || FileManager.default.fileExists(atPath: $0.path) }
-            .map { ["name": $0.name, "path": $0.path, "openedAt": $0.openedAt] }
+            .map { entry in
+                var row: [String: Any] = ["name": entry.name, "path": entry.path, "openedAt": entry.openedAt]
+                if let pid = entry.projectId ?? (checkAvailability ? Self.manifestProjectId(entry.path) : nil) {
+                    row["projectId"] = pid
+                }
+                return row
+            }
     }
 
     /// The URL for a page-supplied path, only if it is a remembered project that is still a regular file.
@@ -353,7 +384,55 @@ final class RecentProjects {
     }
 
     private func save() {
-        HostFiles.storeJSON(file, entries.map { ["name": $0.name, "path": $0.path, "openedAt": $0.openedAt] })
+        HostFiles.storeJSON(file, entries.map { entry in
+            var row: [String: Any] = ["name": entry.name, "path": entry.path, "openedAt": entry.openedAt]
+            if let pid = entry.projectId { row["projectId"] = pid }
+            return row
+        })
+    }
+}
+
+/// Opaque read-only locators for child project folders chosen via the native picker.
+final class LocatedProjects {
+    private let file = "located-projects.json"
+    private var entries: [(locator: String, path: String, bookmark: String?)] = []
+
+    init() { reload() }
+
+    func reload() {
+        entries = HostFiles.loadJSON(file).compactMap { item in
+            guard let locator = item["locator"] as? String, !locator.isEmpty, locator.count <= 128,
+                  let path = item["path"] as? String, path.hasPrefix("/"),
+                  (path as NSString).pathExtension.lowercased() == "waffle" else { return nil }
+            return (locator, path, item["bookmark"] as? String)
+        }
+        entries = Array(entries.prefix(HostFiles.allowLimit))
+    }
+
+    func remember(_ url: URL) -> String {
+        let canonical = ProjectWrites.canonical(url)
+        let path = canonical.path
+        let existing = entries.first { $0.path == path }?.locator
+        let locator = existing ?? UUID().uuidString.lowercased()
+        let bookmark = ((try? url.bookmarkData(options: [.withSecurityScope])) ?? (try? canonical.bookmarkData()))?.base64EncodedString()
+        entries.removeAll { $0.locator == locator || $0.path == path }
+        entries.insert((locator, path, bookmark), at: 0)
+        entries = Array(entries.prefix(HostFiles.allowLimit))
+        HostFiles.storeJSON(file, entries.map { entry in
+            var row: [String: Any] = ["locator": entry.locator, "path": entry.path]
+            if let bookmark = entry.bookmark { row["bookmark"] = bookmark }
+            return row
+        })
+        return locator
+    }
+
+    func resolve(_ value: Any?) -> URL? {
+        guard let locator = value as? String, !locator.isEmpty, locator.count <= 128,
+              let entry = entries.first(where: { $0.locator == locator }) else { return nil }
+        var info = stat()
+        guard lstat(entry.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
+              let url = HostFiles.checkedPath(entry.path), url.path == entry.path else { return nil }
+        return url
     }
 }
 

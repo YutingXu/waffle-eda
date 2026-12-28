@@ -873,6 +873,8 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     private var recent: RecentProjects { Self.sharedRecent }
     private var pendingManifest: URL?
     private let libraryReads = LibraryReads()
+    private static let sharedLocated = LocatedProjects()
+    private var located: LocatedProjects { Self.sharedLocated }
     // Lock and presence sidecars (CollabLocks, HostState.swift): their own queue, so a slow share never delays a save.
     private let locks = CollabLocks()
     private let lan = LanRelay()   // same-network sessions (LanRelay.swift): listens only while shared
@@ -2505,11 +2507,15 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         folderQueue.async { [self] in
             do {
                 if !creating { try ProjectFileType.checkSelection(url) }
-                let (store, selected) = try FolderTransactions.chosen(url, creating:creating, readOnly:ro)
+                let (store, rawSelected) = try FolderTransactions.chosen(url, creating:creating, readOnly:ro)
+                var selected = rawSelected
                 let name = store.manifest
                 guard self.folders.count < 8 else { throw FolderFailure("Close a project before choosing another folder.") }
                 let grant = store.grant
                 self.folders[grant] = store
+                if ro && !asFile {
+                    selected["locator"] = self.located.remember(store.rootURL.appendingPathComponent(store.manifest))
+                }
                 if !ro {
                     self.folderWatches[grant] = FolderWatch(url:store.rootURL,queue:self.folderQueue) { [weak self] paths,overflow in
                         guard let self = self, let current = self.folders[grant] else { return }
@@ -2783,12 +2789,48 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             do {
                 guard let grant=request["grant"] as? String, let lease=request["lease"] as? String,
                       let binding=request["bindingPath"] as? String, let input=request["inputId"] as? String else {throw FolderFailure("Invalid source request.")}
-                let store=try self.writableFolderService(grant:grant)
+                let store=try self.folderService(grant:grant)
                 _ = try store.read(lease:lease,paths:[])
                 let result=try Self.archiveHelper("original",["root":store.rootURL.path,"manifest":store.manifest,"bindingPath":binding,"inputId":input])
                 _ = try store.read(lease:lease,paths:[])
                 DispatchQueue.main.async { self.reply(id,result) }
             } catch { DispatchQueue.main.async { self.reply(id,error:error.localizedDescription) } }
+        }
+    }
+
+    private func openLocatedFolder(_ id: Int, _ request: [String:Any]) {
+        guard let locator = request["locator"] as? String, let projectId = request["projectId"] as? String else {
+            reply(id, ["code": "no-access"], error: "Invalid located project request."); return
+        }
+        guard pendingFolderRequests < 64 else { reply(id, error: "The project is busy. Retry after the current reads and writes finish."); return }
+        pendingFolderRequests += 1
+        folderQueue.async {
+            defer { DispatchQueue.main.async { self.pendingFolderRequests -= 1 } }
+            do {
+                guard self.folders.count < 8 else {
+                    throw FolderFailure("Close a project before opening another child folder.", code: "no-access")
+                }
+                guard let url = self.located.resolve(locator) else {
+                    throw FolderFailure("The located project folder is no longer available.", code: "not-found")
+                }
+                let (child, rawSelection) = try FolderTransactions.openLocated(url, projectId: projectId)
+                var selection = rawSelection
+                selection["locator"] = locator
+                self.folders[child.grant] = child
+                DispatchQueue.main.async {
+                    guard self.currentRequest(id) else {
+                        self.folderQueue.async { self.revokeFolder(child.grant) }
+                        return
+                    }
+                    self.reply(id, selection)
+                }
+            } catch {
+                let code = (error as? FolderFailure)?.code
+                DispatchQueue.main.async {
+                    guard self.currentRequest(id) else { return }
+                    self.reply(id, code != nil ? ["code": code!] : NSNull(), error: error.localizedDescription)
+                }
+            }
         }
     }
 
@@ -3678,6 +3720,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         case "reselectImportSave", "importSaveChoice", "writeImportExport", "rememberImportExport", "recalledImportExport", "forgetImportExport":
             importedSaveAction(id,action,request)
         case "chooseProjectFolder": chooseProjectFolder(id,request)
+        case "folderOpenLocated": openLocatedFolder(id,request)
         case "folderPickAsset": pickFolderAsset(id,request)
         case "folderResolve":
             let alert = NSAlert()

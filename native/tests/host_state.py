@@ -109,13 +109,81 @@ def linux_tests(tmp):
         assert app.checked_path(bad) is None, bad
     assert app.checked_path(str(project)) == project.resolve()
 
-    # Recent list: only remembered .waffle projects open; it persists and is capped.
+    # Recent list: only remembered .waffle projects open; it persists and is capped, exposing projectId metadata.
     recent = app.RecentProjects(support)
     expect_error(lambda: recent.allowed(str(project)), "not in the recent")
     recent.note(project, when=1000)
-    assert recent.listing() == [{"name": "Board.waffle", "path": str(project.resolve()), "openedAt": 1000000.0}]
+    assert recent.listing() == [{"name": "Board.waffle", "path": str(project.resolve()), "openedAt": 1000000.0, "projectId": "board"}]
+    assert recent.listing(check_availability=False) == [{"name": "Board.waffle", "path": str(project.resolve()), "openedAt": 1000000.0, "projectId": "board"}]
     assert recent.allowed(str(project)) == project.resolve()
     expect_error(lambda: recent.allowed(str(secret)), "not in the recent")
+    # Legacy recent-projects.json without projectId backfills projectId on check_availability=True.
+    (support / app.RecentProjects.FILE).write_text(json.dumps([{"name": "Board.waffle", "path": str(project.resolve()), "openedAt": 1000000.0}]))
+    legacy_recent = app.RecentProjects(support)
+    assert legacy_recent.listing(check_availability=True)[0].get("projectId") == "board"
+    recent.note(project, when=1000)
+
+    # LocatedProjects: opaque read-only child locators remember/reuse/resolve and reject unknown or symlinked targets.
+    located = app.LocatedProjects(support)
+    loc_token = located.remember(project)
+    assert isinstance(loc_token, str) and len(loc_token) >= 16
+    assert located.remember(project) == loc_token, "remembering same canonical path reuses its opaque locator"
+    assert app.LocatedProjects(support).resolve(loc_token) == project.resolve()
+    try:
+        located.resolve("no-such-locator")
+        raise AssertionError("unknown locator should fail")
+    except app.folder_project.FolderError as err:
+        assert err.code == "not-found"
+    link_waffle = work / "LinkBoard.waffle"
+    link_waffle.write_text('{"kind":"project","formatVersion":"2.0","id":"link-board"}\n')
+    link_loc = located.remember(link_waffle)
+    link_waffle.unlink()
+    os.symlink(str(secret), str(link_waffle))
+    try:
+        located.resolve(link_loc)
+        raise AssertionError("symlink-swapped located project should fail")
+    except app.folder_project.FolderError as err:
+        assert err.code == "not-found"
+    link_waffle.unlink()
+
+    # Linux folder_project defense-in-depth: open_selected(..., read_only=True), open_located, and FD leak checks.
+    ro_root = app.folder_project.open_selected(project, read_only=True)
+    try:
+        assert ro_root.read_only is True
+        try:
+            ro_root.recover()
+            raise AssertionError("read-only root allowed recover()")
+        except app.folder_project.FolderError as err:
+            assert err.code == "no-access"
+        try:
+            ro_root._lock(True)
+            raise AssertionError("read-only root allowed exclusive lock")
+        except app.folder_project.FolderError as err:
+            assert err.code == "no-access"
+    finally:
+        ro_root.close()
+    loc_root = app.folder_project.open_located(project, "board")
+    try:
+        assert loc_root.read_only is True and loc_root.project_identity == "board"
+    finally:
+        loc_root.close()
+    try:
+        app.folder_project.open_located(project, "other-id")
+        raise AssertionError("wrong projectId should fail")
+    except app.folder_project.FolderError as err:
+        assert err.code == "wrong-project"
+    # RootFolder.__init__ closes transferred root_fd even when manifest name fails relative().
+    probe_fd = os.open(str(work), app.folder_project.DIR_FLAGS)
+    try:
+        app.folder_project.RootFolder(work, "../escape.waffle", read_only=True, root_fd=probe_fd)
+        raise AssertionError("bad manifest name should raise")
+    except app.folder_project.FolderError:
+        pass
+    try:
+        os.fstat(probe_fd)
+        raise AssertionError("RootFolder.__init__ leaked root_fd when relative(manifest) raised")
+    except OSError as err:
+        assert err.errno == 9  # EBADF: properly closed!
     recent.note(work / "notes.txt")
     assert len(recent.entries) == 1
     for n in range(20):
@@ -352,7 +420,21 @@ expect(HostFiles.checkedPath(5) == nil, "checkedPath non-string")
 let recent = RecentProjects()
 fails("unknown recent", "not in the recent") { _ = try recent.allowed(project.path) }
 recent.note(project)
+expect(recent.listing().first?["projectId"] as? String == "board", "recent listing exposes projectId metadata")
+expect(recent.listing(checkAvailability: false).first?["projectId"] as? String == "board", "cached recent listing exposes projectId metadata")
 expect(try! recent.allowed(project.path) == ProjectWrites.canonical(project), "allowed recent")
+let located = LocatedProjects()
+let locToken = located.remember(project)
+expect(!locToken.isEmpty && located.remember(project) == locToken, "located project reuses opaque locator")
+expect(LocatedProjects().resolve(locToken)?.path == ProjectWrites.canonical(project).path, "located project resolves persisted locator")
+expect(located.resolve("unknown-locator") == nil, "unknown locator returns nil")
+let linkWaffle = work.appendingPathComponent("LinkBoard.waffle")
+try! Data("{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"link-board\"}\n".utf8).write(to: linkWaffle)
+let linkLoc = located.remember(linkWaffle)
+try! fm.removeItem(at: linkWaffle)
+try! fm.createSymbolicLink(atPath: linkWaffle.path, withDestinationPath: secret.path)
+expect(located.resolve(linkLoc) == nil, "symlink-swapped located project returns nil")
+try! fm.removeItem(at: linkWaffle)
 fails("other path", "not in the recent") { _ = try recent.allowed(secret.path) }
 for n in 0..<20 { let u = work.appendingPathComponent("p\(n).waffle"); try! Data("{}".utf8).write(to: u); recent.note(u) }
 expect(recent.entries.count == HostFiles.recentLimit, "recent cap")

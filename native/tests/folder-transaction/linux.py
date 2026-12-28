@@ -50,7 +50,25 @@ def main():
         # chooseProjectFolder's selection, from the same calls waffle.py makes; DIRECTORY is the path the user chose.
         if command in ("create", "open", "open-readonly"):
             root = chosen(directory, command == "create", read_only=command == "open-readonly")
-            reply(root.selection("test-grant"))
+            result = root.selection("test-grant")
+            if command == "open-readonly":
+                if not root.read_only:
+                    raise ValueError("open_selected(..., read_only=True) returned a writable RootFolder.")
+                if request.get("probeRefused"):
+                    for label, fn in (
+                        ("recover", lambda: root.recover()),
+                        ("commit", lambda: root.commit("p1", root.manifest, [], lambda _: None)),
+                        ("localState", lambda: root.local_state(None)),
+                    ):
+                        try:
+                            fn()
+                        except ValueError as err:
+                            if getattr(err, "code", None) != "no-access":
+                                raise ValueError(f"Read-only open {label} returned wrong code {getattr(err, 'code', None)}") from None
+                            continue
+                        raise ValueError(f"Read-only open unexpectedly allowed {label}.")
+                    result["refusedAll"] = True
+            reply(result)
             return 0
         root = RootFolder(Path(directory).resolve(), manifest, create=not (Path(directory) / manifest).exists(),
                           checkpoint=checkpoint)
@@ -114,6 +132,18 @@ def main():
                     token = child.acquire()
                     try:
                         result["files"] = child.read(token, request["readPaths"])["files"]
+                    finally:
+                        child.release(token)
+                if "readImportSource" in request:
+                    spec = request["readImportSource"]
+                    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+                    import project_archive
+                    token = child.acquire()
+                    try:
+                        child.verify_lease(token)
+                        result["importSource"] = project_archive.retained_original(
+                            child.directory, child.manifest, spec["bindingPath"], spec["inputId"])
+                        child.verify_lease(token)
                     finally:
                         child.release(token)
                 if request.get("probeRefused"):

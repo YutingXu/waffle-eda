@@ -745,6 +745,7 @@
     workspaceWindow(payload){return request("workspaceWindow", payload);},
     chooseProjectFolder(payload){return request("chooseProjectFolder", payload);},
     folderOpenChild(payload){return request("folderOpenChild", payload);},
+    folderOpenLocated(payload){return request("folderOpenLocated", payload);},
     async folderAdopt({fromSave = false,...payload}){
       const generation = projectGeneration;
       const attempt = pendingAdopt = {grant:payload.grant};

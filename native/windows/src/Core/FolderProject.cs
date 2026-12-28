@@ -276,6 +276,31 @@ namespace Waffle.Windows
                 catch { child.Dispose(); throw; }
             }
         }
+        internal static FolderProject OpenLocated(IFolderPlatform platform, string manifestPath, string expectedProjectId)
+        {
+            string expectedId = FolderFormat.ChildProjectId(expectedProjectId);
+            string root = Path.GetDirectoryName(manifestPath);
+            string manifestName = Path.GetFileName(manifestPath);
+            if (string.IsNullOrEmpty(root) || string.IsNullOrEmpty(manifestName))
+                throw new HostError("The located project folder is no longer available.", "not-found");
+            var project = new FolderProject(platform, root, manifestName, readOnly: true);
+            try
+            {
+                if (project.HasActive())
+                    throw new HostError("The child project has an unfinished save and cannot be read.", "damaged");
+                string childId;
+                using (var stream = platform.OpenRegular(manifestPath))
+                {
+                    childId = FolderFormat.ChildHeaderId(FolderFormat.Header(stream));
+                }
+                if (childId != expectedId)
+                    throw new HostError("The child project has a different identifier than expected.", "wrong-project");
+                if (!project.Detect() || project.WorkspaceIdentity != childId)
+                    throw new HostError("The child project manifest changed while opening.", "no-access");
+                return project;
+            }
+            catch { project.Dispose(); throw; }
+        }
         internal static string SelectedManifest(IFolderPlatform platform, string root)
         {
             // A first save can be committed before the working manifest exists. Recover its bound

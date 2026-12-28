@@ -1315,6 +1315,9 @@ final class FolderTransactions {
                 if err == ELOOP || err == EMLINK {
                     throw FolderFailure("Symbolic links are not allowed in a child project.", code: "no-access")
                 }
+                if err == EACCES || err == EPERM {
+                    throw FolderFailure("Permission denied inspecting the child project.", code: "no-access")
+                }
                 if err == ENOTDIR {
                     var st = stat()
                     if fstatat(parent.value, subName, &st, AT_SYMLINK_NOFOLLOW) == 0 && (st.st_mode & S_IFMT) == S_IFLNK {
@@ -1417,6 +1420,37 @@ final class FolderTransactions {
     /// folder and names the manifest after it: the page's suggested name only fills the save panel, so it is
     /// not a parameter. Opening selects the folder's manifest after recovery; a recovery that cannot settle
     /// leaves `status` in the selection for review.
+    static func openLocated(_ url: URL, projectId expectedProjectId: String) throws -> (store: FolderTransactions, selection: [String:Any]) {
+        let expectedId = try checkChildProjectId(expectedProjectId)
+        var s = stat()
+        let isFolder = lstat(url.path, &s) == 0 && (s.st_mode & S_IFMT) == S_IFDIR
+        let root = isFolder ? url : url.deletingLastPathComponent()
+        let chosenManifest = try isFolder ? selectedManifest(in: root) : url.lastPathComponent
+        let store = try FolderTransactions(root: root, manifest: chosenManifest, readOnly: true)
+        if try store.hasActive() {
+            throw FolderFailure("The child project has an unfinished save and cannot be read.", code: "damaged")
+        }
+        let mn = openat(store.tree.root.value, chosenManifest, fileFlags)
+        if mn < 0 {
+            let err = errno
+            if err == ELOOP || err == EMLINK { throw FolderFailure("Symbolic links are not allowed in a child project path.", code: "no-access") }
+            if err == EACCES || err == EPERM { throw FolderFailure("Permission denied opening the child project manifest.", code: "no-access") }
+            if err == ENOENT || err == ENOTDIR { throw FolderFailure("The child project manifest was not found.", code: "not-found") }
+            throw FolderFailure("The child project manifest could not be opened.", code: "no-access")
+        }
+        let mfd = try FD(mn, "Opening the child project manifest")
+        let minfo = try mfd.info()
+        guard (minfo.st_mode & S_IFMT) == S_IFREG, minfo.st_nlink == 1 else {
+            throw FolderFailure("The child project manifest is linked or is not a regular file.", code: "no-access")
+        }
+        let (childId, _) = try Self.childHeader(mfd)
+        guard childId == expectedId else {
+            throw FolderFailure("The child project has a different identifier than expected.", code: "wrong-project")
+        }
+        store.projectID = childId
+        return (store, store.selection)
+    }
+
     static func chosen(_ url: URL, creating: Bool, readOnly: Bool = false) throws -> (store: FolderTransactions, selection: [String:Any]) {
         if creating { return try offer(root:url, manifest:try createRoot(at:url), newProject:true, readOnly:false) }
         var s = stat()

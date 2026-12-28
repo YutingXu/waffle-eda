@@ -426,6 +426,27 @@ def record_renderer_termination(folder, reason):
     store_list(folder, CRASH_LOG, rows[-32:])
 
 
+def manifest_project_id(path):
+    """Read the Format-2 project ID from a .waffle manifest without following symlinks."""
+    if Path(str(path)).suffix.lower() != ".waffle":
+        return None
+    try:
+        fd = os.open(str(path), folder_project.FILE_FLAGS)
+    except OSError:
+        return None
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            return None
+        header = folder_project.format_header(os.read(fd, folder_project.HEADER_CAP + 1))
+        pid = header.get("id") if isinstance(header, dict) else None
+        return pid if isinstance(pid, str) and 1 <= len(pid.encode("utf-8")) <= 1024 and not any(ord(c) < 32 or ord(c) == 127 for c in pid) else None
+    except (OSError, ValueError):
+        return None
+    finally:
+        os.close(fd)
+
+
 class RecentProjects:
     """Canonical paths of projects the user opened or saved through the host."""
     FILE = "recent-projects.json"
@@ -437,8 +458,12 @@ class RecentProjects:
             path = item.get("path")
             if isinstance(path, str) and path.startswith("/") and Path(path).suffix.lower() in PROJECT_EXTENSIONS | {".prjpcb"}:
                 opened = item.get("openedAt")
-                self.entries.append({"name": os.path.basename(path), "path": path,
-                                     "openedAt": float(opened) if isinstance(opened, (int, float)) else 0.0})
+                row = {"name": os.path.basename(path), "path": path,
+                       "openedAt": float(opened) if isinstance(opened, (int, float)) else 0.0}
+                pid = item.get("projectId")
+                if isinstance(pid, str) and 1 <= len(pid.encode("utf-8")) <= 1024 and not any(ord(c) < 32 or ord(c) == 127 for c in pid):
+                    row["projectId"] = pid
+                self.entries.append(row)
         self.entries = self.entries[:RECENT_LIMIT]
 
     def note(self, path, when=None):
@@ -446,8 +471,12 @@ class RecentProjects:
         if Path(path).suffix.lower() not in PROJECT_EXTENSIONS | {".prjpcb"}:
             return
         stamp = round((time.time() if when is None else when) * 1000)
+        row = {"name": os.path.basename(path), "path": path, "openedAt": float(stamp)}
+        pid = manifest_project_id(path)
+        if pid is not None:
+            row["projectId"] = pid
         self.entries = [e for e in self.entries if e["path"] != path]
-        self.entries.insert(0, {"name": os.path.basename(path), "path": path, "openedAt": float(stamp)})
+        self.entries.insert(0, row)
         del self.entries[RECENT_LIMIT:]
         store_list(self.folder, self.FILE, self.entries)
 
@@ -456,7 +485,17 @@ class RecentProjects:
         store_list(self.folder, self.FILE, self.entries)
 
     def listing(self, *, check_availability=True):
-        return [dict(e) for e in self.entries if not check_availability or os.path.isfile(e["path"])]
+        out = []
+        for e in self.entries:
+            if check_availability and not os.path.isfile(e["path"]):
+                continue
+            row = dict(e)
+            if check_availability and "projectId" not in row and Path(row["path"]).suffix.lower() == ".waffle":
+                pid = manifest_project_id(row["path"])
+                if pid is not None:
+                    row["projectId"] = pid
+            out.append(row)
+        return out
 
     def allowed(self, value):
         path = checked_path(value)
@@ -470,6 +509,49 @@ class RecentProjects:
             raise HostError("That recent project is no longer available.")
         if info.st_size > PROJECT_READ_CAP:
             raise HostError("The file is too large.")
+        return path
+
+
+class LocatedProjects:
+    """Opaque read-only locators for child project folders chosen via the native picker."""
+    FILE = "located-projects.json"
+
+    def __init__(self, folder):
+        self.folder = Path(folder)
+        self.entries = []
+        for item in load_list(self.folder, self.FILE):
+            locator, path = item.get("locator"), item.get("path")
+            if (isinstance(locator, str) and 1 <= len(locator) <= 128
+                    and isinstance(path, str) and path.startswith("/") and Path(path).suffix.lower() == ".waffle"):
+                self.entries.append({"locator": locator, "path": path})
+        self.entries = self.entries[:ALLOW_LIMIT]
+
+    def remember(self, path):
+        canonical = os.path.realpath(str(path))
+        if Path(canonical).suffix.lower() != ".waffle":
+            raise folder_project.FolderError("Choose a Waffle project manifest.", code="no-access")
+        existing = next((e["locator"] for e in self.entries if e["path"] == canonical), None)
+        locator = existing or str(uuid.uuid4())
+        self.entries = [{"locator": locator, "path": canonical}] + [e for e in self.entries if e["locator"] != locator and e["path"] != canonical]
+        del self.entries[ALLOW_LIMIT:]
+        store_list(self.folder, self.FILE, self.entries)
+        return locator
+
+    def resolve(self, value):
+        if not isinstance(value, str) or not value or len(value) > 128:
+            raise folder_project.FolderError("The located project folder is no longer available.", code="not-found")
+        entry = next((e for e in self.entries if e["locator"] == value), None)
+        if entry is None:
+            raise folder_project.FolderError("The located project folder is no longer available.", code="not-found")
+        path = checked_path(entry["path"])
+        if path is None or str(path) != entry["path"]:
+            raise folder_project.FolderError("The located project folder is no longer available.", code="not-found")
+        try:
+            info = os.lstat(str(path))
+        except OSError:
+            info = None
+        if info is None or not stat.S_ISREG(info.st_mode):
+            raise folder_project.FolderError("The located project folder is no longer available.", code="not-found")
         return path
 
 
@@ -1205,7 +1287,9 @@ class ProjectOpen:
 
     def recent(self, entries, value, activate, read_only=False):
         paths = [entries.allowed(value)]
-        return self.open(paths) if activate else self.read_files(paths, background=True, read_only=read_only)
+        if activate:
+            return self.open(paths)
+        return self.read_files(paths, background=True, read_only=True) if read_only else self.read_files(paths, background=True)
 
 
 class SaveToClose:
@@ -1989,6 +2073,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
     support = data_dir()
     library_reads = LibraryReads(support)
     library_folders = LibraryFolders(support)
+    located = LocatedProjects(support)
     from concurrent.futures import ThreadPoolExecutor
     library_queue = ThreadPoolExecutor(max_workers=1, thread_name_prefix="atrium-library")
     # run:external (native/external_tools.py): the user's program choices and approvals, and the runner.
@@ -2379,7 +2464,39 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         if selected is None:
             return False
         read_only = (not creating) and request.get("readOnly") is True
-        return grant_folder(folder_project.chosen(selected, creating, read_only=read_only), read_only=read_only)
+        root = folder_project.chosen(selected, creating, read_only=read_only)
+        selection = grant_folder(root, read_only=read_only)
+        if read_only:
+            selection["locator"] = located.remember(root.directory / root.manifest)
+        return selection
+
+    def open_located_folder(request):
+        request_id = request["id"]
+        if len(folders) >= 8:
+            raise folder_project.FolderError("Close a Waffle project folder before opening another.", code="no-access")
+        locator, project_id = request.get("locator"), request.get("projectId")
+        if not isinstance(locator, str) or not isinstance(project_id, str):
+            raise folder_project.FolderError("Invalid located project request.", code="no-access")
+        def open_located_work():
+            try:
+                path = located.resolve(locator)
+                child_root = folder_project.open_located(path, project_id)
+            except Exception as error:
+                GLib.idle_add(reply_error, request_id, error)
+                return
+            def register_located():
+                if closed or renderer_failed:
+                    folder_queue.submit(child_root.close)
+                    return False
+                try:
+                    selection = grant_folder(child_root, read_only=True)
+                    selection["locator"] = locator
+                    reply(request_id, selection)
+                except Exception as error:
+                    reply_error(request_id, error)
+                return False
+            GLib.idle_add(register_located)
+        folder_queue.submit(open_located_work)
 
     def notebook_action(action, request):
         def finished(value=None, error=None):
@@ -2840,7 +2957,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
 
         conversion_op = None
         conversion_stop = None
-        root = writable_folder_service(request["grant"]) if request.get("grant") is not None else None
+        root = folder_service(request["grant"]) if action == "folderReadImportSource" and request.get("grant") is not None else None
         token = request.get("sourceToken")
         source = selected(token)
         if action in ("installProjectArchive", "folderConvertSibling"):
@@ -3213,6 +3330,9 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                 return
             elif action == "chooseProjectFolder":
                 value = choose_project_folder(request)
+            elif action == "folderOpenLocated":
+                open_located_folder(request)
+                return
             elif action in ("folderAdopt", "folderOpenChild", "folderConflict", "folderConflictRead", "folderResolve",
                             "folderReadLease", "folderRead", "folderRelease", "folderCommit", "folderStatus", "folderLocalState", "folderClose",
                             "folderPickAsset", "folderStageAsset", "folderDropAsset", "folderReadAsset", "folderDraftAssetProof", "folderRestoreDraftAsset"):

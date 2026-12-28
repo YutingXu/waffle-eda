@@ -4610,5 +4610,133 @@
     }
    }
   ]
+ },
+ {
+  "id": "open-child-reads-import-source-enclosure",
+  "message": "folderOpenChild, folderReadImportSource",
+  "baseline": false,
+  "why": "Read-only child grants must permit reading retained STEP enclosure import sources without requiring write access.",
+  "before": {
+   "Product/Product.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Product\"}\n",
+   "Product/Card/Card.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"c1\",\"name\":\"Card\"}\n{\"kind\":\"importIndex\",\"id\":\"imp1\",\"path\":\".waffle/imports/25bdbce8f3930e778844aff9e6deb9dd4aa5f01315979d7f7eebc68bbc301313/bindings-imp1.json\"}\n",
+   "Product/Card/.waffle/imports/25bdbce8f3930e778844aff9e6deb9dd4aa5f01315979d7f7eebc68bbc301313/bindings-imp1.json": "{\"kind\":\"importBindings\",\"formatVersion\":\"2.0\",\"id\":\"imp1\"}\n{\"kind\":\"input\",\"id\":\"input-000001\",\"name\":\"lid.step\",\"sha256\":\"25bdbce8f3930e778844aff9e6deb9dd4aa5f01315979d7f7eebc68bbc301313\",\"byteLength\":32}\n",
+   "Product/Card/.waffle/imports/25bdbce8f3930e778844aff9e6deb9dd4aa5f01315979d7f7eebc68bbc301313/source": "ISO-10303-21;\nEND-ISO-10303-21;\n"
+  },
+  "steps": [
+   {
+    "command": "openChild",
+    "root": "Product",
+    "manifest": "Product.waffle",
+    "request": {
+     "path": "Card/Card.waffle",
+     "projectId": "c1",
+     "readPaths": [
+      "Card.waffle",
+      ".waffle/imports/25bdbce8f3930e778844aff9e6deb9dd4aa5f01315979d7f7eebc68bbc301313/source"
+     ],
+     "readImportSource": {
+      "bindingPath": ".waffle/imports/25bdbce8f3930e778844aff9e6deb9dd4aa5f01315979d7f7eebc68bbc301313/bindings-imp1.json",
+      "inputId": "input-000001"
+     }
+    },
+    "expect": {
+     "ok": true,
+     "result": {
+      "manifest": "Card.waffle",
+      "importSource": {
+       "sha256": "25bdbce8f3930e778844aff9e6deb9dd4aa5f01315979d7f7eebc68bbc301313",
+       "length": 32,
+       "data": "SVNPLTEwMzAzLTIxOwpFTkQtSVNPLTEwMzAzLTIxOwo="
+      }
+     }
+    }
+   }
+  ]
+ },
+ {
+  "id": "open-readonly-enforces-read-only-root",
+  "message": "chooseProjectFolder {mode:\"open\", readOnly:true}",
+  "baseline": false,
+  "why": "Opening a project folder read-only must construct a read-only root that refuses recover, commit, and localState.",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Sheet\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n"
+  },
+  "steps": [
+   {
+    "command": "open-readonly",
+    "selection": "Sensor",
+    "request": {
+     "probeRefused": true
+    },
+    "expect": {
+     "ok": true,
+     "result": {
+      "manifest": "Sensor.waffle",
+      "name": "Sensor",
+      "refusedAll": true
+     }
+    },
+    "has": [
+     "grant",
+     "manifest",
+     "name",
+     "draftScope"
+    ]
+   }
+  ]
+ },
+ {
+  "id": "open-readonly-refuses-active-journal",
+  "message": "chooseProjectFolder {mode:\"open\", readOnly:true}",
+  "baseline": false,
+  "why": "Read-only open must never recover an unfinished journal and must refuse with code damaged without modifying the folder.",
+  "before": {
+   "Sensor/Sensor.waffle": "{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"p1\",\"name\":\"Sensor\"}\n{\"kind\":\"document\",\"id\":\"s1\",\"docKind\":\"schematic\",\"name\":\"Sheet\",\"path\":\"Power.wsch\"}\n",
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"A\"}\n"
+  },
+  "steps": [
+   {
+    "command": "commit",
+    "root": "Sensor",
+    "manifest": "Sensor.waffle",
+    "env": {
+     "WAFFLE_FOLDER_KILL": "acknowledged"
+    },
+    "request": {
+     "projectId": "p1",
+     "manifest": "Sensor.waffle",
+     "plan": [
+      {
+       "path": "Power.wsch",
+       "expected": "$current",
+       "text": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"Saved\"}\n"
+      }
+     ]
+    },
+    "expect": {
+     "saved": true
+    }
+   },
+   {
+    "command": "write",
+    "files": {
+     "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"Outside\"}\n"
+    }
+   },
+   {
+    "command": "open-readonly",
+    "selection": "Sensor",
+    "expect": {
+     "ok": false,
+     "result": {
+      "code": "damaged"
+     }
+    }
+   }
+  ],
+  "after": {
+   "Sensor/Power.wsch": "{\"kind\":\"schematic\",\"formatVersion\":\"2.0\",\"id\":\"s1\"}\n{\"kind\":\"netlabel\",\"id\":\"n1\",\"text\":\"Outside\"}\n"
+  }
  }
 ]
