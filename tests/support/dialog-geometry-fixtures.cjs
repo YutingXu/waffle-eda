@@ -132,6 +132,20 @@ function cases(page) {
       finish:demo,
     },
     {
+      // A finger's rows are taller: the results still show as they arrive.
+      name:"Find and replace text with results in sight",
+      async open() {
+        await page.evaluate(() => WaffleNavHost.selectDocument(WaffleNavHost.project().documents.find(doc => doc.kind === "pcb").id));
+        await runLoaded("find-replace");
+        const target = page.locator("[data-tool-surface=find-replace]"), row = target.locator(".ui-list .ui-row").first();
+        await target.locator(".fr-find").fill("R");
+        await row.waitFor();
+        await target.getByRole("button", {name:"Find all", exact:true}).click();
+        const past = await row.evaluate((node, foot) => node.getBoundingClientRect().bottom - node.closest("[data-tool-surface]").querySelector(foot).getBoundingClientRect().top, ".ui-tool-foot");
+        assert.ok(past <= 0, `The first result ends ${past} px under the footer`);
+      },
+    },
+    {
       // While Annotate is off, the footer names the buttons that give it work, in order.
       name:"Annotate schematics says how to start",
       async open() {
