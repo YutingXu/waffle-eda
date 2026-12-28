@@ -649,7 +649,11 @@ globalThis.WaffleFormat2Model = (() => {
   function documentSettings(doc) {
     if (doc.rules != null) fail("Board rules belong to the project rule book. Re-import this design.");
     const omit = new Set([...SOURCE_DOCUMENT, ...LOCAL, "id", "kind", "name", "items", "order"]);
-    const data = clone(fields(Layers.settingsAsWritten(doc), omit));
+    const raw = fields(Layers.settingsAsWritten(doc), omit);
+    const pours = Array.isArray(raw.pcbDrawing?.pours) ? raw.pcbDrawing.pours : null;
+    if (pours) raw.pcbDrawing = {...raw.pcbDrawing, pours: []};
+    const data = clone(raw);
+    if (pours) data.pcbDrawing.pours = pours;
     if (doc.kind === "schematic") delete data.sheet;
     if (data.pcbDrawing) {
       delete data.pcbDrawing.pourSignatureVersion;
@@ -778,30 +782,71 @@ globalThis.WaffleFormat2Model = (() => {
       claimed.add(id);
       return id;
     }
+    // Fast path for copperRegion (large boards have hundreds of pours totaling many MB):
+    // compare encoded pours directly against saved rows so unchanged pours avoid decode + retainedValue + re-encode,
+    // while changed pours still run retainedValue to preserve top-level and nested x-* / forward-compatible keys.
+    const fastPours = !beforeSettings && !base.retainsSyntax && Array.isArray(nextSettings.pcbDrawing?.pours);
+    let fastPourRows = null;
+    if (fastPours) {
+      const oldPours = [...earlier.values()].filter(r => r.kind === "copperRegion").sort(ordered);
+      const nextPours = nextSettings.pcbDrawing.pours;
+      if (oldPours.every(r => r.order && typeof r.value?.id !== "string") &&
+          nextPours.every(item => item && typeof item.id !== "string")) {
+        fastPourRows = [];
+        const newOrders = nextPours.length > oldPours.length ? initialOrder(nextPours.length) : null;
+        let leftOrder = "";
+        for (let i = 0; i < nextPours.length; i++) {
+          const old = oldPours[i];
+          const encoded = V.encode(nextPours[i]);
+          if (old) {
+            claimed.add(old.id);
+            leftOrder = old.order;
+            if (!sameNativeValue(old.value, encoded)) {
+              const baseline = {kind: old.kind, id: old.id, order: old.order, value: V.encode(V.decode(old.value))};
+              const candidate = {kind: "copperRegion", id: old.id, order: old.order, value: encoded};
+              const retained = retainedValue(old, baseline, candidate);
+              if (!sameNativeValue(old, retained)) fastPourRows.push(retained);
+            }
+          } else {
+            const id = allocate();
+            const order = leftOrder ? (leftOrder = between(leftOrder, null)) : newOrders[i];
+            fastPourRows.push({kind: "copperRegion", id, order, value: encoded});
+          }
+        }
+      }
+    }
+    const defs = fastPourRows ? subdocuments.filter(m => m.kind !== "copperRegion") : subdocuments;
+    const savedEarlier = fastPourRows ? [...earlier.values()].filter(r => r.kind !== "copperRegion") : [...earlier.values()];
+    if (fastPourRows) nextSettings.pcbDrawing = {...nextSettings.pcbDrawing, pours: []};
     const projected = current && projectedRecord(base,current.id);
     const saved = projected ? V.decode(projected.value) : {};
-    restoreMembers(saved, subdocuments, [...earlier.values()].map(row => projectedRecord(base,row.id,row)), {});
+    restoreMembers(saved, defs, savedEarlier.map(row => projectedRecord(base,row.id,row)), {});
     const visible = beforeSettings ?? {...documentDefaults(doc.kind),...saved};
     const values = retainedValue(saved,visible,nextSettings);
-    const prior = priorMembers(base, earlier.values());
-    const rows = memberRecords(values, subdocuments, doc.id, allocate, undefined, undefined, prior);
+    const prior = priorMembers(base, savedEarlier);
+    const rows = memberRecords(values, defs, doc.id, allocate, undefined, undefined, prior);
     retainOrders(rows, earlier);
     for (const [index, row] of rows.entries()) {
       const raw = earlier.get(row.id);
-      if (!raw) continue;
+      if (!raw || sameNativeValue(raw, row)) continue;
       const old = projectedRecord(base, row.id, raw);
       rows[index] = retainedValue(raw, {kind:old.kind,id:old.id,order:old.order,value:V.encode(V.decode(old.value))}, row);
     }
     const value = V.encode(values);
     if (current) {
       const id = current.id;
-      rows.push(retainedValue(current, {kind:"documentSettings",id,value:V.encode(V.decode(projected.value))},
-        {kind:"documentSettings",id,value}));
+      const nextDocSettings = {kind:"documentSettings",id,value};
+      if (!sameNativeValue(current, nextDocSettings)) {
+        rows.push(retainedValue(current, {kind:"documentSettings",id,value:V.encode(V.decode(projected.value))},
+          nextDocSettings));
+      }
     } else if (!emptyShell(value)) {
       // An owner without a settings row stays without one while its settings hold only member lists.
       rows.push({kind:"documentSettings",id:allocate(),value});
     }
-    return {rows:rows.filter(row => !sameNativeValue(base.get(row.id),row)),
+    const changed = rows.filter(row => !sameNativeValue(row.id === current?.id ? current : earlier.get(row.id), row));
+    if (fastPourRows?.length) changed.push(...fastPourRows);
+    return {rows: changed,
       removed: [...earlier.keys()].filter(key => !claimed.has(key))};
   }
   // A cell edit made against a table that is no longer the saved one. The code says so to a reader that
@@ -910,7 +955,7 @@ globalThis.WaffleFormat2Model = (() => {
     if (acceptedBases) {
       const written = new Set(rows.map(row => row.id));
       unverified ??= savedUnverified();
-      for (const [id,basis] of acceptedBases) {
+      for (const [id,basis] of [...acceptedBases].sort((a,b) => F.compare(a[0], b[0]))) {
         if (written.has(id) || removed.has(id) || unverified.has(id)) continue;
         const old = base.get(id);
         if (old?.kind !== "polygon" || base.isOpaque(id) || sameNativeValue(old.copperBasis,basis)) continue;

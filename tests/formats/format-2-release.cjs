@@ -50,6 +50,39 @@ function sameAnswers() {
   const file = F.parse(lf, options);
   F.release(file);
   assert.deepEqual([...file.records(new Set(["netlabel"]))].map(row => row.id), ["c"]);
+
+  // >= 1.2 MB incompressible record must compress/release/parse/edit cleanly without LZ4 buffer overflow.
+  const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+  let seed = 0x12345678;
+  const payload = Array.from({length: 1250000}, () => {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return chars[(seed >>> 26) & 63];
+  }).join("");
+  const bigLine = '{"kind":"copperRegion","id":"big","order":"V","value":{"data":"' + payload + '"}}';
+  const bigWire = '{"kind":"pcb","formatVersion":"2.0","id":"b1"}\n' + bigLine + "\n";
+  const bigParsed = F.parse(utf8.encode(bigWire), {release: true});
+  assert.equal(bigParsed.get("big").value.data, payload);
+  assert.equal(decoder.decode(F.serialize(bigParsed)), bigWire);
+  const bigCreated = F.parse(utf8.encode(bigWire));
+  F.release(bigCreated);
+  assert.equal(bigCreated.get("big").value.data, payload);
+
+  // Fast copperRegion path in metadataEdits preserves top-level x-* and forward-compatible keys on changed pours.
+  const pourDoc = {...Waffle.sheet("pcb", "PourBoard"), id: "pb1", items: [],
+    pcbDrawing: {pours: [{layer: "Top", net: "GND", bounds: [0, 0, 10, 10], count: 1, data: "AAAA"}]}};
+  const baseBoard = M.createDocument(pourDoc);
+  const pourRow = [...baseBoard.records(new Set(["copperRegion"]))][0];
+  const extended = F.applyDelta(baseBoard, {put: [{...pourRow, "x-vendor": {tag: 7}, futureField: "keep-me",
+    value: {...pourRow.value, "x-nested": 42}}]}).file;
+  F.release(extended);
+  const changedPourDoc = {...pourDoc, pcbDrawing: {pours: [{layer: "Top", net: "GND", bounds: [0, 0, 20, 20], count: 1, data: "BBBB"}]}};
+  const edits = M.documentEdits(extended, changedPourDoc, {settings: true});
+  const updated = F.applyDelta(extended, edits).file;
+  const savedPour = updated.get(pourRow.id);
+  assert.equal(savedPour.value.data, "BBBB");
+  assert.deepEqual(savedPour["x-vendor"], {tag: 7});
+  assert.equal(savedPour.futureField, "keep-me");
+  assert.equal(savedPour.value["x-nested"], 42);
 }
 
 // What the worker keeps for a board of many short tracks, one of them on a net with a character beyond Latin-1.
