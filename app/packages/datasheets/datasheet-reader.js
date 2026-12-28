@@ -899,13 +899,11 @@ globalThis.WaffleDatasheetReader = (() => {
     let closed = false;
     // Save PNG…, Copy text and Extract pins… wait in the More menu until the snip is drawn.
     let extra = null;
-    const more = K.iconButton("more", "More snip actions", {size: "sm"});
-    more.setAttribute("aria-haspopup", "menu");
-    more.onclick = () => void G.WaffleLazy.need("WaffleContextMenu").then(M => !closed && M.dropdown(more, [
+    const more = G.WaffleNavCommon.actionMenu(K.iconButton("more", "More snip actions", {size: "sm"}), () => [
       {label: "Save PNG…", enabled: !!extra, run: () => extra.save()},
       {label: "Copy text", enabled: !!extra, run: () => extra.copyText()},
       {label: "Extract pins…", enabled: !!extra, run: () => extra.extractPins()}
-    ]));
+    ]);
     const copy = K.button("Copy PNG", {disabled: true});
     const place = K.button("Place on sheet", {variant: "primary", disabled: true});
     // The ×, Escape and a press outside the reader's pages close the popover.

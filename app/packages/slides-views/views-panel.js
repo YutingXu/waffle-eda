@@ -377,12 +377,8 @@ globalThis.WaffleViewsPanel = (() => {
     const frames = frameChoices(), saved = enabled("savedViews") ? host.project().savedViews || [] : [];
     const actions = [];
     if (frames.length) actions.push(K.button("Add current frame", {run: () => void addSlide({name: frames[0].name, source: {kind: "frame", documentId: frames[0].documentId, frameId: frames[0].frameId}})}));
-    if (saved.length) {
-      const b = K.button("Add saved view…", {variant: frames.length ? "quiet" : "secondary"});
-      b.setAttribute("aria-haspopup", "menu");
-      b.onclick = () => void G.WaffleLazy.need("WaffleContextMenu").then(M => M.dropdown(b, menu(addEntries(spec => void addSlide(spec)).slice(-1)[0].items)));
-      actions.push(b);
-    }
+    if (saved.length) actions.push(K.menuButton("Add saved view", () => menu(addEntries(spec => void addSlide(spec)).slice(-1)[0].items),
+      {variant: frames.length ? "quiet" : "secondary", size: "md"}));
     const text = frames.length || saved.length
       ? (enabled("savedViews") ? "Each slide shows a schematic frame or a saved view. Present them in order or export them as PDF or PowerPoint."
         : "Each slide shows a schematic frame. Present them in order or export them as PDF or PowerPoint.")
@@ -435,9 +431,7 @@ globalThis.WaffleViewsPanel = (() => {
     const d = docOf(s.documentId);
     const frame = s.source.kind === "frame" ? d?.items?.find(i => i.id === s.source.frameId) : null;
     const sourceTitle = s.source.kind === "frame" ? "Frame" + (frame ? " · " + (frame.title || frame.name || frame.text || "untitled") : "") : "Saved view" + (view ? " · " + view.name : "");
-    const change = K.button("Change…", {variant: "quiet", size: "sm"});
-    change.setAttribute("aria-haspopup", "menu");
-    change.onclick = () => void G.WaffleLazy.need("WaffleContextMenu").then(M => M.dropdown(change, menu(addEntries(spec => void updateSlide(s.id, {source: spec.source})))));
+    const change = K.menuButton("Change", () => menu(addEntries(spec => void updateSlide(s.id, {source: spec.source}))));
     const problem = s.status !== "ready" && s.status !== "loading-document";
     const source = K.row({title: sourceTitle, detail: d?.name || (problem ? statusText(s) : ""), icon: KIND_ICON[d?.kind] || "dview",
       state: problem ? "broken" : s.status === "loading-document" ? "pending" : undefined, role: null, actions: [change], reveal: false});
