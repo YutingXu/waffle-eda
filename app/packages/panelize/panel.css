@@ -35,7 +35,7 @@
 .panel-inline {display:inline-flex;align-items:center;gap:var(--s-6);min-height:var(--ctl-h);font-size:var(--fs-12);color:var(--ink)}
 
 /* Panel check */
-.panel-drc {margin:0;padding:0;list-style:none;font-size:var(--fs-12);line-height:var(--lh);display:flex;flex-direction:column;gap:var(--s-4)}
+.panel-drc {margin-block-end:0;padding:0;list-style:none;font-size:var(--fs-12);line-height:var(--lh);display:flex;flex-direction:column;gap:var(--s-4)}
 .panel-drc li {padding:var(--s-4) var(--s-8);border-left:3px solid var(--line);color:var(--ink)}
 .panel-drc li[data-level="error"] {border-left-color:var(--err-mark)}
 .panel-drc li[data-level="warning"] {border-left-color:var(--warn-mark)}

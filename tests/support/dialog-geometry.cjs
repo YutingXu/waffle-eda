@@ -618,6 +618,31 @@ async function sectionHeads(scope) {
   return scope.evaluate(measureSectionHeads, {...textReaderSource(), tolerance:SECTION_HEAD_TOLERANCE});
 }
 
+// A window's parts (docs/ui-library.md, Body rhythm): a section stands 12 px from what comes before and after it, a box
+// (a list, a table, a picture, a text box, a group a feature builds) 8 px from what is next to it, or more. Rows follow
+// one another as one group, and a sentence brings its own margins, so the space between those is not judged here.
+function measureParts(root) {
+  const visible = node => node.getClientRects().length && getComputedStyle(node).visibility === "visible" && node.getBoundingClientRect().height > 0 &&
+    !/absolute|fixed/.test(getComputedStyle(node).position);
+  const row = ".ui-prop-row,.ui-field-row,.ui-settings-row,.ui-checkbox-row,.ui-radio-row,label", words = "p,small,hr,.ui-prop-help,.ui-prop-error,.ui-section-note",
+    head = ".ui-section-head,.ui-section-title,summary,h2,h3", other = "button,a,span,.ui-section-foot,.ui-dialog-actions,.ui-dialog-head";
+  const result = [], bodies = [...root.querySelectorAll(".ui-split-dialog > .ui-dialog-body")], plain = root.matches(".shell-dialog:not(.ui-split-dialog)") ? [root] : [];
+  for (const [list, sections] of [[[...plain, ...bodies], false], [[...root.querySelectorAll(".ui-section")], true]]) for (const box of list) {
+    if (getComputedStyle(box).display !== "block" && sections) continue;   // a feature's own grid of parts
+    const parts = [...box.children].filter(visible);
+    parts.slice(1).forEach((part, i) => {
+      const before = parts[i], gap = part.getBoundingClientRect().top - before.getBoundingClientRect().bottom;
+      if (gap < -1 || [part, before].some(n => n.matches(head) || n.matches(other))) return;
+      const section = [part, before].some(n => n.matches(".ui-section"));
+      if (!section && (part.matches(words) || before.matches(words) || part.matches(row) && before.matches(row))) return;
+      const name = n => n.tagName.toLowerCase() + [...n.classList].map(c => "." + c).join("");
+      result.push({kind:"parts too close", label:name(before) + " | " + name(part), actual:Math.max(0, (section ? 12 : 8) - gap), expected:0});
+    });
+  }
+  return result;
+}
+const partGaps = scope => scope.evaluate(measureParts);
+
 // Tables (docs/ui-library.md#table, 2026-12-19). The header and a text row are 28 px, a row that holds a field 36 px,
 // a table of title-over-detail rows 36 px, each a whole pixel; a row that holds something taller than a field (an empty
 // state, stacked fields) is only a whole pixel. No cell wraps. Each text cell's capitals are centred on its row, within
@@ -946,5 +971,5 @@ async function shiftsByPixel(locator, axis, measure, label) {
 module.exports = {FIELD, near, fields, fieldResults, measureFieldText, fieldTextResults, assertFieldTextPerturbations,
   assertStackedCaptionPerturbation, FIELD_TEXT_CONTROL,
   preferenceGeometry, keyListGeometry, dialogSections, viewportGeometry, assertLauncher, failures, changesByPixel, shiftsByPixel,
-  sectionHeads, tableGeometry, fieldClipResults, cutText, allowedCut, staleCuts,
+  sectionHeads, partGaps, tableGeometry, fieldClipResults, cutText, allowedCut, staleCuts,
   fitMinimum, inMinimumWindow, resizeWindow};

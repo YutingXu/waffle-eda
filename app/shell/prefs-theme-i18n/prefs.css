@@ -90,7 +90,7 @@
 .prf-stepper {--ui-stepper-width:var(--prf-stepper-width)}
 .prf-stepper[data-wide] {--prf-stepper-width:max(188px,calc(188px * var(--fs-scale)))}
 .prf-step-value .prf-unit {line-height:var(--prf-help-line)}
-.prf-note {color:var(--muted);margin:0}
+.prf-note {color:var(--muted)}
 .prf-inline-actions {display:flex;gap:8px;flex-wrap:wrap}
 .prf-page-body > .prf-appearance + .prf-inline-actions {margin-block-start:var(--s-24)}
 .prf-page-body > .prf-inline-actions + .prf-inline-actions {margin-block-start:var(--s-8)}

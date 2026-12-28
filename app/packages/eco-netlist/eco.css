@@ -27,6 +27,8 @@
 
 /* Component matches: a collapsible section band (K.section), its table under the head */
 .eco-matches {padding:var(--s-8) var(--s-16) 0;border-bottom:1px solid var(--line);font-size:var(--fs-12);flex:0 0 auto}
+/* These parts are bands from edge to edge: they touch. */
+.eco-matches,.eco-body {margin-block-start:0}
 .eco-matches[hidden] {display:none}
 .eco-matches > div {max-height:26vh;overflow:auto;background:var(--field)}
 .eco-matches select {max-width:200px}

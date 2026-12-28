@@ -399,7 +399,7 @@ globalThis.WaffleSwap = (() => {
       const list=variants(doc,defs,part.id);
       if(list.length<2){ctx.info("No compatible footprints for "+part.ref+".");return false;}
       return pick("Choose footprint · "+part.ref,list.map(v=>({id:v.id,label:v.footprint,detail:v.family?(v.synthetic?"new size":v.name):"same pads · "+v.name,current:v.current})),
-        id=>commit(planVariant(ctx.doc(),ctx.defs(),part.id,id,{project:ctx.project(),ids:same})),{verb:"Use footprint"});
+        id=>commit(planVariant(ctx.doc(),ctx.defs(),part.id,id,{project:ctx.project(),ids:same})),{verb:"Use footprint",things:"footprints"});
     }
     if(action==="swap-library"){
       const also=targets(doc,defs,part,{ids:same}).items.length-1;
@@ -409,7 +409,7 @@ globalThis.WaffleSwap = (() => {
         async id=>{
           await WaffleLazy.forPart(project,doc.kind,defs.get(id));
           if(ctx.project()===project&&ctx.doc()===doc)commit(planLibrary(doc,ctx.defs(),part.id,id,{project,ids:same}));
-        },{verb:"Replace",icon:"chip"});
+        },{verb:"Replace",icon:"chip",things:"components"});
     }
     return false;
   }
@@ -417,12 +417,12 @@ globalThis.WaffleSwap = (() => {
   // verb, a double-click or Enter on the row chooses it (on main a row's Enter chose it); Enter in the filter takes the
   // first match.
   /** @param {string} title @param {{id:string,label:string,detail?:string,current?:boolean}[]} items @param {(id:string)=>any} choose
-   *  @param {{verb:string,icon?:string}} options */
-  async function pick(title,items,choose,{verb,icon}){
+   *  @param {{verb:string,icon?:string,things:string}} options */
+  async function pick(title,items,choose,{verb,icon,things}){
     const K=globalThis.WaffleUIKit||await WaffleLazy.need("WaffleUIKit");
     let chosen=items.find(it=>!it.current)||null;
     const use={label:verb,role:"primary",disabled:!chosen,run:()=>{choose(chosen.id);}};
-    const search=K.search({placeholder:"Filter",label:"Filter"});
+    const search=K.search({placeholder:"Filter "+things,label:"Filter "+things});
     const list=K.list([],{label:title,fixed:true,search:search.input,onSelect:row=>{chosen=items[Number(row.dataset.key)];use.button.disabled=false;}});
     function render(){
       const q=search.input.value.trim().toLowerCase();
