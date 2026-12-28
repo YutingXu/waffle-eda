@@ -403,6 +403,22 @@ globalThis.WaffleFolderProjectUI = (() => {
     } finally { timing?.end(outcome); }
 
     function publish(editor) {
+      let draftWarningShown = false;
+      function showDraftWarning(text) {
+        if (!globalThis.document?.body) return;
+        draftWarningShown = true;
+        const show = U => {
+          if (ctx.session() === session && draftWarningShown && session.draftMetrics?.()?.error === text)
+            U.warning(globalThis.WaffleAutosave, ctx.host(), text, session);
+        };
+        if (globalThis.WaffleRecover) show(globalThis.WaffleRecover);
+        else WaffleLazy.need("WaffleRecover").then(show, error => { if (ctx.session() === session) ctx.info(label(error)); });
+      }
+      function hideDraftWarning() {
+        if (!draftWarningShown) return;
+        draftWarningShown = false;
+        globalThis.WaffleRecover?.hideWarning?.(session);
+      }
       off = U.onAuthored((records, dir, project, action, restored) => {
         for (const seen of session.restoredDrafts || []) seen(records,dir);
         if (ctx.session() !== session || project !== session.project || ctx.derived()) return;
@@ -425,6 +441,10 @@ globalThis.WaffleFolderProjectUI = (() => {
         // The project's fields read from disk may name another working revision: the status chip follows.
         if (event === "loaded" && detail.kind === "project") globalThis.WaffleRevisionsUI?.sync?.(true);
         if (event === "diagnostic") ctx.info(detail.message);
+        if (event === "draft-error") {
+          if (detail.message) showDraftWarning(detail.message);
+          else hideDraftWarning();
+        }
         // Another window's open draft followed here: what happened and where this window's work went.
         if (event === "revision-switched") { globalThis.WaffleRevisionsUI?.sync?.(true); ctx.info(detail.message); }
         // A follow keeps what was typed into a field and not committed yet: the field commits it first.
@@ -468,7 +488,7 @@ globalThis.WaffleFolderProjectUI = (() => {
         checkRecovery();
       };
       // (Closing the project can end a drag: that edit is recorded, for the draft, before the session stops listening.)
-      ctx.adopt(session, () => { journal?.settleLater(); off(); subscribed(); return session.close().catch(() => {}); }, {fromSave, nativeHost:H === globalThis.WaffleHost});
+      ctx.adopt(session, () => { hideDraftWarning(); journal?.settleLater(); off(); subscribed(); return session.close().catch(() => {}); }, {fromSave, nativeHost:H === globalThis.WaffleHost});
       journal = globalThis.WaffleJournal.currentInstance();
       if (session.dirty) ctx.dirty(true);
       fileSession = editor.fileSession();
