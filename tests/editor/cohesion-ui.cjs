@@ -80,6 +80,14 @@ async function run() {
     }
   });
 
+  // A name that cannot be empty: the field shows it again, and the object keeps it.
+  const keepsName = (id, key) => {
+    const field = ["Text", "Net", "Name", "Designator"].map(label).find(Boolean), was = sheet().items.find(i => i.id === id)[key];
+    assert.equal(field.value, was, id + ": shown");
+    change(field, " ");
+    assert.equal(field.value, was, id + ": shown after an empty entry"); assert.equal(sheet().items.find(i => i.id === id)[key], was, id + ": kept");
+  };
+
   await test("one object and several of its kind show the shared properties in one order, by one name, with one control", async () => {
     // Each row: its name, its control and the words of its choices, by value.
     const rows = () => [...inspector().querySelectorAll(".ui-prop-row")].map(row => {
@@ -92,8 +100,10 @@ async function run() {
       await until(() => label("Locked"), kind + ": one");
       const one = rows(), said = [...inspector().querySelectorAll(".ui-prop-row :is(input,select,textarea)")].map(input => input.getAttribute("aria-label"));
       assert.deepEqual(said.filter((name, k) => said.indexOf(name) !== k), [], kind + ": no property twice");
+      if (["netlabel", "label", "power", "port", "offsheet"].includes(kind)) keepsName(ids[0], "text"); else if (kind === "sheetsymbol") keepsName(ids[0], "name");
       H.select(ids); H.flushChrome();
       await until(() => label("Locked") && /· 2/.test(inspector().textContent), kind + ": two");
+      // Locked ends the object's own rows. For one via the Via Stack section, with Diameter and Drill, follows it.
       const both = rows(), names = both.map(r => r.name).filter(name => name !== "Locked" && one.some(r => r.name === name));
       assert.ok(names.length > 1, kind + ": shared rows"); assert.equal(both.at(-1).name, "Locked", kind + ": Locked ends the list");
       for (const name of names) {
