@@ -9,8 +9,8 @@ const path = require("node:path");
 const {pathToFileURL} = require("node:url");
 const editor = pathToFileURL(path.join(__dirname, "../../app/index.html")).href;
 
-async function open(browser) {
-  const context = await browser.newContext({viewport: {width: 1400, height: 900}});
+async function open(browser, options) {
+  const context = await browser.newContext({viewport: {width: 1400, height: 900}, ...options});
   const page = await context.newPage(), errors = [];
   page.on("pageerror", error => errors.push(error.message));
   page.setDefaultTimeout(8000);
@@ -81,6 +81,26 @@ function revealed(s, label) {
   assert.ok(s.inView, label + ": the selected row is scrolled into view");
   assert.ok(s.focused, label + ": the keyboard focus is on the selected row");
   assert.notEqual(s.selectionFill, s.restFill, label + ": the row has the panel's selection style ");
+}
+
+// In the table at the bottom of the window every Fix button is whole and takes a press on all of its height, and the
+// rows are as tall as the pointer needs.
+async function fixesInTable(page, least, label) {
+  await page.evaluate(async () => {
+    await WaffleLazy.need("WaffleDRCFixesUI");
+    WaffleMessages.open(WaffleNavHost.messageContext(), {view: "problems", domain: null, fab: false, waived: false});
+    WaffleDock.moveTo("messages", {area: "bottom", mode: "end"});
+  });
+  await page.waitForFunction(() => document.querySelector("#dock-bottom .msg-panel:not(.msg-list) .drc-fix-row") && !globalThis.WaffleMotion?.active());
+  const rows = await page.evaluate(() => [...document.querySelectorAll(".msg-panel tr[data-no]")].map(tr => {
+    const b = tr.querySelector(".drc-fix-row"), row = tr.getBoundingClientRect().height;
+    if (!b) return {row, whole: true};
+    b.scrollIntoView({block: "nearest"});
+    const r = b.getBoundingClientRect(), at = y => document.elementFromPoint(r.x + r.width / 2, y) === b;
+    return {row, fix: r.height, whole: at(r.top + .5) && at(r.top + r.height / 2) && at(r.bottom - .5)};
+  }));
+  assert.ok(rows.some(r => r.fix), label + ": the table has a Fix button");
+  assert.deepEqual(rows.filter(r => !r.whole || r.row < least), [], label + ": no Fix button is cut by its row, and no row is lower than " + least + " px");
 }
 
 module.exports = async function showInMessages(browser) {
@@ -159,6 +179,7 @@ module.exports = async function showInMessages(browser) {
     assert.deepEqual(fixes.filter(r => r.button !== r.fixable), [], "a Problems row has a Fix button exactly when its own violation has a fix");
     assert.equal(new Set(fixes.map(r => r.start)).size, 1, "every message starts on one edge, with a Fix button or without");
     assert.deepEqual(fixes.map(r => r.text).filter(t => /\d(?:mm|mil|ps|V|A|Ω|layers)\b/.test(t)), [], "a space stands between a value and its unit");
+    await fixesInTable(page, 20, "mouse");
     const printed = await page.evaluate(async () => {
       const lazy = WaffleLazy, printer = globalThis.WafflePrintReport, ctx = WaffleNavHost.messageContext();
       let resume, title;
@@ -176,5 +197,10 @@ module.exports = async function showInMessages(browser) {
     assert.equal(printed, "First check", "a delayed print keeps the title of the requested messages");
     assert.deepEqual(errors, []);
   } finally { await context.close(); }
+  const touch = await open(browser, {hasTouch: true});
+  try {
+    await fixesInTable(touch.page, 36, "touch");
+    assert.deepEqual(touch.errors, []);
+  } finally { await touch.context.close(); }
   console.log("PASS Show in Messages: hover card, context menu and reveal() select, scroll to, focus and unhide the exact message on its tab");
 };
