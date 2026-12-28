@@ -397,7 +397,7 @@
   "packages/pcb-pours/pour-manager-ui.js|dependency": 4,
   "packages/pcb-pours/pour-manager.js|catch": 1,
   "packages/pcb-routing/bus-route.js|.catch": 2,
-  "packages/pcb-routing/bus-route.js|catch": 18,
+  "packages/pcb-routing/bus-route.js|catch": 17,
   "packages/pcb-routing/diffpair.js|catch": 2,
   "packages/pcb-routing/drag-reroute.js|.catch": 1,
   "packages/pcb-routing/drag-reroute.js|catch": 15,

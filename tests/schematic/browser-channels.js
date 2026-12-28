@@ -53,26 +53,31 @@ async function browserChannels(browser) {
     const origCount = await page.evaluate(() => WaffleNavHost.doc().items.filter(i => i.kind === "part").length);
     assert.ok(origCount >= 3, "example schematic has parts");
 
-    // 1. Trigger with empty selection -> enters Region Picker mode
-    await page.evaluate(() => {
+    // 1. Trigger with empty selection -> enters Region Picker mode; verify touch drag on empty canvas works without panning
+    await page.evaluate(async () => {
+      await WaffleLazy.need("WaffleCanvasInput");
       WaffleNavHost.select([]);
       WaffleNavHost.act("sch-repeat-channels");
     });
     await page.waitForFunction(() => !!globalThis.WaffleSchChannels?.active?.());
 
-    // Drag across the entire schematic bounds on the canvas
+    // Drag across the entire schematic bounds on the canvas using a real CDP touch drag starting on empty space
     const dragCoords = await page.evaluate(() => {
       const H = WaffleNavHost, d = H.doc(), b = Waffle.docBounds(d, H.defs());
       const r = H.canvas().getBoundingClientRect();
       const s0 = H.view().worldToScreen([b[0] - 8, b[1] - 8]);
       const s1 = H.view().worldToScreen([b[2] + 8, b[3] + 8]);
-      return {x0: r.left + s0[0], y0: r.top + s0[1], x1: r.left + s1[0], y1: r.top + s1[1]};
+      return {x0: r.left + s0[0], y0: r.top + s0[1], x1: r.left + s1[0], y1: r.top + s1[1], cam: H.view().camera()};
     });
-    await page.mouse.move(dragCoords.x0, dragCoords.y0);
-    await page.mouse.down();
-    await page.mouse.move((dragCoords.x0 + dragCoords.x1) / 2, (dragCoords.y0 + dragCoords.y1) / 2);
-    await page.mouse.move(dragCoords.x1, dragCoords.y1);
-    await page.mouse.up();
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.dispatchTouchEvent", {type: "touchStart", touchPoints: [{id: 1, x: dragCoords.x0, y: dragCoords.y0}]});
+    for (let k = 1; k <= 6; k++) {
+      await cdp.send("Input.dispatchTouchEvent", {type: "touchMove", touchPoints: [{id: 1, x: dragCoords.x0 + (dragCoords.x1 - dragCoords.x0) * k / 6, y: dragCoords.y0 + (dragCoords.y1 - dragCoords.y0) * k / 6}]});
+    }
+    // Check camera before touchEnd, since opening the repeater card intentionally runs fitBeside() on the preview bounds.
+    const camDuringTouch = await page.evaluate(() => WaffleNavHost.view().camera());
+    assert.ok(Math.abs(camDuringTouch.cx - dragCoords.cam.cx) < 1e-6 && Math.abs(camDuringTouch.cy - dragCoords.cam.cy) < 1e-6, "touch drag in Region Picker did not pan the canvas");
+    await cdp.send("Input.dispatchTouchEvent", {type: "touchEnd", touchPoints: []});
 
     // Floating .ui-popover card opens
     const card = page.locator(".sch-channels-card");

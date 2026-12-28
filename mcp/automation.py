@@ -1220,7 +1220,7 @@ class Automation:
              [needs("rect", "points", "contour", "cutouts", "corners")], "edit")
         tool("update_pcb", "Engineering change order (Update PCB Document): add footprints for new schematic parts beside the board edge (grouped by sheet), "
              "change designators, comments, footprints and parameters, add, rename and remove nets, update pad nets, and create net classes and differential pairs "
-             "from directives. Removing footprints without schematic parts is opt-in (remove_extras) and never touches locked ones. "
+             "from directives. Removing footprints without schematic parts is opt-in (remove_extras) and removing rooms whose channel is gone is opt-in (remove_rooms); neither touches locked ones. "
              "direction schematic back-annotates designators, comments and footprints from the board. dry_run validates on a copy and changes nothing."
              " Nets are removed or renamed only when every pad on them was compared. Ambiguous component identities hold the entire ECO. "
              "dry_run returns component_review. Choose its source and target plus their stamps in match_decisions, "
@@ -1232,7 +1232,7 @@ class Automation:
                                           "uniqueItems": True, "description": "Schematic sheet ID or name, or a list of them, each with the sheets below it, or * for "
                                                                               "no stored scope (every sheet no other board's stored scope claims). Default: the board's stored scope, else *. "
                                                                               "The result's scope is * or the sheet IDs compared; stored_scope is what the board keeps after the call."},
-                  direction={"enum": ["pcb", "schematic"]}, dry_run=BOOL, remove_extras=BOOL, rooms=BOOL, only=ECO_FILTER, exclude=ECO_FILTER,
+                  direction={"enum": ["pcb", "schematic"]}, dry_run=BOOL, remove_extras=BOOL, remove_rooms=BOOL, rooms=BOOL, only=ECO_FILTER, exclude=ECO_FILTER,
                   match_decisions={"type": "array", "maxItems": 2000, "items": {"type": "object", "additionalProperties": False,
                       "properties": {"source": {"type": "string"}, "target": {"type": ["string", "null"]},
                                      "stamp": {"type": "string"}, "targetStamp": {"type": "string"},
