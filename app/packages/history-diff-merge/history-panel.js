@@ -271,21 +271,21 @@ globalThis.WaffleHistoryPanel = (() => {
     if (!nav) return false;
     panel = el("section", "panel ui-dock-panel"); panel.dataset.dock = "history"; panel.hidden = true; panel.setAttribute("aria-labelledby", "hist-heading");
     const head = el("header", "pane-heading"), h2 = el("h2", null, "History"); h2.id = "hist-heading";
-    const tabs = el("div", "hist-tabs ui-tabs"); tabs.setAttribute("role", "tablist"); tabs.setAttribute("aria-label", "History sources");
-    const mk = (id, text) => { const b = btn(text, "hist-tab ui-tab", () => setTab(id)); b.setAttribute("role", "tab"); b.dataset.tab = id; return b; };
+    const tabs = el("div", "ui-tabs"); tabs.dataset.strip = ""; tabs.setAttribute("role", "tablist"); tabs.setAttribute("aria-label", "History sources");
+    const mk = (id, text) => { const b = btn(text, "ui-tab", () => setTab(id)); b.setAttribute("role", "tab"); b.dataset.tab = id; return b; };
     tabs.append(mk("undo", "Undo"), mk("timeline", "Timeline"), mk("git", "Git"));
     const close = btn("×", "ui-close ui-dock-close", () => toggle(false), "Close History"); close.setAttribute("aria-label", "Close History");
-    head.append(h2, tabs, close);
+    head.append(h2, close);
     const list = el("div", "ui-dock-list pane-scroll"); list.setAttribute("aria-label", "Undo steps"); list.tabIndex = 0;
-    const branches = el("details", "hist-branches"); branches.append(el("summary", null, "Alternate branches"));
-    const branchList = el("div", "hist-branch-list"); branches.append(branchList);branches.ontoggle=paintBranches;
+    const branchList = el("div", "hist-branch-list"), branchCount = kit().count(0);
+    const branches = kit().section("Alternate branches", {collapsible: true, open: false, count: branchCount}, branchList); branches.classList.add("hist-branches"); branches.ontoggle = paintBranches;
     const times = el("div", "ui-dock-list hist-timeline pane-scroll"); times.setAttribute("aria-label", "Local history"); times.hidden = true;
     const foot = el("p", "ui-dock-foot");
     // Git tab: the commits that changed this file (file-history.js).
     const gitBox = el("div", "ui-dock-list hist-git pane-scroll"); gitBox.setAttribute("aria-label", "Git file history"); gitBox.hidden = true;
-    panel.append(head, list, branches, times, gitBox, foot);
+    panel.append(head, tabs, list, branches, times, gitBox, foot);
     nav.append(panel);
-    ui = {list, branches, branchList, times, gitBox, foot, tabs};
+    ui = {list, branches, branchList, branchCount, times, gitBox, foot, tabs};
     list.addEventListener("pointerleave", () => preview(null));
     const spec = {id: "history", title: "History", element: panel, area: "right", action: "history-panel"};
     if (G.WaffleDock?.register) G.WaffleDock.register(spec); else (G.WaffleDockPending ||= []).push(spec);
@@ -341,24 +341,28 @@ globalThis.WaffleHistoryPanel = (() => {
     ui.foot.textContent = G.WaffleCollabLive?.active() ? "Undo and redo apply to your edits in this session."
       : plural(s.list.length-1,"step")+" · "+mb(st.history)+" of "+mb(st.budget)+(st.branches?" · "+plural(st.branches,"branch"):"");
   }
+  // A branch or a snapshot: a library row with its buttons on a line of their own, so a narrow dock keeps the name.
+  function timeRow(tone, title, detail, actions) {
+    const r = kit().row({title, detail, lead: kit().dot(tone), actions, reveal: false, role: null});
+    r.classList.add("hist-time");
+    return r;
+  }
   function paintBranches() {
     const list = U().branches();
     ui.branches.hidden = tab !== "undo" || !list.length;
-    ui.branches.querySelector("summary").textContent = "Alternate branches (" + list.length + ")";
+    ui.branchCount.textContent = String(list.length);
     if(!ui.branches.open || ui.branches.hidden)return;
     const key=[!!visual,!!G.WaffleCollabLive?.active(),...list.map(b=>b.id)].join("|");
     if(ui.branchList.dataset.version===key)return;
     ui.branchList.dataset.version=key;
     kit().keepFocus(ui.branchList, () => ui.branchList.replaceChildren(...list.slice().reverse().map(b => {
       const tip = b.trees.at(-1), info = label(b.trees.at(-2) || b.fork, tip);
-      const r = el("div", "hist-row hist-branch"); r.dataset.key = b.id; r.title = info.label + " · " + plural(b.trees.length, "step");
-      const text = el("span", "ui-dock-text");
-      text.append(el("span", "hist-label", info.label), el("span", "hist-meta", plural(b.trees.length, "step") + " · " + ago(b.time)));
-      r.append(el("span", "hist-dot"), text,
+      const r = timeRow("warning", info.label, plural(b.trees.length, "step") + " · " + ago(b.time), [
         ...(visual ? [btn("Preview", "hist-btn", () => visual.selectBranch(tip,info.label))] : []),
         btn("Compare", "hist-btn", () => compareTree(tip, info.label), "Compare the branch's last state with the current design"),
         ...(G.WaffleCollabLive?.active() ? [btn("Open privately…", "hist-btn", () => openPrivately(tip, info.label))]
-          : [btn("Switch", "hist-btn", () => host.historyGo(0, tip), "Make the branch current")]));
+          : [btn("Switch", "hist-btn", () => host.historyGo(0, tip), "Make the branch current")])]);
+      r.classList.add("hist-branch"); r.dataset.key = b.id; r.title = info.label + " · " + plural(b.trees.length, "step");
       return r;
     })));
   }
@@ -517,17 +521,14 @@ globalThis.WaffleHistoryPanel = (() => {
     timeline = entries;
     const nodes = entries.map(e => {
       if (e.error) return el("p", "hist-note", e.error);
-      const r = el("div", "hist-row hist-time" + (e.git ? " is-git" : e.saved ? " is-saved" : ""));
-      r.dataset.key = e.id || e.rev;
-      const text = el("span", "ui-dock-text");
-      text.append(el("span", "hist-label", e.title), el("span", "hist-meta", (e.ts ? ago(e.ts) : "") + (e.meta ? " · " + e.meta.replace(/^[^·]*· /, "") : "")));
       const run = (fn, what) => async () => { try { if (!current()) throw Error("The project changed. Reopen Timeline."); await fn(); } catch (err) { say(what + ": " + err.message); } };
-      r.append(el("span", "hist-dot"), text,
-        btn("Compare", "hist-btn", run(async () => compare(await entryProject(e, current), (e.git ? e.rev.slice(0, 7) + " · " : "") + e.title + " · " + ago(e.ts), current), "Compare"), "Compare with current (Review Changes)"),
-        btn("Restore copy", "hist-btn", run(() => restoreCopy(e, sameProject), "Restore"), session ? "Leave the session and open a private copy of this version" : "Open this version as a private copy"));
+      const actions = [btn("Compare", "hist-btn", run(async () => compare(await entryProject(e, current), (e.git ? e.rev.slice(0, 7) + " · " : "") + e.title + " · " + ago(e.ts), current), "Compare"), "Compare with current (Review Changes)"),
+        btn("Restore copy", "hist-btn", run(() => restoreCopy(e, sameProject), "Restore"), session ? "Leave the session and open a private copy of this version" : "Open this version as a private copy")];
       if (session?.mode === "start" && (e.git || ownSnapshot(e.snapshot))) {
-        r.append(btn("Review restore…", "hist-btn", run(() => reviewRestore(e), "Restore"), "Compare this version before restoring it for everyone"));
+        actions.push(btn("Review restore…", "hist-btn", run(() => reviewRestore(e), "Restore"), "Compare this version before restoring it for everyone"));
       }
+      const r = timeRow(e.git ? "info" : e.saved ? "success" : null, e.title, (e.ts ? ago(e.ts) : "") + (e.meta ? " · " + e.meta.replace(/^[^·]*· /, "") : ""), actions);
+      r.dataset.key = e.id || e.rev;
       return r;
     });
     if (!entries.length) nodes.push(el("p", "empty-state ui-dock-empty", "No snapshots yet. Autosave keeps one about every minute while you edit."));

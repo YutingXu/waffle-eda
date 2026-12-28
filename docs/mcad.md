@@ -26,7 +26,7 @@ Everything lives in **File › Import**, **File › Export** and the **MCAD pane
    - A proposal says "Changed here since the import" when you edited its object after importing the file, and "Changed here since the last export" when you had edited it before the import and MCAD has not been sent that edit. Accepting it still applies the file's state over your edit.
    - Hovering a proposal previews it on the canvas. Clicking it zooms there.
    - **Review…** opens the visual diff of the board with every pending proposal applied.
-   - **Accept All** and **Reject All** apply or reject everything in one undo step.
+   - **Accept all** and **Reject all** apply or reject everything in one undo step.
 4. **File › Export › IDX response…** sends the answer back: each change marked accepted or rejected, with the reason you typed.
 5. Later Waffle edits go out with **File › Export › IDX changes…**. This exports only what changed since the baseline or the last change set (added, changed and deleted objects, each a new version of its IDX item).
 

@@ -409,7 +409,7 @@ def home_made_listboxes(text, *, static_html=False):
             continue
         at = text.count("\n", 0, m.start())
         near = "\n".join(lines[max(0, at - 3):at + 1])
-        if not any(re.search(r"(?<![\w-])" + box + r"(?![\w-])", near) and re.search(r"(?<![\w-])" + row + r"(?![\w-])", text)
+        if not any(re.search(r"(?<![\w-])" + box + r"(?![\w-])", near) and re.search(r"(?<![\w-])" + row + r"(?![\w-])|\bK(?:\(\))?\.row\(", text)
                    for box, row in LIBRARY_LIST):
             yield m.start()
 
@@ -419,6 +419,8 @@ def self_test():
     cases = [
         ('const l = el("div", null, "ui-list sets", {role: "listbox"});\nrow = el("div", null, "ui-row", {role: "option"});', 0),
         ('const o = el("div", "ui-select-list hints");\no.dataset.completion = "";\no.id = "x";\no.setAttribute("role", "listbox");\nb.className = "ui-select-option";', 0),
+        ('list.classList.add("ui-list"); list.setAttribute("role", "listbox");\nconst r = K().row({title});', 0),
+        ('const l = el("div", null, "my-list"); l.setAttribute("role", "listbox");\nconst r = K.row({title});', 1),
         ('const l = el("div", null, "my-list"); l.setAttribute("role", "listbox");\nrow.className = "my-item";', 1),
         ('const l = el("div", null, "ui-list");\n\n\n\n\nl.setAttribute("role", "listbox");\nrow.className = "ui-row";', 1),
         ('const l = el("div", null, "ui-list"); l.setAttribute("role", "listbox");\nrow.className = "my-item";', 1),

@@ -16,7 +16,8 @@
 .msg-filters {display:flex;gap:1px;margin-left:6px}
 /* The severity counters are library chips (a status dot, or Fatal's octagon, and the count), 4 px apart. */
 .msg-filters:has(> .ui-chip) {gap:var(--s-4)}
-.msg-filter {display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 6px;border-radius:var(--r-sm);color:var(--muted);font:var(--fs-11) var(--font-ui);font-variant-numeric:tabular-nums}
+/* The view tabs: the standard strip, on the header's own band and hairline. */
+.msg-head > .msg-tabs {padding-inline:0;box-shadow:none}
 .msg-counter[aria-pressed=false] .msg-icon {opacity:.35}
 .msg-search {flex:none;width:150px;min-width:80px}
 .msg-extra {display:flex;align-items:center;gap:6px}
@@ -124,6 +125,7 @@
 .msg-compact .msg-head > * {margin-block:calc((var(--chrome-tab-height) - var(--ctl-h)) / 2)}
 .msg-compact .msg-head > :is(.msg-context,.ui-toolbar-spacer,button:not(.msg-more,.msg-close),.msg-extra,.msg-export) {display:none}
 .msg-compact .msg-head > .msg-filters {margin-left:0}
+.msg-compact .msg-head > .msg-tabs {margin-block:0}
 .msg-compact .msg-more {display:inline-flex;margin-left:auto;padding:0;width:var(--ctl-h);height:var(--ctl-h)}
 /* One toolbar that wraps: the views and ⋯, then the severity counters, the domain chips and the filter. */
 .msg-compact .msg-head > .msg-filters:not(.msg-tabs,.msg-chips) {order:1;flex:1 1 100%}
