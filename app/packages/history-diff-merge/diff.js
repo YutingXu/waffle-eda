@@ -1877,7 +1877,7 @@ globalThis.WaffleDiff = (() => {
             const c = push({kind: "net.opened", category: "connectivity", severity: "electrical",
               target: {type: "net", id: null, net: nb.name, domain: "pcb:" + id, doc: id, docName: B.doc.name},
               before: {islands: na.islands}, after: {islands: nb.islands}, idSuffix: id + ":" + nb.name,
-              text: "PCB " + B.doc.name + ": net " + nb.name + " opened (" + na.islands + " → " + nb.islands + " islands)",
+              text: "PCB " + B.doc.name + ": net " + nb.name + " opened (islands: " + na.islands + " → " + nb.islands + ")",
               geometry: {doc: id, box: null, before: null, after: null}, match: null, fields: []});
             touchedNets.add(nb.name); netEntry(nb.name).changes.push(c);
             for (const ch of changes) if (ch.category === "pcb" && (ch.geometry?.doc === id || ch.target?.doc === id) && /^(pour|copper)\./.test(ch.kind) && (ch.target?.net === nb.name || ch.before?.net === nb.name || ch.after?.net === nb.name)) ch.severity = "electrical";
