@@ -825,8 +825,11 @@ globalThis.WaffleLazy = (() => {
       const all = closure(n).flatMap(d => MODULES[d]?.scripts || []), at = all.indexOf(file);
       return at >= 0 && at < all.indexOf(src);
     }));
-  // Said as a person reads it; `part` names the script or the module.
-  const unloaded = (part, unknown) => Object.assign(Error("Part of Waffle " + (unknown ? "is not available in this build." : "did not load. Try again, or restart Waffle.")), {part});
+  // Said as a person reads it; `part`, and the console, name the script or the module.
+  const unloaded = (part, unknown) => {
+    globalThis.console?.warn("Not loaded: " + part);
+    return Object.assign(Error("Part of Waffle " + (unknown ? "is not available in this build." : "did not load. Try again, or restart Waffle.")), {part});
+  };
   function script(src) {
     if (scripts.has(src)) return scripts.get(src);
     const p = new Promise((resolve, reject) => {

@@ -909,7 +909,7 @@ globalThis.WaffleFabOutputs = (() => {
       for (const [k, n] of off) {
         const [from, to] = k.split("|");
         layerIssues.push({kind: "drillPair", from, to, count: n, action: "flagged"});
-        note("Holes from " + WaffleLayers.name(from) + " to " + WaffleLayers.name(to) + " are not on a drill pair of the layer stack (Layer stack manager › Drill pairs). They have their own drill file; define the pair or change the vias.", n);
+        note("Holes from " + WaffleLayers.name(from) + " to " + WaffleLayers.name(to) + " are not on a drill pair of the layer stack (Layer stack manager › Via types). They have their own drill file; define the pair or change the vias.", n);
       }
     }
     if (options?.strictLayers) enforceLayers(layerIssues);
