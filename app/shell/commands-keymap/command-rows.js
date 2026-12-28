@@ -291,6 +291,7 @@ commands:[
 ["layout-schematic","Layout: Schematic capture","Window"],
 ["layout-pcb","Layout: PCB routing","Window"],
 ["layout-review","Layout: Review","Window"],
+["layout-agent","Layout: Agent","Window"],
 ["layout-auto","Switch layout by document kind","Window"],
 ["simulate","Mixed sim (SPICE simulation panel)","Design",{"when":"schematic","short":"Mixed sim"}],
 ["simulate-op","Simulate: operating point","Design",{"when":"schematic"}],
@@ -336,6 +337,8 @@ commands:[
 ["toggle-right","Properties panel","Window",{"reach":"views"}],
 ["components-panel","Components panel","Window"],
 ["messages","Messages panel","Window",{"reach":"views"}],
+["agent-toggle","Agent workbench","Window",{"reach":"views"}],
+["agent-mode-toggle","Toggle EDA / Agent view","Window",{"reach":"views"}],
 ["rules","Design rules…","Design",{"short":"Design rules"}],
 ["stackup","Layer stack manager…","Design"],
 ["drc","Design rule check…","Tools"],
@@ -843,6 +846,7 @@ keys:[
 ["P Y","pcb-pour-cutout","pcb","Polygon pour cutout"],
 ["T G S","polygon-slice","pcb"],
 ["T G C","polygon-combine","pcb"],
-["T G U","polygon-subtract","pcb"]
+["T G U","polygon-subtract","pcb"],
+["Mod+I","agent-toggle"]
 ],
 shared:{"place":[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24],"sheet":[27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48],"mirror":[49,50],"tune":[56,57,58,59,60,61,62],"tools":[63,64,65,66,67,68,69],"fit":[75,76,77,78],"edit":[96,97,98,99,100,101,102,103,104,105,106,107,108,109],"swap":[111,112,113,114,115],"jump":[119,120,121,122],"turn":[129,130,131,132,133,134,135],"pointer":[136,137,138,139],"tuning":[144,145,146,147,148],"route":[149,150,151,152,153,154],"remove":[171,172,173,174],"zoom":[175,176,177,178,179,180],"keys":[181,182,183,184,185,186,187,188,189,190,191,192,193,194,195,196],"views":[197,198,199,200,201,202],"moving":[286,287]}};

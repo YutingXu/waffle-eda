@@ -355,6 +355,10 @@ globalThis.WaffleLazy = (() => {
     WaffleWindowWorkspace: {scripts: ["shell/project-io-staging/window-workspace.js"]},
     WaffleProjectWindowClient: {scripts: ["shell/project-io-staging/project-window-client.js"], deps:["WaffleWindowWorkspace"]},
     WaffleAI: {scripts: ["packages/ai-assistant/ai.js"], deps: ["WaffleProposal", "WaffleUIKit", "WafflePCBEdit", "WaffleSchPlace"]},
+    WaffleIntelUI: {scripts: ["shell/workbench/workspace-tools.js"], css: ["shell/workbench/workspace-tools.css"], deps: ["WaffleQueryPresentation"]},
+    WaffleAgentOverlay: {scripts: ["packages/ai-assistant/agent-overlay.js"]},
+    WaffleAgentBridge: {scripts: ["packages/ai-assistant/agent-mcp-bridge.js"], deps: ["WaffleProposal"]},
+    WaffleAskUI: {scripts: ["packages/ai-assistant/ai-ui.js"], css: ["shell/workbench/workspace-tools.css", "packages/ai-assistant/ai-workbench.css"], deps: ["WaffleUIKit", "WaffleToolSurface", "WaffleLayer", "WaffleIntelUI", "WaffleAgentOverlay", "WaffleAgentBridge"]},
     WaffleSchematicOutput: {scripts: ["packages/fab-outputs/schematic-output.js"], deps: ["WaffleSchCurves"]},
     WaffleKiCad: {scripts: ["packages/import-export-kicad/kicad-footprint.js", "packages/import-export-kicad/kicad-export.js", "packages/import-export-kicad/kicad-schematic.js", "packages/import-export-kicad/kicad-library-export.js"], deps: ["WaffleFlexTransfer", "WaffleRigidFlex", "WaffleKiCadRecords", "WaffleKiCadCopper", "WaffleSexpr", "WaffleSchematicOutput", "WaffleDesignQueryParser", "WaffleRules", "WaffleMaskOpenings", "WafflePCBDraw", "WaffleZip", "WafflePCBTextRich", "WafflePolygonPour"]},
     WaffleRevisionReview: {scripts: ["packages/review/revision-review.js", "packages/review/revision-present.js", "packages/review/revision-geometry.js", "packages/review/revision-panel.js"], css: ["packages/review/revision.css"], deps: ["WaffleDiff", "WaffleLandContours", "WaffleUIKit"]},
@@ -712,6 +716,7 @@ globalThis.WaffleLazy = (() => {
   on(["WafflePinSwap"], "pin-swap", "gate-swap", "swap-optimise");
   on(["WafflePanel"], "panelize");
   on(["WaffleAI"], "mcp");
+  on(["WaffleAskUI"], "agent-toggle", "agent-mode-toggle");
   on(["WaffleMessages"], "messages");
   on(["WaffleChecks", "WaffleMessages"], "show-problems");
   on(["WaffleRulesEditor", "WaffleImpedance", "WaffleQueryView"], "rules", "import-rules");

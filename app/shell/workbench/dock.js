@@ -51,7 +51,8 @@ globalThis.WaffleDock = (() => {
     {id: "nets", title: "Nets", match: ".panel-nets", area: "right", action: "nets-panel"},
     {id: "calculators", title: "Calculators", match: ".panel-calc", area: "right", action: "calculators"},
     {id: "clipboard", title: "Clipboard", match: '.ui-dock-panel[data-dock="clipboard"]', area: "right"},
-    {id: "scripting", title: "Scripting console", match: ".script-console", area: "right", action: "scripting-console"}
+    {id: "scripting", title: "Scripting console", match: ".script-console", area: "right", action: "scripting-console"},
+    {id: "agent", title: "Agent", match: '.ui-tool-surface[data-tool-surface="agent"]', area: "right", action: "agent-toggle"}
   ];
   const known = id => KNOWN.find(k => k.id === id);
   const STARTUP = KNOWN.filter(k => k.startup).map(k => k.id);
@@ -71,9 +72,11 @@ globalThis.WaffleDock = (() => {
       right: [G(["properties", "components"]), G(["nets", "filter", "messages", "pcb-list", "scripting"])], bottom: []},
       floats: [], sizes: {right: 344}, hide: {left: true}, open: ["nets"]},
     review: {name: "Review", areas: {left: [G(["projects"], {auto: true}), G(["navigator"])],
-      right: [G(["comments", "properties", "components", "messages"])], bottom: []}, floats: [], sizes: {right: 344}, hide: {}, open: ["comments", "navigator"]}
+      right: [G(["comments", "properties", "components", "messages"])], bottom: []}, floats: [], sizes: {right: 344}, hide: {}, open: ["comments", "navigator"]},
+    agent: {name: "Agent", areas: {left: [G(["agent", "projects"])],
+      right: [G(["properties", "components"])], bottom: []}, floats: [], sizes: {left: 420}, hide: {right: true}, open: ["agent"]}
   });
-  const BUILTIN_ACTION = {default: "layout-default", schematic: "layout-schematic", pcb: "layout-pcb", review: "layout-review"};
+  const BUILTIN_ACTION = {default: "layout-default", schematic: "layout-schematic", pcb: "layout-pcb", review: "layout-review", agent: "layout-agent"};
   function builtin(key) {const b = BUILTINS[key]; return b ? normalize({...clone(b), name: b.name}) : null;}
   const num = (v, lo, hi) => Number.isFinite(+v) && v !== null && v !== "" ? Math.min(hi, Math.max(lo, +v)) : null;
 
@@ -190,7 +193,7 @@ globalThis.WaffleDock = (() => {
   // ------------------------------------------------------------------ DOM
   const D = globalThis.document;
   const live = !!(D && D.getElementById && D.getElementById("workbench"));
-  if (!live) return {BUILTINS, KNOWN, MIN, builtin, builtinName, normalize, locate, remove, move, place, activate, isCustom, stripTransient, restoreLayout, register() {}, registerTool() {}, unregisterTool() {}, current: () => null};
+  if (!live) return {BUILTINS, KNOWN, MIN, builtin, builtinName, normalize, locate, remove, move, place, activate, isCustom, stripTransient, restoreLayout, register() {}, registerTool() {}, unregisterTool() {}, snapshot: () => null, currentOpen: () => [], current: () => null};
 
   const reg = new Map(); // id -> {id, title, el, action, startup, area, scope, transient, ...}
   let L = null, host = null, queued = false, saveTimer = 0, drag = null, lastFocused = null, kindSeen = D.body.dataset.kind || "", applying = false, pendingInto = null, floatZ = 1, floatsRoot = null;
@@ -1039,10 +1042,16 @@ globalThis.WaffleDock = (() => {
         if (at) preserved.push({p, at});
       }
     }
-    const want = normalize(layout);
+    let want = normalize(layout);
+    const windowed = new Set([...reg.values()].filter(p => p.transient && p.host === "window").map(p => p.id));
+    if (windowed.size) {
+      want = stripTransient(want, windowed);
+      if (Array.isArray(want.open)) want.open = want.open.filter(id => !windowed.has(id));
+    }
     if (name) want.name = name;
     L = reg.size ? [...reg.values()].filter(p => !p.transient).reduce((acc, p) => place(acc, p.id, p.area), want) : want;
     for (const {p, at} of preserved) {
+      if (locate(want, p.id)) continue;
       if (at.where === "float") {
         L = move(L, p.id, {area: "float", rect: {x: at.group.x, y: at.group.y, w: at.group.w, h: at.group.h}, minW: p.minSize?.w, minH: p.minSize?.h});
       } else {
@@ -1759,6 +1768,6 @@ globalThis.WaffleDock = (() => {
     register, registerTool, unregisterTool, setToolTitle, setHostState, dockTool, floatTool, focusTool, toolSlot, saveToolSlot, saveWindowSlot,
     adopt, apply, applyBuiltin, applyNamed, moveTo, focusPart, toggle, reveal, zen, render, syncMenus,
     previewExternalDrop, clearExternalDrop,
-    reopen, current: () => L && clone(L), panels: () => [...reg.values()].map(p => ({id: p.id, title: title(p), open: isOpen(p), startup: !!p.startup, transient: !!p.transient, where: p.host === "window" ? "window" : (locate(L, p.id)?.where || null)})),
+    reopen, snapshot, currentOpen, current: () => L && clone(L), panels: () => [...reg.values()].map(p => ({id: p.id, title: title(p), open: isOpen(p), startup: !!p.startup, transient: !!p.transient, where: p.host === "window" ? "window" : (locate(L, p.id)?.where || null)})),
     hitTest: (x, y) => {const was = drag; drag = drag || {id: ""}; try {return hitTest(x, y);} finally {drag = was;}}};
 })();

@@ -631,6 +631,7 @@ COVERAGE = {
     # Workspace layouts and docking (app/shell/workbench/dock.js): window chrome only; layouts are user preferences.
     "focus-part-next": I(VIEW), "focus-part-prev": I(VIEW), "move-panel": I(VIEW), "zen-mode": I(VIEW), "layout-save": I(VIEW),
     "layout-manage": I(VIEW), "layout-default": I(VIEW), "layout-schematic": I(VIEW), "layout-pcb": I(VIEW), "layout-review": I(VIEW),
+    "layout-agent": I(VIEW), "agent-toggle": I(VIEW), "agent-mode-toggle": I(VIEW),
     "layout-auto": I(VIEW),
     "simulate": I("opens the SPICE Simulation extension panel; headless simulation is the extension's own spice.simulate command."),
     "simulate-op": I("runs the SPICE Simulation extension in its sandbox; headless simulation is the extension's own spice.simulate command."),

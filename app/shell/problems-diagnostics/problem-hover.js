@@ -35,6 +35,7 @@ globalThis.WaffleProblemHover = (() => {
     "problems.hover.sheet": "On the schematic",
     "problems.hover.messages": "Show in Messages",
     "problems.hover.fix": "Fix…",
+    "problems.hover.ask_agent": "Ask Agent",
     "problems.hover.rule": "rule {name}"
   });
   const DWELL = 350, LEAVE = 220, SLOP = 4, GAP = 8, LIST = 6;
@@ -242,6 +243,25 @@ globalThis.WaffleProblemHover = (() => {
       G.WaffleLazy?.need?.("WaffleMessages").then(() => {
         const M = G.WaffleMessages;
         if (!M?.revealProblem?.(raw, ctx)) M?.open?.(ctx, {view: "problems", domain: null, fab: false, waived: false});
+      }, e => host.info?.(e.message));
+    }));
+    actions.append(action(t("problems.hover.ask_agent"), () => {
+      const owner = G.WaffleProjectSession.capture(host, {document: true});
+      const finding = {
+        key: first.raw?.key || first.raw?.id || first.title,
+        kind: first.kind,
+        severity: first.severity,
+        title: first.title,
+        text: first.text,
+        objects: first.objects,
+        documentId: hit.d?.id,
+        documentName: hit.d?.name,
+        at: hit.at
+      };
+      hide(true);
+      G.WaffleLazy.need("WaffleAskUI").then(ui => {
+        if (!owner()) return;
+        ui?.open?.({finding});
       }, e => host.info?.(e.message));
     }));
     parts.push(actions);
