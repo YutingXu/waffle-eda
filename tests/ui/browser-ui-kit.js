@@ -2414,6 +2414,18 @@ async function libraryParts(browser, touch) {
       const widths = ["textarea", "p"].map(s => Math.round(answer.querySelector(s).getBoundingClientRect().width));
       out.answer = widths[0] - widths[1];
       answer.close();
+      // One edge: a sentence opens a banded body where a heading would, a head's last action on show ends on the content
+      // edge even with a hidden file input after it, and a cell field's text starts on its column's head.
+      await WaffleLazy.need("WaffleSchTemplates");   // loads shell/ui/spreadsheet.css
+      const file = K.el("input"), cells = K.el("table", "ui-table ui-sheet-fields"); file.type = "file"; file.hidden = true;
+      cells.innerHTML = "<thead><tr><th>Caption</th><th>Value</th></tr></thead><tbody><tr><td></td><td></td></tr></tbody>";
+      cells.rows[1].cells[0].append(K.field({label:"Caption", value:"TITLE"})); cells.rows[1].cells[1].append(K.select(["Left", "Right"], {label:"Value"}));
+      const section = K.section("Fields", {actions:[K.button("Open file…", {variant:"quiet", size:"sm"}), file]}, cells);
+      const edged = WaffleShell.dialog({title:"Edges", frame:"banded", body:[K.el("p", null, "Paste the record."), section], actions:[{label:"Close", role:"primary"}]});
+      const at = n => n.getBoundingClientRect(), inset = n => parseFloat(getComputedStyle(n).paddingLeft), open = section.querySelector(".ui-section-actions button");
+      out.edges = {first:at(edged.querySelector("p")).top - at(edged.querySelector(".ui-dialog-body")).top, action:at(section).right - at(open).right + inset(open) + 1,
+        cells:[0, 1].map(i => Math.round(at(cells.rows[1].cells[i].firstElementChild).left + 1 + inset(cells.rows[1].cells[i].firstElementChild) - at(cells.rows[0].cells[i]).left - inset(cells.rows[0].cells[i])))};
+      edged.close();
       const box = K.el("textarea", "ui-field");
       const legacy = document.createElement("dialog");
       legacy.className = "work-dialog";
@@ -2428,7 +2440,7 @@ async function libraryParts(browser, touch) {
       legacy.close();
       return out;
     });
-    assert.deepEqual(frames, {plain:0, banded:0, answer:0, footer:{oneRow:true, inside:true, grip:"none"}}, "lists flush in both frames; a text box as wide as the body; a footer keeps one row");
+    assert.deepEqual(frames, {plain:0, banded:0, answer:0, edges:{first:16, action:0, cells:[0, 0]}, footer:{oneRow:true, inside:true, grip:"none"}}, "lists flush in both frames; a text box as wide as the body; a footer keeps one row");
 
     // L6 and the Preferences page: the current page in the sidebar takes the pale selection; the page title is 16 px
     // with Restore defaults… as a quiet small button on its row; group titles are 13 px.

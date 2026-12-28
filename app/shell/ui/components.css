@@ -26,7 +26,7 @@
    The trailing edge: a control with no fill at rest ends a row with its ink, not its box. Each such control names how
    far its ink sits inside its box (--ui-edge-outdent): an icon button, the space around its 16 px icon plus the
    keyline inset of the bank's glyphs (--ui-glyph-inset); a quiet button, its padding and border; the close, the room
-   around its × (--ui-close-ink-inset). The last control of a heading row, a row's actions, a builder dialog's head, a
+   around its × (--ui-close-ink-inset). The last control on show of a heading row, a row's actions, a builder dialog's head, a
    workspace stage or section head, a field-with or a toolbar band (and a library panel's head and toolbars) is
    outdented by that much, so its ink is on the content edge and its hover fill reaches into the inset. A control
    with a fill at rest (secondary, primary) keeps its box on the edge. The leading edge is the same rule mirrored: a
@@ -37,12 +37,12 @@
   --ui-glyph-inset:2.4px; /* the bank's 24-unit glyphs keep 3.2 to 4.2 units (2.1 to 2.8 px at 16 px) inside their box; one value for all */
 }
 :is(.ui-icon-button) {--ui-edge-outdent:calc((var(--ui-control-height,var(--ctl-h)) - var(--s-16)) / 2 + var(--ui-glyph-inset))}
-:is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface) :is(.ui-section-actions,.ui-row-actions,.ui-split-head-actions):not(:is(.ui-split-manager,.ui-split) *) > :last-child,
-.ui-manager-side:has(> .ui-section > .ui-list[data-columns]) :is(.ui-section-actions,.ui-row-actions) > :last-child,
+:is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface) :is(.ui-section-actions,.ui-row-actions,.ui-split-head-actions):not(:is(.ui-split-manager,.ui-split) *) > :nth-last-child(1 of :not([hidden])),
+.ui-manager-side:has(> .ui-section > .ui-list[data-columns]) :is(.ui-section-actions,.ui-row-actions) > :nth-last-child(1 of :not([hidden])),
 .shell-dialog :is(.ui-dialog-head) > .ui-close:last-child,
-:is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface) :is(.ui-workspace-stage-hd,.ui-workspace-sec-hd,.ui-field-with,.ui-toolbar:not([data-floating],[data-table])) > :last-child,
-:where(.shell-dialog) > .ui-sheet-toolbar > :last-child,
-:is(.ui-panel,.ui-dock-panel) :is(.ui-panel-head,.ui-toolbar:not([data-floating],[data-table])) > :last-child {margin-inline-end:calc(-1 * var(--ui-edge-outdent,0px))}
+:is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface) :is(.ui-workspace-stage-hd,.ui-workspace-sec-hd,.ui-field-with,.ui-toolbar:not([data-floating],[data-table])) > :nth-last-child(1 of :not([hidden])),
+:where(.shell-dialog) > .ui-sheet-toolbar > :nth-last-child(1 of :not([hidden])),
+:is(.ui-panel,.ui-dock-panel) :is(.ui-panel-head,.ui-toolbar:not([data-floating],[data-table])) > :nth-last-child(1 of :not([hidden])) {margin-inline-end:calc(-1 * var(--ui-edge-outdent,0px))}
 :where(.shell-dialog > .ui-dialog-body,.ui-popover:has(> .ui-popover-head),.ui-tool-surface > .ui-tool-content) .ui-toolbar:where(:not([data-floating],[data-table],.ui-split *,:is(.ui-manager-bar,.ui-section-actions,.ui-split-head-actions,.ui-field-with) > :not(:first-child))) > :first-child,
 :where(.shell-dialog) > .ui-sheet-toolbar > :first-child,
 :where(.ui-panel,.ui-dock-panel) .ui-toolbar:where(:not([data-floating],[data-table])) > :first-child,

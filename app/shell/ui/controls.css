@@ -733,6 +733,8 @@ dialog[data-ui-covered]::backdrop {background:transparent}
 :where(.ui-dialog-body) {min-inline-size:0;line-height:var(--lh)}
 :where(.ui-dialog-body,.work-dialog,.message-dialog) :where(p,small) {color:var(--muted);line-height:var(--lh-loose)}
 p:where(.ui-dialog-body),:where(.ui-dialog-body,.work-dialog,.message-dialog) p {margin:var(--s-8) 0 var(--s-12)}
+/* A banded body has its own 16 px inset, so a sentence that opens it starts where a heading would. */
+p:where(.shell-dialog.ui-split-dialog > .ui-dialog-body > :first-child) {margin-block-start:0}
 :where(.ui-dialog-body,.work-dialog) :where(small) {display:block;font-size:var(--fs-11)}
 :where(.ui-dialog-actions,.work-actions) {
   display:flex;
