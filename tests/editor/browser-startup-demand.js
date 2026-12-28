@@ -330,8 +330,8 @@ async function everyLoadRetries(browser) {
       let fails = null;
       document.head.append = function (...nodes) {
         const src = nodes[0]?.tagName === "SCRIPT" && nodes[0].getAttribute("src");
-        if (src !== fails || asked.has(src)) return append.apply(this, nodes);
-        asked.add(src); setTimeout(() => nodes[0].dispatchEvent(new Event("error")), 0);
+        if (src === fails && !asked.has(src)) { asked.add(src); nodes[0].src = "missing/" + src; }
+        return append.apply(this, nodes);
       };
       addEventListener("error", e => e.preventDefault()); // what a script says that stops without the one it reads
       for (const name of L.modules()) {

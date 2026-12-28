@@ -76,21 +76,9 @@ globalThis.WaffleFindings = (() => {
     CHECKS.set(spec.id, Object.freeze({...spec, source: engine.id}));
     if (spec.into) { INTO.set(spec.id, spec.into); MERGES.set(spec.into, [...(MERGES.get(spec.into) || []), spec.id]); }
   }
-  // A script that runs again, as after a load that failed (lazy.js), provides the same engine: its last run counts.
-  const said = new Map();
-  function withdraw(id) {
-    for (const [check, c] of CHECKS) if (c.source === id) {
-      CHECKS.delete(check); INTO.delete(check);
-      if (c.into) MERGES.set(c.into, MERGES.get(c.into).filter(merged => merged !== check));
-    }
-  }
   function provide(spec) {
     if (!spec?.id || typeof spec.finding !== "function") throw Error("A check engine needs an id and finding().");
-    const same = String(Object.entries(spec));
-    if (ENGINES.has(spec.id)) {
-      if (said.get(spec.id) !== same) throw Error("Two check engines are called " + spec.id + ".");
-      withdraw(spec.id);
-    }
+    if (ENGINES.has(spec.id)) throw Error("Two check engines are called " + spec.id + ".");
     const engine = Object.freeze({order: 0, reads: EMPTY, per: "document", ...spec}), list = (typeof engine.checks === "function" ? engine.checks() : engine.checks) || [], ids = new Set();
     if (engine.run && !(engine.reads?.length && engine.reads.every(kind => Object.hasOwn(DOMAIN_OF, kind)) && ["document", "project"].includes(engine.per)))
       throw Error("The check engine " + engine.id + " needs the kinds of document it reads (schematic, pcb), and per document or project.");
@@ -100,7 +88,7 @@ globalThis.WaffleFindings = (() => {
       ids.add(c.id);
     }
     for (const c of list) own(engine, c);
-    ENGINES.set(engine.id, engine); said.set(engine.id, same);
+    ENGINES.set(engine.id, engine);
     ordered = [...ENGINES.values()].sort((a, b) => a.order - b.order);
     return engine;
   }

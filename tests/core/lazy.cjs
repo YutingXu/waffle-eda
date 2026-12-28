@@ -236,17 +236,19 @@ async function main() {
       if (node.src === failNext || node.href === failedStyle && failedStyle) {
         failNext = failedStyle = null; node.onerror(); return;
       }
+      globalThis.document.currentScript = node; void globalThis[probes[node.src]];
       if (motionProviders.has(node.src)) require(path.join(app, node.src));
       else if (translator.includes(node.src)) try { new Function(read(node.src))(); } catch { stopped.push(node.src); }
       else if (node.src && defines[node.src] && (!readsAtLoad[node.src] || globalThis[readsAtLoad[node.src]])) globalThis[defines[node.src]] = {from: node.src};
       for (const n of alsoDefines[node.src] || []) globalThis[n] = {from: node.src};
-      (node.onload || (() => {}))();
+      globalThis.document.currentScript = null; (node.onload || (() => {}))();
     }, 0);
   }
   const motionProviders = new Set(["shell/ui/surface-motion.js", "shell/workbench/editor-motion.js", "shell/commands-keymap/command-broker.js",
     "shell/commands-keymap/command-catalog.js", "packages/editor-tools/motion-service.js"]);
   const translator = L.files("WaffleTranslatorClient").filter(f => f.startsWith("packages/translator-worker/import-worker-client") || f.endsWith("translator-jobs.js")), stopped = [];
   const alsoDefines = {};
+  const probes = {}; // a script that reads this global as it runs, and defines its own whether it is there or not
   const readsAtLoad = {}; // a script that stops, defining nothing, unless this global is there when it runs
   const defines = {"shared/encoding-crypto/zip.js": "WaffleZip", "shared/encoding-crypto/base64.js": "WaffleBase64", "shell/ui/kit.js": "WaffleUIKit", "packages/bom/bom.js": "WaffleBOM", "packages/bom/bom-optimiser.js": "WaffleBOMOptimiser", "packages/pcb-routing/router.js": "WaffleRouter", "packages/pcb-routing/region-limits.js": "WaffleRegionLimits", "shared/geometry-graphics/geometry.js": "WaffleGeometry", [overlay]: "WafflePolygonOverlay", "kernel/geometry/land-contours.js": "WaffleLandContours", [curves]: "WaffleGeometryCurves",
     "packages/connectivity/connectivity.js": "WaffleConnectivity",
@@ -254,7 +256,7 @@ async function main() {
     "packages/pcb-routing/diffpair.js": "WaffleDiffPair", "packages/pcb-routing/route-feel.js": "WaffleRouteFeel", "packages/pcb-editing/teardrops.js": "WaffleTeardrops", "packages/impedance/impedance.js": "WaffleImpedance", "packages/drc/drc.js": "WaffleDRC",
     "shared/geometry-graphics/stroke-font.js": "WaffleStrokeFont", "kernel/geometry/pcb-pours.js": "WafflePCBPours", "shell/canvas-host/pour-paint.js": "WafflePourPaint",
     "shared/geometry-graphics/vectorize.js": "WaffleVectorize", "packages/pcb-editing/pcb-text-rich.js": "WafflePCBTextRich", "kernel/geometry/mask-openings.js": "WaffleMaskOpenings",
-    "packages/pcb-stackup/stackup-materials.js": "WaffleStackupMaterials", "packages/pcb-stackup/stackup.js": "WaffleStackup", "packages/pcb-stackup/viastack.js": "WaffleViaStack", "packages/pcb-pours/polygon-pour.js": "WafflePolygonPour", "packages/drc/rules.js": "WaffleRules", "packages/query/query-exchange.js": "WaffleQueryExchange", "packages/drc/altium-rule-conversion.js": "WaffleAltiumRuleConversion", "packages/drc/rules-editor.js": "WaffleRulesEditor", "packages/pcb-editing/rooms.js": "WaffleRooms", "packages/pcb-editing/component-classes.js": "WaffleComponentClasses", "packages/pcb-editing/pcb-draw.js": "WafflePCBDraw", "packages/pcb-editing/pcb-text.js": "WafflePCBText", "packages/drc/z-clearance.js": "WaffleZClearance", "packages/pcb-stackup/rigid-flex.js": "WaffleRigidFlex", "packages/drc/flex-drc.js": "WaffleFlexDRC", "packages/view3d/flex-fold.js": "WaffleFlexFold",
+    "packages/pcb-stackup/stackup-materials.js": "WaffleStackupMaterials", "packages/pcb-stackup/stackup.js": "WaffleStackup", "packages/pcb-stackup/viastack.js": "WaffleViaStack", "packages/pcb-pours/polygon-pour.js": "WafflePolygonPour", "packages/drc/rules.js": "WaffleRules", "kernel/records/project-rules.js": "WaffleProjectRules", "packages/drc/drc-pours.js": "WaffleDRCPours", "packages/drc/creepage.js": "WaffleCreepage", "packages/query/query-exchange.js": "WaffleQueryExchange", "packages/drc/altium-rule-conversion.js": "WaffleAltiumRuleConversion", "packages/drc/rules-editor.js": "WaffleRulesEditor", "packages/pcb-editing/rooms.js": "WaffleRooms", "packages/pcb-editing/component-classes.js": "WaffleComponentClasses", "packages/pcb-editing/pcb-draw.js": "WafflePCBDraw", "packages/pcb-editing/pcb-text.js": "WafflePCBText", "packages/drc/z-clearance.js": "WaffleZClearance", "packages/pcb-stackup/rigid-flex.js": "WaffleRigidFlex", "packages/drc/flex-drc.js": "WaffleFlexDRC", "packages/view3d/flex-fold.js": "WaffleFlexFold",
     "packages/editor-tools/variants.js": "WaffleVariants", "packages/editor-tools/variants-ui.js": "WaffleVariantsUI", "packages/schematic-authoring/multichannel.js": "WaffleMultichannel", "packages/query/query.js": "WaffleQuery", "packages/insights/net-intent.js": "WaffleNetIntent", "packages/insights/net-intent-index.js": "WaffleNetIntentIndex", "kernel/model/signals.js": "WaffleSignals", "kernel/transactions/edit-summary.js": "WaffleEditSummary", "shell/navigation/doc-views.js": "WaffleDocViews",
     "packages/drc/same-net-clearance.js": "WaffleSameNetClearance", "packages/drc/more-rules.js": "WaffleMoreRules",
     "packages/calculations/calculation-intent.js": "WaffleCalculationIntent", "packages/calculations/calculation-core.js": "WaffleCalculationCore", "shared/engineering-constants/preferred-values.js": "WafflePreferredValues", "packages/calculations/calculation-helpers.js": "WaffleCalculationHelpers", "kernel/records/note-fields.js": "WaffleNoteFields", "kernel/records/calculation-records.js": "WaffleCalculationRecords", "packages/calculations/calculation-checks.js": "WaffleCalculationChecks", "packages/query/query-fields.js": "WaffleQueryFields", "packages/calculations/calculation-graph.js": "WaffleCalculationGraph", "packages/calculations/calculation-design.js": "WaffleCalculationDesign", "packages/calculations/calculation-actions.js": "WaffleCalculationActions", "kernel/faults/faults.js": "WaffleFaults", "shell/loader-workers/worker-pool.js": "WaffleWorkerPool", "packages/calculations/calculations.js": "WaffleCalculations", "packages/calculations/numeric-fields.js": "WaffleNumericFields",
@@ -394,15 +396,23 @@ async function main() {
   await assert.rejects(L.need("WaffleOnBase"), /Couldn't load base\.js/);
   await tick(); await tick();
   assert.equal((await L.need("WaffleOnBase")).from, "on-base.js");
-  // One that runs all the same holds nothing of it: it runs again too, and so does what holds it in turn.
-  L.register("WaffleHoldsBase", {scripts: ["holds-base.js"], deps: ["WaffleBase"]}); defines["holds-base.js"] = "WaffleHoldsBase";
-  L.register("WaffleHoldsHolder", {scripts: ["holds-holder.js"], deps: ["WaffleHoldsBase"]}); defines["holds-holder.js"] = "WaffleHoldsHolder";
+  // One that reads it and runs all the same holds nothing of it: it runs again too, and so does what reads that one. One
+  // that does not read it as it runs stays, and so does a script that another module lists, which does without the failed one.
+  const module = (name, scripts, deps, reads) => { L.register(name, {scripts, deps}); for (const [src, global] of Object.entries(reads)) defines[src] = global; };
+  module("WaffleHoldsBase", ["holds-base.js"], ["WaffleBase"], {"holds-base.js": "WaffleHoldsBase"}); probes["holds-base.js"] = "WaffleBase";
+  module("WaffleHoldsHolder", ["holds-holder.js"], ["WaffleHoldsBase"], {"holds-holder.js": "WaffleHoldsHolder"}); probes["holds-holder.js"] = "WaffleHoldsBase";
+  module("WaffleUsesBase", ["shared.js", "uses-base.js"], ["WaffleBase"], {"shared.js": "WaffleShared", "uses-base.js": "WaffleUsesBase"}); probes["shared.js"] = "WaffleBase";
+  module("WaffleAlone", ["shared.js", "alone.js"], [], {"alone.js": "WaffleAlone"});
   L.release("WaffleBase"); failNext = "base.js"; appended.length = 0;
-  await assert.rejects(L.need("WaffleHoldsHolder"), /Couldn't load base\.js/);
-  for (let i = 0; i < 4; i++) await tick();
-  assert.deepEqual([L.has("WaffleHoldsBase"), globalThis.WaffleHoldsBase, globalThis.WaffleHoldsHolder, L.failed("WaffleHoldsHolder")], [false, undefined, undefined, true]);
-  await L.need("WaffleHoldsHolder");
-  assert.deepEqual(appended, ["base.js", "holds-base.js", "holds-holder.js", "base.js", "holds-base.js", "holds-holder.js"], "each ran again, in order");
+  const [holder, uses, alone] = await Promise.allSettled(["WaffleHoldsHolder", "WaffleUsesBase", "WaffleAlone"].map(name => L.need(name)));
+  assert.match(holder.reason.message, /Couldn't load base\.js/); assert.match(uses.reason.message, /Couldn't load base\.js/);
+  assert.equal(alone.value?.from, "alone.js", "a module that does not need the failed script is there");
+  assert.deepEqual(["WaffleBase", "WaffleHoldsBase", "WaffleHoldsHolder", "WaffleAlone"].map(name => L.has(name)), [false, false, false, true]);
+  assert.deepEqual([globalThis.WaffleHoldsBase, globalThis.WaffleHoldsHolder, L.failed("WaffleHoldsHolder")], [undefined, undefined, true]);
+  const once = ["base.js", "holds-base.js", "holds-holder.js", "shared.js", "uses-base.js", "alone.js"];
+  assert.deepEqual(appended, once);
+  await L.need(["WaffleHoldsHolder", "WaffleUsesBase"]);
+  assert.deepEqual(appended.slice(once.length), ["base.js", "holds-base.js", "holds-holder.js"], "what read it ran again, in order, and nothing else");
   // The real ones: Checks and its cross-domain checks read WaffleFindings as they load.
   for (const f of L.files("WaffleChecks").filter(f => f.endsWith(".js"))) defines[f] ??= /^globalThis\.(\w+) = /m.exec(fs.readFileSync(path.join(app, f), "utf8"))?.[1];
   for (const src of ["shell/problems-diagnostics/checks.js", "shell/problems-diagnostics/checks-cross.js", "packages/drc/drc-findings.js", "packages/erc/erc-findings.js"]) {

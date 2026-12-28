@@ -20,10 +20,12 @@ if (!globalThis.WaffleTrace && typeof require === "function") require("../trace/
 //                                                           at the start, the design that the value belongs to
 globalThis.WaffleJobs = (() => {
   const T = globalThis.WaffleTrace, works = new Map(), kinds = new Map(), jobs = new Map();
-  // (A script that runs again, as after a load that failed (lazy.js), names the same functions; its last run counts.)
-  const text = def => String(Object.values(def).filter(v => typeof v === "function"));
+  // A script that runs again, as after a load that failed (lazy.js), registers the same with what it did not have before
+  // (a worker of the script that failed): its last run counts.
+  const text = value => JSON.stringify(value, (key, v) => typeof v === "function" ? String(v) : v);
+  const again = (was, def) => Object.keys(was).every(key => was[key] == null || text(was[key]) === text(def[key]));
   function register(map, def) {
-    if (map.has(def.id) && text(map.get(def.id)) !== text(def)) throw Error(def.id + " is registered twice.");
+    if (map.has(def.id) && !again(map.get(def.id), def)) throw Error(def.id + " is registered twice.");
     map.set(def.id, Object.freeze({...def}));
   }
   function find(map, id) {
