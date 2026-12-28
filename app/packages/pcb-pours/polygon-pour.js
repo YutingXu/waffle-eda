@@ -2934,6 +2934,7 @@ globalThis.WafflePolygonPour=(()=>{
   // mirror) compares the whole rule book as text to learn that its set is the same.
   const rulesHeld=(doc,options)=>{const held=options?.ruleSet;return held&&held.doc===doc&&held.project===options.project&&options.rules==null?held:null;};
   function pourRules(doc,options){
+    if(options?.boardOnly)return doc?.rules??null;
     if(options?.rules!=null)return options.rules;
     const held=rulesHeld(doc,options);
     if(held)return held.set;

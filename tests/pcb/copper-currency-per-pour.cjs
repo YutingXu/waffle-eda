@@ -325,6 +325,21 @@ function twoPourProject() {
   assert.deepEqual(reopened.items.find(i => i.id === "gnd").copperBasis, doc.items.find(i => i.id === "gnd").copperBasis,
     "Format2 round-trip matches apply() copperBasis when project.rules is absent");
   assert.equal(P.inspectCopper(reopened, new Map()).state, "current", "detached reopened board stays current");
+
+  // adopt() on a signals-attached project-ruled board writes pourBoardSignatures so detached copies stay current.
+  const {project: ap, doc: ad, defs: adefs} = twoPourProject();
+  WaffleSignals.attach(ap);
+  delete ad.pcbDrawing.pourSignatures;
+  delete ad.pcbDrawing.pourBoardSignatures;
+  delete ad.pcbDrawing.pourSignatureVersion;
+  ad.pcbDrawing.sourceFill = true;
+  WafflePCBPours.storeSignature(ad, adefs, ap);
+  assert.equal(P.adopt(ad, adefs, {project: ap}), true, "adopt succeeds on attached project-ruled board");
+  assert.ok(ad.pcbDrawing.pourBoardSignatures && Object.keys(ad.pcbDrawing.pourBoardSignatures).length > 0,
+    "adopt writes pourBoardSignatures even when doc is signals-attached");
+  const detachedAd = JSON.parse(JSON.stringify(ad));
+  assert.equal(P.inspectCopper(detachedAd, new Map(), {}).state, "current",
+    "detached copy of adopted attached board stays current");
 }
 
 console.log("copper-currency-per-pour: all checks passed");
