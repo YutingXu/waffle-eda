@@ -2379,6 +2379,11 @@ async function libraryParts(browser, touch) {
         out[frame] = row - title;
         d.close();
       }
+      // A text box that is the dialog's whole answer is as wide as the body's text.
+      const answer = WaffleShell.dialog({title:"Import", body:[K.el("p", null, "Paste the record."), K.el("textarea", "ui-field")], actions:[{label:"Close", role:"primary"}]});
+      const widths = ["textarea", "p"].map(s => Math.round(answer.querySelector(s).getBoundingClientRect().width));
+      out.answer = widths[0] - widths[1];
+      answer.close();
       const box = K.el("textarea", "ui-field");
       const legacy = document.createElement("dialog");
       legacy.className = "work-dialog";
@@ -2393,7 +2398,7 @@ async function libraryParts(browser, touch) {
       legacy.close();
       return out;
     });
-    assert.deepEqual(frames, {plain:0, banded:0, footer:{oneRow:true, inside:true, grip:"none"}}, "lists flush in both frames; a footer keeps one row");
+    assert.deepEqual(frames, {plain:0, banded:0, answer:0, footer:{oneRow:true, inside:true, grip:"none"}}, "lists flush in both frames; a text box as wide as the body; a footer keeps one row");
 
     // L6 and the Preferences page: the current page in the sidebar takes the pale selection; the page title is 16 px
     // with Restore defaults… as a quiet small button on its row; group titles are 13 px.

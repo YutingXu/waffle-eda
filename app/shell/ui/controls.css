@@ -173,6 +173,8 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
 #inspector input:not([type="checkbox"],[type="range"],[type="color"]):focus,#inspector select:focus {border-color:var(--focus);outline:none}
 .ui-field[data-field-face=paper] {min-height:36px;max-width:100%;color:var(--ink);background:var(--sheet);border:1px solid var(--line)}
 :where(.ui-field)::placeholder {color:var(--muted)}
+/* A text box is as wide as what holds it, whether it is the dialog's whole answer or one part of a row. */
+:where(textarea.ui-field) {box-sizing:border-box;inline-size:100%}
 /* A dialog, popover or tool sizes its text boxes; none has a resize grip. */
 /* A textarea's lines are whole pixels and it stands on no text line (top-aligned, so the line it sits in is exactly as
    tall as it is), so what follows it starts on a whole pixel too. */

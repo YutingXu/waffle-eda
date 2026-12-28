@@ -32,7 +32,7 @@
 .docs-pane > .docs-strip[data-strip=row] {flex:none;--ui-thumb-size:128px;padding-inline:var(--s-8);border-block-end:1px solid var(--line)}
 .docs-detail {flex:1 1 auto;min-block-size:0;overflow:auto;overscroll-behavior:contain;padding:0 var(--s-8) var(--s-8)}
 .docs-detail > .ui-section {padding-block-start:var(--s-8)}
-.docs-detail textarea.ui-field {inline-size:100%;box-sizing:border-box;min-block-size:72px;resize:vertical}
+.docs-detail textarea.ui-field {min-block-size:72px;resize:vertical}
 .docs-detail .ui-row {padding-inline:0}
 .docs-detail .ui-prop-row > .ui-segmented {justify-self:start}
 .docs-rename {inline-size:100%;min-inline-size:0}

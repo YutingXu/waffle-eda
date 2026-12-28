@@ -10,7 +10,7 @@
 /* ---------------------------------------------------------------- Filter */
 .panel-query > .ui-toolbar {flex:none}
 .panel-query > .ui-panel-body {display:flex;flex-direction:column;gap:var(--s-8)}
-.query-input {display:block;width:100%;margin:0;min-height:52px;resize:vertical;font-family:var(--mono)}
+.query-input {display:block;margin:0;min-height:52px;resize:vertical;font-family:var(--mono)}
 .query-input-wrap {display:grid;gap:var(--s-2)}
 .query-error {color:var(--error-ink);font-size:var(--fs-11)}
 .query-error[data-tone=warning],.rules-query-status[data-tone=warning] {color:var(--warn-ink)}
