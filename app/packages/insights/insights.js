@@ -94,6 +94,11 @@ globalThis.WaffleInsights = (() => {
   const grow = (b, m) => b && [b[0] - m, b[1] - m, b[2] + m, b[3] + m];
   const overlaps = (b, q) => !!b && !!q && b[0] <= q[2] && b[2] >= q[0] && b[1] <= q[3] && b[3] >= q[1];
   const inBox = (p, b) => !!p && p[0] >= b[0] && p[0] <= b[2] && p[1] >= b[1] && p[1] <= b[3];
+  // Findings round their location via r3 (1 µm grid); area checks test candidate points with the same
+  // rounding and expand spatial search boxes by 1e-3 (> 0.5 µm + float64 rounding) so coarse box overlap
+  // never drops a candidate whose r3-rounded point falls on the boundary.
+  const inArea = (p, b) => !!p && inBox([r3(p[0]), r3(p[1])], b);
+  const areaBoxes = boxes => boxes ? boxes.map(b => grow(b, 1e-3)) : null;
   // A uniform grid of boxes: insert(box, v), query(box, fn) visits each value once per query.
   function grid(cell = 2) {
     const m = new Map(), k = (x, y) => x * 73856093 ^ y * 19349663;
@@ -253,7 +258,7 @@ globalThis.WaffleInsights = (() => {
   function context(project, doc, defs, opts = {}) {
     const copper = WaffleLandContours.copperLookup(doc, defs);
     const ctx = {project, doc, defs, kind: doc.kind, opts, notes: [], memo: opts.memo || new Map(), t, I18N,
-      dist, segDist, segSeg, inside, union, grow, overlaps, inBox, grid, hash, isGround, isPower, fastName, POWER, GROUND, r3, itemBox: i => itemBox(doc, defs, i, copper)};
+      dist, segDist, segSeg, inside, union, grow, overlaps, inBox, inArea, areaBoxes, grid, hash, isGround, isPower, fastName, POWER, GROUND, r3, itemBox: i => itemBox(doc, defs, i, copper)};
     // An object by its id: from the engine's indexes when it has them (no walk of the board).
     lazyProp(ctx, "byId", () => opts.itemOf ? {get: opts.itemOf, has: id => opts.itemOf(id) != null} : new Map(doc.items.map(i => [i.id, i])));
     lazyProp(ctx, "rules", () => { try { return G.WaffleRules?.migrate?.(G.WaffleRules.stored(doc, project)) ?? null; } catch { return null; } });
