@@ -1,13 +1,4 @@
 {
  "comment": "Upward uses inside app/kernel/ per file and target (tests/core/kernel-levels.cjs). May only shrink, and may not grow since origin/main (tests/support/ratchet.cjs).",
- "counts": {
-  "kernel/model/model.js|WaffleBoardShape": 5,
-  "kernel/model/model.js|WaffleCopper": 1,
-  "kernel/model/model.js|WaffleHierarchy": 2,
-  "kernel/model/model.js|WaffleSignals": 2,
-  "kernel/model/model.js|kernel/geometry/copper.js": 1,
-  "kernel/records/note-fields.js|WaffleHierarchy": 1,
-  "kernel/records/project-rules.js|WaffleHierarchy": 1,
-  "kernel/records/project-rules.js|WaffleSignals": 1
- }
+ "counts": {}
 }

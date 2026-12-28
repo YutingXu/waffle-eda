@@ -21,7 +21,7 @@ const MAP = {
   ground: ["trace/*", "format2/source-file"],
   journal: ["journal/*"],
   data: ["model/layers", "model/spatial", "model/packed-board", "model/model", "records/*"],
-  meaning: ["geometry/*", "model/hierarchy", "model/signals", "model/net-ties", "model/packed-store", "transactions/edit-summary"],
+  meaning: ["geometry/*", "model/hierarchy", "model/signals", "model/net-ties", "model/packed-store", "transactions/edit-summary", "records/project-rules"],
   format: ["format2/*", "model/revision-store", "model/project-selection", "records/table-format"],
   commit: ["transactions/*", "model/board-edit", "collab/*"],
   services: ["findings/*", "jobs/*", "faults/*", "holdings/*", "runtime/project-session", "runtime/idle", "runtime/power", "runtime/adaptive"],

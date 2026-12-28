@@ -86,7 +86,7 @@ globalThis.WaffleNoteFields = (() => {
     return entry.defs.get(id);
   }
   function occurrences(project,doc,opts) {
-    const H=/** @type {any} */ (globalThis.WaffleHierarchy);
+    const H=globalThis.Waffle?.sheetInstances?.();
     const prepared=opts.instances || H?.peek?.(project)?.instances;
     if (prepared) return prepared.filter(i=>i.doc.id===doc.id);
     if (!H) return [];

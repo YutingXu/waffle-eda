@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if (typeof require === "function") {
   if (!globalThis.WaffleGeometry) require("../../shared/geometry-graphics/geometry.js");
   if (!globalThis.WaffleGeometryMaterial) require("../../kernel/geometry/geometry-material.js");

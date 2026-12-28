@@ -398,6 +398,15 @@ globalThis.WaffleBoardShape = (() => {
     globalThis.WaffleLazy?.need("WaffleBoardShapeUI").then(U => { if (host.isConnected !== false) U.properties(host, ctx, opt); }, e => { ctx.info?.(e.message); });
   }
 
+  globalThis.Waffle?.provideRegionShape?.({regionOf, translate, mapCutoutRegions, signature});
+  globalThis.Waffle?.registerValidator?.("boardShape", {
+    document(d, {invalid}) {
+      if (d.boardShape != null) {
+        try { validate(d.boardShape); } catch { throw invalid(); }
+      }
+    }
+  });
+
   return {
     TOL, CHAIN_TOL, roundPoint:P, roundScalar:r6, validSegment:validSeg, validPoint:pt, boundsOf, mapCutoutRegions,
     line, arc, ends, head, tail, reverse, sweep, segLength, arcPoints, splitArc, within, angleOf, pointAt:at, cornerCut,

@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if (!globalThis.WaffleStackupMaterials && typeof require === "function") (0, require)("./stackup-materials.js");
 if (!globalThis.WaffleBoardShape && typeof require === "function") (0, require)("../../kernel/geometry/board-shape-core.js");
 

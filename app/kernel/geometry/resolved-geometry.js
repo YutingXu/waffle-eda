@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("./copper.js");
 
 // The editor, workers and detached output jobs resolve the same authored owners.
 // View state (camera, visible layers, selection and render preferences) stays outside this module.

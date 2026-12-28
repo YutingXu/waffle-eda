@@ -1304,6 +1304,13 @@ globalThis.WaffleSignals = (() => {
     return n;
   }
 
+  G.Waffle?.registerValidator?.("signals", {
+    project(p, {invalid, lenient, normalize}) {
+      if (p.signals != null) validate(p.signals, invalid, lenient);
+      if (normalize) attach(p);
+    }
+  });
+
   return Object.freeze({VERSION, KINDS, validate, attach, bindOwner, projectOf, series, seriesPairs, channelPairs, seriesAcross, model, scopeEnv, fromLegacy, toLegacy, canonicalLegacy, legacyOf, effective,
     edit, applyClasses, xsView, renameNet, hash, exportName, supply, hasDirective, directives, orientPair,
     // The netlist index of a board ({parts, pinsOf, gen}), as model() reads it.

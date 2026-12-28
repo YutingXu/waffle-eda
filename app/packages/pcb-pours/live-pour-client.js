@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if (!globalThis.WaffleJobHost && typeof require === "function") require("../../shell/loader-workers/job-host.js");
 if (!globalThis.WaffleI18n && typeof require === "function") require("../../shell/prefs-theme-i18n/i18n.js");
 // DRC and live refill both mirror a board at its committed journal position. A cold read

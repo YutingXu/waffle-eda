@@ -552,6 +552,12 @@ globalThis.WaffleProjectRules = (() => {
     return boards.length;
   }
 
+  G.Waffle?.registerValidator?.("rules", {
+    project(p, {invalid, lenient}) {
+      if (p.rules != null) validate(p.rules, invalid, lenient);
+    }
+  });
+
   return Object.freeze({VERSION, SEVERITIES, WHERE, CLASS_KEYS, CALCULATION, types, ercType, isErc, appliesToBoard, layoutRule, validate, setAside, strip, book, forBoard, erc, ercFallbacks, sourceDocument, originRecords, edit, setBoard, setErc, setNetScope, setCalculationOptions, store, dropBoards, absorb,
     LEVEL_SEVERITY, SEVERITY_LEVEL});
 })();

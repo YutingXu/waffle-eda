@@ -3,7 +3,6 @@ globalThis.Waffle = (() => {
   if (!globalThis.WaffleUUID && typeof require === "function") require("../../shared/encoding-crypto/uuid-v7.js");
   if (!globalThis.WaffleRevisionRecord && typeof require === "function") require("../records/revision-record.js");
   if (!globalThis.WaffleLayers && typeof require === "function") require("./layers.js");
-  if (!globalThis.WaffleCopper && typeof require === "function") require("../geometry/copper.js");
   if (!globalThis.WafflePackedBoard && typeof require === "function") require("./packed-board.js");
   let allocateId = globalThis.WaffleUUID.next;
   const id = () => allocateId();
@@ -397,6 +396,28 @@ globalThis.Waffle = (() => {
   // A rigid board placement (panel instances, Copy Room Formats, Rotate and Flip): X mirrored about `from` when mirror, then
   // turned by `turn` degrees in a part angle's sense (Waffle.rotate: +90 takes +X to +Y, clockwise on screen
   // as Y points down), then `from` moved to `to`; points snap to 1 nm. inner: inner copper layers (layer mirror).
+  // Extension points registered by level 3+ kernel modules (board-shape-core, signals, project-rules, hierarchy)
+  // so level 2 model operations stay free of upward references.
+  const validators = new Map();
+  function registerValidator(id, hooks) {
+    if (typeof id !== "string" || !id) throw Error("Validator id must be a non-empty string.");
+    if (!hooks) { validators.delete(id); return; }
+    validators.set(id, hooks);
+  }
+  let regionShapeProvider = null;
+  function provideRegionShape(provider) {
+    const prev = regionShapeProvider;
+    regionShapeProvider = provider || null;
+    return prev;
+  }
+  let sheetInstancesProvider = null;
+  function provideSheetInstances(provider) {
+    const prev = sheetInstancesProvider;
+    sheetInstancesProvider = provider || null;
+    return prev;
+  }
+  const sheetInstances = () => sheetInstancesProvider;
+
   function boardTransform(from, to, turn = 0, mirror = false, inner = 0) {
     const sign = mirror ? -1 : 1, r6 = v => Math.round(v * 1e6) / 1e6 + 0;
     const at = p => { const q = rotate([sign * (p[0] - from[0]), p[1] - from[1]], turn); return [r6(q[0] + to[0]), r6(q[1] + to[1])]; };
@@ -411,7 +432,7 @@ globalThis.Waffle = (() => {
   // without one is on (layers.js boardLayer).
   function transformItem(item, T, boardLayer = i => i.layer) {
     const {at, turn, mirror, layer, angle, inner} = T;
-    const S = globalThis.WaffleBoardShape, pad = item.kind === "pad" || item.kind === "via";
+    const S = regionShapeProvider, pad = item.kind === "pad" || item.kind === "via";
     const out = mirror && pad ? pcbMirror.pad(item, inner) : {...item};
     const placeArc = g => { const a = transformArc(g, at, turn, mirror); return {...a, start: wrapDegrees(a.start), end: wrapDegrees(a.end)}; };
     if (Array.isArray(item.points)) out.points = item.points.map(at);
@@ -735,17 +756,33 @@ globalThis.Waffle = (() => {
   //   boardScope(project, board)         -> "*" (no stored scope) | [sheet IDs]
   //   boardSheets(project, board)        -> Set of the sheet IDs the board implements
   //   scopeSheets(project, scope, board) -> the same for a scope the board would have ("*" or sheet IDs)
+  // The IDs of the given sheets and every schematic sheet reachable below them through sheet symbols.
+  function sheetSubtree(project, ids) {
+    const out = new Set(ids), byId = new Map();
+    for (const d of project.documents || []) if (d.kind === "schematic") byId.set(d.id, d);
+    const queue = [...out];
+    for (let k = 0; k < queue.length; k++) {
+      const doc = byId.get(queue[k]);
+      if (!doc) continue;
+      for (const item of doc.items || []) {
+        if (item.kind !== "sheetsymbol" || !item.sheet || !byId.has(item.sheet) || out.has(item.sheet)) continue;
+        out.add(item.sheet);
+        queue.push(item.sheet);
+      }
+    }
+    return out;
+  }
   function boardScope(project, board) {
     const ids = board?.sync?.scope, live = Array.isArray(ids) ? ids.filter(id => project.documents.some(d => d.kind === "schematic" && d.id === id)) : [];
     return live.length ? live : "*";
   }
   function scopeSheets(project, scope, board) {
-    if (scope !== "*") return WaffleHierarchy.subtree(project, scope);
+    if (scope !== "*") return sheetSubtree(project, scope);
     const claimed = new Set();
     for (const other of project.documents) {
       if (other.kind !== "pcb" || other === board || other.id === board?.id) continue;
       const ids = boardScope(project, other);
-      if (ids !== "*") for (const id of WaffleHierarchy.subtree(project, ids)) claimed.add(id);
+      if (ids !== "*") for (const id of sheetSubtree(project, ids)) claimed.add(id);
     }
     return new Set(project.documents.filter(d => d.kind === "schematic" && !claimed.has(d.id)).map(d => d.id));
   }
@@ -1200,7 +1237,7 @@ globalThis.Waffle = (() => {
     // so a stale outline stays stale. Without the board-shape module the extents check decides.
     const contour=c=>c.map(g=>g.kind==="arc"?transformArc(g,reflect,0,true):{kind:"line",a:reflect(g.a),b:reflect(g.b)});
     function region(r,before,after){
-      const S=globalThis.WaffleBoardShape,{sig,cutoutRegions,...rest}=r;
+      const S=regionShapeProvider,{sig,cutoutRegions,...rest}=r;
       const out={...rest,contour:contour(r.contour||[]),cutouts:(r.cutouts||[]).map(contour)};
       if(sig!=null && S)out.sig=sig===S.signature(before)?S.signature(after):sig;
       return cutoutRegions&&S?S.mapCutoutRegions(r,out,contour):out;
@@ -1702,7 +1739,7 @@ globalThis.Waffle = (() => {
   function moveItem(item,dx,dy,src=item) {
     if(item.kind==="imageMarkup")return;
     if(src.points){
-      const S=globalThis.WaffleBoardShape,region=S?.regionOf?.(src);
+      const S=regionShapeProvider,region=S?.regionOf?.(src);
       const move=([x,y])=>[x+dx,y+dy];
       const arc=src.arc,hold=src!==item&&!(dx||dy);
       if(arc?.kind==="arc")item.arc=hold?arc:{...arc,c:move(arc.c)};
@@ -2391,8 +2428,10 @@ globalThis.Waffle = (() => {
     if(!obj(p)||p.format!=="atrium"||p.version!==1||!str(p.name)||!Array.isArray(p.library)||!Array.isArray(p.documents)||!p.documents.length)invalid();
     if(normalize)WaffleLayers.readProject(p);
     if(p.importNotes!=null&&(!Array.isArray(p.importNotes)||!p.importNotes.every(str)))invalid();
-    if(p.rules!=null){if(!obj(p.rules))invalid();globalThis.WaffleProjectRules?.validate(p.rules,invalid,lenient);}if(p.ruleSets!=null&&globalThis.WaffleRuleSets)WaffleRuleSets.validateStore(p.ruleSets);
-    if(p.signals!=null){if(!obj(p.signals))invalid();globalThis.WaffleSignals?.validate(p.signals,invalid,lenient);}if(normalize)globalThis.WaffleSignals?.attach(p);
+    if(p.rules!=null&&!obj(p.rules))invalid();if(p.ruleSets!=null&&globalThis.WaffleRuleSets)WaffleRuleSets.validateStore(p.ruleSets);
+    if(p.signals!=null&&!obj(p.signals))invalid();
+    const validatorContext={invalid,lenient,normalize};
+    for(const hook of validators.values())hook.project?.(p,validatorContext);
     if(p.multichannel!=null){if(typeof p.multichannel!=="object"||Array.isArray(p.multichannel))invalid();globalThis.WaffleMultichannel?.validate(p.multichannel,lenient);}
     if(p.layoutBlocks!=null){if(!Array.isArray(p.layoutBlocks))invalid();if(globalThis.WaffleBlocks)p.layoutBlocks.forEach(b=>WaffleBlocks.validate(b));}
     if(p.outputJobs!=null){
@@ -2742,7 +2781,8 @@ globalThis.Waffle = (() => {
       if(d.origin!=null&&(d.kind!=="pcb"||!point(d.origin)))invalid();
       if(d.rooms!=null){if(d.kind!=="pcb"||!Array.isArray(d.rooms))invalid();globalThis.WaffleRooms?.validate(d.rooms,invalid);}
       if(d.componentClasses!=null){if(d.kind!=="pcb")invalid();globalThis.WaffleComponentClasses?.validate(d.componentClasses,invalid);}
-      if(d.boardShape!=null){if(d.kind!=="pcb")invalid();if(globalThis.WaffleBoardShape)try{WaffleBoardShape.validate(d.boardShape);}catch{invalid();}}
+      if(d.boardShape!=null&&d.kind!=="pcb")invalid();
+      for(const hook of validators.values())hook.document?.(d,validatorContext);
       if(d.boardShape?.cutoutRegions!=null){
         if(!obj(d.boardShape.cutoutRegions)||!Array.isArray(d.boardShape.cutouts))invalid();
         for(const [index,r] of Object.entries(d.boardShape.cutoutRegions)){
@@ -3194,5 +3234,5 @@ globalThis.Waffle = (() => {
     if (typeof host.edit !== "function") fn();
     else if (host.edit(fn, label, touched, scope) === false) throw Error(host.lastInfo?.() || "Nothing was changed.");
   }
-  return {locks,editOrThrow,readJSON,gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,named,setElsewhere,everyDocument,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,freeBuffer,padCornerRatio,padNumericSpec,padDimensions,partParameters,variants,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,fileArc,transformArc,boardTransform,transformItem,transformRef,copiedDimension,alongAxis,pathArc,pathLength,PIN_DIR,pinArt,shownPinText,pinTextFor,pinTextShown,isPinText,nearSegment,offsetPoly,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,projectSheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,findDocument,boardSelection,currentBoard,preferredDocument,findPart,boardScope,boardSheets,scopeSheets,partKeys,holdsPart,sharedBoards,boardExpects,coverage,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,placedFootprint,placedDefinition,retainedMirrorSource,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,sameGeometry,pcbMirror,footprintPadKeys,inFootprint,about,aboutKey,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,joinGate,packageRefs,wireVertices,NET_TAG_KINDS,isNetTag,netTagName,itemNet,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,packBackdrill,setBackdrillSide,pruneOrphanMeanders,settleMeanders,transformMeanders,lostMeanders,moveMeanders,terminalContacts,examined};
+  return {locks,editOrThrow,registerValidator,provideRegionShape,provideSheetInstances,sheetInstances,sheetSubtree,readJSON,gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,named,setElsewhere,everyDocument,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,freeBuffer,padCornerRatio,padNumericSpec,padDimensions,partParameters,variants,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,fileArc,transformArc,boardTransform,transformItem,transformRef,copiedDimension,alongAxis,pathArc,pathLength,PIN_DIR,pinArt,shownPinText,pinTextFor,pinTextShown,isPinText,nearSegment,offsetPoly,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,projectSheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,findDocument,boardSelection,currentBoard,preferredDocument,findPart,boardScope,boardSheets,scopeSheets,partKeys,holdsPart,sharedBoards,boardExpects,coverage,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,placedFootprint,placedDefinition,retainedMirrorSource,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,sameGeometry,pcbMirror,footprintPadKeys,inFootprint,about,aboutKey,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,joinGate,packageRefs,wireVertices,NET_TAG_KINDS,isNetTag,netTagName,itemNet,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,packBackdrill,setBackdrillSide,pruneOrphanMeanders,settleMeanders,transformMeanders,lostMeanders,moveMeanders,terminalContacts,examined};
 })();
