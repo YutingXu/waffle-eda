@@ -178,8 +178,8 @@ globalThis.WaffleFootprintWizardUI = (() => {
       const fp = result.footprint, i = fp.ipc;
       const grid = el("div", null, "ui-stat-grid");
       const add = (k, v) => { const c = el("div", null, "ui-stat-cell"); c.append(el("span", k, "ui-stat-label"), el("span", v, "ui-stat-value")); grid.append(c); };
-      if (i.Z != null) { add("Z (toe span)", i.Z.toFixed(2) + " mm"); add("G (heel gap)", i.G.toFixed(2) + " mm"); add("X (land width)", i.X.toFixed(2) + " mm"); add("Land", i.padLength.toFixed(2) + " × " + i.X.toFixed(2) + " @ ±" + i.padCentre.toFixed(3)); }
-      if (i.goal?.toe != null) add("Goals JT/JH/JS", [i.goal.toe, i.goal.heel, i.goal.side].map(v => v.toFixed(2)).join(" / "));
+      if (i.Z != null) { add("Z (toe span)", i.Z.toFixed(2) + " mm"); add("G (heel gap)", i.G.toFixed(2) + " mm"); add("X (land width)", i.X.toFixed(2) + " mm"); add("Land", i.padLength.toFixed(2) + " × " + i.X.toFixed(2) + " mm, centred at ±" + i.padCentre.toFixed(3) + " mm"); }
+      if (i.goal?.toe != null) add("Goals JT/JH/JS", [i.goal.toe, i.goal.heel, i.goal.side].map(v => v.toFixed(2)).join(" / ") + " mm");
       if (i.roundOff != null) add("Round-off", i.roundOff === "kicad" ? "KiCad" : i.roundOff + " mm");
       if (i.land != null) add("Land Ø", i.land.toFixed(2) + " mm");
       if (i.hole != null) add("Hole Ø", i.hole.toFixed(2) + " mm");

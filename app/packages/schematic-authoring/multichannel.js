@@ -711,7 +711,7 @@ globalThis.WaffleMultichannel = (() => {
     const routed = copies.filter(([c]) => c.kind === "track" || c.kind === "via").map(([c]) => c);
     if (!routed.length) return copies;
     const RU = globalThis.WaffleRules;
-    if (!RU?.resolver) throw Error("Copy room formats needs the design rules module (rules.js) to keep copied routing clear of the copper that stays.");
+    if (!RU?.resolver) throw Error("Copy room formats needs the design rules module to keep copied routing clear of the copper that stays.");
     const K = RU.kit, rules = RU.resolver(board, {project}), reach = rules.clearanceMax, far = r => [r.box[0] - reach, r.box[1] - reach, r.box[2] + reach, r.box[3] + reach];
     // The copies' copper features, and the copper that stays near them: tracks and vias not removed, pads of parts that do not move.
     const made = K.extract(WaffleCopper.part(board, routed), defs, {copperOnly:true}).copper, near = WaffleSpatial.create(made, far);

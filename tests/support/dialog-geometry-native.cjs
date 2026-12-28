@@ -356,7 +356,7 @@ function cases(page) {
     {name:"Open a saved transaction with an external conflict",async open() {
       assert.ok(await openWorkshop("journal"));
       await modal("Resolve external changes").getByRole("combobox").selectOption("merged");
-      await modal("Resolve external changes").getByRole("textbox",{name:"Merged records for Sensor.wsch"}).waitFor();
+      await modal("Resolve external changes").getByRole("textbox",{name:"Merged version of Sensor.wsch"}).waitFor();
     }},
     {name:"Open a folder with a retained private draft",async open() {
       await page.evaluate(() => { delete window.WaffleHost; });

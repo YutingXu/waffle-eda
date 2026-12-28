@@ -164,7 +164,7 @@ globalThis.WaffleAI=(()=>{
     if(globalThis.location?.protocol==="file:"){try{pythonScript=fileUrlPath(location.href);}catch{}}
     pythonScript=globalThis.WaffleHost?.mcpServerPath||pythonScript;
     const access=K.select([["read","Read only"],["proposal","Propose changes for review"],["write","Allow writes to this saved project"],["full","Full trust (writes + harness workspace roots)"]],{label:"Saved project access"});
-    const wsInput=K.field({placeholder:os==="windows"?"C:\\path\\to\\designs (optional workspace root)":"/path/to/designs (optional workspace root)",label:"Workspace root folder"});
+    const wsInput=K.field({placeholder:"Optional",label:"Workspace root folder"});
     wsInput.spellcheck=false;wsInput.autocomplete="off";
     const configuration=(path,ws)=>JSON.stringify({mcpServers:{"waffle-eda":{command:cmd,args:serverArgs(pythonScript,path||(ws?"":placeholder),access.value,ws)}}},null,2);
     const input=K.field({placeholder:os==="windows"?"C:\\path\\to\\Design.waffle (or .PrjPcb / .kicad_pro)":"/path/to/Design.waffle (or .PrjPcb / .kicad_pro)",label:"Saved project"});

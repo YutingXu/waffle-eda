@@ -57,7 +57,7 @@ globalThis.WaffleFabProfiles = (() => {
         edgeClearance:L.edgeClearance, blind:!!L.blind, buried:!!L.buried, microvia:!!L.microvia, viaInPad:!!L.viaInPad, backdrill:!!L.backdrill,
         thickness:x.thickness, copper:x.copper, ...(x.innerCopper ? {innerCopper:x.innerCopper} : {}),
         preset:Object.freeze({id, dataVersion:p.dataVersion, retrieved:p.retrieved, hash:p.hash}), sources:p.sources,
-        notes:[p.summary, "From the " + p.vendor + " fab preset " + id + " (data " + p.dataVersion + ", read " + p.retrieved + "); each value's source is in Design › Apply fab profile…."].filter(Boolean)}));
+        notes:[p.summary, "From the " + p.vendor + " fab preset " + id + " (data " + p.dataVersion + ", read " + p.retrieved + "); each value's source is in Design › Apply fab profile."].filter(Boolean)}));
     }
     return out;
   }
@@ -212,7 +212,7 @@ globalThis.WaffleFabProfiles = (() => {
   // Parses a .waffle-fab file. Returns the cleaned profiles (not yet saved).
   function importText(text) {
     const raw = typeof text === "string" ? globalThis.Waffle.readJSON(text, "fab profile file") : text;
-    if (!plain(raw) || raw.format !== "atrium-fab" || raw.version !== 1 || !Array.isArray(raw.profiles)) throw Error("Choose a .waffle-fab file (format atrium-fab, version 1).");
+    if (!plain(raw) || raw.format !== "atrium-fab" || raw.version !== 1 || !Array.isArray(raw.profiles)) throw Error("This is not a Waffle fab profile. Choose a .waffle-fab file.");
     if (raw.profiles.length > 200) throw Error("The file holds too many profiles.");
     return raw.profiles.map(p => {const c = cleanProfile(p); if (BUILTIN.some(b => b.id === c.id)) c.id = "user-" + c.id; return c;});
   }

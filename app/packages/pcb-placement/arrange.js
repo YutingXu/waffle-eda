@@ -30,7 +30,7 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../../
 globalThis.WaffleArrange = (() => {
   const A = () => globalThis.Waffle;
   const fail = m => { throw Error(m); };
-  const Draw = () => globalThis.WafflePCBDraw || fail("Arrange needs the board drawing module (pcb-draw.js) for keep-outs.");
+  const Draw = () => globalThis.WafflePCBDraw || fail("Arrange needs the board drawing module for keep-outs.");
   const EPS = 1e-9, MAX_CELLS = 400, MIN_STEP = 0.25;
   // net-intent.js (isSupply) when loaded; this regex is the fallback for one release (docs/design/net-intent.md §15).
   const POWER_RE = /^(GND|AGND|DGND|PGND|SGND|EARTH|VSS|VDD|VCC|VEE|VBAT|VBUS|VIN|VREF|\+?\d+V\d*|\+?\d+V|V\d+V\d*|-\d+V\d*)\b/i;

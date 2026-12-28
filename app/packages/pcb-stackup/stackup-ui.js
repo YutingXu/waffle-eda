@@ -1352,7 +1352,7 @@ globalThis.WaffleStackupUI = (() => {
       if (dialogClosed || epoch !== solveEpoch) return;
       if (!FS) {
         fieldRun = {epoch, profileId:p.id, mode, pendingSigs:new Set(), done:0, total:queue.length,
-          text:"2D field solver unavailable", tone:"danger", notice:"The 2D field solver (field-solver.js) is not available."};
+          text:"2D field solver unavailable", tone:"danger", notice:"The 2D field solver is not available."};
         paintImpedance({skipAutoSolve:true});
         return;
       }

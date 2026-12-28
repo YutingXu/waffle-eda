@@ -330,7 +330,7 @@ globalThis.WaffleTutorial = (() => {
       done: new Set(), skipped: new Set(), last: null, returnTo: null};
     const emit = ev => { for (const fn of listeners) try { fn(ev, c); } catch (e) { globalThis.console?.error?.(e); } };
     c.on = fn => { listeners.add(fn); return () => listeners.delete(fn); };
-    c.author = () => globalThis.WaffleSchAuthor || need(null, "Design authoring (sch-author.js) is not loaded.");
+    c.author = () => globalThis.WaffleSchAuthor || need(null, "Design authoring is not loaded.");
     c.need = names => { const L = globalThis.WaffleLazy, list = [].concat(names);
       if (list.every(n => globalThis[n] != null)) return Promise.resolve(Array.isArray(names) ? list.map(n => globalThis[n]) : globalThis[names]);
       if (!L) return Promise.reject(Error(list.find(n => globalThis[n] == null) + " is not loaded."));

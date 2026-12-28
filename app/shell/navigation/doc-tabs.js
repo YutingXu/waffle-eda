@@ -26,7 +26,7 @@
 //   WaffleDocTabs.modified(id) -> boolean;  kindName(kind) -> "Schematic", "PCB", …
 //   WaffleDocTabs.askSave(name) -> Promise<"save"|"discard"|null>: the same question for one named document or editor
 globalThis.WaffleDocTabs = (() => {
-  const KINDS = {schematic: "Schematic", pcb: "PCB", drawing: "Draftsman", panel: "Panel", library: "Library", schlib: "Schematic Library",
+  const KINDS = {schematic: "Schematic", pcb: "PCB", drawing: "Drawing", panel: "Panel", library: "Library", schlib: "Schematic Library",
     pcblib: "PCB Library", rules: "Rules", compare: "Compare"};
   const kindName = k => KINDS[k] || (k ? k[0].toUpperCase() + k.slice(1) : "Other");
   const D = () => globalThis.document, V = () => globalThis.WaffleVSKeys, ST = () => globalThis.WaffleSplitTabs;

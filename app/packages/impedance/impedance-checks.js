@@ -305,7 +305,7 @@ globalThis.WaffleImpedanceChecks = (() => {
       const copperCuts = (k, ax, ay, bx, by, out) => layerIdx(k).cuts(ax, ay, bx, by, out);
       found.push(...referenceCheck({tracks, values, copperAt, copperCuts, holes: vias}), ...referenceChangeCheck({vias, tracks, values, refNet, stitches, caps}, {most}));
       for (const n of local) notes?.push?.(n);
-    } else notes?.push?.("Reference plane checks for impedance profiles need the signal integrity module (si.js).");
+    } else notes?.push?.("Reference plane checks for impedance profiles need the signal integrity module.");
     let count = 0;
     for (const v of found) {
       const t = byId.get(v.id) || tracks.find(x => x.net === v.net), r = t && ruleOf.get(t.id);

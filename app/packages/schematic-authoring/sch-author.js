@@ -303,7 +303,7 @@ globalThis.WaffleSchAuthor = (() => {
   }
   function roundBoardCorners(shape, list) {
     const BS = globalThis.WaffleBoardShapeEditing;
-    if (!BS?.roundCornersEach) fail("Board shape editing (board-shape-editing.js) is not loaded.");
+    if (!BS?.roundCornersEach) fail("Board shape editing is not loaded.");
     if (!Array.isArray(list) || !list.length) fail("corners must be a non-empty list of {style, size, at | contour | vertex}.");
     const contours = [shape.contour, ...(shape.cutouts || [])];
     const cornerAt = (p, n) => {
@@ -341,7 +341,7 @@ globalThis.WaffleSchAuthor = (() => {
       fail("Name the document whose components to delete (a designator is on the schematic and the board), or pass all_documents.");
     const docs = a.document != null ? [A.findDocument(p, a.document) || fail("No document " + a.document + ".")] : p.documents;
     if (a.where != null) {
-      if (!Q) fail("WaffleQuery is not available in this build (packages/query/query.js).");
+      if (!Q) fail("Queries are not available in this build.");
       hit = Q.targets(p, docs[0], a.where, {expect: a.expectCount, named: a.document != null, picked: !!(a.ids || a.designators)});
       for (const id of hit.ids) ids.add(id);
     } else if (a.expectCount != null) fail("expect_count applies to a where query.");

@@ -838,7 +838,7 @@ globalThis.WaffleDrawing = (() => {
   }
   // One page per sheet, at the sheet's own size (1:1).
   function pages(project, ref, o = {}) {
-    const P = PDF() || fail("PDF output needs pdf.js."), doc = drawingOf(project, ref), D = normalize(drawingData(doc));
+    const P = PDF() || fail("PDF output needs the PDF module."), doc = drawingOf(project, ref), D = normalize(drawingData(doc));
     const missing = missingBoards(project, D);
     if (missing.length) fail(missing.join(" "));
     const ctx = contextFor(project, {...doc,drawing:D}, {date:o.date,dateText:o.dateText,variant:o.variant,cache:o.cache,board:o.board});
@@ -901,8 +901,8 @@ globalThis.WaffleDrawing = (() => {
   // Vector SVG export: renders each drawing sheet through WafflePDF.recorder + WafflePDF.svg
   // (the same vector pipeline used by PDF export and print.js).
   function svgPages(project, ref, o = {}) {
-    const P = PDF() || fail("SVG export needs pdf.js.");
-    if (!P.recorder || !P.svg) fail("SVG export needs print.js.");
+    const P = PDF() || fail("SVG export needs the PDF module.");
+    if (!P.recorder || !P.svg) fail("SVG export needs the print module.");
     const doc = drawingOf(project, ref), D = normalize(drawingData(doc));
     const r = pages(project, {...doc, drawing: D}, o);
     return {notes: r.notes, list: r.list.map((p, i) => {

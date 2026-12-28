@@ -80,8 +80,8 @@ globalThis.WaffleSI = (() => {
   const dist = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
   const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
   const own = (o, k) => o != null && Object.prototype.hasOwnProperty.call(o, k);
-  const I = () => globalThis.WaffleImpedance || fail("The impedance solver (impedance.js) is not loaded.");
-  const S = () => globalThis.WaffleStackup || fail("The layer stack (stackup.js) is not loaded.");
+  const I = () => globalThis.WaffleImpedance || fail("The impedance solver is not loaded.");
+  const S = () => globalThis.WaffleStackup || fail("The layer stack is not loaded.");
   function fail(m) { throw Error(m); }
   function segDist(p, a, b) {
     const dx = b[0] - a[0], dy = b[1] - a[1], l = dx * dx + dy * dy;
@@ -1834,7 +1834,7 @@ globalThis.WaffleSI = (() => {
         }
       }
     }
-    if (list.every(p => p.status === "nomodel") && list.length) events.push({kind: "no-reference", net, id: s.id, layer: s.layer, at: lerp(s.a, s.b, .5), a: s.a, b: s.b, length: r4(s.len), detail: "No reference plane: impedance undefined"});
+    if (list.every(p => p.status === "nomodel") && list.length) events.push({kind: "no-reference", net, id: s.id, layer: s.layer, at: lerp(s.a, s.b, .5), a: s.a, b: s.b, length: r4(s.len), detail: "No plane beside this track, so its impedance is unknown"});
     return events;
   }
   function* steps(doc, defs, options = {}) {
@@ -3303,7 +3303,7 @@ globalThis.WaffleSI = (() => {
         function table(cols, rows, onRow, emptyMsg) {
           if (!rows.length) {
             const ew = el("div", null, "si-empty-wrap"), eb = el("div", null, "ui-empty", {"data-centred": ""});
-            eb.append(el("p", emptyMsg || "Nothing to report", "ui-empty-title"), el("p", "No findings in this category for the current board."));
+            eb.append(el("p", emptyMsg[0], "ui-empty-title"), el("p", emptyMsg[1]));
             ew.append(eb); return ew;
           }
           const labels = cols.map(c => Array.isArray(c) ? c[0] : c);
@@ -3323,6 +3323,8 @@ globalThis.WaffleSI = (() => {
           wrap.querySelectorAll("thead th").forEach((th, i) => { if (Array.isArray(cols[i]) && cols[i][1] === "num") th.classList.add("is-number"); });
           return wrap;
         }
+        const KIND_WORDS = {void: "Gap in the plane", partial: "Over the plane's edge", split: "Along a plane split", "split-crossing": "Crosses a plane split", "no-reference": "No reference plane",
+          shared: "Same plane", via: "Stitching via", capacitor: "Stitching capacitor", "missing-via": "No stitching via", "net-change": "No stitching capacitor", "unassigned-plane": "Plane without a net"};
         const pct = v => v == null ? "—" : (v > 0 ? "+" : "") + v + " %";
         const numTd = v => el("td", v == null ? "—" : String(v), "is-number");
         function worstFindingFor(n, R) {
@@ -3358,7 +3360,7 @@ globalThis.WaffleSI = (() => {
             mRow("Target", n.target ? n.target + " Ω ±" + n.tolerance + " %" + (n.profileName ? " (" + n.profileName + ")" : n.source === "default" ? " (fallback)" : "") : "None"),
             mRow("Worst Δ", pct(n.worstDev), n.worstDev != null ? (n.status === "fail" ? "fail" : n.status === "warn" ? "warn" : "ok") : null),
             mRow("Length", fmt(n.length) + (n.outside > 0 ? " · " + fmt(n.outside) + " outside" : "")),
-            mRow("Findings", "Ref " + n.events.length + " · Ret " + n.counts.ret + " · Xtalk " + n.counts.xt)
+            mRow("Findings", "Reference " + n.events.length + " · Return path " + n.counts.ret + " · Crosstalk " + n.counts.xt)
           );
           if (n.supply) metrics.append(mRow("Supply", n.supply.voltage + " V (" + n.supply.rule + ")"));
 
@@ -3407,24 +3409,24 @@ globalThis.WaffleSI = (() => {
           setCount("crosstalk", xtIssues || R.crosstalk.length, xtIssues ? "warning" : "");
           setCount("pairs", R.pairs.length, pairFails ? "danger" : "");
 
-          if (tab === "nets") mainPane.append(table(["Net", ["Length", "num"], ["Z min–max", "num"], ["Target", "num"], ["Worst Δ", "num"], ["Ref", "num"], ["Ret", "num"], "Status"],
+          if (tab === "nets") mainPane.append(table(["Net", ["Length", "num"], ["Z min–max", "num"], ["Target", "num"], ["Worst Δ", "num"], ["Reference", "num"], ["Return path", "num"], "Status"],
             sortedNets(R).map(n => ({status: n.status, selected: n.net === focusNet, of: n,
               cells: [n.net + (n.pair ? " (" + n.pair.role + ")" : ""), numTd(fmt(n.length)), numTd(n.zMin != null ? n.zMin + "–" + n.zMax + "\u00a0Ω" : "—"),
                 numTd(n.target ? n.target + "\u00a0Ω ±" + n.tolerance + "\u00a0%" + (n.source === "default" ? "*" : "") : "—"),
                 numTd(pct(n.worstDev)), numTd(n.events.length), numTd(n.counts.ret), statusPill(n.status)]})),
-            n => locate(n.results.keys().next().value?.id, null, n.net), "No signal nets routed"));
+            n => locate(n.results.keys().next().value?.id, null, n.net), ["No routed signal nets", "Route a signal net, then analyse the board again."]));
           if (tab === "reference") mainPane.append(table(["Net", "Kind", "Layer", "Reference", ["Length", "num"], "Detail"], R.events.map(e => ({status: e.kind === "partial" ? "warn" : "fail", selected: e === opened, of: e,
-            cells: [e.net, e.kind, e.layer, e.ref || "—", numTd(e.length != null ? fmt(e.length) : "—"), el("td", told(e), "si-detail-col")]})),
-            e => locate(e.id, e.at, e.net), "No reference plane discontinuities"));
+            cells: [e.net, KIND_WORDS[e.kind], e.layer, e.ref || "—", numTd(e.length != null ? fmt(e.length) : "—"), el("td", told(e), "si-detail-col")]})),
+            e => locate(e.id, e.at, e.net), ["No gaps in the reference planes", "Every analysed track has an unbroken plane beside it."]));
           if (tab === "return") mainPane.append(table(["Net", "Layers", "Kind", ["Distance", "num"], "By", "Status"], R.returns.map(x => ({status: x.status, selected: x === opened, of: x,
-            cells: [x.net, x.from + " → " + x.to, x.kind, numTd(x.distance != null ? fmt(x.distance) : "—"), x.by || "—", statusPill(x.status)]})),
-            x => locate(x.via, x.at, x.net), "No return path issues"));
+            cells: [x.net, x.from + " → " + x.to, KIND_WORDS[x.kind], numTd(x.distance != null ? fmt(x.distance) : "—"), x.kind === "capacitor" ? x.by : "—", statusPill(x.status)]})),
+            x => locate(x.via, x.at, x.net), ["No layer changes to check", "No analysed net changes its reference plane at a via."]));
           if (tab === "crosstalk") mainPane.append(table(["Victim", "Aggressor", "Relation", ["Coupled", "num"], ["Min gap", "num"], ["NEXT (est.)", "num"], ["FEXT (est.)", "num"], "Status"], R.crosstalk.map(x => ({status: x.status, selected: x === opened, of: x,
-            cells: [x.victim, x.aggressor, x.relation, numTd(fmt(x.length)), numTd(fmt(x.minGap)), numTd(x.nextPct + " %"), numTd(x.fextPct + " %"), statusPill(x.status)]})),
-            x => locate(null, x.stretches[0]?.a, x.victim), "No coupled crosstalk runs"));
+            cells: [x.victim, x.aggressor, x.relation === "adjacent" ? "Adjacent layers" : "Same layer", numTd(fmt(x.length)), numTd(fmt(x.minGap)), numTd(x.nextPct + " %"), numTd(x.fextPct + " %"), statusPill(x.status)]})),
+            x => locate(null, x.stretches[0]?.a, x.victim), ["No coupled tracks", "No analysed nets run side by side for long enough to couple."]));
           if (tab === "pairs") mainPane.append(table(["Pair", ["Length +", "num"], ["Length −", "num"], ["Skew", "num"], ["Delay skew", "num"], ["Uncoupled", "num"], "Status"], R.pairs.map(p => ({status: p.status, selected: p === opened, of: p,
             cells: [p.name, numTd(fmt(p.lengthP)), numTd(fmt(p.lengthN)), numTd(fmt(p.skew)), numTd(p.delaySkew + " ps"), numTd(fmt(p.uncoupled)), statusPill(p.status)]})),
-            p => locate(null, p.runs[0]?.a, p.positive), "No differential pairs defined"));
+            p => locate(null, p.runs[0]?.a, p.positive), ["No differential pairs", "Define a pair under Route › Differential pairs, then analyse the board again."]));
           if (tab === "crosstalk") mainPane.append(el("p", "Crosstalk estimate: Kb = (Cm/C + Lm/L)/4, NEXT = Kb·min(1, 2Lc/(v·Tr)), FEXT = Lc/(2v·Tr)·|Cm/C − Lm/L|. Broadside ±50 %.", "si-hint"));
           if (tab === "nets") mainPane.append(el("p", "* Fallback target (no layer stack impedance profile assigned to this net's rule).", "si-hint"));
           paintDetail(R);

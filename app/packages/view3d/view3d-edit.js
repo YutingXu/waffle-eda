@@ -554,7 +554,7 @@ globalThis.WaffleView3DEdit = (() => {
   // Direct helper: tessellate STEP text via WaffleSTEPImport and extract planar faces.
   function extractPlanarFacesFromStep(stepText, matrix, opts = {}) {
     const SI = G.WaffleSTEPImport;
-    if (!SI) throw Error("STEP face extraction needs WaffleSTEPImport (step-import.js).");
+    if (!SI) throw Error("STEP face extraction needs the STEP reader.");
     const res = typeof stepText === "string" ? SI.tessellate(stepText) : stepText;
     if (!res?.parts?.length) return [];
     return extractPlanarFaces(res, {...opts, matrix});

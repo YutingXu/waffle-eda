@@ -1217,8 +1217,8 @@ globalThis.WaffleLibrary = (() => {
   }
   function readLibraryFile(text, fileName = "", onEntry) {
     let data;
-    try { data = JSON.parse(String(text).replace(/^﻿/, "")); } catch { throw Error("This is not a Waffle library file (.atrlib JSON)."); }
-    if (!isObj(data) || data.format !== "atrium-library" || data.version !== 1 || !Array.isArray(data.defs)) throw Error("This is not a Waffle library file (format atrium-library, version 1).");
+    try { data = JSON.parse(String(text).replace(/^﻿/, "")); } catch { throw Error("This is not a Waffle library file. Choose an .atrlib file."); }
+    if (!isObj(data) || data.format !== "atrium-library" || data.version !== 1 || !Array.isArray(data.defs)) throw Error("This is not a Waffle library file, or it comes from a newer Waffle.");
     const warnings = [], defs = [], ids = new Set(), removed = [];
     for (const [index,raw] of data.defs.entries()) {
       const def = scrub(raw, removed);

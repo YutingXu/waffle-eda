@@ -334,7 +334,7 @@ globalThis.WaffleIPC2152 = (() => {
   function* currentsRun({doc, defs, opts = {}}) {
     const P = globalThis.WafflePDN;
     const out = {tracks: new Map(), vias: new Map(), nets: new Set(), notes: [], failed: [], left: [], ran: false};
-    if (!P) { out.notes.push("PDN currents need the PDN analyser module (pdn.js)."); return out; }
+    if (!P) { out.notes.push("PDN currents need the PDN analyser module."); return out; }
     const stamp = journalStamp(doc, opts.journal), hit = !opts.fresh && pdnCache.get(doc);
     if (stamp && hit?.stamp === stamp && hit.items === doc.items && hit.defs === defs) return hit.out;
     const saved = P.read(doc), setup = saved.nets.filter(n => n.enabled);

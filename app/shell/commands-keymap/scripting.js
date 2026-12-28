@@ -45,7 +45,7 @@ globalThis.WaffleScripting = (() => {
    */
   function runHeadless(project, code, options = {}) {
     // Never evaluate script text in the editor's realm: there, scripts run in the sandbox worker.
-    if (globalThis.document && globalThis.window === globalThis) return Promise.reject(Error("runHeadless is for headless hosts. In the editor, scripts run in the sandboxed worker (WaffleExtensions.runScript)."));
+    if (globalThis.document && globalThis.window === globalThis) return Promise.reject(Error("runHeadless is for headless hosts. In the editor, scripts run in the sandboxed worker."));
     const started = Date.now(), timeoutMs = Math.max(1, options.timeoutMs ?? 5000), log = [];
     const push = (level, args) => { if (log.length < 2000) log.push({level, text: format(args, started + timeoutMs)}); };
     const out = extra => ({ms: Date.now() - started, log, ...extra});

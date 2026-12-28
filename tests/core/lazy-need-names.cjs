@@ -1,7 +1,7 @@
 "use strict";
 // Every literal name the app passes to WaffleLazy.need() can load. need() loads a registered
 // module; for any other name lazy.js load() resolves only when the global already exists and
-// otherwise rejects "<name> is not available in this build." So a name must be one of:
+// otherwise rejects "Part of Waffle is not available in this build." So a name must be one of:
 //   - a module registered at startup (lazy.js, an inline index.html script or an eager script);
 //   - a global an eager <script src> defines;
 //   - registered or defined by the calling file itself, or by a file of the calling file's

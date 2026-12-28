@@ -39,7 +39,7 @@ for (const [, body] of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) {
 }
 assert.ok(inline >= 16, "index.html's inline registrations are read (" + inline + ")");
 // Every dependency names a registered module or an alias of one. need() would reject the
-// dependent module in the editor ("... is not available in this build") and files() throws.
+// dependent module in the editor ("Part of Waffle is not available in this build") and files() throws.
 for (const name of L.modules()) assert.doesNotThrow(() => L.files(name), name + " depends only on registered modules");
 
 const landContours = "kernel/geometry/land-contours.js";
@@ -368,7 +368,7 @@ async function main() {
       .flatMap(f => f.endsWith("/calculation-checks.js") ? [f, f.replace(/js$/, "css")] : [f]), "packages/drc/rules-editor.js", "packages/drc/rules-editor.css"]);
   // A failed load rejects, and a later need() retries.
   appended.length = 0; failNext = "packages/drc/drc.js"; // impedance.js already came in with stackup.js
-  await assert.rejects(L.need("WaffleDRC"), /Couldn't load packages\/drc\/drc\.js/);
+  await assert.rejects(L.need("WaffleDRC"), {part: "packages/drc/drc.js", message: "Part of Waffle did not load. Try again, or restart Waffle."});
   assert.equal(loadCounts().failed,1);
   await tick(); await tick();
   assert.equal(L.pending("WaffleDRC"), false);
@@ -395,14 +395,14 @@ async function main() {
   L.register("WaffleBundle", {scripts: ["bundle.js"]}); defines["bundle.js"] = "WaffleBundle"; alsoDefines["bundle.js"] = ["WaffleBundleRecords"];
   const [records, bundle] = await L.need(["WaffleBundleRecords", "WaffleBundle"]);
   assert.equal(records.from, "bundle.js"); assert.equal(bundle.from, "bundle.js");
-  await assert.rejects(L.need(["WaffleBundle", "WaffleNope"]), /WaffleNope is not available in this build/);
+  await assert.rejects(L.need(["WaffleBundle", "WaffleNope"]), {part: "WaffleNope", message: "Part of Waffle is not available in this build."});
   assert.equal(loadCounts().failed,1,"a successful retry preserves the earlier failure");
   session.stop();
   // A script that reads its dependency when it runs stops when that one failed; both run again for the next need().
   L.register("WaffleBase", {scripts: ["base.js"]}); defines["base.js"] = "WaffleBase";
   L.register("WaffleOnBase", {scripts: ["on-base.js"], deps: ["WaffleBase"]}); defines["on-base.js"] = "WaffleOnBase"; readsAtLoad["on-base.js"] = "WaffleBase";
   failNext = "base.js";
-  await assert.rejects(L.need("WaffleOnBase"), /Couldn't load base\.js/);
+  await assert.rejects(L.need("WaffleOnBase"), {part: "base.js"});
   await tick(); await tick();
   assert.equal((await L.need("WaffleOnBase")).from, "on-base.js");
   // One that reads it and runs all the same holds nothing of it: it runs again too, and so does what reads that one. One
@@ -414,7 +414,7 @@ async function main() {
   module("WaffleAlone", ["shared.js", "alone.js"], [], {"alone.js": "WaffleAlone"});
   L.release("WaffleBase"); failNext = "base.js"; appended.length = 0;
   const [holder, uses, alone] = await Promise.allSettled(["WaffleHoldsHolder", "WaffleUsesBase", "WaffleAlone"].map(name => L.need(name)));
-  assert.match(holder.reason.message, /Couldn't load base\.js/); assert.match(uses.reason.message, /Couldn't load base\.js/);
+  assert.deepEqual([holder.reason.part, uses.reason.part], ["base.js", "base.js"]);
   assert.equal(alone.value?.from, "alone.js", "a module that does not need the failed script is there");
   assert.deepEqual(["WaffleBase", "WaffleHoldsBase", "WaffleHoldsHolder", "WaffleAlone"].map(name => L.has(name)), [false, false, false, true]);
   assert.deepEqual([globalThis.WaffleHoldsBase, globalThis.WaffleHoldsHolder, L.failed("WaffleHoldsHolder")], [undefined, undefined, true]);
@@ -428,7 +428,7 @@ async function main() {
     delete globalThis[defines[src]]; readsAtLoad[src] = "WaffleFindings";
   }
   L.release("WaffleFindings"); failNext = "kernel/findings/findings.js";
-  await assert.rejects(L.need("WaffleChecks"), /Couldn't load kernel\/findings\/findings\.js/);
+  await assert.rejects(L.need("WaffleChecks"), {part: "kernel/findings/findings.js"});
   for (let i = 0; i < 4; i++) await tick();
   await L.need("WaffleChecks");
   assert.ok(globalThis.WaffleChecks && globalThis.WaffleCrossFindings && globalThis.WaffleChecksCross && globalThis.WaffleDRCFindings && globalThis.WaffleERCFindings, "all of them ran again");
@@ -436,7 +436,7 @@ async function main() {
   const [triangulation, reader] = ["step-triangulation.js", "step-import.js"].map(f => "packages/mcad-dxf/" + f);
   Object.assign(defines, {[triangulation]: "WaffleSTEPTriangulation", [reader]: "WaffleSTEPImport"}); readsAtLoad[reader] = "WaffleSTEPTriangulation";
   delete globalThis.WaffleSTEPTriangulation; delete globalThis.WaffleSTEPImport; L.release("WaffleSTEPImport"); failNext = triangulation;
-  await assert.rejects(L.need("WaffleSTEPImport"), /Couldn't load packages\/mcad-dxf\/step-triangulation\.js/);
+  await assert.rejects(L.need("WaffleSTEPImport"), {part: "packages/mcad-dxf/step-triangulation.js"});
   for (let i = 0; i < 4; i++) await tick();
   assert.equal((await L.need("WaffleSTEPImport")).from, reader);
   // The translator's own two scripts: it is there once it can ask, and not before, whichever of them did not load.
@@ -446,7 +446,7 @@ async function main() {
   const jobs = globalThis.WaffleJobs;
   for (const src of [translator[0], "kernel/jobs/jobs.js", translator[1]]) {
     if (translator.includes(src)) { globalThis.WaffleJobs = jobs; failNext = src; } else globalThis.WaffleJobs = {};
-    const loading = assert.rejects(L.need("WaffleTranslatorClient"), translator.includes(src) ? new RegExp("Couldn't load " + src) : /did not load/);
+    const loading = assert.rejects(L.need("WaffleTranslatorClient"), translator.includes(src) ? {part: src} : /did not load/);
     for (let i = 0; i < 6; i++) { assert.equal(globalThis.WaffleTranslatorClient, undefined); assert.equal(L.has("WaffleTranslatorClient"), false); await tick(); }
     await loading;
   }

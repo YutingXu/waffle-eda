@@ -119,7 +119,7 @@ mem.clear();assert.equal(F.userProfiles().length,0);
 const got=F.importText(text);assert.equal(got.length,1);F.saveUser(got[0]);
 assert.deepEqual(F.get(saved.id).track,.1);
 assert.equal(F.applyProfile(board([]),saved.id).rules.list.find(r=>r.type==="width").name,"Shop A – Width");
-assert.throws(()=>F.importText("{\"format\":\"other\"}"),/atrium-fab/);
+assert.throws(()=>F.importText("{\"format\":\"other\"}"),/not a Waffle fab profile/);
 assert.throws(()=>F.importText(JSON.stringify({format:"atrium-fab",version:1,profiles:[{name:"x",track:-1}]})),/track/);
 assert.equal(F.importText(JSON.stringify({format:"atrium-fab",version:1,profiles:[{...F.BUILTIN[0]}]}))[0].id,"user-jlcpcb-2l","imports cannot shadow built-ins");
 assert.equal(F.removeUser(saved.id),true);

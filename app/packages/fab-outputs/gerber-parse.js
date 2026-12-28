@@ -1560,7 +1560,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
     // for a reader that lost its bytes.
     function extractArchive(bytes) {
       const unzip = globalThis.WaffleZip?.unzip;
-      if (typeof unzip !== "function") throw Error("ZIP extraction requires WaffleZip.");
+      if (typeof unzip !== "function") throw Error("ZIP extraction needs the ZIP reader.");
       const raw = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
       const map = unzip(raw);
       const files = [];

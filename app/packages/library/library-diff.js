@@ -227,10 +227,10 @@ globalThis.WaffleLibraryDiff = (() => {
     // A resized pad: its size as one pair, then each other land field that changed, as compareLands reads them.
     for (const x of c.pads.resized) {
       const pad = "Pad " + (x.pad.number || "(unnumbered)") + " ";
-      if (x.fields.includes("w") || x.fields.includes("h")) rows.push([pad + "size", x.before.w + "×" + x.before.h, x.pad.w + "×" + x.pad.h]);
+      if (x.fields.includes("w") || x.fields.includes("h")) rows.push([pad + "size", x.before.w + " × " + x.before.h + " mm", x.pad.w + " × " + x.pad.h + " mm"]);
       for (const k of x.fields.filter(k => k !== "w" && k !== "h")) rows.push([pad + k.replace(/[A-Z]/g, s => " " + s.toLowerCase()), landValue(x.before, k), landValue(x.pad, k)]);
     }
-    for (const x of c.fields) rows.push([sentence(x.key), x.before, x.after]);
+    for (const x of c.fields) rows.push([sentence(x.key), ...[x.before, x.after].map(v => x.key === "state" ? WaffleLibraryStore.LIFECYCLE_LABELS[v] || v : v)]);
     for (const x of c.params) rows.push([x.key, x.before, x.after, x.sourcing]);
     if (rows.length) {
       const t = el("table", "ui-table"), head = el("tr"), list = el("tbody");
@@ -253,7 +253,8 @@ globalThis.WaffleLibraryDiff = (() => {
   // A land field's value as the land comparison reads it: plated unless said otherwise, no drill or angle as 0.
   function landValue(p, k) {
     const v = k === "plated" ? p.plated !== false : k === "drill" || k === "angle" ? p[k] || 0 : p[k] ?? null;
-    return v == null ? "default" : typeof v === "object" ? stable(v) : String(v);
+    return v == null ? "default" : typeof v === "object" ? stable(v) : typeof v === "boolean" ? v ? "yes" : "no"
+      : typeof v !== "number" ? String(v) : /angle$/i.test(k) ? v + "°" : k === "roundRectRatio" ? v * 100 + "%" : v + " mm";
   }
 
 

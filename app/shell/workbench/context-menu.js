@@ -640,7 +640,7 @@ globalThis.WaffleContextMenu = (() => {
     const tabs = strip ? [...strip.querySelectorAll("[data-tab]")].filter(n => !n.hidden).map(n => n.dataset.tab) : [], at = tabs.indexOf(id);
     const pane = strip?.classList.contains("pane-tabs") ? +strip.dataset.pane : null, kinds = tabs.map(x => host.docById(x)?.kind);
     const close = cmd => projectAction("WaffleDocTabs", T => T.run(host, cmd, {id, pane}));
-    const ofKind = {schematic:"Close all schematic documents", pcb:"Close all PCB documents", drawing:"Close all Draftsman documents",
+    const ofKind = {schematic:"Close all schematic documents", pcb:"Close all PCB documents", drawing:"Close all drawings",
       panel:"Close all panel documents"}[doc?.kind] || "Close all " + (doc?.kind || "") + " documents";
     const closing = strip ? [
       ["Close", "close-document", {run:close("close")}],

@@ -176,7 +176,7 @@ globalThis.WaffleRevisionStore = (() => {
   }
 
   // ------------------------------------------------------------ writing and reading snapshots
-  const model = () => G.WaffleFormat2Model || fail("Board revisions need the native project format (format-2-model.js).");
+  const model = () => G.WaffleFormat2Model || fail("Board revisions need the native project format.");
   // A document's fingerprint: the digest of its JSON as the editor holds it. The same fingerprint, the same document, so
   // the bytes written for it last time are its bytes now (a fifth of the time the writer takes for a large board).
   const fingerprint = doc => sha256(JSON.stringify(doc));

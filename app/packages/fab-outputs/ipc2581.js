@@ -33,7 +33,7 @@ globalThis.WaffleIPC2581 = (() => {
     "check() enforces the elements, attributes, enumerations, child order and references this writer relies on, reconstructed from IPC-2581C/B and KiCad's exporter.",
     "Optional details whose exact schema spelling is least certain (impedance Spec, PhyNetPoint attributes) are kept to the common subset; impedance Specs are opt-in."
   ]);
-  const F = () => globalThis.WaffleFabOutputs || (() => { throw Error("IPC-2581 export needs the fabrication outputs module (fab-outputs.js)."); })();
+  const F = () => globalThis.WaffleFabOutputs || (() => { throw Error("IPC-2581 export needs the fabrication outputs module."); })();
 
   // ---------------------------------------------------------------- text helpers
   // Most values are numbers or plain names: one test, and the three replacements only when needed.
@@ -708,7 +708,7 @@ globalThis.WaffleIPC2581 = (() => {
   }
   function parse(text) {
     const xml = globalThis.WaffleXML;
-    if (!xml) throw Error("IPC-2581 checking needs the shared XML reader (mcad-xml.js).");
+    if (!xml) throw Error("IPC-2581 checking needs the shared XML reader.");
     try { return xml.parse(String(text), {profile: "ipc"}); }
     catch (e) { if (xml.XMLError && e instanceof xml.XMLError) throw Error(e.message); throw e; }
   }

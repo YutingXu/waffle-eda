@@ -59,7 +59,7 @@ VS Code habits that apply to a schematic and PCB editor. The policy, per key: th
 | Mod+, | Settings | Preferences | Preferences |  |
 | Mod+K Mod+S | Keyboard shortcuts | Keyboard shortcuts | Keyboard shortcuts |  |
 | Mod+K Mod+T | Colour theme | Colour theme picker | Colour theme picker |  |
-| Mod+K Z | Zen mode | Zen mode | Zen mode | Owned by the docking work (dock.js). |
+| Mod+K Z | Zen mode | Zen mode | Zen mode | Same meaning everywhere. |
 | Mod+K ←/→, F6 | Focus editor group | Focus pane / part | Focus pane / part |  |
 | Mod+K W | Close editor group | Close split | Close split |  |
 | Mod+1…9 | Focus editor group N | Selection memory | Selection memory | Reserved for selection memory (store); panes use Mod+K ←/→ and F6. |
@@ -105,7 +105,7 @@ The *Allegro-like* preset builds on the Altium-style default and adds the functi
 | Strokes (right-drag gestures) | stroke commands (copy, move, zoom, undo…) | — | — | Right-drag pans in Waffle; there is no stroke recogniser. |
 | Typed commands (add connect, slide, move, delete, show element, zoom fit…) | the command console | X, then the command | The command line maps the common ones | add connect, slide, move, delete, show element, show measure, zoom fit/in/out, grid toggle, undo, redo, done, oops, cancel. Anything else: Quick Search. |
 | Environment aliases / funckey | user key bindings in the env file | — | Tools › Keyboard shortcuts… | Waffle imports VS Code keybindings, not Allegro env files. |
-| Design Workflow / Options, Find and Visibility panes | the right-hand panes | — | Properties, Filter and View Configuration panels | Not key bindings. |
+| Design Workflow / Options, Find and Visibility panes | the right-hand panes | — | Properties, Filter and View configuration panels | Not key bindings. |
 
 ## Modern (Mac) keys
 

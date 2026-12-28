@@ -248,6 +248,7 @@ module.exports = async function analysisDialogs(browser) {
     await si.getByRole("tab", {name: /^Reference/}).click();
     const finding = si.locator(".si-main tbody tr"), found = await finding.count();
     assert.ok(found > 2 && new Set(await finding.locator("td:first-child").allInnerTexts()).size < found, "a net has more than one finding");
+    assert.deepEqual((await finding.locator("td").allInnerTexts()).filter(text => /^[a-z]+(?:-[a-z]+)*$/.test(text.trim())), [], "no cell shows a code of the analysis (no-reference)");
     await finding.last().focus(); await page.keyboard.press("Enter");
     assert.deepEqual(await finding.evaluateAll(rows => rows.map((r, i) => r.getAttribute("aria-selected") === "true" ? i : -1).filter(i => i >= 0)), [found - 1], "Enter marks the one row");
     await finding.first().click();

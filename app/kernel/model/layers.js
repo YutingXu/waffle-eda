@@ -392,7 +392,7 @@ globalThis.WaffleLayers = (() => {
   // The regions of such a board, or null for every other one.
   function regionsOf(board){
     if(!splitStack(board))return null;
-    if(!readRegions)throw Error("The board's regions have layer stacks of their own, and the module that reads them (rigid-flex.js) is not loaded.");
+    if(!readRegions)throw Error("The board's regions have layer stacks of their own, and the module that reads them is not loaded.");
     return readRegions(board);
   }
   // The copper layers the hole of a pad or via, or a via without one, meets where it lies, in stack order: those of its

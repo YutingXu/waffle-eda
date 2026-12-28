@@ -199,7 +199,7 @@ globalThis.WaffleLibraryImportDbLib = (() => {
   function parseXlsx(bytes, opts = {}) {
     const unzip = globalThis.WaffleZip?.unzip;
     const XML = globalThis.WaffleXML;
-    if (!unzip || !XML) throw Error("XLSX parsing requires WaffleZip and WaffleXML.");
+    if (!unzip || !XML) throw Error("Reading an XLSX file needs the ZIP and XML readers.");
     const entries = unzip(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || 0));
     const entryMap = new Map();
     for (const [k, v] of entries) entryMap.set(resolveZipTarget("", k), v);

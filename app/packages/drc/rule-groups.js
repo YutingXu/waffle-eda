@@ -143,7 +143,7 @@ globalThis.WaffleRuleGroups = (() => {
     return {set: s, rules: added.length};
   }
   function importText(rules, text, fileName = "", o = {}) {
-    const RS = globalThis.WaffleRuleSets || fail("Rule set files need rule-sets.js.");
+    const RS = globalThis.WaffleRuleSets || fail("The rule set module is not loaded.");
     return RS.importText(text, fileName).map(set => addSet(rules, set, o));
   }
   // One set (its rules, with the classes their scopes name) in the rule-set file format.
@@ -155,7 +155,7 @@ globalThis.WaffleRuleGroups = (() => {
     return {name: s.name, ...(s.description ? {description: s.description} : {}), source: "board-rule-set", rules: R().normalize(out)};
   }
   function exportText(rules, names) {
-    const RS = globalThis.WaffleRuleSets || fail("Rule set files need rule-sets.js.");
+    const RS = globalThis.WaffleRuleSets || fail("The rule set module is not loaded.");
     return RS.exportText((Array.isArray(names) ? names : [names]).map(n => exportSet(rules, n)));
   }
   // Run fn on a working copy of the board rules; store the result normalised and checked.
@@ -187,7 +187,7 @@ globalThis.WaffleRuleGroups = (() => {
         case "assign": return {moved: assign(r, a.rules || [], a.name), to: a.name};
         case "import": return {imported: importText(r, a.text, a.file_name || "", {enabled: a.enabled}).map(x => ({name: x.set.name, rules: x.rules}))};
         case "add_library": {
-          const RS = globalThis.WaffleRuleSets || fail("Library rule sets need rule-sets.js."), set = RS.get(project, a.name) || fail("No library rule set is named " + a.name + ".");
+          const RS = globalThis.WaffleRuleSets || fail("The rule set module is not loaded."), set = RS.get(project, a.name) || fail("No library rule set is named " + a.name + ".");
           const x = addSet(r, set, {name: a.new_name, enabled: a.enabled}); return {added: x.set.name, rules: x.rules};
         }
         default: fail("Unknown operation " + op + ".");

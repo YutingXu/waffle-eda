@@ -385,7 +385,7 @@ globalThis.WaffleWelcome = (() => {
         ["Trackpad", "Pinch zooms at the fingers; two fingers pan"]]) dl.append(el("dt", null, k), el("dd", null, v));
     };
     ui.syncs.push(fill); fill();
-    b.append(f, preview("What the mouse does", dl), el("p", "wl-note", "Preferences › Mouse and Camera has the zoom speed, camera animation and edge scrolling."));
+    b.append(f, preview("What the mouse does", dl), el("p", "wl-note", "Preferences › Mouse and camera has the zoom speed, camera animation and edge scrolling."));
   }
   // What each level animates (motion.js and the CSS motion tokens), listed beside the live preview.
   const MOTION_LIST = {
