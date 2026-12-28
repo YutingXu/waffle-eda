@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
 // WaffleEditSummary: what the edits between two journal positions of one document changed, worked
 // out once and read by every consumer (online DRC, pour DRC, the pour engine, Design Insights, the
 // DRC fix extras, the query index, signals). Each of them then keeps only what is its own: its
@@ -56,7 +57,7 @@
 //   X = WaffleEditSummary.index({keys, outside})   the objects under each key, kept the same way
 //     (see index below): the objects that carry a link, without reading the list for them.
 globalThis.WaffleEditSummary = (() => {
-  const G = globalThis, A = () => G.Waffle;
+  const G = globalThis, Host = G.WaffleKernelHost, A = () => G.Waffle;
   const stats = {summaries: 0, shared: 0, sides: 0, carried: 0, parses: 0, boxes: 0, compiles: 0, scopeUpdates: 0, scans: 0, tallies: 0, indexes: 0, finders: 0};
   const union = (a, b) => !a ? b : !b ? a : [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
   const grow = (b, d) => [b[0] - d, b[1] - d, b[2] + d, b[3] + d];
@@ -376,7 +377,7 @@ globalThis.WaffleEditSummary = (() => {
       compiled(o) {
         if (!G.WaffleRules?.compiled || seqOf(store, doc) !== to) return null;
         const key = o?.rules ?? null, plain = !o || Object.keys(o).every(k => k === "rules");
-        const dragging = !!G.WaffleNavHost?.drag?.();
+        const dragging = !!Host.activeEditor()?.drag?.();
         if (plain && !dragging && compiledMemo.has(key)) return compiledMemo.get(key);
         try {
           stats.compiles++;

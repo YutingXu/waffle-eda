@@ -243,6 +243,7 @@ b.dispose();
   delete require.cache[file]; globalThis.WaffleJournal = undefined; require(file);
   const early = globalThis.WaffleJournal, doc = {id: "d", kind: "pcb", items: []}, p = {name: "Early", library: [], documents: [doc]};
   globalThis.WaffleJournal = kept;
+  WaffleKernelHost.provide("journal", kept);
   early.sync(p); early.touch(p); early.record(p, {doc, items: []}); early.recordLater(p, {doc, items: []}); early.wrote({doc, fields: ["name"]});
   assert.equal(early.peerPatch(p, () => 42), 42);
   assert.deepEqual([early.root(), early.documentVersions(doc, p), early.recordedChanges(doc, 0).ids, early.unrecorded(), early.stats().full], [null, null, null, false, 0]);

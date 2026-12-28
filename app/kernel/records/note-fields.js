@@ -1,8 +1,10 @@
 "use strict";
 // The notebook, calculator and export readers share the same authored value and persistent
 // address. Resolving a saved address never consults its former designator or display label.
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
 if (!globalThis.WafflePackedBoard && typeof require === "function") require("../model/packed-board.js");
 globalThis.WaffleNoteFields = (() => {
+  const Host = globalThis.WaffleKernelHost;
   const lower = s => String(s ?? "").trim().toLowerCase();
   const scalar = v => typeof v === "string" || typeof v === "number" && Number.isFinite(v);
   const own = (o,k) => !!o && globalThis.WafflePackedBoard.has(o,k);
@@ -137,7 +139,7 @@ globalThis.WaffleNoteFields = (() => {
     if (directParam) return directParam;
     if (opts?.bareOnlyAuthored) return null;
     // Delegate canonical query fields, aliases (e.g. Voltage_Rating / Rated Voltage / Power / PinCount / Side / Layer), and derived properties to WaffleQueryFields.
-    const QF=globalThis.WaffleQueryFields;
+    const QF=Host.get("queryFields");
     if (QF?.fieldValue) {
       const lookupKeys=[field, field.replace(/_/g," ")];
       for (const k of lookupKeys) {
@@ -203,7 +205,7 @@ globalThis.WaffleNoteFields = (() => {
           }
         } else {
           val=itemValue(item,def,field,project,scope,opts);tables=[[item.parameters,"placement"],[def?.parameters,"library"]];
-          const describeFn=opts.describeField || globalThis.WaffleQueryFields?.describe;
+          const describeFn=opts.describeField || Host.get("queryFields")?.describe;
           if (describeFn) fieldContext={kind:item.kind,item,definition:def,documentId:scope.id,describeFn};
           if (field==="value" && item.kind==="part") {
             kind=partType(item,def);const tol=itemValue(item,def,"tolerance",project,scope);
@@ -278,12 +280,13 @@ globalThis.WaffleNoteFields = (() => {
     const q=parse(expression);
     if (prior) return read(project,doc,prior,q.text,opts);
     // (opts.mentions false: a text that holds no mentions, whether or not their module is loaded)
-    if (opts.mentions !== false && (q.text.startsWith("@") || q.head.startsWith("@")) && globalThis.WaffleMentions?.resolveTarget) {
+    const mentionsSvc = opts.mentions !== false ? Host.get("mentions") : null;
+    if (mentionsSvc?.resolveTarget && (q.text.startsWith("@") || q.head.startsWith("@"))) {
       const targetDoc=q.sheet ? docsOf(project).find(d=>d.id===q.sheet || lower(d.name)===lower(q.sheet)) : doc;
       if (q.sheet && !targetDoc) return {text:"⟦"+q.text+"⟧",broken:true,code:"missing",binding:null,sourceId:"",label:q.text,raw:null,kind:"parameter",authoredUnit:"",defaultUnit:"",tolerance:null,toleranceSource:null,provenance:null,field:q.field,candidates:[]};
       const dotPart=/\.[^.]+$/.exec(q.text)?.[0] || "";
       const token=q.sheet ? q.head+dotPart : q.text;
-      const hit=globalThis.WaffleMentions.resolveTarget(project,targetDoc,token);
+      const hit=mentionsSvc.resolveTarget(project,targetDoc,token);
       if (hit?.binding && (!q.sheet || !hit.docId || hit.docId===targetDoc.id)) {
         if (!q.sheet && (hit.kind==="part" || hit.kind==="pin") && hit.ref) {
           const refKey=lower(hit.ref), all=[];
@@ -320,8 +323,9 @@ globalThis.WaffleNoteFields = (() => {
     for (const v of parameters(item.parameters)) add(v[0]);
     for (const v of parameters(def?.parameters)) add(v[0]);
     if (item.schPaint?.parameters) for (const k of Object.keys(item.schPaint.parameters)) add(k);
-    if (globalThis.WaffleQueryFields?.complete) {
-      for (const f of globalThis.WaffleQueryFields.complete(project,{kind:item.kind,item,definition:def})) {
+    const qfComplete = Host.get("queryFields")?.complete;
+    if (qfComplete) {
+      for (const f of qfComplete(project,{kind:item.kind,item,definition:def})) {
         if (f.id && !f.id.includes(".")) add(f.id);
       }
     }
@@ -567,64 +571,6 @@ globalThis.WaffleNoteFields = (() => {
     }
     return rows;
   }
-  function follow(host,result) {
-    if (!host || result?.broken) return false;
-    const project=host.project?.();
-    let docId=result.docId, netHighlight=result.field==="net" && result.raw ? String(result.raw) : "";
-    if (result.signalId) {
-      const sig=project?.signals?.signals?.find(s=>s.id===result.signalId);
-      if (!sig) return false;
-      const netName=sig.legs?.[0]?.nets?.[0] || sig.name;
-      if (netName) netHighlight=netName;
-      if (!docId) {
-        const netDoc=project?.documents?.find(d=>d.items?.some(i=>i.net===netName || i.text===netName || i.name===netName));
-        if (netDoc) docId=netDoc.id;
-        else {
-          host.act?.("signals-panel");
-          if (netName) host.setHighlight?.(netName);
-          return true;
-        }
-      }
-    }
-    const doc=project?.documents?.find(d=>d.id===docId);
-    if (!doc) return false;
-    const move=()=>{
-      if(host.currentId?.()!==doc.id) host.selectDocument?.(doc.id);
-      if(result.instanceId) globalThis.WaffleConnectionPreview?.activateInstance?.(doc.id,result.instanceId);
-      const nav=globalThis.WaffleNavCommon,view=host.view?.(),canvas=host.canvas?.(),camera=/** @type {any} */ (globalThis.WaffleCamera),defs=host.defs?.();
-      let pulseBox=null;
-      if(result.itemId) {
-        host.select?.([result.itemId]);
-        const item=doc.items.find(i=>i.id===result.itemId);
-        if (item && (result.field==="pin" || result.binding?.field==="pin") && result.binding?.pin!=null) {
-          const pinRef=String(result.binding.pin);
-          const pins=globalThis.Waffle?.pins?.(item,defs?.get?.(item.def),doc.kind) || [];
-          const pin=pins.find(p=>String(p.number)===pinRef) || pins.find(p=>lower(p.name)===lower(pinRef));
-          if (pin) {
-            const r=Math.max(Number(pin.w)||0,Number(pin.h)||0,1.2)*1.5;
-            pulseBox=[pin.at[0]-r,pin.at[1]-r,pin.at[0]+r,pin.at[1]+r];
-          }
-        }
-        pulseBox ||= item && nav?.itemBox?.(doc,defs,item);
-      } else if (netHighlight) {
-        const netItem=doc.items?.find(i=>i.net===netHighlight || i.text===netHighlight || i.name===netHighlight);
-        pulseBox=globalThis.WaffleCrossProbe?.netObjects?.(doc,defs,netHighlight)?.box || (netItem && nav?.itemBox?.(doc,defs,netItem));
-      } else {
-        pulseBox=globalThis.Waffle?.docBounds?.(doc,defs);
-      }
-      if (netHighlight) host.setHighlight?.(netHighlight);
-      if(pulseBox && view && canvas && nav) {
-        const opts=result.itemId || netHighlight ? {maxFactor:4} : undefined;
-        const target=nav.cameraFor(pulseBox,canvas.clientWidth,canvas.clientHeight,view.camera(),opts);
-        if (camera?.flyTo) camera.flyTo(target,{view,canvas}); else view.restoreCamera(target);
-      }
-      host.redraw?.();
-      if (pulseBox) globalThis.WaffleMentions?.pulse?.(host,doc.id,pulseBox);
-    };
-    const camera=/** @type {any} */ (globalThis.WaffleCamera);
-    if(camera?.jump) camera.jump(doc.id,move);else move();
-    return true;
-  }
   function remap(binding,maps={},crossProject=false) {
     if (!binding) return null;
     const b={...binding};
@@ -653,5 +599,5 @@ globalThis.WaffleNoteFields = (() => {
     const m=/^\s*=(Title|CurrentDate|Revision|ProjectName)\s*$/i.exec(text);
     return m ? ({title:"sheet.Title",currentdate:"sheet.CurrentDate",revision:"project.Revision",projectname:"project.Name"})[lower(m[1])] : null;
   }
-  return Object.freeze({parse,resolve,complete,completeForOwner,ownerFields,dotTrigger,scanInlineRefs,resolveInlineText,namesOf,shownNames,shownIndex,follow,remap,rebaseTarget,key,altium,formatSignal,partType});
+  return Object.freeze({parse,resolve,complete,completeForOwner,ownerFields,dotTrigger,scanInlineRefs,resolveInlineText,namesOf,shownNames,shownIndex,remap,rebaseTarget,key,altium,formatSignal,partType});
 })();

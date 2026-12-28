@@ -382,22 +382,6 @@ globalThis.WaffleBoardShape = (() => {
   }
 
   // ---------------------------------------------------------------------------
-  // User interface: board-shape-ui.js (WaffleBoardShapeUI) loads on first use through lazy.js.
-  const UI = () => globalThis.WaffleLazy?.pending?.("WaffleBoardShapeUI") ? null : globalThis.WaffleBoardShapeUI;
-  function open(ctx, opts = {}) {
-    const ui = UI();
-    if (ui) return ui.open(ctx, opts);
-    if (!globalThis.WaffleLazy) throw Error("The board shape dialog is unavailable in this build.");
-    return WaffleLazy.need("WaffleBoardShapeUI").then(U => U.open(ctx, opts), e => { ctx.info?.(e.message); });
-  }
-  // The inspector section: drawn once the interface has loaded, unless the panel was rebuilt.
-  function properties(host, ctx, opt = {}) {
-    const ui = UI();
-    if (ui) return ui.properties(host, ctx, opt);
-    host.replaceChildren();
-    globalThis.WaffleLazy?.need("WaffleBoardShapeUI").then(U => { if (host.isConnected !== false) U.properties(host, ctx, opt); }, e => { ctx.info?.(e.message); });
-  }
-
   const registerWithModel = W => {
     W.provideRegionShape?.({regionOf, translate, mapCutoutRegions, signature});
     W.registerValidator?.("boardShape", {
@@ -416,7 +400,7 @@ globalThis.WaffleBoardShape = (() => {
     line, arc, ends, head, tail, reverse, sweep, segLength, arcPoints, splitArc, within, angleOf, pointAt:at, cornerCut,
     flatten, flattenContour, signedArea, polyArea, contourLength, crossingProblem, misplacedCutouts, outlineProblem, contourBounds, area, perimeter, bounds, contains, crossings, polyContains,
     orient, translate, validate, signature, fresh, setOutline, placeContour, regionOf, cutoutRegion, profileCutouts, profileContours, screenProfile, holes, inCutout, clipOutsideCutouts, clipPolyline,
-    toUser, fromUser, traceContour, open, properties
+    toUser, fromUser, traceContour
   };
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleBoardShape;

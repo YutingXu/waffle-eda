@@ -33,6 +33,8 @@ globalThis.WafflePrefs = {
 };
 
 // ---- Load real WaffleAdaptiveStats + WaffleAdaptive ---------------------------
+require("../../app/kernel/trace/kernel-host.js");
+globalThis.WaffleKernelHost.provide("prefs", globalThis.WafflePrefs);
 require("../../app/shared/adaptive/adaptive-stats.js");
 require("../../app/kernel/runtime/adaptive.js");
 const Adaptive = globalThis.WaffleAdaptive;

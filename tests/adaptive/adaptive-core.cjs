@@ -38,18 +38,23 @@ function makeStorage() {
 }
 
 // Helper: save/restore global properties safely
+const HOST_SLOTS = { WafflePrefs: "prefs", WaffleNavHost: "editor", WaffleI18n: "i18n" };
 function withGlobals(overrides, fn) {
   const saved = new Map();
+  const savedSlots = new Map();
+  const host = globalThis.WaffleKernelHost;
   for (const [k, v] of Object.entries(overrides)) {
     const desc = Object.getOwnPropertyDescriptor(globalThis, k);
     saved.set(k, desc);
     Object.defineProperty(globalThis, k, { value: v, configurable: true, writable: true });
+    if (host && HOST_SLOTS[k]) savedSlots.set(HOST_SLOTS[k], host.provide(HOST_SLOTS[k], v));
   }
   const restore = () => {
     for (const [k, desc] of saved) {
       if (desc) Object.defineProperty(globalThis, k, desc);
       else delete globalThis[k];
     }
+    if (host) for (const [slot, prev] of savedSlots) host.provide(slot, prev);
   };
   try {
     const res = fn();

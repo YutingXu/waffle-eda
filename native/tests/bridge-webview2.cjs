@@ -294,7 +294,7 @@ async function typedDrops() {
     }
   };
   context.WaffleDropData={table(_item,bytes){return {state:new TextDecoder().decode(bytes)};}};
-  for (const name of ["kernel/records/revision-record.js","kernel/runtime/project-session.js","shell/project-io-staging/drop-receiver.js","packages/editor-tools/drop-editor.js"]) vm.runInNewContext(appSource(name),context);
+  for (const name of ["kernel/trace/kernel-host.js","kernel/records/revision-record.js","kernel/runtime/project-session.js","shell/project-io-staging/drop-receiver.js","packages/editor-tools/drop-editor.js"]) vm.runInNewContext(appSource(name),context);
   const tick=()=>new Promise(resolve=>setImmediate(resolve));
   const last=action=>calls.findLast(row=>row.action===action);
   function offer(token) {

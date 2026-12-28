@@ -173,7 +173,9 @@ function run(extra, steps, seed, label) {
   const view = G.readEditor(project, doc), host = globalThis.WaffleNavHost;
   const moved = doc.items.filter(i => i.kind === "track" || i.kind === "via");
   let dragging = false;
-  globalThis.WaffleNavHost = {project: () => project, drag: () => dragging ? {before: true} : null};
+  const dragHost = {project: () => project, drag: () => dragging ? {before: true} : null};
+  globalThis.WaffleNavHost = dragHost;
+  const prevEditor = WaffleKernelHost.provide("editor", dragHost);
   try {
     dragging = true;
     for (const i of moved) { if (i.points) i.points = i.points.map(q => [q[0] + 1, q[1]]); else i.x += 1; }
@@ -185,7 +187,7 @@ function run(extra, steps, seed, label) {
     const items = v => [...v.features()].filter(f => f.key.owner.kind === "item");
     assert.deepEqual(items(view), items(fresh), "after a drag that ends where it started, the objects' features are a fresh snapshot's");
     assert.deepEqual([...view.bores()], [...fresh.bores()], "and the bores");
-  } finally { globalThis.WaffleNavHost = host; U.reset(); }
+  } finally { globalThis.WaffleNavHost = host; WaffleKernelHost.provide("editor", prevEditor); U.reset(); }
 }
 // The kept steps: a change of the whole board (its outline) answers the readers one step behind it, and
 // the next edit lets its rows go. Edits of a few objects each stay, to the step limit.

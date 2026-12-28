@@ -7,7 +7,9 @@
 // Runs under Node and JavaScriptCore (scripts/test-jsc.sh undo-store).
 const assert = require("node:assert/strict");
 let budgetMB = 64;
+require("../../app/kernel/trace/kernel-host.js");
 globalThis.WafflePref = {get: (k, d) => k === "history.undoBudgetMB" ? budgetMB : d};
+globalThis.WaffleKernelHost.provide("prefs", globalThis.WafflePref);
 require(globalThis.UNDO_STORE_PATH || "../../app/kernel/transactions/undo-store.js");
 const U = WaffleUndoStore, J = WaffleJournal;
 const json = x => JSON.stringify(x);

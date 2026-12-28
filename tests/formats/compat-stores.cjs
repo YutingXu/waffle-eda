@@ -20,7 +20,7 @@ function storage(init = {}) {
 // Each module runs in its own context with its own storage, as it would in a fresh profile.
 function load(files, extra = {}) {
   const ctx = vm.createContext({console, setTimeout: () => 0, clearTimeout: () => {}, ...extra});
-  for (const f of files) vm.runInContext(fs.readFileSync(require("../support/app-source-paths.cjs").appFileFrom(APP, f), "utf8"), ctx);
+  for (const f of ["kernel-host.js", ...files]) vm.runInContext(fs.readFileSync(require("../support/app-source-paths.cjs").appFileFrom(APP, f), "utf8"), ctx);
   return ctx;
 }
 

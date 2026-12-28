@@ -23,6 +23,7 @@ require("../support/async-suite.cjs")(async () => {
     WeakMap
   });
   ctx.globalThis = ctx;
+  loadScript(ctx, "app/kernel/trace/kernel-host.js");
   loadScript(ctx, "app/shared/encoding-crypto/uuid-v7.js"); // an eager script the page loads first
   loadScript(ctx, "app/kernel/records/revision-record.js");
   loadScript(ctx, "app/kernel/runtime/project-session.js");
@@ -333,8 +334,11 @@ require("../support/async-suite.cjs")(async () => {
     ctx.document = {};
     assert.equal(PS.untitledName(), "Untitled");
     assert.ok(PS.untitled("Untitled") && !PS.untitled("Amplifier"));
-    ctx.WaffleI18n = {define: () => () => "Ohne Titel"};
+    const i18n = {define: () => {}, t: k => k === "project.untitled" ? "Ohne Titel" : k};
+    ctx.WaffleI18n = i18n;
+    ctx.WaffleKernelHost.provide("i18n", i18n);
     assert.equal(PS.untitledName(), "Ohne Titel");
+    ctx.WaffleKernelHost.provide("i18n", null);
     delete ctx.document; delete ctx.WaffleI18n;
   }
 

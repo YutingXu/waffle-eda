@@ -437,7 +437,7 @@ test("a board's stored rules stay compiled across edits that change nothing the 
   const R = WaffleRules, K = R.kit;
   // Compiled afresh, by the same path: where the journal cannot say where it is, nothing is kept.
   const afresh = (doc, o) => { const E = globalThis.WaffleEditSummary; globalThis.WaffleEditSummary = {...E, cursor: () => null}; try { return R.compiled(doc, o); } finally { globalThis.WaffleEditSummary = E; } };
-  const dragging = fn => { globalThis.WaffleNavHost = {drag: () => ({kind: "move"})}; try { return fn(); } finally { delete globalThis.WaffleNavHost; } };
+  const dragging = fn => { const h = {drag: () => ({kind: "move"})}; globalThis.WaffleNavHost = h; const prev = WaffleKernelHost.provide("editor", h); try { return fn(); } finally { delete globalThis.WaffleNavHost; WaffleKernelHost.provide("editor", prev); } };
   // Every rule subject of every object (as rule-scope-membership.cjs asks), and what each rule row says of it.
   const subjects = doc => { const out = [];
     for (const i of doc.items) K.ruleSubjects(i, defs, doc).forEach(base => { const at = i.kind === "part" ? [i.x, i.y] : i.points ? i.points[0] : [i.x, i.y];

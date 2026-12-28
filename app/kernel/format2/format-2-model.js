@@ -1875,7 +1875,8 @@ globalThis.WaffleFormat2Model = (() => {
   function copperEngine() {
     if (!G.WaffleCopper.provider() && typeof importScripts === "function") {
       if (!G.WaffleTranslatorWorkerModules) importScripts("../../translator-worker-modules.js");
-      importScripts(...G.WaffleTranslatorWorkerModules["polygon-pour"].map(path => "../../" + path));
+      const files = G.WaffleTranslatorWorkerModules["polygon-pour"].filter(p => !(p === "kernel/trace/kernel-host.js" && G.WaffleKernelHost));
+      importScripts(...files.map(path => "../../" + path));
     }
     const provider = G.WaffleCopper.provider();
     if (!provider) fail("Load the copper geometry verifier before saving a filled polygon.");

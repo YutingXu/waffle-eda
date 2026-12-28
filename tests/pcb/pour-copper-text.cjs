@@ -346,12 +346,13 @@ test("a field shown on copper is refused without the modules that read it, and r
   for (const name of ["WaffleNoteFields", "WaffleQueryFields"]) {
     const module = globalThis[name], lettering = T.lettering();
     globalThis[name] = undefined;
+    const prevSlot = name === "WaffleQueryFields" ? WaffleKernelHost.provide("queryFields", null) : null;
     try {
       assert.notEqual(T.lettering(), lettering);
       assert.notEqual(read(), "Top");
       assert.throws(() => fill(b), /modules that read the field .* are not loaded/, name);
       fill(plain);clears(plain, "text");
-    } finally { globalThis[name] = module; }
+    } finally { globalThis[name] = module; if (name === "WaffleQueryFields") WaffleKernelHost.provide("queryFields", prevSlot); }
     assert.equal(read(), "Top", name);
     fill(b);clears(b, "field");
   }
@@ -365,13 +366,14 @@ test("a short field whose value reaches a pour far from it is cleared there", ()
 test("what a field shows of a part in the hand is not kept: the drag is given up", () => {
   const b = board([label("place", 4, 10, "{C1.X}"), part("cap", 50, 20, {ref: "C1"})], [chip]), cap = find(b, "cap"), shown = () => T.projectItem(find(b, "place"), b.project, null, b.doc).text;
   U.reset();U.mark(b.project);
+  const prevEditor = WaffleKernelHost.get("editor");
   try {
-    cap.x = 31.5;globalThis.WaffleNavHost = {drag: () => ({before: {}})};
+    cap.x = 31.5;const dragHost = {drag: () => ({before: {}})}; globalThis.WaffleNavHost = dragHost; WaffleKernelHost.provide("editor", dragHost);
     assert.equal(shown(), "31.5");
-    cap.x = 50;globalThis.WaffleNavHost = undefined;
+    cap.x = 50;globalThis.WaffleNavHost = undefined; WaffleKernelHost.provide("editor", null);
     assert.equal(shown(), "50", "as the films print it");
     fill(b);clears(b, "place");
-  } finally { globalThis.WaffleNavHost = undefined;U.reset(); }
+  } finally { globalThis.WaffleNavHost = undefined; WaffleKernelHost.provide("editor", prevEditor); U.reset(); }
 });
 test("a mention on copper is printed as written, also once a notebook has loaded the mentions", () => {
   const mentioned = {...chip, id: "pins", symbol: {pins: [{number: "1", name: "SDA", x: 0, y: 0}], shapes: []}};
@@ -382,6 +384,7 @@ test("a mention on copper is printed as written, also once a notebook has loaded
   fill(b);
   const signed = b.doc.pcbDrawing.pourSignatures.top, copper = JSON.stringify(b.doc.pcbDrawing.pours);
   assert.equal(shown(), "{@C1.SDA} 1u");
+  const prevMentions = WaffleKernelHost.get("mentions");
   try {
     for (const m of ["link-record", "mentions"]) require(appFile(m + ".js"));
     assert.equal(WaffleNoteFields.resolveInlineText("{@C1.SDA}", b.project, b.doc), "@C1.1", "a note shows the pin");
@@ -389,6 +392,6 @@ test("a mention on copper is printed as written, also once a notebook has loaded
     find(b, "pin").x += 1;J.record(b.project);fill(b);clears(b, "pin");
     find(b, "pin").x -= 1;J.record(b.project);fill(b);clears(b, "pin");
     assert.equal(b.doc.pcbDrawing.pourSignatures.top, signed);assert.equal(JSON.stringify(b.doc.pcbDrawing.pours), copper);
-  } finally { globalThis.WaffleMentions = alone;U.reset(); }
+  } finally { globalThis.WaffleMentions = alone; WaffleKernelHost.provide("mentions", prevMentions); U.reset(); }
 });
 console.log(passed + " pour-copper-text tests passed");

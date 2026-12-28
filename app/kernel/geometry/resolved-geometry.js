@@ -1,10 +1,11 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
 if (!globalThis.WaffleCopper && typeof require === "function") require("./copper.js");
 
 // The editor, workers and detached output jobs resolve the same authored owners.
 // View state (camera, visible layers, selection and render preferences) stays outside this module.
 globalThis.WaffleResolvedGeometry = (() => {
-  const G = globalThis, bindings = new WeakMap(), views = new WeakMap(), lineage = new WeakMap();
+  const G = globalThis, Host = G.WaffleKernelHost, bindings = new WeakMap(), views = new WeakMap(), lineage = new WeakMap();
   // The steps a view can answer changes(since) for: this many, and the older ones only while all of
   // them hold fewer rows (each as it was and as it became) than this, or than half the board has. A step
   // of the whole board then serves the readers one step behind it, and the next edit lets it go: a
@@ -304,7 +305,7 @@ globalThis.WaffleResolvedGeometry = (() => {
   // Whether a drag is moving the project's live objects outside the journal (it records them when it
   // ends). The navigation host is the page's: in a worker there is none, and nothing is dragged.
   function liveDrag(project) {
-    const host = G.WaffleNavHost;
+    const host = Host.activeEditor();
     return host?.project?.() === project && !!host.drag?.()?.before;
   }
   function stale() {
@@ -427,7 +428,8 @@ globalThis.WaffleResolvedGeometry = (() => {
     const {doc:source, defs} = geometry;
     // The editor's own definition index for the editor's project: the copper report is then the one
     // online DRC and the live refill read (inspectCopper keeps one per revision and definition index).
-    const host = !binding.detached && G.WaffleNavHost?.project?.() === project ? G.WaffleNavHost : null;
+    const ed = Host.activeEditor();
+    const host = !binding.detached && ed?.project?.() === project ? ed : null;
     const inspect = () => {
       if (!G.WaffleCopper.provider() && !G.WaffleCopper.isArtwork(doc)) throw Error("The copper geometry verifier is not loaded.");
       return G.WaffleCopper.inspect(doc, host?.defs?.() ?? defs, {project});

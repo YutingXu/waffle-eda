@@ -330,12 +330,14 @@ await test("the journal certifies only committed boards it covers", async () => 
   // A drag preview on the live board: objects move in place before the edit is committed.
   sigs(doc);
   const host = globalThis.WaffleNavHost, mark = U.mark(ed.project);
-  globalThis.WaffleNavHost = {doc: () => doc, project: () => ed.project, drag: () => ({before: mark})};
+  const dragHost = {doc: () => doc, project: () => ed.project, drag: () => ({before: mark})};
+  globalThis.WaffleNavHost = dragHost;
+  const prevEditor = WaffleKernelHost.provide("editor", dragHost);
   try {
     const w = viaIn(doc); w.x += .8;
     assert.deepEqual(sigs(doc), cold(doc), "a drag preview: the moved via is seen");
     assert.ok(PP.inspectCopper(doc, defs, {project: ed.project}).stale.length > 0, "a drag preview: a pour the via reaches is not reported current");
-  } finally { globalThis.WaffleNavHost = host; }
+  } finally { globalThis.WaffleNavHost = host; WaffleKernelHost.provide("editor", prevEditor); }
 });
 // (i) The Undo budget counts the copper every retained record holds (Undo, Redo, alternate branches),
 // each run once, whether or not the live board still holds it: a 6 MB island an Undo took off the
@@ -344,7 +346,9 @@ await test("the journal certifies only committed boards it covers", async () => 
 await test("the Undo budget counts copper held by redo and alternate branches", async () => {
   if (!engine) return;
   const pref = globalThis.WafflePref;
-  globalThis.WafflePref = {get: (k, d) => k === "history.undoBudgetMB" ? 4 : d, set() {}, on() {}};
+  const budgetPref = {get: (k, d) => k === "history.undoBudgetMB" ? 4 : d, set() {}};
+  globalThis.WafflePref = budgetPref;
+  const prevPrefs = WaffleKernelHost.provide("prefs", budgetPref);
   try {
     const p = A.project("Budget"), d = {id: "budget-board", kind: "pcb", items: [], outline: [[0, 0], [100, 0], [100, 100], [0, 100]], pcbDrawing: {pours: [], annotations: {}}};
     p.documents = [d];
@@ -363,7 +367,7 @@ await test("the Undo budget counts copper held by redo and alternate branches", 
     ed.edit(() => { doc().items.push({id: "budget-t", kind: "track", layer: "Top", net: "A", width: .2, points: [[1, 1], [2, 2]]}); }, {doc: doc(), items: []});
     J.sync(ed.project);
     assert.equal(U.stats().branches, 0, "the alternate branch holding the island is dropped over the budget: " + JSON.stringify(U.stats()));
-  } finally { globalThis.WafflePref = pref; U.reset(); }
+  } finally { globalThis.WafflePref = pref; WaffleKernelHost.provide("prefs", prevPrefs); U.reset(); }
 });
 // The copper of a board, or a drawing, that a step took away counts while the history alone holds it; a replaced
 // drawing that kept its regions holds none of its own.
@@ -387,7 +391,9 @@ await test("the kept Undo copper account equals a count from every retained reco
   if (!engine) return;
   const pref = globalThis.WafflePref;
   let budget = 64;
-  globalThis.WafflePref = {get: (k, d) => k === "history.undoBudgetMB" ? budget : d, set() {}, on() {}};
+  const budgetPref = {get: (k, d) => k === "history.undoBudgetMB" ? budget : d, set() {}};
+  globalThis.WafflePref = budgetPref;
+  const prevPrefs = WaffleKernelHost.provide("prefs", budgetPref);
   try {
     for (const seed of [3, 17, 29]) {
       const r = rng(seed), p = A.project("Account"), d = {id: "account-board", kind: "pcb", items: [], outline: [[0, 0], [100, 0], [100, 100], [0, 100]], pcbDrawing: {pours: [], annotations: {}}};
@@ -423,7 +429,7 @@ await test("the kept Undo copper account equals a count from every retained reco
       }
       assert.ok(U.copperBytes(true) > 0, "the sequence leaves copper held");
     }
-  } finally { globalThis.WafflePref = pref; U.reset(); }
+  } finally { globalThis.WafflePref = pref; WaffleKernelHost.provide("prefs", prevPrefs); U.reset(); }
 });
 // (j) A region the editor holds as text (opened from a file) is the source of the runs the live worker
 // names without sending (runLookup). Rebuilding a version that moved one hole reads each reused run

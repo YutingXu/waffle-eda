@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
 if (!globalThis.WaffleFixedJournal && typeof require === "function") require("./fixed-journal.js");
 // WaffleJournal: what changed in the open project, for everyone who keeps something worked out from it. It answers which
 // version of a kind of content a project has (documentVersions), what changed since one (recordedChanges, recordedSides,
@@ -77,6 +78,12 @@ globalThis.WaffleJournal = (() => {
   const size = v => typeof v === "string" ? 40 + v.length : v && typeof v === "object" ? 64 + (v.t ? contents(v) : v.bytes || 0) : 8;
   const contents = n => { let b = 0; for (const v of (n.kids || n.vals).values()) b += size(v); return b; };
   const libraryListeners = new Set();
+  const pathReplayHooks = new Map();
+  function onPathReplay(id, fn) {
+    if (typeof fn === "function") pathReplayHooks.set(id, fn);
+    else pathReplayHooks.delete(id);
+    return () => { if (pathReplayHooks.get(id) === fn) pathReplayHooks.delete(id); };
+  }
   let instanceSeq = 0;
   // The change journal of one project. host, what its owner is told (each optional):
   //   verify()         whether every declared sync is checked by a full one ("throw": a difference throws)
@@ -673,7 +680,7 @@ globalThis.WaffleJournal = (() => {
     if (j === was) { if (isWire(n, e) && wireShadow.has(e)) captureWire(e); return was; }
     // The recovery draft's cache may already hold this item's text (it read the board first): the shadow
     // keeps that string instead of an equal copy.
-    if (n.doc && n.path === "items") { const s = G.WaffleSaveCache?.textOf?.(e); if (s === j) j = s; }
+    if (n.doc && n.path === "items") { const s = WaffleKernelHost.get("saveCache")?.textOf?.(e); if (s === j) j = s; }
     return j;
   }
 
@@ -1183,7 +1190,7 @@ globalThis.WaffleJournal = (() => {
     if (peerDepth) for (const r of out) r.peer = true;
     const previousLibrary = libraryVersion;
     host.weigh?.(out);
-    for (const r of out) { journal(r, 1); stackEdit(r); }
+    for (const r of out) { journal(r, 1); replayNotify(r); }
     trimJlog();
     for (const r of out) log.push(r);
     host.recorded?.(out);
@@ -1531,7 +1538,7 @@ globalThis.WaffleJournal = (() => {
   // Whether an object (of doc) is in the hand: it moves in place under the versions of the board at rest, to which a drag that is
   // given up comes back, so nothing read of it is kept by them.
   function dragging(doc, revisionHost) {
-    const host = revisionHost || globalThis.WaffleNavHost;
+    const host = revisionHost || WaffleKernelHost.activeEditor();
     return !!host?.drag?.()?.before && (!doc || host.doc?.() === doc);
   }
   function sheetEntry(project, doc, defs, revisionHost) {
@@ -1545,7 +1552,7 @@ globalThis.WaffleJournal = (() => {
     if (!v && rev == null) return null;
     let cache = sheetCaches.get(project);
     if (!cache) { cache = {sheets:new WeakMap()}; sheetCaches.set(project, cache); }
-    const objects = globalThis.WaffleSchObjects, old = cache.sheets.get(doc);
+    const objects = WaffleKernelHost.get("schObjects"), old = cache.sheets.get(doc);
     const geometry = old && old.items === doc.items && old.count === doc.items.length && old.source === doc.sourceName && old.objects === objects;
     if (!v) {
       if (geometry && !old.v && old.rev === rev && old.defs === defs) return old;
@@ -2081,19 +2088,24 @@ globalThis.WaffleJournal = (() => {
     }
     root = dir > 0 ? r.after : r.before;
   }
-  // A record under a board's doc.stackup: stackup.js caches key on the stack's revision.
-  function stackEdit(r) {
-    if (r.t === "r" || !r.node.doc) return;
-    const n = r.node;
-    if (n.path === "stackup" || n.path.startsWith("stackup.") || r.t === "k" && n.path === "" && r.key === "stackup") G.WaffleStackup?.touch?.(n.doc.ref);
+  // Notify registered path replay hooks (e.g. stackup cache invalidation) when a document record replays.
+  function replayNotify(r) {
+    if (r.t === "r" || !r.node.doc || !pathReplayHooks.size) return;
+    const n = r.node, key = r.t === "k" ? r.key : null;
+    for (const fn of [...pathReplayHooks.values()]) {
+      try { fn(n.doc.ref, n.path, key); } catch (e) { G.console?.error?.(e); } // silent: best-effort-cleanup (isolate hook failure)
+    }
   }
   // held: false when nothing outside the store held what the records put back (a project built from text).
   function run(recs, dir, held = true) {
     index = new Map();
-    if (dir > 0) for (const r of recs) { play(r, 1); stackEdit(r); }
-    else for (let i = recs.length - 1; i >= 0; i--) { play(recs[i], -1); stackEdit(recs[i]); }
-    trimJlog();
-    index = new Map();
+    try {
+      if (dir > 0) for (const r of recs) { play(r, 1); replayNotify(r); }
+      else for (let i = recs.length - 1; i >= 0; i--) { play(recs[i], -1); replayNotify(recs[i]); }
+      trimJlog();
+    } finally {
+      index = new Map();
+    }
     if (held) {
       const came = new Set();
       for (const r of recs) for (const n of broughtBack(r, dir)) came.add(n);
@@ -2209,7 +2221,7 @@ globalThis.WaffleJournal = (() => {
       // Adding another loaded document invalidates hierarchy users. Its library geometry is unchanged.
       if (documentsOnly && r.t === "s" && r.node === documents) gap(false);
       else journal(r, 1);
-      stackEdit(r);
+      replayNotify(r);
     }
     trimJlog();
     diskEpoch++;
@@ -2522,8 +2534,11 @@ globalThis.WaffleJournal = (() => {
     create,
     use(journal) { active = journal; globalThis.WaffleJournal = facade; },
     currentInstance: () => active,
-    onLibraryChange(f) { libraryListeners.add(f); return () => libraryListeners.delete(f); }
+    onLibraryChange(f) { libraryListeners.add(f); return () => libraryListeners.delete(f); },
+    onPathReplay
   };
   for (const k of Object.keys(active)) facade[k] = (a, b, c, d, e) => active[k](a, b, c, d, e);
-  return Object.freeze(facade);
+  const frozen = Object.freeze(facade);
+  WaffleKernelHost.provide("journal", frozen);
+  return frozen;
 })();
