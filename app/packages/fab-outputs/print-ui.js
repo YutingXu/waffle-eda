@@ -66,27 +66,39 @@ globalThis.WafflePrintUI = (() => {
     const grid = el("div", null, "ui-thumbs"), zoom = el("div", null, "print-zoom ui-page-zoom"), body = el("div", null, "ui-split-workspace");
     zoom.hidden = true; zoom.onclick = () => { zoom.hidden = true; };
     rail.append(form); stage.append(grid, zoom); body.append(rail, stage);
-    const urls = [];
-    const releasePages = () => urls.splice(0).forEach(url => URL.revokeObjectURL(url));
+    const shown = new Map();   // the images: {scale, url} of each
+    const releasePages = () => { for (const {url} of shown.values()) URL.revokeObjectURL(url); shown.clear(); };
     // A page at `scale` CSS pixels per point, no line of it under one screen pixel.
     const show = (img, p, scale) => {
+      const old = shown.get(img);
+      if (!(scale > 0) || old?.scale === scale) return;
+      if (old) URL.revokeObjectURL(old.url);
       const url = URL.createObjectURL(new Blob([PDF.svg(p.w, p.h, p.list, {minStroke: 1 / (scale * devicePixelRatio)})], {type: "image/svg+xml"}));
-      urls.push(url); img.src = url; img.alt = p.title;
+      shown.set(img, {scale, url}); img.src = url; img.alt = p.title;
     };
+    // The pages at the size they have now: drawn again once the stage has another size.
+    let draw = () => {}, resized = 0;
+    new ResizeObserver(() => { clearTimeout(resized); resized = setTimeout(() => draw(), 100); }).observe(stage);
     function paintPages(pages, caption) {
       releasePages();
+      let large = null;
+      const enlarge = () => {
+        if (!large || zoom.hidden) return;
+        const [img, p] = large, room = side => zoom[side] - 2 * parseFloat(getComputedStyle(zoom).paddingInlineStart);
+        show(img, p, Math.min(1, room("clientWidth") / p.w, room("clientHeight") / p.h));
+      };
       grid.replaceChildren(...pages.map((p, n) => {
         const img = el("img", null, "ui-page-art");
         const thumb = K.thumb({label: caption(p, n + 1), art: img, face: "print", run: () => {
-          const large = img.cloneNode(), css = (zoom.hidden = false, getComputedStyle(zoom));
-          const room = side => zoom[side] - 2 * parseFloat(css.paddingInlineStart);
-          show(large, p, Math.min(1, room("clientWidth") / p.w, room("clientHeight") / p.h));
-          zoom.replaceChildren(large);
+          large = [el("img", null, "ui-page-art"), p];
+          zoom.hidden = false; enlarge(); zoom.replaceChildren(large[0]);
         }});
         thumb.title = p.title; thumb.style.setProperty("--ui-thumb-ratio", p.w + " / " + p.h);
         return thumb;
       }));
-      grid.querySelectorAll("img").forEach((img, n) => show(img, pages[n], img.clientWidth / pages[n].w));
+      const thumbs = [...grid.querySelectorAll("img")];
+      draw = () => { thumbs.forEach((img, n) => show(img, pages[n], img.clientWidth / pages[n].w)); enlarge(); };
+      draw();
     }
     const choice = (label, values, value, onSelect) => K.propRow(label, K.select(values, {value, onChange: v => { onSelect(v); changed(); }}));
     const check = (label, on, fn) => K.checkbox(label, {checked: on, onChange: v => { fn(v); changed(); }});

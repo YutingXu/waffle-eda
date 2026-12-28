@@ -133,8 +133,15 @@ async function filePrint(page) {
   const small = await thinnest(d.locator(".ui-thumb img").first());
   await d.locator(".ui-thumb").first().click();
   const large = await thinnest(d.locator(".print-zoom img"));
-  await d.locator(".print-zoom").click();
   assert.ok(small > .97 && large > .97, "the thinnest line of a previewed page is a screen pixel: " + small + ", enlarged " + large);
+  // It stays so in a smaller window.
+  const before = page.viewportSize(), sources = () => d.locator(".ui-thumb img, .print-zoom img").evaluateAll(all => all.map(i => i.src).join()), was = await sources();
+  await page.setViewportSize({width: 900, height: 500});
+  await page.waitForFunction(old => [...document.querySelectorAll(".print-dialog .ui-thumb img, .print-dialog .print-zoom img")].map(i => i.src).join() !== old, was);
+  const less = [await thinnest(d.locator(".ui-thumb img").first()), await thinnest(d.locator(".print-zoom img"))];
+  assert.ok(less.every(w => w > .97), "nor thinner once the window is smaller: " + less);
+  await page.setViewportSize(before);
+  await d.locator(".print-zoom").click();
   await d.locator(".ui-split-foot").getByRole("button", {name: "Print…", exact: true}).click();
   await onePrintJob(page, /\.pdf$/, "File › Print…", 20000);
   const status = d.locator(".ui-dialog-status");
