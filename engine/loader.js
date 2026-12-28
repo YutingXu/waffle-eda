@@ -13,7 +13,7 @@
     } catch { /* an older runtime can still use MVP */ }
     candidates.push("mvp");
   }
-  const payloads = new Map(), compiled = new Map(), commonJS = typeof module === "object" && !!module.exports;
+  const payloads = new Map(), compiled = new Map(), commonJS = typeof require === "function";
   const document = G.document, source = document?.currentScript?.src;
   const visible = () => commonJS || !document || (document.visibilityState !== "hidden" && G.WafflePower?.visible?.() !== false);
   let current = kernel(null, null, mode), error = null, loading = null, settled = !candidates.length, permitted = false;
