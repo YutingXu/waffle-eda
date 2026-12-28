@@ -247,6 +247,13 @@ globalThis.WaffleLibraryPanelUI = (() => {
           finally { doc.outline = outline; }
           paint(r);
         },
+        // Shows the whole drawing when the box just added to it is not all in view.
+        reveal(box) {
+          const r = bounds();
+          if (!r || !box) return;
+          const a = s.toScreen([box[0], box[1]]), z = s.toScreen([box[2], box[3]]), edge = 12;
+          if (Math.min(a[0], z[0]) < edge || Math.min(a[1], z[1]) < edge || Math.max(a[0], z[0]) > r.width - edge || Math.max(a[1], z[1]) > r.height - edge) s.fit(r);
+        },
         zoom(f, at) { globalThis.WaffleCamera?.stopWheel?.(view); view.zoom(f, at); s.render(); },
         pan(dx, dy) { globalThis.WaffleCamera?.stopWheel?.(view); view.pan(dx, dy); s.render(); },
         observe(refit) {

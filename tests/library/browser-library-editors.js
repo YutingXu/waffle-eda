@@ -99,6 +99,18 @@ module.exports = async function libraryEditors(browser) {
     // A drag in the hand: Escape, Undo and Delete put it back and do nothing else, and the release lands nothing.
     for (const [editorName, asTab] of forms) {
       await open(editorName, asTab);
+    // A symbol without pins says so where its pins are listed, and the first pin comes into view, with the keyboard kept.
+    await open("Symbol editor", true);
+    const symbol = page.locator(".se-dialog");
+    await symbol.getByRole("tab", {name: "Pins", exact: true}).click();
+    assert.equal(await symbol.locator(".ed-pin-table table").count(), 0, "no table heads over an empty list");
+    await symbol.getByRole("list", {name: "Symbol checks"}).getByText("This symbol has no pins.").waitFor();
+    await page.evaluate(() => { ed.stage.zoom(40, [10, 10]); }); // the pin's place is well out of view
+    await symbol.locator(".ui-empty").getByRole("button", {name: "Add pin", exact: true}).click();
+    assert.deepEqual(await page.evaluate(() => { const p = ed.model.pins[0], [x, y] = ed.stage.toScreen([p.x, p.y]), r = ed.dialog.querySelector(".fe-canvas").getBoundingClientRect();
+      return [x > 0 && y > 0 && x < r.width && y < r.height, ed.dialog.contains(document.activeElement) && document.activeElement !== ed.dialog]; }), [true, true], "the first pin is in view and focus stays in the editor");
+    await page.evaluate(() => ed.dialog.close());
+
       const foot = editorName === "Footprint editor";
       const objects = () => page.evaluate(foot => JSON.stringify((foot ? ed.draft.footprint.pads : ed.model.pins).map(p => [p.number, p.x, p.y])), foot);
       await page.evaluate(foot => { ed.change(() => { if (foot) ed.draft.footprint.pads.push({number: "1", x: 0, y: 0, w: 2, h: 2, shape: "rect"}); else ed.model.pins.push({number: "1", name: "A", x: 0, y: 0, angle: 0, length: 2.54}); }); ed.setTool("select"); }, foot);

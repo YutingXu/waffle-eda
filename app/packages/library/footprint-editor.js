@@ -2549,23 +2549,7 @@ globalThis.WaffleFootprintEditor = (() => {
       if (!added.length) { hint.textContent = "Add pads first."; return; }
       selection = {pads: new Set(), shapes: new Set(added.map(x => fp().shapes.indexOf(x)).filter(i => i >= 0))};
       refresh();
-      reveal(added);
-    }
-    function reveal(shapes) {
-      const corners = list => list.flatMap(x => { const r = shapeBox(x); return r ? [[r[0], r[1]], [r[2], r[3]]] : []; });
-      const r = canvas.getBoundingClientRect(), seen = b => {
-        const a = stage.toScreen([b[0], b[1]]), z = stage.toScreen([b[2], b[3]]);
-        return Math.min(a[0], z[0]) >= 0 && Math.min(a[1], z[1]) >= 0 && Math.max(a[0], z[0]) <= r.width && Math.max(a[1], z[1]) <= r.height;
-      };
-      const mine = A.bounds(corners(shapes));
-      if (!mine || !r.width || seen(mine)) return;
-      const pads = fp().pads.map(padRectOf).flatMap(b => [[b[0], b[1]], [b[2], b[3]]]);
-      const all = A.bounds([...pads, ...corners(fp().shapes)]);
-      const a = stage.toScreen([all[0], all[1]]), z = stage.toScreen([all[2], all[3]]);
-      const f = Math.min(1, .85 * r.width / Math.max(1, Math.abs(z[0] - a[0])), .85 * r.height / Math.max(1, Math.abs(z[1] - a[1])));
-      stage.zoom(f, [(a[0] + z[0]) / 2, (a[1] + z[1]) / 2]);
-      const p = stage.toScreen([(all[0] + all[2]) / 2, (all[1] + all[3]) / 2]);
-      stage.pan(Math.round(r.width / 2 - p[0]), Math.round(r.height / 2 - p[1]));
+      stage.reveal(A.bounds(added.flatMap(x => { const r = shapeBox(x); return r ? [[r[0], r[1]], [r[2], r[3]]] : []; })));
     }
     function addDesignator() {
       const b = extents(), court = fp().shapes.filter(s => layerKey(s) === "courtyard").map(shapeBox).filter(Boolean);
