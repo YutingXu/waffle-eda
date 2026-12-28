@@ -221,10 +221,12 @@ const rules = (props, extra = {}) => {
     d.items.push(...[[60, 16], [60, 28]].map(([x, y], k) => ({id: "v" + k, kind: "via", net: "GND", x, y, diameter: .6, drill: .3})));
     const saved = P.read(d), plan = P.prepareSystem(d, defs3, saved, {currents: true}), r = plan.returnJobs[0], whole = P.solve(r.job);
     assert.equal(r.flows[0].job, r.job); r.flows = r.rails.map(n => ({rails: [n], job: P.job(d, defs3, n, saved, "return"), sign: 1}));
-    const sum = P.currentsOf(plan), parts = r.flows.map(f => sum.add(f.job, P.solve(f.job))), f = parts.at(-1), same = (a, b, m) => { let top = 0, off = 0; b.forEach((v, k) => { top = Math.max(top, Math.abs(v)); off = Math.max(off, Math.abs(a[k] - v)); }); assert.ok(top > 0 && off < 1e-5 * top, m + ": " + off + " of " + top); };
+    const sum = P.currentsOf(plan), parts = r.flows.map(f => sum.add(f.job, P.solve(f.job))), f = parts.at(-1), same = (a, b, m) => { let top = 0, off = 0; b.forEach((v, k) => { if (v !== v) { assert.ok(a[k] !== a[k], m + " NaN at " + k); return; } top = Math.max(top, Math.abs(v)); off = Math.max(off, Math.abs(a[k] - v)); }); assert.ok(top > 0 && off < 1e-5 * top, m + ": " + off + " of " + top); };
     assert.equal(parts[0], null, "no field before the last solve");
-    same(f.chain.i, whole.chain.i, "narrow tracks"); same(f.layers[0].grid.j, whole.layers[0].grid.j, "areas");
+    same(f.chain.i, whole.chain.i, "narrow tracks"); same(f.chain.j, whole.chain.j, "narrow track density");
+    same(f.layers[0].grid.j, whole.layers[0].grid.j, "areas"); same(f.layers[0].grid.u, whole.layers[0].grid.u, "potential");
     same(f.pads.map(x => x.i), whole.pads.map(x => x.i), "vias"); same(f.pads.flatMap(x => x.sections.map(s => s.power)), whole.pads.flatMap(x => x.sections.map(s => s.power)), "heat in vias");
+    near(f.power, whole.power, 1e-5, "exact superposed copper power");
   }
   // One supply: the return job itself, so the same answer to the last digit. No pin on the return net: said, and what is assumed.
   for (const d of [bank(v3.slice(0, 1), three), rails(true)]) { const plan = P.prepareSystem(d, defs3, P.read(d), {autoUpstream: true, currents: true}), sum = P.currentsOf(plan), last = sum.jobs.at(-1), res = {unreached: []}; assert.ok(last === plan.returnJobs[0].job && sum.add(last, res) === res); }
@@ -257,7 +259,37 @@ const rules = (props, extra = {}) => {
   // With a part in series: its current is the sum too, and so is its heat. Set to another resistance in one setup, the two are not one network and are kept apart, which is said.
   const bead = other => { const d = twice([1, 1.5]); d.items = d.items.filter(i => i.id !== "s1"); d.items.push({...place("FB1", 30, 10, {1: "5V", 3: "5VF"}), params: {DCR: "0.05"}}, track("s1", "5V", 3, [[10, 10], [30, 10]]), track("s3", "5VF", 3, [[36, 10], [60, 10]])); d.items.find(i => i.ref === "U1").pinNets[1] = "5VF"; if (other) d.pdn.nets[1].series = [{ref: "FB1", r: .1}]; return d; };
   near(heat(bead()).report.summary.pdnSeriesPower, 2.5 ** 2 * .05, 1e-3, "a ferrite's heat at both setups' current"); near(checked(bead()).by.s1.current, 2.5, .06, "the track before it");
-  near(heat(bead(true)).report.summary.pdnSeriesPower, 1 * .05 + 1.5 ** 2 * .1, 1e-3, "each at its own"); near(checked(bead(true)).by.s1.current, 1.5, .06, "apart"); assert.match(notes(bead(true)).join(), /5VF is reached by 5V and by 5V through different series parts: the two currents in it are not added\./);
+  near(checked(bead()).by.s3.current, 2.5, .06, "the track behind the ferrite in a multi-setup sum"); assert.equal(checked(bead()).by.s3.net, "5VF", "downstream track keeps its own sub-net");
+  near(heat(bead(true)).report.summary.pdnSeriesPower, 1 * .05 + 1.5 ** 2 * .1, 1e-3, "each at its own"); near(checked(bead(true)).by.s1.current, 1.5, .06, "apart"); near(checked(bead(true)).by.s3.current, 1.5, .06, "behind ferrite apart"); assert.match(notes(bead(true)).join(), /5VF is reached by 5V and by 5V through different series parts: the two currents in it are not added\./);
+  // #857: copper behind a series part (ferrite bead, fuse, shunt) — wide grid track, narrow 1D track, and via — is judged under its own sub-net across check, DRC and MCP.
+  for (const [ref, extra] of [["FB1", {params: {DCR: "0.05"}}], ["F1", {}], ["R1", {value: "0.01R"}]]) {
+    const d = {...board(.25), outline: [[0, 0], [70, 0], [70, 35], [0, 35]], items: [
+      place("J1", 10, 10, {1: "5V", 2: "GND"}), {...place(ref, 30, 10, {1: "5V", 3: "5VF"}), ...extra}, place("U1", 60, 10, {1: "5VF", 2: "GND"}),
+      track("s_in", "5V", 4, [[10, 10], [30, 10]]), track("g_ret", "GND", 4, [[10, 16], [60, 16]]),
+      track("t_wide", "5VF", .25, [[36, 10], [48, 10]]),
+      {id: "v_after", kind: "via", net: "5VF", x: 48, y: 10, diameter: .6, drill: .3},
+      {...track("t_narrow", "5VF", .1, [[48, 10], [54, 10]]), layer: "Bottom"},
+      {id: "v_back", kind: "via", net: "5VF", x: 54, y: 10, diameter: 1.6, drill: 1.2},
+      track("t_wide2", "5VF", 4, [[54, 10], [60, 10]])
+    ]};
+    d.pdn = P.normalize({minPitch: .05, nets: [{net: "5V", voltage: 5, source: {ref: "J1"}, loads: [{ref: "U1", current: 3}], returnNet: "GND"}]});
+    const pc = C.pdnCurrents(d, defs3);
+    assert.ok(pc.nets.has("5V") && pc.nets.has("5VF"), ref + ": pdnCurrents records sub-net 5VF");
+    assert.equal(pc.tracks.get("t_wide")?.net, "5VF", ref + ": wide grid track behind series part attributed to 5VF");
+    assert.equal(pc.tracks.get("t_narrow")?.net, "5VF", ref + ": narrow 1D track behind series part attributed to 5VF");
+    assert.equal(pc.vias.get("v_after")?.net, "5VF", ref + ": via behind series part attributed to 5VF");
+    const chk = checked(d);
+    for (const id of ["t_wide", "t_narrow", "v_after"]) {
+      assert.ok(chk.by[id], ref + ": " + id + " present in check()");
+      assert.equal(chk.by[id].net, "5VF", ref + ": " + id + " net");
+      assert.equal(chk.by[id].ok, false, ref + ": undersized " + id + " fails at 3 A");
+      near(chk.by[id].current, 3, .08, ref + ": " + id + " current");
+    }
+    const drcIds = R.drc(d, defs3, rules({source: "pdn", current: 0, scope: WaffleDesignQueryRecord.selector("all", "")}), {types: ["currentCapacity"]}).violations.map(v => v.id);
+    for (const id of ["t_wide", "t_narrow", "v_after"]) assert.ok(drcIds.includes(id), ref + ": DRC flags " + id + " behind series part");
+    const mcpS = C.headless({source: "pdn", only_failing: true}, {project: () => ({documents: [d], library: [], rules: null}), board: p => p.documents[0], defsOf: () => defs3});
+    for (const id of ["t_wide", "t_narrow", "v_after"]) assert.ok(mcpS.rows.some(r => r.id === id && r.net === "5VF" && !r.ok), ref + ": MCP flags " + id + " on 5VF");
+  }
   // A regulator listed as a load of its input rail: one part, one current, the larger.
   for (const [listed, amps] of [[1, iin], [1.4, 1.4]]) { const d = rails(true); d.pdn.nets[0].loads.push({ref: "J2", pins: [], current: listed, mode: "total"}); near(checked(d).by.in.current, amps, .01, "a regulator listed at " + listed + " A"); assert.match(notes(d).join(), /J2 is listed as a load of 5V and feeds 3V3: it is counted once, at the larger current/); }
   // A regulator from 5V to -3.3 V: its load draws its current out of GND and it puts back that and its input. So none in gx, from the loads to it, with all rails on, and U1's and the input before it.
@@ -292,7 +324,18 @@ const rules = (props, extra = {}) => {
   near(checked(header).by.s1.current, 1.6, .06, "no input current of a regulator that is not there");
   const allRails = d => P.headless({multi_stage: true}, {project: () => ({documents: [d], library: []}), board: p => p.documents[0], defsOf: () => defs3}).results.flatMap(r => r.notes), assumed = "No upstream net is chosen for 3V3. Its source J2 also has a pin on 5V, so J2 is assumed to make 3V3 from 5V, and its input current is counted in 5V.";
   const chosen = rails(true); chosen.pdn = P.normalize({...chosen.pdn, nets: chosen.pdn.nets.map((n, i) => i ? {...n, upstream: {net: "5V", ref: "J2", topology: "buck", efficiency: .88}} : n)});
-  for (const [d, times] of [[rails(true), 1], [chosen, 0], [header, 0]]) for (const [k, list] of [...everywhere(d).map(r => r.notes), heat(d, true).report.notes, allRails(d)].entries()) assert.equal(list.filter(n => n === assumed).length, times, k + ": the assumed link is said " + times + " times");
+  // #864: explicit upstream: "none" (None (root supply)) persists and refuses auto-assumed regulator links across check, DRC, thermal, and MCP.
+  const rootNone = rails(true); rootNone.pdn = P.normalize({...rootNone.pdn, nets: rootNone.pdn.nets.map((n, i) => i ? {...n, upstream: "none"} : n)});
+  assert.equal(P.read(JSON.parse(JSON.stringify(rootNone))).nets[1].upstream, "none", "upstream: 'none' round-trips through doc.pdn");
+  assert.equal(P.read(rails(true)).nets[1].upstream, undefined, "omitted upstream stays Automatic for backward compatibility");
+  assert.deepEqual(linked(rootNone), [null, null], "detectTree does not assume a regulator when upstream is 'none'");
+  near(checked(rootNone).by.s1.current, 1.5, .06, "upstream: 'none' keeps 5V at 1.5 A without derived 3V3 input current");
+  assert.equal(checked(rootNone).by.s1.together, false, "5V has no derived regulator current when 3V3 upstream is 'none'");
+  assert.equal(R.drc(rootNone, defs3, rules({source: "pdn", current: 0, scope: WaffleDesignQueryRecord.selector("net", "5V")}), {types: ["currentCapacity"]}).violations.length, 0, "DRC sees no false violation when upstream is 'none'");
+  assert.ok(heat(rootNone).report.summary.pdnPower < heat(rails(true)).report.summary.pdnPower, "thermal map omits assumed regulator heat when upstream is 'none'");
+  for (const [d, times] of [[rails(true), 1], [chosen, 0], [header, 0], [rootNone, 0]]) for (const [k, list] of [...everywhere(d).map(r => r.notes), heat(d, true).report.notes, allRails(d)].entries()) assert.equal(list.filter(n => n === assumed).length, times, k + ": the assumed link is said " + times + " times");
+  const hlNone = P.headless({multi_stage: true, setups: rootNone.pdn.nets.map(n => ({net: n.net, voltage: n.voltage, source: n.source, loads: n.loads, return_net: n.returnNet, ...(n.upstream ? {upstream: n.upstream} : {})}))}, {project: () => ({documents: [rootNone], library: []}), board: p => p.documents[0], defsOf: () => defs3});
+  near(hlNone.results.find(r => r.net === "5V").current, 1.5, 1e-4, "MCP inline setups honor upstream: 'none'");
   // A load's return pad 0.1 mm from its supply's, so on one node of the grid. By hand: the tracks between the pads, with the signed current in each.
   {
     const x = 12.1, d = {...board(.25), outline: [[0, 0], [70, 0], [70, 50], [0, 50]], items: [place("J1", 60, 10, {1: "5V", 2: "GND"}), place("U1", 30, 10, {1: "5V", 2: "GND"}), place("J2", 10, 10, {1: "3V3", 2: "GND"}), place("U2", x, 10, {1: "3V3", 2: "GND"}), place("U3", 45, 30, {1: "3V3", 2: "GND"}),

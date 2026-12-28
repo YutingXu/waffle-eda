@@ -48,9 +48,9 @@ function edit(doc) {
 const capacityRules = () => { const set = WaffleRules.create(); set.list.push({id: "cc", type: "currentCapacity", name: "Capacity", enabled: true, priority: 1, scope: WaffleDesignQueryRecord.selector("net", "GND"), maxRise: 1, current: 1, method: "ipc2152", source: "both", checkVias: true, checkPads: true}); return set; };
 const RUNS = [
   ["pdn.rail", d => ({doc: d, defs, net: d.pdn.nets[0], setup: P.read(d), opts: {includeAC: true}}), 2],
-  ["pdn.system", d => ({doc: d, defs, setup: P.read(d), opts: {includeAC: true, autoUpstream: true}}), 5],
+  ["pdn.system", d => ({doc: d, defs, setup: P.read(d), opts: {includeAC: true, autoUpstream: true}}), 6],
   ["thermal.map", d => ({doc: d, defs, setup: WaffleThermal.normalize({pitch: 1})}), 7],
-  ["thermal.map", d => ({doc: d, defs, setup: WaffleThermal.normalize({pitch: 1, coupled: true, maxCoupledIter: 3, coupledTolC: .01})}), 24],
+  ["thermal.map", d => ({doc: d, defs, setup: WaffleThermal.normalize({pitch: 1, coupled: true, maxCoupledIter: 3, coupledTolC: .01})}), 21],
   ["thermal.capacity", d => ({doc: d, defs, opts: {source: "both", max_rise: 1, currents: {SIG: 1}}}), 6],
   ["thermal.capacity", d => { d.rules = capacityRules(); return {doc: d, defs, opts: {source: "both"}}; }, 6]
 ];
