@@ -95,11 +95,13 @@ async function walk(browser, profile, shots) {
     await page.evaluate(() => WafflePrefs.set("butter.query", true));
 
     // Replay: steps and before/after in the shared review, applied as one Undo step.
-    await page.evaluate(ids => WaffleNavHost.select(ids, ids[0]), ids);
+    await page.evaluate(ids => { const h = WaffleNavHost; h.edit(() => { h.project().units = "mil"; }); h.select(ids, ids[0]); }, ids);
     await panel.locator(".ui-row", {hasText:"Widen tracks"}).hover();
     await panel.locator(".ui-row", {hasText:"Widen tracks"}).getByRole("button", {name:"Run…"}).click();
     let dialog = page.locator("dialog[open].intel-review-dialog");
     await dialog.waitFor();
+    // Lengths read in the project's unit, as every dialog that edits them shows them.
+    assert.match((await dialog.locator(".ui-diff").first().innerText()).replace(/\s+/g, " "), /^24\.803 mil → 19\.685 mil$/);
     await shot(page, "9-replay", "dialog[open].intel-review-dialog");
     await dialog.getByRole("button", {name:/^Apply/}).click();
     await panel.locator(".ui-notice", {hasText:"2 changes applied as one step"}).waitFor();

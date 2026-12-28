@@ -90,8 +90,7 @@ globalThis.WaffleDiff = (() => {
   const fmt = (v, d = 4) => num(v) ? String(round(v, d)) : v == null ? "none" : typeof v === "string" ? (v === "" ? "empty" : v) : short(JSON.stringify(v));
   // The text of a change says its lengths as parts (Waffle.units): `text` is in mm, told(change, "text", unit) in a reader's unit.
   // A field of a model object, or of a design rule, whose number is a length.
-  const LENGTHS = new Set(["width", "thickness", "diameter", "drill", "w", "h", "r", "radius", "size", "x", "y", "clearance", "trackWidth", "viaDiameter", "viaDrill"]);
-  const isLength = (k, rule) => rule?.type && globalThis.WaffleRules?.types?.[rule.type] ? WaffleRules.types[rule.type].fields.some(f => f.key === k && f.kind === "length") : LENGTHS.has(k);
+  const isLength = (k, rule) => rule?.type && globalThis.WaffleRules?.types?.[rule.type] ? WaffleRules.types[rule.type].fields.some(f => f.key === k && f.kind === "length") : Waffle.units.isLength(k);
   const said = (k, v, rule) => num(v) && isLength(k, rule) ? Waffle.units.length(v, 4, "#") : fmt(v);
   const weave = (parts, separator) => parts.flatMap((p, i) => i ? [separator, p] : [p]);
   const fromTo = (k, a, b, rule) => [k + " ", said(k, a[k], rule), " → ", said(k, b[k], rule)];

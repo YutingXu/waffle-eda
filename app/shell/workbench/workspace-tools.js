@@ -126,10 +126,14 @@ globalThis.WaffleIntelUI = (() => {
   // AI suggestions and macro replays share this sheet. It lists every guarded operation as
   // the object, the field and its before and after values, states where the change came
   // from and against which revision, and applies the reviewed operations as one Undo step.
-  const short = value => value === undefined ? "—" : typeof value === "string" ? value || "“”" :
+  const short = (value, field) => value === undefined ? "—" : typeof value === "string" ? value || "“”" :
+    Waffle.units.isLength(field) && (Number.isFinite(value) || Array.isArray(value) && value.length === 2 && value.every(Number.isFinite)) ?
+      Waffle.units.sentence([Array.isArray(value) ? Waffle.units.point(value) : value], host().units()) :
     typeof value === "number" ? String(Math.round(value * 1e4) / 1e4) :
     Array.isArray(value) ? (value.length && value.every(Array.isArray) ? WaffleI18n.plural(value.length, "point") : JSON.stringify(value).slice(0, 48)) :
     value && typeof value === "object" ? (value.kind ? "New " + value.kind : "Record") : String(value);
+  /** The before and after values of one operation, a length in the project's unit. */
+  const opDiff = op => K.diff(short(op.before, op.path?.at(-1)), short(op.after, op.path?.at(-1)));
   function changeRows(rows) {
     return rows.map(row => {
       const op = row.op, d = op.target === "item" && describe({documentId:op.document, id:op.op === "add" ? op.value?.id : op.id});
@@ -137,7 +141,7 @@ globalThis.WaffleIntelUI = (() => {
       // The detail is the field's caption, the way a dialog captions it ("Width"); the path stays as stored.
       const path = op.path?.join(".") || op.target, field = path.charAt(0).toUpperCase() + path.slice(1);
       const change = op.op === "add" ? K.badge("Added", "success") : op.op === "remove" ? K.badge("Removed", "danger") :
-        K.diff(short(op.before), short(op.after));
+        opDiff(op);
       return K.row({title:object, detail:field, meta:change, role:"listitem"});
     });
   }
@@ -384,5 +388,5 @@ globalThis.WaffleIntelUI = (() => {
 
   async function install(feature) { await kit(); sync(feature); }
   return Object.freeze({install, sync, open, view, dockPanel, probe, review, receipt, applyOps, changeRows,
-    queryRows, paletteRows, showRecording, kit, enabled, host, refreshRecording, short, describe, quantity, more});
+    queryRows, paletteRows, showRecording, kit, enabled, host, refreshRecording, opDiff, describe, quantity, more});
 })();

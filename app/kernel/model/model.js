@@ -324,6 +324,9 @@ globalThis.Waffle = (() => {
       const n = Number(m[1]);
       return Number.isFinite(n) ? toMm(n, alias[m[2]] || normal(unit)) : NaN;
     }
+    // The fields of a model object whose number, or pair of numbers, is a length.
+    const LENGTHS = new Set(["width", "thickness", "diameter", "drill", "w", "h", "r", "radius", "size", "x", "y", "clearance", "trackWidth", "viaDiameter", "viaDrill", "at", "refAt", "valueAt"]);
+    const isLength = field => LENGTHS.has(field);
     const lists = {
       pcb: {mil:[1,2,5,10,20,25,50,100], mm:[.01,.025,.05,.1,.25,.5,1,2.5]},
       schematic: {mil:[10,50,100], mm:[.254,1.27,2.54]}
@@ -334,7 +337,7 @@ globalThis.Waffle = (() => {
       const family = kind === "schematic" ? kind : "pcb", display = normal(unit), {min,max} = gridLimits(family);
       return lists[family][display].map(n => toMm(n,display)).filter(n => n >= min && n <= max);
     }
-    return {MIL, MIN_GRID:MIL, normal, toMm, fromMm, value, format, readout, reading, fromMm2, toMm2, length, area, point, sentence, phrase, record, refusal, told, plain, parse, gridLimits, presets};
+    return {MIL, MIN_GRID:MIL, normal, toMm, fromMm, value, format, readout, reading, fromMm2, toMm2, length, area, point, sentence, phrase, record, refusal, told, plain, parse, isLength, gridLimits, presets};
   })();
   const rad = a => a * Math.PI / 180;
   function rotate(p, a) {
