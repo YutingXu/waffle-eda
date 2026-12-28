@@ -17,7 +17,7 @@ animation (route-feel.js) and the board-layer reuse.
   easeGap      median time between two easing frames                  <= 1.5x the display's frame time
 
 Usage: scripts/perf-route.py [--json]       (perf-canvas.sh runs it; ROUTEFEEL=0 skips it there)
-Env:   CHROME  APP=/path/to/app  ROUTE_SCALES="12 40" (px per mm)  BUDGET_ROUTE_P95=8  BUDGET_ROUTE_LATENCY=25
+Env:   CHROME  APP=/path/to/app  GPU=1 (leave GPU on; default is CPU raster)  ROUTE_SCALES="12 40" (px per mm)  BUDGET_ROUTE_P95=8  BUDGET_ROUTE_LATENCY=25
 """
 import sys, os, json, socket, subprocess, time, urllib.request, tempfile, shutil, signal
 
@@ -34,7 +34,8 @@ if not chrome: print("Chrome or Chromium not found; set CHROME=/path/to/chrome",
 class Page:
     def __init__(self, url, tmp):
         s0 = socket.socket(); s0.bind(("127.0.0.1", 0)); port = s0.getsockname()[1]; s0.close()
-        self.proc = subprocess.Popen([chrome, "--headless=new", "--disable-gpu", "--disable-accelerated-2d-canvas", "--no-first-run", "--use-mock-keychain", "--allow-file-access-from-files",
+        gpu = os.environ.get("GPU", "") not in ("", "0")
+        self.proc = subprocess.Popen([chrome, "--headless=new", *([] if gpu else ["--disable-gpu", "--disable-accelerated-2d-canvas"]), "--no-first-run", "--use-mock-keychain", "--allow-file-access-from-files",
             "--user-data-dir=" + tmp + "/prof-route", "--remote-debugging-port=%d" % port, "--window-size=1440,900", "--force-device-scale-factor=1", url],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         tab = None
@@ -83,7 +84,7 @@ if(!site)throw Error("no push site on the benchmark board");
 const c=H.canvas(),ctx=c.getContext("2d"),raf=window.requestAnimationFrame.bind(window),v=H.view(),r0=v.render;let rendered=false;
 v.render=function(...a){rendered=true;return r0.apply(this,a);};
 window.__f=[];window.__ev=[];
-window.requestAnimationFrame=cb=>raf(ts=>{rendered=false;const t0=performance.now();cb(ts);if(!rendered)return;ctx.getImageData(0,0,1,1);const t1=performance.now();
+window.requestAnimationFrame=cb=>raf(ts=>{rendered=false;const t0=performance.now();cb(ts);if(!rendered)return;const I=v.internals?.();if(globalThis.WaffleCanvasGPU?.hasView?.(I))WaffleCanvasGPU.finish(I);ctx.getImageData(0,0,1,1);const t1=performance.now();
   const lr=H.liveRoute();if(lr)__f.push([t0,t1-t0,t1,lr.preview?.pushed?.length||0,globalThis.WaffleRouteFeel?.debug?.().anims||0]);});
 c.addEventListener("pointermove",e=>__ev.push(e.timeStamp),true);
 window.__vsync=await new Promise(done=>{const t=[];const tick=ts=>{t.push(ts);if(t.length<31)raf(tick);else{const g=t.slice(1).map((v,i)=>v-t[i]).sort((a,b)=>a-b);done(+g[g.length>>1].toFixed(2));}};raf(tick);});
@@ -92,7 +93,7 @@ window.__site=site;return JSON.stringify(site);})()"""
 RESULT = r"""(()=>{const f=__f,d=f.map(x=>x[1]).sort((a,b)=>a-b),q=(a,p)=>a.length?+a[Math.min(a.length-1,Math.floor(p*(a.length-1)))].toFixed(2):null;
 const fr=f.slice().sort((a,b)=>a[0]-b[0]),lat=[];let j=0;for(const e of __ev){while(j<fr.length&&fr[j][0]<e)j++;if(j<fr.length)lat.push(fr[j][2]-e);}lat.sort((a,b)=>a-b);
 const gaps=[];for(let k=1;k<fr.length;k++)if(fr[k][4]>0&&fr[k-1][4]>0)gaps.push(fr[k][0]-fr[k-1][0]);gaps.sort((a,b)=>a-b);
-return JSON.stringify({frames:d.length,easeGap:q(gaps,.5),vsync:window.__vsync,routeFrame:{p50:q(d,.5),p95:q(d,.95),max:q(d,1)},latency:{p50:q(lat,.5),p95:q(lat,.95)},pushFrames:f.filter(x=>x[3]>0).length,
+return JSON.stringify({frames:d.length,easeGap:q(gaps,.5),vsync:window.__vsync,renderer:globalThis.WaffleCanvasGPU?.status?.(WaffleNavHost.view().internals?.())?.renderer||"2d",routeFrame:{p50:q(d,.5),p95:q(d,.95),max:q(d,1)},latency:{p50:q(lat,.5),p95:q(lat,.95)},pushFrames:f.filter(x=>x[3]>0).length,
   animFrames:f.filter(x=>x[4]>0).length,events:__ev.length,mode:WaffleNavHost.routeTool?.()?.state?.().mode||null,errors:__errs});})()"""
 
 
@@ -154,7 +155,8 @@ for k, r in res.items():
     if r["errors"]: fail.append("%s: page errors %s" % (k, r["errors"]))
 if asjson: print(json.dumps({"routing": res, "budgets": B, "failed": fail}, indent=2))
 else:
-    print("Routing in real time on the 25.6k board, push mode, CPU raster (route-feel; ms)")
+    mode = "GPU (%s)" % next(iter(res.values())).get("renderer", "2d") if os.environ.get("GPU", "") not in ("", "0") else "CPU raster"
+    print("Routing in real time on the 25.6k board, push mode, %s (route-feel; ms)" % mode)
     for k, r in res.items():
         print("  %-9s routeFrame p50 %.2f  p95 %.2f  max %.2f   latency p50 %.2f  p95 %.2f   frames %d, shoving %d, easing %d, easing cadence %s ms (display %s ms)   (budget p95 %g / %g)" % (
             k, r["routeFrame"]["p50"], r["routeFrame"]["p95"], r["routeFrame"]["max"], r["latency"]["p50"], r["latency"]["p95"], r["frames"], r["pushFrames"], r["animFrames"],
