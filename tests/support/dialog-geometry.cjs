@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict");
 const {measureFieldText, fieldTextResults, assertFieldTextPerturbations, assertStackedCaptionPerturbation,
   FIELD_TEXT_CONTROL, textReaderSource} = require("./field-text-alignment.cjs");
-const LIBRARY_FRAME = ".shell-dialog, .ui-popover:has(> .ui-popover-head), .ui-tool-surface";
+const LIBRARY_FRAME = ".shell-dialog, .doc-view > dialog, .ui-popover:has(> .ui-popover-head), .ui-tool-surface";
 const FIELD = "input:not([type=checkbox],[type=radio],[type=button],[type=submit],[type=reset],[type=hidden],[type=file],[type=range],[type=color],[type=image]),select:not([multiple]),[role=combobox]:not(:has(input,select))";
 const TOLERANCE = 0.5;
 
