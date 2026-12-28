@@ -140,7 +140,7 @@ globalThis.WaffleDRCView = (() => {
       return;
     }
     // As poured copper, the findings wait for the shorts and un-routed nets of this revision (connectionsClient).
-    const joining = !batch && connected && !connectedNow(d, state);
+    const joining = !batch && connected && !connectionsIn(d, state);
     if (joining && !WaffleFollow.pending("drc-shorts", d)) WaffleFollow.plan("drc-shorts", {doc: d});
     if (joining || !batch && halves(d) && state.poursAt !== key) {
       if (!held) pending(d);
@@ -249,7 +249,7 @@ globalThis.WaffleDRCView = (() => {
   // connectivity at this revision, in its airwires' order. The same list while neither changed.
   // While they are pending they are the ones last found.
   function onlineNetWide(d) {
-    const state = checks.get(d), nw = state?.netWide, un = hosted() && state && (half(d) || connectedNow(d, state)) ? state.unrouted : null;
+    const state = checks.get(d), nw = state?.netWide, un = hosted() && state && (half(d) || connectionsIn(d, state)) ? state.unrouted : null;
     if (!un?.length) return nw;
     const c = state.netWideOnline;
     if (c && c.nw === nw && c.un === un) return c.list;

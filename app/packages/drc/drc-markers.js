@@ -132,12 +132,14 @@ globalThis.WaffleDRCMarkers = (() => {
   }
   // The journal proves which object geometry changed between two paints. A full rebuild also
   // replaces the per-list caches, including those belonging to inactive panes and waived rows.
+  // Match drc-view.js outerOf: length-tuning meander records do not affect DRC findings or markers.
+  const outerOf = v => v?.outer != null ? v.outer - (v.meanders || 0) : undefined;
   const boards = new WeakMap();
   function geometry(doc, defs, rev) {
     const undo = rev != null && globalThis.WaffleJournal;
     const version = undo?.documentVersions?.(doc);
     const store = (version || !undo?.documentVersions && undo?.root?.()?.documents?.includes(doc)) ? undo : null;
-    const prior = rev != null && boards.get(doc), outer = version?.outer ?? store?.outer?.(), library = version?.library;
+    const prior = rev != null && boards.get(doc), outer = outerOf(version) ?? store?.outer?.(), library = version?.library;
     const same = store && outer != null && prior && prior.items === doc.items && prior.length === doc.items.length &&
       prior.defs === defs && prior.store === store && prior.outer === outer && prior.library === library;
     if (same && version && prior.seq === version.seq && prior.seq >= version.floor) return prior;
@@ -415,13 +417,14 @@ globalThis.WaffleDRCMarkers = (() => {
     // The painter and the pointer must describe the same board with the same key: a board with no
     // waived findings has no waived list, whichever way a caller spells that.
     const pKey = o.previewKey ?? (o.pushed?.length ? o.pushed : o.preview instanceof Set ? o.preview : null);
+    const outer = outerOf(v);
     const input = o.publication && v && o.preview !== true && (o.visual || !o.selectable) && !o.view ?
-      [doc, o.publication, list, o.waived || null, defs, v.seq, v.floor, v.outer, v.library, v.pours,
+      [doc, o.publication, list, o.waived || null, defs, v.seq, v.floor, outer, v.library, v.pours,
         pKey, ...(o.visual || []), ...(o.hidden || [])] : null;
     const stamp = input && [...input, o.focused, o.hover];
     return planFor(doc, frame, stamp, () => {
       // Eligibility outlives a publication and an edit: only the pane's filters reset it.
-      const eligibility = input && eligibilityFor(frame.canvas, [doc, defs, v.outer, v.library, ...(o.visual || []), ...(o.hidden || [])], doc, v.seq);
+      const eligibility = input && eligibilityFor(frame.canvas, [doc, defs, outer, v.library, ...(o.visual || []), ...(o.hidden || [])], doc, v.seq);
       const q = {...o, view: o.view || frame.worldViewport?.(null, PADDING)};
       if (o.selectable && (eligibility || o.publication && (list?.length || 0) + (o.waived?.length || 0) > LOD_ROWS)) {
         const allowed = eligibility?.allowed || new Map();
