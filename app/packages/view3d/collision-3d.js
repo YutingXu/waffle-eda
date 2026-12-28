@@ -406,9 +406,10 @@ globalThis.WaffleCollision3D = (() => {
   function enclosureFromStepText(text, meta = {}) {
     const off = Array.isArray(meta.offset) ? meta.offset.map(v => +v || 0) : [0, 0, 0];
     const rz = Number.isFinite(+meta.rz) ? +meta.rz : 0;
-    const key = text.length + "|" + off.join(",") + "|" + rz + "|" + text.slice(0, 64) + "|" + text.slice(-64);
+    const key = text.length + "|" + globalThis.WaffleGeometry.textDigest(text) + "|" + off.join(",") + "|" + rz;
     const hit = embeddedEncCache.get(key);
     if (hit && hit.text === text) {
+      embeddedEncCache.delete(key); embeddedEncCache.set(key, hit);
       return {...hit.enc, name: String(meta.name || "Enclosure"), gap: meta.gap};
     }
     const SI = globalThis.WaffleSTEPImport;

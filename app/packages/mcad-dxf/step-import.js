@@ -1263,22 +1263,32 @@ globalThis.WaffleSTEPImport = ((triangulation, curves) => {
   // Results by their source text, the oldest dropped first: only beyond 128 MB, or every pass over a board with more
   // models than the cache holds would read all of them again. The newest `least` stay whatever their size, and so does what
   // became of a worker (failure).
-  function resultCache(least) {
-    const held = new Map();
+  function resultCache() {
+    const held = new Map(), LIMIT = 128 * 1048576;
     let bytes = 0;
     const drop = key => { bytes -= held.get(key)?.size || 0; held.delete(key); };
-    return {has: key => held.has(key), get: key => held.get(key)?.result, set(key, result) {
-      drop(key);
-      const size = key.length + result.parts.reduce((n, p) => n + p.positions.byteLength + p.normals.byteLength + p.indices.byteLength, 0);
-      held.set(key, {result, size}); bytes += size;
-      for (const [other, {result: {worker}}] of held) {
-        if (held.size <= least || bytes <= 128 * 1048576) break;
-        if (!worker) drop(other);
+    return {
+      has: key => held.has(key),
+      get(key) {
+        const entry = held.get(key);
+        if (!entry) return undefined;
+        // Promote on read for true LRU eviction.
+        held.delete(key); held.set(key, entry);
+        return entry.result;
+      },
+      set(key, result) {
+        drop(key);
+        const size = key.length + result.parts.reduce((n, p) => n + p.positions.byteLength + p.normals.byteLength + p.indices.byteLength, 0);
+        held.set(key, {result, size}); bytes += size;
+        for (const [other, {result: {worker}}] of held) {
+          if (held.size <= 1 || bytes <= LIMIT) break;
+          if (!worker) drop(other);
+        }
+        return result;
       }
-      return result;
-    }};
+    };
   }
-  const cache = resultCache(64), remember = cache.set;
+  const cache = resultCache(), remember = cache.set;
   // worker: "worker-silent" or "worker-lost", what became of the worker that read this model. The page does not read it, so
   // that is not forgotten for another model. A lost one is read again when it is asked for, in a worker only.
   const failure = (message, worker = "") => ({parts: [], bbox: null, stats: {}, notes: [message], error: message, ...(worker && {worker})});
@@ -1302,7 +1312,7 @@ globalThis.WaffleSTEPImport = ((triangulation, curves) => {
     try { return core.tessellate(text, opts); } catch (e) { return failure(e.message); }
   }
   // Completed geometry is shared across views. Each request can cancel its own pending decoding.
-  const assetCache = resultCache(0);
+  const assetCache = resultCache();
   let assetChanges = 0;
   function rememberAsset(asset, result) {
     // Folder geometry is retained by the owning viewer's board cache, but not the failure to read it.

@@ -512,7 +512,9 @@ globalThis.WaffleOutputJobs = (() => {
     if (opt.format !== "json" && globalThis.WaffleDRC?.report) {
       data = WaffleDRC.report(result, {board: doc.name, project: ctx.project.name, rules: R.effective?.(doc, ctx.project) || null, date: ctx.date});
       if (waived.length && W.reportSection) data = data.replace("</body></html>", W.reportSection(waived) + "</body></html>");
-    } else data = JSON.stringify({board: doc.name, total: result.total, ...(!R.fullyChecked(result) && {complete: false}), rules: result.rules, notes: result.notes, violations: result.violations.map(v => ({type: v.type, rule: v.ruleName, title: v.title, at: v.at || null})),
+    } else data = JSON.stringify({board: doc.name, total: result.total, ...(!R.fullyChecked(result) && {complete: false}), rules: result.rules, notes: result.notes,
+      ...(result.unassessed?.length && {unassessed: result.unassessed.map(({said, ...u}) => u)}),
+      violations: result.violations.map(v => ({type: v.type, rule: v.ruleName, title: v.title, at: v.at || null})),
       waived: waived.map(({violation: v, waiver: w}) => ({type: v.type, rule: v.ruleName, title: v.title, at: v.at || null, waiver_id: w.id, note: w.note || ""}))}, null, 2) + "\n";
     return threshold({files: [{name, data}], warnings: [...warnings, ...(result.unassessed || []).map(u => doc.name + ": " + u.text)], summary: count(result.total, "violation") + (waived.length ? " (" + waived.length + " waived)" : "") + ", " + count(result.rules.length, "rule")},
       result.total, opt.failOver, ["rule violation", "rule violations"]);

@@ -7,9 +7,9 @@ if (!globalThis.WaffleSTEP && typeof require === "function") require("./step-exp
 // DOM-free; the formats live in mcad-idx.js (IDX / EDMD), mcad-idf.js (IDF 3.0) and mcad-step.js
 // (enclosure STEP, board outline from STEP); the panel and menu actions in mcad-panel.js.
 //
-// Stored on the board (format 1.3, optional; app/compat.js): doc.mcad =
+// Stored on the board (format 1.3+, optional): doc.mcad =
 //   {version: 1,
-//    ids:      {atriumKey: {s: systemScope, n: number, i?}}   objects MCAD created, keyed to the Waffle object. An area of
+//    ids:      {waffleKey: {s: systemScope, n: number, i?}}   objects MCAD created, keyed to the Waffle object. An area of
 //              several shapes is several items here with one identifier; i is the place of each, 0 the one that names them all
 //    baseline: {seq, at, variant, pinHoles?, vias?, thickness, objects: {key: hash}, versions: {key: n}, added?: {key: n}, below: [key], turned?: [key], board?}
 //              the last baseline or change set sent; versions also holds the last one of removed objects, added the one an object

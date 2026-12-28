@@ -127,8 +127,12 @@ globalThis.WaffleDRCFindings = (() => {
       if (!G.WaffleRules || !F.mayTake(request.checks, "layout.")) return null;
       const result = env.drcOf(d, request.checks?.length ? {checkMode: "all"} : undefined), taken = type => F.takes(request.checks, "layout." + type);
       return {raw: result.violations, notes: G.WaffleRules.flexAsked(taken) ? result.flexNotes.map(n => d.name + ": " + n) : [], diagnostics: request.fab ? [] :
-        [...(result.complete === false && result.diagnostics || []), ...(result.unassessed || []).map(({text, said, ...x}) => ({...x, code: "unassessed", message: text}))]
-          .filter(x => taken(x.type) || x.type === "clearance" && taken("pourClearance")).map(x => ({...x, document_id: d.id}))};
+        [...(result.complete === false && result.diagnostics || []), ...(result.unassessed || []).map(({text, said, ...x}) => ({...x, code: "unassessed", message: text, _said: said?.text}))]
+          .filter(x => taken(x.type) || x.type === "clearance" && taken("pourClearance")).map(({_said, ...x}) => {
+            const row = {...x, document_id: d.id};
+            if (_said) Object.defineProperty(row, "said", {value: {message: _said}, enumerable: false});
+            return row;
+          })};
     }});
   return Object.freeze({fromDRC, tally});
 })();

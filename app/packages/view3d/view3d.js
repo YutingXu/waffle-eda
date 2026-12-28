@@ -852,7 +852,7 @@ void main(){
     if (!c?.awayBodies.size || c.loadingBodies) return false;
     for (const [asset, {parts, warning}] of c.awayBodies) {
       c.pendingBodies.set(asset, parts);
-      for (const list of [c.bodyWarnings, c.model.notes]) list.splice(list.indexOf(warning), 1);
+      for (const list of [c.bodyWarnings, c.model.notes]) { const idx = list.indexOf(warning); if (idx >= 0) list.splice(idx, 1); }
     }
     c.awayBodies.clear();
     return true;

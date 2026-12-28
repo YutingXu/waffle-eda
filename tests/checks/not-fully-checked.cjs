@@ -71,6 +71,15 @@ const V = WaffleDRCView, board = () => {
   assert.match(Waffle.units.told(gate, "summary", p.units), /a component keep-out up to 100 mil that/);
   const agent = H.mcp(p, "check", {checks: ["layout.componentArea"]}).result.diagnostics;
   assert.match(agent[0].message, /up to 2\.54 mm that/); assert.ok(!("said" in agent[0]));
+  // drc-findings preserves non-enumerable `said` for UI unit formatting while keeping JSON/MCP clean.
+  const localChecks = WaffleChecks.headless("check", {checks: ["layout.componentArea"]}, {project: () => p, drcOf: (d, opts) => R.drc(d, defs, R.stored(d, p), {...opts, project: p})});
+  assert.match(Waffle.units.told(localChecks.diagnostics[0], "message", "mil"), /up to 100 mil that/, "unassessed diagnostic formats in mil");
+  assert.ok(!("said" in JSON.parse(JSON.stringify(localChecks.diagnostics[0]))), "JSON serialization omits non-enumerable said");
+  const jsonJob = WaffleOutputJobs.run(p, {name: "Job", gates: {erc: false, bom: false, git: false}, outputs: [{id: "drc", kind: "drc", enabled: true, options: {format: "json"}}]}, {date: new Date(0)});
+  const jsonFile = jsonJob.files.find(f => /DRC\.json$/.test(f.name)).data;
+  const jsonRep = JSON.parse(typeof jsonFile === "string" ? jsonFile : new TextDecoder().decode(jsonFile));
+  assert.equal(jsonRep.complete, false);
+  assert.ok(Array.isArray(jsonRep.unassessed) && jsonRep.unassessed.length > 0 && !("said" in jsonRep.unassessed[0]), "JSON DRC report exports unassessed without said");
   const left = R.drc(doc, defs, R.stored(doc, p), {project: p}).unassessed[0];
   assert.match(Waffle.units.told(left, "text", "mil"), /up to 100 mil that/);
   // Component keep-outs and rooms must report unassessed (not silently pass) when their helper module is absent.

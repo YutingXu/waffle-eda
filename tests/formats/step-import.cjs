@@ -482,10 +482,21 @@ assert.ok(SI.LIMITS.entities>=SI.LIMITS.bytes/40,"a file under the byte cap is n
   const first=texts.map(t=>SI.ensure(t));
   assert.ok(first.every(r=>r.parts.length));
   assert.ok(texts.every((t,i)=>SI.cached(t)===first[i]&&SI.ensure(t)===first[i]),"no result was dropped for another");
-  // Large files are let go, the first read first, past 128 MB in all; the last 64 stay.
+  // Large files are evicted by LRU once past 128 MB total (even with fewer than 64 entries), keeping recently accessed models warm.
   const large=Array.from({length:70},(_,i)=>("unread"+(i+10)+";").repeat(2.4e5));
-  for(const t of large)SI.ensure(t);
-  assert.ok(texts.concat(large.slice(0,6)).every(t=>!SI.cached(t)));assert.ok(large.slice(6).every(t=>SI.cached(t)));
+  for(let i=0;i<large.length;i++){
+    SI.ensure(large[i]);
+    if(i===60)assert.ok(SI.cached(large[10]),"large[10] still warm before promotion");
+  }
+  assert.ok(texts.every(t=>!SI.cached(t)),"oldest entries evicted past 128 MB");
+  assert.ok(!SI.cached(large[0]),"untouched oldest large entry evicted past 128 MB");
+  assert.ok(SI.cached(large[10]),"recently accessed large[10] retained by LRU");
+  assert.ok(large.slice(-40).every(t=>SI.cached(t)),"most recent entries stay cached within 128 MB");
+  // Fewer than 64 very large entries (> 128 MB total) still enforce the 128 MB byte cap.
+  const huge=Array.from({length:12},(_,i)=>("huge"+(i+10)+";").repeat(2.2e6));
+  for(const t of huge)SI.ensure(t);
+  assert.ok(!SI.cached(huge[0]),"128 MB cap enforced even below 64 entries");
+  assert.ok(SI.cached(huge.at(-1)),"newest huge entry stays cached");
 }
 // 6. Speed: a 400-hole plate.
 {

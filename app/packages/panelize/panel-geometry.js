@@ -115,7 +115,7 @@ globalThis.WafflePanelGeometry = (() => {
   // Boundary of (union of axis-aligned rectangles) ∪ (disjoint board polygons): every edge piece of
   // one that lies outside the other, chained into loops. Outer loops counter-clockwise on screen, holes clockwise.
   function routed(rects, polys) {
-    const U = rects.length ? trace(rects) : {outer: [], holes: []};
+    const U = /** @type {{outer: any[], holes: any[]}} */ (rects.length ? trace(rects) : {outer: [], holes: []});
     const inRects = p => rects.some(r => p[0] > r[0] + 1e-9 && p[0] < r[2] - 1e-9 && p[1] > r[1] + 1e-9 && p[1] < r[3] - 1e-9);
     const inPolys = p => polys.some(q => WaffleGeometry.inRing(p, q));
     const edges = [];
@@ -123,7 +123,8 @@ globalThis.WafflePanelGeometry = (() => {
     polys.forEach(q => { for (let i = 0; i < q.length; i++) edges.push({a: q[i], b: q[(i + 1) % q.length], cuts: [], keep: inRects, own: "p"}); });
     const box = e => [Math.min(e.a[0], e.b[0]), Math.min(e.a[1], e.b[1]), Math.max(e.a[0], e.b[0]), Math.max(e.a[1], e.b[1])];
     const R = edges.filter(e => e.own === "r"), Q = edges.filter(e => e.own === "p");
-    for (const e of R) { const be = box(e); for (const f of Q) { const bf = box(f); if (bf[0] > be[2] || bf[2] < be[0] || bf[1] > be[3] || bf[3] < be[1]) continue; const x = segX(e.a, e.b, f.a, f.b); if (x) { const p = [r6(x.p[0]), r6(x.p[1])]; e.cuts.push([x.t, p]); f.cuts.push([x.u, p]); } } }
+    const qTree = Q.length > 24 && globalThis.WaffleSpatial?.create ? globalThis.WaffleSpatial.create(Q, box) : null;
+    for (const e of R) { const be = box(e); for (const f of qTree ? qTree.query(be) : Q) { const bf = box(f); if (bf[0] > be[2] || bf[2] < be[0] || bf[1] > be[3] || bf[3] < be[1]) continue; const x = segX(e.a, e.b, f.a, f.b); if (x) { const p = [r6(x.p[0]), r6(x.p[1])]; e.cuts.push([x.t, p]); f.cuts.push([x.u, p]); } } }
     const pieces = [];
     for (const e of edges) {
       const pts = [e.a, ...e.cuts.sort((x, y) => x[0] - y[0]).map(c => c[1]), e.b];
@@ -153,9 +154,10 @@ globalThis.WafflePanelGeometry = (() => {
     }
     // Nesting depth decides outer (even) or hole (odd); then orient.
     const {polyArea} = WaffleBoardShape, outer = [], holes = [];
+    const loopBox = l => A().bounds(l), loopTree = loops.length > 24 && globalThis.WaffleSpatial?.create ? globalThis.WaffleSpatial.create(loops, loopBox) : null;
     for (const l of loops) {
       const mid = [(l[0][0] + l[1][0]) / 2, (l[0][1] + l[1][1]) / 2];
-      let depth = 0; for (const o of loops) if (o !== l && WaffleGeometry.inRing(mid, o)) depth++;
+      let depth = 0; for (const o of loopTree ? loopTree.query([mid[0], mid[1], mid[0], mid[1]]) : loops) if (o !== l && WaffleGeometry.inRing(mid, o)) depth++;
       const hole = depth % 2 === 1, a = polyArea(l);
       (hole ? holes : outer).push(hole ? (a > 0 ? l : l.slice().reverse()) : (a < 0 ? l : l.slice().reverse()));
     }
