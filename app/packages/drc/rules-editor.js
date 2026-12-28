@@ -25,11 +25,6 @@ globalThis.WaffleRulesEditor = (() => {
     function paint(){buttons.forEach(b=>b.setAttribute("aria-pressed",String(b.textContent===get())));}
     box.append(...buttons);paint();return {node:box,paint};
   }
-  // A library property row; unit: a number's unit, inside its box.
-  function field(label,control,{note,unit}={}){
-    if(control.matches?.("input,select"))control.classList.add(control.type==="checkbox"?"ui-checkbox":"ui-field");
-    return globalThis.WaffleUIKit.propRow(label,unit?WaffleNavCommon.measure(control,unit):control,{help:note});
-  }
   const keyOf=s=>s.kind+":"+(s.category||s.type||s.id||s.what||"");
 
   // "Rules for this…" (context-menu.js): the next open() shows the rules that apply to this object first.
@@ -44,6 +39,11 @@ globalThis.WaffleRulesEditor = (() => {
     if(!globalThis.WaffleQueryView && lazy?.modules?.().includes("WaffleQueryView"))return lazy.need("WaffleQueryView").then(()=>open(ctx,focusMoved),e=>ctx.info?.(e.message));
     if(!globalThis.WaffleUIKit && lazy)return lazy.need("WaffleUIKit").then(()=>open(ctx,focusMoved),e=>ctx.info?.(e.message));
     const K=globalThis.WaffleUIKit;
+    // A library property row; unit: a number's unit, inside its box.
+    function field(label,control,{note=null,unit=null}={}){
+      if(control.matches?.("input,select"))control.classList.add(control.type==="checkbox"?"ui-checkbox":"ui-field");
+      return K.propRow(label,unit?WaffleNavCommon.measure(control,unit):control,{help:note});
+    }
     let {project}=ctx;
     const D=globalThis.WaffleAltiumRules,emptySources=[],P=globalThis.WaffleProjectRules,E=globalThis.WaffleERC;
     const subject=nextSubject;nextSubject=null;
@@ -317,7 +317,7 @@ globalThis.WaffleRulesEditor = (() => {
       if(sel.kind==="newer")return newerView();
       sourcesView();
     }
-    function ruleTable(rules,{type,order}={}){
+    function ruleTable(rules,{type=null,order=null}={}){
       const table=el("table",null,"ui-table rules-table rules-list"),thead=el("thead"),hr=el("tr"),tbody=el("tbody");
       for(const [h,cls] of [["Name","rules-name-col"],["Priority","is-number rules-priority-col"],["Enabled","rules-col-center rules-enabled-col"],...(type?[["Type","rules-type-col"]]:[]),["Scope","rules-scope-col"],["Attributes","rules-attr-col"],...(order?[["Order","rules-order-col"]]:[])]){
         const th=el("th",h);if(cls)th.className=cls;hr.append(th);
@@ -741,7 +741,7 @@ globalThis.WaffleRulesEditor = (() => {
       for(const p of list.filter(p=>f.profileTypes.includes(p.type)))s.add(new Option(p.name+" · "+p.target+" Ω "+(p.type.includes("diff")?"differential":"single-ended"),p.id));
       if(r.impedanceProfile&&!list.some(p=>p.id===r.impedanceProfile))s.add(new Option(r.impedanceProfile+" (not in the stack-up)",r.impedanceProfile));
       s.value=r.impedanceProfile||"";
-      if(!list.length)s.title="Define profiles in the Layer Stack Manager, Impedance tab.";
+      if(!list.length)s.title="Define profiles in the Impedance tab of the Layer stack manager.";
       s.onchange=()=>{r.impedanceProfile=s.value||null;};
       return s;
     }

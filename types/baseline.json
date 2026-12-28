@@ -378,10 +378,6 @@
     "app/packages/drc/rule-sets.js": {
       "TS2554": 1
     },
-    "app/packages/drc/rules-editor.js": {
-      "TS2339": 2,
-      "why": "Expando data on objects built untyped (Map.sig, {} filled later, a union of result shapes). Reviewed 2026-11-19: no bug."
-    },
     "app/packages/drc/rules.js": {
       "TS2339": 4,
       "why": "Expando data on objects built untyped (Map.sig, {} filled later, a union of result shapes). Reviewed 2026-11-19: no bug."
