@@ -690,7 +690,7 @@
   // "reread": what is shown is read anew with no edit (SHOWN, a file read from disk, a module that loaded).
   function announceChange(detail){apart(followLive);globalThis.WaffleExtensions?.notify("documentChanged");navEmit("change",detail);if(detail?.shown)navEmit("reread");}
   // Keep JSON snapshots until the lazy undo store can lift them into shared history.
-  let UNDO=globalThis.WaffleUndoStore;const journal=()=>UNDO&&globalThis.WaffleJournal;
+  let UNDO=globalThis.WaffleUndoStore;UNDO?.scheduler?.(globalThis.WaffleIdle);const journal=()=>UNDO&&globalThis.WaffleJournal;
   // Back to a state (way: the store's rollback, or reject for an edit that was refused), the project and what is in it
   // the same objects: also from a snapshot taken before the store was here, which may hold the edit by now.
   const revive=(s,hint,way="rollback")=>{

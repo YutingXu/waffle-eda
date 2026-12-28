@@ -909,9 +909,9 @@ const sameCopy = (e, what) => { J.sync(); const now = U.stats().shadow, other = 
 // Hashing the shadow in idle callbacks: one that timed out (the browser gave no idle period, as headless
 // Chrome on macOS) hashes for its own few milliseconds, not 256 values, so a board's warm-up ends.
 {
-  const previous = globalThis.WaffleIdle, jobs = new Map();
+  const jobs = new Map();
   let id = 0;
-  globalThis.WaffleIdle = {idle(fn) {jobs.set(++id, fn); return id;}, cancel(job) {jobs.delete(job);}};
+  const previous = U.scheduler({idle(fn) {jobs.set(++id, fn); return id;}, cancel(job) {jobs.delete(job);}});
   try {
     U.reset();
     const tracks = Array.from({length: 3000}, (_, i) => ({id: "t" + i, kind: "track", layer: "Top", width: .2, points: [[i, 0], [i + .5, 0]]}));
@@ -921,7 +921,14 @@ const sameCopy = (e, what) => { J.sync(); const now = U.stats().shadow, other = 
     jobs.delete(job);
     warm({didTimeout: true, timeRemaining: () => 0});
     assert.equal(jobs.size, 0, "a timed-out idle callback hashes the 3,000-object shadow without asking for another");
-  } finally { U.reset(); globalThis.WaffleIdle = previous; }
+    // Switching schedulers while a timer is pending still cancels on the scheduler that created it.
+    U.reset();
+    U.mark({id: "p2", library: [], documents: [{id: "d", kind: "pcb", items: tracks}]});
+    assert.equal(jobs.size, 1, "a second mark schedules warm-up on the active scheduler");
+    U.scheduler(null);
+    U.reset();
+    assert.equal(jobs.size, 0, "reset cancels pending work on the scheduler that created it");
+  } finally { U.reset(); U.scheduler(previous); }
 }
 // ---- outside changes: they enter without a step, and Undo stays each step's own ------------------------
 // Whatever somebody else puts into the project between a step and its Undo (a sheet read late, a file changed on

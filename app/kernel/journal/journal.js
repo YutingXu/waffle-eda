@@ -75,16 +75,28 @@ globalThis.WaffleJournal = (() => {
   // What a value of the shadow takes. A container (a node) is measured from what it holds now.
   const size = v => typeof v === "string" ? 40 + v.length : v && typeof v === "object" ? 64 + (v.t ? contents(v) : v.bytes || 0) : 8;
   const contents = n => { let b = 0; for (const v of (n.kids || n.vals).values()) b += size(v); return b; };
+  const libraryListeners = new Set();
+  let instanceSeq = 0;
+  // The change journal of one project. host, what its owner is told (each optional):
+  //   verify()         whether every declared sync is checked by a full one ("throw": a difference throws)
+  //   pours()          the pour engine (WafflePCBPours), when loaded, for shared copper runs
+  //   waiting()        a change waits to be recorded (touch): call syncWaiting() when idle
+  //   recording()      it is being recorded now
+  //   captured(first)  a shadow of the whole project was made; first: there was none
+  //   weigh(records)   new records, before the versions move
+  //   recorded(records) and once they stand in the log
+  function create(host = {}) {
+  const epochBase = (instanceSeq++) * 1000000;
   // Poured regions (pcbDrawing.pours) are replaced, not edited, by the pour engine and hold large
   // encoded copper: the shadow keeps their fields by reference ({sh: [key, value, ...]}), which
   // shares the strings with the live region instead of copying them into JSON. Against the budget, the
   // data (data) of the old regions records keep counts once each.
-  // A region the pour engine holds as runs shares its copper (WafflePCBPours.copperOf: runs shared by
-  // every version of the island) in place of its data text, which is never joined here. The budget
-  // counts the distinct runs every retained record holds (Undo, Redo, alternate branches), each once,
-  // whether or not the live board still holds them (copperHeld; the engine names the runs and their
-  // sizes, copperRunSizes); a record itself counts only its fields.
-  const P = () => G.WafflePCBPours;
+  // A region the pour engine holds as runs shares its copper (copperOf: runs shared by every version of
+  // the island) in place of its data text, which is never joined here. The budget counts the distinct
+  // runs every retained record holds (Undo, Redo, alternate branches), each once, whether or not the
+  // live board still holds them (copperHeld; the engine names the runs and their sizes, copperRunSizes);
+  // a record itself counts only its fields.
+  const P = host.pours || (() => null);
   // The fields the engine says e's copper holds (heldFields, asked once per object; null for any
   // other object) read as that copper; every other field as it is.
   const heldOf = e => P()?.heldFields?.(e) || null;
@@ -113,17 +125,6 @@ globalThis.WaffleJournal = (() => {
     return out;
   }
   const held = v => v && v.sh ? 64 + (copperIn(v) ? v.data : 0) : size(v);
-  const libraryListeners = new Set();
-  let instanceSeq = 0;
-  // The change journal of one project. host, what its owner is told (each optional):
-  //   verify()         whether every declared sync is checked by a full one ("throw": a difference throws)
-  //   waiting()        a change waits to be recorded (touch): call syncWaiting() when idle
-  //   recording()      it is being recorded now
-  //   captured(first)  a shadow of the whole project was made; first: there was none
-  //   weigh(records)   new records, before the versions move
-  //   recorded(records) and once they stand in the log
-  function create(host = {}) {
-  const epochBase = (instanceSeq++) * 1000000;
   // The coppers a record holds (its before and after values, or the elements it removes and inserts). A container that
   // leaves or comes (a document, a drawing) holds what its other side does not: the log keeps what left, a Redo state or
   // a branch what comes with it (redo). The rest is the project's, or another record's.

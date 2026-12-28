@@ -869,6 +869,7 @@ globalThis.WaffleLazy = (() => {
         throw Error(n + " did not load.");
       }
       lost.delete(n);
+      if (n === "WaffleUndoStore") globalThis[n]?.scheduler?.(globalThis.WaffleIdle);
       loaded(n);
       flight.span?.ready();
       flight.span?.end("completed");

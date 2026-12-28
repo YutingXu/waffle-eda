@@ -32,7 +32,7 @@
   "kernel/runtime/power.js|dependency": 3,
   "kernel/transactions/edit-summary.js|catch": 16,
   "kernel/transactions/undo-store.js|catch": 2,
-  "kernel/transactions/undo-store.js|dependency": 4,
+  "kernel/transactions/undo-store.js|dependency": 1,
   "lazy.js|.catch": 12,
   "lazy.js|catch": 9,
   "lazy.js|dependency": 22,
