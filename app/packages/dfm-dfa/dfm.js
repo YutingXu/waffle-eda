@@ -315,7 +315,9 @@ globalThis.WaffleDFM = (() => {
     // Slots read the board shape. Thermal reliefs read the stored pours and their connections.
     const needItems = CHECKS.some(c => c.id !== "slot" && c.id !== "thermal" && want.has(c.id));
     const thermal = want.has("thermal") && WaffleCopper.regions(doc).some(r => r.polygon != null);
-    if ((needItems || thermal) && !(defs instanceof Map)) defs = new Map((o.project?.library || []).map(d => [d.id, d]));
+    const drawing = doc.pcbDrawing;
+    const hasCopperDrawing = !!(drawing && (WaffleCopper.regions(doc).length || drawing.sourceFill || WaffleCopper.evaluated(doc).size));
+    if ((needItems || thermal || (hasCopperDrawing && (want.has("sliver") || want.has("thermal") || want.has("panel")))) && !(defs instanceof Map)) defs = new Map((o.project?.library || []).map(d => [d.id, d]));
     if (needItems) {
       const live = new Set(), footprints = new Map(), kinds = Object.keys(F);
       const copper=WaffleLandContours.copperLookup(doc,defs), stackKey=copper().join(",");
@@ -364,6 +366,10 @@ globalThis.WaffleDFM = (() => {
       }
     }
     if (want.has("slot")) slots(cutouts, L, add);
+    if ((want.has("sliver") || want.has("thermal") || want.has("panel")) && hasCopperDrawing) {
+      const currency = WaffleCopper.currencyNote(doc, defs, {project: o.project});
+      if (currency.note) notes.push(currency.note);
+    }
     if (thermal) thermals(doc, defs, L, add, notes, o);
     if (want.has("panel")) panels(doc, F, L, add, o, notes);
     if (!outline) notes.push("The board has no outline: edge, mask sliver and panel checks were skipped.");
@@ -637,6 +643,44 @@ globalThis.WaffleDFM = (() => {
         let w = null;
         for (const x of edges) if (boxGap(c.box, x.e.box) < x.need) { const d = gap(c, x.e); if (d + EPS < x.need && (!w || x.v && !w.v || x.v === w.v && d < w.d)) w = {...x, d}; }
         if (w) { hit.add(c.own || c.id); add("panel", w.v ? "error" : "warning", [c.label + (c.net ? " (" + c.net + ")" : "") + " is ", w.d, " from the " + (w.v ? "V-score line" : "mouse-bite edge") + " of panel " + name + " (minimum ", w.need, ")."], c.id, c.core[0]); }
+      }
+      const PC = globalThis.WafflePCBPours;
+      if (PC?.contours) {
+        const hitPour = new Set();
+        for (const r of WaffleCopper.regions(doc)) {
+          const pk = r.polygon != null ? "p:" + r.polygon : null;
+          if (pk && hitPour.has(pk)) continue;
+          const rb = r.bounds;
+          if (rb && !edges.some(x => boxGap(rb, x.e.box) < x.need)) continue;
+          let rings;
+          try { rings = PC.contours(r); } catch { continue; }
+          if (!rings?.length) continue;
+          let w = null, at = null;
+          for (const x of edges) {
+            if (rb && boxGap(rb, x.e.box) >= x.need) continue;
+            const ea = x.e.core[0], eb = x.e.core[1];
+            let best = Infinity, pt = null, inside = false;
+            if (globalThis.WaffleGeometry?.inFlatRing) {
+              for (const ring of rings) if (WaffleGeometry.inFlatRing(ea[0], ea[1], ring)) inside = !inside;
+            }
+            if (inside) { best = 0; pt = ea; }
+            else for (const ring of rings) {
+              const n = ring.length >> 1;
+              for (let i = 0, j = n - 1; i < n; j = i++) {
+                const pa = [ring[2 * j], ring[2 * j + 1]], pb = [ring[2 * i], ring[2 * i + 1]];
+                const d = segSeg(pa, pb, ea, eb);
+                if (d < best) { best = d; pt = pa; if (best <= EPS) break; }
+              }
+              if (best <= EPS) break;
+            }
+            if (best + EPS < x.need && (!w || x.v && !w.v || x.v === w.v && best < w.d)) { w = {...x, d: best}; at = pt; }
+          }
+          if (w) {
+            if (pk) hitPour.add(pk);
+            const label = "Poured copper" + (r.net ? " (" + r.net + ")" : "") + (r.layer ? " on " + r.layer : "");
+            add("panel", w.v ? "error" : "warning", [label + " is ", w.d, " from the " + (w.v ? "V-score line" : "mouse-bite edge") + " of panel " + name + " (minimum ", w.need, ")."], r.polygon || null, at);
+          }
+        }
       }
       if (edges.some(x => !x.v)) notes.push("Mouse-bite clearance is checked along the whole board edge of panel " + name + "; tabs sit on part of it.");
     }

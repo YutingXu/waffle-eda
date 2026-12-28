@@ -331,12 +331,19 @@ globalThis.WaffleHeadless = (() => {
     const key = "drc|" + doc.id + "|" + (types?.join(",") ?? "*") + "|" + (ruleSet || "") + "|" + mode + "|" + antennae;
     return cached(key, () => {
       const defs = defsOf(p);
-      // Link imported fill (or pour Eagle polygons that store none) before checking connectivity.
-      if (doc.pcbDrawing?.sourceFill) globalThis.WafflePolygonPour?.adopt(doc, defs, {project:p});
-      const rules = ruleSet ? need("WaffleRuleSets", "packages/drc/rule-sets.js").rulesFor(p, doc, ruleSet) : R.stored(doc, p) || R.defaults();
-      const connections = () => globalThis.WaffleConnectivity ? cached("conn|" + doc.id, () => WaffleConnectivity.inspect(doc, defs, undefined, {project:p}), p) : null;
-      const result = need("WaffleDRC", "packages/drc/drc.js").batch(doc, defs, rules, {types, limit:Infinity, connections, project:p, checkMode:mode});
-      if (antennae) need("WaffleDRCFixes", "packages/drc/drc-fixes.js").augment(result, doc, defs, {types:["netAntennae"], checkMode:mode});
+      // Link imported fill (or pour Eagle polygons that store none) on a private copy so reading DRC never mutates the design.
+      let checkDoc = doc, checkProj = p;
+      if (doc.pcbDrawing?.sourceFill && globalThis.WafflePolygonPour?.adopt) {
+        const drawing = {...doc.pcbDrawing, ...(doc.pcbDrawing.pours ? {pours: doc.pcbDrawing.pours.map(r => r.polygon == null ? r : {...r})} : {})};
+        checkDoc = {...doc, items: doc.items.slice(), pcbDrawing: drawing};
+        checkProj = {...p, documents: p.documents.map(x => x === doc ? checkDoc : x)};
+        globalThis.WaffleSignals?.bindOwner?.(checkDoc, checkProj);
+        globalThis.WafflePolygonPour.adopt(checkDoc, defs, {project: checkProj, detached: true});
+      }
+      const rules = ruleSet ? need("WaffleRuleSets", "packages/drc/rule-sets.js").rulesFor(checkProj, checkDoc, ruleSet) : R.stored(checkDoc, checkProj) || R.defaults();
+      const connections = () => globalThis.WaffleConnectivity ? (checkDoc === doc ? cached("conn|" + doc.id, () => WaffleConnectivity.inspect(doc, defs, undefined, {project:p}), p) : WaffleConnectivity.inspect(checkDoc, defs, undefined, {project:checkProj})) : null;
+      const result = need("WaffleDRC", "packages/drc/drc.js").batch(checkDoc, defs, rules, {types, limit:Infinity, connections, project:checkProj, checkMode:mode});
+      if (antennae) need("WaffleDRCFixes", "packages/drc/drc-fixes.js").augment(result, checkDoc, defs, {types:["netAntennae"], checkMode:mode});
       return result;
     }, p);
   }
