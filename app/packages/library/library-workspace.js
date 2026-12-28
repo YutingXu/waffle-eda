@@ -289,15 +289,6 @@ globalThis.WaffleLibraryView = (() => {
       }));
     }, {rowHeight: 24, overscan: 12});
 
-    // Keep row i in view below the sticky header (WaffleWindowedTable's scrollTo leaves room for one row only).
-    function scrollToRow(i) {
-      const rowH = windowed.rowHeight(), head = thead.getBoundingClientRect().height || 0, view = tableWrap.clientHeight;
-      const y = tbody.getBoundingClientRect().top - tableWrap.getBoundingClientRect().top + tableWrap.scrollTop + i * rowH;
-      if (y - head < tableWrap.scrollTop) tableWrap.scrollTop = Math.max(0, y - head);
-      else if (y + rowH > tableWrap.scrollTop + view) tableWrap.scrollTop = y + rowH - view;
-      windowed.refresh();
-    }
-
     function select(id) {
       if (S.selected === id) return;
       cancelIntent();
@@ -516,7 +507,7 @@ globalThis.WaffleLibraryView = (() => {
         table.hidden = false;
         emptySlot.hidden = true;
         windowed.refresh(flatRows);
-        if (scrollTo != null) scrollToRow(scrollTo);
+        if (scrollTo != null) windowed.scrollTo(scrollTo);
       }
 
       const placedTotal = entries.filter(e => e.used > 0).length;
@@ -565,7 +556,7 @@ globalThis.WaffleLibraryView = (() => {
         for (let i = idx + dir; i >= 0 && i < S.rows.length; i += dir) {
           if (S.rows[i].type === "item") {
             select(S.rows[i].def.id);
-            scrollToRow(i);
+            windowed.scrollTo(i);
             return;
           }
         }

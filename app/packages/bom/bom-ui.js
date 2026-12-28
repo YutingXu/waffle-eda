@@ -669,7 +669,7 @@ globalThis.WaffleBOMUI = (() => {
       if (!extend) state.anchor = null; else if (!state.anchor) state.anchor = {...state.active};
       state.active = {r, c}; clamp();
       // Keep the active row in view.
-      const y = yOf(state.active.r), h = gridWrap.clientHeight - 2 * rowH;
+      const y = yOf(state.active.r), h = Math.max(0, gridWrap.clientHeight - (thead.getBoundingClientRect?.().height || 0) - rowH);
       if (y < gridWrap.scrollTop) gridWrap.scrollTop = y;
       else if (y > gridWrap.scrollTop + h) gridWrap.scrollTop = y - h;
       const x = cols.slice(0, state.active.c).reduce((n, k) => n + widthOf(k), leadW()), w = widthOf(cols[state.active.c] || {});

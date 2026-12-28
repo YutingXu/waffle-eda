@@ -60,7 +60,7 @@ globalThis.WaffleWindowedTable = (() => {
     return {
       refresh(next) {if (next) rows = next; draw();},
       scrollTo(i) {
-        const y = i * rowH, h = scroller.clientHeight - 2 * rowH;
+        const y = i * rowH, h = Math.max(0, scroller.clientHeight - (tbody.parentNode?.tHead?.getBoundingClientRect().height || 0) - rowH);
         if (y < scroller.scrollTop) scroller.scrollTop = y; else if (y > scroller.scrollTop + h) scroller.scrollTop = Math.max(0, y - h);
         draw();
       },
