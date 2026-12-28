@@ -143,7 +143,7 @@
   let activeEntry=null, restoringSession=false;
   function makeProjectEntry(p,docId,o={}){return PS.create(p,docId,o);}
   function ensureUndo(entry){
-    const store=(UNDO||=globalThis.WaffleUndoStore);
+    const store=undoStore();
     if(!store||!entry)return null;
     if(!entry.undo||entry.undo.isDisposed?.()){
       const cur=store.currentInstance?.();
@@ -656,7 +656,7 @@
     if(clearNet){highlight="";schematicNetHighlight=null;highlightSelectionVersion=-1;}
     WaffleFollow.edit(source==="pours");
     if(!undoRecorded){
-      UNDO||=globalThis.WaffleUndoStore;const store=journal();
+      undoStore();const store=journal();
       folderDerived=!!folder()&&!(persistDerived??source!=="pours");
       try{
         // A declared edit is recorded when the journal is next read (recordLater): by the frame (followJournal),
@@ -690,18 +690,21 @@
   // "reread": what is shown is read anew with no edit (SHOWN, a file read from disk, a module that loaded).
   function announceChange(detail){apart(followLive);globalThis.WaffleExtensions?.notify("documentChanged");navEmit("change",detail);if(detail?.shown)navEmit("reread");}
   // Keep JSON snapshots until the lazy undo store can lift them into shared history.
-  let UNDO=globalThis.WaffleUndoStore;UNDO?.scheduler?.(globalThis.WaffleIdle);const journal=()=>UNDO&&globalThis.WaffleJournal;
+  let UNDO=null;
+  const undoStore=()=>{if(!UNDO&&globalThis.WaffleUndoStore){UNDO=globalThis.WaffleUndoStore;if(UNDO.scheduler&&!UNDO.scheduler())UNDO.scheduler(globalThis.WaffleIdle);}return UNDO;};
+  undoStore();
+  const journal=()=>UNDO&&globalThis.WaffleJournal;
   // Back to a state (way: the store's rollback, or reject for an edit that was refused), the project and what is in it
   // the same objects: also from a snapshot taken before the store was here, which may hold the edit by now.
   const revive=(s,hint,way="rollback")=>{
     if(UNDO&&s.project==null)return UNDO[way](s,hint);
     const was=JSON.parse(s.project);
     if(was.id!==project.id||s.projectEpoch!==activeEntry.projectEpoch)return was;
-    PS.putBack(project,was);UNDO||=globalThis.WaffleUndoStore;journal()?.touch(project);
+    PS.putBack(project,was);undoStore();journal()?.touch(project);
     return project;
   };
   const snapshot=()=>{followJournal();A.locks.begin();const meta={current,selected,ids:[...selectedIds],fileSession,imports:globalThis.WaffleImportReports?.capture(),projectEpoch:activeEntry.projectEpoch,draft:WaffleRevisionRecord.draftState(project)};
-    if(!(UNDO||=globalThis.WaffleUndoStore))return {project:JSON.stringify(project),...meta};
+    if(!undoStore())return {project:JSON.stringify(project),...meta};
     const state=UNDO.mark(project,meta);
     // Align the index to the journal before a command caches geometry.
     if(defsOuter!==journal().outer())syncDefinitionIndex(journal());
@@ -2726,7 +2729,7 @@
     if(drag?.finishing&&!/^(?:save|save-all|save-as)$/.test(a))return afterDocumentGesture(()=>dispatchAction(a));
     if(handOver(a))return;
     if(folder()&&(a==="save"||a==="save-all"||a==="save-as"))return save({all:a==="save-all",as:a==="save-as"});
-    if(acting||!(UNDO||=globalThis.WaffleUndoStore))return act0(a);
+    if(acting||!undoStore())return act0(a);
     const before=snapshot(),n=history.length,top=history[n-1],wasDirty=dirty;
     acting=1;
     try{return act0(a);}
@@ -2738,7 +2741,7 @@
       throw e;
     }finally{acting=0;}
   }
-  function act0(a){globalThis.WaffleMotion?.action?.(a);(UNDO||=globalThis.WaffleUndoStore)?.action(a);const own=/^(?:rotate|select-all)/.test(a)&&toolCommand(a);if(own){own();return;}if(in3D(activePane)&&Waffle3D.command(a,activePane.stage)||refused(a))return;
+  function act0(a){globalThis.WaffleMotion?.action?.(a);undoStore()?.action(a);const own=/^(?:rotate|select-all)/.test(a)&&toolCommand(a);if(own){own();return;}if(in3D(activePane)&&Waffle3D.command(a,activePane.stage)||refused(a))return;
     // Shift+C clears the Filter and the net highlight; Select Net picks a net when none is in scope.
     if(a==="query-clear")a="highlight-filter-clear";else if(a==="select-net")a="select-net-pick";
     if(a==="drc"||a==="erc")globalThis.WaffleAdaptiveSensors?.noteAction?.(a);
@@ -4119,7 +4122,7 @@
     derive(fn,{source,touched,persistDerived}={}){
       // (Copper touches nothing a move holds, so it lands under it.)
       const pours=source==="pours",resume=pours?null:clearForEdit(touched,{derived:true}).resume;
-      if(folder()){UNDO||=globalThis.WaffleUndoStore;journal()?.sync(project);}
+      if(folder()){undoStore();journal()?.sync(project);}
       try{
         fn();
         const followed=pours?[]:WaffleCommit.arrived(project,touched);

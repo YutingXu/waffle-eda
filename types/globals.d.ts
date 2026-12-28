@@ -537,19 +537,26 @@ interface WaffleModelAPI {
   moveMeanders(board: any, moves: Iterable<[string, number, number]>): {dropped: number} | null;
   /** Takes the objects with these ids out of the document's list (the same array), and returns them in list order. */
   takeItems<T extends {id?: string}>(doc: {items: T[]}, ids: ReadonlySet<string>): T[];
-  registerValidator(id: string, hooks: {
-    project?: (p: any, ctx: {invalid: () => never; lenient: boolean; normalize: boolean}) => void;
-    document?: (d: any, ctx: {invalid: () => never; lenient: boolean; normalize: boolean}) => void;
-  } | null): void;
-  provideRegionShape(provider: {
-    regionOf: (item: any) => any;
-    translate: (shape: any, dx: number, dy: number) => any;
-    mapCutoutRegions: (shape: any, target: any, map: (contour: any) => any) => any;
-    signature: (points: any) => any;
-  } | null): any;
-  provideSheetInstances(provider: {peek: (project: any) => any; instances: (project: any) => any} | null): any;
-  sheetInstances(): {peek: (project: any) => any; instances: (project: any) => any} | null;
+  registerValidator(id: string, hooks: WaffleModelValidator | null): WaffleModelValidator | null;
+  provideRegionShape(provider: WaffleRegionShapeProvider | null): WaffleRegionShapeProvider | null;
+  provideSheetInstances(provider: WaffleSheetInstancesProvider | null): WaffleSheetInstancesProvider | null;
+  sheetInstances(): WaffleSheetInstancesProvider | null;
   sheetSubtree(project: {documents?: Array<{id: string; kind: string; items?: Array<{kind: string; sheet?: string}>}>}, ids: Iterable<string>): Set<string>;
+}
+interface WaffleModelValidator {
+  project?: (p: any, ctx: {invalid: () => never; lenient: boolean; normalize: boolean}) => void;
+  document?: (d: any, ctx: {invalid: () => never; lenient: boolean; normalize: boolean}) => void;
+  afterProject?: (p: any, ctx: {invalid: () => never; lenient: boolean; normalize: boolean}) => void;
+}
+interface WaffleRegionShapeProvider {
+  regionOf: (item: any) => any;
+  translate: (shape: any, dx: number, dy: number) => any;
+  mapCutoutRegions: (shape: any, target: any, map: (contour: any) => any) => any;
+  signature: (points: any) => any;
+}
+interface WaffleSheetInstancesProvider {
+  peek: (project: any) => any;
+  instances: (project: any) => any;
 }
 
 /** app/lazy.js: on-demand module loader. */

@@ -51,7 +51,7 @@ globalThis.WaffleUndoStore = (() => {
   let sched = null;
   function scheduler(next) {
     const prev = sched;
-    sched = next && typeof next.idle === "function" && typeof next.cancel === "function" ? next : null;
+    if (arguments.length) sched = next && typeof next.idle === "function" && typeof next.cancel === "function" ? next : null;
     return prev;
   }
   const emit = () => { for (const f of listeners) try { f(); } catch (e) { G.console?.error?.(e); } };
@@ -62,7 +62,7 @@ globalThis.WaffleUndoStore = (() => {
     // liveFrom: the log position the last Undo or Redo left; what comes after it was derived since.
     liveAct: null, action: null, liveFrom: -1, liveState: null, motionSince: null, motionEnd: 0,
     logBytes: 0, logCopper: null, lastDropped: undefined, trimOwed: null, rejecting: 0,
-    timer: 0, touchIdle: 0, touchSched: null, warm: false, warming: 0, warmSched: null, owedHash: null, framed: false, verified: 0, mismatch: 0,
+    timer: 0, touchIdle: null, touchSched: null, warm: false, warming: null, warmSched: null, owedHash: null, framed: false, verified: 0, mismatch: 0,
     lifted: new WeakSet(), legacyMade: false
   });
 
@@ -141,38 +141,54 @@ globalThis.WaffleUndoStore = (() => {
   // ---- turns: recording when idle, and hashes ahead of the marks -------------------------------------
   // A change waits to be recorded (the journal's touch): when idle (via the injected idle scheduler, or
   // setTimeout when none is registered), at most 400 ms later.
+  function clearTouchIdle(S) {
+    if (S.touchIdle == null) return;
+    const id = S.touchIdle, s = S.touchSched;
+    S.touchIdle = null; S.touchSched = null;
+    s?.cancel(id);
+  }
   function recordSoon(S) {
     if (S.timer || typeof setTimeout !== "function") return;
-    const clearTouchIdle = () => { if (S.touchIdle) { S.touchSched.cancel(S.touchIdle); S.touchIdle = 0; S.touchSched = null; } };
-    const run = () => { G.clearTimeout?.(S.timer); S.timer = 0; clearTouchIdle(); S.J.syncWaiting(); };
+    let ran = false;
+    const finish = fromIdle => {
+      ran = true;
+      G.clearTimeout?.(S.timer); S.timer = 0;
+      if (fromIdle) { S.touchIdle = null; S.touchSched = null; }
+      else clearTouchIdle(S);
+      S.J.syncWaiting();
+    };
     const I = sched;
-    if (!I) { S.timer = setTimeout(run, 30); return; }
-    S.touchSched = I;
-    S.touchIdle = I.idle(run, {timeout: 400});
-    S.timer = setTimeout(() => { clearTouchIdle(); run(); }, 400);
+    if (!I) { S.timer = setTimeout(() => finish(false), 30); return; }
+    const handle = I.idle(() => finish(true), {timeout: 400});
+    if (ran) return;
+    if (handle != null) { S.touchIdle = handle; S.touchSched = I; }
+    S.timer = setTimeout(() => finish(false), 400);
   }
   // Warm-up: the locked objects and every element's hash, in idle slices; marks store root hashes from then on.
   function prime(S, deadline) { const done = S.J.prime(deadline); if (done) S.warm = true; return done; }
   function warmLater(S) {
     S.warm = false;
-    if (S.warming || typeof setTimeout !== "function") return;
+    if (S.warming != null || typeof setTimeout !== "function") return;
     // Only while there is a shadow left to hash (a reset or an unloaded project stops it).
     // A callback that timed out (no idle period came) hashes for 4 ms instead of the deadline's none.
+    let ran = false;
     const I = sched, step = d => {
-      S.warming = 0; S.warmSched = null;
+      ran = true;
+      S.warming = null; S.warmSched = null;
       if (d?.didTimeout) { const clock = () => G.performance?.now?.() ?? Date.now(), end = clock() + 4; d = {timeRemaining: () => end - clock()}; }
       if (S.J.node() && !S.warm && !prime(S, d)) warmLater(S);
     };
-    S.warmSched = I;
-    S.warming = I ? I.idle(step, {timeout: 4000}) : setTimeout(() => step({timeRemaining: () => 8}), 50);
+    const handle = I ? I.idle(step, {timeout: 4000}) : setTimeout(() => step({timeRemaining: () => 8}), 50);
+    if (!ran && handle != null) { S.warming = handle; S.warmSched = I; }
   }
   function cancelTimers(S) {
     G.clearTimeout?.(S.timer); S.timer = 0;
-    if (S.touchIdle) { S.touchSched.cancel(S.touchIdle); S.touchIdle = 0; S.touchSched = null; }
-    if (S.warming) {
-      if (S.warmSched) S.warmSched.cancel(S.warming);
-      else G.clearTimeout?.(S.warming);
-      S.warming = 0; S.warmSched = null;
+    clearTouchIdle(S);
+    if (S.warming != null) {
+      const id = S.warming, s = S.warmSched;
+      S.warming = null; S.warmSched = null;
+      if (s) s.cancel(id);
+      else G.clearTimeout?.(id);
     }
   }
   const markHash = S => S.warm ? S.J.rootHash() : null;
@@ -770,7 +786,7 @@ globalThis.WaffleUndoStore = (() => {
       wireStretch: item => G.Waffle?.wireStretchState?.(item),
       restoreWireStretch: (item, st) => G.Waffle?.restoreWireStretch?.(item, st),
       waiting: () => recordSoon(S),
-      recording() { G.clearTimeout?.(S.timer); S.timer = 0; if (S.touchIdle) { S.touchSched.cancel(S.touchIdle); S.touchIdle = 0; S.touchSched = null; } },
+      recording() { G.clearTimeout?.(S.timer); S.timer = 0; clearTouchIdle(S); },
       captured(first) { warmLater(S); if (first && S.H) lift(S, S.H, S.F || []); },
       weigh(records) { S.logBytes += recsBytes(S, records); },
       recorded: records => authored(S, records, 1)

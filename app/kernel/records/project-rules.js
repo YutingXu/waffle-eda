@@ -552,11 +552,15 @@ globalThis.WaffleProjectRules = (() => {
     return boards.length;
   }
 
-  G.Waffle?.registerValidator?.("rules", {
-    project(p, {invalid, lenient}) {
-      if (p.rules != null) validate(p.rules, invalid, lenient);
-    }
-  });
+  const registerWithModel = W => {
+    W.registerValidator?.("rules", {
+      project(p, {invalid, lenient}) {
+        if (p.rules != null) validate(p.rules, invalid, lenient);
+      }
+    });
+  };
+  if (G.Waffle) registerWithModel(G.Waffle);
+  else (G[Symbol.for("waffle.modelHooks")] ??= []).push(registerWithModel);
 
   return Object.freeze({VERSION, SEVERITIES, WHERE, CLASS_KEYS, CALCULATION, types, ercType, isErc, appliesToBoard, layoutRule, validate, setAside, strip, book, forBoard, erc, ercFallbacks, sourceDocument, originRecords, edit, setBoard, setErc, setNetScope, setCalculationOptions, store, dropBoards, absorb,
     LEVEL_SEVERITY, SEVERITY_LEVEL});

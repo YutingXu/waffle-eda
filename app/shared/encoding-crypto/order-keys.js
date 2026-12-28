@@ -7,11 +7,13 @@ globalThis.WaffleOrderKeys = (() => {
   // so one exists whenever a < b; otherwise (a >= b, or b is a followed by zeros) this throws.
   function between(a, b) {
     a = a || "";
+    if (b != null && a >= b) throw RangeError("No position key lies between " + a + " and " + b + ".");
     let out = "";
     for (let i = 0; ; i++) {
       if (b != null && i >= a.length && i >= b.length) throw RangeError("No position key lies between " + a + " and " + b + ".");
       const da = i < a.length ? DIGITS.indexOf(a[i]) : 0;
       const db = b != null ? (i < b.length ? DIGITS.indexOf(b[i]) : 0) : 62;
+      if (da < 0 || db < 0) throw RangeError("Invalid position key.");
       if (db - da > 1) return out + DIGITS[(da + db) >> 1];
       out += DIGITS[da];
       if (db > da) b = null;

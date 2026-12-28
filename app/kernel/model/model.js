@@ -401,8 +401,10 @@ globalThis.Waffle = (() => {
   const validators = new Map();
   function registerValidator(id, hooks) {
     if (typeof id !== "string" || !id) throw Error("Validator id must be a non-empty string.");
-    if (!hooks) { validators.delete(id); return; }
-    validators.set(id, hooks);
+    const prev = validators.get(id) ?? null;
+    if (!hooks) validators.delete(id);
+    else validators.set(id, hooks);
+    return prev;
   }
   let regionShapeProvider = null;
   function provideRegionShape(provider) {
@@ -758,12 +760,12 @@ globalThis.Waffle = (() => {
   //   scopeSheets(project, scope, board) -> the same for a scope the board would have ("*" or sheet IDs)
   // The IDs of the given sheets and every schematic sheet reachable below them through sheet symbols.
   function sheetSubtree(project, ids) {
-    const out = new Set(ids), byId = new Map();
+    const byId = new Map(), out = new Set();
     for (const d of project.documents || []) if (d.kind === "schematic") byId.set(d.id, d);
+    for (const id of ids || []) if (byId.has(id)) out.add(id);
     const queue = [...out];
     for (let k = 0; k < queue.length; k++) {
       const doc = byId.get(queue[k]);
-      if (!doc) continue;
       for (const item of doc.items || []) {
         if (item.kind !== "sheetsymbol" || !item.sheet || !byId.has(item.sheet) || out.has(item.sheet)) continue;
         out.add(item.sheet);
@@ -2428,10 +2430,11 @@ globalThis.Waffle = (() => {
     if(!obj(p)||p.format!=="atrium"||p.version!==1||!str(p.name)||!Array.isArray(p.library)||!Array.isArray(p.documents)||!p.documents.length)invalid();
     if(normalize)WaffleLayers.readProject(p);
     if(p.importNotes!=null&&(!Array.isArray(p.importNotes)||!p.importNotes.every(str)))invalid();
-    if(p.rules!=null&&!obj(p.rules))invalid();if(p.ruleSets!=null&&globalThis.WaffleRuleSets)WaffleRuleSets.validateStore(p.ruleSets);
+    if(p.rules!=null&&!obj(p.rules))invalid();
     if(p.signals!=null&&!obj(p.signals))invalid();
     const validatorContext={invalid,lenient,normalize};
     for(const hook of validators.values())hook.project?.(p,validatorContext);
+    if(p.ruleSets!=null&&globalThis.WaffleRuleSets)WaffleRuleSets.validateStore(p.ruleSets);
     if(p.multichannel!=null){if(typeof p.multichannel!=="object"||Array.isArray(p.multichannel))invalid();globalThis.WaffleMultichannel?.validate(p.multichannel,lenient);}
     if(p.layoutBlocks!=null){if(!Array.isArray(p.layoutBlocks))invalid();if(globalThis.WaffleBlocks)p.layoutBlocks.forEach(b=>WaffleBlocks.validate(b));}
     if(p.outputJobs!=null){
@@ -2781,7 +2784,7 @@ globalThis.Waffle = (() => {
       if(d.origin!=null&&(d.kind!=="pcb"||!point(d.origin)))invalid();
       if(d.rooms!=null){if(d.kind!=="pcb"||!Array.isArray(d.rooms))invalid();globalThis.WaffleRooms?.validate(d.rooms,invalid);}
       if(d.componentClasses!=null){if(d.kind!=="pcb")invalid();globalThis.WaffleComponentClasses?.validate(d.componentClasses,invalid);}
-      if(d.boardShape!=null&&d.kind!=="pcb")invalid();
+      if(d.boardShape!=null&&(d.kind!=="pcb"||!obj(d.boardShape)))invalid();
       for(const hook of validators.values())hook.document?.(d,validatorContext);
       if(d.boardShape?.cutoutRegions!=null){
         if(!obj(d.boardShape.cutoutRegions)||!Array.isArray(d.boardShape.cutouts))invalid();
@@ -2864,6 +2867,7 @@ globalThis.Waffle = (() => {
         if(++count%128===0)yield;
       }
     }
+    for(const hook of validators.values())hook.afterProject?.(p,validatorContext);
     return p;
   }
   function validate(p, options){
@@ -3234,5 +3238,11 @@ globalThis.Waffle = (() => {
     if (typeof host.edit !== "function") fn();
     else if (host.edit(fn, label, touched, scope) === false) throw Error(host.lastInfo?.() || "Nothing was changed.");
   }
-  return {locks,editOrThrow,registerValidator,provideRegionShape,provideSheetInstances,sheetInstances,sheetSubtree,readJSON,gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,named,setElsewhere,everyDocument,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,freeBuffer,padCornerRatio,padNumericSpec,padDimensions,partParameters,variants,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,fileArc,transformArc,boardTransform,transformItem,transformRef,copiedDimension,alongAxis,pathArc,pathLength,PIN_DIR,pinArt,shownPinText,pinTextFor,pinTextShown,isPinText,nearSegment,offsetPoly,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,projectSheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,findDocument,boardSelection,currentBoard,preferredDocument,findPart,boardScope,boardSheets,scopeSheets,partKeys,holdsPart,sharedBoards,boardExpects,coverage,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,placedFootprint,placedDefinition,retainedMirrorSource,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,sameGeometry,pcbMirror,footprintPadKeys,inFootprint,about,aboutKey,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,joinGate,packageRefs,wireVertices,NET_TAG_KINDS,isNetTag,netTagName,itemNet,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,packBackdrill,setBackdrillSide,pruneOrphanMeanders,settleMeanders,transformMeanders,lostMeanders,moveMeanders,terminalContacts,examined};
+  const api = {locks,editOrThrow,registerValidator,provideRegionShape,provideSheetInstances,sheetInstances,sheetSubtree,readJSON,gate,gateLabel,parseGateRef,unitOf,unitCount,implicitPowerNet,canShareDesignator,designatorPrefix,named,setElsewhere,everyDocument,packageTracker,displayModesOf,itemDisplayMode,partDisplayMode,padsForPin,pinForPad,special,partText,fieldReference,projectText,id,withRevisionIds,clone,freeBuffer,padCornerRatio,padNumericSpec,padDimensions,partParameters,variants,projectNumber,pointKey,same,viaLimits,preferredViaSize,viaSize,snap,snapStep,units,rad,rotate,world,placement,drillCore,arcPoint,arcSweep,arcProjection,fileArc,transformArc,boardTransform,transformItem,transformRef,copiedDimension,alongAxis,pathArc,pathLength,PIN_DIR,pinArt,shownPinText,pinTextFor,pinTextShown,isPinText,nearSegment,offsetPoly,landWithin,triangulateRing,mergeConvex,pathBetween,sheet,projectSheet,documentMetadata,sameDocumentMetadata,isOffsheet,offsheetAngle,offsheetIO,project,findDocument,boardSelection,currentBoard,preferredDocument,findPart,boardScope,boardSheets,scopeSheets,partKeys,holdsPart,sharedBoards,boardExpects,coverage,childSheet,pristineImportPlaceholder,footprintsOf,resolveFootprint,placedFootprint,placedDefinition,retainedMirrorSource,geometries,pins,terminalId,terminalGeometry,similarProperties,definitionGeometry,sameGeometry,pcbMirror,footprintPadKeys,inFootprint,about,aboutKey,symbolPoints,itemPoints,bounds,docBounds,nextRef,instantiate,joinGate,packageRefs,wireVertices,NET_TAG_KINDS,isNetTag,netTagName,itemNet,connectivity,sheetEntry,sheetNets,autoNetName,keepoutBits,keepoutBlocks,moveItem,wireStretch,wireStretchState,restoreWireStretch,transformPart,pinTags,pinGroups,sameGroups,wireArms,wireTaps,isImplicitWire,implicitExclusive,implicitPinWires,schematicAttachments,validOutline,validate,validationSteps,validInfinitePdfOptions,notebookImage,notebookItemKind,isRichTextFrame,isNoteTextFrame,AUTO_NET_NAME,isAutoNetName,takeItems,backdrillsOf,packBackdrill,setBackdrillSide,pruneOrphanMeanders,settleMeanders,transformMeanders,lostMeanders,moveMeanders,terminalContacts,examined};
+  const pendingHooks = globalThis[Symbol.for("waffle.modelHooks")];
+  if (Array.isArray(pendingHooks)) {
+    delete globalThis[Symbol.for("waffle.modelHooks")];
+    for (const hook of pendingHooks) hook(api);
+  }
+  return api;
 })();

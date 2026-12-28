@@ -857,8 +857,12 @@ globalThis.WaffleLazy = (() => {
       }
       return pending.promise;
     }
+    const wireUndo = u => { if (u?.scheduler && !u.scheduler()) u.scheduler(globalThis.WaffleIdle); };
     const files = missing(m);
-    if (!files.length) return Promise.resolve(globalThis[n]);
+    if (!files.length) {
+      if (n === "WaffleUndoStore") wireUndo(globalThis[n]);
+      return Promise.resolve(globalThis[n]);
+    }
     if (!doc()?.createElement) return Promise.reject(Error(n + " is not loaded."));
     const flight = {passive:!measure, span:measure ? beginLoad(n) : null, promise:null};
     flight.promise = Promise.all([...files.map(script), ...(m.css || []).map(sheet)]).then(() => {
@@ -869,7 +873,7 @@ globalThis.WaffleLazy = (() => {
         throw Error(n + " did not load.");
       }
       lost.delete(n);
-      if (n === "WaffleUndoStore") globalThis[n]?.scheduler?.(globalThis.WaffleIdle);
+      if (n === "WaffleUndoStore") wireUndo(globalThis[n]);
       loaded(n);
       flight.span?.ready();
       flight.span?.end("completed");
