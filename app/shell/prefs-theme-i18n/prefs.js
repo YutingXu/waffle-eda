@@ -37,7 +37,7 @@ globalThis.WafflePrefs = (() => {
     "routing.spaceCyclesCorner": false, "routing.padEntry": "centre", "routing.snapLabels": true, "routing.cornerGlyph": true,
     "routing.cornerStyle": "last", "routing.conflictMode": "last", "routing.glossEffort": "weak", "routing.pushVias": true,
     "routing.neckDown": true, "routing.jitterTolerance": 100, "routing.liveReturnPath": true,
-    "routing.dragReroute": "on", "routing.dragRerouteCap": 32, "routing.dragRerouteDepth": 2,
+    "routing.dragReroute": "on", "routing.dragRerouteLast": "on", "routing.dragRerouteCap": 32, "routing.dragRerouteDepth": 2,
     "checks.courtyard": false, "library.starterInNewProjects": true, "general.layoutByKind": false, "keyboard.peekCheatsheet": false,
     "adaptive.enabled": true, "adaptive.timing": true, "adaptive.prewarm": true, "adaptive.suppression": true, "adaptive.namingPrior": true, "adaptive.contextualSearch": true
   });
@@ -45,7 +45,7 @@ globalThis.WafflePrefs = (() => {
   const GRADUATED = Object.freeze(["links", "query", "tables", "slides", "datasheets", "drop", "odb"]);
   const CHOICES = {"general.units": ["mm", "mil"], "general.startPage": ["auto", "always", "never"], "schematic.orientation": ["landscape", "portrait"],
     "schematic.titleBlock": ["standard", "ansi", "iso", "none"], "schematic.visibleGridStyle": ["lines", "dots"], "schematic.afterUpdatePcb": ["show", "stay"],
-    "pcb.importRules": ["ask", "use", "keep"], "pcb.livePours": ["live", "manual"], "pcb.livePourDrag": ["live", "drop"], "routing.padEntry": ["centre", "edge", "any"], "routing.dragReroute": ["on", "off", "shift"],
+    "pcb.importRules": ["ask", "use", "keep"], "pcb.livePours": ["live", "manual"], "pcb.livePourDrag": ["live", "drop"], "routing.padEntry": ["centre", "edge", "any"], "routing.dragReroute": ["on", "off", "shift"], "routing.dragRerouteLast": ["on", "shift"],
     "routing.cornerStyle": ["last", "45", "45arc", "90", "90arc", "any"],
     "routing.conflictMode": ["last", "walkaround", "hug", "push", "stop", "ignore"],
     "routing.glossEffort": ["weak", "strong", "off"]};
@@ -214,9 +214,10 @@ globalThis.WafflePrefs = (() => {
     return globalThis.WaffleWireEdit?.autoJunctions?.(doc, wire, {...opts, force: true}) ?? [];
   }
   on(({key, value, remote}) => { if (!remote || key !== "schematic.hopOvers") apply(key, value); }); // that edits the open sheet
-  // Dynamic re-route on drag: Off here and the PCB page's (and the menu's) re-route toggle are the same switch.
-  on("routing.dragReroute", e => { const v = e.value !== "off"; if (get("pcb.rerouteOnDrag") !== v) set("pcb.rerouteOnDrag", v); });
-  on("pcb.rerouteOnDrag", e => { const m = get("routing.dragReroute"); if (!e.value && m !== "off") set("routing.dragReroute", "off"); else if (e.value && m === "off") set("routing.dragReroute", "on"); });
+  // Dynamic re-route on drag has one setting, on the Routing page. The Route menu's toggle is the same switch: it turns the
+  // setting off, and back on to the choice it had.
+  on("routing.dragReroute", e => { const v = e.value !== "off"; if (!v) set("routing.dragRerouteLast", e.old); if (get("pcb.rerouteOnDrag") !== v) set("pcb.rerouteOnDrag", v); });
+  on("pcb.rerouteOnDrag", e => { const m = get("routing.dragReroute"); if (!e.value && m !== "off") set("routing.dragReroute", "off"); else if (e.value && m === "off") set("routing.dragReroute", get("routing.dragRerouteLast")); });
   // i18n: switch the locale live; text already on screen in other modules follows on its next render.
   on("general.language", e => { globalThis.WaffleI18n?.setLocale?.(e.value).then(() => { if (dialog?.open) status("Language changed. Some text changes the next time it is shown; restart Waffle to switch everything."); }, err => { if (dialog?.open) status(err.message, true); }); });
 
@@ -242,7 +243,7 @@ globalThis.WafflePrefs = (() => {
     return {dispose() { const k = pages.indexOf(page); if (k >= 0) pages.splice(k, 1); }};
   }
   // Whether a page or its sections show a preference.
-  const shows = (page, key) => key === "general.efficiency" ? page.id === "display"
+  const shows = (page, key) => key === "general.efficiency" ? page.id === "display" : key === "pcb.rerouteOnDrag" ? page.id === "routing"
     : [page, ...childPages(page.id)].some(p => p.resetKeys?.includes(key) ?? key.startsWith(p.id + "."));
   function resetPage(page) {
     if (!page) return;
@@ -379,14 +380,13 @@ globalThis.WafflePrefs = (() => {
     const u = group(c, "Update PCB");
     row(u, "schematic.afterUpdatePcb", "After update PCB", "Fit the board in view after updating it.", {options: [["show", "Show the board"], ["stay", "Stay on the schematic"]], keywords: "eco engineering change order update pcb document"});
   }});
-  registerPage({id: "pcb", title: "PCB", order: 2, keywords: "grid snap reroute drag smart guides hud designators via track width import rules", render(c) {
+  registerPage({id: "pcb", title: "PCB", order: 2, keywords: "grid snap smart guides hud designators via track width import rules", render(c) {
     const g = group(c, "Grid and snap");
     row(g, "pcb.grid", "Snap grid for new boards", null, {unit: "mm", step: .005});
     row(g, "pcb.snapGrid", "Snap to grid");
     row(g, "pcb.snapObjects", "Snap to objects (pads, vias, track ends, outline)");
     row(g, "pcb.snapRadius", "Object snap distance", null, {unit: "px", step: 1});
     const m = group(c, "Interactive editing");
-    row(m, "pcb.rerouteOnDrag", "Re-route connected tracks when dragging a component");
     row(m, "pcb.smartGuides", "Smart guides (alignment and spacing hints while moving)");
     row(m, "pcb.hud", "Heads-up display at the cursor");
     row(m, "pcb.showRatsnest", "Show connection lines (ratsnest)", "Toggle on the board."); // key help: prefs-controls.js

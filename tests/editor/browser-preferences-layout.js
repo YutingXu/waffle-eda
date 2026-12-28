@@ -238,6 +238,11 @@ async function checkStorageWalk(browser) {
     assert.deepEqual(actual[id]?.restore, page.restore, id + ": Restore defaults… takes back what it did on main");
   }
   assert.deepEqual(Object.keys(actual).sort(), Object.keys(expected).sort(), "the same pages");
+  // One setting has one control: a control that also writes what another control shows is that setting a second time.
+  const all = Object.values(actual).flatMap(page => page.edits || []), names = new Set(all.map(([name]) => name));
+  const twice = all.flatMap(([name, writes]) => (Array.isArray(writes) ? writes : []).map(([path]) => "#prf-" + path.split(" › ").at(-1).replaceAll(".", "-"))
+    .filter(other => other !== name && names.has(other)).map(other => name + " also sets " + other));
+  assert.deepEqual(twice, [], "each setting stands on one page");
   console.log("PASS every control's storage writes and every page's Restore defaults match main (" +
     Object.values(expected).reduce((n, page) => n + (page.edits?.length || 0), 0) + " controls)");
 }

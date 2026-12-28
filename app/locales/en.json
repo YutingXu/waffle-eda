@@ -3800,7 +3800,6 @@
   "prefs.quick_search": "Quick Search",
   "prefs.ratsnest_key_help": "[Press {unrouted} on the board to show or hide them.]",
   "prefs.re_route_attached_tracks_while_dragging_parts": "Re-route attached tracks while dragging parts",
-  "prefs.re_route_connected_tracks_when_dragging_a_compon": "Re-route connected tracks when dragging a component",
   "prefs.re_route_depth": "Re-route depth",
   "prefs.reach_back_to_this_distance_or_the_first_via_or": "Reach back to this distance or the first via or branch.",
   "prefs.real_time_co_editing": "Real-time co-editing",

@@ -71,6 +71,19 @@ assert.equal(WafflePref.get("general.autoIncrement", true), false, "WafflePref r
   delete globalThis.WaffleNavHost; delete globalThis.WafflePCBEdit;
 }
 
+// ---- a menu toggle over a setting with more choices gives back the choice it took away ---------------------
+{
+  for (const mode of ["shift", "on"]) {
+    P.set("routing.dragReroute", mode); P.set("pcb.rerouteOnDrag", false);
+    assert.equal(P.get("routing.dragReroute"), "off");
+    P.reload();
+    P.set("pcb.rerouteOnDrag", true);
+    assert.equal(P.get("routing.dragReroute"), mode, mode + " comes back, after a restart too");
+  }
+  P.set("routing.dragReroute", "shift"); P.reset(["routing.dragReroute", "routing.dragRerouteLast"]);
+  assert.equal(P.get("pcb.rerouteOnDrag"), true);
+}
+
 // ---- sheet defaults and auto-junctions ---------------------------------------------------------------------
 {
   P.set("schematic.grid", 2.54); P.set("pcb.grid", .1);
