@@ -54,7 +54,7 @@ globalThis.WaffleFindings = (() => {
   const padKeys = (check, rule, idStr, subject) => [...(subject.padFallback ? [keyRaw(check, rule, idStr, subject.padFallback)] : []), keyRaw(check, rule, idStr)];
   const r3 = v => Math.round(v * 1000) / 1000 + 0;
   const point = p => Array.isArray(p) && Number.isFinite(p[0]) && Number.isFinite(p[1]) ? [r3(p[0]), r3(p[1])] : null;
-  const OPT_FIELDS = ["ruleId", "ruleName", "ruleSet", "origin", "subject", "measure", "hint", "detail", "waiver"];
+  const OPT_FIELDS = ["ruleId", "ruleName", "ruleSet", "origin", "subject", "measure", "hint", "detail", "waiver", "places", "meaning", "final", "carried", "owner"];
   function make(fields, raw) {
     const v = {key: fields.key, check: fields.check, source: fields.source, severity: fields.severity, domain: fields.domain, doc: fields.doc ?? null,
       objects: fields.objects || [], at: fields.at || [], text: globalThis.Waffle.units.sentence(fields.text)};
@@ -69,7 +69,8 @@ globalThis.WaffleFindings = (() => {
   const text = (v, unit) => v.said ? globalThis.Waffle.units.sentence(v.said, unit) : v.text;
 
   // ---------------------------------------------------------------- engines and their checks
-  const ENGINES = new Map(), CHECKS = new Map(), ID = /^(?:schematic|layout|cross)\.[A-Za-z][\w.-]{0,60}$/;
+  const ENGINES = new Map(), CHECKS = new Map(), ID = /^(?:schematic|layout|cross|assembly)\.[A-Za-z][\w.-]{0,60}$/;
+  const DOMAINS = new Set(["schematic", "layout", "assembly"]);
   const MERGES = new Map(), INTO = new Map(); // a check → the ids merged into it; one of those → the check
   let ordered = [];
   function own(engine, spec) {
@@ -80,10 +81,13 @@ globalThis.WaffleFindings = (() => {
     if (!spec?.id || typeof spec.finding !== "function") throw Error("A check engine needs an id and finding().");
     if (ENGINES.has(spec.id)) throw Error("Two check engines are called " + spec.id + ".");
     const engine = Object.freeze({order: 0, reads: EMPTY, per: "document", ...spec}), list = (typeof engine.checks === "function" ? engine.checks() : engine.checks) || [], ids = new Set();
-    if (engine.run && !(engine.reads?.length && engine.reads.every(kind => Object.hasOwn(DOMAIN_OF, kind)) && ["document", "project"].includes(engine.per)))
+    const byReads = engine.reads?.length && engine.reads.every(kind => Object.hasOwn(DOMAIN_OF, kind)) && ["document", "project"].includes(engine.per);
+    const byApplies = engine.per === "project" && typeof engine.applies === "function" && Array.isArray(engine.domains) && engine.domains.length > 0 && engine.domains.every(d => DOMAINS.has(d)) &&
+      (!engine.reads?.length || engine.reads.every(kind => Object.hasOwn(DOMAIN_OF, kind)));
+    if (engine.run && !(byReads || byApplies))
       throw Error("The check engine " + engine.id + " needs the kinds of document it reads (schematic, pcb), and per document or project.");
     for (const c of list) {
-      if (!ID.test(c?.id || "")) throw Error("A check needs a namespaced id (schematic.*, layout.* or cross.*).");
+      if (!ID.test(c?.id || "")) throw Error("A check needs a namespaced id (schematic.*, layout.*, cross.* or assembly.*).");
       if (CHECKS.has(c.id) || ids.has(c.id)) throw Error("Two engines report the check " + c.id + ": " + (CHECKS.get(c.id)?.source || engine.id) + " and " + engine.id + ".");
       ids.add(c.id);
     }
@@ -127,13 +131,14 @@ globalThis.WaffleFindings = (() => {
   // The same question answered by several engines is one check (into): per object the strictest finding is
   // kept (error over warning over hint; between a rule and the fab's limit, the larger requirement), its
   // message says which limit applied, and a hint is dropped where a rule or the fab already reports the object.
+  const placeId = o => o.path ? o.path + "\u0002" + o.id : o.id;
   function groupOf(v, check) {
     const objs = v.objects, n = objs.length;
     let ids;
     if (n === 0) ids = v.key;
-    else if (n === 1) ids = objs[0].id;
-    else if (n === 2) { const a = objs[0].id, b = objs[1].id; ids = a <= b ? a + "," + b : b + "," + a; }
-    else { const arr = new Array(n); for (let i = 0; i < n; i++) arr[i] = objs[i].id; ids = arr.sort().join(","); }
+    else if (n === 1) ids = placeId(objs[0]);
+    else if (n === 2) { const a = placeId(objs[0]), b = placeId(objs[1]); ids = a <= b ? a + "," + b : b + "," + a; }
+    else { const arr = new Array(n); for (let i = 0; i < n; i++) arr[i] = placeId(objs[i]); ids = arr.sort().join(","); }
     const spot = CHECKS.get(check)?.spot;
     return check + "\u0001" + (v.doc ?? "") + "\u0001" + ids + "\u0001" + (spot ? spot(v) : v.domain === "schematic" ? placeOf(v) : "");
   }
@@ -256,6 +261,7 @@ globalThis.WaffleFindings = (() => {
         for (const raw of result.raw) { const v = engine.finding(raw, engine.per === "document" ? target : null, result); if (v) out.list.push(v); }
         out.notes.push(...result.notes || EMPTY);
         out.diagnostics.push(...result.diagnostics || EMPTY);
+        if (result.notChecked?.length) (out.notChecked ||= []).push(...result.notChecked);
       } catch (e) {
         if (!engine.label) throw e;
         out.notes.push((engine.per === "document" ? target.name + ": " : "") + engine.label + ": " + e.message);
@@ -265,7 +271,13 @@ globalThis.WaffleFindings = (() => {
     const turns = ordered.filter(e => e.run);
     for (let i = 0; i < turns.length;) {
       const first = turns[i++], round = [first], docs = docsOf(first);
-      if (first.per === "project") { one(first, docs, docs); continue; }
+      if (first.per === "project") {
+        if (typeof first.applies === "function") {
+          if (!first.domains.some(d => request.domains.includes(d)) || !first.applies(project)) continue;
+        }
+        one(first, docs, docs);
+        continue;
+      }
       while (turns[i]?.per === "document" && turns[i].reads.join() === first.reads.join()) round.push(turns[i++]);
       for (const d of docs) for (const engine of round) one(engine, d, [d]);
     }
