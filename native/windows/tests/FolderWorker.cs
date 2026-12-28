@@ -43,7 +43,7 @@ namespace Waffle.Windows.Tests
         // The page's messages through Host.Receive, as host-conformance sends them: chooseProjectFolder with the
         // folder picker answering args[1] (its New Folder button makes a missing folder; args[2] is the page's
         // suggested name), then one folder action on the granted folder.
-        static readonly HashSet<string> HostActions = new HashSet<string> { "folderStatus", "folderConflict", "folderResolve", "folderRead" };
+        static readonly HashSet<string> HostActions = new HashSet<string> { "folderStatus", "folderConflict", "folderResolve", "folderRead", "folderOpenChild" };
         static int Session(string[] args)
         {
             var ui = new FakeUi();
@@ -63,7 +63,13 @@ namespace Waffle.Windows.Tests
                 {
                     reply.TryGetValue("error", out var error);
                     reply.TryGetValue("result", out var result);
-                    if (error != null) { Output(new Map { ["error"] = error }); return 1; }
+                    if (error != null)
+                    {
+                        var fail = new Map { ["error"] = error };
+                        if (result is Map rm && rm.TryGetValue("code", out var code) && code is string) fail["code"] = code;
+                        Output(fail);
+                        return 1;
+                    }
                     if (result != null) Output(result);
                     return result != null ? 0 : 1;
                 }
@@ -76,6 +82,108 @@ namespace Waffle.Windows.Tests
                 if (creating || args[3] == "open" || !(chosen.TryGetValue("result", out var opened) && opened is Map)) return Answer(chosen);
                 var grant = ((Map)opened)["grant"];
                 var request = Json.Parse(Console.In.ReadToEnd()) as Map ?? new Map();
+                if (args[3] == "folderOpenChild")
+                {
+                    Send(new Map { ["action"] = "folderAdopt", ["grant"] = grant });
+                    if (request.TryGetValue("openMany", out var rawMany) && rawMany is double manyVal)
+                    {
+                        int many = (int)manyVal;
+                        var childGrants = new List<object>();
+                        string capCode = null;
+                        for (int i = 0; i < many; i++)
+                        {
+                            var r = Send(new Map { ["action"] = "folderOpenChild", ["grant"] = grant,
+                                ["path"] = FolderFormat.Get(request, "path"), ["projectId"] = FolderFormat.Get(request, "projectId") });
+                            if (r.TryGetValue("error", out var e) && e != null)
+                            {
+                                capCode = r.TryGetValue("result", out var rr) && rr is Map rrm && rrm.TryGetValue("code", out var c) ? c as string : null;
+                                break;
+                            }
+                            childGrants.Add(((Map)r["result"])["grant"]);
+                        }
+                        int openedCount = childGrants.Count;
+                        bool reopened = false;
+                        if (Equals(FolderFormat.Get(request, "closeOneThenOpen"), true) && childGrants.Count > 0)
+                        {
+                            var drop = childGrants[childGrants.Count - 1];
+                            childGrants.RemoveAt(childGrants.Count - 1);
+                            Send(new Map { ["action"] = "folderClose", ["grant"] = drop });
+                            var r = Send(new Map { ["action"] = "folderOpenChild", ["grant"] = grant,
+                                ["path"] = FolderFormat.Get(request, "path"), ["projectId"] = FolderFormat.Get(request, "projectId") });
+                            if (!r.TryGetValue("error", out var e) || e == null) { childGrants.Add(((Map)r["result"])["grant"]); reopened = true; }
+                        }
+                        foreach (var cg in childGrants) Send(new Map { ["action"] = "folderClose", ["grant"] = cg });
+                        Output(new Map { ["opened"] = openedCount, ["capCode"] = capCode, ["reopenedAfterClose"] = reopened });
+                        return 0;
+                    }
+                    var openReply = Send(new Map { ["action"] = "folderOpenChild", ["grant"] = grant,
+                        ["path"] = FolderFormat.Get(request, "path"), ["projectId"] = FolderFormat.Get(request, "projectId") });
+                    if (openReply.TryGetValue("error", out var openErr) && openErr != null) return Answer(openReply);
+                    var childInfo = new Map((Map)openReply["result"]);
+                    var childGrant = childInfo["grant"];
+                    try
+                    {
+                        if (request.TryGetValue("readPaths", out var rp) && rp is List<object> readPaths)
+                        {
+                            var leaseReply = Send(new Map { ["action"] = "folderReadLease", ["grant"] = childGrant });
+                            if (leaseReply.TryGetValue("error", out var le) && le != null) return Answer(leaseReply);
+                            var leaseId = ((Map)leaseReply["result"])["lease"];
+                            var readReply = Send(new Map { ["action"] = "folderRead", ["grant"] = childGrant, ["lease"] = leaseId, ["paths"] = readPaths });
+                            Send(new Map { ["action"] = "folderRelease", ["grant"] = childGrant, ["lease"] = leaseId });
+                            if (readReply.TryGetValue("error", out var re) && re != null) return Answer(readReply);
+                            childInfo["files"] = ((Map)readReply["result"])["files"];
+                        }
+                        if (Equals(FolderFormat.Get(request, "probeRefused"), true))
+                        {
+                            var forbidden = new[] {
+                                new Map { ["action"] = "folderAdopt", ["grant"] = childGrant },
+                                new Map { ["action"] = "folderCommit", ["grant"] = childGrant, ["manifest"] = childInfo["manifest"], ["projectId"] = FolderFormat.Get(request, "projectId"), ["plan"] = new List<object>() },
+                                new Map { ["action"] = "folderResolve", ["grant"] = childGrant },
+                                new Map { ["action"] = "folderLocalState", ["grant"] = childGrant },
+                                new Map { ["action"] = "folderLocalState", ["grant"] = childGrant, ["localState"] = new Map { ["activeDocument"] = "x" } },
+                                new Map { ["action"] = "folderStatus", ["grant"] = childGrant },
+                                new Map { ["action"] = "folderConflict", ["grant"] = childGrant },
+                                new Map { ["action"] = "folderConflictRead", ["grant"] = childGrant },
+                                new Map { ["action"] = "folderStageAsset", ["grant"] = childGrant },
+                                new Map { ["action"] = "folderDropAsset", ["grant"] = childGrant },
+                                new Map { ["action"] = "folderReadAsset", ["grant"] = childGrant },
+                                new Map { ["action"] = "folderDraftAssetProof", ["grant"] = childGrant },
+                                new Map { ["action"] = "folderRestoreDraftAsset", ["grant"] = childGrant },
+                                new Map { ["action"] = "folderOpenChild", ["grant"] = childGrant, ["path"] = "Grandchild/Grandchild.waffle", ["projectId"] = "gc1" },
+                                new Map { ["action"] = "gitQuery", ["token"] = childGrant, ["op"] = "refs", ["args"] = new Map() },
+                                new Map { ["action"] = "collabLocks", ["grant"] = childGrant }
+                            };
+                            foreach (var probe in forbidden)
+                            {
+                                var pr = Send(probe);
+                                if (!pr.TryGetValue("error", out var pe) || pe == null)
+                                {
+                                    Output(new Map { ["error"] = "Read-only child grant unexpectedly allowed " + probe["action"] });
+                                    return 1;
+                                }
+                            }
+                            childInfo["refusedAll"] = true;
+                        }
+                        if (Equals(FolderFormat.Get(request, "checkParent"), true))
+                        {
+                            var pl1 = Send(new Map { ["action"] = "folderReadLease", ["grant"] = grant });
+                            var pr1 = Send(new Map { ["action"] = "folderRead", ["grant"] = grant, ["lease"] = ((Map)pl1["result"])["lease"], ["paths"] = new List<object> { args[2] } });
+                            Send(new Map { ["action"] = "folderRelease", ["grant"] = grant, ["lease"] = ((Map)pl1["result"])["lease"] });
+                            Send(new Map { ["action"] = "folderClose", ["grant"] = childGrant });
+                            childGrant = null;
+                            var pl2 = Send(new Map { ["action"] = "folderReadLease", ["grant"] = grant });
+                            var pr2 = Send(new Map { ["action"] = "folderRead", ["grant"] = grant, ["lease"] = ((Map)pl2["result"])["lease"], ["paths"] = new List<object> { args[2] } });
+                            Send(new Map { ["action"] = "folderRelease", ["grant"] = grant, ["lease"] = ((Map)pl2["result"])["lease"] });
+                            childInfo["parentReadable"] = (pr1["error"] == null) && (pr2["error"] == null);
+                        }
+                        Output(childInfo);
+                        return 0;
+                    }
+                    finally
+                    {
+                        if (childGrant != null) Send(new Map { ["action"] = "folderClose", ["grant"] = childGrant });
+                    }
+                }
                 request["action"] = args[3];
                 request["grant"] = grant;
                 if (args[3] != "folderRead") return Answer(Send(request));

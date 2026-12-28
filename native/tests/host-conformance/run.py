@@ -38,7 +38,7 @@ HERE = Path(__file__).resolve().parent
 HOSTS = ("macos", "windows", "linux", "double")
 POSIX = sys.platform.startswith("linux") or sys.platform == "darwin"
 # The Windows worker answers through Host.Receive, under the page's action names.
-WINDOWS_ACTIONS = {"status": "folderStatus", "conflict": "folderConflict", "resolve": "folderResolve", "read": "folderRead"}
+WINDOWS_ACTIONS = {"status": "folderStatus", "conflict": "folderConflict", "resolve": "folderResolve", "read": "folderRead", "openChild": "folderOpenChild"}
 
 
 def build_swift(scratch):
@@ -64,7 +64,7 @@ def build_windows(scratch, dotnet):
 def drivers(args, scratch):
     """{name: (command or None, capabilities, command names, reason when unavailable)}"""
     found = {}
-    full = {"create", "open", "commit", "kill", "status", "conflict", "resolve", "read"}
+    full = {"create", "open", "commit", "kill", "status", "conflict", "resolve", "read", "openChild"}
     if "macos" in args.only:
         swift, why = ([args.swift_driver], None) if args.swift_driver else build_swift(scratch)
         found["macos"] = (swift, full, {}, why)
@@ -185,6 +185,15 @@ def run_case(case, cmd, names, scratch):
                 (case_dir / rel).mkdir(exist_ok=True)
             else:
                 (case_dir / rel).write_bytes(text.encode("utf-8"))
+        for rel, target in case.get("symlinks", {}).items():
+            link = case_dir / rel
+            link.parent.mkdir(parents=True, exist_ok=True)
+            resolved = (link.parent / target).resolve()
+            os.symlink(target, link, target_is_directory=resolved.is_dir())
+        for rel, target in case.get("hardlinks", {}).items():
+            link = case_dir / rel
+            link.parent.mkdir(parents=True, exist_ok=True)
+            os.link(case_dir / target, link)
         for private in case_dir.glob("*/.waffle/**/"):  # a journal is its user's alone, as the hosts create it
             private.chmod(0o700)
         for step in case["steps"]:
@@ -210,6 +219,30 @@ def keeps_trailing_dot(scratch):
     try:
         (probe / "Dot.").mkdir()
         return os.listdir(probe) == ["Dot."]
+    finally:
+        shutil.rmtree(probe)
+
+
+def supports_symlinks(scratch):
+    probe = Path(tempfile.mkdtemp(dir=scratch))
+    try:
+        (probe / "a").write_bytes(b"x")
+        os.symlink("a", probe / "b")
+        return (probe / "b").is_symlink()
+    except OSError:
+        return False
+    finally:
+        shutil.rmtree(probe)
+
+
+def supports_hardlinks(scratch):
+    probe = Path(tempfile.mkdtemp(dir=scratch))
+    try:
+        (probe / "a").write_bytes(b"x")
+        os.link(probe / "a", probe / "b")
+        return os.stat(probe / "a").st_nlink == 2
+    except OSError:
+        return False
     finally:
         shutil.rmtree(probe)
 
@@ -290,7 +323,8 @@ def main():
     failed += [f"{name} is required but excluded by --only" for name in sorted(args.require - args.only)]
     scratch = Path(tempfile.mkdtemp(prefix="waffle-host-conformance-")).resolve()  # /var is a link on macOS
     try:
-        volume = {name for name, probe in (("case-sensitive", case_sensitive), ("trailing-dot", keeps_trailing_dot)) if probe(scratch)}
+        volume = {name for name, probe in (("case-sensitive", case_sensitive), ("trailing-dot", keeps_trailing_dot),
+                                           ("symlinks", supports_symlinks), ("hardlinks", supports_hardlinks)) if probe(scratch)}
         for name, (cmd, can, names, why) in drivers(args, scratch).items():
             if cmd is None:
                 (failed.append if name in args.require else print)(f"SKIP  {name}: {why}" if name not in args.require

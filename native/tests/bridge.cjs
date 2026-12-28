@@ -233,6 +233,16 @@ async function main() {
   assert.equal(calls.at(-1).paths[0],"Main.wsch");assert.ok(!("path" in calls.at(-1)));
   reply({files:[{path:"Main.wsch",text:owner}]});assert.equal((await read).files[0].text,owner);
   const release=host.folderRelease({grant:"selected-A",lease:"snapshot-1"});reply(true);assert.equal(await release,true);
+  // folderOpenChild: child grant does not disturb parent folderGitGrant and propagates structured error.code.
+  const child=host.folderOpenChild({grant:"selected-A",path:"Card/Card.waffle",projectId:"c1"});
+  assert.equal(calls.at(-1).action,"folderOpenChild");assert.equal(calls.at(-1).grant,"selected-A");
+  reply({grant:"child-1",manifest:"Card.waffle",name:"Card",draftScope:"scope1"});
+  assert.equal((await child).grant,"child-1");assert.equal(host.folderGitGrant,"selected-A");
+  const closeChild=host.folderClose({grant:"child-1"});reply(true);assert.equal(await closeChild,true);
+  assert.equal(host.folderGitGrant,"selected-A","closing a child grant leaves the parent folderGitGrant untouched");
+  const badChild=host.folderOpenChild({grant:"selected-A",path:"../Outside/Outside.waffle",projectId:"out1"});
+  reply({code:"no-access"},"The child project path is not allowed.");
+  await assert.rejects(badChild,err=>err.code==="no-access" && /not allowed/.test(err.message));
   const local=host.folderLocalState({grant:"selected-A",localState:{activeDocument:"owner"}});
   assert.equal(calls.at(-1).grant,"selected-A");reply({activeDocument:"owner"});assert.equal((await local).activeDocument,"owner");
   // A Git request pins the folder while git runs, and the host refuses a write meanwhile ("A project reader or
