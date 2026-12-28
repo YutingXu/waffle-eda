@@ -4,26 +4,26 @@
 // no preview; its refill lands all the same, and the next edits have theirs from a new worker. After two losses in a row
 // none is started until someone tries again. Nothing of it runs on this thread.
 const assert = require("node:assert/strict"), {appFile} = require("../support/app-source-paths.cjs");
-for (const name of ["model", "parts", "spatial", "pcb-appearance", "pcb-pours", "board-shape", "polygon-pour", "worker-pool", "live-pour-client"]) require(appFile(name + ".js"));
+for (const name of ["model", "parts", "spatial", "pcb-appearance", "pcb-pours", "board-shape", "diagnostics", "idle", "power", "follow", "follow-host", "polygon-pour", "worker-pool", "live-pour-client"]) require(appFile(name + ".js"));
 const limits = {}, threads = require("../support/worker-loss.cjs").install({limits, only: source => source.includes("const PourTiles=")}), {lose} = threads;
 const P = WafflePolygonPour, T = P.tiles, A = Waffle, F = WaffleFaults, {warn} = console;
 const rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]], wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 let told = 0;
-globalThis.WaffleLazy = {need: async name => { assert.equal(name, "WaffleFaultNotice"); return {show() { told++; }}; }};
+F.on(({stopped}) => { if (stopped) told++; });
 const op = name => m => m.op === name, answer = (data, m) => data.id === m.id && !data.partial;
 
 require("../support/async-suite.cjs")(async () => {
-  console.warn = (...said) => { assert.match(String(said[0]), /^A background worker was lost|^tile repour$/); };
+  console.warn = (...said) => { assert.match(String(said[0]), /^A background worker was lost|^tile repour$/, said.map(String).join(" ")); };
   const project = A.project("Tiles", WaffleParts.catalogue), board = project.documents.find(d => d.kind === "pcb"), defs = new Map(project.library.map(d => [d.id, d]));
   board.outline = rect(0, 0, 40, 25);
   board.rules = {format: "atrium-rules", version: 1, units: "mm", defaults: {clearance: .2, trackWidth: .15, viaDrill: .3}, nets: {}};
   board.items = Array.from({length: 8}, (_, k) => ({id: "v" + k, kind: "via", x: 4 + k * 4, y: 10, net: k % 2 ? "SIG" : "GND", diameter: .6, drill: .3, layer: "Multi"}));
   board.items.push(P.make(rect(1, 1, 39, 24), {net: "GND", layer: "Top"}));
   P.apply(board, defs, {});
-  const listeners = new Set(), change = fn => { fn(); revision++; for (const f of listeners) f(); };
+  const listeners = new Set(), change = (fn, detail) => { fn(); revision++; for (const f of listeners) f(detail); };
   let revision = 0, shown = 0;
   const H = {project: () => project, doc: () => board, defs: () => defs, revision: () => revision, info() {}, invalidate() {}, registerAction() {}, selection: () => [], drag: () => null,
-    redraw() { if (T.patches.size) shown++; }, on(type, f) { if (type === "change") listeners.add(f); return () => listeners.delete(f); }, onEdit(f) { return this.on("change", f); }, edit: change, derive: change};
+    redraw() { if (T.patches.size) shown++; }, on(type, f) { if (type === "change") listeners.add(f); return () => listeners.delete(f); }, onEdit(f) { return this.on("change", f); }, edit: fn => change(fn), derive: fn => change(fn, {source: "pours"})};
   const until = async (done, label) => { for (const end = performance.now() + 30000; !done(); await wait(2)) assert.ok(performance.now() < end, label); };
   const copper = () => JSON.stringify(WaffleCopper.regions(board).map(r => P.rings(r)));
   // Moves a via, waits for its refill, and says whether its copper was shown before.
@@ -35,7 +35,7 @@ require("../support/async-suite.cjs")(async () => {
     return shown > 0;
   }
   const alive = async label => { await edit(label); await until(() => T.state && !T.busy, label + ": sessions"); assert.ok(await edit(label), label + ": a preview"); };
-  P.live.useWorker(false); T.enable(true); P.live.setMode("live"); P.live.attach(H); T.schedule();
+  P.live.useWorker(false); T.enable(true); P.live.setMode("live"); WaffleFollowHost.attach(H); P.live.attach(H); T.schedule();
   await alive("at first");
   assert.equal(threads.started.length, 1);
 
@@ -62,7 +62,7 @@ require("../support/async-suite.cjs")(async () => {
   delete limits[120000];
   await alive("after silence");
   // Lost twice, and not started twice: failed. Edits and refills go on without a preview; Try Again brings it back.
-  for (const fail of [() => { lose(op("update")); lose(op("clear")); }, () => { threads.started.at(-1).die(); threads.block(1); }]) {
+  for (const fail of [() => { lose(op("update")); lose(op("clear")); }, () => { threads.started.at(-1).die(); threads.block(2); }]) {
     const count = told;
     fail();
     for (let k = 0; F.failed().length === 0; k++) { assert.ok(k < 5); await edit("failing"); }

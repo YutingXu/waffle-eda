@@ -137,7 +137,6 @@ require("../support/async-suite.cjs")(async () => {
     const savedNeed = globalThis.WaffleLazy.need;
     let loading = null, loads = 0;
     globalThis.WaffleLazy.need = name => {
-      if (name === "WaffleFaultNotice") return Promise.resolve({show() { told++; }});
       if (globalThis[name]) return Promise.resolve(globalThis[name]);
       return loading ??= new Promise(resolve => setTimeout(() => { loads++; globalThis[name] = DRC_SOURCE; loading = null; resolve(DRC_SOURCE); }, 20));
     };

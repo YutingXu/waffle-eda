@@ -3,11 +3,12 @@
 // its worker: each way it can be lost, for each of the three recoveries. Whatever happens, every request ends, and once.
 // (Each service has its own suite with its real worker: folder-worker-loss.cjs, and *-worker-loss.cjs beside this file.)
 const assert = require("node:assert/strict");
+require("../../app/shell/problems-diagnostics/diagnostics.js");
 require("../../app/shell/loader-workers/job-host.js");
 const F = WaffleFaults, H = WaffleJobHost, warn = console.warn;
 console.warn = () => {};
 let told = 0;
-globalThis.WaffleLazy = {need: async name => { assert.equal(name, "WaffleFaultNotice"); return {show() { told++; }}; }};
+WaffleDiagnostics.onFault(() => { told++; });
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 const lostError = () => Object.assign(Error("Out of memory"), {code: "worker-lost"});

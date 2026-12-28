@@ -188,7 +188,7 @@ async function client() {
     // A worker that cannot start is reported as unavailable, and the same client's next check tries again. After the
     // second start that failed in a row nothing is started until the user asks for it (again).
     let told = 0;
-    G.WaffleLazy = {need:async name => {assert.equal(name, "WaffleFaultNotice"); return {show() {told++;}};}};
+    const offFault = WaffleFaults.on(({stopped}) => { if (stopped) told++; });
     let blocked = true;
     const before = workers.length, later = WaffleLivePourClient.create(() => blocked ? null : factory());
     const retry = () => later.check(doc, new Map(), project, {}, () => true, {operation:"online"});
@@ -198,7 +198,7 @@ async function client() {
     blocked = false;
     await assert.rejects(retry(), e => e.code === "service-failed"); await flush();
     assert.deepEqual([workers.length, told], [before, 1]);
-    delete G.WaffleLazy;
+    offFault();
     later.again();
     p = retry(); await flush();
     assert.equal(workers.length, before + 1, "the next check starts the worker");

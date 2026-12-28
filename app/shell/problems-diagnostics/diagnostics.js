@@ -182,7 +182,7 @@ globalThis.WaffleDiagnostics = (() => {
     clearFailures,
     failed,
     say,
-    onFault(fn) { faultHandler = fn; },
+    onFault(fn) { faultHandler = fn; if (faults?.failed().length) faultHandler?.(); },
     autosaveFailure(kind) { if (autosaveKinds.has(kind)) increment("autosaveFailures"); },
     services() { sync(utcDay()); return services().map(serviceRow); },
     /** The record of WaffleFaults goes on from what was kept of it, and is kept with each failure. */
@@ -191,6 +191,7 @@ globalThis.WaffleDiagnostics = (() => {
       const store = sync(utcDay()), before = kept, now = record.record();
       faults = record; keep([...before, ...now]);
       if (now.length) save(store);
+      if (record.failed().length) faultHandler?.();
       record.on(({row, stopped}) => {
         if (stopped) faultHandler?.();
         if (!row) return;

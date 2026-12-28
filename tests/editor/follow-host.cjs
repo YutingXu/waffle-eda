@@ -29,7 +29,7 @@ function editor() {
 const check = (h, log, over = {}) => { const done = new Map(); F.client({id: "rules", owner: "drc", key: d => "rules:" + d.id, docs: () => h.shown.documents, reads: d => d.at, due: d => done.get(d) !== d.at, rank: () => "check",
   *start(d) { log.push("start " + d.id + d.at); done.set(d, d.at); return d.at; }, onDocument: replaced => log.push("document " + replaced), ...over}); };
 
-(async () => {
+require("../support/async-suite.cjs")(async () => {
   { // A request leaves with the edit's own task: before a frame that is due.
     const ran = [];
     F.stage("derive", "viewport", () => ran.push("obsolete"), {dispatch: true});
@@ -131,4 +131,4 @@ const check = (h, log, over = {}) => { const done = new Map(); F.client({id: "ru
     assert.ok(!JSON.stringify(rows).includes("private-"));
   }
   console.log("PASS follow host: requests, tickets, edits, projects, answers, windows, the journal and a recording's counts");
-})().catch(e => { console.error(e); process.exitCode = 1; });
+});

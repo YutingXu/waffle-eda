@@ -24,8 +24,8 @@ G.WaffleUIKit = {
 G.WaffleFollow = {replan() { replans++; }};
 G.WaffleNavHost = {on(event, fn) { if (event === "change") changeListeners.push(fn); }};
 
-for (const name of ["i18n", "faults", "fault-notice"]) require(appFile(name + ".js"));
-const F = WaffleFaults, N = WaffleFaultNotice;
+for (const name of ["i18n", "faults", "diagnostics", "fault-notice"]) require(appFile(name + ".js"));
+const F = WaffleFaults, D = WaffleDiagnostics, N = WaffleFaultNotice;
 const emitChange = detail => { for (const fn of changeListeners) fn(detail); };
 const action = label => attached.at(-1)?.actions.find(a => a.label === label);
 
@@ -74,7 +74,19 @@ try {
   F.close(key); F.close(other);
   assert.equal(attached.length, 0, "closing the failed services removes the notice");
 
-  console.log("fault-notice: Try Again, check replan, undo retry and dismiss OK");
+  // 5. Diagnostics.follow + onFault notifies the page handler when a service stops (or was already stopped).
+  let woke = 0;
+  D.follow(F);
+  D.onFault(() => woke++);
+  const wired = F.service({id: "refill", owner: "test", recovery: "rebuild", restarts: 0, name: "refill", says: "Refill stopped."});
+  F.lost(wired, "crash");
+  assert.equal(woke, 1, "onFault runs when a tracked service stops");
+  D.onFault(() => woke += 10);
+  assert.equal(woke, 11, "registering onFault after a failure fires immediately");
+  D.onFault(null);
+  F.close(wired);
+
+  console.log("fault-notice: Try Again, check replan, undo retry, diagnostics hook and dismiss OK");
 } finally {
   for (const [k, v] of Object.entries(saved)) if (v === undefined) delete G[k]; else G[k] = v;
 }
