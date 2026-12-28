@@ -890,7 +890,7 @@ globalThis.WaffleQueryView = (() => {
 
       if (!result || needsCaseCheck) {
         const overlay = matchesCommitted ? undefined : workingOverlayRelation(project, doc, defs, working);
-        const previewCtx = D.context(project, doc, {defs, revision: editorHost?.revision?.(), signal, ...(overlay ? {relation: overlay} : {})});
+        const previewCtx = D.context(project, doc, {defs, revision: editorHost?.revision?.(), signal, retainGeometry: false, ...(overlay ? {relation: overlay} : {})});
         const localPrepared = await Q.prepare(lowered.scope, previewCtx);
         if (!isCurrent() || !localPrepared?.ok) return;
         const localRes = await I.runDocument(localPrepared.plan, previewCtx, {
@@ -922,7 +922,7 @@ globalThis.WaffleQueryView = (() => {
       const overlay = workingMatchesCommitted(project, doc, working) ? undefined : workingOverlayRelation(project, doc, defs, working);
       const baseCtx = doc ? context(project, doc, {defs}) : null;
       return overlay && doc
-        ? D.context(project, doc, {defs, revision: editorHost?.revision?.(), relation: overlay})
+        ? D.context(project, doc, {defs, revision: editorHost?.revision?.(), retainGeometry: false, relation: overlay})
         : queryContext(raw, baseCtx);
     }
 
