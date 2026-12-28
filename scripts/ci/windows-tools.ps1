@@ -26,10 +26,17 @@ if ($rustSha -notmatch '^[a-f0-9]{64}$') { throw 'Official rustup hash is unavai
 Get-Tool $url $rustup $rustSha
 $env:RUSTUP_HOME = Join-Path $tools 'rustup'
 $env:CARGO_HOME = Join-Path $tools 'cargo'
+$repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$toolchainToml = Get-Content -Raw (Join-Path $repoRoot 'engine/rust-toolchain.toml')
+if ($toolchainToml -notmatch '(?m)^channel\s*=\s*"([^"]+)"') {
+  throw 'engine/rust-toolchain.toml has no channel.'
+}
+$rustChannel = $Matches[1]
+
 & $rustup -y --profile minimal --default-toolchain none --no-modify-path
 if ($LASTEXITCODE -ne 0) { throw 'Isolated Rust setup failed.' }
-& (Join-Path $env:CARGO_HOME 'bin/rustup.exe') toolchain install 1.91.1 --profile minimal --target wasm32-unknown-unknown --no-self-update
-if ($LASTEXITCODE -ne 0) { throw 'The pinned wasm build toolchain is unavailable.' }
+& (Join-Path $env:CARGO_HOME 'bin/rustup.exe') toolchain install $rustChannel --profile minimal --target wasm32-unknown-unknown --no-self-update
+if ($LASTEXITCODE -ne 0) { throw "The pinned wasm build toolchain ($rustChannel) is unavailable." }
 
 "RUSTUP_HOME=$env:RUSTUP_HOME" >> $env:GITHUB_ENV
 "CARGO_HOME=$env:CARGO_HOME" >> $env:GITHUB_ENV

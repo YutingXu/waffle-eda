@@ -1,6 +1,7 @@
-# Release builds on the self-hosted runners. Builds and uploads artifacts on every v* tag and on
+# Release builds on GitHub-hosted runners. Builds and uploads artifacts on every v* tag and on
 # manual dispatch. A GitHub Release is created ONLY when dispatched by hand with publish=true (as a
-# draft, for a maintainer to review and publish). See docs/ci.md.
+# draft, for a maintainer to review and publish). Release jobs intentionally avoid actions/cache so
+# every toolchain is bootstrapped from fresh SHA-256/SHA-512-verified downloads. See docs/ci.md.
 name: Release
 
 on:
@@ -27,7 +28,7 @@ concurrency:
 jobs:
   privacy:
     name: Check release source
-    runs-on: [self-hosted, macOS, ARM64, atrium]
+    runs-on: ubuntu-24.04
     environment: release
     permissions:
       contents: read
@@ -35,8 +36,6 @@ jobs:
     outputs:
       qualified_sha: ${{ steps.source.outputs.sha }}
     steps:
-      - name: Clean workspace
-        run: find "$GITHUB_WORKSPACE" -mindepth 1 -delete
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.publish && inputs.tag != '' && format('refs/tags/{0}', inputs.tag) || github.sha }}
@@ -135,15 +134,12 @@ jobs:
             rm -f "$policy_dir/policy.json"
             rmdir "$policy_dir"
           fi
-      - name: Clean workspace
-        if: always()
-        run: find "$GITHUB_WORKSPACE" -mindepth 1 -delete
 
   macos:
     needs: privacy
     name: macOS app (universal, ad hoc signed)
-    runs-on: [self-hosted, macOS, ARM64, atrium]
-    timeout-minutes: 30
+    runs-on: macos-15
+    timeout-minutes: 40
     concurrency:
       group: release-macos-${{ github.ref }}
       cancel-in-progress: false
@@ -151,14 +147,12 @@ jobs:
       run:
         shell: zsh {0}
     steps:
-      - name: Clean workspace
-        run: find "$GITHUB_WORKSPACE" -mindepth 1 -delete
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.privacy.outputs.qualified_sha }}
           persist-credentials: false
       - name: Install the pinned Rust toolchain for application assets
-        run: scripts/ci/install-rust.sh
+        run: CARGO_HOME="$HOME/.cache/atrium-rust/cargo" RUSTUP_HOME="$HOME/.cache/atrium-rust/rustup" scripts/ci/install-rust.sh
       - name: Configure the signed release feed
         run: python3 scripts/release-manifest.py configure "$GITHUB_REPOSITORY"
       - name: Version and generated assets match their sources
@@ -212,53 +206,62 @@ jobs:
             dist/Release-Notes.md
           if-no-files-found: error
           retention-days: 30
-      - name: Clean workspace
-        if: always()
-        run: find "$GITHUB_WORKSPACE" -mindepth 1 -delete
 
   linux:
     needs: privacy
-    name: Linux .deb (built and installed in containers)
-    runs-on: [self-hosted, Linux, ARM64, atrium]
+    name: Linux .deb (built and test-installed on Ubuntu 24.04)
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     concurrency:
       group: release-linux-${{ github.ref }}
       cancel-in-progress: false
     steps:
-      - name: Clean workspace
-        run: find "$GITHUB_WORKSPACE" -mindepth 1 -delete
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.privacy.outputs.qualified_sha }}
           persist-credentials: false
+      - name: Set up pinned Rust, Node and WebKitGTK/Xvfb packages
+        run: sh scripts/ci/setup-linux-hosted.sh webkitgtk
       - name: Configure the signed release feed
         run: python3 scripts/release-manifest.py configure "$GITHUB_REPOSITORY"
-      - name: Build, inspect and test-install the .deb
+      - name: Build, inspect and hash the .deb
+        env:
+          WAFFLE_CI_SRC: ${{ github.workspace }}
+          WAFFLE_CI_WORK: ${{ runner.temp }}/work-deb
+          WAFFLE_CI_OUT: ${{ runner.temp }}/deb-out
+          WAFFLE_CI_INPLACE: '1'
         run: |
-          set -e
-          mkdir -p "$RUNNER_TEMP/deb"
-          OUT="$RUNNER_TEMP/deb" scripts/ci-linux.sh images deb
-          cd "$RUNNER_TEMP/deb" && rm -rf ui-shots && sha256sum ./*.deb > SHA256SUMS-linux.txt && cat SHA256SUMS-linux.txt
+          set -eu
+          mkdir -p "$WAFFLE_CI_OUT"
+          sh scripts/ci/linux-steps.sh deb
+          cd "$WAFFLE_CI_OUT" && rm -rf ui-shots && sha256sum ./*.deb > SHA256SUMS-linux.txt && cat SHA256SUMS-linux.txt
+      - name: Test-install the .deb and verify checksum
+        run: |
+          set -eu
+          work=$(mktemp -d /tmp/waffle-release-deb-work.XXXXXX)
+          trap 'sudo rm -rf "$work"' EXIT
+          chmod 755 "$work"
+          sudo env \
+            WAFFLE_CI_SRC="$GITHUB_WORKSPACE" \
+            WAFFLE_CI_WORK="$work" \
+            WAFFLE_CI_OUT="$RUNNER_TEMP/deb-out" \
+            CI="${CI:-}" \
+            GITHUB_ACTIONS="${GITHUB_ACTIONS:-}" \
+            sh scripts/ci/linux-steps.sh deb-install
+          (cd "$RUNNER_TEMP/deb-out" && sha256sum -c SHA256SUMS-linux.txt)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: waffle-linux
           path: |
-            ${{ runner.temp }}/deb/*.deb
-            ${{ runner.temp }}/deb/SHA256SUMS-linux.txt
+            ${{ runner.temp }}/deb-out/*.deb
+            ${{ runner.temp }}/deb-out/SHA256SUMS-linux.txt
           if-no-files-found: error
           retention-days: 30
-      - name: Clean workspace
-        if: always()
-        run: |
-          find "$GITHUB_WORKSPACE" -mindepth 1 -delete
-          rm -rf "$RUNNER_TEMP/deb"
 
   windows:
     needs: privacy
-    name: Windows package
-    # Off until a Windows runner is registered: set the repository variable WINDOWS_RUNNER=true.
-    if: vars.WINDOWS_RUNNER == 'true'
-    runs-on: [self-hosted, Windows, X64, atrium]
+    name: Windows package (native verification build)
+    runs-on: windows-latest
     timeout-minutes: 45
     env:
       DOTNET_CLI_TELEMETRY_OPTOUT: '1'
@@ -270,8 +273,6 @@ jobs:
       run:
         shell: pwsh
     steps:
-      - name: Clean workspace
-        run: Get-ChildItem -Force $env:GITHUB_WORKSPACE | Remove-Item -Recurse -Force
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.privacy.outputs.qualified_sha }}
@@ -279,18 +280,18 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 8.0.x
-      - name: Install the pinned Rust toolchain for application assets
-        run: rustup toolchain install 1.91.1 --profile minimal --target wasm32-unknown-unknown --no-self-update
+      - name: Install isolated Python and the pinned Rust toolchain for application assets
+        run: ./scripts/ci/windows-tools.ps1
       # WINDOWS-HOST: tests, then the portable zip. Authenticode signing slot (unused): pass
       # -CertificateThumbprint to scripts/build-windows.ps1 once a code-signing certificate exists
       # (secret names reserved: WINDOWS_SIGNING_CERT_PFX, WINDOWS_SIGNING_CERT_PASSWORD).
       - name: Configure the signed release feed
-        run: python scripts/release-manifest.py configure "$env:GITHUB_REPOSITORY"
+        run: '& $env:WAFFLE_PYTHON scripts/release-manifest.py configure "$env:GITHUB_REPOSITORY"'
       - name: Windows host core tests
         run: dotnet run --project native/windows/tests -c Release
       - name: Build and package the Windows host
         run: |
-          dotnet build native/windows/Waffle.Windows.csproj -c Release -t:WafflePackage "-p:WaffleDist=$PWD/dist"
+          dotnet build native/windows/Waffle.Windows.csproj -c Release -t:WafflePackage "-p:WaffleDist=$PWD/dist" "-p:WafflePython=$env:WAFFLE_PYTHON"
           Get-ChildItem dist/Waffle-*-windows.zip | Get-FileHash -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path -Leaf $_.Path)" } | Set-Content dist/SHA256SUMS-windows.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -300,19 +301,13 @@ jobs:
             dist/SHA256SUMS-windows.txt
           if-no-files-found: error
           retention-days: 30
-      - name: Clean workspace
-        if: always()
-        run: Get-ChildItem -Force $env:GITHUB_WORKSPACE | Remove-Item -Recurse -Force
 
   publish:
     name: Draft GitHub Release
     needs: [privacy, macos, linux, windows]
-    # Only a manual dispatch with publish=true. A skipped Windows job (no runner yet) does not block it.
-    if: >-
-      always() && github.event_name == 'workflow_dispatch' && inputs.publish &&
-      needs.privacy.result == 'success' && needs.macos.result == 'success' && needs.linux.result == 'success' &&
-      (needs.windows.result == 'success' || needs.windows.result == 'skipped')
-    runs-on: [self-hosted, macOS, ARM64, atrium]
+    # Only a manual dispatch with publish=true (implicitly requires all build jobs to succeed and respects cancellation).
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
+    runs-on: ubuntu-24.04
     # The "release" environment can require a reviewer before the write token is issued
     # (Settings › Environments; see docs/ci.md).
     environment: release
@@ -322,12 +317,7 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: write   # create the release
-    defaults:
-      run:
-        shell: zsh {0}
     steps:
-      - name: Clean workspace
-        run: find "$GITHUB_WORKSPACE" -mindepth 1 -delete
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ format('refs/tags/{0}', inputs.tag) }}
@@ -351,13 +341,10 @@ jobs:
           QUALIFIED_SHA: ${{ needs.privacy.outputs.qualified_sha }}
         run: |
           set -e
-          [[ $TAG == v* ]] || { print -u2 "Set the tag input (e.g. v0.7.0) to publish."; exit 1; }
+          [[ $TAG == v* ]] || { echo "Set the tag input (e.g. v0.7.0) to publish." >&2; exit 1; }
           [[ "$(git -C checked-tag rev-parse HEAD)" == "$QUALIFIED_SHA" ]] || {
-            print -u2 "The release tag changed after source verification."
+            echo "The release tag changed after source verification." >&2
             exit 1
           }
           cd release && ls -l
           gh release create "$TAG" --repo "$REPO" --verify-tag --draft --title "Waffle $TAG" --generate-notes ./*
-      - name: Clean workspace
-        if: always()
-        run: find "$GITHUB_WORKSPACE" -mindepth 1 -delete

@@ -1,13 +1,19 @@
-# Waffle CI on self-hosted runners (see docs/ci.md and scripts/runners/README.md).
+# Waffle CI: split between free GitHub-hosted runners and opt-in self-hosted hardware runners
+# (see docs/ci.md and scripts/runners/README.md).
 #
-# Security model:
-# - Self-hosted jobs never run code from a fork: every job is skipped for a pull request whose head
-#   branch lives in another repository. Same-repository branches and pushes run normally.
-# - The token is read-only (contents: read) and no secrets are used. Checkout does not persist it.
-# - Actions are pinned by full commit SHA.
-# - The workspace is wiped before and after each job.
-# - Linux steps run in throwaway containers with no network, all capabilities dropped and the
-#   checkout mounted read-only (scripts/ci-linux.sh).
+# - GitHub-hosted jobs (Linux, macOS, Windows) run on every push to main, every pull request
+#   (including forks), and manual dispatches: static checks, Rust/Wasm kernels, unit/MCP suites,
+#   format equivalency, WebKitGTK/Debian packaging, headless browser suites, and native builds.
+# - Self-hosted jobs run only hardware- or desktop-dependent checks (macOS WKWebView harness,
+#   GPU pixel/lifecycle checks, frame-budget benchmarks, and unlocked Windows WebView2 timing /
+#   preview qualification). Automatic runs are gated by repository variables (MACOS_RUNNER /
+#   WINDOWS_RUNNER); explicit workflow_dispatch runs target the requested self-hosted job directly.
+# - Note on public-repo fork security: `if:` and `vars.*` filter only unmodified fork PRs. If any
+#   self-hosted runner is registered on a public repository, GitHub's "Require approval for all
+#   outside collaborators" setting (with diff review of `.github/workflows/`) is the enforcement
+#   boundary; see docs/ci.md#security.
+# - The token is read-only (contents: read), no secrets are used, checkout does not persist
+#   credentials, and all actions are pinned by full commit SHA.
 # The same scripts run locally: scripts/ci-local.sh (macOS) and scripts/ci-linux.sh (Linux).
 name: CI
 
@@ -17,6 +23,10 @@ on:
   pull_request:
   workflow_dispatch:
     inputs:
+      macos_interactive:
+        description: Run macOS WKWebView harness, GPU and perf budgets on the self-hosted Mac
+        type: boolean
+        default: false
       windows_view_feel:
         description: Measure PCB pan and zoom on the unlocked Windows test desktop
         type: boolean
@@ -38,46 +48,255 @@ on:
 permissions:
   contents: read
 
-# One run per ref; each self-hosted runner takes one job at a time, so jobs from other refs queue.
-# A push to main lets the run in progress finish and replaces only the one waiting behind it.
-# A newer pull request commit, or a manual run, cancels the run in progress on its ref.
+# One run per ref; a push to main lets the run in progress finish and replaces only the one waiting
+# behind it. A newer pull request commit cancels the run in progress on its ref. Targeted manual
+# self-hosted dispatches get their own group so they never cancel an active push CI run on main.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ (inputs.macos_interactive || inputs.windows_view_feel || inputs.windows_exact_package) && format('manual-{0}', github.run_id) || github.ref }}
   cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
-  macos:
-    name: macOS (arm64)
+  linux-static-rust:
+    name: Linux static & Rust (x64)
     if: >-
-      !inputs.windows_exact_package &&
-      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: [self-hosted, macOS, ARM64, atrium]
+      !inputs.windows_exact_package && !inputs.windows_view_feel && !inputs.macos_interactive
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0   # static ratchet checks compare baselines with origin/main
+      - name: Ensure origin/main ref exists for baseline checks
+        run: git rev-parse --verify origin/main >/dev/null 2>&1 || git fetch --no-tags origin main:refs/remotes/origin/main
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/atrium-rust
+          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('engine/rust-toolchain.toml') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/atrium-ci
+          key: ci-node-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci/install-node.sh', 'scripts/ci/package-lock.json') }}
+      - name: Set up pinned Rust, Node and test dependencies
+        run: sh scripts/ci/setup-linux-hosted.sh base
+      - name: Static checks (tokens, ratchets, reachability, shortcuts, bundles, typecheck)
+        timeout-minutes: 10
+        env:
+          WAFFLE_CI_SRC: ${{ github.workspace }}
+          WAFFLE_CI_WORK: ${{ runner.temp }}/work-static
+          WAFFLE_CI_INPLACE: '1'
+          WAFFLE_RATCHET_SINCE_MAIN: '1'
+        run: sh scripts/ci/linux-steps.sh static
+      - name: Rust/WebAssembly kernels (cargo test, reproducible engine-core.js)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        env:
+          WAFFLE_CI_SRC: ${{ github.workspace }}
+          WAFFLE_CI_WORK: ${{ runner.temp }}/work-rust
+          WAFFLE_CI_INPLACE: '1'
+        run: sh scripts/ci/linux-steps.sh rust
+
+  linux-unit-mcp:
+    name: Linux unit, MCP & native (x64)
+    if: >-
+      !inputs.windows_exact_package && !inputs.windows_view_feel && !inputs.macos_interactive
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/atrium-rust
+          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('engine/rust-toolchain.toml') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/atrium-ci
+          key: ci-node-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci/install-node.sh', 'scripts/ci/package-lock.json') }}
+      - name: Set up pinned Rust, Node, npm deps and JavaScriptCore-GTK
+        run: sh scripts/ci/setup-linux-hosted.sh mcp
+      - name: Node suites (known failures in tests/known-failures.txt)
+        timeout-minutes: 20
+        env:
+          WAFFLE_CI_SRC: ${{ github.workspace }}
+          WAFFLE_CI_WORK: ${{ runner.temp }}/work-node
+          WAFFLE_CI_INPLACE: '1'
+        run: sh scripts/ci/linux-steps.sh node
+      - name: MCP tests (JavaScriptCore-GTK and Node)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        env:
+          WAFFLE_CI_SRC: ${{ github.workspace }}
+          WAFFLE_CI_WORK: ${{ runner.temp }}/work-mcp
+          WAFFLE_CI_INPLACE: '1'
+        run: sh scripts/ci/linux-steps.sh mcp
+      - name: Linux host (Python syntax, imports, native tests)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        env:
+          WAFFLE_CI_SRC: ${{ github.workspace }}
+          WAFFLE_CI_WORK: ${{ runner.temp }}/work-native
+          WAFFLE_CI_INPLACE: '1'
+        run: sh scripts/ci/linux-steps.sh native
+
+  linux-webkitgtk-deb:
+    name: Linux WebKitGTK & .deb (x64)
+    if: >-
+      !inputs.windows_exact_package && !inputs.windows_view_feel && !inputs.macos_interactive
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/atrium-rust
+          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('engine/rust-toolchain.toml') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/atrium-ci
+          key: ci-node-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci/install-node.sh', 'scripts/ci/package-lock.json') }}
+      - name: Set up pinned Rust, Node and WebKitGTK/Xvfb packages
+        run: sh scripts/ci/setup-linux-hosted.sh webkitgtk
+      - name: WebKitGTK smoke and UI probes (Xvfb)
+        timeout-minutes: 20
+        env:
+          WAFFLE_CI_SRC: ${{ github.workspace }}
+          WAFFLE_CI_WORK: ${{ runner.temp }}/work-webkitgtk
+          WAFFLE_CI_INPLACE: '1'
+        run: sh scripts/ci/linux-steps.sh webkitgtk
+      - name: Build and inspect Debian package
+        id: deb
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        env:
+          WAFFLE_CI_SRC: ${{ github.workspace }}
+          WAFFLE_CI_WORK: ${{ runner.temp }}/work-deb
+          WAFFLE_CI_OUT: ${{ runner.temp }}/deb-out
+          WAFFLE_CI_INPLACE: '1'
+        run: |
+          mkdir -p "$WAFFLE_CI_OUT"
+          sh scripts/ci/linux-steps.sh deb
+      - name: Install and smoke-test Debian package (dpkg -i)
+        if: ${{ !cancelled() && steps.deb.outcome == 'success' }}
+        timeout-minutes: 10
+        run: |
+          set -eu
+          work=$(mktemp -d /tmp/waffle-deb-work.XXXXXX)
+          trap 'sudo rm -rf "$work"' EXIT
+          chmod 755 "$work"
+          sudo env \
+            WAFFLE_CI_SRC="$GITHUB_WORKSPACE" \
+            WAFFLE_CI_WORK="$work" \
+            WAFFLE_CI_OUT="$RUNNER_TEMP/deb-out" \
+            CI="${CI:-}" \
+            GITHUB_ACTIONS="${GITHUB_ACTIONS:-}" \
+            sh scripts/ci/linux-steps.sh deb-install
+
+  linux-browser-suites:
+    name: Linux browser suites (x64)
+    if: >-
+      !inputs.windows_exact_package && !inputs.windows_view_feel && !inputs.macos_interactive
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/atrium-rust
+          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('engine/rust-toolchain.toml') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/atrium-ci
+          key: ci-node-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci/install-node.sh', 'scripts/ci/package-lock.json') }}
+      - name: Set up pinned Rust, Node, Playwright deps and Chrome wrapper
+        run: sh scripts/ci/setup-linux-hosted.sh browser
+      - name: Chromium reachability, click-through and standalone browser suites
+        timeout-minutes: 40
+        env:
+          WAFFLE_CI_SRC: ${{ github.workspace }}
+          WAFFLE_CI_WORK: ${{ runner.temp }}/work-browser-suites
+          WAFFLE_CI_INPLACE: '1'
+          WAFFLE_SKIP_PERF: '1'
+          WAFFLE_SKIP_GPU: '1'
+        run: sh scripts/ci/linux-steps.sh browser-suites
+
+  linux-browser-integration:
+    name: Linux browser integration (x64)
+    if: >-
+      !inputs.windows_exact_package && !inputs.windows_view_feel && !inputs.macos_interactive
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/atrium-rust
+          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('engine/rust-toolchain.toml') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/atrium-ci
+          key: ci-node-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci/install-node.sh', 'scripts/ci/package-lock.json') }}
+      - name: Set up pinned Rust, Node, Playwright deps and Chrome wrapper
+        run: sh scripts/ci/setup-linux-hosted.sh browser
+      - name: Chromium integration and palette action suites
+        timeout-minutes: 40
+        env:
+          WAFFLE_CI_SRC: ${{ github.workspace }}
+          WAFFLE_CI_WORK: ${{ runner.temp }}/work-browser-int
+          WAFFLE_CI_INPLACE: '1'
+          WAFFLE_SKIP_PERF: '1'
+        run: sh scripts/ci/linux-steps.sh browser-integration
+
+  macos-core:
+    name: macOS core & packaging (arm64)
+    if: >-
+      !inputs.windows_exact_package && !inputs.windows_view_feel && !inputs.macos_interactive
+    runs-on: macos-15
     timeout-minutes: 75
     defaults:
       run:
         shell: zsh {0}
     steps:
-      - name: Clean workspace
-        run: find "$GITHUB_WORKSPACE" -mindepth 1 -delete
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 0   # the static step compares the check baselines with origin/main
+          fetch-depth: 0   # the static step compares check baselines with origin/main
+      - name: Ensure origin/main ref exists for baseline checks
+        run: git rev-parse --verify origin/main >/dev/null 2>&1 || git fetch --no-tags origin main:refs/remotes/origin/main
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/atrium-rust
+          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('engine/rust-toolchain.toml', 'scripts/ci/install-rust.sh') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/atrium-ci/node-*
+          key: ci-node-bin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci/install-node.sh') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/atrium-ci/ci-node-*
+          key: ci-npm-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci/package-lock.json') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/atrium-ci/dotnet-*
+          key: ci-dotnet-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci/install-dotnet.sh') }}
       - name: Install the pinned Rust toolchain for application assets
-        run: scripts/ci/install-rust.sh
+        run: CARGO_HOME="$HOME/.cache/atrium-rust/cargo" RUSTUP_HOME="$HOME/.cache/atrium-rust/rustup" scripts/ci/install-rust.sh
       # Every step below runs even when an earlier one failed, so one run reports everything.
       - name: JS suites under JavaScriptCore (known failures in tests/known-failures.txt)
         timeout-minutes: 30
         run: scripts/ci-local.sh jsc
-      - name: End-to-end fidelity, full tier (pinned Altium and KiCad corpora, known failures in tests/e2e/known-failures.json)
-        if: ${{ !cancelled() }}
-        timeout-minutes: 20
-        run: scripts/ci-local.sh e2e
       - name: MCP, headless parity, ECO end to end
         if: ${{ !cancelled() }}
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: scripts/ci-local.sh mcp
-      - name: Static checks (tokens, reachability, shortcuts, startup budget, bundles)
+      - name: Static checks (tokens, ratchets, reachability, shortcuts, startup budget, bundles)
         if: ${{ !cancelled() }}
         timeout-minutes: 10
         run: scripts/ci-local.sh static
@@ -93,99 +312,60 @@ jobs:
         if: ${{ !cancelled() }}
         timeout-minutes: 15
         run: scripts/ci-local.sh windows
-      - name: macOS harness (real Desktop class in WKWebView)
-        if: ${{ !cancelled() }}
-        timeout-minutes: 10
-        run: scripts/ci-local.sh harness
+
+  macos-e2e-click:
+    name: macOS e2e & click-through (arm64)
+    if: >-
+      !inputs.windows_exact_package && !inputs.windows_view_feel && !inputs.macos_interactive
+    runs-on: macos-15
+    timeout-minutes: 65
+    defaults:
+      run:
+        shell: zsh {0}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/atrium-rust
+          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('engine/rust-toolchain.toml', 'scripts/ci/install-rust.sh') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/atrium-ci/node-*
+          key: ci-node-bin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci/install-node.sh') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/waffle/altium-fidelity
+          key: fidelity-e2e-${{ hashFiles('tests/altium-fidelity/fixtures.json', 'tests/e2e/corpus.json') }}
+          restore-keys: |
+            fidelity-altium-${{ hashFiles('tests/altium-fidelity/fixtures.json') }}
+      - name: Install the pinned Rust toolchain for application assets
+        run: CARGO_HOME="$HOME/.cache/atrium-rust/cargo" RUSTUP_HOME="$HOME/.cache/atrium-rust/rustup" scripts/ci/install-rust.sh
+      - name: End-to-end fidelity, full tier (pinned Altium and KiCad corpora, known failures in tests/e2e/known-failures.json)
+        timeout-minutes: 25
+        run: scripts/ci-local.sh e2e
       - name: Click-through, pcb and schematic (headless Chrome)
         if: ${{ !cancelled() }}
         timeout-minutes: 30
         run: scripts/ci-local.sh click
-      - name: Canvas frame budgets
-        if: ${{ !cancelled() }}
-        timeout-minutes: 10
-        run: scripts/ci-local.sh perf
-      - name: GPU renderer pixel test (Chrome and WKWebView) and click-through with the GPU
-        if: ${{ !cancelled() }}
-        timeout-minutes: 30
-        run: scripts/ci-local.sh gpu
-      - name: Clean workspace
-        if: always()
-        run: find "$GITHUB_WORKSPACE" -mindepth 1 -delete
 
-  linux:
-    name: Linux (arm64, containers)
+  windows-build:
+    name: Windows build & host tests (x64)
     if: >-
-      !inputs.windows_exact_package &&
-      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: [self-hosted, Linux, ARM64, atrium]
-    timeout-minutes: 75
-    steps:
-      - name: Clean workspace
-        run: find "$GITHUB_WORKSPACE" -mindepth 1 -delete
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Build CI images (cached by the content of scripts/ci)
-        timeout-minutes: 20
-        run: scripts/ci-linux.sh images
-      - name: Rust/WebAssembly kernels (cargo test, reproducible build, pinned rust image)
-        if: ${{ !cancelled() }}
-        timeout-minutes: 15
-        run: scripts/ci-linux.sh rust
-      - name: Node suites (known failures in tests/known-failures.txt)
-        if: ${{ !cancelled() }}
-        timeout-minutes: 20
-        run: scripts/ci-linux.sh node
-      - name: MCP tests (JavaScriptCore-GTK and Node)
-        if: ${{ !cancelled() }}
-        timeout-minutes: 10
-        run: scripts/ci-linux.sh mcp
-      - name: Static checks
-        if: ${{ !cancelled() }}
-        timeout-minutes: 5
-        run: scripts/ci-linux.sh static
-      - name: Linux host (Python syntax, imports, native tests)
-        if: ${{ !cancelled() }}
-        timeout-minutes: 10
-        run: scripts/ci-linux.sh native
-      - name: WebKitGTK smoke and UI probes (Xvfb)
-        if: ${{ !cancelled() }}
-        timeout-minutes: 20
-        run: scripts/ci-linux.sh webkitgtk
-      - name: Debian package (build, inspect, dpkg -i)
-        if: ${{ !cancelled() }}
-        timeout-minutes: 10
-        run: scripts/ci-linux.sh deb
-      - name: Chromium (reachability, click-through, performance, integration and Git history)
-        if: ${{ !cancelled() }}
-        timeout-minutes: 30
-        run: scripts/ci-linux.sh browser
-      - name: Clean workspace
-        if: always()
-        run: find "$GITHUB_WORKSPACE" -mindepth 1 -delete
-
-  windows:
-    name: Windows (x64)
-    # Off until a Windows runner is registered: set the repository variable WINDOWS_RUNNER=true.
-    if: >-
-      !inputs.windows_exact_package && vars.WINDOWS_RUNNER == 'true' &&
-      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
-    runs-on: [self-hosted, Windows, X64, atrium]
-    timeout-minutes: 60
+      !inputs.windows_exact_package && !inputs.windows_view_feel && !inputs.macos_interactive
+    runs-on: windows-latest
+    timeout-minutes: 55
     defaults:
       run:
         shell: pwsh
     steps:
-      - name: Clean workspace
-        run: Get-ChildItem -Force $env:GITHUB_WORKSPACE | Remove-Item -Recurse -Force
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 8.0.x
-      # The runner has no Python or Rust of its own (scripts/ci/windows-tools.ps1).
       - name: Install isolated Python and the pinned Rust toolchain for application assets
         run: ./scripts/ci/windows-tools.ps1
       # WINDOWS-HOST: native/windows (WebView2 host on .NET Framework 4.8); see native/windows/README.md.
@@ -201,7 +381,7 @@ jobs:
         env:
           DOTNET_CLI_TELEMETRY_OPTOUT: '1'
           DOTNET_NOLOGO: '1'
-        run: python -B native/tests/host-conformance/run.py --only windows --require windows
+        run: '& $env:WAFFLE_PYTHON -B native/tests/host-conformance/run.py --only windows --require windows'
       - name: Build and package the Windows host
         id: package
         if: ${{ !cancelled() }}
@@ -209,29 +389,90 @@ jobs:
         env:
           DOTNET_CLI_TELEMETRY_OPTOUT: '1'
           DOTNET_NOLOGO: '1'
-        run: dotnet build native/windows/Waffle.Windows.csproj -c Release -t:WafflePackage "-p:WaffleDist=$PWD/dist"
+        run: dotnet build native/windows/Waffle.Windows.csproj -c Release -t:WafflePackage "-p:WaffleDist=$PWD/dist" "-p:WafflePython=$env:WAFFLE_PYTHON"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         with:
           name: waffle-windows-ci
           path: dist/Waffle-*-windows.zip
           if-no-files-found: error
           retention-days: 7
-      # The MCP server's sandboxed extension host on Windows, with the runner's own Node 24 (as in
-      # windows-view-feel.ps1) and the packaged folder host. The rest of the MCP suites run on macOS and Linux.
       - name: MCP extension host (list_extensions, run_extension_command)
         if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         timeout-minutes: 10
         run: |
-          $node = Join-Path (Split-Path -Parent (Split-Path -Parent $env:RUNNER_TEMP)) 'externals/node24/bin'
-          if (-not (Test-Path -LiteralPath (Join-Path $node 'node.exe'))) { throw 'The runner Node 24 executable was not found.' }
-          $env:PATH = "$node;$env:PATH"
+          if (-not (Get-Command node -ErrorAction SilentlyContinue)) {
+            throw 'No Node executable was found on PATH for the MCP extension host test.'
+          }
+          node --version
           $env:WAFFLE_FOLDER_MCP_HOST = Join-Path $PWD 'dist/Waffle-windows/Waffle.exe'
-          python -B tests/automation/mcp-extensions-widgets.py ExtensionsAndWidgetsTests.test_builtin_extensions_calculators_and_spice
+          & $env:WAFFLE_PYTHON -B tests/automation/mcp-extensions-widgets.py ExtensionsAndWidgetsTests.test_builtin_extensions_calculators_and_spice
           if ($LASTEXITCODE -ne 0) { throw "The MCP extension host test exited with $LASTEXITCODE" }
+
+  macos-interactive:
+    name: macOS interactive, GPU & perf (self-hosted arm64)
+    # Needs a logged-in GUI session and Apple Silicon hardware GPU. Enable automatically with
+    # repository variable MACOS_RUNNER=true, or run explicitly via workflow_dispatch (macos_interactive).
+    if: >-
+      ((github.event_name == 'workflow_dispatch' && inputs.macos_interactive) ||
+       (!inputs.windows_exact_package && !inputs.windows_view_feel && vars.MACOS_RUNNER == 'true')) &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: [self-hosted, macOS, ARM64, atrium]
+    timeout-minutes: 70
+    defaults:
+      run:
+        shell: zsh {0}
+    steps:
+      - name: Clean workspace
+        run: find "$GITHUB_WORKSPACE" -mindepth 1 -delete
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the pinned Rust toolchain for application assets
+        run: CARGO_HOME="$HOME/.cache/atrium-rust/cargo" RUSTUP_HOME="$HOME/.cache/atrium-rust/rustup" scripts/ci/install-rust.sh
+      - name: macOS harness (real Desktop class in WKWebView)
+        timeout-minutes: 15
+        run: scripts/ci-local.sh harness
+      - name: Canvas frame budgets
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        run: scripts/ci-local.sh perf
+      - name: GPU renderer pixel test (Chrome and WKWebView) and click-through with the GPU
+        if: ${{ !cancelled() }}
+        timeout-minutes: 30
+        run: scripts/ci-local.sh gpu
+      - name: Clean workspace
+        if: always()
+        run: find "$GITHUB_WORKSPACE" -mindepth 1 -delete
+
+  windows-view-feel:
+    name: Windows interactive WebView2 timing (self-hosted x64)
+    # Manual dispatch on the unlocked Windows test desktop.
+    if: github.event_name == 'workflow_dispatch' && inputs.windows_view_feel
+    runs-on: [self-hosted, Windows, X64, atrium]
+    timeout-minutes: 50
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Clean workspace
+        run: Get-ChildItem -Force $env:GITHUB_WORKSPACE | Remove-Item -Recurse -Force
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 8.0.x
+      - name: Install isolated Python and the pinned Rust toolchain for application assets
+        run: ./scripts/ci/windows-tools.ps1
+      - name: Build and package the Windows host
+        timeout-minutes: 15
+        env:
+          DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+          DOTNET_NOLOGO: '1'
+        run: dotnet build native/windows/Waffle.Windows.csproj -c Release -t:WafflePackage "-p:WaffleDist=$PWD/dist" "-p:WafflePython=$env:WAFFLE_PYTHON"
       - name: Measure packaged WebView2 pan and zoom
         id: windows_pcb_timing
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.windows_view_feel }}
         timeout-minutes: 25
         run: |
           $version = (Get-Content -Raw app/VERSION).Trim()
@@ -272,7 +513,7 @@ jobs:
         run: Get-ChildItem -Force $env:GITHUB_WORKSPACE | Remove-Item -Recurse -Force
 
   windows-exact-package:
-    name: Exact Windows Preview asset (native WebView2)
+    name: Exact Windows Preview asset (self-hosted native WebView2)
     if: github.event_name == 'workflow_dispatch' && inputs.windows_exact_package
     runs-on: [self-hosted, Windows, X64, atrium]
     timeout-minutes: 20
