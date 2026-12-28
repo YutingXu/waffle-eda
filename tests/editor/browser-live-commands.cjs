@@ -373,7 +373,8 @@ module.exports = async function liveCommands(browser) {
   });
   // [what is asked, what it shows]. (The first move of a page begins before the code of the history is here, which is held
   // back: what is put back then is still the open project, its board and its parts, which the last two were given before.)
-  const HISTORY_LATER = () => { let store; Object.defineProperty(globalThis, "WaffleUndoStore", {configurable:true, get:() => globalThis.historyHere ? store : undefined, set(v) { store = v; }}); };
+  // (Not configurable: the loader lets go of the global of a script that did not define it.)
+  const HISTORY_LATER = () => { let store; Object.defineProperty(globalThis, "WaffleUndoStore", {get:() => globalThis.historyHere ? store : undefined, set(v) { store = v; }}); };
   const heldBefore = async () => assert.equal(await inPage(() => typeof WaffleNavHost.drag().before.project), "string", "control: the move began before the history was here");
   const diff = () => globalThis.WaffleGerberDiff?.current()?.state().beforeEntries.length, SHOWN = {
     "gerber-viewer":[() => WaffleNavHost.executeKey("gerber-viewer"), () => globalThis.WaffleGerberViewer?.current()?.layers().length],
