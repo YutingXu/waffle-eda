@@ -1017,6 +1017,17 @@ async function insertClearOfMinimap(page) {
     await show(false);
     const closed = await state();
     check(every(closed.insert) && closed.right === 12 && closed.bottom === 12, kind+" with the minimap closed, Insert is back in its corner", closed);
+    const face = await page.evaluate(() => ["#editor-panes > .palette-insert-launch", "#tools"].map(s => {
+      const css = getComputedStyle(document.querySelector(s)); return [css.backgroundColor, css.borderTopColor, css.boxShadow].join();
+    }));
+    check(face[0] === face[1], kind+" Insert has the canvas tool bar's solid face", face);
+    if (kind !== "pcb") continue;
+    const inView = async on => {
+      await page.evaluate(on => WaffleNavHost.act(on ? "view-3d" : "view-2d"), on);
+      await page.waitForFunction(on => !!document.querySelector("#editor-panes .ui-viewport-layer:not([hidden])") === on, on);
+      return page.locator("#editor-panes > .palette-insert-launch").isVisible();
+    };
+    check(await inView(true) === false && await inView(false), "Insert leaves the 3D view and returns with the board");
   }
   // Full motion: the move is a translate transition over --motion-base on --ease-standard.
   await page.emulateMedia({reducedMotion:"no-preference"});

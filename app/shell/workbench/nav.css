@@ -73,7 +73,12 @@
    The rest is the library button's own transition. */
 .palette-insert-launch {transition:translate calc(var(--motion-base) * var(--motion-move)) var(--ease-standard),
   background-color var(--motion-instant) linear,color var(--motion-instant) linear,border-color var(--motion-instant) linear}
-.palette-insert-launch[hidden] {display:none}
+/* It floats over the drawing, so it has the canvas tool bar's solid face. The 3D view takes no insertions. */
+.palette-insert-launch {--ui-button-border:var(--bar-line);--ui-button-fill:var(--bar-bg);--ui-button-ink:var(--tool-ink);
+  --ui-button-hover:linear-gradient(var(--hover) 0 0),var(--bar-bg);--ui-button-active:linear-gradient(var(--pressed) 0 0),var(--bar-bg)}
+.palette-insert-launch[hidden],
+.editor-panes:not(.is-split):has(> .split-pane > .ui-viewport-layer:not([hidden])) > .palette-insert-launch,
+.editor-panes:has(> .split-pane.is-active > .ui-viewport-layer:not([hidden])) > .palette-insert-launch {display:none}
 /* A library editor's launcher (library-panel-ui.js) follows its canvas in the editor's flex flow. Its negative start
    margins make it take no room, so it sits on the canvas's bottom-end corner, clear of the editor's footer, and
    goes with the canvas when the canvas is hidden (the Footprint Editor's 3D view). */
