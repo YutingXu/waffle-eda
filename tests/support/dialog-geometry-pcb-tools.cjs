@@ -23,6 +23,17 @@ function cases(page) {
     await target.waitFor();
     return target;
   };
+  const fourLayers = async () => {
+    await onBoard();
+    await page.evaluate(async () => {
+      await WaffleLazy.need("WaffleStackupUI");
+      const h = WaffleNavHost, S = WaffleStackup, list = S.preset("4").layers.map(layer => ({...layer})), copper = list.filter(S.isCopper);
+      if (S.copperLayers(h.doc(), h.defs()).length >= 4) return;
+      copper[0].source = "Top"; copper.at(-1).source = "Bottom";
+      h.edit(() => { S.apply(h.doc(), h.defs(), S.plan(h.doc(), h.defs(), list, {project:h.project(), drillPairs:[]})); }, "Prepare a four-layer board",
+        [{doc:h.doc(), items:[], fields:true}]);
+    });
+  };
   // How far each label's text (its font's ascent to descent) reaches outside the box that clips it.
   const clippedText = (target, selector) => target.locator(selector).evaluateAll(nodes => nodes.map(node => {
     const box = node.getBoundingClientRect(), range = node.ownerDocument.createRange();
@@ -238,6 +249,25 @@ function cases(page) {
         });
         assert.equal(lines.length, 2);
         for (const {label, ratio} of lines) assert.ok(ratio >= 4.5, `${label} reads at ${ratio.toFixed(2)}:1`);
+      },
+    },
+    {
+      // Four copper layers and new drill pairs: the longest rows of the pair table.
+      name:"HDI via setup on a four-layer board",
+      async open() {
+        await fourLayers();
+        const target = await open("hdi-setup", "HDI via setup · Sensor board");
+        await target.getByRole("combobox", {name:"Construction", exact:true}).selectOption({label:"1+N+1"});
+        assert.ok(await target.locator("tbody .hdi-hint", {hasText:/^(New|Will be defined)$/}).count() > 1, "The build-up adds drill pairs");
+      },
+    },
+    {
+      // The first standard template misses the default ring and aspect limits: more than one message.
+      name:"Via templates with several messages",
+      async open() {
+        await fourLayers();
+        const target = await open("viaTemplates", "Via templates · Sensor board");
+        assert.ok(await target.locator(".ui-notice li").count() > 1, "The template has more than one message");
       },
     },
   ];
