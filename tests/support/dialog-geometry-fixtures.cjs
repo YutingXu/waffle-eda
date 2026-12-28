@@ -105,20 +105,29 @@ function cases(page) {
   };
   // The demo board with a sheet repeated as two channels, its parts and channel rooms synced to the board (Update
   // board from channels): the state the board-level channel designators and Copy room formats need.
-  const repeatedChannels = async () => {
-    await page.evaluate(async () => {
+  const repeatedChannels = async (count = 2) => {
+    await page.evaluate(async count => {
       await WaffleLazy.need(["WaffleSchObjects", "WaffleMultichannelUI", "WaffleRooms"]);
       const host = WaffleNavHost, project = structuredClone(globalThis.geometryDemoProject);
       const sheet = project.documents.find(doc => doc.kind === "schematic"), part = sheet.items.find(item => item.kind === "part");
       const channel = Waffle.sheet("schematic", "Channel");
       channel.items.push({...structuredClone(part), id:Waffle.id(), ref:"R101", link:Waffle.id(), x:0, y:0});
-      sheet.items.push({...WaffleSchObjects.make("sheetsymbol", [200, 0], {name:"Repeat(CH,1,2)", sheet:channel.id}), id:Waffle.id()});
+      sheet.items.push({...WaffleSchObjects.make("sheetsymbol", [200, 0], {name:`Repeat(CH,1,${count})`, sheet:channel.id}), id:Waffle.id()});
       project.documents.push(channel);
       await host.replaceProject(project, {force:true, dirty:false});
       await host.selectDocument(project.documents.find(doc => doc.kind === "pcb").id);
       host.act("mc-sync");
-    });
-    await page.waitForFunction(() => (WaffleNavHost.doc().rooms || []).length >= 2);
+    }, count);
+    await page.waitForFunction(count => (WaffleNavHost.doc().rooms || []).length >= count, count);
+  };
+  // What a button said is in the window, whole, with nothing over it.
+  const assertRead = async (notice, name) => {
+    await notice.waitFor();
+    assert.deepEqual(await notice.evaluate(node => {
+      const box = node.getBoundingClientRect(), x = box.left + box.width / 2;
+      return {cut:[node, ...node.querySelectorAll("*")].some(n => n.scrollWidth > n.clientWidth + 1 && n.clientWidth),
+        seen:[box.top + 2, box.bottom - 2].every(y => node.contains(document.elementFromPoint(x, y)))};
+    }), {cut:false, seen:true}, `${name}: its answer cannot be read`);
   };
   // The dialogs that share a constructor with a surface now on the builder keep their own fixture.
   const siblings = [
@@ -168,19 +177,17 @@ function cases(page) {
       finish:demo,
     },
     {
-      // Four buttons leave the footer no room, so the answer to one stands whole in the window.
+      // Four buttons leave the footer no room, so the answer to one stands whole in the window, however many channels
+      // there are and wherever the window is scrolled.
       name:"Multichannel answers its buttons",
       async open() {
-        await repeatedChannels();
+        await repeatedChannels(32);
         await runLoaded("multichannel");
         const target = dialog("Multichannel");
         for (const name of ["Update board from channels", "Apply naming"]) {
+          await target.evaluate((node, end) => { node.scrollTop = end ? node.scrollHeight : 0; }, name === "Apply naming");
           await target.getByRole("button", {name, exact:true}).click();
-          const cut = await target.getByRole("status").evaluateAll(nodes => {
-            const said = nodes.find(node => node.textContent.trim());
-            return said ? [said, ...said.querySelectorAll("*")].some(node => node.scrollWidth > node.clientWidth + 1 && node.clientWidth) : "no answer";
-          });
-          assert.equal(cut, false, `${name}: its answer is cut`);
+          await assertRead(target.locator(".ui-notice"), name);
         }
       },
       finish:demo,

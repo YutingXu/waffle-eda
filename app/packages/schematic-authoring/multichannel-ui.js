@@ -35,8 +35,8 @@ globalThis.WaffleMultichannelUI = (() => {
     } catch (e) {HOST.info(e.message);}
   }
   // A plain dialog: Channel naming (its Template and Number width when they apply) with the scope note as its help,
-  // the naming preview, the channels as a table under a quiet Channels head, and what the last button did: up to four
-  // buttons leave the footer no room for it.
+  // the naming preview, what the last button did (up to four buttons leave the footer no room for it), and the channels
+  // as a table under a quiet Channels head.
   async function openManager() {
     const h = HOST, p = h.project();
     let isCurrent = WaffleProjectSession.capture(h, {document:true, object:false});
@@ -53,7 +53,7 @@ globalThis.WaffleMultichannelUI = (() => {
     form.append(namingRow, tRow, dRow);
     const channelsBody = el("div"), answer = el("div");
     answer.hidden = true; answer.setAttribute("role", "status");
-    function notify(o) {answer.replaceChildren(K.notice(o)); answer.hidden = false;}
+    function notify(o) {answer.replaceChildren(K.notice(o)); answer.hidden = false; answer.scrollIntoView({block:"nearest"});}
     function current() {return {...h.project(), multichannel:{naming:state.naming, template:state.template, digits:state.digits}};}
     function paint() {
       let list = [], insts = [];
@@ -125,7 +125,7 @@ globalThis.WaffleMultichannelUI = (() => {
     if (board && R().list(board).length) actions.unshift({label:"Copy room formats…", role:"utility", run:() => {
       queueMicrotask(async () => {if (!isCurrent()) return; await h.selectDocument(board.id); h.act("room-replicate");});
     }});
-    const d = WaffleShell.dialog({title:"Multichannel", labelWidth:120, body:[form, preview, roomsNote, K.section("Channels", {quiet:true}, channelsBody), answer], actions});
+    const d = WaffleShell.dialog({title:"Multichannel", labelWidth:120, body:[form, preview, roomsNote, answer, K.section("Channels", {quiet:true}, channelsBody)], actions});
     paint();
     return d;
   }
