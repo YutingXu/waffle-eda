@@ -100,7 +100,7 @@ details[open] > [data-hover=raised]:not([aria-expanded=false]) {background:var(-
 @media (hover:hover) and (pointer:fine) {
   .ui-layer-action:is([aria-expanded=false]:hover:not(:disabled),:not([aria-expanded],.copper[aria-pressed=true]):hover) {background:var(--hover);color:var(--ink-bright)}
 }
-.ui-layer-action:not(.copper,[aria-expanded])[aria-current=true] {box-shadow:inset 0 calc(-1 * var(--s-2)) 0 var(--accent);color:var(--ink-bright)}
+.ui-layer-action:not(.copper,[aria-expanded])[aria-current]:where(:not([aria-current=false])) {box-shadow:inset 0 calc(-1 * var(--s-2)) 0 var(--accent);color:var(--ink-bright)}
 
 /* ---- Chip: a compact toggle or token (filters, scopes, picked values) ---------------------------
    22 px, the control radius, a hairline when off and a raised neutral fill when on. Never a pill and
@@ -522,13 +522,13 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 :is(.ui-row-detail,.ui-row-subtitle) {color:var(--muted);font-size:var(--fs-11)}
 :is(.ui-row) > :is(.ui-row-meta) {grid-column:3;color:var(--muted);font-size:var(--fs-11);font-variant-numeric:tabular-nums;white-space:nowrap}
 :is(.ui-row) > :is(.ui-row-actions) {grid-column:4;display:flex;gap:var(--s-2);--ui-control-height:var(--ctl-h-sm)}
-:where(:root:not([data-pointer=touch])) :is(.ui-row):not(:hover,:focus-within,[aria-selected=true],[aria-current=true],[aria-checked=true]) > :is(.ui-row-actions[data-reveal]) {visibility:hidden}
+:where(:root:not([data-pointer=touch])) :is(.ui-row):not(:hover,:focus-within,[aria-selected=true],[aria-current]:where(:not([aria-current=false])),[aria-checked=true]) > :is(.ui-row-actions[data-reveal]) {visibility:hidden}
 /* A table row is no tab stop, so Tab must reach the actions that its focus shows. */
-:where(:root:not([data-pointer=touch])) :is(.ui-table) tr:not(:hover,:focus-within,[aria-selected=true],[aria-current=true]) > td > :is(.ui-row-actions[data-reveal]) {opacity:0}
+:where(:root:not([data-pointer=touch])) :is(.ui-table) tr:not(:hover,:focus-within,[aria-selected=true],[aria-current]:where(:not([aria-current=false]))) > td > :is(.ui-row-actions[data-reveal]) {opacity:0}
 /* A pressable row runs a command: its title takes the accent text ink (an info row stays in ink). */
-:is(.ui-row)[data-press]:not([aria-selected=true],[aria-current=true],[aria-pressed=true]) > .ui-row-text > .ui-row-title {color:var(--accent-text)}
+:is(.ui-row)[data-press]:not([aria-selected=true],[aria-current]:where(:not([aria-current=false])),[aria-pressed=true]) > .ui-row-text > .ui-row-title {color:var(--accent-text)}
 :where(:root:not([data-pointer=touch])) :is(.ui-row):not(:where(.ui-list:is([data-layout=flush],[data-layout=stacked]) .ui-row)):is(button,a,[role=option],[role=treeitem],[tabindex]):hover:not(:disabled,[aria-disabled=true]),
-.ui-project-row:not([aria-current=true]):hover,.ui-project-more:hover,
+.ui-project-row:not([aria-current]:where(:not([aria-current=false]))):hover,.ui-project-more:hover,
 :where(.ui-list[data-select-on-focus]:not(:focus)) .ui-row[aria-selected=true]:hover,
 :where(.ui-list[data-layout=flush]) .ui-row[role=option]:hover:not([aria-selected=true]) {background:var(--ui-row-hover,var(--hover))}
 :where(.ui-list[data-layout=stacked]) .ui-row[role=option]:hover:not([aria-selected=true]) {background:var(--ui-row-hover,transparent)}
@@ -542,9 +542,9 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 .ui-project-row::-webkit-details-marker {display:none}
 .ui-project-row > .tree-label {grid-column:3;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ui-project-row > .tree-icon {grid-column:2;width:var(--s-16);height:var(--s-16);color:var(--icon-sch)}
-:is(.ui-row,.ui-project-row):where(:not(.ui-list[data-select-on-focus]:not(:focus) .ui-row)):is([aria-selected=true],[aria-current=true],[aria-pressed=true],[aria-checked=true]) {background:var(--ui-row-selected-fill,var(--selection));color:var(--ui-row-selected-ink,var(--selection-ink))}
-:is(.ui-row):where(:not(.ui-list[data-select-on-focus]:not(:focus) .ui-row)):is([aria-selected=true],[aria-current=true],[aria-pressed=true],[aria-checked=true]) :is(.ui-row-detail,.ui-row-subtitle,.ui-row-meta,.ui-row-icon) {color:var(--ui-row-selected-meta,inherit)}
-:is(.ui-row):where(:not(.ui-list[data-select-on-focus]:not(:focus) .ui-row)):is([aria-selected=true],[aria-current=true],[aria-pressed=true],[aria-checked=true]) :is(.ui-badge:where(:not([data-outline])),.ui-count:not([data-strong])) {background:transparent;outline:1px solid color-mix(in srgb,var(--selection-ink) 45%,transparent);outline-offset:-1px;color:var(--selection-ink)}
+:is(.ui-row,.ui-project-row):where(:not(.ui-list[data-select-on-focus]:not(:focus) .ui-row)):is([aria-selected=true],[aria-current]:where(:not([aria-current=false])),[aria-pressed=true],[aria-checked=true]) {background:var(--ui-row-selected-fill,var(--selection));color:var(--ui-row-selected-ink,var(--selection-ink))}
+:is(.ui-row):where(:not(.ui-list[data-select-on-focus]:not(:focus) .ui-row)):is([aria-selected=true],[aria-current]:where(:not([aria-current=false])),[aria-pressed=true],[aria-checked=true]) :is(.ui-row-detail,.ui-row-subtitle,.ui-row-meta,.ui-row-icon) {color:var(--ui-row-selected-meta,inherit)}
+:is(.ui-row):where(:not(.ui-list[data-select-on-focus]:not(:focus) .ui-row)):is([aria-selected=true],[aria-current]:where(:not([aria-current=false])),[aria-pressed=true],[aria-checked=true]) :is(.ui-badge:where(:not([data-outline])),.ui-count:not([data-strong])) {background:transparent;outline:1px solid color-mix(in srgb,var(--selection-ink) 45%,transparent);outline-offset:-1px;color:var(--selection-ink)}
 :is(.ui-row):is(:disabled,[aria-disabled=true]) {color:var(--ui-row-disabled-ink,var(--muted))}
 /* A row's name edited in place (K.nameRow): the field takes the title's place, its text on the title's x and baseline,
    and fills the row's height without changing it. It reaches back over the title's inset and ends with the title's
@@ -566,7 +566,7 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 :is(.ui-row)[data-state=broken] :is(.ui-row-title) {color:var(--error);text-decoration:line-through var(--error)}
 :is(.ui-row)[data-state=pending] {color:var(--muted)}
 :is(.ui-row):not(:where(.ui-list[data-layout=stacked] .ui-row)):focus-visible {outline:var(--focus-w) solid var(--focus);outline-offset:calc(-1 * var(--focus-w))}
-:is(.ui-row):not(:where(.ui-list[data-layout=stacked] .ui-row)):is([aria-selected=true],[aria-current=true],[aria-checked=true]):focus-visible {outline-color:var(--selection-ink)}
+:is(.ui-row):not(:where(.ui-list[data-layout=stacked] .ui-row)):is([aria-selected=true],[aria-current]:where(:not([aria-current=false])),[aria-checked=true]):focus-visible {outline-color:var(--selection-ink)}
 /* Tree rows add a disclosure chevron in the leading column; --ui-depth indents by 16 px a level. */
 :is(.ui-tree-row) {grid-template-columns:var(--s-12) auto minmax(0,1fr) auto auto}
 :is(.ui-tree-row) > :is(.ui-disclosure) {grid-column:1}
@@ -1229,8 +1229,8 @@ button.ui-choice[data-size=touch]:focus-visible {outline:2px solid var(--focus);
 :is(.ui-thumb) > :is(.ui-thumb-art) > :where(img,canvas,svg) {display:block;inline-size:100%;block-size:100%;object-fit:contain}
 :is(.ui-thumb) > :is(.ui-thumb-label) {max-inline-size:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-variant-numeric:tabular-nums}
 :where(:root:not([data-pointer=touch])) :is(.ui-thumb):hover {background:var(--hover)}
-:is(.ui-thumb):is([aria-current=true],[aria-selected=true]) {color:var(--ink)}
-:is(.ui-thumb):is([aria-current=true],[aria-selected=true]) > :is(.ui-thumb-art) {outline:var(--focus-w) solid var(--accent);outline-offset:0}
+:is(.ui-thumb):is([aria-current]:where(:not([aria-current=false])),[aria-selected=true]) {color:var(--ink)}
+:is(.ui-thumb):is([aria-current]:where(:not([aria-current=false])),[aria-selected=true]) > :is(.ui-thumb-art) {outline:var(--focus-w) solid var(--accent);outline-offset:0}
 :is(.ui-thumb)[data-state=pending] > :is(.ui-thumb-art) {background:var(--button-face,var(--soft))}
 :is(.ui-thumb)[data-state=failed] > :is(.ui-thumb-art) {outline-color:var(--error)}
 /* A printed page is white paper in every theme, as the PDF it stands for. */
