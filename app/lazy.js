@@ -372,7 +372,7 @@ globalThis.WaffleLazy = (() => {
     WaffleCollision3D: {scripts: ["packages/view3d/collision-3d.js"], deps: ["WaffleSTEP", "WaffleFlexFold", "WaffleSTEPImport"]},
     WaffleMaskOpenings: {scripts: ["kernel/geometry/mask-openings.js"], deps: ["WaffleRules", "WaffleViaStack"]},
     WafflePickAndPlace: {scripts: ["packages/fab-outputs/pick-and-place.js"]},
-    WaffleFabOutputs: {scripts: ["packages/fab-outputs/fab-outputs.js"], css: ["packages/fab-outputs/fab-outputs.css"], deps: ["WaffleBoardShapeSources", "WaffleZip", "WaffleVariants", "WaffleBOM", "WaffleRigidFlex", "WaffleSTEP", "WaffleResolvedGeometry", "WafflePolygonPour", "WafflePickAndPlace"]},
+    WaffleFabOutputs: {scripts: ["packages/fab-outputs/fab-outputs.js", "packages/fab-outputs/fab-outputs-ui.js"], css: ["packages/fab-outputs/fab-outputs.css"], deps: ["WaffleBoardShapeSources", "WaffleZip", "WaffleVariants", "WaffleBOM", "WaffleRigidFlex", "WaffleSTEP", "WaffleResolvedGeometry", "WafflePolygonPour", "WafflePickAndPlace"]},
     WaffleIPC356: {scripts: ["packages/fab-outputs/ipc356.js"], deps: ["WaffleFabOutputs"]},
     WaffleLogo: {scripts: ["packages/editor-tools/logo-creator.js"], deps: ["WaffleVectorize", "WaffleBoardMarks"]},
     WaffleBoardMarks: {scripts: ["packages/editor-tools/board-marks.js"]},

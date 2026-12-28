@@ -9,7 +9,7 @@ globalThis.WaffleLivePourClient = (() => {
   // A DRC request waits behind the rule pass already running on the mirror, which ends at its next step once it is
   // cancelled. A full Manual DRC of the largest boards takes seconds, so only a hung worker
   // reaches these limits. The certificate store is idle work and may take longer.
-  const DRC_TIMEOUT_MS = {online:90000, extra:90000, batch:180000, report:180000, certificates:300000};
+  const DRC_TIMEOUT_MS = {online:90000, extra:90000, batch:180000, report:180000, pours:180000, certificates:300000};
   // A request the board's edit overtook. It is expected, many times a second while editing, and nothing
   // reads where it was made: it carries no stack trace.
   const moved = () => {

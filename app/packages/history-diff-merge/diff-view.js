@@ -339,6 +339,13 @@ globalThis.WaffleDiffView = (() => {
 
   // ------------------------------------------------------------------ session
   const defsOf = p => new Map((p?.library || []).map(d => [d.id, d]));
+  // A page runs DRC delta in the board worker (report operation), never on the editor thread.
+  async function checkBoardInWorker(session, doc, defs, project, active) {
+    if (!G.WaffleLivePourClient) await G.WaffleLazy.need("WaffleLivePourClient");
+    if (!active()) return null;
+    const checked = await G.WaffleLivePourClient.check(doc, defs, project, active, {operation: "report"}, session);
+    return active() ? checked?.result || null : null;
+  }
   async function start(b, a, o = {}) {
     if (!host) throw Error("The editor is not ready.");
     if (!b?.project || !a?.project) throw Error("Both revisions are needed.");
@@ -351,8 +358,11 @@ globalThis.WaffleDiffView = (() => {
     close(true);
     const t0 = now();
     const prefs = store.get(PREF_KEY, {});
-    const model = M().create(b.project, a.project, {from: b.label || "Before", to: a.label || "After", missingSide: !!(b.missing || a.missing), unit: host.units?.()});
-    S = {model, b, a, t0, refresh: o.refresh, mode: MODES.some(m => m[0] === prefs.mode) ? prefs.mode : "side", onion: Number.isFinite(prefs.onion) ? prefs.onion : .5, swipe: .5,
+    const drcSession = {};
+    const sessionActive = b.working || a.working ? G.WaffleProjectSession.capture(host, {revision: true, object: false}) : () => true;
+    const model = M().create(b.project, a.project, {from: b.label || "Before", to: a.label || "After", missingSide: !!(b.missing || a.missing), unit: host.units?.(),
+      checkBoard: (doc, defs, project, active) => checkBoardInWorker(drcSession, doc, defs, project, active)});
+    S = {model, b, a, t0, drcSession, sessionActive, refresh: o.refresh, mode: MODES.some(m => m[0] === prefs.mode) ? prefs.mode : "side", onion: Number.isFinite(prefs.onion) ? prefs.onion : .5, swipe: .5,
       blink: {on: false, auto: motion(), delay: null}, cam: null, doc: null, current: null, list: [], pointer: null, hidden: new Map(),
       filter: {severities: new Set(M().SEVERITIES.filter(x => x !== "cosmetic" || !prefs.hideCosmetic)), statuses: new Set(M().STATUSES), hideCosmetic: false, query: "", kind: "", net: "", layer: "", scope: "all"},
       groupBy: prefs.groupBy === "severity" ? "severity" : "document", expanded: new Set(), sideW: Number.isFinite(prefs.sideW) ? prefs.sideW : 340,
@@ -424,6 +434,7 @@ globalThis.WaffleDiffView = (() => {
     S.powerOff?.();
     stopBlink(S);
     S.token = null;
+    S.drcSession?.worker?.close();
     S.ro?.disconnect?.();
     S.root?.remove();
     document.getElementById("editor-area")?.classList.remove("dv-open");
@@ -1589,7 +1600,7 @@ globalThis.WaffleDiffView = (() => {
     else {
       if (d.failed.length) body.push(K.empty({text: T("diff.view.drc_failed", {boards: d.failed.join(", ")})}));
       if (d.skipped.length) body.push(K.empty({text: T("diff.view.drc_skipped", {boards: d.skipped.join(", ")}), actions: [K.button("Run DRC on both revisions", {size: "sm",
-        run: async () => { S.model.drc = "busy"; paintSummary(); setPop(false, true); await S.model.drcDelta({limit: Infinity}); if (S) { paintSummary(); togglePop("drc"); } }})]}));
+        run: () => { if (S) { setPop(false, true); drcRun(S.token, {limit: Infinity, force: true}); } }})]}));
       // Each group: its count (neutral at 0) and the violations as rows that show the spot.
       const sect = (title, list, toneName) => {
         return K.section(tx(title), {count: K.count(list.length, {tone: list.length ? toneName : null})}, K.list(list.slice(0, 100).map(v => {
@@ -1608,21 +1619,29 @@ globalThis.WaffleDiffView = (() => {
     if (!m.docs.some(d => d.kind === "pcb" && d.side === "both")) return;
     S.drcToken = token; paintSummary();
   }
-  function drcRun(token) {
-    const m = S.model;
-    if (S.drcToken !== token || m.drc) return;
+  function drcRun(token, {limit, force} = {}) {
+    const m = S?.model;
+    if (!m || S.drcToken !== token || !force && m.drc) return;
+    if (!S.sessionActive()) { S.drcSession?.worker?.cancel(); m.drc = null; paintSummary(); return; }
+    const runId = S.drcRun = (S.drcRun || 0) + 1;
+    if (force) S.drcSession?.worker?.cancel();
+    S.drcSession?.worker?.again?.();
+    const active = () => S?.token === token && S.drcRun === runId && S.sessionActive();
+    const clearStale = () => { if (S?.token === token && S.drcRun === runId) { S.drcSession?.worker?.cancel(); m.drc = null; paintSummary(); if (!S.pop.hidden && S.pop.dataset.kind === "drc") setPop(false, true); } };
     m.drc = "busy"; paintSummary();
     const go = async () => {
-      if (S?.token !== token) return;
+      if (!active()) { clearStale(); return; }
       try {
-        if (G.WaffleLazy) await G.WaffleLazy.need(["WaffleRules", "WaffleConnectivity"]);
-        if (S?.token !== token) return;
-        m.drc = await m.drcDelta({active: () => S?.token === token});
-      } catch { m.drc = null; }
-      if (S?.token !== token) return;
+        if (G.WaffleLazy) await G.WaffleLazy.need(["WaffleRules", "WaffleConnectivity", "WaffleLivePourClient"]);
+        if (!active()) { clearStale(); return; }
+        const result = await m.drcDelta({active, ...(limit != null ? {limit} : null)});
+        if (!active()) { clearStale(); return; }
+        m.drc = result;
+      } catch { if (S?.token === token && S.drcRun === runId) m.drc = null; }
+      if (!active()) return;
       paintSummary();
       // The open chip shows the result; a failed run closes it (the chip offers the delta again).
-      if (!S.pop.hidden && S.pop.dataset.kind === "drc") { setPop(false, true); if (m.drc && typeof m.drc === "object") togglePop("drc"); }
+      if (force || !S.pop.hidden && S.pop.dataset.kind === "drc") { setPop(false, true); if (m.drc && typeof m.drc === "object") togglePop("drc"); }
     };
     go();
   }
