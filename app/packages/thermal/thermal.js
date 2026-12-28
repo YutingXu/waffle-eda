@@ -346,7 +346,7 @@ globalThis.WaffleThermal = (() => {
     let list = null;
     try { list = S?.get ? S.get(doc, defs).layers : null; } catch { list = null; }
     if (!list) {
-      const cu = globalThis.WaffleStackup?.copperStack?.(doc, defs) || globalThis.WafflePDN?.copperStack?.(doc, defs) || [{key: "Top", t: .035}, {key: "Bottom", t: .035}];
+      const cu = (!S?.get && globalThis.WafflePDN?.copperStack?.(doc, defs)) || [{key: "Top", t: .035}, {key: "Bottom", t: .035}];
       list = [];
       cu.forEach((l, i) => { if (i) list.push({type: "Dielectric", material: "FR-4", thickness: 1.5 / (cu.length - 1)}); list.push({type: "Signal", key: l.key, thickness: l.t}); });
     }

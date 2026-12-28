@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleImportScrub && typeof require === "function") require("../translator-worker/import-scrub.js");
 globalThis.WaffleAltiumIO = (() => {
   const signature=[0xd0,0xcf,0x11,0xe0,0xa1,0xb1,0x1a,0xe1];
   function streams(bytes, lazyModels = false) {
@@ -176,7 +177,7 @@ globalThis.WaffleAltiumIO = (() => {
       if(ascii!==null&&!/(?:^|\|)(?:HEADER|RECORD)=/im.test(ascii))throw Error("Unrecognised Altium file header.");
       const importer=memberExt.startsWith("sch")?WaffleSCH:WafflePCB;
       const parsed=importer.read(memberName,binary?streams(memberBytes,memberExt==="pcbdoc"||memberExt==="pcblib"):null,ascii,options);
-      globalThis.WaffleImportFormats?.scrub?.(parsed,options.fidelity);
+      WaffleImportScrub.scrub(parsed,options.fidelity);
       if(!binary)for(const doc of parsed.documents)doc.sourceEncoding="ascii";
       if(binary && parsed.documents.length && globalThis.WaffleSourceFile){
         const digest=WaffleSourceFile.sha256(memberBytes);

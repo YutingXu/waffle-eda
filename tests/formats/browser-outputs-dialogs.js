@@ -57,8 +57,9 @@ module.exports = async function outputDialogs(browser) {
       assert.deepEqual((await written()).exports, ["Sensor-interface-Fabrication.zip"]);
       return page.evaluate(async () => {
         const {parseGerber, parseExcellon} = await WaffleLazy.need("WaffleGerberParser");
-        const files = WaffleImportFormats.unzip(window.__fabZip);
-        const read = suffix => WaffleImportFormats.utf8(files.get("Sensor-interface" + suffix));
+        const files = WaffleZip.unzip(window.__fabZip);
+        const dec = new TextDecoder("utf-8");
+        const read = suffix => dec.decode(files.get("Sensor-interface" + suffix)).replace(/^\uFEFF/, "");
         const mask = parseGerber(read(".GBS")).flashes.find(f => f.ap.type === "R");
         return {opening: mask.ap.params, traces: parseGerber(read(".GTL")).drawCount, drills: parseExcellon(read("-Plated.TXT")).hits.length};
       });
@@ -442,7 +443,7 @@ module.exports = async function outputDialogs(browser) {
     // A remembered Gerber choice must not pin inherited pick-and-place settings.
     await openDemo();
     await page.evaluate(async () => {
-      const [R] = await WaffleLazy.need(["WaffleRevisionsUI", "WaffleFabOutputs", "WaffleImportFormats"]);
+      const [R] = await WaffleLazy.need(["WaffleRevisionsUI", "WaffleFabOutputs"]);
       const h = WaffleNavHost;
       window.setAssembly = (assembler, centroidMode) => h.edit(() => {
         WafflePickAndPlace.setProjectSettings(h.project(), {assembler, centroidMode});
@@ -454,7 +455,7 @@ module.exports = async function outputDialogs(browser) {
     });
     const readme = async () => {
       await exportFabZip();
-      return page.evaluate(() => WaffleImportFormats.utf8(WaffleImportFormats.unzip(window.__fabZip).get("Sensor-interface-Fabrication-Readme.txt")));
+      return page.evaluate(() => new TextDecoder("utf-8").decode(WaffleZip.unzip(window.__fabZip).get("Sensor-interface-Fabrication-Readme.txt")).replace(/^\uFEFF/, ""));
     };
     const units = top().getByRole("combobox", {name:"Gerber units"});
     await run("fab");

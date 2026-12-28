@@ -140,7 +140,13 @@ async function run() {
   checkBodyTurn();
   checkAuthoredContour();
   let inflations = 0;
-  globalThis.WaffleImportFormats = {...fmt, stepText(asset) { inflations++; return fmt.stepText(asset); }};
+  const origZip = globalThis.WaffleZip;
+  globalThis.WaffleZip = Object.freeze({
+    ...origZip,
+    stepText(asset) { inflations++; return origZip.stepText(asset); },
+    stepBytes(asset) { inflations++; return origZip.stepBytes(asset); }
+  });
+  try {
   const parsed = WaffleIO.read(name, original), project = projectFor(parsed), doc = parsed.documents[0];
   assert.equal(doc.bodyModelVersion, 1);
   assert.equal(records(doc).length, 23); assert.equal(doc.bodyModels.length, 8);
@@ -379,5 +385,6 @@ async function run() {
   await assert.rejects(() => J.build(project, doc, opts, cancelled), /cancelled/);
   await checkBodyWorker();
   console.log("PASS Altium 3D bodies: binary and ASCII, native reopen, lazy edit/Undo, supplied assets, bottom-side geometry, holes, STEP assembly.");
+  } finally { globalThis.WaffleZip = origZip; }
 }
 require("../support/async-suite.cjs")(run);

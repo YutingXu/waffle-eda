@@ -350,6 +350,11 @@ async function main() {
   for (const file of ["packages/pcb-editing/pcb-text.js", "packages/pcb-editing/pcb-text-rich.js", "kernel/records/note-fields.js", "packages/query/query-fields.js"])
     for (const [host, list] of [["the page", appended], ["the refill worker", WaffleTranslatorWorkerModules["polygon-pour"]]])
       assert.ok(list.includes(file) && list.indexOf(file) < list.indexOf("packages/pcb-pours/polygon-pour.js"), host + " loads " + file + " before the pour engine");
+  // Translator worker closures for IDF/IDX decodeText, KiCad PNG pHYs, and standalone Altium scrubbing.
+  assert.ok(WaffleTranslatorWorkerModules["mcad-idf"].includes("shared/encoding-crypto/zip.js"), "mcad-idf worker closure includes zip.js for decodeText");
+  assert.ok(WaffleTranslatorWorkerModules["mcad-idx"].includes("shared/encoding-crypto/zip.js"), "mcad-idx worker closure includes zip.js for decodeText");
+  assert.ok(WaffleTranslatorWorkerModules["kicad-schematic"].includes("shared/parsers/sexpr.js"), "kicad-schematic worker closure includes sexpr.js for PNG DPI");
+  assert.ok(WaffleTranslatorWorkerModules["altium-io"].includes("packages/translator-worker/import-scrub.js"), "altium-io worker closure includes import-scrub.js");
   assert.equal(globalThis.WaffleRouter.eager, true);
   // The Rules and Constraints Editor brings its dialog, its stylesheet, its tab, the number fields and the Altium rule conversion; the board core is already loaded.
   const core = new Set(appended);

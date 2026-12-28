@@ -1,7 +1,7 @@
 "use strict";
 if (!globalThis.WaffleElectricalMaterial && typeof require === "function") require("../engineering-constants/electrical-material.js");
-// Shared copper raster, MIC(0)-PCG sparse solver, Blob/worker runner harness, copper stack-up
-// query, IPC-2221 reference helpers, and colour ramp interpolator used by both PDN and Thermal.
+// Shared copper raster, MIC(0)-PCG sparse solver, Blob/worker runner harness,
+// IPC-2221 reference helpers, and colour ramp interpolator used by both PDN and Thermal.
 
 // Self-contained factory so PDN and Thermal Blob/fallback workers can serialise this function
 // without closing over outside bindings.

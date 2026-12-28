@@ -598,6 +598,7 @@ globalThis.WaffleGeometry = (() => {
   // Exact clockwise-to-counterclockwise [0, 360) decimal angle string (nanodegree snap when exact).
   function ccwAngle(clockwise) {
     const value = Number(clockwise || 0);
+    if (!Number.isFinite(value)) throw Error("Invalid decimal quantity.");
     if (Number.isInteger(value)) {
       const signed = -value % 360;
       return String(signed < 0 ? signed + 360 : signed || 0);
@@ -612,12 +613,10 @@ globalThis.WaffleGeometry = (() => {
       return rem ? null : String(whole) + (digits ? "." + digits : "");
     };
     const m = /^([+-]?)(?:(\d+)(?:\.(\d*))?|\.(\d+))(?:[eE]([+-]?\d+))?$/.exec(String(-value));
-    if (!m) return String(((-value % 360) + 360) % 360 + 0);
+    if (!m) throw Error("Invalid decimal quantity.");
     const frac = m[3] ?? m[4] ?? "", rawDigits = ((m[2] || "") + frac).replace(/^0+/, "") || "0";
     const shift = Number(m[5] || 0) - frac.length, neg = m[1] === "-" && rawDigits !== "0";
-    let num = BigInt(rawDigits) * (neg ? -1n : 1n), den = 1n;
-    if (shift < 0) den = 10n ** BigInt(-shift);
-    else if (shift > 0) num *= 10n ** BigInt(shift);
+    const num = BigInt(rawDigits) * (neg ? -1n : 1n), den = shift < 0 ? 10n ** BigInt(-shift) : 1n;
     const NDEG = 1000000000n, TURN = 360000000000n;
     const scaled = num * NDEG;
     let q = scaled / den;

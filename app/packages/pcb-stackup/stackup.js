@@ -1417,8 +1417,7 @@ globalThis.WaffleStackup = (() => {
         return {key: row.key, t, zMid: z + t / 2, type: row.type};
       });
     if (out.length) return out;
-    const list = copperLayers(doc, defs);
-    return list.map((key, i) => ({key, t: .035, zMid: 1.6 * i / Math.max(1, list.length - 1), type: "Signal"}));
+    return [{key: "Top", t: .035, zMid: 0, type: "Signal"}, {key: "Bottom", t: .035, zMid: 1.6, type: "Signal"}];
   }
 
   return Object.freeze({VERSION, OZ, TYPES, PRESETS, UNASSIGNED_PLANE, unreadable, guard, copperIndex, keyAt, weight, isCopper, isReferenceNet, copperFill, referenceCopper, references, boardNets, planeNet, build, preset, blank, normalize, problems,

@@ -3,7 +3,7 @@
 // file to parse. The editor page owns the index transaction.
 (() => {
   importScripts("../../shared/encoding-crypto/base64.js", "../../shared/encoding-crypto/uuid-v7.js", "../../kernel/records/revision-record.js", "../../kernel/model/layers.js", "../../kernel/geometry/copper.js", "../../kernel/model/packed-board.js", "../../kernel/model/model.js", "./parts.js", "./component-families.js", "./library-pairing.js", "../../shared/encoding-crypto/sha256.js", "./library-store.js", "./library-panel.js", "../../shared/geometry-graphics/geometry.js", "../../shared/geometry-graphics/polygon-overlay.js", "../../kernel/geometry/resolved-geometry-curves.js", "../../kernel/geometry/board-shape-core.js", "../pcb-editing/board-shape.js",
-    "../../shared/encoding-crypto/zip.js", "../../shared/parsers/sexpr.js", "../translator-worker/import-formats.js", "../../shared/parsers/kicad-records.js", "../import-export-kicad/kicad-copper.js", "../import-export-kicad/import-kicad.js", "../import-export-kicad/library-import-kicad.js", "./catalogue.js", "./library-sources.js");
+    "../../shared/encoding-crypto/zip.js", "../../shared/parsers/sexpr.js", "../translator-worker/import-scrub.js", "../translator-worker/import-formats.js", "../../shared/parsers/kicad-records.js", "../import-export-kicad/kicad-copper.js", "../import-export-kicad/import-kicad.js", "../import-export-kicad/library-import-kicad.js", "./catalogue.js", "./library-sources.js");
   const pending = new Map();
   let next = 0;
   const ask = (type, ...args) => new Promise((resolve, reject) => {

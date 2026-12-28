@@ -234,5 +234,12 @@ log("thermal: ok");
   } finally { globalThis.WafflePDN = P; }
   const sibling = {rho: 2.5e-5, meta: {temperature: 100, net: "V"}, layers: [{key: "Top", grid}]};
   assert.equal(TH.job(doc, new Map(), setup, {pdn: [sibling]}).meta.sources.pdn, heat(2.5e-5), "explicit resistivity");
+  // If WaffleStackup.get throws, Thermal falls back cleanly to a 2-layer stack without re-throwing.
+  const origStackup = globalThis.WaffleStackup;
+  globalThis.WaffleStackup = {...origStackup, get() { throw Error("boom"); }, copperStack() { throw Error("boom"); }};
+  try {
+    const res = TH.job(doc, new Map(), setup, {});
+    assert.deepEqual(res.layers.map(l => l.key), ["Top", "Bottom"]);
+  } finally { globalThis.WaffleStackup = origStackup; }
   log("annealed copper: −20 °C, 0 °C, 20 °C and 100 °C match; explicit 2.5e-5 stays");
 }
