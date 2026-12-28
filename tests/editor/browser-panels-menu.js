@@ -96,6 +96,9 @@ module.exports = async function panelsMenu(browser) {
     await page.keyboard.press("Escape"); await page.keyboard.press("Escape");
     assert.ok(items.length >= 10, "Window › Panels lists the docked panels (" + items.map(i => i.label).join(", ") + ")");
     assert.ok(items.some(item => item.id === PCB_LIST_MODULE), "Window › Panels lists PCB List");
+    // A row that opens a dock panel names it, so ⋯ lists it too. The rest: a popover and a document tab.
+    assert.deepEqual(await page.locator("#sub-window-panels [data-action]:not([data-dock-target])").evaluateAll(rows => rows.map(n => n.dataset.action)),
+      ["selection-memory", "library-workspace"], "Window › Panels rows that open no dock panel");
     for (const {id, label} of items) {
       if (id === "projects" || id === "properties" || id === "components") continue; // the startup panels: below
       if (await open(page, id)) await windowPanel(page, id);
@@ -416,7 +419,7 @@ module.exports = async function panelsMenu(browser) {
     const rows = () => menu.locator(":scope > :is(hr, [role^=menuitem])").evaluateAll(nodes => nodes.map(n => n.localName === "hr" ? "-" :
       n.textContent.trim() + (n.getAttribute("aria-checked") === "true" ? " ✓" : "")));
     const panelList = () => page.evaluate(() => {
-      const ids = [...new Set(["projects", ...[...document.querySelectorAll("#sub-window-panels [data-dock-target]")].map(b => b.dataset.dockTarget)])];
+      const ids = [...new Set(["projects", ...[...document.querySelectorAll("#sub-window-panels [data-dock-target]:not([hidden])")].map(b => b.dataset.dockTarget)])];
       return ids.map(id => {const p = WaffleDock.panels().find(p => p.id === id); return p.title + (p.open ? " ✓" : "");});
     });
     // The counted overflow button lists the hidden tabs; ⋯ lists only the panels.

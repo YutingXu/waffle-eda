@@ -49,8 +49,12 @@ globalThis.WaffleDock = (() => {
     {id: "comments", title: "Comments", match: '.ui-dock-panel[data-dock="comments"]', area: "right", action: "comments-panel"},
     {id: "library", title: "Library", match: ".panel-library", area: "right", action: "library-panel"},
     {id: "nets", title: "Nets", match: ".panel-nets", area: "right", action: "nets-panel"},
+    {id: "signals", title: "Signals", match: ".panel-signals", area: "right", action: "signals-panel"},
+    {id: "pours", title: "Pours", match: ".panel-pours", area: "right", action: "pour-manager", scope: "pcb"},
     {id: "calculators", title: "Calculators", match: ".panel-calc", area: "right", action: "calculators"},
-    {id: "clipboard", title: "Clipboard", match: '.ui-dock-panel[data-dock="clipboard"]', area: "right"},
+    {id: "clipboard", title: "Clipboard", match: '.ui-dock-panel[data-dock="clipboard"]', area: "right", action: "clipboard-panel"},
+    {id: "history", title: "History", match: '.ui-dock-panel[data-dock="history"]', area: "right", action: "history-panel"},
+    {id: "mcad", title: "MCAD", match: ".panel-mcad", area: "right", action: "mcad-panel"},
     {id: "scripting", title: "Scripting console", match: ".script-console", area: "right", action: "scripting-console"}
   ];
   const known = id => KNOWN.find(k => k.id === id);
@@ -441,7 +445,7 @@ globalThis.WaffleDock = (() => {
   // Window › Panels' order with Projects first, then any other panel that can open (extensions).
   function panelChoices() {
     const ids = ["projects", ...[...D.querySelectorAll("#sub-window-panels [data-dock-target]:not([hidden])")].map(b => b.dataset.dockTarget)];
-    for (const [id, p] of reg) if (!ids.includes(id) && (isOpen(p) || p.action)) ids.push(id);
+    for (const [id, p] of reg) if (!ids.includes(id) && (isOpen(p) || p.action && scopeMatches(p, D.body.dataset.kind))) ids.push(id);
     return [...new Set(ids)].filter(id => (reg.get(id) || known(id)) && (id !== "design-query" || globalThis.WafflePrefs?.get?.("butter.query") !== false));
   }
   // A closed panel joins the group as a tab, then opens; a panel whose module is not loaded yet joins on arrival.
@@ -1077,7 +1081,7 @@ globalThis.WaffleDock = (() => {
     for (const b of D.querySelectorAll(".menu-items [data-dock-target]")) {
       const id = b.dataset.dockTarget, at = locate(L, id), p = reg.get(id);
       const allowed = id !== "design-query" || globalThis.WafflePrefs?.get?.("butter.query") !== false;
-      b.hidden = !allowed; b.disabled = !allowed;
+      if (id === "design-query") b.hidden = b.disabled = !allowed; // a scoped row (Pours) follows the document
       const on = allowed && !!at && isOpen(p) && !D.body.classList.contains("hide-" + at.where);
       b.setAttribute("role", "menuitemcheckbox"); b.setAttribute("aria-checked", String(on)); b.dataset.checked = String(on);
     }
