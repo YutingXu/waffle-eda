@@ -190,7 +190,8 @@ require("../support/async-suite.cjs")(async () => {
         report: {findings: []},
         fit: {findings: [], complete: false, diagnostics: [{code: "unassessed", text: "1 board is not checked for clearance: Card has no position."}], notes: [], notChecked: []}
       });
-      assert.match(WaffleAssemblyLive.status() || "", /not checked for clearance/, "unassessed surfaces diagnostic banner");
+      assert.equal(WaffleAssemblyLive.status(), null, "unassessed does not mask problem counts in status()");
+      assert.match(WaffleAssemblyLive.unchecked()?.text || "", /not checked for clearance/, "unassessed surfaces diagnostic via unchecked()");
 
       WaffleAssemblyLive.publish(prod, {failed: "Worker disconnected"});
       assert.equal(WaffleAssemblyLive.status(), "Assembly could not be checked: Worker disconnected", "worker lost surfaces failure banner");

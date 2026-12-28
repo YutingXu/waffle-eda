@@ -406,7 +406,7 @@ globalThis.WaffleAssemblyLive = (() => {
     return tab;
   }
 
-  // ------------------------------------------------------------------ status, covers, note
+  // ------------------------------------------------------------------ status, unchecked, covers, note
   function status() {
     const p = projectOf();
     if (!hasRows(p)) return null;
@@ -416,8 +416,13 @@ globalThis.WaffleAssemblyLive = (() => {
     if (!state.contactsChecked) return t("assembly.status.not_checked");
     if (state.checkingSpace) return state.spaceChecked ? t("assembly.status.checking") : t("assembly.status.checking_clearance");
     if (state.activated && spaceDue(p)) return state.spaceChecked ? t("assembly.status.checking") : t("assembly.status.checking_clearance");
-    if (state.diagnostics.length) return state.diagnostics[0].text || t("assembly.status.unassessed");
     return null;
+  }
+
+  function unchecked() {
+    const p = projectOf();
+    if (!hasRows(p) || state.project !== p || state.failed || !state.diagnostics.length) return null;
+    return {text: state.diagnostics[0].text || t("assembly.status.unassessed"), busy: false};
   }
 
   function note() {
@@ -441,6 +446,7 @@ globalThis.WaffleAssemblyLive = (() => {
     covers,
     open,
     status,
+    unchecked,
     note,
     state: () => ({
       activated: state.activated,
@@ -455,6 +461,6 @@ globalThis.WaffleAssemblyLive = (() => {
     })
   });
 
-  return Object.freeze({check, publish, open, status, note, reset, detachReader, resolveTarget});
+  return Object.freeze({check, publish, open, status, unchecked, note, reset, detachReader, resolveTarget});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAssemblyLive;

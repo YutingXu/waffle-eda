@@ -323,23 +323,210 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(stepExport649.okHeader, true, "Exported valid ISO-10303-21 STEP file");
     assert.equal(stepExport649.hasNauo, true, "STEP file uses AP214 assembly instancing");
 
-    // Test Review Update dialog on Card (Rev A -> Rev B with P3 role change)
+    // Test Review Update dialog on Card (Rev A -> Rev B with P3 role change, P1.6)
     await page.locator(".asm .ui-tab", {hasText: "Overview"}).click();
     const reviewCheck = await page.evaluate(async () => {
       const tab = WaffleAssemblyUI.current();
       const cardSrc = [...tab.state.model.sources.values()].find(s => s.name === "Card");
       tab.choose({kind: "source", id: cardSrc.id});
       const p = tab.command("assembly-review-update");
-      await new Promise(r => setTimeout(r, 350));
+      for (let i = 0; i < 60; i++) {
+        const dlg = document.querySelector("dialog[open]");
+        if (dlg && !(dlg.textContent || "").includes("Comparing revisions")) break;
+        await new Promise(r => setTimeout(r, 40));
+      }
       const dlg = document.querySelector("dialog[open]");
       const text = dlg?.textContent || "";
+      const svgPads = dlg ? dlg.querySelectorAll(".asm-review figure svg .asm-svg-pad").length : 0;
       const keepBtn = [...(dlg?.querySelectorAll("button") || [])].find(b => /Keep|Cancel/i.test(b.textContent || ""));
       keepBtn?.click();
       await p;
-      return {opened: !!dlg, hasRoleProblem: /role|New problems|Rev B|Changed/i.test(text)};
+      return {
+        opened: !!dlg,
+        hasRoleProblem: /temperature|role|P3/i.test(text),
+        hasNotRead: /has not been read|joined → unknown/i.test(text),
+        svgPads
+      };
     });
     assert.equal(reviewCheck.opened, true, "Review Update dialog opened");
-    assert.equal(reviewCheck.hasRoleProblem, true, "Review Update shows revision diff/problems");
+    assert.equal(reviewCheck.hasRoleProblem, true, "Review Update shows real P3 role mismatch");
+    assert.equal(reviewCheck.hasNotRead, false, "Review Update loaded target revision (no 'has not been read' or 'joined -> unknown')");
+    assert.ok(reviewCheck.svgPads > 0, "Review Update draws real contact pads on board silhouettes (svgPads=" + reviewCheck.svgPads + ")");
+
+    // P1.1 & P1.2 & P2.1: Add… menu on simple product, Add Board lists real PCB boards & Copies stepper creates multiple copies, Products stepper updates tab.state.build
+    const beforeBuild = await page.evaluate(() => WaffleAssemblyUI.current()?.state?.build);
+    await page.locator(".asm .asm-bar button[aria-label='Increase Products']").click();
+    await page.waitForFunction(want => WaffleAssemblyUI.current()?.state?.build === want, beforeBuild + 1);
+    const addMenuCheck = await page.evaluate(async () => {
+      const tab = WaffleAssemblyUI.current();
+      const beforeInsts = tab.state.model.instances.size;
+      const p = tab.command("assembly-add-board");
+      for (let i = 0; i < 60; i++) {
+        const sel = document.querySelector("dialog[open] select[aria-label='Board or product']");
+        if (sel && sel.options.length > 1) break;
+        await new Promise(r => setTimeout(r, 40));
+      }
+      const dlg = document.querySelector("dialog[open]");
+      const boardSel = dlg?.querySelector("select[aria-label='Board or product']");
+      const boardOpts = [...(boardSel?.options || [])].map(o => [o.value, o.textContent]);
+      const incCopies = dlg?.querySelector("button[aria-label='Increase Copies']");
+      incCopies?.click();
+      const addBtn = dlg?.querySelector("[data-variant=primary]");
+      addBtn?.click();
+      await p;
+      const afterInsts = tab.state.model.instances.size;
+      // Undo the 2 added boards in 1 step
+      WaffleNavHost.act("undo");
+      return {boardOpts, beforeInsts, afterInsts, afterUndo: WaffleAssembly.read(WaffleNavHost.project()).instances.size};
+    });
+    assert.ok(addMenuCheck.boardOpts.some(([v]) => v !== "@product"), "Add Board lists real PCB boards (not only Whole product): " + JSON.stringify(addMenuCheck.boardOpts));
+    assert.equal(addMenuCheck.afterInsts, addMenuCheck.beforeInsts + 2, "Copies stepper (2) created 2 board instances");
+    assert.equal(addMenuCheck.afterUndo, addMenuCheck.beforeInsts, "Added copies undone in 1 step");
+
+    // P2.1 + P1.2: Simple product Add… menu exposes Add loose part… and Quantity stepper saves > 1
+    await page.locator(".asm .asm-bar button", {hasText: "Add…"}).click();
+    const addPartMenuItem = page.locator(".menu-items button, [role=menuitem]", {hasText: "Add loose part"});
+    await addPartMenuItem.waitFor({state: "visible"});
+    const addPartRun = addPartMenuItem.click();
+    await page.waitForSelector("dialog[open]");
+    await page.locator("dialog[open] input[aria-label='Name']").fill("Standoff M3");
+    await page.locator("dialog[open] button[aria-label='Increase Quantity']").click();
+    await page.locator("dialog[open] [data-variant=primary]").click();
+    await addPartRun;
+    await page.waitForFunction(() => [...WaffleAssemblyUI.current().state.model.parts.values()].some(p => p.name === "Standoff M3"));
+    const partQty = await page.evaluate(() => {
+      const p = [...WaffleAssemblyUI.current().state.model.parts.values()].find(x => x.name === "Standoff M3");
+      const q = p?.quantity;
+      WaffleNavHost.act("undo");
+      return q;
+    });
+    assert.equal(partQty, 2, "Add loose part Quantity stepper saved quantity === 2");
+
+    // P1.7: Keyboard Undo/Redo (Meta+z / Control+z) works directly in the Assembly tab
+    const keyUndoCheck = await page.evaluate(async () => {
+      const tab = WaffleAssemblyUI.current();
+      const m = [...tab.state.model.mates.values()][0];
+      const orig = m.name;
+      await tab.edit([{op: "set", id: m.id, values: {name: "KeyRenamed"}}]);
+      document.querySelector(".asm .asm-stage canvas")?.focus();
+      return {id: m.id, orig, after: tab.state.model.mates.get(m.id).name};
+    });
+    assert.equal(keyUndoCheck.after, "KeyRenamed");
+    await page.keyboard.press(process.platform === "darwin" ? "Meta+z" : "Control+z");
+    await page.waitForFunction(({id, orig}) => WaffleAssembly.read(WaffleNavHost.project()).mates.get(id)?.name === orig, keyUndoCheck);
+
+    // P1.3: Clicking Waive… in the Assembly tab opens the real Waive dialog (no TypeError) and waives cleanly
+    const waiveCheck = await page.evaluate(async () => {
+      const tab = WaffleAssemblyUI.current();
+      const m = [...tab.state.model.mates.values()][0];
+      // Flip two pins on Bay 1 to trigger a real assembly.role-mismatch finding
+      const flipped = m.pins.map((p, i) => i === 0 ? {...p, to: m.pins[1].to} : i === 1 ? {...p, to: m.pins[0].to} : p);
+      await tab.edit([{op: "connect", id: m.id, name: m.name, from: m.from, to: m.to, pins: flipped, ...(m.harness && {harness: m.harness})}]);
+      tab.choose(null);
+      for (let i = 0; i < 60 && !tab.state.findings.active.some(f => !f.final); i++) await new Promise(r => setTimeout(r, 30));
+      return {active: tab.state.findings.active.length};
+    });
+    assert.ok(waiveCheck.active >= 1, "Flipped wires produced active waivable assembly finding");
+    const waiveBtn = page.locator(".asm .asm-detail button", {hasText: "Waive…"}).first();
+    await waiveBtn.waitFor({state: "visible"});
+    await waiveBtn.click();
+    const waiveDlg = page.locator("dialog[open]");
+    await waiveDlg.waitFor({state: "visible"});
+    await waiveDlg.locator("textarea").fill("Verified by hand");
+    await waiveDlg.locator("[data-variant=primary]").click();
+    await waiveDlg.waitFor({state: "detached"});
+    const waivedOk = await page.evaluate(() => {
+      const waived = WaffleAssemblyUI.current().state.findings.waived.length;
+      WaffleNavHost.act("undo"); // undo waive
+      WaffleNavHost.act("undo"); // undo flip
+      return waived;
+    });
+    assert.ok(waivedOk >= 1, "Waive… in Assembly tab saved waiver cleanly");
+
+    // P1.8 & P1.9: Connections search preserves focus across keystrokes; Tab strip ArrowRight preserves focus; background redraw preserves focused detail input
+    await page.locator(".asm .ui-tab", {hasText: "Connections"}).click();
+    const searchInput = page.locator(".asm .asm-find input");
+    await searchInput.click();
+    await page.keyboard.type("Bay");
+    const searchState = await page.evaluate(() => {
+      const inp = document.querySelector(".asm .asm-find input");
+      return {value: inp?.value, focused: document.activeElement === inp};
+    });
+    assert.equal(searchState.value, "Bay", "Connections search kept all typed characters");
+    assert.equal(searchState.focused, true, "Connections search kept focus after typing");
+    await searchInput.fill("");
+
+    // Tab strip keyboard navigation: focus Overview, press ArrowRight twice -> reaches Quantities without dropping focus to BODY
+    await page.locator(".asm .ui-tab", {hasText: "Overview"}).focus();
+    await page.keyboard.press("ArrowRight");
+    await page.keyboard.press("ArrowRight");
+    const tabKeyState = await page.evaluate(() => ({
+      view: WaffleAssemblyUI.current().state.view,
+      activeTag: document.activeElement?.tagName,
+      activeRole: document.activeElement?.getAttribute?.("role")
+    }));
+    assert.equal(tabKeyState.view, "quantities", "Two ArrowRight presses moved Overview -> Connections -> Quantities");
+    assert.equal(tabKeyState.activeRole, "tab", "Focus stayed on the tab strip across view switches");
+    await page.locator(".asm .ui-tab", {hasText: "Overview"}).click();
+
+    // P2 (UI): Background redraw preserves focused detail input without prematurely committing half-typed edits
+    await page.locator(".asm .asm-side .ui-row", {hasText: "Host"}).first().click();
+    const instNameInput = page.locator(".asm .asm-detail input[aria-label='Name']");
+    await instNameInput.waitFor({state: "visible"});
+    await instNameInput.click();
+    await page.keyboard.type("_DRAFT");
+    const redrawPreserve = await page.evaluate(() => {
+      WaffleChecks.publish("project", "assembly-space", [], x => x, {complete: true});
+      const inp = document.querySelector(".asm .asm-detail input[aria-label='Name']");
+      const hostInst = [...WaffleAssemblyUI.current().state.model.instances.values()].find(i => i.name.startsWith("Host"));
+      return {focused: document.activeElement === inp, value: inp?.value, modelName: hostInst?.name};
+    });
+    assert.equal(redrawPreserve.focused, true, "Background redraw preserved focus on detail Name input");
+    assert.equal(redrawPreserve.value, "Host_DRAFT", "Half-typed text preserved across background redraw");
+    assert.equal(redrawPreserve.modelName, "Host", "Half-typed edit was NOT prematurely committed on background redraw");
+    await page.keyboard.press("Escape");
+    await page.evaluate(() => WaffleAssemblyUI.current().choose(null));
+
+    // P2.3 & P2.2: Connect dialog Wires mode updates Through part dropdown after adding harness part; Table mode renders wire editor without fabricating nonexistent contacts
+    const connectUiCheck = await page.evaluate(async () => {
+      const tab = WaffleAssemblyUI.current();
+      const p = tab.command("assembly-connect");
+      await new Promise(r => setTimeout(r, 80));
+      const dlg = document.querySelector("dialog[open]");
+      const wiresSeg = [...dlg.querySelectorAll(".ui-segment")].find(b => b.textContent.trim() === "Wires");
+      wiresSeg?.click();
+      await new Promise(r => setTimeout(r, 60));
+      const addHp = [...dlg.querySelectorAll("button")].find(b => b.textContent.includes("Add harness part"));
+      addHp?.click();
+      await new Promise(r => setTimeout(r, 40));
+      const commentInp = dlg.querySelector("input[aria-label='Part comment']");
+      if (commentInp) { commentInp.value = "4.7k"; commentInp.dispatchEvent(new Event("input", {bubbles: true})); }
+      const viaOpts = [...(dlg.querySelector("select[aria-label='Through part']")?.options || [])].map(o => o.textContent);
+      const tableSeg = [...dlg.querySelectorAll(".ui-segment")].find(b => b.textContent.trim() === "Table");
+      tableSeg?.click();
+      await new Promise(r => setTimeout(r, 60));
+      const wireSelects = dlg.querySelectorAll(".asm-wire-row select").length;
+      const cancel = [...dlg.querySelectorAll("button")].find(b => b.textContent.trim() === "Cancel");
+      cancel?.click();
+      await p;
+      return {viaOpts, wireSelects};
+    });
+    assert.ok(connectUiCheck.viaOpts.includes("4.7k"), "Wires mode Through part dropdown updated immediately after adding harness part: " + JSON.stringify(connectUiCheck.viaOpts));
+    assert.ok(connectUiCheck.wireSelects >= 2, "Table mode renders editable wire-mapping selects");
+
+    // P1 (UI) ARIA audit: zero nested buttons, zero role="option" inside role="list", zero unlabelled toolbars/listboxes
+    const ariaAudit = await page.evaluate(() => ({
+      nestedButtons: document.querySelectorAll(".asm button button").length,
+      orphanOptions: document.querySelectorAll('.asm [role="list"] > [role="option"]').length,
+      unlabelledToolbars: [...document.querySelectorAll('.asm [role="toolbar"]')].filter(el => !el.getAttribute("aria-label") && !el.getAttribute("aria-labelledby")).length,
+      unlabelledListboxes: [...document.querySelectorAll('.asm [role="listbox"]')].filter(el => !el.getAttribute("aria-label") && !el.getAttribute("aria-labelledby")).length,
+      treeFocusStops: document.querySelectorAll('.asm [role="tree"] [role="treeitem"][tabindex="0"]').length
+    }));
+    assert.equal(ariaAudit.nestedButtons, 0, "Zero nested <button> inside <button>");
+    assert.equal(ariaAudit.orphanOptions, 0, "Zero role=option inside role=list");
+    assert.equal(ariaAudit.unlabelledToolbars, 0, "Every toolbar has an accessible name");
+    assert.equal(ariaAudit.unlabelledListboxes, 0, "Every listbox has an accessible name");
+    assert.ok(ariaAudit.treeFocusStops >= 1, "Sidebar tree has roving tabindex=0 stop");
 
     // Test 1 undo step on an edit (renaming a bay)
     const undoCheck = await page.evaluate(async () => {
@@ -487,11 +674,33 @@ require("../support/async-suite.cjs")(async () => {
     await setTheme(page, "dark");
     await shot(page, "07-nested-demo-overview-dark");
 
-    // Switch to Variants matrix view
+    // P2.4: Expand Module 1 ("Show inside") in Overview and capture screenshot
+    await page.locator(".asm .asm-side .ui-row", {hasText: "Module 1"}).first().click();
+    await page.locator(".asm .asm-detail button", {hasText: "Show inside"}).click();
+    await page.waitForTimeout(150);
+    await setTheme(page, "light");
+    await shot(page, "07b-nested-expanded-overview-light");
+
+    // Switch to Variants matrix view -> verify P1.9 initial tabbable cell & P1.5 sub-product variants dropdown (Lite)
     await page.locator(".asm .ui-tab", {hasText: "Variants"}).click();
     await page.waitForSelector(".asm [data-view=variants] .asm-table tbody tr");
-    const varRows = await page.locator(".asm [data-view=variants] .asm-table tbody tr").count();
-    assert.ok(varRows >= 10, "Variants matrix renders all assembly items");
+    const varCheck = await page.evaluate(async () => {
+      const tabbableInitially = document.querySelectorAll(".asm [data-view=variants] .asm-table td[tabindex='0']").length;
+      const rows = [...document.querySelectorAll(".asm [data-view=variants] .asm-table tbody tr")];
+      const mod3Row = rows.find(tr => tr.firstElementChild?.textContent?.trim() === "Module 3");
+      // Click Module 3's US column cell (index 3: Item, Base, Europe, US)
+      mod3Row?.children?.[3]?.click();
+      for (let i = 0; i < 60; i++) {
+        const sel = document.querySelector(".asm [data-view=variants] .asm-detail select[aria-label='Variant']");
+        if (sel && [...sel.options].some(o => o.textContent.trim() === "Lite")) break;
+        await new Promise(r => setTimeout(r, 40));
+      }
+      const sel = document.querySelector(".asm [data-view=variants] .asm-detail select[aria-label='Variant']");
+      return {rows: rows.length, tabbableInitially, varOpts: [...(sel?.options || [])].map(o => o.textContent.trim())};
+    });
+    assert.ok(varCheck.rows >= 10, "Variants matrix renders all assembly items");
+    assert.ok(varCheck.tabbableInitially >= 1, "Variants grid has an initially tabbable cell");
+    assert.ok(varCheck.varOpts.includes("Lite"), "Sub-product Module 3 Variant select includes Lite: " + JSON.stringify(varCheck.varOpts));
     await setTheme(page, "light");
     await shot(page, "08-nested-variants-light");
     await setTheme(page, "dark");
@@ -503,10 +712,47 @@ require("../support/async-suite.cjs")(async () => {
     await setTheme(page, "light");
     await shot(page, "10-nested-quantities-light");
 
-    // Select a ribbon cable (W1) -> verify laid-flat strip SVG renders
+    // Select a ribbon cable (W1) -> verify laid-flat strip SVG renders inside compact 2-column .ui-cad-well & Edit… works (P1.4 & P1.5 & P3.2)
     await page.locator(".asm .ui-tab", {hasText: "Overview"}).click();
     await page.locator(".asm .asm-side .ui-row", {hasText: "W1"}).click();
     await page.waitForSelector(".asm .asm-detail .asm-svg");
+    const stripAndEditCheck = await page.evaluate(async () => {
+      const well = document.querySelector(".asm .asm-detail .ui-cad-well.asm-strip-well");
+      const wellW = well ? well.getBoundingClientRect().width : 0;
+      const editBtn = [...document.querySelectorAll(".asm .asm-detail button")].find(b => b.textContent.trim() === "Edit…");
+      editBtn?.click();
+      await new Promise(r => setTimeout(r, 120));
+      const dlg = document.querySelector("dialog[open]");
+      const alongVals = [...(dlg?.querySelectorAll("input[aria-label='Along']") || [])].map(i => i.value);
+      const endConns = [...(dlg?.querySelectorAll("select[aria-label$='connector']") || [])].map(s => [...s.options].map(o => o.textContent));
+      const nameIn = dlg?.querySelector("input[aria-label='Run name']");
+      if (nameIn) { nameIn.value = "W1-Edited"; nameIn.dispatchEvent(new Event("input", {bubbles: true})); }
+      const saveBtn = dlg?.querySelector("[data-variant=primary]");
+      saveBtn?.click();
+      for (let i = 0; i < 60 && document.querySelector("dialog[open]"); i++) await new Promise(r => setTimeout(r, 30));
+      const closed = !document.querySelector("dialog[open]");
+      const tab = WaffleAssemblyUI.current();
+      const run = [...tab.state.model.runs.values()].find(r => r.name === "W1-Edited");
+      const cable = run ? tab.state.model.cables.get(run.cable) : null;
+      const endsKept = cable?.ends?.map(e => ({along: e.along, face: e.face, stripe: e.stripe})) || [];
+      WaffleNavHost.act("undo");
+      return {wellW, alongVals, endConns, closed, renamed: !!run, endsKept};
+    });
+    assert.ok(stripAndEditCheck.wellW > 0 && stripAndEditCheck.wellW <= 400, "Cable strip well is compact (width=" + stripAndEditCheck.wellW + ")");
+    assert.ok(stripAndEditCheck.alongVals.every(v => v !== ""), "Edit cable run pre-populated Along values: " + JSON.stringify(stripAndEditCheck.alongVals));
+    assert.ok(stripAndEditCheck.endConns.every(opts => opts.length > 0), "Sub-product connector selects populated in Edit connection: " + JSON.stringify(stripAndEditCheck.endConns));
+    assert.equal(stripAndEditCheck.closed, true, "Editing cable run saved cleanly and closed dialog");
+    assert.equal(stripAndEditCheck.renamed, true, "Cable run renamed cleanly via set_cable + connect_cable");
+    assert.ok(stripAndEditCheck.endsKept.every(e => e.along != null && e.face && e.stripe), "along/face/stripe preserved: " + JSON.stringify(stripAndEditCheck.endsKept));
+
+    // P2.6: Status bar does NOT overflow horizontally on nested Instrument (long assembly diagnostic stays out of status bar overflow)
+    const sbCheck = await page.evaluate(() => {
+      const sb = document.querySelector(".statusbar");
+      const tool = document.getElementById("tool-value");
+      return {scrollW: sb?.scrollWidth || 0, clientW: sb?.clientWidth || 0, toolW: tool?.getBoundingClientRect()?.width || 0};
+    });
+    assert.ok(sbCheck.scrollW <= sbCheck.clientW + 2, `Status bar does not overflow (${sbCheck.scrollW} <= ${sbCheck.clientW})`);
+    assert.ok(sbCheck.toolW >= 24, "Select tool readout not crushed (width=" + sbCheck.toolW + ")");
     await setTheme(page, "dark");
     await shot(page, "11-nested-cable-strip-dark");
 
@@ -569,7 +815,7 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(staleFitCheck.hasCollision, true, "post-edit collision detected after superseding stale in-flight fit");
     assert.equal(staleFitCheck.staleDiag, false, "no stale 'has no position' diagnostic banner remains");
 
-    // Open Release dialog on nested product -> inspect Checks, Builds, & Whole product tree
+    // Open Release dialog on nested product -> inspect Checks, Builds, & Whole product tree + P2.5 (0-product disabled & freeze checkbox label)
     await setTheme(page, "light");
     const relPromise = page.evaluate(() => WaffleAssemblyUI.current().command("assembly-release"));
     await page.waitForSelector("dialog[open]");
@@ -577,17 +823,35 @@ require("../support/async-suite.cjs")(async () => {
     await shot(page, "14-nested-release-light");
     await setTheme(page, "dark");
     await shot(page, "15-nested-release-dark");
-    const releaseCheck = await page.evaluate(() => {
+    const releaseCheck = await page.evaluate(async () => {
       const dlg = document.querySelector("dialog[open]");
       const text = dlg?.textContent || "";
+      const orphanOpts = dlg ? dlg.querySelectorAll('[role="option"]').length : 0;
+      // Step all variant counts down to 0 -> primary Release button must be disabled with "Choose at least one product to build."
+      for (const dec of dlg?.querySelectorAll("button[aria-label^='Decrease ']") || []) dec.click();
+      await new Promise(r => setTimeout(r, 100));
+      const priAfterZero = dlg?.querySelector("[data-variant=primary]");
+      const zeroDisabled = !!priAfterZero?.disabled;
+      const zeroStatus = dlg?.querySelector(".ui-status-line")?.textContent || "";
+      // Step one back up, toggle freeze checkbox -> primary label must update
+      dlg?.querySelector("button[aria-label^='Increase ']")?.click();
+      await new Promise(r => setTimeout(r, 120));
+      const freezeCb = [...(dlg?.querySelectorAll("input[type=checkbox]") || [])].find(c => c.closest("label")?.textContent?.includes("Release revision"));
+      const labelBefore = dlg?.querySelector("[data-variant=primary]")?.textContent?.trim();
+      if (freezeCb) { freezeCb.click(); await new Promise(r => setTimeout(r, 60)); }
+      const labelAfter = dlg?.querySelector("[data-variant=primary]")?.textContent?.trim();
       const cancel = [...(dlg?.querySelectorAll("button") || [])].find(b => b.textContent.trim() === "Cancel");
       cancel?.click();
-      return {opened: !!dlg, hasWhole: text.includes("Whole product"), hasBuild: text.includes("Build")};
+      return {opened: !!dlg, hasWhole: text.includes("Whole product"), hasBuild: text.includes("Build"), orphanOpts, zeroDisabled, zeroStatus, hadFreeze: !!freezeCb, labelBefore, labelAfter};
     });
     await relPromise;
     assert.equal(releaseCheck.opened, true, "Release dialog opened on nested product");
     assert.equal(releaseCheck.hasWhole, true, "Release dialog shows Whole product tree");
     assert.equal(releaseCheck.hasBuild, true, "Release dialog shows Build steppers");
+    assert.equal(releaseCheck.orphanOpts, 0, "Release dialog has zero bare role=option outside listbox");
+    assert.equal(releaseCheck.zeroDisabled, true, "Release button disabled for 0-product build");
+    assert.match(releaseCheck.zeroStatus, /at least one product/i, "0-product status prompts user");
+    if (releaseCheck.hadFreeze) assert.notEqual(releaseCheck.labelBefore, releaseCheck.labelAfter, "Freeze checkbox updates primary Release label");
     console.log("PASS 3. Nested product real folderOpenChild, synced Variants, Variants view, Ribbon cable strip, Quantities, Nested 3D, Release dialog");
 
     // ------------------------------------------------------------------ 4. 200 boards / 500 connections smoothness + touch check
@@ -629,8 +893,36 @@ require("../support/async-suite.cjs")(async () => {
     await page.waitForSelector(".asm .asm-scroll .asm-table tbody tr");
     await setTheme(page, "dark");
     await shot(page, "17-touch-connections-dark");
+
+    // P1.10: Narrow window (680x560) — .asm-detail must NEVER overlap .asm-side or .asm-foot
+    await page.setViewportSize({width: 680, height: 560});
+    await page.evaluate(() => {
+      delete document.documentElement.dataset.pointer;
+      delete document.documentElement.dataset.density;
+    });
+    await page.locator(".asm .ui-tab", {hasText: "Overview"}).click();
+    await page.waitForTimeout(150);
+    await setTheme(page, "light");
+    await shot(page, "18-narrow-overview-light");
+    const narrowRects = await page.evaluate(() => {
+      const det = document.querySelector(".asm-page[data-view=overview] .asm-detail")?.getBoundingClientRect();
+      const side = document.querySelector(".asm .asm-side")?.getBoundingClientRect();
+      const foot = document.querySelector(".asm .asm-foot")?.getBoundingClientRect();
+      const main = document.querySelector(".asm .asm-main")?.getBoundingClientRect();
+      return {
+        detBottom: det?.bottom || 0, sideTop: side?.top || 0, footTop: foot?.top || 0, mainBottom: main?.bottom || 0
+      };
+    });
+    assert.ok(narrowRects.detBottom <= narrowRects.sideTop + 2, `Narrow .asm-detail bottom (${narrowRects.detBottom}) does not overlap .asm-side top (${narrowRects.sideTop})`);
+    assert.ok(narrowRects.detBottom <= narrowRects.footTop + 2, `Narrow .asm-detail bottom (${narrowRects.detBottom}) does not overlap .asm-foot top (${narrowRects.footTop})`);
+    await page.locator(".asm .ui-tab", {hasText: "3D"}).click();
+    await page.waitForSelector(".asm-3d canvas");
+    await page.waitForTimeout(150);
+    await setTheme(page, "dark");
+    await shot(page, "19-narrow-3d-dark");
+
     assert.deepEqual(errors, [], "Zero uncaught page errors across entire test run");
-    console.log("PASS 5. Narrow/touch layout renders cleanly with 0 page errors");
+    console.log("PASS 5. Narrow (680x560) & touch (820x1100) layouts render cleanly with zero overlap and 0 page errors");
   } finally {
     await browser.close();
   }

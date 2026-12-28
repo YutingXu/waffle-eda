@@ -13,6 +13,8 @@ globalThis.WaffleAssemblyUI = (() => {
     "assembly.ui.base_design": "Base design",
     "assembly.open_working": "Opening the working design of {name} (this product uses Rev {letter}).",
     "assembly.waive_removed": "Waiver removed.",
+    "assembly.waive_title": "Waive problem",
+    "assembly.waive_help": "Required for product releases, for example mechanical review accepted the gap.",
     "assembly.load_failed": "Could not read the boards: {reason}"
   });
 
@@ -88,14 +90,37 @@ globalThis.WaffleAssemblyUI = (() => {
     async function waiveFinding(finding) {
       if (!finding || finding.final) return false;
       const now = PS.capture(host, {object: false});
-      const DW = await G.WaffleLazy.need("WaffleDRCWaivers");
+      const [UI, DW, W] = await G.WaffleLazy.need(["WaffleUIKit", "WaffleDRCWaivers", "WaffleWaivers"]);
       if (!now() || life.signal.aborted) return false;
-      const asked = await DW.ask({title: finding.title || "Waive finding", summary: finding.text, holds: finding.measure ? "while-not-worse" : "until-changed", required: true});
-      if (!asked || !now() || life.signal.aborted) return false;
-      const p = host.project();
-      G.Waffle.editOrThrow(host, () => { G.WaffleWaivers.waive(p, finding, {holds: asked.holds, note: asked.note}); }, "Waive assembly finding", G.WaffleWaivers.touched(p));
-      put({findings: findingsOf(host)});
-      return true;
+      const targetObjects = () => (finding.places || []).map(pl => ({doc: null, path: pl.path, id: pl.id}));
+      const changes = DW.waiverEdits(host, targetObjects, {
+        store: () => host.project().waivers,
+        hint: () => W.touched(host.project()),
+        document: false,
+        changed: t("assembly.changed")
+      });
+      const list = findingsOf(host).active.filter(x => x.check === finding.check);
+      const titleText = finding.title || G.WaffleFindings.title(finding.check) || finding.check;
+      const lead = finding.text && finding.text !== titleText ? `${titleText} · ${finding.text}` : (finding.text || titleText);
+      let waived = false;
+      const dlg = DW.ask(G.WaffleShell, UI, host, {
+        title: t("assembly.waive_title"),
+        lead,
+        help: t("assembly.waive_help"),
+        finding,
+        list,
+        required: true,
+        commit(note, report, chosen) {
+          const items = chosen?.length ? chosen : [finding];
+          if (!changes.edit(() => { for (const x of items) W.waive(host.project(), x, {note}); }, report)) return false;
+          waived = true;
+          put({findings: findingsOf(host)});
+          return true;
+        }
+      });
+      await dlg?.done;
+      if (waived && !life.signal.aborted) put({findings: findingsOf(host)});
+      return waived;
     }
 
     function removeWaiver(waiverId) {
@@ -287,6 +312,7 @@ globalThis.WaffleAssemblyUI = (() => {
     const tab = Object.freeze({
       host, reader, state, signal: life.signal,
       rows: Rows,
+      sourceKey: src => G.WaffleAssemblyTree.keyOf(src),
       given: () => Jobs.given(host.project()),
       windowedTable: windowedTableFn,
       set({view = state.view, filter = state.filter, build = state.build, gap = state.gap} = {}) {

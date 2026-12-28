@@ -813,7 +813,7 @@ globalThis.WaffleMessages = (() => {
     ui.chips.hidden = !problems;
     ui.chip.assembly.hidden = !hasAsm;
     for (const [k, b] of Object.entries(ui.chip)) b.setAttribute("aria-pressed", String(k === "fab" ? state.fab : k === "waived" ? state.waived : state.domain === k));
-    const asmBanner = problems && hasAsm && !state.fab && (state.domain === null || state.domain === "assembly") ? K()?.status("assembly") : null;
+    const asmBanner = problems && hasAsm && !state.fab && (state.domain === null || state.domain === "assembly") ? (K()?.status("assembly") || K()?.unchecked?.("assembly")?.text || null) : null;
     const showNotice = !!asmBanner && asmBanner !== "Checking…" && asmBanner !== "Checking clearance…";
     ui.notice.hidden = !showNotice;
     if (showNotice) {

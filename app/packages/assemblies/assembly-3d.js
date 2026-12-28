@@ -9,6 +9,7 @@ globalThis.WaffleAssembly3D = (() => {
   const G = globalThis;
   const t = G.WaffleI18n.define({
     "assembly.3d.fit": "Fit",
+    "assembly.3d.toolbar": "3D view",
     "assembly.3d.top": "Top",
     "assembly.3d.bottom": "Bottom",
     "assembly.3d.clearance": "Clearance",
@@ -304,8 +305,10 @@ globalThis.WaffleAssembly3D = (() => {
       const numRow = (label, vec, unit, key) => {
         const wrap = K.el("div"); wrap.style.display = "flex"; wrap.style.gap = "4px";
         vec.forEach((v, idx) => {
-          const f = K.field({type: "number", value: String(v ?? 0), unit, disabled: readOnly, label: label + " " + ["X", "Y", "Z"][idx]});
+          const axis = ["X", "Y", "Z"][idx];
+          const f = K.field({type: "number", value: String(v ?? 0), unit, disabled: readOnly, label: label + " " + axis});
           const inp = f.querySelector("input") || f;
+          inp.dataset.key = `${key}-${axis}`;
           inp.addEventListener("change", () => {
             const val = Number(inp.value);
             if (!Number.isFinite(val)) return;
@@ -374,7 +377,7 @@ globalThis.WaffleAssembly3D = (() => {
       K.button(t("assembly.3d.top"), {variant: "quiet", size: "sm", run: actions.top}),
       K.button(t("assembly.3d.bottom"), {variant: "quiet", size: "sm", run: actions.bottom}),
       "|", ...clearanceCtrl, sevSelect, "->", statusBadge
-    ]);
+    ], {label: t("assembly.3d.toolbar")});
     function sync() {
       const r = clearanceRuleOf(tab), ro = !!tab.state.model?.readOnly;
       gapValue = r.gap; sevValue = r.severity || "warning";
@@ -483,11 +486,22 @@ globalThis.WaffleAssembly3D = (() => {
     stage.style.display = "block"; emptyBox.style.display = "none";
     if (!unplaced.length) { unplacedBox.style.display = "none"; unplacedBox.replaceChildren(); return; }
     unplacedBox.style.display = "block";
-    const rows = unplaced.map(b => K.row({title: b.name || b.instance, selected: tab.state.chosen?.kind === "instance" && tab.state.chosen.id === b.instance,
-      run: () => tab.choose({kind: "instance", id: b.instance}),
-      actions: !b.instance.includes("/") && !readOnly ? [K.button(t("assembly.3d.placeOrigin"), {variant: "quiet", size: "sm",
-        run: () => tab.edit([{op: "place", instance: b.instance, pose: {datum: null, on: null, at: [0, 0, 0], turn: [0, 0, 0]}}])})] : []}));
-    unplacedBox.replaceChildren(K.section(t("assembly.3d.noPos"), {quiet: true}, K.list(rows)));
+    const rows = unplaced.map(b => {
+      const r = K.row({
+        title: b.name || b.instance,
+        selected: tab.state.chosen?.kind === "instance" && tab.state.chosen.id === b.instance,
+        reveal: false,
+        actions: !b.instance.includes("/") && !readOnly ? [K.button(t("assembly.3d.placeOrigin"), {variant: "quiet", size: "sm",
+          run: () => tab.edit([{op: "place", instance: b.instance, pose: {datum: null, on: null, at: [0, 0, 0], turn: [0, 0, 0]}}])})] : []
+      });
+      r.dataset.key = "unplaced:" + b.instance;
+      r.addEventListener("click", ev => {
+        if (ev.target?.closest?.(".ui-row-actions")) return;
+        tab.choose({kind: "instance", id: b.instance});
+      });
+      return r;
+    });
+    unplacedBox.replaceChildren(K.section(t("assembly.3d.noPos"), {quiet: true}, K.list(rows, {label: t("assembly.3d.noPos")})));
   }
 
   // ------------------------------------------------------------------ interactive viewer
@@ -517,7 +531,7 @@ globalThis.WaffleAssembly3D = (() => {
 
     try { renderer = V.createRenderer(canvas); } catch { renderer = null; } // silent: probe. The notice below reports WebGL unavailability.
     if (!renderer) {
-      const notice = K.notice(t("assembly.3d.noWebgl"), {tone: "info"});
+      const notice = K.notice({tone: "info", text: t("assembly.3d.noWebgl"), floating: true});
       notice.style.position = "absolute"; notice.style.left = "12px"; notice.style.top = "12px"; notice.style.right = "12px";
       stage.append(notice);
     }

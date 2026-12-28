@@ -431,25 +431,33 @@ globalThis.WaffleAssemblySource = (() => {
     }
   }
 
-  async function loadChildren(ctx, product, {compare = false, fresh = false, release = false, signal, progress} = {}) {
+  async function loadChildren(ctx, product, {compare = false, fresh = false, release = false, speculative = false, signal, progress} = {}) {
     const isCurrent = G.WaffleProjectSession.capture(ctx.host, {object: false}), checkAlive = makeGuard(ctx, isCurrent, signal);
     checkAlive();
-    const keptKeys = !fresh && ctx.currentLoad ? [...ctx.loaded.entries()].filter(([, e]) => !release || e.release || !e.hasImports).map(([k]) => k) : null;
-    if (fresh || !ctx.currentLoad) {
-      ctx.currentLoad = G.WaffleUUID.next();
-      ctx.loaded.clear();
-    } else if (keptKeys) {
-      const keepSet = new Set(keptKeys);
-      for (const k of [...ctx.loaded.keys()]) if (!keepSet.has(k)) ctx.loaded.delete(k);
+    if (speculative) {
+      if (!ctx.currentLoad) {
+        ctx.currentLoad = G.WaffleUUID.next();
+        await ctx.jobs.ask("assembly.begin", {load: ctx.currentLoad}, {signal});
+        checkAlive();
+      }
+    } else {
+      const keptKeys = !fresh && ctx.currentLoad ? [...ctx.loaded.entries()].filter(([, e]) => !release || e.release || !e.hasImports).map(([k]) => k) : null;
+      if (fresh || !ctx.currentLoad) {
+        ctx.currentLoad = G.WaffleUUID.next();
+        ctx.loaded.clear();
+      } else if (keptKeys) {
+        const keepSet = new Set(keptKeys);
+        for (const k of [...ctx.loaded.keys()]) if (!keepSet.has(k)) ctx.loaded.delete(k);
+      }
+      await ctx.jobs.ask("assembly.begin", {load: ctx.currentLoad, ...(keptKeys && {keep: keptKeys})}, {signal});
+      checkAlive();
+      ctx.lastProduct = product;
+      ctx.lastCompare = !!compare;
+      ctx.lastRelease = !!release;
+      ctx.loadSessionCheck = isCurrent;
+      ctx.productManifestHash = await readProductManifestHash(ctx.host, checkAlive);
+      checkAlive();
     }
-    await ctx.jobs.ask("assembly.begin", {load: ctx.currentLoad, ...(keptKeys && {keep: keptKeys})}, {signal});
-    checkAlive();
-    ctx.lastProduct = product;
-    ctx.lastCompare = !!compare;
-    ctx.lastRelease = !!release;
-    ctx.loadSessionCheck = isCurrent;
-    ctx.productManifestHash = await readProductManifestHash(ctx.host, checkAlive);
-    checkAlive();
 
     let read = 0, missing = 0, total = 0;
     const seen = new Set();
@@ -660,7 +668,7 @@ globalThis.WaffleAssemblySource = (() => {
     return out;
   }
 
-  async function offerProject(ctx, choice, {revision, signal} = {}) {
+  async function offerProject(ctx, choice, {revision = "working", signal} = {}) {
     const isCurrent = G.WaffleProjectSession.capture(ctx.host, {object: false}), checkAlive = makeGuard(ctx, isCurrent, signal);
     checkAlive();
     const native = G.WaffleHost, selfId = ctx.host.project()?.id;

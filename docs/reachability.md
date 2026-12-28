@@ -17,10 +17,6 @@ Session keys (routing and tuning keys, cursor steps, Escape) are excluded: they 
 - pcb: edit menu has 28 top-level items (group them into submenus)
 - pcb: view menu has 29 top-level items (group them into submenus)
 - pcb: tools menu has 36 top-level items (group them into submenus)
-- `assembly-connect`: schematic: “…” but no dialog opens (palette “Connect boards of the assembly…”); pcb: “…” but no dialog opens (palette “Connect boards of the assembly…”)
-- `assembly-copy-pairing`: schematic: “…” but no dialog opens (palette “Copy pairing to other boards of the assembly…”); pcb: “…” but no dialog opens (palette “Copy pairing to other boards of the assembly…”)
-- `assembly-locate`: schematic: “…” but no dialog opens (palette “Locate a board of the assembly…”); pcb: “…” but no dialog opens (palette “Locate a board of the assembly…”)
-- `assembly-review-update`: schematic: “…” but no dialog opens (palette “Review update of a board in the assembly…”); pcb: “…” but no dialog opens (palette “Review update of a board in the assembly…”)
 
 ## Matrix
 

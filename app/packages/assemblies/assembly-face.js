@@ -8,7 +8,21 @@
 //   drawBoard(el, {title, subtitle?, size?: [w, h], contacts?, highlights?, missing?, label}) -> {update(what), close()}
 //     Clean board silhouette illustration for Add Board and Review Update.
 globalThis.WaffleAssemblyFace = (() => {
-  const NS = "http://www.w3.org/2000/svg";
+  const G = globalThis, NS = "http://www.w3.org/2000/svg";
+  const STRINGS = {
+    "assembly.face.from": "From",
+    "assembly.face.to": "To",
+    "assembly.face.label": "Connector face",
+    "assembly.face.up": "Up",
+    "assembly.face.strip_label": "Cable laid flat",
+    "assembly.face.marked_edge": "Marked edge (conductor 1)",
+    "assembly.face.end_n": "End {n}",
+    "assembly.face.this_face": "This face",
+    "assembly.face.other_face": "Other face",
+    "assembly.face.wire_n": "Wire {n}",
+    "assembly.face.board": "Board"
+  };
+  const t = G.WaffleI18n.define(STRINGS);
   const svgEl = (doc, tag, attrs = {}, text) => {
     const n = doc.createElementNS(NS, tag);
     for (const [k, v] of Object.entries(attrs)) if (v != null) n.setAttribute(k, String(v));
@@ -33,25 +47,25 @@ globalThis.WaffleAssemblyFace = (() => {
   }
 
   function renderFace(doc, what, on) {
-    const sides = what?.sides || [{title: "From", contacts: []}, {title: "To", contacts: []}];
+    const sides = what?.sides || [{title: t("assembly.face.from"), contacts: []}, {title: t("assembly.face.to"), contacts: []}];
     const pairs = what?.pairs || [], chosen = what?.chosen ?? null;
     const maxN = Math.max(sides[0]?.contacts?.length || 0, sides[1]?.contacts?.length || 0, 1);
     const W = Math.max(320, Math.min(540, 100 + maxN * 42)), H = 218;
-    const svg = svgEl(doc, "svg", {class: "asm-svg", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": what?.label || "Connector face"});
+    const svg = svgEl(doc, "svg", {class: "asm-svg", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": what?.label || t("assembly.face.label")});
     const padX = 52, topY = 58, botY = 160;
 
     // Two board strips opened like a book, with dedicated title rows above/below so labels never collide with pins
-    svg.append(svgEl(doc, "text", {x: 16, y: 17}, clip(sides[0]?.title || "From", 30)));
+    svg.append(svgEl(doc, "text", {x: 16, y: 17}, clip(sides[0]?.title || t("assembly.face.from"), 30)));
     svg.append(svgEl(doc, "rect", {class: "asm-svg-board", x: 12, y: 24, width: W - 24, height: 56, rx: 4}));
     svg.append(svgEl(doc, "rect", {class: "asm-svg-board", x: 12, y: 138, width: W - 24, height: 56, rx: 4}));
-    svg.append(svgEl(doc, "text", {x: 16, y: 210}, clip(sides[1]?.title || "To", 30)));
+    svg.append(svgEl(doc, "text", {x: 16, y: 210}, clip(sides[1]?.title || t("assembly.face.to"), 30)));
 
     // Up-direction arrows on right margin
     for (const [side, y] of [[sides[0], 52], [sides[1], 166]]) {
       const up = side?.up || "up";
       const ax = W - 26;
       svg.append(svgEl(doc, "path", {class: "asm-svg-axis", d: up === "down" ? `M${ax} ${y - 8}v16m-3-4 3 4 3-4` : `M${ax} ${y + 8}v-16m-3 4 3-4 3 4`}));
-      svg.append(svgEl(doc, "text", {class: "asm-svg-muted", x: ax, y: y + (up === "down" ? -11 : 17), "text-anchor": "middle"}, "Up"));
+      svg.append(svgEl(doc, "text", {class: "asm-svg-muted", x: ax, y: y + (up === "down" ? -11 : 17), "text-anchor": "middle"}, t("assembly.face.up")));
     }
 
     const topPts = placeContacts(sides[0]?.contacts, padX, W - padX - 14, topY);
@@ -108,7 +122,7 @@ globalThis.WaffleAssemblyFace = (() => {
   function draw(el, what, on = {}) {
     const doc = el.ownerDocument || document;
     const well = doc.createElement("div");
-    well.className = "asm-well";
+    well.className = "ui-cad-well asm-well";
     let current = what;
     const paint = next => {
       current = next ?? current;
@@ -126,16 +140,16 @@ globalThis.WaffleAssemblyFace = (() => {
     const rowH = 16, topPad = 38, botPad = 24, leftPad = 86, rightPad = 86, colGap = cols > 2 ? 116 : 168;
     const W = leftPad + rightPad + (cols - 1) * colGap;
     const H = topPad + ways * rowH + botPad;
-    const svg = svgEl(doc, "svg", {class: "asm-svg", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": what?.label || "Cable laid flat"});
+    const svg = svgEl(doc, "svg", {class: "asm-svg", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": what?.label || t("assembly.face.strip_label")});
 
     const xs = Array.from({length: cols}, (_, i) => leftPad + i * colGap);
-    if (kind === "ribbon") svg.append(svgEl(doc, "text", {class: "asm-svg-muted", x: W / 2, y: 14, "text-anchor": "middle"}, "Marked edge (conductor 1)"));
+    if (kind === "ribbon") svg.append(svgEl(doc, "text", {class: "asm-svg-muted", x: W / 2, y: 14, "text-anchor": "middle"}, t("assembly.face.marked_edge")));
 
     // Plug headers and socket rectangles
     plugs.forEach((p, i) => {
       const x = xs[i];
-      svg.append(svgEl(doc, "text", {x, y: 26, "text-anchor": "middle"}, clip(p.title || ("End " + (i + 1)), 16)));
-      const sub = p.face === "back" ? "Other face" : p.face === "front" ? "This face" : p.face || "";
+      svg.append(svgEl(doc, "text", {x, y: 26, "text-anchor": "middle"}, clip(p.title || t("assembly.face.end_n", {n: i + 1}), 16)));
+      const sub = p.face === "back" ? t("assembly.face.other_face") : p.face === "front" ? t("assembly.face.this_face") : p.face || "";
       if (sub) svg.append(svgEl(doc, "text", {class: "asm-svg-muted", x, y: H - 8, "text-anchor": "middle"}, sub));
       svg.append(svgEl(doc, "rect", {class: "asm-svg-socket", x: x - 14, y: topPad - 6, width: 28, height: ways * rowH + 6, rx: 3, "data-face": p.face === "back" ? "back" : "front"}));
     });
@@ -146,7 +160,7 @@ globalThis.WaffleAssemblyFace = (() => {
       const y = topPad + w * rowH + rowH / 2;
       const isChosen = chosen === w || chosen === wire.wire;
       const st = wire.fault ? "fault" : wire.state || "joined";
-      const g = svgEl(doc, "g", {tabindex: on?.choose ? "0" : null, role: on?.choose ? "button" : null, "aria-label": "Wire " + (wire.wire ?? w + 1)});
+      const g = svgEl(doc, "g", {tabindex: on?.choose ? "0" : null, role: on?.choose ? "button" : null, "aria-label": t("assembly.face.wire_n", {n: wire.wire ?? w + 1})});
       g.append(svgEl(doc, "line", {
         class: "asm-svg-wire", x1: xs[0] + 14, y1: y, x2: xs[cols - 1] - 14, y2: y,
         "data-first": String(kind === "ribbon" && w === 0), "data-chosen": String(isChosen), "data-state": st
@@ -176,7 +190,7 @@ globalThis.WaffleAssemblyFace = (() => {
   function drawStrip(el, what, on = {}) {
     const doc = el.ownerDocument || document;
     const well = doc.createElement("div");
-    well.className = "asm-well";
+    well.className = "ui-cad-well asm-well asm-strip-well";
     let current = what;
     const paint = next => {
       current = next ?? current;
@@ -191,7 +205,7 @@ globalThis.WaffleAssemblyFace = (() => {
     const W = 216, H = 152, [bw, bh] = Array.isArray(what?.size) && what.size[0] > 0 && what.size[1] > 0 ? what.size : [100, 60];
     const scale = Math.min((W - 40) / bw, (H - 52) / bh);
     const rw = bw * scale, rh = bh * scale, ox = (W - rw) / 2, oy = (H - rh) / 2 + 4;
-    const svg = svgEl(doc, "svg", {class: "asm-svg", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": what?.label || what?.title || "Board"});
+    const svg = svgEl(doc, "svg", {class: "asm-svg", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": what?.label || what?.title || t("assembly.face.board")});
     svg.append(svgEl(doc, "rect", {class: "asm-svg-board", x: ox, y: oy, width: rw, height: rh, rx: 4}));
     svg.append(svgEl(doc, "text", {x: W / 2, y: 18, "text-anchor": "middle"}, clip(what?.title || "", 26)));
     if (what?.subtitle) svg.append(svgEl(doc, "text", {class: "asm-svg-muted", x: W / 2, y: H - 8, "text-anchor": "middle"}, clip(what.subtitle, 30)));
@@ -220,7 +234,7 @@ globalThis.WaffleAssemblyFace = (() => {
   function drawBoard(el, what) {
     const doc = el.ownerDocument || document;
     const well = doc.createElement("div");
-    well.className = "asm-well";
+    well.className = "ui-cad-well asm-well";
     const paint = next => well.replaceChildren(renderBoard(doc, next ?? what));
     paint(what);
     el.append(well);
