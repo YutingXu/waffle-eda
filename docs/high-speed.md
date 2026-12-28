@@ -31,8 +31,8 @@ signals and tags, and the Altium keywords keep working.
 - **Window › Panels › Signals** lists signals with their legs, nets and the series parts each one
   crosses, tags, suggestions and issues (span conflicts, a stage that does not pair, an assumed
   polarity). New, Make differential, Flip, Tag, Rename, Split at a part, Merge, Remove; each is
-  one undo step. On the board, right-click a net: **Show signal …** opens the panel on its signal,
-  **Declare Signal from …** declares one.
+  one undo step. On the board, right-click a net: **Net › Show signal …** opens the panel on its signal,
+  **Net › Declare signal from …** declares one.
 - **Design › Constraint manager** has **Signals** and **Tags** sheets: each row's nets, failing nets
   and length spread, and width, length, match tolerance, clearance and impedance profile constraints
   that edit rules scoped `InSignal('…')` / `HasTag('…')`.

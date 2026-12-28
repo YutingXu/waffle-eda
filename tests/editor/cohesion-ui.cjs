@@ -33,6 +33,21 @@ async function run() {
     for (const a of ["sch-power", "sch-port", "sch-text"]) assert.ok(bar.some(([action, , scope]) => action === a && scope === "schematic"), a + " on the schematic Active Bar");
   });
 
+  await test("every object's menu keeps one order: Properties, its own commands, arrange, edit, its net, then comment, history and rules", async () => {
+    // Listed by the type itself: rows between Properties and the first shared one. A shared row out of place, or an own row after one, breaks it.
+    const shared = ["query-panel", "cross-probe", "cross-select", "lock", "unlock", "flip-side", "rotate-cw", "mirror-x", "mirror-y", "cut", "copy", "duplicate", "delete",
+      "select-net", "highlight-net", "net-properties", "drc-check-net", "signals-panel", "delete-net-copper", "comment-add", "object-history", "rules"];
+    for (const kind of ["schematic", "pcb"]) for (const [type, rows] of Object.entries(globalThis.WaffleContextMenu.table(kind))) {
+      if (type === "canvas" || type === "marker") continue;
+      assert.equal(rows[0], "toggle-right", kind + " " + type + " starts with Properties");
+      const from = rows.findIndex(r => shared.includes(r)), tail = rows.slice(from);
+      assert.deepEqual(tail.filter(r => !shared.includes(r)), [], kind + " " + type + ": own commands stand before the shared ones");
+      // (The net's history has the action of the object's own, so the static table lists that one with the net.)
+      assert.deepEqual(tail.filter(r => r !== "object-history"), shared.filter(r => r !== "object-history" && tail.includes(r)), kind + " " + type);
+      assert.ok(tail.includes("object-history") && tail.at(-1) === "rules", kind + " " + type);
+    }
+  });
+
   H.selectDocument(sheet().id);
   const [a, b] = parts(sheet());
   await test("a schematic component shows Comment, Rotation (°), Show comment and Locked, as on the board", async () => {

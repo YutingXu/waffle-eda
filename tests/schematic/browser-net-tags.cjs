@@ -69,7 +69,7 @@ async function netTags(browser) {
       const menu = await page.evaluate(id => {
         const H = WaffleNavHost, d = H.doc(), item = d.items.find(i => i.id === id);
         WaffleContextMenu.open(H, 300, 300, {hit:{item, doc:d, point:[item.x, item.y]}});
-        const m = [...document.querySelectorAll(".nav-menu[role=menu]")].at(-1);
+        const m = document.querySelector(".nav-menu[role=menu]");
         const out = {head:m.querySelector(".nav-menu-head")?.textContent, net:!!m.querySelector('[data-menu-action="select-net"]')};
         WaffleContextMenu.close(false);
         return out;

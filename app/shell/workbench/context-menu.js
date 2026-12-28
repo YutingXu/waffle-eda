@@ -4,14 +4,10 @@
 // Cross Probe / Cross Select); once this module has loaded (lazy, on the first right-click) it
 // delegates the menu to open() here, which builds the entries for the object under the pointer:
 //
-//   part          Properties, Find Similar, Cross Probe, Edit Footprint / Symbol, Lock, Flip, Swap ▸
-//   wire / label  Select Net, Highlight Net, Split Wire, Find Similar, Cross Probe (schematic)
-//   track / net   Select Net, Highlight Net, Length Tune, Net Properties, Delete Net Copper, Constraints
-//   via / pad     Properties, Via Stack, Select Net, Highlight Net, Via Fence
-//   pour          Repour (this pour), Repour All, Edit Outline, Pour Properties, Polygon Manager, Live Pours
+//   part, track, wire or net tag, via or pad, pour, region, frame, other objects: one order, objectMenu() below
 //   DRC marker    Fix, Explain, Ignore Until Next Check, Waive… (saved with the board), Show in Messages, Rules
 //   empty canvas  Paste, Place ▸, View ▸ (with the overlay toggles checked), Select All
-//   every object and the canvas end with Add Comment (Annotate mode's composer on what was clicked)
+//   Add Comment is Annotate mode's composer on what was clicked
 //
 // Every entry names an action id, the same one the menus, palette and keymap use, so the menu
 // shows the key hint and scripts/reachability.py can list it. A few net and DRC actions are
@@ -56,11 +52,11 @@ globalThis.WaffleContextMenu = (() => {
   // to the schematic or the board; `when(ctx)` hides it, `enabled(ctx)` greys it out, as does the action's own
   // refusal (keymap.js SELECTION). `borrowed`: the entry does something else than its action, so it shows no key.
   const net = ctx => !!ctx.net;
-  const EDIT = [SEP, ["Cut", "cut"], ["Copy", "copy"], ["Duplicate", "duplicate"], ["Delete", "delete"]];
-  const SHEET_TURN = [["Rotate selection", "rotate-cw"], ["Mirror horizontally", "mirror-x", {kind:"schematic"}], ["Mirror vertically", "mirror-y", {kind:"schematic"}]];
-  const TURN = [["Flip to other side", "flip-side", {kind:"pcb"}], ...SHEET_TURN];
-  // Git (blame.js): who changed the object under the pointer, every change listed.
-  const TAIL = [SEP, ["Show history of this object", "object-history", {when:ctx => !!ctx.item, run:ctx => objectHistory(ctx)}], ["Add comment", "comment-add", {run:addComment}], ["Cross select mode", "cross-select", {check:() => !!XP()?.crossSelect?.()}], ["Rules for this…", "rules", {when:ctx => !!(ctx.item || ctx.net), run:rulesForThis}], ["Properties", "toggle-right", {borrowed:true, run:showProperties}]];
+  const PROPERTIES = ["Properties", "toggle-right", {borrowed:true, run:showProperties}];
+  const SIMILAR = ["Find similar objects…", "find-similar"];
+  const PROBE = ["Cross probe", "cross-probe", {enabled:ctx => !!ctx.target, label:ctx => ctx.kind === "pcb" ? "Show in schematic" : "Show on board", run:ctx => XP()?.probe(ctx.target)}];
+  const CROSS_SELECT = ["Cross select mode", "cross-select", {check:() => !!XP()?.crossSelect?.()}];
+  const COMMENT = ["Add comment", "comment-add", {run:addComment}];
   // Filter panel (query-view.js): the query that matches this object and objects like it.
   const FILTER = ["Filter by this", "query-panel", {borrowed:true, run:filterByThis, enabled:ctx => ctx.item !== null}];
   const meanderIdOf = ctx => ctx._meanderId !== undefined ? ctx._meanderId : (ctx._meanderId = ctx.doc && ctx.item ? globalThis.WaffleLength?.meanderOfItem?.(ctx.doc, ctx.item, ctx.point) || null : null);
@@ -88,36 +84,36 @@ globalThis.WaffleContextMenu = (() => {
       run:ctx => signalsPanel(ctx, P => edit(ctx, () => P.actions.newSignal(ctx.host.project(), ctx.doc, {nets:[ctx.net]}), SIGNALS))}],
     ["Declare differential pair", "signals-panel", {kind:"pcb", when:ctx => !signalOf(ctx) && !!pairOffer(ctx), label:ctx => { const g = pairOffer(ctx); return t("ctx.pair_declare", {name:g.name, positive:g.positive, negative:g.negative}); },
       run:ctx => { const g = pairOffer(ctx); signalsPanel(ctx, P => edit(ctx, () => P.actions.accept(ctx.host.project(), ctx.doc, {suggestion:g}), SIGNALS)); }}],
+    ["Delete net copper", "delete-net-copper", {kind:"pcb"}]
   ];
-  const LOCK = [
+  const ARRANGE = [
     ["Lock", "lock", {kind:"pcb", when:ctx => !!ctx.item && !ctx.item.locked}],
-    ["Unlock", "unlock", {kind:"pcb", when:ctx => !!ctx.item?.locked}]
+    ["Unlock", "unlock", {kind:"pcb", when:ctx => !!ctx.item?.locked}],
+    ["Flip to other side", "flip-side", {kind:"pcb"}],
+    ["Rotate selection", "rotate-cw"], ["Mirror horizontally", "mirror-x", {kind:"schematic"}], ["Mirror vertically", "mirror-y", {kind:"schematic"}]
+  ];
+  // The one order of an object's menu: Properties; what only this type has, then finding it and its likes; lock, flip and
+  // rotate; the edit commands; its net's commands in a submenu; comment, history and rules. A type states only its own
+  // commands and which finding ones apply.
+  const objectMenu = (own, find = [FILTER], arrange = ARRANGE) => [
+    PROPERTIES, SEP, ...own, SEP, ...find, CROSS_SELECT, SEP, ...arrange,
+    SEP, ["Cut", "cut"], ["Copy", "copy"], ["Duplicate", "duplicate"], ["Delete", "delete"],
+    SEP, sub("Net", NET, {when:ctx => net(ctx) && !ctx.item?.cutout}),
+    // Git (blame.js): who changed the object under the pointer, every change listed.
+    SEP, COMMENT, ["Show history of this object", "object-history", {when:ctx => !!ctx.item, run:ctx => objectHistory(ctx)}],
+    ["Rules for this…", "rules", {when:ctx => !!(ctx.item || ctx.net), run:rulesForThis}]
   ];
   const TYPES = {
-    part: [
-      ["Properties", "toggle-right", {borrowed:true, run:showProperties}],
-      ["Find similar objects…", "find-similar"],
-      FILTER,
-      ["Cross probe", "cross-probe", {label:ctx => ctx.kind === "pcb" ? "Show in schematic" : "Show on board", run:ctx => XP()?.probe(ctx.target)}],
-      SEP,
+    part: objectMenu([
       ["Edit footprint…", "edit-footprint", {kind:"pcb"}],
       ["Edit symbol…", "edit-symbol", {kind:"schematic"}],
       ["Dynamic connector pins…", "dynamic-connector-pins", {kind:"schematic", when:ctx => !!ctx.def?.dynamic || /conn/i.test(ctx.def?.name || "")}],
-      SEP,
-      ...LOCK,
-      ...TURN,
       sub("Swap", [["Swap components", "swap-components"], ["Next footprint size", "swap-variant", {kind:"pcb"}], ["Change footprint…", "swap-variant-pick"],
         ["Replace component…", "swap-library"], ["Pin swap", "pin-swap", {when:hasAction}], ["Gate swap", "gate-swap", {when:hasAction}]]),
-      SEP,
       ["Component classes…", "component-classes", {kind:"pcb"}],
-      ["Component stress…", "component-stress"],
-      ...NET,
-      ...EDIT, ...TAIL
-    ],
-    track: [
-      ...NET,
-      ["Find similar objects…", "find-similar", {kind:"pcb"}],
-      FILTER,
+      ["Component stress…", "component-stress"]
+    ], [SIMILAR, FILTER, PROBE]),
+    track: objectMenu([
       ["Interactive length tuning", "length-tune", {kind:"pcb"}],
       ["Retune meander", "meander-retune", {kind:"pcb", when:hitMeander, run:runMeander}],
       ["Regenerate meander", "meander-regenerate", {kind:"pcb", when:hitMeander, run:runMeander}],
@@ -126,65 +122,37 @@ globalThis.WaffleContextMenu = (() => {
       ["Tune bus group", "bus-tune-group", {kind:"pcb", when:ctx => ctx.sel.length > 1}],
       ["Re-route bus", "bus-reroute", {kind:"pcb", when:ctx => !!globalThis.WaffleBusRoute?.owns?.(ctx.item?.id)}],
       ["Retrace differential pair…", "diffpair-retrace", {kind:"pcb", when:ctx => /[_-]?[PN]$|\+$|-$/.test(ctx.net || "")}],
-      ["Delete net copper", "delete-net-copper", {kind:"pcb", when:net}],
-      SEP,
-      ...LOCK,
-      ["Constraint manager…", "constraints"],
-      ["Signal integrity analysis…", "si-analysis", {kind:"pcb"}],
-      ["Timing vision", "timing-vision", {kind:"pcb", check:checked}],
       ["Fence selected…", "fence-selected", {kind:"pcb"}],
       ["Teardrops…", "teardrops", {kind:"pcb"}],
-      SEP, ...TURN,
-      ...EDIT, ...TAIL
-    ],
-    via: [
-      ["Properties", "toggle-right", {borrowed:true, run:showProperties}],
+      ["Constraint manager…", "constraints"],
+      ["Signal integrity analysis…", "si-analysis", {kind:"pcb"}],
+      ["Timing vision", "timing-vision", {kind:"pcb", check:checked}]
+    ], [SIMILAR, FILTER]),
+    via: objectMenu([
       ["Edit via stack…", "viaStack", {kind:"pcb", when:ctx => ctx.item.kind === "via"}],
-      ["Interactive bus routing", "route-bus", {kind:"pcb", when:ctx => ctx.item.kind === "via" || ctx.sel.length > 1}],
       ["Via templates…", "viaTemplates", {kind:"pcb", when:ctx => ctx.item.kind === "via"}],
-      SEP,
-      ...NET,
-      ["Find similar objects…", "find-similar", {kind:"pcb"}],
-      FILTER,
-      ["Delete net copper", "delete-net-copper", {kind:"pcb", when:net}],
-      ["Fence selected…", "fence-selected", {kind:"pcb"}],
-      ...LOCK,
-      SEP, ...TURN,
-      ...EDIT, ...TAIL
-    ],
-    pour: [
+      ["Interactive bus routing", "route-bus", {kind:"pcb", when:ctx => ctx.item.kind === "via" || ctx.sel.length > 1}],
+      ["Fence selected…", "fence-selected", {kind:"pcb"}]
+    ], [SIMILAR, FILTER]),
+    pour: objectMenu([
       ["Repour", "repour-selected", {kind:"pcb", when:ctx => !ctx.item?.cutout, label:ctx => ctx.item?.name ? t("ctx.repour", {name:ctx.item.name}) : tx("Repour this pour"), run:repourThis}],
       ["Repour all", "repour", {kind:"pcb"}],
       EDIT_OUTLINE,
       ["Pour properties…", "polygon-pour", {kind:"pcb", borrowed:true, when:ctx => !ctx.item?.cutout, run:pourProperties}],
-      SEP,
       ["Slice polygon pour", "polygon-slice", {kind:"pcb", when:ctx => ctx.item?.kind === "polygon" && !ctx.item?.cutout, run:runPourOp}],
       ["Combine selected polygons", "polygon-combine", {kind:"pcb", when:ctx => ctx.item?.kind === "polygon" && !ctx.item?.cutout, run:runPourOp}],
       ["Subtract polygons from selected", "polygon-subtract", {kind:"pcb", when:ctx => ctx.item?.kind === "polygon" && !ctx.item?.cutout, run:runPourOp}],
-      SEP,
       ["Polygon pour manager", "pour-manager", {kind:"pcb"}],
-      ["Live pours", "pour-live", {kind:"pcb", check:checked, when:hasAction}],
-      ...NET.map(([label, action, opts]) => [label, action, {...opts, when:ctx => !ctx.item?.cutout && (!opts?.when || opts.when(ctx))}]),
-      FILTER,
-      ...LOCK,
-      SEP, ...TURN,
-      ...EDIT, ...TAIL
-    ],
-    frame: [
+      ["Live pours", "pour-live", {kind:"pcb", check:checked, when:hasAction}]
+    ]),
+    frame: objectMenu([
       // A frame of a channel group opens that group's card (channels.js), so the entry says so.
       ["Repeat frame as channels…", "sch-repeat-channels", {kind:"schematic", label:ctx => tx(globalThis.WaffleSchChannels?.repeatLabel?.(ctx.doc, ctx.defs, ctx.sel.length ? ctx.sel : [ctx.item.id], {frame:true}) ?? "Repeat frame as channels…")}],
-      ["Convert frame to sheet", "sch-convert-frame", {kind:"schematic", run:convertFrame}],
-      ...EDIT, ...TAIL
-    ],
-    wire: [
-      ...NET,
-      ["Split wire", "split-wire", {kind:"schematic", when:ctx => ctx.item.kind === "wire"}],
-      ["Find similar objects…", "find-similar", {kind:"schematic"}],
-      FILTER,
-      ...SHEET_TURN.map(([label, action, options]) => [label, action, {...options, kind:"schematic"}]),
-      ["Cross probe", "cross-probe", {label:() => "Show on board", run:ctx => XP()?.probe(ctx.target), enabled:ctx => !!ctx.target}],
-      ...EDIT, ...TAIL
-    ],
+      ["Convert frame to sheet", "sch-convert-frame", {kind:"schematic", run:convertFrame}]
+    ], [], []),
+    wire: objectMenu([["Split wire", "split-wire", {kind:"schematic", when:ctx => ctx.item.kind === "wire"}]], [SIMILAR, FILTER, PROBE]),
+    region: objectMenu([EDIT_OUTLINE]),
+    object: objectMenu([]),
     marker: [
       ["Fix", "drc-fix", {enabled:ctx => fixable(ctx.marker), label:ctx => fixable(ctx.marker) ? "Fix…" : "Fix (no automatic fix)"}],
       ["Explain", "drc-explain"],
@@ -200,7 +168,6 @@ globalThis.WaffleContextMenu = (() => {
       ["Rules…", "rules"], ["Run design rule check", "drc"], ["Clear DRC markers", "drc-clear"],
       ["DRC markers", "drc-markers", {check:checked}]
     ],
-    object: [...NET, FILTER, ...TURN, ...LOCK, ...EDIT, ...TAIL],
     canvas: [
       ["Paste", "paste"],
       sub("Place", [
@@ -221,11 +188,10 @@ globalThis.WaffleContextMenu = (() => {
       ["Update PCB document…", "eco", {kind:"schematic"}], ["Annotate schematics…", "annotate", {kind:"schematic"}],
       ["Run design rule check", "drc", {kind:"pcb"}], ["Board shape…", "board-dimensions", {kind:"pcb"}], ["Board cutouts…", "board-cutouts", {kind:"pcb"}],
       ["Compare with…", "diff-compare-with"],
-      ...TAIL
+      SEP, COMMENT, CROSS_SELECT, PROPERTIES
     ]
   };
   TYPES.pad = TYPES.via;
-  TYPES.region = [EDIT_OUTLINE, SEP, ...TYPES.object];
 
   // ------------------------------------------------------------------ helpers
   // A toggle's state is the one the menu bar shows (the editor and modules keep those in sync).
@@ -396,6 +362,7 @@ globalThis.WaffleContextMenu = (() => {
     const out = [];
     for (const e of list) {
       if (e === SEP) {if (out.length && out.at(-1) !== SEP) out.push(SEP); continue;}
+      if (e.sub && e.when && ctx.item !== undefined && !e.when(ctx)) continue;
       if (e.sub) {const items = resolve(e.items, ctx); if (items.some(x => x !== SEP)) out.push({sub:e.sub, items:trim(items)}); continue;}
       const [label, action, o = {}] = e;
       if (o.kind && o.kind !== ctx.kind) continue;
@@ -405,9 +372,8 @@ globalThis.WaffleContextMenu = (() => {
     }
     return trim(out);
   }
-  // One entry per action and level (the shared tails repeat Properties and the edit commands).
-  function dedupe(list) {const seen = new Set(); return list.filter(e => e === SEP || e.sub || (seen.has(e.action + e.label) ? false : (seen.add(e.action + e.label), true)));}
-  function trim(list) {list = dedupe(list); list.splice(0, list.length, ...list.filter((e, i) => !(e === SEP && list[i - 1] === SEP)));while (list[0] === SEP) list.shift(); while (list.at(-1) === SEP) list.pop(); return list;}
+  // Separators only between groups that have entries.
+  function trim(list) {list = list.filter((e, i) => !(e === SEP && (!i || list[i - 1] === SEP))); while (list.at(-1) === SEP) list.pop(); return list;}
   // Static view for scripts/reachability.py: {type: [action ids]} for one editor kind.
   function table(kind) {
     const ctx = {kind, sel:[], item:undefined}, out = {};

@@ -233,6 +233,7 @@ async function contextSelectNet(page) {
   });
   try {
     await page.mouse.click(...fixture.at, {button:"right"});
+    await page.locator(".nav-menu-portal").getByRole("menuitem", {name:"Net", exact:true}).hover();
     const action = page.locator('.nav-menu-portal [data-menu-action="select-net"]');
     assert.match(await action.innerText(), /GND-CONTEXT/);
     await action.click();
