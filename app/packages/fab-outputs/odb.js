@@ -428,17 +428,22 @@ globalThis.WaffleODB = (() => {
     const simple=(points,type)=>pointRing(F.tidy(points),identity,type);
     if (f.contour) {
       const holes=f.holeContours||(f.holes||[]).map(linear);
-      if (polarity==="N" || !holes.length || G.WaffleBoardShapeSources.cutInContours(f.contour,holes)) {
+      if (!holes.length || (polarity==="N" ? G.WaffleGeometryMaterial.cutoutsClear(f.contour,holes) : G.WaffleBoardShapeSources.cutInContours(f.contour,holes))) {
         surface(t,contour(f.contour,xy.raw),holes.map(h=>contour(h,xy.raw,"H")),polarity);
         return;
       }
     }
     const quantized=points=>points.map(xy.raw).filter((p,i,all)=>!i||!same(p,all[i-1]));
-    const outer=quantized(f.points);
     if (polarity==="N") {
-      surface(t,simple(outer,"I"),(f.holes||[]).map(h=>simple(quantized(h),"H")),polarity);
+      const holes=f.holeContours||f.holes;
+      const islands=holes?.length ? G.WaffleGeometryMaterial.profile(f.contour||f.points,holes)
+        .map(({outer,holes:inner})=>({outer:outer.map(e=>e.a),holes:inner.map(h=>h.map(e=>e.a))}))
+        : [{outer:f.points,holes:[]}];
+      for (const {outer,holes:inner} of islands)
+        surface(t,simple(quantized(outer),"I"),inner.map(h=>simple(quantized(h),"H")),polarity);
       return;
     }
+    const outer=quantized(f.points);
     const holes=f.holes?.length ? F.cutIns(outer,f.holes.map(quantized)) : {contained:[],failed:[]};
     // ODB holes must be inside their island. Gerber's unattachable voids are explicit clears.
     surface(t,simple(outer,"I"),holes.contained.map(h=>simple(h,"H")),polarity);

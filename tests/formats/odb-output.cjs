@@ -362,6 +362,20 @@ function clearAndSplitCutouts() {
   // Nested (2) + overlapping (2) + crossing (0) for board-clear = 4 cutouts; fp-clear straight (1) + curved (1) + plain (0) = 2 cutouts
   assert.equal(negSets.reduce((n, body) => n + (body.match(/<Cutout>/g)?.length || 0), 0), 6,
     "IPC-2581 normalizes clear-region cutouts across board and footprint shapes");
+  // Contourless polarity:"clear" region with a protruding hole (direct plotRegion N path): ODB++ must not erase outside the island.
+  const directProject = A.project("Contourless clear hole"), directBoard = directProject.documents.find(doc => doc.kind === "pcb");
+  directBoard.outline = rect(0, 0, 20, 16);
+  directBoard.items.push({id:"sheet", kind:"graphic", layer:"Top", fill:true, closed:true, width:0, points:rect(1, 1, 19, 15)});
+  const directModel = F.analyse(directProject, directBoard);
+  directModel.layers.get("Top").push({t:"region", polarity:"clear", points:rect(4, 4, 12, 12), holes:[rect(10, 6, 16, 10)]});
+  const directOpts = {date, origin:"absolute", model:directModel};
+  const directGerber = parseGerber(F.gerber(directModel, F.gerberLayers(directModel).find(row => row.key === "Top"), F.settle(directOpts)).content);
+  const directOdb = R.read(G.WaffleODB.build(directProject, directBoard, directOpts).bytes).steps.get("pcb").layers.get("top");
+  bitmapDiff(directOdb, directGerber, "contourless clear protruding hole");
+  for (const [format, {shapes}] of [["Gerber", directGerber], ["ODB++", directOdb]]) {
+    const lit = ([x, y]) => rasterize(shapes, {x0:x-.005, y0:-y-.005, w:1, h:1, s:.01})[0];
+    assert.deepEqual([lit([8, 8]), lit([11, 8]), lit([14, 8])], [0, 1, 1], format + " contourless clear protruding hole");
+  }
 }
 // Overlapping pours of a net, each with a hole over the other's copper: verify() compares both films.
 function overlappingPours() {
