@@ -7,7 +7,7 @@ $ErrorActionPreference = 'Stop'
 
 $tools = New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP $Name)
 function Get-Tool([string]$url, [string]$file, [string]$checksum) {
-  curl.exe --fail --location --silent --show-error --connect-timeout 20 --max-time 120 --output $file $url
+  curl.exe --proto '=https' --tlsv1.2 --fail --location --silent --show-error --connect-timeout 20 --max-time 120 --output $file $url
   if ($LASTEXITCODE -ne 0 -or (Get-FileHash -Algorithm SHA256 $file).Hash -ne $checksum) {
     throw "Tool download did not match the reviewed SHA-256 for $(Split-Path -Leaf $file)."
   }
@@ -21,8 +21,7 @@ Remove-Item -LiteralPath (Join-Path $pythonDir 'python312._pth') -ErrorAction Si
 
 $rustup = Join-Path $tools 'rustup-init.exe'
 $url = 'https://static.rust-lang.org/rustup/archive/1.28.2/x86_64-pc-windows-msvc/rustup-init.exe'
-$rustSha = ((Invoke-RestMethod "$url.sha256" -TimeoutSec 20) -split '\s+')[0]
-if ($rustSha -notmatch '^[a-f0-9]{64}$') { throw 'Official rustup hash is unavailable.' }
+$rustSha = '88d8258dcf6ae4f7a80c7d1088e1f36fa7025a1cfd1343731b4ee6f385121fc0'
 Get-Tool $url $rustup $rustSha
 $env:RUSTUP_HOME = Join-Path $tools 'rustup'
 $env:CARGO_HOME = Join-Path $tools 'cargo'

@@ -29,12 +29,15 @@ run_live_operations() {
 
 shard_idx=0 shard_total=0 shard_seen=0
 if [ -n "${WAFFLE_SHARD:-}" ]; then
-  shard_idx=${WAFFLE_SHARD%/*}
-  shard_total=${WAFFLE_SHARD#*/}
-  case "$shard_idx/$shard_total" in
-    *[!0-9/]*) echo "node-suites: invalid WAFFLE_SHARD=$WAFFLE_SHARD (expected K/N)" >&2; exit 2 ;;
+  case "$WAFFLE_SHARD" in
+    */*) ;;
+    *) echo "node-suites: invalid WAFFLE_SHARD=$WAFFLE_SHARD (expected K/N)" >&2; exit 2 ;;
   esac
-  if [ "$shard_total" -lt 1 ] || [ "$shard_idx" -lt 1 ] || [ "$shard_idx" -gt "$shard_total" ]; then
+  shard_idx=${WAFFLE_SHARD%%/*}
+  shard_total=${WAFFLE_SHARD#*/}
+  case "$shard_idx" in ''|0*|*[!0-9]*) echo "node-suites: invalid WAFFLE_SHARD=$WAFFLE_SHARD (expected K/N)" >&2; exit 2 ;; esac
+  case "$shard_total" in ''|0*|*[!0-9]*) echo "node-suites: invalid WAFFLE_SHARD=$WAFFLE_SHARD (expected K/N)" >&2; exit 2 ;; esac
+  if [ "$shard_idx" -gt "$shard_total" ]; then
     echo "node-suites: invalid WAFFLE_SHARD=$WAFFLE_SHARD (expected 1<=K<=N)" >&2; exit 2
   fi
 fi

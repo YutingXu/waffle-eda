@@ -55,11 +55,16 @@ capture() {
     rc=$?
   else
     python3 -c 'import subprocess,sys
+p=subprocess.Popen(sys.argv[2:])
 try:
-  r=subprocess.run(sys.argv[2:],timeout=float(sys.argv[1]))
-  sys.exit(r.returncode)
+  rc=p.wait(timeout=float(sys.argv[1]))
 except subprocess.TimeoutExpired:
-  sys.exit(124)' "$wall" "$@" > "$output" 2> "$trace"
+  p.terminate()
+  try: p.wait(timeout=5)
+  except subprocess.TimeoutExpired:
+    p.kill(); p.wait()
+  sys.exit(124)
+sys.exit(128 - rc if rc < 0 else rc)' "$wall" "$@" > "$output" 2> "$trace"
     rc=$?
   fi
   if (( rc != 0 )); then

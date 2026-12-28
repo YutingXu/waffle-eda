@@ -102,7 +102,8 @@ if [ "$profile" = webkitgtk ] || [ "$profile" = browser ]; then
     if [ "$profile" = browser ]; then
       printf '  <dir>/usr/share/fonts/truetype/liberation</dir>\n'
     fi
-    printf '  <cachedir>%s/fc-cache</cachedir>\n' "$wrapper_dir"
+    wrapper_dir_xml=$(printf '%s' "$wrapper_dir" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g')
+    printf '  <cachedir>%s/fc-cache</cachedir>\n' "$wrapper_dir_xml"
     printf '  <alias><family>sans-serif</family><prefer><family>DejaVu Sans</family></prefer></alias>\n'
     printf '  <alias><family>system-ui</family><prefer><family>DejaVu Sans</family></prefer></alias>\n'
     printf '  <alias><family>monospace</family><prefer><family>DejaVu Sans Mono</family></prefer></alias>\n'

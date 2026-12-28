@@ -13,7 +13,7 @@
 #              the WebKit UI probes (native/tests/linux-harness/ui.py) with real X input
 #   deb        build the .deb into $out_dir and inspect it (native/tests/debian_package.py)
 #   deb-install  test the package rename, install the package from $out_dir and run the commands
-#   soak       quick-fix retention and the five-minute editing session (Chromium image)
+#   editing-suite (alias: soak)  quick-fix retention and the five-minute editing suite (Chromium image)
 #   rust       cargo test and the reproducible build check of app/engine-core.js (rust image)
 #   browser-suites       reachability, click-through, optional perf-*, gpu-pixels, standalone Chromium suites
 #   browser-integration  integration-browser and palette-actions.browser vs tests/known-failures.txt
@@ -41,12 +41,15 @@ fi
 fail=0
 shard_idx=0 shard_total=0 shard_seen=0
 if [ -n "${WAFFLE_SHARD:-}" ]; then
-  shard_idx=${WAFFLE_SHARD%/*}
-  shard_total=${WAFFLE_SHARD#*/}
-  case "$shard_idx/$shard_total" in
-    *[!0-9/]*) echo "linux-steps: invalid WAFFLE_SHARD=$WAFFLE_SHARD (expected K/N)" >&2; exit 2 ;;
+  case "$WAFFLE_SHARD" in
+    */*) ;;
+    *) echo "linux-steps: invalid WAFFLE_SHARD=$WAFFLE_SHARD (expected K/N)" >&2; exit 2 ;;
   esac
-  if [ "$shard_total" -lt 1 ] || [ "$shard_idx" -lt 1 ] || [ "$shard_idx" -gt "$shard_total" ]; then
+  shard_idx=${WAFFLE_SHARD%%/*}
+  shard_total=${WAFFLE_SHARD#*/}
+  case "$shard_idx" in ''|0*|*[!0-9]*) echo "linux-steps: invalid WAFFLE_SHARD=$WAFFLE_SHARD (expected K/N)" >&2; exit 2 ;; esac
+  case "$shard_total" in ''|0*|*[!0-9]*) echo "linux-steps: invalid WAFFLE_SHARD=$WAFFLE_SHARD (expected K/N)" >&2; exit 2 ;; esac
+  if [ "$shard_idx" -gt "$shard_total" ]; then
     echo "linux-steps: invalid WAFFLE_SHARD=$WAFFLE_SHARD (expected 1<=K<=N)" >&2; exit 2
   fi
 fi
