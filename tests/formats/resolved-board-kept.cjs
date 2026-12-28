@@ -211,6 +211,43 @@ function run(extra, steps, seed, label) {
   assert.equal(items(third), 1);
   U.reset();
 }
+// Shared live tracks, vias with tent and non-keepout polygons resolve without cloning or freezing live fields;
+// pour-only advances reuse board metadata, and partial pour boardDamage matches unchanged regions directly.
+{
+  const {project, doc} = board({twoNets: true});
+  const via = doc.items.find(i => i.kind === "via");
+  via.tent = {top: true, bottom: false};
+  const track = doc.items.find(i => i.kind === "track");
+  P.apply(doc, new Map(), {project});
+  P.live.reset(); U.reset(); J.touch(project); J.sync(project);
+  const origClone = Waffle.clone;
+  let clones = 0, clonedMeta = 0;
+  Waffle.clone = v => { clones++; if (v && typeof v === "object" && (v.outline || v.stackup)) clonedMeta++; return origClone(v); };
+  try {
+    let view = G.readEditor(project, doc);
+    clones = 0;
+    const tv = view.owner({documentId: doc.id, instancePath: [], kind: "item", id: track.id}, true);
+    const vv = view.owner({documentId: doc.id, instancePath: [], kind: "item", id: via.id}, true);
+    assert.ok(tv.features.length > 0 && vv.bores.length > 0, "shared track and via resolve");
+    assert.equal(clones, 0, "shared track and via with tent resolve without Waffle.clone");
+    assert.ok(!Object.isFrozen(track.points[0]) && !Object.isFrozen(via.tent), "live item sub-objects stay unfrozen");
+    // Read board copper at r0 before mutating pours so r0's copper report is populated.
+    view.owner({documentId: doc.id, instancePath: [], kind: "board"}, true);
+    const r0 = view.revision, prior = doc.pcbDrawing.pours;
+    assert.ok(prior.length >= 2, "board has multiple pours for partial diff");
+    doc.pcbDrawing.pours = [prior[0]];
+    doc.sourcePourSignature = "updated-pour-sig";
+    J.touch(project, {doc, pours: true}); J.sync(project);
+    clonedMeta = 0;
+    view = G.readEditor(project, doc);
+    const ch = view.changes(r0);
+    assert.equal(ch.kind, "incremental");
+    assert.ok(ch.layers.length > 0 && ch.bounds.length > 0, "partial pour change reports damage");
+    assert.equal(clonedMeta, 0, "pour-only advance and partial pour damage clone no board metadata");
+    // Verify sourcePourSignature stayed in sync on pour-only advance (not stale).
+    assert.equal(G.read({kind: "snapshot", project, root: doc, revision: view.revision}).layers.length, view.layers.length);
+  } finally { Waffle.clone = origClone; U.reset(); }
+}
 run(0, quick ? 80 : 300, 3, "small board");
 run(0, quick ? 80 : 300, 8, "small board, two nets");
 run(2500, quick ? 25 : 90, 5, "board of thousands");

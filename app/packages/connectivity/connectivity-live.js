@@ -18,7 +18,9 @@ globalThis.WaffleConnectivityLive = (() => {
   if(!globalThis.WaffleConnectivity?.kit?.order||!globalThis.WaffleConnectivity.kit.shortState)return Object.freeze({inspect:()=>null});
   const {EPS,cmp,sets,contact,contactAt,builder,airwireEdges,joinIslandLinks,order,witness,lessPair,shortKey,pairKey,shortState,restate}=WaffleConnectivity.kit,terminals=WaffleConnectivity.kit.terminals||(g=>g);
   // (an entity's own features, and where two entities in contact meet: a short's marker)
-  const featuresOf=e=>e.fs?e.fs.map(f=>f.shape):[],meetAt=(a,b)=>contactAt(a,b,featuresOf);
+  const addOne=(l,x)=>!l?x:Array.isArray(l)?(l.length<16?l.concat([x]):(l.push(x),l)):[l,x];
+  const eachOne=(l,fn)=>{if(!l)return;if(Array.isArray(l))for(let i=0;i<l.length;i++)fn(l[i]);else fn(l);};
+  const featuresOf=e=>!e.fs?[]:Array.isArray(e.fs)?e.fs.map(f=>f.shape):[e.fs.shape],meetAt=(a,b)=>contactAt(a,b,featuresOf);
   const caches=new WeakMap(),BIG=24,CHUNK=2048,CUTOUT_CHUNK=64,SCOPE_MAX=256,NEXT_TASK=Symbol();
   // A text's hash: two 32-bit FNV-style lanes in one number below 2^53 (a print keeps a number, not
   // its text).
@@ -43,12 +45,24 @@ globalThis.WaffleConnectivityLive = (() => {
   // pieces), which only a contact test and a short's marker read, is the builder's feature at its place
   // (ord) in the record's shapes: there from the pass that built it until a pass publishes, and built again
   // from the object when a later pass tests it (but for the regions costly() to cut in pieces again).
+  function allocBox(c,b){
+    const bi=c.freeBoxes.length?c.freeBoxes.pop():c.boxCount++;
+    const o=bi*4;
+    if(o+4>c.boxes.length){const next=new Float64Array(Math.max(1024,c.boxes.length*2));next.set(c.boxes);c.boxes=next;}
+    c.boxes[o]=b[0];c.boxes[o+1]=b[1];c.boxes[o+2]=b[2];c.boxes[o+3]=b[3];
+    return bi;
+  }
   class Feature{
-    constructor(s,ord){this.box=s.box;this.layers=s.layers;this.e=s.e;this.ord=ord;this.links=null;this.q=0;this.placed=false;}
+    constructor(c,s,ord){
+      this.bi=allocBox(c,s.box);
+      this.ls=(s.layers[0]<<12)|s.layers[1];
+      this.e=s.e;this.ord=ord;this.links=null;this.q=0;this.placed=false;
+    }
     get shape(){const r=this.e.rec;return (r.graph.builder&&r.shapes||shapesOf(r))[this.ord];}
   }
   const read=(B,i)=>{B.entities.length=0;B.features.length=0;B.excluded=0;B.unassigned=0;B.item(i);};
-  const sameFeature=(f,s)=>f.layers[0]===s.layers[0]&&f.layers[1]===s.layers[1]&&f.box.every((x,k)=>Object.is(x,s.box[k]));
+  const sameFeature=(B,f,s)=>{const o=f.bi*4;return (f.ls>>12)===s.layers[0]&&(f.ls&4095)===s.layers[1]&&Object.is(B[o],s.box[0])&&Object.is(B[o+1],s.box[1])&&Object.is(B[o+2],s.box[2])&&Object.is(B[o+3],s.box[3]);};
+  const finiteFeature=(B,f)=>{const o=f.bi*4;return Number.isFinite(B[o])&&Number.isFinite(B[o+1])&&Number.isFinite(B[o+2])&&Number.isFinite(B[o+3]);};
   // The geometry must be the one the record's contacts were found with, or the pass ends without an answer
   // (inspectStages): UNRECORDED, the object was changed in place and the journal does not name it yet (a
   // drag), so the graph waits for that edit; OUTDATED, something else its copper is read from changed.
@@ -58,7 +72,7 @@ globalThis.WaffleConnectivityLive = (() => {
     if(!B)throw Error("A feature's geometry is read outside a connectivity pass.");
     if(printOf(r.item)!==r.print)throw UNRECORDED;
     read(B,r.item);
-    if(B.features.length!==r.feats.length||!r.feats.every((f,k)=>sameFeature(f,B.features[k])))throw OUTDATED;
+    if(B.features.length!==r.feats.length||!r.feats.every((f,k)=>sameFeature(c.boxes,f,B.features[k])))throw OUTDATED;
     c.hot.push(r);
     return r.shapes=B.features.slice();
   }
@@ -70,45 +84,56 @@ globalThis.WaffleConnectivityLive = (() => {
     let work=0;
     for(const e of r.ents){
       let n=0;
-      for(const f of e.fs||[]){const s=r.shapes[f.ord];if(s.flat)n+=s.flat.length;else if(s.pieces)for(const p of s.pieces)n+=2*p.core.length;else if(e.kind==="region")n+=2;}
+      eachOne(e.fs,f=>{const s=r.shapes[f.ord];if(s.flat)n+=s.flat.length;else if(s.pieces)for(const p of s.pieces)n+=2*p.core.length;else if(e.kind==="region")n+=2;});
       work+=n*n;
     }
     return work>16384;
   }
-  const overlaps=(a,b)=>!(a.box[0]>b.box[2]+EPS||b.box[0]>a.box[2]+EPS||a.box[1]>b.box[3]+EPS||b.box[1]>a.box[3]+EPS)&&!(a.layers[1]<b.layers[0]||b.layers[1]<a.layers[0]);
-  function cellsOf(c,box,fn){
-    const x0=Math.floor((box[0]-EPS)/c.cell),x1=Math.floor((box[2]+EPS)/c.cell),y0=Math.floor((box[1]-EPS)/c.cell),y1=Math.floor((box[3]+EPS)/c.cell);
+  const overlaps=(B,a,b)=>{const oa=a.bi*4,ob=b.bi*4;return !(B[oa]>B[ob+2]+EPS||B[ob]>B[oa+2]+EPS||B[oa+1]>B[ob+3]+EPS||B[ob+1]>B[oa+3]+EPS)&&!((a.ls&4095)<(b.ls>>12)||(b.ls&4095)<(a.ls>>12));};
+  function cellsOf(c,f,fn){
+    const B=c.boxes,o=f.bi*4,cell=c.cell;
+    const x0=Math.floor((B[o]-EPS)/cell),x1=Math.floor((B[o+2]+EPS)/cell),y0=Math.floor((B[o+1]-EPS)/cell),y1=Math.floor((B[o+3]+EPS)/cell);
     // (a cell's key is a small integer: cells 32768 apart share a list, whose features overlaps() tells apart)
     for(let x=x0;x<=x1;x++)for(let y=y0;y<=y1;y++)fn((x&32767)<<15|(y&32767));
   }
-  const spanCells=(c,box)=>Math.max((box[2]-box[0])/c.cell,(box[3]-box[1])/c.cell);
+  const spanCells=(c,f)=>{const B=c.boxes,o=f.bi*4;return Math.max((B[o+2]-B[o])/c.cell,(B[o+3]-B[o+1])/c.cell);};
   function place(c,f){
-    if(!f.box.every(Number.isFinite))return;
-    if(spanCells(c,f.box)>BIG){c.big.add(f);return;}
-    cellsOf(c,f.box,k=>{const l=c.grid.get(k);if(l)l.push(f);else c.grid.set(k,[f]);});
+    if(!finiteFeature(c.boxes,f))return;
+    if(spanCells(c,f)>BIG){c.big.add(f);return;}
+    cellsOf(c,f,k=>{const l=c.grid.get(k);if(l)l.push(f);else c.grid.set(k,[f]);});
   }
   function unplace(c,f){
-    if(c.big.delete(f)||!f.box.every(Number.isFinite))return;
-    cellsOf(c,f.box,k=>{const l=c.grid.get(k);if(!l)return;const i=l.indexOf(f);if(i>=0){l[i]=l[l.length-1];l.pop();}if(!l.length)c.grid.delete(k);});
+    if(c.big.delete(f)||!finiteFeature(c.boxes,f))return;
+    cellsOf(c,f,k=>{const l=c.grid.get(k);if(!l)return;const i=l.indexOf(f);if(i>=0){l[i]=l[l.length-1];l.pop();}if(!l.length)c.grid.delete(k);});
   }
-  // A list with one more element: a short list is copied at its new length (an array grown by push keeps
-  // room for sixteen more, which most of these lists never take).
-  const plus=(l,x)=>!l?[x]:l.length<16?l.concat([x]):(l.push(x),l);
   // A contact: each feature lists the other (c.contacts counts them).
-  function link(c,a,b){a.links=plus(a.links,b);b.links=plus(b.links,a);c.contacts++;}
+  function link(c,a,b){a.links=addOne(a.links,b);b.links=addOne(b.links,a);c.contacts++;}
+  function unlinkOne(o,f){
+    const l=o.links;
+    if(!l)return;
+    if(l===f){o.links=null;return;}
+    if(Array.isArray(l)){
+      const i=l.indexOf(f);
+      if(i>=0){if(l.length===2)o.links=l[1-i];else{l[i]=l[l.length-1];l.pop();}}
+    }
+  }
   function unlink(c,f){
-    for(const o of f.links||[]){c.contacts--;if(o.links){const i=o.links.indexOf(f);if(i>=0){o.links[i]=o.links[o.links.length-1];o.links.pop();}}}
+    const l=f.links;
+    if(!l)return;
+    if(Array.isArray(l))for(let i=0;i<l.length;i++){c.contacts--;unlinkOne(l[i],f);}
+    else{c.contacts--;unlinkOne(l,f);}
     f.links=null;
   }
   // A feature's contacts with what is already placed; then it is placed itself.
   function connect(c,f,stamp,all){
     let tested=0;
-    const test=g=>{if(g.q===stamp||g.e===f.e)return;g.q=stamp;if(!overlaps(f,g))return;tested++;if(contact(f.shape,g.shape))link(c,f,g);};
-    if(!f.box.every(Number.isFinite)){c.odd.add(f);return 0;}
+    const B=c.boxes;
+    const test=g=>{if(g.q===stamp||g.e===f.e)return;g.q=stamp;if(!overlaps(B,f,g))return;tested++;if(contact(f.shape,g.shape))link(c,f,g);};
+    if(!finiteFeature(B,f)){c.odd.add(f);return 0;}
     // (a test that ends the pass, shapesOf, leaves no contact of a feature that is not placed)
     try{
-      if(spanCells(c,f.box)>BIG){for(const r of all)for(const g of r.feats)if(g.placed)test(g);}
-      else{cellsOf(c,f.box,k=>{const l=c.grid.get(k);if(l)for(const g of l)test(g);});for(const g of c.big)test(g);}
+      if(spanCells(c,f)>BIG){for(const r of all)for(const g of r.feats)if(g.placed)test(g);}
+      else{cellsOf(c,f,k=>{const l=c.grid.get(k);if(l)for(const g of l)test(g);});for(const g of c.big)test(g);}
     }catch(e){unlink(c,f);throw e;}
     place(c,f);f.placed=true;
     return tested;
@@ -155,9 +180,15 @@ globalThis.WaffleConnectivityLive = (() => {
     for(const e of record.ents)out.set(e,new Set());
     let contacts=0;
     for(const f of record.feats){
-      const links=f.links||[];
-      if((contacts+=links.length)>256)return false;
-      for(const g of links)out.get(f.e).add(g.e);
+      const links=f.links;
+      if(!links)continue;
+      if(Array.isArray(links)){
+        if((contacts+=links.length)>256)return false;
+        const s=out.get(f.e);for(let i=0;i<links.length;i++)s.add(links[i].e);
+      }else{
+        if(++contacts>256)return false;
+        out.get(f.e).add(links.e);
+      }
     }
     return true;
   }
@@ -533,7 +564,7 @@ globalThis.WaffleConnectivityLive = (() => {
     W.links=W.list.map(e=>e.link||=linkOf(e,W.name));
     return true;
   }
-  const sameAnchors=(a,b)=>a.length===b.length&&a.every((p,k)=>{const q=b[k];return p.at[0]===q.at[0]&&p.at[1]===q.at[1]&&p.id===q.id&&p.label===q.label&&p.key===q.key;});
+  const sameEntityAnchors=(a,b)=>{const p=a.pt,q=b.pt;if(p.length!==q.length||a.id!==b.id||a.label!==b.label||a.slot!==b.slot)return false;for(let k=0;k<p.length;k++)if(p[k]!==q[k])return false;return true;};
   const sameLink=(a,b)=>a.from[0]===b.from[0]&&a.from[1]===b.from[1]&&a.to[0]===b.to[0]&&a.to[1]===b.to[1]&&a.fromId===b.fromId&&a.toId===b.toId&&a.fromLabel===b.fromLabel&&a.toLabel===b.toLabel&&a.distance===b.distance;
   // The pieces the seeds are in, walked in turns until one is left unfinished: the finished ones
   // are joined to each other and to the rest by their lightest pairs out.
@@ -802,11 +833,11 @@ globalThis.WaffleConnectivityLive = (() => {
       const c={e:s,nets:new Set()},stack=[s],members=[s];seen.add(s);
       while(stack.length){
         const e=stack.pop();if(order(e,c.e)<0)c.e=e;
-        for(const f of e.fs||[])if(f.links)for(const h of f.links){
+        eachOne(e.fs,f=>eachOne(f.links,h=>{
           const o=h.e;
-          if(o===e||throughTie(e,o))continue;
+          if(o===e||throughTie(e,o))return;
           if(o.net)c.nets.add(o.net);else if(!seen.has(o)){seen.add(o);stack.push(o);if(hasPour)members.push(o);}
-        }
+        }));
       }
       if(c.nets.size<=1)continue;
       if(hasPour){
@@ -816,11 +847,11 @@ globalThis.WaffleConnectivityLive = (() => {
           const sn=new Set(),st=[m];let se=m;subSeen.add(m);
           while(st.length){
             const e=st.pop();if(order(e,se)<0)se=e;
-            for(const f of e.fs||[])if(f.links)for(const h of f.links){
+            eachOne(e.fs,f=>eachOne(f.links,h=>{
               const o=h.e;
-              if(o===e||o.pour||throughTie(e,o))continue;
+              if(o===e||o.pour||throughTie(e,o))return;
               if(o.net)sn.add(o.net);else if(!subSeen.has(o)){subSeen.add(o);st.push(o);}
-            }
+            }));
           }
           if(sn.size===c.nets.size){solidAll=true;break;}
           if(sn.size>1)subs.push({e:se,nets:[...sn].sort(cmp)});
@@ -853,13 +884,13 @@ globalThis.WaffleConnectivityLive = (() => {
     for(const t of seeds)add(t);
     while(queue.length){
       const t=queue.pop();
-      for(const e of K.parts.get(t)||[])for(const f of e.fs||[])if(f.links)for(const h of f.links){
-        const o=h.e;if(!throughTie(e,o))continue;
+      for(const e of K.parts.get(t)||[])eachOne(e.fs,f=>eachOne(f.links,h=>{
+        const o=h.e;if(!throughTie(e,o))return;
         contacts.push([e,o]);
         if(o.tie)add(o.tie.tie);
         if(e.g.ties)for(const u of e.g.ties)add(u);
         if(o.g.ties)for(const u of o.g.ties)add(u);
-      }
+      }));
     }
     const olds=new Set();for(const t of ids){const comp=K.comp.get(t);if(comp)olds.add(comp);}
     const rootOf=e=>e.g,standing=new Set();
@@ -932,14 +963,14 @@ globalThis.WaffleConnectivityLive = (() => {
       for(const [b,a] of swap){
         const g=a.g;b.g=g;g.ents.delete(a);g.ents.add(b);
         // (a contact through a tie's copper: the tie names the entity in its answer)
-        for(const f of b.fs||[])if(f.links)for(const h of f.links)if(h.e.tie&&throughTie(b,h.e))seeds.add(h.e.tie.tie);
+        eachOne(b.fs,f=>eachOne(f.links,h=>{if(h.e.tie&&throughTie(b,h.e))seeds.add(h.e.tie.tie);}));
         if(g.short){let m=named.get(g);if(!m)named.set(g,m=new Map());m.set(a,b);}
         if(!b.net)continue;
         const N=kept.nets.get(b.net),G=N.groups.get(groupOf(g));
         G.ents.delete(a);G.ents.add(b);
         // Its anchors place airwires when it is a pad, when its island has no pad of the net, and
         // on a net whose lands are joined into terminals first.
-        if((b.kind==="pad"||!G.pads||N.pins)&&!sameAnchors(a.anchors,b.anchors))touch(N,groupOf(g));
+        if((b.kind==="pad"||!G.pads||N.pins)&&!sameEntityAnchors(a,b))touch(N,groupOf(g));
       }
       // (an island's shorts that name an entity replaced name the one in its place)
       for(const [g,m] of named){
@@ -953,7 +984,7 @@ globalThis.WaffleConnectivityLive = (() => {
     }
     const hit=new Set(),out=new Set(gone),token={};
     for(const e of gone)hit.add(e.g);
-    for(const e of come)for(const f of e.fs||[])if(f.links)for(const h of f.links){const g=h.e.g;if(g)hit.add(g);}
+    for(const e of come)eachOne(e.fs,f=>eachOne(f.links,h=>{const g=h.e.g;if(g)hit.add(g);}));
     for(const g of hit)if(g.ties)for(const t of g.ties)seeds.add(t);
     const members=[];
     for(const g of hit)for(const e of g.ents)if(!out.has(e)){e.m=token;members.push(e);}
@@ -962,24 +993,26 @@ globalThis.WaffleConnectivityLive = (() => {
     for(const first of members){
       if(first.v===token)continue;
       const g={ents:new Set(),net:"",short:null,top:null,ties:null,dead:false},stack=[first];first.v=token;
-      let names=null,pairs=null;
-      while(stack.length){
+      let names=null,pairs=null,escaped=false;
+      while(stack.length&&!escaped){
         const e=stack.pop();g.ents.add(e);
         if(e.net){if(!g.net)g.net=e.net;else if(g.net!==e.net)(names||=new Set([g.net])).add(e.net);}
-        for(const f of e.fs||[])if(f.links)for(const h of f.links){
+        eachOne(e.fs,f=>eachOne(f.links,h=>{
+          if(escaped)return;
           const o=h.e;
           // (a contact through a net tie's copper joins nothing: the ties answer it)
-          if(throughTie(e,o)){if(e.tie)seeds.add(e.tie.tie);if(o.tie)seeds.add(o.tie.tie);continue;}
+          if(throughTie(e,o)){if(e.tie)seeds.add(e.tie.tie);if(o.tie)seeds.add(o.tie.tie);return;}
           // (a contact of two nets: the least of those of its pair of nets is that pair's witness)
           if(e.net&&o.net&&e.net!==o.net){
             const p=witness(e,o),k=pairKey(e.net,o.net),q=(pairs||=new Map()).get(k);
             if(!q||lessPair(p,q))pairs.set(k,p);
           }
-          if(o.v===token)continue;
-          if(o.m!==token)return null;   // a contact that leaves the islands in hand: not kept right
+          if(o.v===token)return;
+          if(o.m!==token){escaped=true;return;}   // a contact that leaves the islands in hand: not kept right
           o.v=token;stack.push(o);
-        }
+        }));
       }
+      if(escaped)return null;
       if(names)g.short=shortOf(g,names,pairs||new Map());
       islands.push(g);
     }
@@ -1022,20 +1055,36 @@ globalThis.WaffleConnectivityLive = (() => {
   // the base's. The base is never changed by the overlay. Returns the result for the contacts (base itself when
   // they join no two islands), or null when it cannot answer exactly (an island a net tie reads, an entity with
   // no island).
-  const regionKeys=new WeakMap();
-  const keysOf=r=>{let k=regionKeys.get(r);if(!k)regionKeys.set(r,k=(r.links||[]).map(l=>JSON.stringify(l)));return k;};
   function overlay(c,doc,kept,base,copper){
     if(kept.ties.count)return null;
     const want=new Map();
-    for(const r of copper)for(const k of keysOf(r))want.set(k,null);
-    for(const i of doc.items){const r=c.items.get(i);if(r)for(const e of r.ents)if(want.has(e.key))want.set(e.key,e);}
+    for(const r of copper){
+      const links=r.links;
+      if(!links)continue;
+      for(let k=0;k<links.length;k++){
+        const l=links[k],id=l[0]??null;
+        let slots=want.get(id);
+        if(!slots)want.set(id,slots=new Map());
+        slots.set(l[1]??null,null);
+      }
+    }
+    if(want.size){
+      for(let k=0,items=doc.items;k<items.length;k++){
+        const i=items[k],slots=want.get(i.id??null);
+        if(!slots)continue;
+        const r=c.items.get(i);
+        if(r)for(let j=0;j<r.ents.length;j++){const e=r.ents[j];if(slots.has(e.slot??null))slots.set(e.slot??null,e);}
+      }
+    }
     // The islands each region joins, as disjoint sets of islands.
     const up=new Map(),find=g=>{let r=g;for(let n=up.get(r);n!==r;n=up.get(r))r=n;for(let n=up.get(g);n!==r;n=up.get(g)){up.set(g,r);g=n;}return r;};
     let joins=0;
     for(const r of copper){
+      const links=r.links;
+      if(!links)continue;
       let first=null;
-      for(const k of keysOf(r)){
-        const e=want.get(k);
+      for(let k=0;k<links.length;k++){
+        const l=links[k],e=want.get(l[0]??null)?.get(l[1]??null);
         if(!e)continue;
         const g=e.g;
         if(!g||g.dead||g.top)return null;
@@ -1133,7 +1182,7 @@ globalThis.WaffleConnectivityLive = (() => {
     try{return yield* passStages(doc,defs,journal,cache,options);}
     catch(e){
       if(e!==UNRECORDED&&e!==OUTDATED)throw e;
-      if(e===OUTDATED)cache.delete(doc);
+      if(e===OUTDATED){const c=cache.get(doc);if(c){c.holding?.end();c.holding=null;}cache.delete(doc);}
       return null;
     }
   }
@@ -1143,13 +1192,47 @@ globalThis.WaffleConnectivityLive = (() => {
     const ties=globalThis.WaffleNetTies?.assign?globalThis.WaffleNetTies:null;
     let c=cache.get(doc);
     // (an entity's tie role is read with its object: another net-ties module reads the board again)
-    if(c&&(c.cutouts!==cutouts||c.tieModule!==ties))c=null;
+    if(c&&(c.cutouts!==cutouts||c.tieModule!==ties)){c.holding?.end();c.holding=null;c=null;}
     if(!c){
       if(isView(doc))return null;
-      c={items:new Map(),artwork:[],artworkKey:NO_COPPER,grid:new Map(),big:new Set(),odd:new Set(),contacts:0,cell:0,air:new Map(),stamp:0,byDef:new Map(),pend:new Set(),hot:[],builder:null,cutouts,tieModule:ties};cache.set(doc,c);
+      c={items:new Map(),artwork:[],artworkKey:NO_COPPER,grid:new Map(),big:new Set(),odd:new Set(),contacts:0,cell:0,boxes:new Float64Array(1024),boxCount:0,freeBoxes:[],air:new Map(),stamp:0,byDef:new Map(),pend:new Set(),hot:[],builder:null,cutouts,tieModule:ties,holding:null,projectRef:null,project:null};cache.set(doc,c);
       if(Weak&&doc.id!=null)boards.set(doc.id,new Weak(doc));
     }
-    const drop=()=>cache.delete(doc);
+    if(options?.project){
+      if(Weak)c.projectRef=new Weak(options.project);
+      else c.project=options.project;
+    }
+    const passStart=globalThis.performance?.now?.()||0;
+    const drop=()=>{c.holding?.end();c.holding=null;cache.delete(doc);};
+    const ensureHold=()=>{
+      if(cache!==caches||c.holding||!globalThis.WaffleHoldingsHost)return c.holding;
+      const docRef=Weak?new Weak(doc):null;
+      const docOf=()=>docRef?docRef.deref():doc;
+      c.holding=globalThis.WaffleHoldingsHost.hold({
+        id:"connectivity-live",owner:"connectivity",
+        of:()=>c.projectRef?c.projectRef.deref()??null:c.project??null,
+        bytes:()=>{
+          const d=docOf();
+          if(!d||caches.get(d)!==c)return 0;
+          let bytes=c.items.size*320+c.contacts*24+c.grid.size*96+c.air.size*128+c.boxes.byteLength;
+          if(c.kept){
+            for(const N of c.kept.nets.values())if(N.wires)bytes+=N.wires.list.length*448;
+            bytes+=c.kept.objects*128;
+          }
+          if(c.over)bytes+=c.over.nets.size*512;
+          return bytes;
+        },
+        busy:()=>{const d=docOf();return !!(d&&passes.get(caches)?.get(d)?.readers);},
+        needed:()=>false,
+        letGo(){
+          c.holding=null;
+          const d=docOf();
+          if(d&&caches.get(d)===c)caches.delete(d);
+        }
+      });
+      return c.holding;
+    };
+    ensureHold()?.used();
     const work=c.work=(c.work||0)+1;
     const current=()=>cache.get(doc)===c&&c.work===work;
     // The editor calls this after the edit frame, when it can share the recorded changes.
@@ -1246,7 +1329,7 @@ globalThis.WaffleConnectivityLive = (() => {
     const lose=(i,r)=>{
       if(r.defId!==undefined)c.byDef.get(r.defId)?.delete(i);
       // (a feature not placed yet is in neither the grid nor the graph)
-      for(const f of r.feats){if(f.placed){unlink(c,f);unplace(c,f);}c.odd.delete(f);f.placed=false;}
+      for(const f of r.feats){if(f.placed){unlink(c,f);unplace(c,f);}c.odd.delete(f);f.placed=false;c.freeBoxes.push(f.bi);}
       c.pend.delete(r);
       if(c.items.get(i)===r)c.items.delete(i);
     };
@@ -1268,12 +1351,12 @@ globalThis.WaffleConnectivityLive = (() => {
         const old=r;
         read(B,i);
         // (the lists at their length: the builder's grow by push)
-        r={print,def,regions,defId:i?.kind==="part"?i.def:undefined,ents:B.entities.slice(),feats:B.features.map((s,k)=>new Feature(s,k)),shapes:B.features.slice(),item:i,graph:c,excluded:B.excluded,unassigned:B.unassigned,tie:false};
+        r={print,def,regions,defId:i?.kind==="part"?i.def:undefined,ents:B.entities.slice(),feats:B.features.map((s,k)=>new Feature(c,s,k)),shapes:B.features.slice(),item:i,graph:c,excluded:B.excluded,unassigned:B.unassigned,tie:false};
         c.hot.push(r);for(const e of r.ents)e.rec=r;
         // (the entities of a net-tie part carry their roles: net-ties.js assign)
         if(ties&&i?.kind==="part")r.tie=ties.assign(i,defs,r.ents);
         // (fs: an entity's own features, for the walk over its contacts)
-        for(const f of r.feats)f.e.fs=plus(f.e.fs,f);
+        for(const f of r.feats)f.e.fs=addOne(f.e.fs,f);
         // A whole pass changes the graph as it reads; one that is cut short keeps what it read.
         if(local){if(old)removed.push([i,old]);added.push([i,r]);if(old)pairs.push([old,r]);}
         else{if(old)lose(i,old);take(i,r);added.push([i,r]);}
@@ -1285,16 +1368,16 @@ globalThis.WaffleConnectivityLive = (() => {
       for(const [i,r] of removed)lose(i,r);
       if(!artSame){
         for(const r of c.artwork){
-          for(const f of r.feats){if(f.placed){unlink(c,f);unplace(c,f);}c.odd.delete(f);f.placed=false;}
+          for(const f of r.feats){if(f.placed){unlink(c,f);unplace(c,f);}c.odd.delete(f);f.placed=false;c.freeBoxes.push(f.bi);}
           c.pend.delete(r);
         }
         c.artwork=[];c.artworkKey=artKey;
         for(const [reg,idx] of artwork){
           B.entities.length=0;B.features.length=0;B.excluded=0;B.unassigned=0;
           B.copper(reg,idx);
-          const r={print:null,def:0,regions,defId:undefined,ents:B.entities.slice(),feats:B.features.map((s,k)=>new Feature(s,k)),shapes:B.features.slice(),item:reg,artwork:true,graph:c,excluded:0,unassigned:0,tie:false};
+          const r={print:null,def:0,regions,defId:undefined,ents:B.entities.slice(),feats:B.features.map((s,k)=>new Feature(c,s,k)),shapes:B.features.slice(),item:reg,artwork:true,graph:c,excluded:0,unassigned:0,tie:false};
           for(const e of r.ents)e.rec=r;
-          for(const f of r.feats)f.e.fs=plus(f.e.fs,f);
+          for(const f of r.feats)f.e.fs=addOne(f.e.fs,f);
           c.artwork.push(r);c.pend.add(r);
         }
       }
@@ -1322,7 +1405,8 @@ globalThis.WaffleConnectivityLive = (() => {
     }
     if(!c.cell){
       let area=0,count=0;
-      for(const r of c.pend)for(const f of r.feats)if(f.box.every(Number.isFinite)){area+=(f.box[2]-f.box[0])*(f.box[3]-f.box[1]);count++;}
+      const B=c.boxes;
+      for(const r of c.pend)for(const f of r.feats)if(finiteFeature(B,f)){const o=f.bi*4;area+=(B[o+2]-B[o])*(B[o+3]-B[o+1]);count++;}
       c.cell=Math.min(50,Math.max(.25,2*Math.sqrt(area/Math.max(1,count))||1));
     }
     n=0;
@@ -1355,6 +1439,7 @@ globalThis.WaffleConnectivityLive = (() => {
       c.kept=keeping;c.last=keeping?base:null;c.ties=ties;c.linked=linked;c.pourVersion=pourVersion;
       c.journal=journal;c.seq=delta?.seq;c.outer=outer;c.defs=defs;c.docItems=doc.items;c.docv=docv;
       c.scanSeq=delta?.seq??null;c.scanJournal=journal;c.scanDefs=defs;c.scanDocv=docv;
+      const h=ensureHold();if(h){h.used();if(how==="whole")h.built((globalThis.performance?.now?.()||0)-passStart);}
       return result;
     }
     if(kept){
@@ -1393,11 +1478,16 @@ globalThis.WaffleConnectivityLive = (() => {
     const union=sets(entities.length),tieContacts=[];
     // (each contact is met from both its features)
     let nEdges=0;
-    for(const r of order)for(const f of r.feats)if(f.links)for(const h of f.links){
-      const x=f.e,y=h.e;
-      if(tieCount&&throughTie(x,y)){if(x.tie)tieContacts.push([x,y]);}
-      else union.join(x.n,y.n);
-      if((++nEdges&2047)===0){yield;if(!current())return;}
+    for(const r of order)for(const f of r.feats){
+      const links=f.links;
+      if(!links)continue;
+      const isArr=Array.isArray(links),len=isArr?links.length:1;
+      for(let j=0;j<len;j++){
+        const x=f.e,y=(isArr?links[j]:links).e;
+        if(tieCount&&throughTie(x,y)){if(x.tie)tieContacts.push([x,y]);}
+        else union.join(x.n,y.n);
+        if((++nEdges&2047)===0){yield;if(!current())return;}
+      }
     }
     // (a board whose pours join copper and has no net tie, read with the journal: its contact-only islands are kept
     // and the pours' contacts laid over them at the end, overlay)
@@ -1444,14 +1534,19 @@ globalThis.WaffleConnectivityLive = (() => {
       // The shorts' witnesses: the least contact of each pair of nets on an island (every contact is in
       // the graph).
       const direct=new Map();let n=0;
-      for(const r of order)for(const f of r.feats)if(f.links)for(const h of f.links){
-        if(++n%CHUNK===0){yield;if(!current())return;}
-        const x=f.e,y=h.e;
-        if(!x.net||!y.net||x.net===y.net||tieCount&&throughTie(x,y))continue;
-        const root=union.root(x.n),pair=witness(x,y),k=pairKey(x.net,y.net);
-        let pairs=direct.get(root);if(!pairs)direct.set(root,pairs=new Map());
-        const previous=pairs.get(k);
-        if(!previous||lessPair(pair,previous))pairs.set(k,pair);
+      for(const r of order)for(const f of r.feats){
+        const links=f.links;
+        if(!links)continue;
+        const isArr=Array.isArray(links),len=isArr?links.length:1;
+        for(let j=0;j<len;j++){
+          if(++n%CHUNK===0){yield;if(!current())return;}
+          const x=f.e,y=(isArr?links[j]:links).e;
+          if(!x.net||!y.net||x.net===y.net||tieCount&&throughTie(x,y))continue;
+          const root=union.root(x.n),pair=witness(x,y),k=pairKey(x.net,y.net);
+          let pairs=direct.get(root);if(!pairs)direct.set(root,pairs=new Map());
+          const previous=pairs.get(k);
+          if(!previous||lessPair(pair,previous))pairs.set(k,pair);
+        }
       }
       for(const root of shortedRoots){
         const group=roots.get(root),named=[],namesSet=new Set();
@@ -1496,18 +1591,10 @@ globalThis.WaffleConnectivityLive = (() => {
     c.air=air;
     const sourceNotes=(doc.notes||[]).filter(note=>/polygon|pour|plane|region|pad.stack/i.test(note));
     const keeping=!artwork.length&&delta?.seq!=null&&outer!=null&&(!linked||based)?keep(roots,shortOf,shorts,{excluded,unassigned,objects:entities.length,features:featureCount},air,nets,tied):null;
-    // Each net's airwire tree (kept airwires above), made with the islands: the first edit of a net then
-    // costs what it changed, not the tree of the whole net (a net whose lands are joined into terminals
-    // first is solved whole each time, and copper of one island waits for the edit that splits it).
-    if(keeping){
-      let made=0;
-      for(const N of keeping.nets.values()){
-        if(N.pins||N.groups.size<2)continue;
-        const W=treeOf(N);
-        if(W){W.links=N.links;N.wires=W;}
-        if((made+=N.groups.size)>CHUNK){made=0;yield;if(!current())return;}
-      }
-    }
+    // Airwire trees (N.wires) are built lazily in rewire() on the first edit that touches a net,
+    // saving k-d trees and octant graphs on open; kept islands already hold each net's links, so
+    // c.air drops its duplicate island arrays when keeping stands.
+    if(keeping)for(const a of air.values())a.islands=null;
     const out={nets,airwires,shorts,excluded,unassigned,stats:{objects:entities.length,features:featureCount,candidates,contacts:c.contacts},sourceNotes,...(tied?{ties:tied.allowed}:{})};
     if(!based||!readsPours())return publish(out,keeping);
     if(cutouts){yield NEXT_TASK;if(!current())return;}
@@ -1663,8 +1750,8 @@ globalThis.WaffleConnectivityLive = (() => {
   // the object, for those on the board}, for every object edited since, at the cost of those objects.
   const COPPER=Symbol("copper");
   const entryOf=e=>{
-    const b=[Infinity,Infinity,-Infinity,-Infinity];
-    for(const f of e.fs||[]){b[0]=Math.min(b[0],f.box[0]);b[1]=Math.min(b[1],f.box[1]);b[2]=Math.max(b[2],f.box[2]);b[3]=Math.max(b[3],f.box[3]);}
+    const b=[Infinity,Infinity,-Infinity,-Infinity],B=e.rec.graph.boxes;
+    eachOne(e.fs,f=>{const o=f.bi*4;b[0]=Math.min(b[0],B[o]);b[1]=Math.min(b[1],B[o+1]);b[2]=Math.max(b[2],B[o+2]);b[3]=Math.max(b[3],B[o+3]);});
     return {id:e.id,at:e.anchors[0]?.at,box:b};
   };
   function copperOf(doc,defs,journal,v,last){
@@ -1694,7 +1781,7 @@ globalThis.WaffleConnectivityLive = (() => {
         if(v.subject.bridge){if(!e.net)seeds.push(e);continue;}
         if(!nets.has(e.net))continue;
         let hit=false;
-        for(const f of e.fs||[])if(f.links)for(const h of f.links){const o=h.e;if(o.net!==e.net&&nets.has(o.net)&&ends.has(o.id)&&!throughTie(e,o))hit=true;}
+        eachOne(e.fs,f=>eachOne(f.links,h=>{const o=h.e;if(o.net!==e.net&&nets.has(o.net)&&ends.has(o.id)&&!throughTie(e,o))hit=true;}));
         if(hit)seeds.push(e);
       }
     };
@@ -1706,7 +1793,7 @@ globalThis.WaffleConnectivityLive = (() => {
       const e=stack.pop();
       if(e.g)islands.add(e.g);
       if(nets.has(e.net))out.push(entryOf(e));
-      for(const f of e.fs||[])if(f.links)for(const h of f.links){const o=h.e;if(!seen.has(o)&&!throughTie(e,o)){seen.add(o);stack.push(o);}}
+      eachOne(e.fs,f=>eachOne(f.links,h=>{const o=h.e;if(!seen.has(o)&&!throughTie(e,o)){seen.add(o);stack.push(o);}}));
     }
     return answer(out,islands);
   }
