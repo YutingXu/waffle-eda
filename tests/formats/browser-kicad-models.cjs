@@ -243,7 +243,135 @@ module.exports = async function kicadModels(browser) {
         "folder change invalidates Height-only batch DRC when WaffleDRCBodiesLive is unloaded");
     } finally { await offContext.close(); }
 
+    // Multi-model board: replacing a second linked KiCad model in place during Batch DRC must not drop earlier untouched models
+    // (tested with Online DRC both off and on).
+    const multiBoard = `(kicad_pcb (version 20241229) (generator "pcbnew") (general (thickness 1.6)) (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
+      (gr_rect (start 0 0) (end 70 40) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts") (uuid "00000000-0000-4000-8000-0000000000ab"))
+      ${print("U1", 15, model("${KICAD8_3DMODEL_DIR}/Own.3dshapes/body.step", 0))}
+      ${print("U3", 25, model("${KICAD8_3DMODEL_DIR}/Own.3dshapes/body.step", 0))}
+      ${print("U2", 55, model("${KIPRJMOD}/parts/lid.step", 0))})`;
+    for (const online of [false, true]) {
+      const mCtx = await browser.newContext({viewport: {width: 1280, height: 900}}), mPage = await mCtx.newPage();
+      mPage.on("pageerror", e => errors.push(e.message));
+      mPage.setDefaultTimeout(30000);
+      try {
+        await mPage.goto("http://127.0.0.1:" + server.address().port + "/index.html");
+        await mPage.waitForFunction(() => globalThis.WaffleNavHost && globalThis.WaffleLazy);
+        const multiRes = await mPage.evaluate(async ({board, body15, lid4, lid3, online}) => {
+          const root = await navigator.storage.getDirectory();
+          const putFile = async (folders, name, text) => {
+            let at = root; for (const f of folders) at = await at.getDirectoryHandle(f, {create: true});
+            const out = await (await at.getFileHandle(name, {create: true})).createWritable(); await out.write(text); await out.close();
+          };
+          await putFile(["multi-3d", "Own.3dshapes"], "body.step", body15);
+          await putFile(["multi-proj", "parts"], "lid.step", lid4);
+          globalThis.showDirectoryPicker = () => root.getDirectoryHandle(globalThis.folderToPick);
+          await WaffleLazy.need(["WaffleDRCView", "WaffleRules", "WaffleProjectRules", "WaffleKiCadModels"]);
+          WaffleDRCView.setEnabled(online);
+          await WaffleNavHost.openFiles([new File([board], "Multi.kicad_pcb")]);
+          const H = WaffleNavHost, d = H.project().documents.find(x => x.kind === "pcb");
+          H.selectDocument(d.id);
+          H.edit(() => {
+            const rules = structuredClone(WaffleRules.stored(d, H.project()));
+            rules.list = [
+              {id: "h", type: "componentHeight", name: "Height", comment: "", enabled: true, priority: 1, scope: {kind: "all"}, min: 0, max: 12},
+              {id: "cc", type: "componentClearance", name: "Bodies", comment: "", enabled: true, priority: 1, scope: {kind: "all"}, scope2: {kind: "all"}, gap: 0.5, vertical: 0.5}
+            ];
+            WaffleProjectRules.store(H.project(), d, rules);
+          }, "multi rules");
+          globalThis.folderToPick = "multi-3d"; await WaffleKiCadModels.choose("KICAD8_3DMODEL_DIR", H.project().id);
+          globalThis.folderToPick = "multi-proj"; await WaffleKiCadModels.choose("KIPRJMOD", H.project().id);
+          const snap = () => ({
+            heights: WaffleDRCView.violations(d.id).filter(v => v.type === "componentHeight").length,
+            cc: WaffleChecks.violations({doc: d.id, source: "drc-net"}).filter(v => v.raw?.type === "componentClearance").length,
+            batchMeta: WaffleChecks.meta(d.id, "drc-net")?.batch,
+            missingNote: !!document.querySelector(".msg-list")?.textContent.includes("3D model missing or not readable")
+          });
+          await WaffleDRCView.run();
+          const first = snap();
+          await putFile(["multi-proj", "parts"], "lid.step", lid3);
+          await WaffleDRCView.run();
+          const second = snap();
+          return {first, second};
+        }, {board: multiBoard, body15: box(15), lid4: box(4), lid3: box(3), online});
+        assert.deepEqual(multiRes.first, {heights: 2, cc: 1, batchMeta: true, missingNote: false}, `multi-model initial batch DRC (online=${online})`);
+        assert.deepEqual(multiRes.second, {heights: 2, cc: 1, batchMeta: true, missingNote: false}, `multi-model after in-place lid.step replacement (online=${online})`);
+        if (online) {
+          await mPage.waitForFunction(() => {
+            const d = WaffleNavHost.doc();
+            return WaffleDRCView.status() === null && !WaffleDRCView.unchecked()?.busy &&
+              WaffleDRCView.violations(d.id).filter(v => v.type === "componentHeight").length === 2;
+          });
+        }
+      } finally { await mCtx.close(); }
+    }
+
+    // Changing KiCad 3D model folders while Batch DRC is in flight must not publish the stale pre-change result as current.
+    const inFlightBoard = `(kicad_pcb (version 20241229) (generator "pcbnew") (general (thickness 1.6)) (layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))
+      (gr_rect (start 0 0) (end 60 40) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts") (uuid "00000000-0000-4000-8000-0000000000ac"))
+      ${print("U1", 15, model("${KIPRJMOD}/parts/lid.step", 0))}
+      ${print("U2", 30, model("${KIPRJMOD}/parts/lid.step", 0))})`;
+    const fCtx = await browser.newContext({viewport: {width: 1280, height: 900}}), fPage = await fCtx.newPage();
+    fPage.on("pageerror", e => errors.push(e.message));
+    fPage.setDefaultTimeout(30000);
+    try {
+      await fPage.goto("http://127.0.0.1:" + server.address().port + "/index.html");
+      await fPage.waitForFunction(() => globalThis.WaffleNavHost && globalThis.WaffleLazy);
+      const inFlightRes = await fPage.evaluate(async ({board, small, big}) => {
+        const root = await navigator.storage.getDirectory();
+        const putFile = async (folders, name, text) => {
+          let at = root; for (const f of folders) at = await at.getDirectoryHandle(f, {create: true});
+          const out = await (await at.getFileHandle(name, {create: true})).createWritable(); await out.write(text); await out.close();
+        };
+        await putFile(["inflight-small", "parts"], "lid.step", small);
+        await putFile(["inflight-big", "parts"], "lid.step", big);
+        globalThis.showDirectoryPicker = () => root.getDirectoryHandle(globalThis.folderToPick);
+        await WaffleLazy.need(["WaffleDRCView", "WaffleRules", "WaffleProjectRules", "WaffleKiCadModels"]);
+        WaffleDRCView.setEnabled(false);
+        await WaffleNavHost.openFiles([new File([board], "InFlight.kicad_pcb")]);
+        const H = WaffleNavHost, d = H.project().documents.find(x => x.kind === "pcb");
+        H.selectDocument(d.id);
+        H.edit(() => {
+          const rules = structuredClone(WaffleRules.stored(d, H.project()));
+          rules.list = [{id: "cc", type: "componentClearance", name: "Bodies", comment: "", enabled: true, priority: 1, scope: {kind: "all"}, scope2: {kind: "all"}, gap: 0.5, vertical: 0.5}];
+          WaffleProjectRules.store(H.project(), d, rules);
+        }, "inflight rule");
+        globalThis.folderToPick = "inflight-small"; await WaffleKiCadModels.choose("KIPRJMOD", H.project().id);
+        const origPost = Worker.prototype.postMessage;
+        let triggered = false, switchDone = null;
+        Worker.prototype.postMessage = function (msg, ...rest) {
+          if (!triggered && msg?.type === "drc" && msg.operation === "batch") {
+            triggered = true;
+            const origMsg = this.onmessage;
+            globalThis.folderToPick = "inflight-big";
+            switchDone = WaffleKiCadModels.choose("KIPRJMOD", H.project().id);
+            this.onmessage = function (ev) {
+              if (ev.data?.type === "result" && ev.data.id === msg.id) {
+                this.onmessage = origMsg;
+                switchDone.then(() => origMsg.call(this, ev));
+                return;
+              }
+              return origMsg.call(this, ev);
+            };
+          }
+          return origPost.call(this, msg, ...rest);
+        };
+        try {
+          await WaffleDRCView.run();
+          if (switchDone) await switchDone;
+        } finally { Worker.prototype.postMessage = origPost; }
+        return {
+          triggered,
+          cc: WaffleChecks.violations({doc: d.id, source: "drc-net"}).filter(v => v.raw?.type === "componentClearance").length,
+          batchMeta: WaffleChecks.meta(d.id, "drc-net")?.batch,
+          staleNote: !!document.querySelector(".msg-foot")?.textContent.includes("Run DRC to check this revision.")
+        };
+      }, {board: inFlightBoard, small: box(4), big: box(20)});
+      assert.deepEqual(inFlightRes, {triggered: true, cc: 1, batchMeta: true, staleNote: false},
+        "folder change during in-flight batch DRC retries and publishes the post-change violation instead of stale 0 violations");
+    } finally { await fCtx.close(); }
+
     assert.deepEqual(errors, []);
-    console.log("PASS KiCad 3D models: stand-ins and the reason, the folders, the 3D view, online clearance/height, background tab, online-off and the STEP file");
+    console.log("PASS KiCad 3D models: stand-ins and the reason, the folders, the 3D view, online clearance/height, background tab, online-off, multi-model replacement, in-flight folder switch and the STEP file");
   } finally { await context.close(); server.closeAllConnections?.(); await new Promise(done => server.close(done)); }
 };

@@ -470,11 +470,11 @@ globalThis.WaffleDRCView = (() => {
       if (again && !batchCurrent(d)) {state.onlineAt = null; pending(d); schedule();}
       else if (state.wantsStore) S()?.plan?.("drc-certs");
     }};
-  function modelsChanged() {
-    const project = host?.project?.();
+  function modelsChanged(e) {
+    const project = host?.project?.(), link = e?.detail?.link;
     if (!project) return;
     for (const d of project.documents) checks.get(d)?.stopRead?.();
-    for (const session of sessions.values()) if (session.worker?.running()) session.worker.dropLinks();
+    for (const session of sessions.values()) if (session.worker?.running()) session.worker.dropLinks(link);
     for (const d of project.documents) {
       const s = checks.get(d);
       if (!s) continue;
@@ -597,15 +597,15 @@ globalThis.WaffleDRCView = (() => {
       function publishResult(checked) {
         const {result,seeded,wantsStore} = checked;
         if (!active()) return finish();
-        // The authored board is unchanged, but its journal versions moved while the check ran (a just-opened
-        // project settles its journal floor and library once): that result is stale, so check again.
-        if (versionAtStart !== stamp(d)) {
+        // The authored board is unchanged, but its journal versions or linked models moved while the check ran
+        // (a just-opened project settles its journal floor and library once): that result is stale, so check again.
+        if (versionAtStart !== stamp(d) || checked.models != null && checked.models !== modelChanges()) {
           request.retries = (request.retries || 0) + 1;
           return request.retries > 2 ? finish() : complete();
         }
         let [list, pours] = !checked.serials ? [checked.list, checked.pours] : replies().adopt(d, checked, [[checked.list, checked.serials], [checked.pours, checked.pourSerials]]);
         manual = null;
-        last = {doc:d, result, stamp:versionAtStart, options, others:journalVersion(d)?.others, unfit:checked.unfit, models:modelChanges()};
+        last = {doc:d, result, stamp:versionAtStart, options, others:journalVersion(d)?.others, unfit:checked.unfit, models:checked.models ?? modelChanges()};
         state.pours = pours;
         state.poursAt = checksPours(d,options) ? stamp(d) : null;
         // (the batch check's shorts are the whole board's: the markers show them until the next edit)

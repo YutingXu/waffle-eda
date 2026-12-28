@@ -110,10 +110,12 @@ globalThis.WaffleLivePourClient = (() => {
     // The STEP files of parts that a rule measures (part-models.js): the worker keeps the shape of each for as long as
     // it runs. One that could not be read is asked for again by the next check. known: each file's key and stamp.
     // read(known, give) returns the rows, or gives them one by one with the buffers to transfer; give is false once this worker is gone.
-    let known = new Map(), reading = Promise.resolve();
-    function dropLinks() {
-      for (const k of [...known.keys()]) if (k.startsWith("${")) known.delete(k);
-      if (worker) worker.postMessage({type:"models", rows:[{key:"${", drop:true}]});
+    let known = new Map(), reading = Promise.resolve(), linkEpoch = 0;
+    function dropLinks(key = "${") {
+      linkEpoch++;
+      if (key === "${") { for (const k of [...known.keys()]) if (k.startsWith("${")) known.delete(k); }
+      else known.delete(key);
+      if (worker) worker.postMessage({type:"models", rows:[{key, drop:true}]});
     }
     function learn(read, onlyRunning = false) {
       const next = async () => {
@@ -131,7 +133,11 @@ globalThis.WaffleLivePourClient = (() => {
           if (rows.length) worker.postMessage({type:"models", rows}, buffers);
           return true;
         };
-        give(await read(known, give));
+        for (let tries = 0; tries < 4; tries++) {
+          const epoch = linkEpoch;
+          give(await read(known, give));
+          if (onlyRunning || worker !== to || linkEpoch === epoch) break;
+        }
       };
       return reading = reading.then(next, next); // one after the other: the next finds what this one sent
     }
@@ -512,14 +518,20 @@ globalThis.WaffleLivePourClient = (() => {
     if (session) session.worker = client;
     if (!client.running()) client.source = text;
     try {
+      let models = null;
       if (["batch", "report"].includes(options.operation)) {
         const M = globalThis.WafflePartModels || await globalThis.WaffleLazy.need("WafflePartModels");
-        if (M.measured(project,doc)) await client.learn(known => M.read(project,[doc],folder,{known}));
+        if (M.measured(project,doc)) await client.learn(async known => {
+          const rows = await M.read(project,[doc],folder,{known});
+          models = M.changes();
+          return rows;
+        });
+        models ??= M.changes();
       }
       if (!still()) throw moved();
       const preferences = Object.fromEntries(Object.values(WaffleRules.OPT_IN).map(key =>
         [key,globalThis.WafflePref?.get?.(key,false) === true]));
-      return await client.check(doc,defs,project,globalThis.WaffleUndoStore,still,{...options,preferences});
+      return {...await client.check(doc,defs,project,globalThis.WaffleUndoStore,still,{...options,preferences}), ...(models != null && {models})};
     } finally {client.source = null; if (!session) client.close();}
   }
   return Object.freeze({create,check,versionsFor,sameVersions});

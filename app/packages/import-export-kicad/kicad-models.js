@@ -36,8 +36,8 @@ globalThis.WaffleKiCadModels = (() => {
     return globalThis.WaffleLibrarySources?.db;
   }
   function changed() { folders++; seen.clear(); tell(); }
-  function tell() {
-    if (globalThis.CustomEvent) globalThis.dispatchEvent?.(new CustomEvent("atrium-kicad-models-change"));
+  function tell(detail) {
+    if (globalThis.CustomEvent) globalThis.dispatchEvent?.(new CustomEvent("atrium-kicad-models-change", detail ? {detail} : undefined));
   }
   async function choose(name = DEFAULT, projectId = "") {
     if (name !== DEFAULT && !VARIABLE.test(name)) throw Error("Enter a KiCad path variable such as KICAD10_3DMODEL_DIR.");
@@ -100,7 +100,7 @@ globalThis.WaffleKiCadModels = (() => {
     const id = key + "/" + ref.path, stamp = file ? chosen + "/" + file.stamp : "", had = seen.get(id);
     if (chosen === folders) {
       seen.set(id, {link, projectId, stamp});
-      if (had && had.stamp !== stamp) { replaced++; tell(); }
+      if (had && had.stamp !== stamp) { replaced++; tell(had.link === link ? {link} : undefined); }
     }
     if (!file) throw lost(why);
     if (file.size > MAX_BYTES) throw Error("The KiCad 3D model " + link + " is larger than 32 MB.");
