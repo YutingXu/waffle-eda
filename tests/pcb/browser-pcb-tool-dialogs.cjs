@@ -612,6 +612,53 @@ async function test(browser) {
     await win.getByRole("button", {name: "Cancel", exact: true}).click();
   });
 
+  await section(browser, "Fab profiles", async page => {
+    const win = page.getByRole("dialog", {name: /^Fab profiles · /});
+    await page.evaluate(async () => {
+      const F = await WaffleLazy.need("WaffleFabProfiles"), h = WaffleNavHost;
+      h.edit(() => F.install(h.doc(), F.applyProfile(h.doc(), "oshpark-2l", {project: h.project()}), h.project()), "profile", [{doc: h.doc(), items: [], fields: true}]);
+    });
+    // Both commands open the one window: the list, the file actions and the changes.
+    for (const command of ["fab-preset", "fabProfiles"]) {
+      await act(page, command);
+      await win.getByRole("table", {name: "Rule changes", exact: true}).waitFor();
+      for (const name of ["Save current rules…", "Import…", "Export…", "Delete…", "DFM check", /^(?:Apply profile|Applied)$/]) assert.equal(await win.getByRole("button", {name, exact: true}).count(), 1, command + ": " + name);
+      if (command === "fab-preset") await win.getByRole("button", {name: "Cancel", exact: true}).click();
+    }
+    // What stands above the comparison says what its rows say, and every column fits.
+    const rows = win.locator(".ui-manager-side").getByRole("option"), seen = {meets: 0, not: 0};
+    // A profile of the board's own rules is one that it meets.
+    await win.getByRole("button", {name: "Save current rules…", exact: true}).click();
+    await page.keyboard.press("Enter");
+    await rows.filter({hasText: "Sensor board rules"}).waitFor();
+    for (let i = 0; i < await rows.count(); i++) {
+      await rows.nth(i).click();
+      const name = await rows.nth(i).locator(".ui-row-title").textContent();
+      const found = await win.evaluate(d => {
+        const s = [...d.querySelectorAll(".ui-manager-detail .ui-section")].find(s => s.querySelector(".ui-section-title").textContent === "Compared with the board");
+        const detail = d.querySelector(".ui-manager-detail"), edge = detail.getBoundingClientRect().right;
+        if (!s) return null;
+        return {meets: /The board meets this profile/.test(s.textContent), title: s.querySelector(".ui-notice-title")?.textContent, items: s.querySelectorAll(".ui-notice li").length,
+          bad: [...s.querySelectorAll("tbody .ui-badge")].filter(b => b.textContent !== "OK").length,
+          past: [...s.querySelectorAll("th:last-child,td:last-child .ui-badge")].filter(n => n.getBoundingClientRect().right > edge).length};
+      });
+      if (!found) continue;
+      seen[found.meets ? "meets" : "not"]++;
+      assert.equal(found.past, 0, name + ": the Status column is in view");
+      if (found.meets) assert.equal(found.bad, 0, name + ": \"meets\" above a row that is not OK");
+      else assert.ok(found.title && found.items, name + ": what was found is named");
+    }
+    assert.ok(seen.meets && seen.not, JSON.stringify(seen));
+    // Leaving the layer stack out says so in what is applied.
+    await rows.filter({hasText: "JLCPCB 4-layer ("}).click();
+    assert.match(await win.locator(".ui-dialog-actions").textContent(), /layer stack/);
+    await win.getByRole("checkbox", {name: /Change the layer stack/}).uncheck();
+    assert.doesNotMatch(await win.locator(".ui-dialog-actions").textContent(), /layer stack/);
+    await win.getByRole("button", {name: "Apply profile", exact: true}).click();
+    await win.waitFor({state: "hidden"});
+    assert.deepEqual(await page.evaluate(() => { const d = WaffleNavHost.doc(); return [d.fabPreset.id, d.fabProfile.id, WaffleStackup.copperLayers(d, WaffleNavHost.defs()).length]; }), ["jlcpcb-4l", "jlcpcb-4l", 2]);
+  });
+
   await section(browser, "Board shape", async page => {
     await act(page, "board-shape");
     const tool = page.locator("[data-tool-surface=board-shape]"), stages = new Set(), names = new Set();

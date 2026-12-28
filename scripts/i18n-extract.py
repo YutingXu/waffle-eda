@@ -114,6 +114,7 @@ SOURCES = [
     # preview polish (2026-11-19): dialogs and panels of the last wave. Their DOM roots are scoped in
     # app/shell/prefs-theme-i18n/i18n-dom.js (SCOPES), which loads only for other locales, so English pays nothing.
     ("app/packages/fab-outputs/fab-presets.js", "fab", "literals"),
+    ("app/packages/fab-outputs/fab-profiles-ui.js", "fab", "literals"),
     ("app/packages/fab-outputs/fab-presets-start.js", "fab", "literals"),
     ("app/packages/dfm-dfa/dfm.js", "dfm", "literals"),
     ("app/packages/dfm-dfa/dfm-live.js", "dfm", "literals"),

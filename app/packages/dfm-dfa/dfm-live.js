@@ -65,7 +65,7 @@ globalThis.WaffleDFMLive = (() => {
     let limits = D.limitsFor(project, doc, null);
     if (!limits) {
       const p = FP.nearest(doc, h.copperLayers?.()?.length || 2);
-      if (p) { limits = FP.limits(p.id); h.info("No fab preset on this board: checking against " + p.name + " (Design › Apply fab profile… sets one)."); }
+      if (p) { limits = FP.limits(p.id); h.info("No fab preset on this board: checking against " + p.name + " (Design › Fab profiles… sets one)."); }
     }
     if (!limits) { h.info("No fab preset is available to check against."); return; }
     const show = o => M.show(h.messageContext?.() || {project}, {title: "DFM Check · " + (doc.name || "Board"), group: "DFM", rerun: () => h.act("dfm-check"), rerunLabel: "Check again", rerunTitle: "Run the DFM check again", focus: false, ...o});

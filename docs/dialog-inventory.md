@@ -155,8 +155,7 @@ Eleven tools open on the tool surface (`WaffleShell.openTool`) instead of a dial
 | app/packages/review/review-comments-ui.js | shell | 1 | Add comment to a review |
 | app/packages/import-export-altium/altium-project-export.js | shell | 1 | Export Altium project (ASCII) |
 | app/packages/fab-outputs/fab-outputs.js | shell | 1 | Fabrication outputs |
-| app/packages/fab-outputs/fab-presets.js | shell | 1 | Apply fab profile |
-| app/packages/fab-outputs/fab-profiles.js | shell | 1 | Fab profiles |
+| app/packages/fab-outputs/fab-profiles-ui.js | shell | 1 | Fab profiles (Design › Fab profiles… and Apply fab profile…) |
 | app/packages/translator-worker/import-worker-client.js | shell | 1 | Open Altium project (choose its folder or documents) |
 | app/packages/mcad-dxf/mcad-panel.js | shell | 1 | Export IDX changes and Export IDX response prompts |
 | app/packages/fab-outputs/print-ui.js | shell | 1 | Print and Export PDF |

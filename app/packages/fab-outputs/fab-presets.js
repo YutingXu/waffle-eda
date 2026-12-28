@@ -1,5 +1,5 @@
 "use strict";
-// Fab Capability Presets (Design › Apply fab profile…).
+// Fab capability presets. Their window, with the fab profiles, is fab-profiles-ui.js.
 //
 // A preset is one board house's offer as data: design rules, the layer stack (with the house's
 // own impedance stack-up and calculator inputs), board limits, DFM limits and the files the house
@@ -20,7 +20,7 @@
 //   WaffleFabPresets.define(data)              register a vendor file (the loaders call this)
 //   WaffleFabPresets.load(vendor) -> Promise    lazy-load a vendor file in the app
 //   WaffleFabPresets.list() / get(id)           resolved presets (extends applied)
-//   WaffleFabPresets.plan(project, doc, id, {defs, unit})   what applying would change (nothing is changed)
+//   WaffleFabPresets.plan(project, doc, id, {defs, unit, mode, stackup})   what applying would change (nothing is changed)
 //   WaffleFabPresets.apply(project, doc, id, {defs})  apply inside the caller's undoable edit; idempotent
 //   WaffleFabPresets.update(doc)               the recorded preset against the current data (diff)
 //   WaffleFabPresets.limits(doc | id)          numeric DFM limits for WaffleDFM
@@ -279,7 +279,24 @@ globalThis.WaffleFabPresets = (() => {
   const boardWide = r => globalThis.WaffleDesignQueryRecord.isAll(r.scope) && (!r.scope2 || globalThis.WaffleDesignQueryRecord.isAll(r.scope2));
   // Rules in a rule set other than Default (rules.js, format 1.3) belong to that set: a preset never replaces them.
   const otherSet = r => typeof r.set === "string" && r.set.toLowerCase() !== "default";
-  function rulesPlan(project, doc, p, unit) {
+  // What a plan does to the rules, by type and scope: added, changed (with the fields), removed, unchanged. Each replaced
+  // rule is listed: the first of a type and scope as the one changed, any others as removed.
+  function ruleChanges(replaced, added, unit) {
+    const was = new Map(), rows = [], removedToo = [];
+    for (const r of replaced) { if (was.has(sig(r))) removedToo.push(r); else was.set(sig(r), r); }
+    for (const r of added) {
+      const old = was.get(sig(r));
+      was.delete(sig(r));
+      if (!old) { rows.push({kind: "added", type: r.type, name: r.name, text: R().describe(r, unit)}); continue; }
+      const diff = R().types[r.type].fields.map(f => f.key).filter(k => JSON.stringify(old[k] ?? null) !== JSON.stringify(r[k] ?? null)).map(k => ({field: k, from: old[k] ?? null, to: r[k] ?? null}));
+      rows.push({kind: diff.length || old.name !== r.name ? "changed" : "unchanged", type: r.type, name: r.name, from: old.name, diff, text: R().describe(r, unit)});
+    }
+    for (const r of [...was.values(), ...removedToo]) rows.push({kind: "removed", type: r.type, name: r.name, text: R().describe(r, unit)});
+    return rows;
+  }
+  const sig = r => r.type + "|" + JSON.stringify(r.scope) + "|" + JSON.stringify(r.scope2 || null);
+  // mode "replace" also takes the place of rules scoped to nets, classes or layers; "merge" (the default) keeps them.
+  function rulesPlan(project, doc, p, unit, mode) {
     const rules = R(), key = rules.presetRuleKey;
     const current = rules.migrate(rules.stored(doc, project)), records = ruleRecords(p), own = new Set(records.map(r => r.type));
     // A type only the last preset covered (the flex rules) goes back to Waffle's default rule.
@@ -287,11 +304,10 @@ globalThis.WaffleFabPresets = (() => {
     if (left.size) records.push(...rules.create().list.filter(r => left.has(r.type)));
     const covered = new Set(records.map(r => r.type));
     const kept = [], replaced = [];
-    const sig = r => r.type + "|" + JSON.stringify(r.scope) + "|" + JSON.stringify(r.scope2 || null);
     for (const r of current.list) {
       const presetKey = key(r);
       const generated = presetKey?.startsWith("fp-") || presetKey?.startsWith("fab-");
-      (covered.has(r.type) && !otherSet(r) && (generated || boardWide(r)) ? replaced : kept).push(r);
+      (covered.has(r.type) && !otherSet(r) && (mode === "replace" || generated || boardWide(r)) ? replaced : kept).push(r);
     }
     const priorRules = replaced.filter(r => key(r)?.startsWith("fp-"));
     const priorKeys = new Map(priorRules.map(r => [key(r), r]));
@@ -312,21 +328,8 @@ globalThis.WaffleFabPresets = (() => {
       list.push({...r, id, presetKey: previous && key(previous) === r.presetKey ? previous.presetKey : r.presetKey, name});
     }
     const next = rules.validate(rules.normalize({...current, list}));
-    // Diff by rule type and scope: added, changed (with the fields), removed, unchanged.
-    const FIELDS = r => R().types[r.type].fields.map(f => f.key);
-    // Each replaced rule is listed: the first of a type and scope as the one changed, any others as removed.
-    const was = new Map(), rows = [], removedToo = [];
-    for (const r of replaced) { if (was.has(sig(r))) removedToo.push(r); else was.set(sig(r), r); }
-    for (const r of next.list.filter(r => added.has(r.id))) {
-      const old = was.get(sig(r));
-      was.delete(sig(r));
-      if (!old) { rows.push({kind: "added", type: r.type, name: r.name, text: rules.describe(r, unit)}); continue; }
-      const diff = FIELDS(r).filter(k => JSON.stringify(old[k] ?? null) !== JSON.stringify(r[k] ?? null)).map(k => ({field: k, from: old[k] ?? null, to: r[k] ?? null}));
-      rows.push({kind: diff.length || old.name !== r.name ? "changed" : "unchanged", type: r.type, name: r.name, from: old.name, diff, text: rules.describe(r, unit)});
-    }
-    for (const r of [...was.values(), ...removedToo]) rows.push({kind: "removed", type: r.type, name: r.name, text: rules.describe(r, unit)});
     const same = JSON.stringify(canon(current)) === JSON.stringify(canon(next));
-    return {rules: next, rows, same, kept: kept.length};
+    return {rules: next, rows: ruleChanges(replaced, next.list.filter(r => added.has(r.id)), unit), same, kept: kept.length};
   }
 
   // ---------------------------------------------------------------- plan and apply
@@ -371,21 +374,23 @@ globalThis.WaffleFabPresets = (() => {
     if (!p) fail("Unknown fab preset " + id + ".");
     if (!project || doc?.kind !== "pcb") fail("Choose a board layout in this project.");
     const defs = o.defs || definitions(project);
-    const rules = rulesPlan(project, doc, p, o.unit), stack = o.stackup === false ? null : stackPlan(project, doc, defs, p, o.unit);
+    const rules = rulesPlan(project, doc, p, o.unit, o.mode), stack = o.stackup === false ? null : stackPlan(project, doc, defs, p, o.unit);
     const record = recordOf(p), recordSame = JSON.stringify(doc.fabPreset || null) === JSON.stringify(record);
     const noop = rules.same && (!stack || !stack.ok || stack.same) && recordSame;
     return bindPlan(project, doc, {preset: p, record, recordSame, rules, stack, board: boardChecks(doc, p, stack, o.unit), unverified: unverified(p), noop,
       summary: summaryOf(rules, stack, recordSame)}, o.unit);
   }
-  // noun: what the dialog calls a preset ("profile"); headless results keep "preset".
-  function summaryOf(rules, stack, recordSame, noun = "preset") {
+  // noun: what the window calls a preset ("profile"); headless results keep "preset". more: what the window adds.
+  function summaryOf(rules, stack, recordSame, noun = "preset", more = []) {
     const n = k => rules.rows.filter(r => r.kind === k).length, bits = [];
     if (n("added")) bits.push(n("added") + " rule" + (n("added") === 1 ? "" : "s") + " added");
-    if (n("changed")) bits.push(n("changed") + " changed");
-    if (n("removed")) bits.push(n("removed") + " removed");
+    const rulesOf = k => n(k) + (bits.length ? "" : n(k) === 1 ? " rule" : " rules");
+    if (n("changed")) bits.push(rulesOf("changed") + " changed");
+    if (n("removed")) bits.push(rulesOf("removed") + " removed");
     if (stack?.ok && !stack.same) bits.push("layer stack: " + stack.changes.length + " change" + (stack.changes.length === 1 ? "" : "s"));
     if (stack?.turned) bits.push("the board becomes " + stack.turned);
     if (stack && !stack.ok) bits.push("layer stack not changed");
+    bits.push(...more);
     if (!recordSame) bits.push(noun + " recorded on the board");
     return bits.join(", ") || "Nothing to change: the board already uses this " + noun + ".";
   }
@@ -504,143 +509,7 @@ globalThis.WaffleFabPresets = (() => {
     fail("Unknown fab preset operation " + op + ".");
   }
 
-  // ---------------------------------------------------------------- dialog (Design › Apply fab profile…)
-  function el(tag, text, cls, attrs) { return WaffleNavCommon.elWithAttributes(tag, text, cls, attrs); }
-  const LIMIT_ROWS = [["track", "Min track"], ["space", "Min spacing"], ["viaDrill", "Min via drill"], ["viaDiameter", "Min via diameter"], ["pthRing", "Min PTH annular ring"],
-    ["minHole", "Min hole"], ["npthMin", "Min NPTH"], ["npthSlotMin", "Min unplated slot"], ["pthSlotMin", "Min plated slot"], ["holeToHolePad", "Pad hole to hole"],
-    ["edgeClearance", "Copper to routed edge"], ["vScoreClearance", "Copper to V-score"], ["maskWeb", "Min solder mask web"], ["silkWidth", "Min silkscreen line"],
-    ["silkHeight", "Min text height"], ["silkToPad", "Silkscreen to pad"], ["drillTolPlus", "Drill tolerance (+)"], ["acidTrapAngle", "Acid-trap angle", v => v + "°"],
-    ["bendStatic", "Static bend radius, 1 / 2 / 3+ layers", v => v.join(" / ") + " × thickness"], ["bendDynamic", "Dynamic bend radius, 1 / 2 / 3+ layers", v => v.join(" / ") + " × thickness"], ["viaToBend", "Via to bend zone"],
-    ["partToBend", "Component to bend zone"], ["padToBend", "Pad to bend zone"], ["stiffenerToBend", "Stiffener to bend zone"], ["stiffenerBeyondPad", "Stiffener edge beyond pads"]];
-  // A library table: header cells, then rows of cells (text or nodes). Number columns are end-aligned.
-  function table(head, rows, numbers = []) {
-    const t = el("table", null, "ui-table fps-table"), thead = el("thead"), hr = el("tr"), tb = el("tbody");
-    head.forEach((h, i) => hr.append(el("th", h, numbers.includes(i) ? "is-number" : null, {scope: "col"})));
-    for (const cells of rows) {
-      const tr = el("tr");
-      cells.forEach((c, i) => { const td = el("td", null, numbers.includes(i) ? "is-number" : null); td.append(c ?? ""); tr.append(td); });
-      tb.append(tr);
-    }
-    thead.append(hr); t.append(thead, tb);
-    return t;
-  }
-  // The twins Apply fab profile and Fab profiles (fab-profiles.js) share one manager: a side list of rows under their
-  // group heads, and the selected item's detail scrolling beside it. Each group is a K.list picker (its keys: one tab
-  // stop, arrows, Enter or Space or a press picks).
-  function manager(K, {heading} = {}) {
-    const body = el("div", null, "ui-split-manager"), side = el("div", null, "ui-manager-side"), lists = el("div", null, "ui-manager-side-list");
-    const main = el("div", null, "ui-manager-main"), detail = el("div", null, "ui-manager-detail fps-detail");
-    side.append(heading ? K.section(heading.title, {quiet: true, actions: heading.actions}, lists) : lists);
-    main.append(detail); body.append(side, main);
-    const selected = () => lists.querySelector(".ui-row[aria-selected=true]");
-    // rows: [{id, group, title, detail, meta}]; pick(id) repaints, and the picked row keeps the focus.
-    function paintList(rows, current, pick) {
-      const groups = new Map();
-      for (const r of rows) {
-        const row = K.row({title: r.title, detail: r.detail, meta: r.meta, selected: r.id === current});
-        row.dataset.id = r.id;
-        if (!groups.has(r.group)) groups.set(r.group, []);
-        groups.get(r.group).push(row);
-      }
-      const onSelect = row => { pick(row.dataset.id); selected()?.focus({preventScroll: true}); };
-      lists.replaceChildren(...[...groups].map(([group, list]) => K.section(group, {quiet: true}, K.list(list, {label: group, onSelect}))));
-    }
-    return {body, detail, paintList, selected};
-  }
-  const KIND = {added: ["Added", "success"], changed: ["Changed", "warning"], removed: ["Removed", "danger"], unchanged: ["Unchanged"]};
-  const CHECK_TONE = {error: "danger", warning: "warning"};
-  // Rule fields read as words: diameterMin → "min diameter", holePreferred → "preferred hole".
-  const fieldName = f => { const w = String(f).replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase().split(" "); if (w.length > 1 && /^(min|max|preferred)$/.test(w[w.length - 1])) w.unshift(w.pop()); return w.join(" "); };
-  async function open(ctx, opts = {}) {
-    const doc = ctx.doc;
-    if (doc?.kind !== "pcb") { ctx.info?.("Open a board layout to choose a fab preset."); return null; }
-    const presets = list();
-    if (!presets.length) { ctx.info?.("No fab presets are loaded."); return null; }
-    const K = await globalThis.WaffleLazy.need("WaffleUIKit");
-    if (ctx.isCurrent?.() === false) return;
-    let current = opts.preset || doc.fabPreset?.id || presets[0].id;
-    if (!get(current)) current = presets[0].id;
-    const view = manager(K), main = view.detail;
-    const up = update(ctx.project, doc, {defs: ctx.defs});
-    const tier = p => { const t = val(p.costTier) || "base"; return t === "base" ? "Lowest-cost options" : t === "extra" ? "Extra-cost option" : "Standard option"; };
-    const rows = () => presets.map(p => ({id: p.id, group: p.vendor + " · " + p.layers + " layers", title: p.variant ? p.variant : p.name,
-      detail: tier(p) + (p.stackup?.name ? " · " + p.stackup.name : ""), meta: ctx.doc.fabPreset?.id === p.id ? K.badge("Applied") : null}));
-    let pl = null;
-    const unit = () => ctx.project?.units, len = v => sizeText(v, unit());
-    // A rule's value: a length in the project's unit, any other as it is.
-    const fieldText = (type, key, v) => v == null ? "—" : R().types[type].fields.find(f => f.key === key).kind === "length" ? len(v) : String(v);
-    function paintMain() {
-      const p = get(current), uv = unverified(p);
-      const outdated = up?.outdated && up.recorded.id === p.id ? " The " + p.vendor + " data was updated (" + up.recorded.dataVersion + " → " + p.dataVersion + "). The changes below adopt it." : "";
-      main.replaceChildren(K.section(p.name, {quiet: true, note: p.summary || ""}, K.notice({tone: "warning", title: "Read from " + p.vendor + "'s pages on " + p.retrieved + ".",
-        text: uv.length + " value" + (uv.length === 1 ? " is" : "s are") + " unverified and use conservative defaults (marked ⚠). Check " + p.vendor + "'s current capabilities before ordering." + outdated})));
-      try { pl = plan(ctx.project, ctx.doc, p, {defs: ctx.defs, unit: unit()}); } catch (e) { main.append(K.statusLine(e.message, {tone: "danger"})); pl = null; applyAction.button.disabled = true; d.update({status: null}); return; }
-      // Rule changes: the kind as a badge, changed fields as before → after; the whole rule as the row's tooltip.
-      const rules = table(["Rule", "Kind", "Change"], pl.rules.rows.map(r => {
-        const what = r.kind !== "changed" ? r.text : el("span");
-        if (r.kind === "changed") r.diff.forEach((x, i) => what.append(i ? ", " : "", fieldName(x.field) + " ", K.diff(fieldText(r.type, x.field, x.from), fieldText(r.type, x.field, x.to))));
-        return [r.name, K.badge(...KIND[r.kind]), what];
-      }));
-      pl.rules.rows.forEach((r, i) => { rules.tBodies[0].rows[i].title = r.text; });
-      main.append(K.section("Rule changes", {}, rules, ...pl.board.map(b => K.statusLine(b.text, {tone: CHECK_TONE[b.level]}))));
-      if (pl.stack) {
-        const name = c => c.text.split(" · ")[0], rest = t => t.split(" · ").slice(1).join(" · ");
-        const stack = !pl.stack.ok ? pl.stack.problems.map(m => K.statusLine(m, {tone: "danger"})) : pl.stack.same ? [K.statusLine("Unchanged.")]
-          : [table(["Layer", "Change"], pl.stack.changes.map(c => {
-            const same = c.from && name({text: c.from}) === name(c);
-            // A layer that is new or gone reads "—" on its missing side, as a rule field that was not set does.
-            return [name(c), c.kind === "changed" && c.from ? K.diff(same ? rest(c.from) : c.from, same ? rest(c.text) : c.text)
-              : c.kind === "removed" ? K.diff(rest(c.text) || c.text, null) : K.diff(null, rest(c.text) || c.text)];
-          }))];
-        main.append(K.section("Layer stack" + (p.stackup?.name ? ": " + p.stackup.name : ""), {}, ...stack));
-      }
-      // Limits with their sources.
-      const limits = LIMIT_ROWS.filter(([k]) => p.limits[k] != null).map(([k, label, format = len]) => {
-        const x = p.limits[k], s = sourceOf(p, x), v = val(x), source = el("span");
-        if (s?.unverified) source.textContent = "Unverified: " + s.note;
-        else if (s) source.append(s.quote ? "“" + s.quote + "” " : "", el("span", s.title + ", " + s.retrieved, "fps-src", {title: s.url}), s.note ? " " + s.note : "");
-        return [label, format(v) + (s?.unverified ? " ⚠" : ""), source];
-      });
-      const outs = p.outputs || {}, files = [];
-      if (outs.gerber) files.push(["Gerber", val(outs.gerber.format) + (val(outs.gerber.x2) ? " with X2" : ", no X2 attributes") + ", " + val(outs.gerber.units) + ", Protel names (.GTL, .GBL, .GTS…), flat " + val(outs.gerber.zip)]);
-      if (outs.drill) files.push(["Drill", val(outs.drill.format) + ", " + val(outs.drill.units) + ", " + outs.drill.files]);
-      if (outs.bom) files.push(["BOM", outs.bom.name + " · " + val(outs.bom.columns).join(", ")]);
-      if (outs.cpl) files.push(["CPL", outs.cpl.name + " · " + val(outs.cpl.columns).join(", ") + " (" + val(outs.cpl.units) + ", " + val(outs.cpl.rotation) + ")"]);
-      main.append(K.section("Limits", {}, table(["Limit", "Value", "Source"], limits, [1])),
-        K.section("Outputs (File › Release… vendor bundle)", {}, ...files.map(([what, text]) => K.propRow(what, text))));
-      // The primary says why it is off: the board already uses this preset (the status).
-      applyAction.button.disabled = !!pl.noop;
-      applyAction.button.textContent = pl.noop ? "Applied" : "Apply profile";
-      d.update({status: summaryOf(pl.rules, pl.stack, pl.recordSame, "profile")});
-    }
-    const pick = id => { current = id; view.paintList(rows(), current, pick); paintMain(); };
-    const applyAction = {label: "Apply profile", role: "primary", default: false, run() {
-      if (!pl || pl.noop) return false;
-      try {
-        // The changes are worked out again on the board as it is now; what was not on show is shown first.
-        const shown = JSON.stringify(pl), next = plan(ctx.project, ctx.doc, pl.preset, {defs: ctx.defs, unit: unit()});
-        if (JSON.stringify(next) !== shown) { pick(current); throw Error("The board changed. Review the changes again."); }
-        pl = next;
-        let out;
-        const touched = [];
-        Waffle.editOrThrow(ctx, () => { out = apply(ctx.project, ctx.doc, pl, {defs: ctx.defs, touched}); }, "Apply fab preset " + pl.preset.name, () => touched);
-        ctx.info?.(pl.preset.name + ": " + out.summary + ".");
-        ctx.refresh?.();
-      } catch (e) { d.update({status: K.statusLine(e.message, {tone: "danger"})}); return false; }
-    }};
-    view.paintList(rows(), current, pick);
-    const d = globalThis.WaffleShell.dialog({title: "Apply fab profile · " + (doc.name || "Board"), size: "large", height: 640, className: "fps-dialog",
-      body: [view.body], initialFocus: view.selected,
-      actions: [{label: "DFM check", role: "utility", title: "Check the board against this preset's manufacturing limits", run() { d.close(); ctx.act?.("dfm-check"); }},
-        {label: "Cancel", role: "dismiss"}, applyAction]});
-    paintMain();
-    return d;
-  }
   function attach(host) {
-    host.registerAction("fab-preset", () => {
-      const ctx = WaffleProjectSession.command(host);
-      return loadAll().then(() => ctx.isCurrent() && open(Object.assign(ctx, {act: host.act, refresh: () => host.invalidate?.()})), e => host.info?.(e.message));
-    });
     // A board whose preset data changed since it was applied: say so once per session.
     const seen = new WeakSet();
     host.on?.("document", () => {
@@ -651,11 +520,11 @@ globalThis.WaffleFabPresets = (() => {
         if (!current() || seen.has(doc)) return;
         seen.add(doc);
         const u = update(host.project(), doc, {defs: host.defs()});
-        if (u?.outdated) host.info?.("New " + u.recorded.vendor + " preset data (" + u.current.dataVersion + "): Design › Apply fab profile… shows the changes.");
+        if (u?.outdated) host.info?.("New " + u.recorded.vendor + " preset data (" + u.current.dataVersion + "): Design › Fab profiles… shows the changes.");
       }, () => {});
     });
   }
   globalThis.WaffleNavCommon?.ready?.(attach);
   return Object.freeze({FORMAT, VERSION, VENDORS, define, readData, load, loadAll, vendors, get, list, nearest, unverified, sourceOf, limits, plan, apply, update, recordOf,
-    bindPlan, checkPlan, outputLayout, releaseSet, pnpAssemblerFor, profilesFor, ruleRecords, headless, open, manager, attach, val, hash});
+    bindPlan, checkPlan, outputLayout, releaseSet, pnpAssemblerFor, profilesFor, ruleRecords, ruleChanges, summaryOf, sizeText, headless, attach, val, hash});
 })();

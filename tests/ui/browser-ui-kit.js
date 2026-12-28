@@ -3082,7 +3082,7 @@ function checkNativeActionButtons() {
   const root = path.join(__dirname, "../..");
   const retired = [
     "app/packages/pdn/pdn-view.js", "app/packages/thermal/thermal-view.js", "app/packages/si/si.js", "app/packages/stress/stress.js",
-    "app/shell/project-io-staging/release-ui.js", "app/packages/fab-outputs/fab-profiles.js", "app/packages/pcb-stackup/stackup-ui.js"
+    "app/shell/project-io-staging/release-ui.js", "app/packages/fab-outputs/fab-profiles-ui.js", "app/packages/pcb-stackup/stackup-ui.js"
   ];
   for (const file of retired) {
     const source = fs.readFileSync(path.join(root, file), "utf8");

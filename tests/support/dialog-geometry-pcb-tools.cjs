@@ -217,10 +217,10 @@ function cases(page) {
       },
     },
     {
-      name:"Apply fab profile change and limit tables fit the detail",
+      name:"Fab profiles change, comparison and limit tables fit the detail",
       async open() {
-        const target = await open("fab-preset", /^Apply fab profile · /);
-        const {scroll, nodes} = await overrun(target, ".fps-detail", ".fps-table");
+        const target = await open("fab-preset", /^Fab profiles · /);
+        const {scroll, nodes} = await overrun(target, ".ui-manager-detail", ".ui-table");
         assert.ok(scroll <= 0.5, `The detail scrolls ${scroll} px sideways`);
         assert.ok(nodes.length && nodes.every(right => right <= 0.5), `A table runs past the dialog's padding: ${nodes}`);
       },

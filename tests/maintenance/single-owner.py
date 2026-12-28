@@ -306,7 +306,7 @@ ADAPTERS.update({
     "MH03": adapter_sites("appendMarkerInterior(", r'\bctx\.arc\(at\[0\], at\[1\], r, 0|const inner = st\.sev',
         "app/packages/drc/drc-markers.js"),
     "UI02": adapter_sites(("WaffleShell.openDialog(", "WaffleShell.dialog("), r'\bd\.showModal\s*\(',
-        """app/shell/workbench/about.js app/packages/import-export-altium/altium-project-export.js app/packages/fab-outputs/fab-presets.js app/packages/fab-outputs/fab-profiles.js
+        """app/shell/workbench/about.js app/packages/import-export-altium/altium-project-export.js app/packages/fab-outputs/fab-profiles-ui.js
            app/packages/mcad-dxf/mcad-panel.js app/packages/history-diff-merge/diff-view.js app/packages/history-diff-merge/git-picker.js app/packages/history-diff-merge/merge-ui.js"""),
     "UI04": {
         **adapter_sites("WaffleUIKit.analysisTable(", r'colspan:\s*String\(cols\.length\)',

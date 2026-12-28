@@ -231,11 +231,12 @@ async function fab(browser) {
   const page = await open(browser);
   try {
     await page.evaluate(() => WaffleNavHost.act("fab-preset"));
-    await page.locator("dialog.fps-dialog[open]").waitFor();
-    await step(page, "apply a fab preset", () => press(page, "Apply profile", "dialog.fps-dialog[open]"));
+    await page.locator("dialog.fab-profiles-dialog[open]").waitFor();
+    await step(page, "apply a fab preset", () => press(page, "Apply profile", "dialog.fab-profiles-dialog[open]"));
     await closeDialogs(page);
     await page.evaluate(() => WaffleNavHost.act("fabProfiles"));
     await page.locator("dialog.fab-profiles-dialog[open]").waitFor();
+    await page.getByRole("option").filter({hasText: "OSH Park 2-layer"}).click();
     await step(page, "apply a fab profile", () => press(page, "Apply profile", "dialog.fab-profiles-dialog[open]"));
   } finally { await page.close(); }
 }

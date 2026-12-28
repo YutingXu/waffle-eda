@@ -279,7 +279,7 @@ const CUT_LEFTOVERS = {
     ["Component library" + SMALLEST, ".ui-row-title", BADGE_ROW],
     ["Component library" + SMALLEST, ".ui-row-detail", BADGE_ROW],
     ["Rules and constraints" + SMALLEST, ".ui-status-text", "between the docks the footer's status line gives way to its buttons"],
-    ["Apply fab profile · Sensor board", "td", "the rows' own tooltips (the rule, the source) hide the cut text"],
+    ["Fab profiles · Sensor board", "td", "the rows' own tooltips (the rule, the source) hide the cut text"],
     ["Extensions", ".ui-row-title / Silkscreen Label Generator", "the unpacked extension's own tooltip hides the cut text"],
     ["Extensions", ".ui-row-detail / Waffle samples · 1.0.0", "the unpacked extension's own tooltip hides the cut text"],
     ["To-do list", "Linked object", "a long option; its tooltip shows it in full"],

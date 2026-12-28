@@ -112,7 +112,7 @@ DANGER_OK = {
     "app/packages/ai-assistant/ai-ui.js": ["the request log", "a provider key"],
     "app/packages/collab-ui/collab-presence.js": ["the objects set aside in a session"],
     "app/packages/drawings/drawing-titleblock-ui.js": ["a saved drawing template"],
-    "app/packages/fab-outputs/fab-profiles.js": ["a saved fab profile"],
+    "app/packages/fab-outputs/fab-profiles-ui.js": ["a saved fab profile"],
     "app/packages/bom/bom-optimiser.js": ["a supplier key"],
     "app/packages/editor-tools/clip-history.js": ["a pinned clip", "the clipboard history"],
     "app/packages/library/library-panel-ui.js": ["unsaved changes to a library", "a library no file holds"],
