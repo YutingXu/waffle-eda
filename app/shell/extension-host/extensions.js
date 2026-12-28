@@ -546,7 +546,7 @@ globalThis.WaffleExtensions = (() => {
     }
     let resolveReady, rejectReady;
     p.ready = new Promise((res, rej) => { resolveReady = res; rejectReady = rej; });
-    p.inline = !!w.inline; p.cpu = []; p.lastUse = Date.now();
+    p.inline = !!w.inline; p.paused = 0; p.cpu = []; p.lastUse = Date.now();
     const timer = setTimeout(() => stop(p, "The extension host did not start."), 5000);
     w.onmessage = ev => {
       if (p.worker !== w) return;
@@ -575,6 +575,7 @@ globalThis.WaffleExtensions = (() => {
   function stop(p, reason, outcome = "failed") {
     if (p.ai) p.cancelled = true;
     if (!p.worker) return;
+    for (const c of contexts.values()) if (c.pool === p) c.core.release();
     const error = reason instanceof Error ? reason : Error(reason);
     try { p.worker.terminate(); } catch {}
     p.worker = null; p.queue.length = 0; p.moving = [];
@@ -617,21 +618,20 @@ globalThis.WaffleExtensions = (() => {
       const cid = ++p.nextCid;
       p.lastUse = Date.now();
       const fire = () => {
-        // Time spent waiting for the user (consent, review, dialogs) does not count.
-        if (p.paused > 0) { entry.timer = setTimeout(fire, timeoutMs); return; }
         const e = exts.get(owner);
         if (e) { e.strikes++; log(e, "error", "Stopped: exceeded the " + timeoutMs + " ms time limit."); if (e.strikes >= 3) setEnabled(e.id, false, "Disabled after repeated time-outs."); }
         stop(p, (e?.manifest.name || "A script") + " exceeded its " + timeoutMs + " ms time limit and its worker was stopped.");
       };
       const performance = globalThis.WaffleDiagnostics?.performance;
       const timing = message.t === "script" ? performance?.queue("automation", "command") : performance?.queue("extensions", "request");
-      const entry = {timer: setTimeout(fire, timeoutMs), slow: setTimeout(() => slowNotice(p, owner, true), LIMITS.slowMs), timing,
+      const entry = {left: timeoutMs, fire, pausable: message.t !== "deactivate", slow: setTimeout(() => slowNotice(p, owner, true), LIMITS.slowMs), timing,
         resolve: v => { timing?.ready(); done("completed"); resolve(v); },
         reject: (e, outcome = "failed") => { done(outcome); reject(e); }};
       const done = outcome => {
         timing?.end(outcome); clearTimeout(entry.timer); clearTimeout(entry.slow); p.lastUse = Date.now(); slowNotice(p, owner, false);
       };
       p.requests.set(cid, entry);
+      if (!p.paused || !entry.pausable) runLimit(entry);
       p.post({...message, cid});
     });
   }
@@ -642,12 +642,15 @@ globalThis.WaffleExtensions = (() => {
     for (const x of p.requests.values()) x.slowShown = true;
     ui.status(r, "stop", {text: "■ Stop " + (exts.get(owner)?.manifest.name || "script"), tooltip: "Stop the running extension or script", _action: () => stop(p, "Stopped by the user.", "cancelled")});
   }
-  // Keep a pool's time limit from firing while the user answers a prompt.
+  // Time spent waiting for the user (consent, review, dialogs, the end of a move) does not count: a pool's time limits
+  // stop with the first wait, and go on with what was left of them after the last.
+  const clock = () => globalThis.performance?.now?.() ?? Date.now();   // (no jump when the computer slept or was set right)
+  function runLimit(entry) { entry.since = clock(); entry.timer = setTimeout(entry.fire, Math.max(0, entry.left)); }
   function hold(p, value) {
-    if (!value || typeof value.then !== "function") return value;
+    if (!p.worker || !value || typeof value.then !== "function") return value;
     const worker = p.worker;
-    p.paused++;
-    return value.finally(() => { if (p.worker === worker) p.paused--; });
+    if (!p.paused++) for (const entry of p.requests.values()) if (entry.pausable) { clearTimeout(entry.timer); entry.left -= Math.max(0, clock() - entry.since); }
+    return value.finally(() => { if (p.worker === worker && !--p.paused) for (const entry of p.requests.values()) if (entry.pausable) runLimit(entry); });
   }
   function scheduleIdle(p) {
     clearTimeout(p.idle);
@@ -874,6 +877,7 @@ globalThis.WaffleExtensions = (() => {
       external: e ? externalFor(e) : undefined,
       alive: () => contexts.get(id)?.core === core && (!e || e.enabled && exts.get(id) === e) && !safeMode(),
       commandCurrent: extra.current,
+      press: extra.press, leaving: () => !!e?.leaving,
       target: writeTarget, editEpoch: () => e?.editEpoch || 0,
       group: extra.group, deadline: extra.deadline, trusted: extra.trusted,
       log: (level, a) => onLog(id, level, a.join(" "))
@@ -1340,7 +1344,7 @@ globalThis.WaffleExtensions = (() => {
     // All commands, timers and subscriptions in a worker share one API. A
     // call can arrive after the command that scheduled it has returned.
     const current = projectGuard();
-    const canStart = () => epoch === activationEpoch && e.enabled && exts.get(id) === e && !safeMode();
+    const canStart = () => epoch === activationEpoch && e.enabled && !e.leaving && exts.get(id) === e && !safeMode();
     const checkEnabled = () => {
       if (!canStart()) throw Error(e.manifest.name + " was stopped before it could start.");
     };
@@ -1392,6 +1396,12 @@ globalThis.WaffleExtensions = (() => {
   async function deactivate(id) {
     const e = exts.get(id);
     if (!e || (e.status !== "active" && e.status !== "activating")) return;
+    // Nothing of it waits for the end of a move from here on, not in its start or its last hook either.
+    e.leaving = (e.leaving || 0) + 1; contexts.get(id)?.core.release();
+    try { await (e.retiring || (e.retiring = retire(e, id).finally(() => { e.retiring = null; }))); }
+    finally { e.leaving--; }
+  }
+  async function retire(e, id) {
     await e.activation?.catch(() => {});
     const c = contexts.get(id);
     // A detached project record can still own its old context.
@@ -1442,7 +1452,7 @@ globalThis.WaffleExtensions = (() => {
   async function execute(id, ...args) {
     if (typeof id !== "string") throw Error("Command id expected.");
     // Commands reachable from extension-described UI: only built-in view commands.
-    if (id.startsWith("waffle.") || id.startsWith("atrium.")) return makeCore("waffle", {"ui:command": true}).call("commands.execute", [id, args], false);
+    if (id.startsWith("waffle.") || id.startsWith("atrium.")) return makeCore("waffle", {"ui:command": true}, {press: true}).call("commands.execute", [id, args], false);
     const current = projectGuard(), documentId = host.documentId(), focusMoved = nav()?.watchFocus?.();
     const check = () => {
       if (!current() || host.documentId() !== documentId) throw Error("The project or document changed while opening the command.");
@@ -2722,6 +2732,8 @@ globalThis.WaffleExtensions = (() => {
     } catch (e) {
       return {ok: false, error: {message: e.message, stack: e.stackText}, logs, transactions: group.transactions, undoSteps: group.steps, ms: Date.now() - started, isolated: true};
     } finally {
+      // A last call that nobody waited for has its turn when the move ends, as it has with no move.
+      if (p.worker) await core.waited();
       contexts.delete(id); scriptRecords.delete(id);
       stop(p, "The script finished."); pools.delete(id);
     }

@@ -580,7 +580,7 @@ globalThis.WafflePCBText = (() => {
   // A number for what changes the lettering of every text at once: the glyph source, and the modules that draw it and
   // read its fields.
   let glyphChanges = 0;
-  const lettering = () => (glyphChanges * 2 + (globalThis.WafflePCBTextRich ? 1 : 0)) * (FIELD_READERS + 1) + fieldReaders();
+  const lettering = () => ((glyphChanges * 2 + (globalThis.WafflePCBTextRich ? 1 : 0)) * 2 + (globalThis.WaffleSchAppearance?.singleNegation?.() === false ? 0 : 1)) * (FIELD_READERS + 1) + fieldReaders();
   function clearCache() { glyphChanges++; layoutCache.clear(); itemCache = new WeakMap(); glyphExtents = new WeakMap(); }
   function layoutItem(item, layer) {
     const p = props(item, layer), text = String(item.text ?? ""), key = signature(text, p);

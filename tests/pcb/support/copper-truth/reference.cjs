@@ -9,7 +9,7 @@
 //
 // Shapes are the reader's: {k: "circle", x, y, r}, {k: "capsule", x1, y1, x2, y2, r}, {k: "poly", rings: [[[x, y], ...]]}
 // (even-odd), in board millimetres with Y down. A thing is one electrical object:
-//   {id, what, net, layers: {Top: [shape], ...}, barrel: the same for a plated hole's wall on layers it has no land on,
+//   {id, what, net, layers: {Top: [shape], ...}, barrel: the same for a plated hole's wall on layers where no land covers it,
 //    hole: {shape, plated, layers}, at}
 const Gerber = require("../../../formats/gerber-compare.cjs");
 const {segSeg, pointSeg} = require("../../../support/segment-distance.cjs");
@@ -33,6 +33,8 @@ function holeShape(p, x, y, angle) {
   const half = ((p.slotLength || p.drill) - p.drill) / 2, d = turn([half, 0], angle + (p.slotAngle || 0));
   return half > 0 ? {k: "capsule", x1: x - d[0], y1: y - d[1], x2: x + d[0], y2: y + d[1], r: p.drill / 2} : {k: "circle", x, y, r: p.drill / 2};
 }
+// Points round a hole's shape.
+const rim = h => Array.from({length: 180}, (_, k) => { const t = k * Math.PI / 90, d = [Math.cos(t), Math.sin(t)], u = h.k === "capsule" ? [h.x2 - h.x1, h.y2 - h.y1] : [0, 0], e = d[0] * u[0] + d[1] * u[1] < 0 ? [h.x1, h.y1] : h.k === "capsule" ? [h.x2, h.y2] : [h.x, h.y]; return [e[0] + h.r * d[0], e[1] + h.r * d[1]]; });
 const strokes = (points, width) => points.slice(1).map((q, i) => ({k: "capsule", x1: points[i][0], y1: points[i][1], x2: q[0], y2: q[1], r: width / 2}));
 const flat = ring => { const out = []; for (let i = 0; i < ring.length; i += 2) out.push([ring[i], ring[i + 1]]); return out; };
 
@@ -96,7 +98,8 @@ function things(items, library, inner, split = null) {
   const box = split && [Math.min(...split.flex.map(q => q[0])), Math.min(...split.flex.map(q => q[1])), Math.max(...split.flex.map(q => q[0])), Math.max(...split.flex.map(q => q[1]))];
   const drilled = (x, y) => split && x > box[0] && x < box[2] && y > box[1] && y < box[3] ? copper.slice(1, -1) : copper;
   // A land no wider than the hole is drilled away: a film may draw it (`drawn`), and the wall of a plated hole is the
-  // copper there (`barrel`), as on a layer with no land at all.
+  // copper there (`barrel`), as on a layer with no land at all, and beside a land that leaves a part of the hole out.
+  const covers = (land, hole) => land.length && rim(hole).every(q => land.some(s => pointGap(...q, s) <= 1e-9));
   function pad(p, id, what, net, layer, x, y, angle) {
     const key = keyOf(layer), layers = {}, drawn = {}, bare = p.plated === false && p.drill >= Math.min(p.w, p.h), there = p.drill > 0 ? drilled(x, y) : copper;
     for (const l of key === "Multi" ? there : there.filter(c => c === key)) {
@@ -104,7 +107,7 @@ function things(items, library, inner, split = null) {
       if (size > 0) (size > p.drill || !p.drill ? layers : drawn)[l] = [padShape(land, x, y, angle)];
     }
     const hole = p.drill > 0 ? {shape: holeShape(p, x, y, angle), plated: p.plated !== false, layers: there} : null;
-    const barrel = hole?.plated ? Object.fromEntries(there.filter(l => !layers[l]).map(l => [l, [hole.shape]])) : {};
+    const barrel = hole?.plated ? Object.fromEntries(there.filter(l => !covers(layers[l] || [], hole.shape)).map(l => [l, [hole.shape]])) : {};
     out.push({id, what: bare ? "unplated hole" : what, net: net || "", layers, drawn, barrel, hole, at: [x, y]});
   }
   function via(v, id, what, net, x, y) {

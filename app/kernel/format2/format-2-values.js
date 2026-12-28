@@ -30,7 +30,7 @@ globalThis.WaffleFormat2Values = (() => {
   const geometryOwners = new Set([
     "value", "sheet", "clip", "crop", "ink", "regionShape", "pathArc", "arc", "body", "bodies3d",
     "symbol", "footprint", "stackup", "padStack", "boardShape", "pcbDrawing", "schDrawing",
-    "drawing", "panel", "cells", "options", "outputs", "rules", "list", "boardLabels", "hiddenBoardLabels", "view",
+    "drawing", "panel", "cells", "options", "outputs", "rules", "list", "designator", "boardLabels", "hiddenBoardLabels", "view",
     "shape", "shapes", "outline", "cutouts", "contours", "solids", "holes", "segments", "layers",
   ]);
   function nativeField(kind, path) {

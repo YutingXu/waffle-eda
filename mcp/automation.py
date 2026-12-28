@@ -1620,7 +1620,9 @@ class Automation:
             encoding = json.detect_encoding(src)
             if encoding != "utf-8":
                 src = src.decode(encoding).encode("utf-8")
-            head, _ = runner.headless("load", {"digest": server.digest}, src, timeout=120, memory=4 << 30)
+            # Copper that an earlier build of Waffle signed is asked for before the first edit (headless.js look).
+            modules = ("polygon-pour", "length") if re.search(rb'"inputs": ?"5:|"pourSignatureVersion": ?[45]\b', src) else ()
+            head, _ = runner.headless("load", {"digest": server.digest}, src, modules=modules, timeout=120, memory=4 << 30)
             self.calculation_documents = set(head.get("calculationDocuments", ()))
             self.loaded = (server.digest, runner.generation)
             self.loaded_models = models

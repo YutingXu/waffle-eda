@@ -1,6 +1,7 @@
 "use strict";
 if (!globalThis.WafflePCBText && typeof require === "function") require("../pcb-editing/pcb-text.js");
 if (!globalThis.WaffleGeometryMaterial && typeof require === "function") require("../../kernel/geometry/geometry-material.js");
+if (!globalThis.WafflePolygonPour && typeof require === "function") require("../pcb-pours/polygon-pour.js");
 if (!globalThis.WaffleMaskOpenings && typeof require === "function") require("../../kernel/geometry/mask-openings.js");
 if (!globalThis.WafflePickAndPlace && typeof require === "function") require("./pick-and-place.js");
 if (!globalThis.WaffleDRCPours && typeof require === "function") require("../drc/drc-pours.js");
@@ -1314,6 +1315,144 @@ globalThis.WaffleFabOutputs = (() => {
 
   // ---------------------------------------------------------------------------
   const plotPad = M.plotPad;
+  const maskSourceKey = obj => obj?.sourceId != null ? (obj.instance == null ? "\0" : String(obj.instance) + "\0") + String(obj.sourceId) : null;
+
+  // Spatial query over a plotted solder-mask film in exact Gerber/ODB++ draw order
+  // (pours first, then remaining features, honouring dark/clear polarity, real pad shapes,
+  // and rigid-flex mask zone boundaries).
+  function maskIndex(model, layerKey, o = settle({}), features) {
+    const raw = features ?? model?.layers?.get(layerKey) ?? [];
+    const G = globalThis.WaffleGeometry, RL = globalThis.WaffleResolvedLand;
+    const maskSide = layerKey === "Top mask" ? "Top" : layerKey === "Bottom mask" ? "Bottom" : null;
+    const EPS = 1e-6;
+    const shapes = [], bySource = new Map();
+    const flattenLoop = c => globalThis.WaffleBoardShape?.flattenContour ? WaffleBoardShape.flattenContour(c, .002) : null;
+    const buildShape = f => {
+      const clear = f.polarity === "clear";
+      if (f.t === "flash") {
+        const g = plotPad(f, o);
+        if (!g || !f.at) return null;
+        const r = (RL?.radius ? RL.radius(g) : Math.hypot(g.w || 0, g.h || 0) / 2) + EPS;
+        const contains = RL?.distance
+          ? (x, y) => RL.distance(g, [x, y], f.at, g.angle, false) <= EPS
+          : (x, y) => {
+            const dx = x - f.at[0], dy = y - f.at[1];
+            if (g.shape === "circle") { const rr = g.w / 2 + EPS; return dx * dx + dy * dy <= rr * rr; }
+            const rad = -((g.angle || 0) * Math.PI) / 180, c = Math.cos(rad), s = Math.sin(rad);
+            return Math.abs(dx * c - dy * s) <= g.w / 2 + EPS && Math.abs(dx * s + dy * c) <= g.h / 2 + EPS;
+          };
+        const sk = maskSourceKey(f);
+        if (sk != null && !clear) {
+          let probe = f.at;
+          if (!contains(f.at[0], f.at[1]) && g.poly?.length >= 3) {
+            const frame = {x: f.at[0], y: f.at[1], angle: g.angle || 0};
+            const cx = g.poly.reduce((s, p) => s + p[0], 0) / g.poly.length;
+            const cy = g.poly.reduce((s, p) => s + p[1], 0) / g.poly.length;
+            const w = A.world([cx, cy], frame);
+            probe = contains(w[0], w[1]) ? w : A.world(g.poly[0], frame);
+          }
+          let list = bySource.get(sk);
+          if (!list) bySource.set(sk, list = []);
+          list.push(probe);
+        }
+        return {clear, box: [f.at[0] - r, f.at[1] - r, f.at[0] + r, f.at[1] + r], contains};
+      }
+      if (f.t === "region") {
+        const pts = Array.isArray(f.points) && f.points.length >= 3 ? f.points : (f.contour ? flattenLoop(f.contour) : null);
+        if (!pts || pts.length < 3 || !G?.inRingAt) return null;
+        const b = A.bounds(pts);
+        if (!b) return null;
+        const holes = Array.isArray(f.holes) ? f.holes :
+          (Array.isArray(f.holeContours) ? f.holeContours.map(flattenLoop).filter(h => h && h.length >= 3) : null);
+        return {clear, box: [b[0] - EPS, b[1] - EPS, b[2] + EPS, b[3] + EPS], contains: (x, y) => {
+          if (!G.inRingAt(x, y, pts)) return false;
+          if (holes) for (const h of holes) if (Array.isArray(h) && h.length >= 3 && G.inRingAt(x, y, h)) return false;
+          return true;
+        }};
+      }
+      if (f.t === "pour" && Array.isArray(f.rings) && f.rings.length && G?.inFlatRing) {
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (const ring of f.rings) {
+          const b = ringBox(ring);
+          if (b[0] < x0) x0 = b[0]; if (b[1] < y0) y0 = b[1];
+          if (b[2] > x1) x1 = b[2]; if (b[3] > y1) y1 = b[3];
+        }
+        if (!Number.isFinite(x0)) return null;
+        return {clear, box: [x0 - EPS, y0 - EPS, x1 + EPS, y1 + EPS], contains: (x, y) => {
+          let inside = false;
+          for (const ring of f.rings) if (ring.length >= 6 && G.inFlatRing(x, y, ring)) inside = !inside;
+          return inside;
+        }};
+      }
+      if (f.t === "circle" && f.c && Number.isFinite(f.r)) {
+        const half = (f.width || 0) / 2 + EPS, outer = f.r + half;
+        return {clear, box: [f.c[0] - outer, f.c[1] - outer, f.c[0] + outer, f.c[1] + outer],
+          contains: (x, y) => Math.abs(Math.hypot(x - f.c[0], y - f.c[1]) - f.r) <= half};
+      }
+      if (f.t === "stroke") {
+        const half = (f.width || 0) / 2 + EPS, halfSq = half * half;
+        if (f.arc && f.arc.c && Number.isFinite(f.arc.r)) {
+          const a = f.arc, outer = a.r + half;
+          const sweep = A.arcSweep ? A.arcSweep(a) : ((a.end ?? 0) - (a.start ?? 0));
+          const full = Math.abs(sweep) >= 360 - 1e-6;
+          const p0 = !full && A.arcPoint ? A.arcPoint(a, a.start ?? 0) : null;
+          const p1 = !full && A.arcPoint ? A.arcPoint(a, (a.start ?? 0) + sweep) : null;
+          return {clear, box: [a.c[0] - outer, a.c[1] - outer, a.c[0] + outer, a.c[1] + outer], contains: (x, y) => {
+            if (Math.abs(Math.hypot(x - a.c[0], y - a.c[1]) - a.r) <= half) {
+              if (full) return true;
+              const ang = Math.atan2(-(y - a.c[1]), x - a.c[0]) * 180 / Math.PI;
+              const rel = sweep < 0 ? norm360((a.start ?? 0) - ang) : norm360(ang - (a.start ?? 0));
+              if (rel <= Math.abs(sweep) + 1e-3) return true;
+            }
+            if (p0 && (x - p0[0]) ** 2 + (y - p0[1]) ** 2 <= halfSq) return true;
+            if (p1 && (x - p1[0]) ** 2 + (y - p1[1]) ** 2 <= halfSq) return true;
+            return false;
+          }};
+        }
+        if (Array.isArray(f.points) && f.points.length >= 1) {
+          const b = A.bounds(f.points);
+          if (!b) return null;
+          return {clear, box: [b[0] - half, b[1] - half, b[2] + half, b[3] + half], contains: (x, y) => {
+            if (f.points.length === 1) return (x - f.points[0][0]) ** 2 + (y - f.points[0][1]) ** 2 <= halfSq;
+            if (!G?.pointSegmentDistanceSquared) return false;
+            for (let i = 1; i < f.points.length; i++) {
+              const a = f.points[i - 1], b = f.points[i];
+              if (G.pointSegmentDistanceSquared(x, y, a[0], a[1], b[0], b[1]) <= halfSq) return true;
+            }
+            return false;
+          }};
+        }
+      }
+      return null;
+    };
+    for (const f of raw) if (f.t === "pour") { const s = buildShape(f); if (s) shapes.push(s); }
+    for (const f of raw) if (f.t !== "pour") { const s = buildShape(f); if (s) shapes.push(s); }
+    const spatial = shapes.length && globalThis.WaffleSpatial?.create ? WaffleSpatial.create(shapes, s => s.box) : null;
+    function openAt(x, y) {
+      if (!shapes.length) return false;
+      if (maskSide) {
+        const reg = model?.flex?.regionAt?.([x, y]);
+        if (reg && !reg.mask[maskSide]) return false;
+      }
+      const hits = spatial ? spatial.query([x - EPS, y - EPS, x + EPS, y + EPS]) : shapes;
+      for (let i = hits.length - 1; i >= 0; i--) {
+        const s = hits[i], b = s.box;
+        if (x < b[0] || x > b[2] || y < b[1] || y > b[3]) continue;
+        if (s.contains(x, y)) return !s.clear;
+      }
+      return false;
+    }
+    function isOpen(points, source) {
+      if (Array.isArray(points)) {
+        for (const pt of points) if (pt && openAt(pt[0], pt[1])) return true;
+      }
+      const sk = typeof source === "string" ? source : maskSourceKey(source);
+      const own = sk != null ? bySource.get(sk) : null;
+      if (own) for (const pt of own) if (openAt(pt[0], pt[1])) return true;
+      return false;
+    }
+    return {isOpen, openAt, count: shapes.length};
+  }
 
   // Gerber RS-274X writer.
   function gerber(model, layer, o) {
@@ -2583,5 +2722,5 @@ globalThis.WaffleFabOutputs = (() => {
   }
   return Object.freeze({open, exposedAt, analyse, plan, build, contourPlan, arcFits, generate, zip, gerber, drill, createPreparation, prepareDrills, drillGroups, drillTools, drillFunction, drillMapLayer, drillReport, x2Field, layerCheck, pickPlace, assembly, gerberLayers,
     strokeText, drawingText, regionDrawingNumber, padShape, padGeom, expandPad, padOutline, pourStatus, boardCopper, copperText, defaults, settle, glyphs, cutIns,
-    plotPad, stepArtwork, tidy, simpleLoops, fracture, originFor, drillOriginFor, projectCam, originText, warnings, baseName, defaultStem, isoDate, csvCell, specialText, VERSION});
+    plotPad, maskIndex, stepArtwork, tidy, simpleLoops, fracture, originFor, drillOriginFor, projectCam, originText, warnings, baseName, defaultStem, isoDate, csvCell, specialText, VERSION});
 })();
