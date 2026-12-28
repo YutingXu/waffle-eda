@@ -5,7 +5,7 @@
 //   WafflePrefs.get()                       -> every value
 //   WafflePrefs.set("pcb.hud", true)        WafflePrefs.set({"general.units": "mil", ...})
 //   WafflePrefs.on(fn)                      fn({key, value, old, remote: another window's}) after each change; returns off()
-//   WafflePrefs.on("pcb.", fn)              only keys starting with "pcb."
+//   WafflePrefs.on("pcb.", fn)              only keys starting with "pcb."; a name without the last dot is that key alone
 //   WafflePrefs.exportJSON() / importJSON(text)   WafflePrefs.reset(keys?)
 //   WafflePrefs.registerPage({id, title, order, keywords, render(container, api)})
 //     render may return a cleanup, run when its body is discarded; a search renders into a detached one
@@ -96,7 +96,7 @@ globalThis.WafflePrefs = (() => {
     const was = told; told = changed();
     for (const key of new Set([...Object.keys(was), ...Object.keys(told)])) {
       const old = read(was, key), value = get(key);
-      if (!same(old, value)) for (const l of [...listeners]) if (key.startsWith(l.prefix)) try { l.fn({key, value, old, remote}); } catch (e) { globalThis.console?.warn?.(e); }
+      if (!same(old, value)) for (const l of [...listeners]) if (key === l.prefix || (!l.prefix || l.prefix.endsWith(".")) && key.startsWith(l.prefix)) try { l.fn({key, value, old, remote}); } catch (e) { globalThis.console?.warn?.(e); }
     }
   }
   function set(key, value) {
@@ -215,9 +215,9 @@ globalThis.WafflePrefs = (() => {
   }
   on(({key, value, remote}) => { if (!remote || key !== "schematic.hopOvers") apply(key, value); }); // that edits the open sheet
   // Dynamic re-route on drag has one setting, on the Routing page. The Route menu's toggle is the same switch: it turns the
-  // setting off, and back on to the choice it had.
-  on("routing.dragReroute", e => { const v = e.value !== "off"; if (!v) set("routing.dragRerouteLast", e.old); if (get("pcb.rerouteOnDrag") !== v) set("pcb.rerouteOnDrag", v); });
-  on("pcb.rerouteOnDrag", e => { const m = get("routing.dragReroute"); if (!e.value && m !== "off") set("routing.dragReroute", "off"); else if (e.value && m === "off") set("routing.dragReroute", get("routing.dragRerouteLast")); });
+  // setting off, and back on to the choice it had. The window where it changed stores both sides.
+  on("routing.dragReroute", e => { if (e.remote) return; const v = e.value !== "off"; if (!v) set("routing.dragRerouteLast", e.old); if (get("pcb.rerouteOnDrag") !== v) set("pcb.rerouteOnDrag", v); });
+  on("pcb.rerouteOnDrag", e => { if (e.remote) return; const m = get("routing.dragReroute"); if (!e.value && m !== "off") set("routing.dragReroute", "off"); else if (e.value && m === "off") set("routing.dragReroute", get("routing.dragRerouteLast")); });
   // i18n: switch the locale live; text already on screen in other modules follows on its next render.
   on("general.language", e => { globalThis.WaffleI18n?.setLocale?.(e.value).then(() => { if (dialog?.open) status("Language changed. Some text changes the next time it is shown; restart Waffle to switch everything."); }, err => { if (dialog?.open) status(err.message, true); }); });
 
