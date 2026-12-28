@@ -385,7 +385,6 @@
   "packages/pcb-pours/live-pour-client.js|catch": 4,
   "packages/pcb-pours/live-pour-client.js|dependency": 2,
   "packages/pcb-pours/live-pour-worker.js|catch": 4,
-  "packages/pcb-pours/pcb-pours.js|catch": 11,
   "packages/pcb-pours/plane-planner.js|catch": 1,
   "packages/pcb-pours/polygon-pour-ui.js|catch": 1,
   "packages/pcb-pours/polygon-pour-ui.js|dependency": 1,

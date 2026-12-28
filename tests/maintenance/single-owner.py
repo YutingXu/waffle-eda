@@ -405,7 +405,7 @@ ADAPTERS.update({
     "CR02": {
         **adapter_sites("WaffleBase64", r'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789\+/|\bfunction\s+(?:toBase64|fromBase64)\s*\(',
             "app/shell/extension-host/extensions.js app/shell/project-io-staging/external-tools.js app/packages/history-diff-merge/diff.js app/packages/datasheets/datasheet-commands.js app/packages/notebook-authoring/math-font.js app/packages/notebook-authoring/notebook-fonts.js"
-            " app/shared/pdf-fonts/pdf-fonts.js app/shared/parsers/sexpr.js app/kernel/format2/format-2-model.js app/packages/pcb-pours/pcb-pours.js app/packages/notebook-authoring/notebook-media.js"),
+            " app/shared/pdf-fonts/pdf-fonts.js app/shared/parsers/sexpr.js app/kernel/format2/format-2-model.js app/kernel/geometry/pcb-pours.js app/packages/notebook-authoring/notebook-media.js"),
         **adapter_sites("WaffleBase64.pngDataUri", r'0x49484452|IHDR',
             "app/shell/palette-search/palette-view.js app/shell/workbench/start-page.js app/shell/extension-host/extension-palette-view.js"),
     },
@@ -513,7 +513,7 @@ KIT_FAMILIES = {
         "packages/library/footprint-editor.js": 1, "packages/library/library-panel.js": 1, "packages/mcad-dxf/mcad-step.js": 2,
         "packages/onboarding-compat/tutorial.js": 1, "packages/pcb-autorouter/autorouter.js": 2,
         "packages/pcb-editing/rooms.js": 1, "packages/pcb-editing/via-fence.js": 2, "packages/pcb-placement/arrange.js": 1,
-        "packages/pcb-placement/support-placement.js": 1, "packages/pcb-pours/pcb-pours.js": 1, "packages/pcb-pours/polygon-pour.js": 5,
+        "packages/pcb-placement/support-placement.js": 1, "packages/pcb-pours/polygon-pour.js": 5,
         "packages/pcb-pours/pour-preview.js": 2, "packages/pcb-routing/length-tuning.js": 1, "packages/pcb-routing/router.js": 2,
         "packages/schematic-authoring/sch-fields.js": 1, "packages/schematic-authoring/sch-objects.js": 1, "packages/si/si.js": 4,
         "packages/translator-worker/board-shape-sources.js": 1, "shared/geometry-graphics/copper-solver.js": 1,
@@ -536,7 +536,7 @@ KIT_FAMILIES = {
         "packages/import-export-altium/pcb-import.js": 2, "packages/insights/insights.js": 2, "packages/insights/net-intent-index.js": 4,
         "packages/library/generic-definitions.js": 2, "packages/library/library-panel.js": 3, "packages/mcad-dxf/mcad-step.js": 3,
         "packages/mcad-dxf/mcad.js": 2, "packages/pcb-editing/via-fence.js": 2,
-        "packages/pcb-pours/pcb-pours.js": 12, "packages/pcb-pours/polygon-pour.js": 23, "packages/pcb-routing/length-tuning.js": 2,
+        "kernel/geometry/pcb-pours.js": 12, "packages/pcb-pours/polygon-pour.js": 23, "packages/pcb-routing/length-tuning.js": 2,
         "packages/si/return-path.js": 1, "packages/si/si.js": 4, "packages/thermal/ipc2152.js": 2, "shared/geometry-graphics/geometry.js": 7,
         "shared/parsers/altium-records.js": 1, "shared/pdf-fonts/pdf.js": 3, "shell/canvas-host/canvas.js": 5, "shell/navigation/sync-status.js": 7,
     }),

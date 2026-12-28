@@ -137,7 +137,8 @@ globalThis.WaffleLazy = (() => {
     WafflePCBEdit: {scripts: ["packages/pcb-editing/pcb-edit.js"], deps: ["WaffleBoardEdit"]}, // on a sheet, poses also need WaffleSchPlace
     WaffleFindSimilarDialog: {scripts: ["packages/editor-tools/find-similar-dialog.js"], deps: ["WaffleUIKit"]},
     WafflePCBSelectionInspector: {scripts: ["packages/pcb-editing/pcb-selection-inspector.js"], deps: ["WafflePCBEdit", "WaffleFindSimilarDialog"]},
-    WafflePCBPours: {scripts: ["packages/pcb-pours/pcb-pours.js"], deps: ["WaffleBase64"]},
+    WafflePCBPours: {scripts: ["kernel/geometry/pcb-pours.js"], deps: ["WaffleBase64"]},
+    WafflePourPaint: {scripts: ["shell/canvas-host/pour-paint.js"], deps: ["WafflePCBPours"]},
     WaffleProjectWindows: {scripts: ["shell/project-io-staging/project-windows.js"]},
     WaffleImportLink: {scripts: ["packages/translator-worker/import-link.js"], deps: ["WaffleRules"]},
     WaffleAltiumRecords: {scripts: ["shared/parsers/altium-records.js"]},
@@ -191,7 +192,7 @@ globalThis.WaffleLazy = (() => {
     WaffleCanvasFast: {scripts: ["shell/canvas-host/canvas-fast.js"]},
     WafflePCBNetLabels: {scripts: ["shell/canvas-host/pcb-net-labels.js"]},
     // Preferences registers the renderer choice. A visible PCB view asks for the WebGL2 renderer.
-    WaffleCanvasGPU: {scripts: ["shell/canvas-host/canvas-gpu.js"], deps: ["WaffleCanvasGPUPref", "WafflePCBPours", "WaffleGeometryCurves"]},
+    WaffleCanvasGPU: {scripts: ["shell/canvas-host/canvas-gpu.js"], deps: ["WaffleCanvasGPUPref", "WafflePCBPours", "WafflePourPaint", "WaffleGeometryCurves"]},
     WaffleCanvasGPUPref: {scripts: ["shell/canvas-host/canvas-gpu-pref.js"]},
     WaffleDRCFixes: {scripts: ["packages/drc/drc-fixes.js"], deps: ["WaffleRules", "WaffleEditSummary", "WafflePCBEdit"]},
     WaffleDRCFixesUI: {scripts: ["packages/drc/drc-fixes-ui.js"], css: ["packages/drc/drc-fixes.css"], deps: ["WaffleDRCFixes", "WaffleLayer"]},
@@ -235,7 +236,7 @@ globalThis.WaffleLazy = (() => {
     WaffleViaStack: {scripts: ["packages/pcb-stackup/viastack.js"], deps: ["WaffleStackup"]},
     // The Via stack and Via templates dialogs (viastack-ui.js) on the via stack engine.
     WaffleViaStackUI: {scripts: ["packages/pcb-stackup/viastack-ui.js"], css: ["packages/pcb-stackup/viastack.css"], deps: ["WaffleViaStack"]},
-    WafflePolygonPour: {scripts: ["packages/pcb-pours/polygon-pour.js"], deps: ["WafflePolygonOverlay", "WaffleGeometryCurves", "WaffleLandContours", "WafflePCBTextRich", "WaffleQueryFields", "WaffleNetIntent", "WaffleViaStack", "WafflePCBPours"]},
+    WafflePolygonPour: {scripts: ["packages/pcb-pours/polygon-pour.js"], deps: ["WafflePolygonOverlay", "WaffleGeometryCurves", "WaffleLandContours", "WafflePCBTextRich", "WaffleQueryFields", "WaffleNetIntent", "WaffleViaStack", "WafflePCBPours", "WafflePourPaint"]},
     WafflePolygonPourUI: {scripts: ["packages/pcb-pours/polygon-pour-ui.js"], css: ["packages/pcb-pours/polygon-pour.css"], deps: ["WafflePolygonPour"]},
     // The shared worker pool (worker-pool.js) that Repour All solves on.
     WaffleWorkerPool: {scripts: ["shell/loader-workers/worker-pool.js"]},
@@ -974,8 +975,8 @@ globalThis.WaffleLazy = (() => {
     }
     if (!globalThis.WaffleNetsPanel && project?.documents?.some?.(d => d.kind === "pcb" && Object.keys(d.netColors || {}).length))
       out.push("WaffleNetsPanel");
-    if (!globalThis.WafflePCBPours && project?.documents?.some?.(d => d.kind === "pcb" && d.pcbDrawing?.pours?.length))
-      out.push("WafflePCBPours");
+    if ((!globalThis.WafflePCBPours || !globalThis.WafflePourPaint) && project?.documents?.some?.(d => d.kind === "pcb" && d.pcbDrawing?.pours?.length))
+      out.push("WafflePourPaint");
     if (!globalThis.WafflePCBText && project?.documents?.some?.(d => d.kind === "pcb" && d.items?.length))
       out.push("WafflePCBText");
     if (!globalThis.WafflePCBNetLabels && project?.documents?.some?.(d => d.kind === "pcb" && d.items?.length))

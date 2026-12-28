@@ -52,7 +52,7 @@ async function testPourLOD({requireHardware = false} = {}) {
 
 async function pourLOD() {
   await WaffleLazy.need(["WaffleCanvasGPU","WafflePolygonPour"]);
-  const G = WaffleCanvasGPU, P = WafflePCBPours, hardware = WaffleCanvasGPUPref.decision(true);
+  const G = WaffleCanvasGPU, P = WafflePCBPours, PP = WafflePourPaint, hardware = WaffleCanvasGPUPref.decision(true);
   if (!hardware.use || hardware.software) return {skip:hardware.reason || "no hardware WebGL2"};
   const cv = document.createElement("canvas");
   cv.style.cssText = "position:fixed;left:20px;top:20px;width:360px;height:260px";
@@ -80,7 +80,7 @@ async function pourLOD() {
     throw Error(failure);
   }
   async function prepare() {
-    await waitFor(() => P.lodRingsAt(region,6)?.level === 5 && P.lodRingsAt(region,10)?.level === 4,
+    await waitFor(() => PP.lodRingsAt(region,6)?.level === 5 && PP.lodRingsAt(region,10)?.level === 4,
       "Both genuine display meshes must be available");
   }
   function draw(pitch, requireGPU = true, opts = options) {
@@ -224,7 +224,7 @@ async function pourLOD() {
   try {
     G.enable(null);
     await prepare();
-    const levels = [6,10,20].map(pitch => P.lodRingsAt(region,pitch)?.level ?? -1);
+    const levels = [6,10,20].map(pitch => PP.lodRingsAt(region,pitch)?.level ?? -1);
     const initial = reversals(), warm = initial.metrics;
     const beforeCold = counters(), firstStored = draw(20), afterCold = counters();
     const cold = {uploads:afterCold.pourUploads-beforeCold.pourUploads,
@@ -234,10 +234,10 @@ async function pourLOD() {
     const {group,retriedGroup} = fanGroup();
     const extended = [[1.6,7],[2.5,6],[6,5],[10,4],[20,-1]];
     for (const [pitch,level] of extended)
-      await waitFor(() => (P.lodRingsAt(region,pitch)?.level ?? -1) === level,"A long zoom can reach display level " + level);
+      await waitFor(() => (PP.lodRingsAt(region,pitch)?.level ?? -1) === level,"A long zoom can reach display level " + level);
     G.release(I);
     const traversal = extended.concat(extended.slice(0,-1).reverse()).map(([pitch]) => [pitch,draw(pitch)]);
-    const long = {levels:extended.map(([pitch]) => P.lodRingsAt(region,pitch)?.level ?? -1),
+    const long = {levels:extended.map(([pitch]) => PP.lodRingsAt(region,pitch)?.level ?? -1),
       fresh:traversal.every(([pitch,image]) => equal(image,fresh(pitch)))};
     // Each cold total includes the viewport backing charged by the memory cap.
     const fallbackPixels = fresh(6), lowBytes = G.diagnosticState(I).activeBytes;

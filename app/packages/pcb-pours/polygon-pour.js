@@ -8,7 +8,7 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../../
 if (!globalThis.WaffleLandContours && typeof require === "function") require("../../kernel/geometry/land-contours.js");
 if (!globalThis.WafflePCBText && typeof require === "function") require("../pcb-editing/pcb-text.js");
 if (!globalThis.WafflePCBTextRich && typeof require === "function") require("../pcb-editing/pcb-text-rich.js");
-if (!globalThis.WafflePCBPours && typeof require === "function") require("./pcb-pours.js");
+if (!globalThis.WafflePCBPours && typeof require === "function") require("../../kernel/geometry/pcb-pours.js");
 if (!globalThis.WaffleRuleScopeDemand && typeof require === "function") require("../../kernel/records/rule-scope-demand.js");
 if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if (!globalThis.WaffleCopper && typeof importScripts === "function") importScripts("../../kernel/geometry/copper.js");
@@ -244,7 +244,7 @@ globalThis.WafflePolygonPour=(()=>{
       out.tags=kept?(shape.tagged?out.ring:null):lazy?(shape.nt>=0?shape.d:null):shape.tags;
       out.t=kept?end:lazy?shape.e:0;
     };
-    const {orient,pairCrosses,edgeList,planarize,merge,classify,classifyRays,trace,simplify,area2,boxOf,pointInRing,bandsOf,pointIn,islands,overlayRings,overlayInt}=(typeof PolygonOverlayCore==="function"?PolygonOverlayCore:globalThis.WafflePolygonOverlay.core)(readShape);
+    const {orient,pairCrosses,edgeList,planarize,merge,classify,classifyRays,trace,simplify,area2,boxOf,pointInRing,bandsOf,pointIn,islands,overlayRings,overlayInt}=globalThis.WafflePolygonOverlay.core(readShape);
     function segmentsTouch(ax,ay,bx,by,cx,cy,dx,dy){
       const d1=orient(ax,ay,bx,by,cx,cy),d2=orient(ax,ay,bx,by,dx,dy),d3=orient(cx,cy,dx,dy,ax,ay),d4=orient(cx,cy,dx,dy,bx,by);
       if(((d1>0&&d2<0)||(d1<0&&d2>0))&&((d3>0&&d4<0)||(d3<0&&d4>0)))return true;
@@ -11938,10 +11938,15 @@ globalThis.WafflePolygonPour=(()=>{
     }
     return true;
   }
-  if(globalThis.WafflePCBPours&&Object.isExtensible?.(globalThis.WafflePCBPours)!==false)try{
-    globalThis.WafflePCBPours.paintHook=paintPatch;
-    globalThis.WafflePCBPours.displayHook={version:tileView,damage:tileViewDamage};
-  }catch{/* frozen */}
+  if(globalThis.WafflePCBPours){
+    globalThis.WafflePCBPours.setDisplaySlot?.({paint:paintPatch,version:tileView,damage:tileViewDamage});
+    globalThis.WafflePCBPours.setSourceScopeProvider?.({
+      needsScopeTrace,
+      canVerify:()=>!!globalThis.WaffleDesignQuery,
+      canRun:()=>!!globalThis.WaffleRules?.kit,
+      sourceInputsSteps:(doc,defs,rules,project,chunk)=>polygonSignatureSteps(doc,defs,{rules,project,sourceInputs:true,signatureVersion:5},chunk),
+    });
+  }
   function tileReset(){tiles.state=null;tiles.patches.clear();bumpTiles(null);tiles.busy=false;tiles.again=false;tiles.full=false;tiles.quick=false;tiles.only=null;tiles.recorded=null;tiles.building=null;tiles.warm=null;tiles.fullTimer=0;tiles.hold=false;tiles.settle=null;tiles.staged=null;releaseAfterTiles();}
   // ---- the fast path: diff, tile worker, patch
   function tilePref(){

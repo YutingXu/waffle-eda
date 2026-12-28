@@ -213,7 +213,7 @@
    "count": 2,
    "why": "A region's wire form, and a row the page sent for a speculative refill, before it is packed."
   },
-  "packages/pcb-pours/pcb-pours.js": {
+  "kernel/geometry/pcb-pours.js": {
    "count": 11,
    "why": "Regions of stored copper, rule books, and values of a row's fields, which itemText takes by name."
   },

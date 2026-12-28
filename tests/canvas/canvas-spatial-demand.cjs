@@ -383,7 +383,7 @@ try {
 
 // The layer order drives retained 2D repaints and GPU compositing. Pin the
 // first visible encounter for tied ranks and compare it with full drawing.
-require("../../app/packages/pcb-pours/pcb-pours.js");
+require("../../app/kernel/geometry/pcb-pours.js");
 require("../../app/shell/canvas-host/canvas-board-batches.js");
 {
   const previousPath = globalThis.Path2D;

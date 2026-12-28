@@ -163,7 +163,7 @@ MODULES = ModuleTable({
     "zip": _app("shared/encoding-crypto/zip"),
     "zipjs-deflate": _app("shared/encoding-crypto/vendor/zipjs-deflate"),
     "format-2-models": _app("kernel/format2/format-2-models", "zipjs-deflate", "source-file", "sexpr", "zip"),
-    "pcb-pours": _app("packages/pcb-pours/pcb-pours", "base64"),
+    "pcb-pours": _app("kernel/geometry/pcb-pours", "base64", "geometry"),
     "pcb-net-labels": _app("shell/canvas-host/pcb-net-labels", "pcb-pours"),
     "stackup-materials": _app("packages/pcb-stackup/stackup-materials"),
     "stackup": _app("packages/pcb-stackup/stackup", "model", "stackup-materials"),

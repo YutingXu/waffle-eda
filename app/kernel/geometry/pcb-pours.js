@@ -1,12 +1,11 @@
 "use strict";
 if (!globalThis.WaffleBase64 && typeof require === "function") require("../../shared/encoding-crypto/base64.js");
+if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
 
-// Regions6 stores the already tessellated result of the last Altium pour.
-// Its holes and disconnected islands are actual artwork; polygon boundaries
-// alone cannot reconstruct those clearances.
+// Stored poured-copper codec: binary contour rings, run interning, board signatures,
+// contour decoding, arc edges, and incremental copper diffs.
 globalThis.WafflePCBPours=(()=>{
-  const unit=.00000254,none=0xffff,decoder=new TextDecoder("windows-1252");
-  const yes=s=>/^(true|1)$/i.test(s||"");
+  const unit=.00000254;
   const encode=bytes=>globalThis.WaffleBase64.encode(bytes);
   const decode=text=>globalThis.WaffleBase64.decode(text);
   function walk(bytes,count,visit){
@@ -25,43 +24,13 @@ globalThis.WafflePCBPours=(()=>{
     }
     if(cursor!==bytes.length)throw Error("Unrecognized Regions6 contour trailer.");
   }
-  // pours[i]: the Waffle polygon item made from Polygons6 record i, if any. Its
-  // stored islands are tagged with its id (region.polygon), so they become that
-  // pour's current copper until it is repoured.
-  function read(bytes,zones,nets,toLayer,properties,pours,extended=false){
-    const view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),regions=[];
-    let pos=0,total=0;
-    while(pos<bytes.length){
-      if(pos+5>bytes.length||bytes[pos]!==11)throw Error("Unsupported Regions6 frame.");
-      const length=view.getUint32(pos+1,true)&0xffffff,base=pos+5,end=base+length;
-      if(end>bytes.length||length<22)throw Error("Truncated Regions6 record.");
-      const poly=view.getUint16(base+5,true),owner=view.getUint16(base+7,true),zone=zones[poly],layer=toLayer(bytes[base]);
-      pos=end;total++;
-      if(!zone || poly===none || owner!==none || (bytes[base+2]&2) || yes(zone.SHELVED) || yes(zone.KEEPOUT) ||
-          zone.HATCHSTYLE?.toLowerCase()!=="solid" || zone.POLYGONTYPE?.toLowerCase()!=="polygon" ||
-          toLayer(zone.LAYER)!==layer || !/^(?:Top|Bottom|Inner [1-9]\d?)$/.test(layer))continue;
-      const propertyLength=view.getUint32(base+18,true),start=base+22+propertyLength;
-      if(start+4>end)throw Error("Truncated Regions6 properties.");
-      const p=properties(decoder.decode(bytes.subarray(base+22,start)));
-      if(p.KIND!=="0" || !/^\d+$/.test(p.SUBPOLYINDEX||"") || yes(p.ISBOARDCUTOUT) || yes(p.ISSHAPEBASED) || toLayer(p.V7_LAYER)!==layer)continue;
-      const count=1+view.getUint16(base+14,true),contours=bytes.subarray(start,end);
-      const bounds=[Infinity,Infinity,-Infinity,-Infinity];
-      const net=zone.NET===undefined?view.getUint16(base+3,true):Number(zone.NET);
-      let island;
-      if(extended){
-        const {rings}=WafflePCB.regionGeometry(bytes,start,end,count-1,true);
-        island=region(rings,layer,nets.get(net));
-      }else{
-        walk(contours,count,(ring,i,n,x,y)=>{
-          if(ring===0){bounds[0]=Math.min(bounds[0],x);bounds[1]=Math.min(bounds[1],y);bounds[2]=Math.max(bounds[2],x);bounds[3]=Math.max(bounds[3],y);}
-        });
-        island={layer,net:nets.get(net)||"",bounds,count,data:encode(contours)};
-      }
-      // links:[] until WafflePolygonPour.adopt() finds the copper the island touches.
-      if(pours?.[poly]){island.polygon=pours[poly].id;island.links=[];island.subPolygonIndex=Number(p.SUBPOLYINDEX);}
-      regions.push(island);
-    }
-    return {regions,total};
+  // Validate raw Regions6 contour bytes and wrap them into a stored region record.
+  function regionFromBytes(bytes,count,layer,net){
+    const bounds=[Infinity,Infinity,-Infinity,-Infinity];
+    walk(bytes,count,(ring,i,n,x,y)=>{
+      if(ring===0){bounds[0]=Math.min(bounds[0],x);bounds[1]=Math.min(bounds[1],y);bounds[2]=Math.max(bounds[2],x);bounds[3]=Math.max(bounds[3],y);}
+    });
+    return {layer,net:net||"",bounds,count,data:encode(bytes)};
   }
   // Encode imported point pairs or the solver's packed XY rings.
   function region(rings,layer,net,extra,native=false){
@@ -75,11 +44,11 @@ globalThis.WafflePCBPours=(()=>{
   function regionLike(prior,rings,layer,net,extra,frame=null){
     const {bytes,bounds,packed}=regionBytes(rings,false,frame),n=packed?net:net||"";
     let fresh=null;
-    try{fresh=tableFrom({count:rings.length,data:null},bytes);}catch{fresh=null;}
+    try{fresh=tableFrom({count:rings.length,data:null},bytes);}catch{fresh=null;} // silent: probe: malformed rings fall back to raw data so walk() reports on read
     for(let i=0;fresh&&i<(prior?.length||0);i++){
       const p=prior[i];
       if(p.layer!==layer||(p.net||"")!==(n||"")||p.count!==rings.length)continue;
-      let t;try{t=table(p);}catch{continue;}
+      let t;try{t=table(p);}catch{continue;} // silent: probe: skip unreadable prior region
       if(t.bytes!==bytes.length||t.runs.length!==fresh.runs.length)continue;
       let same=true;for(let k=0;k<t.n&&same;k++)same=t.h1[k]===fresh.h1[k]&&t.h2[k]===fresh.h2[k];
       if(!same)continue;
@@ -169,7 +138,7 @@ globalThis.WafflePCBPours=(()=>{
   // Signals by name, whether stored natively or derived from imported classes.
   function signalScope(doc,p){
     const S=globalThis.WaffleSignals;
-    try{if(S?.toLegacy&&S.canonicalLegacy)return S.canonicalLegacy(S.toLegacy(p||null,doc));}catch{/* raw store below */}
+    try{if(S?.toLegacy&&S.canonicalLegacy)return S.canonicalLegacy(S.toLegacy(p||null,doc));}catch{/* silent: probe: raw store below */}
     return p?.signals??null;
   }
   // text()'s two running words over one kept text. Its own function: it reads only the flat strings
@@ -236,7 +205,10 @@ globalThis.WafflePCBPours=(()=>{
       .flatMap(s=>s?globalThis.WaffleDesignQueryRecord?.layerNames(s)||[]:[]).filter(n=>WaffleLayers.keyed(n)!==n);
     if(names.length)value(["scope layers",...names]);
   }
-  const projectOf=doc=>[globalThis.WaffleSignals?.projectOf?.(doc),globalThis.WaffleNavHost?.project?.()].find(x=>x?.documents?.includes(doc));
+  let projectProvider=null,sourceScopeProvider=null;
+  function setProjectProvider(fn){projectProvider=typeof fn==="function"?fn:null;}
+  function setSourceScopeProvider(provider){sourceScopeProvider=provider||null;}
+  const projectOf=doc=>[globalThis.WaffleSignals?.projectOf?.(doc),projectProvider?.(doc)].find(x=>x?.documents?.includes(doc));
   function signature(doc,defs,project,verify=false,ruleBook,publication){const g=signatureSteps(doc,defs,Infinity,project,verify,ruleBook,publication);let r=g.next();while(!r.done)r=g.next();return r.value;}
   function* signatureSteps(doc,defs,chunk=Infinity,project,verify=false,ruleBook,publication,memo=null){
     // The stamp's two running words, in a typed array: as variables of this function, read by the
@@ -291,19 +263,19 @@ globalThis.WafflePCBPours=(()=>{
     if(api.measuredCopper(rules)&&doc.pcbDrawing?.sourceFill!==true&&doc.pcbDrawing?.pours?.some(r=>r.polygon!=null&&r.source===undefined)&&
       doc.items.some(i=>i.kind==="polygon"))text("measured copper scopes");
     if(doc.pcbDrawing?.sourceFill===true){
-      const engine=G.WafflePolygonPour;
-      const custom=engine?.needsScopeTrace?engine.needsScopeTrace(rules):rules?.list?.some(r=>r.enabled!==false&&
+      const sp=sourceScopeProvider;
+      const custom=sp?.needsScopeTrace?sp.needsScopeTrace(rules):rules?.list?.some(r=>r.enabled!==false&&
         (r.type==="clearance"||r.type==="polygonConnect")&&[r.scope,r.scope2].some(s=>s?.languageVersion===1&&!G.WaffleDesignQueryRecord?.toSelector(s)));
       if(custom){
-        if(verify&&!G.WaffleDesignQuery)return null;
+        if(verify&&!sp?.canVerify?.())return null;
         // Only the source's authored inputs can establish the first contour basis.
         // The input-only pass excludes all stored regions, including the artwork being verified.
         // Both stamps have the same item stream. The source stamp alone
         // includes this prefix. Feed the common suffix to both in one walk.
         const before=publication&&[H[0],H[1]];
         text("scoped source copper");
-        if(engine?.polygonSignatureSteps&&G.WaffleRules?.kit){
-          const inputs=yield* engine.polygonSignatureSteps(doc,defs,{rules,project:project||p||undefined,sourceInputs:true,signatureVersion:5},chunk);
+        if(sp?.sourceInputsSteps&&sp.canRun?.()){
+          const inputs=yield* sp.sourceInputsSteps(doc,defs,rules,project||p||undefined,chunk);
           if(verify&&Object.values(inputs).includes(null))return null; // A rule that cannot be asked verifies nothing.
           value(inputs);
         }else if(verify)return null;
@@ -411,22 +383,35 @@ globalThis.WafflePCBPours=(()=>{
   // edit inside a large island then costs the runs it changed, not the island.
   //   table(region)  -> {n, h1, h2, at, runs: [{key, k0, k1, b0, b1}]} (cached per region and data)
   //   runsOf(region) -> the run list; contours(region) -> the decoded rings, assembled from runs.
-  // Display caches keyed by region (Undo keeps old regions alive) are bounded: past their budget, the
-  // entries no paint used recently are dropped (oldest first); a dropped entry is rebuilt if needed.
   // Decoded rings go RING_AGE ms after they were last read, on the page and in the workers: a run is decoded
   // again from its bytes, exactly, and what was made from it (paths, LOD, a refill's offsets) stays.
   const RUN_BITS=5,RUN_MASK=(1<<RUN_BITS)-1,RUN_MAX=262144;
   const tables=new WeakMap(),runCache=new Map(),RUN_BUDGET=1200000;
-  const paths=new Map(),PATH_BUDGET=400000,RUN_PATH_BUDGET=600000,DECODED_MAX=256,RING_AGE=2000;
+  const DECODED_MAX=256,RING_AGE=2000;
   // A region's decoded rings are found through the region itself and ordered by `recent` (entry ->
   // WeakRef of its region, least recently read first). An entry names its region's data, so it must
   // not outlive the region: a board mirror replaces a pour's regions on every refill, and each
   // replaced region would otherwise stay, with its data text, until 256 newer ones had been read.
   const decoded=new WeakMap(),recent=new Map();
   function forgetDecoded(region){const e=decoded.get(region);if(e){decoded.delete(region);recent.delete(e);}}
-  let pathVertices=0,runVertices=0,runPathVertices=0;
+  let runVertices=0;
+  // Hooks for shell display caches (pour-paint.js) and live tile-patch rendering (polygon-pour.js).
+  const runDropHooks=new Set(),releaseHooks=new Set();
+  let warmHook=null,painterHook=null,displaySlotValue=null,paintStatsHook=null;
+  function onRunDrop(fn){if(typeof fn==="function")runDropHooks.add(fn);}
+  function onRelease(fn){if(typeof fn==="function")releaseHooks.add(fn);}
+  function setWarm(fn){warmHook=typeof fn==="function"?fn:null;}
+  function warm(region){warmHook?.(region);}
+  function setPainter(fn){painterHook=typeof fn==="function"?fn:null;}
+  function painter(){return painterHook;}
+  function setDisplaySlot(slot){displaySlotValue=slot||null;}
+  function displaySlot(){return displaySlotValue;}
+  function setPaintStats(fn){paintStatsHook=typeof fn==="function"?fn:null;}
+  function forEachCachedRun(fn){for(const e of runCache.values())if(fn(e)===false)break;}
   // Caches remember the data they were made from by dataKey (no text is joined to check them).
   const sameGeometry=(entry,region)=>entry.data===dataKey(region)&&entry.ringCount===region.count;
+  // Vertex count from the encoded size: per ring a 4-byte count, per vertex 16 bytes.
+  const verticesOf=r=>{const c=copperOf(r);return c?Math.max(0,(c.bytes-4*(r.count||0))>>4):typeof r?.data==="string"?Math.max(0,((r.data.length*3>>2)-4*(r.count||0))>>4):0;};
   // Ring hashes straight from the stored words: h1 is copperChange's FNV-1a (seeded by the ring's role,
   // 0 outer, 1 hole), h2 an independent multiply-xorshift hash.
   function ringHash1(w,from,to,role){let h=2166136261^role;for(let i=from;i<to;i++)h=Math.imul(h^w[i],16777619);return h>>>0;}
@@ -562,9 +547,7 @@ globalThis.WafflePCBPours=(()=>{
   // contours and tables, copperOf(r) / withCopper(o, c) (the undo store's shared fields), copperRuns(c)
   // and copperText(records) (recovery drafts), fieldsOf / fromRuns / runLookup (the live worker).
   // TEXT_BUDGET: the characters of copper text kept (textOf), and a sixteenth of it in arc numbers
-  // (arcsOf). Each kept text also holds its copper. Every reader that is not on the edit path (save,
-  // export, the design worker's mirror) reads a text once, so a small budget costs only its encoding
-  // again; 32 Mi characters held 32 MiB of text and 10 MiB of arcs on the AMC FMC carrier's page.
+  // (arcsOf). Each kept text also holds its copper.
   const copperOfRegion=new WeakMap(),runStore=new Map(),TEXT_BUDGET=1<<22;
   const runGone=typeof FinalizationRegistry==="function"?new FinalizationRegistry(key=>{const w=runStore.get(key);if(w&&!w.deref())runStore.delete(key);}):null;
   // arcs: the region's true arcs are held by its runs (Run.arcs) and its `arcs` field reads them too.
@@ -579,10 +562,7 @@ globalThis.WafflePCBPours=(()=>{
     toJSON(){return "copper:"+this.count+":"+this.runs.map(r=>r.id).join(",");}
   }
   const isCopper=x=>x instanceof Copper;
-  // One copper per content: the same runs in the same order, ring count and arcs. A region the live
-  // worker sends again, or a refill after Undo that gives back an island the undo store still holds, is
-  // then the copper the editor already has, and everything cached by copper (the copper digest of
-  // polygon-pour.js packedCopperHash, tables, paths, LOD) is found again instead of being recomputed.
+  // One copper per content: the same runs in the same order, ring count and arcs.
   const copperStore=new Map();
   const copperGone=typeof FinalizationRegistry==="function"?new FinalizationRegistry(k=>{const w=copperStore.get(k);if(w&&!w.deref())copperStore.delete(k);}):null;
   function copperFor(runs,count,arcs){
@@ -592,10 +572,7 @@ globalThis.WafflePCBPours=(()=>{
     if(typeof WeakRef==="function"){copperStore.set(k,new WeakRef(c));copperGone?.register(c,k);}
     return c;
   }
-  // One run of a region's bytes (a copy), with its rings' hashes and offsets, and its true arcs. A run is
-  // found by id (key: its rings; id: its rings and arcs). Geometry caches key on key.
-  // shift: where bytes starts within the region's bytes (bytes decoded from part of its text).
-  // frame: the grid its vertices are on, when the caller knows it.
+  // One run of a region's bytes (a copy), with its rings' hashes and offsets, and its true arcs.
   function runOf(bytes,t,run,arcs=null,shift=0,frame=null){
     const at=new Uint32Array(run.k1-run.k0+1);for(let k=run.k0;k<=run.k1;k++)at[k-run.k0]=t.at[k]-run.b0;
     const packed=frame&&packRun(bytes.subarray(run.b0-shift,run.b1-shift),at,frame);
@@ -608,8 +585,7 @@ globalThis.WafflePCBPours=(()=>{
     return run;
   }
   const sameArcs=(a,b)=>a===b||!!a&&!!b&&a.length===b.length&&a.every((x,i)=>Object.is(x,b[i]));
-  // The run already held under its id when it has the same bytes and arcs (a different run with the
-  // same id, which the 64-bit hashes make all but impossible, gets an id of its own).
+  // The run already held under its id when it has the same bytes and arcs.
   function intern(run){
     let other=false;
     for(let k=0;;k++){
@@ -636,8 +612,6 @@ globalThis.WafflePCBPours=(()=>{
   }
   // o (an ordinary region object, its other fields in place) now holds c; its data reads as c's text,
   // and its arcs (when c holds them) as c's arcs. Writing either makes it an ordinary field again.
-  // withCopper(o, c, k): only field k, as an object rebuilt field by field in its own order (the undo
-  // store's shared fields: heldFields named k for c) gets each held field when it reaches it.
   function withCopper(o,c,k){
     const field=(k,read)=>{
       if(!(k in o))o[k]=null;
@@ -663,10 +637,7 @@ globalThis.WafflePCBPours=(()=>{
     return a;
   }
   const copperArcs=c=>c?.arcs?arcsOf(c):null;
-  // Which fields of o its copper holds, asked once per object so a consumer (the undo store, the save
-  // cache) names no field: null for an object that holds no copper (one WeakMap miss), else a frozen
-  // {field: role} map, role "text" (the data text) or "arcs" (the true arcs, while o's arcs still read
-  // them). The copper is copperOf(o).
+  // Which fields of o its copper holds, asked once per object so a consumer names no field.
   const HELD_TEXT=Object.freeze({data:"text"}),HELD_ARCS=Object.freeze({data:"text",arcs:"arcs"});
   const heldFields=o=>{const c=copperOf(o);return c?c.arcs&&Object.getOwnPropertyDescriptor(o,"arcs")?.get?HELD_ARCS:HELD_TEXT:null;};
   // The copper behind field k of a region, when its copper holds that field.
@@ -682,7 +653,7 @@ globalThis.WafflePCBPours=(()=>{
     const ca=copperOf(a),cb=copperOf(b);
     if(!ca&&!cb)return a.data===b.data;
     if(ca&&cb)return ca===cb||ca.count===cb.count&&ca.runs.length===cb.runs.length&&ca.runs.every((r,i)=>r===cb.runs[i]);
-    let ta,tb;try{ta=table(a);tb=table(b);}catch{return false;}
+    let ta,tb;try{ta=table(a);tb=table(b);}catch{return false;} // silent: probe: unreadable regions are not equal
     return ta.bytes===tb.bytes&&ta.n===tb.n&&ta.runs.length===tb.runs.length&&ta.runs.every((r,i)=>r.key.split("~")[0]===tb.runs[i].key.split("~")[0])&&a.data===b.data;
   }
   // The length of the data text, and whether there is any.
@@ -729,10 +700,8 @@ globalThis.WafflePCBPours=(()=>{
   }
   // Runs by id from regions an editor already holds (their copper, or slices of their text), for
   // fromRuns: the live worker sends only the runs the editor does not have.
-  // The runs of a region held as text, by id ({t, run, arcs}): its arcs split by run as regionLike
-  // splits them. Empty when its arcs cannot be (they are then sent whole).
   function textRuns(r){
-    let t;try{t=table(r);}catch{return [];}
+    let t;try{t=table(r);}catch{return [];} // silent: probe: unreadable text falls back to sending full region
     const arcs=Array.isArray(r.arcs)&&r.arcs.length?arcsByRun(r.arcs,t):null;
     if(Array.isArray(r.arcs)&&r.arcs.length&&!arcs)return [];
     return t.runs.map((run,j)=>{
@@ -897,9 +866,8 @@ globalThis.WafflePCBPours=(()=>{
   }
   // gone: levels built for it from now on belong to their region alone, and are not counted.
   function dropRun(key,e){
-    runCache.delete(key);runVertices-=e.vertices;e.gone=true;lodBuilt.delete(e);
-    if(e.path){runPathVertices-=e.vertices;e.path=null;}
-    for(const l of e.lod)if(l)lodVertices-=l.count;
+    runCache.delete(key);runVertices-=e.vertices;e.gone=true;
+    for(const fn of runDropHooks)fn(e);
   }
   // Every run of a region, decoded: the cached ones as they are, the others from the region's data
   // (only their stretch of it when they are a small part of the region).
@@ -927,6 +895,19 @@ globalThis.WafflePCBPours=(()=>{
       keepRun(run.key,e);out[j]=e;
     }
     return out;
+  }
+  // Decode a single run j of a region without decoding its cancelled sibling runs.
+  function runEntryAt(region,t,j){
+    const run=t.runs[j],hit=runEntry(run.key);
+    if(hit)return hit;
+    let e;
+    if(run.run){e=decodeRun(run.run.bytes,t,run,run.b0,run.run.frame);e.run=run.run;e.used=Date.now();ringsLater();}
+    else{
+      const g0=Math.floor(run.b0/3),g1=Math.ceil(run.b1/3);
+      e=decodeRun(decode(region.data.slice(4*g0,4*g1)),t,run,3*g0);
+    }
+    keepRun(run.key,e);
+    return e;
   }
   // The runs of a region that are cached now (at most to be decoded again): their share of its vertices, 0 to 1.
   function cachedShare(region){
@@ -978,6 +959,7 @@ globalThis.WafflePCBPours=(()=>{
     const y0=contact?bounds[1]:0, h=contact?Math.max(1e-6,(bounds[3]-y0)/countY):height;
     const band=contact?y=>Math.min(countY-1,Math.max(0,Math.floor((y-y0)/h))):y=>Math.floor(y/h);
     const edges=new Float64Array(5*count),lists=new Map();
+    const crosses=globalThis.WaffleGeometry.crosses;
     let edge=0;
     for(const ring of rings)for(let i=0,j=ring.length-2;i<ring.length;j=i,i+=2,edge+=5){
       const a=contact?j:i,b=contact?i:j,ax=ring[a],ay=ring[a+1],bx=ring[b],by=ring[b+1];
@@ -996,8 +978,7 @@ globalThis.WafflePCBPours=(()=>{
       let odd=false;
       for(const edge of lists.get(band(y))||[]){
         if(!contact&&edges[edge+4]<x)break;
-        const ax=edges[edge],ay=edges[edge+1],bx=edges[edge+2],by=edges[edge+3];
-        if((ay>y)!==(by>y)&&x<ax+(y-ay)*(bx-ax)/(by-ay))odd=!odd;
+        if(crosses(x,y,edges[edge],edges[edge+1],edges[edge+2],edges[edge+3]))odd=!odd;
       }
       return odd;
     }
@@ -1051,292 +1032,17 @@ globalThis.WafflePCBPours=(()=>{
     }));
   }
   function dropContours(region){forgetDecoded(region);}
-  // No closePath: the path is only filled, which closes each ring, and Chrome's
-  // Path2D.closePath costs time proportional to the whole path (quadratic over many holes).
-  // Its commands are not recorded for printing (path-record.js): `again` gives the rings if it is printed.
-  function newPath(draw,again){
-    const R=globalThis.WafflePathRecord;if(R)return R.rings(draw,again);
-    const p=new Path2D();draw(p);return p;
-  }
-  function ringsPath(rings,again=()=>rings){
-    return newPath(p=>{for(const xy of rings){p.moveTo(xy[0],xy[1]);for(let i=2;i<xy.length;i+=2)p.lineTo(xy[i],xy[i+1]);}},again);
-  }
-  // A run's path, kept with the run while the run paths are within their budget.
-  function runPath(e){
-    if(e.path)return e.path;
-    const p=ringsPath(ringsOf(e),()=>ringsOf(e));
-    e.path=p;runPathVertices+=e.vertices;
-    if(runPathVertices>RUN_PATH_BUDGET)for(const x of runCache.values()){if(runPathVertices<=RUN_PATH_BUDGET)break;if(x.path&&x!==e){x.path=null;runPathVertices-=x.vertices;}}
-    return p;
-  }
-  // A region's path: its runs' paths joined (Path2D.addPath copies a path's verbs and points natively;
-  // the even-odd fill of the joined path is the fill of the same rings drawn one by one).
-  function joinPaths(list,again){
-    if(list.length===1)return list[0];
-    return newPath(p=>{for(const q of list)p.addPath(q);},again);
-  }
-  function pathOf(region){
-    let e=paths.get(region);
-    if(e&&!sameGeometry(e,region)){paths.delete(region);pathVertices-=e.count;e=null;}
-    if(!e){
-      try{
-        const runs=runEntries(region);let count=0;
-        for(const r of runs)count+=r.vertices;
-        e={path:typeof Path2D.prototype.addPath==="function"?joinPaths(runs.map(runPath),()=>runEntries(region).flatMap(ringsOf)):ringsPath(contours(region)),count};
-      }catch{e={path:null,count:0};}
-      e.data=dataKey(region);e.ringCount=region.count;
-      paths.set(region,e);pathVertices+=e.count;
-      if(pathVertices>PATH_BUDGET){
-        const old=Date.now()-1000;
-        for(const [r,x] of paths){if(pathVertices<=PATH_BUDGET)break;if(r!==region&&(x.used<old||pathVertices>3*PATH_BUDGET)){paths.delete(r);pathVertices-=x.count;}}
-      }
-    }else{paths.delete(region);paths.set(region,e);}
-    e.used=Date.now();
-    return e.path;
-  }
-  // Build a region's canvas path ahead of its first paint (live pours do it in an idle slice).
-  function warm(region){if(typeof Path2D==="function"&&region&&hasData(region))pathOf(region);}
-  // paintHook: live pour tile patches (polygon-pour.js).
-  function paint(ctx,region){paintWith(ctx,region,()=>fill(ctx,region));}
-  // How a region paints, given its fill (canvas-fast.js passes the rings in view): a Repour All reveal
-  // (pour-anim.js: an alpha and a sweep clip, while a run shows), then the live pour tile patches.
-  function paintWith(ctx,region,fillIt){
-    const a=globalThis.WafflePourAnim?.of?.(region);
-    if(!a){if(!api.paintHook?.(ctx,region,fillIt))fillIt();return;}
-    if(!(a.alpha>0))return;
-    ctx.save();ctx.globalAlpha*=a.alpha;
-    if(a.clip){ctx.beginPath();ctx.rect(a.clip[0],-1e7,a.clip[1]-a.clip[0],2e7);ctx.clip();}
-    if(!api.paintHook?.(ctx,region,fillIt))fillIt();
-    ctx.restore();
-  }
-  function fill(ctx,region){
-    if(typeof Path2D==="function"){
-      const e=lodPath(ctx,region);
-      if(e){ctx.fill(e.path,"evenodd");return;}
-      const path=pathOf(region);if(path)ctx.fill(path,"evenodd");
-    }else{
-      let rings;try{rings=contours(region);}catch{return;}
-      ctx.beginPath();for(const xy of rings){
-        ctx.moveTo(xy[0],xy[1]);for(let i=2;i<xy.length;i+=2)ctx.lineTo(xy[i],xy[i+1]);ctx.closePath();
-      }
-      ctx.fill("evenodd");
-    }
-  }
-  // ---- display LOD
-  // A big region whose vertices crowd within a device pixel fills rings simplified to LOD.tolerance px
-  // (radial, then Douglas-Peucker; every ring kept, 3+ vertices). Level L is within LOD_BASE*2^L mm of
-  // the stored rings; a frame uses the coarsest built level within tolerance, the stored rings below
-  // LOD_MIN. Built in idle slices from the stored rings. Display only: hit tests, DRC, Gerber and data
-  // never see them; print/PDF fill the stored rings, a raster export its own resolution's level.
-  // A canvas keeps the board layer it painted while LOD.version stays, so what the idle slices build is held
-  // in lodBuilt (by cached run) and lodDone (jobs) until the queue is empty, and published with a new version.
-  const LOD_BASE=.002,LOD_MIN=4,LOD_MAX=10,LOD_REGION_MIN=1500,LOD_BUDGET=1000000;
-  const lodCache=new Map(),lodQueue=[],lodDone=[],lodBuilt=new Map();
-  let lodVertices=0,lodScheduled=false;
-  const LOD={enabled:true,tolerance:.5,version:0,keyAt,stats:()=>({regions:lodCache.size,vertices:lodVertices,queued:lodQueue.length,built:LOD.built,buildMs:+LOD.buildMs.toFixed(1),saved:LOD.saved}),built:0,buildMs:0,saved:0};
-  // Vertex count from the encoded size: per ring a 4-byte count, per vertex 16 bytes.
-  const verticesOf=r=>{const c=copperOf(r);return c?Math.max(0,(c.bytes-4*(r.count||0))>>4):typeof r?.data==="string"?Math.max(0,((r.data.length*3>>2)-4*(r.count||0))>>4):0;};
-  function lodLevel(ctx){
-    if(!LOD.enabled||typeof ctx?.getTransform!=="function"||typeof ctx.fill!=="function")return -1;
-    const C=globalThis.CanvasRenderingContext2D,O=globalThis.OffscreenCanvasRenderingContext2D;
-    if(!(C&&ctx instanceof C)&&!(O&&ctx instanceof O))return -1;
-    const m=ctx.getTransform();
-    return levelOf(Math.sqrt(Math.abs(m.a*m.d-m.b*m.c)));
-  }
-  // The level for k device pixels per mm (-1: the stored rings).
-  function levelOf(k){
-    if(!LOD.enabled||!(k>0))return -1;
-    const L=Math.floor(Math.log2(LOD.tolerance/k/LOD_BASE));
-    return L<LOD_MIN?-1:Math.min(L,LOD_MAX);
-  }
-  function keyAt(k){
-    const level=levelOf(k);
-    return level<0?"stored":level+":"+LOD.version;
-  }
-  function lodPath(ctx,region){
-    const best=lodAt(lodLevel(ctx),region);
-    if(best&&!best.path)best.path=typeof Path2D.prototype.addPath==="function"?joinPaths(best.parts.map(lodRunPath),()=>best.rings):ringsPath(best.rings);
-    return best;
-  }
-  // A run's simplified rings at one level, from its decoded rings. simplify() works ring by ring, so a
-  // region's level is its runs' levels side by side, whichever version of the region built them.
-  function lodRun(e,L){
-    let l=e.lod[L];
-    if(!l){
-      const tol=LOD_BASE*2**L,stored=ringsOf(e),rings=new Array(stored.length);let count=0;
-      for(let i=0;i<rings.length;i++){rings[i]=simplify(stored[i],tol);count+=rings[i].length>>1;}
-      l=e.lod[L]={rings,count,path:null};LOD.built++;if(!e.gone)lodVertices+=count;
-    }
-    return l;
-  }
-  const lodRunPath=l=>l.path??=ringsPath(l.rings);
-  // parts: its runs' levels L, in order.
-  function lodAssemble(region,e,L,parts){
-    const rings=[];let count=0;
-    for(const l of parts){for(const xy of l.rings)rings.push(xy);count+=l.count;}
-    LOD.saved+=verticesOf(region)-count;
-    return e.lv[L]={rings,parts,count,path:null,level:L};
-  }
-  // The coarsest built level within L (L queued for building when it is not), or null. A region some
-  // of whose runs already have level L, or a finer one (a new version of a region on screen, which may
-  // itself wait for L), builds the runs it lacks at once: the frame then fills the level the frame before
-  // it filled, so an edit repaints only where the copper changed. A region that shares no run with one on
-  // screen waits for idle time as before, and a region that waits is drawn as it is until its level is
-  // published.
-  function lodAt(L,region){
-    if(L<0||!(region?.count>0)||verticesOf(region)<LOD_REGION_MIN)return null;
-    let e=lodCache.get(region);
-    if(e&&!sameGeometry(e,region)){dropLod(region);e=null;}
-    if(!e){e={lv:[],want:new Set(),used:0,data:dataKey(region),ringCount:region.count};lodCache.set(region,e);}
-    else{lodCache.delete(region);lodCache.set(region,e);}
-    e.used=Date.now();
-    if(!e.lv[L]&&!e.want.has(L)){
-      let runs=null;try{runs=runEntries(region);}catch{runs=null;}
-      let l=runs?L:-1;while(l>=LOD_MIN&&!runs.some(r=>r.lod[l]))l--;
-      if(l>=LOD_MIN&&!e.lv[l]){lodAssemble(region,e,l,runs.map(r=>lodRun(r,l)));lodTrim();}
-    }
-    let best=null;for(let l=L;l>=LOD_MIN&&!best;l--)best=e.lv[l]||null;
-    if(!e.lv[L]&&!e.want.has(L)){e.want.add(L);lodQueue.push({region,e,L,runs:null,parts:[],j:0,i:0,out:null,n:0});}
-    if(lodQueue.length||lodDone.length)lodSchedule();
-    return best;
-  }
-  // The GPU renderer (canvas-gpu.js) fills the same rings as the 2D path at k device pixels per mm:
-  // {rings, level}, or null for the stored rings.
-  function lodRingsAt(region,k){const e=lodAt(levelOf(k),region);return e?{rings:e.rings,level:e.level}:null;}
-  function lodRings(ctx,region){return lodAt(lodLevel(ctx),region)?.rings||null;}
-  function lodSchedule(){
-    if(lodScheduled)return;lodScheduled=true;
-    const I=globalThis.WaffleIdle,run=d=>{lodScheduled=false;lodWork(d);};
-    if(I?.idle)I.idle(run,{timeout:1000});
-    else if(typeof requestIdleCallback==="function")requestIdleCallback(run,{timeout:1000});
-    else setTimeout(run,50);
-  }
-  // Build queued levels for the idle period, 3 to 6 ms; a big run resumes ring by ring.
-  function lodWork(deadline){
-    if(globalThis.WafflePower?.visible?.()===false)return;
-    const clock=()=>globalThis.performance?.now?.()??Date.now(),p0=clock();
-    const idleMs=deadline&&typeof deadline.timeRemaining==="function"&&!deadline.didTimeout?deadline.timeRemaining():6;
-    const budget=Math.max(3,Math.min(6,idleMs)),left=()=>budget-(clock()-p0);
-    while(lodQueue.length&&left()>1){
-      const j=lodQueue[0];
-      if(lodCache.get(j.region)!==j.e){lodQueue.shift();continue;}
-      if(!sameGeometry(j.e,j.region)){dropLod(j.region);lodQueue.shift();continue;}
-      if(!j.runs){try{j.runs=runEntries(j.region);}catch{lodQueue.shift();continue;}}
-      const tol=LOD_BASE*2**j.L;
-      while(j.j<j.runs.length&&left()>.5){
-        const r=j.runs[j.j];let l=r.lod[j.L]||lodBuilt.get(r)?.[j.L];
-        if(!l){
-          const rings=ringsOf(r);
-          j.out??=new Array(rings.length);
-          while(j.i<rings.length&&left()>.5){const x=simplify(rings[j.i],tol);j.out[j.i++]=x;j.n+=x.length>>1;}
-          if(j.i<rings.length)break;
-          l={rings:j.out,count:j.n,path:null};LOD.built++;
-          if(!r.gone){let built=lodBuilt.get(r);if(!built)lodBuilt.set(r,built=[]);built[j.L]=l;}
-        }
-        j.parts.push(l);j.j++;j.i=0;j.out=null;j.n=0;
-      }
-      if(j.j<j.runs.length)break;
-      lodQueue.shift();j.runs=null;lodDone.push(j);
-    }
-    LOD.buildMs+=clock()-p0;
-    if(!lodQueue.length&&lodDone.length){
-      lodPublish();
-      LOD.version++;
-      const host=globalThis.WaffleNavHost;
-      try{if(host?.redrawPourLOD)host.redrawPourLOD();else host?.redraw?.();}catch{/* no editor */}
-    }
-    if(lodQueue.length)lodSchedule();else lodBuilt.clear();
-  }
-  function lodPublish(){
-    for(const [r,built] of lodBuilt)built.forEach((l,L)=>{if(!r.lod[L]){r.lod[L]=l;lodVertices+=l.count;}});
-    for(const j of lodDone.splice(0)){
-      j.e.want.delete(j.L);
-      // Used from now on, however long the build took: lodTrim() keeps what the next frame draws.
-      if(lodCache.get(j.region)===j.e){lodAssemble(j.region,j.e,j.L,j.parts);j.e.used=Date.now();}
-    }
-    lodTrim();
-  }
-  // Past LOD_BUDGET vertices: the levels of regions no frame used for 2 s, then the levels of the runs
-  // used longest ago.
-  function lodTrim(){
-    if(lodVertices<=LOD_BUDGET)return;
-    const old=Date.now()-2000;
-    for(const [r,e] of lodCache)if(e.used<old)lodCache.delete(r);
-    for(const x of runCache.values()){
-      if(lodVertices<=LOD_BUDGET)break;
-      for(let L=0;L<x.lod.length;L++)if(x.lod[L]){lodVertices-=x.lod[L].count;x.lod[L]=null;}
-    }
-  }
-  function dropLod(region){lodCache.delete(region);}
-  // Undo retains the stored region and can rebuild these display caches if that state is shown. The
+  // Undo retains the stored region and can rebuild caches if that state is shown. The
   // runs it shares with the regions kept stay cached.
   function release(previous,current){
     if(!previous?.length)return;
     const keep=new Set(current),drop=new Set(previous.filter(region=>!keep.has(region)));
-    for(const region of drop){
-      const e=paths.get(region);if(e){pathVertices-=e.count;paths.delete(region);}
-      dropContours(region);dropLod(region);
-    }
-    for(let i=lodQueue.length-1;i>=0;i--)if(drop.has(lodQueue[i].region))lodQueue.splice(i,1);
-  }
-  // One closed ring (flat x,y) within tol: drop vertices closer than tol to the last kept one, then
-  // Douglas-Peucker on the two halves split at the vertex farthest from the first. At least 3 vertices.
-  const lodStack=[];
-  function simplify(xy,tol){
-    const n=xy.length>>1;
-    if(n<=4)return xy;
-    const t2=tol*tol,keep=new Uint8Array(n);
-    // Radial pass: candidate indices.
-    const cand=[0];let lx=xy[0],ly=xy[1];
-    for(let i=1;i<n;i++){const dx=xy[2*i]-lx,dy=xy[2*i+1]-ly;if(dx*dx+dy*dy>t2){cand.push(i);lx=xy[2*i];ly=xy[2*i+1];}}
-    const m=cand.length;
-    if(m<3)return tiny(xy,n);
-    let far=1,fd=-1;for(let k=1;k<m;k++){const i=cand[k],dx=xy[2*i]-xy[0],dy=xy[2*i+1]-xy[1],d=dx*dx+dy*dy;if(d>fd){fd=d;far=k;}}
-    keep[cand[0]]=1;keep[cand[far]]=1;
-    const dp=(a,b)=>{
-      lodStack.length=0;lodStack.push(a,b);
-      while(lodStack.length){
-        const z=lodStack.pop(),s=lodStack.pop();if(z-s<2)continue;
-        const i0=cand[s],i1=cand[z%m],ax=xy[2*i0],ay=xy[2*i0+1],bx=xy[2*i1],by=xy[2*i1+1],dx=bx-ax,dy=by-ay,l2=dx*dx+dy*dy;
-        let best=-1,bd=t2;
-        for(let k=s+1;k<z;k++){
-          const i=cand[k],px=xy[2*i]-ax,py=xy[2*i+1]-ay;
-          let d;
-          if(l2>0){const c=px*dy-py*dx;d=c*c/l2;}else d=px*px+py*py;
-          if(d>bd){bd=d;best=k;}
-        }
-        if(best>=0){keep[cand[best]]=1;lodStack.push(s,best,best,z);}
-      }
-    };
-    dp(0,far);dp(far,m);
-    let c=0;for(let i=0;i<n;i++)c+=keep[i];
-    if(c<3)return tiny(xy,n);
-    if(c>=n*.9)return xy;
-    const out=new Float64Array(c*2);let o=0;
-    for(let i=0;i<n;i++)if(keep[i]){out[o++]=xy[2*i];out[o++]=xy[2*i+1];}
-    return out;
-  }
-  // A ring within the tolerance of a point: first vertex, the farthest from it, the farthest from that chord.
-  function tiny(xy,n){
-    let a=0,ad=-1;for(let i=1;i<n;i++){const dx=xy[2*i]-xy[0],dy=xy[2*i+1]-xy[1],d=dx*dx+dy*dy;if(d>ad){ad=d;a=i;}}
-    const ax=xy[0],ay=xy[1],dx=xy[2*a]-ax,dy=xy[2*a+1]-ay;
-    let b=a===1?2:1,bd=-1;for(let i=1;i<n;i++){if(i===a)continue;const c=Math.abs((xy[2*i]-ax)*dy-(xy[2*i+1]-ay)*dx);if(c>bd){bd=c;b=i;}}
-    const idx=[0,a,b].sort((p,q)=>p-q),out=new Float64Array(6);
-    idx.forEach((i,k)=>{out[2*k]=xy[2*i];out[2*k+1]=xy[2*i+1];});
-    return out;
+    for(const region of drop)dropContours(region);
+    for(const fn of releaseHooks)fn(drop);
   }
   // Where poured copper changed between two region lists (a refill, an undo, a collaborator's copper):
-  // {changes:[{polygon, layer, net, boxes}], same} with one box per connected set of changed edges,
-  // or null when a region cannot be read. Regions are compared by polygon, layer and net (the stored
-  // polyline, contours(); true-arc metadata is not compared). A region kept (the same object or the
-  // same data) costs nothing; a changed one is compared ring by ring (rings are canonical: one that
-  // did not change has the same vertices in the same order), then the rings left over edge by
-  // directed edge. Every point where the copper of a polygon differs lies inside the box of a set of
-  // changed edges that encloses it (the boundary of the difference consists of those edges and is
-  // connected through their shared vertices), so a check of the copper outside every box is unchanged.
-  // The answer for the last few pairs of lists is kept (the canvas and the copper checks ask about the
-  // same commit, each with its own copy of the list): it holds while both lists hold the same regions,
-  // in the same order, with the same data.
+  // {changes:[{polygon, layer, net, boxes, rings}], same} with one box per connected set of changed edges,
+  // or null when a region cannot be read.
   const changeMemo=[];
   // A list entry records what its region held when the list was copied (its data, arcs, ring count, net and
   // layer): unedited(x) is false once the region's fields were reassigned in place.
@@ -1366,8 +1072,8 @@ globalThis.WafflePCBPours=(()=>{
       const g=group(key(r)),i=g.old.findIndex(o=>o.count===r.count&&sameData(o,r)&&sameRegionArcs(o,r));
       if(i>=0)g.old.splice(i,1);else g.now.push(r);
     }
-    // Whole runs cancel by id (bytes + arcs), the rings of the runs left by content (their hashes,
-    // coordinates, and arcs); only the rings left over are walked edge by edge.
+    // Whole runs cancel by id (bytes + arcs) before decoding, the rings of the runs left by content
+    // (their hashes, coordinates, and arcs); only the rings left over are walked edge by edge.
     const changes=[];
     const sameRing=(a,b)=>{if(a.length!==b.length)return false;for(let i=0;i<a.length;i++)if(a[i]!==b[i])return false;return true;};
     const arcsByRing=(r,run)=>{
@@ -1381,16 +1087,16 @@ globalThis.WafflePCBPours=(()=>{
       try{
         const runs=new Map();
         for(const [list,side] of [[g.old,0],[g.now,1]])for(const r of list){
-          const t=table(r),entries=runEntries(r),plainArcs=!heldField(r,"arcs")&&r.arcs?.length?r.arcs:null;
+          const t=table(r),plainArcs=!heldField(r,"arcs")&&r.arcs?.length?r.arcs:null;
           t.runs.forEach((run,j)=>{
             const rk=run.run?run.run.id:(plainArcs?run.key+"@"+j+"#"+side:run.key);
             let l=runs.get(rk);if(!l)runs.set(rk,l=[]);
             const twin=l.findIndex(x=>x.side!==side);
-            if(twin>=0)l.splice(twin,1);else l.push({side,r,t,run,e:entries[j]});
+            if(twin>=0)l.splice(twin,1);else l.push({side,r,t,run,j});
           });
         }
-        for(const l of runs.values())for(const {side,r,t,run,e} of l){
-          const stored=ringsOf(e),byRing=arcsByRing(r,run);
+        for(const l of runs.values())for(const {side,r,t,run,j} of l){
+          const stored=ringsOf(runEntryAt(r,t,j)),byRing=arcsByRing(r,run);
           for(let k=run.k0;k<run.k1;k++){
             const h=t.h1[k]+":"+t.h2[k],role=k?1:0,ring=stored[k-run.k0],rArcs=byRing.get(k)||null;
             let b=rings.get(h);if(!b)rings.set(h,b=[]);
@@ -1398,7 +1104,7 @@ globalThis.WafflePCBPours=(()=>{
             if(twin>=0)b.splice(twin,1);else b.push({side,role,ring,arcs:rArcs,n:ring.length>>1});
           }
         }
-      }catch{return null;}
+      }catch{return null;} // silent: probe: unreadable region makes change unknown
       // The rings left: directed edges and arc runs, cancelled pairwise; what remains is the changed boundary.
       const edges=new Map(),arcEdges=new Map();
       const tally=(m,id,v)=>{const h=m.get(id);if(h&&h.side!==v.side&&h.n){if(!--h.n)m.delete(id);}else if(h&&h.side===v.side)h.n++;else m.set(id,v);};
@@ -1407,9 +1113,6 @@ globalThis.WafflePCBPours=(()=>{
         if(rArcs)for(let j=0;j+3<rArcs.length;j+=4){const i0=rArcs[j]%n,i1=rArcs[j+1]%n,cx=rArcs[j+2],cy=rArcs[j+3],ax=ring[2*i0],ay=ring[2*i0+1];tally(arcEdges,role+":"+ax+","+ay+","+ring[2*i1]+","+ring[2*i1+1]+","+cx+","+cy,{ax,ay,cx,cy,side,n:1});}
       }
       if(!edges.size&&!arcEdges.size)continue;
-      // rings: the box of every ring left over, before and after. A ring drawn simplified (display LOD:
-      // simplify() keeps vertices chosen over the whole ring) can move anywhere along it when any of its
-      // edges changed, so a frame at a LOD level differs within these boxes, not only the edges' (viewDamage).
       const sample=g.now[0]||g.old[0],out={polygon:sample.polygon??null,layer:sample.layer,net:sample.net||"",boxes:[],rings:[]};
       for(const l of rings.values())for(const {ring} of l){
         const b=[Infinity,Infinity,-Infinity,-Infinity];
@@ -1438,39 +1141,6 @@ globalThis.WafflePCBPours=(()=>{
     }
     return {changes,same:!changes.length};
   }
-  // ---- what a frame shows
-  // A canvas that keeps a board layer it painted repaints only where the copper it shows changed.
-  // view(stored) -> a token for the copper a frame shows now: the stored regions and, through
-  // displayHook (polygon-pour.js), the live pour tile patches drawn over them. viewDamage(a, b) -> the
-  // boxes (model mm) outside which two frames' copper is the same ([]: nowhere differs), or null when
-  // that is unknown (repaint everything; a region of either token was edited in place: a token keeps
-  // the region objects, not their contents). Changed stored copper is copperChange's boxes, a patch its
-  // clip rectangles; both enclose every pixel that changes, edges and their antialiasing included.
-  function view(stored){return {list:listCopy(stored),none:!stored,hook:api.displayHook?.version?.()??null};}
-  // The boxes carry the copper layers they are on (boxes.layers).
-  // k: the frame's device pixels per mm. Where it draws at a display LOD level (levelOf(k) >= 0), a
-  // changed ring's simplified outline can move anywhere along it, so the damage is the box of each
-  // changed ring (copperChange's rings); otherwise the boxes of its changed edges. Without k, the rings'.
-  function viewDamage(a,b,k){
-    if(!a||!b||a.none!==b.none)return null;
-    /** @type {any[] & {layers?: Set<string>}} */
-    const boxes=[];boxes.layers=new Set();
-    if(a.hook!==b.hook){
-      const d=api.displayHook?.damage?.(a.hook,b.hook);if(!d)return null;
-      boxes.push(...d);for(const l of d.layers||[])boxes.layers.add(l);
-    }
-    // A region edited in place since a token was taken is no longer the copper that frame showed, and
-    // nothing holds what it was: unknown.
-    if(!a.list.every(unedited)||!b.list.every(unedited))return null;
-    const same=a.list.length===b.list.length&&a.list.every((x,i)=>x.r===b.list[i].r);
-    if(!same){
-      const c=copperChange(a.list.map(x=>x.r),b.list.map(x=>x.r));
-      if(!c)return null;
-      const stored=k>0&&levelOf(k)<0;
-      for(const ch of c.changes){boxes.push(...(stored||!ch.rings?ch.boxes:ch.rings));boxes.layers.add(ch.layer);}
-    }
-    return boxes;
-  }
   // Does a stored region hold any of a polygon? [x0,y0,x1,y1]: the polygon's bounds; at: a point inside it, which answers for
   // all of it when no edge of the copper runs there; runsIn(a,b): does the edge ab run inside it?
   function holdsAny(region,[x0,y0,x1,y1],at,runsIn) {
@@ -1489,9 +1159,11 @@ globalThis.WafflePCBPours=(()=>{
   // Where a pour comes in the order they are filled, and every pour of a board in it, shelved ones too.
   const pourIndexOf=p=>Number.isFinite(+p.pourIndex)?+p.pourIndex:Number.isFinite(+p.priority)?+p.priority:0;
   const pourOrder=doc=>globalThis.WafflePackedBoard.ofKind(doc.items||[],"polygon").filter(i=>!i.cutout).sort((a,b)=>pourIndexOf(a)-pourIndexOf(b)); // Stable sort keeps authored ties.
-  const api={read,numberDigits,signalScope,signScopeLayers,measuredCopper,signature,signatureSteps,textDigest,artworkSignature,heldArtwork,matchesSignature,heldStamp,heldStampSteps,storeSignature,keepSigned,contours,storedRings,edgeBands,contourEdges,contourSegments,nativeContours,paint,paintWith,warm,release,region,regionLike,regionAgain,paintHook:null,displayHook:null,lod:LOD,lodRings,lodRingsAt,simplify,copperChange,pourIndexOf,pourOrder,
-    table,runsOf,ringBoxes,eachRing,holdsAny,cached,view,viewDamage,
-    copperOf,withCopper,isCopper,heldField,heldFields,dataKey,sameData,dataLength,hasData,fieldsOf,runLookup,runIds,fromRuns,runMessage,runRecord,copperRuns,copperArcs,copperBytes,copperRunSizes,copperDelta,copperText,arcsText,runStats:()=>({runs:runCache.size,vertices:runVertices,pathVertices:runPathVertices,lodVertices,regionPaths:paths.size})};
+  const api={regionFromBytes,numberDigits,signalScope,signScopeLayers,measuredCopper,signature,signatureSteps,textDigest,artworkSignature,heldArtwork,matchesSignature,heldStamp,heldStampSteps,storeSignature,keepSigned,contours,storedRings,edgeBands,contourEdges,contourSegments,nativeContours,warm,release,region,regionLike,regionAgain,copperChange,pourIndexOf,pourOrder,
+    table,runsOf,ringBoxes,eachRing,holdsAny,cached,
+    copperOf,withCopper,isCopper,heldField,heldFields,dataKey,sameData,dataLength,hasData,fieldsOf,runLookup,runIds,fromRuns,runMessage,runRecord,copperRuns,copperArcs,copperBytes,copperRunSizes,copperDelta,copperText,arcsText,
+    runEntries,ringsOf,sameGeometry,verticesOf,listCopy,unedited,forEachCachedRun,onRunDrop,onRelease,setWarm,setPainter,painter,setProjectProvider,setSourceScopeProvider,setDisplaySlot,displaySlot,setPaintStats,
+    runStats:()=>({runs:runCache.size,vertices:runVertices,...(paintStatsHook?paintStatsHook():{pathVertices:0,lodVertices:0,regionPaths:0})})};
   return api;
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WafflePCBPours;

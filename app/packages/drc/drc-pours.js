@@ -4,7 +4,7 @@ if (typeof require === "function") {
   if (!globalThis.WaffleSpatial) require("../../kernel/model/spatial.js");
   if (!globalThis.WaffleSignals) require("../../kernel/model/signals.js");
   if (!globalThis.WaffleNetTies) require("../../kernel/model/net-ties.js");
-  if (!globalThis.WafflePCBPours) require("../pcb-pours/pcb-pours.js");
+  if (!globalThis.WafflePCBPours) require("../../kernel/geometry/pcb-pours.js");
   if (!globalThis.WaffleViaStack) require("../pcb-stackup/viastack.js");
   if (!globalThis.WaffleRooms) require("../pcb-editing/rooms.js");
   if (!globalThis.WaffleComponentClasses) require("../pcb-editing/component-classes.js");

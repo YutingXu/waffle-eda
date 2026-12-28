@@ -1143,9 +1143,11 @@ declare var WafflePlacement: WaffleGen<"WafflePlacement">; // app/placement.js
 declare var WafflePlaceholders: WaffleGen<"WafflePlaceholders">; // app/placeholder-parts.js
 declare var WafflePlaceholderUI: WaffleGen<"WafflePlaceholderUI">; // app/placeholder-ui.js
 declare var WafflePlanePlanner: WaffleGen<"WafflePlanePlanner">; // app/plane-planner.js
+declare var WafflePolygonOverlay: WaffleGen<"WafflePolygonOverlay">; // app/shared/geometry-graphics/polygon-overlay.js
 declare var WafflePolygonPour: WaffleGen<"WafflePolygonPour">; // app/polygon-pour.js
 declare var WafflePourAnim: WaffleGen<"WafflePourAnim">; // app/pour-anim.js
 declare var WafflePourManager: WaffleGen<"WafflePourManager">; // app/pour-manager.js
+declare var WafflePourPaint: WaffleGen<"WafflePourPaint">; // app/shell/canvas-host/pour-paint.js
 declare var WafflePourPreview: WaffleGen<"WafflePourPreview">; // app/pour-preview.js
 declare var WafflePower: WaffleGen<"WafflePower">; // app/power.js
 declare var WafflePref: WaffleGen<"WafflePref">; // app/theme.js

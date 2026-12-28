@@ -676,14 +676,14 @@ globalThis.WafflePolygonOverlay = (() => {
     merge, rayCaster, emit, classifyRays, classify, simplify, trace, area2, boxOf, pointInRing, rayBands, bandsOf, pointInBands, islands, plainRead, buildEdgeList, makeCore];
   let cachedSource = null;
   function source() {
-    return cachedSource ??= "const PolygonOverlayCore=(()=>{\n" +
+    return cachedSource ??= "globalThis.WafflePolygonOverlay={core:(()=>{\n" +
       "const now=()=>globalThis.performance?.now?.()??Date.now();\n" +
       "const orient=(ax,ay,bx,by,cx,cy)=>(bx-ax)*(cy-ay)-(by-ay)*(cx-ax);\n" +
       "const BAND_WORDS=512;\n" +
       "const contains=(a,b)=>a[0]<=b[0]&&a[1]<=b[1]&&a[2]>=b[2]&&a[3]>=b[3];\n" +
       "const pointIn=(px,py,r,memo)=>{const G=bandsOf(memo,r);return G?pointInBands(G,px,py,r):pointInRing(px,py,r);};\n" +
       WORKER_FNS.map(fn => fn.toString()).join("\n") +
-      "\nreturn makeCore;\n})();\n";
+      "\nreturn makeCore;\n})()};\n";
   }
 
   return Object.freeze({boolean: booleanMm, union, difference, intersection, core: makeCore, source});
