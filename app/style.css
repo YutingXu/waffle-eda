@@ -254,7 +254,7 @@ h1,h2,h3,h4,p {margin:0}
 /* The title row sits in a band as tall as a touch target, so the actions' hit areas cover no other row. */
 .project-entry {
   position:relative;--project-action-size:var(--chrome-row-height);--project-action-gap:var(--s-2);--project-title-band:var(--chrome-row-height);
-  --project-title-gutter:calc((var(--project-title-band) - var(--chrome-row-height)) / 2);
+  --project-title-gutter:calc((var(--project-title-band) - max(var(--chrome-row-height),var(--row-h-min))) / 2);
   padding-block-start:var(--project-title-gutter)
 }
 .project-entry + .project-entry {margin-block-start:var(--s-4);padding-block-start:calc(var(--project-title-gutter) + var(--s-4));border-block-start:1px solid var(--divider)}
