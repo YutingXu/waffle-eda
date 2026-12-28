@@ -2761,14 +2761,20 @@ globalThis.WaffleRules = (() => {
   // (bridge): marked where its two objects meet when they touch (at), else at each object. Its nets
   // (subject.nets) are part of its key; island, the ids its island's one short had in earlier versions.
   function shortFlags(R,conn,flag){
-    for(const s of conn.shorts){
-      // Poured-copper shorts are reported by WaffleDRCPours (drc-pours.js).
-      if(s.poured)continue;
+    const emit=(s,nets,from,to,fromId,toId,fromLabel,toLabel,bridge)=>{
       let rule=null;
-      for(const r of R.byType.short){if(s.nets.some(a=>s.nets.some(b=>a!==b&&r.m1(netSubject(a))&&r.m2(netSubject(b))))){rule=r;break;}}
-      if(rule&&!rule.allowed)flag(rule,{id:s.fromId,otherId:s.toId,title:s.bridge?s.fromLabel+" (no net)":s.fromLabel+" ↔ "+s.toLabel,
-        detail:"Short circuit between nets "+s.nets.join(", ")+(s.bridge?" through copper of no net":""),at:s.at||s.from,otherAt:s.at||s.to,
-        subject:{nets:s.nets,...(s.island?{island:s.island}:null),...(s.bridge?{bridge:true}:null)}});
+      for(const r of R.byType.short){if(nets.some(a=>nets.some(b=>a!==b&&r.m1(netSubject(a))&&r.m2(netSubject(b))))){rule=r;break;}}
+      if(rule&&!rule.allowed)flag(rule,{id:fromId,otherId:toId,title:bridge?fromLabel+" (no net)":fromLabel+" ↔ "+toLabel,
+        detail:"Short circuit between nets "+nets.join(", ")+(bridge?" through copper of no net":""),at:s.at||from,otherAt:s.at||to,
+        subject:{nets,...(s.island?{island:s.island}:null),...(bridge?{bridge:true}:null)}});
+    };
+    for(const s of conn.shorts){
+      // Poured-copper shorts are reported by WaffleDRCPours (drc-pours.js); any non-pour bridge sub-run still reports its own nets.
+      if(s.poured){
+        if(s.solid)for(const sub of s.solid)emit(s,sub.nets,sub.from,sub.from,sub.fromId,sub.fromId,sub.fromLabel,sub.fromLabel,true);
+        continue;
+      }
+      emit(s,s.nets,s.from,s.to,s.fromId,s.toId,s.fromLabel,s.toLabel,!!s.bridge);
     }
   }
   // An Un-Routed Net finding for each airwire of a net in netSet (every net without one), under the first

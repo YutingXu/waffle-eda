@@ -277,9 +277,33 @@ function twoPourProject() {
   const shorts = drc.violations.filter(v => v.type === "short");
   assert.equal(shorts.length, 1, "checkBoard reports one short without duplicating WaffleDRCPours");
   assert.equal(shorts[0].poured, true);
+
+  // Solid direct short on the same island as an ownerless direct short: both are reported in checkBoard.
+  const mix = A.project("MixedDirectShort");
+  const md = mix.documents.find(d => d.kind === "pcb");
+  md.outline = rect(0, 0, 50, 30);
+  md.items = [
+    track("t1", "A", [[4, 10], [10, 10]]),
+    track("t2", "A", [[10, 10], [20, 10]]),
+    track("t3", "B", [[18, 6], [18, 14]]),
+  ];
+  md.pcbDrawing = {
+    annotations: {},
+    pours: [WafflePCBPours.region([rect(2, 6, 8, 14)], "Top", "B", {})],
+  };
+  const mFull = C.inspectFull(md, defs);
+  assert.equal(mFull.shorts.length, 1);
+  assert.equal(mFull.shorts[0].poured, undefined, "solid witness beats ownerless witness in direct short");
+  U.reset(); U.record(mix);
+  const mLive = WaffleConnectivityLive.inspect(md, defs, U, new WeakMap());
+  assert.deepEqual(mLive.shorts, mFull.shorts, "live connectivity matches full on mixed direct short");
+  const mDrc = R.checkBoard(md, defs, R.create(), {project: mix}).violations.filter(v => v.type === "short");
+  assert.equal(mDrc.length, 2, "checkBoard keeps solid track-to-track short alongside WaffleDRCPours short");
+  assert.ok(mDrc.some(v => !v.poured), "solid short is reported");
+  assert.ok(mDrc.some(v => v.poured), "poured short is reported");
 }
 
-// 8. Saving via Format2 certifies copperBasis.board when board.rules is absent even if project.rules is absent
+// 8. Saving via Format2 matches apply() for copperBasis.board with and without project.rules
 {
   const project = A.project("BoardBasisSave");
   const sch = project.documents.find(d => d.kind === "schematic");
@@ -298,10 +322,9 @@ function twoPourProject() {
   P.apply(doc, defs, {project});
   const saved = Native.nativeRoundTrip(project);
   const reopened = saved.documents.find(d => d.kind === "pcb");
-  const poly = reopened.items.find(i => i.id === "gnd");
+  assert.deepEqual(reopened.items.find(i => i.id === "gnd").copperBasis, doc.items.find(i => i.id === "gnd").copperBasis,
+    "Format2 round-trip matches apply() copperBasis when project.rules is absent");
   assert.equal(P.inspectCopper(reopened, new Map()).state, "current", "detached reopened board stays current");
-  assert.equal(poly.copperBasis.board, doc.items.find(i => i.id === "gnd").copperBasis.board,
-    "Format2 round-trip preserves copperBasis.board when project.rules is absent");
 }
 
 console.log("copper-currency-per-pour: all checks passed");

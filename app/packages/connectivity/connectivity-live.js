@@ -767,7 +767,8 @@ globalThis.WaffleConnectivityLive = (() => {
   // The key a short is ordered by in the result's list (connectivity.js shortKey), once per short.
   const shortKeys=new WeakMap();
   const keyOfShort=row=>{let k=shortKeys.get(row);if(k===undefined)shortKeys.set(row,k=shortKey(row));return k;};
-  const sameShort=(a,b)=>a.direct===b.direct&&!a.bridge===!b.bridge&&!a.poured===!b.poured&&a.at?.[0]===b.at?.[0]&&a.at?.[1]===b.at?.[1]&&a.fromId===b.fromId&&a.toId===b.toId&&a.fromLabel===b.fromLabel&&a.toLabel===b.toLabel&&
+  const sameSolid=(a,b)=>(a?.length||0)===(b?.length||0)&&(!a||a.every((x,i)=>{const y=b[i];return x.fromId===y.fromId&&x.fromLabel===y.fromLabel&&x.from[0]===y.from[0]&&x.from[1]===y.from[1]&&x.nets.length===y.nets.length&&x.nets.every((n,k)=>n===y.nets[k]);}));
+  const sameShort=(a,b)=>a.direct===b.direct&&!a.bridge===!b.bridge&&!a.poured===!b.poured&&sameSolid(a.solid,b.solid)&&a.at?.[0]===b.at?.[0]&&a.at?.[1]===b.at?.[1]&&a.fromId===b.fromId&&a.toId===b.toId&&a.fromLabel===b.fromLabel&&a.toLabel===b.toLabel&&
     a.island?.[0]===b.island?.[0]&&a.island?.[1]===b.island?.[1]&&
     a.from[0]===b.from[0]&&a.from[1]===b.from[1]&&a.to[0]===b.to[0]&&a.to[1]===b.to[1]&&a.nets.length===b.nets.length&&a.nets.every((n,k)=>n===b.nets[k]);
   // The rows of an island's state now, the rows that are the same as one before kept (was: the rows
@@ -793,7 +794,9 @@ globalThis.WaffleConnectivityLive = (() => {
   // An island's runs of copper of no net that touch two nets or more (connectivity.js shortState's
   // netless), from the contacts in the graph: every contact of the island is there.
   function netlessRuns(ents){
-    const seen=new Set(),out=[],hasPour=ents.some(e=>e.pour);
+    const seen=new Set(),out=[];
+    let hasPour=false;
+    for(const e of ents)if(e.pour){hasPour=true;break;}
     for(const s of ents){
       if(s.net||seen.has(s))continue;
       const c={e:s,nets:new Set()},stack=[s],members=[s];seen.add(s);
@@ -807,12 +810,12 @@ globalThis.WaffleConnectivityLive = (() => {
       }
       if(c.nets.size<=1)continue;
       if(hasPour){
-        const subSeen=new Set();let solidAll=false;
+        const subSeen=new Set(),subs=[];let solidAll=false;
         for(const m of members){
           if(m.pour||subSeen.has(m))continue;
-          const sn=new Set(),st=[m];subSeen.add(m);
+          const sn=new Set(),st=[m];let se=m;subSeen.add(m);
           while(st.length){
-            const e=st.pop();
+            const e=st.pop();if(order(e,se)<0)se=e;
             for(const f of e.fs||[])if(f.links)for(const h of f.links){
               const o=h.e;
               if(o===e||o.pour||throughTie(e,o))continue;
@@ -820,8 +823,10 @@ globalThis.WaffleConnectivityLive = (() => {
             }
           }
           if(sn.size===c.nets.size){solidAll=true;break;}
+          if(sn.size>1)subs.push({e:se,nets:[...sn].sort(cmp)});
         }
         c.poured=!solidAll;
+        if(!solidAll&&subs.length){subs.sort((a,b)=>order(a.e,b.e));c.solid=subs;}
       }
       out.push(c);
     }

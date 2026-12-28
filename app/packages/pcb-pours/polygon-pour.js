@@ -2934,7 +2934,6 @@ globalThis.WafflePolygonPour=(()=>{
   // mirror) compares the whole rule book as text to learn that its set is the same.
   const rulesHeld=(doc,options)=>{const held=options?.ruleSet;return held&&held.doc===doc&&held.project===options.project&&options.rules==null?held:null;};
   function pourRules(doc,options){
-    if(options?.boardOnly)return null;
     if(options?.rules!=null)return options.rules;
     const held=rulesHeld(doc,options);
     if(held)return held.set;
@@ -9526,9 +9525,9 @@ globalThis.WafflePolygonPour=(()=>{
     const signatures=basis?yield* regionSignatureSteps(basis,d.pours,chunk):
       yield* polygonSignatureSteps(view,defs,scopedBoardView(doc,defs,{...options,rules}),chunk);
     let boardSignatures=null;
-    if(!options.detached&&rules!=null&&doc.rules==null&&!options.boardOnly){
-      const proj=copperProject(doc,options);
-      const keep=proj?keptSigning(doc,defs,proj,null,copperModules(live.host,proj,globalThis.WaffleUndoStore),"board"):null;
+    const proj=copperProject(doc,options);
+    if(!options.detached&&proj?.rules!=null&&doc.rules==null&&!options.boardOnly){
+      const keep=keptSigning(doc,defs,proj,null,copperModules(live.host,proj,globalThis.WaffleUndoStore),"board");
       boardSignatures=yield* polygonSignatureSteps(view,defs,{boardOnly:true,...(keep?{area:keep.area,keepItemHashes:keep.keepItemHashes}:null)},chunk);
       keep?.done();
     }
@@ -10246,7 +10245,7 @@ globalThis.WafflePolygonPour=(()=>{
     for(const id of ids)if(sigs[id]!=null)next[id]=sigs[id];
     WaffleLayers.signed.made([...ids].map(id=>sigs[id]),doc,defs,copperProject(doc,options));
     d.pourSignatures=next;d.pourSignatureVersion=SIGNATURE_VERSION;
-    if(pourRules(doc,options)!=null&&doc.rules==null){
+    if(copperProject(doc,options)?.rules!=null&&doc.rules==null){
       const boardSigs=polygonSignatures(doc,defs,{boardOnly:true}),nextBoard={...(d.pourBoardSignatures||{})};
       for(const id of ids)if(boardSigs[id]!=null&&boardSigs[id]!==next[id])nextBoard[id]=boardSigs[id];
       if(Object.keys(nextBoard).length)d.pourBoardSignatures=nextBoard;
@@ -10279,7 +10278,7 @@ globalThis.WafflePolygonPour=(()=>{
       for(const id of keep)if(signatures[id]!=null)next[id]=signatures[id];
       WaffleLayers.signed.made(keep.map(id=>signatures[id]),doc,defs,project);
       drawing.pourSignatures=next;drawing.pourSignatureVersion=SIGNATURE_VERSION;
-      if(pourRules(doc,options)!=null&&doc.rules==null){
+      if(project?.rules!=null&&doc.rules==null){
         const boardSigs=polygonSignatures(doc,defs,{boardOnly:true}),nextBoard={...(drawing.pourBoardSignatures||{})};
         for(const id of keep)if(boardSigs[id]!=null&&boardSigs[id]!==next[id])nextBoard[id]=boardSigs[id];
         if(Object.keys(nextBoard).length)drawing.pourBoardSignatures=nextBoard;
@@ -12007,8 +12006,8 @@ globalThis.WafflePolygonPour=(()=>{
     globalThis.WafflePCBPours.setDisplaySlot?.({paint:paintPatch,version:tileView,damage:tileViewDamage});
     globalThis.WafflePCBPours.setSourceScopeProvider?.({
       needsScopeTrace,
-      canVerify:()=>!!globalThis.WaffleDesignQuery,
-      canRun:()=>!!globalThis.WaffleRules?.kit,
+      canVerify:()=>!!globalThis.WafflePolygonPour&&!!globalThis.WaffleDesignQuery,
+      canRun:()=>!!globalThis.WafflePolygonPour&&!!globalThis.WaffleRules?.kit,
       sourceInputsSteps:(doc,defs,rules,project,chunk)=>polygonSignatureSteps(doc,defs,{rules,project,sourceInputs:true,signatureVersion:5},chunk),
     });
   }
@@ -12448,7 +12447,11 @@ globalThis.WafflePolygonPour=(()=>{
     return best;
   }
 
-  WaffleCopper.provide({inspect:inspectCopper,signatures:polygonSignatures,savedBases,adoptSource:adoptSourceCopper,showsFields,letterText});
+  WaffleCopper.provide({
+    inspect:(...a)=>(globalThis.WafflePolygonPour?.inspectCopper??inspectCopper)(...a),
+    signatures:(...a)=>(globalThis.WafflePolygonPour?.polygonSignatures??polygonSignatures)(...a),
+    savedBases,adoptSource:adoptSourceCopper,showsFields,letterText,
+  });
 
   return Object.freeze({DEFAULTS,COPPER,PLANE_ID,partFp,boxOf,planesFull,make,validate,planeLayer,planeSource,planeOnLayer,settings,outline:outlineOf,failures,refills,regionsWarning,pour,copperBefore,repourAll,repourParallel,pourDependencies,repour,repourHint,apply,stale,current,state,inspectCopper,copperModules,ownerState,contactRegions,place,affected,checkOrder,stateOf,displayState,verifying,queryPending,queryReady,outputCopper,settle,
     tiles:Object.freeze({engine:(core)=>PourTiles(core||CORE,offsetRing),spec:tileSpec,pack:packJob,build:(doc,defs,o={})=>{const g=tileBuildSteps(doc,defs,o);let r=g.next();while(!r.done)r=g.next();return r.value;},

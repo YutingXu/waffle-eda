@@ -373,7 +373,7 @@ globalThis.WaffleDRCOnline = (() => {
     }
     return Math.max(gap, .25) + Math.max(.5, maskExpansion);
   }
-  const docOuterFields = doc => [doc.name, doc.parameters, doc.sheet?.params, doc.outline, doc.boardShape, doc.stackup, doc.layerNames, doc.thickness, doc.layers,
+  const docOuterFields = doc => [doc.parameters, doc.sheet?.params, doc.outline, doc.boardShape, doc.stackup, doc.layerNames, doc.thickness, doc.layers,
     doc.origin, doc.rooms, doc.hdi, doc.viaTemplates, doc.timing, doc.netClasses, doc.componentClasses, doc.sourceRules, doc.ruleCheckSelection,
     doc.pcbDrawing?.annotations, doc.pcbDrawing?.letterSets];
   function dependencies(doc, defs, rules, hint) {

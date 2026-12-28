@@ -37,7 +37,8 @@ globalThis.WaffleConnectivity = (() => {
   // A short's witness: the least pair of contacting entities of two nets on its island, the lesser of
   // each pair first, pairs by their first then their second.
   const witness=(a,b)=>order(a,b)<=0?[a,b]:[b,a];
-  const lessPair=(p,q)=>{const c=order(p[0],q[0]);return c<0||c===0&&order(p[1],q[1])<0;};
+  const pouredPair=p=>!!(p[0].pour||p[1].pour);
+  const lessPair=(p,q)=>{const pa=pouredPair(p),pb=pouredPair(q);if(pa!==pb)return !pa;const c=order(p[0],q[0]);return c<0||c===0&&order(p[1],q[1])<0;};
   // The two ends a short reports: its witness, else (copper of no net joins the nets) its least named
   // entity and the least of another net.
   function ends(named){
@@ -62,14 +63,15 @@ globalThis.WaffleConnectivity = (() => {
   }
   // A run of copper of no net that joins nets no contact of theirs joins: one short naming its least
   // object (bridge), marked at that object.
-  function bridgeRow(names,e,island,poured=false){
+  function bridgeRow(names,e,island,poured=false,solid=null){
     const at=e.anchors[0].at,row={nets:names,direct:false,bridge:true,from:at,to:at,fromId:e.id,toId:e.id,fromLabel:e.label,toLabel:e.label};
     if(poured||e.pour)row.poured=true;
+    if(row.poured&&solid?.length)row.solid=solid.map(s=>({nets:s.nets,from:s.e.anchors[0].at,fromId:s.e.id,fromLabel:s.e.label}));
     if(island)row.island=[island[0].id,island[1].id];
     return row;
   }
   // The shorts in a stable order: by everything they report.
-  const shortKey=s=>JSON.stringify([s.nets,s.fromId,s.toId,s.from,s.to,s.fromLabel,s.toLabel,s.direct,s.netTie??null,s.bridge?1:0,s.island??null,s.poured?1:0]);
+  const shortKey=s=>JSON.stringify([s.nets,s.fromId,s.toId,s.from,s.to,s.fromLabel,s.toLabel,s.direct,s.netTie??null,s.bridge?1:0,s.island??null,s.poured?1:0,s.solid??null]);
   // ---- an island's shorts
   // An island of two nets or more reports one short per pair of its nets that touch, at their least
   // contact (witness order: the same whatever order the contacts were found in), and one per run of
@@ -98,12 +100,12 @@ globalThis.WaffleConnectivity = (() => {
       if(groups>1){
         // The runs in order, each that joins groups no contact nor lesser run joined: at most one fewer
         // than the island's nets, however many runs touch them.
-        const runs=netless().map(c=>({e:c.e,nets:[...c.nets].sort(cmp),poured:!!c.poured})).sort((a,b)=>order(a.e,b.e));
+        const runs=netless().map(c=>({e:c.e,nets:[...c.nets].sort(cmp),poured:!!c.poured,solid:c.solid||null})).sort((a,b)=>order(a.e,b.e));
         for(const c of runs){
           if(groups===1)break;
           let joins=false;for(const n of c.nets)if(u.join(at.get(c.nets[0]),at.get(n))){groups--;joins=true;}
           if(!joins)continue;
-          const row=bridgeRow(c.nets,c.e,island,c.poured);S.bridges.push({e:c.e,nets:c.nets,row});S.rows.push(row);
+          const row=bridgeRow(c.nets,c.e,island,c.poured,c.solid);S.bridges.push({e:c.e,nets:c.nets,solid:c.solid,row});S.rows.push(row);
         }
         if(groups>1){const pair=ends(named());S.loose={pair,row:shortRow(names,pair,false,null,island)};S.rows.push(S.loose.row);}
       }
@@ -117,12 +119,12 @@ globalThis.WaffleConnectivity = (() => {
     const now=e=>swapped.get(e)||e,hit=p=>swapped.has(p[0])||swapped.has(p[1]);
     let named=hit(S.island);
     for(const s of S.pairs.values())if(hit(s.pair)){named=true;break;}
-    for(const b of S.bridges)if(swapped.has(b.e))named=true;
+    for(const b of S.bridges)if(swapped.has(b.e)||b.solid?.some(s=>swapped.has(s.e)))named=true;
     if(S.loose&&hit(S.loose.pair))named=true;
     if(!named)return null;
     const island=S.island.map(now),out={...S,pairs:new Map(),bridges:[],loose:null,island,rows:[]};
     for(const [k,s] of S.pairs){const pair=s.pair.map(now);out.pairs.set(k,{pair,row:shortRow(s.row.nets,pair,true,fsOf,island)});}
-    for(const b of S.bridges){const e=now(b.e);out.bridges.push({e,nets:b.nets,row:bridgeRow(b.nets,e,island,b.row.poured)});}
+    for(const b of S.bridges){const e=now(b.e),solid=b.solid?b.solid.map(s=>({e:now(s.e),nets:s.nets})):null;out.bridges.push({e,nets:b.nets,solid,row:bridgeRow(b.nets,e,island,b.row.poured,solid)});}
     if(S.loose){const pair=S.loose.pair.map(now);out.loose={pair,row:shortRow(S.names,pair,false,null,island)};}
     for(const s of out.pairs.values())out.rows.push(s.row);
     for(const b of out.bridges)out.rows.push(b.row);
@@ -736,8 +738,8 @@ globalThis.WaffleConnectivity = (() => {
       const t=touches.get(e);if(t)for(const n of t)c.nets.add(n);
       if(hasPour&&!e.pour){
         const sr=solid.root(i);c.sub.add(sr);
-        let sn=bySolid.get(sr);if(!sn)bySolid.set(sr,sn=new Set());
-        const st=solidTouches.get(e);if(st)for(const n of st)sn.add(n);
+        let sn=bySolid.get(sr);if(!sn)bySolid.set(sr,sn={e,nets:new Set()});else if(order(e,sn.e)<0)sn.e=e;
+        const st=solidTouches.get(e);if(st)for(const n of st)sn.nets.add(n);
       }
     }
     const out=[];
@@ -745,8 +747,15 @@ globalThis.WaffleConnectivity = (() => {
       if(c.nets.size<=1)continue;
       if(!hasPour){out.push({e:c.e,nets:c.nets});continue;}
       let solidAll=false;
-      for(const sr of c.sub)if((bySolid.get(sr)?.size||0)===c.nets.size){solidAll=true;break;}
-      out.push({e:c.e,nets:c.nets,poured:!solidAll});
+      const subs=[];
+      for(const sr of c.sub){
+        const sn=bySolid.get(sr);
+        if(!sn||sn.nets.size<=1)continue;
+        if(sn.nets.size===c.nets.size){solidAll=true;break;}
+        subs.push({e:sn.e,nets:[...sn.nets].sort(cmp)});
+      }
+      if(!solidAll&&subs.length)subs.sort((a,b)=>order(a.e,b.e));
+      out.push({e:c.e,nets:c.nets,poured:!solidAll,...(!solidAll&&subs.length?{solid:subs}:null)});
     }
     return out;
   }
@@ -795,14 +804,14 @@ globalThis.WaffleConnectivity = (() => {
         if(!cross)return;
         pair=witness(first,second);end=pair[0]===first?x:y;
         const was=best.get(end)?.get(pair[1].net);
-        if(was&&order(was[1],pair[1])<=0)return;
+        if(was&&!lessPair(pair,was))return;
       }else if(cross){pair=witness(first,second);end=pair[0]===first?x:y;}
       stats.candidates++;
       if(!contact(a,b))return;
       if(union.join(x,y))stats.contacts++;
       if(pair){
         let m=best.get(end);if(!m)best.set(end,m=new Map());
-        const was=m.get(pair[1].net);if(!was||order(pair[1],was[1])<0)m.set(pair[1].net,pair);
+        const was=m.get(pair[1].net);if(!was||lessPair(pair,was))m.set(pair[1].net,pair);
       }
     });
     // The stored current islands join the same-net copper they touch.
