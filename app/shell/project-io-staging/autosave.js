@@ -746,8 +746,8 @@ globalThis.WaffleAutosave = (() => {
     }
     const openBrowser = () => G.document ? shown(ui().then(U => U.browser(self, host))) : Promise.resolve(null);
     const openDiagnostics = () => G.document ? shown(ui({measure:false}).then(U => U.diagnostics(self, host))) : Promise.resolve(null);
-    const showWarning = text => { if (G.document?.body) ui().then(U => U.warning(self, host, text), () => {}); };
-    const hideWarning = () => G.WaffleRecover?.hideWarning();
+    const showWarning = text => { if (G.document?.body) ui().then(U => { if (warned && stats.error === text) U.warning(self, host, text, self); }, () => {}); };
+    const hideWarning = () => G.WaffleRecover?.hideWarning(self);
     function dismiss(id) {
       const v = readIndex();
       v.dismissedSnapshots = [...dismissals(v).filter(other => other !== id), id].slice(-32);

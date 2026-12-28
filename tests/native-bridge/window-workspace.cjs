@@ -669,5 +669,135 @@ require("../support/async-suite.cjs")(async () => {
   await drag();
   assert.deepEqual(moved, Array(2).fill("butter.windows.move-tab-to-new-window"));
   globalThis.WaffleLazy = lazy;
+
+  // Detached windows receive recovery draft-error warnings from the main writer via broadcasts and initial snapshots,
+  // ignore parking-only hides and stale out-of-order snapshots, and clear on recovery or writer-unavailable.
+  {
+    const clientOf = (env) => {
+      const scope = Object.create(globalThis, Object.fromEntries(Object.entries(env).map(([k, v]) => [k, {value: v, writable: true}])));
+      new Function("globalThis", clientSource)(scope);
+      return {client: scope.WaffleProjectWindowClient, scope};
+    };
+    const sessionListeners = new Set();
+    let activeError = null, activeWriterSession = null;
+    const docs = [{id: board, kind: "pcb", name: "Board", items: []}, {id: schematic, kind: "schematic", name: "Sheet 1", items: []}];
+    const writerSession = {
+      grant: "grant-warn",
+      localState: {projectWindows: {version: W.version, project, owner: primary, current: detached, saved: []}},
+      on(fn) { sessionListeners.add(fn); return () => sessionListeners.delete(fn); },
+      draftMetrics: () => ({error: activeError}),
+      setView: async () => true, requireClosure: async () => {}, completeFor: () => true,
+      workspaceDocuments: async () => [docs[1]]
+    };
+    activeWriterSession = writerSession;
+    const emit = (ev, detail) => { for (const fn of sessionListeners) fn(ev, detail); };
+    const sentBroadcasts = [];
+    const writerHost = {
+      project: () => ({id: project, name: "Project", documents: docs}),
+      currentId: () => board, folderProject: () => activeWriterSession, authoredRevision: () => 1,
+      on() {}, onEdit() {}, info: m => { throw Error(m); }, afterWorkspaceGesture: fn => fn()
+    };
+    const {client: writerWin} = clientOf({
+      crypto, WaffleNavHost: writerHost, WafflePrefs: {get: () => true},
+      WaffleHost: {async workspaceWindow({operation, value}) {
+        if (operation === "describe") return {writer: true, project, window: primary, tab: board};
+        if (operation === "broadcast") sentBroadcasts.push(value);
+        return true;
+      }}
+    });
+    await writerWin.discardPending();
+    const mirrorWarnings = [], mirrorHides = [];
+    let recoverResolve = null, allowInfo = false;
+    const mirrorRecover = {
+      warning(_a, _h, text, owner) { mirrorWarnings.push({text, owner}); },
+      hideWarning(owner) { mirrorHides.push(owner); }
+    };
+    const {client: mirrorWin, scope: mirrorScope} = clientOf({
+      crypto, document: {body: {}}, WaffleAutosave: {id: "autosave"}, WaffleRecover: mirrorRecover,
+      WafflePrefs: {get: () => true},
+      WaffleLazy: {need: async name => name === "WaffleProposal" ? {diff: () => []} : new Promise(r => { recoverResolve = r; })},
+      WaffleNavHost: {project: () => ({id: project}), currentId: () => schematic, on() {}, info: m => { if (!allowInfo) throw Error(m); }, replaceProject: async () => true},
+      WaffleHost: {async workspaceWindow({operation, value}) {
+        if (operation === "describe") return {writer: false, project, window: secondary, tab: schematic};
+        if (operation === "snapshot") return JSON.parse(JSON.stringify(await writerWin.serve({operation, from: secondary, value})));
+        return true;
+      }}
+    });
+
+    // 1. Existing draft error is carried in the initial snapshot when a detached window arrives.
+    activeError = "Initial storage full";
+    await mirrorWin.receive({type: "arrival", tab: schematic});
+    assert.equal(mirrorWarnings.length, 1);
+    assert.equal(mirrorWarnings[0].text, "Initial storage full");
+    const mirrorOwner = mirrorWarnings[0].owner;
+    assert.equal(typeof mirrorOwner, "symbol", "detached warning uses its own owner token");
+
+    // 2. Parking the project in the main window does NOT clear the detached window's warning,
+    // and unparking with the same error still active sends no redundant broadcast.
+    emit("draft-error", {message: null, parked: true});
+    activeWriterSession = null;
+    assert.equal(sentBroadcasts.length, 0, "parking in main window does not broadcast draft-error clear");
+    assert.equal(mirrorHides.length, 0);
+    activeWriterSession = writerSession;
+    emit("draft-error", {message: activeError, unparked: true});
+    assert.equal(sentBroadcasts.length, 0, "unparking with an unchanged error sends no redundant broadcast");
+
+    // 2b. If the draft error resolves while the main window is parked on another project,
+    // unparking broadcasts the clear so detached windows do not keep a stale warning.
+    emit("draft-error", {message: null, parked: true});
+    activeWriterSession = null;
+    activeError = null;
+    emit("draft-error", {message: null}); // dropped while parked (editor.folderProject() !== ownerSession)
+    assert.equal(sentBroadcasts.length, 0, "recovery while parked does not broadcast before unpark");
+    activeWriterSession = writerSession;
+    emit("draft-error", {message: null, unparked: true});
+    assert.equal(sentBroadcasts.length, 1, "unparking after recovery while parked broadcasts clear");
+    assert.equal(sentBroadcasts[0].type, "draft-error");
+    assert.equal(sentBroadcasts[0].message, null);
+    await mirrorWin.receive(sentBroadcasts[0]);
+    assert.equal(mirrorHides.length, 1);
+    assert.equal(mirrorHides[0], mirrorOwner);
+
+    // 3. Direct failure & recovery while active broadcasts both transitions cleanly.
+    activeError = "Disk quota full";
+    emit("draft-error", {message: activeError});
+    assert.equal(sentBroadcasts.length, 2);
+    await mirrorWin.receive(sentBroadcasts.at(-1));
+    assert.equal(mirrorWarnings.at(-1).text, "Disk quota full");
+    activeError = null;
+    emit("draft-error", {message: null});
+    assert.equal(sentBroadcasts.length, 3);
+    assert.equal(sentBroadcasts.at(-1).message, null);
+    await mirrorWin.receive(sentBroadcasts.at(-1));
+    assert.equal(mirrorHides.length, 2);
+    assert.equal(mirrorHides.at(-1), mirrorOwner);
+
+    // 4. Out-of-order older snapshot (taken before failure) does not clear a newer draft-error broadcast.
+    const olderSnapshot = JSON.parse(JSON.stringify(await writerWin.serve({operation: "snapshot", from: secondary, value: {document: schematic}})));
+    activeError = "Quota exceeded later";
+    emit("draft-error", {message: activeError});
+    const failureBroadcast = sentBroadcasts.at(-1);
+    await mirrorWin.receive(failureBroadcast);
+    assert.equal(mirrorWarnings.at(-1).text, "Quota exceeded later");
+    const hidesBeforeStale = mirrorHides.length;
+    const origBridge = mirrorScope.WaffleHost.workspaceWindow;
+    mirrorScope.WaffleHost.workspaceWindow = async req => req.operation === "snapshot" ? olderSnapshot : origBridge(req);
+    await mirrorWin.receive({type: "change"});
+    assert.equal(mirrorHides.length, hidesBeforeStale, "stale snapshot before draft-error does not hide warning");
+    mirrorScope.WaffleHost.workspaceWindow = origBridge;
+
+    // 5. writer-unavailable clears the warning and blocks late lazy WaffleRecover loads.
+    allowInfo = true;
+    await mirrorWin.receive({type: "writer-unavailable"});
+    assert.equal(mirrorHides.length, hidesBeforeStale + 1);
+    assert.equal(mirrorHides.at(-1), mirrorOwner);
+    mirrorScope.WaffleRecover = undefined;
+    await mirrorWin.receive({type: "draft-error", message: "Late error"});
+    await mirrorWin.receive({type: "writer-unavailable"});
+    const beforeLazy = mirrorWarnings.length;
+    recoverResolve?.(mirrorRecover);
+    await Promise.resolve();
+    assert.equal(mirrorWarnings.length, beforeLazy, "late WaffleRecover load after writer-unavailable does not show stale warning");
+  }
   console.log("Window workspaces preserve tab ownership, recover removed documents, refresh after writer replacement, and publish the writer's edits only");
 });
