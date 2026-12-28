@@ -111,8 +111,8 @@ function cases(page) {
         await onBoard();
         await act("pcb-polygon");
         await page.locator("#inspector").getByRole("button",{name:"Pour the board outline…",exact:true}).click();
-        await dialog("Polygon pour").getByRole("combobox",{name:"Connect to net",exact:true}).selectOption("DATA0");
-        await dialog("Polygon pour").getByRole("radio",{name:"Hatched (Tracks)",exact:true}).click();
+        await dialog("Polygon pour").getByRole("combobox",{name:"Net",exact:true}).selectOption("DATA0");
+        await dialog("Polygon pour").getByRole("radio",{name:"Hatched",exact:true}).click();
       },
     },
     {

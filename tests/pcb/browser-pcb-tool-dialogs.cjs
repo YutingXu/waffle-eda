@@ -582,6 +582,26 @@ async function test(browser) {
     assert.notEqual(await x(), 45, "Place moves the capacitor next to its pin");
   });
 
+  await section(browser, "Pours", async page => {
+    await page.evaluate(async () => { await WaffleLazy.need("WafflePourManagerUI"); const h = WaffleNavHost, d = h.doc(); h.edit(() => d.items.push(WafflePolygonPour.make([[2, 2], [9, 2], [9, 9], [2, 9]], {id:"named", net:"", layer:"Top", name:"Named"})), undefined, h.touchedAll); });
+    await act(page, "pour-manager");
+    const panel = page.locator(".panel-pours"), captions = root => root.locator(".ui-prop-row > :first-child").allTextContents();
+    await panel.getByRole("button", {name: "Repour all", exact: true}).click();
+    await panel.locator(".pm-status", {hasText: /^Repoured 1 pour\.$/}).waitFor();
+    assert.match(await panel.getByRole("option", {name: /Named/}).textContent(), /refilled [^()]+$/, "no timing in the row");
+    await panel.getByRole("option", {name: /Named/}).click();
+    const names = await captions(panel);
+    assert.ok(names.length > 8, "the panel's settings are library rows");
+    assert.equal(await panel.locator("input[inputmode=decimal]").evaluateAll(all => all.filter(i => !i.closest(".ui-field-measure")).length), 0, "the unit is in the field");
+    await panel.getByRole("button", {name: "More actions for Named", exact: true}).click();
+    await page.getByRole("menuitem", {name: "Properties…", exact: true}).click();
+    const win = page.getByRole("dialog", {name: "Polygon pour", exact: true}); await win.waitFor();
+    const inWindow = new Set([...await captions(win), ...await win.locator(".ui-checkbox-row").allTextContents()].map(s => s.trim()));
+    assert.deepEqual(names.filter(n => n !== "Locked" && !inWindow.has(n)), [], "a setting has one name in the panel and the window");
+    assert.doesNotMatch(await win.locator(".pp-status").textContent(), / ms/);
+    await win.getByRole("button", {name: "Cancel", exact: true}).click();
+  });
+
   await section(browser, "Board shape", async page => {
     await act(page, "board-shape");
     const tool = page.locator("[data-tool-surface=board-shape]"), stages = new Set(), names = new Set();

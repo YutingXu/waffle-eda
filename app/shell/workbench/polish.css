@@ -10,13 +10,11 @@
 .ui-dialog-actions[aria-busy=true] button[inert] {opacity:.45;cursor:default}
 
 /* ---- Numbers use the UI font with tabular figures (#4, #13) ------------------------ */
-.polygon-pour-dialog .pp-status,.via-fence-panel .vf-stats,
+.via-fence-panel .vf-stats,
 .le-unit,.rev-values tbody td,.rule-properties {
   font-family:inherit!important;font-variant-numeric:tabular-nums}
 .ps-dialog input:not([type=checkbox]),.sp-pop input:not([type=checkbox]) {font-variant-numeric:tabular-nums} /* UX review 2 */
 
-/* Disabled radios stay readable (contrast >= 4.5:1 on the panel). */
-.polygon-pour-dialog input::placeholder {color:var(--muted)}
 
 /* ---- Focus is always visible (#20) -------------------------------------------------- */
 .msg-grid:focus-visible,.bom-dialog .ui-sheet-wrap:focus-visible,.lib-list:focus-visible,.fe-canvas:focus-visible,
