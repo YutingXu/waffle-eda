@@ -1441,13 +1441,15 @@ globalThis.WafflePCBDrawUI = (() => {
       // whether it is a rounded rectangle, has a hole and the hole is a slot. Each field is given that pad's
       // value (shown), and the numeric entries are stored on it (wired).
       const shown = [], wired = [];
+      const docId=H.doc().id;
+      const address=key=>({scope:"item",documentId:docId,itemId:item.id,path:[key]});
+      const turn = add({label: "Rotation (°)", value: item.angle || 0, set: v => set("angle", v), type: "number",unit:"deg",
+        numeric:{...A().padNumericSpec("angle"),target:address("angle")}});
       const designator = add({label: "Designator", value: item.number || "", set: v => set("number", v), type: "text"});
       const shape = add({label: "Shape", value: item.shape || "round", set: v => set("shape", v), type: "select", values: SHAPES.map(x => [x, x])});
       shown.push(() => { designator._put(item.number || ""); shape._put(item.shape || "round"); });
       const rounded = item.shape === "roundrect";
       if (rounded) { const corner = add(cornerField(item,r=>set("roundrectRadiusRatio",r))); shown.push(() => corner._put(cornerField(item).value)); }
-      const docId=H.doc().id;
-      const address=key=>({scope:"item",documentId:docId,itemId:item.id,path:[key]});
       const numeric=(input,spec)=>{wired.push(()=>globalThis.WaffleLazy?.numericField?.(input,spec()));};
       const applyDim=(key,v)=>{
         const hadDrill=item.drill>0, hadSlot=item.slotLength>item.drill;
@@ -1480,8 +1482,6 @@ globalThis.WafflePCBDrawUI = (() => {
         }
       }
       const layer = add({label: "Layer", value: item.layer || "Multi", set: v => set("layer", v), type: "select", values: layerChoices(["Multi", ...copperLayers()])});
-      const turn = add({label: "Rotation (°)", value: item.angle || 0, set: v => set("angle", v), type: "number",unit:"deg",
-        numeric:{...A().padNumericSpec("angle"),target:address("angle")}});
       numeric(turn, () => ({...A().padNumericSpec("angle"), target: address("angle")}));
       shown.push(() => { layer._put(item.layer || "Multi"); turn._put(item.angle || 0); });
       rebinds({free: "*", can: next => next.kind === "pad" && (next.shape === "roundrect") === rounded && (next.drill > 0) === drilled && (drilled && next.slotLength > next.drill) === isSlot,

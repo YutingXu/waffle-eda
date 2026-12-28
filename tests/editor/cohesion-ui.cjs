@@ -80,6 +80,47 @@ async function run() {
     }
   });
 
+  await test("one object and several of its kind show the shared properties in one order, by one name, with one control", async () => {
+    // Each row: its name, its control and the words of its choices, by value.
+    const rows = () => [...inspector().querySelectorAll(".ui-prop-row")].map(row => {
+      const input = row.querySelector("input,select,textarea"), name = row.querySelector("span").textContent;
+      return input && {name, control: input.tagName + (input.type === "checkbox" ? " switch" : ""),
+        words: new Map([...input.querySelectorAll("option")].map(o => [o.getAttribute("value"), o.textContent]))};
+    }).filter(Boolean);
+    const alike = async (kind, ids) => {
+      H.select([ids[0]]); H.flushChrome();
+      await until(() => label("Locked"), kind + ": one");
+      const one = rows();
+      H.select(ids); H.flushChrome();
+      await until(() => label("Locked") && /· 2/.test(inspector().textContent), kind + ": two");
+      const both = rows(), names = both.map(r => r.name).filter(name => name !== "Locked" && one.some(r => r.name === name));
+      assert.ok(names.length > 1, kind + ": shared rows"); assert.equal(both.at(-1).name, "Locked", kind + ": Locked ends the list");
+      for (const name of names) {
+        const [x, y] = [one, both].map(list => list.find(r => r.name === name));
+        assert.equal(y.control, x.control, kind + ": " + name);
+        for (const [value, text] of y.words) if (x.words.has(value)) assert.equal(text, x.words.get(value), kind + ": " + name + " " + value);
+      }
+      assert.deepEqual(one.map(r => r.name).filter((name, k, all) => names.includes(name) && all.indexOf(name) === k), names, kind + ": order");
+      const at = names.indexOf("X");
+      if (at >= 0) assert.ok(names.slice(0, at).every(name => name === "Comment"), kind + ": its place comes first");
+    };
+    await globalThis.WaffleLazy.need("WafflePCBSelectionInspector");
+    const make = globalThis.WaffleSchObjects.make, kinds = ["power", "port", "offsheet", "sheetsymbol", "noerc", "compilemask", "blanket", "directive"], plain = ["netlabel", "label", "junction", "busentry"];
+    H.edit(() => { for (const kind of [...kinds, ...plain]) for (const k of [0, 1]) {
+      const at = [100 + 20 * k, 100], text = "T" + k;
+      sheet().items.push({...(kinds.includes(kind) ? make(kind, at, {text}) : {kind, x: at[0], y: at[1], text}), id: "one-order-" + kind + k});
+    } });
+    await alike("component", [a.id, b.id]);
+    for (const kind of [...kinds, ...plain]) await alike(kind, [0, 1].map(k => "one-order-" + kind + k));
+    H.act("undo");
+    H.selectDocument(board().id);
+    for (const kind of ["track", "via", "part", "label"]) {
+      const ids = board().items.filter(i => i.kind === kind && i.layer !== "Keepout").slice(0, 2).map(i => i.id);
+      if (ids.length === 2) await alike("board " + kind, ids);
+    }
+    H.selectDocument(sheet().id);
+  });
+
   await test("a board component shows the schematic's Parameters grid read-only, with Edit on Sheet", async () => {
     H.selectDocument(board().id);
     const p = parts(board())[0]; H.select([p.id]);

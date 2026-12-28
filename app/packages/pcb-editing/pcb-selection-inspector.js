@@ -62,17 +62,20 @@ globalThis.WafflePCBSelectionInspector = (() => {
         ui.row(section, "Union", plural(ctx.doc().items.filter(i => unionOf(i) === u).length, "object"));
       }
       if ((item.kind === "track" && !isKeepout(item)) || item.kind === "pad" || item.kind === "via") copperFields(section, item, group);
+      // Locked ends a pad's and a via's own rows, as it ends the others'.
+      if (item.kind === "pad" || item.kind === "via") ui.arrange(() => { const line = lock.closest(".ui-prop-row"); line.parentElement.append(line); });
     }
+    const named = layers => layers.map(l => [l, ctx.layerName?.(l) || l]);
     function copperFields(s, item, group) {
       const {field, row} = globalThis.WaffleNavHost.ui, {inspect, info, len} = ctx;
       const edit = fn => ctx.edit(fn, undefined, [item]), doc = ctx.doc(), set = (key, v) => setField([item], key, v, {doc});
       const rebinds = globalThis.WaffleNavHost.ui.rebinds;
       const unitLabel = name => name + " (" + ctx.unit() + ")";
       if(item.kind==="track" && !isKeepout(item)){
-        // Track: Net, Layer, Width and Locked; the mask openings in their own group.
+        // Track: Layer, Net, Width and Locked; the mask openings in their own group.
         const outer=i=>i.layer==="Top" || i.layer==="Bottom", masked=outer(item), own=[item];
+        const onLayer=field(s,"Layer",item.layer||"Top",v=>set("layer",v),{values:named(ctx.layers())});
         field(s,"Net",item.net||"",v=>set("net",v),{allowEmpty:true,key:"net"});
-        const onLayer=field(s,"Layer",item.layer||"Top",v=>set("layer",v),{values:ctx.layers()});
         field(s,unitLabel("Width"),item.width,v=>set("width",v),{length:true,min:.001,key:"width"});
         const lock=lockToggle(s, own);
         // The form serves another track whose net, width, layer, path, lock and mask openings differ (Properties
@@ -156,8 +159,8 @@ globalThis.WafflePCBSelectionInspector = (() => {
         if(from===to){info("A via spans two different layers.");inspect();return;}
         change(()=>{if(from===keys[0]&&to===keys.at(-1)){delete item.fromLayer;delete item.toLayer;}else{item.fromLayer=from;item.toLayer=to;}if(VS.modeOf(item)!=="simple")VS.setMode(item,VS.modeOf(item),keys);});
       };
-      field(s,"From layer",a,v=>setSpan(v,b),{values:layers});
-      field(s,"To layer",b,v=>setSpan(a,v),{values:layers});
+      field(s,"From layer",a,v=>setSpan(v,b),{values:named(layers)});
+      field(s,"To layer",b,v=>setSpan(a,v),{values:named(layers)});
       check("Laser µvia",VS.isMicrovia(item,keys),on=>change(()=>{item.microvia=on;}));
       // Lands: one size, or a size per layer (top, middle and bottom, or every layer).
       // Long mode names (Altium's), so a select rather than a segmented control.
@@ -167,7 +170,7 @@ globalThis.WafflePCBSelectionInspector = (() => {
         field(s,"Shape",item.shape||"round",v=>change(()=>{if(v==="round")delete item.shape;else item.shape=v;}),{values:VS.SHAPES});
       }else{
         const span=keys.filter(k=>VS.inSpan(item,k));
-        const rows=mode==="tmb"?[["Top","Top"],["Mid","Middle"],["Bottom","Bottom"]].filter(([k])=>k!=="Mid"||span.length>2):span.map(k=>[k,k]);
+        const rows=mode==="tmb"?[["Top","Top"],["Mid","Middle"],["Bottom","Bottom"]].filter(([k])=>k!=="Mid"||span.length>2):named(span);
         for(const [k,label] of rows){
           const layer=mode!=="tmb"?k:k==="Top"?span[0]:k==="Bottom"?span.at(-1):span[1];
           if(layer&&VS.backdrilled(item,layer)){row(s,"Land · "+label,"Removed by back-drill");continue;}
@@ -195,7 +198,7 @@ globalThis.WafflePCBSelectionInspector = (() => {
         check(label, !!cur, on => change(() => {VS.setBackdrillSide(item, side, on ? {toLayer:defaultStop, stubMax:.2} : null);}));
         if (cur) {
           const setSide = patch => change(() => VS.patchBackdrillSide(item, side, patch, defaultStop));
-          const stopValues = keys.includes(cur.toLayer) ? keys : [...keys, [cur.toLayer, cur.toLayer + " (not in stack)"]];
+          const stopValues = keys.includes(cur.toLayer) ? named(keys) : [...named(keys), [cur.toLayer, cur.toLayer + " (not in stack)"]];
           field(s, (side === "top" ? "Top" : "Bottom") + " keep to", cur.toLayer, v => setSide({toLayer:v}), {values:stopValues});
           field(s, unitLabel((side === "top" ? "Top" : "Bottom") + " max stub"), cur.stubMax ?? .2, v => setSide({stubMax:v}), {length:true, min:0});
           field(s, unitLabel((side === "top" ? "Top" : "Bottom") + " tool ⌀"), cur.diameter ?? null, v => setSide({diameter:v}), {length:true, min:.001, allowEmpty:true}).placeholder = "Drill + oversize";
@@ -311,7 +314,7 @@ globalThis.WafflePCBSelectionInspector = (() => {
         }
         input.setAttribute("aria-label", f.label);
         // The unit sits inside the field (docs/ui-library.md › Property rows).
-        l.append(el("span", unit ? f.label.replace(/ \([^()]{1,4}\)$/, "") : f.label), unit ? WaffleNavCommon.measure(input, unit) : input); s.append(l);
+        l.append(el("span", f.label.replace(/ \([^()]{1,4}\)$/, "")), unit ? WaffleNavCommon.measure(input, unit) : input); s.append(l);
       }
       return true;
     }

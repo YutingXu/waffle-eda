@@ -215,21 +215,21 @@ globalThis.WaffleSchObjectInspector = (() => {
     };
     switch (item.kind) {
       case "power":
+        field(s, "Rotation (°)", String(item.direction), v => put("direction", v), {options:[["0", "0° · Right"], ["1", "90° · Up"], ["2", "180° · Left"], ["3", "270° · Down"]]});
         complete(field(s, "Net", item.text, v => v.trim() && edit(() => {
           const f = WaffleSchObjects.powerStyleFor, was = f(item.text) || "gnd", now = f(v);
           item.text = v.trim();
           if (now && now !== item.style && item.style === was) {const down = x => ["gnd", "signal", "earth"].includes(x) ? 3 : 1; if (item.direction === down(was)) item.direction = down(now); item.style = now;}
         })), "power", c);
         field(s, "Style", item.style, v => edit(() => {item.style = v;}), {options:Object.entries(POWER_TITLES)});
-        field(s, "Rotation (°)", String(item.direction), v => put("direction", v), {options:[["0", "0° · Right"], ["1", "90° · Up"], ["2", "180° · Left"], ["3", "270° · Down"]]});
         field(s, "Show net name", item.showName !== false, v => edit(() => {item.showName = v;}), {check:true});
         break;
       case "port": case "offsheet":
+        rot();
         complete(field(s, "Name", item.text, v => v.trim() && edit(() => {item.text = v.trim();})), item.kind, c);
         ioField(s, item, c, field);
         field(s, "Harness type", item.harnessType || "", v => edit(() => {const t = v.trim(); if (t) item.harnessType = t; else delete item.harnessType;}));
         if (item.kind === "port") field(s, uLabel("Width"), ...dim("width"));
-        rot();
         break;
       case "sheetsymbol": {
         field(s, "Designator", item.name, v => v.trim() && edit(() => {item.name = v.trim();}));
@@ -309,20 +309,18 @@ globalThis.WaffleSchObjectInspector = (() => {
         field(s, "Fill colour", item.fill || (item.note ? "#ffffd5" : "#ffffff"), v => edit(() => {item.fill = v;}), {color:true, fallback:item.note ? "#ffffd5" : "#ffffff"});
         break;
       case "image":
+        if (item.asset) rot();
         len("Width", "w"); len("Height", "h");
-        if (item.asset) {
-          rot();
-          s.append(button("Edit image…", editNotebookObject));
-        }
+        if (item.asset) s.append(button("Edit image…", editNotebookObject));
         break;
       case "directive": {
         const set = (k, v) => edit(() => {if (v == null || v === "") delete item[k]; else item[k] = v;}, [item]);
         const unit = c.unit();
+        rot();
         field(s, "Type", item.directiveKind || "parameterSet", v => set("directiveKind", v), {
           options:[["netClass","Net class"],["diffPair","Differential pair"],["rule","PCB rule"],["parameterSet","Parameter set"]]
         });
         field(s, "Label", item.text || "", v => set("text", v.trim()));
-        rot();
         signalFields(s, item, set, field, {all: true});
         field(s, "Target net", item.net || "", v => set("net", v.trim()));
         // Structured PCB rules on this directive (flow to PCB via Update PCB / ECO).
@@ -369,10 +367,13 @@ globalThis.WaffleSchObjectInspector = (() => {
         rot();
         field(s, uLabel("Size"), ...dim("size", 2.54));
         break;
-      case "label": case "netlabel":
+      case "label": case "netlabel": {
         rot();
+        const text = field(s, "Text", item.text, v => v.trim() && put("text", v.trim()));
+        if (item.kind === "netlabel") complete(text, "netlabel", c);
         field(s, uLabel("Text height"), ...dim("size", 2.032));
         break;
+      }
       case "junction":
         field(s, uLabel("Size"), ...dim("size"));
         break;
@@ -523,8 +524,6 @@ globalThis.WaffleSchObjectInspector = (() => {
       if (webURL(item.url)) s.append(linkRow(el, {title: "Open link", url: webURL(item.url)}));
     }
     if (item.kind === "label" || item.kind === "textframe" || item.kind === "directive") return;
-    // The editor's Text field of a net label, above these fields (once a lazily built fragment is in place).
-    if (item.kind === "netlabel") Promise.resolve().then(() => complete(s.querySelector?.('input[aria-label="Text"]') || s.ownerDocument?.getElementById?.("inspector")?.querySelector?.('input[aria-label="Text"]'), "netlabel", c));
     if (item.kind === "netlabel" && Waffle.isOffsheet(item)) ioField(s, item, c, field);
     s.append(el("h4", "Signal", "sch-subhead"));
     signalFields(s, item, (k, v) => c.edit(() => { if (v == null || v === "") delete item[k]; else item[k] = v; }, undefined, [item]), field);
