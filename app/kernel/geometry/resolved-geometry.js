@@ -1276,7 +1276,7 @@ globalThis.WaffleResolvedGeometry = (() => {
     if (!current()) return null;
     // A verified folder already has a receipt. A replacement outside a folder may still have
     // the previous project's Undo baseline until the idle journal catches up.
-    if (!host.drag() && !stamp(project, root, [])) Host.get("journal")?.sync?.(project);
+    if (!host.drag() && !stamp(project, root, [])) G.WaffleJournal?.sync?.(project);
     return readEditor(project, root, defaults);
   }
 

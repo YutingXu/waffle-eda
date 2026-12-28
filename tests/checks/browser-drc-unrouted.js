@@ -204,9 +204,10 @@ async function lateArrivals(page) {
   const cases = [
     ["the rule query module loads", () => {
       const L = WaffleLazy; window.lateDQ = globalThis.WaffleDesignQuery; delete globalThis.WaffleDesignQuery;
+      WaffleKernelHost.provide("designQuery", null);
       let release; const held = new Promise(r => { release = r; }); window.lateRelease = release;
       globalThis.WaffleLazy = {...L, need: n => (Array.isArray(n) ? n : [n]).includes("WaffleDesignQuery") ? held.then(() => L.need(n)) : L.need(n)};
-      window.lateRestore = () => { globalThis.WaffleDesignQuery = window.lateDQ; globalThis.WaffleLazy = L; release(); };
+      window.lateRestore = () => { globalThis.WaffleDesignQuery = window.lateDQ; WaffleKernelHost.provide("designQuery", window.lateDQ); globalThis.WaffleLazy = L; release(); };
     }],
     ["the pour engine arrives", () => {
       const P = WafflePolygonPour; globalThis.WafflePolygonPour = Object.freeze({...P, contactRegions: undefined, inspectCopper: undefined});

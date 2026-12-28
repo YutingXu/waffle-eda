@@ -74,7 +74,9 @@ globalThis.WaffleSHA256 = (() => {
   }
 
   async function bytesAsync(input) {
-    const data = input instanceof Uint8Array ? input : new Uint8Array(input);
+    const data = input instanceof Uint8Array ? input
+      : ArrayBuffer.isView(input) ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
+      : new Uint8Array(input);
     if (globalThis.crypto?.subtle) {
       const digest = await globalThis.crypto.subtle.digest("SHA-256", data);
       return Array.from(new Uint8Array(digest), b => b.toString(16).padStart(2, "0")).join("");

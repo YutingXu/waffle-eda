@@ -63,7 +63,7 @@ globalThis.WaffleLazy = (() => {
     WaffleFormat2Units: {scripts:["kernel/format2/format-2-units.js"],deps:["WaffleBase64"]},
     WaffleFormat2Values: {scripts:["kernel/format2/format-2-values.js"],deps:["WaffleFormat2Units"]},
     WaffleOrderKeys: {scripts:["shared/encoding-crypto/order-keys.js"]},
-    WaffleFormat2Closure: {scripts:["kernel/format2/format-2-codec.js","kernel/format2/format-2-model.js","kernel/format2/format-2-closure.js"],deps:["WaffleOrderKeys","WaffleFormat2Values","WaffleDesignQueryRecord","WaffleLinkRecord","WaffleDatasheetRecord","WaffleSourceFile","WaffleXML"]},
+    WaffleFormat2Closure: {scripts:["kernel/format2/format-2-codec.js","kernel/format2/format-2-model.js","kernel/format2/format-2-closure.js"],deps:["WaffleOrderKeys","WaffleFormat2Values","WaffleDesignQueryRecord","WaffleLinkRecord","WaffleDatasheetRecord","WaffleSourceFile"]},
     WaffleImportSidecars: {scripts:["packages/translator-worker/import-sidecars.js"],deps:["WaffleSourceFile","WaffleFormat2Units"]},
     WaffleProjectArchive: {scripts:["shell/project-io-staging/project-archive.js"],deps:["WaffleImportSidecars","WaffleZip"]},
     WaffleProjectArchiveUI: {scripts:["shell/project-io-staging/project-archive-ui.js"],deps:["WaffleProjectArchive","WaffleImportReports"]},

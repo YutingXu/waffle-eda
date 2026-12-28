@@ -5,14 +5,20 @@ const reads = new Map();
 let nextRead = 0;
 function prepare(message) {
   const H = globalThis.WaffleKernelHost;
-  if (message.op === "archiveSaved" && !H.get("projectArchive"))
-    importScripts("../../packages/translator-worker/import-sidecars.js", "../../kernel/format2/format-2-closure.js", "../../shared/encoding-crypto/zip.js", "../../shell/project-io-staging/project-archive.js");
-  else if (message.op === "probeRecords" && !H.get("importSidecars"))
-    importScripts("../../packages/translator-worker/import-sidecars.js");
-  else if (message.op === "closure" && message.full && !globalThis.WaffleFormat2Closure)
-    importScripts("../../packages/translator-worker/import-sidecars.js", "../../kernel/format2/format-2-closure.js");
-  else if (message.op === "convert" && !H.get("translatorProvenance"))
-    importScripts("../../packages/translator-worker/translator-provenance.js");
+  const need = (ok, file) => { if (!ok) importScripts(file); };
+  if (message.op === "archiveSaved") {
+    need(H.get("importSidecars"), "../../packages/translator-worker/import-sidecars.js");
+    need(globalThis.WaffleFormat2Closure, "../../kernel/format2/format-2-closure.js");
+    need(globalThis.WaffleZip, "../../shared/encoding-crypto/zip.js");
+    need(H.get("projectArchive"), "../../shell/project-io-staging/project-archive.js");
+  } else if (message.op === "probeRecords") {
+    need(H.get("importSidecars"), "../../packages/translator-worker/import-sidecars.js");
+  } else if (message.op === "closure" && message.full) {
+    need(H.get("importSidecars"), "../../packages/translator-worker/import-sidecars.js");
+    need(globalThis.WaffleFormat2Closure, "../../kernel/format2/format-2-closure.js");
+  } else if (message.op === "convert") {
+    need(H.get("translatorProvenance"), "../../packages/translator-worker/translator-provenance.js");
+  }
 }
 // The error's code and member path, where its thrower gave them, travel with its message.
 function fail(requestId, e) {

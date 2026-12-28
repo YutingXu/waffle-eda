@@ -3970,8 +3970,8 @@
     boardGeometry(root=doc(),defaults){return globalThis.WaffleResolvedGeometry?.readEditor(project,root,defaults)??null;},
     async prepareBoardGeometry(root=doc(),defaults){
       if((root?.kind!=="pcb"&&root?.kind!=="panel")||!project.documents.includes(root))return null;
-      const owner=project;
-      const current=()=>project===owner&&owner.documents.includes(root);
+      const owner=project,session=PS.capture(navHost);
+      const current=()=>session()&&owner.documents.includes(root);
       const geometry=await WaffleLazy.need("WaffleResolvedGeometry");
       if(!current())return null;
       await WaffleLazy.need(root.kind==="panel"?["WaffleJournal","WafflePanel"]:"WaffleJournal");

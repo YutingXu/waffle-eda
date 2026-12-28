@@ -3,7 +3,7 @@
 // Test design (tests/fixtures/sync-design.js): MCU with 6 power pins, six 100 nF + one 10 µF,
 // crystal with two load capacitors, 4 SPI series resistors, 3 pull-ups, 2 connectors, 2 sheets.
 const assert = require("node:assert/strict");
-for (const m of ["model", "connectivity", "parts", "net-ties", "sch-objects", "altium-rules", "rules", "pcb-appearance", "pcb-edit", "hierarchy", "multichannel", "rooms",
+for (const m of ["model", "connectivity", "parts", "net-ties", "sch-objects", "altium-rules", "rules", "stackup", "pcb-appearance", "pcb-edit", "hierarchy", "multichannel", "rooms",
   "library-panel", "footprint-wizard", "starter-library", "eco", "sch-author", "support-placement", "sync-status", "drc", "drc-fixes"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 require("../fixtures/sync-design.js");
 const A = Waffle, E = WaffleECO, S = WaffleSupportPlace, D = WaffleSyncDesign;

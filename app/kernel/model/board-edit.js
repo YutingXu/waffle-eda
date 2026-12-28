@@ -23,11 +23,12 @@ globalThis.WaffleBoardEdit = (() => {
   const INNER = /^Inner \d+$/;
   const usesInner = fp => [...(fp?.pads || []), ...(fp?.shapes || [])].some(p => INNER.test(p.layer || "") ||
     INNER.test(p.fromLayer || "") || INNER.test(p.toLayer || "") || Object.keys(p.padStack||{}).some(k=>INNER.test(k)));
-  const innerCount = (doc, defs) => {
+  const stackup = () => {
     const S = Host.get("stackup");
-    const layers = S ? S.copperLayers(doc, defs) : doc.stackup?.layers?.map(l => l.key) || ["Top", "Bottom"];
-    return layers.filter(l => INNER.test(l)).length;
+    if (!S) throw Error("Layer stack support is required for board flips.");
+    return S;
   };
+  const innerCount = (doc, defs) => stackup().copperLayers(doc, defs).filter(l => INNER.test(l)).length;
   const clone = v => v == null ? v : JSON.parse(JSON.stringify(v));
   const isBottom = part => part?.layer === "Bottom";
 
@@ -190,9 +191,7 @@ globalThis.WaffleBoardEdit = (() => {
   function mirrorProblem(doc, defs, items) {
     const copper = items.filter(i => i.kind !== "part" && /^(Top|Bottom|Inner \d+)$/.test(i.layer || "") || i.fromLayer || i.backdrill), vias = copper.filter(i => i.kind === "via");
     if (!copper.length) return null;
-    const S = Host.get("stackup");
-    if (!S) return null;
-    return S.mirrorProblem(doc, defs, {layers: [...new Set(copper.map(i => i.layer))],
+    return stackup().mirrorProblem(doc, defs, {layers: [...new Set(copper.map(i => i.layer))],
       spans: vias.filter(i => i.fromLayer || i.toLayer).map(i => [i.fromLayer || "Top", i.toLayer || "Bottom"]), backdrills: vias.filter(i => i.backdrill)});
   }
   // Turns the attached model of a part over with it. One placed by hand goes along. Any other goes where the other side's
@@ -346,7 +345,7 @@ globalThis.WaffleBoardEdit = (() => {
   function followPlan(doc, project, defs, o) {
     const out = {changed: [], removed: [], stale: [], rebuilt: []};
     if (doc?.kind !== "pcb") return out;
-    const G = globalThis, lookup = defs || new Map(project.library.map(d => [d.id, d])), edited = editedNow(doc, project, o);
+    const lookup = defs || new Map(project.library.map(d => [d.id, d])), edited = editedNow(doc, project, o);
     const gone = new Set(staleDrops(doc, lookup, edited, o?.wide).filter(t => !A().locks.is(t)).map(t => t.id));
     const td = Host.get("teardrops");
     if (gone.size) {
