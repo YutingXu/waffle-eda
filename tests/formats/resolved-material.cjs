@@ -416,4 +416,30 @@ for (const center of copies) for (const side of ["Top", "Bottom"])
   checkFresh(afterReset);
   U.reset();
 }
+{
+  const M = WaffleGeometryMaterial, B = WaffleBoardShape;
+  const rect = (x, y, X, Y) => [[x,y],[X,y],[X,Y],[x,Y]];
+  const circle = (cx, cy, r, phase = 0) => [B.arc([cx, cy], r, phase, phase + 180, true), B.arc([cx, cy], r, phase + 180, phase + 360, true)];
+  const outer = rect(0, 0, 20, 12);
+  assert.equal(M.cutoutsClear(outer, []), true, "empty cutout list is trivially clear");
+  assert.equal(M.cutoutsClear([], []), true, "empty cutout list skips contour checks");
+  assert.equal(M.cutoutsClear(outer, [rect(2, 2, 6, 6), rect(8, 2, 12, 6)]), true, "disjoint interior cutouts are clear");
+  assert.equal(M.cutoutsClear(outer, [rect(2, 2, 10, 10), rect(4, 4, 8, 8)]), false, "nested cutouts are not clear");
+  assert.equal(M.cutoutsClear(outer, [rect(2, 2, 7, 7), rect(6, 5, 11, 9)]), false, "overlapping cutouts are not clear");
+  assert.equal(M.cutoutsClear(outer, [rect(18, 2, 22, 6)]), false, "edge-crossing cutout is not clear");
+  assert.equal(M.cutoutsClear([], [rect(2, 2, 6, 6)]), false, "empty outer contour with cutout is not clear");
+  assert.equal(M.cutoutsClear([[0,0],[10,0]], [rect(2, 2, 6, 6)]), false, "degenerate outer contour with cutout is not clear");
+  assert.equal(M.cutoutsClear(outer, [[]]), false, "empty cutout ring is rejected instead of throwing");
+  assert.equal(M.cutoutsClear(outer, [[[2, 2], [4, 2]]]), false, "two-point degenerate cutout ring is rejected");
+  const dropped = M.profile(outer, [[], rect(2, 2, 6, 6)]);
+  assert.equal(dropped.length, 1, "profile drops empty cutout ring and keeps valid cutout");
+  assert.equal(dropped[0].holes.length, 1, "valid cutout survives alongside empty ring");
+  // Two tangent circular cutouts rotated by half a chord step so the tangent point sits at both chord midpoints
+  // (chord-to-chord distance is ~1.97*TOL, which must still be flagged as meeting).
+  const phase = 180 / B.flattenContour(circle(0, 0, 2, 0), .001).length;
+  assert.equal(M.cutoutsClear(outer, [circle(6, 6, 2, phase), circle(10, 6, 2, phase)]), false,
+    "tangent circular cutouts within chord-sagitta tolerance are not clear");
+  assert.equal(M.cutoutsClear(outer, [circle(6, 6, 2, phase), circle(10.02, 6, 2, phase)]), true,
+    "circular cutouts separated by more than 2*TOL stay clear");
+}
 console.log("Resolved material: authored fabrication, native bytes, independent STEP cap and viewer triangles, slots and physical depth, unknown span, panel repeats");
