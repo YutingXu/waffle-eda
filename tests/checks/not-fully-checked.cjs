@@ -73,5 +73,22 @@ const V = WaffleDRCView, board = () => {
   assert.match(agent[0].message, /up to 2\.54 mm that/); assert.ok(!("said" in agent[0]));
   const left = R.drc(doc, defs, R.stored(doc, p), {project: p}).unassessed[0];
   assert.match(Waffle.units.told(left, "text", "mil"), /up to 100 mil that/);
+  // Component keep-outs and rooms must report unassessed (not silently pass) when their helper module is absent.
+  const savedC3 = globalThis.WaffleCollision3D, savedRooms = globalThis.WaffleRooms;
+  try {
+    delete globalThis.WaffleCollision3D;
+    const noC3 = R.drc(doc, defs, R.create(), {project: p, checkMode: "all"});
+    assert.equal(R.fullyChecked(noC3), false, "unloaded WaffleCollision3D must not pass componentArea");
+    assert.ok(noC3.unassessed.some(u => u.type === "componentArea"), "componentArea recorded in unassessed");
+    delete globalThis.WaffleRooms;
+    doc.rooms = [{id: "rm1", name: "R", points: [[0, 0], [10, 0], [10, 10], [0, 10]]}];
+    const noRooms = R.drc(doc, defs, R.create(), {project: p, checkMode: "all"});
+    assert.equal(R.fullyChecked(noRooms), false, "unloaded WaffleRooms must not pass roomDefinition");
+    assert.ok(noRooms.unassessed.some(u => u.type === "roomDefinition"), "roomDefinition recorded in unassessed");
+  } finally {
+    globalThis.WaffleCollision3D = savedC3;
+    globalThis.WaffleRooms = savedRooms;
+    delete doc.rooms;
+  }
 }
 console.log("PASS not-fully-checked: run_drc, run_checks, release check, report, output job and messages");

@@ -121,14 +121,17 @@ globalThis.WaffleSwap = (() => {
     const anchor=opts.anchor==="origin"?"origin":"centroid";
     // An angle and text offsets go with the drawing of a footprint, and an imported bottom one is drawn half a turn round.
     const over=p=>kind==="pcb"&&A().pcbMirror.turned(defs.get(p.def),defs,p);
+    const rotOf=(p,def)=>kind==="pcb"?A().pcbMirror.rotation(p,defs,def):p.angle||0;
     const cloneLabels=rows=>Array.isArray(rows)?rows.map(a=>({...a,at:Array.isArray(a.at)?a.at.slice():a.at})):null;
-    const places=parts.map(p=>{const def=defs.get(p.def);return {x:p.x,y:p.y,angle:p.angle||0,side:sideOf(p),over:over(p),refAt:p.refAt,valueAt:p.valueAt,
+    const places=parts.map(p=>{const def=defs.get(p.def);return {x:p.x,y:p.y,angle:p.angle||0,rot:rotOf(p,def),side:sideOf(p),over:over(p),refAt:p.refAt,valueAt:p.valueAt,
       designator:p.designator,boardLabels:p.boardLabels,hiddenBoardLabels:p.hiddenBoardLabels,
       centre:A().world(localCentre(def,kind,p),p)};});
     const ops=[],moves=[];
     parts.forEach((p,i)=>{
       const def=defs.get(p.def),q=places[(i+1)%parts.length],flips=kind==="pcb"&&opts.side!==false&&q.side!==sideOf(p);
-      const half=(over(p)!==flips)!==q.over&&(flips||q.side===sideOf(p)),set={angle:half?(q.angle+180)%360:q.angle},offset=at=>at?half?[0-at[0],0-at[1]]:at.slice():null;
+      const overAfter=kind==="pcb"&&over(p)!==flips,half=overAfter!==q.over;
+      const baseAngle=kind==="pcb"?A().pcbMirror.angleAt(def,defs,q.rot,p):q.angle;
+      const set={angle:kind==="pcb"&&flips?(baseAngle+180)%360:baseAngle},offset=at=>at?half?[0-at[0],0-at[1]]:at.slice():null;
       if(anchor==="origin"){set.x=q.x;set.y=q.y;}
       else{const c=localCentre(def,kind,p),r=A().rotate(flips?[-c[0],c[1]]:c,set.angle);set.x=round(q.centre[0]-r[0]);set.y=round(q.centre[1]-r[1]);}
       if(opts.text){

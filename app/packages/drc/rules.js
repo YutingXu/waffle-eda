@@ -1615,6 +1615,7 @@ globalThis.WaffleRules = (() => {
   }
   // Whether the checks of a board measure the 3D bodies of its parts: an enclosure and the component areas of a mechanical
   // exchange bound them on every board, and these rules do.
+  const hasComponentAreas=doc=>!!doc?.items?.some(i=>(i.mcadKind==="component"||i.mcadKind==="keepin")&&i.points?.length>=3&&WaffleLayers.isKeepout(i));
   const boundsBodies=doc=>!!(doc.mcad?.enclosure||globalThis.WaffleMCADStep?.current?.(doc)||doc.items?.some(i=>i.mcadKind==="component"||i.mcadKind==="keepin"));
   const measuresBodies=(rules,doc)=>boundsBodies(doc)||!!rules?.list?.some(r=>r.enabled!==false&&(r.type==="componentClearance"||r.type==="componentHeight"));
   function modulesFor(rules,doc){
@@ -3381,8 +3382,14 @@ globalThis.WaffleRules = (() => {
     const diagnostics=R.diagnostics.concat([...R.measurementIssues.values()]).filter(d=>!only||only.has(d.type));
     for(const d of diagnostics)flag(set.list.find(r=>r.id===d.ruleId),{id:d.objectId,what:"Rule scope",title:d.message,detail:d.message,scopeDiagnostic:d});
     const summary=set.list.filter(r=>ruleActive(set,r)&&(tallies.has(r.id)||CHECKED.has(r.type)||r.type==="routingTopology"&&TOPO_CHECKED.has(r.topology)/* hs-topology */)&&!unheld.has(r.id)&&(!only||only.has(r.type))&&(flexBoard||!RIGID_FLEX.has(r.type))).map(r=>({id:r.id,name:r.name,type:r.type,priority:r.priority,count:tallies.get(r.id)?.count||0,description:describe(r,"mm"),...(set.ruleSets?{ruleSet:ruleSetOf(r)}:null)}));
-    if(!netSet&&globalThis.WaffleRooms&&checkSelected(scopeDoc,"roomDefinition",options)){const room=WaffleRooms.drc(doc,defs,flag,tallies);if(room)summary.push(room);}
-    if(!netSet&&C3?.hasAreas(doc)&&checkSelected(scopeDoc,"componentArea",options))summary.push(C3.areaDrc(doc,defs,{flag,tallies,skip:(...a)=>skip("componentArea",...a),project:options.project}));
+    if(!netSet&&checkSelected(scopeDoc,"roomDefinition",options)){
+      if(globalThis.WaffleRooms){const room=WaffleRooms.drc(doc,defs,flag,tallies);if(room)summary.push(room);}
+      else if(doc.rooms?.length)skip("roomDefinition","Room definition checks need the rooms module (rooms.js)");
+    }
+    if(!netSet&&checkSelected(scopeDoc,"componentArea",options)){
+      if(C3){if(C3.hasAreas(doc))summary.push(C3.areaDrc(doc,defs,{flag,tallies,skip:(...a)=>skip("componentArea",...a),project:options.project}));}
+      else if(hasComponentAreas(doc))skip("componentArea","Component keep-out checks need the 3D collision module (collision-3d.js)");
+    }
     if(enclosureRow)summary.push(enclosureRow);
     if(pairRow)summary.push(pairRow);
     const total=summary.reduce((n,r)=>n+r.count,0);

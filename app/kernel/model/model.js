@@ -2568,6 +2568,8 @@ globalThis.Waffle = (() => {
     function keepout(v){
       if(v.keepoutRestrictions!=null&&(!Number.isInteger(v.keepoutRestrictions)||v.keepoutRestrictions<0||v.keepoutRestrictions>31))invalid();
       if(v.planeVoid!=null&&typeof v.planeVoid!=="boolean")invalid();
+      if(v.mcadZ!=null&&(!Array.isArray(v.mcadZ)||v.mcadZ.length!==2||!xy(v.mcadZ[0])||(v.mcadZ[1]!=null&&!xy(v.mcadZ[1]))))invalid();
+      if(v.mcadVolume!=null&&typeof v.mcadVolume!=="boolean")invalid();
     }
     function sourceText(v){
       const box=v.sourceTextBox,group=box?.letterSet;
@@ -2806,6 +2808,8 @@ globalThis.Waffle = (() => {
     }
     function validPartChoices(list){if(!Array.isArray(list)||list.length>50||list.some(c=>!obj(c)||!str(c.mpn)||!c.mpn.trim()))invalid();if(globalThis.WafflePartChoices)try{WafflePartChoices.validate(list);}catch{invalid();}}
     for(const d of scoped?[]:p.library){identity(d);defs.set(d.id,d);if(!str(d.name)||(!d.symbol&&!d.footprint&&!(Array.isArray(d.footprints)&&d.footprints.length)))invalid();if(d.mirrorOf!=null&&!str(d.mirrorOf))invalid();
+      if(d.turnedOver!=null&&typeof d.turnedOver!=="boolean")invalid();
+      if(d.modelTurned!=null&&typeof d.modelTurned!=="boolean")invalid();
       if(d.activeFootprint!=null&&!str(d.activeFootprint))invalid();
       if(d.pinMap!=null){if(!obj(d.pinMap)||Array.isArray(d.pinMap))invalid();for(const [k,v] of Object.entries(d.pinMap)){if(!str(k)||!Array.isArray(v)||v.some(x=>!str(x)))invalid();}}
       if(d.models!=null&&(!Array.isArray(d.models)||d.models.some(m=>!obj(m))))invalid();
