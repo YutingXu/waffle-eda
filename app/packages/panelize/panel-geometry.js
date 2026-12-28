@@ -268,7 +268,7 @@ globalThis.WafflePanelGeometry = (() => {
     let on = [];
     if (P.tooling.enabled) {
       const pair = [ti, along - ti].map(s => round(s, P.tooling.diameter, P.tooling.diameter, web));
-      if (!fits(pair)) errors.push("The tooling holes do not fit on the rails: they would reach the edge of the rail or each other. Change their inset or diameter or the rail width, or turn them off.");
+      if (!fits(pair)) errors.push("The tooling holes do not fit on the rails: they would reach the edge of the rail or each other. Change their diameter or the rail width, or turn them off.");
       else { on = pair; for (const r of use) for (const {s, d} of pair) tooling.push({at: point(r, s).map(r6), d}); }
     }
     if (P.fiducials.enabled) {

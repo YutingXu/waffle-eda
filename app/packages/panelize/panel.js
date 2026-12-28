@@ -534,13 +534,13 @@ globalThis.WafflePanel = (() => {
   // without a stored layer stack says nothing about its materials, so only its thickness counts.
   // Mirrored boards have their stack the other way up.
   function stackDifference(base, other) {
-    const S = WaffleStackup, stackOf = x => WaffleRigidFlex.builtStack(x.board, x.defs), um = v => r4(v * 1000) + " um";
+    const S = WaffleStackup, stackOf = x => WaffleRigidFlex.builtStack(x.board, x.defs);
     const rows = x => { const list = stackOf(x).layers.filter(l => l.thickness > 0 && l.type !== "Surface Finish"); return x.mirror ? list.reverse() : list; };
-    const a = rows(base), b = rows(other), total = list => list.reduce((s, l) => s + l.thickness, 0), text = l => l ? l.name + " " + (l.material ? l.material + " " : "") + um(l.thickness) : "nothing";
+    const a = rows(base), b = rows(other), total = list => list.reduce((s, l) => s + l.thickness, 0), text = l => l ? [l.name + " " + (l.material ? l.material + " " : ""), l.thickness] : "nothing";
     if (Math.abs(total(a) - total(b)) > 5e-4) return [total(a), " against ", total(b), " thick"];
     if (!S.stored(base.board) || !S.stored(other.board)) return "";
     const same = (p, q) => p && q && p.type === q.type && String(p.material || "").trim().toLowerCase() === String(q.material || "").trim().toLowerCase() && Math.abs(p.thickness - q.thickness) <= 5e-4;
-    for (let i = 0; i < Math.max(a.length, b.length); i++) if (!same(a[i], b[i])) return text(a[i]) + " against " + text(b[i]);
+    for (let i = 0; i < Math.max(a.length, b.length); i++) if (!same(a[i], b[i])) return [text(a[i]), " against ", text(b[i])];
     return "";
   }
   // Per-board fab models, the board-level reasons a panel cannot be built (rigid-flex, mixed copper
