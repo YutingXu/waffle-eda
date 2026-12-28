@@ -157,9 +157,10 @@ function run(extra, steps, seed, label) {
   assert.ok(kept.track.shared > kept.track.rows / 2, label + ": most rows read the live objects");
   // The rows of the editor's main view (features read at every step) keep results; the second view's tracks read once keep extents.
   if (extra) assert.ok(kept.track.extents > 0, label + ": tracks read once keep their extents");
-  // The views read the live objects and keep what they resolved: none of it may freeze an object.
+  // The views read the live objects and keep what they resolved: none of it may freeze an object or definition.
   const frozen = (v, depth = 0) => v !== null && typeof v === "object" && (Object.isFrozen(v) || depth < 8 && Object.values(v).some(x => frozen(x, depth + 1)));
   assert.ok(!doc.items.some(i => frozen(i)), label + ": no part of a live object is frozen");
+  assert.ok(!project.library.some(d => frozen(d)), label + ": no part of a live library definition is frozen");
   assert.ok(incremental > n * .5, label + ": most views were brought up to date, not rebuilt");
   assert.ok(copper > 0 && copper < n, label + ": the copper was current at some steps and not at others");
   U.reset();
@@ -249,6 +250,43 @@ function run(extra, steps, seed, label) {
     // Verify sourcePourSignature stayed in sync on pour-only advance (not stale).
     assert.equal(G.read({kind: "snapshot", project, root: doc, revision: view.revision}).layers.length, view.layers.length);
   } finally { Waffle.clone = origClone; U.reset(); }
+}
+// Blocker 4: in-place library def mutation with unresolved part/history must fall back to cold (no stale before-extent),
+// and preview() must not leak into committed ExtentTable.
+{
+  const project = Waffle.project("LiveDefMutation"), doc = project.documents.find(d => d.kind === "pcb");
+  const def = {id: "D1", name: "D1", kind: "component", footprint: {pads: [{id: "1", x: 0, y: 0, w: 1, h: 1, shape: "rect", layer: "Top"}], shapes: []}};
+  project.library.push(def);
+  const part = {id: "p1", kind: "part", def: "D1", ref: "U1", x: 10, y: 10, angle: 0};
+  const track = {id: "tr1", kind: "track", layer: "Top", width: 0.2, points: [[0, 0], [5, 0]]};
+  doc.items.push(part, track);
+  U.reset(); J.touch(project); J.sync(project);
+  let v0 = G.readEditor(project, doc);
+  const r0 = v0.revision;
+  // Do NOT resolve `part` before mutating `def` in place: `advance()` must fall back to cold!
+  def.footprint.pads[0].x = 50;
+  J.touch(project, {library: [def]}); J.sync(project);
+  const v1 = G.readEditor(project, doc);
+  assert.equal(v1.changes(r0).kind, "cold", "in-place def mutation with unresolved part falls back to cold instead of stale before-extent");
+  // Resolve `part` via once=true, edit `track` without resolving it (unresolved row in history), then mutate `def`: must fall back to cold.
+  v1.owner({documentId: doc.id, instancePath: [], kind: "item", id: part.id}, true);
+  track.points = [[1, 0], [6, 0]];
+  J.touch(project, {doc, items: [track]}); J.sync(project);
+  const v2 = G.readEditor(project, doc), r2 = v2.revision;
+  def.footprint.pads[0].x = 75;
+  J.touch(project, {library: [def]}); J.sync(project);
+  const v3 = G.readEditor(project, doc);
+  assert.equal(v3.changes(r2).kind, "cold", "in-place def mutation with unresolved history row falls back to cold");
+  // Resolve via once=true (populates ExtentTable), run many preview() calls, and verify preview does not corrupt or grow extents.
+  const owner = {documentId: doc.id, instancePath: [], kind: "item", id: track.id};
+  v3.owner(owner, true);
+  for (let i = 0; i < 40; i++) {
+    const pv = G.preview(v3, [{kind: "item", owner, value: {...track, points: [[i, 0], [i + 5, 0]]}}]);
+    pv.owner(owner, true);
+  }
+  const afterPrev = G.readEditor(project, doc);
+  assert.deepEqual(afterPrev.owner(owner, true).features.length, v3.owner(owner, true).features.length, "preview() leaves committed ExtentTable untouched");
+  U.reset();
 }
 run(0, quick ? 80 : 300, 3, "small board");
 run(0, quick ? 80 : 300, 8, "small board, two nets");

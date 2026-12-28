@@ -485,7 +485,7 @@ globalThis.WaffleDRCView = (() => {
   // number, so the editor keeps its earlier copy and that copy's shared form above.
   const identities = new WeakMap();
   function adopt(d, checked, lists) {
-    const held = identities.get(d), a = checked._adopt;
+    const held = identities.get(d), a = checked._adopt, T = globalThis.WaffleFindingTable;
     if (a && held === a.held && held.mark === a.fromMark) {
       const applyMap = (map, res, serials) => {
         if (!res?.list || !serials) { map.clear(); return {list: res?.list, serials: null, delta: null}; }
@@ -497,6 +497,10 @@ globalThis.WaffleDRCView = (() => {
       held.mark = checked.mark;
       held.vList = v.list; held.vSerials = v.serials;
       held.pList = p.list; held.pSerials = p.serials;
+      if (T) {
+        if (a.v?.added?.length) T.compact(a.v.added);
+        if (a.p?.added?.length) T.compact(a.p.added);
+      }
       return [v.list, p.list, v.delta, p.delta];
     }
     const sameWorker = checked.worker != null && held?.worker === checked.worker;
@@ -513,6 +517,7 @@ globalThis.WaffleDRCView = (() => {
     });
     identities.set(d, {worker: checked.worker, mark: checked.mark, vMap: maps[0], pMap: maps[1],
       vList: out[0], vSerials: lists[0]?.[1] || null, pList: out[1], pSerials: lists[1]?.[1] || null});
+    if (T) { T.compact(maps[0].values()); T.compact(maps[1].values()); }
     return [out[0], out[1], null, null];
   }
   // An online reply leaves out the findings of the reply the request named (have), which the editor

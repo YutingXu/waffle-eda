@@ -76,7 +76,320 @@ globalThis.WaffleJournal = (() => {
   const hasOwn = Object.prototype.hasOwnProperty;
   // What a value of the shadow takes. A container (a node) is measured from what it holds now.
   const size = v => typeof v === "string" ? 40 + v.length : v && typeof v === "object" ? 64 + (v.t ? contents(v) : v.bytes || 0) : 8;
-  const contents = n => { let b = 0; for (const v of (n.kids || n.vals).values()) b += size(v); return b; };
+  const contents = n => { if (n.vb) return n.vb.bytes(); let b = 0; for (const v of (n.kids || n.vals).values()) b += size(v); return b; };
+  // ---- chunked LZ4 shadow value bank for large JSON-string lists (>= 256 items) ----------------------
+  const BLOCK_SHIFT = 7, BLOCK_SIZE = 1 << BLOCK_SHIFT, BLOCK_MASK = BLOCK_SIZE - 1, COMPACT_MIN = 256;
+  const lz4Hash = new Int32Array(4096);
+  const lz4Extra = len => len >= 15 ? ((len - 15) / 255 | 0) + 1 : 0;
+  function lz4Compress(src) {
+    const n = src.length;
+    if (n < 32) return null;
+    lz4Hash.fill(-1);
+    const maxOut = n - (n >> 3);
+    const out = new Uint8Array(maxOut);
+    let ip = 0, anchor = 0, op = 0;
+    const limit = n - 12, mflimit = n - 5;
+    while (ip < limit) {
+      let ref = -1, step = 1, next = ip;
+      for (;;) {
+        ip = next;
+        next = ip + (step++ >> 6) + 1;
+        if (next > limit) break;
+        const v = src[ip] | (src[ip + 1] << 8) | (src[ip + 2] << 16) | (src[ip + 3] << 24);
+        const h = (Math.imul(v, 2654435761) >>> 20) & 4095;
+        ref = lz4Hash[h];
+        lz4Hash[h] = ip;
+        if (ref >= 0 && ip - ref <= 65535 && src[ref] === src[ip] && src[ref + 1] === src[ip + 1] &&
+            src[ref + 2] === src[ip + 2] && src[ref + 3] === src[ip + 3]) break;
+      }
+      if (next > limit) break;
+      while (ip > anchor && ref > 0 && src[ip - 1] === src[ref - 1]) { ip--; ref--; }
+      const litLen = ip - anchor;
+      if (op + 1 + lz4Extra(litLen) + litLen + 2 >= maxOut) return null;
+      const tokPos = op++;
+      if (litLen >= 15) {
+        out[tokPos] = 0xf0;
+        let rem = litLen - 15;
+        while (rem >= 255) { out[op++] = 255; rem -= 255; }
+        out[op++] = rem;
+      } else out[tokPos] = litLen << 4;
+      for (let i = 0; i < litLen; i++) out[op++] = src[anchor + i];
+      const off = ip - ref;
+      out[op++] = off & 0xff;
+      out[op++] = (off >>> 8) & 0xff;
+      ip += 4; ref += 4;
+      const mStart = ip;
+      while (ip < mflimit && src[ip] === src[ref]) { ip++; ref++; }
+      const mLen = ip - mStart;
+      if (mLen >= 15) {
+        if (op + lz4Extra(mLen) >= maxOut) return null;
+        out[tokPos] |= 15;
+        let rem = mLen - 15;
+        while (rem >= 255) { out[op++] = 255; rem -= 255; }
+        out[op++] = rem;
+      } else out[tokPos] |= mLen;
+      anchor = ip;
+    }
+    const lastLit = n - anchor;
+    if (op + 1 + lz4Extra(lastLit) + lastLit >= maxOut) return null;
+    if (lastLit >= 15) {
+      out[op++] = 0xf0;
+      let rem = lastLit - 15;
+      while (rem >= 255) { out[op++] = 255; rem -= 255; }
+      out[op++] = rem;
+    } else out[op++] = lastLit << 4;
+    for (let i = 0; i < lastLit; i++) out[op++] = src[anchor + i];
+    return out.subarray(0, op).slice();
+  }
+  function lz4Decompress(src, rawLen) {
+    const out = new Uint8Array(rawLen), n = src.length;
+    let ip = 0, op = 0;
+    while (ip < n) {
+      const tok = src[ip++];
+      let litLen = tok >>> 4;
+      if (litLen === 15) { let b; do { b = src[ip++]; litLen += b; } while (b === 255); }
+      for (let i = 0; i < litLen; i++) out[op++] = src[ip++];
+      if (ip >= n) break;
+      const off = src[ip] | (src[ip + 1] << 8);
+      ip += 2;
+      let mLen = (tok & 15) + 4;
+      if (mLen === 19) { let b; do { b = src[ip++]; mLen += b; } while (b === 255); }
+      let ref = op - off;
+      for (let i = 0; i < mLen; i++) out[op++] = out[ref++];
+    }
+    return out;
+  }
+  function packStringBlock(strs, compress = true) {
+    let utf16 = false, chars = Math.max(0, strs.length - 1);
+    for (let i = 0; i < strs.length; i++) {
+      const s = strs[i];
+      chars += s.length;
+      if (!utf16) for (let k = 0; k < s.length; k++) if (s.charCodeAt(k) > 127) { utf16 = true; break; }
+    }
+    const raw = new Uint8Array(utf16 ? chars * 2 : chars);
+    let p = 0;
+    if (!utf16) {
+      for (let i = 0; i < strs.length; i++) {
+        if (i) raw[p++] = 10;
+        const s = strs[i];
+        for (let k = 0; k < s.length; k++) raw[p++] = s.charCodeAt(k);
+      }
+    } else {
+      for (let i = 0; i < strs.length; i++) {
+        if (i) { raw[p++] = 10; raw[p++] = 0; }
+        const s = strs[i];
+        for (let k = 0; k < s.length; k++) { const c = s.charCodeAt(k); raw[p++] = c & 0xff; raw[p++] = c >>> 8; }
+      }
+    }
+    const comp = compress ? lz4Compress(raw) : null;
+    return {buf: comp || raw, rawLen: raw.length, comp: !!comp, utf16, tried: compress};
+  }
+  function unpackStringBlock(blk) {
+    const raw = blk.comp ? lz4Decompress(blk.buf, blk.rawLen) : blk.buf;
+    const out = [];
+    if (!blk.utf16) {
+      let start = 0;
+      const n = raw.length;
+      for (let i = 0; i <= n; i++) {
+        if (i === n || raw[i] === 10) {
+          let s = "";
+          for (let j = start; j < i; j += 4096) s += String.fromCharCode.apply(null, raw.subarray(j, Math.min(i, j + 4096)));
+          out.push(s);
+          start = i + 1;
+        }
+      }
+    } else {
+      const n = raw.length >>> 1;
+      let start = 0;
+      for (let i = 0; i <= n; i++) {
+        const c = i < n ? raw[i * 2] | (raw[i * 2 + 1] << 8) : 10;
+        if (c === 10) {
+          const len = i - start, codes = new Uint16Array(len);
+          for (let k = 0; k < len; k++) { const p = (start + k) * 2; codes[k] = raw[p] | (raw[p + 1] << 8); }
+          let s = "";
+          for (let j = 0; j < len; j += 4096) s += String.fromCharCode.apply(null, codes.subarray(j, Math.min(len, j + 4096)));
+          out.push(s);
+          start = i + 1;
+        }
+      }
+    }
+    return out;
+  }
+  class ValBank {
+    constructor(len) {
+      this.slots = new Int32Array(len);
+      this.elemSizes = new Int32Array(len);
+      this.logicalBytes = 0;
+      this.blocks = [];
+      this.uncompressedFrom = 0;
+      this.ov = [];
+      this.blockBytes = 0;
+      this.cIdx = [-1, -1, -1, -1];
+      this.cVal = [null, null, null, null];
+      this.cPos = 0;
+    }
+    readBlock(b) {
+      const ci = this.cIdx;
+      for (let k = 0; k < 4; k++) if (ci[k] === b) return this.cVal[k];
+      const arr = unpackStringBlock(this.blocks[b]);
+      const p = this.cPos;
+      ci[p] = b; this.cVal[p] = arr;
+      this.cPos = (p + 1) & 3;
+      return arr;
+    }
+    get(i) {
+      const s = this.slots[i];
+      return s < 0 ? this.ov[~s] : this.readBlock(s >>> BLOCK_SHIFT)[s & BLOCK_MASK];
+    }
+    putOv(val) {
+      const idx = this.ov.length;
+      this.ov.push(val);
+      return ~idx;
+    }
+    compactOv() {
+      const slots = this.slots, ov = this.ov, nextOv = [];
+      let buf = [], bufIdx = [];
+      const flush = () => {
+        if (!buf.length) return;
+        const b = this.blocks.length, blk = packStringBlock(buf);
+        this.blocks.push(blk); this.blockBytes += blk.buf.byteLength;
+        for (let k = 0; k < bufIdx.length; k++) slots[bufIdx[k]] = (b << BLOCK_SHIFT) | k;
+        buf = []; bufIdx = [];
+      };
+      for (let i = 0; i < slots.length; i++) {
+        const s = slots[i];
+        if (s >= 0) continue;
+        const val = ov[~s];
+        if (typeof val === "string" && val.indexOf("\n") < 0) {
+          buf.push(val); bufIdx.push(i);
+          if (buf.length === BLOCK_SIZE) flush();
+        } else {
+          slots[i] = ~nextOv.length;
+          nextOv.push(val);
+        }
+      }
+      flush();
+      this.ov = nextOv;
+      this.reclaimBlocks();
+    }
+    reclaimBlocks() {
+      const nb = this.blocks.length;
+      if (nb < 4) return;
+      const slots = this.slots, used = new Uint16Array(nb);
+      let liveInBlocks = 0;
+      for (let i = 0; i < slots.length; i++) if (slots[i] >= 0) { used[slots[i] >>> BLOCK_SHIFT]++; liveInBlocks++; }
+      let dead = 0;
+      for (let b = 0; b < nb; b++) if (used[b] === 0) dead++;
+      if (!dead && liveInBlocks >= ((nb * BLOCK_SIZE) >> 1)) return;
+      const nextBlocks = [], remap = new Int32Array(nb).fill(-1);
+      let nextBytes = 0;
+      for (let b = 0; b < nb; b++) {
+        if (used[b] === 0) continue;
+        if (used[b] < (BLOCK_SIZE >> 1)) { remap[b] = -2; continue; }
+        remap[b] = nextBlocks.length;
+        nextBlocks.push(this.blocks[b]);
+        nextBytes += this.blocks[b].buf.byteLength;
+      }
+      let buf = [], bufIdx = [];
+      const flush = () => {
+        if (!buf.length) return;
+        const b = nextBlocks.length, blk = packStringBlock(buf, true);
+        nextBlocks.push(blk); nextBytes += blk.buf.byteLength;
+        for (let k = 0; k < bufIdx.length; k++) slots[bufIdx[k]] = (b << BLOCK_SHIFT) | k;
+        buf = []; bufIdx = [];
+      };
+      for (let i = 0; i < slots.length; i++) {
+        const s = slots[i];
+        if (s < 0) continue;
+        const b = s >>> BLOCK_SHIFT, r = remap[b];
+        if (r >= 0) slots[i] = (r << BLOCK_SHIFT) | (s & BLOCK_MASK);
+        else {
+          buf.push(this.readBlock(b)[s & BLOCK_MASK]); bufIdx.push(i);
+          if (buf.length === BLOCK_SIZE) flush();
+        }
+      }
+      flush();
+      this.blocks = nextBlocks; this.blockBytes = nextBytes; this.uncompressedFrom = 0;
+      this.cIdx.fill(-1); this.cVal.fill(null);
+    }
+    set(i, val) {
+      const s = this.slots[i], sz = size(val);
+      this.logicalBytes += sz - this.elemSizes[i];
+      this.elemSizes[i] = sz;
+      if (s < 0) this.ov[~s] = val;
+      else {
+        this.slots[i] = this.putOv(val);
+        if (this.ov.length >= 2048) this.compactOv();
+      }
+    }
+    edit(removed, inserted) {
+      if (removed.length === inserted.length && removed.every((op, k) => op[0] === inserted[k][0])) {
+        for (const op of inserted) this.set(op[0], op[2]);
+        return;
+      }
+      const old = this.slots, oldSz = this.elemSizes, total = old.length - removed.length + inserted.length;
+      const next = new Int32Array(total), nextSz = new Int32Array(total);
+      let i = 0, r = 0, q = 0, lb = 0;
+      for (let j = 0; j < total; j++) {
+        if (q < inserted.length && inserted[q][0] === j) {
+          const val = inserted[q++][2], sz = size(val);
+          next[j] = this.putOv(val); nextSz[j] = sz; lb += sz;
+          continue;
+        }
+        while (r < removed.length && removed[r][0] === i) {
+          if (old[i] < 0) this.ov[~old[i]] = null;
+          r++; i++;
+        }
+        next[j] = old[i]; nextSz[j] = oldSz[i]; lb += oldSz[i]; i++;
+      }
+      while (r < removed.length && removed[r][0] === i) {
+        if (old[i] < 0) this.ov[~old[i]] = null;
+        r++; i++;
+      }
+      this.slots = next; this.elemSizes = nextSz; this.logicalBytes = lb;
+      if (this.ov.length >= 2048) this.compactOv();
+      else if (removed.length && this.blocks.length >= 4 && total < ((this.blocks.length * BLOCK_SIZE) >> 1)) this.reclaimBlocks();
+    }
+    compressIdle(deadline) {
+      const blocks = this.blocks;
+      while (this.uncompressedFrom < blocks.length) {
+        const blk = blocks[this.uncompressedFrom++];
+        if (blk.tried) continue;
+        blk.tried = true;
+        const comp = lz4Compress(blk.buf);
+        if (comp) {
+          this.blockBytes += comp.byteLength - blk.buf.byteLength;
+          blk.buf = comp;
+          blk.comp = true;
+        }
+        if (deadline && deadline.timeRemaining() < 1) return false;
+      }
+      return true;
+    }
+    slice() {
+      const n = this.slots.length, out = new Array(n);
+      for (let i = 0; i < n; i++) out[i] = this.get(i);
+      return out;
+    }
+    bytes() { return this.logicalBytes; }
+  }
+  const valLen = n => n.vb ? n.vb.slots.length : n.vals.length;
+  const valGet = (n, i) => n.vb ? n.vb.get(i) : n.vals[i];
+  const valSet = (n, i, v) => { if (n.vb) n.vb.set(i, v); else n.vals[i] = v; };
+  const valEdit = (n, rem, ins, applyEdit) => { if (n.vb) n.vb.edit(rem, ins); else applyEdit(n.vals, rem, ins, 2); };
+  const valSlice = n => n.vb ? n.vb.slice() : n.vals.slice();
+  function nodeValuesSome(n, fn) {
+    if (!n) return false;
+    if (n.vb) {
+      const vb = n.vb, len = vb.slots.length;
+      for (let i = 0; i < len; i++) if (fn(vb.get(i), i)) return true;
+      return false;
+    }
+    if (Array.isArray(n.vals)) {
+      for (let i = 0; i < n.vals.length; i++) if (fn(n.vals[i], i)) return true;
+    }
+    return false;
+  }
   const libraryListeners = new Set();
   const pathReplayHooks = new Map();
   function onPathReplay(id, fn) {
@@ -287,7 +600,7 @@ globalThis.WaffleJournal = (() => {
     return out;
   }
   function listHash(n) {
-    const V = n.vals, N = V.length, hs = n.hs ??= blankF64(N), of = i => { let h = hs[i]; if (h < 0) hs[i] = h = valHash(V[i]); return h; };
+    const N = valLen(n), hs = n.hs ??= blankF64(N), of = i => { let h = hs[i]; if (h < 0) hs[i] = h = valHash(valGet(n, i)); return h; };
     if (n.sum === undefined) {
       const hp = n.hp = blankF64(N);
       let sum = 0;
@@ -387,7 +700,7 @@ globalThis.WaffleJournal = (() => {
     if (n.t === "o") { n.kh = undefined; for (const kid of n.kids.values()) if (typeof kid === "object") forget(kid); return; }
     if (n.t === "l") { for (const v of n.vals) if (v?.t) forget(v); return; }
     n.sum = undefined; n.hp = null; n.hs = null;
-    for (const v of n.vals) if (v?.sh) v.hash = undefined;
+    if (!n.vb) for (const v of n.vals) if (v?.sh) v.hash = undefined;
   }
   function* lists(n) {
     if (n.t === "o") { for (const kid of n.kids.values()) if (typeof kid === "object") yield* lists(kid); return; }
@@ -399,9 +712,10 @@ globalThis.WaffleJournal = (() => {
     const r = root;
     let k = 0;
     for (const n of lists(r)) {
-      const V = n.vals, hs = n.hs ??= blankF64(V.length);
+      const N = valLen(n), hs = n.hs ??= blankF64(N);
       if (n === n.doc?.kids.get("items")) lockedOf(n);
-      for (let i = 0; i < V.length; i++) if (hs[i] < 0) { hs[i] = valHash(V[i]); if (deadline && ++k % 256 === 0 && deadline.timeRemaining() < 1) return false; }
+      for (let i = 0; i < N; i++) if (hs[i] < 0) { hs[i] = valHash(valGet(n, i)); if (deadline && ++k % 256 === 0 && deadline.timeRemaining() < 1) return false; }
+      if (n.vb && !n.vb.compressIdle(deadline)) return false;
     }
     nodeHash(r);
     return true;
@@ -662,9 +976,41 @@ globalThis.WaffleJournal = (() => {
       }
       return n;
     }
-    n.refs = v.slice(); n.vals = new Array(v.length); n.sh = t === "a" && /(^|\.)pours$/.test(path);
+    n.refs = v.slice(); n.sh = t === "a" && /(^|\.)pours$/.test(path);
     const oldAt = old && old.t === t ? new Map() : null;
-    if (oldAt) for (let i = 0; i < old.refs.length; i++) if (isObj(old.refs[i])) oldAt.set(old.refs[i], old.vals[i]);
+    if (oldAt) for (let i = 0; i < old.refs.length; i++) if (isObj(old.refs[i])) oldAt.set(old.refs[i], valGet(old, i));
+    if (t === "a" && !n.sh && v.length >= COMPACT_MIN) {
+      const vb = n.vb = new ValBank(v.length), hs = n.hs = blankF64(v.length), isItems = n.doc && path === "items";
+      if (isItems) n.locked = new Set();
+      let buf = [], bufIdx = [];
+      const flush = () => {
+        if (!buf.length) return;
+        const b = vb.blocks.length, blk = packStringBlock(buf, false);
+        vb.blocks.push(blk); vb.blockBytes += blk.buf.byteLength;
+        for (let k = 0; k < bufIdx.length; k++) vb.slots[bufIdx[k]] = (b << BLOCK_SHIFT) | k;
+        buf = []; bufIdx = [];
+      };
+      for (let i = 0; i < v.length; i++) {
+        const e = v[i], val = element(n, e, oldAt?.get(e)), sz = size(val);
+        vb.elemSizes[i] = sz; vb.logicalBytes += sz;
+        if (isWire(n, e)) captureWire(e);
+        if (typeof val === "string") {
+          hs[i] = hstr(val);
+          if (isItems && val.includes('"locked":true')) n.locked.add(e);
+          if (val.indexOf("\n") < 0) {
+            buf.push(val); bufIdx.push(i);
+            if (buf.length === BLOCK_SIZE) flush();
+          } else vb.slots[i] = vb.putOv(val);
+        } else {
+          hs[i] = valHash(val);
+          if (isItems && val?.table && val.shell.includes('"locked":true')) n.locked.add(e);
+          vb.slots[i] = vb.putOv(val);
+        }
+      }
+      flush();
+      return n;
+    }
+    n.vals = new Array(v.length);
     for (let i = 0; i < v.length; i++) {
       const e = v[i], val = element(n, e, oldAt?.get(e)); n.vals[i] = val;
       if (isWire(n, e)) captureWire(e);
@@ -776,15 +1122,16 @@ globalThis.WaffleJournal = (() => {
     let same = v.length === n.refs.length;
     if (same) for (let i = 0; i < v.length; i++) if (v[i] !== n.refs[i]) { same = false; break; }
     if (!same) structure(n, out);
-    const R = n.refs, V = n.vals;
-    if (n.t === "l") { for (let i = 0; i < R.length; i++) if (typeof V[i] === "object") visitO(V[i], out); else contentAt(n, i, out); return; }
+    const R = n.refs;
+    if (n.t === "l") { const V = n.vals; for (let i = 0; i < R.length; i++) if (typeof V[i] === "object") visitO(V[i], out); else contentAt(n, i, out); return; }
     if (only && !n.doc && n.path === "library") { if (!only.library) return; vs.library++; vs.defs += R.length; }
     for (let i = 0; i < R.length; i++) {
       const e = R[i];
       if (e === null || typeof e !== "object") continue;
-      if (n.sh && V[i]?.sh) { if (!sameShallow(e, V[i])) { const v = shallowOf(e); out.push({t: "e", node: n, ref: e, before: V[i], after: v}); V[i] = v; leaf(n, i); } continue; }
-      const j = element(n,e,V[i]);
-      if (j !== V[i]) { out.push(captureElementEdit(n,e,V[i],j)); V[i] = j; leaf(n, i); }
+      const prev = valGet(n, i);
+      if (n.sh && prev?.sh) { if (!sameShallow(e, prev)) { const v = shallowOf(e); out.push({t: "e", node: n, ref: e, before: prev, after: v}); valSet(n, i, v); leaf(n, i); } continue; }
+      const j = element(n, e, prev);
+      if (j !== prev) { out.push(captureElementEdit(n, e, prev, j)); valSet(n, i, j); leaf(n, i); }
     }
   }
   // Where the shadow has an object (or the object with an id): its index in n.refs, or -1.
@@ -833,11 +1180,11 @@ globalThis.WaffleJournal = (() => {
   // first edit, then followed by leaf() and reshape().
   // (A lock written inside another field only makes an object looked at.)
   function holdLock(n, i) {
-    const v = n.vals[i], held = typeof v === "string" ? v.includes('"locked":true') : !!v?.table && v.shell.includes('"locked":true');
+    const v = valGet(n, i), held = typeof v === "string" ? v.includes('"locked":true') : !!v?.table && v.shell.includes('"locked":true');
     if (held) n.locked.add(n.refs[i]); else n.locked.delete(n.refs[i]);
   }
   function lockedOf(n) {
-    if (!n.locked) { n.locked = new Set(); for (let i = 0; i < n.vals.length; i++) holdLock(n, i); }
+    if (!n.locked) { n.locked = new Set(); const N = valLen(n); for (let i = 0; i < N; i++) holdLock(n, i); }
     return n.locked;
   }
   // What an edit, asked before it is recorded, did to locked objects: [{before, after}], after null for one that left
@@ -857,7 +1204,7 @@ globalThis.WaffleJournal = (() => {
       let byId;
       for (const [e, present] of told ? told.items : [...locked].map(e => [e, here.has(e)])) {
         if (!locked.has(e)) continue;
-        const was = n.vals[place(n, e)];
+        const was = valGet(n, place(n, e));
         if (present && js(e) === (was.table ? snapshotJSON(was) : was)) continue;
         out.push({before: parse(was), after: present ? e : (byId ??= new Map(doc.items.map(i => [i?.id, i]))).get(e.id) ?? null});
       }
@@ -883,7 +1230,7 @@ globalThis.WaffleJournal = (() => {
       if (moved) { vs.structure++; structure(n, out, s, ordered); }
     }
     if (!s.size) return;
-    const R = n.refs, V = n.vals, indices = [];
+    const R = n.refs, indices = [];
     let sorted = true, prev = -1;
     for (const changed of s) {
       const index = place(n, changed);
@@ -900,11 +1247,11 @@ globalThis.WaffleJournal = (() => {
     }
     if (named) vs.defs += indices.length;
     for (let k = 0; k < indices.length; k++) {
-      const i = indices[k], e = R[i], before = V[i], record = cells ? captureCell(n, e, before, cells.get(e.id)) : null;
+      const i = indices[k], e = R[i], before = valGet(n, i), record = cells ? captureCell(n, e, before, cells.get(e.id)) : null;
       const after = record ? valuesOf(record).after : element(n, e, before);
       if (after !== before) {
         out.push(record ?? captureElementEdit(n, e, before, after, tableCellHint(e)));
-        V[i] = after; leaf(n, i);
+        valSet(n, i, after); leaf(n, i);
       }
     }
   }
@@ -948,8 +1295,8 @@ globalThis.WaffleJournal = (() => {
   function contentAt(n, i, out) {
     const e = n.refs[i];
     if (!isObj(e)) return;
-    const j = js(e);
-    if (j !== n.vals[i]) { out.push(elementEdit(n,e,n.vals[i],j)); n.vals[i] = j; leaf(n, i); }
+    const j = js(e), prev = valGet(n, i);
+    if (j !== prev) { out.push(elementEdit(n, e, prev, j)); valSet(n, i, j); leaf(n, i); }
   }
   // Identity diff of an array against its shadow: removals and insertions, in order.
   // What a declared edit did to a list's structure, read from the items it names: named items
@@ -969,7 +1316,7 @@ globalThis.WaffleJournal = (() => {
       if (j < M && v[j] === R[i]) continue;
       // The items around one that left are where the list without it has them.
       if (i > removed.length && (removed.at(-1)?.[0] !== i - 1) && v[j - 1] !== R[i - 1]) return null;
-      removed.push([i, R[i], n.vals[i], R[i - 1]]);
+      removed.push([i, R[i], valGet(n, i), R[i - 1]]);
     }
     const kept = N - removed.length;
     if (kept > M) return null;
@@ -1019,7 +1366,7 @@ globalThis.WaffleJournal = (() => {
       // An object the edit did not name took the place of one it named, or one came twice.
       if (!held.has(e) || seen.has(e)) return null;
       seen.add(e);
-      if (e !== R[i]) { removed.push([i, R[i], n.vals[i], R[i - 1]]); inserted.push([i, e, null, v[i - 1]]); }
+      if (e !== R[i]) { removed.push([i, R[i], valGet(n, i), R[i - 1]]); inserted.push([i, e, null, v[i - 1]]); }
     }
     return {removed, inserted};
   }
@@ -1043,12 +1390,12 @@ globalThis.WaffleJournal = (() => {
           else if (i < last) { ok = false; break; }
           else { last = i; at.delete(e); }
         }
-        if (ok) { for (const i of at.values()) removed.push([i, R[i], n.vals[i], R[i - 1]]); removed.sort((a, b) => a[0] - b[0]); }
+        if (ok) { for (const i of at.values()) removed.push([i, R[i], valGet(n, i), R[i - 1]]); removed.sort((a, b) => a[0] - b[0]); }
       }
       if (!ok) { removed = []; inserted = []; }
     }
     if (!ok || p + s >= N || p + s >= M) {
-      for (let i = p; i < N - s; i++) removed.push([i, R[i], n.vals[i], R[i - 1]]);
+      for (let i = p; i < N - s; i++) removed.push([i, R[i], valGet(n, i), R[i - 1]]);
       for (let j = p; j < M - s; j++) inserted.push([j, v[j], null, v[j - 1]]);
     }
     splice(n, out, removed, inserted);
@@ -1068,7 +1415,7 @@ globalThis.WaffleJournal = (() => {
       const state = isWire(n, op[1]) && wireShadow.get(op[1]);
       if (state) wireSplices.set(op, state);
     }
-    edit(n.refs, removed, inserted, 1); edit(n.vals, removed, inserted, 2); reshape(n, removed, inserted);
+    edit(n.refs, removed, inserted, 1); valEdit(n, removed, inserted, edit); reshape(n, removed, inserted);
     out.push({t: "s", node: n, removed, inserted});
   }
   const visit = (n, out) => n.t === "o" ? visitO(n, out) : visitA(n, out);
@@ -1252,18 +1599,22 @@ globalThis.WaffleJournal = (() => {
         if (!hasOwn.call(o, k)) continue;
         if (n >= keys.length || keys[n++] !== k) { same = false; break; }
       }
-      if (!same || n !== keys.length) for (const k of Object.keys(o)) delete o[k];
+      if (!same || n !== keys.length) {
+        if (hasOwn.call(o, "points")) o.points = null;
+        for (const k of Object.keys(o)) delete o[k];
+      }
       for (let i = 0; i < keys.length; i++) { const k = keys[i]; o[k] = v[k]; }
       liveTables.delete(o);
       return;
     }
     const h = text.sh ? heldOf(v) : null, c = h && P().copperOf(v);
     const keys = Object.keys(v), put = k => text.sh ? setField(o, k, h?.[k] ? c : v[k]) : o[k] = v[k];
-    for (const k of Object.keys(o)) if (!(k in v)) delete o[k];
+    for (const k of Object.keys(o)) if (!(k in v)) { if (k === "points") o.points = null; delete o[k]; }
     for (const k of keys) put(k);
     if(text.table)liveTables.set(o,{state:o.widget.state,value:text});else liveTables.delete(o);
     const now = Object.keys(o);
     if (now.length === keys.length && now.every((k, i) => k === keys[i])) return;
+    if (hasOwn.call(o, "points")) o.points = null;
     for (const k of now) delete o[k];
     for (const k of keys) put(k);
   }
@@ -2057,13 +2408,13 @@ globalThis.WaffleJournal = (() => {
       const to=dir>0?after:before,from=dir>0?before:after;
       if (i < 0) throw Error("undo: an object is missing from its list");
       const known=liveTables.get(r.ref),tables=host.tables?.();
-      if(r.cellOffset!==undefined && tables && from===n.vals[i] && known?.value===from && known.state===r.ref.widget.state){
+      if(r.cellOffset!==undefined && tables && from===valGet(n,i) && known?.value===from && known.state===r.ref.widget.state){
         const edit=r.tableEdit,old=dir>0?edit.before:edit.after,next=dir>0?edit.after:edit.before;
         const state=tables.replayCell(known.state,r.cellOffset,old,next&&JSON.parse(next));
         r.ref.widget={...r.ref.widget,state};liveTables.set(r.ref,{state,value:to});
       } else patch(r.ref,to);
       if (isWire(n, r.ref)) playWire(r.ref, wireEdits.get(r)?.[dir > 0 ? 1 : 0]);
-      n.vals[i]=to;leaf(n,i);return;
+      valSet(n,i,to);leaf(n,i);return;
     }
     if (r.t === "s") {
       const n = r.node, [rem, ins] = dir > 0 ? [r.removed, r.inserted] : [r.inserted, r.removed];
@@ -2071,7 +2422,7 @@ globalThis.WaffleJournal = (() => {
         if (n.t === "a" && isObj(op[1]) && (op[2]?.table || (typeof op[2] === "string" ? JSON.stringify(op[1]) !== op[2] : op[2]?.sh && !sameShallow(op[1], op[2])))) patch(op[1], op[2]);
         if (isWire(n, op[1])) playWire(op[1], wireSplices.get(op));
       }
-      edit(n.ref, rem, ins, 1); edit(n.refs, rem, ins, 1); edit(n.vals, rem, ins, 2); reshape(n, rem, ins);
+      edit(n.ref, rem, ins, 1); edit(n.refs, rem, ins, 1); valEdit(n, rem, ins, edit); reshape(n, rem, ins);
       index.delete(n); return;
     }
     if (r.t === "k") {
@@ -2124,11 +2475,12 @@ globalThis.WaffleJournal = (() => {
   // deep, once the replay is done and the node is in its place: every value, too, and the documents of a project.
   function seat(n, deep) {
     if (n.t !== "o") {
-      const R = n.refs, V = n.vals;
+      const R = n.refs;
       if (n.ref.length !== R.length || R.some((e, i) => n.ref[i] !== e)) n.ref = R.slice();
       if (deep) for (let i = 0; i < R.length; i++) {
-        if (V[i]?.t) seat(V[i], true);
-        else if (isObj(R[i]) && element(n, R[i], V[i]) !== V[i]) patch(R[i], V[i]);
+        const vi = valGet(n, i);
+        if (vi?.t) seat(vi, true);
+        else if (isObj(R[i]) && element(n, R[i], vi) !== vi) patch(R[i], vi);
       }
       return;
     }
@@ -2312,7 +2664,7 @@ globalThis.WaffleJournal = (() => {
     const same = (a, b) => a === b || isObj(a) && isObj(b) && !a.t && !b.t && valHash(a) === valHash(b);
     for (const n of spliced) {
       if (docs.has(n.doc.ref.id)) continue;
-      const refs = n.refs.slice(), vals = n.vals.slice();
+      const refs = n.refs.slice(), vals = valSlice(n);
       let at = null;
       const put = (r, dir) => {
         if (r.node !== n) return;
@@ -2323,8 +2675,8 @@ globalThis.WaffleJournal = (() => {
       };
       for (const r of path.back) put(r, -1);
       for (const r of path.forward) put(r, 1);
-      let differs = vals.length !== n.vals.length;
-      for (let i = 0; !differs && i < vals.length; i++) if (!same(vals[i], n.vals[i])) differs = true;
+      let differs = vals.length !== valLen(n);
+      for (let i = 0; !differs && i < vals.length; i++) if (!same(vals[i], valGet(n, i))) differs = true;
       if (differs) docs.add(n.doc.ref.id);
     }
     return docs;
@@ -2338,7 +2690,7 @@ globalThis.WaffleJournal = (() => {
     const d = L.vals[L.refs.indexOf(doc)], n = d?.t === "o" ? d.kids.get("items") : null;
     if (n?.t !== "a") return undefined;
     const i = at !== undefined && n.refs[at] === item ? at : n.at ? place(n, item) : -1;
-    const v = i >= 0 ? n.vals[i] : undefined;
+    const v = i >= 0 ? valGet(n, i) : undefined;
     return typeof v === "string" ? v : undefined;
   }
   // The project as a path of records leaves it: {back, forward}, the log's records to undo from the live state, latest
@@ -2355,7 +2707,7 @@ globalThis.WaffleJournal = (() => {
       const n = r.node;
       let view = overrides.get(n);
       if (!view) {
-        view = n.t === "o" ? {kids: new Map(n.kids)} : {refs: n.refs.slice(), vals: n.vals.slice(), index: null};
+        view = n.t === "o" ? {kids: new Map(n.kids)} : {refs: n.refs.slice(), vals: valSlice(n), index: null};
         overrides.set(n, view);
       }
       if (r.t === "k") {
@@ -2390,7 +2742,8 @@ globalThis.WaffleJournal = (() => {
       if (n.t === "a") {
         if (v === n && here) return n.ref;
         const liveIndex = new Map(here ? n.refs.map((r,i) => [r,i]) : []);
-        out = v.vals.map((entry,i) => entry === n.vals[liveIndex.get(v.refs[i])] ? v.refs[i] : value(entry));
+        const src = v === n ? valSlice(n) : v.vals;
+        out = src.map((entry,i) => { const li = liveIndex.get(v.refs[i]); return li !== undefined && entry === valGet(n, li) ? v.refs[i] : value(entry); });
       } else if (n.t === "l") {
         const docs = v.vals.map(value);
         out = v === n && docs.every((d,i) => d === n.refs[i]) ? n.ref : docs;
@@ -2534,6 +2887,7 @@ globalThis.WaffleJournal = (() => {
     create,
     use(journal) { active = journal; globalThis.WaffleJournal = facade; },
     currentInstance: () => active,
+    nodeValuesSome,
     onLibraryChange(f) { libraryListeners.add(f); return () => libraryListeners.delete(f); },
     onPathReplay
   };

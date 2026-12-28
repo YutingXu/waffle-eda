@@ -36,7 +36,42 @@
   const SHOWN=Object.freeze({shown:true});// a "change" that edits nothing (announceChange)
   let selItemsCache=null,selItemsKey="",selItemsList=null,facts=null,factsKey="";
   const clearSelItemsCache=()=>{selItemsCache=null;selItemsKey="";selItemsList=null;facts=null;factsKey="";};
-  function navEmit(t,detail){if(t==="replace"){clearSelItemsCache();globalThis.WaffleHoldings?.shown(project);rotateProjectScope(detail);if(!detail?.sameProject&&framed.has("change"))framed.set("change",SHOWN);}if(t==="replace"||t==="document"){clearSelItemsCache();cancelInput();}else if(t==="panes")canvasInput?.prune();for(const f of navListeners.get(t)||[])try{f(detail);}catch(e){globalThis.console?.error?.(e);}
+  let packPointsTimer=0,packPointsFollowup=0;
+  function cancelPackPoints(){
+    if(packPointsTimer){clearTimeout(packPointsTimer);packPointsTimer=0;}
+    if(packPointsFollowup){clearTimeout(packPointsFollowup);packPointsFollowup=0;}
+  }
+  function pointListsOf(p){
+    const out=[];
+    for(const d of p?.documents||[])if(d.kind==="pcb"&&d.items?.length>=2000)out.push(d.items);
+    if(p?.library?.length>=100)for(const def of p.library)if(def?.footprint?.shapes?.length)out.push(def.footprint.shapes);
+    return out;
+  }
+  function packFreshProject(p){
+    const PB=globalThis.WafflePackedBoard;
+    if(!PB||!p||p===project||workspaceProjects.some(e=>e.project===p))return;
+    if(globalThis.WaffleJournal?.root?.()?.ref===p)return;
+    const lists=pointListsOf(p);
+    if(lists.length)PB.packPoints(lists,{fresh:true,lists:true});
+  }
+  function runPackPoints(recheck=false){
+    if(drag||pan||openBusy||liveTool()||heldDrag())return;
+    const PB=globalThis.WafflePackedBoard;
+    if(!PB)return;
+    const lists=pointListsOf(project);
+    if(!lists.length)return;
+    const res=PB.packPoints(lists,{lists:true});
+    if(recheck&&res.packed>0&&!packPointsFollowup)packPointsFollowup=setTimeout(()=>{packPointsFollowup=0;runPackPoints(false);},20000);
+  }
+  function schedulePackPoints(delay=4000,followup=0){
+    if(packPointsTimer)clearTimeout(packPointsTimer);
+    packPointsTimer=setTimeout(()=>{packPointsTimer=0;runPackPoints(true);},delay);
+    if(followup){
+      if(packPointsFollowup)clearTimeout(packPointsFollowup);
+      packPointsFollowup=setTimeout(()=>{packPointsFollowup=0;runPackPoints(true);},followup);
+    }
+  }
+  function navEmit(t,detail){if(t==="replace"){clearSelItemsCache();globalThis.WaffleHoldings?.shown(project);rotateProjectScope(detail);if(!detail?.sameProject&&framed.has("change"))framed.set("change",SHOWN);cancelPackPoints();if(!starter)schedulePackPoints(6000,20000);}else if(t==="change"&&!starter)schedulePackPoints(4000);if(t==="replace"||t==="document"){clearSelItemsCache();cancelInput();}else if(t==="panes")canvasInput?.prune();for(const f of navListeners.get(t)||[])try{f(detail);}catch(e){globalThis.console?.error?.(e);}
     if(frameListeners.get(t)?.size)frameEmit(t,detail);}
   // Events of one type between two frames reach a frame listener once: with their detail when they all carry the
   // same one (the same object, or objects with the same source), else with none. An edit and a project shown
@@ -345,6 +380,7 @@
     const old=activeEntry,next=workspace.adjacentFor(old);
     if(!next)return false;
     settle();
+    cancelPackPoints();
     closeSplit(true,false);
     const hadNative=old.hasNativeBinding();
     const closing=fileSession.close?.();setFolderPending(false);setFolderSaving(false);
@@ -537,6 +573,7 @@
       },explorer:renderExplorer,
       // fromSave: the project just saved, reopened from its folder; its editor tabs stay (doc-views.js).
       adopt(session,close,{fromSave=false,nativeHost=false}={}){
+        if(!fromSave)packFreshProject(session.project);
         const replacingStarter=workspaceProjects.length===1&&starter;
         const nativeReplaces=!fromSave&&nativeHost&&hasNativeFolder();
         if(!fromSave&&!replacingStarter&&!nativeReplaces){
@@ -1815,7 +1852,7 @@
     if(o.copy)newAutosaveSlot(p);
     if(o.copy||folder()||fileSession.imported||o.importFileSession)setFileSession(o.importFileSession||{});
     // Close Project or replacing Starter: drop any prior Undo journal and start from a clean baseline.
-    if(o.closeProject||wasStarter)resetHistory();
+    if(o.closeProject||wasStarter){cancelPackPoints();resetHistory();}
     showProject(p,targetDocId(p,o),{quiet:o.dirty===false||!!o.starter,same:mirror,sameRevision:mirror&&!!o.sameRevision,nextStarter:!!o.starter});
     importSessionChanged();
     notifyGitBindingChanged(false);
@@ -2340,6 +2377,7 @@
       settle();
       const session=folder();
       if(!openLib&&!o.into){
+        packFreshProject(after);
         const replacingStarter=workspaceProjects.length===1&&starter;
         if(replacingStarter){
           resetHistory();leaveFolder();setFileSession(imported||{});
@@ -3890,7 +3928,7 @@
     }else fallback();
   });
   const flushParkedProjects=(reason="exit")=>workspace.flushParked(reason,dirty,info);
-  window.addEventListener("pagehide",()=>{if(isDirty())persist();flushParkedProjects("exit");});
+  window.addEventListener("pagehide",()=>{cancelPackPoints();if(isDirty())persist();flushParkedProjects("exit");});
   matchMedia("(max-width:620px)").addEventListener?.("change",e=>{
     document.body.classList.toggle("hide-left",e.matches);document.body.classList.toggle("hide-right",e.matches);syncTools();draw();});
   const pcbEditContext={shared:globalThis.WaffleShared,doc,onLost:WaffleEditorKeys.onLost,defs:()=>defs,

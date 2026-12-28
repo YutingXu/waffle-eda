@@ -103,8 +103,10 @@ globalThis.WaffleFolderProjectUI = (() => {
     return records.some(r => {
       const n = r.node;
       if (!n || n.doc) return false;
-      if (n.path === "" && r.t === "k" && r.key === "numericExpressions")
-        return r.before?.vals?.some(targetsOwner) || r.after?.vals?.some(targetsOwner);
+      if (n.path === "" && r.t === "k" && r.key === "numericExpressions") {
+        const J = globalThis.WaffleJournal;
+        return J.nodeValuesSome(r.before, targetsOwner) || J.nodeValuesSome(r.after, targetsOwner);
+      }
       if (n.path !== "numericExpressions") return false;
       if (r.t === "e") return targetsOwner(r.before) || targetsOwner(r.after);
       const touches = entries => entries.some(([, , text]) => targetsOwner(text));
