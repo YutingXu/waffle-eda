@@ -532,11 +532,11 @@ async function aftermath(browser) {
       const steps = host.undoSteps().history.length, edits = lockTest.edits(), revision = host.revision();
       const done = host.edit(() => { for (const id of ["p1", "v1"]) lockTest.item(id).x += 25; }, "Move", [lockTest.item("p1"), lockTest.item("v1")]);
       await wait(1500); const queued = [...__work.stages, ...__work.runs];
-      return {done, queued: [...new Set(queued)].filter(q => /pour|drc/.test(q)).sort(), steps: host.undoSteps().history.length - steps, edits: lockTest.edits() - edits, revised: host.revision() !== revision};
+      return {done, queued: [...new Set(queued)].filter(q => /refill|pour|drc/.test(q)).sort(), steps: host.undoSteps().history.length - steps, edits: lockTest.edits() - edits, revised: host.revision() !== revision};
     }, [ITEMS.pcb, locked]);
     const free = await run([]), refused = await run(["p1"]);
     assert.equal(free.steps, 1, "two objects moved by one edit are one undo step");
-    assert.ok(free.edits >= 1 && free.queued.some(q => /pour/.test(q)) && free.queued.some(q => /drc/.test(q)), "an accepted edit queues the checks and the refill: " + free.queued);
+    assert.ok(free.edits >= 1 && free.queued.some(q => /refill|pour/.test(q)) && free.queued.some(q => /drc/.test(q)), "an accepted edit queues the checks and the refill: " + free.queued);
     assert.deepEqual(refused, {done: false, queued: [], steps: 0, edits: 0, revised: false}, "a refused edit starts nothing");
     // A command is one undo step, one announcement, and one pass of the checks and refill, with or without locked objects to skip.
     const command = (action, locked) => page.evaluate(async ([items, action, locked]) => {
@@ -548,7 +548,7 @@ async function aftermath(browser) {
       const steps = host.undoSteps().history.length, edits = lockTest.edits();
       if (action === "nudge") host.executeKey("nudge", [0, 1]); else host.act(action);
       await wait(1500); const queued = [...__work.stages, ...__work.runs];
-      return {steps: host.undoSteps().history.length - steps, edits: lockTest.edits() - edits, queued: queued.filter(q => /pour|drc/.test(q)).map(q => q.replace(/:.*/, "")).sort()};
+      return {steps: host.undoSteps().history.length - steps, edits: lockTest.edits() - edits, queued: queued.filter(q => /refill|pour|drc/.test(q)).map(q => q.replace(/:.*/, "")).sort()};
     }, [ITEMS.pcb, action, locked]);
     for (const action of ["nudge", "rotate-cw", "align-left", "delete"]) {
       const all = await command(action, []), some = await command(action, ["p1"]);

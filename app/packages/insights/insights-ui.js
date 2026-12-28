@@ -200,6 +200,7 @@ globalThis.WaffleInsightsUI = (() => {
           {signal:controller.signal, isCurrent, inDrag:true});
       } catch (error) {
         if (error?.name === "AbortError") return isCurrent() ? WaffleFollow.again({now:true}) : undefined;
+        if (error?.code === "service-failed") throw error;
         // The local check is also the fallback when a worker cannot start.
       } finally {controller.abort();}
       yield WaffleFollow.WAIT;

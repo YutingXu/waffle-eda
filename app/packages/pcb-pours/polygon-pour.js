@@ -11074,7 +11074,7 @@ globalThis.WafflePolygonPour=(()=>{
       const project=host.project?.();
       if(project===owner)return;
       owner=project;
-      forgetTilePreview();
+      dropTileWorker();
       textDigests.clear();textDigestChars=0;
       stateMemo=new WeakMap();pageSigning=null;live.cache=live.asked=live.inputs=null;live.unplanned=false;
       cancelDragSpec("replace",false);
@@ -11475,7 +11475,7 @@ globalThis.WafflePolygonPour=(()=>{
     }
     return {msg:{id:m.id,stats,out},transfer:tr};
   }
-  const tiles={hold:false,settle:null,engine:null,worker:null,state:null,busy:false,again:false,full:false,only:null,
+  const tiles={hold:false,settle:null,engine:null,worker:null,project:null,state:null,busy:false,again:false,full:false,only:null,
     patches:new Map(),version:0,list:null,listKey:null,clipped:new WeakMap(),last:null,dragLoop:0,pref:null,syncRev:null};
   function tileEngineLocal(){if(!tiles.engine)tiles.engine=PourTiles(CORE,offsetRing);return tiles.engine;}
   function tileWorkerSource(){
@@ -11486,7 +11486,7 @@ globalThis.WafflePolygonPour=(()=>{
   }
   // (Here, not where the first request is made: they are kept, and would hold its board.)
   const retryRefill=()=>{live.cache=null;schedule(true);};
-  const TILE_SERVICE={source:tileWorkerSource,of:()=>(tiles.state||tiles.building)?.project,doc:()=>tiles.state?.doc,needed:()=>!!(tiles.state||tiles.building),lost(){tiles.state=null;},
+  const TILE_SERVICE={source:tileWorkerSource,of:()=>(tiles.state||tiles.building)?.project||tiles.project,doc:()=>tiles.state?.doc,needed:()=>!!(tiles.state||tiles.building),lost(){tiles.state=null;tiles.project=null;},
     retried(){const H=live.host;if(canMirrorBoard(H?.doc?.(),H?.project?.()))warmMirrorTiles(H);else tileSchedule();}};
   const liveClient=()=>globalThis.WaffleLivePourClient||globalThis.WaffleLazy.need("WaffleLivePourClient");
   // Send one message to the tile engine: its worker, or this thread in a host that has none (Node). Resolves with
@@ -11501,6 +11501,7 @@ globalThis.WafflePolygonPour=(()=>{
         return tileMessage(tileEngineLocal(),m).msg;
       tiles.worker||=C.tiles(TILE_SERVICE);
     }
+    tiles.project=(tiles.state||tiles.building)?.project||live.host?.project?.()||tiles.project;
     try{return await tiles.worker.run(m,transfer,progress);}
     catch(e){
       if(e?.unavailable&&!workersRun())return tileMessage(tileEngineLocal(),m).msg;
@@ -12039,7 +12040,7 @@ globalThis.WafflePolygonPour=(()=>{
   function dropTileWorker(){
     forgetTilePreview();
     // (A build an edit had set aside may still wait for a reply, and holds its board until told that none comes.)
-    tiles.worker?.close();tiles.bare=false;
+    tiles.worker?.close();tiles.project=null;tiles.bare=false;
   }
   // Unkeyed or pour items cannot update an active tile session in place.
   function isKeyedTileItem(st,doc,id){

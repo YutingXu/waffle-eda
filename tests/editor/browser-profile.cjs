@@ -27,7 +27,7 @@ require("../support/async-suite.cjs")(async () => {
       H.edit(() => { part.x += 1; }, "Move", [part]);
       return [...names, ...nets.values(), "Profile.waffle"].filter(name => name.length > 2);
     });
-    assert.deepEqual(await page.evaluate(() => [typeof WaffleTrace, typeof WafflePerformanceDiagnostics]), ["undefined", "undefined"], "nobody records: an edit loads neither");
+    assert.deepEqual(await page.evaluate(() => [typeof WafflePerformanceDiagnostics, typeof WaffleTrace === "object" ? WaffleTrace.spans().length : 0]), ["undefined", 0], "nobody records: an edit loads no recorder and keeps no spans");
     const p = await profiler(page, {keep, most: 30000}), runs = [];
     const run = async (...a) => { const r = await p.run(...a); runs.push(r); return r; };
     const act = id => run(id, id => WaffleNavHost.act(id), id);

@@ -31,7 +31,9 @@ function install({limits = {}, prepare, only: meant = () => true} = {}) {
       super.postMessage(message, transfer);
     }
     die() {
+      if (!this.alive || this.lost) return;
       this.lost = true;
+      this.thread.removeAllListeners("exit");
       this.thread.terminate();
       setTimeout(() => { if (this.alive) { this.alive = false; this.onerror?.({message: "Out of memory", preventDefault() {}}); } }, 0);
     }

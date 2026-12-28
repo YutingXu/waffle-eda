@@ -399,13 +399,13 @@ globalThis.WaffleDRCView = (() => {
   }
   function clearAllMarkers(resetProject, reason = resetProject ? "replace" : "clear") {
     cancelPrecommit(reason);
-    if (resetProject) { for (const s of sessions.values()) if (s.worker && !s.worker.running()) s.worker.close(); sessions.clear(); fixesLoad?.clear(); adapters.clear(); cleared = new WeakMap(); }
-    else {
+    if (!resetProject) {
       cancelChecks();
       if (reason === "clear") for (const d of host?.project?.().documents || []) if (d.kind === "pcb") cleared.set(d, stamp(d));
     }
     restoreDrag();
     for (const request of [...asked, manual]) if (request && (resetProject || request.id === "drc")) end(request);
+    if (resetProject) { for (const s of sessions.values()) if (s.worker && !s.worker.running()) s.worker.close(); sessions.clear(); fixesLoad?.clear(); adapters.clear(); cleared = new WeakMap(); }
     clearPublished(null);
     checks = new WeakMap(); shown.clear(); waivedShown.clear(); markerPublications.clear(); last = focused = hover = null;
   }

@@ -190,6 +190,12 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(await said(worker.run("a")), "The folder cannot be read.");
     assert.equal(alive(), 0); assert.equal(await said(worker.run("b")), "b!"); worker.close();
   }
+  { // A worker lost while an async restore resolves is replaced instead of running on null.
+    let dropFirst = true;
+    const {worker, ios} = make({restarts: 2, async restore(io) { await tick(); if (dropFirst) { dropFirst = false; io.lost(lostError()); } }});
+    assert.equal(await said(worker.run("a")), "a!");
+    assert.equal(ios.length, 2); worker.close();
+  }
   { // Dropped or closed at any moment: asked, waiting for a worker that is starting, or for one that was lost.
     const {worker, ios, faults, log, alive} = make({later: true}), gone = Error("not wanted");
     const a = worker.run("a"); a.drop(gone);

@@ -388,6 +388,10 @@ globalThis.WaffleJobHost = (() => {
         if (io !== fresh) stand(fresh);
         const given = restore(io, started - 1), holds = given?.then ? await given : given;
         if (renewing !== mine) return;
+        if (io !== fresh) {
+          if (next?.do === "fail") for (const request of requests) if (!request.asked) fail(request, refused(request));
+          renewing = null; send(); return;
+        }
         stands = holds || (() => null);
         for (const request of requests) { const error = stands(...request.args); if (error) fail(request, error); }
       } catch (error) {

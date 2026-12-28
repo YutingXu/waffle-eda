@@ -104,7 +104,7 @@ globalThis.WaffleWorkerPool = (() => {
     const left = () => { const n = waiting.get(name) - 1; if (n) waiting.set(name, n); else waiting.delete(name); return n; };
     const made = () => {
       try { return globalThis[name] == null ? undefined : blobWorker(before() + globalThis[name]); }
-      finally { if (!left()) globalThis.WaffleLazy.release(name); }
+      finally { if (!left() && globalThis.WaffleLazy) globalThis.WaffleLazy.release(name); }
     };
     return globalThis[name] == null ? globalThis.WaffleLazy.need(name).then(made, error => { left(); throw error; }) : made();
   }

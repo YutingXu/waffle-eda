@@ -87,7 +87,7 @@ globalThis.WaffleFaults = (() => {
     s.given.clear();
     begin(s);
     tell();
-    s.retried?.();
+    try { s.retried?.(); } catch (error) { report(error); }
   }
   function close(key) { if (services.delete(key)) tell(); }
   function refused(key, id) {

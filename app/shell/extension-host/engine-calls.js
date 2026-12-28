@@ -48,7 +48,10 @@ globalThis.WaffleEngineCalls = (() => {
       try {
         signal.throwIfAborted();
         if (asked.steps) return await onPage(asked, input, signal);
-        copy ||= WaffleDesignSession.open(CHANGED, {worker: {...WaffleDesignCopy.worker, silenceMs: SILENCE}, follow: true});
+        copy ||= WaffleDesignSession.open(CHANGED, {worker: {...WaffleDesignCopy.worker, silenceMs: SILENCE}, follow: true,
+          holding: {id: "engine-calls", owner: "extensions",
+            of: () => WaffleNavHost.project(),
+            bytes: () => 40e6 + 4e3 * (WaffleNavHost.project()?.documents?.reduce((n, d) => n + (d.items?.length || 0), 0) || 0)}});
         await copy.ready(signal);
         signal.throwIfAborted();
         return await use(copy.run("api." + method, {...input, files: WaffleLazy.loadedFiles()}));

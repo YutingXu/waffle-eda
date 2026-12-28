@@ -231,7 +231,10 @@ globalThis.WaffleChecksCross = (() => {
               try {
                 const W = G.WaffleDesignWorker || (yield G.WaffleLazy?.need?.("WaffleDesignWorker"));
                 if (W && current()) result = yield W.run(h, "eco-compare", {boardId:b.id}, {signal:controller.signal, isCurrent:current, inDrag:true});
-              } catch (e) { if (e?.name === "AbortError") return WaffleFollow.again(); }
+              } catch (e) {
+                if (e?.name === "AbortError") return WaffleFollow.again();
+                if (e?.code === "service-failed") throw e;
+              }
             }
             if (!current()) return WaffleFollow.again();
             if (!result) try {
