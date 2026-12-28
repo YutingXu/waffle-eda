@@ -262,6 +262,30 @@ function baseProject(name, kinds, planeNets) {
   const d = WaffleDiff.compare(project, after);
   assert.ok(d.changes.some(c => c.kind === "net.opened" && c.target?.net === "SIG"),
     "shelving an inner-layer pour reports net.opened even when all pads lie far outside the pour bounds");
+  // Also verify diff-worker.js in a fresh VM loads polygon-pour + connectivity and emits net.opened (Node-only).
+  if (typeof process !== "undefined" && process.versions?.node) {
+    const fs = require("node:fs"), vm = require("node:vm");
+    const workerPath = appFile("diff-worker.js"), workerDir = path.dirname(workerPath);
+    const messages = [];
+    const ctx = {
+      console, Math, Date, Map, Set, WeakMap, WeakSet, Array, Object, Number, String, Boolean, RegExp, Error, TypeError, RangeError, JSON, Promise, Uint8Array, Uint16Array, Uint32Array, Int8Array, Int16Array, Int32Array, Float32Array, Float64Array, ArrayBuffer, DataView, Symbol, BigInt, Intl,
+      atob: globalThis.atob, btoa: globalThis.btoa, performance: globalThis.performance, structuredClone: globalThis.structuredClone, TextEncoder: globalThis.TextEncoder, TextDecoder: globalThis.TextDecoder,
+      postMessage: m => messages.push(m),
+      importScripts: (...urls) => {
+        for (const u of urls) {
+          const file = path.resolve(workerDir, u);
+          vm.runInContext(fs.readFileSync(file, "utf8"), ctx, {filename: file});
+        }
+      },
+    };
+    ctx.self = ctx; ctx.globalThis = ctx;
+    vm.createContext(ctx);
+    vm.runInContext(fs.readFileSync(workerPath, "utf8"), ctx, {filename: workerPath});
+    ctx.onmessage({data: {before: project, after, opts: {validate: false}}});
+    const res = messages.find(m => m.result)?.result;
+    assert.ok(res?.changes?.some(c => c.kind === "net.opened" && c.target?.net === "SIG"),
+      "diff-worker.js lazily loads pour + connectivity modules and emits net.opened");
+  }
 }
 {
   // Unpoured polygon on 3V3 alongside an unrelated stale GND pour is not marked stale

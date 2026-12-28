@@ -316,7 +316,7 @@ globalThis.WaffleDFM = (() => {
     const needItems = CHECKS.some(c => c.id !== "slot" && c.id !== "thermal" && want.has(c.id));
     const thermal = want.has("thermal") && WaffleCopper.regions(doc).some(r => r.polygon != null);
     const drawing = doc.pcbDrawing;
-    const hasCopperDrawing = !!(drawing && (WaffleCopper.regions(doc).length || drawing.sourceFill || Object.keys(drawing.pourSignatures || {}).length || WaffleCopper.unverified(drawing)?.length));
+    const hasCopperDrawing = !!(drawing && (WaffleCopper.regions(doc).length || drawing.sourceFill || WaffleCopper.evaluated(doc).size));
     if ((needItems || thermal || (hasCopperDrawing && (want.has("sliver") || want.has("thermal") || want.has("panel")))) && !(defs instanceof Map)) defs = new Map((o.project?.library || []).map(d => [d.id, d]));
     if (needItems) {
       const live = new Set(), footprints = new Map(), kinds = Object.keys(F);
