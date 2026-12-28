@@ -18,19 +18,205 @@ globalThis.WaffleAssemblyJobs = (() => {
   const fail = (message, code) => { throw Object.assign(Error(message), code && {code}); };
 
   // ------------------------------------------------------------------ in the worker
-  const LATER = "This part of the Assembly tab is not built yet.";
-  let load = null, children = new Map();
+  let load = null, children = new Map(), enclosureDocs = new Map();
   const S = () => G.WaffleAssembly, brief = v => v && {id: v.id, name: v.name};
   // Loaded by the worker for the works that need them (needs), and never on the page.
   const fit = () => G.WaffleAssemblyFit ?? fail("The assembly's worker has no placement module."), builds = () => G.WaffleAssemblyBuild ?? fail("The assembly's worker has no release module."), release = () => G.WaffleAssemblyRelease ?? fail("The assembly's worker has no release module.");
   const childOf = key => { const child = children.get(key); return child?.owner ? child : fail(child?.text || "This board has not been read."); };
   const tree = () => G.WaffleAssemblyTree, design = ({key, revision}) => S().designAt(children, childOf(key), revision);
-  // A child as one read of its folder gave it -> {owner, saved?, compared?, provenance?, notes?} (assembly-tree.js). One that is decoded already stays as it is.
-  const decode = read => read.owner ? read : fail(LATER);
+  const asBytes = value => {
+    if (value instanceof Uint8Array) return value;
+    if (ArrayBuffer.isView(value)) return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+    if (value instanceof ArrayBuffer) return new Uint8Array(value);
+    if (typeof value === "string") return G.WaffleBase64.decode(value);
+    return fail("Expected binary bytes.");
+  };
+  function decodeImports(items, notes) {
+    const I = G.WaffleImportSidecars;
+    if (!items?.length || !I) return undefined;
+    const bindings = [], unreadable = [];
+    for (const item of items) {
+      if (!item.bytes) { notes.push("The import record " + item.path + " could not be read."); continue; }
+      const raw = asBytes(item.bytes);
+      try { bindings.push(I.parse(raw, {kind: "importIndex", id: item.id, path: item.path})); }
+      catch (error) { /* silent: probe. Recorded as unreadable note below. */
+        const lost = I.unreadable(raw, item, error);
+        unreadable.push(lost);
+        notes.push(I.unreadableNote(lost).text);
+      }
+    }
+    const groups = [...bindings.map(I.restore).map(I.exportProvenance), ...unreadable.map(I.unreadableGroup)];
+    notes.push(...I.exportNotes(groups, null));
+    return I.manufacturingProvenance(groups);
+  }
+  // A child as one read of its folder gave it -> {owner, saved?, compared?, uncompared?, provenance?, notes?} (assembly-tree.js).
+  // One that is decoded already (owner present) stays as it is.
+  function decode(read) {
+    if (read.owner) return read;
+    if (!read.manifestBytes) fail("Missing child manifest bytes.");
+    const M = G.WaffleFormat2Model, Store = G.WaffleRevisionStore;
+    const manifestBytes = asBytes(read.manifestBytes), manifestPath = read.manifestPath || "project.waffle";
+    const root = M.parse(manifestBytes, {kind: "project"}), mf = M.manifest(root);
+    const revisionStore = {}, failedPacks = new Map();
+    for (const pack of read.packs || []) {
+      const ref = mf.revisionPacks.find(p => p.sha256 === pack.sha256);
+      if (!ref) continue;
+      try {
+        if (!pack.bytes) throw Error(pack.reason || "missing");
+        Object.assign(revisionStore, M.revisionPackChunks(asBytes(pack.bytes), ref));
+      } catch { /* silent: probe. checkSnapshots marks affected revisions unavailable. */
+        failedPacks.set(pack.sha256, typeof pack.reason === "string" ? pack.reason : pack.bytes ? "damaged" : "missing");
+      }
+    }
+    let savedProject = null, uncompared = read.uncompared || null;
+    if (read.files) {
+      const map = new Map([[manifestPath, manifestBytes]]);
+      for (const file of read.files) if (file?.bytes) map.set(file.path, asBytes(file.bytes));
+      try {
+        savedProject = M.projectOfFiles(map, manifestPath);
+        if (mf.releases?.length) savedProject.releaseDescriptors = M.releaseDescriptors(mf.releases);
+      } catch (error) {
+        if (read.working) throw error;
+        uncompared = "Its saved design cannot be read. " + error.message;
+      }
+    }
+    const owner = read.working ? savedProject : {...mf.project};
+    if (!read.working && mf.releases?.length) owner.releaseDescriptors = M.releaseDescriptors(mf.releases);
+    owner.revisionStore = revisionStore;
+    const missingAssets = read.missingAssets?.length ? new Set(read.missingAssets) : undefined;
+    Store.checkSnapshots(owner, owner.revisionStore, {packsOf: mf.revisionPacksOf, failed: failedPacks, missingAssets});
+    const notes = [...(read.notes || [])];
+    const provenance = decodeImports(read.imports, notes);
+    if (savedProject && G.WaffleLayers?.unknownNotes) notes.push(...G.WaffleLayers.unknownNotes(savedProject));
+    return {
+      owner,
+      ...(read.path !== undefined && {path: read.path}),
+      ...(read.working && {working: true}),
+      ...(read.compared && {compared: true, ...(uncompared ? {uncompared} : savedProject ? {saved: savedProject} : {})}),
+      ...(provenance && {provenance}),
+      ...(notes.length && {notes})
+    };
+  }
+  /** What STEP models and enclosures the children only refer to, for clearance/3D (use: "shape") or release (use: "release").
+   *  Returns {models: [{key, child, sha256, byteLength, shape?, text?}], enclosures: [{key, child, pcb, digest}], docs: Map}.
+   *  Shared owner called by both mcp/assembly.js and the worker work assembly.wanted. */
+  function wantedModels(product, kids, {use = "shape", release: forRelease = use === "release", variant, build, ...options} = {}) {
+    const PM = G.WafflePartModels ?? fail("The assembly's worker has no part-models module.");
+    const MCAD = G.WaffleMCAD, D = forRelease ? release() : null;
+    const files = new Map(), enclosures = new Map(), docs = new Map();
+    const {product: p, children: active} = forRelease ? D.taken(product, kids) : {product, children: kids};
+    const own = key => kids.has(key) ? key : [...kids].find(([, child]) => child === active.get(key))?.[0] ?? key;
+    const ask = (key, {sha256, byteLength}, kind) => {
+      const id = key + " " + sha256 + "/" + byteLength;
+      files.set(id, {...(files.get(id) || {key, child: key, sha256, byteLength}), [kind]: true});
+    };
+    const variants = forRelease
+      ? [...new Set([...D.builds(p, build).map(b => b.id), null])]
+      : variant !== undefined ? [variant] : [null, ...G.Waffle.variants.list(p).map(v => v.id)];
+    for (const v of variants) {
+      const {selected, flat: {model}} = S().select(p, active, {variant: v});
+      for (const {path, project, board} of selected) {
+        const inst = model.instances.get(path[0]);
+        if (!inst) continue;
+        const {source, pose} = inst, key = own(model.sources.get(source).key);
+        const doc = project.documents.find(d => d.id === board), enc = MCAD?.peek(doc)?.enclosure;
+        if (pose) for (const ref of PM.wanted(project, [doc])) if (ref.sha256) ask(key, ref, "shape");
+        if ((pose || forRelease) && enc?.digest && typeof enc.text !== "string") {
+          const row = {key, child: key, pcb: board, digest: enc.digest}, at = [key, board, enc.digest].join(" ");
+          enclosures.set(at, row);
+          let set = docs.get(at);
+          if (!set) docs.set(at, set = new Set());
+          set.add(doc);
+        }
+      }
+    }
+    if (forRelease) for (const {child, sha256, byteLength, shape, text} of D.models(product, kids, {build, ...options})) {
+      if (shape) ask(child, {sha256, byteLength}, "shape");
+      if (text) ask(child, {sha256, byteLength}, "text");
+    }
+    return {models: [...files.values()], enclosures: [...enclosures.values()], docs};
+  }
+  function probeEnclosureImports(probeImports) {
+    const I = G.WaffleImportSidecars, MCAD = G.WaffleMCAD;
+    if (!I || !MCAD) return [];
+    const out = [];
+    for (const {ref, bytes, digests} of probeImports) {
+      let entry;
+      try { entry = I.restore(I.parse(asBytes(bytes), ref)); }
+      catch { continue; } // silent: probe. The clearance names an enclosure that was not read.
+      const {provenance: from, index: {inputs}} = entry;
+      for (const digest of digests || []) {
+        const file = MCAD.enclosureFile(from, digest), input = file && inputs[from.files.indexOf(file)];
+        if (input) out.push({digest, kind: "source", path: I.logical(input.sha256), sha256: input.sha256, byteLength: input.byteLength, bindingPath: ref.path, inputId: input.id});
+      }
+    }
+    return out;
+  }
+  function applyFiles({files, enclosures, probeImports}) {
+    if (probeImports) return {sources: probeEnclosureImports(probeImports)};
+    const PM = G.WafflePartModels ?? fail("The assembly's worker has no part-models module.");
+    const SI = G.WaffleSTEPImport, F2M = G.WaffleFormat2Models, SF = G.WaffleSourceFile;
+    let learned = 0, kept = 0, attached = 0;
+    const failed = [];
+    for (const item of files || []) {
+      const {sha256, byteLength, shape, text, stored} = item, key = sha256 + "/" + byteLength;
+      if (!item.bytes) { failed.push(key); continue; }
+      let raw;
+      try {
+        const buf = asBytes(item.bytes);
+        if (stored) {
+          if (!F2M) fail("The assembly's worker has no model decoder.");
+          raw = F2M.decode(buf, {sha256, byteLength});
+        } else {
+          if (buf.length !== byteLength || SF.sha256(buf) !== sha256) fail("Model digest mismatch.");
+          raw = buf;
+        }
+      } catch { /* silent: probe. Unreadable or damaged model stays unread so clearance/release reports it. */
+        failed.push(key);
+        continue;
+      }
+      if (shape && SI) {
+        const decoded = new TextDecoder("utf-8", {fatal: false, ignoreBOM: true}).decode(raw).replace(/\0/g, " ");
+        PM.learn([{key, text: decoded}], SI);
+        learned++;
+      }
+      if (text) {
+        PM.keep([{key, bytes: raw}]);
+        kept++;
+      }
+    }
+    const MS = G.WaffleMCADStep, MCAD = G.WaffleMCAD;
+    for (const item of enclosures || []) {
+      if (!item.bytes || !MS || !MCAD) continue;
+      const raw = asBytes(item.bytes);
+      if (item.byteLength !== undefined && raw.length !== item.byteLength) continue;
+      if (item.sha256 && SF.sha256(raw) !== item.sha256) continue;
+      const step = new TextDecoder("utf-8", {fatal: false, ignoreBOM: true}).decode(raw);
+      if (MS.digest(step) !== item.digest) continue;
+      const docs = enclosureDocs.get([item.key ?? item.child, item.pcb, item.digest].join(" ")) ?? [];
+      for (const doc of docs) try {
+        MS.attach(doc, MS.enclosure(step, MCAD.peek(doc).enclosure));
+        attached++;
+      } catch { /* silent: probe. Unreadable enclosure stays unread so clearance reports it. */ }
+    }
+    return {learned, kept, attached, failed};
+  }
 
   const WORKS = {
     // ---- the children
-    "assembly.begin": input => { children = new Map(); load = input.load; return {}; },
+    "assembly.begin": input => {
+      if (Array.isArray(input.keep) && load !== null) {
+        const keep = new Set(input.keep), next = tree().beside(children, []);
+        for (const k of [...next.keys()]) if (!keep.has(k)) next.delete(k);
+        children = next;
+      } else {
+        children = new Map();
+        enclosureDocs = new Map();
+        G.WafflePartModels?.clear?.();
+      }
+      load = input.load;
+      return {};
+    },
     // {product, compare} -> {needs: [{key, project: {id, name, path}, revision, above, also?}]}: what must still be read of the tree. Read, and ask again until it is empty.
     // compare: also what assembly.ladder compares, the saved design and the newest released revision of each child, which then has compared: true
     "assembly.needs": ({product, compare}) => ({needs: tree().needs(product, children, {work: compare})}),
@@ -68,10 +254,14 @@ globalThis.WaffleAssemblyJobs = (() => {
     // which that is something else. Review Update shows it.
     "assembly.try": ({product, edits}) => S().attempt(product, children, next => { for (const e of edits) S().edit(next, e, children); }),
     // ---- the STEP files a child only refers to
-    // {product, use: "shape" | "release", options} -> [{child, sha256, byteLength, shape, text}] and enclosures, as assembly_models of mcp/assembly.js
-    "assembly.wanted": () => fail(LATER),
-    // {files: [{sha256, byteLength, bytes, shape, text}]}: what of them could be read (WafflePartModels.learn, keep)
-    "assembly.files": () => fail(LATER),
+    // {product, use: "shape" | "release", variant?, options?} -> {models: [{key, child, sha256, byteLength, shape?, text?}], enclosures: [{key, child, pcb, digest}]}
+    "assembly.wanted": ({product, use = "shape", variant, options = {}}) => {
+      const {models, enclosures, docs} = wantedModels(product, children, {use, ...(variant !== undefined && {variant}), ...options});
+      enclosureDocs = docs;
+      return {models, enclosures};
+    },
+    // {files?: [{sha256, byteLength, bytes, stored?, shape?, text?}], enclosures?: [{key, pcb, digest, bytes, sha256?, byteLength?}], probeImports?: [...]}
+    "assembly.files": input => applyFiles(input),
     // ---- where the boards stand
     "assembly.poses": ({product, variant}) => fit().poses(product, children, {variant}),
     "assembly.seat": ({product, variant, mate, instance, height}) => fit().seat(product, children, mate, {instance, height, variant}),
@@ -91,8 +281,9 @@ globalThis.WaffleAssemblyJobs = (() => {
   };
   function hold(keys, child) { children = tree().beside(children, keys.map(key => [key, child])); }
   // The module lists (translator-worker-modules.js) a work needs beside this file's own.
-  const FIT = ["assembly.poses", "assembly.seat", "assembly.clearance", "assembly.meshes"], BUILD = ["assembly.quantities", "assembly.plan", "assembly.tables", "assembly.gate", "assembly.release", "assembly.compare", "assembly.again"];
-  const needs = work => FIT.includes(work) ? ["assembly-fit"] : BUILD.includes(work) ? ["assembly-release"] : [];
+  const FIT = ["assembly.poses", "assembly.seat", "assembly.clearance", "assembly.meshes", "assembly.files"], BUILD = ["assembly.quantities", "assembly.plan", "assembly.tables", "assembly.gate", "assembly.release", "assembly.compare", "assembly.again"];
+  const needs = (work, input) => work === "assembly.wanted" ? [input?.use === "release" ? "assembly-release" : "assembly-fit"]
+    : FIT.includes(work) ? ["assembly-fit"] : BUILD.includes(work) ? ["assembly-release"] : [];
   function take({language, messages}) {
     if (language !== "en") { G.WaffleI18n.add(language, messages || {}); G.WaffleI18n.setLocale(language); }
   }
@@ -109,7 +300,7 @@ globalThis.WaffleAssemblyJobs = (() => {
   // ------------------------------------------------------------------ on the page
   const worker = Object.freeze({file: "packages/translator-worker/import-worker.js",
     source: () => (G.WaffleEngine?.workerSource?.() || "") + "\n" + G.WaffleImportWorkerSource});
-  const names = {"assembly.child": "reading of the boards", "assembly.release": "release", "assembly.clearance": "clearance check"};
+  const names = {"assembly.child": "reading of the boards", "assembly.release": "release", "assembly.clearance": "clearance check", "assembly.files": "reading of the 3D models"};
   for (const id of Object.keys(WORKS)) {
     J.work({id, owner: "assembly", compute: (input, tell) => compute(id, input, tell)});
     J.kind({id, owner: "assembly", name: names[id] || "assembly report", record: "manufacturing", worker, run: function* (input) { return yield {work: id, input}; }});
@@ -129,6 +320,6 @@ globalThis.WaffleAssemblyJobs = (() => {
       ...(project.releases?.length && {releases: project.releases.map(r => ({name: r?.name, date: r?.date}))}), ...(project.revision && {revision: project.revision}), ...(project.revisions?.length && {revisions: project.revisions.map(({id, letter, root, status}) => ({id, letter, root, status}))}), ...Object.fromEntries(Object.entries(project).filter(([key]) => ROW.test(key))),
       documents: project.documents.map(({id, name, kind, items}) => ({id, name, kind, items: (items || []).filter(i => i.kind === "part").map(({id, kind}) => ({id, kind}))}))};
   };
-  return Object.freeze({given, take, needs, compute});
+  return Object.freeze({given, take, needs, compute, wantedModels});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAssemblyJobs;

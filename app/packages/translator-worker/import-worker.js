@@ -94,7 +94,7 @@
   // read, so none of them is the journal's.
   function takeAssembly(part) { modules(["assembly-jobs"]); settings = part.settings; apply(); WaffleAssemblyJobs.take(part); }
   function assemblyWork(work, job, progress) {
-    modules(WaffleAssemblyJobs.needs(work));
+    modules(WaffleAssemblyJobs.needs(work, job));
     return WaffleAssemblyJobs.compute(work, job, progress);
   }
   function translate(data, progress) {
