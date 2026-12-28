@@ -83,14 +83,22 @@ globalThis.WaffleResolvedLand = (() => {
     const region = globalThis.WaffleBoardShape?.regionOf?.(shape);
     return region && [region.contour, ...region.cutouts].some(c => c.some(g => g.kind === "arc")) ? region : null;
   }
+  // The areas a filled shape paints, as board-shape contours, where its points alone do not give them: a region with arcs
+  // or cutouts. null for any other shape. A preview that draws before WaffleGeometryCurves is loaded gets the cutouts as
+  // they are stored.
+  function regionAreas(shape) {
+    const region = shape.regionShape && globalThis.WaffleBoardShape?.regionOf?.(shape);
+    if (!region || !region.cutouts?.length && !region.contour.some(g => g.kind === "arc")) return null;
+    return globalThis.WaffleGeometryCurves?.regionAreas(region) ?? [{outer: region.contour, holes: region.cutouts || []}];
+  }
   // Closed regions without a pen use a hairline unless filled. Overlay and
   // package artwork retain their default pen, with explicit zero-width fills/curves unstroked.
-  function shapeStrokeWidth(shape, exact) {
+  function shapeStrokeWidth(shape) {
     if (shape.width) return shape.width;
     if (shape.cutout) return 0;
     const region = (shape.closed || shape.fill) && shape.style !== "package" && shape.style !== "silk" && !/silk|overlay/i.test(shape.layer || "");
     if (region) return shape.fill ? null : 0;
-    if (shape.width === 0 && (shape.fill || (exact ?? curvedRegion(shape)))) return null;
+    if (shape.width === 0 && (shape.fill || curvedRegion(shape))) return null;
     return .11;
   }
   function boardStrokeWidth(item) {
@@ -303,7 +311,7 @@ globalThis.WaffleResolvedLand = (() => {
     setViaLandProvider, setFlatten,
     hasPadRows, padPlanes, padPolygon, padCenter, footprintPlacement, padTurn, padDrillCore, padHole, padNet, padPlated,
     readDefinition, sourceLabelRows, sourceLabels,
-    traceOpenings, curvedRegion, shapeStrokeWidth, boardStrokeWidth
+    traceOpenings, curvedRegion, regionAreas, shapeStrokeWidth, boardStrokeWidth
   });
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleResolvedLand;

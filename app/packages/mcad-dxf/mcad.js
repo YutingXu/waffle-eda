@@ -403,7 +403,7 @@ globalThis.WaffleMCAD = (() => {
     return out;
   }
   // An outline less its cutouts: one that meets the edge is a notch in the outline (as STEP writes it).
-  const materialOf = (outline, cutouts) => { const [a] = G.WaffleGeometryMaterial.profile(outline, cutouts); return {outline: a.outer.map(s => s.a), cutouts: a.holes.map(h => h.map(s => s.a))}; };
+  const materialOf = (outline, cutouts) => { const [a] = G.WaffleGeometryCurves.profile(outline, cutouts); return {outline: a.outer.map(s => s.a), cutouts: a.holes.map(h => h.map(s => s.a))}; };
   const boardMaterial = snap => snap.material ||= materialOf(snap.board.outline, snap.board.cutouts);
   const centroid = P => { let x = 0, y = 0; for (const p of P) { x += p[0]; y += p[1]; } return [x / P.length, y / P.length]; };
 

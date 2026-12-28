@@ -308,7 +308,7 @@ globalThis.WaffleLazy = (() => {
     WaffleComponentFamilies: {scripts: ["packages/library/component-families.js"]},
     // Library panel, footprint wizard (+ package families) and editors (the panel opens them).
     WaffleLibraryPairing: {scripts: ["packages/library/library-pairing.js"]},
-    WaffleLibrary: {scripts: ["packages/library/library-store.js", "packages/library/library-ui.js", "packages/library/library-panel.js", "packages/library/library-panel-ui.js", "packages/library/library-diff.js", "packages/library/library-families-ui.js", "packages/library/footprint-wizard.js", "packages/library/footprint-wizard-ui.js", "packages/library/footprint-packages.js", "packages/library/footprint-editor.js", "packages/library/symbol-editor.js"], css: ["shell/ui/spreadsheet.css", "packages/library/library-panel.css", "packages/library/footprint-wizard.css", "packages/library/footprint-editor.css"], deps: ["WaffleComponentFamilies", "WaffleLibraryPairing", "WaffleCamera", "WaffleDocViews", "WaffleSpatialMotion", "WafflePCBText", "WaffleSHA256", "WafflePCBEdit", "WaffleUIKit", "WaffleI18nCore", "WaffleLayer"]},
+    WaffleLibrary: {scripts: ["packages/library/library-store.js", "packages/library/library-ui.js", "packages/library/library-panel.js", "packages/library/library-panel-ui.js", "packages/library/library-diff.js", "packages/library/library-families-ui.js", "packages/library/footprint-wizard.js", "packages/library/footprint-wizard-ui.js", "packages/library/footprint-packages.js", "packages/library/footprint-editor.js", "packages/library/symbol-editor.js"], css: ["shell/ui/spreadsheet.css", "packages/library/library-panel.css", "packages/library/footprint-wizard.css", "packages/library/footprint-editor.css"], deps: ["WaffleGeometryCurves", "WaffleComponentFamilies", "WaffleLibraryPairing", "WaffleCamera", "WaffleDocViews", "WaffleSpatialMotion", "WafflePCBText", "WaffleSHA256", "WafflePCBEdit", "WaffleUIKit", "WaffleI18nCore", "WaffleLayer"]},
     WaffleGroupLibraryUI: {scripts: ["packages/group-library/group-library.js", "packages/group-library/group-library-local.js", "packages/group-library/group-library-sync.js", "packages/group-library/group-library-ui.js"], deps: ["WaffleLibrary", "WaffleNetIntent"]},
     // "New component…" in the component library dialog (editor.js showLibrary).
     WaffleLibraryEditor: {scripts: ["packages/library/library-editor.js"], css: ["packages/library/library-editor.css"], deps: ["WafflePCBText"]},
@@ -563,7 +563,7 @@ globalThis.WaffleLazy = (() => {
   /* diff-ui */// Visual diff: diff-model.js reads WaffleDiff (diff.js); diff-view.js is the UI,
   // diff-props.js its property tables; diff-export.js the PDF/HTML report.
   register("WaffleDiffModel", {scripts: ["packages/history-diff-merge/diff-model.js"], deps: ["WaffleDiff"]});
-  register("WaffleDiffView", {scripts: ["packages/history-diff-merge/diff-props.js", "packages/history-diff-merge/diff-view.js"], css: ["packages/history-diff-merge/diff-props.css", "packages/history-diff-merge/diff-view.css"], deps: ["WaffleDiffModel", "WaffleCamera", "WafflePCBText", "WaffleLayer"]}, ["diff-compare", "diff-compare-with"]);
+  register("WaffleDiffView", {scripts: ["packages/history-diff-merge/diff-props.js", "packages/history-diff-merge/diff-view.js"], css: ["packages/history-diff-merge/diff-props.css", "packages/history-diff-merge/diff-view.css"], deps: ["WaffleGeometryCurves", "WaffleDiffModel", "WaffleCamera", "WafflePCBText", "WaffleLayer"]}, ["diff-compare", "diff-compare-with"]);
   register("WaffleDiffExport", {scripts: ["packages/history-diff-merge/diff-export.js"], deps: ["WaffleDiffView", "WafflePrintUI"]});
   register("WaffleGerberParser", {scripts: ["packages/fab-outputs/gerber-parse.js"]});
   register("WaffleGerberJobs", {scripts: ["packages/fab-outputs/gerber-jobs.js"], deps: ["WaffleGerberParser", "WaffleJobHost"]});
@@ -579,7 +579,7 @@ globalThis.WaffleLazy = (() => {
   // Clipboard history (clip-history.js): Window › Panels › Clipboard and the Mod+Alt+V picker. selection-clipboard.js
   // records successful copies on demand. The visual panels mount only when opened.
   register("WaffleClipboardMedia",{scripts:["packages/editor-tools/clipboard-media.js"]});
-  register("WaffleHistoryArtwork", {scripts:["packages/history-diff-merge/history-artwork.js"],css:["packages/history-diff-merge/history-artwork.css"],deps:["WafflePCBText"]});
+  register("WaffleHistoryArtwork", {scripts:["packages/history-diff-merge/history-artwork.js"],css:["packages/history-diff-merge/history-artwork.css"],deps:["WaffleGeometryCurves", "WafflePCBText"]});
   register("WaffleClipHistory", {scripts: ["packages/editor-tools/clip-history.js"], css: ["shell/ui/history-panels.css", "packages/editor-tools/clip-history.css"], deps:["WaffleHistoryArtwork"]}, ["clipboard-panel", "clipboard-picker"]);
   // The change journal and the undo steps kept from it. They come together: a journal that no undo store has in front
   // hears of no edit, so a reader must find both or neither.

@@ -2084,8 +2084,8 @@ globalThis.WaffleRules = (() => {
     const triangles=A.triangulateRing(pts,area,"complete");
     return triangles && A.mergeConvex(triangles,convex);
   }
-  // A filled outline as one feature: its convex pieces grown by radius, or for an exact region with
-  // cutouts its edges (the outer ones grown by edge) with the rings pieceGap tests containment in.
+  // A filled outline as one feature, in a list (empty where cutouts leave nothing): its convex pieces grown by radius, or
+  // for an exact region with cutouts its edges (the outer ones grown by edge) with the rings pieceGap tests containment in.
   // pts: the outline in board coordinates. null when the outline is not a simple polygon.
   function filled(base,i,pts,parent,radius,edge){
     if(i.regionShape&&!globalThis.WaffleBoardShape&&typeof require==="function")require("../../kernel/geometry/board-shape-core.js");
@@ -2095,13 +2095,13 @@ globalThis.WaffleRules = (() => {
         const points=S.flattenContour(loop,.001);
         return parent?points.map(p=>A.world(p,parent)):points;
       };
-      const outer=project(exact.contour),holes=exact.cutouts.map(project);
-      const pieces=[...edges(outer).map(core=>bare(core,edge)),
-        ...holes.flatMap(loop=>edges(loop).map(core=>bare(core,0)))];
-      return {...compound(base,pieces),regions:[{outer,holes}]};
+      const regions=WaffleGeometryCurves.regionAreas(exact).map(({outer,holes})=>({outer:project(outer),holes:holes.map(project)}));
+      const pieces=regions.flatMap(({outer,holes})=>[...edges(outer).map(core=>bare(core,edge)),
+        ...holes.flatMap(loop=>edges(loop).map(core=>bare(core,0)))]);
+      return pieces.length?[{...compound(base,pieces),regions}]:[];
     }
     const pieces=fillPieces(pts);
-    return pieces&&compound(base,pieces.map(piece=>bare(piece,radius)));
+    return pieces&&[compound(base,pieces.map(piece=>bare(piece,radius)))];
   }
   // Distance from segment p-q to a filled polygon (0 when they overlap).
   function polygonDistance(p,q,poly){
@@ -2385,7 +2385,7 @@ globalThis.WaffleRules = (() => {
         const side=layer==="Silk"?0:127,base={obj,id:owner,group:owner,free:!parent,layer,side,net:"",span:[side,side],label,...(parent&&{art:item,of:parent})};
         // A filled overlay graphic is ink over its whole area, as Altium's overlay regions are.
         const area=item.fill&&filled(base,item,points,parent,r,r);
-        if(area){geo.silk.push(area);return;}
+        if(area){geo.silk.push(...area);return;}
         for(let n=1;n<points.length;n++)geo.silk.push(feature(base,[points[n-1],points[n]],r));
         if((circle||item.closed||item.fill)&&points.length>2&&!A.same(points[0],points.at(-1)))geo.silk.push(feature(base,[points.at(-1),points[0]],r));
       });
@@ -2434,7 +2434,7 @@ globalThis.WaffleRules = (() => {
       if(!net)geo.unassigned++;
       const r=Math.max(0,(i.width||0)/2);
       const area=filled(base,i,pts,parent,r,i.strokeOutline?r:0);
-      if(area){geo.copper.push(area);return;}
+      if(area){geo.copper.push(...area);return;}
       // Not a simple polygon: check its outline and report it as unchecked fill.
       geo.excluded++;
       if(physical)return;

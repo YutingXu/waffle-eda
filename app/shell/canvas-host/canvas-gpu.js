@@ -852,15 +852,15 @@ void main(){
   const netOf = (S, n) => { if (!n) return 0; let v = S.nets.get(n); if (v == null) { v = S.nets.size; S.nets.set(n, v); S.netNames.push(n); } return v; };
   function* bufs(S) { for (const l of S.layers.values()) { for (const k of ITEMS) yield l[k]; for (const k of PARTS) yield l[k]; for (const k of TEXT) yield l[k]; for (const k of CAPTIONS) yield l[k]; for (const k of GUIDES) yield l[k]; } yield S.edge; yield S.air; }
 
-  // The ring a filled shape triangulates. An exact region's cutouts stay open, as in the 2D
-  // even-odd fill: each hole joins the ring by a slit to the first edge to its right.
-  function fillRing(s) {
-    const region = PCB.curvedRegion(s), B = G.WaffleBoardShape;
-    if (!region?.cutouts?.length || !B) return s.points;
+  // The rings a filled shape triangulates, one for each area it paints. A hole joins its ring by a slit to the first
+  // edge to its right.
+  const fillRings = s => s.regionShape?.cutouts?.length && PCB.regionAreas(s)?.map(areaRing) || [s.points];
+  function areaRing(region) {
+    const B = G.WaffleBoardShape;
     const area = r => { let a = 0; for (let k = 0; k < r.length; k++) { const p = r[k], q = r[(k + 1) % r.length]; a += p[0] * q[1] - q[0] * p[1]; } return a; };
-    const outer = B.flattenContour(region.contour);
+    const outer = B.flattenContour(region.outer);
     let ring = area(outer) >= 0 ? outer : outer.slice().reverse();
-    const holes = region.cutouts.map(c => B.flattenContour(c)).filter(h => h.length >= 3).map(h => {
+    const holes = region.holes.map(c => B.flattenContour(c)).filter(h => h.length >= 3).map(h => {
       const q = area(h) <= 0 ? h : h.slice().reverse();
       let m = 0;
       for (let k = 1; k < q.length; k++) if (q[k][0] > q[m][0] || q[k][0] === q[m][0] && q[k][1] < q[m][1]) m = k;
@@ -1076,8 +1076,10 @@ void main(){
             if (s.fill) put(l.pblob, [c[0], c[1], s.r, s.r, 0, 0, legacySilk ? 1 : 0, 0, 0, 0, 0, 0], net);
             if (w !== null) put(l.pblob, [c[0], c[1], s.r + w / 2, s.r + w / 2, 0, 4, s.r, 0, 0, 0, w === 0 && !legacySilk ? 1 : 0, 0], net);
           } else if (s.points?.length) {
-            if (s.fill) fill(l.ptri, fillRing(s), s.style === "package", 0, net, tf);
-            if (w !== null) segs(l.pseg, s.points, s.closed, w, .9, 0, net, tf);
+            for (const ring of s.fill ? fillRings(s) : [s.points]) {
+              if (s.fill) fill(l.ptri, ring, s.style === "package", 0, net, tf);
+              if (w !== null) segs(l.pseg, ring, s.closed, w, .9, 0, net, tf);
+            }
           }
         }
         const later = S.captions ? laterPads(group.pads) : null;
@@ -1143,20 +1145,22 @@ void main(){
         const curves = G.WaffleGeometryCurves;
         const sourceArc = track && !i.fill && i.arc && G.Waffle.pathArc(i);
         const edge = sourceArc && curves.arcEdge(sourceArc);
+        const rings = i.fill ? fillRings(i) : [], whole = !i.fill || rings[0] === i.points;
         let points = edge ? null : i.points;
         const stroke = (b, width, kind, n) => {
           const arc = edge && arcInstance(edge, width, kind);
           if (arc) put(b, arc, n);
+          else if (!whole) for (const ring of rings) segs(b, ring, true, width, 1, kind, n, id);
           else {
             points ??= curves.pathPoints(i, TRACK_CHORD_ERROR);
             segs(b, points, points === i.points && (i.kind === "polygon" || i.closed), width, 1, kind, n, id);
           }
         };
-        if (i.fill) fill(l.tri, fillRing(i), false, 0, net, id);
+        for (const ring of rings) fill(l.tri, ring, false, 0, net, id);
         if (w !== null) stroke(l.seg, w * (fault("trackWidth") && track ? .9 : 1), +track, net);
         for (const opening of PCB.traceOpenings(i, layer)) {
           const film = L(S, opening.layer);
-          if (opening.fill) fill(film.tri, fillRing(opening), false, 0, 0, id);
+          if (opening.fill) for (const ring of fillRings(opening)) fill(film.tri, ring, false, 0, 0, id);
           if (opening.width > 0) stroke(film.seg, opening.width, 0, 0);
         }
       }

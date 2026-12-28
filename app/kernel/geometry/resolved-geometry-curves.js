@@ -2,6 +2,8 @@
 // Physical curve projection in board XY. The resolved board view will use
 // this kernel once it is installed. Standalone profile and format code can
 // already share it without depending on editor, journal or document state.
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../model/spatial.js");
+if (!globalThis.WafflePolygonOverlay && typeof require === "function") require("../../shared/geometry-graphics/polygon-overlay.js");
 globalThis.WaffleGeometryCurves = (function createGeometryCurves() {
   const D = Math.PI / 180, MAX_POINTS = 20001, CHAIN_TOL = 0.01;
   const point = p => p?.length === 2 && Number.isFinite(p[0]) && Number.isFinite(p[1]);
@@ -136,9 +138,9 @@ globalThis.WaffleGeometryCurves = (function createGeometryCurves() {
     const exact = shape.fill && authored.length >= 3 && shape.regionShape && globalThis.WaffleBoardShape.regionOf(shape);
     if (exact) {
       const edges = loop => loop.map(edge => edge.kind === "arc" ? artworkArc(edge) : edge);
-      const outer = edges(exact.contour);
-      emit(region(outer, exact.cutouts.map(edges)), "region", true);
-      if (shape.strokeOutline && shape.width > 0) emit(stroke(outer), "outline", true);
+      const islands = regionAreas(exact).map(({outer, holes}) => ({outer: edges(outer), holes: holes.map(edges)}));
+      if (islands.length) emit({kind: "region", islands}, "region", true);
+      if (shape.strokeOutline && shape.width > 0) emit(stroke(edges(exact.contour)), "outline", true);
       return true;
     }
     const path = !shape.fill && globalThis.Waffle.pathArc(shape);
@@ -307,21 +309,82 @@ globalThis.WaffleGeometryCurves = (function createGeometryCurves() {
     if (pieces.length < 2) return pieces;
     // Adjacent round caps overlap. Unite their ink before returning rings
     // so an even-odd fill gets the same physical area.
-    if (!globalThis.WafflePolygonOverlay && typeof require === "function") require("../../shared/geometry-graphics/polygon-overlay.js");
     let count = 0;
     const rings = pieces.flatMap(({outer, holes}) => [outer, ...holes]).map(loop => {
       const points = project(loop, toleranceMm / 4, {closed: true});
       if ((count += points.length) > MAX_POINTS) throw new RangeError("Stroke point budget exceeded.");
       return points.slice(0, -1);
     });
-    const loopOf = points => points.map((a, i) => line(a, points[(i + 1) % points.length]));
     return WafflePolygonOverlay.boolean([rings], ([winding]) => winding !== 0, Math.max(1e6, 8 / toleranceMm), 4 / toleranceMm)
       .map(({outline, holes}) => ({outer: loopOf(outline), holes: holes.map(loopOf)}));
   }
 
+  // The corners of a contour: a ring of points, a board-shape contour or edges.
+  const TOL = .001, loopOf = points => points.map((a, i) => line(a, points[(i + 1) % points.length]));
+  const bounds = points => points.reduce(([x0, y0, x1, y1], [x, y]) =>
+    [Math.min(x0, x), Math.min(y0, y), Math.max(x1, x), Math.max(y1, y)], [Infinity, Infinity, -Infinity, -Infinity]);
+  const pointsOf = c => Array.isArray(c[0]) ? c : c.some(s => s.kind === "arc" && s.center) ? project(c, TOL, {closed: true}).slice(0, -1) : globalThis.WaffleBoardShape.flattenContour(c, TOL);
+  // Does an area, whose contours are given, need resolving because one crosses itself? Some imported outlines do, by
+  // micrometres where two edges meet. A crossing finer than 0.1 um that the caller can build all the same stays exact.
+  const crossing = new WeakMap();
+  function crossed(contours, builds, rings) {
+    let depth = 0;
+    for (let i = 0; i < contours.length; i++) {
+      const c = contours[i];
+      if (!crossing.has(c)) crossing.set(c, globalThis.WaffleGeometry.selfCrossing(rings ? rings[i] : pointsOf(c)));
+      depth = Math.max(depth, crossing.get(c));
+    }
+    return depth > 0 && (depth > 1e-4 || !!builds && !builds(contours));
+  }
+  const enters = (a, b) => globalThis.WaffleGeometry.inRingAt(a[0][0], a[0][1], b);
+  const meets = (a, b) => globalThis.WaffleGeometry.polylineDistance(a, b, 3 * TOL) <= 2 * TOL;
+  function ringsClear(P, H) {
+    if (!H.length) return true;
+    if (P.length < 3 || H.some(p => p.length < 3)) return false;
+    const rings = H.map(points => ({points, closed: [...points, points[0]], box: bounds(points)}));
+    const sides = globalThis.WaffleSpatial.create(P.map((p, i) => [p, P[(i || P.length) - 1]]), bounds), rest = globalThis.WaffleSpatial.create(rings, r => r.box);
+    return rings.every(r => {
+      const near = [r.box[0] - 2 * TOL, r.box[1] - 2 * TOL, r.box[2] + 2 * TOL, r.box[3] + 2 * TOL];
+      rest.remove(r);
+      return enters(r.points, P) && !sides.query(near).some(side => meets(r.closed, side)) &&
+        !rest.query(near).some(({points, closed}) => meets(r.closed, closed) || enters(points, r.points) || enters(r.points, points));
+    });
+  }
+  // Whether the cutouts of a contour lie inside it and apart: none meets the contour or another cutout, or lies inside one.
+  function cutoutsClear(contour, cutouts) {
+    return !cutouts?.length || ringsClear(pointsOf(contour), cutouts.map(pointsOf));
+  }
+  // The board's material, or a drawn region's: its outline less its cutouts, as areas [{outer, holes}], the largest
+  // first. Cutouts inside the outline and apart keep their exact contours; one that meets the edge (a notch) or another
+  // cutout is merged by the boolean (as subtract does). Loops are board-shape contours or point rings.
+  function profile(contour, cutouts = [], builds) {
+    const B = globalThis.WaffleBoardShape, loop = c => Array.isArray(c[0]) ? loopOf(c) : c;
+    let P, H, kept = cutouts;
+    if (cutouts.length) {
+      P = pointsOf(contour); H = cutouts.map(pointsOf);
+      if (H.some(p => p.length < 3)) {
+        kept = cutouts.filter((_, i) => H[i].length >= 3);
+        H = H.filter(p => p.length >= 3);
+      }
+    }
+    const clear = !kept.length || ringsClear(P, H);
+    if (clear && !crossed([contour, ...kept], builds, P && [P, ...H])) return [{outer: loop(contour), holes: kept.map(loop)}];
+    P ??= pointsOf(contour); H ??= [];
+    const directed = p => B.polyArea(p) > 0 ? p : p.slice().reverse(), size = a => Math.abs(B.polyArea(a.outline));
+    return globalThis.WafflePolygonOverlay.boolean([[directed(P)], H.map(directed)], w => w[0] !== 0 && w[1] === 0, 1e7)
+      .sort((a, b) => size(b) - size(a)).map(({outline, holes}) => ({outer: loopOf(outline), holes: holes.map(loopOf)}));
+  }
+  // The areas a drawn region paints. Kept by its shape: one that changes is a new object.
+  const painted = new WeakMap();
+  function regionAreas(region) {
+    if (!region.cutouts?.length) return [{outer: region.contour, holes: []}];
+    if (!painted.has(region)) painted.set(region, profile(region.contour, region.cutouts));
+    return painted.get(region);
+  }
+
   globalThis.WaffleResolvedLand?.setFlatten?.(flatten);
   return Object.freeze({flatten, project, strokeOutline, strokePieces, arcEdge, arcEndAngle, pathEdges, pathPoints, lineEdges,
-    artworkInk, artworkFrame, artworkPolarity, placeEdge, flashFrame, placeArea, edgeBounds, arcRuns,
+    artworkInk, artworkFrame, artworkPolarity, placeEdge, flashFrame, placeArea, edgeBounds, arcRuns, pointsOf, crossed, cutoutsClear, profile, regionAreas,
     roundProjection: Object.freeze(round), roundProjectionSource: () => "(" + createRoundProjection.toString() + ")()",
     source: () => "(" + createGeometryCurves.toString() + ")()"});
 })();

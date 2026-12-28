@@ -171,6 +171,17 @@ function compoundCopperRegions() {
     assert.deepEqual(inspect([fill,pad("in-copper","B",1,5)]).shorts.map(s=>s.nets),[["A","B"]]);
     assert.equal(inspect([fill,track("in-void","B",[[3,3],[7,7]])]).shorts.length,0);
   }
+  const box=(x,y,X,Y)=>[[x,y],[X,y],[X,Y],[x,Y]];
+  const cut=(...holes)=>({id:"cut",kind:"graphic",net:"A",layer:"Top",fill:true,points:outer,
+    regionShape:{version:1,sig:WaffleBoardShape.signature(outer),contour:contour(outer),cutouts:holes.map(contour)}});
+  const layered=cut(hole,box(4,4,6,6),box(7,3,9,5),box(-2,4,1,6));
+  for(const [x,y,where] of [[5,5,"a cutout inside another"],[7.5,4,"two cutouts that overlap"],[-1.5,5,"a cutout past the edge"]])
+    assert.equal(inspect([layered,pad("p","B",x,y)]).shorts.length,0,where+" holds no copper");
+  assert.equal(inspect([layered,pad("p","B",1.5,2)]).shorts.length,1);
+  const halves=cut(box(4,-1,6,11)),ends=[pad("left","A",2,5),pad("right","A",8,5)];
+  assert.equal(once(inspect([halves,...ends]),"A").missing,1,"a cutout across the region leaves two pieces");
+  assert.equal(once(inspect([cut(box(4,1,6,9)),...ends]),"A").missing,0);
+  assert.equal(inspect([cut(box(-1,-1,11,11)),pad("p","B",5,5)]).shorts.length,0,"a cutout over the whole region leaves nothing");
 }
 separatedLayers();copperContacts();unassignedAndGeometry();ratTree();independentFootprintFeatures();compoundCopperRegions();defaultBoard();
 console.log("PCB connectivity tests passed: geometry, layer spans, drill holes, physical shorts, pad nets and stable ratsnest.");

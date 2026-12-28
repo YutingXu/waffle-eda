@@ -164,9 +164,9 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     const cutouts = [], islands = [];
     if (shape?.contour?.length) {
       // A cutout meeting the edge or another cutout has no face boundary of its own: the material merges them.
-      const regions = [...BS.profileCutouts(shape)], [board, ...pieces] = WaffleGeometryMaterial.profile(shape.contour, regions.map(r => r.contour), builds);
+      const regions = [...BS.profileCutouts(shape)], [board, ...pieces] = WaffleGeometryCurves.profile(shape.contour, regions.map(r => r.contour), builds);
       const merged = regions.length - board.holes.length;
-      if (WaffleGeometryMaterial.crossed([shape.contour, ...regions.map(r => r.contour)], builds)) notes.add(CROSSED);
+      if (WaffleGeometryCurves.crossed([shape.contour, ...regions.map(r => r.contour)], builds)) notes.add(CROSSED);
       if (merged > 0) notes.push(merged + " cutout" + (merged === 1 ? " meets" : "s meet") + " the board edge or another cutout and " + (merged === 1 ? "was" : "were") + " merged with it.");
       const holesOf = area => area.holes.map(shapeLoop).filter(Boolean).map(h => orient(h, false));
       outer = shapeLoop(board.outer); exact = true;

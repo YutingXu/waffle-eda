@@ -417,7 +417,7 @@ for (const center of copies) for (const side of ["Top", "Bottom"])
   U.reset();
 }
 {
-  const M = WaffleGeometryMaterial, B = WaffleBoardShape;
+  const M = WaffleGeometryCurves, B = WaffleBoardShape;
   const rect = (x, y, X, Y) => [[x,y],[X,y],[X,Y],[x,Y]];
   const circle = (cx, cy, r, phase = 0) => [B.arc([cx, cy], r, phase, phase + 180, true), B.arc([cx, cy], r, phase + 180, phase + 360, true)];
   const outer = rect(0, 0, 20, 12);

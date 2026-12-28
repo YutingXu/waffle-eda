@@ -200,6 +200,27 @@ for (const p of [[-2, -1], [-1, 0], [1, 0], [5, 0]]) assert.equal(view.hit(doc, 
   assert.equal(view.hit(doc, defs, [0, -2], opts)?.id ?? null, null, "the drawn cutout is empty");
 }
 
+// Cutouts of a region add up, on the board and in a part's artwork
+{
+  const S = WaffleBoardShape;
+  const box = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]], loop = points => points.map((p, i) => S.line(p, points[(i + 1) % points.length]));
+  const points = box(-5, -5, 5, 5), cutouts = [box(-3, -3, 3, 3), box(-1, -1, 1, 1), box(2, -2, 4, 2), box(-7, 3.5, -4, 4.5)];
+  const region = {layer: "Top", fill: true, closed: true, width: 0, points,
+    regionShape: {version: 1, contour: loop(points), cutouts: cutouts.map(loop), sig: S.signature(points)}};
+  const outline = {kind: "path", layer: "Top", closed: true, width: .1, points: box(-.8, -.8, .8, .8)};
+  const def = (id, shape) => [id, {id, footprint: {pads: [], shapes: [shape]}}], parts = new Map([def("copper", {kind: "path", ...region}), def("small", outline)]);
+  const doc = Waffle.sheet("pcb", "Region cutouts"), opts = {layer: "Top", layerMode: "all", hidden: new Set()};
+  const at = p => { view.render(doc, parts, {...opts, grid: false}); return view.hit(doc, parts, p, opts)?.id ?? null; };
+  view.restoreCamera({cx: 0, cy: 0, scale: 40, referenceScale: 40});
+  doc.items = [{id: "r", kind: "graphic", ...region}];
+  for (const p of [[-4.5, 0], [4.5, 0], [0, 4]]) assert.equal(at(p), "r", "copper at " + p);
+  for (const p of [[0, 0], [2, 0], [2.5, 0], [-6, 4]]) assert.equal(at(p), null, "no copper at " + p);
+  const part = id => ({id, kind: "part", def: id, layer: "Top", x: 0, y: 0, angle: 0});
+  doc.items = [part("small"), part("copper")];
+  assert.equal(at([0, 0]), "small", "a part in the cutout of another part's copper");
+  assert.equal(at([-4.5, 0]), "copper");
+}
+
 // A mil dimension is picked with the millimetre leader
 require("../../app/packages/pcb-editing/pcb-draw.js");
 {

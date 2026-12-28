@@ -139,6 +139,16 @@ close(of(out,"holeToHole")[0].actual,.2);
   close(of(check(2.3),"clearance")[0]?.actual,.1);
   close(of(check(2.1),"clearance")[0]?.actual,0);
   assert.equal(of(check(2.1),"short").length,1);
+  const box=(x,y,X,Y)=>[[x,y],[X,y],[X,Y],[x,Y]];
+  const among=(holes,x,y=5)=>{
+    const cut={...fill,regionShape:{...fill.regionShape,cutouts:holes.map(contour)}};
+    return run([cut,pad("in","B",x,y,.4,.4,"round")],base,{types:["clearance","short"]});
+  };
+  for(const [x,y] of [[5,5],[4,5],[7.5,4],[-1.5,5]])
+    assert.deepEqual(among([hole,box(4,4,6,6),box(7,3,9,5),box(-2,4,1,6)],x,y).violations,[],"cutouts that meet leave no copper at "+[x,y]);
+  close(of(among([box(-2,4,1,6)],.7),"clearance")[0]?.actual,.1);
+  for(const x of [2,8])assert.equal(of(among([box(4,-1,6,11)],x),"short").length,1,"both pieces of a divided region are copper");
+  assert.deepEqual(among([box(-1,-1,11,11)],5).violations,[],"a cutout over the whole region leaves nothing");
 }
 // Routing layers.
 rules=withRules(c=>{c.list.find(r=>r.type==="routingLayers").excluded=["Bottom"];});

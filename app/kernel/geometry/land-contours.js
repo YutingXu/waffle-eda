@@ -191,8 +191,7 @@ globalThis.WaffleLandContours=(()=>{
         if (!s.fill && ink.width > 0) out.push(inked(s.layer,[C.project(ink.centerline,.001,{closed:!!s.closed || kind === "ring"})],false,ink.width/2));
         return;
       }
-      const {outer,holes} = ink.islands[0];
-      out.push(inked(s.layer,[outer,...holes].map(loop => C.project(loop,.001,{closed:true}).slice(0,-1)),true,kind === "disk" ? 0 : (s.width || 0)/2));
+      for (const {outer,holes} of ink.islands) out.push(inked(s.layer,[outer,...holes].map(loop => C.project(loop,.001,{closed:true}).slice(0,-1)),true,kind === "disk" ? 0 : (s.width || 0)/2));
     });
     return out;
   }

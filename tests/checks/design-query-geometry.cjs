@@ -384,6 +384,13 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(cg.prepareNear({anchor:{id:"g-cut"}, mode:"body", radius:0}).matches({id:"probe-in"}), true);
   assert.equal(cg.prepareNear({anchor:{id:"g-cut"}, mode:"body", radius:.5}).matches({id:"probe-hole"}), false);
   assert.ok(cg.spatial([59,-6,71,6]).includes("g-cut"));
+  {
+    const cutouts = [cutHole, loop(64.5,-.5,65.5,.5), loop(58,2,62,4)].map(p => B.fromPolygon(p).contour);
+    const items = [{...cutDoc.items[0], regionShape:{...cutDoc.items[0].regionShape, cutouts}}, pad("nested",65,0,.2,.2), pad("beside",59,3,.2,.2)];
+    const g = G.create({doc:{...cutDoc, items}, defs:new Map(), revision:1});
+    almost(g.distanceMm({id:"nested"}, {id:"g-cut"}), .9);
+    almost(g.distanceMm({id:"beside"}, {id:"g-cut"}), Math.hypot(.9,.9));
+  }
 
   // Without dfa.js the extent of an anchor cannot be worked out, and the answer is kept: a quiet null dropped the
   // near rule until the next edit (#776). It throws, keeps nothing, and answers once the module is there.

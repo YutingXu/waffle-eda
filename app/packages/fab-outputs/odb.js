@@ -428,7 +428,7 @@ globalThis.WaffleODB = (() => {
     const simple=(points,type)=>pointRing(F.tidy(points),identity,type);
     if (f.contour) {
       const holes=f.holeContours||(f.holes||[]).map(linear);
-      if (!holes.length || (polarity==="N" ? G.WaffleGeometryMaterial.cutoutsClear(f.contour,holes) : G.WaffleBoardShapeSources.cutInContours(f.contour,holes))) {
+      if (!holes.length || (polarity==="N" ? G.WaffleGeometryCurves.cutoutsClear(f.contour,holes) : G.WaffleBoardShapeSources.cutInContours(f.contour,holes))) {
         surface(t,contour(f.contour,xy.raw),holes.map(h=>contour(h,xy.raw,"H")),polarity);
         return;
       }
@@ -438,7 +438,7 @@ globalThis.WaffleODB = (() => {
       const holes=f.holeContours||f.holes;
       const ringOf=(loop,type)=>loop.some(e=>e.kind==="arc") ? contour(loop,xy.raw,type) : simple(quantized(loop.map(e=>e.a)),type);
       if (holes?.length) {
-        for (const {outer,holes:inner} of G.WaffleGeometryMaterial.profile(f.contour||f.points,holes))
+        for (const {outer,holes:inner} of G.WaffleGeometryCurves.profile(f.contour||f.points,holes))
           surface(t,ringOf(outer,"I"),inner.map(h=>ringOf(h,"H")),polarity);
       } else surface(t,simple(quantized(f.points),"I"),[],polarity);
       return;
