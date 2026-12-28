@@ -11,6 +11,7 @@
 //
 // Every read returns a copy. Writes are collected as transaction operations and
 // applied in one ctx.edit (one undo step), then checked with Waffle.validate.
+if (!globalThis.WaffleBoardShape && typeof require === "function") require("../geometry/board-shape-core.js");
 globalThis.WaffleAPI = (() => {
   const VERSION = 1;
 

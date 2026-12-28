@@ -123,6 +123,23 @@ const track = (id, net, ...points) => ({id, kind: "track", layer: "Top", net, wi
     }
     U.reset();
   }
+  if (process.versions?.node) {
+    // Minimal Node callers that load model + proposal + atrium-api without board-shape-core can still set an outline.
+    const {spawnSync} = require("node:child_process"), path = require("node:path");
+    const app = path.resolve(__dirname, "../../app");
+    const run = spawnSync(process.execPath, ["-e", `
+      const assert = require("node:assert/strict"), path = require("node:path"), app = process.argv[1];
+      require(path.join(app, "kernel/model/model.js"));
+      require(path.join(app, "kernel/transactions/proposal.js"));
+      require(path.join(app, "kernel/runtime/atrium-api.js"));
+      const p = Waffle.project("Minimal", []), d = p.documents.find(x => x.kind === "pcb");
+      const h = WaffleAPI.headless(p, {extension: {id: "script", permissions: WaffleAPI.SCRIPT_PERMISSIONS}});
+      const wide = [[0, 0], [50, 0], [50, 35], [0, 35]];
+      assert.ok(h.api.transaction("Outline", tx => tx.setDocument(d.id, {outline: wide})).applied);
+      assert.deepEqual(h.project.documents.find(x => x.id === d.id).outline, wide);
+    `, app], {encoding: "utf8", timeout: 10000});
+    assert.equal(run.status, 0, run.stderr || run.error?.message);
+  }
 }
 
 // ---- connectivity: a track across a cutout is cut ----------------------------------------
