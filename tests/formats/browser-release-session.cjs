@@ -237,7 +237,7 @@ require("../support/async-suite.cjs")(async () => {
       // An order sent to the other board house is that house's in every output, and an output chosen before is still the one being set.
       await d.getByRole("tab", {name: /Outputs/}).click(); await d.locator(".rel-output", {hasText: "Order notes"}).click();
       await d.getByRole("combobox", {name: "Board house"}).selectOption("PCBWay"); await status.getByText(/^Previews ready/).waitFor({timeout: 60000}); await shot("release-house");
-      assert.equal(await d.getByRole("combobox", {name: "Fab", exact: true}).inputValue(), "PCBWay"); assert.match(await d.locator(".rel-inspector").innerText(), /Order notes: .*\(PCBWay\)/);
+      assert.equal(await d.getByRole("combobox", {name: "Fab", exact: true}).inputValue(), "PCBWay"); assert.equal(await d.locator("#rel-job option:checked").innerText(), "PCBWay order"); assert.match(await d.locator(".rel-inspector").innerText(), /Order notes: .*\(PCBWay\)/);
       await d.getByRole("textbox", {name: "File name"}).fill("Mine.txt"); await page.keyboard.press("Tab"); await d.locator(".rel-output", {hasText: "Mine.txt"}).waitFor({timeout: 60000});
       await page.keyboard.press("Escape"); await d.waitFor({state: "detached"});
     }

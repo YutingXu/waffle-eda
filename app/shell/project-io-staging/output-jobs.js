@@ -312,9 +312,10 @@ globalThis.WaffleOutputJobs = (() => {
   const layout = vendor => globalThis.WaffleFabProfiles?.outputLayout?.(vendor) || FALLBACK_LAYOUTS[vendor];
   const o = (kind, options = {}, extra = {}) => ({id: kind + (extra.n || ""), kind, enabled: true, options, ...extra});
   const vendorWords = vendor => "The files " + vendor + " asks for, laid out flat for its upload form. " + (layout(vendor).notes || []).join(" ");
-  function vendorSet(name, vendor, more) {
+  const orderName = vendor => vendor + " order";
+  function vendorSet(vendor, more) {
     const L = layout(vendor);
-    return {name, preset: true, package: {mode: "vendor", vendor}, description: vendorWords(vendor),
+    return {name: orderName(vendor), preset: true, package: {mode: "vendor", vendor}, description: vendorWords(vendor),
       folder: "{project}-{rev}-" + vendor + "-{date}", zip: false, outputs: [
         o("drc", {failOver: 0, format: "html"}),
         o("gerber", {units: L.gerberUnits || "mm", drillUnits: L.drillUnits || "mm", readme: false, pack: L.gerberZip, ...(L.x2 != null ? {x2: L.x2} : {})}, {folder: ""}),
@@ -327,8 +328,8 @@ globalThis.WaffleOutputJobs = (() => {
   // Release presets, in the order the Release page lists them. Each is a template: running it
   // changes nothing; editing one and saving makes a project job set ("from" names the preset).
   const PRESETS = () => [
-    vendorSet("JLCPCB order", "JLCPCB", []),
-    vendorSet("PCBWay order", "PCBWay", [o("assembly", {top: true, bottom: true}, {folder: ""})]),
+    vendorSet("JLCPCB", []),
+    vendorSet("PCBWay", [o("assembly", {top: true, bottom: true}, {folder: ""})]),
     {name: "Generic fab + assembly", description: "Gerber X2, drill, IPC-2581, BOM, pick and place and assembly drawings for any board house, with the DRC and ERC gates.",
       folder: "{project}-{rev}-{date}", package: {mode: "zip"}, outputs: [
         o("erc", {failOver: 0, level: "Error"}), o("drc", {failOver: 0}), o("gerber"), o("ipc2581"),
@@ -840,13 +841,14 @@ globalThis.WaffleOutputJobs = (() => {
       pnp: {style: L.pnp.style, name: L.pnp.name}, notes: {vendor}, odb:{name:L.odbName||"{stem}-ODB.tgz",units:L.gerberUnits}};
   }
   // The set packed another way. For another board house (vendor; without one, the house it has), what it holds as the
-  // first house wants it becomes what the other wants. The user's own choices stay.
+  // first house wants it becomes what the other wants. The user's own choices stay, a house Waffle has no layout for among them.
   function repack(set, mode, vendor) {
     const was = set.package?.vendor || set.outputs.find(o => o.kind === "notes")?.options.vendor;
     const next = {...set, package: packageOf({package: {mode, vendor: vendor || was}}), zip: mode === "zip"}, to = next.package.vendor;
-    if (!was || !to || was === to) return next;
+    if (!to || was === to || !layout(was)) return next;
     const before = vendorOptions(was), after = vendorOptions(to);
     for (const k of ["fabProfile", "fabPreset"]) if (layout(set[k])?.vendor === was) delete next[k];
+    if (set.preset && !set.from && set.name === orderName(was)) next.name = orderName(to); // a saved copy of a preset has from
     if (set.description === vendorWords(was)) next.description = vendorWords(to);
     next.folder = set.folder.replaceAll(was, to);
     next.outputs = set.outputs.map(out => {

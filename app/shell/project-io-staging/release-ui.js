@@ -154,7 +154,7 @@ globalThis.WaffleReleaseUI = (() => {
       const [k, i] = jobs.value.split(":");
       if (k === "p") pick(J().presets()[+i], true); else pick(J().normalise(mine[+i]), false);
     };
-    const jobValue = () => current.preset ? "p:" + J().presets().findIndex(x => x.name === current.original) : "j:" + J().list(project).findIndex(x => x.name === current.original);
+    const jobValue = () => current.preset ? "p:" + J().presets().findIndex(x => x.name === current.set.name) : "j:" + J().list(project).findIndex(x => x.name === current.original);
     function paintHead() {
       if (d) d.dataset.tab = tab;
       syncTabs();

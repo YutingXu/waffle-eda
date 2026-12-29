@@ -226,21 +226,27 @@ for (const [from, to] of [["JLCPCB", "PCBWay"], ["PCBWay", "JLCPCB"]]) {
   const p = project(), kept = f => !/README|SHA256SUMS|DRC|Assembly/i.test(f.name), files = set => J.run(p, set, {date}).files.filter(kept).map(f => [f.name, J.sha256(f.data)]);
   const own = files(to + " order"), order = J.resolve(p, from + " order"), sent = J.repack(order, "vendor", to);
   assert.equal(own.length, 4); assert.deepEqual(files(sent), own, from + " order sent to " + to);
-  assert.equal(sent.description, J.resolve(p, to + " order").description);
+  assert.deepEqual([sent.name, sent.description], [to + " order", J.resolve(p, to + " order").description]);
   assert.deepEqual(files(J.repack(sent, "vendor", from)), files(order), "and back");
   // By way of a folder, which keeps the layout of the house it was made for.
   assert.deepEqual(files(J.repack(J.repack(order, "folder"), "vendor")), files(order));
-  const mine = structuredClone(order), of = (set, kind) => set.outputs.find(o => o.kind === kind).options;
+  const mine = {...structuredClone(order), from: order.name}, of = (set, kind) => set.outputs.find(o => o.kind === kind).options;
   of(mine, "pnp").units = "mil"; of(mine, "notes").name = "Mine.txt";
   const moved = J.repack(mine, "vendor", to);
   assert.deepEqual([of(moved, "pnp").units, of(moved, "notes").name, of(moved, "notes").vendor], ["mil", "Mine.txt", to]);
-  assert.equal(mine.package.vendor, from, "the set given is not changed");
+  assert.deepEqual([mine.package.vendor, moved.name], [from, mine.name], "the set given is not changed, and a set of the user's keeps its name");
+  // Order notes for a house without a layout are the user's own.
+  for (const vendor of ["Eurocircuits", from.toLowerCase()]) {
+    const other = J.repack({...J.repack(mine, "folder"), outputs: [{id: "n", kind: "notes", enabled: true, options: {vendor}}]}, "vendor", to);
+    assert.deepEqual([other.package.vendor, of(other, "notes").vendor], [to, vendor]);
+  }
   // MCP's release does the same.
   require(require("../support/app-source-paths.cjs").appFile("release.js"));
   const state = {};
   WaffleRelease.headless("release_run", {job: from + " order", package: "vendor", vendor: to, overrides: ["drc", "bom"].map(check => ({check, reason: "Test"})), date: "2026-11-18T12:00:00Z"},
     {project: () => p, board: (_, id) => ({id}), dateOf: t => new Date(t), text: d => ({binary: true, body: d}), state});
   assert.match(text(state.release.files.find(f => /Order-Notes/.test(f.name)).data), new RegExp("^Order notes: Sensor board \\(" + to + "\\)"));
+  assert.deepEqual(state.release.files.filter(f => text(f.data).includes(from)).map(f => f.name), [], "no file names " + from);
 }
 
 // ---- Full release: one ZIP, every output kind --------------------------------
