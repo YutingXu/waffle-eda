@@ -197,7 +197,7 @@ test("shared writers declare what they change", () => {
       silenced = at;
       // The meanders are put in place of the old ones whole, so the record finds them without a word. The word is for
       // who asks before the record: without it the board seems the same until then.
-      if (at.startsWith("model.js:") && runs.has("tuning")) {
+      if (/^(model\.js:|setMeanders@)/.test(at) && runs.has("tuning")) {
         const late = () => withVerify(false, () => {
           seed = 5; const t = start(), hint = {doc: pcbOf(t.p), items: t.writers.tuning()};
           J.recordLater(t.p, hint); const before = J.outer(); J.record(t.p, hint); return J.outer() !== before;

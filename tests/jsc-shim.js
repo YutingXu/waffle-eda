@@ -474,6 +474,7 @@ var __shimArgs=typeof scriptArgs!=="undefined"?Array.from(scriptArgs):typeof arg
       };
     }
   };
+  G.CustomEvent??=class CustomEvent {constructor(type,init){this.type=type;this.detail=init?.detail??null;}};
   // jsc has setTimeout but no clearTimeout: a polled timer table whose cleared entries never keep jsc alive.
   if(typeof G.clearTimeout!=="function"){const native=G.setTimeout,live=new Map();let seq=0,ticking=false;
     const tick=()=>{const now=Date.now();for(const [k,t] of [...live])if(t.at<=now&&live.delete(k))t.f(...t.a);if(live.size)native(tick,4);else ticking=false;};
