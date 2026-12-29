@@ -19,6 +19,17 @@ function otherValue(text) {
   writer.add(row.owner,row.id,row.recordKind,row.property.slice(1).split("/"),row.nativeValue/1e6+.00000254,"length");
   return writer.text();
 }
+// The importers hand one point, outline or font to several owners. Of an imported project each owner has its own, or an edit of
+// one would change the others.
+function nothingShared(project,file) {
+  const seen=new Map();
+  (function visit(value,at) {
+    if(value===null || typeof value!=="object")return;
+    assert.ok(!seen.has(value),file+" has one object as "+seen.get(value)+" and "+at);
+    seen.set(value,at);
+    for(const key of Object.keys(value))visit(value[key],at+"/"+key);
+  })(project,"");
+}
 // The exact values that an import keeps beside its rounded design are those that a save of the unrounded design records:
 // each number the file rounds has its value, whoever shares it (a region's sides share their corners and its outline).
 // Without one of them the import's source copy is refused, and an export writes the rounded number.
@@ -30,7 +41,9 @@ async function everyExactValue() {
     const realm=realms.at(-1), model=realm.WaffleFormat2Model;
     let recorded;
     realm.WaffleFormat2Model={...model,quantize(project,...rest){recorded=model.fromEditor(project).residuals;return model.quantize(project,...rest);}};
-    const result=received(await C.import([source],{translator}));
+    const read=await C.import([source],{translator});
+    nothingShared(read.model,file);
+    const result=received(read);
     realm.WaffleFormat2Model=model;
     const text=row=>[row.owner,row.id,row.recordKind,row.property,row.unit,row.nativeValue,row.numerator,row.denominator].join(" ");
     const kept=exactRows(result.provenance.exactValues).map(row=>({...row,numerator:String(BigInt(row.numerator)-BigInt(row.nativeValue)*BigInt(row.denominator))}))
@@ -42,7 +55,7 @@ async function everyExactValue() {
     const copy=await C.export("altium-source-copy",saved.model,{scope:"document",documentId:document.id,original:source,provenance:[saved.retained]});
     assert.deepEqual(copy.files[0].bytes,source.bytes,file+" saved and reopened gives its source back");
   }
-  console.log("PASS every import keeps the exact value of each number its save rounds, and an Altium one gives its source back after a reopen");
+  console.log("PASS every import shares no object between owners and keeps the exact value of each number its save rounds, and an Altium one gives its source back after a reopen");
 }
 async function main(){
   const imported=received(await C.import([original],{translator:"altium"}));

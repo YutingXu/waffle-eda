@@ -2327,11 +2327,8 @@ globalThis.WaffleFormat2Model = (() => {
           continue;
         }
         const report = residual(state, doc.id, item.id, item.kind), hasPoint = Number.isFinite(item.x) && Number.isFinite(item.y);
-        let next = V.quantize(item, "", [], report, asFile, false, hasPoint ? placedEnvelope : itemEnvelope);
-        if (hasPoint) {
-          const [x, y] = V.point(item.x, item.y, report).map(U.mm);
-          if (!Object.is(x, item.x) || !Object.is(y, item.y)) next = {...next, x, y};
-        }
+        const next = V.quantize(item, "", [], report, asFile, false, hasPoint ? placedEnvelope : itemEnvelope);
+        if (hasPoint) [next.x, next.y] = V.point(item.x, item.y, report).map(U.mm);
         live[i] = board ? Layers.read(next, item.id, spellings) : next;
       }
       // Poured regions that the file holds exactly keep their rings; else the codec names their exact values.

@@ -204,8 +204,8 @@ globalThis.WaffleFormat2Values = (() => {
       !Object.keys(value).some(name => /[\ud800-\udfff]/.test(name));
   };
   // The value a reopened file gives back for a live one: file.asRead(value, decode(file.written(encode(value)))) in one pass.
-  // It is value itself where the file changes nothing, else a copy of what changes. value stays as it was: parts of
-  // an import share their points, and a second reader of a point rounded in place would report no exact value for it.
+  // Every object and list of it is new, and value stays as it was: the importers hand one point, outline or font to several
+  // owners. Rounded in place, its second reader would report no exact value; kept, an edit of one owner would change the others.
   function quantize(value, key, path, onResidual, file, stackup = false, omit = null) {
     if (typeof value === "string") return file.written(value);
     if (value === null || typeof value === "boolean") return value;
@@ -226,16 +226,13 @@ globalThis.WaffleFormat2Values = (() => {
       return file.asRead(value, decode(file.written(encode(value, key, path, onResidual, true, stackup)), key, false, true, undefined, stackup, !path.length));
     }
     const inStackup = stackup || STACKUP_OWNERS.has(key);
-    let out = value;
-    if (list) {
-      for (let i = 0; i < value.length; i++) {
-        path.push(i);
-        const next = quantize(value[i], "", path, onResidual, file, inStackup);
-        path.pop();
-        if (!Object.is(next, value[i])) { if (out === value) out = value.slice(); out[i] = next; }
-      }
-      return out;
-    }
+    if (list) return value.map((part, i) => {
+      path.push(i);
+      const next = quantize(part, "", path, onResidual, file, inStackup);
+      path.pop();
+      return next;
+    });
+    const out = {...value};
     const nextStackup = inStackup || isLayerRecord(value, path.length);
     const arc = arcShape(value) && typeof value.start === "number" && typeof value.end === "number" && typeof value.ccw === "boolean";
     const keys = Object.keys(value);
@@ -243,25 +240,21 @@ globalThis.WaffleFormat2Values = (() => {
       const name = keys[i], part = value[name];
       if (part === undefined || omit?.has(name) || arc && (name === "start" || name === "end" || name === "ccw")) continue;
       path.push(name);
-      const next = quantize(part, name, path, onResidual, file, nextStackup);
+      out[name] = quantize(part, name, path, onResidual, file, nextStackup);
       path.pop();
-      if (!Object.is(next, part)) { if (out === value) out = {...value}; out[name] = next; }
     }
     if (!arc) return out;
     const {start, sweep} = arcTurn(value, path, onResidual);
-    return {...out, start: U.degrees(start), end: U.degrees((start + sweep + TURN) % TURN), ccw: sweep > 0};
+    return Object.assign(out, {start: U.degrees(start), end: U.degrees((start + sweep + TURN) % TURN), ccw: sweep > 0});
   }
   function quantizeVector(value, kind, path, onResidual, file) {
-    let out = value;
-    for (let i = 0; i < value.length; i++) {
-      const part = value[i];
+    return value.map((part, i) => {
       path.push(i);
       const next = Array.isArray(part) ? quantizeVector(part, kind, path, onResidual, file) :
         typeof part === "number" ? (kind === "length" ? U.mm : U.degrees)(physical(part, kind, path, onResidual)) : file.asRead(part, file.written(part));
       path.pop();
-      if (!Object.is(next, part)) { if (out === value) out = value.slice(); out[i] = next; }
-    }
-    return out;
+      return next;
+    });
   }
   const decodeFields = (value, omit) => decode(value, "", false, true, omit);
   const encodeOpaque = value => encode(value, "", [], undefined, false);
