@@ -83,7 +83,7 @@ Matched Delays and Propagation Delay rules work in picoseconds. The delay of eac
 from the stack-up: the effective permittivity of microstrip or stripline, from the impedance
 models (including frequency-dependent Dk/Df, glass weave resin content, copper foil roughness and
 surface finish loss). Each via adds its per-via-type delay (microvia, blind, buried or through,
-accounting for exact transition Z-span and un-backdrilled vs backdrilled stub capacitance, with
+accounting for exact transition Z-span and un-back-drilled vs back-drilled stub capacitance, with
 optional per-type, layer-pair or via-template delay overrides in `timing.viaDelays`). Imported
 package pin delays are added too.
 
@@ -110,7 +110,7 @@ commit:
   the straight track that is left. If the edit redraws the meander's own copper, it is no longer a tuning object,
   and the status line says so.
 
-## Stackup material library and dual-side backdrilling
+## Stackup material library and dual-side back-drilling
 
 - **Material library (`WaffleStackupMaterials`).** Pick laminates (FR-4, IS410, FR408HR, Megtron 6/7,
   RO4350B, RO4003C, Polyimide, etc.), glass styles (106–7628 with resin-content Dk/Df adjustment),
@@ -118,8 +118,8 @@ commit:
   Df) and surface finishes (ENIG, HASL, Immersion Silver/Tin, OSP) in the Layer Stack Manager. Both
   closed-form and 2D field solvers evaluate Djordjevic-Sarkar or tabular Dk(f)/Df(f) dispersion and
   per-layer roughness.
-- **Dual-side backdrilling.** Vias and via templates support independent top and bottom backdrills
-  with a board-level **Backdrill Pairs** table in the Layer Stack Manager's Via Types tab, feeding
+- **Dual-side back-drilling.** Vias and via templates support independent top and bottom back-drills
+  with a board-level **Back-drill pairs** table in the Layer Stack Manager's Via Types tab, feeding
   through to DRC, Via Stubs, Gerber/Excellon, IPC-2581, ODB++, IPC-356, Altium export and 3D view.
 
 ### Neck-down and auto-shrink
