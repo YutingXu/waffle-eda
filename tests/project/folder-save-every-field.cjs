@@ -2,8 +2,8 @@
 // Everything a project can hold, through the editor and the folder it is saved to: an entry added at the end and before
 // others, changed, renamed, moved and deleted, each of them undone and redone, and several of them before one save.
 // After each save the folder has what a complete save of the editor's project writes, a second window of the folder
-// follows it, and it opens again the same.
-// Run: node tests/project/folder-save-every-field.cjs [name of one collection]
+// follows it, and it opens again the same. Random edits kept in a private draft come back in the order they had.
+// Run: node tests/project/folder-save-every-field.cjs [name of one collection, or random (SEED, SEEDS)]
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const {setup} = require("../integration/integration.cjs");
@@ -141,10 +141,14 @@ require("../support/async-suite.cjs")(async () => {
     H.act("undo"); await saved(what + ", undone");
     H.act("redo"); await saved(what + ", redone");
   }
-  // Edits and undos with no save between them, then kept as a private draft and saved.
-  async function together(what, ...steps) {
+  // Edits and undos with no save between them.
+  function apply(what, steps) {
     for (const step of steps) if (step === "undo") H.act("undo");
       else assert.notEqual(H.edit(() => step(H.project()), what, undefined, H.touchedAll), false, what);
+  }
+  // They are kept as a private draft, then saved.
+  async function together(what, ...steps) {
+    apply(what, steps);
     try { await session.flushDrafts({required: true}); }
     catch (error) { lost.push(what + ": no private draft: " + error.message); }
     await saved(what);
@@ -160,8 +164,8 @@ require("../support/async-suite.cjs")(async () => {
     await second();
   }
   // Unsaved work kept as a private draft, put back in the next window and saved there.
-  async function drafted(what, fn) {
-    assert.notEqual(H.edit(() => fn(H.project()), what, undefined, H.touchedAll), false, what);
+  async function drafted(what, ...steps) {
+    apply(what, steps);
     const before = written(H.project());
     await session.flushDrafts({required: true});
     await other.close();
@@ -232,6 +236,36 @@ require("../support/async-suite.cjs")(async () => {
   for await (const [name, steps] of each(settings)) {
     for (const [i, fn] of steps.entries()) await edit(name + ", step " + (i + 1), fn);
     await again(name);
+  }
+  // Several random edits of the lists of members in one draft: each list comes back in the order it had.
+  if (!only || only === "random") for (let seed = +process.env.SEED || 1, end = seed + (+process.env.SEEDS || 6); seed < end; seed++) {
+    let state = seed * 2654435761 >>> 0, count = 9;
+    const random = n => { state ^= state << 13; state ^= state >>> 17; state ^= state << 5; return (state >>> 0) % n; };
+    const p = start(), members = ["documents", "library", "layoutBlocks"].map(name => lists[name]);
+    for (const {of, make} of members) of(p).push(make(1), make(2), make(3));
+    await folders.openModel(p);
+    session = H.folderProject();
+    await session.requireClosure({purpose: "test"});
+    await folders.snapshot();
+    await second();
+    for (let round = 0; round < 3; round++) {
+      const said = [], length = 2 + random(5), steps = Array.from({length}, (_, i) => {
+        const {of, make, change} = members[random(3)], act = i === length - 1 ? "add" : ["add", "move", "move", "change", "delete"][random(5)], n = ++count, a = random(1e6), b = random(1e6);
+        return q => {
+          const list = of(q), at = a % list.length;
+          said.push(act + " " + (act === "add" ? make(n).id : list[at].id));
+          if (act === "add") list.splice(b % (list.length + 1), 0, make(n));
+          else if (act === "move") { const [entry] = list.splice(at, 1); list.splice(b % (list.length + 1), 0, entry); }
+          else if (act === "change" || list.length < 3 || ["sheet", "board"].includes(list[at].id)) change(list[at]);
+          else list.splice(at, 1);
+        };
+      });
+      if (random(2)) steps.splice(-1, 0, "undo"); // (The last adds an entry: the draft holds something.)
+      const before = lost.length;
+      await drafted("random edits, seed " + seed + ", round " + round, ...steps);
+      if (lost.length > before) lost[before] = said.join(", ") + "\n" + lost[before];
+    }
+    await other.close();
   }
   assert.equal(lost.length, 0, lost.length + " lost:\n" + lost.slice(0, process.env.ALL ? 200 : 12).join("\n"));
   if (!only) {
