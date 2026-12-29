@@ -57,7 +57,7 @@ globalThis.WaffleNotebook = (() => {
           if(source) {pieces.push("{"+r.expression+"}");continue;}
           const f=globalThis.WaffleNoteFields.resolve(project,doc,r.expression,r.binding,ctx);
           pieces.push(f.text);fields.push({expression:r.expression,text:f.text,broken:f.broken,binding:f.binding});
-        } else pieces.push(r.type==="math"?(source?"$"+r.tex+"$":globalThis.WaffleMath?.layout(r.tex,{display:false})?.plain || r.tex):r.text || "");
+        } else pieces.push(r.type==="math"?(source?"$"+r.tex+"$":Host.get("mathLayout")?.layout(r.tex,{display:false})?.plain || r.tex):r.text || "");
       }
       number=b.style==="number"?number+1:0;
       const marker=b.style==="check"?(b.checked?"☑ ":"☐ "):b.style==="bullet"?"• ":number?number+". ":"";
@@ -72,42 +72,19 @@ globalThis.WaffleNotebook = (() => {
   const hinted=i=>i && (i.kind==="textframe" && i.role!=="frame" || i.richText || i.widget || i.calculation || i.math || i.sticky || i.callout || i.ink || i.sketch || i.reviewChecklist || i.notebook);
   function provider(item) {for(const [type,p] of providers) if(p.matches(item)) return [type,p];return [];}
   function isNote(i) {return !!i && (!!hinted(i) || !!provider(i)[0]);}
-  const modules=[
-    {name:"WaffleCalculations",has:i=>i.kind==="calculation" || i.kind==="textframe" && !!i.calculation,
-      files:["shared/engineering-constants/preferred-values","packages/calculations/calculation-intent","packages/calculations/calculation-helpers","packages/calculations/calculation-core","kernel/records/calculation-records","packages/calculations/calculation-design","packages/calculations/calculation-graph","packages/calculations/calculation-checks","packages/calculations/calculation-actions","packages/calculations/calculations"]},
-    {name:"WaffleTableVisual",has:i=>i.widget?.type==="table" && i.widget.state?.tableVersion===1,files:["kernel/format2/source-file","kernel/records/table-data","packages/calculations/calculation-intent","packages/calculations/calculation-core","packages/calculations/calculation-graph","packages/calculations/calculation-design","kernel/records/widget-fallback","packages/widgets/widget-catalogue","packages/widgets/sheet-widgets","packages/tables/table-exchange","packages/tables/table-formulas","packages/tables/table-visual"]},
-    {name:"WaffleSheetWidgets",has:i=>i.kind==="textframe" && !!i.widget,files:["shared/engineering-constants/preferred-values","packages/calculators/calculators","kernel/records/widget-fallback","packages/widgets/widget-catalogue","packages/widgets/sheet-widgets","shell/extension-host/extension-widget-declarations","shell/extension-host/extension-widgets"]},
-    {name:"WaffleMarkup",has:i=>i.kind==="textframe" && (i.sticky || i.callout || i.ink),
-      files:["packages/review/review-comments","packages/notebook-authoring/sch-note-ink","packages/notebook-authoring/sch-note-leader","packages/notebook-authoring/sch-note-layer","packages/review/review-notes-model"]}
+  const CONTENT_KINDS=[
+    ["calculation",i=>i.kind==="calculation" || i.kind==="textframe" && !!i.calculation],
+    ["table",i=>i.widget?.type==="table" && i.widget.state?.tableVersion===1],
+    ["widget",i=>i.kind==="textframe" && !!i.widget],
+    ["markup",i=>i.kind==="textframe" && (i.sticky || i.callout || i.ink)]
   ];
-  function used(project,m,{docId=null,itemId=null}={}) {
-    return project?.documents?.some(d=>(!docId || docId===d.id) && d.items?.some(i=>(!itemId || itemId===i.id) && m.has(i)));
+  function hasKind(project,check,{docId=null,itemId=null}={}) {
+    return project?.documents?.some(d=>(!docId || docId===d.id) && d.items?.some(i=>(!itemId || itemId===i.id) && check(i)));
   }
-  function required(projects,scope={}) {
-    return modules.filter(m=>projects.some(p=>used(p,m,scope))).map(({name,files})=>({name,files:[...files]}));
-  }
-  async function demand(projects) {
-    const lazy=globalThis.WaffleLazy,available=lazy?.modules?.();
-    if(!available)return;
-    const names=required(projects).filter(m=>!globalThis[m.name] && available.includes(m.name)).map(m=>m.name);
-    if(names.length) await lazy.need(names);
+  function contentKinds(projects,scope={}) {
+    return CONTENT_KINDS.filter(([,check])=>projects.some(p=>hasKind(p,check,scope))).map(([kind])=>kind);
   }
   function prepare(project,context={}) {
-    for(const m of required([project],context)) if(!globalThis[m.name]) {
-      if(typeof importScripts==="function") {
-        try {importScripts(...m.files.map(n=>"../../"+n+".js"));} catch(error) {
-          if(error.name!=="NetworkError")throw error;
-        }
-      }
-      // @ts-ignore CommonJS is available to the Node headless reader.
-      else if(typeof require==="function") {
-        // Older builds can still show a newer note's saved plain-text projection.
-        // @ts-ignore Node's module resolver checks for the optional reader without loading it.
-        try {require.resolve("../../"+m.files.at(-1)+".js");} catch(error) {if(error.code==="MODULE_NOT_FOUND")continue;throw error;}
-        // @ts-ignore The current record's reader is present.
-        for(const name of m.files) require("../../"+name+".js");
-      }
-    }
     const perType=new Map();
     for(const [type,p] of providers) if(p.prepare && (project.documents || []).some(d=>d.items?.some(i=>p.matches(i)))) perType.set(type,p.prepare(project,context) || {});
     return {...context,perType};
@@ -172,7 +149,7 @@ globalThis.WaffleNotebook = (() => {
     }
     return {total,rows};
   }
-  const api=Object.freeze({projectToken,clipboardSource,copyBindings,register,isNote,describe,compare,required,prepare,demand,moveBindings,read,bodyText,textBody,parseInline,validate,styles,fonts,safeURL,color});
+  const api=Object.freeze({projectToken,clipboardSource,copyBindings,register,isNote,describe,compare,contentKinds,prepare,moveBindings,read,bodyText,textBody,parseInline,validate,styles,fonts,safeURL,color});
   function imageChanges(keys,a,da,b,db) {
     const fields=keys.filter(k=>a[k]!==b[k] && (typeof a[k]!=="object" || !a[k] || JSON.stringify(a[k])!==JSON.stringify(b[k])));
     if(JSON.stringify(da.fields)!==JSON.stringify(db.fields))fields.push("fields");
@@ -188,9 +165,9 @@ globalThis.WaffleNotebook = (() => {
     width:i.width,pointCount:i.points?.length || 0
   }),compare:(a,da,b,db)=>imageChanges(["imageId","shape","at","to","width","colour","points","richText"],a,da,b,db)});
   register("math",{matches:i=>i?.kind==="textframe" && i.math===true,
-    describe:(_p,_d,i)=>({label:"Equation",text:globalThis.WaffleMath?.layout(i.text,{display:true})?.plain || i.text,fields:[]}),
+    describe:(_p,_d,i)=>({label:"Equation",text:Host.get("mathLayout")?.layout(i.text,{display:true})?.plain || i.text,fields:[]}),
     compare:(a,da,b,db)=>a.text===b.text?[]:[{kind:"formula",before:{source:a.text,text:da.text},after:{source:b.text,text:db.text},text:"Equation source changed",fields:["text"]}]});
   if(globalThis.WaffleCalculationRecords?.descriptor) register("calculation",globalThis.WaffleCalculationRecords.descriptor);
-  for(const p of ["WaffleSheetWidgets","WaffleCalculationRecords","WaffleMath","WaffleMarkup"]) globalThis[p]?.registerNotebook?.(api);
+  Host.provide("notebook",api);
   return api;
 })();

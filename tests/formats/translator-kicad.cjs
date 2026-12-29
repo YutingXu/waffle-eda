@@ -290,9 +290,9 @@ for (const name of ["parts","hierarchy","stackup","net-intent","signals","altium
   const run = (id, value, options, bare) => {
     const rows = [], fidelity = {add:(kind,status,source,reason,count=1) => rows.push({kind,status,source,reason,count}), note(){}};
     const saved = globalThis.WaffleRules;
-    if (bare) globalThis.WaffleRules = undefined;
+    if (bare) { globalThis.WaffleRules = undefined; WaffleKernelHost.provide("rulesEngine", null); }
     try { return {rows, out:WaffleTranslatorExports[id].export(value, options, fidelity)}; }
-    finally { globalThis.WaffleRules = saved; }
+    finally { globalThis.WaffleRules = saved; WaffleKernelHost.provide("rulesEngine", saved); }
   };
   const board = run("kicad", model, {scope:"document", documentId:doc.id, primaryOnly:true});
   const project = run("kicad", model, {scope:"project"});

@@ -545,7 +545,9 @@ interface WaffleModelAPI {
 }
 interface WaffleModelValidator {
   project?: (p: any, ctx: {invalid: () => never; lenient: boolean; normalize: boolean}) => void;
+  definition?: (d: any, ctx: {invalid: () => never; lenient: boolean; normalize: boolean}) => void;
   document?: (d: any, ctx: {invalid: () => never; lenient: boolean; normalize: boolean}) => void;
+  item?: (i: any, d: any, ctx: {invalid: () => never; lenient: boolean; normalize: boolean}) => void;
   afterProject?: (p: any, ctx: {invalid: () => never; lenient: boolean; normalize: boolean}) => void;
 }
 interface WaffleRegionShapeProvider {
@@ -1269,6 +1271,7 @@ declare var WaffleSchObjectForms: WaffleGen<"WaffleSchObjectForms">; // app/sch-
 declare var WaffleSchFields: WaffleGen<"WaffleSchFields">; // app/sch-fields.js
 declare var WaffleTabDrop: WaffleGen<"WaffleTabDrop">; // app/tab-drop.js
 declare var WaffleSchObjectInspector: WaffleGen<"WaffleSchObjectInspector">; // app/sch-object-inspector.js
+declare var WaffleSchSemantics: WaffleGen<"WaffleSchSemantics">; // app/kernel/model/sch-semantics.js
 declare var WaffleSchObjects: WaffleGen<"WaffleSchObjects">; // app/sch-objects.js
 declare var WaffleSchObjectTools: WaffleGen<"WaffleSchObjectTools">; // app/sch-object-tools.js
 declare var WaffleSchPatch: WaffleGen<"WaffleSchPatch">; // app/sch-patch.js

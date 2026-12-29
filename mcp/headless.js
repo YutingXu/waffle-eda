@@ -2194,7 +2194,7 @@ globalThis.WaffleHeadless = (() => {
     stackup_get: stackupGet, stackup_change: stackupChange, impedance_plan: impedancePlan, net_lengths: netLengths, matched_lengths: matchedLengths, pour,
     route, autoroute, fanout, replicate_layout: replicateLayout, extract_layout_block: extractLayoutBlock, transplant_layout_block: transplantLayoutBlock, command: editorCommand,
     butter_command:butterCommand, butter_result:butterResult, butter_record:butterRecord,
-    ...AUTHOR_OPS, notebook_modules:a=>({names:WaffleNotebook.required([project()],{docId:a.document_id,itemId:a.item_id}).map(row=>row.name)}),
+    ...AUTHOR_OPS, notebook_modules:a=>({kinds:WaffleNotebook.contentKinds([project()],{docId:a.document_id,itemId:a.item_id})}),
     list_notebook: listNotebook, notebook_widgets: notebookWidgets, translate, translate_input: translateInput, translated_text: translatedText, translated_file: translatedFile, render, export_pdf: exportPdf, export_drawing: exportDrawing, drawing_edit: drawingEdit, proposal, save_folder: saveFolder, adopt_revision_store: adoptRevisionStore, commit, commit_butter:commitButter, reset, release, export: exportProject, adopt, apply_proposal:applyProposal, check_proposal: checkProposal};
 
   const calculationReads=new Map();

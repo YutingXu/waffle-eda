@@ -1494,11 +1494,11 @@ globalThis.WaffleJournal = (() => {
     if (!v && rev == null) return null;
     let cache = sheetCaches.get(project);
     if (!cache) { cache = {sheets:new WeakMap()}; sheetCaches.set(project, cache); }
-    const objects = WaffleKernelHost.get("schObjects"), old = cache.sheets.get(doc);
-    const geometry = old && old.items === doc.items && old.count === doc.items.length && old.source === doc.sourceName && old.objects === objects;
+    const objects = WaffleKernelHost.get("schObjects"), harness = WaffleKernelHost.get("harness"), old = cache.sheets.get(doc);
+    const geometry = old && old.items === doc.items && old.count === doc.items.length && old.source === doc.sourceName && old.objects === objects && old.harness === harness;
     if (!v) {
       if (geometry && !old.v && old.rev === rev && old.defs === defs) return old;
-      const e = {items:doc.items, count:doc.items.length, source:doc.sourceName, objects, rev, defs, projectCache:cache};
+      const e = {items:doc.items, count:doc.items.length, source:doc.sourceName, objects, harness, rev, defs, projectCache:cache};
       cache.sheets.set(doc, e);
       return e;
     }
@@ -1519,7 +1519,7 @@ globalThis.WaffleJournal = (() => {
       if (defs && defs.get(id) !== def) return null; // custom definitions and placement previews
       deps.push([id, def, definitionVersion(def)]);
     }
-    const e = {items:doc.items, count:doc.items.length, source:doc.sourceName, objects, deps, v, projectCache:cache};
+    const e = {items:doc.items, count:doc.items.length, source:doc.sourceName, objects, harness, deps, v, projectCache:cache};
     cache.sheets.set(doc, e);
     return e;
   }

@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
 // Board shape: an exact board outline made of lines and arcs, with cutouts.
 //
 // doc.outline stays the flattened outer polygon so every existing consumer
@@ -392,8 +393,7 @@ globalThis.WaffleBoardShape = (() => {
       }
     });
   };
-  if (globalThis.Waffle) registerWithModel(globalThis.Waffle);
-  else (globalThis[Symbol.for("waffle.modelHooks")] ??= []).push(registerWithModel);
+  WaffleKernelHost.when("model", registerWithModel, "validator:boardShape");
 
   return {
     TOL, CHAIN_TOL, roundPoint:P, roundScalar:r6, validSegment:validSeg, validPoint:pt, boundsOf, mapCutoutRegions,

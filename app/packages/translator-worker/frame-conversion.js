@@ -500,9 +500,15 @@ globalThis.WaffleFrameConversion = (() => {
     return {notes,calculations,widgets,modules:notes?["WaffleNotebook",...(calculations?["WaffleCalculations"]:[]),...(widgets?["WaffleSheetWidgets"]:[])]:[]};
   }
   async function prepareNotes(project) {
-    if (!notebookNeeds(project).notes) return;
-    const n=globalThis.WaffleNotebook || (globalThis.WaffleLazy?.modules?.().includes("WaffleNotebook") ? await WaffleLazy.need("WaffleNotebook") : null);
-    await n?.demand?.([project]);
+    const needs = notebookNeeds(project);
+    if (!needs.notes) return;
+    const lazy = globalThis.WaffleLazy, available = lazy?.modules?.();
+    if (!available) return;
+    const n = globalThis.WaffleNotebook || (available.includes("WaffleNotebook") ? await lazy.need("WaffleNotebook") : null);
+    const readers = {calculation: "WaffleCalculations", table: "WaffleTableVisual", widget: "WaffleSheetWidgets", markup: "WaffleMarkup"};
+    const names = (n?.contentKinds ? n.contentKinds([project]).map(k => readers[k]) : needs.modules)
+      .filter(name => name && !globalThis[name] && available.includes(name));
+    if (names.length) await lazy.need(names);
   }
   function moveReferences(project,from,to,moved,{links,channels}) {
     for (const r of Object.values(project.review?.records || {}))

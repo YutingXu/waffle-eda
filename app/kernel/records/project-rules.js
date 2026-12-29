@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
 // Project rules (docs/design/unified-rules-and-checks.md §1.2–1.6): the one rule store of a project, for the
 // schematic and the layout (format 1.4, docs/format-versioning.md).
 //
@@ -27,8 +28,8 @@
 //   WaffleProjectRules.types / ercType(id)  rule type metadata: domains, where, defaultSeverity
 // Lazy (loaded with WaffleRules).
 globalThis.WaffleProjectRules = (() => {
-  const G = globalThis, VERSION = 3;
-  const R = () => G.WaffleRules || fail("Design rules are not loaded.");
+  const G = globalThis, Host = G.WaffleKernelHost, VERSION = 3;
+  const R = () => Host.get("rulesEngine") || fail("Design rules are not loaded.");
   const plain = o => o !== null && typeof o === "object" && !Array.isArray(o);
   const clone = v => v == null || typeof v === "string" || typeof v === "boolean" || Number.isFinite(v) ? v : JSON.parse(JSON.stringify(v));
   const fail = m => { throw Object.assign(Error(m), {quiet:true}); }; // a refusal: the caller shows the reason
@@ -48,7 +49,7 @@ globalThis.WaffleProjectRules = (() => {
   const SEVERITY_LEVEL = {off: "No Report", hint: "Warning", warning: "Warning", error: "Error", fatal: "Fatal"};
   const pascal = id => id.charAt(0).toUpperCase() + id.slice(1);
   const ercType = id => "erc" + pascal(id);
-  function ercChecks() { return G.WaffleERC?.CHECKS || []; }
+  function ercChecks() { return Host.get("erc")?.CHECKS || []; }
   // {type: {title, category, domains, where, defaultSeverity, check?}}; layout types come from rules.js TYPES.
   function types() {
     const out = {};
@@ -209,7 +210,7 @@ globalThis.WaffleProjectRules = (() => {
   }
   // The ERC settings in WaffleERC.stored's shape, from the unscoped ERC rules (scoped ones apply per finding).
   function erc(project, b = book(project)) {
-    const E = G.WaffleERC; if (!E) return null;
+    const E = Host.get("erc"); if (!E) return null;
     const cfg = E.defaults();
     for (const r of ercFallbacks(project,b).values()) {
       if (r.type === "ercPinMatrix") for (const [k, v] of Object.entries(r.matrix || {})) cfg.matrix[k] = SEVERITY_LEVEL[v];
@@ -222,22 +223,22 @@ globalThis.WaffleProjectRules = (() => {
   // Explicit source-rule reads may receive either an imported 1.x board or a
   // clean editor board whose original fields belong to its import report.
   function sourceDocument(doc) {
-    return !doc || doc.sourceRules !== undefined ? doc : G.WaffleImportReports?.sourceDocument(doc) || doc;
+    return !doc || doc.sourceRules !== undefined ? doc : Host.get("importReports")?.sourceDocument(doc) || doc;
   }
   // A board imported before origin.record was introduced can still be linked
   // by its original name and kind when exactly one such source record exists.
   function originRecords(doc, list) {
-    const result = new Map(), sources = sourceDocument(doc)?.sourceRules;
+    const result = new Map(), sources = sourceDocument(doc)?.sourceRules, AR = Host.get("altiumRules");
     let names;
     for (const r of list) {
       const o = r.origin;
       if (o?.kind !== "import" || o.tool !== "Altium" || o.board !== doc.id) continue;
       let n = o.record;
-      if (n == null && sources && G.WaffleAltiumRules) {
+      if (n == null && sources && AR) {
         if (!names) {
           names = new Map();
           sources.forEach((line,i) => {
-            const {kind,name} = G.WaffleAltiumRules.describe(line), key = kind.toLowerCase()+"\0"+name.toLowerCase();
+            const {kind,name} = AR.describe(line), key = kind.toLowerCase()+"\0"+name.toLowerCase();
             names.set(key,names.has(key)?null:i+1);
           });
         }
@@ -559,8 +560,7 @@ globalThis.WaffleProjectRules = (() => {
       }
     });
   };
-  if (G.Waffle) registerWithModel(G.Waffle);
-  else (G[Symbol.for("waffle.modelHooks")] ??= []).push(registerWithModel);
+  Host.when("model", registerWithModel, "validator:rules");
 
   return Object.freeze({VERSION, SEVERITIES, WHERE, CLASS_KEYS, CALCULATION, types, ercType, isErc, appliesToBoard, layoutRule, validate, setAside, strip, book, forBoard, erc, ercFallbacks, sourceDocument, originRecords, edit, setBoard, setErc, setNetScope, setCalculationOptions, store, dropBoards, absorb,
     LEVEL_SEVERITY, SEVERITY_LEVEL});

@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 // The lazy read bridge used by the editor, palette and frozen output consumers.
 // Authored calculations and edits are owned by WaffleCalculationSheet.
 globalThis.WaffleCalculations = (() => {
@@ -612,8 +613,10 @@ globalThis.WaffleCalculations = (() => {
   const syncRules = project => G.WaffleCalculationChecks?.syncRules(project);
   const stats = () => pool?.stats() || {started: 0, jobs: 0, local: 0, workerMs: 0};
 
-  return Object.freeze({acceptsPaletteText, hasBlocks, bindSource, fieldExpression, evaluate, evaluateSnapshot, evaluateExpressionSnapshot,
+  const exported = Object.freeze({acceptsPaletteText, hasBlocks, bindSource, fieldExpression, evaluate, evaluateSnapshot, evaluateExpressionSnapshot,
     knownSnapshot, generationOf, peek, listen, answer, resolvePaletteAnswer, applyPaletteAnswer, evaluateExtensionFunction,
     validateExtensionFunctions, syncRules, stats});
+  WaffleKernelHost.provide("calculationEvaluator", exported);
+  return exported;
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleCalculations;

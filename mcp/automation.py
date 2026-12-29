@@ -2379,9 +2379,9 @@ class Automation:
     def tool_list_notebook(self, a):
         import extensions as EXT
         from board_runner import MODULES
-        needs = self.js("notebook_modules", a, modules=("notebook",))[0]["names"]
-        readers = {"WaffleCalculations": "calculations", "WaffleSheetWidgets": "sheet-widgets", "WaffleTableVisual": "table-visual", "WaffleMarkup": "review-notes-model"}
-        modules = ("notebook",) + tuple(readers[name] for name in needs if readers.get(name) in MODULES)
+        kinds = self.js("notebook_modules", a, modules=("notebook",))[0]["kinds"]
+        readers = {"calculation": "calculations", "widget": "sheet-widgets", "table": "table-visual", "markup": "review-notes-model"}
+        modules = ("notebook",) + tuple(readers[kind] for kind in kinds if readers.get(kind) in MODULES)
         result = self.js("list_notebook", a, modules=modules)[0]
         ext_items = result.pop("ext_items", ())
         if ext_items:

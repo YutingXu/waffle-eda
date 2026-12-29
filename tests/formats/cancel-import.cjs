@@ -12,6 +12,7 @@ for (const name of ["model", "parts", "sch-objects", "hierarchy", "source-file",
   "polygon-pour", "import-link", "connectivity", "rules", "pcb-appearance", "erc", "eco", "netlist", "translator-table", "translator-registry", "translator-provenance", "sch-appearance", "worker-pool", "library-panel", "library-panel-ui",
   "jobs", "job-host", "import-worker-client", "translator-jobs", "design-reader"]) require(appFile(name + ".js"));
 globalThis.WaffleImportReports = {provenance: () => [], sourceDocument: doc => doc, remember: () => ({}), show() {}, showImport() {}, recent: () => null};
+WaffleKernelHost.provide("importReports", globalThis.WaffleImportReports);
 let button = null, press = () => {};   // press(moment, operation): a request was sent, or its answer has come
 const page = threads.install();
 document.createElement = tag => tag === "button" ? button = {remove() {}} : {};
