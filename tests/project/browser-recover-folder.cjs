@@ -109,6 +109,11 @@ require("../support/async-suite.cjs")(async () => {
     await d.getByText(/does not know where the folder/).waitFor();
     assert.equal(host.opened.size, grants, "a folder looked at and not opened is let go");
     assert.equal(await third.evaluate(() => !!WaffleNavHost.folderProject()), false, "a copy of the folder is not opened in its place");
+    // (Nor does a recent project that does not open keep the draft's folder from being found.)
+    await third.evaluate(() => {
+      const {openRecent} = WaffleHost;
+      WaffleHost.openRecent = async (entry, options) => { if (entry.path.includes("/Copy/")) throw Error("The disk is gone."); return openRecent(entry, options); };
+    });
     host.recents.push(manifest);
     await press("Open project");
     await presented(third);

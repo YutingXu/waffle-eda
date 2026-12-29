@@ -89,8 +89,11 @@ globalThis.WaffleRecover = (() => {
     if (open.has(scope)) throw Error("Close " + title + " in its other window, then open it here. The draft is kept.");
     try {
       // A copy of the folder has the same project ID, so each candidate is asked which folder it is.
+      let refused;
       for (const recent of await native?.linkRecentProjects?.(projectId) || []) {
-        const folder = (await native.openRecent(recent))[0]?.folderProject;
+        let folder;
+        try { folder = (await native.openRecent(recent))[0]?.folderProject; }
+        catch (e) { refused = e; continue; } // silent: probe (another can be the folder; said below when none is)
         if (folder) await native.folderClose({grant: folder.grant});
         if (folder?.draftScope !== folderId) continue;
         // (Nothing to open here: the folder opens in a window of its own.)
@@ -99,6 +102,7 @@ globalThis.WaffleRecover = (() => {
         if (files.length) review();
         return true;
       }
+      if (refused) throw refused;
     } catch (e) { throw Error("Waffle could not open the folder of " + title + ". The draft is kept. " + e.message); }
     throw Error("Waffle does not know where the folder of " + title + " is. Open it with File › Open to be offered this draft. " +
       "If the folder was deleted, first put it back from the Trash or Recycle Bin. The draft is kept.");
