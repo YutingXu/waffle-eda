@@ -377,5 +377,19 @@ const xsBoard = () => board(classBoard().items);
   assert.deepEqual(S.model(p, b2).legacy().xSignalClasses, {XS_C: ["X0"]}, "board 2 kept XS_C xSignal class");
   assert.deepEqual([...S.model(p, b1).netsOfSignal("BUS0")].sort(), ["DP_N", "DP_P"], "bus on board 1 still includes split signal");
   assert.deepEqual([...S.model(p, b2).netsOfSignal("BUS0")].sort(), ["DP_N", "DP_P"], "bus on board 2 still includes original signal");
+  // Multi-role tag (net + pair): clearing pair role on single board preserves net class; clearing net role on b1 isolates from b2.
+  const sb = mk(), sp = project(sb);
+  sp.signals = {version: 1, tags: [{name: "HS", as: {net: "HS", pair: "HS", xsignal: null}}], nets: {VCC: {tags: ["HS"]}},
+    signals: [{id: "s1", kind: "diff", name: "DP0", legs: [{polarity: 1, nets: ["DP_P"]}, {polarity: -1, nets: ["DP_N"]}], tags: ["HS"]}]};
+  S.applyClasses(sp, sb, {diffPairClasses: {}});
+  assert.deepEqual(S.model(sp, sb).legacy().netClasses, {HS: ["DP_N", "DP_P", "VCC"]}, "single-board clearing pair role keeps diff nets in net class");
+  const mb1 = mk(), mb2 = mk(), mp = project(mb1, mb2);
+  mp.signals = {version: 1, tags: [{name: "HS", as: {net: "HS", pair: "HS", xsignal: null}}], nets: {VCC: {tags: ["HS"]}},
+    signals: [{id: "s1", kind: "diff", name: "DP0", legs: [{polarity: 1, nets: ["DP_P"]}, {polarity: -1, nets: ["DP_N"]}], tags: ["HS"]}]};
+  S.applyClasses(mp, mb1, {netClasses: {}});
+  assert.deepEqual(S.model(mp, mb1).legacy().netClasses, {}, "multi-board clearing net role clears b1 net class completely");
+  assert.deepEqual(S.model(mp, mb1).legacy().diffPairClasses, {HS: ["DP0"]}, "multi-board clearing net role preserves b1 pair class");
+  assert.deepEqual(S.model(mp, mb2).legacy().netClasses, {HS: ["DP_N", "DP_P", "VCC"]}, "multi-board clearing net role on b1 leaves b2 net class intact");
+  assert.deepEqual(S.model(mp, mb2).legacy().diffPairClasses, {HS: ["DP0"]}, "multi-board clearing net role on b1 leaves b2 pair class intact");
 }
 console.log("signals ok");

@@ -717,8 +717,15 @@ globalThis.WaffleSignals = (() => {
           let host = null;
           for (const t of owners) {
             pinRoles(t, was, multiBoard);
+            if (roles(t, was).some(r => r !== "pair")) {
+              if (multiBoard && usedElsewhere(out, t, board, "pair")) {
+                const rep = {name: freeTagName(t.name), as: {...t.as, pair: null}};
+                out.tags.push(rep);
+                swapSignalTag(out, t.name, rep.name, multiBoard, boards, oldModel, x => x.kind === "diff");
+              } else t.as.pair = null;
+              continue;
+            }
             stripSignalTag(out, t.name, multiBoard, boards, oldModel, x => x.kind === "diff");
-            if (roles(t, was).some(r => r !== "pair")) { if (!(multiBoard && usedElsewhere(out, t, board, "pair"))) t.as.pair = null; continue; }
             if (!multiBoard && t.altium?.pairMembers) delete t.altium.pairMembers;
             host = t;
           }
@@ -737,7 +744,14 @@ globalThis.WaffleSignals = (() => {
           for (const t of owners) {
             pinRoles(t, was, multiBoard);
             stripNetTag(out, t.name, multiBoard, boards);
-            if (roles(t, was).some(r => r !== "net")) { if (!(multiBoard && usedElsewhere(out, t, board, "net"))) t.as.net = null; continue; }
+            if (roles(t, was).some(r => r !== "net")) {
+              if (multiBoard && usedElsewhere(out, t, board, "net")) {
+                const rep = {name: freeTagName(t.name), as: {...t.as, net: null}};
+                out.tags.push(rep);
+                swapSignalTag(out, t.name, rep.name, multiBoard, boards, oldModel);
+              } else t.as.net = null;
+              continue;
+            }
             stripSignalTag(out, t.name, multiBoard, boards, oldModel);
             host = t;
           }
@@ -816,11 +830,15 @@ globalThis.WaffleSignals = (() => {
     }
   }
   function stripSignalTag(out, t, board, boards, oldModel, pred = null) {
+    swapSignalTag(out, t, null, board, boards, oldModel, pred);
+  }
+  function swapSignalTag(out, t, nextTag, board, boards, oldModel, pred = null) {
     const added = [];
     for (const s of out.signals) {
       if (!forBoard(s, board) || !s.tags || pred && !pred(s) || !s.tags.some(x => lower(x) === lower(t))) continue;
       const target = isolateSignal(out, s, board, boards, oldModel, added);
       const rest = target.tags.filter(x => lower(x) !== lower(t));
+      if (nextTag && !rest.some(x => lower(x) === lower(nextTag))) rest.push(nextTag);
       if (rest.length) target.tags = rest; else delete target.tags;
     }
     if (added.length) out.signals.push(...added);
