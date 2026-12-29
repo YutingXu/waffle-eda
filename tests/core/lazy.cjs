@@ -157,7 +157,7 @@ for (const a of ["library-panel", "footprint-wizard", "footprint-editor", "symbo
 assert.ok(L.forAction("rules", "pcb").includes("WaffleRulesEditor") && L.forAction("stackup", "pcb").includes("WaffleStackupUI"));
 assert.deepEqual([L.forAction("length", "pcb"), L.forAction("length-tune", "pcb")], [["WaffleLengthUI"], ["WaffleLengthUI"]], "the tuning tools are the module's own");
 assert.deepEqual(L.forAction("viaTemplates", "pcb"), ["WaffleViaStackUI"]);
-assert.deepEqual(L.forAction("via", "pcb"), ["WaffleViaStack", "WaffleRules", "WaffleFabProfiles"], "placing a via checks manufacturing rules for its stack");
+assert.deepEqual(L.forAction("via", "pcb"), ["WaffleViaStack", "WaffleRules"], "placing a via checks manufacturing rules for its stack");
 assert.equal(L.forAction("via", "schematic"), null);
 // Modules that call the board core get it as a dependency.
 for (const n of ["WaffleRouter", "WaffleDRC", "WaffleFabOutputs", "WaffleLength", "WaffleRigidFlex", "WaffleKiCad", "WaffleAutorouter", "WaffleFabProfiles"]) {
