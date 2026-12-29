@@ -31,7 +31,7 @@ const DATE = "2026-11-19T12:00:00Z";
 {
   const p = mcadBoard(), d = p.documents[0], w = F.write(p, d, {date: DATE});
   assert.equal(w.emn.name, "Board.emn"); assert.equal(w.emp.name, "Board.emp");
-  assert.match(w.emn.text, /^\.HEADER\nBOARD_FILE 3\.0 "Waffle" 2026\/11\/19\.12:00:00 1\n"Board" MM\n\.END_HEADER\n\.BOARD_OUTLINE ECAD\n1\.6\d*\n/);
+  assert.match(w.emn.text, /^\.HEADER\nBOARD_FILE 3\.0 "Waffle 2" 2026\/11\/19\.12:00:00 1\n"Board" MM\n\.END_HEADER\n\.BOARD_OUTLINE ECAD\n1\.6\d*\n/);
   assert.match(w.emn.text, /\n0 55 0 90\n|\n0 60 -5 -90\n|\n0 55 0 -90\n|\n0 60 -5 90\n/, "the rounded corner is an arc record");
   assert.match(w.emn.text, /3\.2 4 -36 NPTH BOARD MTG ECAD/);
   assert.match(w.emn.text, /"R0603" "res_0\.5" "R1"\n10 -10 0 0 TOP PLACED/);
@@ -63,6 +63,17 @@ const DATE = "2026-11-19T12:00:00Z";
   // A hole removed in MCAD is proposed for removal (IDF is a full data set).
   const removed = F.write(p, d, {date: DATE}).emn.text.replace(/\n3\.2 4 -36 NPTH BOARD MTG ECAD/, "");
   assert.deepEqual(MC.compare(p, d, F.read(removed)).map(x => x.kind), ["hole-remove"]);
+}
+// Waffle 0.8.9 and earlier count a bottom part's angle from the top and write the upper limit of a keep-out. Their files
+// carry "Waffle" without a number and still propose nothing; an edit in one is read. A tool that leaves the name out gets a note.
+{
+  const p = mcadBoard(), d = p.documents[0], w = F.write(p, d, {date: DATE}), older = w.emn.text.replace('"Waffle 2"', '"Waffle"').replace("0 90 BOTTOM", "0 270 BOTTOM").replace("BOTH 0\n", "BOTH 2.5\n");
+  const labels = text => MC.compare(p, d, F.read(text, w.emp.text)).map(x => x.label);
+  assert.deepEqual(labels(older), []);
+  assert.deepEqual(MC.compare(p, d, F.read(older.replace("0 270 BOTTOM", "0 300 BOTTOM"))).map(x => [x.ref, x.after.angle]), [["U1", 60]]);
+  assert.match(labels(older.replace("BOTH 2.5\n", "BOTH 4\n")).join(), /^Keep-out \(component\) from 4 mm up changed$/);
+  assert.match(labels(older.replace('"Waffle"', '"MCAD"')).join("|"), /^U1 rotated\|All components on the bottom have their angle counted the other way round/);
+  assert.deepEqual(labels(w.emn.text.replace('"Waffle 2"', '"MCAD"')), []);
 }
 // A cutout cut short is not one MCAD removed, nor is a slot, which IDF has as a cutout.
 {

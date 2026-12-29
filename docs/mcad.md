@@ -82,6 +82,7 @@ Files are named after the board. Two boards of one name get their id in the name
   - one `.ELECTRICAL` package per footprint, outline and height; a mirrored part has its own, reflected package.
 - **Import.** Choose an `.emn` in File › Import › MCAD changes (IDX)…, together with its `.emp` to compare component heights as well. IDF has no identifiers, so components match by designator and holes by position and diameter.
   - IDF 3.0 and 2.0 are read; any other version is refused. IDF 2.0 does not state plating, so new holes are proposed as non-plated.
+  - Waffle 0.8.9 and earlier counted the angle of a component on the bottom from the top side, and wrote the upper limit of a keep-out as its height. Waffle knows these files by their header and reads them as they were meant. When a mechanical tool has written such a file again without that header, a note tells you that the angles of the bottom components look counted the other way round. 0.8.9 itself does not read the new files that way, so exchange with the same version on both sides, and export a new file for MCAD after an update.
   - Components marked `UNPLACED` stay where they are.
   - `.PLACE_REGION` is the area of a group of components. Waffle has no such area and names it in a note. (Waffle 0.8.7 and earlier wrote their keep-ins there; those are still read.)
   - Keep-outs from an `.emn` imported with Waffle 0.8.7 or earlier were stored as the space below their height. They can't be told from real ones, so they stay as they are: import the file again to correct them.

@@ -24,7 +24,10 @@ globalThis.WaffleIDF = (() => {
 
   // IDF turns a component counter-clockwise as seen from its own side of the board: a bottom one is turned, then turned
   // over about its Y axis. Waffle's angles are clockwise seen from the top. The same rule both ways.
-  const spin = (angle, side) => M().norm(side === "Bottom" ? angle : -angle);
+  // older: a file of Waffle 0.8.9 or earlier, whose source is "Waffle" without a number. It counts the angles of both
+  // sides from the top, and the height of its PLACE_KEEPOUT is the upper limit of the area (mcad.js compareKeepouts).
+  const SOURCE = "Waffle 2", OLDER = "Waffle";
+  const spin = (angle, side, older) => M().norm(side === "Bottom" && !older ? angle : -angle);
 
   // ---------------------------------------------------------------- writer
   // A loop as IDF point records (Y up). contour: Waffle segments (lines, arcs) or null; pts: polygon (Y down).
@@ -52,7 +55,7 @@ globalThis.WaffleIDF = (() => {
     const MC = M(), snap = MC.exportSnapshot(project, doc, {...o, single: true}), b = snap.board;
     o.snapshotResult?.(snap);
     const name = MC.fileBase(project, doc);
-    const L = [".HEADER", "BOARD_FILE 3.0 \"Waffle\" " + idfDate(o.date) + " 1", q(b.name) + " MM", ".END_HEADER", ".BOARD_OUTLINE ECAD", n6(b.thickness)];
+    const L = [".HEADER", "BOARD_FILE 3.0 " + q(SOURCE) + " " + idfDate(o.date) + " 1", q(b.name) + " MM", ".END_HEADER", ".BOARD_OUTLINE ECAD", n6(b.thickness)];
     L.push(...loopRecords(0, b.contour, b.outline, true));
     const cuts = b.cutoutContours?.length ? b.cutoutContours : b.cutouts;
     cuts.forEach((c, i) => L.push(...loopRecords(i + 1, b.cutoutContours?.length ? c : null, b.cutoutContours?.length ? null : c, false)));
@@ -93,7 +96,7 @@ globalThis.WaffleIDF = (() => {
       if (!packages.has(geom + "|" + part)) packages.set(geom + "|" + part, {geom, part, p, fp});
     }
     L.push(".END_PLACEMENT");
-    const E = [".HEADER", "LIBRARY_FILE 3.0 \"Waffle\" " + idfDate(o.date) + " 1", ".END_HEADER"];
+    const E = [".HEADER", "LIBRARY_FILE 3.0 " + q(SOURCE) + " " + idfDate(o.date) + " 1", ".END_HEADER"];
     for (const {geom, part, p, fp} of packages.values()) {
       E.push(".ELECTRICAL", q(geom) + " " + q(part) + " MM " + n6(p.height), ...loopRecords(0, null, fp, true), ".END_ELECTRICAL");
     }
@@ -211,6 +214,7 @@ globalThis.WaffleIDF = (() => {
     const version = (head.rows[0]?.[1] || "3.0").replace(/^v/i, "").replace(",", "."), v2 = /^2(\.0*)?$/.test(version);
     if (!v2 && !/^3(\.|$)/.test(version)) throw Error("IDF version " + version.slice(0, 20) + " can't be read. Export IDF 3.0 or 2.0 from the mechanical tool.");
     if (v2) design.compare = {ignorePlating: true};
+    if (design.header.system === OLDER) design.older = true;
     const unread = new Map(), groups = [];
     let unclosed = 0;
     const heights = new Map(), budget = {points: LIMITS.points * 8};
@@ -276,7 +280,7 @@ globalThis.WaffleIDF = (() => {
           // An unplaced component's position means nothing.
           if (/^UNPLACED$/i.test(b[turn + 2] || "")) { (design.unplaced ||= []).push(a[2]); trace?.omitted("Component placement", s.tag + "/" + i, "The component is not placed in the file."); continue; }
           const side = /^BOTTOM$/i.test(b[turn + 1]) ? "Bottom" : "Top";
-          design.parts.push({ident: null, ref: a[2], x: num(b[0], "x") * scale, y: -num(b[1], "y") * scale, angle: spin(num(b[turn], "rotation"), side), side,
+          design.parts.push({ident: null, ref: a[2], x: num(b[0], "x") * scale, y: -num(b[1], "y") * scale, angle: spin(num(b[turn], "rotation"), side, design.older), side,
             lift: v2 ? 0 : num(b[2], "mounting height") * scale, height: heights.get(a[0] + "|" + a[1]) ?? null});
         }
         if (stray) design.notes.push(stray + (stray === 1 ? " incomplete .PLACEMENT line was" : " incomplete .PLACEMENT lines were") + " skipped.");
