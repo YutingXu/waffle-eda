@@ -311,7 +311,9 @@ const LIMIT = 4 * 1048576, NOTE = "n".repeat(1000);
     U.reset(); const tracks = Array.from({length: 3000}, (_, i) => ({id: "t" + i, kind: "track", layer: "Top", width: .2, points: [[i, 0], [i + .5, 0]]}));
     const ps = {id: "p", library: [], documents: [{id: "d", kind: "pcb", items: tracks}]};
     U.mark(ps); eq(jobs.size, 1); const [job, warm] = jobs.entries().next().value; eq(job, 0); jobs.delete(job);
-    warm({didTimeout: true, timeRemaining: () => 0}); eq(jobs.size, 0); tracks[0].width = .3; J.touch(ps); eq(jobs.size, 1);
+    // A late idle turn has 4 ms of its own; the clock stands still, so a slow machine primes the board in one turn too.
+    const running = saveGlobals(["performance"]); Object.defineProperty(globalThis, "performance", {configurable: true, value: {now: () => 0}});
+    try { warm({didTimeout: true, timeRemaining: () => 0}); } finally { running(); } eq(jobs.size, 0); tracks[0].width = .3; J.touch(ps); eq(jobs.size, 1);
     U.scheduler(null); J.sync(ps); eq(jobs.size, 0); U.reset(); U.scheduler(sched());
     U.mark({id: "p2", library: [], documents: [{id: "d", kind: "pcb", items: tracks}]}); eq(jobs.size, 1); U.scheduler(null); U.reset(); eq(jobs.size, 0);
   } finally { U.reset(); U.scheduler(prev); }

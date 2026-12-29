@@ -1094,12 +1094,20 @@ require("../support/async-suite.cjs")(async () => {
       await page.waitForFunction(() => WaffleAssemblyUI.current()?.state?.quantities != null);
     }
 
-    // Beside the two docks the names of the parts and the count of each build are whole.
-    const cutQty = await page.evaluate(() => [...document.querySelectorAll(".asm-quantities :is(th.is-number, td)")].filter(c => c.matches("th") || /mains lead$/.test(c.textContent)).filter(c => {
-      const text = document.createRange(), style = getComputedStyle(c); text.selectNodeContents(c);
-      return text.getBoundingClientRect().width > c.getBoundingClientRect().width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) + .1;
-    }).map(c => c.textContent));
-    assert.deepEqual(cutQty, [], "no build count and no short part name is cut");
+    // Beside the two docks the count of each build is whole in the font of the machine. The names of the parts share the room
+    // that is left, so theirs is measured in one font: Linux has the widths of Arial as Liberation Sans.
+    const cutQty = await page.evaluate(() => {
+      const cells = [...document.querySelectorAll(".asm-quantities :is(th.is-number, td)")], root = document.documentElement.style;
+      const cut = list => list.filter(c => {
+        const text = document.createRange(), style = getComputedStyle(c); text.selectNodeContents(c);
+        return text.getBoundingClientRect().width > c.getBoundingClientRect().width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) + .1;
+      }).map(c => c.textContent);
+      const counts = cells.filter(c => c.matches("th")), names = cells.filter(c => /mains lead$/.test(c.textContent)), found = cut(counts);
+      root.setProperty("--font-ui", 'Arial, "Liberation Sans"');
+      try { return {counts: counts.length, names: names.length, cut: [...found, ...cut(names)]}; } finally { root.removeProperty("--font-ui"); }
+    });
+    assert.ok(cutQty.counts && cutQty.names, "Quantities shows the build counts and the mains leads");
+    assert.deepEqual(cutQty.cut, [], "no build count and no short part name is cut");
     await setTheme(page, "light");
     await shot(page, "10-nested-quantities-light");
 
