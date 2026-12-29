@@ -218,7 +218,7 @@ async function waysIn(page) {
     await page.waitForFunction(() => WafflePalette.readyIndex());
     assert.ok(await dialog.locator(".nav-palette-close").isVisible(),"the head ends in ×");
     const seen = await dialog.evaluate(d => ({hint:d.querySelector("[role=combobox]").placeholder,
-      rows:[...d.querySelectorAll("[role=option]")].map(o => o.innerText.replace(/\s+/g," ")),groups:[...d.querySelectorAll(".nav-palette-group")].map(g => g.textContent)}));
+      rows:[...d.querySelectorAll("[role=option]")].map(o => o.textContent.replace(/\s+/g," ")),groups:[...d.querySelectorAll(".nav-palette-group")].map(g => g.textContent)}));
     assert.doesNotMatch(seen.hint,/…$/);
     assert.ok(!seen.groups.some(g => /^Top hit/.test(g)),"nothing typed has no top hit");
     return seen;
