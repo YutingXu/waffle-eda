@@ -652,8 +652,10 @@ globalThis.WaffleAssemblyHeadless = (() => {
     headless(op, a, ctx, body) {
       const run = OPS[op] || fail("Unknown assembly operation " + op + ".");
       if (READING.has(op)) readyForCall = true;
+      let again = false; // The same call comes again once the modules it needs are loaded, with the children that were read for it.
       try { return run(a, ctx, body); }
-      finally { if (!READING.has(op)) afterCall(ctx); }
+      catch (e) { again = !!e?.followModules; throw e; }
+      finally { if (!READING.has(op) && !again) afterCall(ctx); }
     }
   });
 })();

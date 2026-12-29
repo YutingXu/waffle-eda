@@ -1564,13 +1564,21 @@ class Assembly(Client, unittest.TestCase):
             self.assertIn(b'"name":"Instrument Recovered"', self.path.read_bytes())
 
     def test_command_line(self):
-        def run(tool, args):
-            return subprocess.run([sys.executable, "-B", str(SERVER), "--project", str(self.path), "--workspace-root", str(self.root), "--cli", tool, "--args", json.dumps(args)],
+        def run(tool, args, path=self.path):
+            return subprocess.run([sys.executable, "-B", str(SERVER), "--project", str(path), "--workspace-root", str(self.root), "--cli", tool, "--args", json.dumps(args)],
                                   capture_output=True, text=True, timeout=60)
         out = run("assembly_report", {"section": "findings"})
         self.assertEqual(out.returncode, 0, out.stderr)
         self.assertEqual((json.loads(out.stdout)["complete"], json.loads(out.stdout)["blocking"]), (True, 0))
         self.assertNotEqual(run("assembly_report", {"uses": "Rear"}).returncode, 0)
+        # The first edit of a product that has a board with a pour, which loads what follows an edit of one.
+        own = self.root / "Own/Own.waffle"
+        write_design(own, model("Own", [{"id": "gnd", "kind": "polygon", "layer": "Top", "net": "GND", "points": [[1, 1], [39, 1], [39, 19], [1, 19]]}]))
+        first = {"edits": [BUILD[0]], "mode": "proposal"}
+        added = run("edit_assembly", first, own)
+        self.assertEqual(added.returncode, 0, added.stdout + added.stderr)
+        with self.server(own, "--workspace-root", str(self.root)):
+            self.assertIn("proposal_file", self.call("edit_assembly", first))
 
 
 if __name__ == "__main__":
