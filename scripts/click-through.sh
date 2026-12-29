@@ -214,14 +214,9 @@ async function runOne(a,loadWait){
     if(VIA==="command"){if(n?.disabled)return {a,skip:"disabled"};window.dispatchEvent(new CustomEvent("atrium-command",{detail:a}));}
     else{if(!n)return {a,skip:"absent"};if(n.disabled)return {a,skip:"disabled"};n.click();}
   }catch(e){__errs.push("throw: "+e.message);}
-  // Lazy modules and workers answer on the real clock: wait until "Loading…" clears, and until an action that has to
-  // show something does. (What the actions below wait for themselves is not asked here.)
-  // (The timer stands while the messages run: with none, virtual time jumps to the end of its budget.)
+  // Lazy modules: wait until "Loading…" clears.
   let st=()=>document.getElementById("status").textContent;
-  const quiet=QUIET.has(a)||QUIET_KIND[KIND].has(a);
-  const own=suffixes||panelId||["add-existing","insights-panel","find-similar","start-page"].includes(a), was=JSON.parse(before).st;
-  const answered=()=>!/^Loading/.test(st())&&(quiet||own||st()!=="·"||JSON.stringify({...sig(),st:was})!==before);
-  for(let i=ONE?2000:600;i>0&&!answered()&&__errs.length===errs;i--){const next=wait(10);for(let k=0;k<500;k++)await tick();await next;}
+  for(let i=0;i<loadWait&&/^Loading/.test(st());i++)await wait(10);
   if(suffixes){
     // Keep the cold frame alive until its save worker and archive request have completed.
     const exportBudget=ONE?20000:6000;
@@ -272,7 +267,7 @@ async function runOne(a,loadWait){
   const e=__errs.slice(errs);
   const missing=seen.filter(t=>MISSING.test(t));if(missingCount()>marks)missing.push("page text: "+((document.body.innerText||"").match(MISSING)||[""])[0]);
   if(/^Loading/.test(s))e.push("still loading");
-  return {a,ok:!e.length&&!missing.length&&(outcome===null?(changed||quiet):!!outcome),changed,status:s==="·"?"":s.slice(0,90),
+  return {a,ok:!e.length&&!missing.length&&(outcome===null?(changed||QUIET.has(a)||QUIET_KIND[KIND].has(a)):!!outcome),changed,status:s==="·"?"":s.slice(0,90),
     ...(outcome===null?{}:{outcome,downloadRequests:downloadRequests.slice(from)}),
     missing:missing.map(t=>t.slice(0,90)),ms:Math.round(performance.now()-t0),errors:e};
 }
