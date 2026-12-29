@@ -250,9 +250,6 @@ globalThis.WaffleFormat2Model = (() => {
   // The working revision's setting row: one per project, so its ID is derived from the manifest's, and a snapshot
   // (withRevisionRecord), the save that follows, the app and MCP all give it the same one.
   const revisionSettingId = manifestId => derivedId("waffle-revision-setting\0" + manifestId);
-  // Newly created project settings derive a deterministic ID from the manifest and key so two branches adding the
-  // same setting share one record ID (existing saved IDs and revisionSettingId are preserved).
-  const projectSettingId = (manifestId, key) => derivedId("waffle-project-setting\0" + manifestId + "\0" + key);
   // IDs a planned save allocates for new records, by scope (an owner, a project setting) and the order drawn there,
   // kept by the planner's caller from one plan to the next until a save writes them (withIdMemo): a revision's
   // snapshot, planned and not written, and the save that follows give a new record the same ID.
@@ -1457,7 +1454,7 @@ globalThis.WaffleFormat2Model = (() => {
     const savedSettings = new Map(), prior = previous && priorMembers(previous);
     if (previous) for (const row of previous.records()) if (row.kind === "projectSetting") savedSettings.set(row.key, row.id);
     function setting(key, value) {
-      const kind = "projectSetting", id = allocate(savedSettings.get(key) ?? (key === "revision" ? revisionSettingId(manifestId) : seededIds ? undefined : projectSettingId(manifestId, key)), "manifest/" + manifestId + "/" + key);
+      const kind = "projectSetting", id = allocate(savedSettings.get(key) ?? (key === "revision" ? revisionSettingId(manifestId) : undefined), "manifest/" + manifestId + "/" + key);
       const encode = (source, path = []) => V.encode(source, key, path, residual(state, manifestId, id, kind));
       rows.push({kind, id, key, value:key === "ruleSets" ?
         ruleSetValue(value, encode, {newer:previous?.newer, previous:previous?.get(id)?.value}) : encode(value)});

@@ -209,7 +209,7 @@ require("../support/async-suite.cjs")(async () => {
   await assert.rejects(run({resolveOwner:{...request,current:{...current,bytes:encode(right)},chooseEdit:true}}), /changed on disk/);
   await assert.rejects(run({resolveOwner:{...request,path:"Unrelated.wsch",chooseEdit:true}}), /membership changed/);
 
-  // Step 1: deterministic projectSetting IDs, key-matched projectSetting merges, 3-way waiver list merges, and 1-line clearance row.
+  // Key-matched projectSetting merges, 3-way waiver list merges, and 1-line clearance row.
   {
     require("../../app/shared/encoding-crypto/sha256.js");
     require("../../app/kernel/records/design-query-record.js");
@@ -233,13 +233,13 @@ require("../support/async-suite.cjs")(async () => {
     const baseProj = makeProject(), baseText = manifestText(baseProj), baseFile = M.parse(baseText, {kind: "project"});
     const cloneProj = p => JSON.parse(JSON.stringify(p));
 
-    // Deterministic projectSetting ID across two independent branches adding waivers for the first time (0 -> +1 vs +1).
+    // Two independent branches add waivers for the first time (0 -> +1 vs +1), each in a row of its own.
     const oursP = cloneProj(baseProj), theirsP = cloneProj(baseProj);
     oursP.waivers = {version: 1, list: [w("w-a", "k1", "Left note")]};
     theirsP.waivers = {version: 1, list: [w("w-b", "k2", "Right note")]};
     const oursText = manifestText(oursP, baseFile), theirsText = manifestText(theirsP, baseFile);
     const idOfSetting = (txt, key) => [...M.parse(txt, {kind: "project"}).records()].find(r => r.kind === "projectSetting" && r.key === key)?.id;
-    assert.equal(idOfSetting(oursText, "waivers"), idOfSetting(theirsText, "waivers"), "new projectSetting gets deterministic ID");
+    assert.notEqual(idOfSetting(oursText, "waivers"), idOfSetting(theirsText, "waivers"));
     const merged01 = mergeRecords(baseText, oursText, theirsText, "project");
     assert.deepEqual(merged01.conflicts, []);
     const merged01Proj = M.manifest(M.parse(merged01.text, {kind: "project"})).project;

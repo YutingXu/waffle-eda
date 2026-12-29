@@ -535,13 +535,13 @@ require("../support/async-suite.cjs")(async () => {
     const M = globalThis.WaffleFormat2Model, id = n => "01a00000-0000-7000-8000-00000000000" + n, {format, version} = A.project("Settings");
     const plain = {format, version, id: id(1), name: "Settings", units: "mm", erc: {matrix: {}}, zeta: {a: 1}, alpha: {b: 2}, library: [], documents: [{id: id(2), kind: "schematic", name: "Main", items: []}],
       revision: {id: id(3), letter: "A", status: "draft", date: "2026-12-27"}};
+    // A save keeps the settings in the order they were made.
+    const {files, manifestPath} = M.fromEditor(plain), reopened = M.projectOfFiles(new Map(files.map(({path, file}) => [path, globalThis.WaffleFormat2.serialize(file)])), manifestPath);
+    assert.deepEqual(Object.keys(reopened).filter(k => ["units", "erc", "zeta", "alpha"].includes(k)), ["units", "erc", "zeta", "alpha"]);
     const revA = R.freeze(plain, {letter: "A", date: "2026-12-27", time: "2026-12-27T12:00:00.000Z"});
     assert.equal(revA.root, "650366f8d114061ae6746f01f2a0d9b2");
     const {revisions: _r, revisionStore: _rs, ...design} = plain;
     assert.equal(Store.keepDraft(plain, Store.snapshot(plain, design), {record: plain.revision, base: revA}), null, "keepDraft creates no draft of an unchanged design");
-    // A normal save names a new setting by its key, so that two branches that add the same one share a row.
-    const settingIds = p => new Map([...M.fromEditor(p).manifest.records()].filter(r => r.kind === "projectSetting" && r.key !== "revision").map(r => [r.key, r.id]));
-    assert.deepEqual([...settingIds(design)].sort(), [...settingIds({...design})].sort());
   }
 
   // ------------------------------------------------------------------ 8. Regression: direct role-mismatch and wrong flat cables never double-report assembly.supply
