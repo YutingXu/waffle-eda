@@ -60,6 +60,12 @@ module.exports = async function tooltips(browser) {
     await tip.waitFor({state:"hidden"});
     await page.locator("#leave-hint").hover();
     await tip.waitFor({state:"hidden"});
+    // The focus that a window takes after the key that opened it asks for no tooltip; a key step to the control does.
+    await page.keyboard.press("F9");
+    await first.focus();
+    await page.waitForTimeout(700);
+    assert.equal(await tip.isVisible(),false);
+    await first.blur();
     await page.keyboard.press("Tab");
     await first.focus();
     await tip.waitFor({state:"visible"});

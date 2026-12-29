@@ -20,7 +20,7 @@ globalThis.WaffleTooltip = (() => {
   const disabled = ":disabled, [aria-disabled=true]", lettering = /[\p{L}\p{N}]/u;
   const halo = 8, slop = 4;
   // asked: when and how trigger was asked for, and the list that has the focus while trigger is its active row.
-  let trigger, asked, visible, timer, warmUntil = 0, repeating = false, touch, spatial, following;
+  let trigger, asked, visible, timer, warmUntil = 0, repeating = false, acted = false, touch, spatial, following;
   // Where the pointer was last, and whether a key has been the last input since.
   let pointer = {}, keyed = false;
   const remaining = (event,ms) => {
@@ -464,7 +464,8 @@ globalThis.WaffleTooltip = (() => {
     const row = activeRow(focus), element = row || event.type === "focusin" && anchor(focus);
     if (element) queue(element,repeating ? 500 : performance.now() < warmUntil ? 0 : remaining(event,500),"keyboard",row && focus);
   }
-  const focusIn = event => keyboard(event,event.target);
+  // A key step asks for the tooltip of what it reaches; the focus that a window takes as it opens or gives back does not.
+  const focusIn = event => { if (!acted) keyboard(event,event.target); };
   function cancelTouch() {
     if (touch) clearTimeout(touch.timer);
     touch = null;
@@ -540,6 +541,7 @@ globalThis.WaffleTooltip = (() => {
         // The key leaves the row that shows, whether the pointer or an earlier key asked for it.
         if (asked?.list || steps(event) && d.activeElement?.hasAttribute("aria-activedescendant")) hide(true);
         repeating = event.repeat;
+        acted = !/^(Tab|F6)$/.test(event.key) && !steps(event);
         keyed = true;
       };
       const onWheel = () => { keyed = false; dismiss(); };
