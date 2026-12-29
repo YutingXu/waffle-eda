@@ -351,14 +351,14 @@ globalThis.WaffleUIKit = (() => {
     if (meta != null) row.append(typeof meta === "string" ? el("span", "ui-row-meta", meta) : meta);
   }
   /** label.ui-checkbox-row > input.ui-checkbox + text; detail adds a muted sentence under the label, meta a badge or
-   *  swatch at the row's end. */
-  function checkbox(label, {checked, indeterminate, onChange, disabled, detail, meta} = {}) {
+   *  swatch at the row's end. hideLabel names the box by aria-label only, for a box in a column or beside its caption. */
+  function checkbox(label, {checked, indeterminate, onChange, disabled, detail, meta, hideLabel} = {}) {
     const row = el("label", "ui-checkbox-row"), input = /** @type {HTMLInputElement} */ (el("input", "ui-checkbox"));
     input.type = "checkbox"; input.checked = !!checked; input.indeterminate = !!indeterminate;
     if (disabled) input.disabled = true;
     if (onChange) input.addEventListener("change", () => onChange(input.checked, input));
     row.append(input);
-    optionText(row, label, detail, meta);
+    if (hideLabel) input.setAttribute("aria-label", label); else optionText(row, label, detail, meta);
     return row;
   }
   /** A range slider: input.ui-slider[type=range] with a 4 px track and 14 px primary thumb. output shows its value

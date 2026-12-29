@@ -175,7 +175,7 @@ The user approved every family as the gallery shows it (2026-11-23), including t
 
 ![Checkboxes](ui-library/checkbox.png)
 
-- **Markup** `<label class="ui-checkbox-row"><input class="ui-checkbox" type="checkbox"><span>Label</span></label>`, or `K.checkbox(label, {checked, indeterminate})`.
+- **Markup** `<label class="ui-checkbox-row"><input class="ui-checkbox" type="checkbox"><span>Label</span></label>`, or `K.checkbox(label, {checked, indeterminate, hideLabel})`; `hideLabel` makes the label the box's `aria-label` only, for a box in a table column or beside its caption.
 - **Face** the library draws the box (not the platform widget): 14 px, `--r-md`, the field's `--input-line` border; checked and mixed fill with `--primary` and draw the tick (`--glyph-check`) or bar in `--on-primary`. The tick grows in over `--motion-fast` and appears at once with Reduced motion. Forced colours fall back to the platform checkbox. Full-cell grid checkboxes (`[data-checkbox-cells]`) keep their own face.
 - **States** checked, indeterminate, `disabled` (hairline border, muted well; a checked one fades its fill), keyboard focus. The row is 44 px high on touch.
 - **Beside text** laid out inline (a table cell, a sentence), a checkbox or radio centres on the cap height of the text around it, the capitals and digits it is read with, not on the x-height: `vertical-align:calc((1cap - var(--ui-check-size)) / 2)`, and where the engine lacks the `cap` unit (older WebKit), `calc(.36em - var(--ui-check-size) / 2)`, since the UI fonts' capitals are about .72em tall.

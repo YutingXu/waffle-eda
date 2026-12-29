@@ -2482,7 +2482,7 @@ globalThis.WaffleFabOutputs = (() => {
     const say = (text = "") => { message = text; d?.update({status: text || stats}); };
     const select = (values, value, label, onChange) => K.select(values, {value, label, onChange: (_v, target) => onChange({target})});
     // A checkbox in a row's value column; the row's caption names it (as a switch in a prop row is named).
-    const check = (on, label, onChange) => { const box = K.checkbox("", {checked: on}), input = box.querySelector("input"); input.setAttribute("aria-label", label); input.onchange = onChange; return box; };
+    const check = (on, label, onChange) => { const box = K.checkbox(label, {checked: on, hideLabel: true}); box.querySelector("input").onchange = onChange; return box; };
     // A length kept in mm, shown and typed in the project's unit.
     const U = Waffle.units, unit = U.normal(ctx.project.units);
     const number = (mm, label) => {

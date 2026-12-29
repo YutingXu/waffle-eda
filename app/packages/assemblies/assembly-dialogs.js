@@ -987,10 +987,10 @@ globalThis.WaffleAssemblyDialogs = (() => {
       box.replaceChildren(K.analysisTable([t("assembly.dlg.col_include"), t("assembly.dlg.name"), t("assembly.dlg.col_role"), t("assembly.dlg.col_required"), t("assembly.dlg.col_pad_net")], shown(), r => {
         const tr = K.el("tr"), cell = child => { const td = K.el("td"); td.append(child); return td; };
         tr.append(
-          cell(K.checkbox("", {checked: r.checked, label: t("assembly.dlg.col_include") + " " + r.name, onChange: c => { r.checked = c; }})),
+          cell(K.checkbox(t("assembly.dlg.col_include") + " " + r.name, {checked: r.checked, hideLabel: true, onChange: c => { r.checked = c; }})),
           cell(K.field({value: r.name, label: t("assembly.dlg.name"), onInput: v => { r.name = v; }})),
           cell(K.field({value: r.role, placeholder: "signal / return / …", label: t("assembly.dlg.col_role"), onInput: v => { r.role = v; }})),
-          cell(K.checkbox("", {checked: r.required, label: t("assembly.dlg.col_required"), onChange: c => { r.required = c; }})),
+          cell(K.checkbox(t("assembly.dlg.col_required") + " " + r.name, {checked: r.required, hideLabel: true, onChange: c => { r.required = c; }})),
           K.el("td", null, [r.contact.ref, r.contact.terminal, r.contact.net].filter(Boolean).join(" · ") || "Land"));
         return tr;
       }, {tableClass: "ui-table asm-table", empty: t("assembly.dlg.no_pads")}));

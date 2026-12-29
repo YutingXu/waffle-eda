@@ -1423,10 +1423,9 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     const rows = [], form = document.createElement("div"), title = () => "Export 3D model · " + doc.name;
     const check = (key, label, help) => {
       // The checkbox in the value column; the row's caption names it (as a switch in a prop row is named).
-      const box = K.checkbox("", {checked: !!o[key], onChange: on => { o[key] = on; sync(); }}), input = box.querySelector("input");
-      input.setAttribute("aria-label", label);
+      const box = K.checkbox(label, {checked: !!o[key], hideLabel: true, onChange: on => { o[key] = on; sync(); }});
       rows.push(K.propRow(label, box, {help}));
-      return input;
+      return box.querySelector("input");
     };
     if (boards.length > 1) rows.push(K.propRow("Board", K.select(boards.map(b => [b.id, b.name]), {value: doc.id, label: "Board", onChange: v => {
       doc = board(v) || doc; syncFold(); syncColor();
