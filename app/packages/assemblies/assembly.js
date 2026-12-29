@@ -748,17 +748,18 @@ globalThis.WaffleAssembly = (() => {
       // Another revision that only some variants use: they get that of the base design again.
       if (sources.has(id)) for (const i of users) if (!gone.has(i.id)) draft.put("assembly", Object.keys(i.choices).reduce((r, v) => withChoice(r, v, ({source, ...old}) => source === id ? old : {...old, ...(source && {source})}), i), i.id);
       for (const each of new Set([id, ...gone])) draft.drop("assembly." + each);
-      // A board takes its plugs out of the cables. A cable goes with the last place it is installed at.
+      // A board takes its plugs out of the cables. One that joins no two boards any more goes, as a direct connection does.
       const left = new Map(runs);
       left.delete(id);
       for (const r of runs.values()) if (r.plugs.some(p => gone.has(p.on[0]))) {
         const plugs = r.plugs.filter(p => !gone.has(p.on[0])), ends = new Set(plugs.map(p => p.id)), {want, ...rest} = r;
         const kept = Object.keys(r.choices ?? {}).reduce((x, v) => withChoice(x, v, ({want: w, ...old}) => ({...old, ...Cable.trimmed(w, ends)})), rest);
-        if (plugs.length) draft.put("assembly", {...kept, plugs, ...Cable.trimmed(want, ends)}, r.id); else { left.delete(r.id); draft.drop("assembly." + r.id); }
+        if (plugs.length > 1) draft.put("assembly", {...kept, plugs, ...Cable.trimmed(want, ends)}, r.id); else { left.delete(r.id); draft.drop("assembly." + r.id); }
       }
       draft.sweep([...runs.values()].filter(r => !left.has(r.id)).flatMap(Cable.cablesOf));
       const mated = [...mates.values()].filter(m => m.id === id || gone.has(m.from[0]) || gone.has(m.to[0])).map(m => m.id), parted = new Set([...mated, ...[...runs.keys()].filter(r => !left.has(r))]);
       for (const mate of mated) draft.drop("assembly." + mate);
+      if (gone.size && parted.size) draft.note("Removed with " + row.name + ": " + someOf([...parted].map(r => (mates.get(r) ?? runs.get(r)).name).sort(order)) + ".");
       for (const i of instances.values()) {
         if (gone.has(i.id)) continue;
         let next = i, changed = false;

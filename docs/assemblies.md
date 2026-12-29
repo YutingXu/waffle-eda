@@ -50,7 +50,7 @@ A product uses the project's normal variants (**Project › Variants…**).
 - **Synced switcher:** when a product has variants, the Assembly tab toolbar shows the active variant selector, synced directly with the status bar.
 - **Variants matrix:** open the **Variants** tab to see every board, sub-product, connection, cable and loose part against **Base design** and each variant. Empty cells mean *As in the base design*.
 - **Scope of edits:** with a variant active, changing whether an item is **installed**, its **child variant**, **revision**, **cable**, **harness**, **empty slots** or **loose part** writes a choice for that variant only. Name, position and wiring belong to all variants.
-- **Not installed:** click **Leave out in \<Variant\>** to omit a board or cable in the active variant (shown struck out in the sidebar), or **Remove from all variants…** to delete it from the product. Selecting an omitted item shows **Why \<name\> is not installed**, tracing the decision down the tree with **Decided here** on this product's choice.
+- **Not installed:** click **Leave out in \<Variant\>** to omit a board or cable in the active variant (shown struck out in the sidebar), or **Remove from all variants…** to delete it from the product. Its connections go with it, and so does a cable that then joins no two boards; the message names them. With a connection or a loose part selected, **Delete** does the same as **Remove**. Selecting an omitted item shows **Why \<name\> is not installed**, tracing the decision down the tree with **Decided here** on this product's choice.
 
 ---
 
