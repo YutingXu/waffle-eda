@@ -1433,7 +1433,7 @@ globalThis.Waffle = (() => {
       return marks.some(l=>/^Bottom/.test(l))&&!marks.some(l=>/^(Top|Silk)/.test(l))?"Bottom":"Top";
     };
     const sideOf=part=>part?.layer==="Bottom"?"Bottom":"Top";
-    // Waffle up to 0.8.8 read the bottom footprints of an EAGLE board without the mark: the part's side tells them, or
+    // Waffle up to 0.8.9 read the bottom footprints of an EAGLE board without the mark: the part's side tells them, or
     // without one the side they face. (Those of EasyEDA Standard too, but nothing in them tells them from those of Pro.)
     const eagle=def=>def?.category==="Eagle footprints";
     function turnedOn(def,defs,side,depth=0){

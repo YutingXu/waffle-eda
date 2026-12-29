@@ -37,12 +37,6 @@ globalThis.WafflePartBody = (() => {
     return {def, fp, item, altDef, altFp, mDef, records: records?.length ? records : null, own,
       owners: altDef ? [altFp] : own ? (fpOwned ? [fp] : [doc, fp]) : [fp], defM3, m3: records?.length ? null : W.pcbMirror.modelOn(item, mDef, defM3, defs)};
   }
-  // Normalized iterable list of resolved 3D model entries for a bodySource (0 or 1 today; multi-model ready for PR #941).
-  function resolvedModels(source) {
-    if (!source) return [];
-    if (Array.isArray(source.models3d) && source.models3d.length) return source.models3d.filter(Boolean);
-    return source.m3 ? [source.m3] : [];
-  }
   // The STEP file a body record names, in its owners' catalogues ([Map id -> asset]): {asset, at: which of them}, or null.
   // An entry that shares a file (assetId) which is not there gives {named}, the entry.
   // idOrBody may be a modelId string or a body record ({modelId, footprintModel}); footprintModel resolves against the
@@ -173,5 +167,5 @@ globalThis.WafflePartBody = (() => {
     for (const [reason, parts] of missed) skip("Height is not checked in full", parts, reason);
   }
 
-  return Object.freeze({parseLength, paramHeight, bodySource, resolvedModels, bodyAsset, catalogues, modelText, fileHolder, isEmpty, isScaled, extent, heights, drc, partlyRead, UNREAD, PARTLY, UNDRAWN, NO_BODY, SCALED});
+  return Object.freeze({parseLength, paramHeight, bodySource, bodyAsset, catalogues, modelText, fileHolder, isEmpty, isScaled, extent, heights, drc, partlyRead, UNREAD, PARTLY, UNDRAWN, NO_BODY, SCALED});
 })();

@@ -604,7 +604,7 @@ void main(){
   const MASKS = [["Green", "#0d5426"], ["Black", "#141414"], ["Blue", "#123d8a"], ["Red", "#8a1616"], ["White", "#e6e6e2"], ["Purple", "#4a2270"], ["Yellow", "#b49512"]];
   const DEFAULTS = {board: true, components: true, copper: true, innerLayers: true, barrels: true, silk: true, sides: "all", boardOpacity: 1, xray: false, mask: "#0d5426", edge: true, measureSnap: true};
   function loadOptions() {
-    // Hidden inner layers were once kept here, for every board; see hiddenInner.
+    // Hidden inner layers are not an option of every board (hiddenInner); a stored text may still have them.
     try { const {hiddenInnerLayers: _, ...o} = JSON.parse(globalThis.localStorage?.getItem(STORE) || "{}"); return {...DEFAULTS, ...o}; } catch { /* default */ }
     return {...DEFAULTS};
   }

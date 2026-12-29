@@ -1189,7 +1189,7 @@ globalThis.WaffleMCAD = (() => {
   }
   function placeAll(project, doc, moves) {
     const base = peek(doc)?.baseline;
-    // A baseline up to 0.8.8 does not say which outlines were sent from the bottom: the sides do, until one changes.
+    // A baseline up to 0.8.9 does not say which outlines were sent from the bottom: the sides do, until one changes.
     if (base && !Array.isArray(base.below)) base.below = doc.items.filter(i => i.layer === "Bottom" && Object.hasOwn(base.objects, i.id)).map(i => i.id);
     return {placed: G.WaffleBoardEdit.place(doc, project, [...moves].map(([id, to]) => ({id, to})))};
   }
@@ -1296,8 +1296,8 @@ globalThis.WaffleMCAD = (() => {
   function setArea(it, {points, z0, z1}) {
     it.points = points.map(q => [q[0], q[1]]);
     if (z1 != null || z0) it.mcadZ = [z0 || 0, z1 ?? null]; else delete it.mcadZ;
-    // 0.9+ volumetric [0, h] component keep-outs (IDX, derived enclosure bosses) strictly forbid [0, h],
-    // distinguishing them from legacy unmarked <=0.8.7 IDF max-height keep-outs stored as [0, h].
+    // The mark says that the space from the board up to z1 is barred. Without it, [0, z1] may be a height that parts may
+    // have: Waffle 0.8.9 and earlier stored that of an IDF file so.
     if (it.mcadKind === "component" && !(z0 > 0) && z1 != null) it.mcadVolume = true; else delete it.mcadVolume;
     return it;
   }

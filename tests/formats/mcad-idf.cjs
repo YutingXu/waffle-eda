@@ -286,7 +286,7 @@ const DATE = "2026-11-19T12:00:00Z";
   p.library.find(x => x.id === "conn").footprint.pads.push({number: "3", x: 0, y: -1.5, w: 2, h: 1, drill: .6, slotLength: 1.6, shape: "oval"});
   for (const o of [{}, {pinHoles: true, vias: true}]) { const w = F.write(p, d, {date: DATE, ...o}); assert.deepEqual(MC.compare(p, d, F.read(w.emn.text, w.emp.text)).map(x => x.label), []); }
 }
-// A keep-in is a .PLACE_OUTLINE. The area of a named group of components is none; an unnamed one is a keep-in of Waffle 0.8.7.
+// A keep-in is a .PLACE_OUTLINE. The area of a named group of components is none; an unnamed one is a keep-in of Waffle 0.8.9.
 {
   const p = mcadBoard(), d = p.documents[0], ring = "0 50 -10 0\n0 55 -10 0\n0 55 -5 0\n0 50 -10 0\n";
   Object.assign(d.items.find(i => i.id === "k1"), {mcadKind: "keepin", mcadZ: [0, 5]});

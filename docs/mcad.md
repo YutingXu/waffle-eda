@@ -49,11 +49,11 @@ Each file but IDF states this in words, with the step between the two zeros for 
 
 If you accept an IDX proposal for an object with unsent local edits, Waffle sends that object once more on the next changes export. Waffle tracks changes per object, so even overlapping moves can trigger a resend. This keeps a placement decision from hiding a local package or height change.
 
-Waffle compares the fitted package geometry as well as its name and height. For a component with a STEP model it compares the file itself, so another file of the same name counts as a change. Older baselines without this information can resend unchanged components once, on the first changes export. So can baselines from Waffle 0.8.7 and earlier for components with 3D bodies, whose heights and outlines were not those of the bodies.
+Waffle compares the fitted package geometry as well as its name and height. For a component with a STEP model it compares the file itself, so another file of the same name counts as a change. Older baselines without this information can resend unchanged components once, on the first changes export. So can baselines from Waffle 0.8.9 and earlier for components with 3D bodies, whose heights and outlines were not those of the bodies.
 
 **Identity.** Waffle keeps IDX identifiers stable across round trips:
 
-- Waffle objects are numbered with their own ids (SystemScope `ATRIUM`), the board too. The board item also has the document's and the project's id as properties. A baseline from Waffle 0.8.7 or earlier called every board `board`; that number stays until the next baseline.
+- Waffle objects are numbered with their own ids (SystemScope `ATRIUM`), the board too. The board item also has the document's and the project's id as properties. A baseline from Waffle 0.8.9 or earlier called every board `board`; that number stays until the next baseline.
 - Objects MCAD creates keep MCAD's SystemScope and Number, mapped to the Waffle object that was made for them.
 - The map, the baseline and the received proposals are saved with the board (`doc.mcad`, project format 1.3).
 - Components without a known identifier match by designator; holes and keep-outs match by position.
@@ -67,7 +67,7 @@ Files are named after the board. Two boards of one name get their id in the name
 - An outline or cutout keeps the lines and arcs of the file. A curve written as short lines becomes an arc when the arc stays within 0.01 mm of the lines (0.03 mm for a STEP file). Contours the file did not change stay exactly as they are on the board.
 - A route keep-out blocks tracks, vias, pads and copper. A via keep-out blocks vias only. A component keep-out or a keep-in bounds component bodies and does not cut copper. The batch design rule check reports a body that enters a component keep-out of its side, lies partly outside the keep-ins of its side, or rises above one (Component Keep-outs, with the built-in checks). The placement tools do not steer clear of these areas.
 - The heights of a component area count from the board's surface outwards. "From 3 mm up" bars every component taller than 3 mm, "up to 3 mm" bars all of them (the space between the board and 3 mm).
-- Waffle 0.8.7 and earlier stored the height that an IDF file allows as "up to 3 mm" too. The check cannot tell the two apart, so in such a keep-out it reports a part that rises above the height and names one that stays below it as not checked. Import the file again to settle it.
+- Waffle 0.8.9 and earlier stored the height that an IDF file allows as "up to 3 mm" too. The check cannot tell the two apart, so in such a keep-out it reports a part that rises above the height and names one that stays below it as not checked. Import the file again to settle it.
 - An area of several shapes is several keep-outs on the board and stays one object in MCAD. Openings in an area are not kept, and a note says so.
 - Route, via, test point and thermal keep-ins, and test point and thermal keep-outs, keep their type and go back with it. Waffle does not check them and they block nothing.
 
@@ -84,8 +84,8 @@ Files are named after the board. Two boards of one name get their id in the name
   - IDF 3.0 and 2.0 are read; any other version is refused. IDF 2.0 does not state plating, so new holes are proposed as non-plated.
   - Waffle 0.8.9 and earlier counted the angle of a component on the bottom from the top side, and wrote the upper limit of a keep-out as its height. Waffle knows these files by their header and reads them as they were meant. When a mechanical tool has written such a file again without that header, a note tells you that the angles of the bottom components look counted the other way round. 0.8.9 itself does not read the new files that way, so exchange with the same version on both sides, and export a new file for MCAD after an update.
   - Components marked `UNPLACED` stay where they are.
-  - `.PLACE_REGION` is the area of a group of components. Waffle has no such area and names it in a note. (Waffle 0.8.7 and earlier wrote their keep-ins there; those are still read.)
-  - Keep-outs from an `.emn` imported with Waffle 0.8.7 or earlier were stored as the space below their height. They can't be told from real ones, so they stay as they are: import the file again to correct them.
+  - `.PLACE_REGION` is the area of a group of components. Waffle has no such area and names it in a note. (Waffle 0.8.9 and earlier wrote their keep-ins there; those are still read.)
+  - Keep-outs from an `.emn` imported with Waffle 0.8.9 or earlier were stored as the space below their height. They can't be told from real ones, so they stay as they are: import the file again to correct them.
   - Sections and incomplete records that are not read are named in a note.
 
 ## Enclosures and STEP

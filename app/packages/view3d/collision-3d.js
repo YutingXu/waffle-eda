@@ -731,7 +731,7 @@ globalThis.WaffleCollision3D = (() => {
       const here = areas.filter(a => a.layers === "all" || a.layers.includes(side)), ins = here.filter(a => a.item.mcadKind === "keepin");
       const add = (a, what, rings, z0, z1 = TALL, unsure = null) => out.push({side, area: a.item, what, rings, z0, z1, unsure});
       for (const a of here) if (a.item.mcadKind === "component") {
-        // 0 to a height bars every part (mcad.js). Waffle 0.8.7 and earlier also kept the height that an IDF file allows as
+        // 0 to a height bars every part (mcad.js). Waffle 0.8.9 and earlier also kept the height that an IDF file allows as
         // that, so without mcadVolume: true what rises above it is wrong either way, and what stays below it cannot be told.
         const limit = a.low === 0 && a.high < TALL && a.item.mcadVolume !== true;
         add(a, ["is in a component keep-out", ...(limit ? [" and rises above its ", a.high] : a.low ? [" that starts ", a.low, " above the board"] : a.high < TALL ? [" up to ", a.high, " above the board"] : [])], [a.ring], limit ? a.high : a.low, limit ? TALL : a.high);
