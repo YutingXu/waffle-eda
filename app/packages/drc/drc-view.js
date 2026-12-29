@@ -380,6 +380,7 @@ globalThis.WaffleDRCView = (() => {
       } finally {
         if (manual === request) over();
         if (enabled) schedule();
+        bodiesDue(d);   // (they waited for the turn)
       }
     };
     return {done:inTurn(request, start, () => {throw cancelled();}), cancel:() => end(request)};
