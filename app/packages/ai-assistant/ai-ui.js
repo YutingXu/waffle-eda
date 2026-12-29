@@ -244,7 +244,10 @@ globalThis.WaffleAskUI = (() => {
   // ------------------------------------------------------------------ workspace [EDA | Agent] mode
   async function setWorkspaceMode(next) {
     if (next !== "eda" && next !== "agent") return;
-    const dock = G.WaffleDock ?? await G.WaffleLazy.need("WaffleDock");
+    const h = host(), focusMoved = h.watchFocus(), dock = G.WaffleDock ?? await G.WaffleLazy.need("WaffleDock");
+    h.afterWait(focusMoved, () => applyWorkspaceMode(next, dock));
+  }
+  function applyWorkspaceMode(next, dock) {
     if (next === workspaceMode) { ui?.modeSeg?.select?.(workspaceMode); return; }
     const hState = isOpen() ? handle.hostState?.() : null;
     const keepDetached = hState?.host === "window" || hState?.host === "float";
@@ -1206,7 +1209,7 @@ globalThis.WaffleAskUI = (() => {
     offHost.push(G.WafflePrefs?.on?.("butter.ai", () => refresh()));
   }
 
-  async function open({prompt, finding, focusMoved} = {}) {
+  async function open({prompt, finding, focusMoved = host()?.watchFocus()} = {}) {
     const h = host();
     if (!h) return null;
     const owner = G.WaffleProjectSession.capture(h, {document: false});
