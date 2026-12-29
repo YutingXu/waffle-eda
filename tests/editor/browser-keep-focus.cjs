@@ -66,8 +66,10 @@ const show = process.argv.includes("--show");
           await page.keyboard.press("ControlOrMeta+A"); await page.keyboard.type(value, {delay}); await page.waitForTimeout(pause); await page.keyboard.press("Tab");
           if (pause) { await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))); if (await field() !== names[at]) lost.push(kind + ": after " + names[at - 1] + " the keyboard is on " + await field()); }
         }
-        await page.waitForTimeout(100);
-        const got = await page.evaluate(() => { const i = WaffleNavHost.doc().items[0]; return i.kind === "via" ? [i.x, i.y] : [i.size, i.width]; });
+        const given = () => { const i = WaffleNavHost.doc().items[0]; return i.kind === "via" ? [i.x, i.y] : [i.size, i.width]; };
+        // (A field reads what was typed as an expression and gives it after.)
+        await page.waitForFunction("(" + given + ")().join() === '7.25,3.125'").catch(() => {});
+        const got = await page.evaluate(given);
         if (got.join() !== "7.25,3.125") lost.push(kind + ": typed 7.25 and 3.125, got " + got.join(" and "));
       }
       assert.deepEqual(lost, []);

@@ -73,7 +73,8 @@ const shown = page => page.evaluate(() => {
   return {visible: !!panel && !panel.hidden && panel.getClientRects().length > 0 && grid.clientHeight > 0, view: WaffleMessages.view(),
     tab: panel?.querySelector(".msg-tab[aria-selected=true]")?.textContent, count: selected.length, text: tr?.textContent || "",
     isWanted: !!row && !!wanted && (row.drc === wanted || row.problem === wanted || row.problem?.raw === wanted || row.text === wanted),
-    inView: !!r && r.top >= top - .5 && r.bottom <= g.bottom + .5 && r.height > 0,
+    // (A list scrolls by whole pixels, and its rows and its box have parts of one: at its end up to 1 px is cut.)
+    inView: !!r && r.top >= top - .5 && r.bottom <= g.bottom + 1 && r.height > 0,
     focused: !!tr && document.activeElement === tr, selectionFill: tr ? fill(tr) : "", restFill: fill(panel.querySelector("tbody tr[data-no]:not([aria-selected=true])")),
     query: panel?.querySelector("input[type=search]")?.value, status: document.getElementById("status")?.textContent || ""};
 });
