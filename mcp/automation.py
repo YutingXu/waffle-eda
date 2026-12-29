@@ -781,7 +781,6 @@ class Automation:
         # Unified checks (app/shell/problems-diagnostics/checks.js, docs/design/unified-rules-and-checks.md): one tool for every check; run_drc, run_erc,
         # dfm_check, list_insights and drc_waivers stay as they are (permanent aliases with pinned output).
         CHECK_IDS = {"type": "array", "uniqueItems": True, "maxItems": 100, "items": {"type": "string", "maxLength": 80}}
-        VARIANT = {"type": ["string", "null"], "maxLength": 300, "description": "Product variant by ID or name (null: Base design)."}
         tool("check", "Check the design: ERC, DRC, DFM (checks against the fab's limits, origin fab), Design Insights (severity hint) and Product Assemblies in one list, "
              "one shape per problem: key (stable, no position: use it with waive), check (layout.<rule type>, layout.fab.<dfm>, schematic.<erc>, *.hint.<insight>, assembly.<kind>), "
              "severity (fatal, error, warning, hint), domain, document, objects, paths (for assemblies), locations (mm), measure {actual, required, limit, unit} and text. "
