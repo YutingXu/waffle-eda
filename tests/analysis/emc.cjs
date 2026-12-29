@@ -252,4 +252,117 @@ function cleanBoard(extraItems = [], overrideItems = null) {
   log("EMC adversarial: via isolation caught, explicit minIsolationMm honored, pour/T-junction/blind-via/MH1/2L-GND verified");
 }
 
+// ---- 11. Spatial-index parity & edge-case regressions (>8 primitives per index, corner hits, ties, dense cutouts)
+{
+  // 11a. Return-via stitching: corner hit (dx=2.5, dy=2.5 -> dist=3.535 > R=3.0) with another via at (0, 3.2) outside initial box!
+  // Naive nearest distance is 3.20 mm (NOT the corner hit 3.535 mm); expanding-disk nearestPoint must find exact 3.20 mm.
+  const viaItems = [
+    {id: "vs_corner", kind: "via", net: "CLK", x: 20, y: 20, diameter: 0.6, drill: 0.3, fromLayer: "Top", toLayer: "Bottom"},
+    {id: "vg_corner", kind: "via", net: "GND", x: 22.5, y: 22.5, diameter: 0.6, drill: 0.3, fromLayer: "Top", toLayer: "Bottom"},
+    {id: "vg_true", kind: "via", net: "GND", x: 20, y: 23.2, diameter: 0.6, drill: 0.3, fromLayer: "Top", toLayer: "Bottom"}
+  ];
+  for (let i = 0; i < 12; i++) {
+    viaItems.push({id: "vg_far_" + i, kind: "via", net: "GND", x: 50 + i * 2, y: 50, diameter: 0.6, drill: 0.3, fromLayer: "Top", toLayer: "Bottom"});
+  }
+  const rCorner = E.screen(cleanBoard([], viaItems), defs, {checks: ["return_via_stitching"]});
+  assert.equal(rCorner.findings.length, 1);
+  assert.equal(rCorner.findings[0].measured, 3.2, "expanding spatial query must find exact 3.2 mm via outside initial box, not 3.54 mm corner hit");
+
+  // 11b. Dense parallel crosstalk + isolation barrier + decoupling + stubs + 24-edge outline + >4 cutouts: compare against naive O(N^2) oracle.
+  const denseItems = [];
+  for (let i = 0; i < 6; i++) {
+    denseItems.push({id: "gp_" + i, kind: "polygon", net: i % 2 === 0 ? "PGND" : "AGND", layer: "Inner 1",
+      points: [[2 + i * 16, 2], [16 + i * 16, 2], [16 + i * 16, 98], [2 + i * 16, 98]]});
+    denseItems.push({id: "cut_" + i, kind: "polygon", cutout: true, layer: "Inner 1",
+      points: [[5 + i * 16, 40], [9 + i * 16, 40], [9 + i * 16, 44], [5 + i * 16, 44]]});
+  }
+  // 14 aggressor & 14 victim tracks, plus a 14-segment chain with snap-radius endpoint welding & T-junction & 1 dangling stub.
+  for (let i = 0; i < 14; i++) {
+    denseItems.push({id: "agg_" + i, kind: "track", net: "CLK_" + i, layer: "Top", width: 0.25, points: [[10, 10 + i * 4], [25, 10 + i * 4]]});
+    denseItems.push({id: "vic_" + i, kind: "track", net: "FB_" + i, layer: "Top", width: 0.25, points: [[12, 10.6 + i * 4], [24, 10.6 + i * 4]]});
+    // Primary vs secondary tracks (>8 per domain) with one exact violation at i=7
+    denseItems.push({id: "pri_" + i, kind: "track", net: "AC_L", layer: "Bottom", width: 0.5, points: [[10, 10 + i * 5], [20, 10 + i * 5]]});
+    denseItems.push({id: "sec_" + i, kind: "track", net: "5V", layer: "Bottom", width: 0.5, points: [[i === 7 ? 22 : 35, 10 + i * 5], [45, 10 + i * 5]]});
+    // 14 GND vias & 14 decoupling caps
+    denseItems.push({id: "vg_d_" + i, kind: "via", net: "GND", x: 50 + i * 3, y: 80, diameter: 0.6, drill: 0.3, fromLayer: "Top", toLayer: "Bottom"});
+    denseItems.push({id: "cap_d_" + i, kind: "part", ref: "C" + (10 + i), def: "cap", x: 50 + i * 3, y: 78, angle: 0, layer: "Top", pinNets: {"1": "3V3", "2": "GND"}});
+  }
+  denseItems.push({id: "ic_d", kind: "part", ref: "U10", def: "ic", x: 52, y: 76, angle: 0, layer: "Top", pinNets: {"1": "3V3", "2": "CLK_0", "3": "GND", "4": "FB_0"}});
+  // 12-segment track chain with slight endpoint jitter (<=0.04 mm < snap=0.08 mm) + dangling 4 mm stub
+  const chainPts = [];
+  for (let i = 0; i <= 12; i++) chainPts.push([60 + i * 2, 20 + (i % 2) * 0.02]);
+  denseItems.push({id: "t_chain", kind: "track", net: "SIG_CHAIN", layer: "Top", width: 0.25, points: chainPts});
+  denseItems.push({id: "v_chain_a", kind: "via", net: "SIG_CHAIN", x: 60, y: 20, diameter: 0.6, drill: 0.3, fromLayer: "Top", toLayer: "Bottom"});
+  denseItems.push({id: "v_chain_b", kind: "via", net: "SIG_CHAIN", x: 84, y: 20, diameter: 0.6, drill: 0.3, fromLayer: "Top", toLayer: "Bottom"});
+  denseItems.push({id: "t_chain_stub", kind: "track", net: "SIG_CHAIN", layer: "Top", width: 0.25, points: [[72.02, 20.01], [72.02, 24.5]]});
+  // 24-edge circular-ish outline to exercise spatial board-edge index (>16 edges)
+  const outline24 = [];
+  for (let i = 0; i < 24; i++) {
+    const ang = (i / 24) * Math.PI * 2;
+    outline24.push([50 + 52 * Math.cos(ang), 50 + 52 * Math.sin(ang)]);
+  }
+  const bDense = {kind: "pcb", id: "emc-dense", name: "DenseEMC", grid: 0.25, outline: outline24, stackup: fourLayer, items: denseItems};
+  const rDense = E.screen(bDense, defs);
+  assert.equal(rDense.summary.byCheck.parallel_crosstalk, 14, "all 14 parallel crosstalk pairs detected");
+  assert.equal(rDense.summary.byCheck.isolation_barrier, 1, "single worst isolation violation detected on Bottom");
+  assert.equal(rDense.findings.find(f => f.check === "isolation_barrier").measured, 1.5, "exact isolation gap 2.0 - 0.25 - 0.25 = 1.5 mm");
+  assert.ok(rDense.findings.some(f => f.check === "stubs_and_islands" && f.kind === "stub" && f.net === "SIG_CHAIN" && f.measured >= 4.4),
+    "dangling stub on snapped 12-segment chain detected");
+  assert.equal(rDense.summary.byCheck.decoupling_proximity, 0, "U10 3V3 pin has close decoupling cap with close GND via");
+
+  // 11c. Parts with missing or NaN coordinates must never hang nearestPoint when >8 caps/GND ties exist.
+  const nanItems = [...denseItems,
+    {id: "ic_nan", kind: "part", ref: "U99", def: "ic", x: NaN, y: undefined, angle: 0, layer: "Top", pinNets: {"1": "3V3", "3": "GND"}},
+    {id: "cap_nan", kind: "part", ref: "C99", def: "cap", x: undefined, y: NaN, angle: 0, layer: "Top", pinNets: {"1": "3V3", "2": "GND"}}
+  ];
+  const rNan = E.screen({kind: "pcb", id: "emc-nan", name: "NanEMC", grid: 0.25, outline: outline24, stackup: fourLayer, items: nanItems}, defs);
+  assert.equal(rNan.summary.byCheck.decoupling_proximity, 0, "parts with non-finite coordinates terminate cleanly without hanging");
+
+  // 11d. Round 2 regressions: ULP spatial boundary anchoring, nested poly-in-poly isolation, NaN thresholds & Infinity tracks, far nearestPoint.
+  {
+    // ULP boundary: via at x=0.65, diameter=1.0 (r=0.6), box min 0.65 - 0.6 = 0.050000000000000044 > 0.05,
+    // while hypot(0.65 - 0.05, 0) === 0.6 <= 0.6! With >8 vias (WaffleSpatial active), stub must stay anchored!
+    const ulpItems = [
+      {id: "v_ulp", kind: "via", net: "SIG", x: 0.65, y: 20, diameter: 1.0, drill: 0.3, fromLayer: "Top", toLayer: "Bottom"},
+      {id: "v_ulp2", kind: "via", net: "SIG", x: 5.05, y: 20, diameter: 1.0, drill: 0.3, fromLayer: "Top", toLayer: "Bottom"},
+      {id: "t_ulp", kind: "track", net: "SIG", layer: "Top", width: 0.25, points: [[0.05, 20], [5.05, 20]]}
+    ];
+    for (let i = 0; i < 10; i++) {
+      ulpItems.push({id: "v_pad_" + i, kind: "via", net: "GND", x: 20 + i * 2, y: 20, diameter: 0.6, drill: 0.3, fromLayer: "Top", toLayer: "Bottom"});
+    }
+    const rUlp = E.screen(cleanBoard([], ulpItems), defs, {checks: ["stubs_and_islands"]});
+    assert.equal(rUlp.findings.length, 0, "ULP boundary via at x=0.65 must anchor track endpoint at x=0.05: " + JSON.stringify(rUlp.findings));
+
+    // Nested poly-in-poly isolation: secondary polygon strictly inside primary polygon (no intersecting edges) -> gap = 0!
+    const nestedItems = [
+      {id: "p_pri_outer", kind: "polygon", net: "AC_L", layer: "Top", points: [[10, 10], [40, 10], [40, 30], [10, 30]]},
+      {id: "p_sec_inner", kind: "polygon", net: "5V", layer: "Top", points: [[18, 15], [24, 15], [24, 21], [18, 21]]}
+    ];
+    const rNested = E.screen(cleanBoard([], nestedItems), defs, {checks: ["isolation_barrier"]});
+    assert.equal(rNested.findings.length, 1, "nested secondary polygon inside primary polygon must trigger isolation_barrier");
+    assert.equal(rNested.findings[0].measured, 0, "nested polygon-in-polygon isolation gap must be 0 mm");
+
+    // NaN thresholds + Infinity track endpoint + non-numeric pad width must never hang or throw.
+    const badItems = [
+      ...ulpItems,
+      {id: "t_inf", kind: "track", net: "CLK", layer: "Top", width: 0.25, points: [[0, 0], [Infinity, 0]]},
+      {id: "p_badw", kind: "pad", number: "1", net: "GND", x: 10, y: 10, w: "bad", h: "bad", layer: "Top", plated: true}
+    ];
+    const rBad = E.screen(cleanBoard([], badItems), defs, {thresholds: {maxStitchViaDistMm: NaN, maxCouplingGapMm: NaN, edgeSetbackMm: Infinity}});
+    assert.equal(rBad.thresholds.maxStitchViaDistMm, E.DEFAULTS.maxStitchViaDistMm, "NaN threshold falls back to default");
+    assert.equal(rBad.thresholds.maxCouplingGapMm, E.DEFAULTS.maxCouplingGapMm, "NaN coupling threshold falls back to default");
+
+    // Far-outside-box nearestPoint: signal via at (500, 500) with >8 GND vias in [0..20, 0..20].
+    const farItems = [{id: "vs_far", kind: "via", net: "CLK", x: 500, y: 500, diameter: 0.6, drill: 0.3, fromLayer: "Top", toLayer: "Bottom"}];
+    for (let i = 0; i < 12; i++) {
+      farItems.push({id: "vg_cl_" + i, kind: "via", net: "GND", x: i * 1.5, y: i * 1.5, diameter: 0.6, drill: 0.3, fromLayer: "Top", toLayer: "Bottom"});
+    }
+    const rFar = E.screen(cleanBoard([], farItems), defs, {checks: ["return_via_stitching"]});
+    const wantD = Math.round(Math.hypot(500 - 11 * 1.5, 500 - 11 * 1.5) * 100) / 100;
+    assert.equal(rFar.findings.length, 1);
+    assert.equal(rFar.findings[0].measured, wantD, "far-outside-box nearestPoint must return exact Euclidean distance");
+  }
+  log("EMC spatial-index parity & edge cases: corner-hit nearest via, 14-pair crosstalk, isolation, snapped stub, 24-edge outline, NaN/ULP/nested verified");
+}
+
 log("emc: ok");

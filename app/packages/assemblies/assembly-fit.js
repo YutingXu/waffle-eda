@@ -26,7 +26,10 @@ globalThis.WaffleAssemblyFit = (() => {
   const order = (a, b) => a < b ? -1 : a > b ? 1 : 0, round = (v, digits) => Math.round(v * 10 ** digits) / 10 ** digits + 0, mm = v => round(v, 3) + " mm";
   const some = (list, limit = 6) => list.slice(0, limit).join(", ") + (list.length > limit ? " and " + (list.length - limit) + " more" : "");
   const count = (n, one, many) => n + " " + (n === 1 ? one : many);
-  const boardOf = s => s.project.documents.find(d => d.id === s.board), defsOf = project => new Map(project.library.map(d => [d.id, d]));
+  const boardOf = s => s.contacts?.board ?? s.project.documents.find(d => d.id === s.board);
+  const defsOf = (project, s) => s?.contacts?.defs ?? new Map(project.library.map(d => [d.id, d]));
+  const itemOf = (s, id) => s.contacts?.item ? s.contacts.item(id) : boardOf(s).items.find(i => i.id === id);
+  const padsByTerminal = (s, ownerId, terminal) => s.contacts.byTerminal ? s.contacts.byTerminal(ownerId, terminal) : s.contacts.of(ownerId).filter(p => p.terminal === terminal);
   const finding = (kind, severity, ids, text, ends, more) => ({key: JSON.stringify([kind, ...ids]), kind, severity, text, ends, ...more});
   const unassessed = (reason, text, ends = []) => ({code: "unassessed", domain: "assembly", reason, text, ends});
 
@@ -46,7 +49,7 @@ globalThis.WaffleAssemblyFit = (() => {
   // ------------------------------------------------------------------ positions
   // The height of the outer copper of a board: (side, at) -> z. The places of a flexible board have their own.
   function surface(s) {
-    const M = G.WaffleGeometryMaterial, doc = boardOf(s), defs = defsOf(s.project), datum = M.datum(doc, defs), places = M.places(G.WaffleRigidFlex.regionsResolved(doc, defs), datum);
+    const M = G.WaffleGeometryMaterial, doc = boardOf(s), defs = defsOf(s.project, s), datum = M.datum(doc, defs), places = M.places(G.WaffleRigidFlex.regionsResolved(doc, defs), datum);
     return (side, at) => {
       const place = places?.at(at), foil = (place || datum).copper.get(place ? place.foil[side] : side);
       return (foil || place?.body || datum.substrate || [0, 0])[side === "Top" ? 1 : 0];
@@ -57,7 +60,7 @@ globalThis.WaffleAssemblyFit = (() => {
   function open(product, children, {variant} = {}) {
     const read = options => {
       const {selected, missing, contact, connector, flat} = S.select(product, children, options), rows = flat.model, heights = new Map(), folds = new Map();
-      const fold = s => add(folds, s.contacts, () => foldStateOf(boardOf(s), defsOf(s.project)));
+      const fold = s => add(folds, s.contacts, () => foldStateOf(boardOf(s), defsOf(s.project, s)));
       const flatSpot = (s, {at}, side) => [at[0], -at[1], add(heights, s.contacts, () => surface(s))(side, at)];
       const spot = (s, pad, side) => { const p = flatSpot(s, pad, side), f = fold(s); return f.folded ? point(foldMatrixAt(f, pad.at), p) : p; };
       const normal = (s, pad, side) => { const n = [0, 0, side === "Top" ? 1 : -1], f = fold(s); return f.folded ? norm(direction(foldMatrixAt(f, pad.at), n)) : n; };
@@ -68,7 +71,7 @@ globalThis.WaffleAssemblyFit = (() => {
     return {...view, stand: view.left.length ? read({variant, all: true}) : view};
   }
   // The faces a pad of a contact can be touched on. A plated hole has two, that of its part first.
-  const facesOf = (s, {ownerId, side}) => side !== "Multi" ? [side] : boardOf(s).items.find(i => i.id === ownerId)?.layer === "Bottom" ? ["Bottom", "Top"] : FACES;
+  const facesOf = (s, {ownerId, side}) => side !== "Multi" ? [side] : itemOf(s, ownerId)?.layer === "Bottom" ? ["Bottom", "Top"] : FACES;
   // The point a pose means by a contact: its first pad.
   const datumOf = (view, s, [pad]) => view.spot(s, pad, facesOf(s, pad)[0]);
 
@@ -198,11 +201,11 @@ globalThis.WaffleAssemblyFit = (() => {
     const conn = view.connector([inst, faceId]);
     if (!conn) return null;
     const {chosen: s, stated, face} = conn;
-    const doc = boardOf(s), defs = defsOf(s.project), Cable = G.WaffleAssemblyCable;
+    const doc = boardOf(s), defs = defsOf(s.project, s), Cable = G.WaffleAssemblyCable;
     const partOwners = [...new Set(face.contacts.filter(c => c.terminal !== undefined).map(c => c.ownerId))];
     const jointDecl = face.connectors?.find(c => c?.kind === "joint")?.part;
     const statedJointPart = () => {
-      const allJoints = stated.filter(x => x.statement?.kind === "joint" && doc.items.some(i => i.id === x.statement.part));
+      const allJoints = stated.filter(x => x.statement?.kind === "joint" && itemOf(s, x.statement.part));
       if (!allJoints.length) return null;
       const byOwn = list => { const own = list.filter(x => x.own); return own.length ? own : list; };
       const exact = byOwn(allJoints.filter(x => x.face === face.id));
@@ -213,7 +216,7 @@ globalThis.WaffleAssemblyFit = (() => {
       return contactless.length === 1 ? contactless[0].statement.part : null;
     };
     const partId = partOwners.length === 1 ? partOwners[0] : (!partOwners.length ? (statedJointPart() ?? jointDecl ?? null) : null);
-    const item = partId ? doc.items.find(i => i.id === partId) : null;
+    const item = partId ? itemOf(s, partId) : null;
     if (item && partId) {
       const about = s.contacts.part(partId);
       if (about) {
@@ -224,7 +227,7 @@ globalThis.WaffleAssemblyFit = (() => {
         if (st && st[0] && typeof st[1] === "number" && Number.isFinite(st[1])) {
           const [opens, at, play] = st, tb = partToBoard(view, s, item);
           const origin = tb.pt(opens.at), dir = norm(tb.vec(opens.dir));
-          const allPads = face.contacts.flatMap(c => s.contacts.of(c.ownerId).filter(p => p.terminal === c.terminal));
+          const allPads = face.contacts.flatMap(c => padsByTerminal(s, c.ownerId, c.terminal));
           const ref = opens.ref ? norm(tb.vec(opens.ref)) : padAxisOf(view, s, allPads);
           const mating = add3(origin, scale(at, dir));
           return {mode: "stated", instance: inst, face: faceId, part: partId, refName: item.ref || face.name, origin, dir, ref, at, mating,
@@ -236,13 +239,13 @@ globalThis.WaffleAssemblyFit = (() => {
     // Check if all contacts on this interface are bare lands (free pads, contact.land, unfitted, or mechanical componentKind === 3).
     const allBare = face.contacts.length > 0 && face.contacts.every(c => {
       if (c.terminal === undefined || c.land === true) return true;
-      const it = doc.items.find(i => i.id === c.ownerId), d = it && defs.get(it.def);
+      const it = itemOf(s, c.ownerId), d = it && defs.get(it.def);
       if (d?.componentKind === 3) return true;
-      const pads = s.contacts.of(c.ownerId).filter(p => p.terminal === c.terminal);
+      const pads = padsByTerminal(s, c.ownerId, c.terminal);
       return pads.length > 0 && !pads[0].fitted;
     });
     if (allBare) {
-      const pads = face.contacts.flatMap(c => s.contacts.of(c.ownerId).filter(p => p.terminal === c.terminal));
+      const pads = face.contacts.flatMap(c => padsByTerminal(s, c.ownerId, c.terminal));
       if (!pads.length) return null;
       const side = facesOf(s, pads[0])[0], pts = pads.map(p => view.spot(s, p, side));
       const origin = scale(1 / pts.length, pts.reduce((acc, p) => add3(acc, p), [0, 0, 0]));
@@ -301,19 +304,48 @@ globalThis.WaffleAssemblyFit = (() => {
       rowScale = Math.max(1, Math.min(sA.spanV, sB.spanW) / 2);
       mappedRows = true;
     }
-    const useRaw2D = !mappedRows || twisted;
-    const coordA = i => useRaw2D ? [sA.du[i], sA.dv[i]] : [sA.du[i], rA[i] * rowScale];
-    const coordB = i => useRaw2D ? [sB.du[i], sB.dv[i]] : [sB.du[i], rB[i] * rowScale];
-    const dist2 = (i, j) => { const p = coordA(i), q = coordB(j); return Math.hypot(p[0] - q[0], p[1] - q[1]); };
+    const useRaw2D = !mappedRows || twisted, n = pairs.length;
+    const ptsA = new Array(n), ptsB = new Array(n);
+    for (let i = 0; i < n; i++) {
+      ptsA[i] = useRaw2D ? [sA.du[i], sA.dv[i]] : [sA.du[i], rA[i] * rowScale];
+      ptsB[i] = useRaw2D ? [sB.du[i], sB.dv[i]] : [sB.du[i], rB[i] * rowScale];
+    }
+    const dist2 = (i, j) => Math.hypot(ptsA[i][0] - ptsB[j][0], ptsA[i][1] - ptsB[j][1]);
+    const useSweep = n > 32 && ptsB.every(p => Number.isFinite(p[0]) && Number.isFinite(p[1]));
+    const orderB = useSweep ? Array.from({length: n}, (_, j) => j).sort((a, b) => ptsB[a][0] - ptsB[b][0] || a - b) : null;
+    const bx = orderB ? orderB.map(j => ptsB[j][0]) : null;
     let dDot = 0, dCross = 0, normA = 0, normB = 0;
-    for (let i = 0; i < pairs.length; i++) {
+    for (let i = 0; i < n; i++) {
       const dWired = dist2(i, i);
       let bestJ = i, dBest = dWired;
-      for (let j = 0; j < pairs.length; j++) { const dj = dist2(i, j); if (dj < dBest - 1e-6) { dBest = dj; bestJ = j; } }
+      if (useSweep && Number.isFinite(ptsA[i][0]) && Number.isFinite(ptsA[i][1])) {
+        const ax = ptsA[i][0], ay = ptsA[i][1];
+        let lo = 0, hi = n;
+        while (lo < hi) { const m = (lo + hi) >> 1; if (bx[m] < ax) lo = m + 1; else hi = m; }
+        let dMin = dWired, l = lo - 1, r = lo;
+        while (l >= 0 || r < n) {
+          const dl = l >= 0 ? ax - bx[l] : Infinity, dr = r < n ? bx[r] - ax : Infinity;
+          if (dl > dMin && dr > dMin) break;
+          const j = dl <= dr ? orderB[l--] : orderB[r++];
+          const dj = Math.hypot(ax - ptsB[j][0], ay - ptsB[j][1]);
+          if (dj < dMin) dMin = dj;
+        }
+        if (dMin < dWired - 1e-6) {
+          const band = dMin + 1e-5;
+          let s = 0, e = n;
+          while (s < e) { const m = (s + e) >> 1; if (bx[m] < ax - band) s = m + 1; else e = m; }
+          const cands = [];
+          for (let k = s; k < n && bx[k] <= ax + band; k++) cands.push(orderB[k]);
+          cands.sort((a, b) => a - b);
+          for (const j of cands) { const dj = Math.hypot(ax - ptsB[j][0], ay - ptsB[j][1]); if (dj < dBest - 1e-6) { dBest = dj; bestJ = j; } }
+        }
+      } else {
+        for (let j = 0; j < n; j++) { const dj = dist2(i, j); if (dj < dBest - 1e-6) { dBest = dj; bestJ = j; } }
+      }
       const ok = !(bestJ !== i && dBest < dWired - 0.05);
       pairsByPlace.push({index: i, nearest: bestJ, dWired: round(dWired, 4), dBest: round(dBest, 4), ok});
       if (!ok) mismatched.push(pairs[i]);
-      const p = coordA(i), q = coordB(i);
+      const p = ptsA[i], q = ptsB[i];
       dDot += p[0] * q[0] + p[1] * q[1]; dCross += p[0] * q[1] - p[1] * q[0]; normA += p[0] * p[0] + p[1] * p[1]; normB += q[0] * q[0] + q[1] * q[1];
     }
     if (pairs.length >= 2 && normA > EPS && normB > EPS) inPlaneAngle = Math.abs(Math.atan2(dCross, dDot)) * 180 / Math.PI;
@@ -555,7 +587,7 @@ globalThis.WaffleAssemblyFit = (() => {
   // "enclosure", called, box, guessed, body | tris}], gaps: [{id, ref, reason}], estimated: [{id, ref, guessed}], flat: it bends}. A part
   // without a body has a size estimated from its footprint. guessed: nor does it have a height, so nobody knows how high it stands.
   function solidsOf(s, modelMesh, {flat = false} = {}) {
-    const doc = boardOf(s), defs = defsOf(s.project), fold = flat ? {bends: false, ok: true, folded: false} : foldStateOf(doc, defs);
+    const doc = boardOf(s), defs = defsOf(s.project, s), fold = flat ? {bends: false, ok: true, folded: false} : foldStateOf(doc, defs);
     try {
       const B = C.bodies(doc, defs, {project: s.project, variant: s.variant?.id ?? null, holes: true, modelMesh, t: fold.ok && fold.folded ? 1 : 0}), board = C.boardBVH(B.model, {tolerance: C.CHORD}), found = C.resolveEnclosure(doc), unread = C.unreadEnclosure(found);
       const list = B.list.filter(b => !b.bare), lost = new Set(B.gaps.map(g => g.id)), gaps = [...B.gaps, ...(unread ? [unread] : [])];
@@ -1062,6 +1094,7 @@ globalThis.WaffleAssemblyFit = (() => {
           add(touches, padKey(me.end), () => []).push({mate: mate.id, me, other});
       }
     }
+    const seenFindings = new Set(findings.map(f => f.key));
     for (const list of touches.values()) {
       if (list.length !== 2 || list[0].mate === list[1].mate || list[0].other.end.instance === list[1].other.end.instance) continue;
       const {me: {end: end0, pads: pads0}} = list[0], M0 = matrices.get(end0.instance), s0 = view.at.get(end0.instance);
@@ -1077,16 +1110,19 @@ globalThis.WaffleAssemblyFit = (() => {
         const mateIds = [...new Set(list.map(e => e.mate))].sort(order);
         const participants = list.map(e => [e.mate, e.other.end.instance, e.other.end.contact || e.other.end.object || ""]).sort((a, b) => order(a[0], b[0]) || order(a[1], b[1]) || order(a[2], b[2]));
         const key = JSON.stringify(["contact-twice", end0.instance, end0.contact]);
-        if (!findings.some(f => f.key === key)) findings.push(finding("contact-twice", "Error", [end0.instance, end0.contact],
-          view.nameOf(end0.instance) + " " + (end0.name || "contact") + " touches 2 contacts on the " + sides[0] + " side at once.",
-          [end0, ...list.map(e => e.other.end)], {reason: "same-side", meta: {rows: mateIds, participants}}));
+        if (!seenFindings.has(key)) {
+          seenFindings.add(key);
+          findings.push(finding("contact-twice", "Error", [end0.instance, end0.contact],
+            view.nameOf(end0.instance) + " " + (end0.name || "contact") + " touches 2 contacts on the " + sides[0] + " side at once.",
+            [end0, ...list.map(e => e.other.end)], {reason: "same-side", meta: {rows: mateIds, participants}}));
+        }
       }
     }
   }
 
   // W10: Unmatched mounting holes between parallel mated/stacked boards emit a clear Hint.
   function mountingHolesOf(s) {
-    const doc = boardOf(s), defs = defsOf(s.project), PCB = G.WafflePCBAppearance, fitted = G.WaffleVariants.includer(s.project, s.variant?.id ?? null, defs), holes = [];
+    const doc = boardOf(s), defs = defsOf(s.project, s), PCB = G.WafflePCBAppearance, fitted = G.WaffleVariants.includer(s.project, s.variant?.id ?? null, defs), holes = [];
     for (const item of doc.items) {
       if (item.kind === "pad" && item.drill >= 1.5 && !PCB.padPlated(item, null, item.layer)) {
         holes.push({ref: item.number || "hole", x: item.x, y: item.y, drill: item.drill});
@@ -1123,8 +1159,15 @@ globalThis.WaffleAssemblyFit = (() => {
       const pA = hA.map(h => ({...h, p: [h.x, -h.y]})), pB = hB.map(h => { const q = point(invA, point(MB, [h.x, -h.y, 0])); return {...h, p: [q[0], q[1]]}; });
       const overA = pA.filter(h => inside(h.p, boxB)), overB = pB.filter(h => inside(h.p, boxA));
       if (!overA.length && !overB.length) continue;
-      const match = (h, list) => list.some(o => Math.hypot(h.p[0] - o.p[0], h.p[1] - o.p[1]) <= 0.5);
-      const missA = overA.filter(h => !match(h, pB)), missB = overB.filter(h => !match(h, pA));
+      const matcher = list => {
+        if (list.length > 32 && G.WaffleSpatial) {
+          const ix = G.WaffleSpatial.create(list, o => [o.p[0], o.p[1], o.p[0], o.p[1]], 2);
+          return h => ix.query([h.p[0] - 0.5, h.p[1] - 0.5, h.p[0] + 0.5, h.p[1] + 0.5]).some(o => Math.hypot(h.p[0] - o.p[0], h.p[1] - o.p[1]) <= 0.5);
+        }
+        return h => list.some(o => Math.hypot(h.p[0] - o.p[0], h.p[1] - o.p[1]) <= 0.5);
+      };
+      const matchB = matcher(pB), matchA = matcher(pA);
+      const missA = overA.filter(h => !matchB(h)), missB = overB.filter(h => !matchA(h));
       const unmatched = missA.length + missB.length, total = overA.length + overB.length;
       if (!unmatched) continue;
       const holes = [...missA.map(h => [instA, h.ref, round(h.p[0], 1), round(h.p[1], 1)]), ...missB.map(h => [instB, h.ref, round(h.p[0], 1), round(h.p[1], 1)])];

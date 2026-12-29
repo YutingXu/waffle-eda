@@ -214,4 +214,116 @@ const log = s => globalThis.print ? print(s) : console.log(s);
   log("PEEC adversarial: coincident d=0 M=" + (mCoin * 1e9).toFixed(3) + " nH (L_self=" + (lSelf10 * 1e9).toFixed(3) + " nH); stacked 4L L_loop=" + stacked.summary.loopInductanceNH + " nH; 3-track det(K)=" + det3.toFixed(5));
 }
 
+// ---- 6. Algorithmic parity: block Cholesky & PD projection, O(M^2) Prim MST ties, spatial graph/PTH & heap Dijkstra
+{
+  // Naive dense O(N^3) Cholesky oracle for parity verification.
+  const naiveCholeskyPD = (mat, n, minPivot = 1e-8) => {
+    if (n <= 1) return true;
+    const R = new Float64Array(n * n);
+    for (let i = 0; i < n; i++) for (let j = 0; j <= i; j++) {
+      let s = mat[i][j];
+      for (let k = 0; k < j; k++) s -= R[i * n + k] * R[j * n + k];
+      if (i === j) { if (!(s > minPivot)) return false; R[i * n + j] = Math.sqrt(s); }
+      else R[i * n + j] = s / R[j * n + j];
+    }
+    return true;
+  };
+  const naiveProjectPD = (K, n) => {
+    if (n <= 1 || naiveCholeskyPD(K, n, 1e-7)) return 1;
+    const scaled = a => Array.from({length: n}, (_, i) => Float64Array.from({length: n}, (__, j) => i === j ? 1 : K[i][j] * a));
+    let lo = 0, hi = 1;
+    for (let it = 0; it < 26; it++) { const mid = 0.5 * (lo + hi); if (naiveCholeskyPD(scaled(mid), n, 1e-6)) lo = mid; else hi = mid; }
+    return lo * 0.999;
+  };
+
+  // Edge cases: n=0, n=1, isolated non-positive diagonal, lower-triangular-only matrix, multi-component non-PD shrinkage.
+  assert.equal(P.choleskyPD([], 0), true);
+  assert.equal(P.choleskyPD([[1]], 1), true);
+  assert.equal(P.choleskyPD([[1, 0], [0, -0.5]], 2), false, "isolated negative diagonal must fail choleskyPD");
+  assert.equal(P.choleskyPD([[1, 0], [0.5, 1]], 2), true, "lower-triangular-only PD matrix accepted");
+  assert.equal(P.choleskyPD([[1, 0], [1.2, 1]], 2), false, "lower-triangular-only non-PD matrix rejected");
+
+  // Isolated non-positive diagonal must project onto the unit-diagonal PD cone identically to dense oracle.
+  const kIsoZero = [new Float64Array([1, 0, 0]), new Float64Array([0, 0, 0]), new Float64Array([0, 0, 1])];
+  const pIsoZero = P.projectCouplingPD(kIsoZero, 3);
+  assert.equal(pIsoZero.scale, naiveProjectPD(kIsoZero, 3), "projectCouplingPD on isolated zero diagonal must match dense oracle");
+  assert.equal(P.choleskyPD(pIsoZero.K, 3), true, "projected isolated-zero matrix must be strictly PD");
+  assert.equal(pIsoZero.K[1][1], 1, "projected matrix restores unit diagonal");
+
+  // Multi-block matrix (isolated nodes + 3 blocks of varying sizes, one non-PD block): exact bit-identical scale.
+  const n = 24;
+  const K = Array.from({length: n}, () => new Float64Array(n));
+  for (let i = 0; i < n; i++) K[i][i] = 1;
+  // Block A (indices 0..4): PD
+  for (let i = 0; i < 5; i++) for (let j = i + 1; j < 5; j++) K[i][j] = K[j][i] = 0.25;
+  // Block B (indices 8..13): non-PD (all off-diag = -0.35 -> min eig = 1 - 0.35*5 = -0.75 < 0)
+  for (let i = 8; i < 14; i++) for (let j = i + 1; j < 14; j++) K[i][j] = K[j][i] = -0.35;
+  // Block C (indices 18..21): mildly non-PD (off-diag = -0.4)
+  for (let i = 18; i < 22; i++) for (let j = i + 1; j < 22; j++) K[i][j] = K[j][i] = -0.4;
+  assert.equal(P.choleskyPD(K, n), naiveCholeskyPD(K, n));
+  const proj = P.projectCouplingPD(K, n);
+  assert.equal(proj.scale, naiveProjectPD(K, n), "block-Cholesky projectCouplingPD scale must match dense oracle exactly");
+  assert.equal(P.choleskyPD(proj.K, n), true);
+  assert.equal(naiveCholeskyPD(proj.K, n), true);
+
+  // Zone-bridge O(M^2) Prim MST parity on grid-aligned pads with exact distance ties & duplicates.
+  const stack2 = {version: 1, layers: ST.build(["Signal", "Signal"]).layers};
+  const zonePads = [];
+  for (let gx = 0; gx < 4; gx++) for (let gy = 0; gy < 4; gy++) {
+    zonePads.push({id: "zp_" + gx + "_" + gy, kind: "pad", number: "1", net: "GND", x: 10 + gx * 5, y: 10 + gy * 5, w: 1, h: 1, layer: "Top", plated: true});
+  }
+  // Duplicate coincident pad (d=0 <= 1e-3 skipped)
+  zonePads.push({id: "zp_dup", kind: "pad", number: "1", net: "GND", x: 10, y: 10, w: 1, h: 1, layer: "Top", plated: true});
+  const zoneBoard = {
+    kind: "pcb", id: "b-zone-parity", name: "ZoneParity", outline: [[0, 0], [50, 0], [50, 50], [0, 50]], stackup: stack2,
+    items: [{id: "poly_z", kind: "polygon", net: "GND", layer: "Top", points: [[5, 5], [45, 5], [45, 45], [5, 45]]}, ...zonePads]
+  };
+  const rZone = P.extract(zoneBoard, new Map(), {nets: ["GND"]});
+  assert.equal(rZone.filaments.length, 15, "4x4 grid has 15 MST zone bridges (duplicate skipped)");
+  for (const f of rZone.filaments) assert.ok(Math.abs(f.lengthMm - 5) < 1e-9, "every MST bridge on 5mm grid has exact length 5mm");
+
+  // Heap Dijkstra shortest-path parity on diamond/multi-hop graph with >8 nodes & PTH pads.
+  const fp1 = {pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, drill: 0.5, plated: true, layer: "Multi"}]};
+  const dDefs = new Map([["p", {id: "p", name: "P", footprint: fp1}]]);
+  const pathItems = [
+    {id: "uA", kind: "part", ref: "J1", def: "p", x: 0, y: 0, angle: 0, layer: "Top", pinNets: {"1": "PWR"}},
+    {id: "uB", kind: "part", ref: "J2", def: "p", x: 30, y: 0, angle: 0, layer: "Top", pinNets: {"1": "PWR"}},
+    // Short path: (0,0)->(10,0)->(20,0)->(30,0) = 30 mm
+    {id: "ts", kind: "track", net: "PWR", layer: "Top", width: 0.5, points: [[0, 0], [10, 0], [20, 0], [30, 0]]},
+    // Longer alternate path: (0,0)->(0,15)->(30,15)->(30,0) = 60 mm
+    {id: "tl", kind: "track", net: "PWR", layer: "Top", width: 0.5, points: [[0, 0], [0, 15], [10, 15], [20, 15], [30, 15], [30, 0]]},
+    // Extra tracks on Bottom touching J1 and J2 to trigger PTH barrel extraction across >8 filaments
+    {id: "tb", kind: "track", net: "PWR", layer: "Bottom", width: 0.5, points: [[0, 0], [5, -5], [15, -5], [25, -5], [30, 0]]}
+  ];
+  const pathBoard = {kind: "pcb", id: "b-path", name: "Path", outline: [[-5, -10], [35, -10], [35, 20], [-5, 20]], stackup: stack2, items: pathItems};
+  const rPath = P.extract(pathBoard, dDefs, {nets: ["PWR"], from: {ref: "J1", pin: "1"}, to: {ref: "J2", pin: "1"}});
+  assert.equal(rPath.loop.segmentCount, 3, "binary-heap Dijkstra selects exact 3-segment 30 mm shortest path");
+  assert.ok(rPath.filaments.filter(f => f.layer === "PTH").length === 2, "spatial PTH barrel detection finds both J1 and J2 barrels");
+
+  // Round 2 regressions: ULP boundary PTH barrel detection (>8 track endpoints), non-finite track/pad guards, lower-tri PD projection.
+  {
+    const ulpPthItems = [
+      {id: "p_ulp", kind: "pad", number: "1", net: "PWR", x: 0.65, y: 10, w: 0.8, h: 0.8, drill: 0.4, layer: "Multi", plated: true},
+      // Track endpoints at x=0.05: hypot(0.05 - 0.65, 0) === 0.6 <= r (0.8*0.75=0.6), while 0.65 - 0.6 = 0.050000000000000044 > 0.05!
+      {id: "t_top", kind: "track", net: "PWR", layer: "Top", width: 0.5, points: [[0.05, 10], [-4, 10], [-8, 10], [-12, 10], [-16, 10], [-20, 10]]},
+      {id: "t_bot", kind: "track", net: "PWR", layer: "Bottom", width: 0.5, points: [[0.05, 10], [4, 10], [8, 10], [12, 10], [16, 10], [20, 10]]},
+      // Non-finite track & pad must be skipped without NaN/Infinity contamination.
+      {id: "t_inf", kind: "track", net: "PWR", layer: "Top", width: 0.5, points: [[0, 0], [Infinity, 0]]},
+      {id: "p_nan", kind: "pad", number: "2", net: "PWR", x: NaN, y: 0, w: 1, h: 1, drill: 0.4, layer: "Multi", plated: true}
+    ];
+    const rUlp = P.extract({kind: "pcb", id: "b-ulp-pth", name: "UlpPth", outline: [[-25, -5], [25, -5], [25, 25], [-25, 25]], stackup: stack2, items: ulpPthItems}, new Map(), {nets: ["PWR"]});
+    assert.equal(rUlp.filaments.filter(f => f.layer === "PTH").length, 1, "ULP boundary PTH pad at x=0.65 must detect Top+Bottom tracks at x=0.05");
+    assert.ok(Number.isFinite(rUlp.summary.loopInductanceNH), "non-finite track/pad skipped cleanly");
+
+    // Lower-triangular-only non-PD matrix projection produces symmetric strictly-PD matrix matching lower triangle.
+    const kLower = [new Float64Array([1, 0]), new Float64Array([1.2, 1])];
+    const pLower = P.projectCouplingPD(kLower, 2);
+    assert.ok(pLower.scale < 1 && pLower.scale > 0.5, "lower-triangular non-PD matrix shrunk by valid factor");
+    assert.equal(pLower.K[0][1], pLower.K[1][0], "projected matrix is symmetric");
+    assert.ok(Math.abs(pLower.K[1][0] - 1.2 * pLower.scale) < 1e-12, "projected entry reflects lower-triangle value");
+    assert.equal(P.choleskyPD(pLower.K, 2), true, "projected lower-triangular matrix is strictly PD");
+  }
+  log("PEEC algorithmic parity: block Cholesky, Prim MST ties, spatial graph/PTH, heap Dijkstra, ULP/non-finite verified");
+}
+
 log("peec: ok");

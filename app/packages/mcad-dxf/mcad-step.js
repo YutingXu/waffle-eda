@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WafflePartBody && typeof require === "function") require("./part-body.js");
 // STEP round trip for ECAD-MCAD work (docs/mcad.md): an enclosure STEP as a reference body, 3D
 // clearance between the components and the enclosure, a board outline and keep-outs derived from
 // an enclosure face or section, and a board outline (with holes and cutouts) read back from a STEP
@@ -138,7 +139,19 @@ globalThis.WaffleMCADStep = (() => {
     return out;
   }
   const area = P => { let a = 0; for (let i = 0; i < P.length; i++) { const p = P[i], q = P[(i + 1) % P.length]; a += p[0] * q[1] - q[0] * p[1]; } return a / 2; };
-  function inside(P, x, y) { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i], b = P[j]; if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c; }
+  const ringCache = new WeakMap();
+  function inside(P, x, y) {
+    if (P.length > 32) {
+      let t = ringCache.get(P);
+      if (!t) {
+        const flat = new Float64Array(P.length * 2);
+        for (let i = 0; i < P.length; i++) { flat[2 * i] = P[i][0]; flat[2 * i + 1] = P[i][1]; }
+        ringCache.set(P, t = G.WafflePartBody.ringTester(flat));
+      }
+      return t.has(x, y);
+    }
+    let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i], b = P[j]; if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) c = !c; } return c;
+  }
   function normalOf(T, t) {
     const ux = T[t + 3] - T[t], uy = T[t + 4] - T[t + 1], uz = T[t + 5] - T[t + 2], vx = T[t + 6] - T[t], vy = T[t + 7] - T[t + 1], vz = T[t + 8] - T[t + 2];
     const n = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx], l = Math.hypot(n[0], n[1], n[2]);
