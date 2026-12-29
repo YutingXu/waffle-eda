@@ -109,7 +109,8 @@ function importTypes() {
     "workbench/context-menu.js":[...members, ...registry.list("import").filter(row => row.group === "design").flatMap(row => row.extensions)],
     "workbench/editor.js":[] // openFilePicker passes its caller's list on.
   };
-  const opener = /(?:(?<!function )\bopenFilePicker|\b(?:WaffleHost|H)\.open)(?:\?\.)?\([^)\n]/g;
+  // (H.open({init, …}) opens a worker's session: that H is WaffleJobHost.)
+  const opener = /(?:(?<!function )\bopenFilePicker|\b(?:WaffleHost|H)\.open)(?:\?\.)?\((?!\{init:)[^)\n]/g;
   const openers = Array.from(scripts(/openFilePicker|\.open\b/)).flatMap(([file, code]) => Array.from(code.matchAll(opener), () => file.split("/").slice(-2).join("/")));
   assert.deepEqual(openers.sort(), Object.keys(opened).sort(), "each ask that names designs to open is listed here");
   const formats = [...members, ...globalThis.WaffleTranslatorTable.filter(row => row.import).flatMap(row => row.extensions)];
