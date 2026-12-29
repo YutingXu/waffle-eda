@@ -114,14 +114,14 @@ module.exports = async function outputDialogs(browser) {
     const x3 = d.getByRole("checkbox", {name: "Component files (Gerber X3)"});
     await x3.waitFor();
     assert.equal(await x3.isChecked(), false);
-    assert.deepEqual(await page.evaluate(() => [...WaffleImportFormats.unzip(window.__fabZip).keys()].filter(n => /\.gbr/.test(n))), []);
+    assert.deepEqual(await page.evaluate(() => [...WaffleZip.unzip(window.__fabZip).keys()].filter(n => /\.gbr/.test(n))), []);
     await x3.focus();
     await page.keyboard.press("Space");
     await d.getByRole("tab", {name: "Files"}).click();
     for (const title of ["Sensor-interface-Components-Top.gbr", "Sensor-interface.gbrjob"]) await d.getByRole("list", {name: "Files"}).getByText(title, {exact: true}).waitFor();
     await exportFabZip();
     const placed = await page.evaluate(() => {
-      const files = WaffleImportFormats.unzip(window.__fabZip), read = n => WaffleImportFormats.utf8(files.get("Sensor-interface" + n));
+      const files = WaffleZip.unzip(window.__fabZip), read = n => new TextDecoder().decode(files.get("Sensor-interface" + n));
       const W = WafflePickAndPlace, fitted = W.fittedPlacements(WaffleFabOutputs.analyse(WaffleNavHost.project(), WaffleNavHost.doc()));
       return {parts: [...read("-Components-Top.gbr").matchAll(/^%TO\.C,(\w+)\*%\n%TO\.CRot,/gm)].map(m => m[1]).sort(), want: fitted.map(p => p.item.ref).sort(),
         named: JSON.parse(read(".gbrjob")).FilesAttributes.every(f => files.has(f.Path))};
