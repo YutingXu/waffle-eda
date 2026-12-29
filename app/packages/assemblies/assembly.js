@@ -757,8 +757,8 @@ globalThis.WaffleAssembly = (() => {
         if (plugs.length) draft.put("assembly", {...kept, plugs, ...Cable.trimmed(want, ends)}, r.id); else { left.delete(r.id); draft.drop("assembly." + r.id); }
       }
       for (const r of runs.values()) if (!left.has(r.id)) for (const cable of cablesOf(r)) if (cables.has(cable) && ![...left.values()].some(o => cablesOf(o).includes(cable))) draft.drop("assembly." + cable);
-      const droppedMates = new Set([...(mates.has(id) ? [id] : []), ...[...mates.values()].filter(m => gone.has(m.from[0]) || gone.has(m.to[0])).map(m => m.id)]);
-      for (const mId of droppedMates) if (mId !== id) draft.drop("assembly." + mId);
+      const mated = [...mates.values()].filter(m => m.id === id || gone.has(m.from[0]) || gone.has(m.to[0])).map(m => m.id), parted = new Set([...mated, ...[...runs.keys()].filter(r => !left.has(r))]);
+      for (const mate of mated) draft.drop("assembly." + mate);
       for (const i of instances.values()) {
         if (gone.has(i.id)) continue;
         let next = i, changed = false;
@@ -774,14 +774,14 @@ globalThis.WaffleAssembly = (() => {
       for (const p of draft.rows.parts.values()) {
         if (p.id === id) continue;
         let next = p, changed = false;
-        if (droppedMates.has(next.on)) { const {on, ...rest} = next; next = rest; changed = true; }
+        if (parted.has(next.on)) { const {on, ...rest} = next; next = rest; changed = true; }
         if (gone.has(next.pose?.on?.instance)) { const {pose, ...rest} = next; next = rest; changed = true; }
         if (next.choices) for (const v of Object.keys(next.choices)) {
           const c = next.choices[v];
-          if (droppedMates.has(c.on) || gone.has(c.pose?.on?.instance)) {
+          if (parted.has(c.on) || gone.has(c.pose?.on?.instance)) {
             next = withChoice(next, v, old => {
               const out = {...old};
-              if (droppedMates.has(out.on)) delete out.on;
+              if (parted.has(out.on)) delete out.on;
               if (gone.has(out.pose?.on?.instance)) delete out.pose;
               return out;
             });
@@ -879,6 +879,20 @@ globalThis.WaffleAssembly = (() => {
     const {places} = flat(product, children, {variant: null, all: true}).model, p = places.get(path);
     fail(p ? p.name + " is decided in " + p.by.name + ". Open that project to change it." : "There is no installed board " + path + " in this product.");
   }
+  // The boards that stand on each other in a ring, by variant and ID: {key: name}. No position follows from such poses.
+  function standing({instances}) {
+    const found = new Map(), boards = [...instances.values()];
+    for (const variant of new Set([null, ...boards.flatMap(i => Object.keys(i.choices ?? {}))])) {
+      const under = id => instances.has(id) ? Rows.settled(instances.get(id), variant).pose?.on?.instance : undefined;
+      for (const i of boards) {
+        const seen = new Set();
+        let at = under(i.id);
+        while (at !== undefined && at !== i.id && !seen.has(at)) { seen.add(at); at = under(at); }
+        if (at === i.id) found.set(variant + " " + i.id, i.name);
+      }
+    }
+    return found;
+  }
   // One edit: {op, …} with the arguments above. Everything is checked first, then the rows change in place. children is
   // read by copy_pairing, and where a board is added, to see whether its source still reads. Returns {keys: the changed row keys, label,
   // notes?: what the user should know of it}.
@@ -905,6 +919,8 @@ globalThis.WaffleAssembly = (() => {
     }, args);
     const old = new Set(before.problems.map(p => p.key + p.reason)), wrong = read(next).problems.find(p => !old.has(p.key + p.reason));
     if (wrong) fail(wrong.text);
+    const rings = standing(before), ring = [...standing(read(next))].find(([key]) => !rings.has(key));
+    if (ring) fail(ring[1] + " cannot stand on a board that stands on it.");
     const keys = [...changed].filter(k => k in product !== k in next || !same(product[k], next[k])).sort(order);
     for (const key of keys) if (next[key] === undefined) delete product[key]; else product[key] = next[key];
     return {keys, label, ...(notes.length && {notes})};

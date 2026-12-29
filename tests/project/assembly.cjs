@@ -388,6 +388,8 @@ const direct = D.build({harness: false});
   refuse({op: "connect", from: m.from, to: m.to, pins: [m.pins[0], m.pins[0]]}, /connected twice/);
   refuse({op: "copy_pairing", mate: mates[0], to: [{from: m.from, to: [instances.cards[1], m.from[1]]}]}, /cannot be read/);
   refuse({op: "place", instance: instances.host, pose: {datum: null, on: {instance: instances.host, contact: "x"}, at: [0, 0, 0], turn: [0, 0, 0]}}, /cannot stand on itself/);
+  const [near, far] = instances.cards, upon = {datum: null, at: [0, 0, 0], turn: [0, 0, 0]}, ring = edited(demo, {op: "place", instance: near, pose: {...upon, on: {instance: far, contact: null}}});
+  assert.throws(() => S.edit(ring, {op: "place", instance: far, pose: {...upon, on: {instance: near, contact: null}}}, demo.children), /cannot stand on a board that stands on it/);
   refuse({op: "update_revision", source: sourceOf(demo, "Card"), revision: {id: "x"}}, /does not name a revision/);
   const c = copy(demo.card), edge = D.faceOf(c, "Edge");
   assert.throws(() => D.publish(c, "Edge", [...edge.contacts, edge.contacts[0]]), /same name/);

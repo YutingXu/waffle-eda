@@ -357,7 +357,10 @@ const accept = q => q.edit({op: "accept_wiring", run: q.run, wiring: q.report().
   // The cable goes with the last run of it.
   const second_ = Object.keys(c.p).find(k => c.p[k] === second).slice(9);
   assert.deepEqual(c.edit({op: "remove", id: second_}).keys, ["assembly." + second_]);
-  assert.deepEqual(c.edit({op: "remove", id: c.run}).keys.length, 2);
+  // What is fitted at an installed cable is a part of the product again once that cable is gone.
+  const [clip] = c.edit({op: "add_part", name: "Clip", part: {comment: "Clip", mpn: "C-1"}, on: c.run}).keys;
+  assert.deepEqual(c.edit({op: "remove", id: c.run}).keys.length, 3);
+  assert.equal(Object.hasOwn(c.p[clip], "on"), false);
   assert.equal(c.report().wires.length, 0);
   // What was accepted does not hold for connectors with other nets, though their contacts have the same names.
   for (const like of [true, false]) {
