@@ -628,8 +628,8 @@ async function overBudgetFolderModels() {
     ST.attach(d, enc);
     MC.store(d).enclosure = {name: enc.name, digest: enc.digest, gap: 0.5};
     WaffleMCADPanel.attach({
-      project: () => p, doc: () => d, revision: () => 0, authoredRevision: () => 0,
-      folderProject: () => ({readModel: async () => new Uint8Array([1, 2, 3])})
+      project: () => p, activeProjectId: () => p.id, doc: () => d, revision: () => 0, authoredRevision: () => 0,
+      folderProject: (folder => () => folder)({readModel: async () => new Uint8Array([1, 2, 3])})
     });
     WaffleMCADPanel.runClearance();
     for (let i = 0; i < 20 && !WaffleMCADPanel.clearance(d); i++) await new Promise(r => setTimeout(r, 10));
