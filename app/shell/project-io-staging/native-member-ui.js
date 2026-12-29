@@ -267,7 +267,7 @@ globalThis.WaffleNativeMemberUI = (() => {
       if (!raw) owner.name = uniqueName(owner.name,host.documentRefs().map(doc => doc.name));
     }
     if (raw && globalThis.WaffleHost && (!member.proof?.grant || member.proof.sha256 !== F.sha256(member.bytes)))
-      throw Error("Choose the original file with Add existing to project so Waffle can verify the copy.");
+      throw Error("Choose the original file with Add existing document to project so Waffle can verify the copy.");
     const stage = raw && await folder.prepareNativeCopy(owner,member.kind,member.bytes,member.proof);
     if (host.fileSession() !== session || host.project() !== project || held() !== host.session()) throw Error("The open project changed. Add the file again.");
     options.current?.();
