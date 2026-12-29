@@ -254,11 +254,11 @@ globalThis.WafflePCBPatch = (() => {
     return {bytes:full,changed};
   }
   // Whether a pad with a land per layer has a new size or shape of its own that no reader of the file finds: Altium keeps the
-  // lands alone, and the first of them is read as the pad's own.
+  // lands alone, and the first of them is read as the pad's own (pcb-import.js stackPad), or the hole where no layer has one.
   function ownLandLost(before,after){
     if(after.stackMode!=="tmb"||!after.padStack)return false;
     const own=p=>[Math.round(p.w/UNIT),Math.round(p.h/UNIT),R.legacyPadShape(p.shape),isRoundRectShape(p.shape)&&padCornerPct(after,p)].join();
-    const first=["Top","Mid","Bottom"].map(k=>after.padStack[k]).find(r=>r?.w>0)||after;
+    const {Top,Mid,Bottom}=after.padStack,first=[Top,Mid,Bottom].find(r=>r?.w>0)||{...Top,w:after.drill,h:after.drill};
     return own(after)!==own(before)&&own(after)!==own(first);
   }
   const types={arcs6:1,pads6:2,vias6:3,tracks6:4,texts6:5,fills6:6,regions6:11,shapebasedregions6:11,componentbodies6:12,shapebasedcomponentbodies6:12};
@@ -2336,9 +2336,10 @@ globalThis.WafflePCBPatch = (() => {
       for(const [k,v] of next.appended||[])result.appended.set(k,v);
       for(const [k,v] of next.renamed||[])result.renamed.set(k,v);
     }
-    const lost=[...copperEdits.map(e=>[e.before,e.after,describeItem(e.after)]),
-      ...(context.footprintPadEdits||[]).map(e=>[e.beforePad,e.afterPad,describeItem(e.afterPart)+" pad "+(e.afterPad.number||e.padIndex+1)])].filter(e=>ownLandLost(...e));
-    if(lost.length)(result.notes||=new Set()).add("For a pad with a land per layer Altium keeps those lands and no size or shape of the pad itself. The copy has the lands as the project draws them, but not the size or shape set for the pad itself: "+lost.map(e=>e[2]).join("; ")+".");
+    const lost=result.lostPads=[...copperEdits.map(e=>[e.before,e.after,describeItem(e.after),e.after]),
+      ...(context.footprintPadEdits||[]).map(e=>[e.beforePad,e.afterPad,describeItem(e.afterPart)+" pad "+(e.afterPad.number||e.padIndex+1),e.afterPart])]
+      .filter(e=>ownLandLost(...e)).map(([,,name,item])=>({name,item}));
+    if(lost.length)(result.notes||=new Set()).add("For a pad with a land per layer Altium keeps those lands and no size or shape of the pad itself. The copy has the lands as the project draws them, but not the size or shape set for the pad itself: "+lost.map(p=>p.name).join("; ")+".");
     return result;
   }
   const CANONICAL_PCB_SECTIONS = {

@@ -1456,7 +1456,7 @@ globalThis.WaffleSourceCopy = (() => {
       }
       if(activeDoc.kind==="pcb")diagnostics.push("Waffle’s active rule overrides stay in the project. The copy retains the original Altium rule records.");
       const name=fileName.replace(/\.[^.]+$/,"").replace(/[\\/:*?"<>|\u0000-\u001f]/g,"-")+"-edited."+ext;
-      return {ok:true,writtenCount:written,result:{name,bytes,changes:plan.changes,records:plan.records||[],diagnostics,sourceSha256:digest}};
+      return {ok:true,writtenCount:written,result:{name,bytes,changes:plan.changes,records:plan.records||[],lostPads:plan.lostPads,diagnostics,sourceSha256:digest}};
     }
 
     const first=executeOnce(doc, normalizedLib, true);
