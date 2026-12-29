@@ -1016,7 +1016,7 @@ globalThis.WafflePanel = (() => {
       for (const b of R.bends) add(bends, b, {a: at(b.a), b: at(b.b), angle: mirror ? -b.angle : b.angle, radius: b.radius, width: b.width, dynamic: b.dynamic, order: b.order});
       for (const s of R.stiffeners) if (s.region == null) add(stiffeners, s, {side: layer(s.side), material: s.material, thickness: s.thickness, points: s.points.map(at)});
     }
-    const frame = S.substacks(main).filter(s => s.id === made.get(base).main?.id).map(s => ({...s, id: "frame", layers: s.layers.filter(l => l.type !== "Stiffener")}));
+    const frame = S.substacks(main).filter(s => s.id === made.get(base).main?.id).map(s => ({...s, id: "frame", turned: lead.mirror, layers: s.layers.filter(l => l.type !== "Stiffener")}));
     // The slots by their exact corners, as the STEP model cuts them (geometry-material.js), not by the coarser chords.
     const slots = G.profile.segs?.holes.map(h => WaffleBoardShape.flattenContour(h, .001)) || G.profile.holes;
     return {stackup: {...main, substacks: [...frame, ...[...stacks.values()].flatMap(m => [...m.values()])], bends, stiffeners,
