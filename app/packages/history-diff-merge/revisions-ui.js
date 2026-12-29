@@ -185,7 +185,7 @@ globalThis.WaffleRevisionsUI = (() => {
     const report = (m, error) => { message = m || ""; bad = !!error; d.update({status: line()}); };
     const transition = {...ctx, info: m => { c.info(m); report(m); }};
     const run = (fn, label, done, touched, shared) => { try { const r = c.edit(fn, label, touched, shared); if (r === null) throw Error(T("revisions.edit_refused")); report(done ? done(r) : ""); } catch (e) { report(e.message, true); } paint(); };
-    const d = G.WaffleShell.dialog({scope: "app", title: "Board revisions", size: "large", frame: "banded", labelWidth: 120, className: "revisions-dialog",
+    const d = G.WaffleShell.dialog({scope: "project", title: "Board revisions", size: "large", frame: "banded", labelWidth: 120, className: "revisions-dialog",
       onClose() { session?.close(); if (releasing) G.WaffleToast.show("Release cancelled"); }});
     // The keyboard on the button that started the job goes to Cancel, and then to its successor in the footer: Save, once there are outputs.
     async function follow(job) {

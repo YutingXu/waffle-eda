@@ -133,7 +133,8 @@ globalThis.WaffleUI = (() => {
   }
   // Every dialog belongs to the project and draft in front when it is adopted or opened, and closes when they are left:
   // the next project has other objects under the same IDs, and a draft keeps even the objects. scope:"app" is for a
-  // dialog that is not about the open project, or that follows it itself. The mark stays on it as data-ui-scope.
+  // dialog that is not about the open project, or that follows it itself; scope:"project" for one that follows the draft
+  // and closes with the project. The mark stays on it as data-ui-scope.
   const waits = new WeakSet();
   function closeWhenLeft(d) {
     const host = G.WaffleNavHost;
@@ -154,7 +155,7 @@ globalThis.WaffleUI = (() => {
         const said = host.lastInfo?.();
         host.info?.((said && said !== before ? said + " " : "") + t("shell.dialog_left", {title}));
       });
-    });
+    }, d.dataset.uiScope === "project" ? G.WaffleProjectSession.capture(host, {draft: false, object: false}) : undefined);
     waits.add(d);
     d.addEventListener("close", function closed() {
       if (d.open) return;
@@ -254,7 +255,7 @@ globalThis.WaffleUI = (() => {
   // line (WaffleNavHost.info); a run that stops on the abort reports nothing. `value` is what `done` resolves for an
   // action (its label by default).
   // The dialog closes, resolving null, when the project or draft it was opened on is left (closeWhenLeft above), unless
-  // it says scope:"app".
+  // it says scope:"app" or, for the draft alone, scope:"project".
   function dialog({title, body = [], actions = [{label:"Close", role:"primary"}], status, footStart = [], initialFocus, className = "",
     label, onClose, sheet = false, size = sheet ? "small" : "medium", frame, badges = [], meta, headActions = [], close, tabs, toolbar,
     labelWidth, height, form = false, modeless = false, focusMoved, scope, place, doc: targetDoc = doc} = {}) {

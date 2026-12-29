@@ -359,6 +359,7 @@ async function delayedDialogs(page) {
           const id = board.items.find(i => i.kind === "part").id;
           h.select([id], id);
           h.act("copy");
+          while (!h.clipboard()) await new Promise(requestAnimationFrame);   // (the first copy loads its code)
         }
         let resume;
         globalThis.WaffleLazy = {...lazy, need:(name, opts) => name === "WaffleUIKit"
