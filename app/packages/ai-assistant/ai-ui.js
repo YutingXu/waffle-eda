@@ -982,7 +982,7 @@ globalThis.WaffleAskUI = (() => {
 
   function renderLocalCliAccessSection() {
     const snippet = Adapters ? Adapters.mcpSnippet({platform: state?.localPlatform, mcpServerPath: G.WaffleHost?.mcpServerPath || ""}) : "";
-    const copyBtn = smBtn("Copy external MCP config", () => copyText(snippet, "Copied external MCP config."));
+    const copyBtn = smBtn("Copy MCP config", () => copyText(snippet, "Copied external MCP config."));
     if (!state?.desktopAgent) {
       return K.section("Local CLI agents", {actions: [copyBtn]},
         K.notice({tone: "info", title: "Desktop app only.",
