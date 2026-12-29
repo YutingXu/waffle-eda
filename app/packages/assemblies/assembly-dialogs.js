@@ -1,12 +1,12 @@
 "use strict";
 // All dialogs of the Assembly tab, plus Publish Interface (works from any board without opening the tab).
-// Every edit goes through tab.edit (or one Waffle.editOrThrow in publish), so each dialog is 1 undo step.
+// Every edit goes through tab.apply (or one Waffle.editOrThrow in publish), so each dialog is 1 undo step.
 //   addBoard(tab)  addPart(tab)  connect(tab, id?)  copyPairing(tab, mateId)  reviewUpdate(tab, sourceId)
 //   contacts(tab, sourceId)  jointStatement(tab, instId, faceId)  locate(tab, sourceId)  release(tab)
 //   releases(tab)  compareBuilds(tab, a, b)  publish(host)
 globalThis.WaffleAssemblyDialogs = (() => {
   const G = globalThis, K = G.WaffleUIKit, S = G.WaffleAssembly, Rows = G.WaffleAssemblyRows;
-  const Face = G.WaffleAssemblyFace, PS = G.WaffleProjectSession, I = G.WaffleI18n;
+  const Face = G.WaffleAssemblyFace, PS = G.WaffleProjectSession, {small, byName, numbers, showError, runChecked} = G.WaffleAssemblyForm, {canon} = G.WaffleRevisionStore;
   const t = G.WaffleI18n.define({
     "assembly.dlg.add_board": "Add board or product",
     "assembly.dlg.add_part": "Add loose part",
@@ -58,7 +58,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
     "assembly.dlg.board_to_add": "Board to add",
     "assembly.dlg.pcb": "PCB",
     "assembly.dlg.choose_project_hint": "Choose a Waffle project to see its boards and revisions.",
-    "assembly.dlg.choose_project_err": "Choose a project first.",
+    "assembly.dlg.reading": "Reading the project…",
     "assembly.dlg.loose_part": "Loose part",
     "assembly.dlg.quantity": "Quantity",
     "assembly.dlg.comment": "Comment",
@@ -133,6 +133,21 @@ globalThis.WaffleAssemblyDialogs = (() => {
     "assembly.dlg.preview_pair": "Connector pairing preview",
     "assembly.dlg.preview_cable": "Cable preview",
     "assembly.dlg.choose_conn_first": "Choose a connection first.",
+    "assembly.dlg.choose_ends": "Choose a connector on both boards.",
+    "assembly.dlg.no_connectors": "No published connectors",
+    "assembly.dlg.publish_contacts": "Publish contacts…",
+    "assembly.dlg.plugged_nowhere": "Plugged nowhere",
+    "assembly.dlg.no_pairs": "No contacts are paired, so nothing is joined.",
+    "assembly.dlg.need_wire": "Add at least one wire.",
+    "assembly.dlg.lone_wire": "Fewer than two contacts are joined by wire {n}.",
+    "assembly.dlg.ends_dropped": "Only the first two ends are kept.",
+    "assembly.dlg.variant_cable": "This is the cable of {name}. The other variants keep theirs.",
+    "assembly.dlg.change_for": "Change",
+    "assembly.dlg.change_own": "This connection",
+    "assembly.dlg.change_all": "All {n}",
+    "assembly.dlg.used_by": "Used by {list}.",
+    "assembly.dlg.nothing": "none",
+    "assembly.dlg.wire_change": "{run}, wire {n}: {ends}",
     "assembly.dlg.target_conns": "Target connections",
     "assembly.dlg.target_n": "Target {n}",
     "assembly.dlg.choose_target_err": "Select at least one target connection.",
@@ -153,7 +168,6 @@ globalThis.WaffleAssemblyDialogs = (() => {
     "assembly.dlg.play_farther": "Play farther",
     "assembly.dlg.play_beside": "Play beside",
     "assembly.dlg.allowed_bend": "Allowed bend",
-    "assembly.dlg.valid_dist": "Enter a valid mating distance.",
     "assembly.dlg.choose_board_update": "Choose a board to update.",
     "assembly.dlg.accept_selected": "Accept for selected boards",
     "assembly.dlg.boards": "Boards",
@@ -187,49 +201,26 @@ globalThis.WaffleAssemblyDialogs = (() => {
     "assembly.dlg.installed_board": "Installed board",
     "assembly.dlg.choose_conn_err": "Choose a connector.",
     "assembly.dlg.product_contacts": "Product-side contacts",
-    "assembly.dlg.no_contacts": "No contacts found.",
+    "assembly.dlg.pick_contacts": "Include at least one contact.",
     "assembly.dlg.choose_locate": "Choose a board to locate.",
     "assembly.dlg.locate_desktop": "open a saved project folder on desktop to choose another folder."
   });
 
-  const plural = (n, one, many) => I.plural(n, one, many);
   const revText = r => !r || r === "working" ? t("assembly.dlg.working") : t("assembly.dlg.rev_label", {letter: r.letter || "?"});
-  const small = (label, opts = {}) => K.button(label, {size: "sm", variant: "quiet", ...opts});
-  const byName = (a, b) => String(a.name || "").localeCompare(String(b.name || ""), undefined, {numeric: true});
   const boardInterfaces = (tab, instId) =>
     tab.state.boards.find(x => x.instance === instId)?.interfaces
     || tab.state.report?.modules?.find(m => m.instance === instId)?.interfaces
     || [];
-  const metaOf = (...kids) => {
-    const list = kids.filter(Boolean);
-    if (!list.length) return null;
-    const span = K.el("span", "ui-row-meta");
-    list.forEach((k, i) => { if (i) span.append(typeof k === "string" && typeof list[i - 1] === "string" ? " · " : " "); span.append(k); });
-    return span;
-  };
-
-  async function runChecked(d, fn) {
-    const report = msg => d?.update?.({status: K.statusLine(msg, {tone: "danger"})});
-    try {
-      return await fn();
-    } catch (err) {
-      if (err?.name === "AbortError") return false;
-      report(err?.message || String(err));
-      return false;
-    }
-  }
+  const LEAST = 0.001; // mm, for what must be longer than nothing
 
   // ------------------------------------------------------------------ Single-owner harness editor (editor-contract §7)
-  function harness(initial, onChange) {
+  function harness(initial, fields, onChange) {
     const draft = initial ? JSON.parse(JSON.stringify(initial)) : {name: "Lead", parts: []};
     if (!Array.isArray(draft.parts)) draft.parts = [];
     const box = K.el("div", "asm-dlg-col");
     const nameField = K.field({value: draft.name || "Lead", label: t("assembly.dlg.harness_name"), onInput: v => { draft.name = v; onChange(draft); }});
-    const lenField = K.field({type: "number", value: draft.length != null ? String(draft.length) : "", unit: "mm", label: t("assembly.dlg.lead_length")});
-    const lenIn = lenField.querySelector("input") || lenField; lenIn.step = "any"; lenIn.min = "0";
-    lenIn.addEventListener("change", () => {
-      const n = lenIn.value.trim() === "" ? undefined : Number(lenIn.value);
-      if (n === undefined) delete draft.length; else if (Number.isFinite(n) && n > 0) draft.length = n;
+    const lenField = fields.field({value: draft.length, unit: "mm", label: t("assembly.dlg.lead_length"), min: LEAST, max: Rows.LIMIT.quantity, optional: true}, n => {
+      if (n === undefined) delete draft.length; else draft.length = n;
       onChange(draft);
     });
     const partsBox = K.el("div", "asm-dlg-col");
@@ -238,10 +229,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
         partsBox.replaceChildren(...draft.parts.map((p, idx) => {
           const row = K.el("div", "asm-pair-row");
           row.dataset.key = "hp:" + p.id;
-          const qty = K.stepper({value: p.quantity || 1, min: 1, max: 999, label: t("assembly.dlg.part_qty"), onChange: v => {
-            const n = Number(v);
-            if (Number.isInteger(n) && n >= 1) { p.quantity = n; onChange(draft); }
-          }});
+          const qty = fields.field({stepper: true, value: p.quantity || 1, min: 1, max: 999, label: t("assembly.dlg.part_qty")}, n => { p.quantity = n; onChange(draft); });
           row.append(
             K.field({value: p.comment || "", placeholder: t("assembly.dlg.comment_ph"), label: t("assembly.dlg.part_comment"), onInput: v => { p.comment = v; onChange(draft); }}),
             K.field({value: p.mpn || "", placeholder: t("assembly.dlg.mpn_short"), label: t("assembly.dlg.part_mpn"), onInput: v => { p.mpn = v; onChange(draft); }}),
@@ -258,18 +246,12 @@ globalThis.WaffleAssemblyDialogs = (() => {
     return {el: box, get: () => draft};
   }
 
-  async function probeBoardContacts(tab, key, revision, pcb) {
-    if (!key || !pcb) return [];
-    try {
-      const list = await tab.reader.ask("assembly.contacts", {key, revision, pcb, variant: null}, {signal: tab.signal});
-      return Array.isArray(list) ? list.map((c, i) => ({id: c.ownerId + ":" + (c.terminal ?? i), name: c.ref ? `${c.ref}.${c.terminal || i + 1}` : "P" + (i + 1), at: c.at, fitted: c.fitted !== false})) : [];
-    } catch { /* silent: probe */ return []; }
-  }
+  const contactsFor = list => list.map((c, i) => ({id: c.ownerId + ":" + (c.terminal ?? i), name: c.ref ? `${c.ref}.${c.terminal || i + 1}` : "P" + (i + 1), at: c.at, fitted: c.fitted !== false}));
 
   // ------------------------------------------------------------------ 1. Add Board / Sub-product
   function paintAddBoardPreview(previewBox, draft) {
     previewBox.replaceChildren();
-    if (draft.project) {
+    if (draft.choices) {
       const boardObj = draft.pcb === null ? null : draft.choices?.boards?.find(b => b.id === draft.pcb);
       const boardName = draft.pcb === null ? t("assembly.dlg.whole_product") : (boardObj?.name || t("assembly.dlg.pcb"));
       Face.drawBoard(previewBox, {
@@ -279,177 +261,123 @@ globalThis.WaffleAssemblyDialogs = (() => {
         outline: boardObj?.outline || null,
         contacts: draft.contacts
       });
-    } else previewBox.append(K.statusLine(t("assembly.dlg.choose_project_hint")));
-  }
-
-  function paintAddBoardForm(formBox, previewBox, {tab, known, draft, room, inspectChosen, loadRevisionChoices, bumpSeq, paint}) {
-    K.keepFocus(formBox, () => {
-      const projOpts = [["", t("assembly.dlg.select_project")], ...known.map(p => [p.id, p.name + (p.path ? " (" + p.path + ")" : "")])];
-      const projSel = K.select(projOpts, {value: draft.project?.id || "", label: t("assembly.dlg.project"), onChange: id => { const p = known.find(x => x.id === id); if (p) void inspectChosen(p, false); }});
-      projSel.dataset.key = "add-project";
-      const nameField = K.field({value: draft.name, label: t("assembly.dlg.name"), onInput: v => { draft.name = v; draft.nameEdited = v.trim().length > 0; paintAddBoardPreview(previewBox, draft); }});
-      nameField.dataset.key = "add-name";
-      const boards = draft.choices?.boards || [], revs = draft.choices?.revisions || [], vars = draft.choices?.variants || [];
-      const boardSel = K.select([...boards.map(b => [b.id, b.name]), ["@product", t("assembly.dlg.whole_product")]], {
-        value: draft.pcb ?? "@product", label: t("assembly.dlg.board_or_product"),
-        onChange: v => {
-          draft.pcb = v === "@product" ? null : v;
-          const seq = bumpSeq();
-          if (draft.pcb && draft.key) void probeBoardContacts(tab, draft.key, draft.revision, draft.pcb).then(c => { if (seq === bumpSeq(0) && !tab.signal.aborted) { draft.contacts = c; paintAddBoardPreview(previewBox, draft); } });
-          else { draft.contacts = []; paintAddBoardPreview(previewBox, draft); }
-        }
-      });
-      boardSel.dataset.key = "add-board";
-      const revSel = K.select([...revs.map(r => [r.id, t("assembly.dlg.rev_status", {letter: r.letter, status: r.status})]), ["working", t("assembly.dlg.working")]], {
-        value: draft.revision === "working" ? "working" : (draft.revision?.id || "working"), label: t("assembly.dlg.revision"),
-        onChange: id => {
-          draft.revision = id === "working" ? "working" : revs.find(r => r.id === id) || "working";
-          void loadRevisionChoices(draft.revision, bumpSeq());
-        }
-      });
-      revSel.dataset.key = "add-rev";
-      const copiesStep = K.stepper({value: draft.copies, min: 1, max: room, label: t("assembly.dlg.copies"), onChange: v => {
-        const n = Number(v);
-        if (Number.isInteger(n) && n >= 1) draft.copies = Math.min(room, n);
-      }});
-      if (copiesStep.input) copiesStep.input.dataset.key = "add-copies";
-      const supplySeg = K.segmented([["made", t("assembly.dlg.made")], ["bought", t("assembly.dlg.bought")], ["none", t("assembly.dlg.not_supplied")]], {
-        value: draft.supply, size: "sm", label: t("assembly.dlg.supply"), onChange: v => { draft.supply = v; paint(); }
-      });
-      supplySeg.dataset.key = "add-supply";
-      const rows = [
-        K.propRow(t("assembly.dlg.project"), projSel),
-        K.propRow(t("assembly.dlg.name"), nameField),
-        K.propRow(t("assembly.dlg.board"), boardSel),
-        K.propRow(t("assembly.dlg.revision"), revSel),
-        ...(vars.length ? [K.propRow(t("assembly.dlg.variant"), K.select([["", t("assembly.dlg.base")], ...vars.map(v => [v.id, v.name])], {value: draft.variant || "", label: t("assembly.dlg.variant"), onChange: v => { draft.variant = v || null; }}))] : []),
-        K.propRow(t("assembly.dlg.copies"), copiesStep),
-        K.propRow(t("assembly.dlg.supply"), supplySeg)
-      ];
-      if (draft.supply === "bought") rows.push(
-        K.propRow(t("assembly.dlg.mpn"), K.field({value: draft.bought.mpn, label: t("assembly.dlg.mpn"), onInput: v => { draft.bought.mpn = v; }})),
-        K.propRow(t("assembly.dlg.manufacturer"), K.field({value: draft.bought.manufacturer, label: t("assembly.dlg.manufacturer"), onInput: v => { draft.bought.manufacturer = v; }}))
-      );
-      formBox.replaceChildren(K.section(t("assembly.dlg.board_to_add"), {actions: [small(t("assembly.dlg.choose_folder"), {run: () => void inspectChosen(null, true)})]}, ...rows));
-    });
-    paintAddBoardPreview(previewBox, draft);
+    } else if (!draft.project) previewBox.append(K.statusLine(t("assembly.dlg.choose_project_hint")));
   }
 
   async function addBoard(tab) {
-    const {model} = tab.state, room = Math.max(1, S.LIMIT.instance - model.instances.size);
-    const known = typeof tab.reader.projects === "function" ? [...((await tab.reader.projects().catch(() => { /* silent: probe */ return []; })) || [])] : [];
-    const draft = {project: known[0] || null, key: null, workingKey: null, choices: null, contacts: [], name: "", nameEdited: false, pcb: null, revision: "working", variant: null, copies: 1, supply: "made", bought: {comment: "", mpn: "", manufacturer: ""}};
-    const formBox = K.el("div", "asm-dlg-col"), previewBox = K.el("div", "asm-dlg-col"), wrap = K.el("div", "asm-dlg-two");
+    const {model} = tab.state, {reader, signal} = tab, room = Math.max(1, S.LIMIT.instance - model.instances.size), known = [...await reader.projects()];
+    // What is read of the project that is chosen. Without its choices nothing can be added.
+    const none = {project: null, workingKey: null, revisions: [], key: null, choices: null, contacts: [], pcb: null, revision: "working", variant: null};
+    const draft = {...none, name: "", nameEdited: false, copies: 1, supply: "made", bought: {comment: "", mpn: "", manufacturer: ""}};
+    const formBox = K.el("div", "asm-dlg-col"), previewBox = K.el("div", "asm-dlg-col"), wrap = K.el("div", "asm-dlg-two"), fields = numbers();
     wrap.append(formBox, previewBox);
-    let inspectSeq = 0;
-    const bumpSeq = (d = 1) => (inspectSeq += d);
+    let asked = 0, dlg = null, changed = false;
 
-    async function loadRevisionChoices(rev, seq) {
-      if (!draft.project) return;
-      const isWorking = rev === "working", keepProduct = draft.pcb === null && draft.choices != null;
-      let key = isWorking ? draft.workingKey : null;
-      if (!isWorking && typeof tab.reader.offer === "function") {
-        try {
-          const offered = await tab.reader.offer({project: draft.project}, {revision: rev, signal: tab.signal});
-          if (seq !== inspectSeq || tab.signal.aborted) return;
-          key = offered?.key || draft.workingKey;
-        } catch { /* silent: probe */ key = draft.workingKey; }
-      }
-      if (!key) key = draft.key;
-      if (!key) return;
-      draft.key = key;
+    async function designOf(key, revision, {pcb, variant}) {
+      const choices = await reader.ask("assembly.choices", {key, revision}, {signal}), {boards = [], variants = []} = choices;
+      const board = boards.some(b => b.id === pcb) ? pcb : pcb === null ? null : boards[0]?.id ?? null;
+      const contacts = board === null ? [] : contactsFor(await reader.ask("assembly.contacts", {key, revision, pcb: board, variant: null}, {signal}));
+      return {key, revision, choices, pcb: board, variant: variants.some(v => v.id === variant) ? variant : null, contacts};
+    }
+    // Reads what was chosen. Nothing of the choice before it can be added meanwhile, or when it cannot be read. read(here) -> its part of the
+    // draft, or null when nothing was chosen after all.
+    async function choose(chosen, read) {
+      const seq = ++asked, before = Object.fromEntries(["name", ...Object.keys(none)].map(k => [k, draft[k]])), here = () => seq === asked && dlg.open && !signal.aborted;
+      Object.assign(draft, {choices: null, contacts: []}, chosen);
+      show(K.statusLine(t("assembly.dlg.reading")));
       try {
-        const nextChoices = await tab.reader.ask("assembly.choices", {key, revision: isWorking ? "working" : rev}, {signal: tab.signal});
-        if (seq !== inspectSeq || tab.signal.aborted) return;
-        draft.choices = nextChoices;
-        const bIds = (nextChoices.boards || []).map(b => b.id);
-        if (!keepProduct && (draft.pcb === null || !bIds.includes(draft.pcb))) draft.pcb = bIds.length ? bIds[0] : null;
-        const vIds = (nextChoices.variants || []).map(v => v.id);
-        if (draft.variant && !vIds.includes(draft.variant)) draft.variant = null;
-        draft.contacts = draft.pcb ? await probeBoardContacts(tab, key, isWorking ? "working" : rev, draft.pcb) : [];
-      } catch { /* silent: probe */ draft.contacts = []; }
-      if (seq === inspectSeq && !tab.signal.aborted) paint();
-    }
-
-    async function inspectChosen(proj, fromChoose = false) {
-      const seq = bumpSeq();
-      if (typeof tab.reader.offer === "function") {
-        let offered;
-        try { offered = await tab.reader.offer(fromChoose ? {choose: true} : {project: proj}, {revision: "working", signal: tab.signal}); }
-        catch { /* silent: probe */ return; }
-        if (!offered || seq !== inspectSeq || tab.signal.aborted) return;
-        draft.project = offered.project; draft.key = offered.key; draft.workingKey = offered.key;
-        if (!known.some(p => p.id === offered.project.id)) known.push(offered.project);
-      } else {
-        draft.project = proj;
-        const src = [...model.sources.values()].find(s => s.project.id === proj?.id);
-        draft.key = draft.workingKey = src ? G.WaffleAssemblyTree.keyOf(src) : null;
+        const found = await read(here);
+        if (!here()) return;
+        Object.assign(draft, found ?? before);
+        if (!found && before.project && !before.choices) return pickProject({project: before.project});
+      } catch (error) {
+        if (!here()) return;
+        paint();
+        dlg.update({actions: actions()});
+        return showError(dlg, error);
       }
-      if (!draft.nameEdited && draft.project?.name) draft.name = draft.project.name;
-      draft.pcb = null; draft.variant = null; draft.contacts = [];
-      if (draft.workingKey) {
-        try {
-          const workingChoices = await tab.reader.ask("assembly.choices", {key: draft.workingKey, revision: "working"}, {signal: tab.signal});
-          if (seq !== inspectSeq || tab.signal.aborted) return;
-          draft.choices = workingChoices;
-          const rels = (workingChoices.revisions || []).filter(r => r.status === "released");
-          draft.revision = rels.length ? rels[rels.length - 1] : "working";
-          draft.pcb = workingChoices.boards?.length ? workingChoices.boards[0].id : null;
-          if (draft.revision !== "working") {
-            await loadRevisionChoices(draft.revision, seq);
-            return;
-          }
-          draft.contacts = draft.pcb ? await probeBoardContacts(tab, draft.workingKey, "working", draft.pcb) : [];
-        } catch { /* silent: probe */ draft.choices = null; }
-      }
-      if (seq === inspectSeq && !tab.signal.aborted) paint();
+      show(null);
     }
-
-    const paint = () => paintAddBoardForm(formBox, previewBox, {tab, known, draft, room, inspectChosen, loadRevisionChoices, bumpSeq, paint});
-    paint();
-    if (draft.project) void inspectChosen(draft.project, false);
-
-    let changed = false;
-    const dlg = G.WaffleShell.dialog({
-      title: t("assembly.dlg.add_board"), size: "large", labelWidth: 96, body: [wrap],
-      actions: [
-        {label: t("assembly.dlg.cancel"), role: "dismiss"},
-        {label: t("assembly.dlg.add"), role: "primary", run: d => runChecked(d, async () => {
-          if (!draft.project?.id) throw Error(t("assembly.dlg.choose_project_err"));
-          const base = (draft.name || draft.project.name || t("assembly.dlg.board")).trim();
-          const rev = draft.revision === "working" ? "working" : {id: draft.revision.id, root: draft.revision.root, letter: draft.revision.letter};
-          const edits = Array.from({length: draft.copies}, (_, k) => ({
-            op: "add_board", name: draft.copies > 1 ? `${base} ${k + 1}` : base,
-            project: {id: draft.project.id, name: draft.project.name, path: draft.project.path || ""},
-            pcb: draft.pcb, revision: rev, variant: draft.variant,
-            ...(draft.supply !== "made" && {supply: draft.supply}),
-            ...(draft.supply === "bought" && (draft.bought.mpn || draft.bought.manufacturer) && {bought: {...draft.bought}})
-          }));
-          changed = await tab.edit(edits);
-          return changed;
-        })}
-      ]
+    // given: what the reader offers, {project} or {choose: true}.
+    const pickProject = given => choose(given.project ? {...none, project: given.project, ...(!draft.nameEdited && {name: given.project.name})} : {}, async here => {
+      const found = await reader.offer(given, {revision: "working", signal});
+      if (!found) return null;
+      const {project, key} = found, read = await designOf(key, "working", {}), released = (read.choices.revisions || []).filter(r => r.status === "released").at(-1);
+      if (!here()) return null;
+      if (!known.some(p => p.id === project.id)) known.push(project);
+      Object.assign(draft, {project, workingKey: key, revisions: read.choices.revisions || [], revision: released ?? "working", pcb: read.pcb});
+      if (!draft.nameEdited) draft.name = project.name;
+      return released ? pinned(released) : read;
     });
+    const pinned = async revision => {
+      if (revision === "working") return designOf(draft.workingKey, revision, draft);
+      return designOf((await reader.offer({project: draft.project}, {revision, signal})).key, revision, draft);
+    };
+
+    function paint() {
+      const {choices, revisions} = draft, boards = choices?.boards || [], vars = choices?.variants || [], late = !choices;
+      const keyed = (key, el) => { el.dataset.key = key; return el; };
+      K.keepFocus(formBox, () => {
+        const rows = [
+          K.propRow(t("assembly.dlg.project"), keyed("add-project", K.select([["", t("assembly.dlg.select_project")], ...known.map(p => [p.id, p.name + (p.path ? " (" + p.path + ")" : "")])], {
+            value: draft.project?.id || "", label: t("assembly.dlg.project"), onChange: id => { const project = known.find(p => p.id === id); if (project) void pickProject({project}); else { asked++; Object.assign(draft, none); show(null); } }}))),
+          K.propRow(t("assembly.dlg.name"), keyed("add-name", K.field({value: draft.name, label: t("assembly.dlg.name"), onInput: v => { draft.name = v; draft.nameEdited = !!v.trim(); paintAddBoardPreview(previewBox, draft); }}))),
+          K.propRow(t("assembly.dlg.board"), keyed("add-board", K.select([...boards.map(b => [b.id, b.name]), ["@product", t("assembly.dlg.whole_product")]], {
+            value: draft.pcb ?? "@product", label: t("assembly.dlg.board_or_product"), disabled: late, onChange: v => { const pcb = v === "@product" ? null : v; void choose({pcb}, () => designOf(draft.key, draft.revision, draft)); }}))),
+          K.propRow(t("assembly.dlg.revision"), keyed("add-rev", K.select([...revisions.map(r => [r.id, t("assembly.dlg.rev_status", {letter: r.letter, status: r.status})]), ["working", t("assembly.dlg.working")]], {
+            value: draft.revision === "working" ? "working" : draft.revision.id, label: t("assembly.dlg.revision"), disabled: !draft.workingKey, onChange: id => { const revision = revisions.find(r => r.id === id) ?? "working"; void choose({revision}, () => pinned(revision)); }}))),
+          ...(vars.length ? [K.propRow(t("assembly.dlg.variant"), keyed("add-variant", K.select([["", t("assembly.dlg.base")], ...vars.map(v => [v.id, v.name])], {value: draft.variant || "", label: t("assembly.dlg.variant"), onChange: v => { draft.variant = v || null; }})))] : []),
+          K.propRow(t("assembly.dlg.copies"), fields.field({stepper: true, key: "add-copies", value: draft.copies, min: 1, max: room, label: t("assembly.dlg.copies")}, n => { draft.copies = n; })),
+          K.propRow(t("assembly.dlg.supply"), keyed("add-supply", K.segmented([["made", t("assembly.dlg.made")], ["bought", t("assembly.dlg.bought")], ["none", t("assembly.dlg.not_supplied")]], {
+            value: draft.supply, size: "sm", label: t("assembly.dlg.supply"), onChange: v => { draft.supply = v; paint(); }})))
+        ];
+        if (draft.supply === "bought") rows.push(
+          K.propRow(t("assembly.dlg.mpn"), K.field({value: draft.bought.mpn, label: t("assembly.dlg.mpn"), onInput: v => { draft.bought.mpn = v; }})),
+          K.propRow(t("assembly.dlg.manufacturer"), K.field({value: draft.bought.manufacturer, label: t("assembly.dlg.manufacturer"), onInput: v => { draft.bought.manufacturer = v; }}))
+        );
+        formBox.replaceChildren(K.section(t("assembly.dlg.board_to_add"), {actions: [keyed("add-folder", small(t("assembly.dlg.choose_folder"), {run: () => void pickProject({choose: true})}))]}, ...rows));
+      });
+      paintAddBoardPreview(previewBox, draft);
+    }
+    const actions = () => [
+      {label: t("assembly.dlg.cancel"), role: "dismiss"},
+      {label: t("assembly.dlg.add"), role: "primary", disabled: !draft.choices, run: d => runChecked(d, async () => {
+        const base = (draft.name || draft.project.name || t("assembly.dlg.board")).trim(), {id, root, letter} = draft.revision;
+        changed = await tab.apply(Array.from({length: draft.copies}, (_, k) => ({
+          op: "add_board", name: draft.copies > 1 ? `${base} ${k + 1}` : base,
+          project: {id: draft.project.id, name: draft.project.name, path: draft.project.path || ""},
+          pcb: draft.pcb, revision: draft.revision === "working" ? "working" : {id, root, letter}, variant: draft.variant,
+          ...(draft.supply !== "made" && {supply: draft.supply}),
+          ...(draft.supply === "bought" && (draft.bought.mpn || draft.bought.manufacturer) && {bought: {...draft.bought}})
+        })));
+        return changed;
+      }, fields)}
+    ];
+    const show = status => { paint(); dlg.update({status, actions: actions()}); };
+
+    paint();
+    dlg = G.WaffleShell.dialog({
+      title: t("assembly.dlg.add_board"), size: "large", labelWidth: 96, body: [wrap], actions: actions(),
+      initialFocus: formBox.querySelector(known.length ? "[data-key=add-project]" : "[data-key=add-folder]")
+    });
+    if (known.length) void pickProject({project: known[0]});
     await dlg.done;
     return changed;
   }
 
   // ------------------------------------------------------------------ 2. Add Loose Part (W8)
   async function addPart(tab) {
-    const draft = {name: "", quantity: 1, comment: "", footprint: "", mpn: "", manufacturer: "", installed: true, on: "", thickness: ""};
-    const mates = [...tab.state.model.mates.values()].sort(byName);
+    const draft = {name: "", quantity: 1, comment: "", footprint: "", mpn: "", manufacturer: "", installed: true, on: "", thickness: undefined};
+    const mates = [...tab.state.model.mates.values(), ...tab.state.model.runs.values()].sort(byName), fields = numbers();
     const body = K.section(t("assembly.dlg.loose_part"), {},
       K.propRow(t("assembly.dlg.name"), K.field({value: "", label: t("assembly.dlg.name"), onInput: v => { draft.name = v; }})),
-      K.propRow(t("assembly.dlg.quantity"), K.stepper({value: 1, min: 1, max: Rows.LIMIT.quantity, label: t("assembly.dlg.quantity"), onChange: v => {
-        const n = Number(v);
-        if (Number.isInteger(n) && n >= 1) draft.quantity = n;
-      }})),
+      K.propRow(t("assembly.dlg.quantity"), fields.field({stepper: true, value: 1, min: 1, max: Rows.LIMIT.quantity, label: t("assembly.dlg.quantity")}, n => { draft.quantity = n; })),
       K.propRow(t("assembly.dlg.comment"), K.field({value: "", label: t("assembly.dlg.comment"), onInput: v => { draft.comment = v; }})),
       K.propRow(t("assembly.dlg.mpn"), K.field({value: "", label: t("assembly.dlg.mpn"), onInput: v => { draft.mpn = v; }})),
       K.propRow(t("assembly.dlg.manufacturer"), K.field({value: "", label: t("assembly.dlg.manufacturer"), onInput: v => { draft.manufacturer = v; }})),
       K.propRow(t("assembly.dlg.installed_base"), K.checkbox(t("assembly.dlg.installed_base_cb"), {checked: true, onChange: c => { draft.installed = c; }})),
       ...(mates.length ? [K.propRow(t("assembly.dlg.at_connection"), K.select([["", t("assembly.dlg.none")], ...mates.map(m => [m.id, m.name])], {value: "", label: t("assembly.dlg.at_connection"), onChange: v => { draft.on = v; }}))] : []),
-      K.propRow(t("assembly.dlg.thickness"), K.field({type: "number", value: "", unit: "mm", label: t("assembly.dlg.thickness"), onInput: v => { draft.thickness = v; }}))
+      K.propRow(t("assembly.dlg.thickness"), fields.field({unit: "mm", label: t("assembly.dlg.thickness"), min: LEAST, max: Rows.LIMIT.quantity, optional: true}, n => { draft.thickness = n; }))
     );
     let changed = false;
     const dlg = G.WaffleShell.dialog({
@@ -458,15 +386,14 @@ globalThis.WaffleAssemblyDialogs = (() => {
         {label: t("assembly.dlg.cancel"), role: "dismiss"},
         {label: t("assembly.dlg.add"), role: "primary", run: d => runChecked(d, async () => {
           if (!draft.name.trim()) throw Error(t("assembly.dlg.enter_part_name"));
-          const thick = draft.thickness.trim() ? Number(draft.thickness) : undefined;
-          changed = await tab.edit([{
+          changed = await tab.apply([{
             op: "add_part", name: draft.name.trim(), quantity: draft.quantity,
             part: {comment: draft.comment.trim() || draft.name.trim(), footprint: draft.footprint, mpn: draft.mpn.trim(), manufacturer: draft.manufacturer.trim()},
             ...(draft.installed ? {} : {installed: false}), ...(draft.on ? {on: draft.on} : {}),
-            ...(Number.isFinite(thick) && thick > 0 ? {thickness: thick} : {})
+            ...(draft.thickness !== undefined && {thickness: draft.thickness})
           }]);
           return changed;
-        })}
+        }, fields)}
       ]
     });
     await dlg.done;
@@ -474,99 +401,105 @@ globalThis.WaffleAssemblyDialogs = (() => {
   }
 
   // ------------------------------------------------------------------ 3. Connect (Touching / Wires / Ribbon / FFC / Table)
-  function seedTableWires(tab, plugs) {
-    const contactsOf = end => boardInterfaces(tab, end[0]).find(f => f.id === end[1])?.contacts || [];
-    const lists = plugs.map(pl => contactsOf(pl.on));
-    const minLen = lists.length ? Math.min(...lists.map(l => l.length)) : 0;
-    if (!minLen) return [];
-    const byNameMaps = lists.slice(1).map(l => new Map(l.map(c => [c.name.toLowerCase(), c.name])));
-    const named = [];
-    for (const c of lists[0]) {
-      if (byNameMaps.every(m => m.has(c.name.toLowerCase()))) {
-        const w = {[plugs[0].id]: c.name};
-        for (let i = 1; i < plugs.length; i++) w[plugs[i].id] = byNameMaps[i - 1].get(c.name.toLowerCase());
-        named.push(w);
-      }
-    }
-    if (named.length) return named;
-    return Array.from({length: minLen}, (_, idx) => Object.fromEntries(plugs.map((pl, i) => [pl.id, lists[i][idx].name])));
-  }
-
   function connectContactLabel(c) {
     const extra = [c.net, c.role].filter(Boolean).join(" · ");
     return extra ? `${c.name} (${extra})` : c.name;
   }
 
+  const isMate = kind => kind === "touching" || kind === "wires";
+  // [instance, interface] -> its contacts, and the pairs between ends whose contacts have the same names, as one list of names for each wire.
+  const contactsAt = (tab, [inst, face] = []) => boardInterfaces(tab, inst).find(f => f.id === face)?.contacts || [];
+  function pairsByName(tab, ends) {
+    const lists = ends.map(on => new Map(contactsAt(tab, on).map(c => [c.name.toLowerCase(), c.name])));
+    return [...lists[0]].filter(([key]) => lists.every(l => l.has(key))).map(([key]) => lists.map(l => l.get(key)));
+  }
+  function pairsByPlace(tab, ends) {
+    const lists = ends.map(on => contactsAt(tab, on));
+    return Array.from({length: Math.min(...lists.map(l => l.length))}, (_, i) => lists.map(l => l[i].name));
+  }
+  const endsOf = draft => isMate(draft.kind) ? [draft.from, draft.to] : draft.plugs.map(p => p.on);
+  const wiresFrom = (draft, pairs) => pairs.map(names => Object.fromEntries(draft.plugs.flatMap((p, i) => names[i] ? [[p.end.id, names[i]]] : []))).filter(w => Object.keys(w).length);
+  // Pairs of names as pins. A pin that was there keeps the harness part that it goes through.
+  function pinsFrom(tab, draft, pairs) {
+    const [a, b] = [draft.from, draft.to].map(on => new Map(contactsAt(tab, on).map(c => [c.name, c.id])));
+    return pairs.map(([x, y]) => ({from: a.get(x), to: b.get(y)})).filter(p => p.from && p.to).map(p => draft.pins.find(q => q.from === p.from && q.to === p.to) ?? p);
+  }
+  // The same pairs go on when the boards are joined in another way. Pairs of a flat cable are where its wires lead (draft.led).
+  function pairsNow(tab, draft) {
+    if (isMate(draft.kind)) {
+      const [a, b] = [draft.from, draft.to].map(on => new Map(contactsAt(tab, on).map(c => [c.id, c.name])));
+      return draft.pins.map(p => [a.get(p.from), b.get(p.to)]);
+    }
+    return draft.kind === "table" ? draft.wires.map(w => draft.plugs.map(p => w[p.end.id])) : draft.led;
+  }
+  function joinBy(tab, draft, kind) {
+    const pairs = pairsNow(tab, draft), was = draft.kind;
+    if (isMate(was) && !isMate(kind)) [draft.from, draft.to].forEach((on, i) => { draft.plugs[i].on = [...on]; });
+    if (!isMate(was) && isMate(kind)) {
+      [draft.from, draft.to] = draft.plugs.slice(0, 2).map(p => [...p.on]);
+      draft.pins = pinsFrom(tab, draft, pairs ?? pairsByName(tab, endsOf({...draft, kind})));
+    }
+    draft.kind = kind;
+    if (kind === "wires") draft.harness ??= {name: "Lead", parts: []};
+    if (kind === "table") draft.wires = wiresFrom(draft, pairs ?? pairsByName(tab, endsOf(draft)));
+    else if (!isMate(kind)) draft.led = pairs;
+  }
+
   function renderConnectPreview(rightCol, tab, draft, faceRef, previewCtl) {
-    const seq = ++previewCtl.seq;
-    const {model} = tab.state, contactsOf = end => boardInterfaces(tab, end[0]).find(f => f.id === end[1])?.contacts || [];
-    if (draft.kind === "touching" || draft.kind === "wires") {
-      faceRef.current?.close?.(); faceRef.current = null; rightCol.replaceChildren();
-      const fromC = contactsOf(draft.from), toC = contactsOf(draft.to);
+    const seq = ++previewCtl.seq, {model} = tab.state, clear = () => { faceRef.current?.close?.(); faceRef.current = null; rightCol.replaceChildren(); };
+    if (endsOf(draft).some(([inst, face]) => !face && (inst || isMate(draft.kind)))) { clear(); rightCol.append(K.statusLine(t("assembly.dlg.choose_ends"))); return; }
+    if (isMate(draft.kind)) {
+      clear();
+      const side = (on, up, title) => ({title: model.instances.get(on[0])?.name || title, up, contacts: contactsAt(tab, on).map(c => ({id: c.id, name: c.name, fitted: true, net: c.net}))});
       faceRef.current = Face.draw(rightCol, {
-        sides: [
-          {title: model.instances.get(draft.from[0])?.name || t("assembly.dlg.from"), up: "up", contacts: fromC.map(c => ({id: c.id, name: c.name, fitted: true, net: c.net}))},
-          {title: model.instances.get(draft.to[0])?.name || t("assembly.dlg.to"), up: "down", contacts: toC.map(c => ({id: c.id, name: c.name, fitted: true, net: c.net}))}
-        ],
+        sides: [side(draft.from, "up", t("assembly.dlg.from")), side(draft.to, "down", t("assembly.dlg.to"))],
         pairs: draft.pins.map(p => ({from: p.from, to: p.to, state: "joined", via: p.via ? draft.harness?.parts?.find(x => x.id === p.via)?.comment : undefined})),
         label: t("assembly.dlg.preview_pair")
       });
       return;
     }
-    const plugs = draft.plugs.map((pl, i) => ({title: model.instances.get(pl.on[0])?.name || t("assembly.dlg.end_n", {n: i + 1}), face: draft.kind === "table" ? "" : (pl.face || "front")}));
-    const paintStrip = (wires, ways, findings = []) => {
-      faceRef.current?.close?.(); faceRef.current = null; rightCol.replaceChildren();
-      const faultWires = new Set();
-      for (const f of findings) {
-        if (f.kind === "cable-wiring" || f.kind === "supply" || f.kind === "role-mismatch" || f.kind === "cable-changed") {
-          for (const v of f.values || []) if (Number.isInteger(v)) faultWires.add(v);
-        }
-      }
-      const badFindings = findings.filter(f => /^(?:error|fatal|warning)$/i.test(f.severity || "") && ["cable-wiring", "supply", "role-mismatch", "cable-changed", "cable-unknown", "cable-plug", "contact-open"].includes(f.kind));
-      const drawnWires = wires.map((w, idx) => {
-        const nets = (w.ends || []).map(e => e?.net).filter(Boolean);
-        const netClash = nets.length >= 2 && new Set(nets).size > 1;
-        const isFault = w.state === "open" || faultWires.has(w.wire ?? idx + 1) || (netClash && badFindings.length > 0);
-        return {wire: w.wire ?? idx + 1, ends: w.ends || [], state: isFault ? "fault" : (w.state || "joined"), fault: isFault};
-      });
-      faceRef.current = Face.drawStrip(rightCol, {title: draft.name || t("assembly.dlg.cable"), kind: draft.kind, ways: Math.max(1, ways, drawnWires.length), plugs, wires: drawnWires, label: t("assembly.dlg.preview_cable")});
-      if (badFindings.length) rightCol.append(K.notice({tone: badFindings.some(f => /^(?:error|fatal)$/i.test(f.severity || "")) ? "danger" : "warning", text: badFindings[0].text}));
-      else if (drawnWires.length && drawnWires.every(w => w.state === "joined")) rightCol.append(K.statusLine(t("assembly.dlg.preview_ok"), {tone: "success"}));
+    if (draft.kind === "table" && !draft.wires.some(w => Object.keys(w).length)) { clear(); rightCol.append(K.statusLine(t("assembly.dlg.need_wire"))); return; }
+    const notices = findings => {
+      const bad = findings.filter(f => /^(?:error|fatal|warning)$/i.test(f.severity || "") && ["cable-wiring", "supply", "role-mismatch", "cable-changed", "cable-unknown", "cable-plug", "contact-open"].includes(f.kind));
+      return bad.length ? [K.notice({tone: bad.some(f => /^(?:error|fatal)$/i.test(f.severity || "")) ? "danger" : "warning", text: bad[0].text})] : [];
     };
-
-    // Evaluate real cable wiring through the worker (WaffleAssemblyCable) without clearing the current preview while pending.
-    const previewEdits = buildConnectEdits(tab, model, draft, previewCtl.ex);
-    const previewVariant = previewCtl.ex?.exRun?.choices?.[tab.state.variant?.id]?.cable ? null : (tab.state.variant?.id ?? null);
-    if (typeof tab.reader?.ask === "function" && draft.plugs.every(pl => pl.on[0] && pl.on[1])) {
-      void tab.reader.ask("assembly.preview", {product: tab.given(), variant: previewVariant, edits: previewEdits}, {signal: tab.signal}).then(res => {
-        if (seq !== previewCtl.seq || tab.signal.aborted) return;
-        if (Array.isArray(res?.wires) && res.wires.length) {
-          paintStrip(res.wires, res.wires.length, res.findings || []);
-        } else {
-          const fallbackWays = draft.kind === "table" ? Math.max(1, (draft.tableWires || []).length) : Math.max(2, contactsOf(draft.plugs[0].on).length || 6);
-          const fallbackWires = draft.kind === "table"
-            ? (draft.tableWires || []).map((w, idx) => ({wire: idx + 1, state: "joined", ends: draft.plugs.map(pl => { const c = contactsOf(pl.on).find(x => x.name === w[pl.id]); return {name: w[pl.id] || "–", net: c?.net || ""}; })}))
-            : Array.from({length: fallbackWays}, (_, w) => ({wire: w + 1, state: "unknown", ends: draft.plugs.map(pl => { const cs = contactsOf(pl.on), idx = pl.stripe === "last" ? cs.length - 1 - w : w, c = cs[idx]; return {name: c?.name || String(idx + 1), net: c?.net || ""}; })}));
-          paintStrip(fallbackWires, fallbackWays, res?.findings || []);
-        }
-      }, err => {
-        if (seq !== previewCtl.seq || tab.signal.aborted || err?.name === "AbortError") return;
-        faceRef.current?.close?.(); faceRef.current = null; rightCol.replaceChildren();
-        rightCol.append(K.notice({tone: "warning", text: err?.message || t("assembly.dlg.preview_unavailable")}));
+    // The wires as the worker has them. What was drawn before stays until they are there.
+    void tab.reader.ask("assembly.preview", {product: tab.given(), variant: tab.state.variant?.id ?? null, edits: buildConnectEdits(tab, draft)}, {signal: tab.signal}).then(({wires = [], cables = [], findings = []}) => {
+      if (seq !== previewCtl.seq || tab.signal.aborted) return;
+      const order = (cables[0]?.plugs || []).map(p => p.end), told = notices(findings), faults = new Set();
+      for (const f of findings) if (["cable-wiring", "supply", "role-mismatch", "cable-changed"].includes(f.kind)) for (const v of f.values || []) if (Number.isInteger(v)) faults.add(v);
+      const drawn = wires.map(w => {
+        const ends = draft.plugs.map(p => w.ends[order.indexOf(p.end.id)] ?? null), nets = new Set(ends.map(e => e?.net).filter(Boolean));
+        const fault = w.state === "open" || faults.has(w.wire) || nets.size > 1 && told.length > 0;
+        return {wire: w.wire, ends, state: fault ? "fault" : w.state, fault};
       });
-      return;
-    }
-    const ways = draft.kind === "table" ? Math.max(1, (draft.tableWires || []).length) : Math.max(2, contactsOf(draft.plugs[0].on).length || 6);
-    const wires = draft.kind === "table"
-      ? (draft.tableWires || []).map((w, idx) => ({wire: idx + 1, state: "joined", ends: draft.plugs.map(pl => ({name: w[pl.id] || "–"}))}))
-      : Array.from({length: ways}, (_, w) => ({wire: w + 1, state: "joined", ends: draft.plugs.map(pl => { const cs = contactsOf(pl.on), idx = pl.stripe === "last" ? cs.length - 1 - w : w; return {name: cs[idx]?.name || String(idx + 1)}; })}));
-    paintStrip(wires, ways, []);
+      if (draft.kind !== "table") draft.led = drawn.length ? drawn.map(w => draft.plugs.map((p, i) => contactsAt(tab, p.on).find(c => c.id === (w.ends[i]?.as ?? w.ends[i])?.contact)?.name)) : null;
+      clear();
+      if (drawn.length) faceRef.current = Face.drawStrip(rightCol, {
+        title: draft.name || t("assembly.dlg.cable"), kind: draft.kind, ways: drawn.length, wires: drawn, label: t("assembly.dlg.preview_cable"),
+        plugs: draft.plugs.map((p, i) => ({title: model.instances.get(p.on[0])?.name || t("assembly.dlg.end_n", {n: i + 1}), face: draft.kind === "table" ? "" : p.end.face || "front"}))
+      });
+      if (told.length) rightCol.append(...told);
+      else if (!drawn.length) rightCol.append(K.notice({tone: "warning", text: t("assembly.dlg.preview_unavailable")}));
+      else if (drawn.every(w => w.state === "joined")) rightCol.append(K.statusLine(t("assembly.dlg.preview_ok"), {tone: "success"}));
+    }, error => {
+      if (seq !== previewCtl.seq || tab.signal.aborted || error?.name === "AbortError") return;
+      clear();
+      rightCol.append(K.notice({tone: "warning", text: error.message}));
+    });
   }
 
-  function buildMateSection(tab, instances, draft, {pairByName, pairByPos, paint, paintPreview, harnessRef}) {
-    const firstFace = id => boardInterfaces(tab, id)[0]?.id || "", contactsOf = end => boardInterfaces(tab, end[0]).find(f => f.id === end[1])?.contacts || [];
-    const instOpts = instances.map(i => [i.id, i.name]), faceOpts = id => boardInterfaces(tab, id).map(f => [f.id, f.name]);
-    const fromC = contactsOf(draft.from), toC = contactsOf(draft.to);
+  // The board and the connector of one end. A board without a published connector leads to where one is published.
+  function endPicker(tab, instances, [inst, face], {boardLabel, connLabel, contacts, onChange}) {
+    const faces = boardInterfaces(tab, inst), product = tab.state.model.sources.get(tab.state.model.instances.get(inst)?.source)?.pcb === null;
+    const board = K.select([...(inst ? [] : [["", t("assembly.dlg.plugged_nowhere")]]), ...instances.map(i => [i.id, i.name])], {value: inst, label: boardLabel, onChange: id => onChange([id, boardInterfaces(tab, id)[0]?.id || ""])});
+    return [board, faces.length ? K.select(faces.map(f => [f.id, f.name]), {value: face, label: connLabel, onChange: id => onChange([inst, id])})
+      : inst && !product ? small(t("assembly.dlg.publish_contacts"), {run: () => contacts(inst)})
+      : K.select([["", inst ? t("assembly.dlg.no_connectors") : ""]], {value: "", label: connLabel, disabled: true})];
+  }
+
+  function buildMateSection(tab, instances, draft, {contacts, fields, pair, paint, paintPreview}) {
+    const fromC = contactsAt(tab, draft.from), toC = contactsAt(tab, draft.to);
     const viaOptions = () => [["", t("assembly.dlg.direct")], ...(draft.harness?.parts || []).map(p => [p.id, p.comment || p.mpn || t("assembly.dlg.parts")])];
     const viaSelects = [];
     const refreshViaSelects = () => {
@@ -603,187 +536,198 @@ globalThis.WaffleAssemblyDialogs = (() => {
     if (draft.kind === "touching") {
       extra.push(K.propRow(t("assembly.dlg.mounted_board"), K.select([["", t("assembly.dlg.neither")], ["from", t("assembly.dlg.from_is_to")], ["to", t("assembly.dlg.to_is_from")]], {value: draft.partIsBoard, label: t("assembly.dlg.mounted_board"), onChange: v => { draft.partIsBoard = v; }})));
     } else {
-      harnessRef.current = harness(draft.harness, h => { draft.harness = h; refreshViaSelects(); paintPreview(); });
-      extra.push(harnessRef.current.el);
+      extra.push(harness(draft.harness, fields, h => { draft.harness = h; refreshViaSelects(); paintPreview(); }).el);
     }
+    const end = (key, boardLabel, connLabel) => K.fieldWith(...endPicker(tab, instances, draft[key], {boardLabel, connLabel, contacts, onChange: on => { draft[key] = on; pair(pairsByName); paint(); }}));
     return [
       K.section(t("assembly.dlg.ends"), {},
-        K.propRow(t("assembly.dlg.from"), K.fieldWith(K.select(instOpts, {value: draft.from[0], label: t("assembly.dlg.from_board"), onChange: id => { draft.from = [id, firstFace(id)]; pairByName(); paint(); }}), K.select(faceOpts(draft.from[0]), {value: draft.from[1], label: t("assembly.dlg.from_conn"), onChange: id => { draft.from[1] = id; pairByName(); paint(); }}))),
-        K.propRow(t("assembly.dlg.to"), K.fieldWith(K.select(instOpts, {value: draft.to[0], label: t("assembly.dlg.to_board"), onChange: id => { draft.to = [id, firstFace(id)]; pairByName(); paint(); }}), K.select(faceOpts(draft.to[0]), {value: draft.to[1], label: t("assembly.dlg.to_conn"), onChange: id => { draft.to[1] = id; pairByName(); paint(); }}))),
+        K.propRow(t("assembly.dlg.from"), end("from", t("assembly.dlg.from_board"), t("assembly.dlg.from_conn"))),
+        K.propRow(t("assembly.dlg.to"), end("to", t("assembly.dlg.to_board"), t("assembly.dlg.to_conn"))),
         K.propRow(t("assembly.dlg.name"), K.field({value: draft.name, placeholder: t("assembly.dlg.conn_name"), label: t("assembly.dlg.name"), onInput: v => { draft.name = v; }})),
         ...extra),
-      K.section(t("assembly.dlg.pairs"), {count: draft.pins.length, actions: [small(t("assembly.dlg.pair_by_name"), {run: () => { pairByName(); paint(); }}), small(t("assembly.dlg.pair_by_pos"), {run: () => { pairByPos(); paint(); }}), small(t("assembly.dlg.clear_pins"), {run: () => { draft.pins = []; paint(); }})]}, pinBox)
+      K.section(t("assembly.dlg.pairs"), {count: draft.pins.length, actions: [
+        small(t("assembly.dlg.pair_by_name"), {run: () => { pair(pairsByName); paint(); }}),
+        small(t("assembly.dlg.pair_by_pos"), {run: () => { pair(pairsByPlace); paint(); }}),
+        small(t("assembly.dlg.clear_pins"), {run: () => { draft.pins = []; paint(); }})
+      ]}, ...(fromC.length && toC.length && !draft.pins.length ? [K.notice({tone: "warning", text: t("assembly.dlg.no_pairs")})] : []), pinBox)
     ];
   }
 
   function buildTableWiresSection(tab, draft, {paint, paintPreview}) {
-    const contactsOf = end => boardInterfaces(tab, end[0]).find(f => f.id === end[1])?.contacts || [];
-    const wireBox = K.el("div", "asm-pin-scroll");
-    draft.tableWires.forEach((w, idx) => {
+    const lists = draft.plugs.map(p => contactsAt(tab, p.on)), wireBox = K.el("div", "asm-pin-scroll");
+    draft.wires.forEach((w, idx) => {
       const row = K.el("div", "asm-wire-row");
-      draft.plugs.forEach((pl, pIdx) => {
-        const opts = [["", t("assembly.dlg.not_connected")], ...contactsOf(pl.on).map(c => [c.name, connectContactLabel(c)])];
-        if (w[pl.id] && !opts.some(o => o[0] === w[pl.id])) opts.push([w[pl.id], w[pl.id]]);
-        row.append(K.select(opts, {value: w[pl.id] || "", label: t("assembly.dlg.wire_contact", {w: idx + 1, e: pIdx + 1}), onChange: v => {
-          if (v) w[pl.id] = v; else delete w[pl.id];
+      draft.plugs.forEach(({end}, k) => {
+        const opts = [["", t("assembly.dlg.not_connected")], ...lists[k].map(c => [c.name, connectContactLabel(c)])];
+        if (w[end.id] && !opts.some(o => o[0] === w[end.id])) opts.push([w[end.id], w[end.id]]);
+        row.append(K.select(opts, {value: w[end.id] || "", label: t("assembly.dlg.wire_contact", {w: idx + 1, e: k + 1}), onChange: v => {
+          if (v) w[end.id] = v; else delete w[end.id];
           paintPreview();
         }}));
       });
-      row.append(K.iconButton("close", t("assembly.dlg.remove_wire"), {size: "sm", run: () => { draft.tableWires.splice(idx, 1); paint(); }}));
+      row.append(K.iconButton("close", t("assembly.dlg.remove_wire"), {size: "sm", run: () => { draft.wires.splice(idx, 1); paint(); }}));
       wireBox.append(row);
     });
+    const seed = how => () => { draft.wires = wiresFrom(draft, how(tab, endsOf(draft))); paint(); };
     const addWire = () => {
-      const w = {};
-      draft.plugs.forEach(pl => {
-        const list = contactsOf(pl.on);
-        const used = new Set(draft.tableWires.map(x => x[pl.id]).filter(Boolean));
-        const next = list.find(c => !used.has(c.name)) || list[0];
-        if (next) w[pl.id] = next.name;
-      });
-      draft.tableWires.push(w);
+      draft.wires.push(Object.fromEntries(draft.plugs.flatMap(({end}, k) => {
+        const used = new Set(draft.wires.map(w => w[end.id])), next = lists[k].find(c => !used.has(c.name));
+        return next ? [[end.id, next.name]] : [];
+      })));
       paint();
     };
     return K.section(t("assembly.dlg.wires"), {
-      count: draft.tableWires.length,
+      count: draft.wires.length,
       actions: [
-        small(t("assembly.dlg.pair_by_name"), {run: () => { draft.tableWires = seedTableWires(tab, draft.plugs); paint(); }}),
+        small(t("assembly.dlg.pair_by_name"), {run: seed(pairsByName)}),
+        small(t("assembly.dlg.pair_by_pos"), {run: seed(pairsByPlace)}),
         small(t("assembly.dlg.add_wire"), {run: addWire}),
-        small(t("assembly.dlg.clear_wires"), {run: () => { draft.tableWires = []; paint(); }})
+        small(t("assembly.dlg.clear_wires"), {run: () => { draft.wires = []; paint(); }})
       ]
     }, wireBox);
   }
 
-  function buildCableSection(tab, instances, draft, {paint, paintPreview}) {
-    const firstFace = id => boardInterfaces(tab, id)[0]?.id || "", instOpts = instances.map(i => [i.id, i.name]), faceOpts = id => boardInterfaces(tab, id).map(f => [f.id, f.name]);
-    const twoEnds = draft.plugs.length === 2;
-    const plugRows = draft.plugs.map((pl, idx) => {
+  function buildCableSection(tab, instances, draft, {contacts, fields, paint, paintPreview}) {
+    const {plugs, others} = draft, [first, second] = plugs.map(p => p.end), two = plugs.length === 2;
+    const plugRows = plugs.map((plug, idx) => {
       const r1 = K.el("div", "asm-plug-row");
-      r1.append(
-        K.select(instOpts, {value: pl.on[0], label: t("assembly.dlg.end_board", {n: idx + 1}), onChange: id => { pl.on = [id, firstFace(id)]; if (draft.kind === "table") draft.tableWires = seedTableWires(tab, draft.plugs); paint(); }}),
-        K.select(faceOpts(pl.on[0]), {value: pl.on[1], label: t("assembly.dlg.end_conn", {n: idx + 1}), onChange: id => { pl.on[1] = id; if (draft.kind === "table") draft.tableWires = seedTableWires(tab, draft.plugs); paint(); }}),
-        draft.plugs.length > 2 ? K.iconButton("close", t("assembly.dlg.remove_end"), {size: "sm", run: () => { draft.plugs.splice(idx, 1); draft.activePlug = Math.min(draft.activePlug, draft.plugs.length - 1); paint(); }}) : K.el("span")
-      );
+      r1.append(...endPicker(tab, instances, plug.on, {boardLabel: t("assembly.dlg.end_board", {n: idx + 1}), connLabel: t("assembly.dlg.end_conn", {n: idx + 1}), contacts, onChange: on => {
+        plug.on = on;
+        if (draft.kind === "table") draft.wires = wiresFrom(draft, pairsByName(tab, endsOf(draft)));
+        paint();
+      }}), plugs.length > 2 ? K.iconButton("close", t("assembly.dlg.remove_end"), {size: "sm", run: () => { plugs.splice(idx, 1); for (const w of draft.wires) delete w[plug.end.id]; draft.activePlug = Math.min(draft.activePlug, plugs.length - 1); paint(); }}) : K.el("span"));
       return r1;
     });
     const endControls = [...plugRows];
     if (draft.kind !== "table") {
-      if (twoEnds) {
-        const lenVal = draft.plugs[0].along != null && draft.plugs[1].along != null ? Math.abs(draft.plugs[1].along - draft.plugs[0].along) : "";
-        const lenField = K.field({type: "number", value: lenVal !== "" ? String(lenVal) : "", unit: "mm", label: t("assembly.dlg.length"), onInput: v => {
-          const n = v.trim() === "" ? undefined : Number(v);
-          if (n === undefined) { draft.plugs[0].along = undefined; draft.plugs[1].along = undefined; }
-          else if (Number.isFinite(n) && n >= 0) { draft.plugs[0].along = 0; draft.plugs[1].along = n; }
-        }});
-        endControls.push(K.propRow(t("assembly.dlg.length"), lenField));
+      const active = plugs[draft.activePlug].end, far = Rows.LIMIT.coord;
+      if (two) {
+        const length = () => first.along !== undefined && second.along !== undefined ? Math.abs(second.along - first.along) : undefined;
+        endControls.push(K.propRow(t("assembly.dlg.length"), fields.field({value: length(), unit: "mm", label: t("assembly.dlg.length"), min: 0, max: far, optional: true}, n => {
+          if (n === length()) return;
+          if (n === undefined) { delete first.along; delete second.along; }
+          else if ((first.along ?? 0) > (second.along ?? Infinity)) first.along = second.along + n;
+          else { first.along ??= 0; second.along = first.along + n; }
+        })));
       }
-      const activeIdx = Math.max(0, Math.min(draft.activePlug || 0, draft.plugs.length - 1));
-      const activePl = draft.plugs[activeIdx];
-      const sockOpts = draft.plugs.map((pl, i) => [String(i), tab.state.model.instances.get(pl.on[0])?.name || t("assembly.dlg.end_n", {n: i + 1})]);
       endControls.push(
-        K.propRow(t("assembly.dlg.socket"), K.segmented(sockOpts, {value: String(activeIdx), size: "sm", label: t("assembly.dlg.socket"), onChange: v => { draft.activePlug = Number(v); paint(); }})),
-        K.propRow(t("assembly.dlg.side"), K.segmented([["front", t("assembly.dlg.this_face")], ["back", t("assembly.dlg.other_face")]], {value: activePl.face || "front", size: "sm", label: t("assembly.dlg.side"), onChange: v => { activePl.face = v; paintPreview(); }})),
-        ...(draft.kind === "ribbon" ? [K.propRow(t("assembly.dlg.contact_1"), K.segmented([["first", t("assembly.dlg.marked_edge")], ["last", t("assembly.dlg.other_edge")]], {value: activePl.stripe || "first", size: "sm", label: t("assembly.dlg.contact_1"), onChange: v => { activePl.stripe = v; paintPreview(); }}))] : []),
-        ...(!twoEnds ? [K.propRow(t("assembly.dlg.distance"), K.field({type: "number", value: activePl.along != null ? String(activePl.along) : "", unit: "mm", label: t("assembly.dlg.distance"), onInput: v => { activePl.along = v.trim() === "" ? undefined : Number(v); }}))] : [])
+        K.propRow(t("assembly.dlg.socket"), K.segmented(plugs.map((p, i) => [String(i), tab.state.model.instances.get(p.on[0])?.name || t("assembly.dlg.end_n", {n: i + 1})]), {value: String(draft.activePlug), size: "sm", label: t("assembly.dlg.socket"), onChange: v => { draft.activePlug = Number(v); paint(); }})),
+        K.propRow(t("assembly.dlg.side"), K.segmented([["front", t("assembly.dlg.this_face")], ["back", t("assembly.dlg.other_face")]], {value: active.face || "front", size: "sm", label: t("assembly.dlg.side"), onChange: v => { active.face = v; paintPreview(); }})),
+        ...(draft.kind === "ribbon" ? [K.propRow(t("assembly.dlg.contact_1"), K.segmented([["first", t("assembly.dlg.marked_edge")], ["last", t("assembly.dlg.other_edge")]], {value: active.stripe || "first", size: "sm", label: t("assembly.dlg.contact_1"), onChange: v => { active.stripe = v; paintPreview(); }}))] : []),
+        ...(!two ? [K.propRow(t("assembly.dlg.distance"), fields.field({value: active.along, unit: "mm", label: t("assembly.dlg.distance"), min: -far, max: far, optional: true}, n => { if (n === undefined) delete active.along; else active.along = n; }))] : [])
       );
     }
-    const addSocket = draft.kind !== "ffc" ? [small(t("assembly.dlg.add_socket"), {run: () => { draft.plugs.push({id: G.WaffleUUID.next(), on: [instances[0].id, firstFace(instances[0].id)], face: "front", stripe: "first", along: (draft.plugs.at(-1)?.along ?? 0) + 60}); draft.activePlug = draft.plugs.length - 1; paint(); }})] : [];
+    const addSocket = draft.kind !== "ffc" ? [small(t("assembly.dlg.add_socket"), {run: () => {
+      const [{id}] = instances;
+      plugs.push({on: [id, boardInterfaces(tab, id)[0]?.id || ""], end: {id: G.WaffleUUID.next(), face: "front", stripe: "first", along: (plugs.at(-1).end.along ?? 0) + 60}});
+      draft.activePlug = plugs.length - 1; paint();
+    }})] : [];
+    // Several connections may use one cable: a change is for this one, unless all are meant.
+    const shared = !others.length ? [] : [
+      ...(draft.variantCable ? [] : [K.propRow(t("assembly.dlg.change_for"), K.segmented([["own", t("assembly.dlg.change_own")], ["all", t("assembly.dlg.change_all", {n: others.length + 1})]], {value: draft.own ? "own" : "all", size: "sm", label: t("assembly.dlg.change_for"), onChange: v => { draft.own = v === "own"; paintPreview(); }}))]),
+      K.statusLine(t("assembly.dlg.used_by", {list: [draft.row.name, ...others].join(", ")}))
+    ];
     const sections = [
       K.section(t("assembly.dlg.cable"), {},
         K.propRow(t("assembly.dlg.name"), K.field({value: draft.name, placeholder: "W1", label: t("assembly.dlg.run_name"), onInput: v => { draft.name = v; }})),
         K.propRow(t("assembly.dlg.cable"), K.field({value: draft.cableName, placeholder: "RC10-60", label: t("assembly.dlg.cable_name"), onInput: v => { draft.cableName = v; }})),
-        K.propRow(t("assembly.dlg.buy"), K.segmented([["parts", t("assembly.dlg.parts")], ["drawing", t("assembly.dlg.to_drawing")], ["ready", t("assembly.dlg.ready_made")]], {value: draft.supply, size: "sm", label: t("assembly.dlg.supply"), onChange: v => { draft.supply = v; }}))),
-      K.section(t("assembly.dlg.ends"), {count: draft.plugs.length, actions: addSocket}, ...endControls)
+        K.propRow(t("assembly.dlg.buy"), K.segmented([["parts", t("assembly.dlg.parts")], ["drawing", t("assembly.dlg.to_drawing")], ["ready", t("assembly.dlg.ready_made")]], {value: draft.supply, size: "sm", label: t("assembly.dlg.supply"), onChange: v => { draft.supply = v; }})),
+        ...shared),
+      K.section(t("assembly.dlg.ends"), {count: plugs.length, actions: addSocket}, ...endControls)
     ];
     if (draft.kind === "table") sections.push(buildTableWiresSection(tab, draft, {paint, paintPreview}));
     return sections;
   }
 
-  function buildConnectEdits(tab, model, draft, {exMate, exRun, exCable, harnessRef}) {
-    const isCable = draft.kind !== "touching" && draft.kind !== "wires";
-    const fallbackA = isCable ? draft.plugs[0]?.on?.[0] : draft.from[0];
-    const fallbackB = isCable ? draft.plugs[1]?.on?.[0] : draft.to[0];
-    const name = (draft.name || `${model.instances.get(fallbackA)?.name || t("assembly.dlg.board")} to ${model.instances.get(fallbackB)?.name || t("assembly.dlg.board")}`).trim();
-    if (!isCable) {
-      const mateOp = {op: "connect", ...(exMate && {id: exMate.id}), name, from: draft.from, to: draft.to, pins: draft.pins, ...(draft.kind === "wires" ? {harness: harnessRef.current ? harnessRef.current.get() : draft.harness} : {}), ...(draft.kind === "touching" && draft.partIsBoard ? {partIsBoard: draft.partIsBoard} : {})};
-      return exRun ? [{op: "remove", id: exRun.id}, mateOp] : [mateOp];
-    }
-    const ends = draft.plugs.map(pl => ({id: pl.id, ...(pl.along != null && Number.isFinite(pl.along) && {along: pl.along}), ...(draft.kind !== "table" && {face: pl.face || "front"}), ...(draft.kind === "ribbon" && {stripe: pl.stripe || "first"})}));
-    const cleanedWires = draft.kind === "table"
-      ? (draft.tableWires.length ? draft.tableWires : seedTableWires(tab, draft.plugs))
-          .map(w => Object.fromEntries(draft.plugs.filter(pl => w[pl.id]).map(pl => [pl.id, w[pl.id]])))
-          .filter(w => Object.keys(w).length >= 2)
-      : undefined;
-    const plugs = draft.plugs.map(pl => ({id: pl.id, on: pl.on}));
-    if (exRun && exCable && exCable.kind === draft.kind) {
-      return [
-        {op: "set_cable", id: exCable.id, values: {name: (draft.cableName || name).trim(), supply: draft.supply, ends, ...(cleanedWires ? {wires: cleanedWires} : {})}},
-        {op: "connect_cable", id: exRun.id, name, cable: exCable.id, plugs}
-      ];
-    }
-    const cableOp = {op: "connect_cable", name, cable: {kind: draft.kind, name: (draft.cableName || name).trim(), supply: draft.supply, ends, ...(cleanedWires && {wires: cleanedWires})}, plugs};
-    return exRun ? [{op: "remove", id: exRun.id}, cableOp] : exMate ? [{op: "remove", id: exMate.id}, cableOp] : [cableOp];
+  // The edits that make the product as the dialog says. row: the connection or the installed cable that is changed, which stays the same row.
+  function buildConnectEdits(tab, draft) {
+    const {model} = tab.state, {row, cable, kind, plugs} = draft, id = row ? {id: row.id} : {};
+    const name = draft.name.trim() || endsOf(draft).slice(0, 2).map(on => model.instances.get(on[0])?.name || t("assembly.dlg.board")).join(" to ");
+    if (isMate(kind)) return [{op: "connect", ...id, name, from: draft.from, to: draft.to, pins: draft.pins, ...(kind === "wires" && {harness: draft.harness}), ...(kind === "touching" && draft.partIsBoard && {partIsBoard: draft.partIsBoard})}];
+    const ends = plugs.map(({end: {face, stripe, clamp, ...end}}) => ({...end, ...(kind !== "table" && face && {face}), ...(kind === "ribbon" && {...(stripe && {stripe}), ...(clamp !== undefined && {clamp})})}));
+    const given = {
+      name: draft.cableName.trim() || name, supply: draft.supply, ends,
+      ...(kind === "table" && {wires: draft.wires.map(w => Object.fromEntries(ends.filter(e => w[e.id]).map(e => [e.id, w[e.id]])))})
+    };
+    const run = {op: "connect_cable", ...id, name, plugs: plugs.filter(p => p.on[0]).map(({on, end}) => ({id: end.id, on}))};
+    if (cable?.kind !== kind) return [{...run, cable: {kind, ...given}}];
+    const changed = Object.fromEntries(Object.entries(given).filter(([k, v]) => canon(v) !== canon(cable[k])));
+    if (!Object.keys(changed).length) return [run];
+    if (!draft.own) return [{op: "set_cable", id: cable.id, values: changed}, run];
+    const {id: _id, type: _type, format: _format, ...same} = cable, names = new Set([...model.cables.values()].map(c => c.name));
+    let free = given.name;
+    for (let n = 2; names.has(free); n++) free = given.name + " " + n;
+    return [{...run, cable: {...same, ...given, name: free}}];
   }
 
-  async function connect(tab, existingId = null) {
-    const {model} = tab.state, instances = [...model.instances.values()].sort(byName);
-    if (instances.length < 2) throw Error(t("assembly.dlg.need_two_boards"));
-    const exMate = existingId ? model.mates.get(existingId) : null, exRun = existingId ? model.runs.get(existingId) : null, exCable = exRun ? model.cables.get(exRun.cable) : null;
-    const firstFace = id => boardInterfaces(tab, id)[0]?.id || "", contactsOf = end => boardInterfaces(tab, end[0]).find(f => f.id === end[1])?.contacts || [];
-    const draft = {
-      kind: exRun ? (exCable?.kind || "ribbon") : exMate ? (exMate.harness ? "wires" : "touching") : "touching",
-      name: exMate?.name || exRun?.name || "",
-      from: exMate ? [...exMate.from] : [instances[0].id, firstFace(instances[0].id)],
-      to: exMate ? [...exMate.to] : [instances[1].id, firstFace(instances[1].id)],
-      pins: exMate ? exMate.pins.map(p => ({...p})) : [], partIsBoard: exMate?.partIsBoard || "",
-      harness: exMate?.harness ? JSON.parse(JSON.stringify(exMate.harness)) : null,
-      activePlug: 0,
-      plugs: exRun ? exRun.plugs.map(p => {
-        const end = exCable?.ends?.find(e => e.id === p.id);
-        return {...p, on: [...p.on], ...(end?.along !== undefined && {along: end.along}), face: end?.face || "front", stripe: end?.stripe || "first"};
-      }) : [
-        {id: G.WaffleUUID.next(), on: [instances[0].id, firstFace(instances[0].id)], face: "front", stripe: "first", along: 0},
-        {id: G.WaffleUUID.next(), on: [instances[1].id, firstFace(instances[1].id)], face: "front", stripe: "first", along: 60}
-      ],
-      cableName: exCable?.name || "", supply: exCable?.supply || "parts",
-      tableWires: exCable?.wires ? JSON.parse(JSON.stringify(exCable.wires)) : []
-    };
-    const pairByName = () => { const a = contactsOf(draft.from), byB = new Map(contactsOf(draft.to).map(c => [c.name.toLowerCase(), c])); draft.pins = a.filter(c => byB.has(c.name.toLowerCase())).map(c => ({from: c.id, to: byB.get(c.name.toLowerCase()).id})); };
-    const pairByPos = () => { const a = contactsOf(draft.from), b = contactsOf(draft.to), n = Math.min(a.length, b.length); draft.pins = Array.from({length: n}, (_, i) => ({from: a[i].id, to: b[i].id})); };
-    if (!exMate && !exRun && draft.from[1] && draft.to[1]) pairByName();
+  // What the dialog cannot make a connection of, before the edit is asked for.
+  function checkEnds(tab, draft) {
+    const ends = endsOf(draft).filter(on => isMate(draft.kind) || on[0]);
+    if (ends.some(on => !on[1]) || ends.length < 2 && !draft.row) throw Error(t("assembly.dlg.choose_ends"));
+    if (draft.kind !== "table") return;
+    if (!draft.wires.length) throw Error(t("assembly.dlg.need_wire"));
+    const lone = draft.wires.findIndex(w => Object.keys(w).length < 2);
+    if (lone >= 0) throw Error(t("assembly.dlg.lone_wire", {n: lone + 1}));
+  }
 
-    const leftCol = K.el("div", "asm-dlg-col"), rightCol = K.el("div", "asm-dlg-col"), wrap = K.el("div", "asm-dlg-two");
+  // id: the connection or the installed cable to change. A cable is shown as the active variant has it.
+  async function connect(tab, id = null) {
+    const {model, variant} = tab.state, instances = [...model.instances.values()].sort(byName);
+    if (instances.length < 2) throw Error(t("assembly.dlg.need_two_boards"));
+    const row = id === null ? null : model.mates.get(id) ?? model.runs.get(id);
+    if (row === undefined) throw Error(t("assembly.dlg.choose_conn_first"));
+    const mate = row?.type === "mate" ? row : null, run = row?.type === "run" ? row : null, cable = run && model.cables.get(Rows.settled(run, variant?.id ?? null).cable) || null;
+    const start = k => [instances[k].id, boardInterfaces(tab, instances[k].id)[0]?.id || ""], fresh = k => ({on: start(k), end: {id: G.WaffleUUID.next(), face: "front", stripe: "first", along: k * 60}});
+    const plugs = cable ? cable.ends.map(end => ({on: [...(run.plugs.find(p => p.id === end.id)?.on ?? ["", ""])], end: {...end}})) : run ? run.plugs.map(p => ({on: [...p.on], end: {id: p.id}})) : [];
+    while (plugs.length < 2) plugs.push(fresh(plugs.length));
+    const draft = {
+      row, cable, variantCable: !!run && cable?.id !== run.cable,
+      others: cable ? [...new Set(Rows.users(model, cable.id).map(u => u.row).filter(r => r.type === "run" && r.id !== run.id).map(r => r.name))] : [],
+      kind: run ? cable?.kind || "ribbon" : mate?.harness ? "wires" : "touching", name: row?.name || "",
+      from: mate ? [...mate.from] : start(0), to: mate ? [...mate.to] : start(1), pins: mate ? mate.pins.map(p => ({...p})) : [], partIsBoard: mate?.partIsBoard || "",
+      harness: mate?.harness ? G.Waffle.clone(mate.harness) : null,
+      activePlug: 0, plugs, cableName: cable?.name || "", supply: cable?.supply || "parts", wires: cable?.wires ? G.Waffle.clone(cable.wires) : [], led: null
+    };
+    draft.own = draft.others.length > 0 && !draft.variantCable;
+    const pair = how => { draft.pins = pinsFrom(tab, draft, how(tab, [draft.from, draft.to])); };
+    if (!row) pair(pairsByName);
+
+    const leftCol = K.el("div", "asm-dlg-col"), rightCol = K.el("div", "asm-dlg-col"), wrap = K.el("div", "asm-dlg-two"), fields = numbers();
     wrap.append(leftCol, rightCol);
-    const harnessRef = {current: null}, faceRef = {current: null}, previewCtl = {seq: 0, ex: {exMate, exRun, exCable, harnessRef}};
+    const faceRef = {current: null}, previewCtl = {seq: 0};
+    let changed = false, dlg = null, dropped = 0;
     const paintPreview = () => renderConnectPreview(rightCol, tab, draft, faceRef, previewCtl);
+    // Leaves this dialog for the one in which the contacts of a board are published.
+    const publishOn = inst => { dlg.close(); tab.command("assembly-contacts", model.instances.get(inst)?.source); };
+    const KINDS = [["touching", t("assembly.dlg.touching")], ["wires", t("assembly.dlg.wires")], ["ribbon", t("assembly.dlg.ribbon")], ["ffc", t("assembly.dlg.ffc")], ["table", t("assembly.dlg.table")]];
     function paint() {
       K.keepFocus(leftCol, () => {
-        const kindSeg = K.segmented([["touching", t("assembly.dlg.touching")], ["wires", t("assembly.dlg.wires")], ["ribbon", t("assembly.dlg.ribbon")], ["ffc", t("assembly.dlg.ffc")], ["table", t("assembly.dlg.table")]], {
-          value: draft.kind, size: "sm", label: t("assembly.dlg.conn_kind"),
-          onChange: v => {
-            draft.kind = v;
-            if (v === "wires" && !draft.harness) draft.harness = {name: "Lead", parts: []};
-            if (v === "table" && !draft.tableWires.length) draft.tableWires = seedTableWires(tab, draft.plugs);
-            paint();
-          }
-        });
-        kindSeg.dataset.key = "conn-kind";
-        leftCol.replaceChildren(K.propRow(t("assembly.dlg.joined_by"), kindSeg));
-        leftCol.append(...(draft.kind === "touching" || draft.kind === "wires" ? buildMateSection(tab, instances, draft, {pairByName, pairByPos, paint, paintPreview, harnessRef}) : buildCableSection(tab, instances, draft, {paint, paintPreview})));
+        // The cable of a variant is changed as it is. The base design says how the boards are joined.
+        const kinds = draft.variantCable ? KINDS.find(([k]) => k === draft.kind)[1] : K.segmented(KINDS, {value: draft.kind, size: "sm", label: t("assembly.dlg.conn_kind"), onChange: kind => {
+          dropped = !isMate(draft.kind) && isMate(kind) ? draft.plugs.length - 2 : isMate(kind) ? dropped : 0;
+          joinBy(tab, draft, kind);
+          paint();
+        }});
+        if (kinds.dataset) kinds.dataset.key = "conn-kind";
+        const parts = {contacts: publishOn, fields, pair, paint, paintPreview};
+        leftCol.replaceChildren(K.propRow(t("assembly.dlg.joined_by"), kinds),
+          ...(draft.variantCable ? [K.statusLine(t("assembly.dlg.variant_cable", {name: variant.name}))] : []),
+          ...(dropped > 0 ? [K.notice({tone: "warning", text: t("assembly.dlg.ends_dropped")})] : []),
+          ...(isMate(draft.kind) ? buildMateSection : buildCableSection)(tab, instances, draft, parts));
       });
       paintPreview();
     }
     paint();
-
-    let changed = false;
-    const dlg = G.WaffleShell.dialog({
-      title: existingId ? t("assembly.dlg.edit_connect") : t("assembly.dlg.connect"), size: "large", labelWidth: 96, body: [wrap],
+    dlg = G.WaffleShell.dialog({
+      title: row ? t("assembly.dlg.edit_connect") : t("assembly.dlg.connect"), size: "large", labelWidth: 96, body: [wrap],
       onClose() { previewCtl.seq++; faceRef.current?.close?.(); },
       actions: [
         {label: t("assembly.dlg.cancel"), role: "dismiss"},
-        {label: existingId ? t("assembly.dlg.save") : t("assembly.dlg.connect_btn"), role: "primary", run: d => runChecked(d, async () => {
-          changed = await tab.edit(buildConnectEdits(tab, model, draft, {exMate, exRun, exCable, harnessRef}));
+        {label: row ? t("assembly.dlg.save") : t("assembly.dlg.connect_btn"), role: "primary", run: d => runChecked(d, async () => {
+          checkEnds(tab, draft);
+          changed = await tab.apply(buildConnectEdits(tab, draft));
           return changed;
-        })}
+        }, fields)}
       ]
     });
     await dlg.done;
@@ -792,7 +736,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
 
   // ------------------------------------------------------------------ 4. Copy Pairing & W2 Joint Statement
   async function copyPairing(tab, mateId) {
-    const {model} = tab.state, mate = model.mates.get(mateId) || [...model.mates.values()][0];
+    const {model} = tab.state, mate = model.mates.get(mateId);
     if (!mate) throw Error(t("assembly.dlg.choose_conn_first"));
     const instances = [...model.instances.values()].sort(byName), firstFace = id => boardInterfaces(tab, id)[0]?.id || "";
     const fromInst = model.instances.get(mate.from[0]), toInst = model.instances.get(mate.to[0]);
@@ -847,7 +791,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
       actions: [{label: t("assembly.dlg.cancel"), role: "dismiss"}, {label: t("assembly.dlg.copy_pairing_btn"), role: "primary", run: d => runChecked(d, async () => {
         const chosen = targets.filter(tg => tg.enabled !== false);
         if (!chosen.length) throw Error(t("assembly.dlg.choose_target_err"));
-        changed = await tab.edit([{op: "copy_pairing", mate: mate.id, to: chosen.map(({name, from, to}) => ({name, from, to}))}]);
+        changed = await tab.apply([{op: "copy_pairing", mate: mate.id, to: chosen.map(({name, from, to}) => ({name, from, to}))}]);
         return changed;
       })}]
     });
@@ -871,19 +815,14 @@ globalThis.WaffleAssemblyDialogs = (() => {
     const draft = {
       dir: knownDirs.includes(dirKey) ? dirKey : "0,0,1",
       openAt: Array.isArray(stored?.opens?.at) ? stored.opens.at : [0, 0, 0],
-      at: stored?.at != null && Number.isFinite(stored.at) ? String(stored.at) : "0",
-      nearer: stored?.play?.nearer != null ? String(stored.play.nearer) : "0.2",
-      farther: stored?.play?.farther != null ? String(stored.play.farther) : "0.2",
-      beside: stored?.play?.beside != null ? String(stored.play.beside) : "0.5",
-      bend: stored?.play?.bend != null ? String(stored.play.bend) : "2"
+      at: stored?.at ?? 0, play: {nearer: 0.2, farther: 0.2, beside: 0.5, bend: 2, ...stored?.play}
     };
+    const fields = numbers(), play = (key, label, unit = "mm", max = Rows.LIMIT.quantity) => K.propRow(label, fields.field({value: draft.play[key], unit, label, min: 0, max}, n => { draft.play[key] = n; }));
     const body = K.section(face?.name || t("assembly.dlg.connector"), {note: t("assembly.dlg.joint_note")},
       K.propRow(t("assembly.dlg.opening_dir"), K.select([["0,0,1", t("assembly.dlg.dir_top")], ["0,0,-1", t("assembly.dlg.dir_bot")], ["1,0,0", t("assembly.dlg.dir_right")], ["-1,0,0", t("assembly.dlg.dir_left")], ["0,1,0", t("assembly.dlg.dir_up")], ["0,-1,0", t("assembly.dlg.dir_down")]], {value: draft.dir, label: t("assembly.dlg.opening_dir"), onChange: v => { draft.dir = v; }})),
-      K.propRow(t("assembly.dlg.mating_dist"), K.field({type: "number", value: draft.at, unit: "mm", label: t("assembly.dlg.mating_dist"), onInput: v => { draft.at = v; }})),
-      K.propRow(t("assembly.dlg.play_nearer"), K.field({type: "number", value: draft.nearer, unit: "mm", label: t("assembly.dlg.play_nearer"), onInput: v => { draft.nearer = v; }})),
-      K.propRow(t("assembly.dlg.play_farther"), K.field({type: "number", value: draft.farther, unit: "mm", label: t("assembly.dlg.play_farther"), onInput: v => { draft.farther = v; }})),
-      K.propRow(t("assembly.dlg.play_beside"), K.field({type: "number", value: draft.beside, unit: "mm", label: t("assembly.dlg.play_beside"), onInput: v => { draft.beside = v; }})),
-      K.propRow(t("assembly.dlg.allowed_bend"), K.field({type: "number", value: draft.bend, unit: "°", label: t("assembly.dlg.allowed_bend"), onInput: v => { draft.bend = v; }}))
+      K.propRow(t("assembly.dlg.mating_dist"), fields.field({value: draft.at, unit: "mm", label: t("assembly.dlg.mating_dist"), min: -Rows.LIMIT.coord, max: Rows.LIMIT.coord}, n => { draft.at = n; })),
+      play("nearer", t("assembly.dlg.play_nearer")), play("farther", t("assembly.dlg.play_farther")), play("beside", t("assembly.dlg.play_beside")),
+      play("bend", t("assembly.dlg.allowed_bend"), "°", 180)
     );
     let changed = false;
     const dlg = G.WaffleShell.dialog({
@@ -891,12 +830,9 @@ globalThis.WaffleAssemblyDialogs = (() => {
       actions: [
         {label: t("assembly.dlg.cancel"), role: "dismiss"},
         {label: t("assembly.dlg.save"), role: "primary", run: d => runChecked(d, async () => {
-          const dir = draft.dir.split(",").map(Number), dist = Number(draft.at);
-          if (!Number.isFinite(dist)) throw Error(t("assembly.dlg.valid_dist"));
-          const play = {nearer: Math.max(0, Number(draft.nearer) || 0), farther: Math.max(0, Number(draft.farther) || 0), beside: Math.max(0, Number(draft.beside) || 0), bend: Math.max(0, Number(draft.bend) || 0)};
-          changed = await tab.edit([{op: "set_connector", on: [instId, faceId], kind: "joint", opens: {at: draft.openAt, dir}, at: dist, play}]);
+          changed = await tab.apply([{op: "set_connector", on: [instId, faceId], kind: "joint", opens: {at: draft.openAt, dir: draft.dir.split(",").map(Number)}, at: draft.at, play: draft.play}]);
           return changed;
-        })}
+        }, fields)}
       ]
     });
     await dlg.done;
@@ -905,7 +841,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
 
   // ------------------------------------------------------------------ 5. Review Update
   async function reviewUpdate(tab, sourceId) {
-    const {model, boards} = tab.state, src = model.sources.get(sourceId) || [...model.sources.values()][0];
+    const {model, boards} = tab.state, src = model.sources.get(sourceId);
     if (!src) throw Error(t("assembly.dlg.choose_board_update"));
     const insts = [...model.instances.values()].filter(i => i.source === src.id).sort(byName);
     const key = boards.find(b => insts.some(i => i.id === b.instance))?.child || G.WaffleAssemblyTree.keyOf(src);
@@ -918,6 +854,11 @@ globalThis.WaffleAssemblyDialogs = (() => {
     let lastTry = null, dlg = null, changed = false, trySeq = 0;
     let curContacts = [], nextContacts = [];
 
+    // A revision without this board has no pads to draw, and the problems beside the picture say so.
+    const padsOf = async (from, revision) => src.pcb === null ? []
+      : contactsFor(await tab.reader.ask("assembly.contacts", {key: from, revision, pcb: src.pcb, variant: null}, {signal: tab.signal}).catch(() => [])); // silent: probe
+    // A pair of contacts, or one wire of a cable with all its ends.
+    const endsOf = row => row ? row.ends || [row.from, row.to] : [];
     async function runTry() {
       const seq = ++trySeq;
       const revArg = targetRev === "working" ? "working" : {id: targetRev.id, root: targetRev.root, letter: targetRev.letter};
@@ -933,8 +874,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
         const targetKey = G.WaffleAssemblyTree.keyOf({project: src.project, revision: revArg});
         const [res, cCur, cNext] = await Promise.all([
           tab.reader.ask("assembly.try", {product, edits: [{op: "update_revision", source: src.id, revision: revArg}]}, {signal: tab.signal}),
-          src.pcb ? probeBoardContacts(tab, key, src.revision, src.pcb) : Promise.resolve([]),
-          src.pcb ? probeBoardContacts(tab, targetKey, revArg, src.pcb) : Promise.resolve([])
+          padsOf(key, src.revision), padsOf(targetKey, revArg)
         ]);
         if (seq !== trySeq || tab.signal.aborted) return;
         lastTry = res; curContacts = cCur; nextContacts = cNext;
@@ -946,7 +886,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
     }
     async function applyUpdate(subset) {
       const revArg = targetRev === "working" ? "working" : {id: targetRev.id, root: targetRev.root, letter: targetRev.letter};
-      changed = await tab.edit([{op: "update_revision", source: src.id, revision: revArg, ...(subset ? {instances: subset} : {})}]);
+      changed = await tab.apply([{op: "update_revision", source: src.id, revision: revArg, ...(subset ? {instances: subset} : {})}]);
       return changed;
     }
     async function pickSubset() {
@@ -963,7 +903,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
       });
       const changedIds = new Set();
       for (const c of lastTry?.changes || []) {
-        for (const side of [c.before?.from, c.before?.to, c.after?.from, c.after?.to]) {
+        for (const side of [...endsOf(c.before), ...endsOf(c.after)]) {
           if (side?.object) changedIds.add(side.object + ":" + (side.terminal ?? ""));
           if (side?.name) changedIds.add(side.name);
         }
@@ -981,16 +921,16 @@ globalThis.WaffleAssemblyDialogs = (() => {
       else if (lastTry.error) summary.append(K.notice({tone: "danger", text: lastTry.error}));
       else {
         const diffDetail = c => {
-          const parts = [];
-          const bf = c.before?.from, af = c.after?.from, bt = c.before?.to, at = c.after?.to;
-          if (bf?.role !== af?.role) parts.push(`${bf?.role || "none"} → ${af?.role || "none"}`);
-          else if (bt?.role !== at?.role) parts.push(`${bt?.role || "none"} → ${at?.role || "none"}`);
-          if (bf?.net !== af?.net) parts.push(`${bf?.net || "none"} → ${af?.net || "none"}`);
-          else if (bt?.net !== at?.net) parts.push(`${bt?.net || "none"} → ${at?.net || "none"}`);
-          if (!parts.length || c.before?.state !== c.after?.state) parts.push(`${c.before?.state || "none"} → ${c.after?.state || "none"}`);
-          return parts.join(" · ");
+          const was = endsOf(c.before), is = endsOf(c.after), none = t("assembly.dlg.nothing"), parts = new Set(), say = (a, b) => { if ((a || "") !== (b || "")) parts.add(`${a || none} → ${b || none}`); };
+          for (let i = 0; i < Math.max(was.length, is.length); i++) for (const k of ["role", "net"]) say(was[i]?.[k], is[i]?.[k]);
+          say(c.before?.state, c.after?.state);
+          return [...parts].join(" · ");
         };
-        const changes = (lastTry.changes || []).map(c => K.row({role: "listitem", title: (c.before?.from?.name || c.after?.from?.name || t("assembly.dlg.connector")) + " → " + (c.before?.to?.name || c.after?.to?.name || ""), detail: diffDetail(c)}));
+        const titleOf = c => {
+          const names = endsOf(c.before ?? c.after).map(e => e?.name || t("assembly.dlg.nothing")).join(" → ");
+          return c.run ? t("assembly.dlg.wire_change", {run: model.runs.get(c.run)?.name || t("assembly.dlg.cable"), n: c.wire, ends: names}) : names;
+        };
+        const changes = (lastTry.changes || []).map(c => K.row({role: "listitem", title: titleOf(c), detail: diffDetail(c)}));
         const added = (lastTry.added || []).map(f => K.row({role: "listitem", title: f.text, lead: K.dot("danger", {label: f.severity})}));
         const gone = (lastTry.gone || []).map(f => K.row({role: "listitem", title: f.text, lead: K.dot("success", {label: t("assembly.dlg.resolved_problems")})}));
         summary.append(
@@ -1025,70 +965,63 @@ globalThis.WaffleAssemblyDialogs = (() => {
   }
 
   // ------------------------------------------------------------------ 6. Publish Interface & Contacts & Locate
-  async function publish(host = G.WaffleNavHost) {
-    const doc = host.doc?.();
-    if (!doc || doc.kind !== "pcb") { host.info(t("assembly.dlg.no_board_open")); return false; }
-    const now = PS.capture(host, {document: true}), allContacts = S.contacts(host.project(), doc.id, null);
-    const preSel = new Set((typeof host.selectedItems === "function" ? host.selectedItems() : []).map(i => i?.id).filter(Boolean));
-    // Preserve original allContacts indices when seeding picked from preSel!
-    const picked = new Set();
-    let defaultRef = "";
-    allContacts.forEach((c, i) => {
-      if (preSel.has(c.ownerId)) {
-        picked.add(i);
-        if (!defaultRef && c.ref) defaultRef = c.ref;
-      }
-    });
-    if (!picked.size && allContacts.length <= 16) allContacts.forEach((_, i) => picked.add(i));
-    const draft = {
-      name: defaultRef || "J1",
-      rows: allContacts.map((c, i) => ({
-        checked: picked.has(i),
-        ref: c.ref || "",
-        name: c.ref ? (c.terminal ? `${c.ref}.${c.terminal}` : c.ref) : ("P" + (i + 1)),
-        role: "", required: true, contact: c
-      })).sort((a, b) => String(a.ref).localeCompare(String(b.ref), undefined, {numeric: true}) || String(a.name).localeCompare(String(b.name), undefined, {numeric: true}))
-    };
-    const compRefs = [...new Set(draft.rows.map(r => r.ref).filter(Boolean))].sort((a, b) => a.localeCompare(b, undefined, {numeric: true}));
-    let query = "", compFilter = defaultRef && compRefs.includes(defaultRef) ? defaultRef : "";
-    const filterBar = K.el("div", "ui-toolbar"), listWrap = K.el("div", "asm-contacts");
-    const visibleRows = () => {
+  /** The pads of a board from which contacts are published: a search, one component at a time, and a name, a role and whether it is needed for
+   *  each. picked(contact): included at first, or all of a board with few pads. -> {els, take()}, where take gives the contacts or throws without one. */
+  function padPicker(list, {picked = () => false, ref = ""} = {}) {
+    const any = list.some(picked), num = (a, b) => String(a).localeCompare(String(b), undefined, {numeric: true});
+    const rows = list.map((c, i) => ({checked: any ? picked(c) : list.length <= 16, ref: c.ref || "", name: c.ref ? (c.terminal ? `${c.ref}.${c.terminal}` : c.ref) : "P" + (i + 1), role: "", required: true, contact: c}))
+      .sort((a, b) => num(a.ref, b.ref) || num(a.name, b.name));
+    const refs = [...new Set(rows.map(r => r.ref).filter(Boolean))], bar = K.el("div", "ui-toolbar"), box = K.el("div", "asm-contacts");
+    let query = "", only = refs.includes(ref) ? ref : "";
+    const shown = () => {
       const q = query.trim().toLowerCase();
-      return draft.rows.filter(r => (!compFilter || r.ref === compFilter) && (!q || `${r.name} ${r.ref} ${r.contact.terminal || ""} ${r.contact.net || ""}`.toLowerCase().includes(q)));
+      return rows.filter(r => (!only || r.ref === only) && (!q || `${r.name} ${r.ref} ${r.contact.terminal || ""} ${r.contact.net || ""}`.toLowerCase().includes(q)));
     };
-    function paintRows() {
-      const shown = visibleRows();
-      listWrap.replaceChildren(K.analysisTable([t("assembly.dlg.col_include"), t("assembly.dlg.name"), t("assembly.dlg.col_role"), t("assembly.dlg.col_required"), t("assembly.dlg.col_pad_net")], shown, r => {
-        const tr = K.el("tr"), td1 = K.el("td"), td2 = K.el("td"), td3 = K.el("td"), td4 = K.el("td");
-        td1.append(K.checkbox("", {checked: r.checked, label: t("assembly.dlg.col_include") + " " + r.name, onChange: c => { r.checked = c; }}));
-        td2.append(K.field({value: r.name, label: t("assembly.dlg.name"), onInput: v => { r.name = v; }}));
-        td3.append(K.field({value: r.role, placeholder: "signal / return / …", label: t("assembly.dlg.col_role"), onInput: v => { r.role = v; }}));
-        td4.append(K.checkbox("", {checked: r.required, label: t("assembly.dlg.col_required"), onChange: c => { r.required = c; }}));
-        tr.append(td1, td2, td3, td4, K.el("td", null, [r.contact.ref, r.contact.terminal, r.contact.net].filter(Boolean).join(" · ") || "Land"));
+    function paint() {
+      box.replaceChildren(K.analysisTable([t("assembly.dlg.col_include"), t("assembly.dlg.name"), t("assembly.dlg.col_role"), t("assembly.dlg.col_required"), t("assembly.dlg.col_pad_net")], shown(), r => {
+        const tr = K.el("tr"), cell = child => { const td = K.el("td"); td.append(child); return td; };
+        tr.append(
+          cell(K.checkbox("", {checked: r.checked, label: t("assembly.dlg.col_include") + " " + r.name, onChange: c => { r.checked = c; }})),
+          cell(K.field({value: r.name, label: t("assembly.dlg.name"), onInput: v => { r.name = v; }})),
+          cell(K.field({value: r.role, placeholder: "signal / return / …", label: t("assembly.dlg.col_role"), onInput: v => { r.role = v; }})),
+          cell(K.checkbox("", {checked: r.required, label: t("assembly.dlg.col_required"), onChange: c => { r.required = c; }})),
+          K.el("td", null, [r.contact.ref, r.contact.terminal, r.contact.net].filter(Boolean).join(" · ") || "Land"));
         return tr;
       }, {tableClass: "ui-table asm-table", empty: t("assembly.dlg.no_pads")}));
     }
-    const searchBox = K.search({placeholder: t("assembly.dlg.search_pads"), label: t("assembly.dlg.search_pads"), onInput: v => { query = String(v?.target?.value ?? v ?? ""); paintRows(); }});
-    searchBox.classList.add("asm-find");
-    const compSel = compRefs.length > 1 ? K.select([["", t("assembly.dlg.all_components")], ...compRefs.map(r => [r, r])], {value: compFilter, label: t("assembly.dlg.connector"), onChange: v => { compFilter = v; paintRows(); }}) : null;
-    filterBar.append(...K.toolbar([
-      searchBox, ...(compSel ? [compSel] : []), "->",
-      small(t("assembly.dlg.select_all"), {run: () => { for (const r of visibleRows()) r.checked = true; paintRows(); }}),
-      small(t("assembly.dlg.select_none"), {run: () => { for (const r of visibleRows()) r.checked = false; paintRows(); }})
+    const search = K.search({placeholder: t("assembly.dlg.search_pads"), label: t("assembly.dlg.search_pads"), onInput: v => { query = String(v?.target?.value ?? v ?? ""); paint(); }});
+    search.classList.add("asm-find");
+    const mark = on => () => { for (const r of shown()) r.checked = on; paint(); };
+    bar.append(...K.toolbar([
+      search, ...(refs.length > 1 ? [K.select([["", t("assembly.dlg.all_components")], ...refs.map(r => [r, r])], {value: only, label: t("assembly.dlg.connector"), onChange: v => { only = v; paint(); }})] : []), "->",
+      small(t("assembly.dlg.select_all"), {run: mark(true)}), small(t("assembly.dlg.select_none"), {run: mark(false)})
     ], {label: t("assembly.dlg.search_pads")}).childNodes);
-    paintRows();
+    paint();
+    return {els: [bar, box], take() {
+      const chosen = rows.filter(r => r.checked);
+      if (!chosen.length) throw Error(t("assembly.dlg.pick_contacts"));
+      return chosen.map(({name, role, required, contact: {ownerId, terminal, land}}) => ({name: name.trim() || "P", role: role.trim(), required, ownerId, ...(terminal !== undefined && {terminal}), ...(land && {land: true})}));
+    }};
+  }
 
+  async function publish(host = G.WaffleNavHost) {
+    const doc = host.doc?.();
+    if (!doc || doc.kind !== "pcb") { host.info(t("assembly.dlg.no_board_open")); return false; }
+    const now = PS.capture(host, {document: true}), all = S.contacts(host.project(), doc.id, null);
+    const chosen = new Set((typeof host.selectedItems === "function" ? host.selectedItems() : []).map(i => i?.id).filter(Boolean));
+    const ref = all.find(c => c.ref && chosen.has(c.ownerId))?.ref || "", pads = padPicker(all, {picked: c => chosen.has(c.ownerId), ref});
+    const draft = {name: ref || "J1"};
     let changed = false;
     const dlg = G.WaffleShell.dialog({
       title: t("assembly.dlg.publish") + " · " + doc.name, size: "large", labelWidth: 120,
-      body: [K.section(t("assembly.dlg.connector"), {}, K.propRow(t("assembly.dlg.iface_name"), K.field({value: draft.name, label: t("assembly.dlg.iface_name"), onInput: v => { draft.name = v; }})), filterBar, listWrap)],
+      body: [K.section(t("assembly.dlg.connector"), {}, K.propRow(t("assembly.dlg.iface_name"), K.field({value: draft.name, label: t("assembly.dlg.iface_name"), onInput: v => { draft.name = v; }})), ...pads.els)],
       actions: [
         {label: t("assembly.dlg.cancel"), role: "dismiss"},
         {label: t("assembly.dlg.publish_btn"), role: "primary", run: d => runChecked(d, () => {
           if (!now()) throw Error(t("assembly.dlg.board_changed"));
-          const chosen = draft.rows.filter(r => r.checked).map(r => ({name: r.name.trim() || "P", role: r.role.trim(), required: r.required, ownerId: r.contact.ownerId, ...(r.contact.terminal !== undefined && {terminal: r.contact.terminal}), ...(r.contact.land && {land: true})}));
+          const contacts = pads.take();
           let keys = [];
-          G.Waffle.editOrThrow(host, () => { keys = S.edit(host.project(), {op: "publish", name: draft.name.trim() || "Interface", pcb: doc.id, contacts: chosen}).keys; }, "Publish interface", () => [{fields: keys}]);
+          G.Waffle.editOrThrow(host, () => { keys = S.edit(host.project(), {op: "publish", name: draft.name.trim() || "Interface", pcb: doc.id, contacts}).keys; }, "Publish interface", () => [{fields: keys}]);
           host.info(t("assembly.dlg.published", {name: draft.name.trim() || "Interface"}));
           changed = true; return true;
         })}
@@ -1123,28 +1056,18 @@ globalThis.WaffleAssemblyDialogs = (() => {
       await G.WaffleShell.dialog({
         title: `${t("assembly.dlg.pub_conn_dlg")} · ${tab.host.project().name || "Product"}`, size: "medium", labelWidth: 120,
         body: [K.section(t("assembly.dlg.pub_conn_title"), {note: t("assembly.dlg.pub_conn_note")}, box)],
-        actions: [{label: t("assembly.dlg.cancel"), role: "dismiss"}, {label: t("assembly.dlg.publish_btn"), role: "primary", run: d => runChecked(d, async () => { if (!draft.iface) throw Error(t("assembly.dlg.choose_conn_err")); changed = await tab.edit([{op: "publish", name: draft.name.trim() || "Link", on: [draft.instance, draft.iface]}]); return changed; })}]
+        actions: [{label: t("assembly.dlg.cancel"), role: "dismiss"}, {label: t("assembly.dlg.publish_btn"), role: "primary", run: d => runChecked(d, async () => { if (!draft.iface) throw Error(t("assembly.dlg.choose_conn_err")); changed = await tab.apply([{op: "publish", name: draft.name.trim() || "Link", on: [draft.instance, draft.iface]}]); return changed; })}]
       }).done;
       return changed;
     }
     const key = boards.find(b => model.instances.get(b.instance)?.source === src.id)?.child || G.WaffleAssemblyTree.keyOf(src);
-    const list = await tab.reader.ask("assembly.contacts", {key, revision: src.revision, pcb: src.pcb, variant: null}, {signal: tab.signal});
-    const rows = list.slice(0, 80).map((c, i) => ({checked: false, name: c.ref ? `${c.ref}.${c.terminal || i + 1}` : "P" + (i + 1), role: "", required: true, c}));
-    const tbl = K.analysisTable([t("assembly.dlg.col_include"), t("assembly.dlg.name"), t("assembly.dlg.col_role"), t("assembly.dlg.col_pad_net")], rows, r => {
-      const tr = K.el("tr"), td1 = K.el("td"), td2 = K.el("td"), td3 = K.el("td");
-      td1.append(K.checkbox("", {checked: r.checked, label: r.name, onChange: c => { r.checked = c; }}));
-      td2.append(K.field({value: r.name, label: t("assembly.dlg.name"), onInput: v => { r.name = v; }}));
-      td3.append(K.field({value: r.role, label: t("assembly.dlg.col_role"), onInput: v => { r.role = v; }}));
-      tr.append(td1, td2, td3, K.el("td", null, [r.c.ref, r.c.terminal, r.c.net].filter(Boolean).join(" · ")));
-      return tr;
-    }, {tableClass: "ui-table asm-table", empty: t("assembly.dlg.no_contacts")});
+    const pads = padPicker(await tab.reader.ask("assembly.contacts", {key, revision: src.revision, pcb: src.pcb, variant: null}, {signal: tab.signal}));
     let ifaceName = "Edge", changed = false;
     await G.WaffleShell.dialog({
       title: t("assembly.dlg.contacts") + " · " + src.name, size: "large", labelWidth: 120,
-      body: [K.section(t("assembly.dlg.product_contacts"), {}, K.propRow(t("assembly.dlg.iface_name"), K.field({value: ifaceName, label: t("assembly.dlg.iface_name"), onInput: v => { ifaceName = v; }})), tbl)],
+      body: [K.section(t("assembly.dlg.product_contacts"), {}, K.propRow(t("assembly.dlg.iface_name"), K.field({value: ifaceName, label: t("assembly.dlg.iface_name"), onInput: v => { ifaceName = v; }})), ...pads.els)],
       actions: [{label: t("assembly.dlg.cancel"), role: "dismiss"}, {label: t("assembly.dlg.save"), role: "primary", run: d => runChecked(d, async () => {
-        const picked = rows.filter(r => r.checked).map(r => ({name: r.name.trim() || "P", role: r.role.trim(), required: r.required, ownerId: r.c.ownerId, ...(r.c.terminal !== undefined && {terminal: r.c.terminal}), ...(r.c.land && {land: true})}));
-        changed = await tab.edit([{op: "publish", name: ifaceName.trim() || "Edge", pcb: src.pcb, project: src.project.id, contacts: picked}]);
+        changed = await tab.apply([{op: "publish", name: ifaceName.trim() || "Edge", pcb: src.pcb, project: src.project.id, contacts: pads.take()}]);
         return changed;
       })}]
     }).done;
@@ -1152,12 +1075,12 @@ globalThis.WaffleAssemblyDialogs = (() => {
   }
 
   async function locate(tab, sourceId) {
-    const src = tab.state.model.sources.get(sourceId) || [...tab.state.model.sources.values()][0];
+    const src = tab.state.model.sources.get(sourceId);
     if (!src) throw Error(t("assembly.dlg.choose_locate"));
     if (typeof tab.reader.locate !== "function") { tab.host.info(t("assembly.dlg.locate") + ": " + t("assembly.dlg.locate_desktop")); return false; }
     const nextPath = await tab.reader.locate(src);
     if (!nextPath) return false;
-    if (nextPath !== src.project.path) await tab.edit([{op: "set", id: src.id, values: {project: {...src.project, path: nextPath}}}]);
+    if (nextPath !== src.project.path) await tab.apply([{op: "set", id: src.id, values: {project: {...src.project, path: nextPath}}}]);
     else await tab.refresh();
     return true;
   }

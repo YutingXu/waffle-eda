@@ -10,7 +10,7 @@ A Waffle **product** is an ordinary Waffle project that brings together boards a
 
 ## 1. Creating a product
 
-Any saved Waffle project can hold a product assembly — either a project dedicated to the product (with no schematics or boards of its own) or a project that also contains its own documents.
+Any saved Waffle project can hold a product assembly — either a project dedicated to the product, for which one empty sheet is enough, or a project that also contains its own documents.
 
 1. Open or create a Waffle project and choose **Tools › Assembly**.
 2. The Assembly tab opens on **Overview** (the default view) with **Connections**, **Quantities** and **3D** beside it. When the product defines variants, a **Variants** tab appears automatically.
@@ -31,7 +31,7 @@ Connections join published **interfaces** (connectors or pad groups) rather than
 ## 3. Adding boards, sub-products and copies
 
 1. Click **Add board…** (or **Add… › Add board…** when variants or loose parts are present).
-2. Choose a child project (either a project inside the product folder, a recent project, or via **Locate…**).
+2. Choose a child project (either a project inside the product folder, a recent project, or via **Choose folder…**).
 3. Choose either a **PCB** inside that project or **Whole product** (`pcb: null`) to install another product as a nested module (up to depth 8 and 2,000 boards).
 4. Pick a **revision** (a released revision for production, or **Working** during development), an explicit **variant** (or **Base design** — a child's active editor variant is never followed automatically), and **Supply**:
    - **Made** (default): fabricated and released as part of this product.
@@ -68,6 +68,7 @@ Click **Connect…** to join two or more installed boards or sub-products. Waffl
 
 - **Connector statements:** Waffle never guesses physical connector orientation in silence. If a ribbon or FFC connector's entry side, contact side or pad-1 location is not stated, Waffle shows a proposal and asks you to confirm it once. If a ribbon key is unstated, Waffle marks it **Assumed** until confirmed.
 - **Accept wiring:** once you have reviewed a ribbon or FFC cable's wire table and laid-flat strip drawing, click **Accept wiring** to lock the expected nets and roles; later board revisions flag any wiring drift.
+- **Edit…:** changes how the boards are joined without losing the connection: its pairs, its variants and its loose parts stay. When several connections use one cable, **Change** says whether this connection gets a cable of its own or all of them change. The cable of a variant is edited with that variant active.
 - **Copy pairing to…:** repeat a bay's contact pairing across other identical bays by contact name in one undo step.
 - **Cable page…:** in **Quantities** or a cable's details panel, click **Cable page…** to export a standalone HTML specification sheet with the laid-flat drawing, socket table and wire-by-wire pinout.
 
@@ -102,7 +103,7 @@ Open the **3D** tab to inspect board positions, mechanical fit, cables and clear
 - **Placing and seating boards:** unplaced boards are listed under **No position** (never piled at the origin). Click **Place first board at origin** to start, then select any board to edit its **Offset (X/Y/Z)** and **Turn (X/Y/Z)** or click **Seat from connection** in the **Position** section to align it directly against a mated connector at a chosen height.
 - **Picking nested boards:** clicking a board inside a nested sub-product selects the module first; a second click selects the board inside it.
 - **Clearance rule:** adjust **Clearance** (default 1 mm) and **Severity** (`Fatal`, `Error`, `Warning`, `Hint`, `Off`) in the 3D toolbar. This saves a single `type: "clearance"` row in one undo step without modifying `.wpcb` rules or waivers. Nested modules keep their own stricter clearance rules for internal board pairs. Clearance findings appear as clickable 3D pins in the viewport and in the **Fit** section.
-- **Whole-product STEP export:** open **Export › Product 3D (.step)…** from the Assembly tab toolbar to generate a single AP214 STEP assembly file in a background worker. Each unique board is written once as a STEP `PRODUCT` and instanced at every placed board's 4×4 transform, alongside routed/table cables, loose parts and child enclosures.
+- **Whole-product STEP export:** open **Export › Product 3D (.step)…** from the Assembly tab toolbar to generate a single AP214 STEP assembly file in a background worker. Each unique board is written once as a STEP `PRODUCT` and instanced at every placed board's 4×4 transform, alongside routed/table cables, loose parts and child enclosures. Boards without a position cannot be in the file; the export and the release name them.
 
 ---
 

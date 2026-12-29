@@ -428,8 +428,7 @@ require("../support/async-suite.cjs")(async () => {
     const reviewCheck = await page.evaluate(async () => {
       const tab = WaffleAssemblyUI.current();
       const cardSrc = [...tab.state.model.sources.values()].find(s => s.name === "Card");
-      tab.choose({kind: "source", id: cardSrc.id});
-      const p = tab.command("assembly-review-update");
+      const p = tab.command("assembly-review-update", cardSrc.id); // the row it is asked at, whatever is chosen
       for (let i = 0; i < 60; i++) {
         const dlg = document.querySelector("dialog[open]");
         if (dlg && !(dlg.textContent || "").includes("Comparing revisions")) break;
@@ -482,6 +481,39 @@ require("../support/async-suite.cjs")(async () => {
     assert.ok(addMenuCheck.boardOpts.some(([v]) => v !== "@product"), "Add Board lists real PCB boards (not only Whole product): " + JSON.stringify(addMenuCheck.boardOpts));
     assert.equal(addMenuCheck.afterInsts, addMenuCheck.beforeInsts + 2, "Copies stepper (2) created 2 board instances");
     assert.equal(addMenuCheck.afterUndo, addMenuCheck.beforeInsts, "Added copies undone in 1 step");
+
+    // A project that cannot be read is told in the dialog, and nothing of the project chosen before it can be added.
+    {
+      await page.evaluate(() => { window.__added = WaffleAssemblyUI.current().command("assembly-add-board"); });
+      const add = page.locator("dialog[open] [data-variant=primary]"), project = page.locator("dialog[open] select[aria-label='Project']");
+      await project.waitFor();
+      assert.equal(await project.evaluate(el => el === document.activeElement), true, "the dialog starts at the project");
+      const labelled = async name => ({label: (await project.locator("option").allInnerTexts()).find(o => o.startsWith(name))});
+      await project.selectOption(await labelled("Card"));
+      await page.waitForFunction(() => !document.querySelector("dialog[open] [data-variant=primary]").disabled);
+      await shot(page, "23-add-board");
+      await page.evaluate(() => {
+        const host = window.WaffleHost;
+        window.__host = {...host};
+        host.folderOpenChild = async () => { throw Object.assign(Error("Child not found."), {code: "not-found"}); };
+        host.linkRecentProjects = async () => [];
+      });
+      await project.selectOption(await labelled("Host"));
+      await page.waitForFunction(() => document.querySelector("dialog[open] .ui-dialog-status")?.textContent.trim() && !/Reading/.test(document.querySelector("dialog[open] .ui-dialog-status").textContent));
+      assert.equal(await add.isDisabled(), true, "the board of the project before is not added under the name of this one");
+      await shot(page, "24-add-board-unread");
+      await page.locator("dialog[open] button", {hasText: "Cancel"}).click();
+      await page.evaluate(async () => { await window.__added; Object.assign(window.WaffleHost, window.__host); });
+      // Contacts are chosen here as they are on a board.
+      await page.evaluate(() => { const tab = WaffleAssemblyUI.current(); window.__added = tab.command("assembly-contacts", [...tab.state.model.sources.values()].find(s => s.name === "Host").id); });
+      await page.locator("dialog[open] input[type=search]").waitFor();
+      await shot(page, "25-contacts");
+      await page.locator("dialog[open] button", {hasText: "Select none"}).click();
+      await page.locator("dialog[open] [data-variant=primary]").click();
+      await page.waitForFunction(() => /Include at least one contact/.test(document.querySelector("dialog[open]")?.textContent || ""));
+      await page.locator("dialog[open] button", {hasText: "Cancel"}).click();
+      await page.evaluate(() => window.__added);
+    }
 
     // P2.1 + P1.2: Simple product Add… menu exposes Add loose part… and Quantity stepper saves > 1
     await page.locator(".asm .asm-bar button", {hasText: "Add…"}).click();
@@ -1293,6 +1325,108 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(releaseCheck.zeroDisabled, true, "Release button disabled for 0-product build");
     assert.match(releaseCheck.zeroStatus, /at least one product/i, "0-product status prompts user");
     if (releaseCheck.hadFreeze) assert.notEqual(releaseCheck.labelBefore, releaseCheck.labelAfter, "Freeze checkbox updates primary Release label");
+    // ------------------------------------------------------------------ 3b. Each command, dialog and field acts on the row it stands at, and says what it did not do
+    {
+      const now = fn => page.evaluate(`(${fn})(WaffleAssembly.read(WaffleNavHost.project()), WaffleAssemblyUI.current())`), closed = () => page.waitForFunction(() => !document.querySelector("dialog[open]")).catch(async () => { throw Error("The dialog stayed: " + await page.locator("dialog[open] footer").innerText()); });
+      const dlg = page.locator("dialog[open]"), detail = page.locator(".asm-page:not([hidden]) .asm-detail"), side = name => page.locator(".asm .asm-side .ui-row", {hasText: name}).first();
+      const cablesNow = () => now(m => Object.fromEntries([...m.runs.values()].map(r => [r.name, {run: r.id, cable: r.cable, kind: m.cables.get(r.cable).kind, along: m.cables.get(r.cable).ends.map(e => e.along)}])));
+      await page.evaluate(() => {
+        window.__told = [];
+        const tab = WaffleAssemblyUI.current(), info = tab.host.info;
+        tab.host.info = text => { window.__told.push(text); return info.call(tab.host, text); };
+      });
+      await setTheme(page, "light");
+      await page.locator(".asm .ui-tab", {hasText: "Overview"}).click();
+      await side("W1").click();
+      const before = await cablesNow(), sharing = Object.values(before).filter(r => r.cable === before.W1.cable).length;
+      assert.ok(sharing > 1, "W1 shares its cable");
+
+      // A number that does not fit is named, and nothing is saved.
+      await detail.locator("button", {hasText: "Edit…"}).click();
+      await dlg.locator("input[aria-label='Length']").fill("9000000000");
+      await shot(page, "20-connect-shared-cable");
+      await dlg.locator("[data-variant=primary]").click();
+      await page.waitForFunction(() => /Length: enter a number from 0 to/.test(document.querySelector("dialog[open]")?.textContent || ""));
+      assert.deepEqual(await cablesNow(), before, "a length that does not fit is not saved");
+      // Only the connection that is edited gets the new cable.
+      await dlg.locator("input[aria-label='Length']").fill("120");
+      await dlg.locator("[data-variant=primary]").click();
+      await closed();
+      const longer = await cablesNow(), [a, b] = longer.W1.along;
+      assert.equal(b - a, 120);
+      assert.deepEqual({...longer, W1: null}, {...before, W1: null}, "the other connections keep the cable");
+      // Joined in another way, it is the same row, and no unused cable stays behind.
+      await detail.locator("button", {hasText: "Edit…"}).click();
+      await dlg.locator("[data-key='conn-kind'] button", {hasText: "Table"}).click();
+      await shot(page, "21-connect-to-table");
+      await dlg.locator("[data-variant=primary]").click();
+      await closed();
+      const table = await cablesNow();
+      assert.deepEqual([table.W1.run, table.W1.kind], [before.W1.run, "table"]);
+      assert.equal(await now(m => [...m.cables.keys()].filter(id => ![...m.runs.values()].some(r => r.cable === id || Object.values(r.choices || {}).some(c => c.cable === id))).length), 0, "no cable is left that nothing uses");
+
+      // What the active variant has is what every place shows, and its page is the page of the release.
+      await page.evaluate(async ({run, cable}) => {
+        const tab = WaffleAssemblyUI.current();
+        await tab.edit([{op: "set_cable", id: cable, values: {name: "Table lead"}}, {op: "choose", id: run, variant: tab.state.variant.id, values: {cable}}]);
+      }, {run: before.W2.run, cable: table.W1.cable});
+      await side("W2").click();
+      await page.waitForFunction(() => [...document.querySelectorAll(".asm .asm-side .ui-row")].some(r => /W2/.test(r.textContent) && /Table lead/.test(r.textContent)));
+      assert.match(await detail.first().innerText(), /Table lead/, "the detail shows the cable of the variant");
+      await page.evaluate(() => { window.__exportedFiles.length = 0; });
+      await detail.locator("button", {hasText: "Cable page…"}).click();
+      await page.waitForFunction(() => window.__exportedFiles.length > 0);
+      const sheet = await page.evaluate(() => window.__exportedFiles[0]);
+      assert.equal(sheet.name, "Table lead.html");
+      assert.match(sheet.text, /Instrument/);
+      assert.doesNotMatch(sheet.text, /undefined|NaN/);
+      await page.evaluate(() => WaffleNavHost.act("undo"));
+
+      // A STEP file says which boards it does not hold.
+      const apart = await page.evaluate(async () => {
+        const tab = WaffleAssemblyUI.current(), one = [...tab.state.model.instances.values()].find(i => i.pose && WaffleAssemblyRows.settled(i, tab.state.variant.id).installed !== false);
+        await tab.edit([{op: "place", instance: one.id, pose: null}]);
+        window.__exportedFiles.length = 0; window.__told.length = 0;
+        return one.name;
+      });
+      await page.locator(".asm .asm-bar button", {hasText: "Export"}).click();
+      await page.locator(".ui-menu button, [role=menuitem]", {hasText: "Product 3D (.step)"}).click();
+      await page.waitForFunction(() => window.__told.some(text => /\.step/.test(text)));
+      assert.match((await page.evaluate(() => window.__told)).join("\n"), new RegExp("leaves out .*" + apart + ".* has no position"));
+      await page.evaluate(() => WaffleNavHost.act("undo"));
+
+      // The focus stays in the list when the row that had the button is gone, also when something else removes the row.
+      await side("W1").click();
+      await detail.locator("button", {hasText: /^Remove$/}).click();
+      await page.waitForFunction(() => ![...WaffleAssembly.read(WaffleNavHost.project()).runs.values()].some(r => r.name === "W1"));
+      await page.waitForFunction(() => !!document.activeElement?.closest(".asm-side .ui-row"));
+      assert.equal(await now((_, tab) => tab.state.chosen), null, "a row that is gone is not chosen");
+      await page.evaluate(() => WaffleNavHost.act("undo"));
+      await page.waitForFunction(() => [...WaffleAssemblyUI.current().state.model.runs.values()].some(r => r.name === "W1"));
+
+      // A name that is refused is told, and the field shows what is stored.
+      const board = await now(m => { const i = [...m.instances.values()][0]; return {id: i.id, name: i.name}; });
+      await page.evaluate(({id}) => { WaffleAssemblyUI.current().choose({kind: "instance", id}); window.__told.length = 0; }, board);
+      const name = detail.locator("input[aria-label='Name']").first();
+      await name.fill("N".repeat(5000)); await name.press("Tab");
+      await page.waitForFunction(() => window.__told.length > 0);
+      assert.equal(await now(m => [...m.instances.values()][0].name), board.name);
+      await page.waitForFunction(want => document.querySelector(".asm-page:not([hidden]) .asm-detail input[aria-label='Name']")?.value === want, board.name);
+
+      // A released revision takes no edit, and the tab does not say that a newer Waffle made it.
+      await page.evaluate(async () => {
+        await WaffleLazy.need("WaffleRevisions");
+        const next = Waffle.clone(WaffleNavHost.project());
+        WaffleRevisions.freeze(next, {date: "2026-12-29", letter: "Z"});
+        await WaffleNavHost.replaceProject(next, {force: true, dirty: false});
+        await WaffleAssemblyUI.open(WaffleNavHost);
+      });
+      await page.waitForFunction(() => WaffleAssemblyUI.current()?.state.model.readOnly);
+      await side("W1").click();
+      assert.equal(await page.locator(".asm .asm-notice").innerText(), "");
+      assert.equal(await page.locator(".asm .asm-detail").locator("button", {hasText: /^(Edit…|Remove)$/}).count(), 0, "nothing offers an edit");
+      await shot(page, "22-released-product");
+    }
     console.log("PASS 3. Nested product real folderOpenChild, synced Variants, Variants view, Ribbon cable strip, Quantities, Nested 3D, Release dialog");
 
     // ------------------------------------------------------------------ 4. 200 boards / 500 connections smoothness + touch check
