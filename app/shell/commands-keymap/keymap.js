@@ -511,6 +511,8 @@ globalThis.WaffleKeymap = (() => {
     if(!isMap(d)||!isRecord(d.bindings))throw Error("This is not a Waffle key map.");
     return d;
   }
+  // [a command that is gone, the one that does the same, the keys it had there in every set but Waffle Classic].
+  const GONE=[["calculators.show","calculators"],["calculators.compute","calculators"],["cheatsheet","shortcuts","Mod+?","Mod+Shift+/"]];
   // Applies a key map; keys that cannot be read are dropped and reported, and doubtful ones are kept and reported.
   function applyData(d){
     const problems=[],next=new Map(),isSet=id=>Object.hasOwn(PRESETS,id)||Object.hasOwn(LAZY_PRESETS,id),preset=isSet(d.preset)?d.preset:"altium";
@@ -531,8 +533,8 @@ globalThis.WaffleKeymap = (() => {
       else if(list.length||!rows.length)next.set(id,{list,set:ours&&isSet(change.set)?change.set:preset});
     }
     // Commands that are gone, whose changed keys now belong to the one that does the same: those added, and those of its own removed.
-    for(const [alias,id,...keys] of [["calculators.show","calculators"],["calculators.compute","calculators"],["cheatsheet","shortcuts","Mod+?","Mod+Shift+/"]])if(next.has(alias)){
-      const gone=next.get(alias),had=keys.map(key=>({key,when:""})),own=next.get(id)||{list:[],add:[],remove:[],set:preset},bindings=own.add||own.list;
+    for(const [alias,id,...keys] of GONE)if(next.has(alias)){
+      const gone=next.get(alias),had=(gone.set==="classic"?[]:keys).map(key=>({key,when:""})),own=next.get(id)||{list:[],add:[],remove:[],set:preset},bindings=own.add||own.list;
       bindings.push(...without(gone.add||without(gone.list,had),bindings));
       own.remove?.push(...gone.remove||without(had,gone.list));
       next.set(id,own);next.delete(alias);
@@ -571,9 +573,10 @@ globalThis.WaffleKeymap = (() => {
     const rows=(set?[set]:Object.keys(PRESETS)).flatMap(set=>base(id,set)).filter(x=>x.key&&x.wasWhen!==undefined&&grown(x));
     return x=>({...x,when:rows.find(y=>y.wasWhen===x.when)?.when??x.when});
   }
-  // Whether the set moved this key to the command since 0.8.7: another command had it there where the row now has it, or it
-  // stands in for a key of the command that the set gave away.
-  const took=(x,id)=>[...commands.keys()].some(from=>base(from).some(y=>y.was&&(keyText(y.was)===keyText(x.key)?meet([id,x.when],[from,earlier(y).when]):
+  // Whether the set moved this key to the command since 0.8.7: another command had it there where the row now has it (also one
+  // that is gone), or it stands in for a key of the command that the set gave away.
+  const folded=(x,id)=>GONE.some(([,to,...keys])=>to===id&&keys.includes(x.key));
+  const took=(x,id)=>folded(x,id)||[...commands.keys()].some(from=>base(from).some(y=>y.was&&(keyText(y.was)===keyText(x.key)?meet([id,x.when],[from,earlier(y).when]):
     from===id&&meet([id,x.when],[id,earlier(y).when])&&!(y.key&&meet([id,x.when],[id,y.when])))));
   const meet=([a,when],[b,other])=>{const x=statesOf(contextOf(commands.get(a)?.when,when)),y=statesOf(contextOf(commands.get(b)?.when,other));return x.some((v,i)=>v&&y[i]);};
   // Ctrl+key that became Mod+key still runs the command as before.
@@ -582,7 +585,7 @@ globalThis.WaffleKeymap = (() => {
   // A removed key that the set has only in other contexts is removed there too.
   // In a map from 0.8.7 (`older`), a key that the user did not touch is the set's new key at once, so two commands that
   // exchanged keys do so for everyone. A key that the set gained is not given to a command changed there, unless
-  // it was another command's; and where all the keys it had there were removed (no `at`), not in any set.
+  // it was another command's; and where all the keys it had there were removed (no `at`), only if that command is gone.
   function rowsOf(id){
     const own=user.get(id),change=own&&changeOf(id),older=own?.set===presetName,set=base(id),whose=commands.get(id)?.keysFrom==="user"?"user":"default",mine=own&&older&&!own.edited?"user":whose;
     if(!change)return (own?own.list:set).map(x=>({...x,source:own?"user":whose}));
@@ -593,7 +596,7 @@ globalThis.WaffleKeymap = (() => {
       const same=!x.was||sameKeys(x.was,x.key),lost=!!x.was&&gone(earlier(x),same?change.remove:unseen);
       if(has(change.add,x))return [{...x,was:lost?"":x.was,source:"user",added:true}];
       if(x.was===undefined)return gone(x)?[]:[{...x,source:mine}];
-      if(!x.was)return cleared||gone(x)?[]:[{...x,source:"default"}];
+      if(!x.was)return cleared&&!folded(x,id)||gone(x)?[]:[{...x,source:"default"}];
       return lost?[]:gone(x)?same&&x.was!==x.key?[{...x,key:x.was,source:mine}]:[]:[{...x,source:same?mine:"default"}];
     });
     for(const x of without(change.add,out).sort((a,b)=>(a.at??99)-(b.at??99)))out.splice(x.at??out.length,0,{...x,source:"user"});
