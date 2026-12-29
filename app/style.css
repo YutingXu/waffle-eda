@@ -300,7 +300,7 @@ h1,h2,h3,h4,p {margin:0}
 .doc-row .doc-channels {grid-column:4;padding-inline:var(--s-4);border-radius:var(--r-pill);background:var(--soft);color:var(--muted);font:var(--fs-10) var(--mono)}
 .doc-row .collab-badges {grid-column:5}
 .nav-rows {--ui-list-display:flex;display:flex;flex-direction:column;gap:0}
-.nav-rows button:where(:not(.doc-row)) {display:flex;align-items:center;gap:6px;width:100%;min-height:calc(22px + var(--d-row));text-align:left;color:var(--chrome-ink);font-size:var(--fs-12)}
+.nav-rows button:where(:not(.doc-row)) {display:flex;align-items:center;gap:6px;width:100%;min-height:max(calc(22px + var(--d-row)),var(--row-h-min));text-align:left;color:var(--chrome-ink);font-size:var(--fs-12)}
 :is(#documents,.project-documents) > .doc-row {width:calc(100% - 2 * var(--s-6));row-gap:var(--s-6)}
 :is(#documents,.project-documents) > .nav-row:not(.doc-row) {padding-inline:var(--s-12)}
 /* The row a context menu is open on: a ring (Finder), distinct from the selection fill and kept until the menu closes. */
@@ -308,7 +308,7 @@ h1,h2,h3,h4,p {margin:0}
 .part-row > .ui-row-subtitle {font-size:inherit}
 .tree-exit-layer {position:fixed;overflow:hidden;pointer-events:none;z-index:var(--z-sticky)}
 .tree-exit-layer .doc-row,.ui-spatial-ghost.doc-row {position:absolute;margin-block:0}
-#parts button {min-height:var(--chrome-row-height);padding:0 var(--s-8)}
+#parts button {min-height:max(var(--chrome-row-height),var(--row-h-min));padding:0 var(--s-8)}
 #parts strong {font:600 var(--fs-11) var(--mono);color:var(--ink-strong)}
 #part-count {margin-left:auto;font:var(--fs-10) var(--mono);color:var(--muted);pointer-events:none}
 
