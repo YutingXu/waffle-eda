@@ -1,0 +1,11 @@
+/* PEEC Layout Parasitics panel (packages/peec/peec-view.js), on the library's tool surface. */
+.peec-dialog {--ui-prop-label:120px}
+.peec-stats {--ui-stat-cols:4}
+.peec-res-body {flex:1 1 auto;min-block-size:140px;overflow:auto;overscroll-behavior:contain;background:var(--field)}
+.peec-res-body .ui-tool-table-wrap {margin:0;border:0;border-radius:0}
+.peec-res-body .ui-tool-table {font-variant-numeric:tabular-nums}
+.peec-subckt {margin:0;padding:var(--s-12);font:var(--fs-11)/1.45 var(--mono);white-space:pre;overflow:auto;color:var(--text)}
+.peec-nets {display:flex;flex-direction:column;gap:var(--s-4);max-block-size:160px;overflow:auto}
+@container ui-tool (max-width: 719px) {
+  .peec-stats {--ui-stat-cols:2}
+}

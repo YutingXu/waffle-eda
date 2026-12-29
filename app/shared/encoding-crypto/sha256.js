@@ -12,30 +12,40 @@ globalThis.WaffleSHA256 = (() => {
     0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
     0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2);
   const words = new Int32Array(64), padded = new Uint8Array(128); // Every digest's own scratch, cleared before use.
+  const nodeProcess = /** @type {any} */ (globalThis).process;
+  let nodeHash = null;
+  if (typeof require === "function" && nodeProcess?.versions?.node) {
+    const nodeRequire = require;
+    nodeHash = /** @type {{createHash: (alg: string) => any}} */ (nodeRequire("node:crypto")).createHash;
+  }
   function bytes(input) {
-    const rest = input.length % 64, last = input.length - rest;
-    const source = last ? new DataView(input.buffer, input.byteOffset, last) : null;
-    const padding = padded.subarray(0, rest < 56 ? 64 : 128);
+    if (nodeHash) return nodeHash("sha256").update(input).digest("hex");
+    const len = input.length, rest = len % 64, last = len - rest;
+    const padLen = rest < 56 ? 64 : 128;
+    const padding = padded.subarray(0, padLen);
     padding.fill(0);
     padding.set(input.subarray(last));
     padding[rest] = 0x80;
-    const tail = new DataView(padding.buffer, 0, padding.length), bits = input.length * 8;
-    tail.setUint32(padding.length - 8, Math.floor(bits / 0x100000000));
-    tail.setUint32(padding.length - 4, bits >>> 0);
+    const bits = len * 8;
+    const hi = Math.floor(bits / 0x100000000), lo = bits >>> 0;
+    padding[padLen - 8] = hi >>> 24; padding[padLen - 7] = hi >>> 16; padding[padLen - 6] = hi >>> 8; padding[padLen - 5] = hi;
+    padding[padLen - 4] = lo >>> 24; padding[padLen - 3] = lo >>> 16; padding[padLen - 2] = lo >>> 8; padding[padLen - 1] = lo;
 
-    const state = Int32Array.of(0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19);
+    let s0h = 0x6a09e667, s1h = 0xbb67ae85, s2h = 0x3c6ef372, s3h = 0xa54ff53a;
+    let s4h = 0x510e527f, s5h = 0x9b05688c, s6h = 0x1f83d9ab, s7h = 0x5be0cd19;
     // Use the original view for complete blocks and at most two blocks of scratch padding.
-    for (let offset = 0; offset < last + padding.length; offset += 64) {
-      const view = offset < last ? source : tail;
-      const at = offset < last ? offset : offset - last;
-      for (let i = 0; i < 16; i++) words[i] = view.getInt32(at + i * 4);
+    for (let offset = 0; offset < last + padLen; offset += 64) {
+      const src = offset < last ? input : padding;
+      let p = offset < last ? offset : offset - last;
+      for (let i = 0; i < 16; i++, p += 4)
+        words[i] = (src[p] << 24) | (src[p + 1] << 16) | (src[p + 2] << 8) | src[p + 3];
       for (let i = 16; i < 64; i++) {
         const x = words[i - 15], y = words[i - 2];
         const s0 = (x >>> 7 | x << 25) ^ (x >>> 18 | x << 14) ^ x >>> 3;
         const s1 = (y >>> 17 | y << 15) ^ (y >>> 19 | y << 13) ^ y >>> 10;
-        words[i] = words[i - 16] + s0 + words[i - 7] + s1;
+        words[i] = (words[i - 16] + s0 + words[i - 7] + s1) | 0;
       }
-      let a = state[0], b = state[1], c = state[2], d = state[3], e = state[4], f = state[5], g = state[6], h = state[7];
+      let a = s0h, b = s1h, c = s2h, d = s3h, e = s4h, f = s5h, g = s6h, h = s7h;
       for (let i = 0; i < 64; i++) {
         const s1 = (e >>> 6 | e << 26) ^ (e >>> 11 | e << 21) ^ (e >>> 25 | e << 7);
         const s0 = (a >>> 2 | a << 30) ^ (a >>> 13 | a << 19) ^ (a >>> 22 | a << 10);
@@ -44,10 +54,11 @@ globalThis.WaffleSHA256 = (() => {
         h = g; g = f; f = e; e = (d + t1) | 0;
         d = c; c = b; b = a; a = (t1 + t2) | 0;
       }
-      state[0] += a; state[1] += b; state[2] += c; state[3] += d;
-      state[4] += e; state[5] += f; state[6] += g; state[7] += h;
+      s0h = (s0h + a) | 0; s1h = (s1h + b) | 0; s2h = (s2h + c) | 0; s3h = (s3h + d) | 0;
+      s4h = (s4h + e) | 0; s5h = (s5h + f) | 0; s6h = (s6h + g) | 0; s7h = (s7h + h) | 0;
     }
-    return Array.from(state, x => (x >>> 0).toString(16).padStart(8, "0")).join("");
+    const hex = x => (x >>> 0).toString(16).padStart(8, "0");
+    return hex(s0h) + hex(s1h) + hex(s2h) + hex(s3h) + hex(s4h) + hex(s5h) + hex(s6h) + hex(s7h);
   }
 
   function utf8(s) {

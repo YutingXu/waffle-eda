@@ -209,6 +209,15 @@ globalThis.WafflePCBPours=(()=>{
   function setProjectProvider(fn){projectProvider=typeof fn==="function"?fn:null;}
   function setSourceScopeProvider(provider){sourceScopeProvider=provider||null;}
   const projectOf=doc=>[globalThis.WaffleSignals?.projectOf?.(doc),projectProvider?.(doc)].find(x=>x?.documents?.includes(doc));
+  function boardRules(doc,project,ruleBook){
+    const p=doc.rules&&!ruleBook?null:project??projectOf(doc),b=p?.rules;
+    return {p,rules:ruleBook??doc.rules??(b&&{...b,list:b.list.filter(r=>!/^erc[A-Z]/.test(r.type)&&(!r.boards||r.boards.includes(doc.id)))})??null};
+  }
+  function hasCustomSourceScope(rules){
+    const sp=sourceScopeProvider;
+    return !!(sp?.needsScopeTrace?sp.needsScopeTrace(rules):rules?.list?.some(r=>r.enabled!==false&&
+      (r.type==="clearance"||r.type==="polygonConnect")&&[r.scope,r.scope2].some(s=>s?.languageVersion===1&&!globalThis.WaffleDesignQueryRecord?.toSelector(s))));
+  }
   function signature(doc,defs,project,verify=false,ruleBook,publication){const g=signatureSteps(doc,defs,Infinity,project,verify,ruleBook,publication);let r=g.next();while(!r.done)r=g.next();return r.value;}
   function* signatureSteps(doc,defs,chunk=Infinity,project,verify=false,ruleBook,publication,memo=null){
     // The stamp's two running words, in a typed array: as variables of this function, read by the
@@ -217,40 +226,57 @@ globalThis.WafflePCBPours=(()=>{
     let n=0;
     let published=null,sink=null;
     const numberText=new Map(),digest=(a,b)=>(a>>>0).toString(16).padStart(8,"0")+(b>>>0).toString(16).padStart(8,"0");
-    // The words hashed on over a text, or over character codes from `at` on. (The running words are in locals for the
-    // loop: as this closure's variables each character would make heap numbers of them.)
-    function mix(words,s,at=0){
-      const chars=typeof s==="string";let a=words[0],b=words[1];
-      for(let i=at;i<s.length;i++){const c=chars?s.charCodeAt(i):s[i];a=Math.imul(a^c,16777619);b=Math.imul(b,33)^c;}
+    // Monomorphic mixers for strings and byte buffers avoid polymorphic character reads in the hot walk.
+    const FNV_PRIME=16777619;
+    function mixStr(words,s){
+      let a=words[0],b=words[1];
+      for(let i=0,n=s.length;i<n;i++){const c=s.charCodeAt(i);a=Math.imul(a^c,FNV_PRIME);b=Math.imul(b,33)^c;}
       words[0]=a;words[1]=b;
+    }
+    function mixBuf(words,buf,at){
+      let a=words[0],b=words[1];
+      for(let i=at,n=buf.length;i<n;i++){const c=buf[i];a=Math.imul(a^c,FNV_PRIME);b=Math.imul(b,33)^c;}
+      words[0]=a;words[1]=b;
+    }
+    function mixChar(c){
+      H[0]=Math.imul(H[0]^c,FNV_PRIME);H[1]=Math.imul(H[1],33)^c;
+      if(published){published[0]=Math.imul(published[0]^c,FNV_PRIME);published[1]=Math.imul(published[1],33)^c;}
     }
     function text(s){
       if(sink){sink.push(s);return;}
-      mix(H,s);if(published)mix(published,s);
+      mixStr(H,s);if(published)mixStr(published,s);
     }
+    const projectNumber=globalThis.Waffle?.projectNumber||null;
     // A number's text, hashed from its digits where they are few: an import stamps its board several times, and
     // the texts of a large board's coordinates are far larger than the board.
     function digits(x){
       const n=numberDigits(x);
-      if(n){mix(H,DIGITS,DIGITS.length-n);if(published)mix(published,DIGITS,DIGITS.length-n);}
+      if(n){const at=DIGITS.length-n;mixBuf(H,DIGITS,at);if(published)mixBuf(published,DIGITS,at);}
       return n>0;
     }
     function value(v){
-      if(Array.isArray(v)){text("[");for(const x of v)value(x);text("]");}
-      else if(v!==null&&typeof v==="object"){
-        text("{");for(const k of Object.keys(v).sort())if(k!=="sourceDrillTool"){value(k);value(v[k]);}text("}");
-      }else if(typeof v==="number"){
-        if(!sink&&digits(globalThis.Waffle?.projectNumber?Waffle.projectNumber(v):v))return;
+      if(typeof v==="number"){
+        const q=projectNumber?projectNumber(v):v;
+        if(!sink&&digits(q))return;
         let token=numberText.get(v);
-        if(token===undefined){token=String(globalThis.Waffle?.projectNumber?Waffle.projectNumber(v):v)+",";numberText.set(v,token);}
+        if(token===undefined){token=String(q)+",";numberText.set(v,token);}
         text(token);
+      }else if(typeof v==="string"){text("s"+v.length+":");text(v);}
+      else if(Array.isArray(v)){
+        if(!sink)mixChar(91);else sink.push("[");
+        for(let k=0;k<v.length;k++)value(v[k]);
+        if(!sink)mixChar(93);else sink.push("]");
+      }else if(v!==null&&typeof v==="object"){
+        if(!sink)mixChar(123);else sink.push("{");
+        const keys=Object.keys(v);if(keys.length>1)keys.sort();
+        for(let k=0;k<keys.length;k++){const key=keys[k];if(key!=="sourceDrillTool"){value(key);value(v[key]);}}
+        if(!sink)mixChar(125);else sink.push("}");
       }
-      else if(typeof v==="string"){text("s"+v.length+":");text(v);}
       else text(String(v)+",");
     }
     const simpleScope=s=>["all","net","layer"].includes(globalThis.WaffleDesignQueryRecord?.toSelector(s)?.kind);
     const used=new Map();
-    const G=globalThis,p=doc.rules&&!ruleBook?null:project??projectOf(doc),b=p?.rules,rules=ruleBook??doc.rules??(b&&{...b,list:b.list.filter(r=>!/^erc[A-Z]/.test(r.type)&&(!r.boards||r.boards.includes(doc.id)))})??null;
+    const G=globalThis,{p,rules}=boardRules(doc,project,ruleBook);
     value(doc.outline);value(rules);signScopeLayers(value,rules);if(rules?.list?.some(r=>[r.scope,r.scope2].some(s=>s&&!simpleScope(s))))value(signalScope(doc,p));
     const variable=((doc.items||[]).some(i=>i.kind==="polygon"&&(i.connectStyle==="auto"||i.viaConnectStyle==="auto"))||
       rules?.list?.some(r=>r.type==="polygonConnect"&&r.enabled!==false&&(r.style&&r.style!=="polygon"||Object.values(r.kinds||{}).some(k=>k.style&&k.style!=="polygon"))));
@@ -264,9 +290,7 @@ globalThis.WafflePCBPours=(()=>{
       doc.items.some(i=>i.kind==="polygon"))text("measured copper scopes");
     if(doc.pcbDrawing?.sourceFill===true){
       const sp=sourceScopeProvider;
-      const custom=sp?.needsScopeTrace?sp.needsScopeTrace(rules):rules?.list?.some(r=>r.enabled!==false&&
-        (r.type==="clearance"||r.type==="polygonConnect")&&[r.scope,r.scope2].some(s=>s?.languageVersion===1&&!G.WaffleDesignQueryRecord?.toSelector(s)));
-      if(custom){
+      if(hasCustomSourceScope(rules)){
         if(verify&&!sp?.canVerify?.())return null;
         // Only the source's authored inputs can establish the first contour basis.
         // The input-only pass excludes all stored regions, including the artwork being verified.
@@ -363,13 +387,19 @@ globalThis.WafflePCBPours=(()=>{
   // signed again after it, once for a work within another. A board just read from KiCad holds and has no signature
   // yet: its stamp is all zeros (import-kicad.js).
   let resigning=false;
-  function keepSigned(boards,library,work,project){
+  function keepSigned(boards,library,work,project,options){
     if(resigning)return work();
     const defs=()=>new Map(library.map(d=>[d.id,d])),now=defs(),held=boards.filter(d=>d.kind==="pcb"&&(/^0+$/.test(d.sourcePourSignature)||matchesSignature(d,now,project)));
     resigning=true;
     let result;
     try{result=work();}finally{resigning=false;}
-    if(held.length){const after=defs();for(const d of held)storeSignature(d,after,project);}
+    if(held.length){
+      const after=defs(),deferred=options?.deferred;
+      for(const d of held){
+        if(deferred&&/^0+$/.test(d.sourcePourSignature)&&!d.sourceRules?.length&&d.pcbDrawing?.sourceFill===true)deferred.add(d);
+        else storeSignature(d,after,project);
+      }
+    }
     return result;
   }
   // ---- runs

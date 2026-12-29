@@ -2394,6 +2394,8 @@ globalThis.WaffleHeadless = (() => {
     return out;
   };
   OPS.pdn_analyze = a => need("WafflePDN", "packages/pdn/pdn.js").headless(a, {project, board, defsOf, page}); // PDN Analyzer (DC drop)
+  OPS.extract_parasitics = a => need("WafflePEEC", "packages/peec/peec.js").headless(a, {project, board, defsOf}); // PEEC Layout Parasitics (R, L, M, SPICE .subckt)
+  OPS.emc_screen = a => need("WaffleEMC", "packages/emc/emc.js").headless(a, {project, board, defsOf}); // EMC Geometric Screening (8 quantitative rules)
   OPS.thermal_map = a => need("WaffleThermal", "packages/thermal/thermal.js").headless(a, {project, board, defsOf}); // Temperature Rise Map (estimate)
   OPS.current_capacity_check = a => need("WaffleIPC2152", "packages/thermal/ipc2152.js").headless(a, {project, board, defsOf}); // IPC-2152 current capacity
   OPS.stress_check = a => need("WaffleStress", "packages/stress/stress.js").headless(a, {project, page}); // component stress
