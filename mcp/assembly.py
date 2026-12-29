@@ -22,7 +22,7 @@ import zlib
 from board_runner import APP, HERE, MODULES, ToolLimit
 import commands
 from folder_design import FolderProject, being_saved, saved_model
-from folder_files import FolderError, FolderFiles, is_folder_selection
+from folder_files import FolderError, FolderFiles, is_folder_selection, nothing_committed
 from foreign_design import resolve_workspace_path
 
 MODULES["assembly-mcp"] = (HERE / "assembly.js", ("headless", "assembly", "assembly-jobs", "folder-project-mcp", "revision-store"), False)
@@ -545,9 +545,9 @@ def release_assembly(au, a):
             files = [au.save_tree(folder, name, data) for name, data in contents]
             out = dict(made, written=True, files=files, output_dir=str(folder), ms=round((time.perf_counter() - started) * 1000))
             saved = au.finish("release_assembly", {"mode": "write"}, result)
-        except Exception:
-            # The files go only while the product is what it was before: a record that was saved keeps its files.
-            if product.same(product.last["read_set"]):
+        except Exception as error:
+            # The files stay only when the record may have been saved: not when the save says that it was refused, nor while the product is what it was before.
+            if nothing_committed(error) or product.same(product.last["read_set"]):
                 shutil.rmtree(created_dir, ignore_errors=True)
             raise
         return dict(saved, **out, recorded=True, release=result["release"])

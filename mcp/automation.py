@@ -25,6 +25,7 @@ import zipfile
 import zlib
 from output_lock import save_lock
 import confined_files
+from folder_files import nothing_committed
 
 def _encode_png(width, height, rgba_bytes):
     """Encode raw 8-bit RGBA bytes into a standard PNG byte string using stdlib zlib."""
@@ -2046,7 +2047,7 @@ class Automation:
                 except (ValueError, OSError) as error:
                     # A durable descriptor can survive a host failure. Retain its staged prior
                     # bytes when the host cannot tell us whether publication completed.
-                    if pending is None or getattr(error, "code", None) in ("stale_source", "incomplete_project", "invalid_arguments"):
+                    if pending is None or nothing_committed(error):
                         if pending:
                             folder.remove_if_same(pending.name, staged)
                     raise

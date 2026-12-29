@@ -822,10 +822,22 @@ class Assembly(Client, unittest.TestCase):
                 automation.call("release_assembly", {"build": 1})
             self.assertFalse((self.root / "Product/Instrument-outputs").exists())
         self.assertEqual(authored_files(self.root / "Product"), before, "the product has no record of it")
-        # Once the record is saved the release stands, also when the product cannot be read again after it.
+        # Another program writes the product between the files of the release and its record. That save is refused, so the files go.
         automation.js, files = ask, server.folder.files
         commit, read, refresh = files.commit, server.saved_bytes, server.folder.refresh
+        product = self.root / "Product/Instrument.waffle"
 
+        def overtaken(*args):
+            product.write_text(product.read_text(encoding="utf-8").replace('"name":"Instrument"', '"name":"Instrument 2"', 1), encoding="utf-8")
+            return commit(*args)
+        kept = product.read_bytes()
+        with mock.patch.object(type(files), "commit", lambda _, *args: overtaken(*args)), self.assertRaises(ValueError) as refusal:
+            automation.call("release_assembly", {"build": 1})
+        self.assertEqual(refusal.exception.code, "stale_source")
+        self.assertNotEqual(product.read_bytes(), kept)
+        self.assertEqual(list((self.root / "Product").glob("Instrument-outputs/releases/*/*")), [], "no folder without a record")
+        product.write_bytes(kept)
+        # Once the record is saved the release stands, also when the product cannot be read again after it.
         def unread(*_, **__):
             raise ValueError("The product cannot be read.")
 
