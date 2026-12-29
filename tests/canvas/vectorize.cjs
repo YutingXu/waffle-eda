@@ -98,6 +98,138 @@ const near=(a,b,rel,msg)=>assert.ok(Math.abs(a-b)<=rel*Math.abs(b),msg+": "+a+" 
   assert.equal(bad,0,"bridged ring does not self-intersect");
 }
 
+// ---- Oracle parity & scaling for nest() and bridge() -------------------------
+{
+  const G=globalThis.WaffleGeometry;
+  const flatRect=(x0,y0,x1,y1,ccw)=>{
+    const pts=ccw?[[x0,y0],[x0,y1],[x1,y1],[x1,y0]]:[[x0,y0],[x1,y0],[x1,y1],[x0,y1]];
+    return Float64Array.from(pts.flat());
+  };
+  const flatPoly=(cx,cy,r,n,ccw)=>{
+    const out=new Float64Array(2*n);
+    for(let i=0;i<n;i++){
+      const a=(ccw?-1:1)*2*Math.PI*i/n;
+      out[2*i]=cx+r*Math.cos(a);out[2*i+1]=cy+r*Math.sin(a);
+    }
+    return out;
+  };
+  const naiveNest=raw=>{
+    const outers=[],holes=[];
+    const box=p=>{let a=Infinity,b=Infinity,c=-Infinity,d=-Infinity;for(let i=0;i<p.length;i+=2){if(p[i]<a)a=p[i];if(p[i]>c)c=p[i];if(p[i+1]<b)b=p[i+1];if(p[i+1]>d)d=p[i+1];}return [a,b,c,d];};
+    const pts=p=>Array.from({length:p.length>>1},(_,i)=>[p[2*i],p[2*i+1]]);
+    for(const c of raw){const item={ring:c.ring,area:c.area,box:box(c.ring),holes:[]};(c.area>0?outers:holes).push(item);}
+    outers.sort((a,b)=>a.area-b.area);
+    for(const h of holes){
+      const hb=h.box,x=h.ring[0],y=h.ring[1];
+      for(const o of outers){
+        const b=o.box;
+        if(b[0]>hb[0]||b[1]>hb[1]||b[2]<hb[2]||b[3]<hb[3]||o.area<-h.area)continue;
+        if(G.inFlatRing(x,y,o.ring)){o.holes.push(h);break;}
+      }
+    }
+    outers.sort((a,b)=>a.box[1]-b.box[1]||a.box[0]-b.box[0]);
+    return outers.map(o=>({outer:pts(o.ring),holes:o.holes.map(h=>pts(h.ring)),area:o.area+o.holes.reduce((s,h)=>s+h.area,0)}));
+  };
+  // Edge cases: empty, 1 outer, 0 holes, nested concentric, equal-area ties, large outer with many holes.
+  assert.deepEqual(V.nest([]),[]);
+  const raw=[];
+  // Large 160-vertex outer with 40 holes inside (triggers lazy flatBands + BVH).
+  const big=flatPoly(500,500,400,160,false);
+  raw.push({ring:big,area:Math.abs(V.area(Array.from({length:160},(_,i)=>[big[2*i],big[2*i+1]])))});
+  for(let i=0;i<40;i++){
+    const hx=300+(i%8)*50,hy=300+Math.floor(i/8)*50;
+    raw.push({ring:flatRect(hx,hy,hx+20,hy+20,true),area:-400});
+  }
+  // 40 disjoint small outers with holes, plus nested island-in-hole-in-outer and equal-area duplicates.
+  for(let i=0;i<40;i++){
+    const x=1000+(i%8)*30,y=100+Math.floor(i/8)*30;
+    raw.push({ring:flatRect(x,y,x+20,y+20,false),area:400});
+    raw.push({ring:flatRect(x+4,y+4,x+16,y+16,true),area:-144});
+    if(i%5===0)raw.push({ring:flatRect(x+7,y+7,x+13,y+13,false),area:36});
+  }
+  // Two identical-area overlapping outers to test tie-breaking parity.
+  raw.push({ring:flatRect(0,0,50,50,false),area:2500});
+  raw.push({ring:flatRect(0,0,50,50,false),area:2500});
+  raw.push({ring:flatRect(10,10,20,20,true),area:-100});
+  assert.deepEqual(V.nest(raw.map(c=>({ring:c.ring,area:c.area}))),naiveNest(raw),"nest() matches naive oracle");
+
+  // bridge() edge cases & 16x16=256-hole grid (stacked, collinear, rotated/mirrored, zero self-crossings).
+  const sq=(x0,y0,x1,y1)=>[[x0,y0],[x1,y0],[x1,y1],[x0,y1]];
+  assert.deepEqual(V.bridge({outer:sq(0,0,10,10),holes:[]}),sq(0,0,10,10));
+  const holes=[];
+  const GSIZE=16;
+  for(let r=0;r<GSIZE;r++)for(let c=0;c<GSIZE;c++){
+    const x=10+c*10,y=10+r*10;
+    holes.push(sq(x,y,x+6,y+6).reverse());
+  }
+  const outer=sq(0,0,10+GSIZE*10+10,10+GSIZE*10+10);
+  const expectedArea=V.area(outer)-holes.length*36;
+  const bridged=V.bridge({outer,holes});
+  assert.equal(bridged.length,outer.length+holes.length*6,"bridged vertex count");
+  near(V.area(bridged),expectedArea,1e-9,"256-hole bridged area");
+  assert.equal(G.selfCrossing(bridged),0,"256-hole bridged ring has zero self-crossings");
+  for(let r=0;r<GSIZE;r+=3)for(let c=0;c<GSIZE;c+=3){
+    assert.equal(V.contains(bridged,13+c*10,13+r*10),false,"hole interior excluded");
+    assert.equal(V.contains(bridged,8+c*10,8+r*10),true,"outer interior included");
+  }
+  // Rotated 37 deg and mirrored version of a multi-hole polygon.
+  const ang=37*Math.PI/180,ca=Math.cos(ang),sa=Math.sin(ang);
+  const xform=(pts,mx)=>pts.map(([x,y])=>[mx*(x*ca-y*sa),x*sa+y*ca]);
+  for(const mx of [1,-1]){
+    const ro=xform(sq(0,0,100,80),mx),rh=[sq(10,10,30,30),sq(45,10,65,30),sq(10,45,30,65),sq(45,45,65,65)].map(h=>xform(h,mx));
+    const br=V.bridge({outer:ro,holes:rh});
+    near(V.area(br),100*80-4*400,1e-9,"transformed bridge area mx="+mx);
+    assert.equal(G.selfCrossing(br),0,"transformed bridge zero self-crossings mx="+mx);
+  }
+  // Adversarial bridge() layouts: clustered BGA inside a huge outer, and tall staggered vertical slots.
+  {
+    const bgaHoles=[];
+    for(let r=0;r<15;r++)for(let c=0;c<15;c++)bgaHoles.push(sq(100+c*2,100+r*2,101+c*2,101+r*2).reverse());
+    const bgaOut=V.bridge({outer:sq(0,0,10000,10000),holes:bgaHoles});
+    assert.equal(bgaOut.length,4+bgaHoles.length*6,"clustered BGA bridged vertex count");
+    near(V.area(bgaOut),1e8-bgaHoles.length,1e-9,"clustered BGA bridged area");
+    assert.equal(G.selfCrossing(bgaOut),0,"clustered BGA zero self-crossings");
+  }
+  {
+    const slotHoles=[];
+    let slotArea=0;
+    for(let i=0;i<120;i++){
+      const y0=100+(i%7),y1=900-(i%5);
+      slotHoles.push(sq(10+i*4,y0,12+i*4,y1).reverse());
+      slotArea+=2*(y1-y0);
+    }
+    const slotOut=V.bridge({outer:sq(0,0,20+120*4,1000),holes:slotHoles});
+    assert.equal(slotOut.length,4+slotHoles.length*6,"tall vertical slots bridged vertex count");
+    near(V.area(slotOut),(20+120*4)*1000-slotArea,1e-9,"tall vertical slots bridged area");
+    assert.equal(G.selfCrossing(slotOut),0,"tall vertical slots zero self-crossings");
+  }
+  // Adversarial nest() layouts: shuffled 1D vertical column + subnormal tiny-Y span (flatBands Infinity/NaN guard).
+  {
+    const col=[];
+    let seed=0x9e3779b9;
+    const idxs=Array.from({length:200},(_,i)=>i);
+    for(let i=idxs.length-1;i>0;i--){seed=(Math.imul(seed,1664525)+1013904223)>>>0;const j=seed%(i+1);[idxs[i],idxs[j]]=[idxs[j],idxs[i]];}
+    for(const i of idxs){
+      const y=i*20;
+      col.push({ring:flatRect(0,y,16,y+16,false),area:256});
+      col.push({ring:flatRect(4,y+4,12,y+12,true),area:-64});
+    }
+    const gotCol=V.nest(col.map(c=>({ring:c.ring,area:c.area})));
+    assert.equal(gotCol.length,200,"1D vertical column outer count");
+    assert.ok(gotCol.every(o=>o.holes.length===1),"1D vertical column every outer gets its hole");
+    assert.deepEqual(gotCol,naiveNest(col),"1D vertical column nest() matches naive oracle");
+  }
+  {
+    const n=100,tinyOuter=new Float64Array(2*n);
+    for(let i=0;i<n;i++){const a=2*Math.PI*i/n;tinyOuter[2*i]=100+50*Math.cos(a);tinyOuter[2*i+1]=1e-310*(1+Math.sin(a));}
+    const tinyRaw=[{ring:tinyOuter,area:1e-290}];
+    for(let k=0;k<5;k++)tinyRaw.push({ring:flatRect(95+k,0.5e-310,96+k,1.5e-310,true),area:-1e-310});
+    const tinyGot=V.nest(tinyRaw.map(c=>({ring:c.ring,area:c.area})));
+    assert.equal(tinyGot.length,1,"subnormal tiny-Y outer count");
+    assert.equal(tinyGot[0].holes.length,5,"subnormal tiny-Y flatBands keeps all holes");
+  }
+}
+
 // ---- Smoothing and speckle removal ------------------------------------------
 {
   const noisy=image(120,120,(x,y)=>(x>20&&x<100&&y>20&&y<100)||((x|0)%17===3&&(y|0)%19===5));

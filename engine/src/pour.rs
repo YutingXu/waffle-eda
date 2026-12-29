@@ -1200,64 +1200,115 @@ struct Poly { ring: Vec<f64>, tags: Vec<i32>, area: f64, bx: [f64; 4], holes: Ve
 
 fn contains(a: &[f64; 4], b: &[f64; 4]) -> bool { a[0] <= b[0] && a[1] <= b[1] && a[2] >= b[2] && a[3] >= b[3] }
 
-/// Boxes in a uniform grid of about `n` cells (at most `cap` a side), each cell the boxes that meet
-/// it, ascending. `query` gives, in ascending order, every box that can meet the query box (inclusive
-/// edges), so each loop of `islands` and `finish` tests the same boxes in the same order as one over
-/// all of them, less the ones that cannot pass its box test; `any` asks a yes-or-no question of the
-/// boxes a query box meets (an island's holes: `hole_grid`). A box that is not finite is a candidate
-/// of every query.
-struct BoxGrid { x0: f64, y0: f64, cw: f64, ch: f64, nx: usize, ny: usize, start: Vec<u32>, items: Vec<u32>, loose: Vec<u32> }
+/// Flat 2D bounding-volume hierarchy (median-split AABB tree) over boxes: O(N log N) build,
+/// strictly O(N) memory regardless of box sizes or clustering, and O(log N + k) overlap or
+/// containment queries. A non-finite box is kept in `loose` and visited by every query.
+struct BoxNode { bx: [f64; 4], start: u32, end: u32, left: u32, right: u32 }
+struct BoxTree { nodes: Vec<BoxNode>, items: Vec<u32>, loose: Vec<u32>, total: u32 }
 
-impl BoxGrid {
-    fn new(boxes: &[[f64; 4]], n: usize, cap: usize) -> Self {
-        let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
-        let finite = |b: &[f64; 4]| b.iter().all(|v| v.is_finite()) && b[0] <= b[2] && b[1] <= b[3];
-        for b in boxes.iter().filter(|b| finite(b)) { x0 = x0.min(b[0]); y0 = y0.min(b[1]); x1 = x1.max(b[2]); y1 = y1.max(b[3]); }
-        let side = ((n.max(1) as f64).sqrt().ceil() as usize).clamp(1, cap);
-        let (nx, ny) = if x0.is_finite() { (side, side) } else { (1, 1) };
-        let cw = if x0.is_finite() && x1 > x0 { (x1 - x0) / nx as f64 } else { 1.0 };
-        let ch = if y0.is_finite() && y1 > y0 { (y1 - y0) / ny as f64 } else { 1.0 };
-        let mut g = BoxGrid { x0: if x0.is_finite() { x0 } else { 0.0 }, y0: if y0.is_finite() { y0 } else { 0.0 }, cw, ch, nx, ny, start: vec![0; nx * ny + 1], items: Vec::new(), loose: Vec::new() };
+impl BoxTree {
+    const LEAF: usize = 8;
+
+    fn finite(b: &[f64; 4]) -> bool { b.iter().all(|v| v.is_finite()) && b[0] <= b[2] && b[1] <= b[3] }
+
+    #[inline]
+    fn overlaps(a: &[f64; 4], b: &[f64; 4]) -> bool { a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1] }
+
+    fn new(boxes: &[[f64; 4]]) -> Self {
+        let mut items = Vec::with_capacity(boxes.len());
+        let mut loose = Vec::new();
         for (k, b) in boxes.iter().enumerate() {
-            if !finite(b) { g.loose.push(k as u32); continue; }
-            let (c0, r0, c1, r1) = g.span(b);
-            for r in r0..=r1 { for c in c0..=c1 { g.start[r * nx + c + 1] += 1; } }
+            if Self::finite(b) { items.push(k as u32); } else { loose.push(k as u32); }
         }
-        for i in 0..nx * ny { g.start[i + 1] += g.start[i]; }
-        let mut at = g.start.clone();
-        g.items = vec![0; g.start[nx * ny] as usize];
-        for (k, b) in boxes.iter().enumerate() {
-            if !finite(b) { continue; }
-            let (c0, r0, c1, r1) = g.span(b);
-            for r in r0..=r1 { for c in c0..=c1 { let cell = r * nx + c; g.items[at[cell] as usize] = k as u32; at[cell] += 1; } }
+        let mut nodes = Vec::with_capacity(if items.is_empty() { 0 } else { 4 * (items.len() / Self::LEAF + 1) });
+        if !items.is_empty() {
+            let n = items.len();
+            Self::build(&mut nodes, &mut items, boxes, 0, n);
         }
-        g
+        Self { nodes, items, loose, total: boxes.len() as u32 }
     }
-    fn col(&self, x: f64) -> usize { (((x - self.x0) / self.cw).floor().max(0.0) as usize).min(self.nx - 1) }
-    fn row(&self, y: f64) -> usize { (((y - self.y0) / self.ch).floor().max(0.0) as usize).min(self.ny - 1) }
-    fn span(&self, b: &[f64; 4]) -> (usize, usize, usize, usize) { (self.col(b[0]), self.row(b[1]), self.col(b[2]), self.row(b[3])) }
-    fn cell(&self, r: usize, c: usize) -> &[u32] { let i = r * self.nx + c; &self.items[self.start[i] as usize..self.start[i + 1] as usize] }
-    /// Every box that can meet `q`, ascending, into `out` (`seen`: one slot a box, any values).
-    fn query(&self, q: &[f64; 4], out: &mut Vec<u32>, seen: &mut [u32], stamp: u32) {
+
+    fn build(nodes: &mut Vec<BoxNode>, items: &mut [u32], boxes: &[[f64; 4]], start: usize, end: usize) -> u32 {
+        let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+        let (mut cx0, mut cy0, mut cx1, mut cy1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+        for &k in &items[start..end] {
+            let b = boxes[k as usize];
+            x0 = x0.min(b[0]); y0 = y0.min(b[1]); x1 = x1.max(b[2]); y1 = y1.max(b[3]);
+            let (cx, cy) = (b[0] + b[2], b[1] + b[3]);
+            cx0 = cx0.min(cx); cy0 = cy0.min(cy); cx1 = cx1.max(cx); cy1 = cy1.max(cy);
+        }
+        let id = nodes.len() as u32;
+        nodes.push(BoxNode { bx: [x0, y0, x1, y1], start: start as u32, end: end as u32, left: 0, right: 0 });
+        if end - start > Self::LEAF {
+            let axis = if cx1 - cx0 >= cy1 - cy0 { 0 } else { 1 };
+            let mid = (start + end) / 2;
+            items[start..end].select_nth_unstable_by(mid - start, |&a, &b| {
+                let (ba, bb) = (boxes[a as usize], boxes[b as usize]);
+                (ba[axis] + ba[axis + 2]).total_cmp(&(bb[axis] + bb[axis + 2]))
+            });
+            let left = Self::build(nodes, items, boxes, start, mid);
+            let right = Self::build(nodes, items, boxes, mid, end);
+            nodes[id as usize].left = left;
+            nodes[id as usize].right = right;
+        }
+        id
+    }
+
+    /// Every box whose leaf's bounding box satisfies `pred(&node.bx, q)`, ascending, into `out`.
+    fn query_with(&self, q: &[f64; 4], out: &mut Vec<u32>, pred: fn(&[f64; 4], &[f64; 4]) -> bool) {
         out.clear();
-        if !(q.iter().all(|v| v.is_finite()) && q[0] <= q[2] && q[1] <= q[3]) {
-            // A query box that is not finite: every box (the loop's own test decides).
-            out.extend(0..seen.len() as u32);
+        if !Self::finite(q) {
+            out.extend(0..self.total);
             return;
         }
         out.extend_from_slice(&self.loose);
-        let (c0, r0, c1, r1) = self.span(q);
-        for r in r0..=r1 { for c in c0..=c1 { for &k in self.cell(r, c) {
-            if seen[k as usize] != stamp { seen[k as usize] = stamp; out.push(k); }
-        } } }
+        if self.nodes.is_empty() { return; }
+        let mut stack = [0u32; 64];
+        let mut top = 1usize;
+        while top > 0 {
+            top -= 1;
+            let n = &self.nodes[stack[top] as usize];
+            if !pred(&n.bx, q) { continue; }
+            if n.left == 0 {
+                out.extend_from_slice(&self.items[n.start as usize..n.end as usize]);
+            } else {
+                stack[top] = n.right;
+                stack[top + 1] = n.left;
+                top += 2;
+            }
+        }
         out.sort_unstable();
     }
-    /// Whether `f` holds for a box listed in a cell that `q` meets, or one not finite (a box may be
-    /// asked twice: the answer is the loop's over every box).
+
+    /// Every box that can meet `q`, ascending, into `out`.
+    fn query(&self, q: &[f64; 4], out: &mut Vec<u32>) { self.query_with(q, out, Self::overlaps); }
+
+    /// Every box that can contain `q`, ascending, into `out`.
+    fn query_containing(&self, q: &[f64; 4], out: &mut Vec<u32>) { self.query_with(q, out, contains); }
+
+    /// Whether `f` holds for a box whose leaf overlaps `q`, or one not finite.
     fn any(&self, q: &[f64; 4], mut f: impl FnMut(usize) -> bool) -> bool {
+        if !Self::finite(q) {
+            return (0..self.total as usize).any(f);
+        }
         if self.loose.iter().any(|&k| f(k as usize)) { return true; }
-        let (c0, r0, c1, r1) = self.span(q);
-        for r in r0..=r1 { for c in c0..=c1 { for &k in self.cell(r, c) { if f(k as usize) { return true; } } } }
+        if self.nodes.is_empty() { return false; }
+        let mut stack = [0u32; 64];
+        let mut top = 1usize;
+        while top > 0 {
+            top -= 1;
+            let n = &self.nodes[stack[top] as usize];
+            if !Self::overlaps(&n.bx, q) { continue; }
+            if n.left == 0 {
+                for &k in &self.items[n.start as usize..n.end as usize] {
+                    if f(k as usize) { return true; }
+                }
+            } else {
+                stack[top] = n.right;
+                stack[top + 1] = n.left;
+                top += 2;
+            }
+        }
         false
     }
 }
@@ -1270,12 +1321,11 @@ fn islands(rings: Vec<Traced>) -> Vec<Poly> {
         let p = Poly { area: a.abs(), bx, index: RingIndex::new(&t.ring), ring: t.ring, tags: t.tags, holes: Vec::new(), links: Vec::new(), closed: false };
         if a > 0.0 { outers.push(p) } else { holes.push(p) }
     }
-    // An outer that contains a hole's box contains the box's lower left corner: its cell's outers.
-    let grid = BoxGrid::new(&outers.iter().map(|o| o.bx).collect::<Vec<_>>(), outers.len(), 512);
-    let (mut near, mut seen) = (Vec::new(), vec![0u32; outers.len()]);
-    for (stamp, h) in holes.into_iter().enumerate() {
+    let tree = BoxTree::new(&outers.iter().map(|o| o.bx).collect::<Vec<_>>());
+    let mut near = Vec::new();
+    for h in holes {
         let mut best: Option<usize> = None;
-        grid.query(&[h.bx[0], h.bx[1], h.bx[0], h.bx[1]], &mut near, &mut seen, stamp as u32 + 1);
+        tree.query_containing(&h.bx, &mut near);
         for &oi in &near {
             let (oi, o) = (oi as usize, &outers[oi as usize]);
             if o.area <= h.area || !contains(&o.bx, &h.bx) || best.is_some_and(|b| o.area >= outers[b].area) { continue; }
@@ -1299,32 +1349,32 @@ fn segments_touch(ax: f64, ay: f64, bx: f64, by: f64, cx: f64, cy: f64, dx: f64,
 /// The holes of an island with many (16 or more; fewer are all tested), by box. The island tests
 /// below ask it only for the holes whose box can meet a point or an anchor's box, so a test costs
 /// what is near the anchor, not every hole of the island.
-fn hole_grid(isl: &Poly) -> Option<BoxGrid> {
+fn hole_tree(isl: &Poly) -> Option<BoxTree> {
     let (n, b) = (isl.holes.len(), isl.bx);
     if n < 16 || !b.iter().all(|v| v.is_finite()) || !(b[2] > b[0] && b[3] > b[1]) { return None; }
-    Some(BoxGrid::new(&isl.holes.iter().map(|h| h.bx).collect::<Vec<_>>(), n, 256))
+    Some(BoxTree::new(&isl.holes.iter().map(|h| h.bx).collect::<Vec<_>>()))
 }
 
-fn in_island(x: f64, y: f64, isl: &Poly, grid: Option<&BoxGrid>) -> bool {
+fn in_island(x: f64, y: f64, isl: &Poly, tree: Option<&BoxTree>) -> bool {
     let o = isl.index.side(x, y, &isl.ring);
     if o < 0 { return false; }
     if o == 0 { return true; }
     let inside_hole = |h: &Poly| x >= h.bx[0] && x <= h.bx[2] && y >= h.bx[1] && y <= h.bx[3] && h.index.side(x, y, &h.ring) > 0;
-    if let Some(g) = grid { return !g.any(&[x, y, x, y], |k| inside_hole(&isl.holes[k])); }
+    if let Some(g) = tree { return !g.any(&[x, y, x, y], |k| inside_hole(&isl.holes[k])); }
     for h in &isl.holes {
         if inside_hole(h) { return false; }
     }
     true
 }
 
-fn touches(r: &[f64], b: &[f64; 4], isl: &Poly, grid: Option<&BoxGrid>) -> bool {
+fn touches(r: &[f64], b: &[f64; 4], isl: &Poly, tree: Option<&BoxTree>) -> bool {
     let ib = &isl.bx;
     if b[0] > ib[2] || b[2] < ib[0] || b[1] > ib[3] || b[3] < ib[1] { return false; }
     let n = r.len() >> 1;
     if n == 0 { return false; }
     // An anchor ring is connected. If it enters copper after its first
     // vertex, it must cross one of the boundaries tested below.
-    if in_island(r[0], r[1], isl, grid) { return true; }
+    if in_island(r[0], r[1], isl, tree) { return true; }
     // isl.ring[0], isl.ring[1] exist: islands have at least three vertices.
     if point_in_ring(isl.ring[0], isl.ring[1], r) >= 0 { return true; }
     let meets = |contour: &Poly| {
@@ -1341,8 +1391,8 @@ fn touches(r: &[f64], b: &[f64; 4], isl: &Poly, grid: Option<&BoxGrid>) -> bool 
         })
     };
     if meets(isl) { return true; }
-    // A hole whose box meets the anchor's lies in a cell the anchor's box (within the island's) meets.
-    if let Some(g) = grid { return g.any(&[js_max(b[0], ib[0]), js_max(b[1], ib[1]), js_min(b[2], ib[2]), js_min(b[3], ib[3])], |k| meets(&isl.holes[k])); }
+    // A hole whose box meets the anchor's lies in a subtree whose union box meets it.
+    if let Some(g) = tree { return g.any(&[js_max(b[0], ib[0]), js_max(b[1], ib[1]), js_min(b[2], ib[2]), js_min(b[3], ib[3])], |k| meets(&isl.holes[k])); }
     isl.holes.iter().any(meets)
 }
 
@@ -1558,7 +1608,7 @@ fn shape_islands(found: Vec<Poly>, m: &Morph, blocked: bool) -> Result<Vec<Poly>
         for r in &m.keep { fin.push(Shape { cls: 2, sign: 1.0, ring: r, tags: None }); }
         return overlay(&fin, 3, &shaped_inside(false), blocked);
     }
-    let islands = BoxGrid::new(&firsts, firsts.len(), 512);
+    let islands = BoxTree::new(&firsts);
     let bare = |h: &Poly| h.closed && (firsts.len() < 2 || !islands.any(&h.bx, |k| {
         let (x, y, b) = (firsts[k][0], firsts[k][1], &h.bx);
         x > b[0] && x < b[2] && y > b[1] && y < b[3] && point_in_ring(x, y, &h.ring) > 0
@@ -1682,11 +1732,11 @@ fn finish(task: &Task, c: &[[i32; 6]], mut stats: Stats, blocked: bool) -> Resul
     if let Some(m) = &task.morph { found = shape_islands(found, m, blocked)?; }
     let anchors: Vec<(Vec<f64>, [f64; 4])> = task.anchors.iter().map(|a| { let r: Vec<f64> = a.iter().map(|&v| v as f64).collect(); let b = box_of(&r); (r, b) }).collect();
     // The anchors whose boxes can meet an island's, in their order: touches() rejects the others by box.
-    let grid = BoxGrid::new(&anchors.iter().map(|a| a.1).collect::<Vec<_>>(), anchors.len(), 512);
-    let (mut near, mut seen) = (Vec::new(), vec![0u32; anchors.len()]);
-    for (stamp, isl) in found.iter_mut().enumerate() {
-        grid.query(&isl.bx, &mut near, &mut seen, stamp as u32 + 1);
-        let holes = if near.len() > 1 { hole_grid(isl) } else { None };
+    let tree = BoxTree::new(&anchors.iter().map(|a| a.1).collect::<Vec<_>>());
+    let mut near = Vec::new();
+    for isl in &mut found {
+        tree.query(&isl.bx, &mut near);
+        let holes = if near.len() > 1 { hole_tree(isl) } else { None };
         for &k in &near {
             let (r, b) = &anchors[k as usize];
             if touches(r, b, isl, holes.as_ref()) { isl.links.push(k); }
@@ -2136,5 +2186,76 @@ mod tests {
 
     fn solve_shell(ring: &[i32], inside: u32) -> Task<'_> {
         Task { shapes: vec![Shape { cls: 0, sign: 1.0, ring, tags: None }], k: if inside == 0 { 6 } else { 3 }, has_board: false, anchors: vec![], remove_dead: false, min_area: 0.0, min_size: 0.0, morph: None, inside }
+    }
+
+    #[test]
+    fn box_tree_matches_naive_on_clustered_nested_and_edge_cases() {
+        // Empty and single-box cases.
+        let empty = BoxTree::new(&[]);
+        let mut out = Vec::new();
+        empty.query(&[0.0, 0.0, 1.0, 1.0], &mut out);
+        assert!(out.is_empty());
+        assert!(!empty.any(&[0.0, 0.0, 1.0, 1.0], |_| true));
+
+        // Giant board box + nested concentric boxes + dense BGA cluster + non-finite boxes.
+        let mut boxes = vec![
+            [0.0, 0.0, 10_000_000.0, 10_000_000.0],
+            [f64::NAN, 0.0, 1.0, 1.0],
+            [0.0, 0.0, f64::INFINITY, 1.0],
+        ];
+        for i in 1..=64 {
+            let s = i as f64 * 1000.0;
+            boxes.push([s, s, 10_000_000.0 - s, 10_000_000.0 - s]);
+        }
+        let mut seed = 42u32;
+        let mut rnd = || { seed = seed.wrapping_mul(1664525).wrapping_add(1013904223); seed >> 8 };
+        for _ in 0..400 {
+            let x = 50_000.0 + (rnd() % 500) as f64;
+            let y = 50_000.0 + (rnd() % 500) as f64;
+            let w = (rnd() % 10) as f64;
+            let h = (rnd() % 10) as f64;
+            boxes.push([x, y, x + w, y + h]);
+        }
+        let tree = BoxTree::new(&boxes);
+        // Strictly O(N) storage: items <= N and leaves hold at least LEAF/2 + 1 items.
+        assert!(tree.items.len() <= boxes.len());
+        assert!(tree.nodes.len() <= 4 * boxes.len().div_ceil(BoxTree::LEAF));
+
+        let queries = [
+            [50_100.0, 50_100.0, 50_120.0, 50_120.0],
+            [50_250.0, 50_250.0, 50_250.0, 50_250.0],
+            [-5.0, -5.0, -1.0, -1.0],
+            [0.0, 0.0, 10_000_000.0, 10_000_000.0],
+            [f64::NAN, 0.0, 1.0, 1.0],
+        ];
+        for q in queries {
+            tree.query(&q, &mut out);
+            let q_finite = BoxTree::finite(&q);
+            let want_ov: Vec<u32> = (0..boxes.len() as u32).filter(|&k| {
+                !q_finite || !BoxTree::finite(&boxes[k as usize]) || BoxTree::overlaps(&boxes[k as usize], &q)
+            }).collect();
+            // Every overlapping box must appear in `out` in strictly ascending order.
+            assert!(out.windows(2).all(|w| w[0] < w[1]));
+            let got_ov: Vec<u32> = out.iter().copied().filter(|&k| {
+                !q_finite || !BoxTree::finite(&boxes[k as usize]) || BoxTree::overlaps(&boxes[k as usize], &q)
+            }).collect();
+            assert_eq!(got_ov, want_ov);
+
+            tree.query_containing(&q, &mut out);
+            let want_ct: Vec<u32> = (0..boxes.len() as u32).filter(|&k| {
+                !q_finite || !BoxTree::finite(&boxes[k as usize]) || contains(&boxes[k as usize], &q)
+            }).collect();
+            assert!(out.windows(2).all(|w| w[0] < w[1]));
+            let got_ct: Vec<u32> = out.iter().copied().filter(|&k| {
+                !q_finite || !BoxTree::finite(&boxes[k as usize]) || contains(&boxes[k as usize], &q)
+            }).collect();
+            assert_eq!(got_ct, want_ct);
+
+            for target in [0usize, 1, 200, boxes.len() - 1] {
+                let got_any = tree.any(&q, |k| k == target && (!q_finite || !BoxTree::finite(&boxes[k]) || BoxTree::overlaps(&boxes[k], &q)));
+                let want_any = want_ov.contains(&(target as u32));
+                assert_eq!(got_any, want_any);
+            }
+        }
     }
 }
