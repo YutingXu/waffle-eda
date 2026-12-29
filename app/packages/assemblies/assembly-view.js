@@ -1135,6 +1135,15 @@ globalThis.WaffleAssemblyView = (() => {
       const add = topBar.querySelector("[data-key=bar-add]"), next = beside.map(key => rows().find(r => r.dataset.key === key)).find(Boolean) ?? (add?.matches("button") ? add : add?.querySelector("button"));
       next?.focus();
     };
+    // Delete takes away the chosen connection or loose part, as Remove beside its name does. A board asks more, so it keeps its buttons.
+    root.addEventListener("keydown", e => {
+      if (e.key !== "Delete" && e.key !== "Backspace" || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.repeat) return;
+      const {chosen, model} = tab.state, row = e.target.closest("[role=treeitem],[role=option],tr");
+      if (model.readOnly || !["mate", "run", "part"].includes(chosen?.kind) || chosen.contact || chosen.wire !== undefined) return;
+      if (e.target.closest("input,select,textarea,button,[contenteditable]") || row && row.getAttribute("aria-selected") !== "true") return;
+      e.preventDefault(); e.stopPropagation();
+      void uiState.remove(chosen.id);
+    });
     const toggleMod = path => {
       const opening = !uiState.openModules.has(path);
       if (opening) uiState.openModules.add(path); else uiState.openModules.delete(path);

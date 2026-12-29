@@ -1431,14 +1431,16 @@ require("../support/async-suite.cjs")(async () => {
       assert.match((await page.evaluate(() => window.__told)).join("\n"), new RegExp("leaves out .*" + apart + ".* has no position"));
       await page.evaluate(() => WaffleNavHost.act("undo"));
 
-      // The focus stays in the list when the row that had the button is gone, also when something else removes the row.
-      await side("W1").click();
-      await detail.locator("button", {hasText: /^Remove$/}).click();
-      await page.waitForFunction(() => ![...WaffleAssembly.read(WaffleNavHost.project()).runs.values()].some(r => r.name === "W1"));
-      await page.waitForFunction(() => !!document.activeElement?.closest(".asm-side .ui-row"));
-      assert.equal(await now((_, tab) => tab.state.chosen), null, "a row that is gone is not chosen");
-      await page.evaluate(() => WaffleNavHost.act("undo"));
-      await page.waitForFunction(() => [...WaffleAssemblyUI.current().state.model.runs.values()].some(r => r.name === "W1"));
+      // The focus stays in the list when the row that had the button is gone, also when something else removes the row. Delete does as Remove, in one step.
+      for (const remove of [() => detail.locator("button", {hasText: /^Remove$/}).click(), async () => { await side("W1").focus(); await page.keyboard.press("Delete"); }]) {
+        await side("W1").click();
+        await remove();
+        await page.waitForFunction(() => ![...WaffleAssembly.read(WaffleNavHost.project()).runs.values()].some(r => r.name === "W1"));
+        await page.waitForFunction(() => !!document.activeElement?.closest(".asm-side .ui-row"));
+        assert.equal(await now((_, tab) => tab.state.chosen), null, "a row that is gone is not chosen");
+        await undo();
+        await page.waitForFunction(() => [...WaffleAssemblyUI.current().state.model.runs.values()].some(r => r.name === "W1"));
+      }
 
       // A name that is refused is told, and the field shows what is stored.
       const board = await now(m => { const i = [...m.instances.values()][0]; return {id: i.id, name: i.name}; });
