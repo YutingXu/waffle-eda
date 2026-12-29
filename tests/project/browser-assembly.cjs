@@ -355,6 +355,13 @@ require("../support/async-suite.cjs")(async () => {
       const detRect = det?.getBoundingClientRect();
       const offsetInp = det?.querySelector("input[data-key='at-X']");
       const offsetRect = offsetInp?.getBoundingClientRect();
+      const offsetZ = det?.querySelector("input[data-key='at-Z']");
+      const turnZ = det?.querySelector("input[data-key='turn-Z']");
+      const innerW = el => {
+        if (!el) return 0;
+        const cs = getComputedStyle(el);
+        return el.getBoundingClientRect().width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - parseFloat(cs.borderLeftWidth) - parseFloat(cs.borderRightWidth);
+      };
       const fitSec = [...(det?.querySelectorAll("section.ui-section") || [])].find(s => (s.querySelector(".ui-section-title")?.textContent || "").trim() === "Fit");
       const fitRect = fitSec?.getBoundingClientRect();
       return {
@@ -366,7 +373,9 @@ require("../support/async-suite.cjs")(async () => {
         hasFitSection: (det?.textContent || "").includes("Fit"),
         hasPosSection: (det?.textContent || "").includes("Position"),
         offsetVisible: !!(detRect && offsetRect && offsetRect.top >= detRect.top - 1 && offsetRect.bottom <= detRect.bottom + 2),
-        fitVisible: !!(detRect && fitRect && fitRect.top >= detRect.top - 1 && fitRect.bottom <= detRect.bottom + 2)
+        fitVisible: !!(detRect && fitRect && fitRect.top >= detRect.top - 1 && fitRect.bottom <= detRect.bottom + 2),
+        offsetZInnerW: innerW(offsetZ),
+        turnZInnerW: innerW(turnZ)
       };
     });
     assert.equal(d3Check649.toolbars, 1, "Single unified 3D toolbar (no duplicate Clearance toolbar)");
@@ -378,6 +387,25 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(d3Check649.hasPosSection, true, "WaffleAssembly3D.sections Position section mounted");
     assert.equal(d3Check649.offsetVisible, true, "P2-2: 3D detail pane shows Position Offset above the fold without scrolling");
     assert.equal(d3Check649.fitVisible, true, "P2-2: 3D detail pane shows Fit section above the fold without scrolling");
+    assert.ok(d3Check649.offsetZInnerW >= 32, `P2-1: 3D Position Offset Z content width (${d3Check649.offsetZInnerW.toFixed(1)} px) stays legible (>= 32 px)`);
+    assert.ok(d3Check649.turnZInnerW >= 32, `P2-1: 3D Position Turn Z content width (${d3Check649.turnZInnerW.toFixed(1)} px) stays legible (>= 32 px)`);
+    // Also verify Seat from connection <select> stays legible when direct mates exist (harness: false).
+    const seatSelCheck = await page.evaluate(async () => {
+      const tab = WaffleAssemblyUI.current();
+      const m = [...tab.state.model.mates.values()][0];
+      const directPins = m.pins.map(({from, to}) => ({from, to}));
+      await tab.edit([{op: "connect", id: m.id, name: m.name, from: m.from, to: m.to, pins: directPins}]);
+      await new Promise(r => setTimeout(r, 80));
+      const sel = document.querySelector(".asm-page[data-view='3d'] .asm-detail .asm-seat-row select");
+      const cs = sel ? getComputedStyle(sel) : null;
+      const innerW = sel && cs ? sel.getBoundingClientRect().width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - parseFloat(cs.borderLeftWidth) - parseFloat(cs.borderRightWidth) : 0;
+      const outerW = sel ? sel.getBoundingClientRect().width : 0;
+      WaffleNavHost.act("undo");
+      await new Promise(r => setTimeout(r, 80));
+      return {found: !!sel, outerW, innerW};
+    });
+    assert.equal(seatSelCheck.found, true, "P2-1: Seat from connection select rendered for direct mate");
+    assert.ok(seatSelCheck.innerW >= 44, `P2-1: Seat select content width (${seatSelCheck.innerW.toFixed(1)} px, outer ${seatSelCheck.outerW.toFixed(1)} px) stays legible (>= 44 px)`);
     await setTheme(page, "light");
     await shot(page, "04-draft649-3d-light");
     await setTheme(page, "dark");

@@ -308,7 +308,7 @@ globalThis.WaffleAssembly3D = (() => {
         const wrap = K.el("div", "asm-vec3");
         vec.forEach((v, idx) => {
           const axis = ["X", "Y", "Z"][idx];
-          const f = K.field({type: "number", value: String(v ?? 0), unit: idx === 2 ? unit : undefined, disabled: readOnly, label: label + " " + axis});
+          const f = K.field({type: "number", value: String(v ?? 0), disabled: readOnly, label: label + " " + axis});
           const inp = f.querySelector("input") || f;
           inp.dataset.key = `${key}-${axis}`;
           inp.placeholder = axis;
@@ -320,6 +320,7 @@ globalThis.WaffleAssembly3D = (() => {
           });
           wrap.append(f);
         });
+        wrap.append(K.el("span", "ui-field-unit", unit));
         return K.propRow(label, wrap);
       };
       rows.push(numRow(t("assembly.3d.offset"), pose.at || [0, 0, 0], "mm", "at"));

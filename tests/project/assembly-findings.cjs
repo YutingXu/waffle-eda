@@ -117,20 +117,20 @@ const envOf = (project, children) => ({project: () => project, mutable: () => pr
 
 // ------------------------------------------------------------------ 2. Supply rule (W1)
 {
-  // NetIntent clash/alike/compatibleSupply & VBUS [5, 20] V nominal range
-  assert.equal(Net.clash("+5V", "GND"), true);
-  assert.equal(Net.clash("+5V", "+3V3"), true);
-  assert.equal(Net.clash("-12V", "+12V"), true);
-  assert.equal(Net.clash("VBUS", "+3V3"), true);
-  assert.equal(Net.clash("VBUS", "+1V8"), true);
-  assert.equal(Net.clash("VBUS", "+5V"), false);
-  assert.equal(Net.clash("VBUS", "VSYS"), false);
-  assert.equal(Net.compatibleSupply("GND", "AGND"), true);
-  assert.equal(Net.compatibleSupply("GND", "DGND"), true);
-  assert.equal(Net.compatibleSupply("GND", "SHIELD"), true);
-  assert.equal(Net.compatibleSupply("+3V3", "3V3"), true);
-  assert.equal(Net.compatibleSupply("+3V3", "VDD"), true);
-  assert.equal(Net.compatibleSupply("+5V", "5V_SW"), true);
+  // Supply clash/alike/compatibleSupply & VBUS [5, 20] V nominal range (owned by WaffleERC)
+  assert.equal(ERC.clash("+5V", "GND"), true);
+  assert.equal(ERC.clash("+5V", "+3V3"), true);
+  assert.equal(ERC.clash("-12V", "+12V"), true);
+  assert.equal(ERC.clash("VBUS", "+3V3"), true);
+  assert.equal(ERC.clash("VBUS", "+1V8"), true);
+  assert.equal(ERC.clash("VBUS", "+5V"), false);
+  assert.equal(ERC.clash("VBUS", "VSYS"), false);
+  assert.equal(ERC.compatibleSupply("GND", "AGND"), true);
+  assert.equal(ERC.compatibleSupply("GND", "DGND"), true);
+  assert.equal(ERC.compatibleSupply("GND", "SHIELD"), true);
+  assert.equal(ERC.compatibleSupply("+3V3", "3V3"), true);
+  assert.equal(ERC.compatibleSupply("+3V3", "VDD"), true);
+  assert.equal(ERC.compatibleSupply("+5V", "5V_SW"), true);
 
   // Crossed-supply: quiet on strapping pins & compatible supplies; fires Warning on reversed Qwiic / swapped 2-GND connector
   assert.equal(ERC.supplies("GND", "PRSNT_N", [["GND", "PRSNT_N"], ["+3V3", "+3V3"], ["GND", "GND"]]), null);

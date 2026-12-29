@@ -352,8 +352,8 @@ globalThis.WaffleAssemblyCable = (() => {
       return differ ? "role" : r && r === t ? "equal" : null;
     };
     const look = map => {
-      const other = through(q.ends, map), said = p.ends.map((a, i) => meet(a, other[i])), out = {map, said, other, bad: said.flatMap((v, i) => v === "wanted" || v === "role" ? [i + 1] : []), s: 0, e: 0, c: 0};
-      p.ends.forEach((a, i) => { const b = other[i]; if (Net.alike(a?.net, b?.net)) Net.isSupply(a.net) ? out.s++ : out.e++; else if (a && b && Net.clash(a.net, b.net)) out.c++; });
+      const ERC = G.WaffleERC, other = through(q.ends, map), said = p.ends.map((a, i) => meet(a, other[i])), out = {map, said, other, bad: said.flatMap((v, i) => v === "wanted" || v === "role" ? [i + 1] : []), s: 0, e: 0, c: 0};
+      p.ends.forEach((a, i) => { const b = other[i]; if (ERC.alike(a?.net, b?.net)) Net.isSupply(a.net) ? out.s++ : out.e++; else if (a && b && ERC.clash(a.net, b.net)) out.c++; });
       return out;
     };
     // More supplies that meet decide. Only when they are as many, fewer that clash: boards that differ in one voltage clash there with the right cable too.
@@ -366,7 +366,7 @@ globalThis.WaffleAssemblyCable = (() => {
     const used = mine.said.filter((_, i) => p.ends[i]?.net && q.ends[i]?.net), settled = used.length > 0 && used.every(v => v === "accepted" || v === "equal"), [best] = possible;
     // Fewer clashes must not cost as many equal names.
     const better = possible.find(m => m.s > mine.s || rank(m, mine) > 0 && m.e - m.c > mine.e - mine.c), differs = m => m.other.some((e, i) => e?.net !== q.ends[i]?.net);
-    if (better) return answer("wrong", "names", {wrong: p.ends.flatMap((a, i) => a?.net && !Net.alike(a.net, q.ends[i]?.net) && (Net.isSupply(a.net) || Net.alike(a.net, better.other[i]?.net)) ? [i + 1] : []), ...could(better)});
+    if (better) return answer("wrong", "names", {wrong: p.ends.flatMap((a, i) => a?.net && !G.WaffleERC.alike(a.net, q.ends[i]?.net) && (Net.isSupply(a.net) || G.WaffleERC.alike(a.net, better.other[i]?.net)) ? [i + 1] : []), ...could(better)});
     if (applies && !possible.length) return answer("right", "want");
     if (settled && !possible.length) return answer("right", "roles");
     if (possible.some(m => !rank(m, mine) && (m.e > mine.e || m.e === mine.e && differs(m))) || !(mine.s + mine.e)) return answer("unjudged", null, could(best));
@@ -526,7 +526,7 @@ globalThis.WaffleAssemblyCable = (() => {
         const roleClash = !!(rx && ry && rx !== ry);
         if (roleClash) roleBad.push([i + 1, a, b]);
         if (x.net && y.net) {
-          const res = ERC?.supplies ? ERC.supplies(x.net, y.net, pairWires) : (Net.clash(x.net, y.net) ? {kind: "clash", severity: "error"} : null);
+          const res = ERC.supplies(x.net, y.net, pairWires);
           if (res?.kind === "clash") {
             supplyBad.push([i + 1, a, b]);
             directSupplyPairs?.add(supplyPairKey(x.instance, x.net, y.instance, y.net));
@@ -582,7 +582,7 @@ globalThis.WaffleAssemblyCable = (() => {
       if (state === "wrong") {
         for (let i = 0; i < cable.ways; i++) {
           const [x, y] = [plugs[a].ends[i], plugs[b].ends[i]];
-          if (x?.net && y?.net && (ERC?.supplies ? ERC.supplies(x.net, y.net, false)?.kind === "clash" : Net.clash(x.net, y.net)))
+          if (x?.net && y?.net && ERC.supplies(x.net, y.net, false)?.kind === "clash")
             directSupplyPairs?.add(supplyPairKey(x.instance, x.net, y.instance, y.net));
         }
         continue;
@@ -592,7 +592,7 @@ globalThis.WaffleAssemblyCable = (() => {
       for (let i = 0; i < cable.ways; i++) {
         const [x, y] = [plugs[a].ends[i], plugs[b].ends[i]];
         if (!x?.net || !y?.net) continue;
-        const res = ERC?.supplies ? ERC.supplies(x.net, y.net, pairWires) : (Net.clash(x.net, y.net) ? {kind: "clash", severity: "error"} : null);
+        const res = ERC.supplies(x.net, y.net, pairWires);
         if (res?.kind === "clash") {
           bad.push([i + 1, a, b]); never &&= always;
           directSupplyPairs?.add(supplyPairKey(x.instance, x.net, y.instance, y.net));

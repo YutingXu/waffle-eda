@@ -24,8 +24,8 @@
 .asm-3d-tag {position:absolute;inset:auto;transform:translate(-50%,-100%);pointer-events:none;white-space:nowrap}
 .asm-3d-tag[data-selected="true"] {outline:1.5px solid var(--focus)}
 .asm-apart-slider {inline-size:84px}
-.asm-vec3 {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--s-4)}
-.asm-seat-row {display:grid;grid-template-columns:minmax(0,1fr) 72px auto;gap:var(--s-4);align-items:center}
+.asm-vec3 {display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) 22px;gap:var(--s-4);align-items:center}
+.asm-seat-row {display:grid;grid-template-columns:minmax(84px,1fr) 68px auto;gap:var(--s-4);align-items:center}
 .asm-stage {position:relative;min-block-size:0;overflow:hidden;background:var(--surface)}
 .asm-stage > canvas {position:absolute;inset:0;inline-size:100%;block-size:100%;touch-action:none;outline:none;font:var(--fs-12) var(--font-ui)}
 :root[data-focus-nav=keys] .asm-stage > canvas:focus-visible {outline:var(--focus-w) solid var(--focus);outline-offset:calc(-1 * var(--focus-w))}
@@ -34,6 +34,7 @@
 .asm-detail {--ui-prop-label:92px;display:grid;align-content:start;gap:var(--s-8);overflow:auto;min-block-size:0;padding:var(--s-8) var(--s-16);container:asm-detail / inline-size}
 .asm-cols {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--s-16);align-items:start}
 .asm-cols[data-face] {grid-template-columns:minmax(220px,auto) minmax(0,1fr)}
+.asm-cols[data-board3d] {grid-template-columns:minmax(0,0.8fr) minmax(0,1.2fr);--ui-prop-label:68px}
 .asm-cols > * {display:grid;gap:var(--s-8);min-inline-size:0;align-content:start}
 .asm-detail .ui-section > .ui-list,.asm-detail .ui-section > div:has(> table),.asm-quantities .ui-section > div:has(> table) {margin-inline:calc(-1 * var(--s-8))}
 .asm-foot {position:relative;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:var(--s-8);min-block-size:var(--chrome-row-height);padding-inline:var(--s-8);border-block-start:1px solid var(--line);background:var(--surface)}
@@ -108,7 +109,7 @@
 .asm-svg .asm-svg-ring {fill:none;stroke:var(--error);stroke-width:2.2}
 .asm-svg .asm-svg-hit {fill:transparent}
 /* responsive narrow & touch */
-@container asm-detail (inline-size < 540px) {.asm-cols,.asm-cols[data-face] {grid-template-columns:minmax(0,1fr)}}
+@container asm-detail (inline-size < 540px) {.asm-cols,.asm-cols[data-face],.asm-cols[data-board3d] {grid-template-columns:minmax(0,1fr)}}
 @container asm (inline-size < 840px) {
   .asm-page[data-view=connections] .asm-over[data-rest] {--ui-split-detail:116px}
   .asm-find {inline-size:140px}

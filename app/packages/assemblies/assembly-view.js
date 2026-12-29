@@ -1113,6 +1113,7 @@ globalThis.WaffleAssemblyView = (() => {
           colA.append(nodes[0], ...(fitSec ? [fitSec] : []));
           if (posSec) colB.append(posSec);
           const cols = K.el("div", "asm-cols");
+          cols.dataset.board3d = "";
           cols.append(colA, ...(posSec ? [colB] : []));
           target.replaceChildren(cols);
         } else {

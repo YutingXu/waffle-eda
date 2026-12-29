@@ -60,4 +60,18 @@ assert.deepEqual(snapshotIds(), snapshotIds(), "repeated read-only history proje
 assert.throws(() => Waffle.withRevisionIds(digest, () => { throw Error("aborted"); }), /aborted/);
 assert.ok(isV7(Waffle.id()), "leaving the read-only revision restores the durable allocator");
 
+// RFC 4122 UUIDv5 works deterministically on ASCII, multi-byte UTF-8 and surrogate pairs without host TextEncoder.
+assert.equal(WaffleUUID.v5("assembly:demo"), WaffleUUID.v5("assembly:demo"));
+assert.match(WaffleUUID.v5("héllo 🚀"), /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+if (typeof process !== "undefined" && process.versions?.node) {
+  const fs = require("node:fs"), path = require("node:path"), vm = require("node:vm");
+  const code = fs.readFileSync(path.join(__dirname, "../../app/shared/encoding-crypto/uuid-v7.js"), "utf8");
+  const sandbox = {__waffleUUIDSeed: "0123456789abcdef0123"};
+  vm.runInNewContext(code, sandbox);
+  assert.equal(typeof sandbox.TextEncoder, "undefined", "sandbox has no TextEncoder");
+  assert.ok(sandbox.WaffleUUID.isV7(sandbox.WaffleUUID.next()), "UUIDv7 loads without TextEncoder");
+  assert.equal(sandbox.WaffleUUID.v5("assembly:demo"), WaffleUUID.v5("assembly:demo"), "ASCII v5 matches without TextEncoder");
+  assert.equal(sandbox.WaffleUUID.v5("héllo 🚀"), WaffleUUID.v5("héllo 🚀"), "UTF-8/surrogate v5 matches without TextEncoder");
+}
+
 console.log("UUIDv7 layout, ordering, rollback, overflow, fresh durable identities and history separation passed");

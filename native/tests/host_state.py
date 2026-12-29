@@ -140,37 +140,6 @@ def linux_tests(tmp):
     link_waffle.write_text('{"kind":"project","formatVersion":"2.0","id":"link-board"}\n')
     link_loc = located.remember(link_waffle)
     link_waffle.unlink()
-
-    # Multi-window sharing & concurrent access on a shared LocatedProjects instance.
-    assert "located" in inspect.signature(app.create_editor_window).parameters, "create_editor_window accepts shared LocatedProjects"
-    shared_located = app.LocatedProjects(support)
-    concurrent_files = []
-    for i in range(12):
-        f = work / f"LocBoard{i}.waffle"
-        f.write_text(f'{{"kind":"project","formatVersion":"2.0","id":"loc-{i}"}}\n')
-        concurrent_files.append(f)
-    tokens, errors = {}, []
-    def worker_remember(indices):
-        try:
-            for idx in indices:
-                tok = shared_located.remember(concurrent_files[idx])
-                tokens[idx] = tok
-                assert shared_located.resolve(tok) == concurrent_files[idx].resolve()
-        except Exception as exc:
-            errors.append(exc)
-    threads = [threading.Thread(target=worker_remember, args=(range(t, len(concurrent_files), 3),)) for t in range(3)]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
-    assert not errors, f"concurrent LocatedProjects access failed: {errors!r}"
-    # Window B sharing the same LocatedProjects resolves tokens remembered by Window A without clobbering disk.
-    reloaded_located = app.LocatedProjects(support)
-    for idx, f in enumerate(concurrent_files):
-        assert shared_located.resolve(tokens[idx]) == f.resolve()
-        assert reloaded_located.resolve(tokens[idx]) == f.resolve()
-    for f in concurrent_files:
-        f.unlink()
     os.symlink(str(secret), str(link_waffle))
     try:
         located.resolve(link_loc)

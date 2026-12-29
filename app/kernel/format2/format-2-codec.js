@@ -829,7 +829,12 @@ globalThis.WaffleFormat2 = (() => {
     if (tables && !hasTable) invalid("The table project needs a declared schematic owner.");
     return result;
   }
-  function sha256(input) { return globalThis.WaffleSourceFile.sha256(input); }
+  function sha256(input) {
+    if (!globalThis.WaffleSourceFile && typeof importScripts === "function") importScripts("./source-file.js");
+    // @ts-ignore CommonJS callers may load format-2-model without preloading source-file.js.
+    if (!globalThis.WaffleSourceFile && typeof require === "function") require("./source-file.js");
+    return globalThis.WaffleSourceFile.sha256(input);
+  }
   function checkDigest(digest) {
     if (typeof digest !== "string" || !digestRE.test(digest)) invalid("Expected a lowercase SHA-256 digest.");
     return digest;
