@@ -176,10 +176,19 @@ globalThis.WaffleViaFence = (() => {
   // the samples sit halfway between (staggered rows).
   function sample(path, pitch, half) {
     const corners = path.fixed.map(i => path.s[i]);
-    const fx = [...new Set(corners)].sort((a, b) => a - b);
+    const sortedCorners = [...new Set(corners)].sort((a, b) => a - b), fx = sortedCorners.slice();
     if (!path.closed) { if (!fx.length || fx[0] > 1e-9) fx.unshift(0); if (fx.at(-1) < path.total - 1e-9) fx.push(path.total); }
     else { if (!fx.length) fx.push(0); fx.push(fx[0] + path.total); }
-    const isCorner = t => corners.some(c => Math.abs(c - t) < 1e-9), out = [];
+    const isCorner = t => {
+      let lo = 0, hi = sortedCorners.length - 1;
+      while (lo <= hi) {
+        const m = (lo + hi) >> 1, d = sortedCorners[m] - t;
+        if (Math.abs(d) < 1e-9) return true;
+        if (d < 0) lo = m + 1; else hi = m - 1;
+      }
+      return false;
+    };
+    const out = [];
     for (let k = 0; k + 1 < fx.length; k++) {
       const a = fx[k], len = fx[k + 1] - a, m = Math.max(1, Math.ceil(len / pitch - 1e-6)), sp = len / m;
       for (let j = 0; j < m; j++) out.push(half ? {t:a + (j + .5) * sp, fixed:false, corner:false} : {t:a + j * sp, fixed:j === 0, corner:j === 0 && isCorner(a)});
@@ -511,7 +520,8 @@ globalThis.WaffleViaFence = (() => {
       while (deg(k) === 2) {
         const nx = nodes.get(k).find(x => x.t !== t && !seen.has(x.t)); if (!nx) break;
         const q = nx.e === 0 ? nx.t.points : nx.t.points.slice().reverse();
-        pts = pts.concat(q.slice(1)); seen.add(nx.t); ids.push(nx.t.id); width = Math.max(width, nx.t.width || 0);
+        for (let i = 1; i < q.length; i++) pts.push(q[i]);
+        seen.add(nx.t); ids.push(nx.t.id); width = Math.max(width, nx.t.width || 0);
         t = nx.t; k = key(t.layer, pts.at(-1));
       }
       return {pts, ids, width, endKey:k};
@@ -899,11 +909,36 @@ globalThis.WaffleViaFence = (() => {
       const e = refVias.add(v.x, v.y, (v.diameter || 0) / 2, v.id);
       e.span = spanOf(v);
     }
+    const endSpatial = new Map();
+    const endsNear = (net, vx, vy, r) => {
+      const list = endsByNet.get(net);
+      if (!list?.length) return [];
+      if (list.length <= 16 || !globalThis.WaffleSpatial?.create) return list;
+      let idx = endSpatial.get(net);
+      if (!idx) {
+        const pts = [];
+        for (let k = 0; k < list.length; k++) {
+          const e = list[k];
+          pts.push({layer: e.layer, hw: e.hw, x: e.a[0], y: e.a[1]}, {layer: e.layer, hw: e.hw, x: e.b[0], y: e.b[1]});
+        }
+        idx = globalThis.WaffleSpatial.create(pts, p => [p.x - p.hw, p.y - p.hw, p.x + p.hw, p.y + p.hw]);
+        endSpatial.set(net, idx);
+      }
+      const q = Math.max(0, r) + Math.max(1e-9, (Math.abs(vx) + Math.abs(vy) + Math.abs(r)) * 1e-12);
+      return idx.query([vx - q, vy - q, vx + q, vy + q]);
+    };
     for (const v of items) {
       if (v.kind !== "via" || !v.net || refNets.has(v.net) || !signalOk(v.net, v)) continue;
-      const r = (v.diameter || .6) / 2, layers = new Set();
-      for (const {layer, hw, a, b} of endsByNet.get(v.net) || [])
-        if (Math.hypot(a[0] - v.x, a[1] - v.y) <= r + hw || Math.hypot(b[0] - v.x, b[1] - v.y) <= r + hw) layers.add(layer);
+      const r = (v.diameter || .6) / 2, layers = new Set(), nearEnds = endsNear(v.net, v.x, v.y, r);
+      if (endSpatial.has(v.net)) {
+        for (let k = 0; k < nearEnds.length; k++) {
+          const e = nearEnds[k];
+          if (Math.hypot(e.x - v.x, e.y - v.y) <= r + e.hw) layers.add(e.layer);
+        }
+      } else {
+        for (const {layer, hw, a, b} of nearEnds)
+          if (Math.hypot(a[0] - v.x, a[1] - v.y) <= r + hw || Math.hypot(b[0] - v.x, b[1] - v.y) <= r + hw) layers.add(layer);
+      }
       if (layers.size < 2) continue;
       const L = [...layers].sort((a, b) => idxOf(a) - idxOf(b));
       // Same reference plane on every layer (whatever its net): no reference change.
@@ -947,11 +982,13 @@ globalThis.WaffleViaFence = (() => {
     const D = finite(P.distance) ? P.distance : 1;
     const list = returnCandidates(board, env.defs, {...src, referenceNets:refNets, distance:D, ignoreFence:spec.id || fenceId}, env.project).filter(c => !(c.nearest != null && c.nearest <= D + 1e-9));
     const proto = prototypeVia(board, net, P, env.project);
-    const placed = [], d = proto.diameter;
+    const placed = [], d = proto.diameter, checkers = new Map();
     st.checked = list.length;
     for (const c of list) {
-      const v = c.via, need = c.refLayers.filter(k => env.pours.byLayer.get(k)?.has(net));
-      const chk = checker(env, net, proto, {...P, pourLayers:P.pourLayers === "auto" ? need : P.pourLayers});
+      const v = c.via, need = P.pourLayers === "auto" ? c.refLayers.filter(k => env.pours.byLayer.get(k)?.has(net)) : null;
+      const ck = need ? need.join("\0") : "*";
+      let chk = checkers.get(ck);
+      if (!chk) checkers.set(ck, chk = checker(env, net, proto, {...P, pourLayers:need ?? P.pourLayers}));
       const r0 = (v.diameter || .6) / 2 + env.rules.clearance(v.net, net, "Top") + chk.r, got = [];
       const step = 0.05, ang = 24;
       for (let k = 0; k < P.count; k++) {

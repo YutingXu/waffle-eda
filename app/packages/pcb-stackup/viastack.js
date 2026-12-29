@@ -2,6 +2,7 @@
 if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 if (typeof require === "function") {
   if (!globalThis.Waffle) require("../../kernel/model/model.js");
+  if (!globalThis.WaffleSpatial) require("../../kernel/model/spatial.js");
   if (!globalThis.WafflePCBAppearance) require("../pcb-editing/pcb-appearance.js");
   if (!globalThis.WaffleStackup) require("./stackup.js");
 }
@@ -710,25 +711,39 @@ globalThis.WaffleViaStack = (() => {
     }
     return out;
   }
-  // The SMD pad a via's hole lands in (the via's span must reach that pad's side), or null.
-  function padUnder(via, pads, keys) {
-    const [a, b] = spanOf(via), r = (via.drill || 0) / 2;
-    for (const p of pads) {
-      if (p.layer === "Top" ? a !== keys[0] : b !== keys.at(-1)) continue;
-      const t = -(p.angle || 0) * Math.PI / 180, dx = via.x - p.at[0], dy = via.y - p.at[1];
-      const x = dx * Math.cos(t) - dy * Math.sin(t), y = dx * Math.sin(t) + dy * Math.cos(t);
-      const round = /^(round|circle|oval|ellipse)$/i.test(p.shape) && Math.abs(p.w - p.h) < EPS;
-      if (round ? Math.hypot(x, y) < p.w / 2 + r - EPS : Math.abs(x) < p.w / 2 + r - EPS && Math.abs(y) < p.h / 2 + r - EPS) return p;
-    }
-    return null;
+  // Spatial lookup for the first SMD pad (in board order) whose land holds a via's drill.
+  function padMatcher(pads) {
+    const recs = pads.map(p => {
+      const t = -(p.angle || 0) * Math.PI / 180, c = Math.cos(t), s = Math.sin(t), hw = p.w / 2, hh = p.h / 2;
+      const ex = Math.abs(c) * hw + Math.abs(s) * hh, ey = Math.abs(s) * hw + Math.abs(c) * hh;
+      return {p, top:p.layer === "Top", c, s, hw, hh, round:/^(round|circle|oval|ellipse)$/i.test(p.shape) && Math.abs(p.w - p.h) < EPS,
+        box:[p.at[0] - ex, p.at[1] - ey, p.at[0] + ex, p.at[1] + ey]};
+    });
+    const idx = recs.length > 16 && globalThis.WaffleSpatial?.create ? globalThis.WaffleSpatial.create(recs, r => r.box) : null;
+    return (via, topKey, botKey) => {
+      const [a, b] = spanOf(via), onTop = a === topKey, onBot = b === botKey;
+      if (!onTop && !onBot) return null;
+      const r = (via.drill || 0) / 2, rPos = r > 0 ? r : 0;
+      const reach = rPos * Math.SQRT2 + EPS + Math.max(1e-9, (Math.abs(via.x) + Math.abs(via.y) + rPos) * 1e-12);
+      const cand = idx ? idx.query([via.x - reach, via.y - reach, via.x + reach, via.y + reach]) : recs;
+      for (let k = 0; k < cand.length; k++) {
+        const rec = cand[k];
+        if (rec.top ? !onTop : !onBot) continue;
+        const dx = via.x - rec.p.at[0], dy = via.y - rec.p.at[1];
+        const x = dx * rec.c - dy * rec.s, y = dx * rec.s + dy * rec.c;
+        if (rec.round ? Math.hypot(x, y) < rec.hw + r - EPS : Math.abs(x) < rec.hw + r - EPS && Math.abs(y) < rec.hh + r - EPS) return rec.p;
+      }
+      return null;
+    };
   }
   // Vias in SMD pads: [{via, pad, filled}] (filled: IPC-4761 Type V, VI or VII).
   function viasInPads(doc, defs, keys = keysOf(doc, null, defs)) {
     const pads = smdPads(doc, defs), out = [];
     if (!pads.length) return out;
+    const under = padMatcher(pads), topKey = keys[0], botKey = keys.at(-1);
     for (const v of doc?.items || []) {
       if (v.kind !== "via") continue;
-      const pad = padUnder(v, pads, keys);
+      const pad = under(v, topKey, botKey);
       if (pad) out.push({via:v, pad, filled:HDI_IPC.has(ipcOf(v).id)});
     }
     return out;

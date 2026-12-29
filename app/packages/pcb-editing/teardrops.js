@@ -2,6 +2,7 @@
 if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 // Teardrops (Tools → Teardrops…). Adds a same-net copper region where a track meets a
 // pad or via (and optionally where a track ends on another track, a T junction). Each
 // teardrop is an ordinary filled board graphic on the track's copper layer:
@@ -97,12 +98,50 @@ globalThis.WaffleTeardrops = (() => {
     const made = styleOf(o), pairs = o.pairs ? new Set(o.pairs) : null, pairTracks = pairs && new Set([...pairs].map(k => k.slice(0, k.indexOf("|")))), keys = [];
     const sel = o.scope === "selection" ? new Set(o.selection || []) : null;
     const inScope = (...ids) => !sel || ids.some(id => id && sel.has(id));
-    const list = anchors(doc, defs, o), reach = Math.max(.5, ...list.map(a => a.r + dist(...a.axis) / 2));
-    const near = grid(list, reach * 2 + .01);
+    const list = anchors(doc, defs, o);
+    const anchorBox = a => [
+      Math.min(a.axis[0][0], a.axis[1][0]) - a.r, Math.min(a.axis[0][1], a.axis[1][1]) - a.r,
+      Math.max(a.axis[0][0], a.axis[1][0]) + a.r, Math.max(a.axis[0][1], a.axis[1][1]) + a.r
+    ];
+    let near;
+    if (globalThis.WaffleSpatial?.create) {
+      const anchorTree = globalThis.WaffleSpatial.create(list, anchorBox);
+      near = p => {
+        const s = Math.max(1e-9, (Math.abs(p[0]) + Math.abs(p[1])) * 1e-12);
+        return anchorTree.query([p[0] - s, p[1] - s, p[0] + s, p[1] + s]);
+      };
+    } else {
+      let reach = .5;
+      for (const a of list) { const r = a.r + dist(...a.axis) / 2; if (r > reach) reach = r; }
+      near = grid(list, reach * 2 + .01);
+    }
     const tracks = doc.items.filter(i => i.kind === "track" && copper(i.layer) && Array.isArray(i.points) && i.points.length > 1 && i.width > 0 && !A().pathArc?.(i));
     // Existing teardrops in scope are replaced; locked ones stay, and no copy is added next to them.
     // One from an imported file names no track (pcb-import.js): it stays, and so does the end it widens.
     const imported = doc.items.filter(i => isTeardrop(i) && i.teardrop !== true && Array.isArray(i.points));
+    const importedByLane = new Map();
+    if (imported.length) {
+      for (const i of imported) {
+        const k = i.layer + "\0" + (i.net || "");
+        let l = importedByLane.get(k); if (!l) importedByLane.set(k, l = []);
+        l.push(i);
+      }
+      if (globalThis.WaffleSpatial?.create) {
+        const ptsBox = pts => {
+          let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+          for (const q of pts) { if (q[0] < x0) x0 = q[0]; if (q[0] > x1) x1 = q[0]; if (q[1] < y0) y0 = q[1]; if (q[1] > y1) y1 = q[1]; }
+          return [x0, y0, x1, y1];
+        };
+        for (const [k, l] of importedByLane) importedByLane.set(k, globalThis.WaffleSpatial.create(l, i => ptsBox(i.points)));
+      }
+    }
+    const hasImported = (t, exit) => {
+      const hit = importedByLane.get(t.layer + "\0" + (t.net || ""));
+      if (!hit) return false;
+      const s = Math.max(1e-9, (Math.abs(exit[0]) + Math.abs(exit[1])) * 1e-12);
+      const cand = hit.query ? hit.query([exit[0] - s, exit[1] - s, exit[0] + s, exit[1] + s]) : hit;
+      return cand.some(i => inside(exit, i.points));
+    };
     const remove = pairs ? [] : doc.items.filter(i => i.teardrop === true && i.locked !== true && (!sel || sel.has(i.id) || sel.has(i.teardropTrack) || sel.has(i.teardropAnchor) || sel.has(String(i.teardropAnchor || "").split(":")[0]))).map(i => i.id);
     const kept = new Set(doc.items.filter(i => isTeardrop(i) && i.locked === true).map(i => i.teardropTrack + "|" + i.teardropAnchor));
     // Track segments per layer and net in the spatial grid, for the T-junction search.
@@ -172,7 +211,7 @@ globalThis.WaffleTeardrops = (() => {
         if (best) {
           const j = inScope(t.id, best.id, best.owner) && globalThis.WaffleLandContours.taper(best, end === 0 ? t.points : [...t.points].reverse());
           const exit = j && [j.c[0] + j.u[0] * j.edge, j.c[1] + j.u[1] * j.edge];
-          if (j && !imported.some(i => i.layer === t.layer && (i.net || "") === (t.net || "") && inside(exit, i.points))) emit(best.id, best.owner, j.c, j.r, t, end, j.u, j.room, j.edge);
+          if (j && !hasImported(t, exit)) emit(best.id, best.owner, j.c, j.r, t, end, j.u, j.room, j.edge);
           continue;
         }
         if (!o.tjunctions) continue;
@@ -232,8 +271,14 @@ globalThis.WaffleTeardrops = (() => {
   }
   // Boxes on a grid: an extent is tested only against the boxes in the cells it covers.
   function boxGrid(boxes) {
-    const size = Math.max(1e-3, ...boxes.map(b => Math.max(b[2] - b[0], b[3] - b[1]))), cells = new Map();
-    const all = [Math.min(...boxes.map(b => b[0])), Math.min(...boxes.map(b => b[1])), Math.max(...boxes.map(b => b[2])), Math.max(...boxes.map(b => b[3]))];
+    let size = 1e-3, ax0 = Infinity, ay0 = Infinity, ax1 = -Infinity, ay1 = -Infinity;
+    for (const b of boxes) {
+      const s = Math.max(b[2] - b[0], b[3] - b[1]);
+      if (s > size) size = s;
+      if (b[0] < ax0) ax0 = b[0]; if (b[1] < ay0) ay0 = b[1];
+      if (b[2] > ax1) ax1 = b[2]; if (b[3] > ay1) ay1 = b[3];
+    }
+    const cells = new Map(), all = [ax0, ay0, ax1, ay1];
     const span = b => [Math.floor(b[0] / size), Math.floor(b[1] / size), Math.floor(b[2] / size), Math.floor(b[3] / size)];
     for (const b of boxes) {
       const [x0, y0, x1, y1] = span(b);
@@ -320,9 +365,15 @@ globalThis.WaffleTeardrops = (() => {
     for (const g of groups.values()) {
       const p = plan(sub, defs, {...settings(g), rules, strict: true});
       out.skipped.push(...p.skipped);
+      const dropsByKey = new Map();
+      for (const t of g.drops) for (const end of [0, 1]) {
+        const k = endKey(t.teardropTrack, t.teardropAnchor, end);
+        let l = dropsByKey.get(k); if (!l) dropsByKey.set(k, l = []);
+        l.push(t);
+      }
       p.add.forEach((it, k) => {
         const key = p.keys[k], slot = it.teardropTrack + key.slice(key.lastIndexOf("|")), at = spot(it);
-        for (const t of g.drops) if (endKey(t.teardropTrack, t.teardropAnchor, key.slice(-1)) === key) pairs.push({it, t, slot, d: dist(spot(t), at)});
+        for (const t of dropsByKey.get(key) || []) pairs.push({it, t, slot, d: dist(spot(t), at)});
       });
     }
     // Each new shape replaces the nearest drop of its track and anchor (an id stays with its end).
