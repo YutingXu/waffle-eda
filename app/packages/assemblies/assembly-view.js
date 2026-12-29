@@ -700,8 +700,7 @@ globalThis.WaffleAssemblyView = (() => {
       r.dataset.key = "diag:" + msg.slice(0, 32);
       rows.push(r);
     }
-    for (const w of findings?.waived || []) {
-      const v = w.violation || w, rec = w.record || w.waiver;
+    for (const {violation: v, record: rec} of findings?.waived || []) {
       const acts = rec?.store !== "child" && rec?.id && !model.readOnly ? [small(t("assembly.remove_waiver"), {run: () => tab.removeWaiver(rec.id)})] : [];
       const r = K.row({title: v.text, detail: rec?.from ? t("assembly.detail.waived_in", {from: rec.from, note: rec.note || ""}) : t("assembly.detail.waived_note", {note: rec?.note || ""}), meta: metaOf(K.badge(t("assembly.waived"), "info")), actions: acts, reveal: false});
       r.dataset.key = "waived:" + (rec?.id || v.key);

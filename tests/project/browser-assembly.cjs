@@ -567,13 +567,12 @@ require("../support/async-suite.cjs")(async () => {
     await waiveDlg.locator("textarea").fill("Verified by hand");
     await waiveDlg.locator("[data-variant=primary]").click();
     await waiveDlg.waitFor({state: "detached"});
-    const waivedOk = await page.evaluate(() => {
-      const waived = WaffleAssemblyUI.current().state.findings.waived.length;
-      WaffleNavHost.act("undo"); // undo waive
-      WaffleNavHost.act("undo"); // undo flip
-      return waived;
-    });
-    assert.ok(waivedOk >= 1, "Waive… in Assembly tab saved waiver cleanly");
+    // The reason stands at the waived problem, and the waiver can be removed there.
+    const waivedRow = page.locator(".asm-page:not([hidden]) .asm-detail .ui-row", {hasText: "Verified by hand"});
+    await waivedRow.first().waitFor();
+    await waivedRow.first().locator("button", {hasText: "Remove waiver"}).click();
+    await page.waitForFunction(() => !WaffleNavHost.project().waivers?.list?.length && !WaffleAssemblyUI.current().state.findings.waived.length);
+    await page.evaluate(() => { for (let i = 0; i < 3; i++) WaffleNavHost.act("undo"); }); // the removal, the waiver and the flip
 
     // P1.8 & P1.9: Connections search preserves focus across keystrokes; Tab strip ArrowRight preserves focus; background redraw preserves focused detail input
     await page.locator(".asm .ui-tab", {hasText: "Connections"}).click();

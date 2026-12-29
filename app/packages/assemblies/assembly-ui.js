@@ -54,7 +54,7 @@ globalThis.WaffleAssemblyUI = (() => {
     const p = host.project(), rep = C.problemReport(p);
     const isAsm = v => v?.domain === "assembly" || v?.check?.startsWith?.("assembly.");
     const active = (rep.active || []).filter(isAsm);
-    const waived = (rep.waived || []).filter(w => isAsm(w.violation || w));
+    const waived = G.WaffleWaivers.match(p, (rep.waived || []).filter(isAsm)).waived; // {violation, waiver, record}: with its reason
     const stale = (rep.stale || []).filter(s => isAsm(s.record || s));
     const spaceMeta = C.meta("project", "assembly-space");
     return {active, waived, stale, diagnostics: spaceMeta?.diagnostics || [], notes: spaceMeta?.notes || [], status: C.status?.("assembly") || null};
