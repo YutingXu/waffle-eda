@@ -38,7 +38,7 @@ MODULES.update({
     "arrange": _mod("packages/pcb-placement/arrange", "geometry", "model", "pcb-draw", "board-edit"),
     "legacy-command-contract": _mod("shell/commands-keymap/legacy-command-contract", optional=False),
     "commands-headless": _mod("shell/commands-keymap/commands-headless", "model", "wire-edit", "legacy-command-contract", "commit-followers", "headless-keeper", optional=False),
-    "checks": _mod("shell/problems-diagnostics/checks", "model", "waivers", "drc-findings", "erc-findings", "dfm-findings", "insights-findings"),  # unified checks: check, waive, waivers
+    "checks": _mod("shell/problems-diagnostics/checks", "model", "waivers", "drc-findings", "erc-findings", "dfm-findings", "insights-findings", "assembly-findings"),  # unified checks: check, waive, waivers
     "eco-findings": _mod("packages/eco-netlist/eco-findings"),  # Update PCB changes as cross.sync findings (checks-cross)
     "checks-cross": _mod("packages/cross-checks/cross-findings", "checks", "eco", "eco-findings", "signals"),  # cross-domain checks (check)
     "channel-tabs": _mod("packages/schematic-authoring/channel-tabs", "model", "sch-objects", "hierarchy", "sheet-connections"),  # sheet_cross_refs
@@ -48,8 +48,6 @@ MODULES.update({
     "placeholder-parts": _mod("packages/library/placeholder-parts", "generic-parts", "symbol-wizard"),  # placeholders (library-management §14)
     "hdi": _mod("packages/pcb-stackup/hdi", "stackup", "viastack", "rules"),  # hdi-mcp
     "support-placement": _mod("packages/pcb-placement/support-placement", "model", "connectivity", "board-edit", "pcb-draw", "region-limits"),  # sync-placement
-    "project-selection": _mod("kernel/model/project-selection", "revision-store", optional=False),
-    "revisions": _mod("packages/history-diff-merge/revisions", "project-selection", "variants", optional=False),  # board revisions: loaded with every command (read-only gate)
     "rule-groups": _mod("packages/drc/rule-groups", "model", "rules", "rule-sets"),  # parity-coming-soon: board rule sets
     "related-parts": _mod("packages/library/related-parts", "model"),  # parity-coming-soon: related components
 })
@@ -141,6 +139,16 @@ def cmd(description, kind, modules, props, required=(), actions=(), *, group=Non
         raise ValueError("An edit command takes one of GROUPS, and a read command none.")
     return {"description": description, "kind": kind, "group": group, "modules": ("commands-headless", "revisions") + tuple(modules), "props": props,
             "required": list(required), "actions": list(actions)}
+
+
+# One contact of an interface (WaffleAssembly.named), also an argument of edit_assembly.
+CONTACTS = {"type": "array", "minItems": 1, "maxItems": 2000, "items": {"type": "object", "additionalProperties": False, "required": ["object"], "properties": {
+    "object": S(256, minLength=1, description="Component ID or designator, or the ID of a free pad."),
+    "pad": S(64, description="Pad number. Omitted: every pad of the component, each named by its number."),
+    "name": S(160, minLength=1, description="Contact name (default: the pad number)."),
+    "role": S(160, description="What the contact carries, such as signal, return or identification. Both ends of a connection must agree."),
+    "required": dict(BOOL, description="Report it when nothing connects to it (default true)."),
+    "land": dict(BOOL, description="The bare copper under a part, which stays when the part is not fitted.")}}}
 
 
 COMMANDS = {
@@ -309,6 +317,25 @@ COMMANDS = {
                                  revision=S(80, description="Letter or ID of the draft to release. Defaults to the open draft."),
                                  overrides=release_overrides(include_git=False)),
                             group="revisions and variants"),
+    "publish_interface": cmd("Publish an interface of a board: the named contacts, with their roles, at which other boards of a product connect to it (assembly_report). "
+                             "One of the same name is changed; its contacts keep their identity by name. Optional connector records a board-side ribbon, ffc or joint statement (opens, at, play). Each revision freezes its interfaces.", "edit", ("assembly", "format-2-models"),
+                             dict(document_id=DOC, name=S(160, minLength=1), interface=S(160, minLength=1, description="ID or name of the interface to change, when name is a new name for it."),
+                                  contacts=dict(CONTACTS, minItems=0, description="Contacts of the interface; empty [] is allowed for non-contact parts (e.g. magnet or coil) with a joint statement."),
+                                  connector={"type": "object", "additionalProperties": False, "required": ["object"], "description": "Optional board-side connector or joint statement frozen with the board.", "properties": {
+                                      "object": S(256, minLength=1, description="Component ID or designator."),
+                                      "kind": {"enum": ["ribbon", "ffc", "joint"]},
+                                      "entry": {"enum": ["up", "left", "right", None]},
+                                      "contact_side": {"enum": ["board", "away", "left", "right", "both", None]},
+                                      "first": {"type": ["string", "null"], "maxLength": 160},
+                                      "opens": {"type": ["object", "null"], "additionalProperties": False, "properties": {
+                                          "at": {"type": "array", "items": {"type": "number", "minimum": -100000, "maximum": 100000}, "minItems": 3, "maxItems": 3},
+                                          "dir": {"type": "array", "items": {"type": "number", "minimum": -100000, "maximum": 100000}, "minItems": 3, "maxItems": 3},
+                                          "ref": {"type": "array", "items": {"type": "number", "minimum": -100000, "maximum": 100000}, "minItems": 3, "maxItems": 3}}},
+                                      "at": {"type": ["number", "null"], "minimum": -1000000, "maximum": 1000000},
+                                      "play": {"type": ["object", "null"], "additionalProperties": False, "properties": {
+                                          "nearer": {"type": "number", "minimum": 0}, "farther": {"type": "number", "minimum": 0},
+                                          "beside": {"type": "number", "minimum": 0}, "bend": {"type": "number", "minimum": 0, "maximum": 180}}},
+                                      "source": S(1024, minLength=1)}}), ["name", "contacts"], group="revisions and variants"),
     "set_revision_status": cmd("Mark a frozen revision obsolete or released again. Its snapshot never changes.", "edit", (),
                                dict(revision=S(80, minLength=1), status={"enum": ["released", "obsolete"]}), ["revision", "status"],
                                group="revisions and variants"),
@@ -474,6 +501,8 @@ COVERAGE = {
     "import-stackup": I("picks an external Altium .stackup file in the editor; headless stack-up edits use stackup_propose."),
     "import-report": (T, "import_design"),
     "panelize": (T, "panelize"),
+    "assembly": (T, "assembly_report"), "assembly-add-board": (T, "edit_assembly"), "assembly-connect": (T, "edit_assembly"), "assembly-copy-pairing": (T, "edit_assembly"),
+    "assembly-review-update": (T, "assembly_report"), "assembly-locate": (T, "edit_assembly"), "assembly-release": (T, "release_assembly"), "publish-interface": (C, "publish_interface"),
     # drawings (draftsman): created and edited with edit_drawing, exported with export_drawing (and export_pdf)
     "add-drawing": (T, "edit_drawing"), "drawing-view": (T, "edit_drawing"), "drawing-dim-linear": (T, "edit_drawing"),
     "drawing-dim-radial": (T, "edit_drawing"), "drawing-dim-ordinate": (T, "edit_drawing"), "drawing-callout": (T, "edit_drawing"),

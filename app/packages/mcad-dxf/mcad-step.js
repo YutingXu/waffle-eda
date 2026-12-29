@@ -43,6 +43,7 @@ globalThis.WaffleMCADStep = (() => {
     const t0 = now(), res = typeof text === "string" ? SI().tessellate(text) : text;
     if (res.error || !res.parts?.length) throw Error("The enclosure STEP could not be read" + (res.error || res.notes?.[0] ? ": " + (res.error || res.notes[0]) : "."));
     const enc = {name: String(o.name || "Enclosure"), digest: typeof text === "string" ? digest(text) : o.digest || "", bytes: typeof text === "string" ? text.length : 0,
+      ...(typeof text === "string" && {text}),
       raw: trianglesOf(res.parts), parts: res.parts, stats: res.stats, notes: res.notes || [], ms: 0};
     place(enc, o);
     enc.ms = Math.round(now() - t0);

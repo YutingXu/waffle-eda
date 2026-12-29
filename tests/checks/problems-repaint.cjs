@@ -32,6 +32,8 @@ globalThis.WaffleChecks = {
   problemReport() { return {revision, stamp: "", active, waived: [], stale: stale.map(r => ({...r}))}; },
   focus(_host, v) { focused.push(v); },
   status: () => drcStatus,
+  statusInfo: () => drcStatus && {kind: drcStatus === "Checking…" ? "checking" : "failed", text: drcStatus},
+  note: () => null, hasAssemblyRows: () => false,
   unchecked: () => uncheckedNote ? {...uncheckedNote} : null,
   formatter: source => source === "drc" && globalThis.WaffleDRC?.message || null, formatters: () => globalThis.WaffleDRC ? "drc" : ""
 };

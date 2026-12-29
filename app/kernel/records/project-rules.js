@@ -553,6 +553,21 @@ globalThis.WaffleProjectRules = (() => {
     return boards.length;
   }
 
+  const CLEARANCE_KEY = /^assembly\.([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/;
+  // Board-to-board clearance for product assemblies, stored on a 1-line assembly row so editing it never
+  // materializes PCB rules or rewrites .wpcb waivers. Defaults to 1 mm warning.
+  function betweenBoards(project) {
+    if (plain(project)) {
+      for (const key of Object.keys(project).filter(k => CLEARANCE_KEY.test(k)).sort((a, b) => a < b ? -1 : a > b ? 1 : 0)) {
+        const r = project[key];
+        if (!plain(r) || r.format !== "waffle-assembly-1" || r.type !== "clearance") continue;
+        if (typeof r.gap === "number" && Number.isFinite(r.gap) && r.gap >= 0 && r.gap <= 1e6 && SEVERITIES.includes(r.severity))
+          return {gap: r.gap, severity: r.severity, id: CLEARANCE_KEY.exec(key)[1]};
+      }
+    }
+    return {gap: 1, severity: "warning", id: null};
+  }
+
   const registerWithModel = W => {
     W.registerValidator?.("rules", {
       project(p, {invalid, lenient}) {
@@ -562,7 +577,7 @@ globalThis.WaffleProjectRules = (() => {
   };
   Host.when("model", registerWithModel, "validator:rules");
 
-  return Object.freeze({VERSION, SEVERITIES, WHERE, CLASS_KEYS, CALCULATION, types, ercType, isErc, appliesToBoard, layoutRule, validate, setAside, strip, book, forBoard, erc, ercFallbacks, sourceDocument, originRecords, edit, setBoard, setErc, setNetScope, setCalculationOptions, store, dropBoards, absorb,
+  return Object.freeze({VERSION, SEVERITIES, WHERE, CLASS_KEYS, CALCULATION, types, ercType, isErc, appliesToBoard, layoutRule, validate, setAside, strip, book, forBoard, erc, ercFallbacks, betweenBoards, sourceDocument, originRecords, edit, setBoard, setErc, setNetScope, setCalculationOptions, store, dropBoards, absorb,
     LEVEL_SEVERITY, SEVERITY_LEVEL});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleProjectRules;

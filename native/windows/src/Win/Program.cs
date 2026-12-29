@@ -105,6 +105,7 @@ namespace Waffle.Windows
     {
         readonly string root, support;
         readonly RecentProjects recent;
+        readonly LocatedProjects located;
         readonly TranslatorFiles translators;
         readonly bool qualification;
         readonly List<MainWindow> windows = new List<MainWindow>();
@@ -119,7 +120,9 @@ namespace Waffle.Windows
             this.support = support;
             this.translators = translators;
             this.qualification = qualification;
-            recent = new RecentProjects(new WinFs(), support);
+            var fs = new WinFs();
+            recent = new RecentProjects(fs, support);
+            located = new LocatedProjects(fs, support);
             OpenWindow(startup != null ? new[] { startup } : Array.Empty<string>(), startupLink);
         }
 
@@ -159,7 +162,7 @@ namespace Waffle.Windows
 
         MainWindow NewWindow(IList<string> paths, string link, WorkspaceWindows group, string id, string tab)
         {
-            var next = new MainWindow(root, support, paths, Open, translators, recent, link, qualification);
+            var next = new MainWindow(root, support, paths, Open, translators, recent, link, qualification, located);
             if (!qualification) next.UpdateUi = new WinUpdateUi(next, root, () => windows.ToList());
             next.UpdateReadiness = readiness;
             readiness = null;

@@ -208,5 +208,113 @@ require("../support/async-suite.cjs")(async () => {
   assert.deepEqual(recreate[0], {path:"Sheet.wsch",expected:null,data:edited});
   await assert.rejects(run({resolveOwner:{...request,current:{...current,bytes:encode(right)},chooseEdit:true}}), /changed on disk/);
   await assert.rejects(run({resolveOwner:{...request,path:"Unrelated.wsch",chooseEdit:true}}), /membership changed/);
+
+  // Key-matched projectSetting merges, 3-way waiver list merges, and 1-line clearance row.
+  {
+    require("../../app/shared/encoding-crypto/sha256.js");
+    require("../../app/kernel/records/design-query-record.js");
+    require("../../app/kernel/records/revision-record.js");
+    require("../../app/kernel/format2/format-2-upgrades.js");
+    require("../../app/packages/translator-worker/translator-provenance.js");
+    require("../../app/kernel/model/revision-store.js");
+    require("../../app/packages/drc/rules.js");
+    require("../../app/kernel/records/project-rules.js");
+    require("../../app/packages/insights/net-intent.js");
+    require("../../app/packages/assemblies/assembly-cable.js");
+    require("../../app/packages/assemblies/assembly-rows.js");
+    const P = globalThis.WaffleProjectRules, Rows = globalThis.WaffleAssemblyRows;
+    const makeProject = (name = "Demo") => {
+      const p = Waffle.project(name, []);
+      p.id = "01900000-0000-7000-8000-000000000001";
+      return p;
+    };
+    const manifestText = (p, previous) => previous ? textOf(F.edit(previous, M.manifestEdits(previous, p))) : textOf(M.fromEditor(p).files.find(({file}) => file.header.kind === "project").file);
+    const w = (id, key, note, extra = {}) => ({id, key, check: "assembly.contact-apart", holds: "until-changed", note, created: 1700000000000, title: "Contact apart", objects: [], geometry: {}, places: [{path: "", id: "01900000-0000-7000-8000-000000000010"}], ...extra});
+    const baseProj = makeProject(), baseText = manifestText(baseProj), baseFile = M.parse(baseText, {kind: "project"});
+    const cloneProj = p => JSON.parse(JSON.stringify(p));
+
+    // Two independent branches add waivers for the first time (0 -> +1 vs +1), each in a row of its own.
+    const oursP = cloneProj(baseProj), theirsP = cloneProj(baseProj);
+    oursP.waivers = {version: 1, list: [w("w-a", "k1", "Left note")]};
+    theirsP.waivers = {version: 1, list: [w("w-b", "k2", "Right note")]};
+    const oursText = manifestText(oursP, baseFile), theirsText = manifestText(theirsP, baseFile);
+    const idOfSetting = (txt, key) => [...M.parse(txt, {kind: "project"}).records()].find(r => r.kind === "projectSetting" && r.key === key)?.id;
+    assert.notEqual(idOfSetting(oursText, "waivers"), idOfSetting(theirsText, "waivers"));
+    const merged01 = mergeRecords(baseText, oursText, theirsText, "project");
+    assert.deepEqual(merged01.conflicts, []);
+    const merged01Proj = M.manifest(M.parse(merged01.text, {kind: "project"})).project;
+    assert.deepEqual(merged01Proj.waivers.list.map(x => x.id), ["w-a", "w-b"]);
+    assert.equal(mergeRecords(baseText, theirsText, oursText, "project").text, merged01.text, "waiver merge is symmetric");
+
+    // Existing saved projectSetting ID is preserved on re-save, and 0.8.9 random IDs still match by key and merge cleanly.
+    const legacyOurs = contents(project, {kind: "projectSetting", id: "01900000-0000-7000-8000-0000000000aa", key: "waivers", value: {format: "atrium-waivers", version: 1, list: [w("w-a", "k1", "Left")]}});
+    const legacyTheirs = contents(project, {kind: "projectSetting", id: "01900000-0000-7000-8000-0000000000bb", key: "waivers", value: {format: "atrium-waivers", version: 1, list: [w("w-b", "k2", "Right")]}});
+    const legacyBase = contents(project);
+    const legacyMerged = mergeRecords(legacyBase, legacyOurs, legacyTheirs, "project");
+    assert.deepEqual(legacyMerged.conflicts, []);
+    assert.deepEqual(M.manifest(M.parse(legacyMerged.text, {kind: "project"})).project.waivers.list.map(x => x.id), ["w-a", "w-b"]);
+    const savedPrev = M.parse(legacyOurs, {kind: "project"});
+    const savedProj = M.manifest(savedPrev).project;
+    savedProj.waivers.list.push(w("w-c", "k3", "More"));
+    assert.equal(idOfSetting(manifestText(savedProj, savedPrev), "waivers"), "01900000-0000-7000-8000-0000000000aa", "existing saved projectSetting ID is preserved");
+
+    // 1 -> +1 vs +1 concurrent waiver merge.
+    const oneBaseP = cloneProj(baseProj); oneBaseP.waivers = {format: "atrium-waivers", version: 1, list: [w("w-0", "k0", "Base")]};
+    const oneBaseText = manifestText(oneBaseP, baseFile), oneBaseFile = M.parse(oneBaseText, {kind: "project"});
+    const oneOursP = cloneProj(baseProj); oneOursP.waivers = {format: "atrium-waivers", version: 1, list: [w("w-0", "k0", "Base"), w("w-1", "k1", "Ours")]};
+    const oneTheirsP = cloneProj(baseProj); oneTheirsP.waivers = {format: "atrium-waivers", version: 1, list: [w("w-0", "k0", "Base"), w("w-2", "k2", "Theirs")]};
+    const merged11 = mergeRecords(oneBaseText, manifestText(oneOursP, oneBaseFile), manifestText(oneTheirsP, oneBaseFile), "project");
+    assert.deepEqual(merged11.conflicts, []);
+    assert.deepEqual(M.manifest(M.parse(merged11.text, {kind: "project"})).project.waivers.list.map(x => x.id), ["w-0", "w-1", "w-2"]);
+
+    // Same key with DIFFERENT meanings merges cleanly; same (key, meaning) with different note conflicts; same id edited differently conflicts.
+    const diffMeanO = cloneProj(baseProj); diffMeanO.waivers = {format: "atrium-waivers", version: 1, list: [w("w-eu", "k-same", "EU cable", {meaning: "{\"v\":\"eu\"}"})]};
+    const diffMeanT = cloneProj(baseProj); diffMeanT.waivers = {format: "atrium-waivers", version: 1, list: [w("w-us", "k-same", "US cable", {meaning: "{\"v\":\"us\"}"})]};
+    const mergedDiffMean = mergeRecords(baseText, manifestText(diffMeanO, baseFile), manifestText(diffMeanT, baseFile), "project");
+    assert.deepEqual(mergedDiffMean.conflicts, []);
+    assert.deepEqual(M.manifest(M.parse(mergedDiffMean.text, {kind: "project"})).project.waivers.list.map(x => x.id), ["w-eu", "w-us"]);
+
+    const sameTargetO = cloneProj(baseProj); sameTargetO.waivers = {format: "atrium-waivers", version: 1, list: [w("w-1", "k-same", "Note A", {meaning: "{\"v\":1}"})]};
+    const sameTargetT = cloneProj(baseProj); sameTargetT.waivers = {format: "atrium-waivers", version: 1, list: [w("w-2", "k-same", "Note B", {meaning: "{\"v\":1}"})]};
+    assert.equal(mergeRecords(baseText, manifestText(sameTargetO, baseFile), manifestText(sameTargetT, baseFile), "project").text, null, "conflicting same (key, meaning) must conflict");
+
+    const editIdO = cloneProj(baseProj); editIdO.waivers = {format: "atrium-waivers", version: 1, list: [w("w-0", "k0", "Edited A")]};
+    const editIdT = cloneProj(baseProj); editIdT.waivers = {format: "atrium-waivers", version: 1, list: [w("w-0", "k0", "Edited B")]};
+    assert.equal(mergeRecords(oneBaseText, manifestText(editIdO, oneBaseFile), manifestText(editIdT, oneBaseFile), "project").text, null, "conflicting edits to same waiver id must conflict");
+
+    // Duplicate non-waiver projectSetting keys with different IDs conflict instead of producing an unopenable manifest.
+    const dupA = contents(project, {kind: "projectSetting", id: "01900000-0000-7000-8000-0000000000c1", key: "customFlag", value: "a"});
+    const dupB = contents(project, {kind: "projectSetting", id: "01900000-0000-7000-8000-0000000000c2", key: "customFlag", value: "b"});
+    assert.equal(mergeRecords(legacyBase, dupA, dupB, "project").text, null, "duplicate projectSetting keys must conflict");
+
+    // Clearance row: deterministic ID, 1-line manifest change, 0 .wpcb change, merges cleanly alongside PCB rule edit.
+    const clrBase = makeProject(), clrBaseFiles = M.fromEditor(clrBase);
+    const clrBaseManifestFile = clrBaseFiles.files.find(({file}) => file.header.kind === "project").file;
+    const clrBasePcbFile = clrBaseFiles.files.find(({file}) => file.header.kind === "pcb").file;
+    const clrBaseManifest = textOf(clrBaseManifestFile);
+    assert.deepEqual(P.betweenBoards(clrBase), {gap: 1, severity: "warning", id: null});
+    assert.deepEqual(Rows.clearance(clrBase), {gap: 1, severity: "warning", id: null});
+
+    const branchA = cloneProj(clrBase);
+    const cid = Rows.clearanceId(branchA);
+    assert.equal(cid, Rows.clearanceId(clrBase), "clearance row ID is deterministic from project.id");
+    branchA["assembly." + cid] = {format: "waffle-assembly-1", type: "clearance", name: "Clearance between boards", gap: 2.5, severity: "error"};
+    assert.deepEqual(P.betweenBoards(branchA), {gap: 2.5, severity: "error", id: cid});
+    assert.deepEqual(Rows.clearance(branchA), {gap: 2.5, severity: "error", id: cid});
+    const branchAManifest = manifestText(branchA, clrBaseManifestFile);
+    const branchAPcbEdits = M.documentEdits(clrBasePcbFile, branchA.documents.find(d => d.kind === "pcb"));
+    assert.equal(branchAManifest.trim().split("\n").length - clrBaseManifest.trim().split("\n").length, 1, "clearance adds exactly 1 manifest line");
+    assert.deepEqual([branchAPcbEdits.put, branchAPcbEdits.remove], [[], []], "clearance touches 0 lines of .wpcb");
+
+    const branchB = cloneProj(clrBase);
+    P.edit(branchB, book => { book.list[0].name = "Custom Clearance Name"; });
+    const branchBManifest = manifestText(branchB, clrBaseManifestFile);
+    const mergedClrRules = mergeRecords(clrBaseManifest, branchAManifest, branchBManifest, "project");
+    assert.deepEqual(mergedClrRules.conflicts, [], "assembly clearance + PCB rule edit merges with 0 conflicts");
+    const reopened = M.manifest(M.parse(mergedClrRules.text, {kind: "project"})).project;
+    assert.deepEqual(P.betweenBoards(reopened), {gap: 2.5, severity: "error", id: cid});
+    assert.ok(reopened.rules.list.some(r => r.name === "Custom Clearance Name"));
+  }
+
   console.log("Native record merge preserves independent edits, ordering, opaque data, and original conflict inputs.");
 });

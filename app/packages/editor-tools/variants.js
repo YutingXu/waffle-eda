@@ -419,7 +419,18 @@ globalThis.WaffleVariants = (() => {
     while (taken(name)) name = (clean(base).slice(0, LIMIT.name - 4) || "Variant") + " " + (++n);
     return name;
   }
-  function create(project, {name, description, from} = {}) {
+  // What a variant chose for the rows of a product (choices, assembly-rows.js) goes with it: to a copy (to), or away (null). touched: as in
+  // setParts, for the callers that keep an undo journal.
+  function carryChoices(project, from, to, touched) {
+    const fields = [];
+    for (const [key, row] of Object.entries(project)) if (key.startsWith("assembly.") && obj(row?.choices) && Object.hasOwn(row.choices, from)) {
+      const {choices: {[from]: choice, ...rest}, ...bare} = row, choices = to === null ? rest : {...row.choices, [to]: structuredClone(choice)};
+      project[key] = Object.keys(choices).length ? {...row, choices} : bare;
+      fields.push(key);
+    }
+    touched?.push(FIELDS, ...(fields.length ? [{fields}] : []));
+  }
+  function create(project, {name, description, from} = {}, touched) {
     if (list(project).length >= LIMIT.variants) throw Error("At most " + LIMIT.variants + " variants are supported.");
     const src = from != null ? find(project, from) : null;
     const v = {id: newId(), name: uniqueName(project, name || (src ? src.name + " copy" : "Variant " + (list(project).length + 1))), parts: src ? JSON.parse(JSON.stringify(src.parts || {})) : {}};
@@ -427,12 +438,13 @@ globalThis.WaffleVariants = (() => {
     if (d) v.description = String(d).slice(0, LIMIT.description);
     if (!Array.isArray(project.variants)) project.variants = [];
     project.variants.push(v);
+    if (src) carryChoices(project, src.id, v.id, touched); else touched?.push(FIELDS);
     bumpVariant(v);
     return v;
   }
-  const duplicate = (project, id, name) => {
+  const duplicate = (project, id, name, touched) => {
     const src = find(project, id) || fail(id);
-    return create(project, {name: name || src.name + " copy", from: src.id});
+    return create(project, {name: name || src.name + " copy", from: src.id}, touched);
   };
   function fail(id) { throw Error("There is no assembly variant called " + id + "."); }
   function rename(project, id, {name, description} = {}) {
@@ -448,12 +460,13 @@ globalThis.WaffleVariants = (() => {
     bumpVariant(v);
     return v;
   }
-  function remove(project, id) {
+  function remove(project, id, touched) {
     const v = find(project, id);
     if (!v) return false;
     project.variants = project.variants.filter(x => x !== v);
     if (project.activeVariant === v.id) delete project.activeVariant;
     if (!project.variants.length) delete project.variants;
+    carryChoices(project, v.id, null, touched);
     bumpVariant(v);
     return true;
   }

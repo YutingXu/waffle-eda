@@ -8,7 +8,10 @@ globalThis.WaffleMCPFolder = (() => {
   const DOCS = new Set(Object.keys(F.documentSuffix));
   const utf8 = new TextDecoder("utf-8", {fatal: true});
   const stepUTF8 = new TextDecoder("utf-8", {fatal: true, ignoreBOM: true});
-  let opened, writing, aside; // writing: the steps of a new project (initial). aside: the session's project, while another is read.
+  let opened, writing; // writing: the steps of a new project (initial).
+  // The reader of a project read beside the bound one (args.beside): a product's child, or the source of a layout block.
+  // The bound project's own reader stays as it was, so what is saved next is still planned against it.
+  let beside;
 
   const {encode: base64, decode: bytes} = globalThis.WaffleBase64;
 
@@ -106,6 +109,10 @@ globalThis.WaffleMCPFolder = (() => {
   }
 
   function project() {
+    const [head, model] = projectModel();
+    return [head, JSON.stringify(model)];
+  }
+  function projectModel() {
     const {files, manifest, version, models} = opened;
     const result = {...manifest.project, documents: [], library: []}, blocks = [];
     if (manifest.releases.length) result.releaseDescriptors = M.releaseDescriptors(manifest.releases);
@@ -146,7 +153,7 @@ globalThis.WaffleMCPFolder = (() => {
       ...(manifest.revisionPacks.length && {revision_packs: manifest.revisionPacks.map(ref => ({...ref, path: M.assetPath(ref)}))}),
       ...(assets.length && {revision_assets: assets.sort()}),
       ...(version && {members: opened.members.map(({path, sha256}) => [path, sha256]),
-        manifest_sha256: F.sha256(F.serialize(opened.root))})}, JSON.stringify(result)];
+        manifest_sha256: F.sha256(F.serialize(opened.root))})}, result];
   }
   // The frozen revisions' chunk packs, read on demand (automation.py revision_store): one pack per call, checked against
   // the manifest's reference. Their chunks wait in revisionStore until the session adopts them (headless.js
@@ -168,6 +175,30 @@ globalThis.WaffleMCPFolder = (() => {
     opened.revisionStore = Object.assign(opened.revisionStore || {}, chunks);
     opened.packIndex = [...(opened.packIndex || []).filter(pack => pack.ref.sha256 !== sha256), {ref, hashes}];
     return [{chunks: hashes.length}];
+  }
+
+  // What the revisions a product asks for, by letter or ID, are read from. One the project does not have is left out.
+  // newest: also the newest released revision.
+  function revisionNeeds({revisions, newest}) {
+    const {manifest} = opened, Store = globalThis.WaffleRevisionStore, entries = [...new Set([...revisions.map(ref => Store.find(manifest.project, ref)), newest && Store.releasedOf(manifest.project).at(-1)])].filter(Boolean);
+    const packs = new Map(entries.flatMap(r => manifest.revisionPacksOf[r.id] || []).map(ref => [ref.sha256, {sha256: ref.sha256, path: M.assetPath(ref)}]));
+    return {packs: [...packs.values()], assets: M.revisionAssetPaths(entries).sort()};
+  }
+  // The project read beside the bound one, as a product's child (assembly.js): owner has the revisions whose packs were
+  // read and, with working, the saved design. manufacturing: also the import data its fabrication files need, as
+  // {provenance, notes}, once every member was read. Its reader is let go.
+  function child({working, manufacturing}) {
+    const reader = beside, own = opened;
+    beside = undefined;
+    opened = reader;
+    try {
+      const owner = working ? projectModel()[1] : {...reader.manifest.project};
+      owner.revisionStore = reader.revisionStore || {};
+      globalThis.WaffleRevisionStore.checkSnapshots(owner, owner.revisionStore, {packsOf: reader.manifest.revisionPacksOf, failed: reader.failedPacks, missingAssets: reader.missingAssets});
+      if (!manufacturing) return {owner};
+      const [{import_notes: notes = []}, provenance] = exportProvenance({manufacturing});
+      return {owner, provenance: JSON.parse(provenance), notes};
+    } finally { opened = own; }
   }
 
   // After the native transaction, only installed bytes with their actual
@@ -311,13 +342,17 @@ globalThis.WaffleMCPFolder = (() => {
     (opened.missingAssets ||= new Set()).add(path);
     return [{missing: path}];
   }
-  const actions = {start, feed, owner, project, refresh, revision_pack: revisionPack, revision_asset: revisionAsset, version:()=>({source_sha256:opened?.version}),
-    aside:({back}) => { [opened, aside] = back ? [aside] : [undefined, opened]; return {}; },
+  const actions = {start, feed, owner, project, refresh, revision_needs: revisionNeeds, revision_pack: revisionPack, revision_asset: revisionAsset, version:()=>({source_sha256:opened?.version}),
+    let_go: () => { opened = undefined; return {}; },
     read_rules: readRules, export_provenance: exportProvenance, initial, initial_next:initialNext, initial_stop:initialStop, template};
   function run(args, body) {
     const action = actions[args.action];
     if (!action) throw Error("Unknown native folder reader operation.");
-    return action(args, body);
+    if (!args.beside) return action(args, body);
+    const own = opened;
+    opened = beside;
+    try { return action(args, body); }
+    finally { beside = opened; opened = own; }
   }
-  return Object.freeze({run, saved: () => opened});
+  return Object.freeze({run, saved: () => opened, child});
 })();

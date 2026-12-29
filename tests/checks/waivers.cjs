@@ -92,7 +92,7 @@ test("schematic waivers live in project.waivers; insight dismissals read through
   assert.deepEqual(recs.map(r => r.store).sort(), ["insights", "project"]);
   assert.equal(recs.find(r => r.store === "insights").note, "ok");
   assert.equal(W.remove(p, ["neck:abc", w.id]), 2);
-  assert.deepEqual(p.waivers.list, []); assert.deepEqual(p.insights.dismissed, {});
+  assert.equal(p.waivers, undefined); assert.deepEqual(p.insights.dismissed, {});
 });
 
 test("waivers survive validation and save; malformed records are ignored", () => {
@@ -144,6 +144,107 @@ test("diffs: waivers added, removed, changed and stale", () => {
   assert.deepEqual(changes.map(c => c.kind).sort(), ["waiver.added", "waiver.changed", "waiver.stale"]);
   board.drcWaivers = [];
   assert.deepEqual(WaffleDiff.compare(mid, p).changes.filter(c => c.category === "waivers").map(c => c.kind).sort(), ["waiver.added", "waiver.removed", "waiver.stale"]);
+});
+
+test("assembly waivers: places, final refusal, note required, meaning/always, multi-meaning, folded subset, child carried, keep/diff/remove", () => {
+  const p = {id: "p1", name: "Prod", documents: [], library: [], variants: [{id: "v-eu", name: "Europe"}, {id: "v-us", name: "US"}],
+    "assembly.m1": {type: "instance"}, "assembly.m2": {type: "instance"}, "assembly.m3": {type: "instance"}, "assembly.m4": {type: "instance"},
+    "assembly.mate1": {type: "mate"}, "interface.f1": {name: "J1"}};
+  const mk = (overrides = {}) => WaffleFindings.make({
+    key: "assembly.boards-close:1111111111111111", check: "assembly.boards-close", source: "assembly",
+    severity: "warning", domain: "assembly", doc: null, objects: [], text: "Boards close",
+    places: [{path: "m1", id: "u1"}, {path: "m2", id: "u2"}],
+    measure: {actual: 0.4, required: 1, limit: "min", unit: "mm"}, ...overrides
+  }, {});
+
+  // Final findings and empty notes are refused for assembly domain only.
+  assert.throws(() => W.waive(p, mk({final: true}), {note: "try"}), /cannot be waived\. Correct it/);
+  assert.throws(() => W.waive(p, mk(), {note: "   "}), /Enter a reason/);
+
+  // Stored with objects: [] + places; while-not-worse nudges better -> holds, worse -> stale; always ignores meaning.
+  const wClose = W.waive(p, mk(), {note: "fixture verified"});
+  assert.deepEqual(wClose.objects, []);
+  assert.deepEqual(wClose.places, [{path: "m1", id: "u1"}, {path: "m2", id: "u2"}]);
+  assert.equal(W.match(p, [mk({measure: {actual: 0.45, required: 1, limit: "min", unit: "mm"}})]).waived.length, 1, "farther apart holds");
+  assert.equal(W.match(p, [mk({measure: {actual: 0.35, required: 1, limit: "min", unit: "mm"}})]).stale.length, 1, "closer turns stale");
+  assert.equal(W.match(p, [mk({measure: {actual: 0.4, required: 1.5, limit: "min", unit: "mm"}})]).stale.length, 1, "tighter rule turns stale");
+
+  // Variant anchor (path: "") validates against project.variants.
+  const vSame = mk({key: "assembly.variant-same:222", check: "assembly.variant-same", measure: null, places: [{path: "", id: "v-eu"}], meaning: "{\"v\":\"v-eu\"}"});
+  const wVar = W.waive(p, vSame, {note: "intentional"});
+  assert.equal(W.match(p, [vSame]).waived.length, 1);
+  p.variants = [{id: "v-us", name: "US"}];
+  assert.equal(W.match(p, [vSame]).stale.length, 1, "deleted variant turns waiver stale");
+  p.variants = [{id: "v-eu", name: "Europe"}, {id: "v-us", name: "US"}];
+
+  // holds: "always" ignores meaning changes.
+  const vMean = mk({key: "assembly.contact-open:333", check: "assembly.contact-open", measure: null, places: [{path: "", id: "mate1"}], meaning: "{\"reason\":\"mask\"}"});
+  W.waive(p, vMean, {note: "accept", holds: "until-changed"});
+  assert.equal(W.match(p, [mk({key: "assembly.contact-open:333", check: "assembly.contact-open", measure: null, places: [{path: "", id: "mate1"}], meaning: "{\"reason\":\"unfitted\"}"})]).stale.length, 1, "meaning change turns until-changed stale");
+  W.waive(p, vMean, {note: "always ok", holds: "always"});
+  assert.equal(W.match(p, [mk({key: "assembly.contact-open:333", check: "assembly.contact-open", measure: null, places: [{path: "", id: "mate1"}], meaning: "{\"reason\":\"unfitted\"}"})]).waived.length, 1, "always ignores meaning change");
+
+  // Multiple entries for same key with distinct meanings coexist cleanly (Europe vs US).
+  const vEu = mk({key: "assembly.cable-wiring:444", check: "assembly.cable-wiring", measure: null, places: [{path: "", id: "mate1"}], meaning: "{\"var\":\"eu\"}"});
+  const vUs = mk({key: "assembly.cable-wiring:444", check: "assembly.cable-wiring", measure: null, places: [{path: "", id: "mate1"}], meaning: "{\"var\":\"us\"}"});
+  const wEu = W.waive(p, vEu, {note: "EU ok"});
+  const wUs = W.waive(p, vUs, {note: "US ok"});
+  assert.notEqual(wEu.id, wUs.id, "distinct meanings create separate waivers under same key");
+  const mEu = W.match(p, [vEu]), mUs = W.match(p, [vUs]);
+  assert.equal(mEu.waived.length, 1); assert.equal(mEu.stale.length, 0); assert.equal(mEu.states.get(wUs.id), "unused");
+  assert.equal(mUs.waived.length, 1); assert.equal(mUs.stale.length, 0); assert.equal(mUs.states.get(wEu.id), "unused");
+
+  // Folded module finding: subset holds (Demo 3 <= Base 4), 5th copy stale, deleting Mod1 or Mod2 symmetric, keep() updates places or refuses deleted place.
+  const foldPlaces = ids => ids.map(id => ({path: id, id: "sub-src"}));
+  const vFold4 = mk({key: "assembly.child-obsolete:555", check: "assembly.child-obsolete", measure: null, places: foldPlaces(["m1", "m2", "m3", "m4"]), meaning: "{\"root\":\"aaa\"}"});
+  const wFold = W.waive(p, vFold4, {note: "4 copies accepted"});
+  assert.equal(W.match(p, [mk({key: "assembly.child-obsolete:555", check: "assembly.child-obsolete", measure: null, places: foldPlaces(["m1", "m3", "m4"]), meaning: "{\"root\":\"aaa\"}"})]).waived.length, 1, "Demo subset holds");
+  p["assembly.m5"] = {type: "instance"};
+  const vFold5 = mk({key: "assembly.child-obsolete:555", check: "assembly.child-obsolete", measure: null, places: foldPlaces(["m1", "m2", "m3", "m4", "m5"]), meaning: "{\"root\":\"aaa\"}"});
+  assert.equal(W.match(p, [vFold5]).stale.length, 1, "5th copy turns waiver stale");
+  const beforeKeep = clone(p);
+  W.keep(p, wFold.id, vFold5);
+  assert.equal(W.match(p, [vFold5]).waived.length, 1, "keep() updates places to cover 5th copy");
+  assert.ok(W.diff(beforeKeep, p).some(d => d.kind === "changed" && d.fields.includes("baseline")), "diff() detects places baseline change");
+  delete p["assembly.m2"];
+  assert.equal(W.match(p, [vFold4]).states.get(wFold.id), "stale", "deleting Mod2 turns folded waiver stale");
+  assert.equal(W.match(p, [vFold4]).states.get(wClose.id), "stale", "deleting Mod2 also turns boards-close waiver stale");
+  assert.throws(() => W.keep(p, wFold.id), /boards or connections were removed/);
+  p["assembly.m2"] = {type: "instance"};
+
+  // Child-module carried waiver waives without writing into parent.waivers.
+  const vCarried = mk({key: "assembly.supply:666", check: "assembly.supply", measure: null, places: [{path: "m1", id: "mateX"}], carried: {id: "cw-1", note: "waived in module", holds: "until-changed", from: "Sensor Rev A"}});
+  const beforeCount = p.waivers.list.length;
+  const mCar = W.match(p, [vCarried]);
+  assert.equal(mCar.active.length, 0);
+  assert.equal(mCar.waived.length, 1);
+  assert.equal(mCar.waived[0].record.store, "child");
+  assert.equal(mCar.waived[0].record.from, "Sensor Rev A");
+  assert.equal(p.waivers.list.length, beforeCount, "carried waiver is never copied into parent");
+
+  // Removing all project waivers deletes project.waivers.
+  W.remove(p, W.records(p).map(r => r.id));
+  assert.equal(p.waivers, undefined, "empty project.waivers is deleted");
+});
+
+test("re-waiving a non-assembly calculation finding with updated meaning updates in place without permanent stale waiver", () => {
+  const {p, sheet} = fixture();
+  const calc = meaning => WaffleFindings.make({
+    key: "schematic.calculation:calc-r1", check: "schematic.calculation", source: "erc",
+    severity: "warning", domain: "schematic", doc: sheet.id,
+    objects: [{doc: sheet.id, id: "u1"}], at: [], text: "Calculation " + meaning,
+    origin: {kind: "calculation"}
+  }, {meaning});
+  const v1 = calc("R=1k"), v2 = calc("R=2k");
+  const w1 = W.waive(p, v1, {note: "first"});
+  assert.equal(p.waivers.list.length, 1);
+  assert.equal(W.match(p, [v2], {complete: () => true}).stale.length, 1, "changed calculation meaning turns waiver stale");
+  const w2 = W.waive(p, v2, {note: "second"});
+  assert.equal(w2.id, w1.id, "non-assembly calculation re-waive updates existing waiver in place");
+  assert.equal(p.waivers.list.length, 1, "no duplicate waiver appended for non-assembly calculation finding");
+  const m = W.match(p, [v2], {complete: () => true});
+  assert.equal(m.waived.length, 1);
+  assert.equal(m.stale.length, 0, "no permanent stale waiver remains after re-waiving");
 });
 
 console.log(passed + " waivers tests passed");

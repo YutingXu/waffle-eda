@@ -71,6 +71,7 @@ namespace Waffle.Windows
         }
         internal object StageAsset(string owner, string type, Stream selected)
         {
+            RequireWritable();
             owner = FolderFormat.Id(owner); AssetExtensions(type);
             lock (gate)
             {
@@ -134,6 +135,7 @@ namespace Waffle.Windows
             lock (gate)
             {
                 CheckOpen();
+                RequireWritable();
                 var scope = DraftScope ?? throw FolderFormat.Invalid("private draft root");
                 string owner = FolderFormat.Id(FolderFormat.Text(r,"ownerId"));
                 var reference = FolderFormat.Get(r,"assetRef") as Map ?? throw FolderFormat.Invalid("private attachment");
@@ -208,7 +210,7 @@ namespace Waffle.Windows
         }
         internal bool DropAsset(string key)
         {
-            lock (gate) { if (key != null && assets.TryGetValue(key, out var a)) { assets.Remove(key); a.Dispose(); } return true; }
+            lock (gate) { RequireWritable(); if (key != null && assets.TryGetValue(key, out var a)) { assets.Remove(key); a.Dispose(); } return true; }
         }
         void ReleaseMedia(string lease)
         {
@@ -234,6 +236,7 @@ namespace Waffle.Windows
             lock (gate)
             {
                 CheckOpen();
+                RequireWritable();
                 var owner = FolderFormat.Id(FolderFormat.Text(r, "ownerId"));
                 if (!(FolderFormat.Get(r, "assetRef") is Map reference)) throw FolderFormat.Invalid("attachment reference");
                 string hash = FolderFormat.Text(reference, "sha256"), type = FolderFormat.Text(reference, "mediaType"); AssetExtensions(type);
@@ -291,6 +294,7 @@ namespace Waffle.Windows
             lock (gate)
             {
                 CheckOpen();
+                RequireWritable();
                 var p = ".waffle/local/workspace-v1.json"; const int cap = 1024 * 1024;
                 var value = FolderFormat.Get(r, "state") ?? FolderFormat.Get(r, "localState");
                 if (value == null)

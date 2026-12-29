@@ -577,6 +577,9 @@ globalThis.WaffleUI = (() => {
         if (!dlg || modals.has(dlg)) return;
         const from = event.relatedTarget;
         const state = {from, parent:from?.closest?.("dialog[open]") || modalStacks.get(d)?.at(-1), escaped:false};
+        // A document view can draw its controls again while the dialog is open: the opener is then the one in its place.
+        const view = from?.closest?.(".doc-view");
+        if (view) state.place = G.WaffleUIKit?.placeOf(view, from);
         modals.set(dlg, state);
         // A later press can remove its own row, leaving focus on the body. Its focus is no longer
         // ours to restore, even when the press came before the queued close event (#653).
@@ -586,6 +589,7 @@ globalThis.WaffleUI = (() => {
           const closedAt = state.closedAt ?? presses;
           (winOf(d).requestAnimationFrame || requestAnimationFrame)(() => {
             if (dlg.open || closedAt !== presses) return;
+            if (state.place && !available(state.from)) state.from = state.place.find() || state.from;
             const current = d.activeElement;
             const modal = current?.closest?.("dialog:modal");
             if (modal || d.querySelector("dialog:modal")) {
@@ -596,7 +600,7 @@ globalThis.WaffleUI = (() => {
               return;
             }
             const lost = current === d.body || !available(current);
-            const returnToOpener = dlg.dataset.returnFocus === "opener" || (state.parent?.open && available(state.from));
+            const returnToOpener = dlg.dataset.returnFocus === "opener" || (state.parent?.open && available(state.from)) || (state.from?.closest?.(".doc-view") && available(state.from));
             if (d !== doc) {
               if (lost && state.from && state.from !== d.body && available(state.from)) state.from.focus({preventScroll:true});
               return;
@@ -664,9 +668,15 @@ globalThis.WaffleUI = (() => {
           : event.key === "Home" ? 0 : event.key === "End" ? choices.length - 1 : -1;
         if (next < 0) return;
         event.preventDefault();
-        choices[next].click();
         const state = radio ? "aria-checked" : "aria-selected";
-        const live = items(), target = live.find(n => n.getAttribute(state) === "true") || live[next];
+        for (const n of choices) n.tabIndex = n === choices[next] ? 0 : -1;
+        choices[next].focus();
+        choices[next].click();
+        const liveGroup = group.isConnected ? group : d.activeElement?.closest?.(".ui-tabs[role=tablist],.ui-segmented[role=radiogroup]");
+        if (!liveGroup) return;
+        const live = [...liveGroup.querySelectorAll(selector)].filter(n =>
+          n.closest("[role=" + role + "]") === liveGroup && available(n) && n.getAttribute("aria-disabled") !== "true");
+        const target = live.find(n => n.getAttribute(state) === "true") || live[next];
         for (const n of live) n.tabIndex = n === target ? 0 : -1;
         target?.focus();
       };

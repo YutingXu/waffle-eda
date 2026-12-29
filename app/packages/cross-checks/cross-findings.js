@@ -103,7 +103,7 @@ globalThis.WaffleCrossFindings = (() => {
     if (!E?.settings) return out;
     const cfg = E.settings(p), defs = defsOf(p), schDefs = new Map(), refs = boardRefs(p);
     for (const s of p.documents.filter(d => d.kind === "schematic")) for (const i of partsOf(s)) if (defs.get(i.def)?.symbol) for (const r of refs(s, i)) schDefs.set(r, defs.get(i.def));
-    const CLASS = {Warning: "warning", Error: "error", Fatal: "error"}, PIN = E.PIN_TYPES;
+    const PIN = E.PIN_TYPES;
     for (const b of p.documents.filter(d => d.kind === "pcb")) {
       const nets = new Map();
       for (const part of partsOf(b)) {
@@ -117,15 +117,11 @@ globalThis.WaffleCrossFindings = (() => {
         }
       }
       for (const [net, typed] of nets) {
-        const types = [...typed.keys()].sort((a, b) => a - b);
-        for (let x = 0; x < types.length; x++) for (let y = x; y < types.length; y++) {
-          const a = types[x], c = types[y], mode = cfg.matrix[Math.min(a, c) + "," + Math.max(a, c)];
-          if (!CLASS[mode] || (a === c && typed.get(a).length < 2)) continue;
-          const involved = a === c ? typed.get(a) : [...typed.get(a), ...typed.get(c)];
+        for (const {a, b: c, severity, involved} of E.pinClashes(typed, cfg.matrix)) {
           // Pins the schematic already joins: ERC reports them there.
           const joined = sch => { const names = new Set(involved.map(v => sch.get(up(v.part.ref) + "/" + v.num))); return names.size === 1 && !names.has(undefined); };
           const pinText = v => PIN[E.pinType(v.q)] + " pin " + v.part.ref + "-" + v.num;
-          out.push({joined, row: {check: "cross.pinMatrix", severity: CLASS[mode], doc: b.id, domain: "layout", objects: involved.slice(0, 8).map(v => ({doc: b.id, id: v.part.id})),
+          out.push({joined, row: {check: "cross.pinMatrix", severity, doc: b.id, domain: "layout", objects: involved.slice(0, 8).map(v => ({doc: b.id, id: v.part.id})),
             at: [{doc: b.id, point: [involved[0].part.x, involved[0].part.y]}], sig: net + "|" + a + "," + c, subject: {net},
             text: "Board net " + net + " connects " + (a === c ? "multiple " + PIN[a] + " pins" : PIN[a] + " and " + PIN[c] + " pins") + " (" + involved.slice(0, 4).map(pinText).join(", ") +
               (involved.length > 4 ? " and " + (involved.length - 4) + " more" : "") + "), which the schematic keeps apart"}});

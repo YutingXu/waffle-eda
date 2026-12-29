@@ -181,7 +181,7 @@ MODULES = ModuleTable({
     "connectivity": _app("packages/connectivity/connectivity", "model", "pcb-appearance", "net-ties", "engine-core", "polygon-pour"),
     "revision-review": _app("packages/review/revision-review", "model"),
     "board-runner": (HERE / "board-runner.js", ("model", "net-intent", "altium-rules", "rules", "drc-pours", "signals", "blocks", "connectivity", "revision-review", "query"), False),
-    "variants": _app("packages/editor-tools/variants", "model"),
+    "variants": _app("packages/editor-tools/variants", "model", "hierarchy"),  # hierarchy: the sheets of a board (model.js notFittedParts)
     "multichannel": _app("packages/schematic-authoring/multichannel", "model", "sch-objects", "hierarchy", "spatial", optional=True),  # spatial: Copy Room Formats screens copies
     "rooms": _app("packages/pcb-editing/rooms", "model", optional=True),
     "core": (None, ("model", "commit-followers", "headless-keeper", "sch-objects", "hierarchy", "altium-rules", "rules", "signals", "blocks", "proposal", "variants", "multichannel", "rooms"), False),
@@ -424,6 +424,21 @@ MODULES = ModuleTable({
     "design-copy": _app("shell/project-io-staging/design-copy", "signals"),
     "release-jobs": _app("shell/project-io-staging/release-jobs", "jobs", "design-copy", "release", "dfm", "multichannel", "mcad-step", "part-models",
                          "sch-harness", "calculations", "library-store", "router", optional=True),
+    "project-selection": _app("kernel/model/project-selection", "revision-store"),
+    "revisions": _app("packages/history-diff-merge/revisions", "project-selection", "variants"),  # board revisions: loaded with every command (read-only gate)
+    # Product assemblies: mcp/assembly.js runs them, and the Assembly tab in its worker (import-worker.js).
+    "assembly-findings": _app("packages/assemblies/assembly-findings", "findings"),
+    "assembly-cable": _app("packages/assemblies/assembly-cable", "revision-store", "net-intent", "erc", "geometry"),
+    "assembly-rows": _app("packages/assemblies/assembly-rows", "assembly-cable"),
+    "assembly-tree": _app("packages/assemblies/assembly-tree", "assembly-rows", "project-selection", "variants"),
+    "assembly": _app("packages/assemblies/assembly", "assembly-tree", "multichannel", "erc", "mask-openings", "geometry", "assembly-findings", "waivers"),
+    "assembly-cable-route": _app("packages/assemblies/assembly-cable-route", "headless", "mesh-distance"),
+    "assembly-fit": _app("packages/assemblies/assembly-fit", "assembly", "assembly-cable-route", "collision-3d", "geometry-material", "part-models"),
+    "assembly-step": _app("packages/assemblies/assembly-step", "assembly-fit", "step-export", "step-solids"),
+    "assembly-cable-sheet": _app("packages/assemblies/assembly-cable-sheet", "assembly-cable", "bom"),
+    "assembly-build": _app("packages/assemblies/assembly-build", "assembly", "bom"),
+    "assembly-release": _app("packages/assemblies/assembly-release", "assembly", "assembly-findings", "waivers", "assembly-cable-sheet", "assembly-build", "revisions", "release", "output-jobs", "dfm", "stackup", "bom", "part-models"),
+    "assembly-jobs": _app("packages/assemblies/assembly-jobs", "jobs", "waivers", "assembly-findings", "assembly", "format-2-closure", "format-2-models"),
     # What the worker with a copy of the open design can run: a release, and the engine calls of WaffleAPI.
     "design-jobs": (None, ("release-jobs", *API_CALLS, "annotate", "autorouter", "fanout", "autoplace", "route-planner", "plane-planner"), False),
     # fab-presets: Fab Capability Presets (data in app/fab-presets/) and the DFM check

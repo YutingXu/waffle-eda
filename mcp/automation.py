@@ -25,6 +25,7 @@ import zipfile
 import zlib
 from output_lock import save_lock
 import confined_files
+from folder_files import nothing_committed
 
 def _encode_png(width, height, rgba_bytes):
     """Encode raw 8-bit RGBA bytes into a standard PNG byte string using stdlib zlib."""
@@ -136,7 +137,7 @@ STEP_TOOLS = STEP_TOOLS + ("export_altium", "export_design")  # Registered trans
 STEP_TOOLS = STEP_TOOLS + ("create_symbol_from_table",)  # Symbol Wizard (app/packages/library/symbol-wizard.js)
 STEP_TOOLS = STEP_TOOLS + ("place_generic_part", "edit_generic_part")  # generic parts (app/packages/library/generic-parts.js)
 STEP_TOOLS = STEP_TOOLS + ("find_parts", "add_library_part", "connect", "read_netlist", "validate_netlist", "export_netlist", "import_netlist", "multi_route", "route_bus")  # authoring v2, netlists, multi-route (authoring.py)
-STEP_TOOLS = STEP_TOOLS + ("apply_fab_preset", "dfm_check", "check", "list_insights", "constraints", "signals", "waivers", "mcad_status")  # inspection, checks, signals, mcad
+STEP_TOOLS = STEP_TOOLS + ("apply_fab_preset", "dfm_check", "check", "list_insights", "constraints", "signals", "waivers", "mcad_status", "assembly_report", "edit_assembly", "export_assembly_step")  # inspection, checks, signals, mcad
 STEP_TOOLS = STEP_TOOLS + ("notebook_widgets", "list_extensions", "run_extension_command")  # notebook widgets & sandboxed extensions
 STEP_TOOLS = STEP_TOOLS + ("query", "extract_layout_block", "transplant_layout_block", "round_trip_report")  # query, bridge & eval-kit transplant
 STEP_TOOLS = STEP_TOOLS + ("si_analysis", "si_simulate", "pdn_analyze", "extract_parasitics", "emc_screen", "thermal_map", "current_capacity_check", "field_solve")  # analyses of the edited copy
@@ -304,7 +305,7 @@ def object_schema(props, required=()):
 
 def release_overrides(*, include_git):
     """Revision preflight omits the package's saved-and-committed check."""
-    checks = ["drc", "erc", "bom", "variants", "dfm", "placeholders", "outputs"]
+    checks = ["drc", "erc", "bom", "variants", "dfm", "placeholders", "outputs", "assembly"]
     if include_git:
         checks.append("git")
     item = object_schema({"check": {"enum": checks},
@@ -781,27 +782,28 @@ class Automation:
         # Unified checks (app/shell/problems-diagnostics/checks.js, docs/design/unified-rules-and-checks.md): one tool for every check; run_drc, run_erc,
         # dfm_check, list_insights and drc_waivers stay as they are (permanent aliases with pinned output).
         CHECK_IDS = {"type": "array", "uniqueItems": True, "maxItems": 100, "items": {"type": "string", "maxLength": 80}}
-        tool("check", "Check the design: ERC, DRC, DFM (checks against the fab's limits, origin fab) and Design Insights (severity hint) in one list, "
-             "one shape per problem: key (stable, no position: use it with waive), check (layout.<rule type>, layout.fab.<dfm>, schematic.<erc>, *.hint.<insight>), "
-             "severity (fatal, error, warning, hint), domain, document, objects, locations (mm), measure {actual, required, limit, unit} and text. "
+        tool("check", "Check the design: ERC, DRC, DFM (checks against the fab's limits, origin fab), Design Insights (severity hint) and Product Assemblies in one list, "
+             "one shape per problem: key (stable, no position: use it with waive), check (layout.<rule type>, layout.fab.<dfm>, schematic.<erc>, *.hint.<insight>, assembly.<kind>), "
+             "severity (fatal, error, warning, hint), domain, document, objects, paths (for assemblies), locations (mm), measure {actual, required, limit, unit} and text. "
              "Duplicated questions (annular ring, hole to hole, silk over copper, copper to edge, acid traps, floating inputs, single-pin nets) are one check: "
              "the stricter limit is kept and alias names the old check id. Waived problems are left out unless include_waived; stale_waivers lists waivers to review.",
              dict(documents={"type": "array", "items": STRING, "maxItems": 100, "uniqueItems": True}, checks=CHECK_IDS,
-                  domains={"type": "array", "uniqueItems": True, "items": {"enum": ["schematic", "layout"]}},
+                  domains={"type": "array", "uniqueItems": True, "items": {"enum": ["schematic", "layout", "assembly"]}},
+                  variant=VARIANT,
                   severity={"type": "array", "uniqueItems": True, "items": {"enum": ["fatal", "error", "warning", "hint"]}},
                   fab=dict(BOOL, description="Fab sign-off: only checks the fab's limits answer."), include_waived=BOOL,
                   hints=dict(BOOL, description="false: leave Design Insights out."), merge=dict(BOOL, description="false: every engine's finding apart."),
                   offset=OFFSET, limit={"type": "integer", "minimum": 1, "maximum": 500}))
-        tool("waive", "Waive a problem by its check key (from check), or several with violation_keys, with a note. Each gets a waiver of its own. holds: while-not-worse (default for a measured problem: holds while "
+        tool("waive", "Waive a problem by its check key (from check), or several with violation_keys, with a note (required for assembly.* findings). Each gets a waiver of its own. holds: while-not-worse (default for a measured problem: holds while "
              "the value is no worse), until-changed (default otherwise: while its objects are unchanged) or always. Board waivers are saved with the board, "
-             "schematic ones with the project; a waiver that stops holding turns stale and is never removed silently.",
+             "schematic and assembly ones with the project; a waiver that stops holding turns stale and is never removed silently.",
              dict(violation_key={"type": "string", "maxLength": 200},
                   violation_keys={"type": "array", "items": {"type": "string", "maxLength": 200}, "minItems": 1, "maxItems": 500, "uniqueItems": True}, note={"type": "string", "maxLength": 500}, holds={"enum": ["while-not-worse", "until-changed", "always"]},
-                  author={"type": "string", "maxLength": 80}, **edit), [needs("violation_key", "violation_keys", only=True)], "edit")
-        tool("waivers", "Waivers in the project (board, schematic and dismissed insights): list (default) with each one's state (holds, stale, unused), "
+                  variant=VARIANT, author={"type": "string", "maxLength": 80}, **edit), [needs("violation_key", "violation_keys", only=True)], "edit")
+        tool("waivers", "Waivers in the project (board, schematic, assembly and dismissed insights): list (default) with each one's state (holds, stale, unused), "
              "stale (waivers to review), remove (ids) or remove_stale. ids also narrows list and stale.",
              dict(action={"enum": ["list", "stale", "remove", "remove_stale"]}, ids={"type": "array", "items": STRING, "maxItems": 500, "uniqueItems": True},
-                  offset=OFFSET, limit={"type": "integer", "minimum": 1, "maximum": 500}, **edit), (), "edit")
+                  variant=VARIANT, offset=OFFSET, limit={"type": "integer", "minimum": 1, "maximum": 500}, **edit), (), "edit")
         CM_TABS = ["nets", "signals", "classes", "tags", "pairs", "groups", "xsignals", "physical", "spacing", "mask", "plane", "manufacturing", "returnPath", "creepage", "dfa"]
         CM_SCOPE = {"type": "object", "additionalProperties": False, "required": ["kind"],
                     "properties": {"kind": {"enum": ["all", "net", "netclass", "diffpair", "diffpairclass", "layer"]}, "value": STRING}}
@@ -1474,6 +1476,7 @@ class Automation:
         T.extend(__import__("library_sources").tools(edit, page))  # library_sources, library_import (library_sources.py, app/packages/library/library-sources.js)
         __import__("authoring").tools(T, edit, author, page)  # authoring v2: find_parts, place_part, connect, netlists, multi_route
         __import__("mcad").tools(T, edit, page)  # ECAD-MCAD: mcad_status, import_mcad_changes, export_idx (mcad.py)
+        __import__("assembly").tools(T, edit, page, allow_write=self.allow_write)  # product assemblies: assembly_report, edit_assembly, export_assembly_step, release_assembly (assembly.py)
         T.extend(__import__("round_trip").tools())  # Altium/KiCad round-trip safety boundary
         T.extend(__import__("layout_transplant").tools(edit, plan_mode, OUTPUT))  # cross-project eval-kit layout block extract & transplant
         return {name: (description, props, required, kind) for name, description, props, required, kind in T}
@@ -1510,7 +1513,7 @@ class Automation:
         "waivers": (
             ("list", "stale"),
             {"mode", "source_sha256", "ids"},
-            lambda props, req: ({**{k: v for k, v in props.items() if k in ("action", "offset", "limit")},
+            lambda props, req: ({**{k: v for k, v in props.items() if k in ("action", "variant", "offset", "limit")},
                                  "action": {"enum": ["list", "stale"]}}, []),
         ),
         "notebook_widgets": (
@@ -1669,7 +1672,7 @@ class Automation:
     # cap on how much the server's peak memory may grow. Heavy geometry gets longer; both are
     # capped and configurable (ATRIUM_MCP_TIMEOUT_S, ATRIUM_MCP_MEMORY_MB).
     SLOW_OPS = {"library_folder_update": 180, "library_import": 120, "pdn_analyze": 120, "extract_parasitics": 120, "emc_screen": 120, "thermal_map": 120, "current_capacity_check": 120, "autoroute": 300, "route": 120, "fanout": 120, "pour": 180, "step": 180, "fab_file": 120, "output_job_plan": 300,
-                "export_pdf": 180, "drc": 120, "bom_optimise": 120, "export_drawing": 180, "drawing_edit": 120, "release_run": 300, "release_plan": 120,
+                "export_pdf": 180, "drc": 120, "bom_optimise": 120, "export_drawing": 180, "drawing_edit": 120, "release_run": 300, "release_plan": 120, "assembly_release": 300, "assembly_plan": 300, "assembly_report": 300, "assembly_step": 300,
                 "export": 180, "folder_project": 180, "extension": 120}
 
     def limits(self, op):
@@ -1707,9 +1710,17 @@ class Automation:
                                         modules=probe, timeout=timeout, memory=memory)
             modules = tuple(modules) + tuple(result["modules"])
         head, raw = runner.headless(op, args, body, modules, timeout=timeout, memory=memory)
-        while "modelsWanted" in head:  # a check that measures the bodies of parts (headless.js measureBodies)
-            for ref, text in __import__("kicad_models").shapes(self, head["modelsWanted"]):
-                runner.headless("model_shape", ref, text, modules, timeout=timeout, memory=memory)
+        while "modelsWanted" in head or "assemblyWanted" in head:
+            if "assemblyWanted" in head:
+                import assembly as ASM
+                want = head["assemblyWanted"]
+                space = bool(want.get("space"))
+                ASM.read_children(self, models={"modules": ASM.FIT, "variant": want.get("variant")} if space else None)
+                extra = ASM.FIT if space else ASM.ENGINE
+                modules = tuple(dict.fromkeys((*modules, *extra)))
+            else:
+                for ref, text in __import__("kicad_models").shapes(self, head["modelsWanted"]):
+                    runner.headless("model_shape", ref, text, modules, timeout=timeout, memory=memory)
             head, raw = runner.headless(op, args, body, modules, timeout=timeout, memory=memory)
         if isinstance(head, dict) and (notes := head.pop("followNotes", None)):
             # What followed the edit (WaffleCommit). It names objects of the design, so it is design text as they are.
@@ -1768,7 +1779,7 @@ class Automation:
             return self.run_pipeline(args)
         models = export_needs_models(name, args)
         reuse = butter_binding is not None and (butter_binding[1]["kind"] == "edit" or butter_binding[2] in ("read", "plan"))
-        scope = {"models": models, "write": args.get("mode") == "write", "reuse": reuse} if self.server.folder else {}
+        scope = {"models": models, "write": args.get("mode") == "write" or (name == "release_assembly" and not args.get("dry_run")), "reuse": reuse} if self.server.folder else {}
         runner = self.sync(**scope)
         self.check_source(args)
         is_pure_query_read = (
@@ -2036,7 +2047,7 @@ class Automation:
                 except (ValueError, OSError) as error:
                     # A durable descriptor can survive a host failure. Retain its staged prior
                     # bytes when the host cannot tell us whether publication completed.
-                    if pending is None or getattr(error, "code", None) in ("stale_source", "incomplete_project", "invalid_arguments"):
+                    if pending is None or nothing_committed(error):
                         if pending:
                             folder.remove_if_same(pending.name, staged)
                     raise
@@ -2062,14 +2073,19 @@ class Automation:
                     os.fsync(stream.fileno())
                 except OSError as error:
                     warnings.append("Saved the project. The local audit entry could not be recorded: " + str(error))
-        refresh = folder_project.refresh(source, receipt["hashes"]) if head.get("incremental") else None
-        if refresh is None:
-            self.server.saved_bytes(require=True, local_sources=True)
-        else:
-            digest, projected = refresh
-            self.js("commit_butter", {"previous": source, "digest": digest}, projected)
-            self.server.use_saved_digest(digest)
-            self.loaded = (digest, self.runner().generation)
+        # The project is saved. A failure to read it again is told, never as a write that failed, and the next call reads it.
+        try:
+            refresh = folder_project.refresh(source, receipt["hashes"]) if head.get("incremental") else None
+            if refresh is None:
+                self.server.saved_bytes(require=True, local_sources=True)
+            else:
+                digest, projected = refresh
+                self.js("commit_butter", {"previous": source, "digest": digest}, projected)
+                self.server.use_saved_digest(digest)
+                self.loaded = (digest, self.runner().generation)
+        except Exception as error:
+            self.loaded = self.server.digest = None
+            warnings.append("Saved the project. It could not be read again: " + (str(error) or type(error).__name__))
         return {"changes": head["ops"], "written": str(path), "backup": str(backup), "source_sha256": source,
                 "file_revision": self.server.digest, "edits": head["summary"], "log": str(folder.path / log),
                 "transaction": receipt["transaction"], "files": receipt["hashes"], **({"warnings": warnings} if warnings else {})}
@@ -2147,15 +2163,30 @@ class Automation:
         relative = folder.relative_to(self.output_base())
         return confined_files.directory(self.output_root, [self.output_base().name, *relative.parts])
 
-    def output_dir(self, args, kind):
+    def output_parts(self, args, kind):
         chosen = args.get("output_dir")
         if chosen:
             if Path(chosen).is_absolute() or any(p == ".." for p in re.split(r"[\\/]+", chosen)):
                 raise ValueError("Choose an output directory inside " + str(self.output_base()) + ".")
-            parts = [p for p in re.split(r"[\\/]+", chosen) if p and p != "."]
-        else:
-            parts = [kind]
-        return self.subdir(parts)
+            return [p for p in re.split(r"[\\/]+", chosen) if p and p != "."]
+        return [kind]
+
+    def output_dir(self, args, kind):
+        return self.subdir(self.output_parts(args, kind))
+
+    def output_names(self, args, kind):
+        """What the output folder of a call holds already. It is not created."""
+        folder = self.output_base().joinpath(*map(self.segment, self.output_parts(args, kind)))
+        return os.listdir(folder) if folder.is_dir() else []
+
+    def new_folder(self, folder, name):
+        """Create one folder in an output folder. False when the name is taken."""
+        with self.pinned_output(folder) as parent:
+            try:
+                os.mkdir(parent.name(self.segment(name)), dir_fd=parent.fd)
+            except FileExistsError:
+                return False
+        return True
 
     def ownership(self, folder, name):
         """Read output ownership while the caller holds the destination directory lock."""
@@ -3396,6 +3427,19 @@ class Automation:
 
     def tool_export_idx(self, a):
         return __import__("mcad").run(self, "export_idx", a)
+
+    # Product assemblies (assembly.py, assembly.js).
+    def tool_assembly_report(self, a):
+        return __import__("assembly").run(self, "assembly_report", a)
+
+    def tool_edit_assembly(self, a):
+        return __import__("assembly").run(self, "edit_assembly", a)
+
+    def tool_export_assembly_step(self, a):
+        return __import__("assembly").run(self, "export_assembly_step", a)
+
+    def tool_release_assembly(self, a):
+        return __import__("assembly").run(self, "release_assembly", a)
 
     def tool_import_netlist(self, a):
         return __import__("authoring").run(self, "import_netlist", a)

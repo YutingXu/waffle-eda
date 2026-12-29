@@ -351,14 +351,14 @@ globalThis.WaffleUIKit = (() => {
     if (meta != null) row.append(typeof meta === "string" ? el("span", "ui-row-meta", meta) : meta);
   }
   /** label.ui-checkbox-row > input.ui-checkbox + text; detail adds a muted sentence under the label, meta a badge or
-   *  swatch at the row's end. */
-  function checkbox(label, {checked, indeterminate, onChange, disabled, detail, meta} = {}) {
+   *  swatch at the row's end. hideLabel names the box by aria-label only, for a box in a column or beside its caption. */
+  function checkbox(label, {checked, indeterminate, onChange, disabled, detail, meta, hideLabel} = {}) {
     const row = el("label", "ui-checkbox-row"), input = /** @type {HTMLInputElement} */ (el("input", "ui-checkbox"));
     input.type = "checkbox"; input.checked = !!checked; input.indeterminate = !!indeterminate;
     if (disabled) input.disabled = true;
     if (onChange) input.addEventListener("change", () => onChange(input.checked, input));
     row.append(input);
-    optionText(row, label, detail, meta);
+    if (hideLabel) input.setAttribute("aria-label", label); else optionText(row, label, detail, meta);
     return row;
   }
   /** A range slider: input.ui-slider[type=range] with a 4 px track and 14 px primary thumb. output shows its value
@@ -1156,6 +1156,7 @@ globalThis.WaffleUIKit = (() => {
   }
   // Where a control stands in its container, asked before that is drawn again. find() is the same control after it, and
   // next() the tab stop now in its place or after it, else the last one. key names it; among(control): what it is told from.
+  /** @param {(n: Element) => any} [among] */
   function placeOf(container, from, among = n => n.getClientRects().length) {
     const ROW = "[data-key],[data-command]", keyOf = n => n.localName + "\n" + (n.dataset.key ?? n.dataset.command);
     const rowOf = n => { const r = n.parentElement.closest(ROW); return r !== container && container.contains(r) ? r : null; };
@@ -1485,5 +1486,5 @@ globalThis.WaffleUIKit = (() => {
   return {el, icon, button, menuButton, iconButton, overflowButton, closeButton, chip, chips, badge, count, dot, field, fieldWith, stepper, adoptStepper, nullableNumber, analysisField, select, switchRow, checkbox, slider, colorWell, radioGroup,
     segmented, tabs, search, adoptSearch, section, propRow, settingGroup, settingRow, row, list, analysisTable, toolbar, toolbarField, notice, empty, progress, jobProgress, statusJob, spinner, statusLine, thumb, pager, steps, codeBlock, diff,
     avatar, overlayLabel,
-    splitter, dragHandle, dropState, keepFocus, redraw, reorderable, nameRow, turn, cite, recording, popover, panel};
+    splitter, dragHandle, dropState, keepFocus, placeOf, redraw, reorderable, nameRow, turn, cite, recording, popover, panel};
 })();

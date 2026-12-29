@@ -65,7 +65,7 @@ globalThis.WaffleGerberComponents = (() => {
       for (const pad of fp.pads || []) {
         const number = String(pad.number ?? "").trim();
         if (!number || pad.kind === "via" || pad.thermalVia) continue;
-        const name = pinName(item.def, number), key = /^A?1$/i.test(number);
+        const name = pinName(item, number), key = /^A?1$/i.test(number);
         features.push({t: "flash", at: PCB.padCenter(pad, item), aperture: key ? apertures.key : apertures.pin, fn: "ComponentPin",
           attributes: {C, P: C + "," + field(number) + (name ? "," + field(name) : ""), N: field(PCB.padNet(pad, item)) || "N/C"}});
       }
