@@ -67,6 +67,73 @@ require("../support/async-suite.cjs")(async () => {
   assert.deepEqual(L.merge(base, mine3, theirs3).project.documents.map(d => d.id), ["new", "pcb"]);
   const m4 = clone(base), t4 = clone(base); m4.name = t4.name = "Same"; m4.rules = {a: 1}; t4.units = "mil"; r = L.merge(base, m4, t4);
   assert.deepEqual([r.conflicts.length, r.project.name, r.project.rules, r.project.units], [0, "Same", {a: 1}, "mil"]);
+  { // Oracle parity & O(N) scaling for keyed merge ordering (vs old O(N^3)/O(N^2) findIndex + splice)
+    function naiveOrder(mineList, theirsList, resultMap) {
+      const out = theirsList.filter(o => resultMap.has(o.id)).map(o => resultMap.get(o.id));
+      const placed = new Set(out.map(o => o.id));
+      mineList.forEach((o, i) => {
+        if (placed.has(o.id) || !resultMap.has(o.id)) return;
+        let at = 0;
+        for (let k = i - 1; k >= 0; k--) {
+          const j = out.findIndex(x => x.id === mineList[k].id);
+          if (j >= 0) { at = j + 1; break; }
+        }
+        out.splice(at, 0, resultMap.get(o.id));
+        placed.add(o.id);
+      });
+      return out.map(o => o.id);
+    }
+    function runMergeOrder(baseIds, mineIds, theirsIds) {
+      const mk = id => ({id, name: "Part_" + id});
+      const b = {format: "atrium", version: 1, name: "P", library: baseIds.map(mk), documents: []};
+      const m = {format: "atrium", version: 1, name: "P", library: mineIds.map(mk), documents: []};
+      const t = {format: "atrium", version: 1, name: "P", library: theirsIds.map(mk), documents: []};
+      const merged = L.merge(b, m, t);
+      const resMap = new Map(merged.project.library.map(o => [o.id, o]));
+      assert.deepEqual(merged.project.library.map(o => o.id), naiveOrder(m.library, t.library, resMap));
+    }
+    // Edge cases: empty, single-element, head inserts, deleted predecessors, reordered anchors, duplicate ids.
+    runMergeOrder([], [], []);
+    runMergeOrder([], ["a"], []);
+    runMergeOrder([], [], ["a"]);
+    runMergeOrder(["a", "b", "c"], ["x1", "x2", "a", "b", "y1", "c"], ["a", "b", "c"]);
+    runMergeOrder(["d1", "d2", "a", "d3", "b"], ["d1", "d2", "x1", "d3", "x2", "a", "b"], ["a", "b"]);
+    runMergeOrder(["a", "b", "c"], ["c", "x1", "a", "x2", "b", "x3"], ["b", "c", "a"]);
+    runMergeOrder(["a", "b"], ["a", "x1", "a", "x2", "b"], ["a", "b"]);
+    // Randomized stress parity across 25 seeded cases.
+    let s = 0x51a7c0de;
+    const rng = n => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) % n);
+    for (let trial = 0; trial < 25; trial++) {
+      const bIds = Array.from({length: 20}, (_, i) => "b" + i);
+      const mIds = [], tIds = [];
+      for (const id of bIds) {
+        if (rng(4) !== 0) mIds.push(id);
+        if (rng(4) !== 0) tIds.push(id);
+      }
+      for (let i = 0; i < 15; i++) mIds.splice(rng(mIds.length + 1), 0, "m" + i);
+      for (let i = 0; i < 15; i++) tIds.splice(rng(tIds.length + 1), 0, "t" + i);
+      // Shuffle a few anchors in mine to exercise reordered predecessors.
+      for (let i = 0; i < 5 && mIds.length > 1; i++) {
+        const a = rng(mIds.length), b = rng(mIds.length);
+        [mIds[a], mIds[b]] = [mIds[b], mIds[a]];
+      }
+      runMergeOrder(bIds, mIds, tIds);
+    }
+    // Scaling check: N = 2,000 new items in mine with deleted predecessors (old O(N^3) took seconds; O(N) takes milliseconds).
+    const N = 2000;
+    const delIds = Array.from({length: N}, (_, i) => ({id: "d" + i, name: "D" + i}));
+    const newMine = Array.from({length: N}, (_, i) => ({id: "m" + i, name: "M" + i}));
+    const keptTheirs = Array.from({length: N}, (_, i) => ({id: "t" + i, name: "T" + i}));
+    const bigBase = {format: "atrium", version: 1, name: "S", library: delIds, documents: []};
+    const bigMine = {format: "atrium", version: 1, name: "S", library: [...delIds, ...newMine], documents: []};
+    const bigTheirs = {format: "atrium", version: 1, name: "S", library: keptTheirs, documents: []};
+    const bigOut = L.merge(bigBase, bigMine, bigTheirs);
+    assert.equal(bigOut.conflicts.length, 0);
+    assert.equal(bigOut.project.library.length, 2 * N);
+    assert.equal(bigOut.project.library[0].id, "m0");
+    assert.equal(bigOut.project.library[N - 1].id, "m" + (N - 1));
+    assert.equal(bigOut.project.library[N].id, "t0");
+  }
   assert.ok(L.docKey("2b1f-aa_c") === "d-2b1f-aa_c" && /^d-h[a-z0-9]+-/.test(L.docKey("we/ird id")) && L.docKey("x".repeat(200)).length <= 64);
   assert.deepEqual([L.parse("../x", "{}"), L.parse("d-a", "x".repeat(20000))], [null, null]);
 

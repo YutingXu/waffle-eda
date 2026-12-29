@@ -7,44 +7,60 @@ globalThis.WafflePastePlan = (() => {
   // @ts-ignore CommonJS loads it.
   if (!globalThis.WaffleBodyModels && typeof require === "function") require("../../kernel/model/body-models.js");
   const P=WafflePlacement;
-  function prepare(project,doc,clip,defs){
+  function prepare(project,doc,clip,defs,batch){
     if(!clip || clip.kind!==doc.kind)throw Error("Paste into a "+(clip?.kind==="pcb"?"PCB layout":"schematic")+" document.");
-    const cutIds=clip.cut && clip.doc===doc.id?new Set(clip.items.map(i=>i.id)):null;
+    const shared=batch?.shared;
+    const cutIds=shared ? null : clip.cut && clip.doc===doc.id?new Set(clip.items.map(i=>i.id)):null;
     const cutRefs=cutIds?new Set(clip.items.filter(i=>i.kind==="part").map(i=>i.ref.toUpperCase())):null;
-    const restore=cutIds && !doc.items.some(i=>cutIds.has(i.id) || i.kind==="part"&&cutRefs.has(i.ref.toUpperCase()));
-    // left: what to tell of the 3D models that do not come along from another project.
-    const {source:from,left}=WaffleBodyModels.arriving(clip,project);
-    const newDefs=[],mapping=new Map(),dynamic=new Map(),libraryKeys=new Map();
-    let nextRef,packageRef;
-    const PCB=doc.kind==="pcb" && globalThis.WafflePCBAppearance;
-    for(const source of from.library){
-      if(!restore&&source.dynamic){dynamic.set(source.id,source);continue;}
-      let target=defs.get(source.id);
-      const geometry=target && (PCB ? PCB.readDefinition(defs,target.id,doc) : target);
-      // Clipboard copies usually retain the definition's property order.
-      if(!geometry || JSON.stringify(geometry)!==JSON.stringify(source)){
-        const key=P.definitionKey(source);
-        if(!geometry || P.definitionKey(geometry)!==key){
-          target=project.library.find(d=>{
-            if(!libraryKeys.has(d))libraryKeys.set(d,P.definitionKey(d));
-            return libraryKeys.get(d)===key;
-          });
-          if(!target){target=A.clone(source);target.id=A.id();newDefs.push(target);}
+    const restore=shared ? shared.restore : cutIds && !doc.items.some(i=>cutIds.has(i.id) || i.kind==="part"&&cutRefs.has(i.ref.toUpperCase()));
+    let from,left,newDefs,mapping,dynamic,defsForPreview,images,neededImages,checkImages;
+    if(shared){
+      ({from,left,mapping,dynamic,defsForPreview,images,neededImages,checkImages}=shared);
+      newDefs=[];
+    }else{
+      // left: what to tell of the 3D models that do not come along from another project.
+      ({source:from,left}=WaffleBodyModels.arriving(clip,project));
+      newDefs=[];mapping=new Map();dynamic=new Map();
+      let byDefinitionKey=null;
+      const findByDefinitionKey=key=>{
+        if(!byDefinitionKey){
+          byDefinitionKey=new Map();
+          for(const d of project.library){
+            const dk=P.definitionKey(d);
+            if(!byDefinitionKey.has(dk))byDefinitionKey.set(dk,d);
+          }
         }
+        return byDefinitionKey.get(key);
+      };
+      const PCB=doc.kind==="pcb" && globalThis.WafflePCBAppearance;
+      for(const source of from.library){
+        if(!restore&&source.dynamic){dynamic.set(source.id,source);continue;}
+        let target=defs.get(source.id);
+        const geometry=target && (PCB ? PCB.readDefinition(defs,target.id,doc) : target);
+        // Clipboard copies usually retain the definition's property order.
+        if(!geometry || JSON.stringify(geometry)!==JSON.stringify(source)){
+          const key=P.definitionKey(source);
+          if(!geometry || P.definitionKey(geometry)!==key){
+            target=findByDefinitionKey(key);
+            if(!target){target=A.clone(source);target.id=A.id();newDefs.push(target);}
+          }
+        }
+        mapping.set(source.id,target.id);
       }
-      mapping.set(source.id,target.id);
+      defsForPreview=newDefs.length||dynamic.size?new Map([...defs,...newDefs.map(d=>[d.id,d])]):defs;
+      images=new Set(clip.items.filter(item=>item.kind==="image").map(item=>item.id));
+      neededImages=new Set(clip.items.filter(item=>item.kind==="imageMarkup" && !images.has(item.imageId)).map(item=>item.imageId));
+      checkImages=()=>{
+        if(!neededImages.size)return;
+        const present=new Set(doc.items.filter(item=>item.kind==="image").map(item=>item.id));
+        for(const id of neededImages)if(!present.has(id))throw Error("Paste the image markup with its source image.");
+      };
+      checkImages();
+      if(batch)batch.shared={restore,from,left,mapping,dynamic,dynamicMap:new Map(),defsForPreview,images,neededImages,checkImages};
     }
-    const defsForPreview=newDefs.length||dynamic.size?new Map([...defs,...newDefs.map(d=>[d.id,d])]):defs;
+    let nextRef=batch?.nextRef,packageRef;
     const groups=new Map(),unions=new Map(),ids=new Map();
     if(!restore)for(const src of clip.items)ids.set(src.id,A.id());
-    const images=new Set(clip.items.filter(item=>item.kind==="image").map(item=>item.id));
-    const neededImages=new Set(clip.items.filter(item=>item.kind==="imageMarkup" && !images.has(item.imageId)).map(item=>item.imageId));
-    function checkImages(){
-      if(!neededImages.size)return;
-      const present=new Set(doc.items.filter(item=>item.kind==="image").map(item=>item.id));
-      for(const id of neededImages)if(!present.has(id))throw Error("Paste the image markup with its source image.");
-    }
-    checkImages();
     // A group's kind prefix ("union:", "fence:", "teardrop:", "logo-") stays, so a pasted
     // union is still a union that Break Union can break.
     const regroup=(map,g)=>{if(!map.has(g)){const m=/^([A-Za-z]+[:-])/.exec(String(g));map.set(g,(m?m[1]:"")+A.id());}return map.get(g);};
@@ -53,8 +69,13 @@ globalThis.WafflePastePlan = (() => {
       if(i.kind==="part"){
         const source=dynamic.get(i.def);
         if(source){
-          const def=A.clone(source);def.id=A.id();
-          newDefs.push(def);defsForPreview.set(def.id,def);i.def=def.id;
+          const reused=shared?.dynamicMap.get(i.def);
+          if(reused)i.def=reused;
+          else{
+            const def=A.clone(source);def.id=A.id();
+            newDefs.push(def);defsForPreview.set(def.id,def);i.def=def.id;
+            batch?.shared?.dynamicMap.set(source.id,def.id);
+          }
         }else i.def=mapping.get(i.def);
       }
       if(!restore){
@@ -75,9 +96,14 @@ globalThis.WafflePastePlan = (() => {
         }
         if(i.dimension)i.dimension=A.copiedDimension(i.dimension,ids);
         if(i.kind==="part"){
-          const prefix=i.ref?.match(/^(.*?)(?:\d+[a-z]?)$/i)?.[1]||defsForPreview.get(i.def)?.prefix||"U";
-          nextRef??=P.refAllocator(project);packageRef??=A.packageRefs(defsForPreview);
-          packageRef(i,src.ref,()=>nextRef(prefix));
+          packageRef??=A.packageRefs(defsForPreview);
+          if(batch?.skipRef && src.ref){
+            packageRef(i,src.ref,()=>src.ref);
+          }else{
+            const prefix=i.ref?.match(/^(.*?)(?:\d+[a-z]?)$/i)?.[1]||defsForPreview.get(i.def)?.prefix||"U";
+            nextRef??=P.refAllocator(project);if(batch)batch.nextRef=nextRef;
+            packageRef(i,src.ref,()=>nextRef(prefix));
+          }
         }
       }
       if(i.richText)globalThis.WaffleNotebook?.copyBindings(i,project,doc,clip,ids);
@@ -86,7 +112,7 @@ globalThis.WafflePastePlan = (() => {
       }else A.moveItem(i,-clip.origin[0],-clip.origin[1]);
       return i;
     });
-    const bounds=A.docBounds({...doc,outline:[],items},defsForPreview);
+    const bounds=batch?.skipBounds ? null : A.docBounds({...doc,outline:[],items},defsForPreview);
     const media=globalThis.WaffleClipboardMedia;let transfer=media?.binding(clip);
     // library: the definitions commit adds to the project.
     return {items,defs:defsForPreview,bounds,library:newDefs,left,cancel(){if(transfer)media.cancel(transfer);},commit(at){

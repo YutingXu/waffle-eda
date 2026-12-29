@@ -82,13 +82,29 @@ globalThis.WaffleCollabLock = (() => {
       if (r.v !== undefined) result.set(id, r.v);
     }
     // Their order, then this side's new objects after their predecessor in this side's order.
-    const out = theirs.filter(o => result.has(o.id)).map(o => result.get(o.id)), placed = new Set(out.map(o => o.id));
-    mine.forEach((o, i) => {
-      if (placed.has(o.id) || !result.has(o.id)) return;
-      let at = 0;
-      for (let k = i - 1; k >= 0; k--) { const j = out.findIndex(x => x.id === mine[k].id); if (j >= 0) { at = j + 1; break; } }
-      out.splice(at, 0, result.get(o.id)); placed.add(o.id);
-    });
+    // An intrusive linked list keyed by id inserts each new item in O(1) after its nearest placed predecessor.
+    let head = null, tail = null;
+    const nodeById = new Map();
+    for (const o of theirs) {
+      if (!result.has(o.id)) continue;
+      const node = {v: result.get(o.id), next: null};
+      if (tail) tail.next = node; else head = node;
+      tail = node;
+      if (!nodeById.has(o.id)) nodeById.set(o.id, node);
+    }
+    let lastPlaced = null;
+    for (const o of mine) {
+      const existing = nodeById.get(o.id);
+      if (existing) { lastPlaced = existing; continue; }
+      if (!result.has(o.id)) continue;
+      const node = {v: result.get(o.id), next: null};
+      if (lastPlaced) { node.next = lastPlaced.next; lastPlaced.next = node; }
+      else { node.next = head; head = node; }
+      nodeById.set(o.id, node);
+      lastPlaced = node;
+    }
+    const out = [];
+    for (let cur = head; cur; cur = cur.next) out.push(cur.v);
     return out;
   }
   // o.owner(docId) -> "mine" (this window holds its lock), "theirs" (someone else does) or null.
