@@ -565,7 +565,7 @@ async function propertiesChrome(page) {
   const design = page.locator('.work-menu[data-menu="design"]');
   await design.locator("summary").click();
   await design.getByRole("menuitem", {name:"Board shape",exact:true}).hover();
-  await design.getByRole("menuitem", {name:"Edit dimensions…",exact:true}).click();
+  await design.getByRole("menuitem", {name:"Edit board dimensions…",exact:true}).click();
   const dialog = page.locator('[data-tool-surface="board-shape"]');
   await dialog.waitFor();
   await page.keyboard.press("Escape");
