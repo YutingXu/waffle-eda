@@ -492,6 +492,114 @@ const shuffled = arr => {
   } finally {
     WaffleKernelHost.provide("editor", prevEditor);
   }
+
+  // Non-copper finished queries (Silk/mask/empty layer) match film without resolving unnecessary bores.
+  board.items.push({id: "gSilk", kind: "graphic", layer: "Silk", width: 0.15, points: [[1, 1], [10, 1]]});
+  const silkView = RG.read({kind: "snapshot", project, root: board, revision: {kind: "snapshot", projectId: project.id, rootId: board.id, generation: "2"}});
+  const silkFeat = [...silkView.features({layer: "Silk"})][0];
+  assert.deepEqual(silkView.area(silkFeat.key, "finished"), silkView.area(silkFeat.key, "film"), "non-copper area(finished) equals film");
+  assert.deepEqual(silkView.layerArea("Silk", "finished"), silkView.layerArea("Silk", "film"), "non-copper layerArea(finished) equals film");
+  assert.deepEqual(silkView.layerArea("Bottom", "finished", [190, 190, 195, 195]), [], "empty copper region layerArea(finished) returns empty");
+}
+
+// ---------------------------------------------------------------------------
+// 5. Round 2 regressions & scaling: copperChange >125k buckets, clipPolyline custom holes,
+//    carve >24 islands/holes order, WaffleLandContours acuteAngles & joinedToNet
+{
+  // Regression: copperChangeOf must not spread g.oldBuckets.values() onto the JS call stack (RangeError at >65k JSC / >125k V8).
+  const BIG_BUCKETS = 130000;
+  const seedReg = P.region([rectPts(0, 0, 1, 1)], "Top", "GND", {polygon: "stack"});
+  const bigA = new Array(BIG_BUCKETS), bigB = new Array(BIG_BUCKETS);
+  for (let i = 0; i < BIG_BUCKETS; i++) {
+    const d = seedReg.data + i;
+    bigA[i] = {layer: "Top", net: "GND", polygon: "stack", count: 1, data: d};
+    bigB[i] = {layer: "Top", net: "GND", polygon: "stack", count: 1, data: d};
+  }
+  const bigRes = P.copperChange(bigA, bigB);
+  assert.equal(bigRes.same, true, "copperChange handles 130k distinct buckets without call-stack overflow");
+  assert.deepEqual(bigRes.changes, []);
+
+  // Regression: clipPolyline with caller-supplied custom holes (>16 holes) builds temporary index once and sees subsequent mutations.
+  const customMany = Array.from({length: 40}, (_, i) => rectPts(2 + i * 5, 2, 3, 3));
+  const polyPts = Array.from({length: 41}, (_, i) => [0.5 + i * 5, 3.5]);
+  const dummyDoc = {id: "cp", kind: "pcb", outline: rectPts(0, 0, 220, 10), items: []};
+  const polyRuns = BS.clipPolyline(dummyDoc, polyPts, customMany);
+  assert.equal(polyRuns.length, 41, "clipPolyline splits 40-segment polyline across 40 custom holes");
+  customMany[0] = rectPts(500, 500, 2, 2); // mutate after clipPolyline — must not read stale temp index
+  const polyRuns2 = BS.clipPolyline(dummyDoc, polyPts, customMany);
+  assert.equal(polyRuns2.length, 40, "clipPolyline sees mutation to caller-supplied holes on next call");
+
+  // Regression: carve() with >24 islands & >24 holes passes monotonic order to promoted WaffleSpatial tree.
+  const manyIslands = Array.from({length: 30}, (_, i) => ({
+    outer: ringEdges(rectPts(i * 10, 0, 8, 8)),
+    holes: [],
+  }));
+  const manyCuts = [];
+  for (let i = 0; i < 30; i++) {
+    manyCuts.push([{kind: "arc", center: [i * 10 + 4, 4], radius: 1, start: 0, sweep: 180}, {kind: "arc", center: [i * 10 + 4, 4], radius: 1, start: 180, sweep: 180}]);
+  }
+  const carved30 = M.carve(manyIslands, manyCuts);
+  assert.equal(carved30.length, 30, "carve keeps all 30 islands after spatial tree promotion (>24)");
+  assert.ok(carved30.every(isl => isl.holes.length === 1), "each of the 30 islands receives its exact hole");
+  // Big single island with 30 circular cuts (>24 holes inside one island -> promotes into.own spatial tree).
+  const oneBig = [{outer: ringEdges(rectPts(0, 0, 320, 20)), holes: []}];
+  const carvedOne = M.carve(oneBig, manyCuts);
+  assert.equal(carvedOne.length, 1);
+  assert.equal(carvedOne[0].holes.length, 30, "single island retains all 30 carved holes after own-tree promotion");
+
+  // withArcs edge cases: start near 360 deg wrap, negative full sweep, quarter arc.
+  const wrapArc = {kind: "arc", center: [0, 0], radius: 100, start: 359.9999, sweep: -360};
+  const wrapNotch = [{kind: "arc", center: [100, 0], radius: 2, start: 0, sweep: 180}, {kind: "arc", center: [100, 0], radius: 2, start: 180, sweep: 180}];
+  const wrapCarved = M.carve([{outer: [wrapArc], holes: []}], [wrapNotch]);
+  assert.equal(wrapCarved.length, 1);
+  assert.ok(wrapCarved[0].outer.some(e => e.kind === "arc" && Math.abs(e.radius - 100) < 1e-3), "withArcs restores arc across 359.9999/-360 wrap");
+
+  // WaffleLandContours.acuteAngles: multi-level boxGrid oracle parity + large-N diagonal/long-track scaling + NaN safety.
+  const LC = WaffleLandContours;
+  const diagTracks = [];
+  // 20 disjoint pairs of long 45-deg diagonal tracks (>24mm -> previously overflowed 64-cell 2mm grid into O(N^2) bigSegs),
+  // with acute junctions at alternating pairs + a 200mm horizontal track + an arc crossing.
+  for (let i = 0; i < 20; i++) {
+    const ox = i * 60;
+    diagTracks.push({id: "dA" + i, kind: "track", layer: "Top", net: "SIG", width: 0.2, points: [[ox, 0], [ox + 25, 25]]});
+    if (i % 2 === 0) diagTracks.push({id: "dB" + i, kind: "track", layer: "Top", net: "SIG", width: 0.2, points: [[ox + 25, 25], [ox + 5, 25]]}); // 45 deg junction
+  }
+  diagTracks.push({id: "hLong", kind: "track", layer: "Top", net: "SIG", width: 0.2, points: [[0, 60], [250, 60]]});
+  diagTracks.push({id: "hCross", kind: "track", layer: "Top", net: "SIG", width: 0.2, points: [[120, 50], [140, 70]]}); // 45 deg crossing with hLong
+  const diagHits = LC.acuteAngles(diagTracks, {limit: 90});
+  assert.equal(diagHits.filter(h => h.kind === "junction").length, 11, "multi-level grid catches all 10 diagonal junctions + 1 long-track crossing");
+  // Oracle parity: each connected pair run alone (<= 16 segs linear path) produces identical junction set.
+  const expectedPairs = new Set();
+  for (let i = 0; i < 20; i += 2) expectedPairs.add("dA" + i + "," + "dB" + i);
+  expectedPairs.add("hCross,hLong");
+  const gotPairs = new Set(diagHits.filter(h => h.kind === "junction").map(h => h.objects.join(",")));
+  assert.deepEqual(gotPairs, expectedPairs, "multi-level acuteAngles matches exact pair oracle");
+  // NaN coordinate robustness (must not loop infinitely or throw).
+  const nanTracks = [...diagTracks.slice(0, 18), {id: "tNaN", kind: "track", layer: "Top", net: "SIG", width: 0.2, points: [[NaN, 0], [10, 0]]}];
+  assert.doesNotThrow(() => LC.acuteAngles(nanTracks, {limit: 90}), "acuteAngles handles NaN segment cleanly");
+  // Large-N scaling: 2000 disjoint 30mm diagonal tracks stay fast (O(N) via multi-level boxGrid).
+  const bigDiag = Array.from({length: 2000}, (_, i) => ({
+    id: "bd" + i, kind: "track", layer: "Top", net: "BUS", width: 0.2, points: [[i * 50, 0], [i * 50 + 25, 25]],
+  }));
+  assert.equal(LC.acuteAngles(bigDiag, {limit: 90}).length, 0, "2000 disjoint long diagonal tracks have 0 acute junctions");
+
+  // WaffleLandContours.joinedToNet: indexed lookup parity with many copper shapes.
+  const manyShapes = [], manyPads = [];
+  for (let i = 0; i < 60; i++) {
+    manyPads.push({number: String(i + 1), x: i * 4, y: 0, w: 1.5, h: 1.5, shape: "rect", layer: "Top"});
+    manyShapes.push({kind: "graphic", layer: "Top", width: 0.2, points: [[i * 4, 0], [i * 4, 2]]});
+  }
+  const jDef = {id: "def_j", name: "J_FP", kind: "component", footprint: {pads: manyPads, shapes: manyShapes}};
+  const jPart = {id: "pj1", kind: "part", def: "def_j", ref: "U9", x: 0, y: 0, angle: 0, layer: "Top",
+    pinNets: Object.fromEntries(manyPads.map((p, i) => [p.number, i % 2 === 0 ? "GND" : "VCC"]))};
+  const jDoc = {id: "jd", kind: "pcb", outline: rectPts(-10, -10, 300, 30), items: [jPart]};
+  const jDefs = new Map([[jDef.id, jDef]]);
+  const jFn = LC.joinedToNet(jPart, jDefs, jDoc);
+  for (let i = 0; i < 60; i++) {
+    const net = i % 2 === 0 ? "GND" : "VCC";
+    assert.equal(jFn({...manyShapes[i], net}, i, "Top"), true, "joinedToNet true for matching pad net " + i);
+    assert.equal(jFn({...manyShapes[i], net: "OTHER"}, i, "Top"), false, "joinedToNet false for non-matching net " + i);
+  }
 }
 
 console.log("PASS kernel-geometry-scaling: oracle parity and large-N checks OK");

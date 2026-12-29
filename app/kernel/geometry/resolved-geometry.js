@@ -6,7 +6,7 @@ if (!globalThis.WaffleCopper && typeof require === "function") require("./copper
 globalThis.WaffleResolvedGeometry = (() => {
   const G = globalThis, Host = G.WaffleKernelHost, bindings = new WeakMap(), views = new WeakMap(), lineage = new WeakMap();
   const pourCopies = new WeakMap(), copperBoxes = new WeakMap(), layerLists = new Map();
-  const historyLimit = 24, historyRows = 4096, noRegions = Object.freeze([]);
+  const historyLimit = 24, historyRows = 4096, noRegions = Object.freeze([]), EMPTY_BORES = Object.freeze({query: () => []});
   const filmFields = ["maskExpansion", "pasteExpansion", "overrideExpansions", "tentVias", "tentTop", "tentBottom"];
   const FIXED_LAYERS = new Set(["Outline", "Top mask", "Bottom mask", "Top paste", "Bottom paste", "Silk", "Bottom silk"]);
   let generation = 0;
@@ -475,7 +475,6 @@ globalThis.WaffleResolvedGeometry = (() => {
         for (const f of resolved(row).value.features) if ((!layer || f.key.layer === layer) && (!bounds || intersects(f.bounds, bounds))) yield f;
       }
     }
-    const EMPTY_BORES = Object.freeze({query: () => []});
     let boreIndex = null;
     function viewBoreIndex() {
       const dragging = !binding.detached && liveDrag(binding.project);
@@ -509,14 +508,17 @@ globalThis.WaffleResolvedGeometry = (() => {
         assertCurrent(); const r = lookup(key.owner), res = r && resolved(r);
         const f = res?.keys ? res.keys.get(featureKey(key)) : res?.value.features.find(x => sameFeature(x.key, key));
         if (!f) return Object.freeze([]);
-        const opts = stage === "finished" ? {layers: binding.layers, index: viewBoreIndex()} : binding;
+        const occ = stage === "finished" ? binding.layers.find(o => o.name === key.layer) : null;
+        const opts = occ?.kind === "copper" ? {layers: binding.layers, index: viewBoreIndex()} : binding;
         return immutable(material().featureArea(f, null, stage, opts));
       },
       layerArea(layer, stage, bounds, z) {
         assertCurrent();
-        if (binding.detached && binding.layers.some(o => o.name === layer && o.kind === "copper")) { const u = [...binding.groups.values()].find(g => g.board.geometry.copperProblem); if (u) throw Error("Settle copper before composing a detached copper layer (" + u.board.geometry.copperProblem + ")"); }
+        const occ = binding.layers.find(o => o.name === layer);
+        if (binding.detached && occ?.kind === "copper") { const u = [...binding.groups.values()].find(g => g.board.geometry.copperProblem); if (u) throw Error("Settle copper before composing a detached copper layer (" + u.board.geometry.copperProblem + ")"); }
         const artwork = [...features({layer, bounds})].filter(f => f.key.role !== "keepout");
-        const opts = stage === "finished" ? {layers: binding.layers, index: viewBoreIndex()} : binding;
+        if (!artwork.length) return Object.freeze([]);
+        const opts = stage === "finished" && (occ?.kind === "copper" || occ?.kind === "dielectric") ? {layers: binding.layers, index: viewBoreIndex()} : binding;
         return immutable(material().layerArea(artwork, null, layer, stage, bounds, z, opts));
       }
     });

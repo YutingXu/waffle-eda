@@ -728,6 +728,11 @@ globalThis.WafflePCBPours = (() => {
       try { const t = table(r); return t.n + ":" + t.bytes + ":" + t.runs.length + ":" + (t.runs[0] ? t.runs[0].key.split("~")[0] : ""); }
       catch { return "bad:" + r.count; } // silent: probe: unreadable region falls through to table() below
     };
+    const flatBuckets = buckets => {
+      const out = [];
+      for (const b of buckets.values()) for (let i = 0; i < b.length; i++) out.push(b[i]);
+      return out;
+    };
     const buildOldBuckets = (g, source, textOnly) => {
       const buckets = new Map();
       for (let i = 0; i < source.length; i++) {
@@ -744,19 +749,17 @@ globalThis.WafflePCBPours = (() => {
       const g = group(key(r));
       if (!g.old.length) { g.now.push(r); continue; }
       if (!g.oldBuckets) buildOldBuckets(g, g.old, !copperOf(r) && g.old.every(o => !copperOf(o)));
-      else if (g.textOnly && copperOf(r)) {
-        const remaining = [];
-        for (const b of g.oldBuckets.values()) for (let i = 0; i < b.length; i++) remaining.push(b[i]);
-        buildOldBuckets(g, remaining, false);
-      }
-      const bucket = g.oldBuckets.get(regionMatchKey(r, g.textOnly));
+      else if (g.textOnly && copperOf(r)) buildOldBuckets(g, flatBuckets(g.oldBuckets), false);
+      const bk = regionMatchKey(r, g.textOnly), bucket = g.oldBuckets.get(bk);
       let hit = -1;
       if (bucket) for (let bi = 0; bi < bucket.length; bi++) {
         const o = bucket[bi];
         if (o.count === r.count && sameData(o, r) && sameRegionArcs(o, r)) { hit = bi; break; }
       }
-      if (hit >= 0) { bucket[hit] = bucket[bucket.length - 1]; bucket.pop(); }
-      else g.now.push(r);
+      if (hit >= 0) {
+        bucket[hit] = bucket[bucket.length - 1]; bucket.pop();
+        if (!bucket.length) g.oldBuckets.delete(bk);
+      } else g.now.push(r);
     }
     const changes = [], sameRing = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
     const arcsByRing = (r, run) => {
@@ -768,7 +771,7 @@ globalThis.WafflePCBPours = (() => {
     };
     const tally = (m, id, v) => { const h = m.get(id); if (h && h.side !== v.side && h.n) { if (!--h.n) m.delete(id); } else if (h && h.side === v.side) h.n++; else m.set(id, v); };
     for (const g of groups.values()) {
-      const oldList = g.oldBuckets ? [].concat(...g.oldBuckets.values()) : g.old;
+      const oldList = g.oldBuckets ? flatBuckets(g.oldBuckets) : g.old;
       if (!oldList.length && !g.now.length) continue;
       const rings = new Map();
       try {

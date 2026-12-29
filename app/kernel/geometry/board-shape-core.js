@@ -107,7 +107,7 @@ globalThis.WaffleBoardShape = (() => {
       order[m++] = i;
     }
     if (!m) return () => false;
-    const LEAF = 8, cap = Math.max(1, Math.ceil(m / 2) * 2 + 1);
+    const LEAF = 8, cap = Math.max(1, (m >> 1) + 1);
     const nodeMinX = new Float64Array(cap), nodeMinY = new Float64Array(cap), nodeMaxX = new Float64Array(cap), nodeMaxY = new Float64Array(cap);
     const nodeLeft = new Int32Array(cap), nodeRight = new Int32Array(cap);
     let nodes = 0;
@@ -179,7 +179,7 @@ globalThis.WaffleBoardShape = (() => {
         if (hit && f.id >= hit.id) return false;
         if (f.id <= e.id && (!only || only.has(f.g))) return false;
         if (f.ci === e.ci && (Math.abs(f.k - e.k) === 1 || Math.abs(f.k - e.k) === e.n - 1)) return false;
-        if (f.box[0] > eb[2] + 1e-7 || f.box[2] < eb[0] - 1e-7 || f.box[1] > eb[3] + 1e-7 || f.box[3] < eb[1] - 1e-7 || !meet(e, f)) return false;
+        if (!meet(e, f)) return false;
         hit = f;
         return false;
       });
@@ -240,8 +240,6 @@ globalThis.WaffleBoardShape = (() => {
       let insideOther = false;
       query(p[0] - CHAIN_TOL, p[1] - CHAIN_TOL, p[0] + CHAIN_TOL, p[1] + CHAIN_TOL, j => {
         if (j === i) return false;
-        const b = cutBoxes[j];
-        if (p[0] < b[0] - CHAIN_TOL || p[0] > b[2] + CHAIN_TOL || p[1] < b[1] - CHAIN_TOL || p[1] > b[3] + CHAIN_TOL) return false;
         const check = cutChecks[j] ??= cut[j].length > 16 ? crossingsIndex(cut[j]) : q => crossings(cut[j], q);
         if (check(p)) { insideOther = true; return true; }
         return false;
@@ -348,22 +346,25 @@ globalThis.WaffleBoardShape = (() => {
   }
   // Cache spatial index only for immutable module-owned arrays returned by holes(doc).
   // Caller-supplied arrays are never cached across calls so in-place edits cannot go stale.
-  function holeIndex(hs) {
+  function holeIndex(hs, buildTemp = false) {
     if (ownedHoles.has(hs)) {
       let entry = ownedHoles.get(hs);
       if (!entry) {
         const boxes = hs.map(boundsOf);
-        entry = {boxes, query: makeBoxIndex(boxes)};
+        entry = {boxes, query: hs.length > 16 ? makeBoxIndex(boxes) : null};
         ownedHoles.set(hs, entry);
       }
       return entry;
     }
+    if (!buildTemp) return null;
     const boxes = hs.map(boundsOf);
     return {boxes, query: hs.length > 16 ? makeBoxIndex(boxes) : null};
   }
   function inCutout(doc, p, hs = holes(doc)) {
     if (!hs.length) return false;
-    const {boxes, query} = holeIndex(hs), [px, py] = p;
+    const idx = holeIndex(hs);
+    if (!idx) return hs.some(h => polyContains(h, p));
+    const {boxes, query} = idx, [px, py] = p;
     if (!query) {
       for (let i = 0; i < hs.length; i++) {
         const b = boxes[i];
@@ -378,15 +379,13 @@ globalThis.WaffleBoardShape = (() => {
     });
     return hit;
   }
-  function clipOutsideCutouts(doc, a, b, hs = holes(doc)) {
-    if (!hs.length) return [[a, b]];
-    const {boxes, query} = holeIndex(hs);
+  function clipSeg(a, b, hs, idx) {
     const x0 = Math.min(a[0], b[0]), y0 = Math.min(a[1], b[1]), x1 = Math.max(a[0], b[0]), y1 = Math.max(a[1], b[1]);
-    const near = [];
-    if (query) query(x0, y0, x1, y1, i => { near.push(i); return false; });
+    const near = [], nearBoxes = [];
+    if (idx?.query) idx.query(x0, y0, x1, y1, i => { near.push(i); nearBoxes.push(idx.boxes[i]); return false; });
     else for (let i = 0; i < hs.length; i++) {
-      const hb = boxes[i];
-      if (hb[0] <= x1 && hb[2] >= x0 && hb[1] <= y1 && hb[3] >= y0) near.push(i);
+      const hb = idx ? idx.boxes[i] : boundsOf(hs[i]);
+      if (hb[0] <= x1 && hb[2] >= x0 && hb[1] <= y1 && hb[3] >= y0) { near.push(i); nearBoxes.push(hb); }
     }
     if (!near.length) return [[a, b]];
     const ts = [0, 1], dx = b[0] - a[0], dy = b[1] - a[1], out = [], atT = t => [a[0] + dx * t, a[1] + dy * t];
@@ -403,17 +402,22 @@ globalThis.WaffleBoardShape = (() => {
       const m = atT((ts[k] + ts[k - 1]) / 2);
       let covered = false;
       for (let ni = 0; ni < near.length; ni++) {
-        const idx = near[ni], hb = boxes[idx];
-        if (m[0] >= hb[0] && m[0] <= hb[2] && m[1] >= hb[1] && m[1] <= hb[3] && polyContains(hs[idx], m)) { covered = true; break; }
+        const hb = nearBoxes[ni];
+        if (m[0] >= hb[0] && m[0] <= hb[2] && m[1] >= hb[1] && m[1] <= hb[3] && polyContains(hs[near[ni]], m)) { covered = true; break; }
       }
       if (covered) continue;
       const last = out.at(-1), s = atT(ts[k - 1]), e = atT(ts[k]); if (last && dist(last[1], s) < 1e-9) last[1] = e; else out.push([s, e]);
     }
     return out;
   }
+  function clipOutsideCutouts(doc, a, b, hs = holes(doc)) {
+    return hs.length ? clipSeg(a, b, hs, holeIndex(hs)) : [[a, b]];
+  }
   function clipPolyline(doc, pts, hs = holes(doc)) {
-    const runs = [];
-    for (let k = 1; k < pts.length; k++) for (const [s, e] of clipOutsideCutouts(doc, pts[k - 1], pts[k], hs)) { const run = runs.at(-1); if (run && dist(run.at(-1), s) < 1e-9) run.push(e); else runs.push([s, e]); }
+    const idx = hs.length ? holeIndex(hs, pts.length > 2) : null, runs = [];
+    for (let k = 1; k < pts.length; k++) for (const [s, e] of hs.length ? clipSeg(pts[k - 1], pts[k], hs, idx) : [[pts[k - 1], pts[k]]]) {
+      const run = runs.at(-1); if (run && dist(run.at(-1), s) < 1e-9) run.push(e); else runs.push([s, e]);
+    }
     return runs;
   }
   function traceContour(ctx, contour, closed = false) {

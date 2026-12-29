@@ -293,11 +293,11 @@ globalThis.WaffleGeometryMaterial = (() => {
     const index = (list, n = 0) => {
       const boxOf = r => n ? extend(r.box, n) : r.box;
       if (list.length > 24) return G.WaffleSpatial.create(list, boxOf);
-      let tree = null;
+      let tree = null, nextOrder = list.length;
       const items = list.map(item => ({item, box: boxOf(item)}));
       return {
         query(b) { if (tree) return tree.query(b); const out = []; for (let i = 0; i < items.length; i++) if (overlaps(items[i].box, b)) out.push(items[i].item); return out; },
-        insert(item) { if (tree) return tree.insert(item); items.push({item, box: boxOf(item)}); if (items.length > 24) tree = G.WaffleSpatial.create(items.map(e => e.item), boxOf); }
+        insert(item) { if (tree) return tree.insert(item, nextOrder++); items.push({item, box: boxOf(item)}); nextOrder++; if (items.length > 24) tree = G.WaffleSpatial.create(items.map(e => e.item), boxOf); }
       };
     }, sides = [];
     const bored = index(rawCuts.filter(c => c.r), TOL), gone = o => o.r && bored.query(o.box).some(c => Math.hypot(o.at[0] - c.at[0], o.at[1] - c.at[1]) + o.r <= c.r + TOL);
@@ -377,20 +377,14 @@ globalThis.WaffleGeometryMaterial = (() => {
         if (db < e.r0 || db > e.r1) continue;
         const list = arcChords(e);
         if (e.step) {
-          const prog = (((Math.atan2(e.cy - a[1], a[0] - e.cx) * 180 / Math.PI - e.arc.start) * e.sign) % 360 + 360) % 360;
-          const tol = e.tolAng, n = list.length;
-          if (prog > e.span + tol && prog < 360 - tol) continue;
-          const full = e.span >= 360 - tol;
-          if (prog >= 360 - tol) {
-            const hi = Math.min(n - 1, Math.floor((prog - 360 + tol) / e.step));
-            for (let k = 0; k <= hi; k++) if (chordHit(list[k], a, b, x0, y0, x1, y1)) return e.arc;
-            if (full && chordHit(list[n - 1], a, b, x0, y0, x1, y1)) return e.arc;
-          } else {
-            const lo = Math.max(0, Math.floor((prog - tol) / e.step));
-            const hi = Math.min(n - 1, Math.floor((prog + tol) / e.step));
-            for (let k = lo; k <= hi; k++) if (chordHit(list[k], a, b, x0, y0, x1, y1)) return e.arc;
-            if (full && lo === 0 && chordHit(list[n - 1], a, b, x0, y0, x1, y1)) return e.arc;
-            if (full && hi === n - 1 && chordHit(list[0], a, b, x0, y0, x1, y1)) return e.arc;
+          const raw = (((angle(e.arc.center, a) - e.arc.start) * e.sign) % 360 + 360) % 360, tol = e.tolAng;
+          const prog = raw >= 360 - tol ? raw - 360 : raw, n = list.length;
+          if (prog > e.span + tol) continue;
+          const lo = Math.max(0, Math.floor((prog - tol) / e.step)), hi = Math.min(n - 1, Math.floor((prog + tol) / e.step));
+          for (let k = lo; k <= hi; k++) if (chordHit(list[k], a, b, x0, y0, x1, y1)) return e.arc;
+          if (e.span >= 360 - tol) {
+            if (lo === 0 && chordHit(list[n - 1], a, b, x0, y0, x1, y1)) return e.arc;
+            if (hi === n - 1 && chordHit(list[0], a, b, x0, y0, x1, y1)) return e.arc;
           }
           continue;
         }
