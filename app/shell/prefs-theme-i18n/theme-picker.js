@@ -296,7 +296,7 @@ globalThis.WaffleThemePicker = (() => {
     // Theme gallery.
     const themes = appearanceGroup(n, "theme", t("Colour theme"));
     // The gallery is the picker, so the actions sit on the heading row and the themes need no card around them.
-    const tools = el("div", "thg-tools");
+    const tools = el("div", "thg-tools ui-section-actions");
     const quiet = (label, run, title) => globalThis.WaffleUIKit.button(label, {variant: "quiet", size: "sm", run, title});
     tools.append(quiet(t("Customise…"), () => act("theme-editor"), t("Edit any colour on top of the current theme")),
       quiet(t("Import theme…"), importFile, t("A Waffle theme (.json) or a VS Code colour theme")),

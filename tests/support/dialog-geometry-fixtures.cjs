@@ -568,6 +568,13 @@ function cases(page) {
       },
     },
     {
+      name:"Welcome page",
+      async open() {
+        await page.evaluate(async () => (await WaffleLazy.need("WaffleStartPage")).open());
+        await page.locator("dialog.sp-dialog[open]").getByRole("button",{name:"All templates…",exact:true}).waitFor();
+      },
+    },
+    {
       name:"Getting started guide from the Welcome page",
       async open() {
         await page.evaluate(async () => {

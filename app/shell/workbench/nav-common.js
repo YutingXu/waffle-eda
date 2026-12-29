@@ -151,8 +151,10 @@ globalThis.WaffleNavCommon = (() => {
     if (!current) container.append(badge);
   }
   // A sentence with its keys drawn: the texts and nodes of WaffleKeymap.parts. `keys` are its fixed keys, by name.
+  // A "+" after a keycap ("{mod}+wheel") stands a space from it, as every other word does.
   function shortcutParts(sentence, keys = {}, {variant = "inline", ...at} = {}) {
-    return WaffleKeymap.parts(sentence, {...at, keys}).map(part => part.key ? WaffleShortcut.render(part.key, {variant}) : part);
+    return WaffleKeymap.parts(sentence, {...at, keys}).map((part, i, all) => part.key ? WaffleShortcut.render(part.key, {variant}) :
+      variant !== "inline" && all[i - 1]?.key ? part.replace(/^\+/, " + ") : part);
   }
   function paletteInstance(host,docId) {
     const tabInst = globalThis.WaffleChannelTabs?.activeInstance?.(host, docId);
