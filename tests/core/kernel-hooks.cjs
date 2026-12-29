@@ -330,12 +330,15 @@ require("../support/async-suite.cjs")(async () => {
   require("../../app/kernel/runtime/atrium-api.js");
   const C = WaffleAPICalls, API = WaffleAPI;
 
-  // 8a. Permission check precedes unavailability for optional methods when unregistered.
+  // 8a. Permission check precedes unavailability for optional methods when unregistered; invalid options rejected.
   const noRead = API.headless(validProject(), {extension: {id: "noperm", permissions: {}}});
   for (const method of ["slides.list", "slides.render", "simulation.fieldSolve"]) {
     assert.throws(() => noRead.call(method, method === "slides.render" ? ["s1"] : [{}]), /read:project/, method + " enforces read:project even when unregistered");
   }
   const withRead = API.headless(validProject(), {extension: {id: "reader", permissions: {"read:project": true}}});
+  assert.throws(() => withRead.call({toString: () => "project.info"}, []), /Unknown API method/, "non-string method name is rejected");
+  assert.throws(() => withRead.call("slides.list", ["bad"]), /options object/, "unregistered slides.list validates options");
+  assert.throws(() => withRead.call("slides.list", [{ids: 123}]), /ids must be an array/, "unregistered slides.list validates ids");
   assert.deepEqual(withRead.call("slides.list", [{}]), {projectId: null, projectName: "Kernel Hooks", slides: []}, "unregistered slides.list returns empty list when project has no slides");
   const withSlides = validProject();
   withSlides.slides = [{id: "s1", name: "Deck", aspect: "16:9", notes: "", source: {kind: "frame", documentId: withSlides.documents[0].id, frameId: "f1"}}];
@@ -344,52 +347,70 @@ require("../support/async-suite.cjs")(async () => {
   assert.throws(() => withRead.call("slides.render", ["s1"]), /unavailable/i, "unregistered slides.render reports unavailable when permitted");
   assert.throws(() => withRead.call("simulation.fieldSolve", [{}]), /unavailable/i, "unregistered fieldSolve reports unavailable when permitted");
 
-  // 8b. registerMethod dynamic dispatch (picked up by existing API instances), replace-returns-previous, and clear.
+  // 8b. registerMethod validation, dynamic dispatch, permissionOf, describe(), replace-returns-previous, and clear.
+  assert.throws(() => C.registerMethod("bad.method", {run: () => 1}), /explicit permission/, "registerMethod rejects omitted permission");
+  assert.throws(() => C.registerMethod("bad.method", {permission: "", run: () => 1}), /explicit permission/, "registerMethod rejects empty permission");
+  assert.throws(() => C.registerMethod("bad.method", {permission: "read:project"}), /run function/, "registerMethod rejects missing run");
   const prevSlides = C.registerMethod("slides.list", {permission: "read:project", run: (ctx, opts) => ({ok: true, proj: ctx.project().name, opts})});
+  const prevExtra = C.registerMethod("custom.probe", {permission: "edit", run: () => 1});
   try {
     assert.equal(prevSlides, null);
+    assert.equal(withRead.permissionOf("custom.probe"), "edit", "permissionOf reads registered methods dynamically");
+    assert.ok(API.describe().some(d => d.method === "custom.probe" && d.permission === "edit"), "describe() includes dynamically registered methods");
     assert.deepEqual(withRead.call("slides.list", [{ids: ["a"]}]), {ok: true, proj: "Kernel Hooks", opts: {ids: ["a"]}});
     assert.throws(() => noRead.call("slides.list", [{}]), /read:project/, "registered method still enforces its declared permission");
   } finally {
     C.registerMethod("slides.list", prevSlides);
+    C.registerMethod("custom.probe", prevExtra);
   }
   assert.throws(() => slidesReader.call("slides.list", [{}]), /unavailable/i, "clearing registered method restores fallback");
 
-  // 8c. registerCommandNamespace reserve, list, and execute.
+  // 8c. registerCommandNamespace reserve, longest-prefix match, list, execute, and reserve-only safety.
   const prevNs = C.registerCommandNamespace("custom.", {
     reservedMessage: "Custom namespace is reserved.",
     list: () => [{id: "custom.ping", title: "Ping", owner: "waffle"}],
     execute: (id, args) => ({id, args})
   });
+  const prevSub = C.registerCommandNamespace("custom.sub.", {reservedMessage: "Sub-namespace is reserved."});
   try {
     const cmdApi = API.headless(validProject(), {extension: {id: "ext", permissions: {"read:project": true, "ui:command": true}}});
     assert.throws(() => cmdApi.call("commands.register", ["custom.mine", {}]), /Custom namespace is reserved/);
-    assert.ok(cmdApi.call("commands.list", []).some(c => c.id === "custom.ping"));
+    assert.throws(() => cmdApi.call("commands.register", ["custom.sub.mine", {}]), /Sub-namespace is reserved/, "longest prefix matches first");
+    assert.ok(cmdApi.call("commands.list", []).some(c => c.id === "custom.ping"), "reserve-only namespace without list does not break commands.list");
     assert.deepEqual(cmdApi.call("commands.execute", ["custom.ping", [1, 2]]), {id: "custom.ping", args: [1, 2]});
   } finally {
+    C.registerCommandNamespace("custom.sub.", prevSub);
     C.registerCommandNamespace("custom.", prevNs);
   }
 
-  // 8d. registerPlaceableCheck blocks obsolete/unplaceable defs in transactions.
+  // 8d. registerPlaceableCheck blocks matching defs AND preserves built-in obsolete guard alongside other checks.
   const pPlace = validProject();
-  pPlace.library.push({id: "def-obs", name: "OldPart", prefix: "U", symbol: {pins: [], shapes: []}, obsoleteTest: true});
+  pPlace.library.push(
+    {id: "def-obs", name: "OldPart", prefix: "U", symbol: {pins: [], shapes: []}, obsoleteTest: true},
+    {id: "def-state-obs", name: "StateObs", prefix: "U", state: "obsolete", symbol: {pins: [], shapes: []}}
+  );
   const prevCheck = C.registerPlaceableCheck("test-obsolete", def => def?.obsoleteTest ? "OldPart cannot be placed." : null);
   try {
     const editApi = API.headless(pPlace, {extension: {id: "editor", permissions: {"read:project": true, "write:edits": true}}});
     assert.throws(() => editApi.api.transaction("Place obsolete", tx => {
       tx.add({kind: "part", def: "def-obs", ref: "U1", x: 0, y: 0}, {doc: pPlace.documents[0].id});
     }), /OldPart cannot be placed/);
+    assert.throws(() => editApi.api.transaction("Place state obsolete", tx => {
+      tx.add({kind: "part", def: "def-state-obs", ref: "U2", x: 0, y: 0}, {doc: pPlace.documents[0].id});
+    }), /marked obsolete/, "built-in obsolete guard still runs when another placeable check is registered");
   } finally {
     C.registerPlaceableCheck("test-obsolete", prevCheck);
   }
 
-  // 8e. registerDocumentField + registerPrepare run inside transactions.
+  // 8e. registerDocumentField + registerPrepare run inside transactions; routingLayers uses Host slot.
   let preparedCount = 0;
   const prevField = C.registerDocumentField("sheet", (doc, value) => { doc.sheet = {size: value.size}; });
   const prevPrep = C.registerPrepare("transaction", "test-prep", () => async () => { preparedCount++; });
+  const prevRouting = WaffleKernelHost.provide("routingLayers", () => ["Top", "Inner 1", "Inner 2", "Bottom"]);
   try {
     const pEdit = validProject();
     const editApi = API.headless(pEdit, {extension: {id: "editor", permissions: {"read:project": true, "write:edits": true}}});
+    assert.deepEqual(editApi.api.layers.list().copper, ["Top", "Inner 1", "Inner 2", "Bottom"], "headless layers.list reads Host routingLayers");
     const res = await editApi.api.transaction("Set sheet", tx => {
       tx.setDocument(pEdit.documents[0].id, {sheet: {size: "A4"}});
     });
@@ -397,6 +418,7 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(preparedCount, 1);
     assert.deepEqual(pEdit.documents[0].sheet, {size: "A4"});
   } finally {
+    WaffleKernelHost.provide("routingLayers", prevRouting);
     C.registerDocumentField("sheet", prevField);
     C.registerPrepare("transaction", "test-prep", prevPrep);
   }
@@ -404,10 +426,14 @@ require("../support/async-suite.cjs")(async () => {
   // 8f. provideTransactionHost returns previous and clears cleanly.
   const fakeHost = {ping: () => 1};
   const prevTx = C.provideTransactionHost("test-tx", fakeHost);
-  assert.equal(prevTx, null);
-  assert.equal(C.transactionHost("test-tx"), fakeHost);
-  assert.equal(C.provideTransactionHost("test-tx", null), fakeHost);
-  assert.equal(C.transactionHost("test-tx"), null);
+  try {
+    assert.equal(prevTx, null);
+    assert.equal(C.transactionHost("test-tx"), fakeHost);
+    assert.equal(C.provideTransactionHost("test-tx", null), fakeHost);
+    assert.equal(C.transactionHost("test-tx"), null);
+  } finally {
+    C.provideTransactionHost("test-tx", prevTx);
+  }
 
   console.log("PASS kernel-hooks: order keys, validators, regionShape, sheetSubtree, sheetInstances, journal pours DI, undo scheduler, api-calls registry");
 });

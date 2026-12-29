@@ -124,20 +124,32 @@ globalThis.WaffleAPICalls = (() => {
     if (typeof method !== "string" || !method) throw Error("API method name must be a non-empty string.");
     const prev = methodHandlers.get(method) ?? null;
     if (!spec) methodHandlers.delete(method);
-    else methodHandlers.set(method, Object.freeze({...spec}));
+    else {
+      if (!plain(spec) || typeof spec.run !== "function") throw Error("API method " + method + " requires a spec with a run function.");
+      if (!Object.prototype.hasOwnProperty.call(spec, "permission") ||
+        (spec.permission !== null && (typeof spec.permission !== "string" || !spec.permission)))
+        throw Error("API method " + method + " requires an explicit permission string or null.");
+      methodHandlers.set(method, Object.freeze({...spec}));
+    }
     return prev;
   }
   function registerCommandNamespace(prefix, spec) {
     if (typeof prefix !== "string" || !prefix) throw Error("Command namespace prefix must be a non-empty string.");
     const prev = commandNamespaces.get(prefix) ?? null;
     if (!spec) commandNamespaces.delete(prefix);
-    else commandNamespaces.set(prefix, Object.freeze({prefix, ...spec}));
+    else {
+      if (!plain(spec) || (spec.execute != null && typeof spec.execute !== "function") || (spec.list != null && typeof spec.list !== "function"))
+        throw Error("Command namespace " + prefix + " requires a plain spec.");
+      commandNamespaces.set(prefix, Object.freeze({...spec, prefix}));
+    }
     return prev;
   }
   function commandNamespace(id) {
     if (typeof id !== "string") return null;
-    for (const [prefix, spec] of commandNamespaces) if (id.startsWith(prefix)) return spec;
-    return null;
+    let best = null;
+    for (const [prefix, spec] of commandNamespaces)
+      if (id.startsWith(prefix) && (!best || prefix.length > best.prefix.length)) best = spec;
+    return best;
   }
   function registerDocumentField(field, writer) {
     if (typeof field !== "string" || !field) throw Error("Document field name must be a non-empty string.");
@@ -155,15 +167,13 @@ globalThis.WaffleAPICalls = (() => {
   }
   function unplaceableReason(def) {
     if (!def) return null;
-    if (placeableChecks.size) {
-      for (const check of placeableChecks.values()) {
-        const msg = check(def);
-        if (typeof msg === "string" && msg) return msg;
-      }
-      return null;
+    for (const check of placeableChecks.values()) {
+      const msg = check(def);
+      if (typeof msg === "string" && msg) return msg;
     }
-    return String(def.state || "").trim().toLowerCase() === "obsolete"
-      ? (def.name || def.id) + " is marked obsolete and cannot be placed." : null;
+    if (!placeableChecks.has("obsolete") && String(def.state || "").trim().toLowerCase() === "obsolete")
+      return (def.name || def.id) + " is marked obsolete and cannot be placed.";
+    return null;
   }
   function provideTransactionHost(slot, impl) {
     if (typeof slot !== "string" || !slot) throw Error("Transaction host slot must be a non-empty string.");

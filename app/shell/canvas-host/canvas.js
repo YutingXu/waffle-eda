@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if (!globalThis.WaffleBoardShape && typeof require === "function") require("../../kernel/geometry/board-shape-core.js");
 
@@ -2879,6 +2880,7 @@ globalThis.WaffleCanvas = (() => {
   }
   // Cropped schematic previews share the editor's exact artwork and culling bounds.
   const schematicArtwork = {box:objectBox, order:drawingOrder, draw:drawItem, prepare:syncPaintGeometry};
+  WaffleKernelHost.provide("routingLayers", routingLayers);
   return {create,preview,resizeBacking,webKitGTK,referencePositions,partBox,partTextDistance,boardText,partVectorText,itemVectorText,monoFont,lightInk:light,schematicArtwork,artBounds,needsBoardBatches,canContact,routingLayers,tint,eachGridLine,contentPrint:snapshot,edited(libraryPossible=true){
     editEpoch++;
     if(libraryPossible && globalThis.WaffleJournal?.unrecorded?.())pendingGeometry++;

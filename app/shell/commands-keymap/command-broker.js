@@ -282,7 +282,6 @@ globalThis.WaffleButter = (() => {
   const exported = Object.freeze({register, invoke, proposal, requireSuccess, failure, check, argumentSchema, validateArguments:validate, eligible, resolve, filePayload, fileByteLimit, state, list, run, bind, observe, report});
   WaffleKernelHost.when("apiCalls", C => C.registerCommandNamespace("butter.", {
     reservedMessage: "Butter command IDs belong to Waffle.",
-    serviceEnabled: feature => !!G.WaffleButter?.state?.(feature)?.enabled,
     list: ({can, allowed}) => can("read:project") ? G.WaffleButter?.list("extension").filter(c => c.kind === "read" || allowed("edit")) ?? [] : [],
     execute(id, args, {ext, can, allowed, atRest}) {
       const butter = G.WaffleButter;

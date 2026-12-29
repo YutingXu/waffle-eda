@@ -1261,11 +1261,10 @@ globalThis.WaffleAPI = (() => {
     function folderOf(p) {
       return project() === p ? host.folderProject?.() : null;
     }
-    const serviceEnabled = feature => C.commandNamespaces().some(ns => !!ns.serviceEnabled?.(feature));
     const apiToken = Object.freeze({});
     const methodCtx = Object.freeze({
       apiToken, project, defs, docOf, board, revision, capture, atRest, checkRead,
-      folderOf, documentRefs, canNeedModules, needModules, serviceEnabled,
+      folderOf, documentRefs, canNeedModules, needModules,
       cleanBinaryPayload, plain, jsonSafe, clone
     });
 
@@ -1318,7 +1317,7 @@ globalThis.WaffleAPI = (() => {
       "layers.list": [R, (o = {}) => {
         const d = docOf(o.doc);
         if (d.kind !== "pcb") return {copper: [], other: []};
-        const copper = (options.routingLayers || host.routingLayers)?.(d, defs()) || [...new Set(["Top", ...d.items.map(i => i.layer).filter(l => /^(Top|Bottom|Inner \d+)$/.test(l || "")), "Bottom"])];
+        const copper = (options.routingLayers || host.routingLayers || Host.get("routingLayers"))?.(d, defs()) || [...new Set(["Top", ...d.items.map(i => i.layer).filter(l => /^(Top|Bottom|Inner \d+)$/.test(l || "")), "Bottom"])];
         const other = [...new Set(d.items.map(i => i.layer).filter(l => l && !copper.includes(l)))].sort();
         return {copper, other};
       }],
@@ -1358,7 +1357,7 @@ globalThis.WaffleAPI = (() => {
       "commands.unregister": [N, id => { if (registry.commands.get(id)?.owner === ext.id) registry.commands.delete(id); return true; }],
       "commands.execute": [UC, (id, args = []) => {
         const ns = C.commandNamespace(id);
-        if (ns) return ns.execute(id, args, {ext, can, allowed, atRest});
+        if (ns?.execute) return ns.execute(id, args, {ext, can, allowed, atRest});
         if (id.startsWith("butter.")) {
           if (!can("read:project")) throw Error(ext.id + " needs read:project permission for Butter commands.");
           throw Error("This Butter command is unavailable.");
@@ -1380,7 +1379,7 @@ globalThis.WaffleAPI = (() => {
       "events.subscribe": [N, name => {
         if (!["panelShown", "panelHidden", "settingsChanged"].includes(String(name)) && !can("read:project")) throw Error(ext.id + " needs the read:project permission for design events."); options.subscribe?.(String(name)); return true; }],
       "commands.list": [N, () => [...BUILTIN.map(b => ({id: "waffle." + b, title: b, owner: "waffle"})),
-        ...C.commandNamespaces().flatMap(ns => ns.list({ext, can, allowed}) || []),
+        ...C.commandNamespaces().flatMap(ns => ns.list?.({ext, can, allowed}) || []),
         ...[...registry.commands.values()].map(c => ({id: c.id, title: c.title, owner: c.owner}))]],
       "ui.showMessage": [U, (text, o = {}) => { const t = String(text); if (ui) ui.message(ext, t, o); else host.info?.(t); return true; }],
       "ui.setStatus": [UC, (id, item) => (ui ? ui.status(ext, String(id), item) : true)],
@@ -1411,12 +1410,15 @@ globalThis.WaffleAPI = (() => {
         const payload = typeof text === "string" ? text : cleanBinaryPayload(text, "files.export payload");
         return host.exportFile(name, payload);
       }],
-      "slides.list": [R, () => {
+      "slides.list": [R, (o = {}) => {
+        if (o != null && !plain(o)) throw Error("slides.list expects an options object.");
+        if (o?.ids != null && (!Array.isArray(o.ids) || o.ids.some(id => typeof id !== "string")))
+          throw Error("slides.list: ids must be an array of slide ids.");
         const p = project();
-        if (!(p.slides?.length) && !canNeedModules()) return {projectId: p.id ?? null, projectName: p.name ?? "Waffle", slides: []};
+        if (!(p.slides?.length)) return {projectId: p.id ?? null, projectName: p.name ?? "Waffle", slides: []};
         throw Error("Slides support is unavailable in this build.");
       }],
-      "slides.render": [R, () => { throw Error("Slide rendering is unavailable in this build."); }],
+      "slides.render": [R, (id, o = {}) => { throw Error("Slide rendering is unavailable in this build."); }],
       "netlist": [R, (o = {}) => netlist(o)],
       "files.pickText": [U, pickText],
       "simulation.get": [R, simulationGet],
@@ -1425,7 +1427,7 @@ globalThis.WaffleAPI = (() => {
         if (typeof net !== "string" || !net) throw Error("simulation.channel expects a net name.");
         return ask("simulation.channel", {...o, net}, board(o.doc).id);
       }],
-      "simulation.fieldSolve": [R, () => { throw Error("The field solver is unavailable in this build."); }],
+      "simulation.fieldSolve": [R, (geom, o = {}) => { throw Error("The field solver is unavailable in this build."); }],
       "jobs.run": [N, (id, args = null) => { if (!options.job) throw Error("Only an extension can run the jobs it declares."); return options.job(String(id), args); }],
       "assets.read": [N, path => { if (!options.assets) throw Error("This context has no bundled assets."); return options.assets(String(path)); }],
       "external.tools": [X, () => (options.external ? options.external.tools(ext) : {available: false, reason: EXTERNAL_UNAVAILABLE, tools: []})],
@@ -1453,12 +1455,14 @@ globalThis.WaffleAPI = (() => {
     // Calls that read a folder project's members on their own, as they need them (a slide reads its source).
     const READS_ON_DEMAND = new Set(["slides.list", "slides.render"]);
     function resolveHandler(method) {
+      if (typeof method !== "string") return null;
       const spec = C.method(method);
       if (spec) return [spec.permission ?? null, (...args) => spec.run(methodCtx, ...args), !!spec.onDemand];
       if (!Object.prototype.hasOwnProperty.call(handlers, method)) return null;
       const h = handlers[method];
       return [h[0], h[1], READS_ON_DEMAND.has(method)];
     }
+    const permissionOf = method => resolveHandler(method)?.[0] ?? null;
     // Throws unless the extension holds the permission `method` needs (the host checks this
     // before size work that only a permitted caller may ask for).
     function assertAllowed(method) {
@@ -1598,7 +1602,7 @@ globalThis.WaffleAPI = (() => {
     };
     if (!options.localCommands) options.localCommands = env.commands;
     const api = facade((method, args) => call(method, args, true), env);
-    return {api, call, commandCurrent, assertAllowed, registry, handlers, env, release, waited};
+    return {api, call, commandCurrent, assertAllowed, permissionOf, registry, handlers, env, release, waited};
   }
 
   // ------------------------------------------------------------ headless host
@@ -1644,7 +1648,9 @@ globalThis.WaffleAPI = (() => {
   // Documentation table: what each method needs. Used by README, MCP and tests.
   function describe() {
     const probe = create({project: () => Waffle.project("x"), documentId: () => null, edit: f => f()});
-    return Object.entries(probe.handlers).map(([method, [perm]]) => ({method, permission: perm || "none"}));
+    const table = new Map(Object.entries(probe.handlers).map(([method, [perm]]) => [method, perm || "none"]));
+    for (const [method, spec] of C.methods()) table.set(method, spec.permission || "none");
+    return [...table.entries()].map(([method, permission]) => ({method, permission}));
   }
 
   return Object.freeze({VERSION, BUILTIN, PERMISSIONS, isManifestPermission, isNetworkPermission, describePermission, SCRIPT_PERMISSIONS, VIEW_COMMANDS, MAX_ITEMS, PROPOSE_FIELDS, PROPOSE_LIMITS, DECORATION_LIMITS, EXTERNAL_LIMITS, cleanExternalRun, cleanBinaryPayload, facade, create, createRegistry, headless, applyOps, describe, toPlain});

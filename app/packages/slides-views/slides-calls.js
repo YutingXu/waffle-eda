@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
+if (!globalThis.WaffleSchSemantics && typeof require === "function") require("../../kernel/model/sch-semantics.js");
 // WaffleAPI slides.list & slides.render handlers registered into Level-7 WaffleAPICalls.
 (() => {
   const SLIDE_RENDER_OPTIONS = {
@@ -97,7 +98,7 @@ if (!globalThis.WaffleKernelHost && typeof require === "function") require("../.
     await ctx.atRest(() => ctx.checkRead(current));
     const view = await S.resolve(p, id, {
       doc, refs, revision: ctx.revision(),
-      query: V.queryResolver({source: "editor", project: p, revision: ctx.revision(), services: {enabled: f => ctx.serviceEnabled(f)}})
+      query: V.queryResolver({source: "editor", project: p, revision: ctx.revision(), services: {enabled: f => !!globalThis.WaffleButter?.state?.(f)?.enabled}})
     });
     await ctx.atRest(() => ctx.checkRead(current));
     if (!view.camera) throw Error("The source of slide \u201c" + slide.name + "\u201d is unavailable (" + view.status + ").");

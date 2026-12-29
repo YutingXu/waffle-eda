@@ -43,7 +43,7 @@ if (!globalThis.WaffleKernelHost && typeof require === "function") require("../.
       FIELD_CACHE.set(key, out);
       return ctx.clone(out);
     }).finally(() => { fieldQueue.pending--; });
-    fieldQueue.last = job.catch(() => { /* silent: optional-cache */ });
+    fieldQueue.last = job.catch(() => { /* silent: best-effort-cleanup */ });
     return job;
   }
 

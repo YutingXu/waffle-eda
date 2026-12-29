@@ -724,7 +724,7 @@ globalThis.WaffleExtensions = (() => {
       async read(signal) {
         const input = {}, current = reads.length ? globalThis.WaffleProjectSession.capture(host, {revision: true, object: false}) : () => true;
         for (const [name, [method, ...given]] of reads) {
-          if (c.core.handlers[method]?.[0] !== "read:project") throw Error("Job " + id + " may only read: " + method + " is no read of the API.");
+          if (c.core.permissionOf(method) !== "read:project") throw Error("Job " + id + " may only read: " + method + " is no read of the API.");
           input[name] = await c.core.call(method, given, false, signal);
         }
         return {input, current};
@@ -824,7 +824,7 @@ globalThis.WaffleExtensions = (() => {
       if (p.search) throw Error("Search providers have read-only access to their declared hosts.");
       const e = exts.get(p.owner);
       if (e && e.writeTarget !== writeTarget()) syncPerms(e);
-      const perm = c.core.handlers[m.method]?.[0];
+      const perm = c.core.permissionOf(m.method);
       // The larger export limit is only for callers allowed to export: check the permission first.
       if (exporting) { c.core.assertAllowed(m.method); checkExportSize(m.args); }
       // Replies already queued hold live references; send them before an edit.
@@ -945,10 +945,10 @@ globalThis.WaffleExtensions = (() => {
         if (!D) throw Error("Motion diagnostics are unavailable.");
         return D.inspect(action, args);
       },
-      async needModules(names) {
+      needModules: typeof globalThis.WaffleLazy?.need === "function" ? async names => {
         const missing = names.filter(n => !globalThis[n]);
-        if (missing.length && globalThis.WaffleLazy?.need) await WaffleLazy.need(missing);
-      },
+        if (missing.length) await WaffleLazy.need(missing);
+      } : undefined,
       routingLayers: (d, defs) => globalThis.WaffleCanvas?.routingLayers ? WaffleCanvas.routingLayers(d, defs) : null,
       extension: {id, permissions},
       registry, ui: uiFor(), localCommands: new Map(),
