@@ -429,10 +429,30 @@ function measureHeadRoom(root) {
   return result;
 }
 
+// E2 (docs/ui-library.md) in every dialog, whoever built it: the words of a quiet button that ends a heading end on the
+// content edge, and not its unseen box. A split's panes keep their own insets.
+function measureHeadEdges(root) {
+  const shown = node => node.checkVisibility({visibilityProperty:true}), split = ".ui-split-manager *,.ui-split *";
+  return [...root.querySelectorAll(".ui-section-actions")].filter(box => shown(box) && box.closest(".work-dialog") && !box.matches(split)).flatMap(box => {
+    const last = [...box.children].filter(shown).at(-1), head = box.parentElement, words = document.createRange();
+    if (!last?.matches(".ui-button[data-variant=quiet]:not(:has(svg))")) return [];
+    words.selectNodeContents(last);
+    return [{kind:"quiet heading action ends on the content edge", label:last.textContent.trim(), actual:words.getBoundingClientRect().right,
+      expected:head.getBoundingClientRect().right - parseFloat(getComputedStyle(head).paddingRight)}];
+  });
+}
+
+// A keycap in a sentence stands a space from the words beside it; only a mark that ends or closes follows it directly.
+function measureCapRoom(root) {
+  return [...root.querySelectorAll(".ui-shortcut:is([data-variant=keycap],[data-variant=inline-keycap])")].filter(cap => cap.checkVisibility()).flatMap(cap =>
+    [[cap.previousSibling, /[\s(]$/], [cap.nextSibling, /^[\s.,;:)…]/]].filter(([text]) => text?.nodeType === Node.TEXT_NODE && text.data)
+      .map(([text, open]) => ({kind:"words clear of a keycap", label:cap.parentElement.textContent.trim(), actual:Number(open.test(text.data)), expected:1})));
+}
+
 async function cutText(scope, whole = ".ui-section-title,.ui-stat-label,.ui-stat-value") {
   await scope.evaluate(() => WaffleLazy.need("WaffleTooltip"));
   return [...await scope.evaluate(measureCutText, {room:CUT_TEXT_ROOM, whole}), ...await scope.evaluate(measureSegments),
-    ...await scope.evaluate(measureHeadRoom)];
+    ...await scope.evaluate(measureHeadRoom), ...await scope.evaluate(measureHeadEdges), ...await scope.evaluate(measureCapRoom)];
 }
 
 async function preferenceGeometry(page, {narrow = false} = {}) {

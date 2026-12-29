@@ -22,7 +22,8 @@
 :is(.ui-icon-button):focus-visible {outline:var(--focus-w) solid var(--focus);outline-offset:calc(-1 * var(--focus-w))}
 /* The edges (settled 2026-12-17) apply to structure the library builds: a builder dialog (.shell-dialog), K.popover, a
    tool surface, and a manager's side list made of a K.list. A hand-built surface keeps its layout until it migrates;
-   a builder dialog's split panes keep their own insets, as its lists' overhang does.
+   a builder dialog's split panes keep their own insets, as its lists' overhang does. The actions of a heading
+   (.ui-section-actions) end on the edge in every dialog, Preferences and the start page included.
    The trailing edge: a control with no fill at rest ends a row with its ink, not its box. Each such control names how
    far its ink sits inside its box (--ui-edge-outdent): an icon button, the space around its 16 px icon plus the
    keyline inset of the bank's glyphs (--ui-glyph-inset); a quiet button, its padding and border; the close, the room
@@ -37,7 +38,8 @@
   --ui-glyph-inset:2.4px; /* the bank's 24-unit glyphs keep 3.2 to 4.2 units (2.1 to 2.8 px at 16 px) inside their box; one value for all */
 }
 :is(.ui-icon-button) {--ui-edge-outdent:calc((var(--ui-control-height,var(--ctl-h)) - var(--s-16)) / 2 + var(--ui-glyph-inset))}
-:is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface) :is(.ui-section-actions,.ui-row-actions,.ui-split-head-actions):not(:is(.ui-split-manager,.ui-split) *) > :nth-last-child(1 of :not([hidden])),
+:is(.work-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface) :is(.ui-section-actions):not(:is(.ui-split-manager,.ui-split) *) > :nth-last-child(1 of :not([hidden])),
+:is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface) :is(.ui-row-actions,.ui-split-head-actions):not(:is(.ui-split-manager,.ui-split) *) > :nth-last-child(1 of :not([hidden])),
 .ui-manager-side:has(> .ui-section > .ui-list[data-columns]) :is(.ui-section-actions,.ui-row-actions) > :nth-last-child(1 of :not([hidden])),
 .shell-dialog :is(.ui-dialog-head) > .ui-close:last-child,
 :is(.shell-dialog,.ui-popover:has(> .ui-popover-head),.ui-tool-surface) :is(.ui-workspace-stage-hd,.ui-workspace-sec-hd,.ui-field-with,.ui-toolbar:not([data-floating],[data-table])) > :nth-last-child(1 of :not([hidden])),

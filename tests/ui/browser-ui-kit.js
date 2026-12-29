@@ -2545,7 +2545,7 @@ async function libraryParts(browser, touch) {
       const selection = getComputedStyle(probe).color;
       probe.remove();
       const current = d.querySelector(".prf-nav-item[aria-current=page]"), title = d.querySelector(".prf-page-title");
-      const restore = [...d.querySelectorAll(".prf-content-head > button")].find(b => b.textContent === "Restore defaults…");
+      const restore = [...d.querySelectorAll(".prf-content-head > .ui-section-actions > button")].find(b => b.textContent === "Restore defaults…");
       const centre = n => { const r = n.getBoundingClientRect(); return (r.top + r.bottom) / 2; };
       return {nav:[current.dataset.variant, getComputedStyle(current).backgroundColor === selection],
         title:getComputedStyle(title).fontSize, group:getComputedStyle(d.querySelector(".ui-settings-group-title")).fontSize,

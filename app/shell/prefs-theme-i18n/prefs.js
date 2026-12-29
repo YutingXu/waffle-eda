@@ -675,9 +675,10 @@ globalThis.WafflePrefs = (() => {
   }
   // The page title row ends in its one page action, a quiet small button.
   function finish(c, p) {
-    const head = el("div", "prf-content-head"), restore = headAction("Restore defaults…", () => confirmRestore(p));
+    const head = el("div", "prf-content-head"), actions = el("div", "ui-section-actions"), restore = headAction("Restore defaults…", () => confirmRestore(p));
     restore.classList.add("prf-restore-link");
-    head.append(el("h3", "prf-page-title", p.title), restore);
+    actions.append(restore);
+    head.append(el("h3", "prf-page-title", p.title), actions);
     c.prepend(head); prepareFields(c);
   }
   function pageNavigation(list, shown) {
