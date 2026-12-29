@@ -12,7 +12,7 @@ const {appFile} = require("../support/app-source-paths.cjs");
 for (const m of [
   "model", "nav-common", "spatial", "connectivity", "connectivity-live", "rules", "drc",
   "drc-findings", "dfm-findings", "insights-findings", "diagnostics", "checks", "drc-pours",
-  "drc-online", "drc-fixes", "drc-view", "shell/problems-diagnostics/problem-marks",
+  "drc-online", "drc-fixes", "finding-table", "drc-view", "shell/problems-diagnostics/problem-marks",
   "drc-markers", "drc-certs", "waivers", "drc-waivers", "undo-store", "pcb-appearance",
   "stackup", "viastack", "board-shape", "pcb-pours", "polygon-pour", "stroke-font",
   "vectorize", "note-fields", "pcb-text-rich", "pcb-text", "pcb-draw",
