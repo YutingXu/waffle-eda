@@ -5,7 +5,7 @@
 // paste, undo, redo, a pour outline and a clearance edit) runs in the editor with live pours. After
 // every editor frame the canvas is compared pixel for pixel with a fresh full paint of the same state
 // in an independent view: the retained board layer, patched where the pour engine says the copper
-// changed (WafflePCBPours.viewDamage: a refill's changed rings, a live tile patch shown, faded or
+// changed (WafflePourPaint.viewDamage: a refill's changed rings, a live tile patch shown, faded or
 // cleared), must equal it. Frames that patched copper are counted, so the partial path is exercised.
 // A control run shrinks the damage the engine reports and must be caught.
 // Usage: node tests/canvas/browser-pour-damage.cjs [--efficiency off|always] [--gpu] [--quick]
@@ -184,7 +184,7 @@ if (require.main === module) {
     assert.equal(bad.length, 0, "frames differ from a full paint: " + JSON.stringify(bad));
     assert.ok(r.control.caught, "a frame with the copper damage dropped must differ from a full paint");
     const patched = r.rows.reduce((n, row) => n + row.copper, 0);
-    assert.ok(patched > 0, "no frame repainted changed copper in part");
+    assert.deepEqual(r.rows.filter(row => !row.copper).map(row => row.name), [], "edits whose copper was never repainted in part");
     console.log(`PASS browser-pour-damage (${r.efficiency}${r.gpu ? ", GPU" : ""}): ${r.rows.length} edits, ${r.rows.reduce((n, row) => n + row.frames, 0)} frames equal to a full paint, ${patched} copper patches; tile passes ${r.tiles}`);
   }, error => { console.error(error); process.exit(1); });
 }
