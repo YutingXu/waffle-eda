@@ -100,7 +100,7 @@ The install dialog lists the permissions requested. Code is stored in IndexedDB,
 | `permissions` | See below. Nothing is granted without being declared. |
 | `contributes.commands` | `[{command, title, when}]`. Needs `ui:command`. |
 | `contributes.menus` | `{tools: [...], reports: [...], view, place, edit, project, file, help, panels, activeBar}`. Each entry is `{command, title?, when?, icon?}`. `icon` names a built-in icon such as `via`. Needs `ui:command`. |
-| `contributes.keybindings` | `[{command, key: "ctrl+alt+r", when}]`. Keys need Ctrl, Alt or Cmd, or a function key. They join the editor keymap, so users can rebind them in Keyboard Shortcuts. A key that cannot be read is refused at install, and one that is taken is reported with the command that has it. |
+| `contributes.keybindings` | `[{command, key: "ctrl+alt+r", when}]`. Keys need Ctrl, Alt or Cmd, or a function key. They join the editor keymap, so users can rebind them in Keyboard shortcuts. A key that cannot be read is refused at install, and one that is taken is reported with the command that has it. |
 | `contributes.panels` | `[{id, title, location: "right" \| "dialog"}]`. Needs `ui:panel`. |
 | `contributes.settings` | `[{key, type: "string" \| "number" \| "boolean" \| "enum", default, title, description, options}]`. Users edit these in the manager. Read them with `api.settings.get()`. |
 | `timeoutMs` | Per-command limit: 100–120 000 ms, or up to 600 000 with `"worker": "dedicated"`. |
@@ -120,7 +120,7 @@ The install dialog lists the permissions requested. Code is stored in IndexedDB,
 | `ui:panel` | Panels. | At install. |
 | `ui:command` | Commands, menus, Active Bar buttons, shortcuts and status items. | At install. |
 | `ui:decorations` | Read-only labels, probes and markers on the schematic and PCB canvas (`api.ui.decorations`), removed when the extension stops. | At install. |
-| `run:external` | Run programs the user installed and chose in Preferences › External Tools (`api.external`, desktop app only); needs `contributes.externalTools`. The full command is shown and approved once per extension version, program and declared argument template (`contributes.externalTools[].args`); any other argument asks again. | Off until the user ticks it. |
+| `run:external` | Run programs the user installed and chose in Preferences › External tools (`api.external`, desktop app only); needs `contributes.externalTools`. The full command is shown and approved once per extension version, program and declared argument template (`contributes.externalTools[].args`); any other argument asks again. | Off until the user ticks it. |
 | `network:<host>` | `fetch` to exactly `https://<host>`. The editor makes the request (see below). | Off until the user turns it on. |
 | `network:localhost` | `fetch` over http or https to this computer only: `localhost`, `127.0.0.1` or `[::1]`, any port (local model servers). | Off until the user turns it on. |
 
@@ -266,7 +266,7 @@ The AI assistant (`extensions/ai-assistant`, Tools › AI assistant) chats with 
 
 ### SPICE simulation
 
-Open **Design › Simulate › Mixed sim** on a schematic, or **Tools › SPICE simulation** from either editor. The built-in solver runs offline in the extension worker. On the desktop, **Configure simulators…** opens **Preferences › External Tools**. Choose your installed ngspice or LTspice executable there. Waffle asks for approval when an extension first runs that program.
+Open **Design › Simulate › Mixed sim** on a schematic, or **Tools › SPICE simulation** from either editor. The built-in solver runs offline in the extension worker. On the desktop, **Configure simulators…** opens **Preferences › External tools**. Choose your installed ngspice or LTspice executable there. Waffle asks for approval when an extension first runs that program.
 
 - **Test benches.** Choose an analysis, fill in its settings, enter a bench name and choose the engine. **Run** uses those settings immediately. **Save bench** opens a review, then stores the settings and probes in the project. Select a saved bench to use it again, or **New bench** for a separate setup. Each bench has its own engine.
 - **Probes and coverage.** Select wires, labels or parts and choose **Probe selection**, or enter net names. Probe markers and operating-point voltages attach to pins on the schematic. The panel shows model coverage by rung and can locate the part named by a simulator error. **Use generic**, **Exclude** and **Save model** open a review of the part or shared component assignment.
