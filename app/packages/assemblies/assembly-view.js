@@ -211,9 +211,6 @@ globalThis.WaffleAssemblyView = (() => {
   const revKeyOf = src => !src ? "" : src.revision === "working" ? "working" : (src.revision?.id || "");
   const sourceCacheKey = src => src ? src.id + "@" + revKeyOf(src) : "";
   const plainDiagText = text => /the side a plug comes from is not told/i.test(String(text || "")) ? t("assembly.diag.plug_side") : String(text || "");
-  // The cable of an installed cable as the active variant has it.
-  const cableOf = ({state: {model, variant}}, run) => model.cables.get(Rows.settled(run, variant?.id ?? null).cable);
-
 
   /** Single owner of harness description text across lists, tables and properties. */
   function harnessText(mate) {
@@ -223,6 +220,9 @@ globalThis.WaffleAssemblyView = (() => {
     const extra = [mate.harness.length != null ? mate.harness.length + " mm" : "", parts.length ? plural(parts.length, "part") : ""].filter(Boolean).join(", ");
     return mate.harness.name + (extra ? " (" + extra + ")" : "");
   }
+
+  // The cable of an installed cable as the active variant has it.
+  const cableOf = ({state: {model, variant}}, run) => model.cables.get(Rows.settled(run, variant?.id ?? null).cable);
 
   function cableText(cable) {
     if (!cable) return t("assembly.cable");
@@ -507,7 +507,6 @@ globalThis.WaffleAssemblyView = (() => {
       const {rows, totalPins, badPins} = buildConnectionRows(tab, query);
       const btns = seg.querySelectorAll(".ui-segment");
       if (btns[0]) btns[0].textContent = t("assembly.all_n", {n: totalPins});
-  const buildOf = ({state: {build}}) => Array.isArray(build) ? build.filter(b => b.quantity > 0) : build;
       if (btns[1]) btns[1].textContent = t("assembly.problems_n", {n: badPins});
       seg.select?.(tab.state.filter);
       search.setCount?.(query.trim() ? String(rows.filter(r => !r.group).length) : "");
@@ -518,6 +517,7 @@ globalThis.WaffleAssemblyView = (() => {
   }
 
   // ------------------------------------------------------------------ Quantities View
+  const buildOf = ({state: {build}}) => Array.isArray(build) ? build.filter(b => b.quantity > 0) : build;
   async function exportTable(tab, kind) {
     try {
       const BOM = await G.WaffleLazy.need("WaffleBOM");
@@ -667,7 +667,7 @@ globalThis.WaffleAssemblyView = (() => {
       const {lead: f, raw, owner, list, placeCount} = grp;
       const secondary = [];
       if (owner) secondary.push({label: t("assembly.open_name", {name: owner.name}), run: () => tab.openChild({name: owner.name, project: {id: owner.project}})});
-      if (f.check === "assembly.child-newer") secondary.push({label: t("assembly.review_update"), run: () => tab.command("assembly-review-update")});
+      if (f.check === "assembly.child-newer") secondary.push({label: t("assembly.review_update"), run: () => tab.command("assembly-review-update", raw?.meta?.source)});
       if (f.check === "assembly.cable-loose" && raw?.meta?.path && variant && !model.readOnly) secondary.push({label: t("assembly.leave_out_too"), run: () => tab.edit([{op: "choose", id: raw.meta.path, variant: variant.id, values: {installed: false}}])});
       const acts = [];
       if (secondary.length === 1) acts.push(small(secondary[0].label, {run: secondary[0].run}));
@@ -737,9 +737,9 @@ globalThis.WaffleAssemblyView = (() => {
     supplySel.dataset.key = "src-supply";
     const acts = [
       small(t("assembly.open_board"), {run: () => tab.openChild(src)}),
-      !model.readOnly && small(t("assembly.review_update"), {run: () => tab.command("assembly-review-update")}),
-      !model.readOnly && src.pcb !== null && small(t("assembly.contacts"), {run: () => tab.command("assembly-contacts")}),
-      !model.readOnly && small(t("assembly.locate"), {run: () => tab.command("assembly-locate")})
+      !model.readOnly && small(t("assembly.review_update"), {run: () => tab.command("assembly-review-update", src.id)}),
+      !model.readOnly && src.pcb !== null && small(t("assembly.contacts"), {run: () => tab.command("assembly-contacts", src.id)}),
+      !model.readOnly && small(t("assembly.locate"), {run: () => tab.command("assembly-locate", src.id)})
     ].filter(Boolean);
     const left = K.section(src.name, {actions: acts}, K.propRow(t("assembly.detail.revision"), revLabel(src.revision)), K.propRow(t("assembly.detail.project"), src.project.path || src.project.id), K.propRow(t("assembly.detail.supply"), supplySel));
     const instRows = mine.map(i => {
@@ -758,7 +758,7 @@ globalThis.WaffleAssemblyView = (() => {
     const settled = inst ? Rows.settled(inst, variant?.id ?? null) : null;
     const src = settled ? model.sources.get(settled.source) : (inst ? model.sources.get(inst.source) : null);
     const board = boards.find(b => b.instance === path);
-    if (!node && !inst) return paintProblemsDetail(tab);
+    if (deep ? !node : !inst) return paintProblemsDetail(tab);
     const name = node?.name || inst?.name || path, installed = node ? node.installed : inst?.installed !== false;
     if (deep) {
       const decider = node?.by?.name || t("assembly.detail.product");
@@ -778,7 +778,7 @@ globalThis.WaffleAssemblyView = (() => {
     }
     const mutActs = [
       !model.readOnly && variant && {label: t("assembly.leave_out", {name: variant.name}), run: () => tab.edit([{op: "choose", id: inst.id, variant: variant.id, values: {installed: false}}])},
-      !model.readOnly && {label: variant ? t("assembly.remove_all") : t("assembly.remove"), run: () => tab.edit([{op: "remove", id: inst.id}]).then(ok => { if (ok) tab.choose(null); })}
+      !model.readOnly && {label: variant ? t("assembly.remove_all") : t("assembly.remove"), run: () => uiState.remove(inst.id)}
     ].filter(Boolean);
     const acts = [
       src && src.pcb !== null && small(t("assembly.open_board"), {run: () => tab.openChild(src)}),
@@ -786,7 +786,11 @@ globalThis.WaffleAssemblyView = (() => {
     ].filter(Boolean);
     const nameField = K.field({value: inst.name, disabled: model.readOnly, label: t("assembly.detail.name")});
     nameField.dataset.key = "inst-name";
-    nameField.addEventListener("change", () => { if (nameField.value.trim() && nameField.value.trim() !== inst.name) void tab.edit([{op: "set", id: inst.id, values: {name: nameField.value.trim()}}]); });
+    nameField.addEventListener("change", () => {
+      const name = nameField.value.trim();
+      if (!name) nameField.value = inst.name;
+      else if (name !== inst.name) void tab.edit([{op: "set", id: inst.id, values: {name}}]);
+    });
 
     const cKey = sourceCacheKey(src);
     if (src && !uiState.choiceCache.has(cKey)) void loadSourceChoices(src, board?.child);
@@ -853,14 +857,14 @@ globalThis.WaffleAssemblyView = (() => {
     const cols = K.el("div", "asm-cols"); cols.append(left, right); return [cols];
   }
 
-  function paintMateDetail(tab, mateId, activeContact, cleanups) {
+  function paintMateDetail(tab, mateId, activeContact, uiState, cleanups) {
     const {model, report} = tab.state, mate = model.mates.get(mateId);
     if (!mate) return paintProblemsDetail(tab);
     const mRows = (report?.rows || []).filter(r => r.mate === mateId);
     const acts = !model.readOnly ? [
       small(t("assembly.edit"), {run: async () => (await G.WaffleLazy.need("WaffleAssemblyDialogs")).connect(tab, mateId)}),
-      small(t("assembly.copy_pairing"), {run: () => tab.command("assembly-copy-pairing")}),
-      small(t("assembly.remove"), {run: () => tab.edit([{op: "remove", id: mateId}]).then(ok => { if (ok) tab.choose(null); })})
+      small(t("assembly.copy_pairing"), {run: () => tab.command("assembly-copy-pairing", mateId)}),
+      small(t("assembly.remove"), {run: () => uiState.remove(mateId)})
     ] : [];
     const head = K.section(mate.name, {actions: acts, note: harnessText(mate) + (mate.partIsBoard ? " · " + t("assembly.detail.mounted_board") : "")});
     const faceBox = K.el("div");
@@ -905,7 +909,7 @@ globalThis.WaffleAssemblyView = (() => {
     return [head, cols];
   }
 
-  function paintRunDetail(tab, runId, cleanups) {
+  function paintRunDetail(tab, runId, uiState, cleanups) {
     const {model, report, fit} = tab.state, run = model.runs.get(runId);
     if (!run) return paintProblemsDetail(tab);
     const cable = cableOf(tab, run), wires = (report?.wires || []).filter(w => w.run === runId);
@@ -914,7 +918,7 @@ globalThis.WaffleAssemblyView = (() => {
       !model.readOnly && small(t("assembly.edit"), {run: async () => (await G.WaffleLazy.need("WaffleAssemblyDialogs")).connect(tab, runId)}),
       cable && small(t("assembly.cable_page"), {run: () => openCablePage(tab, cable.id, [{variant: tab.state.variant?.id ?? null, quantity: 1}])}),
       !model.readOnly && cableInfo?.wiring && small(t("assembly.accept_wiring"), {run: () => tab.edit([{op: "accept_wiring", run: runId, wiring: cableInfo.wiring, variant: tab.state.variant?.id ?? null}])}),
-      !model.readOnly && small(t("assembly.remove"), {run: () => tab.edit([{op: "remove", id: runId}]).then(ok => { if (ok) tab.choose(null); })})
+      !model.readOnly && small(t("assembly.remove"), {run: () => uiState.remove(runId)})
     ].filter(Boolean);
     const spanText = routeInfo?.spans?.[0]?.needs != null ? " · " + t("assembly.detail.cable_needs", {n: routeInfo.spans[0].needs}) : "";
     const supText = {parts: t("assembly.supply.parts"), drawing: t("assembly.supply.drawing"), ready: t("assembly.supply.ready")};
@@ -938,7 +942,7 @@ globalThis.WaffleAssemblyView = (() => {
     return [head, cols];
   }
 
-  function paintPartDetail(tab, partId) {
+  function paintPartDetail(tab, partId, uiState) {
     const {model, variant} = tab.state, part = model.parts.get(partId);
     if (!part) return paintProblemsDetail(tab);
     const settled = Rows.settled(part, variant?.id ?? null);
@@ -982,13 +986,13 @@ globalThis.WaffleAssemblyView = (() => {
   function paintNotices(noticeBox, tab) {
     const {model, missing} = tab.state, ro = model.readOnly;
     const notices = [];
-    if (ro) notices.push(K.notice({tone: "warning", title: t("assembly.readonly.title"), text: t("assembly.readonly.text")}));
+    if (ro && !tab.state.locked) notices.push(K.notice({tone: "warning", title: t("assembly.readonly.title"), text: t("assembly.readonly.text")}));
     const missList = missing || [];
     if (missList.length) notices.push(K.notice({
       tone: "danger",
       title: missList[0].text || t("assembly.notice.unreadable"),
       text: missList.length > 1 ? t("assembly.notice.more_unreadable", {count: plural(missList.length - 1, "more board")}) : undefined,
-      actions: !ro ? [K.button(t("assembly.locate"), {size: "sm", run: () => { tab.choose({kind: "source", id: missList[0].source}); void tab.command("assembly-locate"); }})] : []
+      actions: !ro ? [K.button(t("assembly.locate"), {size: "sm", run: () => tab.command("assembly-locate", missList[0].source)})] : []
     }));
     if (tab.state.error) notices.push(K.notice({tone: "danger", text: tab.state.error}));
     noticeBox.replaceChildren(...notices);
@@ -1084,8 +1088,8 @@ globalThis.WaffleAssemblyView = (() => {
         const extra = extraFn ? extraFn() : [];
         const is3dInst = tab.state.view === "3d" && c?.kind === "instance" && extra.length > 0;
         const nodes = !c ? paintProblemsDetail(tab) : c.kind === "source" ? paintSourceDetail(tab, c.id) : c.kind === "instance" ? paintInstanceDetail(tab, c.id, uiState, toggleMod, loadSourceChoices, {compact3d: is3dInst}) :
-          c.kind === "mate" ? paintMateDetail(tab, c.id, c.contact, cleanups) : c.kind === "run" ? paintRunDetail(tab, c.id, cleanups) :
-          c.kind === "part" ? paintPartDetail(tab, c.id) : paintProblemsDetail(tab);
+          c.kind === "mate" ? paintMateDetail(tab, c.id, c.contact, uiState, cleanups) : c.kind === "run" ? paintRunDetail(tab, c.id, uiState, cleanups) :
+          c.kind === "part" ? paintPartDetail(tab, c.id, uiState) : paintProblemsDetail(tab);
         if (is3dInst && nodes.length === 1 && !nodes[0].classList.contains("asm-cols")) {
           const kids3d = extra[0]?.classList?.contains("asm-cols") ? [...extra[0].children] : extra;
           const posSec = kids3d.length >= 2 ? kids3d[0] : null, fitSec = kids3d.length >= 2 ? kids3d[1] : kids3d[0];
@@ -1121,6 +1125,15 @@ globalThis.WaffleAssemblyView = (() => {
     const ovBar = K.el("div", "ui-toolbar"), ovStage = K.el("div", "asm-stage"), ovDetail = K.el("div", "asm-detail"), ovSplit = K.el("div", "ui-split asm-over");
     ovSplit.dataset.orientation = "vertical";
     ovSplit.append(ovStage, K.splitter({orientation: "horizontal", label: t("assembly.resize.details"), onResize(d) { detailH = Math.max(110, Math.min(460, detailH - d)); ovSplit.style.setProperty("--ui-split-detail", detailH + "px"); }}), ovDetail);
+    // The buttons of a row go with it, so the focus goes to the row beside it, or to Add….
+    uiState.remove = async id => {
+      const rows = () => [...sideBox.querySelectorAll("[data-key]")], all = rows(), at = all.findIndex(r => r.dataset.key.endsWith(":" + id));
+      const beside = [all[at + 1], all[at - 1]].map(r => r?.dataset.key);
+      if (!await tab.edit([{op: "remove", id}])) return;
+      await new Promise(resolve => setTimeout(resolve)); // the sidebar is drawn again after the edit
+      const add = topBar.querySelector("[data-key=bar-add]"), next = beside.map(key => rows().find(r => r.dataset.key === key)).find(Boolean) ?? (add?.matches("button") ? add : add?.querySelector("button"));
+      next?.focus();
+    };
     const toggleMod = path => {
       const opening = !uiState.openModules.has(path);
       if (opening) uiState.openModules.add(path); else uiState.openModules.delete(path);

@@ -35,9 +35,18 @@ globalThis.WaffleAssemblyUI = (() => {
   }
   const activeBuild = build => Array.isArray(build) ? build.filter(b => b.quantity > 0) : build;
   const sourcesStamp = model => JSON.stringify([...model.sources.values()].map(s => [s.id, s.project?.id, s.project?.path, s.pcb, s.revision, s.supply]).sort());
-  const modelStamp = project => JSON.stringify([G.Waffle.variants.current(project)?.id ?? null, Rows.clearance(project),
+  // A released revision takes no edit, as a row of a newer Waffle does.
+  const lockedOf = host => G.WaffleRevisionRecord.locked(host.project());
+  const modelOf = (host, project = host.project()) => { const model = S.read(project); return {...model, readOnly: model.readOnly || lockedOf(host)}; };
+  const modelStamp = project => JSON.stringify([G.WaffleRevisionRecord.locked(project), G.Waffle.variants.current(project)?.id ?? null, Rows.clearance(project),
     Object.keys(project || {}).filter(k => /^(?:assembly|interface)\./.test(k)).sort().map(k => [k, project[k]]),
     project?.variants?.map(v => [v.id, v.name]) || [], (project?.releases || []).length]);
+
+  // What is chosen, or null once its row is gone.
+  function present(model, chosen) {
+    const rows = {instance: model.instances, source: model.sources, mate: model.mates, run: model.runs, part: model.parts}[chosen?.kind];
+    return !rows || rows.has(String(chosen.id).split("/")[0]) ? chosen : null;
+  }
 
   function findingsOf(host) {
     const C = G.WaffleChecks;
@@ -53,20 +62,29 @@ globalThis.WaffleAssemblyUI = (() => {
 
   function makeActions(ctx) {
     const {host, reader, state, life, put, syncFromProject} = ctx;
-    async function edit(edits) {
-      if (state.model.readOnly) { host.info(t("assembly.readonly")); return false; }
+    // What a dialog asks for: a refusal is an error, which the dialog shows.
+    async function apply(edits) {
+      if (state.model.readOnly) throw Error(state.locked ? G.WaffleRevisionRecord.message(host.project()) : t("assembly.readonly"));
       const now = PS.capture(host, {revision: true});
-      const {label, rows} = await reader.ask("assembly.edit", {product: Jobs.given(host.project()), edits}, {signal: life.signal});
+      const {label, rows, notes} = await reader.ask("assembly.edit", {product: Jobs.given(host.project()), edits}, {signal: life.signal});
       if (life.signal.aborted) return false;
-      if (!now()) { host.info(t("assembly.changed")); return false; }
+      if (!now()) throw Error(t("assembly.changed"));
       const keys = Object.keys(rows);
       G.Waffle.editOrThrow(host, () => {
         const p = host.project();
         for (const [key, row] of Object.entries(rows)) { if (row) p[key] = row; else delete p[key]; }
       }, label, [{fields: keys}]);
+      if (notes?.length) host.info(notes.join(" "));
       syncFromProject();
       return true;
     }
+    // What the tab itself asks for: a refusal is told, the controls show again what is stored, and the answer is false.
+    const edit = edits => apply(edits).catch(error => {
+      if (life.signal.aborted) return false;
+      if (error?.name !== "AbortError") host.info(error.message);
+      put({model: {...state.model}});
+      return false;
+    });
 
     function switchVariant(id) {
       const p = host.project();
@@ -131,7 +149,7 @@ globalThis.WaffleAssemblyUI = (() => {
       put({findings: findingsOf(host)});
       return true;
     }
-    return {edit, switchVariant, openChild, waiveFinding, removeWaiver};
+    return {apply, edit, switchVariant, openChild, waiveFinding, removeWaiver};
   }
 
   function makeLoader(ctx) {
@@ -186,7 +204,7 @@ globalThis.WaffleAssemblyUI = (() => {
     }
 
     async function refresh({compare = false, forceLoad = true, quiet = false} = {}) {
-      const seq = ++refreshSeq, p = host.project(), model = S.read(p), srcKey = sourcesStamp(model);
+      const seq = ++refreshSeq, p = host.project(), model = modelOf(host, p), srcKey = sourcesStamp(model);
       const needsLoad = forceLoad || loadedSources !== srcKey;
       if (needsLoad) invalidate();
       put({model, variant: activeOf(host), productVariants: variantsOf(host), error: null,
@@ -267,9 +285,9 @@ globalThis.WaffleAssemblyUI = (() => {
 
   function create(host) {
     const listeners = new Set(), life = new AbortController(), reader = G.WaffleAssemblySource.open(host);
-    const p0 = host.project(), m0 = S.read(p0), clr0 = Rows.clearance(p0);
+    const p0 = host.project(), m0 = modelOf(host), clr0 = Rows.clearance(p0);
     const state = {
-      model: m0, variant: activeOf(host), productVariants: variantsOf(host), reading: null, ...DUE,
+      model: m0, locked: lockedOf(host), variant: activeOf(host), productVariants: variantsOf(host), reading: null, ...DUE,
       readAt: null, variants: null, before: null, findings: findingsOf(host),
       view: "overview", filter: "all", build: defaultBuild(host), gap: clr0.gap, gapSeverity: clr0.severity,
       chosen: null, error: null
@@ -295,11 +313,11 @@ globalThis.WaffleAssemblyUI = (() => {
       loader.invalidate();
       // The open Assembly tab drives refresh directly; cancel queued background live passes so the reader never runs duplicates.
       for (const id of WaffleFollow.clients()) if (id === "assembly" || id === "assembly-space") WaffleFollow.cancel(id);
-      const nextModel = S.read(p), nextVs = variantsOf(host), clr = Rows.clearance(p), nextVariant = activeOf(host);
+      const nextModel = modelOf(host, p), nextVs = variantsOf(host), clr = Rows.clearance(p), nextVariant = activeOf(host);
       const variantChanged = (nextVariant?.id ?? null) !== (state.variant?.id ?? null);
       const nextView = !nextVs.length && state.view === "variants" ? "overview" : state.view;
       put({
-        model: nextModel, variant: nextVariant, productVariants: nextVs, build: normalizeBuild(host, state.build),
+        model: nextModel, locked: lockedOf(host), chosen: present(nextModel, state.chosen), variant: nextVariant, productVariants: nextVs, build: normalizeBuild(host, state.build),
         view: nextView, gap: clr.gap, gapSeverity: clr.severity,
         ...(variantChanged && {report: null, boards: [], missing: []}),
         quantities: null, jobs: null, fit: null, poses: null, variants: null, before: null, findings: nextFindings
@@ -337,7 +355,8 @@ globalThis.WaffleAssemblyUI = (() => {
       refresh: loader.refresh,
       need: loader.fetch,
       ensure: loader.fetch,
-      command: id => run(host, id),
+      // of: the row that the command is about, where it is not the chosen one.
+      command: (id, of) => run(host, id, of),
       on(fn) { listeners.add(fn); return () => listeners.delete(fn); }
     });
 
@@ -364,13 +383,14 @@ globalThis.WaffleAssemblyUI = (() => {
     return current?.tab ?? null;
   }
 
-  const mateId = tab => tab.state.chosen?.kind === "mate" ? tab.state.chosen.id : null;
+  // What a command is about when it is not told: the chosen row, or the only one there is.
+  const only = rows => rows.size === 1 ? [...rows.keys()][0] : null;
+  const mateId = tab => tab.state.chosen?.kind === "mate" ? tab.state.chosen.id : only(tab.state.model.mates);
   const sourceId = tab => {
     const c = tab.state.chosen;
-    if (!c) return null;
-    if (c.kind === "source") return c.id;
-    if (c.kind === "instance") return tab.state.model.instances.get(String(c.id).split("/")[0])?.source ?? null;
-    return null;
+    if (c?.kind === "source") return c.id;
+    if (c?.kind === "instance") return tab.state.model.instances.get(String(c.id).split("/")[0])?.source ?? null;
+    return only(tab.state.model.sources);
   };
   const D = () => G.WaffleLazy.need("WaffleAssemblyDialogs");
   const COMMANDS = {
@@ -378,18 +398,18 @@ globalThis.WaffleAssemblyUI = (() => {
     "assembly-add-board": async tab => (await D()).addBoard(tab),
     "assembly-add-part": async tab => (await D()).addPart(tab),
     "assembly-connect": async tab => (await D()).connect(tab),
-    "assembly-copy-pairing": async tab => (await D()).copyPairing(tab, mateId(tab)),
-    "assembly-review-update": async tab => (await D()).reviewUpdate(tab, sourceId(tab)),
-    "assembly-contacts": async tab => (await D()).contacts(tab, sourceId(tab)),
+    "assembly-copy-pairing": async (tab, id = mateId(tab)) => (await D()).copyPairing(tab, id),
+    "assembly-review-update": async (tab, id = sourceId(tab)) => (await D()).reviewUpdate(tab, id),
+    "assembly-contacts": async (tab, id = sourceId(tab)) => (await D()).contacts(tab, id),
     "assembly-publish-connector": async tab => (await D()).contacts(tab, null),
-    "assembly-locate": async tab => (await D()).locate(tab, sourceId(tab)),
+    "assembly-locate": async (tab, id = sourceId(tab)) => (await D()).locate(tab, id),
     "assembly-build-numbers": async tab => (await D()).changeBuildNumbers(tab),
     "assembly-release": async tab => (await D()).release(tab),
     "assembly-releases": async tab => (await D()).releases(tab)
   };
 
-  async function run(host, id) {
-    try { const tab = await open(host); if (tab && COMMANDS[id]) await COMMANDS[id](tab); }
+  async function run(host, id, of) {
+    try { const tab = await open(host); if (tab && COMMANDS[id]) await COMMANDS[id](tab, of); }
     catch (error) { if (error?.name !== "AbortError") host.info(error.message); }
   }
 
