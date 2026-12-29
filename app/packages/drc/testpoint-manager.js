@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 if (!globalThis.WaffleMoreRules && typeof require === "function") require("./more-rules.js");
 // Testpoint Manager (Tools › Testpoint manager…):
 // Reuses WaffleMoreRules testpoint collection/eligibility for per-net fabrication
@@ -29,16 +30,31 @@ globalThis.WaffleTestpointManager = (() => {
     for (const c of probes) {
       for (const s of sidesOf(c.assy)) assyBySide[s].push({net: c.net, c, clearance: styleRuleFor(compiled, "assemblyTestpoint", c, s)?.clearance || 0});
     }
+    const pairsFn = R().kit?.pairs;
     for (const side of ["Top", "Bottom"]) {
       const list = assyBySide[side];
-      for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
-        const req = Math.max(list[i].clearance, list[j].clearance);
-        if (req > eps && dist(list[i].c.at, list[j].c.at) + eps < compiled.least(req)) {
-          for (const x of [list[i], list[j]]) if (x.net) {
-            const arr = spacingIssues.get(x.net) || [];
-            arr.push(["Assy TP " + x.c.label + " (" + side + ") closer than ", req, " to another probe"]);
-            spacingIssues.set(x.net, arr);
-          }
+      if (list.length < 2) continue;
+      let reach = 0;
+      for (let i = 0; i < list.length; i++) if (list[i].clearance > reach) reach = list[i].clearance;
+      if (!(reach > eps)) continue;
+      const hits = [];
+      const checkPair = (a, b, i, j) => {
+        const req = Math.max(a.clearance, b.clearance);
+        if (req > eps && dist(a.c.at, b.c.at) + eps < compiled.least(req)) hits.push([i, j, a, b, req]);
+      };
+      if (pairsFn && list.length > 16) {
+        const pts = list.map(x => ({...x, box: [x.c.at[0], x.c.at[1], x.c.at[0], x.c.at[1]]}));
+        pairsFn(pts, reach, checkPair);
+        hits.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
+      } else {
+        for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) checkPair(list[i], list[j], i, j);
+      }
+      for (let k = 0; k < hits.length; k++) {
+        const [, , a, b, req] = hits[k];
+        for (const x of [a, b]) if (x.net) {
+          const arr = spacingIssues.get(x.net) || [];
+          arr.push(["Assy TP " + x.c.label + " (" + side + ") closer than ", req, " to another probe"]);
+          spacingIssues.set(x.net, arr);
         }
       }
     }
@@ -127,9 +143,30 @@ globalThis.WaffleTestpointManager = (() => {
     const minSpacing = Number.isFinite(opts.clearance) ? opts.clearance : 0, onlyNets = opts.nets ? new Set(opts.nets) : null;
     const {byNet, probes} = MR().collectTestpoints(doc, defs), compiled = compiledFor(doc, defs, rules, opts), eps = EPS();
 
-    const placed = {Top: [], Bottom: []};
+    const makePlacedIndex = () => {
+      const spatial = G.WaffleSpatial.create([], p => p.box, 4);
+      let maxClr = 0, count = 0;
+      return {
+        add(at, clearance) {
+          const c = Math.max(0, clearance || 0);
+          spatial.insert({at, clearance: c, box: [at[0] - c, at[1] - c, at[0] + c, at[1] + c]}, count++);
+          if (c > maxClr) maxClr = c;
+        },
+        conflicts(at, reqSpacing) {
+          const r = Math.max(0, reqSpacing || 0);
+          if (!(Math.max(r, maxClr) > eps) || !count) return false;
+          const near = spatial.query([at[0] - r, at[1] - r, at[0] + r, at[1] + r]);
+          for (let i = 0; i < near.length; i++) {
+            const p = near[i], req = Math.max(r, p.clearance);
+            if (req > eps && dist(at, p.at) + eps < req) return true;
+          }
+          return false;
+        }
+      };
+    };
+    const placed = {Top: makePlacedIndex(), Bottom: makePlacedIndex()};
     for (const c of probes) {
-      for (const s of sidesOf(c[kind])) placed[s].push({at: c.at, clearance: Math.max(minSpacing, styleRuleFor(compiled, styleType, c, s)?.clearance || 0)});
+      for (const s of sidesOf(c[kind])) placed[s].add(c.at, Math.max(minSpacing, styleRuleFor(compiled, styleType, c, s)?.clearance || 0));
     }
     const sideOrder = preferSide === "Top" ? ["Top", "Bottom"] : ["Bottom", "Top"];
     const score = (c, side) =>
@@ -164,9 +201,9 @@ globalThis.WaffleTestpointManager = (() => {
       for (const opt of options) {
         if (have >= minNeed) break;
         if (usedCand.has(opt.c) || (usage?.singleSided && lockedSide && opt.side !== lockedSide)) continue;
-        if (placed[opt.side].some(p => { const req = Math.max(opt.reqSpacing, p.clearance); return req > eps && dist(opt.c.at, p.at) + eps < req; })) continue;
+        if (placed[opt.side].conflicts(opt.c.at, opt.reqSpacing)) continue;
         touchedSet.add(applyAssignment(opt.c, kind, opt.side));
-        placed[opt.side].push({at: opt.c.at, clearance: opt.reqSpacing});
+        placed[opt.side].add(opt.c.at, opt.reqSpacing);
         if (usage?.singleSided && !lockedSide) lockedSide = opt.side;
         usedCand.add(opt.c); have++; assigned++;
       }
