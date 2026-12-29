@@ -102,6 +102,9 @@ function load(files, extra = {}) {
   const {WaffleTheme: T} = load(["theme.js"], {localStorage: storage()});
   assert.equal(T.validate(JSON.parse(fixture("theme-v1.atrium-theme.json"))).ok, true);
   assert.equal(T.validate(JSON.parse(fixture("theme-unversioned.json"))).ok, true, "a theme with no format key is version 1");
+  // A theme of 0.8.9 may colour tokens that are gone; the rest of it is read.
+  const older = T.validate({preset: "dark", fontSize: 13, tokens: {"msg-fatal": "#ff0000", "--msg-error": "#ff0000", accent: "#00ff00"}});
+  assert.deepEqual([older.ok, older.value.fontSize, {...older.value.tokens}], [true, 13, {accent: "#00ff00"}], older.errors.join(" "));
   const newer = T.validate({...JSON.parse(fixture("theme-v1.atrium-theme.json")), "atrium-theme": 2});
   assert.equal(newer.ok, false); assert.match(newer.errors.join(" "), /Unsupported theme format 2/);
 }

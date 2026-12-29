@@ -369,6 +369,8 @@ globalThis.WaffleTheme = (() => {
   const clone = s => JSON.parse(JSON.stringify(s));
   const plain = v => !!v && typeof v === "object" && !Array.isArray(v);
   const TOKEN_KEYS = new Set([...TOKENS, ...OPTIONAL, ...SCOPED]);
+  // Tokens of older versions that colour nothing now: a theme that has one is read without it.
+  const RETIRED = new Set(["msg-fatal", "msg-error"]);
   const TOP_KEYS = new Set(["atrium-theme","name","preset","followSystem","systemLight","systemDark","accent","density",
     "fontSize","motion","canvas","tokens"]);
   const CANVAS_KEYS = new Set(["follow","pcbBackground","schBackground","schSheet"]);
@@ -425,6 +427,7 @@ globalThis.WaffleTheme = (() => {
       if (!plain(t)) bad("\"tokens\" must be an object.");
       else for (const [k, v] of Object.entries(t)) {
         const name = k.replace(/^--/, "");
+        if (RETIRED.has(name)) continue;
         if (!TOKEN_KEYS.has(name)) { bad("Unknown token \"" + k + "\"."); continue; }
         if (typeof v !== "string" || !HEX.test(v.trim())) { bad("Token \"" + k + "\" must be a hex colour."); continue; }
         out.tokens[name] = v.trim().toLowerCase();
