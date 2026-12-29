@@ -360,17 +360,21 @@ globalThis.WaffleUI = (() => {
     };
     // An action that prepares its result first opens with the primary unavailable, so focus waits on the dismiss. It
     // moves on to the primary once that can be pressed, unless the person has moved it meanwhile.
+    let waiting = null; // the dismiss that has the focus until the disabled primary can take it, and what watches for that
+    const stopWaiting = event => { if (waiting && event?.target !== waiting.target) { waiting.observer.disconnect(); waiting = null; } };
+    d.addEventListener("focusin", stopWaiting);
     const focusStart = () => {
       const target = startPoint(), primary = actions.find(action => has(action, "primary"));
       target.focus({preventScroll:true});
+      stopWaiting();
       if (target !== dismiss?.button || !primary?.button.disabled || primary.variant === "danger" || primary.default === false) return;
-      const wait = new (winOf(d).MutationObserver)(() => {
+      const observer = new (winOf(d).MutationObserver)(() => {
         if (!available(primary.button)) return;
-        wait.disconnect();
+        stopWaiting();
         if (targetDoc.activeElement === target) primary.button.focus({preventScroll:true});
       });
-      wait.observe(primary.button, {attributes:true, attributeFilter:["disabled"]});
-      d.addEventListener("focusin", event => { if (event.target !== target) wait.disconnect(); });
+      waiting = {target, observer};
+      observer.observe(primary.button, {attributes:true, attributeFilter:["disabled"]});
     };
     // While a run is busy, its held buttons are inert; release lets them go once it settles or is stopped.
     const hold = b => { if (running?.busy && !b.inert) { b.inert = true; running.held.add(b); } };

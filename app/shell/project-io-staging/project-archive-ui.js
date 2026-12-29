@@ -368,7 +368,7 @@ globalThis.WaffleProjectArchiveUI = (() => {
     detail.textContent="Choose the folder containing "+name+".";
     input.type="file";input.multiple=true;input.webkitdirectory=true;input.hidden=true;
     let files;
-        const d=WaffleShell.dialog({scope:"app",title:"Open project folder",label:"Open project folder",body:[detail,input],
+    const d=WaffleShell.dialog({scope:"app",title:"Open project folder",label:"Open project folder",body:[detail,input],
       actions:[{label:"Cancel",role:"dismiss"},{label:"Choose folder…",role:"primary",run(){input.click();return false;}}]});
     input.onchange=()=>{files=[...input.files];d.close();};input.oncancel=()=>d.close();
     return d.done.then(()=>files);

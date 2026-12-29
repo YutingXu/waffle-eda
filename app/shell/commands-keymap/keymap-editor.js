@@ -21,7 +21,7 @@ globalThis.WaffleKeymapEditor = (() => {
     presetPick.onchange=()=>{api.setPreset(presetPick.value);status("Preset: "+I.presetTitle(presetPick.value)+". Your own bindings still apply on top.");};
     const restore={label:"Restore defaults…",role:"utility",run:async()=>{
       if(!I.userCount())return false;
-      if(globalThis.WaffleShell?.confirm&&!await globalThis.WaffleShell.confirm("Remove all of your key bindings and return to the preset?",{title:"Restore defaults for keyboard shortcuts?",scope:"app",confirmLabel:"Restore defaults",danger:true}))return false;
+      if(!await WaffleShell.confirm("Your own key bindings are removed, and the preset's keys apply again.",{title:"Restore defaults for keyboard shortcuts?",scope:"app",confirmLabel:"Restore defaults",danger:true}))return false;
       api.resetAll();status("All bindings reset to the preset.");return false;
     }};
 
