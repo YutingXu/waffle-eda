@@ -428,9 +428,11 @@ globalThis.WaffleAssemblyReleaseDialog = (() => {
   async function releases(tab) {
     const recs = (tab.host.project().releases || []).filter(r => r?.build?.format === "waffle-build-1").slice().reverse(), msgBox = K.el("div");
     let checkSeq = 0;
+    // A release is compared with the one before it, the first with the one after.
+    const compare = r => { const at = recs.indexOf(r); void (at + 1 < recs.length ? compareBuilds(tab, recs[at + 1], r) : compareBuilds(tab, r, recs[at - 1])); };
     const tbl = K.analysisTable([t("assembly.rel.col_release"), t("assembly.rel.col_date"), t("assembly.rel.col_variants"), ""], recs, r => {
       const tr = K.el("tr"), acts = K.el("td"), btns = K.el("span", "ui-row-actions");
-      if (recs.length >= 2) btns.append(small(t("assembly.rel.compare_btn"), {run: () => void compareBuilds(tab, recs.find(x => x.id !== r.id), r)}));
+      if (recs.length >= 2) btns.append(small(t("assembly.rel.compare_btn"), {run: () => compare(r)}));
       btns.append(small(t("assembly.rel.check_again"), {run: async () => {
         const seq = ++checkSeq;
         try {

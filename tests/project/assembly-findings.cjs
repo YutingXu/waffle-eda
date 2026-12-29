@@ -432,6 +432,7 @@ require("../support/async-suite.cjs")(async () => {
 
   // Fatal clearance severity + contact-open + child-unreleased: exact parity across all surfaces!
   const pAll = copy(p);
+  pAll["assembly." + globalThis.WaffleAssemblyRows.clearanceId(pAll)] = null; // a row that was taken away can be stored as null
   S.edit(pAll, {op: "set_clearance", gap: 5, severity: "fatal"});
   S.edit(pAll, {op: "set", id: demo.instances.host, values: {variant: demo.noId}});
   S.edit(pAll, {op: "place", instance: demo.instances.host, pose: {datum: null, on: null, at: [0, 0, 0], turn: [0, 0, 0]}});

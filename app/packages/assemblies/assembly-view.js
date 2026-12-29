@@ -743,7 +743,7 @@ globalThis.WaffleAssemblyView = (() => {
     ].filter(Boolean);
     const left = K.section(src.name, {actions: acts}, K.propRow(t("assembly.detail.revision"), revLabel(src.revision)), K.propRow(t("assembly.detail.project"), src.project.path || src.project.id), K.propRow(t("assembly.detail.supply"), supplySel));
     const instRows = mine.map(i => {
-      const r = K.row({title: i.name, icon: src.pcb === null ? "project" : "board", meta: metaOf(i.variant || t("assembly.base_design"))});
+      const r = K.row({title: i.name, icon: src.pcb === null ? "project" : "board", meta: metaOf(tab.state.report?.tree?.find(n => n.path === i.id)?.variant?.name || t("assembly.base_design"))});
       r.dataset.key = "src-inst:" + i.id;
       r.addEventListener("click", () => tab.choose({kind: "instance", id: i.id}));
       return r;

@@ -936,7 +936,7 @@ globalThis.WaffleAssembly = (() => {
     const rings = standing(before), ring = [...standing(after)].find(([key]) => !rings.has(key));
     if (ring) fail(ring[1] + " cannot stand on a board that stands on it.");
     const keys = [...changed].filter(k => k in product !== k in next || !same(product[k], next[k])).sort(order);
-    for (const key of keys) { const text = key in product && key in next && dropped(product, product[key], next[key], {op, ...args}); if (text) notes.push(text); }
+    for (const key of keys) { const text = product[key] && next[key] && dropped(product, product[key], next[key], {op, ...args}); if (text) notes.push(text); }
     for (const key of keys) if (next[key] === undefined) delete product[key]; else product[key] = next[key];
     return {keys, label, ...(notes.length && {notes})};
   }
