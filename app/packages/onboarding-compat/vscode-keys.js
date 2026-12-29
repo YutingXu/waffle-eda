@@ -29,7 +29,7 @@ globalThis.WaffleVSKeys = (() => {
   }
   // i18n-defs: messages with placeholders, and lower-case ones (docs/translating.md).
   globalThis.WaffleI18n?.define?.({"keys.after_keys": "After {keys}",
-    "keys.closed_document": "Closed {name}. It stays in the project; reopen it from Projects or with Reopen closed document.",
+    "keys.closed_document": "Closed {name}. It stays in the project; reopen it from Projects or with Reopen closed document tab.",
     "keys.cheatsheet_foot": "{escape}[ or {key}] closes · the list follows your key map and preset", "keys.more": "more…"});
   // Rendered text in these roots is matched against the catalogue, so a live language switch updates it.
   globalThis.WaffleI18n?.scope?.(".vsk-switch, .kcs-dialog", ["keys"]);

@@ -1321,7 +1321,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         openRecentMenu = recentMenu
         menuNeedsUpdate(recentMenu)
         command(file, "Save project", "s", "save")
-        command(file, "Save project as…", "", "save-as")
+        command(file, "Save as…", "", "save-as")
         command(file, "Recover…", "", "recover")
         command(file, "Close project", "", "close-project")
         file.addItem(.separator())

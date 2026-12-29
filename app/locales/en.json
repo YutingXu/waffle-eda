@@ -2943,7 +2943,7 @@
   "keys.cheatsheet_foot": "{escape}[ or {key}] closes · the list follows your key map and preset",
   "keys.chords": "Chords",
   "keys.close_shortcut_reference": "Close shortcut reference",
-  "keys.closed_document": "Closed {name}. It stays in the project; reopen it from Projects or with Reopen closed document.",
+  "keys.closed_document": "Closed {name}. It stays in the project; reopen it from Projects or with Reopen closed document tab.",
   "keys.customise_more": "Customise…",
   "keys.escape": "Escape",
   "keys.everywhere_else": "Everywhere else",
