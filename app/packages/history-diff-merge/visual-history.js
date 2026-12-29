@@ -18,12 +18,20 @@ globalThis.WaffleVisualHistory = (() => {
     return library===host.project().library?host.defs():new Map((library||[]).map(d=>[d.id,d]));
   }
   // The sides of a step that a tile can show, [before, after]: drawn objects, a symbol or footprint, a whole document. Any other
-  // change is said by the step's name.
+  // change is said by the step's name, and the value of a setting by the line under it (settingOf).
   function drawn(host,info){
     const changes=info.changes||[], [change]=changes, any=list=>!!list?.length;
     if(changes.some(c=>c.path==="items")&&host.docById(info.docs.find(d=>d.id===host.currentId())?.id||info.docs[0]?.id))return [true,true];
     if(change?.path==="library")return [any(change.modified)||any(change.removed),any(change.modified)||any(change.added)];
     return [!!change?.docRemoved,!!change?.docAdded];
+  }
+  // "before → after" for a step that sets one plain value (a name, a number, a choice), else "".
+  function settingOf(info,previous,current){
+    const set=(info.changes||[]).flatMap(c=>(c.keys||[]).map(key=>[c.doc?.id,[...(c.path?c.path.split("."):[]),key]]));
+    if(set.length!==1)return "";
+    const [[id,path]]=set, values=[previous,current].map(mark=>{const view=U().viewState(mark);return path.reduce((v,key)=>v?.[key],id?view?.doc(id):view?.project());});
+    if(values.every(v=>v==null)||values.some(v=>v!=null&&!/^(?:string|number|boolean)$/.test(typeof v)))return "";
+    return values.map(v=>v==null||v===""?"—":typeof v==="boolean"?v?"On":"Off":String(v)).join(" → ");
   }
   function pair(host,info,canvases,previous,current){
     const did=info.docs.find(d=>d.id===host.currentId())?.id||info.docs[0]?.id;
@@ -200,7 +208,7 @@ globalThis.WaffleVisualHistory = (() => {
       }
       const first=Math.max(0,Math.floor(list.scrollTop/HEIGHT)),end=Math.min(state.list.length,Math.ceil((list.scrollTop+list.clientHeight)/HEIGHT));
       for(const [i,r] of rows)if(i<first||i>=end||r.t.id!==api.tree(state,i)?.id||r.prev!==api.tree(state,i-1)?.id){
-        watch?.forget(r.thumb);r.node.remove();rows.delete(i);
+        watch?.forget(r.drawing);r.node.remove();rows.delete(i);
       }
       for(let i=first;i<end;i++){
         const t=api.tree(state,i);if(!t)continue;
@@ -219,11 +227,13 @@ globalThis.WaffleVisualHistory = (() => {
         const r=K().row({title:info.label,detail:" ",icon:kind,meta:thumb});r.classList.add("hist-row");r.id="hist-opt-"+i;r.dataset.index=String(i);
         r.setAttribute("aria-selected",String(chosen?.state?.id===t.id));
         r.classList.toggle("is-current",i===state.at);r.classList.toggle("is-future",i>state.at);r.style.top=i*HEIGHT+"px";
-        const tell=()=>{r.querySelector(".ui-row-detail").textContent=[info.docs?.map(d=>d.name||d.kind).join(", "),i===state.at?"Current":i>state.at?"Undone":"",forkAt&&"Fork"].filter(Boolean).join(" · ");};
+        let setting="";
+        const tell=()=>{r.querySelector(".ui-row-detail").textContent=[setting,info.docs?.map(d=>d.name||d.kind).join(", "),i===state.at?"Current":i>state.at?"Undone":"",forkAt&&"Fork"].filter(Boolean).join(" · ");};
         tell();r.onclick=()=>pick(i,true);
         r.onpointerenter=e=>{if(e.pointerType==="mouse")api.preview(i);};
-        rail.append(r);rows.set(i,{node:r,t,tell,prev:api.tree(state,i-1)?.id,thumb});
-        if(sides[0]||sides[1])watch?.add(thumb,()=>pair(host,info,canvases,api.tree(state,i-1),t));else thumb.hidden=true;
+        thumb.hidden=!sides[0]&&!sides[1];const drawing=thumb.hidden?r:thumb; // what is drawn once it is in view
+        rail.append(r);rows.set(i,{node:r,t,tell,prev:api.tree(state,i-1)?.id,drawing});
+        if(i)watch?.add(drawing,()=>{if(thumb.hidden){setting=settingOf(info,api.tree(state,i-1),t);tell();}else pair(host,info,canvases,api.tree(state,i-1),t);});
       }
     }
     function schedule(){if(visible()&&!paintFrame)paintFrame=requestAnimationFrame(drawRows);}
@@ -274,7 +284,7 @@ globalThis.WaffleVisualHistory = (() => {
     const size=new ResizeObserver(schedule);size.observe(list);
     function resume(){if(!visible()){cancelPreview();}else{schedule();if(chosen&&!chosen.preview)request(chosen);}}
     document.addEventListener("visibilitychange",resume);const offPower=G.WafflePower?.onChange?.(resume);
-    function appearance(){if(visible()){for(const r of rows.values()){watch?.forget(r.thumb);r.node.remove();}rows.clear();schedule();redrawSelected();}}
+    function appearance(){if(visible()){for(const r of rows.values()){watch?.forget(r.drawing);r.node.remove();}rows.clear();schedule();redrawSelected();}}
     G.addEventListener("atrium-theme",appearance);G.addEventListener("atrium-pcb-appearance",appearance);
     function close(){
       G.removeEventListener("atrium-git-binding",onBinding);
