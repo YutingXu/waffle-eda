@@ -402,7 +402,7 @@ Each cell shows the schematic editor first, then the board (`sch / pcb`) when th
 | `prev-project` | Window › Previous project | Previous project | — | — | — | — |
 | `print` | File › Print… | Print… | — | — | — | — |
 | `project-history` | Project › Git › Project history | Project history | — | — | — | — |
-| `publish-interface` | — / Tools › Publish interface of this board… | — / Publish interface of this board… | — | — | — | — |
+| `publish-interface` | — / Tools › Publish interface… | — / Publish interface of this board… | — | — | — | — |
 | `query-clear` | — | Clear filter and net highlight | ⇧C | — | — | — |
 | `query-panel` | Window › Panels › Filter | Filter panel | F12 | part, track, via, pour, wire, region, object, canvas, pad | yes | — |
 | `quick-open` | — | Quick open… | ⌘P | — | — | — |

@@ -501,7 +501,7 @@ globalThis.WaffleLazy = (() => {
   register("WaffleAssemblySource", {scripts: ["packages/assemblies/assembly-source.js"], deps: ["WaffleAssemblyJobs", "WaffleJobHost", "WaffleTranslatorClient"]});
   register("WaffleAssemblyLive", {scripts: ["packages/assemblies/assembly-live.js"], deps: ["WaffleChecks", "WaffleAssemblySource", "WaffleAssemblyFindings"]});
   register("WaffleAssemblyFace", {scripts: ["packages/assemblies/assembly-face.js"]});
-  register("WaffleAssemblyForm", {scripts: ["packages/assemblies/assembly-form.js"], deps: ["WaffleUIKit"]});
+  register("WaffleAssemblyForm", {scripts: ["packages/assemblies/assembly-form.js"], deps: ["WaffleUIKit", "WaffleFindings"]});
   register("WaffleAssembly3D", {scripts: ["packages/assemblies/assembly-3d.js"], deps: ["Waffle3D", "WaffleAssemblyForm", "WaffleAssemblyJobs"]});
   register("WaffleAssemblyVariantsView", {scripts: ["packages/assemblies/assembly-variants-view.js"], deps: ["WaffleAssemblyForm"]});
   register("WaffleAssemblyDialogs", {scripts: ["packages/assemblies/assembly-release-dialog.js", "packages/assemblies/assembly-dialogs.js"], deps: ["WaffleAssembly", "WaffleAssemblyFace", "WaffleAssemblyForm"]}, ["publish-interface"]);

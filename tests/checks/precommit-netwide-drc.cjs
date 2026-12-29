@@ -565,7 +565,8 @@ test("a check that failed says so, and WaffleFollow holds its error: the board w
     const told = [], host = makeHost({project, doc, defs}); host.info = text => told.push(text);
     const check = async () => {
       startOnline(host, doc, false); F.plan(id, {now: true});
-      for (let n = 0; n < 2000 && F.state(id, doc) !== "failed"; n++) await new Promise(done => setTimeout(done, 1));
+      // (another check of the board can still be under way when this one has failed)
+      for (let n = 0; n < 2000 && (F.state(id, doc) !== "failed" || V.status() === "Checking…"); n++) await new Promise(done => setTimeout(done, 1));
       assert.deepEqual([F.fault(id, doc)?.message, V.status(), told.filter(text => text === "no " + id).length], ["no " + id, "DRC unavailable", 1], id);
     };
     await (reply ? withHostedMock(reply, check) : check());

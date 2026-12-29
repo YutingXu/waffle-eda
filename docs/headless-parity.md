@@ -237,7 +237,7 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `delete-net-copper` | Net | route | `delete_items` |
 | `delete-pick` | Delete objects by clicking | packages/onboarding-compat/altium-keys.js registerAction | `delete_items` |
 | `deselect` | Deselect all | shell/commands-keymap/keymap.js | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
-| `design-query-panel` | Query | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Run Design Query searches, counts, saved groups and rule applicability via run_command butter.query.*. |
+| `design-query-panel` | Query | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Run design query searches, counts, saved groups and rule applicability via run_command butter.query.*. |
 | `designators-follow` | Designators follow moved parts | tools | interactive only: per-user editor preference stored in the browser; no design change. |
 | `designators-place` | Auto-place designators | tools | `run_command` `place_designators` |
 | `dfa-live` | Live DFA spacing check | tools | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Spacing checks run with run_drc. |
@@ -521,7 +521,7 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `print` | Print… | file | `export_pdf` |
 | `project-connection-scope` |  | shell/workbench/context-menu.js registerAction | interactive only: chooses the project's net identifier scope (how names connect across sheets) in a dialog. No headless tool sets it; read_netlist and run_erc follow the stored choice. |
 | `project-history` | Project history | project | `project_history` |
-| `publish-interface` | Publish interface of this board… | tools | `run_command` `publish_interface` |
+| `publish-interface` | Publish interface… | tools | `run_command` `publish_interface` |
 | `query-clear` | Clear filter and net highlight | packages/onboarding-compat/altium-keys.js button | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). A filter mask is editor view state; query returns the matches. |
 | `query-panel` | Filter | window | `run_command` `query` |
 | `quick-open` | Quick open… | shell/commands-keymap/keymap.js | interactive only: navigation between documents; headless tools take document_id. Quick open searches documents, recent files and components; headless tools take document_id and list parts (list_components, find_parts). |

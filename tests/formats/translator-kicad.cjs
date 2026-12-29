@@ -491,13 +491,13 @@ print(json.dumps([{'path': p, 'bytes': base64.b64encode(reader.bytes(tree[p])).d
   doc.items = [part];
   const defs = new Map([[def.id, def]]);
   const placed = WaffleKiCadFootprint.placedModels(part, def, def.footprint, doc, defs);
-  assert.deepEqual(placed.models.map(m => m.file), ["fp-native.step", "fp-native.step", "doc-inline.step"]);
+  assert.deepEqual(placed.models.map(m => m.file), ["${KIPRJMOD}/fp-native.step", "${KIPRJMOD}/fp-native.step", "${KIPRJMOD}/doc-inline.step"]);
   assert.equal(placed.models[0].asset?.file, "fp-native.step");
   assert.equal(placed.models[1].asset?.file, "fp-native.step");
   assert.equal(placed.models[2].asset?.file, "doc-inline.step");
   const exported = WaffleKiCad.exportProject(model);
   const pcbText = exported.files.find(f => f.name.endsWith(".kicad_pcb")).content;
-  assert.ok(pcbText.includes('(model "fp-native.step"'), "KiCad PCB emits fp-native.step");
+  assert.ok(pcbText.includes('(model "${KIPRJMOD}/fp-native.step"'), "KiCad PCB emits fp-native.step");
   assert.ok(pcbText.includes('doc-inline.step"') && exported.files.some(f => f.name.endsWith("/doc-inline.step")), "KiCad PCB emits doc-inline.step into .3dshapes");
   assert.ok(!pcbText.includes("unrelated-board-model.step"), "colliding doc.bodyModels must not shadow fp.bodyModels");
   console.log("PASS KiCad export placedModels() respects footprintModel: true on colliding bodyModel IDs");

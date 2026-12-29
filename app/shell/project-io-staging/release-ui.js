@@ -154,7 +154,7 @@ globalThis.WaffleReleaseUI = (() => {
       const [k, i] = jobs.value.split(":");
       if (k === "p") pick(J().presets()[+i], true); else pick(J().normalise(mine[+i]), false);
     };
-    const jobValue = () => current.preset ? "p:" + J().presets().findIndex(x => x.name === current.original) : "j:" + J().list(project).findIndex(x => x.name === current.original);
+    const jobValue = () => current.preset ? "p:" + J().presets().findIndex(x => x.name === current.set.name) : "j:" + J().list(project).findIndex(x => x.name === current.original);
     function paintHead() {
       if (d) d.dataset.tab = tab;
       syncTabs();
@@ -199,13 +199,13 @@ globalThis.WaffleReleaseUI = (() => {
     const seg = el("div", null, "ui-segmented", {role: "radiogroup", "aria-label": "Package"});
     for (const [mode, label, title] of [["folder", "Folder", "Files in one folder (saved as a .zip of the folder in the app)"], ["zip", "Zip", "One .zip with everything"],
       ["vendor", "Vendor", "Laid out flat for a board house's upload form"]]) {
-      const b = button(label, () => { const s = current.set; s.package = mode === "vendor" ? {mode, vendor: s.package?.vendor || "JLCPCB"} : {mode}; s.zip = mode === "zip"; touch(true); }, "ui-segment", title);
+      const b = button(label, () => { current.set = J().repack(current.set, mode); touch(true); }, "ui-segment", title);
       b.setAttribute("role", "radio"); b.value = mode;
       seg.append(b);
     }
     const vendor = el("select", null, "ui-field rel-vendor", {"aria-label": "Board house"});
     for (const x of J().VENDORS) vendor.add(new Option(x, x));
-    vendor.onchange = () => { current.set.package.vendor = vendor.value; touch(true); };
+    vendor.onchange = () => { current.set = J().repack(current.set, "vendor", vendor.value); touch(true); };
     const variant = el("select", null, "ui-field rel-variant-select", {"aria-label": "Variant", id: "rel-variant"});
     variant.onchange = () => {
       const s = current.set;

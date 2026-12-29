@@ -24,7 +24,7 @@ Design rule check results appear in the Messages dock. The Dock surface inventor
 | app/packages/drc/rule-sets.js | shell | 1 | Design rule sets |
 | app/packages/drc/rules-editor.js | modal | 1 | Rules and Constraints Editor |
 | app/packages/drc/rules-editor.js | shell | 1 | Clearance between boards |
-| app/packages/assemblies/assembly-dialogs.js | shell | 10 | The Assembly tab: Add board or product, Add loose part, Connect boards, Copy pairing to other boards, Connector joint statement, Accept for selected boards, Review update, Publish interface, Publish a connector, and Contacts and interfaces |
+| app/packages/assemblies/assembly-dialogs.js | shell | 10 | The Assembly tab: Add board, Add loose part, Connect boards, Copy pairing, Joint statement, Accept for selected boards, Review update, Publish interface, Publish connector, and Contacts |
 | app/packages/assemblies/assembly-release-dialog.js | shell | 4 | Assembly release: Build numbers, Release, Compare and Releases |
 | app/packages/schematic-authoring/sch-object-forms.js | shell | 1 | Place sheet symbol, Place text, Place harness connector and Add sheet entry |
 | app/packages/schematic-authoring/sch-place.js | popover | 1 | Placement properties when a dock is unavailable |

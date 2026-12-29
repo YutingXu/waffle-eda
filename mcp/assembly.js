@@ -68,11 +68,12 @@ globalThis.WaffleAssemblyHeadless = (() => {
   const cable = (model, ref, arg) => one(model.cables.values(), ref, arg, "cable", LISTED), installed = (model, ref, arg) => one(model.runs.values(), ref, arg, "installed cable", LISTED);
   const anyRow = (model, ref, arg) => model.interfaces.get(ref) || model.problems.find(p => p.id === ref) ||
     one([model.sources, model.instances, model.mates, model.cables, model.runs, model.parts].flatMap(rows => [...rows.values()]), ref, arg, "row", LISTED);
-  // Everything that is installed, also inside products, with what the base design leaves out: a name inside is "Module 1 › Sensor".
-  const wide = p => S.select(p, children, {variant: null, all: true});
+  // Everything that is installed, also inside products, as a variant of the product has it (null: the base design), with what that leaves out: a
+  // name inside is "Module 1 › Sensor".
+  const wide = (p, variant = null) => S.select(p, children, {variant, all: true});
   // {id, name, interfaces, connector} of an installed board or product, or why it cannot be read.
-  function chosen(p, ref, arg) {
-    const {selected, missing, connector, flat: {model}} = wide(p), at = one([...model.places.values()].map(x => ({...x, id: x.path})), ref, arg, "installed board", LISTED), {id} = at;
+  function chosen(p, ref, arg, variant) {
+    const {selected, missing, connector, flat: {model}} = wide(p, variant), at = one([...model.places.values()].map(x => ({...x, id: x.path})), ref, arg, "installed board", LISTED), {id} = at;
     const inside = model.modules.get(id), hit = selected.find(s => s.path[0] === id), why = missing.find(m => m.instance === id) || missing.find(m => m.source === at.source);
     if (!inside && !hit) fail(arg + ": The contacts of " + at.name + " cannot be read. " + (why?.text || ""));
     return {id, name: at.name, product: !!inside, interfaces: inside ? [...inside.faces.keys()].map(face => connector([id, face])?.face).filter(Boolean) : hit.interfaces};
@@ -84,13 +85,13 @@ globalThis.WaffleAssemblyHeadless = (() => {
   }
   const contact = (row, ref, arg) => one(row.contacts, ref, arg, "contact", row.name + " has " + row.contacts.slice(0, 40).map(c => c.name).join(", ") + ".");
   // [board, interface?] -> the end of a connection
-  function endOf(p, [board, name], arg) {
-    const selection = chosen(p, board, arg), row = face(selection, name, arg);
+  function endOf(p, [board, name], arg, variant) {
+    const selection = chosen(p, board, arg, variant), row = face(selection, name, arg);
     return {ids: [selection.id, row.id], row};
   }
   // [board, interface?, contact] -> {instance, contact}
-  function contactOf(p, path, arg) {
-    const {ids, row} = endOf(p, path.slice(0, -1), arg);
+  function contactOf(p, path, arg, variant) {
+    const {ids, row} = endOf(p, path.slice(0, -1), arg, variant);
     return {instance: ids[0], contact: contact(row, path.at(-1), arg).id};
   }
   // What a product stores of a revision the user names: a letter, an ID, or "working" for the saved design.
@@ -332,33 +333,34 @@ globalThis.WaffleAssemblyHeadless = (() => {
     });
     if (section === "interfaces") {
       const seen = new Set();
-      return rows.filter(i => (at.has(i.id) || model.modules.has(i.id)) && !seen.has(i.source) && seen.add(i.source)).flatMap(i => (at.get(i.id)?.interfaces ?? chosen(p, i.id, "interfaces").interfaces).map(f => ({source: i.source, source_name: model.sources.get(i.source).name, interface: f.id, name: f.name,
+      return rows.filter(i => (at.has(i.id) || model.modules.has(i.id)) && !seen.has(i.source) && seen.add(i.source)).flatMap(i => (at.get(i.id)?.interfaces ?? chosen(p, i.id, "interfaces", variant).interfaces).map(f => ({source: i.source, source_name: model.sources.get(i.source).name, interface: f.id, name: f.name,
         kept_in: f.project === undefined ? "child" : "product", contacts: f.contacts.map(({id, name, role = "", required}) => ({contact: id, name, role, required: required === true}))})));
     }
-    if (section === "cables") return cables(p, model, report, nameOf);
+    if (section === "cables") return cables(p, variant, model, report, nameOf);
     return [...report.rows.map(r => ({connection: model.mates.get(r.mate).name, ...r})), ...report.wires.map(w => ({connection: model.runs.get(w.run).name, ...w}))];
   }
   // Each installed flat cable, its sockets numbered as they lie along it. proposal: what an unknown connector may be, with the reason, for
   // the user to confirm. It is used nowhere.
-  const cables = (p, model, report, nameOf) => report.cables.map(({run, cable: id, wiring, judged, plugs}) => {
+  const cables = (p, variant, model, report, nameOf) => report.cables.map(({run, cable: id, wiring, judged, plugs}) => {
     const row = model.cables.get(id), {kind, ways, pitch, supply} = row;
     return {name: model.runs.get(run).name, run, cable: {id, name: row.name, kind, ...(ways !== undefined && {ways}), ...(row.wires && {wires: row.wires.length}), ...(pitch !== undefined && {pitch}), supply}, wiring, judged, ends: plugs.map((plug, k) => {
       const {along, face, stripe, clamp} = row.ends.find(e => e.id === plug.end), asks = kind !== "table" && ["entry", "contacts", "first", "changed", "differ"].includes(plug.state);
-      return {number: k + 1, ...plug, along, face, stripe, clamp, ...(plug.instance && {board: nameOf(plug.instance)}), ...(asks && {proposal: S.connector(p, children, [plug.instance, plug.interface], kind)})};
+      return {number: k + 1, ...plug, along, face, stripe, clamp, ...(plug.instance && {board: nameOf(plug.instance)}), ...(asks && {proposal: S.connector(p, children, [plug.instance, plug.interface], kind, variant)})};
     })};
   });
-  // The same product with another revision or variant of something it installs, compared with it as it is, in the base design and in every
-  // variant of the product that differs in it. Nothing is kept.
-  function tried(p, {id, revision, variant}) {
+  // The same product with another revision or variant of something it installs, compared with it as it is, in shown (a variant of it, or null for
+  // the base design), and in the base design and every variant that differs in it. An installed board is then another one in shown only. Nothing is kept.
+  function tried(p, {id, revision, variant}, shown) {
     const model = S.read(p), sources = [...model.sources.values()];
     // A child's only board often has the child's name. A revision then means the source, as in update_revision.
     const row = variant !== undefined ? instance(model, id, "try.id") : anyRow({...model, instances: new Map(sources.some(s => s.name === id) ? [] : model.instances)}, id, "try.id");
     if (!["source", "instance"].includes(row.type)) fail("try.id: " + quote(id) + " is no board. Name a board source or an installed board.");
-    const edit = {op: variant !== undefined ? "set" : "update_revision", id: row.type === "instance" && revision !== undefined ? row.source : row.id,
-      ...(revision !== undefined && {revision, ...(row.type === "instance" && {instances: [row.id]})}), ...(variant !== undefined && {variant})};
+    const board = row.type === "instance", here = board && shown !== null;
+    const edit = {op: here ? "choose" : variant !== undefined ? "set" : "update_revision", id: board && !here && revision !== undefined ? row.source : row.id, ...(here && {in: shown}),
+      ...(revision !== undefined && {revision, ...(board && !here && {instances: [row.id]})}), ...(variant !== undefined && {variant})};
     let after;
-    const {complete, changes, added, gone, variants} = S.attempt(p, children, copy => { apply(copy, edit, "try"); adopt(copy); after = S.report(copy, children, {variant: null}); });
-    return {complete, counts: countOf(after.findings), changes, findings: {new: added, gone}, variants: variants.map(({added, gone, changes, id, ...v}) => ({...v, changes: changes.length, new: added, gone}))};
+    const {complete, changes, added, gone, variants, notes} = S.attempt(p, children, copy => { const made = apply(copy, edit, "try"); adopt(copy); after = S.report(copy, children, {variant: shown}); return made; }, shown);
+    return {complete, counts: countOf(after.findings), changes, findings: {new: added, gone}, variants: variants.map(({added, gone, changes, id, ...v}) => ({...v, changes: changes.length, new: added, gone})), notes};
   }
   // The rows of what is not one of the tables above: the tree, the variants, what must be released first, the releases.
   function listed(p, section, variant, {compare}, view) {
@@ -390,11 +392,11 @@ globalThis.WaffleAssemblyHeadless = (() => {
       return {...head, untrusted_design_text: {variant: name, why: T.why(p, children, {variant, path: one(rows, board, "why", "row", "Section tree lists them.").id, ...(object !== undefined && {object})})}};
     }
     if (a.attempt) {
-      const {complete, counts, changes, findings, variants} = tried(p, a.attempt), {items, total, next_offset} = ctx.page(changes, a);
-      return {...head, complete, blocking: (counts.fatals || 0) + counts.errors, findings: counts, total, next_offset, untrusted_design_text: {...design, changes: items, findings, ...(variants.length && {variants})}};
+      const {complete, counts, changes, findings, variants, notes} = tried(p, a.attempt, variant), {items, total, next_offset} = ctx.page(changes, a);
+      return {...head, complete, blocking: (counts.fatals || 0) + counts.errors, findings: counts, total, next_offset, untrusted_design_text: {...design, changes: items, findings, ...(variants.length && {variants}), ...(notes && {notes})}};
     }
     if (a.trace) {
-      const at = contactOf(p, a.trace, "trace"), path = S.trace(r, at.instance, at.contact), parts = new Map([...model.mates.values()].flatMap(m => (m.harness?.parts || []).map(part => [m.id + " " + part.id, part])));
+      const at = contactOf(p, a.trace, "trace", variant), path = S.trace(r, at.instance, at.contact), parts = new Map([...model.mates.values()].flatMap(m => (m.harness?.parts || []).map(part => [m.id + " " + part.id, part])));
       return {...head, untrusted_design_text: {...design, ...at, net: path.group?.members ?? null, rows: [...path.rows, ...path.wires], through: path.through.map(t => ({...t, ...parts.get(t.mate + " " + t.part)}))}};
     }
     let items = baseMatch.active.map(formatFinding);
@@ -424,10 +426,10 @@ globalThis.WaffleAssemblyHeadless = (() => {
   // ------------------------------------------------------------------ edits
   const inOrder = row => G.WaffleAssemblyCable.inOrder(row.ends);
   const endRow = (row, ref, arg) => inOrder(row).find((e, k) => e.id === ref || String(k + 1) === String(ref)) || fail(arg + ": " + row.name + " has no end " + quote(ref) + ". Give a number from 1 to " + row.ends.length + ", or an ID.");
-  const partPose = (p, pose, at) => {
+  const partPose = (p, pose, at, variant) => {
     if (pose === undefined || pose === null) return pose;
     if (pose.datum) fail(at + ".pose.datum: A loose part has no contact of its own. Leave datum out.");
-    const on = pose.on && contactOf(p, pose.on, at + ".pose.on");
+    const on = pose.on && contactOf(p, pose.on, at + ".pose.on", variant);
     return {datum: null, on: on || null, at: pose.at || [0, 0, 0], turn: pose.turn || [0, 0, 0]};
   };
   const partOn = (model, ref, at) => {
@@ -450,7 +452,8 @@ globalThis.WaffleAssemblyHeadless = (() => {
     const ends = (c.ends ?? (plugs || []).map(() => ({}))).map(e => ({...e, id: e.id ?? G.WaffleUUID.next()}));
     return {...c, ends, ...(c.wires !== undefined && {wires: resolveTableWires(ends, c.wires, at)})};
   }
-  // Each turns the names of one edit into IDs and hands it to WaffleAssembly.edit, which checks and applies it.
+  // Each turns the names of one edit into IDs and hands it to WaffleAssembly.edit, which checks and applies it. variant: that of the edit's `in`, in
+  // which the names and contacts are read. null: the base design.
   const EDITS = {
     add_board(p, {name, project, board, revision, variant, supply, bought, empty}, at) {
       const child = loaded(added(project), at + ".project"), {owner} = child, pin = revisionOf(child, revision, at + ".revision");
@@ -478,9 +481,8 @@ globalThis.WaffleAssemblyHeadless = (() => {
       return S.edit(p, {op: "add_part", ...args, ...(on !== undefined && on !== null && {on: partOn(model, on, at)}), ...(pose !== undefined && pose !== null && {pose: partPose(p, pose, at)})});
     },
     // What one variant of the product has for a row. Nothing given: as in the base design again.
-    choose(p, {id, in: which, clear, ...set}, at) {
+    choose(p, {id, in: which, clear, ...set}, at, target) {
       if (which === undefined) fail(at + ".in: Name the variant in which this counts, or null for the base design.");
-      const target = ownVariant(p, which, at + ".in");
       const model = S.read(p), boardOnly = set.variant !== undefined || set.revision !== undefined || clear?.some(k => k === "variant" || k === "revision");
       const row = boardOnly ? instance(model, id, at + ".id") : one([model.instances, model.mates, model.runs, model.parts].flatMap(rows => [...rows.values()]), id, at + ".id", "row", LISTED);
       const values = {...set}, own = row.type === "instance" && ((set.revision === undefined && target !== null && !clear?.includes("revision") && model.sources.get(row.choices?.[target]?.source)) || model.sources.get(row.source));
@@ -490,52 +492,52 @@ globalThis.WaffleAssemblyHeadless = (() => {
       if (set.on !== undefined) values.on = partOn(model, set.on, at);
       if (set.pose !== undefined) {
         values.pose = row.type === "instance"
-          ? set.pose && {datum: set.pose.datum ? contactOf(p, [row.id, ...set.pose.datum], at + ".pose.datum").contact : null, on: set.pose.on ? contactOf(p, set.pose.on, at + ".pose.on") : null, at: set.pose.at || [0, 0, 0], turn: set.pose.turn || [0, 0, 0]}
-          : partPose(p, set.pose, at);
+          ? set.pose && {datum: set.pose.datum ? contactOf(p, [row.id, ...set.pose.datum], at + ".pose.datum", target).contact : null, on: set.pose.on ? contactOf(p, set.pose.on, at + ".pose.on", target) : null, at: set.pose.at || [0, 0, 0], turn: set.pose.turn || [0, 0, 0]}
+          : partPose(p, set.pose, at, target);
       }
       return S.edit(p, {op: "choose", id: row.id, variant: target, ...(Object.keys(values).length && {values}), ...(clear && {clear: clear.map(k => k === "revision" ? "source" : k)})}, children);
     },
     remove: (p, {id}, at) => S.edit(p, {op: "remove", id: anyRow(S.read(p), id, at + ".id").id}),
-    connect(p, {id, name, from, to, pins, harness, partIsBoard}, at) {
-      const a = endOf(p, from, at + ".from"), b = endOf(p, to, at + ".to"), other = new Map(b.row.contacts.map(c => [c.name, c.id]));
+    connect(p, {id, name, from, to, pins, harness, partIsBoard}, at, variant) {
+      const a = endOf(p, from, at + ".from", variant), b = endOf(p, to, at + ".to", variant), other = new Map(b.row.contacts.map(c => [c.name, c.id]));
       const wires = pins !== undefined ? pins.map((w, k) => ({from: contact(a.row, w.from, at + ".pins[" + k + "].from").id, to: contact(b.row, w.to, at + ".pins[" + k + "].to").id, ...(w.via !== undefined && {via: w.via})})) :
         a.row.contacts.filter(c => other.has(c.name)).map(c => ({from: c.id, to: other.get(c.name)}));
       if (pins === undefined && !wires.length) fail(at + ".pins: " + a.row.name + " and " + b.row.name + " have no contact name in common. Give the pairs, or [] for a non-contact relation.");
       return S.edit(p, {op: "connect", ...(id !== undefined && {id: mate(S.read(p), id, at + ".id").id}), name, from: a.ids, to: b.ids, pins: wires, ...(partIsBoard !== undefined && {partIsBoard}), harness});
     },
-    copy_pairing: (p, {id, copies}, at) => S.edit(p, {op: "copy_pairing", mate: mate(S.read(p), id, at + ".id").id,
-      to: copies.map(({name, from, to}, k) => ({name, from: endOf(p, from, at + ".copies[" + k + "].from").ids, to: endOf(p, to, at + ".copies[" + k + "].to").ids}))}, children),
-    update_revision(p, {id, revision, instances}, at) {
+    copy_pairing: (p, {id, copies}, at, variant) => S.edit(p, {op: "copy_pairing", mate: mate(S.read(p), id, at + ".id").id,
+      to: copies.map(({name, from, to}, k) => ({name, from: endOf(p, from, at + ".copies[" + k + "].from", variant).ids, to: endOf(p, to, at + ".copies[" + k + "].to", variant).ids}))}, children, variant),
+    update_revision(p, {id, revision, instances}, at, variant) {
       const model = S.read(p), row = source(model, id, at + ".id"), child = loadedOf(row, at + ".id");
-      return S.edit(p, {op: "update_revision", source: row.id, revision: revisionOf(child, revision, at + ".revision"), instances: instances?.map((ref, k) => instance(model, ref, at + ".instances[" + k + "]").id)});
+      return S.edit(p, {op: "update_revision", source: row.id, revision: revisionOf(child, revision, at + ".revision"), instances: instances?.map((ref, k) => instance(model, ref, at + ".instances[" + k + "]").id)}, children, variant);
     },
     place(p, {id, pose}, at) {
       const row = instance(S.read(p), id, at + ".id"), on = pose?.on && contactOf(p, pose.on, at + ".pose.on");
       return S.edit(p, {op: "place", instance: row.id, pose: pose && {datum: pose.datum ? contactOf(p, [row.id, ...pose.datum], at + ".pose.datum").contact : null, on: on || null, at: pose.at || [0, 0, 0], turn: pose.turn || [0, 0, 0]}});
     },
     // The position a direct connection gives, stored like any other: the connection does not hold the board there.
-    seat(p, {id, connection, height}, at) {
+    seat(p, {id, connection, height}, at, variant) {
       const model = S.read(p), row = instance(model, id, at + ".id");
-      return S.edit(p, {op: "place", instance: row.id, pose: G.WaffleAssemblyFit.seat(p, children, mate(model, connection, at + ".connection").id, {instance: row.id, height, variant: null})});
+      return S.edit(p, G.WaffleAssemblyFit.seating(p, children, mate(model, connection, at + ".connection").id, {instance: row.id, height, variant}));
     },
     // The end of a cable is named by its number along it, or by its ID.
-    connect_cable(p, {id, name, like, cable: which, plugs}, at) {
+    connect_cable(p, {id, name, like, cable: which, plugs}, at, variant) {
       const model = S.read(p), known = ref => ref === undefined ? undefined : installed(model, ref, at + (ref === id ? ".id" : ".like")), old = known(id), copy = known(like), made = which && typeof which === "object";
       const row = made ? null : which === undefined ? model.cables.get((old || copy)?.cable) : cable(model, which, at + ".cable");
       return S.edit(p, {op: "connect_cable", ...(old && {id: old.id}), ...(copy && {like: copy.id}), ...(name !== undefined && {name}), ...(which !== undefined && {cable: made ? normalizeNewCable(which, plugs, at + ".cable") : row.id}),
-        ...(plugs && {plugs: plugs.map(({on, end, ...plug}, k) => (made && end !== undefined ? fail(at + ".plugs[" + k + "].end: The plugs of a new cable go in the order of its ends. Leave end out.") : {...plug, on: endOf(p, on, at + ".plugs[" + k + "].on").ids, ...(end !== undefined && row && {id: endRow(row, end, at + ".plugs[" + k + "].end").id})}))})}, children);
+        ...(plugs && {plugs: plugs.map(({on, end, ...plug}, k) => (made && end !== undefined ? fail(at + ".plugs[" + k + "].end: The plugs of a new cable go in the order of its ends. Leave end out.") : {...plug, on: endOf(p, on, at + ".plugs[" + k + "].on", variant).ids, ...(end !== undefined && row && {id: endRow(row, end, at + ".plugs[" + k + "].end").id})}))})}, children, variant);
     },
     set_cable(p, {id, cable: values}, at) {
       const row = cable(S.read(p), id, at + ".id"), ends = inOrder(row);
       const nextEnds = values.ends ? values.ends.map(({id, ...end}, k) => ({...end, id: id ?? ends[k]?.id ?? G.WaffleUUID.next()})) : ends;
       return S.edit(p, {op: "set_cable", id: row.id, values: {...values, ...(values.ends && {ends: nextEnds}), ...(values.wires && {wires: resolveTableWires(nextEnds, values.wires, at + ".cable")})}}, children);
     },
-    set_connector(p, {connector, contact_side: contacts, kind, entry, first, opens, at: jointAt, play, part, source}, at) {
-      const on = endOf(p, connector, at + ".connector").ids;
+    set_connector(p, {connector, contact_side: contacts, kind, entry, first, opens, at: jointAt, play, part, source}, at, variant) {
+      const on = endOf(p, connector, at + ".connector", variant).ids;
       let partId = part;
       if (part !== undefined) {
         if (typeof part !== "string" || !part.trim()) fail(at + ".part: Give a component ID or designator.");
-        const view = S.open(p, children, {variant: null, all: true}), s = view.selected.get(on[0]);
+        const view = S.open(p, children, {variant, all: true}), s = view.selected.get(on[0]);
         if (s) {
           const doc = s.project.documents.find(d => d.id === s.board), items = (doc?.items || []).filter(i => i.kind === "part");
           const key = part.trim().toUpperCase(), byRef = items.filter(i => (i.ref || "").trim().toUpperCase() === key);
@@ -544,30 +546,30 @@ globalThis.WaffleAssemblyHeadless = (() => {
           partId = hit.id;
         }
       }
-      return S.edit(p, {op: "set_connector", on, ...Object.fromEntries(Object.entries({kind, entry, contacts, first, opens, at: jointAt, play, part: partId, source}).filter(([, v]) => v !== undefined))}, children);
+      return S.edit(p, {op: "set_connector", on, ...Object.fromEntries(Object.entries({kind, entry, contacts, first, opens, at: jointAt, play, part: partId, source}).filter(([, v]) => v !== undefined))}, children, variant);
     },
-    accept_wiring: (p, {id, wiring, in: which}, at) => S.edit(p, {op: "accept_wiring", run: installed(S.read(p), id, at + ".id").id, wiring, variant: ownVariant(p, which, at + ".in")}, children),
+    accept_wiring: (p, {id, wiring}, at, variant) => S.edit(p, {op: "accept_wiring", run: installed(S.read(p), id, at + ".id").id, wiring, variant}, children),
     // on: a connector of something installed here, for the products that contain this one. Else the contacts of a board released without them.
-    publish(p, {id, name, interface: which, contacts, on}, at) {
+    publish(p, {id, name, interface: which, contacts, on}, at, variant) {
       const model = S.read(p);
       if (on !== undefined) {
         if (!Array.isArray(on)) fail(at + ".on: Give [installed board, interface].");
-        const {ids, row} = endOf(p, on, at + ".on"), own = [...model.interfaces.values()].filter(f => f.on), old = which === undefined ? own.find(f => f.name === name) : one(own, which, at + ".interface", "interface that this product publishes", "It publishes " + (own.map(f => f.name).join(", ") || "none") + ".");
-        return S.edit(p, {op: "publish", id: old?.id, name, on: ids, ...(contacts && {contacts: contacts.map((c, k) => ({name: c.name, of: contact(row, c.of ?? c.name, at + ".contacts[" + k + "]").id}))})}, children);
+        const {ids, row} = endOf(p, on, at + ".on", variant), own = [...model.interfaces.values()].filter(f => f.on), old = which === undefined ? own.find(f => f.name === name) : one(own, which, at + ".interface", "interface that this product publishes", "It publishes " + (own.map(f => f.name).join(", ") || "none") + ".");
+        return S.edit(p, {op: "publish", id: old?.id, name, on: ids, ...(contacts && {contacts: contacts.map((c, k) => ({name: c.name, of: contact(row, c.of ?? c.name, at + ".contacts[" + k + "]").id}))})}, children, variant);
       }
       if (id === undefined || !contacts) fail(at + ": Give on, a connector of an installed board, or id and contacts of a board that was released without them.");
-      const row = source(model, id, at + ".id"), {selected, flat: {model: whole}} = wide(p), hit = selected.find(s => whole.instances.get(s.path[0]).source === row.id);
-      if (!hit) fail(at + ".id: The board of " + row.name + " cannot be read. " + (children.get(childOf(row))?.text || ""));
+      const row = source(model, id, at + ".id"), child = children.get(childOf(row)), design = !T.refused(row, child) && S.designAt(children, child, row.revision);
+      if (!design || !design.documents.some(d => d.id === row.pcb)) fail(at + ".id: The board of " + row.name + " cannot be read. " + (child?.text || ""));
       const own = [...model.interfaces.values()].filter(f => f.project === row.project.id && f.pcb === row.pcb);
       const old = which === undefined ? own.find(f => f.name === name) : one(own, which, at + ".interface", "interface kept in this product", "It keeps " + (own.map(f => f.name).join(", ") || "none") + " for this board.");
-      return S.edit(p, {op: "publish", id: old?.id, name, pcb: row.pcb, project: row.project.id, contacts: S.named(hit.source, row.pcb, contacts, old?.contacts)});
+      return S.edit(p, {op: "publish", id: old?.id, name, pcb: row.pcb, project: row.project.id, contacts: S.named(design, row.pcb, contacts, old?.contacts)});
     },
     set_clearance: (p, {gap, severity, name}) => S.edit(p, {op: "set_clearance", gap, ...(severity !== undefined && {severity}), ...(name !== undefined && {name})})
   };
   // A variant of what is installed at a row, at the given revision of source.
   const installedVariant = (model, row, source, ref, at, revision = source.revision) => ref === null ? null : variantOf(S.designAt(children, loadedOf(source, at + ".variant"), revision), ref, at + ".variant");
   function apply(p, {op, ...args}, at) {
-    try { const out = EDITS[op](p, args, at); adopt(p); return out; }
+    try { const out = EDITS[op](p, args, at, ownVariant(p, args.in, at + ".in")); adopt(p); return out; }
     catch (error) { fail(error.message.startsWith(at) ? error.message : at + ": " + error.message); }
   }
   function edit({edits}, ctx) {

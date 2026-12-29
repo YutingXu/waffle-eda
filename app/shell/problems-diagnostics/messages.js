@@ -447,7 +447,7 @@ globalThis.WaffleMessages = (() => {
         const h = globalThis.WaffleNavHost;
         if (h && K()?.checkDesign) K().checkDesign(h, {domains: ["assembly"]});
       }, "ui-button", "Check product assembly");
-    notice.setAttribute("role", "status"); noticeDot.setAttribute("aria-hidden", "true");
+    notice.setAttribute("role", "status"); noticeText.id = "msg-notice-text"; notice.setAttribute("aria-labelledby", noticeText.id); noticeDot.setAttribute("aria-hidden", "true");
     noticeRun.dataset.variant = "quiet"; noticeRun.dataset.size = noticeCheck.dataset.size = "sm";
     noticeActs.append(noticeRun); notice.append(noticeDot, noticeText, noticeActs); notice.hidden = true;
     return {notice, noticeDot, noticeText, noticeActs, noticeRun, noticeCheck, noticeBtn: noticeRun};
@@ -568,12 +568,13 @@ globalThis.WaffleMessages = (() => {
           } else if (entry.target === panel) {
             const w = Math.round(entry.contentRect.width);
             if (w > 0) {panelWidth = w; panelSeen = true;}
-          }
+          } else if (ui.notice.scrollHeight > ui.notice.clientHeight) ui.notice.tabIndex = 0; // a stop only while it scrolls
+          else ui.notice.removeAttribute("tabindex");
         }
         if (panelSeen) fit();
         paintRows(false);
       });
-      ro.observe(panel); ro.observe(ui.grid);
+      ro.observe(panel); ro.observe(ui.grid); ro.observe(ui.notice);
     }
     // perf-ui: virtualised rows follow the scroll position (scroll events arrive once per frame).
     grid.addEventListener("scroll", () => {scrolled = true; paintRows(false);}, {passive:true});
@@ -1021,7 +1022,9 @@ globalThis.WaffleMessages = (() => {
       const rows = paintedBox(), view = viewBox();
       if ((!ui.win[0] || rows.top <= view.top) && (ui.win[1] === list.length || rows.bottom >= view.bottom)) return;
     }
-    const h = rowHeight(), top = scrolled ? ui.grid.scrollTop : 0, view = gridHeight || (scrolled ? ui.grid.clientHeight : 0) || 600;
+    const h = rowHeight(), view = gridHeight || (scrolled ? ui.grid.clientHeight : 0) || 600;
+    // (a list that got shorter ends above the old scroll position)
+    const top = scrolled ? Math.max(0, Math.min(ui.grid.scrollTop, list.length * h - view)) : 0;
     let stood = scrolled && at < 0 ? chosenPlace() : null;
     if (stood && (stood.bottom <= stood.view.top || stood.top >= stood.view.bottom)) stood = null;
     if (stood) at = list.findIndex(m => m.no === state.selected);

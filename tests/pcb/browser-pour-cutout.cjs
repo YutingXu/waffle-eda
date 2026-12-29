@@ -187,7 +187,7 @@ module.exports = async function run(browser) {
     await ctxMenu.waitFor({state: "visible"});
     const ctxLabels = await ctxMenu.locator('[role="menuitem"]').allTextContents();
     assert.ok(ctxLabels.some(t => /Edit outline/.test(t)), "Edit outline kept on cutout");
-    assert.ok(!ctxLabels.some(t => /Pour Properties/.test(t)), "Pour Properties hidden on cutout");
+    assert.ok(!ctxLabels.some(t => /Pour properties/.test(t)), "Pour properties hidden on cutout");
     assert.ok(!ctxLabels.some(t => /Repour this pour|Repour GND/.test(t)), "Repour this pour hidden on cutout");
     assert.ok(!ctxLabels.some(t => /Select net|Highlight net|Net properties/.test(t)), "Net items hidden on cutout");
     await page.keyboard.press("Escape");

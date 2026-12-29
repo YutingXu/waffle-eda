@@ -70,11 +70,17 @@ globalThis.WafflePointerDrag = {
   }
 };
 globalThis.WaffleUIKit = {
+  keepFocus: (box, draw) => draw(),
   el: (tag, cls, text) => makeEl(tag, cls || "", text || ""),
   button(label, opts = {}) {
     const b = makeEl("button", "ui-button", label || ""); b.disabled = !!opts.disabled;
     if (opts.variant) b.dataset.variant = opts.variant;
     if (opts.run) b.addEventListener("click", () => { if (!b.disabled) opts.run(); });
+    return b;
+  },
+  menuButton(label, items) {
+    const b = makeEl("button", "ui-button", label);
+    b.items = items;
     return b;
   },
   field(opts = {}) {
@@ -462,6 +468,16 @@ require("../support/async-suite.cjs")(async () => {
     assert.ok(mod1Fit.querySelectorAll(".ui-badge").some(b => b.dataset.tone === "danger"), "Module 1 Fit section reports danger badge for child-board collision");
     assert.equal(allText(mod1Fit).includes("Clear"), false, "Module 1 Fit section does NOT falsely report Clear");
     assert.ok(allText(mod2Fit).includes("Clear"), "Unaffected Module 2 Fit section still reports Clear");
+    // The position that US has of its own is the one that the scene has, and the section shows and changes that one. The base design keeps its own.
+    const {reference, us} = d.ids, base = JSON.stringify(d.product["assembly." + reference].pose), panel = () => V3.sections(tab, reference)[0].children[0];
+    d.edit({op: "choose", id: reference, variant: us, values: {pose: {datum: null, on: null, at: [11, 0, 0], turn: [0, 0, 0]}}}); await tab.sync();
+    const x = panel().querySelectorAll("input")[0];
+    assert.equal(x.value, "11");
+    x.value = "12"; x.dispatch("change"); await tab.lastEdit;
+    const kept = () => { const {pose, choices} = d.product["assembly." + reference]; return [JSON.stringify(pose) === base, choices[us].pose?.at[0]]; };
+    assert.deepEqual(kept(), [true, 12]);
+    findBtn(panel(), "Clear position").click(); await tab.lastEdit;
+    assert.deepEqual(kept(), [true, undefined], "without it, US has the position of the base design");
     v.hide(); v.show(); v.close();
   }
 

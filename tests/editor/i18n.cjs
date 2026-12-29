@@ -22,7 +22,8 @@ require("../../app/shell/prefs-theme-i18n/i18n.js");
 require("../../app/shell/workbench/nav-common.js");
 {
   const now = new Date(2026, 11, 28, 18).getTime(), when = (...date) => WaffleNavCommon.when(new Date(...date), {now});
-  assert.deepEqual([when(2026, 11, 28, 13, 58, 34), when(2026, 11, 26, 13, 58), when(2025, 11, 26, 13, 58), WaffleNavCommon.when(new Date(2026, 11, 28, 13, 58), {now, full:true}), when("no date")],
+  // The word between the date and the time is the engine's own: a comma in V8, "at" in the Mac's JavaScriptCore.
+  assert.deepEqual([when(2026, 11, 28, 13, 58, 34), when(2026, 11, 26, 13, 58), when(2025, 11, 26, 13, 58), WaffleNavCommon.when(new Date(2026, 11, 28, 13, 58), {now, full:true}), when("no date")].map(text => text.replace(" at ", ", ")),
     ["1:58 PM", "Dec 26, 1:58 PM", "Dec 26, 2025, 1:58 PM", "Dec 28, 2026, 1:58 PM", ""], "a time has one short and one full form");
 }
 require("../../app/shell/prefs-theme-i18n/i18n-core.js");

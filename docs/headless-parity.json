@@ -2253,7 +2253,7 @@
    "menus": [
     "window"
    ],
-   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Run Design Query searches, counts, saved groups and rule applicability via run_command butter.query.*.",
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Run design query searches, counts, saved groups and rule applicability via run_command butter.query.*.",
    "sources": [
     "index.html",
     "shell/workbench/workspace-tools.js registerAction",
@@ -7151,6 +7151,7 @@
     "publish-interface"
    ],
    "labels": [
+    "Publish interface\u2026",
     "Publish interface of this board\u2026"
    ],
    "menus": [

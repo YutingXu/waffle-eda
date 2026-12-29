@@ -6,10 +6,21 @@ globalThis.WaffleAssemblyForm = (() => {
     "assembly.form.need": "{label}: enter a number.",
     "assembly.form.need_whole": "{label}: enter a whole number.",
     "assembly.form.range": "{label}: enter a number from {min} to {max}.",
-    "assembly.form.range_whole": "{label}: enter a whole number from {min} to {max}."
+    "assembly.form.range_whole": "{label}: enter a whole number from {min} to {max}.",
+    "assembly.form.optional": "Optional"
   });
   const plural = (n, one, many) => G.WaffleI18n.plural(n, one, many);
   const small = (label, opts = {}) => K.button(label, {size: "sm", variant: "quiet", ...opts});
+  // The one name of a command (commands.json), on its button and, without the ellipsis, as the title of its dialog.
+  const named = action => G.WaffleNavCommon.commandName(action), titled = action => named(action).replace(/…$/, "");
+  const severityOf = sev => G.WaffleFindings.SEVERITY[String(sev).toLowerCase()], severityWord = sev => G.WaffleI18n.text(severityOf(sev).word, "messages");
+  const severityDot = sev => K.dot(severityOf(sev).tone, {label: severityWord(sev)});
+  const OPTIONAL = t("assembly.form.optional");
+  /** One notice for a surface, whatever it has to say: the most severe comes first and gives its tone and its actions. */
+  function oneNotice(list) {
+    const [first, ...rest] = ["danger", "warning", "info"].flatMap(tone => list.filter(n => n && n.tone === tone));
+    return first ? [K.notice({...first, items: rest.map(n => [n.title, n.text].filter(Boolean).join(" "))})] : [];
+  }
   const byName = (a, b) => String(a.name || "").localeCompare(String(b.name || ""), undefined, {numeric: true});
   const metaOf = (...kids) => {
     const list = kids.filter(Boolean);
@@ -18,6 +29,18 @@ globalThis.WaffleAssemblyForm = (() => {
     list.forEach((k, i) => { if (i) span.append(typeof k === "string" && typeof list[i - 1] === "string" ? " · " : " "); span.append(k); });
     return span;
   };
+
+  const waiting = new WeakMap();
+  /** Whether a menu of the box is open. Drawing the box again would take the menu with its button, so draw() follows when it closes; the last one given counts. */
+  function menuOpen(box, draw) {
+    const button = box.querySelector("[aria-expanded=true]");
+    waiting.get(box)?.disconnect();
+    if (!button) return false;
+    const closed = new MutationObserver(() => { closed.disconnect(); draw(); });
+    closed.observe(button, {attributes: true, attributeFilter: ["aria-expanded"]});
+    waiting.set(box, closed);
+    return true;
+  }
 
   function wanted({label, min, max, integer}) {
     if (min === undefined || max === undefined) return integer ? t("assembly.form.need_whole", {label}) : t("assembly.form.need", {label});
@@ -33,7 +56,7 @@ globalThis.WaffleAssemblyForm = (() => {
 
   /** One number field, a stepper with spec.stepper. set gets each number that fits, as it is entered. -> {el, input, rules} */
   function numberField({stepper, value, key, integer = !!stepper, optional, onError, ...spec}, set) {
-    const el = stepper ? K.stepper({...spec, value: value ?? ""}) : K.field({...spec, type: "number", value: value ?? ""});
+    const el = stepper ? K.stepper({...spec, value: value ?? ""}) : K.field({...(optional && {placeholder: OPTIONAL}), ...spec, type: "number", value: value ?? ""});
     const input = el.input || el.querySelector?.("input") || el, rules = {...spec, integer, optional};
     if (!stepper) {
       input.step = integer ? "1" : "any";
@@ -80,5 +103,5 @@ globalThis.WaffleAssemblyForm = (() => {
     }
   }
 
-  return Object.freeze({plural, small, byName, metaOf, numbers, inlineNumber, showError, runChecked});
+  return Object.freeze({OPTIONAL, named, titled, severityOf, severityWord, severityDot, oneNotice, plural, small, byName, metaOf, menuOpen, numbers, inlineNumber, showError, runChecked});
 })();

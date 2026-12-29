@@ -401,7 +401,7 @@ LABELS = {
     "prev-project": ["Previous project"],
     "print": ["Print…"],
     "project-history": ["Project history"],
-    "publish-interface": ["Publish interface of this board…"],
+    "publish-interface": ["Publish interface…", "Publish interface of this board…"],
     "query-clear": ["Clear filter and net highlight"],
     "query-panel": ["Filter", "Filter panel"],
     "quick-open": ["Quick open…"],
