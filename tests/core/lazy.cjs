@@ -157,7 +157,7 @@ for (const a of ["library-panel", "footprint-wizard", "footprint-editor", "symbo
 assert.ok(L.forAction("rules", "pcb").includes("WaffleRulesEditor") && L.forAction("stackup", "pcb").includes("WaffleStackupUI"));
 assert.deepEqual([L.forAction("length", "pcb"), L.forAction("length-tune", "pcb")], [["WaffleLengthUI"], ["WaffleLengthUI"]], "the tuning tools are the module's own");
 assert.deepEqual(L.forAction("viaTemplates", "pcb"), ["WaffleViaStackUI"]);
-assert.deepEqual(L.forAction("via", "pcb"), ["WaffleViaStack", "WaffleRules"], "placing a via checks manufacturing rules for its stack");
+assert.deepEqual(L.forAction("via", "pcb"), ["WaffleViaStack", "WaffleRules", "WaffleFabProfiles"], "placing a via checks manufacturing rules for its stack");
 assert.equal(L.forAction("via", "schematic"), null);
 // Modules that call the board core get it as a dependency.
 for (const n of ["WaffleRouter", "WaffleDRC", "WaffleFabOutputs", "WaffleLength", "WaffleRigidFlex", "WaffleKiCad", "WaffleAutorouter", "WaffleFabProfiles"]) {
@@ -570,7 +570,8 @@ async function main() {
   // These features are requested after the variants sheet, which remains last in the cascade.
   Object.assign(defines, {"packages/pcb-editing/board-shape.js":"WaffleBoardShapeAuthoring", "packages/pcb-editing/board-shape-editing.js":"WaffleBoardShapeEditing",
     "packages/pcb-editing/board-shape-ui.js":"WaffleBoardShapeUI", "shell/problems-diagnostics/messages.js":"WaffleMessages", "kernel/findings/findings.js":"WaffleFindings", "shell/ui/owner-layer.js":"WaffleLayer",
-    "packages/pcb-stackup/stackup-ui.js":"WaffleStackupUI", "packages/pcb-stackup/viastack-ui.js":"WaffleViaStackUI", "packages/pcb-pours/polygon-pour-ui.js":"WafflePolygonPourUI"});
+    "packages/pcb-stackup/stackup-ui.js":"WaffleStackupUI", "packages/pcb-stackup/viastack-ui.js":"WaffleViaStackUI", "packages/pcb-pours/polygon-pour-ui.js":"WafflePolygonPourUI",
+    "packages/fab-outputs/fab-presets.js":"WaffleFabPresets", "packages/fab-outputs/presets/jlcpcb.js":"WaffleFabPresetsJLCPCB", "packages/fab-outputs/fab-profiles.js":"WaffleFabProfiles"});
   failedStyle = "packages/pcb-editing/board-shape.css";
   const [shape, messages] = await Promise.all([L.need("WaffleBoardShapeUI"), L.need("WaffleMessages"), L.need("WaffleStackupUI"), L.need("WaffleViaStackUI"), L.need("WafflePolygonPourUI")]);
   assert.equal(shape.from, "packages/pcb-editing/board-shape-ui.js", "a failed stylesheet keeps the feature available");
