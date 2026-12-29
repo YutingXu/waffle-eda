@@ -66,10 +66,11 @@ async function main() {
         res.model3d = {file: "tall.step", stepText: text, offset: [0, 0, 0], rotation: [0, 0, 0]};
         res.footprint.bodies3d = [];
         WaffleProjectRules.store(H.project(), d, rules);
+        H.project().documents.push(Waffle.sheet("schematic", "Sheet"));
         // Well clear of R1's footprint, and 0.2 mm from the 5 mm cube that its model is.
         const box = WaffleCollision3D.bodies(d, new Map(H.project().library.map(x => [x.id, x])), {project: H.project()}).list.find(b => b.id === j1.id).box;
         j1.locked = false; j1.x += r1.x + 2.7 - box[0]; j1.y += r1.y + (box[1] + box[4]) / 2;
-      }, "Model");
+      }, "Model", H.touchedAll);
     }, TALL);
     const look = page => page.evaluate(async plate => {
       const H = WaffleNavHost, d = H.doc(), P = H.project(), r1 = d.items.find(i => i.ref === "R1"), out = {};
@@ -97,6 +98,10 @@ async function main() {
       await WaffleLazy.need("WaffleLivePourClient");
       const checked = await WaffleLivePourClient.check(d, H.defs(), P, () => true, {operation: "batch", folder: H.folderProject()});
       out.rules = checked.result.violations.filter(v => v.type === "componentClearance").map(v => [v.title, v.detail]);
+      // api.drc() of a script reads the same shapes.
+      await WaffleLazy.need(["WaffleAPICalls", "WaffleEngineCalls"]);
+      const called = await WaffleEngineCalls.run("drc", {document: d.id, options: {}, tool: "test"}).done;
+      out.called = [called.violations.filter(v => v.type === "componentClearance").map(v => [v.title, v.detail]), called.complete, called.unassessed];
       await WaffleDRCView.run();
       out.run = document.getElementById("status").textContent.replace(/ · [\d.]+ ms.*/, "");
       // Without a rule about bodies, a component keep-out from 3 mm up measures them too.
@@ -123,6 +128,7 @@ async function main() {
     const before = await look(s.page);
     assert.equal(before.rules.length, 1, "the model of R1 stands too close to J1");
     assert.match(before.run, /1 rule violation$/);
+    assert.deepEqual(before.called.slice(0, 2), [before.rules, true], "api.drc() finds what Run DRC finds");
     assert.deepEqual(before.panel, [["clearance", .5]], "the plate stands 0.5 mm above the model of R1");
     assert.deepEqual(before.area, ["R1 is in a component keep-out that starts 3 mm above the board"]);
     assert.deepEqual((await save(s.page))[0], true);
@@ -164,7 +170,7 @@ async function main() {
     assert.deepEqual((await checks())[1], ["batch", 0, 1, 0]);
     const after = await look(s.page);
     assert.equal(after.held, "undefined", "the open project holds a reference, not the file");
-    for (const what of ["files", "job", "panel", "rules", "run", "area"]) assert.deepEqual(after[what], before[what], what + ": a reopened project gives what it gave before the save");
+    for (const what of ["files", "job", "panel", "rules", "called", "run", "area"]) assert.deepEqual(after[what], before[what], what + ": a reopened project gives what it gave before the save");
     // Its file is the one that was sent. Another of the same name is a change.
     assert.deepEqual(await sent(s.page, "changes"), [0, 0]);
     await s.page.evaluate(text => {
@@ -172,6 +178,18 @@ async function main() {
       H.edit(() => { res.model3d = {file: "tall.step", stepText: text, offset: [0, 0, 0], rotation: [0, 0, 0]}; }, "Model");
     }, cube(8, [-4, -4, 0]));
     assert.deepEqual(await sent(s.page, "changes"), [1, 1]);
+    assert.deepEqual(s.errors, []);
+    await s.close();
+    // While the files of parts are read for the enclosure check, the user goes to another tab, and stays there.
+    s = await open(manifest);
+    assert.deepEqual(await s.page.evaluate(async plate => {
+      const H = WaffleNavHost, d = H.doc(), project = await H.folderProject().requireClosure({purpose: "project"});
+      WaffleMCADStep.attach(d, WaffleMCADStep.enclosure(plate, {name: "plate"}));
+      const at = WaffleMCADPanel.runClearance();
+      H.selectDocument(project.documents.find(x => x.kind === "schematic").id);
+      for (let i = 0; i < 250 && !WaffleMCADPanel.clearance(d); i++) await new Promise(done => setTimeout(done, 20));
+      return [at, WaffleMCADPanel.clearance(d)?.findings.filter(f => f.ref === "R1").length, H.doc().kind];
+    }, cube(1, [9.5, -10.5, 7.045])), [null, 1, "schematic"]);
     assert.deepEqual(s.errors, []);
     await s.close();
     await moved({project, open, save, host});

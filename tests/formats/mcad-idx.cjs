@@ -350,7 +350,7 @@ let saved;
     MC.preview(p, d);
   } finally { globalThis.WaffleBoardEdit = {...WaffleBoardEdit, place}; }
   assert.deepEqual(calls, [2, 2]);
-  // A baseline of 0.8.8 does not say which outlines were sent from the bottom. The first side change accepted notes it, so
+  // A baseline of 0.8.9 does not say which outlines were sent from the bottom. The first side change accepted notes it, so
   // the same file read again proposes nothing.
   {
     const q = A.clone(p), e = q.documents[0]; assert.deepEqual(e.mcad.baseline.below, ["pU1"]); delete e.mcad.baseline.below;
@@ -634,7 +634,7 @@ let saved;
   assert.deepEqual(sent.sort(), [5, 6]);
   const other = mcadBoard().documents[0];
   other.id = "pcb2"; other.items = other.items.filter(i => i.id === "h1").map(i => ({...i, id: "zz"})); p.documents.push(other);
-  // The file names its board: another one of the project, one of another project, or none in a file with plain "board" (0.8.7).
+  // The file names its board: another one of the project, one of another project, or none in a file with plain "board" (0.8.9).
   const said = (project, t) => { const list = MC.compare(project, other, I.read(t)); return [list[0].label, new Set(list.filter(x => x.kind !== "info").map(x => x.board))]; };
   other.name = "Second";
   assert.deepEqual(said(p, text), ["This file was made for the board Board, not for this one.", new Set(["Board"])]);

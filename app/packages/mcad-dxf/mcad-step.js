@@ -290,7 +290,7 @@ globalThis.WaffleMCADStep = (() => {
   // The board is a slab: an upward-facing horizontal level over a downward one of about the same area
   // (through holes and cutouts leave both faces alike). Of the three largest slabs, the one with the most holes and
   // cutouts is the board (a display module overhanging the board is a slab without holes); with no slab, the largest
-  // upward level. Slabs of one outline, face to face, are one board (Waffle wrote one for each depth of hole until 0.9).
+  // upward level. Slabs of one outline, face to face, are one board (Waffle 0.8.9 and earlier wrote one for each depth of hole).
   // Round openings up to 6.5 mm are holes, the others cutouts. One that is not open all the way is `partial` (a hole) or one
   // of board.pockets, and board.edges are the outlines at depths where a hole of that kind notches the edge: they show which
   // blind and buried holes the file has (WaffleMCAD).

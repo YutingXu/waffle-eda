@@ -193,6 +193,10 @@
    "count": 2,
    "why": "Definitions, not rows."
   },
+  "packages/mcad-dxf/part-body.js": {
+   "count": 1,
+   "why": "A definition's model, copied to another definition, not a row."
+  },
   "packages/mcad-dxf/step-export.js": {
    "count": 4,
    "why": "Parameters, contours, bodies, parts of a model and options, not rows."
@@ -246,7 +250,7 @@
    "why": "hasOwnProperty.call(o, k) is asked of the settings given for a region; the others copy bend lines and stiffeners of doc.stackup and the fields of findings, which are never board rows."
   },
   "packages/pcb-stackup/stackup.js": {
-   "count": 6,
+   "count": 8,
    "why": "Stackup, impedance and drill pair records, not rows."
   },
   "packages/pcb-stackup/via-stubs.js": {

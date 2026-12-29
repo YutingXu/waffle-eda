@@ -805,6 +805,7 @@ globalThis.WaffleMCAD = (() => {
     const byRef = nearestByRef(snap.parts, seen), heights = new Map(), unread = new Set(), seats = new Map(), moves = new Map(), thickness = fileThickness(doc, design, snap), named = new Map();
     // MCAD has a component's outline as it was sent last, from the side the component was on then. A file of Waffle says so itself.
     const base = peek(doc)?.baseline, below = Array.isArray(base?.below) && new Set(base.below);
+    const under = [];   // the angles of components on the bottom of an IDF file: [the file's, the board's]
     const drawnOn = p => !below || !Object.hasOwn(base.objects, p.key) ? p.side : below.has(p.key) ? "Bottom" : "Top";
     for (const c of design.parts || []) {
       // A component in several places is one: they share its identifier.
@@ -819,6 +820,7 @@ globalThis.WaffleMCAD = (() => {
       // An IDX matrix turns the outline MCAD has over top to bottom, a flip here left to right: half a turn apart.
       const angle = norm(c.angle + (design.source === "idx" && side !== (c.drawn || drawnOn(cur)) ? 180 : 0));
       const moved = Math.hypot(c.x - cur.x, c.y - cur.y) > EPS, turned = angDiff(angle, cur.angle) > ANG;
+      if (design.source === "idf" && side === "Bottom" && !flipped) under.push([angle, cur.angle]);
       // How far the part stands off its seat: IDF says so (lift), IDX gives the seat's height, on its own board
       // or on this one. On a flex board a moved part can have another.
       const lift = c.lift ?? (c.seat == null || cur.z != null && (moved || flipped) ? 0 : side === "Bottom" ? (cur.z ?? 0) - c.seat : cur.z != null ? c.seat - cur.z : Math.abs(c.seat - snap.board.thickness) < 0.01 ? 0 : c.seat - thickness);
@@ -829,6 +831,9 @@ globalThis.WaffleMCAD = (() => {
         {x: cur.x, y: cur.y, angle: cur.angle, side: cur.side}, {x: r4(c.x), y: r4(c.y), angle, side},
         {ref: cur.ref, ...(snap.variant && {variant: snap.variant}), ...(design.source === "idx" && {source: "idx"}), ...(c.instance && {instance: c.instance}), ...(several && {choice: true})}, moves);
     }
+    // A mechanical tool that writes the file again leaves out that it began as one of an older Waffle (mcad-idf.js).
+    if (under.some(([a, b]) => angDiff(a, b) > ANG) && under.every(([a, b]) => angDiff(a, -b) <= ANG))
+      add("info", null, null, "All components on the bottom have their angle counted the other way round, as in a file that Waffle 0.8.9 or earlier exported. Reject their rotations if nobody turned them, and export a new IDF file for MCAD.", null, null);
     if (heights.size) add("info", null, null, ["MCAD has another component height: ", few([...heights.values()]), " (not applied; edit it in Waffle if intended)."], null, null);
     if (unread.size) add("info", null, null, ["The heights of these components were not compared, because their 3D models are not loaded: ", few([...unread]), "."], null, null);
     if (seats.size) add("info", null, null, ["MCAD has another mounting height over the board: ", few([...seats.values()]), " (not applied)."], null, null);
@@ -859,6 +864,7 @@ globalThis.WaffleMCAD = (() => {
       const after = {points: parts[0].points, kind, z0: parts[0].z0, z1: parts[0].z1, layer: k.layer || parts[0].side || null, ...(k.type && {type: k.type}), ...(parts.length > 1 && {areas: parts.map(({points, z0, z1}) => ({points, z0, z1}))})};
       // What an IDF section can't state stays the board's: "other" areas, the top of a keep-out over its height, the bottom of a keep-in.
       if (design.source === "idf" && cur) {
+        if (design.older && kind === "component" && after.z0 === r4(cur.z1 ?? 0)) after.z0 = cur.z0;   // the height it wrote for this area
         if (cur.kind === "other" && after.kind === "component") after.kind = "other";
         if (kind === "keepin") after.z0 = cur.z0; else if (after.z0 === cur.z0) after.z1 = cur.z1;
       }
@@ -870,7 +876,7 @@ globalThis.WaffleMCAD = (() => {
       add("keepout-change", key, k.ident, [name, extent, " changed"], areaState(cur), after);
     }
   }
-  // design: {source, kind ("baseline"|"changes"|"response"), full, board?, parts, holes, keepouts, flex?, removed:[ident], responses, notes}
+  // design: {source, kind ("baseline"|"changes"|"response"), full, board?, parts, holes, keepouts, flex?, removed:[ident], responses, notes, older?}
   // Each design object carries ident {scope, number} (or null) and, for parts, ref.
   function compare(project, doc, design, opts = {}) {
     opts = {...(design.compare || {}), ...opts};
@@ -1194,7 +1200,7 @@ globalThis.WaffleMCAD = (() => {
   }
   function placeAll(project, doc, moves) {
     const base = peek(doc)?.baseline;
-    // A baseline up to 0.8.8 does not say which outlines were sent from the bottom: the sides do, until one changes.
+    // A baseline up to 0.8.9 does not say which outlines were sent from the bottom: the sides do, until one changes.
     if (base && !Array.isArray(base.below)) base.below = doc.items.filter(i => i.layer === "Bottom" && Object.hasOwn(base.objects, i.id)).map(i => i.id);
     return {placed: G.WaffleBoardEdit.place(doc, project, [...moves].map(([id, to]) => ({id, to})))};
   }
@@ -1301,8 +1307,8 @@ globalThis.WaffleMCAD = (() => {
   function setArea(it, {points, z0, z1}) {
     it.points = points.map(q => [q[0], q[1]]);
     if (z1 != null || z0) it.mcadZ = [z0 || 0, z1 ?? null]; else delete it.mcadZ;
-    // 0.9+ volumetric [0, h] component keep-outs (IDX, derived enclosure bosses) strictly forbid [0, h],
-    // distinguishing them from legacy unmarked <=0.8.7 IDF max-height keep-outs stored as [0, h].
+    // The mark says that the space from the board up to z1 is barred. Without it, [0, z1] may be a height that parts may
+    // have: Waffle 0.8.9 and earlier stored that of an IDF file so.
     if (it.mcadKind === "component" && !(z0 > 0) && z1 != null) it.mcadVolume = true; else delete it.mcadVolume;
     return it;
   }

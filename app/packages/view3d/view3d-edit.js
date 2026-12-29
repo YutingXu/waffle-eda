@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
+if (!globalThis.WafflePartBody && typeof require === "function") require("../mcad-dxf/part-body.js");
 if (!globalThis.WaffleBodyModels && typeof require === "function") require("../../kernel/model/body-models.js");
 // 3D part editing and STEP face snapping (lazy-loaded on first use by view3d.js).
 //
@@ -65,21 +66,7 @@ globalThis.WaffleView3DEdit = (() => {
     ];
   }
 
-  // Exact match to step-export.js eulerPlacement(offset, [rx, ry, rz]): R = Rz(rz) * Ry(ry) * Rx(rx).
-  function eulerToMatrix3(rotation = [0, 0, 0]) {
-    if (G.WaffleSTEP?.eulerPlacement) {
-      return mat4ToMat3(G.WaffleSTEP.eulerPlacement([0, 0, 0], rotation).matrix);
-    }
-    const [a, b, c] = rotation.map(v => (+v || 0) * D2R);
-    const ca = Math.cos(a), sa = Math.sin(a);
-    const cb = Math.cos(b), sb = Math.sin(b);
-    const cc = Math.cos(c), sc = Math.sin(c);
-    return [
-      [cc * cb, cc * sb * sa - sc * ca, cc * sb * ca + sc * sa],
-      [sc * cb, sc * sb * sa + cc * ca, sc * sb * ca - cc * sa],
-      [-sb, cb * sa, cb * ca]
-    ];
-  }
+  const eulerToMatrix3 = (rotation = [0, 0, 0]) => mat4ToMat3(G.WaffleSTEP.eulerPlacement([0, 0, 0], rotation).matrix);
 
   // Exact inverse of eulerToMatrix3: recovers [rx, ry, rz] in degrees so eulerToMatrix3(out) === R.
   function matrix3ToEuler(R) {
@@ -162,17 +149,9 @@ globalThis.WaffleView3DEdit = (() => {
 
   // ------------------------------------------------------------------ model 3D offset helpers
   const NO_STANDOFF = "A standoff needs a 3D model or STEP body; a generated box sits flush on the board.";
+  // The body of the part itself (part-body.js): an edit goes to the part, so a variant's alternate has no say in it.
   function partBodyInfo(part, def, defs, doc) {
-    const map = defs || (def && part?.def ? new Map([[part.def, def]]) : null);
-    if (G.WafflePartBody?.bodySource && part && map) {
-      const src = G.WafflePartBody.bodySource(null, doc || null, part, map);
-      if (src) return src;
-    }
-    const fp = map && part ? G.Waffle.placedFootprint(map, part, doc) : G.Waffle.resolveFootprint(def, part);
-    const records = part?.bodies3d?.length ? part.bodies3d : fp?.bodies3d?.length ? fp.bodies3d : null;
-    const primary = G.Waffle.resolveFootprint(def);
-    const defM3 = (!primary || fp === primary ? def?.model3d : null) || fp?.model3d || null;
-    return {def, fp, records, defM3, m3: records ? null : G.Waffle.pcbMirror.modelOn(part, def, defM3, defs)};
+    return part && def && G.WafflePartBody.bodySource(null, doc || null, part, defs || new Map([[part.def, def]])) || {def, fp: null, records: null, defM3: null, m3: null};
   }
   function hasAdjustable3DModel(part, def, defs) {
     const src = partBodyInfo(part, def, defs);
@@ -736,7 +715,7 @@ globalThis.WaffleView3DEdit = (() => {
   function computeSeatingZ(doc, defs, item, def, thickness = 1.6, sideOverride, geometryView) {
     const side = sideOverride || (item?.layer === "Bottom" ? "Bottom" : "Top");
     const bare = side === "Top" ? (+thickness || 1.6) : 0, material = G.WaffleGeometryMaterial;
-    if (!material || !G.WaffleSTEP || !doc) return bare;
+    if (!material || !doc) return bare;
     try {
       const datum = geometryView ? material.datumFromLayers(geometryView.layers) : material.datum(doc, defs);
       return datum.substrate ? G.WaffleSTEP.seating(doc, defs, datum)(side, item, G.Waffle.placedFootprint(defs, item, doc)) : bare;
@@ -1303,8 +1282,8 @@ globalThis.WaffleView3DEdit = (() => {
         to.x - sign * c * from.x + s * from.y, to.y - sign * s * from.x - c * from.y, (from.seat != null ? to.seat - sign * from.seat : flip ? thickness : 0) + dz, 1];
     }
     function flexSeat() {
-      const doc = docOf(ctx), defs = defsOf(ctx), material = G.WaffleGeometryMaterial, datum = material?.datum(doc, defs), places = datum && material.places(G.WaffleRigidFlex?.regionsResolved(doc, defs), datum);
-      if (!places || !G.WaffleSTEP) return null;
+      const doc = docOf(ctx), defs = defsOf(ctx), material = G.WaffleGeometryMaterial, datum = material?.datum(doc, defs), places = datum && material.places(G.WaffleRigidFlex.regionsResolved(doc, defs), datum);
+      if (!places) return null;
       const seat = G.WaffleSTEP.seating(doc, defs, datum, places);
       return p => seat(p.layer === "Bottom" ? "Bottom" : "Top", p, G.Waffle.placedFootprint(defs, p, doc));
     }

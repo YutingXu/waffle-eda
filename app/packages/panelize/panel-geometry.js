@@ -15,7 +15,7 @@ globalThis.WafflePanelGeometry = (() => {
     const xs = [...new Set(rects.flatMap(r => [K(r[0]), K(r[2])]))].sort((a, b) => a - b);
     const ys = [...new Set(rects.flatMap(r => [K(r[1]), K(r[3])]))].sort((a, b) => a - b);
     const nx = xs.length - 1, ny = ys.length - 1;
-    if (nx < 1 || ny < 1) return [];
+    if (nx < 1 || ny < 1) return {outer: [], holes: []};
     const xi = new Map(xs.map((v, i) => [v, i])), yi = new Map(ys.map((v, i) => [v, i]));
     const fill = new Uint8Array(nx * ny);
     for (const r of rects) {
@@ -112,57 +112,61 @@ globalThis.WafflePanelGeometry = (() => {
     const t = ((c[0] - a[0]) * s[1] - (c[1] - a[1]) * s[0]) / den, u = ((c[0] - a[0]) * r[1] - (c[1] - a[1]) * r[0]) / den;
     return t > 1e-12 && t < 1 - 1e-12 && u > 1e-12 && u < 1 - 1e-12 ? {t, u, p: [a[0] + t * r[0], a[1] + t * r[1]]} : null;
   }
-  // Boundary of (union of axis-aligned rectangles) ∪ (disjoint board polygons): every edge piece of
-  // one that lies outside the other, chained into loops. Outer loops counter-clockwise on screen, holes clockwise.
+  // Boundary of (union of axis-aligned rectangles) ∪ (disjoint board polygons): every edge piece of one that lies outside
+  // the other, chained into loops. Outer loops counter-clockwise on screen, holes clockwise, so material is on the left of
+  // every piece. Edges that lie on each other are cut at each other's ends: a piece both have is boundary once when both
+  // have material on the same side, and none when it is between them. open: some pieces do not close, which is a fault.
+  const TOUCH = 2e-6; // two points on the 1e-6 grid of the panel are the same line within this
   function routed(rects, polys) {
-    const U = /** @type {{outer: any[], holes: any[]}} */ (rects.length ? trace(rects) : {outer: [], holes: []});
-    const inRects = p => rects.some(r => p[0] > r[0] + 1e-9 && p[0] < r[2] - 1e-9 && p[1] > r[1] + 1e-9 && p[1] < r[3] - 1e-9);
-    const inPolys = p => polys.some(q => WaffleGeometry.inRing(p, q));
-    const edges = [];
-    for (const l of [...U.outer, ...U.holes]) for (let i = 0; i < l.length; i++) edges.push({a: l[i], b: l[(i + 1) % l.length], cuts: [], keep: inPolys, own: "r"});
-    polys.forEach(q => { for (let i = 0; i < q.length; i++) edges.push({a: q[i], b: q[(i + 1) % q.length], cuts: [], keep: inRects, own: "p"}); });
-    const box = e => [Math.min(e.a[0], e.b[0]), Math.min(e.a[1], e.b[1]), Math.max(e.a[0], e.b[0]), Math.max(e.a[1], e.b[1])];
-    const R = edges.filter(e => e.own === "r"), Q = edges.filter(e => e.own === "p");
+    const U = trace(rects), {polyArea} = WaffleBoardShape, key = p => p[0] + "," + p[1];
+    const inRects = p => rects.some(r => p[0] > r[0] - 1e-9 && p[0] < r[2] + 1e-9 && p[1] > r[1] - 1e-9 && p[1] < r[3] + 1e-9);
+    const rings = polys.map(q => { const ring = q.map(p => p.map(r6)); return polyArea(ring) > 0 ? ring.reverse() : ring; });
+    const inPolys = p => rings.some(q => WaffleGeometry.inRing(p, q));
+    const edgesOf = loops => loops.flatMap(l => l.map((a, i) => ({a, b: l[(i + 1) % l.length], cuts: []}))), R = edgesOf([...U.outer, ...U.holes]), Q = edgesOf(rings);
+    const box = e => [Math.min(e.a[0], e.b[0]) - TOUCH, Math.min(e.a[1], e.b[1]) - TOUCH, Math.max(e.a[0], e.b[0]) + TOUCH, Math.max(e.a[1], e.b[1]) + TOUCH];
     const qTree = Q.length > 24 && globalThis.WaffleSpatial?.create ? globalThis.WaffleSpatial.create(Q, box) : null;
-    for (const e of R) { const be = box(e); for (const f of qTree ? qTree.query(be) : Q) { const bf = box(f); if (bf[0] > be[2] || bf[2] < be[0] || bf[1] > be[3] || bf[3] < be[1]) continue; const x = segX(e.a, e.b, f.a, f.b); if (x) { const p = [r6(x.p[0]), r6(x.p[1])]; e.cuts.push([x.t, p]); f.cuts.push([x.u, p]); } } }
-    const pieces = [];
-    for (const e of edges) {
-      const pts = [e.a, ...e.cuts.sort((x, y) => x[0] - y[0]).map(c => c[1]), e.b];
-      for (let i = 1; i < pts.length; i++) {
-        const m = [(pts[i - 1][0] + pts[i][0]) / 2, (pts[i - 1][1] + pts[i][1]) / 2];
-        if (!e.keep(m) && (pts[i - 1][0] !== pts[i][0] || pts[i - 1][1] !== pts[i][1])) pieces.push([pts[i - 1], pts[i]]);
-      }
-    }
-    const key = p => r6(p[0]) + "," + r6(p[1]), at = new Map();
-    pieces.forEach((s, i) => { for (const p of s) { const k = key(p); if (!at.has(k)) at.set(k, []); at.get(k).push(i); } });
-    const used = new Uint8Array(pieces.length), loops = [];
-    for (let i = 0; i < pieces.length; i++) {
-      if (used[i]) continue;
-      used[i] = 1;
-      const loop = [pieces[i][0]];
-      let cur = pieces[i][1];
-      for (let guard = 0; guard <= pieces.length; guard++) {
-        if (key(cur) === key(loop[0])) break;
-        loop.push(cur);
-        const next = (at.get(key(cur)) || []).find(j => !used[j]);
-        if (next == null) break;
-        used[next] = 1;
-        cur = key(pieces[next][0]) === key(cur) ? pieces[next][1] : pieces[next][0];
+    // An end of one edge on the other cuts it there. True where they touch.
+    const touch = (p, e) => {
+      const dx = e.b[0] - e.a[0], dy = e.b[1] - e.a[1], len = Math.hypot(dx, dy), u = p[0] - e.a[0], v = p[1] - e.a[1], t = (u * dx + v * dy) / len;
+      if (!(Math.abs(u * dy - v * dx) <= TOUCH * len && t >= -TOUCH && t <= len + TOUCH)) return false;
+      if (t > 0 && t < len) e.cuts.push([t / len, p]);
+      return true;
+    };
+    for (const e of R) { const be = box(e); for (const f of qTree ? qTree.query(be) : Q) {
+      const bf = box(f);
+      if (bf[0] > be[2] || bf[2] < be[0] || bf[1] > be[3] || bf[3] < be[1]) continue;
+      if ([touch(f.a, e), touch(f.b, e), touch(e.a, f), touch(e.b, f)].includes(true)) continue;
+      const x = segX(e.a, e.b, f.a, f.b);
+      if (x) { const p = x.p.map(r6); e.cuts.push([x.t, p]); f.cuts.push([x.u, p]); }
+    } }
+    const cutUp = edges => edges.flatMap(e => { const pts = [e.a, ...e.cuts.sort((x, y) => x[0] - y[0]).map(c => c[1]), e.b]; return pts.slice(1).map((b, i) => [pts[i], b]); }).filter(([a, b]) => key(a) !== key(b));
+    const mid = ([a, b]) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], name = ([a, b]) => key(a) + ";" + key(b);
+    const ofR = cutUp(R), ofQ = cutUp(Q), inR = new Set(ofR.map(name)), inQ = new Set(ofQ.map(name)), back = ([a, b]) => name([b, a]);
+    const pieces = [...ofR.filter(s => !inQ.has(back(s)) && (inQ.has(name(s)) || !inPolys(mid(s)))),
+      ...ofQ.filter(s => !inR.has(back(s)) && !inR.has(name(s)) && !inRects(mid(s)))];
+    const from = new Map();
+    for (const s of pieces) { const k = key(s[0]); if (from.has(k)) from.get(k).push(s); else from.set(k, [s]); }
+    const outer = [], holes = [];
+    let open = false;
+    for (const first of pieces) {
+      if (!from.get(key(first[0])).includes(first)) continue;
+      const loop = [], end = key(first[0]);
+      for (let s = first; s;) {
+        const list = from.get(key(s[0]));
+        list.splice(list.indexOf(s), 1);
+        loop.push(s[0]);
+        if (key(s[1]) === end) break;
+        // Where boards or tabs touch at a corner, the sharpest left turn keeps their loops apart.
+        const d = [s[1][0] - s[0][0], s[1][1] - s[0][1]], turn = ([a, b]) => { const x = b[0] - a[0], y = b[1] - a[1]; return Math.atan2(d[0] * y - d[1] * x, d[0] * x + d[1] * y); };
+        const next = from.get(key(s[1])) || [];
+        s = next.reduce((best, n) => best && turn(best) <= turn(n) ? best : n, null);
+        if (!s) open = true;
       }
       const clean = loop.filter((p, n) => { const a = loop[(n - 1 + loop.length) % loop.length], b = loop[(n + 1) % loop.length]; return Math.abs((p[0] - a[0]) * (b[1] - p[1]) - (p[1] - a[1]) * (b[0] - p[0])) > 1e-12; });
-      if (clean.length >= 3) loops.push(clean);
-    }
-    // Nesting depth decides outer (even) or hole (odd); then orient.
-    const {polyArea} = WaffleBoardShape, outer = [], holes = [];
-    const loopBox = l => A().bounds(l), loopTree = loops.length > 24 && globalThis.WaffleSpatial?.create ? globalThis.WaffleSpatial.create(loops, loopBox) : null;
-    for (const l of loops) {
-      const mid = [(l[0][0] + l[1][0]) / 2, (l[0][1] + l[1][1]) / 2];
-      let depth = 0; for (const o of loopTree ? loopTree.query([mid[0], mid[1], mid[0], mid[1]]) : loops) if (o !== l && WaffleGeometry.inRing(mid, o)) depth++;
-      const hole = depth % 2 === 1, a = polyArea(l);
-      (hole ? holes : outer).push(hole ? (a > 0 ? l : l.slice().reverse()) : (a < 0 ? l : l.slice().reverse()));
+      if (clean.length >= 3) (polyArea(clean) > 0 ? holes : outer).push(clean);
     }
     outer.sort((a, b) => polyArea(a) - polyArea(b));
-    return {outer, holes};
+    return {outer, holes, open};
   }
 
   // ------------------------------------------------------------------ tabs and mouse bites
@@ -352,13 +356,13 @@ globalThis.WafflePanelGeometry = (() => {
     }
     return runs;
   }
-  // The profile a panel is routed to: {outer, holes, segs} with the inside corners cut to the bit's radius and the boards'
+  // The profile a panel is routed to: {outer, holes, open, segs} with the inside corners cut to the bit's radius and the boards'
   // arcs exact in segs (null: the loops are all there is).
   function routedProfile(rects, polys, arcs, radius) {
-    const {outer, holes} = routed(rects, polys), loops = [...outer, ...holes], runs = arcRuns(loops, arcs), k = outer.length;
-    if (!(radius > 0) && !runs.some(m => m.size)) return {outer, holes, segs: null};
+    const {outer, holes, open} = routed(rects, polys), loops = [...outer, ...holes], runs = arcRuns(loops, arcs), k = outer.length;
+    if (!(radius > 0) && !runs.some(m => m.size)) return {outer, holes, open, segs: null};
     const cut = loops.map((l, i) => fillet(l, radius, runs[i])), points = cut.map(x => x.points), segs = cut.map(x => x.segs);
-    return {outer: points.slice(0, k), holes: points.slice(k), segs: {outer: segs.slice(0, k), holes: segs.slice(k)}};
+    return {outer: points.slice(0, k), holes: points.slice(k), open, segs: {outer: segs.slice(0, k), holes: segs.slice(k)}};
   }
 
   // ------------------------------------------------------------------ copper thieving on the rails

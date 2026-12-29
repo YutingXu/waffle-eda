@@ -240,14 +240,16 @@ globalThis.WaffleMCADPanel = (() => {
     checks.delete(d);
     return null;
   }
-  function runClearance() {
-    const d = board(), enc = ST()?.current(d);
+  function runClearance(d = board()) {
+    const enc = ST()?.current(d);
     let result = null;
     if (enc) {
       const gap = gapOf(d), {modelMesh, reading} = G.WafflePartModels.meshes(host.project(), d, host.folderProject?.(), G.WaffleSTEPImport, G.WaffleSTEPJobs);
       if (reading) {   // the parts' own shapes come from the project folder: no answer before they are there
         checks.delete(d);
-        reading.then(() => { if (board() === d && !checks.has(d)) runClearance(); });
+        // The answer is for this board, whatever tab is in front by then.
+        const current = G.WaffleProjectSession.capture(host);
+        reading.then(() => { if (current() && host.project().documents.includes(d) && !checks.has(d)) runClearance(d); });
         say("Reading the 3D models of the parts before the clearance check…");
         schedule();
         return null;
