@@ -335,6 +335,7 @@ const gate = X.gate(demo.product, demo.children, {build: 5}), drc = hostJob + "/
   const more = copy(open);
   S.edit(more, {op: "set", id: demo.mates[2], values: {pins: more["assembly." + demo.mates[2]].pins.slice(1)}});
   refused(more, demo.children, {overrides: [...own, ...blocking_keys.map(check => ({check, reason: "Bay 3 has no card."}))]}, /give a reason for Open contacts/);
+  assert.match(refused(more, demo.children, {overrides: own}, /./).message, /^Not released\. Fix or give a reason for Open contacts\.$/, "each kind is named once");
   assert.equal(passed.record.packages[0].variant, "Host Rev A / No ID");
 
   // These no reason can pass.

@@ -414,7 +414,7 @@ globalThis.WaffleRelease = (() => {
 
   function blockingMessage(blocked) {
     const required = blocked.find(c => c.overridable === false);
-    return required ? required.summary : "Fix or give a reason for " + blocked.map(c => c.label).join(", ") + ".";
+    return required ? required.summary : "Fix or give a reason for " + [...new Set(blocked.map(c => c.label))].join(", ") + ".";
   }
 
   // ---------------------------------------------------------------- generating
