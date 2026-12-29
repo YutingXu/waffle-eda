@@ -115,6 +115,11 @@ globalThis.WaffleMessages = (() => {
   }
   const natural = new Intl.Collator("en", {numeric:true});
   function sort(list, key = "no", dir = 1) {
+    if (key === "no") {
+      let ordered = true;
+      for (let i = 1; i < list.length; i++) if (dir < 0 ? !(list[i].no > list[i - 1].no) : !(list[i].no >= list[i - 1].no)) {ordered = false; break;}
+      if (ordered) return dir >= 0 ? list.slice() : list.slice().reverse();
+    }
     const value = {class:m => CLASSES.indexOf(m.class), time:m => m.time?.getTime?.() || 0, no:m => m.no};
     return list.slice().sort((a, b) => {
       const f = value[key];
@@ -167,6 +172,7 @@ globalThis.WaffleMessages = (() => {
     text:rowField("text", m => {const v = m.problem; return (v.source === "erc" && v.hint && v.severity === "hint" ? "[" + v.hint + " after Compile] " : "") + problemText(v, TEXT_UNIT.get(m));}),
     objectId:rowField("objectId", m => m.problem.objects[0]?.id || null),
     point:rowField("point", m => m.problem.at[0]?.point || null)};
+  const ROW_LOC_FIELDS = {objectId:ROW_FIELDS.objectId, point:ROW_FIELDS.point};
   // A finding's row is kept from one publication to the next while its finding is (the check store keeps
   // the findings a check did not replace), the unit and the document names are the same: the rows of a
   // publication are those of the one before, with rows made for the findings that came. A row whose check
@@ -188,14 +194,15 @@ globalThis.WaffleMessages = (() => {
   // (rowCache.titles: a row made with its check's id for a title, and that title)
   const titled = (C, m) => {const title = WaffleFindings.title(m.problem.check); if (untitled(m.problem.check, title)) rowCache.titles.set(m, title); return m;};
   function activeRow(C, v, docs, unit) {
-    const m = {class:SEV_CLASS[v.severity] || "Info", source:sourceOf(C, v)};
+    const by = rowCache.sources.get(v.check), cached = by?.get(v.ruleName);
+    const m = {class:SEV_CLASS[v.severity] || "Info", source:cached !== undefined ? cached : sourceOf(C, v)};
     Object.defineProperty(m, "text", ROW_FIELDS.text); TEXT_UNIT.set(m, unit);
     m.document = docs.get(v.doc) || ""; m.documentId = v.doc;
-    Object.defineProperties(m, {objectId:ROW_FIELDS.objectId, point:ROW_FIELDS.point});
+    Object.defineProperties(m, ROW_LOC_FIELDS);
     m.time = null; m.problem = v;
     if (v.source === "drc") m.drc = v.raw;
     m.no = 0; m.group = "Problems";
-    return titled(C, m);
+    return cached !== undefined ? m : titled(C, m);
   }
   const waivedRow = (C, v, docs, unit) => titled(C, {class:"Info", source:"Waived · " + WaffleFindings.title(v.check), text:problemText(v, unit) + (v.raw?.waived?.note ? " · " + v.raw.waived.note : ""),
     document:docs.get(v.doc) || "", documentId:v.doc, objectId:v.objects[0]?.id || null, point:v.at[0]?.point || null, time:null, problem:v, waivedRow:true, no:0, group:"Problems"});
@@ -284,11 +291,12 @@ globalThis.WaffleMessages = (() => {
   // Group only the visible Problems rows. The check store, exports and locating a
   // particular finding still use the individual rows and their original identities.
   function groupNetPairs(rows, expanded) {
-    const groups = new Map(), membership = new Map();
-    let hasGroup = false;
+    let groups = null, membership = null, hasGroup = false;
     for (const m of rows) {
+      if (m.problem?.source !== "insights") continue;
       const pair = pairOf(m);
       if (!pair) continue;
+      groups ??= new Map(); membership ??= new Map();
       let g = groups.get(pair.key);
       if (g) hasGroup = true;
       else groups.set(pair.key, g = {pair, members:[]});
@@ -505,9 +513,25 @@ globalThis.WaffleMessages = (() => {
     ui = {head, context, toggles, search, locateButton, rerun, options, extra, tbody, grid, line, summary, sorters, rows:[], tab, chip, chips, clearButton, hint, more, exportMenu, hr, colgroup, cols};
     layoutColumns();
     // Narrow docks: the table becomes a two-line list, and the header wraps with its actions in ⋯.
-    if (typeof ResizeObserver === "function") new ResizeObserver(() => fit()).observe(panel);
+    if (typeof ResizeObserver === "function") {
+      const ro = new ResizeObserver(entries => {
+        let panelSeen = false, grew = false;
+        for (const entry of entries) {
+          if (entry.target === ui.grid) {
+            const h = Math.round(entry.contentRect.height);
+            if (h > 0) {if (h > gridHeight) grew = true; gridHeight = h;}
+          } else if (entry.target === panel) {
+            const w = Math.round(entry.contentRect.width);
+            if (w > 0) {panelWidth = w; panelSeen = true;}
+          }
+        }
+        if (panelSeen) fit();
+        if (grew) paintRows(false);
+      });
+      ro.observe(panel); ro.observe(ui.grid);
+    }
     // perf-ui: virtualised rows follow the scroll position (scroll events arrive once per frame).
-    grid.addEventListener("scroll", () => paintRows(false), {passive:true});
+    grid.addEventListener("scroll", () => {scrolled = true; paintRows(false);}, {passive:true});
     const chooseNumber = no => choose(ui.rows.findIndex(m => m.no === no));
     // One click chooses a row; in Problems it also goes to it (both editors), as a click on a board marker does.
     tbody.onclick = e => {
@@ -607,21 +631,37 @@ globalThis.WaffleMessages = (() => {
   // List layout below LIST_W of panel width: the message is the first line, class · document · source the
   // second. The header goes compact (wraps, actions in ⋯) once its one-line width does not fit.
   const LIST_W = 480;
-  let headNeed = 0, headSig = "";
-  function fit(changed = false) {
-    if (!panel || panel.hidden || !ui) return;
-    const w = panel.clientWidth; if (!w) return;
+  let headNeed = 0, headSig = "", panelWidth = 0, gridHeight = 0, fitFrame = 0, scrolled = false;
+  function listMode(w) {
     const fixed = shownColumns().reduce((n, [k]) => k === "text" ? n : n + columnState().widths[k], 0);
-    const list = w < LIST_W || w - fixed < MIN_TEXT;
+    return w < LIST_W || w - fixed < MIN_TEXT;
+  }
+  function fit(changed = false) {
+    if (fitFrame) {cancelAnimationFrame(fitFrame); fitFrame = 0;}
+    if (!panel || panel.hidden || !ui) return;
+    if (changed) headNeed = 0;
+    const w = panelWidth || panel.clientWidth; if (!w) return;
+    const list = listMode(w);
     if (panel.classList.contains("msg-list") !== list) {panel.classList.toggle("msg-list", list); rowLayout++; ui.rowH = null; ui.win = null; paintRows(true);}
+    // In list mode the header is always compact; skip measuring its unwrapped width until the panel widens.
+    if (list) {panel.classList.add("msg-compact"); return;}
     // The header's one-line width is measured with the compact layout off, only when its content changed.
-    if (changed || !headNeed) {
-      const was = panel.classList.contains("msg-compact");
-      if (was) panel.classList.remove("msg-compact");
+    let headRoom;
+    if (!headNeed) {
+      if (panel.classList.contains("msg-compact")) panel.classList.remove("msg-compact");
       headNeed = ui.head.scrollWidth;
-      if (was) panel.classList.add("msg-compact");
+      headRoom = ui.head.clientWidth;
+    } else {
+      headRoom = ui.head.clientWidth;
     }
-    panel.classList.toggle("msg-compact", headNeed > ui.head.clientWidth + 1 || list);
+    panel.classList.toggle("msg-compact", headNeed > headRoom + 1);
+  }
+  function fitSoon() {
+    headNeed = 0;
+    if (!panel || panel.hidden || !ui) return;
+    if (panelWidth && listMode(panelWidth)) {panel.classList.add("msg-compact"); return;}
+    if (typeof requestAnimationFrame !== "function") {fit(true); return;}
+    if (!fitFrame) fitFrame = requestAnimationFrame(() => {fitFrame = 0; fit();});
   }
   function moreMenu(trigger) {
     const sep = "-", entries = [];
@@ -696,6 +736,7 @@ globalThis.WaffleMessages = (() => {
     // perf-ui: rows are virtualised; scroll the chosen row into view by index, then paint the window.
     const height = ui.grid.clientHeight;
     if (height) {
+      scrolled = true;
       const h = rowHeight(), head = ui.grid.tHead?.offsetHeight || ui.grid.querySelector("thead")?.offsetHeight || 0, top = ui.grid.scrollTop, view = height - head;
       if (center) ui.grid.scrollTop = Math.max(0, Math.round(at * h - (view - h) / 2));
       else if (at * h < top) ui.grid.scrollTop = at * h; else if ((at + 1) * h > top + view) ui.grid.scrollTop = (at + 1) * h - view;
@@ -736,16 +777,17 @@ globalThis.WaffleMessages = (() => {
     if (b) b.focus({preventScroll:true}); else ui.grid.focus({preventScroll:true});
   }
   // A filter keystroke: applied at once while the list is small (the usual case, and what scripts and tests
-  // expect), else once per frame with the latest text, so typing ahead never queues a repaint per key.
+  // expect), else coalesced in a microtask with the latest text so bursts repaint once before the next frame.
   const LIVE_FILTER_ROWS = 4000;
-  let filterFrame = 0;
+  let filterQueued = false;
   function filterSoon() {
-    if (filterFrame) return;
-    if (typeof requestAnimationFrame !== "function" || !ui.counted || ui.counted.length <= LIVE_FILTER_ROWS) {render(); return;}
-    filterFrame = requestAnimationFrame(() => {filterFrame = 0; render();});
+    if (filterQueued) return;
+    if (typeof queueMicrotask !== "function" || !ui.counted || ui.counted.length <= LIVE_FILTER_ROWS) {render(); return;}
+    filterQueued = true;
+    queueMicrotask(() => {if (!filterQueued) return; filterQueued = false; render();});
   }
   function render(animate = false) {
-    if (filterFrame) {cancelAnimationFrame(filterFrame); filterFrame = 0;}
+    filterQueued = false;
     if (!panel) return;
     if (!K()) state.view = "log";
     listenChecks();
@@ -786,6 +828,12 @@ globalThis.WaffleMessages = (() => {
     ui.rerun.textContent = L.rerunLabel || "Recompile"; ui.rerun.title = L.rerunTitle || "Compile the project again";
     ui.options.textContent = L.optionsLabel || "Options…"; ui.options.title = L.optionsTitle || "Project options";
     if (ui.extraFor !== state.actions) {ui.extraFor = state.actions; ui.extra.replaceChildren(...(state.actions || []).map(a => button(a.label, () => a.run(selectedMessage()), null, a.title)));}
+    // Sync list/table mode from the observed width before painting rows so we never paint twice.
+    if (!panel.hidden && panelWidth) {
+      const list = listMode(panelWidth);
+      if (panel.classList.contains("msg-list") !== list) {panel.classList.toggle("msg-list", list); rowLayout++; ui.rowH = null; ui.win = null;}
+      if (list) panel.classList.add("msg-compact");
+    }
     // Only rows in view (plus OVERSCAN) are in the DOM, between two spacer rows.
     // Animate explicit list changes while the grid is visible and unfiltered.
     ui.rows = display;
@@ -798,7 +846,7 @@ globalThis.WaffleMessages = (() => {
     syncActions();
     const sig = [state.view, ui.context.textContent, ui.rerun.hidden, ui.rerun.textContent, ui.options.hidden, ui.extra.textContent, ui.clearButton.hidden,
       ...CLASSES.map(c => all.counts[c])].join("\u0001");
-    if (sig !== headSig) {headSig = sig; fit(true);}
+    if (sig !== headSig) {headSig = sig; fitSoon();}
   }
   // ---- Virtualised rows (perf-ui) ------------------------------------------------
   const OVERSCAN = 16;
@@ -865,7 +913,7 @@ globalThis.WaffleMessages = (() => {
       td.colSpan = shownColumns().length; td.append(box); tr.append(td);
       ui.tbody.replaceChildren(tr); ui.win = null; if (focusedPair) focusPair(focusedPair); else if (focusedRow) ui.grid.focus({preventScroll:true}); return;
     }
-    const h = rowHeight(), top = ui.grid.scrollTop, view = ui.grid.clientHeight || 600;
+    const h = rowHeight(), top = scrolled ? ui.grid.scrollTop : 0, view = gridHeight || (scrolled ? ui.grid.clientHeight : 0) || 600;
     const a = Math.floor(top / h), b = Math.min(list.length, Math.ceil((top + view) / h));
     if (!force && ui.win && a >= ui.win[0] && b <= ui.win[1]) return;
     const first = Math.max(0, a - OVERSCAN), last = Math.min(list.length, b + OVERSCAN), frag = document.createDocumentFragment();
@@ -876,7 +924,6 @@ globalThis.WaffleMessages = (() => {
     if (focusedPair) focusPair(focusedPair);
     // A repaint replaces the rows: the focus stays on the selected row, or on the list once it scrolled away.
     else if (focusedRow && !ui.tbody.contains(document.activeElement)) focusSelected();
-    if (!ui.rowH && panel.offsetParent !== null) rowHeight();
   }
   function project() {const ctx = state.ctx; return ctx?.currentProject?.() || ctx?.project;}
   function locate(m, keepFocus = false) {
@@ -935,7 +982,14 @@ globalThis.WaffleMessages = (() => {
     recordFailedCheck();
     if (typeof document === "undefined") return store;
     if (!panel) build();
-    if (!preserve) panel.hidden = false;
+    if (!preserve) {
+      panel.hidden = false;
+      // Adopt into the dock before the first render so the panel paints once in its dock width.
+      if (panel.parentElement === document.body && globalThis.WaffleDock?.register) {
+        globalThis.WaffleDock.register({id:"messages", title:"Messages", element:panel, area:"right", action:"messages"});
+        globalThis.WaffleDock.reveal?.("messages");
+      }
+    }
     const first = state.view === "problems" ? null : store.find(m => m.group === group && m.class !== "Info" && placed(m));
     if (!preserve || !viewList().some(m => m.no === state.selected)) {
       state.selected = first?.no ?? null; state.selectedKey = null; state.selectedPair = null;
@@ -1058,6 +1112,7 @@ globalThis.WaffleMessages = (() => {
   }
   function hide() {
     if (!panel) return;
+    if (fitFrame) {cancelAnimationFrame(fitFrame); fitFrame = 0;}
     if (panel.contains(document.activeElement)) {document.activeElement.blur(); globalThis.WaffleNavHost?.canvas?.()?.focus();}
     panel.hidden = true;
   }

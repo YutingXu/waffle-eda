@@ -83,6 +83,19 @@ module.exports = async function prefsSearch(browser) {
     await search.fill("zz probe");
     s = await state();
     assert.deepEqual([s.shown, s.rows], ["probe-385", ["zz probe row"]]);
+    // A row that the page itself keeps hidden stays hidden across search filtering and clearing.
+    const preHidden = await page.evaluate(() => {
+      const n = document.createElement("div");
+      n.id = "prf-pre-hidden"; n.dataset.search = "zz hidden probe"; n.hidden = true;
+      document.querySelector(".prf-page-body").append(n);
+      return n.hidden;
+    });
+    await search.fill("zz probe row");
+    const duringFilter = await page.evaluate(() => document.getElementById("prf-pre-hidden")?.hidden);
+    await search.fill("");
+    const afterClear = await page.evaluate(() => document.getElementById("prf-pre-hidden")?.hidden);
+    assert.deepEqual([preHidden, duringFilter, afterClear], [true, true, true], "search filtering never unhides an already-hidden row");
+    await search.fill("zz probe");
     await search.fill("zz prob"); await search.fill("zz pro");
     assert.equal(await page.evaluate(() => __prefsWork.listening), 1, "the bodies a keystroke discards stop listening");
     await search.fill("zz none");

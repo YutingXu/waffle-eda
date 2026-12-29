@@ -62,10 +62,8 @@ final class ExternalTools {
         return (tools, Array((object["approvals"] as? [String] ?? []).prefix(2000)))
     }
     private func write(_ tools: [String: [String: String]], _ approvals: [String]) throws {
-        try FileManager.default.createDirectory(at: storeURL.deletingLastPathComponent(), withIntermediateDirectories: true)
         let data = try JSONSerialization.data(withJSONObject: ["tools": tools, "approvals": approvals], options: [.prettyPrinted])
-        try data.write(to: storeURL, options: [.atomic])
-        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: storeURL.path)
+        try HostFiles.atomicWrite(data, to: storeURL)
     }
     func listing() -> [String: Any] {
         lock.lock(); defer { lock.unlock() }
@@ -105,7 +103,7 @@ final class ExternalTools {
     static func approvalKey(_ ext: String, _ tool: String, _ path: String, _ args: [String]? = nil) -> String {
         var key = [ext, tool, path]
         if let args, let data = try? JSONSerialization.data(withJSONObject: args) {
-            key.append("argv:" + SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined())
+            key.append("argv:" + ProjectWrites.hex(Data(SHA256.hash(data: data))))
         }
         return key.joined(separator: "\n")
     }

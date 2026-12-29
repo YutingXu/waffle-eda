@@ -169,7 +169,7 @@ perf_view_feel() {
 rust_equivalence() { local m; for m in wasm js; do ATRIUM_ENGINE=$m scripts/test-jsc.sh engine engine-pour pour-fuzz pour-fuzz-board drc-equivalence connectivity || return 1; done; }
 swift_typecheck() {
   xcrun swiftc -typecheck -swift-version 5 -target arm64-apple-macos13.0 -module-cache-path $scratch/swift-cache \
-    native/macos/main.swift native/macos/FolderTransactions.swift native/macos/FolderWatch.swift native/macos/ProjectWrites.swift native/macos/HostState.swift native/macos/ExternalTools.swift native/macos/LanRelay.swift native/macos/NotebookMedia.swift native/macos/NotebookFolderMedia.swift native/macos/Updater.swift
+    native/macos/main.swift native/macos/FolderTransactions.swift native/macos/FolderWatch.swift native/macos/ProjectWrites.swift native/macos/HostState.swift native/macos/ExternalTools.swift native/macos/AgentTools.swift native/macos/LanRelay.swift native/macos/NotebookMedia.swift native/macos/NotebookFolderMedia.swift native/macos/Updater.swift
 }
 folder_transactions() {
   xcrun swiftc -O -swift-version 5 -module-cache-path "$scratch/swift-cache" \
@@ -271,7 +271,7 @@ for step in $steps; do
              run "host conformance: macOS, Linux backend, browser double" host_conformance
              run "build-mac.sh (universal, ad hoc)" build_app
              run "native/tests/project_journal.py" env WAFFLE_SKIP_WINDOWS=1 python3 native/tests/project_journal.py
-             for t in git_head host_state source_copies project_archive import_save_exports external_tools lan_relay power_saver self_update tool-window unix_writev; do run "native/tests/$t.py" python3 native/tests/$t.py; done
+             for t in git_head host_state source_copies project_archive import_save_exports external_tools agent_tools lan_relay power_saver self_update tool-window unix_writev; do run "native/tests/$t.py" python3 native/tests/$t.py; done
              run "Linux host window router without a display" python3 -B tests/native-bridge/window-workspace-gtk-routing.py
              run "Linux host shortcut offer without a display" python3 -B tests/native-bridge/gtk-shortcut-offer.py
              run "History source revisions through the native reader" python3 -B tests/real-history/source_test.py ;;

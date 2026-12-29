@@ -389,13 +389,16 @@ globalThis.WafflePaletteView = (() => {
 
     function refreshLabels(isInsert, mode) {
       const name = isInsert ? t("palette.insert_name") : t("palette.command_name");
-      dialog.setAttribute("aria-label", name); input.setAttribute("aria-label", name);
+      if (dialog.getAttribute("aria-label") !== name) dialog.setAttribute("aria-label", name);
+      if (input.getAttribute("aria-label") !== name) input.setAttribute("aria-label", name);
       const placeholder = mode === ">" ? t("palette.commands") : mode === "@" ? t("palette.objects") : mode === ":" ? t("palette.position") :
         {insert:t("palette.insert_search"), find:t("palette.objects"), files:t("palette.documents"),
           library:t("palette.search_components")}[isInsert ? "insert" : dialog.dataset.paletteScope] || t("palette.search");
       // Chromium replaces its painted placeholder text node even for a same-value write.
       if (input.placeholder !== placeholder) input.placeholder = placeholder;
-      list.setAttribute("aria-label", t("palette.results")); aside.setAttribute("aria-label", t("palette.preview"));
+      const resultsLabel = t("palette.results"), previewLabel = t("palette.preview");
+      if (list.getAttribute("aria-label") !== resultsLabel) list.setAttribute("aria-label", resultsLabel);
+      if (aside.getAttribute("aria-label") !== previewLabel) aside.setAttribute("aria-label", previewLabel);
     }
     function rowFor(entry, i, group, match, retain, selected) {
       const enabled = !!entry.run && !entry.disabled;

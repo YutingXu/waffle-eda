@@ -1253,6 +1253,48 @@ globalThis.WaffleFolderProject = (() => {
       });
     }
     const savedCopper = new WeakMap();
+    let cachedLibrary, cachedDefs;
+    function libraryDefs() {
+      const lib = project.library;
+      if (cachedDefs && cachedLibrary && cachedLibrary.length === lib.length && cachedLibrary.every((d, i) => d === lib[i])) return cachedDefs;
+      cachedLibrary = lib.slice();
+      cachedDefs = new Map(lib.map(def => [def.id, def]));
+      return cachedDefs;
+    }
+    // Snapshot a poured region without JSON-stringifying its Base64 contour data or arc numbers (#247):
+    // string data is immutable, numeric arcs copy by slice(), and only small wrapper/metadata fields clone.
+    function snapshotRegion(region) {
+      if (!region || typeof region !== "object") return region;
+      const P = globalThis.WafflePCBPours, copper = P?.copperOf?.(region) || null;
+      const held = copper && P.heldFields?.(region);
+      const out = {};
+      for (const key of Object.keys(region)) {
+        if (held?.[key]) continue;
+        const value = region[key];
+        if (value === undefined || typeof value === "function" || typeof value === "symbol") continue;
+        if (key === "data" && typeof value === "string") out.data = value;
+        else if (key === "arcs" && Array.isArray(value)) out.arcs = value.every(x => typeof x === "number" && Number.isFinite(x)) ? value.slice() : clone(value);
+        else if (value !== null && typeof value === "object") out[key] = clone(value);
+        else out[key] = value;
+      }
+      if (copper) {
+        if (held?.data) out.data = region.data;
+        if (held?.arcs) out.arcs = P.copperArcs(copper).slice();
+      }
+      return out;
+    }
+    function snapshotBoardSettings(doc) {
+      const {items, pcbDrawing, ...rest} = doc; void items;
+      const snapshot = clone(rest);
+      if (pcbDrawing) {
+        const {pours, pourSignatureVersion, pourSignatures, pourBoardSignatures, ...drawingRest} = pcbDrawing;
+        void pourSignatureVersion; void pourSignatures; void pourBoardSignatures;
+        snapshot.pcbDrawing = clone(drawingRest);
+        if (Array.isArray(pours)) snapshot.pcbDrawing.pours = pours.map(snapshotRegion);
+        else if (pours !== undefined) snapshot.pcbDrawing.pours = clone(pours);
+      }
+      return snapshot;
+    }
     function captureSavedCopper(changes) {
       const captured = new Map(), engine = globalThis.WafflePolygonPour;
       if (!engine) return captured;
@@ -1265,14 +1307,13 @@ globalThis.WaffleFolderProject = (() => {
         if (!row.settings && savedCopper.get(doc)?.every((value,i)=>value===stamp[i])) continue;
         const ids = Object.keys(drawing?.pourSignatures || {});
         if (!ids.length && !unverified?.length) continue;
-        if (ids.length) defs ??= new Map(project.library.map(def => [def.id,def]));
+        if (ids.length) defs ??= libraryDefs();
         const report = ids.length ? engine.inspectCopper(doc,defs,{project}) : null;
         const stale = new Set(report?.stale), verified = new Set(report?.verified);
         const current = ids.filter(id => verified.has(id));
         if (!current.length && !unverified?.length) continue;
-        const {items, ...settings} = doc; void items;
         // Tie the accepted fill to this authored save before another edit can land.
-        const snapshot = JSON.parse(JSON.stringify(settings));
+        const snapshot = snapshotBoardSettings(doc);
         const pending = new Set([...(unverified || []),...ids.filter(id=>stale.has(id))]);
         if (pending.size) WaffleCopper.setUnverified(snapshot.pcbDrawing,[...pending]);
         const copperBases = current.length ? [...engine.savedBases(doc,drawing.pourSignatures,current,drawing.pourBoardSignatures)] : [];

@@ -236,6 +236,30 @@ async function dockBeta(browser) {
     const resize = await page.evaluate(() => ({faults: resizeFaults, checks: resizeChecks}));
     assert.deepEqual(resize.faults, [], "every pane redraws in the frame its size changes, inside its own bounds");
     assert.ok(resize.checks >= 40, "the resize sequence resized the canvases: " + resize.checks);
+    // Multiple pointermove events before one animation frame write the dock edge at most once in that frame.
+    const frameWrites = await page.evaluate(async () => {
+      const sash = document.querySelector(".dock-sash-right"), box = sash.getBoundingClientRect();
+      const x = box.left + box.width / 2, y = box.top + box.height / 2;
+      const writes = [];
+      const setProp = CSSStyleDeclaration.prototype.setProperty;
+      CSSStyleDeclaration.prototype.setProperty = function (name, value, ...rest) {
+        if (name === "--dock-right") writes.push(value);
+        return setProp.call(this, name, value, ...rest);
+      };
+      try {
+        sash.dispatchEvent(new PointerEvent("pointerdown", {bubbles: true, button: 0, pointerId: 91, clientX: x, clientY: y}));
+        for (const dx of [-10, -20, -30]) sash.dispatchEvent(new PointerEvent("pointermove", {bubbles: true, pointerId: 91, clientX: x + dx, clientY: y}));
+        const beforeRaf = writes.length;
+        await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+        const afterRaf = writes.length;
+        sash.dispatchEvent(new PointerEvent("pointerup", {bubbles: true, button: 0, pointerId: 91, clientX: x - 30, clientY: y}));
+        return {beforeRaf, afterRaf};
+      } finally {
+        CSSStyleDeclaration.prototype.setProperty = setProp;
+      }
+    });
+    assert.equal(frameWrites.beforeRaf, 0, "multi-move sash drag defers layout mutation to rAF");
+    assert.equal(frameWrites.afterRaf, 1, "multi-move sash drag coalesces to one layout mutation per frame");
     await page.evaluate(() => WaffleNavHost.act("split-close"));
     await frames(3);
     const original = await page.evaluate(() => {

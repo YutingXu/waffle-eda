@@ -14,6 +14,7 @@ namespace Waffle.Windows
         static int Main(string[] args)
         {
             if (args.Length > 0 && args[0] == PortableUpdate.WorkerFlag) return PortableUpdate.Worker(new WinUpdateSystem(), args);
+            if (args.Length > 0 && args[0] == "--mcp-stdio") return AgentTools.RunMcpStdio();
             if(args.Length>0 && args[0]=="--folder-mcp") {
                 if(args.Length!=2) return 2;
                 var utf8 = new UTF8Encoding(false);

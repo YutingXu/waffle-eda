@@ -166,6 +166,8 @@ const size=require("node:fs").readFileSync(require("../support/app-source-paths.
 // 61,500 on 2026-12-24: the open page follows a change made elsewhere, and keeps the sections that keep themselves current.
 // 61,700 on 2026-12-26: Preferences that opens late leaves the keyboard where it went.
 // 62,000 on 2026-12-26: a length is shown and typed in the project's unit.
-// 63,000 on 2026-12-29: what a group has learned is shown by one builder (facts), and WafflePrefs registers with WaffleKernelHost.
-assert.ok(size<63000,"prefs.js "+size+" bytes");
+// 62,200 on 2026-12-28: registers WafflePrefs with WaffleKernelHost so kernel modules do not reach up to prefs.js.
+// 65,200 on 2026-12-29: epoch-scoped Preferences search cache, nav reuse and mounted body reuse (#594); what a group has
+// learned is shown by one builder (facts).
+assert.ok(size<65200,"prefs.js "+size+" bytes");
 console.log("SHIM-OK prefs");

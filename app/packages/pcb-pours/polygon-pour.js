@@ -7020,16 +7020,85 @@ globalThis.WafflePolygonPour=(()=>{
       throw Object.assign(Error("The new pour order would change the copper of a locked pour where "+(q.name||"another pour")+" overlaps it. "+globalThis.Waffle.locks.message([p])),{quiet:true});
     });});
   }
+  const HASH_DIGITS=new Uint8Array(12);
   function hasher(){
     let h1=2166136261,h2=5381;
-    function text(s){for(let i=0;i<s.length;i++){const c=s.charCodeAt(i);h1=Math.imul(h1^c,16777619);h2=Math.imul(h2,33)^c;}}
-    function value(v){
-      if(Array.isArray(v)){text("[");for(const x of v)value(x);text("]");}
-      else if(v!==null&&typeof v==="object"){text("{");for(const k of Object.keys(v).sort()){value(k);value(v[k]);}text("}");}
-      else if(typeof v==="string"){text("s"+v.length+":");text(v);}
-      else text(String(v)+",");
+    const F=16777619;
+    function text(s){
+      let a=h1,b=h2;
+      for(let i=0,n=s.length;i<n;i++){const c=s.charCodeAt(i);a=Math.imul(a^c,F);b=Math.imul(b,33)^c;}
+      h1=a;h2=b;
     }
-    return {text,value,hex:()=>(h1>>>0).toString(16).padStart(8,"0")+(h2>>>0).toString(16).padStart(8,"0")};
+    function hashNumber(x,a,b){
+      if((x|0)===x&&x>=0){
+        if(x<10){const c=48+x;a=Math.imul(a^c,F);b=Math.imul(b,33)^c;}
+        else{
+          let q=x,len=0;
+          while(q>0){const next=(q/10)|0;HASH_DIGITS[len++]=48+(q-next*10);q=next;}
+          while(len>0){const c=HASH_DIGITS[--len];a=Math.imul(a^c,F);b=Math.imul(b,33)^c;}
+        }
+      }else{
+        const s=String(x);
+        for(let i=0,n=s.length;i<n;i++){const c=s.charCodeAt(i);a=Math.imul(a^c,F);b=Math.imul(b,33)^c;}
+      }
+      h1=Math.imul(a^44,F);h2=Math.imul(b,33)^44;
+    }
+    function value(v){
+      if(typeof v==="number"){hashNumber(v,h1,h2);return;}
+      if(typeof v==="string"){text("s"+v.length+":");text(v);return;}
+      if(Array.isArray(v)){
+        let a=Math.imul(h1^91,F),b=Math.imul(h2,33)^91;
+        for(let i=0,n=v.length;i<n;i++){
+          const x=v[i];
+          if(typeof x==="number"){
+            if((x|0)===x&&x>=0){
+              if(x<10){const c=48+x;a=Math.imul(a^c,F);b=Math.imul(b,33)^c;}
+              else{
+                let q=x,len=0;
+                while(q>0){const next=(q/10)|0;HASH_DIGITS[len++]=48+(q-next*10);q=next;}
+                while(len>0){const c=HASH_DIGITS[--len];a=Math.imul(a^c,F);b=Math.imul(b,33)^c;}
+              }
+            }else{
+              const s=String(x);
+              for(let j=0,m=s.length;j<m;j++){const c=s.charCodeAt(j);a=Math.imul(a^c,F);b=Math.imul(b,33)^c;}
+            }
+            a=Math.imul(a^44,F);b=Math.imul(b,33)^44;
+          }else{h1=a;h2=b;value(x);a=h1;b=h2;}
+        }
+        h1=Math.imul(a^93,F);h2=Math.imul(b,33)^93;
+        return;
+      }
+      if(v!==null&&typeof v==="object"){text("{");for(const k of Object.keys(v).sort()){value(k);value(v[k]);}text("}");return;}
+      text(String(v)+",");
+    }
+    // Hashes a Copper's runs' true arcs in the exact [ring+k, i0, i1, cx, cy, ...] order of arcsOf(c),
+    // without materialising the array or evicting arcLists.
+    function runArcs(runs){
+      let a=Math.imul(h1^91,F),b=Math.imul(h2,33)^91,k=0;
+      for(let r=0;r<runs.length;r++){
+        const run=runs[r],arcs=run.arcs;
+        if(arcs){
+          for(let i=0,n=arcs.length;i<n;i++){
+            const x=i%5===0?arcs[i]+k:arcs[i];
+            if((x|0)===x&&x>=0){
+              if(x<10){const c=48+x;a=Math.imul(a^c,F);b=Math.imul(b,33)^c;}
+              else{
+                let q=x,len=0;
+                while(q>0){const next=(q/10)|0;HASH_DIGITS[len++]=48+(q-next*10);q=next;}
+                while(len>0){const c=HASH_DIGITS[--len];a=Math.imul(a^c,F);b=Math.imul(b,33)^c;}
+              }
+            }else{
+              const s=String(x);
+              for(let j=0,m=s.length;j<m;j++){const c=s.charCodeAt(j);a=Math.imul(a^c,F);b=Math.imul(b,33)^c;}
+            }
+            a=Math.imul(a^44,F);b=Math.imul(b,33)^44;
+          }
+        }
+        k+=run.n;
+      }
+      h1=Math.imul(a^93,F);h2=Math.imul(b,33)^93;
+    }
+    return {text,value,runArcs,hex:()=>(h1>>>0).toString(16).padStart(8,"0")+(h2>>>0).toString(16).padStart(8,"0")};
   }
   // Signature hashing, version 2: numbers enter as their IEEE-754 bits (no
   // string conversion), each object is hashed once per call and polygons mix
@@ -9509,7 +9578,7 @@ globalThis.WafflePolygonPour=(()=>{
     // An evaluated pour can have zero islands. Keep its signature through save and undo so a
     // subsequent edit can bring the copper back. A never-poured or shelved polygon has no signature.
     result.signatures=signatures;
-    const old=storedInputs({...doc,pcbDrawing:{...drawing,pours:all}},signatures),next={};
+    const old=storedInputs(doc,signatures,false,{pours:all,skip:repoured}),next={};
     for(const id of Object.keys(signatures)){
       const value=repoured.has(id)?signatures[id]:old[id];
       if(value!=null)next[id]=value;
@@ -9594,11 +9663,19 @@ globalThis.WafflePolygonPour=(()=>{
   function packedCopperHash(region) {
     const key = dataKey(region);
     if (typeof key === "string") {
+      const own = region && typeof region === "object" ? packedCopperHashes.get(region) : null;
+      if (own && own.data === key) return own.digest;
       let digest = textDigests.get(key);
-      if (digest !== undefined) { textDigests.delete(key); textDigests.set(key, digest); return digest; }
+      if (digest !== undefined) {
+        textDigests.delete(key); textDigests.set(key, digest);
+        if (region && typeof region === "object") packedCopperHashes.set(region, {data: key, digest});
+        return digest;
+      }
       const hash = hasher();
       hash.value(key);
-      digest = hash.hex(); textDigests.set(key, digest); textDigestChars += key.length;
+      digest = hash.hex();
+      if (region && typeof region === "object") packedCopperHashes.set(region, {data: key, digest});
+      textDigests.set(key, digest); textDigestChars += key.length;
       for (const [t] of textDigests) { if (textDigestChars <= TEXT_DIGESTS || t === key) break; textDigests.delete(t); textDigestChars -= t.length; }
       return digest;
     }
@@ -9617,15 +9694,21 @@ globalThis.WafflePolygonPour=(()=>{
   }
   // A polygon's contours digest is a function of its regions' layer, net, count, data and arcs, in
   // order: when those are the same values as one of the last BASIS_STATES times (the data by dataKey,
-  // the arcs array by identity), the digest is the one computed then. Undo and Redo give back the regions
-  // of a state seen before, so the copper is not hashed again (its arcs alone are about 10 ms on a large
-  // island).
+  // the arcs by held Copper or array identity), the digest is the one computed then. Undo and Redo give
+  // back the regions of a state seen before, so the copper is not hashed again (its arcs alone are about
+  // 10 ms on a large island).
   const basisMemo = new WeakMap(), BASIS_STATES = 4;
-  function copperBases(doc, inputs, ids, boardInputs) {
+  function copperBases(doc, inputs, ids, boardInputs, opts) {
     const parts = new Map();
     for (const id of ids) if (inputs[id]) parts.set(id, []);
     if (!parts.size) return new Map();
-    for (const r of doc.pcbDrawing?.pours || []) parts.get(r.polygon)?.push(r.layer, r.net, r.count, dataKey(r), r.arcs || null, r);
+    const P = globalThis.WafflePCBPours, heldField = P?.heldField, copperRuns = P?.copperRuns;
+    for (const r of opts?.pours ?? doc.pcbDrawing?.pours ?? []) {
+      const bucket = parts.get(r.polygon);
+      if (!bucket) continue;
+      const dk = dataKey(r), heldArcs = heldField?.(r, "arcs") || null;
+      bucket.push(r.layer, r.net, r.count, dk, heldArcs || r.arcs || null, r);
+    }
     let memo = basisMemo.get(doc);
     if (!memo) basisMemo.set(doc, memo = new Map());
     const out = new Map();
@@ -9638,7 +9721,17 @@ globalThis.WafflePolygonPour=(()=>{
       else {
         const hash = hasher();
         hash.value([doc.id, id]);
-        for (let k = 0; k < list.length; k += 6) { const r = list[k + 5]; hash.value([r.layer, r.net, r.count, packedCopperHash(r), list[k + 4]]); }
+        for (let k = 0; k < list.length; k += 6) {
+          const r = list[k + 5], dk = list[k + 3], arcs = list[k + 4];
+          if (arcs && arcs === dk && copperRuns && dk.arcs) {
+            hash.text("[");
+            hash.value(r.layer); hash.value(r.net); hash.value(r.count); hash.value(packedCopperHash(r));
+            hash.runArcs(copperRuns(dk));
+            hash.text("]");
+          } else {
+            hash.value([r.layer, r.net, r.count, packedCopperHash(r), arcs]);
+          }
+        }
         contours = hash.hex();
         seen.unshift({docId: doc.id, list: list.map((x, k) => k % 6 === 5 ? null : x), contours});
         if (seen.length > BASIS_STATES) seen.pop();
@@ -9695,14 +9788,15 @@ globalThis.WafflePolygonPour=(()=>{
     for (const p of named) if (!before.includes(p) && bases.get(p.id)?.contours === p.copperBasis.contours) bases.delete(p.id);
     return bases;
   }
-  function storedInputs(doc, now, boardOnly = false) {
+  function storedInputs(doc, now, boardOnly = false, opts = null) {
     const drawing = doc.pcbDrawing;
     const stored = storedSignatures(drawing);
-    const candidates = basisNames(doc, now);
+    const skip = opts?.skip;
+    const candidates = skip ? basisNames(doc, now).filter(p => !skip.has(p.id)) : basisNames(doc, now);
     const result = {...stored};
     for (const id of Object.keys(stored)) if (signatureHolds(stored[id], now[id])) result[id] = now[id];
     if (candidates.length) {
-      const bases = copperBases(doc, now, candidates.map(p => p.id));
+      const bases = copperBases(doc, now, candidates.map(p => p.id), undefined, opts);
       for (const p of candidates) {
         if (bases.get(p.id)?.contours === p.copperBasis.contours) result[p.id] = now[p.id];
         else delete result[p.id];
@@ -9715,10 +9809,11 @@ globalThis.WafflePolygonPour=(()=>{
           if (result[id] !== now[id] && signatureHolds(boardStored[id], now[id])) result[id] = now[id];
       }
       const boardCandidates = polygonRows(doc).filter(p =>
+        (!skip || !skip.has(p.id)) &&
         typeof p.copperBasis?.contours === "string" && typeof p.copperBasis?.board === "string" &&
         signatureHolds(p.copperBasis.board, now[p.id]));
       if (boardCandidates.length) {
-        const bases = copperBases(doc, now, boardCandidates.map(p => p.id));
+        const bases = copperBases(doc, now, boardCandidates.map(p => p.id), undefined, opts);
         for (const p of boardCandidates) {
           if (bases.get(p.id)?.contours === p.copperBasis.contours) result[p.id] = now[p.id];
           else delete result[p.id];
@@ -9929,11 +10024,11 @@ globalThis.WafflePolygonPour=(()=>{
     // fields less its meander records (which tracks a tuning pattern owns: the copper is in the items).
     const key=versions.map((v,k)=>k===mine?[v.floor,v.outer-v.meanders,v.library,v.project,v.parameters].join(":"):v.items+":"+v.outer).join("|");
     const by=(pageSigning||=[new WeakMap(),new WeakMap(),new WeakMap()])[old==="board"?2:+old];let st=by.get(doc);
-    if(!st||st.defs!==defs||st.project!==project||st.rules!==rules||st.key!==key||
+    if(!st||!equalDefs(st.defs,defs)||st.project!==project||st.rules!==rules||st.key!==key||
         st.environment.length!==environment.length||!environment.every((v,k)=>v===st.environment[k])){
       st={defs,project,rules,key,environment:environment.slice(),seq:null,table:scopeTable(),basis:new Map(),footprints:new Map(),rows:null,stats:{passes:0,narrowed:0,stood:0,signed:0}};
       by.set(doc,st);
-    }
+    }else if(st.defs!==defs)st.defs=defs;
     const since=st.seq!=null&&st.rows?J.recordedChanges(doc,st.seq,4096):null;
     const ids=since?.ids?new Set(since.ids):null;
     const touched=scopeTouched(st.table,doc,defs,project,ids?{ids,items:since.items}:null,{project,rows:st.rows});
@@ -9985,7 +10080,7 @@ globalThis.WafflePolygonPour=(()=>{
       sameInputs=!readsNetLength(doc,defs,options);
       if(sameInputs)m.environment[lengthModule]=environment[lengthModule];
     }
-    if(sameInputs&&(rev!=null&&m.rev===rev||version&&H&&H===G.WaffleNavHost&&H.defs?.()===defs))return m.report;
+    if(sameInputs&&(rev!=null&&m.rev===rev||version&&H&&H===G.WaffleNavHost&&equalDefs(H.defs?.(),defs)))return m.report;
     // Whether the last report's stale verdict stands over the edits since (staleStands). The frame
     // asks only that ("stale": no report is made). The live refill asks for a report after every
     // edit ("live"): where the verdict stands, the board is not signed again to learn that it

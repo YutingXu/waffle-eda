@@ -55,7 +55,10 @@ globalThis.WaffleFormat2Model = (() => {
       const n = value.length, out = new Array(n);
       for (let i = 0; i < n; i++) {
         let v = value[i];
-        if (v !== null && typeof v === "object" && typeof v.toJSON === "function") v = v.toJSON(String(i));
+        if (typeof v === "number") { out[i] = !Number.isFinite(v) ? null : v === 0 ? 0 : v; continue; }
+        if (typeof v === "string" || typeof v === "boolean" || v === null) { out[i] = v; continue; }
+        if (v === undefined || typeof v === "function" || typeof v === "symbol") { out[i] = null; continue; }
+        if (typeof v.toJSON === "function") v = v.toJSON(String(i));
         out[i] = v === undefined || typeof v === "function" || typeof v === "symbol" ? null : clone(v, "", true);
       }
       return out;
@@ -119,40 +122,93 @@ globalThis.WaffleFormat2Model = (() => {
   }
   function sameNativeValue(a, b) {
     if (a === b) return true;
-    if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((value, i) => sameNativeValue(value, b[i]));
+    if (Array.isArray(a)) {
+      if (!Array.isArray(b) || a.length !== b.length) return false;
+      for (let i = 0; i < a.length; i++) if (!sameNativeValue(a[i], b[i])) return false;
+      return true;
+    }
     if (!object(a) || !object(b)) return false;
     const keys = Object.keys(a);
-    return keys.length === Object.keys(b).length && keys.every(key => has(b, key) && sameNativeValue(a[key], b[key]));
+    if (keys.length !== Object.keys(b).length) return false;
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i];
+      if (!has(b, key) || !sameNativeValue(a[key], b[key])) return false;
+    }
+    return true;
   }
   // Apply only semantic changes to the prior native value. Typed projections can
   // supply a display default or omit fields such as annotations on an asset reference.
   function retainedValue(raw, before, after) {
     if (before === after) return raw;
     if (object(raw) && object(before) && object(after)) {
-      const pairs = [];
-      for (const key of new Set([...Object.keys(raw), ...Object.keys(before), ...Object.keys(after)])) {
+      const rawKeys = Object.keys(raw);
+      if (rawKeys.length === 1 && rawKeys[0] === "$number" && has(before, "$number") && has(after, "$number") &&
+          typeof raw.$number === "string" && typeof before.$number === "string" && typeof after.$number === "string" &&
+          Object.keys(before).length === 1 && Object.keys(after).length === 1) {
+        return before.$number === after.$number ? raw : after;
+      }
+      const keys = new Set([...rawKeys, ...Object.keys(before), ...Object.keys(after)]);
+      const out = {};
+      let same = true, kept = 0;
+      for (const key of keys) {
         const previous = get(raw, key), requested = get(after, key);
         if (previous !== absent && key.startsWith("x-")) {
           if (requested !== absent && !sameNativeValue(get(before, key), requested)) {
             throw new F.FormatError("read-only-format", "This extension value requires its own reader.");
           }
-          pairs.push([key, previous]);
+          out[key] = previous; kept++;
         } else {
           const value = retainedValue(previous, get(before, key), requested);
-          if (value !== absent) pairs.push([key, value]);
+          if (value !== absent) {
+            if (key === "__proto__") Object.defineProperty(out, key, {value, writable: true, enumerable: true, configurable: true});
+            else out[key] = value;
+            kept++;
+            if (previous === absent || !Object.is(value, previous)) same = false;
+          } else if (previous !== absent) same = false;
         }
       }
-      return Object.fromEntries(pairs);
+      return same && kept === rawKeys.length ? raw : out;
     }
     if (Array.isArray(raw) && Array.isArray(before) && Array.isArray(after) && raw.length === before.length) {
-      const indexes = new Map(before.flatMap((item, index) => typeof item?.id === "string" ? [[item.id, index]] : []));
-      if (indexes.size === before.length && after.every(item => typeof item?.id === "string")) {
-        return after.map(item => {
-          const index = indexes.get(item.id);
-          return index === undefined ? item : retainedValue(raw[index], before[index], item);
-        });
+      const len = before.length;
+      let hasObjects = false, allHaveId = len > 0;
+      for (let i = 0; i < len; i++) {
+        const item = before[i];
+        if (item !== null && typeof item === "object") {
+          hasObjects = true;
+          if (typeof item.id !== "string") allHaveId = false;
+        } else allHaveId = false;
       }
-      if (after.length === before.length) return after.map((value, i) => retainedValue(raw[i], before[i], value));
+      if (!hasObjects) {
+        if (after.length !== len) return after;
+        let first = -1;
+        for (let i = 0; i < len; i++) if (before[i] !== after[i]) { first = i; break; }
+        if (first < 0) return raw;
+        const out = new Array(len);
+        for (let i = 0; i < first; i++) out[i] = raw[i];
+        for (let i = first; i < len; i++) out[i] = before[i] === after[i] ? raw[i] : after[i];
+        return out;
+      }
+      if (allHaveId && after.every(item => typeof item?.id === "string")) {
+        const indexes = new Map();
+        for (let i = 0; i < len; i++) indexes.set(before[i].id, i);
+        if (indexes.size === len) {
+          return after.map(item => {
+            const index = indexes.get(item.id);
+            return index === undefined ? item : retainedValue(raw[index], before[index], item);
+          });
+        }
+      }
+      if (after.length === len) {
+        let same = true;
+        const out = new Array(len);
+        for (let i = 0; i < len; i++) {
+          const v = retainedValue(raw[i], before[i], after[i]);
+          out[i] = v;
+          if (!Object.is(v, raw[i])) same = false;
+        }
+        return same ? raw : out;
+      }
     }
     return sameNativeValue(before, after) ? raw : after;
   }
@@ -554,7 +610,7 @@ globalThis.WaffleFormat2Model = (() => {
     parts.push('},"geometry":', F.canonical(geometry), "}");
     return F.sha256(encodeText(parts.join("")));
   }
-  function memberRecords(data, definitions, owner, allocate, state, blobs, previous) {
+  function memberRecords(data, definitions, owner, allocate, state, blobs, previous, unchanged) {
     const records = [];
     for (const {keys, kind, side, terminalIdentity} of definitions) {
       const parent = parentAt(data, keys), field = keys.at(-1);
@@ -568,6 +624,15 @@ globalThis.WaffleFormat2Model = (() => {
         const ownedTerminal = terminalIdentity && (!item.nativeIdOwner || item.nativeIdOwner === owner);
         const nativeId = ownedTerminal && typeof item.nativeId === "string" && item.nativeId ? item.nativeId : undefined;
         const id = allocate(nativeId ?? previous?.(kind, side, item, index));
+        if (unchanged && kind !== "modelAlias") {
+          const hit = unchanged(kind, id, item);
+          if (hit) {
+            const kept = {kind, id, order: order[index], value: hit.raw.value};
+            unchanged.kept.set(kept, hit);
+            records.push(kept);
+            continue;
+          }
+        }
         const authored = typeof item.id === "string" && item.id ? item.id : null;
         const exact = state?.trackResiduals && !authored ? [] : null;
         const report = authored ? residual(state, owner, authored, kind) : exact ? (path, quantity, unit, native, number, physical) => exact.push({path, quantity, unit, native, number, physical}) : undefined;
@@ -628,7 +693,7 @@ globalThis.WaffleFormat2Model = (() => {
       if (typeof text === "string") value.stepText = text;
     }
   }
-  function restoreMembers(data, definitions, records, options, ownerId) {
+  function restoreMembers(data, definitions, records, options, ownerId, decodedOut) {
     for (const {keys, kind, terminalIdentity} of definitions) {
       const selected = records.filter(item => item.kind === kind).sort(ordered);
       if (!selected.length) continue;
@@ -637,6 +702,7 @@ globalThis.WaffleFormat2Model = (() => {
         const value = V.decode(record.value);
         if (kind === "modelAlias") restoreModel(value, options);
         if (terminalIdentity) Object.assign(value,{nativeId:record.id, nativeIdOwner:ownerId});
+        if (decodedOut) decodedOut.set(record.id, value);
         return value;
       });
     }
@@ -781,23 +847,62 @@ globalThis.WaffleFormat2Model = (() => {
     const claimed = new Set();
     function allocate(preferred) {
       let id = preferred;
-      while (!id || claimed.has(id) || id === base.header.id || base.get(id) && !earlier.has(id)) id = newRecordId("owner/" + base.header.id);
+      while (!id || claimed.has(id) || id === base.header.id || !earlier.has(id) && base.get(id)) id = newRecordId("owner/" + base.header.id);
       claimed.add(id);
       return id;
     }
-    const projected = current && projectedRecord(base,current.id);
+    const projected = current && projectedRecord(base,current.id,current);
     const saved = projected ? V.decode(projected.value) : {};
-    restoreMembers(saved, subdocuments, [...earlier.values()].map(row => projectedRecord(base,row.id,row)), {});
+    const projectedEarlier = new Map(), decodedEarlier = new Map();
+    const projectedRows = [];
+    for (const row of earlier.values()) {
+      const old = projectedRecord(base, row.id, row);
+      projectedEarlier.set(row.id, old);
+      projectedRows.push(old);
+    }
+    restoreMembers(saved, subdocuments, projectedRows, {}, undefined, decodedEarlier);
     const visible = beforeSettings ?? {...documentDefaults(doc.kind),...saved};
     const values = retainedValue(saved,visible,nextSettings);
     const prior = priorMembers(base, earlier.values());
-    const rows = memberRecords(values, subdocuments, doc.id, allocate, undefined, undefined, prior);
+    function sameEncodedMember(kind, decoded, item) {
+      if (decoded === item || sameNativeValue(decoded, item)) return true;
+      if (kind === "layer" || !object(decoded) || !object(item)) return false;
+      if (decoded.thickness !== undefined || item.thickness !== undefined ||
+          decoded.kind === "arc" || item.kind === "arc" ||
+          has(decoded, "$number") || has(decoded, "$literal") ||
+          has(item, "$number") || has(item, "$literal")) return false;
+      const keys = Object.keys(decoded);
+      if (keys.length !== Object.keys(item).length) return false;
+      const step = [""];
+      for (let i = 0; i < keys.length; i++) {
+        const k = keys[i];
+        if (!has(item, k)) return false;
+        const a = decoded[k], b = item[k];
+        if (sameNativeValue(a, b)) continue;
+        step[0] = k;
+        if (k.startsWith("x-") || !sameNativeValue(V.encode(a, k, step), V.encode(b, k, step))) return false;
+      }
+      return true;
+    }
+    const unchanged = (kind, id, item) => {
+      const raw = earlier.get(id), old = projectedEarlier.get(id);
+      if (!raw || !old || old.kind !== kind) return null;
+      return sameEncodedMember(kind, decodedEarlier.get(id), item) ? {raw, old} : null;
+    };
+    unchanged.kept = new WeakMap();
+    const rows = memberRecords(values, subdocuments, doc.id, allocate, undefined, undefined, prior, unchanged);
     retainOrders(rows, earlier);
     for (const [index, row] of rows.entries()) {
+      const hit = unchanged.kept.get(row);
+      if (hit) {
+        rows[index] = row.order === hit.old.order ? hit.raw : {...hit.raw, order: row.order};
+        continue;
+      }
       const raw = earlier.get(row.id);
       if (!raw) continue;
-      const old = projectedRecord(base, row.id, raw);
-      rows[index] = retainedValue(raw, {kind:old.kind,id:old.id,order:old.order,value:V.encode(V.decode(old.value))}, row);
+      const old = projectedEarlier.get(row.id) ?? projectedRecord(base, row.id, raw);
+      const oldDecoded = decodedEarlier.has(row.id) ? decodedEarlier.get(row.id) : V.decode(old.value);
+      rows[index] = retainedValue(raw, {kind:old.kind,id:old.id,order:old.order,value:V.encode(oldDecoded)}, row);
     }
     const value = V.encode(values);
     if (current) {
@@ -808,7 +913,10 @@ globalThis.WaffleFormat2Model = (() => {
       // An owner without a settings row stays without one while its settings hold only member lists.
       rows.push({kind:"documentSettings",id:allocate(),value});
     }
-    return {rows:rows.filter(row => !sameNativeValue(base.get(row.id),row)),
+    return {rows:rows.filter(row => {
+      const previous = row.kind === "documentSettings" && current?.id === row.id ? current : earlier.get(row.id);
+      return row !== previous && !sameNativeValue(previous,row);
+    }),
       removed: [...earlier.keys()].filter(key => !claimed.has(key))};
   }
   // A cell edit made against a table that is no longer the saved one. The code says so to a reader that

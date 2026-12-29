@@ -374,49 +374,98 @@ globalThis.WaffleDock = (() => {
     lead.style.flex = "";
     return w;
   }
-  function fitTabs(strip) {
+  const stripMetrics = new WeakMap();
+  const slotSignature = slot => !slot ? "" : [...slot.children].map(n => (n.hidden ? "0" : "1") + (n.className || "") + ":" + (n.textContent || "") + ":" + n.querySelectorAll("[hidden]").length).join("\u0002");
+  function stripSignature(strip, wrap, tabs) {
+    const root = D.documentElement.dataset;
+    const lead = strip.querySelector(":scope > .ui-tool-strip-lead"), end = wrap.querySelector(":scope > .ui-tool-strip-end");
+    let sig = [root.density || "", root.fontSize || "", root.theme || "", root.pointer || "", D.documentElement.dir || "",
+      slotSignature(lead), slotSignature(end)].join("\u0001");
+    for (const t of tabs) sig += "\u0001" + (t.dataset.tabFor || "") + ":" + (t.querySelector(".dock-tab-label")?.textContent || "") + (t.classList.contains("is-active") ? "*" : "") + (t.querySelector(":scope > .dock-tab-close") ? "x" : "");
+    return sig;
+  }
+  function fitTabs(strip, force = false) {
     const wrap = strip.querySelector(":scope > .dock-tab-overflow");
     if (!wrap) return;
     const over = wrap.querySelector(".dock-tab-hidden-button"), tabs = [...strip.querySelectorAll(":scope > .dock-tab-wrap")];
-    for (const t of tabs) {t.classList.remove("dock-tab-hidden", "dock-tab-squeezed"); t.style.removeProperty("--dock-tab-w");}
-    strip.classList.remove("dock-tabs-shrink"); setOverflow(over, 0);
-    if (strip.hidden || !tabs.length) return;
-    // Whole pixels, rounded up as calc-size() (or WaffleWholePixels, without it) lays the tabs out.
-    const least = Math.ceil(tabMin(tabs[0].firstElementChild));
-    const natural = tabs.map(t => Math.ceil(t.getBoundingClientRect().width - .01)), mins = natural.map(w => Math.min(w, least));
-    const sum = list => list.reduce((a, b) => a + b, 0);
-    let budget = strip.clientWidth - wrap.offsetWidth;
+    const clearTabs = () => {
+      for (const t of tabs) {t.classList.remove("dock-tab-hidden", "dock-tab-squeezed"); t.style.removeProperty("--dock-tab-w");}
+      strip.classList.remove("dock-tabs-shrink"); setOverflow(over, 0);
+    };
+    if (strip.hidden || !tabs.length) {
+      stripMetrics.delete(strip);
+      clearTabs();
+      return;
+    }
+    const sig = stripSignature(strip, wrap, tabs);
+    let m = !force ? stripMetrics.get(strip) : null;
+    if (m && m.sig !== sig) m = null;
+    const stripW = strip.clientWidth;
+    if (m && (!stripW || stripW === m.lastWidth)) return;
+    const fresh = !m;
+    if (fresh) {
+      clearTabs();
+      // Whole pixels, rounded up as calc-size() (or WaffleWholePixels, without it) lays the tabs out.
+      const least = Math.ceil(tabMin(tabs[0].firstElementChild));
+      const natural = tabs.map(t => Math.ceil(t.getBoundingClientRect().width - .01)), mins = natural.map(w => Math.min(w, least));
+      const sum = list => list.reduce((a, b) => a + b, 0);
+      m = {
+        sig, natural, mins, sumNatural: sum(natural), sumMins: sum(mins),
+        wrapBaseW: wrap.offsetWidth, wrapOverW: 0, leadW: leadWidth(strip),
+        rtl: !!(tabs[0] && getComputedStyle(tabs[0]).direction === "rtl"),
+        tightNatural: null, shrunk: false, lastWidth: 0
+      };
+    }
+    let budget = stripW - m.wrapBaseW;
     // A front tool's status badge follows the tabs (toolChrome). It takes the room the tabs can spare above their
     // minimum widths, so a long tab name ends in an ellipsis before the status is cut short.
-    budget -= Math.min(leadWidth(strip), Math.max(0, budget - sum(mins)));
-    strip.scrollLeft = 0;
-    if (sum(natural) > budget) {
+    budget -= Math.min(m.leadW, Math.max(0, budget - m.sumMins));
+    if (strip.scrollLeft) strip.scrollLeft = 0;
+    if (m.sumNatural <= budget) {
+      if (!fresh && !m.shrunk) {m.lastWidth = stripW; return;}
+      if (m.shrunk) clearTabs();
+      m.shrunk = false;
+      if (m.tightNatural) tabs.forEach((w, i) => w.toggleAttribute("data-tight", m.tightNatural[i]));
+      else m.tightNatural = markTight(tabs, m.rtl);
+    } else {
+      const workMins = m.mins.slice();
       strip.classList.add("dock-tabs-shrink");
-      let keep = tabs.map((t, i) => i);
-      if (sum(mins) > budget) {
-        setOverflow(over, 1); budget = strip.clientWidth - wrap.offsetWidth; // the button takes its room first
+      let keep = tabs.map((_, i) => i);
+      if (m.sumMins > budget) {
+        setOverflow(over, 1);
+        if (!m.wrapOverW) m.wrapOverW = wrap.offsetWidth; // the button takes its room first
+        budget = stripW - m.wrapOverW;
         const active = Math.max(0, tabs.findIndex(t => t.classList.contains("is-active")));
         const kept = new Set();
         let used = 0;
-        for (let i = 0; i < tabs.length && used + mins[i] <= budget; i++) {kept.add(i); used += mins[i];}
+        for (let i = 0; i < tabs.length && used + workMins[i] <= budget; i++) {kept.add(i); used += workMins[i];}
+        let squeezed = false;
         if (!kept.has(active)) {
-          for (const i of [...kept].reverse()) {if (used + mins[active] <= budget) break; kept.delete(i); used -= mins[i];}
+          for (const i of [...kept].reverse()) {if (used + workMins[active] <= budget) break; kept.delete(i); used -= workMins[i];}
           kept.add(active);
-          if (used + mins[active] > budget) {tabs[active].classList.add("dock-tab-squeezed"); mins[active] = Math.max(0, budget - used);} // too narrow for even its minimum
+          if (used + workMins[active] > budget) {squeezed = true; workMins[active] = Math.max(0, budget - used);} // too narrow for even its minimum
         }
-        tabs.forEach((t, i) => t.classList.toggle("dock-tab-hidden", !kept.has(i)));
+        tabs.forEach((t, i) => {
+          t.classList.toggle("dock-tab-squeezed", squeezed && i === active);
+          t.classList.toggle("dock-tab-hidden", !kept.has(i));
+        });
         setOverflow(over, tabs.length - kept.size);
         keep = [...kept].sort((a, b) => a - b);
+      } else {
+        for (const t of tabs) t.classList.remove("dock-tab-hidden", "dock-tab-squeezed");
+        setOverflow(over, 0);
       }
-      shrinkTo(keep.map(i => tabs[i]), keep.map(i => natural[i]), keep.map(i => mins[i]), budget);
+      shrinkTo(keep.map(i => tabs[i]), keep.map(i => m.natural[i]), keep.map(i => workMins[i]), budget);
+      m.shrunk = true;
+      markTight(tabs, m.rtl);
     }
-    markTight(tabs);
+    m.lastWidth = stripW;
+    if (fresh && stripW > 0 && m.natural.every(w => w > 0)) stripMetrics.set(strip, m);
   }
   // A tight tab: its ×, where it is drawn, would cover the tab's centre or leave its label less room than the × itself,
   // so a press meant for the tab could land on it. controls.css then shows that × only on the selected tab under a
   // pointer, never on touch. Read once the widths are set; the × takes no room, so marking a tab changes no width.
-  function markTight(tabs) {
-    const rtl = tabs[0] && getComputedStyle(tabs[0]).direction === "rtl";
+  function markTight(tabs, rtl = tabs[0] && getComputedStyle(tabs[0]).direction === "rtl") {
     const tight = tabs.map(w => {
       const r = w.getBoundingClientRect(), c = w.querySelector(":scope > .dock-tab-close")?.getBoundingClientRect(), l = w.querySelector(".dock-tab-label")?.getBoundingClientRect();
       if (!r.width || !c?.width || !l) return false;
@@ -424,6 +473,7 @@ globalThis.WaffleDock = (() => {
       return start <= r.width / 2 || room < c.width;
     });
     tabs.forEach((w, i) => w.toggleAttribute("data-tight", tight[i]));
+    return tight;
   }
   // The tabs the strip has no room for, in strip order.
   function hiddenTabs(strip) {
@@ -465,7 +515,7 @@ globalThis.WaffleDock = (() => {
   const slotObserver = typeof MutationObserver === "function" ? new MutationObserver(list => {
     const first = !refit.size;
     for (const m of list) {const strip = (m.target.nodeType === 1 ? m.target : m.target.parentElement)?.closest(".dock-tabs"); if (strip) refit.add(strip);}
-    if (first && refit.size) requestAnimationFrame(() => {const strips = [...refit]; refit.clear(); for (const strip of strips) if (strip.isConnected) fitTabs(strip);});
+    if (first && refit.size) requestAnimationFrame(() => {const strips = [...refit]; refit.clear(); for (const strip of strips) if (strip.isConnected) fitTabs(strip, true);});
   }) : null;
   // A tab is its panel's name, in a label that can end in an ellipsis when the strip shrinks its tabs.
   function tabLabel(t, p) {
@@ -610,7 +660,12 @@ globalThis.WaffleDock = (() => {
     const h = g.querySelector(":scope > .dock-heading"); if (!h) return;
     const front = p && isOpen(p) ? p : null, label = front ? title(front) : "";
     if (h.textContent !== label) h.textContent = label;
-    const own = front && [...front.el.querySelectorAll(":scope > :is(header,.pane-heading,.msg-head,.script-bar) h2")].some(n => n.checkVisibility?.() ?? !!n.getClientRects().length);
+    const tabbed = !!front?.el.classList.contains("dock-tabbed");
+    const own = front && [...front.el.querySelectorAll(":scope > :is(header,.pane-heading,.msg-head,.script-bar) h2")].some(n => {
+      // dock.css hides direct h2 headings inside a tabbed panel's header/.pane-heading without needing a layout check.
+      if (tabbed && n.parentElement?.parentElement === front.el && n.parentElement.matches("header,.pane-heading")) return false;
+      return n.checkVisibility?.() ?? !!n.getClientRects().length;
+    });
     h.hidden = !front || !!own;
   }
   function sash(kind, extra) {

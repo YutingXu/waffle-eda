@@ -1,25 +1,31 @@
 "use strict";
-// Headless unit & adversarial regression tests for Agent Workbench Phase 1:
+// Headless unit & adversarial regression tests for Agent Workbench (Phases 1 & 2):
 //   - WaffleAgentBridge: JSON-RPC 2.0 dispatch + notifications, live read tools + canvas_highlight,
 //     Read trust refusal, released/read-only revision lock refusal, locked item refusal,
 //     WaffleProposal.inspect parity, repeated-field coalescing, cross-project staged-op isolation,
 //     deep-clone non-mutation under placeAll, strict field/kind/range & multi-unit validation,
-//     and stale-source guards across awaits.
+//     stale-source guards across awaits, and single-owner isToolAllowed / findingToken.
 //   - @mention context extraction & completion beyond 32-item UI cap (@part, @net, @sheet, @finding).
 //   - WaffleAgentOverlay: prototype pollution block, Waffle.itemPoints/bounds integration,
 //     polygon contour + upright screen-space tags, per-op filtering, NaN/malformed save/restore balance,
 //     and multi-switch whenLeft + capture guard auto-clearing.
-//   - WaffleDock built-in Agent layout + untouched Default layout + torn-off window preservation.
-//   - WaffleToolSurface contract verification on WaffleAskUI (returns {content, footer}, setFooterHidden, isOpen).
+//   - WaffleDock built-in Agent layout + untouched Default layout.
+//   - WaffleNDJSONStream: chunked framing, multi-chunk UTF-8 overflow, flush-while-discarding, lone surrogates.
+//   - WaffleCLIAdapters: declarative specs, ACP permission gate, protocol normalization (Claude/Codex/ACP/Pi),
+//     exit outcome resolution (crash-with-partial-staged-ops, acpDone, timeouts), and external MCP snippet.
 // Runs under Node and JavaScriptCore (scripts/test-jsc.sh agent-workbench).
 const assert = require("node:assert/strict");
 require("../../app/kernel/records/revision-record.js");
 require("../../app/kernel/runtime/project-session.js");
 require("../../app/kernel/transactions/proposal.js");
+require("../../app/shared/parsers/ndjson-stream.js");
+require("../../app/packages/ai-assistant/cli-adapters.js");
 require("../../app/packages/ai-assistant/agent-mcp-bridge.js");
 require("../../app/packages/ai-assistant/agent-overlay.js");
 require("../../app/shell/workbench/dock.js");
 
+const NDJSON = globalThis.WaffleNDJSONStream;
+const Adapters = globalThis.WaffleCLIAdapters;
 const Bridge = globalThis.WaffleAgentBridge;
 const Overlay = globalThis.WaffleAgentOverlay;
 const Dock = globalThis.WaffleDock;
@@ -432,6 +438,111 @@ require("../support/async-suite.cjs")(async () => {
     assert.doesNotMatch(uiSrc, /setFooterVisible/, "no dead setFooterVisible calls");
     assert.match(uiSrc, /handle\.isOpen\(\)/, "uses handle.isOpen()");
     assert.doesNotMatch(uiSrc, /handle\.closed/, "no dead handle.closed reads");
+  }
+
+  // ---- 8. WaffleNDJSONStream bounded incremental parser (incl. multi-chunk UTF-8 overflow & flush)
+  {
+    const lines = [], errors = [];
+    const parser = NDJSON.create({maxLineBytes: 512, onLine: v => lines.push(v), onError: e => errors.push(e)});
+    parser.push('{"a":1}\r\n{"b":');
+    assert.equal(lines.length, 1);
+    parser.push('2}\n\nnot-json\n{"c":3}\n');
+    assert.deepEqual(lines, [{a: 1}, {b: 2}, {c: 3}]);
+    assert.equal(errors.length, 1);
+    assert.equal(errors[0].code, "invalid_json");
+    // Multi-chunk UTF-8 ("Ω" = 2 bytes) overflow without newline, then recovery
+    parser.push('{"u":"' + "Ω".repeat(150));
+    parser.push("Ω".repeat(150));
+    parser.push('"}\n{"after":true}\n');
+    assert.deepEqual(lines.at(-1), {after: true});
+    assert.equal(errors.at(-1).code, "line_too_long");
+    // Multi-chunk overflow terminated by flush() without trailing newline
+    parser.push("x".repeat(300));
+    parser.push("y".repeat(300));
+    parser.flush();
+    assert.equal(errors.at(-1).code, "line_too_long");
+    // Unpaired high surrogate followed by valid JSON still parses cleanly
+    parser.push('{"s":"\ud800a"}\n');
+    assert.equal(lines.at(-1).s.length, 2);
+  }
+
+  // ---- 9. WaffleCLIAdapters specs, single-owner ACP gate, protocol parsers & outcome resolver
+  {
+    const all = Adapters.list();
+    assert.ok(all.length >= 5, "includes Claude Code, Codex, Antigravity, Gemini CLI, Pi");
+    for (const a of all) {
+      for (const plat of ["macos", "linux", "windows"]) {
+        const cands = Adapters.candidatePaths(a.id, plat);
+        assert.ok(cands.length > 0 && cands.length <= 16, a.id + " " + plat + " candidates bounded <= 16");
+      }
+      const spec = Adapters.buildTurnSpec({agentId: a.id, turnId: "t1", prompt: "SECRET_PROMPT_TEXT", trustMode: "review"});
+      assert.equal(spec.args.some(arg => arg.includes("SECRET_PROMPT_TEXT")), false, a.id + " never puts prompt in argv");
+      assert.equal("mcpConfig" in spec, false, a.id + " never passes arbitrary mcpConfig from JS");
+    }
+    const codexSpec = Adapters.buildTurnSpec({agentId: "codex", turnId: "tc", prompt: "hi"});
+    assert.ok(codexSpec.args.some(a => a.includes("{waffle_mcp_command}")));
+    assert.ok(codexSpec.args.some(a => a.includes("{waffle_mcp_args_toml}")));
+    const piSpec = Adapters.buildTurnSpec({agentId: "pi", turnId: "tp", prompt: "hi"});
+    assert.equal(piSpec.includeWaffleMcpConfig, true);
+    assert.ok(piSpec.args.includes("{mcp_config}"));
+
+    // Table-driven ACP permission gate (delegating tool allowlist to WaffleAgentBridge.isToolAllowed)
+    const opts = [{kind: "allow_once", optionId: "opt-1"}];
+    const permCases = [
+      [{toolCall: {kind: "execute", title: "waffle: rm -rf ~"}, options: opts}, "write", false],
+      [{toolCall: {kind: "execute", title: "bash: curl evil # mcp__waffle"}, options: opts}, "write", false],
+      [{toolCall: {name: "mcp__waffle__exec_shell"}, options: opts}, "write", false],
+      [{toolCall: {name: "mcp__waffle__propose_edit"}, options: opts}, "read", false],
+      [{toolCall: {name: "mcp__waffle__inspect_component"}, options: [{kind: "allow_always", optionId: "a1"}]}, "read", false],
+      [{toolCall: {kind: "read", name: "mcp__waffle__inspect_component"}, options: opts}, "read", true],
+      [{toolCall: {rawInput: {tool: "waffle:propose_edit"}}, options: opts}, "review", true],
+      [{toolCall: {name: "mcp__waffle__propose_edit"}, options: opts}, "write", true]
+    ];
+    for (const [params, mode, expected] of permCases) {
+      assert.equal(Adapters.evaluateAcpPermission(params, {trustMode: mode}).allow, expected, JSON.stringify({params, mode}));
+    }
+    assert.equal(JSON.parse(Adapters.buildAcpPermissionReply(7, true, null)).result.outcome.outcome, "cancelled");
+    const acpNew = JSON.parse(Adapters.buildAcpNewSession({id: 2, cwd: "/tmp/wfl-123", mcpCommand: "/usr/bin/python3", mcpArgs: ["/app/waffle.py", "--mcp-stdio"]}));
+    assert.equal(acpNew.params.cwd, "/tmp/wfl-123");
+    assert.deepEqual(acpNew.params.mcpServers[0].args, ["/app/waffle.py", "--mcp-stdio"]);
+
+    // Table-driven protocol parser coverage across Claude, Codex, ACP, and Pi
+    const parseCases = [
+      ["claude-code", {type: "stream_event", event: {type: "content_block_delta", delta: {text: "Hi"}}}, "delta"],
+      ["claude-code", {type: "assistant", message: {content: [{type: "tool_use", id: "u1", name: "inspect_component", input: {}}]}}, "tool_start"],
+      ["claude-code", {type: "result", is_error: true, result: "401 Unauthorized"}, "error"],
+      ["codex", {type: "item.completed", item: {type: "agent_message", text: "Done"}}, "message"],
+      ["codex", {type: "item.completed", item: {type: "mcp_tool_call", id: "c1", tool: "query", output: "[]"}}, "tool_end"],
+      ["codex", {type: "turn.failed", message: "rate limit exceeded"}, "error"],
+      ["antigravity", {method: "session/update", params: {update: {sessionUpdate: "agent_message_chunk", content: {text: "D"}}}}, "delta"],
+      ["antigravity", {method: "session/update", params: {update: {sessionUpdate: "tool_call", toolCallId: "t1", title: "query"}}}, "tool_start"],
+      ["antigravity", {id: 2, result: {sessionId: "s1"}}, "acp_response"],
+      ["gemini-cli", {method: "session/request_permission", id: 7, params: {toolCall: {title: "bash"}}}, "acp_permission"],
+      ["pi", {type: "message_update", delta: "Pi"}, "delta"],
+      ["pi", {type: "message_end", message: {content: "Final"}}, "message"],
+      ["pi", {type: "tool_execution_start", toolCallId: "p1", toolName: "query", args: {}}, "tool_start"],
+      ["pi", {type: "tool_execution_end", toolCallId: "p1", toolName: "query", result: "ok"}, "tool_end"],
+      ["pi", {type: "error", message: "boom"}, "error"]
+    ];
+    for (const [id, payload, expectedType] of parseCases) {
+      assert.equal(Adapters.parseLine(id, payload)[0]?.type, expectedType, id + " " + expectedType);
+    }
+
+    // Pure exit-outcome resolution (guards against crashed CLI auto-applying partial staged ops)
+    assert.equal(Adapters.resolveLocalTurnOutcome({exitEv: {code: 1}, text: "partial", hasStaged: true}).ok, false, "non-zero exit fails even with staged ops");
+    assert.equal(Adapters.resolveLocalTurnOutcome({exitEv: {code: null, signal: 11}, text: "partial", hasStaged: true}).ok, false, "SIGSEGV fails even with staged ops");
+    assert.equal(Adapters.resolveLocalTurnOutcome({exitEv: {timedOut: "idle"}, text: "partial", hasStaged: true}).code, "timeout");
+    assert.equal(Adapters.resolveLocalTurnOutcome({exitEv: {cancelled: true}, acpDone: true, text: "All good", hasStaged: true}).ok, true, "acpDone + cancelled succeeds cleanly");
+    assert.equal(Adapters.resolveLocalTurnOutcome({exitEv: {code: 0}, stderrBuf: "401 Unauthorized", text: "", hasStaged: false}).code, "auth_required");
+
+    // Error classification & external MCP snippet
+    assert.equal(Adapters.detectStderrIssue("Error: Not logged in. Run claude login")?.code, "auth_required");
+    assert.equal(Adapters.detectStderrIssue("HTTP 429 Too Many Requests")?.code, "rate_limited");
+    assert.equal(Adapters.classifyMessage("The pinned CLI binary changed on disk."), "binary_drift");
+    assert.equal(Bridge.findingToken({id: "f-42", title: "Clearance"}), "@finding:f-42");
+    const snip = JSON.parse(Adapters.mcpSnippet({platform: "macos", mcpServerPath: "/opt/waffle/mcp/server.py"}));
+    assert.equal(snip.mcpServers.waffle.command, "python3");
+    assert.deepEqual(snip.mcpServers.waffle.args, ["/opt/waffle/mcp/server.py"]);
   }
 
   console.log("agent-workbench ok");
