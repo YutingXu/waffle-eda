@@ -1073,6 +1073,8 @@ module.exports = async function editorChrome(browser,{report} = {}) {
       page.on("pageerror", error=>errors.push(error.message));
       page.on("console", message=>{if (message.type()==="error") errors.push(message.text());});
       await page.addInitScript(()=>{Object.defineProperty(navigator,"platform",{value:"MacIntel"});});
+      // A list that 0.8.9 stored, when these titles had other capitals.
+      if (theme==="dark") await page.addInitScript(()=>{if (location.protocol==="file:") localStorage.setItem("atrium.collapsed-sections",'["Selection Filter","Board"]');});
       try {
         await page.goto(url);
         await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
@@ -1080,7 +1082,7 @@ module.exports = async function editorChrome(browser,{report} = {}) {
         await page.evaluate(theme=>WaffleTheme.set({preset:theme,followSystem:false},{persist:false}),theme);
         const selectionFilter = page.locator("#inspector .pcb-edit-filter-section .section-toggle");
         await selectionFilter.waitFor();
-        assert.equal(await selectionFilter.getAttribute("aria-expanded"), "false", "Properties initially collapses the Selection Filter");
+        assert.equal(await selectionFilter.getAttribute("aria-expanded"), "false", "the Selection filter is collapsed at first, and as the user left it");
         await selectionFilter[touch ? "tap" : "click"]();
         assert.equal(await selectionFilter.getAttribute("aria-expanded"), "true");
         let reference;
