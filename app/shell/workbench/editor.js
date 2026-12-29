@@ -809,8 +809,8 @@
     if(!saved){if(tree)announceChange(SHOWN);return;}
     if(switching)rememberDocumentView();
     const restored=UNDO?journal().root():JSON.parse(saved.project);
-    // The display units stay as they were: a change the restore did not make, declared as such.
-    const unitsKept=restored.units!==units0;
+    // The display units and what MCAD was sent stay as they were: changes the restore did not make, declared as such.
+    const kept=restored.units!==units0?[{fields:["units"]}]:[];
     if(units0)restored.units=units0;else delete restored.units;
     const newSession=saved.fileSession!==fileSession;
     if(newSession){if(!hasOtherNativeBindings())globalThis.WaffleHost?.clearProjectPath?.();setFileSession(saved.fileSession);}
@@ -821,7 +821,7 @@
     if(saved.projectEpoch!==activeEntry.projectEpoch){activeEntry.projectEpoch=saved.projectEpoch;endModes();navEmit("replace");}
     assignSelection(saved.ids||[saved.selected].filter(Boolean),saved.selected);resetTools(switching?undefined:branch);
     const needsFit=switching && !restoreDocumentView(false);
-    change({source:"undo",touched:unitsKept?{fields:["units"]}:undefined});
+    kept.push(...globalThis.WaffleMCADPanel?.keepSent(project)??[]);change({source:"undo",touched:kept.length?kept:undefined});
     if(newSession){if(fileSession.imported)globalThis.WaffleEditorFiles?.bindSource(fileSession.imported);importSessionChanged();}
     if(needsFit)fit();if(switching)announceDocument();globalThis.WaffleMotion?.undone?.(doc(),UNDO?.motion);
     info(tree?"Switched to the other branch":Math.abs(n)>1&&UNDO?(n>0?"Redone ":"Undone ")+Math.abs(n)+" steps":redo?"Redone":"Undone");
@@ -2107,7 +2107,7 @@
       if(!edit(()=>{ids=placed.commit(p);const d=doc();turned=held?pcbEdit.commitHeld(ids,p):[];if(!pcb()){const idSet=new Set(ids);wired=schWireFinish(d,d.items.filter(i=>idSet.has(i.id)),true);}resetTools();assignSelection(ids);},undefined,()=>[...globalThis.WafflePastePlan?.touched(doc(),ids,placed,wired)||[],...turned])){placed.items.length=0;for(const i of fresh)placed.items.push(i);hold(placed);return;}
       const again=placed.again?.(),count=placed.items.filter(i=>!A.isImplicitWire?.(i)).length||placed.items.length;
       if(again){hold(again);info("Stamped "+count+(count===1?" object":" objects")+". Click for another; Escape or right-click ends.");return;}
-      info(count+" placed");return;
+      info(count+" placed"+(placed.left?". "+placed.left:""));return;
     }
     if(tool==="split-wire"||tool==="junction"){
       const plan=WaffleWireEdit.place(doc(),tool,p,5/view.scale(),bounds=>view.query(doc(),defs,bounds),defs);

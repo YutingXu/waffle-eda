@@ -25,13 +25,15 @@ globalThis.WaffleNavCommon = {
 
 // A check store that publishes the findings given, and counts the reads of their objects and points.
 const listeners = new Set();
-let revision = 0, active = [], reads = 0, stale = [], named = true;
+let revision = 0, active = [], reads = 0, stale = [], named = true, drcStatus = null, uncheckedNote = null;
 const focused = [];
 globalThis.WaffleChecks = {
   on(fn) { listeners.add(fn); return () => listeners.delete(fn); },
   problemReport() { return {revision, stamp: "", active, waived: [], stale: stale.map(r => ({...r}))}; },
   focus(_host, v) { focused.push(v); },
-  status: () => null, formatter: source => source === "drc" && globalThis.WaffleDRC?.message || null, formatters: () => globalThis.WaffleDRC ? "drc" : ""
+  status: () => drcStatus,
+  unchecked: () => uncheckedNote ? {...uncheckedNote} : null,
+  formatter: source => source === "drc" && globalThis.WaffleDRC?.message || null, formatters: () => globalThis.WaffleDRC ? "drc" : ""
 };
 // (named false: no engine has registered its checks, and a title is the check's id, as findings.js title())
 require("../../app/kernel/findings/findings.js");
@@ -186,6 +188,49 @@ test("a row made before its check had a title is made again once it has one", ()
   const rows = M.problems();
   publish([v]);
   assert.equal(M.problems(), rows, "and kept from then on");
+});
+
+test("fresh {text, busy} unchecked note objects with equal values do not trigger redundant repaints", () => {
+  const tbody = document.querySelector(".msg-grid tbody"), origReplace = tbody.replaceChildren.bind(tbody);
+  let repaints = 0;
+  tbody.replaceChildren = (...args) => { repaints++; return origReplace(...args); };
+  try {
+    publish([]);
+    uncheckedNote = {text: "1 part not fully checked in 3D: run DRC for details", busy: false};
+    publish([]);
+    const notice = document.querySelector(".msg-notice");
+    assert.equal(notice.hidden, false);
+    assert.equal(document.querySelector(".msg-notice .ui-notice-text").textContent, uncheckedNote.text);
+    assert.equal(notice.dataset.tone, "warning");
+    repaints = 0;
+    // Unchecked returns a fresh object each time; 3 unchanged publications must trigger 0 repaints.
+    publish([]); publish([]); publish([]);
+    assert.equal(repaints, 0, "equal {text, busy} note objects must not trigger redundant render() repaints");
+    // Changing busy flips tone and triggers exactly 1 repaint.
+    uncheckedNote = {text: "1 part not fully checked in 3D: run DRC for details", busy: true};
+    publish([]);
+    assert.equal(repaints, 1);
+    assert.equal(notice.dataset.tone, "info");
+    // Transitioning drcStatus hides the notice and triggers 1 repaint; unchanged stay quiet.
+    drcStatus = "Checking…";
+    publish([]);
+    assert.equal(repaints, 2);
+    assert.equal(notice.hidden, true);
+    publish([]);
+    assert.equal(repaints, 2);
+    // Clearing status restores the notice; clearing note hides it.
+    drcStatus = null;
+    publish([]);
+    assert.equal(repaints, 3);
+    assert.equal(notice.hidden, false);
+    uncheckedNote = null;
+    publish([]);
+    assert.equal(repaints, 4);
+    assert.equal(notice.hidden, true);
+  } finally {
+    tbody.replaceChildren = origReplace;
+    drcStatus = null; uncheckedNote = null;
+  }
 });
 
 test("fit() skips header width reads in narrow list mode and reads once when wide, and 5k rows sort cleanly", () => {

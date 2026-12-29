@@ -462,7 +462,7 @@ globalThis.WaffleLibraryImportDbLib = (() => {
       };
       if (fpDef?.footprint?.height && def.footprint && !def.footprint.height) def.footprint.height = fpDef.footprint.height;
       const model3d = fpDef?.model3d || fpDef?.footprint?.model3d;
-      if (model3d && !def.model3d) def.model3d = clone(model3d);
+      if (model3d && !def.model3d) { def.model3d = clone(model3d); globalThis.WafflePartBody?.cloneModels?.(fpDef, def); }
 
       if (def.symbol && def.footprint) {
         const P = globalThis.WaffleLibraryPairing;

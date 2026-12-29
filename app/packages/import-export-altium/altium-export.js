@@ -1432,10 +1432,8 @@ globalThis.WaffleAltiumExport = (() => {
     const nativeAssets = new WeakMap();
     function nativeModelBody(m3, pose, fp, def, i, box) {
       const resolved = AR.resolveStepModel(m3, project);
-      if (!resolved || resolved.corrupt) {
-        report(resolved?.corrupt ? "A component's STEP model payload was corrupt and omitted." : "A component's STEP model payload was unavailable and omitted.");
-        return null;
-      }
+      if (!resolved || resolved.corrupt) { report(WafflePartBody.omitted(m3, "A component's", resolved?.corrupt)); return null; }
+      if (!resolved.key && WafflePartBody.linkOf(m3)) report(WafflePartBody.omitted(m3));
       const side = i.layer === "Bottom" ? "Bottom" : "Top";
       const off = Array.isArray(pose.offset) ? pose.offset : [0, 0, 0];
       const rot3 = Array.isArray(pose.rotation) ? pose.rotation : [0, 0, 0];
@@ -1477,7 +1475,7 @@ globalThis.WaffleAltiumExport = (() => {
         const hidden=i.hiddenBoardLabels||[];
         const nameOn=i.showRef ?? (!!i.designator || (linked?linked.some(a=>a.field==="ref"):true));
         const commentOn=i.showValue ?? (linked?linked.some(a=>a.field==="value"):false);
-        push([["RECORD", "Component"], ["ID", id], ["LAYER", layerOf(i.layer) || "TOP"], ...XY("X", "Y", [i.x, i.y]), ["ROTATION", observer?.precision?.angle(i) ?? rot(i.angle)], ["PATTERN", pattern.name], ["HEIGHT", Number.isFinite(i.height) ? mil(i.height) : undefined],
+        push([["RECORD", "Component"], ["ID", id], ["LAYER", layerOf(i.layer) || "TOP"], ...XY("X", "Y", [i.x, i.y]), ["ROTATION", Atr.pcbMirror.turned(def, defs, i) ? rot((i.angle || 0) + 180) : observer?.precision?.angle(i) ?? rot(i.angle)], ["PATTERN", pattern.name], ["HEIGHT", Number.isFinite(i.height) ? mil(i.height) : undefined], ...AR.componentKindFields(i.componentKind ?? def?.componentKind),
           ["SOURCEDESIGNATOR", text(i.ref || "")], ["SOURCECOMMENT", text(i.value || "")], ["SOURCEUNIQUEID", heldPath(i) || "\\" + linkId(i.link || i.id)], ["SOURCEFOOTPRINTLIBRARY", "Atrium.PcbLib"], ["FOOTPRINTDESCRIPTION", pattern.fullName === pattern.name ? undefined : AR.nameFirst(pattern.fullName, text(fp.description || ""))],
           ["NAMEON", TRUE(nameOn)], ["COMMENTON", TRUE(commentOn)], ["LOCKED", TRUE(!!i.locked)], ["UNIONINDEX", unionIndex.get(i.unionId)]]);
         counts.components++;
@@ -1486,11 +1484,13 @@ globalThis.WaffleAltiumExport = (() => {
         const box = Atr.bounds(Atr.symbolPoints(fp)) || [0,0,0,0];
         const partBodies = i.bodies3d?.length ? i.bodies3d : fp.bodies3d;
         if (partBodies?.length) {
-          for (const b of partBodies) componentBody(b, id, i, i.bodies3d?.length ? doc : fp);
+          for (const b of WafflePartBody.altiumModels(partBodies, report)) componentBody(b, id, i, i.bodies3d?.length && !b.footprintModel ? doc : fp);
         } else {
-          const base = ((!def?.footprint || fp === def?.footprint) ? def?.model3d : null) || fp.model3d, m3 = Atr.pcbMirror.modelHolder(i, base);
-          const synthetic = m3 && nativeModelBody(m3, Atr.pcbMirror.modelOn(i, def, base, defs), fp, def, i, box);
-          if (synthetic) componentBody(synthetic, id, i, doc);
+          const base = ((!def?.footprint || fp === def?.footprint) ? def?.model3d : null) || fp.model3d, models = WafflePartBody.modelsOf(i, Atr.pcbMirror.modelOn(i, def, base, defs), base, fp);
+          for (const m of WafflePartBody.altiumModels(models, report)) {
+            const synthetic = nativeModelBody(m.holder || Atr.pcbMirror.modelHolder(i, base), m, fp, def, i, box);
+            if (synthetic) componentBody(synthetic, id, i, doc);
+          }
         }
         // Keep the component's text objects even when their visibility is off.
         for(const field of ["ref","value"]){
@@ -1807,10 +1807,10 @@ globalThis.WaffleAltiumExport = (() => {
         for (const item of d.items) {
           if (item.kind !== "part") continue;
           const def = defs.get(item.def), fp = Atr.placedFootprint(defs, item, d);
-          if (!item.bodies3d?.length && fp?.bodies3d?.length) sources.add(fp);
+          if ((!item.bodies3d?.length && fp?.bodies3d?.length) || (item.bodies3d?.some(b => b.footprintModel) && fp?.bodyModels?.length)) sources.add(fp);
           if (!item.bodies3d?.length && !fp?.bodies3d?.length) {
-            const m3 = Atr.pcbMirror.modelHolder(item, ((!def?.footprint || Atr.resolveFootprint(def, item) === def.footprint) ? def?.model3d : null) || fp?.model3d);
-            if (m3 && !modelFiles.has(m3)) {
+            const base = ((!def?.footprint || Atr.resolveFootprint(def, item) === def.footprint) ? def?.model3d : null) || fp?.model3d, own = Atr.pcbMirror.modelHolder(item, base);
+            for (const {holder: m3 = own, hidden} of WafflePartBody.modelsOf(item, own, base, fp)) if (!hidden && !modelFiles.has(m3)) {
               const resolved = AR.resolveStepModel(m3, project);
               if (resolved?.corrupt) {
                 diagnostics.push("STEP model omitted. " + (resolved.error || "Corrupt STEP payload."));
@@ -1825,8 +1825,10 @@ globalThis.WaffleAltiumExport = (() => {
           }
         }
         for (const source of sources) {
-          const byId = new Map((source.bodyModels || []).map(a => [a.id, a]));
+          const byId = new Map((source.bodyModels || []).map(a => [a.id, a])), bodies = [source.bodies3d, ...(source === d ? d.items.map(i => i.bodies3d) : [])].flatMap(b => b || []);
+          const hidden = new Set(bodies.filter(b => b.hidden).map(b => b.modelId)), visible = new Set(bodies.filter(b => !b.hidden).map(b => b.modelId));
           for (const a of byId.values()) {
+            if (hidden.has(a.id) && !visible.has(a.id)) continue;
             const actual = a.assetId ? byId.get(a.assetId) : a;
             const key = actual?.zlib || actual?.stepText;
             if (!key) continue;

@@ -79,7 +79,7 @@
    "tests/fixtures/format-2/notebook/assets/7f2f9088c8f90652a6aaa45e69623b55316b6d080c2213d29819976b71454840": "7f2f9088c8f90652a6aaa45e69623b55316b6d080c2213d29819976b71454840",
    "tests/fixtures/format-2/pour-minimum-clearance/Board.wpcb": "280cb5171e83af0f6aa6f917e72e64d9cead4b3af68188379a0638d5c6420610",
    "tests/fixtures/format-2/pour-minimum-clearance/Pour Minimum Clearance.waffle": "a6a5a5107223f3bbea57be07e61f228046ed2838481cacf89ca28898a267b946",
-   "tests/fixtures/format-2/projects.json": "dc565246ca9a5aef54c54a6e42e4bf1d7f49e2734d78281893bfb6312225c4df",
+   "tests/fixtures/format-2/projects.json": "9fad130d3e9fcb4b9d778c90a18cd382c02d7d88bde819436faeda682a3cf8ca",
    "tests/fixtures/format-2/query-parameter/Board.wpcb": "185bc24573c4a6215d3d29766879f45ecd73337a374d9d3433f7db65fef73625",
    "tests/fixtures/format-2/query-parameter/Parameters.waffle": "962544db6cdeb6dfdbe884e66d7ecd44c883c74d462e4d584b76ca4c2ab86647",
    "tests/fixtures/format-2/revision-without-status/Revision Without Status.waffle": "fee4902c5ea9e171b9c4ca459a7edf722cb20a4929f94c0e5ebacb2acb733cac",
@@ -93,6 +93,12 @@
    "tests/fixtures/format-2/schematic-curves/Curves.wsch": "07577953bf8fe496c7f532b1c40afcf1523dde1be9e0bb4e0d5ac63bdff56107",
    "tests/fixtures/format-2/schematic-curves/Schematic Curves.waffle": "2bb4fb8a2dfe07cb309ad0e113cf92376a1c9a0c4ad83ceb554e0d8631964c50",
    "tests/fixtures/format-2/schematic-curves/libraries/Curved symbol.wlib": "941f5aacc7c5467839436ba8723a3e9b5567e8ae1ad9bd652fd86e72ff4e9bc9",
+   "tests/fixtures/format-2/turned-over-footprints/Board.wpcb": "258dca030356d4fbf69f4cfbed6707303be7bef2bed5757e4b7fa34a4f00a17b",
+   "tests/fixtures/format-2/turned-over-footprints/Turned Over Footprints.waffle": "973d6ca34047348fa910bbc277c168cb5a74b00457414b14063044e97c5e0a07",
+   "tests/fixtures/format-2/turned-over-footprints/libraries/ASYM A1.wlib": "a3a4de47e4727c5cd15187000a9a725460e22caf707f863380517f3586189a4d",
+   "tests/fixtures/format-2/turned-over-footprints/libraries/ASYM E1.wlib": "9cf32d99f7078b4e6c1ce8694f6eb4f35fd001e90231a38c2a9fa402bd2b5391",
+   "tests/fixtures/format-2/turned-over-footprints/libraries/ASYM F1.wlib": "b8cf2b987cee4d046b418edce89c5e0bf6c357622e35241e9b75fc90085f79d0",
+   "tests/fixtures/format-2/turned-over-footprints/libraries/ASYM I1.wlib": "b06351ac6fe4fdcc21c666efec403b3b70c4170eb6a4289f595a5b4c7736a700",
    "tests/fixtures/format-2/version-cases.json": "471d7ce5f50d753455f6a96646d670637e08d9400b9feba5feaf2551376cbf09",
    "tests/fixtures/format-2/workshop/Assembly.wdraw": "f8be028e4aac9910285c319098909cb88796ee54891307f5eec5e1a3346e14a4",
    "tests/fixtures/format-2/workshop/Board.wpcb": "68129213776ff106388e1ac75a26071a4ebf3a157287397c6dc28f5edcea2573",
@@ -103,7 +109,7 @@
    "tests/fixtures/format-2/workshop/libraries/Sense pad.wlib": "813e92a50c1bdbc256e1e4fad60dbbbd85a78404e7f5f02560e03a54314c9de8",
    "tests/fixtures/format-2/workshop/libraries/Test stub.wblock": "ad278e5a915ed92519128f2cb012a7b438a275d97fd10896fb57655e2c2e41f7"
   },
-  "schema": "f2a3bfb263a4fd7f52265dd9a6596b872bfe2c6a16d56cd4478569695cdd68e7",
+  "schema": "c76661bfa6149f0bb622b33960fdc10ea5f361f5c8ba8f91be2c43f128339267",
   "version": "2.0"
  },
  "folderHistory": [
@@ -276,6 +282,11 @@
    "contract": "df31d00ef5d0be56",
    "version": "2.0",
    "why": "Two messages of the revision pack reader no longer name a file; nothing it accepts or writes changed"
+  },
+  {
+   "contract": "311c38162c2843ce",
+   "version": "2.0",
+   "why": "native compatibility corpus updated"
   }
  ],
  "history": [

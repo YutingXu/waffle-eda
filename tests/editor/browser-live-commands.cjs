@@ -97,7 +97,7 @@ module.exports = async function liveCommands(browser) {
     page.on("dialog", d => d.dismiss().catch(() => {})); page.on("popup", p => p.close().catch(() => {}));
     page.setDefaultTimeout(8000);
     if (first) await page.addInitScript(first);
-    await page.addInitScript(() => globalThis.origin !== "null" && localStorage.setItem("atrium.prefs", JSON.stringify({format:"atrium-prefs", version:1, values:{"general.startPage":"never", "routing.suggest":false, "routing.livePours":false, "general.efficiency":"always"}})));
+    await page.addInitScript(() => globalThis.origin !== "null" && localStorage.setItem("atrium.prefs", JSON.stringify({format:"atrium-prefs", version:1, values:{"general.startPage":"never", "routing.suggest":false, "pcb.livePours":"manual", "general.efficiency":"always"}})));
     await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
     await page.waitForFunction(() => globalThis.WaffleNavHost?.project?.());
     await page.evaluate(PAGE, {DEF, ITEMS, leaves:LEAVES.source});

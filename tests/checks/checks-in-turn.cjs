@@ -11,7 +11,7 @@ const page = require("../support/follow.cjs").page({runs: true}), {appFile} = re
 for (const m of ["i18n", "model", "nav-common", "spatial", "parts", "connectivity", "connectivity-live", "rules", "drc", "drc-findings", "erc-findings", "insights-findings", "drc-pours", "drc-online", "drc-fixes",
   "undo-store", "project-session", "pcb-appearance", "stackup", "viastack", "board-shape", "pcb-pours", "polygon-pour", "stroke-font", "vectorize", "pcb-text-rich", "pcb-text", "designator-place", "pcb-draw",
   "kernel/geometry/mask-openings", "kernel/geometry/resolved-geometry-curves", "kernel/geometry/geometry-material", "kernel/geometry/resolved-geometry", "hierarchy", "component-classes", "query", "fab-presets",
-  "packages/fab-outputs/presets/jlcpcb", "dfm-findings", "dfm", "job-host", "checks", "drc-worker", "drc-live", "dfm-live", "drc-view"]) require(appFile(m + ".js"));
+  "packages/fab-outputs/presets/jlcpcb", "dfm-findings", "dfm", "job-host", "checks", "drc-worker", "finding-table", "drc-live", "dfm-live", "drc-view"]) require(appFile(m + ".js"));
 const K = WaffleChecks, U = WaffleUndoStore, J = WaffleJournal, V = WaffleDRCView, FP = WaffleFabPresets, events = new Map(), actions = new Map(), none = {getElementById: () => null, addEventListener() {}, removeEventListener() {}};
 const emit = (name, ...a) => { for (const fn of events.get(name) || []) fn(...a); };
 const copper = x => WafflePCBPours.region([[[30, 30], [x, 30], [x, 38], [30, 38]]], "Bottom", "GND");

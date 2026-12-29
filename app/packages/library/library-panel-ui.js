@@ -552,7 +552,7 @@ globalThis.WaffleLibraryPanelUI = (() => {
       rows[1].hidden = sel.value !== "@new";
       const lib = target(), ref = def.libraryRef, old = lib?.defs.find(x => x.id === (sameLibrary(lib, ref) ? ref.id : def.id));
       reviewed = lib;
-      return [...rows, old ? K.section("Changes to the library's copy", {quiet: true}, K.list(diffDefs(old, portable).slice(0, 300).map(c => K.row({title: c, role: "listitem"})), {role: "list", label: "Changes"}))
+      return [...rows, old ? K.section("Changes to the library's copy", {quiet: true}, K.list(diffDefs(old, A.pcbMirror.libraryDrawings(projectOf(ctx))(portable)).slice(0, 300).map(c => K.row({title: c, role: "listitem"})), {role: "list", label: "Changes"}))
         : ui.el("p", "Adds " + def.name + " to " + (lib ? lib.name : "a new library") + ".")];
     }
     const show = () => d.update({body: body()});
@@ -652,6 +652,7 @@ globalThis.WaffleLibraryPanelUI = (() => {
     let m = def.name + " saved";
     if (r.parts) m += " · " + count(r.parts, "placed part") + " updated" + (r.rewired ? ", " + count(r.rewired, "wire end") + " followed" : "") + (r.stubs ? ", " + count(r.stubs, "wire stub") + " added to keep connections" : "");
     if (r.disconnected?.length) m += " · ⚠ now unconnected: " + r.disconnected.slice(0, 8).join(", ") + (r.disconnected.length > 8 ? "…" : "");
+    if (r.bodies?.length) m += " · " + WaffleBoardEdit.lostBodies(r.bodies);
     return m;
   }
   function addAlternateFootprintDialog(ctx, def, done) {

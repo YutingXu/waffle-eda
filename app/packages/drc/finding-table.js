@@ -92,6 +92,40 @@ globalThis.WaffleFindingTable = (() => {
     for (const f of TABLED) if (out[f + "Table"]) { out[f] = list(out[f + "Table"]); delete out[f + "Table"]; }
     return out;
   }
-  return {of, builder, read, list, buffers, pack, unpack, SEP};
+  // A reader's copies of the replies of its workers, by board (drc-view.js). A worker reply is a copy: each finding the worker
+  // kept since its previous reply has the same number, so the reader keeps its earlier copy, and what it hangs on it.
+  function replies() {
+    const identities = new WeakMap(), mark = d => identities.get(d)?.mark;
+    function adopt(d, checked, lists) {
+      const held = identities.get(d), before = checked.worker != null && held?.worker === checked.worker ? held.byNumber : null, byNumber = new Map();
+      const out = lists.map(([list, numbers]) => !list || !numbers ? list : list.map((v, k) => {
+        const kept = before?.get(numbers[k]) ?? v;
+        byNumber.set(numbers[k], kept);
+        return kept;
+      }));
+      identities.set(d, {worker:checked.worker, mark:checked.mark, byNumber});
+      return out;
+    }
+    // An online reply leaves out the findings of the reply the request named (have), which the editor
+    // still holds by number: put them back, so every reader sees whole lists. Null when they are not
+    // the ones held (the caller then asks for every finding).
+    function whole(d, checked, have) {
+      if (!checked.partial) return checked;
+      const held = identities.get(d);
+      if (!held || have == null || held.mark !== have || held.worker !== checked.worker) return null;
+      let complete = true;
+      const fill = (fresh, numbers) => {
+        if (!fresh || !numbers) return fresh;
+        let k = 0;
+        const list = Array.from(numbers, n => held.byNumber.get(n) ?? fresh[k++]);
+        if (k !== fresh.length || list.includes(undefined)) complete = false;
+        return list;
+      };
+      const violations = fill(checked.violations, checked.serials), pours = fill(checked.pours, checked.pourSerials);
+      return complete ? {...checked, violations, pours, partial:false} : null;
+    }
+    return {mark, adopt, whole};
+  }
+  return {of, builder, read, list, buffers, pack, unpack, replies, SEP};
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleFindingTable;

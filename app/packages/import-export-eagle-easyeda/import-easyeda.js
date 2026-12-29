@@ -554,7 +554,7 @@ globalThis.WaffleEasyEDAImport = (() => {
       item.link = "easyeda-" + item.ref;
       const fpName = p.package || "Footprint";
       const def = defs.add({id: A.id(), name: fpName, category: "EasyEDA footprints", prefix: item.ref.match(/^[A-Za-z]+/)?.[0] || "U", value: fpName,
-        footprint: {name: fpName, pads, shapes}, sourceName: name}, JSON.stringify([fpName, pads, shapes]));
+        footprint: {name: fpName, pads, shapes}, sourceName: name, ...(item.layer === "Bottom" && {turnedOver: true})}, JSON.stringify([fpName, item.layer, pads, shapes]));
       item.def = def.id;
       parts.set(item.id, item);
       used(record, item);

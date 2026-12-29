@@ -745,7 +745,7 @@ globalThis.WaffleReleaseUI = (() => {
         if (c.status === "fail" && c.overridable !== false) acts.push(ov ? button("Undo override", () => { pre.overrides = pre.overrides.filter(o => o.check !== c.id); paint(); }, null, null, {size: "sm"})
           : button("Override…", () => overrideBox(row, c), null, null, {size: "sm"}));
         const row = K.row({depth: 0, expanded: c.items.length ? folded.get(c.id) ?? (c.status === "fail" && c.items.length <= 6) : undefined, icon: K.dot(overridden ? "info" : TONE[c.status], {label: overridden ? "Overridden" : c.status}), title: c.label,
-          detail: overridden ? c.summary + " · Overridden: " + ov.reason : c.summary, actions: acts, reveal: false});
+          detail: Waffle.units.told(c, "summary", projectNow().units) + (overridden ? " · Overridden: " + ov.reason : ""), actions: acts, reveal: false});
         row.classList.add("rel-check", "is-" + (overridden ? "override" : c.status));
         const items = c.items.slice(0, 30).map(it => {
           const text = Waffle.units.told(it, "text", projectNow().units);

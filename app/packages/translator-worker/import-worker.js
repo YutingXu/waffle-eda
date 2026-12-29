@@ -45,6 +45,8 @@
     modules(row.modules[direction]);
     scripts(["packages/translator-worker/translator-provenance.js", adapterScript]);
   };
+  // What an exporter needs for one of its options alone (translator-manufacturing.js).
+  globalThis.WaffleLoadExportModules = modules;
 
   // Transfer the known binary payloads instead of walking the entire design looking for
   // buffers. Raw selected files can be returned as provenance without making another copy.
@@ -109,6 +111,10 @@
     }
     if (data.operation === "translate-export") {
       settings = data.settings; apply();
+      if (data.models) {
+        modules(["part-models"]);
+        WafflePartModels.keep(data.models); WafflePartModels.fill(data.model); WafflePartModels.clear();
+      }
       const isLibExport = (data.translator === "altium" && ["schlib", "pcblib", "libraries"].includes(data.options?.scope)) ||
         (data.translator === "kicad" && ["kicad-sym", "kicad-mod", "symlib", "modlib", "libraries"].includes(data.options?.scope));
       if (data.options?.pageMode === "frames" && ["kicad","altium"].includes(data.translator) && !isLibExport) modules(["frame-conversion"]);

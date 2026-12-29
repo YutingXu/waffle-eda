@@ -978,7 +978,7 @@ globalThis.WaffleEagleImport = (() => {
       // them: an element with neither shows no label, not a default one.
       item.boardLabels ||= [];
       const def = defs.add({id: A.id(), name: a.package, category: "Eagle footprints", prefix: (ref.match(/^[A-Za-z]+/) || ["U"])[0], value: String(a.package || "Package"),
-        footprint: {name: a.package, pads, shapes}, sourceName: name}, JSON.stringify([a.package, pads, shapes]));
+        footprint: {name: a.package, pads, shapes}, sourceName: name, turnedOver: !!rot.mirror}, JSON.stringify([a.package, rot.mirror, pads, shapes]));
       if (ties.length && !def.footprint.netTie) { def.footprint.netTie = true; def.footprint.netTieGroups = ties.map(g => g.slice()); notes.add("Normally closed solder jumpers import as net ties"); }
       item.def = def.id;
       doc.items.push(item);

@@ -107,6 +107,33 @@ module.exports = async function outputDialogs(browser) {
     const original = await exportFabZip();
     console.log("PASS Fabrication outputs: Export fab ZIP and a file's Export write their files; Enter writes nothing");
 
+    // Component files (Gerber X3): off until ticked, then in the list of files and in the ZIP, which the background writer makes.
+    await run("fab");
+    const x3 = d.getByRole("checkbox", {name: "Component files (Gerber X3)"});
+    await x3.waitFor();
+    assert.equal(await x3.isChecked(), false);
+    assert.deepEqual(await page.evaluate(() => [...WaffleZip.unzip(window.__fabZip).keys()].filter(n => /\.gbr/.test(n))), []);
+    await x3.focus();
+    await page.keyboard.press("Space");
+    await d.getByRole("tab", {name: "Files"}).click();
+    for (const title of ["Sensor-interface-Components-Top.gbr", "Sensor-interface.gbrjob"]) await d.getByRole("list", {name: "Files"}).getByText(title, {exact: true}).waitFor();
+    await exportFabZip();
+    const placed = await page.evaluate(() => {
+      const files = WaffleZip.unzip(window.__fabZip), read = n => new TextDecoder().decode(files.get("Sensor-interface" + n));
+      const W = WafflePickAndPlace, fitted = W.fittedPlacements(WaffleFabOutputs.analyse(WaffleNavHost.project(), WaffleNavHost.doc()));
+      return {parts: [...read("-Components-Top.gbr").matchAll(/^%TO\.C,(\w+)\*%\n%TO\.CRot,/gm)].map(m => m[1]).sort(), want: fitted.map(p => p.item.ref).sort(),
+        named: JSON.parse(read(".gbrjob")).FilesAttributes.every(f => files.has(f.Path))};
+    });
+    assert.ok(placed.parts.length);
+    assert.deepEqual([placed.parts, placed.named], [placed.want, true]);
+    await run("fab");
+    await x3.waitFor();
+    assert.ok(await x3.isChecked(), "the choice is kept for the board");
+    await x3.uncheck();
+    await page.keyboard.press("Escape");
+    await closed();
+    console.log("PASS Fabrication outputs: component files are off until ticked, then listed and written with their job file");
+
     // Export 3D model: Enter in the Format select exports nothing; Export… writes the chosen format; Cancel writes nothing.
     await run("step");
     d = top();

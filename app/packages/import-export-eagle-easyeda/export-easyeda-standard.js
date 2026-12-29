@@ -127,10 +127,13 @@ globalThis.WaffleEasyEDAStandardWriter = (() => {
     }
     function footprint(i,def) {
       const chosen=Waffle.placedFootprint(c.defs,i,d);if(!chosen)return null;
+      // Everything here is where it stands on the board. The rotation alone counts from the footprint as drawn, which
+      // on the bottom is turned over left to right.
+      const stands=Waffle.pcbMirror.framed(i,chosen,def,c.defs,i.layer==="Bottom");
       // Standard footprints have no mirror flag: a mirrored part writes its reflected footprint.
       const {item:frame,footprint:fp}=Waffle.pcbMirror.placed(i,chosen);
       const abs=p=>Waffle.world(p,i),local=p=>Waffle.world(p,frame),angle=i.angle || 0, silk=layer(i.layer==="Bottom"?"Bottom silk":"Silk");
-      const sub=[row("LIB",...pt(loc(i)),["package",fp.name || def.name,"pre",(def.prefix || "U")+"?","value",i.value || ""].map(clean).join("`")+"`",-angle,"",id(),0,"",0),
+      const sub=[row("LIB",...pt(loc(i)),["package",fp.name || def.name,"pre",(def.prefix || "U")+"?","value",i.value || ""].map(clean).join("`")+"`",-(stands.item.angle || 0),"",id(),0,"",0),
         boardText("P",abs(i.refAt || [-2,-2]),i.ref,angle,silk,1,i.showRef!==false),boardText("N",abs(i.valueAt || [-2,2]),i.value ?? def.value ?? "",angle,silk,1,i.showValue!==false)];
       for(const p of fp.pads || []) {
         const l=layer(p.drill?"Multi":p.layer || i.layer || "Top");

@@ -2625,7 +2625,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         panel.add_buttons("Cancel", Gtk.ResponseType.CANCEL, accept, Gtk.ResponseType.ACCEPT)
         return panel
 
-    def open_files(picking=False, requested=None, detached=False):
+    def open_files(picking=False, requested=None, detached=False, multiple=False):
         nonlocal selected_source
         if picking:
             extensions = TranslatorFiles.extensions(requested)
@@ -2638,7 +2638,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         # Library sources (.atrlib, .json) are remembered so they can be reloaded later.
         library = picking and ".atrlib" in extensions and extensions <= LIBRARY_TYPES
         panel = dialog(Gtk.FileChooserAction.OPEN, "Open in Waffle", "Open")
-        panel.set_select_multiple(not picking)
+        panel.set_select_multiple(not picking or multiple)
         formats = Gtk.FileFilter()
         formats.set_name("Supported files")
         for ext in sorted(extensions):
@@ -2659,6 +2659,8 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             return project_open.open(paths)
         if not paths:
             return []
+        if multiple:
+            return [{"name": Path(p).name, "data": base64.b64encode(Path(p).read_bytes()).decode("ascii")} for p in paths]
         path = Path(paths[0])
         if path.suffix.lower() in SOURCE_EXTENSIONS:
             source = AltiumCopySource(path)
@@ -3208,7 +3210,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                 perform_folder_action(action, request)
                 return
             elif action == "pick":
-                value = open_files(picking=True, requested=request.get("extensions"))
+                value = open_files(picking=True, requested=request.get("extensions"), multiple=request.get("multiple") is True)
             elif action in ("folderReadImportSource", "installProjectArchive", "folderConvertSibling"):
                 portable_action(request)
                 return

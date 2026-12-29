@@ -26,6 +26,7 @@ globalThis.WaffleChecks = (() => {
   const t = WaffleI18n.define({
     "checks.status.one": "1 problem",
     "checks.status.many": "{count} problems",
+    "checks.status.partly": "Not fully checked",
     "checks.status.open": "{summary}. Open Problems.",
     "checks.status.failed": "{check} unavailable",
     "checks.status.old": "{check}: results out of date",
@@ -574,6 +575,7 @@ globalThis.WaffleChecks = (() => {
   //                  or for an engine that runs per document on each board, in the engines' order
   //   covers(doc, check)   whether its last run settles a check on a document (default: it published there)
   //   status()       "Checking…", or what failed (fault), else null; loading(): on its way
+  //   unchecked()    {text, busy} of what its findings leave out for now or for good, else null
   //   navigable(doc id)    the findings F8 steps through on a document of a kind it reads
   //   go(host, finding)    goes to a finding, camera and all; open(raw): opens it once the camera is there
   //   text(raw, unit)      a finding's line with its values in the user's unit; undefined until its module is loaded
@@ -610,6 +612,7 @@ globalThis.WaffleChecks = (() => {
       moved() { if (told.has(id)) notify(); } // (it may have been cancelled)
     };
   }
+  const unchecked = () => { for (const e of engines.values()) { const u = e.unchecked?.(); if (u) return u; } return null; };
   const formatter = source => engines.get(source)?.text || null, formatters = () => [...engines.keys()].filter(formatter).join();
   let attachedTo = null;
   // The store holds the findings of the project shown: another's go with it, and an edit's frame drops those of
@@ -645,23 +648,26 @@ globalThis.WaffleChecks = (() => {
         const STATES = {error: "bad", warning: "warning", hint: "hint"}, TONES = {ok: "success", checking: "info"};
         const paint = () => {
           const {total, worst} = problemReport(h.project?.());
-          const failed = fault(), busy = status() === CHECKING || [...engines.values()].some(e => e.loading?.()) || !failed && !total && WaffleFollow.pending("insights", h.doc?.());
-          const state = busy ? "checking" : failed ? "unavailable" : STATES[worst] || "ok";
+          const failed = fault(), checking = status() === CHECKING || [...engines.values()].some(e => e.loading?.());
+          const rawNote = !checking && !failed && unchecked(), note = !total && rawNote;
+          const busy = checking || !!rawNote?.busy || !failed && !total && WaffleFollow.pending("insights", h.doc?.());
+          const shown = rawNote && worst !== "error" ? "warning" : worst; // a check that is not complete weighs more than a hint
+          const state = busy ? "checking" : failed ? "unavailable" : STATES[shown] || "ok";
           // A failure stands beside the count, never in its place.
-          const label = (busy ? CHECKING : total === 1 ? t("checks.status.one") : t("checks.status.many", {count:total})) + (failed ? " · " + failed : "");
+          const label = (busy ? CHECKING : note ? t("checks.status.partly") : total === 1 ? t("checks.status.one") : t("checks.status.many", {count:total})) + (failed ? " · " + failed : "");
+          const summary = rawNote && !busy && total ? label + " · " + rawNote.text : label;
           if (line.dataset.state !== state) {
             line.dataset.state = state;
             line.setAttribute("aria-busy", String(busy));
             if (dot) {
-              const tone = TONES[state] || state !== "unavailable" && F.SEVERITY[worst].tone;
+              const tone = TONES[state] || state !== "unavailable" && F.SEVERITY[shown].tone;
               if (tone) dot.dataset.tone = tone; else delete dot.dataset.tone;
               if (busy) dot.dataset.pulse = ""; else delete dot.dataset.pulse;
             }
           }
-          if (textNode.textContent !== label) {
-            textNode.textContent = label;
-            line.setAttribute("aria-label", t("checks.status.open", {summary:label}));
-          }
+          const openText = t("checks.status.open", {summary});
+          if (textNode.textContent !== label) textNode.textContent = label;
+          if (line.getAttribute?.("aria-label") !== openText) { line.setAttribute("aria-label", openText); line.title = openText; }
         };
         on(paint);
         for (const event of ["replace", "document", "panes"]) h.on?.(event, paint);
@@ -682,6 +688,6 @@ globalThis.WaffleChecks = (() => {
   }
 
   return Object.freeze({shadowed, publish, clear, violations, summary, problemReport, meta, sources, on, revision: () => revision, shadowVersion: () => (shadows(), shadow.version),
-    attach, engine, live, changed: notify, status, fault, formatter, formatters, state: id => engines.get(id)?.state?.() || null, t, focus, inspect, navigable, checkDesign, docVersion, headless});
+    attach, engine, live, changed: notify, status, unchecked, fault, formatter, formatters, state: id => engines.get(id)?.state?.() || null, t, focus, inspect, navigable, checkDesign, docVersion, headless});
 })();
 globalThis.WaffleNavCommon?.ready?.(h => globalThis.WaffleChecks.attach(h));

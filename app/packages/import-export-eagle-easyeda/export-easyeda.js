@@ -166,8 +166,8 @@ globalThis.WaffleEasyEDAExport = (() => {
           fidelity?.add("Original document setting","dropped",{file:d.sourceName || d.name,object:source.scope+"."+key},"Source-only setting "+key+" is omitted.");
         }
       }
-      const body=(v,owner)=>{if(v?.length)add("3D body","dropped",d,owner,"This writer exports the editable two-dimensional design.",v.length);};
-      body(d.bodies3d,null);
+      const body=(v,model,owner)=>{if(v?.length||model)add(v?.length?"3D body":"3D model","dropped",d,owner,"This writer exports the editable two-dimensional design.",v?.length||1);};
+      body(d.bodies3d,null,null);
       if(d.stackup || d.layerStack)add("Physical layer stack","approximated",d,null,"Physical layer identifiers are written; material and dielectric construction are omitted.");
       const flexLoss=d.kind==="pcb" && WaffleFlexTransfer.loss(d,"EasyEDA");
       if(flexLoss)add("Rigid-flex data","dropped",d,null,flexLoss);
@@ -184,9 +184,9 @@ globalThis.WaffleEasyEDAExport = (() => {
         }
       };
       for(const i of d.items){
-        body(i.bodies3d,i);
+        body(i.bodies3d,i.model3d,i);
         const fp=i.kind==="part" && Waffle.placedFootprint(defs, i);
-        if(fp && !footprintDefs.has(fp)){footprintDefs.add(fp);body(fp.bodies3d,i);for(const pad of fp.pads || [])padFeatures(pad,i);}
+        if(fp && !footprintDefs.has(fp)){footprintDefs.add(fp);body(fp.bodies3d,defs.get(i.def)?.model3d||fp.model3d,i);for(const pad of fp.pads || [])padFeatures(pad,i);}
         if(i.kind==="pad" || i.kind==="via")padFeatures(i,i);
         if(i.kind==="via" && (i.fromLayer && i.fromLayer!=="Top" || i.toLayer && i.toLayer!=="Bottom"))add("Blind or buried via span","approximated",d,i,"The exported via uses the destination through-hole span.");
         if(i.regionShape?.cutouts?.length)add("Internal region cutout","dropped",d,i,"Only the outer editable region boundary is emitted.",i.regionShape.cutouts.length);

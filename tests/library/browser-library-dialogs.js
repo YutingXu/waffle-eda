@@ -229,6 +229,25 @@ module.exports = async function libraryDialogs(browser) {
     assert.ok(exported && /^Bench parts/.test(exported.name), "the new library is exported under its name: " + exported?.name);
     assert.equal(JSON.parse(exported.text).name, "Bench parts");
     console.log("PASS Save to a library: a new library holds the component and is exported");
+    // A bottom part of an imported board is compared as the library has it, drawn for the top: saved and opened again, nothing changed.
+    await page.evaluate(ctx => {
+      const c = eval(ctx), project = WaffleNavHost.project(), pads = [["1", -2, -1.5], ["2", 3, .5]].map(([number, x, y]) => ({number, x, y, w: 1, h: .6, shape: "rect", layer: "Bottom"}));
+      const def = {id: "imported-below", name: "Imported below", prefix: "U", value: "", category: "KiCad footprints", footprint: {name: "BELOW", pads, shapes: []}};
+      project.library.push(def); project.documents.push({id: "imported-board", kind: "pcb", name: "Imported", outline: [], items: [{id: "ib", kind: "part", def: def.id, ref: "U9", value: "", x: 0, y: 0, angle: 0, layer: "Bottom", pinNets: {}}]});
+      const list = WaffleLibrary.sourceStore.list(), bench = list.find(l => l.name === "Bench parts");
+      WaffleLibrary.saveToLibrary(bench, def, project);
+      if (!WaffleLibrary.sourceStore.save(list)) throw Error("not saved");
+      window.libraryDialogsUndo = () => { project.library.pop(); project.documents.pop(); };
+      WaffleLibraryPanelUI.panelApi().saveToLibraryDialog(c, def);
+    }, ctx);
+    target = dialog("Save Imported below to a library");
+    await target.getByRole("combobox", {name: "Target library"}).selectOption({label: "Bench parts (2)"});
+    await target.getByText("Changes to the library's copy").waitFor();
+    assert.deepEqual(await target.getByRole("list", {name: "Changes"}).getByRole("listitem").allInnerTexts(), []);
+    await button(target, "Cancel").click();
+    await closed(target);
+    await page.evaluate(() => window.libraryDialogsUndo());
+    console.log("PASS Save to a library: an imported bottom footprint equals the entry made from it");
 
     // Library sources › Save… writes the source's file (Export), from the keyboard: the row, then Tab to Save….
     exported = null;

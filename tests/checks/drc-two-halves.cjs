@@ -9,7 +9,7 @@ const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const m of ["model", "nav-common", "spatial", "connectivity", "connectivity-live", "rules", "drc", "drc-findings", "checks", "drc-pours", "drc-online", "drc-fixes", "drc-view", "shell/problems-diagnostics/problem-marks",
   "drc-markers", "drc-certs", "waivers", "drc-waivers", "undo-store", "pcb-appearance", "stackup", "viastack", "board-shape", "pcb-pours", "polygon-pour", "stroke-font", "vectorize", "pcb-text-rich", "pcb-text",
-  "pcb-draw", "kernel/geometry/mask-openings", "kernel/geometry/resolved-geometry-curves", "kernel/geometry/geometry-material", "kernel/geometry/resolved-geometry", "parts", "drc-worker"]) require(appFile(m + ".js"));
+  "pcb-draw", "kernel/geometry/mask-openings", "kernel/geometry/resolved-geometry-curves", "kernel/geometry/geometry-material", "kernel/geometry/resolved-geometry", "parts", "finding-table", "drc-worker"]) require(appFile(m + ".js"));
 const P = WafflePolygonPour, U = WaffleUndoStore, J = WaffleJournal, R = WaffleRules, V = WaffleDRCView, K = WaffleChecks, rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];
 const track = (id, net, ...points) => ({id, kind: "track", net, layer: "Top", width: .2, points}), via = (id, net, x, y) => ({id, kind: "via", net, x, y, diameter: .6, drill: .3, layer: "Multi"});
 // Four pads of the pour's net, each with tracks of another net about it that leave it one spoke. Two of those tracks are

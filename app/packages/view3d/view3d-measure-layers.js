@@ -1436,9 +1436,15 @@ globalThis.WaffleView3DMeasureLayers = (() => {
       if (idx === undefined) { idx = vList.length; vMap.set(key, idx); vList.push(wp); }
       vRemap[i / 3] = idx;
     }
-    // Group triangles into planar faces & detect crease/feature edges.
-    const edgeMap = new Map();
-    const faceMap = new Map();
+    // Group triangles of one plane that share edges into faces, each kept in its first triangle, and detect feature edges.
+    // Two leads can lie in one plane, with nothing between them.
+    const edgeMap = new Map(), tris = [];
+    const faceOf = t => { while (t.in) t = t.in; return t; };
+    const join = (t, u) => {
+      const a = faceOf(t), b = faceOf(u);
+      if (a === b) return;
+      b.in = a; a.w += b.w; for (let k = 0; k < 3; k++) a.s[k] += b.s[k];
+    };
     for (let t = 0; t < I.length; t += 3) {
       const ia = vRemap[I[t]], ib = vRemap[I[t + 1]], ic = vRemap[I[t + 2]];
       if (ia === ib || ib === ic || ic === ia) continue;
@@ -1448,18 +1454,15 @@ globalThis.WaffleView3DMeasureLayers = (() => {
       const n = [cr[0] / area2, cr[1] / area2, cr[2] / area2];
       const planeD = dot3(n, a);
       const fKey = Math.round(n[0] * 50) + "," + Math.round(n[1] * 50) + "," + Math.round(n[2] * 50) + "," + Math.round(planeD * 50);
-      let face = faceMap.get(fKey);
-      if (!face) { face = {sx: 0, sy: 0, sz: 0, w: 0}; faceMap.set(fKey, face); }
-      face.sx += (a[0] + b[0] + c[0]) / 3 * area2;
-      face.sy += (a[1] + b[1] + c[1]) / 3 * area2;
-      face.sz += (a[2] + b[2] + c[2]) / 3 * area2;
-      face.w += area2;
-
+      const tri = {fKey, in: null, w: area2, s: [0, 1, 2].map(k => (a[k] + b[k] + c[k]) / 3 * area2)};
+      tris.push(tri);
       for (const [u, v] of [[ia, ib], [ib, ic], [ic, ia]]) {
         const ek = u < v ? u + ":" + v : v + ":" + u;
         const prev = edgeMap.get(ek);
-        if (!prev) edgeMap.set(ek, {u, v, n, feature: true});
-        else if (dot3(prev.n, n) > creaseDot) prev.feature = false;
+        if (!prev) { edgeMap.set(ek, {u, v, n, feature: true, tris: [tri]}); continue; }
+        if (dot3(prev.n, n) > creaseDot) prev.feature = false;
+        for (const other of prev.tris) if (other.fKey === fKey) join(tri, other);
+        prev.tris.push(tri);
       }
     }
 
@@ -1478,16 +1481,13 @@ globalThis.WaffleView3DMeasureLayers = (() => {
     }
     const edges = rawEdges.map(e => ({a: e.a, b: e.b, kind: "body-edge", priority: SNAP_PRIORITY["body-edge"], label: labelBase + " edge", ref: labelBase, id}));
 
-    let rawFaces = [];
-    for (const f of faceMap.values()) {
-      if (f.w > 1e-8) rawFaces.push(f);
-    }
+    let rawFaces = tris.filter(f => !f.in && f.w > 1e-8);
     if (rawFaces.length > maxFaces) {
       rawFaces.sort((a, b) => b.w - a.w);
       rawFaces = rawFaces.slice(0, maxFaces);
       truncated = true;
     }
-    const faces = rawFaces.map(f => ({point: [f.sx / f.w, f.sy / f.w, f.sz / f.w], kind: "body-face", priority: SNAP_PRIORITY["body-face"], label: labelBase + " face center", ref: labelBase, id}));
+    const faces = rawFaces.map(f => ({point: f.s.map(v => v / f.w), kind: "body-face", priority: SNAP_PRIORITY["body-face"], label: labelBase + " face center", ref: labelBase, id}));
 
     let keptVerts;
     if (vList.length <= maxVertices) {
@@ -1512,27 +1512,11 @@ globalThis.WaffleView3DMeasureLayers = (() => {
     return truncated ? {vertices, edges, faces, truncated: true} : {vertices, edges, faces};
   }
 
-  function extractBoardLoops(doc) {
-    const BS = globalThis.WaffleBoardShape;
-    const loops = [], upRing = points => cleanFlatRing(points.flatMap(p => [p[0], -p[1]]));
-    if (BS) {
-      let shape = null;
-      try { shape = BS.current ? BS.current(doc, {fitArcs: true}) : BS.fresh?.(doc); } catch { shape = null; }
-      if (shape?.contour?.length) {
-        const ring = upRing(BS.flattenContour(shape.contour, 0.05));
-        if (ring.length >= 6) loops.push({ring, kind: "Board"});
-        for (const cut of BS.profileCutouts?.(shape) || []) {
-          const cr = upRing(BS.flattenContour(cut.contour, 0.05));
-          if (cr.length >= 6) loops.push({ring: cr, kind: "Cutout"});
-        }
-        return loops;
-      }
-    }
-    if (Array.isArray(doc?.outline) && doc.outline.length >= 3) {
-      const flat = upRing(doc.outline);
-      if (flat.length >= 6) loops.push({ring: flat, kind: "Board"});
-    }
-    return loops;
+  // The board's outline and cutouts as contours, their arcs kept.
+  function boardContours(doc) {
+    const BS = globalThis.WaffleBoardShape, shape = BS.current(doc, {fitArcs: true});
+    if (!shape) return [];
+    return [{contour: shape.contour, kind: "Board"}, ...Array.from(BS.profileCutouts(shape), cut => ({contour: cut.contour, kind: "Cutout"}))];
   }
 
   function extractSnapTargets(project, doc, opts = {}) {
@@ -1657,29 +1641,39 @@ globalThis.WaffleView3DMeasureLayers = (() => {
     // 2. Board outline & cutout vertices and edges (Top & Bottom Z faces, per-region for rigid-flex)
     if (opts.includeBoard !== false) {
       // bodyAt gives the board's faces at a corner; a cutout's edge across a step in height has no straight edge to snap to.
-      const emitLoop = (ring, loopKind, bodyAt) => {
-        const n = ring.length >> 1;
+      const BS = globalThis.WaffleBoardShape, round = s => s.kind === "arc", F = globalThis.WaffleFlexFold;
+      const sameCircle = (s, o) => round(s) && round(o) && Math.hypot(s.c[0] - o.c[0], s.c[1] - o.c[1], s.r - o.r) < 1e-5;
+      const emitLoop = (contour, loopKind, bodyAt) => {
         for (const [face, faceName] of [[1, "Top"], [0, "Bottom"]]) {
-          for (let i = 0; i < n; i++) {
-            const j = (i + 1) % n, z = bodyAt([ring[2 * i], -ring[2 * i + 1]])[face], zj = bodyAt([ring[2 * j], -ring[2 * j + 1]])[face];
-            const a = mapPt([ring[2 * i], ring[2 * i + 1], z]);
-            const b = mapPt([ring[2 * j], ring[2 * j + 1], z]);
-            points.push({point: a, kind: "board-vertex", priority: SNAP_PRIORITY["board-vertex"], label: loopKind + " corner (" + faceName + ")", layer: faceName});
-            stats.boardVertices++;
-            if (z !== zj) continue;
-            // An edge that runs through a bend follows its curve.
-            const run = foldPlan ? globalThis.WaffleFlexFold.cutSegment(foldPlan, [ring[2 * i], -ring[2 * i + 1]], [ring[2 * j], -ring[2 * j + 1]]).slice(1, -1).map(p => mapPt([p[0], -p[1], z])) : [];
-            [...run, b].forEach((p, k) => edges.push({a: k ? run[k - 1] : a, b: p, kind: "board-edge", priority: SNAP_PRIORITY["board-edge"], label: loopKind + " edge (" + faceName + ")", layer: faceName}));
-            stats.boardEdges++;
-          }
+          const at = (p, z) => mapPt([p[0], -p[1], z]), z = p => bodyAt(p)[face];
+          const point = (p, z, what) => points.push({point: at(p, z), kind: "board-vertex", priority: SNAP_PRIORITY["board-vertex"], label: loopKind + " " + what + " (" + faceName + ")", layer: faceName});
+          contour.forEach((s, i) => {
+            const pts = round(s) ? BS.arcPoints(s, 0.05) : [s.a, s.b];
+            // Two arcs of one circle meet without a corner.
+            if (!sameCircle(s, contour.at(i - 1))) { point(pts[0], z(pts[0]), "corner"); stats.boardVertices++; }
+            if (round(s) && !contour.slice(0, i).some(o => sameCircle(s, o))) point(s.c, z(pts[0]), "arc center");
+            for (let k = 1; k < pts.length; k++) {
+              const h = z(pts[k - 1]);
+              if (h !== z(pts[k])) continue;
+              // An edge that runs through a bend follows its curve; a point on an arc is on the arc, not on its chord.
+              const run = foldPlan ? F.cutSegment(foldPlan, pts[k - 1], pts[k]) : [pts[k - 1], pts[k]];
+              for (let n = 1; n < run.length; n++) {
+                const p = run[n - 1], q = run[n], edge = {a: at(p, h), b: at(q, h), kind: "board-edge", priority: SNAP_PRIORITY["board-edge"], label: loopKind + " edge (" + faceName + ")", layer: faceName};
+                if (round(s)) edge.on = t => {
+                  const d = [0, 1].map(k => p[k] + (q[k] - p[k]) * t - s.c[k]), l = s.r / Math.hypot(...d);
+                  return at([s.c[0] + d[0] * l, s.c[1] + d[1] * l], h);
+                };
+                edges.push(edge);
+              }
+              stats.boardEdges++;
+            }
+          });
         }
       };
-      if (places?.split) for (const {body, regions} of places.list) for (const r of regions) {
-        const ring = cleanFlatRing(r.points.flatMap(p => [p[0], -p[1]]));
-        if (ring.length >= 6) emitLoop(ring, r.name || (r.flex ? "Flex" : "Board"), () => body);
-      }
-      for (const {ring, kind: loopKind} of extractBoardLoops(doc))
-        if (!places?.split || loopKind === "Cutout") emitLoop(ring, loopKind, places ? p => places.at(p).body : () => elevations.substrate);
+      if (places?.split) for (const {body, regions} of places.list) for (const r of regions)
+        emitLoop(BS.fromPolygon(r.points, {fitArcs: true}).contour, r.name || (r.flex ? "Flex" : "Board"), () => body);
+      for (const {contour, kind} of boardContours(doc))
+        if (!places?.split || kind === "Cutout") emitLoop(contour, kind, places ? p => places.at(p).body : () => elevations.substrate);
     }
 
     // 3. Component body / STEP mesh vertices, feature edges, and face centers
@@ -1729,31 +1723,21 @@ globalThis.WaffleView3DMeasureLayers = (() => {
 
     let best = null;
     // Compare candidate against current best:
-    // Reject targets occluded behind an opaque hit surface when maxDepth is finite and !allowOccluded.
+    // Reject targets occluded behind an opaque hit surface when maxDepth is finite and !allowOccluded,
+    // and those that query.hidden(point) says are out of view.
     // Otherwise priority tier wins strictly inside the snap radius, then closer distance.
     const maxDepth = Number.isFinite(query.maxDepth) ? query.maxDepth : Infinity;
     const allowOccluded = !!query.allowOccluded;
-    const consider = (cand) => {
-      const candOccluded = Number.isFinite(maxDepth) && cand.rayT > maxDepth + 0.35;
-      if (candOccluded && !allowOccluded) return;
-      if (!best) { best = cand; return; }
-      const bestOccluded = Number.isFinite(maxDepth) && best.rayT > maxDepth + 0.35;
-      if (candOccluded !== bestOccluded) {
-        if (!candOccluded) best = cand;
-        return;
-      }
-      if (cand.priority !== best.priority) {
-        if (cand.priority < best.priority) best = cand;
-        return;
-      }
+    const occluded = cand => cand.rayT > maxDepth + 0.35;
+    const better = (cand, best) => {
+      if (occluded(cand) !== occluded(best)) return !occluded(cand);
+      if (cand.priority !== best.priority) return cand.priority < best.priority;
       const dCand = useScreen ? cand.screenDist : cand.rayDist;
       const dBest = useScreen ? best.screenDist : best.rayDist;
-      if (Math.abs(dCand - dBest) > (useScreen ? 1.0 : 1e-4)) {
-        if (dCand < dBest) best = cand;
-        return;
-      }
-      if (cand.rayT < best.rayT) best = cand;
+      if (Math.abs(dCand - dBest) > (useScreen ? 1.0 : 1e-4)) return dCand < dBest;
+      return cand.rayT < best.rayT;
     };
+    const consider = cand => { if ((allowOccluded || !occluded(cand)) && (!best || better(cand, best)) && !query.hidden?.(cand.point)) best = cand; };
 
     const testPoint = (tp) => {
       const p = tp.point;
@@ -1786,10 +1770,10 @@ globalThis.WaffleView3DMeasureLayers = (() => {
         let p, rayDist = 0, rayT = 0;
         if (ray) {
           const rs = closestRaySegment(ray.o, ray.d, te.a, te.b);
-          p = rs.point; rayDist = rs.dist; rayT = rs.rayT;
+          p = te.on?.(rs.segT) || rs.point; rayDist = rs.dist; rayT = rs.rayT;
         } else {
           const t = hit.t;
-          p = [te.a[0] + (te.b[0] - te.a[0]) * t, te.a[1] + (te.b[1] - te.a[1]) * t, te.a[2] + (te.b[2] - te.a[2]) * t];
+          p = te.on?.(t) || [te.a[0] + (te.b[0] - te.a[0]) * t, te.a[1] + (te.b[1] - te.a[1]) * t, te.a[2] + (te.b[2] - te.a[2]) * t];
         }
         if (clipped(p)) return;
         const sp = projectScreen(vp, p, viewport[0], viewport[1]);
@@ -1799,8 +1783,9 @@ globalThis.WaffleView3DMeasureLayers = (() => {
         }
       } else if (ray) {
         const rs = closestRaySegment(ray.o, ray.d, te.a, te.b);
-        if (rs.dist <= worldSnapRadius && !clipped(rs.point)) {
-          consider({snapped: true, point: rs.point, kind: te.kind, label: te.label, priority: te.priority, screenDist: null, rayDist: rs.dist, rayT: rs.rayT, target: te});
+        const p = te.on?.(rs.segT) || rs.point;
+        if (rs.dist <= worldSnapRadius && !clipped(p)) {
+          consider({snapped: true, point: p, kind: te.kind, label: te.label, priority: te.priority, screenDist: null, rayDist: rs.dist, rayT: rs.rayT, target: te});
         }
       }
     };

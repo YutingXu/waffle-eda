@@ -158,7 +158,7 @@ globalThis.WaffleGroupLibraryUI = (() => {
       }
       return "Git files saved in the selected checkout.";
     }
-    const zip = G.WaffleZip || await G.WaffleLazy.need("WaffleZip");
+    const zip = G.WaffleZip;
     return await ctx.exportFile("group-library-git.zip", zip.create(files)) ? "Extract the Git files in your checkout, then commit them with Git." : "";
   }
   function chooseCheckout() {

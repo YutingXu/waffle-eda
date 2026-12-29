@@ -760,7 +760,7 @@ namespace Waffle.Windows
             // Library sources (.atrlib, .json) are remembered so they can be reloaded later.
             bool library = picking && types.Contains("atrlib") && types.TrueForAll(Policy.LibraryTypes.Contains);
             var page = pageGeneration;
-            ui.PickOpen(new OpenRequest { Multiple = !picking, Title = "Open in Waffle", Extensions = types }, paths =>
+            ui.PickOpen(new OpenRequest { Multiple = !picking || True(request, "multiple"), Title = "Open in Waffle", Extensions = types }, paths =>
             {
                 if (page != pageGeneration) return;   // the page that asked has gone
                 if (paths == null || paths.Count == 0) { Reply(id, new List<object>()); return; }

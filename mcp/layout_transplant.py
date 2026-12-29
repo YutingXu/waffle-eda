@@ -6,6 +6,8 @@ import re
 
 from automation import ToolError, needs
 import confined_files
+from folder_design import carry_models
+from folder_files import FolderFiles
 from foreign_design import load_any_project, resolve_workspace_path
 
 MODULES = ("layout-transplant", "teardrops")
@@ -153,6 +155,17 @@ def tools(edit, plan_mode, output_schema):
     ]
 
 
+def _with_models(block_bytes, folder):
+    """The block with the saved 3D models of the native project it was taken from (folder: its manifest, or None)."""
+    if folder is None:
+        return block_bytes
+    block, files = json.loads(block_bytes), FolderFiles(folder)
+    try:
+        return json.dumps(block, ensure_ascii=False, separators=(",", ":")).encode("utf-8") if carry_models(files, block) else block_bytes
+    finally:
+        files.close()
+
+
 def _run_extract(automation, params):
     server = automation.server
     source_bytes = None
@@ -183,11 +196,13 @@ def _run_extract(automation, params):
     block_bytes = block_text.encode("utf-8")
     digest = hashlib.sha256(block_bytes).hexdigest()
     block_id = "blk-" + digest[:12]
-    server.block_cache[block_id] = block_bytes
+    native = source_meta["kind"] == "native" if source_meta else server.folder is not None
+    folder = Path(source_meta["path"] if source_meta else server.path) if native else None
+    server.block_cache[block_id] = (block_bytes, folder)
     server.block_cache.move_to_end(block_id)
     while len(server.block_cache) > 32:
         server.block_cache.popitem(last=False)
-    return head, block_id, block_bytes, digest, source_meta
+    return head, block_id, block_bytes, digest, source_meta, folder
 
 
 def extract_layout_block(automation, a):
@@ -202,7 +217,7 @@ def extract_layout_block(automation, a):
         raise ValueError("save_file cannot write files in a --read-only session.")
     if a.get("save_file") and automation.server.path is None:
         raise ValueError("save_file requires an active project (call open_project first, or omit save_file and use the returned block_id).")
-    head, block_id, block_bytes, digest, source_meta = _run_extract(automation, a)
+    head, block_id, block_bytes, digest, source_meta, home = _run_extract(automation, a)
     result = dict(head, block_id=block_id, block_sha256=digest, block_bytes=len(block_bytes))
     if source_meta is not None:
         result["source_project"] = {
@@ -219,8 +234,9 @@ def extract_layout_block(automation, a):
     if a.get("save_file"):
         folder = automation.output_dir(a, "blocks")
         stem = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', "-", head.get("name") or "layout-block").strip() or "layout-block"
-        result["saved_file"] = automation.save_file(folder, stem + ".waffle-block.json", block_bytes)
+        result["saved_file"] = automation.save_file(folder, stem + ".waffle-block.json", _with_models(block_bytes, home))
     if a.get("inline"):
+        # Inline tool replies stay compact without raw STEP text (save_file and transplant_layout_block hydrate models).
         result["block"] = json.loads(block_bytes)
     if not save or a.get("mode", "proposal") == "plan":
         return result
@@ -229,10 +245,10 @@ def extract_layout_block(automation, a):
 
 def transplant_layout_block(automation, a):
     server = automation.server
-    block_bytes = None
+    block_bytes = home = None
     block_id = a.get("block_id")
     if block_id is not None:
-        block_bytes = server.block_cache.get(block_id)
+        block_bytes, home = server.block_cache.get(block_id, (None, None))
         if block_bytes is None:
             raise ValueError("Unknown or expired block_id %r. Call extract_layout_block first." % block_id)
     elif "block_file" in a:
@@ -242,7 +258,7 @@ def transplant_layout_block(automation, a):
         with confined_files.directory(real.parent) as parent:
             block_bytes = parent.read(real.name, MAX_BLOCK_BYTES)
     elif "source" in a:
-        _head, block_id, block_bytes, _digest, _meta = _run_extract(automation, a["source"])
+        _head, block_id, block_bytes, _digest, _meta, home = _run_extract(automation, a["source"])
 
     mode = a.get("mode", "proposal")
     js_args = {
@@ -250,6 +266,8 @@ def transplant_layout_block(automation, a):
         if k not in ("block_id", "block_file", "source")
     }
     js_args["mode"] = mode
+    if home != server.path:
+        block_bytes = _with_models(block_bytes, home)
     result = automation.js("transplant_layout_block", js_args, block_bytes, modules=MODULES)[0]
     if block_id is not None:
         result["block_id"] = block_id

@@ -102,13 +102,6 @@ globalThis.WaffleTranslatorExports = (() => {
       fidelity.add(format + " " + kind,"kept",sourceOf(doc),"Records written from this document.",count);
     }
   }
-  function boardBodies(doc, defs, visit) {
-    for (const body of doc.bodies3d || []) visit(body,doc);
-    for (const i of doc.items) if (i.kind === "part") {
-      const fp = Waffle.placedFootprint(defs, i, doc);
-      for (const body of i.bodies3d || fp?.bodies3d || []) visit(body,i);
-    }
-  }
   // The serializer changes the output count only when it actually emits an object.
   // Capture its diagnostic in the same item scope. Whole-document notes (including
   // imported notes) are deliberately excluded from an individual object's status.
@@ -166,7 +159,7 @@ globalThis.WaffleTranslatorExports = (() => {
         }
       },
       written(doc,name,r) { pageSource(fidelity,doc,r.page); written.set(doc,{name,counts:r.counts,offset:r.offset}); },
-      flush(doc,defs) {
+      flush(doc) {
         const rows = entries.get(doc);
         for (const [item,row] of rows || []) {
           const nativeKind = options?.usedFeatures && row.kind === item.kind && usedKind(doc,item);
@@ -179,23 +172,21 @@ globalThis.WaffleTranslatorExports = (() => {
             fidelity.add("junction","approximated",itemSource(doc,i),"Coincident junctions share a single KiCad junction record.");
           }
         }
-        if (format === "KiCad" && doc.kind === "pcb") boardBodies(doc,defs,(b,owner) => fidelity.add("3D body","dropped",
-          {file:doc.sourceName || doc.name,object:(owner.id || doc.id) + "/" + (b.sourceRecord || b.id || b.modelId)},"This KiCad board writer does not emit 3D bodies."));
         entries.delete(doc);
       },
       documents:written
     };
     return observer;
   }
-  function completedDocument(observer, emitted, doc, fidelity, format, defs) {
+  function completedDocument(observer, emitted, doc, fidelity, format) {
     fidelity.add(kindOf(doc),"kept",sourceOf(doc),"Written to " + emitted.name + ".");
     countWritten(fidelity,doc,emitted.counts,format);
-    observer.flush(doc,defs);
+    observer.flush(doc);
   }
-  function kicadDocument(p, doc, fidelity, defs, observer, plan) {
+  function kicadDocument(p, doc, fidelity, observer, plan) {
     const r = doc.kind === "pcb" ? WaffleKiCad.exportBoard(p,doc,observer) : WaffleKiCadSchematic.exportSheet(p,doc,observer,undefined,undefined,plan);
     pageSource(fidelity,doc,r.page);
-    completedDocument(observer,r,doc,fidelity,"KiCad",defs);
+    completedDocument(observer,r,doc,fidelity,"KiCad");
     const companions = r.files || [], omitted = observer.primaryOnly ? companions : [];
     for (const f of omitted) fidelity.add("Rules file","dropped",{file:sourceOf(doc).file,object:f.name},"This export has the board file only.");
     const files = [output(r),...(observer.primaryOnly ? [] : companions.map(output))];
@@ -266,7 +257,6 @@ globalThis.WaffleTranslatorExports = (() => {
       return {files, details: {name: outName, counts: mergedCounts, outputs, diagnostics}};
     }
     const {p,scope,doc,projection,movedSources} = pagesFor(model,options,fidelity,"kicad");
-    const defs = new Map(p.library.map(d => [d.id,d]));
     const observer = designObserver("KiCad",fidelity,{notebookProjection:projection,usedFeatures:options.usedFeatures,movedSources},globalThis.WaffleTranslatorPrecision?.forExport(p,options.provenance,"kicad"),p,options.provenance);
     const singlePrimary = scope === "project" && options.primaryOnly === true && !!doc;
     if (scope !== "project" || singlePrimary) {
@@ -277,7 +267,7 @@ globalThis.WaffleTranslatorExports = (() => {
       const files = [], outputs = [], diagnostics = new Set(), plan = docs.some(d => d.kind === "schematic") ? WaffleKiCadSchematic.exportPlan(p) : null;
       let details;
       for (const d of docs) {
-        const r = kicadDocument(p,d,fidelity,defs,observer,plan);
+        const r = kicadDocument(p,d,fidelity,observer,plan);
         files.push(...r.files); outputs.push(...r.outputs);
         for (const m of r.details.diagnostics) diagnostics.add(m);
         if (scope === "document" || singlePrimary) details = r.details;
@@ -290,7 +280,7 @@ globalThis.WaffleTranslatorExports = (() => {
     const byName = new Map();
     for (const [d,part] of observer.documents) {
       byName.set(part.name,d);
-      completedDocument(observer,part,d,fidelity,"KiCad",defs);
+      completedDocument(observer,part,d,fidelity,"KiCad");
     }
     for (const f of r.files) {
       const d = byName.get(f.name);
@@ -328,7 +318,6 @@ globalThis.WaffleTranslatorExports = (() => {
       return {files, details: {name: results.length === 1 ? primary.name : safe(libOpts.name) + "-altium-libraries.zip", counts: results.length === 1 ? primary.counts : mergedCounts, outputs, diagnostics}};
     }
     const {p,scope,doc,projection,movedSources} = pagesFor(model,options,fidelity,"altium");
-    const defs = new Map(p.library.map(d => [d.id,d]));
     const project = scope === "document" ? {...p,documents:[doc]} : p, observer = designObserver("Altium",fidelity,{notebookProjection:projection,usedFeatures:options.usedFeatures,movedSources},globalThis.WaffleTranslatorPrecision?.forExport(p,options.provenance,"altium"),p,options.provenance);
     observer.project = p;
     // The project writer resolves, deduplicates and names body model sidecars.
@@ -348,7 +337,7 @@ globalThis.WaffleTranslatorExports = (() => {
       const d = docs.get(f.document);
       if (d) {
         written.add(d);
-        completedDocument(observer,f,d,fidelity,"Altium",defs);
+        completedDocument(observer,f,d,fidelity,"Altium");
       } else if (/\.step$/i.test(f.name)) fidelity.add("STEP sidecar","kept",{file:f.name},"The PcbDoc uses this emitted model file.");
       outputs.push({name:f.name,...(d ? {documentId:d.id,kind:d.kind} : {}),counts:f.counts || {}});
     }

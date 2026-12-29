@@ -7,19 +7,17 @@
 // (WaffleBoardEdit). The model functions here are DOM-free: sharedFields / applyField, similarProps / findSimilar,
 // objectSnap, hudLines. install(ctx) wires them into the editor (editor.js passes accessors; see the patch).
 //
-// Pick-and-place rotation of bottom-side parts follows Altium's convention, which the
-// importer also produces: the board is viewed from the top, X is the top-view X, and the
-// reported rotation θ is counter-clockwise viewed from the top (the model angle negated,
-// as Y points down). IPC-7351B instead views bottom parts from the bottom; for a part
-// mirrored about its Y axis, as Waffle flips, that is (360° − θ) mod 360. X is the
-// top-view X in both. Assemblers must be told which one a file uses.
+// Pick-and-place rotation of bottom-side parts follows Altium's convention: the board is viewed from the top, X is the
+// top-view X, and the reported rotation θ is counter-clockwise viewed from the top (Waffle.pcbMirror.rotation).
+// IPC-7351B instead views bottom parts from the bottom, which is (180° − θ) mod 360. X is the top-view X in both.
+// Assemblers must be told which one a file uses.
 // @ts-ignore Node loads the board edits and layer stack with this module.
 if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 if (!globalThis.WaffleStackup && typeof require === "function") require("../pcb-stackup/stackup.js");
 if (!globalThis.WaffleBoardEdit && typeof require === "function") require("../../kernel/model/board-edit.js");
 globalThis.WafflePCBEdit = (() => {
   const A = () => globalThis.Waffle;
-  const {innerCount, refreshMirrors, mirrorsStale, keptFor, transformPlan, applyTransform, place: placeOnBoard, refusal, KEPT, hintOf, lockPlan, applyLock, unionOf, mates, unionPlan, applyUnion, settle, recorded} = globalThis.WaffleBoardEdit;
+  const {innerCount, chooseFootprint, lostBodies, refreshMirrors, mirrorsStale, keptFor, transformPlan, applyTransform, place: placeOnBoard, refusal, KEPT, hintOf, lockPlan, applyLock, unionOf, mates, unionPlan, applyUnion, settle, recorded} = globalThis.WaffleBoardEdit;
   const isLocked = Waffle.locks.is;
   const norm = a => { const v = ((Math.round((a || 0) * 1e6) / 1e6) % 360 + 360) % 360; return v === 0 ? 0 : v; };
   const isBottom = part => part?.layer === "Bottom";
@@ -402,10 +400,14 @@ globalThis.WafflePCBEdit = (() => {
       case "plated": case "showRef": case "showValue": case "showName": case "border": case "enabled": if (value) delete i[key]; else i[key] = false; return;
       case "note": case "closed": setOrDelete(i, key, !!value); return;
       case "fill": if (i.kind === "graphic") { setOrDelete(i, key, !!value); return; } break;
-      case "componentKind": setOrDelete(i, key, value !== "standard" && value); return;
+      case "componentKind": setOrDelete(i, key, (value !== "standard" || i.sourceRecord && i[key]) && value); return;
       case "symbol": setOrDelete(i, key, value !== "cross" && value); return;
       case "io": setOrDelete(i, key, !(i.kind === "offsheet" && value === "unspecified") && value); return;
-      case "signal": case "netClass": case "diffPair": case "url": case "file": case "harnessType": case "footprintName": setOrDelete(i, key, String(value ?? "").trim()); return;
+      case "signal": case "netClass": case "diffPair": case "url": case "file": case "harnessType": setOrDelete(i, key, String(value ?? "").trim()); return;
+      case "footprintName":
+        if (!part) return NOT_HERE;
+        if (chooseFootprint(i, defs.get(i.def), String(value ?? "").trim(), !sheet)) c.bodies.push(i.ref);
+        return;
       case "number": setOrDelete(i, key, value); return;
       case "name": if (i.kind === "polygon") { setOrDelete(i, key, value); return; } break;
     }
@@ -460,13 +462,14 @@ globalThis.WafflePCBEdit = (() => {
     let changed = 0;
     const done = i => { changed++; o.touched?.add(i); };
     const valueOf = i => o.values?.has(i.id) ? o.values.get(i.id) : value;
-    const c = {doc, defs, layers: boardLayers(doc, defs), notes, touched: o.touched, moves: [], inserted: null};
+    const c = {doc, defs, layers: boardLayers(doc, defs), notes, touched: o.touched, moves: [], bodies: [], inserted: null};
     const refused = key === "ref" ? setRefs(c, items, valueOf) : null;
     for (const i of items) {
       const reason = refused ? refused.get(i) : setOne(c, i, key, valueOf(i));
       if (reason) skipped.push({id: i.id, reason}); else done(i);
     }
     if (c.moves.length) for (const [id, reason] of place(c, project, o)) { skipped.push({id, reason}); changed--; }
+    if (c.bodies.length) notes.add(lostBodies(c.bodies));
     return {changed, skipped, notes: [...notes], ...(c.inserted && {inserted: c.inserted}), ...(c.refused && {refused: true})};
   }
   /** Gives objects their poses (Map id → pose, as applyField takes them) for a program: every one of them, or it

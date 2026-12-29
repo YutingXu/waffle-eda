@@ -119,21 +119,29 @@ globalThis.WaffleSwap = (() => {
     }
     parts.sort(natural);
     const anchor=opts.anchor==="origin"?"origin":"centroid";
+    // An angle and text offsets go with the drawing of a footprint, and an imported bottom one is drawn half a turn round.
+    const over=p=>kind==="pcb"&&A().pcbMirror.turned(defs.get(p.def),defs,p);
+    const rotOf=(p,def)=>kind==="pcb"?A().pcbMirror.rotation(p,defs,def):p.angle||0;
     const cloneLabels=rows=>Array.isArray(rows)?rows.map(a=>({...a,at:Array.isArray(a.at)?a.at.slice():a.at})):null;
-    const places=parts.map(p=>{const def=defs.get(p.def);return {x:p.x,y:p.y,angle:p.angle||0,side:sideOf(p),refAt:p.refAt,valueAt:p.valueAt,
+    const places=parts.map(p=>{const def=defs.get(p.def);return {x:p.x,y:p.y,angle:p.angle||0,rot:rotOf(p,def),side:sideOf(p),over:over(p),refAt:p.refAt,valueAt:p.valueAt,
       designator:p.designator,boardLabels:p.boardLabels,hiddenBoardLabels:p.hiddenBoardLabels,
       centre:A().world(localCentre(def,kind,p),p)};});
     const ops=[],moves=[];
     parts.forEach((p,i)=>{
-      const def=defs.get(p.def),q=places[(i+1)%parts.length],set={angle:q.angle},flips=kind==="pcb"&&opts.side!==false&&q.side!==sideOf(p);
+      const def=defs.get(p.def),q=places[(i+1)%parts.length],flips=kind==="pcb"&&opts.side!==false&&q.side!==sideOf(p);
+      const overAfter=kind==="pcb"&&over(p)!==flips,half=overAfter!==q.over;
+      const baseAngle=kind==="pcb"?A().pcbMirror.angleAt(def,defs,q.rot,p):q.angle;
+      const set={angle:kind==="pcb"&&flips?(baseAngle+180)%360:baseAngle},offset=at=>at?half?[0-at[0],0-at[1]]:at.slice():null;
       if(anchor==="origin"){set.x=q.x;set.y=q.y;}
-      else{const c=localCentre(def,kind,p),r=A().rotate(flips?[-c[0],c[1]]:c,q.angle);set.x=round(q.centre[0]-r[0]);set.y=round(q.centre[1]-r[1]);}
+      else{const c=localCentre(def,kind,p),r=A().rotate(flips?[-c[0],c[1]]:c,set.angle);set.x=round(q.centre[0]-r[0]);set.y=round(q.centre[1]-r[1]);}
       if(opts.text){
-        set.refAt=q.refAt?q.refAt.slice():null;set.valueAt=q.valueAt?q.valueAt.slice():null;
+        set.refAt=offset(q.refAt);set.valueAt=offset(q.valueAt);
         if(kind==="pcb"){
-          if(p.designator!=null||q.designator!=null)set.designator=q.designator?{...q.designator}:null;
-          if(p.boardLabels!=null||q.boardLabels!=null)set.boardLabels=cloneLabels(q.boardLabels);
-          if(p.hiddenBoardLabels!=null||q.hiddenBoardLabels!=null)set.hiddenBoardLabels=cloneLabels(q.hiddenBoardLabels);
+          const spinDesignator=d=>d&&half&&Number.isFinite(d.x)?{...d,x:0-d.x,y:0-d.y,angle:((d.angle||0)+180)%360}:d?{...d}:null;
+          const copyLabels=rows=>rows?(half&&A().pcbMirror?.labelsTurned?A().pcbMirror.labelsTurned(rows):cloneLabels(rows)):null;
+          if(p.designator!=null||q.designator!=null)set.designator=spinDesignator(q.designator);
+          if(p.boardLabels!=null||q.boardLabels!=null)set.boardLabels=copyLabels(q.boardLabels);
+          if(p.hiddenBoardLabels!=null||q.hiddenBoardLabels!=null)set.hiddenBoardLabels=copyLabels(q.hiddenBoardLabels);
           // When keeping each part on its own side across a Top/Bottom swap, reflect copied PCB
           // designator/boardLabels to match the destination side (leaving refAt/valueAt untouched).
           if(!flips&&q.side!==sideOf(p)&&A().pcbMirror?.partText){
@@ -355,17 +363,19 @@ globalThis.WaffleSwap = (() => {
     const find=(docId,id)=>{
       const d=docs.get(docId);const hit=d?.items.find(i=>i.id===id);if(hit)return found(d,hit);
       for(const x of project.documents){const i=x.items.find(i=>i.id===id);if(i)return found(x,i);}return null;};
-    const flips=new Map();
+    const flips=new Map();let lies;
     for(const op of plan.ops)if(op.side){if(!flips.has(op.doc))flips.set(op.doc,[]);flips.get(op.doc).push({id:op.id,to:{side:op.side,...op.set}});}
     for(const [id,moves] of flips){const flipped=B().place(docs.get(id),project,moves);touched?.push(flipped);}
     for(const op of plan.ops){
       const item=find(op.doc,op.id);if(!item)continue;
       let set=op.set;
-      if(set.def&&docs.get(op.doc)?.kind==="pcb"){
-        const library=[],def=B().definitionOn(docs.get(op.doc),project,project.library.find(d=>d.id===set.def),sideOf(item),library);
-        set={...set,def:def.id};if(library.length)touched?.push({library});
+      const board=docs.get(op.doc),pcb=board?.kind==="pcb",left=pcb&&("def" in set||"footprintName" in set)&&{def:project.library.find(d=>d.id===item.def),footprintName:item.footprintName};
+      if(set.def&&pcb){
+        const library=[],def=B().redefine(board,project,item,project.library.find(d=>d.id===set.def),library,lies??=A().pcbMirror.lying(project));
+        set={...set,def:def.id};touched?.push({...(library.length&&{library}),...(board.pcbDrawing?.annotations?.[item.sourceRecord]&&{doc:board,fields:["pcbDrawing"]})});
       }
       for(const [k,v] of Object.entries(set)){if(v===null)delete item[k];else item[k]=typeof v==="object"?JSON.parse(JSON.stringify(v)):v;}
+      if(left&&B().leaveBody(item,left,project.library.find(d=>d.id===item.def)))(plan.bodies||=[]).push(item.ref);
     }
     A().locks.automatic("attached",plan.wires||[]);
     for(const w of plan.wires||[]){const item=find(w.doc,w.id);if(item)item.points=w.points.map(p=>p.slice());}
@@ -386,7 +396,7 @@ globalThis.WaffleSwap = (() => {
     const free=A().locks.group(chosen,{moves:new Set()}),parts=/^swap-components/.test(action)?chosen:free.items;
     const commit=plan=>{if(!plan.ok){ctx.info(plan.message);return false;}const touched=[],done=new Set(plan.ops.map(o=>o.id)),left=parts.filter(p=>!done.has(p.id)).map(p=>p.ref);
       if(ctx.edit(()=>apply(ctx.project,plan,touched),undefined,()=>touched)===false)return false;
-      ctx.info(plan.message+(left.length?" Not changed, another library part: "+left.join(", ")+".":"")+free.kept);return true;};
+      ctx.info(plan.message+(left.length?" Not changed, another library part: "+left.join(", ")+".":"")+(plan.bodies?" "+B().lostBodies(plan.bodies):"")+free.kept);return true;};
     if(action==="swap-components"||action==="swap-components-origin")
       return commit(planSwap(doc,defs,sel,{...prefs,anchor:action==="swap-components-origin"?"origin":prefs.anchor}));
     const part=parts[0],same=parts.map(p=>p.id);

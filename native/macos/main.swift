@@ -3838,7 +3838,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
             guard !fileTypes.isEmpty else { reply(id, error: "The import formats could not be loaded."); return }
             let panel = NSOpenPanel()
             panel.allowedContentTypes = fileTypes
-            panel.allowsMultipleSelection = !picking
+            panel.allowsMultipleSelection = !picking || request["multiple"] as? Bool == true
             panel.canChooseDirectories = !picking && !detached
             // Library sources (.atrlib, .json) are remembered so they can be reloaded later.
             let library = picking && chosen.contains("atrlib") && chosen.isSubset(of: HostFiles.libraryTypes)

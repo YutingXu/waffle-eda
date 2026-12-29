@@ -96,6 +96,15 @@ reader without them keeps them as ordinary values, shows stored poses alike and 
 parts half a turn off, as it always did.
 [Physical project](../tests/fixtures/format-2/flipped-models) · [Models on flipped parts](../app/kernel/model/model.js)
 
+The immutable `turned-over-footprints` project carries the optional field `turnedOver: true` on a definition whose bottom
+footprint was turned over left to right and which mirrors no other definition, as EAGLE and EasyEDA Standard boards import.
+An EAGLE import also writes `false`, for a package that was not turned over: without the field, the side of its parts tells.
+A flip here turns a footprint over the same way and is known by `mirrorOf`. Altium, KiCad and EasyEDA Pro turn it over top
+to bottom, which is half a turn round from that, so the field decides the rotation that files for them, pick and place
+files and fabrication data state. The geometry is stored as drawn either way. Releases 0.8.0 to 0.8.9 open, draw and re-save
+the project with the field intact, and state those rotations half a turn off, as they always did.
+[Physical project](../tests/fixtures/format-2/turned-over-footprints) · [Sides and rotations](../app/kernel/model/model.js)
+
 The immutable `folded-bends` project carries the optional field `bendAngle` on a bend of `stackup.bends`. A bend's
 `angle` is a fold from -180° to 180°, up when positive, and is stored as every clockwise angle is, in [0, 360): 270° for a
 fold of 90°, 90° for one of -90°. That says the direction of every fold but a half turn, so a half turn down is stored with

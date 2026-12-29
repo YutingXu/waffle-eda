@@ -4,7 +4,7 @@
 const assert = require("node:assert/strict");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "parts", "spatial", "pcb-pours", "pcb-appearance", "zip", "vectorize", "pcb-text-rich", "pcb-text", "stackup", "rules", "fab-outputs",
-  "sch-objects", "library-panel", "library-panel-ui", "footprint-wizard", "footprint-editor", "symbol-editor", "kicad-export", "hierarchy", "kicad-schematic"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "sch-objects", "board-edit", "library-panel", "library-panel-ui", "footprint-wizard", "footprint-editor", "symbol-editor", "kicad-export", "hierarchy", "kicad-schematic"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const A = Waffle, L = WaffleLibrary, W = WaffleFootprintWizard, F = WaffleFabOutputs;
 const date = new Date(2026, 10, 18);
 const dual = () => {
@@ -64,6 +64,12 @@ const dual = () => {
   const p = A.project("w", []), infos = [];
   const ctx = {currentProject: () => p, edit: fn => { const s = JSON.stringify(p); try { fn(); } catch (e) { Object.assign(p, JSON.parse(s)); throw e; } }, info: m => infos.push(m)};
   assert.equal(WaffleLibraryPanelUI.commitDef(ctx, bad), null); assert.match(infos[0], /overlap|touch/); assert.equal(p.library.length, 0);
+  // A save that takes a part's own body away says so.
+  const good = W.generate({family: "nolead", preset: "QFN-16 3×3"}), other = JSON.parse(JSON.stringify(good));
+  p.library.push(good); p.documents.find(d => d.kind === "pcb").items.push({id: "u", kind: "part", def: good.id, ref: "U1", x: 0, y: 0, height: 7});
+  other.footprint.pads[0].w -= .01; WaffleLibraryPanelUI.commitDef(ctx, other); assert.doesNotMatch(infos.at(-1), /Removed/);
+  const next = JSON.parse(JSON.stringify(other)); next.footprint.name = "Other"; next.footprint.height = 2;
+  WaffleLibraryPanelUI.commitDef(ctx, next); assert.match(infos.at(-1), /1 placed part.*Removed the 3D body or height that U1 had of its own\./);
   console.log("PASS #3 commit of an invalid wizard result is refused with a message, nothing thrown");
 }
 // #4 Special strings in fab outputs (needs library-review-fixes.py --only fab).
@@ -227,7 +233,7 @@ console.log("PASS identical reordered lands stay current and the second physical
   const base = A.clone(WaffleParts.catalogue.find(d => d.id === "std-r")), p = A.project("Mirrored variants", [base]);
   const board = p.documents.find(d => d.kind === "pcb"), mirror = WaffleBoardEdit.counterpart(p, base);
   const top = {...A.instantiate(p, base, [5, 0]), ref: "R1", pinNets: {"2": "OLD"}};
-  const bottom = {...A.instantiate(p, mirror, [0, 0]), ref: "R2", pinNets: {"2": "OLD"}};
+  const bottom = {...A.instantiate(p, mirror, [0, 0]), ref: "R2", layer: "Bottom", pinNets: {"2": "OLD"}};
   board.items.push(top, bottom);
   p.variants = [{id: "alt", name: "Spare", parts: {R3: {alternate: {def: base.id}}}}];
   const next = A.clone(base); next.footprint.pads = next.footprint.pads.filter(q => q.number !== "2");

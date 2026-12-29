@@ -41,15 +41,6 @@ globalThis.WaffleIPC356 = (() => {
   const padKey = (ref, pin, at, inst) => instTag(inst) + "\0" + (ref || "") + "\0" + (pin || "") + "\0" + posKey(at);
   const refPinKey = (ref, pin) => ref && pin ? ref + "\0" + pin : null;
   const refPinLayerKey = (ref, pin, layer) => ref && pin ? ref + "\0" + pin + "\0" + layer : null;
-  // Panel layer features retain unsuffixed f.ref (for Gerber X2) plus f.instance;
-  // panel drills already suffix h.ref with _<instance>.
-  const flashRef = f => f?.ref ? (f.instance != null ? f.ref + "_" + f.instance : f.ref) : "";
-  const hitRef = h => h?.ref || "";
-  const scopeNet = (net, inst) => {
-    if (!net) return "";
-    const s = String(net);
-    return inst != null ? "B" + inst + "_" + s : s;
-  };
 
   // IPC-D-356A is printable ASCII: a name that loses characters to "?" says so.
   const noteAscii = (value, label, written, truncated) => {
@@ -75,7 +66,7 @@ globalThis.WaffleIPC356 = (() => {
   }
 
   // Pick-and-place scope notes and polygon-pour notes are not relevant to bare-board test netlists.
-  const NON_IPC356_NOTE = /^(?:(?:Do-not-populate components|Components not in the BOM) are left out of the pick and place file:|Copper pours |Poured copper |Stored artwork was cleared around overlapping via-stack lands\.|\d+ imported copper regions? without an editable pour )/;
+  const NON_IPC356_NOTE = /^(?:V-score lines are on |(?:Do-not-populate components|Components not in the BOM) are left out of the pick and place file:|Copper pours |Poured copper |Stored artwork was cleared around overlapping via-stack lands\.|\d+ imported copper regions? without an editable pour )/;
 
   // ---------------------------------------------------------------- export
   // build(project, requested, options) -> {name, content, stats, warnings, aliases, format, units, model}
@@ -170,7 +161,7 @@ globalThis.WaffleIPC356 = (() => {
           if (!viaMap.has(ipk)) viaMap.set(ipk, f);
           if (!anyFlashByPos.has(ipk)) anyFlashByPos.set(ipk, f);
         } else if (f.use === "pad") {
-          const fRef = flashRef(f);
+          const fRef = f.ref || "";
           if (sk != null && !padFlashBySourceLayer.has(sk + "\0" + layerKey)) {
             padFlashBySourceLayer.set(sk + "\0" + layerKey, f);
           }
@@ -250,7 +241,7 @@ globalThis.WaffleIPC356 = (() => {
         const bySrc = padFlashBySourceLayer.get(sk + "\0" + layerKey);
         if (bySrc) return bySrc;
       }
-      const hRef = hitRef(hit);
+      const hRef = hit.ref || "";
       const rplk = refPinLayerKey(hRef, hit.pin, layerKey);
       if (rplk) {
         const byRP = padFlashByRefPinLayer.get(rplk);
@@ -302,7 +293,7 @@ globalThis.WaffleIPC356 = (() => {
         continue;
       }
       const isVia = Boolean(hit.via || hit.thermalVia);
-      const hRef = hitRef(hit);
+      const hRef = hit.ref || "";
       const sk = sourceKey(hit);
       const pk = padKey(hRef, hit.pin, hit.at, hit.instance);
       const slotDims = slotDimsOf(hit);
@@ -394,7 +385,7 @@ globalThis.WaffleIPC356 = (() => {
 
       rawRecords.push({
         code,
-        net: scopeNet(hit.net, hit.instance),
+        net: hit.net || "",
         ref, pin,
         midpoint: isVia,
         drillMm: hit.d,
@@ -424,7 +415,7 @@ globalThis.WaffleIPC356 = (() => {
       const maskIdx = isTop ? topMask : botMask;
       for (const f of model.layers.get(layerKey) || []) {
         if (f.t !== "flash" || f.use !== "pad" || f.thermalVia) continue;
-        const fRef = flashRef(f);
+        const fRef = f.ref || "";
         const sk = sourceKey(f);
         const k = padKey(fRef, f.pin, f.at, f.instance);
         if (sk != null && platedDrilledSources.has(sk)) continue;
@@ -453,7 +444,7 @@ globalThis.WaffleIPC356 = (() => {
 
         rawRecords.push({
           code: "327",
-          net: scopeNet(f.net, f.instance),
+          net: f.net || "",
           ref, pin,
           midpoint: false,
           drillMm: null,

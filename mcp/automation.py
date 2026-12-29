@@ -177,8 +177,8 @@ ERC_CLASSES = ["Fatal", "Error", "Warning", "Info"]
 # Loaded into each script's own context so WaffleAPI can reach checks and outputs.
 SCRIPT_MODULES = ("model", "parts", "rules", "blocks", "stackup", "connectivity", "spatial", "pcb-appearance", "erc", "annotate",
                   "polygon-pour", "drc", "length", "api", "scripting", "teardrops", "channels", "dynamic-symbol")  # the last three follow an edit
-FAB_KINDS = ["gerber", "drill", "drillmap", "drillreport", "pnp", "assembly", "ipc356", "readme"]
-FAB_OPTIONS = {"document_id": "documentId", "file_stem": "fileStem", "profile_width": "profileWidth", "mask_expansion": "maskExpansion",
+FAB_KINDS = ["gerber", "drill", "drillmap", "drillreport", "pnp", "assembly", "components", "ipc356", "readme"]
+FAB_OPTIONS = {"document_id": "documentId", "file_stem": "fileStem", "gerber_x3": "x3", "profile_width": "profileWidth", "mask_expansion": "maskExpansion",
                "paste_expansion": "pasteExpansion", "tent_vias": "tentVias", "drill_units": "drillUnits", "drill_format": "drillFormat",
                "drill_origin": "drillOrigin", "pnp_units": "pnpUnits", "pnp_style": "pnpStyle",
                "pnp_centroid": "pnpCentroid", "pnp_pad_filter": "pnpPadFilter", "pnp_assembler": "pnpAssembler",
@@ -449,14 +449,20 @@ def validate(schema, value, where="arguments", *, butter=False):
                 validate(extra if isinstance(extra, dict) else {}, item, where + "." + key, butter=butter)
 
 
+# The translators that write the shape or the height of a part (part-models.js writers).
+MODEL_WRITERS = ("step", "glb", "altium", "altium-source-copy", "idx", "idf", "kicad")
+
+
 def export_needs_models(name, args):
-    if name == "export_altium" or name == "export_step":
+    if name in ("export_altium", "export_step", "export_kicad", "export_idx", "mcad_status", "import_mcad_changes"):
         return True
+    if name == "release":  # its job can write the shape of a part
+        return args.get("mode") == "write"
     if name != "export_design":
         return False
     translator = args.get("translator")
     if translator not in ("step", "glb"):
-        return translator == "altium"
+        return translator in MODEL_WRITERS
     options = args.get("options", {})
     # A step with references receives full schema validation after they are resolved.
     if not isinstance(options, dict) or set(options) == {"$ref"}:
@@ -847,6 +853,8 @@ class Automation:
                                                         "or array of rule objects ({\"ref\": \"U803\", \"centroid\": \"origin\"}). A rule's centroid (pad-bbox, pad-mean, pad-area, origin) replaces pnp_centroid for the parts it matches; a centroid-only rule leaves rotation alone."},
               "pnp_provenance": BOOL,
               "assembly_top": BOOL, "assembly_bottom": BOOL, "ipc356": BOOL, "readme": BOOL,
+              "gerber_x3": {"type": "boolean", "description": "Also write Gerber X3 component files, one per side with components, and a Gerber job file: "
+                            "centroid, rotation, outline, pins, value, manufacturer and part number of every fitted component. Off by default. The same as components in include."},
               "drill_drawing": BOOL, "drill_report": BOOL,
               "file_stem": {"type": "string", "minLength": 1, "maxLength": 128, "description": "Start of every file name (default: the project name slugified)."},
               "variant": VARIANT, "report_page": REPORT_PAGE}, (), "output")
@@ -910,7 +918,7 @@ class Automation:
         tool("panelize", "Create or update a panel document (an embedded array that references a board, so board edits flow into it): rows x columns, spacing, "
              "rotation, rails, mouse-bite tab routing or V-score, fiducials, tooling holes and rail text. Returns the layout and an approximate panel check "
              "(tab and mouse-bite spacing, V-score copper clearance, minimum panel size for the fab profile). generate also writes the panel Gerber, drill "
-             "(mouse bites as NPTH, V-score on GM2) and pick and place (designators R1_1, R1_2, ...) as one ZIP. plan (default) changes nothing.",
+             "(mouse bites as NPTH, V-score on its own mechanical layer) and pick and place (designators R1_1, R1_2, ...) as one ZIP. plan (default) changes nothing.",
              dict(document_id=DOC, panel_id={"type": "string", "maxLength": 256, "description": "Update this panel (ID or name) instead of creating one."},
                   name={"type": "string", "maxLength": 120}, rows={"type": "integer", "minimum": 1, "maximum": 30}, cols={"type": "integer", "minimum": 1, "maximum": 30},
                   spacing={"type": "number", "minimum": 0, "maximum": 50, "description": "Gap between boards in mm (0 for V-score)."},
@@ -921,7 +929,7 @@ class Automation:
                   hole={"type": "number", "minimum": 0, "maximum": 3, "description": "Mouse-bite hole diameter in mm (0: solid tabs)."},
                   pitch={"type": "number", "minimum": 0.1, "maximum": 10}, hole_offset={"type": "number", "minimum": -2, "maximum": 2},
                   fiducials=BOOL, tooling=BOOL, text=BOOL, revision={"type": "string", "maxLength": 40},
-                  cells={"type": "object", "maxProperties": 900, "description": "Per-cell overrides keyed \"row,col\" (0-based): {board, rotation, skip}."},
+                  cells={"type": "object", "maxProperties": 900, "description": "Per-cell overrides keyed \"row,col\" (0-based): {board, rotation, mirror, skip}. mirror: true flips that board over (bottom side up) in every output."},
                   cuts={"type": "object", "maxProperties": 64, "additionalProperties": {"enum": ["vscore", "mousebite"]},
                         "description": "Separation of single gaps keyed \"x:n\" (between columns n and n+1, 0-based), \"y:n\" (rows) or \"rail:top|bottom|left|right\"; "
                                        "other gaps use separation. V-score gaps beside routed ones are 0 wide."},
@@ -1140,18 +1148,18 @@ class Automation:
                   "source_path": {"type": "string", "minLength": 1, "maxLength": 1024, "description": "Original file for a source-copy translator, inside the project folder."},
                   "options": {"type": "object", "maxProperties": 32, "description": "Options accepted by the selected translator, such as scope (project, document, schlib, pcblib, kicad-sym, kicad-mod, libraries), date, or variant."},
                   "source_sha256": SHA, "report_page": REPORT_PAGE}, ["translator"], "output")
-        tool("export_kicad", "Export PCB layouts to .kicad_pcb (with .kicad_pro net classes and .kicad_dru design rules) and schematic sheets to .kicad_sch (all documents, or one).",
+        tool("export_kicad", "Export PCB layouts to .kicad_pcb (with .kicad_pro net classes and .kicad_dru design rules) and schematic sheets to .kicad_sch (all documents, or one). 3D models go into a .3dshapes folder beside the board.",
              {"document_id": {"type": "string", "maxLength": 256}, "output_dir": OUTPUT, "report_page": REPORT_PAGE}, (), "output")
         tool("export_altium", "Preview: export the project as an Altium Designer project in ASCII form (.PrjPcb with ASCII .SchDoc and .PcbDoc files). "
              "Written from public format knowledge and checked by re-importing into Waffle; not verified in Altium Designer.",
              {"output_dir": OUTPUT, "report_page": REPORT_PAGE}, (), "output")
         tool("export_step", "Export a PCB layout as a 3D model: STEP AP214 (board solid with true-arc holes and cutouts, one product per designator) "
-             "for MCAD, or binary glTF (.glb). Components use embedded STEP models (footprint.model3d) or extruded bodies from the body or courtyard outline.",
+             "for MCAD, or binary glTF (.glb). Components use embedded STEP models (footprint.model3d), models that KiCad parts name (from the folders in ATRIUM_LIBRARY_FOLDERS), or extruded bodies from the body or courtyard outline.",
              {"document_id": {"type": "string", "maxLength": 256, "description": "PCB document ID. Defaults to the first PCB layout."},
               "format": {"enum": ["step", "glb"]}, "components": BOOL, "generated_bodies": BOOL, "copper": BOOL, "silkscreen": BOOL,
               "vias": {"type": "boolean", "description": "Drill vias through the board body (default true; false keeps files small)."},
               "min_hole": {"type": "number", "minimum": 0, "maximum": 50, "description": "Omit holes smaller than this diameter in mm."},
-              "board_color": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$"},
+              "board_color": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$", "description": "Default: the solder mask colour of the board's layer stack, else green."},
               "fold": {"type": "number", "minimum": 0, "maximum": 1, "description": "Rigid-flex boards: 0 flat (default), 1 fully folded, or a point in the fold sequence."},
               "variant": VARIANT, "output_dir": OUTPUT, "date": DATE, "report_page": REPORT_PAGE}, (), "output")
         tool("render", "Render a board or schematic sheet, or a region of it, to SVG (vector) or PNG (raster) with the editor's own renderer, to visually inspect the layout. "
@@ -1699,6 +1707,10 @@ class Automation:
                                         modules=probe, timeout=timeout, memory=memory)
             modules = tuple(modules) + tuple(result["modules"])
         head, raw = runner.headless(op, args, body, modules, timeout=timeout, memory=memory)
+        while "modelsWanted" in head:  # a check that measures the bodies of parts (headless.js measureBodies)
+            for ref, text in __import__("kicad_models").shapes(self, head["modelsWanted"]):
+                runner.headless("model_shape", ref, text, modules, timeout=timeout, memory=memory)
+            head, raw = runner.headless(op, args, body, modules, timeout=timeout, memory=memory)
         if isinstance(head, dict) and (notes := head.pop("followNotes", None)):
             # What followed the edit (WaffleCommit). It names objects of the design, so it is design text as they are.
             told = head["result"] if isinstance(head.get("result"), dict) else head.setdefault("untrusted_design_text", {})
@@ -2561,7 +2573,8 @@ class Automation:
         if translator == "odb" and "odb" not in self.butter_enabled:
             raise ToolError("ODB++ output is disabled for this workspace.", "butter_disabled")
         options = {**options, "odbEnabled": "odb" in self.butter_enabled}
-        notebook_modules = ()
+        # Component files load gerber-components only when X3 or components output is requested.
+        notebook_modules = ("gerber-components",) if options.get("x3") or "components" in options.get("include", ()) else ()
         translator_ids = None
         manufacturing = translator in ("gerber", "fabrication", "odb")
         is_lib_export = ((translator == "altium" and options.get("scope") in ("schlib", "pcblib", "libraries")) or
@@ -2588,9 +2601,11 @@ class Automation:
             options["documentId"] = document
         body = snapshot.encode("utf-8")
         del snapshot
-        if self.pipeline is not None and self.server.folder and not self.loaded_models and export_needs_models(
-                "export_design", {"translator": translator, "options": options}):
-            body = self.server.folder.export_models(self.loaded[0], body if state["working"] else None)
+        if any(row in MODEL_WRITERS for row in translator_ids or ()) if translator is None \
+                else export_needs_models("export_design", {"translator": translator, "options": options}):
+            if self.server.folder and not self.loaded_models:
+                body = self.server.folder.export_models(self.loaded[0], body if state["working"] else None)
+            body = __import__("kicad_models").fill(self, body, translator == "kicad")
         if self.server.folder and (manufacturing or design_export or translator == "altium-source-copy"):
             proof, grouped = self.server.folder.run("export_provenance", documentId=document, manufacturing=manufacturing, originals=need_originals)
             if proof["source_sha256"] != self.loaded[0]:
@@ -2922,7 +2937,7 @@ class Automation:
             folder = self.output_dir(a, "kicad")
             files = []
             for f, meta in zip(head["files"], head["details"]["outputs"]):
-                saved = dict(self.save_file(folder, f["name"], payload(f)), document_id=meta["documentId"])
+                saved = dict(self.save_tree(folder, f["name"], payload(f)), document_id=meta["documentId"])
                 if "companion" in meta:
                     saved["companion"] = True
                 else:

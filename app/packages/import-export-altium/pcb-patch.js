@@ -724,14 +724,10 @@ globalThis.WafflePCBPatch = (() => {
     }
     return output;
   }
-  const mirrorTextRows=rows=>rows.map(a=>{
-    const v=((Math.round((-(a.angle||0))*1e6)/1e6)%360+360)%360;
-    return {...a,at:[-a.at[0],a.at[1]],angle:v===0?0:v,layer:Waffle.pcbMirror.layer(a.layer),mirrored:!a.mirrored};
-  });
   // Components6 ROTATION in Delphi's float text, " 1.80000000000000E+0002".
   const delphiFloat = R.delphiFloat;
   const sameAngle=(a,b)=>Math.abs(((a-b)%360+540)%360-180)<1e-9;
-  function placements(streams,edits){
+  function placements(streams,edits,context={}){
     const path="components6/data",source=streams.get(path);
     if(!source)fail(path,"The supported Components6 placement stream is missing.");
     const components=propBlocks(source,path),byOwner=new Set(),moves=new Map(),changes=[],records=[],replacements=new Map();
@@ -763,7 +759,7 @@ globalThis.WafflePCBPatch = (() => {
         if((/BOTTOM/i.test(layerText||"")?"Bottom":"Top")!==beforeSide)fail(label,"Component layer differs from the source.");
         if(flip)output=setProp(output,"LAYER",afterSide==="Bottom"?"BOTTOM":"TOP",label);
         for(const f of ["boardLabels","hiddenBoardLabels"]){
-          if(fields.includes(f)&&(!flip||!Array.isArray(before[f])||!same(after[f],mirrorTextRows(before[f]))))
+          if(fields.includes(f)&&(!flip||!Array.isArray(before[f])||!same(after[f],Waffle.pcbMirror.labelRows(before[f]))))
             fail(label,"Changing "+f+" directly requires editing in Altium.");
         }
         const oldX=ticks(prop(r.raw,"X",label),label),oldY=ticks(prop(r.raw,"Y",label),label);
@@ -784,7 +780,9 @@ globalThis.WafflePCBPatch = (() => {
           const base=flip?-old:old;
           turnDeg=((-(after.angle||0)-base)%360+360)%360;
           if(Math.abs(turnDeg-360)<1e-12||Math.abs(turnDeg)<1e-12)turnDeg=0;
-          let nextRot=((base+turnDeg)%360+360)%360;
+          // Altium counts from a bottom footprint turned over top to bottom; a flip here holds one turned over left to right.
+          const over=Waffle.pcbMirror.turned(context.afterDefs?.get(after.def),context.afterDefs,after)?180:0;
+          let nextRot=((base+turnDeg+over)%360+360)%360;
           if(Math.abs(nextRot-360)<1e-12||Math.abs(nextRot)<1e-12)nextRot=0;
           output=setProp(output,"ROTATION",delphiFloat(nextRot),label);
         }
@@ -1947,10 +1945,14 @@ globalThis.WafflePCBPatch = (() => {
     modelRows.forEach(({raw},i)=>{const mid=prop(raw,"ID","models/data");if(mid)existingModels.set(mid.trim().toUpperCase(),i);});
     const newModelMeta=[];
     const bodyModelCatalog=new Map((context.afterDoc?.bodyModels||[]).map(a=>[a.id,a]));
-    const ensureStepModel=(b,fp,label)=>{
-      if(b.modelId&&existingModels.has(b.modelId.trim().toUpperCase()))return {id:b.modelId,embed:true};
-      const rawAsset=bodyModelCatalog.get(b.modelId)||fp?.bodyModels?.find(a=>a.id===b.modelId);
-      const actual=rawAsset?.assetId?(bodyModelCatalog.get(rawAsset.assetId)||rawAsset):rawAsset;
+    const embeddedFpAssets=new Map();
+    const ensureStepModel=(b,fp,label,fromFp=false)=>{
+      const fpRaw=fp?.bodyModels?.find(a=>a.id===b.modelId);
+      const useFp=!!b.footprintModel||(fromFp&&!!fpRaw);
+      if(!useFp&&b.modelId&&existingModels.has(b.modelId.trim().toUpperCase()))return {id:b.modelId,embed:true};
+      const rawAsset=useFp?fpRaw:(bodyModelCatalog.get(b.modelId)||fpRaw);
+      if(useFp&&rawAsset&&embeddedFpAssets.has(rawAsset))return embeddedFpAssets.get(rawAsset);
+      const actual=rawAsset?.assetId?((useFp?fp?.bodyModels?.find(a=>a.id===rawAsset.assetId):(bodyModelCatalog.get(rawAsset.assetId)||fp?.bodyModels?.find(a=>a.id===rawAsset.assetId)))||rawAsset):rawAsset;
       let zlibBytes=null,checksum=rawAsset?.checksum;
       if(actual?.zlib){zlibBytes=decodeBase64Bytes(actual.zlib);}
       else if(typeof actual?.stepText==="string"){
@@ -1958,15 +1960,28 @@ globalThis.WafflePCBPatch = (() => {
         zlibBytes=globalThis.WaffleAltiumLibraryExport?.zlibCompress?.(rawBytes)||null;
         if(checksum==null&&globalThis.WaffleZip?.crc32)checksum=globalThis.WaffleZip.crc32(rawBytes);
       }
-      if(!zlibBytes?.length)return {id:b.modelId||R.guid(label),embed:false,file:rawAsset?.file||""};
       const idx=modelRows.length+newModelMeta.length;
-      const mid=b.modelId||R.guid("Waffle/Model/"+idx+"/"+label);
+      const uniqueModelId=(preferred,seed)=>{
+        let id=preferred||R.guid(seed);
+        for(let n=0;existingModels.has(id.trim().toUpperCase());n++)id=R.guid(seed+"/"+n);
+        return id;
+      };
+      if(!zlibBytes?.length){
+        const id=useFp?uniqueModelId(b.modelId,"Waffle/FpModel/"+idx+"/"+(rawAsset?.file||label)):(b.modelId||R.guid(label));
+        if(useFp&&id!==b.modelId)existingModels.set(id.trim().toUpperCase(),-1);
+        const info={id,embed:false,file:rawAsset?.file||""};
+        if(useFp&&rawAsset)embeddedFpAssets.set(rawAsset,info);
+        return info;
+      }
+      const mid=useFp?uniqueModelId(b.modelId,"Waffle/FpModel/"+idx+"/"+(rawAsset?.file||label)):(b.modelId||R.guid("Waffle/Model/"+idx+"/"+label));
       const fileName=(rawAsset?.file||"model.step").split(/[\\/]/).pop()||"model.step";
       const recStr=R.record([["EMBED","TRUE"],["MODELSOURCE","Undefined"],["ID",mid],["ROTX","0.000"],["ROTY","0.000"],["ROTZ","0.000"],["DZ",0],["CHECKSUM",(checksum??0)|0],["NAME",fileName]]).slice(1);
       newModelMeta.push(R.textBlock(recStr));
       replacements.set("models/"+idx,zlibBytes);
       existingModels.set(mid.trim().toUpperCase(),idx);
-      return {id:mid,embed:true,file:fileName,checksum:(checksum??0)|0};
+      const info={id:mid,embed:true,file:fileName,checksum:(checksum??0)|0};
+      if(useFp&&rawAsset)embeddedFpAssets.set(rawAsset,info);
+      return info;
     };
     const hasShapeRegs=streams.has("shapebasedregions6/data");
     const hasShapeBodies=streams.has("shapebasedcomponentbodies6/data");
@@ -2004,7 +2019,7 @@ globalThis.WafflePCBPatch = (() => {
       const commentOn=item.showValue??(boardLabels?boardLabels.some(a=>a.field==="value"):false);
       const compUid=nextUid("comp/"+item.id);
       const ownName=R.cleanField(fp.name||def.name||item.ref||"Footprint").trim(),pattern=R.plainName(ownName);
-      const rotAlt=R.mod(-(item.angle||0),360);
+      const rotAlt=R.mod((Waffle.pcbMirror.turned(def,context.afterDefs,item)?180:0)-(item.angle||0),360);
       const compFields=[
         ...(allExplicit?[["ID",owner]]:[]),
         ["SELECTION","FALSE"],["LAYER",side==="Bottom"?"BOTTOM":"TOP"],
@@ -2016,6 +2031,7 @@ globalThis.WafflePCBPatch = (() => {
         ["GROUPNUM",0],["COUNT",0],
         ["ROTATION",delphiFloat(Math.abs(rotAlt-360)<1e-12||Math.abs(rotAlt)<1e-12?0:rotAlt)],
         ...(Number.isFinite(item.height)?[["HEIGHT",milText(units(item.height,label))]]:[]),
+        ...R.componentKindFields(item.componentKind),
         ["UNIONINDEX",0],["SOURCEDESIGNATOR",item.ref||""],["SOURCECOMMENT",item.value||""],
         ["UNIQUEID",compUid]
       ];
@@ -2208,7 +2224,7 @@ globalThis.WafflePCBPatch = (() => {
           const atW=worldB(b.at||[0,0]);
           const rot2d=R.mod((mirrorX?180-(b.angle||0):(b.angle||0))-partAngle,360);
           const modelType=b.type==="step"?1:b.type==="extruded"?0:(Number(b.modelType)||0);
-          const stepInfo=b.type==="step"?ensureStepModel(b,fp,label):null;
+          const stepInfo=b.type==="step"?ensureStepModel(b,fp,label,!item.bodies3d?.length):null;
           const bFields=[
             ["V7_LAYER",ln],["NAME"," "],["KIND",0],["SUBPOLYINDEX",-1],["UNIONINDEX",0],
             ["ARCRESOLUTION","0.5mil"],["ISSHAPEBASED","TRUE"],
@@ -2306,7 +2322,7 @@ globalThis.WafflePCBPatch = (() => {
     /** @type {[(streams: Map<string, Uint8Array>, edits: any) => any, any][]} */
     const steps=[
       [polygonLocks,polygonEdits],
-      [placements,partEdits],
+      [(combined,list)=>placements(combined,list,context),partEdits],
       [combined=>footprintPads(combined,context,partEdits),null],
       [combined=>pourFill(combined,context),null],
       [combined=>routing(combined,context,streams),null],

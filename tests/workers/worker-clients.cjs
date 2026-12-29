@@ -162,7 +162,7 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal((await J.loadAsset(packed(text))).error, undefined);
     const {error} = await J.loadAsset(damaged); assert.equal(error, "The compressed data is truncated.");
     const p = A.clone(boards.p), b = p.documents.find(d => d.kind === "pcb"); Object.assign(p.library.find(d => d.id === "tray1").footprint.model3d, damaged);
-    assert.deepEqual((await J.build(p, b, {deterministic: true})).notes, ["A component model could not be read (" + error + "); the component was omitted."]);
+    assert.deepEqual((await J.build(p, b, {deterministic: true})).notes, ["U1: the 3D model could not be read (" + error.slice(0, -1) + "). The part is left out."]);
     globalThis.DecompressionStream = DecompressionStream; await quiet("no DecompressionStream");
   }
   { // copper: the page loads what draws it before the model is made, and a cancel meanwhile asks no worker

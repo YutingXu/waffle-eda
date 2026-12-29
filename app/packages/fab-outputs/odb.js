@@ -918,7 +918,7 @@ globalThis.WaffleODB = (() => {
     const boards=panel ? [...panel.odbBoards.values()] : [options.model||
       F.analyse(project,requested,{variant:options.variant,strictLayers:options.strictLayers,provenance:options.provenance,
         omitUnconnectedMidLayerPads:options.omitUnconnectedMidLayerPads})];
-    const board=boards[0], models=panel?[...boards,panel]:boards, schema=productLayers(models,prepared?.writers);
+    const models=panel?[...boards,panel]:boards, board=models[0], schema=productLayers(models,prepared?.writers);
     const assembly=G.WaffleODBData.variants(project,options.variant);
     const title=panel?.doc.name||board.doc.name, root="waffle_"+nameOf(options.fileStem||title,"board");
     const files=new Map(), symbols=new Map(), stats={steps:{}};

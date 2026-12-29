@@ -340,16 +340,19 @@ globalThis.WaffleGeometry = (() => {
         length += Math.max(Math.abs(x[i] - x[j]), Math.abs(y[i] - y[j]));
       }
       if (n < 4 || !(length > 0 && length < Infinity)) return 0;
-      const root = Math.sqrt(n), grid = boxGrid(Math.max(x1 - x0, y1 - y0, length / root) / root);
+      // (A grid takes longer to make than a short ring takes to go through.)
+      const root = Math.sqrt(n), grid = n > 128 ? boxGrid(Math.max(x1 - x0, y1 - y0, length / root) / root) : null;
       const past = (a, b, c) => Math.abs(orient(a, b, c)) / Math.hypot(b[0] - a[0], b[1] - a[1]);
       let depth = 0;
       for (let i = 0, j = n - 1; i < n; j = i++) {
-        const box = [Math.min(x[i], x[j]), Math.min(y[i], y[j]), Math.max(x[i], x[j]), Math.max(y[i], y[j])];
-        grid.query(...box, k => {
+        const left = Math.min(x[i], x[j]), low = Math.min(y[i], y[j]), right = Math.max(x[i], x[j]), high = Math.max(y[i], y[j]);
+        const meet = k => {
           const a = ring[j], b = ring[i], c = ring[(k || n) - 1], d = ring[k];
           if (strictCrossing(a, b, c, d)) depth = Math.max(depth, Math.min(past(a, b, c), past(a, b, d), past(c, d, a), past(c, d, b)));
-        });
-        grid.insert(i, ...box);
+        };
+        if (grid) { grid.query(left, low, right, high, meet); grid.insert(i, left, low, right, high); }
+        else for (let k = 0, m = n - 1; k < i; m = k++)
+          if (Math.min(x[k], x[m]) <= right && Math.max(x[k], x[m]) >= left && Math.min(y[k], y[m]) <= high && Math.max(y[k], y[m]) >= low) meet(k);
       }
       return depth;
     }
@@ -481,7 +484,25 @@ globalThis.WaffleGeometry = (() => {
       }
       return box;
     }
-    return {point, direction, bounds};
+    // A pose: scaled (a number each way, or none), turned about X, then Y, then Z (degrees), then moved. matrix is all of it
+    // and rigid all but the scale; origin, axis and refDir are its place, Z and X. scale: only when it is not 1.
+    function pose(offset = [0, 0, 0], rotation = [0, 0, 0], scale = null) {
+      const [a, b, c] = rotation.map(v => (+v || 0) * (Math.PI / 180)), ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b), cc = Math.cos(c), sc = Math.sin(c);
+      // R = Rz(c) Ry(b) Rx(a)
+      const R = [[cc * cb, cc * sb * sa - sc * ca, cc * sb * ca + sc * sa], [sc * cb, sc * sb * sa + cc * ca, sc * sb * ca - cc * sa], [-sb, cb * sa, cb * ca]];
+      const origin = offset.map(v => +v || 0), axis = [R[0][2], R[1][2], R[2][2]], ref = [R[0][0], R[1][0], R[2][0]];
+      const y = [axis[1] * ref[2] - axis[2] * ref[1], axis[2] * ref[0] - axis[0] * ref[2], axis[0] * ref[1] - axis[1] * ref[0]];
+      const rigid = [ref[0], ref[1], ref[2], 0, y[0], y[1], y[2], 0, axis[0], axis[1], axis[2], 0, origin[0], origin[1], origin[2], 1];
+      const by = [0, 1, 2].map(k => { const s = +(Array.isArray(scale) ? scale[k] : scale); return s > 0 && Number.isFinite(s) ? s : 1; });
+      if (by.every(s => Math.abs(s - 1) <= 1e-9)) return {origin, axis, refDir: ref, matrix: rigid, rigid};
+      return {origin, axis, refDir: ref, matrix: rigid.map((v, i) => i < 12 ? v * by[i >> 2] : v), rigid, scale: by};
+    }
+    // The angles of pose() that give a rigid matrix.
+    function angles(M) {
+      const deg = v => Math.round(v * 180 / Math.PI * 1e9) / 1e9 + 0, level = Math.abs(M[2]) > 1 - 1e-12;
+      return level ? [deg(Math.atan2(-M[9], M[5])), M[2] < 0 ? 90 : -90, 0] : [deg(Math.atan2(M[6], M[10])), deg(Math.asin(-M[2])), deg(Math.atan2(M[1], M[0]))];
+    }
+    return {point, direction, bounds, pose, angles};
   }
   const base = create();
   function simplifyPolyline(pts, eps = 1e-9) {
