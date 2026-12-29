@@ -803,7 +803,6 @@ globalThis.WaffleAssembly = (() => {
       const ends = [from, to].map(end => known(draft, end)), wires = pins.map(({from, to, via}) => ({from, to, ...(via != null && {via})}));
       // What the variants chose is of the lead, so it stays with one.
       const kept = harness && old ? old.type === "mate" ? {...(old.installed === false && {installed: false}), ...(old.choices && {choices: old.choices})} : Cable.fitted(old) : {};
-      if (!harness && (old?.installed === false || old?.choices)) draft.note("Boards that touch are joined in every variant, so what the variants had for " + old.name + " was dropped.");
       draft.put("assembly", newWires(draft, id)({type: "mate", name: name ?? old?.name ?? ends.join(" to "), from, to, pins: wires, ...(partIsBoard !== undefined && {partIsBoard}), ...(harness && {harness}), ...kept}), id);
       if (old?.type === "run") draft.sweep(Cable.cablesOf(old));
       return id === undefined ? "connect boards" : "change connection";
@@ -900,6 +899,14 @@ globalThis.WaffleAssembly = (() => {
     }
     return found;
   }
+  // What an edit takes from the variants without being asked to, or the wiring that was accepted, because the changed row cannot have it any more.
+  const LOSES = {installed: "installation choice", cable: "cable", harness: "lead", want: "accepted wiring", source: "revision", on: "connection", pose: "position"};
+  function dropped(product, was, now, {op, values, clear = []}) {
+    if (op === "choose" && !values && !clear.length) return null;
+    const asked = [...Object.keys(values ?? {}), ...clear], gone = (who, old, left, keys) => keys.filter(k => old[k] !== undefined && left?.[k] === undefined && !asked.includes(k)).map(k => [k, "the " + (LOSES[k] ?? k) + " of " + who]);
+    const lost = [...gone("the base design", was, now, ["installed", "want"]), ...Object.entries(was.choices ?? {}).flatMap(([v, c]) => { const chosen = A.variants.find(product, {id: v}); return chosen ? gone(chosen.name, c, now.choices?.[v], Object.keys(c)) : []; })];
+    return lost.length ? "Dropped from " + was.name + ", because it does not fit any more: " + someOf(lost.map(([, text]) => text)) + "." + (now.type === "run" && lost.some(([k]) => k === "want") ? " Look at the wires and accept them again." : "") : null;
+  }
   // One edit: {op, …} with the arguments above. Everything is checked first, then the rows change in place. children is
   // read by copy_pairing, and where a board is added, to see whether its source still reads. Returns {keys: the changed row keys, label,
   // notes?: what the user should know of it}.
@@ -924,11 +931,12 @@ globalThis.WaffleAssembly = (() => {
       },
       drop(key) { delete next[key]; changed.add(key); }
     }, args);
-    const old = new Set(before.problems.map(p => p.key + p.reason)), wrong = read(next).problems.find(p => !old.has(p.key + p.reason));
+    const after = read(next), old = new Set(before.problems.map(p => p.key + p.reason)), wrong = after.problems.find(p => !old.has(p.key + p.reason));
     if (wrong) fail(wrong.text);
-    const rings = standing(before), ring = [...standing(read(next))].find(([key]) => !rings.has(key));
+    const rings = standing(before), ring = [...standing(after)].find(([key]) => !rings.has(key));
     if (ring) fail(ring[1] + " cannot stand on a board that stands on it.");
     const keys = [...changed].filter(k => k in product !== k in next || !same(product[k], next[k])).sort(order);
+    for (const key of keys) { const text = key in product && key in next && dropped(product, product[key], next[key], {op, ...args}); if (text) notes.push(text); }
     for (const key of keys) if (next[key] === undefined) delete product[key]; else product[key] = next[key];
     return {keys, label, ...(notes.length && {notes})};
   }

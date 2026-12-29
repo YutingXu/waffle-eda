@@ -683,13 +683,12 @@ globalThis.WaffleAssemblyCable = (() => {
       if (next.length >= 2 && new Set(next.map(p => p.on[0])).size === 1) fail("A cable cannot connect a board to itself. Splitting one board file into separate pieces is not supported.");
       const renamed = moved ? model.want?.map(w => Object.fromEntries(Object.entries(w).flatMap(([end, v]) => { const to = at({id: end}); return to ? [[to, v]] : []; }))).filter(w => Object.keys(w).length) : model?.want;
       const want = renamed?.length ? carried(draft, {want: renamed, plugs: was}, next) : undefined;
-      if (model?.want && !want?.length) draft.note("The accepted wiring of " + model.name + " does not fit these connectors, so it was dropped. Look at the wires and accept them again.");
+      if (!old && model?.want && !want?.length) draft.note("The accepted wiring of " + model.name + " does not fit these connectors, so it was dropped. Look at the wires and accept them again.");
       // Cables and wirings that variants chose: a cable goes on when it has the ends, a wiring only at the same connectors.
       const still = canon(next.map(p => [p.id, p.on])) === canon((old?.plugs ?? []).map(p => [p.id, p.on])) && key === old?.cable, choices = Object.entries(old?.choices ?? {}).flatMap(([v, {cable: own, want: accepted, ...c}]) => {
         const fits = own && next.every(p => cables.get(own)?.ends.some(e => e.id === p.id)), kept = {...c, ...(fits && {cable: own}), ...(still && accepted && {want: accepted})};
         return Object.keys(kept).length ? [[v, kept]] : [];
-      }), changed = old?.choices && canon(Object.fromEntries(choices)) !== canon(old.choices);
-      if (changed) draft.note("Some variants had another cable or accepted wiring for " + old.name + " that does not fit these connectors, so that was dropped.");
+      });
       const title = name ?? replaced?.name ?? next.map(p => onBoard(draft, p.on).name).join(" to ");
       draft.put("assembly", {type: "run", name: title.slice(0, 160), cable: key, plugs: next, ...(want?.length && {want}), ...(old?.info && {info: old.info}), ...(replaced && !old ? fitted(replaced) : {...(old?.installed === false && {installed: false}), ...(choices.length && {choices: Object.fromEntries(choices)})})}, which);
       if (old && plain(cable)) draft.sweep(cablesOf(old));

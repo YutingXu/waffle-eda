@@ -361,12 +361,40 @@ const accept = q => q.edit({op: "accept_wiring", run: q.run, wiring: q.report().
   const joined_ = {id: e.run, from: e.on("A"), to: e.on("B")}, lead = copy(e.p);
   S.edit(lead, {op: "connect", ...joined_, harness: {name: "Lead", parts: []}}, e.children);
   assert.deepEqual([lead["assembly." + e.run].type, lead["assembly." + e.run].name, lead["assembly." + e.run].choices, lead["assembly." + e.made], lead[clip_].on], ["mate", "W1", {[bare]: {installed: false}}, undefined, e.run]);
-  assert.match(S.edit(copy(lead), {op: "connect", ...joined_}, e.children).notes[0], /joined in every variant/);
+  assert.match(S.edit(copy(lead), {op: "connect", ...joined_}, e.children).notes[0], /^Dropped from W1, .*: the installation choice of Bare\.$/);
   S.edit(lead, {op: "connect_cable", id: e.run, cable: {kind: "ribbon"}, plugs: [{on: e.on("A")}, {on: e.on("B")}]}, e.children);
   assert.deepEqual([lead["assembly." + e.run].type, lead["assembly." + e.run].name, lead["assembly." + e.run].choices, S.read(lead).cables.size], ["run", "W1", {[bare]: {installed: false}}, 1]);
   const {plugs: at_} = lead["assembly." + e.run];
   S.edit(lead, {op: "connect_cable", id: e.run, cable: {kind: "table", ends: at_.map(p => ({id: p.id})), wires: [Object.fromEntries(at_.map(p => [p.id, "1"]))]}, plugs: at_}, e.children);
   assert.deepEqual([...S.read(lead).cables.values()].map(r => r.kind), ["table"]);
+  // Whatever an edit takes from a variant without being asked to is told, with the variant and the field. What is asked for is not.
+  const v = abc(), pair_ = ["A", "B"].map(n => ({on: v.on(n)}));
+  assert.equal(v.edit({op: "remove", id: v.id("C")}).notes, undefined);
+  accept(v);
+  const us = V.create(v.p, {name: "US"}).id, seen = variant => S.report(v.p, v.children, {variant});
+  const {id: _i, type: _t, format: _f, ...long} = {...v.row(v.made), name: "RC long"};
+  v.edit({op: "choose", id: v.run, variant: us, values: {cable: long}});
+  assert.deepEqual([S.read(v.p).cables.get(v.row(v.run).choices[us].cable).name, v.row(v.run).cable], ["RC long", v.made], "a variant gets a new cable of its own");
+  v.edit({op: "accept_wiring", run: v.run, wiring: seen(us).cables[0].wiring, variant: us});
+  v.edit({op: "choose", id: v.run, variant: us, values: {installed: false}});
+  const lost = (from, edit) => { const p = copy(from), {notes = []} = S.edit(p, {id: v.run, ...edit}, v.children); return [notes.join(" "), p]; };
+  const wires = {op: "connect", from: v.on("A"), to: v.on("B"), harness: {name: "Lead", parts: [{id: uuid(), quantity: 1, comment: "Wire"}]}};
+  const [said, wired] = lost(v.p, wires);
+  assert.match(said, /^Dropped from W1, .*: the accepted wiring of the base design, the cable of US, the accepted wiring of US\.$/);
+  assert.deepEqual(wired["assembly." + v.run].choices, {[us]: {installed: false}});
+  S.edit(wired, {op: "choose", id: v.run, variant: us, values: {harness: {name: "US lead", parts: []}}}, v.children);
+  for (const [from, edit, why] of [
+    [v.p, {...wires, harness: undefined}, /the installation choice of US, the cable of US, the accepted wiring of US|the cable of US, the accepted wiring of US, the installation choice of US/],
+    [v.p, {op: "connect_cable", cable: {kind: "ffc", ways: 10, pitch: 2.54}, plugs: pair_}, /the cable of US/],
+    [v.p, {op: "connect_cable", plugs: [{on: v.on("B")}, {on: v.on("A")}]}, /the accepted wiring of US/],
+    [wired, {op: "connect_cable", cable: {kind: "ribbon"}, plugs: pair_}, /the lead of US/],
+    [v.p, {op: "choose", variant: us, values: {cable: v.made}}, /: the accepted wiring of US\. Look/],
+    [v.p, {op: "choose", variant: us, clear: ["cable"]}, /: the accepted wiring of US\. Look/],
+    [v.p, {op: "choose", variant: us}, /^$/], [v.p, {op: "set_cable", id: v.made, values: {name: "RC 2"}}, /^$/]
+  ]) assert.match(lost(from, edit)[0], why, edit.op);
+  // A cable that joins no two boards any more goes with the board, as a direct connection does, and that is told.
+  const b = v.edit({op: "remove", id: v.id("B")});
+  assert.deepEqual([b.notes, S.read(v.p).runs.size, S.read(v.p).cables.size, seen(us).wires], [["Removed with B: W1."], 0, 0, []]);
   // One of two places of a cable gets a cable of its own, and the other keeps what it had.
   const own = copy(c.p), {id: _id, type: _type, format: _format, ...fields} = {...c.row(c.made)};
   assert.throws(() => S.edit(copy(e.p), {op: "connect_cable", id: e.run, cable: fields, plugs: e.row(e.run).plugs}, e.children), /set_cable/);
@@ -386,7 +414,7 @@ const accept = q => q.edit({op: "accept_wiring", run: q.run, wiring: q.report().
     t.run = t.cable("W1", {kind: "ribbon"}, [["A", RIBBON], ["B", RIBBON]]);
     accept(t);
     const {notes, keys} = t.edit({op: "connect_cable", ...(like ? {like: t.run, name: "W2"} : {id: t.run}), plugs: [{on: t.on(like ? "C" : "A")}, {on: t.on("D")}]}), run = keys.at(-1).slice(9);
-    assert.match(notes[0], /The accepted wiring of W1 does not fit these connectors, so it was dropped/);
+    assert.match(notes[0], like ? /The accepted wiring of W1 does not fit these connectors, so it was dropped/ : /^Dropped from W1, .*: the accepted wiring of the base design\./);
     assert.deepEqual([t.row(run).want, t.report().cables.find(x => x.run === run).judged], [undefined, {state: "wrong", by: "names"}]);
   }
   // The ends of a new cable may be listed from the far one. Each plug goes with the end in its place of the list.
@@ -402,7 +430,7 @@ const accept = q => q.edit({op: "accept_wiring", run: q.run, wiring: q.report().
   assert.deepEqual([m.row(m.run).plugs.map(p => p.id), m.row(m.run).plugs.map(p => p.on[0])], [m.row(next).ends.map(e => e.id), ["A", "B", "C"].map(m.id)]);
   assert.equal(Object.keys(m.row(m.run).want[0]).length, 3);
   S.edit(m.boards.D, {op: "publish", id: faceOf(m.boards.D, "J1").id, name: "J1", pcb: boardOf(m.boards.D).id, contacts: faceOf(m.boards.D, "J1").contacts.map(x => ({...x, id: undefined, name: "Z" + x.name}))});
-  assert.match(m.edit({op: "connect_cable", id: m.run, plugs: [{on: m.on("D")}, {on: m.on("B")}, {on: m.on("C")}]}).notes[0], /does not fit these connectors, so it was dropped/);
+  assert.match(m.edit({op: "connect_cable", id: m.run, plugs: [{on: m.on("D")}, {on: m.on("B")}, {on: m.on("C")}]}).notes[0], /^Dropped from W1, .*: the accepted wiring of the base design\. Look at the wires/);
   assert.equal(m.row(m.run).want, undefined);
   assert.throws(() => m.edit({op: "connect_cable", cable: {kind: "ribbon", ways: 4, pitch: 1.27, ends: [{}, {}]}, plugs: [{on: m.on("A")}, {on: m.on("B")}]}), /even number of ways from 6 to 100.*With 2 or 4 ways/);
   // An interface that a plug uses stays.
