@@ -529,7 +529,7 @@ KIT_FAMILIES = {
         "packages/si/si.js": 2, "packages/translator-worker/board-shape-sources.js": 2, "shared/geometry-graphics/geometry.js": 2,
     }),
     "KIT04": ("FNV constants", "WaffleGeometry.fnv1a / fnvDjb2 / textDigest", re.compile(r'(?i)\b(?:16777619|0x0?1000193|2166136261|0x811c9dc5)\b'), {
-        "kernel/model/signals.js": 1, "kernel/journal/journal.js": 5, "packages/bom/bom-optimiser.js": 2,
+        "kernel/model/signals.js": 1, "kernel/journal/journal.js": 2, "packages/bom/bom-optimiser.js": 2,
         "packages/collab-ui/collab-lock.js": 2, "packages/connectivity/connectivity-live.js": 2, "packages/drawings/drawing.js": 2,
         "packages/drc/rules.js": 2, "packages/eco-netlist/eco.js": 2, "packages/fab-outputs/fab-presets.js": 3, "packages/fab-outputs/ipc2581.js": 2,
         "packages/history-diff-merge/history-view.js": 2, "kernel/model/revision-store.js": 2,

@@ -36,7 +36,7 @@
   --ui-row-selected-fill:color-mix(in srgb,var(--selection) 50%,var(--surface));
   --ui-row-selected-ink:var(--ink);--ui-row-disabled-ink:var(--muted);
 }
-.nav-palette-item[aria-selected=true] {border-color:var(--ui-row-selected-fill)}
+.nav-palette-item[aria-selected=true] {border-color:var(--ui-row-selected-fill);content-visibility:visible}
 .nav-palette .nav-palette-item[aria-disabled=true] {color:var(--muted)}
 .nav-palette-item[aria-selected=true] .ui-shortcut {--shortcut-ink:currentColor}
 .nav-palette-item>.icon {width:16px;height:16px;flex:none;color:var(--muted)}

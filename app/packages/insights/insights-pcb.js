@@ -195,6 +195,59 @@ globalThis.WaffleInsightsPCB = (() => {
     }
     if (src !== a) a.set(src.subarray(0, n));
   }
+  // Plain helpers keep necksOf's inner cell loops out of the generator's resumable state machine.
+  function edt1d(g, d, v, z, len, INF) {
+    let k = 0; v[0] = 0; z[0] = -INF; z[1] = INF;
+    for (let q = 1; q < len; q++) {
+      let s = ((g[q] + q * q) - (g[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]);
+      while (s <= z[k]) { k--; s = ((g[q] + q * q) - (g[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]); }
+      k++; v[k] = q; z[k] = s; z[k + 1] = INF;
+    }
+    k = 0;
+    for (let q = 0; q < len; q++) { while (z[k + 1] < q) k++; d[q] = (q - v[k]) * (q - v[k]) + g[v[k]]; }
+  }
+  function edtCols(inside, f, g, d, v, z, W, H, x0, x1, INF) {
+    for (let x = x0; x < x1; x++) {
+      for (let y = 0, idx = x; y < H; y++, idx += W) g[y] = inside[idx] ? INF : 0;
+      edt1d(g, d, v, z, H, INF);
+      for (let y = 0, idx = x; y < H; y++, idx += W) f[idx] = d[y];
+    }
+  }
+  function edtRows(f, g, d, v, z, W, y0, y1, INF) {
+    for (let y = y0; y < y1; y++) {
+      const b = y * W;
+      for (let x = 0; x < W; x++) g[x] = f[b + x];
+      edt1d(g, d, v, z, W, INF);
+      for (let x = 0; x < W; x++) f[b + x] = d[x];
+    }
+  }
+  function mergeSlice(order, f, par, size, peak, NB, C, T, h, ratio, minSide, area, minArea, cands, k0, k1) {
+    let lastF = -1, ws = 0;
+    for (let k = k0; k < k1; k++) {
+      const c = order[k];
+      par[c] = c; size[c] = 1; peak[c] = c;
+      const fc = f[c];
+      if (fc !== lastF) { lastF = fc; ws = 2 * (Math.sqrt(fc) - .5) * h; }
+      let ra = c;
+      for (let q = 0; q < 8; q++) {
+        const m = c + NB[q];
+        if (m < 0 || m >= C || par[m] === -1) continue;
+        let rb = m;
+        while (par[rb] !== rb) { par[rb] = par[par[rb]]; rb = par[rb]; }
+        if (ra === rb) continue;
+        if (ws < T && size[ra] * area >= minArea && size[rb] * area >= minArea) {
+          const wa = 2 * (Math.sqrt(f[peak[ra]]) - .5) * h, wb = 2 * (Math.sqrt(f[peak[rb]]) - .5) * h;
+          const need = Math.max(ratio * Math.max(ws, h), minSide);
+          if (wa >= need && wb >= need) cands.push({c, pa: peak[ra], pb: peak[rb], w: ws, sides: [wa, wb]});
+        }
+        let big, small;
+        if (size[ra] >= size[rb]) { big = ra; small = rb; } else { big = rb; small = ra; }
+        par[small] = big; size[big] += size[small];
+        if (f[peak[small]] > f[peak[big]]) peak[big] = peak[small];
+        ra = big;
+      }
+    }
+  }
   function* necksOf(rings, T, o = {}) {
     const MAX = o.maxCells || 700000, ratio = o.ratio || 2.5, minSide = o.minSide || 2 * T, minArea = o.minArea || 2 * minSide * minSide, verify = o.verify ?? 12;
     // o.due(): whether it is time to yield (the Insights engine's clock). Without it the loops
@@ -246,19 +299,9 @@ globalThis.WaffleInsightsPCB = (() => {
     // Squared Euclidean distance (in cells) to the nearest outside cell centre (Felzenszwalb).
     const INF = 1e20, f = cells("f", Float64Array, C), n = Math.max(W, H), g = new Float64Array(n), d = new Float64Array(n), v = new Int32Array(n), z = new Float64Array(n + 1);
     if (due) yield;
-    for (let c = 0; c < C; c++) f[c] = inside[c] ? INF : 0;
-    const edt = len => {
-      let k = 0; v[0] = 0; z[0] = -INF; z[1] = INF;
-      for (let q = 1; q < len; q++) {
-        let s = ((g[q] + q * q) - (g[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]);
-        while (s <= z[k]) { k--; s = ((g[q] + q * q) - (g[v[k]] + v[k] * v[k])) / (2 * q - 2 * v[k]); }
-        k++; v[k] = q; z[k] = s; z[k + 1] = INF;
-      }
-      k = 0;
-      for (let q = 0; q < len; q++) { while (z[k + 1] < q) k++; d[q] = (q - v[k]) * (q - v[k]) + g[v[k]]; }
-    };
-    for (let x = 0; x < W; x++) { for (let y = 0; y < H; y++) g[y] = f[y * W + x]; edt(H); for (let y = 0; y < H; y++) f[y * W + x] = d[y]; if (pause((x & 255) === 255)) yield; }
-    for (let y = 0; y < H; y++) { const b = y * W; for (let x = 0; x < W; x++) g[x] = f[b + x]; edt(W); for (let x = 0; x < W; x++) f[b + x] = d[x]; if (pause((y & 255) === 255)) yield; }
+    const colStep = due ? 64 : 256, rowStep = due ? 64 : 256;
+    for (let x = 0; x < W; x += colStep) { edtCols(inside, f, g, d, v, z, W, H, x, Math.min(W, x + colStep), INF); if (due ? due() : x + colStep < W) yield; }
+    for (let y = 0; y < H; y += rowStep) { edtRows(f, g, d, v, z, W, y, Math.min(H, y + rowStep), INF); if (due ? due() : y + rowStep < H) yield; }
     if (due) yield;
     // Cells in decreasing distance (counting sort on the integer squared distance).
     let maxF = 0, count = 0;
@@ -280,30 +323,13 @@ globalThis.WaffleInsightsPCB = (() => {
     // Merge tree of the distance maxima: a cell joining two components that are each wide (peak width and
     // area) at a level narrower than T is a neck candidate (the saddle of the widest path between them).
     const par = cells("par", Int32Array, C).fill(-1, 0, C), size = cells("size", Int32Array, C), peak = cells("peak", Int32Array, C);
-    const find = c => { while (par[c] !== c) { par[c] = par[par[c]]; c = par[c]; } return c; };
-    const widthAt = c => 2 * (Math.sqrt(f[c]) - .5) * h, cands = [], area = h * h;
-    // Neighbour offsets: the four sides first. The loops below index them: inside a generator a
-    // for-of over an array allocates an iterator result per step (hundreds of megabytes of garbage
-    // for one large island), and so does a destructured swap.
+    const cands = [], area = h * h;
+    // Neighbour offsets: the four sides first.
     const NB = Int32Array.of(-1, 1, -W, W, -W - 1, -W + 1, W - 1, W + 1);
-    for (let k = 0; k < count; k++) {
-      const c = order[k];
-      par[c] = c; size[c] = 1; peak[c] = c;
-      const ws = widthAt(c);
-      for (let q = 0; q < 8; q++) {
-        const m = c + NB[q];
-        if (m < 0 || m >= C || par[m] === -1) continue;
-        const ra = find(c), rb = find(m);
-        if (ra === rb) continue;
-        if (ws < T) {
-          const wa = widthAt(peak[ra]), wb = widthAt(peak[rb]), need = Math.max(ratio * Math.max(ws, h), minSide);
-          if (wa >= need && wb >= need && size[ra] * area >= minArea && size[rb] * area >= minArea) cands.push({c, pa: peak[ra], pb: peak[rb], w: ws, sides: [wa, wb]});
-        }
-        const big = size[ra] >= size[rb] ? ra : rb, small = big === ra ? rb : ra;
-        par[small] = big; size[big] += size[small];
-        if (f[peak[small]] > f[peak[big]]) peak[big] = peak[small];
-      }
-      if (due ? (k & 1023) === 1023 && due() : (k & 65535) === 65535) yield;
+    const mStep = due ? 4096 : 65536;
+    for (let k = 0; k < count; k += mStep) {
+      mergeSlice(order, f, par, size, peak, NB, C, T, h, ratio, minSide, area, minArea, cands, k, Math.min(count, k + mStep));
+      if (due ? due() : k + mStep < count) yield;
     }
     if (!cands.length) return [];
     cands.sort((a, b) => a.w - b.w);
@@ -315,18 +341,22 @@ globalThis.WaffleInsightsPCB = (() => {
     for (const cd of cands.slice(0, verify)) {
       stamp++;
       const sx = cd.c % W, sy = (cd.c / W) | 0, rr = cd.w / 2 / h + 2.5, rr2 = rr * rr;
-      const blocked = c => { const dx = c % W - sx, dy = ((c / W) | 0) - sy; return dx * dx + dy * dy <= rr2; };
       let head = 0, tail = 0, reached = false;
-      if (blocked(cd.pa) || blocked(cd.pb)) continue;
+      const pax = cd.pa % W - sx, pay = ((cd.pa / W) | 0) - sy, pbx = cd.pb % W - sx, pby = ((cd.pb / W) | 0) - sy;
+      if (pax * pax + pay * pay <= rr2 || pbx * pbx + pby * pby <= rr2) continue;
       queue[tail++] = cd.pa; seen[cd.pa] = stamp;
       while (head < tail) {
         const c = queue[head++];
         if (c === cd.pb) { reached = true; break; }
-        for (let q = 0; q < 4; q++) {
-          const m = c + NB[q];
-          if (m < 0 || m >= C || !inside[m] || seen[m] === stamp || blocked(m)) continue;
-          seen[m] = stamp; queue[tail++] = m;
-        }
+        const cx = c % W, cy = (c / W) | 0;
+        let m = c - 1;
+        if (m >= 0 && inside[m] && seen[m] !== stamp) { const dx = cx - 1 - sx, dy = cy - sy; if (dx * dx + dy * dy > rr2) { seen[m] = stamp; queue[tail++] = m; } }
+        m = c + 1;
+        if (m < C && inside[m] && seen[m] !== stamp) { const dx = cx + 1 - sx, dy = cy - sy; if (dx * dx + dy * dy > rr2) { seen[m] = stamp; queue[tail++] = m; } }
+        m = c - W;
+        if (m >= 0 && inside[m] && seen[m] !== stamp) { const dx = cx - sx, dy = cy - 1 - sy; if (dx * dx + dy * dy > rr2) { seen[m] = stamp; queue[tail++] = m; } }
+        m = c + W;
+        if (m < C && inside[m] && seen[m] !== stamp) { const dx = cx - sx, dy = cy + 1 - sy; if (dx * dx + dy * dy > rr2) { seen[m] = stamp; queue[tail++] = m; } }
         if (due ? (head & 4095) === 4095 && due() : (head & 262143) === 262143) yield;
       }
       if (reached) continue;
@@ -397,45 +427,42 @@ globalThis.WaffleInsightsPCB = (() => {
       const net = poly?.net || reg.net || "";
       let memo = memos.get(reg);
       if (!memo || memo.key !== key) {
-        let rings;
+        const T = s.width, minSide = 2 * T, tol = Math.min(.01, Math.max(.002, T / 24));
+        // Skip regions whose exact ring bounds already put them past necksOf's cell budget (or below
+        // its minimum side when there are no arcs to bulge outward), before expanding true arcs.
+        let rings = null, skip = 0;
         try {
-          rings = P.contours(reg);
           const c = P.heldField?.(reg, "arcs"), hasArcs = c ? !!c.arcs : !!reg.arcs?.length;
-          if (rings?.length && hasArcs && P.contourEdges) {
-            const tol = Math.min(.01, Math.max(.002, s.width / 24)), RAD = Math.PI / 180;
-            const edgeRings = P.contourEdges(reg, rings);
-            rings = rings.map((raw, ri) => {
-              const edges = edgeRings[ri];
-              if (!edges || !edges.some(e => e.kind === "arc")) return raw;
-              let pts = 0;
-              for (const e of edges) {
-                if (e.kind === "arc" && e.radius > 0 && e.sweep) {
-                  const step = e.radius > tol ? 2 * Math.acos(Math.max(-1, 1 - tol / e.radius)) : Math.PI / 2;
-                  pts += Math.max(1, Math.min(256, Math.ceil(Math.abs(e.sweep * RAD) / Math.max(step, 1e-3))));
-                } else pts++;
+          if (P.runEntries) {
+            const entries = P.runEntries(reg);
+            let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+            for (let ei = 0; ei < entries.length; ei++) {
+              const b = entries[ei].boxes;
+              for (let j = 0; j < b.length; j += 4) {
+                if (b[j] < x0) x0 = b[j];
+                if (b[j + 1] < y0) y0 = b[j + 1];
+                if (b[j + 2] > x1) x1 = b[j + 2];
+                if (b[j + 3] > y1) y1 = b[j + 3];
               }
-              const out = new Float64Array(2 * pts);
-              let k = 0;
-              for (const e of edges) {
-                if (e.kind === "arc" && e.radius > 0 && e.sweep) {
-                  const sw = e.sweep * RAD, step = e.radius > tol ? 2 * Math.acos(Math.max(-1, 1 - tol / e.radius)) : Math.PI / 2;
-                  const segs = Math.max(1, Math.min(256, Math.ceil(Math.abs(sw) / Math.max(step, 1e-3))));
-                  const a0 = e.start * RAD, [cx, cy] = e.center, r = e.radius;
-                  for (let j = 0; j < segs; j++) {
-                    const a = a0 + sw * (j / segs);
-                    out[k++] = cx + r * Math.cos(a); out[k++] = cy - r * Math.sin(a);
-                  }
-                } else { out[k++] = e.a[0]; out[k++] = e.a[1]; }
-              }
-              return out;
-            });
+            }
+            const bw = x1 - x0, bh = y1 - y0;
+            if (!hasArcs) {
+              if (!(bw > 0 && bh > 0) || Math.min(bw, bh) < minSide) skip = 1;
+              else if (Math.max(T / 6, Math.sqrt(bw * bh / 700000)) > T / 2.5) skip = 2;
+            } else if (bw > 4 * tol && bh > 4 * tol && Math.max(T / 6, Math.sqrt((bw - 4 * tol) * (bh - 4 * tol) / 700000)) > T / 2.5) {
+              skip = 2;
+            }
           }
-        } catch { rings = null; }
+          if (!skip) {
+            rings = P.contours(reg);
+            if (rings?.length && hasArcs && P.contourRingsSteps) rings = yield* P.contourRingsSteps(reg, tol, rings, ctx.due);
+          }
+        } catch { rings = null; skip = 0; }
         if (ctx.due()) yield;
-        const necks = rings?.length ? yield* necksOf(rings, s.width, {ratio: s.ratio, due: ctx.due, scratch}) : [];
+        const necks = skip === 2 ? null : skip === 1 || !rings?.length ? [] : yield* necksOf(rings, T, {ratio: s.ratio, due: ctx.due, scratch});
         memo = {key, necks, sig: null, raw: null};
         memos.set(reg, memo);
-        yield;
+        if (ctx.due()) yield;
       }
       if (memo.necks == null) { skipped++; continue; }
       const p0 = poly?.points?.[0] || [0, 0], layer = poly?.layer || reg.layer || "";

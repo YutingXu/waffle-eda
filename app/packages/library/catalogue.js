@@ -884,7 +884,7 @@ globalThis.WaffleCatalogue = (() => {
     host.append(box);
     if (drawings.length) previewFrames.set(host, requestAnimationFrame(() => {
       previewFrames.delete(host);
-      if (!box.isConnected || document.visibilityState === "hidden" || globalThis.WafflePower?.visible?.() === false ||
+      if (!box.isConnected || document.visibilityState === "hidden" || globalThis.WaffleKernelHost?.get?.("power")?.visible?.() === false ||
           box.closest("[hidden], .dock-inactive, dialog:not([open])") || box.checkVisibility?.() === false) return;
       for (const [canvas, kind] of drawings) try { (o.draw || globalThis.WaffleCanvas?.preview)?.(canvas, def, kind); } catch {}
     }));

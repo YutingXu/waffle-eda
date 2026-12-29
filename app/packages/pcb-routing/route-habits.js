@@ -108,15 +108,17 @@ globalThis.WaffleRouteHabits = (() => {
   }
   const dirOf = (a, b) => { const dx = Math.abs(b[0] - a[0]), dy = Math.abs(b[1] - a[1]); return dy < 0.2 * dx ? "h" : dx < 0.2 * dy ? "v" : "d"; };
   // Pads at a point (centre within the pad), with the part they belong to.
-  function padAt(board, defs, p) {
-    const A = globalThis.Waffle;
-    for (const it of board.items) {
+  function padAt(board, defs, p, parts) {
+    const A = globalThis.Waffle, list = parts || board.items, px = p[0], py = p[1];
+    for (let i = 0; i < list.length; i++) {
+      const it = list[i];
       if (it.kind !== "part") continue;
+      const dx = it.x - px, dy = it.y - py;
+      if (dx > 30 || dx < -30 || dy > 30 || dy < -30 || dx * dx + dy * dy > 900) continue;
       const fp = Waffle.placedFootprint(defs, it, board); if (!fp) continue;
-      if (Math.hypot(it.x - p[0], it.y - p[1]) > 30) continue;
       for (const pad of fp.pads || []) {
         const c = A.world([pad.x, pad.y], it), w = pad.w || pad.diameter || 0, h = pad.h || pad.diameter || 0;
-        if (Math.hypot(c[0] - p[0], c[1] - p[1]) <= Math.max(w, h) / 2 + 1e-3) {
+        if (Math.hypot(c[0] - px, c[1] - py) <= Math.max(w, h) / 2 + 1e-3) {
           const ang = ((it.angle || 0) + (pad.angle || 0)) * Math.PI / 180, long = w >= h ? [Math.cos(ang), Math.sin(ang)] : [-Math.sin(ang), Math.cos(ang)];
           return {centre: c, w, h, long, part: it, square: Math.abs(w - h) < 1e-6};
         }
@@ -154,15 +156,24 @@ globalThis.WaffleRouteHabits = (() => {
     }
     // Pad exits and neck-downs at each end of the route.
     if (defs && o.pads !== false) {
+      const parts = o._parts || board.items;
       const mainW = Math.max(...tracks.map(tr => tr.width || 0));
       for (const t of tracks) for (const [end, next] of [[t.points[0], t.points[1]], [t.points[t.points.length - 1], t.points[t.points.length - 2]]]) {
-        const pad = padAt(board, defs, end); if (!pad) continue;
+        const pad = padAt(board, defs, end, parts); if (!pad) continue;
         const ux = next[0] - end[0], uy = next[1] - end[1], L = Math.hypot(ux, uy); if (L < 1e-6) continue;
         if (!pad.square) { const along = Math.abs((ux * pad.long[0] + uy * pad.long[1]) / L); if (along > 0.9) p.exit.long++; else if (along < 0.45) p.exit.short++; }
         if (Math.min(pad.w, pad.h) < mainW * 1.2) { c.neck.seen++; if (t.width < mainW - 1e-6) c.neck.necked++; }
       }
       for (const v of vias) {
-        const near = board.items.filter(i => i.kind === "part" && Math.hypot(i.x - v.x, i.y - v.y) < 15).sort((a, b) => Math.hypot(a.x - v.x, a.y - v.y) - Math.hypot(b.x - v.x, b.y - v.y))[0];
+        let near = null, nearD2 = 225;
+        for (let i = 0; i < parts.length; i++) {
+          const it = parts[i];
+          if (it.kind !== "part") continue;
+          const dx = it.x - v.x, dy = it.y - v.y;
+          if (dx > 15 || dx < -15 || dy > 15 || dy < -15) continue;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < nearD2) { nearD2 = d2; near = it; }
+        }
         if (!near) continue;
         const start = tracks.find(t => Math.hypot(t.points[0][0] - near.x, t.points[0][1] - near.y) < 15)?.points[0];
         if (!start) continue;
@@ -192,9 +203,12 @@ globalThis.WaffleRouteHabits = (() => {
   // A profile from a board's existing copper, net by net (the evaluation harness, and the board's
   // own conventions when the user has no profile yet). `skip` leaves nets out.
   function fromBoard(board, defs, o = {}) {
-    const p = empty(), by = new Map();
-    for (const it of board.items) if ((it.kind === "track" || it.kind === "via") && it.net && !o.skip?.has(it.net)) { if (!by.has(it.net)) by.set(it.net, []); by.get(it.net).push(it); }
-    for (const [, items] of by) observeInto(p, board, o.pads ? defs : null, {add: items}, {project: o.project, pads: !!o.pads, cls: o.classOf?.(items[0].net)});
+    const p = empty(), by = new Map(), parts = o.pads ? [] : null;
+    for (const it of board.items) {
+      if (parts && it.kind === "part") parts.push(it);
+      else if ((it.kind === "track" || it.kind === "via") && it.net && !o.skip?.has(it.net)) { if (!by.has(it.net)) by.set(it.net, []); by.get(it.net).push(it); }
+    }
+    for (const [, items] of by) observeInto(p, board, o.pads ? defs : null, {add: items}, {project: o.project, pads: !!o.pads, _parts: parts, cls: o.classOf?.(items[0].net)});
     return p;
   }
 
@@ -391,7 +405,7 @@ globalThis.WaffleRouteHabits = (() => {
     return P.registerPage({id: "route-suggestions", title: "Route suggestions", order: 2.6, keywords: "route suggestion suggestions ghost autocomplete tab accept habits learn profile privacy", render: (c, api) => renderPage(c, P, api)});
   }
   function registerAdaptive() {
-    const A = globalThis.WaffleAdaptive;
+    const A = globalThis.WaffleKernelHost?.get?.("adaptive");
     if (!A?.registerDomain) return false;
     A.registerDomain("routing-habits", {
       title: "Routing habits",

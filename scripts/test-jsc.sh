@@ -82,7 +82,6 @@ for test_path in $test_paths; do
     design-worker-near) reason="requires Node's v8 and vm to expose gc and process.memoryUsage for its memory checks (the Node inventory runs it)" ;;
     design-worker-packed) reason="requires Node's v8 and vm to run the worker in its own global and to expose gc (the Node inventory runs it)" ;;
     whole-rows) reason="lists the workers' files with a Python child process (the Node inventory runs it)" ;;
-    packed-store) reason="requires Node's v8 and vm to expose gc and process.memoryUsage for its memory checks (the Node inventory runs it)" ;;
     collab-transport) reason="requires Web Crypto for authenticated encryption and signatures (the Node job runs it)" ;;
     collab-pair) reason="requires Web Crypto and compression streams (the Node job runs it)" ;;
     collab-resilience) reason="runs each editor in its own Node vm context (the Node job runs it)" ;;

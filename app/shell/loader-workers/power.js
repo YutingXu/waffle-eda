@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 // WafflePower: is the window on screen, and should work be spent sparingly?
 //   WafflePower.visible()        false while the page is hidden (another tab, minimised, the app
 //                                hidden) or the host reports the window fully occluded
@@ -94,7 +94,9 @@ globalThis.WafflePower = (() => {
     update();
   }, "power-prefs");
   update();
-  return Object.freeze({key: KEY, modes: MODES, visible, efficient, idle: () => !visible() || efficient(), state, saver, mode, setMode, frame, host,
+  const api = Object.freeze({key: KEY, modes: MODES, visible, efficient, idle: () => !visible() || efficient(), state, saver, mode, setMode, frame, host,
     delay: ms => efficient() ? ms * 2 : ms,
     onChange(fn) { fns.add(fn); return () => fns.delete(fn); }});
+  WaffleKernelHost.provide("power", api);
+  return api;
 })();

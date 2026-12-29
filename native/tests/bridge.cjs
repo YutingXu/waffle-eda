@@ -60,7 +60,7 @@ function exportTypes() {
 // pick the types of import-types.json, no more and no fewer, and open the import formats of translators.json. Listed here
 // is each ask that does not spell its types out, by the argument it gives, with those types (none: a caller's).
 const askedElsewhere = {
-  "runtime/atrium-api.js":{"ext":"", 'accept.length ? accept : [".txt"]':".txt"}, "extension-host/extensions.js":{"accept":""},
+  "runtime/atrium-api.js":{"S.ext":"", "exts":".txt", "S":""}, "extension-host/extensions.js":{"accept":""},
   "project-io-staging/io-browser.js":{"exts":""}, "eco-netlist/eco-view.js":{"accept":""}, "insights/naming.js":{"extensions":""},
   "mcad-dxf/mcad-panel.js":{"exts":""}, "pcb-stackup/viastack-ui.js":{"exts":""},
   "project-io-staging/folder-project-ui.js":{"[detail.path.match(/\\.[^.]+$/)?.[0]]":".wsch .wpcb .wdraw .wpanel .wlib"}

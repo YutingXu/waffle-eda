@@ -1,9 +1,10 @@
 "use strict";
 if (!globalThis.WaffleBase64 && typeof require === "function") require("../app/shared/encoding-crypto/base64.js");
+if (!globalThis.WaffleOrderKeys && typeof require === "function") require("../app/shared/encoding-crypto/order-keys.js");
 
 globalThis.WaffleMCPFolderSave = (() => {
   const F = globalThis.WaffleFormat2, M = globalThis.WaffleFormat2Model;
-  const P = globalThis.WaffleProposal, C = globalThis.WaffleCollabCRDT;
+  const P = globalThis.WaffleProposal, K = globalThis.WaffleOrderKeys;
   const text = new TextDecoder();
   const owners = list => new Map(list.map(owner => [owner.id, owner]));
   const own = (file, path) => ({path, text: text.decode((F.serializePhysical || F.serialize)(file))});
@@ -87,7 +88,7 @@ globalThis.WaffleMCPFolderSave = (() => {
     const anchors = next.map(item => saved(item.id));
     const stable = anchors.filter(key => key != null);
     if (stable.some((item, i) => !/^[0-9A-Za-z]*[1-9A-Za-z]$/.test(item) || i && stable[i - 1] >= item)) {
-      const spread = C.spread(next.length);
+      const spread = K.spread(next.length);
       return new Map(next.map((item, i) => [item.id, spread[i]]));
     }
     const right = anchors.slice();
@@ -96,7 +97,7 @@ globalThis.WaffleMCPFolderSave = (() => {
     const keys = new Map();
     let order = null;
     for (const [i, item] of next.entries()) {
-      order = anchors[i] ?? C.between(order, right[i]);
+      order = anchors[i] ?? K.between(order, right[i]);
       keys.set(item.id, order);
     }
     return keys;

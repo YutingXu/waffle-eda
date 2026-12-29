@@ -572,12 +572,134 @@ async function testCommandIconsAndFade(browser) {
   } finally {await page.close();}
 }
 
+async function testWarmReopenAndViewportGuard(browser) {
+  const page = await browser.newPage({viewport:{width:1280,height:720}});
+  page.setDefaultTimeout(8000);
+  try {
+    await loadDemo(page, "dark");
+    await page.locator('#document-tabs [data-kind="pcb"]').click();
+    await page.locator("#canvas").focus();
+    // Cold open populates index and warm DOM row cache.
+    await page.keyboard.press("F1");
+    const dialog = page.locator("#palette"), input = dialog.getByRole("combobox");
+    await dialog.getByRole("option").first().waitFor();
+    await input.press("Escape");
+    await page.waitForFunction(() => !document.getElementById("palette").open);
+    assert.equal(await dialog.locator('[role="listbox"] [role="option"]').count(), 0, "closed palette releases DOM rows from listbox");
+
+    // Instrument IX.setGroup, dialog.style.setProperty, and row DOM identity before warm reopen.
+    await page.evaluate(() => {
+      const ix = WafflePalette.index(), dlg = document.getElementById("palette");
+      window.__warmProbe = {setGroupCalls: [], styleWrites: []};
+      const origSet = ix.setGroup;
+      ix.setGroup = (name, list) => { window.__warmProbe.setGroupCalls.push(name); return origSet(name, list); };
+      const origStyleSet = dlg.style.setProperty.bind(dlg.style);
+      dlg.style.setProperty = (k, v, p) => {
+        if (String(k).startsWith("--palette-")) window.__warmProbe.styleWrites.push(k);
+        return origStyleSet(k, v, p);
+      };
+      window.__warmOrigSetGroup = origSet;
+      window.__warmOrigStyleSet = origStyleSet;
+    });
+
+    // Warm reopen #1: record row DOM node references and verify 0 IX.setGroup + 0 viewport style writes.
+    await page.keyboard.press("F1");
+    await dialog.getByRole("option").first().waitFor();
+    const firstWarm = await page.evaluate(() => {
+      const rows = [...document.querySelectorAll('#palette [role="listbox"] [role="option"]')];
+      window.__warmRowRefs = new Map(rows.map(r => [r.id, r]));
+      return {
+        rowCount: rows.length,
+        setGroupCalls: window.__warmProbe.setGroupCalls.slice(),
+        styleWrites: window.__warmProbe.styleWrites.slice()
+      };
+    });
+    assert.ok(firstWarm.rowCount >= 20, "warm open renders command rows");
+    assert.deepEqual(firstWarm.setGroupCalls, [], "warm command-mode reopen triggers 0 IX.setGroup calls");
+    assert.deepEqual(firstWarm.styleWrites, [], "unchanged viewport triggers 0 --palette-* style writes");
+
+    // Close and warm reopen #2: verify exact DOM row nodes are reused (0 rebuilt rows).
+    await input.press("Escape");
+    await page.waitForFunction(() => !document.getElementById("palette").open);
+    await page.evaluate(() => { window.__warmProbe.setGroupCalls.length = 0; window.__warmProbe.styleWrites.length = 0; });
+    await page.keyboard.press("F1");
+    await dialog.getByRole("option").first().waitFor();
+    const secondWarm = await page.evaluate(() => {
+      const rows = [...document.querySelectorAll('#palette [role="listbox"] [role="option"]')];
+      const reused = rows.filter(r => window.__warmRowRefs.get(r.id) === r).length;
+      return {
+        rowCount: rows.length,
+        reused,
+        setGroupCalls: window.__warmProbe.setGroupCalls.slice(),
+        styleWrites: window.__warmProbe.styleWrites.slice()
+      };
+    });
+    assert.equal(secondWarm.reused, secondWarm.rowCount, "warm reopen reuses 100% of command row DOM nodes");
+    assert.deepEqual(secondWarm.setGroupCalls, [], "second warm reopen triggers 0 IX.setGroup calls");
+    assert.deepEqual(secondWarm.styleWrites, [], "second warm reopen triggers 0 --palette-* style writes");
+
+    // Keymap change invalidates the cached command and rebuilds its row immediately.
+    await page.evaluate(() => WaffleKeymap.setBindings("fit", ["Alt+Shift+F"]));
+    await input.fill(">Fit design");
+    const fitRow = dialog.getByRole("option", {name:/^Fit design/}).first();
+    await fitRow.waitFor();
+    assert.ok((await fitRow.textContent()).includes("F"), "keymap change rebuilds warm row shortcut");
+    await input.press("Escape");
+    await page.waitForFunction(() => !document.getElementById("palette").open);
+
+    // Dense scene preview draw budget: previewing a wide net on a large board bounds art.draw calls.
+    await page.evaluate(async () => {
+      const h = WaffleNavHost, doc = h.doc();
+      const base = doc.items.find(i => i.kind === "track") || {kind:"track", layer:"Top", width:0.2, points:[[0,0],[5,0]]};
+      h.edit(() => {
+        for (let i = 0; i < 1500; i++) {
+          doc.items.push({...base, id:"perf-t-" + i, net:"N_WIDE", points:[[(i % 50) * 2, Math.floor(i / 50) * 2], [(i % 50) * 2 + 1, Math.floor(i / 50) * 2]]});
+        }
+      });
+      WafflePalette.readyIndex();
+      window.__drawCount = 0;
+      const art = WaffleCanvas.schematicArtwork, origDraw = art.draw;
+      art.draw = function(...args) { window.__drawCount++; return origDraw.apply(this, args); };
+      window.__restoreDraw = () => { art.draw = origDraw; };
+    });
+    await page.keyboard.press("/");
+    await input.fill("@N_WIDE");
+    await dialog.locator('.nav-palette-preview canvas[data-artwork="scene-pcb"]').waitFor();
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    const drawCount = await page.evaluate(() => { window.__restoreDraw?.(); return window.__drawCount; });
+    assert.ok(drawCount > 0 && drawCount <= 800, `scene preview draws bounded subset on dense net (got ${drawCount})`);
+
+    // Zero-size -> non-zero layout transition on preview canvas must trigger ResizeObserver redraw.
+    await page.evaluate(() => {
+      const aside = document.querySelector("#palette .nav-palette-preview");
+      aside.style.display = "none";
+    });
+    await input.fill("@R1");
+    await dialog.locator('.nav-palette-preview canvas[data-artwork="scene-pcb"]').waitFor({state:"attached"});
+    await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+    await page.evaluate(() => {
+      const aside = document.querySelector("#palette .nav-palette-preview");
+      aside.style.display = "";
+    });
+    const r1Canvas = dialog.locator('.nav-palette-preview canvas[data-artwork="scene-pcb"]');
+    await r1Canvas.waitFor({state:"visible"});
+    await page.waitForFunction(() => {
+      const c = document.querySelector('#palette .nav-palette-preview canvas[data-artwork="scene-pcb"]');
+      if (!c || c.width < 10 || c.height < 10) return false;
+      const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+      return d.some((v, i) => i % 4 === 3 && v > 0);
+    });
+    await input.press("Escape");
+  } finally { await page.close(); }
+}
+
 module.exports = async function paletteView(browser, {capture} = {}) {
   for (const theme of ["dark", "light"]) await testDesktop(browser, theme, capture);
   await testTouch(browser, capture);
   await testNativeShortcutBridge(browser);
   await testMotion(browser);
   await testCommandIconsAndFade(browser);
+  await testWarmReopenAndViewportGuard(browser);
   console.log("PASS shared palette cold focus, rendered previews, actions and options, declarative screens, Light/Dark accessibility, touch and keyboard viewport");
 };
 

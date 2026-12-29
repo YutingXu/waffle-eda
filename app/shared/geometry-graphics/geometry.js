@@ -683,7 +683,351 @@ globalThis.WaffleGeometry = (() => {
     const k = chordCircle([a[0], -a[1]], [b[0], -b[1]], angle);
     return k && {kind: /** @type {"arc"} */ ("arc"), c: [k.c[0], -k.c[1]], r: k.r, start: k.start, end: k.start + angle, ccw: angle > 0};
   }
-  return {...base, simplifyPolyline, convexHull, polylineLength, polylineDistance, pouredCopper, ccwAngle, circle3, through3, arcFrom3, chordCircle, arcFromChord, create, createAffine3D, affine3D: createAffine3D()};
+  // Outward (e > 0) or inward offset of a simple polygon with mitred corners; null when a shrink inverts it.
+  function offsetPoly(pts, e) {
+    const n = pts.length;
+    if (n < 3) return null;
+    const area = q => { let s = 0; for (let i = 0; i < n; i++) { const a = q[i], b = q[(i + 1) % n]; s += a[0] * b[1] - b[0] * a[1]; } return s; };
+    const a0 = area(pts), sign = a0 > 0 ? 1 : -1, normals = [];
+    for (let i = 0; i < n; i++) { const a = pts[i], b = pts[(i + 1) % n], dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy) || 1; normals.push([sign * dy / l, -sign * dx / l]); }
+    const out = pts.map((p, i) => { const n1 = normals[(i + n - 1) % n], n2 = normals[i], k = Math.max(.2, 1 + n1[0] * n2[0] + n1[1] * n2[1]); return [p[0] + (n1[0] + n2[0]) * e / k, p[1] + (n1[1] + n2[1]) * e / k]; });
+    const a1 = area(out);
+    return Math.sign(a1) === Math.sign(a0) && Math.abs(a1) > 1e-9 ? out : null;
+  }
+  const equalXY = (a, b) => a[0] === b[0] && a[1] === b[1], sameRef = (a, b) => a === b;
+  const turnAtA = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+  // Native GPU coverage uses exact zero in its prior edge-relative turn.
+  const turnAtB = (a, b, c) => (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]);
+  // Keep input vertices and winding order stable. Electrical checks require
+  // full coverage. Paint recovers slit contours, including touching bridges.
+  function triangulateRing(points, area, mode) {
+    const paint = mode === "paint", requireCoverage = mode === "complete";
+    const sameCorner = paint ? equalXY : sameRef;
+    if (paint && points.length > 3 && equalXY(points[0], points.at(-1))) points = points.slice(0, -1);
+    const n = points.length;
+    if (n < 3) return requireCoverage ? null : [];
+    if (area === undefined) {
+      area = 0;
+      for (let i = 0; i < n; i++) {
+        const a = points[i], b = points[(i + 1) % n];
+        area += a[0] * b[1] - b[0] * a[1];
+      }
+    }
+    const turn = paint ? turnAtB : turnAtA;
+    const reverse = paint ? area < 0 : !(area > 0), tolerance = paint ? 0 : 1e-12;
+    const pts = new Array(n), xs = new Float64Array(n), ys = new Float64Array(n);
+    const prev = new Int32Array(n), next = new Int32Array(n), alive = new Uint8Array(n);
+    let minGX = Infinity, minGY = Infinity, maxGX = -Infinity, maxGY = -Infinity;
+    for (let i = 0; i < n; i++) {
+      const p = points[reverse ? n - 1 - i : i];
+      pts[i] = p; xs[i] = p[0]; ys[i] = p[1];
+      prev[i] = i ? i - 1 : n - 1; next[i] = i + 1 < n ? i + 1 : 0; alive[i] = 1;
+      if (p[0] < minGX) minGX = p[0]; if (p[0] > maxGX) maxGX = p[0];
+      if (p[1] < minGY) minGY = p[1]; if (p[1] > maxGY) maxGY = p[1];
+    }
+    // Uniform spatial grid for large rings turns O(N³) ear clipping into O(N) expected time
+    // while checking every remaining vertex inside the ear's AABB (exact even for slit/bridge rings).
+    let dim = 0, invX = 0, invY = 0, head = null, link = null;
+    if (n > 32 && maxGX > minGX && maxGY > minGY) {
+      const d = Math.min(64, Math.ceil(Math.sqrt(n)));
+      const ix = (d - 1e-9) / (maxGX - minGX), iy = (d - 1e-9) / (maxGY - minGY);
+      if (Number.isFinite(ix) && Number.isFinite(iy) && ix > 0 && iy > 0) {
+        dim = d; invX = ix; invY = iy;
+        head = new Int32Array(dim * dim); head.fill(-1); link = new Int32Array(n);
+        for (let i = 0; i < n; i++) {
+          const cx = Math.max(0, Math.min(dim - 1, Math.floor((xs[i] - minGX) * invX)));
+          const cy = Math.max(0, Math.min(dim - 1, Math.floor((ys[i] - minGY) * invY)));
+          const cell = cy * dim + cx;
+          link[i] = head[cell]; head[cell] = i;
+        }
+      }
+    }
+    const triangles = [];
+    let covered = 0, remaining = n, cur = 0, scanned = 0, flat = -1, convex = -1;
+    while (remaining > 3) {
+      const pi = prev[cur], ni = next[cur];
+      const a = pts[pi], b = pts[cur], c = pts[ni], winding = turn(a, b, c);
+      let cut = false;
+      if (winding <= tolerance) {
+        if (paint && winding === 0 && flat < 0) flat = cur;
+      } else {
+        if (convex < 0) convex = cur;
+        const ax = xs[pi], ay = ys[pi], bx = xs[cur], by = ys[cur], cx = xs[ni], cy = ys[ni];
+        const x0 = ax < bx ? (ax < cx ? ax : cx) : (bx < cx ? bx : cx);
+        const x1 = ax > bx ? (ax > cx ? ax : cx) : (bx > cx ? bx : cx);
+        const y0 = ay < by ? (ay < cy ? ay : cy) : (by < cy ? by : cy);
+        const y1 = ay > by ? (ay > cy ? ay : cy) : (by > cy ? by : cy);
+        let occupied = false;
+        if (head) {
+          const gx0 = Math.max(0, Math.min(dim - 1, Math.floor((x0 - minGX) * invX)));
+          const gx1 = Math.max(0, Math.min(dim - 1, Math.floor((x1 - minGX) * invX)));
+          const gy0 = Math.max(0, Math.min(dim - 1, Math.floor((y0 - minGY) * invY)));
+          const gy1 = Math.max(0, Math.min(dim - 1, Math.floor((y1 - minGY) * invY)));
+          outer: for (let gy = gy0; gy <= gy1; gy++) {
+            const row = gy * dim;
+            for (let gx = gx0; gx <= gx1; gx++) {
+              for (let k = head[row + gx]; k >= 0; k = link[k]) {
+                if (!alive[k] || k === pi || k === cur || k === ni) continue;
+                const px = xs[k], py = ys[k];
+                if (px < x0 || px > x1 || py < y0 || py > y1) continue;
+                const p = pts[k];
+                if (!sameCorner(p, a) && !sameCorner(p, b) && !sameCorner(p, c) &&
+                    turn(a, b, p) >= 0 && turn(b, c, p) >= 0 && turn(c, a, p) >= 0) {
+                  occupied = true; break outer;
+                }
+              }
+            }
+          }
+        } else {
+          for (let k = next[ni]; k !== pi; k = next[k]) {
+            const px = xs[k], py = ys[k];
+            if (px < x0 || px > x1 || py < y0 || py > y1) continue;
+            const p = pts[k];
+            if (!sameCorner(p, a) && !sameCorner(p, b) && !sameCorner(p, c) &&
+                turn(a, b, p) >= 0 && turn(b, c, p) >= 0 && turn(c, a, p) >= 0) {
+              occupied = true; break;
+            }
+          }
+        }
+        if (!occupied) {
+          triangles.push([a, b, c]);
+          if (requireCoverage) covered += winding;
+          next[pi] = ni; prev[ni] = pi; alive[cur] = 0; remaining--;
+          cur = pi; scanned = 0; flat = -1; convex = -1; cut = true;
+        }
+      }
+      if (!cut) {
+        cur = ni; scanned++;
+        if (scanned >= remaining) {
+          // Paint drops a flat corner or cuts the first convex one if every ear is blocked.
+          const pick = paint ? (flat >= 0 ? flat : convex) : -1;
+          if (pick < 0) return requireCoverage ? null : triangles;
+          const ppi = prev[pick], pni = next[pick];
+          if (pick !== flat) triangles.push([pts[ppi], pts[pick], pts[pni]]);
+          next[ppi] = pni; prev[pni] = ppi; alive[pick] = 0; remaining--;
+          cur = ppi; scanned = 0; flat = -1; convex = -1;
+        }
+      }
+    }
+    const last = [pts[cur], pts[next[cur]], pts[next[next[cur]]]];
+    triangles.push(last);
+    if (requireCoverage && !(Math.abs(covered + Math.abs(turn(...last)) - Math.abs(area)) <= 1e-9 + 1e-6 * Math.abs(area))) return null;
+    return triangles;
+  }
+  // Merge along shared edges, trying the last eight pieces.
+  function mergeConvex(triangles, isConvex) {
+    const pieces = [];
+    next: for (const t of triangles) {
+      for (let k = pieces.length - 1; k >= 0 && k >= pieces.length - 8; k--) {
+        const piece = pieces[k];
+        for (let i = 0; i < piece.length; i++) {
+          const a = piece[i], b = piece[(i + 1) % piece.length];
+          for (let j = 0; j < 3; j++) if (t[j] === b && t[(j + 1) % 3] === a) {
+            const merged = [...piece.slice(0, i + 1), t[(j + 2) % 3], ...piece.slice(i + 1)];
+            if (isConvex(merged)) { pieces[k] = merged; continue next; }
+            break;
+          }
+        }
+      }
+      pieces.push(t.slice());
+    }
+    return pieces;
+  }
+  // Pure 2D transforms, circular-arc helpers, polyline cleaning, and orthogonal wire/meander geometry.
+  const rad = a => a * Math.PI / 180;
+  const ptKey = p => p.map(n => Math.round(n * 10000)).join(","), samePt = (a, b) => ptKey(a) === ptKey(b);
+  const xyOk = v => typeof v === "number" && Number.isFinite(v) && Math.abs(v) < 1e8;
+  const ptOk = p => Array.isArray(p) && p.length === 2 && p.every(xyOk);
+  const validPathArc = s => s?.kind === "arc" && ptOk(s.c) && xyOk(s.r) && s.r > 0 && xyOk(s.start) && xyOk(s.end) && typeof s.ccw === "boolean";
+  function rotate(p, a) { const c = Math.cos(rad(a)), s = Math.sin(rad(a)); return [p[0] * c - p[1] * s, p[0] * s + p[1] * c]; }
+  function world(p, item) { const q = rotate(item.mirror ? [-p[0], p[1]] : p, item.angle || 0); return [q[0] + item.x, q[1] + item.y]; }
+  function placement(item, paint = false) {
+    const angle = rad(item.angle || 0), c = Math.cos(angle), s = Math.sin(angle), {x: X, y: Y} = item, mirror = !!item.mirror;
+    const at = paint
+      ? mirror ? ([x, y]) => [X - x * c - y * s, Y - x * s + y * c] : ([x, y]) => [X + x * c - y * s, Y + x * s + y * c]
+      : ([x, y]) => { const u = mirror ? -x : x; return [u * c - y * s + X, u * s + y * c + Y]; };
+    return {angle, at, mirror};
+  }
+  function drillCore(pad, center, angle, mirror = false) {
+    const half = (pad.slotLength - pad.drill) / 2;
+    if (!(half > 0)) return [center];
+    const [x, y] = rotate([half, 0], angle + (mirror ? -(pad.slotAngle || 0) : (pad.slotAngle || 0)));
+    return [[center[0] - x, center[1] - y], [center[0] + x, center[1] + y]];
+  }
+  function arcSweep(s) {
+    const d = (s.ccw ? s.end - s.start : s.start - s.end) % 360;
+    return (s.ccw ? 1 : -1) * (d === 0 ? 360 : d < 0 ? d + 360 : d);
+  }
+  function arcPoint(s, angle) { const a = rad(angle); return [s.c[0] + s.r * Math.cos(a), s.c[1] - s.r * Math.sin(a)]; }
+  const wrapDegrees = a => ((Math.round(a * 1e9) % 360e9 + 360e9) % 360e9) / 1e9;
+  function fileArc(s) {
+    const start = wrapDegrees(s.start), sweep = Math.round(arcSweep(s) * 1e9) / 1e9;
+    return {...s, c: s.c.map(round6), r: round6(s.r), start, end: wrapDegrees(start + sweep), ccw: sweep > 0};
+  }
+  function transformArc(s, place, rotation = 0, mirrorX = false) {
+    const ang = a => (mirrorX ? 180 - a : a) - rotation;
+    return {...s, c: place(s.c), start: ang(s.start), end: ang(s.end), ccw: mirrorX ? !s.ccw : s.ccw};
+  }
+  function pathArc(item) {
+    const s = item.arc, {points} = item;
+    if (!validPathArc(s) || !points || points.length < 2) return null;
+    const a = rad(s.start), step = rad(-arcSweep(s) / (points.length - 1));
+    const co = Math.cos(step), si = Math.sin(step), tol = 2e-6 + Math.max(Math.abs(s.c[0]), Math.abs(s.c[1]), s.r) * 1e-11;
+    let x = s.r * Math.cos(a), y = -s.r * Math.sin(a);
+    for (const p of points) {
+      if (Math.abs(s.c[0] + x - p[0]) > tol || Math.abs(s.c[1] + y - p[1]) > tol) return null;
+      const nx = co * x - si * y; y = si * x + co * y; x = nx;
+    }
+    return s;
+  }
+  function pathLength(item) {
+    const g = pathArc(item);
+    if (g) return g.r * Math.abs(rad(arcSweep(g)));
+    const pts = item.points || [];
+    let len = polylineLength(pts);
+    if (item.closed && pts.length > 1) len += Math.hypot(pts[0][0] - pts.at(-1)[0], pts[0][1] - pts.at(-1)[1]);
+    return len;
+  }
+  function pathBetween(a, b, pcb = false) {
+    const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.min(Math.abs(dx), Math.abs(dy));
+    const corner = pcb ? [a[0] + Math.sign(dx) * len, a[1] + Math.sign(dy) * len] : [b[0], a[1]];
+    return [a, corner, b].filter((p, i, arr) => !i || !samePt(p, arr[i - 1])).map(p => [...p]);
+  }
+  function bounds(points) {
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const [x, y] of points) if (Number.isFinite(x) && Number.isFinite(y)) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+    return x0 === Infinity ? null : [x0, y0, x1, y1];
+  }
+  function validOutline(pts) {
+    if (!Array.isArray(pts) || pts.length < 3) return false;
+    let sum = 0; for (let i = 0; i < pts.length; i++) { const a = pts[i], b = pts[(i + 1) % pts.length]; sum += a[0] * b[1] - a[1] * b[0]; }
+    return Math.abs(sum) > 1e-9;
+  }
+  const WIRE_EPS = 0.00011;
+  const onSpan = (p, a, b) => (a[1] === b[1] ? Math.abs(p[1] - a[1]) < WIRE_EPS : a[0] !== b[0] || Math.abs(p[0] - a[0]) < WIRE_EPS) && base.pointSegmentDistance(p, a, b) < WIRE_EPS;
+  function wireVertices(points) {
+    const len = points ? points.length : 0;
+    if (len <= 2) return points || [];
+    const near = (a, b) => Math.abs(a[0] - b[0]) < 1e-4 && Math.abs(a[1] - b[1]) < 1e-4;
+    let out = null, prev = points[0];
+    for (let i = 1; i < len - 1; i++) {
+      const p = points[i];
+      if (near(p, prev)) { out ??= points.slice(0, i); continue; }
+      let next = points[i + 1];
+      if (near(p, next)) {
+        next = null; for (let j = i + 2; j < len; j++) if (!near(p, points[j])) { next = points[j]; break; }
+        if (!next) { out ??= points.slice(0, i); continue; }
+      }
+      const ax = p[0] - prev[0], ay = p[1] - prev[1], bx = next[0] - p[0], by = next[1] - p[1];
+      if (ax * bx + ay * by > 0) {
+        const cross = Math.abs(ax * by - ay * bx);
+        if (cross <= 1e-6 * (Math.abs(ax) + Math.abs(ay)) * (Math.abs(bx) + Math.abs(by))) {
+          const la = Math.hypot(ax, ay), lb = Math.hypot(bx, by), lc = Math.hypot(next[0] - prev[0], next[1] - prev[1]);
+          if (la > 0 && lb > 0 && lc > 0 && cross <= 1e-6 * la * lb && cross / lc < WIRE_EPS * 0.5) { out ??= points.slice(0, i); continue; }
+        }
+      }
+      if (out) out.push(p); prev = p;
+    }
+    const last = points[len - 1];
+    if (!out) return near(last, prev) && len > 2 ? points.slice(0, len - 1) : points;
+    if (!near(last, out[out.length - 1]) || out.length === 1) out.push(last);
+    return out;
+  }
+  function stretchStop(anchors, end, next) {
+    let closest = next, dist = Math.hypot(next[0] - end[0], next[1] - end[1]);
+    for (const at of anchors) {
+      if (samePt(at, end) || base.pointSegmentDistance(at, end, next) >= WIRE_EPS) continue;
+      const d = Math.hypot(at[0] - end[0], at[1] - end[1]);
+      if (d < dist) { closest = at; dist = d; }
+    }
+    return closest;
+  }
+  function wirePathAt(basePts, anchors, start, end, turn) {
+    const a = basePts[0], b = basePts.at(-1), moveStart = !samePt(a, start), moveEnd = !samePt(b, end);
+    if (!moveStart && !moveEnd) return basePts;
+    const first = stretchStop(anchors, a, basePts[1]), last = stretchStop(anchors, b, basePts.at(-2));
+    const pts = [], add = p => { if (!pts.length || !samePt(pts.at(-1), p)) pts.push(p); };
+    const elbow = (p, q, target, stop) => Math.abs(p[1] - q[1]) < .0001 ? [stop[0], target[1]] : [target[0], stop[1]];
+    function lead(p, q, target, stop) {
+      const bend = elbow(p, q, target, stop);
+      const crosses = c => turn.pins.some(pin => (onSpan(pin, target, c) || onSpan(pin, c, stop)) && !samePt(pin, start) && !samePt(pin, end) && !samePt(pin, stop));
+      if (!turn || !crosses(bend)) return [bend];
+      const other = bend[0] === stop[0] ? [target[0], stop[1]] : [stop[0], target[1]];
+      if (!samePt(bend, stop)) return [crosses(other) ? bend : other];
+      const across = Math.abs(p[1] - q[1]) < .0001 ? 1 : 0, off = Math.sign(stop[1 - across] - p[1 - across]) * turn.step;
+      const dep = target.slice(), arr = stop.slice(); dep[across] += off; arr[across] += off;
+      return [dep, arr];
+    }
+    add(moveStart ? start : a);
+    if (basePts.length === 2 && moveStart && moveEnd) {
+      if (first !== b || last !== a) { add(elbow(a, b, start, first)); add(first); add(last); add(elbow(b, a, end, last)); }
+      else if (!samePt([start[0] - a[0], start[1] - a[1]], [end[0] - b[0], end[1] - b[1]])) {
+        const mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]; add(elbow(a, b, start, mid)); add(elbow(b, a, end, mid));
+      }
+    } else {
+      if (moveStart) { lead(a, basePts[1], start, first).forEach(add); add(first); }
+      basePts.slice(1, -1).forEach(add);
+      if (moveEnd) { add(last); lead(b, basePts.at(-2), end, last).reverse().forEach(add); }
+    }
+    add(moveEnd ? end : b);
+    if (pts.length === 1) pts.push(pts[0]);
+    return pts;
+  }
+  function clearOfWires(points, wires) {
+    const trim = path => {
+      for (let on = true; on && path.length > 1;) {
+        const [a, b] = path, len = Math.hypot(b[0] - a[0], b[1] - a[1]), [ux, uy] = len ? [(b[0] - a[0]) / len, (b[1] - a[1]) / len] : [0, 0];
+        let reach = 0;
+        for (const {points: q} of wires) for (let n = 1; n < q.length; n++) {
+          const [s, t] = [q[n - 1], q[n]].map(([x, y]) => ({along: (x - a[0]) * ux + (y - a[1]) * uy, off: Math.abs((x - a[0]) * uy - (y - a[1]) * ux)}));
+          if (s.off < WIRE_EPS && t.off < WIRE_EPS && Math.min(s.along, t.along) < WIRE_EPS) reach = Math.max(reach, s.along, t.along);
+        }
+        on = !len || reach > WIRE_EPS;
+        if (reach > len - WIRE_EPS) path = path.slice(1);
+        else if (on) path = [[a[0] + ux * reach, a[1] + uy * reach].map(v => +v.toFixed(6)), ...path.slice(1)];
+      }
+      return path.length > 1 ? path : [];
+    };
+    return trim(trim(points.slice()).reverse()).reverse();
+  }
+  const nearPt = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]) <= 1e-4;
+  function meanderLine(pts, a, b, from, to) {
+    if (pts.some(p => nearPt(p, a)) && pts.some(p => nearPt(p, b))) return [a, b];
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (!(L > 1e-6)) return null;
+    const ux = (b[0] - a[0]) / L, uy = (b[1] - a[1]) / L, along = p => (p[0] - a[0]) * ux + (p[1] - a[1]) * uy;
+    const on = pts.map((p, i) => ({p, i, t: along(p)})).filter(({p}) => Math.abs((p[0] - a[0]) * uy - (p[1] - a[1]) * ux) <= 1e-4);
+    const [w0, w1] = [along(from), along(to)].sort((x, y) => x - y);
+    const bumps = on.flatMap((q, k) => { const r = on[k + 1], mid = r && (q.t + r.t) / 2; return r && r.i > q.i + 1 && mid >= w0 && mid <= w1 ? [k] : []; });
+    if (!bumps.length) return null;
+    let lo = bumps[0], hi = bumps.at(-1) + 1;
+    const way = Math.sign(on[hi].t - on[lo].t), straight = k => on[k] && on[k + 1] && on[k + 1].i === on[k].i + 1 && Math.sign(on[k + 1].t - on[k].t) === way;
+    if (!way) return null;
+    while (straight(lo - 1)) lo--; while (straight(hi)) hi++;
+    const ends = [on[lo].p, on[hi].p];
+    return way < 0 ? ends.reverse() : ends;
+  }
+  function chainLine(items, a, b, from, to, whole) {
+    const long = items.filter(i => i.points.some(p => !nearPt(p, i.points[0]))), tips = long.flatMap(i => [i.points[0], i.points.at(-1)]);
+    const free = tips.filter((p, k) => !tips.some((q, j) => j !== k && nearPt(p, q)));
+    if ([a, b].every(end => tips.some(p => nearPt(p, end))) || !free.length) return {line: [a, b], kept: items};
+    const rest = [...long], pts = [free[0]], runs = [];
+    while (rest.length) {
+      const end = pts.at(-1), k = rest.findIndex(i => nearPt(i.points[0], end) || nearPt(i.points.at(-1), end));
+      if (k < 0) return null;
+      const [item] = rest.splice(k, 1), path = nearPt(item.points[0], end) ? item.points : [...item.points].reverse(), lo = pts.length - 1;
+      pts.push(...path.slice(1)); runs.push({item, lo, hi: pts.length - 1});
+    }
+    const line = meanderLine(pts, a, b, from, to), [lo, hi] = line ? line.map(p => pts.findIndex(q => nearPt(p, q))).sort((x, y) => x - y) : [];
+    if (line && runs.some(r => r.lo === lo) && runs.some(r => r.hi === hi)) {
+      const on = new Set(runs.filter(r => r.lo >= lo && r.hi <= hi).map(r => r.item)), there = pts.slice(lo, hi + 1);
+      return {line, kept: items.filter(i => on.has(i) || !long.includes(i) && there.some(p => nearPt(p, i.points[0])))};
+    }
+    const ends = [pts[0], pts.at(-1)], far = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
+    if (far(ends[0], a) + far(ends[1], b) > far(ends[0], b) + far(ends[1], a)) ends.reverse();
+    return whole && !nearPt(...ends) ? {line: ends, kept: items} : null;
+  }
+  return {...base, simplifyPolyline, convexHull, polylineLength, polylineDistance, pouredCopper, ccwAngle, circle3, through3, arcFrom3, chordCircle, arcFromChord, offsetPoly, triangulateRing, mergeConvex, rad, rotate, world, placement, drillCore, arcSweep, arcPoint, wrapDegrees, fileArc, transformArc, pathArc, pathLength, validPathArc, pathBetween, bounds, validOutline, wireVertices, stretchStop, wirePathAt, clearOfWires, meanderLine, chainLine, create, createAffine3D, affine3D: createAffine3D()};
 })();
 
 if (typeof module === "object" && module.exports) module.exports = globalThis.WaffleGeometry;

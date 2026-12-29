@@ -1,8 +1,8 @@
 "use strict";
 if (!globalThis.WafflePCBPours && typeof require === "function") require("../../kernel/geometry/pcb-pours.js");
 if (!globalThis.WafflePathRecord && typeof require === "function") require("../../shared/geometry-graphics/path-record.js");
-if (!globalThis.WaffleIdle && typeof require === "function") require("../../kernel/runtime/idle.js");
-if (!globalThis.WafflePower && typeof require === "function") require("../../kernel/runtime/power.js");
+if (!globalThis.WaffleIdle && typeof require === "function") require("../loader-workers/idle.js");
+if (!globalThis.WafflePower && typeof require === "function") require("../loader-workers/power.js");
 
 // Shell display owner for poured copper: Path2D caching, display LOD simplification,
 // frame view/damage tokens, and the live-pour display slot.

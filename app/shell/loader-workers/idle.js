@@ -1,5 +1,5 @@
 "use strict";
-if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 // WaffleIdle: background work when the page is idle (undo recording, autosave, indexes, prefetch).
 //   WaffleIdle.idle(fn, {timeout}) → id    fn({didTimeout, timeRemaining()}), like requestIdleCallback
 //   WaffleIdle.cancel(id)
@@ -44,8 +44,10 @@ globalThis.WaffleIdle = (() => {
       measured?.delete(id);
       return G.cancelIdleCallback?.(id);
     }
-    return Object.freeze({idle, cancel,
+    const api = Object.freeze({idle, cancel,
       afterFrame: fn => typeof raf === "function" ? raf.call(G, () => later(fn)) : later(fn), sampleFrame, cancelSample, native: true, slow});
+    WaffleKernelHost.provide("idle", api);
+    return api;
   }
   let busy = -Infinity, asked = -Infinity, seq = 0, timer = 0;
   const queue = new Map(), frames = new Set();   // id → {fn, due}; requested animation frames
@@ -96,5 +98,7 @@ globalThis.WaffleIdle = (() => {
     }
   }
   const afterFrame = fn => { if (frames.size && typeof raf === "function") raf.call(G, () => later(fn)); else later(fn); };
-  return Object.freeze({idle, cancel, afterFrame, sampleFrame, cancelSample, native: false, slow});
+  const api = Object.freeze({idle, cancel, afterFrame, sampleFrame, cancelSample, native: false, slow});
+  WaffleKernelHost.provide("idle", api);
+  return api;
 })();

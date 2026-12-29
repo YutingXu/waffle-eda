@@ -374,7 +374,8 @@ globalThis.WaffleDock = (() => {
     lead.style.flex = "";
     return w;
   }
-  const stripMetrics = new WeakMap();
+  const stripMetrics = new WeakMap(), dirtyTight = new Set();
+  let resizing = false, stripEpoch = 0;
   const slotSignature = slot => !slot ? "" : [...slot.children].map(n => (n.hidden ? "0" : "1") + (n.className || "") + ":" + (n.textContent || "") + ":" + n.querySelectorAll("[hidden]").length).join("\u0002");
   function stripSignature(strip, wrap, tabs) {
     const root = D.documentElement.dataset;
@@ -384,7 +385,7 @@ globalThis.WaffleDock = (() => {
     for (const t of tabs) sig += "\u0001" + (t.dataset.tabFor || "") + ":" + (t.querySelector(".dock-tab-label")?.textContent || "") + (t.classList.contains("is-active") ? "*" : "") + (t.querySelector(":scope > .dock-tab-close") ? "x" : "");
     return sig;
   }
-  function fitTabs(strip, force = false) {
+  function fitTabs(strip, force = false, measuredW = null) {
     const wrap = strip.querySelector(":scope > .dock-tab-overflow");
     if (!wrap) return;
     const over = wrap.querySelector(".dock-tab-hidden-button"), tabs = [...strip.querySelectorAll(":scope > .dock-tab-wrap")];
@@ -394,37 +395,43 @@ globalThis.WaffleDock = (() => {
     };
     if (strip.hidden || !tabs.length) {
       stripMetrics.delete(strip);
+      dirtyTight.delete(strip);
       clearTabs();
       return;
     }
-    const sig = stripSignature(strip, wrap, tabs);
     let m = !force ? stripMetrics.get(strip) : null;
-    if (m && m.sig !== sig) m = null;
-    const stripW = strip.clientWidth;
+    if (m && !(resizing && m.epoch === stripEpoch)) {
+      if (m.sig !== stripSignature(strip, wrap, tabs)) m = null;
+    }
+    const stripW = measuredW != null ? measuredW : strip.clientWidth;
     if (m && (!stripW || stripW === m.lastWidth)) return;
     const fresh = !m;
     if (fresh) {
+      const sig = stripSignature(strip, wrap, tabs);
       clearTabs();
       // Whole pixels, rounded up as calc-size() (or WaffleWholePixels, without it) lays the tabs out.
       const least = Math.ceil(tabMin(tabs[0].firstElementChild));
       const natural = tabs.map(t => Math.ceil(t.getBoundingClientRect().width - .01)), mins = natural.map(w => Math.min(w, least));
       const sum = list => list.reduce((a, b) => a + b, 0);
       m = {
-        sig, natural, mins, sumNatural: sum(natural), sumMins: sum(mins),
+        sig, epoch: stripEpoch, natural, mins, sumNatural: sum(natural), sumMins: sum(mins),
         wrapBaseW: wrap.offsetWidth, wrapOverW: 0, leadW: leadWidth(strip),
         rtl: !!(tabs[0] && getComputedStyle(tabs[0]).direction === "rtl"),
         tightNatural: null, shrunk: false, lastWidth: 0
       };
+    } else {
+      m.epoch = stripEpoch;
     }
     let budget = stripW - m.wrapBaseW;
     // A front tool's status badge follows the tabs (toolChrome). It takes the room the tabs can spare above their
     // minimum widths, so a long tab name ends in an ellipsis before the status is cut short.
     budget -= Math.min(m.leadW, Math.max(0, budget - m.sumMins));
-    if (strip.scrollLeft) strip.scrollLeft = 0;
+    if (!resizing && strip.scrollLeft) strip.scrollLeft = 0;
     if (m.sumNatural <= budget) {
       if (!fresh && !m.shrunk) {m.lastWidth = stripW; return;}
       if (m.shrunk) clearTabs();
       m.shrunk = false;
+      dirtyTight.delete(strip);
       if (m.tightNatural) tabs.forEach((w, i) => w.toggleAttribute("data-tight", m.tightNatural[i]));
       else m.tightNatural = markTight(tabs, m.rtl);
     } else {
@@ -457,7 +464,8 @@ globalThis.WaffleDock = (() => {
       }
       shrinkTo(keep.map(i => tabs[i]), keep.map(i => m.natural[i]), keep.map(i => workMins[i]), budget);
       m.shrunk = true;
-      markTight(tabs, m.rtl);
+      if (resizing) dirtyTight.add(strip);
+      else markTight(tabs, m.rtl);
     }
     m.lastWidth = stripW;
     if (fresh && stripW > 0 && m.natural.every(w => w > 0)) stripMetrics.set(strip, m);
@@ -509,10 +517,16 @@ globalThis.WaffleDock = (() => {
     if (reg.get(id)?.el) {L = move(L, id, target); render(); save();} else pendingInto = {id, target};
     openPanel(id);
   }
-  const stripObserver = typeof ResizeObserver === "function" ? new ResizeObserver(entries => {for (const en of entries) fitTabs(en.target);}) : null;
+  const stripObserver = typeof ResizeObserver === "function" ? new ResizeObserver(entries => {
+    for (const en of entries) {
+      const box = en.borderBoxSize?.[0]?.inlineSize ?? en.contentRect?.width;
+      fitTabs(en.target, false, box != null ? Math.round(box) : null);
+    }
+  }) : null;
   // A tool changes its badge and its strip controls while it is open: the strip then fits its tabs again, once per frame.
   const refit = new Set();
   const slotObserver = typeof MutationObserver === "function" ? new MutationObserver(list => {
+    stripEpoch++;
     const first = !refit.size;
     for (const m of list) {const strip = (m.target.nodeType === 1 ? m.target : m.target.parentElement)?.closest(".dock-tabs"); if (strip) refit.add(strip);}
     if (first && refit.size) requestAnimationFrame(() => {const strips = [...refit]; refit.clear(); for (const strip of strips) if (strip.isConnected) fitTabs(strip, true);});
@@ -678,6 +692,7 @@ globalThis.WaffleDock = (() => {
   }
   function render() {
     if (!L) return;
+    stripEpoch++;
     const focus = D.activeElement;
     for (const a of AREAS) {
       const box = areaEl(a); if (!box) continue;
@@ -798,12 +813,15 @@ globalThis.WaffleDock = (() => {
     placeFloats();
   }
   // Each size is a CSS variable on the one element it sizes: index.html sets the side bars' before first paint.
-  function sizes() {
-    const bench = D.getElementById("workbench"), set = (el, name, px, max) => px ? el.style.setProperty(name, "min(" + px + "px," + max + ")") : el.style.removeProperty(name);
-    set(bench, "--dock-left", L.sizes.left, "45vw");
-    set(bench, "--dock-right", L.sizes.right, "45vw");
-    set(bottomEl(), "--dock-bottom-h", L.sizes.bottom, "70vh");
+  function applySize(a) {
+    const el = a === "bottom" ? bottomEl() : D.getElementById("workbench");
+    if (!el) return;
+    const name = a === "bottom" ? "--dock-bottom-h" : "--dock-" + a, px = L.sizes[a];
+    const next = px ? "min(" + px + "px," + (a === "bottom" ? "70vh" : "45vw") + ")" : "";
+    if (el.style.getPropertyValue(name) === next) return;
+    if (next) el.style.setProperty(name, next); else el.style.removeProperty(name);
   }
+  function sizes() {for (const a of AREAS) applySize(a);}
   function collapse(side, hide) {
     D.body.classList.toggle("hide-" + side, hide);
     for (const t of D.querySelectorAll('[data-action="toggle-' + side + '"]')) {
@@ -1558,11 +1576,16 @@ globalThis.WaffleDock = (() => {
   // ---- sashes
   const sizeOf = a => {const n = areaEl(a); return n ? (a === "bottom" ? n.getBoundingClientRect().height : n.getBoundingClientRect().width) : 0;};
   const maxOf = a => a === "bottom" ? Math.max(MIN.bottom, innerHeight * .7) : Math.max(MIN[a], innerWidth * .45);
-  function setArea(a, px) {L.sizes[a] = Math.round(Math.min(maxOf(a), Math.max(MIN[a], px))); L.name = null; sizes(); syncSash(a);}
-  function syncSash(a) {
-    const s = areaEl(a)?.querySelector(":scope > .dock-sash-" + a); if (!s) return;
-    s.setAttribute("aria-valuemin", String(MIN[a])); s.setAttribute("aria-valuemax", String(Math.round(maxOf(a))));
-    s.setAttribute("aria-valuenow", String(Math.round(L.sizes[a] || sizeOf(a))));
+  const setAttr = (el, name, val) => {if (el.getAttribute(name) !== val) el.setAttribute(name, val);};
+  function setArea(a, px, sashEl, maxPx) {
+    const lim = maxPx ?? maxOf(a), next = Math.round(Math.min(lim, Math.max(MIN[a], px)));
+    if (L.sizes[a] === next) return;
+    L.sizes[a] = next; L.name = null; applySize(a); syncSash(a, sashEl, lim);
+  }
+  function syncSash(a, s = areaEl(a)?.querySelector(":scope > .dock-sash-" + a), maxPx = maxOf(a)) {
+    if (!s) return;
+    setAttr(s, "aria-valuemin", String(MIN[a])); setAttr(s, "aria-valuemax", String(Math.round(maxPx)));
+    setAttr(s, "aria-valuenow", String(Math.round(L.sizes[a] || sizeOf(a))));
   }
   function groupPair(s) {
     const a = s.dataset.area, i = +s.dataset.group, gr = L.areas[a]?.[i], prev = s.previousElementSibling?.closest?.(".dock-group");
@@ -1586,24 +1609,43 @@ globalThis.WaffleDock = (() => {
     syncGroupSash(s);
   }
   function sashDown(e) {
-    const s = e.target.closest?.(".dock-sash"); if (!s || e.button !== 0) return;
+    const s = e.target.closest?.(".dock-sash"); if (!s || e.button !== 0 || resizing) return;
     e.preventDefault(); s.classList.add("is-dragging"); D.body.classList.add("dock-resizing");
+    resizing = true;
     const kind = s.dataset.sash, startX = e.clientX, startY = e.clientY;
     const start = kind === "group" ? (() => {const {a, g} = groupPair(s); const r = g?.getBoundingClientRect(); return a === "bottom" ? r?.width : r?.height;})() : sizeOf(kind);
+    const maxPx = kind === "group" ? 0 : maxOf(kind);
+    // Isolate layout/style/paint of docked groups and the editor area during an active sash drag so moving
+    // one edge does not invalidate untouched panes; restored immediately on release so fixed popovers are unaffected.
+    const contained = [];
+    const isolate = (node, mode) => { if (node) { contained.push([node, node.style.contain]); node.style.contain = mode; } };
+    isolate(D.getElementById("editor-area"), "layout style paint");
+    for (const g of D.querySelectorAll(".dock-area > .dock-group:not(.dock-empty)")) isolate(g, "layout style paint");
     // One layout change per frame however fast the pointer reports: the canvases and panels then follow
     // it in that frame (editor.js redraws a resized pane before paint).
     let last = null, frame = 0;
     const apply = () => {
       frame = 0; const m = last; if (!m) return; last = null;
       const dx = m.clientX - startX, dy = m.clientY - startY;
-      if (kind === "left") setArea("left", start + dx); else if (kind === "right") setArea("right", start - dx);
-      else if (kind === "bottom") setArea("bottom", start - dy);
+      if (kind === "left") setArea("left", start + dx, s, maxPx); else if (kind === "right") setArea("right", start - dx, s, maxPx);
+      else if (kind === "bottom") setArea("bottom", start - dy, s, maxPx);
       else setGroup(s, start + (s.dataset.area === "bottom" ? dx : dy));
     };
     const follow = m => {last = {clientX: m.clientX, clientY: m.clientY}; if (!frame) frame = requestAnimationFrame(apply);};
     // The resize ends when its capture does, even when a render removes a group sash mid-drag (Escape
     // closed the panel beside it): the body must not keep dock-resizing (no cursors, no text selection).
-    const done = () => {if (frame) cancelAnimationFrame(frame); apply(); s.classList.remove("is-dragging"); D.body.classList.remove("dock-resizing"); save(); try {globalThis.dispatchEvent(new Event("resize"));} catch {}};
+    const done = () => {
+      if (frame) cancelAnimationFrame(frame);
+      apply();
+      resizing = false;
+      for (const [node, prev] of contained) node.style.contain = prev;
+      if (dirtyTight.size) {
+        const list = [...dirtyTight]; dirtyTight.clear();
+        for (const strip of list) if (strip.isConnected) markTight([...strip.querySelectorAll(":scope > .dock-tab-wrap")], stripMetrics.get(strip)?.rtl);
+      }
+      s.classList.remove("is-dragging"); D.body.classList.remove("dock-resizing"); save();
+      try {globalThis.dispatchEvent(new Event("resize"));} catch {}
+    };
     globalThis.WafflePointerDrag.follow(s, e, {move: follow, end: done});
   }
   function sashReset(s) {

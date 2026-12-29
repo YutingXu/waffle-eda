@@ -1,605 +1,255 @@
 "use strict";
-// Live-session trust rules in app/packages/collab-ui/collab-presence.js, driven through its real message handling with
-// LinkeDOM, the real CRDT and a scripted transport (the transport's own identity checks are in
-// tests/project/collab-transport.cjs). A guest that joined from an invitation naming its host:
-//   * applies a live edit only when every operation is the verified sender's own;
-//   * takes other people's edits (a catch-up, a shared version) only from the host; from anyone
-//     else they are cut down to that sender's own edits;
-//   * accepts a merge snapshot and a shared-restore boundary only from the host, so nobody else can
-//     retire its personal undo history or move the restore boundary;
-//   * answers a restore check only from the host;
-//   * keeps no timer faster than the 20 s heartbeat while nobody drags (energy).
-// Node with LinkeDOM (scripts/test-jsc.sh skips it).
-const assert = require("node:assert/strict");
-const {parseHTML} = require("linkedom");
+// Live-session trust rules in collab-presence.js (Node + LinkeDOM).
+const assert = require("node:assert/strict"), {parseHTML} = require("linkedom"); const H = require("../support/project-test.cjs"), {clone, loadApp, resistorDef, tick} = H;
 const {window, document} = parseHTML("<!doctype html><html><body><div id=editor-area><div id=editor-panes></div></div></body></html>");
 Object.assign(globalThis, {window, document, HTMLElement: window.HTMLElement, MutationObserver: class { observe() {} }});
-const proto = window.HTMLElement.prototype;
-proto.showModal = function () { this.setAttribute("open", ""); this.open = true; };
-proto.close = function () { this.removeAttribute("open"); this.open = false; this.dispatchEvent(new window.Event("close")); this.onclose?.(); };
+Object.assign(window.HTMLElement.prototype, {
+  showModal() { this.setAttribute("open", ""); this.open = true; },
+  close() { this.removeAttribute("open"); this.open = false; this.dispatchEvent(new window.Event("close")); this.onclose?.(); }
+});
 window.HTMLCanvasElement.prototype.getContext = () => ({measureText: () => ({actualBoundingBoxLeft: 30, actualBoundingBoxRight: 30, actualBoundingBoxAscent: 40, actualBoundingBoxDescent: 0})});
-const intervals = [];
-const realInterval = setInterval;
-globalThis.setInterval = (fn, ms) => { intervals.push(ms); return realInterval(fn, ms); };
-require("../../app/kernel/model/model.js");
-require("../../app/kernel/runtime/project-session.js");
-require("../../app/kernel/format2/format-2-codec.js");
-require("../../app/kernel/collab/collab-crdt.js");
-const A = globalThis.Waffle, C = globalThis.WaffleCollabCRDT;
-
-// ---- a minimal editor host -------------------------------------------------------------------------
-const def = {id: "def-r", name: "Resistor", prefix: "R", symbol: {shapes: [], pins: [{x: -3, y: 0, number: "1"}, {x: 3, y: 0, number: "2"}]},
-  footprint: {shapes: [], pads: [{x: -1, y: 0, w: .8, h: .9, number: "1"}, {x: 1, y: 0, w: .8, h: .9, number: "2"}]}};
-const base = A.project("Shared", [def]);
-base.documents[1].id = "doc-pcb";
-base.documents[1].items.push({id: "v1", kind: "via", x: 3, y: 3, diameter: .6});
-A.validate(base);
-let project = A.project("Mine", [def]);
-const notes = [];
-const listeners = new Map();
+const intervals = [], realInterval = setInterval; globalThis.setInterval = (fn, ms) => (intervals.push(ms), realInterval(fn, ms));
+loadApp("model", "project-session", "format-2-codec", "collab-crdt"); const A = Waffle, C = WaffleCollabCRDT, def = resistorDef(), base = A.project("Shared", [def]);
+base.documents[1].id = "doc-pcb"; base.documents[1].items.push({id: "v1", kind: "via", x: 3, y: 3, diameter: .6}); A.validate(base); let project = A.project("Mine", [def]), wire = null;
+const notes = [], listeners = new Map(), sent = [], prefs = new Map([["collab.realtime", true]]), stored = new Map();
+const emit = (type, arg) => { for (const f of listeners.get(type) || []) f(arg); };
 const host = {
   project: () => project, revision: () => 1, isDirty: () => false, drag: () => null, tool: () => "select", selection: () => [], defs: () => new Map(),
   docById: id => project.documents.find(d => d.id === id), currentId: () => project.documents[0].id, selectDocument() {}, panes: () => [],
   view: () => ({camera: () => ({cx: 0, cy: 0, scale: 1, flipped: false}), worldToScreen: p => p, screenToWorld: p => p}), canvas: () => null, pointer: () => null,
-  derive(fn) { fn(); }, markUnsaved() {}, info(text) { notes.push(String(text)); }, undoSteps: () => ({history: [], future: []}), redraw() {},
+  derive(fn) { fn(); }, markUnsaved() {}, info: t => notes.push(String(t)), undoSteps: () => ({history: [], future: []}), redraw() {},
   async replaceProject(p, o) { if (o.current && !o.current()) return false; project = p; return true; },
-  on(type, fn) { if (!listeners.has(type)) listeners.set(type, new Set()); listeners.get(type).add(fn); return () => listeners.get(type).delete(fn); },
-  registerAction() {}, addRenderer: () => () => {}
+  on(t, fn) { if (!listeners.has(t)) listeners.set(t, new Set()); listeners.get(t).add(fn); return () => listeners.get(t).delete(fn); }, registerAction() {}, addRenderer: () => () => {}
 };
-require("../../app/shell/workbench/nav-common.js");
-Object.assign(globalThis.WaffleNavCommon, {ready: fn => fn(host), toast() {}});
-// Dialogs are the shared builder's (app/shell/ui/dialog.js), built from the UI kit.
-require("../../app/shell/ui/dialog.js");
-require("../../app/shell/ui/kit.js");
+loadApp("nav-common", "ui/dialog", "ui/kit"); Object.assign(WaffleNavCommon, {ready: fn => fn(host), toast() {}});
 let answer = false;
-globalThis.WaffleShell = {dialog: globalThis.WaffleUI.dialog, confirm: async () => answer};
-const prefs = new Map([["collab.realtime", true]]), stored = new Map();
-globalThis.localStorage = {getItem: k => stored.has(k) ? stored.get(k) : null, setItem: (k, v) => stored.set(k, String(v)), removeItem: k => stored.delete(k)};
-globalThis.WafflePref = {get: (k, d) => prefs.has(k) ? prefs.get(k) : d, set: (k, v) => prefs.set(k, v)};
-globalThis.WaffleCollabCursors = {create: () => ({refresh() {}, request() {}, sample() {}, stop() {}}), waypoints: () => ({move() {}, reset() {}})};
-globalThis.WaffleCollabObjectMotion = {create: () => ({change() {}, cancel() {}, localChange() {}, clear() {}, stop() {}}), limits: {items: 32, points: 2048}};
-
-// ---- a scripted transport ----------------------------------------------------------------------------
-const HOST = "p" + "H".repeat(22), MAL = "p" + "M".repeat(22), ME = "p" + "G".repeat(22);
-let wire = null;
-const sent = [];
+Object.assign(globalThis, {
+  WaffleShell: {dialog: WaffleUI.dialog, confirm: async () => answer},
+  localStorage: {getItem: k => stored.has(k) ? stored.get(k) : null, setItem: (k, v) => stored.set(k, String(v)), removeItem: k => stored.delete(k)},
+  WafflePref: {get: (k, d) => prefs.has(k) ? prefs.get(k) : d, set: (k, v) => prefs.set(k, v)},
+  WaffleCollabCursors: {create: () => ({refresh() {}, request() {}, sample() {}, stop() {}}), waypoints: () => ({move() {}, reset() {}})},
+  WaffleCollabObjectMotion: {create: () => ({change() {}, cancel() {}, localChange() {}, clear() {}, stop() {}}), limits: {items: 32, points: 2048}},
+  WaffleLazy: {forContent: async () => {}, forProject: async () => {}}
+});
+const HOST = "p" + "H".repeat(22), MAL = "p" + "M".repeat(22), ME = "p" + "G".repeat(22), KEY = "ABCD-EFGH-JKMN-PQRS-TUVW-XYZ2-3456";
 globalThis.WaffleCollabTransport = {
-  constants: {MAX_BODY: 8 * 1024 * 1024, CHUNK: 256 * 1024, PROTOCOL: 3},
-  newRoomKey: () => "ABCD-EFGH-JKMN-PQRS-TUVW-XYZ2-3456", newSalt: () => "S".repeat(22),
-  invitation: () => ({link: "", text: ""}),
+  constants: {MAX_BODY: 8 * 1024 * 1024, CHUNK: 256 * 1024, PROTOCOL: 3}, newRoomKey: () => KEY, newSalt: () => "S".repeat(22), invitation: () => ({link: "", text: ""}),
   parseHostInvitation: t => /#atrium-host=1&/.test(t) ? {relay: "wss://collab.example.org", token: "T".repeat(24), name: "Alice"} : null,
-  async connect(o) {
-    wire = o;
-    return {peer: ME, room: "r", state: "open", rtc: true, send(kind, body) { sent.push({kind, body}); return Promise.resolve(); }, paths: () => new Map(), close() {}};
-  }
+  async connect(o) { wire = o; return {peer: ME, room: "r", state: "open", rtc: true, send: (k, b) => (sent.push({kind: k, body: b}), Promise.resolve()), paths: () => new Map(), close() {}}; }
 };
-globalThis.WaffleLazy = {forContent: async () => {}, forProject: async () => {}};
-require("../../app/packages/collab-ui/collab-presence.js");
-const Live = globalThis.WaffleCollabLive;
-const tick = () => new Promise(r => setTimeout(r, 0));
-const say = (kind, body, from) => wire.onMessage(kind, body, from, {host: from === HOST});
-const item = id => project.documents.flatMap(d => d.items).find(i => i.id === id);
-const clone = v => JSON.parse(JSON.stringify(v));
-const until = async test => { for (let i = 0; i < 100 && !test(); i++) await tick(); return test(); };
-const edit = fn => { fn(project); for (const f of listeners.get("change") || []) f(); Live.flush(); };
-
+loadApp("collab-presence"); const Live = WaffleCollabLive, say = (k, b, f) => wire.onMessage(k, b, f, {host: f === HOST});
+const hello = (from, name, extra = {}) => say("hello", {name, has: true, vv: {}, personalUndo: 2, joinRound: 1, ...extra}, from);
+const item = id => project.documents.flatMap(d => d.items).find(i => i.id === id); const until = async test => { for (let i = 0; i < 100 && !test(); i++) await tick(); return test(); };
+const edit = fn => { fn(project); emit("change"); Live.flush(); }; const btn = (root, text) => [...root.querySelectorAll("button")].find(b => b.textContent === text);
+const closeDialogs = () => { for (const d of document.querySelectorAll("dialog[open]")) d.close(); };
 require("../support/async-suite.cjs")(async () => {
-  // A new project can take this window before the connection is ready, even with identical saved IDs.
+  // 1. Project switch during start/join and Save-and-join races.
   for (const action of ["start", "join"]) {
-    const pending = Live[action]("local", "ABCD-EFGH-JKMN-PQRS-TUVW-XYZ2-3456");
-    project = clone(project);
-    for (const replaced of listeners.get("replace") || []) replaced();
-    assert.equal(await pending, undefined, action + " cannot follow a project switch during loading");
-    assert.equal(Live.session(), null);
+    const pending = Live[action]("local", KEY); project = clone(project); emit("replace"); assert.deepEqual([await pending, Live.session()], [undefined, null], action);
   }
-  // The first save reopens the same draft from its new folder. An identical
-  // copy replacing it before or during that save cannot continue the join.
-  const dirty = host.isDirty, owner = {id:"window", projectEpoch:1, get project() { return project; }};
-  host.activeProjectId = () => owner.id;
-  host.session = id => id === owner.id ? owner : null;
+  const dirty = host.isDirty, owner = {id: "window", projectEpoch: 1, get project() { return project; }};
+  Object.assign(host, {activeProjectId: () => owner.id, session: id => id === owner.id ? owner : null});
   for (const when of ["before", "during", "another draft", "first save"]) {
-    let saves = 0, folder = null;
-    host.isDirty = () => !folder;
-    host.folderProject = () => folder;
+    let saves = 0, folder = null; host.isDirty = () => !folder; host.folderProject = () => folder;
     const replace = () => {
-      project = clone(project);
-      folder = {project};
-      const sameProject = when === "first save" || when === "another draft";
-      if (!sameProject) owner.projectEpoch++;
-      if (when === "another draft") project.revision = {id:"next", letter:"B", status:"draft"};
-      for (const replaced of listeners.get("replace") || []) replaced({sameProject});
+      project = clone(project); folder = {project}; const sameProject = when === "first save" || when === "another draft"; if (!sameProject) owner.projectEpoch++;
+      if (when === "another draft") project.revision = {id: "next", letter: "B", status: "draft"}; emit("replace", {sameProject});
     };
-    host.saveProject = async () => { saves++; replace(); return true; };
-    const join = Live.dialog();
-    const joining = [...join.querySelectorAll("button")].find(b => b.textContent === "Join with this key").onclick();
-    await tick();
-    const save = [...document.querySelectorAll("dialog[open] button")].find(b => b.textContent === "Save and join");
-    assert.ok(save);
-    if (when === "before") replace();
-    save.click();
-    await joining;
-    assert.equal(saves, when === "before" ? 0 : 1, "the old prompt cannot save a replacement");
-    assert.equal(!!Live.session(), when === "first save", when);
-    Live.leave();
-    delete project.revision;
-    for (const d of document.querySelectorAll("dialog[open]")) d.close();
+    host.saveProject = async () => (saves++, replace(), true); const join = Live.dialog(), joining = btn(join, "Join with this key").onclick(); await tick();
+    const saveBtn = btn(document, "Save and join"); assert.ok(saveBtn); if (when === "before") replace(); saveBtn.click(); await joining;
+    assert.deepEqual([saves, !!Live.session()], [when === "before" ? 0 : 1, when === "first save"], when); Live.leave(); delete project.revision; closeDialogs();
   }
-  host.isDirty = dirty;
-  delete host.saveProject;
-  delete host.activeProjectId;
-  delete host.session;
-  delete host.folderProject;
-  // Join through an invitation naming HOST, and adopt its snapshot.
-  const hostReplica = C.create({replica: HOST, project: JSON.parse(JSON.stringify(base))});
-  const malReplica = C.create({replica: MAL, project: JSON.parse(JSON.stringify(base))});
-  await Live.join("wss://relay.test", "ABCD-EFGH-JKMN-PQRS-TUVW-XYZ2-3456", HOST);
-  wire.onState("open", {peers: 2});
-  say("hello", {name: "Host", has: true, vv: hostReplica.vv(), waypoints: true, personalUndo: 2, sharedRestore: "host", joinRound: 1}, HOST);
-  say("hello", {name: "Mallory", has: true, vv: malReplica.vv(), waypoints: true, personalUndo: 2, sharedRestore: "host", joinRound: 1}, MAL);
-  const want = sent.find(m => m.kind === "want");
-  assert.equal(want?.body.to, HOST, "a joining guest asks the host for the project");
-  say("snapshot", {to: ME, joinRound: Live.session().joinRound, snap: JSON.parse(JSON.stringify(malReplica.snapshot()))}, MAL);
-  await tick();
-  assert.equal(project.name, "Mine", "an unsolicited snapshot from someone else is ignored");
-  say("snapshot", {to: ME, joinRound: Live.session().joinRound, snap: JSON.parse(JSON.stringify(hostReplica.snapshot()))}, HOST);
-  for (let i = 0; i < 50 && !Live.session()?.r; i++) await tick();
-  assert.equal(project.name, "Shared", "joined the host's project");
-  const S = Live.session();
-  assert.equal(S.host, HOST);
+  host.isDirty = dirty; delete host.saveProject; delete host.activeProjectId; delete host.session; delete host.folderProject;
 
-  // Forged authors: a live edit carrying the host's replica id, sent by Mallory, is refused.
-  const hostEdit = (() => { const p = hostReplica.project(); p.documents[1].items.find(i => i.id === "v1").x = 40; return hostReplica.commit(p); })();
-  say("ops", JSON.parse(JSON.stringify(hostEdit)), MAL);
-  assert.equal(item("v1").x, 3, "a live edit in someone else's name is refused");
-  say("ops", JSON.parse(JSON.stringify(hostEdit)), HOST);
-  assert.equal(item("v1").x, 40, "the author's own edit applies");
+  // 2. Host-only initial snapshot, forged authors, host-only catch-up.
+  const hostReplica = C.create({replica: HOST, project: clone(base)}), malReplica = C.create({replica: MAL, project: clone(base)});
+  await Live.join("wss://relay.test", KEY, HOST); wire.onState("open", {peers: 2}); hello(HOST, "Host", {vv: hostReplica.vv(), waypoints: true, sharedRestore: "host"});
+  hello(MAL, "Mallory", {vv: malReplica.vv(), waypoints: true, sharedRestore: "host"}); assert.equal(sent.find(m => m.kind === "want")?.body.to, HOST);
+  say("snapshot", {to: ME, joinRound: Live.session().joinRound, snap: clone(malReplica.snapshot())}, MAL); await tick(); assert.equal(project.name, "Mine");
+  say("snapshot", {to: ME, joinRound: Live.session().joinRound, snap: clone(hostReplica.snapshot())}, HOST);
+  assert.ok(await until(() => Live.session()?.r)); assert.deepEqual([project.name, Live.session().host], ["Shared", HOST]); const S = Live.session();
+  const hostEdit = H.collabChange(hostReplica, p => { p.documents[1].items.find(i => i.id === "v1").x = 40; }); say("ops", clone(hostEdit), MAL); assert.equal(item("v1").x, 3);
+  say("ops", clone(hostEdit), HOST); assert.equal(item("v1").x, 40); const malEdit = H.collabChange(malReplica, p => { p.name = "Mallory was here"; });
+  const hostEdit2 = H.collabChange(hostReplica, p => { p.documents[1].items.find(i => i.id === "v1").diameter = 2; });
+  say("ops", {from: MAL, catchUp: true, to: ME, ops: [...clone(hostEdit2).ops, ...clone(malEdit).ops]}, MAL);
+  assert.deepEqual([project.name, item("v1").diameter], ["Mallory was here", .6]);
+  say("ops", {from: HOST, catchUp: true, to: ME, ops: hostEdit2.ops}, HOST); assert.equal(item("v1").diameter, 2);
 
-  // Mallory's own edit applies; her "catch-up" carrying the host's edits is cut down to her own.
-  const malEdit = (() => { const p = malReplica.project(); p.name = "Mallory was here"; return malReplica.commit(p); })();
-  const hostEdit2 = (() => { const p = hostReplica.project(); p.documents[1].items.find(i => i.id === "v1").diameter = 2; return hostReplica.commit(p); })();
-  const forgedOther = JSON.parse(JSON.stringify(hostEdit2));
-  say("ops", {from: MAL, catchUp: true, to: ME, ops: [...forgedOther.ops, ...JSON.parse(JSON.stringify(malEdit)).ops]}, MAL);
-  assert.equal(project.name, "Mallory was here", "her own edits in a catch-up apply");
-  assert.equal(item("v1").diameter, .6, "someone else's edits in her catch-up do not");
-  say("ops", {from: HOST, catchUp: true, to: ME, ops: forgedOther.ops}, HOST);
-  assert.equal(item("v1").diameter, 2, "the host's catch-up carries others' edits");
-
-  // A property of a board is one value: of two edits made at once one is kept, and the other's author is told what is lost.
+  // 3. Whole-value board property conflicts report lost edits once.
   {
-    for (const m of ["stackup", "rigid-flex", "diff"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-    const hosts = fn => { const p = hostReplica.project(); fn(p.documents[1]); const b = hostReplica.commit(p); return () => say("ops", clone(b), HOST); };
+    loadApp("stackup", "rigid-flex", "diff"); const hosts = fn => { const b = H.collabChange(hostReplica, p => fn(p.documents[1])); return () => say("ops", clone(b), HOST); };
     const told = async fn => { notes.length = 0; await fn(); for (let i = 0; i < 5; i++) await tick(); return notes.filter(n => /at the same time/.test(n)); };
-    const catchHostUp = () => { for (const m of sent.filter(m => m.kind === "ops")) hostReplica.receive(clone({from: ME, ops: m.body.ops.filter(op => op.ts.r === ME)}), {author: ME}); sent.length = 0; };
-    const bend = {id: "b1", name: "Fold", a: [5, 0], b: [5, 9], angle: 90, radius: 1, width: 0, dynamic: false}, plate = {id: "s1", name: "Plate", side: "Top", material: "FR-4", thickness: .2, points: [[0, 0], [2, 0], [2, 2]]};
-    const board = () => project.documents[1], stack = clone(globalThis.WaffleStackup.preset(2)); delete stack.derived;
-    hosts(d => { d.stackup = clone(stack); d.outline = [[0, 0], [20, 0], [20, 9], [0, 9]]; })();
-    sent.length = 0;
-    let late = hosts(d => { d.stackup.stiffeners = [plate]; });
+    const catchHostUp = () => {
+      for (const m of sent.filter(m => m.kind === "ops")) hostReplica.receive(clone({from: ME, ops: m.body.ops.filter(op => op.ts.r === ME)}), {author: ME}); sent.length = 0;
+    };
+    const bend = {id: "b1", name: "Fold", a: [5, 0], b: [5, 9], angle: 90, radius: 1, width: 0, dynamic: false};
+    const plate = {id: "s1", name: "Plate", side: "Top", material: "FR-4", thickness: .2, points: [[0, 0], [2, 0], [2, 2]]};
+    const board = () => project.documents[1], stack = clone(WaffleStackup.preset(2)); delete stack.derived;
+    hosts(d => { d.stackup = clone(stack); d.outline = [[0, 0], [20, 0], [20, 9], [0, 9]]; })(); sent.length = 0; let late = hosts(d => { d.stackup.stiffeners = [plate]; });
     assert.deepEqual(await told(() => edit(p => { p.documents[1].stackup.bends = [bend]; })), []);
-    // Clocks tie, so the replica id decides; the host's id is the higher one.
-    const one = await told(late);
-    assert.deepEqual([board().stackup.bends, board().stackup.stiffeners.length], [undefined, 1], "one stack is kept whole");
-    assert.deepEqual(one, ["Host changed " + board().name + " at the same time, and their version was kept. Not in it: Bend line Fold added. Make your change again if you still need it."]);
-    catchHostUp();
-    assert.deepEqual(await told(hosts(d => { d.stackup.stiffeners[0].thickness = .3; })), [], "told once");
-    edit(p => { p.documents[1].stackup.bends = [bend]; }); catchHostUp();
-    assert.deepEqual(await told(hosts(d => { d.stackup.bends = []; })), [], "someone who saw the change may undo it");
-    late = hosts(d => { d.outline = [[0, 0], [30, 0], [30, 9], [0, 9]]; });
-    edit(p => { p.documents[1].outline = [[0, 0], [20, 0], [20, 15], [0, 15]]; });
-    assert.match((await told(late))[0], /Not in it: Board outline of .* changed: 20 × 9 mm → 20 × 15 mm/, "so for every property of the board");
-    catchHostUp();
-    // One side may hold no value: both people add a board's first one, or one of them removes what the other changes.
-    late = hosts(d => { d.layerNames = {"Mechanical 3": "Glue"}; });
-    edit(p => { p.documents[1].layerNames = {"Mechanical 3": "Shield"}; });
-    assert.equal((await told(late)).length, 1, "two first values");
-    catchHostUp();
-    late = hosts(d => { delete d.stackup; });
-    edit(p => { p.documents[1].stackup.stiffeners[0].thickness = .4; });
-    assert.match((await told(late))[0], /Not in it: Stiffener Plate: thickness .* → 0\.4 mm\./, "a removed stack");
-    assert.equal(board().stackup, undefined);
-    catchHostUp();
-    hosts(d => { d.stackup = clone(stack); })(); sent.length = 0;
-    late = hosts(d => { d.stackup.stiffeners = [plate]; });
-    edit(p => { delete p.documents[1].stackup; });
-    assert.match((await told(late))[0], /Not in it: Stack-up of .* changed: \d+ → 0 layers/, "a removal that did not stand");
-    catchHostUp();
-    late = hosts(d => { d.pcbDrawing = {annotations: {}}; });
-    edit(p => { p.documents[1].pcbDrawing = {annotations: {"components/data#1": []}}; });
-    assert.deepEqual(await told(late), [], "the drawing that holds poured copper is no one's edit");
-    catchHostUp();
+    const expectedMsg = "Host changed " + board().name + " at the same time, and their version was kept. Not in it: Bend line Fold added. Make your change again if you still need it.";
+    assert.deepEqual([await told(late), board().stackup.bends, board().stackup.stiffeners.length], [[expectedMsg], undefined, 1]);
+    catchHostUp(); assert.deepEqual(await told(hosts(d => { d.stackup.stiffeners[0].thickness = .3; })), []); edit(p => { p.documents[1].stackup.bends = [bend]; }); catchHostUp();
+    assert.deepEqual(await told(hosts(d => { d.stackup.bends = []; })), []);
+    for (const [hostFn, myFn, match] of [
+      [d => { d.outline = [[0, 0], [30, 0], [30, 9], [0, 9]]; }, d => { d.outline = [[0, 0], [20, 0], [20, 15], [0, 15]]; }, /Not in it: Board outline of .* changed: 20 × 9 mm → 20 × 15 mm/],
+      [d => { d.layerNames = {"Mechanical 3": "Glue"}; }, d => { d.layerNames = {"Mechanical 3": "Shield"}; }, /at the same time/],
+      [d => { delete d.stackup; }, d => { d.stackup.stiffeners[0].thickness = .4; }, /Not in it: Stiffener Plate: thickness .* → 0\.4 mm\./]]) {
+      late = hosts(hostFn); edit(p => myFn(p.documents[1])); assert.match((await told(late))[0], match); catchHostUp();
+    }
+    assert.equal(board().stackup, undefined); hosts(d => { d.stackup = clone(stack); })(); sent.length = 0;
+    late = hosts(d => { d.stackup.stiffeners = [plate]; }); edit(p => { delete p.documents[1].stackup; });
+    assert.match((await told(late))[0], /Not in it: Stack-up of .* changed: \d+ → 0 layers/); catchHostUp();
+    late = hosts(d => { d.pcbDrawing = {annotations: {}}; }); edit(p => { p.documents[1].pcbDrawing = {annotations: {"components/data#1": []}}; });
+    assert.deepEqual(await told(late), []); catchHostUp();
   }
 
-  // A shared-restore boundary from anyone but the host is ignored (it would retire personal undo).
-  edit(() => { item("v1").y = 9; });
-  assert.ok(S.r.canUndo(), "a personal edit to undo");
-  const vv = S.r.vv(), malNext = (() => { const p = malReplica.project(); p.name = "Restored by Mallory"; return malReplica.commit(p); })();
-  const fake = {to: ME, joinRound: Live.session().joinRound, batches: [JSON.parse(JSON.stringify(malNext))], restore: MAL + ".1", through: {...vv}, restoredAt: {...vv, [MAL]: (vv[MAL] || 0) + 1}};
-  say("ops", fake, MAL);
-  assert.equal(S.restoreBoundary, undefined, "a non-host cannot set the restore boundary");
-  assert.ok(S.r.canUndo(), "personal history survives a forged restore");
-  const spoof = {...fake, restore: HOST + ".1", restoredAt: {...vv, [HOST]: (vv[HOST] || 0) + 1}};
-  say("ops", spoof, MAL);
-  assert.equal(S.restoreBoundary, undefined, "nor by naming the host as the restore's author");
-  // The host's own shared version does set it.
-  const hv = S.r.vv(), hostRestore = (() => { const p = hostReplica.project(); p.name = "Restored by host"; return hostReplica.commit(p, {recordUndo: false}); })();
-  say("ops", {to: ME, joinRound: Live.session().joinRound, batches: [JSON.parse(JSON.stringify(hostRestore))], restore: HOST + ".1", through: {...hv}, restoredAt: {...hv, [HOST]: (hv[HOST] || 0) + 1}}, HOST);
-  assert.equal(S.restoreBoundary?.restore, HOST + ".1", "the host's shared restore sets the boundary");
-  assert.equal(project.name, "Restored by host");
+  // 4. Shared-restore boundary, group-library, merge snapshot, restore check, openPrivately, energy.
+  edit(() => { item("v1").y = 9; }); assert.ok(S.r.canUndo()); const vv = S.r.vv(), malNext = H.collabChange(malReplica, p => { p.name = "Restored by Mallory"; });
+  const fake = {to: ME, joinRound: S.joinRound, batches: [clone(malNext)], restore: MAL + ".1", through: {...vv}, restoredAt: {...vv, [MAL]: (vv[MAL] || 0) + 1}};
+  say("ops", fake, MAL); assert.ok(S.restoreBoundary === undefined && S.r.canUndo());
+  say("ops", {...fake, restore: HOST + ".1", restoredAt: {...vv, [HOST]: (vv[HOST] || 0) + 1}}, MAL); assert.equal(S.restoreBoundary, undefined);
+  const hv = S.r.vv(), hostRestore = H.collabChange(hostReplica, p => { p.name = "Restored by host"; }, {recordUndo: false});
+  say("ops", {to: ME, joinRound: S.joinRound, batches: [clone(hostRestore)], restore: HOST + ".1", through: {...hv}, restoredAt: {...hv, [HOST]: (hv[HOST] || 0) + 1}}, HOST);
+  assert.deepEqual([S.restoreBoundary?.restore, project.name], [HOST + ".1", "Restored by host"]); const groupMessages = [], libBefore = JSON.stringify(project);
+  const conn = Live.bindGroupLibrary({receive: (b, f) => groupMessages.push([b, f]), opened() {}, left() {}, offline() {}, ended() {}});
+  say("group-library", {to: MAL, op: "find"}, HOST); say("group-library", {to: ME, op: "find"}, HOST); assert.deepEqual(groupMessages, [[{to: ME, op: "find"}, HOST]]);
+  sent.length = 0; conn.send({op: "find"}); assert.equal(sent.at(-1).kind, "group-library"); conn.close(); say("group-library", {to: ME, op: "find"}, HOST);
+  assert.deepEqual([groupMessages.length, JSON.stringify(project)], [1, libBefore]);
+  const beforeVV = JSON.stringify(S.r.vv()), rogue = C.create({replica: MAL + "x", project: clone(base)}); H.collabChange(rogue, p => { p.name = "Merged from Mallory"; });
+  say("snapshot", {to: ME, joinRound: S.joinRound, snap: clone(rogue.snapshot())}, MAL); assert.ok(JSON.stringify(S.r.vv()) === beforeVV && project.name !== "Merged from Mallory");
+  sent.length = 0; say("restore", {id: "x.1", phase: "check"}, MAL); assert.ok(!sent.some(m => m.kind === "restore") && S.restoreHold === undefined);
+  const jumps = []; host.historyGo = (n, tip) => jumps.push([n, tip]); loadApp("history-panel");
+  const dlg = () => [...document.querySelectorAll("dialog[open]")].find(d => d.textContent.includes("Leave the live session?"));
+  WaffleHistoryPanel.openPrivately("tip-1", "Branch A"); btn(dlg(), "Cancel").click(); assert.ok(!dlg() && Live.active() && !jumps.length);
+  WaffleHistoryPanel.openPrivately("tip-1", "Branch A"); btn(dlg(), "Leave and open").click();
+  assert.deepEqual([Live.active(), jumps, intervals.filter(ms => ms < 15000), wire.heartbeat, typeof wire.onBeat], [false, [[0, "tip-1"]], [], 20000, "function"]); Live.leave(true);
 
-  // Group messages are explicitly enabled and stay outside the project CRDT and its version vector.
-  const groupMessages = [], libraryBefore = JSON.stringify(project);
-  const connection = Live.bindGroupLibrary({receive: (body, from) => groupMessages.push([body, from]), opened() {}, left() {}, offline() {}, ended() {}});
-  say("group-library", {to: MAL, op: "find"}, HOST);
-  say("group-library", {to: ME, op: "find"}, HOST);
-  assert.deepEqual(groupMessages, [[{to: ME, op: "find"}, HOST]]);
-  sent.length = 0; connection.send({op: "find"}); assert.equal(sent.at(-1).kind, "group-library");
-  connection.close(); say("group-library", {to: ME, op: "find"}, HOST);
-  assert.equal(groupMessages.length, 1); assert.equal(JSON.stringify(project), libraryBefore);
-
-  // Snapshot merges (catch-up after the log was trimmed) come from the host only.
-  const before = JSON.stringify(S.r.vv());
-  const rogue = C.create({replica: MAL + "x", project: JSON.parse(JSON.stringify(base))});
-  const p2 = rogue.project(); p2.name = "Merged from Mallory"; rogue.commit(p2);
-  say("snapshot", {to: ME, joinRound: Live.session().joinRound, snap: JSON.parse(JSON.stringify(rogue.snapshot()))}, MAL);
-  assert.equal(JSON.stringify(S.r.vv()), before, "a merge snapshot from a guest is ignored");
-  assert.notEqual(project.name, "Merged from Mallory");
-
-  // A restore check from anyone but the host gets no answer and holds nothing.
-  sent.length = 0;
-  say("restore", {id: "x.1", phase: "check"}, MAL);
-  assert.ok(!sent.some(m => m.kind === "restore"), "no answer to a non-host restore check");
-  assert.equal(S.restoreHold, undefined);
-
-  // History › Open privately asks before it leaves the session; Cancel keeps everything.
-  const jumps = [];
-  host.historyGo = (n, tip) => jumps.push([n, tip]);
-  require("../../app/packages/history-diff-merge/history-panel.js");
-  const dialogFor = () => [...document.querySelectorAll("dialog[open]")].find(d => d.textContent.includes("Leave the live session?"));
-  globalThis.WaffleHistoryPanel.openPrivately("tip-1", "Branch A");
-  const cancel = [...dialogFor().querySelectorAll("button")].find(b => b.textContent === "Cancel");
-  cancel.click();
-  assert.ok(!dialogFor() && Live.active() && !jumps.length, "Cancel stays in the session");
-  globalThis.WaffleHistoryPanel.openPrivately("tip-1", "Branch A");
-  const confirm = [...dialogFor().querySelectorAll("button")].find(b => b.textContent === "Leave and open");
-  confirm.click();
-  assert.ok(!Live.active(), "confirming leaves the session first");
-  assert.deepEqual(jumps, [[0, "tip-1"]], "then opens the branch privately");
-
-  // Energy: one 20 s heartbeat, on the transport's keepalive beat (no interval of the session's
-  // own); nothing faster while nobody drags.
-  const energy = [...intervals];
-  assert.deepEqual(intervals.filter(ms => ms < 15000), [], "no fast timers: " + intervals.join(", "));
-  void notes;
-  assert.equal(wire.heartbeat, 20000);
-  assert.equal(typeof wire.onBeat, "function");
-  Live.leave(true);
-  assert.deepEqual(energy.filter(ms => ms < 15000), []);
-
-  // A starting project comes from the invitation's host; another participant's copy only after a
-  // wait, with a warning (security review #4). The wait counts from the connection (N2a).
-  project = A.project("Mine", [def]); sent.length = 0;
-  await Live.join("wss://relay.test", "ABCD-EFGH-JKMN-PQRS-TUVW-XYZ2-3456", HOST);
-  Live.session().started -= 60000;   // a long wait before the relay answered does not count
-  wire.onState("open", {peers: 1});
-  say("hello", {name: "Mallory", has: true, vv: malReplica.vv(), personalUndo: 2, joinRound: 1}, MAL);
-  assert.ok(!sent.some(m => m.kind === "want"), "no starting project from someone other than the host");
-  Live.session().waitFrom -= 20000;
-  say("hello", {name: "Mallory", has: true, vv: malReplica.vv(), personalUndo: 2, joinRound: 1}, MAL);
-  assert.equal(sent.find(m => m.kind === "want")?.body.to, MAL, "after the wait, another copy, with a warning");
-  assert.ok(notes.some(n => /host isn't here/.test(n)));
-
-  // N2b-d: Mallory's copy is forged (any counters she likes). The guest edits it; when the verified
-  // host arrives, the guest says its copy is not the host's, its own edits go to the host first,
-  // and it takes the host's copy whole, which already holds those edits.
-  const forged = C.create({replica: MAL, project: clone(base)});
-  { const q = forged.project(); q.name = "Forged"; forged.commit(q); }
+  // 5. Fallback non-host join after wait, host arrival reset, format stamp, rejoin, host resets & versions.
+  project = A.project("Mine", [def]); sent.length = 0; await Live.join("wss://relay.test", KEY, HOST); Live.session().started -= 60000; wire.onState("open", {peers: 1});
+  hello(MAL, "Mallory", {vv: malReplica.vv()}); assert.ok(!sent.some(m => m.kind === "want")); Live.session().waitFrom -= 20000; hello(MAL, "Mallory", {vv: malReplica.vv()});
+  assert.ok(sent.find(m => m.kind === "want")?.body.to === MAL && notes.some(n => /host isn't here/.test(n)));
+  const forged = C.create({replica: MAL, project: clone(base)}); H.collabChange(forged, p => { p.name = "Forged"; });
   say("snapshot", {to: ME, joinRound: Live.session().joinRound, snap: clone(forged.snapshot())}, MAL);
-  assert.ok(await until(() => Live.session()?.r), "joined Mallory's copy");
-  assert.equal(project.name, "Forged");
-  assert.equal(Live.session().base, "other");
-  edit(p => { p.documents[1].items.find(i => i.id === "v1").x = 77; });
-  sent.length = 0;
-  say("hello", {name: "Host", has: true, vv: hostReplica.vv(), personalUndo: 2, sharedRestore: "host", joinRound: 1}, HOST);
+  assert.ok(await until(() => Live.session()?.r) && project.name === "Forged" && Live.session().base === "other");
+  edit(p => { p.documents[1].items.find(i => i.id === "v1").x = 77; }); sent.length = 0; hello(HOST, "Host", {vv: hostReplica.vv(), sharedRestore: "host"});
   const catchUp = sent.filter(m => m.kind === "ops" && m.body.to === HOST);
-  assert.ok(catchUp.length, "the guest's own edits go to the host");
-  const firstHello = sent.findIndex(m => m.kind === "hello"), lastOps = sent.map(m => m.kind).lastIndexOf("ops");
-  assert.ok(firstHello > lastOps && sent[firstHello].body.base === "other", "then it says its copy did not come from the host");
+  assert.ok(catchUp.length && sent.findIndex(m => m.kind === "hello") > sent.map(m => m.kind).lastIndexOf("ops") && sent.find(m => m.kind === "hello").body.base === "other");
   for (const m of catchUp) hostReplica.receive(clone({from: ME, ops: m.body.ops.filter(op => op.ts.r === ME)}), {author: ME});
-  assert.equal(hostReplica.project().documents[1].items.find(i => i.id === "v1").x, 77);
-  say("snapshot", {to: ME, joinRound: 1, reset: true, snap: clone(hostReplica.snapshot())}, HOST);
-  assert.equal(Live.session().base, "host", "the host's copy replaced Mallory's (no 'edits by this replica' error)");
-  assert.equal(project.name, hostReplica.project().name);
-  assert.equal(item("v1").x, 77, "the guest's edit survived");
-  // N4: the format stamp is the host's; Mallory's change of it is ignored.
-  const stamp = project.formatVersion;
-  malReplica.receive({ops: clone(hostReplica.since(malReplica.vv()))});
-  const malStamp = (() => { const q = malReplica.project(); q.formatVersion = "9.0"; q.name = "Stamped"; return malReplica.commit(q); })();
-  say("ops", clone(malStamp), MAL);
-  assert.equal(project.name, "Stamped");
-  assert.equal(project.formatVersion, stamp, "only the host sets the format stamp");
-  // N3: Leave, then Join again in this window (same peer id): the host's copy holds this
-  // replica's earlier edits, also when it arrives through someone else after the wait.
-  Live.leave(true);
-  project = A.project("Mine", [def]); sent.length = 0;
-  const OTHER = "p" + "O".repeat(22), relayed = C.create({replica: OTHER, snapshot: clone(hostReplica.snapshot())});
-  await Live.join("wss://relay.test", "ABCD-EFGH-JKMN-PQRS-TUVW-XYZ2-3456", HOST);
-  wire.onState("open", {peers: 1});
-  Live.session().waitFrom -= 20000;
-  say("hello", {name: "Olga", has: true, vv: relayed.vv(), personalUndo: 2, joinRound: 1}, OTHER);
-  say("snapshot", {to: ME, joinRound: Live.session().joinRound, snap: clone(relayed.snapshot())}, OTHER);
-  assert.ok(await until(() => Live.session()?.r), "rejoined: " + notes.slice(-2).join(" | "));
-  assert.equal(item("v1").x, 77);
-  edit(p => { p.name = "After rejoin"; });
-  const next = sent.filter(m => m.kind === "ops" && !m.body.to).pop()?.body;
-  assert.ok(next && next.ops.every(op => op.n > Math.max(...catchUp.flatMap(m => m.body.ops.map(o => o.n)))), "the edit sequence continues past the earlier session's");
-  Live.leave(true);
+  assert.equal(hostReplica.project().documents[1].items.find(i => i.id === "v1").x, 77); say("snapshot", {to: ME, joinRound: 1, reset: true, snap: clone(hostReplica.snapshot())}, HOST);
+  assert.deepEqual([Live.session().base, project.name, item("v1").x], ["host", hostReplica.project().name, 77]);
+  const stamp = project.formatVersion; malReplica.receive({ops: clone(hostReplica.since(malReplica.vv()))});
+  say("ops", clone(H.collabChange(malReplica, q => { q.formatVersion = "9.0"; q.name = "Stamped"; })), MAL); assert.deepEqual([project.name, project.formatVersion], ["Stamped", stamp]);
+  Live.leave(true); project = A.project("Mine", [def]); sent.length = 0; const OTHER = "p" + "O".repeat(22), relayed = C.create({replica: OTHER, snapshot: clone(hostReplica.snapshot())});
+  await Live.join("wss://relay.test", KEY, HOST); wire.onState("open", {peers: 1}); Live.session().waitFrom -= 20000; hello(OTHER, "Olga", {vv: relayed.vv()});
+  say("snapshot", {to: ME, joinRound: Live.session().joinRound, snap: clone(relayed.snapshot())}, OTHER); assert.ok(await until(() => Live.session()?.r) && item("v1").x === 77);
+  edit(p => { p.name = "After rejoin"; }); const next = sent.filter(m => m.kind === "ops" && !m.body.to).pop()?.body;
+  assert.ok(next?.ops.every(op => op.n > Math.max(...catchUp.flatMap(m => m.body.ops.map(o => o.n))))); Live.leave(true); project = clone(base); sent.length = 0;
+  assert.equal((await Live.start("wss://relay.test", KEY)).salt, "S".repeat(22)); wire.onState("open", {peers: 1}); assert.equal(Live.session().host, ME);
+  hello(MAL, "Guest", {vv: {[ME]: 500}, sharedRestore: "guest"}); assert.equal(sent.find(m => m.kind === "snapshot" && m.body.reset)?.body.to, MAL); sent.length = 0;
+  hello(MAL, "Guest", {sharedRestore: "guest", joinRound: 2, base: "other"}); assert.ok(sent.some(m => m.kind === "snapshot" && m.body.reset && m.body.to === MAL));
+  const [maj, min] = WaffleFormat2.FORMAT.split(".").map(Number), nextMinor = maj + "." + (min + 1), nextMajor = (maj + 1) + ".0";
+  hello(HOST.replace("H", "N"), "Newer", {app: "9.9.9", format: nextMinor, protocol: 3});
+  assert.ok(notes.some(n => /Newer uses a newer Waffle\. Objects only it understands are kept/.test(n)) && Live.peers().find(p => p.name === "Newer")?.app === "9.9.9" && Live.active());
+  hello(HOST.replace("H", "F"), "Future", {format: nextMajor, protocol: 3});
+  assert.ok(Live.active() && notes.some(n => /Future uses a newer Waffle that this one cannot work with/.test(n))); Live.leave(true);
+  project = A.project("Mine", [def]); await Live.join("wss://relay.test", KEY, HOST); wire.onState("open", {peers: 1});
+  wire.onState("incompatible", {protocol: 4, ours: 3}); assert.ok(Live.active()); hello(MAL, "Mallory", {format: "9.0", protocol: 3}); assert.ok(Live.active());
+  hello(HOST, "Host", {sharedRestore: "host", format: nextMajor, protocol: 3});
+  assert.ok(!Live.active() && notes.some(n => /Update to join: this session's host uses a newer Waffle/.test(n)) && project.name === "Mine");
 
-  // The host replaces a guest's copy that did not come from it, or claims more host edits than it made.
-  project = JSON.parse(JSON.stringify(base)); sent.length = 0;
-  assert.equal((await Live.start("wss://relay.test", "ABCD-EFGH-JKMN-PQRS-TUVW-XYZ2-3456")).salt, "S".repeat(22), "a given room key still gets a fresh session salt");
-  wire.onState("open", {peers: 1});
-  const hs = Live.session();
-  assert.equal(hs.host, ME);
-  say("hello", {name: "Guest", has: true, vv: {[ME]: 500}, personalUndo: 2, sharedRestore: "guest", joinRound: 1}, MAL);
-  const reset = sent.find(m => m.kind === "snapshot" && m.body.reset);
-  assert.ok(reset && reset.body.to === MAL, "a fresh snapshot replaces the inflated copy");
-  sent.length = 0;
-  say("hello", {name: "Guest", has: true, vv: {}, personalUndo: 2, sharedRestore: "guest", joinRound: 2, base: "other"}, MAL);
-  assert.ok(sent.some(m => m.kind === "snapshot" && m.body.reset && m.body.to === MAL), "and a copy that came from someone else");
-  // Versions: an older app version is a label; a newer minor format a single notice; a newer major
-  // format a notice for the host, who stays.
-  const [major,minor]=WaffleFormat2.FORMAT.split(".").map(Number);
-  const nextMinor=major+"."+(minor+1), nextMajor=(major+1)+".0";
-  say("hello", {name: "Newer", has: true, vv: {}, personalUndo: 2, joinRound: 1, app: "9.9.9", format: nextMinor, protocol: 3}, HOST.replace("H", "N"));
-  assert.ok(notes.some(n => /Newer uses a newer Waffle\. Objects only it understands are kept/.test(n)), notes.join(" | "));
-  assert.equal(Live.peers().find(p => p.name === "Newer")?.app, "9.9.9");
-  assert.ok(Live.active(), "a newer minor format shares the session");
-  say("hello", {name: "Future", has: true, vv: {}, personalUndo: 2, joinRound: 1, format: nextMajor, protocol: 3}, HOST.replace("H", "F"));
-  assert.ok(Live.active() && notes.some(n => /Future uses a newer Waffle that this one cannot work with/.test(n)), "the host stays");
-  Live.leave(true);
-  // N1: a guest acts only on its verified host's version. A protocol number (read before
-  // decryption) or anyone else's format is a notice; the host's newer major format ends the join.
-  project = A.project("Mine", [def]);
-  await Live.join("wss://relay.test", "ABCD-EFGH-JKMN-PQRS-TUVW-XYZ2-3456", HOST);
-  wire.onState("open", {peers: 1});
-  wire.onState("incompatible", {protocol: 4, ours: 3});
-  assert.ok(Live.active(), "an unverified protocol number never ends the join");
-  say("hello", {name: "Mallory", has: true, vv: {}, personalUndo: 2, joinRound: 1, format: "9.0", protocol: 3}, MAL);
-  assert.ok(Live.active(), "nor another participant's format");
-  say("hello", {name: "Host", has: true, vv: {}, personalUndo: 2, sharedRestore: "host", joinRound: 1, format: nextMajor, protocol: 3}, HOST);
-  assert.ok(!Live.active() && notes.some(n => /Update to join: this session's host uses a newer Waffle/.test(n)), "the verified host's does");
-  assert.equal(project.name, "Mine", "the guest's own project is unchanged");
-
-  // N4: objects only a newer Waffle understands: the host sees how many and can discard them.
-  project = JSON.parse(JSON.stringify(base)); sent.length = 0;
-  await Live.start("wss://relay.test", "ABCD-EFGH-JKMN-PQRS-TUVW-XYZ2-3456");
-  wire.onState("open", {peers: 1});
+  // 6. Set-aside discard UI, host invite, Join recognition, LAN address preference.
+  project = clone(base); sent.length = 0; await Live.start("wss://relay.test", KEY); wire.onState("open", {peers: 1});
   const NEW = "p" + "N".repeat(22), newer = C.create({replica: NEW, snapshot: clone(Live.session().r.snapshot()), validate: null});
-  const odd = (() => { const q = clone(newer.project()); q.documents[1].items.push({id: "odd", kind: "hologram"}); return newer.commit(q); })();
-  say("ops", clone(odd), NEW);
-  assert.equal(Live.session().r.hiddenCount(), 1);
-  assert.ok(!item("odd"), "not shown here");
-  await Live.dialog();
-  const discard = [...document.querySelectorAll("dialog[open] button")].find(b => b.textContent === "Discard them…");
-  assert.ok(discard && !discard.hidden && /1 object from a newer Waffle/.test(discard.parentElement.textContent));
-  sent.length = 0;
-  await discard.onclick(); assert.ok(!sent.length, "Cancel keeps them");
-  answer = true; await discard.onclick();
-  const gone = sent.find(m => m.kind === "ops");
-  assert.ok(gone && gone.body.ops.some(op => op.t === "rem" && op.o === "odd"), "discarding is an edit for everyone");
-  assert.equal(Live.session().r.hiddenCount(), 0);
-  for (const d of document.querySelectorAll("dialog[open]")) d.close();
-  Live.leave(true);
-  // A private relay's host invitation, pasted into Share › Join: it sets up hosting, starts nothing.
-  Live.leave(true);
-  await globalThis.WaffleCollabLive.dialog({invite: "https://collab.example.org/host#atrium-host=1&r=x&t=y"});
-  const joinButton = [...document.querySelectorAll("dialog[open] button")].find(b => b.textContent === "Join session");
-  joinButton.click(); await until(() => prefs.get("collab.relay") === "wss://collab.example.org");
-  assert.equal(prefs.get("collab.relay"), "wss://collab.example.org");
-  assert.equal(JSON.parse(stored.get("atrium.collab.hostToken")).name, "Alice");
-  assert.ok(![...prefs.keys()].some(k => /host/i.test(k)), "the host token is not a preference (N5)");
-  assert.ok(!Live.active() && notes.some(n => /You can now host live sessions/.test(n)));
-  // Share › Join recognises what was pasted before anything connects (docs/collaboration.md).
-  const R = Live.recognise;
-  assert.equal(R("").kind, null);
-  assert.equal(R("https://collab.example.org/join#atrium=1&r=wss%3A%2F%2Fcollab.example.org&k=ABCD").kind, "invite");
-  assert.equal(R("Relay: wss://collab.example.org\nRoom key: ABCD-EFGH").kind, "invite");
-  assert.equal(R("https://collab.example.org/host#atrium-host=1&r=x&t=y").kind, "host");
-  assert.equal(R("  atrium-offer.z.AAAA\nBBBB ").kind, "offer");
-  assert.equal(R("atrium-reply.z.AAAA").kind, "reply");
-  for (const a of ["192.168.1.20:48765", "ws://10.0.0.5:8765", "alice-mac.local", "[fe80::1]:48765"]) assert.equal(R(a).kind, "address", a);
-  assert.equal(R("hello there").kind, null);
-  await globalThis.WaffleCollabLive.dialog();
-  const joinField = [...document.querySelectorAll("dialog[open] textarea")][0];
-  joinField.value = "atrium-reply.z.AAAA"; joinField.dispatchEvent(new window.Event("input"));
-  assert.match(document.querySelector("dialog[open] .ui-prop-help[aria-live]").textContent, /pairing reply/);
-  [...document.querySelectorAll("dialog[open] button")].find(b => b.textContent === "Join session").click(); await until(() => document.querySelector("dialog[open] .ui-prop-error"));
+  say("ops", clone(H.collabChange(newer, q => q.documents[1].items.push({id: "odd", kind: "hologram"}))), NEW); assert.ok(Live.session().r.hiddenCount() === 1 && !item("odd"));
+  await Live.dialog(); const discard = btn(document, "Discard them…"); assert.ok(discard && !discard.hidden && /1 object from a newer Waffle/.test(discard.parentElement.textContent));
+  sent.length = 0; await discard.onclick(); assert.equal(sent.length, 0, "Cancel keeps them"); answer = true; await discard.onclick();
+  assert.ok(sent.find(m => m.kind === "ops")?.body.ops.some(op => op.t === "rem" && op.o === "odd") && Live.session().r.hiddenCount() === 0); closeDialogs(); Live.leave(true);
+  await Live.dialog({invite: "https://collab.example.org/host#atrium-host=1&r=x&t=y"}); btn(document, "Join session").click(); await until(() => prefs.get("collab.relay") === "wss://collab.example.org");
+  assert.deepEqual([prefs.get("collab.relay"), JSON.parse(stored.get("atrium.collab.hostToken")).name, [...prefs.keys()].some(k => /host/i.test(k)), Live.active()],
+    ["wss://collab.example.org", "Alice", false, false]);
+  assert.ok(notes.some(n => /You can now host live sessions/.test(n)));
+  for (const [text, kind] of [["", null], ["https://collab.example.org/join#atrium=1&r=wss%3A%2F%2Fcollab.example.org&k=ABCD", "invite"],
+    ["Relay: wss://collab.example.org\nRoom key: ABCD-EFGH", "invite"], ["https://collab.example.org/host#atrium-host=1&r=x&t=y", "host"],
+    ["  atrium-offer.z.AAAA\nBBBB ", "offer"], ["atrium-reply.z.AAAA", "reply"], ["192.168.1.20:48765", "address"],
+    ["ws://10.0.0.5:8765", "address"], ["alice-mac.local", "address"], ["[fe80::1]:48765", "address"], ["hello there", null]])
+    assert.equal(Live.recognise(text).kind, kind, text);
+  await Live.dialog(); const joinField = document.querySelector("dialog[open] textarea"); joinField.value = "atrium-reply.z.AAAA"; joinField.dispatchEvent(new window.Event("input"));
+  assert.match(document.querySelector("dialog[open] .ui-prop-help[aria-live]").textContent, /pairing reply/); btn(document, "Join session").click(); await until(() => document.querySelector("dialog[open] .ui-prop-error"));
   const refused = document.querySelector("dialog[open] .ui-prop-error");
-  assert.ok(!Live.active() && /pairing reply/.test(refused.textContent) && refused.parentElement === joinField.closest(".ui-prop-row"), "a reply pasted into Join is explained under the field, nothing connects");
-  for (const d of document.querySelectorAll("dialog[open]")) d.close();
-  // Shared on this network: the invitation names the host's best address, not whichever came first
-  // (172.17.0.1 is Docker's bridge on Linux): the primary (default-route) address when the host gives
-  // one, else 192.168/16, 10/8, 172.16/12 (172.17/16 last), IPv4 before IPv6 (in brackets).
-  const invites = [], invitation = globalThis.WaffleCollabTransport.invitation;
-  globalThis.WaffleCollabTransport.invitation = o => { invites.push(o); return invitation(o); };
-  const lanInvite = async lan => {
-    await Live.start("ws://127.0.0.1:48765", "ABCD-EFGH-JKMN-PQRS-TUVW-XYZ2-3456", {salt: "S".repeat(22), lan: {port: 48765, name: "Board", code: "ABCD", ...lan}});
-    const relay = invites.at(-1)?.relay;
-    Live.leave(true);
-    return relay;
-  };
-  assert.equal(await lanInvite({addresses: ["172.17.0.1", "fd12::7", "172.20.0.4", "10.1.2.3", "192.168.1.20"]}), "ws://192.168.1.20:48765");
-  assert.equal(await lanInvite({addresses: ["172.17.0.1", "172.20.0.4", "10.1.2.3"]}), "ws://10.1.2.3:48765");
-  assert.equal(await lanInvite({addresses: ["172.17.0.1", "172.20.0.4"]}), "ws://172.20.0.4:48765");
-  assert.equal(await lanInvite({addresses: ["192.168.1.20", "10.1.2.3"], primary: "10.1.2.3"}), "ws://10.1.2.3:48765", "the host's default-route address");
-  assert.equal(await lanInvite({addresses: ["192.168.1.20"], primary: "172.17.0.1"}), "ws://192.168.1.20:48765", "a primary not among the addresses is ignored");
-  assert.equal(await lanInvite({addresses: ["fd12::7"]}), "ws://[fd12::7]:48765");
-  assert.equal(await lanInvite({addresses: []}), "ws://127.0.0.1:48765");
-  globalThis.WaffleCollabTransport.invitation = invitation;
-  // Exercise the real Undo journal, publication timer and soft-lock reconciliation together.
-  require("../../app/kernel/transactions/undo-store.js");
-  const store = globalThis.WaffleUndoStore, J = globalThis.WaffleJournal, originalDerive = host.derive, derives = [];
+  assert.ok(!Live.active() && /pairing reply/.test(refused.textContent) && refused.parentElement === joinField.closest(".ui-prop-row")); closeDialogs();
+  const invites = [], origInv = WaffleCollabTransport.invitation; WaffleCollabTransport.invitation = o => (invites.push(o), origInv(o));
+  for (const [lan, want] of [[{addresses: ["172.17.0.1", "fd12::7", "172.20.0.4", "10.1.2.3", "192.168.1.20"]}, "ws://192.168.1.20:48765"],
+    [{addresses: ["172.17.0.1", "172.20.0.4", "10.1.2.3"]}, "ws://10.1.2.3:48765"], [{addresses: ["172.17.0.1", "172.20.0.4"]}, "ws://172.20.0.4:48765"],
+    [{addresses: ["192.168.1.20", "10.1.2.3"], primary: "10.1.2.3"}, "ws://10.1.2.3:48765"], [{addresses: ["192.168.1.20"], primary: "172.17.0.1"}, "ws://192.168.1.20:48765"],
+    [{addresses: ["fd12::7"]}, "ws://[fd12::7]:48765"], [{addresses: []}, "ws://127.0.0.1:48765"]]) {
+    await Live.start("ws://127.0.0.1:48765", KEY, {salt: "S".repeat(22), lan: {port: 48765, name: "Board", code: "ABCD", ...lan}});
+    assert.equal(invites.at(-1)?.relay, want); Live.leave(true);
+  }
+  WaffleCollabTransport.invitation = origInv;
+
+  // 7. Undo journal, soft-lock reconciliation, drag-during-remote-edit, queue overflow, no-op replay, journaled tables.
+  loadApp("undo-store"); const store = WaffleUndoStore, J = WaffleJournal, origDerive = host.derive, derives = [];
   host.derive = (fn, {touched} = {}) => { fn(); derives.push(touched); J.record(project, touched); };
-  project = clone(base); project.documents[0].items.push({id: "joint", kind: "junction", x: 1, y: 2});
-  await Live.start("local", "ABCD-EFGH-JKMN-PQRS-TUVW-XYZ2-3456");
-  wire.onState("open", {peers: 1});
-  const remote = C.create({replica: HOST, snapshot: clone(Live.session().r.snapshot())});
-  say("hello", {name: "Editor", has: true, vv: {}, personalUndo: 2, joinRound: 1}, HOST);
+  project = clone(base); project.documents[0].items.push({id: "joint", kind: "junction", x: 1, y: 2}); await Live.start("local", KEY); wire.onState("open", {peers: 1});
+  const remote = C.create({replica: HOST, snapshot: clone(Live.session().r.snapshot())}); hello(HOST, "Editor");
   const [sheet, board] = project.documents, sheetItems = sheet.items, joint = sheet.items[0], via = item("v1");
-  say("cursor", {doc: sheet.id, act: "moving a junction", lock: [joint.id]}, HOST);
-  assert.equal(Live.guardObjects([via.id]), ""); assert.equal(Live.guardObjects([]), "");
+  say("cursor", {doc: sheet.id, act: "moving a junction", lock: [joint.id]}, HOST); assert.deepEqual([Live.guardObjects([via.id]), Live.guardObjects([])], ["", ""]);
   for (const ids of [[via.id, joint.id], null]) { const why = Live.guardObjects(ids); assert.match(why, /Editor.*moving a junction/); assert.equal(notes.at(-1), why); }
-  // Numeric fields ask the same question silently: a field is read-only while a peer holds its object.
-  const noteCount = notes.length;
-  assert.equal(globalThis.WaffleCollabLive.objectsBlocked([joint.id]), true);
-  assert.equal(globalThis.WaffleCollabLive.objectsBlocked([via.id]), false);
-  assert.equal(notes.length, noteCount, "the silent test says nothing");
-  const signal = () => { for (const f of listeners.get("change") || []) f(); };
-  let dragging = null;
-  host.drag = () => dragging;
-  function beginViaMove() { dragging = {kind: "move", before: store.mark(project)}; }
-  function finishViaMove(cancel) {
-    const touched = {doc: board, items: [via]};
-    if (cancel) store.rollback(dragging.before, touched);
-    else { J.record(project, touched); signal(); }
-    dragging = null;
-    for (const f of listeners.get("move-end") || []) f();
-  }
-  host.setTool = () => { if (dragging) finishViaMove(true); };
-  let planned = 0, guards = 0;
-  const r = Live.session().r, orig = r.commit;
-  r.commit = (p, opts) => {
-    planned++;
-    assert.ok(Array.isArray(opts.updates), "the session consumed the settled journal");
-    const reconcile = opts.reconcile;
-    return orig(p, {...opts, reconcile: ops => { guards++; return reconcile(ops); }});
+  const noteCount = notes.length; assert.deepEqual([Live.objectsBlocked([joint.id]), Live.objectsBlocked([via.id]), notes.length], [true, false, noteCount]);
+  let dragging = null, planned = 0, guards = 0; host.drag = () => dragging; const beginMove = () => { dragging = {kind: "move", before: store.mark(project)}; };
+  const finishMove = cancel => {
+    const touched = {doc: board, items: [via]}; if (cancel) store.rollback(dragging.before, touched); else { J.record(project, touched); emit("change"); }
+    dragging = null; emit("move-end");
   };
-  sent.length = 0; via.x++; J.record(project, {doc: board, items: [via]}); signal(); Live.flush();
-  assert.equal(planned, 1); assert.equal(guards, 1);
-  const valid = sent.filter(m => m.kind === "ops"); assert.equal(valid.length, 1);
-  remote.receive(clone(valid[0].body)); assert.deepEqual(remote.raw(), r.raw());
-  const previousVector = r.vv();
-  J.record(project, {doc: board, items: [via]}); signal(); Live.flush();
-  assert.equal(planned, 1, "a no-op never installs a pending publication timer"); assert.deepEqual(r.vv(), previousVector);
-  // A hit restores just the blocked geometry and still publishes a genuine independent edit.
-  joint.x += 9; via.y++;
-  J.record(project, [{doc: sheet, items: [joint]}, {doc: board, items: [via]}]); signal();
-  const originalX = via.x;
-  beginViaMove(); via.x += 12; // Begin a real Undo mark, but do not commit this pose.
-  sent.length = 0; Live.flush();
-  assert.equal(sent.filter(m => m.kind === "ops").length, 0, "a flush during the next gesture does not publish its pose");
-  assert.equal(via.x, originalX + 12, "the tentative drag remains visible");
-  finishViaMove(true); // Escape restores the mark, then publishes the preceding completed edit.
-  assert.equal(via.x, originalX);
-  assert.equal(joint.x, 1); assert.equal(sheet.items, sheetItems);
-  assert.deepEqual(derives.at(-1).map(x => x.items.map(i => i.id)), [["joint"]]);
-  const unlocked = sent.find(m => m.kind === "ops");
-  assert.deepEqual(unlocked.body.ops.map(op => [op.o, op.k]), [["v1", "y"]], "rollback never publishes the next drag preview");
-  remote.receive(clone(unlocked.body)); assert.deepEqual(remote.raw(), r.raw());
-  r.commit = orig;
-  // A normal peer edit arrives during both Escape and Drop. It is received in order,
-  // outside the drag's checkpoint; cancelling must never undo the peer's change.
+  host.setTool = () => { if (dragging) finishMove(true); }; const r = Live.session().r, orig = r.commit;
+  r.commit = (p, opts) => { planned++; assert.ok(Array.isArray(opts.updates)); const rec = opts.reconcile; return orig(p, {...opts, reconcile: ops => (guards++, rec(ops))}); };
+  sent.length = 0; via.x++; J.record(project, {doc: board, items: [via]}); emit("change"); Live.flush(); assert.deepEqual([planned, guards], [1, 1]);
+  const valid = sent.filter(m => m.kind === "ops"); assert.equal(valid.length, 1); remote.receive(clone(valid[0].body)); assert.deepEqual(remote.raw(), r.raw());
+  const prevVV = r.vv(); J.record(project, {doc: board, items: [via]}); emit("change"); Live.flush(); assert.deepEqual([planned, r.vv()], [1, prevVV]);
+  joint.x += 9; via.y++; J.record(project, [{doc: sheet, items: [joint]}, {doc: board, items: [via]}]); emit("change");
+  const origX = via.x; beginMove(); via.x += 12; sent.length = 0; Live.flush(); assert.deepEqual([sent.filter(m => m.kind === "ops").length, via.x], [0, origX + 12]); finishMove(true);
+  assert.deepEqual([via.x, joint.x, sheet.items, derives.at(-1).map(x => x.items.map(i => i.id))], [origX, 1, sheetItems, [["joint"]]]);
+  const unlocked = sent.find(m => m.kind === "ops"); assert.deepEqual(unlocked.body.ops.map(op => [op.o, op.k]), [["v1", "y"]]);
+  remote.receive(clone(unlocked.body)); assert.deepEqual(remote.raw(), r.raw()); r.commit = orig;
   for (const cancel of [true, false]) {
-    const x = via.x, y = joint.y;
-    beginViaMove(); via.x += 2; sent.length = 0;
-    for (let n = 1; n <= 2; n++) {
-      const design = remote.project(); design.documents[0].items.find(i => i.id === joint.id).y = y + n;
-      say("ops", clone(remote.commit(design)), HOST);
-    }
-    assert.equal(joint.y, y); assert.equal(via.x, x + 2);
-    Live.flush(); assert.equal(sent.filter(m => m.kind === "ops").length, 0);
-    finishViaMove(cancel);
-    assert.equal(joint.y, y + 2); assert.equal(via.x, x + (cancel ? 0 : 2));
-    const batches = sent.filter(m => m.kind === "ops");
-    assert.equal(batches.length, cancel ? 0 : 1);
-    if (!cancel) {
-      assert.deepEqual(batches[0].body.ops.map(op => [op.o, op.k, op.v]), [[via.id, "x", via.x]]);
-      remote.receive(clone(batches[0].body));
-    }
+    const x = via.x, y = joint.y; beginMove(); via.x += 2; sent.length = 0;
+    for (let n = 1; n <= 2; n++) say("ops", clone(H.collabChange(remote, d => { d.documents[0].items.find(i => i.id === joint.id).y = y + n; })), HOST);
+    assert.deepEqual([joint.y, via.x], [y, x + 2]); Live.flush(); assert.equal(sent.filter(m => m.kind === "ops").length, 0);
+    finishMove(cancel); assert.deepEqual([joint.y, via.x], [y + 2, x + (cancel ? 0 : 2)]); const batches = sent.filter(m => m.kind === "ops"); assert.equal(batches.length, cancel ? 0 : 1);
+    if (!cancel) { assert.deepEqual(batches[0].body.ops.map(op => [op.o, op.k, op.v]), [[via.id, "x", via.x]]); remote.receive(clone(batches[0].body)); }
     assert.deepEqual(remote.raw(), r.raw());
   }
-  // A long move has a bounded incoming queue. Lower its byte budget to the size of one
-  // normal edit so the next edit exercises cancellation and ordered catch-up.
-  const limits = globalThis.WaffleCollabTransport.constants, limit = limits.MAX_BODY;
-  const y = joint.y, x = via.x, incoming = [1, 2].map(n => {
-    const design = remote.project(); design.documents[0].items.find(i => i.id === joint.id).y = y + n;
-    return clone(remote.commit(design));
-  });
+  const limits = WaffleCollabTransport.constants, limit = limits.MAX_BODY, y0 = joint.y, x0 = via.x;
+  const incoming = [1, 2].map(n => clone(H.collabChange(remote, d => { d.documents[0].items.find(i => i.id === joint.id).y = y0 + n; })));
   try {
-    limits.MAX_BODY = Math.max(...incoming.map(b => JSON.stringify(b).length));
-    beginViaMove(); via.x += 3; sent.length = 0;
-    say("ops", incoming[0], HOST); assert.equal(joint.y, y);
-    say("ops", incoming[1], HOST);
-    assert.equal(dragging, null); assert.equal(via.x, x); assert.equal(joint.y, y + 2);
-    assert.equal(sent.filter(m => m.kind === "ops").length, 0);
-    assert.deepEqual(remote.raw(), r.raw());
+    limits.MAX_BODY = Math.max(...incoming.map(b => JSON.stringify(b).length)); beginMove(); via.x += 3; sent.length = 0; say("ops", incoming[0], HOST); assert.equal(joint.y, y0);
+    say("ops", incoming[1], HOST); assert.deepEqual([dragging, via.x, joint.y, sent.filter(m => m.kind === "ops").length, remote.raw()], [null, x0, y0 + 2, 0, r.raw()]);
   } finally { limits.MAX_BODY = limit; }
   const beforeReplay = derives.length, version = clone(remote.vv());
-  const same = {from: HOST, ops: [
-    {t: "set", o: "joint", k: "x", v: 1}, {t: "set", o: sheet.id, k: "name", v: sheet.name},
-    {t: "set", o: def.id, k: "name", v: def.name}, {t: "meta", k: "name", v: project.name}
-  ].map((op, i) => ({...op, ts: {c: r.stats().clock + i + 1, r: HOST}, n: (version[HOST] || 0) + i + 1}))};
-  say("ops", same, HOST); say("ops", same, HOST);
-  assert.equal(derives.length, beforeReplay, "a received same-value operation and its replay never refresh the editor");
-  assert.equal(r.vv()[HOST], same.ops.at(-1).n, "the no-op still advances the causal clock");
-  // Opening a new project between the edit and its debounced flush can publish only the old edit.
-  via.x++; J.record(project, {doc: board, items: [via]}); signal(); sent.length = 0;
-  project = A.project("Other");
-  for (const f of listeners.get("replace") || []) f();
-  assert.equal(Live.active(), false);
-  assert.deepEqual(sent.filter(m => m.kind === "ops").flatMap(m => m.body.ops.map(op => op.o)), ["v1"]);
-  Live.flush(); store.reset();
-
-  // Start on a table-free project. A peer introduces a table and the actual
-  // publisher uses the Undo journal for its title, cell and locked cell edits.
+  const same = {from: HOST, ops: [{t: "set", o: "joint", k: "x", v: 1}, {t: "set", o: sheet.id, k: "name", v: sheet.name},
+    {t: "set", o: def.id, k: "name", v: def.name}, {t: "meta", k: "name", v: project.name}]
+    .map((op, i) => ({...op, ts: {c: r.stats().clock + i + 1, r: HOST}, n: (version[HOST] || 0) + i + 1}))};
+  say("ops", same, HOST); say("ops", same, HOST); assert.deepEqual([derives.length, r.vv()[HOST]], [beforeReplay, same.ops.at(-1).n]);
+  via.x++; J.record(project, {doc: board, items: [via]}); emit("change"); sent.length = 0; project = A.project("Other"); emit("replace");
+  assert.deepEqual([Live.active(), sent.filter(m => m.kind === "ops").flatMap(m => m.body.ops.map(op => op.o))], [false, ["v1"]]); Live.flush(); store.reset();
   const validators = {WaffleWidgetCatalogue: "widget-catalogue", WaffleTableData: "table-data", WaffleNotebook: "notebook"};
-  globalThis.WaffleLazy = {async need(names) {
-    for (const name of names) if (validators[name]) require(require("../support/app-source-paths.cjs").appFile(validators[name] + ".js"));
-  }, forContent: async () => {}, forProject: async () => {}};
-  require("../../app/kernel/format2/source-file.js");
-  require("../../app/kernel/records/widget-fallback.js");
-  project = clone(base);
-  await Live.start("local", "ABCD-EFGH-JKMN-PQRS-TUVW-XYZ2-3456");
-  wire.onState("open", {peers: 1});
-  const tables = globalThis.WaffleTableData, hostTable = Live.session().r;
-  const peerTable = C.create({replica: HOST, snapshot: clone(hostTable.snapshot())});
-  say("hello", {name: "Editor", has: true, vv: {}, personalUndo: 2, joinRound: 1}, HOST);
-  const tableSheet = project.documents[0], ids = ["table-row", "table-column"], tableState = tables.create(1,1,()=>ids.shift());
-  const added = peerTable.project();
-  added.documents[0].items.push({id: "full-table", kind: "textframe", x: 0, y: 0, w: 40, h: 25, text: "Input",
-    widget: {type: "table", state: tableState, fallback: {type: "text", text: "Input"}}});
-  say("ops", clone(peerTable.commit(added)), HOST);
-  sent.length = 0;
-  const tableItem = item("full-table"), history = [], future = [];
-  assert.ok(tableItem, "the initially table-free editor validates the peer's new table");
+  globalThis.WaffleLazy = {async need(names) { for (const n of names) if (validators[n]) loadApp(validators[n]); }, forContent: async () => {}, forProject: async () => {}};
+  loadApp("source-file", "widget-fallback"); project = clone(base); await Live.start("local", KEY); wire.onState("open", {peers: 1});
+  const tables = WaffleTableData, hostTable = Live.session().r, peerTable = C.create({replica: HOST, snapshot: clone(hostTable.snapshot())}); hello(HOST, "Editor");
+  const tableSheet = project.documents[0], ids = ["table-row", "table-column"];
+  say("ops", clone(H.collabChange(peerTable, p => p.documents[0].items.push({id: "full-table", kind: "textframe", x: 0, y: 0, w: 40, h: 25, text: "Input",
+    widget: {type: "table", state: tables.create(1, 1, () => ids.shift()), fallback: {type: "text", text: "Input"}}}))), HOST);
+  sent.length = 0; const tableItem = item("full-table"), history = [], future = []; assert.ok(tableItem);
+  const sendToPeer = () => { for (const b of sent.filter(m => m.kind === "ops")) peerTable.receive(clone(b.body)); assert.deepEqual(hostTable.raw(), peerTable.raw()); sent.length = 0; };
   const tableChange = fn => {
-    const before = store.mark(project);
-    fn(tableItem);
-    store.checkpoint(history, future, before, "Edit table");
-    J.record(project, {doc: tableSheet, items: [tableItem]});
-    signal(); Live.flush();
+    const bf = store.mark(project); fn(tableItem); store.checkpoint(history, future, bf, "Edit table");
+    J.record(project, {doc: tableSheet, items: [tableItem]}); emit("change"); Live.flush();
   };
-  const sendToPeer = () => {
-    const batches = sent.filter(message => message.kind === "ops");
-    for (const batch of batches) peerTable.receive(clone(batch.body));
-    assert.deepEqual(hostTable.raw(), peerTable.raw());
-    sent.length = 0;
-  };
-  tableChange(i => { i.text = "Measurement"; });
-  sendToPeer();
-  const editCell = text => tableChange(i => {
-    i.widget.state = tables.change(i.widget.state, "table-row", "table-column", {content: {kind: "literal", text}});
-  });
-  const readCell = () => tables.get(tableItem.widget.state, "table-row", "table-column")?.content.text;
-  editCell("Measured");
-  sendToPeer();
-  assert.equal(readCell(), "Measured");
-  Live.undo(false); sendToPeer(); assert.equal(readCell(), undefined);
-  Live.undo(true); sendToPeer(); assert.equal(readCell(), "Measured");
-  say("cursor", {doc: tableSheet.id, act: "editing the table", lock: [tableItem.id]}, HOST);
-  editCell("Blocked");
-  assert.equal(readCell(), "Measured");
-  assert.ok(!sent.some(message => message.kind === "ops"));
-  Live.leave(true); store.reset(); host.derive = originalDerive;
-  console.log("collab-session: ok (verified authors, host-only catch-up, merge and restore boundary, restore checks, timers, host-only start, forged-start reset, rejoin, format owner, set-aside, versions, Join recognition, journaled tables, Undo and table locks)");
+  const editCell = text => tableChange(i => { i.widget.state = tables.change(i.widget.state, "table-row", "table-column", {content: {kind: "literal", text}}); });
+  const readCell = () => tables.get(tableItem.widget.state, "table-row", "table-column")?.content.text; tableChange(i => { i.text = "Measurement"; }); sendToPeer();
+  editCell("Measured"); sendToPeer(); assert.equal(readCell(), "Measured"); Live.undo(false); sendToPeer(); assert.equal(readCell(), undefined);
+  Live.undo(true); sendToPeer(); assert.equal(readCell(), "Measured"); say("cursor", {doc: tableSheet.id, act: "editing the table", lock: [tableItem.id]}, HOST);
+  editCell("Blocked"); assert.ok(readCell() === "Measured" && !sent.some(m => m.kind === "ops")); Live.leave(true); store.reset(); host.derive = origDerive;
+  console.log("collab-session: ok");
 }, {exit: true});

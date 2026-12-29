@@ -63,51 +63,238 @@ globalThis.WaffleRouteSuggestEngine = (() => {
   }
 
   // ------------------------------------------------------------------ grid
-  // Conservative raster of one query window: per layer, cells where a track centre of that
-  // layer's width would violate a clearance (exactly, inflated by the cell half diagonal), and
-  // cells where a via would. Outline and cutouts by scan line (WaffleRouter.core.offArea).
-  function makeGrid(W, rules, q, layers, widths, via, box, pitch, hints) {
+  // The grid search's and raster's arrays, kept between suggestions: the suggestion grid is capped
+  // (maxCells), so they stay small and avoid per-hover TypedArray churn.
+  const scratch = {S: 0, gridCap: 0, tmpCap: 0, blocked: null, near: null, viaFree: null, tmp: null, singleMul: new Float64Array(1), singleDir: new Int8Array(1)};
+
+  function ensureGridBuffers(N, L) {
+    const cap = N * L;
+    if (cap > scratch.gridCap) {
+      scratch.gridCap = cap;
+      scratch.blocked = new Uint8Array(cap);
+      scratch.near = new Uint8Array(cap);
+      scratch.viaFree = new Uint8Array(cap);
+    }
+    if (N > scratch.tmpCap) {
+      scratch.tmpCap = N;
+      scratch.tmp = new Uint8Array(N);
+    }
+  }
+
+  // Exact closed-form lower bound on dir-weighted octilinear/orthogonal distance for (dx, dy).
+  // For wDir <= 1.41, sqrt(2)*(1 + 0.5*wDir) lies strictly between (1 + wDir) and (2 + wDir),
+  // so using min(dx, dy) diagonal steps is globally optimal on any layer.
+  function minDirLen(dx, dy, pref, wDir, ortho) {
+    if (ortho) return dx * (pref === 2 ? 1 + wDir : 1) + dy * (pref === 1 ? 1 + wDir : 1);
+    if (!pref || wDir <= 0 || wDir > 1.41) return Math.max(dx, dy) + (Math.SQRT2 - 1) * Math.min(dx, dy);
+    const mn = Math.min(dx, dy), mx = Math.max(dx, dy), straight = mx - mn;
+    const along = (pref === 1 && dx >= dy) || (pref === 2 && dy >= dx);
+    return straight * (along ? 1 : 1 + wDir) + mn * Math.SQRT2 * (1 + wDir * 0.5);
+  }
+
+  // Exact cost of a 1- or 2-segment direct connector on layer `l` under cost parameters `P`.
+  function directCost(pts, P, l) {
+    const mul = P.layerMul[l], pref = P.dirPref[l], wDir = P.dir;
+    let cost = 0;
+    for (let i = 1; i < pts.length; i++) {
+      const dx = Math.abs(pts[i][0] - pts[i - 1][0]), dy = Math.abs(pts[i][1] - pts[i - 1][1]);
+      const L = Math.hypot(dx, dy);
+      if (L < 1e-9) continue;
+      let step = L * mul;
+      if (pref && wDir > 0) {
+        const horiz = dy < 1e-6, vert = dx < 1e-6;
+        const along = pref === 1 ? horiz : vert;
+        if (!along) step *= 1 + (!horiz && !vert ? wDir * 0.5 : wDir);
+      }
+      cost += step;
+    }
+    if (pts.length > 2) cost += P.turn[1];
+    if (P.exitAxis && pts.length >= 2) {
+      const ux = pts[1][0] - pts[0][0], uy = pts[1][1] - pts[0][1], uL = Math.hypot(ux, uy);
+      if (uL > 1e-9 && Math.abs(ux * P.exitAxis[0] + uy * P.exitAxis[1]) < 0.9 * uL) cost += P.exit;
+    }
+    return cost;
+  }
+
+  // Lazy conservative raster of one query window: each layer's track mask and the via masks are
+  // stamped only when a search actually needs them, reusing scratch TypedArrays.
+  function createGrid(W, rules, q, layers, widths, via, box, pitch, hints, startLs, goalLs) {
     const lane = q.pair ? (q.pair.gap + q.pair.width) / 2 : 0;
     const R = RT(), C = R.core, L = layers.length;
     const [x0, y0, x1, y1] = box;
     const nx = Math.max(2, Math.ceil((x1 - x0) / pitch) + 1), ny = Math.max(2, Math.ceil((y1 - y0) / pitch) + 1), N = nx * ny;
-    const blocked = new Uint8Array(N * L), near = new Uint8Array(N * L), viaFree = L > 1 ? new Uint8Array(N * L).fill(1) : null;
+    ensureGridBuffers(N, L);
+    const blocked = scratch.blocked.subarray(0, N * L);
+    const near = scratch.near.subarray(0, N * L);
+    const viaFree = L > 1 ? scratch.viaFree.subarray(0, N * L) : null;
+    const tmp = scratch.tmp.subarray(0, N);
     const netId = W.netIds.has(q.net) ? W.netIds.get(q.net) : q.net ? 1e9 : C.NONET;
     const pairId = q.pair && W.netIds.has(q.pair.partner) ? W.netIds.get(q.pair.partner) : -99;
-    // 2 nm of extra half width: optimised paths keep a margin for the 1 nm rounding of stored points.
-    const ctxs = layers.map((l, i) => C.makeContext(W, rules, {layer: l, hw: widths[i] / 2 + 2e-6, lane, net: netId, netName: q.net || "", base: "45", dirs: 8,
-      ...(q.pair ? {net2: pairId, net2Name: q.pair.partner} : {})}));
-    for (let l = 0; l < L; l++) {
-      const li = C.layerIndex(layers[l]), tmp = new Uint8Array(N), grid = {x0, y0, x1, y1, pitch, nx, ny};
-      C.stampCells(W, ctxs[l], li, "track", grid, 0, tmp, 1, 1);
-      for (let i = 0; i < N; i++) { if (tmp[i] === 1) blocked[l * N + i] = 1; else if (tmp[i] === 2) near[l * N + i] = 1; }
-      if (viaFree) {
-        const vt = new Uint8Array(N);
-        C.stampCells(W, ctxs[l], li, "via", grid, via.diameter / 2 - widths[l] / 2, vt, 1);
-        for (let i = 0; i < N; i++) if (vt[i] === 1) viaFree[l * N + i] = 0;
+    const pairOpts = q.pair ? {net2: pairId, net2Name: q.pair.partner} : null;
+    const ctxs = new Array(L), exact = new Array(L);
+    const trackReady = new Uint8Array(L);
+    const startSet = new Set(startLs), goalSet = new Set(goalLs);
+    const grid = {x0, y0, x1, y1, pitch, nx, ny};
+    const cellOf = p => Math.max(0, Math.min(ny - 1, Math.round((p[1] - y0) / pitch))) * nx + Math.max(0, Math.min(nx - 1, Math.round((p[0] - x0) / pitch)));
+    const sCell = cellOf(q.from), gCell = cellOf(q.to);
+    let offReady = false, off = null, viasReady = false, extraViaGrid = null, stampCalls = 0;
+
+    function ensureCtx(l) {
+      if (!ctxs[l]) {
+        // 2 nm of extra half width: optimised paths keep a margin for the 1 nm rounding of stored points.
+        ctxs[l] = C.makeContext(W, rules, {layer: layers[l], hw: widths[l] / 2 + 2e-6, lane, net: netId, netName: q.net || "", base: "45", dirs: 8, ...pairOpts});
+        exact[l] = C.makeContext(W, rules, {layer: layers[l], hw: widths[l] / 2, lane, net: netId, netName: q.net || "", base: "45", dirs: 8, ...pairOpts});
+      }
+      return ctxs[l];
+    }
+    function ensureOff() {
+      if (!offReady) { offReady = true; off = C.offArea(W, null, x0, y0, pitch, nx, ny); }
+      return off;
+    }
+    function escapeOne(p, cell, l) {
+      const r = 2, cx = cell % nx, cy = (cell - cx) / nx, ex = exact[l], baseOff = l * N;
+      blocked[baseOff + cell] = 0;
+      for (let y = Math.max(0, cy - r); y <= Math.min(ny - 1, cy + r); y++) for (let x = Math.max(0, cx - r); x <= Math.min(nx - 1, cx + r); x++) {
+        if (y * nx + x === cell) continue;
+        // Cells next to the terminal are decided exactly: the path's first run goes straight from it.
+        const c = [x0 + x * pitch, y0 + y * pitch];
+        blocked[baseOff + y * nx + x] = legClear(W, ex, null, [[p[0], p[1]], c]) ? 0 : 1;
       }
     }
-    // Rasterize intermediate copper layers spanned by at least one (a, b) via span so unspanned HDI layers are skipped.
-    let extraViaGrid = null;
-    if (viaFree) {
+    function ensureTrack(l) {
+      if (trackReady[l]) return;
+      trackReady[l] = 1;
+      const ctx = ensureCtx(l), baseOff = l * N;
+      blocked.fill(0, baseOff, baseOff + N);
+      near.fill(0, baseOff, baseOff + N);
+      tmp.fill(0);
+      C.stampCells(W, ctx, C.layerIndex(layers[l]), "track", grid, 0, tmp, 1, 1);
+      stampCalls++;
+      for (let i = 0; i < N; i++) {
+        const v = tmp[i];
+        if (v) { if (v === 1) blocked[baseOff + i] = 1; else if (v === 2) near[baseOff + i] = 1; }
+      }
+      const o = ensureOff();
+      if (o) for (let i = 0; i < N; i++) if (o[i]) blocked[baseOff + i] = 1;
+      if (startSet.has(l)) escapeOne(q.from, sCell, l);
+      if (goalSet.has(l)) escapeOne(q.to, gCell, l);
+    }
+    function ensureVias() {
+      if (viasReady) return;
+      viasReady = true;
+      for (let l = 0; l < L; l++) ensureTrack(l);
+      if (!viaFree) return;
+      viaFree.fill(1);
+      for (let l = 0; l < L; l++) {
+        C.stampCells(W, ctxs[l], C.layerIndex(layers[l]), "via", grid, via.diameter / 2 - widths[l] / 2, viaFree.subarray(l * N, (l + 1) * N), 0);
+        stampCalls++;
+      }
+      // Rasterize intermediate copper layers spanned by at least one (a, b) via span so unspanned HDI layers are skipped.
       extraViaGrid = C.rasterViaLayers(W, rules, {
         layers, x0, y0, x1, y1, nx, ny, pitch,
         net: q.net || "", netId, via, margin: 2e-6, hints,
-        extraOnly: true, invert: true,
-        ...(q.pair ? {net2: pairId, net2Name: q.pair.partner} : {})
+        extraOnly: true, invert: true, ...pairOpts
       });
+      G.extraViaGrid = extraViaGrid;
+      G.extraViaLayers = extraViaGrid ? extraViaGrid.extra : [];
+      const o = ensureOff();
+      if (o) for (let i = 0; i < N; i++) if (o[i]) for (let l = 0; l < L; l++) viaFree[l * N + i] = 0;
+      // No vias in the terminal pads unless asked.
+      if (!q.viaInPad) {
+        const maxClr = Math.max(0.1, rules.maxClearance?.() ?? rules.clearance(q.net || "", "", layers[0]));
+        const rad = via.diameter / 2 + maxClr + 0.05;
+        for (const p of [q.from, q.to]) {
+          const r = Math.ceil(rad / pitch), c = cellOf(p), cx = c % nx, cy = (c - cx) / nx;
+          for (let y = Math.max(0, cy - r); y <= Math.min(ny - 1, cy + r); y++) for (let x = Math.max(0, cx - r); x <= Math.min(nx - 1, cx + r); x++)
+            if (Math.hypot((x - cx) * pitch, (y - cy) * pitch) < rad) for (let l = 0; l < L; l++) viaFree[l * N + y * nx + x] = 0;
+        }
+      }
     }
-    const extraViaLayers = extraViaGrid ? extraViaGrid.extra : [];
-    const off = C.offArea(W, null, x0, y0, pitch, nx, ny);
-    if (off) for (let i = 0; i < N; i++) if (off[i]) for (let l = 0; l < L; l++) { blocked[l * N + i] = 1; if (viaFree) viaFree[l * N + i] = 0; }
-    // Exact contexts for the audit (the search contexts carry the rounding margin).
-    const exact = layers.map((l, i) => C.makeContext(W, rules, {layer: l, hw: widths[i] / 2, lane, net: netId, netName: q.net || "", base: "45", dirs: 8,
-      ...(q.pair ? {net2: pairId, net2Name: q.pair.partner} : {})}));
-    return {nx, ny, N, L, x0, y0, pitch, blocked, near, viaFree, extraViaLayers, extraViaGrid, ctxs, exact, netId, layers, widths};
+    function searchLayer(P, l) {
+      ensureTrack(l);
+      const baseOff = l * N;
+      const G1 = {nx, ny, N, L: 1, pitch, x0, y0, blocked: blocked.subarray(baseOff, baseOff + N), near: near.subarray(baseOff, baseOff + N)};
+      scratch.singleMul[0] = P.layerMul[l];
+      scratch.singleDir[0] = P.dirPref[l];
+      const P1 = {...P, layerMul: scratch.singleMul, dirPref: scratch.singleDir, viaOK: null};
+      const res = C.gridSearch(G1, P1, {cell: sCell, layers: [0]}, {cell: gCell, layers: [0]}, scratch);
+      if (res.states && l !== 0) { for (let i = 0; i < res.states.length; i++) res.states[i] += baseOff; }
+      return res;
+    }
+    const G = {nx, ny, N, L, x0, y0, x1, y1, pitch, blocked, near, viaFree, extraViaLayers: [], extraViaGrid: null, ctxs, exact, netId, layers, widths, sCell, gCell,
+      ensureCtx, ensureTrack, ensureVias, searchLayer, get stampCalls() { return stampCalls; }};
+    return G;
   }
 
-  // The grid search's arrays, kept between suggestions: the suggestion grid is capped (maxCells), so they stay small.
-  const scratch = {S: 0};
+  // Exact lower bound on dir-weighted multi-layer distance when every layer has a preferred axis.
+  function minMultiDirLen(dx, dy, P, ortho) {
+    if (ortho) return dx + dy;
+    if (P.dir > 0 && P.dir <= 0.82 && P.dirPref.every(p => p !== 0)) {
+      const mn = Math.min(dx, dy), mx = Math.max(dx, dy);
+      return (mx - mn) + mn * Math.SQRT2 * (1 + P.dir * 0.5);
+    }
+    return Math.max(dx, dy) + (Math.SQRT2 - 1) * Math.min(dx, dy);
+  }
+
+  // Exact lower bound on any grid path leaving tightBox when fullBox is strictly wider on that side.
+  function outsideGridBound(G, fullBox, P, minLayerMul, ortho) {
+    const sx = G.sCell % G.nx, sy = (G.sCell - sx) / G.nx;
+    const gx = G.gCell % G.nx, gy = (G.gCell - gx) / G.nx;
+    const dxG = Math.abs(gx - sx) * G.pitch, dyG = Math.abs(gy - sy) * G.pitch;
+    let lb = Infinity;
+    if (G.x0 > fullBox[0] + 1e-6) {
+      const m = (Math.min(sx, gx) + 1) * G.pitch;
+      lb = Math.min(lb, minMultiDirLen(dxG + 2 * m, dyG, P, ortho) * minLayerMul);
+    }
+    if (G.x1 < fullBox[2] - 1e-6) {
+      const m = (G.nx - Math.max(sx, gx)) * G.pitch;
+      lb = Math.min(lb, minMultiDirLen(dxG + 2 * m, dyG, P, ortho) * minLayerMul);
+    }
+    if (G.y0 > fullBox[1] + 1e-6) {
+      const m = (Math.min(sy, gy) + 1) * G.pitch;
+      lb = Math.min(lb, minMultiDirLen(dxG, dyG + 2 * m, P, ortho) * minLayerMul);
+    }
+    if (G.y1 < fullBox[3] - 1e-6) {
+      const m = (G.ny - Math.max(sy, gy)) * G.pitch;
+      lb = Math.min(lb, minMultiDirLen(dxG, dyG + 2 * m, P, ortho) * minLayerMul);
+    }
+    return lb;
+  }
+
+  // Try direct 1- or 2-segment connectors on common layers before building any raster grid.
+  // Returns a provably optimal route only when exact-clear, wide-clear (no `near` penalty), and
+  // its exact cost beats every other common layer and every multi-layer via lower bound.
+  function directSuggest(W, rules, C, q, layers, widths, netId, base, ortho, corner, P0, common, pitch, viaLB) {
+    if (!common.length || base === "any") return null;
+    const dx = Math.abs(q.to[0] - q.from[0]), dy = Math.abs(q.to[1] - q.from[1]);
+    if (dx < 1e-6 && dy < 1e-6) return null;
+    const minTurn = (dx < 1e-6 || dy < 1e-6 || (!ortho && Math.abs(dx - dy) < 1e-6)) ? 0 : P0.turn[1];
+    const layerLB = l => minDirLen(dx, dy, P0.dirPref[l], P0.dir, ortho) * P0.layerMul[l] + minTurn;
+    const ordered = common.slice().sort((a, b) => layerLB(a) - layerLB(b));
+    const minCommonLB = layerLB(ordered[0]);
+    if (minCommonLB > viaLB + 1e-6) return null;
+    const nearPad = pitch * (1 + Math.SQRT1_2);
+    let best = null;
+    for (const l of ordered) {
+      const lb = layerLB(l);
+      if (best && best.cost <= lb + 1e-6) break;
+      if (lb > minCommonLB + 1e-6) break;
+      const ex = C.makeContext(W, rules, {layer: layers[l], hw: widths[l] / 2, net: netId, netName: q.net || "", base: "45", dirs: 8});
+      const wide = P0.near > 0 ? C.makeContext(W, rules, {layer: layers[l], hw: widths[l] / 2 + nearPad, net: netId, netName: q.net || "", base: "45", dirs: 8}) : null;
+      for (const bend of [false, true]) {
+        const raw = C.connector([q.from[0], q.from[1]], [q.to[0], q.to[1]], base, bend);
+        const pts = raw.map((p, i) => i === 0 || i === raw.length - 1 ? [p[0], p[1]] : [C.round6(p[0]), C.round6(p[1])]);
+        const c = directCost(pts, P0, l);
+        if (c > minCommonLB + 1e-6 || c > viaLB + 1e-6) continue;
+        if (best && c >= best.cost - 1e-9) continue;
+        if (!legClear(W, ex, null, pts)) continue;
+        if (wide && C.pathHit(wide, pts, true)) continue;
+        best = {l, pts, cost: c};
+      }
+    }
+    if (!best) return null;
+    return {kind: "best", label: "Suggested", legs: [{layer: layers[best.l], l: best.l, width: widths[best.l], points: best.pts}], vias: [], modify: [], corner};
+  }
 
   // ------------------------------------------------------------------ geometry helpers
   function bends(pts) {
@@ -169,6 +356,38 @@ globalThis.WaffleRouteSuggestEngine = (() => {
     return need <= Math.max(0.05, extra * 0.02) ? out : null;
   }
 
+  function describeAlt(alt) {
+    let length = 0, nb = 0; const used = new Map();
+    for (const l of alt.legs) { const L = pathLength(l.points); length += L; nb += bends(l.points); used.set(l.layer, (used.get(l.layer) || 0) + L); }
+    alt.length = +length.toFixed(4); alt.viaCount = alt.vias.reduce((n, v) => n + (v.parts?.length || 1), 0); alt.bends = nb;
+    alt.layers = [...used.keys()]; alt.layerLength = Object.fromEntries([...used].map(([k, v]) => [k, +v.toFixed(3)]));
+    alt.cost = +(length + alt.viaCount * WEIGHTS.via + nb * WEIGHTS.turn45).toFixed(3);
+    return alt;
+  }
+
+  // Tight corridor box snapped to fullBox's pitch lattice, only when fullBox is genuinely large.
+  function tightCorridor(q, fullBox, margin, span, pitch) {
+    if (q.pair || !(margin > 4.0)) return null;
+    const fullNx = Math.max(2, Math.ceil((fullBox[2] - fullBox[0]) / pitch) + 1);
+    const fullNy = Math.max(2, Math.ceil((fullBox[3] - fullBox[1]) / pitch) + 1);
+    if (fullNx * fullNy <= 28000) return null;
+    const tm = Math.min(margin, Math.max(4.5, span * 0.22));
+    if (margin - tm < 1.5) return null;
+    const minX = Math.min(q.from[0], q.to[0]), maxX = Math.max(q.from[0], q.to[0]);
+    const minY = Math.min(q.from[1], q.to[1]), maxY = Math.max(q.from[1], q.to[1]);
+    const snapDown = (v, base) => base + Math.max(0, Math.floor((v - base) / pitch)) * pitch;
+    const snapUp = (v, base, hi) => Math.min(hi, base + Math.ceil((v - base) / pitch) * pitch);
+    const tb = [
+      snapDown(minX - tm, fullBox[0]),
+      snapDown(minY - tm, fullBox[1]),
+      snapUp(maxX + tm, fullBox[0], fullBox[2]),
+      snapUp(maxY + tm, fullBox[1], fullBox[3])
+    ];
+    const fullArea = Math.max(1e-6, (fullBox[2] - fullBox[0]) * (fullBox[3] - fullBox[1]));
+    const tightArea = Math.max(0, tb[2] - tb[0]) * Math.max(0, tb[3] - tb[1]);
+    return tightArea < 0.72 * fullArea ? tb : null;
+  }
+
   // ------------------------------------------------------------------ suggest
   function suggest(board, defs, q, o = {}) {
     const t0 = now(), R = RT();
@@ -207,7 +426,7 @@ globalThis.WaffleRouteSuggestEngine = (() => {
     const viaRule = rules.via(q.pair ? [net,q.pair.partner] : net), via = {diameter: viaRule.diameter, drill: viaRule.drill};
     const cornerRule = rules.corners(net);
     let corner = cornerRule.style || (bias.corner && bias.corner !== "any" ? bias.corner : "45");
-    const ortho = C.baseCorner(corner) === "90";
+    const base = C.baseCorner(corner), ortho = base === "90";
     const weights = {...WEIGHTS, ...(q.weights || {})};
     // Window and pitch: grows with the span, bounded in cells.
     const maxW = Math.max(...widths), maxClr = Math.max(0.1, rules.maxClearance?.() ?? rules.clearance(net, "", layers[0]));
@@ -223,40 +442,24 @@ globalThis.WaffleRouteSuggestEngine = (() => {
     const maxCells = q.maxCells || 160000;
     while (((box[2] - box[0]) / pitch) * ((box[3] - box[1]) / pitch) * layers.length > maxCells) pitch *= 1.2;
     const hints = C.hdiRuleHints(rules, net, defs, o);
-    const G = makeGrid(W, rules, q, layers, q.pair ? widths.map(() => 2 * pairW) : widths, via, box, pitch, hints);
-    const tGrid = now() - t0;
-    const cellOf = p => Math.max(0, Math.min(G.ny - 1, Math.round((p[1] - G.y0) / pitch))) * G.nx + Math.max(0, Math.min(G.nx - 1, Math.round((p[0] - G.x0) / pitch)));
-    const sCell = cellOf(q.from), gCell = cellOf(q.to);
-    // Terminals sit in our own copper, perhaps inside a conservative inflation: free them and a
-    // short exit run along the pad (the exact audit decides afterwards).
-    for (const l of startLs) G.blocked[l * G.N + sCell] = 0;
-    for (const l of goalLs) G.blocked[l * G.N + gCell] = 0;
-    // A terminal on a clearance boundary (a live route's anchor) would sit in a ring of conservatively
-    // blocked cells: open the nearby cells an exact straight run from the terminal reaches.
-    const escape = (p, cell, ls) => {
-      const r = 2, cx = cell % G.nx, cy = (cell - cx) / G.nx;
-      for (const l of ls) for (let y = Math.max(0, cy - r); y <= Math.min(G.ny - 1, cy + r); y++) for (let x = Math.max(0, cx - r); x <= Math.min(G.nx - 1, cx + r); x++) {
-        // Cells next to the terminal are decided exactly: the path's first run goes straight from it.
-        const k = l * G.N + y * G.nx + x, c = [G.x0 + x * pitch, G.y0 + y * pitch];
-        if (y * G.nx + x === cell) continue;
-        G.blocked[k] = legClear(W, G.exact[l], G, [[p[0], p[1]], c]) ? 0 : 1;
-      }
+    const gridWidths = q.pair ? widths.map(() => 2 * pairW) : widths;
+    const common = startLs.filter(l => goalLs.includes(l));
+
+    // Active grid (created lazily on demand; tight corridor first when full box is much larger).
+    let G = null, GFull = false, totalStamps = 0, tGrid = 0;
+    const useBox = (b, isFull) => {
+      if (G) totalStamps += G.stampCalls;
+      G = createGrid(W, rules, q, layers, gridWidths, via, b, pitch, hints, startLs, goalLs);
+      GFull = isFull;
+      return G;
     };
-    escape(q.from, sCell, startLs); escape(q.to, gCell, goalLs);
-    // No vias in the terminal pads unless asked.
-    if (G.viaFree && !q.viaInPad) {
-      const rad = via.diameter / 2 + maxClr + 0.05;
-      for (const p of [q.from, q.to]) {
-        const r = Math.ceil(rad / pitch), c = cellOf(p), cx = c % G.nx, cy = (c - cx) / G.nx;
-        for (let y = Math.max(0, cy - r); y <= Math.min(G.ny - 1, cy + r); y++) for (let x = Math.max(0, cx - r); x <= Math.min(G.nx - 1, cx + r); x++)
-          if (Math.hypot((x - cx) * pitch, (y - cy) * pitch) < rad) for (let l = 0; l < G.L; l++) G.viaFree[l * G.N + y * G.nx + x] = 0;
-      }
-    }
+    const ensureFullGrid = () => (G && GFull ? G : useBox(box, true));
+
     // Via spans (HDI aware) per layer pair, and which grid layers each must clear.
     const spanOf = new Map();
     const spanFor = (a, b) => {
       const k = a * 128 + b; if (spanOf.has(k)) return spanOf.get(k);
-      const sp = G.extraViaGrid?.spans?.get(k)?.sp || C.viaSpan(board, layers[a], layers[b], hints);
+      const sp = G?.extraViaGrid?.spans?.get(k)?.sp || C.viaSpan(board, layers[a], layers[b], hints);
       const inSpan = layers.map(l => { const li = C.layerIndex(l); return li >= sp.lo && li <= sp.hi; });
       const n = inSpan.filter(Boolean).length;
       const legal = C.viaFitsSpan(rules, net, via, q.from, sp) && (!q.pair || C.viaFitsSpan(rules, q.pair.partner, via, q.from, sp));
@@ -286,15 +489,27 @@ globalThis.WaffleRouteSuggestEngine = (() => {
       // No acute corners (135 degree turns); a 90 degree bend of the 90 degree style costs what a 45 degree bend does.
       return {layerMul, dirPref, dir: w.dir, near: w.near * (finite(bias.spacing) ? bias.spacing : 1), turn: [0, w.turn45, ortho ? w.turn45 : w.turn90, Infinity, Infinity], ortho, epsilon: w.epsilon,
         exitAxis: bias.exitAxis || null, exit: w.exit, fanCentre: bias.fanCentre || null, fan: bias.fanOut ? w.fan : 0,
-        viaOK: G.viaFree ? viaOK : null, viaCost: (a, b) => w.via * (finite(bias.viaScale) ? bias.viaScale : 1) * (extra.viaMul || 1) * (1 + 0.1 * (spanFor(a, b).n - 2))};
+        viaOK: layers.length > 1 ? viaOK : null, viaCost: (a, b) => w.via * (finite(bias.viaScale) ? bias.viaScale : 1) * (extra.viaMul || 1) * (1 + 0.1 * (spanFor(a, b).n - 2))};
     };
+    const P0 = baseParams(weights);
+    let minLayerMul = Infinity, minViaCost = Infinity;
+    for (let i = 0; i < layers.length; i++) if (P0.layerMul[i] < minLayerMul) minLayerMul = P0.layerMul[i];
+    if (layers.length > 1) {
+      for (let a = 0; a < layers.length; a++) for (let b = 0; b < layers.length; b++) {
+        if (a !== b && spanFor(a, b).legal) minViaCost = Math.min(minViaCost, P0.viaCost(a, b));
+      }
+    }
+    const minViasNeeded = startLs.length === 1 && goalLs.length === 1 && startLs[0] === goalLs[0] ? 2 : 1;
+
     // A search result becomes an alternative: legs, vias, corner optimisation, exact audit.
-    const finish = (res, kind, label) => {
+    const alts = [], notes = [];
+    let auditMiss = null;
+    const finish = (grid, res, kind, label) => {
       if (!res) return null;
-      const N = G.N, legs = [], vout = [];
+      const N = grid.N, legs = [], vout = [];
       let cur = null;
       for (let si = 0; si < res.states.length; si++) {
-        const s = res.states[si], l = (s / N) | 0, cell = s - l * N, p = [G.x0 + (cell % G.nx) * pitch, G.y0 + Math.floor(cell / G.nx) * pitch];
+        const s = res.states[si], l = (s / N) | 0, cell = s - l * N, p = [grid.x0 + (cell % grid.nx) * pitch, grid.y0 + Math.floor(cell / grid.nx) * pitch];
         if (!cur || cur.l !== l) {
           if (cur) {
             const at = legs.length === 1 && cur.points.length === 1 ? q.from : cur.points[cur.points.length - 1];
@@ -303,7 +518,7 @@ globalThis.WaffleRouteSuggestEngine = (() => {
             for (let k = si; k < res.states.length; k++) {
               const nl = (res.states[k] / N) | 0;
               if (nl !== l) break;
-              const ncell = res.states[k] - nl * N, np = [G.x0 + (ncell % G.nx) * pitch, G.y0 + Math.floor(ncell / G.nx) * pitch];
+              const ncell = res.states[k] - nl * N, np = [grid.x0 + (ncell % grid.nx) * pitch, grid.y0 + Math.floor(ncell / grid.nx) * pitch];
               if (dist(np, at) > 1e-6) nextP = np;
               if (nextP && dist(nextP, at) >= (sp.staggerPitch || 0) - 1e-6) break;
             }
@@ -327,7 +542,6 @@ globalThis.WaffleRouteSuggestEngine = (() => {
         }
         cur.points.push(p);
       }
-      const base = C.baseCorner(corner);
       // Straight terminal runs (exactly checked cells) when a corner-style joint would not clear.
       const straight = legs.map(l => l.points.slice());
       straight[0][0] = [q.from[0], q.from[1]];
@@ -347,65 +561,140 @@ globalThis.WaffleRouteSuggestEngine = (() => {
         if (pts.length < 2) continue;
         if (leg.bridge) {
           const bctx = C.makeContext(W, rules, {layer: leg.layer, hw: leg.width / 2, net: netId, netName: net, base, dirs: 8});
-          if (!legClear(W, bctx, G, pts)) { auditMiss = "bridge on " + leg.layer; return null; }
+          if (!legClear(W, bctx, grid, pts)) { auditMiss = "bridge on " + leg.layer; return null; }
           out.push({layer: leg.layer, width: leg.width, points: pts, bridge: true});
           continue;
         }
-        const ctx = G.ctxs[leg.l];
+        grid.ensureCtx(leg.l);
+        const ctx = grid.ctxs[leg.l];
         ctx.until = Math.min(deadline, C.clock() + 12);
         // The audit sees the geometry exactly as it will be stored (rounded to 1 nm).
         // Terminals are given (pad centres, a live route's anchor) and stay exact; interior points round.
         const first = leg === firstMain, last = leg === lastMain;
         const r6 = q2 => q2.map((p, i) => (first && i === 0) || (last && i === q2.length - 1) ? [p[0], p[1]] : [C.round6(p[0]), C.round6(p[1])]), raw = r6(pts);
         pts = r6(C.optimize(ctx, pts, base, 300));
-        const ex = G.exact[leg.l];
-        if (!legClear(W, ex, G, pts)) { pts = raw; if (!legClear(W, ex, G, pts)) pts = r6(C.simplify(straight[li])); if (!legClear(W, ex, G, pts)) { const h = C.pathHit(ex, pts, true); auditMiss = h ? "segment " + (h.seg + 1) + " of " + (pts.length - 1) + " on " + layers[leg.l] + (h.seg === 0 ? " (start)" : h.seg === pts.length - 2 ? " (end)" : "") : "outline"; return null; } }
+        const ex = grid.exact[leg.l];
+        if (!legClear(W, ex, grid, pts)) { pts = raw; if (!legClear(W, ex, grid, pts)) pts = r6(C.simplify(straight[li])); if (!legClear(W, ex, grid, pts)) { const h = C.pathHit(ex, pts, true); auditMiss = h ? "segment " + (h.seg + 1) + " of " + (pts.length - 1) + " on " + layers[leg.l] + (h.seg === 0 ? " (start)" : h.seg === pts.length - 2 ? " (end)" : "") : "outline"; return null; } }
         out.push({layer: layers[leg.l], l: leg.l, width: widths[leg.l], points: pts});
       }
       if (!out.length) return null;
-      return describe({kind, label, legs: out, vias: vout, modify: [], corner});
+      return describeAlt({kind, label, legs: out, vias: vout, modify: [], corner});
     };
-    const describe = alt => {
-      let length = 0, nb = 0; const used = new Map();
-      for (const l of alt.legs) { const L = pathLength(l.points); length += L; nb += bends(l.points); used.set(l.layer, (used.get(l.layer) || 0) + L); }
-      alt.length = +length.toFixed(4); alt.viaCount = alt.vias.reduce((n, v) => n + (v.parts?.length || 1), 0); alt.bends = nb;
-      alt.layers = [...used.keys()]; alt.layerLength = Object.fromEntries([...used].map(([k, v]) => [k, +v.toFixed(3)]));
-      alt.cost = +(length + alt.viaCount * WEIGHTS.via + nb * WEIGHTS.turn45).toFixed(3);
+
+    // Try common single layers lazily (zero via-mask stamping) in order of lower bound,
+    // skipping any layer whose lower bound already exceeds viaLBG or the best single-layer cost found.
+    const tryCommonSingle = (grid, isFull) => {
+      if (!common.length) return null;
+      const sx = grid.sCell % grid.nx, sy = (grid.sCell - sx) / grid.nx;
+      const gx = grid.gCell % grid.nx, gy = (grid.gCell - gx) / grid.nx;
+      const dxG = Math.abs(gx - sx) * pitch, dyG = Math.abs(gy - sy) * pitch;
+      const dMultiG = minMultiDirLen(dxG, dyG, P0, ortho);
+      const viaLBG = Number.isFinite(minViaCost) ? dMultiG * minLayerMul + minViasNeeded * minViaCost : Infinity;
+      const outLB = isFull ? Infinity : outsideGridBound(grid, box, P0, minLayerMul, ortho);
+      const limit = Math.min(viaLBG, outLB);
+      const layerLB = l => minDirLen(dxG, dyG, P0.dirPref[l], P0.dir, ortho) * P0.layerMul[l];
+      const ordered = common.slice().sort((a, b) => layerLB(a) - layerLB(b));
+      let bestRes = null;
+      for (const l of ordered) {
+        const lb = layerLB(l);
+        if (lb > limit + 1e-6) break;
+        if (bestRes && bestRes.cost <= lb + 1e-6) break;
+        const res = grid.searchLayer(P0, l);
+        if (res.states && (!bestRes || res.cost < bestRes.cost)) bestRes = res;
+      }
+      if (bestRes && bestRes.cost <= limit + 1e-6) {
+        const alt = finish(grid, bestRes, "best", "Suggested");
+        if (alt) return alt;
+      }
+      if (isFull && (layers.length === 1 || !Number.isFinite(minViaCost))) {
+        if (!bestRes) notes.push("Suggested: no path on the grid");
+        else notes.push("Suggested: failed the exact audit" + (auditMiss ? " (" + auditMiss + ")" : ""));
+        return false;
+      }
+      return null;
+    };
+
+    const searchFullBest = (skipSingle) => {
+      const grid = ensureFullGrid();
+      if (!skipSingle) {
+        const single = tryCommonSingle(grid, true);
+        if (single) return single;
+        if (single === false) return null;
+      }
+      if (layers.length > 1 && Number.isFinite(minViaCost)) {
+        grid.ensureVias();
+        const res = C.gridSearch(grid, P0, {cell: grid.sCell, layers: startLs}, {cell: grid.gCell, layers: goalLs}, scratch);
+        if (!res.states) { notes.push("Suggested: no path on the grid"); return null; }
+        const alt = finish(grid, res, "best", "Suggested");
+        if (!alt) notes.push("Suggested: failed the exact audit" + (auditMiss ? " (" + auditMiss + ")" : ""));
+        return alt;
+      }
+      let bestRes = null;
+      for (const l of common) {
+        const res = grid.searchLayer(P0, l);
+        if (res.states && (!bestRes || res.cost < bestRes.cost)) bestRes = res;
+      }
+      if (!bestRes) { notes.push("Suggested: no path on the grid"); return null; }
+      const alt = finish(grid, bestRes, "best", "Suggested");
+      if (!alt) notes.push("Suggested: failed the exact audit" + (auditMiss ? " (" + auditMiss + ")" : ""));
       return alt;
     };
-    const startCell = {cell: sCell, layers: startLs}, goals = {cell: gCell, layers: goalLs};
-    const alts = [], notes = [];
-    let auditMiss = null;
-    const tries = [];
-    // 1. Best: the weighted cost model with the learned bias.
-    tries.push({kind: "best", label: "Suggested", w: weights});
-    const run = (t) => {
-      if (C.clock() > deadline && alts.length) return null;
-      const P = baseParams(t.w, t.extra || {});
-      if (t.singleLayer != null) { P.viaOK = null; }
-      const st = t.singleLayer != null ? {cell: sCell, layers: [t.singleLayer]} : startCell;
-      const gl = t.singleLayer != null ? {cell: gCell, layers: [t.singleLayer]} : goals;
-      const res = C.gridSearch(G, P, st, gl, scratch);
-      if (!res.states) { notes.push(t.label + ": no path on the grid"); return null; }
-      const alt = finish(res, t.kind, t.label);
-      if (!alt) notes.push(t.label + ": failed the exact audit" + (auditMiss ? " (" + auditMiss + ")" : ""));
-      return alt;
-    };
-    const best = q.pair ? null : run(tries[0]);
+
+    // 1. Best: direct connector fast path -> tight corridor single-layer (only on huge windows) -> full box lazy search.
+    let best = null, fastDirect = false;
+    if (!q.pair) {
+      const dx = Math.abs(q.to[0] - q.from[0]), dy = Math.abs(q.to[1] - q.from[1]);
+      const viaLB = Number.isFinite(minViaCost) ? minMultiDirLen(dx, dy, P0, ortho) * minLayerMul + minViasNeeded * minViaCost : Infinity;
+      const directHit = directSuggest(W, rules, C, q, layers, widths, netId, base, ortho, corner, P0, common, pitch, viaLB);
+      if (directHit) {
+        best = describeAlt(directHit);
+        fastDirect = true;
+      } else {
+        const tb = tightCorridor(q, box, margin, span, pitch);
+        let skipFullSingle = false;
+        if (tb && common.length) {
+          const hit = tryCommonSingle(useBox(tb, false), false);
+          if (hit) best = hit;
+          else skipFullSingle = true;
+        }
+        if (!best) best = searchFullBest(skipFullSingle);
+      }
+      tGrid = now() - t0;
+    }
     if (best) alts.push(best);
     const tFirst = now() - t0;
+    const snapStats = () => ({gridMs: +tGrid.toFixed(2), firstMs: +tFirst.toFixed(2), cells: G ? G.N * G.L : 0, pitch: +pitch.toFixed(4), layers, stampCalls: totalStamps + (G ? G.stampCalls : 0), fastDirect});
     // The first ghost goes out at once (the worker posts it); alternatives follow.
     if (best && o.onFirst && !q.length && !q.pair) {
       best.reasons = explain(best, q, bias, rules, net, cornerRule);
-      try { o.onFirst({ok: true, partial: true, alternatives: [best], ms: tFirst, stats: {gridMs: +tGrid.toFixed(2), firstMs: +tFirst.toFixed(2), cells: G.N * G.L, pitch: +pitch.toFixed(4), layers}}); } catch { /* caller */ }
+      try { o.onFirst({ok: true, partial: true, alternatives: [best], ms: tFirst, stats: snapStats()}); } catch { /* caller */ }
     }
+
+    const runAlt = (t) => {
+      if (C.clock() > deadline && alts.length) return null;
+      const grid = ensureFullGrid();
+      const P = baseParams(t.w, t.extra || {});
+      let res;
+      if (t.singleLayer != null) {
+        res = grid.searchLayer(P, t.singleLayer);
+      } else {
+        grid.ensureVias();
+        res = C.gridSearch(grid, P, {cell: grid.sCell, layers: startLs}, {cell: grid.gCell, layers: goalLs}, scratch);
+      }
+      if (!res.states) { notes.push(t.label + ": no path on the grid"); return null; }
+      const alt = finish(grid, res, t.kind, t.label);
+      if (!alt) notes.push(t.label + ": failed the exact audit" + (auditMiss ? " (" + auditMiss + ")" : ""));
+      return alt;
+    };
+
     if (q.pair) {
-      const pr = pairSuggest(W, rules, G, q, layers, widths, corner, startLs, goalLs, C);
-      if (pr.alt) alts.push(describe(pr.alt)); else notes.push(pr.reason);
+      const grid = ensureFullGrid();
+      const pr = pairSuggest(W, rules, grid, q, layers, widths, corner, startLs, goalLs, C);
+      tGrid = now() - t0;
+      if (pr.alt) alts.push(describeAlt(pr.alt)); else notes.push(pr.reason);
     }
     if (!q.pair && q.alternatives !== false) {
       const more = [];
-      const common = startLs.filter(l => goalLs.includes(l));
       if (best && best.viaCount > 0 && common.length) more.push({kind: "fewer-vias", label: "No vias", w: weights, singleLayer: common[0]});
       else if (best && best.viaCount > 1) more.push({kind: "fewer-vias", label: "Fewer vias", w: weights, extra: {viaMul: 3}});
       more.push({kind: "shorter", label: "Shorter", w: {...weights, dir: 0, near: 0, layer: 0, inner: 0, turn90: weights.turn45, via: weights.via * 0.6}});
@@ -415,20 +704,20 @@ globalThis.WaffleRouteSuggestEngine = (() => {
       }
       for (const t of more) {
         if (C.clock() > deadline) break;
-        const a = run(t);
+        const a = runAlt(t);
         if (a) alts.push(a);
       }
       if (!best && !alts.length) {
         // Nothing with the preferences: plain shortest with cheap vias.
-        const a = run({kind: "fallback", label: "Suggested", w: {...weights, dir: 0, near: 0, layer: 0, via: 1}});
+        const a = runAlt({kind: "fallback", label: "Suggested", w: {...weights, dir: 0, near: 0, layer: 0, via: 1}});
         if (a) alts.push(a);
       }
     }
     // Push-and-shove proposal on the start layer when the best is a long detour or missing.
     const direct = span;
-    if (!q.pair && q.shove !== false && startLs.some(l => goalLs.includes(l)) && (!alts.length || alts[0].length > 1.35 * direct + 1) && C.clock() < deadline + 40) {
-      const a = shoveSuggest(board, defs, W, q, layers[startLs.find(l => goalLs.includes(l))], widths[startLs.find(l => goalLs.includes(l))], corner, rules, o);
-      if (a) alts.push(describe(a));
+    if (!q.pair && q.shove !== false && common.length && (!alts.length || alts[0].length > 1.35 * direct + 1) && C.clock() < deadline + 40) {
+      const a = shoveSuggest(board, defs, W, q, layers[common[0]], widths[common[0]], corner, rules, o);
+      if (a) alts.push(describeAlt(a));
     }
     // Length band (path targets through series parts arrive pre-computed in q.length).
     let kept = alts;
@@ -441,10 +730,11 @@ globalThis.WaffleRouteSuggestEngine = (() => {
           // Tune the longest non-bridge leg on a routable layer with meanders.
           const legI = a.legs.reduce((bi, l, i) => !l.bridge && layers.indexOf(l.layer) >= 0 && (bi < 0 || pathLength(l.points) > pathLength(a.legs[bi].points)) ? i : bi, -1);
           if (legI >= 0) {
-            const leg = a.legs[legI], ctx = G.ctxs[layers.indexOf(leg.layer)];
+            const leg = a.legs[legI], li = layers.indexOf(leg.layer);
+            const ctx = G ? (G.ensureCtx(li), G.ctxs[li]) : C.makeContext(W, rules, {layer: layers[li], hw: widths[li] / 2 + 2e-6, net: netId, netName: net, base: "45", dirs: 8});
             ctx.until = C.clock() + 10;
             const t = tune(ctx, W, G, leg.points, min - total + Math.min(0.3, (max - min) / 2), leg.width / 2, ortho);
-            if (t) { leg.points = t; describe(a); a.tuned = true; total = a.length + off; }
+            if (t) { leg.points = t; describeAlt(a); a.tuned = true; total = a.length + off; }
           }
         }
         if (total > max + 1e-6) { notes.push(a.label + " is over the length target"); continue; }
@@ -462,7 +752,7 @@ globalThis.WaffleRouteSuggestEngine = (() => {
     for (const a of out) a.reasons = explain(a, q, bias, rules, net, cornerRule);
     const ms = now() - t0;
     return {ok: out.length > 0, alternatives: out, reason: out.length ? null : notes[0] || "No legal route found in the time allowed.", notes,
-      ms, stats: {gridMs: +tGrid.toFixed(2), firstMs: +tFirst.toFixed(2), cells: G.N * G.L, pitch: +pitch.toFixed(4), layers}};
+      ms, stats: snapStats()};
   }
   function shapeClose(a, b) {
     const pa = a.legs.flatMap(l => l.points), pb = b.legs.flatMap(l => l.points);
@@ -525,10 +815,14 @@ globalThis.WaffleRouteSuggestEngine = (() => {
     const s = mid(q.from, p.from2), e = mid(q.to, p.to2);
     const cellOf = pt => Math.max(0, Math.min(G.ny - 1, Math.round((pt[1] - G.y0) / G.pitch))) * G.nx + Math.max(0, Math.min(G.nx - 1, Math.round((pt[0] - G.x0) / G.pitch)));
     const sc = cellOf(s), gc = cellOf(e);
-    G.blocked[l * G.N + sc] = 0; G.blocked[l * G.N + gc] = 0;
-    const P = {layerMul: new Float64Array(G.L).fill(1), dirPref: new Int8Array(G.L), dir: 0, near: 0, turn: [0, WEIGHTS.turn45, WEIGHTS.turn90 * 2, Infinity, Infinity],
+    G.ensureTrack(l);
+    const baseOff = l * G.N;
+    const G1 = {nx: G.nx, ny: G.ny, N: G.N, L: 1, pitch: G.pitch, x0: G.x0, y0: G.y0, blocked: G.blocked.subarray(baseOff, baseOff + G.N), near: G.near.subarray(baseOff, baseOff + G.N)};
+    G1.blocked[sc] = 0; G1.blocked[gc] = 0;
+    scratch.singleMul[0] = 1; scratch.singleDir[0] = 0;
+    const P = {layerMul: scratch.singleMul, dirPref: scratch.singleDir, dir: 0, near: 0, turn: [0, WEIGHTS.turn45, WEIGHTS.turn90 * 2, Infinity, Infinity],
       ortho: false, epsilon: WEIGHTS.epsilon, viaOK: null, viaCost: () => Infinity};
-    const res = C.gridSearch(G, P, {cell: sc, layers: [l]}, {cell: gc, layers: [l]}, scratch);
+    const res = C.gridSearch(G1, P, {cell: sc, layers: [0]}, {cell: gc, layers: [0]}, scratch);
     if (!res.states) return {reason: "No room for the coupled pair on " + layers[l] + "."};
     let centre = res.states.map(st => { const cell = st % G.N; return [G.x0 + (cell % G.nx) * G.pitch, G.y0 + Math.floor(cell / G.nx) * G.pitch]; });
     centre[0] = s; centre[centre.length - 1] = e;

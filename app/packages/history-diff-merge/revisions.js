@@ -1,7 +1,7 @@
 "use strict";
 // Board revision commands and the editor's read-only gate. Native saves and
 // history reads use the same kernel store without activating this package.
-if (!globalThis.WaffleProjectSelection && typeof require === "function") require("../../kernel/model/project-selection.js");
+if (!globalThis.WaffleProjectSelection && typeof require === "function") require("../../kernel/model/revision-store.js");
 globalThis.WaffleRevisions = (() => {
   const G = globalThis, store = G.WaffleRevisionStore, {locked} = G.WaffleRevisionRecord;
   const {working, list, statusLabel, nextLetter, storeStats, unavailable,

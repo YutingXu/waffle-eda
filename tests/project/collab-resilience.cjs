@@ -1,304 +1,107 @@
 "use strict";
-// Live sessions on bad networks, end to end in plain Node: two (or three) real session modules
-// (app/packages/collab-ui/collab-presence.js with the real CRDT), each in its own V8 context with a minimal DOM,
-// joined by a scripted network that can drop an editor, lose what is in flight, and bring it back.
-// The transport's own resilience (stalled sockets, retries, data channels outliving the relay) is in
-// tests/project/collab-transport.cjs; this suite checks what the session does with it:
-//   * no edit is lost: a guest that edits while disconnected (also when its edits vanished in flight)
-//     and whose bounded log is trimmed meanwhile catches the host up when it returns
-//     (scripts/perf-collab.cjs trim: offlineKnown, inFlight);
-//   * the host's heartbeat confirms what it holds, and only then may a guest drop its own edits;
-//     with an older host that never confirms, a connected guest trims as before;
-//   * past UNSENT edits away from the host, the guest says so plainly, offers Save As and keeps its
-//     edits to itself (memory stays bounded); Use the host's copy then takes the host's copy;
-//   * a host whose window is the relay ends the session for its guests when it leaves: final, said
-//     so, Save As offered; while unreachable the status says it is the host's computer;
-//   * hostile peers: only the verified host can confirm edits, end the session or say it relays;
-//   * energy: the heartbeat rides the transport's beat; an unchanged heartbeat draws nothing;
-//   * with the Undo journal (app/kernel/transactions/undo-store.js) in the editors: a guest's offline pastes,
-//     deletes and personal undo publish from the journal (itemEdits {structure}) and still reach the
-//     host past the bounded log; a copy that no longer fits the session publishes nothing through the
-//     whole-project audit at save; Use the host's copy starts a replica whose kept view takes scoped
-//     patches from then on.
-const assert = require("node:assert/strict");
-const {network, editor, until, tick, paint} = require("../support/live-editors.cjs");
-
-function fixture(vias = 0, o = {}) {
-  const A = globalThis.Waffle;
-  const def = {id: "def-r", name: "Resistor", prefix: "R", symbol: {shapes: [], pins: [{x: -3, y: 0, number: "1"}, {x: 3, y: 0, number: "2"}]},
-    footprint: {shapes: [], pads: [{x: -1, y: 0, w: .8, h: .9, number: "1"}, {x: 1, y: 0, w: .8, h: .9, number: "2"}]}};
-  const p = A.project("Shared", [def]);
-  p.documents[1].id = "doc-pcb";
-  p.documents[1].items.push({id: "v1", kind: "via", x: 3, y: 3, diameter: .6});
-  for (let i = 0; i < vias; i++) p.documents[1].items.push({id: "kv" + i, kind: "via", x: i % 100, y: 10 + Math.floor(i / 100), diameter: .5});
-  // o.hatch: a board whose imported hatch needs a hatched track, a rule over its items, so it is
-  // judged invalid on its own once the project no longer validates as a whole (as in
-  // tests/project/collab-scoped-equivalence.cjs).
-  if (o.hatch) p.documents.push({id: "doc-hatch", kind: "pcb", name: "Hatched", grid: .5, outline: [], notes: [],
-    pcbDrawing: {annotations: {}, sourceFill: true, sourceHatchSignature: "0123456789abcdef"},
-    items: [{id: "hp", kind: "polygon", points: [[0, 0], [4, 0], [4, 4]], layer: "Top", net: "GND"},
-      {id: "ht", kind: "track", points: [[0, 0], [1, 1]], width: .2, layer: "Top", sourcePour: "hp"},
-      {id: "hv", kind: "via", x: 1, y: 1, diameter: .5}]});
-  return A.validate(p);
-}
-require("../../app/shared/encoding-crypto/uuid-v7.js"); require("../../app/kernel/model/model.js");
-const clone = v => JSON.parse(JSON.stringify(v));
-const kvCount = e => e.project.documents.find(d => d.id === "doc-pcb").items.filter(i => /^kv/.test(i.id)).length;
+// Live sessions on bad networks, end to end in plain Node: offline/in-flight edits past the
+// bounded log (with & without Undo journal), host ack, older hosts, cap notice, host-ended LAN,
+// hostile peers, quiet heartbeat, and boards returned from set-aside.
+const assert = require("node:assert/strict"); const {network, editor, until, tick, paint} = require("../support/live-editors.cjs");
+const {loadApp, collabFixture} = require("../support/project-test.cjs"); loadApp("uuid-v7", "model");
+const CODE = "ABCD-EFGH-JKMN-PQRS-TUVW-XYZ2-3456", URL = "wss://relay.test", JOIN = h => ({host: h.id, salt: "S".repeat(22)});
+const fixture = (vias = 0, o = {}) => collabFixture({name: "Shared", wires: 0, tracks: 0, parts: 0, polygon: false, extraVias: vias, hatch: !!o.hatch});
+const pcb = e => e.project.documents.find(d => d.id === "doc-pcb"); const kvCount = e => pcb(e).items.filter(i => /^kv/.test(i.id)).length;
 const deleteKv = (e, n) => e.edit(p => { const d = p.documents.find(x => x.id === "doc-pcb"); let k = 0; d.items = d.items.filter(i => !(/^kv/.test(i.id) && k++ < n)); });
-
+const leaveAll = (...es) => { for (const e of es) e.Live.leave(); };
 async function pair(vias, o = {}) {
-  const net = network(), H = editor(net, "Host", fixture(vias, o), o), G = editor(net, "Guest", globalThis.Waffle.project("Mine", []), o);
-  for (const [e, f] of [[H, o.hostMute], [G, o.guestMute]]) if (f) e.mute = f;
-  await H.Live.start("wss://relay.test", "ABCD-EFGH-JKMN-PQRS-TUVW-XYZ2-3456", o.start);
-  await G.Live.join("wss://relay.test", "ABCD-EFGH-JKMN-PQRS-TUVW-XYZ2-3456", {host: H.id, salt: "S".repeat(22)});
+  const net = network(), H = editor(net, "Host", fixture(vias, o), o), G = editor(net, "Guest", Waffle.project("Mine", []), o);
+  if (o.hostMute) H.mute = o.hostMute; if (o.guestMute) G.mute = o.guestMute; await H.Live.start(URL, CODE, o.start); await G.Live.join(URL, CODE, JOIN(H));
   await until(() => G.session()?.r && G.project.name === "Shared", "the guest joined");
-  await until(() => G.session().peers.has(H.id) && H.session().peers.has(G.id), "both see each other");
-  return {net, H, G};
+  await until(() => G.session().peers.has(H.id) && H.session().peers.has(G.id), "both see each other"); return {net, H, G};
 }
-
-// The guest edits while disconnected, past the bounded log, and its heartbeat trims; it returns.
-// variant "inFlight": the edit is sent into a connection that looks open, then the drop is found.
-async function lossScenario(variant) {
-  const {net, H, G} = await pair(4300);
-  const vv0 = G.session().r.vv()[G.id] || 0;
-  if (variant === "inFlight") { G.lossy = true; deleteKv(G, 4300); await tick(); net.online("Guest", false); G.lossy = false; }
-  else { net.online("Guest", false); deleteKv(G, 4300); }
-  assert.equal(kvCount(G), 0);
-  assert.equal(kvCount(H), 4300, "nothing reached the host");
-  G.beat(); G.beat();
-  const r = G.session().r;
-  assert.ok(r.stats().log >= 4300, variant + ": the guest's unconfirmed edits stay in its log through the heartbeat's trim (" + r.stats().log + ")");
-  assert.ok(r.ownSeq() - vv0 >= 4300);
-  net.online("Guest", true);
-  await until(() => kvCount(H) === 0, variant + ": the host received every deletion", 2000);
-  await until(() => JSON.stringify(H.session().r.vv()) === JSON.stringify(G.session().r.vv()), "the vectors agree");
-  // The host's heartbeat confirms; the guest's log is bounded again.
-  H.beat(); await tick(); await tick();
-  assert.equal(G.session().acked, G.session().r.ownSeq(), "the host confirmed all of them");
-  G.beat();
-  assert.ok(G.session().r.stats().log <= G.ctx.WaffleCollabCRDT.LIMITS.log >> 1, "trimmed once confirmed");
-  await paint();
-  assert.equal(G.bar(), "", "no notice");
-  H.Live.leave(); G.Live.leave();
-}
-
-// lossScenario with the Undo journal: away from the host (or into a socket that is already dead),
-// the guest pastes a block past the bounded log, deletes items and undoes that, and moves one; the
-// pastes and deletes publish from the journal ({structure}) and its personal undo from the CRDT. Its
-// heartbeat trims meanwhile. On return the host holds every one of these edits and both converge.
-async function journalScenario(variant) {
-  const {net, H, G} = await pair(200, {journal: true});
-  const S = G.session(), r = S.r, vv0 = r.vv()[G.id] || 0, paths = [];
-  const publish = r.commit;
-  r.commit = (next, options = {}) => { paths.push(options.structure?.length ? "structure" : options.updates ? "updates" : "full"); return publish(next, options); };
-  const pcb = e => e.project.documents.find(d => d.id === "doc-pcb");
+async function lossScenario(variant, journal) {
+  const {net, H, G} = await pair(journal ? 200 : 4300, journal ? {journal: true} : {}); const r = G.session().r, vv0 = r.vv()[G.id] || 0, paths = [];
+  if (journal) { const pub = r.commit; r.commit = (next, o = {}) => (paths.push(o.structure?.length ? "structure" : o.updates ? "updates" : "full"), pub(next, o)); }
   if (variant === "inFlight") G.lossy = true; else net.online("Guest", false);
-  // A pasted block between existing items (4,300 vias: past LIMITS.log on its own).
-  G.edit(p => { const d = p.documents.find(x => x.id === "doc-pcb"); d.items.splice(50, 0, ...Array.from({length: 4300}, (_, i) => ({id: "pasted" + i, kind: "via", x: i % 90, y: 60 + Math.floor(i / 90), diameter: .4}))); });
+  if (!journal) deleteKv(G, 4300);
+  else G.edit(p => {
+    const pasted = Array.from({length: 4300}, (_, i) => ({id: "pasted" + i, kind: "via", x: i % 90, y: 60 + Math.floor(i / 90), diameter: .4}));
+    p.documents.find(x => x.id === "doc-pcb").items.splice(50, 0, ...pasted);
+  });
   if (variant === "inFlight") { await tick(); net.online("Guest", false); G.lossy = false; }
-  deleteKv(G, 30);
-  assert.ok(G.Live.undo(false), "personal undo while away");
-  deleteKv(G, 5);
-  G.edit(p => { p.documents.find(d => d.id === "doc-pcb").items.find(i => i.id === "v1").x = 4.5; });
-  assert.deepEqual(paths, ["structure", "structure", "structure", "updates"], variant + ": pastes and deletes published from the journal");
-  assert.equal(kvCount(G), 195);
-  G.beat(); G.beat();
-  assert.ok(r.stats().log >= r.ownSeq() - vv0 && r.ownSeq() - vv0 >= 4300, variant + ": its unconfirmed edits stay in its log through the trim (" + r.stats().log + ")");
-  assert.equal(pcb(H).items.length, 201, "nothing reached the host");
-  net.online("Guest", true);
-  await until(() => JSON.stringify(H.session().r.vv()) === JSON.stringify(G.session().r.vv()), variant + ": the vectors agree", 2000);
-  assert.equal(H.session().r.vv()[G.id], G.session().r.ownSeq(), "the host holds every edit the guest made");
-  const C = H.ctx.WaffleCollabCRDT;
-  assert.equal(C.canon(H.project), C.canon(G.project), variant + ": the editors converge");
-  assert.equal(C.canon(H.project), C.canon(H.session().r.project()), "the host's editor matches its replica");
-  assert.equal(pcb(H).items.filter(i => /^pasted/.test(i.id)).length, 4300);
-  assert.equal(kvCount(H), 195);
-  assert.equal(pcb(H).items.find(i => i.id === "v1").x, 4.5);
-  assert.equal(pcb(H).items.findIndex(i => i.id === "pasted0"), pcb(G).items.findIndex(i => i.id === "pasted0"), "the block sits where it was pasted");
-  H.beat(); await tick(); await tick(); G.beat();
-  assert.ok(G.session().r.stats().log <= G.ctx.WaffleCollabCRDT.LIMITS.log >> 1, "trimmed once confirmed");
-  H.Live.leave(); G.Live.leave();
+  if (journal) {
+    deleteKv(G, 30); assert.ok(G.Live.undo(false), "personal undo while away"); deleteKv(G, 5);
+    G.edit(p => { p.documents.find(d => d.id === "doc-pcb").items.find(i => i.id === "v1").x = 4.5; });
+    assert.deepEqual([paths, kvCount(G), pcb(H).items.length], [["structure", "structure", "structure", "updates"], 195, 201]);
+  } else assert.deepEqual([kvCount(G), kvCount(H)], [0, 4300]);
+  G.beat(); G.beat(); assert.ok(r.stats().log >= r.ownSeq() - vv0 && r.ownSeq() - vv0 >= 4300, variant + ": unconfirmed stay (" + r.stats().log + ")"); net.online("Guest", true);
+  if (!journal) await until(() => kvCount(H) === 0, variant + ": host received every deletion", 2000);
+  await until(() => JSON.stringify(H.session().r.vv()) === JSON.stringify(G.session().r.vv()), variant + ": vectors agree", 2000);
+  if (journal) {
+    const C = H.ctx.WaffleCollabCRDT;
+    assert.deepEqual([H.session().r.vv()[G.id], C.canon(H.project), C.canon(H.project), pcb(H).items.filter(i => /^pasted/.test(i.id)).length,
+      kvCount(H), pcb(H).items.find(i => i.id === "v1").x, pcb(H).items.findIndex(i => i.id === "pasted0")],
+      [G.session().r.ownSeq(), C.canon(G.project), C.canon(H.session().r.project()), 4300, 195, 4.5, pcb(G).items.findIndex(i => i.id === "pasted0")]);
+  }
+  H.beat(); await tick(); await tick(); if (!journal) assert.equal(G.session().acked, G.session().r.ownSeq());
+  G.beat(); assert.ok(G.session().r.stats().log <= G.ctx.WaffleCollabCRDT.LIMITS.log >> 1); if (!journal) { await paint(); assert.equal(G.bar(), ""); }
+  leaveAll(H, G);
 }
-
-// An invalid batch sets a document aside; the guest's next edit makes the whole valid again and
-// brings it back (collab-scoped-equivalence seed 276). The guest's editor gets it back with that
-// edit, so the whole-project audit at save that follows publishes no removal of it and nobody
-// loses the document.
 async function testReturnedSetAside() {
-  const {net, H, G} = await pair(0, {hatch: true, journal: true});
-  const hatch = e => e.project.documents.find(d => d.id === "doc-hatch");
-  H.edit(p => { p.name = 5; });   // the whole no longer validates (a hostile or older peer's edit, as the host relays it)
-  await until(() => G.project.name === 5, "the invalid edit arrives");
-  assert.ok(G.session().r.hiddenCount() > 0 && !hatch(G), "the hatched board is set aside, also in the guest's editor");
-  G.edit(p => { p.name = "Valid again"; });
-  assert.equal(G.session().r.hiddenCount(), 0, "the guest's edit makes the whole valid again");
-  assert.equal(hatch(G)?.items.length, 3, "and its editor gets the returned board in the same step");
-  const C = G.ctx.WaffleCollabCRDT;
-  assert.equal(C.canon(G.project), C.canon(G.session().r.project()), "the guest's editor matches its replica");
-  const sentBefore = net.log.length;
-  G.fire("dirty", false);   // saved: the whole-project audit
-  await paint();
-  assert.equal(G.session().r.stats().repairs, 0, "the audit finds nothing to repair");
-  const removals = net.log.slice(sentBefore).filter(m => m.from === "Guest" && m.kind === "ops" && m.body.ops.some(op => op.t === "rem"));
-  assert.deepEqual(removals, [], "the audit publishes no removal");
-  await until(() => H.project.name === "Valid again", "the guest's edit reaches the host");
-  assert.equal(hatch(H)?.items.length, 3, "the host still holds the board and its items");
-  assert.equal(hatch(G)?.items.length, 3, "so does the guest");
-  H.Live.leave(); G.Live.leave();
+  const {net, H, G} = await pair(0, {hatch: true, journal: true}); const hatch = e => e.project.documents.find(d => d.id === "doc-hatch");
+  H.edit(p => { p.name = 5; }); await until(() => G.project.name === 5, "invalid edit arrives"); assert.ok(G.session().r.hiddenCount() > 0 && !hatch(G));
+  G.edit(p => { p.name = "Valid again"; }); const C = G.ctx.WaffleCollabCRDT, sentBefore = net.log.length;
+  assert.deepEqual([G.session().r.hiddenCount(), hatch(G)?.items.length, C.canon(G.project)], [0, 3, C.canon(G.session().r.project())]); G.fire("dirty", false); await paint();
+  assert.equal(G.session().r.stats().repairs, 0);
+  assert.deepEqual(net.log.slice(sentBefore).filter(m => m.from === "Guest" && m.kind === "ops" && m.body.ops.some(op => op.t === "rem")), []);
+  await until(() => H.project.name === "Valid again", "guest edit reaches host"); assert.deepEqual([hatch(H)?.items.length, hatch(G)?.items.length], [3, 3]); leaveAll(H, G);
 }
-
 async function testOlderHost() {
-  // An older host never confirms (no acks in its hello, no ack on its heartbeat): while it is here,
-  // the guest trims as before and never claims its edits are stranded.
-  const {net, H, G} = await pair(4300, {hostMute: ["acks", "ack"]});
-  deleteKv(G, 4300);
-  await until(() => kvCount(H) === 0, "live edits reach the host");
-  G.beat();
-  assert.ok(G.session().r.stats().log <= 4000, "trimmed as before");
-  await paint();
-  assert.ok(!G.session().diverged && G.bar() === "");
-  assert.equal(G.session().hostAcks, undefined);
-  void net;
-  H.Live.leave(); G.Live.leave();
+  const {H, G} = await pair(4300, {hostMute: ["acks", "ack"]}); deleteKv(G, 4300); await until(() => kvCount(H) === 0, "live edits reach host"); G.beat(); await paint();
+  assert.ok(G.session().r.stats().log <= 4000 && !G.session().diverged && G.bar() === "" && G.session().hostAcks === undefined); leaveAll(H, G);
 }
-
 async function testCap() {
-  // Away from the host past UNSENT edits: said plainly, Save As offered, the edits stay in this
-  // copy only (memory bounded), and Use the host's copy takes the host's copy when it is back.
-  const {net, H, G} = await pair(40100);
-  net.online("Guest", false);
-  deleteKv(G, 40050);
-  G.beat();
-  const S = G.session();
-  assert.ok(S.diverged, "the copy no longer fits the session");
-  await paint();
-  assert.match(G.bar(), /more changes away from the session than this window can keep for it \(40,05\d\)/);
-  assert.ok(G.notes.some(n => /no longer fit the session/.test(n)));
-  assert.ok(S.r.stats().log <= 4000, "the log is bounded again: " + S.r.stats().log);
-  G.barButton("Save as…").onclick();
-  assert.deepEqual(G.acts, ["save-as"]);
-  // Back online: its edits do not reach the host, which keeps editing and is heard.
-  net.online("Guest", true);
-  await until(() => H.session().peers.has(G.id) && G.session().peers.has(H.id), "reconnected");
-  G.edit(p => { p.name = "only mine"; });
+  const {net, H, G} = await pair(40100); net.online("Guest", false); deleteKv(G, 40050); G.beat(); const S = G.session(); await paint();
+  assert.ok(S.diverged && S.r.stats().log <= 4000 && G.notes.some(n => /no longer fit the session/.test(n)));
+  assert.match(G.bar(), /more changes away from the session than this window can keep for it \(40,05\d\)/); G.barButton("Save as…").onclick(); assert.deepEqual(G.acts, ["save-as"]);
+  net.online("Guest", true); await until(() => H.session().peers.has(G.id) && G.session().peers.has(H.id), "reconnected"); G.edit(p => { p.name = "only mine"; });
   H.edit(p => { p.documents.find(d => d.id === "doc-pcb").items.find(i => i.id === "v1").x = 9; });
-  await until(() => G.project.documents.find(d => d.id === "doc-pcb").items.find(i => i.id === "v1").x === 9, "the host's edit arrives");
-  await tick(); await tick();
-  assert.equal(kvCount(H), 40100, "none of the stranded edits reached the host");
-  assert.equal(H.project.name, "Shared");
-  // A change the journal missed is found by the whole-project audit at save, kept in this copy and
-  // counted, and not published either.
-  G.project.name = "found by the audit";
-  G.fire("dirty", false);
-  await paint();
-  assert.equal(S.r.stats().repairs, 1, "the audit at save found the change");
-  // The folder session's own save report (one document saved, the editor still unsaved) audits too.
-  G.project.documents.find(d => d.id === "doc-pcb").name = "found at a folder save";
-  G.saved();
-  await paint();
-  assert.equal(S.r.stats().repairs, 2, "the audit at a folder save found the change");
-  assert.ok(!net.log.some(m => m.from === "Guest" && m.kind === "ops" && JSON.stringify(m.body).includes("found at a folder save")), "and published nothing");
-  assert.equal(H.project.name, "Shared", "a copy that no longer fits the session publishes nothing through the audit");
-  assert.ok(!net.log.some(m => m.from === "Guest" && m.kind === "ops" && JSON.stringify(m.body).includes("found by the audit")));
-  const old = S.r, oldStats = JSON.stringify(old.stats());
-  G.barButton("Use the host's copy").onclick();
-  await until(() => !G.session().diverged && kvCount(G) === 40100, "the host's copy replaced this one");
-  await paint();
-  assert.equal(G.bar(), "");
-  assert.equal(G.project.documents.find(d => d.id === "doc-pcb").items.find(i => i.id === "v1").x, 9);
-  // A new replica with its own view: the host's next edits patch it scoped, the old one is done.
-  const fresh = G.session().r, C = G.ctx.WaffleCollabCRDT;
-  assert.notEqual(fresh, old, "Use the host's copy starts a new replica");
-  assert.equal(C.canon(G.project), C.canon(fresh.project()), "the editor holds the new replica's view");
-  const refreshed = fresh.stats().refreshed;
+  await until(() => pcb(G).items.find(i => i.id === "v1").x === 9, "host edit arrives"); await tick(); await tick(); assert.deepEqual([kvCount(H), H.project.name], [40100, "Shared"]);
+  G.project.name = "found by the audit"; G.fire("dirty", false); await paint(); assert.equal(S.r.stats().repairs, 1);
+  pcb(G).name = "found at a folder save"; G.saved(); await paint(); assert.equal(S.r.stats().repairs, 2);
+  for (const text of ["found at a folder save", "found by the audit"]) assert.ok(!net.log.some(m => m.from === "Guest" && m.kind === "ops" && JSON.stringify(m.body).includes(text)));
+  assert.equal(H.project.name, "Shared"); const old = S.r, oldStats = JSON.stringify(old.stats()); G.barButton("Use the host's copy").onclick();
+  await until(() => !G.session().diverged && kvCount(G) === 40100, "host copy replaced this one"); await paint();
+  const fresh = G.session().r, C = G.ctx.WaffleCollabCRDT, refreshed = fresh.stats().refreshed;
+  assert.deepEqual([G.bar(), pcb(G).items.find(i => i.id === "v1").x, C.canon(G.project)], ["", 9, C.canon(fresh.project())]); assert.notEqual(fresh, old);
   H.edit(p => { const d = p.documents.find(x => x.id === "doc-pcb"); d.items.find(i => i.id === "v1").x = 11; d.items.push({id: "after-reset", kind: "via", x: 1, y: 1, diameter: .5}); });
-  await until(() => G.project.documents.find(d => d.id === "doc-pcb").items.some(i => i.id === "after-reset"), "the host's edit after the reset arrives");
-  assert.ok(fresh.stats().refreshed > refreshed, "received scoped on the new replica's view (" + JSON.stringify(fresh.stats()) + ")");
-  assert.equal(C.canon(G.project), C.canon(fresh.project()), "and the editor still matches it");
-  assert.equal(JSON.stringify(old.stats()), oldStats, "the replaced replica takes nothing more");
-  // Edits from here on reach the host again (its sequence continues from what the host holds).
-  G.edit(p => { p.name = "after the reset"; });
-  await until(() => H.project.name === "after the reset", "a new edit reaches the host");
-  H.Live.leave(); G.Live.leave();
+  await until(() => pcb(G).items.some(i => i.id === "after-reset"), "host edit after reset arrives");
+  assert.ok(fresh.stats().refreshed > refreshed && C.canon(G.project) === C.canon(fresh.project()) && JSON.stringify(old.stats()) === oldStats);
+  G.edit(p => { p.name = "after the reset"; }); await until(() => H.project.name === "after the reset", "new edit reaches host"); leaveAll(H, G);
 }
-
 async function testHostEnds() {
-  // A host sharing on this network (its window is the relay) ends the session when it leaves.
-  const {net, H, G} = await pair(0, {start: {lan: {port: 48765, addresses: ["192.168.1.20"], code: "ABCD-EFGH-JKMN-PQRS"}}});
-  assert.equal(G.session().hostRelays, true, "the verified host says its window is the relay");
-  net.online("Guest", false);
-  assert.match(G.session().status, /Can't reach the host's computer/);
-  net.online("Guest", true);
-  await until(() => G.session().connection === "open" && H.session().peers.has(G.id), "back");
-  H.Live.leave();
-  await until(() => !G.Live.active(), "the session ended for the guest");
-  await paint();
+  const {net, H, G} = await pair(0, {start: {lan: {port: 48765, addresses: ["192.168.1.20"], code: "ABCD-EFGH-JKMN-PQRS"}}}); assert.equal(G.session().hostRelays, true);
+  net.online("Guest", false); assert.match(G.session().status, /Can't reach the host's computer/);
+  net.online("Guest", true); await until(() => G.session().connection === "open" && H.session().peers.has(G.id), "back");
+  H.Live.leave(); await until(() => !G.Live.active(), "session ended for guest"); await paint();
   assert.match(G.bar(), /Host ended the session\. This window keeps your copy, unsaved: File › Save as… keeps it\./);
-  assert.ok(G.notes.some(n => /Host ended the session\. Your copy stays open/.test(n)));
-  assert.equal(G.project.name, "Shared", "the copy stays");
-  G.barButton("Save as…").onclick();
-  assert.deepEqual(G.acts, ["save-as"]);
-  // With a relay server, a host that leaves does not end it (guests go on).
-  const two = await pair(0);
-  assert.notEqual(two.G.session().hostRelays, true);
-  two.H.Live.leave();
-  await until(() => !two.G.session().peers.has(two.H.id), "the host left");
-  assert.ok(two.G.Live.active(), "the guests go on");
-  two.G.Live.leave();
+  assert.ok(G.notes.some(n => /Host ended the session\. Your copy stays open/.test(n)) && G.project.name === "Shared");
+  G.barButton("Save as…").onclick(); assert.deepEqual(G.acts, ["save-as"]); const two = await pair(0); assert.notEqual(two.G.session().hostRelays, true);
+  two.H.Live.leave(); await until(() => !two.G.session().peers.has(two.H.id), "host left"); assert.ok(two.G.Live.active()); two.G.Live.leave();
 }
-
 async function testHostile() {
-  // Only the verified host confirms edits, ends the session or says its window is the relay.
-  const net = network(), H = editor(net, "Host", fixture(0)), G = editor(net, "Guest", globalThis.Waffle.project("Mine", [])), M = editor(net, "Mallory", globalThis.Waffle.project("Mine", []));
-  await H.Live.start("wss://relay.test", "ABCD-EFGH-JKMN-PQRS-TUVW-XYZ2-3456");
-  await G.Live.join("wss://relay.test", "ABCD-EFGH-JKMN-PQRS-TUVW-XYZ2-3456", {host: H.id, salt: "S".repeat(22)});
-  await until(() => G.session()?.r && G.session().peers.has(H.id), "the guest joined");
-  await M.Live.join("wss://relay.test", "ABCD-EFGH-JKMN-PQRS-TUVW-XYZ2-3456", {host: H.id, salt: "S".repeat(22)});
-  await until(() => M.session()?.r && G.session().peers.has(M.id), "Mallory joined");
-  net.online("Host", false);
-  G.edit(p => { p.name = "offline edit"; });
-  const acked = G.session().acked, mine = G.session().r.ownSeq();
-  assert.ok(mine > acked);
+  const {net, H, G} = await pair(0), M = editor(net, "Mallory", Waffle.project("Mine", []));
+  await M.Live.join(URL, CODE, JOIN(H)); await until(() => M.session()?.r && M.session().peers.has(H.id), "Mallory joined");
+  net.online("Host", false); G.edit(p => { p.name = "offline edit"; }); const acked = G.session().acked, mine = G.session().r.ownSeq(); assert.ok(mine > acked);
   const say = (kind, body) => G.session() && G.ctx.WaffleCollabLive && net.post(M, kind, JSON.stringify(body));
   say("cursor", {doc: "doc-pcb", sel: [], act: "", lock: [], cam: {cx: 0, cy: 0, scale: 1}, ack: {[G.id]: mine + 1000}});
-  say("hello", {name: "Mallory", has: true, vv: {[G.id]: mine + 1000}, personalUndo: 2, joinRound: 99, acks: 1, hub: 1});
-  say("bye", {ended: true});
-  await tick(); await tick();
-  assert.ok(G.Live.active(), "a guest's bye ends nothing");
-  assert.equal(G.session().acked, acked, "nobody but the host confirms this window's edits");
-  assert.notEqual(G.session().hostRelays, true);
-  G.beat();
-  assert.equal(G.session().r.since({[G.id]: acked}, G.id).length, mine - acked, "so they all stay for the host");
-  net.online("Host", true);
-  await until(() => H.project.name === "offline edit", "and reach it when it returns");
-  for (const e of [H, G, M]) e.Live.leave();
+  say("hello", {name: "Mallory", has: true, vv: {[G.id]: mine + 1000}, personalUndo: 2, joinRound: 99, acks: 1, hub: 1}); say("bye", {ended: true}); await tick(); await tick();
+  assert.ok(G.Live.active() && G.session().acked === acked && G.session().hostRelays !== true); G.beat(); assert.equal(G.session().r.since({[G.id]: acked}, G.id).length, mine - acked);
+  net.online("Host", true); await until(() => H.project.name === "offline edit", "reaches host on return"); leaveAll(H, G, M);
 }
-
 async function testEnergy() {
-  // The heartbeat rides the transport's beat; one that repeats the last record draws nothing.
-  const {H, G} = await pair(0);
-  assert.equal(G.o.heartbeat, 20000); assert.equal(typeof G.o.onBeat, "function");
-  H.beat(); G.beat(); await tick(); await tick();
-  const before = {...G.counts};
-  for (let i = 0; i < 3; i++) { H.beat(); G.beat(); await tick(); await tick(); }
-  assert.deepEqual(G.counts, before, "unchanged heartbeats neither sample nor redraw cursors");
-  H.edit(p => { p.name = "moved on"; });
-  await until(() => G.project.name === "moved on", "edits still flow");
-  H.Live.leave(); G.Live.leave();
+  const {H, G} = await pair(0); assert.deepEqual([G.o.heartbeat, typeof G.o.onBeat], [20000, "function"]); H.beat(); G.beat(); await tick(); await tick(); const before = {...G.counts};
+  for (let i = 0; i < 3; i++) { H.beat(); G.beat(); await tick(); await tick(); } assert.deepEqual(G.counts, before, "unchanged heartbeats neither sample nor redraw cursors");
+  H.edit(p => { p.name = "moved on"; }); await until(() => G.project.name === "moved on", "edits still flow"); leaveAll(H, G);
 }
-
 require("../support/async-suite.cjs")(async () => {
   const watchdog = setTimeout(() => { console.error("collab-resilience timed out"); process.exit(1); }, 240000);
-  await lossScenario("offlineKnown");
-  await lossScenario("inFlight");
-  await journalScenario("offlineKnown");
-  await journalScenario("inFlight");
-  await testOlderHost();
-  await testHostEnds();
-  await testHostile();
-  await testEnergy();
-  await testCap();
-  await testReturnedSetAside();
-  clearTimeout(watchdog);
-  console.log("collab-resilience: ok (offline and in-flight edits past the bounded log reach the host, host confirmation, older host, cap notice with Save As and the host's copy, host-relayed session ends, hostile confirmations and endings, quiet heartbeat; with the Undo journal: offline and in-flight pastes, deletes and undo past the bounded log reach the host; no audit publication from a copy past the cap; a scoped view after Use the host's copy; a board returned from set-aside reaches the editor with the edit that returned it, and the save audit removes nothing)");
+  for (const j of [false, true]) for (const v of ["offlineKnown", "inFlight"]) await lossScenario(v, j);
+  for (const fn of [testOlderHost, testHostEnds, testHostile, testEnergy, testCap, testReturnedSetAside]) await fn(); clearTimeout(watchdog); console.log("collab-resilience: ok");
 });

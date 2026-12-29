@@ -55,22 +55,45 @@ globalThis.WaffleChecks = (() => {
     if (typeof queueMicrotask === "function") queueMicrotask(fire); else Promise.resolve().then(fire);
   }
   // raw: the engine's own list; adapt(raw item) → violation (lazy, cached until the next publish).
-  // change: what the list changed from the one this layer last published ({from, gone, added}: from, that
+  // change: what the list changed from the one this layer last published ({from, gone, added, exact?}: from, that
   // list; gone, the items it took out (others are passed over); added, those it put in, the items it had
-  // among them passed over too). A report then counts what the publication changed (regroup), not the
-  // whole list. meta.waived: the layer lists what was waived, not problems.
+  // among them passed over too; exact: true when gone/added match the exact multiset diff of from → raw).
+  // A report then counts what the publication changed (regroup), not the whole list.
+  // meta.waived: the layer lists what was waived, not problems.
+  const EMPTY = Object.freeze([]);
   function publish(scope, source, raw, adapt, meta = {}, change = null) {
     const k = scope + "|" + source, old = layers.get(k), list = Array.isArray(raw) ? raw : [];
     if (old && old.raw === list && old.adapt === adapt && JSON.stringify(old.meta) === JSON.stringify(meta)) return false;
     const component = performanceComponent(source);
     const span = component && G.WaffleDiagnostics?.performance?.begin(component, "publish");
     if (!old) keysAdded++;
-    const next = {scope, source, raw: list, adapt, meta, list: null, at: Date.now()};
+    const sameRaw = !!old && old.raw === list && old.adapt === adapt;
+    const sameWaived = !!old && !old.meta?.waived === !meta?.waived;
+    const next = {scope, source, raw: list, adapt, meta, list: sameRaw ? old.list : null, at: Date.now()};
+    if (sameRaw) {
+      if (old.raws) next.raws = old.raws;
+      if (old.byDocument) next.byDocument = old.byDocument;
+      if (old.docs) next.docs = old.docs;
+      if (old.adapted) next.adapted = old.adapted;
+    }
     // (A chain of changes not yet counted is cut after a few: a report then reads the list whole.)
-    if (change && old && old.raw === change.from && old.adapt === adapt && (old.depth || 0) < 8)
-      Object.assign(next, {prev: old, gone: change.gone || [], added: change.added || [], depth: (old.depth || 0) + 1});
+    let keepShadow = false;
+    if (sameRaw && sameWaived) {
+      const prev = old.prev && old.gone === EMPTY && old.added === EMPTY ? old.prev : old;
+      Object.assign(next, {prev, gone: EMPTY, added: EMPTY, exact: true, depth: old.depth || 0});
+      keepShadow = true;
+    } else if (change && old && old.raw === change.from && old.adapt === adapt && sameWaived && (old.depth || 0) < 8) {
+      const gone = change.gone || EMPTY, added = change.added || EMPTY, exact = !!change.exact;
+      Object.assign(next, {prev: old, gone, added, exact, depth: (old.depth || 0) + 1});
+      if (source !== "insights" && !meta?.waived && exact && adapt.tally) {
+        let touchesMerge = false;
+        for (let i = 0; i < gone.length; i++) if (!adapt.tally(gone[i])) { touchesMerge = true; break; }
+        if (!touchesMerge) for (let i = 0; i < added.length; i++) if (!adapt.tally(added[i])) { touchesMerge = true; break; }
+        keepShadow = !touchesMerge;
+      }
+    }
     layers.set(k, next);
-    if (source !== "insights") shadow.read = false;
+    if (source !== "insights" && !keepShadow) shadow.read = false;
     revision++; notify();
     span?.end("completed");
     return true;
@@ -100,11 +123,21 @@ globalThis.WaffleChecks = (() => {
   function clear(scope, source) {
     let n = 0;
     for (const [k, l] of [...layers]) if ((scope == null || l.scope === scope) && (source == null || l.source === source)) { layers.delete(k); n++; }
+    if (scope == null && source == null) projected = {revision: -1, docs: new Map()};
     if (n) { shadow.read = false; revision++; notify(); }
     return n;
   }
-  function listOf(l) {
-    if (!l.list) { const out = [], raws = []; for (const x of l.raw) { let v = null; try { v = l.adapt(x); } catch { v = null; } if (v) { out.push(v); raws.push(x); } } l.list = out; l.raws = raws; }
+  function listOf(l, reused = null) {
+    if (!l.list) {
+      const out = [], raws = [], memo = l.adapted;
+      for (const x of l.raw) {
+        let v = memo?.get(x);
+        if (v === undefined && reused) v = reused.get(x);
+        if (v === undefined) { try { v = l.adapt(x); } catch { v = null; } }
+        if (v) { out.push(v); raws.push(x); }
+      }
+      l.list = out; l.raws = raws; l.adapted = null;
+    }
     return l.list;
   }
   // filter: {doc?, docs?, scope?, scopes? (a Set), source?, sources?, domain?, severity? (one or a list), check?, checks?}
@@ -185,9 +218,9 @@ globalThis.WaffleChecks = (() => {
   const worstOf = n => n.errors ? "error" : n.above ? "warning" : n.total ? "hint" : null;
   // A layer's findings by document (their doc), read from its whole list: [violations, their raw items].
   // (A layer of one document's findings, as a board's are, gives its own lists.)
-  function byDocument(layer) {
+  function byDocument(layer, reused = null) {
     if (!layer.byDocument) {
-      const list = listOf(layer), raws = layer.raws, by = layer.byDocument = new Map();
+      const list = listOf(layer, reused), raws = layer.raws, by = layer.byDocument = new Map();
       let one = 0;
       while (one < list.length && list[one].doc === list[0].doc) one++;
       if (one === list.length) { if (list.length) by.set(list[0].doc, [list, raws]); return by; }
@@ -200,7 +233,13 @@ globalThis.WaffleChecks = (() => {
     }
     return layer.byDocument;
   }
-  function adapted(layer, x) { try { return layer.adapt(x) || null; } catch { return null; } }
+  function adapted(layer, x) {
+    if (layer.adapted?.has(x)) return layer.adapted.get(x);
+    let v = null;
+    try { v = layer.adapt(x) || null; } catch { v = null; }
+    if (x && typeof x === "object") (layer.adapted ??= new Map()).set(x, v);
+    return v;
+  }
   // The findings of a layer that can merge with other engines' (all of them, where their rows must say).
   const merging = l => l.list || !l.adapt.tally ? listOf(l) : l.raw.filter(x => !l.adapt.tally(x)).map(x => adapted(l, x)).filter(Boolean);
   // The documents a layer has findings of, or had (a document it has none of now counts none): those of the
@@ -232,7 +271,7 @@ globalThis.WaffleChecks = (() => {
       else docs.set(doc, regroup(previous, doc, held));
     }
     // Every layer is counted now: what came before it is let go.
-    for (const layer of layers.values()) if (layer.prev) { layer.prev = layer.gone = layer.added = null; layer.depth = 0; }
+    for (const layer of layers.values()) if (layer.prev) { layer.prev = layer.gone = layer.added = null; layer.exact = false; layer.depth = 0; }
     projected = {revision, docs};
     return docs;
   }
@@ -241,56 +280,133 @@ globalThis.WaffleChecks = (() => {
   // counted of each layer (counted: the layer, and its findings of the document by raw item); a layer
   // published as a change of the one counted under its key, or of a chain of changes from it (publish),
   // takes away what went and adds what came; any other is read whole. A finding that merges with others
-  // (WaffleFindings.mergesOf) is counted under its group key, once for each row the group makes (rowsOf). A layer whose adapter tallies (WaffleDRCFindings.tally) is read whole, but holds and compares only the findings that
-  // merge: the others are two numbers. The merged list itself is made when it is read, as merge() makes it.
+  // (WaffleFindings.mergesOf) is counted under its group key, once for each row the group makes (rowsOf).
+  // A layer whose adapter tallies (WaffleDRCFindings.tally) updates incrementally when given an exact change
+  // chain, and skips adapting mergeable checks while no other engine reports any finding of that check.
+  // The merged list itself is made when it is read, as merge() makes it.
   const layerKey = l => l.scope + "|" + l.source;
   function regroup(previous, doc, held) {
-    const e = previous?.keys ? previous : {keys: new Map(), plain: tally(), keyed: tally(), counted: new Map()};
+    const e = previous?.keys ? previous : {keys: new Map(), otherChecks: new Map(), plain: tally(), keyed: tally(), counted: new Map()};
     const touched = new Set();
-    const one = (v, sign) => {
+    const one = (v, sign, fromTally = false) => {
       const m = F.mergedId(v.check);
       if (!F.mergesOf(m)) { add(e.plain, v.severity, sign); return; }
+      if (!fromTally) {
+        const n = (e.otherChecks.get(m) || 0) + sign;
+        if (n > 0) e.otherChecks.set(m, n); else e.otherChecks.delete(m);
+      }
       const k = F.groupKeyOf(v, m);
       let g = e.keys.get(k);
       if (!g) e.keys.set(k, g = {members: new Set(), counts: tally()});
       if (sign > 0) g.members.add(v); else g.members.delete(v);
       touched.add(k);
     };
-    const drop = key => { const c = e.counted.get(key); if (!c) return; for (const v of c.found.values()) one(v, -1); addAll(e.plain, c.plain, -1); e.counted.delete(key); };
-    const keys = new Set();
+    const drop = key => {
+      const c = e.counted.get(key);
+      if (!c) return;
+      for (const v of c.found.values()) one(v, -1, c.fromTally);
+      addAll(e.plain, c.plain, -1); e.counted.delete(key);
+    };
+    const keys = new Set(), tallyLayers = [];
     for (const layer of held) {
-      const key = layerKey(layer), c = e.counted.get(key);
+      const key = layerKey(layer);
       keys.add(key);
+      if (layer.adapt.tally) tallyLayers.push(layer);
+    }
+    for (const key of [...e.counted.keys()]) if (!keys.has(key)) drop(key);
+    // Non-tally layers first, so e.otherChecks reflects every check reported by other engines.
+    for (const layer of held) {
+      if (layer.adapt.tally) continue;
+      const key = layerKey(layer), c = e.counted.get(key);
       if (c?.layer === layer) continue;
-      if (layer.adapt.tally) {
-        const was = c || {found: new Map(), plain: tally()}, is = {layer, found: new Map(), plain: tally()};
-        for (const x of layer.raw) {
-          const severity = layer.adapt.tally(x), v = severity ? null : was.found.get(x) || adapted(layer, x);
-          if (severity) add(is.plain, severity);
-          else if (v) { is.found.set(x, v); if (!was.found.delete(x)) one(v, 1); }
-        }
-        for (const v of was.found.values()) one(v, -1);
-        addAll(addAll(e.plain, is.plain), was.plain, -1); e.counted.set(key, is);
-        continue;
-      }
+      if (c && c.layer.raw === layer.raw && c.layer.adapt === layer.adapt) { c.layer = layer; continue; }
       // The changes from the layer counted to this one, oldest first.
       const steps = [];
       for (let l = layer; c && l && l !== c.layer; l = l.prev) steps.push(l.prev ? l : null);
       if (c && steps.length && !steps.includes(null) && steps.at(-1).prev === c.layer) {
         for (let k = steps.length - 1; k >= 0; k--) {
           const l = steps[k];
-          for (const x of l.gone) { const v = c.found.get(x); if (v) { one(v, -1); c.found.delete(x); } }
-          for (const x of l.added) if (!c.found.has(x)) { const v = adapted(l, x); if (v && v.doc === doc) { c.found.set(x, v); one(v, 1); } }
+          for (const x of l.gone) { const v = c.found.get(x); if (v) { one(v, -1, false); c.found.delete(x); } }
+          for (const x of l.added) if (!c.found.has(x)) { const v = adapted(l, x); if (v && v.doc === doc) { c.found.set(x, v); one(v, 1, false); } }
         }
         c.layer = layer;
         continue;
       }
       drop(key);
       const row = byDocument(layer).get(doc), found = new Map();
-      if (row) for (let k = 0; k < row[0].length; k++) if (!found.has(row[1][k])) { found.set(row[1][k], row[0][k]); one(row[0][k], 1); }
-      e.counted.set(key, {layer, found, plain: tally()});
+      if (row) for (let k = 0; k < row[0].length; k++) if (!found.has(row[1][k])) { found.set(row[1][k], row[0][k]); one(row[0][k], 1, false); }
+      e.counted.set(key, {layer, found, plain: tally(), fromTally: false, soloChecks: null});
     }
-    for (const key of [...e.counted.keys()]) if (!keys.has(key)) drop(key);
+    // Tally layers (DRC): apply exact deltas incrementally, and count mergeable checks as plain while
+    // no other engine reports any finding of that check (same-engine findings never merge).
+    const soloSources = new Set(tallyLayers.map(l => l.adapt.soloSource).filter(Boolean));
+    const canSolo = soloSources.size === 1 && tallyLayers.every(l => l.adapt.soloSource);
+    for (const layer of tallyLayers) {
+      const key = layerKey(layer), c = e.counted.get(key);
+      const checkOf = canSolo && layer.adapt.soloSource ? layer.adapt.checkOf : null;
+      const sevOf = checkOf ? layer.adapt.severityOf : null;
+      let soloConflict = false;
+      if (c?.soloChecks?.size) {
+        if (!checkOf) soloConflict = true;
+        else for (const m of c.soloChecks) if (e.otherChecks.has(m)) { soloConflict = true; break; }
+      }
+      if (!soloConflict) {
+        if (c?.layer === layer) continue;
+        if (c && c.layer.raw === layer.raw && c.layer.adapt === layer.adapt) { c.layer = layer; continue; }
+        const steps = [];
+        for (let l = layer; c && l && l !== c.layer; l = l.prev) steps.push(l.prev && l.exact ? l : null);
+        if (c && steps.length && !steps.includes(null) && steps.at(-1).prev === c.layer) {
+          const solo = c.soloChecks ??= new Set();
+          for (let k = steps.length - 1; k >= 0; k--) {
+            const l = steps[k], count = (severity, sign) => { add(c.plain, severity, sign); add(e.plain, severity, sign); };
+            for (let i = 0; i < l.gone.length; i++) {
+              const x = l.gone[i], v = c.found.get(x);
+              if (v) { one(v, -1, true); c.found.delete(x); continue; }
+              const sev = l.adapt.tally(x) || (sevOf && checkOf(x) ? sevOf(x) : null);
+              if (sev) count(sev, -1);
+            }
+            for (let i = 0; i < l.added.length; i++) {
+              const x = l.added[i], sev = l.adapt.tally(x);
+              if (sev) { count(sev, 1); continue; }
+              if (checkOf) {
+                const ch = checkOf(x);
+                if (ch) {
+                  const m = F.mergedId(ch);
+                  if (!e.otherChecks.has(m)) {
+                    solo.add(m); count(sevOf(x), 1);
+                    continue;
+                  }
+                }
+              }
+              if (!c.found.has(x)) { const v = adapted(l, x); if (v) { c.found.set(x, v); one(v, 1, true); } }
+            }
+          }
+          c.layer = layer;
+          continue;
+        }
+      }
+      const was = c || {found: new Map(), plain: tally()}, solo = new Set();
+      const is = {layer, found: new Map(), plain: tally(), fromTally: true, soloChecks: solo};
+      const raw = layer.raw;
+      for (let i = 0; i < raw.length; i++) {
+        const x = raw[i], severity = layer.adapt.tally(x);
+        if (severity) { add(is.plain, severity); continue; }
+        if (checkOf) {
+          const ch = checkOf(x);
+          if (ch) {
+            const m = F.mergedId(ch);
+            if (!e.otherChecks.has(m)) {
+              solo.add(m); add(is.plain, sevOf(x));
+              continue;
+            }
+          }
+        }
+        const v = was.found.get(x) || adapted(layer, x);
+        if (v) { is.found.set(x, v); if (!was.found.delete(x)) one(v, 1, true); }
+      }
+      for (const v of was.found.values()) one(v, -1, true);
+      addAll(addAll(e.plain, is.plain), was.plain, -1); e.counted.set(key, is);
+    }
     for (const k of touched) {
       const g = e.keys.get(k);
       addAll(e.keyed, g.counts, -1);
@@ -299,14 +415,14 @@ globalThis.WaffleChecks = (() => {
       for (const row of F.rowsOf([...g.members])) add(g.counts, F.TIERS[Math.min(...row.map(v => F.RANK[v.severity]))]);
       addAll(e.keyed, g.counts);
     }
-    return report(held, doc, e.keys, e.counted, e.plain, e.keyed);
+    return report(held, doc, e.keys, e.otherChecks, e.counted, e.plain, e.keyed);
   }
   // The report object is made outside regroup: a getter made there would share regroup's closure scope,
   // which holds the previous report (e), so every report would keep all the ones before it alive.
-  function report(held, doc, keys, counted, plain, keyed) {
+  function report(held, doc, keys, otherChecks, counted, plain, keyed) {
     let findings = null;
-    return {held, keys, counted, plain, keyed,
-      get findings() { return findings ??= F.merge(held.flatMap(layer => byDocument(layer).get(doc)?.[0] || [])); },
+    return {held, doc, keys, otherChecks, counted, plain, keyed,
+      get findings() { return findings ??= F.merge(held.flatMap(layer => byDocument(layer, counted.get(layerKey(layer))?.found).get(doc)?.[0] || [])); },
       counts: addAll({...plain}, keyed)};
   }
   const hasAssemblyRows = p => !!p && typeof p === "object" && Object.keys(p).some(k => k.startsWith("assembly."));
@@ -349,6 +465,63 @@ globalThis.WaffleChecks = (() => {
     if (docMap.get(null)?.held.some(l => l.source === "assembly" || l.source === "assembly-space")) scopes.add(null);
     return scopes;
   }
+  function waiverCandidates(scopes, recs) {
+    const waivedChecks = new Set(), wideChecks = new Set(), waivedIds = new Set(), waivedCopper = new Set();
+    for (const r of recs) {
+      if (r.store === "insights") continue;
+      const m = F.mergedId(r.check);
+      waivedChecks.add(m);
+      if (F.check(r.check)?.netWide || (!r.objects.length && !r.record?.copper)) wideChecks.add(m);
+      for (const o of r.objects) if (o.id) waivedIds.add(o.id);
+      if (r.record?.copper) waivedCopper.add(r.record.copper);
+    }
+    const candidates = [];
+    for (const scope of scopes) {
+      let hasTally = false;
+      for (const l of scope.held) if (l.adapt.tally && l.adapt.checkOf) { hasTally = true; break; }
+      if (!hasTally) {
+        for (const v of scope.findings) candidates.push(v);
+        continue;
+      }
+      const perScope = [];
+      // Iterate scope.held in exact layer order so F.merge(perScope) produces the identical mergedView
+      // object references as scope.findings, and include already-adapted c.found entries so mergeable
+      // DRC findings shadow/merge with insights and DFM findings before W.match runs.
+      for (const l of scope.held) {
+        if (!(l.adapt.tally && l.adapt.checkOf)) {
+          const row = byDocument(l).get(scope.doc);
+          if (row) for (let i = 0; i < row[0].length; i++) perScope.push(row[0][i]);
+          continue;
+        }
+        const c = scope.counted.get(layerKey(l)), found = c?.found;
+        if (!waivedChecks.size && !found?.size) continue;
+        const checkOf = l.adapt.checkOf, raw = l.raw;
+        for (let i = 0; i < raw.length; i++) {
+          const x = raw[i];
+          const existing = found?.get(x);
+          if (existing) { perScope.push(existing); continue; }
+          if (waivedChecks.size) {
+            const ch = checkOf(x);
+            if (ch) {
+              const m = F.mergedId(ch);
+              const hit = waivedChecks.has(m) && (wideChecks.has(m) || (x.id && waivedIds.has(x.id)) || (x.otherId && waivedIds.has(x.otherId)) ||
+                (x.copper && waivedCopper.has(x.copper)) || (x.also && x.also.some(id => waivedIds.has(id))) ||
+                (x.subject?.island && x.subject.island.some(id => waivedIds.has(id))));
+              if (hit) {
+                const v = adapted(l, x);
+                if (v) perScope.push(v);
+              }
+            }
+          }
+        }
+      }
+      if (perScope.length) {
+        const merged = F.merge(perScope);
+        for (const v of merged) candidates.push(v);
+      }
+    }
+    return candidates;
+  }
   function problemReport(project) {
     const W = G.WaffleWaivers, d = project?.insights?.dismissed, muted = project?.insights?.muted;
     const stamp = W ? waiverStamp(project, d, muted) : "";
@@ -362,37 +535,53 @@ globalThis.WaffleChecks = (() => {
       get waived() {return waived ??= violations({waived:"only"});},
       stale:[], total:0, worst:null, assemblyHints:0}, counts = tally();
     if (W && project && (hasAnyStore || hasAssembly)) {
-      const records = hasAnyStore ? W.records(project) : [];
-      const matchedScopes = waivedScopesOf(records, docMap, muted);
-      const matchedFindings = [], matchedByDoc = new Map();
-      for (const [doc, entry] of docMap) {
-        if (matchedScopes.has(doc)) {
-          const list = entry.findings;
-          matchedFindings.push(...list);
-          matchedByDoc.set(doc, list);
-        } else addAll(counts, entry.counts);
-      }
-      const priorWaived = matchedScopes.size ? violations({waived:"only", scopes: new Set([...matchedScopes, "project"])}) : [];
-      const m = W.match(project, matchedFindings.concat(priorWaived), {complete:coveredBy, records});
-      const hidden = new Set(m.waived.map(match => match.violation));
-      const matchedActive = matchedFindings.filter(v => !hidden.has(v));
-      const matchedWaived = matchedFindings.filter(v => hidden.has(v));
-      matchedAssembly = matchedActive;
-      const activeByDoc = new Map();
-      for (const [doc, list] of matchedByDoc) activeByDoc.set(doc, list.filter(v => !hidden.has(v)));
-      Object.defineProperty(report, "active", {enumerable: true, configurable: true, get() {
-        if (!active) {
-          const out = [];
-          for (const [doc, entry] of docMap) out.push(...(activeByDoc.has(doc) ? activeByDoc.get(doc) : entry.findings));
-          active = out;
+      if (!hasAssembly && scopes.some(s => s.held.some(l => l.adapt.tally && l.adapt.checkOf))) {
+        const recs = W.records(project), priorWaived = violations({waived: "only"}), candidates = waiverCandidates(scopes, recs);
+        const m = W.match(project, candidates.concat(priorWaived), {complete: coveredBy, records: recs});
+        const hidden = new Set(m.waived.map(match => match.violation)), hides = candidates.filter(v => hidden.has(v));
+        report.stale = m.stale;
+        for (const scope of scopes) addAll(counts, scope.counts);
+        for (const v of hides) add(counts, v.severity, -1);
+        // Lazy active & waived: only materialize full merged findings if Problems reads them.
+        if (hides.length) {
+          let all = null;
+          const allFindings = () => all ??= scopes.flatMap(entry => entry.findings);
+          Object.defineProperty(report, "active", {enumerable: true, configurable: true, get() { return active ??= allFindings().filter(v => !hidden.has(v)); }});
+          Object.defineProperty(report, "waived", {enumerable: true, configurable: true, get() { return waived ??= priorWaived.concat(allFindings().filter(v => hidden.has(v))); }});
+        } else waived = priorWaived;
+      } else {
+        const records = hasAnyStore ? W.records(project) : [];
+        const matchedScopes = waivedScopesOf(records, docMap, muted);
+        const matchedFindings = [], matchedByDoc = new Map();
+        for (const [doc, entry] of docMap) {
+          if (matchedScopes.has(doc)) {
+            const list = entry.findings;
+            matchedFindings.push(...list);
+            matchedByDoc.set(doc, list);
+          } else addAll(counts, entry.counts);
         }
-        return active;
-      }});
-      Object.defineProperty(report, "waived", {enumerable: true, configurable: true, get() {
-        return waived ??= violations({waived:"only"}).concat(matchedWaived);
-      }});
-      report.stale = m.stale;
-      for (const v of matchedActive) add(counts, v.severity);
+        const priorWaived = matchedScopes.size ? violations({waived:"only", scopes: new Set([...matchedScopes, "project"])}) : [];
+        const m = W.match(project, matchedFindings.concat(priorWaived), {complete:coveredBy, records});
+        const hidden = new Set(m.waived.map(match => match.violation));
+        const matchedActive = matchedFindings.filter(v => !hidden.has(v));
+        const matchedWaived = matchedFindings.filter(v => hidden.has(v));
+        matchedAssembly = matchedActive;
+        const activeByDoc = new Map();
+        for (const [doc, list] of matchedByDoc) activeByDoc.set(doc, list.filter(v => !hidden.has(v)));
+        Object.defineProperty(report, "active", {enumerable: true, configurable: true, get() {
+          if (!active) {
+            const out = [];
+            for (const [doc, entry] of docMap) out.push(...(activeByDoc.has(doc) ? activeByDoc.get(doc) : entry.findings));
+            active = out;
+          }
+          return active;
+        }});
+        Object.defineProperty(report, "waived", {enumerable: true, configurable: true, get() {
+          return waived ??= violations({waived:"only"}).concat(matchedWaived);
+        }});
+        report.stale = m.stale;
+        for (const v of matchedActive) add(counts, v.severity);
+      }
       for (let k = report.stale.length; k--;) add(counts, "warning"); // as Messages lists them
     } else for (const scope of scopes) addAll(counts, scope.counts);
     // Hints of an assembly are listed, but the status bar does not count them.
