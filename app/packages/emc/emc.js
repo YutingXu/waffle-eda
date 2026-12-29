@@ -58,9 +58,17 @@ globalThis.WaffleEMC = (() => {
   // ------------------------------------------------------------------ geometry & spatial helpers
   const G = () => globalThis.WaffleGeometry;
   const SP = () => globalThis.WaffleSpatial;
+  const pos = (v, fb) => { const n = +v; return fin(n) && n > 0 ? n : fb; };
   const pointSegDist = (p, a, b) => G().pointSegmentDistance(p, a, b);
   const inPoly = (pt, ring) => Array.isArray(ring) && ring.length >= 3 ? G().inRing(pt, ring) : false;
   const segSegDist = (a0, a1, b0, b1) => G().segmentDistance(a0, a1, b0, b1);
+  const spatialOf = (list, boxOf, pitch, minLen = 8) => list.length > minLen ? SP().create(list, boxOf, pitch) : list;
+  const querySpatial = (entry, box) => !entry ? [] : Array.isArray(entry) ? entry : entry.query(box);
+  const ulpPad = (mag, r = 0) => r + Math.max(1e-9, (mag + Math.abs(r)) * 1e-12);
+  const expandBox = (b, r) => {
+    const p = ulpPad(Math.max(Math.abs(b[0]), Math.abs(b[1]), Math.abs(b[2]), Math.abs(b[3])), r);
+    return [b[0] - p, b[1] - p, b[2] + p, b[3] + p];
+  };
   function ringBox(pts) {
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (const p of pts) {
@@ -104,22 +112,28 @@ globalThis.WaffleEMC = (() => {
       spatial: valid > 8 ? SP().create(items, it => { const x = getX(it), y = getY(it); return fin(x) && fin(y) ? [x, y, x, y] : null; }, pitch) : null
     };
   }
+  function linearNearest(idx, x, y) {
+    let best = Infinity, bestItem = null;
+    for (const it of idx.items) {
+      const d = Math.hypot(x - idx.getX(it), y - idx.getY(it));
+      if (d < best) { best = d; bestItem = it; }
+    }
+    return {d: best, item: bestItem};
+  }
   // Exact Euclidean nearest neighbor in a pointIndex; finishes in one O(1) query when a neighbor lies within initRadius.
   function nearestPoint(idx, x, y, initRadius) {
     if (!idx.items.length || !fin(x) || !fin(y) || !idx.box || !idx.box.every(fin)) return {d: Infinity, item: null};
-    if (!idx.spatial) {
-      let best = Infinity, bestItem = null;
-      for (const it of idx.items) {
-        const d = Math.hypot(x - idx.getX(it), y - idx.getY(it));
-        if (d < best) { best = d; bestItem = it; }
-      }
-      return {d: best, item: bestItem};
-    }
+    if (!idx.spatial) return linearNearest(idx, x, y);
     const [gx0, gy0, gx1, gy1] = idx.box;
-    let r = Math.max(initRadius > 0 ? initRadius : 1, 1e-6);
+    const dxBox = x < gx0 ? gx0 - x : x > gx1 ? x - gx1 : 0;
+    const dyBox = y < gy0 ? gy0 - y : y > gy1 ? y - gy1 : 0;
+    const mag = Math.max(Math.abs(x), Math.abs(y));
+    let r = Math.max(initRadius > 0 ? initRadius : 1, Math.hypot(dxBox, dyBox), 1e-6);
     while (fin(r)) {
-      const coversAll = x - r <= gx0 && x + r >= gx1 && y - r <= gy0 && y + r >= gy1;
-      const hits = idx.spatial.query([x - r, y - r, x + r, y + r]);
+      const q = ulpPad(mag, r);
+      if (!fin(x - q) || !fin(x + q) || !fin(y - q) || !fin(y + q)) return linearNearest(idx, x, y);
+      const coversAll = x - q <= gx0 && x + q >= gx1 && y - q <= gy0 && y + q >= gy1;
+      const hits = idx.spatial.query([x - q, y - q, x + q, y + q]);
       if (hits.length) {
         let best = Infinity, bestItem = null;
         for (const it of hits) {
@@ -128,7 +142,8 @@ globalThis.WaffleEMC = (() => {
         }
         if (best <= r || coversAll || !fin(best)) return {d: best, item: bestItem};
         // A corner hit at distance best > r bounds the exact Euclidean disk; one final query at radius best is exact.
-        const pad = best * (1 + 1e-12) + 1e-12;
+        const pad = ulpPad(mag, best);
+        if (!fin(x - pad) || !fin(x + pad) || !fin(y - pad) || !fin(y + pad)) return linearNearest(idx, x, y);
         const exactHits = idx.spatial.query([x - pad, y - pad, x + pad, y + pad]);
         best = Infinity; bestItem = null;
         for (const it of exactHits) {
@@ -140,7 +155,7 @@ globalThis.WaffleEMC = (() => {
       if (coversAll) return {d: Infinity, item: null};
       r *= 2;
     }
-    return {d: Infinity, item: null};
+    return linearNearest(idx, x, y);
   }
   function inRegion(pt, poly) {
     if (poly.box && !ptInBox(pt, poly.box)) return false;
@@ -177,16 +192,7 @@ globalThis.WaffleEMC = (() => {
     for (const p of pts) { sx += p[0]; sy += p[1]; }
     return pts.length ? [sx / pts.length, sy / pts.length] : [0, 0];
   }
-  function convexHull(points) {
-    if (points.length < 3) return points.slice();
-    const pts = points.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
-    const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
-    const lo = [], hi = [];
-    for (const p of pts) { while (lo.length >= 2 && cross(lo[lo.length - 2], lo[lo.length - 1], p) <= 0) lo.pop(); lo.push(p); }
-    for (let i = pts.length - 1; i >= 0; i--) { const p = pts[i]; while (hi.length >= 2 && cross(hi[hi.length - 2], hi[hi.length - 1], p) <= 0) hi.pop(); hi.push(p); }
-    lo.pop(); hi.pop();
-    return lo.concat(hi);
-  }
+  const convexHull = points => G().convexHull(points);
   function polySegDist(ring, a, b) {
     if (inPoly(a, ring) || inPoly(b, ring)) return 0;
     let best = Infinity;
@@ -277,16 +283,18 @@ globalThis.WaffleEMC = (() => {
           polygons.push({id: it.id, net: it.net || "", layer: it.layer || "Top", points: it.points, area: polyArea(it.points), box: ringBox(it.points), poured: true});
         } else if (it.points.length >= 2) {
           for (let k = 1; k < it.points.length; k++) {
-            const a = it.points[k - 1], b = it.points[k], len = dist(a, b);
-            if (len > 1e-4) tracks.push({id: it.id, net: it.net || "", layer: it.layer || "Top", width: +it.width || 0.25, a, b, len});
+            const a = it.points[k - 1], b = it.points[k];
+            if (!Array.isArray(a) || !Array.isArray(b) || !fin(a[0]) || !fin(a[1]) || !fin(b[0]) || !fin(b[1])) continue;
+            const len = dist(a, b);
+            if (fin(len) && len > 1e-4) tracks.push({id: it.id, net: it.net || "", layer: it.layer || "Top", width: pos(it.width, 0.25), a, b, len});
           }
         }
       } else if (it.kind === "via" && fin(it.x) && fin(it.y)) {
         const fromLayer = it.fromLayer || cuLayers[0].key, toLayer = it.toLayer || cuLayers[cuLayers.length - 1].key;
         const ia = cuLayerIdx.get(fromLayer), ib = cuLayerIdx.get(toLayer);
         const layerList = ia != null && ib != null ? cuLayerKeys.slice(Math.min(ia, ib), Math.max(ia, ib) + 1) : cuLayerKeys;
-        vias.push({id: it.id, net: it.net || "", x: it.x, y: it.y, diameter: +it.diameter || 0.6, drill: +it.drill || 0.3,
-          fromLayer, toLayer, layerList, layerSet: new Set(layerList)});
+        vias.push({id: it.id, net: it.net || "", x: it.x, y: it.y, diameter: pos(it.diameter, 0.6), drill: pos(it.drill, 0.3),
+          fromLayer, toLayer, layerList});
       } else if ((it.kind === "polygon" || it.kind === "pour" || it.kind === "region" || (it.kind === "graphic" && it.fill && it.closed !== false)) &&
                  Array.isArray(it.points) && it.points.length >= 3) {
         if (it.cutout) cutouts.push({id: it.id, layer: it.layer || "Multi", points: it.points, box: ringBox(it.points)});
@@ -301,7 +309,7 @@ globalThis.WaffleEMC = (() => {
         const layer = padLayerOf(null, it);
         if (isUnplatedPad(it, null, layer)) continue;
         pads.push({partId: it.id, ref: it.ref || it.id || "PAD", pin: String(it.number ?? "1"), net: it.net || "", x: +it.x, y: +it.y, layer,
-          w: +(it.w || it.diameter || 0.8), h: +(it.h || it.diameter || 0.8), drill: +it.drill || 0, free: true});
+          w: pos(it.w, pos(it.diameter, 0.8)), h: pos(it.h, pos(it.diameter, 0.8)), drill: pos(it.drill, 0), free: true});
       } else if (it.kind === "part") {
         parts.push(it);
         const fp = globalThis.Waffle?.placedFootprint ? Waffle.placedFootprint(defs, it, doc) : null;
@@ -313,7 +321,7 @@ globalThis.WaffleEMC = (() => {
             const at = globalThis.Waffle?.world ? Waffle.world([+p.x || 0, +p.y || 0], it) : [(+it.x || 0) + (+p.x || 0), (+it.y || 0) + (+p.y || 0)];
             if (!fin(at[0]) || !fin(at[1])) continue;
             pads.push({partId: it.id, ref: it.ref || it.id, pin: String(p.number), net, x: at[0], y: at[1], layer,
-              w: +(p.w || p.diameter || 0.8), h: +(p.h || p.diameter || 0.8), drill: +p.drill || 0});
+              w: pos(p.w, pos(p.diameter, 0.8)), h: pos(p.h, pos(p.diameter, 0.8)), drill: pos(p.drill, 0)});
           }
         }
       }
@@ -323,15 +331,29 @@ globalThis.WaffleEMC = (() => {
 
   // Reference copper on each layer: explicit polygons/pours on ground/power nets OR solid Plane layers.
   function buildReferenceMap(bd) {
+    const polysByLayer = new Map(), cutsByLayer = new Map(), multiCuts = [];
+    for (const p of bd.polygons) {
+      if (!isGround(p.net) && !isSupply(p.net)) continue;
+      let list = polysByLayer.get(p.layer);
+      if (!list) polysByLayer.set(p.layer, list = []);
+      list.push(p);
+    }
+    for (const c of bd.cutouts) {
+      if (c.layer === "Multi") { multiCuts.push(c); continue; }
+      let list = cutsByLayer.get(c.layer);
+      if (!list) cutsByLayer.set(c.layer, list = []);
+      list.push(c);
+    }
     const byLayer = new Map();
     for (const l of bd.cuLayers) {
-      const polys = bd.polygons.filter(p => p.layer === l.key && (isGround(p.net) || isSupply(p.net)));
-      const cuts = bd.cutouts.filter(c => c.layer === l.key || c.layer === "Multi");
+      const polys = polysByLayer.get(l.key) || [];
+      const layerCuts = cutsByLayer.get(l.key);
+      const cuts = layerCuts ? (multiCuts.length ? [...layerCuts, ...multiCuts] : layerCuts) : multiCuts;
       const solidPlane = l.type === "Plane" && !polys.length && !!bd.outline;
       if (polys.length || solidPlane) {
-        const polyIndex = polys.length > 4 ? SP().create(polys, p => p.box, 8) : null;
-        const cutIndex = cuts.length > 4 ? SP().create(cuts, c => c.box, 8) : null;
-        byLayer.set(l.key, {layer: l, polys, cuts, polyIndex, cutIndex, solidPlane});
+        const polySpatial = spatialOf(polys, p => p.box, 8, 4);
+        const cutSpatial = spatialOf(cuts, c => c.box, 8, 4);
+        byLayer.set(l.key, {layer: l, polys, cuts, polySpatial, cutSpatial, solidPlane});
       }
     }
     const adjCache = new Map();
@@ -353,9 +375,7 @@ globalThis.WaffleEMC = (() => {
     };
     const refNetAt = (refInfo, pt) => {
       const box = [pt[0], pt[1], pt[0], pt[1]];
-      const cuts = refInfo.cutIndex ? refInfo.cutIndex.query(box) : refInfo.cuts;
-      const polys = refInfo.polyIndex ? refInfo.polyIndex.query(box) : refInfo.polys;
-      return refNetFrom(refInfo, cuts, polys, pt);
+      return refNetFrom(refInfo, querySpatial(refInfo.cutSpatial, box), querySpatial(refInfo.polySpatial, box), pt);
     };
     return {byLayer, adjacentRef, refNetAt, refNetFrom};
   }
@@ -367,8 +387,8 @@ globalThis.WaffleEMC = (() => {
       const adj = refMap.adjacentRef(seg.layer);
       if (!adj) continue;
       const box = segBox(seg.a, seg.b);
-      const localCuts = adj.ref.cutIndex ? adj.ref.cutIndex.query(box) : adj.ref.cuts;
-      const localPolys = adj.ref.polyIndex ? adj.ref.polyIndex.query(box) : adj.ref.polys;
+      const localCuts = querySpatial(adj.ref.cutSpatial, box);
+      const localPolys = querySpatial(adj.ref.polySpatial, box);
       if (!adj.ref.solidPlane && !localPolys.length && !localCuts.length) continue;
       const nSamples = Math.max(8, Math.min(200, Math.ceil(seg.len / 0.25)));
       const step = seg.len / nSamples;
@@ -461,10 +481,10 @@ globalThis.WaffleEMC = (() => {
         const loopPts = pts.slice();
         let candGnd = gndTracks;
         if (gndTrackIndex) {
-          const seen = new Set(gndTrackIndex.query([x0 - reach, y0 - reach, x1 + reach, y1 + reach]));
+          const seen = new Set(gndTrackIndex.query(expandBox([x0, y0, x1, y1], reach)));
           for (const gp of swGndPads) {
-            const r = Math.max(1.5, Math.max(gp.w, gp.h));
-            for (const gt of gndTrackIndex.query([gp.x - r, gp.y - r, gp.x + r, gp.y + r])) seen.add(gt);
+            const q = ulpPad(Math.max(Math.abs(gp.x), Math.abs(gp.y)), Math.max(1.5, Math.max(gp.w, gp.h)));
+            for (const gt of gndTrackIndex.query([gp.x - q, gp.y - q, gp.x + q, gp.y + q])) seen.add(gt);
           }
           candGnd = seen;
         }
@@ -559,9 +579,7 @@ globalThis.WaffleEMC = (() => {
       gndPolysByLayer.get(pg.layer).push(pg);
     }
     const gndPolyIdx = new Map();
-    for (const [layer, list] of gndPolysByLayer) {
-      gndPolyIdx.set(layer, list.length > 4 ? SP().create(list, pg => pg.box, 8) : list);
-    }
+    for (const [layer, list] of gndPolysByLayer) gndPolyIdx.set(layer, spatialOf(list, pg => pg.box, 8, 4));
     const hasSeparateGndPlane = [...refMap.byLayer.values()].some(r => r.polys.some(p => isGround(p.net)) || r.solidPlane);
 
     for (const p of bd.pads) {
@@ -581,10 +599,8 @@ globalThis.WaffleEMC = (() => {
         });
       } else if (bestCap && hasSeparateGndPlane && bestCap.gndPad.layer !== "Multi") {
         // Check if cap's SMD GND pad has a close via to the ground plane on another layer.
-        const layerGnd = gndPolyIdx.get(bestCap.gndPad.layer);
         const pt = [bestCap.gndPad.x, bestCap.gndPad.y];
-        const candPolys = !layerGnd ? [] : Array.isArray(layerGnd) ? layerGnd : layerGnd.query([pt[0], pt[1], pt[0], pt[1]]);
-        const sameLayerGndPoly = candPolys.some(pg => inRegion(pt, pg));
+        const sameLayerGndPoly = querySpatial(gndPolyIdx.get(bestCap.gndPad.layer), [pt[0], pt[1], pt[0], pt[1]]).some(pg => inRegion(pt, pg));
         if (!sameLayerGndPoly) {
           const {d: viaD} = nearestPoint(gndTieIdx, bestCap.gndPad.x, bestCap.gndPad.y, cfg.maxCapViaDistMm);
           if (viaD > cfg.maxCapViaDistMm) {
@@ -614,10 +630,10 @@ globalThis.WaffleEMC = (() => {
         edges.push({a: ring[j], b: ring[i], box: segBox(ring[j], ring[i])});
       }
     }
-    const edgeIndex = edges.length > 16 ? SP().create(edges, e => e.box, Math.max(2, cfg.edgeSetbackMm)) : null;
+    const edgeSpatial = spatialOf(edges, e => e.box, Math.max(2, cfg.edgeSetbackMm), 16);
     for (const seg of bd.tracks) {
       if (!isSwitching(seg.net, extraSw)) continue;
-      const cand = edgeIndex ? edgeIndex.query(segBox(seg.a, seg.b, cfg.edgeSetbackMm + seg.width * 0.5)) : edges;
+      const cand = querySpatial(edgeSpatial, expandBox(segBox(seg.a, seg.b), cfg.edgeSetbackMm + seg.width * 0.5));
       if (!cand.length) continue;
       let best = Infinity, at = [(seg.a[0] + seg.b[0]) * 0.5, (seg.a[1] + seg.b[1]) * 0.5];
       for (const e of cand) {
@@ -655,13 +671,11 @@ globalThis.WaffleEMC = (() => {
     }
     const vicIdx = new Map();
     for (const [layer, list] of vicByLayer) {
-      vicIdx.set(layer, list.length > 8 ? SP().create(list, v => segBox(v.a, v.b, v.width * 0.5), Math.max(2, cfg.maxCouplingGapMm * 2)) : list);
+      vicIdx.set(layer, spatialOf(list, v => segBox(v.a, v.b, v.width * 0.5), Math.max(2, cfg.maxCouplingGapMm * 2)));
     }
     const flaggedPairs = new Set();
     for (const a of agg) {
-      const layerVic = vicIdx.get(a.layer);
-      if (!layerVic) continue;
-      const cand = Array.isArray(layerVic) ? layerVic : layerVic.query(segBox(a.a, a.b, a.width * 0.5 + cfg.maxCouplingGapMm));
+      const cand = querySpatial(vicIdx.get(a.layer), expandBox(segBox(a.a, a.b), a.width * 0.5 + cfg.maxCouplingGapMm));
       if (!cand.length) continue;
       const ux = (a.b[0] - a.a[0]) / a.len, uy = (a.b[1] - a.a[1]) / a.len;
       for (const v of cand) {
@@ -713,6 +727,8 @@ globalThis.WaffleEMC = (() => {
       return Math.max(0, d - v.r);
     }
     if (u.kind === "pt" && v.kind === "poly") return primDist(v, u);
+    const rV = v.poly.rings?.length ? v.poly.rings : [v.points];
+    for (const r of rV) if (r.length && inRegion(r[0], u.poly)) return 0;
     const rU = u.poly.rings?.length ? u.poly.rings : [u.points];
     let d = Infinity;
     for (const r of rU) for (let i = 0, j = r.length - 1; i < r.length; j = i++) d = Math.min(d, regionSegDist(v.poly, r[j], r[i]));
@@ -777,13 +793,12 @@ globalThis.WaffleEMC = (() => {
     for (const [layer, prims] of byLayer) {
       const dom1 = prims.filter(p => p.dom === 1), dom2 = prims.filter(p => p.dom === 2);
       if (!dom1.length || !dom2.length) continue;
-      const dom2Idx = dom2.length > 8 ? SP().create(dom2, p => p.box, Math.max(2, reqMm)) : null;
+      const dom2Spatial = spatialOf(dom2, p => p.box, Math.max(2, reqMm));
       let worst = Infinity, worstPair = null;
       for (const u of dom1) {
         if (worst === 0) break;
         const limit = Math.min(reqMm, worst);
-        const ub = u.box;
-        const cand = dom2Idx ? dom2Idx.query([ub[0] - limit, ub[1] - limit, ub[2] + limit, ub[3] + limit]) : dom2;
+        const cand = querySpatial(dom2Spatial, expandBox(u.box, limit));
         for (const v of cand) {
           const d = primDist(u, v);
           if (d < worst) { worst = d; worstPair = [u, v]; if (worst === 0) break; }
@@ -824,7 +839,7 @@ globalThis.WaffleEMC = (() => {
     for (const pg of bd.polygons) push(polyLists, pg.layer, pg);
     const wrap = (map, boxOf, pitch) => {
       const out = new Map();
-      for (const [l, list] of map) out.set(l, list.length > 8 ? SP().create(list, boxOf, pitch) : list);
+      for (const [l, list] of map) out.set(l, spatialOf(list, boxOf, pitch));
       return out;
     };
     return {
@@ -835,10 +850,6 @@ globalThis.WaffleEMC = (() => {
   }
   function checkStubsAndIslands(bd, cfg, emit) {
     const idx = buildStubIndexes(bd);
-    const queryLayer = (map, layer, box) => {
-      const entry = map.get(layer);
-      return !entry ? [] : Array.isArray(entry) ? entry : entry.query(box);
-    };
 
     // 8a. Dangling trace stubs: degree-1 unanchored track endpoints.
     const byKey = new Map();
@@ -874,32 +885,31 @@ globalThis.WaffleEMC = (() => {
         const u = nodeFor(s.a), v = nodeFor(s.b);
         if (u !== v) { adj[u].push({to: v, seg: s}); adj[v].push({to: u, seg: s}); }
       }
-      let segIndex = undefined;
+      let segSpatial = undefined;
       const isAnchored = (pt, incidentSeg) => {
-        const ptBox = [pt[0], pt[1], pt[0], pt[1]];
-        for (const {v, r} of queryLayer(idx.vias, layer, ptBox)) {
+        const eps = ulpPad(Math.max(Math.abs(pt[0]), Math.abs(pt[1])));
+        const ptBox = [pt[0] - eps, pt[1] - eps, pt[0] + eps, pt[1] + eps];
+        for (const {v, r} of querySpatial(idx.vias.get(layer), ptBox)) {
           if ((!net || v.net === net) && Math.hypot(v.x - pt[0], v.y - pt[1]) <= r) return true;
         }
-        for (const {p, r} of queryLayer(idx.pads, layer, ptBox)) {
+        for (const {p, r} of querySpatial(idx.pads.get(layer), ptBox)) {
           if ((!net || p.net === net) && Math.hypot(p.x - pt[0], p.y - pt[1]) <= r) return true;
         }
-        for (const pg of queryLayer(idx.polys, layer, ptBox)) {
+        for (const pg of querySpatial(idx.polys.get(layer), ptBox)) {
           if ((!net || pg.net === net) && inRegion(pt, pg)) return true;
         }
         // T-junction landing on the interior of another same-net track segment on this layer.
-        if (segIndex === undefined) {
-          segIndex = segs.length > 8 ? SP().create(segs, s => segBox(s.a, s.b, Math.max(snap, s.width * 0.5)), 2) : null;
+        if (segSpatial === undefined) {
+          segSpatial = spatialOf(segs, s => segBox(s.a, s.b, Math.max(snap, s.width * 0.5)), 2);
         }
-        const candSegs = segIndex ? segIndex.query(ptBox) : segs;
-        for (const other of candSegs) {
+        for (const other of querySpatial(segSpatial, ptBox)) {
           if (other === incidentSeg) continue;
           if (pointSegDist(pt, other.a, other.b) <= Math.max(snap, other.width * 0.5)) return true;
         }
         return false;
       };
-      const visitedTips = new Set();
       for (let i = 0; i < nodes.length; i++) {
-        if (adj[i].length !== 1 || isAnchored(nodes[i], adj[i][0].seg) || visitedTips.has(i)) continue;
+        if (adj[i].length !== 1 || isAnchored(nodes[i], adj[i][0].seg)) continue;
         let cur = i, prev = -1, len = 0;
         const ids = [];
         while (true) {
@@ -910,7 +920,6 @@ globalThis.WaffleEMC = (() => {
           prev = cur; cur = nextEdge.to;
           if (adj[cur].length !== 2 || isAnchored(nodes[cur], nextEdge.seg)) break;
         }
-        visitedTips.add(i);
         if (len > cfg.maxStubLenMm) {
           emit({
             check: "stubs_and_islands",
@@ -930,10 +939,10 @@ globalThis.WaffleEMC = (() => {
       if (poly.area < cfg.minIslandAreaMm2) continue;
       let tied = false;
       if (poly.net) {
-        for (const {v} of queryLayer(idx.vias, poly.layer, poly.box)) {
+        for (const {v} of querySpatial(idx.vias.get(poly.layer), poly.box)) {
           if (v.net === poly.net && inRegion([v.x, v.y], poly)) { tied = true; break; }
         }
-        if (!tied) for (const {p} of queryLayer(idx.pads, poly.layer, poly.box)) {
+        if (!tied) for (const {p} of querySpatial(idx.pads.get(poly.layer), poly.box)) {
           if (p.net === poly.net && inRegion([p.x, p.y], poly)) { tied = true; break; }
         }
       }
@@ -960,7 +969,10 @@ globalThis.WaffleEMC = (() => {
 
   function screen(doc, defs, opts = {}) {
     if (doc?.kind !== "pcb") throw Error("EMC geometric screening requires a PCB document.");
-    const cfg = {...DEFAULTS, ...(opts.thresholds || {})};
+    const cfg = {...DEFAULTS};
+    if (opts.thresholds && typeof opts.thresholds === "object") {
+      for (const k of Object.keys(DEFAULTS)) if (fin(opts.thresholds[k])) cfg[k] = opts.thresholds[k];
+    }
     for (const k of Object.keys(DEFAULTS)) if (fin(opts[k])) cfg[k] = opts[k];
     const enabled = new Set(Array.isArray(opts.checks) && opts.checks.length ? opts.checks : CHECKS);
     const bd = prepareBoard(doc, defs);

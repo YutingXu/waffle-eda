@@ -317,7 +317,52 @@ function cleanBoard(extraItems = [], overrideItems = null) {
   ];
   const rNan = E.screen({kind: "pcb", id: "emc-nan", name: "NanEMC", grid: 0.25, outline: outline24, stackup: fourLayer, items: nanItems}, defs);
   assert.equal(rNan.summary.byCheck.decoupling_proximity, 0, "parts with non-finite coordinates terminate cleanly without hanging");
-  log("EMC spatial-index parity & edge cases: corner-hit nearest via, 14-pair crosstalk, isolation, snapped stub, 24-edge outline, NaN coords verified");
+
+  // 11d. Round 2 regressions: ULP spatial boundary anchoring, nested poly-in-poly isolation, NaN thresholds & Infinity tracks, far nearestPoint.
+  {
+    // ULP boundary: via at x=0.65, diameter=1.0 (r=0.6), box min 0.65 - 0.6 = 0.050000000000000044 > 0.05,
+    // while hypot(0.65 - 0.05, 0) === 0.6 <= 0.6! With >8 vias (WaffleSpatial active), stub must stay anchored!
+    const ulpItems = [
+      {id: "v_ulp", kind: "via", net: "SIG", x: 0.65, y: 20, diameter: 1.0, drill: 0.3, fromLayer: "Top", toLayer: "Bottom"},
+      {id: "v_ulp2", kind: "via", net: "SIG", x: 5.05, y: 20, diameter: 1.0, drill: 0.3, fromLayer: "Top", toLayer: "Bottom"},
+      {id: "t_ulp", kind: "track", net: "SIG", layer: "Top", width: 0.25, points: [[0.05, 20], [5.05, 20]]}
+    ];
+    for (let i = 0; i < 10; i++) {
+      ulpItems.push({id: "v_pad_" + i, kind: "via", net: "GND", x: 20 + i * 2, y: 20, diameter: 0.6, drill: 0.3, fromLayer: "Top", toLayer: "Bottom"});
+    }
+    const rUlp = E.screen(cleanBoard([], ulpItems), defs, {checks: ["stubs_and_islands"]});
+    assert.equal(rUlp.findings.length, 0, "ULP boundary via at x=0.65 must anchor track endpoint at x=0.05: " + JSON.stringify(rUlp.findings));
+
+    // Nested poly-in-poly isolation: secondary polygon strictly inside primary polygon (no intersecting edges) -> gap = 0!
+    const nestedItems = [
+      {id: "p_pri_outer", kind: "polygon", net: "AC_L", layer: "Top", points: [[10, 10], [40, 10], [40, 30], [10, 30]]},
+      {id: "p_sec_inner", kind: "polygon", net: "5V", layer: "Top", points: [[18, 15], [24, 15], [24, 21], [18, 21]]}
+    ];
+    const rNested = E.screen(cleanBoard([], nestedItems), defs, {checks: ["isolation_barrier"]});
+    assert.equal(rNested.findings.length, 1, "nested secondary polygon inside primary polygon must trigger isolation_barrier");
+    assert.equal(rNested.findings[0].measured, 0, "nested polygon-in-polygon isolation gap must be 0 mm");
+
+    // NaN thresholds + Infinity track endpoint + non-numeric pad width must never hang or throw.
+    const badItems = [
+      ...ulpItems,
+      {id: "t_inf", kind: "track", net: "CLK", layer: "Top", width: 0.25, points: [[0, 0], [Infinity, 0]]},
+      {id: "p_badw", kind: "pad", number: "1", net: "GND", x: 10, y: 10, w: "bad", h: "bad", layer: "Top", plated: true}
+    ];
+    const rBad = E.screen(cleanBoard([], badItems), defs, {thresholds: {maxStitchViaDistMm: NaN, maxCouplingGapMm: NaN, edgeSetbackMm: Infinity}});
+    assert.equal(rBad.thresholds.maxStitchViaDistMm, E.DEFAULTS.maxStitchViaDistMm, "NaN threshold falls back to default");
+    assert.equal(rBad.thresholds.maxCouplingGapMm, E.DEFAULTS.maxCouplingGapMm, "NaN coupling threshold falls back to default");
+
+    // Far-outside-box nearestPoint: signal via at (500, 500) with >8 GND vias in [0..20, 0..20].
+    const farItems = [{id: "vs_far", kind: "via", net: "CLK", x: 500, y: 500, diameter: 0.6, drill: 0.3, fromLayer: "Top", toLayer: "Bottom"}];
+    for (let i = 0; i < 12; i++) {
+      farItems.push({id: "vg_cl_" + i, kind: "via", net: "GND", x: i * 1.5, y: i * 1.5, diameter: 0.6, drill: 0.3, fromLayer: "Top", toLayer: "Bottom"});
+    }
+    const rFar = E.screen(cleanBoard([], farItems), defs, {checks: ["return_via_stitching"]});
+    const wantD = Math.round(Math.hypot(500 - 11 * 1.5, 500 - 11 * 1.5) * 100) / 100;
+    assert.equal(rFar.findings.length, 1);
+    assert.equal(rFar.findings[0].measured, wantD, "far-outside-box nearestPoint must return exact Euclidean distance");
+  }
+  log("EMC spatial-index parity & edge cases: corner-hit nearest via, 14-pair crosstalk, isolation, snapped stub, 24-edge outline, NaN/ULP/nested verified");
 }
 
 log("emc: ok");

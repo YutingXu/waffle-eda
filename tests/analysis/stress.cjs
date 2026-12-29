@@ -138,4 +138,21 @@ assert.ok(lite.notes.some(n => /not fitted/.test(n)));
   assert.ok(hMix.items.some(i => i.ref === "D1") && hMix.items.some(i => i.ref === "C6") && hMix.items.some(i => i.ref === "D2"));
   assert.throws(() => T.headless({refs: ["C6", "NO_SUCH_REF"]}, {project: () => schProj}), /NO_SUCH_REF/);
 }
+
+// ---- diode series() O(1) early-exit parity on shared large unknown bus net -------------------
+{
+  const items = [];
+  // 1 diode with a single series resistor (computable current), plus 150 diodes & 300 resistors sharing an unknown bus (not computable).
+  items.push(part("p_r_solo", "R1", "r330", "+5V", "SOLO_N"), part("p_d_solo", "D1", "led", "GND", "SOLO_N"));
+  for (let i = 0; i < 150; i++) items.push(part("p_db_" + i, "D" + (i + 2), "led", "GND", "SHARED_UNK"));
+  for (let i = 0; i < 300; i++) items.push(part("p_rb_" + i, "R" + (i + 2), "r330", "+5V", "SHARED_UNK"));
+  const busProj = {name: "StressBus", library: lib, documents: [{id: "b_bus", kind: "pcb", name: "Bus", outline: [[0, 0], [50, 0], [50, 50], [0, 50]], items}]};
+  const rBus = T.check(busProj, {});
+  const solo = rBus.rows.find(r => r.ref === "D1" && r.check === "current");
+  close(solo.applied, 3 / 330, 1e-6, "single series resistor diode current remains exact");
+  assert.equal(solo.status, "ok");
+  const busD = rBus.rows.find(r => r.ref === "D2" && r.check === "current");
+  assert.equal(busD.applied, null, "diode on multi-part shared unknown bus has non-computable current");
+  assert.equal(busD.status, "unknown");
+}
 console.log("stress ok");

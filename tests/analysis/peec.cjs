@@ -299,7 +299,31 @@ const log = s => globalThis.print ? print(s) : console.log(s);
   const rPath = P.extract(pathBoard, dDefs, {nets: ["PWR"], from: {ref: "J1", pin: "1"}, to: {ref: "J2", pin: "1"}});
   assert.equal(rPath.loop.segmentCount, 3, "binary-heap Dijkstra selects exact 3-segment 30 mm shortest path");
   assert.ok(rPath.filaments.filter(f => f.layer === "PTH").length === 2, "spatial PTH barrel detection finds both J1 and J2 barrels");
-  log("PEEC algorithmic parity: block Cholesky, Prim MST ties, spatial graph/PTH, heap Dijkstra verified");
+
+  // Round 2 regressions: ULP boundary PTH barrel detection (>8 track endpoints), non-finite track/pad guards, lower-tri PD projection.
+  {
+    const ulpPthItems = [
+      {id: "p_ulp", kind: "pad", number: "1", net: "PWR", x: 0.65, y: 10, w: 0.8, h: 0.8, drill: 0.4, layer: "Multi", plated: true},
+      // Track endpoints at x=0.05: hypot(0.05 - 0.65, 0) === 0.6 <= r (0.8*0.75=0.6), while 0.65 - 0.6 = 0.050000000000000044 > 0.05!
+      {id: "t_top", kind: "track", net: "PWR", layer: "Top", width: 0.5, points: [[0.05, 10], [-4, 10], [-8, 10], [-12, 10], [-16, 10], [-20, 10]]},
+      {id: "t_bot", kind: "track", net: "PWR", layer: "Bottom", width: 0.5, points: [[0.05, 10], [4, 10], [8, 10], [12, 10], [16, 10], [20, 10]]},
+      // Non-finite track & pad must be skipped without NaN/Infinity contamination.
+      {id: "t_inf", kind: "track", net: "PWR", layer: "Top", width: 0.5, points: [[0, 0], [Infinity, 0]]},
+      {id: "p_nan", kind: "pad", number: "2", net: "PWR", x: NaN, y: 0, w: 1, h: 1, drill: 0.4, layer: "Multi", plated: true}
+    ];
+    const rUlp = P.extract({kind: "pcb", id: "b-ulp-pth", name: "UlpPth", outline: [[-25, -5], [25, -5], [25, 25], [-25, 25]], stackup: stack2, items: ulpPthItems}, new Map(), {nets: ["PWR"]});
+    assert.equal(rUlp.filaments.filter(f => f.layer === "PTH").length, 1, "ULP boundary PTH pad at x=0.65 must detect Top+Bottom tracks at x=0.05");
+    assert.ok(Number.isFinite(rUlp.summary.loopInductanceNH), "non-finite track/pad skipped cleanly");
+
+    // Lower-triangular-only non-PD matrix projection produces symmetric strictly-PD matrix matching lower triangle.
+    const kLower = [new Float64Array([1, 0]), new Float64Array([1.2, 1])];
+    const pLower = P.projectCouplingPD(kLower, 2);
+    assert.ok(pLower.scale < 1 && pLower.scale > 0.5, "lower-triangular non-PD matrix shrunk by valid factor");
+    assert.equal(pLower.K[0][1], pLower.K[1][0], "projected matrix is symmetric");
+    assert.ok(Math.abs(pLower.K[1][0] - 1.2 * pLower.scale) < 1e-12, "projected entry reflects lower-triangle value");
+    assert.equal(P.choleskyPD(pLower.K, 2), true, "projected lower-triangular matrix is strictly PD");
+  }
+  log("PEEC algorithmic parity: block Cholesky, Prim MST ties, spatial graph/PTH, heap Dijkstra, ULP/non-finite verified");
 }
 
 log("peec: ok");

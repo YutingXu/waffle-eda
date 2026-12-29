@@ -208,8 +208,9 @@ globalThis.WaffleStress = (() => {
       const g = netVoltage(net);
       if (g) volts.set(net, {v: g.v === 0 ? 0 : g.v * (1 + o.supplyMargin / 100), source: g.how === "name" ? "net name" + (D.ports.has(net) ? " (power port)" : "") : g.how, nominal: g.v});
     }
-    const known = [...volts.values()].map(x => x.v), lo = Math.min(0, ...known), hi = Math.max(0, ...known);
-    const range = net => { const k = volts.get(net); return k ? {lo: k.v, hi: k.v, source: k.source, exact: true} : o.worstCase && known.length ? {lo, hi, source: "worst case", exact: false} : null; };
+    let lo = 0, hi = 0;
+    for (const x of volts.values()) { if (x.v < lo) lo = x.v; if (x.v > hi) hi = x.v; }
+    const range = net => { const k = volts.get(net); return k ? {lo: k.v, hi: k.v, source: k.source, exact: true} : o.worstCase && volts.size ? {lo, hi, source: "worst case", exact: false} : null; };
     // Largest |V(a) − V(b)| over the ranges.
     const across = (a, b) => { const A = range(a), B = range(b); if (!A || !B) return null; return {v: Math.max(Math.abs(A.hi - B.lo), Math.abs(A.lo - B.hi)), exact: A.exact && B.exact, source: A.exact && B.exact ? (A.source === B.source ? A.source : A.source + " / " + B.source) : "worst case", signed: A.exact && B.exact ? A.hi - B.hi : null}; };
     const row = (e, kind, check, extra) => {
@@ -275,12 +276,17 @@ globalThis.WaffleStress = (() => {
         let I = null, basis = "", detail = "";
         if (spiceDev && Number.isFinite(spiceDev.id)) { I = Math.abs(spiceDev.id); basis = "SPICE .op"; detail = "Device current from the operating point"; }
         else {
-          // One series resistor from the unknown side to a known rail.
+          // One series resistor from the unknown side to a known rail (O(1) early-exit scan).
           const series = (net, other) => {
             if (volts.has(net)) return null;
-            const list = (D.nets.get(net) || []).filter(p => p.part !== e && p.part.fitted !== false);
-            if (list.length !== 1 || kindOf(list[0].part.ref, list[0].part.value) !== "resistor") return null;
-            const rp = list[0].part, far = [...rp.pins.values()].find(n => n !== net);
+            let sole = null;
+            for (const p of D.nets.get(net) || []) {
+              if (p.part === e || p.part.fitted === false) continue;
+              if (sole) return null;
+              sole = p;
+            }
+            if (!sole || kindOf(sole.part.ref, sole.part.value) !== "resistor") return null;
+            const rp = sole.part, far = [...rp.pins.values()].find(n => n !== net);
             return far && volts.has(far) && volts.has(other) ? {r: rp, R: parseValue(rp.value, "R"), v: volts.get(far).v} : null;
           };
           const sa = series(na, nk), sk = series(nk, na);

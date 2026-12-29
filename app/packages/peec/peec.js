@@ -301,9 +301,18 @@ globalThis.WafflePEEC = (() => {
     }
     const alpha = lo * 0.999;
     const M = Array.from({length: n}, () => new Float64Array(n));
-    for (let i = 0; i < n; i++) {
-      M[i][i] = 1;
-      for (let j = i + 1; j < n; j++) { const v = K[i][j] * alpha; M[i][j] = v; M[j][i] = v; }
+    for (let i = 0; i < n; i++) M[i][i] = 1;
+    if (pairs) {
+      for (const p of pairs) {
+        if (p.i === p.j) continue;
+        const v = p.k * alpha;
+        M[p.i][p.j] = v;
+        M[p.j][p.i] = v;
+      }
+    } else {
+      for (let i = 0; i < n; i++) {
+        for (let j = i + 1; j < n; j++) { const v = K[j][i] * alpha; M[i][j] = v; M[j][i] = v; }
+      }
     }
     return {scale: alpha, K: M};
   }
@@ -339,9 +348,9 @@ globalThis.WafflePEEC = (() => {
         const layer = padLayerOf(null, i);
         if (isUnplated(i, null, layer)) continue;
         const net = i.net || "";
-        if (!net || (netSet && !netSet.has(net))) continue;
+        if (!net || (netSet && !netSet.has(net)) || !fin(+i.x) || !fin(+i.y)) continue;
         out.push({ref: i.id || "PAD", partId: i.id || null, pin: String(i.number || "1"), net,
-          x: +i.x || 0, y: +i.y || 0, layer, drill: +i.drill || 0, plated: true,
+          x: +i.x, y: +i.y, layer, drill: +i.drill || 0, plated: true,
           w: +(i.w || i.diameter || 0.8), free: true});
         continue;
       }
@@ -354,6 +363,7 @@ globalThis.WafflePEEC = (() => {
         const net = i.pinNets?.[String(p.number)] ?? p.net ?? "";
         if (!net || (netSet && !netSet.has(net))) continue;
         const at = globalThis.Waffle?.world ? Waffle.world([+p.x || 0, +p.y || 0], i) : [(+i.x || 0) + (+p.x || 0), (+i.y || 0) + (+p.y || 0)];
+        if (!fin(at[0]) || !fin(at[1])) continue;
         out.push({ref: i.ref || i.id, partId: i.id, pin: String(p.number), net, x: at[0], y: at[1],
           layer, drill: +p.drill || 0, plated: true, w: +(p.w || p.diameter || 0.8)});
       }
@@ -383,8 +393,10 @@ globalThis.WafflePEEC = (() => {
           else if (!arcWarned) { warnings.push("Arc track geometry approximated as straight chord segments."); arcWarned = true; }
         }
         for (let k = 1; k < pts.length; k++) {
-          const a = pts[k - 1], b = pts[k], len = Math.hypot(b[0] - a[0], b[1] - a[1]);
-          if (!(len > 1e-4)) continue;
+          const a = pts[k - 1], b = pts[k];
+          if (!Array.isArray(a) || !Array.isArray(b) || !fin(a[0]) || !fin(a[1]) || !fin(b[0]) || !fin(b[1])) continue;
+          const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+          if (!fin(len) || !(len > 1e-4)) continue;
           filaments.push({
             id: "F" + (filaments.length + 1), kind: "track", net: i.net, layer: li.key, itemId: i.id || null,
             p1: [a[0], a[1], li.zMid], p2: [b[0], b[1], li.zMid],
@@ -428,7 +440,8 @@ globalThis.WafflePEEC = (() => {
         const entry = spByNet.get(pad.net);
         if (!entry) continue;
         const r = Math.max(0.5, pad.w * 0.75);
-        const cand = Array.isArray(entry) ? entry : entry.query([pad.x - r, pad.y - r, pad.x + r, pad.y + r]);
+        const q = r + Math.max(1e-9, (Math.max(Math.abs(pad.x), Math.abs(pad.y)) + r) * 1e-12);
+        const cand = Array.isArray(entry) ? entry : entry.query([pad.x - q, pad.y - q, pad.x + q, pad.y + q]);
         const touchedZ = new Set();
         for (const pt of cand) {
           if (Math.hypot(pt[0] - pad.x, pt[1] - pad.y) <= r) touchedZ.add(pt[2]);
@@ -492,6 +505,7 @@ globalThis.WafflePEEC = (() => {
           const d = minDist[v], ord = minOrder[v];
           if (d < bestD || (d === bestD && ord < bestOrd)) { bestD = d; bestOrd = ord; bestV = v; }
         }
+        if (bestV < 0) break;
         const bestU = minParent[bestV];
         inTree[bestV] = 1;
         if (bestD > 1e-3) {
@@ -555,7 +569,8 @@ globalThis.WafflePEEC = (() => {
       const entry = spByNet.get(pad.net);
       if (!entry) continue;
       const r = Math.max(0.5, (pad.w || 0.8) * 0.75);
-      const cand = Array.isArray(entry) ? entry : entry.query([pad.x - r, pad.y - r, pad.x + r, pad.y + r]);
+      const q = r + Math.max(1e-9, (Math.max(Math.abs(pad.x), Math.abs(pad.y)) + r) * 1e-12);
+      const cand = Array.isArray(entry) ? entry : entry.query([pad.x - q, pad.y - q, pad.x + q, pad.y + q]);
       let best = -1, bestD = r;
       for (const nd of cand) {
         const d = Math.hypot(nd.p[0] - pad.x, nd.p[1] - pad.y);
