@@ -1483,9 +1483,7 @@ globalThis.WaffleFormat2Model = (() => {
       if (previous && !datasheetKind(kind)) retainOrders(additions, previous);
       for (const row of additions) rows.push(row);
     }
-    const settingKeys = Object.keys(project).filter(key => !skip.has(key) && !key.startsWith(REVISION_KEY) && project[key] !== undefined);
-    if (seededIds) settingKeys.sort((a, b) => a < b ? -1 : a > b ? 1 : 0);
-    for (const key of settingKeys) setting(key, project[key]);
+    for (const [key, value] of Object.entries(project)) if (!skip.has(key) && !key.startsWith(REVISION_KEY) && value !== undefined) setting(key, value);
     if (!withoutRevisions) revisionRows(project, previous, revisionPacks, setting);
     for (const [key, kind] of PROJECT_LISTS) list(kind, project[key]);
     for (const [key, kind] of LINK_MAPS) {

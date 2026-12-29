@@ -621,11 +621,13 @@ globalThis.WaffleRevisionStore = (() => {
   }
   // Whether the working design is the one a revision holds (designOf), apart from the revision record.
   // Compares the editor projections first. A native folder can retain rows a first save cannot write.
-  // Generated IDs, defaults and display-only image URLs can differ until both designs are saved.
+  // Generated IDs, defaults and display-only image URLs can differ until both designs are saved. The order of the
+  // project's settings is no part of a design, and generated IDs follow it, so both take one order here.
   function matchesDesign(project, frozen) {
-    const live = designPart(project), saved = designPart(frozen);
-    delete live.revision;
-    delete saved.revision;
+    const [live, saved] = [project, frozen].map(p => {
+      const {revision: _, ...design} = designPart(p);
+      return Object.fromEntries(Object.keys(design).sort().map(key => [key, design[key]]));
+    });
     if (same(live, saved)) return true;
     const files = model().revisionFiles;
     return sameDesign(files(live), files(saved));

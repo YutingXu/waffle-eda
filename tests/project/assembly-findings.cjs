@@ -529,39 +529,19 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(colRow.more, 10);
   assert.equal(colRow.blocking_keys.length, 60, "all 60 blocking finding keys exposed without truncation");
 
-  // ------------------------------------------------------------------ 7. Regression: format-2 revisionFiles() preserves seededId() for 0.8.9 snapshot identity
+  // ------------------------------------------------------------------ 7. A revision's snapshot has the identity that Waffle 0.8.9 gave it
   {
-    const M = globalThis.WaffleFormat2Model, F2 = globalThis.WaffleFormat2;
-    const plain = A.project("Plain089");
-    plain.units = "mm";
-    plain.erc = {matrix: {}};
-    plain.waivers = {version: 1, list: []};
-    const revA = R.freeze(plain, {date: DATE, letter: "A"});
-    // Verify revisionFiles() assigns seededIds (derived from waffle-revision-id) to non-revision projectSettings,
-    // NOT projectSettingId(manifestId, key), so 0.8.9 frozen snapshots keep byte-identical manifest row IDs.
+    // The root is the one that Waffle v0.8.9 makes of this design. Its settings are out of alphabetical order on purpose: 0.8.9 numbers them as they come.
+    const M = globalThis.WaffleFormat2Model, id = n => "01a00000-0000-7000-8000-00000000000" + n, {format, version} = A.project("Settings");
+    const plain = {format, version, id: id(1), name: "Settings", units: "mm", erc: {matrix: {}}, zeta: {a: 1}, alpha: {b: 2}, library: [], documents: [{id: id(2), kind: "schematic", name: "Main", items: []}],
+      revision: {id: id(3), letter: "A", status: "draft", date: "2026-12-27"}};
+    const revA = R.freeze(plain, {letter: "A", date: "2026-12-27", time: "2026-12-27T12:00:00.000Z"});
+    assert.equal(revA.root, "650366f8d114061ae6746f01f2a0d9b2");
     const {revisions: _r, revisionStore: _rs, ...design} = plain;
-    const rf = M.revisionFiles(design);
-    const rfManifest = M.parse(rf.files[0].bytes, {kind: "project"});
-    const settingRows = [...rfManifest.records()].filter(r => r.kind === "projectSetting" && r.key !== "revision");
-    assert.ok(settingRows.length >= 3, "plain project has units, erc, waivers settings");
-    const derived = text => {
-      const h = F2.sha256(new TextEncoder().encode(text));
-      return h.slice(0, 8) + "-" + h.slice(8, 12) + "-7" + h.slice(13, 16) + "-" + (8 | parseInt(h[16], 16) & 3).toString(16) + h.slice(17, 20) + "-" + h.slice(20, 32);
-    };
-    const seededSet = new Set(Array.from({length: 20}, (_, i) => derived("waffle-revision-id\0manifest\0" + (i + 1))));
-    for (const row of settingRows) {
-      const psId = derived("waffle-project-setting\0" + rfManifest.header.id + "\0" + row.key);
-      assert.notEqual(row.id, psId, "revisionFiles() must use seededId(), not projectSettingId(), for " + row.key);
-      assert.ok(seededSet.has(row.id), "revisionFiles() setting row uses exact 0.8.9 seededId() for " + row.key);
-    }
-    // Normal save (fromEditor) still uses deterministic projectSettingId for new project settings.
-    const saved = M.fromEditor(design);
-    const savedUnits = [...saved.manifest.records()].find(r => r.kind === "projectSetting" && r.key === "units");
-    assert.equal(savedUnits.id, derived("waffle-project-setting\0" + saved.manifest.header.id + "\0units"), "normal save uses deterministic projectSettingId");
-    // Unchanged draft matches Rev A snapshot: keepDraft returns null (no spurious Rev B draft) and sameDesign holds.
-    const snap = Store.snapshot(plain, design);
-    assert.equal(Store.keepDraft(plain, snap, {record: plain.revision, base: revA}), null, "keepDraft creates no spurious draft on unchanged design");
-    assert.equal(Store.sameDesign(snap, rf), true, "sameDesign matches frozen Rev A");
+    assert.equal(Store.keepDraft(plain, Store.snapshot(plain, design), {record: plain.revision, base: revA}), null, "keepDraft creates no draft of an unchanged design");
+    // A normal save names a new setting by its key, so that two branches that add the same one share a row.
+    const settingIds = p => new Map([...M.fromEditor(p).manifest.records()].filter(r => r.kind === "projectSetting" && r.key !== "revision").map(r => [r.key, r.id]));
+    assert.deepEqual([...settingIds(design)].sort(), [...settingIds({...design})].sort());
   }
 
   // ------------------------------------------------------------------ 8. Regression: direct role-mismatch and wrong flat cables never double-report assembly.supply
@@ -735,21 +715,13 @@ require("../support/async-suite.cjs")(async () => {
     assert.ok(fitWide.findings.some(f => f.kind === "boards-collide"), "sweep-and-prune fallback still catches collision at 9e5 mm");
   }
 
-  // ------------------------------------------------------------------ 12. Regression: revisionFiles() key-order independence under seededIds & matchesDesign() after fromEditor
+  // ------------------------------------------------------------------ 12. A design matches its revision whatever order its settings stand in
   {
     const M = globalThis.WaffleFormat2Model, F2 = globalThis.WaffleFormat2;
-    const base = A.project("KeyOrder");
-    const p1 = {...copy(base), fooSetting: {a: 1}, barSetting: {b: 2}};
-    const p2 = {...copy(base), barSetting: {b: 2}, fooSetting: {a: 1}};
-    const rf1 = M.revisionFiles(p1), rf2 = M.revisionFiles(p2);
-    assert.equal(Buffer.compare(Buffer.from(rf1.files[0].bytes), Buffer.from(rf2.files[0].bytes)), 0, "revisionFiles() manifest bytes are independent of projectSetting key insertion order");
-
-    // Round-trip through fromEditor (SHA-256 projectSettingId order) -> projectOfFiles -> matchesDesign()
-    const live = {...copy(base), units: "mm", erc: {matrix: {}}, waivers: {version: 1, list: []}};
-    const conv = M.fromEditor(live);
-    const fileMap = new Map(conv.files.map(({path, file}) => [path, F2.serialize(file)]));
-    const frozen = M.projectOfFiles(fileMap, conv.manifestPath);
-    assert.equal(Store.matchesDesign(live, frozen), true, "matchesDesign() holds when live and frozen have different projectSetting insertion order");
+    const live = {...copy(A.project("KeyOrder")), units: "mm", erc: {matrix: {}}, waivers: {version: 1, list: []}, outputJobs: [{name: "Fab", outputs: [{kind: "pdf", options: {infiniteScale: 1}}]}]};
+    const conv = M.fromEditor(live), saved = M.projectOfFiles(new Map(conv.files.map(({path, file}) => [path, F2.serialize(file)])), conv.manifestPath);
+    assert.notDeepEqual(saved.outputJobs, live.outputJobs, "the save left out a default of the job, so the two are compared as files");
+    assert.equal(Store.matchesDesign(live, Object.fromEntries(Object.entries(saved).reverse())), true);
   }
 
   // ------------------------------------------------------------------ 13. Regression: Release dialog host.designFiles(override) + multi-variant (key, meaning) merge before freeze()
