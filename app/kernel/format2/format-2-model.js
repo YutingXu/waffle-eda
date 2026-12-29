@@ -768,7 +768,7 @@ globalThis.WaffleFormat2Model = (() => {
     }
   }
   const emptyShell = value => Array.isArray(value) ? !value.length : object(value) && Object.values(value).every(emptyShell);
-  function metadataEdits(base, doc, before) {
+  function metadataEdits(base, doc, before, state, blobs) {
     const nextSettings = documentSettings(doc), beforeSettings = before && documentSettings(before);
     if (beforeSettings && sameNativeValue(beforeSettings,nextSettings)) return {rows:[],removed:[]};
     const earlier = new Map();
@@ -791,7 +791,7 @@ globalThis.WaffleFormat2Model = (() => {
     const visible = beforeSettings ?? {...documentDefaults(doc.kind),...saved};
     const values = retainedValue(saved,visible,nextSettings);
     const prior = priorMembers(base, earlier.values());
-    const rows = memberRecords(values, subdocuments, doc.id, allocate, undefined, undefined, prior);
+    const rows = memberRecords(values, subdocuments, doc.id, allocate, state, blobs, prior);
     retainOrders(rows, earlier);
     for (const [index, row] of rows.entries()) {
       const raw = earlier.get(row.id);
@@ -814,7 +814,7 @@ globalThis.WaffleFormat2Model = (() => {
   // A cell edit made against a table that is no longer the saved one. The code says so to a reader that
   // does not load this model (the folder session retries with whole records).
   const staleTable=()=>new F.FormatError("table-edit-stale","The saved table changed before the cell edit could be applied.");
-  function documentEdits(base, doc, {put = [], remove = [], tableCells = [], settings = false, settingsBefore, copperBases, state} = {}) {
+  function documentEdits(base, doc, {put = [], remove = [], tableCells = [], settings = false, settingsBefore, copperBases, state, blobs} = {}) {
     if (doc && doc.id !== base.header.id || settingsBefore && settingsBefore.id !== base.header.id)
       fail("The edit belongs to a different document.");
     let tail = base.tailOrder;
@@ -899,7 +899,7 @@ globalThis.WaffleFormat2Model = (() => {
         const changed = retainedValue(prior ?? absent, baseline ?? absent, sheet ?? absent);
         if (changed !== absent) header.sheet = changed; else delete header.sheet;
       }
-      const metadata = metadataEdits(base, doc, settingsBefore);
+      const metadata = metadataEdits(base, doc, settingsBefore, state, blobs);
       if (unverified.size) {
         const written = new Set(rows.map(row => row.id));
         for (const id of unverified) {
@@ -1634,7 +1634,7 @@ globalThis.WaffleFormat2Model = (() => {
     if (put.length) {
       root = F.edit(root, {put});
       const need = [...root.records()].some(r => r.kind === "document" && r.requires?.includes(F.tableFeature));
-      if (need !== !!root.header.requires?.includes(F.tableFeature)) root = F.applyDelta(root, {header: F.withTable(root.header, need)}).file;
+      if (need !== !!root.header.requires?.includes(F.tableFeature)) root = F.applyDelta(root, {header: F.withTable(root.header, need), featureChange: F.tableFeature}).file;
     }
     addRefs(dependencies(root).filter(r => binaryKinds.has(r.kind)));
     return {manifestPath: conv.manifestPath, files: [{path: conv.manifestPath, bytes: F.serialize(root)}, ...files],
@@ -2086,22 +2086,36 @@ globalThis.WaffleFormat2Model = (() => {
     const back = board ? Layers.read(projected, row.id, spellings) : projected;
     return asRead(item, back);
   }
+  function bufferedResidual(state, owner, id, recordKind, pending) {
+    if (!state?.trackResiduals) return undefined;
+    if (state.exact) return (path, _q, _u, _v, number, physicalKind) => pending.push([owner, id, recordKind, path.slice(), number, physicalKind]);
+    return residual(state, owner, id, recordKind);
+  }
+  function flushResiduals(state, pending) {
+    if (!pending.length || !state?.exact) return;
+    for (let i = 0; i < pending.length; i++) {
+      const e = pending[i];
+      state.exact.add(e[0], e[1], e[2], e[3], e[4], e[5]);
+    }
+    pending.length = 0;
+  }
   function quantizeLibraryInPlace(definition, state, allocate) {
     if (definition.layerSpellings || definition.model3d || definition.footprint?.model3d || definition.footprints ||
         definition.footprint?.bodyModels?.length || typeof definition.id !== "string" || !definition.id) return false;
-    const owner = definition.id, path = [];
+    const owner = definition.id, path = [], trail = [], pending = [];
+    const bail = () => { V.unwind(trail); return false; };
     // Check anonymous member lists with probeResidual first: any sub-nm rounding residual requires exactAddress.
     for (const {keys, kind, terminalIdentity} of libraryMembers) {
       const parent = parentAt(definition, keys), field = keys.at(-1), list = parent?.[field];
-      if (list !== undefined && !Array.isArray(list)) return false;
+      if (list !== undefined && !Array.isArray(list)) return bail();
       if (!list?.length) continue;
       for (let i = 0; i < list.length; i++) {
         const entry = list[i];
-        if (!entry || typeof entry !== "object") return false;
+        if (!entry || typeof entry !== "object") return bail();
         const authored = typeof entry.id === "string" && entry.id ? entry.id : null;
-        const onRes = authored ? residual(state, owner, authored, kind) : probeResidual;
-        const r = V.quantize(entry, "", path, onRes, F.repaired, true, false, 0, terminalIdentity ? terminalProjection : null);
-        if (r === V.FALLBACK) return false;
+        const onRes = authored ? bufferedResidual(state, owner, authored, kind, pending) : probeResidual;
+        const r = V.quantize(entry, "", path, onRes, F.repaired, true, false, 0, terminalIdentity ? terminalProjection : null, trail);
+        if (r === V.FALLBACK) return bail();
       }
     }
     // Quantize remaining top-level definition fields (skipping already-visited member lists and omitted keys).
@@ -2109,25 +2123,26 @@ globalThis.WaffleFormat2Model = (() => {
     for (let i = 0; i < keys.length; i++) {
       const k = keys[i];
       if (DIRECT_LIB_OMIT.has(k)) continue;
-      if (F.repaired(k) !== k) return false;
+      if (V.hasLoneSurrogate(k)) return bail();
       const val = definition[k];
       if (val === undefined) continue;
       if (k === "symbol" || k === "footprint") {
         if (!object(val)) {
-          const r = V.quantize(val, k, [k], undefined, F.repaired, true, false, 0);
-          if (r === V.FALLBACK) return false;
-          if (!Object.is(r, val)) definition[k] = r;
+          const r = V.quantize(val, k, [k], undefined, F.repaired, true, false, 0, null, trail);
+          if (r === V.FALLBACK) return bail();
+          if (!Object.is(r, val)) { trail.push(definition, k, val); definition[k] = r; }
           continue;
         }
         const skip = k === "symbol" ? SYMBOL_MEMBER_KEYS : FOOTPRINT_MEMBER_KEYS;
-        const r = V.quantize(val, k, [k], undefined, F.repaired, true, false, 0, skip);
-        if (r === V.FALLBACK) return false;
+        const r = V.quantize(val, k, [k], undefined, F.repaired, true, false, 0, skip, trail);
+        if (r === V.FALLBACK) return bail();
       } else {
-        const r = V.quantize(val, k, [k], undefined, F.repaired, true, false, 0);
-        if (r === V.FALLBACK) return false;
-        if (!Object.is(r, val)) definition[k] = r;
+        const r = V.quantize(val, k, [k], undefined, F.repaired, true, false, 0, null, trail);
+        if (r === V.FALLBACK) return bail();
+        if (!Object.is(r, val)) { trail.push(definition, k, val); definition[k] = r; }
       }
     }
+    flushResiduals(state, pending);
     if (typeof definition.name === "string") definition.name = F.repaired(definition.name);
     // Repair strings inside kept attribution/source fields (matching librarySource/attribution).
     const repairAttribution = v => {
@@ -2239,26 +2254,30 @@ globalThis.WaffleFormat2Model = (() => {
       const path = pathFor("", doc.name, suffix), name = pathStem(path, suffix);
       references.push({kind: "document", id: doc.id, docKind: doc.kind, name, path, order: docOrder[di]});
       const live = doc.items, board = doc.kind === "pcb", spellings = {};
-      const pathBuf = [];
+      const pathBuf = [], itemTrail = [], itemPending = [];
       for (let i = 0; i < live.length; i++) {
         const item = live[i];
         if (!item || typeof item.id !== "string" || !item.id || !ITEM_KINDS.has(item.kind)) fail("Invalid editor item identity.");
         const hasPoint = DIRECT_ITEM_KINDS.has(item.kind) && Number.isFinite(item.x) && Number.isFinite(item.y);
-        if (!DIRECT_ITEM_KINDS.has(item.kind) || Object.hasOwn(item, "at") || F.repaired(item.id) !== item.id) {
+        if (!DIRECT_ITEM_KINDS.has(item.kind) || Object.hasOwn(item, "at") || V.hasLoneSurrogate(item.id)) {
           live[i] = quantizeItemFallback(doc, item, state, board, spellings);
           continue;
         }
-        const onRes = residual(state, doc.id, item.id, item.kind);
-        if (hasPoint && V.quantizePoint(item, onRes) === V.FALLBACK) {
+        itemTrail.length = 0; itemPending.length = 0;
+        const onRes = bufferedResidual(state, doc.id, item.id, item.kind, itemPending);
+        if (hasPoint && V.quantizePoint(item, onRes, itemTrail) === V.FALLBACK) {
+          V.unwind(itemTrail);
           live[i] = quantizeItemFallback(doc, item, state, board, spellings);
           continue;
         }
         pathBuf.length = 0;
-        const r = V.quantize(item, "", pathBuf, onRes, F.repaired, true, false, 0, hasPoint ? placedEnvelope : itemEnvelope);
+        const r = V.quantize(item, "", pathBuf, onRes, F.repaired, true, false, 0, hasPoint ? placedEnvelope : itemEnvelope, itemTrail);
         if (r === V.FALLBACK) {
+          V.unwind(itemTrail);
           live[i] = quantizeItemFallback(doc, item, state, board, spellings);
           continue;
         }
+        flushResiduals(state, itemPending);
         if (board) {
           const readItem = Layers.read(item, item.id, spellings);
           if (readItem !== item) live[i] = readItem;
@@ -2270,17 +2289,21 @@ globalThis.WaffleFormat2Model = (() => {
       const rawPours = doc.pcbDrawing?.pours;
       if (Array.isArray(rawPours) && rawPours.length) {
         let poursOk = true;
+        itemTrail.length = 0; itemPending.length = 0;
         for (let pi = 0; pi < rawPours.length; pi++) {
           const region = rawPours[pi];
           if (!region || typeof region !== "object") { poursOk = false; break; }
           const authored = typeof region.id === "string" && region.id ? region.id : null;
-          const onRes = authored ? residual(state, doc.id, authored, "copperRegion") : probeResidual;
+          const onRes = authored ? bufferedResidual(state, doc.id, authored, "copperRegion", itemPending) : probeResidual;
           pathBuf.length = 0;
-          if (V.quantize(region, "", pathBuf, onRes, F.repaired, true, false, 0) === V.FALLBACK) { poursOk = false; break; }
+          if (V.quantize(region, "", pathBuf, onRes, F.repaired, true, false, 0, null, itemTrail) === V.FALLBACK) { poursOk = false; break; }
         }
         if (poursOk) {
+          flushResiduals(state, itemPending);
           detachedPours = rawPours;
           doc.pcbDrawing.pours = [];
+        } else {
+          V.unwind(itemTrail);
         }
       }
       // Document settings (outline, rooms, stackup, boardShape, sheet) stay on the full codec path so room key order is exact.

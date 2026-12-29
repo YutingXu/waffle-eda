@@ -125,8 +125,27 @@ globalThis.WaffleResolvedLand = (() => {
     if (land.holeOnly === true) return true;
     if (!(land.drill >= Math.min(w, h) - .00001)) return false;
     if ((p.plated === false || p.plated !== true && !p.number && !p.net) && p.plotLand !== true) return true;
-    const core = Waffle.drillCore(p, [0, 0], p.angle || 0), end = Waffle.rotate(w > h ? [w / 2, 0] : [0, h / 2], land.angle || 0), x = (land.x ?? 0) - (p.x ?? 0), y = (land.y ?? 0) - (p.y ?? 0);
-    return [1, -1].every(s => Waffle.nearSegment([x + s * end[0], y + s * end[1]], core[0], core.at(-1)) <= land.drill / 2 + .00001);
+    const core = Waffle.drillCore(p, [0, 0], p.angle || 0), a = land.angle || 0, x = (land.x ?? 0) - (p.x ?? 0), y = (land.y ?? 0) - (p.y ?? 0);
+    const shape = padShape(land.shape, w, h), hw = w / 2, hh = h / 2, lim = land.drill / 2 + .00001;
+    let pts;
+    if (shape === "custom" && Array.isArray(land.poly) && land.poly.length >= 3) {
+      pts = land.poly;
+    } else if (shape === "rect") {
+      pts = [[-hw, -hh], [hw, -hh], [hw, hh], [-hw, hh]];
+    } else if (shape === "roundrect") {
+      const r = Math.min(w, h) * Waffle.padCornerRatio(land), dx = Math.max(0, hw - r), dy = Math.max(0, hh - r);
+      const q = r * Math.SQRT1_2;
+      pts = [[-dx - q, -dy - q], [dx + q, -dy - q], [dx + q, dy + q], [-dx - q, dy + q], [hw, 0], [-hw, 0], [0, hh], [0, -hh]];
+    } else if (shape === "octagon") {
+      const t = Math.min(w, h) * .25;
+      pts = [[-hw + t, -hh], [hw - t, -hh], [hw, -hh + t], [hw, hh - t], [hw - t, hh], [-hw + t, hh], [-hw, hh - t], [-hw, -hh + t]];
+    } else {
+      pts = w > h ? [[hw, 0], [-hw, 0]] : [[0, hh], [0, -hh]];
+    }
+    return pts.every(pt => {
+      const rp = Waffle.rotate(pt, a);
+      return Waffle.nearSegment([x + rp[0], y + rp[1]], core[0], core.at(-1)) <= lim;
+    });
   }
   function geometry(p, source) {
     const w = source.w ?? source.diameter, h = source.h ?? source.diameter;

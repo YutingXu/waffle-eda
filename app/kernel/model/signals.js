@@ -666,14 +666,8 @@ globalThis.WaffleSignals = (() => {
     // A tag's roles as they were (an implicit `as` made explicit, so changing one role leaves the others).
     const pinRoles = (t, was) => { if (!t.as) t.as = {net: was.netClasses[t.name] !== undefined ? t.name : null, pair: was.diffPairClasses[t.name] !== undefined ? t.name : null, xsignal: was.xSignalClasses[t.name] !== undefined ? t.name : null}; return t; };
     const roles = (t, was) => ["net", "pair", "xsignal"].filter(k => { const n = exportName(t, k); return n !== null && was[{net: "netClasses", pair: "diffPairClasses", xsignal: "xSignalClasses"}[k]][n] !== undefined; });
-    const stripNetTag = (t, board) => { for (const n of Object.keys(out.nets || {})) { const recs = (Array.isArray(out.nets[n]) ? out.nets[n] : [out.nets[n]]).map(r => forBoard(r, board) ? {...r, tags: r.tags.filter(x => lower(x) !== lower(t))} : r).filter(r => r.tags.length); if (recs.length) out.nets[n] = recs.length === 1 ? recs[0] : recs; else delete out.nets[n]; } };
-    const stripSignalTag = (t, board, pred = null) => { for (const s of out.signals) if (forBoard(s, board) && s.tags && (!pred || pred(s))) { s.tags = s.tags.filter(x => lower(x) !== lower(t)); if (!s.tags.length) delete s.tags; } };
     // A record lifted from class keys: its tags come from the class passes, and paths another signal hosts stay there.
     const freshRecord = rec => { const r = clone(rec); delete r.tags; if (r.paths) { r.paths = r.paths.filter(p => !out.signals.some(s => s.paths?.some(q => q.name === p.name))); if (!r.paths.length) delete r.paths; } return r; };
-    // A tag another board's net records still use keeps its net role there.
-    const usedElsewhere = (t, board) => !!board && Object.values(out.nets || {}).some(v => [].concat(v).some(r => r.boards && !r.boards.includes(board.id) && r.tags.some(x => lower(x) === lower(t.name))));
-    const dropTagIfUnused = t => { const used = out.signals.some(s => (s.tags || []).includes(t.name) || (s.paths || []).some(p => (p.tags || []).includes(t.name))) || Object.values(out.nets || {}).some(v => [].concat(v).some(r => r.tags.includes(t.name)));
-      if (!used && (!t.as || Object.values(t.as).every(v => v === null))) out.tags.splice(out.tags.indexOf(t), 1); };
     for (const {board, c, rulesChanged, xsChanged} of dirty) {
       const was = canonicalLegacy(toLegacyFrom(project, out, board, true)), fresh = boardFromLegacy(board, project, c);
       const boards = boardsOf(project), multiBoard = board && boards.length > 1 ? board : null;
@@ -715,11 +709,11 @@ globalThis.WaffleSignals = (() => {
           for (const t of owners) {
             pinRoles(t, was);
             if (roles(t, was).some(r => r !== "pair")) { t.as.pair = null; continue; }   // keeps its net / xSignal role
-            stripSignalTag(t.name, board, x => x.kind === "diff");
+            stripSignalTag(out, t.name, board, boards, x => x.kind === "diff");
             if (t.altium?.pairMembers) delete t.altium.pairMembers;
             host = t;
           }
-          if (c.diffPairClasses[n] === undefined) { if (host) { host.as.pair = null; dropTagIfUnused(host); } continue; }
+          if (c.diffPairClasses[n] === undefined) { if (host && !(multiBoard && usedElsewhere(out, host, board, "pair"))) { host.as.pair = null; dropTagIfUnused(out, host); } continue; }
           if (!host) { host = {name: tagNamed(n) ? freeTagName(n + " (pairs)") : n, as: {net: null, pair: n, xsignal: null}}; out.tags.push(host); }
           for (const m of c.diffPairClasses[n]) { const x = stageSignal(m); if (x) x.tags = [...new Set([...(x.tags || []), host.name])]; else ((host.altium ||= {}).pairMembers ||= []).push(m); }
         }
@@ -729,12 +723,12 @@ globalThis.WaffleSignals = (() => {
           let host = null;
           for (const t of owners) {
             pinRoles(t, was);
-            stripNetTag(t.name, multiBoard);
+            stripNetTag(out, t.name, multiBoard, boards);
             if (roles(t, was).some(r => r !== "net")) { t.as.net = null; continue; }        // keeps its pair / xSignal role
-            stripSignalTag(t.name, board);
+            stripSignalTag(out, t.name, board, boards);
             host = t;
           }
-          if (c.netClasses[n] === undefined) { if (host && !(multiBoard && usedElsewhere(host, board))) { host.as.net = null; dropTagIfUnused(host); } continue; }
+          if (c.netClasses[n] === undefined) { if (host && !(multiBoard && usedElsewhere(out, host, board, "net"))) { host.as.net = null; dropTagIfUnused(out, host); } continue; }
           if (!host) { host = {name: tagNamed(n) ? freeTagName(n + " (nets)") : n, as: {net: n, pair: null, xsignal: null}}; out.tags.push(host); }
           for (const net of c.netClasses[n]) addNetTag(out, net, host.name, multiBoard);
         }
@@ -743,12 +737,27 @@ globalThis.WaffleSignals = (() => {
         const now = new Map(c.xSignals.map(x => [x.name, x])), before = new Map(was.xSignals.map(x => [x.name, x]));
         const changed = changedKeys(Object.fromEntries(before), Object.fromEntries(now));
         const ccls = changedKeys(was.xSignalClasses, c.xSignalClasses);
+        const xsAdded = [];
         for (const s of out.signals) if (forBoard(s, board) && s.paths) {
-          s.paths = s.paths.filter(p => !changed.has(p.name));
-          for (const p of s.paths) if (p.tags) { p.tags = p.tags.filter(t => !ccls.has(exportName(tagNamed(t) || {name: t}, "xsignal"))); if (!p.tags.length) delete p.tags; }
-          if (!s.paths.length) delete s.paths;
+          const hit = s.paths.some(p => changed.has(p.name) || (p.tags || []).some(t => ccls.has(exportName(tagNamed(t) || {name: t}, "xsignal"))));
+          if (!hit) continue;
+          const others = multiBoard ? otherBoards(s, board, boards) : [];
+          let target = s;
+          if (others.length) {
+            s.boards = others;
+            target = clone(s);
+            target.id = sid(board.id, "xs", s.id);
+            if (target.kind === "diff" && !target.stages) target.stages = [s.name];
+            target.name = uniqueName(s.name, new Set([...out.signals, ...xsAdded].map(x => lower(x.name))));
+            target.boards = [board.id];
+            xsAdded.push(target);
+          }
+          target.paths = target.paths.filter(p => !changed.has(p.name));
+          for (const p of target.paths) if (p.tags) { p.tags = p.tags.filter(t => !ccls.has(exportName(tagNamed(t) || {name: t}, "xsignal"))); if (!p.tags.length) delete p.tags; }
+          if (!target.paths.length) delete target.paths;
         }
-        for (const n of ccls) if (c.xSignalClasses[n] === undefined) for (const t of out.tags.filter(t => exportName(t, "xsignal") === n)) { pinRoles(t, was); t.as.xsignal = null; dropTagIfUnused(t); }
+        if (xsAdded.length) out.signals.push(...xsAdded);
+        for (const n of ccls) if (c.xSignalClasses[n] === undefined) for (const t of out.tags.filter(t => exportName(t, "xsignal") === n)) { if (multiBoard && usedElsewhere(out, t, board, "xsignal")) continue; pinRoles(t, was); t.as.xsignal = null; dropTagIfUnused(out, t); }
         for (const s of fresh.signals) for (const p of s.paths || []) {
           if (!changed.has(p.name) && !(p.tags || []).some(t => ccls.has(t))) continue;
           let target = s.legs.flatMap(l => l.nets).map(n => signalWithSeed(out, board, n)).find(Boolean);
@@ -761,6 +770,58 @@ globalThis.WaffleSignals = (() => {
       }
     }
     return out;
+  }
+  const otherBoards = (r, board, boards) => (r.boards || boards.map(b => b.id)).filter(id => id !== board.id);
+  function stripNetTag(out, t, board, boards) {
+    for (const n of Object.keys(out.nets || {})) {
+      const next = [];
+      for (const r of [].concat(out.nets[n])) {
+        if (!forBoard(r, board) || !r.tags.some(x => lower(x) === lower(t))) { next.push(r); continue; }
+        const rest = r.tags.filter(x => lower(x) !== lower(t));
+        const others = board && boards.length > 1 ? otherBoards(r, board, boards) : [];
+        if (others.length) next.push({...r, boards: others});
+        if (rest.length) next.push(others.length ? {...r, boards: [board.id], tags: rest} : {...r, tags: rest});
+      }
+      if (next.length) out.nets[n] = next.length === 1 ? next[0] : next; else delete out.nets[n];
+    }
+  }
+  function stripSignalTag(out, t, board, boards, pred = null) {
+    const added = [];
+    for (const s of out.signals) {
+      if (!forBoard(s, board) || !s.tags || pred && !pred(s) || !s.tags.some(x => lower(x) === lower(t))) continue;
+      const rest = s.tags.filter(x => lower(x) !== lower(t));
+      const others = board && boards.length > 1 ? otherBoards(s, board, boards) : [];
+      if (others.length) {
+        s.boards = others;
+        const copy = clone(s);
+        copy.id = sid(board.id, "split", s.id, t);
+        if (copy.kind === "diff" && !copy.stages) copy.stages = [s.name];
+        copy.name = uniqueName(s.name, new Set([...out.signals, ...added].map(x => lower(x.name))));
+        copy.boards = [board.id];
+        if (rest.length) copy.tags = rest; else delete copy.tags;
+        added.push(copy);
+      } else {
+        if (rest.length) s.tags = rest; else delete s.tags;
+      }
+    }
+    if (added.length) out.signals.push(...added);
+  }
+  // A tag another board's records still use keeps its role there.
+  function usedElsewhere(out, t, board, role = "net") {
+    if (!board) return false;
+    const match = x => lower(x) === lower(t.name);
+    const onOther = r => !r.boards || r.boards.some(id => id !== board.id);
+    if (role === "net") return Object.values(out.nets || {}).some(v => [].concat(v).some(r => onOther(r) && r.tags.some(match))) ||
+      out.signals.some(s => onOther(s) && (s.tags || []).some(match));
+    if (role === "pair") return out.signals.some(s => s.kind === "diff" && onOther(s) && (s.tags || []).some(match));
+    return out.signals.some(s => onOther(s) && (s.paths || []).some(p => (p.tags || []).some(match)));
+  }
+  function dropTagIfUnused(out, t) {
+    const match = x => lower(x) === lower(t.name);
+    const used = out.signals.some(s => (s.tags || []).some(match) || (s.paths || []).some(p => (p.tags || []).some(match))) ||
+      Object.values(out.nets || {}).some(v => [].concat(v).some(r => r.tags.some(match)));
+    const i = out.tags.indexOf(t);
+    if (!used && i >= 0 && (!t.as || Object.values(t.as).every(v => v === null))) out.tags.splice(i, 1);
   }
   // Removes a record from one board: deleted on a single board, else narrowed to the other boards.
   function dropFor(store, rec, board, boards) {

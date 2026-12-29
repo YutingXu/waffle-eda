@@ -199,6 +199,12 @@ globalThis.WaffleFormat2Values = (() => {
   }
   const FALLBACK = Symbol("quantize-fallback");
   const isPlainObj = v => { const p = Object.getPrototypeOf(v); return p === Object.prototype || p === null; };
+  const SURROGATE_UNIT = /[\ud800-\udfff]/;
+  const hasLoneSurrogate = s => SURROGATE_UNIT.test(s) && /[\ud800-\udfff]/u.test(s);
+  function unwind(trail) {
+    for (let i = trail.length - 3; i >= 0; i -= 3) trail[i][trail[i + 1]] = trail[i + 2];
+    trail.length = 0;
+  }
   function quantizeLength(value, path, onResidual) {
     if (!Number.isFinite(value)) return FALLBACK;
     const scaled = value * U.NM_PER_MM, exact = Math.round(scaled);
@@ -206,7 +212,7 @@ globalThis.WaffleFormat2Values = (() => {
     if (onResidual?.bailOnResidual) return FALLBACK;
     return U.mm(physical(value, "length", path, onResidual));
   }
-  function quantizeVector(value, kind, path, onResidual, repair, depth) {
+  function quantizeVector(value, kind, path, onResidual, repair, depth, trail) {
     if (depth > 512) return FALLBACK;
     for (let i = 0, n = value.length; i < n; i++) {
       const part = value[i];
@@ -229,15 +235,14 @@ globalThis.WaffleFormat2Values = (() => {
             path.push(i); next = U.degrees(physical(part, "angle", path, onResidual)); path.pop();
           }
         }
-        if (!Object.is(next, part)) value[i] = next;
+        if (!Object.is(next, part)) { trail.push(value, i, part); value[i] = next; }
       } else if (Array.isArray(part)) {
         path.push(i);
-        const r = quantizeVector(part, kind, path, onResidual, repair, depth + 1);
+        const r = quantizeVector(part, kind, path, onResidual, repair, depth + 1, trail);
         path.pop();
         if (r === FALLBACK) return FALLBACK;
       } else if (typeof part === "string") {
-        const s = repair(part);
-        if (s !== part) value[i] = s;
+        if (hasLoneSurrogate(part)) return FALLBACK;
       } else if (part !== null && typeof part !== "boolean") {
         return FALLBACK;
       }
@@ -246,8 +251,15 @@ globalThis.WaffleFormat2Values = (() => {
   }
   // Single-pass in-place equivalent of asRead(live, decode(F.written(encode(live)))).
   // Returns FALLBACK for exotic inputs (x- keys, $number/$literal, __proto__, stackup bends,
-  // non-plain objects, non-finite numbers, or depth > 512) so callers fall back to the full codec.
-  function quantize(value, key = "", path = [], onResidual, repair, geometry = true, stackup = false, depth = 0, omit = null) {
+  // non-plain objects, non-finite numbers, lone surrogates, or depth > 512) so callers fall back to the full codec.
+  function quantize(value, key = "", path = [], onResidual, repair, geometry = true, stackup = false, depth = 0, omit = null, trail = null) {
+    const ownTrail = !trail;
+    if (ownTrail) trail = [];
+    const res = quantizeInner(value, key, path, onResidual, repair, geometry, stackup, depth, omit, trail);
+    if (res === FALLBACK && ownTrail && trail.length) unwind(trail);
+    return res;
+  }
+  function quantizeInner(value, key, path, onResidual, repair, geometry, stackup, depth, omit, trail) {
     if (depth > 512) return FALLBACK;
     if (key.length >= 2 && key.charCodeAt(0) === 120 && key.charCodeAt(1) === 45) return FALLBACK;
     if (typeof value === "number") {
@@ -274,21 +286,21 @@ globalThis.WaffleFormat2Values = (() => {
       }
       return Number.isSafeInteger(value) ? value || 0 : Number(U.decimal(value));
     }
-    if (typeof value === "string") return repair(value);
+    if (typeof value === "string") return hasLoneSurrogate(value) ? FALLBACK : value;
     if (value === null || typeof value === "boolean") return value;
     if (typeof value !== "object") return FALLBACK;
     if (Array.isArray(value)) {
-      if (geometry && vectors.has(key)) return quantizeVector(value, "length", path, onResidual, repair, depth);
-      if (geometry && key === "rotation") return quantizeVector(value, "angle", path, onResidual, repair, depth);
+      if (geometry && vectors.has(key)) return quantizeVector(value, "length", path, onResidual, repair, depth, trail);
+      if (geometry && key === "rotation") return quantizeVector(value, "angle", path, onResidual, repair, depth, trail);
       if (geometry && stackup && key === "bends") return FALLBACK;
       const nextStackup = stackup || STACKUP_OWNERS.has(key);
       for (let i = 0, n = value.length; i < n; i++) {
         const part = value[i];
         path.push(i);
-        const next = quantize(part, "", path, onResidual, repair, geometry, nextStackup, depth + 1);
+        const next = quantizeInner(part, "", path, onResidual, repair, geometry, nextStackup, depth + 1, null, trail);
         path.pop();
         if (next === FALLBACK) return FALLBACK;
-        if (!Object.is(next, part)) value[i] = next;
+        if (!Object.is(next, part)) { trail.push(value, i, part); value[i] = next; }
       }
       return value;
     }
@@ -299,45 +311,51 @@ globalThis.WaffleFormat2Values = (() => {
     for (let i = 0; i < keys.length; i++) {
       const name = keys[i];
       if (omit?.has(name)) continue;
-      if (repair(name) !== name) return FALLBACK;
+      if (hasLoneSurrogate(name)) return FALLBACK;
       const part = value[name];
       if (part === undefined || arc && (name === "start" || name === "end" || name === "ccw")) continue;
       path.push(name);
-      const next = quantize(part, name, path, onResidual, repair, geometry, nextStackup, depth + 1);
+      const next = quantizeInner(part, name, path, onResidual, repair, geometry, nextStackup, depth + 1, null, trail);
       path.pop();
       if (next === FALLBACK) return FALLBACK;
-      if (!Object.is(next, part)) value[name] = next;
+      if (!Object.is(next, part)) { trail.push(value, name, part); value[name] = next; }
     }
     if (arc) {
       if (!Number.isFinite(value.start) || !Number.isFinite(value.end)) return FALLBACK;
       const direction = value.ccw ? 1 : -1;
       const delta = (direction * (value.end - value.start) % 360 + 360) % 360;
       const turn = delta && U.angle(delta, {signed: true}).value ? delta : 360;
+      const oldStart = value.start, oldEnd = value.end, oldCcw = value.ccw;
+      let nextStart, nextEnd, nextCcw;
       if (onResidual?.bailOnResidual) {
-        const rs = U.quantity(value.start, "angle"), rw = U.quantity(direction * turn, "sweep");
+        const rs = U.quantity(oldStart, "angle"), rw = U.quantity(direction * turn, "sweep");
         if (rs.residual || rw.residual) return FALLBACK;
-        value.start = U.degrees(rs.value);
-        value.end = U.degrees((rs.value + rw.value + TURN) % TURN);
-        value.ccw = rw.value > 0;
-        return value;
+        nextStart = U.degrees(rs.value);
+        nextEnd = U.degrees((rs.value + rw.value + TURN) % TURN);
+        nextCcw = rw.value > 0;
+      } else {
+        path.push("start"); const qStart = physical(oldStart, "angle", path, onResidual); path.pop();
+        path.push("sweep"); const qSweep = physical(direction * turn, "sweep", path, onResidual); path.pop();
+        nextStart = U.degrees(qStart);
+        nextEnd = U.degrees((qStart + qSweep + TURN) % TURN);
+        nextCcw = qSweep > 0;
       }
-      path.push("start"); const qStart = physical(value.start, "angle", path, onResidual); path.pop();
-      path.push("sweep"); const qSweep = physical(direction * turn, "sweep", path, onResidual); path.pop();
-      value.start = U.degrees(qStart);
-      value.end = U.degrees((qStart + qSweep + TURN) % TURN);
-      value.ccw = qSweep > 0;
+      if (!Object.is(nextStart, oldStart)) { trail.push(value, "start", oldStart); value.start = nextStart; }
+      if (!Object.is(nextEnd, oldEnd)) { trail.push(value, "end", oldEnd); value.end = nextEnd; }
+      if (!Object.is(nextCcw, oldCcw)) { trail.push(value, "ccw", oldCcw); value.ccw = nextCcw; }
     }
     return value;
   }
-  function quantizePoint(item, onResidual) {
-    const qx = quantizeLength(item.x, AT[0], onResidual), qy = quantizeLength(item.y, AT[1], onResidual);
+  function quantizePoint(item, onResidual, trail) {
+    const oldX = item.x, oldY = item.y;
+    const qx = quantizeLength(oldX, AT[0], onResidual), qy = quantizeLength(oldY, AT[1], onResidual);
     if (qx === FALLBACK || qy === FALLBACK) return FALLBACK;
-    if (!Object.is(qx, item.x)) item.x = qx;
-    if (!Object.is(qy, item.y)) item.y = qy;
+    if (!Object.is(qx, oldX)) { if (trail) trail.push(item, "x", oldX); item.x = qx; }
+    if (!Object.is(qy, oldY)) { if (trail) trail.push(item, "y", oldY); item.y = qy; }
     return true;
   }
   const decodeFields = (value, omit) => decode(value, "", false, true, omit);
   const encodeOpaque = value => encode(value, "", [], undefined, false);
   const decodeOpaque = value => decode(value, "", false, false);
-  return Object.freeze({encode, decode, decodeFields, encodeOpaque, decodeOpaque, point, nativeField, quantize, quantizePoint, FALLBACK});
+  return Object.freeze({encode, decode, decodeFields, encodeOpaque, decodeOpaque, point, nativeField, quantize, quantizePoint, unwind, hasLoneSurrogate, FALLBACK});
 })();

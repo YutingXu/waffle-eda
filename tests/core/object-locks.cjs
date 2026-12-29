@@ -254,4 +254,17 @@ test("no panel reports success after an edit it did not ask about", () => {
   assert.deepEqual(found, [], "use Waffle.editOrThrow, or ask whether edit() returned false");
 });
 
+test("lockedChanges catches locked items inside a removed document and missed-hint edits", () => {
+  const {p, d} = board([{id: "lk-doc", kind: "track", layer: "Top", width: 0.2, points: [[0, 0], [5, 0]], locked: true},
+    {id: "other", kind: "track", layer: "Top", width: 0.2, points: [[0, 5], [5, 5]]}]);
+  WaffleUndoStore.reset();
+  WaffleUndoStore.mark(p);
+  d.items[0].width = 0.5;
+  assert.ok(WaffleJournal.lockedChanges({doc: d, items: [d.items[1]]}).some(h => h.before?.id === "lk-doc" && h.after?.width === 0.5), "missed-hint edit of locked item is reported");
+  d.items[0].width = 0.2;
+  p.documents.splice(p.documents.indexOf(d), 1);
+  assert.ok(WaffleJournal.lockedChanges().some(h => h.before?.id === "lk-doc" && h.after === null), "removing a document containing a locked item is reported by lockedChanges");
+  WaffleUndoStore.reset();
+});
+
 console.log("PASS object locks: " + passed + " tests");

@@ -193,7 +193,12 @@ globalThis.WaffleCommit = (() => {
     const result = {touched: named && more.length ? [named, more].flat() : named, followed, notes,
       released: R().newReleases(work.frozen, work.project.revisions)};
     if (copied) L().settled(host.lockedChanges(state, result.touched).filter(c => asked.get(c.before.id) !== JSON.stringify(c.after)));
-    if (record?.(result, work) === false) return {refused: {code: "host", reason: ""}};
+    if (record) {
+      let recorded;
+      try { recorded = record(result, work); }
+      catch (error) { host.putBack(state, "rollback", error); throw error; }
+      if (recorded === false) { host.putBack(state, "reject"); return {refused: {code: "host", reason: ""}}; }
+    }
     for (const d of caught) behind.get(work.project).delete(d);
     result.left = leave(work.project, work.reached);
     return result;

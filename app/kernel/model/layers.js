@@ -352,7 +352,7 @@ globalThis.WaffleLayers = (() => {
     return {side,stopLayer:raw.toLayer,drill:sixDigits(Number.isFinite(raw.diameter)&&raw.diameter>0?raw.diameter:(via.drill||0)+BACKDRILL_OVERSIZE),
       stubMax:Number.isFinite(raw.stubMax)&&raw.stubMax>=0?sixDigits(raw.stubMax):.2};
   }
-  function crossesSpan(via,i){const span=copperSpan(via);return span===null||span[0]<=i&&i<=span[1];}
+  function crossesSpan(via,i){const span=copperSpan(via);return span!==null&&span[0]<=i&&i<=span[1];}
   function backdrillOn(via,layer){
     const bd=via?.backdrill,i=index(layer);
     if(!bd||i<0||!crossesSpan(via,i))return null;
@@ -404,8 +404,10 @@ globalThis.WaffleLayers = (() => {
     if(!regions||!via&&!(item.drill>0))return null;
     const region=regions.regionAt(parent?globalThis.Waffle.world([item.x,item.y],parent):[item.x,item.y]);
     if(!region?.lacks.length)return null;
-    const span=via?copperSpan(item)||[0,127]:holeSpan(item,parent),within=i=>i>=span[0]&&i<=span[1];
-    return span&&region.lacks.some(within)?region.copper.filter(k=>within(index(k))):null;
+    const span=via?copperSpan(item):holeSpan(item,parent);
+    if(!span)return via?[]:null;
+    const within=i=>i>=span[0]&&i<=span[1];
+    return region.lacks.some(within)?region.copper.filter(k=>within(index(k))):null;
   }
   // The layers of `copper` a hole is drilled through that its region has not, for its answer `here` of holeLayers. It has no
   // land and joins nothing there, but it can reach over the region's edge: other copper keeps clear of its wall.

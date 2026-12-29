@@ -818,20 +818,24 @@ globalThis.WaffleJournal = (() => {
   function lockedChanges(hint) {
     const L = root?.kids.get("documents"), out = [];
     if (L?.t !== "l") return out;
-    const named = hint && new Map();
-    if (hint) for (const h of [hint, told].flat(2)) if (h?.doc) named.set(h.doc, [...(named.get(h.doc) || []), ...(h.items || [])]);
+    const liveDocs = new Set(root.ref?.documents || []);
     for (const d of L.vals) {
       const n = d?.kids?.get("items"), doc = d?.ref;
-      if (n?.t !== "a" || named && !named.has(doc)) continue;
+      if (n?.t !== "a") continue;
       const locked = lockedOf(n);
       if (!locked.size) continue;
-      const told = named && declaredItems(doc, named.get(doc)), here = told ? null : new Set(doc.items);
-      let byId;
-      for (const [e, present] of told ? told.items : [...locked].map(e => [e, here.has(e)])) {
-        if (!locked.has(e)) continue;
-        const was = n.vals[place(n, e)];
+      if (!liveDocs.has(doc)) {
+        for (const e of locked) out.push({before: parse(n.vals[place(n, e)]), after: null});
+        continue;
+      }
+      const items = doc.items || [];
+      let here = null, byId = null;
+      for (const e of locked) {
+        const idx = place(n, e);
+        const was = n.vals[idx];
+        const present = items[idx] === e || (here ??= new Set(items)).has(e);
         if (present && js(e) === (was.table ? snapshotJSON(was) : was)) continue;
-        out.push({before: parse(was), after: present ? e : (byId ??= new Map(doc.items.map(i => [i?.id, i]))).get(e.id) ?? null});
+        out.push({before: parse(was), after: present ? e : (byId ??= new Map(items.map(i => [i?.id, i]))).get(e.id) ?? null});
       }
     }
     return out;
@@ -1067,7 +1071,12 @@ globalThis.WaffleJournal = (() => {
     for (const op of ins) {
       if (runs.length && op[3] === runs.at(-1)[1].at(-1)[1]) { runs.at(-1)[1].push(op); continue; }
       let left = op[3];
-      while (left !== undefined && find(left) < 0) left = outsideLeft.get(left);
+      const seen = new Set();
+      while (left !== undefined && find(left) < 0) {
+        if (seen.has(left)) { left = undefined; break; }
+        seen.add(left);
+        left = outsideLeft.get(left);
+      }
       runs.push([left === undefined ? 0 : kept[find(left) + 1], [op]]);
     }
     let came = 0;

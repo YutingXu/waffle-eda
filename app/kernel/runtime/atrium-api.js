@@ -30,12 +30,13 @@ globalThis.WaffleAPI = (() => {
     const MIL = 0.0254;
     const alias = {mm:"mm", mil:"mil", mils:"mil", th:"mil", thou:"mil", in:"in", inch:"in", inches:"in", '"':"in", um:"um", "µm":"um", "μm":"um", cm:"cm"};
     const perMm = {mm:1, mil:1/MIL, in:1/25.4, um:1000, cm:.1};
-    const toMm = (v, u = "mm") => Math.round(v / perMm[alias[u] || "mm"] * 1e6) / 1e6 + 0;
-    const fromMm = (mm, u = "mm") => mm * perMm[alias[u] || "mm"];
+    const unitOf = u => { const k = typeof u === "string" ? alias[u.trim().toLowerCase()] : null; if (!k) throw Error("Unknown unit " + JSON.stringify(u) + "."); return k; };
+    const toMm = (v, u = "mm") => Math.round(v / perMm[unitOf(u)] * 1e6) / 1e6 + 0;
+    const fromMm = (mm, u = "mm") => mm * perMm[unitOf(u)];
     const units = {
       get: m("units.get"),
       toMm, fromMm,
-      format: (mm, u = "mm", digits) => Number(fromMm(mm, u).toFixed(digits ?? (alias[u] === "mil" ? 3 : 4))) + " " + (alias[u] || "mm"),
+      format: (mm, u = "mm", digits) => { const k = unitOf(u); return Number(fromMm(mm, k).toFixed(digits ?? (k === "mil" ? 3 : 4))) + " " + k; },
       parse(text, u = "mm") {
         const r = String(text ?? "").trim().toLowerCase().match(/^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)\s*(mm|mils?|thou|th|inch(?:es)?|in|"|µm|μm|um|cm)?$/);
         return r ? toMm(Number(r[1]), r[2] || u) : NaN;
@@ -330,13 +331,14 @@ globalThis.WaffleAPI = (() => {
 
   // ------------------------------------------------------------ operations
   const ITEM_KINDS = new Set(["part", "wire", "track", "graphic", "label", "netlabel", "junction", "via", "pad"]);
-  const FROZEN = new Set(["id", "kind"]);
+  const FROZEN = new Set(["id", "kind", "__proto__", "constructor", "prototype"]);
+  const UNSAFE_KEYS = new Set(["__proto__", "constructor", "prototype"]);
   function jsonSafe(v, depth = 0) {
     if (depth > 32) throw Error("Values nest too deeply.");
     if (v === null || typeof v === "string" || typeof v === "boolean") return true;
     if (typeof v === "number") return Number.isFinite(v);
     if (Array.isArray(v)) return v.every(x => jsonSafe(x, depth + 1));
-    if (plain(v)) return Object.values(v).every(x => x === undefined || jsonSafe(x, depth + 1));
+    if (plain(v)) return Object.keys(v).every(k => !UNSAFE_KEYS.has(k) && (v[k] === undefined || jsonSafe(v[k], depth + 1)));
     return false;
   }
   // Apply transaction operations to a project in place. Throws on the first bad

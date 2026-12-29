@@ -219,4 +219,23 @@ const defs = new Map([[tie.id, tie]]);
   s2.items.push({id: A.id(), kind: "wire", points: [a1, [a1[0], 40], [a2[0], 40], a2]}, {id: A.id(), kind: "netlabel", text: "GND", x: a1[0], y: 40});
   assert.match(ties(WaffleERC.run(q))[0].text, /Net tie NT2 connects net GND to itself/);
 }
+{
+  // drcTies detects pads structurally (not by visible "Pad " label prefix) and isolates per-group ties.
+  const ntDef = {id: "nt-struct", name: "NT", netTie: true, netTieGroups: [["1", "2"], ["3", "4"]], footprint: {pads: [
+    {number: "1", x: -1, y: 0, w: 0.8, h: 0.8, shape: "rect", layer: "Top"},
+    {number: "2", x: 1, y: 0, w: 0.8, h: 0.8, shape: "rect", layer: "Top"},
+    {number: "3", x: -1, y: 2, w: 0.8, h: 0.8, shape: "rect", layer: "Top"},
+    {number: "4", x: 1, y: 2, w: 0.8, h: 0.8, shape: "rect", layer: "Top"},
+  ], shapes: [{kind: "poly", layer: "Top", fill: true, points: [[-1, -0.3], [1, -0.3], [1, 0.3], [-1, 0.3]]}]}};
+  const ntBoard = {id: "b-nt-struct", kind: "pcb", items: [
+    {id: "nt1", kind: "part", def: "nt-struct", ref: "NT1", x: 10, y: 10, angle: 0, layer: "Top", pinNets: {1: "AGND", 2: "DGND", 3: "V1", 4: "V2"}},
+  ]};
+  const dt = WaffleNetTies.drcTies(ntBoard, new Map([["nt-struct", ntDef]]));
+  assert.equal(dt.skip({id: "nt1", kind: "pad", pin: "1", net: "AGND", label: "Custom1"}, {id: "nt1", kind: "pad", pin: "2", net: "DGND", label: "Custom2"}), true,
+    "drcTies matches same-group pads structurally without 'Pad ' label prefix");
+  assert.equal(dt.skip({id: "nt1", kind: "pad", pin: "1", net: "AGND", label: "Custom1"}, {id: "nt1", kind: "pad", pin: "3", net: "V1", label: "Custom3"}), false,
+    "drcTies isolates separate netTieGroups");
+  assert.equal(dt.skip({id: "nt1", kind: "pad", pin: "1", net: "AGND", label: "Custom1"}, {id: "other", kind: "track", net: "DGND", label: "Track"}), false,
+    "drcTies never treats a pad with custom label as bridge copper");
+}
 console.log("net ties: library, connectivity, ratsnest, DRC and ERC OK");

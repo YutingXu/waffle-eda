@@ -146,4 +146,26 @@ test("diffs: waivers added, removed, changed and stale", () => {
   assert.deepEqual(WaffleDiff.compare(mid, p).changes.filter(c => c.category === "waivers").map(c => c.kind).sort(), ["waiver.added", "waiver.removed", "waiver.stale"]);
 });
 
+test("waiver item lookup invalidates when journal item versions advance and without journal", () => {
+  const {p, board} = fixture();
+  W.waive(p, clearance(.15, board), {holds: "until-changed", note: "track"});
+  const orig = board.items.find(i => i.id === "t1");
+  const idx = board.items.indexOf(orig);
+  // 1. Without WaffleJournal loaded: replacing an item in place (same array length) still invalidates lookup.
+  assert.equal(W.match(p, [clearance(.15, board)]).waived.length, 1);
+  board.items[idx] = {...orig, width: orig.width + 0.2};
+  assert.equal(W.match(p, [clearance(.15, board)]).waived.length, 0, "waiver goes stale without journal on same-length item replacement");
+  board.items[idx] = orig;
+  // 2. With WaffleJournal loaded: cache tracks journal documentVersions(d).items.
+  const {appFile} = require("../support/app-source-paths.cjs");
+  for (const n of ["journal", "undo-store"]) require(appFile(n + ".js"));
+  const J = globalThis.WaffleJournal, U = globalThis.WaffleUndoStore;
+  U.reset(); U.mark(p);
+  assert.equal(W.match(p, [clearance(.15, board)]).waived.length, 1);
+  board.items[idx] = {...orig, width: orig.width + 0.2};
+  J.record(p, {doc: board, items: [board.items[idx]]});
+  assert.equal(W.match(p, [clearance(.15, board)]).waived.length, 0, "waiver goes stale after journal item version advances");
+  U.reset();
+});
+
 console.log(passed + " waivers tests passed");

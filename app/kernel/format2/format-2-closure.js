@@ -6,6 +6,7 @@ globalThis.WaffleFormat2Closure = (() => {
   const G = globalThis, Host = G.WaffleKernelHost, F = G.WaffleFormat2, M = G.WaffleFormat2Model;
   const modelProofs = new WeakMap();
   const checkedDigest = Symbol();
+  const failedOptional = Symbol();
   const modelByteLimit = 32 * 1048576;
   const storedModelLimit = 18 + modelByteLimit + 5 * (Math.floor(modelByteLimit / 16383) + 1);
   function fail(code, message) { throw new F.FormatError(code, message); }
@@ -34,9 +35,11 @@ globalThis.WaffleFormat2Closure = (() => {
     }
   }
   function modelReceipt(ref,value) {
+    const modelBytes = value?.model?.byteLength;
     if (value?.path !== ref.path || !value.model || Object.hasOwn(value,"data") || Object.hasOwn(value,"bytes") ||
         !Number.isSafeInteger(value.length) || value.length < 20 || value.length > storedModelLimit ||
-        !Number.isSafeInteger(ref.byteLength) || ref.byteLength > modelByteLimit)
+        (ref.byteLength !== undefined ? !Number.isSafeInteger(ref.byteLength) || ref.byteLength > modelByteLimit
+          : !Number.isSafeInteger(modelBytes) || modelBytes > modelByteLimit))
       fail("invalid-member", "Invalid native model proof for " + ref.path + ".");
     identity(ref,value.model.byteLength,value.model.sha256);
     const checked = {};
@@ -130,7 +133,12 @@ globalThis.WaffleFormat2Closure = (() => {
       if (input == null && ref.guessed) continue;
       // An optional member (a revision's chunk pack, or an asset only a revision names) that is missing or damaged is
       // reported with the digest the manifest names: the revisions that read it are unavailable, not the project.
-      const present = ref.optional && (input?.bytes ?? input) != null && (ArrayBuffer.isView(input?.bytes ?? input) || (input?.bytes ?? input) instanceof ArrayBuffer);
+      const proof = input != null && typeof input === "object" ? modelProofs.get(input) : null;
+      if (ref.optional && input?.[failedOptional]) {
+        members.push({path: ref.path, kind: ref.kind, sha256: ref.sha256, physicalSha256: ref.sha256, length: ref.byteLength, optional: true, unavailable: input[failedOptional]});
+        continue;
+      }
+      const present = ref.optional && (!!proof || (input?.bytes ?? input) != null && (ArrayBuffer.isView(input?.bytes ?? input) || (input?.bytes ?? input) instanceof ArrayBuffer));
       // A 3D model a revision names is verified as any model when it is there (its digest names the inflated bytes).
       if (ref.optional && (ref.kind !== "model" || !present)) {
         const raw = input?.bytes ?? input, data = present ? bytes(raw, ref.path) : null;
@@ -139,7 +147,6 @@ globalThis.WaffleFormat2Closure = (() => {
           ...(ok ? {} : {unavailable: present ? "damaged" : "missing"})});
         continue;
       }
-      const proof = modelProofs.get(input);
       const raw = proof ? null : bytes(input,ref.path);
       cancel(signal);
       const length = proof?.length ?? raw.length;
@@ -148,7 +155,17 @@ globalThis.WaffleFormat2Closure = (() => {
       if (ref.kind === "model") {
         if (!proof) {
           const model = yield {ref, model: raw};
-          identity(ref, model.length, model.sha256);
+          if (ref.optional) {
+            let ok = !!model && !model[failedOptional];
+            if (ok) {
+              try { identity(ref, model.length, model.sha256); }
+              catch { /* silent: probe */ ok = false; }
+            }
+            if (!ok) {
+              members.push({path: ref.path, kind: ref.kind, sha256: ref.sha256, physicalSha256: ref.sha256, length: ref.byteLength, optional: true, unavailable: "damaged"});
+              continue;
+            }
+          } else identity(ref, model.length, model.sha256);
         }
       } else if (ref.kind === "source" || ref.kind === "asset") {
         identity(ref, length, physicalSha256);
@@ -211,21 +228,33 @@ globalThis.WaffleFormat2Closure = (() => {
       const {ref, model, ahead} = state.value;
       if (model) {
         const options = {sha256: ref.sha256, byteLength: ref.byteLength, signal};
-        if (verifyModel) {
-          const raw = await verifyModel(model, options);
-          state = cursor.next({length: raw.byteLength, sha256: F.sha256(raw)});
-        } else {
+        const check = async () => {
+          if (verifyModel) {
+            const raw = await verifyModel(model, options);
+            return {length: raw.byteLength, sha256: F.sha256(raw)};
+          }
           const codec = G.WaffleFormat2Models || loadModels?.();
           if (!codec) fail("unsupported-feature", "The model verifier is unavailable.");
-          state = cursor.next(await codec.verify(model, options));
-        }
+          return codec.verify(model, options);
+        };
+        const result = ref.optional ? await check().catch(error => { if (signal?.aborted) throw error; return {[failedOptional]: "damaged"}; }) : await check();
+        state = cursor.next(result);
       } else {
         if (!prefetched.has(ref.path) && (ahead.length || proveModels && ref.kind === "model")) {
           const refs = [ref,...ahead];
-          const values = await readBatch(refs.map(item=>item.path),refs);
+          const values = ref.optional && refs.length === 1
+            ? await Promise.resolve().then(() => readBatch(refs.map(item=>item.path),refs)).catch(error => { if (signal?.aborted) throw error; return [null]; })
+            : await readBatch(refs.map(item=>item.path),refs);
           for (const [index,item] of refs.entries()) {
             const value = values[index];
-            prefetched.set(item.path,proveModels && item.kind === "model" ? modelReceipt(item,value) : value);
+            if (proveModels && item.kind === "model") {
+              if (item.optional) {
+                let checked;
+                if (value == null) checked = {[failedOptional]: "missing"};
+                else try { checked = modelReceipt(item, value); } catch { /* silent: probe */ checked = {[failedOptional]: "damaged"}; }
+                prefetched.set(item.path, checked);
+              } else prefetched.set(item.path, modelReceipt(item, value));
+            } else prefetched.set(item.path, value);
           }
         }
         // A reader gives null for an absent guessed original (ref.guessed) and reports every other failure; an optional

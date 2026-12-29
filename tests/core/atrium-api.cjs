@@ -658,6 +658,13 @@ require("../support/async-suite.cjs")(async()=>{
     assert.deepEqual(s2.items.list({kind:"part",fields:["constructor","__proto__","ref"],limit:1}).map(Object.keys),[["ref"]]);
     for(const field of ["extensions","scripts"])
       assert.throws(()=>s2.proposals.submit({format:"atrium-ai",version:2,project:s2.project.info().name,ops:[{op:"set",target:"project",path:[field],after:[]}]}),/code/);
+    assert.equal(s2.units.toMm(100, "MIL"), 2.54);
+    assert.equal(s2.units.format(2.54, "MM"), "2.54 mm");
+    assert.throws(() => s2.units.toMm(1, "parsec"), /Unknown unit/);
+    assert.throws(() => s2.units.fromMm(1, "invalid"), /Unknown unit/);
+    const protoPayload = JSON.parse('{"__proto__":{"polluted":1},"constructor":{"x":2},"prototype":{"y":3},"safe":4}');
+    assert.throws(() => s2.transaction("proto-guard", tx => { tx.update(board.items[0].id, protoPayload); }), /plain JSON/);
+    assert.equal(({}).polluted, undefined, "Object.prototype not polluted");
   }
   console.log("atrium-api tests passed");
 });

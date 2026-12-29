@@ -811,6 +811,54 @@ async function main() {
     assert.equal(project.documents[0].layerSpellings, undefined, "no layerSpellings injected on board");
     assert.equal(project.library[1].symbol.pins, "bad\ufffd");
   }
+  {
+    // Phase A regressions:
+    // 1. documentEdits with inline 3D bodyModels on a PCB does not throw when state/blobs are threaded.
+    const stepText = "ISO-10303-21;\nEND-ISO-10303-21;\n";
+    const doc3d = Waffle.sheet("pcb", "Body3D");
+    const p3d = Waffle.project("Body3D"); p3d.documents = [doc3d];
+    const saved3d = M.fromEditor(p3d);
+    const boardFile = saved3d.files.find(f => f.path.endsWith(".wpcb")).file;
+    doc3d.bodyModels = [{id: "m1", stepText}];
+    const editState = {payloads: new Map(), models: new Map(), residuals: [], modelDiagnostics: []};
+    const editRes = M.documentEdits(boardFile, doc3d, {settings: true, state: editState});
+    assert.ok(editRes.put.some(r => r.kind === "modelAlias") && editState.models.size === 1, "documentEdits threads state to stage inline 3D bodyModel");
+    // 2. revisionFiles with a reused schematic carrying a table passes featureChange: F.tableFeature cleanly.
+    for (const n of ["table-data", "table-format"]) require(require("../support/app-source-paths.cjs").appFile(n + ".js"));
+    const T = WaffleTableData;
+    const schTbl = Waffle.sheet("schematic", "SheetTable");
+    schTbl.items = [{id: "tbl-1", kind: "textframe", x: 0, y: 0, w: 20, h: 10, widget: {type: "table", state: T.create(2, 2)}}];
+    const pTbl = Waffle.project("RevTable"); pTbl.documents = [schTbl, Waffle.sheet("pcb", "Main")];
+    const baseSave = M.fromEditor(pTbl);
+    const schFile = baseSave.files.find(f => f.path.endsWith(".wsch")).file;
+    const revOut = M.revisionFiles(pTbl, {reuse: d => d.id === schTbl.id ? {bytes: F.serialize(schFile), refs: []} : null});
+    const revManifest = M.parse(revOut.files[0].bytes, {kind: "project"});
+    assert.ok(revManifest.header.requires?.includes(F.tableFeature), "revisionFiles sets tableFeature on reused table schematic");
+    // 3. quantize rollback on FALLBACK leaves no partial mutations, no leaked exact residuals, and no double-counted textRepairs.
+    const docFb = Waffle.sheet("pcb", "FallbackRollback");
+    const badItem = {kind: "track", id: "t-fb", layer: "Top", width: 0.2500004, net: "N\ud800", points: [[1.1111116, 0], [2, 0]], extra: 1n};
+    docFb.items = [badItem];
+    const pFb = Waffle.project("FallbackRollback"); pFb.documents = [docFb];
+    const rep0 = F.textRepairs();
+    let threw = false;
+    try { M.quantize(pFb); } catch { threw = true; }
+    assert.equal(threw, true, "BigInt throws after FALLBACK unwind");
+    assert.equal(badItem.width, 0.2500004, "mutated width rolled back on FALLBACK");
+    assert.equal(badItem.net, "N\ud800", "repaired lone surrogate rolled back on FALLBACK");
+    assert.equal(F.textRepairs(), rep0, "textRepairs not incremented when quantize rolled back");
+    // 4. Optional 3D model closure: damaged optional model fails cleanly with and without verifyModel.
+    const docOpt = Waffle.sheet("pcb", "OptModel");
+    docOpt.bodyModels = [{id: "m-opt", stepText}];
+    const pOpt = Waffle.project("OptModel"); pOpt.documents = [docOpt];
+    const savedOpt = M.fromEditor(pOpt);
+    const optFiles = new Map([...savedOpt.files.map(f => [f.path, F.serialize(f.file)]), ...savedOpt.models.map(m => [m.path, m.raw])]);
+    const optRead = p => optFiles.get(p) || null;
+    const modelPath = savedOpt.models[0].path;
+    assert.ok((await C.verify(savedOpt.manifest, optRead, {verifyModel: b => b})).sha256);
+    optFiles.set(modelPath, utf8("corrupt"));
+    await assert.rejects(C.verify(savedOpt.manifest, optRead), /hash|mismatch|corrupt|failed|model/i, "damaged optional model rejected without verifyModel");
+    await assert.rejects(C.verify(savedOpt.manifest, optRead, {verifyModel: b => b}), /hash|mismatch|corrupt|failed|model/i, "damaged optional model rejected with verifyModel");
+  }
   console.log("format-2-model: owner, asset, release, closure and worker cursor checks passed");
 }
 require("../support/async-suite.cjs")(main);

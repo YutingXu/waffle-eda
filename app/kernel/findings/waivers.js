@@ -122,8 +122,13 @@ globalThis.WaffleWaivers = (() => {
   // ---------------------------------------------------------------- holding
   const itemIndex = new WeakMap();
   function byId(d) {
+    const J = globalThis.WaffleJournal, ver = J?.unrecorded?.() ? null : J?.documentVersions?.(d)?.items;
+    if (ver == null) return new Map(d.items.map(i => [i.id, i]));
     let m = itemIndex.get(d);
-    if (!m || m.items !== d.items || m.n !== d.items.length) { m = {items: d.items, n: d.items.length, map: new Map(d.items.map(i => [i.id, i]))}; itemIndex.set(d, m); }
+    if (!m || m.ver !== ver || m.items !== d.items || m.n !== d.items.length) {
+      m = {ver, items: d.items, n: d.items.length, map: new Map(d.items.map(i => [i.id, i]))};
+      itemIndex.set(d, m);
+    }
     return m.map;
   }
   const docOf = (project, id) => (project?.documents || []).find(d => d.id === id) || null;
