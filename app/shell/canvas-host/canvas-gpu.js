@@ -1033,6 +1033,7 @@ void main(){
     for (let i = 0; i < S; i++) nodeY0[S + i] = nodeY1[S + i] = ys[i < U ? i : U - 1];
     for (let n = S - 1; n >= 1; n--) { nodeY0[n] = nodeY0[n << 1]; nodeY1[n] = nodeY1[(n << 1) | 1]; }
     const eU = [], eW = [], eX0 = [], eX1 = [], eMin0 = [], eMax0 = [], eMin1 = [], eMax1 = [], eL = [], eR = [], ePrio = [], free = [];
+    let maxAbsX = 0, splitL = -1, splitR = -1;
     const pull = t => {
       let mn0 = eX0[t], mx0 = mn0, mn1 = eX1[t], mx1 = mn1;
       const l = eL[t], r = eR[t];
@@ -1047,28 +1048,29 @@ void main(){
       eMin0[t] = mn0; eMax0[t] = mx0; eMin1[t] = mn1; eMax1[t] = mx1;
     };
     const cmpKey = (x0, x1, u, t) => x0 !== eX0[t] ? x0 - eX0[t] : x1 !== eX1[t] ? x1 - eX1[t] : u - eU[t];
+    const splitBy = (t, x0, x1, u) => {
+      if (t < 0) { splitL = -1; splitR = -1; return; }
+      if (cmpKey(x0, x1, u, t) > 0) {
+        splitBy(eR[t], x0, x1, u);
+        eR[t] = splitL; pull(t);
+        splitL = t;
+      } else {
+        splitBy(eL[t], x0, x1, u);
+        eL[t] = splitR; pull(t);
+        splitR = t;
+      }
+    };
     const insertNode = (t, id) => {
       if (t < 0) return id;
       if (ePrio[id] > ePrio[t]) {
-        const [l, r] = splitBy(t, eX0[id], eX1[id], eU[id]);
-        eL[id] = l; eR[id] = r; pull(id);
+        splitBy(t, eX0[id], eX1[id], eU[id]);
+        eL[id] = splitL; eR[id] = splitR; pull(id);
         return id;
       }
       if (cmpKey(eX0[id], eX1[id], eU[id], t) < 0) eL[t] = insertNode(eL[t], id);
       else eR[t] = insertNode(eR[t], id);
       pull(t);
       return t;
-    };
-    const splitBy = (t, x0, x1, u) => {
-      if (t < 0) return [-1, -1];
-      if (cmpKey(x0, x1, u, t) > 0) {
-        const [l, r] = splitBy(eR[t], x0, x1, u);
-        eR[t] = l; pull(t);
-        return [t, r];
-      }
-      const [l, r] = splitBy(eL[t], x0, x1, u);
-      eL[t] = r; pull(t);
-      return [l, t];
     };
     const mergeTreap = (a, b) => {
       if (a < 0) return b;
@@ -1105,6 +1107,9 @@ void main(){
     };
     return {
       add(u, w) {
+        const ax = Math.abs(pts[u][0]), bx = Math.abs(pts[w][0]);
+        if (ax > maxAbsX) maxAbsX = ax;
+        if (bx > maxAbsX) maxAbsX = bx;
         walkRange(u, w, (node, a, b) => {
           const y0 = nodeY0[node], y1 = nodeY1[node], x0 = xAt(a, b, y0), x1 = y1 === y0 ? x0 : xAt(a, b, y1);
           const id = free.length ? free.pop() : eU.length;
@@ -1121,14 +1126,14 @@ void main(){
       },
       query(mx, my, qi) {
         let bestX = Infinity, bestU = -1;
-        const leaf = S + qi;
+        // Scale envelope tolerance by un-cancelled vertex magnitude so opposite-signed slanted edges cannot falsely prune.
+        const leaf = S + qi, eps = 1e-11 * (1 + maxAbsX);
         for (let shift = depth; shift >= 0; shift--) {
           const node = leaf >> shift, root = roots[node];
           if (root < 0) continue;
           const y0 = nodeY0[node], y1 = nodeY1[node], alpha = y1 === y0 ? 0 : (my - y0) / (y1 - y0), oneMinus = 1 - alpha;
           const visit = t => {
             const lo = oneMinus * eMin0[t] + alpha * eMin1[t], hi = oneMinus * eMax0[t] + alpha * eMax1[t];
-            const eps = 1e-11 * (1 + Math.abs(lo) + Math.abs(hi));
             if (hi + eps < mx || lo - eps > bestX) return;
             const l = eL[t];
             if (l >= 0) visit(l);
@@ -1145,34 +1150,56 @@ void main(){
     };
   }
 
-  // Joins cutouts into an outer ring by horizontal slits to the right using an O((V + H) log^2(V + H))
-  // Y-interval edge tree and O(log V) ring order-maintenance tree with exact IEEE-754 parity.
+  // Joins cutouts into an outer ring by horizontal slits to the right: direct linked-list scan
+  // for small hole counts (H <= 8) to avoid tree setup overhead, and an O((V + H) log^2(V + H))
+  // Y-interval edge tree + O(log V) ring order-maintenance tree for larger H with exact IEEE-754 parity.
   function bridgeHoles(outer, holes) {
     const n = outer.length;
     if (!n || !holes.length) return outer;
-    const ys = [...new Set(holes.map(q => q[0][1]))].sort((a, b) => a - b);
-    const yIndex = new Map();
-    for (let i = 0; i < ys.length; i++) yIndex.set(ys[i], i);
     const pts = outer.slice(), next = new Array(n);
     for (let k = 0; k < n; k++) next[k] = k + 1 === n ? 0 : k + 1;
-    const ringOrder = makeRingOrder(n);
-    const edges = makeEdgeTree(ys, pts, ringOrder.compare);
-    for (let k = 0; k < n; k++) edges.add(k, next[k]);
-    for (const q of holes) {
-      const M = q[0], mx = M[0], my = M[1];
-      const hit = edges.query(mx, my, yIndex.get(my));
-      if (!hit) continue;
-      const [bestU, x] = hit, w = next[bestU], H = [x, my], L = q.length, m = L + 3, base = pts.length;
-      edges.remove(bestU, w);
+    const splice = (bestU, x, q) => {
+      const M = q[0], w = next[bestU], H = [x, M[1]], L = q.length, m = L + 3, base = pts.length;
       pts.push(H);
       for (let j = 0; j < L; j++) pts.push(q[j]);
       pts.push(M, H);
       for (let t = 0; t < m; t++) next.push(t + 1 < m ? base + t + 1 : w);
       next[bestU] = base;
-      ringOrder.spliceAfter(bestU, base, m);
-      edges.add(bestU, base);
-      edges.add(base + m - 1, w);
-      for (let j = 0; j < L; j++) edges.add(base + 1 + j, base + 2 + j);
+      return [base, m, w];
+    };
+    if (holes.length <= 8) {
+      for (const q of holes) {
+        const M = q[0], mx = M[0], my = M[1];
+        let bestX = Infinity, bestU = -1, cur = 0;
+        do {
+          const w = next[cur], a = pts[cur], b = pts[w], ay = a[1], by = b[1];
+          if (ay < by ? ay <= my && my < by : by <= my && my < ay) {
+            const v = a[0] + (my - ay) * (b[0] - a[0]) / (by - ay);
+            if (v >= mx && v < bestX) { bestX = v; bestU = cur; }
+          }
+          cur = w;
+        } while (cur !== 0);
+        if (bestU >= 0) splice(bestU, bestX, q);
+      }
+    } else {
+      const ys = [...new Set(holes.map(q => q[0][1]))].sort((a, b) => a - b);
+      const yIndex = new Map();
+      for (let i = 0; i < ys.length; i++) yIndex.set(ys[i], i);
+      const ringOrder = makeRingOrder(n);
+      const edges = makeEdgeTree(ys, pts, ringOrder.compare);
+      for (let k = 0; k < n; k++) edges.add(k, next[k]);
+      for (const q of holes) {
+        const M = q[0], mx = M[0], my = M[1];
+        const hit = edges.query(mx, my, yIndex.get(my));
+        if (!hit) continue;
+        const [bestU, x] = hit;
+        edges.remove(bestU, next[bestU]);
+        const [base, m, w] = splice(bestU, x, q);
+        ringOrder.spliceAfter(bestU, base, m);
+        edges.add(bestU, base);
+        edges.add(base + m - 1, w);
+        for (let j = 0; j < q.length; j++) edges.add(base + 1 + j, base + 2 + j);
+      }
     }
     const out = [];
     let cur = 0;

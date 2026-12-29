@@ -103,6 +103,39 @@ for (const name of [
     ]);
   }
 
+  // Regression: opposite-signed slanted edge crossing x=0 inside a segment-tree node [y0, y1]
+  // suffers catastrophic cancellation in lo/hi, so envelope tolerance must scale by max |x|.
+  {
+    const scale = 1e7, y0 = 0.1, y1 = 2.9, a = [-scale, 0], b = [scale, 3], my = (y0 + y1) / 2;
+    const exactX = a[0] + (my - a[1]) * (b[0] - a[0]) / (b[1] - a[1]);
+    const outer = [[-2 * scale, 0], a, b, [-2 * scale, 3]];
+    const cutouts = [];
+    for (let i = 0; i < 18; i++) {
+      const yy = y0 + (y1 - y0) * (i + 1) / 19;
+      cutouts.push([[-scale - 100 - i * 5, yy], [-scale - 102 - i * 5, yy - 0.01], [-scale - 102 - i * 5, yy + 0.01]]);
+    }
+    cutouts.push([[exactX, my], [exactX - 10, my - 0.01], [exactX - 10, my + 0.01]]);
+    cutouts.push([[-scale - 50, y0], [-scale - 52, y0 - 0.01], [-scale - 52, y0 + 0.01]]);
+    cutouts.push([[-scale - 50, y1], [-scale - 52, y1 - 0.01], [-scale - 52, y1 + 0.01]]);
+    verify("catastrophic-cancellation slanted edge across x=0 (H=21)", outer, cutouts);
+  }
+
+  // Small-H fast path (H <= 8) vs tree path (H > 8) boundary parity + zero tree visits for H <= 8.
+  for (const H of [1, 4, 8, 9, 12]) {
+    const outer = Array.from({length: 64}, (_, k) => {
+      const ang = k * Math.PI * 2 / 64;
+      return [100 + 80 * Math.cos(ang), 100 + 80 * Math.sin(ang)];
+    });
+    const cutouts = Array.from({length: H}, (_, k) => [
+      [50 + k * 8, 60 + (k % 3) * 15], [54 + k * 8, 60 + (k % 3) * 15],
+      [54 + k * 8, 65 + (k % 3) * 15], [50 + k * 8, 65 + (k % 3) * 15]
+    ]);
+    const res = countFillRing({points: outer, region: {contour: outer, cutouts}});
+    assert.deepEqual(res.ring, naiveFillRing({points: outer, region: {contour: outer, cutouts}}), "small/boundary H=" + H + " parity");
+    if (H <= 8) assert.equal(res.visits, 0, "H=" + H + " uses direct linked-list fast path without edge tree");
+    else assert.ok(res.visits > 0, "H=" + H + " uses O((V+H) log^2(V+H)) edge tree");
+  }
+
   // Adversarial overlapping-Y and vertical-column scaling checks: exact parity + O(log^2 H) visits/hole.
   const adversarial = [
     ["U=2 overlapping-Y row", H => {
@@ -343,6 +376,123 @@ for (const name of [
   const allRefs = pcb.items.map(i => i.ref.toLowerCase());
   const resLock = CH.run(project, "set_locked", {document_id: pcb.id, designators: allRefs, locked: true});
   assert.equal(resLock.changed.length, N, "set_locked locked all N components by designator");
+}
+
+// ---- 5. edit-selection.js shorted() O(P) + joined() path compression parity --------------------
+{
+  const pinCount = 200;
+  const bigDef = {
+    id: "mcu200", name: "MCU200", prefix: "U",
+    symbol: {
+      shapes: [],
+      pins: Array.from({length: pinCount}, (_, i) => ({number: String(i + 1), name: "P" + (i + 1), x: 0, y: i * 2.54, dir: "left", length: 2.54}))
+    },
+    footprint: {pads: [], shapes: []}
+  };
+  const twoDef = {
+    id: "r2pin", name: "R2", prefix: "R",
+    symbol: {
+      shapes: [],
+      pins: [{number: "1", name: "1", x: 0, y: 0, dir: "left", length: 2.54}, {number: "2", name: "2", x: 0, y: 2.54, dir: "left", length: 2.54}]
+    },
+    footprint: {pads: [], shapes: []}
+  };
+  const defs = new Map([[bigDef.id, bigDef], [twoDef.id, twoDef]]);
+  const sch = Waffle.sheet("schematic", "ShortTest");
+  const u1 = {id: "u1", kind: "part", def: bigDef.id, ref: "U1", value: "MCU", x: 50, y: 50};
+  const r1 = {id: "r1", kind: "part", def: twoDef.id, ref: "R1", value: "10k", x: 10, y: 10};
+  // A long vertical wire at x = 20 that touches both pins of R1 if R1 moves onto it.
+  const busWire = {id: "w_bus", kind: "wire", points: [[20, 0], [20, 30]]};
+  sch.items.push(u1, r1, busWire);
+  const tr = WaffleEditSelection.translation(sch, defs, [r1]);
+  // Move R1 onto the vertical wire at x = 20 -> shorts R1.1 and R1.2!
+  tr.apply(10, 0);
+  const msg = tr.conflict({joins: true, shorts: false});
+  assert.match(msg, /R1\.1 and R1\.2 would be joined/, "shorted() detects newly shorted 2-pin part alongside 200-pin MCU");
+  // Moving R1 back off the wire clears the short conflict.
+  tr.apply(0, 0);
+  assert.equal(tr.conflict({joins: true, shorts: false}), "", "no short conflict at original position");
+  tr.finish();
+}
+
+// ---- 6. crossprobe.js targetForSelection / netsOf Set-indexed parity ---------------------------
+{
+  require(appFile("nav-common.js"));
+  require(appFile("crossprobe.js"));
+  const pcb = Waffle.sheet("pcb", "CrossProbeBatch");
+  const defs = new Map();
+  const selIds = [];
+  for (let i = 0; i < 2000; i++) {
+    const it = {id: "tr" + i, kind: "track", layer: "Top", width: .2, net: "NET_" + (i % 50), points: [[i, 0], [i + 1, 0]]};
+    pcb.items.push(it);
+    if (i % 2 === 0) selIds.push(it.id);
+  }
+  const part = {id: "p_mid", kind: "part", def: "d0", ref: "U1", value: "IC", x: 10, y: 10, layer: "Top"};
+  pcb.items.push(part);
+  selIds.push(part.id);
+  const target = WaffleCrossProbe.targetForSelection(pcb, defs, selIds);
+  assert.equal(target.kind, "part");
+  assert.equal(target.partId, "p_mid");
+  const nets = WaffleCrossProbe.netsOf(pcb, defs, selIds);
+  assert.equal(nets.length, 25, "even-indexed tracks cover 25 distinct nets");
+  assert.equal(nets[0], "NET_0");
+  assert.equal(nets[24], "NET_48");
+}
+
+// ---- 7. messages.js set(..., reuseKeys=true) O(K) FIFO parity ----------------------------------
+{
+  require(appFile("messages.js"));
+  const batch = Array.from({length: 500}, (_, i) => ({class: "Warning", source: "DRC", document: "PCB", text: i < 400 ? "Same warning" : "Unique " + i}));
+  WaffleMessages.set("algo-test", batch, new Date(1000), false);
+  const first = WaffleMessages.messages().filter(m => m.group === "algo-test");
+  assert.equal(first.length, 500);
+  WaffleMessages.set("algo-test", batch.slice(0, 450), new Date(2000), true);
+  const second = WaffleMessages.messages().filter(m => m.group === "algo-test");
+  assert.equal(second.length, 450);
+  assert.equal(second[0].text, "Same warning");
+  assert.equal(second[449].text, "Unique 449");
+  WaffleMessages.clear("algo-test");
+}
+
+// ---- 8. editor.js stretchAttachedTracks spatial index vs naive oracle parity -------------------
+{
+  const editorSrc = fs.readFileSync(appFile("editor.js"), "utf8");
+  const helperMatch = editorSrc.match(/function sameCopperLayer[\s\S]*?function stretchAttachedTracks\(d\)\{[\s\S]*?\n  \}/);
+  assert.ok(helperMatch, "editor.js must define sameCopperLayer, touchesTerminal, and stretchAttachedTracks");
+  const pcb = Waffle.sheet("pcb", "StretchParity");
+  const defs = new Map();
+  const movedIds = new Set();
+  // 40 vias + 20 rotated pads on GND + 20 on VCC, plus 600 tracks (some touching, some near, some locked).
+  for (let i = 0; i < 40; i++) {
+    const v = {id: "v" + i, kind: "via", x: i * 5, y: 0, diameter: .8, drill: .4, net: "GND"};
+    pcb.items.push(v); movedIds.add(v.id);
+  }
+  for (let i = 0; i < 20; i++) {
+    const p = {id: "p" + i, kind: "pad", x: i * 5, y: 10, w: 2, h: 1, angle: 45, shape: "rect", layer: "Top", net: i % 2 ? "GND" : "VCC"};
+    pcb.items.push(p); movedIds.add(p.id);
+  }
+  for (let i = 0; i < 600; i++) {
+    const net = i % 3 === 0 ? "VCC" : "GND";
+    const y = i % 2 === 0 ? 0 : 10;
+    const x = (i % 40) * 5 + (i % 5 === 0 ? 0.35 : 2.1);
+    pcb.items.push({
+      id: "t" + i, kind: "track", layer: i % 7 === 0 ? "Bottom" : "Top", width: .2, net,
+      locked: i % 13 === 0, points: [[x, y], [x + 1, y + 3]]
+    });
+  }
+  const cloneBoard = () => JSON.parse(JSON.stringify(pcb));
+  const bFast = cloneBoard(), bNaive = cloneBoard();
+  const runStretch = new Function("A", "WaffleLayers", "WaffleSpatial", "doc", "defs", helperMatch[0] + "; return stretchAttachedTracks;")(
+    Waffle, WaffleLayers, WaffleSpatial, () => bFast, defs
+  );
+  const runNaive = new Function("A", "WaffleLayers", "WaffleSpatial", "doc", "defs", helperMatch[0] + "; return stretchAttachedTracks;")(
+    Waffle, WaffleLayers, null, () => bNaive, defs
+  );
+  const fastEdited = runStretch({ids: movedIds, lastDelta: [2, -1]});
+  const naiveEdited = runNaive({ids: movedIds, lastDelta: [2, -1]});
+  assert.ok(fastEdited.length > 50, "expected >50 stretched tracks, got " + fastEdited.length);
+  assert.deepEqual(fastEdited.map(t => t.id), naiveEdited.map(t => t.id), "stretchAttachedTracks edited track IDs match naive");
+  assert.deepEqual(bFast.items, bNaive.items, "stretchAttachedTracks resulting board matches naive");
 }
 
 console.log("PASS shell algorithmic upgrades: oracle parity and batch edge cases verified");

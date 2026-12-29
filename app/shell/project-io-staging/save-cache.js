@@ -773,7 +773,11 @@ globalThis.WaffleSaveCache = (() => {
       if (byText.size > L.nodes * 1.25 + 1024) { const live = []; for (const c of out) for (const e of c.ents) if (e) live.push(e); prune(live, L.nodes, new Set(live.filter(e => e.t && e.t.length > BIG_KEY))); }
       return d;
     }
-    function append(g, c) { g.segs.push(...c.segs); g.ents.push(...c.ents); g.items.push(...c.items); g.bytes.push(...c.bytes); }
+    function append(g, c) {
+      for (let i = 0; i < c.segs.length; i++) {
+        g.segs.push(c.segs[i]); g.ents.push(c.ents[i]); g.items.push(c.items[i]); g.bytes.push(c.bytes[i]);
+      }
+    }
     function touchPlaced(d, placed, atMap, touch) {
       let prevIdx = -2, prevAnchor = -1, rightAnchor = -2;
       for (const [, i] of placed) {
