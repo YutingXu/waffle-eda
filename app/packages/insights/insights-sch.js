@@ -186,21 +186,62 @@ globalThis.WaffleInsightsSch = (() => {
       return G.WaffleLazy?.need("WaffleGenericPartsUI").then(resolve, error => host.info?.(error.message));
     }};
   }
+  const isAZ = ch => ch >= "A" && ch <= "Z";
   function typoCheck(ctx) {
     const P = project(ctx), out = [], names = [...P.names.keys()];
     const uses = n => (P.names.get(n)?.length || 0) + (P.nets.get(n)?.length || 0);
     if (names.length > 3000) return out;
-    // A pair can only be reported on this sheet when one of its names has a label here, and only
-    // names of equal normal form, or of upper-case lengths within one, can be typos of each other
-    // (typoPair). The candidates are visited in the same (i, j) order as the full pairwise scan.
+    // A pair can only be reported on this sheet when one of its names has a label here, and
+    // typoPair only matches: identical normal form ("separators"), one adjacent swap ("swap"),
+    // one doubled uppercase letter ("double"), or one-letter edit from a KNOWN supply ("letter").
     const forms = names.map(typoForm), local = names.map(n => (P.names.get(n) || []).some(l => l.sheet === ctx.doc));
-    const byLen = new Map(), localByLen = new Map(), byNorm = new Map();
-    const add = (m, k, i) => { let l = m.get(k); if (!l) m.set(k, l = []); l.push(i); };
-    forms.forEach((f, i) => { add(byLen, f.U.length, i); if (local[i]) add(localByLen, f.U.length, i); add(byNorm, f.N, i); });
+    const byNorm = new Map(), byUpper = new Map(), knownMasks = new Map();
+    const push = (m, k, v) => { let l = m.get(k); if (!l) m.set(k, l = []); l.push(v); };
+    for (let i = 0; i < forms.length; i++) {
+      const f = forms[i], U = f.U;
+      push(byNorm, f.N, i);
+      push(byUpper, U, i);
+      if (U.length >= 3 && KNOWN.has(U)) {
+        for (let p = 0; p < U.length; p++) push(knownMasks, U.slice(0, p) + "\0" + U.slice(p + 1), i);
+      }
+    }
+    const pairs = new Map();
+    const addPair = (a, b) => {
+      if (a === b) return;
+      const lo = a < b ? a : b, hi = a < b ? b : a;
+      if (local[lo] || local[hi]) push(pairs, lo, hi);
+    };
+    for (const group of byNorm.values()) {
+      if (group.length < 2) continue;
+      for (let a = 0; a < group.length; a++) for (let b = a + 1; b < group.length; b++) addPair(group[a], group[b]);
+    }
+    for (let i = 0; i < forms.length; i++) {
+      const U = forms[i].U, L = U.length;
+      for (let k = 0; k + 1 < L; k++) {
+        if (U[k] !== U[k + 1] && (isAZ(U[k]) || isAZ(U[k + 1]))) {
+          const hit = byUpper.get(U.slice(0, k) + U[k + 1] + U[k] + U.slice(k + 2));
+          if (hit) for (const j of hit) if (j > i) addPair(i, j);
+        }
+      }
+      if (L >= 4) {
+        for (let k = 1; k < L; k++) {
+          if (U[k] === U[k - 1] && isAZ(U[k])) {
+            const hit = byUpper.get(U.slice(0, k) + U.slice(k + 1));
+            if (hit) for (const j of hit) addPair(i, j);
+          }
+        }
+      }
+      if (L >= 3 && !KNOWN.has(U) && knownMasks.size) {
+        for (let p = 0; p < L; p++) {
+          const hit = knownMasks.get(U.slice(0, p) + "\0" + U.slice(p + 1));
+          if (hit) for (const j of hit) addPair(i, j);
+        }
+      }
+    }
     for (let i = 0; i < names.length; i++) {
-      const f = forms[i], pool = local[i] ? byLen : localByLen, js = [];
-      for (const n of [f.U.length - 1, f.U.length, f.U.length + 1]) for (const j of pool.get(n) || []) if (j > i) js.push(j);
-      for (const j of byNorm.get(f.N)) if (j > i && (local[i] || local[j])) js.push(j);
+      const js = pairs.get(i);
+      if (!js) continue;
+      const f = forms[i];
       js.sort((a, b) => a - b);
       for (let n = 0; n < js.length; n++) {
         const j = js[n];
@@ -266,16 +307,25 @@ globalThis.WaffleInsightsSch = (() => {
       else if (S?.hotspots) for (const p of S.hotspots(i)) bump(p);
     }
     for (const p of P.pins) bump(p.at);
-    const grid = (doc.grid > 0 ? doc.grid : 1.27), reach = Math.max(s.distance, 0), I0 = I();
+    const grid = (doc.grid > 0 ? doc.grid : 1.27), reach = Number.isFinite(s.distance) && s.distance > 0 ? s.distance : 0, I0 = I();
+    let segGrid = null, pinGrid = null;
+    const nearSegs = q => segs.length > 16
+      ? (segGrid ??= I0.geometry.spatialIndex(segs, ([, a, b]) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])], 4))
+          .query([q[0] - 1e-3, q[1] - 1e-3, q[0] + 1e-3, q[1] + 1e-3])
+      : segs;
+    const nearPins = q => P.pins.length > 16
+      ? (pinGrid ??= I0.geometry.spatialIndex(P.pins, p => [p.at[0], p.at[1], p.at[0], p.at[1]], Math.max(reach, 4)))
+          .query([q[0] - reach, q[1] - reach, q[0] + reach, q[1] + reach])
+      : P.pins;
     for (const w of doc.items) {
       if (w.kind !== "wire" || !(w.points?.length > 1)) continue;
       for (const end of [0, w.points.length - 1]) {
         const q = w.points[end];
         if ((points.get(key(q)) || 0) > 1) continue;
         // Touching another wire's segment counts as connected.
-        if (segs.some(([o, a, b]) => o !== w && I0.geometry.segDist(q, a, b).d < 1e-3)) continue;
+        if (nearSegs(q).some(([o, a, b]) => o !== w && I0.geometry.segDist(q, a, b).d < 1e-3)) continue;
         let best = null;
-        for (const p of P.pins) { const d = Math.hypot(p.at[0] - q[0], p.at[1] - q[1]); if (d > 1e-4 && d <= reach && (!best || d < best.d)) best = {d, p}; }
+        for (const p of nearPins(q)) { const d = Math.hypot(p.at[0] - q[0], p.at[1] - q[1]); if (d > 1e-4 && d <= reach && (!best || d < best.d)) best = {d, p}; }
         if (!best || best.d >= grid * .99 && best.d > reach) continue;
         const id = w.id, to = best.p.at.slice(), idx = end;
         out.push({objects: [id, best.p.part.id], at: q.slice(), line: [q, to], severity: "advice", message: G.Waffle.units.phrase(t, "insights.near.message", {gap: G.Waffle.units.length(best.d, 2), ref: best.p.part.ref, pin: best.p.pin.number}),

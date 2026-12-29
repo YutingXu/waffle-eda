@@ -157,20 +157,47 @@ globalThis.WafflePCBAnnotate = (() => {
     }
 
     const allSch = sheets.flatMap(s => s.items.filter(i => i.kind === "part").map(i => ({sheet: s, item: i})));
-    for (let changed = true; changed;) {
-      changed = false;
-      const groups = new Map();
-      for (const s of allSch) { const ref = proposedSchRef.get(s.item.id)?.after ?? s.item.ref; if (!pending(ref)) pushMap(groups, upper(ref), s); }
-      for (const [k, group] of groups) {
-        if (group.length < 2) continue;
-        const first = group[0].item, count = A().unitCount?.(defs.get(first.def)) || 1, units = new Set(group.map(g => A().unitOf?.(g.item) || 0));
-        if (count > 1 && group.every(g => g.item.def === first.def) && !units.has(0) && units.size === group.length && group.length <= count) continue;
-        for (const g of group) if (proposedSchRef.has(g.item.id)) {
+    const buckets = new Map();
+    const bucketOf = k => { let b = buckets.get(k); if (!b) buckets.set(k, b = {fixed: [], renamed: []}); return b; };
+    for (const s of allSch) {
+      const prop = proposedSchRef.get(s.item.id), ref = prop ? prop.after : s.item.ref;
+      if (pending(ref)) continue;
+      const b = bucketOf(upper(ref));
+      if (prop) b.renamed.push(s); else b.fixed.push(s);
+    }
+    const validMultiUnit = b => {
+      const total = b.fixed.length + b.renamed.length;
+      const first = (b.fixed[0] || b.renamed[0]).item, count = A().unitCount?.(defs.get(first.def)) || 1;
+      if (!(count > 1) || total > count) return false;
+      const units = new Set();
+      for (const list of [b.fixed, b.renamed]) for (const g of list) {
+        if (g.item.def !== first.def) return false;
+        const u = A().unitOf?.(g.item) || 0;
+        if (!u || units.has(u)) return false;
+        units.add(u);
+      }
+      return true;
+    };
+    let dirty = [];
+    for (const [k, b] of buckets) if (b.renamed.length && b.fixed.length + b.renamed.length >= 2) dirty.push(k);
+    while (dirty.length) {
+      const nextDirty = new Set();
+      for (const k of dirty) {
+        const b = buckets.get(k);
+        if (!b || !b.renamed.length || b.fixed.length + b.renamed.length < 2 || validMultiUnit(b)) continue;
+        const evicted = b.renamed; b.renamed = [];
+        for (const g of evicted) {
           const p = proposedSchRef.get(g.item.id);
           issues.add("Back-annotating " + p.before + " to " + p.after + " would duplicate schematic designator " + k + ".");
-          proposedSchRef.delete(g.item.id); changed = true;
+          proposedSchRef.delete(g.item.id);
+          if (!pending(g.item.ref)) {
+            const origK = upper(g.item.ref), ob = bucketOf(origK);
+            ob.fixed.push(g);
+            if (ob.renamed.length && ob.fixed.length + ob.renamed.length >= 2) nextDirty.add(origK);
+          }
         }
       }
+      dirty = [...nextDirty];
     }
     for (const r of proposedSchRef.values()) schematic.push(r);
     schematic.sort((a, b) => natural(a.sheetName, b.sheetName) || natural(a.after, b.after));

@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 if (!globalThis.WaffleLandContours && typeof require === "function") require("../../kernel/geometry/land-contours.js");
 
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
@@ -100,6 +101,37 @@ globalThis.WaffleInsights = (() => {
   // never drops a candidate whose r3-rounded point falls on the boundary.
   const inArea = (p, b) => !!p && inBox([r3(p[0]), r3(p[1])], b);
   const areaBoxes = boxes => boxes ? boxes.map(b => grow(b, 1e-3)) : null;
+  // Multi-level spatial index preserving insertion order: delegates to WaffleSpatial when loaded,
+  // else uses WaffleGeometry.boxGrid (for workers such as design-worker schematic-insights that load
+  // geometry.js without spatial.js). Guards non-finite/non-positive pitch.
+  function spatialIndex(items, getBox, pitch = 4) {
+    const p0 = Number.isFinite(pitch) && pitch > 0 ? pitch : 4;
+    if (G.WaffleSpatial?.create) return G.WaffleSpatial.create(items, getBox, p0);
+    const {boxGrid, safeCell} = G.WaffleGeometry;
+    const levels = new Map(), stored = [], boxes = new Float64Array(items.length * 4);
+    const span = (b, s) => (Math.floor(b[2] / s) - Math.floor(b[0] / s) + 1) * (Math.floor(b[3] / s) - Math.floor(b[1] / s) + 1);
+    const walkable = (b, s) => b.every(v => safeCell(Math.floor(v / s)));
+    for (let i = 0; i < items.length; i++) {
+      const b = getBox(items[i]);
+      if (!b || !b.every(Number.isFinite)) continue;
+      let s = p0;
+      while (span(b, s) > 24 || !walkable(b, s)) s *= 4;
+      const id = stored.length;
+      stored.push(items[i]);
+      boxes[4 * id] = b[0]; boxes[4 * id + 1] = b[1]; boxes[4 * id + 2] = b[2]; boxes[4 * id + 3] = b[3];
+      let g = levels.get(s); if (!g) levels.set(s, g = boxGrid(s));
+      g.insert(id, b[0], b[1], b[2], b[3]);
+    }
+    return {
+      query(q) {
+        const hits = [];
+        const add = id => { const o = 4 * id; if (boxes[o] <= q[2] && boxes[o + 2] >= q[0] && boxes[o + 1] <= q[3] && boxes[o + 3] >= q[1]) hits.push(id); };
+        for (const g of levels.values()) g.query(q[0], q[1], q[2], q[3], add);
+        hits.sort((a, b) => a - b);
+        return hits.map(id => stored[id]);
+      }
+    };
+  }
   // A uniform grid of boxes: insert(box, v), query(box, fn) visits each value once per query.
   function grid(cell = 2) {
     const m = new Map(), k = (x, y) => x * 73856093 ^ y * 19349663;
@@ -256,6 +288,15 @@ globalThis.WaffleInsights = (() => {
     return [i.x - r, i.y - r, i.x + r, i.y + r];
   }
   const LANDS = ["part", "pad"];
+  function invertNetClasses(map) {
+    const by = new Map();
+    for (const [k, v] of Object.entries(map || {})) if (Array.isArray(v)) for (const n of v) {
+      let l = by.get(n);
+      if (!l) by.set(n, l = [k]);
+      else if (l[l.length - 1] !== k) l.push(k);
+    }
+    return by;
+  }
   function context(project, doc, defs, opts = {}) {
     const copper = WaffleLandContours.copperLookup(doc, defs);
     const ctx = {project, doc, defs, kind: doc.kind, opts, notes: [], memo: opts.memo || new Map(), t, I18N,
@@ -385,7 +426,7 @@ globalThis.WaffleInsights = (() => {
     // (opts.ruleFacts: what an earlier pass read of them, kept where they cannot have moved since; see update)
     const ruleFact = (name, f) => lazyProp(ctx, name, () => { const R = opts.ruleFacts; if (R && Object.hasOwn(R, name)) return R[name]; const v = f(); if (R) R[name] = v; return v; });
     ruleFact("netClassMap", () => { try { return G.WaffleRules?.netClasses ? G.WaffleRules.netClasses(doc, {project}) : ctx.rules?.netClasses || {}; } catch { return ctx.rules?.netClasses || {}; } });
-    ctx.netClassesOf = net => { const out = []; for (const [k, v] of Object.entries(ctx.netClassMap || {})) if (Array.isArray(v) && v.includes(net)) out.push(k); return out; };
+    ruleFact("netClassesByNet", () => invertNetClasses(ctx.netClassMap)); ctx.netClassesOf = net => (ctx.netClassesByNet.get(net) || []).slice();
     ruleFact("pairs", () => { try { return G.WaffleRules?.diffPairs?.(doc, {project}) || []; } catch { return []; } });
     ruleFact("pairNets", () => { const s = new Set(); for (const p of ctx.pairs) { if (p.positive) s.add(p.positive); if (p.negative) s.add(p.negative); } return s; });
     // A net routed as high speed: a differential pair member, a high-speed net class, an impedance
@@ -489,14 +530,20 @@ globalThis.WaffleInsights = (() => {
       const add = x => { out.add(x); };
       if (ids) for (const id of ids) each(s.byObj.get(id), add);
       if (nets && s.byNet) for (const n of nets) each(s.byNet.get(n), add);
-      if (boxes && s.cells) {
-        const seen = new Set();
-        for (const b of boxes) for (let x = Math.floor(b[0] / FCELL); x <= Math.floor(b[2] / FCELL); x++) for (let y = Math.floor(b[1] / FCELL); y <= Math.floor(b[3] / FCELL); y++) {
-          const c = x * 73856093 ^ y * 19349663;
-          if (seen.has(c)) continue;
-          seen.add(c);
-          each(s.cells.get(c), f => { if (boxes.some(q => inBox(f.at, q))) out.add(f); });
+      if (boxes && s.cells?.size) {
+        const {safeCell} = G.WaffleGeometry, seen = new Set();
+        let fallback = false;
+        for (const b of boxes) {
+          const x0 = Math.floor(b[0] / FCELL), x1 = Math.floor(b[2] / FCELL), y0 = Math.floor(b[1] / FCELL), y1 = Math.floor(b[3] / FCELL);
+          if (!(safeCell(x0) && safeCell(x1) && safeCell(y0) && safeCell(y1)) || (x1 - x0 + 1) * (y1 - y0 + 1) > s.cells.size) { fallback = true; break; }
+          for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) {
+            const c = x * 73856093 ^ y * 19349663;
+            if (seen.has(c)) continue;
+            seen.add(c);
+            each(s.cells.get(c), f => { if (boxes.some(q => inBox(f.at, q))) out.add(f); });
+          }
         }
+        if (fallback) for (const v of s.cells.values()) each(v, f => { if (boxes.some(q => inBox(f.at, q))) out.add(f); });
       }
       return out;
     }
@@ -773,7 +820,8 @@ globalThis.WaffleInsights = (() => {
               if (G) for (let L = 0; L < LEVELS; L++) {
                 const g = G[L];
                 if (!g.size) continue;
-                const z = SIZES[L], x0 = Math.floor(b[0] / z), x1 = Math.floor(b[2] / z), y0 = Math.floor(b[1] / z), y1 = Math.floor(b[3] / z);
+                const z = SIZES[L], x0 = Math.max(-OFF, Math.floor(b[0] / z)), x1 = Math.min(OFF - 1, Math.floor(b[2] / z)), y0 = Math.max(-OFF, Math.floor(b[1] / z)), y1 = Math.min(OFF - 1, Math.floor(b[3] / z));
+                if (!(x0 <= x1 && y0 <= y1)) continue;
                 // (a region wider than the level holds cells: its cells are read as they are kept)
                 if ((x1 - x0 + 1) * (y1 - y0 + 1) > g.size) { for (const c of g.values()) for (let j = 0; j < c.length; j++) test(c[j]); continue; }
                 for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) { const c = g.get(cellKey(x, y)); if (c) for (let j = 0; j < c.length; j++) test(c[j]); }
@@ -1130,5 +1178,5 @@ globalThis.WaffleInsights = (() => {
 
   return Object.freeze({STORE_VERSION, register, checks, check: id => CHECKS.get(id) || null, settingsFor, enabledChecks, keyOf, store, dismiss, mute, restore, isDismissed, dismissedCount, order,
     visible, follow, context, engine, analyze, headless, messages, plainInsight,
-    geometry: Object.freeze({dist, segDist, segSeg, inside, union, grow, overlaps, inBox, grid, hash}), nets: Object.freeze({isGround, isPower, fastName, POWER, GROUND})});
+    geometry: Object.freeze({dist, segDist, segSeg, inside, union, grow, overlaps, inBox, grid, spatialIndex, hash}), nets: Object.freeze({isGround, isPower, fastName, POWER, GROUND})});
 })();
