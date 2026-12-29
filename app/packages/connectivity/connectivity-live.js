@@ -178,6 +178,17 @@ globalThis.WaffleConnectivityLive = (() => {
     }
     return tested;
   }
+  function testBig(c,f,stamp,fe,bx0,by0,ex1,ey1,fl0,fl1){
+    let tested=0;
+    for(const g of c.big){
+      if(g.q===stamp||g.e===fe)continue;
+      g.q=stamp;
+      const gb=g.box;
+      if(gb[0]>ex1||bx0>gb[2]+EPS||gb[1]>ey1||by0>gb[3]+EPS||fl1<g.layers[0]||g.layers[1]<fl0)continue;
+      tested++;if(contact(f.shape,g.shape))link(c,f,g);
+    }
+    return tested;
+  }
   function testUp(c,f,fromLv,x0,x1,y0,y1,stamp,fe,bx0,by0,ex1,ey1,fl0,fl1){
     const grids=c.grids,maxL=c.maxLevel;
     let tested=0,ux0=x0,ux1=x1,uy0=y0,uy1=y1;
@@ -238,13 +249,7 @@ globalThis.WaffleConnectivityLive = (() => {
           const k=((x0+OFF)<<15)|(y0+OFF),l=grid.get(k);
           if(l)tested+=testList(c,f,l,stamp,fe,bx0,by0,ex1,ey1,fl0,fl1);
           if(c.maxLevel>0)tested+=testUp(c,f,0,x0,x1,y0,y1,stamp,fe,bx0,by0,ex1,ey1,fl0,fl1);
-          if(c.big.size)for(const g of c.big){
-            if(g.q===stamp||g.e===fe)continue;
-            g.q=stamp;
-            const gb=g.box;
-            if(gb[0]>ex1||bx0>gb[2]+EPS||gb[1]>ey1||by0>gb[3]+EPS||fl1<g.layers[0]||g.layers[1]<fl0)continue;
-            tested++;if(contact(f.shape,g.shape))link(c,f,g);
-          }
+          if(c.big.size)tested+=testBig(c,f,stamp,fe,bx0,by0,ex1,ey1,fl0,fl1);
           if(l)l.push(f);else{grid.set(k,[f]);if(c.occ)markOccupied(c,0,x0,y0,k);}
           f.placed=true;
           return tested;
@@ -257,13 +262,7 @@ globalThis.WaffleConnectivityLive = (() => {
           }
         }
         if(c.maxLevel>0)tested+=testUp(c,f,0,x0,x1,y0,y1,stamp,fe,bx0,by0,ex1,ey1,fl0,fl1);
-        if(c.big.size)for(const g of c.big){
-          if(g.q===stamp||g.e===fe)continue;
-          g.q=stamp;
-          const gb=g.box;
-          if(gb[0]>ex1||bx0>gb[2]+EPS||gb[1]>ey1||by0>gb[3]+EPS||fl1<g.layers[0]||g.layers[1]<fl0)continue;
-          tested++;if(contact(f.shape,g.shape))link(c,f,g);
-        }
+        if(c.big.size)tested+=testBig(c,f,stamp,fe,bx0,by0,ex1,ey1,fl0,fl1);
         for(let x=x0;x<=x1;x++){
           const xk=(x+OFF)<<15;
           for(let y=y0;y<=y1;y++){
@@ -287,13 +286,7 @@ globalThis.WaffleConnectivityLive = (() => {
         }
       }
       if(c.maxLevel>own)tested+=testUp(c,f,own,x0,x1,y0,y1,stamp,fe,bx0,by0,ex1,ey1,fl0,fl1);
-      if(c.big.size)for(const g of c.big){
-        if(g.q===stamp||g.e===fe)continue;
-        g.q=stamp;
-        const gb=g.box;
-        if(gb[0]>ex1||bx0>gb[2]+EPS||gb[1]>ey1||by0>gb[3]+EPS||fl1<g.layers[0]||g.layers[1]<fl0)continue;
-        tested++;if(contact(f.shape,g.shape))link(c,f,g);
-      }
+      if(c.big.size)tested+=testBig(c,f,stamp,fe,bx0,by0,ex1,ey1,fl0,fl1);
       for(let x=x0;x<=x1;x++){
         const xk=(x+OFF)<<15;
         for(let y=y0;y<=y1;y++){

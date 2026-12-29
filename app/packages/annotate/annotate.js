@@ -114,7 +114,7 @@ globalThis.WaffleAnnotate=(()=>{
         const peerId=omId?f.ch.channel.members?.[omId]:null;
         const pool=refIdx?refIdx.get(upper(d)):all;
         let peer=peerId?byId.get(peerId):null;
-        if(!peer&&pool)for(const o of pool)if(o!==f&&o.def===f.def&&o.item.channel===f.item.channel&&upper(o.active?o.proposed:o.current)===upper(d)){peer=o;break;}
+        if(!peer&&pool)for(const o of pool)if(o!==f&&o.def===f.def&&o.item.channel===f.item.channel&&upper(o.active?o.proposed:o.current)===upper(d)&&(!peer||o.ord<peer.ord))peer=o;
         ownerLink=peer?.link||peer?.item?.link||null;
       }
       f.link=ownerLink&&ownerLink!==f.item.link?ownerLink:null;
@@ -196,7 +196,7 @@ globalThis.WaffleAnnotate=(()=>{
         entries.push(e);
       }
       entries.sort(cmp);
-      for(const e of entries){all.push(e);if(e.listed)listed.push(e);}
+      for(const e of entries){e.ord=all.length;all.push(e);if(e.listed)listed.push(e);}
     }
     const ch=channelPlanState(all,listed);
     const active=listed.filter(e=>e.active),fixed=all.filter(e=>!e.active);

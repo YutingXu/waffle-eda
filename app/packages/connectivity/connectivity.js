@@ -265,6 +265,8 @@ globalThis.WaffleConnectivity = (() => {
     if(s.flat)return pieceView(s.flat,k,s.radius,v);
     return s.pieces?s.pieces[k]:s;
   }
+  const finiteBox=b=>Number.isFinite(b[0])&&Number.isFinite(b[1])&&Number.isFinite(b[2])&&Number.isFinite(b[3]);
+  function pieceBox(s,k,v,out){const p=pieceAt(s,k,v,out);if(!(out[0]===out[0]))shapeBox(p,out);return p;}
   function shapeBox(s,out){
     if(s.box){out[0]=s.box[0];out[1]=s.box[1];out[2]=s.box[2];out[3]=s.box[3];return out;}
     if(s.xy)return viewBox(s,out);
@@ -299,7 +301,7 @@ globalThis.WaffleConnectivity = (() => {
     for(let i=0;i<n;i++){
       const o=4*i,x0=boxes[o],y0=boxes[o+1],x1=boxes[o+2],y1=boxes[o+3];
       if(!(Number.isFinite(x0)&&Number.isFinite(y0)&&Number.isFinite(x1)&&Number.isFinite(y1)))return null;
-      order[i]=i;cx[i]=x0+x1;cy[i]=y0+y1;
+      order[i]=i;cx[i]=0.5*x0+0.5*x1;cy[i]=0.5*y0+0.5*y1;
     }
     const nBox=new Float64Array(4*n),nLeft=new Int32Array(n),nRight=new Int32Array(n);
     let nodeCount=0;
@@ -339,10 +341,10 @@ globalThis.WaffleConnectivity = (() => {
     const key=s.flat||s.pieces;
     if(!key)return null;
     const hit=bvhCache.get(key);
-    if(hit&&hit.r===s.radius)return hit.bvh;
+    if(hit&&Object.is(hit.r,s.radius))return hit.bvh;
     const n=pieceCount(s),boxes=new Float64Array(4*n);
     for(let i=0;i<n;i++){
-      pieceAt(s,i,bvhTmpView,bvhTmpBox);
+      pieceBox(s,i,bvhTmpView,bvhTmpBox);
       boxes[4*i]=bvhTmpBox[0];boxes[4*i+1]=bvhTmpBox[1];boxes[4*i+2]=bvhTmpBox[2];boxes[4*i+3]=bvhTmpBox[3];
     }
     const bvh=buildBvh(boxes,n);
@@ -355,9 +357,10 @@ globalThis.WaffleConnectivity = (() => {
     if(hit!==undefined)return hit;
     const n=rim.length,boxes=new Float64Array(4*n);
     for(let i=0;i<n;i++){
-      const e=rim[i],a=e.core[0],b=e.core[1],r=e.radius||0;
-      boxes[4*i]=(a[0]<b[0]?a[0]:b[0])-r;boxes[4*i+1]=(a[1]<b[1]?a[1]:b[1])-r;
-      boxes[4*i+2]=(a[0]>b[0]?a[0]:b[0])+r;boxes[4*i+3]=(a[1]>b[1]?a[1]:b[1])+r;
+      const e=rim[i],a=e.core[0],b=e.core[1],r=e.radius||0,ax=a[0],ay=a[1],bx=b[0],by=b[1];
+      if(!(Number.isFinite(ax)&&Number.isFinite(ay)&&Number.isFinite(bx)&&Number.isFinite(by)&&Number.isFinite(r))){bvhCache.set(rim,null);return null;}
+      boxes[4*i]=(ax<bx?ax:bx)-r;boxes[4*i+1]=(ay<by?ay:by)-r;
+      boxes[4*i+2]=(ax>bx?ax:bx)+r;boxes[4*i+3]=(ay>by?ay:by)+r;
     }
     const bvh=buildBvh(boxes,n);
     bvhCache.set(rim,bvh);
@@ -417,21 +420,17 @@ globalThis.WaffleConnectivity = (() => {
         if(ba&&bb)return bvhQueryPair(ba,bb,(i,j)=>contact(pieceOnly(a,i,sideA),pieceOnly(b,j,sideB)));
         if(ba){
           for(let j=0;j<nb;j++){
-            const q=pieceAt(b,j,sideB,boxB);
-            if(!(boxB[0]===boxB[0]))shapeBox(q,boxB);
-            if(Number.isFinite(boxB[0])&&Number.isFinite(boxB[1])&&Number.isFinite(boxB[2])&&Number.isFinite(boxB[3])){
-              if(bvhQueryBox(ba,boxB[0],boxB[1],boxB[2],boxB[3],i=>contact(pieceOnly(a,i,sideA),q)))return true;
-            }else for(let i=0;i<na;i++)if(contact(pieceOnly(a,i,sideA),q))return true;
+            const q=pieceBox(b,j,sideB,boxB);
+            if(finiteBox(boxB)){if(bvhQueryBox(ba,boxB[0],boxB[1],boxB[2],boxB[3],i=>contact(pieceOnly(a,i,sideA),q)))return true;}
+            else for(let i=0;i<na;i++)if(contact(pieceOnly(a,i,sideA),q))return true;
           }
           return false;
         }
         if(bb){
           for(let i=0;i<na;i++){
-            const p=pieceAt(a,i,sideA,boxA);
-            if(!(boxA[0]===boxA[0]))shapeBox(p,boxA);
-            if(Number.isFinite(boxA[0])&&Number.isFinite(boxA[1])&&Number.isFinite(boxA[2])&&Number.isFinite(boxA[3])){
-              if(bvhQueryBox(bb,boxA[0],boxA[1],boxA[2],boxA[3],j=>contact(p,pieceOnly(b,j,sideB))))return true;
-            }else for(let j=0;j<nb;j++)if(contact(p,pieceOnly(b,j,sideB)))return true;
+            const p=pieceBox(a,i,sideA,boxA);
+            if(finiteBox(boxA)){if(bvhQueryBox(bb,boxA[0],boxA[1],boxA[2],boxA[3],j=>contact(p,pieceOnly(b,j,sideB))))return true;}
+            else for(let j=0;j<nb;j++)if(contact(p,pieceOnly(b,j,sideB)))return true;
           }
           return false;
         }
@@ -448,13 +447,15 @@ globalThis.WaffleConnectivity = (() => {
     }
     if(a.rim||b.rim){
       const [region,other]=a.rim?[a,b]:[b,a];
-      if(region.rim.length>=BVH_MIN){
+      if(other.rim&&region.rim.length>=BVH_MIN&&other.rim.length>=BVH_MIN){
+        const ba=rimBvh(region),bb=rimBvh(other);
+        if(ba&&bb){if(bvhQueryPair(ba,bb,(i,j)=>contact(region.rim[i],other.rim[j])))return true;}
+        else if(region.rim.some(edge=>contact(edge,other)))return true;
+      }else if(region.rim.length>=BVH_MIN){
         const br=rimBvh(region);
         shapeBox(other,boxB);
-        const qx0=boxB[0],qy0=boxB[1],qx1=boxB[2],qy1=boxB[3];
-        if(br&&Number.isFinite(qx0)&&Number.isFinite(qy0)&&Number.isFinite(qx1)&&Number.isFinite(qy1)){
-          if(bvhQueryBox(br,qx0,qy0,qx1,qy1,k=>contact(region.rim[k],other)))return true;
-        }else if(region.rim.some(edge=>contact(edge,other)))return true;
+        if(br&&finiteBox(boxB)){if(bvhQueryBox(br,boxB[0],boxB[1],boxB[2],boxB[3],k=>contact(region.rim[k],other)))return true;}
+        else if(region.rim.some(edge=>contact(edge,other)))return true;
       }else if(region.rim.some(edge=>contact(edge,other)))return true;
       const point=other.rim?other.core[0]:support(other,[1,0]);
       if(polyContains(region.core,point)&&!region.cutouts.some(loop=>polyContains(loop,point)))return true;
@@ -520,10 +521,9 @@ globalThis.WaffleConnectivity = (() => {
       if(region.rim.length>=BVH_MIN){
         const br=rimBvh(region);
         shapeBox(other,meetBoxB);
-        const qx0=meetBoxB[0],qy0=meetBoxB[1],qx1=meetBoxB[2],qy1=meetBoxB[3];
-        if(br&&Number.isFinite(qx0)&&Number.isFinite(qy0)&&Number.isFinite(qx1)&&Number.isFinite(qy1)){
+        if(br&&finiteBox(meetBoxB)){
           const hits=[];
-          bvhQueryBox(br,qx0,qy0,qx1,qy1,k=>{hits.push(k);return false;});
+          bvhQueryBox(br,meetBoxB[0],meetBoxB[1],meetBoxB[2],meetBoxB[3],k=>{hits.push(k);return false;});
           hits.sort((a,b)=>a-b);
           for(const k of hits)if(contact(region.rim[k],other))return meet(region.rim[k],other);
           return other.rim?[...other.core[0]]:support(other,[1,0]);
@@ -553,11 +553,9 @@ globalThis.WaffleConnectivity = (() => {
       if(ba){
         const hits=[];
         for(let j=0;j<nb;j++){
-          const q=pieceAt(g,j,meetB,meetBoxB);
-          if(!(meetBoxB[0]===meetBoxB[0]))shapeBox(q,meetBoxB);
-          if(Number.isFinite(meetBoxB[0])&&Number.isFinite(meetBoxB[1])&&Number.isFinite(meetBoxB[2])&&Number.isFinite(meetBoxB[3])){
-            bvhQueryBox(ba,meetBoxB[0],meetBoxB[1],meetBoxB[2],meetBoxB[3],i=>{hits.push([i,j]);return false;});
-          }else for(let i=0;i<na;i++)hits.push([i,j]);
+          pieceBox(g,j,meetB,meetBoxB);
+          if(finiteBox(meetBoxB))bvhQueryBox(ba,meetBoxB[0],meetBoxB[1],meetBoxB[2],meetBoxB[3],i=>{hits.push([i,j]);return false;});
+          else for(let i=0;i<na;i++)hits.push([i,j]);
         }
         hits.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
         for(const [i,j] of hits){const p=pieceOnly(f,i,meetA),q=pieceOnly(g,j,meetB);if(contact(p,q))return meet(p,q);}
@@ -565,9 +563,8 @@ globalThis.WaffleConnectivity = (() => {
       }
       if(bb){
         for(let i=0;i<na;i++){
-          const p=pieceAt(f,i,meetA,meetBoxA);
-          if(!(meetBoxA[0]===meetBoxA[0]))shapeBox(p,meetBoxA);
-          if(Number.isFinite(meetBoxA[0])&&Number.isFinite(meetBoxA[1])&&Number.isFinite(meetBoxA[2])&&Number.isFinite(meetBoxA[3])){
+          const p=pieceBox(f,i,meetA,meetBoxA);
+          if(finiteBox(meetBoxA)){
             const hits=[];
             bvhQueryBox(bb,meetBoxA[0],meetBoxA[1],meetBoxA[2],meetBoxA[3],j=>{hits.push(j);return false;});
             hits.sort((a,b)=>a-b);

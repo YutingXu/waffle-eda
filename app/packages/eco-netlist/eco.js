@@ -838,7 +838,9 @@ globalThis.WaffleECO = (() => {
   function planSCH(cx){
     const {board,defs,issues,project}=cx,changes=[];
     const add=c=>{c.group=GROUP_OF[c.action];if(c.selected===undefined)c.selected=true;changes.push(c);return c;};
-    const finalRefs=new Map(),channels=new Map();
+    const finalRefs=new Map(),channels=new Map(),pinKeyMemo=new Map();let libByNameFp=null;
+    const pinKey=d=>{let k=pinKeyMemo.get(d);if(k===undefined)pinKeyMemo.set(d,k=[...pinTable(d).keys()].flatMap(n=>padsFor(d,n)).sort(cmp).join());return k;};
+    const reuseOf=(name,fpUp)=>{if(!libByNameFp){libByNameFp=new Map();for(const d of project.library)if(d.symbol){const k=d.name+"\0"+up(d.footprint?.name);if(!libByNameFp.has(k))libByNameFp.set(k,d);}}return libByNameFp.get(name+"\0"+fpUp)||null;};
     const logical=c=>JSON.stringify(c.gates.map(g=>g.p.id).sort());
     for(const c of cx.comps.values())if(c.channel&&!c.inlineChannel)groupInto(channels,logical(c),c);
     for(const c of [...cx.comps.values()].filter(c=>!c.skip&&c.inScope).sort((a,b)=>cmp(a.ref,b.ref))){
@@ -878,9 +880,8 @@ globalThis.WaffleECO = (() => {
           add({...t,action:"footprint",id:changeId("footprint",c.key),object:c.ref,before:wantSchFp||"(none)",after:ownAlt.name,beforeDef:c.def,
             def:c.def,beforeFootprintName:c.footprintName||null,footprintName:nextFpName});
         }else{
-          const pinKey=def=>[...pinTable(def).keys()].flatMap(n=>padsFor(def,n)).sort(cmp).join();
           const pins=pinKey(c.sd),compatible=bd.symbol&&!bd.mirrorOf&&pinKey(bd)===pins&&JSON.stringify(c.sd?.pinMap||null)===JSON.stringify(bd.pinMap||null);
-          const name=(c.sd?.name||"Component")+" ("+bfp.name+")",reuse=project.library.find(d=>d.name===name&&d.symbol&&up(d.footprint?.name)===up(bfp.name));
+          const name=(c.sd?.name||"Component")+" ("+bfp.name+")",reuse=reuseOf(name,up(bfp.name));
           add({...t,action:"footprint",id:changeId("footprint",c.key),object:c.ref,before:wantSchFp||"(none)",after:bfp.name,beforeDef:c.def,
             def:compatible?bd.id:reuse?reuse.id:A.id(),beforeFootprintName:c.footprintName||null,
             footprintName:compatible&&bd.footprint&&up(bfp.name)!==up(bd.footprint.name)?bfp.name:null,
@@ -946,13 +947,7 @@ globalThis.WaffleECO = (() => {
     const mine=changes.filter(c=>BASE_FIELDS.includes(c.action)&&c.targetId&&Array.isArray(base[c.targetId]));
     if(!mine.length)return;
     let otherByKey=null;
-    const alt=c=>{
-      if(!otherByKey){
-        let other=[];try{other=(direction==="sch"?planPCB:planSCH)({...cx,issues:new Set()},{}).changes;}catch{other=[];}
-        otherByKey=new Map();for(const o of other){const k=o.action+"\u0000"+o.targetId;if(!otherByKey.has(k))otherByKey.set(k,o);}
-      }
-      return otherByKey.get(c.action+"\u0000"+c.targetId)||null;
-    };
+    const alt=c=>{if(!otherByKey){let o=[];try{o=(direction==="sch"?planPCB:planSCH)({...cx,issues:new Set()},{}).changes;}catch{o=[];}otherByKey=new Map();for(const x of o){const k=x.action+"\0"+x.targetId;if(!otherByKey.has(k))otherByKey.set(k,x);}}return otherByKey.get(c.action+"\0"+c.targetId)||null;};
     const same=(f,a,b)=>f==="value"?String(a??"")===String(b??""):up(a)===up(b);
     for(const c of mine){
       const f=c.action,was=base[c.targetId][BASE_FIELDS.indexOf(f)];if(was==null)continue;
@@ -1020,26 +1015,33 @@ globalThis.WaffleECO = (() => {
     const sch=new Map(),parts=new Map();
     for(const d of project.documents)if(d.kind==="schematic")for(const i of d.items)if(i.kind==="part")sch.set(i.id,i);
     for(const i of board.items)if(i.kind==="part")parts.set(i.id,i);
-    // library: the definitions the run adds or regenerates, for the undo journal.
     return {project,board,sch,parts,lib:new Map(project.library.map(d=>[d.id,d])),removed:new Set(),index:null,library:[],
-      fpPads:new Map(),ownPinNets:new WeakSet(),ownParams:new WeakSet(),signalsWork:null,noStoreSignals:null,classSet:null,classDirty:false};
+      fpPads:new Map(),ownPinNets:new WeakSet(),ownParams:new WeakSet(),signalsWork:null,signalsBase:null,noStoreSignals:null,
+      classSet:null,classDirty:false,classBatch:[],ruleSet:null,ruleDirty:false,ruleBatch:[]};
   }
-  function boardPart(env,id){return (!env.removed.has(id)&&env.parts.get(id))||fail("The footprint is no longer on the board.");}
-  function schParts(env,ids){
-    const out=(ids||[]).map(id=>env.sch.get(id));
-    expect(out.length&&out.every(Boolean),"A schematic part of this component was removed.");
-    return [...new Set(out)];
+  const boardPart=(env,id)=>(!env.removed.has(id)&&env.parts.get(id))||fail("The footprint is no longer on the board.");
+  const schParts=(env,ids)=>{const out=(ids||[]).map(id=>env.sch.get(id));expect(out.length&&out.every(Boolean),"A schematic part of this component was removed.");return [...new Set(out)];};
+  const libDef=(env,id)=>env.lib.get(id)||env.project.library.find(d=>d.id===id),envDefs=env=>env.defs||={get:id=>libDef(env,id)};
+  function commitBatch(env,flag,batch,status,commit){
+    try{commit();return;}catch(err){if(!batch.length)throw err;}
+    for(const b of batch){try{env[flag]=true;const m=b.h(env,b.rc)||"";status?.set(b.id,{state:"done",message:b.msg(m)});}catch(e){if(!status)throw e;status.set(b.id,{state:"failed",message:e.message});}finally{env[flag]=false;}}
   }
-  function libDef(env,id){return env.lib.get(id)||env.project.library.find(d=>d.id===id);}
-  // The ECO's definitions as the owner reads them (Waffle.placedFootprint).
-  function envDefs(env){return env.defs||={get:id=>libDef(env,id)};}
-  function flushClasses(env){if(!env.classDirty)return;env.classSignals.applyClasses(env.project,env.board,env.classSet);env.classDirty=false;env.classSet=env.classSignals=env.signalsWork=env.noStoreSignals=null;}
-  function flush(env){flushClasses(env);if(env.removed.size){env.board.items=env.board.items.filter(i=>!env.removed.has(i.id));env.removed.clear();}}
-  function padsByNum(env,fp){
-    if(!fp)return null;let m=env.fpPads.get(fp);
-    if(!m){m=new Map();for(const p of fp.pads||[]){const k=String(p.number);if(!m.has(k))m.set(k,p);}env.fpPads.set(fp,m);}
-    return m;
+  function flushClasses(env,status){
+    if(!env.classDirty)return;
+    const S=env.classSignals,set=env.classSet,batch=env.classBatch;
+    env.classDirty=false;env.classSet=env.classSignals=env.signalsWork=env.signalsBase=env.noStoreSignals=null;env.classBatch=[];
+    commitBatch(env,"classDirect",batch,status,()=>S.applyClasses(env.project,env.board,set));
   }
+  function flushRules(env,status){
+    if(!env.ruleDirty)return;
+    const PR=env.rulePR,set=env.ruleSet,meta=env.ruleMeta,added=env.ruleAddedTypes,batch=env.ruleBatch;
+    env.ruleDirty=false;env.rulePR=env.ruleSet=env.ruleIdx=env.ruleNames=env.ruleMeta=env.ruleAddedTypes=null;env.ruleBatch=[];
+    set.list=set.list.filter(Boolean);
+    for(const type of added)set.list.filter(r=>r.type===type).sort((a,b)=>a.priority-b.priority).forEach((r,i)=>r.priority=i+1);
+    commitBatch(env,"ruleDirect",batch,status,()=>PR.store(env.project,env.board,set,meta,{alone:true}));
+  }
+  function flush(env,status){flushClasses(env,status);flushRules(env,status);if(env.removed.size){env.board.items=env.board.items.filter(i=>!env.removed.has(i.id));env.removed.clear();}}
+  function padsByNum(env,fp){if(!fp)return null;let m=env.fpPads.get(fp);if(!m){m=new Map();for(const p of fp.pads||[]){const k=String(p.number);if(!m.has(k))m.set(k,p);}env.fpPads.set(fp,m);}return m;}
   function setPinNet(env,part,pin,net){if(!env.ownPinNets.has(part)){part.pinNets={...part.pinNets};env.ownPinNets.add(part);}part.pinNets[pin]=net;}
   const padNetOf=(env,part,pin)=>own(part.pinNets,pin)?part.pinNets[pin]:(padsByNum(env,A.placedFootprint(envDefs(env),part))?.get(pin)?.net||"");
   // net -> [{item}] for copper and [{item,pin}] for pads, built once; entries are re-checked on use.
@@ -1064,20 +1066,18 @@ globalThis.WaffleECO = (() => {
   // are the signal model's, so they follow too.
   function renameInRules(env,from,to){
     const S=globalThis.WaffleSignals,store=env.project?.signals;
-    if(S&&store&&typeof store==="object"){const next=env.signalsWork||(env.signalsWork=JSON.parse(JSON.stringify(store)));if(S.renameNet(next,from,to))env.project.signals=next;return;}
-    // No store yet: classes and pairs from imported class records that name the net are adopted renamed.
+    if(S&&store&&typeof store==="object"){
+      const next=(store===env.signalsWork||store===env.signalsBase)&&env.signalsWork||(env.signalsBase=store,env.signalsWork=JSON.parse(JSON.stringify(store)));
+      if(S.renameNet(next,from,to)){env.project.signals=next;env.classSet=env.classSignals=null;}
+      return;
+    }
     if(!S||!env.board)return;
     let ns=env.noStoreSignals;
-    if(!ns){
-      const M=S.model(env.project,env.board),nc=M.netClasses(),dp=M.diffPairs(),members=new Set();
-      for(const list of Object.values(nc))for(const n of list)members.add(n);
-      for(const p of dp){members.add(p.positive);members.add(p.negative);}
-      ns=env.noStoreSignals={nc,dp,members};
-    }
+    if(!ns){const M=S.model(env.project,env.board),nc=M.netClasses(),dp=M.diffPairs(),members=new Set();for(const l of Object.values(nc))for(const n of l)members.add(n);for(const p of dp){members.add(p.positive);members.add(p.negative);}ns=env.noStoreSignals={nc,dp,members};}
     if(!ns.members.has(from))return;
     const swap=n=>n===from?to:n;
     S.applyClasses(env.project,env.board,{netClasses:Object.fromEntries(Object.entries(ns.nc).map(([k,m])=>[k,[...new Set(m.map(swap))]])),diffPairs:ns.dp.map(p=>({...p,positive:swap(p.positive),negative:swap(p.negative)}))});
-    env.noStoreSignals=env.signalsWork=null;
+    env.noStoreSignals=env.signalsWork=env.signalsBase=env.classSet=env.classSignals=null;
   }
   function uniqueRuleName(baseName,existingRules,excludeId,extraTaken,counts,excludeName){
     const exKey=counts&&excludeId!=null&&excludeName!=null?up(excludeName):null;
@@ -1087,9 +1087,9 @@ globalThis.WaffleECO = (() => {
     while(busy(up(name)))name=baseName+" "+(n++);
     extraTaken?.add(up(name));return name;
   }
-  // A board's net classes and pairs as the signal model gives them; save() flushes them to the model (signals.js).
   function classTarget(env){
     const S=globalThis.WaffleSignals||fail("Signals are not available in this build.");
+    if(env.classDirect){const M=S.model(env.project,env.board),set={netClasses:M.netClasses(),diffPairs:M.diffPairs(),diffPairClasses:M.diffPairClasses()};return {set,save(){S.applyClasses(env.project,env.board,set);}};}
     if(!env.classSet){const M=S.model(env.project,env.board);env.classSignals=S;env.classSet={netClasses:M.netClasses(),diffPairs:M.diffPairs(),diffPairClasses:M.diffPairClasses()};}
     return {set:env.classSet,save(){env.classDirty=true;}};
   }
@@ -1189,22 +1189,21 @@ globalThis.WaffleECO = (() => {
       t.save();
     },
     pcbRule(env,c){
-      const PR=globalThis.WaffleProjectRules||fail("Project rules are not available in this build."),R=globalThis.WaffleRules||fail("Design rules are not available in this build.");
-      // The update is this board's: one it shares a rule with takes the change from its own update.
-      const set=A.clone(PR.forBoard(env.project,env.board)),idx=set.list.findIndex(r=>r.id===c.ruleId);
-      if(c.op==="remove"){if(idx<0)return "Rule removed";set.list.splice(idx,1);}
+      const PR=globalThis.WaffleProjectRules||fail("Project rules are not available in this build.");
+      if(!globalThis.WaffleRules)fail("Design rules are not available in this build.");
+      if(!env.ruleSet){
+        const set=env.ruleSet=A.clone(PR.forBoard(env.project,env.board));env.rulePR=PR;env.ruleIdx=new Map();env.ruleNames=new Map();env.ruleMeta=new Map();env.ruleAddedTypes=new Set();env.ruleAddSeq=0;
+        for(let i=0;i<set.list.length;i++){const r=set.list[i],k=up(r.name);env.ruleIdx.set(r.id,i);env.ruleNames.set(k,(env.ruleNames.get(k)||0)+1);}
+      }
+      const set=env.ruleSet,idx=env.ruleIdx.get(c.ruleId),bump=(n,d)=>{const k=up(n),v=(env.ruleNames.get(k)||0)+d;if(v>0)env.ruleNames.set(k,v);else env.ruleNames.delete(k);};
+      if(c.op==="remove"){if(idx===undefined)return "Rule removed";bump(set.list[idx].name,-1);set.list[idx]=null;env.ruleIdx.delete(c.ruleId);env.ruleMeta.delete(c.ruleId);}
       else{
         const rule=PR.strip(c.rule);
-        rule.name=uniqueRuleName(rule.name,set.list,c.ruleId);
-        if(c.op==="update"){
-          expect(idx>=0,"The directive rule is no longer in the project rules.");
-          set.list[idx]={...rule,priority:set.list[idx].priority};
-        }else{
-          if(!rule.id||set.list.some(r=>r.id===rule.id))rule.id=A.id();
-          R.placeRule(set.list,rule); // a new directive rule takes the highest priority of its type
-        }
+        if(c.op==="update"){expect(idx!==undefined,"The directive rule is no longer in the project rules.");const prev=set.list[idx];rule.name=uniqueRuleName(rule.name,set.list,c.ruleId,null,env.ruleNames,prev.name);bump(prev.name,-1);bump(rule.name,1);set.list[idx]={...rule,priority:prev.priority};}
+        else{rule.name=uniqueRuleName(rule.name,set.list,c.ruleId,null,env.ruleNames);if(!rule.id||env.ruleIdx.has(rule.id))rule.id=A.id();rule.priority=-(++env.ruleAddSeq);env.ruleIdx.set(rule.id,set.list.length);set.list.push(rule);bump(rule.name,1);env.ruleAddedTypes.add(rule.type);}
+        env.ruleMeta.set(rule.id,{origin:c.rule.origin,where:c.rule.where});
       }
-      PR.store(env.project,env.board,set,c.rule&&new Map([[c.rule.id,{origin:c.rule.origin,where:c.rule.where}]]),{alone:true});
+      env.ruleDirty=true;if(env.ruleDirect)flushRules(env);
       return {remove:"Rule removed",update:"Rule updated"}[c.op]||"Rule added";
     },
     room(env,c){
@@ -1305,10 +1304,12 @@ globalThis.WaffleECO = (() => {
       if(c.conflict&&c.use!=="forward"&&c.use!=="reverse"){status.set(c.id,{state:"skipped",held:true,message:"Conflict: choose the schematic or the board value"});continue;}
       const rc=c.use==="reverse"&&c.alt?c.alt:c,h=(rc===c?H:OTHER)[rc.action];
       if(!h){status.set(c.id,{state:"failed",message:"This change does not apply in this direction."});continue;}
-      if(env.classDirty&&rc.action!=="netClass"&&rc.action!=="diffPair")flushClasses(env);
-      try{const m=h(env,rc)||"";status.set(c.id,{state:"done",message:rc===c?m:(ecoPlan.direction==="sch"?"Board updated":"Schematic updated")+(m?" · "+m:"")});}catch(e){status.set(c.id,{state:"failed",message:e.message});}
+      if(env.classDirty&&rc.action!=="netClass"&&rc.action!=="diffPair")flushClasses(env,status);
+      if(env.ruleDirty&&rc.action!=="pcbRule")flushRules(env,status);
+      const msg=m=>rc===c?m:(ecoPlan.direction==="sch"?"Board updated":"Schematic updated")+(m?" · "+m:"");
+      try{const m=h(env,rc)||"";status.set(c.id,{state:"done",message:msg(m)});if(rc.action==="netClass"||rc.action==="diffPair")env.classBatch.push({id:c.id,rc,h,msg});else if(rc.action==="pcbRule")env.ruleBatch.push({id:c.id,rc,h,msg});}catch(e){status.set(c.id,{state:"failed",message:e.message});}
     }
-    flush(env);
+    flush(env,status);
     const rows=ecoPlan.changes.map(c=>({id:c.id,group:c.group,action:c.action,object:c.object,document:c.document,...status.get(c.id)}));
     let applied=0,failed=0,skipped=0,held=0;
     for(const r of rows){if(r.state==="done")applied++;else if(r.state==="failed")failed++;else{skipped++;if(r.held)held++;}}
@@ -1372,13 +1373,9 @@ globalThis.WaffleECO = (() => {
     }
     if(kept.length||board.sync)putSync(board,{clusters:kept});
   }
-  // Routed copper (tracks, arcs, vias) touching each removed footprint's pads, indexed once via WaffleSpatial.
   function padCopperCounts(board,defs,parts){
     const totals=new Int32Array(parts.length),entries=[];
-    for(let idx=0;idx<parts.length;idx++){
-      const part=parts[idx],fp=A.placedFootprint(defs,part,board);if(!fp)continue;
-      for(const p of fp.pads||[]){const at=A.world([p.x,p.y],part),r=Math.max(p.w,p.h)/2+0.05;entries.push({box:[at[0]-r,at[1]-r,at[0]+r,at[1]+r],idx});}
-    }
+    for(let idx=0;idx<parts.length;idx++){const part=parts[idx],fp=A.placedFootprint(defs,part,board);if(fp)for(const p of fp.pads||[]){const at=A.world([p.x,p.y],part),r=Math.max(p.w,p.h)/2+0.05;entries.push({box:[at[0]-r,at[1]-r,at[0]+r,at[1]+r],idx});}}
     if(!entries.length)return totals;
     const index=WaffleSpatial.create(entries,e=>e.box,2),stamp=new Int32Array(parts.length),q=[0,0,0,0];
     let mark=0;const hit=e=>{if(stamp[e.idx]!==mark){stamp[e.idx]=mark;totals[e.idx]++;}return false;};

@@ -7,14 +7,15 @@
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const f of [
-  "model", "parts", "sch-objects", "hierarchy", "board-shape", "signals", "altium-rules",
-  "rules", "project-rules", "pcb-appearance", "pcb-edit", "undo-store",
+  "model", "parts", "design-query-record", "sch-objects", "hierarchy", "board-shape", "signals", "altium-rules",
+  "rules", "project-rules", "pcb-appearance", "pcb-edit", "undo-store", "channels",
   "connectivity", "connectivity-live", "eco", "annotate", "pcb-annotate",
-  "library-panel", "footprint-wizard", "starter-library", "netlist"
+  "library-panel", "footprint-wizard", "starter-library", "netlist", "bom", "bom-optimiser"
 ]) require(appFile(f + ".js"));
 
 const A = Waffle, C = WaffleConnectivity, L = WaffleConnectivityLive;
 const E = WaffleECO, N = WaffleNetlist, AN = WaffleAnnotate, PA = WafflePCBAnnotate;
+const B = WaffleBOM, O = WaffleBOMOptimiser;
 const now = () => (globalThis.performance?.now ? performance.now() : Date.now());
 const up = s => String(s ?? "").trim().toUpperCase();
 
@@ -380,6 +381,250 @@ const up = s => String(s ?? "").trim().toUpperCase();
   assert.ok(r1.stats.features > 900 && r4.stats.features > 3700);
   assert.ok(msB4 < 1500, "spatial pyramid 600 long tracks + 3200 vias stayed fast (" + msB4.toFixed(1) + " ms)");
   console.log("ok - connectivity BVH parity & spatial pyramid (" + msB1.toFixed(1) + " ms -> " + msB4.toFixed(1) + " ms for 4x)");
+}
+
+// =========================================================================
+// 5. Round 2 regressions & remaining algorithmic upgrades:
+//    - eco.js: flushClasses / flushRules error isolation (atriumCompat),
+//      batched PCB.pcbRule priority/origin parity & scaling, planSCH reuse index
+//    - connectivity.js: rimBvh NaN safety, buildBvh overflow, unboxed pieces,
+//      dual-BVH rim-vs-rim oracle parity & scaling
+//    - annotate.js: channel syncOne peer tie-breaking order vs all.find
+//    - bom-optimiser.js & bom.js: assignments whitespace/dedup bug, eSeries O(1)
+//      Map parity, analyse/packageAdvisories/optimisedLines/jlcCatalogue/rowHints
+// =========================================================================
+{
+  // 5a. eco.js: batched netClass/diffPair & pcbRule error isolation + priority/origin parity + scaling.
+  const makeDirectiveProject = nRules => {
+    const p = A.project("EcoDir", WaffleParts.catalogue), [sch, pcb] = p.documents;
+    for (let i = 0; i < nRules; i++) {
+      const y = i * 5.08;
+      sch.items.push(
+        {id: "w" + i, kind: "wire", points: [[0, y], [10.16, y]]},
+        {id: "nl" + i, kind: "netlabel", x: 0, y, text: "SIG_" + i},
+        {id: "dir" + i, kind: "directive", x: 5.08, y, directiveKind: "rule", netClass: "CLS_" + (i % 8),
+          rules: [{type: "width", name: "W_DIR", min: 0.15, preferred: 0.2 + (i % 5) * 0.05, max: 0.5}]}
+      );
+    }
+    return {p, sch, pcb};
+  };
+  // Error isolation: atriumCompat.top.signals must fail netClass rows cleanly (never throw uncaught!).
+  {
+    const {p, pcb} = makeDirectiveProject(4);
+    p.atriumCompat = {top: {signals: true}};
+    const plan = E.plan(p, {board: pcb.id});
+    assert.ok(plan.changes.some(c => c.action === "netClass"), "plan contains netClass changes");
+    const val = E.validate(p, plan);
+    assert.equal(val.valid, false, "validate reports invalid instead of crashing on read-only signals");
+    const ncRows = val.rows.filter(r => r.action === "netClass");
+    assert.ok(ncRows.length > 0 && ncRows.every(r => r.state === "failed" && /newer Waffle/i.test(r.message)), "each netClass row fails with exact error message");
+    assert.ok(val.rows.some(r => r.action === "pcbRule" && r.state === "done"), "pcbRule rows still execute cleanly");
+  }
+  // Error isolation: atriumCompat.top.rules must fail pcbRule rows cleanly (never throw uncaught!).
+  {
+    const {p, pcb} = makeDirectiveProject(4);
+    p.atriumCompat = {top: {rules: true}};
+    const plan = E.plan(p, {board: pcb.id});
+    const val = E.validate(p, plan);
+    assert.equal(val.valid, false, "validate reports invalid instead of crashing on read-only rules");
+    const prRows = val.rows.filter(r => r.action === "pcbRule");
+    assert.ok(prRows.length === 4 && prRows.every(r => r.state === "failed" && /newer Waffle/i.test(r.message)), "each pcbRule row fails cleanly");
+  }
+  // Batched pcbRule priority/origin/unique-name parity + update + remove + scaling (30 vs 120 rules).
+  {
+    const {p, sch, pcb} = makeDirectiveProject(30);
+    const planAdd = E.plan(p, {board: pcb.id});
+    const t30 = now(); const resAdd = E.execute(p, planAdd); const ms30 = now() - t30;
+    assert.equal(resAdd.failed, 0);
+    const widthRules = WaffleProjectRules.book(p).list.filter(r => r.type === "width" && r.origin?.kind === "directive");
+    assert.equal(widthRules.length, 30, "all 30 directive rules added with origin metadata");
+    const prios = widthRules.map(r => r.priority).sort((a, b) => a - b);
+    assert.deepEqual(prios, Array.from({length: 30}, (_, i) => i + 1), "added directive rules take top priorities 1..30");
+    assert.equal(new Set(widthRules.map(r => r.name)).size, 30, "unique names assigned to colliding directive rules");
+    // Update half, remove half -> verify clean update & removal.
+    for (let i = 0; i < 15; i++) sch.items.find(x => x.id === "dir" + i).rules[0].preferred = 0.33;
+    for (let i = 15; i < 30; i++) sch.items = sch.items.filter(x => x.id !== "dir" + i);
+    const planMod = E.plan(p, {board: pcb.id});
+    assert.equal(planMod.changes.filter(c => c.action === "pcbRule" && c.op === "update").length, 15);
+    assert.equal(planMod.changes.filter(c => c.action === "pcbRule" && c.op === "remove").length, 15);
+    const resMod = E.execute(p, planMod);
+    assert.equal(resMod.failed, 0);
+    assert.equal(WaffleProjectRules.book(p).list.filter(r => r.origin?.kind === "directive").length, 15);
+
+    const {p: p120, pcb: pcb120} = makeDirectiveProject(120);
+    const plan120 = E.plan(p120, {board: pcb120.id});
+    const t120 = now(); const res120 = E.execute(p120, plan120); const ms120 = now() - t120;
+    assert.equal(res120.failed, 0);
+    assert.equal(WaffleProjectRules.book(p120).list.filter(r => r.origin?.kind === "directive").length, 120);
+    assert.ok(ms120 < 1500, "batched pcbRule 120 rules ran fast (" + ms120.toFixed(1) + " ms)");
+    console.log("ok - eco batched pcbRule & flush error isolation (" + ms30.toFixed(1) + " ms -> " + ms120.toFixed(1) + " ms for 4x)");
+  }
+
+  // 5b. connectivity.js: rimBvh NaN safety, unboxed pieces, and dual-BVH rim-vs-rim parity + scaling.
+  {
+    const makePoly = (n, cx, cy, r) => Array.from({length: n}, (_, i) => {
+      const a = 2 * Math.PI * i / n;
+      return [cx + r * Math.cos(a), cy + r * Math.sin(a)];
+    });
+    const makeRimShape = (outer, holes, radius = 0) => ({
+      core: outer, radius, cutouts: holes,
+      rim: [outer, ...holes].flatMap((loop, idx) => loop.map((p, j) => ({core: [p, loop[(j + 1) % loop.length]], radius: idx === 0 ? radius : 0})))
+    });
+    // Naive O(M * N) rim-vs-rim oracle (mirrors original connectivity.js logic without BVH).
+    const polyIn = (poly, pt) => WaffleBoardShape.polyContains(poly, pt);
+    function naiveRimContact(a, b) {
+      for (const ea of a.rim) {
+        for (const eb of b.rim) if (C.kit.contact(ea, eb)) return true;
+        const pt = ea.core[0];
+        if (polyIn(b.core, pt) && !b.cutouts.some(h => polyIn(h, pt))) return true;
+      }
+      const p1 = b.core[0];
+      if (polyIn(a.core, p1) && !a.cutouts.some(h => polyIn(h, p1))) return true;
+      const p2 = a.core[0];
+      if (polyIn(b.core, p2) && !b.cutouts.some(h => polyIn(h, p2))) return true;
+      return false;
+    }
+    // Test cases: disjoint overlapping bbox, touching edges, nested in solid copper, nested inside cutout hole, radius bridge!
+    const ringOuter = makePoly(32, 0, 0, 20), ringHole = makePoly(32, 0, 0, 10);
+    const ringA = makeRimShape(ringOuter, [ringHole], 0);
+    const insideHole = makeRimShape(makePoly(24, 0, 0, 5), [makePoly(16, 0, 0, 2)], 0);
+    const insideSolid = makeRimShape(makePoly(24, 15, 0, 2), [makePoly(16, 15, 0, 0.5)], 0);
+    const crossing = makeRimShape(makePoly(24, 20, 0, 5), [makePoly(16, 20, 0, 1)], 0);
+    const nearDisjoint = makeRimShape(makePoly(24, 26, 0, 5), [makePoly(16, 26, 0, 1)], 0);
+    const radiusBridge = makeRimShape(makePoly(24, 26, 0, 5), [makePoly(16, 26, 0, 1)], 1.2);
+    for (const [label, other] of [["inside hole", insideHole], ["inside solid", insideSolid], ["crossing", crossing], ["near disjoint", nearDisjoint], ["radius bridge", radiusBridge]]) {
+      assert.equal(C.kit.contact(ringA, other), naiveRimContact(ringA, other), "dual-BVH rim-vs-rim parity: " + label);
+    }
+    // NaN safety in rimBvh: a rim edge with a[0]=NaN, b[0]=5 must fall back safely (not treat box as [5,5]).
+    const nanRim = makeRimShape(makePoly(20, 0, 0, 5), [], 0);
+    nanRim.rim[0] = {core: [[NaN, 0], [5, 0]], radius: 0};
+    const probeTrack = {core: [[0, 0], [1, 0]], radius: 0.2};
+    assert.equal(C.kit.contact(nanRim, probeTrack), true, "rimBvh NaN edge falls back safely");
+    // Unboxed .pieces (no precomputed .box) with >= 16 pieces.
+    const unboxed = {pieces: Array.from({length: 20}, (_, i) => ({core: [[i * 2, 0], [i * 2 + 1, 0], [i * 2 + 0.5, 1]], radius: 0.1}))};
+    assert.equal(C.kit.contact(unboxed, {core: [[10.5, 0.5]], radius: 0.1}), true, "pieceBvh handles unboxed .pieces (hit)");
+    assert.equal(C.kit.contact(unboxed, {core: [[10.5, 3.0]], radius: 0.1}), false, "pieceBvh handles unboxed .pieces (miss)");
+    // Scaling check: two interlocking high-vertex cutout regions (40 vs 160 vertices per ring, disjoint in cutout).
+    const r40a = makeRimShape(makePoly(40, 0, 0, 30), [makePoly(40, 0, 0, 20)], 0);
+    const r40b = makeRimShape(makePoly(40, 0, 0, 15), [makePoly(40, 0, 0, 5)], 0);
+    const r160a = makeRimShape(makePoly(160, 0, 0, 30), [makePoly(160, 0, 0, 20)], 0);
+    const r160b = makeRimShape(makePoly(160, 0, 0, 15), [makePoly(160, 0, 0, 5)], 0);
+    C.kit.contact(r40a, r40b); C.kit.contact(r160a, r160b); // warm BVH
+    const tR40 = now(); for (let k = 0; k < 200; k++) assert.equal(C.kit.contact(r40a, r40b), false); const msR40 = now() - tR40;
+    const tR160 = now(); for (let k = 0; k < 200; k++) assert.equal(C.kit.contact(r160a, r160b), false); const msR160 = now() - tR160;
+    assert.ok(msR160 < 500, "dual-BVH rim-vs-rim 200x 320-edge pairs ran fast (" + msR160.toFixed(1) + " ms)");
+    console.log("ok - connectivity dual-BVH rim-vs-rim & NaN/unboxed parity (" + msR40.toFixed(1) + " ms -> " + msR160.toFixed(1) + " ms for 4x)");
+  }
+
+  // 5c. annotate.js: channel syncOne peer tie-breaking order vs all.find.
+  {
+    const p = A.project("AnnPeerOrder", WaffleParts.catalogue), [sch] = p.documents;
+    p.library.push({
+      id: "quad-op", name: "QuadOp", prefix: "U", value: "LM324", unitCount: 4,
+      symbol: {pins: [{number: "1", x: 0, y: 0, part: 1}, {number: "2", x: 0, y: 0, part: 2}, {number: "3", x: 0, y: 0, part: 3}, {number: "4", x: 0, y: 0, part: 4}], shapes: []},
+      footprint: {name: "SOIC14", shapes: [], pads: [{number: "1", x: 0, y: 0, w: 1, h: 1}, {number: "2", x: 2, y: 0, w: 1, h: 1}, {number: "3", x: 4, y: 0, w: 1, h: 1}, {number: "4", x: 6, y: 0, w: 1, h: 1}]}
+    });
+    // Master channel CH1 and linked follower channel CH2:
+    // In CH2, active part f1 (earlier in sheet order, HAS link "LK_EARLY") joins fixed part f2 (later in sheet order, NO link) at "U10_CH2".
+    // Then follower f3 joins the same package "U10_CH2" -> must pick f1's link "LK_EARLY" (matching all.find order!).
+    sch.items.push(
+      {id: "m1", kind: "part", def: "quad-op", ref: "U10", unit: 1, x: 0, y: 0, angle: 0, channel: "ch1", channelGroup: "cg1"},
+      {id: "m2", kind: "part", def: "quad-op", ref: "U10", unit: 2, x: 0, y: 10, angle: 0, channel: "ch1", channelGroup: "cg1"},
+      {id: "f1", kind: "part", def: "quad-op", ref: "U?", unit: 1, link: "LK_EARLY", x: 20, y: 0, angle: 0, channel: "ch2", channelGroup: "cg1"},
+      {id: "f2", kind: "part", def: "quad-op", ref: "U10_CH2", unit: 3, designatorLocked: true, x: 20, y: 30, angle: 0, channel: "ch2", channelGroup: "cg1"},
+      {id: "f3", kind: "part", def: "quad-op", ref: "U?", unit: 2, x: 20, y: 10, angle: 0, channel: "ch2", channelGroup: "cg1"}
+    );
+    sch.channelGroups = [{
+      id: "cg1", name: "CH", prefix: "CH", designatorMode: "suffix",
+      channels: [
+        {id: "ch1", label: "CH1", ordinal: 1, role: "master", members: {g1: "m1", g2: "m2"}},
+        {id: "ch2", label: "CH2", ordinal: 2, role: "linked", members: {g1: "f1", g2: "f3"}}
+      ]
+    }];
+    const res = AN.plan(p, {action: "update", order: "down-across", matching: "sheet"});
+    const rowF3 = res.rows.find(r => r.id === "f3");
+    assert.equal(rowF3.proposed, "U10_CH2");
+    assert.equal(rowF3.link, "LK_EARLY", "syncOne picks earliest peer in sheet order (matching all.find), not Set insertion order");
+    console.log("ok - annotate channel syncOne peer tie-breaking parity");
+  }
+
+  // 5d. bom-optimiser.js & bom.js: assignments whitespace/dedup bug, eSeries O(1) parity, analyse/packageAdvisories/optimisedLines/jlcCatalogue/rowHints.
+  {
+    // eSeries O(1) Map parity across all E6..E96 values & non-E values across decades.
+    const naiveESeries = v => {
+      if (!(v > 0)) return null;
+      const e = Math.floor(Math.log10(v) + 1e-9);
+      let m = Number((v / 10 ** e).toPrecision(3));
+      if (m >= 10) m = Number((m / 10).toPrecision(3));
+      for (const name of ["E6", "E12", "E24", "E48", "E96"]) if (O.SERIES[name].some(x => Math.abs(x - m) < 1e-9)) return name;
+      return null;
+    };
+    for (const exp of [-12, -9, -6, -3, 0, 3, 6, 9]) {
+      for (const m of [1.0, 1.02, 1.1, 1.2, 1.5, 2.2, 3.01, 4.7, 4.8, 4.99, 5.1, 6.8, 9.09, 9.76, 9.99]) {
+        const val = m * 10 ** exp;
+        assert.equal(O.eSeries(val), naiveESeries(val), "eSeries O(1) parity at " + val);
+      }
+    }
+    // assignments() whitespace-padded ref & duplicate ref dedup regression test.
+    {
+      const p = WaffleParts.example(), [sch, brd] = p.documents;
+      sch.items.find(i => i.ref === "R1").ref = " R1 ";
+      brd.items.find(i => i.ref === "R1").ref = " R1 ";
+      const an = O.analyse(p);
+      const line = an.lines.find(l => l.refs.includes("R1"));
+      const costing = {rows: [{key: line.key, refs: ["R1", "R1"], chosen: {supplier: "LCSC", sku: "C25804", basic: true, mpn: "RC0603"}, flags: [], queried: true}]};
+      const plan = O.assignments(p, an, costing);
+      assert.ok(plan.changes.length >= 2, "assignments finds whitespace-padded ' R1 ' on schematic and board");
+      const uniqueTargets = new Set(plan.changes.map(c => c.doc + "\0" + c.id + "\0" + c.key));
+      assert.equal(uniqueTargets.size, plan.changes.length, "assignments deduplicates repeated refs in row.refs");
+      const done = O.assign(p, plan);
+      assert.equal(done.changed, plan.changes.length, "O.assign applies cleanly without duplicate-change collision");
+    }
+    // analyse() + packageAdvisories() + legacy optimisedLines() + jlcCatalogue() + rowHints() scaling & parity.
+    {
+      const p = WaffleParts.example(), [sch, brd] = p.documents;
+      const r0603 = p.library.find(d => d.id === "std-r");
+      const r0402 = {...A.clone(r0603), id: "std-r-0402"}; r0402.footprint.name = "R_0402"; p.library.push(r0402);
+      const baseSch = sch.items.find(i => i.ref === "R1"), baseBrd = brd.items.find(i => i.ref === "R1");
+      // Create 200 distinct 10k resistor lines (100 in 0603, 100 in 0402 with different MPNs) to exercise analyse + packageAdvisories + rowHints!
+      for (let i = 0; i < 200; i++) {
+        const ref = "RX" + (i + 1), def = i < 100 ? "std-r" : "std-r-0402", val = i % 3 === 0 ? "10k 1%" : i % 3 === 1 ? "10k 5%" : "10K";
+        const params = i < 10 ? {"Manufacturer Part Number": "MPN-" + i} : undefined;
+        sch.items.push({...A.clone(baseSch), id: "sx-" + i, ref, def, link: "lx-" + i, value: val, ...(params ? {parameters: params} : {})});
+        brd.items.push({...A.clone(baseBrd), id: "bx-" + i, ref, def, link: "lx-" + i, value: val});
+      }
+      const tAn = now();
+      const an = O.analyse(p);
+      const msAn = now() - tAn;
+      assert.ok(an.proposals.some(pr => pr.type === "merge" && pr.kind === "R"), "merges 10k resistor lines");
+      assert.ok(an.proposals.some(pr => pr.subtype === "package" && pr.kind === "R"), "emits package advisory for 0603 vs 0402");
+      // Legacy optimisedLines() without p.keys must match keyed optimisedLines()!
+      const selIds = an.proposals.filter(pr => pr.applicable).map(pr => pr.id);
+      const keyedOpt = O.optimisedLines(an, selIds);
+      const legacyAn = {...an, proposals: an.proposals.map(({keys, ...rest}) => rest)};
+      const legacyOpt = O.optimisedLines(legacyAn, selIds);
+      assert.deepEqual(legacyOpt, keyedOpt, "legacy optimisedLines matches keyed optimisedLines exactly");
+      // rowHints Set parity.
+      const col = B.collect(p), rows = B.build(col, {groupBy: ["footprint"]}), h = O.hints(an);
+      const rh = B.rowHints(rows, h);
+      assert.ok(rh.size > 0, "rowHints maps hints onto grouped rows");
+      for (const list of rh.values()) assert.equal(new Set(list).size, list.length, "rowHints entries are deduplicated");
+      // jlcCatalogue with want filter skips non-matching packages while preserving exact matches!
+      const csvLines = ["LCSC Part,MFR.Part,Package,Library Type,Manufacturer,Description,Stock,Price"];
+      csvLines.push("C10001,RC0603FR-0710KL,0603,Basic,Yageo,10kΩ ±1% 0603 Chip Resistor,50000,1:0.001");
+      csvLines.push("C10002,SPECIAL-IC,QFN-64,Extended,TI,MCU ARM Cortex,1000,1:2.5");
+      for (let i = 0; i < 4000; i++) csvLines.push("C" + (20000 + i) + ",IC-" + i + ",LQFP-48,Extended,ACME,32-bit controller 10k 100nF 50V,100,1:1.0");
+      const want = {lcsc: new Set(["C10002"]), mpn: new Set(), values: new Set(["R10000|0603"])};
+      const tCat = now();
+      const cat = O.jlcCatalogue(csvLines.join("\n"), {want});
+      const msCat = now() - tCat;
+      assert.equal(cat.rows, 4002);
+      assert.equal(cat.kept, 2, "jlcCatalogue kept exact LCSC match + value/package match");
+      assert.ok(cat.byLcsc.has("C10001") && cat.byLcsc.has("C10002"));
+      assert.ok(msAn < 500 && msCat < 500, "BOM analyse (" + msAn.toFixed(1) + " ms) & jlcCatalogue (" + msCat.toFixed(1) + " ms) stayed fast");
+      console.log("ok - bom-optimiser & bom parity/scaling (analyse " + msAn.toFixed(1) + " ms, jlcCatalogue 4k rows " + msCat.toFixed(1) + " ms)");
+    }
+  }
 }
 
 console.log("PASS connectivity-eco-annotate-scaling");

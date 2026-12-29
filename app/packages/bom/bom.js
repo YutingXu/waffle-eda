@@ -660,12 +660,12 @@ globalThis.WaffleBOM = (() => {
     const out = new Map();
     if (!hints?.byPart?.size) return out;
     for (const row of rows) {
-      let found = null;
+      let seen = null;
       for (const p of row.parts) {
         const hs = hints.byPart.get(p.id);
-        if (hs) for (const h of hs) { if (!found) found = [h]; else if (!found.includes(h)) found.push(h); }
+        if (hs) { if (!seen) seen = new Set(hs); else for (const h of hs) seen.add(h); }
       }
-      if (found) out.set(row, found);
+      if (seen) out.set(row, [...seen]);
     }
     return out;
   }
