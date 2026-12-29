@@ -132,6 +132,7 @@ globalThis.WaffleDFA = (() => {
   }
   // Largest gap the rule can ask for (search reach).
   const maxGap = rule => Math.max(rule?.defaultGap ?? DEFAULT_GAP, ...(rule?.matrix || []).map(e => e.gap));
+  const spatialPitch = reach => Number.isFinite(reach) && reach > 0 ? Math.max(4, reach) : 4;
   function setGap(rule, a, b, gap) {
     const m = (rule.matrix ||= []), i = m.findIndex(e => e.a === a && e.b === b || e.a === b && e.b === a);
     if (gap == null) { if (i >= 0) m.splice(i, 1); return rule; }
@@ -238,6 +239,7 @@ globalThis.WaffleDFA = (() => {
   function pairCheck(rule, a, b, least = v => v, gapOf = null) {
     if (!conflicts(rule, a, b)) return null;
     const gap = gapOf ? gapOf(a.type, b.type) : gapFor(rule, a.type, b.type);
+    if (!Number.isFinite(gap) || gap < 0) return null;
     if (a.box[0] - b.box[2] >= gap || b.box[0] - a.box[2] >= gap || a.box[1] - b.box[3] >= gap || b.box[1] - a.box[3] >= gap) return null;
     const g = polyGap(a.poly, b.poly);
     if (g.d + EPS >= least(gap, EPS)) return null;
@@ -249,29 +251,26 @@ globalThis.WaffleDFA = (() => {
     const geoCache = new WeakMap();
     const parts = options.parts || (doc?.items || []).filter(i => i.kind === "part").map(i => record(i, defs, rule, geoCache)).filter(Boolean);
     const reach = maxGap(rule), only = options.ids ? new Set(options.ids) : null, limit = options.limit ?? 5000, out = [];
-    const gapOf = gapTable(rule);
-    if (parts.length <= 32) {
-      for (let i = 0; i < parts.length && out.length < limit; i++) {
-        const a = parts[i];
-        for (let j = i + 1; j < parts.length; j++) {
-          const b = parts[j];
-          if (only && !only.has(a.id) && !only.has(b.id)) continue;
-          const v = pairCheck(rule, a, b, undefined, gapOf);
-          if (v) { out.push(v); if (out.length >= limit) break; }
-        }
-      }
-    } else {
-      const rank = new Map(parts.map((p, i) => [p, i]));
-      const index = WaffleSpatial.create(parts, p => p.box, Math.max(4, reach));
-      const sources = only ? parts.filter(p => only.has(p.id)) : parts;
-      for (let i = 0; i < sources.length && out.length < limit; i++) {
-        const a = sources[i], ra = rank.get(a);
-        for (const b of index.query([a.box[0] - reach, a.box[1] - reach, a.box[2] + reach, a.box[3] + reach])) {
-          if (b === a) continue;
-          if (!only || only.has(b.id)) { if (rank.get(b) <= ra) continue; }
-          const v = pairCheck(rule, a, b, undefined, gapOf);
-          if (v) { out.push(v); if (out.length >= limit) break; }
-        }
+    const gapOf = gapTable(rule), useIndex = parts.length > 32 && Number.isFinite(reach) && reach >= 0;
+    const rank = useIndex ? new Map(parts.map((p, i) => [p, i])) : null;
+    const index = useIndex ? WaffleSpatial.create(parts, p => p.box, spatialPitch(reach)) : null;
+    const sources = index && only ? parts.filter(p => only.has(p.id)) : parts;
+    for (let i = 0; i < sources.length && out.length < limit; i++) {
+      const a = sources[i], ra = index ? rank.get(a) : i;
+      const candidates = index ? index.query([a.box[0] - reach, a.box[1] - reach, a.box[2] + reach, a.box[3] + reach]) : parts;
+      for (let j = index ? 0 : i + 1; j < candidates.length; j++) {
+        const b = candidates[j];
+        if (b === a) continue;
+        let p = a, q = b;
+        if (index) {
+          const rb = rank.get(b);
+          if (rb <= ra) {
+            if (!only || only.has(b.id)) continue;
+            p = b; q = a;
+          }
+        } else if (only && !only.has(a.id) && !only.has(b.id)) continue;
+        const v = pairCheck(rule, p, q, undefined, gapOf);
+        if (v) { out.push(v); if (out.length >= limit) break; }
       }
     }
     return {violations: out, parts: parts.length, ms: Math.round((globalThis.performance?.now?.() ?? Date.now()) - t0)};
@@ -291,7 +290,7 @@ globalThis.WaffleDFA = (() => {
     for (const [r, items] of byRule) for (const i of items) { const rec = record(i, defs, r, geoCache); if (rec) { rec.rule = r; rec.ruleRank = ruleRank.get(r); all.set(i.id, rec); } }
     const recs = [...all.values()], reach = Math.max(...rules.map(maxGap));
     const rank = new Map(recs.map((r, i) => [r, i]));
-    const index = recs.length > 32 ? WaffleSpatial.create(recs, r => r.box, Math.max(4, reach)) : null;
+    const index = recs.length > 32 && Number.isFinite(reach) && reach >= 0 ? WaffleSpatial.create(recs, r => r.box, spatialPitch(reach)) : null;
     for (let i = 0; i < recs.length; i++) {
       const a = recs[i];
       const candidates = index ? index.query([a.box[0] - reach, a.box[1] - reach, a.box[2] + reach, a.box[3] + reach]) : recs;

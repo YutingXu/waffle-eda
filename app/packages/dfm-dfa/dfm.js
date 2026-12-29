@@ -515,7 +515,7 @@ globalThis.WaffleDFM = (() => {
     const holeF = h => feat(h, h.core || [h.at], h.d / 2);
     for (const h of F.holes) {
       const hf = holeF(h);
-      if (want.has("drillCopper")) {
+      if (want.has("drillCopper") && reach > 0) {
         let worst = null;
         for (const c of copperGrid.near(hf.box, reach)) {
           if (c.own === h.own || !overlap(c.span, h.span)) continue;
@@ -589,7 +589,7 @@ globalThis.WaffleDFM = (() => {
   }
   // Routed cutouts narrower than the minimum non-plated slot.
   function slots(cutouts, L, add) {
-    if (!(L.npthSlotMin > 0)) return;
+    if (!(L.npthSlotMin > 0) || !Number.isFinite(L.npthSlotMin)) return;
     const limit = L.npthSlotMin;
     for (const ring of cutouts) {
       let w = Infinity;
@@ -607,12 +607,12 @@ globalThis.WaffleDFM = (() => {
           ringEdges[i] = {i, a, b, box: [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])]};
         }
         const index = WaffleSpatial.create(ringEdges, e => e.box, Math.max(limit, 1));
-        for (let i = 0; i < n; i++) {
+        for (let i = 0; i < n && w > 0; i++) {
           const e = ringEdges[i], r = Math.min(w, limit);
           for (const o of index.query([e.box[0] - r, e.box[1] - r, e.box[2] + r, e.box[3] + r])) {
             if (o.i <= i + 1 || (i === 0 && o.i === n - 1)) continue;
             const d = segSeg(e.a, e.b, o.a, o.b);
-            if (d < w) w = d;
+            if (d < w) { w = d; if (w === 0) break; }
           }
         }
       }

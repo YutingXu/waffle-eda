@@ -1,5 +1,4 @@
 "use strict";
-if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 // Design Insights for schematics (insights.js is the engine). Nets are read per sheet with
 // Waffle.connectivity and joined across sheets by name (the default global net scope), so a
 // check sees the whole project; each insight is placed on the sheet that holds its object.
@@ -308,14 +307,14 @@ globalThis.WaffleInsightsSch = (() => {
       else if (S?.hotspots) for (const p of S.hotspots(i)) bump(p);
     }
     for (const p of P.pins) bump(p.at);
-    const grid = (doc.grid > 0 ? doc.grid : 1.27), reach = Math.max(s.distance, 0), I0 = I();
+    const grid = (doc.grid > 0 ? doc.grid : 1.27), reach = Number.isFinite(s.distance) && s.distance > 0 ? s.distance : 0, I0 = I();
     let segGrid = null, pinGrid = null;
     const nearSegs = q => segs.length > 16
-      ? (segGrid ??= WaffleSpatial.create(segs, ([, a, b]) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])], 4))
+      ? (segGrid ??= I0.geometry.spatialIndex(segs, ([, a, b]) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])], 4))
           .query([q[0] - 1e-3, q[1] - 1e-3, q[0] + 1e-3, q[1] + 1e-3])
       : segs;
     const nearPins = q => P.pins.length > 16
-      ? (pinGrid ??= WaffleSpatial.create(P.pins, p => [p.at[0], p.at[1], p.at[0], p.at[1]], Math.max(reach, 4)))
+      ? (pinGrid ??= I0.geometry.spatialIndex(P.pins, p => [p.at[0], p.at[1], p.at[0], p.at[1]], Math.max(reach, 4)))
           .query([q[0] - reach, q[1] - reach, q[0] + reach, q[1] + reach])
       : P.pins;
     for (const w of doc.items) {

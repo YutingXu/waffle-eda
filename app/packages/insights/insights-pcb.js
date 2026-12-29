@@ -1,6 +1,5 @@
 "use strict";
 if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
-if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 if (!globalThis.WafflePCBAppearance && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
 if (!globalThis.WaffleLandContours && typeof require === "function") require("../../kernel/geometry/land-contours.js");
 // Design Insights for boards (insights.js is the engine). Each check is advice with a short why,
@@ -741,7 +740,7 @@ globalThis.WaffleInsightsPCB = (() => {
       if (tracks.length < 2) continue;
       const stops = ctx.netItemsOf(net).filter(i => i.kind === "via" || i.kind === "pad").map(i => [i.x, i.y]);
       for (const p of ctx.netPads(net)) stops.push(p.at);
-      const stopGrid = stops.length > 16 ? WaffleSpatial.create(stops, p => [p[0], p[1], p[0], p[1]], 1) : null;
+      const stopGrid = stops.length > 16 ? I().geometry.spatialIndex(stops, p => [p[0], p[1], p[0], p[1]], 1) : null;
       const atStop = stopGrid
         ? q => stopGrid.query([q[0] - .05, q[1] - .05, q[0] + .05, q[1] + .05]).some(x => Math.hypot(x[0] - q[0], x[1] - q[1]) < .05)
         : q => stops.some(x => Math.hypot(x[0] - q[0], x[1] - q[1]) < .05);
@@ -758,7 +757,7 @@ globalThis.WaffleInsightsPCB = (() => {
           }
         }
         layerGrids = new Map();
-        for (const [layer, segs] of byLayer) if (segs.length) layerGrids.set(layer, WaffleSpatial.create(segs, e => e.box, 2));
+        for (const [layer, segs] of byLayer) if (segs.length) layerGrids.set(layer, I().geometry.spatialIndex(segs, e => e.box, 2));
       }
       const len = tr => tr.points.reduce((L, p, k) => k ? L + Math.hypot(p[0] - tr.points[k - 1][0], p[1] - tr.points[k - 1][1]) : 0, 0);
       for (const b of tracks) for (const end of [0, b.points.length - 1]) {
@@ -1135,15 +1134,15 @@ globalThis.WaffleInsightsPCB = (() => {
     const rings = [O];
     try { for (const h of G.WaffleBoardShape?.holes?.(ctx.doc) || []) if (Array.isArray(h) && h.length > 2) rings.push(h); } catch { /* outline only */ }
     for (const r of rings) for (let k = 0; k < r.length; k++) edges.push([r[k], r[(k + 1) % r.length]]);
-    const g = ctx.grid(4);
-    for (const e of edges) g.insert([Math.min(e[0][0], e[1][0]), Math.min(e[0][1], e[1][1]), Math.max(e[0][0], e[1][0]), Math.max(e[0][1], e[1][1])], e);
-    const reach = gap + s.margin + 2;
+    const g = I().geometry.spatialIndex(edges, e => [Math.min(e[0][0], e[1][0]), Math.min(e[0][1], e[1][1]), Math.max(e[0][0], e[1][0]), Math.max(e[0][1], e[1][1])], Math.max(4, gap + s.margin));
     const nearEdge = (a, b, half) => {
+      const reach = Math.max(0, gap + s.margin + half);
+      if (!Number.isFinite(reach)) return null;
       let best = null;
-      g.query([Math.min(a[0], b[0]) - reach, Math.min(a[1], b[1]) - reach, Math.max(a[0], b[0]) + reach, Math.max(a[1], b[1]) + reach], e => {
+      for (const e of g.query([Math.min(a[0], b[0]) - reach, Math.min(a[1], b[1]) - reach, Math.max(a[0], b[0]) + reach, Math.max(a[1], b[1]) + reach])) {
         const d = ctx.segSeg(a, b, e[0], e[1]) - half;
         if (!best || d < best.d) best = {d, e};
-      });
+      }
       return best;
     };
     const flag = (id, a, b, half, net) => {

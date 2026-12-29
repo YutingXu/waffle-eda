@@ -14,7 +14,7 @@ for (const m of [
   "rules", "viastack", "polygon-pour", "fab-presets", "packages/fab-outputs/presets/jlcpcb",
   "mask-openings", "dfm", "dfa", "sch-objects", "erc", "findings", "cross-findings",
   "checks-cross", "net-intent", "net-intent-index", "insights", "insights-pcb", "insights-sch",
-  "undo-store"
+  "insights-intent", "undo-store"
 ]) require(appFile(m + ".js"));
 
 const now = () => (globalThis.performance?.now ? performance.now() : Date.now());
@@ -548,6 +548,262 @@ function rng(seed) {
       assert.deepEqual(afterRedo.insights.map(x => x.objects), I.analyze(proj, doc, new Map(), {checks: ["stub"]}).insights.map(x => x.objects));
       console.log("ok - Incremental + Undo/Redo parity for upgraded checks");
     } finally { U.reset(); }
+  }
+}
+
+// ============================================================================
+// 6. Round 2 bug-audit regressions + remaining algorithmic upgrades
+// ============================================================================
+{
+  // 6a. ERC joinWireSegments: ±2 rounding-bucket parity with Waffle.connectivity (sparse & dense rows/cols)
+  //     + worker-safety when WaffleSpatial is absent.
+  {
+    const A = Waffle, E = WaffleERC;
+    const items = [];
+    // Dense horizontal row (>16 coords at y=10) + label across 0.0001 rounding boundary (y=10.00006, dist 0.00006 < 0.00011).
+    for (let i = 0; i < 20; i++) items.push({id: "wh" + i, kind: "wire", points: [[i * 5, 10], [i * 5 + 3, 10]]});
+    items.push({id: "lh-in", kind: "netlabel", text: "ROW_IN", x: 1.5, y: 10.00006});
+    items.push({id: "lh-out", kind: "netlabel", text: "ROW_OUT", x: 6.5, y: 10.0002});
+    // Sparse horizontal row (y=20) across rounding boundary.
+    items.push({id: "wh-sp", kind: "wire", points: [[0, 20], [5, 20]]});
+    items.push({id: "lh-sp", kind: "netlabel", text: "SP_ROW", x: 2.5, y: 19.99994});
+    // Dense vertical col (>16 coords at x=30) + label across rounding boundary (x=30.00006).
+    for (let i = 0; i < 20; i++) items.push({id: "wv" + i, kind: "wire", points: [[30, i * 5], [30, i * 5 + 3]]});
+    items.push({id: "lv-in", kind: "netlabel", text: "COL_IN", x: 30.00006, y: 1.5});
+    items.push({id: "lv-out", kind: "netlabel", text: "COL_OUT", x: 30.0002, y: 6.5});
+    // Diagonal wire for worker-safety fallback check.
+    items.push({id: "wd", kind: "wire", points: [[50, 50], [60, 60]]});
+    items.push({id: "ld", kind: "netlabel", text: "DIAG_IN", x: 55, y: 55.00005});
+    const doc = {id: "erc-r2", kind: "schematic", name: "S", grid: 1.27, items};
+    const conn = A.connectivity(doc, new Map()), g = E.graph(doc, new Map());
+    for (const wid of ["wh0", "wh1", "wh-sp", "wv0", "wv1", "wd"]) {
+      assert.equal(g.byWire.get(wid), conn.byWire.get(wid), "ERC graph matches Waffle.connectivity on " + wid);
+    }
+    assert.equal(g.byWire.get("wh0"), "ROW_IN", "dense row across 0.0001 bucket boundary joins");
+    assert.notEqual(g.byWire.get("wh1"), "ROW_OUT", "outside tolerance stays separate");
+    assert.equal(g.byWire.get("wh-sp"), "SP_ROW", "sparse row across 0.0001 bucket boundary joins");
+    assert.equal(g.byWire.get("wv0"), "COL_IN", "dense col across 0.0001 bucket boundary joins");
+    assert.notEqual(g.byWire.get("wv1"), "COL_OUT", "outside col tolerance stays separate");
+    assert.equal(g.byWire.get("wd"), "DIAG_IN", "diagonal wire joins");
+    // Simulate worker without WaffleSpatial.
+    const savedSpatial = globalThis.WaffleSpatial;
+    try {
+      globalThis.WaffleSpatial = undefined;
+      const gNoSpatial = E.graph(doc, new Map());
+      assert.equal(gNoSpatial.byWire.get("wd"), "DIAG_IN", "ERC graph diagonal fallback works without WaffleSpatial");
+    } finally { globalThis.WaffleSpatial = savedSpatial; }
+    console.log("ok - R2 ERC joinWireSegments ±2 bucket parity with Waffle.connectivity + worker safety");
+  }
+
+  // 6b. ERC duplicateDesignators exact sheet-order parity + scaling, unmatchedPort first-match parity + scaling.
+  {
+    const E = WaffleERC;
+    const sym = {id: "rdef", name: "R", symbol: {pins: [{number: "1", x: 0, y: 0, electrical: 4}]}};
+    const s1 = {id: "s1", kind: "schematic", name: "Sheet1", grid: 1.27, items: [
+      {id: "a1", kind: "part", def: "rdef", ref: "R1", x: 0, y: 0},
+      {id: "a2", kind: "part", def: "rdef", ref: "R1", x: 10, y: 0}
+    ]};
+    const s2 = {id: "s2", kind: "schematic", name: "Sheet2", grid: 1.27, items: [
+      {id: "b1", kind: "part", def: "rdef", ref: "R1", x: 0, y: 0}
+    ]};
+    const s3 = {id: "s3", kind: "schematic", name: "Sheet3", grid: 1.27, items: [
+      {id: "c1", kind: "part", def: "rdef", ref: "R1", x: 0, y: 0}
+    ]};
+    const res = E.run({name: "Dup", documents: [s1, s2, s3], library: [sym]});
+    const dups = res.messages.filter(m => m.check === "duplicateDesignators");
+    assert.equal(dups.length, 4);
+    const byObj = new Map(dups.map(m => [m.objectId, m.text]));
+    assert.ok(byObj.get("a1").includes("also on this sheet, Sheet2, Sheet3"), "a1 order: " + byObj.get("a1"));
+    assert.ok(byObj.get("b1").includes("also on Sheet1, Sheet3"), "b1 order: " + byObj.get("b1"));
+    assert.ok(byObj.get("c1").includes("also on Sheet1, Sheet2"), "c1 order: " + byObj.get("c1"));
+    // Scaling: 400 duplicate designators on one sheet.
+    const many = {id: "sm", kind: "schematic", name: "Many", grid: 1.27, items: Array.from({length: 400}, (_, i) => ({id: "m" + i, kind: "part", def: "rdef", ref: "R99", x: i * 2.54, y: 0}))};
+    const t0 = now();
+    const resMany = E.run({name: "DupMany", documents: [many], library: [sym]});
+    const msMany = now() - t0;
+    assert.equal(resMany.messages.filter(m => m.check === "duplicateDesignators").length, 400);
+    assert.ok(msMany < 250, "400 duplicate designators stayed fast (" + msMany.toFixed(1) + " ms)");
+    console.log("ok - R2 ERC duplicateDesignators exact sheet-order parity + scaling (" + msMany.toFixed(1) + " ms)");
+  }
+
+  // 6c. DFA check({ids}) exact (id, otherId) direction parity across >32 parts + non-finite/zero reach safety.
+  {
+    const D = WaffleDFA, rule = D.defaultRule();
+    const def = {id: "c", name: "C_0402", footprint: {name: "C_0402", shapes: [{kind: "path", style: "package", closed: true, points: [[-0.5, -0.25], [0.5, -0.25], [0.5, 0.25], [-0.5, 0.25]]}], pads: [{number: "1", x: 0, y: 0, w: 0.4, h: 0.4}]}};
+    const defs = new Map([["c", def]]);
+    const items = [];
+    for (let i = 0; i < 40; i++) items.push({id: "P" + i, kind: "part", def: "c", ref: "P" + i, x: i * 10, y: 0, angle: 0, layer: "Top", pinNets: {}});
+    // Put P39 right next to P0 (earlier in document order).
+    items[39].x = 0.5;
+    const doc = {id: "dfa-dir", kind: "pcb", name: "B", items, outline: []};
+    const sub = D.check(doc, defs, rule, {ids: ["P39"]});
+    assert.equal(sub.violations.length, 1);
+    assert.equal(sub.violations[0].id, "P0", "DFA check({ids}) preserves document-order id");
+    assert.equal(sub.violations[0].otherId, "P39", "DFA check({ids}) preserves document-order otherId");
+    // Non-finite / zero gap rule must not hang WaffleSpatial.create.
+    const nanRule = {...rule, defaultGap: NaN, matrix: [{a: "0402", b: "0402", gap: NaN}]};
+    assert.equal(D.check(doc, defs, nanRule).violations.length, 0, "NaN gap rule terminates cleanly");
+    const zeroRule = {...rule, defaultGap: 0, matrix: []};
+    assert.equal(D.check(doc, defs, zeroRule).violations.length, 0, "zero gap rule terminates cleanly");
+    console.log("ok - R2 DFA check({ids}) exact pair direction parity + non-finite/zero reach safety");
+  }
+
+  // 6d. DFM slots() non-finite npthSlotMin guard + self-touching (w=0) cutout + slot/unplated drillEdge parity.
+  {
+    const D = WaffleDFM, L = WaffleFabPresets.limits("jlcpcb-2l");
+    const outline = Array.from({length: 40}, (_, i) => { const a = 2 * Math.PI * i / 40; return [50 + 40 * Math.cos(a), 50 + 40 * Math.sin(a)]; });
+    // Self-touching 40-vertex cutout (opposite sides touch at y=50).
+    const selfTouch = Array.from({length: 40}, (_, i) => i < 20 ? [40 + i, 50] : [40 + (39 - i), 50]);
+    const items = [
+      // Unplated slotted hole near board edge.
+      {id: "npth-slot", kind: "pad", number: "1", x: 89.2, y: 50, w: 2.0, h: 1.0, shape: "oval", drill: 0.8, slotLength: 1.4, plated: false, layer: "Multi"}
+    ];
+    const doc = {
+      id: "dfm-r2", kind: "pcb", name: "B", outline, items, rules: WaffleRules.create(),
+      boardShape: {version: 1, contour: WaffleBoardShape.fromPolygon(outline).contour, cutouts: [WaffleBoardShape.fromPolygon(selfTouch).contour], sig: WaffleBoardShape.signature(outline)}
+    };
+    const r = D.run(doc, new Map(), L, {checks: ["drillEdge", "slot"]});
+    assert.ok(r.issues.some(i => i.check === "drillEdge" && i.id === "npth-slot"), "unplated slotted hole near edge flagged");
+    assert.ok(r.issues.some(i => i.check === "slot"), "self-touching cutout flagged");
+    const rInf = D.run(doc, new Map(), {...L, npthSlotMin: Infinity, viaToTrack: 0, pthToTrack: 0, npthToTrack: 0, innerViaToCopper: 0, innerPthToCopper: 0}, {checks: ["drillCopper", "slot"]});
+    assert.equal(rInf.issues.length, 0, "non-finite npthSlotMin and zero drillCopper reach terminate cleanly");
+    console.log("ok - R2 DFM slots/drillEdge edge cases (self-touching, unplated slot, non-finite limit)");
+  }
+
+  // 6e. Insights nearCheck worker-safety without WaffleSpatial (design-worker.js schematic-insights simulation).
+  {
+    const I = WaffleInsights;
+    const sym = {id: "u", name: "U", symbol: {pins: [{number: "1", x: 0, y: 0, electrical: 4}]}};
+    const defs = new Map([["u", sym]]);
+    const items = [];
+    for (let i = 0; i < 22; i++) {
+      items.push({id: "U" + i, kind: "part", def: "u", ref: "U" + i, x: i * 10, y: 0, angle: 0});
+      items.push({id: "w" + i, kind: "wire", points: [[i * 10 - 5, 0], [i * 10 - 0.25, 0]]});
+    }
+    const doc = {id: "wk1", kind: "schematic", name: "S", grid: 1.27, items};
+    const proj = {name: "W", documents: [doc], library: [sym]};
+    const withSpatial = I.analyze(proj, doc, defs, {checks: ["wireNearPin"]});
+    const savedSpatial = globalThis.WaffleSpatial;
+    let withoutSpatial;
+    try {
+      globalThis.WaffleSpatial = undefined;
+      withoutSpatial = I.analyze(proj, doc, defs, {checks: ["wireNearPin"]});
+    } finally { globalThis.WaffleSpatial = savedSpatial; }
+    assert.equal(withoutSpatial.errors.length, 0, "nearCheck produces zero errors without WaffleSpatial");
+    assert.deepEqual(withoutSpatial.insights.map(x => [x.objects, x.at]), withSpatial.insights.map(x => [x.objects, x.at]), "nearCheck without WaffleSpatial matches with WaffleSpatial identically");
+    console.log("ok - R2 Insights nearCheck design-worker safety without WaffleSpatial (" + withoutSpatial.insights.length + " hints)");
+  }
+
+  // 6f. Insights edgeCheck wide track/via (half > 2 mm) bug fix + multi-level WaffleSpatial scaling.
+  {
+    const I = WaffleInsights;
+    const rules = WaffleRules.normalize({...WaffleRules.create(), list: [{id: "bo1", type: "boardOutlineClearance", name: "BO", enabled: true, priority: 1, scope: WaffleDesignQueryRecord.selector("all"), gap: 0.5}]});
+    const outline = [[0, 0], [100, 0], [100, 100], [0, 100]];
+    // boardOutlineClearance gap is 0.5 mm; normal margin is 0.2 mm -> [0.5, 0.7).
+    // Wide track width=6 mm (half=3 mm) at y=3.55 mm -> copper edge is 0.55 mm from y=0 (center is 3.55 > old fixed reach 2.7 mm!).
+    const wideTrack = {id: "twide", kind: "track", layer: "Top", width: 6, net: "PWR", points: [[20, 3.55], [80, 3.55]]};
+    const wideVia = {id: "vwide", kind: "via", x: 50, y: 96.45, diameter: 6, drill: 1, layer: "Multi", net: "PWR"};
+    const doc = {id: "ew1", kind: "pcb", name: "B", outline, items: [wideTrack, wideVia]};
+    const proj = {name: "E", documents: [doc], library: []};
+    WaffleRules.store(doc, proj, rules);
+    const res = I.analyze(proj, doc, new Map(), {checks: ["edgeCopper"]});
+    const ids = res.insights.map(x => x.objects[0]).sort();
+    assert.deepEqual(ids, ["twide", "vwide"], "wide track (width=6mm) and wide via (diam=6mm) near edge detected");
+
+    // Scaling: large 400 mm curved board outline (N=200 vs N=800 edges + diagonal tracks).
+    const benchEdge = N => {
+      const ol = Array.from({length: N}, (_, i) => { const a = 2 * Math.PI * i / N; return [200 + 200 * Math.cos(a), 200 + 200 * Math.sin(a)]; });
+      const its = Array.from({length: N}, (_, i) => ({id: "t" + i, kind: "track", layer: "Top", width: 0.2, net: "S" + i, points: [[100, 100 + (i % 50) * 2], [300, 300 - (i % 50) * 2]]}));
+      const d = {id: "eb" + N, kind: "pcb", name: "B", outline: ol, items: its};
+      const p = {name: "E", documents: [d], library: []};
+      WaffleRules.store(d, p, rules);
+      const r = I.analyze(p, d, new Map(), {checks: ["edgeCopper"]});
+      return r.ran[0].ms;
+    };
+    const eSmall = benchEdge(200), eBig = benchEdge(800);
+    assert.ok(eBig < 200, "edgeCheck N=800 large diagonal board stayed fast (" + eBig.toFixed(1) + " ms vs N=200 " + eSmall.toFixed(1) + " ms)");
+    console.log("ok - R2 Insights edgeCheck wide-track/via fix + scaling (N=200: " + eSmall.toFixed(1) + " ms, N=800: " + eBig.toFixed(1) + " ms)");
+  }
+
+  // 6g. Insights engine() concerned() & itemsIn() huge-box & extreme-coordinate (1e17) non-hang safety.
+  {
+    const I = WaffleInsights, U = WaffleUndoStore, J = WaffleJournal;
+    const doc = {id: "ex1", kind: "pcb", name: "B", outline: [[0, 0], [100, 0], [100, 100], [0, 100]], items: [
+      {id: "ta", kind: "track", layer: "Top", width: 0.2, net: "A", points: [[10, 10], [20, 10], [12, 12]]}
+    ]};
+    const proj = {name: "EX", documents: [doc], library: []};
+    U.reset(); U.prime(); U.mark(proj);
+    const eng = I.engine(), run = () => { const it = eng.update(proj, doc, new Map(), {store: J}, {prefs: false, checks: ["acuteAngle"]}); let r; do r = it.next(); while (!r.done); return r.value; };
+    try {
+      assert.equal(run().insights.length, 1);
+      const huge = {id: "thuge", kind: "track", layer: "Top", width: 0.2, net: "B", points: [[0, 0], [50000, 50000]]};
+      const far = {id: "tfar", kind: "track", layer: "Top", width: 0.2, net: "C", points: [[1e17, 1e17], [1e17 + 10, 1e17]]};
+      doc.items.push(huge, far);
+      J.record(proj, {doc, items: [huge, far]});
+      const t0 = now();
+      const inc = run();
+      const dt = now() - t0;
+      assert.equal(inc.mode, "incremental");
+      assert.ok(dt < 100, "huge + 1e17 incremental update finished fast (" + dt.toFixed(1) + " ms)");
+      assert.deepEqual(inc.insights.map(x => x.objects), I.analyze(proj, doc, new Map(), {checks: ["acuteAngle"]}).insights.map(x => x.objects));
+      console.log("ok - R2 Insights concerned()/itemsIn() huge-box & 1e17 safety (" + dt.toFixed(1) + " ms)");
+    } finally { U.reset(); }
+  }
+
+  // 6h. NetIntentIndex sheetFacts() conflict alias detection oracle parity + O(M + W) scaling.
+  {
+    const X = WaffleNetIntentIndex;
+    const benchAlias = N => {
+      const items = [
+        // Conflicting net (2 names on one wire) triggers alias scan.
+        {id: "wc", kind: "wire", points: [[0, 0], [10, 0]]},
+        {id: "lc1", kind: "netlabel", text: "3V3", x: 2, y: 0},
+        {id: "lc2", kind: "netlabel", text: "5V", x: 8, y: 0}
+      ];
+      for (let i = 0; i < N; i++) {
+        items.push({id: "w" + i, kind: "wire", points: [[0, 10 + i * 5], [4, 10 + i * 5]]});
+        items.push({id: "l" + i, kind: "netlabel", text: "SIG_" + i, x: 2, y: 10 + i * 5});
+      }
+      const doc = {id: "ni" + N, kind: "schematic", name: "S", grid: 1.27, items};
+      const proj = {name: "NI", documents: [doc], library: []};
+      const t0 = now();
+      const F = X.facts(proj, new Map());
+      return {ms: now() - t0, aliases: F.aliases};
+    };
+    const aSmall = benchAlias(400), aBig = benchAlias(1600);
+    assert.equal(aSmall.aliases.length, 1);
+    assert.deepEqual([aSmall.aliases[0].net, aSmall.aliases[0].name], ["3V3", "5V"]);
+    assert.equal(aBig.aliases.length, 1);
+    assert.ok(aBig.ms < 200, "NetIntentIndex conflict sheetFacts N=1600 stayed fast (" + aBig.ms.toFixed(1) + " ms vs N=400 " + aSmall.ms.toFixed(1) + " ms)");
+    console.log("ok - R2 NetIntentIndex sheetFacts alias oracle parity + scaling (N=400: " + aSmall.ms.toFixed(1) + " ms, N=1600: " + aBig.ms.toFixed(1) + " ms)");
+  }
+
+  // 6i. InsightsIntent pairSwap() multi-drop differential bus oracle parity + O(P) scaling.
+  {
+    const I = WaffleInsights;
+    const sym = {id: "rx", name: "RX", symbol: {pins: [
+      {number: "1", name: "D+", x: 0, y: 0, electrical: 1},
+      {number: "2", name: "D-", x: 0, y: 2.54, electrical: 1}
+    ]}};
+    const defs = new Map([["rx", sym]]);
+    const benchSwap = N => {
+      const items = [];
+      for (let i = 0; i < N; i++) {
+        const x = i * 10, swapped = i % 10 === 0;
+        items.push({id: "J" + i, kind: "part", def: "rx", ref: "J" + i, x, y: 0, angle: 0});
+        items.push({id: "lp" + i, kind: "netlabel", text: swapped ? "USB_DM" : "USB_DP", x, y: 0});
+        items.push({id: "ln" + i, kind: "netlabel", text: swapped ? "USB_DP" : "USB_DM", x, y: 2.54});
+      }
+      const doc = {id: "ps" + N, kind: "schematic", name: "S", grid: 1.27, items};
+      const proj = {name: "PS", documents: [doc], library: [sym]};
+      const r = I.analyze(proj, doc, defs, {checks: ["pairSwap"]});
+      return {ms: r.ran[0].ms, count: r.insights.length};
+    };
+    const pSmall = benchSwap(50), pBig = benchSwap(200);
+    assert.equal(pSmall.count, 5);
+    assert.equal(pBig.count, 20);
+    assert.ok(pBig.ms < 150, "pairSwap multi-drop N=200 stayed fast (" + pBig.ms.toFixed(1) + " ms vs N=50 " + pSmall.ms.toFixed(1) + " ms)");
+    console.log("ok - R2 InsightsIntent pairSwap multi-drop parity + scaling (N=50: " + pSmall.ms.toFixed(1) + " ms, N=200: " + pBig.ms.toFixed(1) + " ms)");
   }
 }
 

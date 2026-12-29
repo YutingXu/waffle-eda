@@ -213,9 +213,10 @@ globalThis.WaffleERC = (() => {
   const suppressedBy = (rules, checkId, detail) => !!rules?.some(s => s === null || (checkId && (s.has(checkId) || (detail && s.has(checkId + ":" + detail)))));
   const suppressSig = rules => rules?.length ? rules.map(s => s === null ? "*" : [...s].sort().join("+")).join("|") : "0";
   const WIRE_TOL = 0.00011;
+  const segBox = (u, v, pad = 0) => [Math.min(u[0], v[0]) - pad, Math.min(u[1], v[1]) - pad, Math.max(u[0], v[0]) + pad, Math.max(u[1], v[1]) + pad];
   // Find every coordinate in `coords` lying within WIRE_TOL of a wire segment, joining it to the wire
-  // and recording `touches`. Horizontal and vertical segments binary-search sorted row/column buckets;
-  // diagonal segments query a lazy WaffleSpatial index over `coords`.
+  // and recording `touches`. Horizontal and vertical segments check the ±2 rounding buckets (matching
+  // Waffle.connectivity) via binary search on sorted rows/columns; diagonal segments query a lazy WaffleSpatial index.
   function joinWireSegments(wires, coords, join, touches) {
     const rows = new Map(), cols = new Map(), sortedRows = new Set(), sortedCols = new Set();
     for (const [k, p] of coords) { pushMap(rows, Math.round(p[1] * 10000), [k, p]); pushMap(cols, Math.round(p[0] * 10000), [k, p]); }
@@ -226,56 +227,80 @@ globalThis.WaffleERC = (() => {
       return lo;
     };
     const touch = (k, j, wid) => { join(k, j); let s = touches.get(j); if (!s) touches.set(j, s = new Set()); s.add(wid); };
+    const scanOrtho = (buckets, sorted, axis, at, lo, hi, k, wid, a, b) => {
+      for (let d = -2; d <= 2; d++) {
+        const key = at + d, arr = buckets.get(key);
+        if (!arr) continue;
+        if (arr.length > 16) {
+          if (!sorted.has(key)) { arr.sort((u, v) => u[1][axis] - v[1][axis]); sorted.add(key); }
+          for (let i = lower(arr, axis, lo); i < arr.length && arr[i][1][axis] <= hi; i++) {
+            const [j, p] = arr[i];
+            if (A.nearSegment(p, a, b) < WIRE_TOL) touch(k, j, wid);
+          }
+        } else for (const [j, p] of arr) if (A.nearSegment(p, a, b) < WIRE_TOL) touch(k, j, wid);
+      }
+    };
+    const spatial = globalThis.WaffleSpatial;
     for (const [w, k] of wires) for (let n = 1; n < w.points.length; n++) {
       const a = w.points[n - 1], b = w.points[n];
-      if (a[1] === b[1]) {
-        const key = Math.round(a[1] * 10000), arr = rows.get(key);
-        if (!arr) continue;
-        const lo = Math.min(a[0], b[0]) - WIRE_TOL, hi = Math.max(a[0], b[0]) + WIRE_TOL;
-        if (arr.length > 16) {
-          if (!sortedRows.has(key)) { arr.sort((u, v) => u[1][0] - v[1][0]); sortedRows.add(key); }
-          for (let i = lower(arr, 0, lo); i < arr.length && arr[i][1][0] <= hi; i++) {
-            const [j, p] = arr[i];
-            if (A.nearSegment(p, a, b) < WIRE_TOL) touch(k, j, w.id);
-          }
-        } else for (const [j, p] of arr) if (A.nearSegment(p, a, b) < WIRE_TOL) touch(k, j, w.id);
-      } else if (a[0] === b[0]) {
-        const key = Math.round(a[0] * 10000), arr = cols.get(key);
-        if (!arr) continue;
-        const lo = Math.min(a[1], b[1]) - WIRE_TOL, hi = Math.max(a[1], b[1]) + WIRE_TOL;
-        if (arr.length > 16) {
-          if (!sortedCols.has(key)) { arr.sort((u, v) => u[1][1] - v[1][1]); sortedCols.add(key); }
-          for (let i = lower(arr, 1, lo); i < arr.length && arr[i][1][1] <= hi; i++) {
-            const [j, p] = arr[i];
-            if (A.nearSegment(p, a, b) < WIRE_TOL) touch(k, j, w.id);
-          }
-        } else for (const [j, p] of arr) if (A.nearSegment(p, a, b) < WIRE_TOL) touch(k, j, w.id);
+      if (a[1] === b[1]) scanOrtho(rows, sortedRows, 0, Math.round(a[1] * 10000), Math.min(a[0], b[0]) - WIRE_TOL, Math.max(a[0], b[0]) + WIRE_TOL, k, w.id, a, b);
+      else if (a[0] === b[0]) scanOrtho(cols, sortedCols, 1, Math.round(a[0] * 10000), Math.min(a[1], b[1]) - WIRE_TOL, Math.max(a[1], b[1]) + WIRE_TOL, k, w.id, a, b);
+      else if (spatial?.create) {
+        coordGrid ??= spatial.create([...coords], ([, p]) => [p[0], p[1], p[0], p[1]], 4);
+        for (const [j, p] of coordGrid.query(segBox(a, b, WIRE_TOL))) if (A.nearSegment(p, a, b) < WIRE_TOL) touch(k, j, w.id);
       } else {
-        coordGrid ??= WaffleSpatial.create([...coords], ([, p]) => [p[0], p[1], p[0], p[1]], 4);
-        const x0 = Math.min(a[0], b[0]) - WIRE_TOL, y0 = Math.min(a[1], b[1]) - WIRE_TOL;
-        const x1 = Math.max(a[0], b[0]) + WIRE_TOL, y1 = Math.max(a[1], b[1]) + WIRE_TOL;
-        for (const [j, p] of coordGrid.query([x0, y0, x1, y1])) if (A.nearSegment(p, a, b) < WIRE_TOL) touch(k, j, w.id);
+        for (const [j, p] of coords) if (A.nearSegment(p, a, b) < WIRE_TOL) touch(k, j, w.id);
       }
     }
   }
   function busMatcher(busList) {
-    if (busList.length <= 8) return pt => busList.some(b => b.points.some((q, n) => n && A.nearSegment(pt, b.points[n - 1], q) < 1e-4));
+    const spatial = globalThis.WaffleSpatial;
+    if (busList.length <= 8 || !spatial?.create) return pt => busList.some(b => b.points.some((q, n) => n && A.nearSegment(pt, b.points[n - 1], q) < 1e-4));
     const segs = [];
     for (const b of busList) for (let n = 1; n < b.points.length; n++) {
       const u = b.points[n - 1], v = b.points[n];
-      segs.push({u, v, box: [Math.min(u[0], v[0]), Math.min(u[1], v[1]), Math.max(u[0], v[0]), Math.max(u[1], v[1])]});
+      segs.push({u, v, box: segBox(u, v)});
     }
-    const g = WaffleSpatial.create(segs, s => s.box, 4);
+    const g = spatial.create(segs, s => s.box, 4);
     return pt => g.query([pt[0] - 1e-4, pt[1] - 1e-4, pt[0] + 1e-4, pt[1] + 1e-4]).some(s => A.nearSegment(pt, s.u, s.v) < 1e-4);
   }
   function busEntriesNear(busEntries, entryGrid, buses) {
     if (!entryGrid) return busEntries;
     const near = new Set();
     for (const b of buses) for (let n = 1; n < b.points.length; n++) {
-      const u = b.points[n - 1], v = b.points[n];
-      for (const be of entryGrid.query([Math.min(u[0], v[0]) - 1e-4, Math.min(u[1], v[1]) - 1e-4, Math.max(u[0], v[0]) + 1e-4, Math.max(u[1], v[1]) + 1e-4])) near.add(be);
+      for (const be of entryGrid.query(segBox(b.points[n - 1], b.points[n], 1e-4))) near.add(be);
     }
     return near;
+  }
+  // Distinct other-sheet labels for each duplicate-designator member, preserving first-seen order in O(G * D).
+  function duplicateOtherSheets(group) {
+    const info = new Map();
+    for (let i = 0; i < group.length; i++) {
+      const d = group[i].doc, e = info.get(d);
+      if (!e) info.set(d, {doc: d, first: i, second: Infinity});
+      else if (e.second === Infinity) e.second = i;
+    }
+    const docs = [...info.values()];
+    return (p, idx) => {
+      const hits = [];
+      for (const e of docs) {
+        const at = e.first === idx ? e.second : e.first;
+        if (at < Infinity) hits.push([at, e.doc === p.doc ? "this sheet" : e.doc.name]);
+      }
+      if (hits.length > 1) hits.sort((a, b) => a[0] - b[0]);
+      const seen = new Set(), out = [];
+      for (const [, name] of hits) if (!seen.has(name)) { seen.add(name); out.push(name); }
+      return out;
+    };
+  }
+  function firstPortByText(doc, cache) {
+    let m = cache.get(doc);
+    if (!m) {
+      m = new Map();
+      for (const i of doc.items) if (isPortItem(i) && !m.has(i.text)) m.set(i.text, i);
+      cache.set(doc, m);
+    }
+    return m;
   }
   function graph(doc, defs) {
     const parent = new Map(), coords = new Map(), contacts = [], names = [], wires = [], labels = [], junctions = new Map(), noErc = new Set();
@@ -627,9 +652,10 @@ globalThis.WaffleERC = (() => {
       const visible = ds.map(x => (x?.symbol?.pins || []).filter(pin => !pin.hidden).map(pin => pin.number));
       const numbers = visible.flat();
       if (ds.every(x => x && x.name === ds[0].name) && visible.every(v => v.length) && new Set(numbers).size === numbers.length) { multiGroups.push(group); continue; }
-      for (const p of group) {
-        const others = group.filter(o => o !== p).map(o => o.doc === p.doc ? "this sheet" : o.doc.name);
-        report("duplicateDesignators", p.doc, "Duplicate component designator " + p.i.ref + " (also on " + list([...new Set(others)]) + ")", p.i);
+      const othersFor = duplicateOtherSheets(group);
+      for (let i = 0; i < group.length; i++) {
+        const p = group[i];
+        report("duplicateDesignators", p.doc, "Duplicate component designator " + p.i.ref + " (also on " + list(othersFor(p, i)) + ")", p.i);
       }
     }
     // Mismatched parameters across gates of a multi-part component.
@@ -716,6 +742,7 @@ globalThis.WaffleERC = (() => {
       else if (h) hier = options.cache ? h.compileCached(project, hierarchyOptions) : h.compile(project, hierarchyOptions);
     }
     catch (error) {messages.push({class:"Warning", source:"Compiler", check:"hierarchy", text:"Hierarchy could not be compiled: " + error.message, document:"", time:now});}
+    const portsByDoc = new Map();
     for (const issue of hier?.issues || []) {
       if (issue.kind === "channelLimit") {
         messages.push({class:"Error",source:"Compiler",check:"hierarchy",text:issue.text,document:issue.doc.name,documentId:issue.doc.id,
@@ -723,7 +750,7 @@ globalThis.WaffleERC = (() => {
         continue;
       }
       const check = {missingSheet:"missingSheet", cycle:"hierarchyLoop", unmatchedEntry:"unmatchedEntries", unmatchedPort:"unmatchedEntries", harnessTypeMismatch:"unmatchedEntries"}[issue.kind];
-      const port = issue.kind === "unmatchedPort" ? issue.doc.items.find(i => isPortItem(i) && i.text === issue.port) : null;
+      const port = issue.kind === "unmatchedPort" ? firstPortByText(issue.doc, portsByDoc).get(issue.port) || null : null;
       if (check) report(check, issue.doc, issue.text, issue.item || port, undefined, {sig:issue.kind + ":" + (issue.entry?.name ?? issue.port ?? issue.item?.sheet ?? "")});
     }
 
@@ -741,7 +768,7 @@ globalThis.WaffleERC = (() => {
       }
       const labelsByPhys = g.busEntries.length ? new Map() : null;
       if (labelsByPhys) for (const l of g.labels) if (l.type === "label") { const phys = g.physicalOf(l.key); if (phys) pushMap(labelsByPhys, phys, l); }
-      const entryGrid = g.busEntries.length > 8 ? WaffleSpatial.create(g.busEntries, be => [Math.min(be.a[0], be.b[0]), Math.min(be.a[1], be.b[1]), Math.max(be.a[0], be.b[0]), Math.max(be.a[1], be.b[1])], 4) : null;
+      const entryGrid = g.busEntries.length > 8 && globalThis.WaffleSpatial?.create ? WaffleSpatial.create(g.busEntries, be => segBox(be.a, be.b), 4) : null;
       for (const net of S.busNetworks(doc)) {
         const names = [...new Map(net.names.filter(n => !masked?.has(n.item?.id) && !S.repeatEntry(n.name)).map(n => [n.name, n])).values()];
         const ranges = names.map(n => ({n, r:S.busRange?.(n.name) || null}));
@@ -781,13 +808,19 @@ globalThis.WaffleERC = (() => {
           }
         }
       }
+      const busPortsByChild = new Map();
       for (const sym of doc.items.filter(i => i.kind === "sheetsymbol" && !masked?.has(i.id))) {
         const child = A.childSheet(project, doc, sym);
         if (!child) continue;
-        const childMasked = maskedByDoc.get(child.id);
-        const ports = child.items.filter(i => !childMasked?.has(i.id) && isPortItem(i) && S.isBus(i.text));
-        const portExact = new Set(ports.map(p => p.text.trim())), portByBase = new Map();
-        for (const p of ports) { const b = busBase(p.text); if (!portByBase.has(b)) portByBase.set(b, p); }
+        let cp = busPortsByChild.get(child.id);
+        if (!cp) {
+          const childMasked = maskedByDoc.get(child.id);
+          const ports = child.items.filter(i => !childMasked?.has(i.id) && isPortItem(i) && S.isBus(i.text));
+          const portExact = new Set(ports.map(p => p.text.trim())), portByBase = new Map();
+          for (const p of ports) { const b = busBase(p.text); if (!portByBase.has(b)) portByBase.set(b, p); }
+          busPortsByChild.set(child.id, cp = {portExact, portByBase});
+        }
+        const {portExact, portByBase} = cp;
         for (const e of sym.entries || []) {
           if (!S.isBus(e.name) || portExact.has(e.name.trim())) continue;
           const port = portByBase.get(busBase(e.name));

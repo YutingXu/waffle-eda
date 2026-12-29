@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 // Net intent index (docs/design/net-intent.md §4–§6, phases P1/P2): what the project's nets say, with the
 // evidence behind it, for suggestions (Signals panel), learned naming conventions (the Naming view), name
 // completion and the intent insights (insights-intent.js). net-intent.js reads one name; this module reads
@@ -117,8 +118,27 @@ globalThis.WaffleNetIntentIndex = (() => {
     if (conn.nets.some(n => n.conflict)) {
       const at = new Map(), wires = sheet.items.filter(i => i.kind === "wire" && i.points?.length > 1 && conn.byWire.has(i.id));
       for (const p of pins) if (p.net) at.set(pk(p.at), p.net);
+      let segGrid = null;
+      const wireSegs = () => {
+        if (segGrid) return segGrid;
+        const list = [];
+        for (const w of wires) {
+          const net = conn.byWire.get(w.id);
+          for (let j = 1; j < w.points.length; j++) {
+            const a = w.points[j - 1], b = w.points[j];
+            list.push({net, a, b, box: [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])]});
+          }
+        }
+        return segGrid = G.WaffleSpatial.create(list, s => s.box, 4);
+      };
       const netAt = q => {
         const k = at.get(pk(q)); if (k) return k;
+        if (wires.length > 16 && G.WaffleSpatial?.create) {
+          for (const s of wireSegs().query([q[0] - 1.1e-4, q[1] - 1.1e-4, q[0] + 1.1e-4, q[1] + 1.1e-4])) {
+            if (A().nearSegment(q, s.a, s.b) < 1.1e-4) return s.net;
+          }
+          return null;
+        }
         for (const w of wires) for (let j = 1; j < w.points.length; j++) if (A().nearSegment(q, w.points[j - 1], w.points[j]) < 1.1e-4) return conn.byWire.get(w.id);
         return null;
       };
