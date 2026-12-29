@@ -1055,7 +1055,7 @@ require("../support/async-suite.cjs")(async () => {
       const updatedBuild = await page.evaluate(() => WaffleAssemblyUI.current()?.state?.build);
       assert.ok(Array.isArray(updatedBuild) && updatedBuild.some(b => b.quantity === 2), "Build numbers updated tab.state.build directly: " + JSON.stringify(updatedBuild));
       // A variant that is not built stays so after an edit of the product, and in the dialog.
-      const number = page.locator("dialog[open] input[aria-label='US products']"), openNumbers = async () => { await page.locator(".asm button", {hasText: "Change numbers…"}).click(); await number.waitFor(); };
+      const number = page.locator("dialog[open] input[aria-label='US products']"), openNumbers = async () => { await page.locator(".asm button", {hasText: "Build numbers…"}).click(); await number.waitFor(); };
       await openNumbers();
       await page.locator("dialog[open] button[aria-label='Decrease US products']").click();
       await page.locator("dialog[open] [data-variant=primary]").click();

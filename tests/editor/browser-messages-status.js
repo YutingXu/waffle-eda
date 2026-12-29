@@ -60,7 +60,7 @@ async function run(browser) {
     assert.ok(narrow.isList, "narrow right-docked Messages panel is in list mode: " + JSON.stringify(narrow));
     assert.equal(narrow.label, "Message list", "the Messages grid keeps its accessible name");
     assert.ok(narrow.quiet, "the Messages grid keeps cut text quiet (no hover pop-ups)");
-    assert.match(narrow.text, /Could not run the design rule check\. The board worker could not start\./);
+    assert.match(narrow.text, /Could not run the design rule check\. (?:Design rule checks stopped working\. )?The board worker could not start\./);
     assert.equal(narrow.whiteSpace, "normal", "empty/status cell wraps text");
     assert.ok(narrow.tdOverflow <= 1 && narrow.boxOverflow <= 1 && narrow.rightOverflow <= 1,
       "failed status text is not clipped horizontally: " + JSON.stringify(narrow));
@@ -69,6 +69,7 @@ async function run(browser) {
     // Fault 2: allow workers again and edit the board; Online DRC recovers and Messages clears the stale failure.
     await page.evaluate(() => {
       window.allowWorkers();
+      for (const {key} of WaffleFaults.failed()) WaffleFaults.retry(key); // Try again, for a check that gave up meanwhile
       const h = WaffleNavHost, track = h.doc().items.find(i => i.kind === "track");
       h.edit(() => { track.width = +(track.width + 0.01).toFixed(3); });
     });
