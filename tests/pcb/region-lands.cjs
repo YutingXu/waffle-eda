@@ -323,6 +323,16 @@ test("legend, and the webs and tracks beside an opening, are measured to a cover
   assert.deepEqual([web({one: true}), web({flex: ["Top", "Inner 1"]})], [1, 0]);
 });
 
+test("the rule check reads a coverlay opening just where the coverlay's film has one, also for a pad on a layer the region has not", () => {
+  const legend = {id: "g", kind: "label", layer: "Silk", text: "HHHH", x: 45, y: 15, size: 1, align: "center"}, seen = [];
+  for (const flex of [INNER, ["Top", "Inner 1"], ["Inner 1", "Bottom"]]) for (const layer of ["Top", "Bottom", "Inner 1", "Multi"]) for (const drill of layer === "Multi" ? [0, .8] : [0]) {
+    const b = board([{...pad("a", 45, 15, {drill, layer}), shape: "rect", w: 1, h: 1}, legend], {flex});
+    const film = RF.fabLayers(b.d, b.defs, {project: b.p}).layers.find(l => l.key === "Top coverlay").features.some(f => f.rings.length > 1);
+    assert.equal(found(b, "silkToMask").length > 0, film, [flex, layer, drill].join(" ")); seen.push(film);
+  }
+  assert.ok(seen.includes(true) && seen.includes(false));
+});
+
 // ---------------------------------------------------------------- pours
 const flat = q => { let s = 0; for (let i = 0, n = q.length, j = n - 2; i < n; j = i, i += 2) s += q[j] * q[i + 1] - q[i] * q[j + 1]; return Math.abs(s / 2); };
 const fill = b => { P.apply(b.d, b.defs, {project: b.p, reuse: false}); return (b.d.pcbDrawing?.pours || []).reduce((s, r) => s + P.rings(r).reduce((a, q, k) => a + (k ? -1 : 1) * flat(q), 0), 0); };

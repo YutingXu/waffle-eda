@@ -319,7 +319,6 @@ globalThis.WafflePalette = (() => {
   // palette's results with it.
   function invalidateCommands() {
     commandCache = null; legacyDirty = true;
-    if (IX) indexGroupStamps.get(IX) && (indexGroupStamps.get(IX).commands = null);
     if (session && IX) queueMicrotask(() => {if (session && query) {refreshSources(); update(false);}});
   }
   globalThis.WaffleKeymap?.onChange?.(invalidateCommands);
@@ -525,83 +524,15 @@ globalThis.WafflePalette = (() => {
   let IX = null, indexing = null, indexChanges = 0, indexedAt = -1, indexStats = null;
   let session = null, view = null, query = null, refreshFrame = 0, legacyDirty = true;
   const providers = new Map(), streamGroups = new Set();
-  const EMPTY_LIST = Object.freeze([]);
-  const indexGroupStamps = new WeakMap();
-  const providerEpochs = new Map();
-  let personalEpoch = 0, watchedPrefs = null;
-  function watchPersonalPrefs() {
-    const P = globalThis.WafflePrefs;
-    if (!P?.on || P === watchedPrefs) return;
-    watchedPrefs = P;
-    P.on("search.", ({key}) => {
-      if (key === "search.commandAliases" || key === "search.quicklinks") {
-        personalEpoch++;
-        if (IX) { const s = groupStamp(IX); s.commands = null; s.providers.clear(); }
-      }
-    });
-  }
-  function groupStamp(ix) {
-    let s = indexGroupStamps.get(ix);
-    if (!s) indexGroupStamps.set(ix, s = {commands:null, surface:undefined, files:null, settings:null, providers:new Map(), nonCommandsDeferred:false});
-    return s;
-  }
-  function sameStamp(a, b) {
-    if (!a || !b || a.length !== b.length) return false;
-    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
-    return true;
-  }
-  function filesSignature() {
-    const H = globalThis.WaffleHost, files = (typeof H?.recentFiles === "function" && H.recentFiles()) || EMPTY_LIST;
-    const projects = host?.projects?.() || EMPTY_LIST;
-    const S = globalThis.WaffleAutosave, autosave = S?.recent?.() || EMPTY_LIST;
-    let out = "";
-    for (const p of projects) if (!p.active && !p.starter) out += "p:" + p.id + ":" + p.name + ":" + !!p.dirty + "\u0001";
-    const seen = new Set();
-    for (let i = 0; i < files.length; i++) {
-      const f = files[i], path = f?.path || f;
-      seen.add(path);
-      if (i < 20) out += "f:" + path + ":" + (f?.name || "") + "\u0001";
-    }
-    for (let i = 0; i < Math.min(20, autosave.length); i++) {
-      const r = autosave[i];
-      if (r.path && seen.has(r.path)) continue;
-      out += "r:" + r.slot + ":" + r.name + ":" + r.updated + ":" + r.size + ":" + (r.path || "") + ":" + !!r.dirty + "\u0001";
-    }
-    return out;
-  }
-  function providerStamp(id, record) {
-    if (session.surface) return null;
-    const pEpoch = providerEpochs.get(id) || 0;
-    const personal = globalThis.WafflePalettePersonal;
-    if (id === "builtin" && record.entries === globalThis.WafflePaletteActions?.entries) {
-      const d = host?.doc?.(), L = globalThis.WaffleLazy, mods = L?.modules?.()?.length || 0;
-      const fp = host?.folderProject?.(), wh = globalThis.WaffleHost;
-      const canEditFolder = !!fp && !fp.readOnly && !!fp.canEdit?.(session.docId);
-      const canCamera = !!(wh?.notebookTransfer && (globalThis.WaffleNotebookImageUI?.canCamera?.() ?? ((globalThis.navigator?.maxTouchPoints || 0) > 0 && !!globalThis.HTMLInputElement && "capture" in globalThis.HTMLInputElement.prototype)));
-      return [pEpoch, personalEpoch, !!personal, session.kind, session.docId, session.net || "", !!session.track, !!session.dangling, !!session.notebook, session.selection.length > 0, host?.units?.() || "", !!globalThis.WaffleMacros, indexChanges, d?.panel?.rows || 0, d?.panel?.cols || 0, host?.project?.()?.documents?.length || 0, fp || null, canEditFolder, !!wh?.folderPickAsset, !!wh?.notebookClip, !!wh?.notebookPaste, canCamera, mods];
-    }
-    if (id === "personal" && record.entries === personal?.entries) {
-      const clips = globalThis.WaffleClipHistory?.list?.(), blocks = host?.project?.()?.layoutBlocks;
-      const clipSig = clips?.length ? clips.map(c => c.id + "\u0001" + c.name + "\u0001" + !!c.pinned).join("\u0002") : "";
-      const blockSig = blocks?.length ? blocks.map(b => b.id + "\u0001" + b.name).join("\u0002") : "";
-      return [pEpoch, personalEpoch, session.kind, session.selection.length > 0, clipSig, blockSig];
-    }
-    if (id === "extensions" && globalThis.WaffleExtensionPalette) {
-      return [pEpoch, personalEpoch, !!personal, session.kind];
-    }
-    if (id === "sheet-widgets") {
-      const sel = session.selection;
-      const selKey = sel.length ? sel.join("\u0001") : "";
-      return [pEpoch, personalEpoch, !!personal, session.kind, session.docId, !!session.notebook,
-        host?.doc?.() || null, host?.project?.() || null, host?.folderProject?.() || null,
-        host?.projectEpoch?.() ?? 0, indexChanges, selKey];
-    }
-    return null;
-  }
+  let nonCommandsDeferred = false;
   let scope = "", scopedProvider = null, inline = new Map(), usage = new Map(), usageAt = 0, lastPartial = 0;
-  function withAliases(e) {
-    const aliases = session && globalThis.WafflePalettePersonal?.aliases?.(e.key);
-    return aliases?.length ? {...e,aliases,keywords:[...aliases,e.keywords || ""].join(" ")} : e;
+  function withAliases(list) {
+    const all = globalThis.WafflePalettePersonal?.allAliases();
+    if (!all?.size) return list;
+    return list.map(e => {
+      const aliases = all.get(e.key);
+      return aliases?.length ? {...e,aliases,keywords:[...aliases,e.keywords || ""].join(" ")} : e;
+    });
   }
   // What a scope holds, whether its tab, its prefix or a command opened it.
   const KINDS = {">":new Set(["command"]), "@":new Set(["component","net","netclass","port","pin","document","notebook"]),
@@ -621,8 +552,6 @@ globalThis.WafflePalette = (() => {
     if (!id || !provider) throw Error("A palette provider needs an ID and a source.");
     const record = typeof provider === "function" ? {entries:provider} : provider;
     providers.set(id, record);
-    providerEpochs.set(id, (providerEpochs.get(id) || 0) + 1);
-    if (id === "personal") personalEpoch++;
     invalidateProvider(id);
     return () => {
       if (providers.get(id) !== record) return;
@@ -630,13 +559,6 @@ globalThis.WafflePalette = (() => {
     };
   }
   function invalidateProvider(id) {
-    providerEpochs.set(id, (providerEpochs.get(id) || 0) + 1);
-    if (id === "personal") personalEpoch++;
-    if (IX) {
-      const s = groupStamp(IX);
-      s.providers.delete(id);
-      if (id === "personal") { s.commands = null; s.providers.clear(); }
-    }
     if (!IX || !session) return;
     if (id === "personal") refreshSources(); else providerEntries(id);
     for (const name of streamGroups) {
@@ -648,23 +570,18 @@ globalThis.WafflePalette = (() => {
     collectInline(); scheduleRefresh();
   }
   function providerEntries(id) {
-    const p = providers.get(id), s = groupStamp(IX);
-    const nextStamp = p ? providerStamp(id, p) : null;
-    if (nextStamp && sameStamp(s.providers.get(id), nextStamp)) return false;
+    const p = providers.get(id);
     let entries = [];
     try {entries = p?.entries?.(session) || [];} catch (error) {host?.info?.(error.message);}
     const list = entries.filter(e => {
       if (!e || typeof e.key !== "string" || typeof e.label !== "string") return false;
       const old = IX.get(e.key);
       return !old || old.e?.provider === id;
-    }).map(e => withAliases({
+    }).map(e => ({
       ...e, provider:id, kind:e.kind || "insert", keywords:[e.keywords,...e.inline || []].filter(Boolean).join(" "),
       boost:id === "extensions" ? 0 : e.boost || 0
     }));
-    const groupName = "provider:" + id;
-    if (list.length || IX.source(groupName).length) IX.setGroup(groupName, list.length ? list : EMPTY_LIST);
-    if (nextStamp) s.providers.set(id, nextStamp); else s.providers.delete(id);
-    return true;
+    IX.setGroup("provider:" + id, withAliases(list));
   }
   function snapshot(raw) {
     const A = globalThis.WafflePaletteActions, surface = raw.surface || A?.surface?.(raw.target);
@@ -693,54 +610,23 @@ globalThis.WafflePalette = (() => {
     }
     return out;
   }
+  // Every source is read again: only its owner knows what its rows depend on. The index keeps the records of rows
+  // that read as before, so an opening that changes nothing indexes nothing.
   function refreshSources({commandsOnly = false} = {}) {
     if (!IX || !session) return;
-    watchPersonalPrefs();
-    const surface = session.surface, s = groupStamp(IX);
-    if (surface) {
-      const commands = surface.commands?.() || EMPTY_LIST;
-      IX.setGroup("commands", globalThis.WafflePalettePersonal ? commands.map(withAliases) : commands);
-      s.commands = null;
-      IX.setGroup("surface", surface.objects?.() || EMPTY_LIST);
-      s.surface = surface;
-    } else {
-      const cmds = commandEntries(), personal = globalThis.WafflePalettePersonal;
-      const cmdStamp = [cmds, !!personal, personalEpoch];
-      if (!sameStamp(s.commands, cmdStamp)) {
-        IX.setGroup("commands", personal ? cmds.map(withAliases) : cmds);
-        s.commands = cmdStamp;
-      }
-      if (s.surface !== null) {
-        IX.setGroup("surface", EMPTY_LIST);
-        s.surface = null;
-      }
+    const surface = session.surface;
+    IX.setGroup("commands", withAliases(surface ? surface.commands?.() || [] : commandEntries()));
+    IX.setGroup("surface", surface?.objects?.() || []);
+    nonCommandsDeferred = commandsOnly;
+    if (!commandsOnly) {
+      IX.setGroup("files", surface ? [] : fileEntries());
+      IX.setGroup("settings", surface ? [] : settingEntries());
     }
-    if (commandsOnly && !surface) {
-      s.nonCommandsDeferred = true;
-      for (const id of providers.keys()) {
-        if (id === "sheet-widgets") continue;
-        if (id === "builtin" && session.kind !== "pcb" && !(session.selection.length && globalThis.WaffleMacros) &&
-            !IX.source("provider:builtin").some(e => e.kind === "command")) continue;
-        providerEntries(id);
-      }
-      return;
-    }
-    if (surface) {
-      if (s.files !== "") { IX.setGroup("files", EMPTY_LIST); s.files = ""; }
-      if (s.settings !== "") { IX.setGroup("settings", EMPTY_LIST); s.settings = ""; }
-    } else {
-      const fSig = filesSignature();
-      if (s.files !== fSig) { IX.setGroup("files", fileEntries()); s.files = fSig; }
-      const d = host?.doc?.(), theme = globalThis.WaffleTheme;
-      const setStamp = [theme, host?.units?.() || "", d?.id || "", d?.kind || "", d?.name || "", d?.grid ?? ""];
-      if (!sameStamp(s.settings, setStamp)) { IX.setGroup("settings", settingEntries()); s.settings = setStamp; }
-    }
-    for (const id of providers.keys()) providerEntries(id);
-    s.nonCommandsDeferred = false;
+    for (const id of providers.keys()) if (!commandsOnly || id !== "sheet-widgets") providerEntries(id);
   }
   function ensureNonCommandSources() {
-    if (!IX || !session || !groupStamp(IX).nonCommandsDeferred) return;
-    refreshSources({commandsOnly:false});
+    if (!IX || !session || !nonCommandsDeferred) return;
+    refreshSources();
     collectInline();
   }
   function startIndex() {
@@ -830,7 +716,7 @@ globalThis.WafflePalette = (() => {
     const rows = [];
     const netColor = name => doc.netColors?.[name] || "";
     let badge = isPcb ? t("palette.badge_board") : isSch ? t("palette.badge_schematic") : doc.kind === "drawing" ? t("palette.badge_drawing") : "";
-    let subtitle = "", netBox = null, netIds = null;
+    let subtitle = "", netBox = null;
     if (item?.kind === "part") {
       if (isPcb) badge = (item.layer === "Bottom" || item.side === "bottom" || item.flipped) ? t("palette.badge_bottom_layer") : t("palette.badge_top_layer");
       subtitle = [item.value, def?.name && def.name !== item.ref ? def.name : "", def?.footprint?.name && isPcb && def.footprint.name !== def?.name ? def.footprint.name : ""].filter(Boolean).join(" · ");
@@ -869,7 +755,6 @@ globalThis.WafflePalette = (() => {
       badge = isPcb ? t("palette.badge_board_net") : t("palette.badge_schematic_net");
       const found = globalThis.WaffleCrossProbe?.netObjects?.(doc, defs, target.net);
       netBox = found?.box || null;
-      netIds = found?.ids || null;
       rows.push({label:t("palette.meta_net"), value:target.net, swatch:netColor(target.net), dot:true});
       rows.push({label:t("palette.meta_document"), value:doc.name});
       if (found?.ids?.length) rows.push({label:t("palette.meta_objects"), value:String(found.ids.length)});
@@ -909,7 +794,7 @@ globalThis.WafflePalette = (() => {
       subtitle,
       badge,
       badgeTone:"accent",
-      scene:hasScene ? {doc, defs, item, def, target, netBox, netIds, viewQuery} : null,
+      scene:hasScene ? {doc, defs, item, def, target, netBox, viewQuery} : null,
       rows,
       actions
     };
@@ -1651,10 +1536,9 @@ globalThis.WafflePalette = (() => {
       if (!ctx.surface) {
         const refresh = files => {
           if (!files || !dialog?.open || dialog.paletteRequest !== raw) return;
-          const fSig = filesSignature(), s = groupStamp(IX);
-          if (s.files === fSig) return;
-          IX.setGroup("files", fileEntries()); s.files = fSig;
-          if (currentSearch().mode !== ">") scheduleRefresh();
+          const was = IX.version();
+          IX.setGroup("files", fileEntries());
+          if (IX.version() !== was && currentSearch().mode !== ">") scheduleRefresh();
         };
         Promise.resolve(globalThis.WaffleHost?.refreshRecentFiles?.()).then(refresh,() => {});
         Promise.resolve(globalThis.WaffleAutosave?.refreshRecent?.()).then(refresh,() => {});
@@ -1762,8 +1646,7 @@ globalThis.WafflePalette = (() => {
     if (refreshFrame) cancelAnimationFrame(refreshFrame);
     refreshFrame = 0;
     if (session?.surface) {
-      for (const group of ["surface","commands",...Array.from(providers.keys(),id => "provider:" + id)]) IX?.setGroup(group,EMPTY_LIST);
-      if (IX) { const s = groupStamp(IX); s.commands = null; s.surface = null; s.providers.clear(); }
+      for (const group of ["surface","commands",...Array.from(providers.keys(),id => "provider:" + id)]) IX?.setGroup(group,[]);
     }
     dialog.paletteRequest = null;
     session = null; results = []; active = 0; nextChord = null; previous = null; usageAt = 0;
@@ -1867,7 +1750,6 @@ globalThis.WafflePalette = (() => {
       indexChanges++; legacyDirty = true; stopIndex(); refreshOpen();
     });
     globalThis.WafflePrefs?.on("butter.query", () => { if (dialog?.open && query?.designQuery) update(); });
-    watchPersonalPrefs();
     globalThis.WafflePower?.onChange?.(({visible}) => {if (visible) requestIndex(); else stopIndex();});
   }
   let warmCountFn = () => 0;

@@ -204,7 +204,7 @@ globalThis.WafflePrefs = (() => {
   on("routing.dragReroute", e => { if (e.remote) return; const v = e.value !== "off"; if (!v) set("routing.dragRerouteLast", e.old); if (get("pcb.rerouteOnDrag") !== v) set("pcb.rerouteOnDrag", v); });
   on("pcb.rerouteOnDrag", e => { if (e.remote) return; const m = get("routing.dragReroute"); if (!e.value && m !== "off") set("routing.dragReroute", "off"); else if (e.value && m === "off") set("routing.dragReroute", get("routing.dragRerouteLast")); });
   // i18n: switch the locale live; text already on screen in other modules follows on its next render.
-  on("general.language", e => { globalThis.WaffleI18n?.setLocale?.(e.value).then(() => { resetSearchCache(); if (dialog?.open) status("Language changed. Some text changes the next time it is shown; restart Waffle to switch everything."); }, err => { if (dialog?.open) status(err.message, true); }); });
+  on("general.language", e => { globalThis.WaffleI18n?.setLocale?.(e.value).then(() => { resetSearchCache(); globalThis.WafflePalette?.invalidateCommands(); if (dialog?.open) status("Language changed. Some text changes the next time it is shown; restart Waffle to switch everything."); }, err => { if (dialog?.open) status(err.message, true); }); });
 
   // ------------------------------------------------------------------ pages
   const pages = [];

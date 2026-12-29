@@ -470,5 +470,5 @@ globalThis.WafflePalettePersonal = (() => {
     install();
     if (!prefs()) G.WaffleLazy.need("WafflePrefs").then(() => {install(); invalidate();},() => {});
   }
-  return Object.freeze({aliases, saveAliases, templateURL, saveLink, removeLink, links, entries, fallback, actions, install, renderPreferences, restoreShortcuts});
+  return Object.freeze({aliases, allAliases, saveAliases, templateURL, saveLink, removeLink, links, entries, fallback, actions, install, renderPreferences, restoreShortcuts});
 })();
