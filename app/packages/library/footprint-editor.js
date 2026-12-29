@@ -85,9 +85,8 @@ globalThis.WaffleFootprintEditor = (() => {
         to.push(snapshot());
         restore(from.pop());
       },
-      refreshSaveButton(button) { button.textContent = sync() ? "Save •" : "Save"; },
       markSaved() { saved = snapshot(); },
-      tryClose, settle
+      tryClose, settle, sync
     };
   }
   const LIFE_STATES = ["draft", "review", "released", "deprecated", "obsolete"];
@@ -147,8 +146,8 @@ globalThis.WaffleFootprintEditor = (() => {
   }
   // The editor's frame. As a dialog it is the builder's workspace dialog, titled "<editor> · <object>", its footer the key
   // hints, then Save and place · Cancel · Save. As a document tab (asTab) the tab names it, so it has no head, and its
-  // footer has no Cancel: the tab's × closes it (createHistory asks first when it is dirty). Save reads "Save •" while
-  // there are unsaved changes (the editor's refresh). Enter in a field commits the field, never Save. mount(body) puts
+  // footer has no Cancel: the tab's × closes it (createHistory asks first when it is dirty). The dot on the tab
+  // marks unsaved changes. Enter in a field commits the field, never Save. mount(body) puts
   // the editor in the frame, show() opens the tab; setTitle names the object.
   function editorFrame(ui, el, {asTab, tabId, icon, editor, className, rotateLabel, onSave, onSavePlace, onCancel}) {
     const keys = el("span", null, "fe-keys");
@@ -175,7 +174,7 @@ globalThis.WaffleFootprintEditor = (() => {
       ui.shortcut(save.button, "Save", keyOf("save"));
       ui.editorKeys(keys, [["Save", keyOf("save")], ["Undo", keyOf("undo")], [rotateLabel, keyOf("rotate-ccw")], ["Fit", keyOf(["fit", "fit-document"])], ["Cancel tool", "Escape"]]);
     };
-    return {dlg, mount, nameKeys, saveButton: save.button, placeButton: place.button, setTitle: name => { title.textContent = editor + " · " + name; },
+    return {dlg, mount, nameKeys, placeButton: place.button, setTitle: name => { title.textContent = editor + " · " + name; },
       show: () => { if (asTab) ui.showSurface(dlg); }}; // the dialog is open already
   }
   // Puts back a drag that a lost pointer, Escape, Delete or Undo ends, with what was selected. False with none in the hand.
@@ -1434,7 +1433,7 @@ globalThis.WaffleFootprintEditor = (() => {
     const fp = () => draft.footprint;
     const frame = editorFrame(ui, el, {asTab: !!ctx.asTab, tabId, icon: "chip", editor: "Footprint editor", className: "fe-dialog", rotateLabel: "Rotate",
       onSave: () => save(false), onSavePlace: () => save(true), onCancel: () => tryClose()});
-    const {dlg, saveButton, placeButton} = frame;
+    const {dlg, placeButton} = frame;
     const shortcutText = text => WaffleNavCommon.shortcutParts(text, {enter: "Enter", escape: "Escape", shift: "Shift"});
     const endRenumber = " Press {enter} or {escape} to finish.";
 
@@ -2549,23 +2548,7 @@ globalThis.WaffleFootprintEditor = (() => {
       if (!added.length) { hint.textContent = "Add pads first."; return; }
       selection = {pads: new Set(), shapes: new Set(added.map(x => fp().shapes.indexOf(x)).filter(i => i >= 0))};
       refresh();
-      reveal(added);
-    }
-    function reveal(shapes) {
-      const corners = list => list.flatMap(x => { const r = shapeBox(x); return r ? [[r[0], r[1]], [r[2], r[3]]] : []; });
-      const r = canvas.getBoundingClientRect(), seen = b => {
-        const a = stage.toScreen([b[0], b[1]]), z = stage.toScreen([b[2], b[3]]);
-        return Math.min(a[0], z[0]) >= 0 && Math.min(a[1], z[1]) >= 0 && Math.max(a[0], z[0]) <= r.width && Math.max(a[1], z[1]) <= r.height;
-      };
-      const mine = A.bounds(corners(shapes));
-      if (!mine || !r.width || seen(mine)) return;
-      const pads = fp().pads.map(padRectOf).flatMap(b => [[b[0], b[1]], [b[2], b[3]]]);
-      const all = A.bounds([...pads, ...corners(fp().shapes)]);
-      const a = stage.toScreen([all[0], all[1]]), z = stage.toScreen([all[2], all[3]]);
-      const f = Math.min(1, .85 * r.width / Math.max(1, Math.abs(z[0] - a[0])), .85 * r.height / Math.max(1, Math.abs(z[1] - a[1])));
-      stage.zoom(f, [(a[0] + z[0]) / 2, (a[1] + z[1]) / 2]);
-      const p = stage.toScreen([(all[0] + all[2]) / 2, (all[1] + all[3]) / 2]);
-      stage.pan(Math.round(r.width / 2 - p[0]), Math.round(r.height / 2 - p[1]));
+      stage.reveal(A.bounds(added.flatMap(x => { const r = shapeBox(x); return r ? [[r[0], r[1]], [r[2], r[3]]] : []; })));
     }
     function addDesignator() {
       const b = extents(), court = fp().shapes.filter(s => layerKey(s) === "courtyard").map(shapeBox).filter(Boolean);
@@ -2623,7 +2606,7 @@ globalThis.WaffleFootprintEditor = (() => {
       if (fp().pads.length < 300) issues = WaffleLibrary.checkFootprint(fp());
       else checkTimer = setTimeout(runChecks, 120);
       heading();
-      hist.refreshSaveButton(saveButton);
+      hist.sync();
       syncPlaceButton(placeButton, isObsolete(draft));
       invalidate3D();
       rebuildLayerToggles();

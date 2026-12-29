@@ -275,17 +275,29 @@ async function surfaces(page, sample, profile) {
 
   await populateDrawings(page);
   await changeDocument(page,"drawing");
-  await inspector.getByRole("button",{name:"Add Note",exact:true}).waitFor();
+  await inspector.getByRole("button",{name:"Add note",exact:true}).waitFor();
   await sample("Drawing · sheet and title block",inspector,[
-    "Board","Drawing number",{control:"Sheet 1 size",mode:"standalone"},
+    "Board","Drawing number","Sheet 1 size",
   ]);
-  const existingNotes = await inspector.locator(".drawing-note").count();
-  await click(inspector.getByRole("button",{name:"Add Note",exact:true}));
+  const notes = inspector.getByRole("listbox",{name:"Notes",exact:true}), existingNotes = await notes.getByRole("option").count();
+  await click(inspector.getByRole("button",{name:"Add note",exact:true}));
   // Properties shows the added note in the frame after the edit (the views follow an action in its frame).
-  await inspector.locator(".drawing-note").nth(existingNotes).waitFor();
-  await sample("Drawing · added note",inspector.locator(".drawing-note").last(),[
-    {control:"Note " + (existingNotes + 1),mode:"standalone"},
-  ]);
+  const added = notes.getByRole("option").nth(existingNotes);
+  await added.waitFor();
+  assert.equal(await added.getAttribute("aria-selected"),"true","the added note is the one shown");
+  await sample("Drawing · added note",inspector,[{control:"Text",mode:"stacked"}]);
+  // The arrows show another note in the same fields, and nothing here is lost for good: no red.
+  await click(notes.getByRole("option").first());
+  await page.keyboard.press("ArrowDown");
+  assert.equal(await inspector.getByRole("textbox",{name:"Note 2",exact:true}).inputValue(),await page.evaluate(() => WaffleNavHost.doc().drawing.notes[1].text));
+  assert.equal(await inspector.locator("[data-variant=danger]").count(),0);
+  // The row after a removed one takes its place, chosen and with the keyboard; at the end, the one before.
+  const left = await notes.getByRole("option").count();
+  for (const [remove, next] of [[2, 2], [left - 1, left - 2]]) {
+    await click(notes.getByRole("option").nth(remove - 1));
+    await click(inspector.getByRole("button",{name:"Remove note " + remove,exact:true}));
+    await notes.getByRole("option").nth(next - 1).and(page.locator(":focus[aria-selected=true]")).waitFor();
+  }
   await changeDocument(page,"panel");
   await sample("Panel · document summary",inspector,[]);
   await panelCell(page);

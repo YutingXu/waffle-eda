@@ -279,7 +279,7 @@ globalThis.WaffleLazy = (() => {
     // (Project › Add drawing…: fabrication and assembly drawings, drawing-views.js + drawing.js, the editor in drawing-ui.js).
     WafflePDFFonts: {scripts: ["shared/pdf-fonts/vendor/dejavu-sans.js", "shared/pdf-fonts/truetype.js", "shared/pdf-fonts/pdf-fonts.js"], deps: ["WaffleBase64", "WafflePDF"]},
     WaffleDrawing: {scripts: ["packages/drawings/drawing-fab.js", "packages/drawings/drawing-templates.js", "packages/drawings/drawing-views.js", "packages/drawings/drawing.js"], deps: ["WafflePrint", "WaffleStackup", "WaffleViaStack", "WaffleImpedance", "WaffleZip"]},
-    WaffleDrawingUI: {scripts: ["packages/drawings/drawing-titleblock-ui.js", "packages/drawings/drawing-ui.js"], css: ["packages/drawings/drawing.css"], deps: ["WaffleDrawing", "WaffleCanvasInput"]},
+    WaffleDrawingUI: {scripts: ["packages/drawings/drawing-titleblock-ui.js", "packages/drawings/drawing-ui.js"], css: ["packages/drawings/drawing.css"], deps: ["WaffleDrawing", "WaffleCanvasInput", "WaffleUIKit"]},
     // Component classes (Design › Classes…, InComponentClass rule scopes) and dynamic connectors.
     WaffleComponentClasses: {scripts: ["packages/pcb-editing/component-classes.js"]},
     WaffleComponentClassesUI: {scripts: ["packages/pcb-editing/component-classes-ui.js"], deps: ["WaffleUIKit", "WaffleComponentClasses"]},

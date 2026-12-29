@@ -72,7 +72,7 @@ module.exports = async function libraryEditors(browser) {
     await editor.getByRole("button", {name: "Hide markers", exact: true}).waitFor();
     await page.evaluate(() => fe.dialog.close());
 
-    // The unsaved mark: "Save •" while there are unsaved changes, "Save" when clean, in all four forms.
+    // Unsaved changes are marked on the editor's tab, and Save keeps its name, in all four forms.
     const forms = [["Footprint editor", false], ["Footprint editor", true], ["Symbol editor", false], ["Symbol editor", true]];
     const open = (editorName, asTab) => page.evaluate(({editorName, asTab}) => {
       const E = editorName === "Footprint editor" ? WaffleFootprintEditor : WaffleSymbolEditor;
@@ -80,11 +80,14 @@ module.exports = async function libraryEditors(browser) {
       return true;
     }, {editorName, asTab});
     const touch = () => page.evaluate(() => ed.change(() => { (ed.meta || ed.draft).value = "Changed " + Math.random(); }));
-    const saveLabel = () => page.evaluate(() => [...ed.dialog.querySelectorAll("button")].find(b => /^Save( •)?$/.test(b.textContent)).textContent);
+    const mark = () => page.evaluate(() => {
+      const save = [...ed.dialog.querySelectorAll("button")].filter(b => b.textContent === "Save").length, tab = document.querySelector("#document-tabs .view-tab.is-shown");
+      return [save, !!tab?.querySelector(".view-tab-close > .ui-dot").getClientRects().length, /^Unsaved changes\./.test(tab?.getAttribute("aria-description"))];
+    });
     const isOpen = () => page.evaluate(() => ed.dialog.isConnected && ed.dialog.open);
     for (const [editorName, asTab] of forms) {
       await open(editorName, asTab);
-      assert.equal(await saveLabel(), "Save", `${editorName}${asTab ? " tab" : ""}: clean shows no mark`);
+      assert.deepEqual(await mark(), [1, false, false], `${editorName}${asTab ? " tab" : ""}: clean shows no mark`);
       if (asTab && editorName === "Symbol editor") {
         const field = page.locator(".se-dialog").getByRole("textbox", {name: "Name", exact: true});
         await field.fill("Renamed symbol");
@@ -92,9 +95,21 @@ module.exports = async function libraryEditors(browser) {
         assert.deepEqual(await page.evaluate(async () => (await WaffleLazy.need("WaffleUpdate")).lockForRestart()),
           {unsaved: "“Renamed symbol”"}, "Install update names the edited symbol");
       } else await touch();
-      assert.equal(await saveLabel(), "Save •", `${editorName}${asTab ? " tab" : ""}: unsaved changes show the mark`);
+      assert.deepEqual(await mark(), [1, asTab, asTab], `${editorName}${asTab ? " tab" : ""}: unsaved changes show the mark`);
       await page.evaluate(() => ed.dialog.close());
     }
+
+    // A symbol without pins says so where its pins are listed, and the first pin comes into view, with the keyboard kept.
+    await open("Symbol editor", true);
+    const symbol = page.locator(".se-dialog");
+    await symbol.getByRole("tab", {name: "Pins", exact: true}).click();
+    assert.equal(await symbol.locator(".ed-pin-table table").count(), 0, "no table heads over an empty list");
+    await symbol.getByRole("list", {name: "Symbol checks"}).getByText("This symbol has no pins.").waitFor();
+    await page.evaluate(() => { ed.stage.zoom(40, [10, 10]); }); // the pin's place is well out of view
+    await symbol.locator(".ui-empty").getByRole("button", {name: "Add pin", exact: true}).click();
+    assert.deepEqual(await page.evaluate(() => { const p = ed.model.pins[0], [x, y] = ed.stage.toScreen([p.x, p.y]), r = ed.dialog.querySelector(".fe-canvas").getBoundingClientRect();
+      return [x > 0 && y > 0 && x < r.width && y < r.height, ed.dialog.contains(document.activeElement) && document.activeElement !== ed.dialog]; }), [true, true], "the first pin is in view and focus stays in the editor");
+    await page.evaluate(() => ed.dialog.close());
 
     // A drag in the hand: Escape, Undo and Delete put it back and do nothing else, and the release lands nothing.
     for (const [editorName, asTab] of forms) {
@@ -262,7 +277,7 @@ module.exports = async function libraryEditors(browser) {
       fe.change(() => { fe.draft.value = "Saved value"; fe.draft.footprint.name = "Footprint edit"; });
     });
     assert.equal(await page.evaluate(() => fe.draft.footprint.model3d.stepText === step && WaffleLibraryStore.hoisted(savedPart())), true);
-    const save = selector => page.locator(selector).getByRole("button", {name: "Save •", exact: true}).click();
+    const save = selector => page.locator(selector).getByRole("button", {name: "Save", exact: true}).click();
     await save(".fe-dialog");
     await page.locator('.document-tab[data-view^="symbol-editor:"]').click();
     await save(".se-dialog");

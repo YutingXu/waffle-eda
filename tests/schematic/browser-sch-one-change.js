@@ -81,7 +81,7 @@ module.exports = async function oneChange(browser) {
       await page.evaluate(() => WafflePCBList.toggle(false));
     };
     const EDITS = {
-      "typed rotation":[["a"], () => fill("Rotation (", "90")], "typed Y":[["b"], () => fill("Y (", String(14 * G))], "typed mirror":[["a"], () => row("Mirrored").click()],
+      "typed rotation":[["a"], () => row("Rotation (").selectOption("90")], "typed Y":[["b"], () => fill("Y (", String(14 * G))], "typed mirror":[["a"], () => row("Mirrored").click()],
       "typed vertex":[["w"], () => vertex("X2", String(16 * G))], "Y of three in the List":[PARTS, () => list("y", String(14 * G))],
       rotate:[IDS, () => act("rotate")], mirror:[IDS, () => act("mirror-x")], "align-bottom":[PARTS, () => act("align-bottom")], "distribute-h":[PARTS, () => act("distribute-h")],
       nudge:[IDS, () => nudge(0, 1)], drag:[IDS, () => drag(at(10, 10), at(13, 14))], "drag with a turn":[IDS, () => drag(at(10, 10), at(13, 14), () => page.keyboard.press("Space"))],

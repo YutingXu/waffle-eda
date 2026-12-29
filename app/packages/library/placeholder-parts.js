@@ -239,7 +239,7 @@ globalThis.WafflePlaceholders = (() => {
   };
   const GROUP = {opamp: "analog", comparator: "analog"};
   function infer(raw, family) {
-    let s = String(raw ?? "").normalize("NFKC").toUpperCase().replace(/\s+/g, "").replace(/̅/g, "");
+    let s = WaffleParts.fold(raw).toUpperCase().replace(/\s+/g, "").replace(/̅/g, "");
     let m;
     if ((m = /^~\{(.+)\}$/.exec(s))) s = m[1];
     s = s.replace(/^[~!/]/, "").replace(/(#|_N|_B)$/, "");

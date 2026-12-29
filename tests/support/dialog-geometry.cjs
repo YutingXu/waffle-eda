@@ -287,7 +287,6 @@ const CUT_LEFTOVERS = {
     ["Dock · Library search and source" + SMALLEST, ".ui-row-title", BADGE_ROW],
     ["Dock · Library search and source" + SMALLEST, ".ui-row-detail", BADGE_ROW],
     ["Dock · calculators at 1024", "Layer", "a long option; its tooltip shows it in full"],
-    ["Drawing · sheet and title block", "Sheet 1 orientation", "two selects share the row; the tooltip shows the option in full"],
     ["Narrow · Rules", ".ui-status-text", "between the docks the footer's status line gives way to its buttons"],
     ["Panel · selected board cell", "Board in this cell", "a long board name; its tooltip shows it in full"],
     ["Schematic · generic resistor", "E-series", "a long option at 1280 px; its tooltip shows it in full"],

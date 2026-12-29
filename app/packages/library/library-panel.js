@@ -597,7 +597,8 @@ globalThis.WaffleLibrary = (() => {
         if (tips.has(k) && !p.hidden && !tips.get(k).hidden) warnings.push("Pins " + tips.get(k).number + " and " + p.number + " share a connection point.");
         tips.set(k, p);
       }
-      if ((sym.parts || 1) > 1) for (let g = 1; g <= sym.parts; g++) if (!(sym.pins || []).some(p => p.part === g)) warnings.push("Gate " + String.fromCharCode(64 + g) + " has no pins.");
+      if (!sym.pins?.length) { if (!globalThis.WaffleSchObjects?.notElectrical(null, def)) warnings.push("This symbol has no pins."); }
+      else if ((sym.parts || 1) > 1) for (let g = 1; g <= sym.parts; g++) if (!(sym.pins || []).some(p => p.part === g)) warnings.push("Gate " + String.fromCharCode(64 + g) + " has no pins.");
     }
     if (fp) for (const x of checkFootprint(fp, o)) if (x.level === "error") errors.push(x.message); else if (x.level === "warning" && o.footprintWarnings !== false) warnings.push(x.message);
     if (Array.isArray(def.footprints) && def.footprints.length) {

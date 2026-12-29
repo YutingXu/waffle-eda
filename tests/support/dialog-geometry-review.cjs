@@ -221,6 +221,8 @@ function cases(page, profile = "light") {
       const target = dialog("Sense pad");
       await button(target,"Edit footprint…").waitFor();
       await button(target,"Save").waitFor();
+      const wells = await target.locator(".ui-cad-well").evaluateAll(list => list.map(well => { const r = well.getBoundingClientRect(); return [r.top,r.bottom]; }));
+      assert.equal(wells.length,2); assert.deepEqual(wells[0],wells[1],"The symbol and footprint previews line up.");
     }},
   ];
   // The light profile represents macOS. The Windows profiles have no app-side

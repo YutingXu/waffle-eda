@@ -80,16 +80,17 @@ globalThis.WafflePCBEdit = (() => {
   // ------------------------------------------------------------------ multi-object Properties
   const VARIES = Symbol("varies");
   const LABELS = {track: "Tracks", via: "Vias", pad: "Pads", part: "Components", label: "Text", graphic: "Graphics", polygon: "Polygons"};
-  // [key, label, type] per item kind. Types: length, number, layer, text, side, bool.
+  // [key, label, type] per item kind. Types: length, number, layer, text, side, bool. The order is that of one
+  // object's form (tests/editor/cohesion-ui.cjs): its place first (after a component's comment), Locked last.
   const FIELDS = {
-    track: [["width", "Width", "length"], ["layer", "Layer", "layer"], ["net", "Net", "text"], ["locked", "Locked", "bool"]],
-    via: [["diameter", "Diameter", "length"], ["drill", "Drill", "length"], ["net", "Net", "text"], ["locked", "Locked", "bool"]],
-    pad: [["net", "Net", "text"], ["slotLength", "Slot length", "length"], ["slotAngle", "Slot angle (°)", "number"], ["plated", "Plated", "bool"], ["locked", "Locked", "bool"]],
+    track: [["layer", "Layer", "layer"], ["net", "Net", "text"], ["width", "Width", "length"], ["locked", "Locked", "bool"]],
+    via: [["net", "Net", "text"], ["diameter", "Diameter", "length"], ["drill", "Drill", "length"], ["locked", "Locked", "bool"]],
+    pad: [["slotLength", "Slot length", "length"], ["slotAngle", "Slot angle (°)", "number"], ["net", "Net", "text"], ["plated", "Plated", "bool"], ["locked", "Locked", "bool"]],
     part: [["value", "Comment", "text"], ["angle", "Rotation (°)", "number"], ["side", "Side", "side"], ["locked", "Locked", "bool"]],
-    label: [["size", "Text height", "length"], ["layer", "Layer", "anylayer"], ["locked", "Locked", "bool"]],
-    graphic: [["layer", "Layer", "anylayer"], ["width", "Width", "length"], ["net", "Net", "text"], ["locked", "Locked", "bool"]],
+    label: [["layer", "Layer", "anylayer"], ["size", "Text height", "length"], ["locked", "Locked", "bool"]],
+    graphic: [["layer", "Layer", "anylayer"], ["net", "Net", "text"], ["width", "Width", "length"], ["locked", "Locked", "bool"]],
     polygon: [["layer", "Layer", "layer"], ["net", "Net", "text"], ["locked", "Locked", "bool"]],
-    keepout: [["layer", "Layer", "keepout"], ["width", "Width", "length"], ["locked", "Locked", "bool"]]
+    keepout: [["layer", "Keep-out layer", "keepout"], ["width", "Width", "length"], ["locked", "Locked", "bool"]]
   };
   const SCH_ROT_OPTS = [["0", "0°"], ["90", "90°"], ["180", "180°"], ["270", "270°"]];
   const SCH_IO_OPTS = [["unspecified", "Unspecified"], ["input", "Input"], ["output", "Output"], ["bidirectional", "Bidirectional"]];
@@ -109,23 +110,23 @@ globalThis.WafflePCBEdit = (() => {
     wire: [["width", "Width", "length"], ...SIG_FULL, LOCK],
     bus: [["net", "Net / Bus", "text"], ["width", "Width", "length"], LOCK],
     busentry: [...XY, ROT, ["size", "Size", "length"], LOCK],
-    netlabel: [["text", "Text", "text"], ...XY, ROT, ["size", "Text height", "length"], ...SIG_FULL, LOCK],
-    power: [["text", "Net", "text"], ["style", "Style", "select", SCH_POWER_OPTS], ["direction", "Rotation (°)", "select", SCH_DIR_OPTS], ["showName", "Show net name", "bool"], ...XY, ...SIG_SHORT, LOCK],
-    port: [["text", "Name", "text"], ["io", "I/O type", "select", SCH_IO_OPTS], ["harnessType", "Harness type", "text"], ["width", "Width", "length"], ROT, ...XY, ...SIG_SHORT, LOCK],
-    offsheet: [["text", "Name", "text"], ["io", "I/O type", "select", SCH_IO_OPTS], ["harnessType", "Harness type", "text"], ROT, ...XY, ...SIG_SHORT, LOCK],
+    netlabel: [...XY, ROT, ["text", "Text", "text"], ["size", "Text height", "length"], ...SIG_FULL, LOCK],
+    power: [...XY, ["direction", "Rotation (°)", "select", SCH_DIR_OPTS], ["text", "Net", "text"], ["style", "Style", "select", SCH_POWER_OPTS], ["showName", "Show net name", "bool"], ...SIG_SHORT, LOCK],
+    port: [...XY, ROT, ["text", "Name", "text"], ["io", "I/O type", "select", SCH_IO_OPTS], ["harnessType", "Harness type", "text"], ["width", "Width", "length"], ...SIG_SHORT, LOCK],
+    offsheet: [...XY, ROT, ["text", "Name", "text"], ["io", "I/O type", "select", SCH_IO_OPTS], ["harnessType", "Harness type", "text"], ...SIG_SHORT, LOCK],
     junction: [...XY, ["size", "Size", "length"], LOCK],
-    sheetsymbol: [["name", "Designator", "text"], ["file", "File", "text"], ...XY, ...WH, LOCK],
-    label: [["text", "Text", "text"], ...XY, ROT, ["size", "Text height", "length"], ["url", "URL", "text"], LOCK],
-    textframe: [["text", "Text", "text"], ...XY, ...WH, ["size", "Text height", "length"], ["note", "Note style", "bool"], ["border", "Border", "bool"], ["fill", "Fill colour", "color"], ["url", "URL", "text"], LOCK],
-    note: [["text", "Text", "text"], ...XY, ...WH, ["size", "Text height", "length"], ["note", "Note style", "bool"], ["border", "Border", "bool"], ["fill", "Fill colour", "color"], LOCK],
-    frame: [["text", "Name", "text"], ...XY, ...WH, LOCK],
+    sheetsymbol: [...XY, ["name", "Designator", "text"], ["file", "File", "text"], ...WH, LOCK],
+    label: [...XY, ROT, ["text", "Text", "text"], ["size", "Text height", "length"], ["url", "URL", "text"], LOCK],
+    textframe: [...XY, ["text", "Text", "text"], ...WH, ["size", "Text height", "length"], ["note", "Note style", "bool"], ["border", "Border", "bool"], ["fill", "Fill colour", "color"], ["url", "URL", "text"], LOCK],
+    note: [...XY, ["text", "Text", "text"], ...WH, ["size", "Text height", "length"], ["note", "Note style", "bool"], ["border", "Border", "bool"], ["fill", "Fill colour", "color"], LOCK],
+    frame: [...XY, ["text", "Name", "text"], ...WH, LOCK],
     noerc: [...XY, ["symbol", "Symbol", "select", SCH_NOERC_OPTS], ["color", "Colour", "color"], LOCK],
     graphic: [["width", "Width", "length"], ["closed", "Closed", "bool"], ["fill", "Filled", "bool"], LOCK],
     image: [...XY, ...WH, LOCK],
-    compilemask: [["enabled", "Enabled", "bool"], ["text", "Label", "text"], ...XY, ...WH, LOCK],
-    blanket: [["text", "Name", "text"], ...XY, ...WH, ["signal", "Signal", "text"], ["netClass", "Net class", "text"], ["diffPair", "Differential pair", "text"], ["tags", "Tags", "text"], LOCK],
-    directive: [["text", "Label", "text"], ...XY, ROT, ["netClass", "Net class", "text"], ["diffPair", "Differential pair", "text"], ["signal", "Signal", "text"], ["polarity", "Polarity", "select", SCH_POL_OPTS], ["tags", "Tags", "text"], LOCK],
-    harnessconnector: [["harnessType", "Harness type", "text"], ...XY, ...WH, LOCK],
+    compilemask: [...XY, ["enabled", "Enabled", "bool"], ["text", "Label", "text"], ...WH, LOCK],
+    blanket: [...XY, ["text", "Name", "text"], ...WH, ["signal", "Signal", "text"], ["tags", "Tags", "text"], ["netClass", "Net class", "text"], ["diffPair", "Differential pair", "text"], LOCK],
+    directive: [...XY, ROT, ["text", "Label", "text"], ["netClass", "Net class", "text"], ["diffPair", "Differential pair", "text"], ["signal", "Signal", "text"], ["polarity", "Polarity", "select", SCH_POL_OPTS], ["tags", "Tags", "text"], LOCK],
+    harnessconnector: [...XY, ["harnessType", "Harness type", "text"], ...WH, LOCK],
     signalharness: [["width", "Width", "length"], LOCK]
   };
   const BOOL_FALSE_DEF = new Set(["mirror", "note", "closed"]);

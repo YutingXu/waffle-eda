@@ -348,7 +348,7 @@ globalThis.WaffleSymbolEditor = (() => {
     };
     const frame = SH.editorFrame(ui, el, {asTab: !!ctx.asTab, tabId, icon: "schematic", editor: "Symbol editor", className: "se-dialog", rotateLabel: "Rotate pin",
       onSave: () => save(false), onSavePlace: () => save(true), onCancel: () => tryClose()});
-    const {dlg, saveButton, placeButton} = frame, K = globalThis.WaffleUIKit;
+    const {dlg, placeButton} = frame, K = globalThis.WaffleUIKit;
     let rotateKey = ""; // what turns a pin in the hand, in the chosen key set
     const shortcutText = text => WaffleNavCommon.shortcutParts(text, {enter: "Enter", escape: "Escape", rotate: rotateKey});
     let tool = "select", gate = 1, displayMode = 0, selection = {pins: new Set(), shapes: new Set()}, pointer = [0, 0], screenPointer = null, drag = null, drawing = null;
@@ -1062,6 +1062,12 @@ globalThis.WaffleSymbolEditor = (() => {
     }
 
     // ---------------- pin table
+    // Pins the table adds come into view.
+    function addPins(add) {
+      const from = model.pins.length;
+      change(add);
+      stage.reveal(A.bounds(model.pins.slice(from).flatMap(p => [[p.x, p.y], pinBase(p)])));
+    }
     function pinTable() {
       const s = el("div", null, "ed-pin-table");
       const table = el("table", null, "ui-table ui-sheet-fields"), head = el("tr");
@@ -1121,11 +1127,11 @@ globalThis.WaffleSymbolEditor = (() => {
         const text = e.clipboardData?.getData("text/plain") || "";
         if (!/\n|\t/.test(text.trim())) return;
         e.preventDefault();
-        change(() => applyRows(L.pinsFromTable(text), +(e.target.dataset?.row ?? model.pins.length), false));
+        addPins(() => applyRows(L.pinsFromTable(text), +(e.target.dataset?.row ?? model.pins.length), false));
       });
       // The pin table first: the whole list's actions on its head, the selected pins' swaps under it.
-      const addPin = () => change(() => { const last = model.pins.at(-1); model.pins.push({nativeId: A.id(), nativeIdOwner: source.id, number: nextPinNumber(), name: "", electrical: 4, length: last?.length ?? 2 * G, orientation: last?.orientation || "left", x: last ? last.x : -5.08 - 2 * G, y: last ? r6(last.y + G) : 0, ...(model.parts > 1 ? {part: gate} : {})}); });
-      pane.append(K.section("Pins", {actions: [K.count(model.pins.length), K.button("Copy as TSV", {variant: "quiet", size: "sm", run: () => globalThis.navigator?.clipboard?.writeText(L.tableFromPins(model.pins, model.parts))}),
+      const addPin = () => K.keepFocus(pane, () => addPins(() => { const last = model.pins.at(-1); model.pins.push({nativeId: A.id(), nativeIdOwner: source.id, number: nextPinNumber(), name: "", electrical: 4, length: last?.length ?? 2 * G, orientation: last?.orientation || "left", x: last ? last.x : -5.08 - 2 * G, y: last ? r6(last.y + G) : 0, ...(model.parts > 1 ? {part: gate} : {})}); }));
+      pane.append(!model.pins.length ? K.section("Pins", {}, K.empty({text: "No pins yet. Without a pin the symbol cannot be wired.", actions: [K.button("Add pin", {size: "sm", run: addPin})]})) : K.section("Pins", {actions: [K.count(model.pins.length), K.button("Copy as TSV", {variant: "quiet", size: "sm", run: () => globalThis.navigator?.clipboard?.writeText(L.tableFromPins(model.pins, model.parts))}),
         K.iconButton("plus", "Add pin", {size: "sm", run: addPin})], foot: selection.pins.size ? swapButtons(selection.pins, "Pin swap selected", "Part swap selected") : []}, s));
       const box = section(pane, "Pin list");
       const ta = el("textarea", null, "ui-field se-paste"); ta.rows = 6; ta.placeholder = "Number, Name, Type, Side — paste CSV or TSV from a datasheet or spreadsheet.\n1\tVDD\tpower\n2\tPA0\tio\n3\tGND\tpower";
@@ -1134,7 +1140,7 @@ globalThis.WaffleSymbolEditor = (() => {
       ta.oninput = () => { const rows = L.pinsFromTable(ta.value); say(rows.length ? WaffleI18n.plural(rows.length, "pin") + ": " + rows.slice(0, 6).map(r => r.number + " " + r.name).join(", ") + (rows.length > 6 ? "…" : "") : ""); };
       rowBox(box, "se-table-actions").append(
         K.button("Generate symbol", {size: "sm", run: () => { const rows = L.pinsFromTable(ta.value); if (!rows.length) { say("Paste at least one pin."); return; } change(() => generate(rows)); stage.fit(); }}),
-        K.button("Update pins by number", {size: "sm", run: () => { change(() => applyRows(L.pinsFromTable(ta.value), 0, true)); }}),
+        K.button("Update pins by number", {size: "sm", run: () => { addPins(() => applyRows(L.pinsFromTable(ta.value), 0, true)); }}),
         K.button("Symbol wizard…", {size: "sm", run: async () => {
           const current = captureDraft();
           try {
@@ -1205,7 +1211,7 @@ globalThis.WaffleSymbolEditor = (() => {
     }
     function refresh() {
       frame.setTitle(meta.name);
-      hist.refreshSaveButton(saveButton);
+      hist.sync();
       SH.syncPlaceButton(placeButton, meta.state === "obsolete");
       renderGates(); renderSide(); renderChecks(); stage.render();
     }

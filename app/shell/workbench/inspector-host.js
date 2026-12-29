@@ -423,7 +423,7 @@ globalThis.WaffleInspectorHost = (() => {
         const changeLayer = v => h.changeRouteLayer(v);
         if (!options.includes(h.layer())) changeLayer(options[0] || "");
         const s = section(panel, h.toolName(h.tool()));
-        field(s, "Copper layer", h.layer(), v => { changeLayer(v); h.syncLayerControl(); inspect(); h.draw(); }, {values: options}).disabled = !options.length;
+        field(s, "Copper layer", h.layer(), v => { changeLayer(v); h.syncLayerControl(); inspect(); h.draw(); }, {values: options.map(name => [name, WaffleLayers.name(name)])}).disabled = !options.length;
         if (h.routing()) field(s, h.unitLabel("Width"), h.routeWidth(), v => h.setRouteWidth(v), {length: true, min: .001});
         field(s, "Net", h.routeNet(), v => h.setRouteNet(v), {allowEmpty: true});
       }
@@ -452,6 +452,23 @@ globalThis.WaffleInspectorHost = (() => {
           const g = at[key] ||= ((order.slice(0, order.indexOf(key)).reverse().map(k => at[k]).find(n => n && n.parentNode === s.parentNode) || s).after(node ||= section(document.createDocumentFragment(), key)), node);
           return g.querySelector(":scope > .ui-collapse > .ui-collapse-content") || g;
         };
+        // Where the object is comes first in every form; a component's names stand before it.
+        const place = () => {
+          if (!("x" in item)) return;
+          const p = group("Placement");
+          for (const k of ["x", "y"]) field(p, h.unitLabel(k.toUpperCase()), item[k], v => {
+            if (pcbEdit && !pcbEdit.guardLocked([item.id], "Move")) { inspect(); return; }
+            set(k, v);
+          }, {length: true, key: k});
+          if (item.kind !== "part") return;
+          const turn = v => {
+            if (pcbEdit && !pcbEdit.guardLocked([item.id], "Rotate")) { inspect(); return; }
+            set("angle", +v);
+          };
+          if (pcb) field(p, "Rotation (°)", item.angle || 0, turn, {number: true, numericUnit: "deg", key: "angle", or: 0, period: 360});
+          else field(p, "Rotation (°)", item.angle || 0, turn, {values: [...new Set([0, 90, 180, 270, item.angle || 0])].map(a => [a, a + "°"])});
+        };
+        if (item.kind !== "part") place();
         let linkedParts = null;
         if (item.kind === "part") {
           if (pcb && !G.WaffleSupportPlaceUI) G.WaffleLazy?.need?.("WaffleSupportPlaceUI").catch(() => {});
@@ -515,6 +532,7 @@ globalThis.WaffleInspectorHost = (() => {
           else if (matches.length) s.append(inspectorButton("Show on board", go));
           else if (!pcb) s.append(inspectorButton("Place footprint on board", () => h.placeLinkedFromInspector(item, def)));
         }
+        if (item.kind === "part") place();
         if (G.WaffleSchObjects) {
           if (item.kind === "part") {
             if (!pcb) { if (formBuilding) formBuilding.ok = false; G.WaffleSchObjects.inspector(s, item, h.schCtx(editItem)); }
@@ -522,19 +540,8 @@ globalThis.WaffleInspectorHost = (() => {
           } else if (!pcb) G.WaffleSchObjects.inspector(s, item, h.schCtx(editItem));
         } else if (board && formBuilding) formBuilding.ok = false;
         if (item.kind === "label" && pcb && G.WafflePCBText) bound(() => G.WafflePCBText.inspector(s, item, fn => editItem(() => fn(item)), h.unit(), {info: h.info, setField: (text, key, v) => navHost.setField([text], key, v, {doc: d})}));
-        else if (item.kind === "label" || item.kind === "netlabel") { if (formBuilding) formBuilding.ok = false; field(s, "Text", item.text, v => set("text", v)); }
+        else if (item.kind === "label" && pcb) { if (formBuilding) formBuilding.ok = false; field(s, "Text", item.text, v => set("text", v)); }
         if (!pcb) G.WaffleSchObjects?.directives?.(s, item, h.schCtx(editItem));
-        if ("x" in item) {
-          const p = group("Placement");
-          for (const k of ["x", "y"]) field(p, h.unitLabel(k.toUpperCase()), item[k], v => {
-            if (pcbEdit && !pcbEdit.guardLocked([item.id], "Move")) { inspect(); return; }
-            set(k, v);
-          }, {length: true, key: k});
-          if (item.kind === "part") field(p, "Rotation (°)", item.angle || 0, v => {
-            if (pcbEdit && !pcbEdit.guardLocked([item.id], "Rotate")) { inspect(); return; }
-            set("angle", v);
-          }, {number: true, numericUnit: "deg", key: "angle", or: 0, period: 360});
-        }
         bound(() => { if (pcb) G.WafflePCBDrawUI?.inspectItem(s, item); });
         bound(() => pcbEdit?.inspectItem(s, item, group));
         if (item.kind === "track") inspectMeander(panel, d, [item]);
