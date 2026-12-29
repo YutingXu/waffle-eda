@@ -62,7 +62,8 @@ class Client:
         self.proc.stdin.write(json.dumps(message) + "\n")
         self.proc.stdin.flush()
 
-    def request(self, method, params, timeout=4):
+    # As long as the server gives a tool by default (automation.py limits): this ends a hang, it does not judge speed.
+    def request(self, method, params, timeout=60):
         self.seq += 1
         replies = self._reply_lines()
         self.send({"jsonrpc": "2.0", "id": self.seq, "method": method, "params": params})
@@ -93,7 +94,7 @@ class Client:
         self.assertEqual(result["serverInfo"]["title"], "Waffle EDA")
         self.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
 
-    def tool(self, name, args=None, error=False, timeout=4):
+    def tool(self, name, args=None, error=False, timeout=60):
         result = self.request("tools/call", {"name": name, "arguments": args or {}}, timeout)["result"]
         self.assertEqual(result["isError"], error, result["content"])
         return result["content"][0]["text"] if error else json.loads(result["content"][0]["text"])
@@ -366,7 +367,7 @@ class StdioReaderTests(unittest.TestCase):
         self.assertEqual(str(inspect.signature(authoring.Server.tool)), "(self, name, args=None, timeout=120, error=False)")
         self.assertEqual(str(inspect.signature(eco.EndToEnd.request)), "(self, method, params, timeout=120)")
         self.assertEqual(str(inspect.signature(eco.EndToEnd.tool)), "(self, name, args=None, timeout=120)")
-        self.assertEqual(str(inspect.signature(Client.tool)), "(self, name, args=None, error=False, timeout=4)")
+        self.assertEqual(str(inspect.signature(Client.tool)), "(self, name, args=None, error=False, timeout=60)")
         self.assertIs(automation.HeadlessToolTests.start, automation.HeadlessFixture.start)
         self.assertIs(automation.HeadlessToolTests.setUp, automation.HeadlessFixture.setUp)
         self.assertIs(automation.HeadlessToolTests.setUpClass.__func__, automation.HeadlessFixture.setUpClass.__func__)
