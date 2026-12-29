@@ -340,6 +340,29 @@ for(const name of ["main","Main"]){
   assert.ok(P.check(p,d).items.some(i=>i.code==="vscore-misaligned"&&i.level==="error"));
   assert.throws(()=>P.build(p,d,{date}),/cannot be fabricated.*V-score line/);
 }
+// The routed outline is the rails, tabs and boards, whatever edges lie on each other: outlines with a cut-out on a grid of
+// places put tabs flush with a step of either board. Points are asked, not the code that joins the edges.
+{
+  const cuts=(w,h,x,cw,ch)=>[[[0,0],[w-cw,0],[w-cw,ch],[w,ch],[w,h],[0,h]],[[0,0],[x,0],[x,ch],[x+cw,ch],[x+cw,0],[w,0],[w,h],[0,h]],[[0,0],[x,0],[x+ch/2,ch],[x+cw+ch,ch],[x+cw+ch,0],[w,0],[w,h],[0,h]],
+    [[cw,0],[w-cw,0],[w-cw,ch],[w,ch],[w,h-ch],[w-cw,h-ch],[w-cw,h],[cw,h],[cw,h-ch],[0,h-ch],[0,ch],[cw,ch]]];
+  for(const [w,h] of [[100,60],[60,60],[41,37]])for(const cw of [5,8,10])for(const ch of [5,10,12])for(const x of [7,15])cuts(w,h,x,cw,ch).forEach((outline,shape)=>{
+    const {p,b,d}=withPanel({rows:2,cols:2,spacing:2,mill:{radius:0},alternate:x===7?"none":"both",rails:{top:x===7,bottom:true,left:false,right:false,width:5}});
+    b.outline=outline;delete b.boardShape;b.items=[];
+    const G=P.layout(p,d),{outer,holes}=G.profile,name=[w,h,cw,ch,x,shape].join(),inside=WaffleGeometry.inRing;
+    assert.deepEqual(G.errors,[],name);
+    for(let i=0;i<41;i++)for(let j=0;j<41;j++){
+      const q=[(i+.37)*G.W/41,(j+.41)*G.H/41],made=[...G.rails,...G.tabs].some(({rect:r})=>q[0]>r[0]&&q[0]<r[2]&&q[1]>r[1]&&q[1]<r[3])||G.instances.some(k=>inside(q,k.poly));
+      assert.equal(outer.some(l=>inside(q,l))&&!holes.some(l=>inside(q,l)),made,name+" at "+q);
+    }
+  });
+}
+
+// One V-scored board without rails has nothing to score, and is made.
+{
+  const off={top:false,bottom:false,left:false,right:false,width:5},{p,b,d}=withPanel({rows:1,cols:1,separation:"vscore",rails:off});rectangular(b);
+  assert.match(file(P.build(p,d,{date}),/-Panel\.txt$/).content,/Separation: V-score \(no lines\)/);
+}
+
 // H2: the real outline is routed (chamfers reach GM1) and tabs land on it; V-score refuses it.
 {
   const {p,d}=withPanel({rows:1,cols:1});

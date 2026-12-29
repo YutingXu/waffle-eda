@@ -429,6 +429,7 @@ globalThis.WafflePanel = (() => {
       arc: WaffleBoardShape.placeContour([arc], i.T, i.rotation, i.mirror)[0]})));
     const traced = !anyRouted ? {...trace([[0, 0, W, H]]), segs: null} :
       routedProfile([...rails.map(r => r.rect), ...tabs.map(t => t.rect), ...instances.filter(i => joined.has(i)).map(i => i.box)], alone.map(i => i.poly), arcs, P.mill?.radius || 0);
+    if (traced.open) blocking("outline", "The routed outline of the panel does not close, so parts of a board could be routed away. Move the tabs or change the spacing.");
     if (traced.outer.length > 1) blocking("pieces", "The panel falls apart into " + traced.outer.length + " pieces: add rails or tabs so every board is held.");
     const cutouts = [], cutoutRegions = {};
     for (const i of instances) {
@@ -468,7 +469,8 @@ globalThis.WafflePanel = (() => {
     return vcutNumbered(n);
   }
   const vcutNumbered = n => ({...VCUT, ext: "GM" + n, title: "Mechanical " + n + " (V-Cut)", layer: "Mechanical " + n});
-  const vcutName = G => G.vcut.layer + " / " + G.vcut.ext;
+  // One board without rails has no line to cut (G.vcut null).
+  const scoredText = G => "V-score (" + (G.vcut ? "lines on " + G.vcut.layer + " / " + G.vcut.ext : "no lines") + ")";
   // How each side of a board's outline box (board coordinates: top is min Y) is separated in a panel,
   // over every instance of the board: {top, right, bottom, left} → ["vscore"] | ["mousebite"] | both.
   function boardEdges(project, ref, boardId) {
@@ -761,8 +763,8 @@ globalThis.WafflePanel = (() => {
   const turnOf = i => i.rotation + " deg" + (i.rotation % 180 ? " clockwise" : "") + (i.mirror ? ", flipped (bottom side up)" : "");
   function describe(G, name) {
     const P = G.params, L = ["Panel " + name, "Size: " + r4(G.W) + " x " + r4(G.H) + " mm", "Array: " + P.rows + (P.rows === 1 ? " row" : " rows") + " x " + P.cols + (P.cols === 1 ? " column" : " columns") + ", " + G.instances.length + (G.instances.length === 1 ? " board" : " boards"),
-      "Separation: " + (G.mixed ? "V-score and " : "") + (!G.routed ? "V-score (lines on " + vcutName(G) + ")" : tabText(P) + " (" + G.tabs.length + (G.tabs.length === 1 ? " tab" : " tabs") + (P.tabs.hole > 0 ? ", " + G.bites.length + (G.bites.length === 1 ? " NPTH hole" : " NPTH holes") + " " + P.tabs.hole + " mm at " + P.tabs.pitch + " mm pitch" : " " + P.tabs.width + " mm wide") + ")"),
-      ...(G.mixed ? ["  V-score (lines on " + vcutName(G) + "): " + gapList(G, "vscore"), "  Tab routing: " + gapList(G, "mousebite")] : []),
+      "Separation: " + (G.mixed ? "V-score and " : "") + (!G.routed ? scoredText(G) : tabText(P) + " (" + G.tabs.length + (G.tabs.length === 1 ? " tab" : " tabs") + (P.tabs.hole > 0 ? ", " + G.bites.length + (G.bites.length === 1 ? " NPTH hole" : " NPTH holes") + " " + P.tabs.hole + " mm at " + P.tabs.pitch + " mm pitch" : " " + P.tabs.width + " mm wide") + ")"),
+      ...(G.mixed ? ["  " + scoredText(G) + ": " + gapList(G, "vscore"), "  Tab routing: " + gapList(G, "mousebite")] : []),
       "Board spacing: " + (G.spacingX === G.spacingY ? G.spacingX + " mm" : G.spacingX + " mm between columns, " + G.spacingY + " mm between rows") +
         (P.alternate ? "; every other " + (P.alternate === "both" ? "cell" : P.alternate === "rows" ? "row" : "column") + " turned 180 deg" : ""),
       ...(P.mill ? ["Routing: inside corners filleted for a " + r4(P.mill.radius * 2) + " mm bit"] : []), "Rails: " + (G.rails.map(r => r.side).join(", ") || "none") + (G.rails.length ? " (" + P.rails.width + " mm)" : ""),
