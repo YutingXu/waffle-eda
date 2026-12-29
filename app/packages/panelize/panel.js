@@ -1288,7 +1288,7 @@ globalThis.WafflePanel = (() => {
         const lo = p.box[k], hi = p.box[k + 2], d = l.at < lo ? lo - l.at : l.at > hi ? l.at - hi : -1;
         const at = l.axis === "x" ? [l.at, (p.box[1] + p.box[3]) / 2] : [(p.box[0] + p.box[2]) / 2, l.at];
         if (d < 0) add("error", "vscore-component", ["The V-score line at " + l.axis.toUpperCase() + " ", l.axis === "x" ? l.at : G.H - l.at, " runs through " + label(x, p.ref) + "."], at);
-        else if (d < rules.vScorePartClearance - 1e-6) add("warning", "vscore-component", [label(x, p.ref) + " is ", d, " from the V-score line at " + l.axis.toUpperCase() + " ", l.axis === "x" ? l.at : G.H - l.at, "; keep ", rules.vScorePartClearance, " (" + name + ")."], at);
+        else if (d < rules.vScorePartClearance - 1e-6) add("warning", "vscore-component", [label(x, p.ref) + " is ", d, " from the V-score line at " + l.axis.toUpperCase() + " ", l.axis === "x" ? l.at : G.H - l.at, "; keep ", rules.vScorePartClearance, " for " + name + "."], at);
       }
     }
     // Components overhanging their board into a neighbour or a rail.
@@ -1311,7 +1311,7 @@ globalThis.WafflePanel = (() => {
     const steel = G.instances.some(i => modelOf(i.board).flex?.resolved.stiffeners.some(s => /steel/i.test(s.material || ""))), need = steel ? rules.routeGapSteel : rules.routeGap;
     const gap = Math.min(...(G.mixed ? G.gaps.filter(g => g.cut !== "vscore").map(g => g.width) : [G.spacingX, G.spacingY]));
     if (G.routed && gap < need - 1e-6) add("warning", "route-gap", ["Board spacing ", gap, " is below the ", need, " " + (steel ? "that boards with steel stiffeners need" : "gap") + " for " + name + "."]);
-    if (G.rails.length < 4) add("warning", "flex-frame", "Flexible boards need a stiff panel: turn on the rails of all four sides (" + name + ").");
+    if (G.rails.length < 4) add("warning", "flex-frame", "Flexible boards need a stiff panel: turn on the rails of all four sides for " + name + ".");
   }
 
   // ------------------------------------------------------------------ panel check
@@ -1335,7 +1335,7 @@ globalThis.WafflePanel = (() => {
     if (G.scored) {
       const [vw, vh] = rules.vScoreMinPanel || [0, 0];
       if (Math.min(G.W, G.H) < Math.min(vw, vh) - 1e-6 || Math.max(G.W, G.H) < Math.max(vw, vh) - 1e-6)
-        add("error", "vscore-panel-size", ["V-score panels need at least ", vw, " x ", vh, " (" + name + "); this panel is ", G.W, " x ", G.H, ". Add rails or boards, or use tab routing."]);
+        add("error", "vscore-panel-size", ["V-score panels need at least ", vw, " x ", vh, " for " + name + "; this panel is ", G.W, " x ", G.H, ". Add rails or boards, or use tab routing."]);
       const sorted = {x: G.vlines.filter(l => l.axis === "x").map(l => l.at), y: G.vlines.filter(l => l.axis === "y").map(l => l.at)};
       for (const k of ["x", "y"]) for (let i = 1; i < sorted[k].length; i++) if (sorted[k][i] - sorted[k][i - 1] < rules.vScoreLineGap - 1e-6)
         add("warning", "vscore-gap", ["Parallel V-score lines ", sorted[k][i] - sorted[k][i - 1], " apart; " + name + " wants at least ", rules.vScoreLineGap, ". Use 0 spacing or at least ", rules.vScoreLineGap, "."]);
@@ -1378,7 +1378,7 @@ globalThis.WafflePanel = (() => {
             const d = WaffleGeometry.segmentDistance(s.a, s.b, l.a, l.b) - s.r;
             if (d < min) { min = d; at = l.axis === "x" ? [l.at, s.a[1]] : [s.a[0], l.at]; }
           }
-          if (min < rules.vScoreClearance - 1e-6) add("error", "vscore-copper", ["Copper ", Math.max(0, min), " from the V-score line at " + l.axis.toUpperCase() + " ", l.axis === "x" ? l.at : G.H - l.at, "; keep ", rules.vScoreClearance, " (" + name + ")."], at);
+          if (min < rules.vScoreClearance - 1e-6) add("error", "vscore-copper", ["Copper ", Math.max(0, min), " from the V-score line at " + l.axis.toUpperCase() + " ", l.axis === "x" ? l.at : G.H - l.at, "; keep ", rules.vScoreClearance, " for " + name + "."], at);
         }
         let near = 0, worst = Infinity, where = null;
         for (const b of G.bites) {
