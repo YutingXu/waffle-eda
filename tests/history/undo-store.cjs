@@ -7,9 +7,11 @@
 // Runs under Node and JavaScriptCore (scripts/test-jsc.sh undo-store).
 const assert = require("node:assert/strict");
 let budgetMB = 64;
+require("../../app/kernel/trace/kernel-host.js");
 globalThis.WafflePref = {get: (k, d) => k === "history.undoBudgetMB" ? budgetMB : d};
+globalThis.WaffleKernelHost.provide("prefs", globalThis.WafflePref);
 require(globalThis.UNDO_STORE_PATH || "../../app/kernel/transactions/undo-store.js");
-const U = WaffleUndoStore;
+const U = WaffleUndoStore, J = WaffleJournal;
 const json = x => JSON.stringify(x);
 const clock = () => globalThis.performance?.now?.() ?? Date.now();
 
@@ -30,12 +32,12 @@ function editor(project) {
   U.reset();
   const history = [], future = [];
   const snap = () => U.mark(project, {current: "b1", fileSession: SESSION, imports: IMPORTS});
-  return {history, future, get project() { return project; }, set project(p) { project = p; U.touch(p); },
-    edit(fn, label) { const before = snap(); const r = fn(project); if (r) project = r; U.checkpoint(history, future, before, label); U.touch(project); },
-    derive(fn) { fn(project); U.touch(project); },
+  return {history, future, get project() { return project; }, set project(p) { project = p; J.touch(p); },
+    edit(fn, label) { const before = snap(); const r = fn(project); if (r) project = r; U.checkpoint(history, future, before, label); J.touch(project); },
+    derive(fn) { fn(project); J.touch(project); },
     // The touch that follows a restore records nothing; with verification on, the sync compares the
     // whole project with what the replay left and throws on any difference.
-    go(n, tip) { const here = snap(), t = tip ? U.adopt(history, future, here, tip) : U.jump(history, future, here, n); if (!t) return null; project = U.root(); U.touch(project, undefined, true); U.sync(); return t; }};
+    go(n, tip) { const here = snap(), t = tip ? U.adopt(history, future, here, tip) : U.jump(history, future, here, n); if (!t) return null; project = J.root(); J.touch(project, undefined, true); J.sync(); return t; }};
 }
 const B = p => p.documents.find(d => d.id === "b1"), I = p => B(p).items;
 
@@ -45,7 +47,7 @@ const B = p => p.documents.find(d => d.id === "b1"), I = p => B(p).items;
   U.reset();
   const project = {name: "Drafts", documents: [{id: "s", kind: "schematic", name: "Sheet", items: []}], revisions: [], revisionStore: {}};
   const history = [], future = [];
-  const step = fn => { const before = U.mark(project); fn(); U.checkpoint(history, future, before); U.touch(project); };
+  const step = fn => { const before = U.mark(project); fn(); U.checkpoint(history, future, before); J.touch(project); };
   step(() => { project.revisionStore["a".repeat(32)] = "v" + "x".repeat(200000); project.revisions.push({id: "r1", letter: "A", status: "draft", root: "a".repeat(32)}); });
   step(() => { project.revisionStore["b".repeat(32)] = "v1"; project.revisions = [...project.revisions, {id: "r2", letter: "B", status: "draft", root: "b".repeat(32)}]; });
   assert.ok(U.stats().bytes < 100000 && U.stats().shadow < 100000, "the journal keeps no copy of the chunks (" + JSON.stringify(U.stats()) + ")");
@@ -65,7 +67,7 @@ const B = p => p.documents.find(d => d.id === "b1"), I = p => B(p).items;
     const before=U.mark(project);
     part.value=value;
     U.checkpoint(history,future,before);
-    U.touch(project);
+    J.touch(project);
   }
   edit("5k");
   assert.ok(U.jump(history,future,U.mark(project),-1));
@@ -80,17 +82,17 @@ const B = p => p.documents.find(d => d.id === "b1"), I = p => B(p).items;
 }
 // Folder reads before the first authored action do not allocate an Undo shadow or change footprint geometry.
 {
-  const p = board(32), e = editor(p), original = p.documents[1].items[0], version = U.libraryVersion();
+  const p = board(32), e = editor(p), original = p.documents[1].items[0], version = J.libraryVersion();
   const child = {id:"external",kind:"schematic",name:"Added sheet",items:[]};
   U.reconcile(p, () => p.documents.push(child), {structureChanged:true});
   assert.equal(U.stats().shadow, 0);
-  assert.equal(U.libraryVersion(), version);
-  assert.equal(U.root(), p);
+  assert.equal(J.libraryVersion(), version);
+  assert.equal(J.root(), p);
   const value = original.value;
   e.edit(() => { original.value = "10k"; }, "Change part");
-  const prior = U.libraryVersion(), other = {id:"second",kind:"schematic",name:"Second",items:[]};
+  const prior = J.libraryVersion(), other = {id:"second",kind:"schematic",name:"Second",items:[]};
   U.reconcile(p, () => p.documents.push(other), {structureChanged:true});
-  assert.equal(U.libraryVersion(), prior);
+  assert.equal(J.libraryVersion(), prior);
   e.go(-1);
   assert.equal(original.value, value);
   assert.equal(p.documents.at(-1), other);
@@ -98,9 +100,9 @@ const B = p => p.documents.find(d => d.id === "b1"), I = p => B(p).items;
   assert.equal(original.value, "10k");
   assert.equal(p.documents.at(-2), child);
   U.reset();
-  const beforeLibrary = U.libraryVersion();
+  const beforeLibrary = J.libraryVersion();
   U.reconcile(p, () => p.library.push({id:"d-new",name:"Loaded definition"}), {library:true});
-  assert.ok(U.libraryVersion() > beforeLibrary);
+  assert.ok(J.libraryVersion() > beforeLibrary);
   assert.equal(U.stats().shadow, 0);
   U.reset();
 }
@@ -109,39 +111,39 @@ const B = p => p.documents.find(d => d.id === "b1"), I = p => B(p).items;
 {
   const p = board(16), d = B(p), item = d.items[5], history = [], future = [], x = item.x;
   U.reset(p);
-  const shown = U.recordedChanges(d, null).seq, version = U.libraryVersion();
+  const shown = J.recordedChanges(d, null).seq, version = J.libraryVersion();
   assert.equal(U.stats().shadow, 0, "opening a verified folder remains lazy");
   const before = U.mark(p, {current:d.id});
   item.x += 1;
   U.checkpoint(history, future, before, "Move part");
-  U.record(p, {doc:d, items:[item]});
-  const edited = U.recordedChanges(d, shown);
+  J.record(p, {doc:d, items:[item]});
+  const edited = J.recordedChanges(d, shown);
   assert.deepEqual([...edited.ids], [item.id]);
   assert.equal(edited.items.get(item.id), item);
-  assert.equal(U.libraryVersion(), version);
+  assert.equal(J.libraryVersion(), version);
   assert.ok(U.jump(history, future, U.mark(p), -1));
   assert.equal(item.x, x);
   assert.ok(U.jump(history, future, U.mark(p), 1));
   assert.equal(item.x, x + 1);
 
   U.reset(p);
-  const unreported = U.recordedChanges(d, null).seq;
+  const unreported = J.recordedChanges(d, null).seq;
   item.x += 1;
-  U.touch(p);
-  U.sync(p);
-  assert.equal(U.recordedChanges(d, unreported).ids, null, "an unknown first change invalidates the earlier raster");
+  J.touch(p);
+  J.sync(p);
+  assert.equal(J.recordedChanges(d, unreported).ids, null, "an unknown first change invalidates the earlier raster");
 
   U.reset(p);
-  const oldDefinition = U.recordedChanges(d, null).seq, oldVersion = U.libraryVersion();
+  const oldDefinition = J.recordedChanges(d, null).seq, oldVersion = J.libraryVersion();
   U.reconcile(p, () => { p.library[0].footprint = {name:"Replacement"}; }, {library:true});
   U.mark(p);
-  assert.equal(U.recordedChanges(d, oldDefinition).ids, null, "disk hydration invalidates the old footprint cursor");
-  assert.ok(U.libraryVersion() > oldVersion);
+  assert.equal(J.recordedChanges(d, oldDefinition).ids, null, "disk hydration invalidates the old footprint cursor");
+  assert.ok(J.libraryVersion() > oldVersion);
 
   U.reset(p);
-  const oldOwner = U.recordedChanges(d, null).seq;
+  const oldOwner = J.recordedChanges(d, null).seq;
   U.mark(board(16));
-  assert.equal(U.recordedChanges(d, oldOwner).ids, null, "a different project cannot reuse the verified cursor");
+  assert.equal(J.recordedChanges(d, oldOwner).ids, null, "a different project cannot reuse the verified cursor");
   U.reset();
 }
 
@@ -181,8 +183,8 @@ globalThis.ATRIUM_UNDO_VERIFY = "throw";
   e.go(4); assert.equal(json(e.project), states[steps.length - 5]);
   e.go(-100); assert.equal(json(e.project), states[0], "a jump past the start stops at the oldest state");
   e.go(100); assert.equal(json(e.project), states[steps.length]);
-  assert.ok(U.stats().restored > 40, "every restore was compared: " + U.stats().restored);
-  assert.equal(U.stats().missed, 0);
+  assert.ok(J.stats().restored > 40, "every restore was compared: " + J.stats().restored);
+  assert.equal(J.stats().missed, 0);
 }
 // ---- key order: keys taken out and put back in another order --------------------------------------
 // An edit that deletes a container's keys and adds them again (a design replaced by a stored one keeps
@@ -203,27 +205,27 @@ for (const declared of [false, true]) {
     if (change) change(o);
   };
   for (let s = 0; s < 30; s++) {
-    const c = rnd(4), before = U.stats(), shadow = U.stats().bytes;
-    const edit = (fn, hint) => { const m = U.mark(p, {current: "b1"}); fn(); U.checkpoint(e.history, e.future, m); if (declared) U.record(p, hint); else { U.touch(p); U.sync(); } };
+    const c = rnd(4), before = J.stats(), shadow = U.stats().bytes;
+    const edit = (fn, hint) => { const m = U.mark(p, {current: "b1"}); fn(); U.checkpoint(e.history, e.future, m); if (declared) J.record(p, hint); else { J.touch(p); J.sync(); } };
     if (c === 0) edit(() => reorder(p), [{fields: ["name"]}]);
     else if (c === 1) edit(() => reorder(p, o => { o.name = "Rev " + s; }), [{fields: ["name"]}]);
     else if (c === 2) edit(() => reorder(d, o => { o.grid = .1 * (1 + rnd(5)); }), [{doc: d, items: [], fields: ["grid"]}]);
     else edit(() => reorder(d.pcbDrawing), [{doc: d, items: [], fields: ["pcbDrawing"]}]);
     assert.ok(U.stats().bytes - shadow < 4096, "step " + s + ": a key order costs its keys: " + (U.stats().bytes - shadow));
-    if (declared) assert.equal(U.stats().full, before.full, "step " + s + ": declared");
+    if (declared) assert.equal(J.stats().full, before.full, "step " + s + ": declared");
     states.length = e.history.length + 1; states[e.history.length] = json(p);
   }
   const n = e.history.length;
   while (e.go(-1)) assert.equal(json(p), states[e.history.length], "undo to step " + e.history.length + " restores the key order");
   while (e.go(1)) assert.equal(json(p), states[e.history.length], "redo to step " + e.history.length);
   for (let j = 0; j < 10; j++) { const to = rnd(n + 1); if (to - e.history.length) e.go(to - e.history.length); assert.equal(json(p), states[to], "jump to step " + to); }
-  assert.equal(U.stats().missed, 0);
+  assert.equal(J.stats().missed, 0);
   assert.equal(U.stats().mismatch, 0);
   // Undoing a key order serialises nothing (the containers it reorders are not compared again).
   if (declared) {
     globalThis.ATRIUM_UNDO_VERIFY = undefined;
     const m = U.mark(p, {current: "b1"});
-    reorder(p); U.checkpoint(e.history, e.future, m); U.record(p, [{fields: ["name"]}]);
+    reorder(p); U.checkpoint(e.history, e.future, m); J.record(p, [{fields: ["name"]}]);
     e.go(-1); e.go(1);   // the first undo after an edit compares the project once
     const stringify = JSON.stringify, parse = JSON.parse;
     let calls = 0;
@@ -273,7 +275,7 @@ globalThis.ATRIUM_UNDO_VERIFY = undefined;
     else { e.derive(p => { B(p).pcbDrawing.pours[1].count = rnd(9); }); line[at] = json(e.project); }
     assert.equal(json(e.project), line[at], "step " + n);
   }
-  assert.equal(U.stats().missed, 0, "no restore left the project other than the shadow");
+  assert.equal(J.stats().missed, 0, "no restore left the project other than the shadow");
 }
 globalThis.ATRIUM_UNDO_VERIFY = undefined;
 // ---- the first undo after an edit compares the project once; after it undo and redo compare nothing but what they put back
@@ -281,19 +283,19 @@ globalThis.ATRIUM_UNDO_VERIFY = undefined;
   const e = editor(board(3000)), d = B(e.project), item = I(e.project)[7];
   e.edit(() => { item.x += 1; });
   e.edit(() => { I(e.project).splice(40, 3); });
-  U.sync();
-  const first = U.stats().full;
+  J.sync();
+  const first = J.stats().full;
   e.go(-1); e.go(1);
-  const s0 = U.stats();
+  const s0 = J.stats();
   assert.equal(s0.full - first, 1, "the first undo compares what no edit declared");
-  e.go(-1); e.go(-1); e.go(1); e.go(1); U.sync();
-  const s1 = U.stats();
+  e.go(-1); e.go(-1); e.go(1); e.go(1); J.sync();
+  const s1 = J.stats();
   assert.equal(s1.full - s0.full, 0, "no comparison of the whole project after an undo or redo");
   assert.equal(s1.restored - s0.restored, 0, "nor a verification, with verification off");
   // What the editor changes after a restore it declares: the units it keeps across undo.
   U.jump(e.history, e.future, U.mark(e.project), -1);
-  e.project.units = "mil"; U.touch(e.project, {fields: ["units"]}, true); U.sync();
-  assert.equal(U.stats().full - s0.full, 0);
+  e.project.units = "mil"; J.touch(e.project, {fields: ["units"]}, true); J.sync();
+  assert.equal(J.stats().full - s0.full, 0);
   const kept = json(e.project);
   e.edit(() => { item.y = 99; }); e.go(-1);
   assert.equal(json(e.project), kept, "the declared change after a restore is recorded");
@@ -302,11 +304,11 @@ globalThis.ATRIUM_UNDO_VERIFY = undefined;
 // The revision record and the releases are not part of the design: texts that show the record are read again, as after a
 // parameter's edit, and what is worked out of the objects, the library and the project stays.
 {
-  const e = editor(board(40)), d = B(e.project), seen = () => { const {parameters, ...rest} = U.documentVersions(d, e.project); return [parameters, JSON.stringify(rest), U.libraryVersion()]; };
-  e.edit(() => { d.items[0].x += 1; }); U.sync();
+  const e = editor(board(40)), d = B(e.project), seen = () => { const {parameters, ...rest} = J.documentVersions(d, e.project); return [parameters, JSON.stringify(rest), J.libraryVersion()]; };
+  e.edit(() => { d.items[0].x += 1; }); J.sync();
   for (const change of [p => { p.revision = {letter: "A", status: "draft"}; }, p => { p.revision.status = "released"; }, p => { p.revisions = [{id: "a"}]; }, p => { p.revisions.push({id: "b"}); p.releases = [{id: "r", packages: []}]; }]) {
     const [parameters, rest, library] = seen();
-    e.edit(() => change(e.project)); U.sync();
+    e.edit(() => change(e.project)); J.sync();
     const [now, others, sameLibrary] = seen();
     assert.ok(now > parameters); assert.equal(sameLibrary, library); assert.equal(others.replace(/"outer":\d+/, ""), rest.replace(/"outer":\d+/, ""));
   }
@@ -321,13 +323,13 @@ globalThis.ATRIUM_UNDO_VERIFY = undefined;
     const here = U.mark(e.project);
     U.jump(e.history, e.future, here, 1);
     item.width = 7;   // after the restore, and not declared
-    U.touch(e.project, undefined, true);
-    assert.throws(() => U.sync(), /after an undo or redo/);
-    assert.equal(U.stats().missed, 1);
+    J.touch(e.project, undefined, true);
+    assert.throws(() => J.sync(), /after an undo or redo/);
+    assert.equal(J.stats().missed, 1);
     // A declared one passes.
     U.jump(e.history, e.future, U.mark(e.project), -1);
-    e.project.units = "mm"; U.touch(e.project, {fields: ["units"]}, true); U.sync();
-    assert.equal(U.stats().missed, 1);
+    e.project.units = "mm"; J.touch(e.project, {fields: ["units"]}, true); J.sync();
+    assert.equal(J.stats().missed, 1);
   } finally { globalThis.ATRIUM_UNDO_VERIFY = undefined; }
 }
 // A container that an edit replaced, changed by code that still held it while it was out, comes back as the same
@@ -338,14 +340,14 @@ for (const big of [false, true]) {
   try {
     const e = editor(board(big ? 3000 : 40)), d = B(e.project), drawing = d.pcbDrawing, sheet = e.project.documents[0], wire = sheet.items[0], first = e.project;
     const s0 = json(e.project);
-    e.edit(() => { d.pcbDrawing = {...drawing, extraKey: 1}; }); U.sync();
+    e.edit(() => { d.pcbDrawing = {...drawing, extraKey: 1}; }); J.sync();
     delete drawing.annotations; drawing.annotations = {late: true}; drawing.late = 1;   // the old drawing, changed while out
     e.go(-1);
     assert.equal(d.pcbDrawing, drawing, "the same object back");
     assert.equal(json(e.project), s0, "with what it held");
     e.edit(() => { I(e.project)[1].x = 5; }); e.go(-1);
     assert.equal(json(e.project), s0, "a later undo returns to it");
-    e.edit(() => { e.project.documents = e.project.documents.filter(x => x !== sheet); }); U.sync();
+    e.edit(() => { e.project.documents = e.project.documents.filter(x => x !== sheet); }); J.sync();
     sheet.items.push({id: "late", kind: "wire", points: [[0, 0], [2, 2]]}); wire.points[1][0] = 9;
     sheet.name = "Renamed while out";
     e.go(-1);
@@ -353,12 +355,12 @@ for (const big of [false, true]) {
     assert.equal(json(e.project), s0, "the document as it was");
     e.go(1); e.go(-1);
     assert.equal(json(e.project), s0, "redo then undo");
-    e.edit(() => { const q = JSON.parse(json(e.project)); q.name = "Opened"; return q; }); U.sync();
+    e.edit(() => { const q = JSON.parse(json(e.project)); q.name = "Opened"; return q; }); J.sync();
     first.name = "Changed after the Open"; I(first)[1].x = -1;
     e.go(-1);
     assert.equal(e.project, first);
     assert.equal(json(e.project), s0, "the project as it was");
-    assert.equal(U.stats().missed, 0, "the verification after each restore found nothing");
+    assert.equal(J.stats().missed, 0, "the verification after each restore found nothing");
   } finally { globalThis.ATRIUM_UNDO_VERIFY = undefined; }
 }
 // A container replaced by a copy of itself ({...old, size}) shares its lists and objects with that copy. What later
@@ -428,15 +430,15 @@ for (const big of [false, true]) {
     off();
   }
   const e = editor(make()), d = B(e.project), list = d.items;
-  e.edit(p => { p.documents = [d, p.documents[0], {...d, id: "copy"}]; }); U.sync();
+  e.edit(p => { p.documents = [d, p.documents[0], {...d, id: "copy"}]; }); J.sync();
   assert.equal(d.items, list, "a document that moved keeps its list");
 }
 // A project that comes back keeps the frozen revisions' chunks, which the journal leaves out, and a field recorded as null.
 {
   const p = board(5); p.revisionStore = {chunk: "v1"}; p.owner = null;
-  const e = editor(p); U.sync(p);
+  const e = editor(p); J.sync(p);
   const before = json(p);
-  e.edit(q => ({...q, name: "Copy"})); U.sync();
+  e.edit(q => ({...q, name: "Copy"})); J.sync();
   assert.deepEqual(U.project(e.history[0]).revisionStore, {chunk: "v1"}, "a kept state of the project before has them");
   delete p.owner;
   e.go(-1);
@@ -459,7 +461,7 @@ for (const big of [false, true]) {
 {
   const p = board(10); B(p).lengthTuning = {version: 1, targets: {"class:A": 10}, groups: []}; B(p).notesLayer = {id: "n", print: true};
   const e = editor(p), d = B(p), states = [json(p)], step = fn => { e.edit(fn); states.push(json(p)); };
-  U.sync(p);
+  J.sync(p);
   const saved = U.savedMark(p), before = d.lengthTuning, layer = d.notesLayer;
   step(() => { d.lengthTuning = {...d.lengthTuning, groups: [{name: "G"}]}; d.notesLayer = {...d.notesLayer, print: false}; });
   step(() => { const was = {...U.savedView(saved).doc("b1")}; for (const k of Object.keys(d)) delete d[k]; Object.assign(d, was); });
@@ -472,7 +474,7 @@ for (const big of [false, true]) {
 // A refill after an Undo stays with the state undone from; the Redo states above it keep their own copper.
 {
   const e = editor(board(20)), d = B(e.project), region = polygon => ({polygon, data: polygon});
-  d.pcbDrawing.pours = [region("a"), region("b")]; U.record(e.project);
+  d.pcbDrawing.pours = [region("a"), region("b")]; J.record(e.project);
   e.edit(() => { I(e.project)[1].x = 50; });
   e.edit(() => { d.pcbDrawing.pours.splice(0, 1, region("a2")); });
   const top = json(e.project);
@@ -487,12 +489,12 @@ for (const big of [false, true]) {
 // The same at the oldest state, when the refill lands before the next frame.
 {
   const e = editor(board(20)), d = B(e.project), region = polygon => ({polygon, data: polygon});
-  d.pcbDrawing.pours = [region("a"), region("b")]; U.record(e.project); U.prepareMark();
+  d.pcbDrawing.pours = [region("a"), region("b")]; J.record(e.project); U.prepareMark();
   const oldest = json(e.project);
   e.edit(() => { I(e.project)[1].x = 50; d.pcbDrawing.pours.splice(0, 1, region("a2")); });
   const top = json(e.project);
   e.go(-1); assert.equal(e.history.length, 0);
-  e.derive(() => { d.pcbDrawing.pours = [region("b9")]; }); U.sync();
+  e.derive(() => { d.pcbDrawing.pours = [region("b9")]; }); J.sync();
   U.prepareMark();
   e.go(1); assert.equal(json(e.project), top, "Redo from the oldest state after a refill");
   e.go(-1); assert.equal(json(e.project), oldest, "and Undo");
@@ -515,10 +517,10 @@ for (const big of [false, true]) {
   const verify = process.env.ATRIUM_UNDO_VERIFY; delete process.env.ATRIUM_UNDO_VERIFY; globalThis.ATRIUM_UNDO_VERIFY = "";
   try {
     const e = editor(board(20)), d = B(e.project);
-    d.pcbDrawing.pours = [{polygon: "g", data: "z".repeat(50000)}]; U.record(e.project); U.prepareMark();
-    e.edit(() => { d.pcbDrawing = {...d.pcbDrawing, note: 1}; }); U.sync();
+    d.pcbDrawing.pours = [{polygon: "g", data: "z".repeat(50000)}]; J.record(e.project); U.prepareMark();
+    e.edit(() => { d.pcbDrawing = {...d.pcbDrawing, note: 1}; }); J.sync();
     const drag = U.mark(e.project);
-    d.pcbDrawing.pours = []; U.touch(e.project); U.sync();
+    d.pcbDrawing.pours = []; J.touch(e.project); J.sync();
     assert.ok(U.copperBytes() >= 50000, "the copper that went");
     U.rollback(drag);
     assert.equal(U.copperBytes(), 0, "the copper that is back in the project");
@@ -540,8 +542,8 @@ for (const big of [false, true]) {
 {
   const e = editor(board(100));
   const s0 = json(e.project), before = U.mark(e.project, {});
-  I(e.project)[3].width = 9; I(e.project).push({id: "x"}); U.touch(e.project);
-  U.sync();
+  I(e.project)[3].width = 9; I(e.project).push({id: "x"}); J.touch(e.project);
+  J.sync();
   const p = U.rollback(before);
   assert.equal(p, e.project); assert.equal(json(p), s0);
   assert.equal(e.history.length, 0);
@@ -596,11 +598,11 @@ for (const big of [false, true]) {
   const states = [JSON.stringify(project)];
   for (let k = 0; k < 3; k++) { history.push(legacy()); I(project)[k].width = 1 + k; states.push(JSON.stringify(project)); }
   const before = legacy(); project.name = "after load"; states.push(JSON.stringify(project));
-  U.checkpoint(history, future, before); U.touch(project); U.sync();
+  U.checkpoint(history, future, before); J.touch(project); J.sync();
   assert.ok(history.every(t => t.pos != null), "legacy entries lifted");
-  let here = U.mark(project, {}); U.jump(history, future, here, -4); project = U.root();
+  let here = U.mark(project, {}); U.jump(history, future, here, -4); project = J.root();
   assert.equal(JSON.stringify(project), states[0]);
-  here = U.mark(project, {}); U.jump(history, future, here, 4); project = U.root();
+  here = U.mark(project, {}); U.jump(history, future, here, 4); project = J.root();
   assert.equal(JSON.stringify(project), states[4]);
 }
 // ---- byte budget ---------------------------------------------------------------------------------
@@ -636,10 +638,10 @@ const noted = n => { const p = board(n); for (const i of I(p)) i.note = NOTE + i
   assert.equal(e.history.length, 3, "moving a large board among the documents drops no step");
 }
 // The copy's size is that of a copy made now, whatever was edited, undone and redone.
-const sameCopy = (e, what) => { U.sync(); const now = U.stats().shadow, other = U.create(); other.record(e.project); assert.equal(now, other.stats().shadow, "the copy's size after " + what); other.dispose(); };
+const sameCopy = (e, what) => { J.sync(); const now = U.stats().shadow, other = U.create(); other.journal.record(e.project); assert.equal(now, other.stats().shadow, "the copy's size after " + what); other.dispose(); };
 {
   const e = editor(board(200));
-  U.sync(e.project);
+  J.sync(e.project);
   e.edit(p => { I(p).length = 50; }); sameCopy(e, "a delete");
   e.go(-1); sameCopy(e, "its undo"); e.go(1); sameCopy(e, "its redo");
   e.edit(p => { p.documents.pop(); }); e.go(-1); sameCopy(e, "a document's delete undone");
@@ -650,7 +652,7 @@ const sameCopy = (e, what) => { U.sync(); const now = U.stats().shadow, other = 
   const p = board(10), late = Array.from({length: 20}, (_, n) => ({id: "late" + n, kind: "schematic", name: "Late " + n, items: []}));
   p.documents.push(...late);
   const e = editor(p);
-  U.sync(p);
+  J.sync(p);
   for (const d of late) U.reconcile(p, () => { for (let i = 0; i < 1000; i++) d.items.push({id: d.id + "-" + i, kind: "text", text: NOTE}); }, {doc: d});
   for (const d of late) e.edit(q => { q.documents.splice(q.documents.indexOf(d), 1); });
   assert.ok(held() > 3e6 && held() <= LIMIT, "the deleted sheets count: " + held());
@@ -660,8 +662,8 @@ const sameCopy = (e, what) => { U.sync(); const now = U.stats().shadow, other = 
 // the history alone holds it. (Held as runs: tests/pcb/pour-copper-proportional.cjs.)
 {
   const SIZE = 1500000, copper = c => c.repeat(SIZE), pcb = (id, c) => ({id, kind: "pcb", name: id, items: [], pcbDrawing: {annotations: {}, pours: [{polygon: "g", data: copper(c)}]}});
-  const counts = (n, what) => { U.sync(); const h = held(); assert.ok(h >= n * SIZE && h < n * SIZE + 20000, what + ": " + h + " for " + n + " of " + SIZE); };
-  const open = () => { const e = editor({name: "P", library: [], documents: [pcb("a", "a"), pcb("b", "b"), {id: "s", kind: "schematic", items: []}]}); U.sync(e.project); return e; };
+  const counts = (n, what) => { J.sync(); const h = held(); assert.ok(h >= n * SIZE && h < n * SIZE + 20000, what + ": " + h + " for " + n + " of " + SIZE); };
+  const open = () => { const e = editor({name: "P", library: [], documents: [pcb("a", "a"), pcb("b", "b"), {id: "s", kind: "schematic", items: []}]}); J.sync(e.project); return e; };
   budgetMB = 64;
   let e = open();
   e.edit(p => { p.documents.push(pcb("c", "c")); }); counts(0, "a board added is the project's");
@@ -692,18 +694,18 @@ const sameCopy = (e, what) => { U.sync(); const now = U.stats().shadow, other = 
     else items.push({...base, kind: "track", layer: "Top", width: .22, points: [[x, y], [x + .5, y - .5], [x + 2.15, y - .5]]});
   }
   const e = editor({format: "atrium", version: 8, name: "Dense", library: [], documents: [{id: "b1", kind: "pcb", name: "Dense", items}]});
-  e.edit(() => {}); U.sync();
+  e.edit(() => {}); J.sync();
   const b0 = U.stats().bytes, full = json(e.project).length, rec = [], syncs = [], undos = [], redos = [];
   for (let k = 0; k < 20; k++) {
     let t = clock();
     const before = U.mark(e.project, {});
     const it = e.project.documents[0].items; it[k * 997].x += 1; it[k * 997 + 50].x += 1;
-    U.checkpoint(e.history, e.future, before); U.touch(e.project);
+    U.checkpoint(e.history, e.future, before); J.touch(e.project);
     rec.push(clock() - t);
-    t = clock(); U.sync(); syncs.push(clock() - t);
+    t = clock(); J.sync(); syncs.push(clock() - t);
   }
-  for (let k = 0; k < 10; k++) { const t = clock(); e.go(-1); undos.push(clock() - t); U.sync(); }
-  for (let k = 0; k < 10; k++) { const t = clock(); e.go(1); redos.push(clock() - t); U.sync(); }
+  for (let k = 0; k < 10; k++) { const t = clock(); e.go(-1); undos.push(clock() - t); J.sync(); }
+  for (let k = 0; k < 10; k++) { const t = clock(); e.go(1); redos.push(clock() - t); J.sync(); }
   const per = (U.stats().bytes - b0) / 20, med = a => a.sort((x, y) => x - y)[a.length >> 1];
   assert.ok(per < 4096, "a two-object step costs a few hundred bytes: " + Math.round(per));
   assert.ok(med(rec) < 1, "recording a step < 1 ms: " + med(rec).toFixed(3));
@@ -711,10 +713,10 @@ const sameCopy = (e, what) => { U.sync(); const now = U.stats().shadow, other = 
   console.log("25.6k board: " + (full / 1048576).toFixed(2) + " M chars; per step " + Math.round(per) + " B, record " + med(rec).toFixed(3) +
     " ms, idle sync " + med(syncs).toFixed(1) + " ms, undo " + med(undos).toFixed(2) + " ms, redo " + med(redos).toFixed(2) + " ms");
   // A History-panel jump over 200 steps each way: one replay, not one object index per step.
-  for (let k = 0; k < 200; k++) { const before = U.mark(e.project, {}); const it = e.project.documents[0].items; for (let j = 0; j < 20; j++) it[(k * 131 + j * 977) % it.length].x += .1; U.checkpoint(e.history, e.future, before); U.touch(e.project); U.sync(); }
+  for (let k = 0; k < 200; k++) { const before = U.mark(e.project, {}); const it = e.project.documents[0].items; for (let j = 0; j < 20; j++) it[(k * 131 + j * 977) % it.length].x += .1; U.checkpoint(e.history, e.future, before); J.touch(e.project); J.sync(); }
   const tip = json(e.project), steps = e.history.length - 1;
-  let t = clock(); e.go(-steps); const back = clock() - t; U.sync();
-  t = clock(); e.go(steps); const fwd = clock() - t; U.sync();
+  let t = clock(); e.go(-steps); const back = clock() - t; J.sync();
+  t = clock(); e.go(steps); const fwd = clock() - t; J.sync();
   assert.equal(json(e.project), tip, "back and forward over " + steps + " steps lands on the same design");
   assert.ok(back < 300 && fwd < 300, "a " + steps + "-step jump each way: " + back.toFixed(1) + " / " + fwd.toFixed(1) + " ms");
   console.log("jump over " + steps + " steps: back " + back.toFixed(1) + " ms, forward " + fwd.toFixed(1) + " ms");
@@ -732,7 +734,7 @@ const sameCopy = (e, what) => { U.sync(); const now = U.stats().shadow, other = 
   const drag = U.mark(e.project, {current: "b1"}), x0 = I(e.project)[5].x;
   I(e.project)[5].x = x0 + 7;                                       // the drag moves the part
   e.derive(p => { B(p).pcbDrawing.pours[1] = {...B(p).pcbDrawing.pours[1], data: "D".repeat(500)}; });
-  U.sync();                                                         // an idle pass records the mid-drag state
+  J.sync();                                                         // an idle pass records the mid-drag state
   I(e.project)[5].x = x0;                                           // Esc restores the part (no touch)
   U.rollback(drag);
   assert.equal(json(e.project), S0, "the cancelled drag leaves nothing, the mid-drag pour included");
@@ -744,10 +746,10 @@ const sameCopy = (e, what) => { U.sync(); const now = U.stats().shadow, other = 
 {
   const e = editor(board(50));
   const drag = U.mark(e.project, {current: "b1"}), x0 = I(e.project)[5].x;
-  I(e.project)[5].x = x0 + 4; U.touch(e.project); U.sync();          // moved away, recorded
-  I(e.project)[5].x = x0; U.touch(e.project);                         // and back
+  I(e.project)[5].x = x0 + 4; J.touch(e.project); J.sync();          // moved away, recorded
+  I(e.project)[5].x = x0; J.touch(e.project);                         // and back
   assert.equal(U.changes(drag, {live: true}).length, 0, "a round-trip drag is no change");
-  I(e.project)[5].x = x0 + 1; U.touch(e.project);
+  I(e.project)[5].x = x0 + 1; J.touch(e.project);
   assert.equal(U.changes(drag, {live: true}).length, 1, "a real move is a change");
   // unchanged() sees in-place edits nobody reported (a drag mutates without touch()).
   const m2 = U.mark(e.project, {current: "b1"});
@@ -759,44 +761,44 @@ const sameCopy = (e, what) => { U.sync(); const now = U.stats().shadow, other = 
 // Paint-time readers can distinguish an unrecorded edit from an empty committed journal range.
 {
   const e = editor(board(50)), d = B(e.project), item = d.items[5];
-  const drag = U.mark(e.project, {current: d.id}), start = U.recordedChanges(d).seq;
+  const drag = U.mark(e.project, {current: d.id}), start = J.recordedChanges(d).seq;
   item.x += 1;
   assert.equal(U.unchanged(drag, e.project), false);
   U.checkpoint(e.history, e.future, drag, "Move part");
-  const move = U.recordedChanges(d, start);
+  const move = J.recordedChanges(d, start);
   assert.deepEqual([...move.ids], [item.id]);
   assert.equal(move.items.get(item.id), item);
   e.go(-1);
-  const undo = U.recordedChanges(d, move.seq);
+  const undo = J.recordedChanges(d, move.seq);
   assert.deepEqual([...undo.ids], [item.id]);
   assert.equal(undo.items.get(item.id).x, 5);
   e.go(1);
-  const redo = U.recordedChanges(d, undo.seq);
+  const redo = J.recordedChanges(d, undo.seq);
   assert.deepEqual([...redo.ids], [item.id]);
   assert.equal(redo.items.get(item.id).x, 6);
 
-  const outer = U.outer(), libraryVersion = U.libraryVersion();
+  const outer = J.outer(), libraryVersion = J.libraryVersion();
   e.edit(p => { p.library[0].footprint = {name: "Replacement footprint"}; });
-  assert.deepEqual(U.recordedChanges(d, redo.seq), {seq: null, ids: null, items: null});
-  assert.equal(U.unrecorded(), true, "reading the committed journal does not synchronize it");
-  const library = U.changed(d, redo.seq);
+  assert.deepEqual(J.recordedChanges(d, redo.seq), {seq: null, ids: null, items: null});
+  assert.equal(J.unrecorded(), true, "reading the committed journal does not synchronize it");
+  const library = J.changed(d, redo.seq);
   assert.equal(library.ids.size, 0);
-  assert.ok(U.outer() > outer, "a library edit invalidates dependencies outside the items");
-  assert.ok(U.libraryVersion() > libraryVersion, "in-place definition edits invalidate geometry caches");
-  const afterLibrary = U.libraryVersion();
+  assert.ok(J.outer() > outer, "a library edit invalidates dependencies outside the items");
+  assert.ok(J.libraryVersion() > libraryVersion, "in-place definition edits invalidate geometry caches");
+  const afterLibrary = J.libraryVersion();
 
-  item.x += .5; U.record(e.project);
-  const visibleCommit = U.recordedChanges(d, library.seq);
+  item.x += .5; J.record(e.project);
+  const visibleCommit = J.recordedChanges(d, library.seq);
   assert.deepEqual([...visibleCommit.ids], [item.id]);
-  assert.equal(U.unrecorded(), false, "a visible commit can paint from the journal immediately");
+  assert.equal(J.unrecorded(), false, "a visible commit can paint from the journal immediately");
 
   e.derive(() => { d.pcbDrawing.pours[0] = {...d.pcbDrawing.pours[0], data: "changed pour"}; });
-  assert.deepEqual(U.recordedChanges(d, visibleCommit.seq), {seq: null, ids: null, items: null});
-  assert.equal(U.changed(d, visibleCommit.seq).ids.size, 0, "the pour cache is separate from the item journal");
-  assert.equal(U.libraryVersion(), afterLibrary, "copper updates do not invalidate library geometry");
+  assert.deepEqual(J.recordedChanges(d, visibleCommit.seq), {seq: null, ids: null, items: null});
+  assert.equal(J.changed(d, visibleCommit.seq).ids.size, 0, "the pour cache is separate from the item journal");
+  assert.equal(J.libraryVersion(), afterLibrary, "copper updates do not invalidate library geometry");
   e.edit(p => { p.documents = p.documents.filter(doc => doc === d); });
-  U.sync();
-  assert.equal(U.recordedChanges(d, library.seq).ids, null, "document replacement invalidates the prior cursor");
+  J.sync();
+  assert.equal(J.recordedChanges(d, library.seq).ids, null, "document replacement invalidates the prior cursor");
 }
 // Feedback for a one-part replay reads only direct references already in its journal.
 {
@@ -805,7 +807,7 @@ const sameCopy = (e, what) => { U.sync(); const now = U.stats().shadow, other = 
   const before = U.mark(p,{current:d.id}), x = item.x;
   U.checkpoint(history,future,before,"Move part");
   item.x += 1;
-  U.record(p,{doc:d,items:[item]});
+  J.record(p,{doc:d,items:[item]});
   function feedback(n, expected) {
     U.jump(history,future,U.mark(p,{current:d.id}),n);
     assert.equal(item.x,expected);
@@ -854,40 +856,40 @@ const sameCopy = (e, what) => { U.sync(); const now = U.stats().shadow, other = 
   doc.items.push(item);
   U.reset();U.mark(project);U.prime();
   function edit(mutate,{compound=false,explicit=true,mixed=false}={}){
-    const before=U.mark(project),prior=item.widget.state,stats=U.stats();
+    const before=U.mark(project),prior=item.widget.state,stats=J.stats();
     item.widget={...item.widget,state:mutate(prior)};
     if(compound)item.text="Scoped frame and cell";
     if(mixed)item.widget.state.columns[0].title="A changed in place";
     const scope=T.cellUndoScope(doc,item,prior,item.widget.state);
     U.checkpoint(history,future,before,"Edit table");
-    U.record(project,mixed?[scope,{doc,items:[item.id]}]:explicit?scope:{doc,items:[item]});
-    assert.equal(U.stats().tableCells-stats.tableCells,explicit&&!compound&&!mixed?1:0);
-    assert.equal(U.stats().tableSnapshots,stats.tableSnapshots);
-    return {before,json:JSON.stringify(project),hash:U.hash()};
+    J.record(project,mixed?[scope,{doc,items:[item.id]}]:explicit?scope:{doc,items:[item]});
+    assert.equal(J.stats().tableCells-stats.tableCells,explicit&&!compound&&!mixed?1:0);
+    assert.equal(J.stats().tableSnapshots,stats.tableSnapshots);
+    return {before,json:JSON.stringify(project),hash:J.hash()};
   }
   const change=(r,c,text)=>s=>T.change(s,state.rows[r].id,state.columns[c].id,{content:text===null?null:{kind:"literal",text}});
-  const start=JSON.stringify(project), initialHash=U.hash();
+  const start=JSON.stringify(project), initialHash=J.hash();
   const first=edit(change(32,0,'new, }, \\ "quoted"'));
   const second=edit(change(32,1,null));
   const third=edit(change(32,1,"Restored to the end as a new cell"));
   const full=edit(change(0,0,"Compound"),{compound:true});
   const mixed=edit(change(0,1,"Second hint"),{mixed:true});
-  const pre=U.stats().tableSnapshots;
+  const pre=J.stats().tableSnapshots;
   const summary=U.changeSummary(first.before,second.before);
   assert.deepEqual(summary.rows[0].modified[0][1].widget.state,{tableVersion:1,cellsChanged:true});
-  assert.equal(U.stats().tableSnapshots,pre);
+  assert.equal(J.stats().tableSnapshots,pre);
   const actual=()=>JSON.stringify(project);
   function go(dir,text,hash){
     assert.ok(U.jump(history,future,U.mark(project),dir));
     assert.equal(actual(),text);
-    assert.equal(U.hash(),hash);
+    assert.equal(J.hash(),hash);
     assert.equal(doc.items[0],item);
   }
   go(-1,full.json,full.hash);go(-1,third.json,third.hash);
-  const beforeReplay=U.stats().tableSnapshots;
+  const beforeReplay=J.stats().tableSnapshots;
   go(-1,second.json,second.hash);go(-1,first.json,first.hash);go(-1,start,initialHash);
   go(1,first.json,first.hash);go(1,second.json,second.hash);go(1,third.json,third.hash);
-  assert.equal(U.stats().tableSnapshots,beforeReplay);
+  assert.equal(J.stats().tableSnapshots,beforeReplay);
   go(1,full.json,full.hash);go(1,mixed.json,mixed.hash);
   go(-3,second.json,second.hash);
   const alternate=edit(change(69,0,"Alternate branch"));
@@ -909,19 +911,35 @@ const sameCopy = (e, what) => { U.sync(); const now = U.stats().shadow, other = 
 // Hashing the shadow in idle callbacks: one that timed out (the browser gave no idle period, as headless
 // Chrome on macOS) hashes for its own few milliseconds, not 256 values, so a board's warm-up ends.
 {
-  const previous = globalThis.WaffleIdle, jobs = new Map();
-  let id = 0;
-  globalThis.WaffleIdle = {idle(fn) {jobs.set(++id, fn); return id;}, cancel(job) {jobs.delete(job);}};
+  const jobs = new Map();
+  let id = -1; // starts at 0 to cover 0-based scheduler handles
+  const previous = U.scheduler({idle(fn) {jobs.set(++id, fn); return id;}, cancel(job) {jobs.delete(job);}});
   try {
     U.reset();
     const tracks = Array.from({length: 3000}, (_, i) => ({id: "t" + i, kind: "track", layer: "Top", width: .2, points: [[i, 0], [i + .5, 0]]}));
-    U.mark({id: "p", library: [], documents: [{id: "d", kind: "pcb", items: tracks}]});
+    const p = {id: "p", library: [], documents: [{id: "d", kind: "pcb", items: tracks}]};
+    U.mark(p);
     assert.equal(jobs.size, 1, "marking a project hashes its shadow later");
     const [job, warm] = jobs.entries().next().value;
+    assert.equal(job, 0, "0-based handle is tracked");
     jobs.delete(job);
     warm({didTimeout: true, timeRemaining: () => 0});
     assert.equal(jobs.size, 0, "a timed-out idle callback hashes the 3,000-object shadow without asking for another");
-  } finally { U.reset(); globalThis.WaffleIdle = previous; }
+    // Switching schedulers while a timer or touch is pending still cancels on the scheduler that created it.
+    tracks[0].width = .3;
+    J.touch(p);
+    assert.equal(jobs.size, 1, "touch schedules idle recording on the active scheduler");
+    U.scheduler(null);
+    J.sync(p);
+    assert.equal(jobs.size, 0, "sync cancels pending touch work on the scheduler that created it");
+    U.reset();
+    U.scheduler({idle(fn) {jobs.set(++id, fn); return id;}, cancel(job) {jobs.delete(job);}});
+    U.mark({id: "p2", library: [], documents: [{id: "d", kind: "pcb", items: tracks}]});
+    assert.equal(jobs.size, 1, "a second mark schedules warm-up on the active scheduler");
+    U.scheduler(null);
+    U.reset();
+    assert.equal(jobs.size, 0, "reset cancels pending work on the scheduler that created it");
+  } finally { U.reset(); U.scheduler(previous); }
 }
 // ---- outside changes: they enter without a step, and Undo stays each step's own ------------------------
 // Whatever somebody else puts into the project between a step and its Undo (a sheet read late, a file changed on
@@ -1071,7 +1089,7 @@ const sameCopy = (e, what) => { U.sync(); const now = U.stats().shadow, other = 
       edit() {
         const before = read(p), wrote = [], name = id("step");
         spot = rnd(3) ? pick(places(p).filter(([path, v]) => rnd(4) === 0 || Array.isArray(v) && byId(v, path)).concat([["/library"]]))[0] : "/library";
-        e.edit(() => { for (let k = 1 + rnd(3); k > 0; k--) wrote.push(...change("user", rnd(3) ? worked() : undefined)); }); U.sync();
+        e.edit(() => { for (let k = 1 + rnd(3); k > 0; k--) wrote.push(...change("user", rnd(3) ? worked() : undefined)); }); J.sync();
         step(name, before, wrote); forked(line); line = [...line, name];
       },
       undo() {
@@ -1124,7 +1142,7 @@ const sameCopy = (e, what) => { U.sync(); const now = U.stats().shadow, other = 
         const free = d => d.items.filter(i => !held.items.includes(i)), doc = pick(p.documents.filter(d => free(d).length)), before = read(p), name = id("peer");
         if (!doc) return;
         const item = pick(free(doc));
-        U.peerPatch(p, () => { item.v = id("v"); U[uid % 2 ? "record" : "recordLater"](p, {doc, items: [item]}, held.mark); });
+        J.peerPatch(p, () => { item.v = id("v"); J[uid % 2 ? "record" : "recordLater"](p, {doc, items: [item]}, held.mark); });
         log.set(name, entry(before, [])); held.items.push(item); held.peers.push(name); spot = "/documents/" + doc.id + "/items"; count.peer++;
       },
       drag() {
@@ -1141,7 +1159,7 @@ const sameCopy = (e, what) => { U.sync(); const now = U.stats().shadow, other = 
         const moved = item.x !== x || peers.length > 0;
         assert.equal(U.unchanged(mark, p, hint), !moved, "a drop knows whether it moved anything");
         if (!moved) return;
-        U.checkpoint(e.history, e.future, mark, "drag"); U.touch(p, hint); U.sync();
+        U.checkpoint(e.history, e.future, mark, "drag"); J.touch(p, hint); J.sync();
         step(name, before, peers.flatMap(s => [...log.get(s).touched])); forked(line); line = [...line, name]; count.dropped++;
       }
     };
@@ -1150,21 +1168,21 @@ const sameCopy = (e, what) => { U.sync(); const now = U.stats().shadow, other = 
       const now = read(p);
       if (clean) {
         const moved = [...diff(clean.values, now.values).keys()], name = k => k.split("/").at(-1);
-        const edits = U.itemEdits(p, clean.cursor), saved = U.savedChanges(clean.saved), view = U.savedView(clean.saved), review = U.sinceReview(clean.review);
+        const edits = J.itemEdits(p, clean.cursor), saved = U.savedChanges(clean.saved), view = U.savedView(clean.saved), review = U.sinceReview(clean.review);
         if (edits?.updates) { const ids = new Set([...edits.updates.map(u => u.after.id), ...edits.structure.flatMap(s => [...s.added.map(i => i.id), ...s.removed])]); assert.deepEqual(moved.filter(k => !ids.has(name(k))), [], "a live session is told"); }
         if (saved) assert.deepEqual(moved.filter(k => k.startsWith("/documents/") && !saved.has(k.split("/")[2])), [], "a tab knows its document changed");
         if (view) assert.deepEqual([...diff(clean.values, read(view.project()).values)], [], "the saved state reads as it was");
         if (review) assert.ok(review.length || !moved.length, "a reviewed restore is told");
         const outside = U.outsideSince(clean.saved);
         if (outside) {
-          const then = read(outside.project), edits = U.itemEdits(p, outside.cursor), own = edits?.updates && new Set([...edits.updates.map(u => u.after.id), ...edits.structure.flatMap(s => [...s.added.map(i => i.id), ...s.removed])]);
+          const then = read(outside.project), edits = J.itemEdits(p, outside.cursor), own = edits?.updates && new Set([...edits.updates.map(u => u.after.id), ...edits.structure.flatMap(s => [...s.added.map(i => i.id), ...s.removed])]);
           if (!clean.undone) assert.deepEqual([...diff(clean.values, then.values).keys()].filter(k => !meet([k], clean.outside)), [], "what came from outside holds no edit");
           if (own) assert.deepEqual([...diff(then.values, now.values).keys()].filter(k => !own.has(name(k))), [], "and the edits hold nothing that came from outside");
           count.apart++;
         }
         if (edits?.updates || saved || view || review) count.cursor++;
       }
-      if (!clean || rnd(4) === 0) clean = {values: now.values, outside: new Set(), cursor: U.itemEdits(p, null, true).cursor, saved: U.savedMark(p), review: U.reviewMark(p)};
+      if (!clean || rnd(4) === 0) clean = {values: now.values, outside: new Set(), cursor: J.itemEdits(p, null, true).cursor, saved: U.savedMark(p), review: U.reviewMark(p)};
     }
     let at = 0, action;
     try {

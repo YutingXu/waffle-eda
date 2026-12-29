@@ -103,7 +103,7 @@
     "app/pcb-list.js": "app/packages/pcb-editing/pcb-list.js",
     "app/pcb-net-labels.js": "app/shell/canvas-host/pcb-net-labels.js",
     "app/pcb-patch.js": "app/packages/import-export-altium/pcb-patch.js",
-    "app/pcb-pours.js": "app/packages/pcb-pours/pcb-pours.js",
+    "app/pcb-pours.js": "app/kernel/geometry/pcb-pours.js",
     "app/pcb-selection-inspector.js": "app/packages/pcb-editing/pcb-selection-inspector.js",
     "app/pcb-text.js": "app/packages/pcb-editing/pcb-text.js",
     "app/pcb-text-rich.js": "app/packages/pcb-editing/pcb-text-rich.js",
@@ -295,7 +295,7 @@
     "app/packages/pcb-editing/pcb-list.js",
     "app/shell/canvas-host/pcb-net-labels.js",
     "app/packages/import-export-altium/pcb-patch.js",
-    "app/packages/pcb-pours/pcb-pours.js",
+    "app/kernel/geometry/pcb-pours.js",
     "app/packages/pcb-editing/pcb-selection-inspector.js",
     "app/packages/pcb-editing/pcb-text.js",
     "app/packages/pcb-editing/pcb-text-rich.js",
@@ -346,6 +346,7 @@
     "app/shell/palette-search/search-index.js",
     "app/shell/workbench/selection-clipboard.js",
     "app/packages/editor-tools/selection-memory.js",
+    "app/packages/translator-worker/import-formats.js",
     "app/shared/parsers/sexpr.js",
     "app/packages/spice/sim-menu.js",
     "app/packages/pcb-editing/smart-guides.js",
@@ -364,6 +365,9 @@
     "app/packages/editor-tools/templates.js",
     "app/shell/prefs-theme-i18n/theme-picker.js",
     "app/packages/pcb-routing/timing-vision.js",
+    "app/kernel/trace/kernel-host.js",
+    "app/kernel/journal/fixed-journal.js",
+    "app/kernel/journal/journal.js",
     "app/kernel/transactions/undo-store.js",
     "app/shared/geometry-graphics/vectorize.js",
     "app/shell/navigation/view-config.js",
@@ -431,7 +435,7 @@
     "app/packages/import-export-altium/sch-patch.js": {
       "TS2345": 1
     },
-    "app/shared/parsers/sexpr.js": {
+    "app/packages/translator-worker/import-formats.js": {
       "TS2339": 2,
       "why": "A custom Error.fatal flag and a union of importer modules where only some have link()."
     },

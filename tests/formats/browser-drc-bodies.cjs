@@ -73,7 +73,7 @@ async function linked(browser, url) {
 
   // Another check that takes the worker from the bodies: they are judged after it.
   const net = "WaffleDRCView.checkNet('N1')";
-  for (const [what, meanwhile] of [["DRC on a net", {bodies: net}], ["a plan of every check", {bodies: "WaffleChecks.scheduler.plan()"}], ["DRC that a check of a net stops", {bodies: "WaffleDRCView.run()", batch: net}]]) {
+  for (const [what, meanwhile] of [["DRC on a net", {bodies: net}], ["a plan of every check", {bodies: "WaffleFollow.plan()"}], ["DRC that a check of a net stops", {bodies: "WaffleDRCView.run()", batch: net}]]) {
     await page.evaluate(todo => { window.meanwhile = todo; change("pcb", "b2", {x: 20}); }, meanwhile);
     await page.waitForFunction(() => !Object.keys(window.meanwhile).length);
     await found("", what);
@@ -369,7 +369,7 @@ async function main() {
     });
     await page.waitForFunction(() => asked.includes("bodies"));
     await settle(page);
-    assert.deepEqual(await page.evaluate(() => [!!WaffleUndoStore.verifiedDocumentVersions(WaffleNavHost.doc(), WaffleNavHost.project()), asked.filter(x => x === "whole board").length]), [true, 1]);
+    assert.deepEqual(await page.evaluate(() => [!!WaffleJournal.verifiedDocumentVersions(WaffleNavHost.doc(), WaffleNavHost.project()), asked.filter(x => x === "whole board").length]), [true, 1]);
 
     // Without the rule there is nothing to say, and nothing is asked.
     await page.evaluate(() => { const H = WaffleNavHost, d = H.doc(), rules = structuredClone(WaffleRules.stored(d, H.project())); rules.list = rules.list.filter(r => r.type !== "componentClearance"); H.edit(() => WaffleProjectRules.store(H.project(), d, rules), "Rules"); });

@@ -208,11 +208,11 @@ globalThis.WaffleCanvasInput = (() => {
     // selected object lying under another one (a tap cycles down to it).
     function selectedAt(s) {
       const item=s.hit?.item;
-      if (s.grip) return true;
+      if (s.grip || s.hit?.grip===true) return true;
       if (!item || !active(s)) return false;
       if (s.pane.input) return !!s.pane.input.selected?.(item);
       // What a tool keeps of its own (a drawing, a panel, Board Planning): selected when it is that tool's current pick.
-      if (s.hit.pick) return s.hit.grip===true || host(s).toolAt?.(null,s.pane.view.scale?.())?.item?.id===item.id;
+      if (s.hit.pick) return host(s).toolAt?.(null,s.pane.view.scale?.())?.item?.id===item.id;
       const ids=new Set(host(s).selection?.()||[]);
       if (!ids.size) return false;
       if (ids.has(item.id)) return true;
@@ -297,7 +297,7 @@ globalThis.WaffleCanvasInput = (() => {
       s.hit=host(s).hit(s.pane.canvas,e.clientX,e.clientY); s.offset=null; s.grip=false;
       s.startWorld=s.hit?.point || world(s,s.start);
       if(!s.pane.input && active(s)){
-        const local=host(s).toolAt?.(s.startWorld,s.pane.view.scale?.());
+        const local=host(s).toolAt?.(s.startWorld,s.pane.view.scale?.(),e);
         if(local){s.hit={...s.hit,...local};s.tool=local.tool||s.tool;}
       }
       if(e.pointerType==="touch" && active(s)){
@@ -402,7 +402,7 @@ globalThis.WaffleCanvasInput = (() => {
     }
     // Tapping a selected object again selects the next object under the finger, as Altium's repeated click.
     function cycle(s,e,at,modified) {
-      if (e.pointerType!=="touch" || s.tool!=="select" || modified || !s.selected || !s.hit?.item || s.pane.input || s.hit.pick) return false;
+      if (e.pointerType!=="touch" || s.tool!=="select" || modified || !s.selected || !s.hit?.item || s.pane.input || s.hit.pick || s.hit.grip===true) return false;
       const h=host(s), list=h.hit(s.pane.canvas,at[0],at[1],true);
       if (!Array.isArray(list) || !list.length) return false;
       const ids=h.selection(), c=s.cycle, pickable=i=>h.selectable?.(i)!==false;
@@ -425,7 +425,7 @@ globalThis.WaffleCanvasInput = (() => {
       const item=s.hit?.item;
       // A checkbox or field claims its own hit rectangle. Keep tool placement and modifier edits on the ordinary path.
       const modified=e.shiftKey||e.ctrlKey||e.metaKey||e.altKey||e.pointerType==="touch"&&Object.values(keys).some(Boolean);
-      if(id && s.tool==="select" && active(s) && !s.pane.input && !modified &&
+      if(id && s.tool==="select" && active(s) && !s.pane.input && !modified && !s.hit?.grip &&
         (item.kind==="textframe" || item.kind==="reviewItem" || globalThis.WaffleNotebook?.isNote?.(item))) {
         if(dispatch(s.pane.canvas,"waffle-canvas-tap",{...detail(s,e),source:"tap"})) return;
       }
@@ -548,7 +548,7 @@ globalThis.WaffleCanvasInput = (() => {
           legacy.set(id,p);
         }
         const end=e.type==="touchend"||e.type==="touchcancel";
-        const ev={type:types[e.type],pointerId:id,pointerType:"touch",isPrimary:true,button:0,buttons:end?0:1,
+        const ev={type:types[e.type],target:contact.target,pointerId:id,pointerType:"touch",isPrimary:true,button:0,buttons:end?0:1,
           clientX:contact.clientX,clientY:contact.clientY,width:2*(contact.radiusX||1),height:2*(contact.radiusY||1),
           pressure:end?0:contact.force||.5,tiltX:0,tiltY:0,twist:0,timeStamp:e.timeStamp,
           shiftKey:e.shiftKey,ctrlKey:e.ctrlKey,metaKey:e.metaKey,altKey:e.altKey};

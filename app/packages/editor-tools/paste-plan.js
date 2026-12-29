@@ -87,11 +87,12 @@ globalThis.WafflePastePlan = (() => {
       return i;
     });
     const bounds=A.docBounds({...doc,outline:[],items},defsForPreview);
-    const media=globalThis.WaffleClipboardMedia,transfer=media?.binding(clip);
+    const media=globalThis.WaffleClipboardMedia;let transfer=media?.binding(clip);
     // library: the definitions commit adds to the project.
     return {items,defs:defsForPreview,bounds,library:newDefs,left,cancel(){if(transfer)media.cancel(transfer);},commit(at){
       checkImages();
-      if(transfer)media.commit(clip,doc,transfer);
+      // (Once: an edit that is refused may be made again.)
+      if(transfer){media.commit(clip,doc,transfer);transfer=null;}
       for(const def of newDefs)project.library.push(def);
       // A reused definition names the same 3D model as the copied one, so its STEP blob comes along too.
       if(clip.blobs)for(const k in clip.blobs)(project.blobs||={})[k]||=clip.blobs[k];

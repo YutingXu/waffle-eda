@@ -442,11 +442,7 @@ globalThis.WaffleTableEditor=(()=>{
           feedback(WaffleI18n.plural(result.count, "query row")+(result.removed?", "+result.removed+" removed":""));
         }catch(error){if(current()){latestQuery=rev;feedback(error.message);}}
       };
-      if(host.stageEdit)queryJob=host.stageEdit("idle",queryKey,update);
-      else {
-        const timer=setTimeout(update,0);
-        queryJob={current:()=>true,cancel:()=>clearTimeout(timer)};
-      }
+      queryJob=WaffleFollow.stage("idle",queryKey,update);
     }
     const auto=select("Live query",[["on","On"],["off","Off"]],()=>{refresh();queueQuery();});
     // The inspector: one block in the rail, so its sections keep the library's spacing between them.

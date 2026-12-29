@@ -227,6 +227,7 @@ Users can stop everything with **Ctrl/⌘+Shift+Esc**, **Esc** three times while
 | [`api.simulation.channel`](#api-simulation-channel) | read:project |
 | [`api.simulation.fieldSolve`](#api-simulation-fieldsolve) | read:project |
 | [`api.assets.read`](#api-assets-read) | none |
+| [`api.jobs.run`](#api-jobs-run) | none |
 | [`api.external.tools`](#api-external-tools) | run:external |
 | [`api.external.run`](#api-external-run) | run:external |
 | [`api.external.cancel`](#api-external-cancel) | run:external |
@@ -757,7 +758,7 @@ Connectivity of a document.
 - **Permission:** read:project
 - **Parameters:**
   - `options` (object): `{doc}`: document id (default: the active document).
-- **Returns:** Schematics: `{nets: [{name, pins, wires, conflict}], byPin: {"partId/pin": net}, byWire: {wireId: net}, byTag: {id: net}}` (`byTag`: each net label, power port, port, off-sheet connector and junction). Boards: the editor's connectivity report as plain data.
+- **Returns:** Schematics: `{nets: [{name, pins, wires, conflict}], byPin: {"partId/pin": net}, byWire: {wireId: net}, byTag: {id: net}}` (`byTag`: each net label, power port, port, off-sheet connector and junction). Boards: the editor's connectivity report as plain data. It reads poured copper with the project's rules, as the ratsnest and the rule check do.
 
 ```js
 const c = await api.query.connectivity();
@@ -807,8 +808,8 @@ Collect edits and apply them as one guarded proposal and one undo step.
 - **Permission:** propose:edits or write:edits
 - **Parameters:**
   - `label` (string): Undo label (optional; `transaction(fn)` works).
-  - `fn` (function(tx)): Called once with `tx`: `add(item, {doc}) → id`, `update(id, patch)` (`null` deletes a field; `id` and `kind` never change), `move(id, dx, dy)`, `transform(id, {x, y, angle})` (parts), `remove(id | ids)`, `setDocument(doc, {name, grid, outline, sheet})` (`sheet` is a schematic's `{size, orientation}`, the choices of Properties › Document settings), `addDefinition(def) → id`, `select(ids)`. May be async.
-- **Returns:** `{applied, added: [ids], removed, result}`; `{applied: 0, declined: true}` when the user discards a review; the other results of `proposals.review`. `result` is what `fn` returned.
+  - `fn` (function(tx)): Called once with `tx`: `add(item, {doc}) → id`, `update(id, patch)` (`null` deletes a field; `id` and `kind` never change), `move(id, dx, dy)`, `transform(id, {x, y, angle})` (parts), `remove(id | ids)`, `setDocument(doc, {name, grid, outline, sheet})` (`sheet` is a schematic's `{size, orientation}`, the choices of Properties › Document settings; a new `outline` keeps the board's cutouts and is refused when they do not fit it), `addDefinition(def) → id`, `select(ids)`. May be async.
+- **Returns:** `{applied, added: [ids], removed, result}`; `{applied: 0, declined: true}` when the user discards a review; the other results of `proposals.review`. `result` is what `fn` returned. `notes` (string[]) is there when something followed that you did not write, such as a linked channel that was unlinked.
 - **Limit:** Operations per transaction: 200,000.
 
 Every operation is checked against the model rules and the whole project is validated afterwards; if anything fails, nothing changes and the error names the operation. With `propose:edits` the user reviews the changes and may keep a subset. Reads inside `fn` see the project as it was before. Object kinds that can be added: part, wire, track, graphic, label, netlabel, junction, via, pad.
@@ -1480,6 +1481,27 @@ const r = await api.simulation.fieldSolve({...layer.geometry, w: 0.2}, {fGHz: 1}
 console.log(r.z0.toFixed(1) + " Ω, " + r.delay.toFixed(2) + " ps/mm");
 ```
 
+## Long work
+
+Jobs that the extension declares in its manifest (`contributes.jobs`).
+
+<a id="api-jobs-run"></a>
+### `api.jobs.run(id, args)`
+
+Run a job this extension declares (`contributes.jobs`) in a worker of its own. The command's time limit stands still meanwhile, and the user sees the progress with Cancel.
+
+- **Permission:** none
+- **Parameters:**
+  - `id` (string): A job id from `contributes.jobs`.
+  - `args` (any JSON value): What the job gets as `args` (default `null`).
+- **Returns:** What the job's `run` returned, as JSON data
+
+Fails when the job fails, passes one of its limits or is cancelled, and when the design changed since a job with an `input` began. See [Long work](extensions.md#long-work).
+
+```js
+const {missing} = await api.jobs.run("audit", {ratio: 1.2});
+```
+
 ## External programs
 
 Programs the user installed and chose in Preferences › External Tools (run:external, desktop app only).
@@ -1544,7 +1566,7 @@ if (!tools[0].configured) await api.external.configure("ngspice");
 
 ## Features
 
-Editor features exposed to extensions. Reads need read:project; edits go through proposals.
+Editor features exposed to extensions. Reads need read:project; edits go through proposals. Their engines work beside the editor, and your command's time limit stands still while it waits for one. An answer about a design that changed meanwhile is refused, also when your own extension made the edit: wait for the answer before you edit. One engine works at a time and extensions take turns, so a quick call can wait behind a long one of another extension. `length` and `query.connectivity` do not wait for an engine, but they wait while the user drags an object. An extension can have 32 calls waiting, and an engine that says nothing for 5 minutes is stopped.
 
 <a id="api-features"></a>
 ### `api.features()`
@@ -1834,4 +1856,4 @@ There is no `document`, `window`, `localStorage`, `indexedDB`, `importScripts`, 
 | `context.settings` | The settings' values when the extension activated (read fresh ones with `api.settings.get()`). |
 | `context.subscriptions` | Push anything with `dispose()` here; it is disposed when the extension stops, reloads or is disabled. |
 
-_100 calls._
+_101 calls._

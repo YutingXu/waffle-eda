@@ -25,7 +25,7 @@ const assert = require("node:assert/strict"), fs = require("node:fs"), os = requ
 const P = require("../support/app-source-paths.cjs");
 for (const m of ["model", "parts", "spatial", "connectivity", "sch-objects", "pcb-pours", "pcb-appearance", "stackup", "impedance", "rigid-flex", "altium-rules", "net-intent", "signals", "rules",
   "board-shape", "viastack", "polygon-pour", "pdn", "ipc2152", "si", "return-path", "erc", "design-query", "undo-store", "edit-summary", "insights", "insights-pcb", "insights-sch"]) require(P.appFile(m + ".js"));
-const A = Waffle, I = WaffleInsights, U = WaffleUndoStore, S = WaffleStackup, PP = WafflePolygonPour, SI = WaffleSI, SG = WaffleSignals;
+const A = Waffle, I = WaffleInsights, U = WaffleUndoStore, J = WaffleJournal, S = WaffleStackup, PP = WafflePolygonPour, SI = WaffleSI, SG = WaffleSignals;
 const quick = process.argv.includes("--quick");
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
@@ -95,19 +95,19 @@ function makeProject(count, seed) {
 
 // A small editor over the undo store, as editor.js uses it, and the editor's insights client.
 function editor(project) {
-  U.reset(); U.touch(project); U.sync(project);
+  U.reset(); J.touch(project); J.sync(project);
   const history = [], future = [];
   return {
     get project() { return project; },
-    edit(fn, touched) { const before = U.mark(project); fn(project); U.checkpoint(history, future, before); U.touch(project, touched); },
-    derive(fn, touched) { fn(project); U.touch(project, touched); },
-    go(n) { const t = U.jump(history, future, U.mark(project), n); if (!t) return false; project = U.root(); U.touch(project, undefined, true); return true; }
+    edit(fn, touched) { const before = U.mark(project); fn(project); U.checkpoint(history, future, before); J.touch(project, touched); },
+    derive(fn, touched) { fn(project); J.touch(project, touched); },
+    go(n) { const t = U.jump(history, future, U.mark(project), n); if (!t) return false; project = J.root(); J.touch(project, undefined, true); return true; }
   };
 }
 const SI_CHECKS = ["returnPlane", "diffPair", "crosstalk"];
 function client(ed, docOf) {
   const e = I.engine();
-  const start = opts => e.update(ed.project, docOf(), defs, {store: U}, {prefs: false, checks: SI_CHECKS, ...opts});
+  const start = opts => e.update(ed.project, docOf(), defs, {store: J}, {prefs: false, checks: SI_CHECKS, ...opts});
   // stop: a pass left after n steps, let go or returned (back), with a clock that has it yield wherever it can.
   // True when it ended before that.
   // between: with it, after the n steps it makes an edit while the pass runs, which takes m steps more (or ends).
@@ -687,7 +687,7 @@ test("a pass that stops before it ends: what it worked out with an edit since un
     {id: "pg", kind: "polygon", net: "GND", layer: "Inner 4", points: rect(30, 25, 40, 35)}]); p.documents[0].items.push({id: "g4", kind: "polygon", net: "GND", layer: "Inner 4", points: rect(0, 0, 25, 40)}); return p; });
   let res = s.check("open");
   const sv = s.doc.items.find(i => i.id === "sv"), pg = s.doc.items.find(i => i.id === "pg");
-  const stop = () => { const it = s.c.e.update(s.ed.project, s.doc, defs, {store: U}, {prefs: false, checks: SI_CHECKS}); let r; do r = it.next(); while (!r.done && !(r.value?.phase === "check" && r.value.id === "crosstalk")); return r.done; };
+  const stop = () => { const it = s.c.e.update(s.ed.project, s.doc, defs, {store: J}, {prefs: false, checks: SI_CHECKS}); let r; do r = it.next(); while (!r.done && !(r.value?.phase === "check" && r.value.id === "crosstalk")); return r.done; };
   s.ed.edit(() => { sv.x = 21; sv.y = 10.5; pg.points = rect(15, 5, 25, 15); }, s.on([sv, pg]));
   assert.equal(stop(), false, "the pass stopped before it ended");
   s.ed.edit(() => { sv.x = 50; sv.y = 35; pg.points = rect(45, 25, 55, 35); }, s.on([sv, pg]));
@@ -771,7 +771,7 @@ test("a refill whose pass stopped, put back: the copper is read as it is", () =>
     const s = session(board), t = s.doc.items.find(i => i.id === "c0");
     const own = s.doc.pcbDrawing.pours, filled = own.map(r => r.layer === "Inner 1" ? whole.find(q => q.layer === "Inner 1") : r);
     if (!opening) { s.c.pass(); s.ed.edit(() => { t.points[0] = [4, 10]; }, s.on([t])); }
-    ended = s.c.stop(n, false, {}, () => { pours(() => filled)(s); if (n % 2) U.changed(s.doc, null); }, m); // (recorded by another reader, or not yet)
+    ended = s.c.stop(n, false, {}, () => { pours(() => filled)(s); if (n % 2) J.changed(s.doc, null); }, m); // (recorded by another reader, or not yet)
     if (!ended) { pours(() => own)(s); s.check((opening ? "the first pass, " : "") + "the hole filled at step " + n + ", " + (m > 100 ? "the pass run to its end" : m + " more")); }
   }
 });
@@ -844,7 +844,7 @@ test("what passes that stopped read of objects since undone is let go", () => {
   for (let k = 0; k < 40; k++) {
     const p = {id: "c" + k, kind: "part", def: "c0402", ref: "C" + k, value: "100n", x: 20.3, y: 10, angle: 0, pinNets: {"1": "GND", "2": "P3V3"}};
     s.ed.edit(() => { s.doc.items.push(p); }, s.on([p]));
-    const it = s.c.e.update(s.ed.project, s.doc, defs, {store: U}, {prefs: false});
+    const it = s.c.e.update(s.ed.project, s.doc, defs, {store: J}, {prefs: false});
     for (let r = it.next(); !(r.value?.phase === "check" && r.value.id === "silk"); r = it.next()) assert.ok(!r.done, "the pass stopped");
     if (!k) assert.ok(s.c.e.state(s.doc.id).landBoxes.has("c0"), "the pass read the part's lands");
     s.ed.go(-1);
@@ -1052,7 +1052,7 @@ test("a part that joins a pair's next stage makes the stage's nets fast for the 
 
 test("Efficiency mode: the heavy pass after skipped ones reads what the edits changed, not the board", () => {
   const B = makeProject(600, 77), ed = editor(B.project), docOf = () => ed.project.documents[0], e = I.engine();
-  const s = {ed, get doc() { return docOf(); }}, pass = heavy => drain(e.update(ed.project, docOf(), defs, {store: U}, {prefs: false, checks: SI_CHECKS, skipHeavy: !heavy}));
+  const s = {ed, get doc() { return docOf(); }}, pass = heavy => drain(e.update(ed.project, docOf(), defs, {store: J}, {prefs: false, checks: SI_CHECKS, skipHeavy: !heavy}));
   pass(true);
   const K = e.state(s.doc.id).memo.get("si.kept"), r = rng(78), list = ops(B, s).filter(([k]) => /track|via|part|undo|redo/.test(k));
   for (let step = 1; step <= (quick ? 12 : 36); step++) {

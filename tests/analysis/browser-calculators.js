@@ -159,10 +159,10 @@ module.exports = async function calculators(browser) {
     await shot("rc","dark");
     await picker.focus(); await page.keyboard.press("Escape");
     const backgroundJobs = await page.evaluate(()=>{
-      const h=WaffleNavHost, stage=h.stageEdit; let count=0;
-      h.stageEdit=(...args)=>{ if (args[1]==="calculators") count++;return stage(...args); };
+      const h=WaffleNavHost, real=WaffleFollow; let count=0;
+      globalThis.WaffleFollow={...real,stage(...args) { if (args[1]==="calculators") count++;return real.stage(...args); }};
       try { h.select([]);h.setHighlight("CLK");h.setHighlight(""); }
-      finally { h.stageEdit=stage; }
+      finally { globalThis.WaffleFollow=real; }
       return count;
     });
     assert.equal(backgroundJobs,0,"closed calculators schedule no selection or highlight work");

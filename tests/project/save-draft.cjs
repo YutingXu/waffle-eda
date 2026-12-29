@@ -14,7 +14,7 @@
 const assert = require("node:assert/strict");
 for (const f of ["model", "parts", "eco", "save-cache", "undo-store"]) require(require("../support/app-source-paths.cjs").appFile(f + ".js"));
 require("../pcb/dense-board.js");
-const ECO = WaffleECO, SC = WaffleSaveCache, U = WaffleUndoStore, quick = typeof process !== "undefined" && process.argv?.includes("--quick");
+const ECO = WaffleECO, SC = WaffleSaveCache, U = WaffleUndoStore, J = WaffleJournal, quick = typeof process !== "undefined" && process.argv?.includes("--quick");
 const rng = seed => () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
 
 function run(size, steps, seed, label, options) {
@@ -31,7 +31,7 @@ function run(size, steps, seed, label, options) {
   const sheet = Waffle.sheet("schematic", "Other");
   for (let k = 0; k < 40; k++) sheet.items.push({id: "s" + k, kind: "label", text: "A" + k, x: k, y: 0});
   p.documents.push(sheet);
-  U.reset(); U.touch(p); U.sync(p);
+  U.reset(); J.touch(p); J.sync(p);
   const A = SC.create(options?.chunks), B = SC.create(options?.chunks), history = [], future = [];
   let uid = 0, drafts = 0, patched = 0, written = 0, prevA = null, prevB = null, keysA = 0, keysB = 0, items = true, itemDrafts = 0, unrecorded = 0;
   // What recovery storage holds for A: every record written, by key (a chunk not written again is read from here).
@@ -102,13 +102,13 @@ function run(size, steps, seed, label, options) {
     // (the journal may record a move far in a long list as the items between, past what it keeps)
     if (!told || told === "jump" || name === "one moves far in the list") items = false;
     // (an edit left to the journal to find can read as many items: the draft may then be made whole)
-    if (Array.isArray(told) && told[0]?.library) U.record(p, told);
-    else if (Array.isArray(told) && r() < .6) U.record(p, {doc: told[0], items: told[1]}); else { U.record(p); items = false; }
+    if (Array.isArray(told) && told[0]?.library) J.record(p, told);
+    else if (Array.isArray(told) && r() < .6) J.record(p, {doc: told[0], items: told[1]}); else { J.record(p); items = false; }
     // Several edits between two drafts, as a burst before the autosave runs.
     if (r() < .3) continue;
     // An edit the journal has not recorded yet when the draft runs: its text of the item is older.
     // (the journal cannot certify that draft, so the one after it is made whole too)
-    if (r() < .15) { const i = pick(d.items); i.note = "u" + (++uid); U.touch(p); items = false; unrecorded++; draft(name + " (step " + k + ", unrecorded)"); items = false; continue; }
+    if (r() < .15) { const i = pick(d.items); i.note = "u" + (++uid); J.touch(p); items = false; unrecorded++; draft(name + " (step " + k + ", unrecorded)"); items = false; continue; }
     // A draft that is not written: the next one is made against the one written before it.
     if (options?.unwritten && r() < .1) { const j = A.draft(p, prevA, {journal: true}); while (!j.step(0.5)); items = false; }
     draft(name + " (step " + k + ")");
@@ -134,10 +134,10 @@ function run(size, steps, seed, label, options) {
   moved.x = (moved.x ?? 0) + 5;
   assert.equal(SC.textOf(kept), JSON.stringify(kept), "the cache holds the compact text of an item it read");
   assert.notEqual(SC.textOf(moved), JSON.stringify(moved), "and an older one of an item changed since");
-  U.touch(p); U.sync(p);
+  J.touch(p); J.sync(p);
   const before = JSON.stringify(p), history = [], future = [], m = U.mark(p);
   moved.x += 1; kept.x = (kept.x ?? 0) + 1;
-  U.checkpoint(history, future, m, "move"); U.record(p, {doc: d, items: [moved, kept]});
+  U.checkpoint(history, future, m, "move"); J.record(p, {doc: d, items: [moved, kept]});
   U.jump(history, future, U.mark(p), -1);
   assert.equal(JSON.stringify(p), before, "undo puts each item back as it was when the journal read it");
   U.reset(); SC.reset();

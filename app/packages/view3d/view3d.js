@@ -628,7 +628,7 @@ void main(){
   const BODY_MODULES = ["WaffleSTEP", "WaffleBoardShape", "WaffleStackup", "WaffleRigidFlex", "WaffleGeometryMaterial"];
   const modulesChanged = (names, refs) => names.some((name, i) => globalThis[name] !== refs[i]);
   const moduleRefs = names => names.map(name => globalThis[name]);
-  const versionsOf = (project, doc, committed) => globalThis.WaffleUndoStore?.documentVersions?.(doc, project, committed) ?? null;
+  const versionsOf = (project, doc, committed) => globalThis.WaffleJournal?.documentVersions?.(doc, project, committed) ?? null;
   const bodyKey = asset => asset.zlib || asset.stepText || asset.link || [asset.model.mediaType, asset.model.sha256, asset.model.byteLength].join("/");
   const BODY_LIMIT = 128 * 1048576, SNAP_PX = 14;
   // The shapes this view has read, as WaffleSTEP.mesh takes them.
@@ -642,7 +642,7 @@ void main(){
     return excluded;
   }
   function meshGeometry(project, doc, revision, versions, c) {
-    const R = globalThis.WaffleResolvedGeometry, U = globalThis.WaffleUndoStore;
+    const R = globalThis.WaffleResolvedGeometry, U = globalThis.WaffleJournal;
     if (!R) throw Error("Load the resolved geometry module before requesting a 3D mesh.");
     if (versions || U?.verifiedDocumentVersion?.(doc) != null)
       return R.read({kind: "editor", project, root: doc});
@@ -655,7 +655,7 @@ void main(){
   const profile = (geometry, doc) => geometry.owner({documentId: doc.id, instancePath: [], kind: "board"})
     ?.features.filter(f => f.key.role === "profile").map(({ink, polarity}) => [ink, polarity]) || [];
   function bodyChanges(c, doc, geometry, change) {
-    const parts = new Set(), items = globalThis.WaffleUndoStore?.documentItems?.(doc, c.project)?.byId;
+    const parts = new Set(), items = globalThis.WaffleJournal?.documentItems?.(doc, c.project)?.byId;
     let board = !c.profile.length && change.bounds.length > 0;
     for (const owner of change.owners) {
       if (owner.kind === "board") {
@@ -685,7 +685,7 @@ void main(){
     // No part names the definition that the active variant fits in its place.
     if (old?.library !== versions?.library) {
       const alternates = globalThis.WaffleVariants?.alternates(project, doc);
-      const changed = alternates?.size && globalThis.WaffleUndoStore?.libraryChanges(old?.library, versions?.library);
+      const changed = alternates?.size && globalThis.WaffleJournal?.libraryChanges(old?.library, versions?.library);
       if (changed === null || changed && [...changed].some(id => alternates.has(id))) return null;
     }
     const variantSig = globalThis.WaffleVariants?.signature?.(project) || "";
@@ -1592,7 +1592,7 @@ void main(){
       } : buildMesh;
       try {
         const versions = versionsOf(project, d, true);
-        if (!host && !fallback && same && built.revision !== revision && !versions && globalThis.WaffleUndoStore?.root() === project) {
+        if (!host && !fallback && same && built.revision !== revision && !versions && globalThis.WaffleJournal?.root() === project) {
           waitForJournal();
           return;
         }

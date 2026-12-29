@@ -1,6 +1,6 @@
 "use strict";
 const assert = require("node:assert/strict");
-for (const file of ["model", "source-file", "sexpr", "format-2-codec", "format-2-units", "format-2-values",
+for (const file of ["model", "source-file", "zip", "sexpr", "format-2-codec", "format-2-units", "format-2-values",
   "design-query-record", "format-2-model", "import-sidecars", "import-reports", "undo-store", "translator-precision"])
   require(require("../support/app-source-paths.cjs").appFile(file + ".js"));
 const cleanup = require("../support/import-worker.cjs")({client:true});
@@ -165,14 +165,14 @@ async function main() {
   assert.equal(Number(field(labelLine,"LOCATION.X_FRAC"))%100000,59);
   assert.equal(Number(field(labelLine,"LOCATION.Y_FRAC"))%100000,1);
 
-  const history=[], redo=[], U=WaffleUndoStore;
+  const history=[], redo=[], U=WaffleUndoStore, J = WaffleJournal;
   U.reset();const mark=U.mark(project,{current:board.id});
   part.angle=-13.987654321;part.x=8.000003;
-  U.checkpoint(history,redo,mark,"Rotate and move");U.touch(project);
+  U.checkpoint(history,redo,mark,"Rotate and move");J.touch(project);
   out=await outputs();
   assert.equal(out.k.at[2],"13.987654321");assert.equal(out.rotation,"13.987654321");assert.equal(out.k.at[0],"8.000003");
   assert.equal(out.k.at[1],"3.000007");
-  assert.ok(U.jump(history,redo,U.mark(project,{current:board.id}),-1));U.touch(project);
+  assert.ok(U.jump(history,redo,U.mark(project,{current:board.id}),-1));J.touch(project);
   assert.equal((await outputs()).rotation,"12.1234567894");
 
   // Draft input can lie in the old integer's rounding cell and still be an authored edit.
@@ -203,6 +203,7 @@ async function main() {
   assert.ok(R.discard("scope-altium"));
   assert.equal(R.provenance().some(g=>g.precision),false);
   assert.equal(await S.sha(input("src",sch).bytes),a.provenance.files[0].sha256);
+  for (const bad of [Infinity, -Infinity, "abc", "1e1000"]) assert.throws(() => WaffleGeometry.ccwAngle(bad), /Invalid decimal quantity/);
   console.log("Exact foreign precision passed for scoped native fields, grids, rotation, edit, Undo and discard.");
 }
 require("../support/async-suite.cjs")(async()=>{

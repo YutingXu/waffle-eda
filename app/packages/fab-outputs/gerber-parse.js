@@ -1554,11 +1554,11 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       return isExcellonText(sample, base) || isGerberText(sample);
     }
     // -----------------------------------------------------------------------
-    // ZIP extraction delegating strictly to WaffleImportFormats.unzip (sexpr.js). again() unpacks that file once more,
+    // ZIP extraction delegating strictly to WaffleZip.unzip (zip.js). again() unpacks that file once more,
     // for a reader that lost its bytes.
     function extractArchive(bytes) {
-      const unzip = globalThis.WaffleImportFormats?.unzip;
-      if (typeof unzip !== "function") throw Error("ZIP extraction requires WaffleImportFormats.");
+      const unzip = globalThis.WaffleZip?.unzip;
+      if (typeof unzip !== "function") throw Error("ZIP extraction requires WaffleZip.");
       const raw = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
       const map = unzip(raw);
       const files = [];
@@ -1828,7 +1828,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       return DESIGN_DROP_EXT.test(s);
     }
     function hasWaffleManifest(bytes) {
-      const unzip = G.WaffleImportFormats?.unzip;
+      const unzip = G.WaffleZip?.unzip;
       if (typeof unzip !== "function") return false;
       try {
         const map = unzip(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
@@ -1898,7 +1898,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
         const name = item.name || "layer.gbr";
         const data = item.data ?? item.content ?? item.text ?? item;
         if (/\.zip$/i.test(name)) {
-          await G.WaffleLazy?.need?.("WaffleImportFormats");
+          await G.WaffleLazy?.need?.("WaffleZip");
           if (isStale()) return { stale: true, parsed: [], errors, emptyArchives };
           const buf = data instanceof Uint8Array ? data : data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(0);
           try {
@@ -1957,7 +1957,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       }
       if (isStale()) return { done: true };
       if (routeDesigns && loaded.length === 1 && /\.zip$/i.test(loaded[0].name)) {
-        await G.WaffleLazy?.need?.("WaffleImportFormats");
+        await G.WaffleLazy?.need?.("WaffleZip");
         if (isStale()) return { done: true };
         if (hasWaffleManifest(loaded[0].data)) {
           let hasCamInZip = false;

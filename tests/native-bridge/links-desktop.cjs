@@ -165,7 +165,7 @@ async function lazyFolderLinks() {
       folderRelease:async () => {}
     }
   });
-  const U = WaffleUndoStore, B = WaffleButter, live = session.project;
+  const U = WaffleUndoStore, J = WaffleJournal, B = WaffleButter, live = session.project;
   let active = sheet.id, geometry, focusCount = 0;
   U.reset(live);
   U.mark(live);
@@ -208,7 +208,7 @@ async function lazyFolderLinks() {
     const savedBoard = session.loadedDocument(pcb.id);
     const local = savedBoard.items.find(item=>item.id===note.id);
     local.text = "Unsaved text " + url;
-    U.record(live,{doc:savedBoard,items:[local]});
+    J.record(live,{doc:savedBoard,items:[local]});
     session.record([{id:pcb.id,kind:"pcb",put:[local],remove:[]}]);
     files.set(boardPath,F.serialize(boardWith({...note,text:"Disk text " + absent})));
     await session.synchronize([boardPath]);
@@ -230,7 +230,7 @@ async function lazyFolderLinks() {
     const activeSheet = session.loadedDocument(sheet.id);
     const frameIndex = activeSheet.items.findIndex(item=>item.id===frame.id);
     const [removed] = activeSheet.items.splice(frameIndex,1);
-    U.record(live,{doc:activeSheet,items:[removed]});
+    J.record(live,{doc:activeSheet,items:[removed]});
     assert.equal((await D.follow(target(slide.id))).status,"missing-frame");
   } finally {
     await session.close();
@@ -238,7 +238,7 @@ async function lazyFolderLinks() {
 }
 
 async function graphLifecycle() {
-  const U = WaffleUndoStore, B = WaffleButter;
+  const U = WaffleUndoStore, J = WaffleJournal, B = WaffleButter;
   const original = A.project("Backlink cache lifecycle", []), [sheet, board] = original.documents;
   const target = objectId => ({projectId:original.id,objectId});
   const address = target(sheet.id), url = L.format(address);
@@ -294,7 +294,7 @@ async function graphLifecycle() {
   note.text = otherUrl;
   U.checkpoint(history,future,before);
   ++revision;
-  U.touch(original,{doc:sheet,items:[note]});
+  J.touch(original,{doc:sheet,items:[note]});
   tell("change",{});
   assert.equal(D.index(project.id),graph,"a pending journal sync keeps the existing graph");
   parity(graph);
@@ -315,7 +315,7 @@ async function graphLifecycle() {
   const unrelated = {id:A.id(),kind:"textframe",text:"Another owner"};
   board.items.push(unrelated);
   ++revision;
-  U.record(original,{doc:board,items:[unrelated]});
+  J.record(original,{doc:board,items:[unrelated]});
   tell("change",{});
   const rebuilt = D.index(project.id);
   assert.notEqual(rebuilt,graph,"a later journal update cannot conceal an unjournalled revision");
@@ -325,13 +325,13 @@ async function graphLifecycle() {
   const duplicate = {...note};
   board.items.push(duplicate);
   ++revision;
-  U.touch(original,{doc:board,items:[duplicate]});
+  J.touch(original,{doc:board,items:[duplicate]});
   tell("change",{});
   assert.equal(command("resolve",{url:L.format(target(note.id))}).status,"ambiguous");
   parity(D.index(project.id));
   board.items.pop();
   ++revision;
-  U.record(original,{doc:board,items:[duplicate]});
+  J.record(original,{doc:board,items:[duplicate]});
   tell("change",{});
 
   project = {...original,documents:[{...sheet,name:"Replacement",items:[]},board]};

@@ -4,7 +4,7 @@
 // net isolation vs shared power/toggled nets, row/col/grid layout on grid, frames,
 // ERC/connectivity/ECO compatibility, and model validation.
 const assert = require("node:assert/strict");
-for (const m of ["model", "parts", "placement", "sch-objects", "hierarchy", "rules", "messages", "erc", "eco", "bom", "annotate", "multichannel", "rooms", "connectivity", "component-match", "channels", "wire-edit", "paste-plan", "edit-selection", "pcb-edit", "sch-author"]) {
+for (const m of ["model", "parts", "placement", "sch-objects", "hierarchy", "rules", "messages", "erc", "eco", "bom", "annotate", "multichannel", "rooms", "connectivity", "component-match", "channels", "wire-edit", "paste-plan", "edit-selection", "pcb-edit", "sch-author", "proposal", "commit", "headless-keeper", "sheet-followers"]) {
   require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 }
 
@@ -419,7 +419,7 @@ function makeChannelFixture() {
   assert.ok(labels(sch).some(l => l.text === "TP_CH2") && labels(sch).some(l => l.text === "TP_CH4"), "new item inside Master frame clones into linked channels");
 
   // delete_items (sch-author.js) deletes as the editor does: a linked copy is refused, and the Master's takes its copies along.
-  const copy = labels(sch).find(l => l.text === "TP_CH2"), remove = id => WaffleSchAuthor.deleteItems(p, {document: sch.id, ids: [id]});
+  const copy = labels(sch).find(l => l.text === "TP_CH2"), remove = id => WaffleCommit.run(WaffleHeadlessKeeper.inPlace(p, WaffleProposal.changedDocuments), () => WaffleSchAuthor.deleteItems(p, {document: sch.id, ids: [id]}));
   assert.throws(() => remove(copy.id), /is a linked channel and follows its master/);
   assert.ok(sch.items.includes(copy));
   remove(newLabel.id);
@@ -715,9 +715,9 @@ const centreIn = (f, x, y) => x >= f.x && x <= f.x + f.w && y >= f.y && y <= f.y
 
 // 9. Re-review of #373: what settling tells the undo journal, editor-made stubs, board-led designators
 function declaredBySettle(p, sch, defs) {
-  const keep = globalThis.WaffleUndoStore; let said;
-  globalThis.WaffleUndoStore = {wrote: hint => { said = hint; }};
-  try { C.settle(p, sch, defs); } finally { globalThis.WaffleUndoStore = keep; }
+  const keep = globalThis.WaffleJournal; let said;
+  globalThis.WaffleJournal = {wrote: hint => { said = hint; }};
+  try { C.settle(p, sch, defs); } finally { globalThis.WaffleJournal = keep; }
   return said;
 }
 {
@@ -907,6 +907,319 @@ function declaredBySettle(p, sch, defs) {
     C.setChannelCount(s.p, s.sch, s.defs, s.group.id, 2);
     assert.equal(jAt(s.sch, end), 0, "setChannelCount prunes the junctions of the channels it drops");
   }
+}
+
+// 10. Annotate + channel groups (#356): suffix, index, sequence, explicit override preservation,
+//     collision avoidance, PCB back-annotation, and zero spurious overrides through WaffleCommit.
+{
+  const commitEdit = (p, fn) => {
+    const keeper = WaffleHeadlessKeeper.inPlace(p, (was, now) => WaffleProposal.changedDocuments(was, now));
+    const res = WaffleCommit.run(keeper, fn);
+    assert.ok(!res.refused, JSON.stringify(res.refused));
+    return res;
+  };
+
+  // A. Suffix mode: renumbering Master derives linked channel designators cleanly without overrides,
+  //    preserves explicit user overrides, avoids colliding with overrides, and back-annotates PCB.
+  {
+    const {p, sch, board, defs} = makeChannelFixture();
+    const {group} = C.applyPlan(p, sch, C.buildPlan(p, sch, defs, sch.items.map(i => i.id), {count: 3, designatorMode: "suffix"}));
+    WaffleECO.update(p, {board: board.id, rooms: true});
+    const r1ch2 = parts(sch).find(i => i.ref === "R1_CH2");
+    commitEdit(p, () => { r1ch2.ref = "R99"; });
+    assert.deepEqual(C.itemOverrides(sch, r1ch2.id), ["ref"], "explicit override recorded on CH2");
+    const plan = WaffleAnnotate.plan(p, {action: "annotate", order: "across-down"});
+    assert.equal(plan.duplicates.length, 0, "no duplicates proposed");
+    const job = WaffleAnnotate.prepare(p, plan, {boards: "*"});
+    commitEdit(p, () => job.execute());
+    const byId = id => sch.items.find(i => i.id === id);
+    const master = group.channels[0], ch2 = group.channels[1], ch3 = group.channels[2];
+    for (const [mId, id] of Object.entries(master.members)) {
+      const m = byId(id);
+      if (m?.kind !== "part") continue;
+      assert.ok(m.ref.endsWith("_CH1"), "Master keeps _CH1 suffix: " + m.ref);
+      const p3 = byId(ch3.members[mId]);
+      assert.equal(p3.ref, m.ref.replace(/_CH1$/, "_CH3"), "CH3 derives from Master");
+      assert.deepEqual(C.itemOverrides(sch, p3.id), [], "no spurious override on CH3");
+      const bp3 = board.items.find(i => i.kind === "part" && i.link === p3.link);
+      assert.equal(bp3?.ref, p3.ref, "CH3 PCB footprint back-annotated");
+    }
+    assert.equal(r1ch2.ref, "R99", "explicit user ref override on CH2 preserved");
+    assert.deepEqual(C.itemOverrides(sch, r1ch2.id), ["ref"], "explicit override stays marked");
+    assert.ok(C.inStep(p, sch, defs, group), "group remains in step after annotate");
+
+    // Collision avoidance: an explicit override claiming R1_CH3 forces Master to skip n=1 for R.
+    const r2ch2 = parts(sch).find(i => i.ref.startsWith("R") && i.channel === ch2.id && i !== r1ch2);
+    commitEdit(p, () => { r2ch2.ref = "R1_CH3"; });
+    const plan2 = WaffleAnnotate.plan(p, {action: "annotate", order: "up-across"});
+    assert.equal(plan2.duplicates.length, 0, "collision with explicit override avoided");
+    commitEdit(p, () => WaffleAnnotate.prepare(p, plan2, {boards: "*"}).execute());
+    assert.equal(r2ch2.ref, "R1_CH3", "colliding override preserved");
+    assert.ok(C.inStep(p, sch, defs, group));
+    A.validate(p);
+  }
+
+  // B. Index mode (R101, R201, R301): renumbering preserves index scheme without overrides.
+  {
+    const {p, sch, defs} = makeChannelFixture();
+    const {group} = C.applyPlan(p, sch, C.buildPlan(p, sch, defs, sch.items.map(i => i.id), {count: 3, designatorMode: "index"}));
+    const r201 = parts(sch).find(i => i.ref === "R201");
+    commitEdit(p, () => { r201.ref = "R888"; });
+    const plan = WaffleAnnotate.plan(p, {action: "annotate", order: "across-down"});
+    assert.equal(plan.duplicates.length, 0);
+    commitEdit(p, () => WaffleAnnotate.prepare(p, plan, {boards: "*"}).execute());
+    assert.equal(r201.ref, "R888", "index mode override preserved");
+    const masterR = parts(sch).filter(i => i.channel === group.channels[0].id && i.ref.startsWith("R")).map(i => i.ref).sort();
+    const ch3R = parts(sch).filter(i => i.channel === group.channels[2].id && i.ref.startsWith("R")).map(i => i.ref).sort();
+    assert.deepEqual(masterR, ["R101", "R102"]);
+    assert.deepEqual(ch3R, ["R301", "R302"]);
+    for (const part of parts(sch).filter(i => i.channel === group.channels[2].id)) assert.deepEqual(C.itemOverrides(sch, part.id), []);
+    assert.ok(C.inStep(p, sch, defs, group));
+  }
+
+  // C. Sequence mode & two-step Reset All -> Update flow.
+  {
+    const {p, sch, defs} = makeChannelFixture();
+    const {group} = C.applyPlan(p, sch, C.buildPlan(p, sch, defs, sch.items.map(i => i.id), {count: 2, designatorMode: "sequence"}));
+    const reset = WaffleAnnotate.plan(p, {action: "reset-all"});
+    const updated = WaffleAnnotate.plan(p, {action: "update", proposed: reset.proposed});
+    assert.equal(updated.duplicates.length, 0);
+    commitEdit(p, () => WaffleAnnotate.prepare(p, updated, {boards: "*"}).execute());
+    assert.ok(C.inStep(p, sch, defs, group), "sequence mode stays in step without overrides");
+    for (const part of parts(sch).filter(i => i.channel === group.channels[1].id)) assert.deepEqual(C.itemOverrides(sch, part.id), []);
+  }
+
+  // D. Index mode with sheet suffixes containing '_', '-', or digits ('_A', '-S1') terminates cleanly without overrides.
+  for (const sheetSuffix of ["_A", "-S1"]) {
+    const {p, sch, defs} = makeChannelFixture();
+    const {group} = C.applyPlan(p, sch, C.buildPlan(p, sch, defs, sch.items.map(i => i.id), {count: 3, designatorMode: "index"}));
+    const plan = WaffleAnnotate.plan(p, {action: "annotate", sheets: {[sch.id]: {suffix: sheetSuffix}}});
+    assert.equal(plan.duplicates.length, 0, "index + " + sheetSuffix + ": no duplicates");
+    commitEdit(p, () => WaffleAnnotate.prepare(p, plan, {boards: "*"}).execute());
+    const masterR = parts(sch).filter(i => i.channel === group.channels[0].id && i.ref.startsWith("R")).map(i => i.ref).sort();
+    const ch2R = parts(sch).filter(i => i.channel === group.channels[1].id && i.ref.startsWith("R")).map(i => i.ref).sort();
+    assert.deepEqual(masterR, ["R101" + sheetSuffix, "R102" + sheetSuffix], "Master keeps index + " + sheetSuffix);
+    assert.deepEqual(ch2R, ["R201" + sheetSuffix, "R202" + sheetSuffix], "CH2 derives index + " + sheetSuffix);
+    for (const part of parts(sch).filter(i => i.channel === group.channels[1].id)) assert.deepEqual(C.itemOverrides(sch, part.id), []);
+    assert.ok(C.inStep(p, sch, defs, group));
+  }
+
+  // E. Multi-unit packages in Annotate + channel groups: unannotated autoUnit gates and matching:'sheet'
+  //    propagate unit numbers and unify component links on linked channels with zero duplicates.
+  {
+    const p = A.project("MultiUnitCh", WaffleParts.catalogue), [sch] = p.documents;
+    const def = p.library.find(d => d.id === "std-opamp");
+    def.unitCount = 2;
+    sch.items.push(
+      {id: "ua", kind: "part", def: "std-opamp", ref: "U?", value: "", x: 10, y: 10, angle: 0, link: "lu-a", pinNets: {}},
+      {id: "ub", kind: "part", def: "std-opamp", ref: "U?", value: "", x: 30, y: 10, angle: 0, link: "lu-b", pinNets: {}}
+    );
+    const defs = new Map(p.library.map(d => [d.id, d]));
+    const {group} = C.applyPlan(p, sch, C.buildPlan(p, sch, defs, ["ua", "ub"], {count: 2, designatorMode: "suffix"}));
+    const plan = WaffleAnnotate.plan(p, {action: "update", order: "across-down"});
+    assert.deepEqual(plan.duplicates, [], "autoUnit multi-unit gates produce no duplicates on CH2");
+    commitEdit(p, () => WaffleAnnotate.prepare(p, plan, {boards: null}).execute());
+    const ch2Gates = parts(sch).filter(i => i.channel === group.channels[1].id).sort((a, b) => (a.unit || 1) - (b.unit || 1));
+    assert.deepEqual(ch2Gates.map(g => [g.ref, A.unitOf(g) || 1]), [["U1_CH2", 1], ["U1_CH2", 2]], "CH2 gates receive distinct units");
+    assert.equal(ch2Gates[0].link, ch2Gates[1].link, "CH2 gates share unified component link");
+
+    // matching: 'sheet' completing an existing package on Master also completes and unifies CH2's package.
+    const p2 = A.project("MultiUnitMatch", WaffleParts.catalogue), [sch2] = p2.documents;
+    p2.library.find(d => d.id === "std-opamp").unitCount = 2;
+    sch2.items.push(
+      {id: "g1", kind: "part", def: "std-opamp", ref: "U1", value: "", x: 10, y: 10, angle: 0, unit: 1, link: "lg1", pinNets: {}},
+      {id: "g2", kind: "part", def: "std-opamp", ref: "U?", value: "", x: 30, y: 10, angle: 0, unit: 2, link: "lg2", pinNets: {}}
+    );
+    const defs2 = new Map(p2.library.map(d => [d.id, d]));
+    const {group: g2} = C.applyPlan(p2, sch2, C.buildPlan(p2, sch2, defs2, ["g1", "g2"], {count: 2, designatorMode: "suffix"}));
+    const plan2 = WaffleAnnotate.plan(p2, {action: "update", matching: "sheet", order: "across-down"});
+    assert.deepEqual(plan2.duplicates, []);
+    commitEdit(p2, () => WaffleAnnotate.prepare(p2, plan2, {boards: null}).execute());
+    const ch2M = parts(sch2).filter(i => i.channel === g2.channels[1].id);
+    assert.deepEqual(ch2M.map(g => g.ref), ["U1_CH2", "U1_CH2"]);
+    assert.equal(ch2M[0].link, ch2M[1].link, "matching: 'sheet' unifies CH2 component links");
+
+    // Already-annotated Master multi-unit pair + pending CH2 gate 2 still joins CH2 gate 1 cleanly.
+    const ch2Gate2 = ch2M.find(g => (A.unitOf(g) || 1) === 2);
+    ch2Gate2.ref = "U?_CH2"; ch2Gate2.link = "orphan-link";
+    const plan3 = WaffleAnnotate.plan(p2, {action: "update", order: "across-down"});
+    assert.deepEqual(plan3.duplicates, []);
+    commitEdit(p2, () => WaffleAnnotate.prepare(p2, plan3, {boards: null}).execute());
+    assert.equal(ch2Gate2.ref, "U1_CH2", "pending CH2 gate 2 joins already-numbered CH2 gate 1");
+    assert.equal(ch2M[0].link, ch2Gate2.link, "pending CH2 gate 2 unifies link with CH2 gate 1");
+  }
+
+  // F. designatorLocked: true on a linked channel part is never overwritten by Annotate or WaffleSchChannels.settle/arrived.
+  {
+    const {p, sch, board, defs} = makeChannelFixture();
+    const {group} = C.applyPlan(p, sch, C.buildPlan(p, sch, defs, sch.items.map(i => i.id), {count: 3, designatorMode: "suffix"}));
+    WaffleECO.update(p, {board: board.id, rooms: true});
+    const locked = parts(sch).find(i => i.ref === "R2_CH2");
+    locked.designatorLocked = true;
+    const plan = WaffleAnnotate.plan(p, {action: "annotate", order: "across-down", sheets: {[sch.id]: {startIndex: 10}}});
+    assert.equal(plan.duplicates.length, 0);
+    commitEdit(p, () => WaffleAnnotate.prepare(p, plan, {boards: "*"}).execute());
+    assert.equal(locked.ref, "R2_CH2", "designatorLocked linked part was NOT silently renamed");
+    assert.equal(C.inStep(p, sch, defs, group), true, "designatorLocked part does not report spurious drift");
+    // Re-check reconcileArrived respects designatorLocked too.
+    WaffleCommit.arrived(p);
+    const masterR2 = parts(sch).find(i => i.channel === group.channels[0].id && i.sourceLink === locked.sourceLink);
+    masterR2.ref = "R77_CH1";
+    WaffleCommit.arrived(p, [{doc: sch}]);
+    assert.equal(locked.ref, "R2_CH2", "reconcileArrived never overwrites designatorLocked ref");
+  }
+
+  // G. Selection scope ('only-selected' with only Master selected) keeps linked channel schematic & PCB in step.
+  {
+    const {p, sch, board, defs} = makeChannelFixture();
+    C.applyPlan(p, sch, C.buildPlan(p, sch, defs, sch.items.map(i => i.id), {count: 2, designatorMode: "suffix"}));
+    WaffleECO.update(p, {board: board.id, rooms: true});
+    const mR1 = parts(sch).find(i => i.ref === "R1_CH1"), cR1 = parts(sch).find(i => i.ref === "R1_CH2");
+    const plan = WaffleAnnotate.plan(p, {
+      action: "annotate",
+      selected: [mR1.id],
+      sheets: {[sch.id]: {scope: "only-selected", startIndex: 10}}
+    });
+    commitEdit(p, () => WaffleAnnotate.prepare(p, plan, {boards: "*"}).execute());
+    const bpCH2 = board.items.find(i => i.kind === "part" && i.link === cR1.link);
+    assert.equal(mR1.ref, "R10_CH1");
+    assert.equal(cR1.ref, "R10_CH2");
+    assert.equal(bpCH2.ref, "R10_CH2", "linked PCB footprint stays in sync with schematic under only-selected scope");
+  }
+}
+
+// 11. Non-commit arrived sync paths (#356): Format 2 open / Git merge replaceProject never mutate
+//     saved files on open; collaborative peer patches reconcile untouched in-step fields only and
+//     never overwrite overrides, concurrent edits, pre-existing drift, or released revisions.
+{
+  const {p, sch, defs} = makeChannelFixture();
+  const {group} = C.applyPlan(p, sch, C.buildPlan(p, sch, defs, sch.items.map(i => i.id), {count: 3}));
+  const r1m = parts(sch).find(i => i.ref === "R1_CH1");
+  const r1c2 = parts(sch).find(i => i.ref === "R1_CH2");
+  const r1c3 = parts(sch).find(i => i.ref === "R1_CH3");
+  // Record explicit override on CH3, and simulate unrecorded drift on CH2 (e.g. hand-edited Format 2 / CLI merge).
+  C.prepareSettle(sch);
+  r1c3.value = "47k";
+  C.settle(p, sch, defs);
+  r1c2.value = "33k"; // unrecorded drift (no override in channelGroups)
+
+  // A. File open / replaceProject (arrived with no touched): zero mutations, drift reported via driftNotes.
+  const beforeOpen = JSON.stringify(p);
+  assert.deepEqual(WaffleCommit.arrived(p), [], "open arrival mutates nothing");
+  assert.equal(JSON.stringify(p), beforeOpen, "saved project opens byte-for-byte unchanged");
+  assert.equal(C.inStep(p, sch, defs, group), false);
+  const notes = C.driftNotes(p, defs);
+  assert.equal(notes.length, 1, "only CH2 drift is reported, not CH3 explicit override");
+  assert.match(notes[0], /CH2.*out of step.*CH1/i);
+
+  // B. Peer patch while CH2 had pre-existing drift: Master changes 10k -> 12k; CH2's pre-existing 33k is NOT clobbered.
+  r1m.value = "12k";
+  assert.deepEqual(WaffleCommit.arrived(p, [{doc: sch}]), [], "pre-existing drift is never guessed over");
+  assert.equal(r1c2.value, "33k", "CH2 pre-existing difference preserved");
+  assert.equal(r1c3.value, "47k", "CH3 explicit override preserved");
+
+  // C. Bring CH2 back in step, establish baseline, then simulate peer patch updating Master 12k -> 22k:
+  //    CH2 (untouched & in step before patch) safely reconciles; CH3 (overridden) stays 47k.
+  r1c2.value = "12k";
+  WaffleCommit.arrived(p); // establish clean baseline
+  assert.ok(C.inStep(p, sch, defs, group));
+  r1m.value = "22k";
+  const moved = WaffleCommit.arrived(p, [{doc: sch}]);
+  assert.equal(moved.length, 1);
+  assert.ok(moved[0].items.includes(r1c2), "untouched in-step CH2 reconciled on peer arrival");
+  assert.equal(r1c2.value, "22k");
+  assert.equal(r1c3.value, "47k", "CH3 explicit override still preserved");
+
+  // D. Concurrent peer edit on BOTH Master and CH2: CH2's arriving value is NOT overwritten.
+  r1m.value = "68k";
+  r1c2.value = "82k";
+  assert.deepEqual(WaffleCommit.arrived(p, [{doc: sch}]), [], "concurrent edit on linked channel is not overwritten");
+  assert.equal(r1c2.value, "82k");
+  assert.ok(C.driftNotes(p, defs).some(n => n.includes("CH2")), "remaining drift is warned");
+
+  // E. Sub-nanometer float jitter on linked pos/points still allows safe reconcileArrived (matches settle's normVal).
+  r1c2.value = "68k";
+  r1c2.x = r1m.x + group.channels[1].dx + 1e-9;
+  WaffleCommit.arrived(p); // establish baseline with 1e-9 jitter
+  r1m.x += 5.08;
+  const movedPos = WaffleCommit.arrived(p, [{doc: sch}]);
+  assert.equal(movedPos.length, 1, "float jitter does not block safe reconcileArrived");
+  assert.ok(Math.abs(r1c2.x - (r1m.x + group.channels[1].dx)) < 1e-6);
+
+  // F. driftNotes scoped by group identity: two groups sharing prefix 'CH' do not leak drift notes across groups.
+  const {p: pTwo, sch: sTwo, defs: dTwo} = makeChannelFixture();
+  const r1 = parts(sTwo).find(i => i.ref === "R1"), r2 = parts(sTwo).find(i => i.ref === "R2");
+  const {group: gA} = C.applyPlan(pTwo, sTwo, C.buildPlan(pTwo, sTwo, dTwo, [r1.id], {count: 2, prefix: "CH"}));
+  const {group: gB} = C.applyPlan(pTwo, sTwo, C.buildPlan(pTwo, sTwo, dTwo, [r2.id], {count: 2, prefix: "CH"}));
+  sTwo.items.find(i => i.id === gB.channels[1].members[r2.id]).value = "999k";
+  assert.deepEqual(C.driftNotes(pTwo, dTwo, [sTwo], gA), [], "Group 1 gets no drift notes from Group 2");
+  assert.equal(C.driftNotes(pTwo, dTwo, [sTwo], gB).length, 1, "Group 2 gets its own drift note");
+
+  // G. Undo refreshes groupBaselines via host change({source:'undo'}), so a subsequent peer patch
+  //    does not mistake the restored pre-undo Master value for a new peer change.
+  const {p: pU, sch: sU, defs: dU} = makeChannelFixture();
+  C.applyPlan(pU, sU, C.buildPlan(pU, sU, dU, sU.items.map(i => i.id), {count: 2}));
+  const listeners = new Map();
+  const mockHost = {
+    registerAction() {},
+    on(ev, fn) { if (!listeners.has(ev)) listeners.set(ev, new Set()); listeners.get(ev).add(fn); return () => listeners.get(ev).delete(fn); },
+    doc: () => sU, project: () => pU, defs: () => dU, selection: () => [], currentId: () => sU.id
+  };
+  C.install(mockHost);
+  const mU = parts(sU).find(i => i.ref === "R1_CH1"), cU = parts(sU).find(i => i.ref === "R1_CH2");
+  C.prepareSettle(sU); mU.value = "22k"; C.settle(pU, sU, dU);
+  assert.deepEqual([mU.value, cU.value], ["22k", "22k"]);
+  // Simulate undo restoring R1_CH1 and R1_CH2 to "10k" and emitting change({source: "undo"}).
+  mU.value = "10k"; cU.value = "10k";
+  for (const fn of listeners.get("change") || []) fn({source: "undo"});
+  // Now a peer patch changes ONLY R1_CH2 to "33k" (unrecorded drift) while Master stayed "10k".
+  cU.value = "33k";
+  assert.deepEqual(WaffleCommit.arrived(pU, [{doc: sU}]), [], "undo refreshed baseline so peer patch does not overwrite CH2");
+  assert.equal(cU.value, "33k");
+}
+
+// 12. ECO opt-in stale-room removal (#356): removeRoom is opt-in by default, respects locked rooms,
+//     and removes stale inline-channel rooms when opted in (removeRooms: true or only: ["removeRoom"]).
+{
+  const {p, sch, board, defs} = makeChannelFixture();
+  const {group} = C.applyPlan(p, sch, C.buildPlan(p, sch, defs, sch.items.map(i => i.id), {count: 3}));
+  WaffleECO.update(p, {board: board.id, rooms: true});
+  assert.equal(board.rooms.length, 3, "3 channel rooms created");
+  C.setChannelCount(p, sch, defs, group.id, 2);
+
+  // Default plan: reports issue and lists removeRoom as unticked (opt-in).
+  const planDefault = WaffleECO.plan(p, {board: board.id});
+  const rmRow = planDefault.changes.find(c => c.action === "removeRoom");
+  assert.ok(rmRow, "stale room appears as removeRoom change");
+  assert.equal(rmRow.selected, false, "removeRoom is opt-in (default off)");
+  assert.ok(planDefault.issues.some(i => i.includes("no longer in the schematic")), "issue note kept");
+  WaffleECO.execute(p, planDefault);
+  assert.equal(board.rooms.length, 3, "default ECO keeps stale room until opted in");
+
+  // Locked stale room is never removed, and ECO warnings label it as a locked room (not a locked footprint).
+  const stale = board.rooms.find(r => r.id === rmRow.roomId);
+  stale.locked = true;
+  const planLocked = WaffleECO.plan(p, {board: board.id, removeRooms: true});
+  assert.ok(!planLocked.changes.some(c => c.action === "removeRoom"), "locked stale room has no removeRoom change");
+  assert.ok(planLocked.issues.some(i => i.includes("is locked and is kept")));
+  const lockedWarnings = WaffleECO.warnings(p, planLocked);
+  assert.ok(lockedWarnings.some(w => w.kind === "locked" && /1 locked room is left unchanged/.test(w.text)), "locked room warning says room, not footprint");
+  assert.ok(!lockedWarnings.some(w => /locked footprint/.test(w.text)), "no mislabelled locked footprint warning");
+  delete stale.locked;
+
+  // Opt-in removeRooms: true validates on a copy and removes only the stale room.
+  const planRemove = WaffleECO.plan(p, {board: board.id, removeRooms: true});
+  const rmSelected = planRemove.changes.find(c => c.action === "removeRoom");
+  assert.equal(rmSelected.selected, true);
+  assert.match(WaffleECO.describe(rmSelected), /^Remove room /);
+  const dry = WaffleECO.validate(p, planRemove);
+  assert.equal(dry.valid, true);
+  assert.equal(board.rooms.length, 3, "dry validation leaves board untouched");
+  const exec = WaffleECO.execute(p, planRemove);
+  assert.equal(exec.failed, 0);
+  assert.equal(board.rooms.length, 2, "stale room removed, 2 live rooms kept");
+  assert.ok(!board.rooms.some(r => r.id === rmSelected.roomId));
+  A.validate(p);
 }
 
 console.log("Channeled schematics headless tests passed.");

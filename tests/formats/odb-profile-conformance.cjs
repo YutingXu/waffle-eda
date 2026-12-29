@@ -2,8 +2,8 @@
 
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
 const {synthetic} = require("./odb-output.cjs");
-const {bboxOf,holeShapes,parseExcellon,parseGerber,rasterize} = require("./gerber-compare.cjs");
-const R = require("../support/odb-read.cjs");
+const {bboxOf,holeShapes,parseExcellon,rasterize} = require("./gerber-compare.cjs");
+const R = require("../support/odb-read.cjs"), parseGerber = text => require("./gerber-compare.cjs").parseGerber(text, {chord: R.CHORD});
 const {WaffleODB:ODB,WaffleBoardShape:S,WaffleFabOutputs:F,WafflePanel:P} = globalThis;
 const date = "2000-01-01T00:30:00Z", options = {date,origin:"absolute"};
 const film = (files,ext) => parseGerber(files.find(file => file.name.endsWith("." + ext)).content);

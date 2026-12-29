@@ -11,6 +11,11 @@
   "contributes": {
     "commands": [{"command": "teardropAudit.run", "title": "Audit Teardrops", "when": "pcb"}],
     "menus": {"reports": [{"command": "teardropAudit.run"}]},
+    "jobs": [{"id": "audit", "title": "Teardrop audit", "entry": "audit.js", "progress": true, "limits": {"ms": 120000},
+      "input": {
+        "tracks": ["items.list", {"kind": "track", "fields": ["id", "points", "width", "net", "layer", "teardrop"]}],
+        "drops": ["items.list", {"kind": "graphic", "fields": ["id", "teardrop", "groupId", "teardropTrack", "teardropAnchor", "layer"]}]
+      }}],
     "settings": [
       {"key": "vias", "type": "boolean", "default": true, "title": "Check vias"},
       {"key": "pads", "type": "boolean", "default": true, "title": "Check pads"},

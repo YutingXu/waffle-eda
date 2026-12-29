@@ -7,7 +7,7 @@ const threads = require("../support/worker-threads.cjs"), {appFile} = require(".
 globalThis.WaffleDiagnostics = {performance: null};
 globalThis.WaffleNavHost = {afterWorkspaceGesture: copy => copy()};
 globalThis.WaffleLazy = {need: async () => {}}; // all is loaded
-for (const name of ["model", "parts", "sch-objects", "hierarchy", "source-file", "altium-ids", "altium-rules", "pcb-pours", "pcb-import", "sch-import", "sexpr", "zip", "io", "stackup", "board-shape", "rigid-flex", "erc", "netlist",
+for (const name of ["model", "parts", "sch-objects", "hierarchy", "source-file", "altium-ids", "altium-rules", "pcb-pours", "pcb-import", "sch-import", "zip", "io", "stackup", "board-shape", "rigid-flex", "erc", "netlist",
   "translator-table", "translator-registry", "sch-appearance", "fab-outputs", "step-export", "step-import", "worker-pool", "jobs", "job-host", "import-worker-client", "translator-jobs", "step-jobs",
   "connectivity", "rules", "gerber-parse", "gerber-jobs", "autorouter", "fanout", "autorouter-v2", "autorouter-jobs"]) require(appFile(name + ".js"));
 Object.defineProperty(globalThis, "navigator", {configurable: true, value: {hardwareConcurrency: 12}});

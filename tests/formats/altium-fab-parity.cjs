@@ -217,7 +217,7 @@ const rules = compareScenario("altium-rules"), asImported = compareScenario("as-
 
 // Read the saved native member bytes back into a separate model. Both rule choices
 // retain the physical artwork; node IDs and source provenance are independent.
-for (const name of ["sexpr", "format-2-codec", "format-2-units", "format-2-values", "format-2-model",
+for (const name of ["format-2-codec", "format-2-units", "format-2-values", "format-2-model",
   "import-sidecars", "import-reports", "revisions", "undo-store"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 function checkNativeCopper(source, edit) {
   const M = WaffleFormat2Model, C = WaffleFormat2, P = WafflePolygonPour;
@@ -264,12 +264,12 @@ function checkNativeCopper(source, edit) {
   assert.deepEqual(regions(frozenCopper.regions), original);
 
   // Exercise the same editor journal and import-report action used by Discard and Undo.
-  const R = WaffleImportReports, S = WaffleImportSidecars, U = WaffleUndoStore;
+  const R = WaffleImportReports, S = WaffleImportSidecars, U = WaffleUndoStore, J = WaffleJournal;
   const session = {}, history = [], future = [];
   U.reset();
   const mark = () => U.mark(project, {current:board.id, imports:R.capture()});
   const host = {project:() => project, fileSession:() => session, on(){}, registerAction(){},
-    edit(fn,label) { U.checkpoint(history, future, mark(), label); fn(); U.record(project); }};
+    edit(fn,label) { U.checkpoint(history, future, mark(), label); fn(); J.record(project); }};
   R.attach(host);
   const inputs = FILES.map(name => {
     const bytes = new Uint8Array(fs.readFileSync(path.join(FIX,name)));
@@ -285,7 +285,7 @@ function checkNativeCopper(source, edit) {
   R.installRetained(session, [S.restore(S.parse(index.files.get(ref.path),ref))]);
   const undo = () => {
     const previous = U.jump(history, future, mark(), -1);
-    assert.ok(previous); R.restore(session, previous.imports); U.touch(project);
+    assert.ok(previous); R.restore(session, previous.imports); J.touch(project);
   };
   assert.equal(R.discard(ref.id), true);
   assert.equal(R.retained().length, 0);

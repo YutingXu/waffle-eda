@@ -81,7 +81,7 @@ globalThis.WafflePasteSpecial = (() => {
     if (!clip) return;
     const make = () => build(h.project(), h.doc(), clip, h.defs(), o);
     try {
-      const target = h.doc(), pending = globalThis.WaffleEditSelection.demand(clip);
+      const target = h.doc(), pending = globalThis.WaffleEditSelection.demand(clip, h.project());
       if (pending) { await pending; if (h.doc() !== target) return; }
       const plan = stamp ? stamped(make(), make, h) : make();
       h.placePlan(plan);

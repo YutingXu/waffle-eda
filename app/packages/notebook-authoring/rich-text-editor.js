@@ -22,7 +22,7 @@ globalThis.WaffleRichTextEditor = (() => {
       node.classList.add("rn-field");node.classList.toggle("broken",v.broken);node.contentEditable="false";
       node.dataset.expression=r.expression;if(r.binding)node.dataset.binding=JSON.stringify(r.binding);
       node.textContent=v.text;node.title=v.broken?"Broken reference · "+r.expression:v.label;
-      node.onclick=e=>{if(e.ctrlKey||e.metaKey){e.preventDefault();Fields.follow(s.host,v);}};
+      node.onclick=e=>{if(e.ctrlKey||e.metaKey){e.preventDefault();WaffleMentions.followField(s.host,v);}};
     } else if(r.type==="math") {
       node.classList.add("rn-equation");node.contentEditable="false";node.dataset.tex=r.tex;node.setAttribute("aria-label",r.tex);
       function render(m) {

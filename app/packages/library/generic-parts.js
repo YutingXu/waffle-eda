@@ -534,10 +534,10 @@ globalThis.WaffleGenericParts = (() => {
     return def;
   }
   // The parts placed with any of the definitions `ids`, [[document, part], …] in document order. The undo
-  // journal's item projections answer it when they can (WaffleUndoStore.partsOf); inside an edit, `left`
+  // journal's item projections answer it when they can (WaffleJournal.partsOf); inside an edit, `left`
   // names the definitions the edit has moved parts away from so far. Otherwise every document is read.
   function partsUsing(project, ids, left) {
-    const U = globalThis.WaffleUndoStore, known = U?.partsOf?.(project, ids, left);
+    const U = globalThis.WaffleJournal, known = U?.partsOf?.(project, ids, left);
     if (known) return known;
     const want = new Set(ids), out = [];
     for (const d of project.documents || []) for (const i of d.items || []) if (i.kind === "part" && want.has(i.def)) out.push([d, i]);
@@ -1010,9 +1010,11 @@ globalThis.WaffleGenericParts = (() => {
       const spec = {...(a.parameters_of_family || {}), ...a};
       const {def, part, wired} = place(p, doc, [a.x ?? 0, a.y ?? 0], {...spec, parameters: a.parameters, splitWire: a.split_wire === true});
       ctx.touched();
+      const said = partRow(part, def);
+      ctx.afterwards(() => Object.assign(said, partRow(part, def))); // (in a Master it takes the channel's designator)
       // The part's ID is the server's (WaffleUUID), not design text: trusted at the top level too.
       return {document_id: doc.id, ...row(p, def, [part]), ...(globalThis.WaffleUUID.isV7(part.id) ? {part_id: part.id} : {}),
-        ...(wired?.some(x => x.kind === "wire") ? {split_wire: true} : {}), untrusted_design_text: partRow(part, def)};
+        ...(wired?.some(x => x.kind === "wire") ? {split_wire: true} : {}), untrusted_design_text: said};
     }
     if (op === "edit") {
       const part = findPart(p, a);

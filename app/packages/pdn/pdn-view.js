@@ -206,7 +206,7 @@ globalThis.WafflePDNView = (() => {
       const prevNet = N.net;
       const g = P().guess(doc, defs, netSel.value, {project: H.project()});
       Object.assign(N, {net: g.net, voltage: g.voltage, source: g.source, loads: g.loads, returnNet: N.returnNet && N.returnNet !== g.net ? N.returnNet : g.returnNet});
-      if (N.upstream) {
+      if (N.upstream?.net) {
         if (N.upstream.net === N.net) delete N.upstream;
         else N.upstream.ref = N.source?.ref || "";
       }
@@ -224,7 +224,7 @@ globalThis.WafflePDNView = (() => {
     srcSel.onchange = () => {
       N.source = {ref: srcSel.value, pins: []};
       N.loads = N.loads.filter(l => l.ref !== srcSel.value);
-      if (N.upstream) N.upstream.ref = srcSel.value || "";
+      if (N.upstream?.net) N.upstream.ref = srcSel.value || "";
       paintSetup(); paintMap();
     };
     const srcPins = el("input", null, "ui-field", {type: "text", "aria-label": "Source pins", placeholder: "all on net", spellcheck: "false"});
@@ -235,14 +235,16 @@ globalThis.WafflePDNView = (() => {
     for (const n of nets) if (n !== N.net) option(retSel, n, n, n === N.returnNet);
     retSel.onchange = () => { N.returnNet = retSel.value; updateHeadSummary(); };
     const upSel = el("select", null, "ui-field", {"aria-label": "Upstream rail"});
-    option(upSel, "", "None (root supply)", !N.upstream?.net);
+    option(upSel, "", "Automatic", !N.upstream);
+    option(upSel, "none", "None (root supply)", N.upstream === "none");
     if (N.upstream?.net && !S.nets.some(r => r.net === N.upstream.net && r.net !== N.net)) {
-      option(upSel, N.upstream.net, N.upstream.net + " (missing)", true);
+      option(upSel, "net:" + N.upstream.net, N.upstream.net + " (missing)", true);
     }
-    for (const r of S.nets) if (r.net && r.net !== N.net) option(upSel, r.net, r.net + " (" + r.voltage + " V)", N.upstream?.net === r.net);
+    for (const r of S.nets) if (r.net && r.net !== N.net) option(upSel, "net:" + r.net, r.net + " (" + r.voltage + " V)", N.upstream?.net === r.net);
     upSel.onchange = () => {
-      if (!upSel.value) { delete N.upstream; }
-      else N.upstream = {net: upSel.value, ref: N.source.ref || "", topology: N.upstream?.topology || "buck", efficiency: N.upstream?.efficiency ?? .88, iq: N.upstream?.iq ?? 0};
+      if (!upSel.value) delete N.upstream;
+      else if (upSel.value === "none") N.upstream = "none";
+      else N.upstream = {net: upSel.value.slice(4), ref: N.source.ref || "", topology: N.upstream?.topology || "buck", efficiency: N.upstream?.efficiency ?? .88, iq: N.upstream?.iq ?? 0};
       paintSetup();
     };
     const source = [propRow("Power net", netSel), propRow("Voltage", volt, "V"), propRow("Source", srcSel), propRow("Pins", srcPins),

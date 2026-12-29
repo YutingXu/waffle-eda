@@ -290,12 +290,12 @@ globalThis.WafflePlaceholders = (() => {
   }
   // A definition's pins with their functions, per family, kept by Waffle.gate's rule: while the change
   // journal holds the project (here, the project being read) and nothing is unrecorded, every edit of a
-  // definition moves WaffleUndoStore.libraryVersion, which clears them. Otherwise nothing is kept.
+  // definition moves WaffleJournal.libraryVersion, which clears them. Otherwise nothing is kept.
   // The limit: a definition changed in place and asked about before the change reaches the journal
   // (the editor's touch, or headless touched()) reads the kept pins.
   let pinViews = new WeakMap(), pinVersion;
   function candidatePins(project, def, family) {
-    const store = globalThis.WaffleUndoStore, version = store?.libraryVersion?.();
+    const store = globalThis.WaffleJournal, version = store?.libraryVersion?.();
     if (version !== pinVersion) { pinVersion = version; pinViews = new WeakMap(); }
     const keep = store?.root?.() === project && !store.unrecorded?.();
     let views = keep ? pinViews.get(def) : null;

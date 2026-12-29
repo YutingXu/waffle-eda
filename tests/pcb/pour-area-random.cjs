@@ -28,7 +28,7 @@ for (const m of ["model", "net-ties", "parts", "nav-common", "spatial", "board-s
   "rules", "viastack", "polygon-pour", "undo-store"]) require(P.appFile(m + ".js"));
 walk?.loaded();
 require("../pcb/dense-board.js");
-const A = Waffle, U = WaffleUndoStore, PP = WafflePolygonPour, I = PP._internal;
+const A = Waffle, U = WaffleUndoStore, J = WaffleJournal, PP = WafflePolygonPour, I = PP._internal;
 // (This file's own suite takes the quick run's steps under JavaScriptCore: with all of them it reaches a suite's time limit there.)
 const quick = process.argv.includes("--quick") || part === "area" && !process.versions.node, large = process.argv.includes("--large");
 const arcRuns = {found: 0, tested: 0};
@@ -39,13 +39,13 @@ const fresh = p => p + "-r" + (++uid);
 
 // A small editor over the undo store (tests/checks/drc-copper-incremental.cjs).
 function editor(project) {
-  U.reset(); U.touch(project); U.sync(project);
+  U.reset(); J.touch(project); J.sync(project);
   const history = [], future = [];
   return {
     get project() { return project; },
-    edit(fn) { const before = U.mark(project); fn(project); U.checkpoint(history, future, before); U.touch(project); },
-    derive(fn) { fn(project); U.touch(project); },
-    go(n) { const t = U.jump(history, future, U.mark(project), n); if (!t) return false; project = U.root(); U.touch(project, undefined, true); return true; }
+    edit(fn) { const before = U.mark(project); fn(project); U.checkpoint(history, future, before); J.touch(project); },
+    derive(fn) { fn(project); J.touch(project); },
+    go(n) { const t = U.jump(history, future, U.mark(project), n); if (!t) return false; project = J.root(); J.touch(project, undefined, true); return true; }
   };
 }
 const rect = (a, b, c, e) => [[a, b], [c, b], [c, e], [a, e]];
@@ -199,7 +199,7 @@ function zoneBench() {
 }
 // What a save writes for each pour (format-2-model.js certifyCopper): its record, copperBasis included.
 function savedPours(project) {
-  for (const name of ["source-file", "format-2-codec", "format-2-units", "format-2-values", "format-2-model", "sexpr", "zip", "shared/encoding-crypto/vendor/zipjs-deflate", "format-2-models"]) require(P.appFile(name + ".js"));
+  for (const name of ["source-file", "format-2-codec", "format-2-units", "format-2-values", "format-2-model", "zip", "shared/encoding-crypto/vendor/zipjs-deflate", "format-2-models"]) require(P.appFile(name + ".js"));
   const doc = project.documents.find(d => d.kind === "pcb"), file = WaffleFormat2Model.fromEditor(project).files.find(m => m.file.header.id === doc.id).file;
   return doc.items.filter(i => i.kind === "polygon").map(i => JSON.stringify(file.get(i.id)));
 }
@@ -321,10 +321,10 @@ async function run(label, project, {seed, steps, worker = false, resend = false,
     if (!m || !ids || ids.has(i.id)) { m = JSON.parse(JSON.stringify(i)); rows.set(i.id, m); }
     return m;
   })});
-  let at = U.changed(docOf(ed)).seq, boxes = new Map(), pendingKinds = [];
+  let at = J.changed(docOf(ed)).seq, boxes = new Map(), pendingKinds = [];
   const snapshot = () => { const defs = defsOf(ed.project); boxes = new Map(docOf(ed).items.map(i => [i.id, I.itemBox(i, defs)])); };
   const refill = async step => {
-    const doc = docOf(ed), defs = defsOf(ed.project), ch = U.changed(doc, at);
+    const doc = docOf(ed), defs = defsOf(ed.project), ch = J.changed(doc, at);
     if (!area.sessions.size || !ch.ids && !resend) { area.dirtyBoxes = null; area.changedItems = null; }
     // The whole board sent again while the sessions are kept (live-pour-worker.js, a board whose rules
     // read other objects): no changed items and no boxes, only what each pour's inputs show.
@@ -353,7 +353,7 @@ async function run(label, project, {seed, steps, worker = false, resend = false,
       chained += w.jobs - 1;
       // The worker left no pour stale.
       assert.deepEqual(PP.inspectCopper(doc, defs, {project: ed.project}).stale, [], label + " seed " + seed + " step " + step + ": stale after the worker's jobs");
-      at = U.changed(doc, at).seq;
+      at = J.changed(doc, at).seq;
     } else {
       inc = PP.repourAll(doc, defs, {project: ed.project, reuse: false, area});
       regions = inc.regions; signatures = inc.signatures;

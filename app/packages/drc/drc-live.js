@@ -27,11 +27,14 @@ globalThis.WaffleDRCLive = (() => {
     V().focus(raw);
   }
   // Its part of Check Design: a batch check of the board in view, which online checking is seeded from.
-  async function check(ctx) {
+  async function check(ctx, board) {
     try {
       await G.WaffleLazy.need(["WaffleDRCView", "WaffleDRC"]);
-      if (ctx.isCurrent()) await V().run({focusMoved: ctx.focusMoved});
-    } catch (e) { if (ctx.isCurrent()) ctx.info?.(e.message); }
+      if (!ctx.isCurrent()) return;
+      const result = await V().run({focusMoved: ctx.focusMoved});
+      if (!ctx.isCurrent()) return;
+      if (result === null || result?.complete === false || K.meta(board?.id, "drc")?.unavailable) return {unavailable: true};
+    } catch (e) { if (ctx.isCurrent()) { ctx.info?.(e.message); return {unavailable: true}; } }
   }
 
   K.engine({id: "drc", domain: "layout", check, covers, go,

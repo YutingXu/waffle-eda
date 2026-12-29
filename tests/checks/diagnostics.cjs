@@ -294,7 +294,7 @@ async function main() {
   let wall = firstDay * day + day - 1, unavailable = false;
   Date.now = () => wall;
   const marker = "PRIVATE_MARKER_48B1", privatePath = "file:///fixtures/example/" + marker + ".waffle";
-  const oldRows = [{at: wall - 6 * day, kind: "hang", type: marker, module: privatePath},
+  const oldRows = [{at: wall - 6 * day, kind: "script-load", type: marker, module: privatePath},
     {at: wall - 7 * day, kind: "error"}, {at: wall + 1, kind: "error"}, {at: "invalid", kind: "error"},
     {at: wall, kind: marker, module: privatePath}];
   const storage = new Map([[legacy, JSON.stringify(oldRows)],
@@ -336,6 +336,7 @@ async function main() {
       trace: privatePath}, date: 1795665432100, nativeStack: privatePath, toJSON: privateGetter
   })};
   G.devicePixelRatio = 1.54;
+  new Function(source("app/kernel/trace/kernel-host.js"))();
   new Function(source("app/kernel/trace/trace.js"))();
   new Function(source("app/shell/problems-diagnostics/performance-diagnostics.js"))();
   new Function(source("app/shell/problems-diagnostics/diagnostics.js"))();
@@ -347,7 +348,7 @@ async function main() {
 
   const thrown = {get stack() { return privateGetter(); }, get message() { return privateGetter(); }};
   const errorEvent = HANDLERS.get("error"), muted = () => errorEvent(new G.ErrorEvent("Script error."));
-  assert.equal(D.failures().workerTimeouts, 1, "only eligible dated legacy failures are imported");
+  assert.equal(D.failures().scriptLoadFailures, 1, "only eligible dated legacy failures are imported");
   assert.equal(storage.has(legacy), false, "migration removes the old detailed log");
   assert.equal(storage.has(oldCounts), false, "undated totals cannot be assigned a retention day");
   muted();
@@ -367,15 +368,20 @@ async function main() {
   HANDLERS.get("unhandledrejection")({reason: {name: "AbortError", message: marker}});
   D.autosaveFailure({name: "quota", data: marker});
   D.autosaveFailure("quota");
-  assert.equal(D.record("worker", {toString: () => "known-worker", privatePath}), true);
-  assert.equal(D.record("hang", privatePath), true);
-  assert.equal(D.record({toString: () => "worker", privatePath}, marker), false);
+  // One record: the kernel's, of each window. The recorder keeps it, from the first failure that it held before.
+  const follow = D => { new Function(source("app/kernel/faults/faults.js"))(); const F = G.WaffleFaults; return {F, begin() { D.follow(F); return F; }}; };
+  const early = follow(D); early.F.note({service: "early", kind: "start", outcome: "failed"});
+  let F = early.begin(); assert.deepEqual(JSON.parse(storage.get(key)).services.map(row => row.service), ["early"]);
+  F.recall([]);
+  F.note({service: "design-worker", kind: "crash", outcome: "restarted", revision: 7, text: marker});
+  wall -= 120000; F.note({service: privatePath, kind: "silent", attempt: marker, outcome: "failed", revision: -1}); wall += 120000;
   assert.equal(infos.length, 1, "a burst of editor failures shows one notice");
   assert.match(infos[0], /Help › Troubleshooting › Crash diagnostics/);
 
-  const expected = {javascriptErrors: 3, unhandledRejections: 1, scriptLoadFailures: 1, autosaveFailures: 1,
-    workerFailures: 1, workerTimeouts: 2};
+  const expected = {javascriptErrors: 3, unhandledRejections: 1, scriptLoadFailures: 2, autosaveFailures: 1};
   assert.deepEqual(D.failures(), expected);
+  assert.deepEqual(D.services(), [{service: "design-worker", kind: "crash", attempt: 1, outcome: "restarted", revision: 7, time: wall},
+    {service: "unknown", kind: "silent", attempt: null, outcome: "failed", revision: null, time: wall - 120000}], "codes and numbers alone");
   assert.ok(writes.every(([k, v]) => k === key && !v.includes(marker) && !v.includes("Users") &&
     JSON.parse(v).days.every(([number, fields]) => Number.isInteger(number) &&
       Object.keys(fields).every(name => Object.hasOwn(expected, name)))));
@@ -399,8 +405,11 @@ async function main() {
       displayPresentedFps: "not-measured", systemCpuUtilization: "not-measured", activity: {version: 1, recording: true, rows: [],
         frame: {drawCpuP95: "4-to-8ms", wheelToDrawP95: "16-to-33ms", commitCpuP95: "under-4ms",
           followUpCpuP95: "8-to-16ms", callbackIntervalP95: "33-to-67ms"}}},
-    recordedEditorFailures: {javascriptErrors: "two-to-four", unhandledRejections: "one", scriptLoadFailures: "one",
-      autosaveFailures: "one", workerFailures: "one", workerTimeouts: "two-to-four"},
+    recordedEditorFailures: {javascriptErrors: "two-to-four", unhandledRejections: "one", scriptLoadFailures: "two-to-four",
+      autosaveFailures: "one"},
+    serviceFailures: [{service: "design-worker", kind: "crash", attempt: 1, outcome: "restarted", revision: 7, minutesAgo: 0},
+      {service: "unknown", kind: "silent", attempt: null, outcome: "failed", revision: null, minutesAgo: 2}],
+    heldInMemory: {now: [], letGo: []},
     rendererTerminations: {exited: "none", unresponsive: "two-to-four", browserExited: "unknown",
       memoryLimit: "five-or-more", terminated: "one"}
   });
@@ -409,6 +418,19 @@ async function main() {
   assert.doesNotMatch(report, new RegExp(String(firstDay)), "the report carries no UTC day buckets");
   assert.equal(writes.length, before, "previewing does not write storage");
   frameLease.stop();
+
+  new Function(source("app/kernel/holdings/holdings.js"))();
+  const H = G.WaffleHoldings, secretProject = {name: marker};
+  const h1 = H.hold({id: "refill", owner: "pcb-pours", of: () => secretProject, bytes: () => 64 * 1048576, needed: () => true, letGo() {}}, 0);
+  H.hold({id: "design-worker", owner: "app", of: () => secretProject, bytes: () => 8 * 1048576, letGo() {}}, 0);
+  H.look(H.WARM);
+  const holdingsReport = await G.WaffleRecover.report();
+  assert.deepEqual(JSON.parse(holdingsReport).heldInMemory, {
+    now: [{kind: "refill", size: "32-to-128MiB", state: "needed"}],
+    letGo: [{kind: "design-worker", size: "under-32MiB", why: "rested"}]
+  });
+  assert.doesNotMatch(holdingsReport, /PRIVATE_MARKER|\/Users\//);
+  H.end(h1); delete G.WaffleHoldings;
 
   const diagnosticLease = D.startPerformance();
   assert.equal(D.performance.begin(marker, "check"), null);
@@ -478,14 +500,20 @@ async function main() {
   storage.set(legacy, JSON.stringify(oldRows));
   new Function(source("app/shell/problems-diagnostics/diagnostics.js"))();
   D = G.WaffleDiagnostics;
+  const siblingFaults = F, was = sibling.services();
+  assert.deepEqual(D.services(), was, "the kept record is read before WaffleFaults is there");
+  F = follow(D).begin();
+  assert.deepEqual([F.record().map(row => ({...row})), D.services()], [was, was], "and becomes its record");
   assert.deepEqual(D.failures(), expected, "bounded safe counts survive a reload");
   assert.equal(storage.has(legacy), false, "a valid v2 store also removes old detailed data without re-importing it");
   wall++;
-  assert.equal(D.failures().workerTimeouts, 1, "the oldest UTC day expires at the midnight boundary");
-  for (let n = 0; n < 200; n++) D.record("hang", marker);
-  assert.equal(D.failures().workerTimeouts, 32, "recorded counts saturate");
+  assert.equal(D.failures().scriptLoadFailures, 1, "the oldest UTC day expires at the midnight boundary");
+  const note = (F, service, attempt = 1) => F.note({service, kind: "silent", attempt, outcome: "restarted"});
+  for (let n = 0; n < 200; n++) { note(F, "drc", n); D.autosaveFailure("quota"); }
+  assert.equal(D.failures().autosaveFailures, 32, "recorded counts saturate");
+  assert.deepEqual([D.services().length, D.services().at(-1).attempt], [64, 199], "the last service failures are kept");
   const saturatedWrites = writes.length;
-  D.record("hang");
+  D.autosaveFailure("quota");
   assert.equal(writes.length, saturatedWrites, "a saturated counter does not write storage");
   const saturated = {writes: writes.length, reads: reads.length};
   performanceRecorder(D);
@@ -494,22 +522,24 @@ async function main() {
   const stale = storage.get(key);
   sibling.failures(); // Another page has already read these nonzero counts.
   D.clearFailures();
-  assert.deepEqual(D.failures(), zero);
-  assert.deepEqual(sibling.failures(), zero, "an open sibling observes the clear");
+  assert.deepEqual([D.failures(), D.services(), F.record()], [zero, [], []]);
+  assert.deepEqual([sibling.failures(), siblingFaults.record()], [zero, []], "an open sibling observes the clear");
   storage.set(key, stale); // A write begun before the clear arrived afterward.
   assert.deepEqual(sibling.failures(), zero, "a late pre-clear write cannot restore cleared counts");
-  sibling.record("worker");
-  assert.equal(D.failures().workerFailures, 1, "new failures are recorded after clearing");
+  sibling.autosaveFailure("quota"); note(siblingFaults, "refill");
+  assert.deepEqual([D.failures().autosaveFailures, D.services().length], [1, 1], "new failures are recorded after clearing");
+  note(siblingFaults, "tiles"); note(F, "drc");
+  assert.deepEqual([D, sibling].map(d => d.services().map(row => row.service)), Array(2).fill(["refill", "tiles", "drc"]), "two windows keep one list");
   unavailable = true;
-  D.record("worker");
-  assert.equal(D.failures().workerFailures, 2, "failures still count in memory when storage is unavailable");
+  D.autosaveFailure("quota"); note(F, "refill");
+  assert.deepEqual([D.failures().autosaveFailures, D.services().length], [2, 4], "failures still count in memory when storage is unavailable");
   D.clearFailures();
   assert.deepEqual(D.failures(), zero, "clear works in memory while the store is unavailable");
   unavailable = false;
   assert.deepEqual(D.failures(), zero, "recovering storage cannot undo a local clear");
-  D.record("hang");
+  D.autosaveFailure("quota"); note(F, "refill");
   wall += 7 * day;
-  assert.deepEqual(D.failures(), zero, "even the newest UTC bucket expires after seven days");
+  assert.deepEqual([D.failures(), D.services()], [zero, []], "even the newest UTC bucket expires after seven days");
   storage.set(key, "{malformed" + marker);
   storage.set(legacy, JSON.stringify(oldRows));
   new Function(source("app/shell/problems-diagnostics/diagnostics.js"))();

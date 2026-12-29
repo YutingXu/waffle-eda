@@ -7,7 +7,7 @@ const fs = require("node:fs"), path = require("node:path"), {Worker: Thread} = r
 const app = path.join(__dirname, "../../app/");
 const SCOPE = `"use strict";
 const {parentPort, workerData} = require("node:worker_threads"), vm = require("node:vm"), {readFileSync} = require("node:fs");
-globalThis.self = globalThis; globalThis.require = undefined;
+globalThis.self = globalThis; globalThis.require = undefined; self.onmessage = null;
 self.postMessage = (message, transfer) => parentPort.postMessage(message, transfer);
 self.importScripts = (...urls) => { for (const url of urls) vm.runInThisContext(readFileSync(new URL(url), "utf8"), {filename: String(url)}); };
 self.stopThread = () => process.exit(3);

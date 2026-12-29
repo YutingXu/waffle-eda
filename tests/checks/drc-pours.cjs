@@ -632,4 +632,165 @@ test("keep-out findings count in full under a per-rule cap", () => {
   assert.deepEqual([out.total, out.violations.length, out.rules.find(r => r.type === "clearance").count], [3, 1, 3]);
 });
 
+test("poured copper checks clearance to board, knockout and footprint copper text, and follows poly-text rules", () => {
+  const def = {id: "fp", name: "FP", pins: [{number: "1", x: 0, y: 0}], footprint: {name: "FP",
+    pads: [{number: "1", x: 0, y: 0, w: .8, h: .8, shape: "rect"}],
+    shapes: [{kind: "text", x: 2, y: 0, angle: 0, size: 1.5, text: "FP"}]}};
+  const defs = new Map([[def.id, def]]);
+  const make = layer => {
+    const d = board();
+    d.items = [
+      {...PP.make([[1, 1], [35, 1], [35, 25], [1, 25]], {net: "GND", layer, removeDeadCopper: false}), id: "pour"},
+      {id: "stroke", kind: "label", layer, x: 4, y: 6, angle: 0, size: 2, text: "AB"},
+      {id: "knock", kind: "label", layer, x: 4, y: 12, angle: 0, size: 2, text: "KO", inverted: true, margin: .4},
+      {id: "silk", kind: "label", layer: "Silk", x: 4, y: 18, angle: 0, size: 2, text: "SILK"},
+      {id: "u1", kind: "part", def: def.id, ref: "U1", value: "10k", x: 16, y: 8, angle: 0, layer, pinNets: {1: "GND"}}
+    ];
+    return d;
+  };
+  for (const layer of ["Top", "Bottom"]) {
+    // Stale pour covers all three copper texts (board stroke, knockout, footprint text); silk is ignored.
+    const stale = make(layer);
+    stale.pcbDrawing = {pours: [WafflePCBPours.region([[[1, 1], [35, 1], [35, 25], [1, 25]]], layer, "GND", {polygon: "pour"})]};
+    const got = P.verify(stale, defs, rules(.2)).violations.map(v => [v.otherId, v.what, v.actual]).sort((a, b) => a[0].localeCompare(b[0]));
+    assert.deepEqual(got, [["knock", "Pour clearance", 0], ["stroke", "Pour clearance", 0], ["u1", "Pour clearance", 0]], layer + ": stale pour flags each copper text once");
+    // Repoured around the texts: completely clean.
+    const clean = make(layer);
+    PP.apply(clean, defs, {rules: rules(.2), reuse: false});
+    assert.deepEqual(P.verify(clean, defs, rules(.2)).violations, [], layer + ": repoured around copper text is clean");
+  }
+  // Matrix cell poly-text governs the gap (including 0 = no clearance finding).
+  const d = make("Top");
+  d.items = d.items.filter(i => i.id === "pour" || i.id === "stroke");
+  PP.apply(d, defs, {rules: rules(.2), reuse: false});
+  const tighter = R.migrate(rules(.2)); tighter.list.find(r => r.type === "clearance").objects = {"poly-text": .5};
+  assert.equal(P.verify(d, defs, tighter).violations.filter(v => v.otherId === "stroke").length, 1, "tighter poly-text matrix cell flags 0.2 mm pour");
+  const zero = R.migrate(rules(.2)); zero.list.find(r => r.type === "clearance").objects = {"poly-text": 0};
+  const submerged = make("Top");
+  submerged.items = submerged.items.filter(i => i.id === "pour" || i.id === "stroke");
+  submerged.pcbDrawing = {pours: [WafflePCBPours.region([[[1, 1], [35, 1], [35, 25], [1, 25]]], "Top", "GND", {polygon: "pour"})]};
+  assert.deepEqual(P.verify(submerged, defs, zero).violations, [], "poly-text = 0 reports no clearance violation and no short when touching one net");
+  // No-net pour over copper text reports no clearance violation and no short.
+  submerged.items[0].net = "";
+  submerged.pcbDrawing.pours[0].net = "";
+  assert.deepEqual(P.verify(submerged, defs, rules(.2)).violations, [], "no-net pour over copper text has no clearance violation or short");
+});
+
+test("copper text conducts per touching stroke or glyph, never across disconnected letters", () => {
+  const defs = new Map(), book = rules(.2);
+  // Two disconnected letters "I I": first letter inside GND pour, second letter touching a VCC track.
+  const separate = board();
+  separate.items = [
+    {...PP.make([[1, 1], [10, 1], [10, 20], [1, 20]], {net: "GND", layer: "Top"}), id: "pour"},
+    {id: "txt", kind: "label", layer: "Top", x: 6, y: 10, angle: 0, size: 3, text: "I   I"},
+    {id: "vcc", kind: "track", net: "VCC", layer: "Top", width: .4, points: [[11, 5], [22, 5], [22, 12], [11, 12]]}
+  ];
+  const ink = WafflePCBText.physicalInk(separate.items[1], separate, null, {layer: "Top"});
+  const xs = ink.strokes.map(s => s.points[0][0]), leftX = Math.min(...xs), rightX = Math.max(...xs);
+  assert.ok(leftX < 9 && rightX > 11, "letters sit apart: " + leftX + " vs " + rightX);
+  separate.items[2].points = [[rightX - .5, 8.5], [rightX + 2, 8.5]];
+  separate.pcbDrawing = {pours: [WafflePCBPours.region([[[1, 1], [leftX + 1, 1], [leftX + 1, 20], [1, 20]]], "Top", "GND", {polygon: "pour"})]};
+  const sepV = P.verify(separate, defs, book).violations;
+  assert.equal(sepV.filter(v => v.type === "short").length, 0, "separate letters of one label do not bridge two nets");
+  assert.equal(sepV.filter(v => v.type === P.TYPE && v.otherId === "txt").length, 1, "clearance finding still reported once");
+
+  // Single letter "T" (two touching strokes): top bar touches GND pour, vertical stem touches VCC track -> real short.
+  const bridged = board();
+  bridged.items = [
+    {...PP.make([[1, 1], [20, 1], [20, 20], [1, 20]], {net: "GND", layer: "Top"}), id: "pour"},
+    {id: "t", kind: "label", layer: "Top", x: 8, y: 12, angle: 0, size: 4, text: "T"}
+  ];
+  const tInk = WafflePCBText.physicalInk(bridged.items[1], bridged, null, {layer: "Top"});
+  const ys = tInk.strokes.flatMap(s => s.points.map(p => p[1])), yTop = Math.min(...ys), yBot = Math.max(...ys);
+  const midX = (Math.min(...tInk.strokes.flatMap(s => s.points.map(p => p[0]))) + Math.max(...tInk.strokes.flatMap(s => s.points.map(p => p[0])))) / 2;
+  bridged.items.push({id: "vcc", kind: "track", net: "VCC", layer: "Top", width: .4, points: [[midX - 2, yBot], [midX + 2, yBot]]});
+  bridged.pcbDrawing = {pours: [WafflePCBPours.region([[[1, yTop - 2], [20, yTop - 2], [20, yTop + .4], [1, yTop + .4]]], "Top", "GND", {polygon: "pour"})]};
+  const brV = P.verify(bridged, defs, book).violations;
+  assert.deepEqual(brV.filter(v => v.type === "short").map(v => v.subject.nets), [["GND", "VCC"]], "touching strokes of one letter bridge GND and VCC");
+});
+
+test("online pour session re-checks copper text when a shown field, another document or negation preference changes", () => {
+  const {appFile} = require("../support/app-source-paths.cjs");
+  for (const m of ["undo-store", "edit-summary", "drc-online"]) require(appFile(m + ".js"));
+  const U = WaffleUndoStore, J = WaffleJournal, O = WaffleDRCOnline, S = WaffleSchAppearance;
+  const project = Waffle.project("TextSession"), doc = project.documents.find(d => d.kind === "pcb"), sheet = project.documents.find(d => d.kind === "schematic");
+  const def = {id: "r1", name: "R", pins: [{number: "1", x: 0, y: 0}], footprint: {name: "R", pads: [{number: "1", x: 0, y: 0, w: .6, h: .6, shape: "rect", layer: "Top"}], shapes: []}};
+  project.library.push(def);
+  const defs = new Map([[def.id, def]]), book = rules(.2);
+  sheet.items = [{id: "sr1", kind: "part", def: def.id, ref: "R9", value: "1", x: 0, y: 0, angle: 0}];
+  doc.outline = [[0, 0], [50, 0], [50, 30], [0, 30]];
+  doc.items = [
+    {...PP.make([[16, 1], [48, 1], [48, 28], [16, 28]], {net: "GND", layer: "Top"}), id: "pour"},
+    {id: "u1", kind: "part", def: def.id, ref: "U1", value: "1", x: 4, y: 20, angle: 0, layer: "Top", pinNets: {1: "GND"}},
+    {id: "lbl", kind: "label", layer: "Top", x: 10, y: 8, angle: 0, size: 2, text: "{U1.Value}"},
+    {id: "neg", kind: "label", layer: "Top", x: 13.8, y: 16, angle: 0, size: 2, text: "\\A"},
+    {id: "ext", kind: "label", layer: "Top", x: 10, y: 24, angle: 0, size: 2, text: "{R9.Value}"},
+    {id: "docp", kind: "label", layer: "Top", x: 10, y: 4, angle: 0, size: 2, text: "{sheet.MyParam}"},
+    {id: "prev", kind: "label", layer: "Top", x: 10, y: 12, angle: 0, size: 2, text: "{project.Revision}"},
+    {id: "shf", kind: "label", layer: "Top", x: 10, y: 27, angle: 0, size: 2, text: "{" + sheet.name + "::sheet.Title}"}
+  ];
+  doc.parameters = {MyParam: "1"};
+  project.revision = "1";
+  sheet.sheet = {params: {Title: "1"}};
+  doc.pcbDrawing = {pours: [WafflePCBPours.region([[[16, 1], [48, 1], [48, 28], [16, 28]]], "Top", "GND", {polygon: "pour"})]};
+  U.reset(); U.mark(project);
+  const session = P.session();
+  const run = () => {
+    const v = J.documentVersions(doc, project, true);
+    const it = O.pourSteps(session, doc, defs, book, project, v, J);
+    let r = it.next(); while (!r.done) r = it.next();
+    assert.deepEqual(r.value.violations, P.verify(doc, defs, book, {project}).violations, "online matches verify");
+    return r.value;
+  };
+  const wasNeg = S.singleNegation();
+  try {
+    S.singleNegation(true, true);
+    assert.deepEqual(run().violations, [], "initial short values stay clear of the pour");
+    assert.equal(run().mode, "full"); // second run builds index
+    // 1. Growing U1.value makes {U1.Value} reach into the pour incrementally without editing lbl.
+    doc.items[1].value = "100000000";
+    J.record(project);
+    const r1 = run();
+    assert.equal(r1.mode, "incremental");
+    assert.deepEqual(r1.violations.map(v => v.otherId), ["lbl"]);
+    // Shrinking U1.value clears it again incrementally.
+    doc.items[1].value = "1";
+    J.record(project);
+    const r2 = run();
+    assert.equal(r2.mode, "incremental");
+    assert.deepEqual(r2.violations, []);
+    // 2. Editing another document (schematic R9.value and sheet title) reaches into the pour incrementally.
+    sheet.items[0].value = "100000000";
+    J.record(project);
+    const r3 = run();
+    assert.equal(r3.mode, "incremental");
+    assert.deepEqual(r3.violations.map(v => v.otherId), ["ext"]);
+    sheet.items[0].value = "1";
+    sheet.sheet = {params: {Title: "LONG_SHEET_TITLE_12345"}};
+    J.record(project);
+    const r3b = run();
+    assert.equal(r3b.mode, "incremental");
+    assert.deepEqual(r3b.violations.map(v => v.otherId), ["shf"]);
+    sheet.sheet = {params: {Title: "1"}};
+    J.record(project);
+    assert.deepEqual(run().violations, []);
+    // 3. Editing doc.parameters or project.revision invalidates outerPrint and re-checks.
+    doc.parameters = {MyParam: "100000000"};
+    J.record(project);
+    assert.deepEqual(run().violations.map(v => v.otherId), ["docp"]);
+    doc.parameters = {MyParam: "1"};
+    project.revision = "LONG_REVISION_12345";
+    J.record(project);
+    assert.deepEqual(run().violations.map(v => v.otherId), ["prev"]);
+    project.revision = "1";
+    J.record(project);
+    assert.deepEqual(run().violations, []);
+    // 4. Toggling singleNegation (even without redraw=true) makes \A wider so it reaches into the pour.
+    S.singleNegation(false);
+    const r4 = run();
+    assert.equal(r4.mode, "full");
+    assert.deepEqual(r4.violations.map(v => v.otherId), ["neg"]);
+  } finally { S.singleNegation(wasNeg, true); U.reset(); }
+});
+
 console.log(passed + " pour clearance tests passed");

@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 
 // Import reports and source bytes belong to the open file session. Undo can return to a
 // previous session with the same document IDs. Closing a report tab only closes its view.
@@ -308,14 +309,16 @@ globalThis.WaffleImportReports = (() => {
     const previous = cachedSnapshot?.model === model && cachedSnapshot.state === current ? cachedSnapshot : null;
     if (previous?.revision === revision) return previous.copy;
     const groups = provenance(), projection = await globalThis.WaffleLazy.need("WaffleTranslatorProvenance");
+    if (host.drag?.()?.before && host.afterWorkspaceGesture) await host.afterWorkspaceGesture(() => {});
+    const liveRev = host.revision(), canCache = !host.drag?.()?.before && host.project?.() === model;
     // The edit journal certifies each unchanged document. A recovery write projects only
     // the other documents and gives the existing incremental writer stable immutable items.
-    const journal = globalThis.WaffleUndoStore, documents = new Map(), changed = [];
+    const journal = globalThis.WaffleJournal, documents = new Map(), changed = [];
     let libraryVersion;
     for (const doc of model.documents) {
       const version = journal?.documentVersions(doc, model), old = previous?.documents.get(doc);
       libraryVersion ||= version;
-      if (version && old?.version && ["floor","items","outer","pours"].every(k => version[k] === old.version[k])) {
+      if (version && old?.version && ["floor","items","outer","pours","project"].every(k => version[k] === old.version[k])) {
         documents.set(doc, old);
       } else {
         changed.push(doc);
@@ -334,7 +337,7 @@ globalThis.WaffleImportReports = (() => {
     });
     draft.documents = model.documents.map(d => documents.get(d).copy);
     if (sameLibrary) draft.library = previous.library;
-    cachedSnapshot = {model, state:current, revision, copy:draft, documents, libraryVersion, library:draft.library};
+    if (canCache) cachedSnapshot = {model, state:current, revision:liveRev, copy:draft, documents, libraryVersion, library:draft.library};
     return draft;
   }
   function documentFields(provenance, id) {
@@ -537,5 +540,7 @@ globalThis.WaffleImportReports = (() => {
     h.registerAction("import-report", () => openDocument());
   }
   globalThis.WaffleNavCommon?.ready?.(attach);
-  return Object.freeze({remember, show, showImport, recent, available, availableForSession, retained, retainedForSession, installRetained, discard, withOriginals, selectedFile:f=>fileGrants.get(f), capture:state, restore, setSourceRules, needsProjection, snapshot, storageVersion, openDocument, sourceDocument, comparison, restoreAppearance, bindSource, provenance, kicadHistoryScope, attach});
+  const exported = Object.freeze({remember, show, showImport, recent, available, availableForSession, retained, retainedForSession, installRetained, discard, withOriginals, selectedFile:f=>fileGrants.get(f), capture:state, restore, setSourceRules, needsProjection, snapshot, storageVersion, openDocument, sourceDocument, comparison, restoreAppearance, bindSource, provenance, kicadHistoryScope, attach});
+  WaffleKernelHost.provide("importReports", exported);
+  return exported;
 })();

@@ -1,0 +1,307 @@
+"use strict";
+// Headless Local CLI Agent Adapter Registry, Protocol Normalizer & Outcome Resolver (DOM-free).
+// Single owner of CLI candidate paths, turn specs, ACP permission gating (via WaffleAgentBridge),
+// NDJSON event normalization, and exit outcome classification. Zero external config mutation.
+if (!globalThis.WaffleAgentBridge && typeof require === "function") require("./agent-mcp-bridge.js");
+globalThis.WaffleCLIAdapters = (() => {
+  const G = globalThis;
+  const MAX_PROBE = 16;
+
+  function makeCandidates(bin, {localFirst = false, npmGlobal = true, winDir = bin, extraUnix = [], extraWin = []} = {}) {
+    const local = "~/.local/bin/" + bin;
+    const npm = npmGlobal ? ["~/.npm-global/bin/" + bin] : [];
+    const mac = localFirst
+      ? [local, "/opt/homebrew/bin/" + bin, "/usr/local/bin/" + bin, ...npm, ...extraUnix]
+      : ["/opt/homebrew/bin/" + bin, "/usr/local/bin/" + bin, local, ...npm, ...extraUnix];
+    const linux = localFirst
+      ? [local, "/usr/local/bin/" + bin, "/usr/bin/" + bin, ...npm, ...extraUnix]
+      : ["/usr/local/bin/" + bin, "/usr/bin/" + bin, local, ...npm, ...extraUnix];
+    const winLocal = "%USERPROFILE%\\.local\\bin\\" + bin + ".exe";
+    const winProg = "%LOCALAPPDATA%\\Programs\\" + winDir + "\\" + bin + ".exe";
+    const win = localFirst ? [winLocal, winProg, ...extraWin] : [winProg, winLocal, ...extraWin];
+    return Object.freeze({
+      macos: Object.freeze(mac),
+      linux: Object.freeze(linux),
+      windows: Object.freeze(win)
+    });
+  }
+
+  const ADAPTERS = Object.freeze([
+    Object.freeze({
+      id: "claude-code", label: "Claude Code", protocol: "claude-stream-json",
+      loginCmd: "claude login", interactive: false, mcpConfig: true,
+      args: Object.freeze(["-p", "--output-format", "stream-json", "--verbose", "--mcp-config", "{mcp_config}", "--strict-mcp-config"]),
+      candidates: makeCandidates("claude", {localFirst: true, extraUnix: ["~/.claude/local/claude"], extraWin: ["%APPDATA%\\npm\\claude.exe"]})
+    }),
+    Object.freeze({
+      id: "codex", label: "Codex", protocol: "codex-json",
+      loginCmd: "codex login", interactive: false, mcpConfig: false,
+      args: Object.freeze(["exec", "--json", "--skip-git-repo-check", "-c", "mcp_servers.waffle.command={waffle_mcp_command}", "-c", "mcp_servers.waffle.args={waffle_mcp_args_toml}", "-"]),
+      candidates: makeCandidates("codex")
+    }),
+    Object.freeze({
+      id: "antigravity", label: "Antigravity", protocol: "acp",
+      loginCmd: "agy auth login", interactive: true, mcpConfig: false,
+      args: Object.freeze(["acp"]),
+      candidates: makeCandidates("agy", {npmGlobal: false, winDir: "Antigravity", extraUnix: ["~/.antigravity/bin/agy"]})
+    }),
+    Object.freeze({
+      id: "gemini-cli", label: "Gemini CLI", protocol: "acp",
+      loginCmd: "gemini auth login", interactive: true, mcpConfig: false,
+      args: Object.freeze(["--acp"]),
+      candidates: makeCandidates("gemini")
+    }),
+    Object.freeze({
+      id: "pi", label: "Pi", protocol: "pi-json",
+      loginCmd: "pi login", interactive: false, mcpConfig: true,
+      args: Object.freeze(["--mode", "json", "--mcp-config", "{mcp_config}", "-p"]),
+      candidates: makeCandidates("pi")
+    })
+  ]);
+
+  const BY_ID = new Map(ADAPTERS.map(a => [a.id, a]));
+  const get = id => BY_ID.get(id) ?? null;
+  const list = () => ADAPTERS;
+
+  function candidatePaths(id, platform = "macos") {
+    const adapter = get(id);
+    if (!adapter) return [];
+    const key = platform === "windows" || platform === "linux" ? platform : "macos";
+    return (adapter.candidates[key] || []).slice(0, MAX_PROBE);
+  }
+
+  function buildSystemHint({projectName, docName, docKind, trustMode = "review"} = {}) {
+    const modeNote = trustMode === "read"
+      ? "Read-only mode: inspect with Waffle MCP read tools; do not call propose_edit."
+      : trustMode === "write"
+        ? "Write mode: inspect with Waffle MCP tools and stage edits with propose_edit; Waffle commits staged edits as one Undo step."
+        : "Review mode: inspect with Waffle MCP tools and stage suggested changes with propose_edit for the user to preview and apply.";
+    return [
+      "You are connected to the live Waffle EDA editor over the waffle MCP server.",
+      projectName ? "Project: " + projectName : "",
+      docName ? "Active document: " + docName + (docKind ? " (" + docKind + ")" : "") : "",
+      modeNote
+    ].filter(Boolean).join("\n");
+  }
+
+  function composePrompt(prompt, context = {}, trustMode = "review") {
+    return buildSystemHint({...context, trustMode}) + "\n\n" + String(prompt || "");
+  }
+
+  function buildTurnSpec({agentId, turnId, prompt, context = {}, trustMode = "review", idleTimeoutMs = 120000, wallTimeoutMs = 600000} = {}) {
+    const adapter = get(agentId);
+    if (!adapter) throw Error("Unknown local CLI adapter: " + agentId);
+    return {
+      turnId,
+      agentId: adapter.id,
+      args: [...adapter.args],
+      stdinText: adapter.interactive ? "" : composePrompt(prompt, context, trustMode),
+      keepStdinOpen: adapter.interactive,
+      includeWaffleMcpConfig: adapter.mcpConfig,
+      includeWaffleEnvInChild: !adapter.mcpConfig,
+      idleTimeoutMs,
+      wallTimeoutMs
+    };
+  }
+
+  // ------------------------------------------------------------------ ACP JSON-RPC framing & permission gate
+  const acpFrame = body => JSON.stringify({jsonrpc: "2.0", ...body}) + "\n";
+  const buildAcpInit = (id = 1) => acpFrame({
+    id, method: "initialize",
+    params: {protocolVersion: 1, clientInfo: {name: "waffle-eda", version: G.WaffleAbout?.VERSION || "0.8.9"}, clientCapabilities: {}}
+  });
+  const buildAcpNewSession = ({id = 2, mcpCommand = "", mcpArgs = ["--mcp-stdio"], cwd = ""} = {}) => acpFrame({
+    id, method: "session/new",
+    params: {cwd, mcpServers: mcpCommand ? [{name: "waffle", command: mcpCommand, args: Array.isArray(mcpArgs) ? mcpArgs : ["--mcp-stdio"]}] : []}
+  });
+  const buildAcpPrompt = ({id = 3, sessionId, text} = {}) => acpFrame({
+    id, method: "session/prompt",
+    params: {sessionId, prompt: [{type: "text", text: String(text || "")}]}
+  });
+
+  const FORBIDDEN_ACP_KINDS = new Set(["execute", "edit", "delete", "fetch", "move", "think"]);
+
+  function evaluateAcpPermission(params, {trustMode = "read"} = {}) {
+    const tc = params?.toolCall;
+    if (!tc || typeof tc !== "object") return {allow: false, optionId: null};
+    const kind = typeof tc.kind === "string" ? tc.kind.toLowerCase() : "";
+    if (kind && FORBIDDEN_ACP_KINDS.has(kind)) return {allow: false, optionId: null};
+    const rawName = typeof tc.name === "string" ? tc.name.trim()
+      : (typeof tc.rawInput?.tool === "string" ? tc.rawInput.tool.trim() : "");
+    const m = /^(?:mcp__waffle__|waffle[:/])([a-z0-9_]+)$/.exec(rawName);
+    if (!m || !G.WaffleAgentBridge.isToolAllowed(m[1], trustMode)) return {allow: false, optionId: null};
+    const opt = Array.isArray(params?.options)
+      ? params.options.find(o => o && o.kind === "allow_once" && typeof o.optionId === "string" && o.optionId)
+      : null;
+    return opt ? {allow: true, optionId: opt.optionId} : {allow: false, optionId: null};
+  }
+
+  function buildAcpPermissionReply(id, allow, optionId) {
+    const grant = allow === true && typeof optionId === "string" && optionId.length > 0;
+    return acpFrame({id, result: grant ? {outcome: {outcome: "selected", optionId}} : {outcome: {outcome: "cancelled"}}});
+  }
+
+  // ------------------------------------------------------------------ stream normalization
+  const errorEvent = (raw, fallback) => {
+    const message = String(raw || fallback);
+    return {type: "error", code: classifyMessage(message) || "provider_failed", message};
+  };
+  const toolStart = (id, name, input) => ({type: "tool_start", id: id || "", name: String(name || "tool"), input: input || {}});
+  const toolEnd = (id, name, result, isError) => ({type: "tool_end", id: id || "", name: String(name || "tool"), result: extractTextParts(result), isError: !!isError});
+
+  function extractTextParts(content) {
+    if (typeof content === "string") return content;
+    if (!Array.isArray(content)) return "";
+    return content.map(p => typeof p === "string" ? p : (p && typeof p.text === "string" ? p.text : "")).join("");
+  }
+
+  function parseClaudeLine(obj) {
+    if (obj.type === "stream_event" && obj.event?.type === "content_block_delta" && typeof obj.event.delta?.text === "string") {
+      return [{type: "delta", text: obj.event.delta.text}];
+    }
+    if (obj.type === "assistant" && Array.isArray(obj.message?.content)) {
+      const out = [];
+      for (const b of obj.message.content) {
+        if (b?.type === "text" && typeof b.text === "string" && b.text) out.push({type: "message", text: b.text});
+        else if (b?.type === "tool_use") out.push(toolStart(b.id, b.name, b.input));
+      }
+      return out;
+    }
+    if (obj.type === "user" && Array.isArray(obj.message?.content)) {
+      return obj.message.content.filter(b => b?.type === "tool_result")
+        .map(b => toolEnd(b.tool_use_id, b.name, b.content, b.is_error));
+    }
+    if (obj.type === "result") {
+      if (obj.is_error) return [errorEvent(obj.result || obj.error, "CLI returned an error.")];
+      if (typeof obj.result === "string" && obj.result) return [{type: "message", text: obj.result}];
+    }
+    return [];
+  }
+
+  function parseCodexLine(obj) {
+    const item = obj.item;
+    if (obj.type === "item.completed" && item) {
+      if (item.type === "agent_message" && typeof item.text === "string") return [{type: "message", text: item.text}];
+      if (item.type === "mcp_tool_call" || item.type === "command_execution") {
+        return [toolEnd(item.id, item.tool || item.name || item.type, item.output ?? item.aggregated_output ?? "", item.status === "failed")];
+      }
+    } else if (obj.type === "item.started" && item && (item.type === "mcp_tool_call" || item.type === "command_execution")) {
+      return [toolStart(item.id, item.tool || item.name || item.type, item.arguments)];
+    } else if (obj.type === "error" || obj.type === "turn.failed") {
+      return [errorEvent(obj.message || obj.error?.message, "Codex turn failed.")];
+    }
+    return [];
+  }
+
+  function parseAcpLine(obj) {
+    if (obj.method === "session/update" && obj.params?.update) {
+      const u = obj.params.update, kind = u.sessionUpdate || u.type;
+      if (kind === "agent_message_chunk" && typeof u.content?.text === "string") return [{type: "delta", text: u.content.text}];
+      if (kind === "tool_call") return [toolStart(u.toolCallId, u.title || u.name, u.rawInput)];
+      if (kind === "tool_call_update" && (u.status === "completed" || u.status === "failed")) {
+        return [toolEnd(u.toolCallId, u.title || u.name, u.content, u.status === "failed")];
+      }
+      return [];
+    }
+    if (obj.method === "session/request_permission" && obj.id != null) {
+      return [{type: "acp_permission", id: obj.id, params: obj.params || {}}];
+    }
+    if (obj.id != null && (Object.prototype.hasOwnProperty.call(obj, "result") || Object.prototype.hasOwnProperty.call(obj, "error"))) {
+      return [{type: "acp_response", id: obj.id, result: obj.result, error: obj.error}];
+    }
+    return [];
+  }
+
+  function parsePiLine(obj) {
+    if (obj.type === "message_update" && typeof obj.delta === "string") return [{type: "delta", text: obj.delta}];
+    if (obj.type === "message_end" && obj.message) {
+      const text = extractTextParts(obj.message.content ?? obj.message.text);
+      return text ? [{type: "message", text}] : [];
+    }
+    if (obj.type === "tool_execution_start") return [toolStart(obj.toolCallId, obj.toolName, obj.args)];
+    if (obj.type === "tool_execution_end") return [toolEnd(obj.toolCallId, obj.toolName, obj.result, obj.isError)];
+    if (obj.type === "error") return [errorEvent(obj.message || obj.error, "CLI error.")];
+    return [];
+  }
+
+  const PARSERS = Object.freeze({
+    "claude-stream-json": parseClaudeLine,
+    "codex-json": parseCodexLine,
+    acp: parseAcpLine,
+    "pi-json": parsePiLine
+  });
+
+  function parseLine(agentId, obj) {
+    if (!obj || typeof obj !== "object") return [];
+    const adapter = get(agentId);
+    const parser = adapter && PARSERS[adapter.protocol];
+    return parser ? parser(obj) : [];
+  }
+
+  // ------------------------------------------------------------------ error & exit outcome classification
+  function classifyMessage(text) {
+    const s = String(text || "");
+    if (/(?:not logged in|please log in|authentication required|unauthorized|invalid api key|expired token|401\b|login required)/i.test(s)) {
+      return "auth_required";
+    }
+    if (/(?:rate limit|too many requests|quota exceeded|429\b|overloaded)/i.test(s)) {
+      return "rate_limited";
+    }
+    if (/(?:changed on disk|moved or changed target|not configured)/i.test(s)) {
+      return "binary_drift";
+    }
+    return null;
+  }
+
+  function detectStderrIssue(text) {
+    const code = classifyMessage(text);
+    if (!code) return null;
+    const line = String(text || "").split(/\r?\n/).map(s => s.trim()).find(Boolean) || "";
+    return {code, message: line.slice(0, 240)};
+  }
+
+  /**
+   * Pure headless exit-outcome classifier for local CLI turns.
+   * Ensures crashed/timed-out/cancelled turns NEVER produce an "answered" outcome or keep partial staged ops.
+   */
+  function resolveLocalTurnOutcome({exitEv, streamError, stderrBuf = "", text = "", hasStaged = false, acpDone = false, loginCmd = ""}) {
+    const stderrIssue = detectStderrIssue(stderrBuf);
+    const crashed = !acpDone && ((exitEv?.code != null && exitEv.code !== 0) || exitEv?.signal != null);
+    if (exitEv?.timedOut) {
+      return {ok: false, code: "timeout", detail: "The local CLI reached its " + exitEv.timedOut + " timeout."};
+    }
+    if (exitEv?.cancelled && !acpDone) {
+      return {ok: false, code: "cancelled"};
+    }
+    if (streamError) {
+      return {ok: false, code: streamError.code || "provider_failed", detail: streamError.message, loginCmd};
+    }
+    if (crashed) {
+      const code = stderrIssue?.code || "provider_failed";
+      const detail = stderrIssue?.message || String(stderrBuf).trim().slice(0, 240)
+        || (exitEv.signal != null ? ("CLI terminated by signal " + exitEv.signal + ".") : ("CLI exited with code " + exitEv.code + "."));
+      return {ok: false, code, detail, ...(code === "auth_required" ? {loginCmd} : {})};
+    }
+    const cleanText = String(text || "").trim();
+    if (!cleanText && !hasStaged && stderrIssue) {
+      return {ok: false, code: stderrIssue.code, detail: stderrIssue.message, loginCmd};
+    }
+    return {
+      ok: true,
+      text: cleanText || (hasStaged ? "Staged suggested changes for review." : "(No response text.)"),
+      truncated: !!exitEv?.truncated
+    };
+  }
+
+  function mcpSnippet({platform = "macos", mcpServerPath = ""} = {}) {
+    const cmd = platform === "windows" ? "python" : "python3";
+    const script = mcpServerPath || (platform === "windows" ? "C:\\Path\\To\\Waffle\\mcp\\server.py" : "/path/to/waffle/mcp/server.py");
+    return JSON.stringify({mcpServers: {waffle: {command: cmd, args: [script]}}}, null, 2);
+  }
+
+  return Object.freeze({
+    list, get, candidatePaths, buildSystemHint, composePrompt, buildTurnSpec,
+    buildAcpInit, buildAcpNewSession, buildAcpPrompt, evaluateAcpPermission, buildAcpPermissionReply,
+    parseLine, classifyMessage, detectStderrIssue, resolveLocalTurnOutcome, mcpSnippet
+  });
+})();

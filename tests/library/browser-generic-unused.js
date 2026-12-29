@@ -30,11 +30,11 @@ module.exports = async function genericUnused(browser) {
   const errors = page.declaredErrors;
   try {
     const out = await page.evaluate(async () => {
-      const h = WaffleNavHost, p = h.project(), s = () => p.documents.find(d => d.id === "sheet"), GP = WaffleGenericParts, GD = WaffleGenericDefinitions, U = WaffleUndoStore;
+      const h = WaffleNavHost, p = h.project(), s = () => p.documents.find(d => d.id === "sheet"), GP = WaffleGenericParts, GD = WaffleGenericDefinitions, U = WaffleUndoStore, J = WaffleJournal;
       let seed = 2024;
       const r = () => { seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
       const pick = l => l[Math.floor(r() * l.length)];
-      const bytes = () => { U.sync(p); return JSON.stringify(p); };
+      const bytes = () => { J.sync(p); return JSON.stringify(p); };
       const differ = (a, b) => { let i = 0; while (i < a.length && a[i] === b[i]) i++; return " (differs at " + i + ": …" + a.slice(Math.max(0, i - 80), i + 80) + "… / …" + b.slice(Math.max(0, i - 80), i + 80) + "…)"; };
       const parts = () => s().items.filter(i => i.kind === "part");
       const generic = () => parts().filter(i => GD.isGeneric(p.library.find(d => d.id === i.def)));
@@ -75,10 +75,10 @@ module.exports = async function genericUnused(browser) {
       const log = [], counts = {};
       let removed = 0, steps = 0;
       for (let n = 0; n < 220; n++) {
-        const [label, run] = pick(ops), before = bytes(), defsBefore = p.library.filter(d => GD.isGeneric(d)).length, depth = h.undoSteps().history.length, read = U.stats();
+        const [label, run] = pick(ops), before = bytes(), defsBefore = p.library.filter(d => GD.isGeneric(d)).length, depth = h.undoSteps().history.length, read = J.stats();
         if (run() === false) continue;
         steps++; counts[label] = (counts[label] || 0) + 1; log.push(label);
-        const after = bytes(), now = U.stats();
+        const after = bytes(), now = J.stats();
         // A declared edit, with the definitions it removed, is recorded without reading the whole library.
         if (!/undo|redo|nothing declared|package/.test(label) && now.library !== read.library) throw Error(label + " (step " + n + "): the journal compared the whole library");
         check(label + " (step " + n + ")");
@@ -97,7 +97,7 @@ module.exports = async function genericUnused(browser) {
       // The parts of the definition edited by hand that are left go (the Delete command): it stays.
       const mine = s().items.filter(i => i.def === own.id);
       if (mine.length) { h.select(mine.map(i => i.id)); h.act("delete"); bytes(); check("the parts of a definition edited by hand deleted"); }
-      return {steps, removed, counts, stats: U.stats()};
+      return {steps, removed, counts, stats: J.stats()};
     });
     assert.ok(out.steps > 150, "the random edits ran: " + out.steps);
     assert.ok(out.removed > 10, "edits left generic definitions unused and removed them: " + out.removed);

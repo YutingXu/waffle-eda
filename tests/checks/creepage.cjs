@@ -317,10 +317,10 @@ test("voltage evidence refreshes distant PCB findings after a regulator edit, pr
   const D = project(items, {parts: [{def: "reg", ref: "U1", nets: ["SUPPLY", "BIAS", "GND"]}]});
   const e = I.engine(), opts = {checks: ["edgeCopper", "creepage"], prefs: false};
   // The engine reads the undo journal, where the edit of the sheet's part is recorded.
-  const U = WaffleUndoStore;
+  const U = WaffleUndoStore, J = WaffleJournal;
   const run = (doc, ...items) => {
-    if (doc) U.record(D.p, {doc, items});
-    const pass = e.update(D.p, D.pcb, DEFS, {store: U}, opts); let r = pass.next();
+    if (doc) J.record(D.p, {doc, items});
+    const pass = e.update(D.p, D.pcb, DEFS, {store: J}, opts); let r = pass.next();
     while (!r.done) r = pass.next();
     return r.value;
   };
@@ -346,8 +346,8 @@ test("incremental: an edit near the high-voltage net re-checks only its pairs, a
   const items = [track("+400V", [[30, 30], [50, 30]])];
   for (let r = 0; r < 40; r++) for (let c = 0; c < 20; c++) items.push(track(c % 2 ? "GND" : "+12V", [[2 + c * 3.8, 2 + r * 1.4], [4 + c * 3.8, 2 + r * 1.4]], {width: .2}));
   // Each edit is recorded in the undo journal (a replaced object names the old and the new one), which the engine reads.
-  const U = WaffleUndoStore;
-  const D = project(items), e = I.engine(), it = (...edited) => { if (edited.length) U.record(D.p, {doc: D.pcb, items: edited}); const g = e.update(D.p, D.pcb, DEFS, {store: U}, {checks: ["creepage"], prefs: false}); let r = g.next(); while (!r.done) r = g.next(); return r.value; };
+  const U = WaffleUndoStore, J = WaffleJournal;
+  const D = project(items), e = I.engine(), it = (...edited) => { if (edited.length) J.record(D.p, {doc: D.pcb, items: edited}); const g = e.update(D.p, D.pcb, DEFS, {store: J}, {checks: ["creepage"], prefs: false}); let r = g.next(); while (!r.done) r = g.next(); return r.value; };
   K.resetStats();
   U.reset(); U.mark(D.p); U.prime();
   const t0 = now(), first = it(), full = K.stats().last, tFull = now() - t0;
@@ -383,8 +383,8 @@ test("incremental: seeded adds, deletes, moves and pin edits of high-voltage, gr
   const pick = l => l[Math.floor(r() * l.length)], NETS = ["+400V", "GND", "+12V", "+48V", "HV_600V", "MAINS_L", "+5V", "AGND"];
   const items = [track("+400V", [[30, 30], [50, 30]]), track("GND", [[30, 31.5], [50, 31.5]]), track("+12V", [[10, 10], [20, 10]])];
   const parts = [{id: "pt1", kind: "part", def: "two", ref: "R1", value: "1k", x: 40, y: 35, angle: 0, pinNets: {"1": "+400V", "2": "GND"}}];
-  const U = WaffleUndoStore, D = project([...items, ...parts]), e = I.engine();
-  const it = (...edited) => { if (edited.length) U.record(D.p, {doc: D.pcb, items: edited}); const g = e.update(D.p, D.pcb, DEFS, {store: U}, {checks: ["creepage"], prefs: false}); let x = g.next(); while (!x.done) x = g.next(); return x.value; };
+  const U = WaffleUndoStore, J = WaffleJournal, D = project([...items, ...parts]), e = I.engine();
+  const it = (...edited) => { if (edited.length) J.record(D.p, {doc: D.pcb, items: edited}); const g = e.update(D.p, D.pcb, DEFS, {store: J}, {checks: ["creepage"], prefs: false}); let x = g.next(); while (!x.done) x = g.next(); return x.value; };
   U.reset(); U.mark(D.p); U.prime();
   it();
   const tracks = () => D.pcb.items.filter(i => i.kind === "track");
@@ -414,8 +414,8 @@ test("incremental: an inlet's pins moved between nets that keep their names read
   // (runs of two segments: equal gaps along them, and between their segments)
   const items = NETS.flatMap((n, k) => [track(n, [[10, 10 + k * .8], [40, 10 + k * .8]]), track(n, [[10, 30 + k * 2], [40, 30 + k * 2]]), track(n, [[10, 45 + k * .8], [25, 45 + k * .8], [40, 45 + k * .8]])]);
   items.push({id: "j1", kind: "part", def: "inlet", ref: "J1", value: "", x: 60, y: 40, angle: 0, pinNets: {"1": "NA", "2": "NB", "3": "NC"}});
-  const U = WaffleUndoStore, D = project(items), e = I.engine();
-  const it = (...edited) => { if (edited.length) U.record(D.p, {doc: D.pcb, items: edited}); const g = e.update(D.p, D.pcb, DEFS, {store: U}, {checks: ["creepage"], prefs: false}); let x = g.next(); while (!x.done) x = g.next(); return x.value; };
+  const U = WaffleUndoStore, J = WaffleJournal, D = project(items), e = I.engine();
+  const it = (...edited) => { if (edited.length) J.record(D.p, {doc: D.pcb, items: edited}); const g = e.update(D.p, D.pcb, DEFS, {store: J}, {checks: ["creepage"], prefs: false}); let x = g.next(); while (!x.done) x = g.next(); return x.value; };
   U.reset(); U.mark(D.p); U.prime();
   it();
   let incremental = 0, changed = 0, last = null;
@@ -440,8 +440,8 @@ test("cost: a 20k-object board, full hint pass and one edit near the 400 V nets"
     items.push(track(net, [[c * 1.2, r * .9], [c * 1.2 + .8, r * .9]], {width: .15}));
   }
   for (let r = 10; r < 100; r += 20) items.push(track("+400V", [[0, r * .9 + .45], [239, r * .9 + .45]], {width: .5}));
-  const U = WaffleUndoStore;
-  const D = project(items), e = I.engine(), run = (...edited) => { if (edited.length) U.record(D.p, {doc: D.pcb, items: edited}); const g = e.update(D.p, D.pcb, DEFS, {store: U}, {checks: ["creepage"], prefs: false}); let x = g.next(); while (!x.done) x = g.next(); return x.value; };
+  const U = WaffleUndoStore, J = WaffleJournal;
+  const D = project(items), e = I.engine(), run = (...edited) => { if (edited.length) J.record(D.p, {doc: D.pcb, items: edited}); const g = e.update(D.p, D.pcb, DEFS, {store: J}, {checks: ["creepage"], prefs: false}); let x = g.next(); while (!x.done) x = g.next(); return x.value; };
   U.reset(); U.mark(D.p); U.prime();
   const t0 = now(), full = run(), tFull = now() - t0, fullStats = K.stats().last;
   const g = D.pcb.items.find(i => i.net === "GND" && Math.abs(i.points[0][1] - 9) < .01), moved = {...g, points: g.points.map(p => [p[0] + .3, p[1]])};

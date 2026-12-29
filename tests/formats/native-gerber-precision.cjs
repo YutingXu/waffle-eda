@@ -1,7 +1,7 @@
 "use strict";
 // Exercise a new folder open and the same export worker as the fabrication dialog.
 const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-for (const name of ["model","source-file","sexpr","format-2-codec","format-2-units","format-2-values","format-2-model",
+for (const name of ["model","source-file","zip","format-2-codec","format-2-units","format-2-values","format-2-model",
   "translator-precision","import-sidecars","import-reports","undo-store"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 require("../../app/translator-worker-modules.js");
 for (const file of WaffleTranslatorWorkerModules["polygon-pour"]) require(require("../support/app-source-paths.cjs").appFile(file));
@@ -72,7 +72,7 @@ async function main() {
   project.parameters = {...project.parameters, "Bench check":"Unrelated edit"};
   assert.deepEqual(legs(await plot(project)),legs(oracle));
 
-  const history = [], redo = [], U = WaffleUndoStore;
+  const history = [], redo = [], U = WaffleUndoStore, J = WaffleJournal;
   const board = boardOf(project), label = board.items.find(i => i.kind === "label" && i.text === "GP0");
   const bottom = board.items.find(i => i.kind === "label" && i.text === ".ProjectURL");
   const track = board.items.find(i => i.kind === "track" && i.net === "GP0.7" &&
@@ -107,13 +107,13 @@ async function main() {
   U.reset();
   const mark = U.mark(project,{current:board.id});
   editFields(board);
-  U.checkpoint(history,redo,mark,"Edit legend metrics and track"); U.touch(project);
+  U.checkpoint(history,redo,mark,"Edit legend metrics and track"); J.touch(project);
   const edited = await plot(project);
   assert.notEqual(edited.GTO,oracle.GTO); assert.notEqual(edited.GBO,oracle.GBO);
   assert.deepEqual(legs(edited),legs(expected));
   assert.equal(gp07(edited.GTL).length,1);
   assert.deepEqual(gp07(edited.GTL),gp07(expected.GTL));
-  assert.ok(U.jump(history,redo,U.mark(project,{current:board.id}),-1)); U.touch(project);
+  assert.ok(U.jump(history,redo,U.mark(project,{current:board.id}),-1)); J.touch(project);
   const undone = await plot(project);
   assert.deepEqual(legs(undone),legs(oracle)); assert.deepEqual(gp07(undone.GTL),gp07(oracle.GTL));
   const reports = R.capture();

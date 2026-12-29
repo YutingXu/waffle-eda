@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
 // Board shape: an exact board outline made of lines and arcs, with cutouts.
 //
 // doc.outline stays the flattened outer polygon so every existing consumer
@@ -307,6 +308,26 @@ globalThis.WaffleBoardShape = (() => {
     freshCache.set(s, {sig, ok});
     return ok ? s : null;
   }
+  // Why the outline of `next` cannot replace that of `before`, or null. A cutout misplaced before is not blamed on it.
+  function outlineProblem(before, next) {
+    if (!next.contour?.length || !(Math.abs(signedArea(next.contour)) >= 1e-9)) return "The board outline encloses no area.";
+    const cross = crossingProblem(next, next.contour);
+    if (cross) return cross;
+    const pre = new Set(misplacedCutouts(before));
+    return misplacedCutouts(next).some(i => !pre.has(i)) ? "A cutout would end up outside the board or inside another cutout." : null;
+  }
+  // An outline given as points alone (a script, typed coordinates). The board keeps its cutouts, and throws, unchanged,
+  // when they do not fit it. The same points keep the exact shape; no points leave no board to cut.
+  function setOutline(doc, points) {
+    const s = fresh(doc), outline = points.map(p => [...p]);
+    if (s && signature(outline) === signature(doc.outline)) return;
+    if (!s?.cutouts?.length || !outline.length) { doc.outline = outline; delete doc.boardShape; return; }
+    const contour = outline.map((p, i) => line(p, outline[(i + 1) % outline.length])).filter(g => segLength(g) > 1e-9);
+    const next = {...s, contour}, problem = outlineProblem(s, next);
+    if (problem) throw Error(problem);
+    doc.outline = flattenContour(contour);
+    doc.boardShape = {...next, sig: signature(doc.outline)};
+  }
   const holeCache = new WeakMap();
   // Flattened cutouts for canvas, DRC and pours ([] when none or stale).
   function holes(doc) {
@@ -372,28 +393,24 @@ globalThis.WaffleBoardShape = (() => {
   }
 
   // ---------------------------------------------------------------------------
-  // User interface: board-shape-ui.js (WaffleBoardShapeUI) loads on first use through lazy.js.
-  const UI = () => globalThis.WaffleLazy?.pending?.("WaffleBoardShapeUI") ? null : globalThis.WaffleBoardShapeUI;
-  function open(ctx, opts = {}) {
-    const ui = UI();
-    if (ui) return ui.open(ctx, opts);
-    if (!globalThis.WaffleLazy) throw Error("The board shape dialog is unavailable in this build.");
-    return WaffleLazy.need("WaffleBoardShapeUI").then(U => U.open(ctx, opts), e => { ctx.info?.(e.message); });
-  }
-  // The inspector section: drawn once the interface has loaded, unless the panel was rebuilt.
-  function properties(host, ctx, opt = {}) {
-    const ui = UI();
-    if (ui) return ui.properties(host, ctx, opt);
-    host.replaceChildren();
-    globalThis.WaffleLazy?.need("WaffleBoardShapeUI").then(U => { if (host.isConnected !== false) U.properties(host, ctx, opt); }, e => { ctx.info?.(e.message); });
-  }
+  const registerWithModel = W => {
+    W.provideRegionShape?.({regionOf, translate, mapCutoutRegions, signature});
+    W.registerValidator?.("boardShape", {
+      document(d, {invalid}) {
+        if (d.boardShape != null) {
+          try { validate(d.boardShape); } catch { throw invalid(); }
+        }
+      }
+    });
+  };
+  WaffleKernelHost.when("model", registerWithModel, "validator:boardShape");
 
   return {
     TOL, CHAIN_TOL, roundPoint:P, roundScalar:r6, validSegment:validSeg, validPoint:pt, boundsOf, mapCutoutRegions,
     line, arc, ends, head, tail, reverse, sweep, segLength, arcPoints, splitArc, within, angleOf, pointAt:at, cornerCut,
-    flatten, flattenContour, signedArea, polyArea, contourLength, crossingProblem, misplacedCutouts, contourBounds, area, perimeter, bounds, contains, crossings, polyContains,
-    orient, translate, validate, signature, fresh, placeContour, regionOf, cutoutRegion, profileCutouts, profileContours, screenProfile, holes, inCutout, clipOutsideCutouts, clipPolyline,
-    toUser, fromUser, traceContour, open, properties
+    flatten, flattenContour, signedArea, polyArea, contourLength, crossingProblem, misplacedCutouts, outlineProblem, contourBounds, area, perimeter, bounds, contains, crossings, polyContains,
+    orient, translate, validate, signature, fresh, setOutline, placeContour, regionOf, cutoutRegion, profileCutouts, profileContours, screenProfile, holes, inCutout, clipOutsideCutouts, clipPolyline,
+    toUser, fromUser, traceContour
   };
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleBoardShape;

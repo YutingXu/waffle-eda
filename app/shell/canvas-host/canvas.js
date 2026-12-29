@@ -1,4 +1,6 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if (!globalThis.WaffleBoardShape && typeof require === "function") require("../../kernel/geometry/board-shape-core.js");
 
 globalThis.WaffleCanvas = (() => {
@@ -62,7 +64,7 @@ globalThis.WaffleCanvas = (() => {
     const E=env&&globalThis.WaffleEditSummary;
     let state=null;
     if(E){
-      const library=globalThis.WaffleUndoStore?.libraryVersion?.();
+      const library=globalThis.WaffleJournal?.libraryVersion?.();
       if(library!==footprintCopperAt){footprintCopper=new WeakMap();footprintCopperAt=library;}
       copperTally??=E.tally({keys:(item,d,f,count)=>copperNames(item,d,f,count,footprintCopper),outside:changesFootprints,definitions:true});
       state=copperTally.read(doc,{defs,project:env.project});
@@ -388,6 +390,21 @@ globalThis.WaffleCanvas = (() => {
     ctx.save();ctx.globalAlpha*=.7;ctx.strokeStyle=PCB.system.selection;ctx.lineWidth=1/scale;
     ctx.beginPath();ctx.rect(b[0]-pad,b[1]-pad,b[2]-b[0]+pad*2,b[3]-b[1]+pad*2);ctx.stroke();ctx.restore();
   }
+  function boardSelectionBoxes(ctx, boxes, scale, viewport) {
+    if (!boxes.length) return;
+    const pad = 2/scale;
+    let any = false;
+    ctx.save();ctx.globalAlpha*=.7;ctx.strokeStyle=PCB.system.selection;ctx.lineWidth=1/scale;
+    ctx.beginPath();
+    for (const b of boxes) {
+      if (!b) continue;
+      if (viewport && (b[2]+pad<viewport[0] || b[0]-pad>viewport[2] || b[3]+pad<viewport[1] || b[1]-pad>viewport[3])) continue;
+      ctx.rect(b[0]-pad,b[1]-pad,b[2]-b[0]+pad*2,b[3]-b[1]+pad*2);
+      any = true;
+    }
+    if (any) ctx.stroke();
+    ctx.restore();
+  }
   // Rubber-band selection: blue for enclosed objects, green for touching.
   // Selection marquee: a fill and a device-pixel edge in the palette's marquee ink. b: a box of the board, or {from,to},
   // the rectangle the screen shows between two of its points (a turned view tells them apart).
@@ -516,7 +533,7 @@ globalThis.WaffleCanvas = (() => {
       T=globalThis.WafflePCBText;
       batches=undefined;pendingGeometry++;
     }
-    const version=globalThis.WaffleUndoStore?.libraryVersion?.();
+    const version=globalThis.WaffleJournal?.libraryVersion?.();
     if(version!==paintVersion || paintPending!==pendingGeometry){
       paintVersion=version;paintPending=pendingGeometry;
       paintBoxes=new WeakMap();variableFootprintText=new WeakMap();
@@ -688,11 +705,11 @@ globalThis.WaffleCanvas = (() => {
         ctx.stroke();
         ctx.restore();
       }
-      if (selected && i.kind!=="graphic" && pcb) {
+      if (selected && i.kind!=="graphic" && pcb && (opts.selectedIds?.size || 0) <= (PCB.trackHandleLimit ?? 64)) {
         // Altium's square edit handles.
         const r=3/scale;ctx.fillStyle=PCB.system.selection;ctx.strokeStyle=PCB.system.board;ctx.lineWidth=1/scale;
         for(const p of i.points){ctx.beginPath();ctx.rect(p[0]-r,p[1]-r,r*2,r*2);ctx.fill();ctx.stroke();}
-      } else if (selected && i.kind!=="graphic") {
+      } else if (selected && i.kind!=="graphic" && !pcb) {
         ctx.fillStyle=color.field;ctx.strokeStyle=accent;ctx.lineWidth=1.2/scale;
         for(const p of i.points){if(SCH){SCH.grip(ctx,p,scale);continue;}circle(ctx,p[0],p[1],2.6/scale);ctx.fill();ctx.stroke();}
       }
@@ -788,11 +805,26 @@ globalThis.WaffleCanvas = (() => {
   }
   function drawBoard(ctx,items,doc,defs,scale,opts,pours,viewport,lod){
     const regions=PCB.paintRegions(doc);
-    const {ordered,selectedParts}=collectBoardLayers(items,doc,defs,scale,opts,pours,viewport,lod);
     if(opts.partBoxesOnly){
-      for(const i of selectedParts)boardSelectionBox(ctx,partBox(i,getDef(defs,i,doc).footprint),scale);
+      const boxes=[], pad=2/scale;
+      for(const i of items){
+        if(i.kind!=="part" || opts.hide?.has(i) || !chosen(i,opts))continue;
+        const def=getDef(defs,i,doc), fp=def?.footprint;
+        if(!fp)continue;
+        const b=partBox(i,fp);
+        if(viewport && (b[2]+pad<viewport[0] || b[0]-pad>viewport[2] || b[3]+pad<viewport[1] || b[1]-pad>viewport[3]))continue;
+        let shown=false;
+        for(const group of PCB.footprintLayers(i,fp)){
+          if(!PCB.visible(group.layer,null,opts))continue;
+          if(group.shapes.length>0 || group.pads.some(p=>PCB.visible(group.layer,PCB.shown(p,i,regions),opts))){shown=true;break;}
+        }
+        if(!shown)for(const row of PCB.partText(doc,i,def))if(PCB.visible(row.text.layer,i,opts)){shown=true;break;}
+        if(shown)boxes.push(b);
+      }
+      boardSelectionBoxes(ctx,boxes,scale,viewport);
       return;
     }
+    const {ordered,selectedParts}=collectBoardLayers(items,doc,defs,scale,opts,pours,viewport,lod);
     if(boardOrder.force){const at=boardOrder.force;ordered.sort((a,b)=>(at.get(a.layer)??1e9)-(at.get(b.layer)??1e9));}
     else boardOrder.last=ordered.map(p=>p.layer);
     // Preserve preview alpha across physical layer passes recorded by Smart PDF.
@@ -808,7 +840,14 @@ globalThis.WaffleCanvas = (() => {
         ctx.save();ctx.globalAlpha=base*see.pour;
         for(const region of pass.pours){
           ctx.fillStyle=PCB.ink(region.layer,region,opts,opts.highlight && opts.highlight===region.net);
-          if(!(viewport&&hasPath2D&&globalThis.WaffleCanvasFast?.paintPour(ctx,region,viewport)))WafflePCBPours.paint(ctx,region);
+          if(!(viewport&&hasPath2D&&globalThis.WaffleCanvasFast?.paintPour(ctx,region,viewport))){
+            const drawPour=globalThis.WafflePCBPours?.painter?.();
+            if(drawPour)drawPour(ctx,region);
+            else{
+              let rings;try{rings=globalThis.WafflePCBPours?.contours?.(region);}catch{rings=null;} // silent: optional-cache: unreadable region skips canvas fill
+              if(rings){ctx.beginPath();for(const xy of rings){ctx.moveTo(xy[0],xy[1]);for(let i=2;i<xy.length;i+=2)ctx.lineTo(xy[i],xy[i+1]);ctx.closePath();}ctx.fill("evenodd");}
+            }
+          }
         }
         ctx.restore();
       }
@@ -858,7 +897,7 @@ globalThis.WaffleCanvas = (() => {
       if (clip) ctx.restore();
     }
     opts.recordLayer?.(null);base=outer;fade(1);
-    for(const i of selectedParts)boardSelectionBox(ctx,partBox(i,getDef(defs,i,doc).footprint),scale);
+    if(selectedParts.length)boardSelectionBoxes(ctx,selectedParts.map(i=>partBox(i,getDef(defs,i,doc).footprint)),scale,viewport);
   }
   // One part's lettering as world-space strokes and filled rings, for a renderer that keeps it as geometry.
   // It follows drawBoard's footprint text and label passes: minScale is the scale (CSS px per mm) above which
@@ -1161,7 +1200,8 @@ globalThis.WaffleCanvas = (() => {
   function unchanged(i,s){return s!==undefined && snapshot(i)===s;}
   // Document-level data (outline, rules, drawing tables) as one 32-bit hash.
   function hashInto(h,v,depth){
-    if(typeof v==="number"){f64[0]=v;return Math.imul(Math.imul(h^u32[0],FNV)^u32[1],FNV);}
+    // (The turn brings the sign down: two signs that change in one edit, as in an outline mirrored, must not cancel out.)
+    if(typeof v==="number"){f64[0]=v;h=Math.imul(Math.imul(h^u32[0],FNV)^u32[1],FNV);return h^h>>>15;}
     if(typeof v==="string"){h=Math.imul(h^v.length,FNV);for(let n=0;n<v.length;n++)h=Math.imul(h^v.charCodeAt(n),FNV);return h;}
     if(typeof v!=="object" || v===null || depth>12)return Math.imul(h^(v===true?1:v===false?2:v===null?3:4),FNV);
     if(Array.isArray(v)){h=Math.imul(h^v.length^0x54,FNV);for(let n=0;n<v.length;n++)h=hashInto(h,v[n],depth+1);return h;}
@@ -1207,7 +1247,7 @@ globalThis.WaffleCanvas = (() => {
   // and nothing is unrecorded (a repour is recorded as any change is), else null. The same count with the same
   // pour list says the pours are as they were, without reading every poured region (pourPrint).
   function pourVersion(doc){
-    const p=textProject(doc),v=p&&globalThis.WaffleUndoStore?.documentVersions?.(doc,p,true);
+    const p=textProject(doc),v=p&&globalThis.WaffleJournal?.documentVersions?.(doc,p,true);
     return v?v.floor+"/"+v.pours+"/"+v.outer:null;
   }
   const LOD_MIN=1500, LOD_CATS_ITEMS=["t","li","hi"], LOD_CATS_PARTS=["pf","ps","pl","ph"];
@@ -1304,7 +1344,7 @@ globalThis.WaffleCanvas = (() => {
         rememberProjectText(parameterLabels,doc,i,defs);
         if(b && b.every(Number.isFinite)){boxes.set(i,b);all.push(i);bounds=bounds?union(bounds,b):b.slice();}
       }
-      const store=globalThis.WaffleUndoStore;
+      const store=globalThis.WaffleJournal;
       const panel=doc.panelView && globalThis.WafflePanel?.projectionOf(doc);
       setCache({doc,defs,items:doc.items,length:doc.items.length,lib,index:null,boxes,prints,byId,all,bounds,parameterLabels,viaMarks,docSig:docPrint(doc),pourSig:pourPrint(doc),pourVersion:pourVersion(doc),rev:++revs,lod:null,epoch:editEpoch,preparation,
         panel:panel?.records?panel:null,panelRevision:panel?.revision,
@@ -1411,7 +1451,7 @@ globalThis.WaffleCanvas = (() => {
     // tidy: the journal named every object that came or went, and no object it named moved in the list
     // without changing (sync). Objects that came are then either at the end of the list, where every
     // other object keeps its place and nothing else is read (tail), or the list is compared as before.
-    // placed: WaffleUndoStore.placedItems since the cache's position, or null: every object that came
+    // placed: WaffleJournal.placedItems since the cache's position, or null: every object that came
     // into the list or moved within it, with its place. Such objects go into the list of drawn objects
     // between their neighbours (placeAt), and nothing else of the list is read.
     function apply(changed,poursChanged=false,known=false,removed=[],complete=known,exact=false,tidy=false,placed=null){
@@ -1542,7 +1582,7 @@ globalThis.WaffleCanvas = (() => {
       if(cache && cache.doc!==doc)globalThis.WaffleCanvasFast?.park(I,doc);
       const version=syncPaintGeometry();
       const lib=libraryRevision(defs);
-      const store=globalThis.WaffleUndoStore;
+      const store=globalThis.WaffleJournal;
       const prior=cache?.doc===doc && cache.parameterVersions;
       const project=doc.kind==="pcb" && cache?.doc===doc && cache.parameterLabels.size?textProject(doc):null;
       const committed=project?store?.documentVersions?.(doc,project):null;
@@ -1635,7 +1675,9 @@ globalThis.WaffleCanvas = (() => {
           heldPourDoc=doc;return pourCache.state;
         }
         // The pour engine also flags settings-only polygon changes as stale.
-        const state=globalThis.WafflePolygonPour?(WafflePolygonPour.displayState||WafflePolygonPour.state)(doc,defs):WaffleCopper.isArtwork(doc)||WafflePCBPours.matchesSignature(doc,defs)?"source":"stale";
+        const state=globalThis.WafflePolygonPour?(WafflePolygonPour.displayState||WafflePolygonPour.state)(doc,defs):
+          WaffleCopper.isArtwork(doc)||WafflePCBPours.matchesSignature(doc,defs)?"source":
+          WaffleCopper.regions(doc).some(r=>r.polygon==null)?"partial":"stale";
         pourCache={doc,rev,lettering,state,pourSig,engine:!!globalThis.WafflePolygonPour};
         if(heldPourDoc===doc)heldPourDoc=null;
       }
@@ -1651,8 +1693,8 @@ globalThis.WaffleCanvas = (() => {
           if(pours!==undefined)return pours;
           const live=globalThis.WafflePolygonPour;
           const show=!opts.hidden?.has("Source pours") &&
-            (!opts.transientGeometry || !!live?.tiles?.dragVisible?.(doc)) && this.state==="source";
-          return pours=show?(live?.displayPours?.(doc)||WaffleCopper.regions(doc)):null;
+            (!opts.transientGeometry || !!live?.tiles?.dragVisible?.(doc)) && (this.state==="source"||this.state==="partial");
+          return pours=show?(live?.displayPours?live.displayPours(doc,defs):this.state==="partial"?WaffleCopper.regions(doc).filter(r=>r.polygon==null):WaffleCopper.regions(doc)):null;
         }
       };
     }
@@ -1694,6 +1736,29 @@ globalThis.WaffleCanvas = (() => {
     // The board's project: the stored pours' contacts are read with its rules, as a batch check reads
     // them (without it, linked pours poured with the project's rules read as stale and join nothing).
     const connectivityOptions=doc=>{const project=textProject(doc);return project?{project}:undefined;};
+    // The board's connections for the editor's panels and tools: as the last pass read them, null when it was of
+    // another state of the board.
+    function connections(doc,defs){
+      if(doc.kind!=="pcb")return null;
+      const rev=sync(doc,defs).rev;
+      return connectivity?.doc===doc&&connectivity.rev===rev?connectivity.result:null;
+    }
+    // The same, waited for: ask(options) gives them (WaffleConnectivityLive.ask), and the ratsnest draws them.
+    // defs: a function, as the library can change meanwhile.
+    async function readConnections(doc,defs,ask){
+      if(doc.kind!=="pcb")return null;
+      for(;;){
+        const known=connections(doc,defs());
+        if(known)return known;
+        const rev=cache.rev,result=await ask(connectivityOptions(doc));
+        if(!result||cache?.doc!==doc)return result;
+        if(sync(doc,defs()).rev!==rev)continue;
+        saveConnectivity(doc,rev,result,0);
+        if(showingAirwires())repaint?.();
+        return result;
+      }
+    }
+    // At once and whole, for a view without the editor (a preview, a test).
     function boardConnectivity(doc,defs) {
       if(doc.kind!=="pcb")return null;
       // The solver is lazy (lazy.js boardRenderers preloads it for a project's boards). A board added to an
@@ -1735,8 +1800,7 @@ globalThis.WaffleCanvas = (() => {
       waitForSave=false;
       return false;
     }
-    // Airwires update after the changed copper is painted. Explicit connectivity queries
-    // still use boardConnectivity() directly when the caller needs an immediate result.
+    // Airwires update after the changed copper is painted.
     const acquiredPourGraphs=new WeakMap();
     function waitingForInitialPourContacts(c) {
       const doc=c.doc;
@@ -1781,14 +1845,17 @@ globalThis.WaffleCanvas = (() => {
         return connectivity?.doc===doc?connectivity.result:null;
       }
       const slow=connectivity?.doc===doc?connectivity.cost>12:doc.items.length>6000;
-      const stage=globalThis.WaffleNavHost?.stageEdit;
+      const stage=globalThis.WaffleNavHost&&WaffleFollow.stage;
       if(!repaint||!stage&&(!slow||typeof setTimeout!=="function"))return boardConnectivity(doc,defs);
       // The sliced pass (connectivity-live.js) is still loading: wait for it, as for the pours' contacts,
-      // rather than read the whole board in one task, and draw again once it is there.
-      const L=globalThis.WaffleLazy;
-      if(stage&&!globalThis.WaffleConnectivityLive&&!c.liveFailed&&L?.need&&L.modules?.().includes("WaffleConnectivityLive")){
-        if(!c.requestedLive){c.requestedLive=true;L.need("WaffleConnectivityLive").then(()=>repaint?.(),error=>{c.liveFailed=true;globalThis.WaffleDiagnostics?.failed?.(error);repaint?.();});}
-        return connectivity?.doc===doc?connectivity.result:null;
+      // rather than read the whole board in one task, and draw again once it is there. If it does not load, that is
+      // told, and there are no lines: those of the board as it was would say of nets now joined that they are open.
+      if(stage&&!globalThis.WaffleConnectivityLive){
+        if(!c.requestedLive){
+          c.requestedLive=true;
+          globalThis.WaffleLazy?.need?.("WaffleConnectivityLive").then(()=>repaint?.(),error=>{c.liveFailed=true;globalThis.WaffleDiagnostics?.failed?.(error);repaint?.();});
+        }
+        return !c.liveFailed&&connectivity?.doc===doc?connectivity.result:null;
       }
       if(deferred?.doc!==doc||deferred.rev!==rev||!deferred.job?.current()){
         cancelAirwires();
@@ -1801,8 +1868,8 @@ globalThis.WaffleCanvas = (() => {
           cancelAirwires();
           if(use){boardConnectivity(doc,cache.defs);repaint();}
         };
-        if(stage)request.job=globalThis.WaffleConnectivityLive?.deferAirwires?.(doc,cache.defs,globalThis.WaffleUndoStore,stage,canvas,ready,
-          (result,cost,now)=>{deferred=null;saveConnectivity(doc,rev,result,cost);if(!now)repaint();},4,connectivityOptions(doc))||stage("airwires",canvas,run);
+        if(stage)request.job=WaffleConnectivityLive.deferAirwires(doc,cache.defs,globalThis.WaffleJournal,stage,canvas,ready,
+          (result,cost,now)=>{deferred=null;saveConnectivity(doc,rev,result,cost);if(!now)repaint();},4,connectivityOptions(doc));
         else{const timer=setTimeout(run,30);request.job={current:()=>deferred===request,cancel:()=>clearTimeout(timer)};}
       }
       return connectivity?.doc===doc?connectivity.result:null;
@@ -2718,17 +2785,25 @@ globalThis.WaffleCanvas = (() => {
       if(best)return best.slice();
       const step=opts.grid===false?0:A.snapStep(doc),q=p.map(v=>A.snap(v,step));
       const segTol=elecRange!=null ? elecRange : 5/scale;
-      // A junction dropped onto an existing segment must land on that segment.
+      let edgeBest=null,edgeDist=segTol;
+      // A junction dropped onto an existing segment must land on that segment; a schematic wire
+      // aimed near a dynamic connector's body edge snaps cleanly onto that edge on any grid.
       if(elecOn)for(const i of nearby){
-        if(!["wire","track"].includes(i.kind) || !visible(i,opts.hidden) || opts.hide?.has(i) || i.id===opts.exclude || (doc.kind==="pcb" && !canContact(i,null,opts,doc)))continue;
-        for(let n=1;n<i.points.length;n++){
-          const a=i.points[n-1],b=i.points[n],dx=b[0]-a[0],dy=b[1]-a[1],d2=dx*dx+dy*dy;
-          if(!d2 || A.nearSegment(p,a,b)>segTol)continue;
-          const t=bounded(((q[0]-a[0])*dx+(q[1]-a[1])*dy)/d2,0,1);
-          consider([a[0]+dx*t,a[1]+dy*t]);
+        if(!visible(i,opts.hidden) || opts.hide?.has(i) || i.id===opts.exclude)continue;
+        if(["wire","track"].includes(i.kind)){
+          if(doc.kind==="pcb" && !canContact(i,null,opts,doc))continue;
+          for(let n=1;n<i.points.length;n++){
+            const a=i.points[n-1],b=i.points[n],dx=b[0]-a[0],dy=b[1]-a[1],d2=dx*dx+dy*dy;
+            if(!d2 || A.nearSegment(p,a,b)>segTol)continue;
+            const t=bounded(((q[0]-a[0])*dx+(q[1]-a[1])*dy)/d2,0,1);
+            consider([a[0]+dx*t,a[1]+dy*t]);
+          }
+        }else if(sch && opts.dynamicEdge!==false && i.kind==="part" && globalThis.WaffleDynamicSymbol){
+          const hit=WaffleDynamicSymbol.snapEdge(i,getDef(defs,i,doc),p,{step,tolerance:edgeDist});
+          if(hit && (!edgeBest || hit.distance<edgeDist)){edgeBest=hit.point;edgeDist=hit.distance;}
         }
       }
-      return best || q;
+      return best || edgeBest || q;
     }
     function selectable(item,doc,opts,defs){
       const kind=doc.kind==="schematic" && globalThis.WaffleMarkup?.kind(item);
@@ -2786,7 +2861,7 @@ globalThis.WaffleCanvas = (() => {
         if(gesture===true&&framePending)gesture="wheel-end";
         else if(!gesture&&!framePending)globalThis.WaffleCanvasGPU?.finishMove?.(I);
       },
-      settle(){gesture=false;},screenToWorld,worldToScreen,worldViewport,zoom,zoomScale,hit,hits,snapPoint,query,invalidate,boardConnectivity,
+      settle(){gesture=false;},screenToWorld,worldToScreen,worldViewport,zoom,zoomScale,hit,hits,snapPoint,query,invalidate,boardConnectivity,connections,readConnections,
       pan(dx,dy){if(rotation)[dx,dy]=rotation.vector(dx,dy,true);cx-=(flipped?-dx:dx)/scale;cy-=dy/scale;},scale:()=>scale,fitScale:()=>referenceScale,
       setFlipped(v){flipped=!!v;},flipped:()=>flipped,boardStep};
   }
@@ -2808,8 +2883,9 @@ globalThis.WaffleCanvas = (() => {
   }
   // Cropped schematic previews share the editor's exact artwork and culling bounds.
   const schematicArtwork = {box:objectBox, order:drawingOrder, draw:drawItem, prepare:syncPaintGeometry};
+  WaffleKernelHost.provide("routingLayers", routingLayers);
   return {create,preview,resizeBacking,webKitGTK,referencePositions,partBox,partTextDistance,boardText,partVectorText,itemVectorText,monoFont,lightInk:light,schematicArtwork,artBounds,needsBoardBatches,canContact,routingLayers,tint,eachGridLine,contentPrint:snapshot,edited(libraryPossible=true){
     editEpoch++;
-    if(libraryPossible && globalThis.WaffleUndoStore?.unrecorded?.())pendingGeometry++;
+    if(libraryPossible && globalThis.WaffleJournal?.unrecorded?.())pendingGeometry++;
   }};
 })();

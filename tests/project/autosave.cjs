@@ -644,6 +644,81 @@ async function main() {
     assert.notEqual(idx.last?.slot, m1.slot, "dispose clears stale index.last");
     assert.equal(await A.flushSession(p1, st1), null, "disposed session skips flushSession");
   }
+  // Held-move protection (issue 938): automatic saves wait for the move to end (and retry if a move begins mid-slice),
+  // while explicit checkpoints put the move back immediately before serializing.
+  {
+    const idb = fakeIDB(), ls = fakeStorage();
+    let clock = now(), drag = null, putBacks = 0, autoDrain = false;
+    const waiters = new Set(), idleQueue = [];
+    const drainIdle = () => { while (idleQueue.length) idleQueue.shift()(); };
+    const endMove = (restoreX) => {
+      if (restoreX !== undefined) p.documents[0].items[0].x = restoreX;
+      drag = null;
+      for (const f of [...waiters]) { waiters.delete(f); f(); }
+    };
+    const p = project("HeldPart");
+    p.documents[0].items.push({id: "r1", kind: "part", x: 10, y: 10});
+    const h = fakeHost(p);
+    h.drag = () => drag;
+    h.afterWorkspaceGesture = fn => !drag?.before ? fn() : new Promise(r => waiters.add(r)).then(() => h.afterWorkspaceGesture(fn));
+    h.putMoveBack = () => { if (drag?.before) { putBacks++; endMove(10); } };
+    const A = AS.create({indexedDB: idb, localStorage: ls, now: () => clock, serializer: null, schedule: cb => autoDrain ? setTimeout(cb, 0) : idleQueue.push(cb)});
+    A.attach(h);
+    idleQueue.length = 0;
+    // 1. Automatic "auto" and "hidden" saves wait for a held move and never serialize the held position.
+    drag = {before: true}; p.documents[0].items[0].x = 99;
+    let settled = false;
+    const autoSave = A.save("auto").then(m => { settled = true; return m; });
+    await new Promise(r => setTimeout(r, 20));
+    drainIdle();
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(settled, false, "auto save waits while a part is held");
+    assert.equal(A.stats().saves, 0, "no snapshot written during held move");
+    autoDrain = true; endMove(10); drainIdle(); // Escape restores x to 10
+    const m = await autoSave;
+    autoDrain = false;
+    assert.ok(m, "deferred auto save completed after move ended");
+    assert.equal(JSON.parse((await A.read(m.id)).text).documents[0].items[0].x, 10, "auto save wrote restored position");
+    // 2. "hidden" save also waits instead of cancelling the user's move or writing the held position.
+    clock += 1000;
+    drag = {before: true}; p.documents[0].items[0].x = 88;
+    let hiddenDone = false;
+    const hiddenSave = A.save("hidden", true).then(r => { hiddenDone = true; return r; });
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(hiddenDone, false, "hidden save waits while a part is held");
+    assert.equal(putBacks, 0, "hidden save did not cancel the held move");
+    endMove(10);
+    const hm = await hiddenSave;
+    assert.equal(JSON.parse((await A.read(hm.id)).text).documents[0].items[0].x, 10, "hidden save wrote restored position");
+    // 3. Mid-slice pickup during non-urgent produce aborts and retries after the move ends.
+    clock += 1000;
+    const midSave = A.save("auto");
+    await new Promise(r => setTimeout(r, 10));
+    assert.ok(idleQueue.length >= 1, "non-urgent save queued an idle slice");
+    drag = {before: true}; p.documents[0].items[0].x = 77;
+    drainIdle();
+    await new Promise(r => setTimeout(r, 20));
+    assert.equal(A.stats().saves, 2, "mid-slice pickup aborted serialization instead of writing held position");
+    autoDrain = true; endMove(10); drainIdle();
+    const mm = await midSave;
+    autoDrain = false;
+    assert.equal(JSON.parse((await A.read(mm.id)).text).documents[0].items[0].x, 10, "retried save wrote restored position");
+    // 4. Explicit checkpoint puts the held move back immediately and saves the restored position.
+    clock += 1000;
+    drag = {before: true}; p.documents[0].items[0].x = 66;
+    const cp = await A.save("checkpoint", true, {keep: true, label: "Before edit"});
+    assert.equal(putBacks, 1, "explicit checkpoint called putMoveBack");
+    assert.equal(drag, null, "held move was put back");
+    assert.equal(JSON.parse((await A.read(cp.id)).text).documents[0].items[0].x, 10, "checkpoint wrote restored position");
+    // 5. Without afterWorkspaceGesture, a held move cancels cleanly instead of spinning.
+    const savedWait = h.afterWorkspaceGesture;
+    h.afterWorkspaceGesture = undefined;
+    drag = {before: true};
+    assert.equal(await A.save("auto"), null, "auto save cancels cleanly when host lacks afterWorkspaceGesture");
+    drag = null;
+    h.afterWorkspaceGesture = savedWait;
+    A.closed();
+  }
   console.log("autosave: native folder isolation, in-flight adoption, window recovery, typed restore, retention and quota OK");
 }
 require("../support/async-suite.cjs")(main);

@@ -1,7 +1,11 @@
 "use strict";
-if (!globalThis.WaffleGeometryMaterial && typeof require === "function") require("../../kernel/geometry/geometry-material.js");
-if (!globalThis.WaffleSHA256 && typeof require === "function") require("../../shared/encoding-crypto/sha256.js");
-if (!globalThis.WaffleSTEP && typeof require === "function") require("./step-export.js");
+if (typeof require === "function") {
+  if (!globalThis.WaffleStackup) require("../pcb-stackup/stackup.js");
+  if (!globalThis.WaffleViaStack) require("../pcb-stackup/viastack.js");
+  if (!globalThis.WaffleGeometryMaterial) require("../../kernel/geometry/geometry-material.js");
+  if (!globalThis.WaffleSHA256) require("../../shared/encoding-crypto/sha256.js");
+  if (!globalThis.WaffleSTEP) require("./step-export.js");
+}
 // ECAD-MCAD exchange core (docs/mcad.md): the board as MCAD sees it, the IDX
 // identity map, the inbox of incoming proposals and how an accepted proposal changes the board.
 // DOM-free; the formats live in mcad-idx.js (IDX / EDMD), mcad-idf.js (IDF 3.0) and mcad-step.js
@@ -233,7 +237,7 @@ globalThis.WaffleMCAD = (() => {
     if (holder.model?.sha256 || !content) return holder.model?.sha256 || null;
     if (held?.content === content) return held.id;
     let id;
-    try { id = holder.zlib ? S.bytes(G.WaffleImportFormats.stepBytes(holder)) : S.text(content); } catch { id = digest(content); } // silent: probe. Bytes that cannot be unpacked are told apart as they are.
+    try { id = holder.zlib ? S.bytes(G.WaffleZip.stepBytes(holder)) : S.text(content); } catch { id = digest(content); } // silent: probe. Bytes that cannot be unpacked are told apart as they are.
     fileIds.set(holder, {content, id});
     return id;
   }

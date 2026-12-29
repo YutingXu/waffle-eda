@@ -18,8 +18,8 @@ concurrency:
 jobs:
   title-bar:
     name: Windows title bar (native WebView2)
-    # Off until a Windows runner is registered: set the repository variable WINDOWS_RUNNER=true.
-    if: vars.WINDOWS_RUNNER == 'true'
+    # Automatic runs on windows-test/** branches require WINDOWS_RUNNER=true; manual dispatch runs directly.
+    if: vars.WINDOWS_RUNNER == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: [self-hosted, Windows, X64, atrium]
     timeout-minutes: 45
     defaults:

@@ -34,7 +34,7 @@ assert.ok(enc.triangles > 50 && enc.bbox[0] === -3 && enc.bbox[5] === 11, JSON.s
 // Check the packaged worker in isolation so it cannot borrow the editor's variant module.
 async function workerClearance() {
   require("../../app/drc-worker-source.js");
-  const vm = require("node:vm"), scope = vm.createContext({TextEncoder, TextDecoder});
+  const vm = require("node:vm"), scope = vm.createContext({TextEncoder, TextDecoder, performance, setTimeout});
   scope.self = scope;
   vm.runInContext(WaffleDRCWorkerSource, scope);
   const project = mcadBoard(), doc = project.documents[0], defs = new Map(project.library.map(d => [d.id, d]));

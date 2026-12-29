@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 
 // Appearance: colour theme, accent, UI density, UI font size, motion and the canvas
 // palettes. The theme is a data-theme attribute plus a few custom properties on
@@ -684,7 +685,11 @@ globalThis.WaffleTheme = (() => {
   function appearancePage() {
     if (!dom || !doc.body) return null;
     const page = doc.createElement("div"); page.className = "thp-page";
-    lazyUI("WaffleThemePicker").then(G => G.appearancePage(page), e => { page.textContent = e.message; });
+    // Detached search probes discard the page before the microtask runs; build the gallery only once shown.
+    queueMicrotask(() => {
+      if (!page.isConnected) return;
+      lazyUI("WaffleThemePicker").then(G => { if (page.isConnected) G.appearancePage(page); }, e => { if (page.isConnected) page.textContent = e.message; });
+    });
     return page;
   }
   const say = e => globalThis.WaffleNavHost?.info?.(e.message);
@@ -800,6 +805,8 @@ globalThis.WafflePref = (() => {
     early.change(() => { held ??= {format:FORMAT, version:1, values:{}, migrate:true}; held.values[key] = value; }, 0); // prefs.js reads what is stored
     return value;
   }
-  return Object.freeze({get, set, envelope, parse, legacyValue});
+  const prefApi = Object.freeze({get, set, envelope, parse, legacyValue});
+  if (!WaffleKernelHost.get("prefs")) WaffleKernelHost.provide("prefs", prefApi);
+  return prefApi;
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WafflePref;

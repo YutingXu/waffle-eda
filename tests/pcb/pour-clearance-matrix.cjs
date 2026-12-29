@@ -100,17 +100,17 @@ function scopedBoard(source){
 {
   const {doc,p,project}=scopedBoard("track near origin of U3 within 16 mm"),defs=new Map(),opts={project};
   const anchor={id:"external-anchor",kind:"part",ref:"U3",x:60,y:15,angle:0};doc.items.push(anchor);
-  require("../../app/kernel/transactions/undo-store.js");const U=WaffleUndoStore;
-  U.reset();U.touch(project);U.sync(project);
+  require("../../app/kernel/transactions/undo-store.js");const U=WaffleUndoStore, J = WaffleJournal;
+  U.reset();J.touch(project);J.sync(project);
   PP.apply(doc,defs,opts);
   assert.ok(copperAt(20,15.8,doc.pcbDrawing.pours));
-  anchor.x=45;U.touch(project);U.sync(project);
+  anchor.x=45;J.touch(project);J.sync(project);
   assert.deepEqual(PP.stale(doc,defs,opts),[p.id]);
   const fresh=PP.pour(doc,defs,p,opts),out=PP.outputCopper(doc,defs,opts);
   assert.ok(!copperAt(20,15.8,fresh));assert.deepEqual(out.filled,[p.id]);
   assert.deepEqual(out.regions.map(r=>r.data),fresh.map(r=>r.data),"the spatially scoped copy emits the complete physical solve");
   assert.ok(copperAt(20,15.8,doc.pcbDrawing.pours),"a fabrication preview preserves the saved design");
-  anchor.x=60;U.touch(project);U.sync(project);assert.deepEqual(PP.stale(doc,defs,opts),[]);
+  anchor.x=60;J.touch(project);J.sync(project);assert.deepEqual(PP.stale(doc,defs,opts),[]);
   U.reset();
 }
 // 2. Polygon cells: track-poly .5 and via-poly .8 (keys follow the kind order: track arc smd th via fill poly ...).
@@ -233,9 +233,12 @@ for (const [x, land, was] of [[30, 3, "5:d98a7c6f8fe73cef"], [30, 3.4, "5:0f0e9f
   assert.ok(!copperAt(at - .03, 20, regs) && copperAt(at + .03, 20, regs), "the hole cell from an unplated hole at " + x);
   assert.deepEqual(WaffleDRCPours.verify(doc, new Map()).violations.map(q => q.title), []);
   assert.deepEqual(PP.stale(doc, null), []);
-  doc.pcbDrawing.pourSignatures = {p:was}; p.copperBasis.inputs = was;
+  // (The board as its file has it from the build that signed this.)
+  const read = () => { Object.assign(doc.pcbDrawing, {pourSignatures:{p:was}, pourSignatureVersion:5}); p.copperBasis.inputs = was; };
+  read();
   assert.deepEqual(PP.stale(doc, null), ["p"], "copper from before");
   for (const r of regs) r.source = "altium";
+  read();
   assert.deepEqual(PP.stale(doc, null), [], "copper that came with the board");
 }
 // 6d. A hole cell for one net leaves the holes of the others to the pour's own clearance.
@@ -267,7 +270,7 @@ for (const [cells, gap, land, reach, was] of [[{"poly-hole":2}, .2, 1.4, .4 + 2,
   const regs = doc.pcbDrawing.pours, at = 30 + reach;
   assert.ok(!copperAt(at - .03, 20, regs) && copperAt(at + .03, 20, regs), "the net's clearance at an unplated pad");
   assert.deepEqual(WaffleDRCPours.verify(doc, new Map()).violations.map(q => q.title), []);
-  doc.pcbDrawing.pourSignatures = {p:was}; p.copperBasis.inputs = was;
+  doc.pcbDrawing.pourSignatures = {p:was}; doc.pcbDrawing.pourSignatureVersion = 5; p.copperBasis.inputs = was;
   assert.deepEqual(PP.stale(doc, null), land === 1.4 && gap === 1 ? [] : ["p"], "copper from before");
 }
 // 6g. A hole cell that a query gives makes a pour with its own clearance stale when a part far from the pour changes the
@@ -292,7 +295,7 @@ for (const hole of [{...via(20, 20, "SIG")}, {id:id(), kind:"pad", shape:"circle
   const doc = {id:"wide", kind:"pcb", outline:rect(0, 0, 60, 40), rules:rules({"poly-hole":6}), items:[{...via(15.5, 20, "SIG"), id:"v"}, p]}, was = "5:ab3eb901cc666d59";
   PP.apply(doc, null);
   assert.deepEqual(PP.stale(doc, null), []);
-  doc.pcbDrawing.pourSignatures = {p:was}; p.copperBasis.inputs = was;
+  doc.pcbDrawing.pourSignatures = {p:was}; doc.pcbDrawing.pourSignatureVersion = 5; p.copperBasis.inputs = was;
   assert.deepEqual(PP.stale(doc, null), ["p"], "copper from before");
 }
 // 6i. A rule for another layer does not hold the hole of a pad whose land is on the pour's layer alone, for the pour as for
@@ -352,7 +355,7 @@ for (const [top, cell, was] of [[.4, 1.2, "5:da1ef1ff46a6a623"], [1.5, .6, "5:1d
   set.list.unshift({...base, id:"bottom", name:"Bottom", priority:1, objects:{"poly-hole":.9}, scope:layer("Bottom"), scope2:WaffleDesignQueryRecord.selector("all")});
   const p = PP.make(rect(5, 5, 55, 35), {id:"p", net:"GND", layer:"Bottom", clearance:.3, removeDeadCopper:false}), doc = {id:"apart", kind:"pcb", outline:rect(0, 0, 60, 40), stackup:WaffleStackup.preset(4), rules:set,
     items:[{id:"h", kind:"pad", shape:"circle", number:"1", w:1.6, h:1.6, drill:.8, layer:"Multi", x:30, y:20, net:"SIG", stackMode:"full", padStack:{Top:{w:1.2, h:1.2}}}, p]};
-  PP.apply(doc, new Map()); assert.equal(doc.pcbDrawing.pourSignatures.p, "5:9d9ec632725c64a4");
+  PP.apply(doc, new Map()); assert.equal(PP.polygonSignatures(doc, new Map(), {signatureVersion:5}).p, "5:9d9ec632725c64a4");
 }
 // 7. The same zone beside a rule that goes below another one, and beside keep-outs, as KiCad fills it.
 {

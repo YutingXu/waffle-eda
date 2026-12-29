@@ -14,28 +14,39 @@ concurrency:   # as in ci.yml: a push to main waits for the run in progress
 
 jobs:
   fidelity:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, macOS, ARM64, atrium]
-    timeout-minutes: 15
+    name: Altium fidelity (macOS arm64)
+    runs-on: macos-15
+    timeout-minutes: 20
     steps:
-      - name: Clean workspace
-        run: find "$GITHUB_WORKSPACE" -mindepth 1 -delete
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/atrium-rust
+          key: rust-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('engine/rust-toolchain.toml', 'scripts/ci/install-rust.sh') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/atrium-ci/node-*
+          key: ci-node-bin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci/install-node.sh') }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/waffle/altium-fidelity
+          key: fidelity-altium-${{ hashFiles('tests/altium-fidelity/fixtures.json') }}
       - name: Prepare pinned measurement tools
         run: |
           set -eu
-          node_dir="$HOME/.cache/atrium-ci/node-v24.22.3"
+          node_ver=$(sed -n 's/^NODE_VERSION=//p' scripts/ci/install-node.sh)
+          node_dir="$HOME/.cache/atrium-ci/node-$node_ver"
           if [ ! -x "$node_dir/bin/node" ]; then PREFIX="$node_dir" sh scripts/ci/install-node.sh; fi
           echo "$node_dir/bin" >> "$GITHUB_PATH"
           python3 -m venv "$RUNNER_TEMP/fidelity-python"
           "$RUNNER_TEMP/fidelity-python/bin/python" -m pip --isolated install --no-deps --only-binary=:all: --require-hashes -r tests/altium-fidelity/requirements.txt
       - name: Prepare generated editor assets
         run: |
-          scripts/ci/install-rust.sh
-          python3 scripts/prepare-assets.py
+          cargo=$(CARGO_HOME="$HOME/.cache/atrium-rust/cargo" RUSTUP_HOME="$HOME/.cache/atrium-rust/rustup" scripts/ci/install-rust.sh)
+          CARGO="$cargo" CARGO_HOME="$HOME/.cache/atrium-rust/cargo" RUSTUP_HOME="$HOME/.cache/atrium-rust/rustup" python3 scripts/prepare-assets.py
       - name: Fetch and verify public source files and licences
         run: python3 tests/altium-fidelity/fetch.py
       - name: Import, check, export, re-import and compare with both baselines
@@ -63,6 +74,3 @@ jobs:
           set -eu
           python3 tests/formats/odb-public.py
           python3 tests/formats/odb-ipc356.py
-      - name: Clean workspace
-        if: always()
-        run: find "$GITHUB_WORKSPACE" -mindepth 1 -delete

@@ -44,7 +44,7 @@ globalThis.WaffleFolderProjectUI = (() => {
     };
     function settings(change, doc) {
       // Owner settings do not carry its placed objects. The worker retains their saved rows.
-      // Poured regions are replaced, never edited in place (polygon-pour.js; undo-store.js shares them the same
+      // Poured regions are replaced, never edited in place (polygon-pour.js; journal.js shares them the same
       // way), so the settings hold the board's regions by reference: a JSON copy would keep a second copy of all
       // poured copper and join every region's copper as text. The message to the worker copies them when sent.
       change.settings = fields(doc, (k, v) => k === "items" ? undefined :
@@ -63,14 +63,14 @@ globalThis.WaffleFolderProjectUI = (() => {
       if (doc) {
         const change = get(doc.id, doc.kind);
         if (n.path === "items" && r.t === "e") {
-          const store=globalThis.WaffleUndoStore,proof=store?.tableCellEdit?.(r,dir);
+          const store=globalThis.WaffleJournal,proof=store?.tableCellEdit?.(r,dir);
           const next=store?.tableItemSnapshot?.(r,dir)??(dir>0?r.after:r.before);
           add(change,r.ref.id,next,proof);
         } else if (n.path === "items" && r.t === "s") {
           const [removed, inserted] = dir > 0 ? [r.removed, r.inserted] : [r.inserted, r.removed];
           for (const [, item] of removed) if (item?.id) add(change, item.id, null);
           for(const [,item,saved] of inserted)if(item?.id){
-            const next=globalThis.WaffleUndoStore?.tableItemSnapshot?.(saved)??saved;
+            const next=globalThis.WaffleJournal?.tableItemSnapshot?.(saved)??saved;
             add(change,item.id,next);
           }
         } else if (n.path === "" && r.t === "k" && r.key === "items") {
@@ -201,6 +201,9 @@ globalThis.WaffleFolderProjectUI = (() => {
       if (ctx.session() !== session || !current() || WaffleRevisionRecord.locked(session.project)) return false;
       // (The draft can hold a release.)
       // Undo takes the draft's work out again, and Redo puts it back (folder-drafts.js: what this window's own draft holds).
+      const rows = bundle.rows.filter(row => !row.deleted && row.kind !== "block"), owners = kind => rows.filter(row => (row.kind === "library") === kind).map(row => row.owner);
+      await WaffleLazy.forContent(session.project,{documents:owners(false),library:owners(true)});
+      if (ctx.session() !== session || !current()) return false;
       let installed = false, record, applied = true;
       (session.restoredDrafts ||= []).push((records,dir) => {
         if (installed) record ??= records.at(-1);
@@ -315,10 +318,12 @@ globalThis.WaffleFolderProjectUI = (() => {
     function prepareOwner(owner) {
       if (folder.standalone && owner.kind === "drawing" && !owner.drawing)
         return WaffleLazy.need("WaffleDrawing").then(drawing => { owner.drawing = drawing.normalize({}); });
-      if (owner.kind !== "pcb") return;
+      // What follows an edit of it. (While the folder opens, the whole project is asked about below.)
+      const follows = session && WaffleLazy.forContent(session.project,{documents:[owner]});
+      if (owner.kind !== "pcb") return follows;
       // What draws the board, and what an edit of it needs (its dimensions follow as it is installed).
-      const project = {documents:[owner]}, modules = globalThis.WaffleLazy?.boardRenderers(project);
-      return Promise.all([modules?.length && WaffleLazy.need(modules), ctx.host().prepareWorkbench?.(project,{starterView:false})]);
+      const project = {documents:[owner],library:[]}, modules = globalThis.WaffleLazy?.boardRenderers(project);
+      return Promise.all([follows, modules?.length && WaffleLazy.need(modules), ctx.host().prepareWorkbench?.(project,{starterView:false})]);
     }
     try {
       if (folder.status?.state === "conflict" && !await reviewJournal(folder,ctx)) {
@@ -329,6 +334,7 @@ globalThis.WaffleFolderProjectUI = (() => {
       session = await globalThis.WaffleFolderProject.open(folder,{host:H,install,prepareOwner,signal,
         // This project's own journal records the edit it left for later, whichever project is in front.
         settle:() => journal?.settleLater(),
+        afterMove:() => ctx.session() === session ? ctx.host().afterWorkspaceGesture?.(() => {}) : undefined,
         holding:() => ctx.session() === session && globalThis.WaffleLeaveProject.holding(ctx.host(),{reason:"activate",settled:true}),
         pendingDownload:fromSave && ctx.host().isDirty(),
         restoreDraft:options => restoreDraft(ctx,options),
@@ -348,7 +354,7 @@ globalThis.WaffleFolderProjectUI = (() => {
         prepareSidecars:async options => (await WaffleLazy.need("WaffleProjectArchiveUI")).sidecarPlan({host:ctx.host(),fileSession,...options})});
       if (expectedProjectId && session.project.id !== expectedProjectId) throw Error("The selected project does not match this link.");
       if (session.project.rules?.list?.length && !globalThis.WaffleDesignQueryRecord) await WaffleLazy.need("WaffleDesignQueryRecord");
-      await globalThis.WaffleLazy?.need?.(globalThis.WaffleLazy.validatorsFor(session.project));
+      await globalThis.WaffleLazy?.forProject(session.project);
       const editor = ctx.host(), edited = editor.authoredRevision?.();
       await editor.prepareWorkbench?.(session.project,{starterView:false});
       // A Save's reopen holds only what it saved: an edit made since stops it. Any other open asks again instead.
@@ -397,6 +403,22 @@ globalThis.WaffleFolderProjectUI = (() => {
     } finally { timing?.end(outcome); }
 
     function publish(editor) {
+      let draftWarningShown = false;
+      function showDraftWarning(text) {
+        if (!globalThis.document?.body) return;
+        draftWarningShown = true;
+        const show = U => {
+          if (ctx.session() === session && draftWarningShown && session.draftMetrics?.()?.error === text)
+            U.warning(globalThis.WaffleAutosave, ctx.host(), text, session);
+        };
+        if (globalThis.WaffleRecover) show(globalThis.WaffleRecover);
+        else WaffleLazy.need("WaffleRecover").then(show, error => { if (ctx.session() === session) ctx.info(label(error)); });
+      }
+      function hideDraftWarning() {
+        if (!draftWarningShown) return;
+        draftWarningShown = false;
+        globalThis.WaffleRecover?.hideWarning?.(session);
+      }
       off = U.onAuthored((records, dir, project, action, restored) => {
         for (const seen of session.restoredDrafts || []) seen(records,dir);
         if (ctx.session() !== session || project !== session.project || ctx.derived()) return;
@@ -419,6 +441,10 @@ globalThis.WaffleFolderProjectUI = (() => {
         // The project's fields read from disk may name another working revision: the status chip follows.
         if (event === "loaded" && detail.kind === "project") globalThis.WaffleRevisionsUI?.sync?.(true);
         if (event === "diagnostic") ctx.info(detail.message);
+        if (event === "draft-error") {
+          if (detail.message) showDraftWarning(detail.message);
+          else hideDraftWarning();
+        }
         // Another window's open draft followed here: what happened and where this window's work went.
         if (event === "revision-switched") { globalThis.WaffleRevisionsUI?.sync?.(true); ctx.info(detail.message); }
         // A follow keeps what was typed into a field and not committed yet: the field commits it first.
@@ -462,8 +488,8 @@ globalThis.WaffleFolderProjectUI = (() => {
         checkRecovery();
       };
       // (Closing the project can end a drag: that edit is recorded, for the draft, before the session stops listening.)
-      ctx.adopt(session, () => { journal?.settleLater(); off(); subscribed(); return session.close().catch(() => {}); }, {fromSave, nativeHost:H === globalThis.WaffleHost});
-      journal = U.currentInstance();
+      ctx.adopt(session, () => { hideDraftWarning(); journal?.settleLater(); off(); subscribed(); return session.close().catch(() => {}); }, {fromSave, nativeHost:H === globalThis.WaffleHost});
+      journal = globalThis.WaffleJournal.currentInstance();
       if (session.dirty) ctx.dirty(true);
       fileSession = editor.fileSession();
       leave.commit();

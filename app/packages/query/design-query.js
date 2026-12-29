@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 // Native read-only query compiler. Headless modules are resolved on the first real query.
 // @ts-ignore CommonJS entry point. Browser and worker loaders declare these files.
 if (typeof module !== "undefined" && typeof require === "function") {
@@ -92,13 +93,15 @@ globalThis.WaffleDesignQuery = (() => {
     const parsed = parse(record.source);
     if (!parsed.ok) return {...parsed,hints:[]};
     const ctx = supplied.__nativeContext ? supplied : scopeContext(supplied);
-    const activeStore=ctx.store || (G.WaffleUndoStore?.root?.()===ctx.project ? G.WaffleUndoStore : null);
+    const activeStore=ctx.store || (G.WaffleJournal?.root?.()===ctx.project ? G.WaffleJournal : null);
+    const dragStore=ctx.store || G.WaffleJournal;
     const ver=activeStore?.documentVersions?.(ctx.doc,ctx.project);
     const seq=ver?.seq;
     const revision=typeof ctx.getRevision==="function" ? ctx.getRevision() : ctx.revision;
-    const reusable=!ctx.customProviders && (revision!=null || seq!=null) && (!ctx.authority || ctx.authority.version!=null);
+    const reusable=!ctx.customProviders && !dragStore?.dragging?.(ctx.doc) && !activeStore?.unrecorded?.() &&
+      (revision!=null || seq!=null) && (!ctx.authority || ctx.authority.version!=null);
     const ownerReusable=reusable && !supplied.__nativeContext && !!ctx.project && !!ctx.doc &&
-      !supplied.defs && !supplied.definitions && !supplied.store && !ctx.signal && !ctx.authority;
+      supplied.retainGeometry !== false && !supplied.defs && !supplied.definitions && !supplied.store && !ctx.signal && !ctx.authority;
     let plans,cacheKey;
     if(reusable && (supplied.__nativeContext || ownerReusable)) {
       const verTuple=ver ? [seq,ver.floor,ver.library,ver.outer,ver.parameters,ver.project,ver.others,
@@ -569,6 +572,8 @@ globalThis.WaffleDesignQuery = (() => {
     }
     return plan.authorized() ? [...found.values()].slice(0,4) : [];
   }
-  return Object.freeze({parse,compile,prepare,bind,context,count,countSnapshot:(source,o)=>G.WaffleDesignQueryIndex.countSnapshot(source,o),
+  const exported = Object.freeze({parse,compile,prepare,bind,context,count,countSnapshot:(source,o)=>G.WaffleDesignQueryIndex.countSnapshot(source,o),
     glob,fold,caseSuggestions,unavailable,scope:R.create,validScope:R.valid});
+  WaffleKernelHost.provide("designQuery", exported);
+  return exported;
 })();

@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 // Design rule sets (Design › Rule sets…): named, reusable sets of design rules.
 // A rule set is a complete version 2 rule set (rules.js) with a name. Sets are
 // kept in the project (project.ruleSets) and move between projects as JSON
@@ -419,6 +420,9 @@ globalThis.WaffleRuleSets = (() => {
     return d;
   }
 
+  WaffleKernelHost.when("model", W => W.registerValidator("ruleSets", {
+    project(p) { if (p.ruleSets != null) validateStore(p.ruleSets); }
+  }), "validator:ruleSets");
   return Object.freeze({FORMAT, VERSION, APPROX, checkSet, cleanSet, validateStore, setAside, importText, exportText, starters, list, get, save, remove,
     fromBoard, rulesFor, activate, active, label, open});
 })();

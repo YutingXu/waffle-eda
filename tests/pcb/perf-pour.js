@@ -27,12 +27,22 @@ function observeCopper(host, PP, doc, frame, wait) {
   const reference = document.createElement("canvas"), referenceView = WaffleCanvas.create(reference);
   reference.getBoundingClientRect = () => canvas.getBoundingClientRect();
   let sample, lastOptions;
+  const readCrop = crop => {
+    const I = view.internals?.(), GPU = globalThis.WaffleCanvasGPU;
+    if (GPU?.hasView?.(I)) GPU.finish(I);
+    const composite = GPU?.composite?.(I);
+    if (composite) {
+      try { return composite.getContext("2d").getImageData(...crop).data; }
+      finally { composite.width = composite.height = 1; }
+    }
+    return ctx.getImageData(...crop).data;
+  };
   view.render = function(board, defs, options) {
     render.call(this, board, defs, options);
     if (board !== doc) return;
     lastOptions = options;
     if (!sample || (!sample.captureAll && PP.tiles.last === sample.tile && doc.pcbDrawing.pours === sample.copper)) return;
-    const pixels = ctx.getImageData(...sample.crop).data;
+    const pixels = readCrop(sample.crop);
     sample.frames.push({pixels, at: performance.now(), tile: PP.tiles.last,
       exactCopper: doc.pcbDrawing.pours !== sample.copper});
   };
@@ -72,7 +82,14 @@ function observeCopper(host, PP, doc, frame, wait) {
     async measure(change, item, dx, dy = 0, {manual = false} = {}) {
       const crop = item ? cropOf(item, dx, dy) : [canvas.width >> 1, canvas.height >> 1, 32, 32];
       const exactBefore = PP.live.last;
-      const initial = ctx.getImageData(...crop).data;
+      // With preserveDrawingBuffer: false, a WebGL2 backing may have been cleared by the compositor
+      // during an idle pause: repaint the settled state synchronously before reading the baseline crop.
+      // On edit #1 lastOptions is not captured yet, so force one frame through the wrapped view.render first.
+      if (globalThis.WaffleCanvasGPU?.hasView?.(view.internals?.())) {
+        if (!lastOptions) { host.redraw(); await frame(); }
+        if (lastOptions) render.call(view, doc, host.defs(), {...lastOptions, reuseBase: false, noReuse: true});
+      }
+      const initial = readCrop(crop);
       const capture = sample = {crop, copper: doc.pcbDrawing.pours, tile: PP.tiles.last, frames: [], captureAll: manual};
       const start = performance.now();
       let call, commit, exactMs;
@@ -172,6 +189,9 @@ async function probe(options) {
   const settle = async () => {for (let n = 0; n < 600 && (PP.live.busy || PP.tiles.busy); n++) await wait(20);};
   await settle();
   H().setLayer("Top"); H().zoomTo([150, 100, 210, 140]); await wait(500);
+  const gpuStatus = globalThis.WaffleCanvasGPU?.status?.(H().view().internals?.());
+  checks.renderer = gpuStatus?.renderer || "2d";
+  if (gpuStatus?.reason) checks.rendererReason = gpuStatus.reason;
   if (options.setupOnly) return {metrics, checks};
   // Single-object edits: part, via, track in turn, around the view.
   const doc = H().doc(), pick = kind => doc.items.filter(i => i.kind === kind && (i.x ?? i.points[0][0]) > 152 && (i.x ?? i.points[0][0]) < 208 && (i.y ?? i.points[0][1]) > 102 && (i.y ?? i.points[0][1]) < 138);

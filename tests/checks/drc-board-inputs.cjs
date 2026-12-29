@@ -12,7 +12,7 @@ for (const m of ["model", "nav-common", "spatial", "connectivity", "rules", "und
   "polygon-pour", "stroke-font", "vectorize", "calculation-intent", "calculation-core", "note-fields", "query-fields", "pcb-text-rich", "pcb-text", "pcb-draw", "kernel/geometry/mask-openings", "kernel/geometry/resolved-geometry-curves",
   "kernel/geometry/geometry-material", "kernel/geometry/resolved-geometry", "parts", "net-ties", "drc-certs", "drc-pours", "drc-findings", "checks", "drc", "drc-online", "drc-fixes", "drc-worker"])
   require(appFile(m + ".js"));
-const PP = WafflePolygonPour, DP = WaffleDRCPours, F = WaffleDRCFixes, R = WaffleRules, K = R.kit, U = WaffleUndoStore;
+const PP = WafflePolygonPour, DP = WaffleDRCPours, F = WaffleDRCFixes, R = WaffleRules, K = R.kit, U = WaffleUndoStore, J = WaffleJournal;
 const rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];
 // The pour session's last answer (its mode and the reason of a full run).
 let run;
@@ -31,9 +31,9 @@ function board(change) {
   doc.outline = rect(0, 0, 60, 40); doc.name = "I"; project.parameters = {Rev: "I"};
   const via = (id, net, x, y, lands) => ({id, kind: "via", layer: "Multi", net, x, y, diameter: .6, drill: .3, ...(lands && {stackMode: "full", padStack: lands})});
   const text = (id, y, more) => [{id, kind: "label", layer: "Top", x: 20, y, size: 1, net: "", ...more}, track("by-" + id, "Top", "T" + id, [[21, y - 2], [21, y + 2]])];
-  // Without a land on Inner 1, it is a hole there, unless Inner 2 (whose land is within the drill) is a layer of the board.
-  // It is drilled after the fill, which would keep clear of it.
-  const hole = via("hole", "A", 10, 10, {Top: {diameter: .6}, "Inner 1": {diameter: 0}, "Inner 2": {diameter: .2}, Bottom: {diameter: .6}});
+  // Its land on Inner 2 is within the drill, so it has a ring only while that is no layer of the board. Its back-drill leaves
+  // it a hole on Inner 1. It is drilled after the fill, which would keep clear of it.
+  const hole = {...via("hole", "A", 10, 10, {"Inner 2": {diameter: .2}}), backdrill: {from: "top", toLayer: "Inner 2", diameter: .5}};
   doc.items = [
     // Its land on Inner 2 is the largest.
     via("wide", "GND", 10, 16, {Top: {diameter: .6}, "Inner 1": {diameter: .6}, "Inner 2": {diameter: 1.6}, Bottom: {diameter: .6}}),
@@ -49,12 +49,12 @@ function board(change) {
 const withTrack = ({doc}) => { doc.items.push(structuredClone(far)); };
 // [input, what changes it, the edit, what changes: "pours" findings, "online" findings, or nothing; the board it starts from]
 const CASES = [
-  ["copper layers", "the first track on a layer", withTrack, "pours"],
-  ["copper layers", "the first part with a pad on a layer", ({doc}) => { doc.items.push({id: "new", kind: "part", def: "inner", ref: "R9", x: 52, y: 20, angle: 0, layer: "Top", pinNets: {}}); }, "pours"],
-  ["copper layers", "a pad of the library moved to a layer", ({project, defs}) => { const d = structuredClone(defs.get("outer")); d.footprint.pads[0].layer = "Inner 2"; defs.set("outer", d); project.library[project.library.findIndex(x => x.id === "outer")] = d; }, "pours"],
+  ["copper layers", "the first track on a layer", withTrack, "online"],
+  ["copper layers", "the first part with a pad on a layer", ({doc}) => { doc.items.push({id: "new", kind: "part", def: "inner", ref: "R9", x: 52, y: 20, angle: 0, layer: "Top", pinNets: {}}); }, "online"],
+  ["copper layers", "a pad of the library moved to a layer", ({project, defs}) => { const d = structuredClone(defs.get("outer")); d.footprint.pads[0].layer = "Inner 2"; defs.set("outer", d); project.library[project.library.findIndex(x => x.id === "outer")] = d; }, "online"],
   ["copper layers", "the first copper without a pour on a layer", ({doc}) => { const r = {...structuredClone(doc.pcbDrawing.pours[0]), layer: "Inner 2", polygon: undefined}; doc.pcbDrawing = {...doc.pcbDrawing, pours: [...doc.pcbDrawing.pours, r]}; }, "pours"],
-  ["copper layers", "a stored stack", ({doc, defs}) => { doc.stackup = structuredClone(WaffleStackup.derive({...doc, items: [...doc.items, far]}, defs)); }, "pours"],
-  ["copper layers", "the last track leaves a layer", ({doc}) => { doc.items = doc.items.filter(i => i.id !== "new"); }, "pours", withTrack],
+  ["copper layers", "a stored stack", ({doc, defs}) => { doc.stackup = structuredClone(WaffleStackup.derive({...doc, items: [...doc.items, far]}, defs)); }, "online"],
+  ["copper layers", "the last track leaves a layer", ({doc}) => { doc.items = doc.items.filter(i => i.id !== "new"); }, "online", withTrack],
   ["lettering", "another glyph source", () => WafflePCBText.setGlyphSource(glyphs(1.2)), "online"],
   ["board dependencies", "a parameter of the project", ({project}) => { project.parameters = {Rev: "IIIIIIII"}; }, "online"],
   ["board dependencies", "a layer's name", ({doc}) => { doc.layerNames = {...doc.layerNames, Top: "Face"}; }, null],
@@ -83,9 +83,9 @@ require("../support/async-suite.cjs")(async () => {
     // The same journal read by the worker (its session and extras ask the engine where the objects are) and by a session and extras of their own.
     const alone = {pours: session(), extras: F.extras()};
     const ask = async (operation = "online") => {
-      U.touch(project); U.sync(project);
-      const v = U.documentVersions(doc, project, true), version = {...v, seq: U.recordedChanges(doc, null).seq};
-      return {version, ...await WaffleDRCWorker.check(project, doc, defs, {operation, checkPours: true, preferences: {}, version, outer: [v.floor, v.outer, v.project, v.parameters, v.library].join("/")}, {reader: U})};
+      J.touch(project); J.sync(project);
+      const v = J.documentVersions(doc, project, true), version = {...v, seq: J.recordedChanges(doc, null).seq};
+      return {version, ...await WaffleDRCWorker.check(project, doc, defs, {operation, checkPours: true, preferences: {}, version, outer: [v.floor, v.outer, v.project, v.parameters, v.library].join("/")}, {reader: J})};
     };
     const check = async step => {
       const at = where + ", " + step, r = await ask(), worker = run, rules = R.stored(doc, project);
@@ -93,10 +93,10 @@ require("../support/async-suite.cjs")(async () => {
       assert.deepEqual(keys(r.violations.filter(v => !extra(v))), online, at + ": online findings");
       assert.deepEqual(keys(r.pours), pours, at + ": pour clearance");
       assert.deepEqual(keys(r.violations.filter(v => v.type === "netAntennae")), ends, at + ": track ends");
-      const it = WaffleDRCOnline.pourSteps(alone.pours, doc, defs, rules, project, r.version, U);
+      const it = WaffleDRCOnline.pourSteps(alone.pours, doc, defs, rules, project, r.version, J);
       let own = it.next(); while (!own.done) own = it.next();
       assert.deepEqual(keys(own.value.violations), pours, at + ": pour clearance, a session of its own");
-      assert.deepEqual(keys(alone.extras.update(doc, defs, {store: U, project}).filter(v => v.type === "netAntennae")), ends, at + ": track ends, extras of their own");
+      assert.deepEqual(keys(alone.extras.update(doc, defs, {store: J, project}).filter(v => v.type === "netAntennae")), ends, at + ": track ends, extras of their own");
       return {online, pours, engine: r, session: [worker, own.value]};
     };
     const edit = (id, more) => Object.assign(doc.items.find(i => i.id === id), more);

@@ -90,7 +90,7 @@ globalThis.WafflePCBLayerBar = (() => {
     const names = new Set(["Silk", "Multi", "Mechanical", "Keepout"]), E = globalThis.WaffleEditSummary;
     if (E) {
       // Kept from edit to edit by the change summary: the board is not read again after each one.
-      const library = globalThis.WaffleUndoStore?.libraryVersion?.();
+      const library = globalThis.WaffleJournal?.libraryVersion?.();
       if (library !== footprintOtherAt) { footprintOther = new WeakMap(); footprintOtherAt = library; }
       otherTally ??= E.tally({keys: (item, d, f, add) => otherNames(item, f, add, footprintOther),
         outside: o => o.keys.has("*"), definitions: true});

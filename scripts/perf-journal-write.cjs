@@ -1,5 +1,5 @@
 "use strict";
-// What recording one edit in the undo journal costs (app/kernel/transactions/undo-store.js), by kind
+// What recording one edit in the change journal costs (app/kernel/journal/journal.js), by kind
 // of edit and size of board. A declared edit should cost what it changed, whatever the board holds.
 //
 //   node scripts/perf-journal-write.cjs [--project NAME=FILE.json ...] [--json]
@@ -12,7 +12,7 @@ const fs = require("node:fs");
 const {appFile} = require("../tests/support/app-source-paths.cjs");
 for (const m of ["model", "parts", "spatial", "connectivity", "undo-store"]) require(appFile(m + ".js"));
 require("../tests/pcb/dense-board.js");
-const U = WaffleUndoStore, A = Waffle, args = process.argv.slice(2), now = () => performance.now();
+const U = WaffleUndoStore, J = WaffleJournal, A = Waffle, args = process.argv.slice(2), now = () => performance.now();
 const median = l => { const s = [...l].sort((a, b) => a - b); return s[s.length >> 1]; };
 const boards = new Map([["dense", () => { const {d, defs} = makeWaffleBenchmarkBoard(), p = A.project("Dense"); p.documents = [d]; p.library = [...defs.values()]; return {project: p, doc: d}; }]]);
 for (let k = 0; k < args.length; k++) if (args[k] === "--project") {
@@ -47,7 +47,7 @@ function measure(name, make) {
       let t = now(); const before = U.mark(project, {}); let spent = now() - t;
       t = now(); e.change(); change.push(now() - t);
       t = now(); U.checkpoint(history, future, before, kind); spent += now() - t;
-      const n = counted(() => { t = now(); U.record(project, e.declare); spent += now() - t; });
+      const n = counted(() => { t = now(); J.record(project, e.declare); spent += now() - t; });
       times.push(spent); strings.push(n);
     }
     out.edits[kind] = {us: Math.round(median(times) * 1000), changeUs: Math.round(median(change) * 1000), serialised: median(strings)};

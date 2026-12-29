@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 // Altium-style schematic signal harnesses: harnessconnector & signalharness + cross-sheet hierarchy linking.
 globalThis.WaffleSchHarness = (() => {
   const A = () => globalThis.Waffle;
@@ -355,10 +356,12 @@ globalThis.WaffleSchHarness = (() => {
     ctx.restore();
   }
 
-  return {
+  const exported = {
     SIDES, OPPOSITE, GRID, INK, PRESETS,
     cleanType, oppositeSide, pinSide, pinOffset, pinPoint, entryPoint, entryAngle,
     hotspots, netSources, box, hit, edgeAt, minSize, reflow, fitConnector,
     make, validateItem, expandEntry, harnessNetworks, bindLocal, typeMembers, linkedMembers, linkHierarchy, draw
   };
+  WaffleKernelHost.provide("harness", exported);
+  return exported;
 })();

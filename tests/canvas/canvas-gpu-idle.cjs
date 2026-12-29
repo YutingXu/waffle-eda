@@ -357,7 +357,7 @@ console.log("GPU region fills keep their cutouts open");
 
 {
   require("../../app/kernel/transactions/undo-store.js");
-  const U=WaffleUndoStore, project=Waffle.project("Mutable analytic tracks");
+  const U=WaffleUndoStore, J = WaffleJournal, project=Waffle.project("Mutable analytic tracks");
   const doc=project.documents.find(d=>d.kind==="pcb");
   const straight=(id,x)=>({id,kind:"track",layer:"Top",net:"guard",width:.8,points:[[x,-5],[x,5]]});
   const arc={...F2.track,id:"arc",layer:"Top",net:"signal",points:F2.track.points.map(p=>p.slice())};
@@ -372,7 +372,7 @@ console.log("GPU region fills keep their cutouts open");
   }
   U.reset(project);
   try {
-    U.record(project);
+    J.record(project);
     const first=render(false);
     assert.equal(first.b.arcs?.size,1);
     assert.deepEqual(Array.from(first.active),["before","arc","after"],"analytic and plain tracks keep authored slot order");
@@ -382,7 +382,7 @@ console.log("GPU region fills keep their cutouts open");
     assert.equal(first.b.st[2],-1,"the routing preview hides the ordinary physical owner");
     U.checkpoint(history,future,U.mark(project),"Use one authored chord");
     arc.points=[[6,0],[-5,0]];
-    U.record(project,{doc,items:[arc]});WaffleCanvas.edited(false);
+    J.record(project,{doc,items:[arc]});WaffleCanvas.edited(false);
     const single=render(true);
     assert.equal(single.b,first.b,"the in-place chord keeps the same allocated lane");
     assert.ok(!single.b.arcs?.size,"retiring the last arc switches back to the straight shader without compaction");
@@ -390,7 +390,7 @@ console.log("GPU region fills keep their cutouts open");
     const mark=U.mark(project);
     U.checkpoint(history,future,mark,"Change a projected vertex");
     arc.points[1]=[0,-5];
-    U.record(project,{doc,items:[arc]});WaffleCanvas.edited(false);
+    J.record(project,{doc,items:[arc]});WaffleCanvas.edited(false);
     const edit=render(true);
     assert.equal(edit.scene,first.scene,"the live edit retains the same scene");
     assert.ok(!edit.b.arcs?.size,"stale circular metadata falls back and releases mixed shader admission");
@@ -412,7 +412,7 @@ console.log("GPU region fills keep their cutouts open");
   const {appFile} = require("../support/app-source-paths.cjs");
   for (const name of ["pcb-text","stackup","viastack","board-shape","pcb-pours","board-edit","panel","undo-store"]) require(appFile(name+".js"));
   for (const name of ["mask-openings","geometry-material","resolved-geometry"]) require(appFile(name+".js"));
-  const U = WaffleUndoStore, R = WaffleResolvedGeometry;
+  const U = WaffleUndoStore, J = WaffleJournal, R = WaffleResolvedGeometry;
   const project = Waffle.project("Repeated panel sources",[]), source = project.documents.find(d=>d.kind==="pcb");
   source.outline = [[0,0],[24,0],[24,16],[0,16]];
   const component = {id:"q4", kind:"part", def:"package", ref:"Q4", x:4, y:2, sourceRecord:"components6/data#0"};
@@ -431,7 +431,7 @@ console.log("GPU region fills keep their cutouts open");
     cells:{"0,1":{rotation:180,mirror:true},"0,2":{board:third.id}},
     rails:{top:false,bottom:false,left:false,right:false},text:{enabled:false},tooling:{enabled:false},fiducials:{enabled:false}});
   project.documents.push(panel);
-  U.record(project);
+  J.record(project);
   const defs = () => new Map(project.library.map(d=>[d.id,d]));
   let revision = 1, reads = 0, definitions = defs(), prepared = false;
   const paneCanvas = {isConnected:true,parentNode:{}};
@@ -501,7 +501,7 @@ console.log("GPU region fills keep their cutouts open");
   trace.points=[[8,11],[14,11]];
   trace.layer="Bottom";
   U.checkpoint(history,future,prior,"Change a shared land and move the trace");
-  U.record(project,[{doc:source,items:[trace]},{library:true}]);
+  J.record(project,[{doc:source,items:[trace]},{library:true}]);
   let token = initialToken;
   function checkFrame(wider) {
     revision++;
@@ -1232,7 +1232,7 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
   if (hz !== 60) continue;
   {
     // A deterministic delivery delay is recorded once per accepted posted step, and stops at the recorder boundary.
-    for(const file of ["kernel/trace/trace.js","shell/problems-diagnostics/performance-diagnostics.js"])
+    for(const file of ["kernel/trace/kernel-host.js","kernel/trace/trace.js","shell/problems-diagnostics/performance-diagnostics.js"])
       vm.runInContext(fs.readFileSync(path.join(__dirname,"../../app",file),"utf8"),sliceVM);
     const diagnostics=sliceVM.WaffleDiagnostics=sliceVM.WafflePerformanceDiagnostics;
     const stage=name=>diagnostics.performanceSnapshot().rows.find(row=>row.operation===name);
@@ -1422,8 +1422,11 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
   sliceVM.btoa = btoa;
   sliceVM.WaffleIdle.idle = run => task(() => run({timeRemaining:()=>6}), time + .25);
   vm.runInContext(fs.readFileSync(appFile("shared/encoding-crypto/base64.js"),"utf8"),sliceVM);
-  vm.runInContext(fs.readFileSync(appFile("packages/pcb-pours/pcb-pours.js"),"utf8"),sliceVM);
-  const pours = sliceVM.WafflePCBPours;
+  vm.runInContext(fs.readFileSync(appFile("shared/geometry-graphics/geometry.js"),"utf8"),sliceVM);
+  vm.runInContext(fs.readFileSync(appFile("shared/geometry-graphics/path-record.js"),"utf8"),sliceVM);
+  vm.runInContext(fs.readFileSync(appFile("kernel/geometry/pcb-pours.js"),"utf8"),sliceVM);
+  vm.runInContext(fs.readFileSync(appFile("shell/canvas-host/pour-paint.js"),"utf8"),sliceVM);
+  const pours = sliceVM.WafflePCBPours, paint = sliceVM.WafflePourPaint;
   // A ring of its own per case: the pour engine builds a level at once for runs another region already has it for.
   const ringOf = r => Array.from({length:1800},(_,n)=>[r*Math.cos(n*Math.PI/900),r*Math.sin(n*Math.PI/900)]);
   let radius = 20;
@@ -1438,11 +1441,11 @@ for (const [hz, posted] of [[60,false],[120,false],[60,true],[120,true]]) {
     if (kind==="2D") slices.views.delete(I);
     else if (kind!=="stationary") slices.settleAfterMove(I,st,board,new Map(),{},[],false,true);
     const region = pours.region([ringOf(radius++)],"Top","GND");
-    const stamp = pours.lod.version;
-    assert.equal(pours.lodRingsAt(region,4),null);
+    const stamp = paint.lod.version;
+    assert.equal(paint.lodRingsAt(region,4),null);
     runNext();
-    assert.equal(pours.lod.version,stamp+1,"the idle publisher still exposes the new contours");
-    assert.ok(pours.lodRingsAt(region,4));
+    assert.equal(paint.lod.version,stamp+1,"the idle publisher still exposes the new contours");
+    assert.ok(paint.lodRingsAt(region,4));
     assert.equal(redraws,Number(!defer),kind+" chooses the appropriate host redraw");
     assert.equal(tasks.size,kind==="stationary"||kind==="2D"?0:1,kind+" creates no extra work");
     if (defer) {
@@ -1630,7 +1633,7 @@ function renderStageAttribution() {
     assert.match(code, declaration, "the production render leaf exists");
     return code.replace(declaration, "$1 return G.stageLeaves." + name + "(...arguments);");
   }, gpuCode).replace(sceneExport, "{render, damage, stats, views, scene, L,");
-  const diagnostics = ["kernel/trace/trace.js", "shell/problems-diagnostics/performance-diagnostics.js", "shell/problems-diagnostics/diagnostics.js"].map(file =>
+  const diagnostics = ["kernel/trace/kernel-host.js", "kernel/trace/trace.js", "shell/problems-diagnostics/performance-diagnostics.js", "shell/problems-diagnostics/diagnostics.js"].map(file =>
     fs.readFileSync(path.join(__dirname, "../../app", file), "utf8")).join("\n");
   function rendererContext(userAgent) {
     const context = vm.createContext({
@@ -1844,7 +1847,7 @@ require("../support/async-suite.cjs")(frameCounterBurst);
   // invalidation. Drive the real resolver with the committed Undo journal.
   require("../support/3d-geometry.cjs");
   require("../../app/kernel/transactions/undo-store.js");
-  const A = Waffle, R = WaffleResolvedGeometry, U = WaffleUndoStore, P = WafflePCBPours;
+  const A = Waffle, R = WaffleResolvedGeometry, U = WaffleUndoStore, J = WaffleJournal, P = WafflePCBPours;
   const project = A.project("Stored copper damage");
   const doc = project.documents.find(d => d.kind === "pcb");
   doc.outline = [[0,0],[100,0],[100,100],[0,100]];
@@ -1868,9 +1871,9 @@ require("../support/async-suite.cjs")(frameCounterBurst);
   const boardKey = {kind:"board",documentId:doc.id,instancePath:[]};
   const edit = fn => {
     const mark=U.mark(project);
-    U.duringEdit(fn);
+    J.duringEdit(fn);
     U.checkpoint(history,future,mark,"Edit track");
-    U.record(project,{doc,items:[trace]});
+    J.record(project,{doc,items:[trace]});
   };
   function checkDamage(view,since) {
     const change=view.changes(since);
@@ -1884,7 +1887,7 @@ require("../support/async-suite.cjs")(frameCounterBurst);
   }
   try {
     U.reset(project);
-    U.record(project);
+    J.record(project);
     P.contourEdges=(p,...args)=>{decoded.push(p.net);return oldContour(p,...args);};
     // A live board's copper report is read with its copper (resolved-geometry.js sourceBoard), and a
     // row nobody read before the board changed has none. The first change after a cold read therefore

@@ -521,6 +521,7 @@ function makeBoard() {
     const psBadWithVS = mWithVS.via(viaBadBd, "Top", "Inner 2").ps;
     assert.ok(Math.abs(psBadWithVS - psNoBdWithVS) < 1e-6, "WaffleViaStack ignores non-copper numeric backdrill.toLayer");
     const savedVS = globalThis.WaffleViaStack;
+    const prevVS = WaffleKernelHost.provide("viaStack", null);
     try {
       delete globalThis.WaffleViaStack;
       const docNoVS = makeBoard();
@@ -532,6 +533,7 @@ function makeBoard() {
       assert.ok(Math.abs(psBadNoVS - psNoBdWithVS) < 1e-6, "without WaffleViaStack, timing-vision delegates to Waffle.backdrillsOf and rejects invalid numeric toLayer");
     } finally {
       globalThis.WaffleViaStack = savedVS;
+      WaffleKernelHost.provide("viaStack", prevVS);
     }
   }
 }

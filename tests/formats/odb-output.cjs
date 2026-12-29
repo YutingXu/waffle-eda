@@ -2,8 +2,8 @@
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs"), path = require("node:path");
-const {parseGerber,parseExcellon,holeShapes,bboxOf,compareDrills,rasterize} = require("./gerber-compare.cjs");
-const R = require("../support/odb-read.cjs");
+const {parseExcellon,holeShapes,bboxOf,compareDrills,flatShapes,rasterize} = require("./gerber-compare.cjs");
+const R = require("../support/odb-read.cjs"), parseGerber = text => require("./gerber-compare.cjs").parseGerber(text, {chord: R.CHORD});
 const date = new Date("2026-11-22T12:00:00Z");
 const fixtures = process.argv.includes("--public") || process.argv.includes("--ipc356") ? JSON.parse(fs.readFileSync(0,"utf8")) : null;
 const names = ["uuid-v7","model","parts","source-file","spatial","connectivity","pcb-pours","pcb-appearance","zip",
@@ -22,10 +22,39 @@ const byRole = {"outline":"profile_rout","Top mask":"solder_mask_top","Bottom ma
   "Top paste":"paste_top","Bottom paste":"paste_bottom","Silk":"silk_top","Bottom silk":"silk_bottom"};
 const toArray = view => Buffer.from(view.buffer,view.byteOffset,view.byteLength);
 
+// A pixel center within coordinate rounding (<= 50 nm, vs 1 nm metric / 25.4 nm imperial) of an
+// edge in both plots can land on opposite sides of the boundary at one raster offset. Verify on a
+// 3x3 micro-grid of step eps around each differing pixel that both plots agree on a lit sample and
+// on a clear sample within +-eps (same edge, same polarity, within eps). Any interior defect,
+// missing hole, nested-cutout sliver, opposite-polarity edge, or edge shifted beyond eps fails.
+const EDGE_TIE_EPS = 5e-5; // 50 nm = 0.05 um (1% of the 5 um comparison pixel)
+const EDGE_TIE_MAX = 256;
+
+function isBoundaryTie(outputShapes, knownShapes, [x, y], eps = EDGE_TIE_EPS) {
+  const pad = 2 * eps;
+  const near = shapes => shapes.filter(([b]) => b[0] <= x + pad && b[2] >= x - pad && b[1] <= y + pad && b[3] >= y - pad).map(([, s]) => s);
+  const micro = {x0: x - 1.5 * eps, y0: y - 1.5 * eps, s: eps, w: 3, h: 3};
+  const a = rasterize(near(outputShapes), micro), b = rasterize(near(knownShapes), micro);
+  let bothLit = false, bothClear = false;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] === 1 && b[i] === 1) bothLit = true;
+    else if (a[i] === 0 && b[i] === 0) bothClear = true;
+  }
+  return bothLit && bothClear;
+}
+
 function bitmapDiff(output, known, name) {
-  const diff = R.layerXor(output, known);
+  const diff = R.layerXor(output, known, {collect: EDGE_TIE_MAX});
+  if (diff.differ > 0 && diff.differ <= EDGE_TIE_MAX && diff.points.length === diff.differ) {
+    const prep = plot => flatShapes(plot.shapes).map(shape => [bboxOf([{...shape, dark: true}]), shape]).filter(([b]) => b);
+    const outputShapes = prep(output), knownShapes = prep(known);
+    const real = diff.points.filter(pt => !isBoundaryTie(outputShapes, knownShapes, pt));
+    if (real.length === 0) return;
+    diff.realDiffer = real.length;
+    diff.firstReal = real[0];
+  }
   if (diff.differ && process.env.WAFFLE_ODB_TRACE) {
-    const [x,y] = diff.first;
+    const [x,y] = diff.firstReal || diff.first;
     const nearby = plot => plot.shapes.map(shape => [bboxOf([{...shape,dark:true}]),shape]).filter(([b]) => b && b[0] < x + .001 && b[2] > x - .001 &&
       b[1] < y + .001 && b[3] > y - .001).map(([b,shape]) => shape.k === "poly" ? {b,k:shape.k,dark:shape.dark} : shape);
     console.error(JSON.stringify({name,diff,odb:nearby(output),gerber:nearby(known)}));
@@ -232,6 +261,162 @@ function signedFilms() {
   assert.match(ipc, /<Hole name="H1" diameter="1" platingStatus="NONPLATED"[^>]* x="16.5" y="-8.5"/);
 }
 
+// An area inside any cutout of a region or glyph is open, however the cutouts lie, and keeps the artwork drawn before.
+function overlappingCutouts() {
+  const S = G.WaffleBoardShape, project = A.project("Overlapping cutouts"), board = project.documents.find(doc => doc.kind === "pcb");
+  const rect = (x, y, X, Y) => [[x,y],[X,y],[X,Y],[x,Y]], lines = points => points.map((a, i) => S.line(a, points[(i + 1) % points.length]));
+  const cases = [
+    {cutouts:[rect(2,2,7,6), rect(3.5,3,5.5,5)], open:[[4.5,4],[2.5,4]]},
+    {cutouts:[rect(2,2,5,5), rect(4,4,7,6)], open:[[4.5,4.5],[3,3],[6,5]]},
+    {cutouts:[rect(2,2,7,6), rect(3.5,3,5.5,5), rect(0,3,1,5)], open:[[4.5,4],[2.5,4],[.5,4]]},
+    {cutouts:[rect(2,5,7,9)], open:[[4.5,6],[4.5,8.5]], ink:[[1.5,1],[8.5,4]]},
+    {cutouts:[rect(-1,3,1,5)], open:[[.5,4],[-.5,4]]},
+    {cutouts:[rect(6,3,13.5,5)], open:[[7,4],[13.3,4]], ink:[[1.5,1],[4.5,7]]}];
+  const solid = [[1.5,1],[8.5,4],[4.5,7]], drawn = [4.5,5.5], samples = [];
+  board.outline = rect(0, 0, 200, 40);
+  for (const [row, layer] of ["Top", "Silk"].entries()) for (const [column, {cutouts, open, ink = solid}] of cases.entries()) for (const curved of [false, true]) {
+    const [x, y] = [2 + 16 * (2 * column + curved), 2 + 12 * row], move = ([px, py]) => [px + x, py + y], id = [layer,column,curved].join("-");
+    const sides = lines(rect(0,0,9,8).map(move)), contour = curved ? [S.line(move([0,0]), move([9,0])), S.arc(move([9,4]), 4, 90, 270, false), ...sides.slice(2)] : sides;
+    const points = S.flattenContour(contour);
+    board.items.push({id:id + "-line", kind:"graphic", layer, width:.2, points:[[4,5.5],[5,5.5]].map(move)},
+      {id, kind:"graphic", layer, fill:true, closed:true, width:0, points,
+        regionShape:{version:1, contour, cutouts:cutouts.map(c => lines(c.map(move))), sig:S.signature(points)}});
+    samples.push({id, layer, open:open.map(move), ink:[...ink, drawn].map(move)});
+  }
+  const glyph = {outer:rect(0,-.8,.9,0), holes:cases[0].cutouts.map(c => c.map(([x, y]) => [x / 10, y / 10 - .8]).reverse())};
+  G.WafflePCBTextRich.setGlyphSource({available:() => true, metrics:() => ({cap:.8, descent:.2, cell:1}), advance:() => .9, glyph:() => [glyph]});
+  board.items.push({id:"logo", kind:"label", text:"i", layer:"Silk", x:4, y:38, size:8, font:"truetype", family:"Logo"});
+  const {result, model} = verify(project, board), step = result.steps.get("pcb");
+  G.WafflePCBTextRich.setGlyphSource(null);
+  const logo = model.layers.get("Silk").at(-1).points, [left, top] = [0, 1].map(k => Math.min(...logo.map(p => p[k])));
+  samples.push({id:"logo", layer:"Silk", open:cases[0].open.map(([x, y]) => [left + x, top + y]), ink:solid.map(([x, y]) => [left + x, top + y])});
+  for (const [name, odbName] of [["Top","top"],["Silk","silk_top"]]) {
+    const film = F.gerberLayers(model).find(row => row.key === name), gerber = parseGerber(F.gerber(model, film, F.settle({date, origin:"absolute"})).content);
+    for (const [format, {shapes}] of [["Gerber", gerber], ["ODB++", step.layers.get(odbName)]]) {
+      const lit = ([x, y]) => rasterize(shapes, {x0:x-.005, y0:-y-.005, w:1, h:1, s:.01})[0];
+      for (const {id, open, ink} of samples.filter(row => row.layer === name))
+        assert.deepEqual([open.map(lit), ink.map(lit)], [open.map(() => 0), ink.map(() => 1)], format + " " + id + ": open cutouts, then ink");
+    }
+  }
+  const ipc = G.WaffleIPC2581.build(project, board, {date, origin:"absolute", model}).content;
+  const copper = /<LayerFeature layerRef="TOP">([\s\S]*?)<\/LayerFeature>/.exec(ipc)[1];
+  assert.equal(copper.match(/<Cutout>/g).length, 6, "IPC-2581 has one cutout for each region that holds its cutouts");
+}
+// Board-level and footprint-level clear regions with nested/overlapping/crossing cutouts, multi-island split,
+// full coverage, and curved cutouts stay consistent across Gerber, ODB++ and IPC-2581.
+function clearAndSplitCutouts() {
+  const S = G.WaffleBoardShape, project = A.project("Clear and split cutouts"), board = project.documents.find(doc => doc.kind === "pcb");
+  const rect = (x, y, X, Y) => [[x,y],[X,y],[X,Y],[x,Y]], lines = pts => pts.map((a, i) => S.line(a, pts[(i + 1) % pts.length]));
+  const disk = (cx, cy, r) => [S.arc([cx, cy], r, 0, 180, true), S.arc([cx, cy], r, 180, 360, true)];
+  const makeShape = (contour, cutouts) => {
+    const points = S.flattenContour(contour);
+    return {points, regionShape:{version:1, contour, cutouts, sig:S.signature(points)}};
+  };
+  const dShape = (move, curved) => {
+    const sides = lines(rect(0, 0, 9, 8).map(move));
+    return curved ? [S.line(move([0,0]), move([9,0])), S.arc(move([9,4]), 4, 90, 270, false), ...sides.slice(2)] : sides;
+  };
+  board.outline = rect(0, 0, 160, 60);
+  // 1. Positive sheet on Top for clear-region tests (y: 1..25)
+  board.items.push({id:"sheet", kind:"graphic", layer:"Top", fill:true, closed:true, width:0, points:rect(1, 1, 155, 25)});
+  const clearCases = [
+    {cutouts:[rect(2,2,7,6), rect(3.5,3,5.5,5)], lit:[[4.5,4],[2.5,4]], dark:[[1,1],[8,4],[4.5,7],[.5,4]]},
+    {cutouts:[rect(2,2,5,5), rect(4,4,7,6)], lit:[[4.5,4.5],[3,3],[6,5]], dark:[[1,1],[8,4],[4.5,7]]},
+    {cutouts:[rect(2,5,7,9)], lit:[[4.5,6],[4.5,8.5]], dark:[[1.5,1],[8.5,4]]}
+  ];
+  const samples = [];
+  // Board-level polarity:"clear" regions (straight and curved)
+  for (const [col, {cutouts, lit, dark}] of clearCases.entries()) for (const curved of [false, true]) {
+    const [x, y] = [4 + 16 * (2 * col + curved), 4], move = ([px, py]) => [px + x, py + y], id = "board-clear-" + col + "-" + curved;
+    const contour = dShape(move, curved);
+    board.items.push({id, kind:"graphic", layer:"Top", fill:true, closed:true, width:0, polarity:"clear",
+      ...makeShape(contour, cutouts.map(c => lines(c.map(move))))});
+    samples.push({id, layer:"Top", open:dark.map(move), ink:lit.map(move)});
+  }
+  // Footprint-level polarity:"clear" regions (straight, curved, and plain polygon without regionShape) with rotated placement
+  const fpShapes = [];
+  for (const [idx, curved] of [false, true].entries()) {
+    const move = ([px, py]) => [px + idx * 14, py];
+    const contour = dShape(move, curved);
+    const cutouts = [rect(2,2,7,6), rect(3.5,3,5.5,5), rect(2,2,5,5), rect(4,4,7,6)].slice(idx * 2, idx * 2 + 2);
+    fpShapes.push({kind:"path", layer:"Top", fill:true, closed:true, polarity:"clear",
+      ...makeShape(contour, cutouts.map(c => lines(c.map(move))))});
+  }
+  fpShapes.push({kind:"path", layer:"Top", fill:true, closed:true, polarity:"clear", points:rect(30, 1, 35, 7)});
+  project.library.push({id:"fp-clear", name:"Clear footprint", footprint:{pads:[], shapes:fpShapes}});
+  const part = {id:"u-clear", kind:"part", def:"fp-clear", ref:"U1", value:"", layer:"Top", x:140, y:20, angle:180};
+  board.items.push(part);
+  const place = pt => A.world(pt, part);
+  samples.push(
+    {id:"fp-clear-straight", layer:"Top", open:[[1,1],[8,4],[4.5,7]].map(place), ink:[[4.5,4],[2.5,4]].map(place)},
+    {id:"fp-clear-curved", layer:"Top", open:[[1,1],[8,4],[4.5,7]].map(([px, py]) => place([px + 14, py])),
+      ink:[[4.5,4.5],[3,3],[6,5]].map(([px, py]) => place([px + 14, py]))},
+    {id:"fp-clear-plain", layer:"Top", open:[[32.5,4]].map(place), ink:[[29,4],[36,4]].map(place)}
+  );
+  // 2. Multi-island split, full coverage, and curved cutouts on Top (y: 30..50, outside the sheet)
+  const addPos = (id, x, y, contour, cutouts, open, ink, priorLine) => {
+    const move = ([px, py]) => [px + x, py + y];
+    if (priorLine) board.items.push({id:id + "-prior", kind:"graphic", layer:"Top", width:.2, points:priorLine.map(move)});
+    board.items.push({id, kind:"graphic", layer:"Top", fill:true, closed:true, width:0, ...makeShape(contour(move), cutouts(move))});
+    samples.push({id, layer:"Top", open:open.map(move), ink:ink.map(move)});
+  };
+  // Split into 2 disjoint islands by a vertical cutout strip
+  addPos("split-two", 4, 32, m => lines(rect(0, 0, 10, 8).map(m)), m => [lines(rect(4, -1, 6, 9).map(m))],
+    [[5, 4], [5, 0.5]], [[2, 4], [8, 4]]);
+  // Full coverage: cutout completely covers region -> 0 islands, prior artwork preserved
+  addPos("full-cover", 20, 32, m => lines(rect(0, 0, 8, 8).map(m)), m => [lines(rect(-1, -1, 9, 9).map(m))],
+    [[1, 1], [7, 7]], [[4, 4]], [[3.5, 4], [4.5, 4]]);
+  // Curved cutouts: overlapping circles, nested circles, and edge-crossing circle
+  addPos("curved-overlap", 36, 32, m => lines(rect(0, 0, 12, 10).map(m)),
+    m => [disk(...m([4.5, 5]), 2), disk(...m([7.5, 5]), 2)],
+    [[6, 5], [4.5, 5], [7.5, 5]], [[1, 1], [11, 9], [6, 1.5]]);
+  addPos("curved-nested", 54, 32, m => lines(rect(0, 0, 12, 10).map(m)),
+    m => [disk(...m([6, 5]), 3), disk(...m([6, 5]), 1.2)],
+    [[6, 5], [4, 5], [8, 5]], [[1, 1], [11, 9]]);
+  addPos("curved-edge", 72, 32, m => lines(rect(0, 0, 12, 10).map(m)),
+    m => [disk(...m([11, 5]), 2.5)],
+    [[10, 5], [12.5, 5]], [[2, 2], [2, 8], [8, 1]]);
+  const {result, model} = verify(project, board), step = result.steps.get("pcb");
+  const film = F.gerberLayers(model).find(row => row.key === "Top");
+  const gerber = parseGerber(F.gerber(model, film, F.settle({date, origin:"absolute"})).content);
+  for (const [format, {shapes}] of [["Gerber", gerber], ["ODB++", step.layers.get("top")]]) {
+    const lit = ([x, y]) => rasterize(shapes, {x0:x-.005, y0:-y-.005, w:1, h:1, s:.01})[0];
+    for (const {id, open, ink} of samples)
+      assert.deepEqual([open.map(lit), ink.map(lit)], [open.map(() => 0), ink.map(() => 1)], format + " " + id);
+  }
+  const ipc = G.WaffleIPC2581.build(project, board, {date, origin:"absolute", model}).content;
+  const copper = /<LayerFeature layerRef="TOP">([\s\S]*?)<\/LayerFeature>/.exec(ipc)[1];
+  const negSets = [...copper.matchAll(/<Set[^>]*polarity="NEGATIVE"[^>]*>([\s\S]*?)<\/Set>/g)].map(m => m[1]);
+  assert.equal(negSets.length, 9, "IPC-2581 emits a negative set for each board-level and footprint-level clear region");
+  // Nested (2) + overlapping (2) + crossing (0) for board-clear = 4 cutouts; fp-clear straight (1) + curved (1) + plain (0) = 2 cutouts
+  assert.equal(negSets.reduce((n, body) => n + (body.match(/<Cutout>/g)?.length || 0), 0), 6,
+    "IPC-2581 normalizes clear-region cutouts across board and footprint shapes");
+  // Contourless polarity:"clear" region with a protruding hole (direct plotRegion N path): ODB++ must not erase outside the island.
+  const directProject = A.project("Contourless clear hole"), directBoard = directProject.documents.find(doc => doc.kind === "pcb");
+  directBoard.outline = rect(0, 0, 20, 16);
+  directBoard.items.push({id:"sheet", kind:"graphic", layer:"Top", fill:true, closed:true, width:0, points:rect(1, 1, 19, 15)});
+  const directModel = F.analyse(directProject, directBoard);
+  directModel.layers.get("Top").push({t:"region", polarity:"clear", points:rect(4, 4, 12, 12), holes:[rect(10, 6, 16, 10)]});
+  const directOpts = {date, origin:"absolute", model:directModel};
+  const directGerber = parseGerber(F.gerber(directModel, F.gerberLayers(directModel).find(row => row.key === "Top"), F.settle(directOpts)).content);
+  const directOdb = R.read(G.WaffleODB.build(directProject, directBoard, directOpts).bytes).steps.get("pcb").layers.get("top");
+  bitmapDiff(directOdb, directGerber, "contourless clear protruding hole");
+  for (const [format, {shapes}] of [["Gerber", directGerber], ["ODB++", directOdb]]) {
+    const lit = ([x, y]) => rasterize(shapes, {x0:x-.005, y0:-y-.005, w:1, h:1, s:.01})[0];
+    assert.deepEqual([lit([8, 8]), lit([11, 8]), lit([14, 8])], [0, 1, 1], format + " contourless clear protruding hole");
+  }
+  // Curved polarity:"clear" region whose holeContours include an empty degenerate ring alongside a valid square hole:
+  // profile() drops the empty ring and retains the arc edges; ODB++ must not crash and must preserve the curved clear + hole.
+  const curvedClear = disk(10, 8, 4), validHole = lines(rect(9, 7, 11, 9));
+  directModel.layers.get("Top").splice(1, 1, {t:"region", polarity:"clear", points:S.flattenContour(curvedClear),
+    contour:curvedClear, holes:[rect(9, 7, 11, 9)], holeContours:[[], validHole]});
+  const curvedOdb = R.read(G.WaffleODB.build(directProject, directBoard, directOpts).bytes);
+  const curvedTop = curvedOdb.steps.get("pcb").layers.get("top");
+  const litCurved = ([x, y]) => rasterize(curvedTop.shapes, {x0:x-.005, y0:-y-.005, w:1, h:1, s:.01})[0];
+  assert.deepEqual([litCurved([10, 8]), litCurved([12.5, 8]), litCurved([14.5, 8])], [1, 0, 1],
+    "curved clear with empty hole contour keeps valid hole and curved clearing");
+  assert.match(curvedOdb.entries.get("steps/pcb/layers/top/features"), /\nOC /, "curved clear retains native ODB++ arc records");
+}
 // Overlapping pours of a net, each with a hole over the other's copper: verify() compares both films.
 function overlappingPours() {
   const project = A.project("Overlapping pours"), board = project.documents.find(doc => doc.kind === "pcb"), P = G.WafflePolygonPour;
@@ -1087,9 +1272,55 @@ function profileNormalization() {
   }
 }
 
+function boundaryTieChecks() {
+  const plot = shapes => ({shapes, bbox: bboxOf(shapes)});
+  const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+  // 1. 1-nm arc-edge coordinate rounding tie (reproducing midas-communication GM1):
+  //    default grid differs by >= 1 pixel, yet every differing pixel lies within 1 nm of both edges.
+  {
+    const baseArc = {k:"arc", x1:57.399987, y1:57.900011, x2:55.899999, y2:59.399983,
+      cx:55.90001, cy:57.900006, R:1.4999770000083348, a0:0.0000033333844462738727, da:1.5708003268562303, r:0.05, dark:true};
+    const shiftedArc = {...baseArc, x1:baseArc.x1 + 1e-6, y1:baseArc.y1 + 1e-6, x2:baseArc.x2 + 1e-6, y2:baseArc.y2 + 1e-6,
+      cx:baseArc.cx + 1e-6, cy:baseArc.cy + 1e-6};
+    const a = plot([baseArc]), b = plot([shiftedArc]);
+    assert.ok(R.layerXor(a, b).differ > 0, "1-nm shifted arc should trigger a raw pixel tie on the default grid");
+    bitmapDiff(a, b, "1-nm arc boundary tie");
+  }
+  // 2. Real 1-2 px nested-cutout sliver defect (like snes-tap's 31 x 8 um silkscreen sliver) MUST fail loudly.
+  {
+    const outer = rect(0, 0, 2, 2), hole = rect(0.5, 0.5, 1.5, 1.5).reverse();
+    const sliver = rect(0.995, 0.996, 1.005, 1.004); // 10 x 8 um -> 1-2 pixels inside the open cutout
+    const clean = plot([{k:"poly", rings:[outer, hole], dark:true}]);
+    const buggy = plot([{k:"poly", rings:[outer, hole, sliver], dark:true}]);
+    const raw = R.layerXor(buggy, clean);
+    assert.ok(raw.differ >= 1 && raw.differ <= 6, "nested-cutout sliver produces a small pixel mismatch, got " + raw.differ);
+    assert.throws(() => bitmapDiff(buggy, clean, "nested-cutout sliver"), /XOR mismatch/);
+  }
+  // 3. Single-pixel interior missing hole (1 px difference) MUST fail loudly.
+  {
+    const solid = plot([{k:"poly", rings:[rect(0, 0, 1, 1)], dark:true}]);
+    const dot = plot([{k:"poly", rings:[rect(0, 0, 1, 1), rect(0.498, 0.498, 0.503, 0.503).reverse()], dark:true}]);
+    assert.ok(R.layerXor(dot, solid).differ >= 1, "1-pixel interior hole differs");
+    assert.throws(() => bitmapDiff(dot, solid, "1-px interior hole"), /XOR mismatch/);
+  }
+  // 4. Edge shifted beyond rounding tolerance (0.5 um = 500 nm, 10x EDGE_TIE_EPS) MUST fail loudly.
+  {
+    const a = plot([{k:"poly", rings:[rect(0, 0, 0.500395, 0.5)], dark:true}]);
+    const b = plot([{k:"poly", rings:[rect(0, 0, 0.500895, 0.5)], dark:true}]);
+    assert.ok(R.layerXor(a, b).differ > 0, "0.5 um shifted edge differs");
+    assert.throws(() => bitmapDiff(a, b, "shifted edge"), /XOR mismatch/);
+  }
+  // 5. Opposite-polarity edge meeting within 1 nm MUST fail loudly.
+  {
+    const left = plot([{k:"poly", rings:[rect(0, 0, 0.5, 0.5)], dark:true}]);
+    const right = plot([{k:"poly", rings:[rect(0.5 + 1e-6, 0, 1.0, 0.5)], dark:true}]);
+    assert.throws(() => bitmapDiff(left, right, "opposite polarity"), /XOR mismatch/);
+  }
+}
+
 function main() {
   negativeReader();
-  if (!fixtures) archiveStreaming();
+  if (!fixtures) { archiveStreaming(); boundaryTieChecks(); }
   if (process.argv.includes("--ipc356")) {
     const boardSource = path.join(fixtures.directory,"video.kicad_pcb");
     const bytes = fs.readFileSync(boardSource);
@@ -1121,6 +1352,8 @@ function main() {
   if (!fixtures) {
     nativeFilmNoop();
     signedFilms();
+    overlappingCutouts();
+    clearAndSplitCutouts();
     overlappingPours();
     analyticFilms();
     analyticFilms("arc-first");

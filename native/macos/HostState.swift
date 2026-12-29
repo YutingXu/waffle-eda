@@ -274,10 +274,12 @@ enum HostFiles {
     /// Writes bytes beside `destination` in a fresh 0600 temporary file, then renames it into place.
     /// rename(2) replaces a symlink rather than following it, so the write never leaves the folder.
     static func atomicWrite(_ bytes: Data, to destination: URL) throws {
-        let folder = destination.deletingLastPathComponent().path
-        var template = Array((folder + "/." + destination.lastPathComponent + ".XXXXXX").utf8CString)
+        let dir = destination.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var template = Array((dir.path + "/." + destination.lastPathComponent + ".XXXXXX").utf8CString)
         let fd = mkstemp(&template)
         guard fd >= 0 else { throw failure("Could not create a temporary file.") }
+        _ = fcntl(fd, F_SETFD, FD_CLOEXEC)
         let temporary = String(cString: template)
         var moved = false
         defer { if !moved { unlink(temporary) } }

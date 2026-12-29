@@ -249,7 +249,7 @@ globalThis.WaffleCrossProbe = (() => {
   function rememberedNets(doc,defs) {
     if (host?.defs?.() !== defs || host?.drag?.()?.before) return null;
     const project = host?.project?.(), revision = host?.revision?.();
-    const version = globalThis.WaffleUndoStore?.documentVersions?.(doc,project);
+    const version = globalThis.WaffleJournal?.documentVersions?.(doc,project);
     if (!project || revision == null || !version) return null;
     const key = [project,revision,defs,doc.kind,doc.items,doc.items.length,doc.sourceName,version.floor,version.items,version.outer,
       version.library,globalThis.WaffleSchObjects,globalThis.WafflePCBDraw];

@@ -8,7 +8,7 @@ const threads = require("../support/worker-threads.cjs");
 const app = path.join(__dirname, "../../app/");
 require(app + "translator-worker-modules.js"); require(app + "worker-source.js");
 require(app + "shell/prefs-theme-i18n/i18n.js"); require(app + "shell/prefs-theme-i18n/i18n-core.js"); require(app + "locales/en-XA.js");
-const ALL = WaffleTranslatorWorkerModules.release;
+const ALL = WaffleTranslatorWorkerModules.design;
 for (const name of ALL) require(app + name);
 for (const name of WaffleTranslatorWorkerModules["revision-store"]) require(app + name);
 for (const name of ["shell/loader-workers/worker-pool.js", "packages/library/parts.js"]) require(app + name);
@@ -61,14 +61,14 @@ assert.deepEqual(["check", "package", "preview", "freeze"].map(id => WaffleJobs.
 const raw = x => x.drc[0][1].all;
 // Everything but how long it took, how many 3D meshes were at hand from the check before (meshBuilds), and the undo
 // store, which a worker has and this process does not.
-const plain = x => JSON.stringify(x, (k, v) => k === "modules" ? v.split(",").filter(name => name !== "WaffleUndoStore") : k === "ms" || /Ms$|^meshBuilds$/.test(k) ? undefined : v === Infinity ? "Infinity" : v);
+const plain = x => JSON.stringify(x, (k, v) => k === "modules" ? v.split(",").filter(name => !/^Waffle(Fixed)?Journal$/.test(name)) : k === "ms" || /Ms$|^meshBuilds$/.test(k) ? undefined : v === Infinity ? "Infinity" : v);
 function here(p) {
   const {drc, found, ...result} = WaffleRelease.examine(p, JOB, options);
   return {...result, drc: [...drc], found: [...found]};
 }
-const session = (p, files = ALL) => WaffleJobHost.open({init: () => WaffleReleaseJobs.design(p, {files, settings: WaffleTranslatorClient.userSettings()})});
+const session = (p, files = ALL) => WaffleJobHost.open({init: () => WaffleDesignCopy.design(p, {files, settings: WaffleTranslatorClient.userSettings()})});
 async function there(p, {files, change} = {}) {
-  const s = WaffleJobHost.open({init: function* () { for (const part of WaffleReleaseJobs.design(p, {files: files || ALL, settings: WaffleTranslatorClient.userSettings()})) yield change ? change(part) : part; }});
+  const s = WaffleJobHost.open({init: function* () { for (const part of WaffleDesignCopy.design(p, {files: files || ALL, settings: WaffleTranslatorClient.userSettings()})) yield change ? change(part) : part; }});
   try { const {value} = await s.run("release.check", {ref: JOB, options}).done; return value; } finally { s.close(); }
 }
 
@@ -94,7 +94,10 @@ require("../support/async-suite.cjs")(async () => {
   const without = {
     "the enclosure": part => part.enclosure ? {doc: part.doc, enclosure: null} : part,
     "the language": part => part.files ? {...part, language: "en"} : part,
-    "one item": part => part.items?.some(i => i.id === "thin7") ? {...part, items: part.items.filter(i => i.id !== "thin7")} : part
+    "one item": part => {
+      const key = ["items", "value"].find(k => Array.isArray(part[k]) && part[k].some(i => i?.id === "thin7"));
+      return key ? {...part, [key]: part[key].filter(i => i.id !== "thin7")} : part;
+    }
   };
   for (const [name, change] of Object.entries(without)) assert.notEqual(plain(await there(p, {change})), plain(mine), "without " + name + " it would not be");
   // A page that has not loaded a rule module: the worker does not have it either.
@@ -132,7 +135,7 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual(value.report.outputs.map(o => o.status), report.outputs.map(o => o.status)); assert.ok(value.files.every(f => !f.data), "the files came with their outputs");
     s.close();
     // Without what the browser keeps, the worker's text and placement files would be others.
-    const lost = WaffleJobHost.open({init: function* () { for (const part of WaffleReleaseJobs.design(p, {files: ALL, settings: WaffleTranslatorClient.userSettings()})) yield part.files ? {...part, settings: {text: {}, profiles: ""}} : part; }});
+    const lost = WaffleJobHost.open({init: function* () { for (const part of WaffleDesignCopy.design(p, {files: ALL, settings: WaffleTranslatorClient.userSettings()})) yield part.files ? {...part, settings: {text: {}, profiles: ""}} : part; }});
     const other = lost.run("release.preview", {ref: job, options: opts, given: [], drawn: []}), rows = []; other.subscribe(({detail: d}) => { if (d?.row) rows.push(row(d)); });
     await other.done; lost.close();
     assert.deepEqual(rows.map((r, i) => JSON.stringify(r) === JSON.stringify(mine[i])), [false, true, true, false]);
@@ -170,11 +173,11 @@ require("../support/async-suite.cjs")(async () => {
     // Keys held in a variable: the checks that a preference turns on, none of them asked for by a release, and a panel's columns.
     assert.ok(keys.length > 10); assert.deepEqual([...others], ["packages/drc/rules.js key", "shell/problems-diagnostics/messages.js COLUMN_PREF"]);
     assert.deepEqual(Object.keys(R.OPT_IN), ["courtyard"]);
-    // Any other way to a preference, and the browser's store itself: a developer's mode, panels, and the fab profiles, which are sent.
+    // Any other way to a preference, and the browser's store itself: a developer's mode, panels and dialogs, and the fab profiles, which are sent.
     const rest = texts.filter(([, text]) => /WafflePrefs?\b(?!\)?\??\.(?:get|set|on)\b|\s*(?:\|\||\?\?)\s*globalThis\.WafflePrefs?\)\??\.get)/.test(text)).map(([name]) => name);
     assert.deepEqual(rest, ["packages/pcb-pours/polygon-pour.js", "packages/si/return-path.js"], "the editor's live pours follow the preferences; the other only asks whether there are any");
-    assert.deepEqual(texts.filter(([, text]) => /localStorage/.test(text)).map(([name]) => name).sort(), ["packages/drawings/drawing-templates.js", "packages/drc/rules.js", "packages/fab-outputs/fab-profiles.js",
-      "packages/si/si.js", "shell/prefs-theme-i18n/i18n-core.js"]);
+    assert.deepEqual(texts.filter(([, text]) => /localStorage/.test(text)).map(([name]) => name).sort(), ["packages/annotate/annotate.js", "packages/drawings/drawing-templates.js", "packages/drc/rules.js",
+      "packages/fab-outputs/fab-profiles.js", "packages/pcb-autorouter/autorouter.js", "packages/si/si.js", "shell/prefs-theme-i18n/i18n-core.js"]);
   }
 
   // One worker for two checks, the design sent once. A design that changed while it was sent fails with its own words.
@@ -182,7 +185,7 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(plain(first.value), plain(second.value)); assert.equal(page.started.length - from, 1);
   assert.equal(page.started.at(-1).asked.filter(m => m.type === "init" && m.part.files).length, 1);
   s.close(); assert.equal(page.alive(), 0);
-  const moved = WaffleJobHost.open({init: function* () { yield* [...WaffleReleaseJobs.design(p, {files: ALL, settings: WaffleTranslatorClient.userSettings()})].slice(0, 5); throw Error("The design changed."); }});
+  const moved = WaffleJobHost.open({init: function* () { yield* [...WaffleDesignCopy.design(p, {files: ALL, settings: WaffleTranslatorClient.userSettings()})].slice(0, 5); throw Error("The design changed."); }});
   await assert.rejects(moved.run("release.check", {ref: JOB, options}).done, /^Error: The design changed\.$/);
   assert.equal(page.alive(), 0, "a worker with half a design is not kept"); moved.close();
   assert.deepEqual(WaffleTrace.openSpans(), []);
@@ -203,11 +206,11 @@ require("../support/async-suite.cjs")(async () => {
     page.started.at(-1).terminate();
   }
   // The parts make the same project again, with the keys in the same order.
-  const parts = [...WaffleReleaseJobs.design(p, {files: ["none"], settings: WaffleTranslatorClient.userSettings()})];
+  const parts = [...WaffleDesignCopy.design(p, {files: ["none"], settings: WaffleTranslatorClient.userSettings()})];
   await WaffleI18n.setLocale("en");
-  for (const part of parts) WaffleReleaseJobs.take(structuredClone(part.files ? {...part, language: "en"} : part));
-  assert.equal(JSON.stringify(WaffleReleaseJobs.project()), JSON.stringify(WaffleRevisionRecord.withoutSnapshotData(p)));
-  assert.equal(WaffleSignals.projectOf(WaffleReleaseJobs.project().documents.find(d => d.id === b.id)), WaffleReleaseJobs.project(), "a rule finds the board's project without an editor");
+  for (const part of parts) WaffleDesignCopy.take(structuredClone(part.files ? {...part, language: "en"} : part));
+  assert.equal(JSON.stringify(WaffleDesignCopy.project()), JSON.stringify(WaffleRevisionRecord.withoutSnapshotData(p)));
+  assert.equal(WaffleSignals.projectOf(WaffleDesignCopy.project().documents.find(d => d.id === b.id)), WaffleDesignCopy.project(), "a rule finds the board's project without an editor");
   await Promise.all(page.started.map(w => w.ended)); page.restore();
   console.log("PASS release-jobs: the worker's checks are the page's, " + raw(mine).violations.length + " findings and " + mine.checks.length + " checks alike; its release has the same " + released + " files");
 });

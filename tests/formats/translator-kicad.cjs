@@ -12,7 +12,7 @@ if (!globalThis.WaffleTranslators && fs.existsSync(path.join(app, "translator-wo
   for (const name of ["translator-table", "translator-registry", "translator-provenance", "translator-adapters", "translators"])
     require(require("../support/app-source-paths.cjs").appFileFrom(app, name + ".js"));
 }
-if (!globalThis.WaffleKiCadImport) for (const name of ["model", "rules", "board-shape","board-shape-sources", "sch-objects", "source-file", "pcb-pours", "sexpr", "import-kicad", "library-import-kicad"])
+if (!globalThis.WaffleKiCadImport) for (const name of ["model", "rules", "board-shape","board-shape-sources", "sch-objects", "source-file", "pcb-pours", "sexpr", "import-formats", "import-kicad", "library-import-kicad"])
   require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 const K = WaffleKiCadImport, L = WaffleLibraryImportKiCad, F = WaffleImportFormats;
 const fixed = run => Waffle.withRevisionIds("b".repeat(64), run);
@@ -290,9 +290,9 @@ for (const name of ["parts","hierarchy","stackup","net-intent","signals","altium
   const run = (id, value, options, bare) => {
     const rows = [], fidelity = {add:(kind,status,source,reason,count=1) => rows.push({kind,status,source,reason,count}), note(){}};
     const saved = globalThis.WaffleRules;
-    if (bare) globalThis.WaffleRules = undefined;
+    if (bare) { globalThis.WaffleRules = undefined; WaffleKernelHost.provide("rulesEngine", null); }
     try { return {rows, out:WaffleTranslatorExports[id].export(value, options, fidelity)}; }
-    finally { globalThis.WaffleRules = saved; }
+    finally { globalThis.WaffleRules = saved; WaffleKernelHost.provide("rulesEngine", saved); }
   };
   const board = run("kicad", model, {scope:"document", documentId:doc.id, primaryOnly:true});
   const project = run("kicad", model, {scope:"project"});
@@ -501,4 +501,40 @@ print(json.dumps([{'path': p, 'bytes': base64.b64encode(reader.bytes(tree[p])).d
   assert.ok(pcbText.includes('doc-inline.step"') && exported.files.some(f => f.name.endsWith("/doc-inline.step")), "KiCad PCB emits doc-inline.step into .3dshapes");
   assert.ok(!pcbText.includes("unrelated-board-model.step"), "colliding doc.bodyModels must not shadow fp.bodyModels");
   console.log("PASS KiCad export placedModels() respects footprintModel: true on colliding bodyModel IDs");
+}
+// Deferred custom-rule verification adopts valid custom .kicad_dru copper and refuses adoption when a custom
+// copper scope cannot be answered (e.g. an ambiguous component reference), keeping sourceFill intact.
+if (globalThis.WaffleTranslators && globalThis.WaffleCopper && globalThis.WafflePolygonPour) {
+  const boardWithZone = (refs) => `(kicad_pcb (version 20240108)
+    (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
+    (net 0 "") (net 1 "GND")
+    ${refs.map((ref, i) => `(footprint "L:R" (layer "F.Cu") (at ${2 + i * 3} 5) (property "Reference" "${ref}" (at 0 0)) (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu") (net 1 "GND")))`).join("\n")}
+    (zone (net 1) (net_name "GND") (layer "F.Cu") (uuid "11111111-1111-4111-8111-111111111111")
+      (polygon (pts (xy 0 0) (xy 20 0) (xy 20 10) (xy 0 10)))
+      (filled_polygon (layer "F.Cu") (pts (xy 0 0) (xy 20 0) (xy 20 10) (xy 0 10)))))`;
+  const dru = file("custom.kicad_dru", `(version 1)
+(rule "PadClear" (condition "A.Type == 'Pad' && A.NetName == 'GND'") (constraint clearance (min 0.4mm)))`);
+  const ok = WaffleTranslators.import([file("custom.kicad_pcb", boardWithZone(["R1"])), dru]);
+  const okBoard = ok.model.documents.find(d => d.kind === "pcb");
+  assert.equal(okBoard.pcbDrawing.sourceFill, undefined, "valid custom .kicad_dru adopts stored copper");
+  assert.ok(okBoard.items.find(i => i.kind === "polygon").copperBasis, "valid custom .kicad_dru certifies copperBasis");
+  assert.equal(WaffleCopper.currentRegions(WaffleCopper.inspect(okBoard, new Map(ok.model.library.map(d => [d.id, d])), {project: ok.model})).length, 1);
+  const raw = F.readSet([file("ambig.kicad_pcb", boardWithZone(["R1", "R1"]))])[0];
+  const ambigProject = Waffle.project("ambig");
+  ambigProject.documents = raw.documents;
+  ambigProject.library = raw.library;
+  delete ambigProject.documents[0].rules;
+  ambigProject.rules = WaffleRules.migrate({list: [{id: "r-ambig", name: "NearAmbig", type: "clearance", enabled: true, priority: 1,
+    scope: WaffleDesignQueryRecord.create('object where near "R1" within 2mm'), scope2: WaffleDesignQueryRecord.create("object"), gap: 0.4}]});
+  const deferred = new Set([ambigProject.documents[0]]);
+  const adopted = WafflePolygonPour.adoptSourceCopper(ambigProject, {deferSignatures: true, deferred});
+  WaffleFormat2Model.quantize(ambigProject, undefined, adopted);
+  const refBoard = ambigProject.documents[0];
+  assert.equal(refBoard.pcbDrawing.sourceFill, true, "unanswerable custom rule keeps sourceFill=true");
+  assert.equal(refBoard.items.find(i => i.kind === "polygon").copperBasis, undefined, "refused pour gets no copperBasis");
+  assert.deepEqual(refBoard.pcbDrawing.pours[0].links, [], "refused pour clears links");
+  assert.equal(WaffleCopper.currentRegions(WaffleCopper.inspect(refBoard, new Map(ambigProject.library.map(d => [d.id, d])), {project: ambigProject})).length, 0);
+  // Unicode whitespace in numeric coordinates must be rejected, not coerced to 0.
+  const nbsp = read([file("nbsp.kicad_pcb", `(kicad_pcb (version 20240108) (layers (0 "F.Cu" signal)) (segment (start "\u00a0" 5) (end 10 5) (width 0.25) (layer "F.Cu")))`)])[0];
+  assert.equal(nbsp.documents[0].items.length, 0, "NBSP coordinate is rejected");
 }

@@ -6,7 +6,7 @@ for (const mod of ["uuid-v7","model","source-file","format-2-codec","format-2-un
   "design-query-record","format-2-model","link-record","sch-objects","saved-views","slides","butter","proposal","undo-store"])
   require(require("../support/app-source-paths.cjs").appFile(mod + ".js"));
 require("../../app/packages/slides-views/slide-commands.js");
-const {WaffleFormat2:F,WaffleFormat2Model:M,WaffleSlides:S,WaffleSavedViews:V,WaffleButter:B,WaffleProposal:P,WaffleUndoStore:U} = globalThis;
+const {WaffleFormat2:F,WaffleFormat2Model:M,WaffleSlides:S,WaffleSavedViews:V,WaffleButter:B,WaffleProposal:P,WaffleUndoStore:U, WaffleJournal: J} = globalThis;
 const fixture = path.join(__dirname, "../fixtures/butter-acceptance/slides");
 const spec = Object.fromEntries(require("../../app/shell/commands-keymap/descriptors/slides.json").commands.map(value => [value.id, value]));
 const id = n => "018cc251-f400-7001-8000-" + String(n).padStart(12, "0");
@@ -167,14 +167,14 @@ async function test() {
   const arranged = F.applyDelta(manifest, M.manifestEdits(manifest, {...project, slides:reversed.ops[0].after})).file;
   assert.deepEqual(M.manifest(arranged).project.slides.map(slide => slide.id), [third.id,second.id,first.id]);
 
-  U.reset(project); U.record(project);
+  U.reset(project); J.record(project);
   const undo = [], redo = [], before = U.mark(project), proposal = B.proposal(project, "butter.slides.update", nativePatch.ops);
   P.applyChecked(project, proposal, {validate:p => Waffle.validate(p, {normalize:false}), trial:false});
   U.checkpoint(undo,redo,before,"Update Slide");
-  U.record(project);
+  J.record(project);
   assert.equal(undo.length, 1);
   assert.equal(project.slides[0].notes, "Changed.");
-  assert.ok(U.jump(undo,redo,U.mark(project),-1)); U.record(project);
+  assert.ok(U.jump(undo,redo,U.mark(project),-1)); J.record(project);
   assert.equal(project.slides[0].notes, first.notes);
 
   const startedAt = 200, prior = {documentId:id(2)}, deck = S.start(project, {}, null, prior, startedAt);

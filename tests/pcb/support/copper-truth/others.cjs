@@ -58,7 +58,16 @@ function equals(v) {
     list.push(["poured copper is kept without its pour", ["drop analysis", ...(hatched ? [] : ["signal integrity"]), "temperature map"], q]);
   }
   const none = d.items.filter(i => live(i) && !i.net);
-  if (none.length && !v.waits) list.push(["a pour of no net is taken away", ["signal integrity"], without(new Set(none.map(i => i.id)))]);
+  if (none.length && !v.waits) {
+    const drop = new Set(none.map(i => i.id)), q = without(drop);
+    const qStale = new Set(G.WaffleCopper.inspect(H.boardOf(q), H.defsOf(q), {project: q}).stale);
+    if (qStale.size) {
+      // Removing a higher-priority pour invalidates lower-priority pours' signatures; keep those pours' stored copper
+      // ownerless on both sides so neither board is stale while the no-net pour is still present on one side only.
+      const clean = side => { const b = copyOf(side), e = H.boardOf(b); e.items = e.items.filter(i => !qStale.has(i.id)); H.orphan(e, r => qStale.has(r.polygon)); return b; };
+      list.push(["a pour of no net is taken away", ["signal integrity"], clean(q), clean(p)]);
+    } else list.push(["a pour of no net is taken away", ["signal integrity"], q]);
+  }
   // (a fill that takes copper without a pour off the board makes another board: relation 1 says that)
   if (v.waits) { const q = H.mcp(p, "pour", {action: "repour_stale"}).project, loose = d => (d.pcbDrawing?.pours || []).filter(r => r.polygon == null).length; if (loose(H.boardOf(q)) === loose(d)) list.push(["a pour that needs a fill is filled", all, q]); }
   return list;

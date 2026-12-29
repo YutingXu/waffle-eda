@@ -7,7 +7,8 @@ require("../../app/packages/drc/rules.js");require("../../app/packages/connectiv
 require("../../app/packages/schematic-authoring/sch-appearance.js");require("../../app/packages/pcb-editing/pcb-appearance.js");require("../../app/packages/pcb-stackup/stackup.js");
 for(const m of ["sch-objects","wire-edit","auto-wire"])require("../../app/packages/schematic-authoring/"+m+".js");
 require("../../app/shell/workbench/edit-selection.js");require("../../app/packages/schematic-authoring/sch-place.js");require("../../app/packages/pcb-editing/pcb-edit.js");
-require("../../app/kernel/transactions/proposal.js");require("../../app/kernel/runtime/atrium-api.js");require("../../app/shell/commands-keymap/scripting.js");
+require("../../app/kernel/transactions/proposal.js");require("../../app/kernel/transactions/commit.js");require("../../app/kernel/transactions/headless-keeper.js");require("../../app/kernel/runtime/atrium-api.js");require("../../app/shell/commands-keymap/scripting.js");
+require("../support/api-calls.cjs");
 require("../../app/kernel/runtime/project-session.js");
 const A=Waffle,API=WaffleAPI,S=WaffleScripting;
 const base=WaffleParts.example(),board=base.documents.find(d=>d.kind==="pcb"),sheet=base.documents.find(d=>d.kind==="schematic");
@@ -299,7 +300,7 @@ assert.throws(()=>api.route(),/unavailable/);
 const drc=api.drc();assert.ok(Array.isArray(drc.violations));assert.ok(Number.isFinite(drc.total));
 { // Without the DRC panel's module too, the check reads poured copper.
   assert.equal(globalThis.WaffleDRC,undefined);
-  for(const m of ["pcb-pours/pcb-pours","drc/drc-pours"])require("../../app/packages/"+m+".js");
+  for(const m of ["kernel/geometry/pcb-pours","packages/drc/drc-pours"])require("../../app/"+m+".js");
   const p=A.clone(base),d=p.documents.find(d=>d.kind==="pcb"),[x,y]=track.points[0];
   d.sourcePourSignature="0".repeat(16);
   d.pcbDrawing={annotations:{},...d.pcbDrawing,pours:[WafflePCBPours.region([[[x-1,y-1],[x+1,y-1],[x+1,y+1],[x-1,y+1]]],track.layer,"POURED",{})]};
@@ -390,7 +391,7 @@ require("../support/async-suite.cjs")(async()=>{
   {
     const had=globalThis.WaffleERC,hadLazy=globalThis.WaffleLazy;delete globalThis.WaffleERC;
     const asked=[];
-    globalThis.WaffleLazy={modules:()=>["WaffleERC"],need:async g=>{asked.push(g);globalThis.WaffleERC={run:()=>({violations:[],lazy:true})};return globalThis.WaffleERC;}};
+    globalThis.WaffleLazy={forContent:()=>null,modules:()=>["WaffleERC"],need:async g=>{asked.push(g);globalThis.WaffleERC={run:()=>({violations:[],lazy:true})};return globalThis.WaffleERC;}};
     const lz=API.headless(A.clone(base),{extension:{id:"script",permissions:API.SCRIPT_PERMISSIONS}}).api;
     assert.deepEqual(await lz.erc(),{violations:[],lazy:true});assert.deepEqual(asked,["WaffleERC"],"the feature loads through WaffleLazy");
     if(had)globalThis.WaffleERC=had;else delete globalThis.WaffleERC;
@@ -405,7 +406,7 @@ require("../support/async-suite.cjs")(async()=>{
     const asked = [];
     try {
       delete globalThis.WaffleQueryFilter;
-      globalThis.WaffleLazy = {async need(name) {
+      globalThis.WaffleLazy = {forContent:()=>null,async need(name) {
         asked.push(name);
         require("../../app/packages/query/query-filter.js");
         globalThis.WaffleQueryFilter ??= filter;
@@ -476,15 +477,18 @@ require("../support/async-suite.cjs")(async()=>{
     assert.deepEqual(h.steps.slice(-3),["User","Lock","Free"]);
     // Transactions on a sheet wait for its transform with their own binding, so one does not refuse the other.
     const place=globalThis.WaffleSchPlace,lazy=globalThis.WaffleLazy;
+    const prevPrepare=globalThis.WaffleAPICalls.registerPrepare("transaction","sch-place",({project,ids})=>
+      !globalThis.WaffleSchPlace&&globalThis.WaffleLazy&&project.documents.some(d=>d.kind==="schematic"&&d.items.some(i=>ids.has(i.id)))?()=>WaffleLazy.need("WaffleSchPlace"):null);
     try {
       delete globalThis.WaffleSchPlace;
-      globalThis.WaffleLazy={modules:()=>["WaffleSchPlace"],need:()=>new Promise(resolve=>setTimeout(()=>{globalThis.WaffleSchPlace=place;resolve();},5))};
+      globalThis.WaffleLazy={forContent:()=>null,modules:()=>["WaffleSchPlace"],need:()=>new Promise(resolve=>setTimeout(()=>{globalThis.WaffleSchPlace=place;resolve();},5))};
       const symbols=h.project.documents.find(d=>d.id===sheet.id).items.filter(i=>i.kind==="part").map(i=>i.id);
       const moved=await Promise.all([
         h.api.transaction("Sheet A",async tx=>{await null;tx.move(symbols[0],2.54,0);}),
         h.api.transaction("Sheet B",async tx=>{await null;await null;tx.move(symbols[1],2.54,0);})]);
       assert.deepEqual(moved.map(r=>r.applied),[4,3],"both wait for the sheet transform and apply");
     } finally {
+      globalThis.WaffleAPICalls.registerPrepare("transaction","sch-place",prevPrepare);
       globalThis.WaffleSchPlace=place;
       if(lazy)globalThis.WaffleLazy=lazy;else delete globalThis.WaffleLazy;
     }
@@ -524,7 +528,7 @@ require("../support/async-suite.cjs")(async()=>{
     let loaded;
     try {
       delete globalThis.WaffleERC;
-      globalThis.WaffleLazy={modules:()=>["WaffleERC"],need:()=>new Promise(resolve=>{loaded=()=>{globalThis.WaffleERC={run:()=>({violations:[]})};resolve();};})};
+      globalThis.WaffleLazy={forContent:()=>null,modules:()=>["WaffleERC"],need:()=>new Promise(resolve=>{loaded=()=>{globalThis.WaffleERC={run:()=>({violations:[]})};resolve();};})};
       let read=api.erc();refill();loaded();
       assert.deepEqual(await read,{violations:[]},"a refill while a read waits on its module");
       delete globalThis.WaffleERC;
@@ -579,7 +583,7 @@ require("../support/async-suite.cjs")(async()=>{
       async replaceProject(p,o){project=p;if(!o.sameRevision)authored++;return true;},
       edit(fn,label,_,scope){const before=copy(project);fn();const now=copy(project);project=before;
         return {shown:C.submit(before,now,label,scope).catch(e=>e.unknown?{unknown:true,error:e.message}:false)};}};
-    globalThis.WaffleLazy={need:async()=>globalThis.WaffleProposal,modules:()=>[]};
+    globalThis.WaffleLazy={forContent:()=>null,need:async()=>globalThis.WaffleProposal,modules:()=>[]};
     globalThis.WaffleHost={async workspaceWindow({operation,value}){
       if(operation==="describe")return {writer:false,project:"main",window:"second",tab:board.id};
       if(operation==="snapshot"){if(main.project.id!=="main")throw Error("The selected project tab is unavailable.");return copy({document:board.id,revision:main.revision,epoch:"main",project:main.project});}
@@ -634,7 +638,7 @@ require("../support/async-suite.cjs")(async()=>{
     const revise=async during=>{
       project=A.clone(base);epoch=1;grants=1;perms={"read:project":true,"write:edits":true};
       delete globalThis.WaffleRevisionStore;
-      globalThis.WaffleLazy={modules:()=>[],need:()=>new Promise(resolve=>{loaded=()=>{globalThis.WaffleRevisionStore=store;resolve(store);};})};
+      globalThis.WaffleLazy={forContent:()=>null,modules:()=>[],need:()=>new Promise(resolve=>{loaded=()=>{globalThis.WaffleRevisionStore=store;resolve(store);};})};
       const {api}=API.create(host,{extension:{id:"script",permissions:perms},editEpoch:()=>grants}),pending=api.proposals.submit(op("revision",{id:WaffleUUID.next(),letter:"A",status:"draft"}),"Revise");
       assert.equal(typeof pending.then,"function");
       const asked=project;during();loaded();

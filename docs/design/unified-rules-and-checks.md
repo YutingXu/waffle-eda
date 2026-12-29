@@ -321,76 +321,78 @@ Existing modules keep their engines and lose their dialogs:
 
 ### 2.1 The registry
 
-New lazy module `app/checks.js` (`AtriumChecks`). It grows out of the `insights.js` engine, which already
-has the right shape. Insights becomes its first client.
+What a finding is, who may report one, how engines run together, and how overlapping checks merge live in the
+kernel: `app/kernel/findings/findings.js` (`WaffleFindings`). The kernel names no engine. Each engine registers
+itself as its headless `*-findings.js` file loads:
+
+- `packages/erc/erc-findings.js` (`erc`)
+- `packages/drc/drc-findings.js` (`drc`)
+- `packages/dfm-dfa/dfm-findings.js` (`dfm`)
+- `packages/insights/insights-findings.js` (`insights`)
+- `packages/cross-checks/cross-findings.js` (`cross`)
 
 ```js
-AtriumChecks.register({
-  id: "layout.clearance",            // stable, namespaced: schematic.* layout.* cross.* (never renamed)
-  title, help,                       // i18n keys
-  ruleTypes: ["clearance"],          // rule types it enforces ([] for rule-less checks: netAntennae, sync)
-  domains: ["layout"],               // which documents it reads and reports on
-  tiers: ["error", "warning", "hint"],
-  module: "AtriumRules",             // lazy global holding run(); the registry entry itself is tiny
-  needs: ["items", "nets", "rules", "stackup", "pours"],  // invalidation keys (2.3)
-  incremental: "area",               // area | net | signal | sheet | doc | project
-  reach: rules => mm,                // area checks: how far a change can matter
-  cost: "cheap" | "heavy",
-  *run(ctx, dirty) { yield* violations }   // generator; each yield is a pause/abandon checkpoint
+WaffleFindings.provide({
+  id: "dfm",                         // unique engine id
+  label: "DFM",                      // names it in a note + engine-failed diagnostic on error; omitted => throws
+  order: 20,                         // run order and tie-break order on merge
+  reads: ["pcb"],                    // document kinds: "schematic", "pcb"
+  per: "document",                   // "document" | "project"
+  checks: [{id: "layout.fab.ring", into: "layout.annularRing"}, ...], // or () => [...] with `grows` regex
+  finding(raw, doc, result) { ... }, // raw engine item → WaffleFindings.make(...) or null
+  title(rest) { ... },               // check id without its domain → display title
+  merge(out, v, others, {title}) {}, // optional: engine-owned wording and metadata when merged
+  waive(project, v, {note, date}) {},// optional: engine-owned waiver store (e.g. insights dismissals)
+  run({project, defs, request, env}, target) { return {raw, notes?, diagnostics?}; } // or null
 });
 ```
 
-`ctx` is `{project, doc | docs, defs, rules (compiled, resolver), signals, connectivity, spatial, cache}`.
-`cache` belongs to the check and is kept per document. Examples are DFM's per-object feature cache and
-online DRC's signatures.
-
-`dirty` is either `null` (everything) or:
-
-```js
-{docs: {[docId]: {ids, boxes, nets}}, signals: Set, sheets: Set, rules: Set<ruleId>}
-```
-
-It is built from `AtriumUndoStore.changed(doc, since)` per document, the signal and tag journal, and a diff
-of the compiled rule set.
-
-A check returns violations only for its dirty region. The engine replaces exactly that region's previous
-violations. This works the same way `drc-view.online` does today, through the subject keys.
-
-**Registration is data. Implementation is lazy.** The registry entries for every check are about 6 KB of
-JSON-like metadata in `checks.js`. The check code stays in its current module (`rules.js`, `erc.js`,
-`dfm.js`, `insights-*.js`, `xsignals.js`, `z-clearance.js`, `flex-drc.js` …) and loads on the first run that
-needs it. Nothing is added to the eager bundle (§2.9).
+`app/shell/problems-diagnostics/checks.js` (`WaffleChecks`, lazy via `app/lazy.js`) owns the live store
+(`publish`, `violations`, `summary`, `problemReport`), the page-side engine hooks (`WaffleChecks.engine({...})`,
+registered by `erc-live.js`, `drc-live.js`, `dfm-live.js`, and `insights-ui.js`; `packages/cross-checks/checks-cross.js`
+attaches its live client and projection directly through `WaffleFollow` and `WaffleChecks.live`), Check
+Design, problem navigation, preferences, and the headless MCP facade (`headless("check" | "waive" | "waivers")`).
+Check implementations remain in their feature packages and load lazily on demand; nothing is added to the eager
+bundle (§2.9).
 
 ### 2.2 One violation format
 
+Each engine converts its raw item with `WaffleFindings.make(fields, raw)` (or lazy field accessors with the same
+shape, as `drc-findings.js` uses for large boards):
+
 ```js
 {
-  key,                      // stable identity: check | ruleId | sorted object ids | check-chosen sig (2.5)
-  check, ruleId?, ruleName?, ruleSet?, origin?,   // origin: the rule's source (directive, fab, altium)
-  severity,                 // fatal | error | warning | hint (after rule + waiver)
-  objects: [{doc, id, role?}],          // role: "a" | "b" | "pad" | "directive" …
-  at: [{doc, point}],                   // marker positions, any number of documents
-  subject?: {net?, signal?, tags?, component?, sheet?},
-  measure?: {actual, required, limit: "min"|"max", unit: "mm"|"ps"|"ohm"|"A"|"°C"|"%"|"count", target?},
-  text: {key, args},                    // i18n; one sentence ("Clearance 0.186 < 0.2 mm · A2.2 ↔ Track")
-  detail?, fixes?: true,                // fixes are computed lazily by drc-fixes on demand
-  waiver?: {id, state}                  // set by the waiver layer, not the check
+  key,                      // stable identity: check + ":" + hash(ruleName | sorted object ids | sig) (§2.5)
+  check,                    // namespaced id: schematic.* | layout.* | cross.* (never renamed)
+  source,                   // engine id: "erc" | "drc" | "dfm" | "insights" | "cross"
+  severity,                 // "fatal" | "error" | "warning" | "hint"
+  domain,                   // "schematic" | "layout"
+  doc,                      // owning document id, or null
+  objects: [{doc, id, role?}],
+  at: [{doc, point}],       // rounded [x, y] marker positions in mm
+  text,                     // formatted string in mm (Waffle.units.sentence(fields.text))
+  ruleId?, ruleName?, ruleSet?, origin?, subject?,
+  measure?: {actual, required, limit: "min"|"max", unit},
+  hint?, detail?, waiver?: {id, state}
 }
 ```
 
-Adapters convert today's shapes:
-
-- DRC `{type, ruleId, id, otherId, actual, required, at, otherAt, title}`;
-- ERC Messages rows `{class, check, objectId, point}`;
-- DFM `issues`;
-- insights `{objects, at, message, sig}`.
-
-Old exports are then generated from the new shape. `run_drc` output stays byte-compatible.
+Unit-bearing messages pass a parts array to `make()`; `make()` formats `text` in millimetres and keeps the parts
+on non-enumerable `said`, so `WaffleFindings.text(v, unit)` formats in mil or mm on demand. Non-enumerable `raw`
+holds the engine's own record, and non-enumerable `keys` holds earlier keys so older waivers keep matching.
+When `WaffleFindings.merge()` combines findings that share a physical question (`into`), the merged view sets
+`check` to the target id, keeps the source id in `alias`, lists the other merged check ids in `merged`, holds
+non-enumerable `member`/`members`, and lets a participating engine's `merge()` hook attach its wording and
+metadata (such as DFM's `bound` and `fab` fields). Old MCP exports (`run_drc`, `run_erc`, `dfm_check`,
+`list_insights`) remain compatible aliases.
 
 ### 2.3 Scheduling: one scheduler, incremental first
 
-Today two schedulers exist, the online DRC in `drc-view.js` and the insights runner in `insights-ui.js`.
-ERC has none and runs only on Compile. Replace them with one:
+One service, `WaffleFollow` (`app/kernel/jobs/follow.js`), decides what runs after an edit and when. Each live check
+is a client of it (`drc`, `drc-shorts`, `pour-drc`, `erc`, `insights`, `cross`): it says which documents it is for, the
+version of what it reads, and when it is due. An edit that leaves that version as it was starts no check and stops none.
+A check that failed is a state, which the status and Problems show. The plan it was made
+to (the dirty sets are each check's own):
 
 1. **Trigger.** An edit commits, or a rule, signal or tag changes. The journal `seq` advances. Nothing runs
    while documents are unchanged. This is the same contract as today.
@@ -456,38 +458,40 @@ to it.
 
 ### 2.5 Waivers that survive edits and show in diffs
 
-One model, `app/waivers.js`, grown from `drc-waivers.js`. It shares its record shape with insight
-dismissals.
+One headless kernel module, `app/kernel/findings/waivers.js` (`WaffleWaivers`, lazy module `"WaffleWaivers"`),
+owns accepted findings across both editors, with `packages/drc/drc-waivers.js` kept as a thin board-side alias.
 
 ```js
-{id, check, ruleId?, objects: [{doc, id}], sig, at: {actual?, required?}, note, author?, date,
- holds: "while-not-worse" | "until-changed" | "always"}
+// Board waiver (doc.drcWaivers):
+{id, key, check, holds, objects: [id], geometry, note, created, title, rule?, ruleId?, at?, measure?, author?, copper?, kept?}
+// Project waiver (project.waivers.list, version 1 — schematic and cross-domain):
+{id, key, check, holds, objects: [{doc, id}], geometry, note, created, title, measure?, author?, meaning?, kept?}
+// holds: "while-not-worse" | "until-changed" | "always"
 ```
 
-**Holding semantics.** This is the main fix. Today *any* geometry change deletes the waiver silently.
+**Holding semantics.** A waiver is never deleted behind the user's back.
 
-- The **identity** of a waiver is the violation `key`. The key uses the check-chosen *meaning signature*:
-  the objects, nets, layers and rule, but not positions. Insights already do this.
-- **`while-not-worse`** is the default for measured violations. The waiver holds while the actual value is
-  no worse than the waived actual, plus a tolerance. Waiving a clearance of 0.186 mm against 0.2 mm still
-  holds at 0.19 mm after a nudge. It reopens at 0.15 mm.
-- **`until-changed`** is today's behaviour. It suits unmeasured checks.
-- **`always`** suits accepted design decisions. An example is a net tie that ERC flags.
-- A waiver whose objects changed meaningfully, or were deleted, is **not deleted**. It becomes **stale**.
-  Problems lists stale waivers in a "Waivers to review" group, with Keep, Re-waive and Remove. Stale
-  waivers are removed only by the user or by an explicit "Remove stale waivers" command. Undo then has
-  nothing to bring back, because nothing was deleted behind the user's back.
+- The **identity** of a waiver is the finding `key` (`WaffleFindings.keyOf`: check, rule name, sorted object
+  ids, and a meaning signature, without positions). Legacy keys on `finding.keys` keep older waivers matching,
+  and `finding.shared` disambiguates keys that older versions shared across multiple findings on one object.
+- **`while-not-worse`** is the default for measured findings. The waiver holds while the shortfall does not
+  exceed the waived shortfall (plus `max(0.5 µm, 0.1 %)`) and the required limit has not tightened; measures
+  clipped at zero also require unchanged object signatures.
+- **`until-changed`** is the default for unmeasured findings and holds while each object keeps its signature.
+- **`always`** holds while the objects still exist.
+- `WaffleWaivers.state()` classifies each record as **`holds`**, **`stale`** (deleted/changed/worsened, or
+  missing from a complete check pass), or **`unused`**. Problems lists stale waivers under "Waivers to review"
+  with Keep (`keep()`), Re-waive, and Remove (`remove()` / `removeStale()`).
 
-**Storage stays where the objects live**, so old builds keep their data:
+**Storage stays where the objects live**, so older builds preserve the data:
 
-- board-only waivers go in `doc.drcWaivers`, with new fields that older builds keep;
-- schematic and cross-domain waivers go in a new `project.waivers` (version 1);
-- insight dismissals stay in `project.insights`, read through the same API.
+- board-only waivers in `doc.drcWaivers`;
+- schematic and cross-domain waivers in `project.waivers` (`{version: 1, list}`);
+- insight dismissals and muted checks in `project.insights`, surfaced alongside the others through `records()`
+  and `match()` (and written via the engine's `waive()` hook).
 
-**Diffs.** Waivers are design data. `diff.js` gains a `waivers` category: added, removed and stale, each
-with its note and author. `diff-model.drcDelta` becomes `checksDelta`. It covers ERC, uses violation keys
-instead of rounded positions, and separates "new violation", "fixed" and "newly waived". Reviewers see
-"3 violations waived in this revision", each with its note.
+**Diffs.** `WaffleWaivers.diff(before, after)` feeds `diff.js`'s `waivers` category with added, removed,
+changed (`note`, `holds`, `author`, `baseline`), and newly stale waivers (including muted hint checks).
 
 ### 2.6 DFM, fab presets and length/xSignals in the same frame
 
@@ -565,7 +569,7 @@ test, never by a comment.
 
 **Idle, and the Efficiency-mode heavy pass.** In Efficiency mode an insights pass skips the cached heavy checks
 (necks, return paths, pairs, crosstalk); the ones an edit concerned are *owed* (`AtriumInsights` state `owed`),
-and the scheduler queues one heavy pass 8 s after the plan only when the client `owes(doc)` work. It clears the
+and `WaffleFollow` queues one heavy pass 8 s after the plan only when the client `owes(doc)` work. It clears the
 timer when a pass ends with nothing owed. In 0.8.1 the heavy pass ran after every plan, and each of its idle
 slices restarted it (`restart` was passed on to the continuation), so on the benchmark board it never finished:
 about 95 starts a second at 99 % of one core, and the same on a 10k-item schematic sheet. `insights-incremental.cjs`

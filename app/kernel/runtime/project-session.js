@@ -5,6 +5,7 @@
 // split layout, tab state, undo/autosave controllers, file/folder session,
 // active-view scope rotated on replace, and close-time onDispose finalizers)
 // belongs to a ProjectSession and is released cleanly on dispose().
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
 if (!globalThis.WaffleRevisionRecord && typeof require === "function") require("../records/revision-record.js");
 globalThis.WaffleProjectSession = (() => {
   const G = globalThis, {draftState, sameDraft} = G.WaffleRevisionRecord;
@@ -12,10 +13,9 @@ globalThis.WaffleProjectSession = (() => {
   // The name a new project has until the user names it (the starter, New Project, Close Project), in the
   // app's language. untitled(name) is the one test for "still has the default name": a blank name, the
   // English default or the active language's.
-  let translate;
+  const translate = G.WaffleKernelHost.define({"project.untitled": "Untitled"});
   function untitledName() {
-    translate ||= G.WaffleI18n?.define({"project.untitled": "Untitled"});
-    return translate ? translate("project.untitled") : "Untitled";
+    return translate("project.untitled");
   }
   function untitled(name) {
     const text = String(name ?? "").trim();
@@ -144,7 +144,7 @@ globalThis.WaffleProjectSession = (() => {
     return () => now() === held;
   }
   // The same between two moments, by the journal (settledVersion), for work that holds or mirrors the whole design.
-  const designMark = host => ({revision: host.revision?.(), authored: authoredRevision(host), settled: G.WaffleUndoStore?.settledVersion?.(host.project())});
+  const designMark = host => ({revision: host.revision?.(), authored: authoredRevision(host), settled: G.WaffleJournal?.settledVersion?.(host.project())});
   const sameDesign = (a, b) => a.revision === b.revision || a.settled != null && a.settled === b.settled && a.authored === b.authored;
 
   // Unlike hold(), a result computed from an object cannot be applied to its

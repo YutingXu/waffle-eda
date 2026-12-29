@@ -1,7 +1,6 @@
 "use strict";
 // DFM Check (app/packages/dfm-dfa/dfm.js) against JLCPCB preset limits: every check finds a crafted fault
-// (positive) and stays quiet on the same board built correctly (negative). Also the incremental
-// cache, the Messages rows, the release gate and the speed on a large board.
+// (positive) and stays quiet on the same board built correctly (negative). Also the Messages rows, the release gate and the speed on a large board.
 // Run: scripts/test-jsc.sh dfm   (or node tests/checks/dfm.cjs)
 const assert = require("node:assert/strict");
 const {cpuNow: now, retryTiming} = require("../analysis/timing-check.js");
@@ -221,20 +220,19 @@ assert.deepEqual(D.CHECKS.map(c => c.id).sort(), [...covered].sort());
   assert.ok(r.issues.some(i => i.check === "maskWeb" && /R1-1/.test(i.text) && /R1-2/.test(i.text)), "web between pads of a part: " + JSON.stringify(r.issues.map(i => i.text)));
 }
 
-// Native annotation visibility and placement are the same after a cached rerun.
+// Native annotation visibility and placement are read again on each run.
 {
   const sourceRecord="components6/data#2", part={id:"body",kind:"part",ref:"F2",value:"Hidden",def:"empty",x:10,y:10,sourceRecord,showValue:false};
   const defs=new Map([["empty",{id:"empty",footprint:{pads:[],shapes:[]}}]]);
   const ref={field:"ref",at:[4,2],angle:0,size:.8,width:.2,layer:"Bottom silk"};
   const annotations={[sourceRecord]:[ref,{...ref,field:"value",at:[5,2]}]};
-  const doc=board([part],{pcbDrawing:{annotations}}), cache=D.createCache(), options={cache,checks:["text"]};
+  const doc=board([part],{pcbDrawing:{annotations}}), options={checks:["text"]};
   const before=D.run(doc,defs,L,options);
   assert.equal(before.issues.length,1,"the source ref is visible and the source value is hidden");
   assert.match(before.issues[0].text,/F2/);
   assert.deepEqual(D.run(doc,defs,L,options).issues,before.issues);
   ref.at=[7,2];
   const after=D.run(doc,defs,L,options);
-  assert.equal(after.rebuilt,1);
   assert.deepEqual(after.issues[0].at,[before.issues[0].at[0]+3,before.issues[0].at[1]]);
   assert.deepEqual(D.run(board([part]),defs,L,{checks:["text"]}).issues,[],"the generated default reference follows existing DFM policy");
   part.designator={x:0,y:0,angle:0,height:.8};
@@ -244,44 +242,22 @@ assert.deepEqual(D.CHECKS.map(c => c.id).sort(), [...covered].sort());
   assert.ok(managed[0].at[0]<after.issues[0].at[0]);
 }
 
-// ---- incremental: an unchanged board reuses every object; one edit rebuilds one
-{
-  const items = Array.from({length: 50}, (_, i) => track("t" + i, [[1, i * .7 + 1], [40, i * .7 + 1]], "N" + i, .2));
-  const doc = board(items), cache = D.createCache();
-  const a = D.run(doc, new Map(), L, {cache});
-  assert.equal(a.rebuilt, 50);
-  const b = D.run(doc, new Map(), L, {cache});
-  assert.equal(b.reused, 50); assert.equal(b.rebuilt, 0); assert.deepEqual(b.issues, a.issues);
-  doc.items[3] = {...doc.items[3], width: .05};
-  const c = D.run(doc, new Map(), L, {cache});
-  assert.equal(c.rebuilt, 1); assert.ok(c.issues.some(i => i.check === "sliver" && i.id === "t3"));
-}
-
-// ---- one cache across rule selections, shared footprint edits and shape-only requests
+// ---- rule selections, shared footprint edits and shape-only requests
 {
   const pad = {number: "1", x: 0, y: 0, w: 1.2, h: 1.2, drill: .3, layer: "Multi"};
   const defs = new Map([["pkg", {id: "pkg", footprint: {pads: [pad], shapes: []}}]]);
   const placed = id => ({id, kind: "part", ref: id, x: id === "P1" ? 10 : 20, y: 10, def: "pkg"});
   const doc = board([placed("P1"), placed("P2"), track("thin", [[2, 2], [4, 2]], "A", .05)], withCutout(.6));
-  const cache = D.createCache();
-  const check = checks => {
-    const actual = D.run(doc, defs, L, {cache, checks}), full = D.run(doc, defs, L, {checks});
-    assert.deepEqual(actual.issues, full.issues);
-    assert.deepEqual(actual.notes, full.notes);
-    assert.deepEqual(actual.counts, full.counts);
-    return actual;
-  };
+  const check = checks => D.run(doc, defs, L, {checks});
   assert.equal(check(["sliver"]).byCheck.sliver, 1);
   assert.deepEqual(check(["minHole"]).issues, [], "a narrower check excludes the previous rule's findings");
   pad.drill = .05;
-  const changed = check(["minHole"]);
-  assert.equal(changed.rebuilt, 2, "both placements follow an in-place footprint edit");
-  assert.equal(changed.byCheck.minHole, 2);
+  assert.equal(check(["minHole"]).byCheck.minHole, 2, "both placements follow an in-place footprint edit");
   assert.equal(check(["minHole", "sliver"]).byCheck.sliver, 1);
   const shape = {...doc, get items() { throw Error("shape-only checks traversed board items"); }};
   const noLibrary = {get library() { throw Error("shape-only checks traversed the library"); }};
-  const contour = D.run(shape, null, L, {project: noLibrary, cache, checks: ["slot", "thermal"]});
-  assert.equal(contour.byCheck.slot, 1); assert.equal(contour.reused + contour.rebuilt, 0);
+  const contour = D.run(shape, null, L, {project: noLibrary, checks: ["slot", "thermal"]});
+  assert.equal(contour.byCheck.slot, 1);
   pad.drill = .3;
   assert.equal(check(undefined).byCheck.minHole, undefined, "restoring the footprint clears its issues");
 }
@@ -351,7 +327,7 @@ assert.deepEqual(D.CHECKS.map(c => c.id).sort(), [...covered].sort());
   }
 }
 
-// ---- speed: cold and incremental checks on a 20k-object board (spatial index)
+// ---- speed on a 20k-object board (spatial index)
 {
   const items = [];
   for (let i = 0; i < 100; i++) for (let j = 0; j < 100; j++) {
@@ -359,16 +335,10 @@ assert.deepEqual(D.CHECKS.map(c => c.id).sort(), [...covered].sort());
     items.push(track("t" + i + "_" + j, [[2 + i * 1.4, 2 + j * 1.4], [2.5 + i * 1.4, 2.5 + j * 1.4]], "N" + i, .2));
   }
   const doc = board(items, {outline: rect(0, 0, 145, 145)});
-  const {issues, first, second} = retryTiming(() => {
-    const cache = D.createCache(), defs = new Map();
-    const t0 = now(), initial = D.run(doc, defs, L, {cache}), first = now() - t0;
-    const t1 = now(), repeated = D.run(doc, defs, L, {cache}), second = now() - t1;
-    assert.deepEqual(repeated.issues, initial.issues);
-    return {issues: initial.issues, first, second};
-  }, ({first, second}) => {
-    if (!(first < 8000)) return "DFM first run " + first.toFixed(1) + " ms (budget < 8000 ms)";
-    return second <= first ? "" : "DFM incremental re-run " + second.toFixed(1) + " ms vs " + first.toFixed(1) + " ms cold";
-  });
-  console.log("dfm: 20000 objects, " + issues.length + " issues, first " + first.toFixed(1) + " ms, re-run " + second.toFixed(1) + " ms");
+  const {issues, took} = retryTiming(() => {
+    const from = now(), {issues} = D.run(doc, new Map(), L);
+    return {issues, took: now() - from};
+  }, ({took}) => took < 8000 ? "" : "DFM took " + took.toFixed(1) + " ms (budget < 8000 ms)");
+  console.log("dfm: 20000 objects, " + issues.length + " issues, " + took.toFixed(1) + " ms");
 }
 console.log("dfm: ok");

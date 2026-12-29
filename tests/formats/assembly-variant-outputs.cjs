@@ -2,7 +2,7 @@
 
 const assert = require("node:assert/strict");
 function load(name) { require(require("../support/app-source-paths.cjs").appFile(name + ".js")); }
-for (const name of ["model", "parts", "component-families", "pcb-appearance", "pcb-pours", "board-shape",
+for (const name of ["model", "net-ties", "parts", "component-families", "pcb-appearance", "pcb-pours", "board-shape",
   "stackup", "variants", "step-export", "mcad", "drawing-views"]) load(name);
 
 const A = Waffle, V = WaffleVariants;

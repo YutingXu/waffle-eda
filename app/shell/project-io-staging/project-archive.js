@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 // Ordinary ZIP, with explicit project discovery. Only the validated transitive closure is
 // installed. Read access is provided by one snapshot lease or by this immutable ZIP buffer.
 globalThis.WaffleProjectArchive = (() => {
@@ -78,8 +79,8 @@ globalThis.WaffleProjectArchive = (() => {
             result.set(value,offset);offset+=value.length;}check(offset===e.size,"Truncated ZIP entry: "+path);}
           finally{await reader.cancel().catch(()=>{});}
         }else{
-          const format=G.WaffleImportFormats || await G.WaffleLazy.need("WaffleImportFormats");
-          result=format.inflate(payload,e.size,e.size);
+          const zip=G.WaffleZip || await G.WaffleLazy.need("WaffleZip");
+          result=zip.inflate(payload,e.size,e.size);
         }
       }
       check(result.length===e.size && Z().crc32(result)===e.crc,"Damaged ZIP member: "+path);return result;
@@ -180,5 +181,7 @@ globalThis.WaffleProjectArchive = (() => {
     const files=await materialize({...closure,manifestPath:project.manifest,read},{signal});
     return {files,manifest:project.manifest,version:closure.version,project:closure.project};
   }
-  return Object.freeze({zipDirectory,archive,extract,materialize,verifyClosure,portable,bounds});
+  const exported = Object.freeze({zipDirectory,archive,extract,materialize,verifyClosure,portable,bounds});
+  WaffleKernelHost.provide("projectArchive", exported);
+  return exported;
 })();

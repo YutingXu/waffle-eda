@@ -58,6 +58,8 @@ INSTRUCTIONS = (
     "and run_extension_command for built-in, --extension, or --trust-extension pinned commands. "
     "Manual edits are run_command commands: add_items for explicit tracks, vias and polygons, slide_track, route_gloss, via_fence, "
     "align and distribute, and edit_components for multi-field component edits; list_commands gives each command's kind and schema. "
+    "What hangs on an edited object follows in the same edit, as in the editor: attached dimensions, teardrops, the copper of a removed polygon, "
+    "linked channels of a Master channel, and dynamic connectors. Answers give the design after that, and notes under untrusted_design_text say what else changed. "
     "Outputs: output_dir is a relative subdirectory inside <project>-outputs/, never an absolute path or '..'."
 )
 PERFORMANCE_METHOD = "waffle/diagnostics/performance"
@@ -1283,7 +1285,7 @@ def incoming_requests(stream):
                                 if key in pending: pending[key].set()
                         continue
                     key = req.get("id")
-                    if req.get("method") == "tools/call" and params.get("name") in ("import_design", "export_design") and type(key) in (int, str):
+                    if req.get("method") == "tools/call" and params.get("name") in ("import_design", "export_design", "run_extension_command") and type(key) in (int, str):
                         token = Event()
                         with lock: pending[key] = token
                 received.put((None, req, key, token))

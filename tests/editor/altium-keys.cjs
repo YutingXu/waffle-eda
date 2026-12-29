@@ -104,16 +104,16 @@ function A_net(d){return Waffle.connectivity(d,pdefs).nets.find(n=>n.name&&n.nam
 console.log("PASS Un-Route all/net/connection/component/room (pad-to-pad, vias, locked kept) and the net highlight mask.");
 
 { // The mask is cut for the copper the board has: not for the stored copper of a pour that is deleted or shelved.
-  require("../../app/packages/pcb-pours/pcb-pours.js");
+  require("../../app/kernel/geometry/pcb-pours.js");
   const R=WafflePCBPours,square=x=>[[x,0],[x+10,0],[x+10,10],[x,10]],own=(id,x)=>({...R.region([square(x)],"Top","GND"),polygon:id});
   const doc={id:"m",kind:"pcb",items:[{id:"b",kind:"polygon",layer:"Top",net:"GND",points:square(20)},{id:"s",kind:"polygon",layer:"Top",net:"GND",shelved:true,points:square(60)}],
     pcbDrawing:{annotations:{},pours:[own("a",0),own("b",20),own("s",60),R.region([square(40)],"Top","GND")]}};
-  const fills=[],masks=[],saved={Path2D:globalThis.Path2D,document:globalThis.document,WafflePCBPours:R};
+  const fills=[],masks=[],saved={Path2D:globalThis.Path2D,document:globalThis.document,WafflePourPaint:globalThis.WafflePourPaint};
   const ctx=()=>new Proxy({},{get:(t,k)=>k==="getTransform"?()=>({a:1,b:0,c:0,d:1,e:0,f:0}):k==="clearRect"?()=>masks.push(1):t[k]??(()=>{}),set:(t,k,v)=>(t[k]=v,true)});
   const canvas=()=>({width:80,height:60,getContext:ctx});
   globalThis.Path2D=class{moveTo(){}lineTo(){}rect(){}arc(){}};
   globalThis.document={createElement:canvas,addEventListener(){},getElementById:()=>null};
-  globalThis.WafflePCBPours={...R,paint:(_,r)=>fills.push(r.polygon??"none")};
+  globalThis.WafflePourPaint={paint:(_,r)=>fills.push(r.polygon??"none")};
   try{
     let renderer;
     K.attach({registerAction(){},addRenderer:f=>{renderer=f;},highlight:()=>"GND",defs:()=>defs,revision:()=>0});

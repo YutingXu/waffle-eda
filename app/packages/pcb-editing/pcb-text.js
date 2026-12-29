@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 if (!globalThis.WafflePCBAppearance && typeof require === "function") require("./pcb-appearance.js");
 if (!globalThis.WaffleStrokeFont && typeof require === "function") require("../../shared/geometry-graphics/stroke-font.js");
 
@@ -40,90 +41,7 @@ globalThis.WafflePCBText = (() => {
     return null;
   }
 
-  const {CAP, ADVANCE, GLYPH, textUnits, glyphSource, parse, glyphs: asciiGlyphs} = globalThis.WaffleStrokeFont;
-
-  // Symbols common on boards. Superscripts sit between 3.6 and 6.5.
-  const extraSource = {
-    "Ω":"0 0 1.4 0 1.4 1 0.4 2 0 3.2 0 4.8 1 6 3 6 4 4.8 4 3.2 3.6 2 2.6 1 2.6 0 4 0",
-    "µ":"0 -2 0 4,0 1 1 0 3 0 4 1,4 4 4 0", "±":"2 5.4 2 1.8,0 3.6 4 3.6,0 0.4 4 0.4",
-    "°":"1.4 6 2.6 6 3 5.6 3 4.6 2.6 4.2 1.4 4.2 1 4.6 1 5.6 1.4 6", "×":"0.6 4.4 3.4 1.6,0.6 1.6 3.4 4.4",
-    "÷":"0 3 4 3,2 5 2 4.6,2 1.4 2 1", "²":"1 6 1.6 6.5 2.4 6.5 3 6 3 5.4 1 3.6 3 3.6",
-    "³":"1 6.1 1.6 6.5 2.4 6.5 3 6.1 3 5.6 2.4 5.1 3 4.6 3 4 2.4 3.6 1.6 3.6 1 4,1.8 5.1 2.4 5.1",
-    "¹":"1.4 6 2 6.5 2 3.6,1.4 3.6 2.6 3.6", "·":"2 3.2 2 2.8", "•":"1.6 3.4 2.4 3.4 2.4 2.6 1.6 2.6 1.6 3.4,2 3.2 2 2.8",
-    "π":"0 4 4 4,1.2 4 1.2 0,3 4 3 0.6 3.5 0", "Δ":"0 0 2 6 4 0 0 0", "λ":"0 0 2 3.3,0.6 6 1.2 6 4 0",
-    "Φ":"2 6 2 0,1 1.5 0 2.5 0 3.5 1 4.5 3 4.5 4 3.5 4 2.5 3 1.5 1 1.5", "φ":"2 5 2 -2,1 0 0 1 0 3 1 4 3 4 4 3 4 1 3 0 1 0",
-    "θ":"1 0 0 1 0 5 1 6 3 6 4 5 4 1 3 0 1 0,0 3 4 3", "α":"4 0 3.4 0.4 2.6 3.6 2 4 1 4 0 3 0 1 1 0 2 0 2.6 0.4 3.4 3.6 4 4",
-    "β":"0 -2 0 5 1 6 2.6 6 3.4 5.2 3.4 4.2 2.4 3.4 1.2 3.4,2.4 3.4 4 2.4 4 1 3 0 1.6 0 0 0.8",
-    "σ":"4 4 1 4 0 3 0 1 1 0 3 0 4 1 4 3 3 4", "τ":"0 4 4 4,2 4 2 1 2.6 0 3.4 0",
-    "∞":"2 3 1.2 3.8 0.4 3.8 0 3.4 0 2.6 0.4 2.2 1.2 2.2 2.8 3.8 3.6 3.8 4 3.4 4 2.6 3.6 2.2 2.8 2.2 2 3",
-    "≤":"4 5.4 0 3.8 4 2.2,0 0.8 4 0.8", "≥":"0 5.4 4 3.8 0 2.2,0 0.8 4 0.8", "≈":"0 3.6 1 4.4 3 3.6 4 4.4,0 1.8 1 2.6 3 1.8 4 2.6",
-    "≠":"0 4 4 4,0 2 4 2,3.2 5.6 0.8 0.4", "√":"0 2.6 0.8 3 2 0 3.4 6.5 4.4 6.5",
-    "€":"4 5 3 6 1.4 6 0.6 5 0.6 1 1.4 0 3 0 4 1,0 3.6 2.8 3.6,0 2.4 2.8 2.4", "£":"3.8 5.2 3 6 2 6 1.2 5.2 1.2 0.8 0.4 0 4 0,0 3 3 3",
-    "¥":"0 6 2 3 4 6,2 3 2 0,0.6 2.4 3.4 2.4,0.6 1.2 3.4 1.2",
-    "©":"1 0 0 1 0 5 1 6 3 6 4 5 4 1 3 0 1 0,2.8 3.8 2.4 4.2 1.6 4.2 1.2 3.8 1.2 2.2 1.6 1.8 2.4 1.8 2.8 2.2",
-    "®":"1 0 0 1 0 5 1 6 3 6 4 5 4 1 3 0 1 0,1.4 1.6 1.4 4.4 2.4 4.4 2.8 4 2.8 3.4 2.4 3 1.4 3,2.2 3 2.8 1.6",
-    "™":"0 6 2 6,1 6 1 4,2.2 4 2.2 6 3.1 5 4 6 4 4", "§":"3.6 5.6 2.8 6 1.2 6 0.4 5.4 0.8 4.6 3.2 3.4 3.6 2.6 3.2 1.6,0.8 4.4 0.4 3.6 0.8 2.6 3.2 1.4 3.6 0.6 2.8 0 1.2 0 0.4 0.4",
-    "¶":"4 6 4 -1,2.6 6 2.6 -1,4 6 1.4 6 0.4 5 0.4 4 1.4 3 2.6 3", "†":"2 6 2 -1,0.6 4.4 3.4 4.4",
-    "‰":"0 0 4 6,0 6 0 4.8 1.2 4.8 1.2 6 0 6,1.6 0 1.6 1.2 2.6 1.2 2.6 0 1.6 0,3 0 3 1.2 4 1.2 4 0 3 0",
-    "←":"4 3 0 3,1.5 4.5 0 3 1.5 1.5", "→":"0 3 4 3,2.5 4.5 4 3 2.5 1.5", "↑":"2 0 2 6,0.5 4.5 2 6 3.5 4.5", "↓":"2 6 2 0,0.5 1.5 2 0 3.5 1.5",
-    "↔":"0 3 4 3,1.2 4.2 0 3 1.2 1.8,2.8 4.2 4 3 2.8 1.8",
-    "Ø":"1 0 0 1 0 5 1 6 3 6 4 5 4 1 3 0 1 0,0 -0.5 4 6.5", "ø":"1 0 0 1 0 3 1 4 3 4 4 3 4 1 3 0 1 0,0 -0.3 4 4.3",
-    "–":"0 3 4 3", "—":"-1 3 5 3", "…":"0.4 0.4 0.4 0,2 0.4 2 0,3.6 0.4 3.6 0", "¼":"0 0 4 6,0.4 5.4 1 6 1 3.6,2.6 0 2.6 2.4 1.8 1 3.8 1",
-    "½":"0 0 4 6,0.4 5.4 1 6 1 3.6,2.2 2.2 2.8 2.6 3.6 2.6 4 2.2 4 1.8 2.2 0 4 0", "¾":"0 0 4 6,2.6 0 2.6 2.4 1.8 1 3.8 1,0 6 1.2 6 0.6 5.2 1.2 4.6 1.2 4 0.6 3.6 0 3.8",
-    "¿":"4 1 3 0 1 0 0 1 0 2 2 3.4 2 4.2,2 5.6 2 6", "¡":"2 0 2 4,2 5.6 2 6", "«":"2 5 0 3 2 1,4 5 2 3 4 1", "»":"0 5 2 3 0 1,2 5 4 3 2 1",
-    "\u2300":"1 0 0 1 0 5 1 6 3 6 4 5 4 1 3 0 1 0,0 -0.5 4 6.5"
-  };
-  const aliases = {"\u03bc":"µ", "\u2126":"Ω", "\u2018":"'", "\u2019":"'", "\u201c":"\"", "\u201d":"\"", "\u2212":"-", "\u00a0":" ", "\u2022":"•", "\u2010":"-", "\u2011":"-", "\u00d8":"Ø"};
-  // Combining marks, drawn over capitals; lowered by 2 over lowercase.
-  const markSource = {"\u0300":"1.4 7.4 2.4 6.7", "\u0301":"1.6 6.7 2.6 7.4", "\u0302":"1 6.7 2 7.4 3 6.7", "\u0303":"0.8 6.8 1.4 7.3 2.6 6.8 3.2 7.3",
-    "\u0308":"1.2 6.8 1.2 7.3,2.8 6.8 2.8 7.3", "\u030a":"2 6.6 1.6 6.9 2 7.4 2.4 6.9 2 6.6", "\u030c":"1 7.4 2 6.7 3 7.4",
-    "\u0327":"2 0 2.4 -0.6 1.6 -1.2", "\u0328":"3 0 2.4 -0.6 3.2 -1.2"};
-  const glyphs = new Map(asciiGlyphs);
-  for (const [ch, src] of Object.entries(extraSource)) glyphs.set(ch, parse(src));
-  // Latin-1 and Latin Extended-A letters that do not decompose into a base
-  // and a mark, and the spacing marks. Original strokes on the same grid.
-  const latinSource = {
-    "¢":"3.6 3.6 1 3.6 0.4 3 0.4 1 1 0.4 3.6 0.4,2 4.6 2 -0.6", "¤":"1.4 1.6 2.6 1.6 3.2 2.2 3.2 3.4 2.6 4 1.4 4 0.8 3.4 0.8 2.2 1.4 1.6,0 0.8 0.9 1.7,4 0.8 3.1 1.7,0 4.8 0.9 3.9,4 4.8 3.1 3.9",
-    "¦":"2 7 2 3.6,2 2.4 2 -1", "¨":"1.2 5.6 1.2 6.1,2.8 5.6 2.8 6.1", "¯":"0.5 6.6 3.5 6.6", "´":"1.6 5.4 2.6 6.4", "¸":"2 0 2.4 -0.6 1.6 -1.2",
-    "ª":"1 6.2 2.6 6.2 3 5.8 3 4.2,3 5 1.4 5 1 4.6 1.4 4.2 3 4.2,1 3.4 3 3.4", "º":"1.4 4.2 1 4.6 1 5.8 1.4 6.2 2.6 6.2 3 5.8 3 4.6 2.6 4.2 1.4 4.2,1 3.4 3 3.4",
-    "¬":"0 3.6 4 3.6 4 2", "Æ":"0 0 0 4 2 6 4 6,2 6 2 0 4 0,0 2.6 2 2.6,2 3 3.6 3",
-    "æ":"0.4 4 1.6 4 2 3.6 2 0.4 1.6 0 0.4 0 0 0.4 0 1.6 0.4 2 2 2,2 2 4 2 4 3.6 3.6 4 2.4 4 2 3.6,2 0.4 2.4 0 4 0",
-    "Ð":"0.6 0 0.6 6 2.5 6 4 4.5 4 1.5 2.5 0 0.6 0,0 3 2 3", "Đ":"0.6 0 0.6 6 2.5 6 4 4.5 4 1.5 2.5 0 0.6 0,0 3 2 3",
-    "đ":"4 6 4 0 1 0 0 1 0 3 1 4 4 4,2.6 5.2 4.6 5.2", "ð":"1 0 0 1 0 2.6 1 3.6 3 3.6 4 2.6 4 1 3 0 1 0,4 2.6 3.4 4.8 2 6,1.4 4.4 3.6 5.4",
-    "Þ":"0 0 0 6,0 4.6 3 4.6 4 3.6 4 2.6 3 1.6 0 1.6", "þ":"0 6 0 -2,0 4 3 4 4 3 4 1 3 0 0 0",
-    "ß":"0 0 0 5 1 6 2.6 6 3.4 5.2 3.4 4.4 2.4 3.6 3.4 3 4 2.2 4 1 3 0 2 0",
-    "Ħ":"0 0 0 6,4 0 4 6,0 3 4 3,-0.6 4.8 4.6 4.8", "ħ":"0 6 0 0,0 3 1 4 3 4 4 3 4 0,-0.6 5 2 5", "ı":"2 4 2 0",
-    "Ĳ":"0.4 0 0.4 6,1.6 1 2.4 0 3.2 0 4 1 4 6", "ĳ":"1 4 1 0,1 5.6 1 6,3.4 4 3.4 -1 2.6 -2 1.8 -2,3.4 5.6 3.4 6", "ĸ":"0 4 0 0,3.6 4 0 1.6,1.4 2.4 4 0",
-    "Ŀ":"0 6 0 0 4 0,2.6 3.2 2.6 2.8", "ŀ":"1 6 2 6 2 0,1 0 3 0,3.6 3.2 3.6 2.8", "Ł":"1 6 1 0 4 0,0 2.2 2.2 3.8", "ł":"1 6 2 6 2 0,1 0 3 0,0.8 2.4 3.2 3.8",
-    "ŉ":"0.6 6 0.6 4.8 0.2 4.2,1.4 0 1.4 4,1.4 3 2.2 4 3.4 4 4 3 4 0", "Ŋ":"0 0 0 6,0 5 1 6 3 6 4 5 4 -1 3 -2 2 -2", "ŋ":"0 0 0 4,0 3 1 4 3 4 4 3 4 -1 3 -2 2 -2",
-    "Œ":"4 6 1 6 0 5 0 1 1 0 4 0,2.2 6 2.2 0,2.2 3 3.6 3", "œ":"2 3 1.4 4 0.6 4 0 3.4 0 0.6 0.6 0 1.4 0 2 1 2 3 2.6 4 3.4 4 4 3.4 4 2 2 2,2 1 2.6 0 4 0",
-    "Ŧ":"0 6 4 6,2 6 2 0,0.8 3 3.2 3", "ŧ":"2 6 2 1 3 0 4 0,0.5 4 3.5 4,0.8 2.4 3.2 2.4", "ſ":"4 6 3 6 2 5 2 0"
-  };
-  for (const [ch, src] of Object.entries(latinSource)) glyphs.set(ch, parse(src));
-  aliases["\u00ad"] = "-";
-  const marks = new Map(Object.entries(markSource).map(([k, v]) => [k, parse(v)]));
-  // Macron, breve, dot above, double acute and comma below (ā ă ż ő ș).
-  for (const [k, v] of Object.entries({"\u0304":"1 7 3 7", "\u0306":"1 7.4 1.4 6.8 2.6 6.8 3 7.4", "\u0307":"2 6.8 2 7.3", "\u030b":"1 6.7 1.8 7.4,2.4 6.7 3.2 7.4",
-    "\u0326":"2 -0.4 2 -0.8 1.4 -1.6"})) marks.set(k, parse(v));
-
-  // Glyph lookup with aliases and composed accents. Returns null if missing.
-  function baseGlyph(ch) {
-    if (glyphs.has(ch)) return glyphs.get(ch);
-    if (aliases[ch] && glyphs.has(aliases[ch])) return glyphs.get(aliases[ch]);
-    const parts = Array.from(ch.normalize ? ch.normalize("NFD") : ch);
-    if (parts.length < 2 || !glyphs.has(parts[0])) return null;
-    const lower = /[a-z]/.test(parts[0]);
-    let g = parts[0] === "i" ? [[[2, 4], [2, 0]]] : parts[0] === "j" ? [[[3, 4], [3, -1], [2, -2], [1, -2]]] : glyphs.get(parts[0]);
-    g = g.slice();
-    for (const m of parts.slice(1)) {
-      const mk = marks.get(m);
-      if (!mk) return null;
-      const below = m === "\u0327" || m === "\u0328" || m === "\u0326";
-      for (const line of mk) g.push(line.map(([x, y]) => [x, below || !lower ? y : y - 2]));
-    }
-    glyphs.set(ch, g);
-    return g;
-  }
+  const {CAP, ADVANCE, GLYPH, textUnits, glyphSource, allGlyphs: glyphs, glyph: baseGlyph} = globalThis.WaffleStrokeFont;
 
   // Altium's Sans Serif and Serif stroke fonts are derived from the default
   // glyphs: Sans Serif rounds the chamfered curves (corner-cutting at gentle
@@ -566,7 +484,7 @@ globalThis.WafflePCBText = (() => {
     let cacheKey = revision != null ? `${revision}:${readers}` : null;
     if (inlineField) {
       // (a board opened from a folder and not yet edited: its clean folder's verified versions)
-      const U = globalThis.WaffleUndoStore, v = U?.documentVersions?.(doc, project) ?? U?.verifiedDocumentVersions?.(doc, project);
+      const U = globalThis.WaffleJournal, v = U?.documentVersions?.(doc, project) ?? U?.verifiedDocumentVersions?.(doc, project);
       cacheKey = v ? `${v.items}:${v.outer}:${v.others}:${v.library}:${v.parameters}:${v.project}:${readers}` : null;
     }
     const prior=projectViews.get(item);
@@ -574,13 +492,13 @@ globalThis.WafflePCBText = (() => {
     const text = shownText(item.text, project, doc);
     const view=text===item.text ? item : prior?.view!==item && prior?.view.text===text ? prior.view :
       shownAs(item, {text,[projectValue]:true});
-    if (!inlineField || !globalThis.WaffleUndoStore?.dragging?.()) projectViews.set(item,{project,doc,revision:cacheKey,expression:item.text,view});
+    if (!inlineField || !globalThis.WaffleJournal?.dragging?.()) projectViews.set(item,{project,doc,revision:cacheKey,expression:item.text,view});
     return view;
   }
   // A number for what changes the lettering of every text at once: the glyph source, and the modules that draw it and
   // read its fields.
   let glyphChanges = 0;
-  const lettering = () => (glyphChanges * 2 + (globalThis.WafflePCBTextRich ? 1 : 0)) * (FIELD_READERS + 1) + fieldReaders();
+  const lettering = () => ((glyphChanges * 2 + (globalThis.WafflePCBTextRich ? 1 : 0)) * 2 + (globalThis.WaffleSchAppearance?.singleNegation?.() === false ? 0 : 1)) * (FIELD_READERS + 1) + fieldReaders();
   function clearCache() { glyphChanges++; layoutCache.clear(); itemCache = new WeakMap(); glyphExtents = new WeakMap(); }
   function layoutItem(item, layer) {
     const p = props(item, layer), text = String(item.text ?? ""), key = signature(text, p);
@@ -961,7 +879,12 @@ globalThis.WafflePCBText = (() => {
     return root;
   }
 
-  return {CAP, ADVANCE, GLYPH, JUSTIFY, glyphSource, glyphs, glyph, supported, strokeText, textUnits,
+  const exported = {CAP, ADVANCE, GLYPH, JUSTIFY, glyphSource, glyphs, glyph, supported, strokeText, textUnits,
     props, layout, layoutItem, hasProjectText, hasDynamicText, shownText, projectItem, withLetters, toPrimitives, physicalInk, placedTexts, placedInk, placedBox, inkKey, lettering, collect, hitBox, paintBox, hitDistance, corners, draw, kicad, valid, inspector,
     setGlyphSource: src => { richText(true).setGlyphSource(src); }, signature, clearCache};
+  WaffleKernelHost.provide("pcbText", exported);
+  WaffleKernelHost.when("model", W => W.registerValidator("pcbText", {
+    item(i, _d, {invalid, lenient}) { if (i.kind === "label" && !valid(i, lenient)) invalid(); }
+  }), "validator:pcbText");
+  return exported;
 })();

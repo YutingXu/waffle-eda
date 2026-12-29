@@ -1,6 +1,6 @@
 "use strict";
 const assert = require("node:assert/strict");
-for (const name of ["model", "source-file", "sexpr", "revisions", "translator-provenance", "format-2-codec", "format-2-units",
+for (const name of ["model", "source-file", "revisions", "translator-provenance", "format-2-codec", "format-2-units",
   "format-2-values", "format-2-model", "format-2-closure", "format-2-worker",
   "zip", "shared/encoding-crypto/vendor/zipjs-deflate", "format-2-models", "folder-project-engine", "import-sidecars", "project-archive"]) require(require("../support/app-source-paths.cjs").appFile(name + ".js"));
 const F = WaffleFormat2, M = WaffleFormat2Model, C = WaffleFormat2Closure;
@@ -453,13 +453,13 @@ async function main() {
     const read = path => members.get(path), readBatch = paths => paths.map(read);
     const verifyModel = bytes => bytes;
     const expected = await C.verify(root.manifest,read,{readBatch,verifyModel});
-    const sidecars = globalThis.WaffleImportSidecars;
+    const sha256Mod = globalThis.WaffleSHA256;
     const descriptor = Object.getOwnPropertyDescriptor(globalThis,"crypto");
     if (!globalThis.crypto?.subtle) Object.defineProperty(globalThis,"crypto",{value:{subtle:{}},configurable:true});
-    const sha = globalThis.crypto.subtle.digest ? sidecars.sha : async value => F.sha256(value);
+    const sha = globalThis.crypto.subtle.digest ? sha256Mod.bytesAsync : async value => F.sha256(value);
     try {
       let calls = 0;
-      globalThis.WaffleImportSidecars = {...sidecars, async sha(value) {
+      globalThis.WaffleSHA256 = {...sha256Mod, async bytesAsync(value) {
         calls++; return sha(value);
       }};
       const options = {readBatch,verifyModel,accelerateDigests:true};
@@ -474,18 +474,18 @@ async function main() {
       assert.deepEqual(await C.verify(root.manifest,read,{...options,readBatch:verifiedModels,proveModels:true,
         verifyModel(){throw Error("Native model proof should leave the model payload in the host");}}),expected);
       assert.equal(calls,2);
-      globalThis.WaffleImportSidecars = {...sidecars, async sha() {
+      globalThis.WaffleSHA256 = {...sha256Mod, async bytesAsync() {
         calls++; throw Error("Web Crypto unavailable");
       }};
       assert.deepEqual(await C.verify(root.manifest,read,options),expected);
       assert.equal(calls,3);
       const controller = new AbortController();
-      globalThis.WaffleImportSidecars = {...sidecars, async sha(value) {
+      globalThis.WaffleSHA256 = {...sha256Mod, async bytesAsync(value) {
         controller.abort(Error("Cancelled during digest")); return sha(value);
       }};
       await assert.rejects(C.verify(root.manifest,read,{...options,signal:controller.signal}), /Cancelled during digest/);
     } finally {
-      globalThis.WaffleImportSidecars = sidecars;
+      globalThis.WaffleSHA256 = sha256Mod;
       if (descriptor) Object.defineProperty(globalThis,"crypto",descriptor);
       else delete globalThis.crypto;
     }
@@ -731,6 +731,130 @@ async function main() {
       model("climb", "${KICAD8_3DMODEL_DIR}/../secret/tray.step"), model("home", "${HOME}/clients/secret/tray.step")]);
     M.quantize(project);
     assert.deepEqual(project.library.map(d => d.footprint.model3d.file), [kicad, kicad, "tray.step", "tray.step", "tray.step", "tray.step"]);
+  }
+  {
+    // quantize() must handle items whose saved order sorts differently from doc.items after a matching prefix.
+    const doc = Waffle.sheet("pcb", "Reorder");
+    doc.items = [
+      {kind: "track", id: "t-a", order: "a", layer: "Top", width: 0.25, points: [[0, 0], [1, 0]]},
+      {kind: "track", id: "t-c", order: "c", layer: "Top", width: 0.25, points: [[0, 2], [1, 2]]},
+      {kind: "track", id: "t-b", order: "b", layer: "Top", width: 0.25, points: [[0, 1], [1, 1]]},
+    ];
+    const project = Waffle.project("Reorder");
+    project.documents = [doc];
+    M.quantize(project);
+    assert.deepEqual(project.documents[0].items.map(i => i.id), ["t-a", "t-c", "t-b"]);
+    assert.deepEqual(project.documents[0].items.map(i => i.points[0][1]), [0, 2, 1]);
+  }
+  {
+    // In-place quantize() matches full save-and-reopen across off-grid lengths, clockwise angles,
+    // arcs, negative zero, lone surrogates, exotic x-/$literal fields, and library pins/pads (both on- and off-grid).
+    const doc = Waffle.sheet("pcb", "Parity");
+    doc.outline = [[0, 0], [30, 0], [30, 20], [0, 20]];
+    doc.items = [
+      {kind: "track", id: "t-off", layer: "Top", net: "N1", width: 0.2500004, points: [[1.1111116, -0], [5.5, 2.2222227]]},
+      {kind: "track", id: "t-arc", layer: "Top", width: 0.2, points: [[0, 0], [2, 0]], arc: {kind: "arc", c: [1, 0], r: 1.0000004, start: 0, end: 180, ccw: true}},
+      {kind: "part", id: "p-1", def: "d-on", ref: "R1", value: "bad\ud800val", x: 10.1234567, y: 8.5, angle: -90, kicadSourceId: "src-1"},
+      {kind: "graphic", id: "g-ext", layer: "Silk", width: 0.1, points: [[0, 0], [1, 1]], "x-note": "hi\udc00"},
+      {kind: "label", id: "l-lit", layer: "Silk", x: 3, y: 4, text: "ok", extra: {$literal: 7}},
+    ];
+    const libOn = {id: "d-on", name: "R_0603", symbol: {pins: [{number: "1", x: -2.54, y: 0}], shapes: []},
+      footprint: {name: "R_0603", pads: [{number: "1", x: -0.75, y: 0, w: 0.8, h: 0.9, layer: "Top"}], shapes: [{kind: "path", layer: "Silk", width: 0.12, points: [[-1, -1], [1, 1]]}]}};
+    const libOff = {id: "d-off", name: "OffGrid", symbol: {pins: [{number: "1", x: 0.1234567, y: 0}], shapes: []},
+      footprint: {name: "OffGrid", pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, layer: "Top"}], shapes: []}};
+    const project = Waffle.project("Parity", [libOn, libOff]);
+    project.documents = [doc];
+    const repairsBefore = F.textRepairs();
+    const exactBlock = M.quantize(project);
+    assert.equal(F.textRepairs() - repairsBefore, 2, "both lone surrogates repaired and counted");
+    assert.ok(exactBlock && exactBlock.startsWith("x1:"), "exact values block captured off-grid residuals");
+    const qdoc = project.documents[0];
+    assert.equal(qdoc.items[0].width, 0.25);
+    assert.ok(Object.is(qdoc.items[0].points[0][1], 0), "-0 normalized to +0");
+    assert.equal(qdoc.items[2].angle, 270, "clockwise angle normalized to [0, 360)");
+    assert.equal(qdoc.items[2].value, "bad\ufffdval");
+    assert.equal(qdoc.items[2].kicadSourceId, "src-1", "source field preserved");
+    assert.equal(qdoc.items[3]["x-note"], "hi\ufffd");
+    assert.deepEqual(qdoc.items[4].extra, {$literal: 7});
+    assert.ok(project.library[0].symbol.pins[0].nativeId && project.library[0].symbol.pins[0].nativeIdOwner === "d-on");
+    assert.ok(project.library[0].footprint.pads[0].nativeId && project.library[0].footprint.pads[0].nativeIdOwner === "d-on");
+    assert.ok(project.library[1].symbol.pins[0].nativeId && project.library[1].symbol.pins[0].x === 0.123457);
+    // Saving the quantized project must produce zero new residuals.
+    const saved = M.fromEditor(project);
+    assert.equal(saved.residuals.length, 0, "saving a quantized project drops zero additional precision");
+  }
+  {
+    // Adversarial edge cases for quantizeLibraryInPlace and non-key layer normalization:
+    // 1. definition.name lone surrogate repaired and counted
+    // 2. pin nativeId colliding with a board item ID is reallocated from the project pool
+    // 3. non-key layer names normalize without injecting layerSpellings onto fresh objects
+    // 4. non-array member list values (e.g. symbol.pins string) fall back and repair cleanly
+    // 5. non-HTTP sourceUrl/licenceUrl values are not repaired or counted
+    const doc = Waffle.sheet("pcb", "Edge");
+    doc.items = [{kind: "track", id: "shared-id-1", layer: "Top Layer", width: 0.25, points: [[0, 0], [5, 0]]}];
+    const lib1 = {id: "d-edge-1", name: "Cap\ud800_0603",
+      source: {sourceUrl: "file:///bad\ud800path", credit: "ok"},
+      symbol: {pins: [{number: "1", x: 0, y: 0, nativeId: "shared-id-1", nativeIdOwner: "d-edge-1"}], shapes: []},
+      footprint: {name: "C", pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, layer: "Top Layer"}], shapes: []}};
+    const lib2 = {id: "d-edge-2", name: "NonArrayPins", symbol: {pins: "bad\ud800"}, footprint: {name: "F", pads: [], shapes: []}};
+    const project = Waffle.project("Edge", [lib1, lib2]);
+    project.documents = [doc];
+    const repairsBefore = F.textRepairs();
+    M.quantize(project);
+    assert.equal(F.textRepairs() - repairsBefore, 2, "definition.name + non-array symbol.pins repaired; non-HTTP sourceUrl skipped");
+    assert.equal(project.library[0].name, "Cap\ufffd_0603");
+    assert.equal(project.library[0].source.sourceUrl, "file:///bad\ud800path");
+    assert.notEqual(project.library[0].symbol.pins[0].nativeId, "shared-id-1", "colliding nativeId reallocated");
+    assert.equal(project.library[0].footprint.pads[0].layer, "Top");
+    assert.equal(project.library[0].layerSpellings, undefined, "no layerSpellings injected on library");
+    assert.equal(project.documents[0].items[0].layer, "Top");
+    assert.equal(project.documents[0].layerSpellings, undefined, "no layerSpellings injected on board");
+    assert.equal(project.library[1].symbol.pins, "bad\ufffd");
+  }
+  {
+    // Regression checks for retainedValue() and metadataEdits()/sameEncodedMember() edge cases:
+    // 1. Primitive-array 3-way merge retains unchanged raw elements (including raw objects with x- keys).
+    const base1 = M.createDocument({...Waffle.sheet("pcb", "Merge3"), id: "m3-arr",
+      tags: [10, 20], mixed: [{"x-vendor": 1, a: 2}, 20], items: []});
+    const ed1 = M.documentEdits(base1, {id: "m3-arr", kind: "pcb", tags: [1, 3], mixed: [10, 30]},
+      {settings: true, settingsBefore: {id: "m3-arr", kind: "pcb", tags: [1, 2], mixed: [10, 20]}});
+    const after1 = M.document(F.applyDelta(base1, ed1).file);
+    assert.deepEqual(after1.tags, [10, 3], "primitive-array 3-way merge retains unchanged raw primitive");
+    assert.deepEqual(after1.mixed, [{"x-vendor": 1, a: 2}, 30], "primitive-array 3-way merge retains raw x- object");
+
+    // 2. Non-string $number inside a decoded $literal object preserves x- extension keys and rejects edits to them.
+    const base2 = M.createDocument({...Waffle.sheet("pcb", "LitNum"), id: "m3-lit",
+      meta: {$number: {a: 1, "x-ext": "keep-me"}}, items: []});
+    const doc2 = M.document(base2);
+    doc2.meta.$number.a = 2;
+    const after2 = F.applyDelta(base2, M.documentEdits(base2, doc2, {settings: true})).file;
+    assert.deepEqual(M.document(after2).meta, {$number: {a: 2, "x-ext": "keep-me"}},
+      "editing sibling field in decoded $literal $number object preserves x-ext");
+    const doc2Bad = M.document(base2);
+    doc2Bad.meta.$number["x-ext"] = "changed";
+    assert.throws(() => M.documentEdits(base2, doc2Bad, {settings: true}),
+      err => err instanceof F.FormatError && err.code === "read-only-format",
+      "modifying x-ext inside decoded $literal $number object throws read-only-format");
+
+    // 3. sameEncodedMember() matches V.encode() stackup/layer path context:
+    // (a) Nested property shaped like a layer record must encode with path length 1 (non-stackup).
+    const base3a = M.createDocument({...Waffle.sheet("pcb", "NestedLayer"), id: "m3-nested",
+      bodies3d: [{id: "b1", info: {type: "Signal", thickness: 0.035, dkFreq: 1}}], items: []});
+    const doc3a = M.document(base3a);
+    doc3a.bodies3d[0].info.dkFreq = "1";
+    const ed3a = M.documentEdits(base3a, doc3a, {settings: true});
+    assert.equal(ed3a.put.length, 1, "nested layer-shaped property change (1 -> '1') emits an edit row");
+    assert.strictEqual(M.document(F.applyDelta(base3a, ed3a).file).bodies3d[0].info.dkFreq, "1");
+
+    // (b) Top-level non-layer subdocument with thickness + bends (isLayerRecord at path length 0)
+    // must still encode bendAngle for -180 vs 180 and emit the edit.
+    const base3b = M.createDocument({...Waffle.sheet("pcb", "TopLayerLike"), id: "m3-top",
+      bodies3d: [{id: "b1", type: "Signal", thickness: 0.035, bends: [{angle: 180}]}], items: []});
+    const doc3b = M.document(base3b);
+    doc3b.bodies3d[0].bends[0].angle = -180;
+    const ed3b = M.documentEdits(base3b, doc3b, {settings: true});
+    assert.equal(ed3b.put.length, 1, "top-level thickness subdocument bend 180 -> -180 emits an edit row");
+    assert.equal(M.document(F.applyDelta(base3b, ed3b).file).bodies3d[0].bends[0].angle, -180);
   }
   console.log("format-2-model: owner, asset, release, closure and worker cursor checks passed");
 }

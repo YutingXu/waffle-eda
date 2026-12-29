@@ -20,8 +20,8 @@
 // Results are WaffleRules.drc's Clearance results for copper pairs, one for one: the same rule per
 // pair (clearanceRule), the same gap (clearanceGap), the same distance and location (pieceGap, measured in
 // the batch DRC's order: by object id, rules.js pairGap), one result per object pair (rules.js rank),
-// net ties skipped. Not covered (the caller runs them): keep-outs, stale teardrops and the
-// hole cells of the clearance matrix (supports() is false for rule sets with hole cells).
+// net ties skipped. Not covered (the caller runs them): keep-outs, stale teardrops, copper across a hole
+// with no copper round it, and the hole cells of the clearance matrix (supports() is false for rule sets with hole cells).
 //
 // The store is built from one extraction of the board (WaffleRules.kit), then edits re-extract only
 // the changed items.

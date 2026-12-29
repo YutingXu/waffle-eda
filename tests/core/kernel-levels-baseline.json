@@ -1,0 +1,4 @@
+{
+ "comment": "Upward uses inside app/kernel/ per file and target (tests/core/kernel-levels.cjs). May only shrink, and may not grow since origin/main (tests/support/ratchet.cjs).",
+ "counts": {}
+}

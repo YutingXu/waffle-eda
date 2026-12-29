@@ -25,7 +25,7 @@ def workers(build):
         subprocess.run(["xcrun", "swiftc", "-swift-version", "5", str(NATIVE / "macos/FolderTransactions.swift"),
                         str(FIXTURES / "main.swift"), "-o", str(binary)], check=True)
         drivers["macOS"] = oracle.Driver([str(binary)])
-    dotnet = os.environ.get("DOTNET") or shutil.which("dotnet")
+    dotnet = None if os.environ.get("WAFFLE_SKIP_WINDOWS") == "1" else (os.environ.get("DOTNET") or shutil.which("dotnet"))
     if dotnet:
         project = NATIVE / "windows/tests/Waffle.Windows.Tests.csproj"
         subprocess.run([dotnet, "build", str(project), "-c", "Release", "-p:NuGetAudit=false", "-v:q"],

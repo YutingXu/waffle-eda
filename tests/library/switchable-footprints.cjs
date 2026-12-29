@@ -12,7 +12,7 @@ for (const m of [
   "library-panel", "library-editor", "part-inspector",
   "altium-records", "altium-ids", "sch-import", "pcb-import", "io",
   "library-import-altium", "altium-library-export",
-  "sexpr", "import-kicad", "library-import-kicad",
+  "sexpr", "import-formats", "import-kicad", "library-import-kicad",
   "pcb-pours", "polygon-pour", "plane-planner", "router", "pcb-text",
   "stackup", "board-shape", "dfm", "dfa", "rules", "panel", "hierarchy", "drc-findings", "erc-findings", "dfm-findings", "insights-findings", "checks", "checks-cross", "bom", "edit-selection"
 ]) require(appFile(m));

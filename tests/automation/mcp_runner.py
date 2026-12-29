@@ -628,8 +628,8 @@ class ScriptSandboxTests(unittest.TestCase):
             with self.subTest(backend=backend), patch.dict(os.environ, {"ATRIUM_ALLOW_NODE_SCRIPTS": "1"}):
                 runner = BoardRunner(backend)
                 try:
-                    def run(code, *, modules=self.modules):
-                        return runner.sandbox(modules, {"code": code, "timeoutMs": 2000}, self.project, 2)
+                    def run(code):
+                        return runner.sandbox(self.modules, {"code": code, "timeoutMs": 2000}, self.project, 2)
                     read, body = run("return api.items.count();")
                     self.assertEqual(read, {"log": [], "error": None, "result": 0, "transactions": 0, "unchanged": True})
                     self.assertIsNone(body)
@@ -643,14 +643,6 @@ class ScriptSandboxTests(unittest.TestCase):
                     failed, body = run(edit + "throw Error('discard');")
                     self.assertEqual((failed["error"], failed["transactions"], body), ("discard", 1, None))
                     self.assertNotIn("unchanged", failed)
-
-                    fallback, body = run("project.name = 'Legacy edit'; console.log(new Map([[1, 2]])); return new Map([['a', {b: 3}]]);",
-                                         modules=tuple(name for name in self.modules if name != "scripting"))
-                    self.assertNotIn("unchanged", fallback)
-                    self.assertNotIn("transactions", fallback)
-                    self.assertEqual(fallback["log"], ["[[1,2]]"])
-                    self.assertEqual(fallback["result"], [{"key": "a", "b": 3}])
-                    self.assertEqual(json.loads(body)["name"], "Legacy edit")
                 finally:
                     runner.close()
 

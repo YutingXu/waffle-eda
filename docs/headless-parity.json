@@ -129,6 +129,42 @@
    "target": "flex_setup"
   },
   {
+   "action": "agent-mode-toggle",
+   "commands": [
+    "agent-mode-toggle"
+   ],
+   "labels": [
+    "Toggle EDA / Agent view"
+   ],
+   "menus": [],
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "sources": [
+    "packages/ai-assistant/ai-ui.js registerAction",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "interactive"
+  },
+  {
+   "action": "agent-toggle",
+   "commands": [
+    "agent-toggle"
+   ],
+   "labels": [
+    "Open Agent workbench",
+    "Agent workbench"
+   ],
+   "menus": [
+    "toolbar"
+   ],
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "sources": [
+    "index.html",
+    "packages/ai-assistant/ai-ui.js registerAction",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "interactive"
+  },
+  {
    "action": "align-bottom",
    "commands": [
     "align-bottom"
@@ -3048,6 +3084,25 @@
    "target": "update_pcb"
   },
   {
+   "action": "emc-screen",
+   "commands": [
+    "emc-screen"
+   ],
+   "labels": [
+    "EMC geometric screening\u2026"
+   ],
+   "menus": [
+    "tools"
+   ],
+   "sources": [
+    "packages/emc/emc-view.js registerAction",
+    "shell/commands-keymap/keymap.js",
+    "lazy.js menuItem"
+   ],
+   "status": "tool",
+   "target": "emc_screen"
+  },
+  {
    "action": "erc",
    "commands": [
     "erc"
@@ -5050,6 +5105,25 @@
    "status": "interactive"
   },
   {
+   "action": "layout-agent",
+   "commands": [
+    "layout-agent"
+   ],
+   "labels": [
+    "Agent",
+    "Layout: Agent"
+   ],
+   "menus": [
+    "toolbar"
+   ],
+   "reason": "view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight).",
+   "sources": [
+    "index.html",
+    "shell/commands-keymap/keymap.js"
+   ],
+   "status": "interactive"
+  },
+  {
    "action": "layout-auto",
    "commands": [
     "layout-auto"
@@ -6587,6 +6661,26 @@
    "target": "pdn_analyze"
   },
   {
+   "action": "peec-parasitics",
+   "commands": [
+    "peec-parasitics"
+   ],
+   "labels": [
+    "PEEC layout parasitics (R, L, M, SPICE .subckt)\u2026",
+    "PEEC layout parasitics\u2026"
+   ],
+   "menus": [
+    "tools"
+   ],
+   "sources": [
+    "packages/peec/peec-view.js registerAction",
+    "shell/commands-keymap/keymap.js",
+    "lazy.js menuItem"
+   ],
+   "status": "tool",
+   "target": "extract_parasitics"
+  },
+  {
    "action": "phase-tune-static",
    "commands": [
     "phase-tune-static"
@@ -7151,8 +7245,8 @@
     "tools"
    ],
    "sources": [
+    "packages/pcb-pours/polygon-pour-ui.js registerAction",
     "packages/pcb-pours/polygon-pour.js menuItem",
-    "packages/pcb-pours/polygon-pour.js registerAction",
     "shell/commands-keymap/keymap.js"
    ],
    "status": "tool",
@@ -11566,10 +11660,10 @@
  ],
  "summary": {
   "command": 141,
-  "headless": 320,
-  "interactive": 344,
+  "headless": 322,
+  "interactive": 347,
   "missing": 0,
-  "tool": 179,
-  "total": 664
+  "tool": 181,
+  "total": 669
  }
 }

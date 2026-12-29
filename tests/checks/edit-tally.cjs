@@ -11,7 +11,7 @@ const B = require("./support/scope-board.cjs");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const m of ["geometry", "land-contours", "edit-summary", "pcb-pours", "canvas-input", "canvas", "pcb-layer-bar"]) require(appFile(m + ".js"));
 const {rng, pick, defs, NETS} = B;
-const U = WaffleUndoStore, E = WaffleEditSummary, CC = WaffleComponentClasses, quick = process.argv.includes("--quick");
+const U = WaffleUndoStore, J = WaffleJournal, E = WaffleEditSummary, CC = WaffleComponentClasses, quick = process.argv.includes("--quick");
 let passed = 0;
 const test = (name, fn) => { fn(); passed++; console.log("ok - " + name); };
 const sorted = list => [...list].sort();
@@ -30,7 +30,7 @@ function setup(seed) {
     sheet.items.push(...links.map(l => ({id: id("s"), kind: "part", ref: "S" + l, def: kinds("part")[0]?.def, link: l, x: 0, y: 0})));
     project.documents.push(sheet);
   }
-  U.reset(); U.touch(project); U.sync(project);
+  U.reset(); J.touch(project); J.sync(project);
   const history = [], future = [], spare = [];
   const ops = [...B.operations(S, r),
     ["move via", () => { const v = pick(r, kinds("via")); if (!v) return undefined; v.x = r() * 60; v.y = r() * 40; }],
@@ -66,7 +66,7 @@ function setup(seed) {
   function step() {
     const [name, apply] = pick(r, ops), before = U.mark(project), was = [outside(), itemsOf(), JSON.stringify(doc.pcbDrawing ?? null)], result = apply();
     if (result !== "jump") U.checkpoint(history, future, before, name);
-    U.record(project);
+    J.record(project);
     const now = [outside(), itemsOf(), JSON.stringify(doc.pcbDrawing ?? null)], changed = [];
     for (const [i, text] of now[1]) if (was[1].get(i) !== text) changed.push(i);
     for (const i of was[1].keys()) if (!now[1].has(i)) changed.push(i);
@@ -110,18 +110,18 @@ test("a tally kept from edit to edit equals one counted afresh, for a reader at 
       rebuilt += E.stats().tallies - c0;
     }
     // An edit that is not recorded yet: the journal cannot say, so the board is read, and read again.
-    doc.items[0].layer = "Bottom"; U.touch(T.project);
+    doc.items[0].layer = "Bottom"; J.touch(T.project);
     const loose = every.read(doc, env);
     assert.equal(loose.kept, false); assert.deepEqual(plain(loose.counts), plain(fresh(doc, keys)));
-    U.sync(T.project);
+    J.sync(T.project);
     assert.ok(every.read(doc, env).kept);
   }
   // A list of thousands, where objects come and go: the tally still follows without counting again.
   {
     const project = Waffle.project("Large"), doc = project.documents.find(d => d.kind === "pcb") || project.documents[0];
     doc.kind = "pcb"; doc.items = Array.from({length: 3000}, (_, k) => ({id: "v" + k, kind: "via", x: k % 60, y: Math.floor(k / 60), net: "N" + k % 9, layer: "Multi"}));
-    U.reset(); U.touch(project); U.sync(project);
-    const env = {defs, project}, T = E.tally({keys, outside: () => false}), record = () => { U.touch(project); U.sync(project); };
+    U.reset(); J.touch(project); J.sync(project);
+    const env = {defs, project}, T = E.tally({keys, outside: () => false}), record = () => { J.touch(project); J.sync(project); };
     T.read(doc, env);
     const counted = E.stats().tallies, extra = [];
     for (let k = 0; k < 40; k++) {
@@ -159,7 +159,7 @@ function libraryBoard(seed, size) {
   const other = () => r() < .5 ? {id: "t" + (++uid), kind: "track", net: "", layer: pick(r, LAYERS.slice(0, 5)), width: .2, points: [[0, 0], [1, 1]]} :
     {id: "v" + (++uid), kind: "via", net: "", layer: "Multi", x: r() * 60, y: r() * 40, diameter: .6, drill: .3};
   while (doc.items.length < size) doc.items.push(other());
-  U.reset(); U.touch(project); U.sync(project);
+  U.reset(); J.touch(project); J.sync(project);
   const parts = () => doc.items.filter(i => i.kind === "part"), history = [], future = [];
   let taken = null;
   const ops = [
@@ -194,12 +194,12 @@ function libraryBoard(seed, size) {
     ["redo", () => { if (!future.length) return undefined; assert.ok(U.jump(history, future, U.mark(project), 1)); return "jump"; }]];
   function step() {
     for (;;) {
-      const [name, apply] = pick(r, ops), before = U.mark(project), floor = U.documentVersions(doc, project).floor, hint = apply();
+      const [name, apply] = pick(r, ops), before = U.mark(project), floor = J.documentVersions(doc, project).floor, hint = apply();
       if (hint === undefined) continue;
       if (hint !== "jump") U.checkpoint(history, future, before, name);
       // Declared as the editor declares it, or compared whole: the journal records the same either way.
-      if (hint === "jump" || hint === "whole" || r() < .4) U.record(project); else U.record(project, hint);
-      return {name, gap: U.documentVersions(doc, project).floor !== floor};
+      if (hint === "jump" || hint === "whole" || r() < .4) J.record(project); else J.record(project, hint);
+      return {name, gap: J.documentVersions(doc, project).floor !== floor};
     }
   }
   return {doc, project, step, defs: () => new Map(project.library.map(d => [d.id, d]))};
@@ -274,7 +274,7 @@ test("a tally of what parts read from their definitions follows library changes 
   // Named: a part takes a definition no part read before, both naming no class; the classes stand. Then that
   // definition is given a class: the part is in it.
   {
-    const {doc, project} = libraryBoard(105, 160), record = hint => U.record(project, hint);
+    const {doc, project} = libraryBoard(105, 160), record = hint => J.record(project, hint);
     for (const d of project.library) delete d.parameters;
     record([{library: project.library}]);
     const used = new Set(doc.items.filter(i => i.kind === "part").map(p => p.def)), fresh = project.library.find(d => !used.has(d.id)), part = doc.items.find(i => i.kind === "part");
@@ -311,18 +311,18 @@ test("an index kept from edit to edit lists the objects under each key as one re
       if (k % 3 === 0) same(behind.read(doc, env), doc, label + ": a reader three steps behind");
       const c0 = E.stats().indexes; same(cautious.read(doc, env), doc, label + ": the cautious index"); read += E.stats().indexes - c0;
     }
-    doc.items[0].net = "LOOSE"; U.touch(T.project);
+    doc.items[0].net = "LOOSE"; J.touch(T.project);
     const loose = every.read(doc, env);
     assert.equal(loose.kept, false); same(loose, doc, "an edit not recorded yet");
-    U.sync(T.project);
+    J.sync(T.project);
     assert.ok(every.read(doc, env).kept);
   }
   // A list of thousands: objects arrive in the middle, leave, are replaced under their id, change their id and their key.
   {
     const project = Waffle.project("Large"), doc = project.documents.find(d => d.kind === "pcb") || project.documents[0];
     doc.kind = "pcb"; doc.items = Array.from({length: 3000}, (_, k) => ({id: "v" + k, kind: "via", x: k % 60, y: Math.floor(k / 60), net: "N" + k % 9, layer: "Multi", ...(k % 7 ? {} : {link: "L" + k % 5})}));
-    U.reset(); U.touch(project); U.sync(project);
-    const env = {defs, project}, X = E.index({keys, outside: () => false}), record = () => { U.touch(project); U.sync(project); };
+    U.reset(); J.touch(project); J.sync(project);
+    const env = {defs, project}, X = E.index({keys, outside: () => false}), record = () => { J.touch(project); J.sync(project); };
     X.read(doc, env);
     const counted = E.stats().indexes, r = rng(77);
     for (let k = 0; k < 120; k++) {
@@ -390,7 +390,7 @@ test("routing layers, other layers and class names are kept from edit to edit an
   }
   // Named cases, with the answer written out.
   {
-    const T = setup(40), {doc, project} = T, record = () => { U.touch(project); U.sync(project); };
+    const T = setup(40), {doc, project} = T, record = () => { J.touch(project); J.sync(project); };
     const via = doc.items.find(i => i.kind === "via"), part = doc.items.find(i => i.kind === "part");
     const layers = () => C.routingLayers(doc, defs, {project}), names = () => CC.names(doc, project);
     for (const i of doc.items) if (i.layer === "Inner 4" || i.toLayer === "Inner 4" || i.fromLayer === "Inner 4") i.layer = "Top";
@@ -409,7 +409,7 @@ test("routing layers, other layers and class names are kept from edit to edit an
     assert.ok(names().includes("Hand made too"), "also when the field is changed in place");
     // The members follow a designator; on a board without rooms a part that only moves leaves the kept map alone.
     {
-      const lone = setup(41), d = lone.doc, p = lone.project, rec = () => { U.touch(p); U.sync(p); };
+      const lone = setup(41), d = lone.doc, p = lone.project, rec = () => { J.touch(p); J.sync(p); };
       delete d.rooms; rec();
       const q = d.items.find(i => i.kind === "part" && i.ref);
       d.componentClasses = {...d.componentClasses}; q.parameters = {...q.parameters, "Component Class": "Kept"}; rec();
@@ -437,7 +437,7 @@ test("a board's stored rules stay compiled across edits that change nothing the 
   const R = WaffleRules, K = R.kit;
   // Compiled afresh, by the same path: where the journal cannot say where it is, nothing is kept.
   const afresh = (doc, o) => { const E = globalThis.WaffleEditSummary; globalThis.WaffleEditSummary = {...E, cursor: () => null}; try { return R.compiled(doc, o); } finally { globalThis.WaffleEditSummary = E; } };
-  const dragging = fn => { globalThis.WaffleNavHost = {drag: () => ({kind: "move"})}; try { return fn(); } finally { delete globalThis.WaffleNavHost; } };
+  const dragging = fn => { const h = {drag: () => ({kind: "move"})}; globalThis.WaffleNavHost = h; const prev = WaffleKernelHost.provide("editor", h); try { return fn(); } finally { delete globalThis.WaffleNavHost; WaffleKernelHost.provide("editor", prev); } };
   // Every rule subject of every object (as rule-scope-membership.cjs asks), and what each rule row says of it.
   const subjects = doc => { const out = [];
     for (const i of doc.items) K.ruleSubjects(i, defs, doc).forEach(base => { const at = i.kind === "part" ? [i.x, i.y] : i.points ? i.points[0] : [i.x, i.y];
@@ -451,7 +451,7 @@ test("a board's stored rules stay compiled across edits that change nothing the 
   // on the board, so they are written to the book whenever they change.
   const P = WaffleProjectRules, lengthy = r => /length/.test(JSON.stringify([r.scope, r.scope2])), noLength = doc => { if (doc.rules.list.some(lengthy)) doc.rules = {...doc.rules, list: doc.rules.list.filter(r => !lengthy(r))}; };
   const book = (doc, project) => { let was = null; return () => { const now = JSON.stringify(doc.rules); if (now === was) return; was = now;
-    P.edit(project, b => P.setBoard(b, project, doc, JSON.parse(now))); U.touch(project); U.sync(project); }; };
+    P.edit(project, b => P.setBoard(b, project, doc, JSON.parse(now))); J.touch(project); J.sync(project); }; };
   for (const [seeds, length] of [[[61, 62, 63, 64], false], [[65, 66], true]]) for (const seed of quick ? seeds.slice(0, 1) : seeds) {
     const T = setup(seed), {doc, project} = T, o = {defs, project}, store = book(doc, project);
     if (!length) noLength(doc);
@@ -473,7 +473,7 @@ test("a board's stored rules stay compiled across edits that change nothing the 
   }
   // Named cases on a board whose scopes read no length.
   {
-    const T = setup(67), {doc, project} = T, o = {defs, project}, record = () => { U.touch(project); U.sync(project); }, store = book(doc, project);
+    const T = setup(67), {doc, project} = T, o = {defs, project}, record = () => { J.touch(project); J.sync(project); }, store = book(doc, project);
     noLength(doc); store();
     const via = doc.items.find(i => i.kind === "via"), track = doc.items.find(i => i.kind === "track"), part = doc.items.find(i => i.kind === "part" && i.ref);
     const first = R.compiled(doc, o);
@@ -490,9 +490,9 @@ test("a board's stored rules stay compiled across edits that change nothing the 
     assert.notEqual(R.compiled(doc, o), before, "a change of the rules: compiled again");
     // Not kept: a rule set the caller passes, an edit the journal has not recorded, a drag in progress.
     assert.notEqual(R.compiled(doc, {...o, rules: doc.rules}), R.compiled(doc, {...o, rules: doc.rules}));
-    track.x = 1; U.touch(project);
+    track.x = 1; J.touch(project);
     assert.notEqual(R.compiled(doc, o), R.compiled(doc, o), "unrecorded");
-    U.sync(project);
+    J.sync(project);
     const settled = R.compiled(doc, o);
     assert.notEqual(afresh(doc, o), settled, "where the journal cannot say where it is: compiled afresh");
     assert.equal(R.compiled(doc, o), settled);
@@ -504,7 +504,7 @@ test("a board's stored rules stay compiled across edits that change nothing the 
   }
   // A scope that reads a net's length: any edit of an object compiles again.
   {
-    const T = setup(68), {doc, project} = T, o = {defs, project}, record = () => { U.touch(project); U.sync(project); };
+    const T = setup(68), {doc, project} = T, o = {defs, project}, record = () => { J.touch(project); J.sync(project); };
     book(doc, project)();
     const first = R.compiled(doc, o);
     assert.ok(first.recheckBoardItems.length, "the test board has a scope that reads a length");
@@ -523,13 +523,13 @@ test("a board's stored rules stay compiled across edits that change nothing the 
 });
 
 test("a collapsed overview is kept for as long as what it shows of the board stands", () => {
-  const T = setup(71), {doc, project} = T, record = () => { U.touch(project); U.sync(project); };
+  const T = setup(71), {doc, project} = T, record = () => { J.touch(project); J.sync(project); };
   const via = doc.items.find(i => i.kind === "via"), part = doc.items.find(i => i.kind === "part");
   // What the editor passes: the counts and class names the overview shows (editor.js overviewFacts).
-  const facts = () => { const c = U.documentItems(doc, project).counts; return [c.get("part") || 0, c.get("track") || 0, CC.names(doc, project).join("\n")]; };
-  let stamp = U.trackOverview(doc, project, null, facts(), true);
+  const facts = () => { const c = J.documentItems(doc, project).counts; return [c.get("part") || 0, c.get("track") || 0, CC.names(doc, project).join("\n")]; };
+  let stamp = J.trackOverview(doc, project, null, facts(), true);
   assert.equal(stamp.keep, false, "nothing to keep at first");
-  const next = (reuse = true) => stamp = U.trackOverview(doc, project, stamp, facts(), reuse);
+  const next = (reuse = true) => stamp = J.trackOverview(doc, project, stamp, facts(), reuse);
   assert.equal(next().keep, true, "no edit");
   via.x += 1; record(); assert.equal(next().keep, true, "a via moved");
   part.x += 1; part.angle = 90; record(); assert.equal(next().keep, true, "a part moved and turned");
@@ -541,9 +541,9 @@ test("a collapsed overview is kept for as long as what it shows of the board sta
   assert.equal(next().keep, true);
   // A definition changed: the overview shows nothing of the library but the class names its parts take from it.
   const def = project.library.find(d => d.id === part.def), state = def.state, parameters = def.parameters;
-  def.state = "review"; U.record(project, [{library: [def]}]); assert.equal(next().keep, true, "a definition's lifecycle");
-  def.parameters = {...parameters, "Component Class": "From the library"}; U.record(project, [{library: [def]}]); assert.equal(next().keep, false, "a definition gives its parts a class");
-  def.state = state; def.parameters = parameters; U.record(project, [{library: [def]}]); assert.equal(next().keep, false, "and takes it away");
+  def.state = "review"; J.record(project, [{library: [def]}]); assert.equal(next().keep, true, "a definition's lifecycle");
+  def.parameters = {...parameters, "Component Class": "From the library"}; J.record(project, [{library: [def]}]); assert.equal(next().keep, false, "a definition gives its parts a class");
+  def.state = state; def.parameters = parameters; J.record(project, [{library: [def]}]); assert.equal(next().keep, false, "and takes it away");
   assert.equal(next().keep, true);
   doc.outline = [[0, 0], [61, 0], [61, 41], [0, 41]]; record(); assert.equal(next().keep, false, "the outline");
   assert.equal(next().keep, true);
@@ -554,7 +554,7 @@ test("a name in a scope is bound through the journal's index as by reading the l
   const C = WaffleDesignQueryContext, said = x => JSON.stringify([x.diagnostic?.code ?? null, x.target?.id ?? null, x.target?.name ?? null, x.target?.docId ?? null]);
   let bound = 0, refused = 0;
   for (let seed = 91; seed <= (quick ? 92 : 96); seed++) {
-    const T = setup(seed), {doc, project, r} = T, record = () => { U.touch(project); U.sync(project); };
+    const T = setup(seed), {doc, project, r} = T, record = () => { J.touch(project); J.sync(project); };
     for (let k = 1; k <= (quick ? 30 : 80); k++) {
       const n = r(), parts = doc.items.filter(i => i.kind === "part" && i.ref);
       if (n < .2) { pick(r, doc.items).name = pick(r, ["Feed", "Guard", pick(r, parts).ref]); record(); }
@@ -579,7 +579,7 @@ test("the signals model follows the journal across a replaced item list", () => 
   const afresh = project => { const copy = JSON.parse(JSON.stringify(project)), board = copy.documents.find(d => d.kind === "pcb"); return view(SG.model(copy, board)); };
   let kept = 0, rebuilt = 0;
   for (let seed = 81; seed <= (quick ? 82 : 86); seed++) {
-    const T = setup(seed), {doc, project, r} = T, record = () => { U.touch(project); U.sync(project); };
+    const T = setup(seed), {doc, project, r} = T, record = () => { J.touch(project); J.sync(project); };
     let M = SG.model(project, doc);
     for (let k = 1; k <= (quick ? 40 : 120); k++) {
       const n = r();

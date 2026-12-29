@@ -1,4 +1,6 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if (!globalThis.WaffleStackupMaterials && typeof require === "function") (0, require)("./stackup-materials.js");
 if (!globalThis.WaffleBoardShape && typeof require === "function") (0, require)("../../kernel/geometry/board-shape-core.js");
 
@@ -518,8 +520,19 @@ globalThis.WaffleStackup = (() => {
     globalThis.WafflePackedBoard.pointCount(i) >= 3;
   function referenceCopper(pours, items, isNet, outline) {
     const area = new Map(), drawn = new Set(), add = (k, a) => area.set(k, (area.get(k) || 0) + a);
+    const P = globalThis.WafflePCBPours;
+    const flatArea = q => { let a = 0; for (let i = 0, j = q.length - 2; i < q.length; j = i, i += 2) a += q[j] * q[i + 1] - q[i] * q[j + 1]; return Math.abs(a) / 2; };
+    const regionArea = r => {
+      if (P?.contours) {
+        try {
+          const rings = P.contours(r);
+          if (rings?.length) { let a = flatArea(rings[0]); for (let k = 1; k < rings.length; k++) a -= flatArea(rings[k]); return Math.max(0, a); }
+        } catch { /* silent: probe (fall back to bounds) */ }
+      }
+      return r.bounds ? (r.bounds[2] - r.bounds[0]) * (r.bounds[3] - r.bounds[1]) : 0;
+    };
     for (const i of items || []) if (i.layer && copperFill(i) && isNet(i.net || "")) { add(i.layer, Math.abs(WaffleBoardShape.polyArea(i.points))); drawn.add(i.id); }
-    for (const r of pours || []) if (r?.layer && isNet(r.net || "") && !drawn.has(r.polygon)) add(r.layer, r.bounds ? (r.bounds[2] - r.bounds[0]) * (r.bounds[3] - r.bounds[1]) : 0);
+    for (const r of pours || []) if (r?.layer && isNet(r.net || "") && !drawn.has(r.polygon)) add(r.layer, regionArea(r));
     const half = outline?.length > 2 ? Math.abs(WaffleBoardShape.polyArea(outline)) / 2 : 0;
     return new Set([...area].filter(([, a]) => a >= half).map(([k]) => k));
   }
@@ -594,7 +607,7 @@ globalThis.WaffleStackup = (() => {
   function deepestInner(doc, defs, index) {
     let deepest = 0;
     const see = o => {for (const k of [o.layer, o.fromLayer, o.toLayer]) {const n = copperIndex(k); if (n > 0 && n < 127) deepest = Math.max(deepest, n);}};
-    const U = globalThis.WaffleUndoStore, v = doc?.items ? U?.documentVersions?.(doc) : null, m = v && innerMemo.get(doc);
+    const U = globalThis.WaffleJournal, v = doc?.items ? U?.documentVersions?.(doc) : null, m = v && innerMemo.get(doc);
     if (m && m.items === doc.items && m.length === doc.items.length && m.defs === defs && m.library === v.library && m.pours === v.pours &&
         m.outer === v.outer && m.seq >= v.floor && m.seq <= v.seq && (m.seq === v.seq || U.onlyRecordedItemUpdates?.(doc, m.seq, sameLayers))) {
       m.seq = v.seq;
@@ -964,7 +977,7 @@ globalThis.WaffleStackup = (() => {
   // seen before gets a fresh number, so replacing doc.stackup (apply, imports,
   // Open, a collaborator's value, templates) needs no call. Code that edits
   // doc.stackup in place calls touch(doc): rigid-flex region and bend edits,
-  // and undo-store.js for every record it applies or records under
+  // and journal.js for every record it applies or records under
   // doc.stackup (undo, redo, history jumps and the idle sync of an edit).
   let revCounter = 0;
   const revs = new WeakMap();
@@ -1400,8 +1413,24 @@ globalThis.WaffleStackup = (() => {
     return {copper:copperTable, stackup:["(stackup", ...lines.map(s => "  " + s), ")"], thickness:total(stack)};
   }
 
+  function copperStack(doc, defs) {
+    const out = layerDepths(get(doc, defs)).filter(({row}) => isCopper(row) && row.key)
+      .map(({row, z}) => {
+        const t = +row.thickness || .035;
+        return {key: row.key, t, zMid: z + t / 2, type: row.type};
+      });
+    if (out.length) return out;
+    return [{key: "Top", t: .035, zMid: 0, type: "Signal"}, {key: "Bottom", t: .035, zMid: 1.6, type: "Signal"}];
+  }
+
+  WaffleKernelHost.when("journal", J => {
+    J.onPathReplay?.("stackup", (doc, path, key) => {
+      if (path === "stackup" || path.startsWith("stackup.") || path === "" && key === "stackup") touch(doc);
+    });
+  }, "stackup-touch");
+
   return Object.freeze({VERSION, OZ, TYPES, PRESETS, UNASSIGNED_PLANE, unreadable, guard, copperIndex, keyAt, weight, isCopper, isReferenceNet, copperFill, referenceCopper, references, boardNets, planeNet, build, preset, blank, normalize, problems,
-    stored, derive, get, flexMaterials, copperLayers, layerNames, thickness, maskColor, layerDepths, layerInfo, drillPairs, backdrillPairs, mirrorProblem, usage, describe, plan, apply, kicad,
+    stored, derive, get, flexMaterials, copperLayers, copperStack, layerNames, thickness, maskColor, layerDepths, layerInfo, drillPairs, backdrillPairs, mirrorProblem, usage, describe, plan, apply, kicad,
     substacks, flexCopper, flexLayers, flexRows, keepUnread, keepSaved, cleanFlex, impedanceProfiles, profileValues, profileAlong, stackAt, signature, revision, touch, resolveProfileLayer, fieldSignature, packFieldResult, delay, pairDelay,
     fabLimits, SOLVER_POLICY, LEGACY_POLICY, DEFAULT_FAB,
     // Shared with the Layer Stack Manager dialog (stackup-ui.js).
@@ -1409,3 +1438,4 @@ globalThis.WaffleStackup = (() => {
     policyLimits, profileGeom, profileGeomOpts, compareKey,
     regions, splitRegion, assignStack, regionsResolved, setPlanning, planning, isPlanning:planning});
 })();
+WaffleKernelHost.provide("stackup", globalThis.WaffleStackup);

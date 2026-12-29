@@ -14,7 +14,7 @@ const af = require("../support/app-source-paths.cjs").appFile;
 for (const f of ["model", "parts", "spatial", "sch-objects", "hierarchy", "board-shape", "board-shape-sources", "stackup", "impedance", "pcb-pours", "pcb-appearance",
   "zip", "vectorize", "pcb-text-rich", "pcb-text", "rigid-flex", "altium-rules", "pcb-draw", "component-classes", "net-intent", "signals", "rules", "viastack",
   "polygon-pour", "import-link", "source-file", "sch-import", "pcb-import", "io", "variants", "zipjs-deflate", "odb-eda", "erc", "export-easyeda-pro",
-  "export-easyeda-standard", "connectivity", "bom", "altium-rule-conversion", "import-rules", "fab-outputs", "odb", "ipc2581", "kicad-export", "altium-export", "export-eagle", "export-easyeda", "sexpr", "import-eagle", "import-easyeda-log", "import-easyeda",
+  "export-easyeda-standard", "connectivity", "bom", "altium-rule-conversion", "import-rules", "fab-outputs", "odb", "ipc2581", "kicad-export", "altium-export", "export-eagle", "export-easyeda", "sexpr", "import-formats", "import-eagle", "import-easyeda-log", "import-easyeda",
   "netlist", "length-tuning", "autorouter", "fanout", "teardrops", "designator-place", "designator-plan", "dxf", "mcad", "mcad-idx", "arrange",
   "router", "bus-route", "route-suggest", "dfa", "design-query-geometry", "diagnostics", "drc-pours"]) require(af(f + ".js"));
 
@@ -64,7 +64,7 @@ const scrub = s => s.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0
 // first appearance.
 function proMembers(files) {
   const ids = new Map(), id = h => ids.get(h) ?? (ids.set(h, "#" + ids.size), ids.get(h));
-  return [...WaffleImportFormats.unzip(files[0].bytes)].map(([name, bytes]) => name + "\n" + Buffer.from(bytes).toString("utf8"))
+  return [...WaffleZip.unzip(files[0].bytes)].map(([name, bytes]) => name + "\n" + Buffer.from(bytes).toString("utf8"))
     .join("\n").replace(/\b[0-9a-f]{32}\b/g, id);
 }
 const round = v => JSON.parse(JSON.stringify(v, (k, x) => typeof x === "number" ? +x.toFixed(4) : x));
@@ -182,7 +182,7 @@ function legacyVariant(kind) {
 // Without an undo store (as in a worker), the correction is read once per definition and inner-layer count:
 // the same inputs give the same object, with or without the board.
 {
-  assert.equal(globalThis.WaffleUndoStore, undefined, "this test runs without an undo store");
+  assert.equal(globalThis.WaffleJournal, undefined, "this test runs without an undo store");
   const {pcb, defs} = legacyVariant("legacy"), part = pcb.items.find(i => i.kind === "part");
   const mirror = Waffle.pcbMirror, derive = mirror.footprint;
   let derived = 0;

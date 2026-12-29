@@ -6,7 +6,19 @@ globalThis.WaffleDRCWorker = (() => {
   const numbers = new WeakMap();
   let numbered = 0, defaultRules = null;
   const serials = list => list && Float64Array.from(list, v => numbers.get(v) ?? (numbers.set(v, ++numbered), numbered));
-  const pause = () => new Promise(resolve => setTimeout(resolve, 0));
+  // Runs an iterator, SLICE_MS at a time, and hears of a cancel in between: the one place where a check stops.
+  // -> what it returns, or undefined when it was stopped.
+  const SLICE_MS = 50;
+  async function inSlices(steps, stopped) {
+    let slice = performance.now(), step;
+    while (!(step = steps.next()).done) {
+      if (performance.now() - slice < SLICE_MS) continue;
+      await WafflePolygonPour._internal.yieldTurn();
+      if (stopped()) return void steps.return();
+      slice = performance.now();
+    }
+    return step.value;
+  }
   function enclosureFor(doc, raw) {
     if (!raw || typeof raw !== "object") return raw || null;
     const off = Array.isArray(raw.offset) ? raw.offset.map(v => +v || 0) : [0, 0, 0];
@@ -57,12 +69,14 @@ globalThis.WaffleDRCWorker = (() => {
     for (const [m, list] of sent) if (!state.sent.has(m)) Waffle.freeBuffer(list.buffer);
     return {...out, mark, partial:!!known};
   }
-  // stopped(): the editor cancelled this request. Only the certificate store, which is idle work
-  // with no partial state, stops early; a rule pass always completes so the mirror stays consistent.
+  // stopped(): the editor cancelled this request. -> null when it stopped before the online engine had read the
+  // edits: they stay in the mirror for the next check. Every engine keeps its state until a pass is complete.
+  // wasted(): the next check does not start from what this one makes for the first time (the engine's whole-board pass,
+  // the pour checker's first run and index build). Else that is finished, cancelled or not, for the next check would make it again.
   // changes: {ids, items, reader}. reader is the mirror's journal (live-pour-worker.js): the online
   // engine and the pour checker each read the edits since their own last pass from it.
-  async function check(project, doc, defs, request, changes, stopped = () => false) {
-    const {operation, checkMode, preferences, version} = request;
+  async function check(project, doc, defs, request, changes, stopped = () => false, wasted = () => true) {
+    const {operation, checkMode, preferences, version} = request;   // tell(value): how far it is, for the editor
     globalThis.WafflePref = {get:(key, fallback) => preferences[key] ?? fallback};
     // Project fields and other documents can be replaced between checks.
     WaffleSignals.attach(project);
@@ -78,21 +92,11 @@ globalThis.WaffleDRCWorker = (() => {
     const enc = request.enclosure ? enclosureFor(doc, request.enclosure) : null;
     const {engine, extras, features} = state, options = {project,checkMode,ordered:true,...(enc ? {enclosure:enc} : null)};
     const online = type => WaffleRules.checkSelected(doc,type,onlineMode);
-    const hint = {...changes,project,ordered:true,from:request.from,to:version?.seq,outer:request.outer,
+    // (request.copper false: a refill is owed. What reads poured copper is not checked, and its last findings are told again.)
+    const hint = {...changes,project,ordered:true,copper:request.copper,from:request.from,to:version?.seq,outer:request.outer,
       library:version?.library,pours:version?.pours,floor:version?.floor};
-    // Runs an iterator of idle work, a slice of `ms` at a time. -> what it returns, or undefined when it was stopped.
-    const inSlices = async (steps, ms) => {
-      let slice = performance.now(), step;
-      while (!(step = steps.next()).done) {
-        if (performance.now() - slice < ms) continue;
-        await pause();
-        if (stopped()) return;
-        slice = performance.now();
-      }
-      return step.value;
-    };
     if (operation === "certificates") {
-      await inSlices(engine.buildStore(), 50);
+      await inSlices(engine.buildStore(), stopped);
       features.release();
       return {};
     }
@@ -103,12 +107,23 @@ globalThis.WaffleDRCWorker = (() => {
     const models = globalThis.WafflePartModels, bodies = globalThis.WaffleDRCBodies;
     if (operation === "bodies") {
       const v = version, key = v ? [v.floor,v.outer - (v.meanders || 0),v.project,v.parameters,v.library].join("/") : request.outer;
-      const made = await inSlices((state.bodies ??= bodies.session()).steps(doc,defs,rules,{project,journal:changes?.reader,version:v,key,enclosure:enc,order:engine.board(doc,v?.seq)?.order}), 16);
+      const made = await inSlices((state.bodies ??= bodies.session()).steps(doc,defs,rules,{project,journal:changes?.reader,version:v,key,enclosure:enc,order:engine.board(doc,v?.seq)?.order}), stopped);
       if (made === undefined) return {};
       // (again: the heights that the online check reported may be others, now that files have been read)
       return {...made,lacking:models.lacking(project,doc),again:online("componentHeight") && state.learnt !== models.learnt()};
     }
-    if (operation === "report") return {result:WaffleDRC.batch(doc,defs,rules,{project,types:request.types,compiled:compiled(),...(enc ? {enclosure:enc} : null)})};
+    if (operation === "report") {
+      const result = await inSlices(WaffleRules.checkBoardSteps(doc,defs,rules,{project,types:request.types,compiled:compiled(),...(request.limit != null ? {limit:request.limit} : null),...(enc ? {enclosure:enc} : null)}),stopped);
+      return result ? {result} : null;
+    }
+    if (operation === "pours") {
+      const result = await inSlices(WaffleDRCPours.steps(doc,defs,null,{project,compiled:compiled()}),stopped);
+      return result ? {result} : null;
+    }
+    if (operation === "dfm") {
+      const result = await inSlices(WaffleDFM.steps(doc,defs,request.limits,{project,inputs:request.inputs,tell:request.tell}),stopped);
+      return result ? {result} : null;
+    }
     if (operation === "nets") {
       const nets = Array.isArray(request.nets) ? request.nets : request.net ? [request.net] : [];
       const nwOpts = {project, types: request.types, netWideOnly: request.netWideOnly, compiled: compiled(), ...(enc ? {enclosure: enc} : null)};
@@ -120,22 +135,27 @@ globalThis.WaffleDRCWorker = (() => {
       state.learnt = models?.learnt();
       const clears = !!bodies?.checks(doc,rules);
       if (!clears) state.bodies = void state.bodies?.drop();
-      const result = engine.update(doc,defs,rules,hint), board = engine.board(doc,version?.seq);
+      const first = () => stopped() && wasted();
+      const result = await inSlices(engine.updateSteps(doc,defs,rules,hint),first);
+      if (!result) return features.release(), null;
+      const board = engine.board(doc,version?.seq);
       const list = Object.keys(WaffleDRCFixes.EXTRA).some(online) ?
         WaffleDRCFixes.online(doc,defs,result.violations,extras,{store:changes?.reader,project,settle:false,board})
           .filter(v => online(v.type)) : result.violations;
+      const later = request.copper === false, here = id => id == null || !board || board.order.has(id);
       let copper;
-      if (request.checkPours && WaffleRules.pourChecks(doc,onlineMode).length) {
-        const session = state.copper ??= WaffleDRCPours.session();
-        const steps = WaffleDRCOnline.pourSteps(session,doc,defs,rules,project,version,changes.reader,features,board);
-        let step = steps.next();
-        while (!step.done) step = steps.next();
-        copper = step.value;
+      if (request.checkPours && !later && WaffleRules.pourChecks(doc,onlineMode).length) {
+        const session = state.copper ?? WaffleDRCPours.session();
+        copper = await inSlices(WaffleDRCOnline.pourSteps(session,doc,defs,rules,project,version,changes.reader,features,board),state.copper?.size() ? stopped : first);
+        // (the engine has read the edits, and a session reads them from its own last complete run)
+        if (!copper) return features.release(), {};
+        state.copper = session; state.pours = copper.violations;
       }
+      const pours = later ? state.pours?.filter(v => here(v.id) && here(v.otherId)) : copper?.violations;
       features.release();
-      return marked(state,request,{...result,complete:result.complete !== false && !copper?.pending,violations:list,pours:copper?.violations,
+      return marked(state,request,{...result,complete:result.complete !== false && !copper?.pending,violations:list,pours,poured:engine.poured(),...(later ? {gone:engine.gone()} : null),
         ...(result.netWide !== undefined ? {netWide:result.netWide} : null),
-        serials:serials(list),pourSerials:serials(copper?.violations),seeded:engine.seeded(),wantsStore:engine.wantsStore(),
+        serials:serials(list),pourSerials:serials(pours),seeded:engine.seeded(),wantsStore:engine.wantsStore(),
         // (a "bodies" request is due: bodies to judge against each other, or files that a height was read without)
         wantsBodies:clears || models?.lacking(project,doc).length ? {clears} : null},
         [["violations","serials"],["pours","pourSerials"]],true);
@@ -145,14 +165,16 @@ globalThis.WaffleDRCWorker = (() => {
     if (!clears) state.bodies = void state.bodies?.drop();
     options.compiled = compiled();
     let pours;
-    const result = WaffleDRC.batch(doc,defs,rules,{...options,onPours:rows => {pours=rows;}});
+    const result = await inSlices(WaffleRules.checkBoardSteps(doc,defs,rules,{...options,onPours:rows => {pours=rows;}}),stopped);
+    if (!result) return null;
     const selected = Object.keys(WaffleDRCFixes.EXTRA).filter(t => online(t) || WaffleRules.checkSelected(doc,t,options));
     const findings = WaffleDRCFixes.checks(doc,defs,selected);
     WaffleDRCFixes.augment(result,doc,defs,options,findings);
     const local = engine.seed(doc,defs,rules,result.violations,hint.to,hint.outer,hint.library,hint.pours,project,
       {...options,seedOnline:request.seedOnline,reader:changes.reader,summary:result.rules},undefined,hint.floor);
     const list = local.filter(v => !Object.hasOwn(WaffleDRCFixes.EXTRA,v.type)).concat(findings.filter(v => online(v.type)));
-    return marked(state,request,{result,pours,list,serials:serials(list),pourSerials:serials(pours),seeded:engine.seeded(),wantsStore:engine.wantsStore(),
+    state.pours = pours;
+    return marked(state,request,{result,pours,poured:engine.poured(),list,serials:serials(list),pourSerials:serials(pours),seeded:engine.seeded(),wantsStore:engine.wantsStore(),
       wantsBodies:clears || models?.lacking(project,doc).length ? {clears} : null,
       ...(bodies && (doc.mcad?.enclosure || rules.list?.some(r => r.type === "componentClearance" && r.enabled !== false)) ? {unfit:bodies.unfit(doc,defs,project).join()} : null)},
       [["list","serials"],["pours","pourSerials"]],false);

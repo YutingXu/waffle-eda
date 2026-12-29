@@ -198,7 +198,7 @@ globalThis.WaffleCalculatorContext = (() => {
     let last = null, versions = new Map(), revision = null, unit = null;
     function read({fresh = false, preferNet = false} = {}) {
       const p = host.project(), d = host.doc(), ids = host.selection(), highlight = host.highlight?.() || "", layer = host.activeLayer?.() || "Top";
-      const selection = JSON.stringify([ids,highlight,layer,preferNet]), u = G.WaffleUndoStore;
+      const selection = JSON.stringify([ids,highlight,layer,preferNet]), u = G.WaffleJournal;
       const sameView = last?.project === p && last.doc === d && last.selection === selection;
       let needs = fresh || !sameView || unit !== host.units();
       if (!needs && revision === host.revision()) return last;

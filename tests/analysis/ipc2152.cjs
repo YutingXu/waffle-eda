@@ -5,7 +5,7 @@
 // Current Capacity design rule (positive and negative cases, PDN-driven currents).
 const assert = require("node:assert/strict");
 for (const m of ["model", "stackup", "pcb-pours", "pdn", "thermal", "rules", "ipc2152", "undo-store"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
-const C = WaffleIPC2152, R = WaffleRules, S = WaffleStackup, P = WafflePDN, TH = WaffleThermal, U = WaffleUndoStore, MIL = .0254, UM2 = 1e6 * MIL * MIL;
+const C = WaffleIPC2152, R = WaffleRules, S = WaffleStackup, P = WafflePDN, TH = WaffleThermal, U = WaffleUndoStore, Jn = WaffleJournal, MIL = .0254, UM2 = 1e6 * MIL * MIL;
 const rel = (a, b) => Math.abs(a - b) / Math.abs(b);
 const near = (a, b, tol, m) => assert.ok(rel(a, b) <= tol, (m || "") + ": " + a + " vs " + b + " (" + (rel(a, b) * 100).toFixed(3) + " %)");
 const log = s => globalThis.print ? print(s) : console.log(s);
@@ -178,9 +178,9 @@ const rules = (props, extra = {}) => {
   assert.deepEqual([fed.by.s1, fed.by.in].map(r => r.together), [true, true]);
   assert.ok(fed.by.s1.current > 1.5 + iin, "and the supply before it both");
   near(fed.by.g.current, 3.05, .02, "a shared return in a cascade"); assert.equal(fed.by.g.ok, false);
-  // Solves: rails 4, and those of the sum that are not a rail alone: a supply that feeds another, and the return of a supply with two rails. The total is said right.
+  // Solves: rails 4, plus the feeding supply's full solve (the cascade's per-rail return basis sums directly to the shared return, needing no extra return solve).
   const run = (d, refuse) => { const said = []; let act = WaffleJobs.start("thermal.capacity", {doc: d, defs: defs3, opts: {source: "pdn"}}); while (act.do === "ask") { said.push(act.progress.done + "/" + act.progress.total); act = WaffleJobs.answer(act.id, act.request.id, said.length === refuse ? {error: Error("Too many cells.")} : {value: P.core.compute(act.request.input)}); } return {said, value: act.value}; }, solves = d => run(d).said;
-  assert.deepEqual(solves(rails(false)), ["0/4", "1/4", "2/4", "3/4"], "the sum of two supplies' own returns needs no solve more"); assert.equal(solves(rails(true)).length, 6);
+  assert.deepEqual(solves(rails(false)), ["0/4", "1/4", "2/4", "3/4"], "the sum of two supplies' own returns needs no solve more"); assert.equal(solves(rails(true)).length, 5);
   const apart = rails(false); apart.pdn.nets[1].returnNet = ""; assert.equal(solves(apart).length, 3, "rails that share nothing need no more solves");
   const refused = run(rails(false), 3), g = refused.value.rows.find(r => r.id === "g"); // the second supply
   assert.deepEqual([refused.said.length, g.together, g.ok, refused.value.summary.railsNotSolved], [3, false, true, [{net: "3V3", reason: "Too many cells."}]], "a rail the solver refuses adds no current to the shared track");
@@ -221,10 +221,12 @@ const rules = (props, extra = {}) => {
     d.items.push(...[[60, 16], [60, 28]].map(([x, y], k) => ({id: "v" + k, kind: "via", net: "GND", x, y, diameter: .6, drill: .3})));
     const saved = P.read(d), plan = P.prepareSystem(d, defs3, saved, {currents: true}), r = plan.returnJobs[0], whole = P.solve(r.job);
     assert.equal(r.flows[0].job, r.job); r.flows = r.rails.map(n => ({rails: [n], job: P.job(d, defs3, n, saved, "return"), sign: 1}));
-    const sum = P.currentsOf(plan), parts = r.flows.map(f => sum.add(f.job, P.solve(f.job))), f = parts.at(-1), same = (a, b, m) => { let top = 0, off = 0; b.forEach((v, k) => { top = Math.max(top, Math.abs(v)); off = Math.max(off, Math.abs(a[k] - v)); }); assert.ok(top > 0 && off < 1e-5 * top, m + ": " + off + " of " + top); };
+    const sum = P.currentsOf(plan), parts = r.flows.map(f => sum.add(f.job, P.solve(f.job))), f = parts.at(-1), same = (a, b, m) => { let top = 0, off = 0; b.forEach((v, k) => { if (v !== v) { assert.ok(a[k] !== a[k], m + " NaN at " + k); return; } top = Math.max(top, Math.abs(v)); off = Math.max(off, Math.abs(a[k] - v)); }); assert.ok(top > 0 && off < 1e-5 * top, m + ": " + off + " of " + top); };
     assert.equal(parts[0], null, "no field before the last solve");
-    same(f.chain.i, whole.chain.i, "narrow tracks"); same(f.layers[0].grid.j, whole.layers[0].grid.j, "areas");
+    same(f.chain.i, whole.chain.i, "narrow tracks"); same(f.chain.j, whole.chain.j, "narrow track density");
+    same(f.layers[0].grid.j, whole.layers[0].grid.j, "areas"); same(f.layers[0].grid.u, whole.layers[0].grid.u, "potential");
     same(f.pads.map(x => x.i), whole.pads.map(x => x.i), "vias"); same(f.pads.flatMap(x => x.sections.map(s => s.power)), whole.pads.flatMap(x => x.sections.map(s => s.power)), "heat in vias");
+    near(f.power, whole.power, 1e-5, "exact superposed copper power");
   }
   // One supply: the return job itself, so the same answer to the last digit. No pin on the return net: said, and what is assumed.
   for (const d of [bank(v3.slice(0, 1), three), rails(true)]) { const plan = P.prepareSystem(d, defs3, P.read(d), {autoUpstream: true, currents: true}), sum = P.currentsOf(plan), last = sum.jobs.at(-1), res = {unreached: []}; assert.ok(last === plan.returnJobs[0].job && sum.add(last, res) === res); }
@@ -257,7 +259,37 @@ const rules = (props, extra = {}) => {
   // With a part in series: its current is the sum too, and so is its heat. Set to another resistance in one setup, the two are not one network and are kept apart, which is said.
   const bead = other => { const d = twice([1, 1.5]); d.items = d.items.filter(i => i.id !== "s1"); d.items.push({...place("FB1", 30, 10, {1: "5V", 3: "5VF"}), params: {DCR: "0.05"}}, track("s1", "5V", 3, [[10, 10], [30, 10]]), track("s3", "5VF", 3, [[36, 10], [60, 10]])); d.items.find(i => i.ref === "U1").pinNets[1] = "5VF"; if (other) d.pdn.nets[1].series = [{ref: "FB1", r: .1}]; return d; };
   near(heat(bead()).report.summary.pdnSeriesPower, 2.5 ** 2 * .05, 1e-3, "a ferrite's heat at both setups' current"); near(checked(bead()).by.s1.current, 2.5, .06, "the track before it");
-  near(heat(bead(true)).report.summary.pdnSeriesPower, 1 * .05 + 1.5 ** 2 * .1, 1e-3, "each at its own"); near(checked(bead(true)).by.s1.current, 1.5, .06, "apart"); assert.match(notes(bead(true)).join(), /5VF is reached by 5V and by 5V through different series parts: the two currents in it are not added\./);
+  near(checked(bead()).by.s3.current, 2.5, .06, "the track behind the ferrite in a multi-setup sum"); assert.equal(checked(bead()).by.s3.net, "5VF", "downstream track keeps its own sub-net");
+  near(heat(bead(true)).report.summary.pdnSeriesPower, 1 * .05 + 1.5 ** 2 * .1, 1e-3, "each at its own"); near(checked(bead(true)).by.s1.current, 1.5, .06, "apart"); near(checked(bead(true)).by.s3.current, 1.5, .06, "behind ferrite apart"); assert.match(notes(bead(true)).join(), /5VF is reached by 5V and by 5V through different series parts: the two currents in it are not added\./);
+  // #857: copper behind a series part (ferrite bead, fuse, shunt) — wide grid track, narrow 1D track, and via — is judged under its own sub-net across check, DRC and MCP.
+  for (const [ref, extra] of [["FB1", {params: {DCR: "0.05"}}], ["F1", {}], ["R1", {value: "0.01R"}]]) {
+    const d = {...board(.25), outline: [[0, 0], [70, 0], [70, 35], [0, 35]], items: [
+      place("J1", 10, 10, {1: "5V", 2: "GND"}), {...place(ref, 30, 10, {1: "5V", 3: "5VF"}), ...extra}, place("U1", 60, 10, {1: "5VF", 2: "GND"}),
+      track("s_in", "5V", 4, [[10, 10], [30, 10]]), track("g_ret", "GND", 4, [[10, 16], [60, 16]]),
+      track("t_wide", "5VF", .25, [[36, 10], [48, 10]]),
+      {id: "v_after", kind: "via", net: "5VF", x: 48, y: 10, diameter: .6, drill: .3},
+      {...track("t_narrow", "5VF", .1, [[48, 10], [54, 10]]), layer: "Bottom"},
+      {id: "v_back", kind: "via", net: "5VF", x: 54, y: 10, diameter: 1.6, drill: 1.2},
+      track("t_wide2", "5VF", 4, [[54, 10], [60, 10]])
+    ]};
+    d.pdn = P.normalize({minPitch: .05, nets: [{net: "5V", voltage: 5, source: {ref: "J1"}, loads: [{ref: "U1", current: 3}], returnNet: "GND"}]});
+    const pc = C.pdnCurrents(d, defs3);
+    assert.ok(pc.nets.has("5V") && pc.nets.has("5VF"), ref + ": pdnCurrents records sub-net 5VF");
+    assert.equal(pc.tracks.get("t_wide")?.net, "5VF", ref + ": wide grid track behind series part attributed to 5VF");
+    assert.equal(pc.tracks.get("t_narrow")?.net, "5VF", ref + ": narrow 1D track behind series part attributed to 5VF");
+    assert.equal(pc.vias.get("v_after")?.net, "5VF", ref + ": via behind series part attributed to 5VF");
+    const chk = checked(d);
+    for (const id of ["t_wide", "t_narrow", "v_after"]) {
+      assert.ok(chk.by[id], ref + ": " + id + " present in check()");
+      assert.equal(chk.by[id].net, "5VF", ref + ": " + id + " net");
+      assert.equal(chk.by[id].ok, false, ref + ": undersized " + id + " fails at 3 A");
+      near(chk.by[id].current, 3, .08, ref + ": " + id + " current");
+    }
+    const drcIds = R.drc(d, defs3, rules({source: "pdn", current: 0, scope: WaffleDesignQueryRecord.selector("all", "")}), {types: ["currentCapacity"]}).violations.map(v => v.id);
+    for (const id of ["t_wide", "t_narrow", "v_after"]) assert.ok(drcIds.includes(id), ref + ": DRC flags " + id + " behind series part");
+    const mcpS = C.headless({source: "pdn", only_failing: true}, {project: () => ({documents: [d], library: [], rules: null}), board: p => p.documents[0], defsOf: () => defs3});
+    for (const id of ["t_wide", "t_narrow", "v_after"]) assert.ok(mcpS.rows.some(r => r.id === id && r.net === "5VF" && !r.ok), ref + ": MCP flags " + id + " on 5VF");
+  }
   // A regulator listed as a load of its input rail: one part, one current, the larger.
   for (const [listed, amps] of [[1, iin], [1.4, 1.4]]) { const d = rails(true); d.pdn.nets[0].loads.push({ref: "J2", pins: [], current: listed, mode: "total"}); near(checked(d).by.in.current, amps, .01, "a regulator listed at " + listed + " A"); assert.match(notes(d).join(), /J2 is listed as a load of 5V and feeds 3V3: it is counted once, at the larger current/); }
   // A regulator from 5V to -3.3 V: its load draws its current out of GND and it puts back that and its input. So none in gx, from the loads to it, with all rails on, and U1's and the input before it.
@@ -292,7 +324,18 @@ const rules = (props, extra = {}) => {
   near(checked(header).by.s1.current, 1.6, .06, "no input current of a regulator that is not there");
   const allRails = d => P.headless({multi_stage: true}, {project: () => ({documents: [d], library: []}), board: p => p.documents[0], defsOf: () => defs3}).results.flatMap(r => r.notes), assumed = "No upstream net is chosen for 3V3. Its source J2 also has a pin on 5V, so J2 is assumed to make 3V3 from 5V, and its input current is counted in 5V.";
   const chosen = rails(true); chosen.pdn = P.normalize({...chosen.pdn, nets: chosen.pdn.nets.map((n, i) => i ? {...n, upstream: {net: "5V", ref: "J2", topology: "buck", efficiency: .88}} : n)});
-  for (const [d, times] of [[rails(true), 1], [chosen, 0], [header, 0]]) for (const [k, list] of [...everywhere(d).map(r => r.notes), heat(d, true).report.notes, allRails(d)].entries()) assert.equal(list.filter(n => n === assumed).length, times, k + ": the assumed link is said " + times + " times");
+  // #864: explicit upstream: "none" (None (root supply)) persists and refuses auto-assumed regulator links across check, DRC, thermal, and MCP.
+  const rootNone = rails(true); rootNone.pdn = P.normalize({...rootNone.pdn, nets: rootNone.pdn.nets.map((n, i) => i ? {...n, upstream: "none"} : n)});
+  assert.equal(P.read(JSON.parse(JSON.stringify(rootNone))).nets[1].upstream, "none", "upstream: 'none' round-trips through doc.pdn");
+  assert.equal(P.read(rails(true)).nets[1].upstream, undefined, "omitted upstream stays Automatic for backward compatibility");
+  assert.deepEqual(linked(rootNone), [null, null], "detectTree does not assume a regulator when upstream is 'none'");
+  near(checked(rootNone).by.s1.current, 1.5, .06, "upstream: 'none' keeps 5V at 1.5 A without derived 3V3 input current");
+  assert.equal(checked(rootNone).by.s1.together, false, "5V has no derived regulator current when 3V3 upstream is 'none'");
+  assert.equal(R.drc(rootNone, defs3, rules({source: "pdn", current: 0, scope: WaffleDesignQueryRecord.selector("net", "5V")}), {types: ["currentCapacity"]}).violations.length, 0, "DRC sees no false violation when upstream is 'none'");
+  assert.ok(heat(rootNone).report.summary.pdnPower < heat(rails(true)).report.summary.pdnPower, "thermal map omits assumed regulator heat when upstream is 'none'");
+  for (const [d, times] of [[rails(true), 1], [chosen, 0], [header, 0], [rootNone, 0]]) for (const [k, list] of [...everywhere(d).map(r => r.notes), heat(d, true).report.notes, allRails(d)].entries()) assert.equal(list.filter(n => n === assumed).length, times, k + ": the assumed link is said " + times + " times");
+  const hlNone = P.headless({multi_stage: true, setups: rootNone.pdn.nets.map(n => ({net: n.net, voltage: n.voltage, source: n.source, loads: n.loads, return_net: n.returnNet, ...(n.upstream ? {upstream: n.upstream} : {})}))}, {project: () => ({documents: [rootNone], library: []}), board: p => p.documents[0], defsOf: () => defs3});
+  near(hlNone.results.find(r => r.net === "5V").current, 1.5, 1e-4, "MCP inline setups honor upstream: 'none'");
   // A load's return pad 0.1 mm from its supply's, so on one node of the grid. By hand: the tracks between the pads, with the signed current in each.
   {
     const x = 12.1, d = {...board(.25), outline: [[0, 0], [70, 0], [70, 50], [0, 50]], items: [place("J1", 60, 10, {1: "5V", 2: "GND"}), place("U1", 30, 10, {1: "5V", 2: "GND"}), place("J2", 10, 10, {1: "3V3", 2: "GND"}), place("U2", x, 10, {1: "3V3", 2: "GND"}), place("U3", 45, 30, {1: "3V3", 2: "GND"}),
@@ -300,6 +343,160 @@ const rules = (props, extra = {}) => {
     d.pdn = P.normalize({minPitch: .25, nets: [["5V", 5, "J1", [["U1", 1]]], ["3V3", 3.3, "J2", [["U2", 2], ["U3", .5]]]].map(([net, voltage, ref, loads]) => ({net, voltage, source: {ref}, loads: loads.map(([ref, current]) => ({ref, current})), returnNet: "GND"}))});
     const mm = 1000 * P.rhoAt(25) / .035, gnd = .5 ** 2 * (29 - x - 1) + .5 ** 2 * 14 + 1 ** 2 * 14 + .5 ** 2 * 18.5, supplies = 28 / 3 + .5 ** 2 * (19 + 34);
     near(1000 * heat(d).report.summary.pdnPower, mm * (gnd + supplies), .03, "heat with two return pads on one node");
+  }
+  // ---- 6c. #856 Part 1: worst-case partial-rail subsets (opposing rails on shared tracks, vias, connectors & cascades)
+  {
+    // Exact #856 3-rail opposing-return scenario: 5V and 3V3 return right-to-left (+1.5 A each) through 1 mm track g,
+    // while 1V8 returns left-to-right (-1.5 A). Each rail alone carries 1.5 A (<= 2.0 A allowed) and all-on cancels to
+    // 1.5 A (<= 2.0 A allowed), but with 1V8 off g carries 3.0 A and must fail across check, DRC and MCP headless.
+    const opp3 = {J1: [10, 10], J2: [10, 22], U3: [10, 34], U1: [60, 10], U2: [60, 22], J3: [60, 34],
+      gnd: [["g", 1, [10, 16], [60, 16]], ["gl", 4, [10, 16], [5, 16], [5, 40], [10, 40]], ["gl2", 4, [5, 28], [10, 28]],
+        ["gr", 4, [60, 16], [65, 16], [65, 40], [60, 40]], ["gr2", 4, [65, 28], [60, 28]]]};
+    const r3 = [["5V", 5, "J1", "U1", 1.5], ["3V3", 3.3, "J2", "U2", 1.5], ["1V8", 1.8, "J3", "U3", 1.5]];
+    const dWide = bank(r3, opp3);
+    near(Math.abs(inTrunk(all(dWide).fields.at(-1))), 1.5, .02, "#856 wide: all-on cancels to 1.5 A in g");
+    assert.equal(solves(dWide).length, 6, "#856 wide: zero redundant solves (2 per rail)");
+    const chkWide = checked(dWide), gw = chkWide.by.g;
+    near(gw.current, 3, .03, "#856 wide: partial subset {5V, 3V3} carries 3.0 A");
+    assert.deepEqual([gw.ok, gw.together, gw.partial, gw.rails], [false, false, true, ["5V", "3V3"]], "#856 wide: flags partial state");
+    assert.match(chkWide.violations.find(v => v.id === "g").detail, /^3\.\d\d A \(PDN, some rails off: 5V, 3V3\) raises/);
+    const drcWide = R.drc(dWide, defs3, rules({source: "pdn", current: 0, scope: WaffleDesignQueryRecord.selector("net", "GND")}), {types: ["currentCapacity"]}).violations;
+    assert.deepEqual(drcWide.map(v => v.id), ["g"], "#856 wide: DRC flags g");
+    near(drcWide[0].current.actual, 3, .03, "#856 wide: DRC reports 3.0 A");
+    const hostOf = d => ({project: () => ({documents: [d], library: [], rules: null}), board: p => p.documents[0], defsOf: () => defs3});
+    const mcpWide = C.headless({source: "pdn", only_failing: true}, hostOf(dWide));
+    assert.deepEqual(mcpWide.rows.map(r => [r.id, r.pdn_rails, r.pdn_subset, r.ok]), [["g", "partial", ["5V", "3V3"], false]], "#856 wide: MCP reports partial subset");
+    near(mcpWide.rows[0].current_a, 3, .03, "#856 wide: MCP reports 3.0 A");
+
+    // Narrow 1D chain track (width 0.5 mm < 3 * 0.25 mm): same 3-rail opposing scenario (1.0 A each vs ~1.35 A limit).
+    const dNarrow = bank([["5V", 5, "J1", "U1", 1], ["3V3", 3.3, "J2", "U2", 1], ["1V8", 1.8, "J3", "U3", 1]], opp3);
+    dNarrow.items.find(i => i.id === "g").width = .5;
+    near(Math.max(...all(dNarrow).fields.at(-1).chain.i.map(Math.abs)), 1, .01, "#856 narrow: all-on cancels to 1.0 A");
+    const gn = checked(dNarrow).by.g;
+    near(gn.current, 2, .01, "#856 narrow: partial subset carries 2.0 A");
+    assert.deepEqual([gn.ok, gn.together, gn.partial, gn.rails], [false, false, true, ["5V", "3V3"]], "#856 narrow: flags partial state");
+
+    // Diagonal (45°) wide 2D grid track: verifies signed axial projection (tx, ty) catches 3.0 A overload.
+    const dDiag = {...board(.25), outline: [[0, 0], [70, 0], [70, 70], [0, 70]], items: [
+      place("J1", 10, 10, {1: "5V", 2: "GND"}), place("U1", 40, 40, {1: "5V", 2: "GND"}),
+      place("J2", 10, 22, {1: "3V3", 2: "GND"}), place("U2", 40, 52, {1: "3V3", 2: "GND"}),
+      place("U3", 10, 34, {1: "1V8", 2: "GND"}), place("J3", 40, 64, {1: "1V8", 2: "GND"}),
+      track("s5V", "5V", 3, [[10, 10], [40, 40]]), track("s3V3", "3V3", 3, [[10, 22], [40, 52]]), track("s1V8", "1V8", 3, [[40, 64], [10, 34]]),
+      track("g", "GND", 1, [[10, 16], [40, 46]]),
+      track("gl", "GND", 4, [[10, 16], [5, 16], [5, 40], [10, 40]]), track("gl2", "GND", 4, [[5, 28], [10, 28]]),
+      track("gr", "GND", 4, [[40, 46], [45, 46], [45, 70], [40, 70]]), track("gr2", "GND", 4, [[45, 58], [40, 58]])]};
+    dDiag.pdn = P.normalize({minPitch: .25, nets: r3.map(([net, voltage, ref, load, current]) => ({net, voltage, source: {ref}, loads: [{ref: load, current}], returnNet: "GND"}))});
+    const gd = checked(dDiag).by.g;
+    near(gd.current, 3, .05, "#856 diagonal wide track: axial projection catches 3.0 A");
+    assert.deepEqual([gd.ok, gd.together, gd.partial], [false, false, true], "#856 diagonal wide track: flags partial state");
+
+    // Opposing-return via: 3 rails (1.0 A each) share one 0.3 mm GND via v1 (limit 1.68 A at 10 °C) between Top and Bottom.
+    // 5V and 3V3 return Bottom -> Top (+1.0 A each), 1V8 returns Top -> Bottom (-1.0 A). All-on = 1.0 A, partial = 2.0 A -> FAILS!
+    const dVia = {...board(.25), outline: [[0, 0], [70, 0], [70, 50], [0, 50]], items: [
+      place("J1", 10, 10, {1: "5V", 2: "GND"}), place("U1", 60, 10, {1: "5V", 2: "GND"}),
+      place("J2", 10, 22, {1: "3V3", 2: "GND"}), place("U2", 60, 22, {1: "3V3", 2: "GND"}),
+      place("U3", 10, 34, {1: "1V8", 2: "GND"}), place("J3", 60, 34, {1: "1V8", 2: "GND"}),
+      track("s5V", "5V", 3, [[10, 10], [60, 10]]), track("s3V3", "3V3", 3, [[10, 22], [60, 22]]), track("s1V8", "1V8", 3, [[60, 34], [10, 34]]),
+      // Left side (J1, J2, U3) on Top up to via v1 at (35, 16); right side (U1, U2, J3) goes down via v2 at (60, 16) to Bottom and returns to v1.
+      track("gl", "GND", 4, [[10, 16], [5, 16], [5, 40], [10, 40]]), track("gl2", "GND", 4, [[5, 28], [10, 28]]),
+      track("gt", "GND", 4, [[10, 16], [35, 16]]),
+      {id: "v1", kind: "via", net: "GND", x: 35, y: 16, diameter: .6, drill: .3},
+      {id: "gb", kind: "track", net: "GND", layer: "Bottom", width: 4, points: [[35, 16], [60, 16]]},
+      {id: "v2", kind: "via", net: "GND", x: 60, y: 16, diameter: 1.6, drill: 1.2},
+      track("gr", "GND", 4, [[60, 16], [65, 16], [65, 40], [60, 40]]), track("gr2", "GND", 4, [[65, 28], [60, 28]])]};
+    dVia.pdn = P.normalize({minPitch: .25, nets: [["5V", 5, "J1", "U1", 1], ["3V3", 3.3, "J2", "U2", 1], ["1V8", 1.8, "J3", "U3", 1]].map(([net, voltage, ref, load, current]) => ({net, voltage, source: {ref}, loads: [{ref: load, current}], returnNet: "GND"}))});
+    const allVia = all(dVia).fields.at(-1), v1Idx = allVia.meta.ids.pads.findIndex(p => p.id === "v1");
+    near(Math.abs(allVia.pads[v1Idx].i), 1, .01, "#856 via: all-on cancels to 1.0 A in v1");
+    const chkVia = checked(dVia), v1 = chkVia.by.v1;
+    near(v1.current, 2, .01, "#856 via: partial subset {5V, 3V3} puts 2.0 A through v1");
+    assert.deepEqual([v1.ok, v1.together, v1.partial, v1.rails], [false, false, true, ["5V", "3V3"]], "#856 via: v1 fails under partial subset");
+    assert.deepEqual(R.drc(dVia, defs3, rules({source: "pdn", current: 0, scope: WaffleDesignQueryRecord.selector("net", "GND")}), {types: ["currentCapacity"]}).violations.map(v => v.id), ["v1"], "#856 via: DRC flags v1");
+    assert.deepEqual(C.headless({source: "pdn", only_failing: true}, hostOf(dVia)).rows.map(r => [r.id, r.pdn_rails, r.pdn_subset]), [["v1", "partial", ["5V", "3V3"]]], "#856 via: MCP flags v1");
+
+    // Same-direction rails: worst-case equals all-on, labelled "together" (not "partial").
+    const same3 = {J1: [10, 10], J2: [10, 22], J3: [10, 34], U1: [60, 10], U2: [60, 22], U3: [60, 34], gnd: opp3.gnd};
+    const dSame = bank([["5V", 5, "J1", "U1", 1], ["3V3", 3.3, "J2", "U2", 1], ["1V8", 1.8, "J3", "U3", 1]], same3);
+    const gs = checked(dSame).by.g;
+    near(gs.current, 3, .03, "#856 same-direction: 3.0 A equals all-on");
+    assert.deepEqual([gs.ok, gs.together, gs.partial], [false, true, false], "#856 same-direction: stays 'together', not 'partial'");
+    assert.equal(C.headless({source: "pdn"}, hostOf(dSame)).rows.find(r => r.id === "g").pdn_rails, "together");
+
+    // Multi-rail single connector J1 supplying +5V, +3V3 and -5V on shared GND: all-on cancels to 1.5 A, partial {5V, 3V3} hits 3.0 A.
+    const pads4 = [pad(1, 0, 0, 2, 2), pad(2, 0, 6, 2, 2), pad(3, 6, 0, 2, 2), pad(4, 6, 6, 2, 2)];
+    const defs4 = new Map([["c", {id: "c", name: "c", footprint: {pads: pads4, shapes: []}}]]);
+    const dConn = {...board(.25), outline: [[0, 0], [70, 0], [70, 50], [0, 50]], items: [
+      place("J1", 10, 10, {1: "5V", 2: "GND", 3: "3V3", 4: "N5"}),
+      place("U1", 60, 10, {1: "5V", 2: "GND"}), place("U2", 60, 22, {1: "3V3", 2: "GND"}), place("U3", 60, 34, {1: "N5", 2: "GND"}),
+      track("s5V", "5V", 3, [[10, 10], [60, 10]]), track("s3V3", "3V3", 3, [[16, 10], [16, 22], [60, 22]]), track("sN5", "N5", 3, [[16, 16], [16, 34], [60, 34]]),
+      track("g", "GND", 1, [[10, 16], [60, 16]]), track("gr", "GND", 4, [[60, 16], [65, 16], [65, 40], [60, 40]]), track("gr2", "GND", 4, [[65, 28], [60, 28]])]};
+    dConn.pdn = P.normalize({minPitch: .25, nets: [["5V", 5, "U1"], ["3V3", 3.3, "U2"], ["N5", -5, "U3"]].map(([net, voltage, load]) => ({net, voltage, source: {ref: "J1"}, loads: [{ref: load, current: 1.5}], returnNet: "GND"}))});
+    const gc = C.check(dConn, defs4, {source: "pdn", max_rise: 10}).rows.find(r => r.id === "g");
+    near(gc.current, 3, .03, "#856 single connector bipolar: partial {5V, 3V3} hits 3.0 A");
+    assert.deepEqual([gc.ok, gc.together, gc.partial, gc.rails], [false, false, true, ["5V", "3V3"]]);
+
+    // Regulator cascade: (a) 5V -> 3V3 alone has NO double-counting (same as all-on: ~3.0 A, together: true, partial: false).
+    assert.deepEqual([fed.by.g.together, fed.by.g.partial], [true, false], "#856 cascade alone: no false partial or double-counting");
+    // (b) 5V -> 3V3 cascade (+1.5 A + +1.5 A on g) plus opposing 1V8 (-1.5 A): all-on cancels to 1.5 A, partial {5V, 3V3} hits 3.0 A (NOT 4.5 A!).
+    const dCasOpp = rails(true);
+    dCasOpp.outline = [[0, 0], [70, 0], [70, 45], [0, 45]];
+    dCasOpp.pdn = P.normalize({minPitch: .25, nets: [...dCasOpp.pdn.nets, {net: "1V8", voltage: 1.8, source: {ref: "J3"}, loads: [{ref: "U3", current: 1.5}], returnNet: "GND"}]});
+    dCasOpp.items.push(place("U3", 10, 34, {1: "1V8", 2: "GND"}), place("J3", 60, 34, {1: "1V8", 2: "GND"}), track("s3", "1V8", 3, [[60, 34], [10, 34]]),
+      track("gl3", "GND", 4, [[10, 16], [5, 16], [5, 40], [10, 40]]), track("gr3", "GND", 4, [[65, 28], [65, 40], [60, 40]]));
+    const gco = checked(dCasOpp).by.g;
+    near(gco.current, 3, .05, "#856 cascade + opposing rail: exact 3.0 A with zero double-counting");
+    assert.deepEqual([gco.ok, gco.together, gco.partial, gco.rails], [false, false, true, ["5V", "3V3"]], "#856 cascade + opposing rail: flags {5V, 3V3}");
+
+    // (c) Inverting cascade 5V -> -3V3 plus 1V8 (+1.5 A): on gx (40..60), 5V (+1.5) and 1V8 (+1.5) oppose -3V3 (-1.5).
+    // All-on cancels to 1.5 A on gx, partial {5V, 1V8} with -3V3 off fails gx at 3.0 A.
+    const dInv = structuredClone(minus);
+    dInv.outline = [[0, 0], [70, 0], [70, 45], [0, 45]];
+    dInv.pdn = P.normalize({minPitch: .25, nets: [...dInv.pdn.nets, {net: "1V8", voltage: 1.8, source: {ref: "J3"}, loads: [{ref: "U3", current: 1.5}], returnNet: "GND"}]});
+    dInv.items.push(place("J3", 10, 34, {1: "1V8", 2: "GND"}), place("U3", 60, 34, {1: "1V8", 2: "GND"}), track("s3", "1V8", 3, [[10, 34], [60, 34]]),
+      track("gl3", "GND", 4, [[10, 16], [5, 16], [5, 40], [10, 40]]), track("gr3", "GND", 4, [[65, 28], [65, 40], [60, 40]]));
+    const ginv = checked(dInv).by.gx;
+    near(ginv.current, 3, .05, "#856 inverting cascade + 3rd rail: partial {5V, 1V8} hits 3.0 A on gx");
+    assert.deepEqual([ginv.ok, ginv.together, ginv.partial, ginv.rails], [false, false, true, ["5V", "1V8"]]);
+
+    // (d) externalDerived basis return job (3V3 fed by 5V with returnNet: "") opposing 1V8 on GND:
+    // - when the single external-derived rail wins alone (5V own load doesn't cross g, 1V8 cancels all-on), label is "alone" (together: false, partial: false);
+    // - when 5V's own load aligns with external-derived 3V3 against opposing 1V8, label is "partial" with ["5V", "3V3"].
+    const extDerived = (u1AtRight, i3v3) => {
+      const u1x = u1AtRight ? 60 : 5, d = {...board(.25), outline: [[0, 0], [70, 0], [70, 45], [0, 45]], items: [
+        place("J1", 10, 10, {1: "5V", 2: "GND"}), place("U1", u1x, 10, {1: "5V", 2: "GND"}),
+        place("J2", 60, 22, {1: "3V3", 2: "GND", 3: "5V"}), place("U2", 60, 22, {1: "3V3"}),
+        place("U3", 10, 34, {1: "1V8", 2: "GND"}), place("J3", 60, 34, {1: "1V8", 2: "GND"}),
+        track("s1", "5V", 3, [[u1x, 10], [10, 10], [66, 10], [66, 22]]), track("s2", "3V3", 3, [[60, 22], [60, 24]]),
+        track("s3", "1V8", 3, [[60, 34], [10, 34]]), track("g", "GND", 1, [[10, 16], [60, 16]]),
+        track("gl", "GND", 4, [[10, 16], [5, 16], [5, 40], [10, 40]]),
+        track("gr", "GND", 4, [[60, 16], [65, 16], [65, 40], [60, 40]]), track("gr2", "GND", 4, [[65, 28], [60, 28]])]};
+      d.pdn = P.normalize({minPitch: .25, nets: [
+        {net: "5V", voltage: 5, source: {ref: "J1"}, loads: [{ref: "U1", current: 1.5}], returnNet: "GND"},
+        {net: "3V3", voltage: 3.3, source: {ref: "J2"}, loads: [{ref: "U2", current: i3v3}], returnNet: "", upstream: {net: "5V", ref: "J2", topology: "buck", efficiency: .88}},
+        {net: "1V8", voltage: 1.8, source: {ref: "J3"}, loads: [{ref: "U3", current: 1.5}], returnNet: "GND"}]});
+      return d;
+    };
+    // iin = 2.5 A (i3v3 = 2.5 * 0.88 * 5 / 3.3 = 10/3 A) alone wins over all-on (2.5 - 1.5 = 1.0 A): must report "alone", NOT "together"!
+    const dExtSingle = extDerived(false, 2.5 * .88 * 5 / 3.3), gExtSingle = checked(dExtSingle).by.g;
+    near(gExtSingle.current, 2.5, .04, "#856 externalDerived single winner: carries 2.5 A");
+    assert.deepEqual([gExtSingle.ok, gExtSingle.together, gExtSingle.partial], [false, false, false], "#856 externalDerived single winner: not mislabelled together/partial");
+    assert.equal(C.headless({source: "pdn"}, hostOf(dExtSingle)).rows.find(r => r.id === "g").pdn_rails, "alone");
+    // Aligning 5V own load (+1.5 A) + externalDerived 3V3 (+1.5 A) vs opposing 1V8 (-1.5 A) -> partial ["5V", "3V3"] at 3.0 A.
+    const dExtPart = extDerived(true, 1.5 * .88 * 5 / 3.3), gExtPart = checked(dExtPart).by.g;
+    near(gExtPart.current, 3, .05, "#856 externalDerived partial: 5V + 3V3 hits 3.0 A");
+    assert.deepEqual([gExtPart.ok, gExtPart.together, gExtPart.partial, gExtPart.rails], [false, false, true, ["5V", "3V3"]]);
+
+    // (e) Consistent 1e-4 threshold in readSubset: negligible (< 1e-4) aligning or opposing rails never emit
+    // contradictory single-rail partial states or overwrite together: true with partial: true.
+    const dTinyAlign = bank([["5V", 5, "J1", "U1", 1.5], ["3V3", 3.3, "J2", "U2", 1e-4], ["1V8", 1.8, "J3", "U3", 1.5]], opp3);
+    dTinyAlign.items.find(i => i.id === "g").width = .5;
+    const gta = checked(dTinyAlign).by.g;
+    near(gta.current, 1.5, 1e-3, "#856 negligible aligning rail stays at 1.5 A");
+    assert.deepEqual([gta.together, gta.partial], [false, false], "#856 negligible aligning rail does not emit single-rail partial");
+    const dTinyOpp = bank([["5V", 5, "J1", "U1", 1.5], ["3V3", 3.3, "J2", "U2", 1.5], ["1V8", 1.8, "J3", "U3", 1e-4]], opp3);
+    dTinyOpp.items.find(i => i.id === "g").width = .5;
+    const gto = checked(dTinyOpp).by.g;
+    near(gto.current, 3, 1e-3, "#856 negligible opposing rail stays at 3.0 A");
+    assert.deepEqual([gto.together, gto.partial], [true, false], "#856 negligible opposing rail does not overwrite together with partial");
   }
   log("Shared tracks: two 1.5 A rails over one GND track are checked at " + two.by.g.current.toFixed(2) + " A, a regulator's input at " + fed.by.in.current.toFixed(2) + " A");
 }
@@ -338,7 +535,7 @@ const rules = (props, extra = {}) => {
   // edit misses, and so does an edit the journal has not synced yet (the jobs are the key then).
   const p = Waffle.project("PDN cache"), d = structuredClone(doc);
   p.documents = [...p.documents.filter(x => x.kind !== "pcb"), d];
-  U.reset(); U.touch(p); U.sync(p);
+  U.reset(); Jn.touch(p); Jn.sync(p);
   let built = 0, serialised = 0;
   const stringify = JSON.stringify, counted = fn => {
     built = serialised = 0;
@@ -350,7 +547,7 @@ const rules = (props, extra = {}) => {
   assert.equal(counted(() => C.pdnCurrents(d, defs2)), first, "the journal key hits");
   assert.deepEqual([built, serialised], [0, 0], "a hit builds no job and serialises nothing");
   assert.deepEqual(missCost, [2, 0], "a miss builds the supply and return jobs once and serialises nothing");
-  item(d, "g2").layer = "Bottom"; U.touch(p); U.sync(p);
+  item(d, "g2").layer = "Bottom"; Jn.touch(p); Jn.sync(p);
   assert.equal(amps(C.pdnCurrents(d, defs2)), amps(C.pdnCurrents(d, defs2, {fresh: true})), "a committed edit misses the journal key");
   // The journal versions alone do not say which defs or which items array: another of either misses.
   const moved2 = new Map([["p2", {...defs2.get("p2"), footprint: {pads: [pad(1, 0, 0, 3, 3), pad(2, 0, -6, 3, 3)], shapes: []}}]]);
@@ -359,13 +556,13 @@ const rules = (props, extra = {}) => {
   d.items = d.items.map(i => i.id === "t3" ? {...i, layer: "Bottom"} : i);
   assert.equal(amps(C.pdnCurrents(d, defs2)), amps(C.pdnCurrents(d, defs2, {fresh: true})), "another items array misses the journal key");
   // A drag moves items outside the journal: while it runs the jobs are the key.
-  U.touch(p); U.sync(p); C.pdnCurrents(d, defs2);
+  Jn.touch(p); Jn.sync(p); C.pdnCurrents(d, defs2);
   globalThis.WaffleNavHost = {doc: () => d, drag: () => ({before: []})};
   item(d, "g2").layer = "Top";
   assert.equal(amps(C.pdnCurrents(d, defs2)), amps(C.pdnCurrents(d, defs2, {fresh: true})), "a drag in progress misses the journal key");
   delete globalThis.WaffleNavHost;
-  item(d, "g1").width = 1; U.touch(p);
-  assert.equal(U.documentVersions(d, undefined, true), null, "the journal has not synced the edit yet");
+  item(d, "g1").width = 1; Jn.touch(p);
+  assert.equal(Jn.documentVersions(d, undefined, true), null, "the journal has not synced the edit yet");
   assert.equal(amps(C.pdnCurrents(d, defs2)), amps(C.pdnCurrents(d, defs2, {fresh: true})), "an edit before the journal syncs misses the job key");
   // In the DRC worker the undo store has no root. The DRC engine's own journal (WaffleDRCOnline.snapshots;
   // the board mirror's in the worker) reaches the cache through WaffleRules.drc, so a pass over an

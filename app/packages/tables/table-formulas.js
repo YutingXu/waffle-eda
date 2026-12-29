@@ -318,7 +318,7 @@ globalThis.WaffleTableFormulas = (() => {
   const pools=new WeakMap();
   function report(project,doc,item,options={},state=item.widget.state) {
     const host=options.host || (G.WaffleNavHost?.project?.()===project ? G.WaffleNavHost : null);
-    const store=options.store ?? (host ? G.WaffleUndoStore : null),revision=options.revision ?? host?.revision?.() ?? 0;
+    const store=options.store ?? (host ? G.WaffleJournal : null),revision=options.revision ?? host?.revision?.() ?? 0;
     const context={...options,revision};
     if(options.authority)return engine({project,doc,item,store,authority:options.authority}).compute(state,context);
     let pool=pools.get(project);

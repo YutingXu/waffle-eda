@@ -244,7 +244,7 @@ globalThis.WafflePlanePlanner = (() => {
       const targetIds = PP.affected ? PP.affected(doc, [...ids, ...cutoutIds], defs) : ids;
       const toPour = targetIds.length ? targetIds : ids;
       if (toPour.length) {
-        pours = PP.repourWithin(doc, defs, toPour, {project: o.project});
+        pours = PP.repourWithin(doc, defs, toPour, {project: o.project, onProgress: o.onProgress});
       }
     }
     return {polygons: ids, cutouts: cutoutIds, regions: pours?.regions || 0, pours};

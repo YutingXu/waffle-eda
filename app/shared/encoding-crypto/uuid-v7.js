@@ -4,27 +4,42 @@
 globalThis.WaffleUUID = (() => {
   const maxTime = 0xffffffffffff;
   const maxTail = (1n << 74n) - 1n;
+  const LO_MAX = 0xffffffffffff;
+  const HI_MAX = 0x3ffffff;
 
   function create(now, tailSeed) {
-    let time = -1, tail = 0n;
+    let time = -1, hi = 0, lo = 0, stampPrefix = "";
+    const setTail = seed => {
+      const t = seed & maxTail;
+      lo = Number(t & 0xffffffffffffn);
+      hi = Number(t >> 48n);
+    };
+    const updateStamp = () => {
+      const s = time.toString(16).padStart(12, "0");
+      stampPrefix = s.slice(0, 8) + "-" + s.slice(8) + "-";
+    };
     return () => {
       const ms = now();
       if (!Number.isFinite(ms)) throw new RangeError("Invalid UUIDv7 timestamp.");
       const measured = Math.max(0, Math.min(maxTime, Math.trunc(ms)));
       if (measured > time) {
-        tail = tailSeed() & maxTail;
+        setTail(tailSeed());
         time = measured;
-      } else if (tail < maxTail) tail++;
-      else {
+        updateStamp();
+      } else if (lo < LO_MAX) {
+        lo++;
+      } else if (hi < HI_MAX) {
+        lo = 0;
+        hi++;
+      } else {
         if (time === maxTime) throw new RangeError("UUIDv7 timestamp and counter exhausted.");
-        tail = tailSeed() & maxTail;
+        setTail(tailSeed());
         time++;
+        updateStamp();
       }
-      const stamp = time.toString(16).padStart(12, "0");
-      const version = 0x7000 | Number(tail >> 62n);
-      const variant = 0x8000 | Number(tail >> 48n & 0x3fffn);
-      const end = (tail & 0xffffffffffffn).toString(16).padStart(12, "0");
-      return stamp.slice(0, 8) + "-" + stamp.slice(8) + "-" + version.toString(16) + "-" + variant.toString(16) + "-" + end;
+      const version = 0x7000 | (hi >>> 14);
+      const variant = 0x8000 | (hi & 0x3fff);
+      return stampPrefix + version.toString(16) + "-" + variant.toString(16) + "-" + lo.toString(16).padStart(12, "0");
     };
   }
 
@@ -37,10 +52,13 @@ globalThis.WaffleUUID = (() => {
     const nodeRequire = require;
     crypto = /** @type {{webcrypto: Crypto}} */ (nodeRequire("node:crypto")).webcrypto;
   }
+  const pool = new Uint8Array(256);
+  let poolPos = pool.length;
   const next = create(() => Date.now(), () => {
     if (crypto?.getRandomValues) {
+      if (poolPos + 10 > pool.length) { crypto.getRandomValues(pool); poolPos = 0; }
       let tail = 0n;
-      for (const byte of crypto.getRandomValues(new Uint8Array(10))) tail = tail << 8n | BigInt(byte);
+      for (let i = 0; i < 10; i++) tail = tail << 8n | BigInt(pool[poolPos++]);
       return tail;
     }
     if (initial !== null) return initial;
@@ -49,13 +67,12 @@ globalThis.WaffleUUID = (() => {
   const isV7 = value => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
 
   // Deterministic RFC 4122 UUIDv5 under Waffle's namespace (2777f222-749b-4685-a1d8-4996d0fa5821).
-  const enc = new TextEncoder();
   const NS = Uint8Array.from([0x27, 0x77, 0xf2, 0x22, 0x74, 0x9b, 0x46, 0x85, 0xa1, 0xd8, 0x49, 0x96, 0xd0, 0xfa, 0x58, 0x21]);
   const W = new Int32Array(80), HEX = Array.from({length: 256}, (_, i) => (i < 16 ? "0" : "") + i.toString(16));
-  let block = new Uint8Array(128), blockView = new DataView(block.buffer);
+  let enc = null, block = new Uint8Array(128), blockView = new DataView(block.buffer);
   const byteHex = (v, s) => HEX[(v >>> s) & 255];
   function v5(name) {
-    const text = enc.encode(String(name ?? "")), length = 16 + text.length, size = Math.ceil((length + 9) / 64) * 64;
+    const text = (enc ??= new TextEncoder()).encode(String(name ?? "")), length = 16 + text.length, size = Math.ceil((length + 9) / 64) * 64;
     if (block.length < size) { block = new Uint8Array(size * 2); blockView = new DataView(block.buffer); }
     const input = block, view = blockView;
     input.fill(0, 0, size); input.set(NS); input.set(text, 16); input[length] = 128; view.setUint32(size - 4, length * 8);

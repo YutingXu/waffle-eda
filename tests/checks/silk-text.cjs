@@ -309,16 +309,16 @@ try {
   }
   // A library edit checks the board again whole; so does a schematic edit, without the board geometry.
   for (const where of ["board", "footprint", "schematic", "library", "schematic library"]) for (const editor of [false, true]) {
-    const U = WaffleUndoStore, G = WaffleResolvedGeometry, example = make(where), {doc, defs, project, edits} = example, engine = WaffleDRCView.online();
-    U.reset(); U.touch(project); U.sync(project);
+    const U = WaffleUndoStore, J = WaffleJournal, G = WaffleResolvedGeometry, example = make(where), {doc, defs, project, edits} = example, engine = WaffleDRCView.online();
+    U.reset(); J.touch(project); J.sync(project);
     const text = {documentId: doc.id, instancePath: [], kind: "item", id: "shows"};
     steps(where + (editor ? " (editor)" : " (undo journal)"), example, edited => {
-      if (edited) U.record(project, edits.def ? {library: [edits.def]} : {doc: edits.doc, items: [edits.item]});
-      const from = engine.at(), changes = U.recordedChanges(doc, from, 8192), v = U.documentVersions(doc, project, true);
+      if (edited) J.record(project, edits.def ? {library: [edits.def]} : {doc: edits.doc, items: [edits.item]});
+      const from = engine.at(), changes = J.recordedChanges(doc, from, 8192), v = J.documentVersions(doc, project, true);
       const geometry = editor ? G.read({kind: "editor", project, root: doc}) : undefined;
       if (geometry) assert.deepEqual(receipts.ownerBounds(geometry, text), receipts.ownerBounds(G.read({kind: "snapshot", project, root: doc, revision: geometry.revision}), text), where + ": the text as resolved now");
       return engine.update(doc, defs, rules, {from, to: changes?.seq, ids: changes?.ids, items: changes?.items, outer: [v.floor, v.outer, v.project, v.parameters, v.library, v.others].join("/"),
-        library: v.library, pours: v.pours, floor: v.floor, project, journal: U, geometry});
+        library: v.library, pours: v.pours, floor: v.floor, project, journal: J, geometry});
     }, where === "board" || where === "footprint" || where === "schematic" && editor);
   }
 }

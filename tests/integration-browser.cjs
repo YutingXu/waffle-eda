@@ -316,6 +316,8 @@ async function extensionPackages(browser){
   await require("./extensions/browser-extension-themes.js")(browser);
   await require("./extensions/browser-extension-dialogs.cjs")(browser);
   await require("./extensions/browser-script-transactions.js")(browser);
+  await require("./extensions/browser-held-part-scripts.cjs")(browser);
+  await require("./extensions/browser-engine-calls.js")(browser);
   console.log("PASS cold extension runtime at Welcome, installed activation, offline first use and load retry");
 }
 
@@ -1003,7 +1005,7 @@ async function runStep(step){
   const executable=option("--executable")&&path.resolve(option("--executable"));
   if(executable)process.env.CHROME=executable; // for a step that starts a Chromium of its own
   const browser=await retryWait(()=>playwright().chromium.launch({
-    headless:true, timeout:8000, ...(executable?{executablePath:executable}:{channel:"chrome"})
+    headless:true, timeout:process.env.CI?30000:8000, ...(executable?{executablePath:executable}:{channel:"chrome"})
   }));
   try{
     const [run,args=browser=>[browser]]=[].concat(step);

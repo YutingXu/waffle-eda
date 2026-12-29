@@ -1,6 +1,10 @@
 "use strict";
+if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if (!globalThis.WafflePCBText && typeof require === "function") require("../pcb-editing/pcb-text.js");
+if (!globalThis.WaffleStackup && typeof require === "function") require("../pcb-stackup/stackup.js");
+if (!globalThis.WaffleViaStack && typeof require === "function") require("../pcb-stackup/viastack.js");
 if (!globalThis.WaffleGeometryMaterial && typeof require === "function") require("../../kernel/geometry/geometry-material.js");
+if (!globalThis.WafflePolygonPour && typeof require === "function") require("../pcb-pours/polygon-pour.js");
 if (!globalThis.WaffleMaskOpenings && typeof require === "function") require("../../kernel/geometry/mask-openings.js");
 if (!globalThis.WafflePickAndPlace && typeof require === "function") require("./pick-and-place.js");
 if (!globalThis.WaffleDRCPours && typeof require === "function") require("../drc/drc-pours.js");
@@ -348,14 +352,14 @@ globalThis.WaffleFabOutputs = (() => {
   // changed). Never stale copper and never none in its place. Regions imported without an editable
   // pour (noneditable artwork) are plotted as stored and reported. defer: report the pours that need
   // the fill ("pending", no regions) instead of solving here (the dialog settles them in the editor).
-  function copperFor(doc, defs, project, defer) {
+  function copperFor(doc, defs, project, defer, onProgress) {
     const P = globalThis.WafflePolygonPour, stored = WaffleCopper.regions(doc);
     // A flattened panel holds the copper of its boards (panel.js flatten): it is never filled as one board.
     if (doc.panelCopper?.error) throw Error(doc.panelCopper.error);
     if (doc.panelCopper) return {...doc.panelCopper, regions: stored};
     // "stored": the poured copper the design holds, as the editor draws it (the 3D view). Never fills.
     if (defer === "stored") return {state: stored.length ? "current" : "none", regions: stored, filled: [], pending: [], imported: null};
-    if (P?.outputCopper) return P.outputCopper(doc, defs, {project, solve: !defer});
+    if (P?.outputCopper) return P.outputCopper(doc, defs, {project, solve: !defer, onProgress});
     const imported = n => n ? {count: n, fresh: !!globalThis.WafflePCBPours?.matchesSignature?.(doc, defs, project)} : null;
     const engine = stored.some(r => r.polygon != null) || (doc.items || []).some(i => i.kind === "polygon" && !i.shelved && !i.cutout);
     if (!stored.length && !engine) return {state: "none", regions: [], filled: [], pending: [], imported: null};
@@ -453,6 +457,10 @@ globalThis.WaffleFabOutputs = (() => {
     }
     return {t: "stroke", points, width, ...attrs};
   }
+  // The writers need cutouts that lie inside the outline and apart. Where one crosses the outline, or some meet, overlap
+  // or lie inside another, the ink is what none of them covers.
+  const inkAreas = ({outer, holes}) => holes.length ? WaffleGeometryMaterial.profile(outer, holes) : [{outer, holes}];
+  const corners = loop => Array.isArray(loop[0]) ? loop : loop.map(edge => edge.a);
   function regionPlot({outer, holes}, placement, signed = false) {
     const S = globalThis.WaffleBoardShape, C = globalThis.WaffleGeometryCurves;
     const path = loop => loop.map(edge => {
@@ -485,11 +493,11 @@ globalThis.WaffleFabOutputs = (() => {
         for (const stroke of outlineStrokes(ink)) yield {...stroke, polarity};
       } else yield {...trackPlot(feature, item), polarity};
     } else if (ink.kind === "region") {
-      for (const island of ink.islands) yield {...regionPlot(island, null, true), polarity};
+      for (const island of ink.islands) for (const area of inkAreas(island)) yield {...regionPlot(area, null, true), polarity};
     }
   }
   const outputCopper = (project, doc, defs, options) =>
-    copperFor(doc, defs, project, options?.pourFill === "stored" ? "stored" : options?.pourFill === "defer");
+    copperFor(doc, defs, project, options?.pourFill === "stored" ? "stored" : options?.pourFill === "defer", options?.onProgress);
   // The copper the outputs of one board plot, for a panel that places it.
   function boardCopper(input, requested, options) {
     const {project, doc} = boardFor(input, requested, options);
@@ -639,8 +647,8 @@ globalThis.WaffleFabOutputs = (() => {
         if (ink.unsupported) note("Characters missing from the stroke font were plotted as \"?\".", ink.unsupported);
         if (ink.fallback) note(ink.fallback);
         for (const st of ink.strokes) add(layer, {t:"stroke",points:st.points,width:st.width,fn});
-        for (const {outer,holes} of ink.polygons)
-          add(layer, holes.length ? {t:"region",points:outer,holes,fn} : {t:"region",points:outer,fn});
+        for (const polygon of ink.polygons) for (const {outer,holes} of inkAreas(polygon))
+          add(layer, holes.length ? {t:"region",points:corners(outer),holes:holes.map(corners),fn} : {t:"region",points:corners(outer),fn});
         return;
       }
       const attributes = clear ? {polarity:"clear"} : {fn, ...net};
@@ -659,9 +667,8 @@ globalThis.WaffleFabOutputs = (() => {
           const arc = plotArc(placed, C.arcEndAngle(placed));
           add(layer, {t:"stroke", points:s.points.map(place), arc, width:ink.width, ...attributes});
         } else if (kind === "region") {
-          const island = ink.islands[0];
-          const region = analytic ? regionPlot(island, placement) : {t:"region", points:island.outer.map(edge => edge.a)};
-          add(layer, {...region, ...attributes});
+          for (const area of inkAreas(ink.islands[0]))
+            add(layer, {...(analytic ? regionPlot(area, placement, !!clear) : {t:"region", points:area.outer.map(edge => edge.a)}), ...attributes});
         } else if (kind === "outline" && analytic) {
           for (const stroke of outlineStrokes(ink, placement, true)) add(layer, {...stroke, ...attributes});
         } else if (ink.kind === "stroke") {
@@ -838,6 +845,7 @@ globalThis.WaffleFabOutputs = (() => {
       const safe = WafflePolygonPour.protectStoredLands(doc, cu.regions, bigLands, {project, defs});
       if (safe !== cu.regions) {
         cu.regions = safe;
+        cu.adjusted = true;
         note("Stored artwork was cleared around overlapping via-stack lands. Check the affected pour before fabrication.");
       }
     }
@@ -909,18 +917,32 @@ globalThis.WaffleFabOutputs = (() => {
     // Poured copper against all other copper, keep-outs and the board edge (drc-pours.js), on the fill these outputs
     // plot: outputs never leave with a fill DRC has not seen. The pour engine trusts the polygon's own clearance, so
     // this is the only check of what the fab will etch.
-    let pourClearance = null;
+    const model = prepareDrills({doc, defs, project, stack, stackStored: physical.stored, physicalStack:physical.resolved, getDrillPairs,
+      expansionRules: !!maskRules, dnp, layers, optInMechanical, drills, placedDrillTable, ...(retainedDrill && {sourceDrillSize:retainedDrill.size}), parts, outline, boardShape, extents, pours, copper: cu, pourRegions, notes, flex, layerIssues, hdi, pourClearance: null});
     if (pours === "current" && options?.pourCheck !== false) {
-      try {
-        pourClearance = WaffleDRCPours.verify(doc, defs, null, {project, regions: cu.regions}).violations;
-        const [first] = pourClearance;
-        if (first) note(["Poured copper breaks the board's design rules (" + pourClearance.length + " place" + (pourClearance.length === 1 ? "" : "s") + ", first: ", first.said?.title ?? first.title,
-          ...(first.required ? [", ", first.actual, " where ", first.required, " is required"] : []), "). Fix the pour's clearance or the copper, repour and check again."]);
-      } catch (e) { note("Poured copper could not be checked against the design rules: " + e.message); }
+      try { applyPourClearance(model, WaffleDRCPours.verify(doc, defs, null, {project, regions: cu.regions}).violations); }
+      catch (e) { applyPourClearance(model, null, e); }
     }
-    return prepareDrills({doc, defs, project, stack, stackStored: physical.stored, physicalStack:physical.resolved, getDrillPairs,
-      expansionRules: !!maskRules, dnp, layers, optInMechanical, drills, placedDrillTable, ...(retainedDrill && {sourceDrillSize:retainedDrill.size}), parts, outline, boardShape, extents, pours, copper: cu, pourRegions, notes, flex, layerIssues, hdi, pourClearance});
+    return model;
   }
+  function applyPourClearance(model, violations, error) {
+    if (error) {
+      const text = "Poured copper could not be checked against the design rules: " + (error.message || error);
+      model.notes.set(text, (model.notes.get(text) || 0) + 1);
+      return;
+    }
+    model.pourClearance = violations;
+    const [first] = violations || [];
+    if (!first) return;
+    const m = ["Poured copper breaks the board's design rules (" + violations.length + " place" + (violations.length === 1 ? "" : "s") + ", first: ", first.said?.title ?? first.title,
+      ...(first.required ? [", ", first.actual, " where ", first.required, " is required"] : []), "). Fix the pour's clearance or the copper, repour and check again."];
+    const text = Waffle.units.sentence(m);
+    if (text !== m) model.notes.said[text] = m;
+    model.notes.set(text, (model.notes.get(text) || 0) + 1);
+  }
+  // Page-only off-thread pour checker registered by fab-outputs-ui.js (keeps fab-outputs.js headless-clean).
+  let pourChecker = null;
+  const setPourChecker = fn => { pourChecker = typeof fn === "function" ? fn : null; };
 
   // ---------------------------------------------------------------------------
   // Output layer catalogue (Altium extensions and X2 file functions).
@@ -2416,9 +2438,10 @@ globalThis.WaffleFabOutputs = (() => {
     }
     return {name: stemOf(model, p.options) + "-Fabrication.zip", files, warnings: [...new Set([...warnings(model), ...(p.extraWarnings || [])])], model, options: p.options};
   }
-  function build(project, requested, options) {
+  // onProgress(x): while it fills the copper pours that the board does not hold.
+  function build(project, requested, options, onProgress) {
     const steps = packageSteps(analyse(project, requested, {strictLayers:options?.strictLayers, provenance:options?.provenance,
-      omitUnconnectedMidLayerPads:options?.omitUnconnectedMidLayerPads}), options);
+      omitUnconnectedMidLayerPads:options?.omitUnconnectedMidLayerPads, onProgress}), options);
     let r; do { r = steps.next(); } while (!r.done); return r.value;
   }
   function zip(result) {
@@ -2447,7 +2470,10 @@ globalThis.WaffleFabOutputs = (() => {
     const {boardOptions} = memory;
     // Closing the dialog cancels a fill it is waiting for (a Repour All it started commits nothing) and any export.
     const download = new AbortController();
+    const sessionStill = ctx.host ? WaffleProjectSession.capture(ctx.host, {revision: true}) : () => ctx.isCurrent?.() !== false;
     let model = null, options = null, busy = false, current = "gerber", settling = null, modelVersion = null, choice = 0, stats = "", message = "", d = null;
+    let pourTicket = 0, pourAbort = null;
+    const stopPourCheck = () => { pourTicket++; pourAbort?.abort(); pourAbort = null; };
     const panel = {gerber: el("div"), drill: el("div"), assembly: el("div"), files: el("div")}, warn = el("div");
     // The footer status: the board's counts, or what the dialog is doing or why it failed.
     const say = (text = "") => { message = text; d?.update({status: text || stats}); };
@@ -2468,14 +2494,14 @@ globalThis.WaffleFabOutputs = (() => {
       d?.update({body: [warn, panel[key]]});
     }
     const boardSelect = select(boards.map(b => [b.id, b.name]), doc.id, "Board", ({target}) => {
-      choice++; settling?.abort(); settling = null; doc = board(target.value); options = null;
+      choice++; settling?.abort(); settling = null; stopPourCheck(); doc = board(target.value); options = null;
       d.update({title: title()});
       load();
     });
     const title = () => "Fabrication outputs · " + doc.name;
     const board = id => ctx.project.documents.find(b => b.id === id && b.kind === "pcb") || doc;
     function version() {
-      const v = globalThis.WaffleUndoStore?.documentVersions?.(doc, ctx.project);
+      const v = globalThis.WaffleJournal?.documentVersions?.(doc, ctx.project);
       const rev = ctx.revision?.();
       return v || rev != null ? {rev, board: v && [v.floor, v.items, v.outer, v.pours, v.project, v.parameters, v.library, v.assembly].join("/")} : null;
     }
@@ -2494,50 +2520,86 @@ globalThis.WaffleFabOutputs = (() => {
       // Only explicit choices override the board, project or fab profile at export.
       options ??= {...defaults(), fileStem: defaultStem(ctx.project, doc), ...boardOptions.get(doc.id)};
       // Check each snapshot. A board switch or live edit can introduce the first scoped rule.
-      const board = doc;
+      const board = doc, offThreadPours = ctx.checkPours || pourChecker;
+      stopPourCheck();
       try {
         if (globalThis.WaffleGeometryReceipts.requiresRuleQuery(ctx.project, board)) {
           model = null;
           await globalThis.WaffleLazy.need(["WaffleDesignQuery", "WaffleQueryExchange"]);
-          if (download.signal.aborted || board !== doc || ctx.isCurrent?.() === false) return;
+          if (download.signal.aborted || board !== doc || !sessionStill() || ctx.isCurrent?.() === false) return;
         }
-        model = analyse(ctx.project, board, {pourFill: fill ? undefined : "defer", omitUnconnectedMidLayerPads: options.omitUnconnectedMidLayerPads});
+        model = analyse(ctx.project, board, {pourFill: fill ? undefined : "defer", omitUnconnectedMidLayerPads: options.omitUnconnectedMidLayerPads, ...(offThreadPours ? {pourCheck: false} : null)});
         modelVersion = version();
       } catch (e) {
         if (board === doc && !download.signal.aborted) { model = null; say(e.message); }
         return;
       }
       render();
-      if (model.pours === "pending") ready().catch(() => {});
+      if (model.pours === "pending") { ready().catch(() => {}); return; }
+      if (offThreadPours && model.pours === "current" && model.copper?.regions?.length) {
+        const ticket = ++pourTicket, ac = pourAbort = new AbortController(), checkedModel = model, ver = modelVersion;
+        const still = () => !download.signal.aborted && !ac.signal.aborted && ticket === pourTicket && board === doc && model === checkedModel &&
+          sessionStill() && ctx.isCurrent?.() !== false && (!ctx.currentProject || ctx.currentProject() === ctx.project) && (!ver || sameVersion(ver, version()));
+        Promise.resolve().then(() => offThreadPours(checkedModel.project, checkedModel.doc, checkedModel, still, ac.signal)).then(violations => {
+          if (pourAbort === ac) pourAbort = null;
+          if (!still() || violations == null) return;
+          applyPourClearance(checkedModel, violations);
+          renderWarnings();
+        }, error => {
+          if (pourAbort === ac) pourAbort = null;
+          if (!still() || error?.cancelled || error?.name === "AbortError") return;
+          applyPourClearance(checkedModel, null, error);
+          renderWarnings();
+          ctx.info?.("Poured copper could not be checked against the design rules: " + (error.message || error));
+        });
+      }
     }
     function ready() {
       if (model && model.pours !== "pending") return Promise.resolve(model);
       if (settling) return settling.promise;
       const P = globalThis.WafflePolygonPour, ac = new AbortController(), board = doc;
+      let last = {done: 0, total: 0}, follow = null;
       say("Filling copper pours before making outputs…");
-      const progress = p => { if (settling?.ac === ac && p.total) say("Filling copper pours: " + p.done + " of " + p.total + "…"); };
+      const progress = p => {
+        if (settling?.ac !== ac || !p.total) return;
+        last = p;
+        if (follow) follow(p); else say("Filling copper pours: " + p.done + " of " + p.total + "…");
+      };
       const promise = (P?.settle ? P.settle(board, new Map(ctx.project.library.map(x => [x.id, x])), {project: ctx.project, signal: ac.signal, onProgress: progress}) : Promise.resolve())
         .then(async () => {
           if (ac.signal.aborted) throw Object.assign(Error("Cancelled."), {name: "AbortError"});
-          settling = null;
-          if (board !== doc) return ready();
+          if (board !== doc) { if (settling?.ac === ac) settling = null; return ready(); }
           say("");
           // Whatever is still out of date (a pour Repour All left, another board) is filled on a copy.
           await load(true);
+          if (settling?.ac === ac) settling = null;
           if (!model) throw Error(message || "The outputs could not be analysed.");
           return model;
         }, e => { if (settling?.ac === ac) { settling = null; if (!ac.signal.aborted) say(e?.name === "AbortError" ? "" : e.message); } throw e; });
-      settling = {ac, promise, abort: () => ac.abort()};
+      settling = {ac, promise, abort: () => ac.abort(), subscribe(fn) { follow = fn; fn(last); }};
       return promise;
     }
+    // An export that waits for the copper shows its progress in the footer, with Cancel, which ends the export and the fill.
+    async function filled() {
+      const done = ready(), fill = settling;
+      if (!fill) return done;
+      const line = K.statusLine(message || stats), active = d.ownerDocument?.activeElement;
+      let stopped = false;
+      d.update({status: line});
+      K.jobProgress(line, {done, subscribe: fill.subscribe, cancel() { stopped = true; fill.abort(); }}, () => "Filling copper pours", active && d.contains(active) ? active : null);
+      try { return await done; } catch (e) { throw stopped ? Error("Export cancelled.") : e; }
+    }
     function remember() { const {date, ...rest} = options; void date; boardOptions.set(doc.id, rest); }
+    function renderWarnings() {
+      const items = model ? warnings(model, unit) : [];
+      warn.replaceChildren(...(items.length ? [K.notice({tone: "warning", items})] : []));
+    }
     function render() {
       const holes = model.drills.length, parts = model.parts.length;
       stats = model.stack.length + " copper layers · " + parts + " component" + (parts === 1 ? "" : "s") + " · " + holes + " drill hit" + (holes === 1 ? "" : "s") +
         (model.pours === "current" ? " · " + model.pourRegions + (model.pourRegions === 1 ? " pour region" : " pour regions") : model.pours === "pending" ? " · copper pours filling" : "");
       // The warnings: one notice holding a list, one item per warning.
-      const items = warnings(model, unit);
-      warn.replaceChildren(...(items.length ? [K.notice({tone: "warning", items})] : []));
+      renderWarnings();
       renderGerber(); renderDrill(); renderAssembly();
       show(current);
       say(message);
@@ -2677,7 +2739,7 @@ globalThis.WaffleFabOutputs = (() => {
           checkDownload(selected);
         }
         if (!model) throw Error(message || "The outputs could not be analysed.");
-        await ready();
+        await filled();
         const source = modelVersion, check = () => checkDownload(selected, source);
         check();
         say("Generating…");
@@ -2696,13 +2758,13 @@ globalThis.WaffleFabOutputs = (() => {
     }
     const step3d = globalThis.WaffleSTEP ? [{label: "Export 3D model…", run: () => { WaffleSTEP.open(Object.create(ctx, {doc: {value: doc}})); }}] : [];
     await load();
-    if (ctx.isCurrent?.() === false) { settling?.abort(); return; }
+    if (!sessionStill() || ctx.isCurrent?.() === false) { settling?.abort(); stopPourCheck(); download.abort(); return; }
     d = globalThis.WaffleShell.dialog({title: title(), status: message || stats, size: "large", height: 720, labelWidth: 160, className: "fab-dialog",
       tabs: {items: [["gerber", "Gerber"], ["drill", "NC drill"], ["assembly", "Assembly"], ["files", "Files"]], value: current, onChange: show},
       ...(boards.length > 1 ? {headActions: [K.toolbarField("Board", boardSelect)]} : {}), body: [warn, panel[current]],
       initialFocus: dialog => boards.length > 1 ? boardSelect : dialog.querySelector(".ui-tab[aria-selected=true]"),
       actions: [...step3d, {label: "Cancel", role: "dismiss"}, {label: "Export fab ZIP", role: "primary", default: false, run: () => save()}],
-      onClose() { choice++; settling?.abort(); download.abort(); }});
+      onClose() { choice++; settling?.abort(); stopPourCheck(); download.abort(); }});
     return d;
   }
 
@@ -2720,7 +2782,7 @@ globalThis.WaffleFabOutputs = (() => {
     };
   }
   const filterPlan = (p, pred) => ({...p, files: p.files.filter(pred)});
-  return Object.freeze({open, exposedAt, analyse, plan, filterPlan, build, contourPlan, arcFits, generate, zip, gerber, drill, createPreparation, prepareDrills, drillGroups, drillTools, drillFunction, pinNamer, drillMapLayer, drillReport, x2Field, layerCheck, pickPlace, assembly, gerberLayers,
+  return Object.freeze({open, setPourChecker, exposedAt, analyse, plan, filterPlan, build, contourPlan, arcFits, generate, zip, gerber, drill, createPreparation, prepareDrills, drillGroups, drillTools, drillFunction, pinNamer, drillMapLayer, drillReport, x2Field, layerCheck, pickPlace, assembly, gerberLayers,
     strokeText, drawingText, regionDrawingNumber, padShape, padGeom, expandPad, padOutline, pourStatus, boardCopper, copperText, defaults, settle, glyphs, cutIns,
     plotPad, maskIndex, stepArtwork, tidy, simpleLoops, fracture, originFor, drillOriginFor, projectCam, originText, warnings, baseName, defaultStem, isoDate, csvCell, specialText, VERSION});
 })();

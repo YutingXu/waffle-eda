@@ -74,7 +74,7 @@ globalThis.WaffleQueryView = (() => {
   // The objects of a document by id: the journal's projection while it has one (no list is read),
   // else an index of the list.
   function itemsById(doc) {
-    const U = globalThis.WaffleUndoStore;
+    const U = globalThis.WaffleJournal;
     const byId = !host?.drag?.()?.before && U?.documentItems?.(doc, host?.project?.())?.byId;
     if (byId) return byId;
     const m = new Map();
@@ -211,6 +211,7 @@ globalThis.WaffleQueryView = (() => {
   const subsOf = st => [...st.marks.subs.values()].flat();
   function apply(text, m = modes, o = {}) {
     if (!host) return null;
+    if (!o.quiet) host.putMoveBack?.();
     const doc = host.doc();
     if (doc.kind === "panel") {host.info("The Filter panel works on schematics and boards."); return null;}
     const started = Date.now();
@@ -220,13 +221,22 @@ globalThis.WaffleQueryView = (() => {
   }
   async function applyIndexed(text,m = modes,o = {}) {
     if (!host) return null;
-    const doc=host.doc(),project=host.project(),revision=host.revision(),started=Date.now();
-    if (doc.kind === "panel") {host.info("The Filter panel works on schematics and boards.");return null;}
     stopApply();
     const controller=applyController=new AbortController();
-    const isCurrent=()=>!controller.signal.aborted && project===host.project() && doc===host.doc() &&
-      revision===host.revision() && (o.isCurrent?.() ?? true);
+    let off;
     try {
+      if (!o.quiet) host.putMoveBack?.();
+      else if (host.drag?.()?.before) {
+        if (!host.afterWorkspaceGesture) return null;
+        await host.afterWorkspaceGesture(() => {});
+        if (controller.signal.aborted || o.isCurrent?.() === false) return null;
+      }
+      const doc=host.doc(),project=host.project(),revision=host.revision(),started=Date.now();
+      if (doc.kind === "panel") {host.info("The Filter panel works on schematics and boards.");return null;}
+      let moved=false;
+      off=host.on?.("move-end",changed=>{moved ||= changed;});
+      const isCurrent=()=>!controller.signal.aborted && !moved && !host.drag?.()?.before && project===host.project() && doc===host.doc() &&
+        revision===host.revision() && (o.isCurrent?.() ?? true);
       const r=await runIndexed(project,doc,text,{defs:host.defs(),revision,signal:controller.signal,isCurrent,
         timeLimit:o.timeLimit ?? 3000,suggestions:o.suggestions});
       if(r.kind==="net" && r.count && !globalThis.WaffleCrossProbe && isCurrent())
@@ -235,8 +245,10 @@ globalThis.WaffleQueryView = (() => {
       if(r.ok && (r.complete || r.count))applyResult(doc,text,r,m,o,started);
       return r;
     } catch (error) {
-      return isCurrent() ? {ok:false,diagnostics:[{message:error.message,span:[0,text.length]}]} : null;
+      return !controller.signal.aborted && !host.drag?.()?.before && (o.isCurrent?.() ?? true)
+        ? {ok:false,diagnostics:[{message:error.message,span:[0,text.length]}]} : null;
     } finally {
+      off?.();
       if(applyController===controller)applyController=undefined;
     }
   }
@@ -464,7 +476,7 @@ globalThis.WaffleQueryView = (() => {
         const previous=applied;
         if(applyController || !previous?.text || previous.docId!==host.currentId())return;
         void applyIndexed(previous.text,{...previous.modes,select:false,zoom:false},
-          {quiet:true,scope:previous.scope,isCurrent:()=>applied===previous});
+          {quiet:true,scope:previous.scope,isCurrent:()=>applied===previous && previous.docId===host.currentId()});
       }, 300);
     });
     host.on("document", () => {stopApply();if(ui)ui.published=null;if(ui && panel && !panel.hidden){ui.fillWhich();validate();}});
@@ -878,7 +890,7 @@ globalThis.WaffleQueryView = (() => {
 
       if (!result || needsCaseCheck) {
         const overlay = matchesCommitted ? undefined : workingOverlayRelation(project, doc, defs, working);
-        const previewCtx = D.context(project, doc, {defs, revision: editorHost?.revision?.(), signal, ...(overlay ? {relation: overlay} : {})});
+        const previewCtx = D.context(project, doc, {defs, revision: editorHost?.revision?.(), signal, retainGeometry: false, ...(overlay ? {relation: overlay} : {})});
         const localPrepared = await Q.prepare(lowered.scope, previewCtx);
         if (!isCurrent() || !localPrepared?.ok) return;
         const localRes = await I.runDocument(localPrepared.plan, previewCtx, {
@@ -910,7 +922,7 @@ globalThis.WaffleQueryView = (() => {
       const overlay = workingMatchesCommitted(project, doc, working) ? undefined : workingOverlayRelation(project, doc, defs, working);
       const baseCtx = doc ? context(project, doc, {defs}) : null;
       return overlay && doc
-        ? D.context(project, doc, {defs, revision: editorHost?.revision?.(), relation: overlay})
+        ? D.context(project, doc, {defs, revision: editorHost?.revision?.(), retainGeometry: false, relation: overlay})
         : queryContext(raw, baseCtx);
     }
 

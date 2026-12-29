@@ -9,7 +9,7 @@ globalThis.WaffleViewsPanel = (() => {
   // (Nothing when the save of its file was cancelled.)
   const write = (id, args = {}) => G.WaffleButterEditor.apply(id, args).then(r => r.saved === false ? null : r.result);
   const PAGE = 50, KIND_ICON = {schematic: "schematic", pcb: "board", drawing: "drawing", panel: "board"};
-  let K, host, panel, tabs, frame = 0, tab = "views", closing = false;
+  let K, host, panel, tabs, frame = 0, paintId = 0, tab = "views", closing = false;
   const ui = {};
   const views = {rows: [], total: 0, shown: PAGE, selected: new Set(), focus: null, current: null, renaming: null, busy: null, notice: null};
   const slides = {rows: [], total: 0, current: null, notice: null, busy: null, deck: null};
@@ -28,7 +28,7 @@ globalThis.WaffleViewsPanel = (() => {
     schedule();
     return true;
   }
-  function close() { if (panel) panel.hidden = true; }
+  function close() { paintId++; if (panel) panel.hidden = true; }
   function toggle(which) { if (panel && !panel.hidden && (!which || which === tab)) close(); else void open(which); }
 
   function build() {
@@ -48,6 +48,7 @@ globalThis.WaffleViewsPanel = (() => {
     host.on?.("change", schedule); host.on?.("document", schedule);
   }
   function choose(id, repaint = true) {
+    if (tab !== id) paintId++;
     tab = id;
     for (const b of tabs.querySelectorAll(".ui-tab")) {
       const feature = b.value === "views" ? "savedViews" : "slides";
@@ -63,9 +64,12 @@ globalThis.WaffleViewsPanel = (() => {
     if (!panel || panel.hidden) return;
     if (!enabled("savedViews") && !enabled("slides")) { close(); return; }
     choose(enabled(tab === "views" ? "savedViews" : "slides") ? tab : tab === "views" ? "slides" : "views", false);
+    const target = tab, seq = ++paintId, stay = G.WaffleProjectSession.capture(host, {object: false});
     try {
-      if (tab === "views") await paintViews(); else await paintSlides();
-    } catch (error) { showNotice(tab === "views" ? views : slides, {tone: "danger", text: error.message}); }
+      if (target === "views") await paintViews(seq, stay); else await paintSlides(seq, stay);
+    } catch (error) {
+      if (seq === paintId && tab === target && stay() && !panel.hidden) showNotice(target === "views" ? views : slides, {tone: "danger", text: error.message});
+    }
   }
   const docOf = id => host.docById?.(id) || host.documentRefs?.().find(d => d.id === id) || null;
   const toast = (text, kind) => G.WaffleToast?.show(text, {kind});
@@ -117,8 +121,9 @@ globalThis.WaffleViewsPanel = (() => {
     list.addEventListener("keydown", viewKeys);
     return {pane, list, empty, status, present, exportPdf, notice: notice.paint};
   }
-  async function paintViews() {
+  async function paintViews(seq, stay = G.WaffleProjectSession.capture(host, {object: false})) {
     const r = await read("butter.savedViews.list", {offset: 0, limit: Math.min(views.shown, 100)});
+    if (seq != null && (seq !== paintId || tab !== "views") || !stay() || panel.hidden) return;
     views.rows = r.views; views.total = r.total;
     const keep = new Set(views.rows.map(v => v.id));
     for (const id of views.selected) if (!keep.has(id)) views.selected.delete(id);
@@ -358,8 +363,9 @@ globalThis.WaffleViewsPanel = (() => {
       ui.slides.strip.select(r.slide.id);
     } catch (error) { showNotice(slides, {tone: "danger", text: error.message}); }
   }
-  async function paintSlides() {
+  async function paintSlides(seq, stay = G.WaffleProjectSession.capture(host, {object: false})) {
     const r = await read("butter.slides.list", {offset: 0, limit: 128});
+    if (seq !== paintId || tab !== "slides" || !stay() || panel.hidden) return;
     // The list reports document state; a removed frame or view shows only once its document is read.
     slides.rows = r.slides.map(x => ({...x, status: localStatus(x)})); slides.total = r.total;
     if (!slides.rows.some(s => s.id === slides.current)) slides.current = slides.rows[0]?.id || null;
@@ -470,7 +476,7 @@ globalThis.WaffleViewsPanel = (() => {
     try { await write("butter.slides.reorder", {ids}); } catch (error) { showNotice(slides, {tone: "danger", text: error.message}); }
   }
   function move(id, delta) {
-    const ids = slides.rows.map(s => s.id), at = ids.indexOf(id), to = at + delta;
+    const ids = (host.project().slides || []).map(s => s.id), at = ids.indexOf(id), to = at + delta;
     if (at < 0 || to < 0 || to >= ids.length) return;
     ids.splice(at, 1); ids.splice(to, 0, id);
     void reorderSlides(ids);
@@ -496,17 +502,20 @@ globalThis.WaffleViewsPanel = (() => {
     return true;
   }
   async function slideMenu(s, x, y, anchor, pointer = true) {
-    const M = await G.WaffleLazy.need("WaffleContextMenu"), at = slides.rows.indexOf(s);
-    if (anchor && !anchor.isConnected) return;
+    const stay = G.WaffleProjectSession.capture(host, {object: false});
+    const M = await G.WaffleLazy.need("WaffleContextMenu"), at = slides.rows.findIndex(x => x.id === s.id);
+    const target = anchor && (anchor.isConnected ? anchor : ui.slides.strip.tile(s.id));
+    if (!stay() || panel.hidden || tab !== "slides" || anchor && !target || at < 0) return;
+    const cur = slides.rows[at];
     M.popup({host}, menu([
-      {label: "Show slide", run: () => showSlide(s.id), enabled: s.status === "ready"},
-      {label: "Present from here", action: "slides-present", run: () => presentSlides(s.id)},
+      {label: "Show slide", run: () => showSlide(cur.id), enabled: cur.status === "ready"},
+      {label: "Present from here", action: "slides-present", run: () => presentSlides(cur.id)},
       "-",
-      {label: "Move earlier", action: "slides-move-earlier", run: () => move(s.id, -1), enabled: at > 0},
-      {label: "Move later", action: "slides-move-later", run: () => move(s.id, 1), enabled: at < slides.rows.length - 1},
+      {label: "Move earlier", action: "slides-move-earlier", run: () => move(cur.id, -1), enabled: at > 0},
+      {label: "Move later", action: "slides-move-later", run: () => move(cur.id, 1), enabled: at < slides.rows.length - 1},
       "-",
-      {label: "Remove", action: "slides-remove", run: () => removeSlide(s.id)}
-    ]), s.name, x, y, anchor, {pointer});
+      {label: "Remove", action: "slides-remove", run: () => removeSlide(cur.id)}
+    ]), cur.name, x, y, target, {pointer});
   }
   function pickSlide(id) { slides.current = id; ui.slides.strip.select(id, {reveal: true}); paintDetail(); }
   async function showSlide(id) {

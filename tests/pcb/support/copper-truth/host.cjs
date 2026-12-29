@@ -9,11 +9,11 @@ for (const name of ["model", "edit-summary", "undo-store"]) require(appFile(name
 require("../../../e2e/modules.cjs").load(root);
 // What the edit commands, scripts and the checks beside DRC load on top (mcp/board_runner.py names the same files).
 for (const name of ["component-match", "eco", "pcb-edit", "sch-author", "paste-plan", "edit-selection", "channels", "router", "teardrops",
-  "pour-manager", "auto-wire", "sch-harness", "sch-place", "atrium-api", "scripting", "dfm", "waivers", "diff", "drc-fixes",
+  "pour-manager", "auto-wire", "sch-harness", "sch-place", "proposal", "commit", "headless-keeper", "atrium-api", "scripting", "dfm", "waivers", "diff", "drc-fixes",
   "thermal", "legacy-command-contract", "commands-headless"]) require(appFile(name + ".js"));
 require(path.join(root, "mcp/svg-canvas.js"));
 const Native = require("../../../support/native-cad.cjs");
-const G = globalThis, A = G.Waffle, U = G.WaffleUndoStore;
+const G = globalThis, A = G.Waffle, U = G.WaffleUndoStore, J = G.WaffleJournal;
 
 const boardOf = p => p.documents.find(d => d.kind === "pcb");
 const defsOf = p => new Map(p.library.map(d => [d.id, d]));
@@ -62,9 +62,9 @@ async function script(project, code, args) {
 // The editor's own history of one project: edit(), undo() and redo() as the editor's commands call them.
 function editor(project) {
   const past = [], future = [];
-  U.reset(); U.touch(project); U.sync(project);
+  U.reset(); J.touch(project); J.sync(project);
   return {
-    edit(change) { const mark = U.mark(project), touched = change(); U.touch(project, touched || undefined); U.checkpoint(past, future, mark); },
+    edit(change) { const mark = U.mark(project), touched = change(); J.touch(project, touched || undefined); U.checkpoint(past, future, mark); },
     undo() { U.jump(past, future, U.mark(project), -1); },
     redo() { U.jump(past, future, U.mark(project), 1); },
   };

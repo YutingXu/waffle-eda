@@ -71,7 +71,7 @@
   }
   function scene(d, other=[]) {
     hidden=new Set(); doc=d; project={name:"Minimap test",documents:[d,...other],library:[]};
-    WaffleUndoStore.reset(); WaffleUndoStore.record(project);
+    WaffleUndoStore.reset(); WaffleJournal.record(project);
     WaffleMinimap.show(false);
     const started=performance.now();
     WaffleMinimap.show(true); flush(); base().getContext("2d").getImageData(0,0,1,1);
@@ -81,7 +81,7 @@
       firstPaint,
       edit(fn, notify=true) {
         const mark=WaffleUndoStore.mark(project); fn(); WaffleUndoStore.checkpoint(history,redo,mark);
-        WaffleUndoStore.record(project); if(notify) change("change");
+        WaffleJournal.record(project); if(notify) change("change");
       },
       undo(n) { WaffleUndoStore.jump(history,redo,WaffleUndoStore.mark(project),n); change("change"); }
     };
@@ -155,7 +155,7 @@
         for(let n=0;n<9;n++)s.edit(()=>{part.value="Deferred "+n;},false);
         change("change");assert(baseJobs()===1,"A larger journal batch stays off the foreground path");
         compare("Large metadata batch retains existing pixels","reuse");
-        WaffleUndoStore.reset();WaffleUndoStore.record(project);change("change");
+        WaffleUndoStore.reset();WaffleJournal.record(project);change("change");
         assert(baseJobs()===1,"A journal gap requires an idle update");
         compare("Journal gap falls back to a full paint","full");
         s.edit(()=>{other.items.push({id:"w",kind:"wire",points:[[5,5],[10,5]]});});
@@ -210,7 +210,7 @@
         document.documentElement.style.setProperty("--muted","#7a8a9a"); theme();
         compare("A new sheet ink refreshes the base","full");
         document.documentElement.style.removeProperty("--muted"); theme(); drain(idle);
-        line.points[0][0]+=4; WaffleUndoStore.touch(project); change("change");
+        line.points[0][0]+=4; WaffleJournal.touch(project); change("change");
         // Run the explicit visible paint before the pending journal can offer a complete cursor.
         compare("Unrecorded edit falls back safely","full",()=>WaffleMinimap.repaint());
         flush();

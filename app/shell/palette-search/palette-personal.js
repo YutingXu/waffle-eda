@@ -177,14 +177,20 @@ globalThis.WafflePalettePersonal = (() => {
       if (plan.left) h.info(plan.left);
       h.select(ids); h.canvas()?.focus();
     }
-    const pending=selection.demand(clip);
+    const pending=selection.demand(clip,project);
     return pending ? pending.then(place) : place();
   }
   function placeBlock(block, context) {
-    const {h,doc,point} = editor(context,"pcb"), plan = G.WaffleBlocks.prepare(h.project(),block,point);
-    if (h.edit(() => {h.project().library.push(...plan.library); WaffleBodyModels.add(doc, plan.items, plan.models); doc.items.push(...plan.items);}, undefined, [{doc, items: plan.items, fields: ["bodyModels"]}, {library: plan.library}]) === false) return;
-    if (plan.left) h.info(plan.left);
-    h.select(plan.items.map(i => i.id)); h.canvas()?.focus();
+    const {h,doc,point} = editor(context,"pcb"), held = G.WaffleProjectSession.capture(h,{document:true});
+    function place() {
+      if (!held()) throw Error(t("personal.targetChanged"));
+      const plan = G.WaffleBlocks.prepare(h.project(),block,point);
+      if (h.edit(() => {h.project().library.push(...plan.library); WaffleBodyModels.add(doc, plan.items, plan.models); doc.items.push(...plan.items);}, undefined, [{doc, items: plan.items, fields: ["bodyModels"]}, {library: plan.library}]) === false) return;
+      if (plan.left) h.info(plan.left);
+      h.select(plan.items.map(i => i.id)); h.canvas()?.focus();
+    }
+    const pending = G.WaffleLazy.forContent(h.project(),{documents:[{kind:"pcb",items:block.items}],library:block.library});
+    return pending ? pending.then(place) : place();
   }
   const saved = clip => clip.pinned && clip.custom;
   function thumbnail(clip, {signal} = {}) {

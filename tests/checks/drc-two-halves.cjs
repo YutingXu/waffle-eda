@@ -1,0 +1,167 @@
+"use strict";
+// The online design rule check on a board with pours (app/packages/drc/drc-view.js halves): after an edit that a refill
+// follows, what does not depend on the poured copper is answered at once and what does once the copper is there for good,
+// each once. Until then the last findings of the copper stay to be seen and are told as pending: they are never given as
+// current, they do not go and come back, and one of an object that is gone goes at once. A board without pours, or one
+// whose copper stays, has one request. The view here is the page's own, over the board worker's engine in this thread.
+// Run: node tests/checks/drc-two-halves.cjs
+const assert = require("node:assert/strict");
+const {appFile} = require("../support/app-source-paths.cjs");
+for (const m of ["model", "nav-common", "spatial", "connectivity", "connectivity-live", "rules", "drc", "drc-findings", "checks", "drc-pours", "drc-online", "drc-fixes", "drc-view", "shell/problems-diagnostics/problem-marks",
+  "drc-markers", "drc-certs", "waivers", "drc-waivers", "undo-store", "pcb-appearance", "stackup", "viastack", "board-shape", "pcb-pours", "polygon-pour", "stroke-font", "vectorize", "pcb-text-rich", "pcb-text",
+  "pcb-draw", "kernel/geometry/mask-openings", "kernel/geometry/resolved-geometry-curves", "kernel/geometry/geometry-material", "kernel/geometry/resolved-geometry", "parts", "finding-table", "drc-worker"]) require(appFile(m + ".js"));
+const P = WafflePolygonPour, U = WaffleUndoStore, J = WaffleJournal, R = WaffleRules, V = WaffleDRCView, K = WaffleChecks, rect = (x, y, X, Y) => [[x, y], [X, y], [X, Y], [x, Y]];
+const track = (id, net, ...points) => ({id, kind: "track", net, layer: "Top", width: .2, points}), via = (id, net, x, y) => ({id, kind: "via", net, x, y, diameter: .6, drill: .3, layer: "Multi"});
+// Four pads of the pour's net, each with tracks of another net about it that leave it one spoke. Two of those tracks are
+// too near each other (Clearance), two vias of one net are not joined (Un-Routed Net), and
+// two tracks cross (Short-Circuit).
+function board(pours) {
+  const project = Waffle.project("Halves"), doc = project.documents.find(d => d.kind === "pcb");
+  doc.outline = rect(0, 0, 60, 30);
+  for (let k = 0; k < 4; k++) {
+    const x = 8 + 14 * k, y = 15;
+    doc.items.push({id: "pad" + k, kind: "pad", number: "1", net: "GND", x, y, w: 1, h: 1, shape: "rect", layer: "Top"},
+      track("wall" + k, "SIG", [x - 1.3, y + 3], [x - 1.3, y - 1.3], [x + 1.3, y - 1.3], [x + 1.3, y + 3]));
+  }
+  doc.items.push(track("near", "OTHER", [20.7 - .3, 20], [20.7 - .3, 24]), track("near2", "THIRD", [20.7, 20], [20.7, 24]), track("x", "X", [40, 25], [44, 25]), track("y", "Y", [42, 24], [42, 27]), via("a", "LONG", 3, 3), via("b", "LONG", 57, 3), via("free", "FREE", 50, 26), {...track("below", "FAR", [30, 27], [33, 27]), layer: "Bottom"});
+  if (pours) doc.items.push(P.make(rect(1, 1, 59, 29), {id: "gnd", net: "GND", layer: "Top", connectStyle: "relief", reliefAirGap: .5, reliefConductorWidth: .2}));
+  WaffleSignals?.attach?.(project);
+  if (pours) P.apply(doc, new Map(), {project, reuse: false});
+  return {project, doc};
+}
+const key = v => JSON.stringify(Object.keys(v).sort().map(k => [k, v[k]])), types = list => [...new Set(list.map(v => v.type))].sort();
+const {page: pageOf} = require("../support/follow.cjs"), defs = new Map(), events = new Map(), emit = (name, ...a) => { for (const fn of events.get(name) || []) fn(...a); };
+let project, doc, requests = [], runs = [], waiting = [], told = [], broken = false, from = null;
+// The refill as the page's live pours tell of it. (owed: one is on its way)
+let owed = false, settled = [];
+const land = change => { owed = false; if (change) { change(); J.touch(project); J.sync(project); emit("change", {source: "pours"}); } for (const done of settled.splice(0)) done(); };
+globalThis.WafflePolygonPour = {...P, live: {...P.live, owes: d => d === doc && owed, settled: () => new Promise(done => settled.push(done))}};
+const none = {getElementById: () => null, addEventListener() {}, removeEventListener() {}};
+globalThis.window = globalThis; globalThis.document = none;
+globalThis.WaffleStartPage = {isOpen: () => false};
+// The board worker, on this thread: it answers when the suite says so.
+globalThis.WaffleLivePourClient = {check(d, lib, p, still, options) {
+  requests.push(options.operation + (options.copper === false ? " without copper" : ""));
+  return new Promise((resolve, reject) => waiting.push(async () => {
+    if (broken) return reject(Error("The worker broke."));
+    const changes = from == null ? null : J.recordedChanges(d, from, 8192);
+    const r = still() && await WaffleDRCWorker.check(p, d, lib, {...options, preferences: {}, from: changes ? from : null}, {reader: J, ids: changes?.ids, items: changes?.items});
+    if (r && options.operation === "online") from = options.version.seq;
+    if (still()) resolve({...r, worker: 1}); else reject(Object.assign(Error("Cancelled"), {cancelled: true}));
+  }));
+}};
+const host = {project: () => project, doc: () => doc, panes: () => [{docId: doc.id}], docById: id => project.documents.find(d => d.id === id), defs: () => defs, units: () => "mm", revision: () => 0,
+  invalidate() {}, invalidateDocument() {}, registerAction() {}, addRenderer() {}, info: text => told.push(text), drag: () => null, selection: () => new Set(), connections: () => WaffleConnectivity.inspect(doc, defs),
+  on(name, fn) { if (!events.has(name)) events.set(name, []); events.get(name).push(fn); return () => {}; }};
+const page = pageOf(), F = WaffleFollow;
+globalThis.WaffleFollow = {...F, client: spec => F.client({...spec, start(...a) { runs.push(spec.id); return spec.start.apply(this, a); }})};
+const soon = () => new Promise(done => setTimeout(done, 1));
+// The work goes on until it waits for the worker (and, without copper, for the refill).
+async function rest() { for (let n = 0; n < 15; n++) { page.settle(); await soon(); } }
+async function answer() { assert.equal(waiting.length, 1, "one request waits for the worker"); await waiting.shift()(); await rest(); }
+const edit = fn => { fn(); J.touch(project); J.sync(project); emit("change", {}); };
+const move = (id, dy) => { const k = doc.items.findIndex(i => i.id === id), i = doc.items[k]; doc.items[k] = i.points ? {...i, points: i.points.map(([x, y]) => [x, y + dy])} : {...i, y: i.y + dy}; };
+const remove = id => { doc.items = doc.items.filter(i => i.id !== id); };
+const stored = () => K.query({doc: doc.id, engine: "drc"}), of = type => list => list.filter(v => v.type === type);
+const shown = () => V.published(doc.id), current = () => V.violations(doc.id);
+const COPPER = ["polygonConnect", "short"], thermals = of("polygonConnect"), apart = list => of("clearance")(list).filter(v => [v.id, v.otherId].includes("near"));
+// (A live refill leaves the polygon as it is: its basis stays the one of the last repour.)
+const refill = () => land(() => {
+  const copy = structuredClone(project), board = copy.documents.find(d => d.id === doc.id);
+  P.apply(board, defs, {project: copy, reuse: false}); Object.assign(doc.pcbDrawing, board.pcbDrawing);
+});
+const facts = list => list.map(key).sort();
+// What a check of the whole board as it is finds, without the shorts, which the page finds.
+const whole = () => WaffleDRCOnline.create({shorts: false, unrouted: false});
+function fresh() { const E = whole(), v = J.documentVersions(doc, project, true); return facts(E.update(doc, defs, R.stored(doc, project) || R.defaults(), {project, from: null, to: v.seq, ids: null, items: null, pours: v.pours, outer: "o"}).violations); }
+const same = what => assert.deepEqual(facts(shown().filter(v => !v.poured && !["short", "netAntennae"].includes(v.type))), fresh(), what + ": as a check of the whole board");
+const begin = () => { requests = []; runs = []; };
+const count = (list, id) => list.filter(x => x === id).length;
+async function open(pours) {
+  from = null; waiting = []; owed = false; settled = [];
+  ({project, doc} = board(pours)); U.reset(); J.touch(project); J.sync(project);
+  if (!open.attached) { WaffleFollowHost.attach(host); K.attach(host); V.attach(host); open.attached = true; }
+  else emit("replace");
+  await rest(); while (waiting.length) await answer();
+  assert.equal(V.status(), null); begin();
+}
+let passed = 0;
+const test = async (name, fn) => { await fn(); passed++; console.log("ok - " + name); };
+require("../support/async-suite.cjs")(async () => {
+  await test("an edit that a refill follows: each half once, and the copper's last findings stay, pending", async () => {
+    await open(true); same("opened");
+    assert.equal(thermals(shown()).length, 4); assert.deepEqual(of("unrouted")(V.netWide(doc.id)).map(v => v.net).includes("LONG"), true);
+    const was = shown(), kept = COPPER.flatMap(type => of(type)(was));
+    assert.equal(kept.length, 5);
+    owed = true;
+    edit(() => move("near", .3));
+    assert.deepEqual(current(), [], "nothing is current before an answer"); assert.deepEqual(shown(), was, "and all of it can be seen");
+    await rest();
+    assert.deepEqual(requests, ["online without copper"]);
+    await answer();
+    assert.equal(apart(current()).length, 1, "the clearance is answered before the copper");
+    assert.notDeepEqual(apart(current()), apart(was), "for the board as it is now");
+    assert.deepEqual(COPPER.flatMap(type => of(type)(shown())), kept, "the same findings of the copper stay to be seen");
+    assert.deepEqual(COPPER.flatMap(type => of(type)(current())), [], "and none is given as current");
+    assert.deepEqual(of("unrouted")(V.netWide(doc.id)), [], "nor is an un-routed net");
+    assert.equal(V.status(), "Checking…"); assert.equal(waiting.length, 0, "the copper is not checked before it is there");
+    refill(); assert.equal(apart(current()).length, 1, "copper that lands takes nothing off that does not depend on it"); await rest();
+    assert.deepEqual(requests, ["online without copper", "online"]);
+    assert.deepEqual(thermals(shown()).length, 4, "they stay while the copper is checked");
+    await answer();
+    assert.equal(V.status(), null); same("the copper landed"); assert.equal(thermals(current()).length, 4);
+    assert.ok(of("unrouted")(V.netWide(doc.id)).some(v => v.net === "LONG"));
+    assert.deepEqual([count(runs, "drc"), count(runs, "drc-shorts")], [1, 1], "one edit starts each check once");
+  });
+  await test("a refill that changes nothing: the copper is checked once, and nothing is asked again", async () => {
+    begin(); owed = true; edit(() => move("below", .1)); await rest(); await answer();
+    land(); await rest(); await answer(); assert.equal(thermals(current()).length, 4);
+    assert.deepEqual(requests, ["online without copper", "online"]); assert.equal(waiting.length, 0); assert.equal(V.status(), null); same("no new copper");
+  });
+  await test("two edits before the refill: the first half for each, the copper once", async () => {
+    begin(); owed = true;
+    edit(() => move("near", -.3)); await rest(); await answer();
+    edit(() => move("pad1", .2)); await rest(); await answer();
+    assert.equal(thermals(shown()).length, 4);
+    refill(); await rest(); await answer();
+    assert.deepEqual(requests, ["online without copper", "online without copper", "online"]); assert.equal(V.status(), null); same("both edits");
+  });
+  await test("copper that lands while the first half is on its way does not stop it", async () => {
+    begin(); owed = true; edit(() => move("near2", .4)); await rest();
+    refill(); await rest(); assert.deepEqual(requests, ["online without copper"]); await answer();
+    assert.equal(waiting.length, 1); assert.equal(apart(current()).length, 1, "its answer is shown"); await answer();
+    assert.deepEqual(requests, ["online without copper", "online"]); assert.equal(V.status(), null); same("landed early");
+  });
+  await test("a finding of an object that is gone goes at once, the copper's too", async () => {
+    begin(); owed = true; const was = thermals(shown()); assert.ok(was.some(v => v.id === "pad2"));
+    edit(() => remove("pad2")); await rest(); await answer();
+    assert.deepEqual(thermals(shown()), was.filter(v => v.id !== "pad2"));
+    refill(); await rest(); await answer(); same("the pad gone");
+  });
+  await test("an edit while the copper's half is on its way starts over, with one answer for each half", async () => {
+    begin(); owed = true; edit(() => move("free", .2)); await rest(); await answer(); refill(); await rest();
+    assert.equal(waiting.length, 1); owed = true;
+    edit(() => move("free", .2)); await rest(); await waiting.shift()(); await rest();
+    assert.equal(waiting.length, 1); await answer(); refill(); await rest(); await answer();
+    assert.deepEqual(requests, ["online without copper", "online", "online without copper", "online"]); assert.equal(V.status(), null); same("the newer edit");
+  });
+  await test("no refill owed: one request, all of it current when it lands", async () => {
+    begin(); const was = thermals(shown()); assert.ok(was.length);
+    edit(() => move("below", .2)); await rest(); await answer();
+    assert.deepEqual(requests, ["online"]); assert.equal(V.status(), null); assert.deepEqual(thermals(current()), was);
+  });
+  await test("the copper's half fails: said once and not tried again, until the next edit", async () => {
+    begin(); owed = true; edit(() => move("below", .1)); await rest(); await answer(); assert.deepEqual(told, []);
+    const warn = console.warn; console.warn = () => {}; broken = true; land(); await rest(); await answer(); broken = false; console.warn = warn;
+    assert.deepEqual([waiting.length, V.status(), told, current(), requests], [0, "DRC unavailable", ["The worker broke."], [], ["online without copper", "online"]]);
+    edit(() => move("below", .1)); await rest(); await answer();
+    assert.equal(V.status(), null); same("the next edit"); assert.equal(told.length, 1);
+  });
+  await test("a board without pours costs one request, whatever the live pours say", async () => {
+    await open(false); owed = true;
+    edit(() => move("near", .3)); await rest(); await answer();
+    assert.deepEqual(requests, ["online"]); assert.equal(settled.length, 0, "and waits for no copper"); assert.equal(V.status(), null);
+    assert.deepEqual([count(runs, "drc"), count(runs, "drc-shorts")], [1, 1]); same("without pours");
+  });
+  console.log(passed + " tests of the two halves of the online check passed");
+});

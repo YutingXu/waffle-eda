@@ -253,7 +253,7 @@ globalThis.WaffleCollision3D = (() => {
   function shapeOf(asset, text) {
     const learnt = globalThis.WafflePartModels?.shape(text ? {stepText: text} : asset);
     if (learnt) return learnt;
-    try { text ||= asset.stepText || asset.zlib && globalThis.WaffleImportFormats.stepText(asset); } catch { return null; } // silent: probe. The part is told as not read.
+    try { text ||= asset.stepText || asset.zlib && globalThis.WaffleZip.stepText(asset); } catch { return null; } // silent: probe. The part is told as not read.
     return text ? globalThis.WaffleSTEPImport.ensure(text) : null;
   }
   // The solid of a placed STEP model: its box in the part's frame and its triangles, or null when it has none.

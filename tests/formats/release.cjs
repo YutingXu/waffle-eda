@@ -6,7 +6,7 @@ require("../support/utc.cjs");   // package names carry the local date of a fixe
 const assert = require("node:assert/strict"), {release, preview: generate} = require("../support/release-here.cjs");
 if (!globalThis.performance) globalThis.performance = {now: () => Date.now()};
 for (const m of ["model", "altium-rules", "rules", "connectivity", "drc", "messages", "erc", "parts", "spatial", "pcb-appearance", "pcb-pours", "stackup", "board-shape",
-  "rigid-flex", "zip", "fab-outputs", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "variants", "bom", "step-export", "kicad-export", "sch-objects", "kicad-schematic", "ipc2581", "ipc356", "hierarchy", "panel", "waivers", "drc-waivers", "output-jobs",
+  "rigid-flex", "zip", "sexpr", "fab-outputs", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "variants", "bom", "step-export", "kicad-export", "sch-objects", "kicad-schematic", "ipc2581", "ipc356", "hierarchy", "panel", "waivers", "drc-waivers", "output-jobs",
   "shared/encoding-crypto/vendor/zipjs-deflate", "odb-eda", "odb", "resolved-geometry", "release", "release-preview", "translator-provenance", "import-sidecars"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const J = WaffleOutputJobs, R = WaffleRelease, date = new Date(Date.UTC(2026, 10, 19, 12, 0, 0));
 const text = d => typeof d === "string" ? d : new TextDecoder().decode(d);
@@ -91,9 +91,10 @@ require("../support/async-suite.cjs")(async () => {
     const set = {name:"Cold", variants:"base", outputs:["bom", "pnp"].map(kind => ({kind, options:{variant:lite.id}}))};
     try {
       delete globalThis.WaffleVariants;
+      WaffleKernelHost.provide("variants", null);
       await assert.rejects(generate(p, set, {date}), /load assembly variants/i);
       assert.throws(() => R.releaseSync(p, set, {date, force:true}), /load assembly variants/i);
-    } finally { globalThis.WaffleVariants = V; }
+    } finally { globalThis.WaffleVariants = V; WaffleKernelHost.provide("variants", V); }
     const run = await release(p, set, {date});
     assert.ok(run.ok);
     for (const file of [/BOM.*\.csv$/, /Pick Place.*\.csv$/]) {
@@ -358,10 +359,12 @@ require("../support/async-suite.cjs")(async () => {
       const checked = R.preflight(p, odb, {odbEnabled:true});
       assert.throws(() => R.releaseSync(p, odb, {date, preflight:checked, odbEnabled:false}), /changed since pre-flight/);
       delete globalThis.WaffleRules;
+      WaffleKernelHost.provide("rulesEngine", null);
       const partial = R.preflight(p, set);
       globalThis.WaffleRules = rules;
+      WaffleKernelHost.provide("rulesEngine", rules);
       assert.throws(() => R.releaseSync(p, set, {date, preflight:partial}), /changed since pre-flight/);
-    } finally { globalThis.WaffleNavHost = host; globalThis.WaffleRules = rules; }
+    } finally { globalThis.WaffleNavHost = host; globalThis.WaffleRules = rules; WaffleKernelHost.provide("rulesEngine", rules); }
   }
 
   // Pre-flight belongs to one reviewed project, job and population.
@@ -1032,7 +1035,7 @@ require("../support/async-suite.cjs")(async () => {
   }
   // Loading a folder's frozen revision chunks does not change the working design.
   {
-    for (const m of ["source-file", "sexpr", "format-2-codec", "format-2-units", "format-2-values", "format-2-model", "revisions"])
+    for (const m of ["source-file", "format-2-codec", "format-2-units", "format-2-values", "format-2-model", "revisions"])
       require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
     const p = project(), set = {name:"History", outputs:[{kind:"pnp"}, {kind:"bom"}]};
     WaffleRevisions.freeze(p, {letter:"A"});

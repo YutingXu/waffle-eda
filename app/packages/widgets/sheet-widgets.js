@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../../kernel/trace/kernel-host.js");
 // Compact, non-electrical sheet records. Canvas, print and accessibility consume the same bounded view.
 // Values and checked states are derived at the supplied project revision. No computed value is saved.
 globalThis.WaffleSheetWidgets = (() => {
@@ -643,7 +644,7 @@ globalThis.WaffleSheetWidgets = (() => {
       return {label:v.title,text:v.fallback.type==="text"?v.fallback.text:v.fallback.alt,fields};
     }});
   }
-  registerNotebook(G.WaffleNotebook);
+  WaffleKernelHost.when("notebook", api => registerNotebook(api), "notebook:widgets");
   function paint(ctx, item, options) {
     const {x,y,w,h}=item;
     draw(ctx,options.widgetViews?.get(item.id) || storedFallback(item),{x,y,w,h,assets:options.assets,viewport:options.viewport,scale:options.scale,print:options.purpose==="print"});

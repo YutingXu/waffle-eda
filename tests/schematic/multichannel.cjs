@@ -871,7 +871,7 @@ if (integrated) {
   assert.ok(!M.replicateIssues(last).some(t => /^CH2:/.test(t)), "no note for an unturned copy");
   assert.ok(last.rooms.find(r => r.room === hand.id).placed === 7);
   // MCP replicate_layout: the turn per room is reported; transforms override it.
-  require(require("../support/app-source-paths.cjs").appFile("proposal.js")); require("../../mcp/headless.js");
+  require(require("../support/app-source-paths.cjs").appFile("proposal.js")); require("../../app/kernel/transactions/commit.js");require("../../app/kernel/transactions/headless-keeper.js"); require("../../mcp/headless.js");
   const mcp = (op, args, payload) => {const r = JSON.parse(WaffleHeadless(JSON.stringify({op, args}), payload)); if (r.error) throw Error(r.error); return r.result ?? r;};
   mcp("load", {digest:"room-formats"}, JSON.stringify(p));
   const auto = mcp("replicate_layout", {document_id:board.id, reference:"CH1"});
@@ -1053,28 +1053,6 @@ if (integrated) {
   const plan = M.replicatePlan(p, board.id, defs, {reference:"CH1", targets:["CH3"]});
   assert.equal(plan.add.filter(i => i.kind === "via" && i.net === "GND").length, own.owned.filter(i => i.kind === "via" && i.net === "GND").length, "CH1's GND fan-out vias are copied");
   assert.deepEqual(plan.leaves.map(c => c.id).sort(), ["out", "wvia"]);
-}
-
-// An edit made outside the editor (MCP, a script, a merge) does not run the channel settle: unsettled()
-// names the inline groups whose Master or linked channels it changed, so the caller can say so.
-{
-  const frame = (id, x) => ({id, kind:"textframe", role:"frame", x, y:0, w:30, h:20, text:id});
-  const doc = {id:"s", kind:"schematic", name:"Amps", items:[frame("f1", 0), frame("f2", 40), frame("f3", 80),
-    {id:"r1", kind:"part", ref:"R1_CH1", x:10, y:10}, {id:"r2", kind:"part", ref:"R1_CH2", x:50, y:10}, {id:"r3", kind:"part", ref:"R1_CH3", x:90, y:10},
-    {id:"free", kind:"part", ref:"R9", x:10, y:60}],
-    channelGroups:[{id:"g", prefix:"CH", channels:[
-      {id:"c1", label:"CH1", role:"master", ordinal:1, dx:0, dy:0, frameId:"f1", members:{r1:"r1"}},
-      {id:"c2", label:"CH2", role:"linked", ordinal:2, dx:40, dy:0, frameId:"f2", members:{r1:"r2"}},
-      {id:"c3", label:"CH3", role:"unlinked", ordinal:3, dx:80, dy:0, frameId:"f3", members:{r1:"r3"}}]}]};
-  const p = {documents:[doc, {id:"b", kind:"pcb", name:"Board", items:[]}]}, on = (...c) => M.unsettled(p, c.map(x => ({document:"s", ...x})));
-  assert.deepEqual(on({id:"r1"}), [{document:"s", group:"g", sheet:"Amps", master:"CH1", channels:["CH2"], edited:["CH1"]}], "a Master member");
-  assert.deepEqual(on({id:"r2"})[0].edited, ["CH2"], "a linked copy");
-  assert.deepEqual(on({id:"r1"}, {id:"f2"})[0].edited, ["CH1", "CH2"], "a member and a frame");
-  assert.deepEqual(on({id:"new", value:{id:"new", kind:"part", x:5, y:5}})[0].edited, ["CH1"], "an item added inside the Master frame");
-  assert.deepEqual(on({id:"w", value:{id:"w", kind:"wire", points:[[45, 5], [60, 5]]}})[0].edited, ["CH2"], "a wire that starts in a linked channel");
-  assert.deepEqual(on({id:"gone-from-master"}), [], "an id no channel holds");
-  assert.deepEqual(on({id:"free"}, {id:"r3"}, {id:"x", value:{id:"x", kind:"part", x:90, y:5}}), [], "a free part and an unlinked channel are no group's concern");
-  assert.deepEqual(M.unsettled(p, [{document:"b", id:"r1"}]), [], "another document");
 }
 
 // Repeated sheet variants reach every synchronized occurrence. A channel can

@@ -4,8 +4,6 @@
 // Teardrops in Waffle are filled graphics tagged {teardrop: true, teardropTrack, teardropAnchor}
 // (Tools › Teardrops). An anchor is a via id, a free pad id, or "<part id>:<pad number>".
 exports.activate = function (api) {
-  const near = (a, b, r) => Math.hypot(a[0] - b[0], a[1] - b[1]) <= r + 1e-6;
-
   async function anchors(doc, o) {
     const out = [];
     if (o.vias) for (const v of await api.items.list({doc: doc.id, kind: "via", fields: ["id", "x", "y", "diameter", "net"]}))
@@ -24,28 +22,13 @@ exports.activate = function (api) {
     const doc = await api.documents.active();
     if (doc.kind !== "pcb") throw Error("Open a board layout to audit teardrops.");
     const o = await api.settings.get(), ratio = Number(o.ratio) > 0 ? Number(o.ratio) : 1.2;
-    const tracks = (await api.items.list({doc: doc.id, kind: "track", fields: ["id", "points", "width", "net", "layer", "teardrop"]})).filter(t => !t.teardrop);
-    const drops = (await api.items.list({doc: doc.id, kind: "graphic", fields: ["id", "teardrop", "groupId", "teardropTrack", "teardropAnchor", "layer"]}))
-      .filter(g => g.teardrop === true || String(g.groupId || "").startsWith("teardrop:"));
-    const lands = await anchors(doc, o);
-    const have = new Set(drops.map(d => d.teardropTrack + "|" + d.teardropAnchor)), byId = new Set(tracks.map(t => t.id)), landIds = new Set(lands.map(a => a.id));
-    const rows = [];
-    let ends = 0;
-    for (const t of tracks) {
-      for (const end of [t.points[0], t.points[t.points.length - 1]]) {
-        const land = lands.find(a => a.net === (t.net || "") && near(end, a.at, a.size / 2) && a.size >= t.width * ratio);
-        if (!land) continue;
-        ends++;
-        if (!have.has(t.id + "|" + land.id))
-          rows.push({class: "Warning", text: "No teardrop where the " + (t.net || "unnamed") + " track meets " + land.what + " on " + t.layer + ".", objectId: t.id, point: end});
-      }
-    }
-    for (const d of drops) if (!byId.has(d.teardropTrack) || !landIds.has(d.teardropAnchor) && o.pads && o.vias)
-      rows.push({class: "Warning", text: "Teardrop left behind: its " + (byId.has(d.teardropTrack) ? "pad or via" : "track") + " no longer exists.", objectId: d.id});
+    // audit.js, in the background. The host reads the tracks and the teardrops for it.
+    const {ends, missing, stale} = await api.jobs.run("audit", {lands: await anchors(doc, o), ratio, complete: !!(o.pads && o.vias)});
+    const rows = [...missing, ...stale];
     const summary = rows.length ? rows.length + " teardrop issue" + (rows.length === 1 ? "" : "s") + " on " + doc.name : "Teardrops complete on " + doc.name + " (" + ends + (ends === 1 ? " track end" : " track ends") + " checked)";
     // `messages` puts the rows in the Messages panel, under this extension's name.
     await api.ui.showMessage(summary, {level: rows.length ? "warn" : "info", messages: [...rows, {class: "Info", text: summary + "."}]});
-    return {ends, missing: rows.filter(r => /^No teardrop/.test(r.text)).length, stale: rows.filter(r => /left behind/.test(r.text)).length};
+    return {ends, missing: missing.length, stale: stale.length};
   }
 
   api.commands.register("teardropAudit.run", audit);

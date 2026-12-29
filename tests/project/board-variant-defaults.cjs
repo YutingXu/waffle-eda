@@ -13,8 +13,9 @@ for (const m of ["model", "project-session", "hierarchy", "altium-rules", "rules
   "pcb-pours", "stackup", "board-shape", "rigid-flex", "zip", "variants", "fab-outputs", "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "bom",
   "step-export", "kicad-export", "sch-objects", "kicad-schematic", "ipc2581", "panel", "waivers", "drc-waivers", "output-jobs", "netlist", "dfm", "ipc356",
   "shared/encoding-crypto/vendor/zipjs-deflate", "odb-eda", "odb", "release", "netlist-text", "sch-appearance", "canvas",
-  "path-record", "pdf", "shared/pdf-fonts/vendor/dejavu-sans", "pdf-fonts", "print", "drawing-views", "drawing", "bom-optimiser", "atrium-api",
+  "path-record", "pdf", "shared/pdf-fonts/vendor/dejavu-sans", "pdf-fonts", "print", "drawing-views", "drawing", "bom-optimiser", "proposal", "commit", "headless-keeper", "atrium-api",
   "translator-table", "translator-registry", "translator-worker-modules", "translator-provenance", "translator-exports", "translator-manufacturing", "translators"]) require(appFile(m + ".js"));
+require("../support/api-calls.cjs");
 require("../../mcp/headless.js");
 const A = Waffle, B = WaffleBOM, F = WaffleFabOutputs, J = WaffleOutputJobs, V = WaffleVariants;
 const date = new Date(Date.UTC(2026, 10, 18, 12));
@@ -248,6 +249,7 @@ async function outputsCoverTheirTarget() {
   const missing = "Load assembly variants before generating this output.";
   try {
     delete globalThis.WaffleVariants;
+    WaffleKernelHost.provide("variants", null);
     for (const [name, output] of Object.entries(both)) {
       assert.throws(() => output("Lite"), {message: missing}, name);
       assert.throws(() => output("Nope"), {message: "There is no assembly variant called Nope. Variants: Lite."}, name);
@@ -255,7 +257,7 @@ async function outputsCoverTheirTarget() {
     }
     p.activeVariant = lite.id;
     for (const [name, output] of Object.entries(page)) if (name !== "job") assert.throws(() => output(undefined), {message: missing}, name);
-  } finally { globalThis.WaffleVariants = V; }
+  } finally { globalThis.WaffleVariants = V; WaffleKernelHost.provide("variants", V); }
   assert.equal(B.report(p).variant, "Lite");
 }
 

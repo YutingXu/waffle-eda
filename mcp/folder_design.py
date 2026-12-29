@@ -60,8 +60,6 @@ def model_slots(project):
     for group in (project, *(project.get("layoutBlocks") or [])):
         for definition in group.get("library", []):
             owners.extend((definition, definition.get("footprint") or {}, *(definition.get("footprints") or [])))
-    for document in project["documents"]:
-        owners.extend(item for item in document.get("items") or [] if item.get("kind") == "part")
     for owner in owners:
         yield from (slot for slot in (owner.get("model3d"), *(owner.get("bodyModels") or [])) if isinstance(slot, dict))
 
