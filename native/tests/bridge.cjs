@@ -10,7 +10,7 @@ const vm = require("node:vm");
 // format of translators.json) and, after "!", endings in a script that are not of a file it saves.
 const root = path.join(__dirname, "../.."), member = ".waffle .wsch .wpcb .wdraw .wpanel .wlib .wblock";
 const namedElsewhere = {
-  "kernel/runtime/atrium-api.js":"", "commands-keymap/editor-command-host.js":"", "extension-host/extensions.js":"!.js",
+  "kernel/runtime/atrium-api.js":"", "commands-keymap/editor-command-host.js":"", "extension-host/extensions.js":"!.js !.port",
   "project-io-staging/io-browser.js":"", "workbench/editor.js":"", "translator-worker/import-rules.js":"", "onboarding-compat/vscode-keys.js":"",
   "eco-netlist/netlist.js":"", "import-export-altium/altium-project-export.js":"", "library/library-panel-ui.js":"", "mcad-dxf/mcad-panel.js":"",
   "bom/bom-ui.js":".csv .xlsx .html", "review/revision-panel.js":".md .html .json", "bom-template/main.js":".csv .md", "spice/main.js":"!.end",
