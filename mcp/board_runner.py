@@ -59,7 +59,8 @@ API_CALLS = {name + "-calls": "packages/" + path for name, path in {
     "drc": "drc/drc-calls", "erc": "erc/erc-calls", "bom": "bom/bom-calls", "annotate": "annotate/annotate-calls",
     "connectivity": "connectivity/connectivity-calls", "output": "fab-outputs/output-calls", "length": "pcb-routing/length-calls",
     "stackup": "pcb-stackup/stackup-calls", "pour": "pcb-pours/pour-calls", "autorouter": "pcb-autorouter/autorouter-calls",
-    "plan": "pcb-placement/plan-calls", "channel": "si/channel-calls"}.items()}
+    "plan": "pcb-placement/plan-calls", "channel": "si/channel-calls",
+    "slides": "slides-views/slides-calls", "field-solver": "impedance/field-solver-calls"}.items()}
 MODULES = ModuleTable({
     "kernel-host": (APP / "kernel/trace/kernel-host.js", (), False),
     "fixed-journal": (APP / "kernel/journal/fixed-journal.js", ("kernel-host",), False),  # first: headless.js puts its own in front of the kernel's caches

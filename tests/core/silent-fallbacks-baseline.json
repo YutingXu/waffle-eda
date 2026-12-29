@@ -19,7 +19,7 @@
   "kernel/records/project-rules.js|catch": 1,
   "kernel/runtime/adaptive.js|catch": 18,
   "kernel/runtime/adaptive.js|dependency": 4,
-  "kernel/runtime/atrium-api.js|.catch": 4,
+  "kernel/runtime/atrium-api.js|.catch": 3,
   "kernel/runtime/atrium-api.js|catch": 1,
   "kernel/runtime/extension-host-worker.js|.catch": 4,
   "kernel/runtime/extension-host-worker.js|catch": 13,

@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleKernelHost && typeof require === "function") require("../trace/kernel-host.js");
 if (!globalThis.WaffleJobs && typeof require === "function") require("../jobs/jobs.js");
 // The calls of WaffleAPI that start an engine (api.drc(), api.route(), …). The package that owns the engine registers
 // them; WaffleAPI (atrium-api.js) asks here and names no engine. Each is a job "api.<call>" of the job table: the editor
@@ -21,7 +22,9 @@ if (!globalThis.WaffleJobs && typeof require === "function") require("../jobs/jo
 //   design: {project, defs, doc, draft, tell, journal}   doc: the document asked for; draft: for a drafted preview;
 //     tell(x): progress, which a long engine must give (engine-calls.js ends one that is silent); journal: with steps, on the page
 globalThis.WaffleAPICalls = (() => {
-  const J = globalThis.WaffleJobs, calls = new Map();
+  const J = globalThis.WaffleJobs, Host = globalThis.WaffleKernelHost;
+  const calls = new Map(), methodHandlers = new Map(), commandNamespaces = new Map();
+  const documentFields = new Map(), placeableChecks = new Map(), transactionHosts = new Map(), prepareHooks = new Map();
   const plain = x => x !== null && typeof x === "object" && !Array.isArray(x);
 
   // Maps, Sets and typed arrays become JSON-friendly values for scripts and MCP. A Map entry is
@@ -117,5 +120,89 @@ globalThis.WaffleAPICalls = (() => {
       calls.set(method, Object.freeze({...call}));
     }
   }
-  return Object.freeze({register, find: method => calls.get(method), compute, defsOf, plain, toPlain, fork, documentById, pinRows, proposal});
+  function registerMethod(method, spec) {
+    if (typeof method !== "string" || !method) throw Error("API method name must be a non-empty string.");
+    const prev = methodHandlers.get(method) ?? null;
+    if (!spec) methodHandlers.delete(method);
+    else {
+      if (!plain(spec) || typeof spec.run !== "function") throw Error("API method " + method + " requires a spec with a run function.");
+      if (!Object.prototype.hasOwnProperty.call(spec, "permission") ||
+        (spec.permission !== null && (typeof spec.permission !== "string" || !spec.permission)))
+        throw Error("API method " + method + " requires an explicit permission string or null.");
+      methodHandlers.set(method, Object.freeze({...spec}));
+    }
+    return prev;
+  }
+  function registerCommandNamespace(prefix, spec) {
+    if (typeof prefix !== "string" || !prefix) throw Error("Command namespace prefix must be a non-empty string.");
+    const prev = commandNamespaces.get(prefix) ?? null;
+    if (!spec) commandNamespaces.delete(prefix);
+    else {
+      if (!plain(spec) || (spec.execute != null && typeof spec.execute !== "function") || (spec.list != null && typeof spec.list !== "function"))
+        throw Error("Command namespace " + prefix + " requires a plain spec.");
+      commandNamespaces.set(prefix, Object.freeze({...spec, prefix}));
+    }
+    return prev;
+  }
+  function commandNamespace(id) {
+    if (typeof id !== "string") return null;
+    let best = null;
+    for (const [prefix, spec] of commandNamespaces)
+      if (id.startsWith(prefix) && (!best || prefix.length > best.prefix.length)) best = spec;
+    return best;
+  }
+  function registerDocumentField(field, writer) {
+    if (typeof field !== "string" || !field) throw Error("Document field name must be a non-empty string.");
+    const prev = documentFields.get(field) ?? null;
+    if (typeof writer !== "function") documentFields.delete(field);
+    else documentFields.set(field, writer);
+    return prev;
+  }
+  function registerPlaceableCheck(id, check) {
+    if (typeof id !== "string" || !id) throw Error("Placeable check id must be a non-empty string.");
+    const prev = placeableChecks.get(id) ?? null;
+    if (typeof check !== "function") placeableChecks.delete(id);
+    else placeableChecks.set(id, check);
+    return prev;
+  }
+  function unplaceableReason(def) {
+    if (!def) return null;
+    for (const check of placeableChecks.values()) {
+      const msg = check(def);
+      if (typeof msg === "string" && msg) return msg;
+    }
+    if (!placeableChecks.has("obsolete") && String(def.state || "").trim().toLowerCase() === "obsolete")
+      return (def.name || def.id) + " is marked obsolete and cannot be placed.";
+    return null;
+  }
+  function provideTransactionHost(slot, impl) {
+    if (typeof slot !== "string" || !slot) throw Error("Transaction host slot must be a non-empty string.");
+    const prev = transactionHosts.get(slot) ?? null;
+    if (!impl) transactionHosts.delete(slot);
+    else transactionHosts.set(slot, impl);
+    return prev;
+  }
+  function registerPrepare(phase, id, fn) {
+    if (typeof phase !== "string" || !phase || typeof id !== "string" || !id)
+      throw Error("Prepare hook requires a phase and id.");
+    let list = prepareHooks.get(phase);
+    if (!list) { list = new Map(); prepareHooks.set(phase, list); }
+    const prev = list.get(id) ?? null;
+    if (typeof fn !== "function") {
+      list.delete(id);
+      if (!list.size) prepareHooks.delete(phase);
+    } else list.set(id, fn);
+    return prev;
+  }
+  const exported = Object.freeze({
+    register, find: method => calls.get(method), compute, defsOf, plain, toPlain, fork, documentById, pinRows, proposal,
+    registerMethod, method: name => methodHandlers.get(name) ?? null, methods: () => [...methodHandlers.entries()],
+    registerCommandNamespace, commandNamespace, commandNamespaces: () => [...commandNamespaces.values()],
+    registerDocumentField, documentField: field => documentFields.get(field) ?? null,
+    registerPlaceableCheck, unplaceableReason,
+    provideTransactionHost, transactionHost: slot => transactionHosts.get(slot) ?? null,
+    registerPrepare, prepares: phase => [...(prepareHooks.get(phase)?.values() || [])]
+  });
+  Host.provide("apiCalls", exported);
+  return exported;
 })();
