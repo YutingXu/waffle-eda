@@ -257,9 +257,9 @@ globalThis.WaffleFolderProjectEngine = (() => {
       const {file} = base, rows = new Map(edits.put.map(row => [row.id,row])), order = id => id === null ? null : file.get(id)?.order;
       let {runs} = change;
       // (Two changes merged outside Waffle can have one key for two objects, with none between them: the list is ordered whole.)
-      if (runs.some(([before,,after]) => order(before) >= order(after))) {
-        const placed = new Set(runs.flatMap(([,ids]) => ids)), behind = new Map(runs), ids = [...behind.get(null) || []];
-        for (const {id} of model.documentWithDependencies(file,{}).owner.items) if (!placed.has(id)) ids.push(id,...behind.get(id) || []);
+      if (runs.some(([before,,after]) => before !== null && after !== null && order(before) >= order(after))) {
+        const elsewhere = new Set([...edits.remove,...runs.flatMap(([,ids]) => ids)]), behind = new Map(runs), ids = [...behind.get(null) || []];
+        for (const {id} of model.documentWithDependencies(file,{}).owner.items) if (!elsewhere.has(id)) ids.push(id,...behind.get(id) || []);
         runs = [[null,ids,null]];
       }
       for (const [before,ids,after] of runs)
