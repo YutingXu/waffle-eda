@@ -63,7 +63,8 @@ globalThis.WaffleMCADPanel = (() => {
   // A short dialog when an export has nothing to send yet, with the step that would help: Cancel, and that step as
   // the primary; a lone Close when there is no step.
   function notice(title, text, action, label) {
-    const current = capture();
+    // The step reads the project again, so another copy of the same draft (a workspace refresh) still takes it.
+    const current = G.WaffleProjectSession.capture(host, {document: true, object: false});
     const actions = action ? [{label: "Cancel", role: "dismiss"}, {label, role: "primary", run: d => { d.close(); if (current()) run(action); }}] : [{label: "Close", role: "primary"}];
     return G.WaffleShell.dialog({title, body: [el("p", null, text)], actions});
   }
