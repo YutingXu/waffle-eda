@@ -513,6 +513,8 @@ globalThis.WaffleKeymap = (() => {
   }
   // [a command that is gone, the one that does the same, the keys it had there in every set but Waffle Classic].
   const GONE=[["calculators.show","calculators"],["calculators.compute","calculators"],["cheatsheet","shortcuts","Mod+?","Mod+Shift+/"]];
+  // The command that does now what this one did: for a stored tool bar, a macro or a script that still names one that is gone.
+  const successor=id=>GONE.find(row=>row[0]===id)?.[1]||id;
   // Applies a key map; keys that cannot be read are dropped and reported, and doubtful ones are kept and reported.
   function applyData(d){
     const problems=[],next=new Map(),isSet=id=>Object.hasOwn(PRESETS,id)||Object.hasOwn(LAZY_PRESETS,id),preset=isSet(d.preset)?d.preset:"altium";
@@ -1101,7 +1103,7 @@ globalThis.WaffleKeymap = (() => {
   const api={
     CTRL,SHIFT,ALT,META,MODS,MODIFIER,SPACE,ESCAPE,ENTER,
     REACH,eventKey,eventMask,nodeFor,impliesShift:k=>k>=0&&shifted[k],table,isPrefix,live,anyPass,firstPass,hintText,invoke,
-    target,needs,refusal,commandProblem,wholeProject,handsOver,
+    target,successor,needs,refusal,commandProblem,wholeProject,handsOver,
     parse,normalize,display,displayParts,displayKeys,label,chordFromEvent,compileWhen,whenProblem,checkKey,contextOf,describeWhen,
     commands:()=>[...commands.values()].sort(byCategory),command:id=>commands.get(id)||null,forAction,nameOf,edits(action){if(action?.run)return action.edits;for(const c of commands.values())if(c.edits&&!c.run&&c.action===action)return c.edits;return "";},categories:()=>ROWS.categories.slice(),
     documentFitRegistration,documentFitEntry,documentFitBinding,

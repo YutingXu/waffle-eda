@@ -33,9 +33,10 @@ globalThis.WaffleBars = (() => {
 
   // ------------------------------------------------------------------ model (pure)
   function item(x) {
-    if (x === SEP || isId(x)) return x;
+    const now = id => G.WaffleKeymap?.successor(id) ?? id;
+    if (x === SEP || isId(x)) return now(x);
     if (!object(x) || !isId(x.face)) return null;
-    return {face:x.face, more:(Array.isArray(x.more) ? x.more : []).filter(isId).slice(0, LIMITS.flyout)};
+    return {face:now(x.face), more:(Array.isArray(x.more) ? x.more : []).filter(isId).slice(0, LIMITS.flyout).map(now)};
   }
   // A stored value as the model reads it, or null for anything that is not a bars object.
   function normalize(value) {

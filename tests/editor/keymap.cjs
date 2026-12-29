@@ -402,6 +402,7 @@ KM.setPreset("altium");
   assert.equal(KM.resolve("Mod+P",{...pcb}),"quick-open");assert.deepEqual(KM.bindingsFor("print"),[],"print stays on File › Print…");
   KM.setPlatform(true);assert.equal(KM.resolve("Meta+W",pcb),"close-document","⌘W closes the document in the VS Code preset");assert.deepEqual(KM.conflicts(),[]);KM.setPlatform(false);
   for(const p of ["altium","kicad","vscode","rts"]){KM.setPreset(p);assert.ok(KM.resolve("Mod+?",pcb)==="shortcuts","cheat sheet key in "+p);}
+  for(const id of ["cheatsheet","shortcuts"])assert.equal(KM.command(KM.successor(id)).action,"shortcuts","a stored tool bar or a script that names "+id);
   const D=globalThis.WaffleKeymapPresets.vscodeDecisions;assert.ok(D.length>=30&&D.every(r=>r.length===5),"every VS Code key decision is documented");
   KM.setPreset("altium");
 }

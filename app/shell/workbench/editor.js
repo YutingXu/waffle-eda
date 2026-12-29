@@ -2703,6 +2703,7 @@
   let acting=0;
   function act(a){
     if(adopting())return false;
+    a=WaffleKeymap.successor(a);
     // Opening diagnostics never edits the board. Taking an undo snapshot here
     // can synchronize the journal and invalidate the board's render cache.
     if(globalThis.WaffleLazy?.isDiagnosticAction?.(a)){

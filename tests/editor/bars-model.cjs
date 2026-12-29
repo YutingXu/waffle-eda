@@ -46,6 +46,10 @@ const entries = [...bar.matchAll(/<span class="tool-divider"[^>]*>|<button\b([^>
   // Unknown ids are kept: the registry decides later whether they draw.
   assert.deepEqual(B.normalize({version:1, active:{pcb:["ext.switched-off.command", "butter.macros.alias.gone"]}}).active.pcb,
     ["ext.switched-off.command", "butter.macros.alias.gone"]);
+  // One that another command replaced (keymap.js) is that command.
+  const keymap = globalThis.WaffleKeymap; globalThis.WaffleKeymap = {successor:id => id === "gone" ? "now" : id};
+  assert.deepEqual(B.normalize({active:{pcb:["gone", {face:"gone", more:["route", "gone"]}]}}).active.pcb, ["now", {face:"now", more:["route", "now"]}]);
+  globalThis.WaffleKeymap = keymap;
 }
 {
   // Limits: 24 items per bar, 16 per flyout.
