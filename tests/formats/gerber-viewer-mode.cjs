@@ -223,7 +223,7 @@ require("../support/async-suite.cjs")(async () => {
   // Suspend before mount. Replacement opens a copy with identical saved IDs.
   const board = {id:"pcb",kind:"pcb"}, source = {id:"project",documents:[board]};
   let active = source, selected = board, revision = 0, resume, opens = 0;
-  for (const mod of ["revision-record.js", "project-session.js", "gerber-parse.js"])
+  for (const mod of ["kernel-host.js", "revision-record.js", "project-session.js", "gerber-parse.js"])
     new Function("globalThis", fs.readFileSync(appFile(mod), "utf8"))(sandbox);
   sandbox.WaffleNavHost = {project:()=>active, doc:()=>selected, authoredRevision:()=>revision, watchFocus:()=>()=>false};
   sandbox.WaffleLazy = {need:()=>new Promise(resolve=>{resume=resolve;})};
