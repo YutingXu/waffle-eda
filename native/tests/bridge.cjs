@@ -17,6 +17,7 @@ const namedElsewhere = {
   "onboarding-compat/tutorial.js":".zip !.title !.body !.lead !.keys !.wait", "project-io-staging/project-archive-ui.js":".zip",
   "panelize/panel-ui.js":".svg .step .zip", "problems-diagnostics/messages.js":".csv .html", "project-io-staging/release-ui.js":".md .json",
   "history-diff-merge/merge-ui.js":member, "project-io-staging/folder-project-ui.js":member,
+  "assemblies/assembly-view.js":".csv .xlsx .html .step", "assemblies/assembly-release-dialog.js":".zip",
   "workbench/update-check.js":"!.json !.sig" // A release's .dmg or .deb is a program: the host installs it itself or refuses it.
 };
 const read = file => fs.readFileSync(path.join(root, file), "utf8");
@@ -233,6 +234,31 @@ async function main() {
   assert.equal(calls.at(-1).paths[0],"Main.wsch");assert.ok(!("path" in calls.at(-1)));
   reply({files:[{path:"Main.wsch",text:owner}]});assert.equal((await read).files[0].text,owner);
   const release=host.folderRelease({grant:"selected-A",lease:"snapshot-1"});reply(true);assert.equal(await release,true);
+  // folderOpenChild: child grant does not disturb parent folderGitGrant and propagates structured error.code.
+  const childFolder=host.folderOpenChild({grant:"selected-A",path:"Card/Card.waffle",projectId:"c1"});
+  assert.equal(calls.at(-1).action,"folderOpenChild");assert.equal(calls.at(-1).grant,"selected-A");
+  reply({grant:"child-1",manifest:"Card.waffle",name:"Card",draftScope:"scope1"});
+  assert.equal((await childFolder).grant,"child-1");assert.equal(host.folderGitGrant,"selected-A");
+  const closeChild=host.folderClose({grant:"child-1"});reply(true);assert.equal(await closeChild,true);
+  assert.equal(host.folderGitGrant,"selected-A","closing a child grant leaves the parent folderGitGrant untouched");
+  const badChild=host.folderOpenChild({grant:"selected-A",path:"../Outside/Outside.waffle",projectId:"out1"});
+  reply({code:"no-access"},"The child project path is not allowed.");
+  await assert.rejects(badChild,err=>err.code==="no-access" && /not allowed/.test(err.message));
+  // folderOpenLocated: opaque read-only locator contract, preserving parent folderGitGrant and propagating error.code.
+  const locatedFolder=host.folderOpenLocated({locator:"loc-uuid-1",projectId:"c1"});
+  assert.equal(calls.at(-1).action,"folderOpenLocated");assert.equal(calls.at(-1).locator,"loc-uuid-1");assert.equal(calls.at(-1).projectId,"c1");
+  reply({grant:"located-1",manifest:"Card.waffle",name:"Card",draftScope:"scope2",locator:"loc-uuid-1"});
+  const gotLocated=await locatedFolder;
+  assert.equal(gotLocated.grant,"located-1");assert.equal(gotLocated.locator,"loc-uuid-1");assert.equal(host.folderGitGrant,"selected-A");
+  const childImportSrc=host.folderReadImportSource({grant:"located-1",lease:"lease-ro",bindingPath:".waffle/imports/abc/bindings-1.json",inputId:"input-000001"});
+  assert.equal(calls.at(-1).action,"folderReadImportSource");assert.equal(calls.at(-1).grant,"located-1");assert.equal(calls.at(-1).lease,"lease-ro");
+  reply({data:"SVNPLTEwMzAzLTIxOwo=",length:14,sha256:"0".repeat(64)});
+  assert.equal((await childImportSrc).length,14);
+  const closeLocated=host.folderClose({grant:"located-1"});reply(true);assert.equal(await closeLocated,true);
+  assert.equal(host.folderGitGrant,"selected-A","closing a located read-only grant leaves the parent folderGitGrant untouched");
+  const badLocated=host.folderOpenLocated({locator:"unknown-loc",projectId:"c1"});
+  reply({code:"not-found"},"The located project folder is no longer available.");
+  await assert.rejects(badLocated,err=>err.code==="not-found" && /no longer available/.test(err.message));
   const local=host.folderLocalState({grant:"selected-A",localState:{activeDocument:"owner"}});
   assert.equal(calls.at(-1).grant,"selected-A");reply({activeDocument:"owner"});assert.equal((await local).activeDocument,"owner");
   // A Git request pins the folder while git runs, and the host refuses a write meanwhile ("A project reader or
@@ -277,11 +303,15 @@ async function main() {
   reply([{name:"B.waffle",path:"/design/B.waffle",openedAt:2}]);
   assert.equal((await metadata)[0].path,"/design/B.waffle");
   const reopened=host.openRecent({path:"/design/A.waffle"});
-  assert.equal(calls.at(-1).action,"openRecent");assert.equal(calls.at(-1).path,"/design/A.waffle");
+  assert.equal(calls.at(-1).action,"openRecent");assert.equal(calls.at(-1).path,"/design/A.waffle");assert.equal("readOnly" in calls.at(-1),false);
   reply([{name:"A.waffle",folderProject:{...descriptor,grant:"recent-A"}}]);
   const [again]=await reopened;const recentAdopt=host.folderAdopt({grant:again.folderProject.grant});
   assert.equal(calls.at(-1).action,"folderAdopt");assert.equal(calls.at(-1).grant,"recent-A");reply(true);
   await recentAdopt;assert.equal(host.folderGitGrant,"recent-A");
+  const roRecent=host.openRecent({path:"/design/B.waffle"},{readOnly:true});
+  assert.equal(calls.at(-1).action,"openRecent");assert.equal(calls.at(-1).path,"/design/B.waffle");assert.equal(calls.at(-1).activate,false);assert.equal(calls.at(-1).readOnly,true);
+  reply([{name:"B.waffle",folderProject:{...descriptor,grant:"recent-B"}}]);
+  await roRecent;
   // Library sources: picked files carry their path; readFile sends only absolute paths.
   await assert.rejects(host.readFile("../parts.atrlib"),/library file path/);
   await assert.rejects(host.readFile({path:"/x"}),/library file path/);

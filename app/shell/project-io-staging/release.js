@@ -92,23 +92,20 @@ globalThis.WaffleRelease = (() => {
     return {packages, checked: [...checked.values()]};
   }
   const targets = (project, set, choice) => variantSelection(project, set, choice).packages;
+  // The variant that decides how the bare board of an assembly variant is made: null, the base design,
+  // for one that changes only what is fitted.
+  function fabricationVariant(project, ref) {
+    const record = findVariant(project, ref);
+    return record && Object.values(record.parts || {}).every(entry => !entry?.alternate && !entry?.params) ? null : ref;
+  }
   function outputsFor(project, outputs, target) {
-    const fabrication = new Map();
     return outputs.map(out => {
       const original = out.options?.variant, requested = original === undefined && !target.lost ? target.ref ?? null : original;
       let variant = requested === "" ? null : requested;
       // Component files say which parts are fitted, so they keep the variant.
-      if ((out.kind === "gerber" && !out.options?.x3 || out.kind === "ipc356") && variant != null) {
-        if (!fabrication.has(variant)) {
-          const record = findVariant(project, variant);
-          const assemblyOnly = record && Object.values(record.parts || {}).every(entry => !entry?.alternate && !entry?.params);
-          fabrication.set(variant, assemblyOnly ? null : variant);
-        }
-        // A fit-only assembly variant has no manufacturing changes. Render Gerbers
-        // and bare-board test netlists from the base explicitly so the fabrication
-        // README and warnings agree too.
-        variant = fabrication.get(variant);
-      }
+      // Gerbers and bare-board test netlists are rendered from the base explicitly, so the fabrication
+      // README and warnings agree too.
+      if ((out.kind === "gerber" && !out.options?.x3 || out.kind === "ipc356") && variant != null) variant = fabricationVariant(project, variant);
       return variant === original ? out : {...out, options:{...out.options, variant}};
     });
   }
@@ -261,6 +258,14 @@ globalThis.WaffleRelease = (() => {
     if (!set.outputs.some(o => o.enabled)) items.push({text: "Every output is switched off.", level: "fail", target: null});
     return check("outputs", "Outputs", items.some(i => i.level === "fail") ? "fail" : items.length ? "warn" : "pass", items.length ? items[0].text : plural(set.outputs.filter(o => o.enabled).length, "output") + " switched on.", items);
   }
+  // A product (packages/assemblies/) is released with its assembly (assembly-release.js), from every door. null without any. The reason of a
+  // project that also has a board of its own covers the files of that board. boardOnly: it is one of the boards of a product.
+  function assemblyCheck(project, {boardOnly} = {}) {
+    const n = Object.keys(project).filter(k => k.startsWith("assembly.") && project[k]?.type === "instance").length;
+    if (!n) return null;
+    if (boardOnly) return check("assembly", "Assembly", "skip", "Not a part of this board: " + plural(n, "installed board") + " of other projects.");
+    return {...check("assembly", "Assembly", "fail", "Not checked. Release this product with its assembly."), overridable: project.documents.some(d => d.kind === "pcb")};
+  }
   const GATE_LABEL = {drc: "Design rules (DRC)", erc: "Electrical rules (ERC)", bom: "BOM completeness", variants: "Assembly variants", git: "Saved and committed", dfm: "Manufacturability (DFM)" /* fab-presets */, placeholders: "Placeholders resolved"};
   // Only reuse checks issued for this project, effective job and reviewed state.
   // In the editor derived pours can advance the view without an authored edit.
@@ -370,7 +375,7 @@ globalThis.WaffleRelease = (() => {
       if (id !== "drc") begin(GATE_LABEL[id]);
       try { return gates[id](); } catch (e) { return check(id, GATE_LABEL[id], "fail", "The check could not run: " + e.message); }
     };
-    const checks = [...Object.keys(gates).map(run).filter(Boolean), outputsCheck(set)];
+    const checks = [...Object.keys(gates).map(run), outputsCheck(set), assemblyCheck(project, opts)].filter(Boolean);
     for (const row of checks) reading.found.set(row.id, whatFound.get(row));
     // The release dialog can add override reasons, never rewrite a reviewed result.
     checks.forEach(Object.freeze);
@@ -404,12 +409,12 @@ globalThis.WaffleRelease = (() => {
   // Failed checks that no override (with a reason) covers.
   function blocking(checks, overrides = []) {
     const ok = new Set(overrides.filter(o => o && str(o.check) && str(o.reason) && o.reason.trim()).map(o => o.check));
-    return checks.filter(c => c.status === "fail" && (c.overridable === false || !ok.has(c.id)));
+    return checks.filter(c => c.status === "fail" && (c.overridable === false || !(ok.has(c.id) || (c.blocking_keys?.length && c.blocking_keys.every(k => ok.has(k))))));
   }
 
   function blockingMessage(blocked) {
     const required = blocked.find(c => c.overridable === false);
-    return required ? required.summary : "Fix or give a reason for " + blocked.map(c => c.label).join(", ") + ".";
+    return required ? required.summary : "Fix or give a reason for " + [...new Set(blocked.map(c => c.label))].join(", ") + ".";
   }
 
   // ---------------------------------------------------------------- generating
@@ -427,10 +432,10 @@ globalThis.WaffleRelease = (() => {
     unchanged();
     return result;
   }
-  // A hash that ignores what changes on every run: dates and times, and the SHA-256 lines that
-  // list other files. Two releases of the same design on different days get the same stable hash,
+  // A hash that ignores what changes on every run: dates and times (the last form is a pick and place
+  // header's), and the SHA-256 lines that list other files. Two releases of the same design on different days get the same stable hash,
   // so Compare shows real changes. Stored ZIPs (Gerber packs, xlsx) hash their entries' stable hashes.
-  const DATES = /\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:?\d{2}(?::?\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?|D:\d{8,14}(?:[-+Z][\d']*)?|\b[0-9a-f]{64}\b|\b\d{8}T?\d{4,6}\b/g;
+  const DATES = /\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:?\d{2}(?::?\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?)?|D:\d{8,14}(?:[-+Z][\d']*)?|\b[0-9a-f]{64}\b|\b\d{8}T?\d{4,6}\b|^(?:Date|Time): +\d{2}[/:]\d{2}(?:\/\d{2})?$/gm;
   function latin1(b) { let t = ""; for (let i = 0; i < b.length; i += 8192) t += String.fromCharCode.apply(null, b.subarray(i, i + 8192)); return t; }
   function stableHash(data, depth = 0) {
     const b = J().bytesOf(data);
@@ -503,7 +508,15 @@ globalThis.WaffleRelease = (() => {
       L.push("- " + (g.status === "pass" ? "[x]" : g.status === "skip" ? "[-]" : "[ ]") + " **" + esc(g.label) + "**: " + esc(g.summary) + (o ? " *Overridden: " + esc(o.reason) + "*" : ""));
     }
     L.push("");
-    if (m.waivers.length) { L.push("## DRC waivers", ""); for (const w of m.waivers) L.push("- " + esc(w.board) + ": " + esc(w.rule || "rule") + (w.note ? ": " + esc(w.note) : "")); L.push(""); }
+    if (m.waivers?.length) {
+      const assembly = m.waivers.some(w => !w.board && w.check);
+      L.push(assembly ? "## Waivers" : "## DRC waivers", "");
+      for (const w of m.waivers) {
+        if (assembly) L.push("- " + esc(w.check) + ": " + esc(w.text || w.key) + (w.note ? " — " + esc(w.note) : "") + (w.from ? " (" + esc(w.from) + ")" : ""));
+        else L.push("- " + esc(w.board) + ": " + esc(w.rule || "rule") + (w.note ? ": " + esc(w.note) : ""));
+      }
+      L.push("");
+    }
     L.push("## Outputs", "", "| Output | Status | Summary |", "|---|---|---|");
     for (const o of m.outputs) {
       const label = o.variant ? o.label + " (" + o.variant.name + ")" : o.label;
@@ -820,6 +833,6 @@ globalThis.WaffleRelease = (() => {
     fail("Unknown release operation " + op + ".");
   }
 
-  return Object.freeze({VERSION, GATE_MODULES, canon, designHash, rulesHash, stableHash, storedEntries, targets, revisionOf, packageName, packagesOf,
+  return Object.freeze({VERSION, MAX_RECORDS, GATE_MODULES, canon, designHash, rulesHash, stableHash, storedEntries, targets, fabricationVariant, revisionOf, packageName, packagesOf,
     preflight, preflightAsync, examine, blocking, blockingMessage, releaseAsync, previewAsync, releaseSync, headless, releaseMarkdown, list, add, remove: removeRecord, compare, bomSnapshot});
 })();

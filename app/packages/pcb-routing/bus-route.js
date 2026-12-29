@@ -1104,7 +1104,7 @@ globalThis.WaffleBusRoute = (() => {
       for (let k = 0; k < dest.length; k++) {
         const want = wantOrderPads[k], have = cur.get(k);
         if (want === have) continue;
-        if (!PS.peers(def, have).includes(want)) return null;
+        if (!PS.peers(def, have, part).includes(want)) return null;
         const j = [...cur.entries()].find(([, p]) => p === want)?.[0];
         plans.push({kind: "pin", partId: part.id, ref: part.ref, pairs: [[have, want]], label: part.ref + " " + have + " ↔ " + want});
         cur.set(k, want); if (j != null) cur.set(j, have);

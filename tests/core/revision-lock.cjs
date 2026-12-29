@@ -128,6 +128,7 @@ test("a released revision is left as reviewed only for a draft of its own; what 
   const reviewed = change => { const p = released(); P.applyReviewed(p, build(p, change), {validate: A.validate, edit: fn => fn()}); return p; };
   assert.deepEqual(R.working(reviewed(q => S.newFrom(q, null, {date}))).letter, "B");
   assert.equal(R.working(reviewed(q => S.setStatus(q, "A", "obsolete"))).status, "obsolete");
+  assert.equal(reviewed(q => { q.releases = [{id: "r1", name: "Package", packages: []}]; }).releases.length, 1, "the record of a package made of it");
   for (const [name, change] of Object.entries({
     reopened: q => { q.revision.status = "draft"; },
     "reopened under a new identity": q => { q.revision = {...q.revision, id: A.id(), status: "draft"}; },

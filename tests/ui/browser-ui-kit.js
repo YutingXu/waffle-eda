@@ -2267,7 +2267,8 @@ async function libraryParts(browser, touch) {
       const label = option.querySelector(".ui-option-text > span"), detail = option.querySelector(".ui-option-text > .ui-row-detail");
       out.option = {detail:[option.hasAttribute("data-detail"), detail.textContent, box(detail).top >= box(label).bottom - .5],
         box:Math.abs(centre(option.querySelector("input")) - centre(label)) <= 1, meta:Math.round(box(option).right - box(option.lastElementChild).right),
-        radio:[radio.hasAttribute("data-detail"), radio.querySelector(".ui-row-detail").textContent]};
+        radio:[radio.hasAttribute("data-detail"), radio.querySelector(".ui-row-detail").textContent],
+        named:(n => [n.textContent, n.querySelector("input").getAttribute("aria-label")])(K.checkbox("Include J1.1", {hideLabel:true}))};
 
       // A slider with its value, a field with its button, a menu button, a toolbar field, a code block.
       const slider = K.slider({value:40, label:"Opacity", output:v => v + " %"});
@@ -2341,7 +2342,7 @@ async function libraryParts(browser, touch) {
       foot:["2 targets", "Apply", 12], flush:0, table:"480px"});
     assert.deepEqual(parts.section, {tag:"DETAILS", summary:true, open:[true, false], marker:"none", foot:8});
     assert.deepEqual(parts.propRow, {help:["2", 0, "Added before each number."], error:[false, "Required"], short:132, top:true, headline:"20px", code:true});
-    assert.deepEqual(parts.option, {detail:[true, "Adds the assembly pages.", true], box:true, meta:0, radio:[true, "Keeps both histories."]});
+    assert.deepEqual(parts.option, {detail:[true, "Adds the assembly pages.", true], box:true, meta:0, radio:[true, "Keeps both histories."], named:["", "Include J1.1"]});
     assert.deepEqual(parts.controls, {slider:[true, "65 %"], withButton:[0, true, true], menu:["menu", "custom", "#i-chevron", "none"],
       toolbarField:[true, true], code:["PRE", "pre", "line 1\n  line 2", "-8px"], toolbar:[[24, "nowrap"], [24, "nowrap"]]});
     assert.deepEqual(parts.lists, {fixed:192, row:true, press:true});

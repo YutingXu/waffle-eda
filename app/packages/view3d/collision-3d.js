@@ -915,6 +915,6 @@ globalThis.WaffleCollision3D = (() => {
 
   return Object.freeze({
     bodies, check, leftOut, enclosureCheck, ledger, settle, letGo, drc, areaDrc, hasAreas, hasEnclosure, resolveEnclosure,
-    buildBVH, bvhMeshDistance, pointInsideBVH, bvhOf, boardBVH, pairs
+    buildBVH, bvhMeshDistance, pointInsideBVH, bvhOf, boardBVH, pairs, mul4, unreadEnclosure, CONTACT, CHORD
   });
 })();

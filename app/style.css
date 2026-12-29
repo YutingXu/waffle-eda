@@ -398,6 +398,8 @@ body > .statusbar {order:2}
 .statusbar .status-zoom {inline-size:calc(var(--chrome-row-height,var(--s-24)) - var(--s-4));block-size:calc(var(--chrome-row-height,var(--s-24)) - var(--s-4));min-inline-size:0;flex:none;padding:0}
 .status-zoom .icon {inline-size:var(--chrome-glyph-dense);block-size:var(--chrome-glyph-dense)}
 .status-snap[aria-pressed=true] {color:var(--accent-text)}
+#status-problems {min-inline-size:0;max-inline-size:min(240px,30vw)}
+#status-problems .status-problems-label {min-inline-size:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #status-problems[data-state=ok] {color:var(--ok-ink)}
 #status-problems[data-state=bad] {color:var(--error-ink)}
 @media (hover:hover) and (pointer:fine) {
@@ -423,6 +425,7 @@ body > .statusbar {order:2}
   :where(.statusbar .status-axis > :where(:last-child),
     .statusbar #tool-value,
     .statusbar #status,
+    .statusbar .status-problems-label,
     .statusbar .status-drc-hover,
     .statusbar .hv-status-label,
     .statusbar .sync-text,
