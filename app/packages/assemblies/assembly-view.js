@@ -1195,7 +1195,7 @@ globalThis.WaffleAssemblyView = (() => {
         small(t("assembly.open_all"), {disabled: mods.every(m => uiState.openModules.has(m.path)), run: () => { mods.forEach(m => uiState.openModules.add(m.path)); paintSidebar(sideBox, tab, uiState, toggleMod); overview.update(true); paintOverviewToolbar(); }}),
         small(t("assembly.close_all"), {disabled: !uiState.openModules.size, run: () => { uiState.openModules.clear(); paintSidebar(sideBox, tab, uiState, toggleMod); overview.update(true); paintOverviewToolbar(); }})
       );
-      items.push("->", K.iconButton("minus", t("assembly.zoom_out"), {size: "sm", run: () => overview.zoom(1 / 1.3)}), K.iconButton("plus", t("assembly.zoom_in"), {size: "sm", run: () => overview.zoom(1.3)}), K.iconButton("fit", t("assembly.fit"), {size: "sm", run: () => overview.fit()}));
+      items.push("->", K.iconButton("minus", t("assembly.zoom_out"), {run: () => overview.zoom(1 / 1.3)}), K.iconButton("plus", t("assembly.zoom_in"), {run: () => overview.zoom(1.3)}), K.iconButton("fit", t("assembly.fit"), {run: () => overview.fit()}));
       K.keepFocus(ovBar, () => ovBar.replaceChildren(...K.toolbar(items, {label: t("assembly.tab.overview")}).childNodes));
     }
 

@@ -3,7 +3,13 @@
 .asm-bar {flex-wrap:wrap;gap:var(--s-8);padding:var(--s-6) var(--s-8);border-block-end:1px solid var(--line)}
 .asm-bar .ui-stepper {inline-size:104px}
 :root:is([data-pointer=touch],[data-density=touch]) .asm-bar .ui-stepper {inline-size:156px}
-@media (any-pointer:coarse) {.asm-bar .ui-stepper {inline-size:156px}}
+@media (any-pointer:coarse) {
+  .asm-bar .ui-stepper {inline-size:156px}
+  .asm {--ui-list-row-height:var(--row-h-touch)}
+  .asm-table tbody > tr {block-size:var(--row-h-touch)}
+  .asm-page > .ui-toolbar .ui-icon-button {position:relative}
+  .asm-page > .ui-toolbar .ui-icon-button::after {content:"";position:absolute;inset:calc(50% - var(--ctl-h-touch) / 2) calc(-1 * var(--s-6))}
+}
 .asm-notice {display:grid;gap:var(--s-4);padding:var(--s-8);border-block-end:1px solid var(--line)}
 .asm-notice:empty {display:none}
 .asm > :is(.asm-bar,.asm-notice,.asm-foot) {flex:none}
@@ -18,7 +24,7 @@
 .asm-page[data-view=variants] .asm-over {--ui-split-detail:224px}
 .asm-page[data-view="3d"] .asm-over {--ui-split-detail:244px}
 .asm-page[data-view="3d"] .asm-stage {display:flex;flex-direction:column}
-.asm-3d > .ui-toolbar {min-block-size:40px;padding:var(--s-6) var(--s-8);gap:var(--s-8);border-block-end:1px solid var(--line);flex-wrap:wrap}
+.asm-page[data-view="3d"] > .ui-toolbar {flex-wrap:wrap}
 .asm-3d-unplaced {inline-size:196px;overflow:auto;padding:var(--s-8);border-inline-start:1px solid var(--line);flex:none}
 .asm-3d-outline {position:absolute;border:2px solid var(--focus);border-radius:var(--r-sm);pointer-events:none;box-sizing:border-box}
 .asm-3d-tag {position:absolute;inset:auto;transform:translate(-50%,-100%);pointer-events:none;white-space:nowrap}

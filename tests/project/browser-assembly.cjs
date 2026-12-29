@@ -1528,6 +1528,28 @@ require("../support/async-suite.cjs")(async () => {
     await setTheme(page, "dark");
     await shot(page, "17-touch-connections-dark");
 
+    // With a finger every row is as tall as the UI library's touch row, and the buttons of the bars can be hit.
+    const touch = await page.context().newCDPSession(page);
+    await touch.send("Emulation.setTouchEmulationEnabled", {enabled: true});
+    await page.waitForFunction(() => matchMedia("(any-pointer:coarse)").matches);
+    const tooSmall = () => page.evaluate(() => [...document.querySelectorAll(".asm :is(.ui-row,.asm-table tbody tr[tabindex],.asm-page > .ui-toolbar .ui-icon-button)")].flatMap(n => {
+      const box = n.getBoundingClientRect(), hit = parseFloat(getComputedStyle(n, "::after").height) || 0, tall = Math.max(box.height, n.matches(".ui-icon-button") ? hit : 0);
+      return box.height && tall < 36 ? [n.textContent.slice(0, 30) + " " + tall] : [];
+    }));
+    await page.waitForTimeout(150);
+    assert.deepEqual(await tooSmall(), [], "touch rows of Connections");
+    await page.locator(".asm .ui-tab", {hasText: "Overview"}).click();
+    await page.waitForTimeout(150);
+    assert.deepEqual(await tooSmall(), [], "touch targets of the overview");
+    await touch.send("Emulation.setTouchEmulationEnabled", {enabled: false});
+    await touch.detach();
+    // Every control of the 3D bar is in sight, at this width and in the narrow window below.
+    const cut = () => page.evaluate(() => { const bar = document.querySelector(".asm-page[data-view='3d'] > .ui-toolbar"), box = bar.getBoundingClientRect(); return [...bar.querySelectorAll("button,input,select")].filter(n => { const at = n.getBoundingClientRect(); return !at.width || at.left < box.left - 1 || at.right > box.right + 1; }).map(n => n.getAttribute("aria-label") || n.textContent); });
+    await page.locator(".asm .ui-tab", {hasText: "3D"}).click();
+    await page.waitForSelector(".asm-3d canvas");
+    assert.deepEqual(await cut(), [], "the 3D bar at 820 px");
+    await shot(page, "24-touch-3d");
+
     // P1.10: Narrow window (680x560) — .asm-detail must NEVER overlap .asm-side or .asm-foot
     await page.setViewportSize({width: 680, height: 560});
     await page.evaluate(() => {
@@ -1560,6 +1582,7 @@ require("../support/async-suite.cjs")(async () => {
       hoistedBar: document.querySelectorAll(".asm-page[data-view='3d'] > .ui-toolbar").length
     }));
     assert.ok(narrow3DRects.canvasH >= 150, `Blocker 1: Narrow 3D viewport height (${narrow3DRects.canvasH}) stays usable (>= 150 px)`);
+    assert.deepEqual(await cut(), [], "the 3D bar in the narrow window");
     assert.equal(narrow3DRects.hoistedBar, 1, "Blocker 1: 3D toolbar is hoisted above .asm-over");
     await setTheme(page, "dark");
     await shot(page, "19-narrow-3d-dark");
