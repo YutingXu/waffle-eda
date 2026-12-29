@@ -242,32 +242,13 @@ globalThis.WaffleVectorize = (() => {
     }
     return inside;
   }
-  // 3-way median-of-3 quickselect partitioning order[start..end) around `mid` by `keys`.
-  function selectMid(order, keys, start, end, mid) {
-    let lo = start, hi = end - 1;
-    while (lo < hi) {
-      const m = (lo + hi) >>> 1;
-      const a = keys[order[lo]], b = keys[order[m]], c = keys[order[hi]];
-      const pivot = a < b ? (b < c ? b : a < c ? c : a) : (a < c ? a : b < c ? c : b);
-      let lt = lo, i = lo, gt = hi;
-      while (i <= gt) {
-        const v = keys[order[i]];
-        if (v < pivot) { const t = order[lt]; order[lt++] = order[i]; order[i++] = t; }
-        else if (v > pivot) { const t = order[i]; order[i] = order[gt]; order[gt--] = t; }
-        else i++;
-      }
-      if (mid < lt) hi = lt - 1;
-      else if (mid > gt) lo = gt + 1;
-      else return;
-    }
-  }
-  // Median-split flat 2D BVH over area-sorted outers, splitting on the wider centroid axis at every
-  // node so 1D columns, high-aspect-ratio layouts, and clustered boxes all stay O((O + H) log O).
+  // Median-split flat 2D BVH over area-sorted outers, splitting on the wider centroid axis (or
+  // area rank when centroids coincide) so 1D columns, clusters, and concentric rings stay O((O + H) log O).
   function nestTree(outers) {
-    const LEAF = 8, n = outers.length;
-    const order = new Int32Array(n), cx = new Float64Array(n), cy = new Float64Array(n);
+    const LEAF = 8, n = outers.length, selectMid = WaffleGeometry.selectMid;
+    const order = new Int32Array(n), rank = new Int32Array(n), cx = new Float64Array(n), cy = new Float64Array(n);
     for (let i = 0; i < n; i++) {
-      order[i] = i;
+      order[i] = rank[i] = i;
       const b = outers[i].box; cx[i] = b[0] + b[2]; cy[i] = b[1] + b[3];
     }
     const maxNodes = 4 * Math.ceil(n / LEAF) + 4;
@@ -290,7 +271,7 @@ globalThis.WaffleVectorize = (() => {
       x0[u] = lx; y0[u] = ly; x1[u] = hx; y1[u] = hy; maxA[u] = ma; minIdx[u] = mi;
       if (end - start <= LEAF) { left[u] = ~start; right[u] = end; return u; }
       const mid = (start + end) >> 1;
-      if (cx1 > cx0 || cy1 > cy0) selectMid(order, cx1 - cx0 >= cy1 - cy0 ? cx : cy, start, end, mid);
+      selectMid(order, cx1 > cx0 || cy1 > cy0 ? (cx1 - cx0 >= cy1 - cy0 ? cx : cy) : rank, start, end, mid);
       left[u] = build(start, mid);
       right[u] = build(mid, end);
       return u;
@@ -547,11 +528,13 @@ globalThis.WaffleVectorize = (() => {
   // honoured as winding).
   function rasterPolygons(f, w, h, rings, map) {
     const s = map.scale, edges = [];
+    let maxY = -Infinity;
     for (const ring of rings) {
       for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
         const ax = (ring[j][0] - map.ox) * s, ay = (ring[j][1] - map.oy) * s, bx = (ring[i][0] - map.ox) * s, by = (ring[i][1] - map.oy) * s;
         if (ay === by) continue;
         const dir = by > ay ? 1 : -1, y0 = Math.min(ay, by), y1 = Math.max(ay, by);
+        if (y1 > maxY) maxY = y1;
         edges.push({y0, y1, x: ay < by ? ax : bx, k: (bx - ax) / (by - ay), dir});
       }
     }
@@ -559,7 +542,7 @@ globalThis.WaffleVectorize = (() => {
     edges.sort((a, b) => a.y0 - b.y0);
     const S = 4, acc = new Float32Array(w + 2), diff = new Float32Array(w + 2), xs = [];
     let next = 0, active = [];
-    const yStart = Math.max(0, Math.floor(edges[0].y0)), yEnd = Math.min(h - 1, Math.ceil(Math.max(...edges.map(e => e.y1))));
+    const yStart = Math.max(0, Math.floor(edges[0].y0)), yEnd = Math.min(h - 1, Math.ceil(maxY));
     const add = (xa, xb, c) => {
       xa = clamp(xa, 0, w); xb = clamp(xb, 0, w);
       if (xb <= xa) return;
@@ -577,7 +560,7 @@ globalThis.WaffleVectorize = (() => {
         while (next < edges.length && edges[next].y0 <= sy) active.push(edges[next++]);
         active = active.filter(e => e.y1 > sy);
         xs.length = 0;
-        for (const e of active) if (e.y0 <= sy) xs.push([e.x + (sy - (e.dir > 0 ? e.y0 : e.y0)) * e.k, e.dir]);
+        for (const e of active) if (e.y0 <= sy) xs.push([e.x + (sy - e.y0) * e.k, e.dir]);
         if (xs.length < 2) continue;
         xs.sort((a, b) => a[0] - b[0]);
         let wind = 0;
@@ -668,7 +651,7 @@ globalThis.WaffleVectorize = (() => {
       parent[u] = newP; parent[leaf] = newP;
       if (oldP >= 0) { if (left[oldP] === u) left[oldP] = newP; else right[oldP] = newP; }
       else root = newP;
-      for (let cur = newP; cur >= 0; cur = parent[cur]) { cur = balance(cur); sync(cur); }
+      for (let cur = newP; cur >= 0; cur = parent[cur]) { sync(cur); cur = balance(cur); }
     }
     function remove(id) {
       const leaf = leafOf[id];
@@ -680,7 +663,7 @@ globalThis.WaffleVectorize = (() => {
       if (gp >= 0) {
         if (left[gp] === p) left[gp] = sib; else right[gp] = sib;
         parent[sib] = gp;
-        for (let cur = gp; cur >= 0; cur = parent[cur]) { cur = balance(cur); sync(cur); }
+        for (let cur = gp; cur >= 0; cur = parent[cur]) { sync(cur); cur = balance(cur); }
       } else { root = sib; parent[sib] = -1; }
     }
     function queryBox(qx0, qy0, qx1, qy1, visit) {
@@ -800,9 +783,33 @@ globalThis.WaffleVectorize = (() => {
     if (edgeTree) edgeTree.rayRight(mx, my, checkEdge);
     else for (let u = 0; u < len; u++) checkEdge(u, ix);
     if (edge < 0) return -1;
+    // Rank how well M=(mx,my) lies in vertex u's interior cone (Y-down CW outer / CCW holes):
+    // 2 = strictly inside cone, 1 = on cone boundary, 0 = outside cone.
+    const coneRank = (u, qx, qy) => {
+      const pr = prev[u], nx = next[u];
+      const e1x = qx - px[pr], e1y = qy - py[pr], e2x = px[nx] - qx, e2y = py[nx] - qy;
+      const o1 = e1x * (my - qy) - e1y * (mx - qx);
+      const o2 = e2x * (my - qy) - e2y * (mx - qx);
+      const cr = e1x * e2y - e1y * e2x;
+      if (cr > 0) return o1 > 0 && o2 > 0 ? 2 : o1 >= 0 && o2 >= 0 ? 1 : 0;
+      return o1 > 0 || o2 > 0 ? 2 : o1 >= 0 || o2 >= 0 ? 1 : 0;
+    };
+    // Select the copy of a shared/bridged vertex (qx, qy) whose interior cone contains M.
+    const pickCopy = (qx, qy, fallback) => {
+      let bestU = fallback, bestR = coneRank(fallback, qx, qy);
+      if (bestR === 2) return bestU;
+      const tryU = u => {
+        if (px[u] !== qx || py[u] !== qy) return;
+        const r = coneRank(u, qx, qy);
+        if (r > bestR) { bestR = r; bestU = u; }
+      };
+      if (vertTree) vertTree.queryBox(qx, qy, qx, qy, tryU);
+      else for (let u = 0; u < len; u++) tryU(u);
+      return bestU;
+    };
     const a = edge, b = next[edge];
-    if (py[a] === my && px[a] === ix) return a;
-    if (py[b] === my && px[b] === ix) return b;
+    if (py[a] === my && px[a] === ix) return pickCopy(px[a], py[a], a);
+    if (py[b] === my && px[b] === ix) return pickCopy(px[b], py[b], b);
     const initP = px[a] > px[b] ? a : b;
     let P = initP;
     const p0 = px[P], p1 = py[P];
@@ -814,13 +821,7 @@ globalThis.WaffleVectorize = (() => {
       const s3 = (mx - p0) * (y - p1) - (my - p1) * (x - p0);
       return (s1 >= 0 && s2 >= 0 && s3 >= 0) || (s1 <= 0 && s2 <= 0 && s3 <= 0);
     };
-    const inCone = (u, qx, qy) => {
-      const pr = prev[u], nx = next[u];
-      const o1 = (qx - px[pr]) * (my - py[pr]) - (qy - py[pr]) * (mx - px[pr]);
-      const o2 = (px[nx] - qx) * (my - qy) - (py[nx] - qy) * (mx - qx);
-      return o1 >= 0 || o2 >= 0;
-    };
-    let bestAngle = Infinity, bestDist = Infinity, bestCone = false;
+    let bestAngle = Infinity, bestDist = Infinity, bestRank = -1;
     const checkVert = u => {
       if (u === initP) return;
       const qx = px[u], qy = py[u];
@@ -829,15 +830,15 @@ globalThis.WaffleVectorize = (() => {
       const cross = (qx - px[pr]) * (py[nx] - qy) - (qy - py[pr]) * (px[nx] - qx);
       if (cross > 0) return; // convex vertices cannot obstruct
       const ang = Math.abs(Math.atan2(qy - my, qx - mx)), dist = Math.hypot(qx - mx, qy - my);
-      const cone = inCone(u, qx, qy);
+      const r = coneRank(u, qx, qy);
       if (ang < bestAngle - 1e-12
-        || (Math.abs(ang - bestAngle) <= 1e-12 && (dist < bestDist - 1e-12 || (Math.abs(dist - bestDist) <= 1e-12 && cone && !bestCone)))) {
-        bestAngle = ang; bestDist = dist; bestCone = cone; P = u;
+        || (Math.abs(ang - bestAngle) <= 1e-12 && (dist < bestDist - 1e-12 || (Math.abs(dist - bestDist) <= 1e-12 && r > bestRank)))) {
+        bestAngle = ang; bestDist = dist; bestRank = r; P = u;
       }
     };
     if (vertTree) vertTree.queryBox(mx, my < p1 ? my : p1, ix > p0 ? ix : p0, my > p1 ? my : p1, checkVert);
     else for (let u = 0; u < len; u++) checkVert(u);
-    return P;
+    return P === initP ? pickCopy(p0, p1, P) : P;
   }
 
   // Simplify a ring of [x, y] points.

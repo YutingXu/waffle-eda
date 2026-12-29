@@ -1203,7 +1203,7 @@ fn contains(a: &[f64; 4], b: &[f64; 4]) -> bool { a[0] <= b[0] && a[1] <= b[1] &
 /// Flat 2D bounding-volume hierarchy (median-split AABB tree) over boxes: O(N log N) build,
 /// strictly O(N) memory regardless of box sizes or clustering, and O(log N + k) overlap or
 /// containment queries. A non-finite box is kept in `loose` and visited by every query.
-struct BoxNode { bx: [f64; 4], start: u32, end: u32, left: u32, right: u32 }
+struct BoxNode { bx: [f64; 4], min_a: f64, max_a: f64, start: u32, end: u32, left: u32, right: u32 }
 struct BoxTree { nodes: Vec<BoxNode>, items: Vec<u32>, loose: Vec<u32>, total: u32 }
 
 impl BoxTree {
@@ -1214,7 +1214,9 @@ impl BoxTree {
     #[inline]
     fn overlaps(a: &[f64; 4], b: &[f64; 4]) -> bool { a[0] <= b[2] && a[2] >= b[0] && a[1] <= b[3] && a[3] >= b[1] }
 
-    fn new(boxes: &[[f64; 4]]) -> Self {
+    fn new(boxes: &[[f64; 4]]) -> Self { Self::with_areas(boxes, None) }
+
+    fn with_areas(boxes: &[[f64; 4]], areas: Option<&[f64]>) -> Self {
         let mut items = Vec::with_capacity(boxes.len());
         let mut loose = Vec::new();
         for (k, b) in boxes.iter().enumerate() {
@@ -1223,31 +1225,37 @@ impl BoxTree {
         let mut nodes = Vec::with_capacity(if items.is_empty() { 0 } else { 4 * (items.len() / Self::LEAF + 1) });
         if !items.is_empty() {
             let n = items.len();
-            Self::build(&mut nodes, &mut items, boxes, 0, n);
+            Self::build(&mut nodes, &mut items, boxes, areas, 0, n);
         }
         Self { nodes, items, loose, total: boxes.len() as u32 }
     }
 
-    fn build(nodes: &mut Vec<BoxNode>, items: &mut [u32], boxes: &[[f64; 4]], start: usize, end: usize) -> u32 {
+    fn build(nodes: &mut Vec<BoxNode>, items: &mut [u32], boxes: &[[f64; 4]], areas: Option<&[f64]>, start: usize, end: usize) -> u32 {
         let (mut x0, mut y0, mut x1, mut y1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
         let (mut cx0, mut cy0, mut cx1, mut cy1) = (f64::INFINITY, f64::INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY);
+        let (mut min_a, mut max_a) = (f64::INFINITY, 0.0f64);
         for &k in &items[start..end] {
             let b = boxes[k as usize];
             x0 = x0.min(b[0]); y0 = y0.min(b[1]); x1 = x1.max(b[2]); y1 = y1.max(b[3]);
             let (cx, cy) = (b[0] + b[2], b[1] + b[3]);
             cx0 = cx0.min(cx); cy0 = cy0.min(cy); cx1 = cx1.max(cx); cy1 = cy1.max(cy);
+            if let Some(a) = areas { let v = a[k as usize]; min_a = min_a.min(v); max_a = max_a.max(v); }
         }
         let id = nodes.len() as u32;
-        nodes.push(BoxNode { bx: [x0, y0, x1, y1], start: start as u32, end: end as u32, left: 0, right: 0 });
+        nodes.push(BoxNode { bx: [x0, y0, x1, y1], min_a, max_a, start: start as u32, end: end as u32, left: 0, right: 0 });
         if end - start > Self::LEAF {
-            let axis = if cx1 - cx0 >= cy1 - cy0 { 0 } else { 1 };
             let mid = (start + end) / 2;
-            items[start..end].select_nth_unstable_by(mid - start, |&a, &b| {
-                let (ba, bb) = (boxes[a as usize], boxes[b as usize]);
-                (ba[axis] + ba[axis + 2]).total_cmp(&(bb[axis] + bb[axis + 2]))
-            });
-            let left = Self::build(nodes, items, boxes, start, mid);
-            let right = Self::build(nodes, items, boxes, mid, end);
+            if cx1 > cx0 || cy1 > cy0 {
+                let axis = if cx1 - cx0 >= cy1 - cy0 { 0 } else { 1 };
+                items[start..end].select_nth_unstable_by(mid - start, |&a, &b| {
+                    let (ba, bb) = (boxes[a as usize], boxes[b as usize]);
+                    (ba[axis] + ba[axis + 2]).total_cmp(&(bb[axis] + bb[axis + 2]))
+                });
+            } else if let Some(a) = areas {
+                items[start..end].select_nth_unstable_by(mid - start, |&i, &j| a[i as usize].total_cmp(&a[j as usize]));
+            }
+            let left = Self::build(nodes, items, boxes, areas, start, mid);
+            let right = Self::build(nodes, items, boxes, areas, mid, end);
             nodes[id as usize].left = left;
             nodes[id as usize].right = right;
         }
@@ -1284,7 +1292,41 @@ impl BoxTree {
     fn query(&self, q: &[f64; 4], out: &mut Vec<u32>) { self.query_with(q, out, Self::overlaps); }
 
     /// Every box that can contain `q`, ascending, into `out`.
+    #[cfg(test)]
     fn query_containing(&self, q: &[f64; 4], out: &mut Vec<u32>) { self.query_with(q, out, contains); }
+
+    /// Smallest-area (ties: lowest index) item whose box contains `q`, with `area > min_area` and `test(k)`.
+    fn find_smallest_containing(
+        &self, q: &[f64; 4], min_area: f64, boxes: &[[f64; 4]], areas: &[f64], mut test: impl FnMut(usize) -> bool,
+    ) -> Option<usize> {
+        let mut best: Option<(usize, f64)> = None;
+        let mut consider = |best: &mut Option<(usize, f64)>, k: usize| {
+            let oa = areas[k];
+            if oa <= min_area || !contains(&boxes[k], q) || best.is_some_and(|(bi, ba)| oa > ba || (oa == ba && k >= bi)) { return; }
+            if test(k) { *best = Some((k, oa)); }
+        };
+        if !Self::finite(q) {
+            for k in 0..self.total as usize { consider(&mut best, k); }
+            return best.map(|(k, _)| k);
+        }
+        for &k in &self.loose { consider(&mut best, k as usize); }
+        if self.nodes.is_empty() { return best.map(|(k, _)| k); }
+        let mut stack = [0u32; 64];
+        let mut top = 1usize;
+        while top > 0 {
+            top -= 1;
+            let n = &self.nodes[stack[top] as usize];
+            if !(n.max_a > min_area) || !contains(&n.bx, q) || best.is_some_and(|(_, ba)| n.min_a > ba) { continue; }
+            if n.left == 0 {
+                for &k in &self.items[n.start as usize..n.end as usize] { consider(&mut best, k as usize); }
+            } else if self.nodes[n.left as usize].min_a <= self.nodes[n.right as usize].min_a {
+                stack[top] = n.right; stack[top + 1] = n.left; top += 2;
+            } else {
+                stack[top] = n.left; stack[top + 1] = n.right; top += 2;
+            }
+        }
+        best.map(|(k, _)| k)
+    }
 
     /// Whether `f` holds for a box whose leaf overlaps `q`, or one not finite.
     fn any(&self, q: &[f64; 4], mut f: impl FnMut(usize) -> bool) -> bool {
@@ -1321,19 +1363,17 @@ fn islands(rings: Vec<Traced>) -> Vec<Poly> {
         let p = Poly { area: a.abs(), bx, index: RingIndex::new(&t.ring), ring: t.ring, tags: t.tags, holes: Vec::new(), links: Vec::new(), closed: false };
         if a > 0.0 { outers.push(p) } else { holes.push(p) }
     }
-    let tree = BoxTree::new(&outers.iter().map(|o| o.bx).collect::<Vec<_>>());
-    let mut near = Vec::new();
+    if outers.is_empty() || holes.is_empty() { return outers; }
+    let boxes: Vec<[f64; 4]> = outers.iter().map(|o| o.bx).collect();
+    let areas: Vec<f64> = outers.iter().map(|o| o.area).collect();
+    let tree = BoxTree::with_areas(&boxes, Some(&areas));
     for h in holes {
-        let mut best: Option<usize> = None;
-        tree.query_containing(&h.bx, &mut near);
-        for &oi in &near {
-            let (oi, o) = (oi as usize, &outers[oi as usize]);
-            if o.area <= h.area || !contains(&o.bx, &h.bx) || best.is_some_and(|b| o.area >= outers[b].area) { continue; }
-            let mut side = 0;
-            let mut i = 0;
+        let best = tree.find_smallest_containing(&h.bx, h.area, &boxes, &areas, |oi| {
+            let o = &outers[oi];
+            let (mut side, mut i) = (0, 0);
             while i < h.ring.len() && side == 0 { side = o.index.side(h.ring[i], h.ring[i + 1], &o.ring); i += 2; }
-            if side >= 0 { best = Some(oi); }
-        }
+            side >= 0
+        });
         if let Some(b) = best { outers[b].holes.push(h); }
     }
     outers
@@ -2257,5 +2297,34 @@ mod tests {
                 assert_eq!(got_any, want_any);
             }
         }
+    }
+
+    #[test]
+    fn islands_concentric_and_equal_area_ties_match_naive() {
+        let rect = |x0: f64, y0: f64, x1: f64, y1: f64, cw: bool| -> Vec<f64> {
+            if cw { vec![x0, y0, x0, y1, x1, y1, x1, y0] } else { vec![x0, y0, x1, y0, x1, y1, x0, y1] }
+        };
+        let mut rings = Vec::new();
+        // 400 concentric rings (200 outers + 200 holes) sharing the exact same centroid (0, 0).
+        for i in 0..400usize {
+            let s = (400 - i) as f64 * 10.0;
+            rings.push(Traced { ring: rect(-s, -s, s, s, i % 2 == 1), tags: vec![-1; 4] });
+        }
+        // Equal-area duplicate outers: tie-breaking must assign the hole to the FIRST outer.
+        rings.push(Traced { ring: rect(10000.0, 10000.0, 10100.0, 10100.0, false), tags: vec![-1; 4] });
+        rings.push(Traced { ring: rect(10000.0, 10000.0, 10100.0, 10100.0, false), tags: vec![-1; 4] });
+        rings.push(Traced { ring: rect(10020.0, 10020.0, 10080.0, 10080.0, true), tags: vec![-1; 4] });
+
+        let out = islands(rings);
+        assert_eq!(out.len(), 202);
+        // Every concentric outer gets its exact immediate inner hole.
+        for i in 0..200 {
+            assert_eq!(out[i].holes.len(), 1, "concentric outer {i}");
+            let expected_s = (400 - (2 * i + 1)) as f64 * 10.0;
+            assert_eq!(out[i].holes[0].bx, [-expected_s, -expected_s, expected_s, expected_s]);
+        }
+        // First equal-area duplicate outer gets the hole; second gets none.
+        assert_eq!(out[200].holes.len(), 1);
+        assert_eq!(out[201].holes.len(), 0);
     }
 }

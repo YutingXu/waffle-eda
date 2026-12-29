@@ -228,6 +228,48 @@ const near=(a,b,rel,msg)=>assert.ok(Math.abs(a-b)<=rel*Math.abs(b),msg+": "+a+" 
     assert.equal(tinyGot.length,1,"subnormal tiny-Y outer count");
     assert.equal(tinyGot[0].holes.length,5,"subnormal tiny-Y flatBands keeps all holes");
   }
+  // Concentric rings in nest() (coincident centroids split by area rank).
+  {
+    const conc=[];
+    for(let i=0;i<200;i++){
+      const s=(200-i)*5;
+      conc.push({ring:flatRect(-s,-s,s,s,i%2===1),area:(i%2===1?-1:1)*4*s*s});
+    }
+    const gotConc=V.nest(conc.map(c=>({ring:c.ring,area:c.area})));
+    assert.equal(gotConc.length,100,"concentric nest() outer count");
+    assert.ok(gotConc.every(o=>o.holes.length===1),"concentric nest() every outer gets its hole");
+    assert.deepEqual(gotConc,naiveNest(conc),"concentric nest() matches naive oracle");
+  }
+  // Regression (Round 2): bridge() hitting a vertex with prior bridges must pick the copy whose
+  // interior cone contains M; wrong copy creates twisted/overlapping wedges that corrupt triangulation area.
+  {
+    const diamond=(cx,cy,r)=>[[cx+r,cy],[cx,cy-r],[cx-r,cy],[cx,cy+r]];
+    const pentOuter=[[0,0],[100,0],[105,50],[100,100],[0,100]];
+    for(const [label,hs] of [
+      ["lower first then mid",[diamond(90,65,3),diamond(80,50,3)]],
+      ["upper+lower then mid",[diamond(90,35,3),diamond(88,65,3),diamond(80,50,3)]],
+      ["lower+upper then mid",[diamond(90,65,3),diamond(88,35,3),diamond(80,50,3)]],
+      ["7-hole shared-vertex fan",[diamond(90,50,3),diamond(80,35,3),diamond(80,65,3),diamond(70,50,3),diamond(60,40,3),diamond(60,60,3),diamond(50,50,3)]],
+    ]){
+      const ring=V.bridge({outer:pentOuter,holes:hs});
+      const expA=V.area(pentOuter)-hs.reduce((s,h)=>s+Math.abs(V.area(h)),0);
+      near(V.area(ring),expA,1e-9,label+" ring area");
+      assert.equal(G.selfCrossing(ring),0,label+" zero self-crossings");
+      const tris=G.triangulateRing(ring,undefined,"paint");
+      let triArea=0;
+      for(const [a,b,c] of tris)triArea+=Math.abs((b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]))/2;
+      near(triArea,expA,1e-9,label+" triangulated area matches exact area (no twisted bridge)");
+    }
+  }
+  // Regression (Round 2): rasterPolygons must not throw RangeError on >130k edges (spread overflow).
+  {
+    const bigN=140000,poly=new Array(bigN);
+    for(let i=0;i<bigN;i++){const a=2*Math.PI*i/bigN;poly[i]=[8+6*Math.cos(a),8+6*Math.sin(a)];}
+    const f=new Uint8Array(16*16);
+    V.rasterPolygons(f,16,16,[poly],{scale:1,ox:0,oy:0});
+    assert.equal(f[8*16+8],255,"large-edge rasterPolygons fills centre without stack overflow");
+    assert.equal(f[0],0,"large-edge rasterPolygons leaves corner clear");
+  }
 }
 
 // ---- Smoothing and speckle removal ------------------------------------------

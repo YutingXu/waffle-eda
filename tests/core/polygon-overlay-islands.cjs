@@ -93,6 +93,34 @@ assert.equal(core.islands([{ring: rect(0, 0, 10, 10), tags: [0, 0, 0, 0]}]).leng
   }
   const gotCol = core.islands(col);
   assert.deepEqual(sig(gotCol), sig(naiveIslands(col)), "shuffled 1D vertical column islands() matches oracle");
+
+  // Concentric rings (coincident centroids + nested containment): must split on area, prune via [minA, maxA],
+  // preserve first-index tie-breaking, and match oracle + worker source().
+  const conc = [];
+  for (let i = 0; i < 400; i++) {
+    const s = (400 - i) * 10;
+    conc.push({ring: rect(-s, -s, s, s, i % 2 === 1), tags: [-1, -1, -1, -1]});
+  }
+  const gotConc = core.islands(conc), wantConc = naiveIslands(conc);
+  assert.equal(gotConc.length, 200);
+  assert.deepEqual(sig(gotConc), sig(wantConc), "concentric rings islands() matches oracle");
+  const prev = globalThis.WafflePolygonOverlay;
+  try {
+    const workerOverlay = new Function(O.source() + "\nreturn globalThis.WafflePolygonOverlay;")();
+    assert.deepEqual(sig(workerOverlay.core().islands(conc)), sig(wantConc), "worker source() concentric islands() matches oracle");
+  } finally {
+    globalThis.WafflePolygonOverlay = prev;
+  }
+
+  // Larger concentric scaling check (2000 rings = 1000 outers + 1000 holes).
+  const bigConc = [];
+  for (let i = 0; i < 2000; i++) {
+    const s = (2000 - i) * 10;
+    bigConc.push({ring: rect(-s, -s, s, s, i % 2 === 1), tags: [-1, -1, -1, -1]});
+  }
+  const bigRes = core.islands(bigConc);
+  assert.equal(bigRes.length, 1000);
+  assert.ok(bigRes.every(o => o.holes.length === 1), "every concentric outer gets its exact immediate inner hole");
 }
 
 console.log("ok   polygon-overlay islands BVH parity and worker source");
