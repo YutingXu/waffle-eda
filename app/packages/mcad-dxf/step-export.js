@@ -47,7 +47,7 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     minHole: 0, boardColor: null, silkThickness: 0.015, deterministic: true /* byte-stable for an unchanged design: FILE_NAME carries opts.timestamp or a fixed date */};
 
   // 2D segments and loops, Y up (shared with Gerber X3 via part-body.js).
-  const {L, ARC, dist, up, sweep, circleLoop, loopArea, reverseLoop, orient, polyLoop, flattenLoop, loopBounds, weld, bodyLoop,
+  const {L, ARC, dist, up, sweep, circleLoop, loopArea, reverseLoop, orient, polyLoop, flattenLoop, loopBounds, weld, bodyLoop, bodyRingIndex,
     paramHeight, bodySource, bodyAsset, catalogues, linkOf, lacking, modelText, isEmpty, UNREAD, UNDRAWN, NO_BODY} = globalThis.WafflePartBody || {};
 
   // ---------------------------------------------------------------------------
@@ -189,12 +189,12 @@ globalThis.WaffleSTEP = (function createSTEP(coreFactory, {point: xform, directi
     const bores = o.holes !== false || o.copper ? boardBores(project, doc, defs, datum, o, notes) : {all: [], substrateBores: [], through: [], shaped: []};
     const byBody = shapes.map(() => []);
     if (o.holes === false || !bores.substrateBores.length) return {...bores, holes: [], met: [], byBody};
-    const rings = shapes.map(({outer, cutouts}) => ({outline: flattenLoop(outer, .002), cutouts: cutouts.map(c => flattenLoop(c, .002))})), edges = [];
-    for (const [body, {outline, cutouts}] of rings.entries()) for (const r of [outline, ...cutouts])
+    const {rings, bodyAt} = bodyRingIndex(shapes, .002, WaffleSpatial), edges = [];
+    for (const {body, outline, cuts} of rings) for (const {flat: r} of [outline, ...cuts])
       for (let i = 0; i < r.length; i += 2) { const j = (i + 2) % r.length; edges.push({body, a: [r[i], r[i + 1]], b: [r[j], r[j + 1]]}); }
-    const index = WaffleSpatial.create(edges, e => Waffle.bounds([e.a, e.b])), {inFlatRing, segmentDistance} = WaffleGeometry;
+    const index = WaffleSpatial.create(edges, e => Waffle.bounds([e.a, e.b])), {segmentDistance} = WaffleGeometry;
     const bodyOf = h => {
-      const {x, y, d} = h, r = d / 2, inside = rings.findIndex(({outline, cutouts}) => inFlatRing(x, y, outline) && !cutouts.some(c => inFlatRing(x, y, c)));
+      const {x, y, d} = h, r = d / 2, inside = bodyAt(x, y);
       if (inside >= 0) return inside;
       const {cutter} = h.bore, [[p, q]] = cutter.kind === "slot" ? cutter.centerline.map(e => [up(e.a), up(e.b)]) : [[[x, y], [x, y]]], [x0, y0, x1, y1] = Waffle.bounds([p, q]);
       return index.query([x0 - r, y0 - r, x1 + r, y1 + r]).find(e => segmentDistance(p, q, e.a, e.b) < r)?.body ?? -1;

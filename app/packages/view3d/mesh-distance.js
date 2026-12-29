@@ -923,22 +923,118 @@ globalThis.WaffleMeshDistance = (() => {
 
   // ---------------------------------------------------------------- 2D polygon distance
   const {inRing, projectPointOnSegment, strictCrossing} = globalThis.WaffleGeometry;
+  function box2DistSq(a, b) {
+    let dx = 0, dy = 0;
+    if (a[2] < b[0]) dx = b[0] - a[2]; else if (b[2] < a[0]) dx = a[0] - b[2];
+    if (a[3] < b[1]) dy = b[1] - a[3]; else if (b[3] < a[1]) dy = a[1] - b[3];
+    return dx * dx + dy * dy;
+  }
+  function eBox2DistSq(bA, oA, bB, oB) {
+    let dx = 0, dy = 0;
+    if (bA[oA + 2] < bB[oB]) dx = bB[oB] - bA[oA + 2]; else if (bB[oB + 2] < bA[oA]) dx = bA[oA] - bB[oB + 2];
+    if (bA[oA + 3] < bB[oB + 1]) dy = bB[oB + 1] - bA[oA + 3]; else if (bB[oB + 3] < bA[oA + 1]) dy = bA[oA + 1] - bB[oB + 3];
+    return dx * dx + dy * dy;
+  }
+  function buildPolyBVH(P) {
+    const N = P.length, eBox = new Float64Array(N * 4), cent = new Float64Array(N * 2), order = new Int32Array(N);
+    for (let i = 0; i < N; i++) {
+      const a = P[i], b = P[i + 1 < N ? i + 1 : 0], o = i * 4, c = i * 2;
+      const x0 = a[0] < b[0] ? a[0] : b[0], x1 = a[0] > b[0] ? a[0] : b[0];
+      const y0 = a[1] < b[1] ? a[1] : b[1], y1 = a[1] > b[1] ? a[1] : b[1];
+      eBox[o] = x0; eBox[o + 1] = y0; eBox[o + 2] = x1; eBox[o + 3] = y1;
+      cent[c] = (x0 + x1) * 0.5; cent[c + 1] = (y0 + y1) * 0.5;
+      order[i] = i;
+    }
+    const nodes = [];
+    function build(start, end) {
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      let cx0 = Infinity, cy0 = Infinity, cx1 = -Infinity, cy1 = -Infinity;
+      for (let i = start; i < end; i++) {
+        const idx = order[i], o = idx * 4, c = idx * 2;
+        if (eBox[o] < x0) x0 = eBox[o]; if (eBox[o + 1] < y0) y0 = eBox[o + 1];
+        if (eBox[o + 2] > x1) x1 = eBox[o + 2]; if (eBox[o + 3] > y1) y1 = eBox[o + 3];
+        if (cent[c] < cx0) cx0 = cent[c]; if (cent[c + 1] < cy0) cy0 = cent[c + 1];
+        if (cent[c] > cx1) cx1 = cent[c]; if (cent[c + 1] > cy1) cy1 = cent[c + 1];
+      }
+      const box = [x0, y0, x1, y1], ni = nodes.length, count = end - start;
+      if (count <= 4) { nodes.push({b: box, start, count, left: -1, right: -1}); return ni; }
+      const ex = cx1 - cx0, ey = cy1 - cy0, ax = ex >= ey ? 0 : 1, ext = ax === 0 ? ex : ey;
+      let mid = (start + end) >> 1;
+      if (ext > 1e-12) {
+        const split = (ax === 0 ? cx0 + cx1 : cy0 + cy1) * 0.5;
+        let i = start, j = end - 1;
+        while (i <= j) {
+          if (cent[order[i] * 2 + ax] < split) i++;
+          else { const tmp = order[i]; order[i] = order[j]; order[j] = tmp; j--; }
+        }
+        if (i > start && i < end) mid = i;
+      }
+      nodes.push({b: box, start: 0, count: 0, left: -1, right: -1});
+      const left = build(start, mid), right = build(mid, end);
+      nodes[ni].left = left; nodes[ni].right = right;
+      return ni;
+    }
+    build(0, N);
+    return {eBox, order, nodes};
+  }
+  const box2Span = b => (b[2] - b[0]) + (b[3] - b[1]);
   function polyDist(A, B) {
     if (inRing(A[0], B)) return {d: 0, at: A[0]};
     if (inRing(B[0], A)) return {d: 0, at: B[0]};
-    let best = {d: Infinity, at: A[0]};
-    for (let i = 0; i < A.length; i++) {
-      const a = A[i], a2 = A[(i + 1) % A.length];
-      for (let j = 0; j < B.length; j++) {
-        const b = B[j], b2 = B[(j + 1) % B.length];
-        if (strictCrossing(a, a2, b, b2)) return {d: 0, at: a};
-        const q = projectPointOnSegment(a, b, b2), da = Math.hypot(a[0] - q[0], a[1] - q[1]);
-        if (da < best.d) best = {d: da, at: [(a[0] + q[0]) / 2, (a[1] + q[1]) / 2]};
-        const p = projectPointOnSegment(b, a, a2), db = Math.hypot(b[0] - p[0], b[1] - p[1]);
-        if (db < best.d) best = {d: db, at: [(b[0] + p[0]) / 2, (b[1] + p[1]) / 2]};
+    const nA = A.length, nB = B.length;
+    if (nA * nB <= 256) {
+      let best = {d: Infinity, at: A[0]};
+      for (let i = 0; i < nA; i++) {
+        const a = A[i], a2 = A[(i + 1) % nA];
+        for (let j = 0; j < nB; j++) {
+          const b = B[j], b2 = B[(j + 1) % nB];
+          if (strictCrossing(a, a2, b, b2)) return {d: 0, at: a};
+          const q = projectPointOnSegment(a, b, b2), da = Math.hypot(a[0] - q[0], a[1] - q[1]);
+          if (da < best.d) best = {d: da, at: [(a[0] + q[0]) / 2, (a[1] + q[1]) / 2]};
+          const p = projectPointOnSegment(b, a, a2), db = Math.hypot(b[0] - p[0], b[1] - p[1]);
+          if (db < best.d) best = {d: db, at: [(b[0] + p[0]) / 2, (b[1] + p[1]) / 2]};
+        }
+      }
+      return best;
+    }
+    // Dual-BVH best-first branch-and-bound: O((N + M) log(N + M)) instead of O(N * M).
+    const bvhA = buildPolyBVH(A), bvhB = buildPolyBVH(B);
+    const nodesA = bvhA.nodes, nodesB = bvhB.nodes, eBoxA = bvhA.eBox, eBoxB = bvhB.eBox, ordA = bvhA.order, ordB = bvhB.order;
+    let bestSq = Infinity, bestAt = A[0];
+    heap.n = 0;
+    heapPush(0, 0, box2DistSq(nodesA[0].b, nodesB[0].b));
+    while (heap.n) {
+      heapPop();
+      if (TOP.d > bestSq || bestSq === 0) break;
+      const ndA = nodesA[TOP.a], ndB = nodesB[TOP.b];
+      if (ndA.left < 0 && ndB.left < 0) {
+        for (let i = ndA.start, eA = ndA.start + ndA.count; i < eA; i++) {
+          const ia = ordA[i], oa = ia * 4, a = A[ia], a2 = A[ia + 1 < nA ? ia + 1 : 0];
+          for (let j = ndB.start, eB = ndB.start + ndB.count; j < eB; j++) {
+            const ib = ordB[j];
+            if (eBox2DistSq(eBoxA, oa, eBoxB, ib * 4) > bestSq) continue;
+            const b = B[ib], b2 = B[ib + 1 < nB ? ib + 1 : 0];
+            if (strictCrossing(a, a2, b, b2)) { heap.n = 0; return {d: 0, at: a}; }
+            const q = projectPointOnSegment(a, b, b2), dax = a[0] - q[0], day = a[1] - q[1], daSq = dax * dax + day * day;
+            if (daSq < bestSq) { bestSq = daSq; bestAt = [(a[0] + q[0]) / 2, (a[1] + q[1]) / 2]; }
+            const p = projectPointOnSegment(b, a, a2), dbx = b[0] - p[0], dby = b[1] - p[1], dbSq = dbx * dbx + dby * dby;
+            if (dbSq < bestSq) { bestSq = dbSq; bestAt = [(b[0] + p[0]) / 2, (b[1] + p[1]) / 2]; }
+          }
+        }
+      } else if (ndB.left < 0 || (ndA.left >= 0 && box2Span(ndA.b) >= box2Span(ndB.b))) {
+        const dL = box2DistSq(nodesA[ndA.left].b, ndB.b);
+        if (dL <= bestSq) heapPush(ndA.left, TOP.b, dL);
+        const dR = box2DistSq(nodesA[ndA.right].b, ndB.b);
+        if (dR <= bestSq) heapPush(ndA.right, TOP.b, dR);
+      } else {
+        const dL = box2DistSq(ndA.b, nodesB[ndB.left].b);
+        if (dL <= bestSq) heapPush(TOP.a, ndB.left, dL);
+        const dR = box2DistSq(ndA.b, nodesB[ndB.right].b);
+        if (dR <= bestSq) heapPush(TOP.a, ndB.right, dR);
       }
     }
-    return best;
+    heap.n = 0;
+    return {d: Math.sqrt(bestSq), at: bestAt};
   }
 
   // ---------------------------------------------------------------- GJK distance (convex hulls)

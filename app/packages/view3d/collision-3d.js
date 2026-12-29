@@ -780,8 +780,19 @@ globalThis.WaffleCollision3D = (() => {
     const doubt = (b, reason) => { const key = Waffle.units.sentence(reason); if (!unsure.has(key)) unsure.set(key, {reason, parts: new Map()}); unsure.get(key).parts.set(b.id, b); };
     // An estimated height proves nothing: only a keep-out of any height speaks for such a body, and the others are left open.
     const guess = b => { if (!estimated.has(b.id)) estimated.set(b.id, b.source === "generated" && heights(b.item).height == null); return estimated.get(b.id); };
+    const ringBox = ring => {
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const p of ring) { if (p[0] < x0) x0 = p[0]; if (p[1] < y0) y0 = p[1]; if (p[0] > x1) x1 = p[0]; if (p[1] > y1) y1 = p[1]; }
+      return [x0, y0, x1, y1];
+    };
+    const bySide = {Top: [], Bottom: []};
+    spaces.forEach((s, idx) => { s.idx = idx; s.box2 = ringBox(s.rings[0]); bySide[s.side]?.push(s); });
+    const spaceGrid = {
+      Top: bySide.Top.length > 4 && globalThis.WaffleSpatial ? globalThis.WaffleSpatial.create(bySide.Top, s => s.box2) : null,
+      Bottom: bySide.Bottom.length > 4 && globalThis.WaffleSpatial ? globalThis.WaffleSpatial.create(bySide.Bottom, s => s.box2) : null
+    };
     const enters = (b, space, z0, z1) => {
-      const up = b.side === "Bottom" ? -1 : 1, key = [spaces.indexOf(space), b.M[14], z0, z1].join();
+      const up = b.side === "Bottom" ? -1 : 1, key = space.idx + "," + b.M[14] + "," + z0 + "," + z1;
       if (!trees.has(key)) {
         const M = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, b.M[14], 1];
         trees.set(key, prismBVH({pts: space.rings[0], holes: space.rings.slice(1), z0: up > 0 ? z0 : -z1, z1: up > 0 ? z1 : -z0, M}, false, CONTACT));
@@ -789,15 +800,20 @@ globalThis.WaffleCollision3D = (() => {
       const tree = trees.get(key);
       return !!tree && boxBoxDistSq(b.box, tree.box) <= 0 && bvhMeshDistance(bvhOf(b), tree, 0)?.hit;
     };
-    for (const g of B.gaps) if (spaces.some(s => s.side === g.side)) doubt(g, g.reason);
-    for (const b of B.list) for (const s of spaces) {
-      if (b.empty || s.side !== b.side || told.has(b.id + "|" + s.area.id)) continue;
-      const anyHeight = s.z0 === 0 && s.z1 >= 1000;
-      if (guess(b) && !anyHeight) { if (enters(b, s, 0, 1000)) doubt(b, NO_BODY + " or height"); continue; }
-      if (!enters(b, s, s.z0, s.z1)) continue;
-      if (s.unsure) { doubt(b, s.unsure); continue; }
-      told.add(b.id + "|" + s.area.id);
-      flag(row, {id: b.id, otherId: s.area.id, title: [b.ref + " ", s.what], what: row.label, detail: ["The 3D body of " + b.ref + " ", s.what], at: b.xy, refs: [b.ref]});
+    for (const g of B.gaps) if (bySide[g.side]?.length) doubt(g, g.reason);
+    const pad = CONTACT * 4;
+    for (const b of B.list) {
+      if (b.empty) continue;
+      const grid = spaceGrid[b.side], candidates = grid ? grid.query([b.box[0] - pad, b.box[1] - pad, b.box[3] + pad, b.box[4] + pad]) : (bySide[b.side] || []);
+      for (const s of candidates) {
+        if (told.has(b.id + "|" + s.area.id)) continue;
+        const anyHeight = s.z0 === 0 && s.z1 >= 1000;
+        if (guess(b) && !anyHeight) { if (enters(b, s, 0, 1000)) doubt(b, NO_BODY + " or height"); continue; }
+        if (!enters(b, s, s.z0, s.z1)) continue;
+        if (s.unsure) { doubt(b, s.unsure); continue; }
+        told.add(b.id + "|" + s.area.id);
+        flag(row, {id: b.id, otherId: s.area.id, title: [b.ref + " ", s.what], what: row.label, detail: ["The 3D body of " + b.ref + " ", s.what], at: b.xy, refs: [b.ref]});
+      }
     }
     for (const {reason, parts} of unsure.values()) skip("Component keep-outs are not checked in full", [...parts.values()], reason);
     letGo();
