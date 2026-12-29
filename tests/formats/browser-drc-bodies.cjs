@@ -73,7 +73,7 @@ async function linked(browser, url) {
 
   // Another check that takes the worker from the bodies: they are judged after it.
   const net = "WaffleDRCView.checkNet('N1')";
-  for (const [what, meanwhile] of [["DRC on a net", {bodies: net}], ["a plan of every check", {bodies: "WaffleFollow.plan()"}], ["DRC that a check of a net stops", {bodies: "WaffleDRCView.run()", batch: net}]]) {
+  for (const [what, meanwhile] of [["DRC on a net", {bodies: net}], ["a plan of every check", {bodies: "WaffleFollow.replan()"}], ["DRC that a check of a net stops", {bodies: "WaffleDRCView.run()", batch: net}]]) {
     await page.evaluate(todo => { window.meanwhile = todo; change("pcb", "b2", {x: 20}); }, meanwhile);
     await page.waitForFunction(() => !Object.keys(window.meanwhile).length);
     await found("", what);
