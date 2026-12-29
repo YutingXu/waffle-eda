@@ -46,7 +46,7 @@
     {"command": "route-suggest-toggle", "title": "Toggle route suggestions", "category": "Routing", "short": "Route suggestions", "when": "pcb"},
     {"command": "route-habits", "title": "Routing habits…", "category": "Routing", "when": "pcb"},
     {"command": "route-corridor", "title": "Route in corridor", "category": "Routing", "when": "pcb", "needs": "corridor"},
-    {"command": "delete-net-copper", "title": "Delete net copper", "category": "Routing", "when": "pcb", "edits": "document", "needs": "boardNet", "order": 2520},
+    {"command": "delete-net-copper", "title": "Delete net copper", "category": "Routing", "when": "pcb", "short": "Net", "edits": "document", "needs": "boardNet", "order": 2520},
     {"command": "route-width-pick", "title": "Choose track width…", "category": "Routing", "when": "pcb", "short": "Track width", "order": 2560},
     {"command": "route-via-pick", "title": "Choose via size…", "category": "Routing", "when": "pcb", "short": "Via size"},
     {"command": "unroute-all", "title": "Un-route all", "category": "Routing", "when": "pcb", "short": "All", "edits": "document", "order": 2630},

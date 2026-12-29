@@ -119,7 +119,7 @@ commit:
   closed-form and 2D field solvers evaluate Djordjevic-Sarkar or tabular Dk(f)/Df(f) dispersion and
   per-layer roughness.
 - **Dual-side back-drilling.** Vias and via templates support independent top and bottom back-drills
-  with a board-level **Back-drill pairs** table in the Layer Stack Manager's Via Types tab, feeding
+  with a board-level **Back-drill pairs** table in the Layer stack manager's Via types tab, feeding
   through to DRC, Via Stubs, Gerber/Excellon, IPC-2581, ODB++, IPC-356, Altium export and 3D view.
 
 ### Neck-down and auto-shrink

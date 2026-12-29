@@ -259,7 +259,7 @@ commands:[
 ["select-net","Select net","Edit",{"short":"Net"}],
 ["highlight-net","Highlight net","View",{"needs":"net"}],
 ["net-properties","Net properties","View",{"needs":"net"}],
-["delete-net-copper","Delete net copper","Routing",{"when":"pcb","edits":"document","needs":"boardNet"}],
+["delete-net-copper","Delete net copper","Routing",{"when":"pcb","short":"Net","edits":"document","needs":"boardNet"}],
 ["layer-next","Next layer","View",{"when":"pcb"}],
 ["layer-prev","Previous layer","View",{"when":"pcb"}],
 ["layer-signal-next","Next signal layer","View",{"when":"pcb"}],

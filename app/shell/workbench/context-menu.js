@@ -84,7 +84,7 @@ globalThis.WaffleContextMenu = (() => {
       run:ctx => signalsPanel(ctx, P => edit(ctx, () => P.actions.newSignal(ctx.host.project(), ctx.doc, {nets:[ctx.net]}), SIGNALS))}],
     ["Declare differential pair", "signals-panel", {kind:"pcb", when:ctx => !signalOf(ctx) && !!pairOffer(ctx), label:ctx => { const g = pairOffer(ctx); return t("ctx.pair_declare", {name:g.name, positive:g.positive, negative:g.negative}); },
       run:ctx => { const g = pairOffer(ctx); signalsPanel(ctx, P => edit(ctx, () => P.actions.accept(ctx.host.project(), ctx.doc, {suggestion:g}), SIGNALS)); }}],
-    ["delete-net-copper", {kind:"pcb"}]
+    ["delete-net-copper", {kind:"pcb", whole:true}]
   ];
   const ARRANGE = [
     ["lock", {kind:"pcb", when:ctx => !!ctx.item && !ctx.item.locked}],
