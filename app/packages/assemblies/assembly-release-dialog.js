@@ -158,10 +158,9 @@ globalThis.WaffleAssemblyReleaseDialog = (() => {
     return below("", 0);
   }
 
-  function paintReleaseColumns(leftCol, rightCol, tab, ctx) {
-    const {ladder, gateRows, reasons, openReasons, vs, hasVs, counts, fields, emptyBuild, boardOrderCount, getIncludeBase, setIncludeBase, isDraft, freezeOpt, loadGate, locate, updateFooter, closeDlg, onBuildChanged} = ctx;
-    const count = (id, n) => { if (counts.get(id) === n) return; counts.set(id, n); onBuildChanged(); void loadGate(); };
-    K.keepFocus(leftCol, () => {
+  function paintChecks(leftCol, tab, ctx) {
+    const {ladder, gateRows, reasons, openReasons, emptyBuild, locate, updateFooter, closeDlg} = ctx;
+    K.redraw(leftCol, () => {
       leftCol.replaceChildren();
       const blockedSteps = ladder.steps || [];
       if (blockedSteps.length) {
@@ -194,7 +193,7 @@ globalThis.WaffleAssemblyReleaseDialog = (() => {
           const canReason = g.status === "fail" && g.overridable !== false;
           const reasonOpen = canReason && (openReasons.has(g.id) || !!(reasons.get(g.id) || "").trim());
           if (canReason && !reasonOpen) {
-            acts.push(small(t("assembly.rel.pass_reason"), {run: () => { openReasons.add(g.id); paintReleaseColumns(leftCol, rightCol, tab, ctx); leftCol.querySelector(`[data-key="reason:${CSS.escape(g.id)}"]`)?.focus?.(); }}));
+            acts.push(small(t("assembly.rel.pass_reason"), {run: () => { openReasons.add(g.id); paintChecks(leftCol, tab, ctx); leftCol.querySelector(`[data-key="reason:${CSS.escape(g.id)}"]`)?.focus?.(); }}));
           }
           box.append(K.row({role: null, title: g.label, detail, lead: K.dot(tone, {label: g.status}), actions: acts, reveal: false}));
           if (reasonOpen) {
@@ -220,38 +219,7 @@ globalThis.WaffleAssemblyReleaseDialog = (() => {
           leftCol.append(K.section(t("assembly.rel.passed_checks"), {count: passedRows.length, collapsible: true, open: activeRows.length === 0}, pList));
         }
       }
-    });
-
-    K.keepFocus(rightCol, () => {
-      rightCol.replaceChildren();
-      const buildGrid = K.el("div", "asm-build-grid");
-      let totalProducts = 0;
-      if (hasVs) {
-        for (const v of vs) {
-          const qty = counts.get(v.id) || 0;
-          totalProducts += qty;
-          const st = fields.field({stepper: true, key: "build:" + v.id, value: qty, min: 0, max: Rows.LIMIT.quantity, label: t("assembly.rel.variant_products", {name: v.name})}, n => count(v.id, n));
-          buildGrid.append(K.el("span", null, v.name), st);
-        }
-        if (getIncludeBase()) totalProducts += Math.max(1, counts.get(null) || 1);
-      } else {
-        totalProducts = Math.max(1, counts.get(null) || 1);
-        const st = fields.field({stepper: true, key: "build:base", value: totalProducts, min: 1, max: Rows.LIMIT.quantity, label: t("assembly.rel.products")}, n => count(null, n));
-        buildGrid.append(K.el("span", null, t("assembly.rel.products")), st);
-      }
-      const summaryText = boardOrderCount != null
-        ? t("assembly.rel.build_total", {products: plural(totalProducts, "product"), orders: plural(boardOrderCount, "board order")})
-        : plural(totalProducts, "product");
-      const summaryLine = K.statusLine(summaryText);
-      const buildKids = [buildGrid];
-      if (hasVs) buildKids.push(K.checkbox(t("assembly.rel.also_base"), {checked: getIncludeBase(), onChange: c => { setIncludeBase(c); if (c && !(counts.get(null) > 0)) counts.set(null, 1); onBuildChanged(); void loadGate(); }}));
-      buildKids.push(summaryLine);
-      rightCol.append(K.section(t("assembly.rel.build"), {}, ...buildKids));
-      if (isDraft) rightCol.append(K.section(t("assembly.rel.revision"), {}, K.checkbox(t("assembly.rel.freeze_rev", {letter: freezeOpt.letter}), {checked: freezeOpt.on, onChange: c => { freezeOpt.on = c; updateFooter(); }})));
-
-      const tRows = wholeProductRows(tab, ladder);
-      rightCol.append(K.section(t("assembly.rel.whole"), {note: t("assembly.rel.children_ref")}, tRows.length ? K.list(tRows, {role: "list", label: t("assembly.rel.whole")}) : K.statusLine(t("assembly.rel.no_children"))));
-    });
+    }, () => [tab.host.project().id]);
   }
 
   async function executeReleaseBuild(tab, Rel, {bArg, gateRows, reasons, isDraft, freezeOpt, ladder, fitData, leave}) {
@@ -337,7 +305,23 @@ globalThis.WaffleAssemblyReleaseDialog = (() => {
     const isEmptyBuild = () => { const b = currentBuildArg(); return Array.isArray(b) && !b.length; };
     const onBuildChanged = () => { const b = currentBuildArg(); if (!Array.isArray(b) || b.length) tab.set({build: b}); };
     const leftCol = K.el("div", "asm-dlg-col"), rightCol = K.el("div", "asm-dlg-col"), wrap = K.el("div", "asm-dlg-two");
+    const total = K.statusLine("");
+    let whole = K.el("div");
     wrap.append(leftCol, rightCol);
+
+    // What is built, and whether the revision is released with it. Drawn once: a check or a count that arrives draws what is around these fields.
+    function drawBuild() {
+      const grid = K.el("div", "asm-build-grid"), kids = [grid], changed = () => { onBuildChanged(); void loadGate(); };
+      const add = (id, name, label, value, min) => grid.append(K.el("span", null, name),
+        fields.field({stepper: true, key: "build:" + (id ?? "base"), value, min, max: Rows.LIMIT.quantity, label}, n => { if (counts.get(id) !== n) { counts.set(id, n); changed(); } }));
+      if (hasVs) {
+        for (const v of vs) add(v.id, v.name, t("assembly.rel.variant_products", {name: v.name}), counts.get(v.id) || 0, 0);
+        kids.push(K.checkbox(t("assembly.rel.also_base"), {checked: includeBase, onChange: c => { includeBase = c; if (c && !(counts.get(null) > 0)) counts.set(null, 1); changed(); }}));
+      } else add(null, t("assembly.rel.products"), t("assembly.rel.products"), Math.max(1, counts.get(null) || 1), 1);
+      rightCol.append(K.section(t("assembly.rel.build"), {}, ...kids, total));
+      if (isDraft) rightCol.append(K.section(t("assembly.rel.revision"), {}, K.checkbox(t("assembly.rel.freeze_rev", {letter: freezeOpt.letter}), {checked: freezeOpt.on, onChange: c => { freezeOpt.on = c; updateFooter(); }})));
+      rightCol.append(whole);
+    }
 
     function updateFooter() {
       if (!dlg) return;
@@ -386,11 +370,16 @@ globalThis.WaffleAssemblyReleaseDialog = (() => {
       if (dlg.open) void loadGate();
     }
     const paint = () => {
-      paintReleaseColumns(leftCol, rightCol, tab, {ladder, gateRows, reasons, openReasons, vs, hasVs, counts, fields, locate, emptyBuild: isEmptyBuild(), boardOrderCount, getIncludeBase: () => includeBase, setIncludeBase: v => { includeBase = v; }, isDraft, freezeOpt, loadGate, updateFooter, closeDlg: () => dlg?.close?.(), onBuildChanged});
+      paintChecks(leftCol, tab, {ladder, gateRows, reasons, openReasons, locate, emptyBuild: isEmptyBuild(), updateFooter, closeDlg: () => dlg?.close?.()});
+      const build = currentBuildArg(), products = plural(Array.isArray(build) ? build.reduce((n, b) => n + b.quantity, 0) : build, "product");
+      total.lastChild.textContent = boardOrderCount == null ? products : t("assembly.rel.build_total", {products, orders: plural(boardOrderCount, "board order")});
+      const rows = wholeProductRows(tab, ladder), was = whole;
+      whole = K.section(t("assembly.rel.whole"), {note: t("assembly.rel.children_ref")}, rows.length ? K.list(rows, {role: "list", label: t("assembly.rel.whole")}) : K.statusLine(t("assembly.rel.no_children")));
+      was.replaceWith(whole);
       updateFooter();
     };
     dlg = G.WaffleShell.dialog({title: `${t("assembly.rel.release")} · ${product0.name || "Product"}`, size: "large", labelWidth: 96, body: [wrap], status: K.statusLine(t("assembly.rel.checking")), actions: [{label: t("assembly.rel.cancel"), role: "dismiss"}]});
-    paint(); void loadGate();
+    drawBuild(); paint(); void loadGate();
     await dlg.done;
     await releasing;
     return released;
