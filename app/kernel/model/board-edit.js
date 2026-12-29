@@ -135,7 +135,9 @@ globalThis.WaffleBoardEdit = (() => {
     let docIds = null;
     for (const i of doc.items) if (set.has(i.id)) { const why = keptFor(doc, defs, i, set, mirror, turn, i.dimension ? (docIds ??= new Set(doc.items.map(x => x.id))) : null); if (why) kept.push({id: i.id, kind: i.dimension ? "dimension" : i.kind, why}); else items.push(i); }
     const inner = mirror && items.length ? innerCount(doc, defs) : 0, groups = items.map(anchorsOf);
-    const centre = g => turn || g.flat().length === 1 ? (g.length === 1 && g[0].length === 1 ? g[0][0] : turnCentre(g, A().snapStep(doc))) : ((xs) => [(Math.min(...xs) + Math.max(...xs)) / 2, g[0][0][1]])(g.flat().map(q => q[0]));
+    const singlePt = g => { let n = 0; for (const a of g) if ((n += a.length) > 1) return false; return n === 1; };
+    const midX = g => { let lo = Infinity, hi = -Infinity; for (const a of g) for (const q of a) { if (q[0] < lo) lo = q[0]; if (q[0] > hi) hi = q[0]; } return [(lo + hi) / 2, g[0][0][1]]; };
+    const centre = g => turn || singlePt(g) ? (g.length === 1 && g[0].length === 1 ? g[0][0] : turnCentre(g, A().snapStep(doc))) : midX(g);
     const place = at => A().boardTransform(at, at, turn, mirror, inner), shared = about === "each" || !items.length ? null : place(Array.isArray(about) ? about : centre(groups));
     const riderSet = riders.length ? new Set(riders) : null, along = !shared || !riderSet ? [] : doc.items.filter(i => riderSet.has(i.id)), rides = !mirror || !mirrorProblem(doc, defs, along);
     return {steps: items.map((i, k) => ({id: i.id, T: shared || place(centre([groups[k]]))})), riders: rides ? along.map(i => ({id: i.id, T: shared})) : [],

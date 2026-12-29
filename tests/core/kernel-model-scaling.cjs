@@ -11,10 +11,15 @@ require("../../app/kernel/model/board-edit.js");
 require("../../app/packages/pcb-stackup/stackup.js");
 require("../../app/packages/drc/rules.js");
 require("../../app/kernel/model/signals.js");
+require("../../app/kernel/model/net-ties.js");
+require("../../app/kernel/format2/source-file.js");
 require("../../app/kernel/records/project-rules.js");
+require("../../app/kernel/records/table-data.js");
+require("../../app/kernel/records/note-fields.js");
 
 const A = Waffle, S = WaffleSignals, H = WaffleHierarchy, Sem = WaffleSchSemantics;
 const BE = WaffleBoardEdit, PR = WaffleProjectRules, R = WaffleRules;
+const NT = WaffleNetTies, TD = WaffleTableData, NF = WaffleNoteFields;
 const nowMs = () => (typeof performance !== "undefined" && performance.now ? performance.now() : Date.now());
 const sorted = it => [...it].sort();
 const clone = v => JSON.parse(JSON.stringify(v));
@@ -530,6 +535,284 @@ const clone = v => JSON.parse(JSON.stringify(v));
   benchRules(25);
   const tr1 = benchRules(80), tr4 = benchRules(320);
   assert.ok(tr4 < Math.max(tr1 * 10, 500), "project-rules setBoard+validate scaling: N=80 " + tr1.toFixed(1) + "ms vs N=320 " + tr4.toFixed(1) + "ms");
+}
+
+// ---------------------------------------------------------------- 5. Round 2 regressions & remaining scaling proofs
+{
+  // 5a. joinSegments NaN poisoning regression: a point with NaN in the sorted axis must not break bucket sort/binary search.
+  const coords = new Map();
+  for (let i = 0; i < 40; i++) coords.set("h" + i, [i * 2.54, 10]);
+  coords.set("nanX", [NaN, 10]);
+  coords.set("infX", [Infinity, 10]);
+  for (let i = 0; i < 40; i++) coords.set("v" + i, [20, i * 2.54]);
+  coords.set("nanY", [20, NaN]);
+  coords.set("nanBoth", [NaN, NaN]);
+  const items = [
+    [{points: [[0, 10], [100, 10]]}, "wH"],
+    [{points: [[20, 0], [20, 100]]}, "wV"],
+    [{points: [[0, 0], [50, 50]]}, "wD"]
+  ];
+  const got = new Set(), ref = new Set();
+  Sem.joinSegments(coords, items, 0.00011, (a, b) => got.add(a + "|" + b), 2);
+  for (const [w, k] of items) for (let n = 1; n < w.points.length; n++) {
+    const a = w.points[n - 1], b = w.points[n];
+    for (const [j, p] of coords) if (A.nearSegment(p, a, b) < 0.00011) ref.add(k + "|" + j);
+  }
+  assert.deepEqual(sorted(got), sorted(ref), "joinSegments parity with NaN/Infinity coords in >16 buckets");
+
+  // 5b. board-edit transformPlan stack-safety regression: mirroring >130k vertices must not throw RangeError.
+  const bigPts = [];
+  for (let i = 0; i < 140000; i++) bigPts.push([i * 0.01, (i % 7) * 0.1]);
+  const bigDoc = {id: "b-big", kind: "pcb", name: "Big", grid: 0.25, outline: [], items: [{id: "poly1", kind: "polygon", layer: "Top", points: bigPts}]};
+  const bigPlan = BE.transformPlan(bigDoc, new Map(), ["poly1"], {mirror: true, turn: 0});
+  assert.equal(bigPlan.steps.length, 1);
+  const mapped0 = bigPlan.steps[0].T.at([0, 0]);
+  assert.ok(Math.abs(mapped0[0] - (139999 * 0.01)) < 1e-4, "transformPlan computes exact mirror midpoint on 140k-vertex item");
+
+  // 5c. project-rules ordered() iterative DFS stack-safety + multi-type split regression.
+  {
+    const p = A.project("DeepOrder");
+    const b1 = p.documents.find(d => d.kind === "pcb");
+    const b2 = {...clone(b1), id: "deep-b2", name: "DeepB2", items: []};
+    p.documents.push(b2);
+    const base = R.migrate(R.defaults());
+    const clrTmpl = base.list.find(r => r.type === "clearance");
+    const half = 4800, deepCount = half * 2;
+    const extra = [];
+    for (let i = 0; i < half; i++) extra.push({...clone(clrTmpl), id: "dc-s-" + i, name: "DeepClrS_" + i, priority: i + 2, gap: 0.2});
+    for (let i = 0; i < half; i++) extra.push({...clone(clrTmpl), id: "dc-b-" + i, name: "DeepClrB_" + i, priority: half + i + 2, boards: [b1.id], gap: 0.2});
+    PR.edit(p, bk => { bk.list.push(...extra); });
+    const s1 = clone(PR.forBoard(p, b1));
+    // Reversing priority order on b1 forces ordered() to walk the full 9,600-node precedence chain (recursive DFS overflows stack).
+    const clrs = s1.list.filter(r => r.type === "clearance").reverse();
+    clrs.forEach((r, i) => { r.priority = i + 1; });
+    s1.list = [...s1.list.filter(r => r.type !== "clearance"), ...clrs];
+    PR.edit(p, bk => PR.setBoard(bk, p, b1, s1, new Map(), {migrated: true}));
+    const after = PR.forBoard(p, b1).list.filter(r => r.type === "clearance");
+    assert.equal(after.length, deepCount + 1);
+    assert.equal(after[0].name, "DeepClrB_" + (half - 1));
+
+    // Multi-type simultaneous split regression (clearance + width both conflict across boards)
+    const mp = A.project("MultiTypeSplit"), mb1 = mp.documents.find(d => d.kind === "pcb"), mb2 = {...clone(mb1), id: "mb2", name: "MB2", items: []};
+    mp.documents.push(mb2);
+    PR.edit(mp, bk => {
+      const ct = bk.list.find(r => r.type === "clearance"), wt = bk.list.find(r => r.type === "width");
+      bk.list.push(
+        {...clone(ct), id: "cA", name: "CA", priority: 2, gap: 0.2}, {...clone(ct), id: "cB", name: "CB", priority: 3, gap: 0.3},
+        {...clone(ct), id: "c2", name: "C2", priority: 2, boards: [mb2.id], gap: 0.4},
+        {...clone(wt), id: "wA", name: "WA", priority: 2, min: 0.15, preferred: 0.2, max: 0.5},
+        {...clone(wt), id: "wB", name: "WB", priority: 3, min: 0.2, preferred: 0.25, max: 0.6},
+        {...clone(wt), id: "w2", name: "W2", priority: 2, boards: [mb2.id], min: 0.25, preferred: 0.3, max: 0.7}
+      );
+    });
+    const ms1 = clone(PR.forBoard(mp, mb1));
+    const swapOrder = (type, n1, n2) => {
+      const sub = ms1.list.filter(r => r.type === type), a = sub.find(r => r.name === n1), b = sub.find(r => r.name === n2);
+      a.priority = 99; b.priority = 1;
+      ms1.list = [...ms1.list.filter(r => r.type !== type), b, ...sub.filter(r => r !== a && r !== b), a];
+    };
+    swapOrder("clearance", "CA", "CB");
+    swapOrder("width", "WA", "WB");
+    PR.edit(mp, bk => PR.setBoard(bk, mp, mb1, ms1));
+    const cNames = PR.forBoard(mp, mb1).list.filter(r => r.type === "clearance").map(r => r.name);
+    const wNames = PR.forBoard(mp, mb1).list.filter(r => r.type === "width").map(r => r.name);
+    assert.ok(cNames.indexOf("CB") < cNames.indexOf("CA"), "clearance split order preserved");
+    assert.ok(wNames.indexOf("WB") < wNames.indexOf("WA"), "width split order preserved");
+    PR.validate(mp.rules);
+  }
+
+  // 5d. signals.js many-class reconcile scaling + multi-board tag cleanup / bus-carried usedElsewhere parity.
+  {
+    const b1 = {id: "b1", kind: "pcb", name: "B1", items: []};
+    const b2 = {id: "b2", kind: "pcb", name: "B2", items: []};
+    const p = {
+      format: "atrium", version: 1, name: "MultiRoleTag", library: [], documents: [b1, b2],
+      signals: {
+        version: 1,
+        signals: [
+          {id: "dp1", name: "DP1", kind: "diff", legs: [{polarity: 1, nets: ["P1"]}, {polarity: -1, nets: ["N1"]}], tags: ["SHARED_PC", "B1_ONLY_PC"], span: false},
+          {id: "dp2", name: "DP2", kind: "diff", legs: [{polarity: 1, nets: ["P2"]}, {polarity: -1, nets: ["N2"]}], boards: ["b1"], tags: ["B1_ONLY_PC"], span: false},
+          {id: "bus1", name: "BUS1", kind: "bus", boards: ["b2"], members: ["dp1"], tags: ["BUS_PC"]}
+        ],
+        tags: [
+          {name: "SHARED_PC", as: {net: null, pair: "SHARED_PC", xsignal: null}},
+          {name: "B1_ONLY_PC", as: {net: null, pair: "B1_ONLY_PC", xsignal: null}},
+          {name: "BUS_PC", as: {net: null, pair: "BUS_PC", xsignal: null}},
+          {name: "NC_BOTH", as: {net: "NC_BOTH", pair: null, xsignal: null}},
+          {name: "NC_DROP", as: {net: "NC_DROP", pair: null, xsignal: null}}
+        ],
+        nets: {
+          NET_A: {tags: ["NC_BOTH"]},
+          NET_B: {tags: ["NC_DROP"], boards: ["b1"]}
+        }
+      }
+    };
+    // Drop DP2, remove B1_ONLY_PC, BUS_PC, NC_DROP, NC_BOTH on b1; b2 must retain SHARED_PC, BUS_PC, NC_BOTH.
+    S.applyClasses(p, b1, {
+      diffPairs: [{name: "DP1", positive: "P1", negative: "N1"}],
+      diffPairClasses: {SHARED_PC: ["DP1"]},
+      netClasses: {}
+    });
+    const L1 = S.toLegacy(p, b1), L2 = S.toLegacy(p, b2);
+    assert.deepEqual(L1.diffPairClasses, {SHARED_PC: ["DP1"]});
+    assert.equal(L1.netClasses.NC_DROP, undefined);
+    assert.equal(L1.netClasses.NC_BOTH, undefined);
+    assert.deepEqual(L2.diffPairClasses.BUS_PC, ["DP1"], "b2 bus-carried pair class preserved");
+    assert.deepEqual(L2.diffPairClasses.SHARED_PC, ["DP1"]);
+    assert.deepEqual(L2.netClasses.NC_BOTH, ["NET_A"], "b2 net class preserved");
+    assert.ok(!p.signals.tags.some(t => t.name === "NC_DROP"), "unused net class tag dropped");
+    assert.ok(p.signals.tags.some(t => t.name === "BUS_PC"), "bus-used tag on b2 kept");
+    S.validate(p.signals);
+
+    // Scaling proof: updating/deleting C distinct netClasses & diffPairClasses on 2 boards (O(C*(N+S+T)) -> O(C+N+S+T)).
+    function benchManyClasses(c) {
+      const mb1 = {id: "mb1", kind: "pcb", name: "MB1", items: []};
+      const mb2 = {id: "mb2", kind: "pcb", name: "MB2", items: []};
+      const diffPairs = [], diffPairClasses = {}, netClasses = {}, nextDpc = {}, nextNc = {};
+      for (let i = 0; i < c; i++) {
+        diffPairs.push({name: "DP" + i, positive: "P" + i, negative: "N" + i});
+        diffPairClasses["PC" + i] = ["DP" + i];
+        netClasses["NC" + i] = ["P" + i, "N" + i];
+        if (i % 2 === 0) { nextDpc["PC" + i] = ["DP" + i]; nextNc["NC" + i] = ["P" + i]; }
+      }
+      const mp = {format: "atrium", version: 1, name: "ManyClasses", library: [], documents: [mb1, mb2]};
+      S.applyClasses(mp, mb1, {diffPairs, diffPairClasses, netClasses});
+      S.applyClasses(mp, mb2, {diffPairs, diffPairClasses, netClasses});
+      const t0 = nowMs();
+      S.applyClasses(mp, mb1, {diffPairs, diffPairClasses: nextDpc, netClasses: nextNc});
+      const elapsed = nowMs() - t0;
+      assert.equal(Object.keys(S.toLegacy(mp, mb1).netClasses).length, Math.ceil(c / 2));
+      assert.equal(Object.keys(S.toLegacy(mp, mb2).netClasses).length, c);
+      return elapsed;
+    }
+    benchManyClasses(40);
+    const tmc1 = benchManyClasses(150), tmc4 = benchManyClasses(600);
+    assert.ok(tmc4 < Math.max(tmc1 * 10, 400), "signals many-class reconcile scaling: C=150 " + tmc1.toFixed(1) + "ms vs C=600 " + tmc4.toFixed(1) + "ms");
+  }
+
+  // 5e. net-ties.js ERC oracle parity + scaling (O(T*N) -> O(N+T)).
+  {
+    const tieDef = NT.starter();
+    const defs = new Map([[tieDef.id, tieDef]]);
+    function runNetTieErc(numTies, numNets) {
+      const items = [], nets = [], byPin = new Map();
+      for (let i = 0; i < numTies; i++) {
+        const id = "nt-" + i;
+        items.push({id, kind: "part", def: tieDef.id, ref: "NT" + i, x: i * 10, y: 0, angle: 0});
+        const a = "NET_A_" + i, b = i === 0 ? a : "NET_B_" + i;
+        byPin.set(id + "/1", a);
+        byPin.set(id + "/2", b);
+      }
+      // One externally shorted multi-name net connecting NT1's two nets
+      nets.push({name: "NET_A_1", names: new Set(["NET_A_1", "NET_B_1"]), sources: [{name: "NET_A_1", item: items[1]}, {name: "NET_B_1", item: items[1]}]});
+      for (let i = 0; i < numNets; i++) {
+        const n = "EXTRA_" + i;
+        nets.push({name: n, names: new Set([n]), sources: []});
+      }
+      const doc = {id: "sch1", kind: "schematic", name: "Sch1", items};
+      const reports = [];
+      const t0 = nowMs();
+      NT.erc({defs, graphs: [{doc, nets, byPin}], report: (k, d, msg) => reports.push(k + ":" + msg)});
+      return {elapsed: nowMs() - t0, reports};
+    }
+    const rSmall = runNetTieErc(10, 50);
+    assert.equal(rSmall.reports.length, 2, "ERC reports self-short (NT0) and external short (NT1)");
+    assert.ok(rSmall.reports[0].includes("NT0") && rSmall.reports[1].includes("NT1"));
+    runNetTieErc(50, 200);
+    const tnt1 = runNetTieErc(150, 600).elapsed, tnt4 = runNetTieErc(600, 2400).elapsed;
+    assert.ok(tnt4 < Math.max(tnt1 * 10, 250), "net-ties ERC scaling: (150,600) " + tnt1.toFixed(1) + "ms vs (600,2400) " + tnt4.toFixed(1) + "ms");
+  }
+
+  // 5f. hierarchy.js duplicate net naming collision scaling + parity (O(K^2) -> O(K)).
+  {
+    function benchHierarchyDups(k) {
+      const top = A.sheet("schematic", "Top"), child = A.sheet("schematic", "Child");
+      // Child has one labelled local net "SIG" wired to two pins of a resistor (using local scope via hierarchical)
+      const def = {id: "d-r", name: "R", symbol: {pins: [{number: "1", x: 0, y: 0}, {number: "2", x: 10, y: 0}], shapes: []}};
+      child.items.push(
+        {id: "r1", kind: "part", def: "d-r", ref: "R1", value: "10k", x: 0, y: 0, angle: 0},
+        {id: "w1", kind: "wire", points: [[0, 0], [10, 0]]},
+        {id: "l1", kind: "netlabel", x: 0, y: 0, text: "SIG"}
+      );
+      for (let i = 0; i < k; i++) {
+        top.items.push({id: "sym-" + i, kind: "sheetsymbol", name: "BLK", sheet: child.id, x: i * 20, y: 0, w: 10, h: 10, entries: []});
+      }
+      const proj = {format: "atrium", version: 1, name: "HierDup", library: [def], documents: [top, child]};
+      const t0 = nowMs();
+      const res = H.compile(proj, {scope: "hierarchical"});
+      const elapsed = nowMs() - t0;
+      assert.equal(res.nets.length, k);
+      assert.equal(res.nets[0].name, "SIG");
+      if (k > 1) assert.equal(res.nets[1].name, "SIG_BLK");
+      if (k > 2) assert.equal(res.nets[2].name, "SIG_2");
+      if (k > 3) assert.equal(res.nets[k - 1].name, "SIG_" + (k - 1));
+      return elapsed;
+    }
+    benchHierarchyDups(40);
+    const th1 = benchHierarchyDups(150), th4 = benchHierarchyDups(600);
+    assert.ok(th4 < Math.max(th1 * 10, 300), "hierarchy duplicate net naming scaling: K=150 " + th1.toFixed(1) + "ms vs K=600 " + th4.toFixed(1) + "ms");
+  }
+
+  // 5g. table-data.js axis() merge update oracle parity + scaling (O(M*R) -> O(M+R)).
+  {
+    function benchTableAxis(rows, merges) {
+      let seq = 0;
+      const mkId = () => "id" + (++seq);
+      const t = TD.create(rows, 4, mkId);
+      const mList = [];
+      for (let i = 0; i < merges; i++) {
+        const r0 = i * 3;
+        mList.push({id: mkId(), rows: [t.rows[r0].id, t.rows[r0 + 1].id], columns: [t.columns[0].id, t.columns[1].id]});
+      }
+      const st = TD.validate({...t, merges: mList});
+      const t0 = nowMs();
+      const inserted = TD.axis(st, "rows", 1, 2, true, mkId);
+      const deleted = TD.axis(inserted, "rows", 1, 2, false, mkId);
+      const elapsed = nowMs() - t0;
+      assert.equal(inserted.merges[0].rows.length, 4, "merge spanning insert index grows");
+      assert.equal(deleted.merges[0].rows.length, 2, "merge spanning delete index shrinks back");
+      assert.equal(deleted.merges.length, merges);
+      return elapsed;
+    }
+    benchTableAxis(100, 30);
+    const ttd1 = benchTableAxis(800, 250), ttd4 = benchTableAxis(3200, 1000);
+    assert.ok(ttd4 < Math.max(ttd1 * 10, 250), "table-data axis() merge scaling: (800,250) " + ttd1.toFixed(1) + "ms vs (3200,1000) " + ttd4.toFixed(1) + "ms");
+  }
+
+  // 5h. note-fields.js scanInlineRefs() oracle parity + scaling (O(M^2) -> O(M)).
+  {
+    function naiveScanInlineRefs(text) {
+      const s = String(text ?? ""); if (!s || !s.includes(".")) return [];
+      const out = [], occ = [], inOcc = (a, b) => occ.some(([x, y]) => a < y && b > x);
+      for (const mm of s.matchAll(/\$(?:\\.|[^$\r\n])+\$/g)) occ.push([mm.index, mm.index + mm[0].length]);
+      if (s.includes("{")) for (const m of s.matchAll(/\{([^{}\r\n]{1,512})\}/g)) {
+        if (m.index > 0 && s[m.index - 1] === "$" || inOcc(m.index, m.index + m[0].length)) continue;
+        const inner = m[1].trim(); if (inner.includes(".")) { out.push({start: m.index, end: m.index + m[0].length, expr: inner, braced: true, lead: ""});
+          occ.push([m.index, m.index + m[0].length]); }
+      }
+      for (const bm of s.matchAll(/(^|[^\w.{@/:])([A-Za-z][A-Za-z0-9_]{0,31})\.([A-Za-z_][A-Za-z0-9_]{0,63})(?![.\w@/:-])/g)) {
+        const start = bm.index + bm[1].length, end = bm.index + bm[0].length;
+        if (!inOcc(start, end)) out.push({start, end, expr: bm[2] + "." + bm[3], braced: false, lead: bm[1]});
+      }
+      return out.sort((a, b) => a.start - b.start);
+    }
+    const sample = "Check $R1.Value + {C1.Value}$ then ${R2.Value} and {U1.Description} plus R3.Value, $x=1$ {R4.Tol} R5.Value";
+    assert.deepEqual(NF.scanInlineRefs(sample), naiveScanInlineRefs(sample), "scanInlineRefs exact oracle parity");
+
+    function benchScan(m) {
+      const chunks = [];
+      for (let i = 0; i < m; i++) chunks.push("$x_" + i + " + R" + i + ".V$ {R" + i + ".Value} R" + i + ".Tol");
+      const text = chunks.join(" ");
+      const t0 = nowMs();
+      const got = NF.scanInlineRefs(text);
+      const elapsed = nowMs() - t0;
+      assert.equal(got.length, 2 * m);
+      return elapsed;
+    }
+    benchScan(100);
+    const tnf1 = benchScan(500), tnf4 = benchScan(2000);
+    assert.ok(tnf4 < Math.max(tnf1 * 10, 200), "note-fields scanInlineRefs scaling: M=500 " + tnf1.toFixed(1) + "ms vs M=2000 " + tnf4.toFixed(1) + "ms");
+  }
 }
 
 console.log("kernel-model-scaling ok");

@@ -116,7 +116,10 @@ globalThis.WaffleSchSemantics = (() => {
   function joinSegments(coords, items, tol, join, margin = 0) {
     const near = A().nearSegment, rows = new Map(), cols = new Map();
     const push = (m, k, v) => { let l = m.get(k); if (!l) m.set(k, l = {items: [], sorted: false}); l.items.push(v); };
-    for (const [k, p] of coords) { push(rows, Math.round(p[1] * 1e4), [k, p]); push(cols, Math.round(p[0] * 1e4), [k, p]); }
+    for (const [k, p] of coords) {
+      if (!Number.isFinite(p[0]) || !Number.isFinite(p[1])) continue;
+      push(rows, Math.round(p[1] * 1e4), [k, p]); push(cols, Math.round(p[0] * 1e4), [k, p]);
+    }
     let diagGrid = null, diagCell = 1, diagKeys = null, diagCoords = null, diagFallback = null;
     const initDiag = () => {
       const {boxGrid, safeCell} = globalThis.WaffleGeometry;
@@ -124,18 +127,17 @@ globalThis.WaffleSchSemantics = (() => {
       let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
       for (const [k, p] of coords) {
         const x = p[0], y = p[1];
+        if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
         diagKeys.push(k); diagCoords.push(p);
-        if (Number.isFinite(x) && Number.isFinite(y)) {
-          if (x < minX) minX = x; if (x > maxX) maxX = x;
-          if (y < minY) minY = y; if (y > maxY) maxY = y;
-        }
+        if (x < minX) minX = x; if (x > maxX) maxX = x;
+        if (y < minY) minY = y; if (y > maxY) maxY = y;
       }
       const span = minX <= maxX ? Math.hypot(maxX - minX, maxY - minY) : 0;
       diagCell = Math.max(1, span / Math.sqrt(Math.max(1, diagKeys.length)));
       diagGrid = boxGrid(diagCell);
       for (let i = 0; i < diagKeys.length; i++) {
         const p = diagCoords[i], x = p[0], y = p[1];
-        if (Number.isFinite(x) && Number.isFinite(y) && safeCell(Math.floor(x / diagCell)) && safeCell(Math.floor(y / diagCell))) diagGrid.insert(i, x, y, x, y);
+        if (safeCell(Math.floor(x / diagCell)) && safeCell(Math.floor(y / diagCell))) diagGrid.insert(i, x, y, x, y);
         else diagFallback.push(i);
       }
     };

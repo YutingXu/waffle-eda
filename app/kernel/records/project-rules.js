@@ -186,10 +186,24 @@ globalThis.WaffleProjectRules = (() => {
     return out; };
   const ranked = list => list.slice().sort((x, y) => (x.priority ?? 1) - (y.priority ?? 1)), byType = list => { const m = new Map();
     for (const r of list) (m.get(r.type) || m.set(r.type, []).get(r.type)).push(r); return m; };
-  const ordered = (rules, orders) => { const before = new Map(rules.map(r => [r, []])), st = new Map(), out = [];
+  const ordered = (rules, orders) => {
+    const before = new Map(rules.map(r => [r, []])), st = new Map(), out = [];
     for (const o of orders) o.forEach((r, i) => { if (i) before.get(r).push(o[i - 1]); });
-    const visit = r => { if (st.has(r)) return st.get(r); st.set(r, false); for (const f of before.get(r)) if (!visit(f)) return false;
-      out.push(r); st.set(r, true); return true; }; return rules.every(visit) ? out : null; };
+    for (const start of rules) {
+      if (st.has(start)) continue;
+      const stack = [[start, 0]];
+      st.set(start, false);
+      while (stack.length) {
+        const top = stack[stack.length - 1], r = top[0], deps = before.get(r);
+        if (top[1] < deps.length) {
+          const f = deps[top[1]++];
+          if (st.has(f)) { if (!st.get(f)) return null; continue; }
+          st.set(f, false); stack.push([f, 0]);
+        } else { st.set(r, true); out.push(r); stack.pop(); }
+      }
+    }
+    return out;
+  };
   const withoutBoard = (r, id) => (r.boards ? {...r, boards: r.boards.filter(x => x !== id)} : {...r, exceptBoards: [...(r.exceptBoards || []), id]}), ownCopy = ({exceptBoards, ...r}, id) => ({...r, boards: [id]});
   function setBoard(b, project, board, set, extras = new Map(), {alone = false, migrated = false} = {}) {
     const applies = layoutRule(board), boards = boardsOf(project), others = boards.filter(d => d.id !== board?.id), baseline = forBoard(project, board, b);
@@ -222,7 +236,7 @@ globalThis.WaffleProjectRules = (() => {
       for (const r of read[i]) for (const q of place.get(r) || [r]) if (ap(q)) { let l = map.get(q.type); if (!l) map.set(q.type, l = []); l.push(q); }
       return map;
     });
-    const rows = byType(ranked(b.list.filter(r => r.where !== "schematic")));
+    const rows = byType(ranked(b.list.filter(r => r.where !== "schematic"))), split = new Map();
     for (const [type, want] of wants) {
       const rs = rows.get(type), wanted = new Set(want);
       if (!want.some(r => freshSet.has(r) || late.has(r)) && rs.filter(r => wanted.has(r)).every((r, i) => r === want[i])) continue;
@@ -234,12 +248,11 @@ globalThis.WaffleProjectRules = (() => {
         tries.push(orders.map(l => { const mv = l.filter(r => rk.has(r)).sort((x, y) => rk.get(x) - rk.get(y)); let mi = 0; return l.map(r => (rk.has(r) ? mv[mi++] : r)); })); }
       const hit = tries.map(o => ordered(base, [want, ...o])).find(Boolean);
       if (hit) { hit.forEach((r, i) => { r.priority = i + 1; }); continue; }
-      const split = new Map();
       want.forEach((r, i) => { const own = shared(r) ? ownCopy(r, board.id) : r; if (own !== r) split.set(r, own); own.priority = i + 1; });
-      if (split.size) {
-        b.list = b.list.flatMap(r => split.has(r) ? [withoutBoard(r, board.id), split.get(r)] : [r]);
-        for (let k = 0; k < next.length; k++) if (split.has(next[k])) next[k] = split.get(next[k]);
-      }
+    }
+    if (split.size) {
+      b.list = b.list.flatMap(r => split.has(r) ? [withoutBoard(r, board.id), split.get(r)] : [r]);
+      for (let k = 0; k < next.length; k++) if (split.has(next[k])) next[k] = split.get(next[k]);
     }
     const given = new Set(next); let taken = null;
     for (const d of [...others, {id: null}]) {
