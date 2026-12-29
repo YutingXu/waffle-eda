@@ -33,7 +33,7 @@ globalThis.WaffleBars = (() => {
 
   // ------------------------------------------------------------------ model (pure)
   function item(x) {
-    const now = id => G.WaffleKeymap?.successor(id) ?? id;
+    const now = id => WaffleKeymap.successor(id);
     if (x === SEP || isId(x)) return now(x);
     if (!object(x) || !isId(x.face)) return null;
     return {face:now(x.face), more:(Array.isArray(x.more) ? x.more : []).filter(isId).slice(0, LIMITS.flyout).map(now)};

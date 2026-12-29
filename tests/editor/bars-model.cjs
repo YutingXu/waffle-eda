@@ -5,6 +5,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const {appFile} = require("../support/app-source-paths.cjs");
 const N = require(appFile("shell/workbench/nav-common.js")) && globalThis.WaffleNavCommon;
+require(appFile("shell/commands-keymap/keymap.js"));
 const B = require(appFile("shell/workbench/bars.js"));
 const {SEP, LIMITS} = B;
 
@@ -47,9 +48,8 @@ const entries = [...bar.matchAll(/<span class="tool-divider"[^>]*>|<button\b([^>
   assert.deepEqual(B.normalize({version:1, active:{pcb:["ext.switched-off.command", "butter.macros.alias.gone"]}}).active.pcb,
     ["ext.switched-off.command", "butter.macros.alias.gone"]);
   // One that another command replaced (keymap.js) is that command.
-  const keymap = globalThis.WaffleKeymap; globalThis.WaffleKeymap = {successor:id => id === "gone" ? "now" : id};
-  assert.deepEqual(B.normalize({active:{pcb:["gone", {face:"gone", more:["route", "gone"]}]}}).active.pcb, ["now", {face:"now", more:["route", "now"]}]);
-  globalThis.WaffleKeymap = keymap;
+  assert.deepEqual(B.normalize({active:{pcb:["cheatsheet", {face:"cheatsheet", more:["route", "cheatsheet"]}]}}).active.pcb,
+    ["shortcuts", {face:"shortcuts", more:["route", "shortcuts"]}]);
 }
 {
   // Limits: 24 items per bar, 16 per flyout.
