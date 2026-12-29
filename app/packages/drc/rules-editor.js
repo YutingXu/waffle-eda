@@ -720,7 +720,7 @@ globalThis.WaffleRulesEditor = (() => {
     // or a lower-triangular grid of gaps; an empty cell uses the minimum clearance.
     const SHORT={track:"Track",arc:"Arc",smd:"SMD",th:"TH",via:"Via",fill:"Fill",poly:"Poly",region:"Region",text:"Text",hole:"Hole"};
     function clearanceMatrix(r,f){
-      const box=el("div"),mode=el("div",null,"ui-segmented"),row=field(f.label,mode,{note:" "}),note=row.lastElementChild;
+      const box=el("div"),mode=el("div",null,"ui-segmented"),row=field(f.label,mode,{note:" "}),note=row.querySelector(".ui-prop-help");
       const wrap=el("div",null,"rules-table-wrap"),table=el("table",null,"rules-matrix ui-matrix");
       mode.setAttribute("role","group");mode.setAttribute("aria-label",f.label);wrap.append(table);
       let stash=r.objects?{...r.objects}:{};

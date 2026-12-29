@@ -552,8 +552,11 @@ globalThis.WaffleUIKit = (() => {
     const name = el(check ? "label" : "span", null, caption);
     if (check) name.setAttribute("for", check.id ||= "ui-property-" + ++propertyIds);
     row.append(name, control);
-    if (error) { const e = el("span", "ui-prop-error", error); row.append(e); control.setAttribute?.("aria-invalid", "true"); }
-    else if (help) row.append(el("span", "ui-prop-help", help));
+    const note = error ? el("span", "ui-prop-error", error) : help ? el("span", "ui-prop-help", help) : null;
+    if (error) control.setAttribute?.("aria-invalid", "true");
+    // The note goes where the segments go: beside the caption, or under it where they need the whole row (components.css).
+    if (note && isEl(control) && control.matches(".ui-segmented")) { const box = el("div", "ui-segmented-help"); control.dataset.fill = ""; control.replaceWith(box); box.append(control, note); }
+    else if (note) row.append(note);
     return row;
   }
   /** A hairline-separated settings group with a heading, optional quiet buttons on its heading row and intro note. */

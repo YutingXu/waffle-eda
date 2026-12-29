@@ -417,6 +417,7 @@ globalThis.WaffleUIGallery = (() => {
         })),
         specimen("Truncated value", k.propRow("Library", "Waffle standard parts · passive components · thick-film chip resistors, 0402", {clip: true})),
         specimen("Help", k.propRow("Prefix", k.field({value: "TP", short: true, label: "Prefix"}), {help: "Added before each test point's number."}),
+          k.propRow("Font type", k.segmented(["Stroke", "TrueType", "BarCode"], {value: "Stroke", label: "Font type"}), {help: "Each type keeps its own settings."}),
           k.propRow("Clearance", k.field({value: "0", unit: "mm", label: "Clearance"}), {error: "Must be more than 0 mm"})),
         specimen("Stacked value", k.propRow("Name", (() => { const v = k.el("div"); v.append(k.field({value: "VREF", label: "Name"}), k.checkbox("Rename its net labels too", {checked: true})); return v; })(), {top: true})),
         specimen("Headline and code", k.propRow("Impedance", "50.2 Ω", {headline: true}), k.propRow("Query", "InNet('GND') and OnLayer('Top')", {code: true}))),

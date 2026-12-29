@@ -357,8 +357,8 @@ details.ui-section:not([open]) > summary.ui-section-head {border-block-end:0}
 :is(.ui-prop-row)[data-stacked] > :is(.ui-prop-help,.ui-prop-error) {grid-column:1 / -1}
 :is(.ui-prop-row):not([data-stacked]) > :is(.ui-prop-help,.ui-prop-error),
 :is(.ui-prop-row)[data-stacked]:has(> :is(input,select,textarea,.ui-field-measure,.ui-stepper)) > :is(.ui-prop-help,.ui-prop-error),
-:is(input.ui-field,select.ui-field,textarea.ui-field,.ui-field-measure,.ui-stepper) + :is(.ui-prop-help,.ui-prop-error) {padding-inline-start:calc(var(--s-8) + 1px)}
-:is(input.ui-field,select.ui-field,textarea.ui-field,.ui-field-measure,.ui-stepper) + :is(.ui-prop-help,.ui-prop-error) {margin-block-start:var(--s-4)}
+:is(input.ui-field,select.ui-field,textarea.ui-field,.ui-field-measure,.ui-stepper,.ui-segmented) + :is(.ui-prop-help,.ui-prop-error) {padding-inline-start:calc(var(--s-8) + 1px)}
+:is(input.ui-field,select.ui-field,textarea.ui-field,.ui-field-measure,.ui-stepper,.ui-segmented) + :is(.ui-prop-help,.ui-prop-error) {margin-block-start:var(--s-4)}
 /* A headline value (a calculator's result) and a read-only code value. */
 :is(.ui-prop-row) > :is(.ui-prop-value)[data-headline] {color:var(--ink);font-size:var(--fs-20);font-weight:var(--fw-semibold);line-height:var(--lh-tight)}
 :is(.ui-prop-row) > :is(.ui-prop-value)[data-code] {font-family:var(--mono);font-size:var(--fs-11)}
@@ -373,16 +373,15 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 :is(.ui-field-with) > :first-child {flex:1 1 auto;min-inline-size:0}
 :is(.ui-field-with) > :not(:first-child) {flex:none}
 :is(.ui-prop-row,.ui-settings-control) > .ui-segmented > .ui-segment,.ui-segmented[data-fill] > .ui-segment {flex:1 1 0;padding-inline:var(--s-6)}
-/* A segmented control that has no room for its words beside its caption goes under it. Its help starts where the value
-   starts, or with the row where that leaves it less than 12em. */
-.ui-prop-row:not([data-stacked]):has(> .ui-segmented) {
-  --ui-prop-value:calc(100% - var(--ui-prop-label,42%) - var(--s-8));
+/* A segmented control that has no room for its words beside its caption goes under it, and its help or error with it
+   (K.propRow puts the two in one .ui-segmented-help). */
+.ui-prop-row:not([data-stacked]):has(> :is(.ui-segmented,.ui-segmented-help)) {
   display:flex;flex-wrap:wrap;row-gap:var(--s-2);
   & > :first-child {flex:1 0 var(--ui-prop-label,42%)}
-  & > :is(.ui-segmented,.ui-prop-help,.ui-prop-error) {flex:1 0 var(--ui-prop-value)}
-  & > :is(.ui-prop-help,.ui-prop-error) {flex-basis:max(var(--ui-prop-value),12em);
-    margin-inline-start:clamp(0px,(var(--ui-prop-value) - 12em) * 999,100% - var(--ui-prop-value))}
+  & > :is(.ui-segmented,.ui-segmented-help) {flex:1 0 calc(100% - var(--ui-prop-label,42%) - var(--s-8));min-inline-size:fit-content}
 }
+/* (the sentence takes the control's width and asks for none) */
+.ui-segmented-help > :is(.ui-prop-help,.ui-prop-error) {inline-size:0;min-inline-size:100%;box-sizing:border-box}
 /* A number keeps its unit inside the field's box, at the trailing edge (R15): in property rows, settings rows, table
    cells, toolbar fields, option rows and where the field is a dialog's own part; a .ui-field-measure elsewhere keeps the unit beside the field. The box
    carries the field's face and states (controls.css › disabled and read-only fields), so the input inside stays

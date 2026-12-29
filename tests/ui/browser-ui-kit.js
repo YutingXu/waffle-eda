@@ -1367,7 +1367,8 @@ async function segmentKeys(page) {
 
 // A segmented control at every width of a dock or a dialog's column, in each place that fills it: every label lies in
 // its segment on one line, every segment in the track and the track in its row, on whole pixels; segments are equal
-// where equal ones hold their words, and beside its caption the control starts on the value column. A user's text that is
+// where equal ones hold their words, and beside its caption the control starts on the value column. Its help
+// stands under it, wherever it goes. A user's text that is
 // longer than the line, in a table cell whose words do not wrap, takes more lines inside its segment.
 async function segmentRoom(page) {
   return page.evaluate(async () => {
@@ -1405,9 +1406,10 @@ async function segmentRoom(page) {
           if (place !== "cell" && track.height !== Math.round(track.height)) fault("a height of " + track.height);
           if (tops > 1) seen.twoLines++;
           if (!place.startsWith("row")) continue;
-          const caption = g.previousElementSibling, own = caption.getBoundingClientRect().bottom <= track.top;
+          const caption = g.closest(".ui-prop-row").firstElementChild, help = g.nextElementSibling?.getBoundingClientRect(), own = caption.getBoundingClientRect().bottom <= track.top;
           seen[own ? "stacked" : "beside"]++;
           if (Math.abs(track.left - (own ? 0 : column)) > .1) fault("off its column by " + (track.left - (own ? 0 : column)));
+          if (help && (help.top < track.bottom || Math.abs(help.left - track.left) > .1 || Math.abs(help.right - track.right) > .1)) fault("the help is not under the control, as wide as it");
           if (tops > 1 && !own) fault("two lines beside the caption");
           const longest = Math.max(...[...g.children].map(s => { const r = document.createRange(); r.selectNodeContents(s); return r.getBoundingClientRect().width; }));
           const widths = boxes.map(b => b.width), equal = track.width / words.length;
