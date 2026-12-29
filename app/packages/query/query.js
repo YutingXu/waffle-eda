@@ -343,8 +343,63 @@ globalThis.WaffleQuery = (() => {
   // fill); polygons carry kind "polygon" and their name.
   // A rule object without a kind satisfies every Is* test (the rule decides what it checks).
   function ruleBinder(env = {}) {
-    const classOf = (map, name) => {if (!map) return null; if (map.get(name)) return map.get(name); for (const [k, v] of map) if (lower(k) === lower(name)) return v; return null;};
-    const has = (set, v) => !!set && v != null && (set.has(v) || [...set].some(x => lower(x) === lower(v)));
+    const lowerMaps = new WeakMap(), lowerSets = new WeakMap();
+    const classOf = (map, name) => {
+      if (!map) return null;
+      const exact = map.get(name);
+      if (exact) return exact;
+      let entry = lowerMaps.get(map);
+      if (!entry || entry.size !== map.size) {
+        const low = new Map();
+        for (const [k, v] of map) { const lk = lower(k); if (!low.has(lk)) low.set(lk, v); }
+        entry = {size: map.size, low};
+        lowerMaps.set(map, entry);
+      }
+      return entry.low.get(lower(name)) || null;
+    };
+    const has = (set, v) => {
+      if (!set || v == null) return false;
+      if (set.has(v)) return true;
+      let entry = lowerSets.get(set);
+      if (!entry || entry.size !== set.size) {
+        const low = new Set();
+        for (const x of set) low.add(lower(x));
+        entry = {size: set.size, low};
+        lowerSets.set(set, entry);
+      }
+      return entry.low.has(lower(v));
+    };
+    let roomList = null, roomLen = -1, roomByLower = null;
+    const roomLookup = name => {
+      const rooms = env.rooms?.();
+      if (!Array.isArray(rooms)) return null;
+      if (rooms !== roomList || rooms.length !== roomLen) {
+        roomList = rooms;
+        roomLen = rooms.length;
+        roomByLower = new Map();
+        for (const r of rooms) {
+          if (Array.isArray(r?.points) && r.points.length > 2) {
+            const lk = lower(r.name);
+            if (!roomByLower.has(lk)) roomByLower.set(lk, r);
+          }
+        }
+      }
+      return roomByLower.get(lower(name)) || null;
+    };
+    let pathList = null, pathLen = -1, pathSignalByLower = null;
+    const signalOfPath = (S, name) => {
+      const paths = S.model.paths();
+      if (paths !== pathList || paths.length !== pathLen) {
+        pathList = paths;
+        pathLen = paths.length;
+        pathSignalByLower = new Map();
+        for (const p of paths) {
+          const lk = lower(p?.name);
+          if (!pathSignalByLower.has(lk)) pathSignalByLower.set(lk, p);
+        }
+      }
+      return pathSignalByLower.get(lower(name)) || null;
+    };
     const pairName = o => env.pairName ? env.pairName(o) : o.pair;
     const pred = name => {
       if (name === "All") return () => true;
@@ -367,7 +422,7 @@ globalThis.WaffleQuery = (() => {
         case "InComponent": return o => same(o.component, arg);
         case "InComponentClass": {const builtin = lower(arg) === ALL_COMPONENTS; return o => {if (!o.component) return false; const s = classOf(env.ccMap?.(), arg); return s ? has(s, o.component) : builtin;};}
         case "InNamedPolygon": return o => o.kind === "polygon" && same(o.polygon || "", arg);
-        case "InRoom": return o => {const room = roomNamed(env.rooms?.(), arg); return !!room && boxIn(o, room.points);};
+        case "InRoom": return o => {const room = roomLookup(arg); return !!room && boxIn(o, room.points);};
         case "HasPad": {const [a, b] = args.length > 1 ? args : [null, args[0]]; return o => o.pin != null && (a == null || same(o.component, a)) && glob(b, o.pin);}
         case "OnLayer": return o => {const k = layerKey(arg), idx = (env.copperIndex || copperIndex)(k); return idx != null && o.span ? o.span[0] <= idx && idx <= o.span[1] : layerMatches(o.layer, null, arg);};
         // A diff signal's name covers all its stages (signals.js), as the rule scope kind does.
@@ -377,7 +432,7 @@ globalThis.WaffleQuery = (() => {
         case "InxSignal": {let ix = null; return o => {ix ??= env.signals?.xs || xsIndex(env.doc?.()); return o.xSignal != null ? same(o.xSignal, arg) : !!o.net && !!ix.byName.get(lower(arg))?.has(lower(o.net));};}
         case "InxSignalClass": {let ix = null; return o => {ix ??= env.signals?.xs || xsIndex(env.doc?.()); return o.xSignal != null ? !!ix.classes.get(lower(arg))?.has(lower(o.xSignal)) : !!o.net && !!ix.classNets.get(lower(arg))?.has(lower(o.net));};}
         // Signals and tags (signals.js scopeEnv as env.signals); without a store: pairs and xSignals, classes of any kind.
-        case "InSignal": {let ix = null; return o => {const S = env.signals; if (o.xSignal != null && S) { const p = S.model.paths().find(x => same(x.name, o.xSignal)); if (p) return same(p.signal, arg); }
+        case "InSignal": {let ix = null; return o => {const S = env.signals; if (o.xSignal != null && S) { const p = signalOfPath(S, o.xSignal); if (p) return same(p.signal, arg); }
           if (!o.net) return false; if (S) return S.netsOfSignal(arg).has(o.net); ix ??= xsIndex(env.doc?.()); return same(pairName(o), arg) || !!ix.byName.get(lower(arg))?.has(lower(o.net));};}
         case "HasTag": {let ix = null; return o => {const S = env.signals; if (S) return o.xSignal != null ? S.pathTags(o.xSignal).has(lower(arg)) : S.hasTag(o.net, arg);
           ix ??= xsIndex(env.doc?.()); if (o.xSignal != null) return !!ix.classes.get(lower(arg))?.has(lower(o.xSignal));

@@ -83,6 +83,40 @@ assert.throws(() => Q.headless(p, {expression:"IsVia", document_id:"nope"}), /no
   assert.equal(layer({net:"A",span:[0,127],kind:"track"}),false);
   const broken=Q.ruleMatcher("IsVia And",{});
   assert.equal(broken.complete,false); assert.equal(broken.test({net:"x"}),null);assert.ok(broken.diagnostics.length);
+  // Indexed ruleMatcher parity: case-insensitive net/component/diffpair classes, rooms (skipping degenerate <3-pt rooms), and scaling.
+  const largeNetSet = new Set();
+  for (let i = 0; i < 400; i++) largeNetSet.add("RAIL_" + i);
+  const roomsArr = [
+    {name: "PSU", points: [[0, 0], [1, 1]]}, // degenerate (<3 pts) must be skipped
+    {name: "PSU", points: [[0, 0], [10, 0], [10, 10], [0, 10]]},
+  ];
+  const envIdx = {
+    classes: new Map([["PowerRails", largeNetSet]]),
+    ccMap: () => new Map([["AnalogParts", new Set(["U1", "R10"])]]),
+    pairClasses: new Map([["HighSpeed", new Set(["DP_USB"])]]),
+    rooms: () => roomsArr,
+  };
+  const mNet = Q.ruleMatcher("InNetClass('powerrails')", envIdx);
+  assert.equal(mNet({kind: "track", net: "RAIL_0"}), true);
+  assert.equal(mNet({kind: "track", net: "rail_399"}), true, "case-insensitive class member hit");
+  assert.equal(mNet({kind: "track", net: "OTHER_NET"}), false);
+  // Adding a new net to the underlying Set invalidates the cached lower-case set by size.
+  largeNetSet.add("ADDED_LATE");
+  assert.equal(mNet({kind: "track", net: "added_late"}), true, "size-guarded lower set reflects newly added member");
+  const mComp = Q.ruleMatcher("InComponentClass('analogparts')", envIdx);
+  assert.equal(mComp({kind: "part", component: "r10"}), true);
+  assert.equal(mComp({kind: "part", component: "R99"}), false);
+  const mRoom = Q.ruleMatcher("InRoom('psu')", envIdx);
+  assert.equal(mRoom({kind: "via", at: [5, 5]}), true, "skips degenerate <3-pt room and matches valid room");
+  assert.equal(mRoom({kind: "via", at: [25, 25]}), false);
+  // Pushing a new room onto the same array invalidates roomLookup by length.
+  const mRoom2 = Q.ruleMatcher("InRoom('rf')", envIdx);
+  assert.equal(mRoom2({kind: "via", at: [25, 25]}), false);
+  roomsArr.push({name: "RF", points: [[20, 20], [30, 20], [30, 30], [20, 30]]});
+  assert.equal(mRoom2({kind: "via", at: [25, 25]}), true, "length-guarded roomLookup sees newly pushed room");
+  const mPair = Q.ruleMatcher("InDifferentialPairClass('highspeed')", envIdx);
+  assert.equal(mPair({kind: "track", pair: "dp_usb"}), true);
+  assert.equal(mPair({kind: "track", pair: "dp_other"}), false);
 }
 
 // 5. 25k-object board: a full query is fast and the result is exact.

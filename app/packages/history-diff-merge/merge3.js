@@ -352,23 +352,39 @@ globalThis.WaffleMerge3 = (() => {
         }
         if (v !== undefined) merged.set(id, v);
       }
-      // Our order; entries only theirs has go after their predecessor in theirs (or at the end).
-      const order = o.map(x => x.id).filter(id => merged.has(id));
-      const placed = new Set(order);
-      t.forEach((x, n) => {
-        if (placed.has(x.id) || !merged.has(x.id)) return;
-        let at = -1;
-        for (let k = n - 1; k >= 0 && at < 0; k--) at = order.indexOf(t[k].id);
-        if (at < 0) {
-          // No predecessor kept: before the next kept successor, else at the end.
-          let next = -1;
-          for (let k = n + 1; k < t.length && next < 0; k++) next = order.indexOf(t[k].id);
-          at = next < 0 ? order.length - 1 : next - 1;
+      // Our order; entries only theirs has go after their predecessor in theirs (or before their
+      // first kept successor, else at the end), built in one linear pass via successor chains.
+      const order = [];
+      const placed = new Set();
+      for (const x of o) if (merged.has(x.id)) { order.push(x.id); placed.add(x.id); }
+      const after = new Map();
+      let beforeTarget = null, beforeHead = null, tailHead = null, lastPlaced = null;
+      for (let n = 0; n < t.length; n++) {
+        const id = t[n].id;
+        if (!merged.has(id)) continue;
+        if (placed.has(id)) { lastPlaced = id; continue; }
+        if (lastPlaced !== null) after.set(lastPlaced, id);
+        else {
+          for (let k = n + 1; k < t.length; k++) {
+            if (placed.has(t[k].id)) { beforeTarget = t[k].id; break; }
+          }
+          if (beforeTarget !== null) beforeHead = id;
+          else tailHead = id;
         }
-        order.splice(at + 1, 0, x.id); placed.add(x.id);
-      });
-      for (const id of merged.keys()) if (!placed.has(id)) order.push(id);
-      return order.map(id => merged.get(id));
+        placed.add(id);
+        lastPlaced = id;
+      }
+      const out = [];
+      const emitChain = head => {
+        for (let cur = head; cur !== undefined; cur = after.get(cur)) out.push(merged.get(cur));
+      };
+      for (const id of order) {
+        if (id === beforeTarget) emitChain(beforeHead);
+        emitChain(id);
+      }
+      if (tailHead !== null) emitChain(tailHead);
+      for (const [id, val] of merged) if (!placed.has(id)) out.push(val);
+      return out;
     }
     function fieldConflicts(b, o, t) {
       const out = [];
@@ -503,10 +519,23 @@ globalThis.WaffleMerge3 = (() => {
     const docs = (project.documents || []).filter(isObj);
     const domain = d => d.kind === "pcb" ? "pcb:" + d.id : "schematic";
     // Every designator in the merged project (the new ones must be free everywhere).
-    const used = new Set();
-    for (const d of docs) for (const i of d.items || []) if (isObj(i) && i.kind === "part" && typeof i.ref === "string") used.add(i.ref);
+    const used = new Set(), groups = new Map(), theirsByRef = new Map();
+    for (const d of docs) for (const i of d.items || []) {
+      if (!isObj(i) || i.kind !== "part") continue;
+      if (typeof i.ref === "string") used.add(i.ref);
+      if (pending(i.ref)) continue;
+      const k = domain(d) + "\u0000" + i.ref;
+      let g = groups.get(k);
+      if (!g) groups.set(k, g = []);
+      g.push(i);
+      if (added(i.id, PT, PO)) {
+        let list = theirsByRef.get(i.ref);
+        if (!list) theirsByRef.set(i.ref, list = []);
+        list.push({d, i});
+      }
+    }
     const clash = new Map();
-    for (const [key, list] of (() => { const g = new Map(); for (const d of docs) for (const i of d.items || []) if (isObj(i) && i.kind === "part" && !pending(i.ref)) { const k = domain(d) + "\u0000" + i.ref; if (!g.has(k)) g.set(k, []); g.get(k).push(i); } return g; })()) {
+    for (const [key, list] of groups) {
       const mine = list.filter(i => added(i.id, PO, PT)), theirsNew = list.filter(i => added(i.id, PT, PO));
       if (!mine.length || !theirsNew.length) continue;
       // Gates of one part: only a gate both sides added (or a part without gates) clashes.
@@ -517,20 +546,28 @@ globalThis.WaffleMerge3 = (() => {
       domains.add(key.slice(0, separator));
       for (const i of theirsNew) if (typeof i.link === "string" && i.link) links.add(i.link);
     }
-    const out = [];
+    const out = [], skipByStem = new Map();
     for (const from of [...clash.keys()].sort()) {
       const {domains, links} = clash.get(from);
       const stem = from.replace(/\d+$/, ""), start = +(from.match(/\d+$/)?.[0] || 0);
+      let skip = skipByStem.get(stem);
+      if (!skip) skipByStem.set(stem, skip = new Map());
       let k = Math.max(1, start + 1);
-      while (used.has(stem + k)) k++;
+      const trail = [];
+      while (used.has(stem + k)) {
+        trail.push(k);
+        k = skip.get(k) ?? (k + 1);
+      }
+      const next = k + 1;
+      for (let t = 0; t < trail.length; t++) skip.set(trail[t], next);
+      skip.set(k, next);
       const to = stem + k; used.add(to);
-      const ids = [], where = [];
-      for (const d of docs) for (const i of d.items || []) {
-        if (!isObj(i) || i.kind !== "part" || i.ref !== from || !added(i.id, PT, PO)) continue;
+      const ids = [], where = [], seenDocs = new Set();
+      for (const {d, i} of theirsByRef.get(from) || []) {
         if (!domains.has(domain(d)) && !links.has(i.link)) continue;
         i.ref = to;
         ids.push(i.id);
-        if (!where.some(x => x.id === d.id)) where.push({id: d.id, name: d.name || null});
+        if (!seenDocs.has(d.id)) { seenDocs.add(d.id); where.push({id: d.id, name: d.name || null}); }
       }
       if (ids.length) out.push({from, to, ids, docs: where});
     }
@@ -538,62 +575,276 @@ globalThis.WaffleMerge3 = (() => {
   }
 
   // ------------------------------------------------------------------ resolving
-  function locate(root, path) {
-    let parent = root;
+  // Deterministic-priority treap + Set for O(log D) lowerBound over freed numeric ref suffixes.
+  function createIntSet() {
+    const set = new Set();
+    let root = null, rng = 0x9e3779b9;
+    const nextPrio = () => { rng = (rng ^ (rng << 13)) >>> 0; rng = (rng ^ (rng >>> 17)) >>> 0; rng = (rng ^ (rng << 5)) >>> 0; return rng; };
+    const split = (n, x) => {
+      if (!n) return [null, null];
+      if (n.k < x) { const [l, r] = split(n.r, x); n.r = l; return [n, r]; }
+      const [l, r] = split(n.l, x); n.l = r; return [l, n];
+    };
+    const join = (a, b) => {
+      if (!a || !b) return a || b;
+      if (a.p > b.p) { a.r = join(a.r, b); return a; }
+      b.l = join(a, b.l); return b;
+    };
+    return {
+      has: x => set.has(x),
+      add(x) {
+        if (set.has(x)) return;
+        set.add(x);
+        const [a, b] = split(root, x);
+        root = join(join(a, {k: x, p: nextPrio(), l: null, r: null}), b);
+      },
+      delete(x) {
+        if (!set.delete(x)) return;
+        const [a, bc] = split(root, x);
+        const [, c] = split(bc, x + 1);
+        root = join(a, c);
+      },
+      lowerBound(lo) {
+        let cur = root, best = Infinity;
+        while (cur) {
+          if (cur.k >= lo) { best = cur.k; cur = cur.l; }
+          else cur = cur.r;
+        }
+        return best;
+      }
+    };
+  }
+  function parseRef(ref) {
+    const i = ref.search(/\d+$/);
+    if (i < 0) return null;
+    const digits = ref.slice(i);
+    if (digits.charCodeAt(0) === 48) return null;
+    const k = Number(digits);
+    return Number.isSafeInteger(k) && k >= 1 ? [ref.slice(0, i), k] : null;
+  }
+  // Indexed resolution state scoped to one resolve() call: avoids O(C * N) array scans, splices,
+  // and designator probing when resolving many conflicts on large documents.
+  function createResolveIndex() {
+    const states = new WeakMap(), dirty = new Set();
+    const stateOf = arr => {
+      let st = states.get(arr);
+      if (!st) {
+        const byId = new Map();
+        for (let i = 0; i < arr.length; i++) {
+          const id = arr[i]?.id;
+          if (typeof id === "string" && !byId.has(id)) byId.set(id, i);
+        }
+        st = {byId, deleted: new Set(), after: new Map(), refCounts: null, skipByStem: new Map(), freedByStem: new Map()};
+        states.set(arr, st);
+      }
+      return st;
+    };
+    const refsOf = arr => {
+      const st = stateOf(arr);
+      if (!st.refCounts) {
+        const rc = new Map();
+        for (let i = 0; i < arr.length; i++) {
+          if (st.deleted.has(i)) continue;
+          const r = arr[i]?.ref;
+          if (typeof r === "string") rc.set(r, (rc.get(r) || 0) + 1);
+          const extra = st.after.get(i);
+          if (extra) for (const x of extra) if (typeof x?.ref === "string") rc.set(x.ref, (rc.get(x.ref) || 0) + 1);
+        }
+        st.refCounts = rc;
+      }
+      return st.refCounts;
+    };
+    // Monotonic skip table covers Ever = CurrentRefs ⊔ Freed; deletions move suffixes to freedByStem
+    // without invalidating skipByStem, keeping interleaved delete+"both" O(log D + alpha(N)).
+    const nextRef = (arr, stem, start) => {
+      const st = stateOf(arr), refs = refsOf(arr);
+      let skip = st.skipByStem.get(stem);
+      if (!skip) st.skipByStem.set(stem, skip = new Map());
+      const freed = st.freedByStem.get(stem);
+      const lo = start + 1, fMin = freed ? freed.lowerBound(lo) : Infinity;
+      let k = lo;
+      const trail = [];
+      while (k < fMin && (refs.has(stem + k) || !!freed?.has(k))) {
+        trail.push(k);
+        k = skip.get(k) ?? (k + 1);
+      }
+      for (let t = 0; t < trail.length; t++) skip.set(trail[t], k);
+      return stem + (k < fMin ? k : fMin);
+    };
+    const bumpRef = (st, obj, delta) => {
+      if (!st.refCounts || typeof obj?.ref !== "string") return;
+      const ref = obj.ref, prev = st.refCounts.get(ref) || 0, n = prev + delta;
+      if (n > 0) {
+        st.refCounts.set(ref, n);
+        if (prev === 0) {
+          const parsed = parseRef(ref);
+          if (parsed) st.freedByStem.get(parsed[0])?.delete(parsed[1]);
+        }
+      } else if (prev > 0) {
+        st.refCounts.delete(ref);
+        const parsed = parseRef(ref);
+        if (parsed) {
+          let freed = st.freedByStem.get(parsed[0]);
+          if (!freed) st.freedByStem.set(parsed[0], freed = createIntSet());
+          freed.add(parsed[1]);
+        }
+      }
+    };
+    const flush = arr => {
+      const st = states.get(arr);
+      if (!st || (!st.deleted.size && !st.after.size)) return;
+      const next = [];
+      for (let i = 0; i < arr.length; i++) {
+        if (!st.deleted.has(i)) next.push(arr[i]);
+        const extra = st.after.get(i);
+        if (extra) for (let j = 0; j < extra.length; j++) next.push(extra[j]);
+      }
+      arr.length = 0;
+      for (let i = 0; i < next.length; i++) arr.push(next[i]);
+      st.deleted.clear();
+      st.after.clear();
+      st.byId.clear();
+      for (let i = 0; i < arr.length; i++) {
+        const id = arr[i]?.id;
+        if (typeof id === "string" && !st.byId.has(id)) st.byId.set(id, i);
+      }
+      dirty.delete(arr);
+    };
+    const flushAll = () => { for (const arr of [...dirty]) flush(arr); };
+    const invalidate = arr => { states.delete(arr); dirty.delete(arr); };
+    return {stateOf, refsOf, nextRef, bumpRef, markDirty: arr => dirty.add(arr), flush, flushAll, invalidate};
+  }
+  function locate(root, path, rx) {
+    let parent = root, ownerArr = null, ownerIdx = -1;
     for (let i = 0; i < path.length - 1; i++) {
       const step = path[i];
-      parent = isObj(step) ? (Array.isArray(parent) ? parent.find(x => x?.id === step.id) : undefined) : parent?.[step];
+      if (isObj(step)) {
+        if (!Array.isArray(parent)) return null;
+        const arr = parent;
+        let idx = -1;
+        if (rx) {
+          const st = rx.stateOf(arr), found = st.byId.get(step.id);
+          idx = found !== undefined ? found : -1;
+          parent = idx >= 0 ? arr[idx] : undefined;
+        } else {
+          idx = arr.findIndex(x => x?.id === step.id);
+          parent = idx >= 0 ? arr[idx] : undefined;
+        }
+        ownerArr = i === path.length - 2 ? arr : null;
+        ownerIdx = i === path.length - 2 ? idx : -1;
+      } else {
+        parent = parent?.[step];
+        ownerArr = null; ownerIdx = -1;
+      }
       if (parent === undefined || parent === null) return null;
     }
-    return {parent, last: path[path.length - 1]};
+    return {parent, last: path[path.length - 1], ownerArr, ownerIdx};
   }
-  function put(root, path, value, after) {
-    const at = locate(root, path);
+  function put(root, path, value, after, rx) {
+    const at = locate(root, path, rx);
     if (!at) return false;
     const {parent, last} = at;
     if (isObj(last)) {
       if (!Array.isArray(parent)) return false;
+      if (rx) {
+        const st = rx.stateOf(parent);
+        let i = st.byId.get(last.id);
+        if (i === undefined) i = -1;
+        if (value === undefined) {
+          if (i >= 0) {
+            rx.bumpRef(st, parent[i], -1);
+            st.byId.delete(last.id);
+            st.deleted.add(i);
+            rx.markDirty(parent);
+          }
+        } else if (i >= 0) {
+          const prev = parent[i];
+          parent[i] = value;
+          if (prev?.ref !== value?.ref) { rx.bumpRef(st, prev, -1); rx.bumpRef(st, value, 1); }
+          if (typeof value?.id === "string" && value.id !== last.id) { st.byId.delete(last.id); if (!st.byId.has(value.id)) st.byId.set(value.id, i); }
+        } else {
+          i = parent.length;
+          parent.push(value);
+          rx.bumpRef(st, value, 1);
+          if (typeof value?.id === "string" && !st.byId.has(value.id)) st.byId.set(value.id, i);
+        }
+        if (after !== undefined) {
+          const slotIdx = i >= 0 ? i : parent.length - 1;
+          let list = st.after.get(slotIdx);
+          if (!list) st.after.set(slotIdx, list = []);
+          // Original splice(idx + 1, 0, after) inserts directly after idx (before any earlier after).
+          list.unshift(after);
+          rx.bumpRef(st, after, 1);
+          rx.markDirty(parent);
+        }
+        return true;
+      }
       const i = parent.findIndex(x => x?.id === last.id);
       if (value === undefined) { if (i >= 0) parent.splice(i, 1); }
       else if (i >= 0) parent[i] = value;
       else parent.push(value);
       if (after !== undefined) parent.splice((i >= 0 ? i : parent.length - 1) + 1, 0, after);
-    } else if (value === undefined) delete parent[last];
-    else parent[last] = value;
+    } else {
+      if (rx && at.ownerArr) {
+        const st = rx.stateOf(at.ownerArr);
+        if (last === "ref") {
+          const prevRef = parent.ref, nextRef = value === undefined ? undefined : value;
+          if (prevRef !== nextRef) {
+            rx.bumpRef(st, parent, -1);
+            if (value === undefined) delete parent[last]; else parent[last] = value;
+            rx.bumpRef(st, parent, 1);
+            return true;
+          }
+        } else if (last === "id" && at.ownerIdx >= 0) {
+          const prevId = parent.id;
+          if (value === undefined) delete parent[last]; else parent[last] = value;
+          if (typeof prevId === "string" && st.byId.get(prevId) === at.ownerIdx) st.byId.delete(prevId);
+          if (typeof value === "string" && !st.byId.has(value)) st.byId.set(value, at.ownerIdx);
+          return true;
+        }
+      }
+      if (value === undefined) delete parent[last];
+      else parent[last] = value;
+    }
     return true;
   }
   // A copy of theirs for "both" keeps a unique part designator.
-  function copyOf(obj, siblings, id) {
+  function copyOf(obj, siblings, id, rx) {
     const out = {...clone(obj), id};
     if (typeof out.ref === "string") {
-      const refs = new Set((siblings || []).map(x => x?.ref));
       const stem = out.ref.replace(/\d+$/, ""), start = +(out.ref.match(/\d+$/)?.[0] || 1);
-      let k = start + 1;
-      while (refs.has(stem + k)) k++;
-      out.ref = stem + k;
+      if (rx && Array.isArray(siblings)) {
+        out.ref = rx.nextRef(siblings, stem, start);
+      } else {
+        const refs = new Set((siblings || []).map(x => x?.ref));
+        let k = start + 1;
+        while (refs.has(stem + k)) k++;
+        out.ref = stem + k;
+      }
     }
     return out;
   }
   // choices: {conflictId: "ours" | "theirs" | "both"}; unlisted conflicts stay "ours".
   function resolve(result, choices = {}, copyIds = new Map()) {
-    const project = clone(result.project);
+    const project = clone(result.project), rx = createResolveIndex();
     for (const c of result.conflicts) {
       const choice = choices[c.id] || "ours";
-      if (c.documents) { resolveMoved(project, c, choice, copyIds); continue; }
+      if (c.documents) { resolveMoved(project, c, choice, copyIds, rx); continue; }
       const path = c.path;
-      if (choice === "ours") { put(project, path, clone(c.ours)); continue; }
-      if (choice === "theirs") { put(project, path, clone(c.theirs)); continue; }
+      if (choice === "ours") { put(project, path, clone(c.ours), undefined, rx); continue; }
+      if (choice === "theirs") { put(project, path, clone(c.theirs), undefined, rx); continue; }
       if (choice === "both" && c.both) {
-        const at = locate(project, path);
+        const at = locate(project, path, rx);
         if (!at) continue;
         let id = copyIds.get(c.id);
         if (!id) {
           id = globalThis.Waffle.id();
           copyIds.set(c.id, id);
         }
-        put(project, path, clone(c.ours), copyOf(c.theirs, Array.isArray(at.parent) ? at.parent : [], id));
+        put(project, path, clone(c.ours), copyOf(c.theirs, Array.isArray(at.parent) ? at.parent : [], id, rx), rx);
       }
     }
+    rx.flushAll();
     // A document brought back only for moved items (see merge) goes again once none is left on it,
     // unless the document is a conflict of its own.
     const own = new Set(result.conflicts.filter(c => c.path.length === 2 && c.path[0] === "documents").map(c => c.path[1]?.id));
@@ -603,28 +854,35 @@ globalThis.WaffleMerge3 = (() => {
   }
   // An item moved between documents leaves every other one, then sits where the chosen side put it
   // (on that side's document, brought back from `restore` if the merge left it out).
-  function resolveMoved(project, c, choice, copyIds) {
+  function resolveMoved(project, c, choice, copyIds, rx) {
+    rx?.flushAll();
     const docs = Array.isArray(project.documents) ? project.documents : (project.documents = []);
     const home = side => {
       const id = c.documents[side];
       if (id == null) return null;
       let d = docs.find(x => isObj(x) && x.id === id);
-      if (!d && isObj(c.restore?.[side])) docs.push(d = clone(c.restore[side]));
+      if (!d && isObj(c.restore?.[side])) { docs.push(d = clone(c.restore[side])); rx?.invalidate(docs); }
       if (d && !Array.isArray(d.items)) d.items = [];
       return d || null;
     };
     const side = choice === "theirs" ? "theirs" : "ours", doc = home(side), value = c[side];
-    for (const d of docs) if (isObj(d) && Array.isArray(d.items) && (d !== doc || value === undefined) && d.items.some(i => i?.id === c.objectId)) d.items = d.items.filter(i => i?.id !== c.objectId);
+    for (const d of docs) if (isObj(d) && Array.isArray(d.items) && (d !== doc || value === undefined) && d.items.some(i => i?.id === c.objectId)) {
+      d.items = d.items.filter(i => i?.id !== c.objectId);
+      rx?.invalidate(d.items);
+    }
     if (!doc || value === undefined) return;
-    put(project, ["documents", {id: doc.id}, "items", {id: c.objectId}], clone(value));
+    put(project, ["documents", {id: doc.id}, "items", {id: c.objectId}], clone(value), undefined, rx);
     if (choice !== "both" || !c.both) return;
     let id = copyIds.get(c.id);
     if (!id) { id = globalThis.Waffle.id(); copyIds.set(c.id, id); }
     const other = home("theirs");
     if (!other) return;
-    const copy = copyOf(c.theirs, other.items, id);
-    if (other === doc) put(project, ["documents", {id: doc.id}, "items", {id: c.objectId}], clone(value), copy);
-    else other.items.push(copy);
+    const copy = copyOf(c.theirs, other.items, id, rx);
+    if (other === doc) put(project, ["documents", {id: doc.id}, "items", {id: c.objectId}], clone(value), copy, rx);
+    else {
+      other.items.push(copy);
+      rx?.invalidate(other.items);
+    }
   }
 
   // ------------------------------------------------------------------ file text

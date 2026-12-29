@@ -519,3 +519,24 @@ console.log("PASS pin-to-pad pairing: matched sibling, authored duplicate and ca
   }
   console.log("PASS parts by definition from the journal: usage after random edits, updateParts inside an edit");
 }
+
+// updateParts disconnected-pin detection: exact parity with naive startsWith scan (including slash part IDs and pin numbers).
+{
+  const defOld = {id: "def-slash", name: "R", prefix: "R", symbol: {pins: [{number: "1", x: -5, y: 0}, {number: "2/B", x: 5, y: 0}], shapes: []}};
+  const defNew = {id: "def-slash", name: "R", prefix: "R", symbol: {pins: [{number: "1", x: -5, y: 0}], shapes: []}};
+  const items = [
+    {id: "ch1/R1", kind: "part", def: "def-slash", ref: "R1", x: 0, y: 0, angle: 0},
+    {id: "w1", kind: "wire", points: [[5, 0], [5, 10]]},
+    {id: "l1", kind: "netlabel", text: "NET_A", x: 5, y: 10},
+    {id: "r2", kind: "part", def: "def-slash", ref: "R2", x: 40, y: 0, angle: 0},
+    {id: "w2", kind: "wire", points: [[45, 0], [45, 10]]},
+    {id: "l2", kind: "netlabel", text: "NET_B", x: 45, y: 10},
+  ];
+  const proj = {format: "atrium", version: 1, name: "slash-upd", library: [defNew], documents: [{id: "s1", kind: "schematic", name: "S", items}]};
+  const r = L.updateParts(proj, defNew, {oldDef: defOld});
+  assert.deepEqual(r.disconnected, ["R1.2/B", "R2.2/B"], "disconnected pins preserve document order and slash IDs/pin numbers");
+  assert.deepEqual(r.lostNets, [
+    {ref: "R1", pin: "2/B", net: "NET_A", doc: "S"},
+    {ref: "R2", pin: "2/B", net: "NET_B", doc: "S"},
+  ]);
+}
