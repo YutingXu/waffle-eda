@@ -153,6 +153,8 @@ async function undoAcross(browser, revised) {
       "an object removed":(p,root)=>{root.items=root.items.filter(i=>i.id!=="r3");},
       "a small value of a board":(p,root,board)=>{board.pdn.ac.vrmL=1e-6;},
       "a layout block":p=>{p.layoutBlocks=[{format:"waffle-block",version:2,id:"lb1",name:"Block",size:[12,4],items:[],library:[]}];},
+      "a layout block renamed, and one before it":p=>{p.layoutBlocks[0].name="Renamed block";p.layoutBlocks.unshift({...structuredClone(p.layoutBlocks[0]),id:"lb0",name:"First block"});},
+      "the documents in another order":p=>{p.documents.push(p.documents.shift());},
       "a project field":p=>{p.name="Bench supply rev B";},
       "a sheet removed":p=>{p.documents=p.documents.filter(d=>d.id!=="load");}
     }, done=[];

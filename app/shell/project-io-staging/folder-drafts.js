@@ -186,9 +186,9 @@ globalThis.WaffleFolderDrafts = (() => {
       const rows = [...before.values()].filter(r => active.has(r.id) && !capture.covered?.(r.id,r.seq));
       let settings = capturing ? capture.settings && {...capture.settings,originals:fresh.originals,own:fresh.own} : own?.settings;
       if (!capture.settings || settings && capture.covered?.(projectId,settings.seq)) settings = undefined;
-      const assets = [...new Set([...rows,settings].flatMap(r => r?.originals || []))];
+      const assets = [...new Set([...rows,settings].flatMap(r => r?.originals || []))], lists = (capturing ? capture : own)?.lists;
       const head = rows.length || settings ? {version:rows.some(r => r.spliced) ? SPLICED : VERSION,scope:key,writer,stamp:uuid(),name:options.name?.(),...state,
-        rows,settings,assets,...(restored?.length && {restored}),written:capturing ? Date.now() : own.written} : null;
+        rows,settings,assets,...(lists?.length && {lists}),...(restored?.length && {restored}),written:capturing ? Date.now() : own.written} : null;
       if ((own || head) && (capturing || rows.length !== before.size || (settings ?? undefined) !== (own?.settings ?? undefined))) {
         timing?.ready();
         try { await store.write(key,writer,own?.stamp,head,fresh.rows,fresh.assets); }

@@ -443,6 +443,20 @@ globalThis.WaffleFormat2Model = (() => {
       let left = ""; for (const [i, r] of g.entries()) { r.order = earlier.get(r.id)?.order ?? (left === anchors[i] ? left : between(left, anchors[i])); left = r.order; }
     }
   }
+  // Position keys for a list the editor has in the order of ids, between the keys of what stands before and after it
+  // (null: nothing). The longest run whose saved keys already stand in this order keeps them; the others get new ones.
+  // tail: the last key in use, which what comes last follows.
+  function orderKeys(ids, saved, {before = null, after = null, tail = ""} = {}) {
+    const keys = ids.map(id => { const k = saved(id); return validOrder(k) && (before === null || k > before) && (after === null || k < after) ? k : null; });
+    const ends = [], prior = [], right = [];
+    for (const [i, k] of keys.entries()) if (k !== null) {
+      let low = 0, high = ends.length; while (low < high) { const mid = low + high >> 1; if (keys[ends[mid]] < k) low = mid + 1; else high = mid; }
+      prior[i] = ends[low - 1]; ends[low] = i;
+    }
+    let kept = ends.at(-1), next = after, left = before ?? "";
+    for (let i = keys.length - 1; i >= 0; i--) { right[i] = next; if (i === kept) { next = keys[i]; kept = prior[i]; } else keys[i] = null; }
+    return new Map(ids.map((id, i) => [id, left = keys[i] ?? between(right[i] === null && tail > left ? tail : left, right[i])]));
+  }
   const emptyShell = v => Array.isArray(v) ? !v.length : object(v) && Object.values(v).every(emptyShell);
   function sameEncodedMember(kind, decoded, item) {
     if (decoded === item || sameNativeValue(decoded, item)) return true;
@@ -646,20 +660,31 @@ globalThis.WaffleFormat2Model = (() => {
     for (const t of [res, res.footprint, ...(Array.isArray(res.footprints) ? res.footprints : [])]) { restoreModel(t?.model3d, opts); if (Array.isArray(t?.bodyModels)) for (const m of t.bodyModels) restoreModel(m, opts); }
     delete res.layerSpellings; return Layers.readDefinition({...res, id: file.header.id, name: file.header.name});
   }
-  function createBlock(blk, id, {state, blobs} = {}) {
+  // previous: the saved file, whose rows keep their IDs and, where the order allows, their position keys.
+  function blockRows(blk, id, {state, blobs, previous} = {}) {
     const allocate = idPool([id, ...blk.items.map(i => i.id)], "owner/" + id), order = initialOrder(blk.items.length), extra = fields(blk, wordSet("format version id name size items library"));
     if (blk.format === "waffle-block" || blk.version >= 2) { extra.blockFormat = "waffle-block"; extra.blockVersion = blk.version || 2; }
-    const settings = {kind: "blockSettings", id: allocate(), value: V.encode(extra), size: V.encode(blk.size, "points")};
-    const items = blk.items.map((item, i) => itemRecord(item.id ? item : {...item, id: allocate()}, id, order[i], state, undefined, blobs));
-    const libRows = blk.library.map(d => { const f = createLibrary(d, {state, blobs}); return {kind: "blockLibrary", id: allocate(), header: f.header, records: Array.from(f.records())}; });
-    return F.create(typed("block", id, {name: blk.name}), [settings, ...items, ...libRows], readOptions("block", id));
+    const saved = previous ? [...previous.records()].filter(r => !previous.isOpaque(r.id)) : [], defs = new Map(saved.filter(r => r.kind === "blockLibrary").map(r => [r.header.id, r]));
+    const keys = previous && orderKeys(blk.items.map(i => i.id), k => previous.get(k)?.order);
+    const settings = {kind: "blockSettings", id: allocate(saved.find(r => r.kind === "blockSettings")?.id), value: V.encode(extra), size: V.encode(blk.size, "points")};
+    const items = blk.items.map((item, i) => itemRecord(item.id ? item : {...item, id: allocate()}, id, keys?.get(item.id) ?? order[i], state, undefined, blobs));
+    return [settings, ...items, ...blk.library.map(d => {
+      const old = defs.get(d.id), base = old && F.create(old.header, old.records);
+      const f = base ? F.applyDelta(base, libraryEdits(base, d, {state, blobs})).file : createLibrary(d, {state, blobs});
+      return {kind: "blockLibrary", id: allocate(old?.id), header: f.header, records: Array.from(f.records())};
+    })];
+  }
+  const createBlock = (blk, id, opts) => F.create(typed("block", id, {name: blk.name}), blockRows(blk, id, opts), readOptions("block", id));
+  function blockEdits(base, blk, opts) {
+    const {id, name} = base.header;
+    return {...retainedRows(base, blockRows(block(base), id, {previous: base}), blockRows(blk, id, {...opts, previous: base})), ...(blk.name !== name ? {header: {...base.header, name: blk.name}} : {})};
   }
   function block(file, opts = {}) {
     if (file.header.kind !== "block") fail("Expected a layout block.");
     const entries = Array.from(file.projectedRecords?.() ?? file.records()).filter(r => !file.isOpaque(r.id)), settings = entries.find(r => r.kind === "blockSettings");
     if (!settings) fail("Missing layout block settings.");
     const decoded = V.decode(settings.value) || {}, isV2 = decoded.blockFormat === "waffle-block" || decoded.blockVersion === 2, {blockFormat, blockVersion, ...rest} = decoded; void blockFormat;
-    return {...rest, ...(isV2 ? {format: "waffle-block", version: blockVersion || 2, id: file.header.id} : {format: "atrium-block", version: 1}), name: file.header.name, size: V.decode(settings.size, "points"),
+    return {...rest, ...(isV2 ? {format: "waffle-block", version: blockVersion || 2} : {format: "atrium-block", version: 1}), id: file.header.id, name: file.header.name, size: V.decode(settings.size, "points"),
       items: entries.filter(r => ITEM_KINDS.has(r.kind)).sort(ordered).map(r => Layers.withLayers(itemProjection(r, opts), Layers.keyed)),
       library: entries.filter(r => r.kind === "blockLibrary").map(r => library(F.create(r.header, r.records), opts))};
   }
@@ -1125,6 +1150,6 @@ globalThis.WaffleFormat2Model = (() => {
 
   return Object.freeze({checkSavedView, savedViewLimit, checkSlide, slideLimit, optionalProjectField, manifestField, manifestChanges,
     parse, readOptions, createManifest, withIdMemo, createDocument, createLibrary, createBlock, manifest, releaseDescriptors, revisionPackChunks, stageRevisionPacks, revisionPacksOf, heldBytes, stageHeld, revisionFiles, projectOfFiles, designManifest, withRevisionRecord, restoreResidual,
-    document, documentWithDependencies, library, block, documentDependencies, ownerDependencies, documentEdits, staleTable, libraryEdits, manifestEdits, sameManifest, sameNativeValue, dependencies, snapshot, fromEditor, projectVersion, quantize, detachImports,
+    document, documentWithDependencies, library, block, documentDependencies, ownerDependencies, documentEdits, staleTable, libraryEdits, blockEdits, orderKeys, manifestEdits, sameManifest, sameNativeValue, dependencies, snapshot, fromEditor, projectVersion, quantize, detachImports,
     assetRef, assetPath, modelRef, modelPath, revisionAssetPaths, pathPool, pathStem, MEDIA});
 })();
