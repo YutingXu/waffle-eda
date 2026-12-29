@@ -464,8 +464,18 @@ namespace Waffle.Windows.Tests
             var reopened = SendRaw("folderOpenChild", new Map { ["grant"] = parentGrant, ["path"] = "Card/Card.waffle", ["projectId"] = "c1" });
             Check(reopened["error"] == null, "closing a child frees a grant slot");
             held.Add((string)((Map)reopened["result"])["grant"]);
-            foreach (var g in held) SendRaw("folderClose", new Map { ["grant"] = g });
-            SendRaw("folderClose", new Map { ["grant"] = parentGrant });
+            // A child goes with its parent: the ones that are open, and one that is still opening, which is answered.
+            foreach (var g in held.Skip(1)) SendRaw("folderClose", new Map { ["grant"] = g });
+            var opening = new Queue<Action>();
+            ui.ScheduleBackground = opening.Enqueue;
+            host.Receive(Policy.PageUri, Msg("id", ++id, "action", "folderOpenChild", "grant", parentGrant, "path", "Card/Card.waffle", "projectId", "c1"));
+            host.Receive(Policy.PageUri, Msg("action", "clearGitProject"));
+            while (opening.Count > 0) opening.Dequeue()();
+            ui.ScheduleBackground = null;
+            var late = ui.Posts.SingleOrDefault(p => Equals(FolderFormat.Get(p, "id"), (double)id));
+            Check(late?["error"] != null && ErrorCode(late) == "no-access", "a child whose parent closed while it was opening is refused");
+            Check(SendRaw("folderReadLease", new Map { ["grant"] = held[0] })["error"] != null, "leaving the project closes its children");
+            host.Closing();
         }
         sealed class BrokenWriter : TextWriter
         {

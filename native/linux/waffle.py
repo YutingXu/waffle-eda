@@ -2571,6 +2571,8 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                 def register_child():
                     if closed or renderer_failed or folders.get(grant) is not record:
                         folder_queue.submit(child_root.close)
+                        if not (closed or renderer_failed):
+                            reply_error(request_id, folder_project.FolderError("The project that holds this child was closed.", code="no-access"))
                         return False
                     try:
                         reply(request_id, grant_folder(child_root, read_only=True, parent=grant))

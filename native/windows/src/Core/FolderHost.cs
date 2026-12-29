@@ -336,6 +336,7 @@ namespace Waffle.Windows
             if (key == null || !folders.TryGetValue(key, out var g)) throw new HostError("Open a folder project first.", "no-access");
             int generation = pageGeneration;
             bool Current() => generation == pageGeneration && folders.ContainsKey(key);
+            HostError ParentClosed() => new HostError("The project that holds this child was closed.", "no-access");
             if (g.ReadOnly && !ChildAllowedActions.Contains(action))
                 throw new HostError("This folder grant is read-only.", "no-access");
             if (action == "folderOpenChild")
@@ -355,9 +356,10 @@ namespace Waffle.Windows
                         ui.Main(() =>
                         {
                             pending.Dispose();
-                            if (cancellation.IsCancellationRequested || !Current()) { opened.Dispose(); return; }
+                            if (cancellation.IsCancellationRequested || generation != pageGeneration) { opened.Dispose(); return; }
                             try
                             {
+                                if (!Current()) throw ParentClosed();
                                 Register(opened, generation, readOnly: true, parentGrant: key);
                                 Reply(id, opened.Info);
                             }
@@ -367,7 +369,7 @@ namespace Waffle.Windows
                     catch (Exception e)
                     {
                         child?.Dispose();
-                        ui.Main(() => { if (Current()) ReplyError(id, e); });
+                        ui.Main(() => { if (generation == pageGeneration) ReplyError(id, Current() ? e : ParentClosed()); });
                     }
                 });
                 return;

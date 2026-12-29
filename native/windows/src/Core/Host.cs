@@ -486,13 +486,7 @@ namespace Waffle.Windows
                 case "clearGitProject":
                     ResetImportedSave();
                     gitSource = null;
-                    ReleaseFolderLocks(adoptedFolder);
-                    if (adoptedFolder != null && folders.TryGetValue(adoptedFolder, out var previous))
-                    {
-                        folders.Remove(adoptedFolder);
-                        Retire(previous);
-                    }
-                    adoptedFolder = null;
+                    if (adoptedFolder != null) CloseFolder(adoptedFolder);
                     return;
                 case "externalCancel":
                     external.Cancel(Str(request, "runId"));
