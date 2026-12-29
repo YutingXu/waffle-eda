@@ -126,7 +126,7 @@ globalThis.WaffleAssemblyOverview = (() => {
       for (const m of model.mates.values()) {
         const mRows = (report?.rows || []).filter(r => r.mate === m.id);
         const open = mRows.some(r => r.state === "open"), unk = mRows.some(r => r.state === "unknown");
-        pushLink({kind: "mate", id: m.id, name: m.name, style: m.harness ? "harness" : "direct", via: m.harness?.name || "", pins: m.pins.length, state: open ? "open" : unk ? "unknown" : "joined", fault: open}, m.from, m.to);
+        pushLink({kind: "mate", id: m.id, name: m.name, style: m.harness ? "harness" : "direct", via: G.WaffleAssemblyRows.settled(m, tab.state.variant?.id ?? null).harness?.name || "", pins: m.pins.length, state: open ? "open" : unk ? "unknown" : "joined", fault: open}, m.from, m.to);
       }
       for (const run of model.runs.values()) {
         const c = model.cables.get(run.cable), wires = (report?.wires || []).filter(w => w.run === run.id);

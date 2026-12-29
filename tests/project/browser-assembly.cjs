@@ -587,6 +587,33 @@ require("../support/async-suite.cjs")(async () => {
     await page.waitForFunction(() => !WaffleNavHost.project().waivers?.list?.length && !WaffleAssemblyUI.current().state.findings.waived.length);
     await page.evaluate(() => { for (let i = 0; i < 3; i++) WaffleNavHost.act("undo"); }); // the removal, the waiver and the flip
 
+    // Boards that touch have no lead, and no pair that goes through a part of it.
+    {
+      const bay = () => page.evaluate(() => { const m = [...WaffleAssembly.read(WaffleNavHost.project()).mates.values()].find(m => m.harness); return m && {id: m.id, name: m.name, via: m.pins.filter(p => p.via).length}; }), was = await bay(), dlg = page.locator("dialog[open]");
+      assert.ok(was.via > 0);
+      const edit = async () => { await page.evaluate(id => WaffleAssemblyUI.current().choose({kind: "mate", id}), was.id); await page.locator(".asm-page:not([hidden]) .asm-detail button", {hasText: "Edit…"}).click(); await dlg.waitFor(); };
+      const row = () => page.evaluate(id => { const m = WaffleAssembly.read(WaffleNavHost.project()).mates.get(id); return [!!m.harness, m.pins.filter(p => p.via).length]; }, was.id);
+      await edit();
+      await dlg.locator("[data-key='conn-kind'] button", {hasText: "Touching"}).click();
+      await dlg.locator("[data-variant=primary]").click(); await dlg.waitFor({state: "detached"});
+      assert.deepEqual(await row(), [false, 0]);
+      await page.evaluate(() => WaffleNavHost.act("undo"));
+      await page.waitForFunction(id => !!WaffleAssemblyUI.current().state.model.mates.get(id).harness, was.id);
+      // With a variant active the lead is changed for that variant, and the tab shows the lead that the variant has.
+      const names = () => page.evaluate(id => { const m = WaffleAssembly.read(WaffleNavHost.project()).mates.get(id); return [m.harness.name, ...Object.values(m.choices || {}).map(c => c.harness?.name)]; }, was.id), [lead] = await names();
+      const variant = await page.evaluate(async () => { await WaffleLazy.need("WaffleVariants"); let v; Waffle.editOrThrow(WaffleNavHost, () => { v = WaffleVariants.create(WaffleNavHost.project(), {name: "US"}); }, "New variant"); await WaffleAssemblyUI.current().switchVariant(v.id); return v.id; });
+      await page.waitForFunction(id => WaffleAssemblyUI.current().state.variant?.id === id, variant);
+      for (const name of ["Long lead", "Longer lead"]) {
+        await edit();
+        await dlg.locator("input[aria-label='Harness name']").fill(name);
+        await dlg.locator("[data-variant=primary]").click(); await dlg.waitFor({state: "detached"});
+        assert.deepEqual(await names(), [lead, name]);
+        await page.waitForFunction(name => document.querySelector(".asm-page:not([hidden]) .asm-detail").textContent.includes(name), name);
+      }
+      await page.evaluate(() => { for (let i = 0; i < 9 && Waffle.variants.list(WaffleNavHost.project()).length; i++) WaffleNavHost.act("undo"); });
+      await page.waitForFunction(() => !WaffleAssemblyUI.current().state.productVariants.length);
+    }
+
     // P1.8 & P1.9: Connections search preserves focus across keystrokes; Tab strip ArrowRight preserves focus; background redraw preserves focused detail input
     await page.locator(".asm .ui-tab", {hasText: "Connections"}).click();
     const searchInput = page.locator(".asm .asm-find input");
@@ -1350,6 +1377,9 @@ require("../support/async-suite.cjs")(async () => {
       await setTheme(page, "light");
       await page.locator(".asm .ui-tab", {hasText: "Overview"}).click();
       await side("W1").click();
+      // How boards are joined belongs to the base design.
+      const variantId = await now((_, tab) => tab.state.variant.id), active = id => page.evaluate(id => WaffleAssemblyUI.current().switchVariant(id), id).then(() => page.waitForFunction(id => (WaffleAssemblyUI.current().state.variant?.id ?? null) === id, id));
+      await active(null);
       const before = await cablesNow(), sharing = Object.values(before).filter(r => r.cable === before.W1.cable).length;
       assert.ok(sharing > 1, "W1 shares its cable");
       const change = dlg.locator("[aria-label='Change']"), kindOf = name => dlg.locator("[data-key='conn-kind'] button", {hasText: name}), save = async () => { await dlg.locator("[data-variant=primary]").click(); await closed(); };
@@ -1379,7 +1409,7 @@ require("../support/async-suite.cjs")(async () => {
       // Another kind is another cable: nothing asks for whom, the others keep theirs, and the new one has a name of its own.
       await detail.locator("button", {hasText: "Edit…"}).click();
       assert.equal(await change.count(), 1, "a shared cable asks for whom the change is");
-      await change.locator("button", {hasText: "All " + sharing}).click();
+      await change.locator("button", {hasText: "Everywhere"}).click();
       await kindOf("Table").click();
       assert.equal(await change.count(), 0);
       await save();
@@ -1414,6 +1444,7 @@ require("../support/async-suite.cjs")(async () => {
       assert.equal(await now(m => [...m.cables.keys()].filter(id => ![...m.runs.values()].some(r => r.cable === id || Object.values(r.choices || {}).some(c => c.cable === id))).length), 0, "no cable is left that nothing uses");
 
       // What the active variant has is what every place shows, and its page is the page of the release.
+      await active(variantId);
       await page.evaluate(async ({run, cable}) => {
         const tab = WaffleAssemblyUI.current();
         await tab.edit([{op: "set_cable", id: cable, values: {name: "Table lead"}}, {op: "choose", id: run, variant: tab.state.variant.id, values: {cable}}]);
@@ -1423,11 +1454,12 @@ require("../support/async-suite.cjs")(async () => {
       assert.match(await detail.first().innerText(), /Table lead/, "the detail shows the cable of the variant");
       // A variant can have the cable of another connection. The dialog says where it is used, and gives the variant one of its own.
       await detail.locator("button", {hasText: "Edit…"}).click();
-      assert.match(await dlg.innerText(), /The other variants keep theirs\.[^]*Used by W2, W1\./);
-      await change.locator("button", {hasText: "All 2"}).click();
-      assert.match(await dlg.innerText(), /The change is for every place that uses it\./);
-      assert.doesNotMatch(await dlg.innerText(), /keep theirs/);
-      await change.locator("button", {hasText: "This connection"}).click();
+      assert.match(await dlg.innerText(), /This changes the cable of Europe only\.[^]*Used by W2 in Europe, W1\./);
+      assert.equal(await dlg.locator("[data-key='conn-kind'] button").count(), 0, "another kind is chosen in the base design");
+      await change.locator("button", {hasText: "Everywhere"}).click();
+      assert.match(await dlg.innerText(), /This changes the cable everywhere it is used\./);
+      assert.doesNotMatch(await dlg.innerText(), /Europe only\./);
+      await change.locator("button", {hasText: "Europe only"}).click();
       await dlg.locator("[aria-label='Supply']").locator("button", {hasText: /drawing/i}).click();
       await shot(page, "23-variant-cable");
       await save();

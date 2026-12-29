@@ -142,12 +142,14 @@ globalThis.WaffleAssemblyDialogs = (() => {
     "assembly.dlg.lone_wire": "Fewer than two contacts are joined by wire {n}.",
     "assembly.dlg.changed": "{name} changed while this window was open. Open it again.",
     "assembly.dlg.ends_dropped": "Only the first two ends are kept.",
-    "assembly.dlg.variant_cable": "This is the cable of {name}. The other variants keep theirs.",
-    "assembly.dlg.variant_cable_all": "This is the cable of {name}. The change is for every place that uses it.",
+    "assembly.dlg.variant_cable": "This changes the cable of {name} only. The kind, the name and the boards are the same in every variant.",
+    "assembly.dlg.variant_lead": "This changes the lead of {name} only. The kind, the name, the boards and the pairs are the same in every variant.",
+    "assembly.dlg.variant_cable_all": "This changes the cable everywhere it is used.",
     "assembly.dlg.use_in": "{name} in {variant}",
     "assembly.dlg.change_for": "Change",
     "assembly.dlg.change_own": "This connection",
-    "assembly.dlg.change_all": "All {n}",
+    "assembly.dlg.change_variant": "{name} only",
+    "assembly.dlg.change_all": "Everywhere",
     "assembly.dlg.used_by": "Used by {list}.",
     "assembly.dlg.nothing": "none",
     "assembly.dlg.wire_change": "{run}, wire {n}: {ends}",
@@ -218,7 +220,8 @@ globalThis.WaffleAssemblyDialogs = (() => {
   const LEAST = 0.001; // mm, for what must be longer than nothing
 
   // ------------------------------------------------------------------ Single-owner harness editor (editor-contract §7)
-  function harness(initial, fields, onChange) {
+  // keeps(id): the pairs go through this part, so it stays.
+  function harness(initial, fields, onChange, keeps = () => false) {
     const draft = initial ? JSON.parse(JSON.stringify(initial)) : {name: "Lead", parts: []};
     if (!Array.isArray(draft.parts)) draft.parts = [];
     const box = K.el("div", "asm-dlg-col");
@@ -238,7 +241,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
             K.field({value: p.comment || "", placeholder: t("assembly.dlg.comment_ph"), label: t("assembly.dlg.part_comment"), onInput: v => { p.comment = v; onChange(draft); }}),
             K.field({value: p.mpn || "", placeholder: t("assembly.dlg.mpn_short"), label: t("assembly.dlg.part_mpn"), onInput: v => { p.mpn = v; onChange(draft); }}),
             qty,
-            K.iconButton("close", t("assembly.dlg.remove_part"), {size: "sm", run: () => { draft.parts.splice(idx, 1); paintParts(); onChange(draft); }})
+            K.iconButton("close", t("assembly.dlg.remove_part"), {size: "sm", disabled: keeps(p.id), run: () => { draft.parts.splice(idx, 1); paintParts(); onChange(draft); }})
           );
           return row;
         }));
@@ -417,6 +420,8 @@ globalThis.WaffleAssemblyDialogs = (() => {
   }
 
   const isMate = kind => kind === "touching" || kind === "wires";
+  // The lead between the boards, while they are joined by one. The draft keeps it when another kind is looked at.
+  const leadOf = draft => draft.kind === "wires" ? draft.harness : undefined;
   // [instance, interface] -> its contacts, and the pairs between ends whose contacts have the same names, as one list of names for each wire.
   const contactsAt = (tab, [inst, face] = []) => boardInterfaces(tab, inst).find(f => f.id === face)?.contacts || [];
   function pairsByName(tab, ends) {
@@ -463,7 +468,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
       const side = (on, up, title) => ({title: model.instances.get(on[0])?.name || title, up, contacts: contactsAt(tab, on).map(c => ({id: c.id, name: c.name, fitted: true, net: c.net}))});
       faceRef.current = Face.draw(rightCol, {
         sides: [side(draft.from, "up", t("assembly.dlg.from")), side(draft.to, "down", t("assembly.dlg.to"))],
-        pairs: draft.pins.map(p => ({from: p.from, to: p.to, state: "joined", via: p.via ? draft.harness?.parts?.find(x => x.id === p.via)?.comment : undefined})),
+        pairs: draft.pins.map(p => ({from: p.from, to: p.to, state: "joined", via: leadOf(draft)?.parts.find(x => x.id === p.via)?.comment})),
         label: t("assembly.dlg.preview_pair")
       });
       return;
@@ -510,7 +515,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
 
   function buildMateSection(tab, instances, draft, {contacts, fields, pair, paint, paintPreview}) {
     const fromC = contactsAt(tab, draft.from), toC = contactsAt(tab, draft.to);
-    const viaOptions = () => [["", t("assembly.dlg.direct")], ...(draft.harness?.parts || []).map(p => [p.id, p.comment || p.mpn || t("assembly.dlg.parts")])];
+    const viaOptions = () => [["", t("assembly.dlg.direct")], ...(draft.harness?.parts || []).filter(p => !draft.only || draft.row.harness?.parts.some(q => q.id === p.id)).map(p => [p.id, p.comment || p.mpn || t("assembly.dlg.parts")])]; // the pairs are those of every variant
     const viaSelects = [];
     const refreshViaSelects = () => {
       const opts = viaOptions(), valid = new Set(opts.map(o => o[0]));
@@ -546,7 +551,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
     if (draft.kind === "touching") {
       extra.push(K.propRow(t("assembly.dlg.mounted_board"), K.select([["", t("assembly.dlg.neither")], ["from", t("assembly.dlg.from_is_to")], ["to", t("assembly.dlg.to_is_from")]], {value: draft.partIsBoard, label: t("assembly.dlg.mounted_board"), onChange: v => { draft.partIsBoard = v; }})));
     } else {
-      extra.push(harness(draft.harness, fields, h => { draft.harness = h; refreshViaSelects(); paintPreview(); }).el);
+      extra.push(harness(draft.harness, fields, h => { draft.harness = h; refreshViaSelects(); paintPreview(); }, id => draft.only && draft.pins.some(p => p.via === id)).el);
     }
     const end = (key, boardLabel, connLabel) => K.fieldWith(...endPicker(tab, instances, draft[key], {boardLabel, connLabel, contacts, onChange: on => { draft[key] = on; pair(pairsByName); paint(); }}));
     return [
@@ -605,7 +610,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
         plug.on = on;
         if (draft.kind === "table") draft.wires = wiresFrom(draft, pairsByName(tab, endsOf(draft)));
         paint();
-      }}), plugs.length > 2 ? K.iconButton("close", t("assembly.dlg.remove_end"), {size: "sm", run: () => { plugs.splice(idx, 1); for (const w of draft.wires) delete w[plug.end.id]; draft.activePlug = Math.min(draft.activePlug, plugs.length - 1); paint(); }}) : K.el("span"));
+      }}), plugs.length > 2 && !draft.only ? K.iconButton("close", t("assembly.dlg.remove_end"), {size: "sm", run: () => { plugs.splice(idx, 1); for (const w of draft.wires) delete w[plug.end.id]; draft.activePlug = Math.min(draft.activePlug, plugs.length - 1); paint(); }}) : K.el("span"));
       return r1;
     });
     const endControls = [...plugRows];
@@ -627,15 +632,15 @@ globalThis.WaffleAssemblyDialogs = (() => {
         ...(!two ? [K.propRow(t("assembly.dlg.distance"), fields.field({value: active.along, unit: "mm", label: t("assembly.dlg.distance"), min: -far, max: far, optional: true}, n => { if (n === undefined) delete active.along; else active.along = n; }))] : [])
       );
     }
-    const addSocket = draft.kind !== "ffc" ? [small(t("assembly.dlg.add_socket"), {run: () => {
+    const addSocket = draft.kind !== "ffc" && !draft.only ? [small(t("assembly.dlg.add_socket"), {run: () => {
       const [{id}] = instances;
       plugs.push({on: [id, boardInterfaces(tab, id)[0]?.id || ""], end: {id: G.WaffleUUID.next(), face: "front", stripe: "first", along: (plugs.at(-1).end.along ?? 0) + 60}});
       draft.activePlug = plugs.length - 1; paint();
     }})] : [];
     // Several connections may use one cable: a change is for this one, unless all are meant. Another kind is always another cable.
     const shared = !others.length || draft.kind !== draft.cable.kind ? [] : [
-      K.propRow(t("assembly.dlg.change_for"), K.segmented([["own", t("assembly.dlg.change_own")], ["all", t("assembly.dlg.change_all", {n: others.length + 1})]], {value: draft.own ? "own" : "all", size: "sm", label: t("assembly.dlg.change_for"), onChange: v => { draft.own = v === "own"; paint(); }})),
-      K.statusLine(t("assembly.dlg.used_by", {list: [draft.row.name, ...others].join(", ")}))
+      K.propRow(t("assembly.dlg.change_for"), K.segmented([["own", draft.only ? t("assembly.dlg.change_variant", {name: tab.state.variant.name}) : t("assembly.dlg.change_own")], ["all", t("assembly.dlg.change_all")]], {value: draft.own ? "own" : "all", size: "sm", label: t("assembly.dlg.change_for"), onChange: v => { draft.own = v === "own"; paint(); }})),
+      K.statusLine(t("assembly.dlg.used_by", {list: [draft.here, ...others].join(", ")}))
     ];
     const sections = [
       K.section(t("assembly.dlg.cable"), {},
@@ -653,7 +658,12 @@ globalThis.WaffleAssemblyDialogs = (() => {
   function buildConnectEdits(tab, draft) {
     const {model, variant} = tab.state, {row, cable, kind, plugs} = draft, id = row ? {id: row.id} : {};
     const name = draft.name.trim() || endsOf(draft).slice(0, 2).map(on => model.instances.get(on[0])?.name || t("assembly.dlg.board")).join(" to ");
-    if (isMate(kind)) return [{op: "connect", ...id, name, from: draft.from, to: draft.to, pins: draft.pins, ...(kind === "wires" && {harness: draft.harness}), ...(kind === "touching" && draft.partIsBoard && {partIsBoard: draft.partIsBoard})}];
+    const forVariant = values => ({op: "choose", id: row.id, variant: variant.id, values});
+    if (isMate(kind)) {
+      const lead = leadOf(draft), joined = {op: "connect", ...id, name, from: draft.from, to: draft.to, pins: lead ? draft.pins : draft.pins.map(({via, ...pin}) => pin),
+        ...(lead && {harness: draft.only ? row.harness : lead}), ...(kind === "touching" && draft.partIsBoard && {partIsBoard: draft.partIsBoard})};
+      return draft.only && canon(lead) !== canon(Rows.settled(row, variant.id).harness) ? [joined, forVariant({harness: lead})] : [joined];
+    }
     const ends = plugs.map(({end: {face, stripe, clamp, ...end}}) => ({...end, ...(kind !== "table" && face && {face}), ...(kind === "ribbon" && {...(stripe && {stripe}), ...(clamp !== undefined && {clamp})})}));
     const given = {
       name: draft.cableName.trim() || name, supply: draft.supply, ends,
@@ -668,7 +678,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
     if (!Object.keys(changed).length) return [run];
     if (!draft.own) return [{op: "set_cable", id: cable.id, values: changed}, run];
     const {id: _id, type: _type, format: _format, ...same} = cable, own = made({...same, ...given});
-    return draft.variantCable ? [run, {op: "choose", id: row.id, variant: variant.id, values: {cable: own}}] : [{...run, cable: own}];
+    return draft.only ? [run, forVariant({cable: own})] : [{...run, cable: own}];
   }
 
   // What the dialog cannot make a connection of, before the edit is asked for.
@@ -687,16 +697,16 @@ globalThis.WaffleAssemblyDialogs = (() => {
     if (instances.length < 2) throw Error(t("assembly.dlg.need_two_boards"));
     const row = id === null ? null : model.mates.get(id) ?? model.runs.get(id);
     if (row === undefined) throw Error(t("assembly.dlg.choose_conn_first"));
-    const mate = row?.type === "mate" ? row : null, run = row?.type === "run" ? row : null, cable = run && model.cables.get(Rows.settled(run, variant?.id ?? null).cable) || null;
-    // Whose cable it is: that of the active variant when it has chosen one, else that of the base design.
-    const variants = G.Waffle.variants.list(tab.host.project()), whose = run?.choices?.[variant?.id]?.cable ? variant.id : null;
+    const at = variant?.id ?? null, mate = row?.type === "mate" ? Rows.settled(row, at) : null, run = row?.type === "run" ? row : null, cable = run && model.cables.get(Rows.settled(run, at).cable) || null;
+    const variants = tab.state.productVariants, nameIn = (r, v) => v === null ? r.name : t("assembly.dlg.use_in", {name: r.name, variant: variants.find(x => x.id === v).name});
     const start = k => [instances[k].id, boardInterfaces(tab, instances[k].id)[0]?.id || ""], fresh = k => ({on: start(k), end: {id: G.WaffleUUID.next(), face: "front", stripe: "first", along: k * 60}});
     const plugs = cable ? cable.ends.map(end => ({on: [...(run.plugs.find(p => p.id === end.id)?.on ?? ["", ""])], end: {...end}})) : run ? run.plugs.map(p => ({on: [...p.on], end: {id: p.id}})) : [];
     while (plugs.length < 2) plugs.push(fresh(plugs.length));
     const draft = {
-      row, cable, variantCable: whose !== null,
-      // The other places that use the cable.
-      others: cable ? Rows.users(model, cable.id, variants.map(v => v.id)).filter(u => u.row.type === "run" && (u.row.id !== run.id || u.variant !== whose)).map(u => u.variant === null ? u.row.name : t("assembly.dlg.use_in", {name: u.row.name, variant: variants.find(v => v.id === u.variant).name})) : [],
+      row, cable,
+      // With a variant active the cable or the lead is changed for that variant only.
+      only: at !== null && !!(cable || mate?.harness),
+      others: cable ? Rows.elsewhere(model, cable.id, run.id, at, variants.map(v => v.id)).map(u => nameIn(u.row, u.variant)) : [], here: row && nameIn(row, at),
       kind: run ? cable?.kind || "ribbon" : mate?.harness ? "wires" : "touching", name: row?.name || "",
       from: mate ? [...mate.from] : start(0), to: mate ? [...mate.to] : start(1), pins: mate ? mate.pins.map(p => ({...p})) : [], partIsBoard: mate?.partIsBoard || "",
       harness: mate?.harness ? G.Waffle.clone(mate.harness) : null,
@@ -717,8 +727,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
     const KINDS = [["touching", t("assembly.dlg.touching")], ["wires", t("assembly.dlg.wires")], ["ribbon", t("assembly.dlg.ribbon")], ["ffc", t("assembly.dlg.ffc")], ["table", t("assembly.dlg.table")]];
     function paint() {
       K.keepFocus(leftCol, () => {
-        // The cable of a variant is changed as it is. The base design says how the boards are joined.
-        const kinds = draft.variantCable ? KINDS.find(([k]) => k === draft.kind)[1] : K.segmented(KINDS, {value: draft.kind, size: "sm", label: t("assembly.dlg.conn_kind"), onChange: kind => {
+        const kinds = draft.only ? KINDS.find(([k]) => k === draft.kind)[1] : K.segmented(KINDS, {value: draft.kind, size: "sm", label: t("assembly.dlg.conn_kind"), onChange: kind => {
           dropped = !isMate(draft.kind) && isMate(kind) ? draft.plugs.length - 2 : isMate(kind) ? dropped : 0;
           joinBy(tab, draft, kind);
           paint();
@@ -726,7 +735,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
         if (kinds.dataset) kinds.dataset.key = "conn-kind";
         const parts = {contacts: publishOn, fields, pair, paint, paintPreview};
         leftCol.replaceChildren(K.propRow(t("assembly.dlg.joined_by"), kinds),
-          ...(draft.variantCable ? [K.statusLine(t(draft.own || !draft.others.length ? "assembly.dlg.variant_cable" : "assembly.dlg.variant_cable_all", {name: variant.name}))] : []),
+          ...(draft.only ? [K.notice({tone: "info", text: t(mate ? "assembly.dlg.variant_lead" : draft.own || !draft.others.length ? "assembly.dlg.variant_cable" : "assembly.dlg.variant_cable_all", {name: variant.name})})] : []),
           ...(dropped > 0 ? [K.notice({tone: "warning", text: t("assembly.dlg.ends_dropped")})] : []),
           ...(isMate(draft.kind) ? buildMateSection : buildCableSection)(tab, instances, draft, parts));
       });

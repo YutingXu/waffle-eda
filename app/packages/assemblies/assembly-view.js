@@ -221,7 +221,8 @@ globalThis.WaffleAssemblyView = (() => {
     return mate.harness.name + (extra ? " (" + extra + ")" : "");
   }
 
-  // The cable of an installed cable as the active variant has it.
+  // A connection, and the cable of an installed cable, as the active variant has them.
+  const mateOf = ({state: {model, variant}}, id) => model.mates.has(id) ? Rows.settled(model.mates.get(id), variant?.id ?? null) : null;
   const cableOf = ({state: {model, variant}}, run) => model.cables.get(Rows.settled(run, variant?.id ?? null).cable);
 
   function cableText(cable) {
@@ -403,7 +404,7 @@ globalThis.WaffleAssemblyView = (() => {
       const endsText = `${endLabel(tab, m.from)} → ${endLabel(tab, m.to)}`;
       const kept = mRows.filter(r => (filter === "all" || bad(r.state)) && match([m.name, endsText, r.from?.name, r.from?.role, r.from?.net, r.to?.name, r.to?.role, r.to?.net].join(" ")));
       if ((filter === "problems" && !kept.length) || (q && !match(m.name + " " + endsText) && !kept.length)) continue;
-      rows.push({group: true, kind: "mate", id: m.id, title: m.name, sub: `${endsText} · ${harnessText(m)}`});
+      rows.push({group: true, kind: "mate", id: m.id, title: m.name, sub: `${endsText} · ${harnessText(mateOf(tab, m.id))}`});
       for (const r of kept) rows.push({group: false, kind: "mate", id: m.id, row: r});
     }
     for (const run of [...model.runs.values()].sort(byName)) {
@@ -489,7 +490,7 @@ globalThis.WaffleAssemblyView = (() => {
         return;
       }
       if (item.kind === "mate") {
-        const r = item.row, m = tab.state.model.mates.get(item.id), viaPart = r.via ? m?.harness?.parts?.find(p => p.id === r.via)?.comment : null;
+        const r = item.row, viaPart = r.via ? mateOf(tab, item.id)?.harness?.parts?.find(p => p.id === r.via)?.comment : null;
         for (const c of [r.from?.name || "–", r.from?.role || "–", r.from?.net || "–", r.to?.name || "–", r.to?.role || "–", r.to?.net || "–"]) tr.append(K.el("td", null, c));
         const stTd = K.el("td"); stTd.append(stateBadge(r.state, viaPart)); tr.append(stTd);
       } else {
@@ -857,7 +858,7 @@ globalThis.WaffleAssemblyView = (() => {
   }
 
   function paintMateDetail(tab, mateId, activeContact, uiState, cleanups) {
-    const {model, report} = tab.state, mate = model.mates.get(mateId);
+    const {model, report} = tab.state, mate = mateOf(tab, mateId);
     if (!mate) return paintProblemsDetail(tab);
     const mRows = (report?.rows || []).filter(r => r.mate === mateId);
     const acts = !model.readOnly ? [
