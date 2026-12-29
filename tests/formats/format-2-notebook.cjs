@@ -1,102 +1,42 @@
 "use strict";
-const assert = require("node:assert/strict"), fs = require("node:fs"), path = require("node:path");
-for (const file of ["model", "source-file", "format-2-codec", "format-2-units", "format-2-values", "format-2-model",
-  "format-2-closure", "folder-project-engine"]) require(require("../support/app-source-paths.cjs").appFile(file + ".js"));
-const {checkSchema} = require("../../integrations/vscode/lib/validate.js");
-const F = WaffleFormat2, M = WaffleFormat2Model, E = WaffleFolderProjectEngine, A = Waffle;
-const base = path.join(__dirname, "../fixtures/format-2/notebook");
-const read = name => new Uint8Array(fs.readFileSync(path.join(base, name)));
-const string = bytes => new TextDecoder().decode(bytes);
-
-async function main() {
-  const manifestPath = "Notebook.waffle", sheetPath = "Notebook.wsch";
-  const manifestBytes = read(manifestPath), sheetBytes = read(sheetPath);
-  const manifest = M.parse(manifestBytes), sheet = M.parse(sheetBytes);
-  assert.equal(manifest.header.formatVersion, "2.0");
-  assert.equal(sheet.header.formatVersion, "2.0");
-  const closure = await WaffleFormat2Closure.verify(manifest, read);
-  assert.equal(closure.sha256, "16b4469296e1bf5ee23059be39c24d00629f2e6ddc9e8d0fd95ce8ba1adcc421");
-  assert.deepEqual(M.dependencies(sheet).filter(ref => ref.kind === "asset").map(ref => ref.mediaType).sort(), ["application/pdf", "image/png"]);
-  assert.deepEqual(F.serialize(manifest), manifestBytes);
-  assert.deepEqual(F.serialize(sheet), sheetBytes);
-
-  const schema = JSON.parse(fs.readFileSync(path.join(__dirname, "../../integrations/vscode/schema/waffle-folder-record.schema.json"), "utf8"));
-  const notebookSchema = {$defs: schema.$defs, $ref: "#/$defs/notebookRecord"};
-  for (const [file, kind] of [[sheet, "schematic"], [manifest, "project"]]) {
-    const ownerSchema = {$defs: schema.$defs, $ref: "#/$defs/" + kind + "Record"};
-    for (const record of file.records()) assert.deepEqual(checkSchema(record, ownerSchema), [], record.id);
-  }
-  assert.deepEqual(checkSchema(sheet.get("bench-table"), notebookSchema), []);
-  assert.ok(checkSchema({...sheet.get("photo-arrow"), at: [-1, 0]}, notebookSchema).length);
-  assert.ok(checkSchema({...sheet.get("math-note"), tex: undefined}, notebookSchema).length);
-  assert.equal(sheet.get("bench-table").kind, "widget");
-  assert.equal(sheet.get("review-todo").kind, "widget");
-  assert.equal(sheet.get("bench-table").widget.state.rows[0].c_Reading.blockId, "rail-calc");
-  assert.equal(sheet.get("review-todo").widget.state.rows[0].threadId, "review-thread");
-  assert.equal(sheet.get("review-todo").widget.state.rows[0].done, false);
-  assert.equal(manifest.get("review-thread").value.status, "resolved");
-  assert.equal(manifest.get("review-reply").value.thread, "review-thread");
-  assert.equal(manifest.get("rail-rule").value.origin.assertion, "rail-assertion");
-  assert.deepEqual(sheet.get("notebook-sheet/settings").value.notesLayer, {id: "notes-default", print: false});
-  assert.deepEqual(sheet.get("pen-stroke").ink.path, [5000000, 1000000, 128000000, 3000000, -1000000, 255000000]);
-  assert.equal(sheet.get("fallback-widget").widget.fallback.assetRef.sha256, sheet.get("photo").asset.sha256);
-
-  const engine = E.create(), file = (path, bytes) => ({path, bytes, sha256: F.sha256(bytes)});
-  const attached = await engine.run({op: "manifest", record: file(manifestPath, manifestBytes)});
-  const ref = attached.members.find(member => member.path === sheetPath);
-  const {owner} = await engine.run({op: "owner", ref, record: file(sheetPath, sheetBytes)});
-  const content = M.manifest(manifest).project;
-  content.documents.push(owner);
-  assert.equal(A.validate(content), content);
-  const recreated = M.createDocument(owner);
-  assert.deepEqual(recreated.header.requires, []);
-  const settings = file => [...file.records()].find(row => row.kind === "documentSettings");
-  const items = file => [...file.records()].filter(row => row.kind !== "documentSettings");
-  assert.deepEqual(settings(recreated).value, settings(sheet).value);
-  assert.deepEqual(items(recreated), items(sheet));
-  const refs = [...manifest.records()].filter(row => row.kind === "document");
-  assert.deepEqual(F.serialize(M.createManifest(content, {references: refs, entryDocument: owner.id, previous: manifest})), manifestBytes);
-  const byId = new Map(owner.items.map(item => [item.id, item]));
-  for (const name of ["WaffleMath", "WaffleCalculations", "WaffleSheetWidgetRuntime", "WaffleReviewNotes", "WaffleNotebookImages"]) {
-    assert.equal(globalThis[name], undefined, "The required model does not load " + name);
-  }
-  for (const [id, kind] of Object.entries({"rich-note":"richtext", "math-note":"math", "rail-calc":"calculation",
-    "bench-table":"widget", "review-todo":"widget", "fallback-widget":"widget", photo:"image", "photo-arrow":"imageMarkup",
-    "sticky-note":"sticky", "callout-note":"callout", "pen-stroke":"inkStroke", "plain-text":null, "plain-label":null})) {
-    assert.equal(A.notebookItemKind(byId.get(id)), kind, id);
-  }
-  assert.equal(A.notebookItemKind({kind: "textframe", role: "frame"}), null);
-  assert.equal(A.notebookItemKind({kind: "image", src: "data:image/png;base64,"}), null);
-  assert.equal(A.notebookItemKind({kind: "notesLayer"}), "notesLayer");
-  assert.deepEqual(byId.get("pen-stroke").ink.path, [5, 1, 128, 3, -1, 255]);
-  assert.equal(byId.get("rail-calc").text, "Vout = 3.3 V");
-
-  // Named project font assets use the same owned reference as native image fallbacks.
+const {eq, deq, loadFormat2, str, fileText, applySplices, readFixtureBytes, loadSchema, openFolder} = require("../support/format2-test.cjs");
+const {A, F, M, C} = loadFormat2("format-2-closure", "folder-project-engine"), {ok, bad} = loadSchema(), read = n => readFixtureBytes("format-2/notebook", n);
+require("../support/async-suite.cjs")(async () => {
+  const manifestPath = "Notebook.waffle", sheetPath = "Notebook.wsch", manBytes = read(manifestPath), shBytes = read(sheetPath);
+  const manifest = M.parse(manBytes), sheet = M.parse(shBytes);
+  deq([manifest.header.formatVersion, sheet.header.formatVersion, (await C.verify(manifest, read)).sha256,
+    M.dependencies(sheet).filter(r => r.kind === "asset").map(r => r.mediaType).sort(), F.serialize(manifest), F.serialize(sheet)],
+  ["2.0", "2.0", "16b4469296e1bf5ee23059be39c24d00629f2e6ddc9e8d0fd95ce8ba1adcc421", ["application/pdf", "image/png"], manBytes, shBytes]);
+  for (const [file, kind] of [[sheet, "schematicRecord"], [manifest, "projectRecord"]]) for (const rec of file.records()) ok(rec, kind, rec.id);
+  ok(sheet.get("bench-table"), "notebookRecord"); bad({...sheet.get("photo-arrow"), at: [-1, 0]}, "notebookRecord"); bad({...sheet.get("math-note"), tex: undefined}, "notebookRecord");
+  deq([sheet.get("bench-table").kind, sheet.get("review-todo").kind, sheet.get("bench-table").widget.state.rows[0].c_Reading.blockId,
+    sheet.get("review-todo").widget.state.rows[0].threadId, sheet.get("review-todo").widget.state.rows[0].done, manifest.get("review-thread").value.status,
+    manifest.get("review-reply").value.thread, manifest.get("rail-rule").value.origin.assertion, sheet.get("notebook-sheet/settings").value.notesLayer,
+    sheet.get("pen-stroke").ink.path, sheet.get("fallback-widget").widget.fallback.assetRef.sha256],
+  ["widget", "widget", "rail-calc", "review-thread", false, "resolved", "review-thread", "rail-assertion",
+    {id: "notes-default", print: false}, [5e6, 1e6, 128e6, 3e6, -1e6, 255e6], sheet.get("photo").asset.sha256]);
+  const {engine, owners} = await openFolder(manifestPath, read), owner = owners.get(sheetPath), content = M.manifest(manifest).project;
+  content.documents.push(owner); eq(A.validate(content), content);
+  const recreated = M.createDocument(owner), cfg = f => [...f.records()].find(r => r.kind === "documentSettings"), items = f => [...f.records()].filter(r => r.kind !== "documentSettings");
+  deq([recreated.header.requires, cfg(recreated).value, items(recreated),
+    F.serialize(M.createManifest(content, {references: [...manifest.records()].filter(r => r.kind === "document"), entryDocument: owner.id, previous: manifest}))],
+  [[], cfg(sheet).value, items(sheet), manBytes]);
+  for (const n of ["WaffleMath", "WaffleCalculations", "WaffleSheetWidgetRuntime", "WaffleReviewNotes", "WaffleNotebookImages"]) eq(globalThis[n], undefined, n);
+  const byId = new Map(owner.items.map(i => [i.id, i]));
+  for (const [id, kind] of Object.entries({"rich-note": "richtext", "math-note": "math", "rail-calc": "calculation", "bench-table": "widget", "review-todo": "widget",
+    "fallback-widget": "widget", photo: "image", "photo-arrow": "imageMarkup", "sticky-note": "sticky", "callout-note": "callout", "pen-stroke": "inkStroke", "plain-text": null, "plain-label": null}))
+    eq(A.notebookItemKind(byId.get(id)), kind, id);
   const font = {sha256: "a".repeat(64), mediaType: "font/ttf", byteLength: 128};
   const fontNote = {id: "embedded-font", kind: "richtext", richText: {font: {source: "asset", assetRef: font, license: "OFL-1.1"}}};
-  assert.deepEqual(M.ownerDependencies(fontNote, {purpose: "display"}), [{...font, path: M.assetPath(font), ownerId: fontNote.id}]);
-
   const label = {...byId.get("plain-label"), text: "SENSE2"};
-  const edit = {id: owner.id, kind: "schematic", put: [label], remove: []};
-  const {plan} = await engine.run({op: "plan", changes: [edit], attachments: []});
-  assert.deepEqual(plan.map(target => target.path), [sheetPath]);
-  assert.equal(plan[0].expected, F.sha256(sheetBytes));
-  assert.equal(plan[0].splice.edits.length, 1);
-  const [{offset, remove, insert}] = plan[0].splice.edits;
-  const after = string(sheetBytes.subarray(0, offset)) + insert + string(sheetBytes.subarray(offset + remove));
-  assert.equal(after, string(sheetBytes).replace('"text":"SENSE"', '"text":"SENSE2"'));
-
-  const unknown = {kind: "futureNotebookPayload", id: "future-note", settings: {precision: {digits: 4}}};
-  const rows = [...sheet.records(), unknown];
-  const compatible = M.parse(F.serialize(F.create(sheet.header, rows, M.readOptions("schematic", sheet.header.id))));
-  assert.ok(compatible.isOpaque(unknown.id));
-  assert.equal(compatible.readOnly, false);
-  const future = M.parse(F.serialize(F.create({...sheet.header, formatVersion: "2.99"}, rows, M.readOptions("schematic", sheet.header.id))));
-  assert.ok(future.isOpaque(unknown.id));
+  const {plan} = await engine.run({op: "plan", changes: [{id: owner.id, kind: "schematic", put: [label], remove: []}], attachments: []});
+  const unknown = {kind: "futureNotebookPayload", id: "future-note", settings: {precision: {digits: 4}}}, rows = [...sheet.records(), unknown], ro = M.readOptions("schematic", sheet.header.id);
+  const compat = M.parse(F.serialize(F.create(sheet.header, rows, ro))), future = M.parse(F.serialize(F.create({...sheet.header, formatVersion: "2.99"}, rows, ro)));
   const updated = F.applyDelta(future, M.documentEdits(future, owner, {put: [label]})).file;
-  assert.deepEqual(updated.get(unknown.id), unknown);
-  assert.equal(string(F.serialize(updated)), string(F.serialize(future)).replace('"text":"SENSE"', '"text":"SENSE2"'));
+  deq([A.notebookItemKind({kind: "textframe", role: "frame"}), A.notebookItemKind({kind: "image", src: "data:image/png;base64,"}), A.notebookItemKind({kind: "notesLayer"}),
+    byId.get("pen-stroke").ink.path, byId.get("rail-calc").text, M.ownerDependencies(fontNote, {purpose: "display"}), plan.map(t => t.path), plan[0].expected, plan[0].splice.edits.length,
+    applySplices(shBytes, plan[0].splice.edits), compat.isOpaque(unknown.id), compat.readOnly, future.isOpaque(unknown.id), updated.get(unknown.id), fileText(updated)],
+  [null, null, "notesLayer", [5, 1, 128, 3, -1, 255], "Vout = 3.3 V", [{...font, path: M.assetPath(font), ownerId: fontNote.id}], [sheetPath], F.sha256(shBytes), 1,
+    str(shBytes).replace('"text":"SENSE"', '"text":"SENSE2"'), true, false, true, unknown, fileText(future).replace('"text":"SENSE"', '"text":"SENSE2"')]);
   console.log("format-2-notebook: immutable project and assets, bare projection, scoped Save and future opacity passed");
-}
-
-require("../support/async-suite.cjs")(main);
+});
