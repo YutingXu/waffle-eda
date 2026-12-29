@@ -90,7 +90,7 @@ globalThis.WafflePanel = (() => {
   const PRESETS = Object.freeze([
     {id: "jlc-vscore-2x2", name: "JLC 2×2 V-score", hint: "Four boards abutting, V-cut, 5 mm rails top and bottom with fiducials and tooling holes (JLCPCB).",
       params: {rows: 2, cols: 2, separation: "vscore", spacing: 0, rails: {top: true, bottom: true, left: false, right: false, width: 5},
-        fiducials: {enabled: true, diameter: 1, opening: 2}, tooling: {enabled: true, diameter: 2, inset: 4}, text: {enabled: true, date: true}, fabProfile: "jlcpcb-2l", mill: {radius: 0}}},
+        fiducials: {enabled: true, diameter: 1, opening: 2}, tooling: {enabled: true, diameter: 2, inset: 4}, text: {enabled: true, date: true}, mill: {radius: 0}}, vendor: "JLCPCB"},
     {id: "mousebite-5mm-rails", name: "Mouse-bite tabs, 5 mm rails", hint: "2 mm routed gaps, 3 mm tabs with 0.5 mm mouse bites, 5 mm rails top and bottom.",
       params: {separation: "mousebite", spacing: 2, rails: {top: true, bottom: true, left: false, right: false, width: 5},
         tabs: {width: 3, perEdge: 2, hole: .5, pitch: .8, offset: 0}, fiducials: {enabled: true, diameter: 1, opening: 2}, tooling: {enabled: true, diameter: 2, inset: 4},
@@ -194,7 +194,8 @@ globalThis.WafflePanel = (() => {
   }
   // The panel with a preset applied: keeps the board, the cells and any field the preset does not set, but not what was
   // set for the old arrangement alone (hand-placed tabs, a row gap of its own, alternation, the cuts of single gaps).
-  function applyPreset(raw, id) {
+  // One for a board house checks against that house's profile for the panel's board.
+  function applyPreset(raw, id, project) {
     const pr = PRESETS.find(x => x.id === id || x.name === id) || fail("Unknown panel preset " + id + ". Presets: " + PRESETS.map(x => x.id).join(", ") + ".");
     const cur = normalize(raw), q = pr.params, next = {...cur, ...q, preset: pr.id};
     for (const k of ["rails", "tabs", "fiducials", "tooling", "text", "thieving"]) if (q[k]) next[k] = {...(cur[k] || {}), ...q[k]};
@@ -202,8 +203,11 @@ globalThis.WafflePanel = (() => {
     if (!q.thieving && next.thieving) next.thieving = {...next.thieving, enabled: false};
     delete next.spacingY;
     for (const k of ["alternate", "cuts"]) if (!(k in q)) delete next[k];
+    if (pr.vendor) next.fabProfile = globalThis.WaffleFabProfiles.ofHouse(firstBoard(project, next), pr.vendor, defsOf(project)).id;
     return normalize(next);
   }
+  const defsOf = project => new Map((project.library || []).map(d => [d.id, d]));
+  function firstBoard(project, P) { let first; visitCells(project, P, board => { first ||= board; }); return first; }
   // The preset a new panel of this board starts from.
   const startPreset = (board, defs) => globalThis.WaffleRigidFlex?.builtStack(board, defs)?.main?.flex ? "flex-frame" : "mousebite-5mm-rails";
   // Structural check used by model.js validate (minimal: the shape, never the board).
@@ -333,7 +337,7 @@ globalThis.WafflePanel = (() => {
   // panel frame from (0, 0) to (W, H).
   function layout(project, doc, defs, options = {}) {
     const P = normalize(doc.panel), warnings = [];
-    defs ||= new Map((project.library || []).map(d => [d.id, d]));
+    defs ||= defsOf(project);
     const vs = allScored(P), gx = P.spacing, gy = P.spacingY ?? P.spacing, g = Math.min(gx, gy);
     const rgx = vs ? 0 : Math.max(gx, 0), rgy = vs ? 0 : Math.max(gy, 0), rg = Math.min(rgx, rgy);
     const turn180 = (r, c) => (P.alternate === "rows" && r % 2 === 1) || (P.alternate === "cols" && c % 2 === 1) || (P.alternate === "both" && (r + c) % 2 === 1) ? 180 : 0;
@@ -590,7 +594,7 @@ globalThis.WafflePanel = (() => {
   // Both panel representations need the layout and the source boards in their own coordinates.
   function prepare(project, ref, options = {}) {
     if (!F()) fail("Fabrication outputs are not loaded.");
-    const doc = panelOf(project, ref), defs = new Map((project.library || []).map(d => [d.id, d]));
+    const doc = panelOf(project, ref), defs = defsOf(project);
     const G = layout(project, doc, defs, options);
     requireSources(G.errors);
     const {modelOf, problems, warnings} = boardProblems(project, G, options);
@@ -886,7 +890,7 @@ globalThis.WafflePanel = (() => {
       if (a.panel_id != null || project.documents.some(d => d.kind === "panel")) return {...report(project, panelOf(project, a.panel_id ?? null), o), exists: true};
       // No panel yet: report the panel the default preset would make (nothing is added).
       const doc = create(project, {board: a.document_id});
-      doc.panel = applyPreset(doc.panel, a.preset || startPreset(selectBoard(project, a.document_id), new Map((project.library || []).map(d => [d.id, d]))));
+      doc.panel = applyPreset(doc.panel, a.preset || startPreset(selectBoard(project, a.document_id), defsOf(project)), project);
       return {...report(project, doc, o), panel_id: null, exists: false, note: "The project has no panel yet; this is what panel_setup with the " + doc.panel.preset + " preset would make. " + APPROX};
     }
     if (a.op !== "setup") fail("Unknown panel operation " + a.op + ".");
@@ -898,8 +902,8 @@ globalThis.WafflePanel = (() => {
     const created = !old, doc = old ? {...old} : create(project, {board: board.id, name: a.name});
     let next = normalize(doc.panel);
     if (a.document_id != null && !created) next.board = selectBoard(project, a.document_id).id;
-    const start = created && startPreset(selectBoard(project, next.board), new Map((project.library || []).map(d => [d.id, d])));
-    if (a.preset || start === "flex-frame") next = applyPreset(next, a.preset || start);
+    const start = created && startPreset(selectBoard(project, next.board), defsOf(project));
+    if (a.preset || start === "flex-frame") next = applyPreset(next, a.preset || start, project);
     const q = a.params || {};
     for (const [k, key] of Object.entries(PARAM_KEYS)) if (q[k] !== undefined) next[key] = plain(q[k]) && plain(next[key]) && k !== "cells" ? {...next[key], ...q[k]} : q[k];
     if (q.cuts) { next.cuts = Object.fromEntries(Object.entries(next.cuts).filter(([, v]) => v != null)); validate({board: "", rows: next.rows, cols: next.cols, cuts: next.cuts}); }
@@ -1052,7 +1056,7 @@ globalThis.WafflePanel = (() => {
   // or silk (STEP): with the copper each board's own outputs plot, filled on that board where it is out of date. The panel
   // is never poured as one board: it has another outline and other rules.
   function flatten(project, doc, defs, options = {}) {
-    defs ||= new Map((project.library || []).map(d => [d.id, d]));
+    defs ||= defsOf(project);
     const G = layout(project, doc, defs, options), items = [], pours = [], first = G.instances[0]?.board;
     const placedPours = new Map(), copperOf = new Map(), records = options.canvas ? new Map() : null, instances = options.canvas ? new Map() : null;
     const projectedDefs = G.instances.some(inst => inst.mirror) ? new Map(defs) : defs;
@@ -1156,7 +1160,7 @@ globalThis.WafflePanel = (() => {
     if(!project)return null;
     const rev=host?.revision?.(), prior=views.get(doc), provider=globalThis.WaffleResolvedGeometry;
     const same=prior?.project===project && prior.parameters===doc.panel;
-    defs ||= same ? prior.sourceDefs : new Map((project.library||[]).map(d=>[d.id,d]));
+    defs ||= same ? prior.sourceDefs : defsOf(project);
     const unchanged=same && prior.sourceDefs===defs && Number.isFinite(rev) && prior.rev===rev;
     if(unchanged && prior.provider===provider)return prior.doc;
     try{
@@ -1190,9 +1194,8 @@ globalThis.WafflePanel = (() => {
   // ------------------------------------------------------------------ fab limits
   function profileFor(project, doc, id, G, flex = false) {
     const FP = globalThis.WaffleFabProfiles, P = G?.params || normalize(doc.panel);
-    let board = G?.instances[0]?.board;
-    if (!G) visitCells(project, P, b => { board ||= b; });
-    const pid = flex ? "Flex" : id || P.fabProfile || FP?.ofBoard(board)?.id || "jlcpcb-2l";
+    const board = G ? G.instances[0]?.board : firstBoard(project, P);
+    const pid = flex ? "Flex" : id || P.fabProfile || FP?.ofBoard(board)?.id || FP?.ofHouse(board, "JLCPCB", defsOf(project)).id;
     let prof = null;
     if (!flex) try { prof = FP?.get?.(pid) || null; } catch { prof = null; }
     const own = FP?.panelRules?.(prof || pid), rules = {...GENERIC, ...own};
@@ -1316,7 +1319,7 @@ globalThis.WafflePanel = (() => {
 
   // ------------------------------------------------------------------ panel check
   function check(project, ref, options = {}) {
-    const doc = panelOf(project, ref), defs = new Map((project.library || []).map(d => [d.id, d]));
+    const doc = panelOf(project, ref), defs = defsOf(project);
     const G = layout(project, doc, defs, options), P = G.params, out = [];
     const add = (level, code, message, at) => out.push(Waffle.units.record({level, code, message, ...(at ? {at: at.map(r4)} : {})}, "message")), said = x => x.said?.message || x.message;
     for (const w of G.warnings) add("warning", "board", w);
@@ -1501,11 +1504,9 @@ globalThis.WafflePanel = (() => {
     if (whole) for (const b of others) own.set(b, facts(project, b, modelOf(b)));
     const f = whole ? panelFacts(G, own) : own.get(board);
     const R = model.flex?.resolved, flex = !!R?.flexBoard;
-    const FP = globalThis.WaffleFabProfiles, asked = options.fabProfile || FP?.ofBoard(board)?.id, house = FP?.get(asked)?.vendor, vendor = options.vendor || house || "";
-    // An order to another house than that of the board's own profile is compared with that other house's limits.
-    const chosen = options.fabProfile || house === vendor ? asked : "";
+    const FP = globalThis.WaffleFabProfiles, asked = FP?.get(options.fabProfile), vendor = options.vendor || (options.fabProfile ? asked : FP?.get(FP.ofBoard(board)?.id))?.vendor || "";
     // The fab profiles describe rigid boards. A flex board is compared with its own fab preset.
-    let prof = null; if (!flex) try { prof = FP?.get?.(chosen || (vendor === "PCBWay" ? "pcbway-standard" : vendor === "JLCPCB" ? (f.layers > 2 ? "jlcpcb-4-6l" : "jlcpcb-2l") : "")) || null; } catch { prof = null; }
+    const prof = flex ? null : options.fabProfile ? asked : vendor && FP?.ofHouse(board, vendor, model.defs) || null;
     const mm = v => v == null ? "n/a" : r4(v).toFixed(3) + " mm";
     const L = ["Order notes: " + (whole && others.length ? panel : board).name + (vendor ? " (" + vendor + ")" : ""), "Derived from the design by Waffle" + (options.date instanceof Date ? " on " + options.date.toISOString().slice(0, 10) : "") + ". Approximate: check every value against the order form.", ""];
     const named = FP?.outputLayout?.(vendor)?.stiffeners;

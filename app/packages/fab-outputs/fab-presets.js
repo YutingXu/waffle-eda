@@ -24,7 +24,7 @@
 //   WaffleFabPresets.apply(project, doc, id, {defs})  apply inside the caller's undoable edit; idempotent
 //   WaffleFabPresets.update(doc)               the recorded preset against the current data (diff)
 //   WaffleFabPresets.limits(doc | id)          numeric DFM limits for WaffleDFM
-//   WaffleFabPresets.nearest(doc, layers, vendor)     the preset to check a board against when it records none
+//   WaffleFabPresets.nearest(doc, layers, vendor, from)   the preset to check a board against when it records none, or the profile
 //   WaffleFabPresets.outputLayout(vendor)      the order-upload layout output-jobs.js reads
 //   WaffleFabPresets.headless(op, args, env)   MCP: list_fab_presets, apply_fab_preset
 //
@@ -131,10 +131,12 @@ globalThis.WaffleFabPresets = (() => {
   const list = () => [...data.values()].flatMap(d => d.presets.map(p => get(p.id)));
   const flexible = p => !!p.stackup?.main?.flex;
   // The preset nearest a board's copper count, flexible for a flexible board where there is one. Variants are left out.
-  function nearest(doc, layers, vendor) {
-    const all = list().filter(p => !p.variant && (!vendor || p.vendor === vendor)), flex = !!doc?.stackup?.main?.flex;
+  // The same for profiles (fab-profiles.js ofHouse), which give the fewest and the most layers.
+  function nearest(doc, layers, vendor, from = list()) {
+    const off = p => { const [least, most = least] = [p.layers].flat(); return Math.max(least - layers, layers - most, 0); };
+    const all = from.filter(p => !p.variant && (!vendor || p.vendor === vendor)), flex = !!doc?.stackup?.main?.flex;
     const same = all.filter(p => flexible(p) === flex);
-    return (same.length ? same : all).sort((a, b) => Math.abs(a.layers - layers) - Math.abs(b.layers - layers))[0] || null;
+    return (same.length ? same : all).sort((a, b) => off(a) - off(b))[0] || null;
   }
   function canon(v) {
     if (Array.isArray(v)) return v.map(canon);

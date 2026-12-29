@@ -1061,6 +1061,11 @@ const parseCsv = raw => raw.trim().split(/\r?\n/).map(line =>
     assert.equal(out.report.ok, true, JSON.stringify(out.report.outputs));
     const cplRows = parseCsv(text(out.files.find(f => f.name === "CPL.csv").data));
     assert.equal(cplRows.find(r => r[0] === "U1")[4], "120", "Output Job forwards ctx.fabProfile to pick-and-place");
+    // An order takes the placement settings of the board's own profile only when the order goes to that profile's house.
+    doc.fabProfile = {id: prof.id};
+    const order = J.run(proj, {name: "Order", folder: "", package: {mode: "vendor", vendor: "JLCPCB"}, outputs: [{kind: "pnp", id: "p1", options: {}}]}, {date: DATE});
+    assert.equal(parseCsv(text(order.files[0].data)).find(r => r[0] === "U1")[4], "0", "another house's placement settings stay out of the order");
+    delete doc.fabProfile;
 
     // Output Job explicit provenance: false overrides project.pickAndPlace.provenance: true (Pass-2 #5)
     P.setProjectSettings(proj, {provenance: true});
