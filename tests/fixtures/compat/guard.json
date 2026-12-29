@@ -17,7 +17,7 @@
   "stores/theme-v1.atrium-theme.json": "1073117b39c2d3b2e1d300e2499dbdb41cd962f37196afa5a02dbaedf06dd6c8"
  },
  "folder": {
-  "contract": "311c38162c2843ce7753e9a0ce0f6b976b9f7c8dd70b11c0cb4165af30bfa322",
+  "contract": "df31d00ef5d0be5633a9f2348174a8810d75d8d9f30b7e248b3e571fc9e63e92",
   "files": {
    "native/tests/folder-transaction/additive.json": "717b36e415c53491c0cbfc97b67414278fa68edc7bd846dcebfafbcc5a76f45c",
    "tests/fixtures/format-2/apricot-rule-scope-freeze.json": "f46d86e31ce382a003c33f7d78d9a46e9e9645897a0008ffc0d9c68f630736b2",
@@ -271,6 +271,11 @@
    "contract": "311c38162c2843ce",
    "version": "2.0",
    "why": "Read gzip/zlib inflate from WaffleZip instead of WaffleImportFormats"
+  },
+  {
+   "contract": "df31d00ef5d0be56",
+   "version": "2.0",
+   "why": "Two messages of the revision pack reader no longer name a file; nothing it accepts or writes changed"
   }
  ],
  "history": [
