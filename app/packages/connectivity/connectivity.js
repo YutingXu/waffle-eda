@@ -261,10 +261,181 @@ globalThis.WaffleConnectivity = (() => {
     if(p.box){out[0]=p.box[0];out[1]=p.box[1];out[2]=p.box[2];out[3]=p.box[3];}else out[0]=NaN;
     return p;
   }
+  function pieceOnly(s,k,v){
+    if(s.flat)return pieceView(s.flat,k,s.radius,v);
+    return s.pieces?s.pieces[k]:s;
+  }
+  function shapeBox(s,out){
+    if(s.box){out[0]=s.box[0];out[1]=s.box[1];out[2]=s.box[2];out[3]=s.box[3];return out;}
+    if(s.xy)return viewBox(s,out);
+    const c=s.core,r=s.radius||0;
+    if(!s.ellipse&&c?.length){
+      let x0=c[0][0],y0=c[0][1],x1=x0,y1=y0,ok=Number.isFinite(x0)&&Number.isFinite(y0);
+      for(let k=1;ok&&k<c.length;k++){const x=c[k][0],y=c[k][1];if(!Number.isFinite(x)||!Number.isFinite(y)){ok=false;break;}if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;}
+      if(ok){out[0]=x0-r;out[1]=y0-r;out[2]=x1+r;out[3]=y1+r;return out;}
+    }
+    out[0]=support(s,[-1,0])[0];out[1]=support(s,[0,-1])[1];out[2]=support(s,[1,0])[0];out[3]=support(s,[0,1])[1];
+    return out;
+  }
+  // Compact flat binary BVH for multi-piece copper regions and multi-edge cutout rims:
+  // O(log M + K) per test against a track/pad and O(log M + K) dual-tree traversal for region-region pairs.
+  const BVH_MIN=16,BVH_LEAF=4,bvhCache=new WeakMap();
+  function nthIndex(order,vals,lo,hi,target){
+    while(hi-lo>1){
+      const mid=(lo+hi)>>1,a=vals[order[lo]],b=vals[order[mid]],c=vals[order[hi-1]];
+      const pv=a<=b?(b<=c?b:a<=c?c:a):(a<=c?a:b<=c?c:b);
+      let lt=lo,i=lo,gt=hi-1;
+      while(i<=gt){
+        const v=vals[order[i]];
+        if(v<pv){const t=order[lt];order[lt]=order[i];order[i]=t;lt++;i++;}
+        else if(v>pv){const t=order[i];order[i]=order[gt];order[gt]=t;gt--;}
+        else i++;
+      }
+      if(target<lt)hi=lt;else if(target>gt)lo=gt+1;else return;
+    }
+  }
+  function buildBvh(boxes,n){
+    const order=new Int32Array(n),cx=new Float64Array(n),cy=new Float64Array(n);
+    for(let i=0;i<n;i++){
+      const o=4*i,x0=boxes[o],y0=boxes[o+1],x1=boxes[o+2],y1=boxes[o+3];
+      if(!(Number.isFinite(x0)&&Number.isFinite(y0)&&Number.isFinite(x1)&&Number.isFinite(y1)))return null;
+      order[i]=i;cx[i]=x0+x1;cy[i]=y0+y1;
+    }
+    const nBox=new Float64Array(4*n),nLeft=new Int32Array(n),nRight=new Int32Array(n);
+    let nodeCount=0;
+    function make(lo,hi){
+      const ni=nodeCount++,o=4*ni;
+      if(hi-lo<=BVH_LEAF){
+        let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
+        for(let t=lo;t<hi;t++){
+          const bo=4*order[t];
+          if(boxes[bo]<x0)x0=boxes[bo];if(boxes[bo+1]<y0)y0=boxes[bo+1];
+          if(boxes[bo+2]>x1)x1=boxes[bo+2];if(boxes[bo+3]>y1)y1=boxes[bo+3];
+        }
+        nBox[o]=x0;nBox[o+1]=y0;nBox[o+2]=x1;nBox[o+3]=y1;
+        nLeft[ni]=~lo;nRight[ni]=hi;
+        return ni;
+      }
+      let cx0=Infinity,cy0=Infinity,cx1=-Infinity,cy1=-Infinity;
+      for(let t=lo;t<hi;t++){
+        const k=order[t],vx=cx[k],vy=cy[k];
+        if(vx<cx0)cx0=vx;if(vx>cx1)cx1=vx;if(vy<cy0)cy0=vy;if(vy>cy1)cy1=vy;
+      }
+      const mid=(lo+hi)>>1;
+      nthIndex(order,cx1-cx0>=cy1-cy0?cx:cy,lo,hi,mid);
+      const l=make(lo,mid),r=make(mid,hi),lo4=4*l,ro4=4*r;
+      nBox[o]=nBox[lo4]<nBox[ro4]?nBox[lo4]:nBox[ro4];
+      nBox[o+1]=nBox[lo4+1]<nBox[ro4+1]?nBox[lo4+1]:nBox[ro4+1];
+      nBox[o+2]=nBox[lo4+2]>nBox[ro4+2]?nBox[lo4+2]:nBox[ro4+2];
+      nBox[o+3]=nBox[lo4+3]>nBox[ro4+3]?nBox[lo4+3]:nBox[ro4+3];
+      nLeft[ni]=l;nRight[ni]=r;
+      return ni;
+    }
+    make(0,n);
+    return {boxes,order,nBox:nBox.subarray(0,4*nodeCount),nLeft:nLeft.subarray(0,nodeCount),nRight:nRight.subarray(0,nodeCount)};
+  }
+  const bvhTmpView=view(),bvhTmpBox=new Float64Array(4);
+  function pieceBvh(s){
+    const key=s.flat||s.pieces;
+    if(!key)return null;
+    const hit=bvhCache.get(key);
+    if(hit&&hit.r===s.radius)return hit.bvh;
+    const n=pieceCount(s),boxes=new Float64Array(4*n);
+    for(let i=0;i<n;i++){
+      pieceAt(s,i,bvhTmpView,bvhTmpBox);
+      boxes[4*i]=bvhTmpBox[0];boxes[4*i+1]=bvhTmpBox[1];boxes[4*i+2]=bvhTmpBox[2];boxes[4*i+3]=bvhTmpBox[3];
+    }
+    const bvh=buildBvh(boxes,n);
+    bvhCache.set(key,{r:s.radius,bvh});
+    return bvh;
+  }
+  function rimBvh(region){
+    const rim=region.rim;
+    const hit=bvhCache.get(rim);
+    if(hit!==undefined)return hit;
+    const n=rim.length,boxes=new Float64Array(4*n);
+    for(let i=0;i<n;i++){
+      const e=rim[i],a=e.core[0],b=e.core[1],r=e.radius||0;
+      boxes[4*i]=(a[0]<b[0]?a[0]:b[0])-r;boxes[4*i+1]=(a[1]<b[1]?a[1]:b[1])-r;
+      boxes[4*i+2]=(a[0]>b[0]?a[0]:b[0])+r;boxes[4*i+3]=(a[1]>b[1]?a[1]:b[1])+r;
+    }
+    const bvh=buildBvh(boxes,n);
+    bvhCache.set(rim,bvh);
+    return bvh;
+  }
+  function bvhQueryBox(bvh,qx0,qy0,qx1,qy1,visit){
+    const {boxes,order,nBox,nLeft,nRight}=bvh,stack=[0];
+    while(stack.length){
+      const ni=stack.pop(),o=4*ni;
+      if(nBox[o]>qx1+EPS||qx0>nBox[o+2]+EPS||nBox[o+1]>qy1+EPS||qy0>nBox[o+3]+EPS)continue;
+      const l=nLeft[ni];
+      if(l<0){
+        for(let t=~l,hi=nRight[ni];t<hi;t++){
+          const k=order[t],bo=4*k;
+          if(boxes[bo]>qx1+EPS||qx0>boxes[bo+2]+EPS||boxes[bo+1]>qy1+EPS||qy0>boxes[bo+3]+EPS)continue;
+          if(visit(k))return true;
+        }
+      }else{stack.push(nRight[ni],l);}
+    }
+    return false;
+  }
+  function bvhQueryPair(ba,bb,visit){
+    const {boxes:bA,order:oA,nBox:nbA,nLeft:nlA,nRight:nrA}=ba;
+    const {boxes:bB,order:oB,nBox:nbB,nLeft:nlB,nRight:nrB}=bb;
+    const stack=[0,0];
+    while(stack.length){
+      const ib=stack.pop(),ia=stack.pop(),oa=4*ia,ob=4*ib;
+      if(nbA[oa]>nbB[ob+2]+EPS||nbB[ob]>nbA[oa+2]+EPS||nbA[oa+1]>nbB[ob+3]+EPS||nbB[ob+1]>nbA[oa+3]+EPS)continue;
+      const la=nlA[ia],lb=nlB[ib];
+      if(la<0&&lb<0){
+        for(let ta=~la,ha=nrA[ia];ta<ha;ta++){
+          const i=oA[ta],i4=4*i,ax0=bA[i4],ay0=bA[i4+1],ax1=bA[i4+2],ay1=bA[i4+3];
+          for(let tb=~lb,hb=nrB[ib];tb<hb;tb++){
+            const j=oB[tb],j4=4*j;
+            if(ax0>bB[j4+2]+EPS||bB[j4]>ax1+EPS||ay0>bB[j4+3]+EPS||bB[j4+1]>ay1+EPS)continue;
+            if(visit(i,j))return true;
+          }
+        }
+      }else if(la<0){
+        stack.push(ia,nrB[ib],ia,lb);
+      }else if(lb<0){
+        stack.push(nrA[ia],ib,la,ib);
+      }else if((nbA[oa+2]-nbA[oa])+(nbA[oa+3]-nbA[oa+1])>=(nbB[ob+2]-nbB[ob])+(nbB[ob+3]-nbB[ob+1])){
+        stack.push(nrA[ia],ib,la,ib);
+      }else{
+        stack.push(ia,nrB[ib],ia,lb);
+      }
+    }
+    return false;
+  }
   const polyContains=(poly,p)=>globalThis.WaffleBoardShape?.polyContains?WaffleBoardShape.polyContains(poly,p):WaffleGeometry.inRing(p,poly);
   function contact(a,b){
     if(a.pieces||b.pieces||a.flat||b.flat){
       const na=pieceCount(a),nb=pieceCount(b);
+      if(na>=BVH_MIN||nb>=BVH_MIN){
+        const ba=na>=BVH_MIN?pieceBvh(a):null,bb=nb>=BVH_MIN?pieceBvh(b):null;
+        if(ba&&bb)return bvhQueryPair(ba,bb,(i,j)=>contact(pieceOnly(a,i,sideA),pieceOnly(b,j,sideB)));
+        if(ba){
+          for(let j=0;j<nb;j++){
+            const q=pieceAt(b,j,sideB,boxB);
+            if(!(boxB[0]===boxB[0]))shapeBox(q,boxB);
+            if(Number.isFinite(boxB[0])&&Number.isFinite(boxB[1])&&Number.isFinite(boxB[2])&&Number.isFinite(boxB[3])){
+              if(bvhQueryBox(ba,boxB[0],boxB[1],boxB[2],boxB[3],i=>contact(pieceOnly(a,i,sideA),q)))return true;
+            }else for(let i=0;i<na;i++)if(contact(pieceOnly(a,i,sideA),q))return true;
+          }
+          return false;
+        }
+        if(bb){
+          for(let i=0;i<na;i++){
+            const p=pieceAt(a,i,sideA,boxA);
+            if(!(boxA[0]===boxA[0]))shapeBox(p,boxA);
+            if(Number.isFinite(boxA[0])&&Number.isFinite(boxA[1])&&Number.isFinite(boxA[2])&&Number.isFinite(boxA[3])){
+              if(bvhQueryBox(bb,boxA[0],boxA[1],boxA[2],boxA[3],j=>contact(p,pieceOnly(b,j,sideB))))return true;
+            }else for(let j=0;j<nb;j++)if(contact(p,pieceOnly(b,j,sideB)))return true;
+          }
+          return false;
+        }
+      }
       for(let i=0;i<na;i++){
         const p=pieceAt(a,i,sideA,boxA);
         for(let j=0;j<nb;j++){
@@ -277,7 +448,14 @@ globalThis.WaffleConnectivity = (() => {
     }
     if(a.rim||b.rim){
       const [region,other]=a.rim?[a,b]:[b,a];
-      if(region.rim.some(edge=>contact(edge,other)))return true;
+      if(region.rim.length>=BVH_MIN){
+        const br=rimBvh(region);
+        shapeBox(other,boxB);
+        const qx0=boxB[0],qy0=boxB[1],qx1=boxB[2],qy1=boxB[3];
+        if(br&&Number.isFinite(qx0)&&Number.isFinite(qy0)&&Number.isFinite(qx1)&&Number.isFinite(qy1)){
+          if(bvhQueryBox(br,qx0,qy0,qx1,qy1,k=>contact(region.rim[k],other)))return true;
+        }else if(region.rim.some(edge=>contact(edge,other)))return true;
+      }else if(region.rim.some(edge=>contact(edge,other)))return true;
       const point=other.rim?other.core[0]:support(other,[1,0]);
       if(polyContains(region.core,point)&&!region.cutouts.some(loop=>polyContains(loop,point)))return true;
       if(other.rim){const q=region.core[0];return polyContains(other.core,q)&&!other.cutouts.some(loop=>polyContains(loop,q));}
@@ -339,6 +517,18 @@ globalThis.WaffleConnectivity = (() => {
   function meet(p,q){
     if(p.rim||q.rim){
       const [region,other]=p.rim?[p,q]:[q,p];
+      if(region.rim.length>=BVH_MIN){
+        const br=rimBvh(region);
+        shapeBox(other,meetBoxB);
+        const qx0=meetBoxB[0],qy0=meetBoxB[1],qx1=meetBoxB[2],qy1=meetBoxB[3];
+        if(br&&Number.isFinite(qx0)&&Number.isFinite(qy0)&&Number.isFinite(qx1)&&Number.isFinite(qy1)){
+          const hits=[];
+          bvhQueryBox(br,qx0,qy0,qx1,qy1,k=>{hits.push(k);return false;});
+          hits.sort((a,b)=>a-b);
+          for(const k of hits)if(contact(region.rim[k],other))return meet(region.rim[k],other);
+          return other.rim?[...other.core[0]]:support(other,[1,0]);
+        }
+      }
       for(const edge of region.rim)if(contact(edge,other))return meet(edge,other);
       return other.rim?[...other.core[0]]:support(other,[1,0]);
     }
@@ -351,6 +541,42 @@ globalThis.WaffleConnectivity = (() => {
   const meetA=view(),meetB=view(),meetBoxA=new Float64Array(4),meetBoxB=new Float64Array(4);
   function contactPoint(f,g){
     const na=pieceCount(f),nb=pieceCount(g);
+    if(na>=BVH_MIN||nb>=BVH_MIN){
+      const ba=na>=BVH_MIN?pieceBvh(f):null,bb=nb>=BVH_MIN?pieceBvh(g):null;
+      if(ba&&bb){
+        const hits=[];
+        bvhQueryPair(ba,bb,(i,j)=>{hits.push([i,j]);return false;});
+        hits.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+        for(const [i,j] of hits){const p=pieceOnly(f,i,meetA),q=pieceOnly(g,j,meetB);if(contact(p,q))return meet(p,q);}
+        return null;
+      }
+      if(ba){
+        const hits=[];
+        for(let j=0;j<nb;j++){
+          const q=pieceAt(g,j,meetB,meetBoxB);
+          if(!(meetBoxB[0]===meetBoxB[0]))shapeBox(q,meetBoxB);
+          if(Number.isFinite(meetBoxB[0])&&Number.isFinite(meetBoxB[1])&&Number.isFinite(meetBoxB[2])&&Number.isFinite(meetBoxB[3])){
+            bvhQueryBox(ba,meetBoxB[0],meetBoxB[1],meetBoxB[2],meetBoxB[3],i=>{hits.push([i,j]);return false;});
+          }else for(let i=0;i<na;i++)hits.push([i,j]);
+        }
+        hits.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+        for(const [i,j] of hits){const p=pieceOnly(f,i,meetA),q=pieceOnly(g,j,meetB);if(contact(p,q))return meet(p,q);}
+        return null;
+      }
+      if(bb){
+        for(let i=0;i<na;i++){
+          const p=pieceAt(f,i,meetA,meetBoxA);
+          if(!(meetBoxA[0]===meetBoxA[0]))shapeBox(p,meetBoxA);
+          if(Number.isFinite(meetBoxA[0])&&Number.isFinite(meetBoxA[1])&&Number.isFinite(meetBoxA[2])&&Number.isFinite(meetBoxA[3])){
+            const hits=[];
+            bvhQueryBox(bb,meetBoxA[0],meetBoxA[1],meetBoxA[2],meetBoxA[3],j=>{hits.push(j);return false;});
+            hits.sort((a,b)=>a-b);
+            for(const j of hits){const q=pieceOnly(g,j,meetB);if(contact(p,q))return meet(p,q);}
+          }else for(let j=0;j<nb;j++){const q=pieceOnly(g,j,meetB);if(contact(p,q))return meet(p,q);}
+        }
+        return null;
+      }
+    }
     for(let i=0;i<na;i++){
       const p=pieceAt(f,i,meetA,meetBoxA);
       for(let j=0;j<nb;j++){
