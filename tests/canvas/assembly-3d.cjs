@@ -77,6 +77,11 @@ globalThis.WaffleUIKit = {
     if (opts.run) b.addEventListener("click", () => { if (!b.disabled) opts.run(); });
     return b;
   },
+  menuButton(label, items) {
+    const b = makeEl("button", "ui-button", label);
+    b.items = items;
+    return b;
+  },
   field(opts = {}) {
     const wrap = makeEl("span", "ui-field-measure"), inp = makeEl("input", "ui-field");
     inp.value = String(opts.value ?? ""); inp.disabled = !!opts.disabled;

@@ -813,7 +813,7 @@ async function test(browser) {
     // One board of the panel is flipped over from its cell, and back with one undo.
     const cells = () => page.evaluate(() => WaffleNavHost.doc().panel.cells), first = tool.locator('.pv-board[data-cell="0,0"]');
     await first.focus(); await page.keyboard.press("Enter");
-    const flip = tool.getByRole("switch", {name: "Flipped (bottom side up)", exact: true});
+    const flip = tool.getByRole("switch", {name: "Flipped", exact: true});
     await flip.focus(); await page.keyboard.press("Space");
     await page.waitForFunction(() => WaffleNavHost.doc().panel.cells?.["0,0"]?.mirror === true);
     assert.match(await first.getAttribute("aria-label"), /, flipped$/);
@@ -824,7 +824,7 @@ async function test(browser) {
     assert.equal(await flip.isChecked(), false);
     await flip.check(); assert.deepEqual((await cells())["0,0"], {mirror: true});
     await flip.uncheck(); assert.equal((await cells())?.["0,0"], undefined, "a cell with nothing set is not kept");
-    const emptySwitch = tool.getByRole("switch", {name: "Leave this cell empty", exact: true});
+    const emptySwitch = tool.getByRole("switch", {name: "Empty", exact: true});
     await emptySwitch.check();
     assert.equal(await flip.isDisabled(), true, "skipping a cell disables Flipped switch");
     await emptySwitch.uncheck();

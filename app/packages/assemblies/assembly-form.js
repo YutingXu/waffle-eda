@@ -6,10 +6,21 @@ globalThis.WaffleAssemblyForm = (() => {
     "assembly.form.need": "{label}: enter a number.",
     "assembly.form.need_whole": "{label}: enter a whole number.",
     "assembly.form.range": "{label}: enter a number from {min} to {max}.",
-    "assembly.form.range_whole": "{label}: enter a whole number from {min} to {max}."
+    "assembly.form.range_whole": "{label}: enter a whole number from {min} to {max}.",
+    "assembly.form.optional": "Optional"
   });
   const plural = (n, one, many) => G.WaffleI18n.plural(n, one, many);
   const small = (label, opts = {}) => K.button(label, {size: "sm", variant: "quiet", ...opts});
+  // The one name of a command (commands.json), on its button and, without the ellipsis, as the title of its dialog.
+  const named = action => G.WaffleNavCommon.commandName(action), titled = action => named(action).replace(/…$/, "");
+  const severityOf = sev => G.WaffleFindings.SEVERITY[String(sev).toLowerCase()], severityWord = sev => G.WaffleI18n.text(severityOf(sev).word, "messages");
+  const severityDot = sev => K.dot(severityOf(sev).tone, {label: severityWord(sev)});
+  const OPTIONAL = t("assembly.form.optional");
+  /** One notice for a surface, whatever it has to say: the most severe comes first and gives its tone and its actions. */
+  function oneNotice(list) {
+    const [first, ...rest] = ["danger", "warning", "info"].flatMap(tone => list.filter(n => n && n.tone === tone));
+    return first ? [K.notice({...first, items: rest.map(n => [n.title, n.text].filter(Boolean).join(" "))})] : [];
+  }
   const byName = (a, b) => String(a.name || "").localeCompare(String(b.name || ""), undefined, {numeric: true});
   const metaOf = (...kids) => {
     const list = kids.filter(Boolean);
@@ -33,7 +44,7 @@ globalThis.WaffleAssemblyForm = (() => {
 
   /** One number field, a stepper with spec.stepper. set gets each number that fits, as it is entered. -> {el, input, rules} */
   function numberField({stepper, value, key, integer = !!stepper, optional, onError, ...spec}, set) {
-    const el = stepper ? K.stepper({...spec, value: value ?? ""}) : K.field({...spec, type: "number", value: value ?? ""});
+    const el = stepper ? K.stepper({...spec, value: value ?? ""}) : K.field({...(optional && {placeholder: OPTIONAL}), ...spec, type: "number", value: value ?? ""});
     const input = el.input || el.querySelector?.("input") || el, rules = {...spec, integer, optional};
     if (!stepper) {
       input.step = integer ? "1" : "any";
@@ -80,5 +91,5 @@ globalThis.WaffleAssemblyForm = (() => {
     }
   }
 
-  return Object.freeze({plural, small, byName, metaOf, numbers, inlineNumber, showError, runChecked});
+  return Object.freeze({OPTIONAL, named, titled, severityOf, severityWord, severityDot, oneNotice, plural, small, byName, metaOf, numbers, inlineNumber, showError, runChecked});
 })();

@@ -7,6 +7,6 @@
     {"command": "assembly-review-update", "title": "Review update of a board in the assembly…", "category": "Tools", "short": "Review update", "reach": "views"},
     {"command": "assembly-locate", "title": "Locate a board of the assembly…", "category": "Tools", "short": "Locate board", "reach": "views"},
     {"command": "assembly-release", "title": "Release the assembly…", "category": "Tools", "short": "Release assembly", "reach": "views"},
-    {"command": "publish-interface", "title": "Publish interface of this board…", "category": "Tools", "when": "pcb"}
+    {"command": "publish-interface", "title": "Publish interface of this board…", "category": "Tools", "short": "Publish interface", "when": "pcb"}
   ]
 }

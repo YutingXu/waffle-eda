@@ -1,10 +1,13 @@
 /* Layout of the Assembly tab, connector face and cable strip. Uses UI library tokens only; no control faces. */
 .asm {flex:1 1 auto;inline-size:100%;display:flex;flex-direction:column;block-size:100%;min-block-size:0;min-inline-size:0;background:var(--surface);color:var(--ink);container:asm / inline-size}
 .asm-bar {flex-wrap:wrap;gap:var(--s-8);padding:var(--s-6) var(--s-8);border-block-end:1px solid var(--line)}
-.asm-bar .ui-stepper {inline-size:104px}
+:is(.asm-bar,.asm-pair-row) .ui-stepper {inline-size:104px}
+/* on a line of its own the build and Release stay at the end */
+.asm-bar > .ui-toolbar-spacer + * {margin-inline-start:auto}
 :root:is([data-pointer=touch],[data-density=touch]) .asm-bar .ui-stepper {inline-size:156px}
 @media (any-pointer:coarse) {
   .asm-bar .ui-stepper {inline-size:156px}
+  .asm-pair-row {min-block-size:var(--ctl-h-touch)}
   .asm-page > .ui-toolbar .ui-icon-button {position:relative}
   .asm-page > .ui-toolbar .ui-icon-button::after {content:"";position:absolute;inset:calc(50% - var(--ctl-h-touch) / 2) calc(-1 * var(--s-6))}
 }
@@ -39,18 +42,20 @@
 .asm-cols {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:var(--s-16);align-items:start}
 .asm-cols[data-face] {grid-template-columns:minmax(220px,auto) minmax(0,1fr)}
 .asm-cols[data-board3d] {grid-template-columns:minmax(0,0.8fr) minmax(0,1.2fr);--ui-prop-label:68px}
-.asm-cols > * {display:grid;gap:var(--s-8);min-inline-size:0;align-content:start}
-.asm-detail .ui-section > .ui-list,.asm-detail .ui-section > div:has(> table),.asm-quantities .ui-section > div:has(> table) {margin-inline:calc(-1 * var(--s-8))}
+.asm-cols > * {min-inline-size:0}
+.asm :is(.asm-cols,.asm-side) > .ui-section {margin-block-start:0}
+:is(.asm-cols > div,.asm-dlg-col) > .ui-section:not(:first-child) {margin-block-start:var(--s-12)}
+.asm-3d-unplaced .ui-list,.asm-detail .ui-section > :is(.ui-list,div:has(> table)),.asm-detail .ui-section > div > .ui-list,.asm-quantities .ui-section > div:has(> table) {margin-inline:calc(-1 * var(--s-8))}
 .asm-foot {position:relative;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:var(--s-8);min-block-size:var(--chrome-row-height);padding-inline:var(--s-8);border-block-start:1px solid var(--line);background:var(--surface)}
 .asm-foot-actions {display:flex;align-items:center;gap:var(--s-4);flex:none}
 .asm-table {table-layout:fixed}
 .asm-page[data-view=variants] th {inline-size:104px}
-.asm-conn-table th:nth-child(1),.asm-conn-table th:nth-child(2),.asm-conn-table th:nth-child(4),.asm-conn-table th:nth-child(5) {inline-size:15%}
-.asm-conn-table th:nth-child(3) {inline-size:14%}
-.asm-conn-table th:nth-child(6),.asm-conn-table th:nth-child(7) {inline-size:13%}
+.asm-conn-table th:nth-child(3n + 1) {inline-size:11%}
+.asm-conn-table th:nth-child(3n + 2) {inline-size:17%}
+.asm-conn-table th:nth-child(3n) {inline-size:14%}
+.asm-conn-table th:nth-child(7) {inline-size:16%}
 .asm-quantities .asm-table {table-layout:fixed;inline-size:100%}
 .asm-quantities .ui-section > div:has(> table) {overflow-x:auto}
-.asm-quantities .asm-table :is(th,td) {padding-inline:var(--s-6)}
 .asm-quantities .asm-table td:last-child:has(button) {text-align:end;overflow:visible}
 .asm-quantities {display:grid;align-content:start;gap:var(--s-8);padding:var(--s-8) var(--s-16) var(--s-16);overflow:auto;min-block-size:0}
 .asm-void {flex:1 1 auto;overflow:auto;display:grid;align-content:start;justify-items:center;gap:var(--s-16);padding:var(--s-24)}
@@ -58,8 +63,7 @@
 .asm-find {inline-size:180px}
 .asm-mm {inline-size:84px}
 .asm-detail .ui-list {--ui-list-max:none}
-.asm-contacts {max-block-size:280px;overflow:auto;position:relative}
-.asm-pin-scroll {max-block-size:240px;overflow:auto;display:grid;gap:var(--s-6);align-content:start}
+.asm-pin-scroll {max-block-size:240px;overflow:auto;display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s-4);align-content:start}
 .asm-group {padding-block-start:var(--s-8)}
 .asm-group > strong {font-weight:var(--fw-semibold);margin-inline-end:var(--s-8)}
 .asm-group > .ui-count,.asm-group > .ui-badge {margin-inline-start:var(--s-8)}
@@ -73,20 +77,26 @@
 :root[data-focus-nav=keys] .asm-table tbody tr[tabindex]:focus-visible,
 :root[data-focus-nav=keys] .asm-table td[tabindex]:focus-visible {outline:var(--focus-w) solid var(--focus);outline-offset:calc(-1 * var(--focus-w))}
 /* dialogs */
-.asm-dlg-two {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:var(--s-24);align-items:start}
-.asm-dlg-two > *,.asm-dlg-col {display:grid;gap:var(--s-12);align-content:start;min-inline-size:0}
+.asm-dlg-two {display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);gap:var(--s-24);align-items:start}
+.asm-dlg-two > *,.asm-dlg-col {min-inline-size:0}
+.asm-dlg-col:empty {display:none}
+.asm-dlg-col > .asm-pair-row:not(:first-child) {margin-block-start:var(--s-4)}
+.asm-dlg-col > :is(.asm-dlg-col,.asm-well,.ui-notice,.ui-status-line,.asm-review):not(:first-child) {margin-block-start:var(--s-12)}
 .asm-build-grid {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:var(--s-6) var(--s-12);align-items:center}
 .asm-build-grid .ui-stepper {inline-size:108px}
-.asm-review {display:grid;grid-template-columns:auto auto minmax(0,1fr);gap:var(--s-16);align-items:start}
+.asm-review {display:grid;grid-template-columns:repeat(2,minmax(0,1fr)) minmax(200px,1fr);gap:var(--s-16);align-items:start}
 .asm-review figure {margin:0;display:grid;gap:var(--s-4)}
 .asm-review figcaption {font-size:var(--fs-11);color:var(--muted)}
-.asm-review > div {display:grid;gap:var(--s-12);align-content:start;min-inline-size:0}
-.asm-pair-row {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) auto;gap:var(--s-6);align-items:center}
-.asm-plug-row {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:var(--s-6);align-items:center}
-.asm-wire-row {display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:var(--s-6);align-items:center}
-.asm-wire-row > :last-child {inline-size:auto;justify-self:end}
+.asm-review > div {min-inline-size:0}
+.asm-review .ui-section + * {margin-block-start:var(--s-12)}
+.asm-pair-row {display:flex;gap:var(--s-6);align-items:center}
+.asm-pair-row > :not(.ui-icon-button,.ui-stepper) {flex:1 1 0;min-inline-size:0}
+.asm-pair-row > :is(.ui-icon-button,.ui-stepper) {flex:none}
+.asm-pair-row > select + select + select {flex-grow:.55}
+.asm-dlg-col .ui-field-with > select:last-child {flex:0 0 40%}
 /* connector face, cable strip and board illustrations inside .ui-cad-well */
 .asm-well {max-inline-size:480px}
+.asm-well:has(> .ui-empty) {display:grid;place-items:center;min-block-size:160px}
 .asm-strip-well {max-inline-size:380px}
 .asm-well > svg,.asm-well > canvas {display:block;inline-size:100%;block-size:auto}
 .asm-detail .asm-well > svg {max-block-size:168px;inline-size:auto;max-inline-size:100%;margin-inline:auto}
@@ -127,8 +137,9 @@
   .asm-page > .ui-toolbar {flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;min-block-size:34px;padding:var(--s-4) var(--s-6);gap:var(--s-4)}
   .asm-page > .ui-toolbar .ui-toolbar-sep {display:none}
   .asm-page .asm-over,.asm-page[data-view] .asm-over,.asm-page[data-view] .asm-over[data-rest] {
-    grid-template-rows:minmax(0,3fr) 1px minmax(0,1fr);
+    grid-template-rows:minmax(0,3fr) 1px minmax(68px,1fr);
   }
+  .asm-page[data-view="3d"][data-view] .asm-over {grid-template-rows:minmax(0,3fr) 1px minmax(0,1fr)}
   .asm-3d-unplaced {inline-size:150px}
   .asm-scroll .asm-conn-table :is(th,td):is(:nth-child(2),:nth-child(5)) {display:none}
   .asm-scroll .asm-conn-table th:nth-child(1),.asm-scroll .asm-conn-table th:nth-child(4) {inline-size:21%}
