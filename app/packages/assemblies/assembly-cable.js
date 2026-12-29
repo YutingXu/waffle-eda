@@ -201,6 +201,30 @@ globalThis.WaffleAssemblyCable = (() => {
     return same(rank) ? {facts: factsOf(rank[0].statement.states), statement: rank[0].statement, differs: !same(fit)} : lost("differ", rank);
   }
 
+  // Which joint statement counts for a connector: the one rule, for every reader and for set_connector. at: a connector() of a board as a variant has it.
+  // -> {part: the one it is about, or null, said: the statement that counts, if one does, among}. A connector with pads is about their part. One without
+  // is about a part that something was said of: where several of these are as they were then, the part that the row names in `picks` for `among`, which
+  // stands for just these statements. Else the first of the product that counts, then of the child.
+  const partOf = ({part, seen: {footprint, mpn, pads}}) => canon([part, footprint, mpn, pads]);
+  function jointFor({chosen: {contacts: board, interfaces}, stated, face}) {
+    const owners = new Set(face.contacts.filter(c => c.terminal !== undefined).map(c => c.ownerId)), joints = stated.filter(x => x.statement.kind === "joint"), here = joints.filter(x => x.face === face.id);
+    let [part = null] = owners, among;
+    if (owners.size > 1) return {part: null};
+    if (!part && joints.length) {
+      const prefer = (list, has) => { const hit = list.filter(has); return hit.length ? hit : list; }, fits = x => counts(board, x.statement), there = x => board.part(x.statement.part);
+      // Without any, what was said with a connector that is gone, when nothing else can be meant.
+      const padded = new Set(interfaces.flatMap(f => f.contacts.map(c => c.ownerId))), known = here.filter(there), all = known.length ? known : joints.filter(x => there(x) && !padded.has(x.statement.part) && !interfaces.some(f => f.id === x.face));
+      const first = prefer(prefer(all, fits), x => x.own), rivals = all.filter(fits);
+      if (new Set(rivals.map(x => x.statement.part)).size > 1) among = chunkHash([...new Set(rivals.map(x => x.own + partOf(x.statement))), known.length ? "" : face.id].sort().join("\n"));
+      const picked = among && all.find(x => x.own && x.picks?.[among])?.picks[among];
+      part = (rivals.find(x => x.statement.part === picked) ?? (known.length || first.length === 1 ? first[0] : undefined))?.statement.part ?? face.connectors?.find(c => c?.kind === "joint")?.part ?? null;
+    }
+    const about = part && joints.length && board.part(part);
+    if (!about) return {part};
+    const exact = here.some(x => x.statement.part === part && (!owners.size || x.own));
+    return {part, among, said: statementFor(exact ? here : joints, "joint", part, seenOf(about)).statement};
+  }
+
   // Whether a board has a flexible stack or region, and which perpendicular direction ("left" | "right") reaches its outline edge first.
   const isFlexBoard = doc => !!doc?.stackup?.main?.flex || (doc?.stackup?.substacks || []).some(st => st?.flex);
   function edgeEntryOf(doc, slots, s, up) {
@@ -629,7 +653,7 @@ globalThis.WaffleAssemblyCable = (() => {
   }
 
   // ------------------------------------------------------------------ edits
-  // As those of assembly.js: each works on a draft {product, children, rows, shown, view(variant?), own(pcb), put, drop, note}.
+  // As those of assembly.js: each works on a draft {product, children, rows, shown, view(variant?), own(pcb), put, drop, note, uses}.
   const need = (map, id, what) => map.get(id) || fail("There is no " + what + " " + id + " in this product.");
   const onBoard = (draft, on) => need(draft.rows.instances, on?.[0], "installed board");
   const keep = (row, ...keys) => Object.fromEntries(keys.filter(k => row[k] !== undefined && row[k] !== null && row[k] !== false).map(k => [k, row[k]]));
@@ -717,8 +741,7 @@ globalThis.WaffleAssemblyCable = (() => {
       const faces = [...draft.rows.interfaces.values()].filter(f => own ? f.project === undefined && f.pcb === pcb : f.project === where.project.id && f.pcb === where.pcb), said = f => (f.connectors || []).filter(readable);
       const contactlessJoint = !own && type === "joint" && face && !face.contacts.length;
       const linked = !own && face ? faces.find(f => f.id === face.id || f.for === face.id) : null;
-      const joints = type === "joint" ? [...(linked ? said(linked) : []), ...(face ? said(face) : [])].filter(s => s.kind === "joint" && board.part(s.part)) : [], here = s => readable(s) && counts(board, s);
-      const owner = part ?? face?.contacts[0]?.ownerId ?? (joints.find(here) ?? joints[0])?.part;
+      const owner = part ?? face?.contacts[0]?.ownerId ?? (type === "joint" && face ? jointFor(view.connector(on)).part : undefined);
       const about = owner && board.part(owner);
       if (!about) fail("Name a component" + (type === "joint" ? " on the board." : " with pads."));
       const home = own
@@ -740,17 +763,39 @@ globalThis.WaffleAssemblyCable = (() => {
         if (states[2] !== null && !about.pads.some(([number]) => number === states[2])) fail(about.ref + " has no pad " + states[2] + ".");
         if (type === "ribbon" && states[1] !== null) fail("contacts is a word for FFC connectors.");
       }
-      // The others stay while an installed board needs them, in any variant, or when that cannot be seen: one where they count and did not give way to
-      // this statement. That is only where it counts too, and they count on the board shown. Of two that count on a board the first is the one.
-      const boards = own ? [] : [null, ...G.Waffle.variants.list(draft.product).map(v => v.id)].map(v => draft.view(v)).flatMap(({instances, sources, selected}) =>
-        [...instances.values()].filter(i => { const s = sources.get(i.source); return s?.project.id === where.project.id && s.pcb === where.pcb; }).map(i => selected.get(i.id)?.contacts));
-      const statement = {part: owner, kind: type, states, seen, ...((source ?? old?.source) && {source: source ?? old.source})};
-      const replaceContactlessJoint = type === "joint" && (contactlessJoint || own && !!home && !home.contacts.length);
-      const needed = s => boards.some(b => !b || counts(b, s) && !(here(s) && counts(b, statement)));
-      const gone = s => (replaceContactlessJoint ? s.kind === "joint" : !own && mine(s)) && !needed(s);
-      const rest = (home?.connectors || []).filter(s => s !== old && !(readable(s) && gone(s)));
+      const statement = {part: owner, kind: type, states, seen, ...((source ?? old?.source) && {source: source ?? old.source})}, again = s => readable(s) && s.kind === type && partOf(s) === partOf(statement);
+      // Every installed board of this kind, as the base design has it, and as each variant that chose another revision or variant of it. at: this
+      // connector there, and those without pads, which may read what is said of this one.
+      const chose = (row, v) => ["source", "variant"].some(k => row.choices?.[v]?.[k] !== undefined);
+      const uses = own ? [] : [...draft.rows.instances.values()].flatMap(row => [null, ...G.Waffle.variants.list(draft.product).map(v => v.id).filter(v => chose(row, v))].flatMap(variant => {
+        const as = draft.view(variant), s = as.sources.get(as.instances.get(row.id)?.source), board = as.selected.get(row.id)?.contacts;
+        if (s?.project.id !== where.project.id || s.pcb !== where.pcb) return [];
+        const ats = type === "joint" && board ? [...as.faces.get(s.id).mine.values()].filter(f => f.id === face.id || !f.contacts.length).map(f => as.connector([row.id, f.id])) : [];
+        return [{row, variant, board}, ...ats.map(at => ({row, variant, board, at, was: jointFor(at).said}))];
+      }));
+      // The statement is for the connector shown, and wherever one about the same part was read, or none. The others go on reading what they did.
+      const among = at => jointFor({...at, stated: [{own: true, face: face.id, statement}, ...at.stated]}).among;
+      for (const u of uses) if (u.at) {
+        const free = !u.was || again(u.was), takes = u.at.face.id === face.id && counts(u.board, statement) && (free || among(u.at) === among(view.connector(on)));
+        u.now = takes ? statement : free ? null : u.was;
+      }
+      // Once no board reads another one, what was said of other parts goes, but not while one of the boards cannot be seen.
+      const replaceContactlessJoint = type === "joint" && (contactlessJoint || own && !!home && !home.contacts.length), all = home?.connectors || [];
+      const needed = s => uses.some(u => !u.board || (contactlessJoint ? u.now && u.now !== statement : counts(u.board, s)));
+      const gone = s => again(s) || (replaceContactlessJoint ? s.kind === "joint" : !own && mine(s)) && !needed(s);
+      const connectors = all.filter(s => s === old || !readable(s) || !gone(s)).map(s => s === old ? statement : s), picks = {...home?.picks};
+      if (!old) connectors.push(statement);
+      if (type === "joint" && face && (!home || home === linked)) {
+        // This row comes before what was said with another connector, so it takes over what is read there. A second row for the same connector, of a merge, does not say it again.
+        for (const {at, now} of uses) if (now && at.face.id === face.id && at.stated.some(x => x.own && x.face !== face.id && x.statement === now) && !connectors.some(s => readable(s) && partOf(s) === partOf(now))) connectors.push(now);
+        for (const f of faces) if (f !== home && [f.id, f.for].includes(face.id) && said(f).some(again)) draft.put("interface", {...f, connectors: f.connectors.filter(s => !again(s))}, f.id);
+      }
       const base = home ?? {name: about.ref + " connector", pcb: own ? pcb : where?.pcb, ...(own ? {} : {project: where?.project.id}), contacts: [], ...(!own && face && {for: face.id})};
-      draft.put("interface", {...base, connectors: [...rest.filter(s => !here(s)), statement, ...rest.filter(here)]}, home?.id);
+      const read = at => jointFor({...at, stated: [...connectors.filter(readable).map(s => ({own: true, face: base.for ?? base.id, statement: s, picks})), ...at.stated.filter(x => !all.includes(x.statement) && !(x.own && x.face === face.id && again(x.statement)))]});
+      for (const {at, now} of uses) if (now) { const got = read(at); if (got.among && got.said !== now) picks[got.among] = now.part; }
+      draft.put("interface", {...base, connectors, ...(Object.keys(picks).length && {picks})}, home?.id);
+      const shown = u => u.row.id === on[0] && u.variant === (chose(u.row, draft.shown) ? draft.shown : null), other = uses.filter(u => u.at && !shown(u) && canon(read(u.at).said?.states ?? null) !== canon(u.was?.states ?? null));
+      draft.uses("Also changed", other.filter((u, i) => other.findIndex(v => v.row === u.row && v.variant === u.variant) === i));
       return "describe " + about.ref;
     },
     // Keeps the present wiring of a run as the one that is wanted. wiring: the token of the report it was seen in.
@@ -813,6 +858,6 @@ globalThis.WaffleAssemblyCable = (() => {
     return out;
   }
 
-  return Object.freeze({LIMIT, CHECK, MAP, DEPTH, thickOf, assumedAt, inOrder, orphans, readable, seenOf, counts, statementFor, flexFingerInfo, install, report, trimmed, joined, fitted, cablesOf, newCable, EDITS, propose});
+  return Object.freeze({LIMIT, CHECK, MAP, DEPTH, thickOf, assumedAt, inOrder, orphans, readable, seenOf, jointFor, statementFor, flexFingerInfo, install, report, trimmed, joined, fitted, cablesOf, newCable, EDITS, propose});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleAssemblyCable;

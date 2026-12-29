@@ -117,7 +117,7 @@ globalThis.WaffleAssembly = (() => {
         for (const face of kept) if (!hiddenCarrier(face)) mine.set(face.id, face);
         // What was said about connectors, there or in the child. Cable statements count for parts with contacts; joint statements also count for parts without contacts (magnets, coils).
         const owners = new Set([...mine.values()].flatMap(f => f.contacts.map(c => c.ownerId))), stated = kept
-          .filter(f => Array.isArray(f.connectors)).flatMap(f => f.connectors.filter(c => Cable.readable(c) && (c.kind === "joint" || owners.has(c.part))).map(statement => ({own: f.project !== undefined, face: f.for ?? f.id, statement})));
+          .filter(f => Array.isArray(f.connectors)).flatMap(f => f.connectors.filter(c => Cable.readable(c) && (c.kind === "joint" || owners.has(c.part))).map(statement => ({own: f.project !== undefined, face: f.for ?? f.id, statement, ...(f.picks && {picks: f.picks})})));
         faces.set(source.id, {own, mine, stated});
         for (const s of choose(placed)) {
           const views = add(boards, s.project, () => new Map());
@@ -838,7 +838,7 @@ globalThis.WaffleAssembly = (() => {
         const {id, ...rest} = row, next = sourceFor(draft, {...rest, revision});
         for (const i of users) if (instances.includes(i.id)) draft.put("assembly", chose(i) ? withChoice(i, draft.shown, old => ({...old, source: next})) : {...i, source: next}, i.id);
       }
-      if (others.length) draft.note((whole ? "Also changed: " : "Not changed: ") + someOf(others.map(({row: i, variant}) => i.name + " in " + (variant === null ? "the base design" : A.variants.find(draft.product, {id: variant})?.name ?? "a deleted variant"))) + ".");
+      draft.uses(whole ? "Also changed" : "Not changed", others);
       return "change revision of " + row.name;
     },
     place(draft, {instance, pose}) {
@@ -924,6 +924,8 @@ globalThis.WaffleAssembly = (() => {
     const label = EDITS[op]({
       product, children, rows: before, shown, view: (variant = shown, all = true) => add(views, variant + " " + all, () => open(product, children, {variant, all})),
       own: pcb => boardContacts(product, pcb, null), note: text => notes.push(text),
+      // Boards besides the one that was asked for, each in the base design (null) or in a variant.
+      uses: (lead, list) => { if (list.length) notes.push(lead + ": " + someOf(list.map(({row, variant}) => row.name + " in " + (variant === null ? "the base design" : A.variants.find(product, {id: variant})?.name ?? "a deleted variant"))) + "."); },
       any: id => before.sources.get(id) || before.instances.get(id) || before.cables.get(id) || before.runs.get(id) || before.parts.get(id) || before.clearance.get(id) || need(before.mates, id, "row"),
       // Sources and cables that nobody uses any more after the edit.
       sweep(ids) { const now = read(next); for (const id of new Set(ids)) if ((now.sources.has(id) || now.cables.has(id)) && !Rows.users(now, id).length) { delete next["assembly." + id]; changed.add("assembly." + id); } },

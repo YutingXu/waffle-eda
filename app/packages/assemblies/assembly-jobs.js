@@ -260,11 +260,10 @@ globalThis.WaffleAssemblyJobs = (() => {
       for (const [px, py] of pads) { if (px < x0) x0 = px; if (py < y0) y0 = py; if (px > x1) x1 = px; if (py > y1) y1 = py; }
       connectors.push({id: f.id, name: f.name, at: [Math.round(((x0 + x1) / 2) * 100) / 100, Math.round(((y0 + y1) / 2) * 100) / 100], box: [x0, y0, x1, y1], pads: pads.slice(0, 48)});
     }
-    // What was said of a connector counts for the part as this revision has it, and for no other. The first that counts is the one (statedJointPart of assembly-fit.js).
-    const joints = {}, Cable = G.WaffleAssemblyCable;
-    for (const {face, statement: {kind, part}} of stated || []) {
-      const about = kind === "joint" && contactsView.part(part), said = about && Cable.statementFor(stated.filter(s => s.face === face), kind, part, Cable.seenOf(about)).statement;
-      if (said) { const [opens, at, play] = said.states; joints[face] ??= {opens, at, play}; }
+    const joints = {};
+    for (const face of interfaces || []) {
+      const {said} = G.WaffleAssemblyCable.jointFor({chosen: {contacts: contactsView, interfaces}, stated: stated || [], face});
+      if (said) { const [opens, at, play] = said.states; joints[face.id] = {opens, at, play}; }
     }
     return {size: [w, h], outline, mask, connectors, joints};
   }

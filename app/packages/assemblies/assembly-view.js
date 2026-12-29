@@ -466,8 +466,9 @@ globalThis.WaffleAssemblyView = (() => {
       const trs = [...tbody.querySelectorAll("tr[data-conn-row]")];
       if (!trs.length) return;
       const active = tbody.contains(document.activeElement) ? document.activeElement.closest("tr[data-conn-row]") : null;
-      const chosen = trs.find(r => r.getAttribute("aria-selected") === "true")
-        || (prevRow != null && trs.find(r => r.dataset.r === prevRow))
+      // An answer that comes later draws the table again: the focus stays on the row that had it, which need not be the chosen one.
+      const chosen = (prevRow != null && trs.find(r => r.dataset.r === prevRow))
+        || trs.find(r => r.getAttribute("aria-selected") === "true")
         || trs[0];
       const stop = active || chosen;
       for (const r of trs) r.tabIndex = r === stop ? 0 : -1;

@@ -161,7 +161,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
     "assembly.dlg.copy_pairing_btn": "Copy pairing",
     "assembly.dlg.connector": "Connector",
     "assembly.dlg.joint_note": "State where the mating partner arrives and how much play is allowed. Waffle asks and never guesses silently.",
-    "assembly.dlg.joint_shared": "It also holds in every variant whose revision has the same connector.",
+    "assembly.dlg.joint_shared": "It also holds in the base design and in every variant whose revision has the same connector.",
     "assembly.dlg.opening_dir": "Opening direction",
     "assembly.dlg.dir_top": "Away from top (+Z)",
     "assembly.dlg.dir_bot": "Away from bottom (-Z)",

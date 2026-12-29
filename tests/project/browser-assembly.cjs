@@ -313,6 +313,8 @@ require("../support/async-suite.cjs")(async () => {
     });
     assert.equal(connAfterNextArrow.inTbody, true, "ArrowDown after Enter still navigates inside tbody");
     assert.notEqual(connAfterNextArrow.r, connAfterEnter.r, "ArrowDown after Enter advanced to the next row");
+    // An answer of the worker draws the table again, as it can between two keys. The focus stays on its row, not on the chosen one.
+    assert.equal(await page.evaluate(async () => { await WaffleAssemblyUI.current().refresh(); return document.activeElement?.closest?.("tr[data-conn-row]")?.dataset.r; }), connAfterNextArrow.r);
 
     // Switch to Quantities for 5 products
     await page.locator(".asm .ui-tab", {hasText: "Quantities"}).click();
@@ -500,7 +502,8 @@ require("../support/async-suite.cjs")(async () => {
       await page.evaluate(() => { window.__added = WaffleAssemblyUI.current().command("assembly-add-board"); });
       const add = page.locator("dialog[open] [data-variant=primary]"), project = page.locator("dialog[open] select[aria-label='Project']");
       await project.waitFor();
-      assert.equal(await project.evaluate(el => el === document.activeElement), true, "the dialog starts at the project");
+      // (Asked in one step: the form is drawn again as the project is read, so a select found a step earlier may be gone.)
+      assert.equal(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), "Project", "the dialog starts at the project");
       const labelled = async name => ({label: (await project.locator("option").allInnerTexts()).find(o => o.startsWith(name))});
       await project.selectOption(await labelled("Card"));
       await page.waitForFunction(() => !document.querySelector("dialog[open] [data-variant=primary]").disabled);
