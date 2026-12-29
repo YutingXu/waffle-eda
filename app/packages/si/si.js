@@ -3096,7 +3096,7 @@ globalThis.WaffleSI = (() => {
       scope: "pcb",
       defaultHost: "float",
       preferredDockArea: "right",
-      defaultSize: {w: 840, h: 620},
+      defaultSize: {w: 928, h: 620},
       minSize: {w: 340, h: 320},
       rememberPosition: true,
       tearable: true,
@@ -3409,11 +3409,11 @@ globalThis.WaffleSI = (() => {
           setCount("crosstalk", xtIssues || R.crosstalk.length, xtIssues ? "warning" : "");
           setCount("pairs", R.pairs.length, pairFails ? "danger" : "");
 
-          if (tab === "nets") mainPane.append(table(["Net", ["Length", "num"], ["Z min–max", "num"], ["Target", "num"], ["Worst Δ", "num"], ["Reference", "num"], ["Return path", "num"], "Status"],
+          if (tab === "nets") mainPane.append(table(["Net", "Status", ["Length", "num"], ["Z min–max", "num"], ["Target", "num"], ["Worst Δ", "num"], ["Reference", "num"], ["Return path", "num"]],
             sortedNets(R).map(n => ({status: n.status, selected: n.net === focusNet, of: n,
-              cells: [n.net + (n.pair ? " (" + n.pair.role + ")" : ""), numTd(fmt(n.length)), numTd(n.zMin != null ? n.zMin + "–" + n.zMax + "\u00a0Ω" : "—"),
+              cells: [n.net + (n.pair ? " (" + n.pair.role + ")" : ""), statusPill(n.status), numTd(fmt(n.length)), numTd(n.zMin != null ? n.zMin + "–" + n.zMax + "\u00a0Ω" : "—"),
                 numTd(n.target ? n.target + "\u00a0Ω ±" + n.tolerance + "\u00a0%" + (n.source === "default" ? "*" : "") : "—"),
-                numTd(pct(n.worstDev)), numTd(n.events.length), numTd(n.counts.ret), statusPill(n.status)]})),
+                numTd(pct(n.worstDev)), numTd(n.events.length), numTd(n.counts.ret)]})),
             n => locate(n.results.keys().next().value?.id, null, n.net), ["No routed signal nets", "Route a signal net, then analyse the board again."]));
           if (tab === "reference") mainPane.append(table(["Net", "Kind", "Layer", "Reference", ["Length", "num"], "Detail"], R.events.map(e => ({status: e.kind === "partial" ? "warn" : "fail", selected: e === opened, of: e,
             cells: [e.net, KIND_WORDS[e.kind], e.layer, e.ref || "—", numTd(e.length != null ? fmt(e.length) : "—"), el("td", told(e), "si-detail-col")]})),

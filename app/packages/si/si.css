@@ -9,7 +9,8 @@
 .si-tabs .ui-tab {display:inline-flex;align-items:center;gap:var(--s-6)}
 
 /* 2-pane Master-Detail workspace */
-.si-workspace {display:grid;grid-template-columns:minmax(0,1.35fr) 336px;flex:1 1 0;min-height:0;overflow:hidden}
+/* The table of nets needs 590 px; in a narrower tool the detail gives way first. */
+.si-workspace {display:grid;grid-template-columns:minmax(0,1fr) clamp(244px,100cqi - 590px,336px);flex:1 1 0;min-height:0;overflow:hidden}
 
 /* Left pane: tabbed results table */
 .si-main {display:flex;flex-direction:column;min-width:0;min-height:0;overflow:hidden;background:var(--field)}
@@ -38,11 +39,6 @@
 .si-dialog {--ui-prop-label:120px}
 .si-finding-note {margin:0;font-size:var(--fs-11);line-height:var(--lh)}
 .si-zoom-btn {width:100%;justify-content:center}
-
-/* Below the tool's own 840 px, the table keeps the width of its columns and the detail gives way. */
-@container ui-tool (min-width: 755px) and (max-width: 837px) {
-  .si-workspace {grid-template-columns:512px minmax(0,1fr)}
-}
 
 @container ui-tool (max-width: 754px) {
   .si-workspace {display:flex;flex-direction:column;overflow-y:auto}
