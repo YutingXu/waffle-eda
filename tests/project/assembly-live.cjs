@@ -86,7 +86,7 @@ require("../support/async-suite.cjs")(async () => {
     const host = makeHost(prod);
     page.jobs.clear();
     K.clear();
-    WaffleFollowHost.attach(host);
+    K.attach(host);
     // Warm stamp once before drag starts, then drag across 30 frames with 400 DRC violations.
     const adapted = new Set();
     const drcAdapter = Object.assign(x => { adapted.add(x); return WaffleDRCFindings.fromDRC(x, board.id); }, {doc: board.id, tally: WaffleDRCFindings.tally});
