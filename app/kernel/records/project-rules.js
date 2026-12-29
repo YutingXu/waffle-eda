@@ -59,10 +59,22 @@ globalThis.WaffleProjectRules = (() => {
     chk(book.boardKeys === undefined || plain(book.boardKeys), "Project rules boardKeys map boards to keys.");
     const groups = new Map(), Rr = R();
     for (const r of layout) { const g = boardGroup(r); (groups.get(g) || groups.set(g, []).get(g)).push(r); }
+    let mergedRuleSets = book.keys?.ruleSets;
+    const boardRuleSets = groups.size ? Object.values(book.boardKeys || {}).map(x => x?.ruleSets).filter(Boolean) : [];
+    if (boardRuleSets.length) {
+      const validList = a => Array.isArray(a) && a.every(s => typeof s?.name === "string");
+      if ((mergedRuleSets === undefined || validList(mergedRuleSets)) && boardRuleSets.every(validList)) {
+        const merged = mergedRuleSets ? [...mergedRuleSets] : [], seenNames = new Set(merged.map(y => y.name.toLowerCase()));
+        for (const list of boardRuleSets) {
+          const add = list.filter(s => !seenNames.has(s.name.toLowerCase()));
+          if (!add.length) continue;
+          merged.push(...add); for (const s of add) seenNames.add(s.name.toLowerCase());
+        }
+        mergedRuleSets = merged;
+      } else mergedRuleSets = boardRuleSets.find(a => !validList(a)) ?? mergedRuleSets;
+    }
     for (const [, list] of groups) {
-      const keys = {...(book.keys || {})};
-      for (const x of Object.values(book.boardKeys || {})) if (x.ruleSets) keys.ruleSets = [...(keys.ruleSets || []), ...x.ruleSets.filter(s => !(keys.ruleSets || []).some(y => y.name.toLowerCase() === s.name.toLowerCase()))];
-      try { Rr.validate({format: "atrium-rules", version: 2, units: "mm", list: list.map(strip), ...(keys.ruleSets ? {ruleSets: keys.ruleSets} : {})}, {allowFuture: true, allowUnknown: allowUnknownScopes}); }
+      try { Rr.validate({format: "atrium-rules", version: 2, units: "mm", list: list.map(strip), ...(mergedRuleSets ? {ruleSets: mergedRuleSets} : {})}, {allowFuture: true, allowUnknown: allowUnknownScopes}); }
       catch (e) { if (!lenient) bad(e.message); /* silent: probe (lenient validation tolerates future rule formats) */ }
     }
     return book;
@@ -140,10 +152,12 @@ globalThis.WaffleProjectRules = (() => {
     if (project.atriumCompat?.top?.rules) fail("The project rules in this file were saved by a newer Waffle. Edit them there; this version keeps them unchanged.");
     const prev = book(project), implicit = project.rules == null, b = clone(prev), res = fn(b), recs = G.WaffleDesignQueryRecord, newer = !!project.atriumCompat?.newer;
     b.version = VERSION; views.delete(b); defineSets(project, b);
+    let prevById = null;
     for (const r of b.list) for (const key of ["scope", "scope2"]) {
       const sc = r[key]; if (!sc || recs.valid(sc)) continue;
       if (sc.kind && sc.languageVersion === undefined) { r[key] = R().scopeCopy(sc); continue; }
-      const saved = prev.list.some(q => q.id === r.id && JSON.stringify(q[key]) === JSON.stringify(sc));
+      if (!prevById) { prevById = new Map(); for (const q of prev.list) { let l = prevById.get(q.id); if (!l) prevById.set(q.id, l = []); l.push(q); } }
+      const scJson = JSON.stringify(sc), saved = (prevById.get(r.id) || []).some(q => JSON.stringify(q[key]) === scJson);
       if (!saved || !(recs.isFuture(sc) || newer && recs.valid(sc, {allowUnknown: true}))) fail((r.name || r.type) + " has an invalid or unsupported native " + key + ".");
     }
     validate(b, undefined, false, {allowUnknownScopes: newer});
@@ -160,8 +174,8 @@ globalThis.WaffleProjectRules = (() => {
     for (const doc of project.documents || []) if (impBoards.has(doc.id) && doc.kind === "pcb") {
       const old = originRecords(doc, prev.list), cur = originRecords(doc, b.list);
       for (const r of b.list) { const n = old.get(r.id) || cur.get(r.id); if (n && r.origin?.board === doc.id && r.origin.record == null) r.origin.record = n; }
-      const all = new Set([...old.values(), ...cur.values()]), saved = doc.appliedSourceRuleRecords || [];
-      if ([...all].some(n => !saved.includes(n))) doc.appliedSourceRuleRecords = [...new Set([...saved, ...all])].sort((a, b) => a - b);
+      const all = new Set([...old.values(), ...cur.values()]), saved = doc.appliedSourceRuleRecords || [], savedSet = new Set(saved);
+      if ([...all].some(n => !savedSet.has(n))) doc.appliedSourceRuleRecords = [...new Set([...saved, ...all])].sort((a, b) => a - b);
     }
     G.WaffleJournal?.wrote?.([{fields: ["rules"]}, ...boardsOf(project).map(doc => ({doc, fields: ["drcWaivers", "appliedSourceRuleRecords"]}))], project); return res;
   }
@@ -181,7 +195,10 @@ globalThis.WaffleProjectRules = (() => {
     const applies = layoutRule(board), boards = boardsOf(project), others = boards.filter(d => d.id !== board?.id), baseline = forBoard(project, board, b);
     const prior = new Map(baseline.list.map(r => [r.id, r])), mine = new Map(b.list.filter(applies).map(r => [r.id, r])), edited = (migrated ? set : R().migrate(set)).list, ids = new Set(edited.map(r => r.id));
     const shared = r => others.some(d => appliesToBoard(r, d.id)), imported = new Set(board ? edited.filter(r => !mine.has(r.id) && extras.get(r.id)?.origin?.board === board.id).map(r => r.type) : []);
-    const apart = t => !!board && (alone || imported.has(t)), elsewhere = t => b.list.some(r => r.type === t && !r.boards && (!applies(r) || shared(r)));
+    const apart = t => !!board && (alone || imported.has(t)), elsewhereTypes = new Set();
+    for (const r of b.list) if (!r.boards && (!applies(r) || shared(r))) elsewhereTypes.add(r.type);
+    const elsewhere = t => elsewhereTypes.has(t), lastOwn = new Map();
+    if (alone && others.length) for (const q of mine.values()) if (!q.boards && !shared(q) && !lastOwn.has(q.type)) lastOwn.set(q.type, q);
     const read = others.map(d => ranked(b.list.filter(layoutRule(d)))), place = new Map(), freshSet = new Set(), late = new Set(), next = [];
     for (const r of edited) {
       const was = mine.get(r.id), view = prior.get(r.id), x = extras.get(r.id) || {}; let rec = {...(was?.type === r.type ? was : r)};
@@ -191,7 +208,7 @@ globalThis.WaffleProjectRules = (() => {
         if (!same(rec[k], v)) { if (v == null || Array.isArray(v) && !v.length) delete rec[k];
           else rec[k] = clone(v); } }
       if (board && !rec.origin?.board && rec.boards && !same(rec.boards, was?.boards) && boards.every(d => rec.boards.includes(d.id))) delete rec.boards;
-      if (!was) { if (alone && others.length && !rec.boards) { const last = !elsewhere(r.type) && [...mine.values()].find(q => q.type === r.type && !q.boards && !shared(q));
+      if (!was) { if (alone && others.length && !rec.boards) { const last = !elsewhere(r.type) && lastOwn.get(r.type);
           if (last) rec.exceptBoards = [...last.exceptBoards]; else rec = ownCopy(rec, board.id); } freshSet.add(rec); }
       else { const theirs = shared(was), cp = apart(r.type) && !same(rec, was) && (theirs || alone && others.length && !was.boards && elsewhere(r.type));
         if (cp) rec = ownCopy(rec, board.id); place.set(was, cp && theirs ? [withoutBoard(was, board.id), rec] : [rec]); }
@@ -200,24 +217,42 @@ globalThis.WaffleProjectRules = (() => {
     const wants = byType(next), owned = t => !!wants.get(t)?.every(r => r.boards) && !elsewhere(t);
     for (const r of mine.values()) if (!ids.has(r.id)) place.set(r, apart(r.type) && (shared(r) || !r.boards && owned(r.type)) ? [withoutBoard(r, board.id)] : []);
     b.list = b.list.flatMap(r => place.get(r) || [r]).concat([...freshSet]);
+    const readByType = others.map((d, i) => {
+      const ap = layoutRule(d), map = new Map();
+      for (const r of read[i]) for (const q of place.get(r) || [r]) if (ap(q)) { let l = map.get(q.type); if (!l) map.set(q.type, l = []); l.push(q); }
+      return map;
+    });
     const rows = byType(ranked(b.list.filter(r => r.where !== "schematic")));
     for (const [type, want] of wants) {
       const rs = rows.get(type), wanted = new Set(want);
       if (!want.some(r => freshSet.has(r) || late.has(r)) && rs.filter(r => wanted.has(r)).every((r, i) => r === want[i])) continue;
       if (!others.length) { want.forEach((r, i) => { r.priority = i + 1; }); continue; }
-      let orders = others.map((d, i) => read[i].flatMap(r => (place.get(r) || [r]).filter(q => q.type === type && layoutRule(d)(q))));
+      let orders = readByType.map(m => m.get(type) || []);
       const kept = want.findIndex(r => !freshSet.has(r)), top = new Set(kept < 0 ? want : want.slice(0, kept)), base = [...top, ...rs.filter(r => !top.has(r))];
       if (want.some(r => late.has(r))) others.forEach((d, i) => { const held = new Set(orders[i]), longer = orders.slice(); longer[i] = [...orders[i], ...want.filter(r => late.has(r) && !top.has(r) && !held.has(r) && layoutRule(d)(r))]; if (ordered(base, [want, ...longer])) orders = longer; });
       const tries = [orders]; if (!board) tries.push([]); else if (!apart(type)) { const rk = new Map(want.map((r, i) => [r, i]));
-        tries.push(orders.map(l => { const mv = l.filter(r => rk.has(r)).sort((x, y) => rk.get(x) - rk.get(y)); return l.map(r => (rk.has(r) ? mv.shift() : r)); })); }
+        tries.push(orders.map(l => { const mv = l.filter(r => rk.has(r)).sort((x, y) => rk.get(x) - rk.get(y)); let mi = 0; return l.map(r => (rk.has(r) ? mv[mi++] : r)); })); }
       const hit = tries.map(o => ordered(base, [want, ...o])).find(Boolean);
       if (hit) { hit.forEach((r, i) => { r.priority = i + 1; }); continue; }
-      want.forEach((r, i) => { const own = shared(r) ? ownCopy(r, board.id) : r; if (own !== r) { b.list.splice(b.list.indexOf(r), 1, withoutBoard(r, board.id), own); next[next.indexOf(r)] = own; } own.priority = i + 1; });
+      const split = new Map();
+      want.forEach((r, i) => { const own = shared(r) ? ownCopy(r, board.id) : r; if (own !== r) split.set(r, own); own.priority = i + 1; });
+      if (split.size) {
+        b.list = b.list.flatMap(r => split.has(r) ? [withoutBoard(r, board.id), split.get(r)] : [r]);
+        for (let k = 0; k < next.length; k++) if (split.has(next[k])) next[k] = split.get(next[k]);
+      }
     }
-    const given = new Set(next);
-    for (const d of [...others, {id: null}]) { const names = new Set(next.filter(layoutRule(d)).map(r => r.name.toLowerCase()));
-      for (const r of b.list) if (names.has(r.name?.toLowerCase()) && layoutRule(d)(r) && !given.has(r)) { const base = r.name.slice(0, 120).trimEnd(), taken = new Set(b.list.map(q => q.name?.toLowerCase()));
-        for (let n = 2; taken.has(r.name.toLowerCase()); n++) r.name = base + " " + n; } }
+    const given = new Set(next); let taken = null;
+    for (const d of [...others, {id: null}]) {
+      const ap = layoutRule(d), names = new Set(next.filter(ap).map(r => r.name.toLowerCase()));
+      if (!names.size) continue;
+      for (const r of b.list) if (names.has(r.name?.toLowerCase()) && ap(r) && !given.has(r)) {
+        if (!taken) { taken = new Map(); for (const q of b.list) { const k = q.name?.toLowerCase(); if (k != null) taken.set(k, (taken.get(k) || 0) + 1); } }
+        const oldKey = r.name.toLowerCase(), base = r.name.slice(0, 120).trimEnd();
+        let cand = r.name, key = oldKey;
+        for (let n = 2; taken.get(key) > 0; n++) { cand = base + " " + n; key = cand.toLowerCase(); }
+        taken.set(oldKey, taken.get(oldKey) - 1); taken.set(key, (taken.get(key) || 0) + 1); r.name = cand;
+      }
+    }
     const keys = pickKeys(set); if (same(keys, pickKeys(baseline))) return b;
     if (!board || !others.length) { if (Object.keys(keys).length) b.keys = keys; else delete b.keys; if (!others.length) delete b.boardKeys; return b; }
     for (const k of KEY_FIELDS) if (b.keys?.[k] && !keys[k]) keys[k] = k === "ruleSets" ? [] : {};

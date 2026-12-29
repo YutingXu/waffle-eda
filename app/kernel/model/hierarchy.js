@@ -21,12 +21,7 @@ globalThis.WaffleHierarchy = (() => {
     const root = k => { let r = make(k); while (parent.get(r) !== r) r = parent.get(r); while (k !== r) { const n = parent.get(k); parent.set(k, r); k = n; } return r; };
     return {parent, make, root, join: (a, b) => { const x = root(a), y = root(b); if (x !== y) parent.set(y, x); }};
   };
-  const joinSegments = (coords, items, tol, join) => {
-    const rows = new Map(), cols = new Map();
-    for (const [k, p] of coords) { pushMap(rows, Math.round(p[1] * 1e4), [k, p]); pushMap(cols, Math.round(p[0] * 1e4), [k, p]); }
-    for (const [w, k] of items) for (let n = 1; n < w.points.length; n++) { const a = w.points[n - 1], b = w.points[n], cands = a[1] === b[1] ? rows.get(Math.round(a[1] * 1e4)) : a[0] === b[0] ? cols.get(Math.round(a[0] * 1e4)) : coords;
-      for (const [j, p] of cands || []) if (A.nearSegment(p, a, b) < tol) join(k, j); }
-  };
+  const joinSegments = (coords, items, tol, join) => Sem.joinSegments(coords, items, tol, join, 0);
   const sourceType = i => i.kind === "power" || i.kind === "port" || i.kind === "offsheet" ? i.kind : i.kind === "netlabel" ? (i.schPaint?.offSheet ? "offsheet" : i.schPaint?.type === "power" ? "power" : i.schPaint?.type === "port" ? "port" : "label") : null;
   const entryMembers = (doc, symbol, entry) => kicadNets(doc) ? members(entry.name).map(m => JSON.stringify([symbol.id, entry.id, m])) : members(entry.name);
   function kicadBusAliases(doc, buses, netNamed) {

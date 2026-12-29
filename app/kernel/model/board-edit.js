@@ -29,12 +29,40 @@ globalThis.WaffleBoardEdit = (() => {
     if (!m || !sameMirror(m, fresh)) return fresh;
     proven.set(m, sig); return null;
   }
+  function libraryIndex(lib) {
+    const byId = new Map(), origById = new Map(), mirrorOf = new Map(), indexOf = new Map();
+    for (let i = 0; i < lib.length; i++) {
+      const d = lib[i]; if (!d) continue;
+      if (!byId.has(d.id)) byId.set(d.id, d);
+      if (!d.mirrorOf && !origById.has(d.id)) origById.set(d.id, d);
+      if (d.mirrorOf && !mirrorOf.has(d.mirrorOf)) mirrorOf.set(d.mirrorOf, d);
+      indexOf.set(d, i);
+    }
+    return {byId, origById, mirrorOf, indexOf};
+  }
   function counterpart(project, def, created, o = {}) {
-    const lib = project.library;
-    if (def.mirrorOf) { const orig = lib.find(d => d.id === def.mirrorOf); if (orig) return orig; }
-    const m = lib.find(d => d.mirrorOf === def.id), fresh = remade(def, m, o.inner ?? sigInner(m?.mirrorSig) ?? 0);
+    const lib = project.library, ix = o._index;
+    if (def.mirrorOf) { const orig = ix ? ix.byId.get(def.mirrorOf) : lib.find(d => d.id === def.mirrorOf); if (orig) return orig; }
+    const m = ix ? ix.mirrorOf.get(def.id) : lib.find(d => d.mirrorOf === def.id), fresh = remade(def, m, o.inner ?? sigInner(m?.mirrorSig) ?? 0);
     if (!fresh) return m;
-    if (m) { lib[lib.indexOf(m)] = fresh; o.refreshed?.push(fresh); o.library?.push(m, fresh); } else { lib.push(fresh); created?.push(fresh); o.library?.push(fresh); }
+    if (m) {
+      const idx = ix ? ix.indexOf.get(m) : lib.indexOf(m);
+      lib[idx] = fresh;
+      if (ix) {
+        ix.indexOf.delete(m); ix.indexOf.set(fresh, idx);
+        if (ix.byId.get(m.id) === m) ix.byId.set(fresh.id, fresh);
+        if (ix.mirrorOf.get(m.mirrorOf) === m) ix.mirrorOf.set(fresh.mirrorOf, fresh);
+      }
+      o.refreshed?.push(fresh); o.library?.push(m, fresh);
+    } else {
+      const idx = lib.length; lib.push(fresh);
+      if (ix) {
+        ix.indexOf.set(fresh, idx);
+        if (!ix.byId.has(fresh.id)) ix.byId.set(fresh.id, fresh);
+        if (fresh.mirrorOf && !ix.mirrorOf.has(fresh.mirrorOf)) ix.mirrorOf.set(fresh.mirrorOf, fresh);
+      }
+      created?.push(fresh); o.library?.push(fresh);
+    }
     return fresh;
   }
   function leaveBody(part, before, def, edited = false) {
@@ -73,11 +101,19 @@ globalThis.WaffleBoardEdit = (() => {
     return on;
   }
   function refreshMirrors(project, o = {}) {
-    const lib = project?.library || [], refreshed = [];
-    for (const m of lib.filter(d => d.mirrorOf)) { const orig = lib.find(d => d.id === m.mirrorOf && !d.mirrorOf); if (orig) counterpart(project, orig, null, {inner: hasInner(orig) ? o.inner ?? sigInner(m.mirrorSig) ?? 0 : 0, refreshed, library: o.library}); }
+    const lib = project?.library || [], refreshed = [], mirrors = lib.filter(d => d?.mirrorOf);
+    if (!mirrors.length) return refreshed;
+    const ix = libraryIndex(lib);
+    for (const m of mirrors) { const orig = ix.origById.get(m.mirrorOf); if (orig) counterpart(project, orig, null, {inner: hasInner(orig) ? o.inner ?? sigInner(m.mirrorSig) ?? 0 : 0, refreshed, library: o.library, _index: ix}); }
     return refreshed;
   }
-  const mirrorsStale = project => (project?.library || []).filter(m => m.mirrorOf).some(m => { const o = project.library.find(d => d.id === m.mirrorOf && !d.mirrorOf); return o && remade(o, m, sigInner(m.mirrorSig) ?? 0); });
+  const mirrorsStale = project => {
+    const lib = project?.library || [], mirrors = lib.filter(m => m?.mirrorOf);
+    if (!mirrors.length) return false;
+    const byId = new Map();
+    for (const d of lib) if (d && !d.mirrorOf && !byId.has(d.id)) byId.set(d.id, d);
+    return mirrors.some(m => { const o = byId.get(m.mirrorOf); return o && remade(o, m, sigInner(m.mirrorSig) ?? 0); });
+  };
 
   const anchorsOf = i => Number.isFinite(i.x) && Number.isFinite(i.y) ? [[i.x, i.y]] : ((pts, arc) => !arc ? pts : A().same(pts[0], pts.at(-1)) ? [arc.c] : [pts[0], pts.at(-1)])(i.points || [], A().pathArc(i));
   /** @param {Point[][]} groups  @param {number} grid */
@@ -91,16 +127,17 @@ globalThis.WaffleBoardEdit = (() => {
     return near.reduce((best, q) => { const at = order.find(a => Math.abs(farther(a, best, q)) > 1e-4); return at && farther(at, best, q) > 0 ? q : best; }).map(v => v * step);
   }
   const standsOn = d => [...(d.refs || []), d.circle].filter(Boolean).map(r => r.id);
-  const keptFor = (doc, defs, item, set, mirror, turn) => item.dimension?.type === "linear" && turn % 90 && !A().alongAxis(item.dimension, item.points) ? "axis" :
-    item.dimension && standsOn(item.dimension).some(id => !set.has(id) && doc.items.some(i => i.id === id)) ? "attached" :
+  const keptFor = (doc, defs, item, set, mirror, turn, docIds = null) => item.dimension?.type === "linear" && turn % 90 && !A().alongAxis(item.dimension, item.points) ? "axis" :
+    item.dimension && standsOn(item.dimension).some(id => !set.has(id) && (docIds ? docIds.has(id) : doc.items.some(i => i.id === id))) ? "attached" :
     mirror && item.kind === "part" && !A().placedFootprint(defs, item, doc) ? "footprint" : null;
   function transformPlan(doc, defs, ids, {turn = 0, mirror = false, about, riders = []} = /** @type {{turn?: number, mirror?: boolean, about?: Point | "each", riders?: string[]}} */ ({})) {
     const set = ids instanceof Set ? ids : new Set(ids || []), items = [], kept = [];
-    for (const i of doc.items) if (set.has(i.id)) { const why = keptFor(doc, defs, i, set, mirror, turn); if (why) kept.push({id: i.id, kind: i.dimension ? "dimension" : i.kind, why}); else items.push(i); }
+    let docIds = null;
+    for (const i of doc.items) if (set.has(i.id)) { const why = keptFor(doc, defs, i, set, mirror, turn, i.dimension ? (docIds ??= new Set(doc.items.map(x => x.id))) : null); if (why) kept.push({id: i.id, kind: i.dimension ? "dimension" : i.kind, why}); else items.push(i); }
     const inner = mirror && items.length ? innerCount(doc, defs) : 0, groups = items.map(anchorsOf);
     const centre = g => turn || g.flat().length === 1 ? (g.length === 1 && g[0].length === 1 ? g[0][0] : turnCentre(g, A().snapStep(doc))) : ((xs) => [(Math.min(...xs) + Math.max(...xs)) / 2, g[0][0][1]])(g.flat().map(q => q[0]));
     const place = at => A().boardTransform(at, at, turn, mirror, inner), shared = about === "each" || !items.length ? null : place(Array.isArray(about) ? about : centre(groups));
-    const along = !shared ? [] : doc.items.filter(i => riders.includes(i.id)), rides = !mirror || !mirrorProblem(doc, defs, along);
+    const riderSet = riders.length ? new Set(riders) : null, along = !shared || !riderSet ? [] : doc.items.filter(i => riderSet.has(i.id)), rides = !mirror || !mirrorProblem(doc, defs, along);
     return {steps: items.map((i, k) => ({id: i.id, T: shared || place(centre([groups[k]]))})), riders: rides ? along.map(i => ({id: i.id, T: shared})) : [],
       parts: items.filter(i => i.kind === "part").map(i => i.id), kept, problem: mirror ? mirrorProblem(doc, defs, items) : null, turn, mirror, dropped: 0};
   }
@@ -136,13 +173,15 @@ globalThis.WaffleBoardEdit = (() => {
   function applyTransform(doc, project, plan, defs) {
     const rows = [...plan.steps, ...plan.riders || []], lookup = defMap(project, defs), byId = itemsOf(doc, rows);
     const refreshed = [], library = [], fields = new Set(), placed = new Map();
+    let libIx = null;
     for (const {id, T} of rows) {
       const item = byId.get(id), out = item && A().transformItem(item, T, WaffleLayers.boardLayer);
       if (!item) continue;
       if (T.mirror && item.kind === "part") {
-        const def = project.library.find(d => d.id === item.def) || lookup.get(item.def);
-        if (!def?.footprint) continue;
-        const other = counterpart(project, def, null, {inner: T.inner, refreshed, library}), labels = doc.pcbDrawing?.annotations, key = item.sourceRecord;
+        libIx ??= libraryIndex(project.library);
+        const def = libIx.byId.get(item.def) || lookup.get(item.def);
+        if (!def || !A().placedFootprint(libIx.byId.has(item.def) ? libIx.byId : lookup, item, doc)) continue;
+        const other = counterpart(project, def, null, {inner: T.inner, refreshed, library, _index: libIx}), labels = doc.pcbDrawing?.annotations, key = item.sourceRecord;
         lookup.set?.(other.id, other); out.def = other.id; flipModel(out, def, other, lookup);
         if (key && Array.isArray(labels?.[key])) { labels[key] = A().pcbMirror.labelRows(labels[key], T.inner); fields.add("pcbDrawing"); }
       }
@@ -173,12 +212,23 @@ globalThis.WaffleBoardEdit = (() => {
   const applyLock = (doc, plan) => { const s = new Set(plan.ids); for (const i of doc.items) if (s.has(i.id)) { if (plan.value) i.locked = true; else delete i.locked; } return plan.ids.length; };
   const unionOf = i => i?.unionId || (typeof i?.groupId === "string" && i.groupId.startsWith("union:") ? i.groupId : null);
   function closure(doc, seeds) {
-    const groups = new Set(), unions = new Set(), ids = new Set(seeds.map(i => i.id));
-    const note = i => { let g = false; if (i.groupId != null && !groups.has(i.groupId)) { groups.add(i.groupId); g = true; } const u = unionOf(i); if (u && !unions.has(u)) { unions.add(u); g = true; } return g; };
+    const groups = new Set(), unions = new Set(), ids = new Set(seeds.map(i => i.id)), qGroups = [], qUnions = [];
+    const note = i => {
+      if (i.groupId != null && !groups.has(i.groupId)) { groups.add(i.groupId); qGroups.push(i.groupId); }
+      const u = unionOf(i); if (u && !unions.has(u)) { unions.add(u); qUnions.push(u); }
+    };
     for (const i of seeds) note(i);
-    let out = seeds, grew = true;
-    while (grew) { grew = false; out = doc.items.filter(i => ids.has(i.id) || i.groupId != null && groups.has(i.groupId) || unions.has(unionOf(i))); for (const i of out) if (note(i)) grew = true; }
-    return out;
+    const byGroup = new Map(), byUnion = new Map();
+    for (const i of doc.items) {
+      if (ids.has(i.id)) note(i);
+      if (i.groupId != null) { let l = byGroup.get(i.groupId); if (!l) byGroup.set(i.groupId, l = []); l.push(i); }
+      const u = unionOf(i); if (u) { let l = byUnion.get(u); if (!l) byUnion.set(u, l = []); l.push(i); }
+    }
+    for (let gi = 0, ui = 0; gi < qGroups.length || ui < qUnions.length;) {
+      while (gi < qGroups.length) for (const i of byGroup.get(qGroups[gi++]) || []) note(i);
+      while (ui < qUnions.length) for (const i of byUnion.get(qUnions[ui++]) || []) note(i);
+    }
+    return doc.items.filter(i => ids.has(i.id) || i.groupId != null && groups.has(i.groupId) || unions.has(unionOf(i)));
   }
   const mates = (doc, items) => closure(doc, [].concat(items));
   function unionPlan(doc, ids, op, primary) {
