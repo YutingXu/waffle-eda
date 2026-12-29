@@ -2141,104 +2141,16 @@ globalThis.WaffleFormat2Model = (() => {
     }
     return out;
   }
-  // Standard CAD items that quantize reads directly, without a record of their own form
-  // (excludes textframe/math/richtext/widget/frame/calculation/image/imageMarkup/inkStroke).
-  const DIRECT_ITEM_KINDS = new Set(["part", "wire", "track", "graphic", "label", "netlabel", "junction", "via", "pad",
-    "polygon", "power", "port", "offsheet", "sheetsymbol", "bus", "busentry", "harnessconnector", "signalharness",
-    "noerc", "directive", "compilemask", "blanket", "notesLayer", "sticky", "callout", "reviewItem"]);
-  const DIRECT_LIB_OMIT = new Set(["id", "name", "sourceName", "source", "attribution"]);
-  const LIBRARY_MEMBER_KEYS = {symbol: new Set(["pins", "shapes"]), footprint: new Set(["pads", "shapes", "bodies3d", "bodyModels"])};
-  // How quantize reads what it does not round itself (format-2-values.js): as the file writes it.
-  const asFile = {asRead, written: value => typeof value === "string" ? F.repaired(value) : F.written({kind: "value", id: "value", value}).value};
-  // The same for leaves without an ID. Their exact values are named by their whole record (exactAddress), so one that
-  // the file does not hold exactly, or repairs, goes the codec's way: held turns false and nothing is reported or counted.
-  function heldExactly() {
-    const file = {held: true, asRead, lost: Object.assign(() => { file.held = false; }, {numberOnly: true}),
-      written(value) { if (typeof value !== "string" || /[\ud800-\udfff]/.test(value)) file.held = false; return value; }};
-    return file;
-  }
-  function certifyCopperInPlace(current, project) {
-    if (![...current.values()].some(ids => ids.length) && !current.stamps?.size && !current.artwork?.size && !current.verifyCustom?.size) return;
-    const engine = [...current.values()].some(ids => ids.length) || current.verifyCustom?.size ? copperEngine() : null;
-    const defs = new Map(project.library.map(d => [d.id, d]));
-    const byId = new Map(project.documents.map(d => [d.id, d]));
-    for (const [documentId, ids] of current) {
-      const board = byId.get(documentId);
-      const checkCustom = !!current.verifyCustom?.has(documentId);
-      if (!board || (!ids.length && !checkCustom)) continue;
-      const mirrorSignatures = new WeakMap(), sharedTable = {};
-      const inputs = engine.signatures(board, defs, {project, mirrorSignatures, sharedTable});
-      if (checkCustom && Object.values(inputs).includes(null)) {
-        if (board.pcbDrawing) {
-          board.pcbDrawing.sourceFill = true;
-          if (Array.isArray(board.pcbDrawing.pours)) for (const r of board.pcbDrawing.pours) if (Array.isArray(r.links) && r.links.length) r.links = [];
-        }
-        continue;
-      }
-      if (!ids.length) continue;
-      const boardInputs = project.rules != null && board.rules == null ? engine.signatures(board, defs, {boardOnly: true, mirrorSignatures, sharedTable}) : null;
-      const bases = engine.savedBases(board, inputs, ids, boardInputs);
-      if (bases.size) {
-        for (let i = 0; i < board.items.length; i++) {
-          const item = board.items[i];
-          if (item.kind === "polygon") {
-            const basis = bases.get(item.id);
-            if (basis !== undefined) item.copperBasis = basis;
-          }
-        }
-      }
-    }
-    for (const documentId of new Set([...(current.stamps || []), ...(current.artwork || [])])) {
-      const board = byId.get(documentId);
-      if (!board) continue;
-      const stamp = current.stamps.has(documentId) && boardStamp().signature(board, defs, project) || board.sourcePourSignature;
-      const artwork = current.artwork.has(documentId) && boardStamp().artworkSignature(board, defs, project) || board.pcbDrawing?.importedPourSignature;
-      if (stamp === board.sourcePourSignature && artwork === board.pcbDrawing?.importedPourSignature) continue;
-      board.sourcePourSignature = stamp;
-      if (artwork) board.pcbDrawing.importedPourSignature = artwork;
-    }
-  }
-  function quantizeItemFallback(doc, item, state, board, spellings, blobs) {
-    const row = itemRecord(Layers.itemAsWritten(doc, item), doc.id, "a", state, undefined, blobs);
-    const projected = itemProjection(F.written(row), {nativeAssets: true});
-    const back = board ? Layers.read(projected, row.id, spellings) : projected;
-    return asRead(item, back);
-  }
-  // The definition as its file gives it back, or null where that needs its records.
-  function quantizeDefinition(definition, allocate) {
-    if (definition.layerSpellings || definition.model3d || definition.footprint?.model3d || definition.footprints ||
-        definition.footprint?.bodyModels?.length || typeof definition.id !== "string" || !definition.id || !V.plain(definition)) return null;
-    const out = {...definition}, file = heldExactly();
-    for (const {keys: [part, field], terminalIdentity} of libraryMembers) {
-      const list = object(out[part]) ? out[part][field] : undefined;
-      if (list === undefined) continue;
-      if (!Array.isArray(list) || !list.every(object)) return null;
-      const next = [];
-      for (const entry of list) {
-        next.push(V.quantize(entry, "", [], file.lost, file, false, terminalIdentity ? terminalProjection : null));
-        if (!file.held) return null;
-      }
-      out[part] = {...out[part], [field]: next};
-    }
-    for (const key of Object.keys(out)) {
-      if (!DIRECT_LIB_OMIT.has(key) && out[key] !== undefined) out[key] = V.quantize(out[key], key, [key], undefined, file, false, LIBRARY_MEMBER_KEYS[key]);
-    }
-    if (!file.held) return null;
-    if (typeof out.name === "string") out.name = F.repaired(out.name);
-    for (const [key, credit] of [["source", librarySource(out.source)], ["attribution", attribution(out.attribution)]]) {
-      if (credit) out[key] = asRead(out[key], asFile.written(credit));
-    }
-    for (const {keys: [part, field], terminalIdentity} of libraryMembers) {
-      if (terminalIdentity && Array.isArray(out[part]?.[field])) out[part][field] = out[part][field].map(entry => {
-        const owned = !entry.nativeIdOwner || entry.nativeIdOwner === out.id;
-        return {...entry, nativeId: allocate(owned && typeof entry.nativeId === "string" ? entry.nativeId : undefined, "owner/" + out.id), nativeIdOwner: out.id};
-      });
-    }
-    Layers.readDefinition(out);
-    delete out.layerSpellings;
-    return out;
-  }
-  function quantizeSlow(project, state, adopted) {
+  // An import holds what its native file will hold. The project is written as its first save writes it
+  // and read back as a reopened project reads it, and takes the values the reader gives: lengths on the
+  // 1 nm grid, angles on the nanodegree and arcs as start and sweep, by format-2-values.js alone; record
+  // IDs of pins and pads; stored copper certified over those values as a save certifies it, so the
+  // import itself makes no pour stale. Returns the exact values the rounding dropped, in one block
+  // (format-2-units.js exactWriter; undefined without any). grid: the source's, which makes the block shorter.
+  function quantize(project, grid, adopted) {
+    assignMissingIds(project);
+    const state = {payloads: new Map(), models: new Map(), residuals: [], modelDiagnostics: [], trackResiduals: true, valuesOnly: true,
+      exact: U.exactWriter(grid)};
     const read = readBack(writeProject(project, {adopted}, state));
     const documents = new Map(read.documents.map(doc => [doc.id, doc])), library = new Map(read.library.map(def => [def.id, def]));
     project.documents = project.documents.map(doc => {
@@ -2277,104 +2189,6 @@ globalThis.WaffleFormat2Model = (() => {
     });
     project.library = project.library.map(definition => asRead(definition, library.get(definition.id)));
     for (const key of Object.keys(read)) if (key !== "documents" && key !== "library" && Object.hasOwn(project, key)) project[key] = asRead(project[key], read[key]);
-    return state.exact.text();
-  }
-  // An import holds what its native file will hold. The project is written as its first save writes it
-  // and read back as a reopened project reads it, and takes the values the reader gives: lengths on the
-  // 1 nm grid, angles on the nanodegree and arcs as start and sweep, by format-2-values.js alone; record
-  // IDs of pins and pads; stored copper certified over those values as a save certifies it, so the
-  // import itself makes no pour stale. Returns the exact values the rounding dropped, in one block
-  // (format-2-units.js exactWriter; undefined without any). grid: the source's, which makes the block shorter.
-  function quantize(project, grid, adopted) {
-    assignMissingIds(project);
-    const state = {payloads: new Map(), models: new Map(), residuals: [], modelDiagnostics: [], trackResiduals: true, valuesOnly: true,
-      exact: U.exactWriter(grid)};
-    // Projects with frozen revisions, layout blocks, legacy layerSpellings or notebook tables use the full codec path.
-    if (project.revisions?.length || project.layoutBlocks?.length || project.layerSpellings ||
-        project.documents.some(d => d.layerSpellings || !Array.isArray(d.items) || d.items.some(tableItem))) {
-      return quantizeSlow(project, state, adopted);
-    }
-    const claimedIds = new Set();
-    for (const owner of [...project.documents, ...project.library]) {
-      if (!owner.id || claimedIds.has(owner.id)) fail("Duplicate or missing owner ID.");
-      claimedIds.add(owner.id);
-      for (const item of owner.items ?? []) if (item.id) {
-        if (claimedIds.has(item.id)) fail("Duplicate project object ID.");
-        claimedIds.add(item.id);
-      }
-    }
-    const allocate = idPool(claimedIds);
-    const id = allocate(project.id);
-    const currentCopper = currentCertifiedPours(project, undefined, adopted);
-    assignRuleIds(project);
-    const manifestPath = namePart(project.name, "Project") + ".waffle";
-    const pathFor = pathPool([manifestPath]);
-    const references = [];
-    const docOrder = initialOrder(project.documents.length), libraryOrder = initialOrder(project.library.length);
-    for (let di = 0; di < project.documents.length; di++) {
-      const doc = project.documents[di];
-      const suffix = F.documentSuffix[doc.kind];
-      if (!suffix || typeof suffix !== "string") fail("Unknown document kind.");
-      if (doc.rules != null) fail("Board rules belong to the project rule book. Re-import this design.");
-      const path = pathFor("", doc.name, suffix), name = pathStem(path, suffix);
-      references.push({kind: "document", id: doc.id, docKind: doc.kind, name, path, order: docOrder[di]});
-      const live = doc.items, board = doc.kind === "pcb", spellings = {};
-      for (let i = 0; i < live.length; i++) {
-        const item = live[i];
-        if (!item || typeof item.id !== "string" || !item.id || !ITEM_KINDS.has(item.kind)) fail("Invalid editor item identity.");
-        if (!DIRECT_ITEM_KINDS.has(item.kind) || hasModelPayload(item.model3d) || Object.hasOwn(item, "at") || !V.plain(item) || /[\ud800-\udfff]/.test(item.id)) {
-          live[i] = quantizeItemFallback(doc, item, state, board, spellings, project.blobs);
-          continue;
-        }
-        const report = residual(state, doc.id, item.id, item.kind), hasPoint = Number.isFinite(item.x) && Number.isFinite(item.y);
-        const next = V.quantize(item, "", [], report, asFile, false, hasPoint ? placedEnvelope : itemEnvelope);
-        if (hasPoint) [next.x, next.y] = V.point(item.x, item.y, report).map(U.mm);
-        live[i] = board ? Layers.read(next, item.id, spellings) : next;
-      }
-      // Poured regions that the file holds exactly keep their rings; else the codec names their exact values.
-      let pours = doc.pcbDrawing?.pours;
-      if (Array.isArray(pours) && pours.length && pours.every(object)) {
-        const file = heldExactly();
-        pours = pours.map(region => file.held ? V.quantize(region, "", [], file.lost, file) : region);
-        if (!file.held) pours = null;
-      } else pours = null;
-      // Document settings (outline, rooms, stackup, boardShape, sheet) stay on the full codec path so room key order is exact.
-      const frame = {...doc, items: [], ...(pours ? {pcbDrawing: {...doc.pcbDrawing, pours: []}} : {})};
-      const back = document(createDocument(frame, {state, blobs: project.blobs, allocate}), {name, nativeAssets: true});
-      const quantised = asRead(frame, back);
-      quantised.items = live;
-      if (pours) {
-        quantised.pcbDrawing.pours = pours;
-        if (board) {
-          Layers.readSettings(quantised);
-          delete quantised.layerSpellings;
-        }
-      }
-      if (quantised.pcbDrawing?.pourSignatures || quantised.pcbDrawing?.pourBoardSignatures) {
-        const {pourSignatures, pourBoardSignatures, pourSignatureVersion, ...drawing} = quantised.pcbDrawing;
-        void pourSignatures; void pourBoardSignatures; void pourSignatureVersion;
-        quantised.pcbDrawing = drawing;
-      }
-      project.documents[di] = quantised;
-    }
-    for (let li = 0; li < project.library.length; li++) {
-      if (li % 100 === 0) globalThis.gc?.();
-      const definition = project.library[li];
-      const path = pathFor("libraries/", definition.name, ".wlib");
-      references.push({kind: "library", id: definition.id, path, order: libraryOrder[li]});
-      project.library[li] = quantizeDefinition(definition, allocate) ??
-        asRead(definition, library(createLibrary(definition, {state, blobs: project.blobs, allocate})));
-    }
-    // Manifest (rules, signals, variants, outputJobs, etc.) stays on the full codec path for exact rule key order and validation.
-    const root = createManifest(project, {id, references, state});
-    F.manifestMembers(root);
-    const {project: readManifest} = manifest(root);
-    for (const key of Object.keys(readManifest)) {
-      if (key !== "documents" && key !== "library" && Object.hasOwn(project, key)) {
-        project[key] = asRead(project[key], readManifest[key]);
-      }
-    }
-    certifyCopperInPlace(currentCopper, project);
     return state.exact.text();
   }
   // The save's writer: copper verified on the live values is certified again over the written ones.

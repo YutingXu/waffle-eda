@@ -90,16 +90,6 @@ globalThis.WaffleFormat2Values = (() => {
     return bend;
   }
   const arcShape = v => v.kind === "arc" && Array.isArray(v.c) && typeof v.r === "number";
-  // An arc's stored turn: its start and its signed sweep.
-  function arcTurn(value, path, onResidual) {
-    const direction = value.ccw ? 1 : -1;
-    const delta = (direction * (value.end - value.start) % 360 + 360) % 360;
-    // Equal start and end angles are a full circle, also when they are equal only on the file's nanodegree
-    // grid. Altium (the Arc object): "A placed circle is an arc object that spans 360° (i.e. has the same
-    // start and end angle)."
-    const turn = delta && U.angle(delta, {signed: true}).value ? delta : 360;
-    return {start: physical(value.start, "angle", [...path, "start"], onResidual), sweep: physical(direction * turn, "sweep", [...path, "sweep"], onResidual)};
-  }
   function encode(value, key = "", path = [], onResidual, geometry = true, stackup = false) {
     if (key.length >= 2 && key.charCodeAt(0) === 120 && key.charCodeAt(1) === 45) return value;
     if (typeof value === "number") {
@@ -137,7 +127,16 @@ globalThis.WaffleFormat2Values = (() => {
       result[name] = encode(part, name, path, onResidual, geometry, nextStackup);
       path.pop();
     }
-    if (arc) Object.assign(result, arcTurn(value, path, onResidual));
+    if (arc) {
+      const direction = value.ccw ? 1 : -1;
+      const delta = (direction * (value.end - value.start) % 360 + 360) % 360;
+      result.start = physical(value.start, "angle", [...path, "start"], onResidual);
+      // Equal start and end angles are a full circle, also when they are equal only on the file's nanodegree
+      // grid. Altium (the Arc object): "A placed circle is an arc object that spans 360° (i.e. has the same
+      // start and end angle)."
+      const turn = delta && U.angle(delta, {signed: true}).value ? delta : 360;
+      result.sweep = physical(direction * turn, "sweep", [...path, "sweep"], onResidual);
+    }
     return reserved(value) ? {[LITERAL]: result} : result;
   }
   // Reading a physical vector needs no residual path. It can convert its leaves directly.
@@ -198,66 +197,8 @@ globalThis.WaffleFormat2Values = (() => {
   function point(x, y, onResidual) {
     return [physical(x, "length", AT[0], onResidual), physical(y, "length", AT[1], onResidual)];
   }
-  const plain = value => {
-    const proto = Object.getPrototypeOf(value);
-    return (proto === Object.prototype || proto === null) && !reserved(value) && !Object.hasOwn(value, "__proto__") &&
-      !Object.keys(value).some(name => /[\ud800-\udfff]/.test(name));
-  };
-  // The value a reopened file gives back for a live one: file.asRead(value, decode(file.written(encode(value)))) in one pass.
-  // Every object and list of it is new, and value stays as it was: the importers hand one point, outline or font to several
-  // owners. Rounded in place, its second reader would report no exact value; kept, an edit of one owner would change the others.
-  function quantize(value, key, path, onResidual, file, stackup = false, omit = null) {
-    if (typeof value === "string") return file.written(value);
-    if (value === null || typeof value === "boolean") return value;
-    if (key.length >= 2 && key.charCodeAt(0) === 120 && key.charCodeAt(1) === 45) return file.asRead(value, file.written(value));
-    if (typeof value === "number") {
-      if (lengths.has(key)) return U.mm(physical(value, "length", path, onResidual));
-      if (clockwise.has(key)) return U.degrees((TURN - physical(value, "clockwise", path, onResidual)) % TURN) || 0;
-      if (key === "sweep" || key === "bendAngle") return U.degrees(physical(value, "sweep", path, onResidual));
-      return Number(U.decimal(value));
-    }
-    if (path.length > 512) throw Error("A format record is nested too deeply.");
-    const list = Array.isArray(value);
-    if (list) {
-      const kind = vectors.has(key) ? "length" : key === "rotation" ? "angle" : null;
-      if (kind) return quantizeVector(value, kind, path, onResidual, file);
-    }
-    if (list ? stackup && key === "bends" : typeof value !== "object" || !plain(value)) {
-      return file.asRead(value, decode(file.written(encode(value, key, path, onResidual, true, stackup)), key, false, true, undefined, stackup, !path.length));
-    }
-    const inStackup = stackup || STACKUP_OWNERS.has(key);
-    if (list) return value.map((part, i) => {
-      path.push(i);
-      const next = quantize(part, "", path, onResidual, file, inStackup);
-      path.pop();
-      return next;
-    });
-    const out = {...value};
-    const nextStackup = inStackup || isLayerRecord(value, path.length);
-    const arc = arcShape(value) && typeof value.start === "number" && typeof value.end === "number" && typeof value.ccw === "boolean";
-    const keys = Object.keys(value);
-    for (let i = 0; i < keys.length; i++) {
-      const name = keys[i], part = value[name];
-      if (part === undefined || omit?.has(name) || arc && (name === "start" || name === "end" || name === "ccw")) continue;
-      path.push(name);
-      out[name] = quantize(part, name, path, onResidual, file, nextStackup);
-      path.pop();
-    }
-    if (!arc) return out;
-    const {start, sweep} = arcTurn(value, path, onResidual);
-    return Object.assign(out, {start: U.degrees(start), end: U.degrees((start + sweep + TURN) % TURN), ccw: sweep > 0});
-  }
-  function quantizeVector(value, kind, path, onResidual, file) {
-    return value.map((part, i) => {
-      path.push(i);
-      const next = Array.isArray(part) ? quantizeVector(part, kind, path, onResidual, file) :
-        typeof part === "number" ? (kind === "length" ? U.mm : U.degrees)(physical(part, kind, path, onResidual)) : file.asRead(part, file.written(part));
-      path.pop();
-      return next;
-    });
-  }
   const decodeFields = (value, omit) => decode(value, "", false, true, omit);
   const encodeOpaque = value => encode(value, "", [], undefined, false);
   const decodeOpaque = value => decode(value, "", false, false);
-  return Object.freeze({encode, decode, decodeFields, encodeOpaque, decodeOpaque, point, nativeField, quantize, plain});
+  return Object.freeze({encode, decode, decodeFields, encodeOpaque, decodeOpaque, point, nativeField});
 })();

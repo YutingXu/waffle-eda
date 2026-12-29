@@ -747,8 +747,8 @@ async function main() {
     assert.deepEqual(project.documents[0].items.map(i => i.points[0][1]), [0, 2, 1]);
   }
   {
-    // In-place quantize() matches full save-and-reopen across off-grid lengths, clockwise angles,
-    // arcs, negative zero, lone surrogates, exotic x-/$literal fields, and library pins/pads (both on- and off-grid).
+    // quantize() gives what a save and reopen gives: off-grid lengths, clockwise angles, arcs, negative zero, lone
+    // surrogates, x- and $literal fields, and library pins and pads (both on- and off-grid).
     const doc = Waffle.sheet("pcb", "Parity");
     doc.outline = [[0, 0], [30, 0], [30, 20], [0, 20]];
     doc.items = [
@@ -782,34 +782,6 @@ async function main() {
     // Saving the quantized project must produce zero new residuals.
     const saved = M.fromEditor(project);
     assert.equal(saved.residuals.length, 0, "saving a quantized project drops zero additional precision");
-  }
-  {
-    // Adversarial edge cases for quantizeLibraryInPlace and non-key layer normalization:
-    // 1. definition.name lone surrogate repaired and counted
-    // 2. pin nativeId colliding with a board item ID is reallocated from the project pool
-    // 3. non-key layer names normalize without injecting layerSpellings onto fresh objects
-    // 4. non-array member list values (e.g. symbol.pins string) fall back and repair cleanly
-    // 5. non-HTTP sourceUrl/licenceUrl values are not repaired or counted
-    const doc = Waffle.sheet("pcb", "Edge");
-    doc.items = [{kind: "track", id: "shared-id-1", layer: "Top Layer", width: 0.25, points: [[0, 0], [5, 0]]}];
-    const lib1 = {id: "d-edge-1", name: "Cap\ud800_0603",
-      source: {sourceUrl: "file:///bad\ud800path", credit: "ok"},
-      symbol: {pins: [{number: "1", x: 0, y: 0, nativeId: "shared-id-1", nativeIdOwner: "d-edge-1"}], shapes: []},
-      footprint: {name: "C", pads: [{number: "1", x: 0, y: 0, w: 1, h: 1, layer: "Top Layer"}], shapes: []}};
-    const lib2 = {id: "d-edge-2", name: "NonArrayPins", symbol: {pins: "bad\ud800"}, footprint: {name: "F", pads: [], shapes: []}};
-    const project = Waffle.project("Edge", [lib1, lib2]);
-    project.documents = [doc];
-    const repairsBefore = F.textRepairs();
-    M.quantize(project);
-    assert.equal(F.textRepairs() - repairsBefore, 2, "definition.name + non-array symbol.pins repaired; non-HTTP sourceUrl skipped");
-    assert.equal(project.library[0].name, "Cap\ufffd_0603");
-    assert.equal(project.library[0].source.sourceUrl, "file:///bad\ud800path");
-    assert.notEqual(project.library[0].symbol.pins[0].nativeId, "shared-id-1", "colliding nativeId reallocated");
-    assert.equal(project.library[0].footprint.pads[0].layer, "Top");
-    assert.equal(project.library[0].layerSpellings, undefined, "no layerSpellings injected on library");
-    assert.equal(project.documents[0].items[0].layer, "Top");
-    assert.equal(project.documents[0].layerSpellings, undefined, "no layerSpellings injected on board");
-    assert.equal(project.library[1].symbol.pins, "bad\ufffd");
   }
   {
     // Regression checks for retainedValue() and metadataEdits()/sameEncodedMember() edge cases:
