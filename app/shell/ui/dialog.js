@@ -347,10 +347,11 @@ globalThis.WaffleUI = (() => {
     // option of a radio group), then the primary (the dismiss when the primary is destructive); never a utility. So
     // Enter presses the button that looks chosen, and never one that destroys something.
     const marked = () => actions.find(action => action.focus)?.button;
+    const firstControl = () => chosenOf((banded ? [region] : parts).flatMap(part => part.matches?.(FOCUSABLE) ? [part] : [...(part.querySelectorAll?.(FOCUSABLE) || [])])
+      .find(n => n.tabIndex >= 0 && available(n)));
     const startPoint = () => {
-      const fields = (banded ? [region] : parts).flatMap(part => part.matches?.(FOCUSABLE) ? [part] : [...(part.querySelectorAll?.(FOCUSABLE) || [])]);
       const primary = actions.find(action => has(action, "primary")), destructive = primary?.variant === "danger";
-      const target = [marked(), chosenOf(fields.find(n => n.tabIndex >= 0 && available(n))), !destructive && primary?.button, dismiss?.button,
+      const target = [marked(), firstControl(), !destructive && primary?.button, dismiss?.button,
         ...actions.filter(action => action.variant !== "danger" && !has(action, "utility")).map(action => action.button)].find(available);
       if (target) return target;
       heading.tabIndex = -1;
@@ -563,6 +564,12 @@ globalThis.WaffleUI = (() => {
     openDialog(d, {title:heading, modeless, body:banded ? [region] : parts, actions:footer, sheet:size === "small", scope, onClose:settle});
     const opened = targetDoc.activeElement;
     if (!available(initialFocus)) initialFocus = inBody(opened) && available(opened) ? chosenOf(opened) : null;
+    // The browser starts a body that scrolls on the body itself, not on the first control in view there.
+    // (A body node may be a control itself.)
+    if (initialFocus?.matches(".ui-dialog-body") && !initialFocus.matches(FOCUSABLE)) {
+      const first = firstControl();
+      if (first && first.getBoundingClientRect().bottom <= initialFocus.getBoundingClientRect().bottom) initialFocus = first;
+    }
     if (initialFocus) initialFocus.focus({preventScroll:true}); else focusStart();
     // Before the first frame, once the caller has filled it.
     if (place) G.WaffleLazy.need("WaffleLayer").then(layer => { if (d.open) layer.placed(d, place); });
@@ -678,7 +685,8 @@ globalThis.WaffleUI = (() => {
           : event.key === "Home" ? 0 : event.key === "End" ? choices.length - 1 : -1;
         if (next < 0) return;
         event.preventDefault();
-        choices[next].click();
+        // Focused first: a choice that draws its own group again (K.keepFocus) then keeps the keyboard on it.
+        choices[next].focus(); choices[next].click();
         const state = radio ? "aria-checked" : "aria-selected";
         const live = items(), target = live.find(n => n.getAttribute(state) === "true") || live[next];
         for (const n of live) n.tabIndex = n === target ? 0 : -1;

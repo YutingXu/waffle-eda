@@ -609,7 +609,15 @@ async function test(browser) {
     const inWindow = new Set([...await captions(win), ...await win.locator(".ui-checkbox-row").allTextContents()].map(s => s.trim()));
     assert.deepEqual(names.filter(n => n !== "Locked" && !inWindow.has(n)), [], "a setting has one name in the panel and the window");
     assert.doesNotMatch(await win.locator(".pp-status").textContent(), / ms/);
+    // The settings are taller than the window here: the focus starts on the first of them, not on the body that scrolls.
+    assert.ok(await win.locator(".ui-dialog-body").evaluate(b => b.scrollHeight > b.clientHeight), "the body scrolls");
+    assert.equal(await win.locator("input").first().evaluate(i => i === document.activeElement && i.value), "Named", "the window starts on Name");
     await win.getByRole("button", {name: "Cancel", exact: true}).click();
+    // A value that is refused is named as the setting is, and is no internal error.
+    const neck = panel.getByLabel("Min neck width", {exact: true});
+    await neck.fill("6"); await neck.press("Enter");
+    await panel.locator(".pm-status", {hasText: /^Min neck width needs a width up to 5 mm\.$/}).waitFor();
+    assert.doesNotMatch(await page.evaluate(() => WaffleNavHost.lastInfo()), /Internal error/);
   });
 
   await section(browser, "Fab profiles", async page => {
