@@ -730,7 +730,7 @@ const errorsOf=G=>G.errors.map(e=>e.code);
   const rows=b.stackup.layers,own=rows.filter(l=>l.type==="Dielectric");
   own.forEach((l,i)=>{l.thickness=.1+i/50;l.material="M"+i;});
   rows.find(l=>l.key==="Inner 4").type="Signal";b.stackup.drillPairs=[{from:"Top",to:"Inner 1"}];
-  b.items.push({id:"blind",kind:"via",x:18,y:3,size:.5,drill:.2,fromLayer:"Top",toLayer:"Inner 1",net:"GND"});
+  b.items.push({id:"blind",kind:"via",x:18,y:3,diameter:.5,drill:.2,fromLayer:"Top",toLayer:"Inner 1",net:"GND"});
   const drawn=own.map(l=>l.material),turned=drawn.slice().reverse(),of=stack=>stack.layers.filter(l=>l.type==="Dielectric").map(l=>l.material);
   const model=P.analyse(p,d),r=P.build(p,d,{date});
   assert.deepEqual(of(model.physicalStack),turned);
