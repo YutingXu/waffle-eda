@@ -4,13 +4,14 @@
 # The inventory exits 1 on any failure. CI filters known failures with scripts/ci/check-results.py node LOG.
 # Usage: scripts/ci/node-suites.sh [name ...]   Env: NODE_TEST_TIMEOUT seconds per suite (default 300)
 #        SKIP="name ..." suites to leave out (integration-browser runs in the browser image).
+#        WAFFLE_ASSETS_READY=1 when prepare-assets.py has run (two runs side by side must not write them under each other).
 #        ATRIUM_TEST_FIXTURES=/directory for the three UI suites using external Altium files.
 fixture_dir=${ATRIUM_TEST_FIXTURES:-}
 case $fixture_dir in ""|/*) ;; *) fixture_dir="$PWD/$fixture_dir" ;; esac
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 cd "$root" || exit 2
 command -v node >/dev/null || { echo "node not found" >&2; exit 2; }
-python3 -B "$root/scripts/prepare-assets.py" || exit 2
+[ -n "${WAFFLE_ASSETS_READY:-}" ] || python3 -B "$root/scripts/prepare-assets.py" || exit 2
 suite_paths=$(python3 -B "$root/tests/support/suite-paths.py" node "$@") || exit 2
 
 # live-operations is longer than the limit in one process: its four parts (PART) run side by side, each with the limit.
