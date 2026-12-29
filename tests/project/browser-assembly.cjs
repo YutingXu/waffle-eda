@@ -1366,6 +1366,16 @@ require("../support/async-suite.cjs")(async () => {
         await page.keyboard.press("Escape"); await closed(); await focusOn(text);
         await undo(); await page.waitForFunction(() => !/W5 again/.test(document.querySelector(".asm .asm-side").textContent));
       }
+      await barButton("Refresh").focus(); await page.keyboard.press("Enter"); await focusOn("Refresh");
+      await page.waitForFunction(() => !WaffleAssemblyUI.current().state.reading); await focusOn("Refresh");
+      // What another window changed meanwhile is not written over.
+      await side("W1").click(); await detail.locator("button", {hasText: "Edit…"}).click();
+      await dlg.locator("input[aria-label='Length']").fill("77");
+      await page.evaluate(id => WaffleAssemblyUI.current().edit([{op: "set_cable", id, values: {supply: "ready"}}]), before.W1.cable);
+      await dlg.locator("[data-variant=primary]").click();
+      await page.waitForFunction(() => /W1 changed while this window was open/.test(document.querySelector("dialog[open]")?.textContent));
+      await page.keyboard.press("Escape"); await closed();
+      assert.deepEqual(await cablesNow(), before); await undo();
       // Another kind is another cable: nothing asks for whom, the others keep theirs, and the new one has a name of its own.
       await detail.locator("button", {hasText: "Edit…"}).click();
       assert.equal(await change.count(), 1, "a shared cable asks for whom the change is");

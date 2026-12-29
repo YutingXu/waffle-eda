@@ -140,6 +140,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
     "assembly.dlg.no_pairs": "No contacts are paired, so nothing is joined.",
     "assembly.dlg.need_wire": "Add at least one wire.",
     "assembly.dlg.lone_wire": "Fewer than two contacts are joined by wire {n}.",
+    "assembly.dlg.changed": "{name} changed while this window was open. Open it again.",
     "assembly.dlg.ends_dropped": "Only the first two ends are kept.",
     "assembly.dlg.variant_cable": "This is the cable of {name}. The other variants keep theirs.",
     "assembly.dlg.variant_cable_all": "This is the cable of {name}. The change is for every place that uses it.",
@@ -401,6 +402,12 @@ globalThis.WaffleAssemblyDialogs = (() => {
     });
     await dlg.done;
     return changed;
+  }
+
+  // Saving writes back all that the dialog read, so it is refused once the rows are no longer what it was opened on. (See WaffleProjectSession.holdValue.)
+  function held(tab, name, mine) {
+    const same = PS.holdValue(() => { const p = tab.host.project(); return Object.keys(p).filter(k => mine(k, p[k])).map(k => [k, p[k]]); });
+    return () => { if (!same()) throw Error(t("assembly.dlg.changed", {name})); };
   }
 
   // ------------------------------------------------------------------ 3. Connect (Touching / Wires / Ribbon / FFC / Table)
@@ -696,6 +703,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
       activePlug: 0, plugs, cableName: cable?.name || "", supply: cable?.supply || "parts", wires: cable?.wires ? G.Waffle.clone(cable.wires) : [], led: null
     };
     draft.own = draft.others.length > 0;
+    const unchanged = held(tab, row?.name, k => k === "assembly." + row?.id || k === "assembly." + cable?.id);
     const pair = how => { draft.pins = pinsFrom(tab, draft, how(tab, [draft.from, draft.to])); };
     if (!row) pair(pairsByName);
 
@@ -731,6 +739,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
       actions: [
         {label: t("assembly.dlg.cancel"), role: "dismiss"},
         {label: row ? t("assembly.dlg.save") : t("assembly.dlg.connect_btn"), role: "primary", run: d => runChecked(d, async () => {
+          unchanged();
           checkEnds(tab, draft);
           changed = await tab.apply(buildConnectEdits(tab, draft));
           return changed;
@@ -809,7 +818,8 @@ globalThis.WaffleAssemblyDialogs = (() => {
   /** W2 joint statement: hydrates from stored statement (or worker proposal), asks user explicitly before saving. */
   async function jointStatement(tab, instId, faceId) {
     const board = tab.state.boards.find(b => b.instance === instId);
-    const face = boardInterfaces(tab, instId).find(f => f.id === faceId);
+    const face = boardInterfaces(tab, instId).find(f => f.id === faceId), {project, pcb} = tab.state.model.sources.get(tab.state.model.instances.get(instId).source);
+    const unchanged = held(tab, face?.name || t("assembly.dlg.connector"), (k, row) => k.startsWith("interface.") && row?.project === project.id && row.pcb === pcb);
     let stored = board?.joints?.[faceId] || null;
     if (!stored && typeof tab.reader?.ask === "function") {
       try {
@@ -837,6 +847,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
       actions: [
         {label: t("assembly.dlg.cancel"), role: "dismiss"},
         {label: t("assembly.dlg.save"), role: "primary", run: d => runChecked(d, async () => {
+          unchanged();
           changed = await tab.apply([{op: "set_connector", on: [instId, faceId], kind: "joint", opens: {at: draft.openAt, dir: draft.dir.split(",").map(Number)}, at: draft.at, play: draft.play}]);
           return changed;
         }, fields)}

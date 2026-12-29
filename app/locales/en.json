@@ -161,6 +161,8 @@
   "assembly.dlg.change_for": "Change",
   "assembly.dlg.change_own": "This connection",
   "assembly.dlg.change_to": "Change to",
+  "assembly.dlg.change_variant": "{name} only",
+  "assembly.dlg.changed": "{name} changed while this window was open. Open it again.",
   "assembly.dlg.changed_contacts": "Changed contacts",
   "assembly.dlg.choose_board_update": "Choose a board to update.",
   "assembly.dlg.choose_conn_err": "Choose a connector.",
