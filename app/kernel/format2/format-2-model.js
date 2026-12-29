@@ -2141,15 +2141,22 @@ globalThis.WaffleFormat2Model = (() => {
     }
     return out;
   }
-  // Standard CAD items that quantize directly in place without special record projections
+  // Standard CAD items that quantize reads directly, without a record of their own form
   // (excludes textframe/math/richtext/widget/frame/calculation/image/imageMarkup/inkStroke).
   const DIRECT_ITEM_KINDS = new Set(["part", "wire", "track", "graphic", "label", "netlabel", "junction", "via", "pad",
     "polygon", "power", "port", "offsheet", "sheetsymbol", "bus", "busentry", "harnessconnector", "signalharness",
     "noerc", "directive", "compilemask", "blanket", "notesLayer", "sticky", "callout", "reviewItem"]);
-  const DIRECT_LIB_OMIT = new Set(["id", "name", "sourceName", "source", "attribution", "layerSpellings"]);
-  const SYMBOL_MEMBER_KEYS = new Set(["pins", "shapes"]);
-  const FOOTPRINT_MEMBER_KEYS = new Set(["pads", "shapes", "bodies3d", "bodyModels"]);
-  const probeResidual = Object.assign(() => {}, {bailOnResidual: true});
+  const DIRECT_LIB_OMIT = new Set(["id", "name", "sourceName", "source", "attribution"]);
+  const LIBRARY_MEMBER_KEYS = {symbol: new Set(["pins", "shapes"]), footprint: new Set(["pads", "shapes", "bodies3d", "bodyModels"])};
+  // How quantize reads what it does not round itself (format-2-values.js): as the file writes it.
+  const asFile = {asRead, written: value => typeof value === "string" ? F.repaired(value) : F.written({kind: "value", id: "value", value}).value};
+  // The same for leaves without an ID. Their exact values are named by their whole record (exactAddress), so one that
+  // the file does not hold exactly, or repairs, goes the codec's way: held turns false and nothing is reported or counted.
+  function heldExactly() {
+    const file = {held: true, asRead, lost: Object.assign(() => { file.held = false; }, {numberOnly: true}),
+      written(value) { if (typeof value !== "string" || /[\ud800-\udfff]/.test(value)) file.held = false; return value; }};
+    return file;
+  }
   function certifyCopperInPlace(current, project) {
     if (![...current.values()].some(ids => ids.length) && !current.stamps?.size && !current.artwork?.size && !current.verifyCustom?.size) return;
     const engine = [...current.values()].some(ids => ids.length) || current.verifyCustom?.size ? copperEngine() : null;
@@ -2197,77 +2204,39 @@ globalThis.WaffleFormat2Model = (() => {
     const back = board ? Layers.read(projected, row.id, spellings) : projected;
     return asRead(item, back);
   }
-  function quantizeLibraryInPlace(definition, state, allocate) {
+  // The definition as its file gives it back, or null where that needs its records.
+  function quantizeDefinition(definition, allocate) {
     if (definition.layerSpellings || definition.model3d || definition.footprint?.model3d || definition.footprints ||
-        definition.footprint?.bodyModels?.length || typeof definition.id !== "string" || !definition.id) return false;
-    const owner = definition.id, path = [];
-    // Check anonymous member lists with probeResidual first: any sub-nm rounding residual requires exactAddress.
-    for (const {keys, kind, terminalIdentity} of libraryMembers) {
-      const parent = parentAt(definition, keys), field = keys.at(-1), list = parent?.[field];
-      if (list !== undefined && !Array.isArray(list)) return false;
-      if (!list?.length) continue;
-      for (let i = 0; i < list.length; i++) {
-        const entry = list[i];
-        if (!entry || typeof entry !== "object") return false;
-        const authored = typeof entry.id === "string" && entry.id ? entry.id : null;
-        const onRes = authored ? residual(state, owner, authored, kind) : probeResidual;
-        const r = V.quantize(entry, "", path, onRes, F.repaired, true, false, 0, terminalIdentity ? terminalProjection : null);
-        if (r === V.FALLBACK) return false;
+        definition.footprint?.bodyModels?.length || typeof definition.id !== "string" || !definition.id || !V.plain(definition)) return null;
+    const out = {...definition}, file = heldExactly();
+    for (const {keys: [part, field], terminalIdentity} of libraryMembers) {
+      const list = object(out[part]) ? out[part][field] : undefined;
+      if (list === undefined) continue;
+      if (!Array.isArray(list) || !list.every(object)) return null;
+      const next = [];
+      for (const entry of list) {
+        next.push(V.quantize(entry, "", [], file.lost, file, false, terminalIdentity ? terminalProjection : null));
+        if (!file.held) return null;
       }
+      out[part] = {...out[part], [field]: next};
     }
-    // Quantize remaining top-level definition fields (skipping already-visited member lists and omitted keys).
-    const keys = Object.keys(definition);
-    for (let i = 0; i < keys.length; i++) {
-      const k = keys[i];
-      if (DIRECT_LIB_OMIT.has(k)) continue;
-      if (F.repaired(k) !== k) return false;
-      const val = definition[k];
-      if (val === undefined) continue;
-      if (k === "symbol" || k === "footprint") {
-        if (!object(val)) {
-          const r = V.quantize(val, k, [k], undefined, F.repaired, true, false, 0);
-          if (r === V.FALLBACK) return false;
-          if (!Object.is(r, val)) definition[k] = r;
-          continue;
-        }
-        const skip = k === "symbol" ? SYMBOL_MEMBER_KEYS : FOOTPRINT_MEMBER_KEYS;
-        const r = V.quantize(val, k, [k], undefined, F.repaired, true, false, 0, skip);
-        if (r === V.FALLBACK) return false;
-      } else {
-        const r = V.quantize(val, k, [k], undefined, F.repaired, true, false, 0);
-        if (r === V.FALLBACK) return false;
-        if (!Object.is(r, val)) definition[k] = r;
-      }
+    for (const key of Object.keys(out)) {
+      if (!DIRECT_LIB_OMIT.has(key) && out[key] !== undefined) out[key] = V.quantize(out[key], key, [key], undefined, file, false, LIBRARY_MEMBER_KEYS[key]);
     }
-    if (typeof definition.name === "string") definition.name = F.repaired(definition.name);
-    // Repair strings inside kept attribution/source fields (matching librarySource/attribution).
-    const repairAttribution = v => {
-      for (const f of ["credit", "licence", "licenceText"]) if (typeof v[f] === "string") v[f] = F.repaired(v[f]);
-      for (const f of ["sourceUrl", "licenceUrl"]) if (typeof v[f] === "string" && ATTRIBUTION_URL.test(v[f])) v[f] = F.repaired(v[f]);
-    };
-    for (const k of ["source", "attribution"]) {
-      const v = definition[k];
-      if (object(v)) {
-        repairAttribution(v);
-        if (k === "source" && object(v.attribution)) repairAttribution(v.attribution);
-      }
+    if (!file.held) return null;
+    if (typeof out.name === "string") out.name = F.repaired(out.name);
+    for (const [key, credit] of [["source", librarySource(out.source)], ["attribution", attribution(out.attribution)]]) {
+      if (credit) out[key] = asRead(out[key], asFile.written(credit));
     }
-    // Assign terminal nativeId/nativeIdOwner from the project's allocate pool (matching buildFiles + memberRecords).
-    for (const {keys: mkeys, terminalIdentity} of libraryMembers) {
-      if (!terminalIdentity) continue;
-      const parent = parentAt(definition, mkeys), list = parent?.[mkeys.at(-1)];
-      if (!Array.isArray(list)) continue;
-      for (let i = 0; i < list.length; i++) {
-        const entry = list[i];
-        const owned = !entry.nativeIdOwner || entry.nativeIdOwner === owner;
-        const nativeId = owned && typeof entry.nativeId === "string" && entry.nativeId ? entry.nativeId : undefined;
-        entry.nativeId = allocate(nativeId, "owner/" + owner);
-        entry.nativeIdOwner = owner;
-      }
+    for (const {keys: [part, field], terminalIdentity} of libraryMembers) {
+      if (terminalIdentity && Array.isArray(out[part]?.[field])) out[part][field] = out[part][field].map(entry => {
+        const owned = !entry.nativeIdOwner || entry.nativeIdOwner === out.id;
+        return {...entry, nativeId: allocate(owned && typeof entry.nativeId === "string" ? entry.nativeId : undefined, "owner/" + out.id), nativeIdOwner: out.id};
+      });
     }
-    const readDef = Layers.readDefinition(definition);
-    delete readDef.layerSpellings;
-    return readDef;
+    Layers.readDefinition(out);
+    delete out.layerSpellings;
+    return out;
   }
   function quantizeSlow(project, state, adopted) {
     const read = readBack(writeProject(project, {adopted}, state));
@@ -2350,58 +2319,35 @@ globalThis.WaffleFormat2Model = (() => {
       const path = pathFor("", doc.name, suffix), name = pathStem(path, suffix);
       references.push({kind: "document", id: doc.id, docKind: doc.kind, name, path, order: docOrder[di]});
       const live = doc.items, board = doc.kind === "pcb", spellings = {};
-      const pathBuf = [];
       for (let i = 0; i < live.length; i++) {
         const item = live[i];
         if (!item || typeof item.id !== "string" || !item.id || !ITEM_KINDS.has(item.kind)) fail("Invalid editor item identity.");
-        const hasPoint = DIRECT_ITEM_KINDS.has(item.kind) && Number.isFinite(item.x) && Number.isFinite(item.y);
-        if (!DIRECT_ITEM_KINDS.has(item.kind) || hasModelPayload(item.model3d) || Object.hasOwn(item, "at") || F.repaired(item.id) !== item.id) {
+        if (!DIRECT_ITEM_KINDS.has(item.kind) || hasModelPayload(item.model3d) || Object.hasOwn(item, "at") || !V.plain(item) || /[\ud800-\udfff]/.test(item.id)) {
           live[i] = quantizeItemFallback(doc, item, state, board, spellings, project.blobs);
           continue;
         }
-        const onRes = residual(state, doc.id, item.id, item.kind);
-        if (hasPoint && V.quantizePoint(item, onRes) === V.FALLBACK) {
-          live[i] = quantizeItemFallback(doc, item, state, board, spellings, project.blobs);
-          continue;
+        const report = residual(state, doc.id, item.id, item.kind), hasPoint = Number.isFinite(item.x) && Number.isFinite(item.y);
+        let next = V.quantize(item, "", [], report, asFile, false, hasPoint ? placedEnvelope : itemEnvelope);
+        if (hasPoint) {
+          const [x, y] = V.point(item.x, item.y, report).map(U.mm);
+          if (!Object.is(x, item.x) || !Object.is(y, item.y)) next = {...next, x, y};
         }
-        pathBuf.length = 0;
-        const r = V.quantize(item, "", pathBuf, onRes, F.repaired, true, false, 0, hasPoint ? placedEnvelope : itemEnvelope);
-        if (r === V.FALLBACK) {
-          live[i] = quantizeItemFallback(doc, item, state, board, spellings, project.blobs);
-          continue;
-        }
-        if (board) {
-          const readItem = Layers.read(item, item.id, spellings);
-          if (readItem !== item) live[i] = readItem;
-        }
+        live[i] = board ? Layers.read(next, item.id, spellings) : next;
       }
-      // Quantize pcbDrawing.pours in place when every region is exact on the 1 nm grid (avoids cloning huge base64 rings);
-      // otherwise leave pours attached so createDocument's memberRecords handles exactAddress digests.
-      let detachedPours = null;
-      const rawPours = doc.pcbDrawing?.pours;
-      if (Array.isArray(rawPours) && rawPours.length) {
-        let poursOk = true;
-        for (let pi = 0; pi < rawPours.length; pi++) {
-          const region = rawPours[pi];
-          if (!region || typeof region !== "object") { poursOk = false; break; }
-          const authored = typeof region.id === "string" && region.id ? region.id : null;
-          const onRes = authored ? residual(state, doc.id, authored, "copperRegion") : probeResidual;
-          pathBuf.length = 0;
-          if (V.quantize(region, "", pathBuf, onRes, F.repaired, true, false, 0) === V.FALLBACK) { poursOk = false; break; }
-        }
-        if (poursOk) {
-          detachedPours = rawPours;
-          doc.pcbDrawing.pours = [];
-        }
-      }
+      // Poured regions that the file holds exactly keep their rings; else the codec names their exact values.
+      let pours = doc.pcbDrawing?.pours;
+      if (Array.isArray(pours) && pours.length && pours.every(object)) {
+        const file = heldExactly();
+        pours = pours.map(region => file.held ? V.quantize(region, "", [], file.lost, file) : region);
+        if (!file.held) pours = null;
+      } else pours = null;
       // Document settings (outline, rooms, stackup, boardShape, sheet) stay on the full codec path so room key order is exact.
-      doc.items = [];
-      const settingsFile = createDocument(doc, {state, blobs: project.blobs, allocate});
-      const back = document(settingsFile, {name, nativeAssets: true});
-      const quantised = asRead(doc, back);
+      const frame = {...doc, items: [], ...(pours ? {pcbDrawing: {...doc.pcbDrawing, pours: []}} : {})};
+      const back = document(createDocument(frame, {state, blobs: project.blobs, allocate}), {name, nativeAssets: true});
+      const quantised = asRead(frame, back);
       quantised.items = live;
-      if (detachedPours) {
-        quantised.pcbDrawing.pours = detachedPours;
+      if (pours) {
+        quantised.pcbDrawing.pours = pours;
         if (board) {
           Layers.readSettings(quantised);
           delete quantised.layerSpellings;
@@ -2419,13 +2365,8 @@ globalThis.WaffleFormat2Model = (() => {
       const definition = project.library[li];
       const path = pathFor("libraries/", definition.name, ".wlib");
       references.push({kind: "library", id: definition.id, path, order: libraryOrder[li]});
-      const inPlace = quantizeLibraryInPlace(definition, state, allocate);
-      if (inPlace) {
-        project.library[li] = inPlace;
-      } else {
-        const file = createLibrary(definition, {state, blobs: project.blobs, allocate});
-        project.library[li] = asRead(definition, library(file));
-      }
+      project.library[li] = quantizeDefinition(definition, allocate) ??
+        asRead(definition, library(createLibrary(definition, {state, blobs: project.blobs, allocate})));
     }
     // Manifest (rules, signals, variants, outputJobs, etc.) stays on the full codec path for exact rule key order and validation.
     const root = createManifest(project, {id, references, state});

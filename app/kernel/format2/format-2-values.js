@@ -90,6 +90,16 @@ globalThis.WaffleFormat2Values = (() => {
     return bend;
   }
   const arcShape = v => v.kind === "arc" && Array.isArray(v.c) && typeof v.r === "number";
+  // An arc's stored turn: its start and its signed sweep.
+  function arcTurn(value, path, onResidual) {
+    const direction = value.ccw ? 1 : -1;
+    const delta = (direction * (value.end - value.start) % 360 + 360) % 360;
+    // Equal start and end angles are a full circle, also when they are equal only on the file's nanodegree
+    // grid. Altium (the Arc object): "A placed circle is an arc object that spans 360° (i.e. has the same
+    // start and end angle)."
+    const turn = delta && U.angle(delta, {signed: true}).value ? delta : 360;
+    return {start: physical(value.start, "angle", [...path, "start"], onResidual), sweep: physical(direction * turn, "sweep", [...path, "sweep"], onResidual)};
+  }
   function encode(value, key = "", path = [], onResidual, geometry = true, stackup = false) {
     if (key.length >= 2 && key.charCodeAt(0) === 120 && key.charCodeAt(1) === 45) return value;
     if (typeof value === "number") {
@@ -127,16 +137,7 @@ globalThis.WaffleFormat2Values = (() => {
       result[name] = encode(part, name, path, onResidual, geometry, nextStackup);
       path.pop();
     }
-    if (arc) {
-      const direction = value.ccw ? 1 : -1;
-      const delta = (direction * (value.end - value.start) % 360 + 360) % 360;
-      result.start = physical(value.start, "angle", [...path, "start"], onResidual);
-      // Equal start and end angles are a full circle, also when they are equal only on the file's nanodegree
-      // grid. Altium (the Arc object): "A placed circle is an arc object that spans 360° (i.e. has the same
-      // start and end angle)."
-      const turn = delta && U.angle(delta, {signed: true}).value ? delta : 360;
-      result.sweep = physical(direction * turn, "sweep", [...path, "sweep"], onResidual);
-    }
+    if (arc) Object.assign(result, arcTurn(value, path, onResidual));
     return reserved(value) ? {[LITERAL]: result} : result;
   }
   // Reading a physical vector needs no residual path. It can convert its leaves directly.
@@ -197,147 +198,73 @@ globalThis.WaffleFormat2Values = (() => {
   function point(x, y, onResidual) {
     return [physical(x, "length", AT[0], onResidual), physical(y, "length", AT[1], onResidual)];
   }
-  const FALLBACK = Symbol("quantize-fallback");
-  const isPlainObj = v => { const p = Object.getPrototypeOf(v); return p === Object.prototype || p === null; };
-  function quantizeLength(value, path, onResidual) {
-    if (!Number.isFinite(value)) return FALLBACK;
-    const scaled = value * U.NM_PER_MM, exact = Math.round(scaled);
-    if (Number.isSafeInteger(exact) && U.mm(exact) === value) return value || 0;
-    if (onResidual?.bailOnResidual) return FALLBACK;
-    return U.mm(physical(value, "length", path, onResidual));
-  }
-  function quantizeVector(value, kind, path, onResidual, repair, depth) {
-    if (depth > 512) return FALLBACK;
-    for (let i = 0, n = value.length; i < n; i++) {
-      const part = value[i];
-      if (typeof part === "number") {
-        if (!Number.isFinite(part)) return FALLBACK;
-        let next;
-        if (kind === "length") {
-          const scaled = part * U.NM_PER_MM, exact = Math.round(scaled);
-          if (Number.isSafeInteger(exact) && U.mm(exact) === part) next = part || 0;
-          else {
-            if (onResidual?.bailOnResidual) return FALLBACK;
-            path.push(i); next = U.mm(physical(part, "length", path, onResidual)); path.pop();
-          }
-        } else {
-          if (onResidual?.bailOnResidual) {
-            const r = U.quantity(part, "angle");
-            if (r.residual) return FALLBACK;
-            next = U.degrees(r.value);
-          } else {
-            path.push(i); next = U.degrees(physical(part, "angle", path, onResidual)); path.pop();
-          }
-        }
-        if (!Object.is(next, part)) value[i] = next;
-      } else if (Array.isArray(part)) {
-        path.push(i);
-        const r = quantizeVector(part, kind, path, onResidual, repair, depth + 1);
-        path.pop();
-        if (r === FALLBACK) return FALLBACK;
-      } else if (typeof part === "string") {
-        const s = repair(part);
-        if (s !== part) value[i] = s;
-      } else if (part !== null && typeof part !== "boolean") {
-        return FALLBACK;
-      }
-    }
-    return value;
-  }
-  // Single-pass in-place equivalent of asRead(live, decode(F.written(encode(live)))).
-  // Returns FALLBACK for exotic inputs (x- keys, $number/$literal, __proto__, stackup bends,
-  // non-plain objects, non-finite numbers, or depth > 512) so callers fall back to the full codec.
-  function quantize(value, key = "", path = [], onResidual, repair, geometry = true, stackup = false, depth = 0, omit = null) {
-    if (depth > 512) return FALLBACK;
-    if (key.length >= 2 && key.charCodeAt(0) === 120 && key.charCodeAt(1) === 45) return FALLBACK;
-    if (typeof value === "number") {
-      if (!Number.isFinite(value)) return FALLBACK;
-      if (geometry) {
-        if (lengths.has(key)) return quantizeLength(value, path, onResidual);
-        if (clockwise.has(key)) {
-          if (onResidual?.bailOnResidual) {
-            const r = U.quantity(value, "clockwise");
-            if (r.residual) return FALLBACK;
-            return U.degrees((TURN - r.value) % TURN) || 0;
-          }
-          return U.degrees((TURN - physical(value, "clockwise", path, onResidual)) % TURN) || 0;
-        }
-        if (key === "sweep" || key === "bendAngle") {
-          if (onResidual?.bailOnResidual) {
-            const r = U.quantity(value, "sweep");
-            if (r.residual) return FALLBACK;
-            return U.degrees(r.value);
-          }
-          return U.degrees(physical(value, "sweep", path, onResidual));
-        }
-        if (scalar.has(key) || (stackup && stackupScalar.has(key))) return Number(U.decimal(value));
-      }
-      return Number.isSafeInteger(value) ? value || 0 : Number(U.decimal(value));
-    }
-    if (typeof value === "string") return repair(value);
+  const plain = value => {
+    const proto = Object.getPrototypeOf(value);
+    return (proto === Object.prototype || proto === null) && !reserved(value) && !Object.hasOwn(value, "__proto__") &&
+      !Object.keys(value).some(name => /[\ud800-\udfff]/.test(name));
+  };
+  // The value a reopened file gives back for a live one: file.asRead(value, decode(file.written(encode(value)))) in one pass.
+  // It is value itself where the file changes nothing, else a copy of what changes. value stays as it was: parts of
+  // an import share their points, and a second reader of a point rounded in place would report no exact value for it.
+  function quantize(value, key, path, onResidual, file, stackup = false, omit = null) {
+    if (typeof value === "string") return file.written(value);
     if (value === null || typeof value === "boolean") return value;
-    if (typeof value !== "object") return FALLBACK;
-    if (Array.isArray(value)) {
-      if (geometry && vectors.has(key)) return quantizeVector(value, "length", path, onResidual, repair, depth);
-      if (geometry && key === "rotation") return quantizeVector(value, "angle", path, onResidual, repair, depth);
-      if (geometry && stackup && key === "bends") return FALLBACK;
-      const nextStackup = stackup || STACKUP_OWNERS.has(key);
-      for (let i = 0, n = value.length; i < n; i++) {
-        const part = value[i];
-        path.push(i);
-        const next = quantize(part, "", path, onResidual, repair, geometry, nextStackup, depth + 1);
-        path.pop();
-        if (next === FALLBACK) return FALLBACK;
-        if (!Object.is(next, part)) value[i] = next;
-      }
-      return value;
+    if (key.length >= 2 && key.charCodeAt(0) === 120 && key.charCodeAt(1) === 45) return file.asRead(value, file.written(value));
+    if (typeof value === "number") {
+      if (lengths.has(key)) return U.mm(physical(value, "length", path, onResidual));
+      if (clockwise.has(key)) return U.degrees((TURN - physical(value, "clockwise", path, onResidual)) % TURN) || 0;
+      if (key === "sweep" || key === "bendAngle") return U.degrees(physical(value, "sweep", path, onResidual));
+      return Number(U.decimal(value));
     }
-    if (!isPlainObj(value) || reserved(value) || Object.hasOwn(value, "__proto__")) return FALLBACK;
-    const nextStackup = stackup || STACKUP_OWNERS.has(key) || isLayerRecord(value, path.length);
-    const arc = geometry && arcShape(value) && typeof value.start === "number" && typeof value.end === "number" && typeof value.ccw === "boolean";
+    if (path.length > 512) throw Error("A format record is nested too deeply.");
+    const list = Array.isArray(value);
+    if (list) {
+      const kind = vectors.has(key) ? "length" : key === "rotation" ? "angle" : null;
+      if (kind) return quantizeVector(value, kind, path, onResidual, file);
+    }
+    if (list ? stackup && key === "bends" : typeof value !== "object" || !plain(value)) {
+      return file.asRead(value, decode(file.written(encode(value, key, path, onResidual, true, stackup)), key, false, true, undefined, stackup, !path.length));
+    }
+    const inStackup = stackup || STACKUP_OWNERS.has(key);
+    let out = value;
+    if (list) {
+      for (let i = 0; i < value.length; i++) {
+        path.push(i);
+        const next = quantize(value[i], "", path, onResidual, file, inStackup);
+        path.pop();
+        if (!Object.is(next, value[i])) { if (out === value) out = value.slice(); out[i] = next; }
+      }
+      return out;
+    }
+    const nextStackup = inStackup || isLayerRecord(value, path.length);
+    const arc = arcShape(value) && typeof value.start === "number" && typeof value.end === "number" && typeof value.ccw === "boolean";
     const keys = Object.keys(value);
     for (let i = 0; i < keys.length; i++) {
-      const name = keys[i];
-      if (omit?.has(name)) continue;
-      if (repair(name) !== name) return FALLBACK;
-      const part = value[name];
-      if (part === undefined || arc && (name === "start" || name === "end" || name === "ccw")) continue;
+      const name = keys[i], part = value[name];
+      if (part === undefined || omit?.has(name) || arc && (name === "start" || name === "end" || name === "ccw")) continue;
       path.push(name);
-      const next = quantize(part, name, path, onResidual, repair, geometry, nextStackup, depth + 1);
+      const next = quantize(part, name, path, onResidual, file, nextStackup);
       path.pop();
-      if (next === FALLBACK) return FALLBACK;
-      if (!Object.is(next, part)) value[name] = next;
+      if (!Object.is(next, part)) { if (out === value) out = {...value}; out[name] = next; }
     }
-    if (arc) {
-      if (!Number.isFinite(value.start) || !Number.isFinite(value.end)) return FALLBACK;
-      const direction = value.ccw ? 1 : -1;
-      const delta = (direction * (value.end - value.start) % 360 + 360) % 360;
-      const turn = delta && U.angle(delta, {signed: true}).value ? delta : 360;
-      if (onResidual?.bailOnResidual) {
-        const rs = U.quantity(value.start, "angle"), rw = U.quantity(direction * turn, "sweep");
-        if (rs.residual || rw.residual) return FALLBACK;
-        value.start = U.degrees(rs.value);
-        value.end = U.degrees((rs.value + rw.value + TURN) % TURN);
-        value.ccw = rw.value > 0;
-        return value;
-      }
-      path.push("start"); const qStart = physical(value.start, "angle", path, onResidual); path.pop();
-      path.push("sweep"); const qSweep = physical(direction * turn, "sweep", path, onResidual); path.pop();
-      value.start = U.degrees(qStart);
-      value.end = U.degrees((qStart + qSweep + TURN) % TURN);
-      value.ccw = qSweep > 0;
-    }
-    return value;
+    if (!arc) return out;
+    const {start, sweep} = arcTurn(value, path, onResidual);
+    return {...out, start: U.degrees(start), end: U.degrees((start + sweep + TURN) % TURN), ccw: sweep > 0};
   }
-  function quantizePoint(item, onResidual) {
-    const qx = quantizeLength(item.x, AT[0], onResidual), qy = quantizeLength(item.y, AT[1], onResidual);
-    if (qx === FALLBACK || qy === FALLBACK) return FALLBACK;
-    if (!Object.is(qx, item.x)) item.x = qx;
-    if (!Object.is(qy, item.y)) item.y = qy;
-    return true;
+  function quantizeVector(value, kind, path, onResidual, file) {
+    let out = value;
+    for (let i = 0; i < value.length; i++) {
+      const part = value[i];
+      path.push(i);
+      const next = Array.isArray(part) ? quantizeVector(part, kind, path, onResidual, file) :
+        typeof part === "number" ? (kind === "length" ? U.mm : U.degrees)(physical(part, kind, path, onResidual)) : file.asRead(part, file.written(part));
+      path.pop();
+      if (!Object.is(next, part)) { if (out === value) out = value.slice(); out[i] = next; }
+    }
+    return out;
   }
   const decodeFields = (value, omit) => decode(value, "", false, true, omit);
   const encodeOpaque = value => encode(value, "", [], undefined, false);
   const decodeOpaque = value => decode(value, "", false, false);
-  return Object.freeze({encode, decode, decodeFields, encodeOpaque, decodeOpaque, point, nativeField, quantize, quantizePoint, FALLBACK});
+  return Object.freeze({encode, decode, decodeFields, encodeOpaque, decodeOpaque, point, nativeField, quantize, plain});
 })();
