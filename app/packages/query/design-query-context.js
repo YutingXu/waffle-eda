@@ -287,7 +287,7 @@ globalThis.WaffleDesignQueryContext = (() => {
     const docs = project?.documents || (doc ? [doc] : []);
     const board = doc?.kind === "pcb" && canReadDoc(doc.id) ? doc : docs.find(d => canReadDoc(d.id) && d.kind === "pcb");
     const occurrence = opts.occurrence ?? (project && opts.instanceId ? instance(project,doc,opts.instanceId) : undefined);
-    let signals, netClasses, componentClasses, paths, schematicNets, geometry=opts.geometry;
+    let signals, netClasses, netClassSets, rawNetClassSets, diffPairByNet, diffPairClassSets, signalNets, roomIndex, componentClasses, paths, schematicNets, geometry=opts.geometry;
     const unrestricted = !(authority?.documentIds || authority?.canReadDocument || authority?.canReadItem);
     const derivedNets = doc?.kind === "schematic" && unrestricted;
     const population = opts.population || {};
@@ -304,7 +304,51 @@ globalThis.WaffleDesignQueryContext = (() => {
       const members = signalEnv()?.classes?.get(name);
       if (members != null || !board) return members;
       netClasses ??= G.WaffleRules?.netClasses?.(board,{project}) ?? board.rules?.netClasses ?? {};
-      return own(netClasses,name) ? netClasses[name] : undefined;
+      if (!own(netClasses,name)) return undefined;
+      const v = netClasses[name];
+      if (!Array.isArray(v)) return v;
+      netClassSets ??= new Map();
+      let set = netClassSets.get(name);
+      if (!set) netClassSets.set(name, set = new Set(v));
+      return set;
+    }
+    function ruleSet(cache, table, name) {
+      if (!own(table, name)) return null;
+      let set = cache.get(name);
+      if (set !== undefined) return set;
+      const v = table[name];
+      set = v instanceof Set ? v : Array.isArray(v) ? new Set(v) : null;
+      cache.set(name, set);
+      return set;
+    }
+    function roomByNameOrId(name, id) {
+      const rooms = doc?.rooms;
+      if (!Array.isArray(rooms) || !rooms.length) return null;
+      if (rooms.length <= 8) return rooms.find(r => r && (r.name === name || (id !== undefined && r.id === id))) || null;
+      if (!roomIndex || roomIndex.src !== rooms || roomIndex.len !== rooms.length) {
+        const byName = new Map(), byId = new Map();
+        for (let i = 0; i < rooms.length; i++) {
+          const r = rooms[i];
+          if (!r) continue;
+          if (r.name !== undefined && !byName.has(r.name)) byName.set(r.name, [i, r]);
+          if (r.id !== undefined && !byId.has(r.id)) byId.set(r.id, [i, r]);
+        }
+        roomIndex = {src: rooms, len: rooms.length, byName, byId};
+      }
+      const a = roomIndex.byName.get(name), b = id !== undefined ? roomIndex.byId.get(id) : undefined;
+      return a && b ? (a[0] <= b[0] ? a[1] : b[1]) : (a || b)?.[1] || null;
+    }
+    function legacyDiffPair(net) {
+      if (!net || !board?.rules?.diffPairs) return undefined;
+      if (!diffPairByNet) {
+        diffPairByNet = new Map();
+        for (const p of board.rules.diffPairs) {
+          if (!p) continue;
+          if (p.positive && !diffPairByNet.has(p.positive)) diffPairByNet.set(p.positive, p.name);
+          if (p.negative && !diffPairByNet.has(p.negative)) diffPairByNet.set(p.negative, p.name);
+        }
+      }
+      return diffPairByNet.get(net);
     }
     function geometryFor() {
       if (geometry===undefined && canReadDoc(doc?.id) && doc?.kind==="pcb") {
@@ -332,7 +376,13 @@ globalThis.WaffleDesignQueryContext = (() => {
         nets.set(x.name,new Set(members.filter(Boolean)));
         if (x.class) { if (!classes.has(x.class)) classes.set(x.class,new Set()); classes.get(x.class).add(x.name); }
       }
-      return paths = {nets,classes};
+      const classNets = new Map();
+      for (const [c, members] of classes) {
+        const set = new Set();
+        for (const m of members) for (const net of nets.get(m) || []) set.add(net);
+        classNets.set(c, set);
+      }
+      return paths = {nets,classes,classNets};
     }
     function resolveRef(input) {
       const denied={diagnostic:{code:"denied",message:"The requested reference is unavailable.",span:input.span}};
@@ -416,7 +466,7 @@ globalThis.WaffleDesignQueryContext = (() => {
         if (role === "polygon") return kind(row) === "polygon" && (row.name ?? row.polygon) === name;
         if (role === "room") {
           if (row.room === name || row.rooms?.includes(name)) return true;
-          const room = (doc?.rooms || []).find(r => r.name === name || r.id === target.id);
+          const room = roomByNameOrId(name, target.id);
           if (!room || !G.WaffleRooms?.inside) return false;
           const b = row.box, points = b ? [[b[0],b[1]],[b[2],b[1]],[b[2],b[3]],[b[0],b[3]]] : [row.at || [row.x,row.y]];
           return points.every(p => p.every(Number.isFinite) && G.WaffleRooms.inside(room,p));
@@ -430,21 +480,29 @@ globalThis.WaffleDesignQueryContext = (() => {
           const c = classMembers(name);
           return c ? (c.has?.(net) ?? c.includes(net)) : name === "All Nets" && !!net;
         }
-        const pair = row.pair || s?.pairOfNet?.get(net)?.name ||
-          board?.rules?.diffPairs?.find(p=>p.positive===net || p.negative===net)?.name;
+        const pair = row.pair || s?.pairOfNet?.get(net)?.name || legacyDiffPair(net);
         if (role === "diffpair") return pair === name || s?.signalOf?.(net)?.kind === "diff" && s.signalOf(net).name === name;
-        if (role === "diffpairclass") return s?.pairClasses?.get(name)?.has(pair) ?? !!(own(board?.rules?.diffPairClasses,name) && board.rules.diffPairClasses[name]?.includes?.(pair));
-        if (role === "signal") return s ? !!s.netsOfSignal?.(name)?.has(net) : pair === name || !!pathGroups().nets.get(name)?.has(net);
+        if (role === "diffpairclass") {
+          const pc = s?.pairClasses?.get(name);
+          if (pc) return pc.has(pair);
+          return !!ruleSet(diffPairClassSets ??= new Map(), board?.rules?.diffPairClasses, name)?.has(pair);
+        }
+        if (role === "signal") {
+          if (!s) return pair === name || !!pathGroups().nets.get(name)?.has(net);
+          signalNets ??= new Map();
+          let sn = signalNets.get(name);
+          if (sn === undefined) signalNets.set(name, sn = s.netsOfSignal?.(name) || null);
+          return !!sn?.has(net);
+        }
         if (role === "tag" && s) return !!s.hasTag?.(net,name);
         if (role === "xsignal") return row.xSignal != null ? row.xSignal === name : !!pathGroups().nets.get(name)?.has(net);
         if (role === "xsignalclass" || role === "tag") {
-          if (role === "tag" && (own(board?.rules?.netClasses,name) && board.rules.netClasses[name]?.includes?.(net) ||
-              own(board?.rules?.diffPairClasses,name) && board.rules.diffPairClasses[name]?.includes?.(pair))) return true;
+          if (role === "tag" && (ruleSet(rawNetClassSets ??= new Map(), board?.rules?.netClasses, name)?.has(net) ||
+              ruleSet(diffPairClassSets ??= new Map(), board?.rules?.diffPairClasses, name)?.has(pair))) return true;
           const xs = pathGroups(), members = xs.classes.get(name);
           if (!members) return false;
           if (row.xSignal != null) return members.has(row.xSignal);
-          for (const member of members) if (xs.nets.get(member)?.has(net)) return true;
-          return false;
+          return !!xs.classNets.get(name)?.has(net);
         }
         return null;
       });

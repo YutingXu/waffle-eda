@@ -842,9 +842,30 @@ globalThis.WaffleLibrary = (() => {
       if (changed.length) o.touched?.push({doc: d, items: changed});
       if (before) {
         const after = A.connectivity(d, defsById());
-        for (const item of d.items) if (touched.has(item.id)) {
-          for (const [key, net] of before.byPin) if (key.startsWith(item.id + "/") && !after.byPin.has(key)) {
-            const pin = key.slice(item.id.length + 1);
+        const touchedIds = new Set();
+        let hasSlashId = false;
+        for (const id of touched) {
+          const sid = String(id);
+          touchedIds.add(sid);
+          if (sid.includes("/")) hasSlashId = true;
+        }
+        const lostByPart = new Map();
+        for (const [key, net] of before.byPin) {
+          if (after.byPin.has(key)) continue;
+          for (let pos = key.indexOf("/"); pos !== -1; pos = key.indexOf("/", pos + 1)) {
+            const id = key.slice(0, pos);
+            if (touchedIds.has(id)) {
+              let list = lostByPart.get(id);
+              if (!list) lostByPart.set(id, list = []);
+              list.push([key.slice(pos + 1), net]);
+            }
+            if (!hasSlashId) break;
+          }
+        }
+        for (const item of d.items) {
+          const lost = lostByPart.get(String(item.id));
+          if (!lost) continue;
+          for (const [pin, net] of lost) {
             report.disconnected.push(item.ref + "." + pin);
             report.lostNets.push({ref: item.ref, pin, net, doc: d.name});
           }

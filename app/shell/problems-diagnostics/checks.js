@@ -856,7 +856,7 @@ globalThis.WaffleChecks = (() => {
       let recs = m.records.map(x => ({id: x.id, store: x.store, check: x.check, key: x.key, holds: x.holds, state: m.states.get(x.id), note: x.note, author: x.author || null,
         created: x.created || null, objects: x.objects.map(o => o.id), ...(x.places ? {places: x.places} : {}), document_id: x.doc, measure: x.measure || null}));
       if (action === "stale") recs = recs.filter(x => x.state === "stale");
-      if (a.ids?.length) recs = recs.filter(x => a.ids.includes(x.id));
+      if (a.ids?.length) { const want = new Set(a.ids); recs = recs.filter(x => want.has(x.id)); }
       const off = Math.max(0, a.offset | 0), lim = Math.min(500, Math.max(1, a.limit || 100));
       return {action, total: recs.length, stale: recs.filter(x => x.state === "stale").length, items: recs.slice(off, off + lim), next_offset: off + lim < recs.length ? off + lim : null,
         ...(r.diagnostics.length ? {complete: false, diagnostics: r.diagnostics.slice(0, lim)} : {})};

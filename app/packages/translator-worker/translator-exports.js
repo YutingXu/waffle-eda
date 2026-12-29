@@ -65,6 +65,9 @@ globalThis.WaffleTranslatorExports = (() => {
     if (projection?.length && prepared.choices.length) {
       const documents=new Map(p.documents.map(sheet=>[sheet.id,sheet]));
       const originalDocs=new Map(legacy.documents.map(sheet=>[sheet.id,sheet]));
+      const choiceDocs=new Set(prepared.choices.map(choice=>choice.document));
+      const itemIndex=(docs,cache,docId)=>{let m=cache.get(docId);if(!m){m=new Map();for(const i of docs.get(docId)?.items||[])if(!m.has(i.id))m.set(i.id,i);cache.set(docId,m);}return m;};
+      const origItems=new Map(), afterItems=new Map();
       const moved=new Map();
       for (const choice of prepared.choices) for (const frame of choice.frames) {
         for (const itemId of frame.moved) moved.set(JSON.stringify([choice.document,itemId]),frame.document);
@@ -72,9 +75,9 @@ globalThis.WaffleTranslatorExports = (() => {
       projection=projection.map(row=>{
         const documentId=moved.get(JSON.stringify([row.documentId,row.itemId])) || row.documentId;
         if (documentId!==row.documentId) return {...row,documentId};
-        if (!row.box || !prepared.choices.some(choice=>choice.document===documentId)) return row;
-        const before=originalDocs.get(documentId)?.items.find(i=>i.id===row.itemId);
-        const after=documents.get(documentId)?.items.find(i=>i.id===row.itemId);
+        if (!row.box || !choiceDocs.has(documentId)) return row;
+        const before=itemIndex(originalDocs,origItems,documentId).get(row.itemId);
+        const after=itemIndex(documents,afterItems,documentId).get(row.itemId);
         if (!before || !after || !Number.isFinite(before.x) || !Number.isFinite(before.y)) return row;
         const dx=after.x-before.x, dy=after.y-before.y;
         return {...row,box:row.box.map((n,index)=>n+(index%2?dy:dx))};

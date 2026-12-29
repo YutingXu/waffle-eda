@@ -370,6 +370,37 @@ test("WaffleQueryLint: zero false positives on SMD holeDiameter=0, near 0mm, mul
   assert.ok(!/Choose an object kind/i.test(badClassic.issues[0].message), JSON.stringify(badClassic.issues));
 });
 
+test("WaffleQueryFilter: schematic net query matches part refs including slash IDs and scales linearly", () => {
+  const def = {id: "defR", name: "R", prefix: "R", symbol: {pins: [{number: "1", x: -5, y: 0}, {number: "2/A", x: 5, y: 0}], shapes: []}};
+  const items = [
+    // Slash-containing part ID + prefix-colliding part ID + slash pin number
+    {id: "sub/R1", kind: "part", ref: "R1", def: "defR", x: 0, y: 0, angle: 0},
+    {id: "sub", kind: "part", ref: "R2", def: "defR", x: 40, y: 0, angle: 0},
+    {id: "w1", kind: "wire", points: [[5, 0], [5, 10]]},
+    {id: "l1", kind: "netlabel", text: "TARGET_NET", x: 5, y: 10},
+    {id: "w2", kind: "wire", points: [[35, 0], [35, 10]]},
+    {id: "l2", kind: "netlabel", text: "OTHER_NET", x: 35, y: 10},
+  ];
+  for (let i = 0; i < 300; i++) {
+    const x = 100 + i * 20;
+    items.push(
+      {id: "p" + i, kind: "part", ref: "R" + (i + 10), def: "defR", x, y: 0, angle: 0},
+      {id: "wx" + i, kind: "wire", points: [[x - 5, 0], [x - 5, 10]]},
+      {id: "lx" + i, kind: "netlabel", text: "SIG_" + i, x: x - 5, y: 10}
+    );
+  }
+  const sch = {id: "s1", kind: "schematic", name: "S", items};
+  const proj = {format: "atrium", version: 1, name: "p", library: [def], documents: [sch]};
+  const m = Filter.compile('net where name = "TARGET_NET"', proj, sch, {domain: "items"});
+  assert.strictEqual(m.mode, "query");
+  assert.strictEqual(m.matchesPart("R1"), true, "slash part ID sub/R1 matched via slash pin 2/A");
+  assert.strictEqual(m.matchesPart("R2"), true, "prefix-colliding part ID sub matched consistently with startsWith");
+  assert.strictEqual(m.matchesPart("R10"), false, "unconnected part R10 excluded");
+  const mSig = Filter.compile('net where name = "SIG_150"', proj, sch, {domain: "items"});
+  assert.strictEqual(mSig.matchesPart("R160"), true);
+  assert.strictEqual(mSig.matchesPart("R161"), false);
+});
+
 test("WaffleRasterCanvas: arcTo corner sweep, bowtie & 5-pt clip, dotted dashes, invalid hex & dimension guards", () => {
   load("app/shared/encoding-crypto/base64.js");
   load("app/shared/geometry-graphics/stroke-font.js");

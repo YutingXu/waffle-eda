@@ -272,6 +272,178 @@ function run() {
     pr = M.merge(files[0], files[2], files[1]); deq([row(pr.project, "pour-gnd").copperBasis, stale(pr.project), stale(res(pr))], [tb, [], ["pour-gnd"]]);
     row(files[1], "pour-gnd").name = "One"; row(files[2], "pour-gnd").name = "Two";
     const ch = M.merge(...files).conflicts.find(c => c.objectId === "pour-gnd"); deq([ch.fields, ch.ours.copperBasis, ch.theirs.copperBasis], [["name"], ob, tb]);
+    { // Oracle parity: O(N) collection ordering, renumber, and resolve("both") match naive references.
+      const naiveOrder = (oIds, tIds, mergedSet) => {
+        const order = oIds.filter(id => mergedSet.has(id));
+        const placed = new Set(order);
+        tIds.forEach((id, n) => {
+          if (placed.has(id) || !mergedSet.has(id)) return;
+          let at = -1;
+          for (let k = n - 1; k >= 0 && at < 0; k--) at = order.indexOf(tIds[k]);
+          if (at < 0) {
+            let next = -1;
+            for (let k = n + 1; k < tIds.length && next < 0; k++) next = order.indexOf(tIds[k]);
+            at = next < 0 ? order.length - 1 : next - 1;
+          }
+          order.splice(at + 1, 0, id); placed.add(id);
+        });
+        for (const id of mergedSet) if (!placed.has(id)) order.push(id);
+        return order;
+      };
+      const rnd = H.lcg(42);
+      const mk = items => ({format: "atrium", version: 1, name: "o", library: [], documents: [{id: "d1", kind: "pcb", name: "B", items}]});
+      for (let trial = 0; trial < 150; trial++) {
+        const nBase = trial < 5 ? trial : 1 + rnd(14);
+        const baseItems = [], oursItems = [], theirsItems = [];
+        for (let i = 0; i < nBase; i++) baseItems.push({id: "b" + i, kind: "via", x: i, y: 0, diameter: 0.6, drill: 0.3});
+        for (const it of baseItems) {
+          if (rnd(3) !== 0) oursItems.push({...it});
+          if (rnd(3) !== 0) theirsItems.push({...it});
+        }
+        // Random insertions on both sides at front, middle, and end.
+        const addO = rnd(5), addT = rnd(7);
+        for (let i = 0; i < addO; i++) oursItems.splice(rnd(oursItems.length + 1), 0, {id: "oa" + i, kind: "via", x: 100 + i, y: 0, diameter: 0.6, drill: 0.3});
+        for (let i = 0; i < addT; i++) theirsItems.splice(rnd(theirsItems.length + 1), 0, {id: "ta" + i, kind: "via", x: 200 + i, y: 0, diameter: 0.6, drill: 0.3});
+        // Permute theirs occasionally.
+        if (trial % 4 === 0) for (let i = theirsItems.length - 1; i > 0; i--) { const j = rnd(i + 1); [theirsItems[i], theirsItems[j]] = [theirsItems[j], theirsItems[i]]; }
+        const r = M.merge(mk(baseItems), mk(oursItems), mk(theirsItems));
+        const actualIds = r.project.documents[0].items.map(x => x.id);
+        const mergedSet = new Set(actualIds);
+        const expectedIds = naiveOrder(oursItems.map(x => x.id), theirsItems.map(x => x.id), mergedSet);
+        deq(actualIds, expectedIds, "collection order parity trial " + trial);
+      }
+      // Resolve parity with gaps in refs (R1, R2, R4, R5...), mixed choices ("ours"/"theirs"/"both") and deletions.
+      const bParts = [
+        {id: "p1", kind: "part", ref: "R1", x: 0, y: 0, def: "d"},
+        {id: "p2", kind: "part", ref: "R2", x: 1, y: 0, def: "d"},
+        {id: "p4", kind: "part", ref: "R4", x: 2, y: 0, def: "d"},
+        {id: "p5", kind: "part", ref: "R5", x: 3, y: 0, def: "d"},
+        {id: "p6", kind: "part", ref: "R6", x: 4, y: 0, def: "d"},
+      ];
+      const oParts = bParts.map((p, i) => i === 2 ? {...p, x: 20} : {...p, y: 1});
+      const tParts = bParts.filter((_, i) => i !== 2).map(p => ({...p, y: 2}));
+      const r = M.merge(mk(bParts), mk(oParts), mk(tParts));
+      const byObj = new Map(r.conflicts.map(c => [c.objectId, c.id]));
+      const resolved = M.resolve(r, {
+        [byObj.get("p1")]: "both",   // takes gap R3!
+        [byObj.get("p2")]: "both",   // skips R3..R6, takes R7!
+        [byObj.get("p4")]: "theirs", // deleted on theirs -> frees R4!
+        [byObj.get("p5")]: "both",   // skips R6, R7 -> takes R8 (start=5)!
+        [byObj.get("p6")]: "theirs", // keeps R6 with y=2
+      });
+      const refs = resolved.documents[0].items.map(x => x.ref);
+      deq(refs, ["R1", "R3", "R2", "R7", "R5", "R8", "R6"], "resolve ref-gap parity");
+      eq(resolved.documents[0].items.find(x => x.id === "p6").y, 2);
+      // Bulk resolve("both") scaling: 1000 conflicts on 2000 parts must finish well inside linear time.
+      const N2 = 2000, C = 1000, bb = [], oo = [], tt = [];
+      for (let i = 0; i < N2; i++) {
+        bb.push({id: "k" + i, kind: "part", ref: "R" + (i + 1), x: i, y: 0, def: "d"});
+        oo.push({id: "k" + i, kind: "part", ref: "R" + (i + 1), x: i, y: i < C ? 1 : 0, def: "d"});
+        tt.push({id: "k" + i, kind: "part", ref: "R" + (i + 1), x: i, y: i < C ? 2 : 0, def: "d"});
+      }
+      const bulk = M.merge(mk(bb), mk(oo), mk(tt));
+      const pickAll = Object.fromEntries(bulk.conflicts.map(c => [c.id, "both"]));
+      const t2 = Date.now(), out = M.resolve(bulk, pickAll), ms = Date.now() - t2;
+      const outItems = out.documents[0].items;
+      eq(outItems.length, N2 + C);
+      eq(new Set(outItems.map(x => x.ref)).size, N2 + C, "every resolved copy gets a distinct ref");
+      ok(ms < 2000, "bulk resolve(both) stayed linear (" + ms + " ms)");
+      // Container part (keyed sub-array bodies3d) with field-level ref conflict interleaved with "both" conflicts.
+      {
+        const cBase = [
+          {id: "p0", kind: "part", ref: "R1", x: 0, y: 0, def: "d"},
+          {id: "p1", kind: "part", ref: "R10", x: 5, y: 0, def: "d", bodies3d: [{id: "b1", file: "a.step"}]},
+          {id: "p2", kind: "part", ref: "R19", x: 10, y: 0, def: "d"},
+        ];
+        const cOurs = [
+          {id: "p0", kind: "part", ref: "R1", x: 0, y: 1, def: "d"},
+          {id: "p1", kind: "part", ref: "R15", x: 5, y: 0, def: "d", bodies3d: [{id: "b1", file: "a.step"}]},
+          {id: "p2", kind: "part", ref: "R19", x: 10, y: 1, def: "d"},
+        ];
+        const cTheirs = [
+          {id: "p0", kind: "part", ref: "R1", x: 0, y: 2, def: "d"},
+          {id: "p1", kind: "part", ref: "R20", x: 5, y: 0, def: "d", bodies3d: [{id: "b1", file: "a.step"}]},
+          {id: "p2", kind: "part", ref: "R19", x: 10, y: 2, def: "d"},
+        ];
+        const cr = M.merge(mk(cBase), mk(cOurs), mk(cTheirs));
+        const cMap = new Map(cr.conflicts.map(c => [c.path.map(s => typeof s === "object" ? s.id : s).join("."), c.id]));
+        const cRes = M.resolve(cr, {
+          [cMap.get("documents.d1.items.p0")]: "both",
+          [cMap.get("documents.d1.items.p1.ref")]: "theirs",
+          [cMap.get("documents.d1.items.p2")]: "both",
+        });
+        deq(cRes.documents[0].items.map(x => x.ref), ["R1", "R2", "R20", "R19", "R21"],
+          "field-level ref conflict on container part updates ref index so subsequent both gets R21");
+        // Also verify vacating a ref on a container part makes it available to a later "both".
+        const cRes2 = M.resolve(cr, {
+          [cMap.get("documents.d1.items.p0")]: "both",
+          [cMap.get("documents.d1.items.p1.ref")]: "theirs",
+        });
+        eq(cRes2.documents[0].items.find(x => x.id === "p1").ref, "R20");
+      }
+      // Interleaved deletions + "both" conflicts on the same stem must stay subquadratic and match naive oracle.
+      {
+        const M2 = 2000, ib = [], io = [], it = [];
+        for (let i = 0; i < M2; i++) {
+          ib.push({id: "x" + i, kind: "part", ref: "R" + (i + 1), x: i, y: 0, def: "d"});
+          io.push({id: "x" + i, kind: "part", ref: "R" + (i + 1), x: i, y: 1, def: "d"});
+          if (i % 2 === 1) it.push({id: "x" + i, kind: "part", ref: "R" + (i + 1), x: i, y: 2, def: "d"});
+        }
+        const ir = M.merge(mk(ib), mk(io), mk(it));
+        const ichoices = {};
+        for (const c of ir.conflicts) ichoices[c.id] = c.status === "deleted-theirs" ? "theirs" : "both";
+        const t3 = Date.now(), iout = M.resolve(ir, ichoices), ims = Date.now() - t3;
+        const irefs = iout.documents[0].items.map(x => x.ref);
+        eq(irefs.length, M2, "1000 deleted + 1000 both -> 2000 parts");
+        eq(new Set(irefs).size, M2, "every interleaved resolved ref is unique");
+        ok(ims < 2000, "interleaved delete+both stayed subquadratic (" + ims + " ms)");
+      }
+      // Round 2 regression: collection() ordering with reordered anchors & leading theirs-only runs,
+      // plus resolve() reverse-order multi-after flush and non-string keyed path entries.
+      {
+        const ordBase = [{id: "a", kind: "part", ref: "R1", x: 0, y: 0, def: "d"}, {id: "b", kind: "part", ref: "R2", x: 1, y: 0, def: "d"}];
+        const ordOurs = [{id: "a", kind: "part", ref: "R1", x: 1, y: 0, def: "d"}, {id: "b", kind: "part", ref: "R2", x: 1, y: 0, def: "d"}];
+        const ordTheirs = [
+          {id: "x0", kind: "part", ref: "R3", x: 2, y: 0, def: "d"},
+          {id: "x1", kind: "part", ref: "R4", x: 3, y: 0, def: "d"},
+          {id: "b", kind: "part", ref: "R2", x: 1, y: 0, def: "d"},
+          {id: "y0", kind: "part", ref: "R5", x: 4, y: 0, def: "d"},
+          {id: "a", kind: "part", ref: "R1", x: 0, y: 0, def: "d"},
+          {id: "z0", kind: "part", ref: "R6", x: 5, y: 0, def: "d"},
+        ];
+        const or = M.merge(mk(ordBase), mk(ordOurs), mk(ordTheirs));
+        deq(or.project.documents[0].items.map(i => i.id), ["a", "z0", "x0", "x1", "b", "y0"],
+          "collection() places leading theirs-only run before first kept successor and chains trailing runs");
+
+        // Resolve with crafted numeric-ID entry + repeated same-slot "both" (reverse flush matches splice).
+        const synth = {
+          project: mk([{id: 1, kind: "part", ref: "R1", x: 0, y: 0, def: "d"}]),
+          conflicts: [
+            {id: "c1", path: ["documents", {id: "d1"}, "items", {id: 1}], both: true,
+              ours: {id: 1, kind: "part", ref: "R1", x: 1, y: 0, def: "d"},
+              theirs: {id: 1, kind: "part", ref: "R1", x: 2, y: 0, def: "d"}},
+            {id: "c2", path: ["documents", {id: "d1"}, "items", {id: 1}], both: true,
+              ours: {id: 1, kind: "part", ref: "R1", x: 1, y: 0, def: "d"},
+              theirs: {id: 1, kind: "part", ref: "R1", x: 3, y: 0, def: "d"}},
+          ],
+        };
+        const sres = M.resolve(synth, {c1: "both", c2: "both"}, new Map([["c1", "copy1"], ["c2", "copy2"]]));
+        deq(sres.documents[0].items.map(i => [i.id, i.x, i.ref]), [[1, 1, "R1"], ["copy2", 3, "R3"], ["copy1", 2, "R2"]],
+          "numeric-id slot resolves in place and repeated same-slot both matches splice(idx+1, 0, after) order");
+
+        // Replacing an entry with an id-less value must evict the old id from byId so a later conflict cannot overwrite the slot.
+        const evict = {
+          project: mk([{id: "old", kind: "part", ref: "R1", x: 0, y: 0, def: "d"}]),
+          conflicts: [
+            {id: "e1", path: ["documents", {id: "d1"}, "items", {id: "old"}], ours: {kind: "part", ref: "R1", x: 5, y: 0, def: "d"}, theirs: {id: "old", kind: "part", ref: "R1", x: 6, y: 0, def: "d"}},
+            {id: "e2", path: ["documents", {id: "d1"}, "items", {id: "old"}], ours: {id: "old", kind: "part", ref: "R2", x: 9, y: 0, def: "d"}, theirs: {id: "old", kind: "part", ref: "R2", x: 10, y: 0, def: "d"}},
+          ],
+        };
+        const eres = M.resolve(evict, {e1: "ours", e2: "ours"});
+        deq(eres.documents[0].items.map(i => [i.id ?? null, i.x]), [[null, 5], ["old", 9]],
+          "replacing an item with an id-less value evicts old id from byId");
+      }
+    }
     const {project: big} = denseBoard(160, {id: null}), [bo, bt] = pair(big), pts = i => i.documents[0].items.filter(x => x.kind === "part");
     pts(bo).slice(0, 200).forEach(p => { p.x += 1; }); pts(bt).slice(200, 400).forEach(p => { p.y += 1; });
     const t1 = Date.now(), br = M.merge(big, bo, bt); deq([br.conflicts.length, br.stats.changes], [0, 400]); ok(Date.now() - t1 < 20000);

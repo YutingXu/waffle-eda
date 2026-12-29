@@ -339,7 +339,11 @@ globalThis.WaffleFolderProject = (() => {
     // priorBases). It goes beside the edits and is none: a merge and a review of the changes go without it. others: an
     // edit of the library or the settings can end the copper of a board that has no edit of its own. That board is
     // written too, unless someone else holds it.
-    const rewritten = new WeakSet(), rewrites = (doc,bases) => bases.some(([id,basis]) => doc.items.find(item => item.id === id)?.copperBasis !== basis);
+    const rewritten = new WeakSet(), rewrites = (doc,bases) => {
+      if (bases.length <= 1) return bases.some(([id,basis]) => doc.items.find(item => item.id === id)?.copperBasis !== basis);
+      const byId = new Map(doc.items.map(item => [item.id, item]));
+      return bases.some(([id,basis]) => byId.get(id)?.copperBasis !== basis);
+    };
     function withPrior(rows, {others = true, settings = others && sharedEdit} = {}) {
       const here = new Set(rows.map(row => row.id)), edited = rows.filter(row => row.kind === "library"), out = rows.map(row => {
         const copperBases = row.deleted ? [] : WaffleCopper.priorBases(owners.get(row.id),project,true);
@@ -1724,7 +1728,7 @@ globalThis.WaffleFolderProject = (() => {
     async function definitionsFirst(reader, rows, removed, written) {
       const placed = rows.filter(row => row.kind === "library" && unreadListed(row.id));
       const named = removed.length ? await usedInFolder(reader,removed.map(row => row.id),written) : new Set();
-      const used = new Set(removed.filter(row => named.has(row.id) || !rows.includes(row)).map(row => row.id));
+      const rowSet = new Set(rows), used = new Set(removed.filter(row => named.has(row.id) || !rowSet.has(row)).map(row => row.id));
       if (!used.size && !placed.length) return used;
       try { await loadDefinitions(reader,[...used,...placed.map(row => row.id)],"definition",readAbort.signal); }
       // (One placed here whose file is gone from the folder is written as new.)
@@ -2110,8 +2114,11 @@ globalThis.WaffleFolderProject = (() => {
       }
       if (local.openTabs?.some(id => leaving.has(id))) setView({openTabs:local.openTabs.filter(id => !leaving.has(id))});
       const apply = () => {
-        for (const list of [project.documents,project.library])
-          for (let i = list.length - 1; i >= 0; i--) if (leaving.has(list[i].id)) list.splice(i,1);
+        for (const list of [project.documents,project.library]) {
+          let w = 0;
+          for (let i = 0; i < list.length; i++) if (!leaving.has(list[i].id)) list[w++] = list[i];
+          list.length = w;
+        }
       };
       if (o.uninstall) o.uninstall(project,apply,ids); else apply();
       await worker.run("forget",{ids});
