@@ -1365,6 +1365,57 @@ async function segmentKeys(page) {
   return out;
 }
 
+// A segmented control at every width of a dock or a dialog's column, in each place that fills it: every label lies in
+// its segment on one line, every segment in the track and the track in its row, on whole pixels; segments are equal
+// where equal ones hold their words, and beside its caption the control starts on the value column.
+async function segmentRoom(page) {
+  return page.evaluate(async () => {
+    const K = await WaffleLazy.need("WaffleUIKit"), preset = WaffleTheme.get().preset;
+    const box = K.el("div"), faults = [], seen = {stacked:0, beside:0, twoLines:0};
+    box.style.cssText = "position:fixed;inset:0 auto auto 0;--ui-prop-label:84px"; document.body.append(box);
+    const fill = g => { g.dataset.fill = ""; return g; }, plain = g => { const d = K.el("div"); d.append(g); return d; };
+    const sets = [["Top", "Bottom"], ["Stroke", "TrueType", "BarCode"], ["Row", "Column", "Grid"], ["Simple", "Top-Mid-Bot", "Full stack"],
+      ["A · Most", "B · Nominal", "C · Least"], ["All", "Net", "Connection", "Component", "Area"]];
+    const field = K.propRow("Field", K.field({value:"1"}));
+    box.append(field);
+    const groups = sets.flatMap(words => [["row", g => K.propRow("Caption", g)], ["row with help", g => K.propRow("Caption", g, {help:"A note."})], ["fill", g => fill(g)],
+      ["setting", g => K.settingRow("Setting", g)], ["plain", plain]].map(([place, put]) => {
+      const g = K.segmented(words, {value:words[0], label:words.join("/")}); box.append(put(g)); return {g, place, words};
+    }));
+    for (const theme of ["light", "hc"]) {
+      WaffleTheme.set({preset:theme});
+      for (let width = 160; width <= 480; width += 5) {
+        box.style.inlineSize = width + "px";
+        const column = field.children[1].getBoundingClientRect().left;
+        for (const {g, place, words} of groups) {
+          const track = g.getBoundingClientRect(), within = (a, b) => a.left >= b.left - .1 && a.right <= b.right + .1;
+          const fault = what => faults.push(`${theme} ${width} ${place} ${words.join("/")}: ${what}`);
+          const boxes = [...g.children].map(s => s.getBoundingClientRect()), tops = new Set(boxes.map(b => b.top)).size;
+          for (const [i, s] of [...g.children].entries()) {
+            const range = document.createRange(); range.selectNodeContents(s);
+            const text = [...range.getClientRects()];
+            if (text.length !== 1 || !within(text[0], boxes[i])) fault("the label leaves its segment: " + words[i]);
+            if (!within(boxes[i], track)) fault("a segment leaves the track: " + words[i]);
+          }
+          if (place !== "setting" && !within(track, box.getBoundingClientRect())) fault("the track leaves its row");
+          if (track.height !== Math.round(track.height)) fault("a height of " + track.height);
+          if (tops > 1) seen.twoLines++;
+          if (!place.startsWith("row")) continue;
+          const caption = g.previousElementSibling, own = caption.getBoundingClientRect().bottom <= track.top;
+          seen[own ? "stacked" : "beside"]++;
+          if (Math.abs(track.left - (own ? 0 : column)) > .1) fault("off its column by " + (track.left - (own ? 0 : column)));
+          if (tops > 1 && !own) fault("two lines beside the caption");
+          const longest = Math.max(...[...g.children].map(s => { const r = document.createRange(); r.selectNodeContents(s); return r.getBoundingClientRect().width; }));
+          const widths = boxes.map(b => b.width), equal = track.width / words.length;
+          if (tops === 1 && equal > longest + 20 && Math.max(...widths) - Math.min(...widths) > .1) fault("unequal segments with room for equal ones");
+        }
+      }
+    }
+    WaffleTheme.set({preset}); box.remove();
+    return {faults:faults.slice(0, 12), count:faults.length, seen:Object.values(seen).every(n => n > 0)};
+  });
+}
+
 // B: a K.list of choices is one tab stop with arrows, in each of its modes (radiogroup, listbox, multi), with rows
 // replaced after it is built, beside K.reorderable, a row being named, a row's menu and a caller that handles the
 // arrows itself (they never both step).
@@ -2224,6 +2275,7 @@ async function libraryParts(browser, touch) {
       changes:["connection", "component", "all", "all", "component", "net", "radiogroup", true]};
     assert.deepEqual(await segmentKeys(page), {band:segSteps, popover:segSteps, dialog:segSteps},
       "A: a segmented control is a radio group with one tab stop; arrows, Home and End move the choice in a toolbar band, a popover and a dialog");
+    assert.deepEqual(await segmentRoom(page), {faults:[], count:0, seen:true}, "a segmented control keeps every label in its segment at every width");
     assert.deepEqual(await listKeys(page), {
       radio:{stops:1, down:"Shortest first", wrap:"Fanout first", after:{runs:["Shortest first", "Balanced", "Fanout first"], checked:"Fanout first"}, stopsAfter:1},
       box:{stops:1, down:"U2", end:"U3", clamped:"U3", clicks:["U3", "U1"], open:true, replacedStops:1, replaced:"Q2"},

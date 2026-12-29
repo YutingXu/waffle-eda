@@ -567,7 +567,7 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
 
 /* A segment is as wide as its words, and so is the group: where a line has no room for them all, the segments go on
    the next one. Only a text longer than the whole line (a document's name) breaks inside its segment. */
-:where(.ui-segmented) {display:inline-flex;flex-wrap:wrap;align-items:stretch;min-width:fit-content;max-width:100%;row-gap:var(--ui-segment-line-gap,2px)}
+:where(.ui-segmented) {display:inline-flex;flex-wrap:wrap;align-items:stretch;min-width:fit-content;max-width:100%;row-gap:var(--ui-segment-line-gap,2px);padding-inline-start:1px}
 :where(.ui-segment):is(button,label) {
   position:relative;
   box-sizing:border-box;
@@ -586,7 +586,8 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
   cursor:default;
 }
 :where(.ui-segment:not(:has(> *))):is(button) {display:inline-block;align-content:center}
-:where(.ui-segment) + :where(.ui-segment) {margin-inline-start:-1px}
+/* Neighbours share a border; the group's padding takes back what the first segment of each line gives. */
+:where(.ui-segment):is(button,label) {margin-inline-start:-1px}
 :where(.ui-segment:not(:first-child)):is(button,label) {border-start-start-radius:0;border-end-start-radius:0}
 :where(.ui-segment:not(:last-child)):is(button,label) {border-start-end-radius:0;border-end-end-radius:0}
 :where(.ui-segment):hover:not(:disabled,:has(:disabled)) {background:var(--button-hover)}
