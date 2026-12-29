@@ -663,6 +663,14 @@ async function test(browser) {
       const F = await WaffleLazy.need("WaffleFabProfiles"), h = WaffleNavHost;
       h.edit(() => F.install(h.doc(), F.applyProfile(h.doc(), "oshpark-2l", {project: h.project()}), h.project()), "profile", [{doc: h.doc(), items: [], fields: true}]);
     });
+    // A board with only the fab profile of a preset, as an older version stored it, shows which one is in use.
+    const stored = await page.evaluate(() => JSON.stringify(WaffleNavHost.doc().fabProfile));
+    await page.evaluate(() => { WaffleNavHost.doc().fabProfile = {id: "jlcpcb-4l"}; });
+    await act(page, "fab-preset");
+    const used = win.locator(".ui-manager-side").getByRole("option").filter({has: page.locator(".ui-badge", {hasText: "Applied"})});
+    await used.waitFor(); assert.match(await used.textContent(), /JLCPCB 4-layer/);
+    await win.getByRole("button", {name: "Cancel", exact: true}).click();
+    await page.evaluate(stored => { WaffleNavHost.doc().fabProfile = JSON.parse(stored); }, stored);
     // Both commands open the one window: the list, the file actions and the changes.
     for (const command of ["fab-preset", "fabProfiles"]) {
       await act(page, command);

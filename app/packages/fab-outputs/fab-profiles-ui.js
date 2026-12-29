@@ -198,7 +198,8 @@ globalThis.WaffleFabProfilesUI = (() => {
     body.append(side, main);
     const selectedRow = () => lists.querySelector(".ui-row[aria-selected=true]"), focusRow = () => selectedRow()?.focus({preventScroll: true});
     const tier = p => { const t = val(p.costTier) || "base"; return t === "base" ? "Lowest-cost options" : t === "extra" ? "Extra-cost option" : "Standard option"; };
-    const applied = x => x.preset ? ctx.doc.fabPreset?.id === x.preset.id : ctx.doc.fabProfile?.id === x.profile.id;
+    // A board of an older version may carry only the fab profile of a preset.
+    const applied = x => x.preset && ctx.doc.fabPreset?.id === x.preset.id || !!x.profile && ctx.doc.fabProfile?.id === x.profile.id;
     // Each group is a K.list picker (its keys: one tab stop, arrows, Enter or Space or a press picks).
     function paintList() {
       const groups = new Map();
