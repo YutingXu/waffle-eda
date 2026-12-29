@@ -226,7 +226,7 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `customise-waffle` | Customise Waffle | help | interactive only: per-user editor preference stored in the browser; no design change. |
 | `cut` | Cut | edit | interactive only: system clipboard; covered by duplicate and delete_items. |
 | `delete` | Delete | edit | `delete_items` |
-| `delete-net-copper` | Delete net copper | route | `delete_items` |
+| `delete-net-copper` | Net | route | `delete_items` |
 | `delete-pick` | Delete objects by clicking | packages/onboarding-compat/altium-keys.js registerAction | `delete_items` |
 | `deselect` | Deselect all | shell/commands-keymap/keymap.js | interactive only: pointer/keyboard-cursor and live-session keys; headless commands take explicit IDs and coordinates. |
 | `design-query-panel` | Query | window | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). Run Design Query searches, counts, saved groups and rule applicability via run_command butter.query.*. |

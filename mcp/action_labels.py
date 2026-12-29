@@ -119,7 +119,7 @@ LABELS = {
     "customise-waffle": ["Customise Waffle"],
     "cut": ["Cut"],
     "delete": ["Delete", "Delete selection"],
-    "delete-net-copper": ["Delete net copper"],
+    "delete-net-copper": ["Net", "Delete net copper"],
     "delete-pick": ["Delete objects by clicking"],
     "deselect": ["Deselect all"],
     "design-query-panel": ["Query", "Query panel"],

@@ -40,6 +40,7 @@ HEADLESS_TOOLS |= {"mcad_status", "import_mcad_changes", "export_idx"}  # ECAD-M
 HEADLESS_TOOLS |= {"si_analysis", "stress_check"}  # SI-lite, component stress
 HEADLESS_TOOLS |= {"pdn_analyze"}  # PDN Analyzer
 HEADLESS_TOOLS |= {"thermal_map", "current_capacity_check"}  # thermal: temperature rise map, IPC-2152
+HEADLESS_TOOLS |= {"extract_parasitics", "emc_screen"}  # PEEC parasitics, EMC screening
 HEADLESS_TOOLS |= {"si_simulate"}  # Signal Integrity extension engine (extensions/si)
 HEADLESS_TOOLS |= {"xsignals", "topology", "field_solve"}  # high-speed suite
 HEADLESS_TOOLS |= {"signals"}  # signals and tags (signals-panel.js)
