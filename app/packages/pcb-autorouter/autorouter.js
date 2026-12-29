@@ -833,7 +833,9 @@ function WaffleRouteCore(geometry = globalThis.WaffleGeometry) {
       };
       function groute(n, a, b) {
         const ta = job.terms[a], tb = job.terms[b], lm = nets[n].lm;
-        gstamp++;
+        gstamp += 2;
+        if (gstamp > 0xfffffff0) { gst.fill(0); gstamp = 2; }
+        const closed = gstamp + 1;
         gq.clear();
         const tgx = Math.floor((tb.x - ox) / g / GK), tgy = Math.floor((tb.y - oy) / g / GK);
         const targets = new Set();
@@ -844,9 +846,12 @@ function WaffleRouteCore(geometry = globalThis.WaffleGeometry) {
         let found = -1, guard = 0;
         while (gq.size && guard++ < 4 * GL) {
           const id = gq.pop();
+          if (gst[id] === closed) continue;
+          gst[id] = closed;
           if (targets.has(id)) { found = id; break; }
           const l = (id / GN) | 0, c = id - l * GN, x = c % GW, y = (c / GW) | 0, gc = gcost[id];
           const step = (nid, base) => {
+            if (gst[nid] === closed) return;
             const over = Math.max(0, use[nid] + (mine?.has(nid) ? 0 : 1) - cap[nid]);
             const cost = gc + (base + ghist[nid]) * (1 + pf * over) + (cap[nid] < 0.5 ? 4 : 0);
             if (gst[nid] !== gstamp || cost < gcost[nid] - 1e-9) { gst[nid] = gstamp; gcost[nid] = cost; gfrom[nid] = id; gq.push(cost + h(nid), nid); }
@@ -1126,22 +1131,26 @@ function WaffleRouteCore(geometry = globalThis.WaffleGeometry) {
     }
     // Replace 90 degree corners by two 45 degree corners, as long as the setback allows.
     function recornerVerts(n, v, setback) {
+      if (v.length < 3) return v;
+      const out = [v[0]];
       for (let i = 1; i < v.length - 1; i++) {
-        const d1 = sdir(v[i - 1], v[i]), d2 = sdir(v[i], v[i + 1]);
-        if (d1[0] * d2[0] + d1[1] * d2[1] !== 0) continue;
-        const kmax = Math.min(steps(v[i - 1], v[i]) - (i > 1 ? 1 : 0), steps(v[i], v[i + 1]) - (i + 2 < v.length ? 1 : 0), setback);
+        const prev = out[out.length - 1], cur = v[i], next = v[i + 1];
+        const d1 = sdir(prev, cur), d2 = sdir(cur, next);
+        if (d1[0] * d2[0] + d1[1] * d2[1] !== 0) { out.push(cur); continue; }
+        const kmax = Math.min(steps(prev, cur) - (out.length > 1 ? 1 : 0), steps(cur, next) - (i + 2 < v.length ? 1 : 0), setback);
+        let replaced = false;
         for (let k = kmax; k >= 1; k--) {
-          const from = v[i] - (d1[1] * W + d1[0]) * k, to = v[i] + (d2[1] * W + d2[0]) * k, cells = leg(from, to);
+          const from = cur - (d1[1] * W + d1[0]) * k, to = cur + (d2[1] * W + d2[0]) * k, cells = leg(from, to);
           if (!cells || !legalLeg(n, from, cells)) continue;
-          const repl = [];
-          if (from !== v[i - 1]) repl.push(from);
-          if (to !== v[i + 1]) repl.push(to);
-          v = [...v.slice(0, i), ...repl, ...v.slice(i + 1)];
-          i += repl.length - 1;
+          if (from !== prev) out.push(from);
+          if (to !== next) out.push(to);
+          replaced = true;
           break;
         }
+        if (!replaced) out.push(cur);
       }
-      return v;
+      out.push(v[v.length - 1]);
+      return out;
     }
     const straightenRun = (n, nodes) => expand(straightenVerts(n, corners(nodes)));
     const recornerRun = (n, nodes, setback) => expand(recornerVerts(n, corners(nodes), setback));
@@ -2059,7 +2068,10 @@ globalThis.WaffleAutorouter = (() => {
       const box = K.list(rows, {label, multi: true}), picked = () => rows.filter(r => r.getAttribute("aria-selected") === "true").map(r => r.dataset.value);
       return Object.assign(box, {picked});
     };
-    const netList = chooser("Nets", unroutedNets.map(n => [n, n, String(airwires.filter(a => a.net === n).length), sel.nets.includes(n)]));
+    const netCounts = new Map();
+    for (const a of airwires) netCounts.set(a.net, (netCounts.get(a.net) || 0) + 1);
+    const selNetSet = new Set(sel.nets);
+    const netList = chooser("Nets", unroutedNets.map(n => [n, n, String(netCounts.get(n) || 0), selNetSet.has(n)]));
     const selParts = new Set(sel.components);
     const connList = chooser("Connections", airwires.map((a, i) => [String(i), a.net + ": " + a.fromLabel + " → " + a.toLabel, null, selParts.has(a.fromId) || selParts.has(a.toId)]));
     const partList = doc.items.filter(i => i.kind === "part").sort((a, b) => String(a.ref).localeCompare(String(b.ref), undefined, {numeric: true}));

@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 // Cross-project Layout Block Extraction and Transplant (eval-kit copy workflow).
 //
 // Extracts a self-contained layout block from a source project (native Waffle or
@@ -312,27 +313,57 @@ globalThis.WaffleLayoutTransplant = (() => {
   // name stay two nets when the instances sit side by side on one sheet.
   const SHEET_GAP = 25.4;
   const onWire = (p, w) => w.points.some((b, n) => n > 0 && A().nearSegment(p, w.points[n - 1], b) < 1e-4);
+  const wirePadBox = w => {
+    const b = boxOfPoints(w.points);
+    return b ? [b[0] - 1e-3, b[1] - 1e-3, b[2] + 1e-3, b[3] + 1e-3] : null;
+  };
   // The wires on a path between terminals: one that meets kept wires and terminals at a single point (a branch
-  // off a T counts once) leads nowhere the block keeps.
+  // off a T counts once) leads nowhere the block keeps. Spatial adjacency + queue-based peeling in O((W + T) log W).
   function pathWires(wires, terminals) {
-    const key = A().pointKey, links = new Map(wires.map(w => [w, []]));
+    if (!wires.length) return [];
+    const key = A().pointKey, links = new Map(wires.map(w => [w, []])), ends = new Map(wires.map(w => [w, []]));
+    const boxes = new Map(), indexOf = new Map(), verts = new Map();
     for (let i = 0; i < wires.length; i++) {
-      for (let j = i + 1; j < wires.length; j++) {
-        const a = wires[i], b = wires[j];
-        const at = [...A().wireVertices(a.points).filter(p => onWire(p, b)), ...A().wireVertices(b.points).filter(p => onWire(p, a))].map(key);
+      const w = wires[i];
+      indexOf.set(w, i);
+      boxes.set(w, wirePadBox(w));
+      verts.set(w, A().wireVertices(w.points));
+    }
+    const wireIdx = globalThis.WaffleSpatial.create(wires, w => boxes.get(w), 10);
+    for (let i = 0; i < wires.length; i++) {
+      const a = wires[i], ba = boxes.get(a);
+      if (!ba) continue;
+      for (const b of wireIdx.query(ba)) {
+        if (indexOf.get(b) <= i) continue;
+        const at = [...verts.get(a).filter(p => onWire(p, b)), ...verts.get(b).filter(p => onWire(p, a))].map(key);
         if (!at.length) continue;
         links.get(a).push([b, at]);
         links.get(b).push([a, at]);
       }
     }
-    const ends = new Map(wires.map(w => [w, terminals.filter(t => onWire(t, w)).map(key)]));
-    const kept = new Set(wires);
-    for (let changed = true; changed;) {
-      changed = false;
-      for (const w of kept) {
-        if (new Set([...ends.get(w), ...links.get(w).flatMap(([o, at]) => kept.has(o) ? at : [])]).size > 1) continue;
-        kept.delete(w);
-        changed = true;
+    for (const t of terminals) {
+      const tk = key(t);
+      for (const w of wireIdx.query([t[0] - 1e-3, t[1] - 1e-3, t[0] + 1e-3, t[1] + 1e-3])) {
+        if (onWire(t, w)) ends.get(w).push(tk);
+      }
+    }
+    const kept = new Set(wires), ptCount = new Map(), queue = [], queued = new Set();
+    for (const w of wires) {
+      const counts = new Map();
+      for (const pk of ends.get(w)) counts.set(pk, (counts.get(pk) || 0) + 1);
+      for (const [, at] of links.get(w)) for (const pk of at) counts.set(pk, (counts.get(pk) || 0) + 1);
+      ptCount.set(w, counts);
+      if (counts.size <= 1) { queued.add(w); queue.push(w); }
+    }
+    for (let head = 0; head < queue.length; head++) {
+      const w = queue[head];
+      if (!kept.has(w)) continue;
+      kept.delete(w);
+      for (const [o, at] of links.get(w)) {
+        if (!kept.has(o)) continue;
+        const m = ptCount.get(o);
+        for (const pk of at) { const c = (m.get(pk) || 0) - 1; if (c <= 0) m.delete(pk); else m.set(pk, c); }
+        if (m.size <= 1 && !queued.has(o)) { queued.add(o); queue.push(o); }
       }
     }
     return wires.filter(w => kept.has(w));
@@ -397,12 +428,14 @@ globalThis.WaffleLayoutTransplant = (() => {
         }
       }
       const attached = live.filter(i => i.kind === "wire" && nets.has(conn.byWire.get(i.id)));
-      const near = wires => {
+      const wireIndex = wires => {
+        const idx = globalThis.WaffleSpatial.create(wires, wirePadBox, 10);
         const keys = new Set(pins.map(A().pointKey));
         for (const w of wires) for (const p of w.points) keys.add(A().pointKey(p));
-        return p => keys.has(A().pointKey(p)) || wires.some(w => onWire(p, w));
+        const find = p => idx.query([p[0] - 1e-3, p[1] - 1e-3, p[0] + 1e-3, p[1] + 1e-3]).find(w => onWire(p, w));
+        return {find, near: p => keys.has(A().pointKey(p)) || !!find(p)};
       };
-      const onAttached = near(attached), wireAt = p => attached.find(w => onWire(p, w));
+      const attachedIdx = wireIndex(attached), onAttached = attachedIdx.near, wireAt = attachedIdx.find;
       const tags = live.filter(i => A().isNetTag(i) && onAttached([i.x, i.y]));
       // Objects on the captured nets that a block cannot carry (bus entries, sheet entries, harnesses). A group
       // with no net tag keeps its wires to the first of them, and a label there keeps the net's compiled name.
@@ -419,7 +452,7 @@ globalThis.WaffleLayoutTransplant = (() => {
           stops.push({kind: "netlabel", text, x: p[0], y: p[1], angle: 0});
         }
       }
-      const wires = pathWires(attached, [...pins, ...[...tags, ...stops].map(t => [t.x, t.y])]), touches = near(wires);
+      const wires = pathWires(attached, [...pins, ...[...tags, ...stops].map(t => [t.x, t.y])]), touches = wireIndex(wires).near;
       const picked = [...symbols.keys(), ...wires, ...stops];
       for (const i of live) if (carried.has(i.kind) && touches([i.x, i.y])) picked.push(i);
       grid ??= sheet.grid || 2.54;
@@ -1601,6 +1634,7 @@ globalThis.WaffleLayoutTransplant = (() => {
 
     // 3. Prepare library definitions for created parts (reusing matching defs when identical).
     const defIdMap = new Map();
+    const defMatcher = P().definitionMatcher(targetProject.library);
     const ensureDef = srcDefId => {
       if (defIdMap.has(srcDefId)) return defIdMap.get(srcDefId);
       const raw = srcDefs.get(srcDefId);
@@ -1611,7 +1645,7 @@ globalThis.WaffleLayoutTransplant = (() => {
       if (Array.isArray(clean.footprints)) {
         for (const fp of clean.footprints) remapFootprintInnerLayers(fp, layerInfo.rawMapping);
       }
-      const hit = P().matchingDefinition(targetProject.library, clean);
+      const hit = defMatcher.match(clean);
       let id;
       if (hit) {
         id = hit.id;
@@ -1619,6 +1653,7 @@ globalThis.WaffleLayoutTransplant = (() => {
         clean.id = A().id();
         targetProject.library.push(clean);
         targetDefs.set(clean.id, clean);
+        defMatcher.add(clean);
         id = clean.id;
       }
       defIdMap.set(srcDefId, id);
@@ -1763,7 +1798,8 @@ globalThis.WaffleLayoutTransplant = (() => {
     // 8. Wrap transplanted components and copper in a locked room.
     let room = null;
     if (createRoom && (transplantedPartIds.length || roomPoints.length >= 3)) {
-      const parts = targetDoc.items.filter(i => i.kind === "part" && transplantedPartIds.includes(i.id));
+      const partIdSet = new Set(transplantedPartIds);
+      const parts = targetDoc.items.filter(i => i.kind === "part" && partIdSet.has(i.id));
       const pts = roomPoints.length >= 3 ? roomPoints : R().around(parts, targetDefs, 1);
       if (pts) {
         const roomName = R().uniqueName(targetDoc, o.room_name || block.name || "Transplanted block");
@@ -1880,9 +1916,9 @@ globalThis.WaffleLayoutTransplant = (() => {
       const schDefMap = new Map();
       for (const sd of block.schematic.library || []) {
         const clean = A().clone(sd);
-        const hit = P().matchingDefinition(targetProject.library, clean);
+        const hit = defMatcher.match(clean);
         if (hit) schDefMap.set(sd.id, hit.id);
-        else { clean.id = A().id(); targetProject.library.push(clean); schDefMap.set(sd.id, clean.id); }
+        else { clean.id = A().id(); targetProject.library.push(clean); defMatcher.add(clean); schDefMap.set(sd.id, clean.id); }
       }
       const offset = o.schematic_at && finitePt(o.schematic_at) ? o.schematic_at : [25.4, 25.4];
       for (const src of block.schematic.items) {
@@ -1979,17 +2015,19 @@ globalThis.WaffleLayoutTransplant = (() => {
 
     // 10c. What hangs off the objects moved or narrowed follows them now, not only when the commit ends: the pours below
     // fill around it, and the checks and the report are of the board as it stays.
-    globalThis.WaffleBoardEdit.settle(targetDoc, targetProject, defsMap(targetProject));
+    const finalDefs = defsMap(targetProject);
+    globalThis.WaffleBoardEdit.settle(targetDoc, targetProject, finalDefs);
 
     // 11. Repour transplanted polygons automatically.
+    const targetById = new Map(targetDoc.items.map(i => [i.id, i]));
     let pourResult = {repoured: 0, regions: 0, failed: []};
-    const pourTargets = transplantedPolygons.filter(id => !targetDoc.items.find(i => i.id === id)?.cutout);
+    const pourTargets = transplantedPolygons.filter(id => !targetById.get(id)?.cutout);
     if (repour && pourTargets.length) {
       const PP = globalThis.WafflePolygonPour;
       if (PP?.repourOne) {
-        pourResult = PP.pourReport(PP.pourOutcome(PP.repourOne(targetDoc, defsMap(targetProject), pourTargets, {project: targetProject})));
+        pourResult = PP.pourReport(PP.pourOutcome(PP.repourOne(targetDoc, finalDefs, pourTargets, {project: targetProject})));
       } else {
-        pourResult.failed = R().repour(targetDoc, defsMap(targetProject), pourTargets).failed;
+        pourResult.failed = R().repour(targetDoc, finalDefs, pourTargets).failed;
       }
     }
 
@@ -2011,8 +2049,8 @@ globalThis.WaffleLayoutTransplant = (() => {
 
     const placedPts = [];
     for (const id of transplantedIds) {
-      const item = targetDoc.items.find(i => i.id === id);
-      const b = item && itemBox(item, defsMap(targetProject));
+      const item = targetById.get(id);
+      const b = item && itemBox(item, finalDefs);
       if (b) placedPts.push([b[0], b[1]], [b[2], b[3]]);
     }
     const placedBounds = boxOfPoints(placedPts)?.map(v => round(v, 3)) || null;

@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 if (!globalThis.WaffleRegionLimits && typeof require === "function") require("../pcb-routing/region-limits.js");
 // Smart placement of support components (Tools › Component placement › Place decoupling,
 // Place Terminations, Place Support Components; MCP place_support_components).
@@ -157,14 +158,15 @@ globalThis.WaffleSupportPlace = (() => {
       const x = Waffle.units.record({id: r.id, ref: r.ref, kind, value: r.value, size: sizeOf(r.fp), target: tgt, ...extra}, "reason");
       roles.push(x); taken.add(r.id); return x;
     };
-    const ics = M.parts.filter(r => r.type === "ic");
+    const ics = M.parts.filter(r => r.type === "ic"), byRef = new Map();
+    for (const q of M.parts) if (!byRef.has(q.ref)) byRef.set(q.ref, q);
     // Manual overrides first.
     for (const r of M.parts) {
       const o = over[r.id];
       if (!o || typeof o !== "object") continue;
       if (o.kind === "none") { taken.add(r.id); continue; }
       if (!KINDS.includes(o.kind)) continue;
-      const t = M.parts.find(q => q.ref === o.ref), pad = t?.pads.find(p => p.number === String(o.pin ?? ""));
+      const t = byRef.get(o.ref), pad = t?.pads.find(p => p.number === String(o.pin ?? ""));
       if (o.kind === "connector") { role(r, "connector", null, {manual: true, reason: "Set by hand."}); continue; }
       if (!t || !pad) { notes.push(r.ref + ": its placement role names " + (o.ref || "?") + " pin " + (o.pin ?? "?") + ", which is not on the board. Detected instead."); continue; }
       const g = r.pads.find(p => isGround(p.net)), other = r.pads.find(p => p !== g && p.net === pad.net) || r.pads.find(p => p !== g);
@@ -206,10 +208,14 @@ globalThis.WaffleSupportPlace = (() => {
       caps.push({c, g, pw, pins, f: farads(c.value)});
     }
     const load = new Map(), bulkLoad = new Map(), key = e => e.part.id + "/" + e.pad.number;
-    const small = caps.filter(x => !(x.f >= 1e-6)), bulk = caps.filter(x => x.f >= 1e-6);
     // The capacitors nearest their IC on the schematic choose first; smaller values first.
-    const near = x => Math.min(...x.pins.map(e => schDist(x.c, e.part, e.pad.number)));
-    small.sort((a, b) => near(a) - near(b) || (a.f || 0) - (b.f || 0) || natural(a.c.ref, b.c.ref));
+    for (const x of caps) {
+      let best = Infinity;
+      for (const e of x.pins) { const d = schDist(x.c, e.part, e.pad.number); if (d < best) best = d; }
+      x.near = best;
+    }
+    const small = caps.filter(x => !(x.f >= 1e-6)), bulk = caps.filter(x => x.f >= 1e-6);
+    small.sort((a, b) => a.near - b.near || (a.f || 0) - (b.f || 0) || natural(a.c.ref, b.c.ref));
     for (const x of small) {
       let best = null;
       for (const e of x.pins) {
@@ -221,7 +227,7 @@ globalThis.WaffleSupportPlace = (() => {
       role(x.c, "decoupling", target(best.e.part, best.e.pad), {net: x.pw.net, ground: x.g.net, farads: x.f,
         reason: ["Capacitor between " + x.pw.net + " and " + x.g.net + "; ", d < 1000 ? ["drawn ", Waffle.units.length(d, 0), " from this pin on " + (x.c.sch?.doc.name || "the same sheet")] : "on another sheet than the IC", "."]});
     }
-    for (const x of bulk.sort((a, b) => near(a) - near(b) || natural(a.c.ref, b.c.ref))) {
+    for (const x of bulk.sort((a, b) => a.near - b.near || natural(a.c.ref, b.c.ref))) {
       let best = null;
       for (const e of x.pins) {
         const cost = schDist(x.c, e.part, e.pad.number) + 40 * (bulkLoad.get(key(e)) || 0);
@@ -290,14 +296,24 @@ globalThis.WaffleSupportPlace = (() => {
   }
   // Copper (tracks, vias, arcs) that touches a part's pads: such parts are never moved.
   function copperOn(board, M) {
-    const out = new Set(), byNet = new Map();
-    for (const r of M.parts) for (const p of r.pads) if (p.net) { if (!byNet.has(p.net)) byNet.set(p.net, []); byNet.get(p.net).push({r, p}); }
-    const touch = (pt, {r, p}) => Math.abs(pt[0] - p.at[0]) <= Math.max(p.w, p.h) / 2 + 0.05 && Math.abs(pt[1] - p.at[1]) <= Math.max(p.w, p.h) / 2 + 0.05;
+    const out = new Set(), padEntries = [], netSet = new Set();
+    for (const r of M.parts) for (const p of r.pads) if (p.net) {
+      const m = Math.max(p.w, p.h) / 2 + 0.05;
+      if (!Number.isFinite(m)) continue;
+      netSet.add(p.net);
+      padEntries.push({r, p, m, box: [p.at[0] - m - 1e-9, p.at[1] - m - 1e-9, p.at[0] + m + 1e-9, p.at[1] + m + 1e-9]});
+    }
+    if (!padEntries.length) return out;
+    const padIndex = globalThis.WaffleSpatial.create(padEntries, e => e.box, 2);
     for (const i of board.items) {
-      if (!i.net || !(i.kind === "track" || i.kind === "via" || i.kind === "arc")) continue;
-      const list = byNet.get(i.net); if (!list) continue;
+      if (!i.net || !netSet.has(i.net) || !(i.kind === "track" || i.kind === "via" || i.kind === "arc")) continue;
       const pts = i.kind === "via" ? [[i.x, i.y]] : (i.points || [[i.x, i.y]]);
-      for (const e of list) if (!out.has(e.r.id) && pts.some(pt => touch(pt, e))) out.add(e.r.id);
+      for (const pt of pts) {
+        if (!Array.isArray(pt)) continue;
+        for (const e of padIndex.query([pt[0], pt[1], pt[0], pt[1]])) {
+          if (e.p.net === i.net && !out.has(e.r.id) && Math.abs(pt[0] - e.p.at[0]) <= e.m && Math.abs(pt[1] - e.p.at[1]) <= e.m) out.add(e.r.id);
+        }
+      }
     }
     return out;
   }
@@ -353,8 +369,13 @@ globalThis.WaffleSupportPlace = (() => {
     }
     // Keep-outs that stay put: the board's and those in the footprints that do not move (WafflePCBDraw.boardKeepouts,
     // the DRC's reader). A part that moves takes its own along (carried), and they hold off the parts in M.bodies.
+    const SP = globalThis.WaffleSpatial;
+    const obsIndex = {Top: SP.create(obstacles.Top, b => b, 4), Bottom: SP.create(obstacles.Bottom, b => b, 4)};
+    const obsRank = {Top: obstacles.Top.length, Bottom: obstacles.Bottom.length};
     M.keepouts = Draw().boardKeepouts(board, M.defs, staying.map(p => p.item));
     M.bodies = staying.map(p => ({part: p, side: p.side, box: p.box}));
+    M.keepoutIndex = SP.create(M.keepouts, k => k.box, 4); M.keepoutRank = M.keepouts.length;
+    M.bodyIndex = SP.create(M.bodies, b => b.box, 4); M.bodyRank = M.bodies.length;
     const moves = [], order = {crystal: 0, load: 1, decoupling: 2, bulk: 3, termination: 4, pullup: 5, pulldown: 5, connector: 6};
     // Per pin: smaller capacitors first, so the smallest value sits closest.
     roles.sort((a, b) => order[a.kind] - order[b.kind] || natural(a.target?.ref || "", b.target?.ref || "") || natural(a.target?.pin || "", b.target?.pin || "") ||
@@ -362,12 +383,14 @@ globalThis.WaffleSupportPlace = (() => {
     const placed = new Map();
     for (const r of roles) {
       const part = M.byId.get(r.id);
-      const m = r.kind === "connector" ? edgeMove(M, part, outline, obstacles, P) : place(M, part, r, obstacles, P, placed, outline);
+      const m = r.kind === "connector" ? edgeMove(M, part, outline, obsIndex, P) : place(M, part, r, obsIndex, P, placed, outline);
       if (!m) { skipped.push({id: r.id, ref: r.ref, reason: "no room"}); continue; }
       m.kind = r.kind; m.role = r; m.text = explain(r);
       m.far = m.distance != null && m.distance > P.maxDistance + 1e-6;
-      moves.push(m); obstacles[m.to.layer].push(m.box); placed.set(r.id, m);
-      M.bodies.push({part, side: m.to.layer, box: m.box}); M.keepouts.push(...carried(M, part, m.to.layer, m.to));
+      moves.push(m); obsIndex[m.to.layer].insert(m.box, obsRank[m.to.layer]++); placed.set(r.id, m);
+      const body = {part, side: m.to.layer, box: m.box};
+      M.bodies.push(body); M.bodyIndex.insert(body, M.bodyRank++);
+      for (const k of carried(M, part, m.to.layer, m.to)) { M.keepouts.push(k); M.keepoutIndex.insert(k, M.keepoutRank++); }
     }
     const far = moves.filter(m => m.far);
     if (far.length) notes.push([far.length + " part" + (far.length === 1 ? " is" : "s are") + " farther than ", P.maxDistance, " from " + (far.length === 1 ? "its" : "their") + " pin: " + far.map(m => m.ref).join(", ") + "."]);
@@ -443,7 +466,7 @@ globalThis.WaffleSupportPlace = (() => {
     for (const c of cands) {
       const box = [c.x + c.lb[0], c.y + c.lb[1], c.x + c.lb[2], c.y + c.lb[3]];
       if (side === t.side && hits(box, tb, gap - 1e-6)) continue;
-      if (obs.some(o => hits(box, o, gap))) continue;
+      if (obs.query([box[0] - gap, box[1] - gap, box[2] + gap, box[3] + gap]).some(o => hits(box, o, gap))) continue;
       if (inOutline && !boxInside(outline, box)) continue;
       if (keptOut(M, part, side, box, c)) continue;
       const it = part.item, angle = side === part.side ? c.angle : c.angle;
@@ -464,8 +487,8 @@ globalThis.WaffleSupportPlace = (() => {
   // holds off a part that stays put or moved before it, or covers free copper it restricts (keepoutCopperTest, the
   // DRC's decision; built on the first part that carries a keep-out).
   function keptOut(M, part, side, box, to) {
-    if (M.keepouts.some(k => hits(box, k.box) && holds(M, k, part, side))) return true;
-    return carried(M, part, side, to).some(k => M.bodies.some(b => b.part !== part && hits(k.box, b.box) && holds(M, k, b.part, b.side)) ||
+    if (M.keepoutIndex.query(box).some(k => hits(box, k.box) && holds(M, k, part, side))) return true;
+    return carried(M, part, side, to).some(k => M.bodyIndex.query(k.box).some(b => b.part !== part && hits(k.box, b.box) && holds(M, k, b.part, b.side)) ||
       (M.copper ??= Draw().keepoutCopperTest(M.board, M.defs))(k.k, k.layers, k.box));
   }
   // A moving part's own keep-outs where `to` puts them: its footprint's (WafflePCBDraw.footprintKeepouts) in its own
@@ -477,12 +500,17 @@ globalThis.WaffleSupportPlace = (() => {
     return local.map(({k, box: b, layers}) => ({k, box: worldBox(flip ? [-b[2], b[1], -b[0], b[3]] : b, to.x, to.y, to.angle),
       layers: flip && layers !== "all" ? layers.map(l => A().pcbMirror.layer(l, inner)) : layers}));
   }
-  const viaKeptOut = (M, v) => M.keepouts.some(k => A().keepoutBlocks(k.k, "via") &&
-    hits([v.at[0] - v.diameter / 2, v.at[1] - v.diameter / 2, v.at[0] + v.diameter / 2, v.at[1] + v.diameter / 2], k.box)) || regionForbids(M, v);
+  function viaKeptOut(M, v) {
+    const vb = [v.at[0] - v.diameter / 2, v.at[1] - v.diameter / 2, v.at[0] + v.diameter / 2, v.at[1] + v.diameter / 2];
+    return M.keepoutIndex.query(vb).some(k => A().keepoutBlocks(k.k, "via") && hits(vb, k.box)) || regionForbids(M, v);
+  }
   // Does a flex region, a bend or a region without an outer layer forbid through via v (region-limits.js)?
   function regionForbids(M, v) {
-    const limits = globalThis.WaffleRegionLimits.of(M.board, M.defs);
-    return !!limits?.viaDenial(limits.vias(globalThis.WaffleRules.resolver(M.board, {project: M.project, defs: M.defs}), v.net, 0, 127), v.at, v.diameter / 2, v.drill / 2);
+    if (M.regionLimits === undefined) M.regionLimits = globalThis.WaffleRegionLimits.of(M.board, M.defs) || null;
+    const limits = M.regionLimits;
+    if (!limits) return false;
+    M.ruleResolver ??= globalThis.WaffleRules.resolver(M.board, {project: M.project, defs: M.defs});
+    return !!limits.viaDenial(limits.vias(M.ruleResolver, v.net, 0, 127), v.at, v.diameter / 2, v.drill / 2);
   }
   // A suggested ground via just beyond the ground pad, along the outward direction.
   function viaFor(part, pads, nearPad, c, dir, ground) {
@@ -499,7 +527,8 @@ globalThis.WaffleSupportPlace = (() => {
     if (Math.abs(dx) < 1e-6 && Math.abs(dy) < 1e-6) return null;
     const box = [b[0] + dx, b[1] + dy, b[2] + dx, b[3] + dy];
     const to = {x: snap(it.x + dx), y: snap(it.y + dy), angle: it.angle || 0, layer: part.side};
-    if (obstacles[part.side].some(o => hits(box, o, P.gap)) || keptOut(M, part, part.side, box, to)) return null;
+    const gap = P.gap;
+    if (obstacles[part.side].query([box[0] - gap, box[1] - gap, box[2] + gap, box[3] + gap]).some(o => hits(box, o, gap)) || keptOut(M, part, part.side, box, to)) return null;
     return {id: part.id, ref: part.ref, from: {x: it.x, y: it.y, angle: it.angle || 0, layer: part.side}, to,
       target: null, anchor: null, near: null, distance: null, box: box.map(r4), via: null};
   }

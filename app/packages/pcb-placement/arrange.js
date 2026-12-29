@@ -20,9 +20,9 @@ if (!globalThis.WaffleGeometry && typeof require === "function") require("../../
 //      strongest connection first, so each part has placed neighbours to sit next to.
 //   3. Packing on a grid (at most 400 × 400 cells, at least 0.25 mm): cells outside the outline,
 //      within the margin of its edge, in a cutout or under a fixed footprint are blocked. A
-//      summed-area table answers "is this box free" in O(1). The first part of a cluster goes
-//      to the free spot nearest the top-left, reading order; each other part to the free spot
-//      nearest the centre of its already placed neighbours (weighted by shared nets).
+//      per-row horizontal free-run table (updated only on modified rows) lets scans skip blocked
+//      runs directly, finds the first reading-order spot for seeds, and expands rings around the
+//      target for cluster members.
 //   4. Keep-outs, as the DRC reads them (WafflePCBDraw.boardKeepouts) and as auto placement checks a position: a spot
 //      is skipped when a keep-out there holds the part off (keepoutHoldsPart), or when one of the part's own
 //      keep-outs would hold off a footprint already there or cover free copper it restricts (keepoutCopperTest).
@@ -90,6 +90,140 @@ globalThis.WaffleArrange = (() => {
       if (n) out.add(String(n));
     }
     return out;
+  }
+
+  // Exact cluster growth order via a binary max-heap on (quantized weight, area, -insertionOrder).
+  // Signal net weights are sums of 1/d for d in 1..11 (LCM = 27720), so distinct sums differ by >= 3.6e-5 >> 1e-12.
+  function orderClusters(rec, link, area) {
+    const seen = new Set(), order = [];
+    const byArea = [...rec].sort((a, b) => area(b) - area(a) || String(a.item.ref || "").localeCompare(String(b.item.ref || ""), "en", {numeric: true}) || a.n - b.n);
+    const areas = rec.map(area), heap = [];
+    const better = (a, b) => a.q !== b.q ? a.q > b.q : a.a !== b.a ? a.a > b.a : a.s < b.s;
+    const push = item => {
+      let i = heap.length; heap.push(item);
+      while (i > 0) { const p = (i - 1) >> 1; if (!better(item, heap[p])) break; heap[i] = heap[p]; i = p; }
+      heap[i] = item;
+    };
+    const pop = () => {
+      const top = heap[0], last = heap.pop();
+      if (heap.length) {
+        let i = 0;
+        for (;;) {
+          let c = 2 * i + 1; if (c >= heap.length) break;
+          if (c + 1 < heap.length && better(heap[c + 1], heap[c])) c++;
+          if (!better(heap[c], last)) break;
+          heap[i] = heap[c]; i = c;
+        }
+        heap[i] = last;
+      }
+      return top;
+    };
+    let clusters = 0;
+    for (const seed of byArea) {
+      if (seen.has(seed.n)) continue;
+      clusters++; seen.add(seed.n); order.push({r: seed, seed: true});
+      const gain = new Map(), seq = new Map();
+      let nextSeq = 0;
+      heap.length = 0;
+      const add = r => {
+        for (const [m, w] of link[r.n]) {
+          if (seen.has(m)) continue;
+          if (!seq.has(m)) seq.set(m, nextSeq++);
+          const nw = (gain.get(m) || 0) + w;
+          gain.set(m, nw);
+          push({m, w: nw, q: Math.round(nw * 1e9), a: areas[m], s: seq.get(m)});
+        }
+      };
+      add(seed);
+      while (heap.length) {
+        const top = pop();
+        if (seen.has(top.m) || gain.get(top.m) !== top.w) continue;
+        gain.delete(top.m); seen.add(top.m); order.push({r: rec[top.m], seed: false}); add(rec[top.m]);
+      }
+    }
+    return {order, clusters};
+  }
+  // Find best grid cell for `r`: reading-order first free cell for seeds; expanding ring + tight sub-box for targets.
+  function findGridSpot(G, r, target, at, keptOut) {
+    const {nx, ny, region, step, rowMax, busySkip} = G;
+    const maxI = nx - r.cw, maxJ = ny - r.ch;
+    if (maxI < 0 || maxJ < 0) return null;
+    if (!target) {
+      outer: for (let j = 0; j <= maxJ; j++) {
+        for (let jj = j; jj < j + r.ch; jj++) if (rowMax[jj] < r.cw) { j = jj; continue outer; }
+        const y = region[1] + j * step;
+        for (let i = 0; i <= maxI; ) {
+          const sk = busySkip(i, j, r.cw, r.ch);
+          if (sk) { i += sk; continue; }
+          const x = region[0] + i * step;
+          if (!keptOut(r, at(r, x, y))) return [i, j];
+          i++;
+        }
+      }
+      return null;
+    }
+    const tx = target[0] - r.w / 2, ty = target[1] - r.h / 2;
+    const fi = (tx - region[0]) / step, fj = (ty - region[1]) / step;
+    const ci = Math.max(0, Math.min(maxI, Math.round(fi))), cj = Math.max(0, Math.min(maxJ, Math.round(fj)));
+    let ub = Infinity;
+    const maxRad = Math.max(ci, maxI - ci, cj, maxJ - cj);
+    const rowFits = j => { for (let jj = j; jj < j + r.ch; jj++) if (rowMax[jj] < r.cw) return false; return true; };
+    const checkEdgeRow = (j, iLo, iHi) => {
+      if (j < 0 || j > maxJ || !rowFits(j)) return false;
+      const y = region[1] + j * step;
+      for (let i = iLo; i <= iHi; ) {
+        const sk = busySkip(i, j, r.cw, r.ch);
+        if (sk) { i += sk; continue; }
+        const x = region[0] + i * step;
+        if (!keptOut(r, at(r, x, y))) { ub = Math.hypot(x + r.w / 2 - target[0], y + r.h / 2 - target[1]); return true; }
+        i++;
+      }
+      return false;
+    };
+    const checkEdgeCol = (i, jLo, jHi) => {
+      if (i < 0 || i > maxI) return false;
+      const x = region[0] + i * step;
+      for (let j = jLo; j <= jHi; j++) {
+        if (rowMax[j] < r.cw || busySkip(i, j, r.cw, r.ch)) continue;
+        const y = region[1] + j * step;
+        if (!keptOut(r, at(r, x, y))) { ub = Math.hypot(x + r.w / 2 - target[0], y + r.h / 2 - target[1]); return true; }
+      }
+      return false;
+    };
+    for (let rad = 0; rad <= maxRad && ub === Infinity; rad++) {
+      if (rad === 0) { checkEdgeCol(ci, cj, cj); continue; }
+      const iLo = Math.max(0, ci - rad), iHi = Math.min(maxI, ci + rad);
+      const jLo = Math.max(0, cj - rad + 1), jHi = Math.min(maxJ, cj + rad - 1);
+      if (checkEdgeRow(cj - rad, iLo, iHi) || checkEdgeRow(cj + rad, iLo, iHi)) break;
+      if (checkEdgeCol(ci - rad, jLo, jHi) || checkEdgeCol(ci + rad, jLo, jHi)) break;
+    }
+    if (ub === Infinity) return null;
+    let radCells = Math.ceil(ub / step) + 1, bs = Infinity, best = null;
+    let j0 = Math.max(0, Math.floor(fj - radCells)), j1 = Math.min(maxJ, Math.ceil(fj + radCells));
+    let i0 = Math.max(0, Math.floor(fi - radCells)), i1 = Math.min(maxI, Math.ceil(fi + radCells));
+    outerT: for (let j = j0; j <= j1; j++) {
+      for (let jj = j; jj < j + r.ch; jj++) if (rowMax[jj] < r.cw) { j = jj; continue outerT; }
+      const y = region[1] + j * step, dy = y + r.h / 2 - target[1];
+      if (Math.abs(dy) >= bs + 1e-9) continue;
+      for (let i = i0; i <= i1; ) {
+        const sk = busySkip(i, j, r.cw, r.ch);
+        if (sk) { i += sk; continue; }
+        const x = region[0] + i * step;
+        const s = Math.hypot(x + r.w / 2 - target[0], dy);
+        if (s < bs - 1e-9 && !keptOut(r, at(r, x, y))) {
+          bs = s; best = [i, j];
+          const nr = Math.ceil(bs / step) + 1;
+          if (nr < radCells) {
+            radCells = nr;
+            j1 = Math.min(j1, Math.ceil(fj + radCells));
+            i0 = Math.max(i0, Math.floor(fi - radCells));
+            i1 = Math.min(i1, Math.ceil(fi + radCells));
+          }
+        }
+        i++;
+      }
+    }
+    return best;
   }
 
   function plan(doc, defs, o = {}) {
@@ -168,12 +302,27 @@ globalThis.WaffleArrange = (() => {
       return r.keeps.some(k => { const kb = shift(k.box, to);
         return bodies.query(kb).some(b => b.r !== r && Draw().keepoutHoldsPart(k, b.item, D, doc, b.kinds)) || (copper ??= Draw().keepoutCopperTest(doc, D))(k.k, k.layers, kb); });
     };
-    // Summed-area table of blocked cells; rebuilt after each placement.
-    const sat = new Int32Array((nx + 1) * (ny + 1));
-    const build = () => {
-      for (let j = 0; j < ny; j++) { let row = 0; for (let i = 0; i < nx; i++) { row += blocked[j * nx + i]; sat[(j + 1) * (nx + 1) + i + 1] = sat[j * (nx + 1) + i + 1] + row; } }
+    // Per-row horizontal free-run table: freeRight[j * nx + i] = consecutive free cells from (i, j) rightwards;
+    // rowMax[j] = longest free run in row j. Only the ch modified rows are rebuilt after each placement.
+    const freeRight = new Uint16Array(nx * ny), rowMax = new Uint16Array(ny);
+    const rebuildRow = j => {
+      const row = j * nx;
+      let run = 0, mx = 0;
+      for (let i = nx - 1; i >= 0; i--) {
+        run = blocked[row + i] ? 0 : run + 1;
+        freeRight[row + i] = run;
+        if (run > mx) mx = run;
+      }
+      rowMax[j] = mx;
     };
-    const busy = (i, j, w, h) => sat[(j + h) * (nx + 1) + i + w] - sat[j * (nx + 1) + i + w] - sat[(j + h) * (nx + 1) + i] + sat[j * (nx + 1) + i];
+    const busySkip = (i, j, cw, ch) => {
+      for (let jj = j; jj < j + ch; jj++) {
+        const run = freeRight[jj * nx + i];
+        if (run < cw) return run + 1;
+      }
+      return 0;
+    };
+    const gridCtx = {nx, ny, region, step, rowMax, busySkip};
 
     // Parts, nets and clusters.
     const rec = parts.map((item, n) => {
@@ -200,50 +349,28 @@ globalThis.WaffleArrange = (() => {
       for (const a of list) for (const b of list) if (a !== b) link[a].set(b, (link[a].get(b) || 0) + w);
     }
     // Order: clusters by size of their largest part; inside one, grow from the largest part.
-    const area = r => r.w * r.h, seen = new Set(), order = [];
-    const byArea = [...rec].sort((a, b) => area(b) - area(a) || String(a.item.ref || "").localeCompare(String(b.item.ref || ""), "en", {numeric: true}) || a.n - b.n);
-    let clusters = 0;
-    for (const seed of byArea) {
-      if (seen.has(seed.n)) continue;
-      clusters++; seen.add(seed.n); order.push({r: seed, seed: true});
-      const gain = new Map();
-      const add = r => { for (const [m, w] of link[r.n]) if (!seen.has(m)) gain.set(m, (gain.get(m) || 0) + w); };
-      add(seed);
-      while (gain.size) {
-        let best = -1, bw = -1;
-        for (const [m, w] of gain) if (w > bw + 1e-12 || (Math.abs(w - bw) <= 1e-12 && area(rec[m]) > area(rec[best]))) { best = m; bw = w; }
-        gain.delete(best); seen.add(best); order.push({r: rec[best], seed: false}); add(rec[best]);
-      }
-    }
+    const {order, clusters} = orderClusters(rec, link, r => r.w * r.h);
 
     // Pack. A part whose box starts at cell corner (x, y) has its origin at at(r, x, y).
     const moves = [], failed = [], at = (r, x, y) => [r2(x + gap / 2 - r.b[0]), r2(y + gap / 2 - r.b[1])];
-    let cursor = [region[0], region[1]];
-    build();
+    for (let j = 0; j < ny; j++) rebuildRow(j);
     for (const {r, seed} of order) {
       // Target: neighbours' weighted centre (placed parts and fixed parts on shared nets).
       let tx = 0, ty = 0, tw = 0;
       for (const [m, w] of link[r.n]) { const q = rec[m]; if (q.at) { tx += (q.at[0] + q.w / 2) * w; ty += (q.at[1] + q.h / 2) * w; tw += w; } }
       for (const net of r.nets) if (signal(net)) for (const c of fixedNet.get(net) || []) { tx += c[0] * 0.5; ty += c[1] * 0.5; tw += 0.5; }
       const target = tw > 0 && !seed ? [tx / tw, ty / tw] : null;
-      let best = null, bs = Infinity;
-      for (let j = 0; j + r.ch <= ny; j++) {
-        for (let i = 0; i + r.cw <= nx; i++) {
-          if (busy(i, j, r.cw, r.ch)) continue;
-          const x = region[0] + i * step, y = region[1] + j * step;
-          // Seeds fill in reading order from the last seed; members hug their neighbours.
-          const s = target ? Math.hypot(x + r.w / 2 - target[0], y + r.h / 2 - target[1]) : (y - region[1]) * W * 4 + (x - region[0]);
-          if (s < bs - 1e-9 && !keptOut(r, at(r, x, y))) { bs = s; best = [i, j]; }
-        }
-      }
+      const best = findGridSpot(gridCtx, r, target, at, keptOut);
       if (!best) { failed.push(r.item.id); continue; }
       const [i, j] = best, x = region[0] + i * step, y = region[1] + j * step, to = at(r, x, y);
       r.at = [x, y];
-      for (let jj = j; jj < j + r.ch; jj++) for (let ii = i; ii < i + r.cw; ii++) blocked[jj * nx + ii] = 1;
-      build();
+      for (let jj = j; jj < j + r.ch; jj++) {
+        const row = jj * nx;
+        for (let ii = i; ii < i + r.cw; ii++) blocked[row + ii] = 1;
+        rebuildRow(jj);
+      }
       bodies.insert({item: r.item, box: shift(r.b, to), kinds: r.kinds, r}, rank++);
       for (const k of r.keeps) keeps.insert({...k, box: shift(k.box, to), r}, rank++);
-      if (seed) cursor = [x, y];
       moves.push({id: r.item.id, ref: r.item.ref || "", from: [+r.item.x || 0, +r.item.y || 0], to, angle: +r.item.angle || 0});
     }
     return {moves, failed, locked, region, clusters, grid: step, ms: Math.round(now() - t0)};
