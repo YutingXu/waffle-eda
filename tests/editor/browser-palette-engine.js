@@ -242,6 +242,11 @@ async function waysIn(page) {
   await dialog.locator("[role=option][aria-selected=true][aria-disabled=true]",{hasText:/^Route in corridor/}).waitFor();
   const why = await page.evaluate(() => WafflePalette.entries(">").find(e => e.label === "Route in corridor").reason);
   assert.ok(why); assert.equal(await dialog.locator(".nav-palette-preview-detail").textContent(),why,"the reason stands beside it");
+  // A renamed command is still found by the name it had.
+  for (const [was,now] of [["recent files","Quick open"],["quick switcher","Previous document"],["rotate selection","Rotate clockwise"],["cycle footprint","Previous footprint variant"],
+    ["replace component","Replace with library part"],["customise keyboard","Keyboard shortcuts"],["run design rule check","Design rule check"],["cheat sheet","Shortcut reference"]]) {
+    await box.fill(was); await options.filter({hasText:now}).first().waitFor();
+  }
   await box.press("Escape");
 }
 
