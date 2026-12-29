@@ -13,27 +13,13 @@ globalThis.WaffleWaivers = (() => {
   const STACK_ENTRIES = Object.entries(STACK_FIELDS), EMPTY_ROWS = Object.freeze([]);
   function stackRows(doc, id) {
     if (!plain(doc.stackup)) return EMPTY_ROWS;
-    if (!activeCtx) {
-      let out = null;
-      for (let i = 0; i < STACK_ENTRIES.length; i++) {
-        const [list, fields] = STACK_ENTRIES[i], arr = doc.stackup[list];
-        if (!Array.isArray(arr)) continue;
-        for (let j = 0; j < arr.length; j++) {
-          const r = arr[j];
-          if (plain(r) && r.id === id) (out ||= []).push([fields, r]);
-        }
-      }
-      return out || EMPTY_ROWS;
-    }
-    let map = activeCtx.stack.get(doc);
-    if (!map) {
+    let map = activeCtx?.stack.get(doc);
+    if (activeCtx && !map) {
       map = new Map();
-      for (let i = 0; i < STACK_ENTRIES.length; i++) {
-        const [list, fields] = STACK_ENTRIES[i], arr = doc.stackup[list];
+      for (const [list, fields] of STACK_ENTRIES) {
+        const arr = doc.stackup[list];
         if (!Array.isArray(arr)) continue;
-        for (let j = 0; j < arr.length; j++) {
-          const r = arr[j];
-          if (!plain(r) || r.id == null) continue;
+        for (const r of arr) if (plain(r)) {
           let rows = map.get(r.id);
           if (!rows) map.set(r.id, rows = []);
           rows.push([fields, r]);
@@ -41,21 +27,23 @@ globalThis.WaffleWaivers = (() => {
       }
       activeCtx.stack.set(doc, map);
     }
-    return map.get(id) || EMPTY_ROWS;
+    if (map) return map.get(id) || EMPTY_ROWS;
+    let out = null;
+    for (const [list, fields] of STACK_ENTRIES) {
+      const arr = doc.stackup[list];
+      if (!Array.isArray(arr)) continue;
+      for (const r of arr) if (plain(r) && r.id === id) (out ||= []).push([fields, r]);
+    }
+    return out || EMPTY_ROWS;
   }
   const exists = (doc, id) => byId(doc).has(id) || stackRows(doc, id).length > 0;
   function signatures(doc, id) {
-    if (activeCtx) {
-      let cache = activeCtx.sigs.get(doc);
-      if (cache?.has(id)) return cache.get(id);
-      const item = byId(doc).get(id), own = item ? itemSignatures(doc, item) : [], rows = stackRows(doc, id);
-      const res = rows.length ? [[...own.slice(0, 1), ...rows.map(([fields, r]) => digest(r, fields))].join("+"), ...own] : own;
-      if (!cache) activeCtx.sigs.set(doc, cache = new Map());
-      cache.set(id, res);
-      return res;
-    }
+    let cache = activeCtx?.sigs.get(doc);
+    if (cache?.has(id)) return cache.get(id);
     const item = byId(doc).get(id), own = item ? itemSignatures(doc, item) : [], rows = stackRows(doc, id);
-    return rows.length ? [[...own.slice(0, 1), ...rows.map(([fields, r]) => digest(r, fields))].join("+"), ...own] : own;
+    const res = rows.length ? [[...own.slice(0, 1), ...rows.map(([fields, r]) => digest(r, fields))].join("+"), ...own] : own;
+    if (activeCtx) { if (!cache) activeCtx.sigs.set(doc, cache = new Map()); cache.set(id, res); }
+    return res;
   }
   const idsOf = v => [...new Set((v.objects || []).map(o => o.id).filter(str))].sort(), copperOf = v => (str(v?.raw?.copper) && v.raw.copper ? v.raw.copper : null);
   const holdsFor = v => (v?.measure && Number.isFinite(v.measure.actual) && Number.isFinite(v.measure.required) ? "while-not-worse" : "until-changed"), holdsOf = w => (HOLDS.includes(w.holds) ? w.holds : holdsFor(w));
@@ -132,7 +120,7 @@ globalThis.WaffleWaivers = (() => {
   }
   function docOf(project, id) {
     if (!project || !Array.isArray(project.documents)) return null;
-    if (!activeCtx) return project.documents.find(d => d.id === id) || null;
+    if (!activeCtx) return project.documents.find(d => d?.id === id) || null;
     let map = activeCtx.docs.get(project);
     if (!map) {
       map = new Map();

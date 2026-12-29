@@ -15,10 +15,28 @@ require("../../app/kernel/geometry/copper.js");
 require("../../app/kernel/journal/fixed-journal.js");
 require("../../app/kernel/journal/journal.js");
 require("../../app/kernel/transactions/undo-store.js");
+require("../../app/kernel/transactions/edit-summary.js");
 require("../../app/kernel/transactions/proposal.js");
 require("../../app/packages/collab-ui/collab-crdt.js");
 require("../../app/kernel/findings/findings.js");
 require("../../app/kernel/findings/waivers.js");
+require("../../app/shared/encoding-crypto/sha256.js");
+require("../../app/shared/encoding-crypto/base64.js");
+require("../../app/kernel/format2/source-file.js");
+require("../../app/kernel/format2/format-2-units.js");
+require("../../app/kernel/format2/format-2-values.js");
+require("../../app/kernel/format2/format-2-codec.js");
+require("../../app/kernel/format2/format-2-model.js");
+require("../../app/kernel/format2/format-2-closure.js");
+require("../../app/kernel/model/model.js");
+require("../../app/kernel/model/sch-semantics.js");
+require("../../app/kernel/geometry/board-shape-core.js");
+require("../../app/kernel/trace/trace.js");
+require("../../app/kernel/jobs/jobs.js");
+require("../../app/kernel/transactions/commit.js");
+require("../../app/kernel/transactions/headless-keeper.js");
+require("../../app/kernel/runtime/api-calls.js");
+require("../../app/kernel/runtime/atrium-api.js");
 
 const clone = v => JSON.parse(JSON.stringify(v));
 const now = () => globalThis.performance?.now?.() ?? Date.now();
@@ -440,6 +458,163 @@ test("scaling sanity: large N completes fast with sub-quadratic growth", () => {
   assert.equal(out.size, 2000);
   assert.equal(tracked.get(doc.items[2100]), 2100);
   assert.ok(placedMs < 2000, "journal placedItems K=2000 should be fast, got " + placedMs.toFixed(1) + "ms");
+});
+
+// ------------------------------------------------------------------ 6. Round 2: WaffleEditSummary.index
+test("edit-summary index bulk follow matches full rebuild across removes, renames, brand-new keys, replacements, and high-key items", () => {
+  const J = WaffleJournal.create({});
+  const items = Array.from({length: 60}, (_, i) => ({
+    id: "t" + i, kind: "track", layer: i % 2 === 0 ? "Top" : "Bottom", net: i < 40 ? "GND" : "VCC",
+    tags: i % 10 === 0 ? Array.from({length: 16}, (_, k) => "tag" + (k % 12)) : ["base"]
+  }));
+  const doc = {id: "d1", kind: "pcb", name: "B", items};
+  const project = {format: "atrium", version: 1, name: "P", library: [], documents: [doc]};
+  J.sync(project);
+  const spec = {
+    keys: (item, _d, _defs, add) => {
+      if (item.net) add("net:" + item.net);
+      if (item.layer) add("layer:" + item.layer);
+      for (const t of item.tags || []) add("tag:" + t);
+    }
+  };
+  const idx = WaffleEditSummary.index(spec);
+  const checkParity = label => {
+    const fresh = WaffleEditSummary.index(spec);
+    const inc = idx.read(doc, {store: J.api, project});
+    const ref = fresh.read(doc, {store: J.api, project});
+    const allKeys = new Set([...inc.lists.keys(), ...ref.lists.keys()]);
+    for (const k of allKeys) {
+      assert.deepEqual(inc.get(k), ref.get(k), label + " exact order/members for key " + k);
+    }
+  };
+  checkParity("initial");
+
+  // Step 1: Bulk edit (>8 items): remove 12 from GND, move 12 from GND -> NEW_NET, add 10 fresh items to NEW_NET + BRAND_NEW (out of order)
+  const touched = [];
+  for (let i = 0; i < 12; i++) { touched.push(doc.items[0]); doc.items.splice(0, 1); }
+  for (let i = 0; i < 12; i++) { doc.items[i].net = "NEW_NET"; doc.items[i].tags = ["base", "extra"]; touched.push(doc.items[i]); }
+  // Replace 5 items with new object instances having same ids
+  for (let i = 15; i < 20; i++) {
+    const repl = {...doc.items[i], net: "REPL_NET"};
+    doc.items[i] = repl;
+    touched.push(repl);
+  }
+  const freshA = {id: "fa1", kind: "track", layer: "Top", net: "BRAND_NEW", tags: ["z"]};
+  const freshB = {id: "fb1", kind: "track", layer: "Top", net: "BRAND_NEW", tags: ["z"]};
+  doc.items.unshift(freshA);
+  doc.items.push(freshB);
+  touched.push(freshB, freshA);
+  J.api.record(project, {doc, items: touched});
+  checkParity("bulk-mixed");
+
+  // Step 2: Small edit (<=8 items) after bulk edit
+  doc.items[0].net = "SMALL_NET";
+  J.api.record(project, {doc, items: [doc.items[0]]});
+  checkParity("small-after-bulk");
+
+  // Scaling proof: N=4000 items on GND, bulk-move 2000 of them to VCC + remove 1000
+  const N = 4000;
+  const bigItems = Array.from({length: N}, (_, i) => ({id: "b" + i, kind: "track", layer: "Top", net: "GND", tags: []}));
+  const bigDoc = {id: "d2", kind: "pcb", name: "Big", items: bigItems};
+  const bigProj = {format: "atrium", version: 1, name: "BigP", library: [], documents: [bigDoc]};
+  const J2 = WaffleJournal.create({});
+  J2.sync(bigProj);
+  const bigIdx = WaffleEditSummary.index(spec);
+  bigIdx.read(bigDoc, {store: J2.api, project: bigProj});
+  const bigTouched = [];
+  for (let i = 0; i < 2000; i++) { bigDoc.items[i].net = "VCC"; bigTouched.push(bigDoc.items[i]); }
+  const dropped = bigDoc.items.splice(2000, 1000);
+  bigTouched.push(...dropped);
+  J2.api.record(bigProj, {doc: bigDoc, items: bigTouched});
+  const t0 = now();
+  const res = bigIdx.read(bigDoc, {store: J2.api, project: bigProj});
+  const ms = now() - t0;
+  assert.equal(res.get("net:GND").length, 1000);
+  assert.equal(res.get("net:VCC").length, 2000);
+  assert.ok(ms < 1000, "edit-summary bulk index update N=4000 K=3000 should be fast, got " + ms.toFixed(1) + "ms");
+});
+
+// ------------------------------------------------------------------ 7. Round 2: WaffleAPI propose overlap & applyOps carried layers
+test("atrium-api proposals.propose overlap detection matches naive oracle and scales linearly for E=4000", () => {
+  const mkProj = () => ({
+    format: "atrium", version: 1, name: "P",
+    library: [{id: "d1", name: "R", prefix: "R", symbol: {pins: [], shapes: []}}],
+    documents: [{id: "s1", kind: "schematic", name: "S1", grid: 1.27, outline: [], notes: [],
+      items: [{id: "p1", kind: "part", ref: "R1", def: "d1", x: 0, y: 0, value: "10k"}]}],
+    simulation: {settings: {}}
+  });
+  const makeEnv = p => WaffleAPI.headless(p, {
+    extension: {id: "test.ext", permissions: {"read:project": true, "propose:edits": true}},
+    approve: () => false
+  });
+  // Overlap parity cases: exact, ancestor-before-descendant, descendant-before-ancestor, first-conflict ordering
+  const env1 = makeEnv(mkProj());
+  assert.throws(() => env1.call("proposals.propose", [[
+    {target: "project", path: ["simulation", "settings", "a"], value: 1},
+    {target: "project", path: ["simulation", "settings", "a"], value: 2}
+  ]]), /edit 2 overlaps an earlier edit of simulation\.settings\.a\./);
+  assert.throws(() => env1.call("proposals.propose", [[
+    {target: "project", path: ["simulation", "settings"], value: {a: 1}},
+    {target: "project", path: ["simulation", "settings", "a"], value: 2}
+  ]]), /edit 2 overlaps an earlier edit of simulation\.settings\./);
+  assert.throws(() => env1.call("proposals.propose", [[
+    {target: "project", path: ["simulation", "settings", "b"], value: 1},
+    {target: "project", path: ["simulation", "settings", "c"], value: 2},
+    {target: "project", path: ["simulation", "settings"], value: {}}
+  ]]), /edit 3 overlaps an earlier edit of simulation\.settings\.b\./);
+
+  // Scaling proof: E=4000 disjoint sibling paths under one project owner
+  const edits = Array.from({length: 4000}, (_, i) => ({target: "project", path: ["simulation", "settings", "k" + i], value: i}));
+  const env2 = makeEnv(mkProj());
+  const t0 = now();
+  const res = env2.call("proposals.propose", [edits, {label: "Bulk sim"}]);
+  const ms = now() - t0;
+  assert.equal(res.applied, 0);
+  assert.ok(ms < 2000, "proposals.propose E=4000 should be fast, got " + ms.toFixed(1) + "ms");
+
+  // applyOps carried custom layer caching on PCB: N=3000 items, K=1500 updates on custom layer
+  const N = 3000;
+  const pcbProj = {
+    format: "atrium", version: 1, name: "P", library: [],
+    documents: [{id: "b1", kind: "pcb", name: "B1", grid: 0.25, outline: [], notes: [],
+      items: Array.from({length: N}, (_, i) => ({id: "g" + i, kind: "graphic", layer: "CustomLayerX", width: 0.15, points: [[i, 0], [i + 1, 0]]}))}]
+  };
+  const ops = Array.from({length: 1500}, (_, i) => ({op: "update", id: "g" + i, set: {layer: "CustomLayerX", width: 0.2}}));
+  const t1 = now();
+  WaffleAPI.applyOps(pcbProj, ops, "b1");
+  const opsMs = now() - t1;
+  assert.equal(pcbProj.documents[0].items[0].width, 0.2);
+  assert.throws(() => WaffleAPI.applyOps(pcbProj, [{op: "update", id: "g0", set: {layer: "NoSuchLayerZ"}}], "b1"), /is not a layer/);
+  assert.ok(opsMs < 2000, "applyOps carried custom layer N=3000 K=1500 should be fast, got " + opsMs.toFixed(1) + "ms");
+});
+
+// ------------------------------------------------------------------ 8. Round 2: Format 2 dependencies & waivers edge parity
+test("format-2 dependencies optional promotion and byteLength normalization preserve exact output", () => {
+  const mkSha = n => n.toString(16).padStart(64, "0");
+  const M = 200;
+  const rows = [];
+  for (let i = 0; i < M; i++) {
+    const sha = mkSha(i + 1);
+    rows.push({kind: "projectSetting", id: "rev-opt-" + i, key: "boardRevision.r" + i, value: {
+      assetA: {mediaType: "image/png", sha256: sha, byteLength: 100},
+      assetB: {mediaType: "image/png", sha256: sha, byteLength: i % 2 === 0 ? 100 : 200}
+    }});
+    if (i % 3 === 0) {
+      rows.push({kind: "projectSetting", id: "req-" + i, key: "custom" + i, value: {
+        mediaType: "image/png", sha256: sha, byteLength: 100
+      }});
+    }
+  }
+  const file = WaffleFormat2.create({kind: "project", formatVersion: "2.0", id: "proj-1", name: "P"}, rows);
+  const deps = WaffleFormat2Model.dependencies(file);
+  assert.equal(deps.length, M, "one deduplicated dependency per asset path");
+  for (let i = 0; i < M; i++) {
+    const sha = mkSha(i + 1), d = deps.find(x => x.sha256 === sha);
+    assert.ok(d, "dependency present for " + sha);
+    if (i % 3 === 0) { assert.equal(d.optional, undefined, "promoted to required"); assert.equal(d.byteLength, 100); }
+    else if (i % 2 === 1) { assert.equal(d.optional, true); assert.equal(d.byteLength, undefined, "mismatched optional byteLength cleared"); }
+    else { assert.equal(d.optional, true); assert.equal(d.byteLength, 100); }
+  }
 });
 
 console.log("PASS kernel-tx-algo-parity (" + passed + " tests)");

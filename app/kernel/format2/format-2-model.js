@@ -581,12 +581,12 @@ globalThis.WaffleFormat2Model = (() => {
     if (!root) fail("A frozen revision needs its manifest."); return {root, members};
   }
   function dependencies(file, {archived = false} = {}) {
-    const members = file.header.kind === "project" && !archived ? F.manifestMembers(file) : [], seen = new Map(members.map(r => [r.path, r]));
+    const seen = new Map((file.header.kind === "project" && !archived ? F.manifestMembers(file) : []).map(r => [r.path, r]));
     const register = ref => {
       const prev = seen.get(ref.path);
-      if (prev?.optional && !ref.optional && prev.kind === ref.kind && prev.sha256 === ref.sha256) { members[members.indexOf(prev)] = ref; seen.set(ref.path, ref); return; }
+      if (prev?.optional && !ref.optional && prev.kind === ref.kind && prev.sha256 === ref.sha256) { seen.set(ref.path, ref); return; }
       if (prev && (prev.kind !== ref.kind || prev.sha256 !== ref.sha256 || prev.byteLength !== ref.byteLength || prev.mediaType !== ref.mediaType)) fail("Conflicting member data " + ref.path + ".");
-      if (!prev) { members.push(ref); seen.set(ref.path, ref); }
+      if (!prev) seen.set(ref.path, ref);
     };
     function visit(v, optional = false) {
       if (Array.isArray(v)) for (const x of v) visit(x, optional);
@@ -595,7 +595,7 @@ globalThis.WaffleFormat2Model = (() => {
           if (!optional) { register(binaryMember(v)); return; }
           let ref; try { ref = binaryMember(v); } catch { /* silent: probe (that revision is unavailable) */ return; }
           const prev = seen.get(ref.path); if (prev && (prev.kind !== ref.kind || prev.sha256 !== ref.sha256)) return;
-          if (prev?.optional && prev.byteLength !== ref.byteLength) { const {byteLength, ...rest} = prev; void byteLength; members[members.indexOf(prev)] = rest; seen.set(ref.path, rest); return; }
+          if (prev?.optional && prev.byteLength !== ref.byteLength) { const {byteLength, ...rest} = prev; void byteLength; seen.set(ref.path, rest); return; }
           if (!prev) register({...ref, optional: true});
         } else for (const [k, x] of Object.entries(v)) if (!k.startsWith("x-")) visit(x, optional);
       }
@@ -610,7 +610,7 @@ globalThis.WaffleFormat2Model = (() => {
         visit(row);
       }
     }
-    return members.sort((a, b) => F.compare(a.path, b.path));
+    return [...seen.values()].sort((a, b) => F.compare(a.path, b.path));
   }
 
   function attribution(v) {

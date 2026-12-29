@@ -1848,11 +1848,10 @@ globalThis.WaffleCollabCRDT = (() => {
         else if (!own(target, k) || canon(target[k]) !== canon(p[k])) top.push([k, p[k]]);
       }
       const where = stale && clean && view === p ? (viewItems || (indexView(), viewItems)) : null;
-      const placed = new Set(), placedByDoc = where ? new Map() : null;
+      const placedByDoc = where ? new Map() : null;
       if (where) for (const id of touch) {
         const d = where.get(id);
         if (!d) continue;
-        placed.add(d.id);
         let docIds = placedByDoc.get(d);
         if (!docIds) placedByDoc.set(d, docIds = []);
         docIds.push(id);
@@ -1876,7 +1875,7 @@ globalThis.WaffleCollabCRDT = (() => {
         if (replay) {
           lists.push(replay); changed = true; syncs.push([list, shape]);
           for (const w of replay.writes) { items.push(w.before); writes.push(w); }
-        } else if (reorder && (list.length !== wanted.length || (where ? placed.has(doc.id) : wanted.some(w => touch.has(w.id))))) {
+        } else if (reorder && (list.length !== wanted.length || (where ? !!docIds : wanted.some(w => touch.has(w.id))))) {
           // Membership or order may have changed: one pass over the list, untouched items in order.
           const have = new Map();
           for (const it of list) if (touch.has(it.id)) have.set(it.id, it);
