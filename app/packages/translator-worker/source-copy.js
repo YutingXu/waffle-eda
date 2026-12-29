@@ -307,14 +307,12 @@ globalThis.WaffleSourceCopy = (() => {
     }
     return out;
   }
-  // A stacked pad of the copy, read again, beside the edited pad it was written from. The file holds the lands, and the reader
-  // takes the pad's own size from the first of them. An edit of the lands may leave the own size as it was, and an edit of the
-  // own size (Waffle.padDimensions) the lands, which the writer then sized with it.
+  // A stacked pad of the copy, read again, beside the edited pad it was written from. The file holds the lands alone, and the
+  // reader takes the pad's own size from the first of them. With the same lands the edited pad's own size stands; the writer
+  // names a pad whose own size was edited and is not in the file (pcb-patch.js ownLandLost).
   function readPad(pad,edited) {
-    if(pad.kind==="via"||pad.stackMode!=="tmb"||edited?.stackMode!=="tmb"||!pad.padStack||!edited.padStack)return pad;
-    if(equal(pad.padStack,edited.padStack,tickTolerance))return {...pad,w:edited.w,h:edited.h,shape:edited.shape,roundrectRadiusRatio:edited.roundrectRadiusRatio};
-    const own=({w,h,shape})=>({w,h,shape}), first=["Top","Mid","Bottom"].map(k=>edited.padStack[k]).find(r=>r?.w>0)||edited.padStack.Top;
-    return !equal(own(edited),own(first||{}))&&equal(own(pad),own(edited),tickTolerance)?{...pad,padStack:edited.padStack}:pad;
+    const same=pad.kind!=="via"&&pad.stackMode==="tmb"&&edited?.stackMode==="tmb"&&pad.padStack&&equal(pad.padStack,edited.padStack,tickTolerance);
+    return same?{...pad,w:edited.w,h:edited.h,shape:edited.shape,roundrectRadiusRatio:edited.roundrectRadiusRatio}:pad;
   }
   const readPads=(def,edited)=>def?.pads&&def.pads.length===edited?.pads?.length?{...def,pads:def.pads.map((pad,i)=>readPad(pad,edited.pads[i]))}:def;
   function sourceItemProjection(original,saved) {

@@ -87,7 +87,8 @@ async function main(){
   await assert.rejects(()=>copy(changed),/outline field changed/);
   const changedTerminal=structuredClone(project), placed=board.items.find(i=>i.ref==="J4");
   const definition=changedTerminal.library.find(row=>row.id===placed.def);
-  definition.footprint.pads[0].w+=0.0254;
+  const widened=definition.footprint.pads[0];
+  widened.w=widened.padStack.Top.w+=0.0254;
   const padEdited=await copy(changedTerminal);
   assert.ok(Array.from(padEdited.details.records).some(r=>r.startsWith("pads6/data#")));
   const changedShape=structuredClone(project), shapeDef=changedShape.library.find(row=>row.id===placed.def);
