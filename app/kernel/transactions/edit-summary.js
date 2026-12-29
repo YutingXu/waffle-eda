@@ -67,9 +67,19 @@ globalThis.WaffleEditSummary = (() => {
   // The one definition of each. "" stands for no net: a consumer that wants named nets filters.
   function netsOf(item) {
     if (item.kind !== "part") return [item.net || ""];
-    const out = new Set();
-    for (const n of Object.values(item.pinNets || {})) out.add(n || "");
-    return [...out];
+    const pn = item.pinNets;
+    if (!pn) return [];
+    let first, second, set;
+    for (const k in pn) {
+      if (!Object.prototype.hasOwnProperty.call(pn, k)) continue;
+      const n = pn[k] || "";
+      if (first === undefined) first = n;
+      else if (n === first) continue;
+      else if (second === undefined) second = n;
+      else if (n === second) continue;
+      else (set ??= new Set([first, second])).add(n);
+    }
+    return set ? [...set] : second !== undefined ? [first, second] : first !== undefined ? [first] : [];
   }
   // A drawn object on one named layer stays on it. A keep-out, a hole and anything without a
   // layer of its own (a via, a part) may reach any.
@@ -84,17 +94,25 @@ globalThis.WaffleEditSummary = (() => {
   function strokeBox(item) {
     const pts = item.points;
     if (!Array.isArray(pts) || !pts.length) return null;
-    const b = A().bounds(pts);
-    if (!b) return null;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i], x = p[0], y = p[1];
+      if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+      if (x < x0) x0 = x;
+      if (y < y0) y0 = y;
+      if (x > x1) x1 = x;
+      if (y > y1) y1 = y;
+    }
+    if (x0 === Infinity) return null;
     let m = (+item.width || 0) / 2;
-    const arc = !item.fill && A().pathArc?.(item);
+    const arc = !item.fill && item.arc && A().pathArc?.(item);
     if (arc?.r > 0) {
       let chord = 0;
       for (let k = 1; k < pts.length; k++) chord = Math.max(chord, Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]));
       const half = Math.min(chord / 2, arc.r);
       m += arc.r - Math.sqrt(arc.r * arc.r - half * half);
     }
-    return grow(b, m);
+    return [x0 - m, y0 - m, x1 + m, y1 + m];
   }
   // A part's lands are those of the footprint it is placed with (one of several, by its footprintName).
   const padsOf = (item, doc, defs) => item.kind === "part" ?
@@ -117,16 +135,37 @@ globalThis.WaffleEditSummary = (() => {
   // Everything it draws: the model's outline of it, its strokes and its lands (its copper box,
   // when the caller already has it).
   function extentBox(item, doc, defs, copper, lands) {
+    const kind = item.kind;
+    const readLands = () => {
+      if (lands === undefined) { try { lands = copperBox(item, doc, defs, copper); } catch { lands = null; /* a definition that cannot be read has no lands */ } }
+      return lands;
+    };
+    if (!item.dimension && Array.isArray(item.points) && item.points.length &&
+        (doc.kind !== "pcb" || kind !== "via" && kind !== "pad" && kind !== "part")) {
+      if (finite(readLands()) && !(+item.width < 0)) return lands;
+    }
     let b = null;
-    try { const m = A().bounds(A().itemPoints(item, defs?.get?.(item.def), doc.kind)); if (finite(m)) b = m; } catch { /* the parts below */ }
-    if (!b && item.kind === "part") {
+    const w = kind === "via" || kind === "pad" ? item.w || item.diameter : undefined;
+    const h = kind === "via" || kind === "pad" ? item.h || item.diameter : undefined;
+    if (!item.dimension && !item.points && (kind === "via" || kind === "pad") &&
+        typeof item.x === "number" && typeof item.y === "number" && Number.isFinite(item.x) && Number.isFinite(item.y) &&
+        typeof w === "number" && typeof h === "number" && Number.isFinite(w) && Number.isFinite(h) &&
+        (item.angle == null || typeof item.angle === "number" && Number.isFinite(item.angle))) {
+      const x = item.x, y = item.y, hw = Math.abs(w) / 2, hh = Math.abs(h) / 2, a = item.angle || 0;
+      let rx = hw, ry = hh;
+      if (a) { const r = a * Math.PI / 180, c = Math.abs(Math.cos(r)), s = Math.abs(Math.sin(r)); rx = hw * c + hh * s; ry = hw * s + hh * c; }
+      if (finite(readLands()) && lands[0] <= x - rx && lands[1] <= y - ry && lands[2] >= x + rx && lands[3] >= y + ry) return lands;
+      b = [x - rx, y - ry, x + rx, y + ry];
+    } else {
+      try { const m = A().bounds(A().itemPoints(item, defs?.get?.(item.def), doc.kind)); if (finite(m)) b = m; } catch { /* the parts below */ }
+    }
+    if (!b && kind === "part") {
       try { for (const p of A().pins(item, defs.get(item.def), doc.kind)) { const r = Math.max(+p.w || 0, +p.h || 0, +p.diameter || 0) / 2 || .3; b = union(b, [p.at[0] - r, p.at[1] - r, p.at[0] + r, p.at[1] + r]); } } catch { b = null; }
     }
-    if (lands === undefined) { try { lands = copperBox(item, doc, defs, copper); } catch { lands = null; /* a definition that cannot be read has no lands */ } }
-    b = union(b, lands);
+    b = union(b, readLands());
     if (finite(b)) return b;
     if (!Number.isFinite(item.x) || !Number.isFinite(item.y)) return null;
-    const r = item.kind === "part" ? 2 : Math.max(+item.diameter || 0, +item.w || 0, +item.h || 0) / 2 || .5;
+    const r = kind === "part" ? 2 : Math.max(+item.diameter || 0, +item.w || 0, +item.h || 0) / 2 || .5;
     return [item.x - r, item.y - r, item.x + r, item.y + r];
   }
   const BOXES = {copper: copperBox, extent: extentBox};
@@ -147,28 +186,52 @@ globalThis.WaffleEditSummary = (() => {
   //          other definitions, or from a cursor of its own): the object is read through it, so
   //          the two read it once between them. Boxes too, where the definitions are the same.
   class Side {
-    constructor(id, rec, live, env, same, twin) {
+    constructor(id, rec, slot, live, env, same, twin) {
       this.id = id;
-      this._rec = rec; this._live = live; this._env = env; this._item = undefined; this._twin = twin || null;
+      this._rec = rec; this._slot = slot; this._live = live; this._env = env; this._item = undefined; this._twin = twin || null;
       this._kind = same?._kind; this._ref = same?._ref; this._nets = same?._nets; this._layers = same?._layers;
+      this._copper = same?._copper; this._extent = same?._extent;
       this._boxes = same?._boxes ? new Map(same._boxes) : null;
       stats.sides++;
     }
-    get item() { return this._item ??= this._twin ? this._twin.item : this._live && (this._rec === undefined || this._env.current()) ? this._live : recorded(this._rec); }
+    get item() {
+      if (this._item === undefined) {
+        if (this._twin) this._item = this._twin.item;
+        else if (this._live && (this._rec === undefined || this._env.current())) this._item = this._live;
+        else if (this._slot && typeof this._rec.readSide === "function") {
+          const v = this._rec.readSide(this._slot);
+          this._item = v === undefined ? null : typeof v === "string" ? (stats.parses++, JSON.parse(v)) : v.table ? {id: v.id, kind: "textframe"} : (stats.parses++, v);
+        } else this._item = recorded(this._slot ? this._rec[this._slot] : this._rec);
+      }
+      return this._item;
+    }
     get kind() { return this._kind ??= this._twin ? this._twin.kind : this.item.kind; }
     // A part's designator; false inside stands for an object that has none.
     get ref() { if (this._ref === undefined) { const i = this.item; this._ref = i.kind === "part" ? i.ref || "" : false; } return this._ref === false ? undefined : this._ref; }
     get nets() { return this._nets ??= this._twin ? this._twin.nets : netsOf(this.item); }
     get layers() { return this._layers === undefined ? this._layers = this._twin ? this._twin.layers : layersOf(this.item) : this._layers; }
     box(which = "copper") {
+      if (which === "copper") {
+        if (this._copper !== undefined) return this._copper;
+        if (this._twin && this._twin._env.defs === this._env.defs) return this._twin.box("copper");
+        const e = this._env;
+        return this._copper = boxOf("copper", this.item, e.doc, e.defs, e.copper());
+      }
+      if (which === "extent") {
+        if (this._extent !== undefined) return this._extent;
+        if (this._twin && this._twin._env.defs === this._env.defs) return this._twin.box("extent");
+        const e = this._env;
+        stats.boxes++;
+        let lands;
+        try { lands = this.box("copper"); } catch { lands = null; }
+        return this._extent = extentBox(this.item, e.doc, e.defs, e.copper(), lands);
+      }
       if (this._twin && this._twin._env.defs === this._env.defs && !this._boxes?.has(which)) return this._twin.box(which);
       const boxes = this._boxes ??= new Map();
       let b = boxes.get(which);
       if (b === undefined && !boxes.has(which)) {
         const e = this._env;
-        // As box("extent", …) of a live object: lands that cannot be read are left out.
-        if (which === "extent") { stats.boxes++; let lands; try { lands = this.box("copper"); } catch { lands = null; } b = extentBox(this.item, e.doc, e.defs, e.copper(), lands); }
-        else b = boxOf(which, this.item, e.doc, e.defs, e.copper());
+        b = boxOf(which, this.item, e.doc, e.defs, e.copper());
         boxes.set(which, b);
       }
       return b;
@@ -177,19 +240,16 @@ globalThis.WaffleEditSummary = (() => {
   // The facts of a live object, for a consumer that indexes objects no edit named.
   // copper: the board's copper layers (WaffleLandContours.copperLookup), when the caller holds one.
   function facts(item, doc, defs, copper) {
-    return new Side(item.id, undefined, item, {doc, defs, copper: () => copper ??= G.WaffleLandContours?.copperLookup?.(doc, defs), current: () => true});
+    return new Side(item.id, undefined, null, item, {doc, defs, copper: () => copper ??= G.WaffleLandContours?.copperLookup?.(doc, defs), current: () => true});
   }
 
   // ---------------------------------------------------------------- positions
   // What a position holds beside the items: the journal's versions of everything else.
-  function stampOf(store, doc, project) {
-    let v;
-    try { v = store.documentVersions?.(doc, project, true); } catch { v = null; }
+  function versionsRead(store, doc, project) {
+    try { return store.documentVersions?.(doc, project, true) ?? null; } catch { return null; }
+  }
+  function stampFromVersion(v, store, doc, project, withKeys) {
     if (!v) return null;
-    // What the other documents hold: the journal counts their changes together (a folder project keeps
-    // the other documents unread, and a position must not read them). A journal that does not (a worker's
-    // mirror) is asked for each.
-    // otherFields: the same without their objects ("items,fields" from the editor's journal).
     let others = v.others ?? "", otherFields = v.others === undefined ? "" : v.others.slice(v.others.indexOf(",") + 1);
     if (v.others === undefined) for (const d of project?.documents || []) {
       if (d === doc) continue;
@@ -199,10 +259,11 @@ globalThis.WaffleEditSummary = (() => {
       others += "|" + o.floor + "," + o.items + "," + o.outer;
       otherFields += "|" + o.floor + "," + o.outer;
     }
+    const text = v.floor + "/" + v.outer + "/" + v.project + "/" + v.parameters + "/" + v.library + "/" + (project?.documents?.length || 0) + "/" + others;
+    if (!withKeys) return {text};
     let keys = null;
     try { keys = store.documentKeyVersions?.(doc, project, true) ?? null; } catch { keys = null; }
-    return {floor: v.floor, outer: v.outer, pours: v.pours, project: v.project, parameters: v.parameters, library: v.library, others, otherFields, keys,
-      text: [v.floor, v.outer, v.project, v.parameters, v.library, (project?.documents || []).length, others].join("/")};
+    return {floor: v.floor, outer: v.outer, pours: v.pours, project: v.project, parameters: v.parameters, library: v.library, others, otherFields, keys, text};
   }
   const seqOf = (store, doc) => { try { return store.recordedChanges?.(doc, null)?.seq ?? null; } catch { return null; } };
   const projectOf = (store, env) => env.project ?? store.root?.() ?? null;
@@ -210,8 +271,9 @@ globalThis.WaffleEditSummary = (() => {
     const store = env.store || G.WaffleJournal;
     if (!store || !doc) return null;
     if (env.settle && store.unrecorded?.()) store.changed?.(doc, null);
-    const seq = seqOf(store, doc);
-    return seq == null ? null : {seq, stamp: stampOf(store, doc, projectOf(store, env))};
+    const project = projectOf(store, env), v = versionsRead(store, doc, project);
+    const seq = v?.seq ?? seqOf(store, doc);
+    return seq == null ? null : {seq, stamp: stampFromVersion(v, store, doc, project, true)};
   }
   function outsideOf(before, now, store) {
     if (!before || !now) return null;
@@ -260,9 +322,10 @@ globalThis.WaffleEditSummary = (() => {
     const since = typeof from === "number" ? from : from?.seq;
     if (since == null) return null;
     if (env.settle && store.unrecorded?.()) store.changed?.(doc, since);
-    const to = seqOf(store, doc);
+    const project = projectOf(store, env), v = versionsRead(store, doc, project);
+    const to = v?.seq ?? seqOf(store, doc);
     if (to == null) return null;
-    const project = projectOf(store, env), stamp = stampOf(store, doc, project), defs = env.defs ?? null;
+    const stamp = stampFromVersion(v, store, doc, project, true), defs = env.defs ?? null;
     const before = typeof from === "number" ? null : from.stamp;
     let list = memo.get(doc);
     if (!list) memo.set(doc, list = []);
@@ -286,11 +349,14 @@ globalThis.WaffleEditSummary = (() => {
     const twin = stamp && list.find(e => e.store === store && e.project === project && e.from === since && e.to === to && e.stamp === stamp.text)?.summary.objects;
     const objects = new Map(), gone = new Map();
     for (const e of read.sides) {
-      const live = e.item, wasId = e.was === undefined ? null : idIn(e.was, live.id), nowId = e.present ? live.id : null;
+      const live = e.item;
+      const sid = typeof e.wasId === "function" ? e.wasId() : undefined;
+      const wasId = sid !== undefined ? sid : e.was === undefined ? null : idIn(e.was, live.id);
+      const nowId = e.present ? live.id : null;
       let same = null;
       if (prior && wasId != null) { const o = prior.get(wasId); if (o && o.live === live && o.now) { same = o.now; stats.carried++; } }
-      const was = wasId == null ? null : new Side(wasId, e.was, null, side, same, twin?.get(wasId)?.was);
-      const now = nowId == null ? null : new Side(nowId, e.now, live, side, null, twin?.get(nowId)?.now);
+      const was = wasId == null ? null : new Side(wasId, e, "was", null, side, same, twin?.get(wasId)?.was);
+      const now = nowId == null ? null : new Side(nowId, e, "now", live, side, null, twin?.get(nowId)?.now);
       // Two objects under one id cannot be told apart by it, but for an object replaced under its
       // id: one that left and another that came. They are one entry, as the id was and as it is,
       // and `left` is the live object that left (for a reader that keeps objects by identity).
@@ -365,7 +431,9 @@ globalThis.WaffleEditSummary = (() => {
     const K = Host.get("rulesEngine")?.kit;
     if (!K?.membership) return everything("rules");
     // The table follows the board as it is: a summary the journal has moved past cannot ask.
-    if (seqOf(store, doc) !== S.to || stampOf(store, doc, project)?.text !== stamp?.text) return everything("stale");
+    const vNow = versionsRead(store, doc, project), curSeq = vNow?.seq ?? seqOf(store, doc);
+    const curText = stampFromVersion(vNow, store, doc, project, false)?.text;
+    if (curSeq !== S.to || curText !== stamp?.text) return everything("stale");
     // (A table follows one journal: two holders of a board that each keep their own do not share one.)
     let byStore = tables.get(doc);
     if (!byStore) tables.set(doc, byStore = new WeakMap());
@@ -380,9 +448,12 @@ globalThis.WaffleEditSummary = (() => {
       try { compiled = o?.compiled ?? S.compiled(given && o?.rules ? {rules: o.rules} : undefined); } catch { compiled = null; }
       // Only this board's items changed since the table's last step: the journal names them.
       if (T.seq != null && stamp && T.stamp === stamp.text) {
-        let ch = null;
-        try { ch = store.recordedChanges(doc, T.seq, 8192); } catch { ch = null; }
-        if (ch?.ids && ch.seq === S.to) changes = {ids: ch.ids, items: ch.items};
+        if (T.seq === S.from) changes = {ids: S.ids, items: S.items};
+        else {
+          let ch = null;
+          try { ch = store.recordedChanges(doc, T.seq, 8192); } catch { ch = null; }
+          if (ch?.ids && ch.seq === S.to) changes = {ids: ch.ids, items: ch.items};
+        }
       }
       stats.scopeUpdates++;
       let answer;

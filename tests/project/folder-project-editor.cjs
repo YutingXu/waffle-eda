@@ -838,6 +838,76 @@ print(json.dumps(str(installed)))
       await reopened.close();
     } finally { globalThis.WaffleIO = io; }
   }
+  // Regression checks for WaffleFolderProjectUI:
+  // 1) ownerChanges() inserting a PCB document keeps pcbDrawing.pours regions by reference (no copper getter stringify).
+  // 2) open() skips a duplicate prepareWorkbench() walk when prepareOwner() already prepared every loaded PCB document.
+  // 3) create() closes its conversion worker before folderCommit() runs.
+  {
+    let getterReads = 0;
+    const region = {polygon: "p1", layer: "Top", net: "GND"};
+    Object.defineProperty(region, "data", {enumerable: true, get() { getterReads++; return "BASE64"; }});
+    Object.defineProperty(region, "arcs", {enumerable: true, get() { getterReads++; return [0, 1, 2, 3, 4]; }});
+    const insertedBoard = {id: "b-ins", kind: "pcb", name: "Board", items: [{id: "v1", kind: "via", x: 1, y: 2}], pcbDrawing: {pours: [region], pourSignatures: {p1: "sig"}}};
+    const changes = WaffleFolderProjectUI.ownerChanges([{node: {t: "l"}, t: "s", removed: [], inserted: [[0, insertedBoard]]}], 1, {id: "p"});
+    assert.equal(getterReads, 0, "inserting a poured PCB document must not materialize copper getters");
+    assert.equal(changes.length, 1);
+    assert.equal(changes[0].owner.pcbDrawing.pours[0], region, "poured regions are kept by reference");
+    assert.notEqual(changes[0].owner.items[0], insertedBoard.items[0], "placed items are still cloned");
+
+    let prepareCalls = 0;
+    const origFP = globalThis.WaffleFolderProject, origLazy = globalThis.WaffleLazy;
+    const pcbDoc = {id: "b-one", kind: "pcb", name: "Board", items: []};
+    try {
+      globalThis.WaffleFolderProject = {...origFP, open: async (_folder, opts) => {
+        await opts.prepareOwner(pcbDoc);
+        return {
+          project: {id: "p-one", name: "One", documents: [pcbDoc], library: []},
+          activeId: pcbDoc.id, dirty: false, readOnly: false,
+          on: () => () => {}, hasImportIndexes: () => false, close: async () => {}
+        };
+      }};
+      globalThis.WaffleLazy = {...origLazy, forProject: async () => {}};
+      const hostStub = {
+        fileSession: () => ({}), project: () => null, revision: () => 1, isStarter: () => false, isDirty: () => false, authoredRevision: () => 1,
+        prepareWorkbench: async () => { prepareCalls++; },
+        beginFolderAdoption: () => () => {}
+      };
+      const opened = await WaffleFolderProjectUI.open({grant: "g-prep", manifest: "One.waffle", host: {folderAdopt: async () => true, folderClose: async () => {}}}, {
+        session: () => null, host: () => hostStub, project: () => null, current: () => pcbDoc.id,
+        derived: () => false, leave: () => ({ask: async () => true, ready: async () => true, current: () => true, commit() {}, cancel() {}}),
+        adopt() {}, dirty() {}, pending() {}, info() {}, updated() {}, explorer() {}
+      });
+      assert.equal(opened, true);
+      assert.equal(prepareCalls, 1, "open() runs prepareWorkbench once when prepareOwner already prepared the loaded PCB");
+    } finally { globalThis.WaffleFolderProject = origFP; globalThis.WaffleLazy = origLazy; }
+
+    let workerClosedBeforeCommit = false, workerClosed = false;
+    try {
+      globalThis.WaffleFolderProject = {...origFP, conversionWorker: async () => ({
+        run: async op => op === "convert" ? {modelDiagnostics: []} : {plan: [{path: "T.waffle", expected: null, data: "e30="}], projectId: "p-c", version: 1},
+        close() { workerClosed = true; }
+      })};
+      const hostStub = {
+        fileSession: () => ({}), revision: () => 1, authoredRevision: () => 1
+      };
+      const targetHost = {
+        folderCommit: async () => { workerClosedBeforeCommit = workerClosed; return {saved: true}; },
+        folderClose: async () => {}
+      };
+      const prevChoose = native.chooseProjectFolder;
+      native.chooseProjectFolder = async () => ({grant: "g-create", manifest: "T.waffle", host: targetHost});
+      try {
+        let rev = 1;
+        hostStub.revision = () => rev;
+        targetHost.folderCommit = async () => { workerClosedBeforeCommit = workerClosed; rev = 2; return {saved: true}; };
+        await WaffleFolderProjectUI.create({
+          host: () => hostStub, session: () => null, project: () => ({name: "Test", documents: [], library: []}),
+          current: () => null, info() {}
+        });
+      } finally { native.chooseProjectFolder = prevChoose; }
+      assert.equal(workerClosedBeforeCommit, true, "create() releases its conversion worker before folderCommit");
+    } finally { globalThis.WaffleFolderProject = origFP; }
+  }
   console.log("PASS folder editor Open, 1,000 dormant documents, invalid manifest isolation, Save, Undo, reload, additive 2.1 and explicit first Save of an imported design");
   void window;
 }, {exit: true});
