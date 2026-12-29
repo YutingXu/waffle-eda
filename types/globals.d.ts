@@ -810,7 +810,7 @@ declare var WafflePickAndPlace: WaffleGen<"WafflePickAndPlace">; // app/packages
 declare var WafflePointerDrag: WaffleGen<"WafflePointerDrag">; // app/shell/ui/pointer-drag.js
 declare var WafflePolygonPourUI: WaffleGen<"WafflePolygonPourUI">; // app/packages/pcb-pours/polygon-pour-ui.js
 declare var WafflePourManagerUI: WaffleGen<"WafflePourManagerUI">; // app/packages/pcb-pours/pour-manager-ui.js
-declare var WaffleProjectSelection: WaffleGen<"WaffleProjectSelection">; // app/kernel/model/project-selection.js
+declare var WaffleProjectSelection: WaffleGen<"WaffleProjectSelection">; // app/kernel/model/revision-store.js
 declare var WaffleProjectSession: WaffleGen<"WaffleProjectSession">; // app/kernel/runtime/project-session.js
 declare var WaffleProjectWindowClient: WaffleGen<"WaffleProjectWindowClient">; // app/project-window-client.js
 declare var WaffleQueryBuilder: WaffleGen<"WaffleQueryBuilder">; // app/packages/query/query-builder.js

@@ -424,13 +424,12 @@ MODULES = ModuleTable({
     "design-copy": _app("shell/project-io-staging/design-copy", "signals"),
     "release-jobs": _app("shell/project-io-staging/release-jobs", "jobs", "design-copy", "release", "dfm", "multichannel", "mcad-step", "part-models",
                          "sch-harness", "calculations", "library-store", "router", optional=True),
-    "project-selection": _app("kernel/model/project-selection", "revision-store"),
-    "revisions": _app("packages/history-diff-merge/revisions", "project-selection", "variants"),  # board revisions: loaded with every command (read-only gate)
+    "revisions": _app("packages/history-diff-merge/revisions", "revision-store", "variants"),  # board revisions: loaded with every command (read-only gate)
     # Product assemblies: mcp/assembly.js runs them, and the Assembly tab in its worker (import-worker.js).
     "assembly-findings": _app("packages/assemblies/assembly-findings", "findings"),
     "assembly-cable": _app("packages/assemblies/assembly-cable", "revision-store", "net-intent", "erc", "geometry"),
     "assembly-rows": _app("packages/assemblies/assembly-rows", "assembly-cable"),
-    "assembly-tree": _app("packages/assemblies/assembly-tree", "assembly-rows", "project-selection", "variants"),
+    "assembly-tree": _app("packages/assemblies/assembly-tree", "assembly-rows", "revision-store", "variants"),
     "assembly": _app("packages/assemblies/assembly", "assembly-tree", "multichannel", "erc", "mask-openings", "geometry", "assembly-findings", "waivers"),
     "assembly-cable-route": _app("packages/assemblies/assembly-cable-route", "headless", "mesh-distance"),
     "assembly-fit": _app("packages/assemblies/assembly-fit", "assembly", "assembly-cable-route", "collision-3d", "geometry-material", "part-models"),

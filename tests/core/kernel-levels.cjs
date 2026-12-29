@@ -22,7 +22,7 @@ const MAP = {
   journal: ["journal/*"],
   data: ["model/layers", "model/spatial", "model/packed-board", "model/sch-semantics", "model/model", "model/body-models", "records/*"],
   meaning: ["geometry/*", "model/hierarchy", "model/signals", "model/net-ties", "transactions/edit-summary", "records/project-rules"],
-  format: ["format2/*", "model/revision-store", "model/project-selection", "records/table-format"],
+  format: ["format2/*", "model/revision-store", "records/table-format"],
   commit: ["transactions/*", "model/board-edit"],
   services: ["findings/*", "jobs/*", "faults/*", "holdings/*", "runtime/project-session"],
   calls: ["runtime/atrium-api", "runtime/api-calls"]
