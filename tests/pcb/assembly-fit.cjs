@@ -80,8 +80,9 @@ const through = (matrix, p) => globalThis.WaffleGeometry.affine3D.point(matrix, 
   q.place("Host", [0, 0, 0], [0, 90, 0]);
   near(at("Card"), moved([10, -5, copper.get("Top")[1] + 3], [0, 0, 0], [0, 90, 0]));
 
-  // Boards that stand on each other have no position, nor has one that stands on them. Each circle is told once.
-  q.place("Host", [0, 0, 0], [0, 0, 0], ["Card", edge]);
+  // Boards that stand on each other have no position, nor has one that stands on them. Each circle is told once. No edit makes one, but a merge of two files can.
+  assert.throws(() => q.place("Host", [0, 0, 0], [0, 0, 0], ["Card", edge]), /cannot stand on a board that stands on it/);
+  q.p["assembly." + q.id("Host")] = {...q.p["assembly." + q.id("Host")], pose: {datum: null, on: {instance: q.id("Card"), contact: edge}, at: [0, 0, 0], turn: [0, 0, 0]}};
   const round = q.poses();
   assert.equal(round.matrices.size, 0);
   assert.deepEqual(round.findings.map(f => [f.kind, f.reason, f.severity, f.ends.length]), [["pose-unresolved", "circle", "Warning", 2]]);
