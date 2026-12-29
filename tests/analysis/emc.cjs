@@ -229,6 +229,13 @@ function cleanBoard(extraItems = [], overrideItems = null) {
   assert.ok(rBlind.findings.some(f => f.check === "stubs_and_islands" && f.kind === "island"),
     "blind via not spanning Top must NOT falsely tie a Top island: " + JSON.stringify(rBlind.findings));
 
+  // Plated-through pads tie copper on a layer that the stored layer stack does not list, as an import can leave it.
+  const thru = (id, x, y, net) => ({id, kind: "pad", number: "1", x, y, w: 1.6, h: 1.6, drill: 0.9, shape: "round", layer: "Multi", net, plated: true});
+  const bUnlisted = {kind: "pcb", id: "b-unlisted", name: "Unlisted", outline: [[0, 0], [60, 0], [60, 40], [0, 40]], stackup: WaffleStackup.build(["Signal", "Signal"]), items: [
+    {id: "pg", kind: "polygon", net: "GND", layer: "Inner 2", points: [[5, 5], [55, 5], [55, 35], [5, 35]]}, thru("j1", 20, 20, "GND"), thru("j2", 10, 10, "CLK"), thru("j3", 20, 10, "CLK"),
+    {id: "tk", kind: "track", net: "CLK", layer: "Inner 1", width: 0.2, points: [[10, 10], [20, 10]]}]};
+  assert.deepEqual(E.screen(bUnlisted, new Map(), {checks: ["stubs_and_islands"]}).findings.map(f => f.message), []);
+
   // 10e. MH1 mounting hole (unplated) and USB1/M1 connectors must NOT be misclassified as ICs in decoupling_proximity!
   const extDefs = new Map([
     ...defs,

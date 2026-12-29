@@ -79,14 +79,23 @@ globalThis.WaffleDFM = (() => {
     for (const [p, q] of a.edges) for (const [r, s] of b.edges) { d = Math.min(d, segSeg(p, q, r, s)); if (d <= a.r + b.r) return 0; }
     return Math.max(0, d - a.r - b.r);
   }
-  // Build a multi-level spatial index only when a pair check requests its first neighbourhood.
+  // Build a multi-level spatial index only when a pair check requests its first neighbourhood. The checks report the first
+  // neighbour that is too close, and a waiver is saved under its id: so the order is part of the result. Neighbours come
+  // by the first cell they share with the query, row by row, then in document order; those over 4096 cells come first.
   function grid(features, cell) {
     let index = null;
+    const at = v => Math.floor(v / cell);
     return {
       near(box, reach) {
         if (!box || !Number.isFinite(reach) || !box.every(Number.isFinite)) return [];
         if (!index) index = WaffleSpatial.create(features, f => f.box, cell);
-        return index.query([box[0] - reach, box[1] - reach, box[2] + reach, box[3] + reach]);
+        const found = index.query([box[0] - reach, box[1] - reach, box[2] + reach, box[3] + reach]);
+        if (found.length < 2) return found;
+        const qx = at(box[0] - reach), qy = at(box[1] - reach);
+        return found.map(f => {
+          const x = at(f.box[0]), y = at(f.box[1]), big = (at(f.box[2]) - x + 1) * (at(f.box[3]) - y + 1) > 4096;
+          return {f, big, x: big ? 0 : Math.max(x, qx), y: big ? 0 : Math.max(y, qy)};
+        }).sort((a, b) => b.big - a.big || a.y - b.y || a.x - b.x).map(n => n.f);
       }
     };
   }

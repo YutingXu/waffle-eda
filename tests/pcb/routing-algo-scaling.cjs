@@ -14,6 +14,9 @@ require("../../app/packages/pcb-routing/topology.js");
 require("../../app/packages/pcb-routing/length-tuning.js");
 require("../../app/packages/pcb-routing/xsignals.js");
 require("../../app/packages/pcb-routing/route-planner.js");
+const Commands = require("../support/command-host.cjs");
+for (const m of ["connectivity", "legacy-command-contract", "kernel/transactions/proposal", "kernel/transactions/commit", "headless-keeper", "shell/commands-keymap/commands-headless"])
+  require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 
 const R = globalThis.WaffleRouter;
 const DP = globalThis.WaffleDiffPair;
@@ -47,13 +50,11 @@ function glossMergeOracle(board, defs, o = {}) {
   const work = new Map(tracks.map(t => [t.id, {t, points: t.points.map(p => [p[0], p[1]]), ids: [t.id]}]));
   const remove = new Set();
   const ends = new Map();
-  const origEnds = new Map();
   const all = board.items.filter(i => i.kind === "track" && i.points?.length >= 2);
   for (const t of all) for (const p of [t.points[0], t.points[t.points.length - 1]]) {
     const k = t.layer + "|" + key(p);
-    if (!ends.has(k)) { ends.set(k, []); origEnds.set(k, []); }
+    if (!ends.has(k)) ends.set(k, []);
     ends.get(k).push(t);
-    origEnds.get(k).push(t);
   }
   for (const [k, list] of ends) {
     if (list.length !== 2) continue;
@@ -62,7 +63,7 @@ function glossMergeOracle(board, defs, o = {}) {
       a.arc || b.arc || !work.has(a.id) || !work.has(b.id) || remove.has(a.id) || remove.has(b.id)) continue;
     const p = k.slice(k.indexOf("|") + 1).split(",").map(n => n / 1e5);
     const li = C.layerIndex(a.layer);
-    if (!C.junctionClear(W, p, li, origEnds.get(k))) continue;
+    if (!C.junctionClear(W, p, li, [a, b])) continue;
     const wa = work.get(a.id), wb = work.get(b.id);
     let pa = wa.points, pb = wb.points;
     if (key(pa[0]) === key(p)) pa = pa.slice().reverse();
@@ -136,13 +137,8 @@ test("router.gloss oracle parity on chains, reversals, loops, T-junctions, pads/
   const doc = {kind: "pcb", outline, items};
   const plan = R.gloss(doc, defs, {shortcut: false});
   assert.deepEqual(plan, glossMergeOracle(doc, defs));
-  // Regression: chain of 6 segments (c0..c5) must merge completely into 1 track (5 removals), not stop every 2nd joint!
-  for (const id of ["c1", "c2", "c3", "c4", "c5"]) assert.ok(plan.remove.includes(id), "chain segment " + id + " merged");
-  const c0Mod = plan.modify.find(m => m.id === "c0");
-  assert.deepEqual(c0Mod.points, [[0, 0], [8, 0], [10, 2], [12, 2]]);
-  // Closed loop of 4 segments merges into 1 closed track (3 removals) without self-merging the closing vertex
-  for (const id of ["lp1", "lp2", "lp3"]) assert.ok(plan.remove.includes(id), "loop segment " + id + " merged");
-  assert.ok(!plan.remove.includes("lp0"));
+  // One gloss joins pieces two by two: a piece that has taken one in is not joined again (the shortcut step is not safe on a longer one).
+  assert.deepEqual(plan.remove.filter(id => /^c|^lp/.test(id)).sort(), ["c1", "c3", "c5", "lp1", "lp3"]);
   // Pad/via/T-junction/width/lock/layer blockers still remain unmerged
   for (const id of ["tj0", "tj1", "tj2", "pb0", "pb1", "vb0", "vb1", "w0", "w1", "lk0", "lk1", "ly0", "ly1"]) {
     assert.ok(!plan.remove.includes(id), "blocked segment " + id + " must stay separate");
@@ -150,6 +146,30 @@ test("router.gloss oracle parity on chains, reversals, loops, T-junctions, pads/
   // Subset ids filter parity
   const subset = ["c0", "c1", "c2", "c3", "lp0", "lp1"];
   assert.deepEqual(R.gloss(doc, defs, {shortcut: false, ids: subset}), glossMergeOracle(doc, defs, {ids: subset}));
+});
+
+test("route_gloss shorts no nets, cuts off no tap and keeps a closed ring", () => {
+  const chain = (net, ...pts) => pts.slice(1).map((p, i) => ({id: net + (i + 1), kind: "track", net, layer: "Top", width: .2, points: [pts[i], p]}));
+  const via = (net, x, y) => ({id: "v" + net + x + "_" + y, kind: "via", net, x, y, diameter: .4, drill: .2, layer: "Multi"});
+  const gloss = (effort, ...items) => {
+    const doc = {id: "d", kind: "pcb", name: "Board", outline: [[-20, -20], [30, -20], [30, 30], [-20, 30]], items};
+    const project = {id: "p", documents: [doc], library: []}, tracks = items.filter(i => i.kind === "track");
+    const state = () => { R.invalidate(doc); const c = WaffleConnectivity.inspectFull(doc, new Map(), {project}); return [c.airwires.length, c.shorts.length]; };
+    assert.deepEqual(state(), [0, 0], "routed before");
+    const out = Commands.run(project, "route_gloss", {document_id: "d", ids: tracks.map(t => t.id), effort});
+    assert.ok(out.merged > 0, "pieces were joined");
+    assert.deepEqual(state(), [0, 0], effort + " gloss leaves no open and no short");
+    return doc.items.filter(i => i.kind === "track");
+  };
+  // Two nets side by side: each alone may be straightened into the same free lane.
+  gloss("strong", ...chain("A", [4.5, 0], [4.5, -.5], [3, -.5], [1, 1.5], [1, 2]), via("A", 4.5, 0), via("A", 1, 2),
+    ...chain("B", [.5, 3.5], [1.5, 4.5], [3, 4.5], [5, 2.5], [5, 1.5], [4.5, 1.5]), via("B", .5, 3.5), via("B", 4.5, 1.5));
+  // A tap on the middle piece.
+  gloss("strong", ...chain("T", [0, 0], [5, 0], [5, 5], [10, 5]), {id: "tap", kind: "track", net: "T", layer: "Top", width: .2, points: [[5, 2.5], [9, 2.5]]},
+    via("T", 0, 0), via("T", 10, 5), via("T", 9, 2.5));
+  // A guard ring, at the editor's own effort.
+  const ring = gloss("weak", ...chain("R", [0, 0], [10, 0], [10, 10], [0, 10], [0, 0]));
+  assert.equal(ring.reduce((sum, t) => sum + R.core.pathLength(t.points), 0), 40, "all four sides are left");
 });
 
 test("router.gloss scales linearly on long segment chains", () => {
@@ -162,7 +182,7 @@ test("router.gloss scales linearly on long segment chains", () => {
     const t0 = now();
     const res = R.gloss(doc, {}, {shortcut: false});
     const ms = now() - t0;
-    assert.equal(res.remove.length, N - 1, "expected full N-1 chain merges into 1 track");
+    assert.equal(res.remove.length, N / 2, "the pieces are joined two by two");
     return ms;
   };
   run(100); // warm-up
