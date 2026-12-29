@@ -7,7 +7,8 @@
 // retired profile id jlcpcb-4-6l keep resolving (no file-format change).
 const assert = require("node:assert/strict");
 for (const m of ["model", "connectivity", "parts", "impedance", "stackup", "viastack", "polygon-pour", "query", "altium-rules", "rules", "rule-groups", "rigid-flex",
-  "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "rule-sets", "templates", "fab-presets-start", "board-shape", "panel"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
+  "fab-presets", "packages/fab-outputs/presets/jlcpcb", "fab-profiles", "rule-sets", "templates", "fab-presets-start",
+  "pcb-appearance", "pcb-text", "board-shape", "dfm", "findings", "dfm-findings", "panel"]) require(require("../support/app-source-paths.cjs").appFile(m + ".js"));
 const F = WaffleFabProfiles, FP = WaffleFabPresets, T = WaffleTemplates, RS = WaffleRuleSets, R = WaffleRules, A = Waffle;
 const COVERED = new Set(FP.ruleRecords(FP.get("jlcpcb-2l")).map(r => r.type));
 // The board's fab rules without ids that only differ by origin: what DRC checks.
@@ -72,12 +73,41 @@ const run = async () => {
   assert.equal(F.panelRules(board.fabProfile.id).vendor, "JLCPCB");
   FP.apply(loaded, board, "jlcpcb-4l", {stackup: false});
   assert.equal(board.fabProfile.id, "jlcpcb-4-6l", "applying a preset keeps the recorded old profile (it still resolves)");
+
+  // ---- Everything that asks for a board's limits has one answer, for every profile and preset, on every layer count.
+  const check = (id, label, status, summary) => ({id, status, summary});
+  const askers = (project, board) => {
+    const L = WaffleDFM.limitsFor(project, board), result = WaffleDFM.run(board, null, L, {project});
+    const mcp = WaffleDFM.headless({document_id: board.id}, {project: () => project});
+    const all = WaffleFindings.run(project, {domains: ["layout"], documents: [board], fab: true});
+    const panel = WafflePanel.create(project, {board: board.id}); project.documents.push(panel);
+    return {L, log: WaffleDFM.messages(result, board).at(-1).text, mcp, all, gate: WaffleDFM.releaseGate(project, {board: board.id}, check), panel: WafflePanel.check(project, panel),
+      via: WaffleViaStack.validate({kind: "via", x: 0, y: 0, drill: .3, diameter: .6}, board).maxAspect};
+  };
+  const boardWith = (layers, record) => {
+    const project = A.project("Limits", []), board = project.documents.find(d => d.kind === "pcb");
+    board.name = "Main"; board.outline = [[0, 0], [60, 0], [60, 40], [0, 40]]; board.stackup = WaffleStackup.normalize(WaffleStackup.preset(layers));
+    record(board, project);
+    return askers(project, board);
+  };
+  const same = ({L, mcp, all}, id, about) => { assert.deepEqual([L.preset, mcp.preset], [id, id], about); assert.deepEqual(all.diagnostics, [], about); };
+  for (const p of F.BUILTIN) for (const layers of [2, 4, 6]) {
+    const x = boardWith(layers, board => { board.fabProfile = {id: p.id, name: p.name}; }), about = p.id + " on " + layers + " layers";
+    same(x, p.preset?.id || "jlcpcb-" + layers + "l", about);
+    if (p.preset) { assert.equal(x.L.instead, undefined, about); assert.equal(x.gate.status, "pass", about); continue; }
+    // Its own limits are not there: every host says whose they were instead, and a release is not judged by them.
+    for (const text of [x.L.instead, x.log, x.mcp.notes.join(" "), x.all.notes.join(" ")]) assert.match(text, RegExp(`^Waffle has no DFM limits for ${p.name.replace(/[()]/g, "\\$&")}, .* of Main\\. .* against JLCPCB ${layers}-layer .* instead\\.`), about);
+    assert.deepEqual([x.gate.status, x.gate.summary], ["skip", "Waffle has no DFM limits for " + p.name + ". Not checked."], about);
+    assert.equal(x.panel.items.some(i => i.code === "profile"), !F.panelRules(p.id), about);
+  }
+  const bare = boardWith(4, () => {});
+  same(bare, "jlcpcb-4l", "no profile");
+  assert.match(bare.log, /^Main has no fab profile\./); assert.equal(bare.gate, null);
   // A preset without a profile record, as MCP applies it: a variant takes the profile of its base.
   for (const preset of FP.list().filter(p => F.get(p.base || p.id))) {
-    const project = A.project("Limits", []), board = project.documents.find(d => d.kind === "pcb"), own = F.get(preset.base || preset.id);
-    board.outline = [[0, 0], [60, 0], [60, 40], [0, 40]]; board.stackup = WaffleStackup.normalize(WaffleStackup.preset(preset.layers)); board.fabPreset = FP.recordOf(preset);
-    const panel = WafflePanel.create(project, {board: board.id}); project.documents.push(panel);
-    assert.deepEqual([WafflePanel.check(project, panel).profile, WaffleViaStack.validate({kind: "via", x: 0, y: 0, drill: .3, diameter: .6}, board).maxAspect], [own.id, own.maxAspect], preset.id);
+    const x = boardWith(preset.layers, board => { board.fabPreset = FP.recordOf(preset); }), own = F.get(preset.base || preset.id);
+    same(x, preset.id, preset.id); assert.equal(x.L.instead, undefined);
+    assert.deepEqual([x.panel.profile, x.via], [own.id, own.maxAspect], preset.id + ": the panel and the via check use " + own.id);
   }
   console.log("PASS one set of JLCPCB numbers: fab profiles = fab presets = templates = rule-set starters; old profile ids resolve");
 };

@@ -850,10 +850,10 @@ globalThis.WaffleMessages = (() => {
     else paint();
     const shown = visible.length === list.length ? "" : " · " + visible.length + " shown";
     if (note) {
-      const tone = note.busy ? "info" : "warning";
+      const tone = note.busy || note.fab ? "info" : "warning";
       ui.notice.hidden = false; ui.notice.dataset.tone = ui.noticeDot.dataset.tone = tone;
       if (note.busy) ui.noticeDot.dataset.pulse = ""; else delete ui.noticeDot.dataset.pulse;
-      ui.noticeText.textContent = note.text; ui.noticeActs.hidden = !!note.busy;
+      ui.noticeText.textContent = note.text; ui.noticeActs.hidden = !!(note.busy || note.fab);
     } else ui.notice.hidden = true;
     ui.summary.textContent = [(!status || problems && !busy) && list.length ? all.text + shown : "", status].filter(Boolean).join(" · ");
     syncActions();
@@ -913,8 +913,13 @@ globalThis.WaffleMessages = (() => {
     }
     return state.fab ? null : K()?.status(state.domain) || null; // (a failure stands beside the count: render())
   }
-  // What an engine's online check has not looked at (yet), shown as a notice above Problems.
-  const displayedNote = () => state.view === "problems" && state.domain !== "schematic" && !state.fab ? K()?.unchecked?.() || null : null;
+  // The notice above Problems: what an engine's online check has not looked at (yet), else which limits the manufacturing
+  // check took in place of the board's own (dfm.js limitsFor), for as long as its findings are listed.
+  const displayedNote = () => state.view !== "problems" || state.domain === "schematic" ? null : !state.fab && K()?.unchecked?.() || otherLimits();
+  function otherLimits() {
+    const said = new Set((K()?.sources?.() || []).map(l => l.meta?.instead).filter(Boolean));
+    return said.size ? {text:[...said].join(" "), fab:true} : null;
+  }
   function paintRows(force) {
     if (!panel || !ui?.rows) return;
     const list = ui.rows, active = document.activeElement;

@@ -111,7 +111,9 @@
     "text": "Text \u201cWAFFLE\u201d: height 0.74 mm is below 1 mm."
    }
   ],
-  "notes": [],
+  "notes": [
+   "Sensor board has no fab profile. The board was checked against JLCPCB 2-layer (cheapest), the nearest for its layer count. Design \u203a Fab profiles\u2026 sets one."
+  ],
   "preset": "jlcpcb-2l",
   "truncated": false,
   "warnings": 6,

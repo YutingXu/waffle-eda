@@ -1195,8 +1195,8 @@ globalThis.WafflePanel = (() => {
     const pid = flex ? "Flex" : id || P.fabProfile || FP?.ofBoard(board)?.id || "jlcpcb-2l";
     let prof = null;
     if (!flex) try { prof = FP?.get?.(pid) || null; } catch { prof = null; }
-    const rules = {...GENERIC, ...(FP?.panelRules?.(prof || pid) || {})};
-    return {profile: prof, id: prof?.id || pid, rules: {...rules, edgeClearance: prof?.edgeClearance ?? rules.edgeClearance, minHole: prof?.minHole ?? .3, silkHeight: prof?.silkHeight ?? .8}};
+    const own = FP?.panelRules?.(prof || pid), rules = {...GENERIC, ...own};
+    return {profile: prof, id: prof?.id || pid, general: !own, rules: {...rules, edgeClearance: prof?.edgeClearance ?? rules.edgeClearance, minHole: prof?.minHole ?? .3, silkHeight: prof?.silkHeight ?? .8}};
   }
 
   // ------------------------------------------------------------------ geometry helpers for checks
@@ -1325,8 +1325,9 @@ globalThis.WafflePanel = (() => {
     let blocked = G.errors.length > 0, modelOf = null;
     try { const r = boardProblems(project, G, options); modelOf = r.modelOf; for (const e of r.problems) add("error", e.code, said(e)); for (const w of r.warnings) add("warning", w.code, said(w)); blocked ||= r.problems.length > 0; }
     catch (e) { add("warning", "analyse", "The boards could not be analysed: " + e.message); blocked = true; }
-    const flex = !!modelOf?.(G.instances[0].board).physicalStack?.main?.flex, {rules, id: profileId, profile} = profileFor(project, doc, options.fabProfile, G, flex);
-    const name = (profile?.short || rules.short || profileId) + " (approximate)";
+    const flex = !!modelOf?.(G.instances[0].board).physicalStack?.main?.flex, {rules, general, id: profileId, profile} = profileFor(project, doc, options.fabProfile, G, flex);
+    const maker = (profile?.short || rules.short || profileId) + " (approximate)", name = general ? "a typical fab (approximate)" : maker;
+    if (general) add("info", "profile", "Waffle has no panel limits for " + (profile?.name || profileId) + ". The panel was checked against those of a typical fab instead.");
     const [mw, mh] = rules.maxPanel || [Infinity, Infinity];
     if (Math.max(G.W, G.H) > Math.max(mw, mh) + 1e-6 || Math.min(G.W, G.H) > Math.min(mw, mh) + 1e-6)
       add("error", "panel-size", ["The panel is ", G.W, " x ", G.H, ", larger than ", mw, " x ", mh, " for " + name + "."]);
@@ -1347,7 +1348,7 @@ globalThis.WafflePanel = (() => {
       if (P.tabs.hole > 0) {
         const web = P.tabs.pitch - P.tabs.hole;
         if (web < rules.minWeb - 1e-6) add("error", "bite-web", ["Mouse-bite holes ", P.tabs.hole, " at ", P.tabs.pitch, " pitch leave ", web, " between holes; " + name + " wants at least ", rules.minWeb, "."]);
-        if (P.tabs.hole < rules.minHole - 1e-6) add("error", "bite-hole", ["Mouse-bite holes of ", P.tabs.hole, " are below the ", rules.minHole, " minimum hole for " + name + "."]);
+        if (P.tabs.hole < rules.minHole - 1e-6) add("error", "bite-hole", ["Mouse-bite holes of ", P.tabs.hole, " are below the ", rules.minHole, " minimum hole for " + maker + "."]);
         if (P.tabs.hole >= P.tabs.width) add("error", "bite-tab", "Mouse-bite holes are as wide as the tab.");
       } else if (!flex && G.tabs.length) add("info", "solid-tabs", "Tabs have no mouse-bite holes: boards must be cut out.");
       for (const s of G.skipped) add("warning", "tab-fit", ["Board " + s.index + " " + s.side + " edge: ", s.reason, "."]);
@@ -1360,7 +1361,7 @@ globalThis.WafflePanel = (() => {
     if ((P.fiducials.enabled || P.tooling.enabled || P.text.enabled) && !G.rails.length) add("warning", "no-rails", "Fiducials, tooling holes and text need rails.");
     if (G.rails.length && P.rails.width < Math.max(P.fiducials.enabled ? P.fiducials.opening + 1 : 0, P.tooling.enabled ? P.tooling.diameter + 1.5 : 0, 3))
       add("warning", "rail-width", ["Rails of ", P.rails.width, " are narrow for the fiducials and tooling holes; ", 5, " is usual."]);
-    if (G.texts.length && G.texts[0].size < rules.silkHeight - 1e-6) add("warning", "text-height", ["Rail text ", G.texts[0].size, " is below the ", rules.silkHeight, " silkscreen height for " + name + "."]);
+    if (G.texts.length && G.texts[0].size < rules.silkHeight - 1e-6) add("warning", "text-height", ["Rail text ", G.texts[0].size, " is below the ", rules.silkHeight, " silkscreen height for " + maker + "."]);
     // Copper against V-score lines and mouse-bite holes.
     if (!blocked && (G.vlines.length || G.bites.length)) {
       let model = null;

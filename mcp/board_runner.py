@@ -429,7 +429,7 @@ MODULES = ModuleTable({
     # fab-presets: Fab Capability Presets (data in app/fab-presets/) and the DFM check
     "fab-presets": _app("packages/fab-outputs/fab-presets", "rules", "query", "stackup", "impedance", optional=True),
     "fab-presets-jlcpcb": _app("packages/fab-outputs/presets/jlcpcb", "fab-presets", optional=True),
-    "dfm": _app("packages/dfm-dfa/dfm", "geometry", "fab-presets-jlcpcb", "board-shape", "polygon-pour", "pcb-text", "designator-place", "mask-openings", optional=True),
+    "dfm": _app("packages/dfm-dfa/dfm", "geometry", "fab-profiles", "board-shape", "polygon-pour", "pcb-text", "designator-place", "mask-openings", optional=True),
     # Design Insights (list_insights): the engine and its board and schematic checks; si/return-path/ipc2152 when present.
     "insights-core": _app("packages/insights/insights", "geometry", "model", "land-contours", "edit-summary", optional=True),
     "insights": _app("packages/insights/insights-sch", "insights-core", "insights-pcb", "sch-objects", "erc", optional=True),

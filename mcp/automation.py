@@ -762,7 +762,7 @@ class Automation:
              "solder mask, silk to mask), its layer stack with impedance profiles, and the preset record. Net, class and layer rules are kept. Re-applying changes nothing. "
              "plan lists the rules added or changed and the stack-up diff; proposal (default) writes a .waffle-ai file to review.",
              dict(document_id=DOC, preset=STRING, stackup=dict(BOOL, description="false: rules only, keep the layer stack."), mode=plan_mode, source_sha256=SHA), ["preset"], "edit")
-        tool("dfm_check", "DFM check of a board against a fab preset's limits (the board's preset by default): acid traps, copper and mask slivers, annular ring at "
+        tool("dfm_check", "DFM check of a board against a fab preset's limits (the board's preset by default; for a board whose fab profile has none, the preset nearest its layers, and notes says so): acid traps, copper and mask slivers, annular ring at "
              "drill tolerance, silkscreen over exposed copper, mask webs, traces near mask openings, drill to copper and to the board edge, pad hole to hole, hole sizes, "
              "unplated slots, starved thermals, copper near panel V-scores and mouse bites, and small silkscreen. Each issue has its object ID, location (mm) and a suggested fix.",
              dict(document_id=DOC, preset=STRING, checks={"type": "array", "uniqueItems": True, "minItems": 1, "maxItems": 20, "items": {"enum": ["acid", "sliver", "maskSliver", "maskWeb", "maskTrace",

@@ -271,7 +271,7 @@ globalThis.WaffleFabProfilesUI = (() => {
     paintList();
     const d = globalThis.WaffleShell.dialog({title: "Fab profiles · " + (doc.name || "Board"), size: "large", height: 640, labelWidth: 120, className: "fab-profiles-dialog",
       body: [body], initialFocus: selectedRow,
-      actions: [{label: "DFM check", role: "utility", title: "Check the board against its fab's manufacturing limits", run() { d.close(); globalThis.WaffleNavHost.act("dfm-check"); }},
+      actions: [{label: "DFM check", role: "utility", title: "Check the board against manufacturing limits", run() { d.close(); globalThis.WaffleNavHost.act("dfm-check"); }},
         {label: "Cancel", role: "dismiss"}, applyAction]});
     paintDetail();
     return d;

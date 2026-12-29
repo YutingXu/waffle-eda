@@ -697,6 +697,18 @@ async function test(browser) {
       const F = await WaffleLazy.need("WaffleFabProfiles"), h = WaffleNavHost;
       h.edit(() => F.install(h.doc(), F.applyProfile(h.doc(), "oshpark-2l", {project: h.project()}), h.project()), "profile", [{doc: h.doc(), items: [], fields: true}]);
     });
+    // A profile with no DFM limits of its own: whose limits the check used stands with the result, for as long as it does.
+    await act(page, "fab-preset");
+    await win.getByRole("button", {name: "DFM check", exact: true}).click();
+    await page.waitForFunction(() => /^DFM: /.test(WaffleNavHost.lastInfo()));
+    const limits = /Waffle has no DFM limits for OSH Park 2-layer, the fab profile of Sensor board\. The board was checked against JLCPCB .+ instead\./;
+    assert.match(await page.evaluate(() => WaffleNavHost.lastInfo()), limits);
+    const notice = page.locator(".msg-notice");
+    assert.match(await notice.textContent(), limits);
+    assert.equal(await notice.getByRole("button").count(), 0, "the notice is on the fab's limits, not on DRC");
+    await page.evaluate(() => WaffleMessages.open(null, {view: "problems", domain: null, fab: false}));
+    assert.match(await notice.textContent(), limits, "also beside every problem");
+    await page.evaluate(() => WaffleMessages.close());
     // A board with only the fab profile of a preset, as an older version stored it, shows which one is in use.
     const stored = await page.evaluate(() => JSON.stringify(WaffleNavHost.doc().fabProfile));
     await page.evaluate(() => { WaffleNavHost.doc().fabProfile = {id: "jlcpcb-4l"}; });

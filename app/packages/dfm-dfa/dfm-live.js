@@ -25,14 +25,14 @@ globalThis.WaffleDFMLive = (() => {
       });
       signal.addEventListener("abort", work.cancel);
       const {result} = await work.done;
-      publish(project, board, against.preset || null, result, version);
+      publish(project, board, against, result, version);
       return result;
     });
   }
-  function publish(project, board, preset, result, version) {
+  function publish(project, board, {preset = null, instead = null}, result, version) {
     let a = adapters.get(board.id);
     if (a?.preset !== preset) adapters.set(board.id, a = Object.assign(i => fromDFM(i, board.id, preset), {preset}));
-    K.publish(board.id, "dfm", result.issues, a, {preset, ms: result.ms, version});
+    K.publish(board.id, "dfm", result.issues, a, {preset, instead, ms: result.ms, version});
   }
   const words = p => "DFM check: " + p.label;
 
@@ -44,7 +44,7 @@ globalThis.WaffleDFMLive = (() => {
     try {
       const parts = await load(h.project()), limits = ctx.isCurrent() && parts.D.limitsFor(h.project(), board);
       if (limits) {
-        const job = run(parts, h, board, () => parts.D.limitsFor(h.project(), board) || limits);
+        const job = run(parts, h, board, () => parts.D.limitsFor(h.project(), board));
         parts.M.follow(job, words);
         await job.done;
       }
@@ -62,15 +62,11 @@ globalThis.WaffleDFMLive = (() => {
     const parts = await load(project), {D, M} = parts, FP = await G.WaffleLazy.need("WaffleFabPresets");
     await FP.loadAll();
     if (!current()) return;
-    let limits = D.limitsFor(project, doc, null);
-    if (!limits) {
-      const p = FP.nearest(doc, h.copperLayers?.()?.length || 2);
-      if (p) { limits = FP.limits(p.id); h.info("No fab preset on this board: checking against " + p.name + " (Design › Fab profiles… sets one)."); }
-    }
+    const limits = D.limitsFor(project, doc);
     if (!limits) { h.info("No fab preset is available to check against."); return; }
     const show = o => M.show(h.messageContext?.() || {project}, {title: "DFM Check · " + (doc.name || "Board"), group: "DFM", rerun: () => h.act("dfm-check"), rerunLabel: "Check again", rerunTitle: "Run the DFM check again", focus: false, ...o});
     show({detail: true, status: "Checking…"});
-    const job = asked = run(parts, h, doc, () => D.limitsFor(project, doc, null) || limits);
+    const job = asked = run(parts, h, doc, () => D.limitsFor(project, doc));
     M.follow(job, words);
     // (a newer request of the check speaks for itself, and another project has its own messages)
     const told = () => asked === job && h.project() === project;
@@ -78,7 +74,7 @@ globalThis.WaffleDFMLive = (() => {
       const result = await job.done;
       if (!told()) return;
       show({messages: D.messages(result, doc, h.units?.())});
-      h.info("DFM: " + G.WaffleI18n.plural(result.counts.error, "error") + ", " + G.WaffleI18n.plural(result.counts.warning, "warning") + " (" + result.ms + " ms).");
+      h.info("DFM: " + G.WaffleI18n.plural(result.counts.error, "error") + ", " + G.WaffleI18n.plural(result.counts.warning, "warning") + " (" + result.ms + " ms)." + (result.limits?.instead ? " " + result.limits.instead : ""));
     } catch (e) {
       if (!told()) return;
       const status = e.cancelled ? "Run the DFM check to check this revision." : "Could not run the DFM check. " + e.message;
