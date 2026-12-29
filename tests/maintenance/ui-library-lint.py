@@ -111,7 +111,8 @@ MENU_OK = {
 }
 # Red means that it cannot be undone (docs/ui-library.md › Buttons): file -> what each red button loses for good.
 DANGER_OK = {
-    "app/packages/ai-assistant/ai-ui.js": ["the request log", "a provider key"],
+    "app/packages/ai-assistant/agent-access-ui.js": ["the request log", "a provider key"],
+    "app/packages/ai-assistant/ai-ui.js": ["a saved agent thread"],
     "app/packages/collab-ui/collab-presence.js": ["the objects set aside in a session"],
     "app/packages/drawings/drawing-titleblock-ui.js": ["a saved drawing template"],
     "app/packages/fab-outputs/fab-profiles-ui.js": ["a saved fab profile"],

@@ -85,7 +85,7 @@ globalThis.WaffleAskUI = (() => {
             body: [K.el("p", null, "In Write mode, staged agent edits apply automatically at the end of each turn as a single Undo step. Released revisions and locked objects remain protected.")],
             actions: [
               {label: "Cancel", role: "dismiss", focus: true},
-              {label: "Enable Write", role: "primary", variant: "danger"}
+              {label: "Enable Write", role: "primary"}
             ]
           });
           if (await d.done !== "Enable Write" || (owner && !owner()) || writeLockMessage()) {
