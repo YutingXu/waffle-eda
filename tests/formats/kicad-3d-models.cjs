@@ -111,6 +111,13 @@ const drawn = (p, ref, o = {}) => S.model(p, pcb(p), {copper: false, silk: false
     (footprint "Own:Part" (layer "F.Cu") (at 10 10) (property "Reference" "U1" (at 0 0) (layer "F.SilkS")) (pad "1" smd rect (at 0 0) (size 1 1) (layers "F.Cu")) ${cases.join(" ")}))`;
   const row = WaffleTranslators.import([{name: "Note.kicad_pcb", bytes: bytes(oneBoard)}], {name: "Note", source_rules: "use"}).report.kinds.find(k => k.kind === "model3d");
   assert.deepEqual([row.kept, row.approximated, row.dropped], [0, 3, 0], JSON.stringify(row));
+  // Only the name is left of the first: KiCad looks for it in the project folder. The export names it there, says that the file
+  // does not go with the board, and names the same files once it is read back and written again.
+  const write = project => WaffleTranslators.export("kicad", project, {scope: "document", documentId: pcb(project).id}), first = write(read(oneBoard));
+  const named = out => X.all(X.all(X.parse(out.files[0].text), "footprint")[0], "model").map(m => m[1]);
+  assert.deepEqual(named(first), ["${KIPRJMOD}/lid.step", "${KIPRJMOD}/lid.step"]);
+  assert.equal(first.report.kinds.find(k => k.kind === "3D model").kept, 0);
+  assert.deepEqual(named(write(read(first.files[0].text))), named(first));
 }
 { // A height set in Waffle up to 0.8.9 copied the footprint's first model, with the list of the others, to the part. It is a pose of that model.
   const old = structuredClone(project), own = part(old, "U1"); own.model3d = {...held(old), offset: [0, 0, 2]};
