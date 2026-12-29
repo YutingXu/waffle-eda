@@ -238,8 +238,9 @@ async function moved({project, open, save, host}) {
     await WaffleLazy.need("WaffleBlocks");
     const H = WaffleNavHost, P = H.project(), fresh = Waffle.sheet("pcb", "Other"), click = text => [...document.querySelectorAll("dialog[open] button")].find(b => b.textContent.trim() === text).click();
     const made = WaffleBlocks.capture(H.doc(), H.defs(), [-500, -500], [500, 500], "All");
-    await WaffleBlocks.open({project: {...P, library: [...P.library], layoutBlocks: [made]}, doc: fresh, defs: H.defs(), info() {}, placePlan: plan => plan.commit([0, 0])});
-    click("Place"); click("Choose position");
+    const placed = Promise.withResolvers();
+    await WaffleBlocks.open({project: {...P, library: [...P.library], layoutBlocks: [made]}, doc: fresh, defs: H.defs(), info: text => placed.reject(Error(text)), placePlan(plan) { plan.commit([0, 0]); placed.resolve(); }});
+    click("Place"); click("Choose position"); await placed.promise;
     return [fresh.items.flatMap(i => i.bodies3d || []).filter(b => b.type === "step").map(b => b.modelId), (fresh.bodyModels || []).map(m => [m.id, !!(m.stepText || m.zlib)])];
   });
   assert.deepEqual(block[1], [...new Set(block[0])].map(id => [id, true])); assert.ok(block[0].length);
