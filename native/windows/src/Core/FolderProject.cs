@@ -64,17 +64,23 @@ namespace Waffle.Windows
         {
             if (ReadOnly) throw new HostError("This folder grant is read-only.", "no-access");
         }
-        static string ExactChildEntry(string directory, string name)
+        static string ExactChildEntry(string directory, string name, bool ignoreCase = false)
         {
             try
             {
+                var comparison = ignoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+                string match = null;
                 foreach (var entry in Directory.EnumerateFileSystemEntries(directory))
                 {
                     var n = Path.GetFileName(entry);
-                    if (string.Equals(n, name, StringComparison.Ordinal) && n.IsNormalized(NormalizationForm.FormC)) return n;
+                    if (!n.IsNormalized(NormalizationForm.FormC) || !string.Equals(n, name, comparison)) continue;
+                    if (!ignoreCase) return n;
+                    if (match != null) throw new HostError("The child project path is ambiguous.", "no-access");
+                    match = n;
                 }
-                return null;
+                return match;
             }
+            catch (HostError) { throw; }
             catch (UnauthorizedAccessException) { throw new HostError("Permission denied opening the child project.", "no-access"); }
             catch (DirectoryNotFoundException) { throw new HostError("The child project folder was not found.", "not-found"); }
             catch (IOException) { throw new HostError("The child project folder could not be opened.", "no-access"); }
@@ -165,7 +171,8 @@ namespace Waffle.Windows
                 if (disk.Platform is IFolderDraftIdentity ids && ids.RecoveryIdentity(current) == ids.RecoveryIdentity(disk.Root))
                     throw new HostError("A project cannot open itself as a child.", "own-project");
                 // An interrupted save in a child is never recovered (never write to a child); it counts as damaged.
-                string waffleEntry = ExactChildEntry(current, ".waffle");
+                // Probe .waffle/journal/active case-insensitively (rejecting ambiguity) for NTFS volumes.
+                string waffleEntry = ExactChildEntry(current, ".waffle", ignoreCase: true);
                 if (waffleEntry != null)
                 {
                     string wafflePath = Path.Combine(current, waffleEntry);
@@ -181,7 +188,7 @@ namespace Waffle.Windows
                         catch (IOException) { throw new HostError("The child project folder could not be inspected.", "no-access"); }
                         using (wafflePin)
                         {
-                            string journalEntry = ExactChildEntry(wafflePath, "journal");
+                            string journalEntry = ExactChildEntry(wafflePath, "journal", ignoreCase: true);
                             if (journalEntry != null)
                             {
                                 string journalPath = Path.Combine(wafflePath, journalEntry);
@@ -197,7 +204,7 @@ namespace Waffle.Windows
                                     catch (IOException) { throw new HostError("The child project folder could not be inspected.", "no-access"); }
                                     using (journalPin)
                                     {
-                                        if (ExactChildEntry(journalPath, "active") != null)
+                                        if (ExactChildEntry(journalPath, "active", ignoreCase: true) != null)
                                             throw new HostError("The child project has an unfinished save and cannot be read.", "damaged");
                                     }
                                 }

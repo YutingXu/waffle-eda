@@ -841,6 +841,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     private var discardApproved = false
     let folderQueue = DispatchQueue(label: "org.waffle.folder-transactions", qos: .userInitiated)
     private var folders: [String: FolderTransactions] = [:]       // folderQueue only
+    private var folderParents: [String: String] = [:]             // folderQueue only (child grant -> parent grant)
     private var nativeMembers: [String: NativeMemberFile] = [:]   // folderQueue only
     private var selectedDocumentCopies: [String:String] = [:]
     private var installedDocumentCopies: [String:String] = [:]
@@ -2426,6 +2427,9 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
 
     private func revokeFolder(_ grant: String) {
         dispatchPrecondition(condition:.onQueue(folderQueue))
+        folderParents.removeValue(forKey:grant)
+        let children = folderParents.compactMap { $0.value == grant ? $0.key : nil }
+        for child in children { revokeFolder(child) }
         folderWatches.removeValue(forKey:grant)
         folders.removeValue(forKey:grant)?.close()
         folderSources = folderSources.filter { $0.value.grant != grant }
@@ -2486,7 +2490,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         folderQueue.async {
             self.folderWatches.removeAll()
             self.folders.values.forEach { $0.close() }
-            self.folders.removeAll(); self.folderSources.removeAll()
+            self.folders.removeAll(); self.folderParents.removeAll(); self.folderSources.removeAll()
             self.nativeMembers.removeAll()
         }
     }
@@ -2932,6 +2936,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
                     }
                     let (child, selection) = try store.openChild(path: path, projectId: projectId)
                     self.folders[child.grant] = child
+                    self.folderParents[child.grant] = grant
                     DispatchQueue.main.async {
                         guard self.currentRequest(id) else {
                             self.folderQueue.async { self.revokeFolder(child.grant) }

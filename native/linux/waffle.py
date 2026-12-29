@@ -518,33 +518,42 @@ class LocatedProjects:
 
     def __init__(self, folder):
         self.folder = Path(folder)
+        self._lock = threading.Lock()
         self.entries = []
-        for item in load_list(self.folder, self.FILE):
-            locator, path = item.get("locator"), item.get("path")
-            if (isinstance(locator, str) and 1 <= len(locator) <= 128
-                    and isinstance(path, str) and path.startswith("/") and Path(path).suffix.lower() == ".waffle"):
-                self.entries.append({"locator": locator, "path": path})
-        self.entries = self.entries[:ALLOW_LIMIT]
+        self.reload()
+
+    def reload(self):
+        with self._lock:
+            entries = []
+            for item in load_list(self.folder, self.FILE):
+                locator, path = item.get("locator"), item.get("path")
+                if (isinstance(locator, str) and 1 <= len(locator) <= 128
+                        and isinstance(path, str) and path.startswith("/") and Path(path).suffix.lower() == ".waffle"):
+                    entries.append({"locator": locator, "path": path})
+            self.entries = entries[:ALLOW_LIMIT]
 
     def remember(self, path):
         canonical = os.path.realpath(str(path))
         if Path(canonical).suffix.lower() != ".waffle":
             raise folder_project.FolderError("Choose a Waffle project manifest.", code="no-access")
-        existing = next((e["locator"] for e in self.entries if e["path"] == canonical), None)
-        locator = existing or str(uuid.uuid4())
-        self.entries = [{"locator": locator, "path": canonical}] + [e for e in self.entries if e["locator"] != locator and e["path"] != canonical]
-        del self.entries[ALLOW_LIMIT:]
-        store_list(self.folder, self.FILE, self.entries)
-        return locator
+        with self._lock:
+            existing = next((e["locator"] for e in self.entries if e["path"] == canonical), None)
+            locator = existing or str(uuid.uuid4())
+            self.entries = [{"locator": locator, "path": canonical}] + [e for e in self.entries if e["locator"] != locator and e["path"] != canonical]
+            del self.entries[ALLOW_LIMIT:]
+            store_list(self.folder, self.FILE, self.entries)
+            return locator
 
     def resolve(self, value):
         if not isinstance(value, str) or not value or len(value) > 128:
             raise folder_project.FolderError("The located project folder is no longer available.", code="not-found")
-        entry = next((e for e in self.entries if e["locator"] == value), None)
-        if entry is None:
+        with self._lock:
+            entry = next((e for e in self.entries if e["locator"] == value), None)
+            stored_path = entry["path"] if entry is not None else None
+        if stored_path is None:
             raise folder_project.FolderError("The located project folder is no longer available.", code="not-found")
-        path = checked_path(entry["path"])
-        if path is None or str(path) != entry["path"]:
+        path = checked_path(stored_path)
+        if path is None or str(path) != stored_path:
             raise folder_project.FolderError("The located project folder is no longer available.", code="not-found")
         try:
             info = os.lstat(str(path))
@@ -1409,7 +1418,9 @@ def main():
     if not ready:
         return browser(args.project)
     windows = {}
-    recent = RecentProjects(data_dir())
+    support_dir = data_dir()
+    recent = RecentProjects(support_dir)
+    located = LocatedProjects(support_dir)
     application = Gtk.Application(application_id="org.waffle.editor",
                                   flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
 
@@ -1442,7 +1453,7 @@ def main():
                     if same_project_target(current, selected):
                         peer["present"]()
                         return
-        create_editor_window(Gdk, GLib, Gtk, WebKit2, paths, open_window, windows, recent, application, link)
+        create_editor_window(Gdk, GLib, Gtk, WebKit2, paths, open_window, windows, recent, application, link, located=located)
 
     def command_line(_app, command):
         arguments = command.get_arguments()[1:]
@@ -1904,7 +1915,7 @@ def take_thumb_buttons(Gdk, view, *, step=False):
     return [view.connect(signal, taken) for signal in ("button-press-event", "button-release-event")]
 
 
-def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, windows, recent, application, startup_link=None, workspace=None):
+def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, windows, recent, application, startup_link=None, workspace=None, located=None):
     manager = WebKit2.UserContentManager()
     manager.register_script_message_handler("atriumHost")
     capability = uuid.uuid4().hex + ":"
@@ -2073,7 +2084,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
     support = data_dir()
     library_reads = LibraryReads(support)
     library_folders = LibraryFolders(support)
-    located = LocatedProjects(support)
+    located = located if located is not None else LocatedProjects(support)
     from concurrent.futures import ThreadPoolExecutor
     library_queue = ThreadPoolExecutor(max_workers=1, thread_name_prefix="atrium-library")
     # run:external (native/external_tools.py): the user's program choices and approvals, and the runner.
@@ -2387,13 +2398,13 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
             record["scheduled"] = GLib.timeout_add(75, flush_folder_events, grant)
         return True
 
-    def grant_folder(root, *, read_only=False):
+    def grant_folder(root, *, read_only=False, parent=None):
         if len(folders) >= 8:
             root.close()
             raise folder_project.FolderError("Close a Waffle project folder before opening another.", code="no-access")
         grant = uuid.uuid4().hex
         record = {"root": root, "watch": None, "watch_id": 0, "scheduled": 0, "events": set(), "overflow": False, "seq": 0,
-                  "read_only": bool(read_only), "recover_on_read": not read_only}
+                  "read_only": bool(read_only), "recover_on_read": not read_only, "parent": parent}
         folders[grant] = record
         if not read_only:
             try:
@@ -2425,6 +2436,8 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
         nonlocal folder_current, folder_pending
         close_project(grant)
         record = folders.pop(grant, None)
+        for child_grant in [g for g, r in list(folders.items()) if r.get("parent") == grant]:
+            close_folder(child_grant)
         for ticket, receipt in list(native_copy_receipts.items()):
             if receipt[0] == grant:
                 del native_copy_receipts[ticket]
@@ -2546,7 +2559,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
                         folder_queue.submit(child_root.close)
                         return False
                     try:
-                        reply(request_id, grant_folder(child_root, read_only=True))
+                        reply(request_id, grant_folder(child_root, read_only=True, parent=grant))
                     except Exception as error:
                         reply_error(request_id, error)
                     return False
@@ -3552,7 +3565,7 @@ def create_editor_window(Gdk, GLib, Gtk, WebKit2, initial_files, open_window, wi
 
     def workspace_spawn(group, key, tab):
         create_editor_window(Gdk, GLib, Gtk, WebKit2, [], open_window, windows, recent, application,
-                             workspace=(group, key, tab))
+                             workspace=(group, key, tab), located=located)
 
     def present():
         nonlocal present_when_ready

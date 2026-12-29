@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import uuid
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "support"))
@@ -1497,6 +1498,41 @@ class Assembly(Client, unittest.TestCase):
                 backup.rename(pcb_file)
             rep_restored = self.report(section="before_release")
             self.assertEqual(rep_restored["changed_after"], [], "restoring working member clears cached uncompared state immediately")
+
+        # Pending save journal in the product folder must be recovered by release_assembly(dry_run=False)
+        # (regression for sync(write=...) in mcp/automation.py; dry_run=True must leave the journal untouched).
+        before = self.path.read_bytes()
+        head = json.loads(before.splitlines()[0])
+        desired = before.replace(b'"name":"Instrument"', b'"name":"Instrument Recovered"', 1)
+        self.assertNotEqual(desired, before)
+        expected = hashlib.sha256(before).hexdigest()
+        digest = hashlib.sha256(desired).hexdigest()
+        transaction = str(uuid.uuid4())
+        payload = json.dumps({"projectId": head["id"], "transaction": transaction, "plan": [
+            {"path": self.path.name, "expected": expected, "desired": {"sha256": digest, "length": len(desired)}}
+        ]}, sort_keys=True, separators=(",", ":")).encode() + b"\n"
+        journal = self.path.parent / ".waffle" / "journal"
+        stage = journal / transaction
+        journal.mkdir(mode=0o700, parents=True, exist_ok=True)
+        stage.mkdir(mode=0o700, exist_ok=True)
+        (journal / "lock").touch(mode=0o600)
+        active = journal / "active"
+        envelope = b"WAFFLE-TXN 1\n" + hashlib.sha256(payload).hexdigest().encode() + b"\n" + payload
+        for path, data in ((stage / digest, desired), (active, envelope)):
+            path.touch(mode=0o600)
+            path.write_bytes(data)
+
+        with self.product():
+            err = self.call("release_assembly", {"build": 1, "dry_run": True}, error=True)
+            self.assertTrue(active.exists(), "dry_run must not touch or recover a pending journal")
+            self.assertRegex(err.lower(), r"recover|unfinished|pending|save")
+
+        with self.product("--allow-write"):
+            rel = self.call("release_assembly", {"build": 1, "dry_run": False})
+            self.assertTrue(rel["written"])
+            self.assertTrue(rel["recorded"])
+            self.assertFalse(active.exists(), "release_assembly(dry_run=False) must recover the pending journal")
+            self.assertIn(b'"name":"Instrument Recovered"', self.path.read_bytes())
 
     def test_command_line(self):
         def run(tool, args):

@@ -332,8 +332,8 @@ namespace Waffle.Windows
                 entries.Insert(0, new KeyValuePair<string, string>(locator, canonical));
                 if (entries.Count > Policy.AllowLimit) entries.RemoveRange(Policy.AllowLimit, entries.Count - Policy.AllowLimit);
                 foreach (var e in entries) items.Add(new Dictionary<string, object> { { "locator", e.Key }, { "path", e.Value } });
+                HostLists.Store(fs, folder, File, items);
             }
-            HostLists.Store(fs, folder, File, items);
             return locator;
         }
 
@@ -387,8 +387,8 @@ namespace Waffle.Windows
                 paths.Insert(0, canonical);
                 if (paths.Count > Policy.AllowLimit) paths.RemoveRange(Policy.AllowLimit, paths.Count - Policy.AllowLimit);
                 foreach (var p in paths) items.Add(new Dictionary<string, object> { { "path", p } });
+                HostLists.Store(fs, folder, File, items);
             }
-            HostLists.Store(fs, folder, File, items);
         }
 
         /// The file's name and text, if the canonical path was chosen before, has a library

@@ -5,6 +5,7 @@ The Linux classes are loaded from native/linux/waffle.py (gi is only imported in
 On macOS the same checks run against native/macos/HostState.swift in a small compiled worker.
 """
 import importlib.util
+import inspect
 import json
 import os
 from pathlib import Path
@@ -12,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 
 NATIVE = Path(__file__).resolve().parents[1]
 EXPORT_TYPES, IMPORT_TYPES = (NATIVE.parent / "app/shell/project-io-staging" / name for name in ("export-types.json", "import-types.json"))
@@ -138,6 +140,37 @@ def linux_tests(tmp):
     link_waffle.write_text('{"kind":"project","formatVersion":"2.0","id":"link-board"}\n')
     link_loc = located.remember(link_waffle)
     link_waffle.unlink()
+
+    # Multi-window sharing & concurrent access on a shared LocatedProjects instance.
+    assert "located" in inspect.signature(app.create_editor_window).parameters, "create_editor_window accepts shared LocatedProjects"
+    shared_located = app.LocatedProjects(support)
+    concurrent_files = []
+    for i in range(12):
+        f = work / f"LocBoard{i}.waffle"
+        f.write_text(f'{{"kind":"project","formatVersion":"2.0","id":"loc-{i}"}}\n')
+        concurrent_files.append(f)
+    tokens, errors = {}, []
+    def worker_remember(indices):
+        try:
+            for idx in indices:
+                tok = shared_located.remember(concurrent_files[idx])
+                tokens[idx] = tok
+                assert shared_located.resolve(tok) == concurrent_files[idx].resolve()
+        except Exception as exc:
+            errors.append(exc)
+    threads = [threading.Thread(target=worker_remember, args=(range(t, len(concurrent_files), 3),)) for t in range(3)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not errors, f"concurrent LocatedProjects access failed: {errors!r}"
+    # Window B sharing the same LocatedProjects resolves tokens remembered by Window A without clobbering disk.
+    reloaded_located = app.LocatedProjects(support)
+    for idx, f in enumerate(concurrent_files):
+        assert shared_located.resolve(tokens[idx]) == f.resolve()
+        assert reloaded_located.resolve(tokens[idx]) == f.resolve()
+    for f in concurrent_files:
+        f.unlink()
     os.symlink(str(secret), str(link_waffle))
     try:
         located.resolve(link_loc)
@@ -145,6 +178,37 @@ def linux_tests(tmp):
     except app.folder_project.FolderError as err:
         assert err.code == "not-found"
     link_waffle.unlink()
+
+    # Multi-window sharing & concurrent access on a shared LocatedProjects instance.
+    assert "located" in inspect.signature(app.create_editor_window).parameters, "create_editor_window accepts shared LocatedProjects"
+    shared_located = app.LocatedProjects(support)
+    concurrent_files = []
+    for i in range(12):
+        f = work / f"LocBoard{i}.waffle"
+        f.write_text(f'{{"kind":"project","formatVersion":"2.0","id":"loc-{i}"}}\n')
+        concurrent_files.append(f)
+    tokens, errors = {}, []
+    def worker_remember(indices):
+        try:
+            for idx in indices:
+                tok = shared_located.remember(concurrent_files[idx])
+                tokens[idx] = tok
+                assert shared_located.resolve(tok) == concurrent_files[idx].resolve()
+        except Exception as exc:
+            errors.append(exc)
+    threads = [threading.Thread(target=worker_remember, args=(range(t, len(concurrent_files), 3),)) for t in range(3)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert not errors, f"concurrent LocatedProjects access failed: {errors!r}"
+    # Window B sharing the same LocatedProjects resolves tokens remembered by Window A without clobbering disk.
+    reloaded_located = app.LocatedProjects(support)
+    for idx, f in enumerate(concurrent_files):
+        assert shared_located.resolve(tokens[idx]) == f.resolve()
+        assert reloaded_located.resolve(tokens[idx]) == f.resolve()
+    for f in concurrent_files:
+        f.unlink()
 
     # Linux folder_project defense-in-depth: open_selected(..., read_only=True), open_located, and FD leak checks.
     ro_root = app.folder_project.open_selected(project, read_only=True)
@@ -435,6 +499,39 @@ try! fm.removeItem(at: linkWaffle)
 try! fm.createSymbolicLink(atPath: linkWaffle.path, withDestinationPath: secret.path)
 expect(located.resolve(linkLoc) == nil, "symlink-swapped located project returns nil")
 try! fm.removeItem(at: linkWaffle)
+// Concurrent remember() + resolve() across two DispatchQueues (mirrors two macOS window folderQueues).
+var concFiles: [URL] = []
+for i in 0..<12 {
+    let u = work.appendingPathComponent("LocSwift\(i).waffle")
+    try! Data("{\"kind\":\"project\",\"formatVersion\":\"2.0\",\"id\":\"loc-s-\(i)\"}\n".utf8).write(to: u)
+    concFiles.append(u)
+}
+let qA = DispatchQueue(label: "test.located.a", attributes: .concurrent)
+let qB = DispatchQueue(label: "test.located.b", attributes: .concurrent)
+let grp = DispatchGroup()
+let tokLock = NSLock()
+var swiftTokens: [Int: String] = [:]
+for i in 0..<concFiles.count {
+    let targetQueue = (i % 2 == 0) ? qA : qB
+    let u = concFiles[i]
+    grp.enter()
+    targetQueue.async {
+        let tok = located.remember(u)
+        expect(located.resolve(tok)?.path == ProjectWrites.canonical(u).path, "concurrent located resolve \(i)")
+        tokLock.lock()
+        swiftTokens[i] = tok
+        tokLock.unlock()
+        grp.leave()
+    }
+}
+grp.wait()
+let persistedLocated = LocatedProjects()
+for (i, u) in concFiles.enumerated() {
+    let tok = swiftTokens[i]!
+    expect(located.resolve(tok)?.path == ProjectWrites.canonical(u).path, "shared located resolves \(i)")
+    expect(persistedLocated.resolve(tok)?.path == ProjectWrites.canonical(u).path, "persisted located retains \(i)")
+    try! fm.removeItem(at: u)
+}
 fails("other path", "not in the recent") { _ = try recent.allowed(secret.path) }
 for n in 0..<20 { let u = work.appendingPathComponent("p\(n).waffle"); try! Data("{}".utf8).write(to: u); recent.note(u) }
 expect(recent.entries.count == HostFiles.recentLimit, "recent cap")

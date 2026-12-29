@@ -31,7 +31,6 @@ globalThis.WaffleRulesEditor = (() => {
   // "Rules for this…" (context-menu.js): the next open() shows the rules that apply to this object first.
   let nextSubject=null,openEditor=null,ercTurn=0;
   function rulesFor(subject){nextSubject=subject&&typeof subject==="object"?subject:null;}
-  const hasAssemblyRows=p=>!!p&&typeof p==="object"&&Object.keys(p).some(k=>k.startsWith("assembly."));
   const ASM_SEVS=[["fatal","Fatal"],["error","Error"],["warning","Warning"],["hint","Hint"],["off","Off"]];
   function assemblyClearanceDialog(ctx,K,P){
     const project=ctx.project,cur=P.betweenBoards(project),unit=initialUnit(ctx);
@@ -77,7 +76,7 @@ globalThis.WaffleRulesEditor = (() => {
     };
     let doc=A.currentBoard(project,ctx.doc);
     if(!doc){
-      if(hasAssemblyRows(project)&&P)return assemblyClearanceDialog(ctx,K,P);
+      if(globalThis.WaffleLazy.hasAssemblyRows(project)&&P)return assemblyClearanceDialog(ctx,K,P);
       if(E)return ercOptions();
       ctx.info?.("Rules apply to a board layout; this project has none yet.");return null;
     }
@@ -100,7 +99,7 @@ globalThis.WaffleRulesEditor = (() => {
     let ercWork=book?copyRules(book.list.filter(r=>P.isErc(r.type)&&r.type!==P.CALCULATION)):[];
     const calcRules=book?copyRules(book.list.filter(r=>r.type===P.CALCULATION)):[],calcDefaults={...book?.calculationTolerances};
     let calcBase=copyRules(calcRules),calcDefaultsBase={...calcDefaults},calcLoading=null;
-    const hasAsm=hasAssemblyRows(project)&&!!P;
+    const hasAsm=globalThis.WaffleLazy.hasAssemblyRows(project)&&!!P;
     let asmClear=hasAsm?P.betweenBoards(project):null,asmBase=JSON.stringify(asmClear);
     let extrasBase=JSON.stringify([...extras]),ercBase=JSON.stringify(ercWork),sourceAdoption=null;
     let openedRules=stored(doc,project);

@@ -21,6 +21,12 @@ function makeEl(tag, cls = "", text = "") {
     tagName: tag.toUpperCase(), className: cls, textContent: text, value: "", disabled: false, tabIndex: 0,
     title: "", children: [], parentNode: null, style, dataset,
     clientWidth: 800, clientHeight: 500, width: 800, height: 500,
+    classList: {
+      add(...cs) { const s = new Set(String(node.className || "").split(/\s+/).filter(Boolean)); for (const c of cs) if (c) s.add(c); node.className = [...s].join(" "); },
+      remove(...cs) { const s = new Set(String(node.className || "").split(/\s+/).filter(Boolean)); for (const c of cs) s.delete(c); node.className = [...s].join(" "); },
+      contains(c) { return String(node.className || "").split(/\s+/).includes(c); },
+      toggle(c, force) { const has = this.contains(c); const next = force !== undefined ? !!force : !has; if (next) this.add(c); else this.remove(c); return next; }
+    },
     append(...kids) { for (const k of kids) if (k != null) { if (typeof k === "string") this.textContent += k; else { k.parentNode = this; this.children.push(k); } } },
     replaceChildren(...kids) { this.children.length = 0; this.textContent = ""; this.append(...kids); },
     remove() { if (this.parentNode) { const i = this.parentNode.children.indexOf(this); if (i >= 0) this.parentNode.children.splice(i, 1); this.parentNode = null; } },
@@ -32,11 +38,19 @@ function makeEl(tag, cls = "", text = "") {
     click() { this.dispatch("click"); },
     querySelector(sel) { return this.querySelectorAll(sel)[0] || null; },
     querySelectorAll(sel) {
-      const out = [], match = n => {
-        if (sel.startsWith(".")) return String(n.className || "").split(/\s+/).includes(sel.slice(1));
-        return n.tagName.toLowerCase() === sel.toLowerCase();
+      const parts = String(sel).trim().split(/\s+/).filter(Boolean);
+      const matchOne = (n, part) => {
+        if (part.startsWith(".")) return String(n.className || "").split(/\s+/).includes(part.slice(1));
+        return n.tagName.toLowerCase() === part.toLowerCase();
       };
-      const walk = n => { for (const c of n.children) { if (match(c)) out.push(c); walk(c); } };
+      const matchChain = (n, idx) => {
+        if (!matchOne(n, parts[idx])) return false;
+        if (idx === 0) return true;
+        for (let p = n.parentNode; p && p !== this; p = p.parentNode) if (matchChain(p, idx - 1)) return true;
+        return false;
+      };
+      const out = [];
+      const walk = n => { for (const c of n.children) { if (matchChain(c, parts.length - 1)) out.push(c); walk(c); } };
       walk(this);
       return out;
     },
@@ -77,6 +91,15 @@ globalThis.WaffleUIKit = {
     if (opts.onChange) s.addEventListener("change", () => opts.onChange(s.value));
     return s;
   },
+  slider(opts = {}) {
+    const inp = makeEl("input", "ui-slider");
+    inp.type = "range"; inp.min = String(opts.min ?? 0); inp.max = String(opts.max ?? 100); inp.step = String(opts.step ?? 1); inp.value = String(opts.value ?? 0);
+    inp.disabled = !!opts.disabled;
+    if (opts.label) inp.setAttribute("aria-label", opts.label);
+    if (opts.onInput) inp.addEventListener("input", () => opts.onInput(Number(inp.value), inp));
+    if (opts.onChange) inp.addEventListener("change", () => opts.onChange(Number(inp.value), inp));
+    return inp;
+  },
   toolbar(items) {
     const bar = makeEl("div", "ui-toolbar");
     for (const it of items) if (it !== "|" && it !== "->") bar.append(it);
@@ -106,7 +129,7 @@ globalThis.WaffleUIKit = {
   empty(opts = {}) { const e = makeEl("div", "ui-empty", opts.title || ""); for (const a of opts.actions || []) e.append(a); return e; }
 };
 
-for (const m of ["findings", "waivers", "assembly-findings", "step-export", "flex-fold", "step-import", "pcb-draw", "pcb-edit", "mcad-xml", "mcad", "collision-3d", "mcad-step", "part-models", "view3d", "assembly-cable-route", "assembly-fit", "assembly-jobs", "assembly-3d"]) {
+for (const m of ["project-session", "findings", "waivers", "assembly-findings", "step-export", "flex-fold", "step-import", "pcb-draw", "pcb-edit", "mcad-xml", "mcad", "collision-3d", "mcad-step", "part-models", "view3d", "assembly-cable-route", "assembly-fit", "assembly-jobs", "assembly-3d"]) {
   require(appFile(m + ".js"));
 }
 const reader = require("../support/assembly-reader.cjs");
@@ -118,7 +141,8 @@ function makeTab(product, owners, {variant = null} = {}) {
   const state = {model: S.read(product), variant, reading: null, report: null, boards: [], missing: [], readAt: 1,
     quantities: null, jobs: null, fit: null, variants: null, before: null, view: "3d", filter: "all", build: 1, gap: 1, chosen: null};
   const emit = keys => { const set = new Set(keys); for (const fn of listeners) fn(set); };
-  const host = {project: () => product, info: msg => infoLog.push(msg)};
+  let rev = 1;
+  const host = {project: () => product, revision: () => rev, bump: () => ++rev, info: msg => infoLog.push(msg)};
   const tab = {
     host, reader: r, state, signal: new AbortController().signal, editLog, needLog, infoLog, lastEdit: Promise.resolve(),
     set(v) { Object.assign(state, v); emit(Object.keys(v)); },
@@ -178,14 +202,23 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(v20.stats().instances, v1.stats().instances * 20, "20x instances drawn from shared batches");
     assert.equal(v20.scene().batches.length, v1.scene().batches.length, "same number of GPU/CPU batches");
 
-    // Toolbar: Top, Bottom, Fit, and Clearance -> 1 set_clearance edit (1 undo step).
+    // Toolbar: Top, Bottom, Fit, Apart slider, and Clearance -> 1 set_clearance edit (1 undo step).
     findBtn(el20, "Top").click();
     assert.deepEqual([v20.camera().yaw, v20.camera().pitch], [-90, 90]);
     findBtn(el20, "Bottom").click();
     assert.deepEqual([v20.camera().yaw, v20.camera().pitch], [90, -90]);
     findBtn(el20, "Fit").click();
     assert.ok(v20.camera().dist > 0);
-    const gapInput = el20.querySelector("input");
+    const apartSlider = el20.querySelector(".asm-apart-slider");
+    assert.ok(apartSlider, "toolbar renders Apart slider");
+    const origSpan = v20.scene().box[3] - v20.scene().box[0];
+    apartSlider.value = "50"; apartSlider.dispatch("input");
+    const explodedSpan = v20.scene().box[3] - v20.scene().box[0];
+    assert.ok(explodedSpan > origSpan, "Apart slider spreads boards apart in 3D scene");
+    apartSlider.value = "0"; apartSlider.dispatch("input");
+    assert.ok(Math.abs((v20.scene().box[3] - v20.scene().box[0]) - origSpan) < 1e-6, "returning Apart slider to 0 restores positions");
+    const gapInput = el20.querySelector(".asm-mm input");
+    assert.ok(gapInput, "toolbar renders clearance input inside .asm-mm");
     gapInput.value = "2.5"; gapInput.dispatch("change");
     await tab20.lastEdit;
     assert.equal(tab20.editLog.length, 1, "clearance change is 1 edit (1 undo step)");
@@ -264,12 +297,15 @@ require("../support/async-suite.cjs")(async () => {
     pinBtn.click();
     assert.deepEqual(tab.state.chosen, {kind: "instance", id: baseId}, "clicking finding pin selects offending board");
 
-    // Properties sections(tab, instance): Fit, Position, and Seat from connection!
+    // Properties sections(tab, instance): .asm-cols wrapper holding [Position, Fit], plus Seat from connection!
     const secs = V3.sections(tab, movedId);
-    assert.equal(secs.length, 2, "returns Fit and Position sections");
-    assert.ok(allText(secs[0]).includes("Base and Moved collide"), "Fit section shows clearance finding");
-    assert.ok(allText(secs[0]).includes("2.5 mm"), "Fit section shows mate height");
-    const seatBtn = findBtn(secs[1], "Seat");
+    assert.equal(secs.length, 1, "returns single .asm-cols wrapper");
+    assert.equal(secs[0].className, "asm-cols");
+    const [posSec, fitSec] = secs[0].children;
+    assert.ok(posSec && fitSec, ".asm-cols contains Position and Fit sections");
+    assert.ok(allText(fitSec).includes("Base and Moved collide"), "Fit section shows clearance finding");
+    assert.ok(allText(fitSec).includes("2.5 mm"), "Fit section shows mate height");
+    const seatBtn = findBtn(posSec, "Seat");
     assert.ok(seatBtn, "Position section includes Seat from connection button");
     const beforeEdits = tab.editLog.length;
     seatBtn.click();
@@ -278,6 +314,22 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(tab.editLog.length, beforeEdits + 1, "Seat commits one place edit");
     assert.equal(tab.editLog.at(-1)[0].op, "place");
     assert.equal(tab.editLog.at(-1)[0].instance, movedId);
+
+    // Seat session guard: bumping authored revision while assembly.seat is in flight suppresses stale place edit!
+    const origSeatAsk = tab.reader.ask;
+    let releaseSeat = null;
+    tab.reader.ask = (w, inp, o) => {
+      if (w !== "assembly.seat") return origSeatAsk(w, inp, o);
+      return new Promise(resolve => { releaseSeat = () => resolve(origSeatAsk(w, inp, o)); });
+    };
+    const staleBefore = tab.editLog.length;
+    seatBtn.click();
+    assert.ok(releaseSeat, "Seat started async assembly.seat request");
+    tab.host.bump();
+    releaseSeat();
+    for (let k = 0; k < 8; k++) await Promise.resolve();
+    assert.equal(tab.editLog.length, staleBefore, "stale Seat response after revision change commits no edit");
+    tab.reader.ask = origSeatAsk;
 
     // Finding 6: Waived clearance findings do NOT render 3D danger pins, danger toolbar badge, Fit danger badge, or red board tints!
     S.edit(prod, {op: "place", instance: movedId, pose: {datum: null, on: null, at: [5, 0, 0], turn: [0, 0, 0]}});
@@ -301,7 +353,7 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(v.stats().pins, 0, "waived clearance findings hide all 3D pins");
     assert.equal(el.querySelectorAll(".ui-badge").some(b => b.dataset.tone === "danger"), false, "waived findings clear toolbar danger badge");
     assert.notDeepEqual(baseInst.rgba, dangerRgba, "waived findings clear red danger tint on board");
-    assert.ok(allText(V3.sections(tab, baseId)[0]).includes("Clear"), "Fit section shows Clear when findings are waived");
+    assert.ok(allText(V3.sections(tab, baseId)[0].children[1]).includes("Clear"), "Fit section shows Clear when findings are waived");
 
     // Finding 9: Seat refusal (circular dependency: Moved stands on Base -> seating Base refuses) is caught cleanly via tab.host.info with zero unhandled Promise rejection!
     S.edit(prod, {op: "place", instance: movedId, pose: {datum: null, on: {instance: baseId, contact: fA.contacts[0].id}, at: [0, 0, 2], turn: [0, 0, 0]}});
@@ -311,7 +363,7 @@ require("../support/async-suite.cjs")(async () => {
     if (typeof process !== "undefined" && process.on) process.on("unhandledRejection", onUnhandled);
     try {
       const baseSecs = V3.sections(tab, baseId);
-      const baseSeatBtn = findBtn(baseSecs[1], "Seat");
+      const baseSeatBtn = findBtn(baseSecs[0].children[0], "Seat");
       assert.ok(baseSeatBtn, "Base Position section has Seat button");
       tab.infoLog.length = 0;
       baseSeatBtn.click();
@@ -376,9 +428,11 @@ require("../support/async-suite.cjs")(async () => {
     assert.deepEqual(click2, {kind: "instance", id: nestedPath}, "2nd click advances into board inside module");
     // Nested board Position section is read-only and names the deciding module!
     const nestedSecs = V3.sections(tab, nestedPath);
-    assert.equal(nestedSecs.length, 2);
-    assert.ok(allText(nestedSecs[1]).includes("Decided in"), "nested board Position section names deciding module");
-    assert.equal(findBtn(nestedSecs[1], "Clear position"), undefined, "nested board Position section has no edit button");
+    assert.equal(nestedSecs.length, 1);
+    assert.equal(nestedSecs[0].className, "asm-cols");
+    const [nestedPos] = nestedSecs[0].children;
+    assert.ok(allText(nestedPos).includes("Decided in"), "nested board Position section names deciding module");
+    assert.equal(findBtn(nestedPos, "Clear position"), undefined, "nested board Position section has no edit button");
 
     // Finding 8a: Folded module finding tints AND places pins on ALL copies 1..4 (not just copy 1)!
     const carrierPaths = d.ids.modules.map(m => m + "/" + d.inside.carrier);
@@ -395,14 +449,14 @@ require("../support/async-suite.cjs")(async () => {
       assert.notDeepEqual(carrierInsts[i].rgba, baseColors[i], "folded finding tints copy " + (i + 1) + " of 4 in 3D");
     }
     assert.equal(v.stats().pins, 4, "folded finding renders 3D pins on ALL 4 module copies");
-    assert.ok(allText(V3.sections(tab, carrierPaths[2])[0]).includes("Sensor module: Carrier and Sensor collide"), "Fit section on copy 3 board shows folded finding");
+    assert.ok(allText(V3.sections(tab, carrierPaths[2])[0].children[1]).includes("Sensor module: Carrier and Sensor collide"), "Fit section on copy 3 board shows folded finding");
 
     // Finding 8b: Unfolded collision between mod1/carrier and Backplane shows on parent module mod1 Fit section (NOT Clear!), while mod2 stays Clear!
     tab.set({fit: {complete: true, gap: 1, mates: [], findings: [{
       kind: "boards-collide", key: "mod1-vs-bp", severity: "Error", text: "Module 1 › Carrier collides with Backplane.",
       at: p1Pos, ends: [{instance: carrierPaths[0]}, {instance: d.ids.backplane}]
     }]}});
-    const mod1Fit = V3.sections(tab, d.ids.modules[0])[0], mod2Fit = V3.sections(tab, d.ids.modules[1])[0];
+    const mod1Fit = V3.sections(tab, d.ids.modules[0])[0].children[1], mod2Fit = V3.sections(tab, d.ids.modules[1])[0].children[1];
     assert.ok(mod1Fit.querySelectorAll(".ui-badge").some(b => b.dataset.tone === "danger"), "Module 1 Fit section reports danger badge for child-board collision");
     assert.equal(allText(mod1Fit).includes("Clear"), false, "Module 1 Fit section does NOT falsely report Clear");
     assert.ok(allText(mod2Fit).includes("Clear"), "Unaffected Module 2 Fit section still reports Clear");

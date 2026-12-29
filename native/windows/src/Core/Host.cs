@@ -136,7 +136,7 @@ namespace Waffle.Windows
         readonly Func<string> supportArchitecture;
 
         public Host(IHostFs fs, IHostUi ui, IGitRunner git, string supportFolder, TranslatorFiles translators,
-                    RecentProjects recent = null, Func<string> supportArchitecture = null)
+                    RecentProjects recent = null, Func<string> supportArchitecture = null, LocatedProjects located = null)
         {
             this.fs = fs;
             this.ui = ui;
@@ -145,7 +145,7 @@ namespace Waffle.Windows
             this.supportArchitecture = supportArchitecture;
             this.supportFolder = supportFolder;
             Recent = recent ?? new RecentProjects(fs, supportFolder);
-            Located = new LocatedProjects(fs, supportFolder);
+            Located = located ?? new LocatedProjects(fs, supportFolder);
             libraryReads = new LibraryReads(fs, supportFolder);
             locks = new CollabLocks(fs, supportFolder);
             external = new ExternalTools(supportFolder, fs);

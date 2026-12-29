@@ -395,11 +395,14 @@ final class RecentProjects {
 /// Opaque read-only locators for child project folders chosen via the native picker.
 final class LocatedProjects {
     private let file = "located-projects.json"
+    private let lock = NSLock()
     private var entries: [(locator: String, path: String, bookmark: String?)] = []
 
     init() { reload() }
 
     func reload() {
+        lock.lock()
+        defer { lock.unlock() }
         entries = HostFiles.loadJSON(file).compactMap { item in
             guard let locator = item["locator"] as? String, !locator.isEmpty, locator.count <= 128,
                   let path = item["path"] as? String, path.hasPrefix("/"),
@@ -412,9 +415,11 @@ final class LocatedProjects {
     func remember(_ url: URL) -> String {
         let canonical = ProjectWrites.canonical(url)
         let path = canonical.path
+        let bookmark = ((try? url.bookmarkData(options: [.withSecurityScope])) ?? (try? canonical.bookmarkData()))?.base64EncodedString()
+        lock.lock()
+        defer { lock.unlock() }
         let existing = entries.first { $0.path == path }?.locator
         let locator = existing ?? UUID().uuidString.lowercased()
-        let bookmark = ((try? url.bookmarkData(options: [.withSecurityScope])) ?? (try? canonical.bookmarkData()))?.base64EncodedString()
         entries.removeAll { $0.locator == locator || $0.path == path }
         entries.insert((locator, path, bookmark), at: 0)
         entries = Array(entries.prefix(HostFiles.allowLimit))
@@ -427,11 +432,15 @@ final class LocatedProjects {
     }
 
     func resolve(_ value: Any?) -> URL? {
-        guard let locator = value as? String, !locator.isEmpty, locator.count <= 128,
-              let entry = entries.first(where: { $0.locator == locator }) else { return nil }
+        guard let locator = value as? String, !locator.isEmpty, locator.count <= 128 else { return nil }
+        let storedPath: String?
+        lock.lock()
+        storedPath = entries.first(where: { $0.locator == locator })?.path
+        lock.unlock()
+        guard let path = storedPath else { return nil }
         var info = stat()
-        guard lstat(entry.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
-              let url = HostFiles.checkedPath(entry.path), url.path == entry.path else { return nil }
+        guard lstat(path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
+              let url = HostFiles.checkedPath(path), url.path == path else { return nil }
         return url
     }
 }

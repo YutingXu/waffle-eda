@@ -17,7 +17,7 @@ const namedElsewhere = {
   "onboarding-compat/tutorial.js":".zip !.title !.body !.lead !.keys !.wait", "project-io-staging/project-archive-ui.js":".zip",
   "panelize/panel-ui.js":".svg .step .zip", "problems-diagnostics/messages.js":".csv .html", "project-io-staging/release-ui.js":".md .json",
   "history-diff-merge/merge-ui.js":member, "project-io-staging/folder-project-ui.js":member,
-  "assemblies/assembly-view.js":".csv .xlsx .html .step", "assemblies/assembly-dialogs.js":".zip",
+  "assemblies/assembly-view.js":".csv .xlsx .html .step", "assemblies/assembly-release-dialog.js":".zip",
   "workbench/update-check.js":"!.json !.sig" // A release's .dmg or .deb is a program: the host installs it itself or refuses it.
 };
 const read = file => fs.readFileSync(path.join(root, file), "utf8");
