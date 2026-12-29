@@ -356,6 +356,18 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(held(), null);
     assert.ok(manage(), "the revisions manager follows its project");
     for (const c of commands) assert.equal(c.edit(), false);
+    // live: true follows host.doc() when the active tab switches to another document.
+    let activeDoc = {id: "d-live-1", kind: "pcb", items: []};
+    const otherDoc = {id: "d-live-2", kind: "schematic", items: []};
+    const sLive = PS.create({id: "p-live", documents: [activeDoc, otherDoc], library: []}, "d-live-1");
+    const liveHost = {activeProjectId: () => sLive.id, session: id => id === sLive.id ? sLive : null, projectEpoch: () => sLive.projectEpoch,
+      project: () => sLive.project, doc: () => activeDoc, defs: () => ({}), edit: fn => fn()};
+    const liveCmd = PS.command(liveHost, {live: true});
+    activeDoc = otherDoc;
+    assert.equal(liveCmd.doc, otherDoc, "live command follows tab switch via host.doc()");
+    sLive.newProjectEpoch();
+    activeDoc = {id: "d-after-leave", kind: "pcb", items: []};
+    assert.equal(liveCmd.doc, otherDoc, "live command freezes doc after leaving project/draft");
   }
 
   // 6. A command that waits on the person holds its project (WaffleProjectSession.hold): the session while it holds

@@ -32,8 +32,8 @@ globalThis.WaffleRouteSuggest = (() => {
   // State: the current query key, the result (alternatives), the chosen one, the remaining part
   // after partial accepts, and the accept flash.
   const S = {key: "", dismissed: "", query: null, result: null, index: 0, pinned: false, seq: 0, wantSeq: 0, timer: 0, trigger: 0,
-    lat: [], firstPaint: new Map(), flash: null, lastPointer: null, aw: null, waiting: null,
-    worker: null, workerState: "none", sentDefs: new Map(), sentStamp: null, pending: 0, left: 0, leftTimer: 0, installed: false, mainMs: []};
+    lat: [], firstPaint: new Map(), flash: null, lastPointer: null, aw: null, pairIndex: null, waiting: null,
+    worker: null, workerState: "none", sentDefs: new Map(), sentStamp: null, pending: 0, left: 0, leftTimer: 0, warmIdle: 0, warmTimer: 0, installed: false, mainMs: []};
   const enabled = () => pref(PREFS.on, true) !== false;
   const efficient = () => !!globalThis.WafflePower?.efficient?.();
   const onscreen = () => globalThis.WafflePower?.visible?.() !== false;
@@ -52,6 +52,10 @@ globalThis.WaffleRouteSuggest = (() => {
   function base() {
     try { const s = globalThis.document?.querySelector?.('script[src$="packages/pcb-routing/route-suggest.js"]'); if (s) return new URL("./", s.src).href; } catch { /* no DOM */ }
     try { return new URL("packages/pcb-routing/", globalThis.document.baseURI).href; } catch { return ""; }
+  }
+  function armIdleStop() {
+    clearTimeout(S.idleStop);
+    if (S.worker) S.idleStop = setTimeout(() => { if (!S.pending) stopWorker(); }, efficient() ? 60000 : IDLE_STOP);
   }
   function startWorker() {
     if (S.worker || S.workerState === "broken" || typeof Worker !== "function") return null;
@@ -77,9 +81,34 @@ globalThis.WaffleRouteSuggest = (() => {
       if (S.query) schedule(true);
     };
     w.postMessage({type: "ping"});
+    armIdleStop();
     return w;
   }
+  function cancelWarm() {
+    clearTimeout(S.warmTimer); S.warmTimer = 0;
+    if (!S.warmIdle) return;
+    WaffleIdle.cancel(S.warmIdle);
+    S.warmIdle = 0;
+  }
+  function warmWorker() {
+    cancelWarm();
+    if (S.worker || S.workerState !== "none" || !enabled() || !routeTool() || !onscreen() || efficient()) return null;
+    return startWorker();
+  }
+  function scheduleWarm(delay = 0) {
+    if (S.worker || S.workerState !== "none" || S.warmIdle || S.warmTimer || !enabled() || !routeTool() || !onscreen() || efficient()) return;
+    if (typeof Worker !== "function") return;
+    const stamp = boardStamp();
+    const queue = () => {
+      S.warmTimer = 0;
+      if (S.worker || S.workerState !== "none" || S.warmIdle || !sameBoard(stamp) || !enabled() || !routeTool() || !onscreen() || efficient()) return;
+      S.warmIdle = WaffleIdle.idle(() => { S.warmIdle = 0; if (sameBoard(stamp)) warmWorker(); }, {timeout: 400});
+    };
+    if (delay > 0) S.warmTimer = setTimeout(queue, delay);
+    else queue();
+  }
   function stopWorker(preserveRequest = false) {
+    cancelWarm();
     const worker = S.worker; S.worker = null;
     if (worker && !preserveRequest) finishTrace("cancelled");
     clearTimeout(S.idleStop); clearTimeout(S.leftTimer); S.pending = S.left = S.leftTimer = 0; S.sentStamp = null; // the next post sends the board and definitions again
@@ -127,24 +156,38 @@ globalThis.WaffleRouteSuggest = (() => {
     for (const s of fp.shapes || []) for (const q of s.points || []) r = Math.max(r, Math.hypot(q[0], q[1]) + (s.width || 0));
     fpRadius.set(fp, {rev, r}); return r;
   }
-  function boxOf(it, defs) {
-    if (it.kind === "part") { const r = radiusOf(Waffle.placedFootprint(defs, it)); return r ? [it.x - r, it.y - r, it.x + r, it.y + r] : null; }
-    if (it.kind === "track" || it.kind === "graphic") {
-      if (!Array.isArray(it.points) || !it.points.length) return null;
-      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-      for (const p of it.points) { if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0]; if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1]; }
-      const w = (it.width || 0) / 2; return [x0 - w, y0 - w, x1 + w, y1 + w];
+  function intersectsBox(it, defs, box) {
+    if (it.kind === "part") {
+      const r = radiusOf(Waffle.placedFootprint(defs, it));
+      return r > 0 && it.x - r <= box[2] && it.x + r >= box[0] && it.y - r <= box[3] && it.y + r >= box[1];
     }
-    if (it.kind === "via" || it.kind === "pad") { const r = Math.max(it.diameter || 0, it.w || 0, it.h || 0) / 2 + 0.01; return [it.x - r, it.y - r, it.x + r, it.y + r]; }
-    return null;
+    if (it.kind === "track" || it.kind === "graphic") {
+      const pts = it.points;
+      if (!Array.isArray(pts) || !pts.length) return false;
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (let i = 0; i < pts.length; i++) {
+        const px = pts[i][0], py = pts[i][1];
+        if (px < x0) x0 = px; if (px > x1) x1 = px;
+        if (py < y0) y0 = py; if (py > y1) y1 = py;
+      }
+      const w = (it.width || 0) / 2;
+      return x0 - w <= box[2] && x1 + w >= box[0] && y0 - w <= box[3] && y1 + w >= box[1];
+    }
+    if (it.kind === "via" || it.kind === "pad") {
+      const r = Math.max(it.diameter || 0, it.w || 0, it.h || 0) / 2 + 0.01;
+      return it.x - r <= box[2] && it.x + r >= box[0] && it.y - r <= box[3] && it.y + r >= box[1];
+    }
+    return false;
   }
   const CELL = 4;
   function windowOf(doc, defs, box) {
     const candidates = host()?.view?.()?.query?.(doc, defs, box) ?? doc.items;
-    return candidates.filter(it => {
-      const b = boxOf(it, defs);
-      return b && b[0] <= box[2] && b[2] >= box[0] && b[1] <= box[3] && b[3] >= box[1];
-    });
+    const out = [];
+    for (let i = 0; i < candidates.length; i++) {
+      const it = candidates[i];
+      if (intersectsBox(it, defs, box)) out.push(it);
+    }
+    return out;
   }
 
   // ------------------------------------------------------------------ connections
@@ -212,7 +255,8 @@ globalThis.WaffleRouteSuggest = (() => {
   // Called on pointer moves and editor changes: works out what to suggest; requests only when it changed.
   function probe(p) {
     S.lastPointer = p;
-    if (!enabled() || !routeTool() || !onscreen() || efficient()) { if (S.result || S.key) clear(); return; }
+    if (!enabled() || !routeTool() || !onscreen() || efficient()) { cancelWarm(); if (S.result || S.key) clear(); return; }
+    if (p && !S.worker && S.workerState === "none" && pref(PREFS.trigger, "hover") !== "start") warmWorker();
     if (S.query && !sameBoard(S.query)) clear();
     if (!airwires()) { if (!S.waiting) whenWired(() => probe(S.lastPointer)); return; }
     const H = host(), v = H.view?.();
@@ -326,7 +370,9 @@ globalThis.WaffleRouteSuggest = (() => {
     const Hb = HB(); if (!Hb?.enabled()) return {};
     const p = Hb.load(project); if (p.routes < 3) return {};
     const rules = globalThis.WaffleRouter.core.rulesFor(doc, {}, project, defs);
-    const layers = E().routingLayers(doc, defs, rules, net), at = exitAxisAt(doc, defs, from);
+    const layers = E().routingLayers(doc, defs, rules, net);
+    const needExit = p.exit.long + p.exit.short >= 6 || p.fanout.out + p.fanout.in >= 6;
+    const at = needExit ? exitAxisAt(doc, defs, from) : null;
     return Hb.bias(p, Hb.classOf(doc, net, project), layers, {exitAxis: at?.axis || null, fanCentre: at?.centre || null});
   }
   function lengthBand(doc, defs, net, project) {
@@ -338,10 +384,22 @@ globalThis.WaffleRouteSuggest = (() => {
       return {min: t.target - tol, max: t.target + tol, offset: cur, final: remaining <= 1, label: t.xSignal ? "xSignal " + (t.xSignal.name || t.xSignal) : null};
     } catch { return null; }
   }
+  function diffPairMap(doc, project) {
+    const R = globalThis.WaffleRules;
+    const rules = typeof R?.stored === "function" ? R.stored(doc, project) || null : null, signals = project?.signals || null;
+    if (sameBoard(S.pairIndex) && S.pairIndex.project === project && S.pairIndex.rules === rules && S.pairIndex.signals === signals) return S.pairIndex.map;
+    const map = new Map();
+    const pairs = globalThis.WaffleRules?.diffPairs?.(doc, {project}) || [];
+    for (const p of pairs) {
+      if (p.positive) map.set(p.positive, p);
+      if (p.negative) map.set(p.negative, p);
+    }
+    S.pairIndex = {...boardStamp(), project, rules, signals, map};
+    return map;
+  }
   function pairFor(doc, defs, net, q, project) {
     try {
-      const pairs = globalThis.WaffleRules?.diffPairs?.(doc, {project}) || [];
-      const dp = pairs.find(p => p.positive === net || p.negative === net); if (!dp) return null;
+      const dp = diffPairMap(doc, project).get(net); if (!dp) return null;
       const partner = dp.positive === net ? dp.negative : dp.positive;
       const near = (pt) => { let best = null, bd = Infinity; for (const w of airwires().list) if (w.net === partner) for (const e of [w.from, w.to]) { const d = dist(e, pt); if (d < bd) { bd = d; best = {w, e}; } } return best; };
       const a = near(q.from); if (!a || dist(a.e, q.from) > 3) return null;
@@ -350,8 +408,18 @@ globalThis.WaffleRouteSuggest = (() => {
       return {partner, from2: a.e, to2: b, gap: r.gap, width: r.width, maxUncoupled: r.maxUncoupled};
     } catch { return null; }
   }
+  function boardPayload(doc, project) {
+    // The board's other fields (drawing, stack-up) change only with its revision: send() posts them once
+    // per revision. Nothing the worker loads reads the 3D bodies (bodyModels), the larger part of a board.
+    // The worker reads a board copy outside the project, so it carries the board's rules (project-rules.js).
+    const board = {};
+    for (const k of Object.keys(doc)) if (k !== "items" && k !== "bodyModels") board[k] = doc[k];
+    if (board.pcbDrawing?.pours) board.pcbDrawing = {...board.pcbDrawing, pours: WaffleCopper.regions(doc)};
+    const rules = globalThis.WaffleRules?.stored?.(doc, project); if (rules) board.rules = rules;
+    return board;
+  }
   // Builds the posted query: the window of copper around the connection and the soft preferences.
-  function build(q) {
+  function build(q, needBoard = true) {
     const H = host(), doc = H.doc(), defs = H.defs(), project = H.project?.();
     const span = dist(q.from, q.to), margin = Math.max(2.5, Math.min(25, span * 0.45)) + 2;
     const box = [Math.min(q.from[0], q.to[0]) - margin, Math.min(q.from[1], q.to[1]) - margin, Math.max(q.from[0], q.to[0]) + margin, Math.max(q.from[1], q.to[1]) + margin];
@@ -364,18 +432,12 @@ globalThis.WaffleRouteSuggest = (() => {
         if (plan?.add?.length) items = items.concat(plan.add.filter(i => i.kind === "via"));
       } catch { /* keep the board as is */ }
     }
-    // The board's other fields (drawing, stack-up) change only with its revision: send() posts them once
-    // per revision. Nothing the worker loads reads the 3D bodies (bodyModels), the larger part of a board.
-    // The worker reads a board copy outside the project, so it carries the board's rules (project-rules.js).
-    const board = {};
-    for (const k of Object.keys(doc)) if (k !== "items" && k !== "bodyModels") board[k] = doc[k];
-    if (board.pcbDrawing?.pours) board.pcbDrawing = {...board.pcbDrawing, pours: WaffleCopper.regions(doc)};
-    const rules = globalThis.WaffleRules?.stored?.(doc, project); if (rules) board.rules = rules;
+    const board = needBoard ? boardPayload(doc, project) : null;
     const ids = new Set(); for (const it of items) if (it.kind === "part") ids.add(it.def);
     const pair = pairFor(doc, defs, q.net, q, project);
     const query = {net: q.net, from: q.from, to: q.to, fromLayer: q.fromLayer, fromFree: !!q.fromFree, bias: biasFor(doc, defs, q.net, q.from, project), unit: host()?.units?.(), length: pair ? null : lengthBand(doc, defs, q.net, project), pair,
       budgetMs: SEARCH_MS, alternatives: true, shove: !q.session, margin: margin - 2};
-    return {board, items, defs, ids, query, project};
+    return {board, doc, items, defs, ids, query, project};
   }
   function send(q) {
     if (S.query !== q || !sameBoard(q) || !routeTool() || !enabled() || !onscreen() || efficient()) {
@@ -385,17 +447,17 @@ globalThis.WaffleRouteSuggest = (() => {
     const current = trace;
     current?.request.start();
     const t0 = now();
+    const w = S.worker || startWorker();
+    const revised = !sameBoard(S.sentStamp);
     let b;
-    try { b = build(q); } catch (e) { finishTrace("failed"); globalThis.console?.warn?.(e); return; }
+    try { b = build(q, !w || revised); } catch (e) { finishTrace("failed"); globalThis.console?.warn?.(e); return; }
     recordMainMs("build", now() - t0);
     const id = S.wantSeq = ++S.seq;
     if (current) current.id = id;
-    const w = S.worker || startWorker();
     // A worker with no query for IDLE_STOP ms (a minute in Efficiency mode) is stopped; the next query restarts it.
-    clearTimeout(S.idleStop); if (w) S.idleStop = setTimeout(() => { if (!S.pending) stopWorker(); }, efficient() ? 60000 : IDLE_STOP);
+    armIdleStop();
     const options = {project: b.project ? {name: b.project.name} : null, locked: []};
     if (w) {
-      const revised = !sameBoard(S.sentStamp);
       if (revised) { S.sentDefs.clear(); S.sentStamp = boardStamp(); }
       const fresh = [], defIds = [...b.ids];
       for (const id2 of defIds) { const d = b.defs.get(id2); if (d && S.sentDefs.get(id2) !== d) { fresh.push(d); S.sentDefs.set(id2, d); } }
@@ -405,6 +467,7 @@ globalThis.WaffleRouteSuggest = (() => {
       catch { current?.attempt?.end("failed"); stopWorker(true); S.workerState = "broken"; }
     }
     // No worker (tests, locked-down webviews): run here after the frame, with a small budget.
+    if (!b.board) b.board = boardPayload(b.doc, b.project);
     if (current) current.attempt = current.recorder.queue("routing", "fallback");
     setTimeout(() => {
       if (id !== S.wantSeq) { finishTrace("cancelled", false, current); return; }
@@ -698,7 +761,7 @@ globalThis.WaffleRouteSuggest = (() => {
     N?.menuItem?.("route", "route-suggest-toggle", "Route suggestions", {after: "drag-reroute-toggle", scope: "pcb", checkable: true, checked: enabled()});
     N?.menuItem?.("route", "route-habits", "Routing habits…", {after: "route-suggest-toggle", scope: "pcb"});
     syncMenu();
-    const watchPrefs = P => P?.on?.("routing.suggest", ({key}) => { if (key === PREFS.on) { syncMenu(); if (!enabled()) clear(); } });
+    const watchPrefs = P => P?.on?.("routing.suggest", ({key}) => { if (key === PREFS.on) { syncMenu(); if (!enabled()) { cancelWarm(); clear(); } } });
     if (globalThis.WafflePrefs) watchPrefs(globalThis.WafflePrefs);
     else globalThis.WaffleLazy?.need?.("WafflePrefs")?.then?.(watchPrefs, e => H.info?.(e.message));
     // Clicks and keys change a live route's anchor without moving the pointer.
@@ -719,8 +782,15 @@ globalThis.WaffleRouteSuggest = (() => {
       S.lastPointer = null;
       if (!S.query?.session && !S.pinned) clear();
     }, true);
-    H.on?.("document", () => { S.lastPointer = null; S.dismissed = ""; S.aw = null; tipQuery = null; clear(); });
-    H.on?.("replace", () => { S.lastPointer = null; S.dismissed = ""; S.aw = null; tipQuery = null; clear(); stopWorker(); });
+    H.on?.("tool", () => {
+      if (routeTool()) scheduleWarm();
+      else { cancelWarm(); clear(); }
+    });
+    // Lazy load via armRouter() runs install() after setTool("route") already emitted "tool":
+    // schedule idle warm-up after a short settle so cold-start routing pre-warms without eager startup work.
+    if (routeTool()) scheduleWarm(60);
+    H.on?.("document", () => { S.lastPointer = null; S.dismissed = ""; S.aw = null; S.pairIndex = null; tipQuery = null; cancelWarm(); clear(); });
+    H.on?.("replace", () => { S.lastPointer = null; S.dismissed = ""; S.aw = null; S.pairIndex = null; tipQuery = null; clear(); stopWorker(); });
     H.on?.("change", changed);
     globalThis.WafflePower?.onChange?.(state => {
       if (!state.visible || state.efficient) {

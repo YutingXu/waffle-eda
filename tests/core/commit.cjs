@@ -181,5 +181,22 @@ require("../support/async-suite.cjs")(async () => {
   assert.equal(res.changes, 1); assert.equal(on(JSON.parse(design()).documents.find(d => d.id === b.board.id), b.track), 0);
   assert.equal(headless("butter_result", {id: fid}).head.code, "unsupported_command");
   console.log("ok - an async Butter command deletes its job before refusal and keeps it across followModules");
-  console.log("PASS commit: " + (passed + 2) + " tests");
+  // finish() restores state via host.putBack when record() returns false or throws.
+  {
+    const putBacks = [];
+    const proj = {id: "p-rb", library: [], documents: [{id: "d1", kind: "pcb", items: [{id: "t1", kind: "track", x: 1}]}]};
+    const mkHost = () => ({
+      project: () => proj, doc: () => proj.documents[0],
+      mark: () => ({saved: 1}),
+      lockedChanges: () => [],
+      putBack: (st, reason, err) => putBacks.push({st, reason, msg: err?.message}),
+    });
+    const rFalse = C.run(mkHost(), () => { proj.documents[0].items[0].x = 2; }, {label: "false-rec", record: () => false});
+    assert.deepEqual(rFalse.refused, {code: "host", reason: ""});
+    assert.deepEqual(putBacks.at(-1), {st: {saved: 1}, reason: "rollback", msg: undefined});
+    assert.throws(() => C.run(mkHost(), () => { proj.documents[0].items[0].x = 3; }, {label: "throw-rec", record: () => { throw Error("boom-rec"); }}), /boom-rec/);
+    assert.deepEqual(putBacks.at(-1), {st: {saved: 1}, reason: "rollback", msg: "boom-rec"});
+    console.log("ok - finish() rolls back via putBack when record() returns false or throws");
+  }
+  console.log("PASS commit: " + (passed + 3) + " tests");
 });

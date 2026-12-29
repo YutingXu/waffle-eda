@@ -182,7 +182,7 @@ assert.deepEqual([...AdaptivePrefs.PREF_KEYS], EXPECTED_KEYS);
 for (const key of EXPECTED_KEYS) {
   assert.equal(P.DEFAULTS[key], true, key + " defaults to true in WafflePrefs.DEFAULTS");
   assert.equal(P.get(key), true, key + " reads true by default");
-  assert.ok(Array.isArray(P.READERS[key]) && P.READERS[key].includes("kernel/runtime/adaptive.js"), key + " registered in WafflePrefs.READERS");
+  assert.ok(Array.isArray(P.READERS[key]) && P.READERS[key].includes("shell/workbench/adaptive.js"), key + " registered in WafflePrefs.READERS");
 }
 
 // ---- 2. Storage registration: "state" (reset clears, export never includes) ---
@@ -534,7 +534,7 @@ async function testUI() {
 
   // ---- 9. WafflePrefsStorage.resetAll() prevents adaptive data resurrection ----
   {
-    require("../../app/kernel/runtime/adaptive.js");
+    require("../../app/shell/workbench/adaptive.js");
     const A = globalThis.WaffleAdaptive;
     A.setTestEnabled(true);
     let routeHabitsReset = 0;

@@ -676,11 +676,12 @@ async function main() {
   assert.equal(P._internal.refillWorkerNeeded(),true,"live pours on a mirrored board keep the refill worker");
   {
     const power = globalThis.WafflePower;
-    globalThis.WafflePower = {...power, efficient:() => true};
+    const setPower = p => { globalThis.WafflePower = p; globalThis.WaffleKernelHost?.provide?.("power", p); };
+    setPower({...power, efficient:() => true});
     assert.equal(P._internal.refillWorkerNeeded(),false,"energy saving lets it retire");
-    globalThis.WafflePower = {...power, visible:() => false};
+    setPower({...power, visible:() => false});
     assert.equal(P._internal.refillWorkerNeeded(),false,"a hidden editor lets it retire");
-    globalThis.WafflePower = power;
+    setPower(power);
   }
 
   // The page keeps no reuse book for a board whose pours the worker refills (polygon-pour.js
@@ -940,9 +941,12 @@ async function interruptedRefill(mode) {
   const previousPower = G.WafflePower;
   let visible = true;
   const power = hearing();
-  if (mode === "occluded") G.WafflePower = {
-    visible:() => visible, efficient:() => false, onChange(fn) { return power.on("change", fn); }
-  };
+  if (mode === "occluded") {
+    G.WafflePower = {
+      visible:() => visible, efficient:() => false, onChange(fn) { return power.on("change", fn); }
+    };
+    G.WaffleKernelHost?.provide?.("power", G.WafflePower);
+  }
   U.mark(project);
   P.live.setMode("live");
   WaffleFollowHost.attach(H); P.live.attach(H);
@@ -1019,7 +1023,7 @@ async function interruptedRefill(mode) {
     held = null;
     holdResult = false;
     P.live.reset();
-    if (mode === "occluded") G.WafflePower = previousPower;
+    if (mode === "occluded") { G.WafflePower = previousPower; G.WaffleKernelHost?.provide?.("power", previousPower); }
   }
 }
 async function rejectedResult() {

@@ -9,7 +9,7 @@ const fs=require("node:fs");
 require("../../app/kernel/model/model.js");require("../../app/packages/library/parts.js");require("../../app/kernel/model/spatial.js");require("../../app/packages/drc/altium-rules.js");
 require("../../app/packages/drc/rules.js");require("../../app/packages/connectivity/connectivity.js");require("../../app/shared/encoding-crypto/zip.js");require("../../app/shell/commands-keymap/keymap.js");require("../../app/kernel/transactions/proposal.js");
 for(const m of ["sch-objects","wire-edit","auto-wire","edit-selection","sch-place","pcb-appearance","stackup","pcb-edit"])require(require("../support/app-source-paths.cjs").appFile(m+".js"));
-require("../../app/kernel/transactions/commit.js");require("../../app/kernel/transactions/headless-keeper.js");require("../../app/kernel/runtime/atrium-api.js");require("../../app/kernel/runtime/extension-host-worker.js");require("../../app/shell/extension-host/extensions.js");require("../../app/shell/commands-keymap/scripting.js");
+require("../../app/kernel/transactions/commit.js");require("../../app/kernel/transactions/headless-keeper.js");require("../../app/kernel/runtime/atrium-api.js");require("../../app/shell/extension-host/extension-host-worker.js");require("../../app/shell/extension-host/extensions.js");require("../../app/shell/commands-keymap/scripting.js");
 require("../support/api-calls.cjs");
 require("../../app/extensions/manifests.js");
 require("../../app/shell/problems-diagnostics/diagnostics.js");
@@ -913,6 +913,16 @@ const done=(async()=>{
   await assert.rejects(X.execute("test.drc",["clearance"]),/read:project/);
   assert.equal(JSON.stringify(project),beforeDRC);
   assert.equal(revision,drcRevision);
+
+  // Uncloneable RPC arguments must fail locally in the worker rather than invoking the host with empty args.
+  await X.install(pkg({id:"test.unclone",activationEvents:["onCommand:test.unclone"],permissions:["read:project","ui:command"]},
+    `exports.activate = api => api.commands.register("test.unclone", async () => {
+      const c = {fn: () => 1}; c.self = c;
+      try { await api.items.list(c); return "unexpected-ok"; }
+      catch (e) { return "rejected:" + e.message; }
+    });`));
+  const uncloneRes = await X.execute("test.unclone");
+  assert.match(uncloneRes, /^rejected:/, "uncloneable RPC call rejects locally instead of calling host with args: []");
 
   X.shutdown();
   assert.deepEqual(X.workers,[]);

@@ -1201,4 +1201,199 @@ const sameCopy = (e, what) => { J.sync(); const now = U.stats().shadow, other = 
     console.log("outside changes: " + runs + " sequences, " + json(count) + ", " + Math.round(clock() - t) + " ms");
   } finally { globalThis.ATRIUM_UNDO_VERIFY = undefined; U.reset(); }
 }
+// Phase A regressions: savedPath after derived repour inversion + Undo + Redo back onto log, and yieldTo root "" clash.
+{
+  U.reset();
+  const h = [], f = [];
+  const p = {id: "p-saved", library: [], documents: [{id: "d1", kind: "pcb", items: [{id: "t1", kind: "track", width: 0.2}], pcbDrawing: {pours: []}}]};
+  let b = U.mark(p);
+  p.documents[0].items[0].width = 0.3; U.checkpoint(h, f, b, "Edit 1"); J.record(p);
+  b = U.mark(p);
+  p.documents[0].items[0].width = 0.4; U.checkpoint(h, f, b, "Edit 2"); J.record(p);
+  const saved = U.savedMark(p);
+  assert.ok(U.jump(h, f, U.mark(p), -1), "undo edit 2");
+  // Derived repour happens while undone past the saved moment.
+  p.documents[0].pcbDrawing.pours = [{id: "pr1", islands: []}];
+  J.record(p, {doc: p.documents[0], fields: ["pcbDrawing"]});
+  assert.ok(U.jump(h, f, U.mark(p), -1), "undo edit 1");
+  assert.ok(U.savedChanges(saved) !== null, "savedPath finds saved moment in redo stack after derived inversion");
+  assert.ok(U.jump(h, f, U.mark(p), 2), "redo back to saved state");
+  const changesAtSaved = U.savedChanges(saved);
+  assert.ok(changesAtSaved !== null && changesAtSaved.size === 0, "savedPath finds saved moment at shifted log index after Redo");
+  // Root "" outside change clashes with earlier history steps via U.reconcile / yieldTo.
+  const b3 = U.mark(p);
+  p.documents[0].items[0].width = 0.5; U.checkpoint(h, f, b3, "Edit 3"); J.record(p);
+  const beforeRoot = h.length;
+  U.reconcile(p, () => { p.name = "Replaced"; p.documents = [{id: "d2", kind: "pcb", items: []}]; }, {history: h, future: f, fields: true, structureChanged: true});
+  assert.ok(h.length <= beforeRoot, "outside change runs cleanly with yieldTo");
+  U.reset();
+}
+// ---- undeclared nested mutations: 100% Undo/Redo, journal, hash, and serialization parity -------------
+{
+  const p = board(600), d = B(p);
+  const part = d.items.find(i => i.kind === "part");
+  const track = d.items.find(i => i.kind === "track");
+  const via = {id: "v-nested", kind: "via", x: 10, y: 20, diameter: .6, drill: .3, net: "N1"};
+  part.pinNets = {"1": "N1", "2": "GND"};
+  part.fields = {mpn: "RC0603", meta: {tags: ["a", "b"], rev: 1}};
+  d.items.push(via);
+  const e = editor(p), states = [json(p)];
+  J.touch(p); J.sync(p);
+  const seq0 = J.recordedChanges(d, null).seq;
+  assert.equal(J.elementText(d, via, d.items.indexOf(via)), json(via), "elementText returns exact JSON for snapshot items");
+  const steps = [
+    // Nested in-place point mutation (same array refs)
+    () => { track.points[0][0] += 1.25; },
+    () => { track.points.push([5, 6]); },
+    () => { track.points[1].push(0); }, // non-2-tuple falls off point-array fast path
+    () => { track.points = [[0, 0], [1, 1]]; }, // back to 2-tuple point array
+    // Nested pinNets in-place mutations and key delete/add/reorder
+    () => { part.pinNets["1"] = "VCC"; },
+    () => { delete part.pinNets["2"]; part.pinNets["3"] = "SDA"; },
+    () => { const pn = part.pinNets; delete pn["1"]; pn["1"] = "VCC"; },
+    // Nested fields & arrays
+    () => { part.fields.meta.tags[1] = "c"; part.fields.meta.rev = 2; },
+    () => { part.fields.extra = [1, undefined, NaN, Infinity, -0, null, false]; },
+    // Key reorder on top-level item
+    () => { const net = via.net; delete via.net; via.net = net; },
+    // Non-finite / -0 / custom toJSON / null-prototype edge cases
+    () => { via.x = -0; via.weird = NaN; },
+    () => { via.custom = {toJSON() { return {k: 42}; }}; },
+    () => { delete via.custom; via.nullProto = Object.assign(Object.create(null), {a: 1, b: "x"}); },
+    // Pour mutation and replacement
+    () => { d.pcbDrawing.pours[1].count = 99; },
+    () => { d.pcbDrawing.pours[0] = {...d.pcbDrawing.pours[0], net: "AGND"}; },
+    // Add, remove, and reorder (undeclared)
+    () => { d.items.splice(5, 0, {id: "mid-ins", kind: "via", x: 3, y: 4, net: "N2"}); },
+    () => { d.items.splice(5, 1); },
+    () => { const a = d.items[0], b = d.items[1]; d.items[0] = b; d.items[1] = a; },
+  ];
+  const realStringify = JSON.stringify;
+  let maxSerialisedOnMove = 0;
+  for (let i = 0; i < steps.length; i++) {
+    const beforeSeq = J.recordedChanges(d, null).seq;
+    const before = U.mark(p, {current: "b1"});
+    steps[i]();
+    U.checkpoint(e.history, e.future, before, "nested-" + i);
+    let calls = 0;
+    JSON.stringify = function (...a) { calls++; return realStringify.apply(JSON, a); };
+    try { J.record(p, undefined); } finally { JSON.stringify = realStringify; }
+    if (i === 0) maxSerialisedOnMove = calls;
+    states.push(json(p));
+    assert.equal(J.hash(), J.hash(true), "step " + i + ": kept hash matches fresh hash");
+    const sides = J.recordedSides(d, beforeSeq);
+    assert.ok(sides?.sides, "step " + i + ": recordedSides succeeds");
+    for (const s of sides.sides) {
+      if (s.was !== undefined) assert.equal(typeof s.was, "string", "step " + i + ": recordedSides.was is a JSON string");
+      if (s.now !== undefined) assert.equal(typeof s.now, "string", "step " + i + ": recordedSides.now is a JSON string");
+    }
+  }
+  // Undeclared mutation of 1 track on 600+ items must not serialize all unchanged items.
+  assert.ok(maxSerialisedOnMove < 20, "undeclared nested track move serialized only " + maxSerialisedOnMove + " values (not 600+)");
+  // Verify onlyRecordedItemUpdates reads snapshots accurately.
+  const uSeq = J.recordedChanges(d, null).seq;
+  const uBefore = U.mark(p, {current: "b1"});
+  via.x = 77;
+  U.checkpoint(e.history, e.future, uBefore, "via-move");
+  J.record(p, undefined);
+  assert.equal(J.onlyRecordedItemUpdates(d, uSeq, (a, b) => a.id === via.id && a.x === 0 && b.x === 77), true);
+  states.push(json(p));
+  // Full undo & redo round trip across all steps.
+  for (let k = states.length - 2; k >= 0; k--) { e.go(-1); assert.equal(json(e.project), states[k], "nested undo to " + k); }
+  for (let k = 1; k < states.length; k++) { e.go(1); assert.equal(json(e.project), states[k], "nested redo to " + k); }
+  assert.ok(J.recordedChanges(d, seq0).ids.has(track.id), "recordedChanges covers undeclared nested track edit");
+  U.reset();
+}
+// ---- Round 1 review regressions: onAuthored splice op[2] strings, empty-string hash sensitivity,
+//      undeclared wireStretch sync, throwing getter cleanup, and sheetsymbol non-array entries ----
+{
+  // 1. onAuthored splice records expose JSON strings in op[2] for both items and library across add/remove/Undo/Redo.
+  const p = board(12), d = B(p), e = editor(p);
+  J.touch(p); J.sync(p);
+  const seenSpliceOps = [];
+  const off = U.onAuthored(recs => {
+    for (const r of recs) if (r.t === "s") {
+      for (const op of [...r.removed, ...r.inserted]) {
+        assert.equal(typeof op[2], "string", "onAuthored splice op[2] is a JSON string, never a raw snap");
+        seenSpliceOps.push(JSON.parse(op[2]).id);
+      }
+    }
+  });
+  try {
+    const addedItem = {id: "sp-via", kind: "via", x: 1, y: 2, net: "N1"};
+    const addedDef = {id: "sp-def", name: "SpliceDef", pins: [{n: 1}]};
+    e.edit(() => { d.items.push(addedItem); p.library.push(addedDef); }, "add item and def");
+    J.sync(p);
+    e.edit(() => { d.items.pop(); p.library.pop(); }, "remove item and def");
+    J.sync(p);
+    e.go(-1); e.go(-1); e.go(1); e.go(1);
+    assert.ok(seenSpliceOps.includes("sp-via") && seenSpliceOps.includes("sp-def"), "both item and library splice ops materialized cleanly");
+  } finally { off(); U.reset(); }
+
+  // 2. Empty-string hash sensitivity across adjacent string fields and nested pinNets.
+  const pH = {name: "HashEmpty", library: [], documents: [{id: "b", kind: "pcb", name: "Board", items: [
+    {id: "v1", kind: "via", net: "GND", name: "", x: 1, y: 2},
+    {id: "u1", kind: "part", def: "r", ref: "R1", x: 3, y: 4, pinNets: {"1": "VCC", "2": ""}}
+  ]}]};
+  const dH = pH.documents[0];
+  J.record(pH);
+  const h1 = J.hash(true), bh1 = J.boardHash(dH);
+  dH.items[0].net = ""; dH.items[0].name = "GND";
+  J.record(pH, {doc: dH, items: [dH.items[0]]});
+  const h2 = J.hash(true), bh2 = J.boardHash(dH);
+  assert.notEqual(h2, h1, "swapping empty string across adjacent top-level fields changes J.hash()");
+  assert.notEqual(bh2, bh1, "swapping empty string across adjacent top-level fields changes J.boardHash()");
+  dH.items[1].pinNets["1"] = ""; dH.items[1].pinNets["2"] = "VCC";
+  J.record(pH, {doc: dH, items: [dH.items[1]]});
+  const h3 = J.hash(true), bh3 = J.boardHash(dH);
+  assert.notEqual(h3, h2, "swapping empty string across adjacent pinNets changes J.hash()");
+  assert.notEqual(bh3, bh2, "swapping empty string across adjacent pinNets changes J.boardHash()");
+  U.reset();
+
+  // 3. Undeclared sync updates wireShadow when transient wireStretch state is cleared without changing points.
+  const stretches = new WeakMap();
+  const prevWaffle = globalThis.Waffle;
+  globalThis.Waffle = {
+    ...(prevWaffle || {}),
+    wireStretchState: item => stretches.get(item) || null,
+    restoreWireStretch: (item, st) => { if (st) stretches.set(item, st); else stretches.delete(item); }
+  };
+  try {
+    const wire = {id: "w-st", kind: "wire", points: [[0, 0], [10, 0]]};
+    const pW = {name: "WireStretch", library: [], documents: [{id: "s", kind: "schematic", name: "Sheet", items: [wire]}]};
+    const eW = editor(pW);
+    stretches.set(wire, {base: [[0, 0], [10, 0]], path: [[0, 0], [5, 5], [10, 0]]});
+    J.touch(pW); J.sync(pW);
+    // Clear transient stretch state without changing wire.points, then run an undeclared sync.
+    stretches.delete(wire);
+    J.record(pW, undefined);
+    // Now edit wire.points and Undo: Undo must NOT resurrect the cleared stale stretch state.
+    eW.edit(() => { wire.points[1][0] = 20; }, "move wire");
+    J.sync(pW);
+    eW.go(-1);
+    assert.equal(stretches.get(wire), undefined, "undeclared sync refreshed wireShadow so Undo does not resurrect cleared wireStretch");
+  } finally {
+    if (prevWaffle === undefined) delete globalThis.Waffle; else globalThis.Waffle = prevWaffle;
+    U.reset();
+  }
+
+  // 4. Throwing getter during captureSnap leaves scratch buffers clean for subsequent captures;
+  //    sheetsymbol with non-array entries ({}) behaves identically to entries: [] for hierarchyVersion.
+  const sym = {id: "ss1", kind: "sheetsymbol", sheet: "c1", name: "Child", entries: []};
+  const good = {id: "g1", kind: "via", x: 5, y: 6, net: "N1"};
+  const bad = {id: "bad1", kind: "via", get boom() { throw Error("getter-boom"); }};
+  const pG = {name: "Guard", library: [], documents: [{id: "s", kind: "schematic", name: "Sheet", items: [sym, good]}]};
+  J.record(pG);
+  const hv0 = J.hierarchyVersion(pG);
+  sym.entries = {};
+  J.record(pG, {doc: pG.documents[0], items: [sym]});
+  assert.equal(J.hierarchyVersion(pG), hv0, "sheetsymbol entries: {} has no entries, matching entries: []");
+  pG.documents[0].items.push(bad);
+  assert.throws(() => J.record(pG, undefined), /getter-boom/);
+  pG.documents[0].items.pop();
+  good.x = 99;
+  J.record(pG, undefined);
+  assert.equal(J.elementText(pG.documents[0], good, 1), json(good), "scratch buffers stayed clean after a throwing getter");
+  U.reset();
+}
 console.log("PASS undo store: round trips, identity, random sequences, outside changes, derived changes, branches, labels, legacy, budget and compact tables");

@@ -689,7 +689,7 @@ globalThis.WaffleNavigatorPanel = (() => {
     }
     else {unfilteredRows = null; host.canvas()?.focus();}
   }
-  const efficient = () => !!globalThis.WafflePower?.efficient?.();
+  const efficient = () => !!globalThis.WaffleKernelHost?.get?.("power")?.efficient?.();
   const canRefreshAfterFrame = () => globalThis.WaffleHierarchy?.canRefreshAfterFrame?.(host, efficient());
   const canRequestWorker = () => globalThis.WaffleHierarchy?.foregroundSchematic?.(host, efficient()) && !globalThis.WaffleJournal?.unrecorded?.();
   function scheduleRefresh(rank) {

@@ -2,7 +2,7 @@
 
 const assert = require("node:assert/strict");
 const Stats = require("../../app/shared/adaptive/adaptive-stats.js");
-const Adaptive = require("../../app/kernel/runtime/adaptive.js");
+const Adaptive = require("../../app/shell/workbench/adaptive.js");
 
 let passed = 0;
 async function test(name, fn) {
@@ -38,7 +38,7 @@ function makeStorage() {
 }
 
 // Helper: save/restore global properties safely
-const HOST_SLOTS = { WafflePrefs: "prefs", WaffleNavHost: "editor", WaffleI18n: "i18n" };
+const HOST_SLOTS = { WafflePrefs: "prefs", WaffleNavHost: "editor", WaffleI18n: "i18n", WafflePower: "power" };
 function withGlobals(overrides, fn) {
   const saved = new Map();
   const savedSlots = new Map();
@@ -1248,7 +1248,7 @@ async function main() {
       winListeners.get(type).push(fn);
     };
 
-    const adaptivePath = require.resolve("../../app/kernel/runtime/adaptive.js");
+    const adaptivePath = require.resolve("../../app/shell/workbench/adaptive.js");
     const savedCache = require.cache[adaptivePath];
     const savedGlobal = globalThis.WaffleAdaptive;
 
@@ -1305,6 +1305,7 @@ async function main() {
     } finally {
       require.cache[adaptivePath] = savedCache;
       globalThis.WaffleAdaptive = savedGlobal;
+      globalThis.WaffleKernelHost?.provide?.("adaptive", savedGlobal ?? null);
     }
   });
 

@@ -9,7 +9,7 @@ require("../../app/kernel/format2/format-2-values.js");
 require("../../app/kernel/format2/format-2-model.js");
 require("../../app/packages/translator-worker/import-sidecars.js");
 require("../../app/kernel/format2/format-2-closure.js");
-require("../../app/kernel/format2/folder-project-engine.js");
+require("../../app/shell/project-io-staging/folder-project-engine.js");
 require("../../app/packages/history-diff-merge/format-2-git.js");
 require("../../app/packages/history-diff-merge/merge3.js");
 require("../../app/packages/pcb-stackup/stackup.js");

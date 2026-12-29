@@ -503,21 +503,27 @@ void main(){
   // tint: 1 items (tracks and polygons take net colours), 2 connection lines (all take them).
   const STRIDE = {seg: 8, blob: 12, tri: 4};
   const PAGE = 384; // multiple of three: triangle pages never split a primitive
+  const EMPTY_F32 = new Float32Array(0), EMPTY_I16 = new Int16Array(0), EMPTY_I32 = new Int32Array(0), EMPTY_ARR = Object.freeze([]);
+  const scratchVals = new Float32Array(12);
   function buffer(kind, tint = 0) {
-    const cap = 64;
-    return {kind, tint, stride: STRIDE[kind], cap, n: 0, dead: 0, f: new Float32Array(cap * STRIDE[kind]), st: new Int16Array(cap * 2),
-      own: new Array(cap).fill(null), net: new Int32Array(cap), lo: Infinity, hi: -1, slo: 0, shi: -1, staged: null, moved: null, arcs: null, gl: null, gst: null, vao: null, glCap: 0};
+    return {kind, tint, stride: STRIDE[kind], cap: 0, n: 0, dead: 0, f: EMPTY_F32, st: EMPTY_I16,
+      own: [], net: EMPTY_I32, lo: Infinity, hi: -1, slo: 0, shi: -1, staged: null, moved: null, arcs: null, gl: null, gst: null, vao: null, glCap: 0};
+  }
+  function growBuffer(b, minCap) {
+    let cap = b.cap || 64;
+    while (cap < minCap) cap *= 2;
+    const st = new Int16Array(cap * 2), nn = new Int32Array(cap);
+    if (b.f) { const f = new Float32Array(cap * b.stride); if (b.n) f.set(b.f.subarray(0, b.n * b.stride)); b.f = f; }
+    if (b.n) { st.set(b.st.subarray(0, b.n * 2)); nn.set(b.net.subarray(0, b.n)); }
+    b.st = st; b.net = nn; b.own.length = cap; b.cap = cap;
   }
   function push(b, vals, owner, net) {
-    if (b.n === b.cap) {
-      const cap = b.cap * 2, st = new Int16Array(cap * 2), nn = new Int32Array(cap);
-      if (b.f) { const f = new Float32Array(cap * b.stride); f.set(b.f); b.f = f; }
-      st.set(b.st); nn.set(b.net); b.st = st; b.net = nn; b.own.length = cap; b.cap = cap;
-    }
+    if (b.n === b.cap) growBuffer(b, b.n + 1);
     return writeSlot(b, b.n++, vals, owner, net);
   }
   // After a build the doubling buffer can be almost half empty: keep one block of 64 slots for edits (as upload does).
   function trimBuffer(b) {
+    if (!b.n && !b.cap) return;
     const cap = Math.max(64, (Math.floor(b.n / 64) + 1) * 64);
     if (cap >= b.cap) return;
     b.f = b.f.slice(0, cap * b.stride); b.st = b.st.slice(0, cap * 2); b.net = b.net.slice(0, cap); b.own.length = cap; b.cap = cap;
@@ -587,10 +593,11 @@ void main(){
       gl.bindBuffer(gl.ARRAY_BUFFER, b.gst); gl.bufferData(gl.ARRAY_BUFFER, states, gl.DYNAMIC_DRAW);
       b.glCap = cap; bytes += values.byteLength + states.byteLength;
     } else {
-      if (b.hi >= b.lo) {
+      const hi = Math.min(b.hi, b.n - 1);
+      if (hi >= b.lo) {
         gl.bindBuffer(gl.ARRAY_BUFFER, b.gl);
-        gl.bufferSubData(gl.ARRAY_BUFFER, b.lo * b.stride * 4, b.f, b.lo * b.stride, (b.hi - b.lo + 1) * b.stride);
-        bytes += (b.hi - b.lo + 1) * b.stride * 4;
+        gl.bufferSubData(gl.ARRAY_BUFFER, b.lo * b.stride * 4, b.f, b.lo * b.stride, (hi - b.lo + 1) * b.stride);
+        bytes += (hi - b.lo + 1) * b.stride * 4;
       }
       bytes += uploadStates(gl, b);
     }
@@ -649,30 +656,95 @@ void main(){
   // once, large, and stored as a signed distance to its outline, so one atlas texture draws it sharp at any
   // size. The atlas is shared by every view. Cells keep their place as it grows.
   const CAPTION = {em: 48, w: 64, h: 80, base: 58, spread: 8, sample: 3, columns: 16, rows: 64};
-  const glyphAtlas = {cells: new Map(), data: null, width: CAPTION.columns * CAPTION.w, height: 0, version: 0, failed: false, ctx: null};
-  // Exact squared distance to the nearest zero of f (w × h), in place: one pass down each column, one along each row.
-  function distanceSquared(f, w, h) {
-    const n = Math.max(w, h), line = new Float64Array(n), at = new Int32Array(n), cut = new Float64Array(n + 1);
-    for (let pass = 0; pass < 2; pass++) {
-      const count = pass ? h : w, len = pass ? w : h, step = pass ? 1 : w;
-      for (let j = 0; j < count; j++) {
-        const first = pass ? j * w : j;
-        for (let q = 0; q < len; q++) line[q] = f[first + q * step];
-        let k = 0; at[0] = 0; cut[0] = -1e20; cut[1] = 1e20;
-        for (let q = 1; q < len; q++) {
-          let v = at[k], s = ((line[q] + q * q) - (line[v] + v * v)) / (2 * q - 2 * v);
-          while (s <= cut[k]) { v = at[--k]; s = ((line[q] + q * q) - (line[v] + v * v)) / (2 * q - 2 * v); }
-          at[++k] = q; cut[k] = s; cut[k + 1] = 1e20;
+  const glyphAtlas = {cells: new Map(), ascii500: new Array(128), ascii600: new Array(128), data: null, width: CAPTION.columns * CAPTION.w, height: 0, version: 0, failed: false, ctx: null};
+  // Exact 1D squared distance transform of one row (f[off..off+len-1]), sampling every `step` pixels starting at `mid`.
+  // Columns with f >= 1e19 (unreachable within the glyph box) can never beat a finite parabola and are skipped.
+  function rowDistanceSquared(f, off, len, out, outLen, step, mid, at, cut) {
+    let k = -1;
+    for (let q = 0; q < len; q++) {
+      const fv = f[off + q];
+      if (fv >= 1e19) continue;
+      const fq = fv + q * q;
+      if (k < 0) { k = 0; at[0] = q; cut[0] = -1e20; cut[1] = 1e20; continue; }
+      let v = at[k], s = (fq - (f[off + v] + v * v)) / (2 * q - 2 * v);
+      while (s <= cut[k]) { v = at[--k]; s = (fq - (f[off + v] + v * v)) / (2 * q - 2 * v); }
+      at[++k] = q; cut[k] = s; cut[k + 1] = 1e20;
+    }
+    if (k < 0) { out.fill(1e20); return; }
+    k = 0;
+    for (let sx = 0, q = mid; sx < outLen; sx++, q += step) {
+      while (cut[k + 1] < q) k++;
+      const v = at[k], d = q - v;
+      out[sx] = d * d + f[off + v];
+    }
+  }
+  // Exact signed distance field sampled at (sx * sample + mid, sy * sample + mid) into atlas cell (u, v).
+  // Pass 0 scans pixels sequentially in row-major order to compute binary column distances at the C.h sampled rows;
+  // Pass 1 runs the 1D parabola envelope only on those C.h rows (skipping constant rows and infinite columns).
+  function writeGlyphSDF(pixels, C, data, atlasWidth, u, v) {
+    const S = C.sample, W = C.w * S, H = C.h * S, mid = (S - 1) >> 1, INF = H + 1;
+    const dInk = new Int32Array(W).fill(INF), dGap = new Int32Array(W).fill(INF);
+    const inkRows = new Float64Array(C.h * W), gapRows = new Float64Array(C.h * W);
+    for (let y = 0, sy = 0, nextY = mid; y < H; y++) {
+      for (let x = 0, p = y * W * 4 + 3; x < W; x++, p += 4) {
+        if (pixels[p] >= 128) { dInk[x] = 0; dGap[x]++; }
+        else { dInk[x]++; dGap[x] = 0; }
+      }
+      if (y === nextY) {
+        const off = sy * W;
+        for (let x = 0; x < W; x++) { inkRows[off + x] = dInk[x]; gapRows[off + x] = dGap[x]; }
+        sy++; nextY += S;
+      }
+    }
+    dInk.fill(INF); dGap.fill(INF);
+    for (let y = H - 1, sy = C.h - 1, nextY = sy * S + mid; y >= 0; y--) {
+      for (let x = 0, p = y * W * 4 + 3; x < W; x++, p += 4) {
+        if (pixels[p] >= 128) { dInk[x] = 0; dGap[x]++; }
+        else { dInk[x]++; dGap[x] = 0; }
+      }
+      if (y === nextY) {
+        const off = sy * W;
+        for (let x = 0; x < W; x++) {
+          const di = dInk[x] < inkRows[off + x] ? dInk[x] : inkRows[off + x];
+          const dg = dGap[x] < gapRows[off + x] ? dGap[x] : gapRows[off + x];
+          inkRows[off + x] = di >= INF ? 1e20 : di * di;
+          gapRows[off + x] = dg >= INF ? 1e20 : dg * dg;
         }
-        k = 0;
-        for (let q = 0; q < len; q++) { while (cut[k + 1] < q) k++; const v = at[k]; f[first + q * step] = (q - v) * (q - v) + line[v]; }
+        sy--; nextY -= S;
+      }
+    }
+    const at = new Int32Array(W), cut = new Float64Array(W + 1);
+    const outInk = new Float64Array(C.w), outGap = new Float64Array(C.w);
+    const scale = 255 / (2 * C.spread * S);
+    for (let sy = 0; sy < C.h; sy++) {
+      const off = sy * W;
+      let inkConst = inkRows[off], gapConst = gapRows[off], inkSame = true, gapSame = true;
+      for (let x = 1; x < W; x++) {
+        if (inkRows[off + x] !== inkConst) inkSame = false;
+        if (gapRows[off + x] !== gapConst) gapSame = false;
+        if (!inkSame && !gapSame) break;
+      }
+      if (inkSame) outInk.fill(inkConst);
+      else rowDistanceSquared(inkRows, off, W, outInk, C.w, S, mid, at, cut);
+      if (gapSame) outGap.fill(gapConst);
+      else rowDistanceSquared(gapRows, off, W, outGap, C.w, S, mid, at, cut);
+      const dst = (v + sy) * atlasWidth + u;
+      for (let sx = 0; sx < C.w; sx++) {
+        const d = Math.sqrt(outInk[sx]) - Math.sqrt(outGap[sx]);
+        const val = Math.round(127.5 - d * scale);
+        data[dst + sx] = val <= 0 ? 0 : val >= 255 ? 255 : val;
       }
     }
   }
   // The atlas cell of one character at a font weight, made on first use: {u, v} its origin in atlas pixels and
   // adv its advance in ems. Null where the page cannot rasterize text (then captions stay with the 2D engine).
   function glyphCell(weight, ch) {
-    const A = glyphAtlas, C = CAPTION, key = weight + ch, known = A.cells.get(key);
+    const A = glyphAtlas, code = ch.length === 1 ? ch.charCodeAt(0) : -1;
+    if (code >= 0 && code < 128) {
+      const fast = weight === 600 ? A.ascii600[code] : weight === 500 ? A.ascii500[code] : undefined;
+      if (fast) return fast;
+    }
+    const C = CAPTION, key = weight + ch, known = A.cells.get(key);
     if (known || A.failed) return known || null;
     try {
       const n = A.cells.size;
@@ -689,22 +761,19 @@ void main(){
       g.fillText(ch, W / 2, C.base * C.sample);
       const adv = g.measureText(ch).width / (C.em * C.sample), pixels = g.getImageData(0, 0, W, H).data;
       if (!(adv >= 0) || !Number.isFinite(adv) || pixels?.length !== W * H * 4) throw Error("no caption raster");
-      const toInk = new Float64Array(W * H), toGap = new Float64Array(W * H);
-      for (let i = 0; i < W * H; i++) { const ink = pixels[4 * i + 3] >= 128; toInk[i] = ink ? 0 : 1e20; toGap[i] = ink ? 1e20 : 0; }
-      distanceSquared(toInk, W, H); distanceSquared(toGap, W, H);
       const row = Math.floor(n / C.columns), u = n % C.columns * C.w, v = row * C.h;
       if ((row + 1) * C.h > A.height) {
         const height = Math.max(4, Math.ceil((row + 1) / 4) * 4) * C.h, data = new Uint8Array(A.width * height);
         if (A.data) data.set(A.data);
         A.data = data; A.height = height;
       }
-      const mid = (C.sample - 1) >> 1;
-      for (let y = 0; y < C.h; y++) for (let x = 0; x < C.w; x++) {
-        const i = (y * C.sample + mid) * W + x * C.sample + mid, d = (Math.sqrt(toInk[i]) - Math.sqrt(toGap[i])) / C.sample;
-        A.data[(v + y) * A.width + u + x] = Math.max(0, Math.min(255, Math.round((.5 - d / (2 * C.spread)) * 255)));
-      }
+      writeGlyphSDF(pixels, C, A.data, A.width, u, v);
       const cell = {u, v, adv};
       A.cells.set(key, cell); A.version++;
+      if (code >= 0 && code < 128) {
+        if (weight === 600) A.ascii600[code] = cell;
+        else if (weight === 500) A.ascii500[code] = cell;
+      }
       return cell;
     } catch { A.failed = true; return null; }
   }
@@ -727,48 +796,78 @@ void main(){
     }
     return T;
   }
-  // One pad's caption as glyph instances, with canvas.js padText's two layouts and the scales (CSS px per mm)
-  // each shows between: net over number once both reach 6 px, else one line from 5 px, and nothing until the
-  // land is over PCB.padCaptionMinPx. nets: net names are shown. covered(x0, y0, x1, y1): the mask of a glyph
-  // whose ink box, from the land's centre in the caption's own upright axes, lies under later copper (see the
-  // glyph shader). Returns rows of 12 floats, or null if a glyph cannot be made.
-  function captionGlyphs(p, parent, g, nets, covered) {
-    if (g.holeOnly || !(g.min > 0)) return [];
-    const number = parent ? String(p.number ?? "") : "", net = nets ? String(PCB.padNet(p, parent) || "") : "";
-    if (!number && !(net && (!(g.drill > 0) || !parent && p.kind === "via"))) return [];
-    const {at, angle} = G.WaffleResolvedLand.place(g, parent), quarter = Math.abs(Math.round(angle / 90)) % 2 === 1;
-    const sw = quarter ? g.h : g.w, sh = quarter ? g.w : g.h, hole = p.drill > 0, c = .74, C = CAPTION;
-    const fit = (text, k) => Math.min(sh * k, sw * .85 / (.62 * text.length + .3));
-    const via = !parent && p.kind === "via" ? 1 : 0, from = PCB.padCaptionMinPx / g.min, always = 1e30, out = [];
-    const line = (text, weight, size, baseline, lo, hi) => {
-      const cells = [];
-      let width = 0;
-      for (const ch of text) { const cell = glyphCell(weight, ch); if (!cell) return false; cells.push(cell); width += cell.adv; }
-      const k = size / C.em;
-      let x = -width * size / 2;
-      for (const cell of cells) {
-        const mask = covered ? covered(x, baseline - .78 * size, x + cell.adv * size, baseline + .2 * size) : 0;
-        out.push([at[0], at[1], x + cell.adv * size / 2 - C.w / 2 * k, baseline - C.base * k, k, lo, hi, via, cell.u, cell.v, mask, 0]);
-        x += cell.adv * size;
+  // One pad's caption emitted directly as glyph instances into `capBuf`, with canvas.js padText's two layouts
+  // and the scales (CSS px per mm) each shows between: net over number once both reach 6 px, else one line from
+  // 5 px, and nothing until the land is over PCB.padCaptionMinPx. Returns false if a glyph cannot be rasterized.
+  const captionCells = [];
+  function emitCaptionLine(E, b, atX, atY, netId, text, weight, size, baseline, lo, hi, via, covered) {
+    const C = CAPTION, A = glyphAtlas, fast = weight === 600 ? A.ascii600 : weight === 500 ? A.ascii500 : null;
+    captionCells.length = 0;
+    let width = 0;
+    for (let i = 0; i < text.length; i++) {
+      const code = text.charCodeAt(i);
+      let cell;
+      if (fast && code < 128) cell = fast[code] || glyphCell(weight, text[i]);
+      else {
+        const cp = text.codePointAt(i);
+        const ch = cp > 0xffff ? text.slice(i, i + 2) : text[i];
+        if (cp > 0xffff) i++;
+        cell = glyphCell(weight, ch);
+      }
+      if (!cell) return false;
+      captionCells.push(cell);
+      width += cell.adv;
+    }
+    const k = size / C.em, halfW = C.w * .5 * k, baseY = baseline - C.base * k, count = captionCells.length;
+    let x = -width * size * .5;
+    if (!E.previous && b.f && count) {
+      const first = reserveRun(E, b, count), f = b.f, own = b.own, nets = b.net, st = b.st, item = E.item;
+      for (let i = 0, s = first, o = first * 12; i < count; i++, s++, o += 12) {
+        const cell = captionCells[i], advSize = cell.adv * size;
+        const mask = covered ? covered(x, baseline - .78 * size, x + advSize, baseline + .2 * size) : 0;
+        f[o] = atX; f[o + 1] = atY; f[o + 2] = x + advSize * .5 - halfW; f[o + 3] = baseY;
+        f[o + 4] = k; f[o + 5] = lo; f[o + 6] = hi; f[o + 7] = via;
+        f[o + 8] = cell.u; f[o + 9] = cell.v; f[o + 10] = mask; f[o + 11] = 0;
+        st[2 * s] = 0; st[2 * s + 1] = 0; own[s] = item; nets[s] = netId;
+        x += advSize;
       }
       return true;
-    };
-    // The shader shows a glyph above its first scale. padText's own limits include the scale itself.
-    const reach = px => px * (1 - 1e-6);
+    }
+    for (let i = 0; i < count; i++) {
+      const cell = captionCells[i], advSize = cell.adv * size;
+      const mask = covered ? covered(x, baseline - .78 * size, x + advSize, baseline + .2 * size) : 0;
+      putBlob(E, b, atX, atY, x + advSize * .5 - halfW, baseY, k, lo, hi, via, cell.u, cell.v, mask, 0, netId);
+      x += advSize;
+    }
+    return true;
+  }
+  function emitCaptionGlyphs(E, b, p, parent, g, netId, nets, covered, placed) {
+    if (g.holeOnly || !(g.min > 0)) return true;
+    const number = parent ? String(p.number ?? "") : "", net = nets ? String(PCB.padNet(p, parent) || "") : "";
+    if (!number && !(net && (!(g.drill > 0) || !parent && p.kind === "via"))) return true;
+    const {at, angle} = placed || G.WaffleResolvedLand.place(g, parent);
+    const quarter = Math.abs(Math.round(angle / 90)) % 2 === 1;
+    const sw = quarter ? g.h : g.w, sh = quarter ? g.w : g.h, hole = p.drill > 0, c = .74;
+    const via = !parent && p.kind === "via" ? 1 : 0, from = PCB.padCaptionMinPx / g.min, always = 1e30;
+    const atX = at[0], atY = at[1];
     let pair = always;
     if (net && number && !hole) {
-      const ns = fit(net, .24), us = fit(number, .22), half = ((ns + us) * c + .22 * Math.max(ns, us)) / 2;
+      const ns = Math.min(sh * .24, sw * .85 / (.62 * net.length + .3));
+      const us = Math.min(sh * .22, sw * .85 / (.62 * number.length + .3));
+      const half = ((ns + us) * c + .22 * Math.max(ns, us)) * .5;
       if (ns > 0 && us > 0) {
-        pair = Math.max(from, reach(6) / Math.min(ns, us));
-        if (!line(net, 500, ns, ns * c - half, pair, always) || !line(number, 600, us, half, pair, always)) return null;
+        pair = Math.max(from, 6 * (1 - 1e-6) / Math.min(ns, us));
+        if (!emitCaptionLine(E, b, atX, atY, netId, net, 500, ns, ns * c - half, pair, always, via, covered) ||
+            !emitCaptionLine(E, b, atX, atY, netId, number, 600, us, half, pair, always, via, covered)) return false;
       }
     }
-    const text = number || (hole && (parent || p.kind !== "via") ? "" : net), size = text ? fit(text, .45) : 0;
+    const text = number || (hole && (parent || p.kind !== "via") ? "" : net);
+    const size = text ? Math.min(sh * .45, sw * .85 / (.62 * text.length + .3)) : 0;
     if (size > 0) {
-      const lo = Math.max(from, reach(5) / size);
-      if (lo < pair && !line(text, 600, size, size * c / 2, lo, pair)) return null;
+      const lo = Math.max(from, 5 * (1 - 1e-6) / size);
+      if (lo < pair && !emitCaptionLine(E, b, atX, atY, netId, text, 600, size, size * c * .5, lo, pair, via, covered)) return false;
     }
-    return out;
+    return true;
   }
 
   // ------------------------------------------------------------------ scene: objects to instances
@@ -853,8 +952,8 @@ void main(){
   const netOf = (S, n) => { if (!n) return 0; let v = S.nets.get(n); if (v == null) { v = S.nets.size; S.nets.set(n, v); S.netNames.push(n); } return v; };
   function* bufs(S) { for (const l of S.layers.values()) { for (const k of ITEMS) yield l[k]; for (const k of PARTS) yield l[k]; for (const k of TEXT) yield l[k]; for (const k of CAPTIONS) yield l[k]; for (const k of GUIDES) yield l[k]; } yield S.edge; yield S.air; }
 
-  // The rings a filled shape triangulates, one for each area it paints. A hole joins its ring by a slit to the first
-  // edge to its right.
+  // The rings a filled shape triangulates, one for each area it paints. A hole joins its ring by a slit to the first edge
+  // to its right.
   const fillRings = s => s.regionShape?.cutouts?.length && PCB.regionAreas(s)?.map(areaRing) || [s.points];
   function areaRing(region) {
     const B = G.WaffleBoardShape;
@@ -931,259 +1030,470 @@ void main(){
     laterPadCache.set(pads, out);
     return out;
   }
-  // One object's instances; returns the slots it took ([buffer, first, count] triples).
-  function emit(S, i, previous, geometry = S.geometry) {
-    const out = [], active = S.active;
-    let range = 0, used = 0;
-    const put = (b, vals, net, owner = i) => {
-      const old = previous?.[range];
-      let s;
-      if (old && old[0] === b) {
-        s = writeSlot(b, old[1] + used, vals, owner, net); b.dead--;
-        if (++used === old[2]) { range++; used = 0; }
+  // Reusable emit cursor and hoisted helpers: avoids allocating 9 closures and ~200k arrays during scene build.
+  const emitCtx = {S: null, item: null, previous: null, range: 0, used: 0, out: null, captioned: []};
+  const ownerKeyBuf = {documentId: "", instancePath: EMPTY_ARR, kind: "item", id: null};
+  function takeSlot(E, b, net) {
+    const prev = E.previous, old = prev?.[E.range];
+    let s;
+    if (old && old[0] === b) {
+      s = old[1] + E.used; b.dead--;
+      if (++E.used === old[2]) { E.range++; E.used = 0; }
+    } else {
+      if (b.n === b.cap) growBuffer(b, b.n + 1);
+      s = b.n++;
+      if (prev) E.S.reorder.add(b);
+    }
+    b.st[2 * s] = 0; b.st[2 * s + 1] = 0; b.own[s] = E.item; b.net[s] = net;
+    if (s < b.lo) b.lo = s; if (s > b.hi) b.hi = s; mark(b, s);
+    if (b.pages) b.pages[Math.floor(s / PAGE)] = undefined;
+    const out = E.out, last = out[out.length - 1];
+    if (last && last[0] === b && last[1] + last[2] === s) last[2]++;
+    else out.push([b, s, 1]);
+    return s;
+  }
+  function putSeg(E, b, a0, a1, a2, a3, a4, a5, a6, a7, net) {
+    const s = takeSlot(E, b, net);
+    if (a7 < 0) (b.arcs ??= new Set()).add(s); else b.arcs?.delete(s);
+    const f = b.f;
+    if (f) {
+      const o = s * 8;
+      f[o] = a0; f[o + 1] = a1; f[o + 2] = a2; f[o + 3] = a3;
+      f[o + 4] = a4; f[o + 5] = a5; f[o + 6] = a6; f[o + 7] = a7;
+    } else {
+      scratchVals[0] = a0; scratchVals[1] = a1; scratchVals[2] = a2; scratchVals[3] = a3;
+      scratchVals[4] = a4; scratchVals[5] = a5; scratchVals[6] = a6; scratchVals[7] = a7;
+      stage(b, s, scratchVals.subarray(0, 8));
+    }
+  }
+  function putBlob(E, b, a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, net) {
+    const s = takeSlot(E, b, net), f = b.f;
+    if (f) {
+      const o = s * 12;
+      f[o] = a0; f[o + 1] = a1; f[o + 2] = a2; f[o + 3] = a3;
+      f[o + 4] = a4; f[o + 5] = a5; f[o + 6] = a6; f[o + 7] = a7;
+      f[o + 8] = a8; f[o + 9] = a9; f[o + 10] = a10; f[o + 11] = a11;
+    } else {
+      scratchVals[0] = a0; scratchVals[1] = a1; scratchVals[2] = a2; scratchVals[3] = a3;
+      scratchVals[4] = a4; scratchVals[5] = a5; scratchVals[6] = a6; scratchVals[7] = a7;
+      scratchVals[8] = a8; scratchVals[9] = a9; scratchVals[10] = a10; scratchVals[11] = a11;
+      stage(b, s, scratchVals);
+    }
+  }
+  function putTri(E, b, a0, a1, a2, a3, net) {
+    const s = takeSlot(E, b, net), f = b.f;
+    if (f) {
+      const o = s * 4;
+      f[o] = a0; f[o + 1] = a1; f[o + 2] = a2; f[o + 3] = a3;
+    } else {
+      scratchVals[0] = a0; scratchVals[1] = a1; scratchVals[2] = a2; scratchVals[3] = a3;
+      stage(b, s, scratchVals.subarray(0, 4));
+    }
+  }
+  // Reserve a contiguous run of `count` slots during non-replace append (build), updating dirty bounds & E.out once.
+  function reserveRun(E, b, count) {
+    if (b.n + count > b.cap) growBuffer(b, b.n + count);
+    const first = b.n, last = first + count - 1;
+    b.n = last + 1;
+    if (first < b.lo) b.lo = first; if (last > b.hi) b.hi = last;
+    if (b.shi < b.slo) { b.slo = first; b.shi = last; }
+    else { if (first < b.slo) b.slo = first; if (last > b.shi) b.shi = last; }
+    if (b.pages) for (let p = Math.floor(first / PAGE), pe = Math.floor(last / PAGE); p <= pe; p++) b.pages[p] = undefined;
+    const out = E.out, prev = out[out.length - 1];
+    if (prev && prev[0] === b && prev[1] + prev[2] === first) prev[2] += count;
+    else out.push([b, first, count]);
+    return first;
+  }
+  // Footprint placement transform matching Waffle.placement(item, true) evaluation order with zero allocations.
+  function emitSegs(E, b, pts, closed, w, mpx, kind, net, ox, oy, fc, fs, mirror) {
+    const n = pts.length, end = n + (closed ? 1 : 0), count = end - 1;
+    if (count <= 0) return;
+    if (!E.previous && b.f) {
+      const first = reserveRun(E, b, count), f = b.f, own = b.own, nets = b.net, st = b.st, item = E.item;
+      if (fc === undefined) {
+        for (let k = 1, s = first, o = first * 8; k < end; k++, s++, o += 8) {
+          const p = pts[k - 1], q = pts[k === n ? 0 : k];
+          f[o] = p[0]; f[o + 1] = p[1]; f[o + 2] = q[0]; f[o + 3] = q[1];
+          f[o + 4] = w; f[o + 5] = mpx; f[o + 6] = kind; f[o + 7] = 0;
+          st[2 * s] = 0; st[2 * s + 1] = 0; own[s] = item; nets[s] = net;
+        }
+      } else if (mirror) {
+        for (let k = 1, s = first, o = first * 8; k < end; k++, s++, o += 8) {
+          const p = pts[k - 1], q = pts[k === n ? 0 : k];
+          f[o] = ox - p[0] * fc - p[1] * fs; f[o + 1] = oy - p[0] * fs + p[1] * fc;
+          f[o + 2] = ox - q[0] * fc - q[1] * fs; f[o + 3] = oy - q[0] * fs + q[1] * fc;
+          f[o + 4] = w; f[o + 5] = mpx; f[o + 6] = kind; f[o + 7] = 0;
+          st[2 * s] = 0; st[2 * s + 1] = 0; own[s] = item; nets[s] = net;
+        }
       } else {
-        s = push(b, vals, owner, net);
-        if (previous) S.reorder.add(b);
-      }
-      const last = out[out.length - 1];
-      if (last && last[0] === b && last[1] + last[2] === s) last[2]++;
-      else out.push([b, s, 1]);
-    };
-    const segs = (b, pts, closed, w, mpx, kind, net, tf) => {
-      for (let k = 1; k < pts.length + (closed ? 1 : 0); k++) {
-        const p = tf(pts[k - 1]), q = tf(pts[k % pts.length]);
-        put(b, [p[0], p[1], q[0], q[1], w, mpx, kind, 0], net);
-      }
-    };
-    const fill = (b, pts, board, kind, net, tf) => {
-      for (const triangle of G.Waffle.triangulateRing(pts, undefined, "paint")) for (const p of triangle) {
-        const q = tf(p); put(b, [q[0], q[1], board ? 1 : 0, kind], net);
-      }
-    };
-    // drawPad: land (shape), then the drill in the via-hole or pad-hole colour, then a non-plated hole's edge.
-    const captioned = [];
-    const pad = (l, parts, p0, x, y, local, angle, kind, net, tf, mirror = false, over = null) => {
-      const g = PCB.padGeometry(p0, active, l.layer);
-      if (!g) return;
-      if (S.captions) captioned.push(l, p0, g, net, over);
-      const {w, h, shape, min:m} = g, blobs = parts ? l.pblob : l.blob;
-      let drill = g.drill > 0 ? g.drill / 2 : 0;
-      const npth = g.holeOnly ? 1 : 0;
-      const holeKind = p0.kind === "via" ? 1 : 2;
-      // A hole drawn as an instance of its own, after the land: one away from the land's centre, a slot (along
-      // the pad's angle plus its slot angle, as Waffle.drillCore turns it), or the edged hole of an unplated pad.
-      const slot = drill > 0 && g.slotLength > g.drill, unplated = npth || p0.plated === false;
-      let hole = null;
-      if (drill && (slot || unplated && !npth || g.x !== p0.x || g.y !== p0.y)) {
-        const at = tf([x, y]), edge = unplated ? 1 : 0;
-        hole = slot ? [...at, g.slotLength / 2, drill, angle + (mirror ? -1 : 1) * rad(g.slotAngle || 0), 10, 0, kind, drill, holeKind, 0, edge]
-          : [...at, drill, drill, angle, 5, 0, kind, drill, holeKind, 0, edge];
-        drill = 0;
-      }
-      x += g.x - p0.x; y += g.y - p0.y;
-      const turn=rad(g.angle-(p0.angle||0));local+=turn;angle+=mirror?-turn:turn;
-      if (!npth && m > S.maxPad) S.maxPad = m;
-      if (shape === "custom" && g.poly?.length > 2) {
-        const a = Math.cos(local), s = Math.sin(local), at = q => tf([x + q[0] * a - q[1] * s, y + q[0] * s + q[1] * a]);
-        if (!npth) fill(parts ? l.ptri : l.tri, PCB.padPolygon(g), false, kind, net, at);
-        if (!hole && (drill || npth)) put(blobs, [...tf([x, y]), w / 2, h / 2, angle, 5, 0, kind, drill, holeKind, 0, npth], net);
-      } else if (!(hole && npth)) {
-        const code = shape === "circle" || shape === "ellipse" ? 0 : shape === "octagon" ? 3 : shape === "roundrect" || shape === "obround" ? 2 : 1;
-        put(blobs, [...tf([x, y]), w / 2, h / 2, angle, code, code === 2 ? g.r : g.t, kind, drill, holeKind, 0, npth], net);
-      }
-      if (hole) put(blobs, hole, net);
-    };
-    const id = p => p;
-    // Lettering (WaffleCanvas.partVectorText, itemVectorText) as segments and triangles in its layers' text buffers.
-    const letters = lettering => {
-      for (const t of lettering) {
-        const l = L(S, t.layer), net = netOf(S, t.net), kind = TEXT_KIND + t.minScale;
-        if (!(t.minScale >= l.xseg.textFrom)) l.xseg.textFrom = l.xtri.textFrom = t.minScale;
-        for (const stroke of t.strokes) {
-          const pts = stroke.points;
-          const least = stroke.minPx ?? .8;
-          if (pts.length === 1) put(l.xseg, [pts[0][0], pts[0][1], pts[0][0], pts[0][1], stroke.width, least, kind, 0], net);
-          else segs(l.xseg, pts, false, stroke.width, least, kind, net, id);
-        }
-        for (const ring of t.regions) if (ring.length > 2) fill(l.xtri, ring, false, kind, net, id);
-        if (t.preview) { l.xtri.textBoxes = true; fill(l.xtri, t.preview, false, -kind, net, id); }
-      }
-    };
-    // A dashed one-pixel-or-wider line along a path: dash and gap in CSS px, the phase running on along the path.
-    const dashes = (l, pts, closed, width, dash, gap, cutout, net, tf) => {
-      let along = 0;
-      for (let k = 1; k < pts.length + (closed ? 1 : 0); k++) {
-        const a = tf(pts[k - 1]), b = tf(pts[k % pts.length]);
-        put(l.kdash, [a[0], a[1], b[0], b[1], width, 1, along, dash, gap, 1, cutout ? 1 : 0, 0], net);
-        along += Math.hypot(b[0] - a[0], b[1] - a[1]);
-      }
-    };
-    // WafflePCBDraw.drawKeepout: an area is hatched inside a dashed boundary; a line or arc is a band at 35 %
-    // with a dashed spine.
-    const keepout = (l, s, net, tf) => {
-      const pts = s.points || [];
-      if (pts.length < 2) return;
-      if (s.fill && pts.length > 2) {
-        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-        for (const q of pts) { x0 = Math.min(x0, q[0]); y0 = Math.min(y0, q[1]); x1 = Math.max(x1, q[0]); y1 = Math.max(y1, q[1]); }
-        for (const triangle of G.Waffle.triangulateRing(pts, undefined, "paint")) for (const q of triangle) {
-          const at = tf(q); put(l.kfill, [at[0], at[1], q[0] + q[1] - x0 - y0, x1 - x0 + y1 - y0], net);
-        }
-        dashes(l, pts, true, 0, 6, 4, false, net, tf);
-      } else {
-        segs(l.kband, pts, !!s.closed, s.width || 0, 1, 0, net, tf);
-        dashes(l, pts, !!s.closed, 0, 6, 4, false, net, tf);
-      }
-    };
-    // After the lands, so an object's slots stay in a few runs.
-    // Canvas paints a footprint's pads in order, each land then its caption, so a later pad of the same layer
-    // covers an earlier caption. Here every caption follows every land: a glyph under a later land is hidden.
-    const captions = parent => {
-      for (let n = 0; n < captioned.length; n += 5) {
-        const g = captioned[n + 2], over = captioned[n + 4];
-        let covered = null;
-        if (over?.length) {
-          const [cx, cy] = G.WaffleResolvedLand.place(g, parent).at;
-          const under = (x0, y0, x1, y1) => over.some(q => q[0] < x1 && q[2] > x0 && q[1] < y1 && q[3] > y0);
-          covered = (x0, y0, x1, y1) => (under(cx + x0, cy + y0, cx + x1, cy + y1) ? 1 : 0) + (under(cx - x1, cy + y0, cx - x0, cy + y1) ? 2 : 0);
-        }
-        const rows = captionGlyphs(captioned[n + 1], parent, g, S.captionNets, covered);
-        if (!rows) { S.captions = false; return; }
-        for (const row of rows) put(captioned[n].cap, row, captioned[n + 3]);
-      }
-    };
-    let dep = false;
-    if (i.kind === "part") {
-      const def = PCB.readDefinition(S.defs,i.def,S.cache.doc,i), fp = def?.footprint;
-      if (!fp) return out;
-      const {angle:a,at:tf,mirror} = PCB.footprintPlacement(i);
-      for (const group of PCB.footprintLayers(i, fp)) {
-        const l = L(S, group.layer);
-        for (const s of group.shapes) {
-          if (s.kind === "text") continue;
-          // drawShape: a keep-out shape, else a cutout's dashed outline.
-          if (s.cutout || s.keepout) {
-            if (!S.guides) continue;
-            if (s.keepout) keepout(l, s, netOf(S, s.net), tf);
-            else if (s.points?.length > 1) dashes(l, s.points, true, s.width || 0, 4, 3, true, netOf(S, s.net), tf);
-            continue;
-          }
-          // Native style-only overlay outlines use the beta GPU hairline.
-          // The ordinary 2D pen also drives the vector print output.
-          const legacySilk = s.style === "silk" && !s.layer && s.width == null && (s.closed || s.fill);
-          const net = netOf(S, s.net), w = legacySilk ? (s.fill ? null : 0) : PCB.shapeStrokeWidth(s);
-          if (s.kind === "circle") {
-            const c = tf([s.x, s.y]);
-            if (s.fill) put(l.pblob, [c[0], c[1], s.r, s.r, 0, 0, legacySilk ? 1 : 0, 0, 0, 0, 0, 0], net);
-            if (w !== null) put(l.pblob, [c[0], c[1], s.r + w / 2, s.r + w / 2, 0, 4, s.r, 0, 0, 0, w === 0 && !legacySilk ? 1 : 0, 0], net);
-          } else if (s.points?.length) {
-            for (const ring of s.fill ? fillRings(s) : [s.points]) {
-              if (s.fill) fill(l.ptri, ring, s.style === "package", 0, net, tf);
-              if (w !== null) segs(l.pseg, ring, s.closed, w, .9, 0, net, tf);
-            }
-          }
-        }
-        const later = S.captions ? laterPads(group.pads) : null;
-        for (const [k, pin] of group.pads.entries()) {
-          const p = PCB.shown(pin, i, S.regions), own = p === pin ? l : L(S, group.layer, p);
-          if (stacked(p)) dep = true;
-          const local=rad(p.angle);
-          // The board boxes of the later lands that can reach this one.
-          const over = later?.get(k)?.map(n => {
-            const g = PCB.padGeometry(group.pads[n], active, l.layer);
-            if (!g) return null;
-            const at = tf([g.x, g.y]), turn = a + (mirror ? -1 : 1) * rad(g.angle), c = Math.abs(Math.cos(turn)), sn = Math.abs(Math.sin(turn));
-            const hx = (g.w * c + g.h * sn) / 2, hy = (g.w * sn + g.h * c) / 2;
-            return [at[0] - hx, at[1] - hy, at[0] + hx, at[1] + hy];
-          }).filter(Boolean);
-          pad(own, true, p, p.x, p.y, local, a + (mirror ? -local : local), 3, netOf(S, PCB.padNet(p,i)), tf, mirror, over);
+        for (let k = 1, s = first, o = first * 8; k < end; k++, s++, o += 8) {
+          const p = pts[k - 1], q = pts[k === n ? 0 : k];
+          f[o] = ox + p[0] * fc - p[1] * fs; f[o + 1] = oy + p[0] * fs + p[1] * fc;
+          f[o + 2] = ox + q[0] * fc - q[1] * fs; f[o + 3] = oy + q[0] * fs + q[1] * fc;
+          f[o + 4] = w; f[o + 5] = mpx; f[o + 6] = kind; f[o + 7] = 0;
+          st[2 * s] = 0; st[2 * s + 1] = 0; own[s] = item; nets[s] = net;
         }
       }
-      captions(i);
-      // Lettering and guides stay resident with the part. What a module that has not loaded leaves out is
-      // noted: render keeps the board on the 2D renderer until it arrives.
-      const lettering = G.WaffleCanvas?.partVectorText?.(i, def, S.cache.doc);
-      if (lettering) letters(lettering);
-      if (!lettering || !S.guides && PCB.footprintLayers(i, fp).some(group => group.shapes.some(shape => shape.cutout || shape.keepout))) S.unretained.add(i.id);
-    } else if (twoD(i)) {
-      if (i.kind === "label") {
-        // A text object's lettering is retained like a part's. Its selection box goes on the overlay.
-        const lettering = G.WaffleCanvas?.itemVectorText?.(i, S.cache.doc);
-        if (lettering) { letters(lettering); if (lettering[0]?.box) S.textBoxes.set(i.id, lettering[0].box); }
-        else S.unretained.add(i.id);
-      } else if (i.kind !== "netlabel") {
-        // drawItem: a keep-out, else a dimension. Both are retained whole.
-        if (!S.guides) S.unretained.add(i.id);
-        else if (i.keepout === true && i.points) keepout(L(S, boardLayer(i)), i, netOf(S, i.net), id);
-        else if (i.dimension) letters(dimensionLettering(i));
+      return;
+    }
+    if (fc === undefined) {
+      for (let k = 1; k < end; k++) {
+        const p = pts[k - 1], q = pts[k === n ? 0 : k];
+        putSeg(E, b, p[0], p[1], q[0], q[1], w, mpx, kind, 0, net);
       }
-      return out;
-    } else if (i.kind === "track" && geometry) {
-      // The instances are uploaded and kept on the GPU: the resolved features are not kept (once).
-      const owner = geometry.owner(sourceOwner(S.cache,i.id), true);
-      let path, samples;
-      for (const {key, ink, net} of owner?.features || []) {
-        if (ink.kind !== "stroke") continue;
-        const track = key.role === "track", {seg} = L(S, key.layer), n = netOf(S, net);
-        const width = ink.width * (fault("trackWidth") && track ? .9 : 1);
-        for (const edge of ink.centerline) {
-          if (edge.kind === "line") put(seg, [...edge.a, ...edge.b, width, 1, +track, 0], n);
-          else {
-            const arc = arcInstance(edge, width, +track);
-            if (arc) put(seg, arc, n);
-            else {
-              if (path !== edge) { path = edge; samples = G.WaffleGeometryCurves.flatten([edge], TRACK_CHORD_ERROR); }
-              segs(seg, samples, false, width, 1, +track, n, id);
-            }
-          }
+    } else if (mirror) {
+      for (let k = 1; k < end; k++) {
+        const p = pts[k - 1], q = pts[k === n ? 0 : k];
+        putSeg(E, b, ox - p[0] * fc - p[1] * fs, oy - p[0] * fs + p[1] * fc, ox - q[0] * fc - q[1] * fs, oy - q[0] * fs + q[1] * fc, w, mpx, kind, 0, net);
+      }
+    } else {
+      for (let k = 1; k < end; k++) {
+        const p = pts[k - 1], q = pts[k === n ? 0 : k];
+        putSeg(E, b, ox + p[0] * fc - p[1] * fs, oy + p[0] * fs + p[1] * fc, ox + q[0] * fc - q[1] * fs, oy + q[0] * fs + q[1] * fc, w, mpx, kind, 0, net);
+      }
+    }
+  }
+  function emitFill(E, b, pts, board, kind, net, ox, oy, fc, fs, mirror) {
+    const tris = G.Waffle.triangulateRing(pts, undefined, "paint"), bFlag = board ? 1 : 0;
+    if (!tris.length) return;
+    if (!E.previous && b.n + tris.length * 3 > b.cap) growBuffer(b, b.n + tris.length * 3);
+    if (fc === undefined) {
+      for (let t = 0; t < tris.length; t++) {
+        const tr = tris[t];
+        putTri(E, b, tr[0][0], tr[0][1], bFlag, kind, net);
+        putTri(E, b, tr[1][0], tr[1][1], bFlag, kind, net);
+        putTri(E, b, tr[2][0], tr[2][1], bFlag, kind, net);
+      }
+    } else if (mirror) {
+      for (let t = 0; t < tris.length; t++) {
+        const tr = tris[t];
+        for (let m = 0; m < 3; m++) {
+          const p = tr[m];
+          putTri(E, b, ox - p[0] * fc - p[1] * fs, oy - p[0] * fs + p[1] * fc, bFlag, kind, net);
         }
       }
-    } else if (i.points?.length) {
-      const layer = boardLayer(i), l = L(S, layer), net = netOf(S, i.net), w = PCB.boardStrokeWidth(i), track = i.kind === "track";
-      if (i.cutout) {
-        if (i.points.length > 1) dashes(l, i.points, true, i.width || 0, 4, 3, true, net, id);
-      } else {
-        const curves = G.WaffleGeometryCurves;
-        const sourceArc = track && !i.fill && i.arc && G.Waffle.pathArc(i);
-        const edge = sourceArc && curves.arcEdge(sourceArc);
-        const rings = i.fill ? fillRings(i) : [], whole = !i.fill || rings[0] === i.points;
-        let points = edge ? null : i.points;
-        const stroke = (b, width, kind, n) => {
-          const arc = edge && arcInstance(edge, width, kind);
-          if (arc) put(b, arc, n);
-          else if (!whole) for (const ring of rings) segs(b, ring, true, width, 1, kind, n, id);
-          else {
-            points ??= curves.pathPoints(i, TRACK_CHORD_ERROR);
-            segs(b, points, points === i.points && (i.kind === "polygon" || i.closed), width, 1, kind, n, id);
-          }
-        };
-        for (const ring of rings) fill(l.tri, ring, false, 0, net, id);
-        if (w !== null) stroke(l.seg, w * (fault("trackWidth") && track ? .9 : 1), +track, net);
-        for (const opening of PCB.traceOpenings(i, layer)) {
-          const film = L(S, opening.layer);
-          if (opening.fill) for (const ring of fillRings(opening)) fill(film.tri, ring, false, 0, 0, id);
-          if (opening.width > 0) stroke(film.seg, opening.width, 0, 0);
-        }
-      }
-    } else if (i.kind === "via" || i.kind === "pad") {
-      if (fault("smallVias") && i.kind === "via" && (i.diameter || 0) < .7) return out;
-      if (stacked(i)) dep = true;
-      const p = PCB.shown(i, null, S.regions), layer = L(S, boardLayer(i), p), net = netOf(S, i.net);
-      pad(layer, false, p, i.x, i.y, rad(i.angle), rad(i.angle), i.kind === "via" ? 2 : 3, net, id);
-      captions(null);
-      if (marked(i)) {
-        const geometry = G.WaffleViaStack?.markGeometry;
-        if (!geometry) (S.awaitingMarks ||= new Map()).set(i.id, i);
-        const mark = geometry?.(i);
-        if (mark) {
-          const r = mark.diameter / 2;
-          if (mark.fill) put(layer.viaMarks, [i.x, i.y, r, r, 0, mark.fill === "#b58a4c" ? 7 : 8, 0, 2, 0, 0, mark.minDrillPx, 0], net);
-          if (mark.ring) put(layer.viaMarks, [i.x, i.y, r, r, 0, 9, mark.ringWidth, 2, 0, mark.minRingPx, mark.minDrillPx, 0], net);
+    } else {
+      for (let t = 0; t < tris.length; t++) {
+        const tr = tris[t];
+        for (let m = 0; m < 3; m++) {
+          const p = tr[m];
+          putTri(E, b, ox + p[0] * fc - p[1] * fs, oy + p[0] * fs + p[1] * fc, bFlag, kind, net);
         }
       }
     }
-    if (dep) S.dep.set(i.id, i);
-    return out;
+  }
+  function emitFillCustom(E, b, pts, kind, net, x, y, a, s, ox, oy, fc, fs, mirror) {
+    const tris = G.Waffle.triangulateRing(pts, undefined, "paint");
+    for (let t = 0; t < tris.length; t++) {
+      const tr = tris[t];
+      for (let m = 0; m < 3; m++) {
+        const q = tr[m], lx = x + q[0] * a - q[1] * s, ly = y + q[0] * s + q[1] * a;
+        if (fc === undefined) putTri(E, b, lx, ly, 0, kind, net);
+        else if (mirror) putTri(E, b, ox - lx * fc - ly * fs, oy - lx * fs + ly * fc, 0, kind, net);
+        else putTri(E, b, ox + lx * fc - ly * fs, oy + lx * fs + ly * fc, 0, kind, net);
+      }
+    }
+  }
+  // A dashed one-pixel-or-wider line along a path: dash and gap in CSS px, the phase running on along the path.
+  function emitDashes(E, l, pts, closed, width, dash, gap, cutout, net, ox, oy, fc, fs, mirror) {
+    let along = 0;
+    const n = pts.length, end = n + (closed ? 1 : 0), cutFlag = cutout ? 1 : 0;
+    for (let k = 1; k < end; k++) {
+      const p = pts[k - 1], q = pts[k === n ? 0 : k];
+      let ax, ay, bx, by;
+      if (fc === undefined) { ax = p[0]; ay = p[1]; bx = q[0]; by = q[1]; }
+      else if (mirror) { ax = ox - p[0] * fc - p[1] * fs; ay = oy - p[0] * fs + p[1] * fc; bx = ox - q[0] * fc - q[1] * fs; by = oy - q[0] * fs + q[1] * fc; }
+      else { ax = ox + p[0] * fc - p[1] * fs; ay = oy + p[0] * fs + p[1] * fc; bx = ox + q[0] * fc - q[1] * fs; by = oy + q[0] * fs + q[1] * fc; }
+      putBlob(E, l.kdash, ax, ay, bx, by, width, 1, along, dash, gap, 1, cutFlag, 0, net);
+      along += Math.hypot(bx - ax, by - ay);
+    }
+  }
+  // WafflePCBDraw.drawKeepout: an area is hatched inside a dashed boundary; a line or arc is a band at 35 %
+  // with a dashed spine.
+  function emitKeepout(E, l, s, net, ox, oy, fc, fs, mirror) {
+    const pts = s.points;
+    if (!pts || pts.length < 2) return;
+    if (s.fill && pts.length > 2) {
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (let k = 0; k < pts.length; k++) {
+        const q = pts[k];
+        if (q[0] < x0) x0 = q[0]; if (q[1] < y0) y0 = q[1]; if (q[0] > x1) x1 = q[0]; if (q[1] > y1) y1 = q[1];
+      }
+      const ext = x1 - x0 + y1 - y0, tris = G.Waffle.triangulateRing(pts, undefined, "paint");
+      for (let t = 0; t < tris.length; t++) {
+        const tr = tris[t];
+        for (let m = 0; m < 3; m++) {
+          const q = tr[m];
+          let ax, ay;
+          if (fc === undefined) { ax = q[0]; ay = q[1]; }
+          else if (mirror) { ax = ox - q[0] * fc - q[1] * fs; ay = oy - q[0] * fs + q[1] * fc; }
+          else { ax = ox + q[0] * fc - q[1] * fs; ay = oy + q[0] * fs + q[1] * fc; }
+          putTri(E, l.kfill, ax, ay, q[0] + q[1] - x0 - y0, ext, net);
+        }
+      }
+      emitDashes(E, l, pts, true, 0, 6, 4, false, net, ox, oy, fc, fs, mirror);
+    } else {
+      emitSegs(E, l.kband, pts, !!s.closed, s.width || 0, 1, 0, net, ox, oy, fc, fs, mirror);
+      emitDashes(E, l, pts, !!s.closed, 0, 6, 4, false, net, ox, oy, fc, fs, mirror);
+    }
+  }
+  // Lettering (WaffleCanvas.partVectorText, itemVectorText) as segments and triangles in its layers' text buffers.
+  function emitLetters(E, lettering) {
+    const S = E.S;
+    for (let ti = 0; ti < lettering.length; ti++) {
+      const t = lettering[ti], l = L(S, t.layer), net = netOf(S, t.net), kind = TEXT_KIND + t.minScale;
+      if (!(t.minScale >= l.xseg.textFrom)) l.xseg.textFrom = l.xtri.textFrom = t.minScale;
+      const strokes = t.strokes;
+      for (let si = 0; si < strokes.length; si++) {
+        const stroke = strokes[si], pts = stroke.points, least = stroke.minPx ?? .8;
+        if (pts.length === 1) putSeg(E, l.xseg, pts[0][0], pts[0][1], pts[0][0], pts[0][1], stroke.width, least, kind, 0, net);
+        else emitSegs(E, l.xseg, pts, false, stroke.width, least, kind, net);
+      }
+      const regions = t.regions;
+      for (let ri = 0; ri < regions.length; ri++) if (regions[ri].length > 2) emitFill(E, l.xtri, regions[ri], false, kind, net);
+      if (t.preview) { l.xtri.textBoxes = true; emitFill(E, l.xtri, t.preview, false, -kind, net); }
+    }
+  }
+  // drawPad: land (shape), then the drill in the via-hole or pad-hole colour, then a non-plated hole's edge.
+  function emitPad(E, l, parts, p0, x, y, local, angle, kind, net, ox, oy, fc, fs, mirror, over) {
+    const S = E.S, g = PCB.padGeometry(p0, S.active, l.layer);
+    if (!g) return;
+    if (S.captions) E.captioned.push(l, p0, g, net, over);
+    const {w, h, shape, min: m} = g, blobs = parts ? l.pblob : l.blob;
+    let drill = g.drill > 0 ? g.drill / 2 : 0;
+    const npth = g.holeOnly ? 1 : 0, holeKind = p0.kind === "via" ? 1 : 2;
+    const slot = drill > 0 && g.slotLength > g.drill, unplated = npth || p0.plated === false;
+    let hasHole = false, hx = 0, hy = 0, hw = 0, hh = 0, ha = 0, hcode = 0, hdrill = 0, hedge = 0;
+    if (drill && (slot || unplated && !npth || g.x !== p0.x || g.y !== p0.y)) {
+      hasHole = true;
+      if (fc === undefined) { hx = x; hy = y; }
+      else if (mirror) { hx = ox - x * fc - y * fs; hy = oy - x * fs + y * fc; }
+      else { hx = ox + x * fc - y * fs; hy = oy + x * fs + y * fc; }
+      hedge = unplated ? 1 : 0; hdrill = drill;
+      if (slot) { hw = g.slotLength / 2; hh = drill; ha = angle + (mirror ? -1 : 1) * rad(g.slotAngle || 0); hcode = 10; }
+      else { hw = drill; hh = drill; ha = angle; hcode = 5; }
+      drill = 0;
+    }
+    x += g.x - p0.x; y += g.y - p0.y;
+    const turn = rad(g.angle - (p0.angle || 0)); local += turn; angle += mirror ? -turn : turn;
+    if (!npth && m > S.maxPad) S.maxPad = m;
+    if (shape === "custom" && g.poly?.length > 2) {
+      const a = Math.cos(local), s = Math.sin(local);
+      if (!npth) emitFillCustom(E, parts ? l.ptri : l.tri, PCB.padPolygon(g), kind, net, x, y, a, s, ox, oy, fc, fs, mirror);
+      if (!hasHole && (drill || npth)) {
+        const wx = fc === undefined ? x : mirror ? ox - x * fc - y * fs : ox + x * fc - y * fs;
+        const wy = fc === undefined ? y : mirror ? oy - x * fs + y * fc : oy + x * fs + y * fc;
+        putBlob(E, blobs, wx, wy, w / 2, h / 2, angle, 5, 0, kind, drill, holeKind, 0, npth, net);
+      }
+    } else if (!(hasHole && npth)) {
+      const code = shape === "circle" || shape === "ellipse" ? 0 : shape === "octagon" ? 3 : shape === "roundrect" || shape === "obround" ? 2 : 1;
+      const wx = fc === undefined ? x : mirror ? ox - x * fc - y * fs : ox + x * fc - y * fs;
+      const wy = fc === undefined ? y : mirror ? oy - x * fs + y * fc : oy + x * fs + y * fc;
+      putBlob(E, blobs, wx, wy, w / 2, h / 2, angle, code, code === 2 ? g.r : g.t, kind, drill, holeKind, 0, npth, net);
+    }
+    if (hasHole) putBlob(E, blobs, hx, hy, hw, hh, ha, hcode, 0, kind, hdrill, holeKind, 0, hedge, net);
+  }
+  // After the lands, so an object's slots stay in a few runs.
+  // Canvas paints a footprint's pads in order, each land then its caption, so a later pad of the same layer
+  // covers an earlier caption. Here every caption follows every land: a glyph under a later land is hidden.
+  function emitCaptions(E, parent) {
+    const S = E.S, captioned = E.captioned;
+    for (let n = 0; n < captioned.length; n += 5) {
+      const g = captioned[n + 2], over = captioned[n + 4];
+      let covered = null, placed = null;
+      if (over?.length) {
+        placed = G.WaffleResolvedLand.place(g, parent);
+        const cx = placed.at[0], cy = placed.at[1];
+        covered = (x0, y0, x1, y1) => {
+          let m = 0;
+          const ax0 = cx + x0, ay0 = cy + y0, ax1 = cx + x1, ay1 = cy + y1;
+          const bx0 = cx - x1, bx1 = cx - x0;
+          for (let q = 0; q < over.length; q++) {
+            const o = over[q];
+            if (o[1] < ay1 && o[3] > ay0) {
+              if (o[0] < ax1 && o[2] > ax0) m |= 1;
+              if (o[0] < bx1 && o[2] > bx0) m |= 2;
+              if (m === 3) break;
+            }
+          }
+          return m;
+        };
+      }
+      if (!emitCaptionGlyphs(E, captioned[n].cap, captioned[n + 1], parent, g, captioned[n + 3], S.captionNets, covered, placed)) {
+        S.captions = false;
+        return;
+      }
+    }
+  }
+  // One object's instances; returns the slots it took ([buffer, first, count] triples).
+  function emit(S, i, previous, geometry = S.geometry) {
+    const E = emitCtx, out = [];
+    E.S = S; E.item = i; E.previous = previous; E.range = 0; E.used = 0; E.out = out; E.captioned.length = 0;
+    try {
+      let dep = false;
+      if (i.kind === "part") {
+        const def = PCB.readDefinition(S.defs, i.def, S.cache.doc, i), fp = def?.footprint;
+        if (!fp) return out;
+        const a = rad(i.angle), fc = Math.cos(a), fs = Math.sin(a), ox = i.x, oy = i.y, mirror = !!i.mirror;
+        const active = S.active, groups = PCB.footprintLayers(i, fp);
+        let hasGuides = false;
+        for (let gi = 0; gi < groups.length; gi++) {
+          const group = groups[gi], l = L(S, group.layer), shapes = group.shapes;
+          for (let si = 0; si < shapes.length; si++) {
+            const s = shapes[si];
+            if (s.kind === "text") continue;
+            // drawShape: a keep-out shape, else a cutout's dashed outline.
+            if (s.cutout || s.keepout) {
+              hasGuides = true;
+              if (!S.guides) continue;
+              if (s.keepout) emitKeepout(E, l, s, netOf(S, s.net), ox, oy, fc, fs, mirror);
+              else if (s.points?.length > 1) emitDashes(E, l, s.points, true, s.width || 0, 4, 3, true, netOf(S, s.net), ox, oy, fc, fs, mirror);
+              continue;
+            }
+            // Native style-only overlay outlines use the beta GPU hairline.
+            // The ordinary 2D pen also drives the vector print output.
+            const legacySilk = s.style === "silk" && !s.layer && s.width == null && (s.closed || s.fill);
+            const net = netOf(S, s.net), w = legacySilk ? (s.fill ? null : 0) : PCB.shapeStrokeWidth(s);
+            if (s.kind === "circle") {
+              const cx = mirror ? ox - s.x * fc - s.y * fs : ox + s.x * fc - s.y * fs;
+              const cy = mirror ? oy - s.x * fs + s.y * fc : oy + s.x * fs + s.y * fc;
+              if (s.fill) putBlob(E, l.pblob, cx, cy, s.r, s.r, 0, 0, legacySilk ? 1 : 0, 0, 0, 0, 0, 0, net);
+              if (w !== null) putBlob(E, l.pblob, cx, cy, s.r + w / 2, s.r + w / 2, 0, 4, s.r, 0, 0, 0, w === 0 && !legacySilk ? 1 : 0, 0, net);
+            } else if (s.points?.length) {
+              for (const ring of s.fill ? fillRings(s) : [s.points]) {
+                if (s.fill) emitFill(E, l.ptri, ring, s.style === "package", 0, net, ox, oy, fc, fs, mirror);
+                if (w !== null) emitSegs(E, l.pseg, ring, s.closed, w, .9, 0, net, ox, oy, fc, fs, mirror);
+              }
+            }
+          }
+          const pads = group.pads, later = S.captions ? laterPads(pads) : null;
+          for (let k = 0; k < pads.length; k++) {
+            const pin = pads[k], p = PCB.shown(pin, i, S.regions), own = p === pin ? l : L(S, group.layer, p);
+            if (stacked(p)) dep = true;
+            const local = rad(p.angle);
+            // The board boxes of the later lands that can reach this one.
+            let over = null;
+            const list = later?.get(k);
+            if (list) {
+              for (let m = 0; m < list.length; m++) {
+                const g = PCB.padGeometry(pads[list[m]], active, l.layer);
+                if (!g) continue;
+                const wx = mirror ? ox - g.x * fc - g.y * fs : ox + g.x * fc - g.y * fs;
+                const wy = mirror ? oy - g.x * fs + g.y * fc : oy + g.x * fs + g.y * fc;
+                const turn = a + (mirror ? -1 : 1) * rad(g.angle), c = Math.abs(Math.cos(turn)), sn = Math.abs(Math.sin(turn));
+                const hx = (g.w * c + g.h * sn) / 2, hy = (g.w * sn + g.h * c) / 2;
+                (over ||= []).push([wx - hx, wy - hy, wx + hx, wy + hy]);
+              }
+            }
+            emitPad(E, own, true, p, p.x, p.y, local, a + (mirror ? -local : local), 3, netOf(S, PCB.padNet(p, i)), ox, oy, fc, fs, mirror, over);
+          }
+        }
+        if (E.captioned.length) emitCaptions(E, i);
+        // Lettering and guides stay resident with the part. What a module that has not loaded leaves out is
+        // noted: render keeps the board on the 2D renderer until it arrives.
+        const lettering = G.WaffleCanvas?.partVectorText?.(i, def, S.cache.doc);
+        if (lettering) emitLetters(E, lettering);
+        if (!lettering || !S.guides && hasGuides) S.unretained.add(i.id);
+      } else if (twoD(i)) {
+        if (i.kind === "label") {
+          // A text object's lettering is retained like a part's. Its selection box goes on the overlay.
+          const lettering = G.WaffleCanvas?.itemVectorText?.(i, S.cache.doc);
+          if (lettering) { emitLetters(E, lettering); if (lettering[0]?.box) S.textBoxes.set(i.id, lettering[0].box); }
+          else S.unretained.add(i.id);
+        } else if (i.kind !== "netlabel") {
+          // drawItem: a keep-out, else a dimension. Both are retained whole.
+          if (!S.guides) S.unretained.add(i.id);
+          else if (i.keepout === true && i.points) emitKeepout(E, L(S, boardLayer(i)), i, netOf(S, i.net));
+          else if (i.dimension) emitLetters(E, dimensionLettering(i));
+        }
+        return out;
+      } else if (i.kind === "track" && geometry) {
+        // The instances are uploaded and kept on the GPU: the resolved features are not kept (once).
+        let key;
+        if (S.cache.panel) key = sourceOwner(S.cache, i.id);
+        else { ownerKeyBuf.documentId = S.cache.doc.id; ownerKeyBuf.id = i.id; key = ownerKeyBuf; }
+        const owner = geometry.owner(key, true), features = owner?.features;
+        let path, samples;
+        if (features) {
+          const trackFault = fault("trackWidth");
+          for (let fi = 0; fi < features.length; fi++) {
+            const {key: fkey, ink, net} = features[fi];
+            if (ink.kind !== "stroke") continue;
+            const track = fkey.role === "track", {seg} = L(S, fkey.layer), n = netOf(S, net);
+            const width = ink.width * (trackFault && track ? .9 : 1), kind = +track, edges = ink.centerline;
+            for (let ei = 0; ei < edges.length; ei++) {
+              const edge = edges[ei];
+              if (edge.kind === "line") putSeg(E, seg, edge.a[0], edge.a[1], edge.b[0], edge.b[1], width, 1, kind, 0, n);
+              else {
+                const arc = arcInstance(edge, width, kind);
+                if (arc) putSeg(E, seg, arc[0], arc[1], arc[2], arc[3], arc[4], arc[5], arc[6], arc[7], n);
+                else {
+                  if (path !== edge) { path = edge; samples = G.WaffleGeometryCurves.flatten([edge], TRACK_CHORD_ERROR); }
+                  emitSegs(E, seg, samples, false, width, 1, kind, n);
+                }
+              }
+            }
+          }
+        }
+      } else if (i.points?.length) {
+        const layer = boardLayer(i), l = L(S, layer), net = netOf(S, i.net), w = PCB.boardStrokeWidth(i), track = i.kind === "track";
+        if (i.cutout) {
+          if (i.points.length > 1) emitDashes(E, l, i.points, true, i.width || 0, 4, 3, true, net);
+        } else {
+          const curves = G.WaffleGeometryCurves;
+          const sourceArc = track && !i.fill && i.arc && G.Waffle.pathArc(i);
+          const edge = sourceArc && curves.arcEdge(sourceArc);
+          let points = edge ? null : i.points;
+          const rings = i.fill ? fillRings(i) : [], whole = !i.fill || rings[0] === i.points;
+          for (const ring of rings) emitFill(E, l.tri, ring, false, 0, net);
+          if (w !== null) {
+            const width = w * (fault("trackWidth") && track ? .9 : 1), kind = +track;
+            const arc = edge && arcInstance(edge, width, kind);
+            if (arc) putSeg(E, l.seg, arc[0], arc[1], arc[2], arc[3], arc[4], arc[5], arc[6], arc[7], net);
+            else if (!whole) for (const ring of rings) emitSegs(E, l.seg, ring, true, width, 1, kind, net);
+            else {
+              points ??= curves.pathPoints(i, TRACK_CHORD_ERROR);
+              emitSegs(E, l.seg, points, points === i.points && (i.kind === "polygon" || i.closed), width, 1, kind, net);
+            }
+          }
+          const openings = PCB.traceOpenings(i, layer);
+          for (let oi = 0; oi < openings.length; oi++) {
+            const opening = openings[oi], film = L(S, opening.layer);
+            if (opening.fill) for (const ring of fillRings(opening)) emitFill(E, film.tri, ring, false, 0, 0);
+            if (opening.width > 0) {
+              const arc = edge && arcInstance(edge, opening.width, 0);
+              if (arc) putSeg(E, film.seg, arc[0], arc[1], arc[2], arc[3], arc[4], arc[5], arc[6], arc[7], 0);
+              else if (!whole) for (const ring of rings) emitSegs(E, film.seg, ring, true, opening.width, 1, 0, 0);
+              else {
+                points ??= curves.pathPoints(i, TRACK_CHORD_ERROR);
+                emitSegs(E, film.seg, points, points === i.points && (i.kind === "polygon" || i.closed), opening.width, 1, 0, 0);
+              }
+            }
+          }
+        }
+      } else if (i.kind === "via" || i.kind === "pad") {
+        if (fault("smallVias") && i.kind === "via" && (i.diameter || 0) < .7) return out;
+        if (stacked(i)) dep = true;
+        const p = PCB.shown(i, null, S.regions), layer = L(S, boardLayer(i), p), net = netOf(S, i.net), ang = rad(i.angle);
+        emitPad(E, layer, false, p, i.x, i.y, ang, ang, i.kind === "via" ? 2 : 3, net);
+        if (E.captioned.length) emitCaptions(E, null);
+        if (marked(i)) {
+          const markGeom = G.WaffleViaStack?.markGeometry;
+          if (!markGeom) (S.awaitingMarks ||= new Map()).set(i.id, i);
+          const markVal = markGeom?.(i);
+          if (markVal) {
+            const r = markVal.diameter / 2;
+            if (markVal.fill) putBlob(E, layer.viaMarks, i.x, i.y, r, r, 0, markVal.fill === "#b58a4c" ? 7 : 8, 0, 2, 0, 0, markVal.minDrillPx, 0, net);
+            if (markVal.ring) putBlob(E, layer.viaMarks, i.x, i.y, r, r, 0, 9, markVal.ringWidth, 2, 0, markVal.minRingPx, markVal.minDrillPx, 0, net);
+          }
+        }
+      }
+      if (dep) S.dep.set(i.id, i);
+      return out;
+    } finally {
+      E.S = E.item = E.previous = E.out = null;
+      E.captioned.length = 0;
+    }
   }
   function kill(S, id) {
     const r = S.recs.get(id);
@@ -1199,7 +1509,14 @@ void main(){
   }
   // The record kept per object is an exact-size copy: the list emit() grew by pushing has room for
   // many more ranges than the one or two most objects take.
-  function add(S, i, previous, geometry) { const r = emit(S, i, previous, geometry); if (r.length) { S.recs.set(i.id, r.slice()); for (const x of r) S.fresh.push(x); } return r; }
+  function add(S, i, previous, geometry) {
+    const r = emit(S, i, previous, geometry);
+    if (r.length) {
+      S.recs.set(i.id, r.length === 1 ? [r[0]] : r.slice());
+      for (let k = 0; k < r.length; k++) S.fresh.push(r[k]);
+    }
+    return r;
+  }
   function replace(S, i, insertedBefore, geometry) {
     const previous = S.recs.get(i.id); kill(S, i.id);
     const next = add(S, i, previous, geometry);
@@ -1522,64 +1839,234 @@ void main(){
   // against every ring. Edges are indexed by horizontal bands, as many as keep the index near two entries an
   // edge, so a test reads about the edges a horizontal line crosses and a region with thousands of holes takes
   // about as long as reading its vertices.
-  function ringSides(rings) {
-    const sides = new Int8Array(rings.length);
-    let y0 = Infinity, y1 = -Infinity, total = 0, rise = 0;
-    const ok = rings.map(r => {
-      const n = r.length;
-      if (n < 6) return false;
-      for (let j = 0; j < n; j++) if (!Number.isFinite(r[j])) return false;
-      for (let j = 1; j < n; j += 2) { const y = r[j]; if (y < y0) y0 = y; if (y > y1) y1 = y; rise += Math.abs(r[(j + 2) % n] - y); }
-      total += n >> 1;
-      return true;
-    });
-    if (!total || !(y1 > y0)) return sides;
-    // An edge lies in every band it crosses: with this many bands the edges cross about as many bands again.
-    const B = Math.max(1, Math.min(1 << 20, Math.ceil(total * (y1 - y0) / rise))), step = (y1 - y0) / B;
-    const band = y => Math.max(0, Math.min(B - 1, Math.floor((y - y0) / step)));
-    const first = new Int32Array(B + 1);
-    const each = visit => rings.forEach((r, i) => {
-      if (!ok[i]) return;
-      for (let n = r.length, j = 0; j < n; j += 2) {
-        const k = (j + 2) % n, ya = r[j + 1], yb = r[k + 1];
-        if (ya === yb) continue;
-        for (let b = band(Math.min(ya, yb)), e = band(Math.max(ya, yb)); b <= e; b++) visit(b, i, j);
+  function edgeCrosses(x, y, ax, ay, bx, by) {
+    if ((ay > y) !== (by > y)) {
+      if (ax > x && bx > x) return 1;
+      if ((ax > x || bx > x) && x < ax + (y - ay) * (bx - ax) / (by - ay)) return 1;
+    }
+    return 0;
+  }
+  function pointInRing(r, x, y) {
+    let odd = 0;
+    const n = r.length;
+    let ax = r[n - 2], ay = r[n - 1];
+    for (let j = 0; j < n; j += 2) {
+      const bx = r[j], by = r[j + 1];
+      odd ^= edgeCrosses(x, y, ax, ay, bx, by);
+      ax = bx; ay = by;
+    }
+    return odd;
+  }
+  function pointInRingPair(r, lx, ly, rx, ry) {
+    let lo = 0, ro = 0;
+    const n = r.length;
+    let ax = r[n - 2], ay = r[n - 1];
+    for (let j = 0; j < n; j += 2) {
+      const bx = r[j], by = r[j + 1];
+      lo ^= edgeCrosses(lx, ly, ax, ay, bx, by);
+      ro ^= edgeCrosses(rx, ry, ax, ay, bx, by);
+      ax = bx; ay = by;
+    }
+    return lo | (ro << 1);
+  }
+  function testRingBanded(r, y0, y1, hits, lx, ly, rx, ry, leftOdd, rightOdd) {
+    const n = r.length;
+    let rise = 0, py = r[n - 1];
+    for (let j = 1; j < n; j += 2) { const y = r[j]; rise += Math.abs(y - py); py = y; }
+    const B = Math.max(1, Math.min(1 << 16, Math.ceil((n >> 1) * (y1 - y0) / rise)));
+    const invStep = B / (y1 - y0), first = new Int32Array(B + 1);
+    let ya = r[n - 1];
+    for (let j = 0; j < n; j += 2) {
+      const yb = r[j + 1];
+      if (ya !== yb) {
+        const lo = ya < yb ? ya : yb, hi = ya < yb ? yb : ya;
+        let b0 = Math.floor((lo - y0) * invStep); if (b0 < 0) b0 = 0; else if (b0 >= B) b0 = B - 1;
+        let b1 = Math.floor((hi - y0) * invStep); if (b1 < 0) b1 = 0; else if (b1 >= B) b1 = B - 1;
+        for (let b = b0; b <= b1; b++) first[b + 1]++;
       }
-    });
-    each(b => { first[b + 1]++; });
+      ya = yb;
+    }
     for (let b = 0; b < B; b++) first[b + 1] += first[b];
-    const ring = new Int32Array(first[B]), at = new Int32Array(first[B]), fill = first.slice(0, B);
-    each((b, i, j) => { const o = fill[b]++; ring[o] = i; at[o] = j; });
-    const inside = (x, y) => {
-      if (!(y >= y0 && y <= y1)) return false;
-      let odd = false;
-      for (let b = band(y), o = first[b]; o < first[b + 1]; o++) {
-        const r = rings[ring[o]], j = at[o], k = (j + 2) % r.length, ax = r[j], ay = r[j + 1], bx = r[k], by = r[k + 1];
-        if ((ay > y) !== (by > y) && x < ax + (y - ay) * (bx - ax) / (by - ay)) odd = !odd;
+    const at = new Int32Array(first[B]), fill = first.slice(0, B);
+    ya = r[n - 1];
+    for (let j = 0; j < n; j += 2) {
+      const yb = r[j + 1];
+      if (ya !== yb) {
+        const lo = ya < yb ? ya : yb, hi = ya < yb ? yb : ya;
+        let b0 = Math.floor((lo - y0) * invStep); if (b0 < 0) b0 = 0; else if (b0 >= B) b0 = B - 1;
+        let b1 = Math.floor((hi - y0) * invStep); if (b1 < 0) b1 = 0; else if (b1 >= B) b1 = B - 1;
+        const prevJ = j === 0 ? n - 2 : j - 2;
+        for (let b = b0; b <= b1; b++) at[fill[b]++] = prevJ;
       }
-      return odd;
-    };
-    rings.forEach((r, i) => {
-      if (!ok[i]) return;
-      let best = 0, bj = -1;
-      for (let n = r.length, j = 0; j < n; j += 2) {
-        const k = (j + 2) % n, d = (r[k] - r[j]) ** 2 + (r[k + 1] - r[j + 1]) ** 2;
-        if (d > best) { best = d; bj = j; }
+      ya = yb;
+    }
+    for (let h = 0; h < hits.length; h++) {
+      const code = hits[h], i = code >> 2;
+      if ((code & 3) === 3) {
+        const xL = lx[i], yL = ly[i], xR = rx[i], yR = ry[i];
+        let bL = Math.floor((yL - y0) * invStep); if (bL < 0) bL = 0; else if (bL >= B) bL = B - 1;
+        let bR = Math.floor((yR - y0) * invStep); if (bR < 0) bR = 0; else if (bR >= B) bR = B - 1;
+        if (bL === bR) {
+          let lo = 0, ro = 0;
+          for (let o = first[bL], oe = first[bL + 1]; o < oe; o++) {
+            const j = at[o], k = j + 2 < n ? j + 2 : 0, ax = r[j], ay = r[j + 1], bx = r[k], by = r[k + 1];
+            lo ^= edgeCrosses(xL, yL, ax, ay, bx, by);
+            ro ^= edgeCrosses(xR, yR, ax, ay, bx, by);
+          }
+          leftOdd[i] ^= lo; rightOdd[i] ^= ro;
+          continue;
+        }
       }
-      if (bj < 0) return;
-      // A tenth of a micrometre: under any copper width or clearance, over the coordinates' rounding.
-      const k = (bj + 2) % r.length, len = Math.sqrt(best), e = 1e-4 / len;
-      const dx = r[k] - r[bj], dy = r[k + 1] - r[bj + 1], mx = (r[bj] + r[k]) / 2, my = (r[bj + 1] + r[k + 1]) / 2;
-      const left = inside(mx - dy * e, my + dx * e), right = inside(mx + dy * e, my - dx * e);
-      sides[i] = left === right ? 0 : left ? 1 : -1;
-    });
+      if (code & 1) {
+        const x = lx[i], y = ly[i];
+        let b = Math.floor((y - y0) * invStep); if (b < 0) b = 0; else if (b >= B) b = B - 1;
+        let odd = 0;
+        for (let o = first[b], oe = first[b + 1]; o < oe; o++) {
+          const j = at[o], k = j + 2 < n ? j + 2 : 0;
+          odd ^= edgeCrosses(x, y, r[j], r[j + 1], r[k], r[k + 1]);
+        }
+        leftOdd[i] ^= odd;
+      }
+      if (code & 2) {
+        const x = rx[i], y = ry[i];
+        let b = Math.floor((y - y0) * invStep); if (b < 0) b = 0; else if (b >= B) b = B - 1;
+        let odd = 0;
+        for (let o = first[b], oe = first[b + 1]; o < oe; o++) {
+          const j = at[o], k = j + 2 < n ? j + 2 : 0;
+          odd ^= edgeCrosses(x, y, r[j], r[j + 1], r[k], r[k + 1]);
+        }
+        rightOdd[i] ^= odd;
+      }
+    }
+  }
+  function ringSides(rings) {
+    const M = rings.length, sides = new Int8Array(M);
+    if (!M) return sides;
+    // Pass 1: validate rings, compute per-ring bbox and longest-edge midpoint + normal test pair.
+    // Any closed ring whose bbox does not contain (x, y) contributes an even number of horizontal ray
+    // crossings (0 mod 2), so each ring only needs to test query points falling inside its own bbox.
+    const ok = new Uint8Array(M);
+    const minX = new Float64Array(M), minY = new Float64Array(M);
+    const maxX = new Float64Array(M), maxY = new Float64Array(M);
+    const mx = new Float64Array(M), my = new Float64Array(M);
+    const lx = new Float64Array(M), ly = new Float64Array(M);
+    const rx = new Float64Array(M), ry = new Float64Array(M);
+    let gx0 = Infinity, gy0 = Infinity, gx1 = -Infinity, gy1 = -Infinity, valid = 0;
+    for (let i = 0; i < M; i++) {
+      const r = rings[i], n = r.length;
+      if (n < 6) continue;
+      let x0 = r[0], y0 = r[1], x1 = x0, y1 = y0;
+      if (!Number.isFinite(x0) || !Number.isFinite(y0)) continue;
+      let best = 0, bj = -1, finite = true;
+      let px = x0, py = y0;
+      for (let j = 2; j < n; j += 2) {
+        const ax = r[j], ay = r[j + 1];
+        if (!Number.isFinite(ax) || !Number.isFinite(ay)) { finite = false; break; }
+        if (ax < x0) x0 = ax; if (ax > x1) x1 = ax;
+        if (ay < y0) y0 = ay; if (ay > y1) y1 = ay;
+        const dx = ax - px, dy = ay - py, d = dx * dx + dy * dy;
+        if (d > best) { best = d; bj = j - 2; }
+        px = ax; py = ay;
+      }
+      if (!finite) continue;
+      {
+        const dx = r[0] - px, dy = r[1] - py, d = dx * dx + dy * dy;
+        if (d > best) { best = d; bj = n - 2; }
+      }
+      ok[i] = 1;
+      minX[i] = x0; minY[i] = y0; maxX[i] = x1; maxY[i] = y1;
+      if (x0 < gx0) gx0 = x0; if (x1 > gx1) gx1 = x1;
+      if (y0 < gy0) gy0 = y0; if (y1 > gy1) gy1 = y1;
+      if (bj >= 0) {
+        // A tenth of a micrometre: under any copper width or clearance, over the coordinates' rounding.
+        const k = bj + 2 < n ? bj + 2 : 0;
+        const ax = r[bj], ay = r[bj + 1], dx = r[k] - ax, dy = r[k + 1] - ay;
+        const e = 1e-4 / Math.sqrt(best), cx = (ax + r[k]) * .5, cy = (ay + r[k + 1]) * .5;
+        mx[i] = cx; my[i] = cy;
+        lx[i] = cx - dy * e; ly[i] = cy + dx * e;
+        rx[i] = cx + dy * e; ry[i] = cy - dx * e;
+        ok[i] = 2;
+      }
+      valid++;
+    }
+    if (!valid || !(gy1 > gy0)) return sides;
+    if (valid === 1) {
+      for (let i = 0; i < M; i++) {
+        if (ok[i] !== 2) continue;
+        const r = rings[i];
+        const L = ly[i] >= gy0 && ly[i] <= gy1 ? pointInRing(r, lx[i], ly[i]) : 0;
+        const R = ry[i] >= gy0 && ry[i] <= gy1 ? pointInRing(r, rx[i], ry[i]) : 0;
+        sides[i] = L === R ? 0 : L ? 1 : -1;
+      }
+      return sides;
+    }
+    const grid = Math.max(1, Math.min(64, Math.ceil(Math.sqrt(valid))));
+    const spanX = gx1 - gx0, spanY = gy1 - gy0;
+    const invX = spanX > 0 ? grid / spanX : 0, invY = spanY > 0 ? grid / spanY : 0;
+    const cells = grid * grid, head = new Int32Array(cells + 1), cellOf = new Int32Array(M);
+    for (let i = 0; i < M; i++) {
+      if (ok[i] !== 2) continue;
+      let cx = Math.floor((mx[i] - gx0) * invX); if (cx < 0) cx = 0; else if (cx >= grid) cx = grid - 1;
+      let cy = Math.floor((my[i] - gy0) * invY); if (cy < 0) cy = 0; else if (cy >= grid) cy = grid - 1;
+      const c = cy * grid + cx;
+      cellOf[i] = c; head[c + 1]++;
+    }
+    for (let c = 0; c < cells; c++) head[c + 1] += head[c];
+    const pts = new Int32Array(head[cells]), fill = head.slice(0, cells);
+    for (let i = 0; i < M; i++) if (ok[i] === 2) pts[fill[cellOf[i]]++] = i;
+
+    const leftOdd = new Uint8Array(M), rightOdd = new Uint8Array(M), hits = [];
+    for (let j = 0; j < M; j++) {
+      if (!ok[j]) continue;
+      const x0 = minX[j], y0 = minY[j], x1 = maxX[j], y1 = maxY[j];
+      if (!(y1 > y0)) continue;
+      const tol = 1e-9 * Math.max(1, Math.abs(x0), Math.abs(x1)), pad = 1e-4 + tol + 1e-9;
+      let cx0 = Math.floor((x0 - pad - gx0) * invX); if (cx0 < 0) cx0 = 0; else if (cx0 >= grid) cx0 = grid - 1;
+      let cx1 = Math.floor((x1 + pad - gx0) * invX); if (cx1 < 0) cx1 = 0; else if (cx1 >= grid) cx1 = grid - 1;
+      let cy0 = Math.floor((y0 - pad - gy0) * invY); if (cy0 < 0) cy0 = 0; else if (cy0 >= grid) cy0 = grid - 1;
+      let cy1 = Math.floor((y1 + pad - gy0) * invY); if (cy1 < 0) cy1 = 0; else if (cy1 >= grid) cy1 = grid - 1;
+      const xLo = x0 - tol, xHi = x1 + tol;
+      hits.length = 0;
+      for (let cy = cy0; cy <= cy1; cy++) {
+        const row = cy * grid;
+        for (let cx = cx0; cx <= cx1; cx++) {
+          const c = row + cx;
+          for (let p = head[c], pe = head[c + 1]; p < pe; p++) {
+            const i = pts[p];
+            const inL = ly[i] >= y0 && ly[i] <= y1 && lx[i] >= xLo && lx[i] <= xHi;
+            const inR = ry[i] >= y0 && ry[i] <= y1 && rx[i] >= xLo && rx[i] <= xHi;
+            if (inL || inR) hits.push((i << 2) | (inL ? 1 : 0) | (inR ? 2 : 0));
+          }
+        }
+      }
+      if (!hits.length) continue;
+      const r = rings[j];
+      if (r.length >= 128 && hits.length >= 16) testRingBanded(r, y0, y1, hits, lx, ly, rx, ry, leftOdd, rightOdd);
+      else {
+        for (let h = 0; h < hits.length; h++) {
+          const code = hits[h], i = code >> 2;
+          if ((code & 3) === 3) {
+            const p = pointInRingPair(r, lx[i], ly[i], rx[i], ry[i]);
+            leftOdd[i] ^= p & 1; rightOdd[i] ^= p >> 1;
+          } else if (code & 1) leftOdd[i] ^= pointInRing(r, lx[i], ly[i]);
+          else rightOdd[i] ^= pointInRing(r, rx[i], ry[i]);
+        }
+      }
+    }
+    for (let i = 0; i < M; i++) {
+      if (ok[i] !== 2) continue;
+      const L = ly[i] >= gy0 && ly[i] <= gy1 ? leftOdd[i] : 0;
+      const R = ry[i] >= gy0 && ry[i] <= gy1 ? rightOdd[i] : 0;
+      sides[i] = L === R ? 0 : L ? 1 : -1;
+    }
     return sides;
   }
   // edges: also keep each ring's closing vertex and its side (ringSides), so the same vertices draw as edge
   // instances (areaFill).
   function fanOf(gl, rings, edges = false) {
     let verts = 0, tris = 0;
-    for (const r of rings) { const n = r.length >> 1; verts += n + (edges ? 1 : 0); if (n >= 3) tris += n - 2; }
+    const extra = edges ? 1 : 0;
+    for (let i = 0; i < rings.length; i++) { const n = rings[i].length >> 1; verts += n + extra; if (n >= 3) tris += n - 2; }
     // A vertex is x, y and, with edges, its ring's side as a third float: one buffer for a region, every
     // attribute a float at a stride of twelve bytes.
     const S = edges ? 3 : 2, v = new Float32Array((verts + 4) * S);
@@ -1587,21 +2074,28 @@ void main(){
     const ix = verts <= 65535 ? new Uint16Array(tris * 3) : new Uint32Array(tris * 3);
     let left = Infinity, top = Infinity, right = -Infinity, bottom = -Infinity;
     const sides = edges ? ringSides(rings) : null;
-    let base = 0, k = 0, ring = 0;
-    for (const r of rings) {
-      const n = r.length >> 1;
-      let finite = true;
-      for (let j = 0; j < n; j++) {
-        // Read back what the buffer holds: a number can be finite as a double and not as a float.
-        const o = (base + j) * S; v[o] = r[j * 2]; v[o + 1] = r[j * 2 + 1];
-        const x = v[o], y = v[o + 1];
-        if (edges) v[(base + j) * S + 2] = sides[ring];
-        if (!Number.isFinite(x) || !Number.isFinite(y)) { finite = false; continue; }
-        left = Math.min(left, x); top = Math.min(top, y); right = Math.max(right, x); bottom = Math.max(bottom, y);
+    let base = 0, k = 0;
+    for (let ring = 0; ring < rings.length; ring++) {
+      const r = rings[ring], n = r.length >> 1;
+      let finite = true, o = base * S;
+      if (edges) {
+        const side = sides[ring];
+        for (let j = 0, p = 0; j < n; j++, p += 2, o += 3) {
+          v[o] = r[p]; v[o + 1] = r[p + 1]; v[o + 2] = side;
+          const x = v[o], y = v[o + 1];
+          if (!Number.isFinite(x) || !Number.isFinite(y)) { finite = false; continue; }
+          if (x < left) left = x; if (y < top) top = y; if (x > right) right = x; if (y > bottom) bottom = y;
+        }
+        // The closing vertex has no side: the edge from it to the next ring's first vertex draws nothing.
+        v[o] = v[base * 3]; v[o + 1] = v[base * 3 + 1];
+      } else {
+        for (let j = 0, p = 0; j < n; j++, p += 2, o += 2) {
+          v[o] = r[p]; v[o + 1] = r[p + 1];
+          const x = v[o], y = v[o + 1];
+          if (!Number.isFinite(x) || !Number.isFinite(y)) { finite = false; continue; }
+          if (x < left) left = x; if (y < top) top = y; if (x > right) right = x; if (y > bottom) bottom = y;
+        }
       }
-      // The closing vertex has no side: the edge from it to the next ring's first vertex draws nothing.
-      if (edges) { v[(base + n) * S] = v[base * S]; v[(base + n) * S + 1] = v[base * S + 1]; }
-
       if (n < 32 || !finite) {
         for (let j = 1; j + 1 < n; j++) { ix[k++] = base; ix[k++] = base + j; ix[k++] = base + j + 1; }
       } else {
@@ -1614,12 +2108,16 @@ void main(){
           }
         }
       }
-      base += n + (edges ? 1 : 0); ring++;
+      base += n + extra;
     }
     // Strictly enclose the indexed vertices, including at Float32 rounding and raster sample boundaries.
     const margin = Math.max(.25, Math.abs(left) * 1e-6, Math.abs(top) * 1e-6, Math.abs(right) * 1e-6, Math.abs(bottom) * 1e-6);
-    [[left - margin, top - margin], [right + margin, top - margin], [left - margin, bottom + margin], [right + margin, bottom + margin]]
-      .forEach(([x, y], c) => { v[(verts + c) * S] = x; v[(verts + c) * S + 1] = y; });
+    const l0 = left - margin, t0 = top - margin, r0 = right + margin, b0 = bottom + margin;
+    let co = verts * S;
+    v[co] = l0; v[co + 1] = t0; co += S;
+    v[co] = r0; v[co + 1] = t0; co += S;
+    v[co] = l0; v[co + 1] = b0; co += S;
+    v[co] = r0; v[co + 1] = b0;
     const vao = gl.createVertexArray(), vb = gl.createBuffer(), ib = gl.createBuffer();
     gl.bindVertexArray(vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, vb); gl.bufferData(gl.ARRAY_BUFFER, v, gl.STATIC_DRAW);
@@ -1771,27 +2269,59 @@ void main(){
     S.airRes = result; S.airTint = tint.key; S.airGroups = null;
     // (The lines go to the GPU buffer they had, by bufferSubData: a new allocation each time they change would
     // also ask for a driver memory check, a wait on the GPU, after every edit that moves a connection.)
-    const b = S.air; clear(b);
-    const wires = result?.airwires || [], colours = tint.byNet;
-    const append = w => push(b, [w.from[0], w.from[1], w.to[0], w.to[1], 0, 1, 0, 1], EDGE, netOf(S, w.net));
+    // Diff in place against existing slots so a local edit that moves a few connections only uploads and
+    // refreshes state for the changed slots instead of re-sending all airwires.
+    const b = S.air, wires = result?.airwires || [], colours = tint.byNet;
+    const prevN = b.n, count = wires.length;
+    if (count > b.cap) growBuffer(b, count);
+    const f = b.f, own = b.own, nets = b.net, st = b.st;
+    let slot = 0, runStart = -1, runEnd = -1;
+    const flushFresh = () => {
+      if (runStart >= 0) { S.fresh.push([b, runStart, runEnd - runStart]); runStart = -1; }
+    };
+    const writeWire = w => {
+      const s = slot++, o = s * 8;
+      const ax = Math.fround(w.from[0]), ay = Math.fround(w.from[1]);
+      const bx = Math.fround(w.to[0]), by = Math.fround(w.to[1]);
+      const net = netOf(S, w.net);
+      if (s < prevN && own[s] === EDGE && nets[s] === net &&
+          f[o] === ax && f[o + 1] === ay && f[o + 2] === bx && f[o + 3] === by) return;
+      f[o] = ax; f[o + 1] = ay; f[o + 2] = bx; f[o + 3] = by;
+      f[o + 4] = 0; f[o + 5] = 1; f[o + 6] = 0; f[o + 7] = 1;
+      own[s] = EDGE; nets[s] = net;
+      if (s >= prevN) { st[2 * s] = 0; st[2 * s + 1] = 0; mark(b, s); }
+      if (s < b.lo) b.lo = s; if (s > b.hi) b.hi = s;
+      if (runStart < 0) { runStart = s; runEnd = s + 1; }
+      else if (runEnd === s) runEnd = s + 1;
+      else { S.fresh.push([b, runStart, runEnd - runStart]); runStart = s; runEnd = s + 1; }
+    };
     if (colours && !fault("wireTintOrder")) {
       const groups = new Map(), ranges = new Map();
-      for (const w of wires) {
-        const colour = colours.get(w.net);
-        if (!colour) { append(w); continue; }
-        if (!groups.has(colour)) groups.set(colour, []);
-        groups.get(colour).push(w);
+      for (let i = 0; i < count; i++) {
+        const w = wires[i], colour = colours.get(w.net);
+        if (!colour) { writeWire(w); continue; }
+        let g = groups.get(colour);
+        if (!g) groups.set(colour, g = []);
+        g.push(w);
       }
-      const plain = b.n;
+      const plain = slot;
       for (const [colour, group] of groups) {
-        const first = b.n;
-        for (const w of group) append(w);
-        ranges.set(colour, {first, end: b.n});
+        const first = slot;
+        for (let i = 0; i < group.length; i++) writeWire(group[i]);
+        ranges.set(colour, {first, end: slot});
       }
       S.airGroups = {plain, ranges};
-    } else for (const w of wires) append(w);
-    // Only the connection lines' own slots take their states again (states): the board's are as they were.
-    if (b.n) S.fresh.push([b, 0, b.n]);
+    } else {
+      for (let i = 0; i < count; i++) writeWire(wires[i]);
+    }
+    flushFresh();
+    for (let s = slot; s < prevN; s++) own[s] = null;
+    b.n = slot; b.dead = 0;
+    if (b.hi >= slot) b.hi = slot - 1;
+    if (b.hi < b.lo) { b.lo = Infinity; b.hi = -1; }
+    if (b.shi >= slot) b.shi = slot - 1;
+    if (b.shi < b.slo) { b.slo = 0; b.shi = -1; }
+    if (b.pages) b.pages.length = 0;
   }
   function* airwireRanges(I, S, colours) {
     const {plain, ranges} = S.airGroups;
@@ -1877,7 +2407,7 @@ void main(){
     const maxSurface = Math.min(gl.getParameter(gl.MAX_TEXTURE_SIZE), gl.getParameter(gl.MAX_RENDERBUFFER_SIZE));
     st.maxW = Math.min(maxW,maxSurface); st.maxH = Math.min(maxH,maxSurface);
     st.prog = {};
-    for (const [key, source] of Object.entries(SRC)) st.prog[key] = program(gl, source);
+    for (const key of ["seg", "blob", "tri", "fan"]) st.prog[key] = program(gl, SRC[key]);
     st.empty = gl.createVertexArray(); st.grid = null;
     st.area = null; st.areaNear = areaSupport(gl);
     st.scene = null; st.parked = new Map(); st.pours = new Map(); st.pourAlternates = new Map(); st.pourList = null;
@@ -2341,7 +2871,7 @@ void main(){
     };
     let sp = (doc.grid || 0) * scale; const showGrid = opts.grid !== false && sp > 0 && Number.isFinite(sp); if (showGrid) while (sp < 12) sp *= 2;
     const grid = (fine, coarse, bg) => {
-      const u = use(P.grid), origin = I.worldToScreen([0, 0]);
+      const u = use(P.grid ||= program(gl, SRC.grid)), origin = I.worldToScreen([0, 0]);
       const fade = Math.min(1, (sp - 12) / 12), key = [...origin, width, height, dpr, sp].join(",");
       const Gd = st.grid ||= {vao:gl.createVertexArray(), buffer:gl.createBuffer(), key:null, count:0, bytes:0};
       gl.bindVertexArray(Gd.vao);
@@ -2443,7 +2973,7 @@ void main(){
       const A = b.n && S.captions && !fault("padText") ? glyphTexture(st) : null;
       if (!A) return;
       bytes += upload(st, b);
-      const u = use(P.glyph), C = CAPTION, rep = l.rep || null;
+      const u = use(P.glyph ||= program(gl, SRC.glyph)), C = CAPTION, rep = l.rep || null;
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, A.tex);
       gl.uniform2f(u.u_cell, C.w, C.h); gl.uniform2f(u.u_atlas, A.w, A.h); gl.uniform1f(u.u_spread, C.spread);
       // padText: dark letters on a light land, else the pad text colour. A lit land takes the selection colour.
@@ -2478,7 +3008,7 @@ void main(){
       segs(b, color, 1, o);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.blendEquation(gl.FUNC_ADD); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      const u = use(P.copy);
+      const u = use(P.copy ||= program(gl, SRC.copy));
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, U.tex); gl.uniform1f(u.u_alpha, alpha); gl.uniform1f(u.u_straight, 0);
       gl.uniform4f(u.u_maskInk,0,0,0,0);
       gl.uniform3f(u.u_xf, 1, 0, 0); gl.uniform1f(u.u_wrap, 0); gl.uniform2f(u.u_tsize, W, H);
@@ -2578,15 +3108,15 @@ void main(){
       }
       gl.bindFramebuffer(gl.FRAMEBUFFER, A.fb); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
       gl.blendFunc(gl.ONE, gl.ONE);
-      let u = use(P.wind);
+      let u = use(P.wind ||= program(gl, SRC.wind));
       gl.uniform2f(u.u_shift, (1 - 2 * AREA_REF[0]) / W, (1 - 2 * AREA_REF[1]) / H);
       for (const f of fans) if (f.count) { gl.bindVertexArray(f.vao); gl.drawElements(gl.TRIANGLES, f.count, f.indexType, 0); }
-      u = use(P.edge);
+      u = use(P.edge ||= program(gl, SRC.edge));
       gl.uniform1f(u.u_near, st.areaNear);
       if (!fault("pourEdges")) for (const f of fans) { gl.bindVertexArray(f.evao); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, f.edges); }
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-      u = use(P.area);
+      u = use(P.area ||= program(gl, SRC.area));
       gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, A.tex);
       gl.uniform4f(u.u_rgba, color[0] * alpha, color[1] * alpha, color[2] * alpha, alpha);
       gl.bindVertexArray(st.empty); gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -4184,6 +4714,8 @@ void main(){
     const camG = [camX - ox, camY - oy, scalePx, xSign];
     const camP = [camX - rox, camY - roy, scalePx, xSign];
     beginCamFrame(gl);
+    st.prog.copy ||= program(gl, SRC.copy);
+    if (overlay.mode === "mismatch") st.prog.camDiff ||= program(gl, SRC.camDiff);
     try {
       if (overlay.mode === "mismatch") {
         const fboA = ensureCamFbo(fbos, gl, "diffFboA", W, H);

@@ -1,12 +1,12 @@
 "use strict";
-// Real-time co-editing CRDT (app/kernel/collab/collab-crdt.js): randomised concurrent edits on three replicas
+// Real-time co-editing CRDT (app/packages/collab-ui/collab-crdt.js): randomised concurrent edits on three replicas
 // converge, and applying the same operations in any order gives the same project; per-user
 // undo; sequences (track and polygon vertices); untrusted remote operations; snapshots and the
 // bounded log. Runs under Node and JavaScriptCore (scripts/test-jsc.sh collab-crdt).
 const assert = require("node:assert/strict");
 require("../../app/kernel/model/model.js");
 require("../../app/kernel/format2/format-2-codec.js");
-require("../../app/kernel/collab/collab-crdt.js");
+require("../../app/packages/collab-ui/collab-crdt.js");
 const A = globalThis.Waffle, C = globalThis.WaffleCollabCRDT;
 
 // ---- a deterministic random source -----------------------------------------------------------

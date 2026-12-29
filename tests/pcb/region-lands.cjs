@@ -723,4 +723,22 @@ test("every reader names the board or gives the shared layer list", () => {
   }
   assert.deepEqual(wrong, []); assert.ok(asked > 30, "the callers were read");
 });
+test("holeTakes checks rect pad corners and 1-layer through-board bores span substrate Z", () => {
+  // Rectangular pad 1.0 x 1.0 with drill 1.2 (r=0.6): midpoints at 0.5 are inside the drill, but corners at sqrt(0.5)=0.707 are OUTSIDE -> not taken!
+  const rp1 = {shape: "rect", w: 1.0, h: 1.0, drill: 1.2, plated: true, layer: "Multi"};
+  const rp2 = {shape: "rect", w: 1.0, h: 1.0, drill: 1.5, plated: true, layer: "Multi"};
+  assert.equal(WaffleResolvedLand.taken(rp1, rp1), false, "rect pad with drill exceeding edge midpoints still has corner copper");
+  assert.equal(WaffleResolvedLand.taken(rp2, rp2), true, "rect pad with drill exceeding corners is taken");
+  assert.equal(WaffleResolvedLand.taken({shape: "circle", x: 0, y: 0, w: 1, h: 1, drill: 1.1, plated: true}, {shape: "circle", x: 0.2, y: 0, w: 1, h: 1, drill: 1.1}), false, "offset circle with protruding copper is not taken");
+  const rr = {shape: "roundrect", w: 4, h: 1, roundrectRadiusRatio: 0.25, drill: 4.02, plated: true};
+  assert.equal(WaffleResolvedLand.taken(rr, rr), false, "elongated roundrect corner arc protruding beyond drill is not taken");
+  // 1-layer flex pasteFaces emits only on a face with an open solder mask (never onto coverlay-only or unexposed dielectric back).
+  assert.deepEqual(WaffleMaskOpenings.pasteFaces({copper: ["Inner 1"], mask: {Top: true, Bottom: false}, coverlay: {Top: false, Bottom: false}}, "Inner 1"), ["Top"]);
+  assert.deepEqual(WaffleMaskOpenings.pasteFaces({copper: ["Inner 1"], mask: {Top: false, Bottom: false}, coverlay: {Top: true, Bottom: false}}, "Inner 1"), []);
+  // 1-layer PCB: through-board pad bore covers the full substrate Z range.
+  const b1 = {id: "b-1l", kind: "pcb", outline: rect(0, 0, 20, 20), items: [pad("p1", 10, 10, {w: 1.6, h: 1.6, drill: 0.8, plated: true, layer: "Multi"})]};
+  const layers = [{name: "Top", kind: "copper", z: [1.5, 1.535]}, {name: "Core", kind: "dielectric", z: [0, 1.5]}], bores = [];
+  WaffleGeometryMaterial.collect({doc: b1, defs: new Map(), item: b1.items[0], layers, defaults: {}, bore: (_, b) => bores.push(b), diagnose: () => {}});
+  assert.ok(bores.length >= 1 && bores[0].z[0] === 0 && bores[0].z[1] === 1.535, "1-layer PCB through-board bore spans substrate Z");
+});
 console.log(`region-lands: ${passed} checks passed`);

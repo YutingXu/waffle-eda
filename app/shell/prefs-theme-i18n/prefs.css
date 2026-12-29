@@ -34,7 +34,7 @@
     --prf-center-y:round(var(--prf-preferred-y),1px);
   }
 }
-.prf-dialog[open] {display:flex}
+.prf-dialog[open] {display:flex;isolation:isolate}
 :root[data-theme=dark] .prf-dialog {--prf-content:var(--app)}
 .prf-body {display:flex;min-height:0;flex:1}
 .prf-nav {

@@ -252,11 +252,12 @@ globalThis.WaffleSearchIndex = (() => {
     function setGroup(name, list) {
       const g = groups.get(name);
       if (g && g.src === list) return;
+      if (!list.length && !g) return;
       const keys = new Set();
       for (const e of list) {
         keys.add(e.key);
         const id = byKey.get(e.key), old = id === undefined ? null : recs[id];
-        const kw = [e.keywords, e.alias].filter(Boolean).join(" ");
+        const kw = e.keywords ? (e.alias ? e.keywords + " " + e.alias : e.keywords) : (e.alias || "");
         if (old && old.kind === e.kind && old.label === e.label && old.detail === (e.detail || "") && old.kw === kw) {old.e = e; old.boost = e.boost || 0; old.docId = e.target?.docId; continue;}
         put({key: e.key, kind: e.kind, label: e.label, detail: e.detail || "", kw, syn: e.keywords || "", e, docId: e.target?.docId, boost: e.boost || 0});
       }
