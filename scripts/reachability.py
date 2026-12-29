@@ -102,7 +102,7 @@ STATEFUL = {
     "save-project-zip": "archive picker for a native project folder",
     "discard-import-data": "confirmation for retained imports in a native project folder",
     "git-commit": "Commit dialog for staged project members, exercised by tests/formats/browser-format-2-git.cjs",
-    "sch-smart-paste": "Smart Paste dialog, with ports, net labels, off-sheet connectors or a sheet symbol copied",
+    "sch-smart-paste": "Smart paste dialog, with ports, net labels, off-sheet connectors or a sheet symbol copied",
     "sch-sync-entries": "Synchronize Sheet Entries and Ports dialog, when a sheet symbol links to a child sheet",
     "board-channel-overrides": "Board-Level Channel Designators dialog, when the project has multichannel instances",
     "sch-repeat-channels": "Repeat as Channels dialog, with objects selected or once a region is picked (channels.js starts the region picker when nothing is selected)",

@@ -240,17 +240,6 @@ globalThis.WafflePCBAnnotate = (() => {
 
   // ------------------------------------------------------------------ dialogs
   const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
-  function createDialog(cls, titleText, primaryLabel, onPrimary) {
-    const K = WaffleUIKit, d = el("dialog", null, "work-dialog ui-dialog " + cls);
-    d.setAttribute("aria-label", titleText);
-    const title = el("h2", titleText, "ui-dialog-title"), status = el("div", null, "ui-dialog-status");
-    status.setAttribute("role", "status");
-    const actions = el("div", null, "work-actions"), primaryBtn = K.button(primaryLabel, {variant: "primary", run: onPrimary});
-    actions.append(status, K.button("Close", {variant: "secondary", run: () => d.close()}), primaryBtn);
-    const show = (body, initialFocus) => { d.append(title, body, actions); WaffleShell.openDialog(d, {title, body, actions, initialFocus}); return d; };
-    return {d, status, primaryBtn, show};
-  }
-
   function open(ctx) {
     const project = ctx.project, board = ctx.doc?.kind === "pcb" ? ctx.doc : boardOf(project);
     if (!board || !board.items.some(i => i.kind === "part")) { ctx.info("There are no PCB components to re-annotate."); return null; }
@@ -366,8 +355,7 @@ globalThis.WafflePCBAnnotate = (() => {
       return dups;
     };
 
-    const {d, status, primaryBtn: applyBtn, show} = createDialog("pcb-ov-dialog", "Board-level channel designators", "Apply & sync board", () => {
-      if (duplicateKeys().size) return;
+    const apply = {label: "Apply and sync board", role: "primary", run: () => {
       const touched = [{fields: ["multichannel"]}];
       if (ctx.edit(() => {
         const {project} = ctx, boards = pcbDocs(project), beforeRefs = new Map();
@@ -378,30 +366,28 @@ globalThis.WafflePCBAnnotate = (() => {
           const changed = doc.items.filter(it => it.kind === "part" && beforeRefs.get(it) !== it.ref);
           if (changed.length) touched.push({doc, items: changed});
         }
-      }, "Update board-level channel designators", () => touched) === false) return;
+      }, "Update board-level channel designators", () => touched) === false) return false;
       const count = countOverrides();
       ctx.info(count ? "Saved " + count + " channel designator override" + (count === 1 ? "" : "s") + "." : "All channel designators reset to formula.");
-      d.close();
-    });
+    }};
 
-    const body = el("div", null, "pcb-ov-body"), topBar = el("div", null, "pcb-ov-bar");
-    const filterWrap = K.search({placeholder: "Filter channel or designator…", label: "Filter channel designators", onInput: () => render()});
-    filterWrap.classList.add("pcb-ov-search"); const filter = filterWrap.input;
+    const filterWrap = K.search({placeholder: "Filter designators…", label: "Filter channel designators", onInput: () => render()});
+    const filter = filterWrap.input;
     globalThis.WaffleLazy?.queryFilter?.(filter, {domain: "parts", project: () => ctx.project, doc: () => ctx.doc, onReady: () => render(), onAccept: () => render()});
-    topBar.append(filterWrap, K.button("Reset all to formula", {variant: "quiet", size: "sm", run: () => { for (const k of drafts.keys()) drafts.set(k, ""); render(); }}));
+    const reset = K.button("Reset all to formula", {variant: "quiet", run: () => { for (const k of drafts.keys()) drafts.set(k, ""); render(); }});
 
-    const wrap = K.analysisTable(["Channel", "Sheet", "Logical", "Formula", "Board designator", "Source"], null, null, {wrapClass: "pcb-ov-wrap", tableClass: "ui-table pcb-ov-table"});
-    const table = wrap.firstElementChild, tbody = table.tBodies[0];
+    const table = K.analysisTable(["Channel", "Sheet", "Logical", "Formula", "Board designator", "Source"], null, null, {tableClass: "ui-table"}).firstElementChild, tbody = table.tBodies[0];
     const emptyEl = K.empty({title: "No matching channel components", text: "Try a different filter or clear the search box.", actions: [K.button("Clear filter", {size: "sm", run: () => { filter.value = ""; render(); filter.focus(); }})], centred: true});
-    emptyEl.hidden = true; wrap.append(emptyEl); body.append(topBar, wrap);
+    const d = WaffleShell.dialog({title: "Board-level channel designators", size: "large", toolbar: [filterWrap, "->", reset], body: [table], initialFocus: filter,
+      actions: [{label: "Close", role: "dismiss"}, apply]});
 
     function syncValidation() {
       const dups = duplicateKeys(), total = countOverrides();
       for (const [k, inp] of inputsByKey) { if (dups.has(k)) inp.setAttribute("aria-invalid", "true"); else inp.removeAttribute("aria-invalid"); }
-      applyBtn.disabled = dups.size > 0;
-      status.textContent = dups.size
-        ? dups.size + " duplicate board designator" + (dups.size === 1 ? "" : "s") + " — resolve duplicates before applying"
-        : WaffleI18n.plural(rows.length, "channel component") + " · " + total + " override" + (total === 1 ? "" : "s");
+      apply.button.disabled = dups.size > 0;
+      d.update({status: dups.size
+        ? K.statusLine(dups.size + " duplicate board designator" + (dups.size === 1 ? "" : "s") + ". Resolve them before applying.", {tone: "danger"})
+        : WaffleI18n.plural(rows.length, "channel component") + " · " + total + " override" + (total === 1 ? "" : "s")});
     }
     function render() {
       const rawQ = filter.value.trim(), q = rawQ.toLowerCase(), frag = document.createDocumentFragment();
@@ -421,14 +407,16 @@ globalThis.WafflePCBAnnotate = (() => {
         }});
         inp.autocomplete = "off"; inp.spellcheck = false; inputsByKey.set(k, inp);
         tdIn.append(inp); tdBadge.append(badge);
-        tr.append(el("td", r.channel), el("td", r.sheetName), el("td", r.logicalRef, "pcb-ov-ref"), el("td", r.formula, "pcb-ov-ref"), tdIn, tdBadge);
+        tr.append(el("td", r.channel), el("td", r.sheetName), el("td", r.logicalRef), el("td", r.formula), tdIn, tdBadge);
         frag.append(tr);
       }
       tbody.replaceChildren(frag); filterWrap.setCount(q ? shown + " / " + rows.length : "");
-      table.hidden = !shown; emptyEl.hidden = !!shown; syncValidation();
+      const content = shown ? table : emptyEl;
+      if (!content.isConnected) d.update({body: [content]});
+      syncValidation();
     }
     render();
-    return show(body, filter);
+    return d;
   }
 
   const workflows = {"pcb-annotate": {open: ctx => open(ctx)}, "board-channel-overrides": {open: ctx => openOverrides(ctx)}};

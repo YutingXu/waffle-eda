@@ -75,6 +75,14 @@ require("../support/async-suite.cjs")(async () => {
     assert.ok(!(await choices()).some(([v]) => v === "stored"));
     assert.equal(await execute.isDisabled(), true, "in sync with nothing to store");
 
+    // The two lists stand in the direction of the update, whichever way the tool turned to it.
+    const route = () => eco.locator(".eco-route select").evaluateAll(nodes => nodes.map(node => node.getAttribute("aria-label")));
+    assert.deepEqual(await route(), ["Schematics", "Board"]);
+    await eco.getByRole("button", {name:"Swap direction", exact:true}).click(); await compared();
+    assert.deepEqual(await route(), ["Board", "Schematics"], "from the board to the schematics");
+    await page.evaluate(() => { WaffleNavHost.act("eco"); }); await compared();
+    assert.deepEqual(await route(), ["Schematics", "Board"]);
+
     // A validation preview from the previous scope must not appear after a new comparison.
     await source.selectOption(ids.sheet); await compared();
     await page.evaluate(() => {

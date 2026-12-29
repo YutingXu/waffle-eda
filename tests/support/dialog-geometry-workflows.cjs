@@ -49,13 +49,22 @@ function cases(page) {
   return [
     {name:"Choose a link target from Properties", async open() {
       await enableLinks();
-      const [source] = await tracks();
+      const [source, other] = await tracks();
+      // Two tracks of a net, one above the other.
+      await page.evaluate(id => {
+        const host = WaffleNavHost, track = host.doc().items.find(item => item.id === id);
+        host.edit(() => { host.doc().items.push({...structuredClone(track), id:Waffle.id(), layer:track.layer === "Top" ? "Bottom" : "Top"}); });
+      }, other);
       await selectInProperties(source);
       await button(links, "Add link from this object…").click();
       const picker = modal("Link to");
       await picker.getByRole("searchbox", {name:"Find target"}).waitFor();
       await picker.locator(".ui-row").first().waitFor();
-    }},
+      // Two targets of one name are told apart, and a row says its kind once.
+      const rows = await picker.locator(".ui-row").evaluateAll(nodes => nodes.map(node => [".ui-row-title", ".ui-row-detail"].map(line => node.querySelector(line).textContent)));
+      assert.equal(new Set(rows.map(String)).size, rows.length, "Some targets read the same");
+      assert.deepEqual(rows.filter(([title, detail]) => title.startsWith(detail.split(" · ")[0] + " · ")), [], "A target says its kind twice");
+    }, finish:restoreDemo},
     {name:"Remove a stored link from Properties", async open() {
       await enableLinks();
       const ids = await tracks();

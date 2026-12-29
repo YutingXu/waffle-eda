@@ -179,7 +179,7 @@ globalThis.WaffleAskUI = (() => {
     const item = host().project().documents.find(d => d.id === first.document)?.items.find(i => i.id === first.id);
     const row = K.row({title:(item?.ref ?? "Object") + " · " + label, detail:proposal.ops.length > 1 ?
       "With " + (proposal.ops.length - 1) + " connected " + (proposal.ops.length === 2 ? "wire" : "wires") : "Revision " + r.proposalRevision,
-      meta:K.diff(U.short(first.before), U.short(first.after)), role:"listitem"});
+      meta:U.opDiff(first), role:"listitem"});
     const actions = [];
     if (turn.proposal === "pending") actions.push(K.button("Review…", {size:"sm", run:() => reviewProposal(turn)}));
     if (turn.proposal === "pending") slot.append(K.statusLine("Not applied yet."));

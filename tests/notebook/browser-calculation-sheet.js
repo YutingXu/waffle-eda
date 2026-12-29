@@ -100,7 +100,11 @@ async function run() {
       const again=await query("1kΩ","1 kΩ"); await again.press("Shift+Enter");
       await proposal.waitFor(); await page.evaluate(()=>{const h=WaffleNavHost,i=h.doc().items.find(i=>i.id==="r5"); h.edit(()=>{i.value="470";},"External value edit",[i]);});
       await proposal.getByRole("button",{name:"Review current selection"}).waitFor(); assert.ok(await proposal.getByRole("button",{name:"Apply value"}).isDisabled());
-      await proposal.getByRole("button",{name:"Review current selection"}).click(); await proposal.getByText(/current Value 470/).waitFor();
+      // The keyboard goes with the button that can be pressed: to the review, and back to Apply after it.
+      const focused=()=>page.evaluate(()=>document.activeElement.textContent.trim());
+      assert.equal(await focused(),"Review current selection");
+      await page.keyboard.press("Enter"); await proposal.getByText(/current Value 470/).waitFor();
+      await page.waitForFunction(()=>document.activeElement.textContent.trim()==="Apply value");
       await proposal.getByRole("button",{name:"Cancel"}).click(); assert.equal(await value(),"470");
       await query("1kΩ","1 kΩ");
       const panel = page.locator("dialog[open]").first();

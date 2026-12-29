@@ -187,8 +187,7 @@ globalThis.WaffleSheetWidgetEditor=(()=>{
       const section=K.section(r.text,{actions},...rows,...thread.childNodes);
       detail.replaceChildren(section);
     }
-    // The simple table: the column titles head the columns; a row's remove glyph shows on hover, focus and touch. Its
-    // preview (the widget's text, with fields and calculations resolved) is the table's foot row.
+    // The simple table: the column titles head the columns; a row's remove glyph shows on hover, focus and touch.
     function table(s) {
       const t=content,head=el("tr"),body=el("tbody"),thead=el("thead");
       for(const c of s.columns){const th=el("th");th.dataset.key=c.id;th.append(control("Column title",c.title,v=>write("Rename table column",n=>{n.columns.find(x=>x.id===c.id).title=v;})));head.append(th);}
@@ -239,9 +238,8 @@ globalThis.WaffleSheetWidgetEditor=(()=>{
         input(content,"Caption",s.caption,v=>put("caption",v));input(content,"Datasheet or URL",s.url,v=>put("url",v),{type:"url"});
         const go=button("Open link",async()=>{try{await W.openURL(get().widget.state.url);}catch(e){say(e.message);}});go.disabled=!W.safeURL(s.url);content.append(go);
       }
-      const result=el("div",null,"sw-result");result.setAttribute("aria-live","polite");
-      if(type==="table"){const foot=el("tfoot"),tr=el("tr"),td=el("td");td.colSpan=s.columns.length+1;td.append(result);tr.append(td);foot.append(tr);content.append(foot);}
-      else content.append(result);
+      if(type==="table")return; // the table is its own preview
+      const result=el("div",null,"sw-result");result.setAttribute("aria-live","polite");content.append(result);
       const revision=h.revision(),ctx={host:h,revision,defs:h.defs(),dark:document.documentElement.dataset.theme==="dark"},runtime=G.WaffleSheetWidgetRuntime;
       const prepared=type.startsWith("ext.") && runtime.preparedView(project,doc,item,revision);
       Promise.resolve(prepared || runtime.prepare(project,doc,item,ctx)).then(view=>{

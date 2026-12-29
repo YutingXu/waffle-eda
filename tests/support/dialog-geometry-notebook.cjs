@@ -175,6 +175,7 @@ function cases(page) {
         host.select([table.id],table.id);
         editor.open(table.id,host);
       });
+      assert.equal(await page.getByRole("dialog",{name:"Edit table",exact:true}).locator(".sw-result").count(), 0, "The table is printed twice");
       await page.getByRole("button",{name:"Upgrade to full table",exact:true}).click();
       const dialog = page.getByRole("dialog",{name:"Edit table",exact:true});
       await dialog.getByRole("textbox",{name:"Cell contents or formula",exact:true}).waitFor();

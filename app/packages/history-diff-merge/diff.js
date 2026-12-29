@@ -90,8 +90,7 @@ globalThis.WaffleDiff = (() => {
   const fmt = (v, d = 4) => num(v) ? String(round(v, d)) : v == null ? "none" : typeof v === "string" ? (v === "" ? "empty" : v) : short(JSON.stringify(v));
   // The text of a change says its lengths as parts (Waffle.units): `text` is in mm, told(change, "text", unit) in a reader's unit.
   // A field of a model object, or of a design rule, whose number is a length.
-  const LENGTHS = new Set(["width", "thickness", "diameter", "drill", "w", "h", "r", "radius", "size", "x", "y", "clearance", "trackWidth", "viaDiameter", "viaDrill"]);
-  const isLength = (k, rule) => rule?.type && globalThis.WaffleRules?.types?.[rule.type] ? WaffleRules.types[rule.type].fields.some(f => f.key === k && f.kind === "length") : LENGTHS.has(k);
+  const isLength = (k, rule) => rule?.type && globalThis.WaffleRules?.types?.[rule.type] ? WaffleRules.types[rule.type].fields.some(f => f.key === k && f.kind === "length") : Waffle.units.isLength(k);
   const said = (k, v, rule) => num(v) && isLength(k, rule) ? Waffle.units.length(v, 4, "#") : fmt(v);
   const weave = (parts, separator) => parts.flatMap((p, i) => i ? [separator, p] : [p]);
   const fromTo = (k, a, b, rule) => [k + " ", said(k, a[k], rule), " → ", said(k, b[k], rule)];
@@ -1430,7 +1429,7 @@ globalThis.WaffleDiff = (() => {
       for (const f of fieldDiff(a, b, o, new Set([...docSkip, "name"]))) {
         const sev = f === "origin" ? "mechanical" : "cosmetic";
         push({kind: "document.setting", category: area, severity: sev, target: {type: "document", id: b.id, beforeId: a.id, afterId: b.id, doc: b.id, docName: b.name, field: f},
-          before: a[f] ?? null, after: b[f] ?? null, idSuffix: f, text: what + " " + b.name + ": " + f + " " + fmt(a[f]) + " → " + fmt(b[f]), geometry: null, match: m, fields: [f]});
+          before: a[f] ?? null, after: b[f] ?? null, idSuffix: f, text: [what + " " + b.name + ": " + f + " ", said(f, a[f]), " → ", said(f, b[f])], geometry: null, match: m, fields: [f]});
       }
       for (const f of META_DOC) if ((o.ignoreMetadata || o.ignorePourFill) && !same(a[f], b[f], o, f)) suppressed.metadata++;
       // pcbDrawing apart from the copper (component annotations, the source-fill flag): as stored.

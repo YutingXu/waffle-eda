@@ -293,7 +293,7 @@ async function multichannel(browser) {
   const page = await open(browser, {setup: channelSetup});
   try {
     await step(page, "update the board from channels", async () => { await act(page, "mc-sync"); await page.waitForFunction(() => WaffleNavHost.doc().rooms?.length === 2); });
-    const manager = page.getByRole("dialog", {name: "Multichannel", exact: true}), replicate = page.locator("dialog.mc-dialog[open]");
+    const manager = page.getByRole("dialog", {name: "Multichannel", exact: true}), replicate = page.getByRole("dialog", {name: "Copy room formats", exact: true});
     await act(page, "multichannel");
     await step(page, "channel naming", async () => { await manager.getByLabel("Channel naming").selectOption("index"); await manager.getByRole("button", {name: "Apply naming"}).click(); });
     // A changed naming is stored in one step and the board follows in the next.
@@ -352,7 +352,7 @@ async function pendingForms(page) {
       await h.activateProject(copy);
       await h.selectDocument(sheet.id);
       if (h.doc() === source || h.doc().id !== source.id || h.project().id !== project.id) throw Error("Expected the other copy");
-      form.querySelector("button[type=submit]").click();
+      form.querySelector(".is-primary").click();
       await answer;
       results.push(unchanged(project) && unchanged(h.project()) && !h.isDirty() && !placed);
     }

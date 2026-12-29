@@ -66,7 +66,6 @@ globalThis.WafflePasteSpecial = (() => {
 
   // ------------------------------------------------------------------ editor glue
   const H = () => globalThis.WaffleNavHost;
-  const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
   let last = {designators:"reannotate", labels:"keep", step:1, keepNets:true, count:4, dx:null, dy:0};
   function clipboard() {
     const clip = H()?.clipboard?.();
@@ -111,24 +110,6 @@ globalThis.WafflePasteSpecial = (() => {
     return plan;
   }
   // Smart paste's form.
-  function openModal(titleText, okLabel, build) {
-    const d = el("dialog", null, "message-dialog ps-dialog"); d.setAttribute("aria-label", titleText);
-    const form = el("form"), title = el("h2", titleText);
-    form.method = "dialog"; form.append(title);
-    const row = (label, input) => {const l = el("label", null, "ps-row ui-prop-row"); l.append(el("span", label), input); input.setAttribute("aria-label", label); form.append(l); return input;};
-    const select = (label, value, options) => {const s = el("select", null, "ui-field"); for (const [v, t] of options) s.add(new Option(t, v)); s.value = value; return row(label, s);};
-    const note = el("p", "", "side-note ps-note");
-    const {initialFocus, onSubmit} = build({d, form, row, select, note});
-    form.append(note);
-    const ok = el("button", okLabel, "ui-button is-primary"); ok.type = "submit"; ok.dataset.variant = "primary";
-    const cancel = el("button", "Cancel", "ui-button"); cancel.type = "button"; cancel.onclick = () => d.close();
-    const actions = el("div", null, "ui-dialog-actions work-actions"); actions.append(cancel, ok);
-    form.append(actions); d.append(form); document.body.append(d);
-    d.onclose = () => d.remove();
-    form.onsubmit = e => { e.preventDefault(); onSubmit(); };
-    globalThis.WaffleShell?.adoptDialog?.(d, {title, body: form, actions, initialFocus});
-    d.showModal(); initialFocus?.focus();
-  }
   // Paste special and Paste array: one small form (array adds Count and the spacing, the document unit inside the
   // fields); an entry it cannot take goes to the footer status.
   async function dialog(array) {
@@ -163,7 +144,7 @@ globalThis.WafflePasteSpecial = (() => {
       actions:[{label:"Cancel", role:"dismiss"}, {label:array ? "Place array" : "Paste", role:"primary", run:place}]});
     return d;
   }
-  // ------------------------------------------------------------------ Smart Paste
+  // ------------------------------------------------------------------ Smart paste
   // Extract named signal entries from clipboard schematic objects (ports, net labels,
   // off-sheet connectors, power ports, sheet symbols) or plain text lines.
   function extractEntries(clip, rawText = "") {
@@ -194,7 +175,7 @@ globalThis.WafflePasteSpecial = (() => {
   //   "port" | "netlabel" | "offsheet" | "power" | "sheetsymbol" | "sheetentries"
   function smartBuild(project, doc, source, defs, o = {}) {
     const A = globalThis.Waffle, S = globalThis.WaffleSchObjects;
-    if (doc?.kind !== "schematic") throw Error("Smart Paste works on a schematic sheet.");
+    if (doc?.kind !== "schematic") throw Error("Smart paste works on a schematic sheet.");
     const entries = Array.isArray(source) ? source : extractEntries(source?.clip || source, source?.text || "");
     if (!entries.length) throw Error("Copy ports, net labels, off-sheet connectors, or a sheet symbol first.");
     const target = o.targetKind || "netlabel";
@@ -238,50 +219,41 @@ globalThis.WafflePasteSpecial = (() => {
     }};
   }
 
-  function smartDialog() {
+  async function smartDialog() {
     const h = H();
-    if (h?.doc?.()?.kind !== "schematic") {h?.info?.("Smart Paste works on a schematic sheet."); return;}
+    if (h?.doc?.()?.kind !== "schematic") {h?.info?.("Smart paste works on a schematic sheet."); return;}
     const clip = h.clipboard?.(), entries = extractEntries(clip);
     if (!entries.length) {h.info("Copy ports, net labels, off-sheet connectors, or a sheet symbol first."); return;}
     const current = WaffleProjectSession.capture(h, {document:true, object:false});
     let selSym = h.doc().items.find(i => i.kind === "sheetsymbol" && h.selection?.().includes(i.id));
-    openModal("Smart Paste", "Paste", ({d, form, select, note}) => {
-      const defTarget = {netlabel: "port", sheetsymbol: "port"}[clip?.items?.[0]?.kind] || "netlabel";
-      const sel = select("Paste as", defTarget, [
-        ["netlabel", "Net labels"], ["port", "Ports"], ["offsheet", "Off-sheet connectors"],
-        ["power", "Power ports"], ["sheetsymbol", "New sheet symbol"],
-        ...(selSym ? [["sheetentries", "Entries on " + selSym.name]] : [])
-      ]);
-      const wires = el("input", null, "ui-checkbox"); wires.type = "checkbox";
-      const wRow = el("label", null, "ui-checkbox-row"); wRow.append(wires, el("span", "Attach wire stubs")); form.append(wRow);
-      const syncWires = () => {
-        const noStubs = sel.value === "sheetsymbol" || sel.value === "sheetentries";
-        wires.disabled = wRow.hidden = noStubs;
-        if (noStubs) wires.checked = false;
-      };
-      sel.onchange = syncWires; syncWires();
-      note.textContent = entries.length + " signal" + (entries.length === 1 ? "" : "s") + ": " + entries.slice(0, 5).map(e => e.name).join(", ") + (entries.length > 5 ? "…" : "");
-      return {
-        initialFocus: sel,
-        onSubmit() {
-          if (!current()) { d.close(); return; }
-          selSym &&= h.doc().items.find(i => i.id === selSym.id);
-          try {
-            const plan = smartBuild(h.project(), h.doc(), {clip}, h.defs(), {targetKind: sel.value, withWires: !wires.disabled && wires.checked, symbol: selSym, selectedIds: h.selection?.()});
-            if (sel.value === "sheetentries") {
-              let r;
-              Waffle.editOrThrow(h, () => {r = plan.apply();}, "Smart Paste sheet entries", () => r?.touched || []);
-              d.close();
-              h.info(r?.added?.length ? "Added " + r.added.length + " sheet entr" + (r.added.length === 1 ? "y" : "ies") + "." : "All entries already exist on " + selSym.name + ".");
-            } else {
-              d.close();
-              h.placePlan(plan);
-              h.info("Smart Paste: click to place " + plan.items.length + " object" + (plan.items.length === 1 ? "" : "s") + ".");
-            }
-          } catch (err) {note.textContent = err.message;}
-        }
-      };
-    });
+    const K = await WaffleLazy.need("WaffleUIKit");
+    if (!current()) return;
+    const sel = K.select([["netlabel", "Net labels"], ["port", "Ports"], ["offsheet", "Off-sheet connectors"],
+      ["power", "Power ports"], ["sheetsymbol", "New sheet symbol"], ...(selSym ? [["sheetentries", "Entries on " + selSym.name]] : [])],
+      {label: "Paste as", value: {netlabel: "port", sheetsymbol: "port"}[clip?.items?.[0]?.kind] || "netlabel", onChange: () => { stubs.hidden = noStubs(); }});
+    // A sheet symbol and its entries take no wire stubs.
+    const wires = K.checkbox("Attach wire stubs"), stubs = K.propRow("", wires), noStubs = () => sel.value === "sheetsymbol" || sel.value === "sheetentries";
+    const place = () => {
+      if (!current()) return;
+      selSym &&= h.doc().items.find(i => i.id === selSym.id);
+      try {
+        const plan = smartBuild(h.project(), h.doc(), {clip}, h.defs(), {targetKind: sel.value, withWires: !noStubs() && wires.firstElementChild.checked, symbol: selSym, selectedIds: h.selection?.()});
+        if (sel.value === "sheetentries") {
+          let r;
+          Waffle.editOrThrow(h, () => {r = plan.apply();}, "Smart paste sheet entries", () => r?.touched || []);
+          h.info(r?.added?.length ? "Added " + r.added.length + " sheet entr" + (r.added.length === 1 ? "y" : "ies") + "." : "All entries already exist on " + selSym.name + ".");
+        } else queueMicrotask(() => {
+          if (!current()) return;
+          h.placePlan(plan);
+          h.info("Smart paste: click to place " + plan.items.length + " object" + (plan.items.length === 1 ? "" : "s") + ".");
+        });
+      } catch (err) { d.update({status: K.statusLine(err.message, {tone: "danger"})}); return false; }
+    };
+    const summary = K.el("p", "", entries.length + " signal" + (entries.length === 1 ? "" : "s") + ": " + entries.slice(0, 5).map(e => e.name).join(", ") + (entries.length > 5 ? "…" : "")), rows = K.el("div");
+    rows.append(K.propRow("Paste as", sel), stubs);
+    const d = WaffleShell.dialog({title: "Smart paste", size: "small", labelWidth: 120, form: true, body: [summary, rows], initialFocus: sel,
+      actions: [{label: "Cancel", role: "dismiss"}, {label: "Paste", role: "primary", run: place}]});
+    return d;
   }
 
   function install(h) {

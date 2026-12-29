@@ -28,7 +28,7 @@
 /* Component matches: a collapsible section band (K.section), its table under the head */
 .eco-matches {padding:var(--s-8) var(--s-16) 0;border-bottom:1px solid var(--line);font-size:var(--fs-12);flex:0 0 auto}
 /* These parts are bands from edge to edge: they touch. */
-.eco-matches,.eco-body {margin-block-start:0}
+.eco-matches,.eco-body,.eco-diff,.eco-notes {margin-block-start:0}
 .eco-matches[hidden] {display:none}
 .eco-matches > div {max-height:26vh;overflow:auto;background:var(--field)}
 .eco-matches select {max-width:200px}
@@ -37,15 +37,16 @@
 .eco-conf.is-low,.eco-caution {color:var(--warn-ink)}
 .eco-match-pages {display:flex;align-items:center;justify-content:center;gap:var(--s-8);padding:var(--s-6);border-top:1px solid var(--line)}
 
-/* Full-height change list (edge-to-edge table surface, no nested bordered shell) */
+/* Full-height change list: its text starts on the content edge, as the matches above it do. */
 .eco-body {flex:1 1 0;display:flex;flex-direction:column;min-height:180px;overflow:hidden}
-.eco-table-wrap {flex:1 1 0;min-height:180px;overflow:auto;background:var(--field)}
+.eco-table-wrap {flex:1 1 0;min-height:180px;overflow:auto;padding-inline:var(--s-16);background:var(--field)}
 .eco-table-wrap.is-empty {display:flex;flex-direction:column}
-.eco-table .eco-enable {width:32px;text-align:center}
+.eco-table .eco-enable {width:32px}
 .eco-table input[type=checkbox] {margin:0}
 .eco-group td {background:var(--soft);font-weight:var(--fw-semibold)}
-.eco-twisty {display:inline-flex;align-items:center;gap:var(--s-6);padding:0;min-height:0;font-weight:var(--fw-semibold);color:var(--ink)}
-.eco-count {font-weight:var(--fw-regular);color:var(--muted);margin-left:var(--s-8);font-variant-numeric:tabular-nums}
+.eco-twisty {display:inline-flex;align-items:center;gap:var(--s-4);padding:0;min-height:0;font-weight:var(--fw-semibold);color:var(--ink)}
+.eco-group-line {display:flex;align-items:center;gap:var(--s-8)}
+.eco-count {font-weight:var(--fw-regular);color:var(--muted);font-variant-numeric:tabular-nums}
 .eco-group-help {display:block;margin-top:var(--s-2);margin-left:var(--s-16);font-weight:var(--fw-regular);color:var(--muted);font-size:var(--fs-11)}
 .eco-row {cursor:default}
 .eco-row:hover td {background:color-mix(in srgb,var(--selection) 30%,transparent)}
@@ -53,9 +54,11 @@
 .eco-row.is-focus td:first-child {box-shadow:inset 2px 0 0 var(--accent)}
 .eco-row.is-off td:not(.eco-enable):not(.eco-row-tools) {color:var(--faint)}
 .eco-row.is-conflict td:first-child {box-shadow:inset 2px 0 0 var(--warning)}
-.eco-what {min-width:220px}
-.eco-text {display:block;font-family:var(--mono);font-size:var(--fs-12);overflow-wrap:anywhere}
-.eco-meta {display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-4) var(--s-8);margin-top:var(--s-2)}
+.eco-changes-table .eco-what {inline-size:100%;max-inline-size:0;min-inline-size:220px}
+/* A change's origin beside its detail line, adding nothing to the row's height. */
+.eco-what > .ui-row-text {grid-template-columns:auto minmax(0,1fr);column-gap:var(--s-8)}
+.eco-what .ui-row-title {grid-column:1 / -1}
+.eco-badges {display:flex;align-items:center;gap:var(--s-4);margin-block:calc(-1 * var(--s-8))}
 .eco-term {color:var(--muted);font-size:var(--fs-11)}
 .eco-choice {display:inline-flex;margin-top:var(--s-4)}
 .eco-doc {color:var(--muted);white-space:nowrap}
@@ -64,7 +67,7 @@
 .eco-bad {color:var(--err-mark);font-weight:var(--fw-semibold)}
 .eco-skip {color:var(--faint)}
 .eco-held {color:var(--warn-mark);font-weight:var(--fw-semibold)}
-.eco-msg {color:var(--muted);overflow-wrap:anywhere;min-width:100px}
+.eco-msg {color:var(--muted);min-width:100px;max-width:240px}
 .eco-row-tools {width:1%;white-space:nowrap;text-align:right}
 .eco-never {transition:opacity var(--motion-instant) var(--ease-standard)}
 :where(:root:not([data-pointer=touch])) .eco-row:not(:hover,.is-focus,:has(.eco-badge-ignored)) .eco-never:not(:focus-visible) {opacity:0;pointer-events:none}
@@ -75,7 +78,6 @@
 /* Detail strip, notices & disclosures */
 .eco-detail {padding:var(--s-8) var(--s-16);border-top:1px solid var(--line);border-left:2px solid var(--accent);background:var(--soft);font-size:var(--fs-12);flex:0 0 auto}
 .eco-detail[hidden] {display:none}
-.eco-detail strong {font-family:var(--mono)}
 .eco-why {margin:var(--s-4) 0 0;color:var(--muted);line-height:var(--lh)}
 .eco-detail-narrow {display:none}
 .eco-detail-msg {margin:0;flex:1 1 12em;color:var(--muted);overflow-wrap:anywhere}
@@ -86,11 +88,9 @@
 .eco-warn ul,.eco-report ul {margin:0;padding-left:var(--s-16)}
 .eco-w {margin:var(--s-2) 0;line-height:var(--lh)}
 .eco-w span {color:var(--ink);opacity:.85}
-.eco-diff,.eco-notes {padding:var(--s-6) var(--s-16);border-top:1px solid var(--line);font-size:var(--fs-12);flex:0 0 auto}
-.eco-diff summary {color:var(--ink);cursor:default}
-.eco-diff ul {margin:var(--s-4) 0 0;padding-left:var(--s-16);max-height:16vh;overflow:auto;color:var(--muted)}
-.eco-notes summary {color:var(--warn-ink);cursor:default}
-.eco-notes ul {margin:var(--s-4) 0 0;padding-left:var(--s-16);max-height:16vh;overflow:auto;color:var(--muted)}
+.eco-diff,.eco-notes {padding:0 var(--s-16);border-top:1px solid var(--line);font-size:var(--fs-12);flex:0 0 auto}
+.eco-notes .ui-section-title {color:var(--warn-ink)}
+:is(.eco-diff,.eco-notes) ul {margin:0 0 var(--s-6);padding-left:var(--s-16);max-height:16vh;overflow:auto;color:var(--muted)}
 
 /* Sync settings page */
 .eco-settings {flex:1 1 0;overflow:auto;padding:var(--s-16)}
@@ -101,11 +101,11 @@
   .eco-route {flex-wrap:wrap}
   .eco-route select {max-width:100%;flex:1 1 110px}
   .eco-tools > .ui-search {flex:1 1 100%;min-width:0;max-width:none}
-  .eco-matches {padding-inline:var(--s-12)}
+  .eco-matches,.eco-table-wrap {padding-inline:var(--s-12)}
   .eco-changes-table .eco-doc,.eco-changes-table th:nth-child(3),
   .eco-changes-table .eco-msg,.eco-changes-table th:nth-child(6),
-  .eco-changes-table .eco-row-tools,.eco-changes-table th:last-child {display:none}
-  .eco-changes-table .eco-what {min-width:0}
+  .eco-changes-table .eco-row-tools {display:none}
+  .eco-changes-table .eco-what {min-inline-size:0}
   .eco-stale,.eco-warn,.eco-report {margin:var(--s-6) var(--s-12) 0}
   .eco-detail,.eco-diff,.eco-notes {padding-inline:var(--s-12)}
   /* The Message and Never Sync columns are hidden at this width: the detail strip shows them. */
