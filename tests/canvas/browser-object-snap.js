@@ -111,7 +111,7 @@ async function run(browser, {probe = false} = {}) {
     const palette = page.locator("dialog.nav-palette[open]");
     const search = palette.getByRole("combobox");
     await search.fill("> Object snap");
-    const entry = palette.getByRole("option").filter({hasText:/^Object snap/}).first();
+    const entry = palette.getByRole("option").filter({hasText:/^Toggle object snap/}).first();
     await entry.waitFor();
     assert.equal(await entry.getAttribute("aria-checked"), null);
     await entry.click();

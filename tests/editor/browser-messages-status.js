@@ -20,6 +20,8 @@ async function run(browser) {
       window.Worker = function () { throw new DOMException("blocked", "SecurityError"); };
       window.Worker.prototype = Real.prototype;
       window.allowWorkers = () => { window.Worker = Real; };
+      // Run DRC is the first to ask for the worker. (Two starts that failed stop the checks until Try again: browser-drc-messages.js.)
+      localStorage.setItem("atrium-online-drc", JSON.stringify({enabled: false}));
     });
     await page.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
     await page.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
@@ -69,6 +71,7 @@ async function run(browser) {
       window.allowWorkers();
       const h = WaffleNavHost, track = h.doc().items.find(i => i.kind === "track");
       h.edit(() => { track.width = +(track.width + 0.01).toFixed(3); });
+      WaffleDRCView.setEnabled(true);
     });
 
     await page.waitForFunction(() =>
