@@ -228,9 +228,12 @@ globalThis.WafflePCBSelectionInspector = (() => {
       };
       const more=globalThis.WaffleNavHost.ui.button("Cross-section…",()=>globalThis.WaffleNavHost.act("viaStack"));more.title="The via drawn through the layer stack, with a land shape per layer";s.append(more);
       let shown=verdict();say(shown);
+      const again=()=>{const v=verdict();if(v.reads!==shown.reads)say(v);shown=v;};
+      // A board with only a fab preset has the limits of that preset's profile (WaffleFabProfiles.ofBoard).
+      if(d.fabPreset&&!d.fabProfile&&!globalThis.WaffleFabProfiles)WaffleLazy.need("WaffleFabProfiles").then(()=>{verdicts.clear();again();},e=>info(e.message));
       // The form serves another via of the same construction (Properties in editor.js, showForm): where it is,
       // its net and its lock may differ, and of those this section shows only what the net makes of the rings.
-      globalThis.WaffleNavHost.ui.rebinds?.({free:["x","y","net","locked"],to(next){item=next;const v=verdict();if(v.reads!==shown.reads)say(v);shown=v;}});
+      globalThis.WaffleNavHost.ui.rebinds?.({free:["x","y","net","locked"],to(next){item=next;again();}});
     }
     function inspectMulti(panel, section) {
       const d = ctx.doc(), ids = ctx.selection(), info = sharedFields(d, ids, ctx.selectedItems?.());
