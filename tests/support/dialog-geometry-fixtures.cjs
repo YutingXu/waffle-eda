@@ -146,11 +146,15 @@ function cases(page) {
       async open() {
         await page.evaluate(() => WaffleNavHost.selectDocument(WaffleNavHost.project().documents.find(doc => doc.kind === "pcb").id));
         await runLoaded("find-replace");
-        const target = page.locator("[data-tool-surface=find-replace]"), row = target.locator(".ui-list .ui-row").first();
+        const target = page.locator("[data-tool-surface=find-replace]");
         await target.locator(".fr-find").fill("R");
-        await row.waitFor();
+        await target.locator(".ui-list .ui-row").first().waitFor();
         await target.getByRole("button", {name:"Find all", exact:true}).click();
-        const past = await row.evaluate((node, foot) => node.getBoundingClientRect().bottom - node.closest("[data-tool-surface]").querySelector(foot).getBoundingClientRect().top, ".ui-tool-foot");
+        // (the worker's answer replaces the rows: the row is found and measured in one go)
+        const {past} = await (await page.waitForFunction(() => {
+          const tool = document.querySelector("[data-tool-surface=find-replace]"), row = tool?.querySelector(".ui-list .ui-row");
+          return row?.checkVisibility() && {past:row.getBoundingClientRect().bottom - tool.querySelector(".ui-tool-foot").getBoundingClientRect().top};
+        })).jsonValue();
         assert.ok(past <= 0, `The first result ends ${past} px under the footer`);
       },
     },
