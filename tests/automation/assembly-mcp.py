@@ -841,6 +841,16 @@ class Assembly(Client, unittest.TestCase):
         self.assertEqual([r["id"] for r in read_design(self.path)["releases"]], [made["release"]])
         self.assertTrue(automation.call("assembly_report", {})["complete"], "the next call reads it")
 
+    def test_a_folder_that_is_no_longer_shared_is_no_longer_read(self):
+        from server import Server
+        server = Server(self.path, workspace_roots=[str(self.root / "Product")])
+        self.addCleanup(server.close)
+        reasons = lambda: {f.get("reason") for f in server.automation.call("assembly_report", {})["untrusted_design_text"]["items"]}  # noqa: E731
+        server.client_workspace_roots = [self.root]
+        self.assertNotIn("no-access", reasons())
+        server.client_workspace_roots = []
+        self.assertEqual(reasons(), {"no-access"})
+
     def test_a_product_with_revisions_is_still_saved_after_its_children_were_read(self):
         # The reader of the product must not be the one that last read a child: the next save is planned against it.
         with self.product("--allow-write"):

@@ -238,10 +238,10 @@ ROUNDS = 64  # More than the levels a product may have (assembly-tree.js LIMIT),
 
 
 def _cache(au):
-    """Per-session child cache keyed by engine generation and bound project path."""
+    """Per-session child cache keyed by engine generation, bound project path and the folders the session may read."""
     runner = au.runner()
     state = getattr(au, "_assembly_cache", None)
-    key = (runner.generation, au.server.path)
+    key = (runner.generation, au.server.path, tuple(au.server.effective_workspace_roots()))
     if state is None or state["id"] != key:
         state = {"id": key, "entries": {}}
         au._assembly_cache = state
