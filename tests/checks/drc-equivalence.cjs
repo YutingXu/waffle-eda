@@ -80,8 +80,8 @@ const got = {dense: summary(dense, denseDefs), altium: summary(board, altiumDefs
 // (before: 859fb67604eddebd, 9d06a7472bf8d1aa).
 // A clearance finding carries the nets of its two objects (subject), and no note says any more that imported copper is
 // not checked: without those the digests are the ones before (d70772c0bbfe3001, f7eb6ea9f2395e48).
-const EXPECTED = {dense: {violations: 5417, total: 31220, drc: "aa384b8ba24f7744", connectivity: "7c701882ebcd83c1"},
-  altium: {violations: 54, total: 54, drc: "fd7f7f165fe04bdd", connectivity: "78066be112fa0ae6"}};
+const EXPECTED = {dense: {violations: 5417, total: 31220, drc: "f4456c781fa8a795", connectivity: "7c701882ebcd83c1"},
+  altium: {violations: 54, total: 54, drc: "dc26e943b7381818", connectivity: "78066be112fa0ae6"}};
 if (process.argv.includes("--print") || !EXPECTED) { console.log(JSON.stringify(got)); }
 else assert.deepEqual(got, EXPECTED);
 console.log("drc-equivalence (" + (WaffleEngine.available ? "Rust/WebAssembly kernels" : "JS") + "): dense " + got.dense.total + " violations, Altium fixture " + got.altium.total + " violations; digests match");

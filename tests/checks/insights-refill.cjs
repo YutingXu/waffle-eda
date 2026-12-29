@@ -12,7 +12,7 @@ globalThis.setTimeout = fn => { timers.set(++serial, fn); return serial; };
 globalThis.clearTimeout = id => timers.delete(id);
 globalThis.WafflePower = {visible: () => true, efficient: () => false, onChange: () => () => {}};
 // As much of a page as the card of a finding needs.
-const element = (tag, cls = "", text = "") => ({tag, cls, text, dataset: {}, style: {}, children: [], on: {},
+const element = (tag, cls = "", text = "") => ({tag, cls, text, dataset: {}, style: {}, children: [], on: {}, classList: {add() {}},
   append(...rows) { this.children.push(...rows); }, replaceChildren(...rows) { this.children = rows; }, setAttribute() {}, removeAttribute() {}, contains: () => false, matches: () => false,
   querySelector: () => null, addEventListener(name, fn) { (this.on[name] ||= []).push(fn); }, getBoundingClientRect: () => ({left: 0, top: 0, right: 9, bottom: 9, width: 9, height: 9})});
 const body = element("body");
@@ -20,6 +20,9 @@ const page = {...element("document"), body, getElementById: () => null, querySel
 globalThis.getComputedStyle = () => ({getPropertyValue: () => ""});
 globalThis.innerWidth = globalThis.innerHeight = 800;
 globalThis.WaffleLayer = {placed: (node, put) => put()};
+globalThis.WaffleUIKit = {button: (text, {run}) => Object.assign(element("button", "", text), {run}), section: title => element("section", "", title), badge: text => element("span", "", text),
+  popover({body, actions}) { const made = element("div"); made.append(...body, ...actions); return Object.assign(made, {childNodes: made.children, getAttribute: () => ""}); }};
+require(P.appFile("i18n.js"));
 const sheet = {kind: "schematic", id: "s", name: "Sheet", items: [{kind: "text", id: "a", text: "A", x: 0, y: 0}]};
 const board = {kind: "pcb", id: "b", name: "Board", items: [{kind: "track", id: "t", layer: "Top", net: "A", width: 1, points: [[0, 0], [5, 0]]}], pcbDrawing: {annotations: {}, pours: [], pourSignatures: {}}};
 const project = {format: "atrium", name: "Refill", library: [], documents: [sheet, board]};
@@ -55,8 +58,8 @@ async function settle() {
 }
 const reply = message => answer({mode: "full", ms: 1, ran: [], notes: [], insights: [{key: "k", check, doc: "s", severity: "tip", title: "T", message, why: "W", objects: ["a"], at: [0, 0], fix: {label: "Fix", command: {type: "rename", from: "A", to: "B"}}}]});
 const shows = () => UI.current().map(x => x.message);
-const find = (e, cls) => e.cls === cls || e.className?.includes(cls) ? e : e.children.map(c => typeof c === "object" ? find(c, cls) : null).find(Boolean);
-const fix = () => { UI.open(UI.current()[0]); for (const f of find(body, "insight-fix").on.click) f({stopPropagation() {}}); };
+const action = (e, name) => e.dataset.action === name ? e : e.children.map(c => typeof c === "object" ? action(c, name) : null).find(Boolean);
+const fix = () => { UI.open(UI.current()[0]); action(body, "fix").run({stopPropagation() {}}); };
 
 require("../support/async-suite.cjs")(async () => {
   await settle(); reply("opened"); await settle();

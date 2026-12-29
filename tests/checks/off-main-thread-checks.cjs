@@ -152,6 +152,7 @@ function makeUIKit() {
     propRow: (caption, control) => { const r = makeElement("div", "ui-prop-row", caption); r.append(control); return r; },
     toolbarField: (_label, control) => control,
     segmented: () => makeElement("div", "ui-segmented"),
+    dot: () => makeElement("span", "ui-dot"),
     statusLine: text => makeElement("span", "ui-status", text),
     jobProgress() {}
   };

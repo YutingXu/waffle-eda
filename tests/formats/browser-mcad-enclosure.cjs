@@ -61,7 +61,7 @@ require("../support/async-suite.cjs")(async () => {
       WaffleMCADPanel.toggle(true); await idle();
       return [shown, text(), document.getElementById("status").textContent];
     });
-    assert.match(panel[0], /tray\.step · \d+ triangles/); assert.match(panel[1], /its STEP file is not in this project\|Import enclosure…/); assert.match(panel[2], /Import it again/);
+    assert.match(panel[0], /tray\.step · \d+ triangles/); assert.match(panel[1], /\|Import enclosure…\|tray\.step · its STEP file is not in this project/); assert.match(panel[2], /Import it again/);
     assert.deepEqual(errors, []); await close();
     // A release's own check in the background.
     const s = await open();
@@ -159,7 +159,7 @@ require("../support/async-suite.cjs")(async () => {
       return {clientW: inp.clientWidth, scrollW: inp.scrollWidth, rowW: wide(row), sectionW: wide(row.parentElement)};
     });
     assert.ok(clrBox.scrollW <= clrBox.clientW + 1 && Math.abs(clrBox.rowW - clrBox.sectionW) <= 2, "Clearance spans its section without clipping mil values: " + JSON.stringify(clrBox));
-    await press("Check clearance"); await box.getByText("with the enclosure (78.74 mil)").waitFor({timeout: 10000}); assert.doesNotMatch(await box.locator(".ui-section", {has: control("Clearance")}).first().innerText(), /\d mm/);
+    await press("Check clearance"); await box.getByText("with the enclosure (78.74 mil)").waitFor({timeout: 10000}); assert.doesNotMatch(await box.locator(".ui-section", {has: p.locator('[aria-label="Clearance"]')}).first().innerText(), /\d mm/);
     await redrawn(async () => { await type("Z", "10"); await p.keyboard.press("Enter"); await p.waitForFunction(() => Math.abs(WaffleNavHost.doc().mcad.enclosure.offset[2] - .254) < 1e-9, null, {timeout: 10000}); });
     await type("Inset", "40"); await press("Derive"); await pending(1);
     assert.ok(Math.abs(await left() - before - .516) < 1e-3, "derived with an inset of 40 mil"); await clear(); await units();

@@ -576,7 +576,7 @@ function make4LayerProject() {
     getAttribute(k) { return this.attributes.get(k) ?? null; },
     removeAttribute(k) { this.attributes.delete(k); },
     querySelector: () => null, addEventListener() {}, removeEventListener() {},
-    remove() { this.isConnected = false; }, focus() {}, contains: () => false,
+    remove() { this.isConnected = false; }, focus() {}, contains: () => false, closest: () => null,
     getContext: k => k === "webgl2" ? gl : null
   });
   const run = jobs => { for (let n = 0; n < 400 && jobs.size; n++) for (const [id, fn] of [...jobs]) if (jobs.delete(id)) fn(); };
@@ -1099,7 +1099,7 @@ function make4LayerProject() {
         return find(node);
       },
       addEventListener(type, fn) { if (type === "click") this.click = fn; }, removeEventListener() {},
-      remove() { this.isConnected = false; }, focus() {}, contains: () => false,
+      remove() { this.isConnected = false; }, focus() {}, contains: () => false, closest: () => null,
       getContext: k => k === "webgl2" ? gl : null
     };
     return node;

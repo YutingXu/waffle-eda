@@ -29,6 +29,10 @@
    "count": 1,
    "why": "A pad's resolved land core geometry (landCore), not a board's row."
   },
+  "kernel/jobs/jobs.js": {
+   "count": 1,
+   "why": "A registered kind of job, not a row."
+  },
   "kernel/model/layers.js": {
    "count": 3,
    "why": "A backdrill's sides, and a board as its file was read against its own later rows, which only the page holds (signed.reads). withLayers copies a row through plain."
@@ -118,8 +122,8 @@
    "why": "Features and holes as extracted, which hold the row in .item, pads and findings."
   },
   "packages/drc/rules.js": {
-   "count": 52,
-   "why": "Rule records, violations, layer overrides, rule subjects and features, which hold the row in .item, and pads of definitions. extract() and the scopes read a row through plainRow."
+   "count": 53,
+   "why": "Rule records, the options of a rule type's field, violations, layer overrides, rule subjects and features, which hold the row in .item, and pads of definitions. extract() and the scopes read a row through plainRow."
   },
   "packages/drc/same-net-clearance.js": {
    "count": 1,
@@ -154,8 +158,8 @@
    "why": "Preset data, the plan shown, its limits and hashes, the board's stackup record and the rule book, not rows."
   },
   "packages/fab-outputs/fab-profiles.js": {
-   "count": 4,
-   "why": "Profile records and the rule book, not rows."
+   "count": 5,
+   "why": "Profile records, their via templates and limits, and the rule book, not rows."
   },
   "packages/fab-outputs/pick-and-place.js": {
    "count": 2,

@@ -703,7 +703,7 @@ test("a hole is painted on the layers it has, and as drawn until the regions can
 // ---------------------------------------------------------------- the module and the callers
 test("without the regions' reader a board of several stacks is refused by name", () => {
   const b = board(), one = board([], {one: true}), read = d => RF.regionsResolved(d);
-  try { W.regionsFrom(null); assert.throws(() => here(b, via("v", 45, 5)), /rigid-flex\.js.*not loaded/); assert.equal(here(one, via("v", 45, 5)), null); } finally { W.regionsFrom(read); }
+  try { W.regionsFrom(null); assert.throws(() => here(b, via("v", 45, 5)), /module that reads them is not loaded/); assert.equal(here(one, via("v", 45, 5)), null); } finally { W.regionsFrom(read); }
   assert.deepEqual(here(b, via("v", 45, 5)), INNER);
   assert.throws(() => PCB.padPlanes(pad("p", 45, 5), "Multi", () => ["Top", "Bottom"], null), /here/, "a layer list that cannot answer for a hole");
 });
