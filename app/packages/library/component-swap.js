@@ -238,7 +238,11 @@ globalThis.WaffleSwap = (() => {
   // Pad pairing [oldIndex,newIndex] into a and b (all terminals, or one gate's pins): by number
   // when the definitions' numbers match, else in order.
   function pairing(fromDef,toDef,kind,a=terminals(fromDef,kind),b=terminals(toDef,kind)){
-    if(signature(fromDef,kind)===signature(toDef,kind))return a.map((p,i)=>[i,b.findIndex(q=>String(q.number)===String(p.number))]);
+    if(signature(fromDef,kind)===signature(toDef,kind)){
+      const byNum=new Map();
+      for(let j=0;j<b.length;j++){const k=String(b[j].number);if(!byNum.has(k))byNum.set(k,j);}
+      return a.map((p,i)=>[i,byNum.get(String(p.number))??-1]);
+    }
     return a.map((_,i)=>[i,i]).filter(([,j])=>j<b.length);
   }
   function remapNets(item,fromDef,toDef){
@@ -363,6 +367,7 @@ globalThis.WaffleSwap = (() => {
     for(const d of project.library)if(!libById.has(d.id))libById.set(d.id,d);
     let libLen=project.library.length;
     const defOf=id=>{
+      if(project.library.length<libLen){libById.clear();libLen=0;}
       if(project.library.length!==libLen){
         for(let i=libLen;i<project.library.length;i++){const d=project.library[i];if(!libById.has(d.id))libById.set(d.id,d);}
         libLen=project.library.length;
@@ -407,7 +412,7 @@ globalThis.WaffleSwap = (() => {
   function setOptions(next){prefs={...prefs,...next};try{globalThis.localStorage?.setItem(PREFS,JSON.stringify(prefs));}catch{}return {...prefs};}
   // ctx: {project(), doc(), defs(), selection(), edit(fn), info(text)}
   function run(action,ctx){
-    const project=ctx.project(),doc=ctx.doc(),defs=ctx.defs(),sel=ctx.selection(),chosen=doc.items.filter(i=>i.kind==="part"&&sel.includes(i.id));
+    const project=ctx.project(),doc=ctx.doc(),defs=ctx.defs(),sel=ctx.selection(),selSet=new Set(sel),chosen=doc.items.filter(i=>i.kind==="part"&&selSet.has(i.id));
     // Two parts that trade places are both needed; a new footprint or library part goes to the unlocked ones.
     const free=A().locks.group(chosen,{moves:new Set()}),parts=/^swap-components/.test(action)?chosen:free.items;
     const commit=plan=>{if(!plan.ok){ctx.info(plan.message);return false;}const touched=[],done=new Set(plan.ops.map(o=>o.id)),left=parts.filter(p=>!done.has(p.id)).map(p=>p.ref);

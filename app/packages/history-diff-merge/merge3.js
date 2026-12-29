@@ -356,15 +356,17 @@ globalThis.WaffleMerge3 = (() => {
       // first kept successor, else at the end), built in one linear pass via successor chains.
       const order = [];
       const placed = new Set();
-      for (const x of o) if (merged.has(x.id)) { order.push(x.id); placed.add(x.id); }
+      for (const x of o) if (merged.has(x.id) && !placed.has(x.id)) { order.push(x.id); placed.add(x.id); }
       const after = new Map();
       let beforeTarget = null, beforeHead = null, tailHead = null, lastPlaced = null;
       for (let n = 0; n < t.length; n++) {
         const id = t[n].id;
         if (!merged.has(id)) continue;
         if (placed.has(id)) { lastPlaced = id; continue; }
-        if (lastPlaced !== null) after.set(lastPlaced, id);
-        else {
+        if (lastPlaced !== null) {
+          if (after.has(lastPlaced)) after.set(id, after.get(lastPlaced));
+          after.set(lastPlaced, id);
+        } else {
           for (let k = n + 1; k < t.length; k++) {
             if (placed.has(t[k].id)) { beforeTarget = t[k].id; break; }
           }
@@ -632,7 +634,7 @@ globalThis.WaffleMerge3 = (() => {
         const byId = new Map();
         for (let i = 0; i < arr.length; i++) {
           const id = arr[i]?.id;
-          if (typeof id === "string" && !byId.has(id)) byId.set(id, i);
+          if (id != null && !byId.has(id)) byId.set(id, i);
         }
         st = {byId, deleted: new Set(), after: new Map(), refCounts: null, skipByStem: new Map(), freedByStem: new Map()};
         states.set(arr, st);
@@ -644,9 +646,10 @@ globalThis.WaffleMerge3 = (() => {
       if (!st.refCounts) {
         const rc = new Map();
         for (let i = 0; i < arr.length; i++) {
-          if (st.deleted.has(i)) continue;
-          const r = arr[i]?.ref;
-          if (typeof r === "string") rc.set(r, (rc.get(r) || 0) + 1);
+          if (!st.deleted.has(i)) {
+            const r = arr[i]?.ref;
+            if (typeof r === "string") rc.set(r, (rc.get(r) || 0) + 1);
+          }
           const extra = st.after.get(i);
           if (extra) for (const x of extra) if (typeof x?.ref === "string") rc.set(x.ref, (rc.get(x.ref) || 0) + 1);
         }
@@ -697,7 +700,7 @@ globalThis.WaffleMerge3 = (() => {
       for (let i = 0; i < arr.length; i++) {
         if (!st.deleted.has(i)) next.push(arr[i]);
         const extra = st.after.get(i);
-        if (extra) for (let j = 0; j < extra.length; j++) next.push(extra[j]);
+        if (extra) for (let j = extra.length - 1; j >= 0; j--) next.push(extra[j]);
       }
       arr.length = 0;
       for (let i = 0; i < next.length; i++) arr.push(next[i]);
@@ -706,7 +709,7 @@ globalThis.WaffleMerge3 = (() => {
       st.byId.clear();
       for (let i = 0; i < arr.length; i++) {
         const id = arr[i]?.id;
-        if (typeof id === "string" && !st.byId.has(id)) st.byId.set(id, i);
+        if (id != null && !st.byId.has(id)) st.byId.set(id, i);
       }
       dirty.delete(arr);
     };
@@ -761,19 +764,20 @@ globalThis.WaffleMerge3 = (() => {
           const prev = parent[i];
           parent[i] = value;
           if (prev?.ref !== value?.ref) { rx.bumpRef(st, prev, -1); rx.bumpRef(st, value, 1); }
-          if (typeof value?.id === "string" && value.id !== last.id) { st.byId.delete(last.id); if (!st.byId.has(value.id)) st.byId.set(value.id, i); }
+          if (value?.id !== last.id) { st.byId.delete(last.id); if (value?.id != null && !st.byId.has(value.id)) st.byId.set(value.id, i); }
         } else {
           i = parent.length;
           parent.push(value);
           rx.bumpRef(st, value, 1);
-          if (typeof value?.id === "string" && !st.byId.has(value.id)) st.byId.set(value.id, i);
+          if (value?.id != null && !st.byId.has(value.id)) st.byId.set(value.id, i);
         }
         if (after !== undefined) {
           const slotIdx = i >= 0 ? i : parent.length - 1;
           let list = st.after.get(slotIdx);
           if (!list) st.after.set(slotIdx, list = []);
-          // Original splice(idx + 1, 0, after) inserts directly after idx (before any earlier after).
-          list.unshift(after);
+          // Original splice(idx + 1, 0, after) inserts directly after idx (before any earlier after);
+          // push here and emit in reverse on flush to stay O(1).
+          list.push(after);
           rx.bumpRef(st, after, 1);
           rx.markDirty(parent);
         }
@@ -798,8 +802,8 @@ globalThis.WaffleMerge3 = (() => {
         } else if (last === "id" && at.ownerIdx >= 0) {
           const prevId = parent.id;
           if (value === undefined) delete parent[last]; else parent[last] = value;
-          if (typeof prevId === "string" && st.byId.get(prevId) === at.ownerIdx) st.byId.delete(prevId);
-          if (typeof value === "string" && !st.byId.has(value)) st.byId.set(value, at.ownerIdx);
+          if (prevId != null && st.byId.get(prevId) === at.ownerIdx) st.byId.delete(prevId);
+          if (value != null && !st.byId.has(value)) st.byId.set(value, at.ownerIdx);
           return true;
         }
       }

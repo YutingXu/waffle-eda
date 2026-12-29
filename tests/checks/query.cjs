@@ -117,6 +117,38 @@ assert.throws(() => Q.headless(p, {expression:"IsVia", document_id:"nope"}), /no
   const mPair = Q.ruleMatcher("InDifferentialPairClass('highspeed')", envIdx);
   assert.equal(mPair({kind: "track", pair: "dp_usb"}), true);
   assert.equal(mPair({kind: "track", pair: "dp_other"}), false);
+
+  // Round 2: fresh-collection replacement & signal/pathTags/room memoization in ruleBinder and itemBinder.
+  // Replacing env collections (as DRC passes do on edits) refreshes cached lookups cleanly.
+  let activeRooms = Array.from({length: 12}, (_, i) => ({name: "RM_" + i, points: [[i * 20, 0], [i * 20 + 10, 0], [i * 20 + 10, 10], [i * 20, 10]]}));
+  let activeClasses = new Map([["Power", new Set(["N1", "N2"])]]);
+  const dynEnv = {classes: activeClasses, ccMap: () => activeClasses, rooms: () => activeRooms};
+  const mDynCls = Q.ruleMatcher("InComponentClass('power')", dynEnv);
+  assert.equal(mDynCls({kind: "part", component: "n2"}), true);
+  activeClasses = new Map([["Power", new Set(["N1", "N3"])]]);
+  assert.equal(mDynCls({kind: "part", component: "n2"}), false, "fresh Map/Set replacement drops removed member");
+  assert.equal(mDynCls({kind: "part", component: "n3"}), true, "fresh Map/Set replacement finds added member");
+  const mDynRoom = Q.ruleMatcher("InRoom('rm_5')", dynEnv);
+  assert.equal(mDynRoom({kind: "via", at: [105, 5]}), true);
+  activeRooms = activeRooms.map((r, i) => i === 5 ? {name: "RENAMED_5", points: r.points} : r);
+  assert.equal(mDynRoom({kind: "via", at: [105, 5]}), false, "fresh rooms array invalidates roomLookup");
+  // InSignal & HasTag(xSignal) memoize netsOfSignal / pathTags per scopeEnv (scaling proof).
+  let netsCalls = 0, tagCalls = 0;
+  const mockSig = {
+    model: {paths: () => Array.from({length: 20}, (_, i) => ({name: "XS_" + i, signal: i === 7 ? "DDR_CLK" : "OTHER"}))},
+    netsOfSignal: name => { netsCalls++; return new Set(name.toLowerCase() === "ddr_clk" ? ["CLK_P", "CLK_N"] : []); },
+    pathTags: name => { tagCalls++; return new Set(name.toLowerCase() === "xs_7" ? ["matched"] : []); },
+    hasTag: () => false,
+  };
+  const mSig = Q.ruleMatcher("InSignal('DDR_CLK')", {signals: mockSig});
+  const mTag = Q.ruleMatcher("HasTag('MATCHED')", {signals: mockSig});
+  for (let i = 0; i < 500; i++) {
+    assert.equal(mSig({kind: "track", net: i % 2 ? "CLK_P" : "GND"}), i % 2 === 1);
+    assert.equal(mSig({kind: "track", xSignal: i % 2 ? "xs_7" : "xs_1"}), i % 2 === 1);
+    assert.equal(mTag({kind: "track", xSignal: i % 2 ? "xs_7" : "xs_1"}), i % 2 === 1);
+  }
+  assert.equal(netsCalls, 1, "ruleBinder memoizes S.netsOfSignal per scopeEnv");
+  assert.equal(tagCalls, 2, "ruleBinder memoizes S.pathTags per path name");
 }
 
 // 5. 25k-object board: a full query is fast and the result is exact.

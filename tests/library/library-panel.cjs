@@ -539,4 +539,12 @@ console.log("PASS pin-to-pad pairing: matched sibling, authored duplicate and ca
     {ref: "R1", pin: "2/B", net: "NET_A", doc: "S"},
     {ref: "R2", pin: "2/B", net: "NET_B", doc: "S"},
   ]);
+  // Round 2 regression: numeric part IDs still match before.byPin keys.
+  const projNum = {format: "atrium", version: 1, name: "num-upd", library: [defNew], documents: [{id: "s1", kind: "schematic", name: "S", items: [
+    {id: 42, kind: "part", def: "def-slash", ref: "R42", x: 0, y: 0, angle: 0},
+    {id: "w1", kind: "wire", points: [[5, 0], [5, 10]]},
+    {id: "l1", kind: "netlabel", text: "NET_NUM", x: 5, y: 10},
+  ]}]};
+  const rNum = L.updateParts(projNum, defNew, {oldDef: defOld});
+  assert.deepEqual(rNum.disconnected, ["R42.2/B"], "numeric part ID disconnected pin detected");
 }

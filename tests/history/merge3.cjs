@@ -398,6 +398,51 @@ function run() {
         eq(new Set(irefs).size, M2, "every interleaved resolved ref is unique");
         ok(ims < 2000, "interleaved delete+both stayed subquadratic (" + ims + " ms)");
       }
+      // Round 2 regression: collection() ordering with reordered anchors & leading theirs-only runs,
+      // plus resolve() reverse-order multi-after flush and non-string keyed path entries.
+      {
+        const ordBase = [{id: "a", kind: "part", ref: "R1", x: 0, y: 0, def: "d"}, {id: "b", kind: "part", ref: "R2", x: 1, y: 0, def: "d"}];
+        const ordOurs = [{id: "a", kind: "part", ref: "R1", x: 1, y: 0, def: "d"}, {id: "b", kind: "part", ref: "R2", x: 1, y: 0, def: "d"}];
+        const ordTheirs = [
+          {id: "x0", kind: "part", ref: "R3", x: 2, y: 0, def: "d"},
+          {id: "x1", kind: "part", ref: "R4", x: 3, y: 0, def: "d"},
+          {id: "b", kind: "part", ref: "R2", x: 1, y: 0, def: "d"},
+          {id: "y0", kind: "part", ref: "R5", x: 4, y: 0, def: "d"},
+          {id: "a", kind: "part", ref: "R1", x: 0, y: 0, def: "d"},
+          {id: "z0", kind: "part", ref: "R6", x: 5, y: 0, def: "d"},
+        ];
+        const or = M.merge(mk(ordBase), mk(ordOurs), mk(ordTheirs));
+        deq(or.project.documents[0].items.map(i => i.id), ["a", "z0", "x0", "x1", "b", "y0"],
+          "collection() places leading theirs-only run before first kept successor and chains trailing runs");
+
+        // Resolve with crafted numeric-ID entry + repeated same-slot "both" (reverse flush matches splice).
+        const synth = {
+          project: mk([{id: 1, kind: "part", ref: "R1", x: 0, y: 0, def: "d"}]),
+          conflicts: [
+            {id: "c1", path: ["documents", {id: "d1"}, "items", {id: 1}], both: true,
+              ours: {id: 1, kind: "part", ref: "R1", x: 1, y: 0, def: "d"},
+              theirs: {id: 1, kind: "part", ref: "R1", x: 2, y: 0, def: "d"}},
+            {id: "c2", path: ["documents", {id: "d1"}, "items", {id: 1}], both: true,
+              ours: {id: 1, kind: "part", ref: "R1", x: 1, y: 0, def: "d"},
+              theirs: {id: 1, kind: "part", ref: "R1", x: 3, y: 0, def: "d"}},
+          ],
+        };
+        const sres = M.resolve(synth, {c1: "both", c2: "both"}, new Map([["c1", "copy1"], ["c2", "copy2"]]));
+        deq(sres.documents[0].items.map(i => [i.id, i.x, i.ref]), [[1, 1, "R1"], ["copy2", 3, "R3"], ["copy1", 2, "R2"]],
+          "numeric-id slot resolves in place and repeated same-slot both matches splice(idx+1, 0, after) order");
+
+        // Replacing an entry with an id-less value must evict the old id from byId so a later conflict cannot overwrite the slot.
+        const evict = {
+          project: mk([{id: "old", kind: "part", ref: "R1", x: 0, y: 0, def: "d"}]),
+          conflicts: [
+            {id: "e1", path: ["documents", {id: "d1"}, "items", {id: "old"}], ours: {kind: "part", ref: "R1", x: 5, y: 0, def: "d"}, theirs: {id: "old", kind: "part", ref: "R1", x: 6, y: 0, def: "d"}},
+            {id: "e2", path: ["documents", {id: "d1"}, "items", {id: "old"}], ours: {id: "old", kind: "part", ref: "R2", x: 9, y: 0, def: "d"}, theirs: {id: "old", kind: "part", ref: "R2", x: 10, y: 0, def: "d"}},
+          ],
+        };
+        const eres = M.resolve(evict, {e1: "ours", e2: "ours"});
+        deq(eres.documents[0].items.map(i => [i.id ?? null, i.x]), [[null, 5], ["old", 9]],
+          "replacing an item with an id-less value evicts old id from byId");
+      }
     }
     const {project: big} = denseBoard(160, {id: null}), [bo, bt] = pair(big), pts = i => i.documents[0].items.filter(x => x.kind === "part");
     pts(bo).slice(0, 200).forEach(p => { p.x += 1; }); pts(bt).slice(200, 400).forEach(p => { p.y += 1; });

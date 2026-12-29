@@ -251,4 +251,30 @@ const clone=x=>JSON.parse(JSON.stringify(x));
     assert.equal(part.pinNets["2"], "GND");
   }
 }
+// ---------------------------------------------------------------- Round 2: high-pin-count BGA pairing O(P) parity & scaling
+{
+  const N = 512;
+  const padsA = [], padsB = [], pinNets = {};
+  for (let i = 0; i < N; i++) {
+    const num = "P" + (i + 1);
+    padsA.push({number: num, x: (i % 32) * 0.8, y: Math.floor(i / 32) * 0.8, w: 0.4, h: 0.4});
+    const rev = N - 1 - i;
+    padsB.push({number: "P" + (rev + 1), x: (i % 32) * 0.8, y: Math.floor(i / 32) * 0.8, w: 0.45, h: 0.45});
+    pinNets[num] = "NET_" + (i + 1);
+  }
+  const defA = {id: "bgaA", name: "BGA 512A", prefix: "U", footprint: {name: "BGA512A", pads: padsA, shapes: []}};
+  const defB = {id: "bgaB", name: "BGA 512B", prefix: "U", footprint: {name: "BGA512B", pads: padsB, shapes: []}};
+  const p = A.project("bga-swap", [defA, defB]);
+  const pcb = p.documents.find(d => d.kind === "pcb");
+  pcb.items = [{id: "u1", kind: "part", def: "bgaA", ref: "U1", value: "FPGA", x: 0, y: 0, angle: 0, layer: "Top", pinNets}];
+  const defs = defsOf(p);
+  const t0 = Date.now();
+  const plan = S.planLibrary(pcb, defs, "u1", "bgaB", {project: p});
+  assert.equal(plan.ok, true, plan.message);
+  S.apply(p, plan);
+  assert.ok(Date.now() - t0 < 500, "512-pin BGA library swap stays linear");
+  assert.equal(pcb.items[0].def, "bgaB");
+  assert.equal(pcb.items[0].pinNets["P1"], "NET_1");
+  assert.equal(pcb.items[0].pinNets["P512"], "NET_512");
+}
 console.log("PASS component swap: positions, rotation and side exchanged, centroid/origin anchors, cycle swap, nets preserved on boards, schematic wiring follows or stays, footprint variants with pin mapping, library replacement.");

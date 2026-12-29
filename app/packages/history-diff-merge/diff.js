@@ -861,17 +861,23 @@ globalThis.WaffleDiff = (() => {
     }
     return nl;
   }
+  // Cell range for a finite box: [cx0, cy0, cx1, cy1], false when overflowing safeCell/maxCells, or null when non-finite.
+  function cellBox(x0, y0, x1, y1, cell, maxCells) {
+    if (!num(x0) || !num(y0) || !num(x1) || !num(y1)) return null;
+    const safeCell = globalThis.WaffleGeometry.safeCell;
+    const cx0 = Math.floor(x0 / cell), cx1 = Math.floor(x1 / cell), cy0 = Math.floor(y0 / cell), cy1 = Math.floor(y1 / cell);
+    if (!safeCell(cx0) || !safeCell(cx1) || !safeCell(cy0) || !safeCell(cy1) || (cx1 - cx0 + 1) * (cy1 - cy0 + 1) > maxCells) return false;
+    return [cx0, cy0, cx1, cy1];
+  }
   // Which copper touches a pad: own-net copper (tracks, vias, pours of its net) and the nets of
   // any other copper touching it. Copper is indexed on a grid; only pads near a change are asked.
   function copperIndex(doc) {
-    const safeCell = globalThis.WaffleGeometry.safeCell;
     const cell = 2, grid = new Map(), overflow = [], poursByNet = new Map(), evaluated = WaffleCopper.evaluated(doc);
     const put = (x0, y0, x1, y1, e) => {
-      const cx0 = Math.floor(x0 / cell), cx1 = Math.floor(x1 / cell), cy0 = Math.floor(y0 / cell), cy1 = Math.floor(y1 / cell);
-      if (!safeCell(cx0) || !safeCell(cx1) || !safeCell(cy0) || !safeCell(cy1) || (cx1 - cx0 + 1) * (cy1 - cy0 + 1) > 4096) {
-        overflow.push(e); return;
-      }
-      for (let x = cx0; x <= cx1; x++) for (let y = cy0; y <= cy1; y++) {
+      const box = cellBox(x0, y0, x1, y1, cell, 4096);
+      if (box === null) return;
+      if (!box) { overflow.push(e); return; }
+      for (let x = box[0]; x <= box[2]; x++) for (let y = box[1]; y <= box[3]; y++) {
         const k = x + "," + y; if (!grid.has(k)) grid.set(k, []); grid.get(k).push(e);
       }
     };
@@ -893,7 +899,7 @@ globalThis.WaffleDiff = (() => {
           const a = i.points[n - 1], b = i.points[n];
           put(Math.min(a[0], b[0]) - w, Math.min(a[1], b[1]) - w, Math.max(a[0], b[0]) + w, Math.max(a[1], b[1]) + w, {seg: [a, b], r: w, net: i.net || "", layer: i.layer || "", id: i.id});
         }
-      } else if (i.kind === "via" && num(i.x)) {
+      } else if (i.kind === "via" && num(i.x) && num(i.y)) {
         const r = (num(i.diameter) ? i.diameter : 0.6) / 2;
         put(i.x - r, i.y - r, i.x + r, i.y + r, {pt: [i.x, i.y], r, net: i.net || "", layer: null, id: i.id});
       } else if (i.kind === "polygon" && Array.isArray(i.points) && i.points.length > 2 && !i.cutout && !i.keepout && !i.shelved && !evaluated.has(i.id)) {
@@ -937,17 +943,17 @@ globalThis.WaffleDiff = (() => {
     };
     const onLayer = l => pad.layer == null || l == null || l === "" || /multi/i.test(l) || l === pad.layer;
     const touch = e => { if (e.net === own && own) out.own = true; else if (e.net) out.foreign.add(e.net); out.ids.add(e.id); };
-    const r = Math.hypot(hw, hh), seen = new Set(), safeCell = globalThis.WaffleGeometry.safeCell;
+    const r = Math.hypot(hw, hh), qr = r + (o.tolerance || 0), seen = new Set();
+    const box = cellBox(at[0] - qr, at[1] - qr, at[0] + qr, at[1] + qr, index.cell, 4096);
+    if (box === null) return out;
     const check = e => {
       if (seen.has(e) || !onLayer(e.layer)) return;
       seen.add(e);
       const d = e.seg ? segDist(e.seg[0], e.seg[1]) : rectDist(e.pt);
       if (d <= e.r + o.tolerance) touch(e);
     };
-    const cx0 = Math.floor((at[0] - r) / index.cell), cx1 = Math.floor((at[0] + r) / index.cell);
-    const cy0 = Math.floor((at[1] - r) / index.cell), cy1 = Math.floor((at[1] + r) / index.cell);
-    if (safeCell(cx0) && safeCell(cx1) && safeCell(cy0) && safeCell(cy1) && (cx1 - cx0 + 1) * (cy1 - cy0 + 1) <= 4096) {
-      for (let x = cx0; x <= cx1; x++) for (let y = cy0; y <= cy1; y++) {
+    if (box) {
+      for (let x = box[0]; x <= box[2]; x++) for (let y = box[1]; y <= box[3]; y++) {
         for (const e of index.grid.get(x + "," + y) || []) check(e);
       }
     } else {
@@ -1914,18 +1920,16 @@ globalThis.WaffleDiff = (() => {
         const safeCell = globalThis.WaffleGeometry.safeCell;
         const cell = 5, dgrid = new Map(), dover = [];
         for (const b of dirty) {
-          const cx0 = Math.floor((b[0] - 1) / cell), cx1 = Math.floor((b[2] + 1) / cell);
-          const cy0 = Math.floor((b[1] - 1) / cell), cy1 = Math.floor((b[3] + 1) / cell);
-          if (!safeCell(cx0) || !safeCell(cx1) || !safeCell(cy0) || !safeCell(cy1) || (cx1 - cx0 + 1) * (cy1 - cy0 + 1) > 4096) {
-            dover.push(b); continue;
-          }
-          for (let x = cx0; x <= cx1; x++) for (let y = cy0; y <= cy1; y++) {
+          const box = cellBox(b[0] - 1, b[1] - 1, b[2] + 1, b[3] + 1, cell, 4096);
+          if (box === null) continue;
+          if (!box) { dover.push(b); continue; }
+          for (let x = box[0]; x <= box[2]; x++) for (let y = box[1]; y <= box[3]; y++) {
             const k = x + "," + y; if (!dgrid.has(k)) dgrid.set(k, []); dgrid.get(k).push(b);
           }
         }
         const hitBox = (p, b) => p[0] >= b[0] - 1 && p[0] <= b[2] + 1 && p[1] >= b[1] - 1 && p[1] <= b[3] + 1;
         const near = p => {
-          if (!p) return false;
+          if (!p || !num(p[0]) || !num(p[1])) return false;
           const cx = Math.floor(p[0] / cell), cy = Math.floor(p[1] / cell);
           if (safeCell(cx) && safeCell(cy) && (dgrid.get(cx + "," + cy) || []).some(b => hitBox(p, b))) return true;
           return dover.some(b => hitBox(p, b));
@@ -1990,15 +1994,14 @@ globalThis.WaffleDiff = (() => {
       // The edits behind an open or short are electrical too.
       if (escalate.size) {
         const safeCell = globalThis.WaffleGeometry.safeCell;
-        const ecell = 5, egrid = new Map(), epts = [], seenPt = new Set();
-        let unsafePts = false;
+        const ecell = 5, egrid = new Map(), epts = [], eover = [], seenPt = new Set();
         for (const p of escalate.values()) {
-          if (!p) continue;
+          if (!p || !num(p[0]) || !num(p[1])) continue;
           const pk = p[0] + "," + p[1];
           if (seenPt.has(pk)) continue;
           seenPt.add(pk); epts.push(p);
           const cx = Math.floor(p[0] / ecell), cy = Math.floor(p[1] / ecell);
-          if (!safeCell(cx) || !safeCell(cy)) { unsafePts = true; continue; }
+          if (!safeCell(cx) || !safeCell(cy)) { eover.push(p); continue; }
           const k = cx + "," + cy;
           let list = egrid.get(k);
           if (!list) egrid.set(k, list = []);
@@ -2007,18 +2010,18 @@ globalThis.WaffleDiff = (() => {
         const nearEscalate = b => {
           if (!b) return false;
           const x0 = b[0] - 0.5, y0 = b[1] - 0.5, x1 = b[2] + 0.5, y1 = b[3] + 0.5;
-          const cx0 = Math.floor(x0 / ecell), cx1 = Math.floor(x1 / ecell);
-          const cy0 = Math.floor(y0 / ecell), cy1 = Math.floor(y1 / ecell);
-          if (unsafePts || !safeCell(cx0) || !safeCell(cx1) || !safeCell(cy0) || !safeCell(cy1) ||
-              (cx1 - cx0 + 1) * (cy1 - cy0 + 1) > epts.length) {
+          const box = cellBox(x0, y0, x1, y1, ecell, epts.length);
+          if (box === null) return false;
+          if (!box) {
             for (const p of epts) if (p[0] >= x0 && p[0] <= x1 && p[1] >= y0 && p[1] <= y1) return true;
             return false;
           }
-          for (let x = cx0; x <= cx1; x++) for (let y = cy0; y <= cy1; y++) {
+          for (let x = box[0]; x <= box[2]; x++) for (let y = box[1]; y <= box[3]; y++) {
             const list = egrid.get(x + "," + y);
             if (!list) continue;
             for (const p of list) if (p[0] >= x0 && p[0] <= x1 && p[1] >= y0 && p[1] <= y1) return true;
           }
+          for (const p of eover) if (p[0] >= x0 && p[0] <= x1 && p[1] >= y0 && p[1] <= y1) return true;
           return false;
         };
         for (const c of changes) {

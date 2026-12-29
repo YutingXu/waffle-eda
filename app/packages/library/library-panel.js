@@ -842,14 +842,19 @@ globalThis.WaffleLibrary = (() => {
       if (changed.length) o.touched?.push({doc: d, items: changed});
       if (before) {
         const after = A.connectivity(d, defsById());
+        const touchedIds = new Set();
         let hasSlashId = false;
-        for (const id of touched) if (typeof id === "string" && id.includes("/")) { hasSlashId = true; break; }
+        for (const id of touched) {
+          const sid = String(id);
+          touchedIds.add(sid);
+          if (sid.includes("/")) hasSlashId = true;
+        }
         const lostByPart = new Map();
         for (const [key, net] of before.byPin) {
           if (after.byPin.has(key)) continue;
           for (let pos = key.indexOf("/"); pos !== -1; pos = key.indexOf("/", pos + 1)) {
             const id = key.slice(0, pos);
-            if (touched.has(id)) {
+            if (touchedIds.has(id)) {
               let list = lostByPart.get(id);
               if (!list) lostByPart.set(id, list = []);
               list.push([key.slice(pos + 1), net]);
@@ -858,7 +863,7 @@ globalThis.WaffleLibrary = (() => {
           }
         }
         for (const item of d.items) {
-          const lost = lostByPart.get(item.id);
+          const lost = lostByPart.get(String(item.id));
           if (!lost) continue;
           for (const [pin, net] of lost) {
             report.disconnected.push(item.ref + "." + pin);

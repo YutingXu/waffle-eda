@@ -213,6 +213,23 @@ for (const c of corpus) {
     {validate: false}
   );
   eq(find(rExt, "track.moved", c => c.target.afterId === "tExt")?.severity, "mechanical", "extreme-coordinate track falls back safely");
+
+  // Round 2 regression: pad-to-via touch across a grid cell boundary (cell=2) within o.tolerance (0.0005)
+  // must be detected, and NaN coordinates must not crash or trigger slow fallback.
+  const defPin = {id: "defPin", name: "P", prefix: "J", footprint: {name: "P", pads: [{number: "1", x: 0, y: 0, w: 0.01, h: 0.0001, layer: "Top"}], shapes: []}};
+  const cellBoundaryA = {id: "b1", kind: "pcb", name: "B", items: [
+    {id: "j1", kind: "part", ref: "J1", def: "defPin", x: 2.0052, y: 1.0, angle: 0, layer: "Top", pinNets: {"1": "SIG"}},
+    {id: "v1", kind: "via", net: "SIG", x: 1.999, y: 1.0, diameter: 0.0018, drill: 0.001},
+    {id: "tNan", kind: "track", net: "SIG", layer: "Top", width: 0.2, points: [[NaN, 0], [1, 1]]},
+  ]};
+  const cellBoundaryB = clone(cellBoundaryA);
+  cellBoundaryB.items[1].x = 1.5; // pull via away from pad across cell boundary
+  const rBoundary = D.compare(
+    {format: "atrium", version: 1, name: "cb", library: [defPin], documents: [cellBoundaryA]},
+    {format: "atrium", version: 1, name: "cb", library: [defPin], documents: [cellBoundaryB]},
+    {validate: false}
+  );
+  ok(find(rBoundary, "pad.opened", c => c.target.net === "SIG"), "cross-cell tolerance touch detected before pull-away");
 }
 require("../support/async-suite.cjs")(async () => {
   const a = base(), b = design("reroute"), s = D.session(a), want = golden(D.compare(a, b));
