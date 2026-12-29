@@ -521,7 +521,7 @@ Headless paths run in the MCP server (`python3 mcp/server.py --project X.waffle`
 | `print` | Print… | file | `export_pdf` |
 | `project-connection-scope` |  | shell/workbench/context-menu.js registerAction | interactive only: chooses the project's net identifier scope (how names connect across sheets) in a dialog. No headless tool sets it; read_netlist and run_erc follow the stored choice. |
 | `project-history` | Project history | project | `project_history` |
-| `publish-interface` | Publish interface of this board… | tools | `run_command` `publish_interface` |
+| `publish-interface` | Publish interface… | tools | `run_command` `publish_interface` |
 | `query-clear` | Clear filter and net highlight | packages/onboarding-compat/altium-keys.js button | interactive only: view state only (zoom, panels, theme, overlays); no design change. Drawing is covered by render (hidden_layers, region, highlight). A filter mask is editor view state; query returns the matches. |
 | `query-panel` | Filter | window | `run_command` `query` |
 | `quick-open` | Quick open… | shell/commands-keymap/keymap.js | interactive only: navigation between documents; headless tools take document_id. Quick open searches documents, recent files and components; headless tools take document_id and list parts (list_components, find_parts). |
