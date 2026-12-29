@@ -359,8 +359,13 @@ globalThis.WaffleAPI = (() => {
     };
     const pose = (hit, change, n) => { const {d, item} = hit, list = poses.get(d) || poses.set(d, new Map()).get(d);
       if (d.kind === "schematic") sheetOf(d); list.set(item.id, {item, n, to: {...list.get(item.id)?.to, ...change}}); };
-    const labelOf = n => "Operation " + (n + 1) + " (" + ops[n].op + "): ";
-    const inKeys = (d, row, label) => (d.kind !== "pcb" ? row : WaffleLayers.withLayers(row, name => { const k = WaffleLayers.key(name) ?? (d.items.some(i => i.layer === name) ? name : null); if (!k) throw Error(label + JSON.stringify(name) + " is not a layer."); return k; }));
+    const labelOf = n => "Operation " + (n + 1) + " (" + ops[n].op + "): ", carriedLayers = new Map();
+    const inKeys = (d, row, label) => (d.kind !== "pcb" ? row : WaffleLayers.withLayers(row, name => {
+      let k = WaffleLayers.key(name);
+      if (!k) { let set = carriedLayers.get(d); if (!set) carriedLayers.set(d, set = new Set(d.items.map(i => i.layer))); if (set.has(name)) k = name; }
+      if (!k) throw Error(label + JSON.stringify(name) + " is not a layer.");
+      return k;
+    }));
     const checkItem = (d, item, n) => { const def = item.def != null ? defs.get(item.def) : null;
       try { A.validate({format: "atrium", version: 1, name: "check", library: def ? [def] : [], documents: [{id: d.id, kind: d.kind, name: "check", grid: d.grid, items: [item], outline: [], notes: []}]}); } catch { throw Error("Operation " + (n + 1) + " (" + ops[n].op + "): " + (item.kind || "object") + " " + item.id + " is not valid on a " + d.kind + " document."); } };
     const ctx = {A, project, where, defs, removed, added, steps, sheets, poses, copyOnWrite, WE, isNew, docFor, found, isolate, drop, sheetOf, placeNew, pose, finishing, labelOf, inKeys, checkItem};
@@ -543,9 +548,23 @@ globalThis.WaffleAPI = (() => {
       else if (e.target === "project") { req(e.id == null, at + ": a project edit has no id."); fields = PROPOSE_FIELDS.project; owner = {target: "project"}; }
       else req(false, at + ": target must be item, definition or project.");
       req(fields.includes(e.path[0]), at + ": " + e.path[0] + " cannot be proposed here (allowed: " + fields.join(", ") + ").");
-      const key = owner.target + "/" + (owner.id || ""), prev = seen.get(key) || seen.set(key, []).get(key);
-      for (const path of prev) req(!path.slice(0, e.path.length).every((k, i) => k === e.path[i]), at + " overlaps an earlier edit of " + path.join(".") + ".");
-      prev.push(e.path); return {...owner, path: e.path, value: e.value ?? null};
+      const key = owner.target + "/" + (owner.id || "");
+      let prev = seen.get(key);
+      if (!prev) seen.set(key, prev = {exact: new Map(), ancestors: new Map()});
+      let cur = "", hit = null;
+      for (let i = 0; i < e.path.length; i++) {
+        cur = i ? cur + "\0" + e.path[i] : e.path[i];
+        if (prev.exact.has(cur)) { hit = prev.exact.get(cur); break; }
+      }
+      if (!hit && prev.ancestors.has(cur)) hit = prev.ancestors.get(cur);
+      req(!hit, at + " overlaps an earlier edit of " + hit + ".");
+      const pathText = e.path.join(".");
+      prev.exact.set(cur, pathText);
+      for (let i = 0, anc = ""; i < e.path.length - 1; i++) {
+        anc = i ? anc + "\0" + e.path[i] : e.path[i];
+        if (!prev.ancestors.has(anc)) prev.ancestors.set(anc, pathText);
+      }
+      return {...owner, path: e.path, value: e.value ?? null};
     });
     const after = fork(live, touched, library), items = new Map(), lib = library ? new Map(after.library.map(d => [d.id, d])) : null;
     for (const k of PROPOSE_FIELDS.project) if (checked.some(c => c.target === "project" && c.path[0] === k) && live[k] !== undefined) after[k] = clone(live[k]);

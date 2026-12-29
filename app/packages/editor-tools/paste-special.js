@@ -13,10 +13,45 @@ globalThis.WafflePasteSpecial = (() => {
   const LABEL_KINDS = new Set(["netlabel", "port", "offsheet"]);
   const sig = def => {const {id, ...rest} = def || {}; return JSON.stringify(rest);};
   const step = (t, n) => globalThis.WaffleSchPlace ? WaffleSchPlace.increment(t, n) : String(t).replace(/(\d+)$/, d => String(Math.max(0, +d + n)));
-  function nextFree(name, used, n = 1) {
+  function nextFree(name, used, n = 1, cursors = null) {
     let t = String(name || "U1"); if (!/\d$/.test(t)) t += "1";
-    for (let guard = 0; used.has(t.toUpperCase()) && guard < 100000; guard++) t = step(t, n > 0 ? n : 1);
-    return t;
+    const delta = n > 0 ? n : 1;
+    const m = /^(.*?)(\d+)$/.exec(t);
+    if (!cursors || !m) {
+      for (let guard = 0; used.has(t.toUpperCase()) && guard < 100000; guard++) t = step(t, delta);
+      return t;
+    }
+    const prefix = m[1], digits = m[2], start = +digits;
+    if (!Number.isSafeInteger(start) || !used.has(t.toUpperCase())) return t;
+    const prefixUp = prefix.toUpperCase();
+    const pad = digits.length > 1 && digits[0] === "0" && step("01", 1) === "02" ? digits.length : 0;
+    const fmt = num => pad ? String(num).padStart(pad, "0") : String(num);
+    let firstNum = start, baseSteps = 0;
+    if (pad === 0 && digits.length > 1 && digits[0] === "0") {
+      firstNum = start + delta;
+      baseSteps = 1;
+    }
+    const key = prefixUp + "\0" + delta + "\0" + (firstNum % delta) + "\0" + pad;
+    const span = cursors.get(key);
+    let num = firstNum, steps = baseSteps;
+    if (span && firstNum >= span.lo && firstNum <= span.hi) {
+      const jump = Math.min(100000 - baseSteps, Math.floor((span.hi - firstNum) / delta) + 1);
+      num = firstNum + jump * delta;
+      steps = baseSteps + jump;
+    }
+    while (steps < 100000 && used.has(prefixUp + fmt(num))) {
+      num += delta;
+      steps++;
+    }
+    const verifiedHi = num - delta;
+    if (verifiedHi >= firstNum) {
+      if (span && firstNum >= span.lo && firstNum <= span.hi + delta) {
+        if (verifiedHi > span.hi) span.hi = verifiedHi;
+      } else if (!span || verifiedHi - firstNum > span.hi - span.lo) {
+        cursors.set(key, {lo: firstNum, hi: verifiedHi});
+      }
+    }
+    return prefix + fmt(num);
   }
   function build(project, doc, clip, defs, o = {}) {
     const ES = globalThis.WaffleEditSelection, A = globalThis.Waffle;
@@ -26,22 +61,32 @@ globalThis.WafflePasteSpecial = (() => {
     const sourceItems = o.keepNets === false ? clip.items.filter(i => !A.isImplicitWire?.(i)) : clip.items;
     if (!sourceItems.length) throw Error("Copy or cut objects first, then paste them.");
     const fresh = {...clip, items:sourceItems, cut:false}, copies = [];
-    for (let k = 0; k < count; k++) copies.push(ES.prepare(project, doc, fresh, defs));
+    const batch = {shared: null, nextRef: null, skipBounds: true, skipRef: true};
+    if (globalThis.WafflePastePlan?.prepare) {
+      for (let k = 0; k < count; k++) copies.push(WafflePastePlan.prepare(project, doc, fresh, defs, batch));
+    } else {
+      copies.push(ES.prepare(project, doc, fresh, defs));
+      if (globalThis.WafflePastePlan?.prepare) {
+        for (let k = 1; k < count; k++) copies.push(WafflePastePlan.prepare(project, doc, fresh, defs, batch));
+      } else {
+        for (let k = 1; k < count; k++) copies.push(ES.prepare(project, doc, fresh, defs));
+      }
+    }
     // Definitions new to this project: every copy uses the first copy's.
     const first = copies[0], firstNew = new Map();
-    for (const [id, d] of first.defs) if (!defs.has(id)) firstNew.set(sig(d), id);
-    const used = new Set();
+    if (first.defs !== defs) for (const [id, d] of first.defs) if (!defs.has(id)) firstNew.set(sig(d), id);
+    const used = new Set(), cursors = new Map();
     for (const d of A.everyDocument(project)) for (const i of d.items) if (i.kind === "part" && i.ref && !(doc.kind === "pcb" && d.kind !== "pcb")) used.add(i.ref.toUpperCase());
     const items = [];
     copies.forEach((sub, k) => {
-      const packageRef = A.packageRefs(k ? new Map([...sub.defs, ...first.defs]) : sub.defs);
+      const packageRef = A.packageRefs(first.defs);
       sub.items.forEach((item, j) => {
         const src = sourceItems[j];
-        if (k && item.kind === "part" && !defs.has(item.def)) {const id = firstNew.get(sig(sub.defs.get(item.def))); if (id) item.def = id;}
+        if (k && item.kind === "part" && !first.defs.has(item.def)) {const id = firstNew.get(sig(sub.defs.get(item.def))); if (id) item.def = id;}
         if (item.kind === "part" && src?.ref) {
           if (mode === "keep") item.ref = src.ref;
-          else if (mode === "increment") packageRef(item, src.ref, () => nextFree(step(src.ref, (k + 1) * inc), used, inc));
-          else packageRef(item, src.ref, () => nextFree((/^(.*?)\d+$/.exec(src.ref)?.[1] ?? src.ref.replace(/\?$/, "")) + "1", used));
+          else if (mode === "increment") packageRef(item, src.ref, () => nextFree(step(src.ref, (k + 1) * inc), used, inc, cursors));
+          else packageRef(item, src.ref, () => nextFree((/^(.*?)\d+$/.exec(src.ref)?.[1] ?? src.ref.replace(/\?$/, "")) + "1", used, 1, cursors));
           used.add(item.ref.toUpperCase());
         }
         if (o.labels === "increment" && LABEL_KINDS.has(item.kind) && typeof item.text === "string") item.text = step(src?.text ?? item.text, (k + 1) * inc);

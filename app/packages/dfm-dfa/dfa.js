@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 // DFA spacing matrix (Allegro 26.1 component-level DFA): the required gap between two
 // components depends on their package types, e.g. 0402–0402 0.2 mm, BGA–any 1.0 mm.
 //
@@ -119,8 +120,19 @@ globalThis.WaffleDFA = (() => {
     if (anyAny != null) return anyAny;
     return rule?.defaultGap ?? DEFAULT_GAP;
   }
+  // Memoised per-pass matrix lookup: at most 15 package types → O(1) after the first lookup of a pair.
+  function gapTable(rule) {
+    const cache = new Map();
+    return (ta, tb) => {
+      const k = ta <= tb ? ta + "\0" + tb : tb + "\0" + ta;
+      let v = cache.get(k);
+      if (v === undefined) cache.set(k, v = gapFor(rule, ta, tb));
+      return v;
+    };
+  }
   // Largest gap the rule can ask for (search reach).
   const maxGap = rule => Math.max(rule?.defaultGap ?? DEFAULT_GAP, ...(rule?.matrix || []).map(e => e.gap));
+  const spatialPitch = reach => Number.isFinite(reach) && reach > 0 ? Math.max(4, reach) : 4;
   function setGap(rule, a, b, gap) {
     const m = (rule.matrix ||= []), i = m.findIndex(e => e.a === a && e.b === b || e.a === b && e.b === a);
     if (gap == null) { if (i >= 0) m.splice(i, 1); return rule; }
@@ -224,28 +236,40 @@ globalThis.WaffleDFA = (() => {
   }
   const conflicts = (rule, a, b) => a.side === b.side || rule?.sides === "both" || a.tht || b.tht;
   /** @param {(limit: number, eps?: number) => number} [least] what the check holds a gap to (rules.js judgement) */
-  function pairCheck(rule, a, b, least = v => v) {
+  function pairCheck(rule, a, b, least = v => v, gapOf = null) {
     if (!conflicts(rule, a, b)) return null;
-    const gap = gapFor(rule, a.type, b.type);
+    const gap = gapOf ? gapOf(a.type, b.type) : gapFor(rule, a.type, b.type);
+    if (!Number.isFinite(gap) || gap < 0) return null;
     if (a.box[0] - b.box[2] >= gap || b.box[0] - a.box[2] >= gap || a.box[1] - b.box[3] >= gap || b.box[1] - a.box[3] >= gap) return null;
     const g = polyGap(a.poly, b.poly);
     if (g.d + EPS >= least(gap, EPS)) return null;
     return {id: a.id, otherId: b.id, refs: [a.ref, b.ref], types: [a.type, b.type], actual: Math.max(0, g.d), required: gap, at: g.a, otherAt: g.b};
   }
-  // Sweep on x over the part boxes; options.ids limits the check to pairs with one of them.
+  // 2D multi-level spatial index over part boxes; options.ids queries only those parts' neighbourhoods.
   function check(doc, defs, rule, options = {}) {
     const t0 = globalThis.performance?.now?.() ?? Date.now();
     const geoCache = new WeakMap();
     const parts = options.parts || (doc?.items || []).filter(i => i.kind === "part").map(i => record(i, defs, rule, geoCache)).filter(Boolean);
     const reach = maxGap(rule), only = options.ids ? new Set(options.ids) : null, limit = options.limit ?? 5000, out = [];
-    const order = parts.slice().sort((a, b) => a.box[0] - b.box[0]);
-    for (let i = 0; i < order.length && out.length < limit; i++) {
-      const a = order[i];
-      for (let j = i + 1; j < order.length; j++) {
-        const b = order[j];
-        if (b.box[0] > a.box[2] + reach) break;
-        if (only && !only.has(a.id) && !only.has(b.id)) continue;
-        const v = pairCheck(rule, a, b);
+    const gapOf = gapTable(rule), useIndex = parts.length > 32 && Number.isFinite(reach) && reach >= 0;
+    const rank = useIndex ? new Map(parts.map((p, i) => [p, i])) : null;
+    const index = useIndex ? WaffleSpatial.create(parts, p => p.box, spatialPitch(reach)) : null;
+    const sources = index && only ? parts.filter(p => only.has(p.id)) : parts;
+    for (let i = 0; i < sources.length && out.length < limit; i++) {
+      const a = sources[i], ra = index ? rank.get(a) : i;
+      const candidates = index ? index.query([a.box[0] - reach, a.box[1] - reach, a.box[2] + reach, a.box[3] + reach]) : parts;
+      for (let j = index ? 0 : i + 1; j < candidates.length; j++) {
+        const b = candidates[j];
+        if (b === a) continue;
+        let p = a, q = b;
+        if (index) {
+          const rb = rank.get(b);
+          if (rb <= ra) {
+            if (!only || only.has(b.id)) continue;
+            p = b; q = a;
+          }
+        } else if (only && !only.has(a.id) && !only.has(b.id)) continue;
+        const v = pairCheck(rule, p, q, undefined, gapOf);
         if (v) { out.push(v); if (out.length >= limit) break; }
       }
     }
@@ -262,16 +286,20 @@ globalThis.WaffleDFA = (() => {
     for (const i of parts) { const r = ruleOf(i); if (r) { if (!byRule.has(r)) byRule.set(r, []); byRule.get(r).push(i); } }
     let n = 0;
     const all = new Map(), geoCache = new WeakMap();
-    for (const [r, items] of byRule) for (const i of items) { const rec = record(i, defs, r, geoCache); if (rec) { rec.rule = r; all.set(i.id, rec); } }
-    const recs = [...all.values()].sort((a, b) => a.box[0] - b.box[0]), reach = Math.max(...rules.map(maxGap));
+    const ruleRank = new Map(rules.map((r, i) => [r, i])), tables = new Map(rules.map(r => [r, gapTable(r)]));
+    for (const [r, items] of byRule) for (const i of items) { const rec = record(i, defs, r, geoCache); if (rec) { rec.rule = r; rec.ruleRank = ruleRank.get(r); all.set(i.id, rec); } }
+    const recs = [...all.values()], reach = Math.max(...rules.map(maxGap));
+    const rank = new Map(recs.map((r, i) => [r, i]));
+    const index = recs.length > 32 && Number.isFinite(reach) && reach >= 0 ? WaffleSpatial.create(recs, r => r.box, spatialPitch(reach)) : null;
     for (let i = 0; i < recs.length; i++) {
       const a = recs[i];
-      for (let j = i + 1; j < recs.length; j++) {
-        const b = recs[j];
-        if (b.box[0] > a.box[2] + reach) break;
+      const candidates = index ? index.query([a.box[0] - reach, a.box[1] - reach, a.box[2] + reach, a.box[3] + reach]) : recs;
+      for (let j = index ? 0 : i + 1; j < candidates.length; j++) {
+        const b = candidates[j];
+        if (index && rank.get(b) <= i) continue;
         n++;
-        const r = rules.indexOf(a.rule) <= rules.indexOf(b.rule) ? a.rule : b.rule;
-        const v = pairCheck(r, a, b, least);
+        const r = a.ruleRank <= b.ruleRank ? a.rule : b.rule;
+        const v = pairCheck(r, a, b, least, tables.get(r));
         if (v) flag(r, {id: v.id, otherId: v.otherId, title: v.refs[0] + " (" + label(v.types[0]) + ") ↔ " + v.refs[1] + " (" + label(v.types[1]) + ")",
           what: r.measure === "courtyard" ? "Courtyard gap" : "Body gap", actual: v.actual, required: v.required, limit: "min", at: v.at, otherAt: v.otherAt});
       }
@@ -306,34 +334,26 @@ globalThis.WaffleDFA = (() => {
   function staticIndex(doc, defs, rule, rev) {
     const key = doc.id + "|" + rev + "|" + JSON.stringify(rule);
     if (grid?.key === key && grid.doc === doc) return grid;
-    const parts = [], cell = 4, cells = new Map(), geoCache = new WeakMap();
+    const parts = [], geoCache = new WeakMap();
     for (const i of doc.items) if (i.kind === "part") { const r = record(i, defs, rule, geoCache); if (r) parts.push(r); }
-    for (const r of parts) for (let x = Math.floor(r.box[0] / cell); x <= Math.floor(r.box[2] / cell); x++) for (let y = Math.floor(r.box[1] / cell); y <= Math.floor(r.box[3] / cell); y++) {
-      const k = x + "," + y; let l = cells.get(k); if (!l) cells.set(k, l = []); l.push(r);
-    }
-    grid = {key, doc, parts, cells, cell};
+    grid = {key, doc, parts, index: WaffleSpatial.create(parts, r => r.box, 4)};
     return grid;
   }
-  function near(g, box, reach) {
-    const out = new Set(), c = g.cell;
-    for (let x = Math.floor((box[0] - reach) / c); x <= Math.floor((box[2] + reach) / c); x++) for (let y = Math.floor((box[1] - reach) / c); y <= Math.floor((box[3] + reach) / c); y++)
-      for (const r of g.cells.get(x + "," + y) || []) out.add(r);
-    return out;
-  }
+  const near = (g, box, reach) => g.index.query([box[0] - reach, box[1] - reach, box[2] + reach, box[3] + reach]);
   // Moving parts: the placement ghost, else the selected parts (they follow the cursor while dragged).
   function liveCheck(doc, defs, rule, moving, rev) {
-    const g = staticIndex(doc, defs, rule, rev), reach = maxGap(rule), skip = new Set(moving.map(m => m.id)), out = [], recs = [];
+    const g = staticIndex(doc, defs, rule, rev), reach = maxGap(rule), skip = new Set(moving.map(m => m.id)), out = [], recs = [], gapOf = gapTable(rule);
     for (const m of moving) {
       const a = record(m, defs, rule);
       if (!a) continue;
       recs.push(a);
       for (const b of near(g, a.box, reach)) {
         if (skip.has(b.id)) continue;
-        const v = pairCheck(rule, a, b);
+        const v = pairCheck(rule, a, b, undefined, gapOf);
         if (v) out.push({...v, poly: b.poly});
       }
     }
-    for (let i = 0; i < recs.length; i++) for (let j = i + 1; j < recs.length; j++) { const v = pairCheck(rule, recs[i], recs[j]); if (v) out.push({...v, poly: recs[j].poly}); }
+    for (let i = 0; i < recs.length; i++) for (let j = i + 1; j < recs.length; j++) { const v = pairCheck(rule, recs[i], recs[j], undefined, gapOf); if (v) out.push({...v, poly: recs[j].poly}); }
     return {recs, violations: out};
   }
   const COLORS = {ok: "rgba(46,160,90,.9)", bad: "rgba(230,40,40,.95)", fill: "rgba(230,40,40,.18)", halo: "rgba(46,160,90,.45)"};

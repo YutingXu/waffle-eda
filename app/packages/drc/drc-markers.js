@@ -931,13 +931,13 @@ globalThis.WaffleDRCMarkers = (() => {
       const x = Math.floor(at[0] / cell), y = Math.floor(at[1] / cell);
       let column = columns.get(x); if (!column) columns.set(x, column = new Map());
       let bin = column.get(y);
-      if (!bin) { bin = {x, y, first: -1, last: -1, witness: -1, bounds: [Infinity, Infinity, -Infinity, -Infinity], group: null, relevant: false}; column.set(y, bin); cells.push(bin); }
+      if (!bin) { bin = {x, y, cellIdx: cells.length, first: -1, last: -1, witness: -1, bounds: [Infinity, Infinity, -Infinity, -Infinity], group: null, relevant: false}; column.set(y, bin); cells.push(bin); }
       linkBinSorted(bin, i, next); slotHome[i] = bin; dirtyBins.add(bin);
     }
     for (const bin of dirtyBins) {
       if (bin.first < 0) {
         const column = columns.get(bin.x); if (column) { column.delete(bin.y); if (!column.size) columns.delete(bin.x); }
-        const ci = cells.indexOf(bin); if (ci >= 0) cells.splice(ci, 1);
+        const ci = bin.cellIdx; if (ci >= 0) { const last = cells.pop(); if (ci < cells.length) { cells[ci] = last; last.cellIdx = ci; } bin.cellIdx = -1; }
       } else refreshBin(prior, bin);
     }
     return prior;
@@ -979,7 +979,7 @@ globalThis.WaffleDRCMarkers = (() => {
         const x = Math.floor(at[0] / cell), y = Math.floor(at[1] / cell);
         let column = columns.get(x); if (!column) columns.set(x, column = new Map());
         let bin = column.get(y);
-        if (!bin) { bin = {x, y, first: i, last: i, witness: -1, bounds: [Infinity, Infinity, -Infinity, -Infinity], group: null, relevant: false}; column.set(y, bin); cells.push(bin); }
+        if (!bin) { bin = {x, y, cellIdx: cells.length, first: i, last: i, witness: -1, bounds: [Infinity, Infinity, -Infinity, -Infinity], group: null, relevant: false}; column.set(y, bin); cells.push(bin); }
         else { next[bin.last] = i; bin.last = i; }
         slotHome[i] = bin;
         if (bin.group !== undefined) {

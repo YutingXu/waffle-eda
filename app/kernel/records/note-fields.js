@@ -150,7 +150,7 @@ globalThis.WaffleNoteFields = (() => {
       if (hit?.binding && (!q.sheet || !hit.docId || hit.docId === targetDoc.id)) {
         if (!q.sheet && (hit.kind === "part" || hit.kind === "pin") && hit.ref) {
           const refKey = lower(hit.ref), all = [];
-          for (const d of docsOf(project)) for (const it of d.items || []) if (it.kind === "part" && lower(it.ref) === refKey) all.push({scope: "item", docId: d.id, itemId: it.id, field: hit.binding.field, ...(hit.binding.pin != null ? {pin: hit.binding.pin} : {})});
+          for (const d of docsOf(project)) for (const it of refKey ? sheetIndex(project, d).byName.get(refKey) || [] : d.items || []) if (it.kind === "part" && lower(it.ref) === refKey) all.push({scope: "item", docId: d.id, itemId: it.id, field: hit.binding.field, ...(hit.binding.pin != null ? {pin: hit.binding.pin} : {})});
           const sch = all.filter(b => docsOf(project).some(d => d.id === b.docId && d.kind === "schematic")), dup = sch.length ? sch : all;
           if (dup.length > 1) return brokenResult(q.text, q.field, {code: "ambiguous", candidates: mapCands(dup)});
         }
@@ -194,16 +194,24 @@ globalThis.WaffleNoteFields = (() => {
       for (const it of ix.byName.get(k) || []) if (it.kind === "part") return true; } return false; };
   function scanInlineRefs(text, project) {
     const s = String(text ?? ""); if (!s || !s.includes(".")) return [];
-    const out = [], occ = [], inOcc = (a, b) => occ.some(([x, y]) => a < y && b > x), cache = project ? new Map() : null;
-    for (const mm of s.matchAll(/\$(?:\\.|[^$\r\n])+\$/g)) occ.push([mm.index, mm.index + mm[0].length]);
-    if (s.includes("{")) for (const m of s.matchAll(/\{([^{}\r\n]{1,512})\}/g)) {
-      if (m.index > 0 && s[m.index - 1] === "$" || inOcc(m.index, m.index + m[0].length)) continue;
-      const inner = m[1].trim(); if (inner.includes(".")) { out.push({start: m.index, end: m.index + m[0].length, expr: inner, braced: true, lead: ""});
-        occ.push([m.index, m.index + m[0].length]); }
+    const out = [], math = [], braced = [], cache = project ? new Map() : null;
+    for (const mm of s.matchAll(/\$(?:\\.|[^$\r\n])+\$/g)) math.push([mm.index, mm.index + mm[0].length]);
+    if (s.includes("{")) {
+      let mi = 0;
+      for (const m of s.matchAll(/\{([^{}\r\n]{1,512})\}/g)) {
+        const a = m.index, b = a + m[0].length;
+        while (mi < math.length && math[mi][1] <= a) mi++;
+        if (a > 0 && s[a - 1] === "$" || mi < math.length && math[mi][0] < b) continue;
+        const inner = m[1].trim(); if (inner.includes(".")) { out.push({start: a, end: b, expr: inner, braced: true, lead: ""}); braced.push([a, b]); }
+      }
     }
+    const occ = [];
+    for (let i = 0, j = 0; i < math.length || j < braced.length;) occ.push(j >= braced.length || i < math.length && math[i][0] <= braced[j][0] ? math[i++] : braced[j++]);
+    let oi = 0;
     for (const bm of s.matchAll(/(^|[^\w.{@/:])([A-Za-z][A-Za-z0-9_]{0,31})\.([A-Za-z_][A-Za-z0-9_]{0,63})(?![.\w@/:-])/g)) {
       const start = bm.index + bm[1].length, end = bm.index + bm[0].length;
-      if (!inOcc(start, end) && (!project || hasKnownRef(project, bm[2], cache))) out.push({start, end, expr: bm[2] + "." + bm[3], braced: false, lead: bm[1]});
+      while (oi < occ.length && occ[oi][1] <= start) oi++;
+      if ((oi >= occ.length || occ[oi][0] >= end) && (!project || hasKnownRef(project, bm[2], cache))) out.push({start, end, expr: bm[2] + "." + bm[3], braced: false, lead: bm[1]});
     }
     return out.sort((a, b) => a.start - b.start);
   }

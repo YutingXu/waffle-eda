@@ -2885,8 +2885,7 @@
   function slideUnloaded(){endDrag(true);info("The router did not load, so the track was not moved.");}
   function needsDragReroute(d=drag){
     if(!pcb()||d?.kind!=="move"||d.segment||d.detach)return false;
-    const items=doc().items;
-    return [...d.ids].some(id=>isRerouteTarget(items.find(i=>i.id===id)))||slideDrag(d);
+    return doc().items.some(i=>d.ids.has(i.id)&&isRerouteTarget(i))||slideDrag(d);
   }
   function moveReroute(d,delta){
     if(!d?.reroute)return;
@@ -3264,18 +3263,27 @@
     d.translation?.apply(0,0);
     try{
       // here: the layers a hole has lands on where its board region lacks others (WaffleLayers.holeLayers).
-      const terms=[],regions=WaffleLayers.regionsOf(board),here=(hole,part)=>WaffleLayers.holeLayers(hole,part,board,regions);
-      for(const id of d.ids){
-        const it=board.items.find(i=>i.id===id);
-        if(!it)continue;
-        if(it.kind==="via")terms.push({x:it.x,y:it.y,r:(it.diameter||.6)/2,net:it.net||"",via:it,here:here(it,null)});
-        else if(it.kind==="pad")terms.push({x:it.x,y:it.y,w:it.w||0,h:it.h||0,angle:it.angle||0,shape:it.shape,net:it.net||"",layer:it.layer||(it.drill>0?"Multi":"Top"),here:here(it,null)});
-        else if(it.kind==="part")for(const pad of A.pins(it,defs.get(it.def),"pcb"))terms.push({x:pad.at[0],y:pad.at[1],w:pad.w||0,h:pad.h||0,angle:(it.angle||0)+(pad.angle||0),shape:pad.shape,net:it.pinNets?.[pad.number]??pad.net??"",layer:pad.layer||(pad.drill>0?"Multi":it.layer||"Top"),here:here(pad,it)});
+      const byNet=new Map(),regions=WaffleLayers.regionsOf(board),here=(hole,part)=>WaffleLayers.holeLayers(hole,part,board,regions);
+      const addTerm=term=>{const k=term.net||"";let list=byNet.get(k);if(!list)byNet.set(k,list=[]);list.push(term);};
+      for(const it of board.items){
+        if(!d.ids.has(it.id))continue;
+        if(it.kind==="via")addTerm({x:it.x,y:it.y,r:(it.diameter||.6)/2,net:it.net||"",via:it,here:here(it,null)});
+        else if(it.kind==="pad")addTerm({x:it.x,y:it.y,w:it.w||0,h:it.h||0,angle:it.angle||0,shape:it.shape,net:it.net||"",layer:it.layer||(it.drill>0?"Multi":"Top"),here:here(it,null)});
+        else if(it.kind==="part")for(const pad of A.pins(it,defs.get(it.def),"pcb"))addTerm({x:pad.at[0],y:pad.at[1],w:pad.w||0,h:pad.h||0,angle:(it.angle||0)+(pad.angle||0),shape:pad.shape,net:it.pinNets?.[pad.number]??pad.net??"",layer:pad.layer||(pad.drill>0?"Multi":it.layer||"Top"),here:here(pad,it)});
       }
-      if(terms.length){
+      if(byNet.size){
+        const SP=globalThis.WaffleSpatial,termBox=term=>{
+          const rad=(term.r!=null?Math.max(0,term.r):Math.hypot(Math.abs(term.w||0)/2,Math.abs(term.h||0)/2))+2e-4;
+          return Number.isFinite(term.x)&&Number.isFinite(term.y)&&Number.isFinite(rad)?[term.x-rad,term.y-rad,term.x+rad,term.y+rad]:null;
+        };
+        const spatialByNet=new Map();
+        for(const [k,list] of byNet)if(SP&&list.length>=16)spatialByNet.set(k,SP.create(list,termBox,4));
         for(const tr of board.items){
           if(tr.kind!=="track"||d.ids.has(tr.id)||tr.locked||!Array.isArray(tr.points)||tr.points.length<2)continue;
-          const tNet=tr.net||"",hit=pt=>terms.some(term=>(term.net||"")===tNet&&sameCopperLayer(term,tr.layer)&&touchesTerminal(term,pt));
+          const tNet=tr.net||"",list=byNet.get(tNet);
+          if(!list)continue;
+          const tree=spatialByNet.get(tNet);
+          const hit=pt=>(tree?tree.query([pt[0],pt[1],pt[0],pt[1]]):list).some(term=>sameCopperLayer(term,tr.layer)&&touchesTerminal(term,pt));
           const e0=hit(tr.points[0]),e1=hit(tr.points[tr.points.length-1]);
           if(e0||e1)edits.push({tr,e0,e1});
         }

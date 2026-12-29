@@ -18,7 +18,8 @@ globalThis.WaffleConnectivityLive = (() => {
   const {EPS,cmp,sets,contact,contactAt,builder,airwireEdges,joinIslandLinks,order,witness,lessPair,shortKey,pairKey,shortState,restate,terminals}=WaffleConnectivity.kit;
   // (an entity's own features, and where two entities in contact meet: a short's marker)
   const featuresOf=e=>e.fs?e.fs.map(f=>f.shape):[],meetAt=(a,b)=>contactAt(a,b,featuresOf);
-  const caches=new WeakMap(),BIG=24,CHUNK=2048,CUTOUT_CHUNK=64,SCOPE_MAX=256,NEXT_TASK=Symbol();
+  const caches=new WeakMap(),BIG=24,FACTOR=8,MAX_LEVEL=5,OFF=16384,MASK=32767,CHUNK=2048,CUTOUT_CHUNK=64,SCOPE_MAX=256,NEXT_TASK=Symbol();
+  const qx0=new Float64Array(MAX_LEVEL+1),qx1=new Float64Array(MAX_LEVEL+1),qy0=new Float64Array(MAX_LEVEL+1),qy1=new Float64Array(MAX_LEVEL+1);
   // A text's hash: two 32-bit FNV-style lanes in one number below 2^53 (a print keeps a number, not
   // its text).
   function hashText(s){
@@ -83,20 +84,72 @@ globalThis.WaffleConnectivityLive = (() => {
     }
     return work>16384;
   }
+  // Multi-level spatial pyramid: level 0 uses cell size c.cell, level m uses c.cell * 8^m.
+  // Small features live at level 0 with zero extra overhead while c.maxLevel === 0; long tracks and
+  // large regions live at coarser levels so neither big-vs-all nor small-vs-big degrades to O(N * B).
+  function boxBounds(c,bx0,by0,bx1,by1){
+    const cell=c.cell;
+    let x0=Math.floor((bx0-EPS)/cell),x1=Math.floor((bx1+EPS)/cell);
+    let y0=Math.floor((by0-EPS)/cell),y1=Math.floor((by1+EPS)/cell);
+    for(let m=0;m<=MAX_LEVEL;m++){
+      qx0[m]=x0;qx1[m]=x1;qy0[m]=y0;qy1[m]=y1;
+      if(x1-x0<=BIG&&y1-y0<=BIG&&x0>=-OFF&&x1<OFF&&y0>=-OFF&&y1<OFF)return m;
+      x0=Math.floor(x0/FACTOR);x1=Math.floor(x1/FACTOR);
+      y0=Math.floor(y0/FACTOR);y1=Math.floor(y1/FACTOR);
+    }
+    return MAX_LEVEL+1;
+  }
+  function markOccupied(c,lv,x,y,k){
+    const occ=c.occ,grids=c.grids;
+    while(lv<MAX_LEVEL){
+      const px=x>>3,py=y>>3,pk=((px+OFF)<<15)|(py+OFF);
+      const next=occ[lv+1];
+      const kids=next.get(pk);
+      const was=!!kids||!!grids[lv+1]?.has(pk);
+      if(kids)kids.push(k);else next.set(pk,[k]);
+      if(was)return;
+      x=px;y=py;k=pk;lv++;
+    }
+  }
+  function unmarkOccupied(c,lv,x,y,k){
+    const occ=c.occ,grids=c.grids;
+    while(lv<MAX_LEVEL){
+      const px=x>>3,py=y>>3,pk=((px+OFF)<<15)|(py+OFF);
+      const next=occ[lv+1],kids=next.get(pk);
+      if(!kids)return;
+      const idx=kids.indexOf(k);
+      if(idx>=0){kids[idx]=kids[kids.length-1];kids.pop();}
+      if(kids.length)return;
+      next.delete(pk);
+      if(grids[lv+1]?.has(pk))return;
+      x=px;y=py;k=pk;lv++;
+    }
+  }
+  function ensureOcc(c){
+    if(c.occ)return;
+    c.occ=Array.from({length:MAX_LEVEL+1},()=>new Map());
+    for(const k of c.grid.keys())markOccupied(c,0,(k>>15)-OFF,(k&MASK)-OFF,k);
+  }
   function unplace(c,f){
     if(c.big.delete(f))return;
     const box=f.box,bx0=box[0],by0=box[1],bx1=box[2],by1=box[3];
     if(!(Number.isFinite(bx0)&&Number.isFinite(by0)&&Number.isFinite(bx1)&&Number.isFinite(by1)))return;
-    const cell=c.cell,grid=c.grid;
-    const x0=Math.floor((bx0-EPS)/cell),x1=Math.floor((bx1+EPS)/cell),y0=Math.floor((by0-EPS)/cell),y1=Math.floor((by1+EPS)/cell);
+    const m=boxBounds(c,bx0,by0,bx1,by1);
+    if(m>MAX_LEVEL)return;
+    const grid=c.grids[m];
+    if(!grid)return;
+    const x0=qx0[m],x1=qx1[m],y0=qy0[m],y1=qy1[m],occ=c.occ;
     for(let x=x0;x<=x1;x++){
-      const xk=(x&32767)<<15;
+      const xk=(x+OFF)<<15;
       for(let y=y0;y<=y1;y++){
-        const k=xk|(y&32767),l=grid.get(k);
+        const k=xk|(y+OFF),l=grid.get(k);
         if(!l)continue;
         const i=l.indexOf(f);
         if(i>=0){l[i]=l[l.length-1];l.pop();}
-        if(!l.length)grid.delete(k);
+        if(!l.length){
+          grid.delete(k);
+          if(occ&&(m===0||!occ[m].has(k)))unmarkOccupied(c,m,x,y,k);
+        }
       }
     }
   }
@@ -111,16 +164,68 @@ globalThis.WaffleConnectivityLive = (() => {
     for(let j=0;j<fl.length;j++){const o=fl[j];c.contacts--;const ol=o.links;if(ol){const i=ol.indexOf(f);if(i>=0){ol[i]=ol[ol.length-1];ol.pop();}}}
     f.links=null;
   }
+  function testList(c,f,l,stamp,fe,bx0,by0,ex1,ey1,fl0,fl1){
+    let tested=0;
+    for(let i=0;i<l.length;i++){
+      const g=l[i];
+      if(g.q===stamp||g.e===fe)continue;
+      g.q=stamp;
+      const gb=g.box;
+      if(gb[0]>ex1||bx0>gb[2]+EPS||gb[1]>ey1||by0>gb[3]+EPS||fl1<g.layers[0]||g.layers[1]<fl0)continue;
+      tested++;if(contact(f.shape,g.shape))link(c,f,g);
+    }
+    return tested;
+  }
+  function testBig(c,f,stamp,fe,bx0,by0,ex1,ey1,fl0,fl1){
+    let tested=0;
+    for(const g of c.big){
+      if(g.q===stamp||g.e===fe)continue;
+      g.q=stamp;
+      const gb=g.box;
+      if(gb[0]>ex1||bx0>gb[2]+EPS||gb[1]>ey1||by0>gb[3]+EPS||fl1<g.layers[0]||g.layers[1]<fl0)continue;
+      tested++;if(contact(f.shape,g.shape))link(c,f,g);
+    }
+    return tested;
+  }
+  function testUp(c,f,fromLv,x0,x1,y0,y1,stamp,fe,bx0,by0,ex1,ey1,fl0,fl1){
+    const grids=c.grids,maxL=c.maxLevel;
+    let tested=0,ux0=x0,ux1=x1,uy0=y0,uy1=y1;
+    for(let m=fromLv+1;m<=maxL;m++){
+      ux0>>=3;ux1>>=3;uy0>>=3;uy1>>=3;
+      const gm=grids[m];
+      if(!gm||!gm.size)continue;
+      for(let x=ux0;x<=ux1;x++){
+        const xk=(x+OFF)<<15;
+        for(let y=uy0;y<=uy1;y++){
+          const l=gm.get(xk|(y+OFF));
+          if(l)tested+=testList(c,f,l,stamp,fe,bx0,by0,ex1,ey1,fl0,fl1);
+        }
+      }
+    }
+    return tested;
+  }
+  function visitDown(c,f,lv,kids,stamp,fe,bx0,by0,ex1,ey1,fl0,fl1){
+    const gl=c.grids[lv],ol=lv>0?c.occ[lv]:null;
+    const ax0=qx0[lv],ax1=qx1[lv],ay0=qy0[lv],ay1=qy1[lv];
+    let tested=0;
+    for(let i=0;i<kids.length;i++){
+      const ck=kids[i],cx=(ck>>15)-OFF,cy=(ck&MASK)-OFF;
+      if(cx<ax0||cx>ax1||cy<ay0||cy>ay1)continue;
+      if(gl){const l=gl.get(ck);if(l)tested+=testList(c,f,l,stamp,fe,bx0,by0,ex1,ey1,fl0,fl1);}
+      if(ol){const gk=ol.get(ck);if(gk)tested+=visitDown(c,f,lv-1,gk,stamp,fe,bx0,by0,ex1,ey1,fl0,fl1);}
+    }
+    return tested;
+  }
   // A feature's contacts with what is already placed; then it is placed itself.
   function connect(c,f,stamp,all){
     const box=f.box,bx0=box[0],by0=box[1],bx1=box[2],by1=box[3];
     if(!(Number.isFinite(bx0)&&Number.isFinite(by0)&&Number.isFinite(bx1)&&Number.isFinite(by1))){c.odd.add(f);return 0;}
-    const cell=c.cell,fe=f.e,fl0=f.layers[0],fl1=f.layers[1],ex1=bx1+EPS,ey1=by1+EPS;
-    const isBig=(bx1-bx0)/cell>BIG||(by1-by0)/cell>BIG;
+    const fe=f.e,fl0=f.layers[0],fl1=f.layers[1],ex1=bx1+EPS,ey1=by1+EPS;
+    const own=boxBounds(c,bx0,by0,bx1,by1);
     let tested=0;
     // (a test that ends the pass, shapesOf, leaves no contact of a feature that is not placed)
     try{
-      if(isBig){
+      if(own>MAX_LEVEL){
         for(const r of all){
           const fs=r.feats;
           for(let i=0;i<fs.length;i++){
@@ -135,57 +240,64 @@ globalThis.WaffleConnectivityLive = (() => {
         c.big.add(f);f.placed=true;
         return tested;
       }
-      const x0=Math.floor((bx0-EPS)/cell),x1=Math.floor(ex1/cell),y0=Math.floor((by0-EPS)/cell),y1=Math.floor(ey1/cell),grid=c.grid;
-      if(x0===x1&&y0===y1){
-        const k=(x0&32767)<<15|(y0&32767),l=grid.get(k);
-        if(l)for(let i=0;i<l.length;i++){
-          const g=l[i];
-          if(g.q===stamp||g.e===fe)continue;
-          g.q=stamp;
-          const gb=g.box;
-          if(gb[0]>ex1||bx0>gb[2]+EPS||gb[1]>ey1||by0>gb[3]+EPS||fl1<g.layers[0]||g.layers[1]<fl0)continue;
-          tested++;if(contact(f.shape,g.shape))link(c,f,g);
+      const x0=qx0[own],x1=qx1[own],y0=qy0[own],y1=qy1[own];
+      if(own===0){
+        const grid=c.grid;
+        if(x0===x1&&y0===y1){
+          const k=((x0+OFF)<<15)|(y0+OFF),l=grid.get(k);
+          if(l)tested+=testList(c,f,l,stamp,fe,bx0,by0,ex1,ey1,fl0,fl1);
+          if(c.maxLevel>0)tested+=testUp(c,f,0,x0,x1,y0,y1,stamp,fe,bx0,by0,ex1,ey1,fl0,fl1);
+          if(c.big.size)tested+=testBig(c,f,stamp,fe,bx0,by0,ex1,ey1,fl0,fl1);
+          if(l)l.push(f);else{grid.set(k,[f]);if(c.occ)markOccupied(c,0,x0,y0,k);}
+          f.placed=true;
+          return tested;
         }
-        if(c.big.size)for(const g of c.big){
-          if(g.q===stamp||g.e===fe)continue;
-          g.q=stamp;
-          const gb=g.box;
-          if(gb[0]>ex1||bx0>gb[2]+EPS||gb[1]>ey1||by0>gb[3]+EPS||fl1<g.layers[0]||g.layers[1]<fl0)continue;
-          tested++;if(contact(f.shape,g.shape))link(c,f,g);
+        for(let x=x0;x<=x1;x++){
+          const xk=(x+OFF)<<15;
+          for(let y=y0;y<=y1;y++){
+            const l=grid.get(xk|(y+OFF));
+            if(l)tested+=testList(c,f,l,stamp,fe,bx0,by0,ex1,ey1,fl0,fl1);
+          }
         }
-        if(l)l.push(f);else grid.set(k,[f]);
+        if(c.maxLevel>0)tested+=testUp(c,f,0,x0,x1,y0,y1,stamp,fe,bx0,by0,ex1,ey1,fl0,fl1);
+        if(c.big.size)tested+=testBig(c,f,stamp,fe,bx0,by0,ex1,ey1,fl0,fl1);
+        for(let x=x0;x<=x1;x++){
+          const xk=(x+OFF)<<15;
+          for(let y=y0;y<=y1;y++){
+            const k=xk|(y+OFF),l=grid.get(k);
+            if(l)l.push(f);else{grid.set(k,[f]);if(c.occ)markOccupied(c,0,x,y,k);}
+          }
+        }
         f.placed=true;
         return tested;
       }
+      ensureOcc(c);
+      const grids=c.grids,occ=c.occ;
+      const ownGrid=grids[own]||(grids[own]=new Map()),ownOcc=occ[own];
       for(let x=x0;x<=x1;x++){
-        const xk=(x&32767)<<15;
+        const xk=(x+OFF)<<15;
         for(let y=y0;y<=y1;y++){
-          const l=grid.get(xk|(y&32767));
-          if(!l)continue;
-          for(let i=0;i<l.length;i++){
-            const g=l[i];
-            if(g.q===stamp||g.e===fe)continue;
-            g.q=stamp;
-            const gb=g.box;
-            if(gb[0]>ex1||bx0>gb[2]+EPS||gb[1]>ey1||by0>gb[3]+EPS||fl1<g.layers[0]||g.layers[1]<fl0)continue;
-            tested++;if(contact(f.shape,g.shape))link(c,f,g);
+          const k=xk|(y+OFF),l=ownGrid.get(k);
+          if(l)tested+=testList(c,f,l,stamp,fe,bx0,by0,ex1,ey1,fl0,fl1);
+          const kids=ownOcc.get(k);
+          if(kids)tested+=visitDown(c,f,own-1,kids,stamp,fe,bx0,by0,ex1,ey1,fl0,fl1);
+        }
+      }
+      if(c.maxLevel>own)tested+=testUp(c,f,own,x0,x1,y0,y1,stamp,fe,bx0,by0,ex1,ey1,fl0,fl1);
+      if(c.big.size)tested+=testBig(c,f,stamp,fe,bx0,by0,ex1,ey1,fl0,fl1);
+      for(let x=x0;x<=x1;x++){
+        const xk=(x+OFF)<<15;
+        for(let y=y0;y<=y1;y++){
+          const k=xk|(y+OFF),l=ownGrid.get(k);
+          if(l)l.push(f);
+          else{
+            const was=ownOcc.has(k);
+            ownGrid.set(k,[f]);
+            if(!was)markOccupied(c,own,x,y,k);
           }
         }
       }
-      if(c.big.size)for(const g of c.big){
-        if(g.q===stamp||g.e===fe)continue;
-        g.q=stamp;
-        const gb=g.box;
-        if(gb[0]>ex1||bx0>gb[2]+EPS||gb[1]>ey1||by0>gb[3]+EPS||fl1<g.layers[0]||g.layers[1]<fl0)continue;
-        tested++;if(contact(f.shape,g.shape))link(c,f,g);
-      }
-      for(let x=x0;x<=x1;x++){
-        const xk=(x&32767)<<15;
-        for(let y=y0;y<=y1;y++){
-          const k=xk|(y&32767),l=grid.get(k);
-          if(l)l.push(f);else grid.set(k,[f]);
-        }
-      }
+      if(own>c.maxLevel)c.maxLevel=own;
     }catch(e){unlink(c,f);throw e;}
     f.placed=true;
     return tested;
@@ -1479,7 +1591,8 @@ globalThis.WaffleConnectivityLive = (() => {
     if(c&&(c.cutouts!==cutouts||c.tieModule!==ties))c=null;
     if(!c){
       if(isView(doc))return null;
-      c={items:new Map(),artwork:[],artworkKey:NO_COPPER,grid:new Map(),big:new Set(),odd:new Set(),contacts:0,cell:0,air:new Map(),stamp:0,byDef:new Map(),pend:new Set(),hot:[],builder:null,cutouts,tieModule:ties};cache.set(doc,c);
+      const grid=new Map();
+      c={items:new Map(),artwork:[],artworkKey:NO_COPPER,grid,grids:[grid],occ:null,maxLevel:0,big:new Set(),odd:new Set(),contacts:0,cell:0,air:new Map(),stamp:0,byDef:new Map(),pend:new Set(),hot:[],builder:null,cutouts,tieModule:ties};cache.set(doc,c);
       if(Weak&&doc.id!=null)boards.set(doc.id,new Weak(doc));
     }
     const drop=()=>cache.delete(doc);

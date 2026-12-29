@@ -804,13 +804,7 @@ globalThis.Waffle = (() => {
       if (i.kind === "netlabel" && !Sem.isBus(i.text)) { const k = node([i.x, i.y]); if (i.text) names.push([k, i.text]); tags.push([k, i.id]); }
       if (Sem.KINDS.has(i.kind)) for (const [p, name, entry] of Sem.netSources(i)) { const k = node(p); if (isNetTag(i)) tags.push([k, i.id]); else nodes?.push([i.id + "/" + entry, k]); if (name) names.push([k, name]); else entryNodes.add(k); }
     }
-    const rows = new Map(), cols = new Map(), add = (m, k, v) => { if (!m.has(k)) m.set(k, []); m.get(k).push(v); };
-    for (const [k, p] of coords) { add(rows, Math.round(p[1] * 10000), [k, p]); add(cols, Math.round(p[0] * 10000), [k, p]); }
-    for (const [w, k] of wires) for (let n = 1; n < w.points.length; n++) {
-      const a = w.points[n - 1], b = w.points[n];
-      if (a[1] === b[1] || a[0] === b[0]) { const axis = a[1] === b[1] ? rows : cols, at = Math.round((a[1] === b[1] ? a[1] : a[0]) * 10000); for (let d = -2; d <= 2; d++) for (const [j, p] of axis.get(at + d) || []) if (nearSegment(p, a, b) < wireContactTolerance) join(k, j); }
-      else for (const [j, p] of coords) if (nearSegment(p, a, b) < wireContactTolerance) join(k, j);
-    }
+    Sem.joinSegments(coords, wires, wireContactTolerance, join, 2);
     const harness = Host.get("harness"), harnessBind = harness?.bindLocal?.(harness?.harnessNetworks?.(doc, {masked}), {node, parent, join});
     let wiredRoots;
     for (const c of contacts) {

@@ -238,7 +238,11 @@ globalThis.WaffleSwap = (() => {
   // Pad pairing [oldIndex,newIndex] into a and b (all terminals, or one gate's pins): by number
   // when the definitions' numbers match, else in order.
   function pairing(fromDef,toDef,kind,a=terminals(fromDef,kind),b=terminals(toDef,kind)){
-    if(signature(fromDef,kind)===signature(toDef,kind))return a.map((p,i)=>[i,b.findIndex(q=>String(q.number)===String(p.number))]);
+    if(signature(fromDef,kind)===signature(toDef,kind)){
+      const byNum=new Map();
+      for(let j=0;j<b.length;j++){const k=String(b[j].number);if(!byNum.has(k))byNum.set(k,j);}
+      return a.map((p,i)=>[i,byNum.get(String(p.number))??-1]);
+    }
     return a.map((_,i)=>[i,i]).filter(([,j])=>j<b.length);
   }
   function remapNets(item,fromDef,toDef){
@@ -253,8 +257,8 @@ globalThis.WaffleSwap = (() => {
   function retarget(docs,defs,entries,target,valueFrom){
     const ops=[],wires=[];
     for(const doc of docs){
-      const mine=entries.filter(e=>doc.items.includes(e));if(!mine.length)continue;
-      const moves=[];
+      const docItems=new Set(doc.items),mine=entries.filter(e=>docItems.has(e));if(!mine.length)continue;
+      const moves=[],startOp=ops.length;
       for(const item of mine){
         const from=defs.get(item.def),set={def:target.id};
         if(!geom(target,doc.kind))continue;
@@ -264,7 +268,7 @@ globalThis.WaffleSwap = (() => {
         if(doc.kind==="schematic")moves.push(...pinMoves(item,from,"schematic",{defObject:target},pairing(from,target,"schematic",A().pins(item,from,"schematic"),A().pins(item,target,"schematic"))));
       }
       if(!moves.length)continue;
-      const mineOps=ops.filter(o=>o.doc===doc.id),w=connected(doc,defs,mineOps,moves);
+      const mineOps=ops.slice(startOp),w=connected(doc,defs,mineOps,moves);
       if(!w)return {ops,wires,error:"The new pins would join or split nets in "+doc.name+". Rewire by hand."};
       ops.push(...w.ops);wires.push(...w.wires);
     }
@@ -273,11 +277,11 @@ globalThis.WaffleSwap = (() => {
   // Parts that follow: the part, other ids given in opts.ids with the same def (on either side), and with
   // opts.project, linked parts (same link and def) in other documents.
   function targets(doc,defs,part,opts){
-    const docs=opts.project?.documents||[doc],ids=new Set([part.id,...(opts.ids||[])]),out=[];
+    const docs=opts.project?.documents||[doc],ids=new Set([part.id,...(opts.ids||[])]),out=[],seen=new Set();
     const links=new Set(),def=primaryDef(defs.get(part.def),defs),same=i=>i.kind==="part"&&primaryDef(defs.get(i.def),defs)===def;
-    for(const i of doc.items)if(ids.has(i.id)&&same(i)){out.push(i);if(i.link)links.add(i.link);}
+    for(const i of doc.items)if(ids.has(i.id)&&same(i)){out.push(i);seen.add(i);if(i.link)links.add(i.link);}
     if(opts.project&&opts.linked!==false)for(const d of docs)for(const i of d.items)
-      if(same(i)&&i.link&&links.has(i.link)&&!out.includes(i))out.push(i);
+      if(same(i)&&i.link&&links.has(i.link)&&!seen.has(i)){out.push(i);seen.add(i);}
     return {docs,items:out};
   }
   // Switch a placed component (and optionally its linked counterpart) to another named footprint
@@ -294,8 +298,9 @@ globalThis.WaffleSwap = (() => {
       return fail(part.ref+" already uses "+target.name+".");
     const {docs,items}=targets(doc,defs,part,opts),ops=[];
     for(const d of docs){
+      const docItems=new Set(d.items);
       for(const item of items){
-        if(!d.items.includes(item))continue;
+        if(!docItems.has(item))continue;
         const itemDef=defs.get(item.def),isDefault=itemDef?.footprint&&String(itemDef.footprint.name||"").trim().toUpperCase()===String(target.name||"").trim().toUpperCase();
         const set={footprintName:isDefault?null:target.name};
         if(d.kind==="pcb"&&item.pinNets){
@@ -358,24 +363,41 @@ globalThis.WaffleSwap = (() => {
   // touched (optional): a list that receives what the call changed, as the undo journal's hints.
   function apply(project,plan,touched){
     if(!plan?.ok)return project;
-    for(const d of plan.addDefs||[])if(!project.library.some(x=>x.id===d.id)){const copy=JSON.parse(JSON.stringify(d));project.library.push(copy);touched?.push({library:[copy]});}
+    const libById=new Map();
+    for(const d of project.library)if(!libById.has(d.id))libById.set(d.id,d);
+    let libLen=project.library.length;
+    const defOf=id=>{
+      if(project.library.length<libLen){libById.clear();libLen=0;}
+      if(project.library.length!==libLen){
+        for(let i=libLen;i<project.library.length;i++){const d=project.library[i];if(!libById.has(d.id))libById.set(d.id,d);}
+        libLen=project.library.length;
+      }
+      return libById.get(id);
+    };
+    for(const d of plan.addDefs||[])if(!libById.has(d.id)){const copy=JSON.parse(JSON.stringify(d));project.library.push(copy);libById.set(copy.id,copy);libLen=project.library.length;touched?.push({library:[copy]});}
     const docs=new Map(project.documents.map(d=>[d.id,d])),owners=new Map(),found=(d,item)=>{if(!owners.has(d))owners.set(d,new Set());owners.get(d).add(item);return item;};
+    const byDocItems=new Map();
+    const docItems=d=>{
+      let m=byDocItems.get(d);
+      if(!m){m=new Map();for(const i of d.items)if(!m.has(i.id))m.set(i.id,i);byDocItems.set(d,m);}
+      return m;
+    };
     const find=(docId,id)=>{
-      const d=docs.get(docId);const hit=d?.items.find(i=>i.id===id);if(hit)return found(d,hit);
-      for(const x of project.documents){const i=x.items.find(i=>i.id===id);if(i)return found(x,i);}return null;};
+      const d=docs.get(docId);const hit=d&&docItems(d).get(id);if(hit)return found(d,hit);
+      for(const x of project.documents){const i=docItems(x).get(id);if(i)return found(x,i);}return null;};
     const flips=new Map();let lies;
     for(const op of plan.ops)if(op.side){if(!flips.has(op.doc))flips.set(op.doc,[]);flips.get(op.doc).push({id:op.id,to:{side:op.side,...op.set}});}
     for(const [id,moves] of flips){const flipped=B().place(docs.get(id),project,moves);touched?.push(flipped);}
     for(const op of plan.ops){
       const item=find(op.doc,op.id);if(!item)continue;
       let set=op.set;
-      const board=docs.get(op.doc),pcb=board?.kind==="pcb",left=pcb&&("def" in set||"footprintName" in set)&&{def:project.library.find(d=>d.id===item.def),footprintName:item.footprintName};
+      const board=docs.get(op.doc),pcb=board?.kind==="pcb",left=pcb&&("def" in set||"footprintName" in set)&&{def:defOf(item.def),footprintName:item.footprintName};
       if(set.def&&pcb){
-        const library=[],def=B().redefine(board,project,item,project.library.find(d=>d.id===set.def),library,lies??=A().pcbMirror.lying(project));
+        const library=[],def=B().redefine(board,project,item,defOf(set.def),library,lies??=A().pcbMirror.lying(project));
         set={...set,def:def.id};touched?.push({...(library.length&&{library}),...(board.pcbDrawing?.annotations?.[item.sourceRecord]&&{doc:board,fields:["pcbDrawing"]})});
       }
       for(const [k,v] of Object.entries(set)){if(v===null)delete item[k];else item[k]=typeof v==="object"?JSON.parse(JSON.stringify(v)):v;}
-      if(left&&B().leaveBody(item,left,project.library.find(d=>d.id===item.def)))(plan.bodies||=[]).push(item.ref);
+      if(left&&B().leaveBody(item,left,defOf(item.def)))(plan.bodies||=[]).push(item.ref);
     }
     A().locks.automatic("attached",plan.wires||[]);
     for(const w of plan.wires||[]){const item=find(w.doc,w.id);if(item)item.points=w.points.map(p=>p.slice());}
@@ -391,7 +413,7 @@ globalThis.WaffleSwap = (() => {
   // ctx: a WaffleProjectSession.command with selection(). A picker stays open through edits and refreshes, so its choice is
   // planned on the project as it is then; one that comes too late says why.
   function run(action,ctx){
-    const {project,doc,defs}=ctx,sel=ctx.selection(),chosen=doc.items.filter(i=>i.kind==="part"&&sel.includes(i.id));
+    const {project,doc,defs}=ctx,sel=ctx.selection(),selSet=new Set(sel),chosen=doc.items.filter(i=>i.kind==="part"&&selSet.has(i.id));
     // Two parts that trade places are both needed; a new footprint or library part goes to the unlocked ones.
     const free=A().locks.group(chosen,{moves:new Set()}),parts=/^swap-components/.test(action)?chosen:free.items;
     const commit=plan=>{if(!plan.ok){ctx.info(plan.message);return false;}const touched=[],done=new Set(plan.ops.map(o=>o.id)),left=parts.filter(p=>!done.has(p.id)).map(p=>p.ref);

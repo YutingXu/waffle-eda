@@ -621,30 +621,83 @@ globalThis.WafflePCB = (() => {
   // fills agree.
   function bridgeHoles(outer,holes){
     const area=r=>{let s=0;for(let i=0;i<r.length;i++){const a=r[i],b=r[(i+1)%r.length];s+=a[0]*b[1]-b[0]*a[1];}return s;};
-    let ring=area(outer)>=0?outer.slice():outer.slice().reverse();
+    const base=area(outer)>=0?outer.slice():outer.slice().reverse();
+    if(!holes.length)return base;
     const list=holes.map(h=>{
       const q=area(h)<=0?h.slice():h.slice().reverse();let m=0;
       for(let i=1;i<q.length;i++)if(q[i][0]>q[m][0]||(q[i][0]===q[m][0]&&q[i][1]<q[m][1]))m=i;
       return {q,m,x:q[m][0]};
     }).sort((a,b)=>b.x-a.x);
+    let total=base.length,maxEids=base.length;
+    for(const {q} of list){total+=q.length+3;maxEids+=q.length+4;}
+    // Compress the U <= H distinct hole query y-coordinates into a segment tree of size 2*M.
+    // Each edge covers a half-open y-range [lo, hi) -> O(log U) canonical nodes; split edges are
+    // marked dead and swap-popped on visit, guaranteeing O(V log H) time and O(V log H) memory.
+    const ys=list.map(h=>h.q[h.m][1]).sort((a,b)=>a-b);
+    let U=0;for(let i=0;i<ys.length;i++)if(!U||ys[i]!==ys[U-1])ys[U++]=ys[i];
+    ys.length=U;
+    let M=1;while(M<U)M<<=1;
+    const tree=new Array(2*M),lower=v=>{let lo=0,hi=U;while(lo<hi){const mid=(lo+hi)>>>1;if(ys[mid]<v)lo=mid+1;else hi=mid;}return lo;};
+    const pt=new Array(total),next=new Int32Array(total),ord=new Float64Array(total);
+    const nodeEdge=new Int32Array(total).fill(-1),edgeNode=new Int32Array(maxEids),dead=new Uint8Array(maxEids);
+    let n=0,head=0,eidCount=0;
+    const kill=k=>{const id=nodeEdge[k];if(id>=0){dead[id]=1;nodeEdge[k]=-1;}};
+    const index=k=>{
+      const y1=pt[k][1],y2=pt[next[k]][1];if(y1===y2)return;
+      const L=lower(y1<y2?y1:y2),R=lower(y1<y2?y2:y1)-1;if(L>R)return;
+      const id=eidCount++;edgeNode[id]=k;nodeEdge[k]=id;
+      for(let l=L+M,r=R+M;l<=r;l>>=1,r>>=1){
+        if(l&1){(tree[l]||(tree[l]=[])).push(id);l++;}
+        if(!(r&1)){(tree[r]||(tree[r]=[])).push(id);r--;}
+      }
+    };
+    const renumber=()=>{let k=head,i=0;do{ord[k]=i++;k=next[k];}while(k!==head);};
+    for(const p of base){pt[n]=p;next[n]=n+1;ord[n]=n;n++;}
+    next[n-1]=0;
+    for(let k=0;k<n;k++)index(k);
+    const same=(u,w)=>u[0]===w[0]&&u[1]===w[1];
     for(const {q,m} of list){
-      const M=q[m],n=ring.length;let best=Infinity,edge=-1;
-      for(let i=0;i<n;i++){
-        const a=ring[i],b=ring[(i+1)%n];
-        if((a[1]<=M[1])===(b[1]<=M[1]))continue;
-        const x=a[0]+(M[1]-a[1])*(b[0]-a[0])/(b[1]-a[1]);
-        if(x>M[0]&&x<best){best=x;edge=i;}
+      const mp=q[m],my=mp[1],mx=mp[0];let best=Infinity,edge=-1;
+      for(let v=lower(my)+M;v>0;v>>=1){
+        const b=tree[v];if(!b)continue;
+        for(let i=b.length-1;i>=0;i--){
+          const id=b[i];
+          if(dead[id]){b[i]=b[b.length-1];b.pop();continue;}
+          const k=edgeNode[id],a=pt[k],p=pt[next[k]];
+          if((a[1]<=my)===(p[1]<=my))continue;
+          const x=a[0]+(my-a[1])*(p[0]-a[0])/(p[1]-a[1]);
+          if(x>mx&&(x<best||(x===best&&ord[k]<ord[edge]))){best=x;edge=k;}
+        }
       }
       if(edge<0)return null;
-      if(edge===n-1){ring=[ring[n-1],...ring.slice(0,n-1)];edge=0;}
-      const a=ring[edge],b=ring[(edge+1)%n],H=[best,M[1]];
-      const loop=[];for(let k=0;k<=q.length;k++)loop.push(q[(m+k)%q.length]);
-      const same=(u,w)=>u[0]===w[0]&&u[1]===w[1];
-      // The hit point is a vertex when the ray ends on one; otherwise it splits the edge.
-      ring=same(H,b)?[...ring.slice(0,edge+2),...loop,b,...ring.slice(edge+2)]
-        :same(H,a)?[...ring.slice(0,edge+1),...loop,a,...ring.slice(edge+1)]
-        :[...ring.slice(0,edge+1),H,...loop,H,...ring.slice(edge+1)];
+      if(next[edge]===head){head=edge;renumber();}
+      const after=next[edge],a=pt[edge],b=pt[after],H=[best,my],start=n;
+      let anchor=edge,tailNext=after,reindexEdge=false;
+      if(same(H,b)){
+        anchor=after;tailNext=next[after];kill(after);
+        for(let k=0;k<=q.length;k++)pt[n++]=q[(m+k)%q.length];
+        pt[n++]=b;
+      }else if(same(H,a)){
+        kill(edge);
+        for(let k=0;k<=q.length;k++)pt[n++]=q[(m+k)%q.length];
+        pt[n++]=a;
+      }else{
+        kill(edge);reindexEdge=true;
+        pt[n++]=H;
+        for(let k=0;k<=q.length;k++)pt[n++]=q[(m+k)%q.length];
+        pt[n++]=H;
+      }
+      const added=n-start;
+      for(let k=start;k<n-1;k++)next[k]=k+1;
+      next[n-1]=tailNext;next[anchor]=start;
+      let lo=ord[anchor],hi=tailNext===head?lo+added+1:ord[tailNext],step=(hi-lo)/(added+1);
+      if(!(step>Math.abs(hi)*1e-14&&lo+added*step<hi)){renumber();lo=ord[anchor];hi=tailNext===head?lo+added+1:ord[tailNext];step=(hi-lo)/(added+1);}
+      for(let k=start,j=1;k<n;k++,j++)ord[k]=lo+j*step;
+      if(reindexEdge)index(edge);
+      for(let k=start;k<n;k++)index(k);
     }
+    const ring=new Array(n);let k=head,i=0;do{ring[i++]=pt[k];k=next[k];}while(k!==head);
+    ring.length=i;
     return ring;
   }
   function addBoardCutout(doc,g){

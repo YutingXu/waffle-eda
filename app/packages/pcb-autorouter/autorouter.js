@@ -703,8 +703,8 @@ function WaffleRouteCore(geometry = globalThis.WaffleGeometry) {
     order.sort((a, b) => b.priority - a.priority || a.span - b.span || a.n - b.n);
     if (partner.size) {
       // pairs first, the follower right after its lead
-      const lead = order.filter(r => partner.get(r.n)?.follower !== undefined), followers = new Set(order.filter(r => partner.get(r.n)?.lead !== undefined));
-      const rest = order.filter(r => !followers.has(r) && !lead.includes(r));
+      const lead = order.filter(r => partner.get(r.n)?.follower !== undefined), leadSet = new Set(lead), followers = new Set(order.filter(r => partner.get(r.n)?.lead !== undefined));
+      const rest = order.filter(r => !followers.has(r) && !leadSet.has(r));
       order.length = 0;
       for (const r of lead) { order.push(r); const f = recs[partner.get(r.n).follower]; if (f) { order.push(f); followers.delete(f); } }
       order.push(...followers, ...rest);
@@ -833,7 +833,9 @@ function WaffleRouteCore(geometry = globalThis.WaffleGeometry) {
       };
       function groute(n, a, b) {
         const ta = job.terms[a], tb = job.terms[b], lm = nets[n].lm;
-        gstamp++;
+        gstamp += 2;
+        if (gstamp > 0xfffffff0) { gst.fill(0); gstamp = 2; }
+        const closed = gstamp + 1;
         gq.clear();
         const tgx = Math.floor((tb.x - ox) / g / GK), tgy = Math.floor((tb.y - oy) / g / GK);
         const targets = new Set();
@@ -844,9 +846,12 @@ function WaffleRouteCore(geometry = globalThis.WaffleGeometry) {
         let found = -1, guard = 0;
         while (gq.size && guard++ < 4 * GL) {
           const id = gq.pop();
+          if (gst[id] === closed) continue;
+          gst[id] = closed;
           if (targets.has(id)) { found = id; break; }
           const l = (id / GN) | 0, c = id - l * GN, x = c % GW, y = (c / GW) | 0, gc = gcost[id];
           const step = (nid, base) => {
+            if (gst[nid] === closed) return;
             const over = Math.max(0, use[nid] + (mine?.has(nid) ? 0 : 1) - cap[nid]);
             const cost = gc + (base + ghist[nid]) * (1 + pf * over) + (cap[nid] < 0.5 ? 4 : 0);
             if (gst[nid] !== gstamp || cost < gcost[nid] - 1e-9) { gst[nid] = gstamp; gcost[nid] = cost; gfrom[nid] = id; gq.push(cost + h(nid), nid); }
@@ -1126,22 +1131,26 @@ function WaffleRouteCore(geometry = globalThis.WaffleGeometry) {
     }
     // Replace 90 degree corners by two 45 degree corners, as long as the setback allows.
     function recornerVerts(n, v, setback) {
+      if (v.length < 3) return v;
+      const out = [v[0]];
       for (let i = 1; i < v.length - 1; i++) {
-        const d1 = sdir(v[i - 1], v[i]), d2 = sdir(v[i], v[i + 1]);
-        if (d1[0] * d2[0] + d1[1] * d2[1] !== 0) continue;
-        const kmax = Math.min(steps(v[i - 1], v[i]) - (i > 1 ? 1 : 0), steps(v[i], v[i + 1]) - (i + 2 < v.length ? 1 : 0), setback);
+        const prev = out[out.length - 1], cur = v[i], next = v[i + 1];
+        const d1 = sdir(prev, cur), d2 = sdir(cur, next);
+        if (d1[0] * d2[0] + d1[1] * d2[1] !== 0) { out.push(cur); continue; }
+        const kmax = Math.min(steps(prev, cur) - (out.length > 1 ? 1 : 0), steps(cur, next) - (i + 2 < v.length ? 1 : 0), setback);
+        let replaced = false;
         for (let k = kmax; k >= 1; k--) {
-          const from = v[i] - (d1[1] * W + d1[0]) * k, to = v[i] + (d2[1] * W + d2[0]) * k, cells = leg(from, to);
+          const from = cur - (d1[1] * W + d1[0]) * k, to = cur + (d2[1] * W + d2[0]) * k, cells = leg(from, to);
           if (!cells || !legalLeg(n, from, cells)) continue;
-          const repl = [];
-          if (from !== v[i - 1]) repl.push(from);
-          if (to !== v[i + 1]) repl.push(to);
-          v = [...v.slice(0, i), ...repl, ...v.slice(i + 1)];
-          i += repl.length - 1;
+          if (from !== prev) out.push(from);
+          if (to !== next) out.push(to);
+          replaced = true;
           break;
         }
+        if (!replaced) out.push(cur);
       }
-      return v;
+      out.push(v[v.length - 1]);
+      return out;
     }
     const straightenRun = (n, nodes) => expand(straightenVerts(n, corners(nodes)));
     const recornerRun = (n, nodes, setback) => expand(recornerVerts(n, corners(nodes), setback));
@@ -2065,11 +2074,12 @@ globalThis.WaffleAutorouter = (() => {
     const endsOf = a => [a.net, a.from, a.to].join();
     const choosers = {}, allRouted = () => !!inspected && !airwires.length;
     function survey() {
-      const nets0 = netList?.picked() || sel.nets, conns0 = connList && new Set(connList.picked().map(i => endsOf(airwires[+i])));
+      const nets0 = new Set(netList?.picked() || sel.nets), counts = new Map(), conns0 = connList && new Set(connList.picked().map(i => endsOf(airwires[+i])));
       try { inspected = globalThis.WaffleConnectivity?.inspect(ctx.doc, defs); } catch { inspected = null; }
       airwires = inspected?.airwires || [];
-      const nets = [...new Set(airwires.map(a => a.net))].sort((a, b) => a.localeCompare(b, undefined, {numeric: true}));
-      netList = chooser("Nets", nets.map(n => [n, n, String(airwires.filter(a => a.net === n).length), nets0.includes(n)]));
+      for (const a of airwires) counts.set(a.net, (counts.get(a.net) || 0) + 1);
+      const nets = [...counts.keys()].sort((a, b) => a.localeCompare(b, undefined, {numeric: true}));
+      netList = chooser("Nets", nets.map(n => [n, n, String(counts.get(n)), nets0.has(n)]));
       connList = chooser("Connections", airwires.map((a, i) => [String(i), a.net + ": " + a.fromLabel + " → " + a.toLabel, null, conns0 ? conns0.has(endsOf(a)) : selParts.has(a.fromId) || selParts.has(a.toId)]));
       const none = () => K.empty({title: "Nothing left to route.", text: "Every connection on the board is routed."});
       Object.assign(choosers, {net: airwires.length ? netList : none(), connection: airwires.length ? connList : none()});

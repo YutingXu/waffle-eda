@@ -101,6 +101,8 @@ globalThis.WaffleSourceCopy = (() => {
     });
   }
 
+  const firstById = list => { const m = new Map(); for (const d of list) if (!m.has(d.id)) m.set(d.id, d); return m; };
+  function origDefIndex(libraryIds, libraryById) { const rank = new Map(), byName = new Map(); let r = 0; for (const lid of libraryIds) { const x = libraryById.get(lid); if (x && !x.mirrorOf) { rank.set(lid, r); let inner = byName.get(x.name); if (!inner) byName.set(x.name, inner = new Map()); if (!inner.has(x.footprintName)) inner.set(x.footprintName, {lid, r}); } r++; } return (item, d) => { const dr = rank.get(item.def), nb = d && byName.get(d.name)?.get(d.footprintName); return dr !== undefined && (!nb || dr <= nb.r) ? item.def : nb ? nb.lid : item.def; }; }
   function nativeSourceProjection(base, target, library, digest, groups, repoured, blockers=null) {
     const sources = Array.isArray(groups) ? groups : [groups];
     const candidates = sources.filter(group=>
@@ -136,23 +138,21 @@ globalThis.WaffleSourceCopy = (() => {
       alignPolygons(base.doc,alignedDoc);
       alignedBase = alignMeanders(base.doc,alignedDoc);
     }
-    const definitions = new Map(), flippedIds = new Set(), flippedKeys = new Set();
-    const origDefFor = item => {
-      const d = base.defs.get(item.def);
-      return [...libraryIds].find(lid => { const x = library.find(lib => lib.id === lid); return x && !x.mirrorOf && (lid === item.def || (d && x.name === d.name && x.footprintName === d.footprintName)); }) || item.def;
-    };
+    const definitions = new Map(), flippedIds = new Set(), flippedKeys = new Set(), libraryById = firstById(library), targetBySourceKey = new Map();
+    for (const x of target.items) { const k = sourceKey(x); if (k && !targetBySourceKey.has(k)) targetBySourceKey.set(k, x.id); }
+    let origLookup; const origDefFor = item => (origLookup ||= origDefIndex(libraryIds, libraryById))(item, base.defs.get(item.def));
     const recordBlocker = entry => { if (blockers) blockers.push(entry); else throw Error(entry.message); };
     const items = base.doc.items.flatMap((item,i)=>{
       // An unlinked import can only propose the existing all-fields, in-order review.
       // No matching decision is committed until the caller explicitly applies its receipt.
-      const key = sourceKey(item), id = review ? target.items[i].id : (bindings.get(key) || target.items.find(x => sourceKey(x) === key)?.id), after = targetItems.get(id);
+      const key = sourceKey(item), id = review ? target.items[i].id : (bindings.get(key) || targetBySourceKey.get(key)), after = targetItems.get(id);
       // Removed routing and removed footprints/schematic parts leave the projection; the adapter removes them.
       if (!after && !review && target.kind === "pcb" && /^(?:tracks6|arcs6|vias6|components6)\/data#\d+$/.test(item.sourceRecord || "") && item.sourcePour == null) return [];
       if (!after && !review && target.kind === "schematic" && item.kind === "part" && item.schSource?.role === "part") return [];
       if (!after && !review && item.kind === "part") { recordBlocker({kind:"restore-removal",original:item,restoreId:missingBindings.get(key),restoreDefId:origDefFor(item),message:footprintChange("removed",item)}); return []; }
       if (!after) { recordBlocker({kind:"restore-removal",original:item,restoreId:missingBindings.get(key),message:describe(item)+" was added or removed (no unique retained record). Removed "+item.kind+"s cannot be written to this Altium source format yet. Undo this change, or export as KiCad / Save as Waffle project."}); return []; }
       if (item.kind !== "part") return [{...item,id}];
-      const afterDef = library.find(d=>d.id===after.def);
+      const afterDef = libraryById.get(after.def);
       const flipped = (after.layer === "Bottom") !== (item.layer === "Bottom");
       if (flipped) { flippedIds.add(id); if (item.sourceRecord) flippedKeys.add(item.sourceRecord); }
       const origId = flipped && afterDef?.mirrorOf && libraryIds.has(afterDef.mirrorOf) ? afterDef.mirrorOf : libraryIds.has(after.def) ? after.def : null;
@@ -213,10 +213,10 @@ globalThis.WaffleSourceCopy = (() => {
         restoredDefs.set(def.id,fromNative(originalDefs.get(def.id),def,current));
       }
     }
-    const inner = target.kind === "pcb" ? innerCount(target, currentDefs) : 0;
+    const inner = target.kind === "pcb" ? innerCount(target, currentDefs) : 0, storedById = firstById(stored.library);
     for (const mirrorDef of library) {
       if (!mirrorDef.mirrorOf) continue;
-      const storedBase = stored.library.find(d=>d.id===mirrorDef.mirrorOf), origBase = originalDefs.get(mirrorDef.mirrorOf);
+      const storedBase = storedById.get(mirrorDef.mirrorOf), origBase = originalDefs.get(mirrorDef.mirrorOf);
       if (!storedBase?.footprint || !origBase?.footprint || !mirrorDef.footprint) continue;
       const mirOf = (d) => ({...d, id: mirrorDef.id, mirrorOf: d.id, ...(Object.hasOwn(mirrorDef,"mirrorSig") && {mirrorSig: mirrorDef.mirrorSig}), ...(Object.hasOwn(mirrorDef,"modelTurned") && {modelTurned: mirrorDef.modelTurned}),
         footprint: Waffle.pcbMirror.footprint(d.footprint, inner)});
@@ -1160,7 +1160,7 @@ globalThis.WaffleSourceCopy = (() => {
       for(const r of regions)if(r.polygon!=null){if(!out.has(r.polygon))out.set(r.polygon,[]);out.get(r.polygon).push(r);}
       return out;
     };
-    const stored=group(base.doc.pcbDrawing.pours),filled=group(current.regions),result={fill:[],owners:new Set(),stale:[],regions:filled};
+    const stored=group(base.doc.pcbDrawing.pours),filled=group(current.regions),result={fill:[],owners:new Set(),stale:[],regions:filled},trackPours=new Set(doc.items.map(i=>i.sourcePour).filter(v=>v!=null));
     for(const p of doc.items.filter(i=>i.kind==="polygon")){
       const a=(stored.get(p.id)||[]).map(key),b=(filled.get(p.id)||[]).map(key);
       if(a.length===b.length && a.every((k,i)=>k===b[i]))continue;
@@ -1168,7 +1168,7 @@ globalThis.WaffleSourceCopy = (() => {
       if(p.powerPlane && !a.length)continue;
       const m=/^polygons6\/data#(0|[1-9]\d*)$/.exec(p.sourceRecord||"");
       // A hatched pour is drawn with tracks the board adapter does not regenerate.
-      if(!m || doc.items.some(i=>i.sourcePour===p.id)){result.stale.push(describe(p)+" is drawn with tracks");continue;}
+      if(!m || trackPours.has(p.id)){result.stale.push(describe(p)+" is drawn with tracks");continue;}
       if(!a.length){result.stale.push(describe(p)+" has no stored fill record");continue;}
       result.fill.push({index:Number(m[1]),polygon:p.id,regions:(filled.get(p.id)||[]).map(r=>archive.nativeContours(r))});
       result.owners.add(p.id);
@@ -1176,9 +1176,10 @@ globalThis.WaffleSourceCopy = (() => {
     return result;
   }
   function verifyFill(reopened,refill) {
-    const key=r=>[r.layer,r.net||"",r.count,r.data].join("\u0000");
+    const key=r=>[r.layer,r.net||"",r.count,r.data].join("\u0000"),savedByPoly=new Map();
+    for(const r of reopened.doc.pcbDrawing?.pours||[])if(r.polygon!=null){let l=savedByPoly.get(r.polygon);if(!l)savedByPoly.set(r.polygon,l=[]);l.push(key(r));}
     for(const id of refill.owners){
-      const saved=(reopened.doc.pcbDrawing?.pours||[]).filter(r=>r.polygon===id).map(key),want=(refill.regions.get(id)||[]).map(key);
+      const saved=savedByPoly.get(id)||[],want=(refill.regions.get(id)||[]).map(key);
       if(saved.length!==want.length || saved.some((k,i)=>k!==want[i]))throw Error("Reopening the copy did not reproduce the fill of polygon "+id+". No file was written.");
     }
   }

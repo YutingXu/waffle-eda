@@ -142,6 +142,95 @@ for (const c of corpus) {
   deq([rows().length, D.compare(old, cur).summary.total], [0, 0]); sym.sheet = cur.documents[2].id; f1.pourIndex = -3; eq(rows().length, 2);
   fwd.points[1][0] += .01; eq(rows().length, 3); ok(find(D.compare(old, cur), "sheetsymbol.sheet"));
 }
+{ // Indexed reannotation, pinNets & escalation parity.
+  // 1. Reannotation chain + designator reuse + swap parity (reused ref with different value escalates to electrical).
+  const defR = {id: "defR", name: "R", prefix: "R", symbol: {pins: [{number: "1", x: -5, y: 0}, {number: "2", x: 5, y: 0}], shapes: []},
+    footprint: {name: "0603", pads: [{number: "1", x: -0.8, y: 0, w: 0.8, h: 0.8}, {number: "2", x: 0.8, y: 0, w: 0.8, h: 0.8}], shapes: []}};
+  const itemsA = [
+    {id: "p1", kind: "part", ref: "R1", def: "defR", value: "10k", x: 0, y: 0, angle: 0},
+    {id: "p2", kind: "part", ref: "R2", def: "defR", value: "47k", x: 10, y: 0, angle: 0},
+    {id: "p3", kind: "part", ref: "R3", def: "defR", value: "100k", x: 20, y: 0, angle: 0},
+    {id: "p4", kind: "part", ref: "R4", def: "defR", value: "1k", x: 30, y: 0, angle: 0},
+    {id: "p5", kind: "part", ref: "R5", def: "defR", value: "2k", x: 40, y: 0, angle: 0},
+  ];
+  // R1 <-> R2 swapped (different values -> electrical), R3 -> R4 (reuses R4 which was 1k -> electrical), R4 -> R99 (free -> cosmetic).
+  const itemsB = [
+    {id: "p1", kind: "part", ref: "R2", def: "defR", value: "10k", x: 0, y: 0, angle: 0},
+    {id: "p2", kind: "part", ref: "R1", def: "defR", value: "47k", x: 10, y: 0, angle: 0},
+    {id: "p3", kind: "part", ref: "R4", def: "defR", value: "100k", x: 20, y: 0, angle: 0},
+    {id: "p4", kind: "part", ref: "R99", def: "defR", value: "1k", x: 30, y: 0, angle: 0},
+    {id: "p5", kind: "part", ref: "R5", def: "defR", value: "2k", x: 40, y: 0, angle: 0},
+  ];
+  const PA = {format: "atrium", version: 1, name: "re", library: [defR], documents: [{id: "s1", kind: "schematic", name: "S", items: itemsA}]};
+  const PB = {format: "atrium", version: 1, name: "re", library: [defR], documents: [{id: "s1", kind: "schematic", name: "S", items: itemsB}]};
+  const rr = D.compare(PA, PB, {validate: false});
+  ok(find(rr, "part.designatorsSwapped", c => c.severity === "electrical"), "R1<->R2 swap is electrical");
+  ok(find(rr, "part.reannotated", c => c.target.afterId === "p3" && c.severity === "electrical" && /was 1k/.test(c.text)), "reused designator R4 escalates");
+  ok(find(rr, "part.reannotated", c => c.target.afterId === "p4" && c.severity === "cosmetic"), "unused designator R99 stays cosmetic");
+
+  // 2. pinNets mode on a multi-pin IC (including duplicate pin numbers) keeps first-pin geometry & scales linearly.
+  const pins = [], pnA = {}, pnB = {};
+  pins.push({number: "1", x: -10, y: 0}, {number: "1", x: 99, y: 99});
+  for (let i = 2; i <= 400; i++) pins.push({number: String(i), x: 0, y: i * 2.54});
+  for (let i = 1; i <= 400; i++) { pnA[String(i)] = "N" + i; pnB[String(i)] = "N" + i; }
+  pnA["3"] = "N1"; pnB["3"] = "N1";
+  pnB["1"] = "N2";
+  const ic = {id: "ic", name: "IC", prefix: "U", symbol: {pins, shapes: []}};
+  const IA = {format: "atrium", version: 1, name: "ic", library: [ic], documents: [{id: "s1", kind: "schematic", name: "S", items: [{id: "u1", kind: "part", ref: "U1", def: "ic", x: 5, y: 5, angle: 0, pinNets: pnA}]}]};
+  const IB = {format: "atrium", version: 1, name: "ic", library: [ic], documents: [{id: "s1", kind: "schematic", name: "S", items: [{id: "u1", kind: "part", ref: "U1", def: "ic", x: 5, y: 5, angle: 0, pinNets: pnB}]}]};
+  const ric = D.compare(IA, IB, {validate: false, schematicNets: "pinNets"});
+  const pinMove = find(ric, "pin.moved");
+  ok(pinMove && pinMove.geometry, "pin.moved detected on 400-pin IC");
+  // First pin "1" is at (-10, 0) + (5, 5) = (-5, 5), NOT the duplicate at (104, 104).
+  ok(pinMove.geometry.box[0] < 0 && pinMove.geometry.box[2] < 0, "duplicate pin number keeps first pin coordinates");
+
+  // 3. Board copper attachment: pour-by-net lookup & spatial escalation only escalate nearby tracks.
+  const pcbA = {id: "b1", kind: "pcb", name: "B", items: [
+    {id: "u1", kind: "part", ref: "R1", def: "defR", x: 10, y: 10, angle: 0, layer: "Top", pinNets: {"1": "VCC", "2": "GND"}},
+    {id: "t1", kind: "track", net: "VCC", layer: "Top", width: 0.25, points: [[9.2, 10], [5, 10]]},
+    {id: "tFar", kind: "track", net: "SIG", layer: "Top", width: 0.25, points: [[80, 80], [90, 80]]},
+    {id: "pg", kind: "polygon", net: "GND", layer: "Top", points: [[9, 8], [13, 8], [13, 12], [9, 12]]},
+  ]};
+  const pcbB = clone(pcbA);
+  pcbB.items[1].points = [[6, 10], [5, 10]]; // pulls t1 off pad 1 (opens VCC!)
+  pcbB.items[2].points = [[80, 81], [90, 81]]; // unrelated distant track move
+  const rEsc = D.compare(
+    {format: "atrium", version: 1, name: "e", library: [defR], documents: [pcbA]},
+    {format: "atrium", version: 1, name: "e", library: [defR], documents: [pcbB]},
+    {validate: false}
+  );
+  ok(find(rEsc, "pad.opened", c => c.target.net === "VCC"), "opened VCC pad detected (while GND pad stays attached to its pour)");
+  eq(find(rEsc, "pad.opened", c => c.target.net === "GND"), undefined, "GND pad inside polygon pour stays connected");
+  eq(find(rEsc, "track.reshaped", c => c.target.afterId === "t1")?.severity, "electrical", "nearby track causing open escalates to electrical");
+  eq(find(rEsc, "track.moved", c => c.target.afterId === "tFar")?.severity, "mechanical", "distant track stays mechanical");
+  // Extreme coordinate track box outside safeCell range must fall back cleanly without looping.
+  const pcbExtA = clone(pcbA), pcbExtB = clone(pcbB);
+  pcbExtA.items.push({id: "tExt", kind: "track", net: "SIG", layer: "Top", width: 0.25, points: [[1e17, 0], [1e17, 10]]});
+  pcbExtB.items.push({id: "tExt", kind: "track", net: "SIG", layer: "Top", width: 0.25, points: [[1e17, 1], [1e17, 11]]});
+  const rExt = D.compare(
+    {format: "atrium", version: 1, name: "e", library: [defR], documents: [pcbExtA]},
+    {format: "atrium", version: 1, name: "e", library: [defR], documents: [pcbExtB]},
+    {validate: false}
+  );
+  eq(find(rExt, "track.moved", c => c.target.afterId === "tExt")?.severity, "mechanical", "extreme-coordinate track falls back safely");
+
+  // Round 2 regression: pad-to-via touch across a grid cell boundary (cell=2) within o.tolerance (0.0005)
+  // must be detected, and NaN coordinates must not crash or trigger slow fallback.
+  const defPin = {id: "defPin", name: "P", prefix: "J", footprint: {name: "P", pads: [{number: "1", x: 0, y: 0, w: 0.01, h: 0.0001, layer: "Top"}], shapes: []}};
+  const cellBoundaryA = {id: "b1", kind: "pcb", name: "B", items: [
+    {id: "j1", kind: "part", ref: "J1", def: "defPin", x: 2.0052, y: 1.0, angle: 0, layer: "Top", pinNets: {"1": "SIG"}},
+    {id: "v1", kind: "via", net: "SIG", x: 1.999, y: 1.0, diameter: 0.0018, drill: 0.001},
+    {id: "tNan", kind: "track", net: "SIG", layer: "Top", width: 0.2, points: [[NaN, 0], [1, 1]]},
+  ]};
+  const cellBoundaryB = clone(cellBoundaryA);
+  cellBoundaryB.items[1].x = 1.5; // pull via away from pad across cell boundary
+  const rBoundary = D.compare(
+    {format: "atrium", version: 1, name: "cb", library: [defPin], documents: [cellBoundaryA]},
+    {format: "atrium", version: 1, name: "cb", library: [defPin], documents: [cellBoundaryB]},
+    {validate: false}
+  );
+  ok(find(rBoundary, "pad.opened", c => c.target.net === "SIG"), "cross-cell tolerance touch detected before pull-away");
+}
 require("../support/async-suite.cjs")(async () => {
   const a = base(), b = design("reroute"), s = D.session(a), want = golden(D.compare(a, b));
   deq([golden(s.compare(b)), golden(s.compare(b)), golden(await D.compareAsync(a, b))], [want, want, want]);

@@ -49,12 +49,17 @@ globalThis.WaffleMentions = (() => {
     return def?.symbol?.pins || def?.footprint?.pads || [];
   }
 
-  function pinNetOf(project, doc, defs, item, pin, host) {
+  function sheetNetsOf(project, doc, defs, host, cache) {
+    if (cache?.has(doc)) return cache.get(doc);
+    let nets = null;
+    try { nets = G.Waffle?.sheetNets?.(project, doc, defs, host) || null; } catch { nets = null; }
+    cache?.set(doc, nets);
+    return nets;
+  }
+
+  function pinNetOf(project, doc, defs, item, pin, host, cache) {
     if (doc.kind === "pcb") return item.pinNets?.[pin.number] || pin.net || "";
-    try {
-      const nets = G.Waffle?.sheetNets?.(project, doc, defs, host);
-      return nets?.byPin?.get(item.id + "/" + pin.number) || "";
-    } catch { return ""; }
+    return sheetNetsOf(project, doc, defs, host, cache)?.byPin?.get(item.id + "/" + pin.number) || "";
   }
 
   function linkFor(project, objectId) {
@@ -62,7 +67,7 @@ globalThis.WaffleMentions = (() => {
     return L?.id?.(project?.id) && L?.id?.(objectId) ? L.format({projectId: project.id, objectId}) : null;
   }
 
-  function collectNets(project, doc, defs, host) {
+  function collectNets(project, doc, defs, host, cache) {
     const nets = new Map();
     const put = (name, entry) => {
       const n = String(name || "").trim(), key = lower(n);
@@ -85,7 +90,7 @@ globalThis.WaffleMentions = (() => {
       }
       if (d.kind === "schematic" && G.Waffle?.sheetNets) {
         try {
-          const sn = G.Waffle.sheetNets(project, d, defs, host);
+          const sn = sheetNetsOf(project, d, defs, host, cache);
           for (const n of sn?.nets || []) put(n.name || n, {docId: d.id, docName: d.name});
         } catch {}
       }
@@ -142,17 +147,20 @@ globalThis.WaffleMentions = (() => {
     const ok = k => !allow || allow.has(k);
     const defs = defsMap(project, host);
     const docs = orderedDocs(project, doc);
+    const netCache = new Map();
     const dot = q.indexOf(".");
     const wantPin = dot >= 0;
     const candidates = [];
     const seenKeys = new Set();
-    const push = (row, matchKeys, local, priority) => {
-      const m = matchScore(q, matchKeys);
-      if (!Number.isFinite(m)) return;
+    const pushScored = (row, m, local, priority) => {
       const dedupe = row.kind + "|" + lower(row.insert) + "|" + (row.binding?.docId || row.target?.docId || row.target?.objectId || "");
       if (seenKeys.has(dedupe)) return;
       seenKeys.add(dedupe);
       candidates.push({row, m, local: local ? 0 : 1, priority});
+    };
+    const push = (row, matchKeys, local, priority) => {
+      const m = matchScore(q, matchKeys);
+      if (Number.isFinite(m)) pushScored(row, m, local, priority);
     };
 
     const kindPri = wantPin
@@ -189,9 +197,12 @@ globalThis.WaffleMentions = (() => {
               const pName = pin.name && pin.name !== num ? String(pin.name) : "";
               const pinToken = num || pName;
               if (!pinToken) continue;
+              const matchKeys = [ref + "." + pinToken, pName ? ref + "." + pName : "", pName];
+              const m = matchScore(q, matchKeys);
+              if (!Number.isFinite(m)) continue;
               const expr = "@" + ref + "." + pinToken;
-              const net = pinNetOf(project, d, defs, item, pin, host);
-              push({
+              const net = pinNetOf(project, d, defs, item, pin, host, netCache);
+              pushScored({
                 kind: "pin",
                 name: ref + "." + pinToken,
                 label: expr,
@@ -199,7 +210,7 @@ globalThis.WaffleMentions = (() => {
                 detail: [pName, net, d.name].filter(Boolean).join(" · "),
                 binding: {scope: "item", docId: d.id, itemId: item.id, field: "pin", pin: pinToken},
                 target: {kind: "pin", docId: d.id, itemId: item.id, pin: pinToken, ref, net, label: ref + "." + pinToken}
-              }, [ref + "." + pinToken, pName ? ref + "." + pName : "", pName], local, kindPri.pin);
+              }, m, local, kindPri.pin);
             }
           }
         }
@@ -207,7 +218,7 @@ globalThis.WaffleMentions = (() => {
     }
 
     if (ok("net")) {
-      for (const n of collectNets(project, doc, defs, host)) {
+      for (const n of collectNets(project, doc, defs, host, netCache)) {
         const binding = n.signalId
           ? {scope: "signal", signalId: n.signalId, field: "name"}
           : (n.docId && n.itemId ? {scope: "item", docId: n.docId, itemId: n.itemId, field: "net"} : null);
@@ -240,9 +251,10 @@ globalThis.WaffleMentions = (() => {
 
     if (ok("view")) {
       const views = project.savedViews ?? [];
+      const docNames = views.length ? new Map((project.documents || []).map(d => [d.id, d.name || ""])) : null;
       for (const v of views) {
         if (!v?.name) continue;
-        const docName = project.documents?.find(d => d.id === v.documentId)?.name || "";
+        const docName = docNames.get(v.documentId) || "";
         const href = linkFor(project, v.id);
         push({
           kind: "view",
@@ -293,72 +305,114 @@ globalThis.WaffleMentions = (() => {
     return candidates.slice(0, limit).map(c => c.row);
   }
 
-  function resolveTarget(project, doc, token, host = G.WaffleNavHost) {
-    const raw = String(token ?? "").replace(/^@+/, "").trim();
-    if (!project || !raw) return null;
-    const key = lower(raw);
+  // Scoped resolver for batch mention resolution (links index, todo widgets) without retaining stale caches.
+  function createResolver(project, doc, host = G.WaffleNavHost) {
+    if (!project) return () => null;
     const defs = defsMap(project, host);
     const docs = orderedDocs(project, doc);
+    const netCache = new Map();
+    let partsByRef = null, netsByKey = null, sheetsByKey = null, viewsByKey = null, slidesByKey = null;
+    function ensureParts() {
+      if (partsByRef) return partsByRef;
+      partsByRef = new Map();
+      for (const d of docs) for (const item of d.items || []) {
+        if (item.kind !== "part") continue;
+        const rk = lower(item.ref);
+        let list = partsByRef.get(rk);
+        if (!list) partsByRef.set(rk, list = []);
+        list.push({d, item});
+      }
+      return partsByRef;
+    }
+    return function resolve(token) {
+      const raw = String(token ?? "").replace(/^@+/, "").trim();
+      if (!raw) return null;
+      const key = lower(raw);
+      const parts = ensureParts();
 
-    // 1. Pin (e.g. U1.3 or U1.SDA)
-    const dot = raw.lastIndexOf(".");
-    if (dot > 0 && dot < raw.length - 1) {
-      const refKey = lower(raw.slice(0, dot)), pinKey = lower(raw.slice(dot + 1));
-      for (const d of docs) {
-        for (const item of d.items || []) {
-          if (item.kind !== "part" || lower(item.ref) !== refKey) continue;
+      // 1. Pin (e.g. U1.3 or U1.SDA)
+      const dot = raw.lastIndexOf(".");
+      if (dot > 0 && dot < raw.length - 1) {
+        const refKey = lower(raw.slice(0, dot)), pinKey = lower(raw.slice(dot + 1));
+        for (const {d, item} of parts.get(refKey) || []) {
           const pins = pinsOf(item, defs.get(item.def), d.kind);
           const pin = pins.find(p => lower(p.number) === pinKey) || pins.find(p => lower(p.name) === pinKey);
           if (pin) {
             const pinToken = pin.number != null ? String(pin.number) : String(pin.name);
-            const net = pinNetOf(project, d, defs, item, pin, host);
+            const net = pinNetOf(project, d, defs, item, pin, host, netCache);
             return {kind: "pin", docId: d.id, itemId: item.id, pin: pinToken, pinName: pin.name || "", ref: item.ref, net,
               label: item.ref + "." + pinToken, binding: {scope: "item", docId: d.id, itemId: item.id, field: "pin", pin: pinToken}};
           }
         }
       }
-    }
 
-    // 2. Part (e.g. R1)
-    for (const d of docs) {
-      for (const item of d.items || []) {
-        if (item.kind === "part" && lower(item.ref) === key) {
-          return {kind: "part", docId: d.id, itemId: item.id, ref: item.ref, label: item.ref,
-            binding: {scope: "item", docId: d.id, itemId: item.id, field: "designator"}};
+      // 2. Part (e.g. R1)
+      const partHit = parts.get(key)?.[0];
+      if (partHit) {
+        const {d, item} = partHit;
+        return {kind: "part", docId: d.id, itemId: item.id, ref: item.ref, label: item.ref,
+          binding: {scope: "item", docId: d.id, itemId: item.id, field: "designator"}};
+      }
+
+      // 3. Net (e.g. VCC_3V3)
+      if (!netsByKey) {
+        netsByKey = new Map();
+        for (const n of collectNets(project, doc, defs, host, netCache)) {
+          const nk = lower(n.name);
+          if (!netsByKey.has(nk)) netsByKey.set(nk, n);
         }
       }
-    }
+      const netMatch = netsByKey.get(key);
+      if (netMatch) {
+        const binding = netMatch.signalId
+          ? {scope: "signal", signalId: netMatch.signalId, field: "name"}
+          : (netMatch.docId && netMatch.itemId ? {scope: "item", docId: netMatch.docId, itemId: netMatch.itemId, field: "net"} : null);
+        return {kind: "net", net: netMatch.name, docId: netMatch.docId, itemId: netMatch.itemId, signalId: netMatch.signalId,
+          label: netMatch.name, ...(binding ? {binding} : {})};
+      }
 
-    // 3. Net (e.g. VCC_3V3)
-    const netMatch = collectNets(project, doc, defs, host).find(n => lower(n.name) === key);
-    if (netMatch) {
-      const binding = netMatch.signalId
-        ? {scope: "signal", signalId: netMatch.signalId, field: "name"}
-        : (netMatch.docId && netMatch.itemId ? {scope: "item", docId: netMatch.docId, itemId: netMatch.itemId, field: "net"} : null);
-      return {kind: "net", net: netMatch.name, docId: netMatch.docId, itemId: netMatch.itemId, signalId: netMatch.signalId,
-        label: netMatch.name, ...(binding ? {binding} : {})};
-    }
+      // 4. Sheet (e.g. PowerStage)
+      if (!sheetsByKey) {
+        sheetsByKey = new Map();
+        for (const d of docs) {
+          const dk = lower(d.name);
+          if (!sheetsByKey.has(dk)) sheetsByKey.set(dk, d);
+        }
+      }
+      const sheetMatch = sheetsByKey.get(key);
+      if (sheetMatch) return {kind: "sheet", docId: sheetMatch.id, label: sheetMatch.name, binding: {scope: "sheet", docId: sheetMatch.id, field: "name"}};
 
-    // 4. Sheet (e.g. PowerStage)
-    for (const d of docs) {
-      if (lower(d.name) === key) return {kind: "sheet", docId: d.id, label: d.name, binding: {scope: "sheet", docId: d.id, field: "name"}};
-    }
+      // 5. Saved views & slides
+      if (!viewsByKey) {
+        viewsByKey = new Map();
+        for (const v of project.savedViews ?? []) {
+          const vk = lower(v?.name);
+          if (!viewsByKey.has(vk)) viewsByKey.set(vk, v);
+        }
+      }
+      const view = viewsByKey.get(key);
+      if (view) {
+        const href = linkFor(project, view.id);
+        return {kind: "savedView", objectId: view.id, docId: view.documentId, label: view.name, ...(href ? {href} : {})};
+      }
+      if (!slidesByKey) {
+        slidesByKey = new Map();
+        for (const s of G.WaffleSlides?.list?.(project) ?? project.slides ?? []) {
+          const sk = lower(s?.name);
+          if (!slidesByKey.has(sk)) slidesByKey.set(sk, s);
+        }
+      }
+      const slide = slidesByKey.get(key);
+      if (slide) {
+        const href = linkFor(project, slide.id);
+        return {kind: "slide", objectId: slide.id, docId: slide.source?.documentId, label: slide.name, ...(href ? {href} : {})};
+      }
+      return null;
+    };
+  }
 
-    // 5. Saved views & slides
-    const views = project.savedViews ?? [];
-    const view = views.find(v => lower(v?.name) === key);
-    if (view) {
-      const href = linkFor(project, view.id);
-      return {kind: "savedView", objectId: view.id, docId: view.documentId, label: view.name, ...(href ? {href} : {})};
-    }
-    const slides = G.WaffleSlides?.list?.(project) ?? project.slides ?? [];
-    const slide = slides.find(s => lower(s?.name) === key);
-    if (slide) {
-      const href = linkFor(project, slide.id);
-      return {kind: "slide", objectId: slide.id, docId: slide.source?.documentId, label: slide.name, ...(href ? {href} : {})};
-    }
-
-    return null;
+  function resolveTarget(project, doc, token, host = G.WaffleNavHost) {
+    return createResolver(project, doc, host)(token);
   }
 
   // ------------------------------------------------------------------ transient --accent target pulse (~450 ms)
@@ -763,7 +817,7 @@ globalThis.WaffleMentions = (() => {
     return destroy;
   }
 
-  const exported = Object.freeze({TRIGGER, MENTION, mentions, segments, complete, resolveTarget, pulse, pulseState: () => activePulse ? {...activePulse} : null, jump, followField, attachInput});
+  const exported = Object.freeze({TRIGGER, MENTION, mentions, segments, complete, createResolver, resolveTarget, pulse, pulseState: () => activePulse ? {...activePulse} : null, jump, followField, attachInput});
   WaffleKernelHost.provide("mentions", exported);
   return exported;
 })();

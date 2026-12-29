@@ -27,17 +27,7 @@ globalThis.WaffleAltiumKeys = (() => {
   const shape = i => i.kind === "via" ? [[i.x, i.y]] : i.points;
   const reach = i => i.kind === "via" ? (i.diameter || .6) / 2 : (i.width || .2) / 2;
 
-  // Pads of one net on a board: {at, r} (parts' pads by pinNets, and free pads).
-  function padsOf(doc, defs, net) {
-    const out = [];
-    for (const i of doc.items) {
-      if (i.kind === "pad" && i.net === net) out.push({at:[i.x, i.y], r:Math.max(i.w || i.diameter || .5, i.h || i.diameter || .5) / 2});
-      else if (i.kind === "part") {
-        for (const p of A().pins(i, defs.get(i.def), "pcb")) if ((i.pinNets?.[p.number] ?? p.net) === net) out.push({at:p.at, r:Math.max(p.w || p.diameter || .5, p.h || p.diameter || .5) / 2, part:i.id});
-      }
-    }
-    return out;
-  }
+  const padBox = p => [p.at[0] - p.r - EPS, p.at[1] - p.r - EPS, p.at[0] + p.r + EPS, p.at[1] + p.r + EPS];
   const inPad = (q, pads) => pads.query([q[0], q[1], q[0], q[1]]).some(p => Math.hypot(q[0] - p.at[0], q[1] - p.at[1]) <= p.r + EPS);
   // Two pieces of copper touch when an end of one lies on the other (same layer for tracks).
   // With `stops`, a touch inside a pad does not join them: a connection runs pad to pad.
@@ -52,22 +42,51 @@ globalThis.WaffleAltiumKeys = (() => {
   }
   // Null for copper with no finite coordinates: the spatial grid leaves it out, and it touches nothing.
   const boxOf = i => A().bounds(shape(i));
-  // A net's routed copper and pads in the spatial grid. Copper is stored by its centreline box: a piece
-  // can only touch one whose box lies within the net's widest reach (plus EPS) of its own.
-  function netGrid(doc, defs, net) {
-    const copper = doc.items.filter(i => routed(i) && i.net === net), pads = padsOf(doc, defs, net);
-    let widest = 0;
-    for (const c of copper) widest = Math.max(widest, reach(c));
-    return {copper: WaffleSpatial.create(copper, boxOf), reach: widest,
-      pads: WaffleSpatial.create(pads, p => [p.at[0] - p.r - EPS, p.at[1] - p.r - EPS, p.at[0] + p.r + EPS, p.at[1] + p.r + EPS])};
+  // Build each requested net's routed-copper and pad spatial grids in one O(N + P) pass over doc.items.
+  // Copper is stored by its centreline box: a piece can only touch one whose box lies within the net's
+  // widest reach (plus EPS) of its own.
+  function buildNetGrids(doc, defs, nets, grids = new Map()) {
+    const wanted = new Set();
+    for (const net of nets) if (net && !grids.has(net)) wanted.add(net);
+    if (!wanted.size) return grids;
+    const copperByNet = new Map(), padsByNet = new Map(), reachByNet = new Map();
+    for (const net of wanted) { copperByNet.set(net, []); padsByNet.set(net, []); reachByNet.set(net, 0); }
+    for (const i of doc.items) {
+      if (routed(i)) {
+        if (wanted.has(i.net)) {
+          copperByNet.get(i.net).push(i);
+          const r = reach(i);
+          if (r > reachByNet.get(i.net)) reachByNet.set(i.net, r);
+        }
+      } else if (i.kind === "pad") {
+        if (wanted.has(i.net)) padsByNet.get(i.net).push({at:[i.x, i.y], r:Math.max(i.w || i.diameter || .5, i.h || i.diameter || .5) / 2});
+      } else if (i.kind === "part") {
+        for (const p of A().pins(i, defs.get(i.def), "pcb")) {
+          const net = i.pinNets?.[p.number] ?? p.net;
+          if (wanted.has(net)) padsByNet.get(net).push({at:p.at, r:Math.max(p.w || p.diameter || .5, p.h || p.diameter || .5) / 2, part:i.id});
+        }
+      }
+    }
+    for (const net of wanted) {
+      grids.set(net, {
+        copper: WaffleSpatial.create(copperByNet.get(net), boxOf),
+        reach: reachByNet.get(net),
+        pads: WaffleSpatial.create(padsByNet.get(net), padBox)
+      });
+    }
+    return grids;
   }
   const around = (b, m) => [b[0] - m, b[1] - m, b[2] + m, b[3] + m];
   // Copper connected to the seeds through tracks and vias of the same net, stopping at pads.
   function flood(doc, defs, seeds, grids = new Map()) {
     const out = new Set(), byNet = new Map();
     for (const s of seeds) {if (!byNet.has(s.net)) byNet.set(s.net, []); byNet.get(s.net).push(s);}
+    buildNetGrids(doc, defs, byNet.keys(), grids);
     for (const [net, list] of byNet) {
-      const g = grids.get(net) || netGrid(doc, defs, net), todo = list.slice(), seen = new Set(list.map(i => i.id));
+      const g = grids.get(net);
+      if (!g) { for (const a of list) out.add(a.id); continue; }
+      const seen = new Set(), todo = [];
+      for (const i of list) if (!seen.has(i.id)) { seen.add(i.id); todo.push(i); }
       while (todo.length) {
         const a = todo.pop(), box = boxOf(a); out.add(a.id);
         if (box) for (const b of g.copper.query(around(box, g.reach + 2 * EPS))) if (!seen.has(b.id) && touch(a, b, g.pads)) {seen.add(b.id); todo.push(b);}
@@ -78,7 +97,8 @@ globalThis.WaffleAltiumKeys = (() => {
   const onNets = nets => (nets.length === 1 ? "on net " : "on nets ") + nets.join(", ");
   // Ids of the routed copper an Un-Route scope removes. scope: all | net | connection | component | room.
   function unroute(doc, defs, scope, o = {}) {
-    const ids = o.ids || [], chosen = doc.items.filter(i => ids.includes(i.id));
+    const ids = o.ids || [], idSet = ids.length ? new Set(ids) : null;
+    const chosen = idSet ? doc.items.filter(i => idSet.has(i.id)) : [];
     let found = [], what = "";
     if (scope === "all") {found = doc.items.filter(routed); what = "on the board";}
     else if (scope === "net") {
@@ -92,12 +112,14 @@ globalThis.WaffleAltiumKeys = (() => {
     } else if (scope === "component") {
       const parts = chosen.filter(i => i.kind === "part");
       if (!parts.length) return {ids:[], locked:0, message:"Click or select a component."};
-      const seeds = [], grids = new Map();
+      const partPins = [], nets = new Set();
       for (const part of parts) for (const p of A().pins(part, defs.get(part.def), "pcb")) {
         const net = part.pinNets?.[p.number] ?? p.net; if (!net) continue;
-        const r = Math.max(p.w || p.diameter || .5, p.h || p.diameter || .5) / 2;
-        if (!grids.has(net)) grids.set(net, netGrid(doc, defs, net));
-        const g = grids.get(net);
+        nets.add(net); partPins.push({p, net});
+      }
+      const grids = buildNetGrids(doc, defs, nets), seeds = [];
+      for (const {p, net} of partPins) {
+        const r = Math.max(p.w || p.diameter || .5, p.h || p.diameter || .5) / 2, g = grids.get(net);
         for (const c of g.copper.query(around([p.at[0], p.at[1], p.at[0], p.at[1]], r + g.reach + 2 * EPS))) if (ends(c).some(q => Math.hypot(q[0] - p.at[0], q[1] - p.at[1]) <= r + reach(c) + EPS)) seeds.push(c);
       }
       const set = flood(doc, defs, seeds, grids); found = doc.items.filter(i => set.has(i.id));
@@ -261,7 +283,8 @@ globalThis.WaffleAltiumKeys = (() => {
     const current = WaffleProjectSession.capture(host, {document:true, revision:true});
     if (scope === "room" && !globalThis.WaffleRooms) {await globalThis.WaffleLazy?.need?.("WaffleRooms").catch(() => {}); if (!current()) return;}
     let ids = sel(), point = null;
-    const need = {connection:() => d.items.some(i => ids.includes(i.id) && routed(i)), component:() => d.items.some(i => ids.includes(i.id) && i.kind === "part"),
+    const idSet = new Set(ids);
+    const need = {connection:() => d.items.some(i => idSet.has(i.id) && routed(i)), component:() => d.items.some(i => idSet.has(i.id) && i.kind === "part"),
       room:() => !globalThis.WaffleRooms || WaffleRooms.roomFor(d, {selection:ids})}[scope];
     if (need && !need()) {
       const p = await host.pickPoint({connection:"Un-Route Connection: click a track or via of the connection.", component:"Un-Route Component: click a component.",
@@ -323,7 +346,7 @@ globalThis.WaffleAltiumKeys = (() => {
     const ids = host.selection();
     const p = await host.pickPoint(sel ? move + ": click the reference point." : "Drag: click the object to drag."); if (!p) return;
     let item;
-    if (sel) {host.select(ids); item = host.doc().items.find(i => ids.includes(i.id));}
+    if (sel) {const idSet = new Set(ids); host.select(ids); item = host.doc().items.find(i => idSet.has(i.id));}
     else {
       item = host.pickAt(raw(p)); const ids = host.picked(item);
       if (!ids.length) {host.info("Nothing to drag there."); return;}

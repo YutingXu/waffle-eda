@@ -22,7 +22,7 @@ globalThis.WaffleAssembly = (() => {
   // every outer face the land has. Only what can be touched is a contact: a pad on an outer layer or with a plated hole.
   function boardContacts(project, pcb, variant) {
     const board = project.documents.find(d => d.kind === "pcb" && d.id === pcb), defs = new Map(project.library.map(d => [d.id, d]));
-    const fitted = G.WaffleVariants.includer(project, variant ?? null, defs), items = new Map(board.items.map(i => [i.id, i])), found = new Map(), parts = new Map();
+    const fitted = G.WaffleVariants.includer(project, variant ?? null, defs), items = new Map(board.items.map(i => [i.id, i])), found = new Map(), byTerm = new Map(), parts = new Map();
     let rules, linked, typed, chosen;
     const covered = (pad, part, layer) => (layer === "Multi" ? Mask.FACES : [layer]).every(face => {
       rules ??= Mask.rulesForView(board, project);
@@ -45,8 +45,24 @@ globalThis.WaffleAssembly = (() => {
       return defs.get(linked.get(G.WaffleMultichannel.baseLink(part.link)));
     }
     return {
+      board,
+      defs,
       has: id => items.has(id),
+      item: id => items.get(id),
       of: id => add(found, id, () => rowsOf(items.get(id))),
+      byTerminal: (id, terminal) => {
+        let m = byTerm.get(id);
+        if (!m) {
+          m = new Map();
+          for (const p of add(found, id, () => rowsOf(items.get(id)))) {
+            let l = m.get(p.terminal);
+            if (!l) m.set(p.terminal, l = []);
+            l.push(p);
+          }
+          byTerm.set(id, m);
+        }
+        return m.get(terminal) || [];
+      },
       all: () => board.items.flatMap(rowsOf),
       // What a cable needs to know of a part: {ref, side, footprint, mpn, text, pads: [[number, x, y]]}, the pads of its footprint as the library has it.
       part: id => add(parts, id, () => {
@@ -78,9 +94,14 @@ globalThis.WaffleAssembly = (() => {
   // interface had, whose IDs stay with their names, so that the connections hold.
   function named(project, pcb, list, old = []) {
     const pads = [...new Map(contacts(project, pcb, null).map(c => [place(c.ownerId, c.terminal ?? null), c])).values()], ids = new Map(old.map(c => [c.name, c.id]));
+    const byOwner = new Map(), byRef = new Map();
+    for (const c of pads) {
+      add(byOwner, c.ownerId, () => []).push(c);
+      if (c.ref != null) add(byRef, c.ref.trim().toUpperCase(), () => []).push(c);
+    }
     return list.flatMap(({object, pad, name, role, required = true, land}, at) => {
-      const where = "contacts[" + at + "]", key = object.trim().toUpperCase(), own = pads.filter(c => c.ownerId === object);
-      const all = own.length ? own : pads.filter(c => c.ref?.trim().toUpperCase() === key), hits = all.filter(c => pad === undefined || c.terminal === pad);
+      const where = "contacts[" + at + "]", key = object.trim().toUpperCase(), own = byOwner.get(object) || [];
+      const all = own.length ? own : (byRef.get(key) || []), hits = all.filter(c => pad === undefined || c.terminal === pad);
       if (!all.length) fail(where + ".object: There is no component or free pad " + JSON.stringify(object) + " with a contact on this board.");
       if (new Set(all.map(c => c.ownerId)).size > 1) fail(where + ".object: Several components are called " + JSON.stringify(object) + ". Give the ID of one.");
       if (!hits.length) fail(where + ".pad: " + object + " has no pad " + JSON.stringify(pad) + ". Its pads are " + all.slice(0, 40).map(c => c.terminal).join(", ") + ".");
@@ -118,7 +139,17 @@ globalThis.WaffleAssembly = (() => {
         // What was said about connectors, there or in the child. Cable statements count for parts with contacts; joint statements also count for parts without contacts (magnets, coils).
         const owners = new Set([...mine.values()].flatMap(f => f.contacts.map(c => c.ownerId))), stated = kept
           .filter(f => Array.isArray(f.connectors)).flatMap(f => f.connectors.filter(c => Cable.readable(c) && (c.kind === "joint" || owners.has(c.part))).map(statement => ({own: f.project !== undefined, face: f.for ?? f.id, statement, ...(f.picks && {picks: f.picks})})));
-        faces.set(source.id, {own, mine, stated});
+        const byFace = new Map(), byId = new Map(), byPartTerm = new Map();
+        for (const f of mine.values()) {
+          const fm = new Map();
+          for (const c of f.contacts) {
+            if (!fm.has(c.id)) fm.set(c.id, c);
+            if (!byId.has(c.id)) byId.set(c.id, {holder: f, contact: c});
+            add(byPartTerm, c.ownerId + "\0" + (c.terminal ?? ""), () => []).push({holder: f, contact: c});
+          }
+          byFace.set(f.id, fm);
+        }
+        faces.set(source.id, {own, mine, stated, byFace, byId, byPartTerm});
         for (const s of choose(placed)) {
           const views = add(boards, s.project, () => new Map());
           selected.set(s.path[0], {...s, board: source.pcb, interfaces: [...mine.values()], contacts: add(views, source.pcb, () => boardContacts(s.project, source.pcb, s.variant?.id ?? null))});
@@ -139,9 +170,11 @@ globalThis.WaffleAssembly = (() => {
     Object.assign(end, source && {project: source.project.id, pcb: source.pcb});
     const chosen = selected.get(instance);
     if (!chosen) return {found: "unread", end};
-    const {own, mine} = faces.get(source.id), holder = face === undefined ? [...mine.values()].find(f => f.contacts.some(c => c.id === id)) : mine.get(face);
+    const {own, mine, byFace, byId} = faces.get(source.id);
+    const hit = face === undefined ? byId.get(id) : null;
+    const holder = face === undefined ? hit?.holder : mine.get(face);
     if (!holder) return {found: face !== undefined && (unread(face) || own.problems.some(p => p.id === face)) ? "unread" : face === undefined ? "contact" : "interface", end};
-    const contact = holder.contacts.find(c => c.id === id);
+    const contact = face === undefined ? hit.contact : byFace.get(holder.id)?.get(id);
     if (!contact) return {found: "contact", end};
     Object.assign(end, {interface: holder.id, name: contact.name, role: contact.role || "", required: contact.required === true, object: contact.ownerId,
       ...(contact.terminal !== undefined && {terminal: contact.terminal})});
@@ -158,12 +191,15 @@ globalThis.WaffleAssembly = (() => {
   }
   // The same for a pad of a part, whether an interface names it or not (then the end has no contact, no role, and its number for a name).
   function pinAt(view, instance, part, terminal, face) {
-    const {instances, sources, selected, faces} = view, source = sources.get(instances.get(instance).source), all = [...faces.get(source.id).mine.values()].sort((a, b) => (b.id === face) - (a.id === face));
-    for (const holder of all) { const c = holder.contacts.find(c => c.ownerId === part && c.terminal === terminal); if (c) return contactAt(view, instance, c.id, holder.id); }
+    const {instances, sources, selected, faces} = view, source = sources.get(instances.get(instance).source);
+    const hits = faces.get(source.id).byPartTerm.get(part + "\0" + (terminal ?? ""));
+    const match = hits && (hits.find(h => h.holder.id === face && h.contact.terminal === terminal) || hits.find(h => h.contact.terminal === terminal));
+    if (match) return contactAt(view, instance, match.contact.id, match.holder.id);
     return padsAt(selected.get(instance), {ownerId: part, terminal}, {instance, interface: face, project: source.project.id, pcb: source.pcb, name: terminal, role: "", required: false, object: part, terminal});
   }
   function padsAt(chosen, contact, end) {
-    const pads = chosen.contacts.of(contact.ownerId).filter(p => p.terminal === contact.terminal).sort((a, b) => Math.hypot(...a.at) - Math.hypot(...b.at) || order(a.at[0], b.at[0]));
+    const raw = chosen.contacts.byTerminal ? chosen.contacts.byTerminal(contact.ownerId, contact.terminal) : chosen.contacts.of(contact.ownerId).filter(p => p.terminal === contact.terminal);
+    const pads = raw.length > 1 ? raw.slice().sort((a, b) => Math.hypot(...a.at) - Math.hypot(...b.at) || order(a.at[0], b.at[0])) : raw.slice();
     if (!pads.length) return {found: "pad", end};
     if (pads.some(p => p.net !== pads[0].net)) return {found: "nets", end};
     const {ref, net, side, at} = pads[0], bare = contact.land === true || contact.terminal === undefined;

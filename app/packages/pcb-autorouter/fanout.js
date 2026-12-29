@@ -30,6 +30,23 @@ globalThis.WaffleFanout = (() => {
     return out;
   };
   const minStep = list => { let m = Infinity; for (let i = 1; i < list.length; i++) m = Math.min(m, list[i] - list[i - 1]); return m; };
+  // First index in sorted unique `vals` with |vals[i] - v| < 0.01 (O(log n), exact parity with findIndex).
+  function axisIndex(vals, v) {
+    let lo = 0, hi = vals.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (v - vals[mid] >= 0.01) lo = mid + 1; else hi = mid; }
+    return lo < vals.length && Math.abs(vals[lo] - v) < 0.01 ? lo : -1;
+  }
+  function bgaRings(smd, cl) {
+    const rings = Math.ceil(Math.min(cl.cols, cl.rows) / 2), counts = new Int32Array(rings);
+    const colOf = new Map(), rowOf = new Map(), ringOf = new Map();
+    for (const p of smd) {
+      const col = axisIndex(cl.xs, p.lx), row = axisIndex(cl.ys, p.ly);
+      const r = Math.min(col, row, cl.cols - 1 - col, cl.rows - 1 - row);
+      colOf.set(p, col); rowOf.set(p, row); ringOf.set(p, r);
+      if (r >= 0 && r < rings) counts[r]++;
+    }
+    return {rings, counts, colOf, rowOf, ringOf};
+  }
   // {kind:"bga"|"qfp"|"soic"|"small"|"other", pitch, sides?, grid?}
   function classify(pads) {
     const smd = pads.filter(p => p.smd);
@@ -93,6 +110,8 @@ globalThis.WaffleFanout = (() => {
     const edges = outline ? outline.map((p, i) => ({k: 1, c: [...p, ...outline[(i + 1) % outline.length]], r: 0})) : [];
     const cuts = (globalThis.WaffleBoardShape?.holes?.(doc) || []).filter(h => h.length >= 3).map(h => h.flat());
     for (const f of cuts) for (let i = 0, n = f.length >> 1; i < n; i++) { const j = (i + 1) % n; edges.push({k: 1, c: [f[2 * i], f[2 * i + 1], f[2 * j], f[2 * j + 1]], r: 0}); }
+    let edgeIndex = null;
+    if (edges.length > 16) { edgeIndex = G.bucketIndex(b[0] - 10, b[1] - 10, b[2] + 10, b[3] + 10, 2); for (const e of edges) edgeIndex.add(e); }
     const flat = outline ? outline.flat() : null;
     // Board regions without a layer, and bends (autorouter.js regionLimits). `denied` is the last refusal of a via.
     const limits = AU.regionLimits(doc, defs, rules, names => names.reduce((m, l) => m | (bit.get(l) || 0), 0));
@@ -104,7 +123,8 @@ globalThis.WaffleFanout = (() => {
       S.bb = G.box(S);
       if (flat) {
         for (let i = 0; i < S.c.length; i += 2) if (!G.inside(S.c[i], S.c[i + 1], flat)) return false;
-        for (const e of edges) if (G.shapeDist(S, e) < edge - EPS) return false;
+        if (edgeIndex) { if (edgeIndex.query(S.bb, edge, e => G.shapeDist(S, e) < edge - EPS)) return false; }
+        else for (const e of edges) if (G.shapeDist(S, e) < edge - EPS) return false;
         for (const f of cuts) for (let i = 0; i < S.c.length; i += 2) if (G.inside(S.c[i], S.c[i + 1], f)) return false;
       }
       if (limits && kind === "via") {
@@ -124,7 +144,7 @@ globalThis.WaffleFanout = (() => {
     }
     // Why pad p cannot be fanned out: its region lacks its layer, or the last refusal of a via for it, or `reason`.
     const padDenial = p => { denied = ""; return limits?.denial(p.layer, p.at) || ""; };
-    return {layers, bit, all, rules, style, clear, add, touched, clr, padDenial, why: reason => denied || reason};
+    return {layers, bit, all, rules, style, clear, add, touched, clr, padDenial, why: reason => denied || reason, bounds: b, G};
   }
 
   // ---------------------------------------------------------------- plan
@@ -202,11 +222,7 @@ globalThis.WaffleFanout = (() => {
         // Escape analysis: tracks that fit between two balls on the top layer and between two vias inside.
         const tTop = Math.max(0, Math.floor((pitch - ball - c + 1e-9) / (st0.w + c)));
         const tVia = Math.max(0, Math.floor((pitch - st0.vd - c + 1e-9) / (st0.w + c)));
-        const ringOf = p => {
-          const col = cl.xs.findIndex(x => Math.abs(x - p.lx) < 0.01), row = cl.ys.findIndex(y => Math.abs(y - p.ly) < 0.01);
-          return Math.min(col, row, cl.cols - 1 - col, cl.rows - 1 - row);
-        };
-        const rings = Math.ceil(Math.min(cl.cols, cl.rows) / 2);
+        const {rings, counts, colOf, rowOf, ringOf} = bgaRings(smd, cl);
         const signal = ctx.layers.slice(1);
         const layerFor = k => {
           if (k <= tTop) return ctx.layers[0];
@@ -215,8 +231,8 @@ globalThis.WaffleFanout = (() => {
         };
         const escape = {tracksPerChannelTop: tTop, tracksPerChannelInner: tVia, rings: [], fits: true};
         for (let k = 0; k < rings; k++) {
-          const members = smd.filter(p => ringOf(p) === k), layer = layerFor(k);
-          escape.rings.push({ring: k + 1, balls: members.length, layer: layer || "needs another signal layer", via: k > tTop || options.escapeOuter === false});
+          const layer = layerFor(k);
+          escape.rings.push({ring: k + 1, balls: counts[k], layer: layer || "needs another signal layer", via: k > tTop || options.escapeOuter === false});
           if (!layer) escape.fits = false;
         }
         comp.escape = escape;
@@ -224,13 +240,13 @@ globalThis.WaffleFanout = (() => {
         if (diag < st0.vd / 2 + ball / 2 + c - EPS) { comp.note = "The via does not fit between the balls at this pitch."; for (const p of smd) skip(p, "Via too large for the ball pitch"); continue; }
         for (const p of smd) {
           if (!eligible(p)) continue;
-          const k = ringOf(p);
+          const k = ringOf.get(p);
           p.escapeLayer = layerFor(k);
           if (options.escapeOuter !== false && k <= tTop) { comp.topEscape = (comp.topEscape || 0) + 1; continue; }
           const st = ctx.style(p.net);
           const dx = p.lx - cl.cx, dy = p.ly - cl.cy;
-          const sx = Math.abs(dx) < 1e-6 ? (cl.xs.findIndex(x => Math.abs(x - p.lx) < 0.01) % 2 ? 1 : -1) : Math.sign(dx);
-          const sy = Math.abs(dy) < 1e-6 ? (cl.ys.findIndex(y => Math.abs(y - p.ly) < 0.01) % 2 ? 1 : -1) : Math.sign(dy);
+          const sx = Math.abs(dx) < 1e-6 ? (colOf.get(p) % 2 ? 1 : -1) : Math.sign(dx);
+          const sy = Math.abs(dy) < 1e-6 ? (rowOf.get(p) % 2 ? 1 : -1) : Math.sign(dy);
           const close = Math.min(diag, p.pad.w / 2 + c + st.vd / 2 + 1e-4);
           const dist = placement === "centered" ? diag : close;
           const quads = [[sx, sy], [sx, -sy], [-sx, sy], [-sx, -sy]];
@@ -325,7 +341,8 @@ globalThis.WaffleFanout = (() => {
     }
     const classes = ctx.rules.netClasses() || {};
     const powerClass = new Set(Object.entries(classes).filter(([k]) => /power|pwr|supply|gnd|ground/i.test(k)).flatMap(([, v]) => v));
-    const isPower = n => AU.POWER.test(n) || powerClass.has(n) || (options.power || []).includes(n);
+    const powerOpt = options.power?.length ? new Set(options.power) : null;
+    const isPower = n => AU.POWER.test(n) || powerClass.has(n) || (powerOpt ? powerOpt.has(n) : false);
     const powerOn = options.powerNets !== false;
     const routing = (options.layers?.length ? options.layers : ctx.layers).filter(l => ctx.bit.has(l));
     // HDI: via-in-pad and microvias from the board's build-up.
@@ -344,12 +361,13 @@ globalThis.WaffleFanout = (() => {
       const r = ctx.rules.query("hdiVias", net ? {net} : {}) || {};
       return {maxStacked: Number.isInteger(r.maxStacked) ? r.maxStacked : 2, minStagger: Number.isFinite(r.minStagger) && r.minStagger > 0 ? r.minStagger : 0.25};
     };
-    const holes = [];
+    const holeIndex = ctx.G.bucketIndex(ctx.bounds[0] - 10, ctx.bounds[1] - 10, ctx.bounds[2] + 10, ctx.bounds[3] + 10, 2);
+    const addHole = (x, y, hr) => holeIndex.add({k: 0, c: [x, y], r: hr, bb: [x - hr, y - hr, x + hr, y + hr]});
     for (const i of doc.items) {
-      if (i.kind === "via" && i.drill > 0) holes.push([i.x, i.y, i.drill / 2]);
-      else if (i.kind === "part") for (const p of Waffle.placedFootprint(defs, i, doc)?.pads || []) if (p.drill > 0) { const c = At.world([p.x, p.y], i); holes.push([c[0], c[1], p.drill / 2]); }
+      if ((i.kind === "via" || i.kind === "pad") && i.drill > 0) addHole(i.x, i.y, i.drill / 2);
+      else if (i.kind === "part") for (const p of Waffle.placedFootprint(defs, i, doc)?.pads || []) if (p.drill > 0) { const c = At.world([p.x, p.y], i); addHole(c[0], c[1], p.drill / 2); }
     }
-    const holeOK = (x, y, drill, gap = h2h) => !gap || holes.every(h => Math.hypot(h[0] - x, h[1] - y) >= h[2] + drill / 2 + gap - EPS);
+    const holeOK = (x, y, drill, gap = h2h) => !gap || !holeIndex.query([x, y, x, y], drill / 2 + gap, h => Math.hypot(h.c[0] - x, h.c[1] - y) < h.r + drill / 2 + gap - EPS);
     const pairs = new Map();
     for (const dp of ctx.rules.diffPairs() || []) { pairs.set(dp.positive, dp.negative); pairs.set(dp.negative, dp.positive); }
     const wanted = options.components ? new Set(options.components) : null;
@@ -421,7 +439,7 @@ globalThis.WaffleFanout = (() => {
       checks.forEach(([S, lm]) => ctx.add(S, p.net, lm));
       for (const it of items) {
         const item = {id: At.id(), ...it, net: p.net};
-        if (it.kind === "via") { item.x = r7(it.x); item.y = r7(it.y); holes.push([item.x, item.y, micro.drill / 2]); report.vias++; report.microvias++; if (item.viaInPad) report.viaInPad++; }
+        if (it.kind === "via") { item.x = r7(it.x); item.y = r7(it.y); addHole(item.x, item.y, micro.drill / 2); report.vias++; report.microvias++; if (item.viaInPad) report.viaInPad++; }
         else { item.points = it.points.map(q => [r7(q[0]), r7(q[1])]); report.tracks++; }
         add.push(item);
       }
@@ -442,7 +460,7 @@ globalThis.WaffleFanout = (() => {
       let T = null;
       if (track && !inPad) { T = {k: 1, c: [...p.at, ...via], r: st.w / 2}; if (!ctx.clear(T, p.net, lm)) return false; }
       ctx.add(V, p.net, vlm);
-      holes.push([via[0], via[1], vh / 2]);
+      addHole(via[0], via[1], vh / 2);
       const item = {id: At.id(), kind: "via", x: r7(via[0]), y: r7(via[1]), diameter: vd, drill: vh, layer: "Multi", net: p.net};
       if (kind === "micro") { item.fromLayer = micro.from; item.toLayer = micro.to; item.microvia = true; report.microvias++; }
       if (inPad) { item.viaInPad = true; if (hdi || kind === "micro") item.ipc4761 = micro?.ipc || "VII"; report.viaInPad++; }
@@ -501,9 +519,7 @@ globalThis.WaffleFanout = (() => {
         const vdEsc = micro ? micro.diameter : st0.vd;
         const tVia = Math.max(0, Math.floor((pitch - st0.vd - c + 1e-9) / (st0.w + c)));
         const tMicro = micro ? Math.max(0, Math.floor((pitch - micro.diameter - c + 1e-9) / (st0.w + c))) : tVia;
-        const colOf = p => cl.xs.findIndex(x => Math.abs(x - p.lx) < 0.01), rowOf = p => cl.ys.findIndex(y => Math.abs(y - p.ly) < 0.01);
-        const ringOf = p => { const col = colOf(p), row = rowOf(p); return Math.min(col, row, cl.cols - 1 - col, cl.rows - 1 - row); };
-        const rings = Math.ceil(Math.min(cl.cols, cl.rows) / 2);
+        const {rings, counts, colOf, rowOf, ringOf} = bgaRings(smd, cl);
         // Escape layers: Top for the outer tTop + 1 rings, then (1 + tracks between vias) rings per inner layer.
         const inner = routing.slice(1);
         const plan = [];
@@ -514,21 +530,21 @@ globalThis.WaffleFanout = (() => {
           for (let r = 0; r < per && k < rings; r++, k++) plan[k] = inner[li];
         }
         const escape = {tracksPerChannelTop: tTop, tracksPerChannelInner: tVia, viaInPad, microvia: !!micro, rings: [], fits: k >= rings};
-        for (let r = 0; r < rings; r++) escape.rings.push({ring: r + 1, balls: smd.filter(p => ringOf(p) === r).length, layer: plan[r] || "needs another signal layer", via: r > tTop || options.escapeOuter === false});
+        for (let r = 0; r < rings; r++) escape.rings.push({ring: r + 1, balls: counts[r], layer: plan[r] || "needs another signal layer", via: r > tTop || options.escapeOuter === false});
         comp.escape = escape;
         const diag = pitch * Math.SQRT1_2;
         const dogboneFits = diag >= vdEsc / 2 + ball / 2 + c - EPS;
         // Outward quadrant of a ball; centre lines split by column/row parity.
         const quadrant = p => {
           const dx = p.lx - cl.cx, dy = p.ly - cl.cy;
-          return [Math.abs(dx) < 1e-6 ? (colOf(p) % 2 ? 1 : -1) : Math.sign(dx), Math.abs(dy) < 1e-6 ? (rowOf(p) % 2 ? 1 : -1) : Math.sign(dy)];
+          return [Math.abs(dx) < 1e-6 ? (colOf.get(p) % 2 ? 1 : -1) : Math.sign(dx), Math.abs(dy) < 1e-6 ? (rowOf.get(p) % 2 ? 1 : -1) : Math.sign(dy)];
         };
         const byNet = new Map(smd.map(p => [p.net, p]));
         // Outer rings first, so deeper vias see the escape tracks' channels already taken.
-        const order = smd.slice().sort((a, b) => ringOf(a) - ringOf(b));
+        const order = smd.slice().sort((a, b) => ringOf.get(a) - ringOf.get(b));
         for (const p of order) {
           if (!eligible(p)) continue;
-          const r = ringOf(p), power = isPower(p.net), layer = plan[r] || null;
+          const r = ringOf.get(p), power = isPower(p.net), layer = plan[r] || null;
           if (!power && options.escapeOuter !== false && r <= tTop) { comp.topEscape = (comp.topEscape || 0) + 1; continue; }
           if (!power && layer) report.prefLayers[p.net] = layer;
           // HDI: an escape layer deeper than Inner 1 inside the build-up is reached by a chain of laser
@@ -575,11 +591,12 @@ globalThis.WaffleFanout = (() => {
       // Perimeter parts (QFN, QFP, SOIC): power pads to plane vias (thermal array in an exposed
       // pad); signal pads only on fine-pitch parts (options.auto "fine" or an explicit component).
       const big = smd.filter(p => p.pad.w * p.pad.h > 4 * Math.max(1e-6, cl.pitch * cl.pitch) && p.pad.w > 1 && p.pad.h > 1);
+      const bigSet = new Set(big);
       for (const p of big) { if (eligible(p)) { if (!isPower(p.net) || options.thermal === false || !thermal(p)) skip(p, isPower(p.net) ? ctx.why("No room for thermal vias") : "Exposed pad on a signal net"); } }
       const fine = wanted || options.auto === "fine" || !options.auto;
       const normals = {left: [-1, 0], right: [1, 0], top: [0, -1], bottom: [0, 1]};
       const order = [];
-      for (const side of ["left", "bottom", "right", "top"]) for (const [i, p] of (cl.sides?.[side] || []).entries()) if (!big.includes(p)) order.push({p, side, i});
+      for (const side of ["left", "bottom", "right", "top"]) for (const [i, p] of (cl.sides?.[side] || []).entries()) if (!bigSet.has(p)) order.push({p, side, i});
       for (const {p, side, i} of order) {
         const power = isPower(p.net);
         if (!power && !fine) continue;

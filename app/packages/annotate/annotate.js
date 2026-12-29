@@ -101,8 +101,8 @@ globalThis.WaffleAnnotate=(()=>{
       if(!list)followers.set(e.ch.masterPartId,list=[]);
       list.push(e);
     }
-    const syncOne=(m,f,d,tracker,joinedOwner=null)=>{
-      f.proposed=d;
+    const syncOne=(m,f,d,tracker,joinedOwner=null,refIdx=null)=>{
+      if(refIdx)refIdx.set(f,d);else f.proposed=d;
       if(pending(d)){
         f.link=null;f.unitChanged=false;if(f.autoUnit)f.unit=1;
         return;
@@ -112,20 +112,22 @@ globalThis.WaffleAnnotate=(()=>{
       if(joinedOwner){
         const omId=joinedOwner!==true?byId.get(joinedOwner.id)?.ch?.masterId:null;
         const peerId=omId?f.ch.channel.members?.[omId]:null;
-        const peer=peerId?byId.get(peerId):all.find(o=>o!==f&&o.def===f.def&&o.item.channel===f.item.channel&&upper(o.active?o.proposed:o.current)===upper(d));
+        const pool=refIdx?refIdx.get(upper(d)):all;
+        let peer=peerId?byId.get(peerId):null;
+        if(!peer&&pool)for(const o of pool)if(o!==f&&o.def===f.def&&o.item.channel===f.item.channel&&upper(o.active?o.proposed:o.current)===upper(d)&&(!peer||o.ord<peer.ord))peer=o;
         ownerLink=peer?.link||peer?.item?.link||null;
       }
       f.link=ownerLink&&ownerLink!==f.item.link?ownerLink:null;
       if(tracker)tracker.reserve(d,f,!joinedOwner);
     };
-    const syncFollowers=(m,tracker,joinedOwner=null)=>{
+    const syncFollowers=(m,tracker,joinedOwner=null,refIdx=null)=>{
       if(!CH||!m)return;
       for(const f of followers.get(m.id)||[]){
         const d=CH.deriveChannelRef(f.ch.group,f.ch.channel,m.proposed,f.defn,f.current,f.cfg.suffix);
-        if(d!=null)syncOne(m,f,d,tracker,joinedOwner);
+        if(d!=null)syncOne(m,f,d,tracker,joinedOwner,refIdx);
       }
     };
-    const pickChannelRef=(e,prefix,suffix,start,tracker,counters)=>{
+    const pickChannelRef=(e,prefix,suffix,start,tracker,counters,refIdx=null)=>{
       const ch=e.ch.group,key=ch.id+"\u0000"+upper(prefix)+"\u0000"+upper(suffix)+"\u0000"+start;
       const list=followers.get(e.id)||[];
       let n=counters.get(key)||start;
@@ -134,9 +136,10 @@ globalThis.WaffleAnnotate=(()=>{
         if(tracker.used.has(upper(mRef)))continue;
         const derived=list.map(f=>[f,CH.deriveChannelRef(f.ch.group,f.ch.channel,mRef,f.defn,f.current,suffix)]);
         if(derived.some(([,r])=>r&&tracker.used.has(upper(r))))continue;
-        e.proposed=mRef;counters.set(key,n+1);tracker.reserve(mRef,e,true);
+        if(refIdx)refIdx.set(e,mRef);else e.proposed=mRef;
+        counters.set(key,n+1);tracker.reserve(mRef,e,true);
         for(const [f,r] of derived)if(r!=null){
-          f.proposed=r;
+          if(refIdx)refIdx.set(f,r);else f.proposed=r;
           if(e.unit!=null&&(f.unit!==e.unit||f.autoUnit&&e.unitChanged)){f.unit=e.unit;f.unitChanged=true;}
           if(!pending(r))tracker.reserve(r,f,true);
         }
@@ -193,7 +196,7 @@ globalThis.WaffleAnnotate=(()=>{
         entries.push(e);
       }
       entries.sort(cmp);
-      for(const e of entries){all.push(e);if(e.listed)listed.push(e);}
+      for(const e of entries){e.ord=all.length;all.push(e);if(e.listed)listed.push(e);}
     }
     const ch=channelPlanState(all,listed);
     const active=listed.filter(e=>e.active),fixed=all.filter(e=>!e.active);
@@ -219,8 +222,18 @@ globalThis.WaffleAnnotate=(()=>{
       for(const e of all)if(e.ch?.role==="master"&&e.ch.mode!=="sequence"&&pending(e.proposed))ch.syncFollowers(e);
       // Every numbered designator outside the run, and every proposal already
       // numbered inside it, is reserved across all sheets.
-      const tracker=A.packageTracker(),counters=new Map();
-      for(const e of all){const ref=e.active?e.proposed:e.current;if(!pending(ref))tracker.reserve(ref,e);}
+      const tracker=A.packageTracker(),counters=new Map(),byRef=new Map();
+      const addRef=(e,k)=>{if(!k)return;let s=byRef.get(k);if(!s)byRef.set(k,s=new Set());s.add(e);};
+      for(const e of all){const ref=e.active?e.proposed:e.current;if(!pending(ref))tracker.reserve(ref,e);addRef(e,upper(ref));}
+      const refIdx={
+        get:k=>byRef.get(k),
+        set(e,next){
+          const oldK=upper(e.active?e.proposed:e.current);
+          e.proposed=next;
+          const newK=upper(e.active?e.proposed:e.current);
+          if(oldK!==newK){byRef.get(oldK)?.delete(e);addRef(e,newK);}
+        }
+      };
       tracker.finalize();
       for(const e of active){
         if(ch.follows(e)){
@@ -229,9 +242,10 @@ globalThis.WaffleAnnotate=(()=>{
             const d=ch.CH.deriveChannelRef(e.ch.group,e.ch.channel,m.proposed,e.defn,e.current,e.cfg.suffix);
             if(d!=null&&(pending(e.proposed)||e.proposed!==d)){
               const k=upper(d);
-              const holders=tracker.used.has(k)?all.filter(o=>o!==e&&upper(o.active?o.proposed:o.current)===k):[];
+              const holders=[];
+              if(tracker.used.has(k))for(const o of byRef.get(k)||[])if(o!==e)holders.push(o);
               const cand=m.unit!=null?{...e,unit:m.unit}:e;
-              if(k===upper(e.proposed)||!holders.length||joins(holders,cand))ch.syncOne(m,e,d,tracker,holders.length?true:null);
+              if(k===upper(e.proposed)||!holders.length||joins(holders,cand))ch.syncOne(m,e,d,tracker,holders.length?true:null,refIdx);
             }
           }
           continue;
@@ -246,17 +260,17 @@ globalThis.WaffleAnnotate=(()=>{
           if(fit){
             if(fit.unit!==e.unit||e.autoUnit){e.unit=fit.unit;e.unitChanged=true;}
             if(fit.pkg.part?.link&&fit.pkg.part.link!==e.item.link)e.link=fit.pkg.part.link;
-            e.proposed=fit.pkg.ref;tracker.reserve(fit.pkg.ref,e);
-            if(e.ch?.role==="master"&&e.ch.mode!=="sequence")ch.syncFollowers(e,tracker,fit.pkg.part||true);
+            refIdx.set(e,fit.pkg.ref);tracker.reserve(fit.pkg.ref,e);
+            if(e.ch?.role==="master"&&e.ch.mode!=="sequence")ch.syncFollowers(e,tracker,fit.pkg.part||true,refIdx);
             continue;
           }
         }
         const start=e.cfg.startIndex||1;
-        if(ch.CH&&e.ch?.role==="master"&&e.ch.mode!=="sequence"){ch.pickChannelRef(e,prefix,suffix,start,tracker,counters);continue;}
+        if(ch.CH&&e.ch?.role==="master"&&e.ch.mode!=="sequence"){ch.pickChannelRef(e,prefix,suffix,start,tracker,counters,refIdx);continue;}
         const key=upper(prefix)+"\u0000"+upper(suffix)+"\u0000"+start;
         let n=counters.get(key)||start;
         while(tracker.used.has(upper(prefix+n+suffix)))n++;
-        e.proposed=prefix+n+suffix;counters.set(key,n+1);tracker.reserve(e.proposed,e,true);
+        refIdx.set(e,prefix+n+suffix);counters.set(key,n+1);tracker.reserve(e.proposed,e,true);
       }
     }
 
@@ -326,14 +340,30 @@ globalThis.WaffleAnnotate=(()=>{
         if(refs[0]!==bp.ref)renames.set(bp.id,refs[0]);
       }
       // Drop renames that would duplicate a board designator. Dropping one can
-      // expose another (a partial swap), so repeat until stable.
-      for(let changed=true;changed;){
-        changed=false;const seen=new Map();
-        for(const p of parts){const k=upper(renames.get(p.id)??p.ref);if(!seen.has(k))seen.set(k,[]);seen.get(k).push(p);}
-        for(const [k,group] of seen){
-          if(group.length<2)continue;
-          for(const p of group)if(renames.has(p.id)){issues.add(board.name+": renaming "+p.ref+" to "+renames.get(p.id)+" would duplicate designator "+k+".");renames.delete(p.id);changed=true;}
+      // expose another (a partial swap), so propagate colliding buckets in O(N).
+      const buckets=new Map();
+      const bucketOf=k=>{let b=buckets.get(k);if(!b)buckets.set(k,b={fixed:0,renamed:[]});return b;};
+      for(const p of parts){
+        const has=renames.has(p.id),b=bucketOf(upper(has?renames.get(p.id):p.ref));
+        if(has)b.renamed.push(p);else b.fixed++;
+      }
+      let dirty=[];
+      for(const [k,b] of buckets)if(b.renamed.length&&b.fixed+b.renamed.length>=2)dirty.push(k);
+      while(dirty.length){
+        const nextDirty=new Set();
+        for(const k of dirty){
+          const b=buckets.get(k);
+          if(!b||!b.renamed.length||b.fixed+b.renamed.length<2)continue;
+          const evicted=b.renamed;b.renamed=[];
+          for(const p of evicted){
+            issues.add(board.name+": renaming "+p.ref+" to "+renames.get(p.id)+" would duplicate designator "+k+".");
+            renames.delete(p.id);
+            const origK=upper(p.ref),ob=bucketOf(origK);
+            ob.fixed++;
+            if(ob.renamed.length&&ob.fixed+ob.renamed.length>=2)nextDirty.add(origK);
+          }
         }
+        dirty=[...nextDirty];
       }
       for(const p of parts)if(renames.has(p.id))rows.push({board:board.id,boardName:board.name,targetId:p.id,link:p.link,before:p.ref,after:renames.get(p.id)});
     }

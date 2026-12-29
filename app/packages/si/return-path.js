@@ -37,29 +37,39 @@ globalThis.WaffleReturnPath = (() => {
   const inside = globalThis.WaffleGeometry.inRing;
   const own = (o, k) => o != null && Object.prototype.hasOwnProperty.call(o, k);
   const CELL = 2;
-  const cellKey = (cx, cy) => cx * 73856093 ^ cy * 19349663;
-  const pushCell = (m, k, v) => { const l = m.get(k); if (l) l.push(v); else m.set(k, [v]); };
-  const putBox = (grid, x0, y0, x1, y1, item) => {
-    const cx0 = Math.floor(x0 / CELL), cx1 = Math.floor(x1 / CELL), cy0 = Math.floor(y0 / CELL), cy1 = Math.floor(y1 / CELL);
-    for (let cx = cx0; cx <= cx1; cx++) for (let cy = cy0; cy <= cy1; cy++) pushCell(grid, cellKey(cx, cy), item);
-  };
-  const makeGridQuery = (grid, count, idOf) => {
-    const stamp = new Uint32Array(count);
-    let tick = 0;
-    return (x0, y0, x1, y1, m, visit) => {
-      if (!count) return;
-      if (++tick === 0xffffffff) { stamp.fill(0); tick = 1; }
-      const cx0 = Math.floor((x0 - m) / CELL), cx1 = Math.floor((x1 + m) / CELL);
-      const cy0 = Math.floor((y0 - m) / CELL), cy1 = Math.floor((y1 + m) / CELL);
-      for (let cx = cx0; cx <= cx1; cx++) for (let cy = cy0; cy <= cy1; cy++) {
-        const list = grid.get(cellKey(cx, cy));
-        if (list) for (let j = 0; j < list.length; j++) {
-          const item = list[j], id = idOf(item);
-          if (stamp[id] !== tick) { stamp[id] = tick; visit(item); }
-        }
+  // Spatial box index built on WaffleGeometry.boxGrid with safeCell & big-box fallback so huge
+  // polygons or out-of-range coordinates cannot blow up cell counts or hang cell walks.
+  function makeBoxIndex(cell = CELL) {
+    const {boxGrid, safeCell} = globalThis.WaffleGeometry;
+    const grid = boxGrid(cell), items = [], big = [];
+    return {
+      add(item, x0, y0, x1, y1) {
+        const id = items.length;
+        items.push(item);
+        const cx0 = Math.floor(x0 / cell), cx1 = Math.floor(x1 / cell), cy0 = Math.floor(y0 / cell), cy1 = Math.floor(y1 / cell);
+        if (safeCell(cx0) && safeCell(cx1) && safeCell(cy0) && safeCell(cy1) && (cx1 - cx0 + 1) * (cy1 - cy0 + 1) <= 256) {
+          grid.insert(id, x0, y0, x1, y1);
+        } else big.push(id);
+      },
+      query(x0, y0, x1, y1, m, visit) {
+        if (!items.length) return;
+        if (grid.query(x0 - m, y0 - m, x1 + m, y1 + m, id => visit(items[id])) === true) return;
+        for (let i = 0; i < big.length; i++) if (visit(items[big[i]]) === true) return;
       }
     };
-  };
+  }
+  const viaMapCache = new WeakMap();
+  function viaById(vias, id) {
+    if (!vias?.length) return null;
+    if (vias.length <= 16) return vias.find(v => v.id === id) || null;
+    let entry = viaMapCache.get(vias);
+    if (!entry || entry.len !== vias.length) {
+      const map = new Map();
+      for (let i = 0; i < vias.length; i++) if (!map.has(vias[i].id)) map.set(vias[i].id, vias[i]);
+      viaMapCache.set(vias, entry = {len: vias.length, map});
+    }
+    return entry.map.get(id) || null;
+  }
   const boardBoundary = (doc, o = {}) => {
     const BS = globalThis.WaffleBoardShape;
     let outline = Array.isArray(o.outline) && o.outline.length >= 3 ? o.outline
@@ -145,12 +155,9 @@ globalThis.WaffleReturnPath = (() => {
     }
   }
   function buildObstacles(doc, defs) {
-    const obs = [], grid = new Map();
-    itemObstacles(defs, doc?.items || [], (ob, x0, y0, x1, y1) => {
-      ob._i = obs.length; obs.push(ob); putBox(grid, x0, y0, x1, y1, ob);
-    });
-    const q = makeGridQuery(grid, obs.length, ob => ob._i);
-    return (p, r, visit) => q(p[0], p[1], p[0], p[1], r, visit);
+    const idx = makeBoxIndex(CELL);
+    itemObstacles(defs, doc?.items || [], (ob, x0, y0, x1, y1) => idx.add(ob, x0, y0, x1, y1));
+    return (p, r, visit) => idx.query(p[0], p[1], p[0], p[1], r, visit);
   }
   function obstaclesNearFor(ctx, p, r, visit) {
     if (ctx.obstaclesNear) { ctx.obstaclesNear(p, r, visit); return; }
@@ -194,7 +201,7 @@ globalThis.WaffleReturnPath = (() => {
   // A stitching via site near `at`: free of other nets' tracks, pads, fills, keepouts and holes by `clear`,
   // and where the board's regions and bends allow a through via.
   function suggest(ctx, row, o = {}) {
-    const via = ctx.vias?.find(v => v.id === row.via), r = o.viaRadius ?? via?.r ?? .3, size = o.viaDiameter ?? .6, clear = o.clearance ?? .2;
+    const r = o.viaRadius ?? viaById(ctx.vias, row.via)?.r ?? .3, size = o.viaDiameter ?? .6, clear = o.clearance ?? .2;
     const ref = reference(row);
     if (!ref) return null;
     const {points, clear: rad} = sites(row.at, r, o);
@@ -203,8 +210,8 @@ globalThis.WaffleReturnPath = (() => {
     for (const p of points) {
       let ok = !zones || !limits.viaDenial(zones, p.map(r3), size / 2, Math.max(.2, size / 2) / 2);
       ctx.near?.(p, p, rad + 1, s => { if (ok && s.net !== ref && segDist(p, s.a, s.b) < s.w / 2 + rad) ok = false; return !ok; }, undefined, undefined, ref);
-      if (ok) ctx.holesNear?.(p, size + clear + 1, h => { if (ok && (h.unplated || h.net !== ref) && dist(h.at, p) < h.r + rad) ok = false; });
-      if (ok) obstaclesNearFor(ctx, p, rad + 1, ob => { if (ok && obstacleHits(ob, p, rad, ref)) ok = false; });
+      if (ok) ctx.holesNear?.(p, size + clear + 1, h => { if (ok && (h.unplated || h.net !== ref) && dist(h.at, p) < h.r + rad) ok = false; return !ok; });
+      if (ok) obstaclesNearFor(ctx, p, rad + 1, ob => { if (ok && obstacleHits(ob, p, rad, ref)) ok = false; return !ok; });
       if (ok && o.extraSegs) for (const s of o.extraSegs) if (s.net !== ref && segDist(p, s.a, s.b) < s.w / 2 + rad) { ok = false; break; }
       if (ok && o.extraHoles) for (const h of o.extraHoles) if ((h.unplated || h.net !== ref) && dist(h.at, p) < h.r + rad) { ok = false; break; }
       if (ok && outline && !inside(p, outline)) ok = false;
@@ -311,11 +318,11 @@ globalThis.WaffleReturnPath = (() => {
       const here = globalThis.WaffleLayers.holeLayers(i, part, doc, holeRegions);
       return here ? here.length ? spanOf(here[0], here.at(-1)) : [0, -1] : span;
     };
-    const vias = [], holes = [], caps = [], segs = [], tracksByNet = new Map(), holeGrid = new Map();
+    const vias = [], holes = [], caps = [], segs = [], tracksByNet = new Map(), holeIdx = makeBoxIndex(CELL);
     const push = (m, k, v) => { const l = m.get(k); if (l) l.push(v); else m.set(k, [v]); };
     const addHole = h => {
-      h._i = holes.length; holes.push(h);
-      putBox(holeGrid, h.at[0] - h.r, h.at[1] - h.r, h.at[0] + h.r, h.at[1] + h.r, h);
+      holes.push(h);
+      holeIdx.add(h, h.at[0] - h.r, h.at[1] - h.r, h.at[0] + h.r, h.at[1] + h.r);
     };
     for (const i of doc.items || []) {
       if (i.kind === "track" && !i.fill && !i.cutout && !isKeepout(i) && isCopper(i.layer || "Top") && Array.isArray(i.points)) {
@@ -342,18 +349,17 @@ globalThis.WaffleReturnPath = (() => {
         }
       }
     }
-    let nearQ = null;
+    let segIdx = null;
     function near(a, b, m, visit) {
       if (!segs.length) return;
-      if (!nearQ) {
-        const segGrid = new Map();
-        for (const s of segs) putBox(segGrid, Math.min(s.a[0], s.b[0]) - s.w, Math.min(s.a[1], s.b[1]) - s.w, Math.max(s.a[0], s.b[0]) + s.w, Math.max(s.a[1], s.b[1]) + s.w, s);
-        nearQ = makeGridQuery(segGrid, segs.length, s => s.n);
+      if (!segIdx) {
+        segIdx = makeBoxIndex(CELL);
+        for (const s of segs) segIdx.add(s, Math.min(s.a[0], s.b[0]) - s.w, Math.min(s.a[1], s.b[1]) - s.w, Math.max(s.a[0], s.b[0]) + s.w, Math.max(s.a[1], s.b[1]) + s.w);
       }
-      nearQ(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1]), m, visit);
+      segIdx.query(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1]), m, visit);
     }
-    const holeQ = makeGridQuery(holeGrid, holes.length, h => h._i);
-    const holesNear = (p, r, visit) => holeQ(p[0], p[1], p[0], p[1], r, visit);
+    const holesNear = (p, r, visit) => holeIdx.query(p[0], p[1], p[0], p[1], r, visit);
+    const capsNear = SI.makeCapQuery(caps);
     let obsQuery = null;
     function obstaclesNear(p, r, visit) {
       obsQuery ??= buildObstacles(doc, defs);
@@ -371,7 +377,7 @@ globalThis.WaffleReturnPath = (() => {
       return c;
     }
     const ctx = {rev, proj, psig, defs, itemsLen, stackSig, outlineLen, rules: rulesRef, rKey, opts, doc, stack, keys, order, layerOf, typeOf, subs, regions, q, cache,
-      vias, holes, caps, tracksByNet, netRun: n => tracksByNet.get(n) || [], near, holesNear, obstaclesNear, layer, segCache,
+      vias, holes, caps, tracksByNet, netRun: n => tracksByNet.get(n) || [], near, holesNear, capsNear, obstaclesNear, layer, segCache,
       clearRuleCache: () => ruleCache.clear()};
     // The references of a net on a layer (SI.nominalRefs), for a run of its track when given (SI.run).
     function nominalFor(net, key, stackId = null, along = null) {
@@ -506,6 +512,14 @@ globalThis.WaffleReturnPath = (() => {
       return hit;
     };
 
+    // Pre-group pending segments by (net, layer) so per-segment preview/cache-key lookup is O(1).
+    const previewByNetLayer = new Map();
+    for (let si = 0; si < pendingSegs.length; si++) {
+      const s = pendingSegs[si], k = s.net + "\u0001" + s.layer;
+      let g = previewByNetLayer.get(k);
+      if (!g) previewByNetLayer.set(k, g = {list: [], key: null});
+      g.list.push(s);
+    }
     // Inspect each live segment for voids, partial reference, plane splits and Z0 jumps.
     for (let si = 0; si < pendingSegs.length; si++) {
       const s = pendingSegs[si];
@@ -513,8 +527,8 @@ globalThis.WaffleReturnPath = (() => {
       const ro = ctx.ruleOptsFor(s.net);
       const isHeadTip = s.head && lastHeadByNet.get(s.net) === si;
       // (its references read the net's run on the layer: the board's tracks and the preview's, SI.runOf)
-      const preview = pendingSegs.filter(p => p.net === s.net && p.layer === s.layer);
-      const segKey = !s.head ? [s.net, s.layer, s.w, s.a[0], s.a[1], s.b[0], s.b[1], gapEst ?? "", ro.voids, ro.splits, ro.minVoid, ro.antipad, viasSig, preview.map(p => p.a + "," + p.b).join(";")].join("\u0001") : null;
+      const pg = previewByNetLayer.get(s.net + "\u0001" + s.layer), preview = pg.list;
+      const segKey = !s.head ? [s.net, s.layer, s.w, s.a[0], s.a[1], s.b[0], s.b[1], gapEst ?? "", ro.voids, ro.splits, ro.minVoid, ro.antipad, viasSig, pg.key ??= preview.map(p => p.a + "," + p.b).join(";")].join("\u0001") : null;
       if (segKey && ctx.segCache.has(segKey)) {
         const cachedIssues = ctx.segCache.get(segKey);
         if (cachedIssues.length) issues.push(...cachedIssues);

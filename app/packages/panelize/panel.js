@@ -1239,7 +1239,20 @@ globalThis.WafflePanel = (() => {
   // edge features (pads within reach of the outline: edge connectors, gold fingers, castellations).
   function features(board, defs) {
     const parts = [], edge = [], poly = boardInfo(board, defs).poly;
-    const near = (c, rad) => { for (let i = 0; i < poly.length; i++) if (A().nearSegment(c, poly[i], poly[(i + 1) % poly.length]) <= rad + .3) return true; return false; };
+    let polyIdx = null;
+    if (poly.length >= 48 && globalThis.WaffleSpatial?.create) {
+      const edges = poly.map((a, i) => {
+        const b = poly[(i + 1) % poly.length];
+        return {a, b, box: [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])]};
+      });
+      polyIdx = globalThis.WaffleSpatial.create(edges, e => e.box);
+    }
+    const near = polyIdx
+      ? (c, rad) => {
+        const lim = rad + .3, q = lim + Math.max(1e-9, (Math.abs(c[0]) + Math.abs(c[1]) + lim) * 1e-12);
+        return polyIdx.query([c[0] - q, c[1] - q, c[0] + q, c[1] + q]).some(e => A().nearSegment(c, e.a, e.b) <= lim);
+      }
+      : (c, rad) => { for (let i = 0; i < poly.length; i++) if (A().nearSegment(c, poly[i], poly[(i + 1) % poly.length]) <= rad + .3) return true; return false; };
     const padAt = (pad, item, ref) => {
       if (pad.drill > 0 && pad.plated === false) return;
       const c = item ? A().world([pad.x || 0, pad.y || 0], item) : [pad.x, pad.y], rad = Math.max(pad.w || 0, pad.h || 0, pad.drill || 0) / 2;
@@ -1264,41 +1277,65 @@ globalThis.WafflePanel = (() => {
   const boxGap = (a, b) => Math.hypot(Math.max(0, a[0] - b[2], b[0] - a[2]), Math.max(0, a[1] - b[3], b[1] - a[3]));
   const overlaps = (a, b) => a[0] < b[2] - 1e-6 && b[0] < a[2] - 1e-6 && a[1] < b[3] - 1e-6 && b[1] < a[3] - 1e-6;
   function partChecks(project, G, defs, rules, name, add) {
-    const per = new Map(), list = [];
+    const per = new Map(), list = [], mkIdx = arr => arr.length > 16 && globalThis.WaffleSpatial?.create ? globalThis.WaffleSpatial.create(arr, e => e.box) : null;
     for (const inst of G.instances) {
       if (!per.has(inst.board)) per.set(inst.board, features(inst.board, defs));
       const f = per.get(inst.board);
-      list.push({inst, parts: f.parts.map(x => ({ref: x.ref, box: boxXf(x.box, inst)})), edge: f.edge.map(x => ({ref: x.ref, box: boxXf(x.box, inst)}))});
+      const parts = f.parts.map(x => ({ref: x.ref, box: boxXf(x.box, inst)}));
+      const edge = f.edge.map(x => ({ref: x.ref, box: boxXf(x.box, inst)}));
+      let partsBox = null;
+      if (parts.length) {
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (const p of parts) { if (p.box[0] < x0) x0 = p.box[0]; if (p.box[1] < y0) y0 = p.box[1]; if (p.box[2] > x1) x1 = p.box[2]; if (p.box[3] > y1) y1 = p.box[3]; }
+        partsBox = [x0, y0, x1, y1];
+      }
+      list.push({inst, parts, edge, partsBox, partIdx: null, edgeIdx: null});
     }
     const byIndex = new Map(list.map(x => [x.inst.index, x]));
+    const partsOf = (x, q) => {
+      if (x.parts.length <= 16 || !globalThis.WaffleSpatial?.create) return x.parts;
+      return (x.partIdx ??= mkIdx(x.parts)).query(q);
+    };
+    const edgesOf = (x, q) => {
+      if (x.edge.length <= 16 || !globalThis.WaffleSpatial?.create) return x.edge;
+      return (x.edgeIdx ??= mkIdx(x.edge)).query(q);
+    };
     const label = (x, ref) => "board " + x.inst.index + " " + ref;
     // Tabs on edge connectors (error) or next to components (warning).
     let close = 0, first = null;
+    const tClr = rules.tabPartClearance, tQ = Math.max(0, tClr) + 1e-6;
     for (const t of G.tabs) {
       const sides = [byIndex.get(t.instance), typeof t.to === "number" ? byIndex.get(t.to) : null].filter(Boolean);
       for (const x of sides) {
-        const pad = x.edge.find(e => overlaps([e.box[0] - .5, e.box[1] - .5, e.box[2] + .5, e.box[3] + .5], t.rect));
+        const pad = edgesOf(x, [t.rect[0] - .5 - 1e-6, t.rect[1] - .5 - 1e-6, t.rect[2] + .5 + 1e-6, t.rect[3] + .5 + 1e-6])
+          .find(e => overlaps([e.box[0] - .5, e.box[1] - .5, e.box[2] + .5, e.box[3] + .5], t.rect));
         if (pad) add("error", "tab-edge-connector", "A tab lands on the edge connector or castellation " + label(x, pad.ref) + ": move the tab (drag it on the canvas) so the edge stays clean.", [(t.rect[0] + t.rect[2]) / 2, (t.rect[1] + t.rect[3]) / 2]);
-        const part = x.parts.find(p => boxGap(p.box, t.rect) < rules.tabPartClearance - 1e-6);
+        const part = partsOf(x, [t.rect[0] - tQ, t.rect[1] - tQ, t.rect[2] + tQ, t.rect[3] + tQ]).find(p => boxGap(p.box, t.rect) < tClr - 1e-6);
         if (part) { close++; first ??= {t, x, part}; }
       }
     }
-    if (close) add("warning", "tab-component", [close + " tab" + (close === 1 ? " is" : "s are") + " within ", rules.tabPartClearance, " of a component (first: " + label(first.x, first.part.ref) + "); breaking the tab stresses it. Drag the tab along the edge."], [(first.t.rect[0] + first.t.rect[2]) / 2, (first.t.rect[1] + first.t.rect[3]) / 2]);
+    if (close) add("warning", "tab-component", [close + " tab" + (close === 1 ? " is" : "s are") + " within ", tClr, " of a component (first: " + label(first.x, first.part.ref) + "); breaking the tab stresses it. Drag the tab along the edge."], [(first.t.rect[0] + first.t.rect[2]) / 2, (first.t.rect[1] + first.t.rect[3]) / 2]);
     // V-score through or near components.
+    const vClr = rules.vScorePartClearance, vQ = Math.max(0, vClr) + 1e-6;
     for (const l of G.vlines) {
       const k = l.axis === "x" ? 0 : 1;
-      for (const x of list) for (const p of x.parts) {
-        const lo = p.box[k], hi = p.box[k + 2], d = l.at < lo ? lo - l.at : l.at > hi ? l.at - hi : -1;
-        const at = l.axis === "x" ? [l.at, (p.box[1] + p.box[3]) / 2] : [(p.box[0] + p.box[2]) / 2, l.at];
-        if (d < 0) add("error", "vscore-component", ["The V-score line at " + l.axis.toUpperCase() + " ", l.axis === "x" ? l.at : G.H - l.at, " runs through " + label(x, p.ref) + "."], at);
-        else if (d < rules.vScorePartClearance - 1e-6) add("warning", "vscore-component", [label(x, p.ref) + " is ", d, " from the V-score line at " + l.axis.toUpperCase() + " ", l.axis === "x" ? l.at : G.H - l.at, "; keep ", rules.vScorePartClearance, " for " + name + "."], at);
+      for (const x of list) {
+        if (!x.partsBox || l.at < x.partsBox[k] - vQ || l.at > x.partsBox[k + 2] + vQ) continue;
+        const cands = partsOf(x, l.axis === "x" ? [l.at - vQ, x.partsBox[1] - 1, l.at + vQ, x.partsBox[3] + 1] : [x.partsBox[0] - 1, l.at - vQ, x.partsBox[2] + 1, l.at + vQ]);
+        for (const p of cands) {
+          const lo = p.box[k], hi = p.box[k + 2], d = l.at < lo ? lo - l.at : l.at > hi ? l.at - hi : -1;
+          const at = l.axis === "x" ? [l.at, (p.box[1] + p.box[3]) / 2] : [(p.box[0] + p.box[2]) / 2, l.at];
+          if (d < 0) add("error", "vscore-component", ["The V-score line at " + l.axis.toUpperCase() + " ", l.axis === "x" ? l.at : G.H - l.at, " runs through " + label(x, p.ref) + "."], at);
+          else if (d < vClr - 1e-6) add("warning", "vscore-component", [label(x, p.ref) + " is ", d, " from the V-score line at " + l.axis.toUpperCase() + " ", l.axis === "x" ? l.at : G.H - l.at, "; keep ", vClr, " for " + name + "."], at);
+        }
       }
     }
     // Components overhanging their board into a neighbour or a rail.
+    const instIdx = G.instances.length > 24 && globalThis.WaffleSpatial?.create ? globalThis.WaffleSpatial.create(G.instances, o => o.box) : null;
     for (const x of list) for (const p of x.parts) {
       const b = x.inst.box;
       if (p.box[0] >= b[0] - .01 && p.box[1] >= b[1] - .01 && p.box[2] <= b[2] + .01 && p.box[3] <= b[3] + .01) continue;
-      const hit = G.instances.find(o => o !== x.inst && overlaps(o.box, p.box)) || G.rails.find(r => overlaps(r.rect, p.box));
+      const hit = (instIdx ? instIdx.query(p.box) : G.instances).find(o => o !== x.inst && overlaps(o.box, p.box)) || G.rails.find(r => overlaps(r.rect, p.box));
       const over = r4(Math.max(b[0] - p.box[0], b[1] - p.box[1], p.box[2] - b[2], p.box[3] - b[3]));
       if (hit) add("error", "part-overhang", [label(x, p.ref) + " overhangs its board by ", over, " into " + (hit.index ? "board " + hit.index : "the " + hit.side + " rail") + ". Increase the spacing or rotate the board."], [(p.box[0] + p.box[2]) / 2, (p.box[1] + p.box[3]) / 2]);
       else add("info", "part-overhang", [label(x, p.ref) + " overhangs its board edge by ", over, " into the routing gap."], [(p.box[0] + p.box[2]) / 2, (p.box[1] + p.box[3]) / 2]);

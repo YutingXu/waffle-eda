@@ -4,6 +4,7 @@ if (!globalThis.WaffleCopper && typeof require === "function") require("../../ke
 if (!globalThis.WafflePCBAppearance && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
 if (!globalThis.WaffleLandContours && typeof require === "function") require("../../kernel/geometry/land-contours.js");
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 if (!globalThis.WaffleGeometryCurves && typeof require === "function") require("../../kernel/geometry/resolved-geometry-curves.js");
 // Design rules for PCB layouts: the stored rule set, the rule engine shared by
 // the Rules and Constraints Editor (rules-editor.js), the Design Rule Check panel (drc.js) and the
@@ -3532,16 +3533,57 @@ globalThis.WaffleRules = (() => {
     },ink.length);
     for(const {rule,...v} of worst.values())flag(rule,v);
   }
+  function diffPairUncoupled(p,sides,ruleAt,R){
+    let worst=null;
+    for(const [own,mateLayers] of sides){
+      let uncoupled=0,at=null,id=null,rule=null;
+      const spatialByLayer=new Map();
+      for(const s of own){
+        const m=ruleAt(s.layer,s.stack);if(!m||m.c.maxUncoupled==null)continue;rule=m;
+        const len=dist(s.a,s.b),steps=Math.max(1,Math.min(200,Math.ceil(len/.1)));
+        const mates=mateLayers.get(s.layer);
+        const reach=s.w/2+m.most+2*EPS;
+        let nearMates=mates,sp=null;
+        if(mates&&mates.length>16&&Number.isFinite(reach)){
+          sp=spatialByLayer.get(s.layer);
+          if(!sp)spatialByLayer.set(s.layer,sp=globalThis.WaffleSpatial.create(mates,o=>o.box,2));
+          nearMates=sp.query([Math.min(s.a[0],s.b[0])-reach,Math.min(s.a[1],s.b[1])-reach,Math.max(s.a[0],s.b[0])+reach,Math.max(s.a[1],s.b[1])+reach]);
+        }
+        if(!nearMates?.length){
+          if(!at){at=[s.a[0]+(s.b[0]-s.a[0])*.5/steps,s.a[1]+(s.b[1]-s.a[1])*.5/steps];id=s.t.id;}
+          uncoupled+=len;
+          continue;
+        }
+        const perSample=sp&&nearMates.length>16&&steps>4;
+        for(let k=0;k<steps;k++){
+          const q=[s.a[0]+(s.b[0]-s.a[0])*(k+.5)/steps,s.a[1]+(s.b[1]-s.a[1])*(k+.5)/steps];
+          const cands=perSample?sp.query([q[0]-reach,q[1]-reach,q[0]+reach,q[1]+reach]):nearMates;
+          let coupled=false;
+          for(let j=0;j<cands.length;j++){const o=cands[j];if(dist(q,project(q,o.a,o.b))-o.w/2-s.w/2<=m.most+EPS){coupled=true;break;}}
+          if(!coupled){uncoupled+=len/steps;if(!at){at=q;id=s.t.id;}}
+        }
+      }
+      if(rule&&uncoupled-EPS>R.most(rule.c.maxUncoupled)&&(!worst||uncoupled>worst.actual))worst={r:rule.r,id,title:"Differential pair "+p.name,what:"Uncoupled length",actual:uncoupled,required:rule.c.maxUncoupled,limit:"max",at};
+    }
+    return worst;
+  }
   function diffPairCheck(geo,R,flag,board,zText,netSet,held){
     const byNet=new Map(),strictCrossing=globalThis.WaffleGeometry.strictCrossing;
     // At this magnitude in mm, endpoint projection rounds by far less than EPS.
     const boundsLimitMm=1e6;
     const boundedSegment=({a,b,w})=>Math.max(w,Math.abs(a[0]),Math.abs(a[1]),Math.abs(b[0]),Math.abs(b[1]))<=boundsLimitMm;
+    const segBox=(a,b,w)=>{const r=w/2;return [Math.min(a[0],b[0])-r,Math.min(a[1],b[1])-r,Math.max(a[0],b[0])+r,Math.max(a[1],b[1])+r];};
     for(const t of geo.tracks){if(!R.pairOfNet.has(t.net)||!(t.width>0)||t.points.length<2)continue;
-      const list=byNet.get(t.net)||byNet.set(t.net,[]).get(t.net),cut=globalThis.WaffleRigidFlex?.piecesAlong;
+      const list=byNet.get(t.net)||byNet.set(t.net,[]).get(t.net),cut=globalThis.WaffleRigidFlex?.piecesAlong,layer=t.item.layer||"Top";
       for(let n=1;n<t.points.length;n++){const a=t.points[n-1],b=t.points[n],pieces=cut?cut(board,[a,b]):null;
-        if(pieces)for(const q of pieces)list.push({t,a:q.a,b:q.b,w:t.width,layer:t.item.layer||"Top",stack:q.stack});
-        else list.push({t,a,b,w:t.width,layer:t.item.layer||"Top",stack:null,arc:t.arc});}}
+        if(pieces)for(const q of pieces)list.push({t,a:q.a,b:q.b,w:t.width,layer,stack:q.stack,box:segBox(q.a,q.b,t.width),idx:list.length});
+        else list.push({t,a,b,w:t.width,layer,stack:null,arc:t.arc,box:segBox(a,b,t.width),idx:list.length});}}
+    const groupByLayer=segs=>{
+      const m=new Map();
+      for(const s of segs){let l=m.get(s.layer);if(!l)m.set(s.layer,l=[]);l.push(s);}
+      return m;
+    };
+    const earlier=(a1,b1,a2,b2)=>a1<a2||(a1===a2&&b1<b2);
     for(const p of R.pairs.values()){
       if(netSet&&!netSet.has(p.positive)&&!netSet.has(p.negative))continue;
       const P=byNet.get(p.positive)||[],N=byNet.get(p.negative)||[];if(!P.length&&!N.length)continue;
@@ -3562,67 +3604,78 @@ globalThis.WaffleRules = (() => {
         if(s.w+EPS<R.least(m.c.widthMin)){widthSeen.add(s.t.obj);flag(m.r,{id:s.t.id,title:"Pair "+p.name+" · "+s.t.label,what:"Pair width",actual:s.w,required:m.c.widthMin,limit:"min",at:s.t.at});}
         else if(m.c.widthMax!=null&&s.w-EPS>R.most(m.c.widthMax)){widthSeen.add(s.t.obj);flag(m.r,{id:s.t.id,title:"Pair "+p.name+" · "+s.t.label,what:"Pair width",actual:s.w,required:m.c.widthMax,limit:"max",at:s.t.at});}
       }
-      const gaps=new Map();
-      for(const a of P){
-        let m, loX=-Infinity, loY=-Infinity, hiX=Infinity, hiY=Infinity;
-        for(const b of N){
-          if(a.layer!==b.layer)continue;
-          if(m===undefined){
-            m=ruleAt(a.layer,a.stack);
-            if(m&&boundedSegment(a)){
-              const reach=Math.max(0,m.c.gapMin,m.pf&&m.c.gapMax!=null?2*m.c.gapMax:0);
-              const pad=a.w/2+reach+2*CHORD;
+      const pByLayer=groupByLayer(P),nByLayer=groupByLayer(N),gaps=new Map();
+      const evaluatePair=(a,b,m)=>{
+        const c=closestSegments(a.a,a.b,b.a,b.b),chords=Math.max(0,c.d-a.w/2-b.w/2);
+        const g=nearLimit(chords,m.least,arcSlack(a,b))?Math.max(0,sideGap(a.a,a.b,a.arc,b.a,b.b,b.arc)-a.w/2-b.w/2):chords;
+        if(g+EPS<m.least){
+          // Clearance holds these two tracks: a pair rule from Altium guides routing, and Waffle's default adds nothing to "Pair clearance".
+          if(!m.pf&&(R.altium().has(m.r.id)||held&&!held.limit(p,a.layer).judged&&held.free(a.t,b.t)))return;
+          const key=a.t.obj+"/"+b.t.obj,prev=gaps.get(key);
+          const oa=prev&&earlier(prev.oa,prev.ob,a.idx,b.idx)?prev.oa:a.idx,ob=prev&&earlier(prev.oa,prev.ob,a.idx,b.idx)?prev.ob:b.idx;
+          if(!prev||prev.kind!=="gap"||g<prev.v.actual||(g===prev.v.actual&&earlier(a.idx,b.idx,prev.aIdx,prev.bIdx))){
+            gaps.set(key,{kind:"gap",aIdx:a.idx,bIdx:b.idx,oa,ob,v:{r:m.r,id:a.t.id,otherId:b.t.id,title:"Pair "+p.name+" · "+a.t.label+" ↔ "+b.t.label+(m.pf?zText(m.pf,{w:a.w,s:g}):""),what:"Pair gap",actual:g,required:m.c.gapMin,limit:"min",at:mid(c.pa,c.pb)}});
+          } else if(oa!==prev.oa||ob!==prev.ob){prev.oa=oa;prev.ob=ob;}
+        }else if(m.pf&&m.c.gapMax!=null&&g-EPS>m.most&&g<2*m.c.gapMax){
+          const ux=a.b[0]-a.a[0],uy=a.b[1]-a.a[1],vx=b.b[0]-b.a[0],vy=b.b[1]-b.a[1],lu=Math.hypot(ux,uy),lv=Math.hypot(vx,vy);
+          if(lu>EPS&&lv>EPS&&Math.abs(ux*vy-uy*vx)/(lu*lv)<.05){
+            const key=a.t.obj+"/"+b.t.obj,prev=gaps.get(key);
+            const oa=prev&&earlier(prev.oa,prev.ob,a.idx,b.idx)?prev.oa:a.idx,ob=prev&&earlier(prev.oa,prev.ob,a.idx,b.idx)?prev.ob:b.idx;
+            if(!prev||(prev.kind==="imp"&&earlier(a.idx,b.idx,prev.aIdx,prev.bIdx))){
+              gaps.set(key,{kind:"imp",aIdx:a.idx,bIdx:b.idx,oa,ob,v:{r:m.r,id:a.t.id,otherId:b.t.id,title:"Pair "+p.name+" · "+a.t.label+" ↔ "+b.t.label+zText(m.pf,{w:a.w,s:g}),what:"Impedance gap",actual:g,required:m.c.gapMax,limit:"max",at:mid(c.pa,c.pb)}});
+            } else if(oa!==prev.oa||ob!==prev.ob){prev.oa=oa;prev.ob=ob;}
+          }
+        }
+      };
+      const pairReach=m=>Math.max(0,m.c.gapMin||0,m.pf&&m.c.gapMax!=null?2*m.c.gapMax:0);
+      for(const [layer,LP] of pByLayer){
+        const LN=nByLayer.get(layer);if(!LN)continue;
+        if(LP.length*LN.length<=64){
+          for(const a of LP){
+            const m=ruleAt(a.layer,a.stack);if(!m)continue;
+            const bndA=boundedSegment(a);
+            let loX=-Infinity,loY=-Infinity,hiX=Infinity,hiY=Infinity;
+            if(bndA){
+              const pad=a.w/2+pairReach(m)+2*CHORD;
               loX=Math.min(a.a[0],a.b[0])-pad;loY=Math.min(a.a[1],a.b[1])-pad;
               hiX=Math.max(a.a[0],a.b[0])+pad;hiY=Math.max(a.a[1],a.b[1])+pad;
             }
-          }
-          if(!m)continue;
-          const r=b.w/2;
-          const outside=(b.a[0]<loX-r&&b.b[0]<loX-r)||(b.a[0]>hiX+r&&b.b[0]>hiX+r)||
-            (b.a[1]<loY-r&&b.b[1]<loY-r)||(b.a[1]>hiY+r&&b.b[1]>hiY+r);
-          // The legacy zero branch can report a crossing for disjoint nearly collinear segments.
-          if(outside&&boundedSegment(b)&&!strictCrossing(a.a,a.b,b.a,b.b))continue;
-          const c=closestSegments(a.a,a.b,b.a,b.b),chords=Math.max(0,c.d-a.w/2-b.w/2);
-          const g=nearLimit(chords,m.least,arcSlack(a,b))?Math.max(0,sideGap(a.a,a.b,a.arc,b.a,b.b,b.arc)-a.w/2-b.w/2):chords;
-          if(g+EPS<m.least){
-            // Clearance holds these two tracks: a pair rule from Altium guides routing, and Waffle's default adds nothing to "Pair clearance".
-            if(!m.pf&&(R.altium().has(m.r.id)||held&&!held.limit(p,a.layer).judged&&held.free(a.t,b.t)))continue;
-            const key=a.t.obj+"/"+b.t.obj,prev=gaps.get(key);
-            if(!prev||g<prev.actual)gaps.set(key,{r:m.r,id:a.t.id,otherId:b.t.id,title:"Pair "+p.name+" · "+a.t.label+" ↔ "+b.t.label+(m.pf?zText(m.pf,{w:a.w,s:g}):""),what:"Pair gap",actual:g,required:m.c.gapMin,limit:"min",at:mid(c.pa,c.pb)});}
-          // Impedance profile: coupled (parallel, near) segments wider apart than the profile allows.
-          else if(m.pf&&m.c.gapMax!=null&&g-EPS>m.most&&g<2*m.c.gapMax){
-            const ux=a.b[0]-a.a[0],uy=a.b[1]-a.a[1],vx=b.b[0]-b.a[0],vy=b.b[1]-b.a[1],lu=Math.hypot(ux,uy),lv=Math.hypot(vx,vy);
-            if(lu>EPS&&lv>EPS&&Math.abs(ux*vy-uy*vx)/(lu*lv)<.05){const key=a.t.obj+"/"+b.t.obj;
-              if(!gaps.has(key))gaps.set(key,{r:m.r,id:a.t.id,otherId:b.t.id,title:"Pair "+p.name+" · "+a.t.label+" ↔ "+b.t.label+zText(m.pf,{w:a.w,s:g}),what:"Impedance gap",actual:g,required:m.c.gapMax,limit:"max",at:mid(c.pa,c.pb)});}
-          }
-        }
-      }
-      for(const {r,...v} of gaps.values())flag(r,v);
-      // Uncoupled length: sampled track length farther than the max gap from the other net.
-      let worst=null;
-      for(const [own,other] of [[P,N],[N,P]]){
-        let uncoupled=0,at=null,id=null,rule=null, matesByLayer;
-        for(const s of own){
-          const m=ruleAt(s.layer,s.stack);if(!m||m.c.maxUncoupled==null)continue;rule=m;
-          if(!matesByLayer){
-            // Build ordered mate buckets once, when this side first needs them.
-            matesByLayer=new Map();
-            for(const mate of other){
-              let list=matesByLayer.get(mate.layer);
-              if(!list)matesByLayer.set(mate.layer,list=[]);
-              list.push(mate);
+            for(const b of LN){
+              const r=b.w/2;
+              const outside=(b.a[0]<loX-r&&b.b[0]<loX-r)||(b.a[0]>hiX+r&&b.b[0]>hiX+r)||(b.a[1]<loY-r&&b.b[1]<loY-r)||(b.a[1]>hiY+r&&b.b[1]>hiY+r);
+              // The legacy zero branch can report a crossing for disjoint nearly collinear segments.
+              if(outside&&boundedSegment(b)&&!strictCrossing(a.a,a.b,b.a,b.b))continue;
+              evaluatePair(a,b,m);
             }
           }
-          const len=dist(s.a,s.b),steps=Math.max(1,Math.min(200,Math.ceil(len/.1)));
-          const mates=matesByLayer.get(s.layer);
-          for(let k=0;k<steps;k++){
-            const q=[s.a[0]+(s.b[0]-s.a[0])*(k+.5)/steps,s.a[1]+(s.b[1]-s.a[1])*(k+.5)/steps];
-            const coupled=mates?.some(o=>dist(q,project(q,o.a,o.b))-o.w/2-s.w/2<=m.most+EPS);
-            if(!coupled){uncoupled+=len/steps;if(!at){at=q;id=s.t.id;}}
+        }else{
+          const bp=[],up=[],bn=[],un=[];
+          let maxReach=0;
+          for(const a of LP){
+            const m=ruleAt(a.layer,a.stack);if(!m)continue;
+            if(boundedSegment(a)){
+              bp.push(a);
+              const reach=pairReach(m);
+              if(reach>maxReach)maxReach=reach;
+            }else up.push(a);
           }
+          if(!bp.length&&!up.length)continue;
+          for(const b of LN){if(boundedSegment(b))bn.push(b);else un.push(b);}
+          if(bp.length&&bn.length){
+            pairs(bp.concat(bn),maxReach+2*CHORD+EPS,(a,b)=>{
+              const m=ruleAt(a.layer,a.stack);
+              const reach=pairReach(m)+2*CHORD+EPS;
+              if(a.box[0]-b.box[2]>reach||b.box[0]-a.box[2]>reach||a.box[1]-b.box[3]>reach||b.box[1]-a.box[3]>reach)return;
+              evaluatePair(a,b,m);
+            },bp.length);
+          }
+          for(const a of up){const m=ruleAt(a.layer,a.stack);for(const b of LN)evaluatePair(a,b,m);}
+          for(const a of bp){const m=ruleAt(a.layer,a.stack);for(const b of un)evaluatePair(a,b,m);}
         }
-        if(rule&&uncoupled-EPS>R.most(rule.c.maxUncoupled)&&(!worst||uncoupled>worst.actual))worst={r:rule.r,id,title:"Differential pair "+p.name,what:"Uncoupled length",actual:uncoupled,required:rule.c.maxUncoupled,limit:"max",at};
       }
+      const ordered=[...gaps.values()].sort((x,y)=>x.oa-y.oa||x.ob-y.ob);
+      for(const {v:{r,...v}} of ordered)flag(r,v);
+      const worst=diffPairUncoupled(p,[[P,nByLayer],[N,pByLayer]],ruleAt,R);
       if(worst){const {r,...v}=worst;flag(r,v);}
     }
   }

@@ -132,8 +132,8 @@ globalThis.WaffleXSignals = (() => {
       if (!net0 || (!o.includePower && POWER.test(net0))) continue;
       // Breadth-first over nets; a state is (net, nets so far, parts crossed, used pins, hop count).
       const queue = [{net: net0, nets: [net0], through: [], usedPins: new Set(), hops: 0}], seen = new Set([net0]);
-      while (queue.length) {
-        const cur = queue.shift();
+      for (let head = 0; head < queue.length; head++) {
+        const cur = queue[head];
         for (const q of pins.get(cur.net) || []) {
           if (q.ref === fromRef) continue;
           if (targets.has(q.ref)) {
@@ -302,12 +302,28 @@ globalThis.WaffleXSignals = (() => {
     const parts = indexedParts || partsByRef(board);
     const pairsOf = list => {
       const P = [], dp = R.pairOfNet;
-      const used = new Set();
+      const used = new Set(), netsByX = new Map(), byTargetNet = new Map();
+      for (const x of list) {
+        const nets = netsOf(board, x, parts);
+        netsByX.set(x, nets);
+        for (const n of nets) {
+          const k = x.to.ref + "\0" + n;
+          let b = byTargetNet.get(k);
+          if (!b) byTargetNet.set(k, b = []);
+          b.push(x);
+        }
+      }
       for (const x of list) {
         if (used.has(x.name)) continue;
-        const nets = netsOf(board, x, parts), p = nets.map(n => dp.get(n)).find(Boolean); if (!p) continue;
-        const mate = list.find(y => y !== x && !used.has(y.name) && y.to.ref === x.to.ref && netsOf(board, y, parts).some(n => n === (nets.includes(p.positive) ? p.negative : p.positive)));
-        if (mate) { const pos = nets.includes(p.positive) ? x : mate, neg = pos === x ? mate : x; P.push({name: p.name + "@" + x.to.ref, positive: netsOf(board, pos, parts)[0], negative: netsOf(board, neg, parts)[0]}); used.add(x.name); used.add(mate.name); }
+        const nets = netsByX.get(x), p = nets.map(n => dp.get(n)).find(Boolean); if (!p) continue;
+        const wantNet = nets.includes(p.positive) ? p.negative : p.positive;
+        const cands = byTargetNet.get(x.to.ref + "\0" + wantNet) || [];
+        const mate = cands.find(y => y !== x && !used.has(y.name));
+        if (mate) {
+          const pos = nets.includes(p.positive) ? x : mate, neg = pos === x ? mate : x;
+          P.push({name: p.name + "@" + x.to.ref, positive: netsByX.get(pos)[0], negative: netsByX.get(neg)[0]});
+          used.add(x.name); used.add(mate.name);
+        }
       }
       return P;
     };
@@ -345,7 +361,7 @@ globalThis.WaffleXSignals = (() => {
         const m = run(x); if (m.unrouted) continue;
         const v = ps ? m.delay : m.length, min = r.min ?? 0, max = r.max ?? null, low = v + 1e-6 < (ps ? min : R.least(min, 1e-6)), high = max != null && v - 1e-6 > (ps ? max : R.most(max, 1e-6));
         if (!low && !high) continue;
-        const at = firstAt(doc, m.nets);
+        const at = firstAt(doc, m.nets, routingIndex);
         const base = {id: at?.id ?? null, title: "xSignal " + x.name + " (" + m.nets.join(" → ") + ")", what: ps ? "Delay" : "Length", at: at?.at ?? null, xSignal: x.name};
         if (ps) flag(r, {...base, detail: "Delay " + v.toFixed(1) + " ps " + (low ? "< " + min : "> " + max) + " ps", unit: "ps", delay: {actual: v, required: low ? min : max, limit: low ? "min" : "max"}});
         else flag(r, {...base, actual: v, required: low ? min : max, limit: low ? "min" : "max"});
@@ -359,7 +375,7 @@ globalThis.WaffleXSignals = (() => {
       for (const m of ev.members) {
         if (m.status === "pass" || m.status === "unrouted" || m.status === "length") continue;
         if (filterNets && !(m.nets || []).some(n => filterNets.has(n))) continue;
-        const at = m.at ? {id: m.id, at: m.at} : firstAt(doc, m.nets);
+        const at = m.at ? {id: m.id, at: m.at} : firstAt(doc, m.nets, routingIndex);
         const what = m.status === "skew" ? (ps ? "Phase skew" : "Intra-pair skew") : ps ? "Delay" : "Length";
         const v = {id: at?.id ?? null, title: "xSignal " + m.name + (m.nets?.length ? " (" + m.nets.join(" → ") + ")" : ""), what, at: at?.at ?? null, xSignal: m.name,
           detail: ps ? m.note + " (target " + (+ev.targetDelay).toFixed(1) + " ps ±" + g.delayTolerance + " ps)" : [...m.said, " (target ", ev.target, " ±", g.tolerance, ")"]};
@@ -372,7 +388,20 @@ globalThis.WaffleXSignals = (() => {
     }
   }
   // First track of the nets, for a marker position.
-  function firstAt(doc, nets) {
+  function firstAt(doc, nets, routingIndex = null) {
+    if (routingIndex?.groups) {
+      let best = null, bestOrd = Infinity;
+      for (const n of nets || []) {
+        const g = routingIndex.groups.get(n);
+        if (!g) continue;
+        for (const row of g.rows.values()) {
+          if (row.order < bestOrd && row.item.kind === "track" && row.item.points?.length) {
+            bestOrd = row.order; best = row.item;
+          }
+        }
+      }
+      return best ? {id: best.id, at: [...best.points[0]]} : null;
+    }
     const s = new Set(nets || []);
     for (const i of doc.items || []) if (i.kind === "track" && s.has(i.net) && i.points?.length) return {id: i.id, at: [...i.points[0]]};
     return null;
@@ -412,9 +441,12 @@ globalThis.WaffleXSignals = (() => {
   // ------------------------------------------------------------------ evaluation (Constraint Manager, MCP)
   function measure(board, defs, o = {}) {
     const E = L(), out = [];
-    for (const x of list(board, null, o.project)) {
+    const idx = o.routingIndex || (E?.routingIndex && Array.isArray(board?.items) ? E.routingIndex(board, defs, o) : null);
+    const parts = idx?.parts || partsByRef(board);
+    const xsOpts = idx ? {...o, routingIndex: idx} : {...o, revision: o.revision !== undefined ? o.revision : {}, _parts: parts};
+    for (const x of list(board, parts, o.project)) {
       let r = null;
-      try { r = E?.xSignalLength?.(board, defs, x, o) || null; } catch (e) { r = {unrouted: true, reason: e.message}; }
+      try { r = E?.xSignalLength?.(board, defs, x, xsOpts) || null; } catch (e) { r = {unrouted: true, reason: e.message}; }
       out.push({name: x.name, from: x.from.ref + "." + x.from.pin, to: x.to.ref + "." + x.to.pin, through: x.through || [], nets: x.nets, classes: x.classes,
         length: r && !r.unrouted ? r.length : null, delay: r && !r.unrouted ? r.delay : null, die: r?.die ?? null, routed: !!r && !r.unrouted, reason: r?.unrouted ? r.reason : null});
     }

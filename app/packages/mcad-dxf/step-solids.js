@@ -7,6 +7,7 @@
 //
 // Loops are the export's: {a, b} lines and {a, b, c, r, ccw} arcs, Y up, with the material on their left.
 if (!(globalThis.WaffleSpatial && globalThis.WaffleGeometry) && typeof require === "function") require("../../kernel/model/spatial.js");
+if (!globalThis.WafflePartBody && typeof require === "function") require("./part-body.js");
 globalThis.WaffleSTEPSolids = (() => {
   const TOL = .001;
   const grouped = (list, of) => { const out = new Map(); for (const v of list) { const k = of(v); if (out.has(k)) out.get(k).push(v); else out.set(k, [v]); } return out; };
@@ -24,18 +25,18 @@ globalThis.WaffleSTEPSolids = (() => {
   function stacked(prisms, flatten) {
     const bands = [...grouped(prisms, p => p.z0).values()].sort((a, b) => a[0].z0 - b[0].z0);
     if (bands.length === 1) return prisms;
-    const {inFlatRing, polylineDistance, keyedUnionFind} = globalThis.WaffleGeometry, rings = new Map();
-    const ringOf = e => { if (!rings.has(e)) rings.set(e, flatten(e.loop, TOL)); return rings.get(e); };
-    const boxOf = e => e.box ||= flatBox(ringOf(e)), index = list => globalThis.WaffleSpatial.create(list, boxOf), size = e => (boxOf(e)[2] - boxOf(e)[0]) * (boxOf(e)[3] - boxOf(e)[1]);
+    const {polylineDistance, keyedUnionFind} = globalThis.WaffleGeometry, {ringTester} = globalThis.WafflePartBody, rings = new Map();
+    const ringOf = e => { if (!rings.has(e)) rings.set(e, ringTester(flatten(e.loop, TOL))); return rings.get(e); };
+    const boxOf = e => e.box ||= ringOf(e).box, index = list => globalThis.WaffleSpatial.create(list, boxOf), size = e => (boxOf(e)[2] - boxOf(e)[0]) * (boxOf(e)[3] - boxOf(e)[1]);
     const round = ({loop: [a, b, c]}) => !c && a.c && b.c && a.r === b.r && a.c[0] === b.c[0] && a.c[1] === b.c[1] ? a : null;
-    const closed = e => { const r = ringOf(e), points = []; for (let i = 0; i < r.length; i += 2) points.push([r[i], r[i + 1]]); return [...points, points[0]]; };
+    const closed = e => { const r = ringOf(e).flat, points = []; for (let i = 0; i < r.length; i += 2) points.push([r[i], r[i + 1]]); return [...points, points[0]]; };
     function touch(e, f) {
       const a = round(e), b = round(f);
       if (!a || !b) return polylineDistance(closed(e), closed(f), 2 * TOL) <= TOL;
       const d = Math.hypot(a.c[0] - b.c[0], a.c[1] - b.c[1]);
       return d <= a.r + b.r + TOL && d >= Math.abs(a.r - b.r) - TOL;
     }
-    const around = (sides, [x, y]) => sides.query([x, y, x, y]).filter(e => inFlatRing(x, y, ringOf(e))).sort((a, b) => size(a) - size(b));
+    const around = (sides, [x, y]) => sides.query([x, y, x, y]).filter(e => ringOf(e).has(x, y)).sort((a, b) => size(a) - size(b));
     // The level faces between two bands, where one has material and the other none; null where outlines of the two cross.
     function between(lower, upper) {
       const below = new Map(lower.map(e => [e.key, e])), shared = upper.flatMap(e => below.has(e.key) ? [[below.get(e.key), e]] : []);
@@ -58,7 +59,7 @@ globalThis.WaffleSTEPSolids = (() => {
       return {shared, faces, on};
     }
     const {root, join: unite} = keyedUnionFind();
-    const faces = [], walls = [], caps = (list, top) => { for (const p of new Set(list.map(e => e.prism))) faces.push({up: top, bounds: list.filter(e => e.prism === p).map(side => ({side, top}))}); };
+    const faces = [], walls = [], caps = (list, top) => { for (const bounds of grouped(list, e => e.prism).values()) faces.push({up: top, bounds: bounds.map(side => ({side, top}))}); };
     let last = null;
     for (const band of bands) {
       const sides = band.flatMap(p => p.loops.map((loop, i) => sideOf(loop, p, i === 0))), step = last && last[0].prism.z1 === band[0].z0 ? between(last, sides) : null;
@@ -76,11 +77,6 @@ globalThis.WaffleSTEPSolids = (() => {
     // Of the shells of a solid the largest is round the others.
     return [...solids.values()].map(shells => ({matrix: prisms[0].matrix, shells: shells.map(([r, walls]) => ({walls, size: Math.max(...walls.map(w => w.size)),
       faces: level.get(r).map(({up, bounds}) => ({up, bounds: bounds.map(({side, top}) => ({wall: side.wall, top}))}))})).sort((a, b) => b.size - a.size)}));
-  }
-  function flatBox(ring) {
-    const box = [Infinity, Infinity, -Infinity, -Infinity];
-    for (let i = 0; i < ring.length; i += 2) for (const k of [0, 1]) { box[k] = Math.min(box[k], ring[i + k]); box[k + 2] = Math.max(box[k + 2], ring[i + k]); }
-    return box;
   }
   // brep(solid, name): the entity id of a solid. A solid is {loops, z0, z1} (a prism), {shells} (joined) or {poly}
   // (a polyhedron), with matrix (column-major 4x4) where it is written placed; faces() counts the faces written.

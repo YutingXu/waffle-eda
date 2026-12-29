@@ -218,4 +218,63 @@ const clone=x=>JSON.parse(JSON.stringify(x));
   assert.deepEqual([waffleBot.r1, waffleBot.r2], [0, 270], "physical rotations exchanged under {side:false}");
   assert.deepEqual(waffleBot, altiumBot, "Waffle-flipped and Altium-imported bottom footprints match identically in world frame");
 }
+// ---------------------------------------------------------------- bulk retarget + apply across Top/Bottom parts & linked schematic
+{
+  const fpA = {name: "0402", pads: [{number: "1", x: -0.5, y: 0, w: 0.5, h: 0.5}, {number: "2", x: 0.5, y: 0, w: 0.5, h: 0.5}], shapes: []};
+  const fpB = {name: "0603", pads: [{number: "1", x: -0.8, y: 0, w: 0.8, h: 0.8}, {number: "2", x: 0.8, y: 0, w: 0.8, h: 0.8}], shapes: []};
+  const sym = {pins: [{number: "1", x: -5, y: 0}, {number: "2", x: 5, y: 0}], shapes: []};
+  const defA = {id: "dA", name: "R 0402", prefix: "R", symbol: sym, footprint: fpA};
+  const defB = {id: "dB", name: "R 0603", prefix: "R", symbol: sym, footprint: fpB};
+  const p = A.project("bulk-swap", [defA, defB]);
+  const [sch, pcb] = p.documents;
+  sch.items = []; pcb.items = [];
+  const ids = [];
+  for (let i = 0; i < 60; i++) {
+    const link = "lnk-" + i;
+    sch.items.push({id: "s" + i, kind: "part", def: "dA", ref: "R" + (i + 1), value: "10k", x: i * 20, y: 0, angle: 0, link});
+    const bot = i % 2 === 1;
+    const part = {id: "b" + i, kind: "part", def: "dA", ref: "R" + (i + 1), value: "10k", x: i * 5, y: 0, angle: 0, layer: bot ? "Bottom" : "Top", link, pinNets: {"1": "N" + i, "2": "GND"}};
+    if (bot) WaffleBoardEdit.redefine(pcb, p, part, defA);
+    pcb.items.push(part);
+    ids.push(part.id);
+  }
+  const defs = defsOf(p);
+  const plan = S.planVariant(pcb, defs, "b0", "dB", {project: p, ids});
+  assert.equal(plan.ok, true, plan.message);
+  assert.equal(plan.ops.length, 120, "all 60 PCB parts and 60 linked schematic parts planned");
+  S.apply(p, plan);
+  const afterDefs = defsOf(p);
+  for (const part of sch.items) assert.equal(part.def, "dB");
+  for (const part of pcb.items) {
+    const d = afterDefs.get(part.def);
+    assert.equal(d.mirrorOf || d.id, "dB", "top and bottom parts resolve to dB (or its newly added mirror)");
+    assert.equal(part.pinNets["2"], "GND");
+  }
+}
+// ---------------------------------------------------------------- Round 2: high-pin-count BGA pairing O(P) parity & scaling
+{
+  const N = 512;
+  const padsA = [], padsB = [], pinNets = {};
+  for (let i = 0; i < N; i++) {
+    const num = "P" + (i + 1);
+    padsA.push({number: num, x: (i % 32) * 0.8, y: Math.floor(i / 32) * 0.8, w: 0.4, h: 0.4});
+    const rev = N - 1 - i;
+    padsB.push({number: "P" + (rev + 1), x: (i % 32) * 0.8, y: Math.floor(i / 32) * 0.8, w: 0.45, h: 0.45});
+    pinNets[num] = "NET_" + (i + 1);
+  }
+  const defA = {id: "bgaA", name: "BGA 512A", prefix: "U", footprint: {name: "BGA512A", pads: padsA, shapes: []}};
+  const defB = {id: "bgaB", name: "BGA 512B", prefix: "U", footprint: {name: "BGA512B", pads: padsB, shapes: []}};
+  const p = A.project("bga-swap", [defA, defB]);
+  const pcb = p.documents.find(d => d.kind === "pcb");
+  pcb.items = [{id: "u1", kind: "part", def: "bgaA", ref: "U1", value: "FPGA", x: 0, y: 0, angle: 0, layer: "Top", pinNets}];
+  const defs = defsOf(p);
+  const t0 = Date.now();
+  const plan = S.planLibrary(pcb, defs, "u1", "bgaB", {project: p});
+  assert.equal(plan.ok, true, plan.message);
+  S.apply(p, plan);
+  assert.ok(Date.now() - t0 < 500, "512-pin BGA library swap stays linear");
+  assert.equal(pcb.items[0].def, "bgaB");
+  assert.equal(pcb.items[0].pinNets["P1"], "NET_1");
+  assert.equal(pcb.items[0].pinNets["P512"], "NET_512");
+}
 console.log("PASS component swap: positions, rotation and side exchanged, centroid/origin anchors, cycle swap, nets preserved on boards, schematic wiring follows or stays, footprint variants with pin mapping, library replacement.");

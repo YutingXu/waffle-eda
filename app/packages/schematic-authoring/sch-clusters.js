@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 // WaffleSchClusters: pure section clustering for infinite schematic sheets.
 // Respects explicit frames first, then groups unframed items by physical contact
 // (never across global power/ground nets) and 18 mm spatial proximity.
@@ -14,7 +15,16 @@ globalThis.WaffleSchClusters = (() => {
   const unionBox = (a, b) => !a ? (b ? b.slice() : null) : !b ? a : [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])];
   const normBox = b => b ? [Math.min(b[0], b[2]), Math.min(b[1], b[3]), Math.max(b[0], b[2]), Math.max(b[1], b[3])] : null;
   const nearBox = (a, b, m) => a[0] <= b[2] + m && a[2] >= b[0] - m && a[1] <= b[3] + m && a[3] >= b[1] - m;
+  const slack = (x, y) => Math.max(1e-9, (Math.abs(x) + Math.abs(y)) * 1e-12);
   const trimLabel = (text, max = 48) => { const s = String(text || "").replace(/\s+/g, " ").trim(); return s.length > max ? s.slice(0, max - 1) + "…" : s; };
+
+  function itemPointsBox(item, defs) {
+    const a = A();
+    if (a?.itemPoints && a?.bounds) {
+      try { const b = a.bounds(a.itemPoints(item, defs?.get?.(item.def), "schematic")); if (b) return normBox(b); } catch {}
+    }
+    return Number.isFinite(item.x) && Number.isFinite(item.y) ? [item.x, item.y, item.x, item.y] : null;
+  }
 
   function itemBox(item, defs) {
     if (!item || item.kind === "imageMarkup") return null;
@@ -24,10 +34,7 @@ globalThis.WaffleSchClusters = (() => {
     if ((item.kind === "textframe" || item.kind === "image" || item.kind === "sheetsymbol") &&
         [item.x, item.y, item.w, item.h].every(Number.isFinite)) return normBox([item.x, item.y, item.x + item.w, item.y + item.h]);
     if (item.points?.length && a?.bounds) return normBox(a.bounds(item.points));
-    if (a?.itemPoints && a?.bounds) {
-      try { const b = a.bounds(a.itemPoints(item, defs?.get?.(item.def), "schematic")); if (b) return normBox(b); } catch {}
-    }
-    return Number.isFinite(item.x) && Number.isFinite(item.y) ? [item.x, item.y, item.x, item.y] : null;
+    return itemPointsBox(item, defs);
   }
 
   function contactPoints(item, defs) {
@@ -71,22 +78,52 @@ globalThis.WaffleSchClusters = (() => {
     return globalThis.WaffleNetIntent.isSupply(clean);
   }
 
-  function assignHeadings(kept, headings) {
-    const owned = new Map(), candidates = [];
-    kept.forEach((c, ci) => { for (const h of headings) if (c.memberSet.has(h.item)) owned.set(h, ci); });
-    kept.forEach((c, ci) => {
-      const [cx0, cy0, cx1, cy1] = c.bounds;
-      for (const h of headings) {
-        const owner = owned.get(h);
-        if (owner !== undefined && owner !== ci) continue;
-        const [hx0, hy0, hx1, hy1] = h.box;
-        const inside = owner === ci || (hx0 >= cx0 - 2 && hx1 <= cx1 + 2 && hy0 >= cy0 - 2 && hy1 <= cy1 + 2);
-        const above = !inside && hx1 >= cx0 - 12 && hx0 <= cx1 + 12 && hy1 >= cy0 - HEADING_GAP && hy1 <= cy0 + 4 && hy0 <= cy0 + 2;
-        if (!inside && !above) continue;
-        const gap = inside ? 0 : Math.max(0, cy0 - hy1), overlap = Math.max(0, Math.min(cx1, hx1) - Math.max(cx0, hx0));
-        candidates.push({ci, h, score: (inside ? 0 : 10000) + h.rank * 1000 + gap - overlap * 0.01});
+  function assignHeadings(kept, headings, spatialCreate = null) {
+    if (!kept.length || !headings.length) return new Map();
+    const owned = new Map(), ownedByCluster = new Map(), headingByItem = new Map();
+    for (let hi = 0; hi < headings.length; hi++) headingByItem.set(headings[hi].item, hi);
+    for (let ci = 0; ci < kept.length; ci++) {
+      for (const m of kept[ci].members) {
+        const hi = headingByItem.get(m);
+        if (hi === undefined) continue;
+        owned.set(headings[hi], ci);
+        let list = ownedByCluster.get(ci);
+        if (!list) ownedByCluster.set(ci, list = []);
+        list.push(hi);
       }
-    });
+    }
+    const hIndex = spatialCreate && headings.length > 8
+      ? spatialCreate(headings.map((h, idx) => ({h, idx})), e => e.h.box, 32)
+      : null;
+    const candidates = [];
+    const evalHeading = (ci, b, h) => {
+      const owner = owned.get(h);
+      if (owner !== undefined && owner !== ci) return;
+      const [cx0, cy0, cx1, cy1] = b, [hx0, hy0, hx1, hy1] = h.box;
+      const inside = owner === ci || (hx0 >= cx0 - 2 && hx1 <= cx1 + 2 && hy0 >= cy0 - 2 && hy1 <= cy1 + 2);
+      const above = !inside && hx1 >= cx0 - 12 && hx0 <= cx1 + 12 && hy1 >= cy0 - HEADING_GAP && hy1 <= cy0 + 4 && hy0 <= cy0 + 2;
+      if (!inside && !above) return;
+      const gap = inside ? 0 : Math.max(0, cy0 - hy1), overlap = Math.max(0, Math.min(cx1, hx1) - Math.max(cx0, hx0));
+      candidates.push({ci, h, score: (inside ? 0 : 10000) + h.rank * 1000 + gap - overlap * 0.01});
+    };
+    for (let ci = 0; ci < kept.length; ci++) {
+      const b = kept[ci].bounds;
+      if (!hIndex) {
+        for (const h of headings) evalHeading(ci, b, h);
+      } else {
+        const s = slack(Math.max(Math.abs(b[0]), Math.abs(b[2])), Math.max(Math.abs(b[1]), Math.abs(b[3])));
+        const hits = hIndex.query([b[0] - 12 - s, b[1] - HEADING_GAP - 2 - s, b[2] + 12 + s, Math.max(b[3] + 2, b[1] + 4) + s]);
+        const ownList = ownedByCluster.get(ci);
+        if (!ownList) {
+          for (const {h} of hits) evalHeading(ci, b, h);
+        } else {
+          const seen = new Set(hits.map(e => e.idx)), merged = hits.map(e => e.idx);
+          for (const hi of ownList) if (!seen.has(hi)) merged.push(hi);
+          merged.sort((x, y) => x - y);
+          for (const hi of merged) evalHeading(ci, b, headings[hi]);
+        }
+      }
+    }
     candidates.sort((a, b) => a.score - b.score || a.ci - b.ci);
     const assigned = new Map(), claimed = new Set();
     for (const {ci, h} of candidates) if (!assigned.has(ci) && !claimed.has(h)) { assigned.set(ci, h.text); claimed.add(h); }
@@ -120,13 +157,30 @@ globalThis.WaffleSchClusters = (() => {
 
   function cluster(doc, defs = new Map(), opts = {}) {
     if (!doc || !SCH()?.isInfinite?.(doc) || !Array.isArray(doc.items) || !doc.items.length) return [];
-    const a = A(), s = OBJ(), sections = [], framed = new Set();
-    for (const item of doc.items) {
-      if (!s?.isFrame?.(item)) continue;
+    const a = A(), s = OBJ(), sections = [], framed = new Set(), spatialCreate = globalThis.WaffleSpatial?.create;
+    const frames = [];
+    for (const item of doc.items) if (s?.isFrame?.(item)) frames.push(item);
+    const frameItemBox = item => {
+      if (!item || a?.isImplicitWire?.(item)) return null;
+      if (s?.hasEntries?.(item)) return normBox(s.frameBounds(item));
+      if (item.kind === "textframe" || item.kind === "image" || item.kind === "compilemask" || item.kind === "blanket") return normBox(s.box(item));
+      if (item.kind === "busentry" && s?.hotspots && a?.bounds) return normBox(a.bounds(s.hotspots(item)));
+      if (item.kind === "part" || item.points) return itemPointsBox(item, defs);
+      return Number.isFinite(item.x) && Number.isFinite(item.y) ? [item.x, item.y, item.x, item.y] : null;
+    };
+    const frameItemIndex = frames.length > 8 && s?.frameContents && spatialCreate
+      ? spatialCreate(doc.items, frameItemBox, 32)
+      : null;
+    for (const item of frames) {
       framed.add(item);
-      const contents = s.frameContents ? s.frameContents(doc, item, defs) : [];
-      for (const m of contents) framed.add(m);
       const fb = normBox(s.frameBounds(item));
+      let cands = doc.items;
+      if (frameItemIndex && fb) {
+        const m = 1e-4 + slack(Math.max(Math.abs(fb[0]), Math.abs(fb[2])), Math.max(Math.abs(fb[1]), Math.abs(fb[3])));
+        cands = frameItemIndex.query([fb[0] - m, fb[1] - m, fb[2] + m, fb[3] + m]);
+      }
+      const contents = s.frameContents ? s.frameContents(doc, item, defs, cands) : [];
+      for (const m of contents) framed.add(m);
       if (fb) sections.push({id: item.id || ("frame:" + sections.length), kind: "frame", name: trimLabel(item.text || "Frame") || "Frame", bounds: fb, count: contents.length, itemIds: contents.map(m => m.id).filter(Boolean)});
     }
     const unframed = doc.items.filter(i => !framed.has(i));
@@ -173,7 +227,6 @@ globalThis.WaffleSchClusters = (() => {
         }
       }
     }
-    const spatialCreate = globalThis.WaffleSpatial?.create;
     if (a?.nearSegment && wireSegs.length && coords.length) {
       const segIndex = spatialCreate ? spatialCreate(wireSegs, seg => seg.box, 8) : null;
       for (const [j, pt] of coords) {
@@ -212,14 +265,24 @@ globalThis.WaffleSchClusters = (() => {
 
     // Pass 4: attach local non-bridging annotations against initial cluster bounds.
     const baseBounds = kept.map(c => c.bounds.slice());
+    const clusterIndex = spatialCreate && kept.length > 8
+      ? spatialCreate(kept.map((c, ci) => ({c, box: baseBounds[ci]})), e => e.box, SPATIAL_MARGIN * 2)
+      : null;
     for (const decor of localDecor) {
       const dbBox = boxes.get(decor);
       let match = null, count = 0;
-      for (let ci = 0; ci < kept.length; ci++) if (nearBox(dbBox, baseBounds[ci], SPATIAL_MARGIN)) { match = kept[ci]; if (++count > 1) break; }
+      if (clusterIndex) {
+        const m = SPATIAL_MARGIN + slack(Math.max(Math.abs(dbBox[0]), Math.abs(dbBox[2])), Math.max(Math.abs(dbBox[1]), Math.abs(dbBox[3])));
+        for (const {c, box: cb} of clusterIndex.query([dbBox[0] - m, dbBox[1] - m, dbBox[2] + m, dbBox[3] + m])) {
+          if (nearBox(dbBox, cb, SPATIAL_MARGIN)) { match = c; if (++count > 1) break; }
+        }
+      } else {
+        for (let ci = 0; ci < kept.length; ci++) if (nearBox(dbBox, baseBounds[ci], SPATIAL_MARGIN)) { match = kept[ci]; if (++count > 1) break; }
+      }
       if (count === 1 && match) { match.members.push(decor); match.memberSet.add(decor); match.bounds = unionBox(match.bounds, dbBox); }
     }
 
-    const assignedHeadings = assignHeadings(kept, headings);
+    const assignedHeadings = assignHeadings(kept, headings, spatialCreate);
     let autoSeq = 0;
     kept.forEach((c, ci) => {
       const itemIds = c.members.map(m => m.id).filter(Boolean).sort();

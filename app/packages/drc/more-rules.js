@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 // Additional manufacturing, mask, SMT, via-count, and testpoint DRC checks.
 // Object-kind read lists live in WaffleRules.RULE_READS; shared testpoint helpers
 // are reused by WaffleTestpointManager.
@@ -13,6 +14,9 @@ globalThis.WaffleMoreRules = (() => {
   const r4 = v => typeof v === "number" && Number.isFinite(v) ? Math.round(v * 1e4) / 1e4 + 0 : v;
   const boxGapExceeds = (a, b, need) =>
     a[0] - b[2] >= need || b[0] - a[2] >= need || a[1] - b[3] >= need || b[1] - a[3] >= need;
+  const growBox = (b, d) => [b[0] - d, b[1] - d, b[2] + d, b[3] + d];
+  const pointBox = (p, d) => [p[0] - d, p[1] - d, p[0] + d, p[1] + d];
+  const EMPTY = Object.freeze([]);
   const affectedTypes = kinds => G.WaffleRules?.rulesReadingKinds ? G.WaffleRules.rulesReadingKinds(TYPES, kinds) : [...TYPES];
 
   // ------------------------------------------------------------------ Shared Testpoint Collection & Eligibility
@@ -243,10 +247,96 @@ globalThis.WaffleMoreRules = (() => {
       if (!list) map.set(key, list = []);
       for (let i = 1; i < pts.length; i++) {
         const a = pts[i - 1], b = pts[i];
-        list.push({track: t, a, b, width: t.width || 0, box: [Math.min(a[0], b[0]) - r, Math.min(a[1], b[1]) - r, Math.max(a[0], b[0]) + r, Math.max(a[1], b[1]) + r]});
+        list.push({idx: list.length, track: t, a, b, width: t.width || 0, box: [Math.min(a[0], b[0]) - r, Math.min(a[1], b[1]) - r, Math.max(a[0], b[0]) + r, Math.max(a[1], b[1]) + r]});
       }
     }
     return map;
+  }
+
+  function runDijkstra(nodes, distArr, viaAt) {
+    const n = nodes.length, visited = new Uint8Array(n);
+    const hNode = [], hDist = [];
+    const less = (a, b) => hDist[a] < hDist[b] || (hDist[a] === hDist[b] && hNode[a] < hNode[b]);
+    const push = (node, d) => {
+      let i = hNode.length;
+      hNode.push(node); hDist.push(d);
+      while (i > 0) {
+        const p = (i - 1) >> 1;
+        if (!less(i, p)) break;
+        const tn = hNode[p], td = hDist[p];
+        hNode[p] = hNode[i]; hDist[p] = hDist[i];
+        hNode[i] = tn; hDist[i] = td;
+        i = p;
+      }
+    };
+    const pop = () => {
+      const top = hNode[0], last = hNode.length - 1;
+      if (last === 0) { hNode.pop(); hDist.pop(); return top; }
+      hNode[0] = hNode.pop(); hDist[0] = hDist.pop();
+      let i = 0;
+      for (;;) {
+        const l = i * 2 + 1, r = l + 1;
+        let m = i;
+        if (l < last && less(l, m)) m = l;
+        if (r < last && less(r, m)) m = r;
+        if (m === i) break;
+        const tn = hNode[m], td = hDist[m];
+        hNode[m] = hNode[i]; hDist[m] = hDist[i];
+        hNode[i] = tn; hDist[i] = td;
+        i = m;
+      }
+      return top;
+    };
+    for (let i = 0; i < n; i++) if (distArr[i] < Infinity) push(i, distArr[i]);
+    while (hNode.length) {
+      const u = pop();
+      if (visited[u]) continue;
+      visited[u] = 1;
+      const bestD = distArr[u], adj = nodes[u].adj;
+      for (let k = 0; k < adj.length; k++) {
+        const [v, w] = adj[k], nd = bestD + w;
+        if (nd < distArr[v]) { distArr[v] = nd; viaAt[v] = viaAt[u]; push(v, nd); }
+      }
+    }
+  }
+
+  function makeViaLookup(list) {
+    const scanNearest = (arr, pt) => {
+      let bestVia = list[0].item, bestD = Infinity;
+      for (let i = 0; i < arr.length; i++) {
+        const cd = dist2d(pt, arr[i].at);
+        if (cd < bestD) { bestD = cd; bestVia = arr[i].item; }
+      }
+      return {via: bestVia, dist: bestD};
+    };
+    if (list.length <= 16) return {list, near: () => list, nearest: pt => scanNearest(list, pt)};
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (let i = 0; i < list.length; i++) {
+      const b = list[i].box;
+      if (b[0] < x0) x0 = b[0]; if (b[1] < y0) y0 = b[1];
+      if (b[2] > x1) x1 = b[2]; if (b[3] > y1) y1 = b[3];
+    }
+    const spatial = G.WaffleSpatial.create(list, v => v.box, 4);
+    const span = Math.max(1, x1 - x0, y1 - y0);
+    return {
+      list,
+      near: box => spatial.query(box),
+      nearest(pt, hint = 2) {
+        const maxR = Math.max(span, Math.abs(pt[0] - x0), Math.abs(pt[0] - x1), Math.abs(pt[1] - y0), Math.abs(pt[1] - y1)) + 1;
+        if (!Number.isFinite(maxR)) return scanNearest(list, pt);
+        let rad = Math.max(1, Number.isFinite(hint) ? hint : 1);
+        for (;;) {
+          const hits = spatial.query(pointBox(pt, rad));
+          if (hits.length) {
+            const first = scanNearest(hits, pt);
+            return first.dist <= rad ? first : scanNearest(spatial.query(pointBox(pt, first.dist + 1e-9)), pt);
+          }
+          if (!(rad < maxR)) break;
+          rad = Math.min(maxR, rad * 4);
+        }
+        return scanNearest(list, pt);
+      }
+    };
   }
 
   function exitDistFromPadEdge(K, insidePt, outsidePt, pad) {
@@ -265,22 +355,25 @@ globalThis.WaffleMoreRules = (() => {
   function checkSmtToCorner(ctx, shared) {
     const K = kit(), R = ctx.R, eps = EPS();
     if (!K || !(R.byType.smtToCorner || []).length) return 0;
-    const smds = shared.smds(), segsByNL = shared.segsByNL(), flagged = new Set();
+    const smds = shared.smds(), flagged = new Set();
     const inPad = (pt, pad) => pointDistToPad(K, pt, pad, eps * 2) <= eps * 2;
     const onPadEdge = (pt, pad) => [[eps * 6, 0], [-eps * 6, 0], [0, eps * 6], [0, -eps * 6]].some(([dx, dy]) => !inPad([pt[0] + dx, pt[1] + dy], pad));
     let count = 0;
 
-    function traceExit(pad, r, segs, segIdx, inPt, outPt) {
-      const s = segs[segIdx];
+    function traceExit(pad, r, nlKey, s, inPt, outPt) {
+      const segIdx = s.idx;
       let currDir = [outPt[0] - inPt[0], outPt[1] - inPt[1]];
       if (Math.hypot(currDir[0], currDir[1]) <= eps) return;
       count++;
+      const qTol = Math.max(eps * 4, s.width * 0.05) + eps;
 
       let edgeBend = false;
       if (onPadEdge(inPt, pad)) {
-        for (let j = 0; j < segs.length; j++) {
-          if (j === segIdx) continue;
-          const o = segs[j], tol = Math.max(eps * 4, (s.width + o.width) * 0.05);
+        const cands = shared.segsNear(nlKey, pointBox(inPt, qTol));
+        for (let k = 0; k < cands.length; k++) {
+          const o = cands[k];
+          if (o.idx === segIdx) continue;
+          const tol = Math.max(eps * 4, (s.width + o.width) * 0.05);
           const atA = dist2d(o.a, inPt) <= tol, atB = dist2d(o.b, inPt) <= tol;
           if (!atA && !atB) continue;
           const other = atA ? o.b : o.a, inDir = [inPt[0] - other[0], inPt[1] - other[1]];
@@ -295,9 +388,11 @@ globalThis.WaffleMoreRules = (() => {
         const visited = new Set([segIdx]);
         for (let guard = 0; guard < 16; guard++) {
           let collinear = null;
-          for (let j = 0; j < segs.length; j++) {
+          const cands = shared.segsNear(nlKey, pointBox(currPt, qTol));
+          for (let k = 0; k < cands.length; k++) {
+            const o = cands[k], j = o.idx;
             if (visited.has(j)) continue;
-            const o = segs[j], tol = Math.max(eps * 4, (s.width + o.width) * 0.05);
+            const tol = Math.max(eps * 4, (s.width + o.width) * 0.05);
             const atA = dist2d(o.a, currPt) <= tol, atB = dist2d(o.b, currPt) <= tol;
             if (!atA && !atB) continue;
             const far = atA ? o.b : o.a, oDir = [far[0] - currPt[0], far[1] - currPt[1]], oLen = Math.hypot(oDir[0], oDir[1]);
@@ -320,17 +415,18 @@ globalThis.WaffleMoreRules = (() => {
     }
 
     for (const pad of smds) {
-      const r = pad.net && R.first("smtToCorner", pad), segs = r && segsByNL.get(pad.net + "\u0001" + pad.span[0]);
-      if (!segs?.length) continue;
-      for (let i = 0; i < segs.length; i++) {
-        const s = segs[i];
+      const r = pad.net && R.first("smtToCorner", pad);
+      if (!r) continue;
+      const nlKey = pad.net + "\u0001" + pad.span[0], nearSegs = shared.segsNear(nlKey, growBox(pad.box, eps * 5));
+      for (let k = 0; k < nearSegs.length; k++) {
+        const s = nearSegs[k];
         if (boxGapExceeds(s.box, pad.box, eps * 4)) continue;
         const aIn = inPad(s.a, pad), bIn = inPad(s.b, pad);
         if (aIn && bIn) continue;
-        if (aIn !== bIn) traceExit(pad, r, segs, i, aIn ? s.a : s.b, aIn ? s.b : s.a);
+        if (aIn !== bIn) traceExit(pad, r, nlKey, s, aIn ? s.a : s.b, aIn ? s.b : s.a);
         else if (segDistToPad(K, s.a, s.b, 0, pad, eps * 2) <= eps * 2) {
           const mid = closestPointOnSeg(pad.at, s.a, s.b);
-          if (inPad(mid, pad)) { traceExit(pad, r, segs, i, mid, s.a); traceExit(pad, r, segs, i, mid, s.b); }
+          if (inPad(mid, pad)) { traceExit(pad, r, nlKey, s, mid, s.a); traceExit(pad, r, nlKey, s, mid, s.b); }
         }
       }
     }
@@ -355,8 +451,8 @@ globalThis.WaffleMoreRules = (() => {
     const fullSegsByNL = fullDoc === doc ? shared.segsByNL() : buildTrackSegments((fullDoc.items || []).filter(i => i.kind === "track"), K.copperIndex);
     const graphCache = new Map();
 
-    // One cached multi-source Dijkstra from all valid vias per (net, layer).
-    function routedGraph(net, layerIdx, netVias) {
+    // One cached multi-source binary-heap Dijkstra + spatial node/edge lookup per (net, layer).
+    function routedGraph(net, layerIdx, viaInfo) {
       const key = net + "\u0001" + layerIdx;
       if (graphCache.has(key)) return graphCache.get(key);
       const segs = fullSegsByNL.get(key) || [];
@@ -372,27 +468,33 @@ globalThis.WaffleMoreRules = (() => {
         const u = getNode(s.a), v = getNode(s.b), len = dist2d(s.a, s.b);
         nodes[u].adj.push([v, len]); nodes[v].adj.push([u, len]); edges.push({u, v, s});
       }
-      const distArr = new Float64Array(nodes.length).fill(Infinity), viaAt = new Array(nodes.length).fill(null), visited = new Uint8Array(nodes.length);
+      const distArr = new Float64Array(nodes.length).fill(Infinity), viaAt = new Array(nodes.length).fill(null);
       for (let i = 0; i < nodes.length; i++) {
-        for (const {item: via, at, dia} of netVias) {
-          if (dist2d(nodes[i].p, at) <= dia / 2 + eps * 4) { distArr[i] = 0; viaAt[i] = via; break; }
+        const p = nodes[i].p, nearVias = viaInfo.near(pointBox(p, eps * 5));
+        for (let k = 0; k < nearVias.length; k++) {
+          const {item: via, at, dia} = nearVias[k];
+          if (dist2d(p, at) <= dia / 2 + eps * 4) { distArr[i] = 0; viaAt[i] = via; break; }
         }
       }
       for (const {u, v, s} of edges) {
-        for (const {item: via, at, dia} of netVias) {
+        const nearVias = viaInfo.near(growBox(s.box, eps * 5));
+        for (let k = 0; k < nearVias.length; k++) {
+          const {item: via, at, dia} = nearVias[k];
           if (ptSegDist(at, s.a, s.b) <= dia / 2 + s.width / 2 + eps * 4) {
             for (const n of [u, v]) { const d = dist2d(nodes[n].p, at); if (d < distArr[n]) { distArr[n] = d; viaAt[n] = via; } }
           }
         }
       }
-      for (let step = 0; step < nodes.length; step++) {
-        let u = -1, bestD = Infinity;
-        for (let i = 0; i < nodes.length; i++) if (!visited[i] && distArr[i] < bestD) { bestD = distArr[i]; u = i; }
-        if (u < 0) break;
-        visited[u] = 1;
-        for (const [v, w] of nodes[u].adj) if (bestD + w < distArr[v]) { distArr[v] = bestD + w; viaAt[v] = viaAt[u]; }
+      runDijkstra(nodes, distArr, viaAt);
+      const rNodes = [], rEdges = [];
+      for (let i = 0; i < nodes.length; i++) if (Number.isFinite(distArr[i])) rNodes.push({i, p: nodes[i].p});
+      for (let k = 0; k < edges.length; k++) {
+        const e = edges[k];
+        if (Number.isFinite(distArr[e.u]) || Number.isFinite(distArr[e.v])) rEdges.push(e);
       }
-      const g = {nodes, edges, distArr, viaAt};
+      const nodeSpatial = rNodes.length > 16 ? G.WaffleSpatial.create(rNodes, n => [n.p[0], n.p[1], n.p[0], n.p[1]], 2) : null;
+      const edgeSpatial = rEdges.length > 16 ? G.WaffleSpatial.create(rEdges, e => e.s.box, 2) : null;
+      const g = {distArr, viaAt, rNodes, rEdges, nodeSpatial, edgeSpatial};
       graphCache.set(key, g);
       return g;
     }
@@ -401,14 +503,16 @@ globalThis.WaffleMoreRules = (() => {
     const reaching = new Map();
     function viasOn(net, layerIdx, layerName) {
       const key = net + "\u0001" + layerIdx + "\u0001" + layerName;
-      let list = reaching.get(key); if (list) return list;
-      reaching.set(key, list = []);
+      if (reaching.has(key)) return reaching.get(key);
+      const list = [];
       for (const {item, at, span, here} of viasByNet.get(net) || []) {
         if (span[0] > layerIdx || layerIdx > span[1] || here?.includes(layerName) === false) continue;
         const dia = VS?.padOn?.(item, layerName)?.diameter ?? item.diameter ?? 0;
-        if (dia > 0) list.push({item, at, dia});
+        if (dia > 0) list.push({item, at, dia, box: pointBox(at, dia / 2)});
       }
-      return list;
+      const info = list.length ? makeViaLookup(list) : null;
+      reaching.set(key, info);
+      return info;
     }
 
     let count = 0;
@@ -416,31 +520,40 @@ globalThis.WaffleMoreRules = (() => {
       const r = pad.net && R.first("smtToPlane", pad);
       if (!r || !(r.max >= 0)) continue;
       const layerIdx = pad.span[0], layerName = pad.layer || (layerIdx === 0 ? "Top" : layerIdx === 127 ? "Bottom" : "Inner " + layerIdx);
-      const netVias = viasOn(pad.net, layerIdx, layerName);
-      if (!netVias.length) continue;
+      const viaInfo = viasOn(pad.net, layerIdx, layerName);
+      if (!viaInfo) continue;
       count++;
 
-      let bestDirect = Infinity, bestVia = netVias[0].item, bestCenterDist = Infinity;
-      for (const {item: v, at, dia} of netVias) {
-        const cd = dist2d(pad.at, at);
-        if (cd < bestCenterDist) { bestCenterDist = cd; bestVia = v; }
-        bestDirect = Math.min(bestDirect, Math.max(0, pointDistToPad(K, at, pad, r.max + dia) - dia / 2));
+      const padBox = growBox(pad.box, eps * 5);
+      let directHit = false;
+      const directCands = viaInfo.near(padBox);
+      for (let i = 0; i < directCands.length; i++) {
+        const {at, dia} = directCands[i];
+        if (Math.max(0, pointDistToPad(K, at, pad, r.max + dia) - dia / 2) <= eps) { directHit = true; break; }
       }
-      if (bestDirect <= eps) continue;
+      if (directHit) continue;
 
       let routedDist = Infinity, reachedVia = null;
-      const g = routedGraph(pad.net, layerIdx, netVias);
+      const g = routedGraph(pad.net, layerIdx, viaInfo);
       if (g) {
-        for (let i = 0; i < g.nodes.length; i++) {
-          if (g.distArr[i] < routedDist && pointDistToPad(K, g.nodes[i].p, pad, eps * 4) <= eps * 4) { routedDist = g.distArr[i]; reachedVia = g.viaAt[i]; }
+        const nList = g.nodeSpatial ? g.nodeSpatial.query(padBox) : g.rNodes;
+        for (let k = 0; k < nList.length; k++) {
+          const {i, p} = nList[k];
+          if (g.distArr[i] < routedDist && pointDistToPad(K, p, pad, eps * 4) <= eps * 4) { routedDist = g.distArr[i]; reachedVia = g.viaAt[i]; }
         }
-        for (const {u, v, s} of g.edges) {
+        const eList = g.edgeSpatial ? g.edgeSpatial.query(padBox) : g.rEdges;
+        for (let k = 0; k < eList.length; k++) {
+          const {u, v, s} = eList[k];
           if (boxGapExceeds(s.box, pad.box, eps * 4) || segDistToPad(K, s.a, s.b, 0, pad, eps * 2) > eps * 2) continue;
           const mid = closestPointOnSeg(pad.at, s.a, s.b);
           for (const [n, pt] of [[u, s.a], [v, s.b]]) { const d = g.distArr[n] + dist2d(pt, mid); if (d < routedDist) { routedDist = d; reachedVia = g.viaAt[n]; } }
         }
       }
-      const actual = Number.isFinite(routedDist) ? routedDist : bestCenterDist, targetVia = reachedVia || bestVia;
+      let actual = routedDist, targetVia = reachedVia;
+      if (!Number.isFinite(actual)) {
+        const nearest = viaInfo.nearest(pad.at, Math.max(1, r.max));
+        actual = nearest.dist; targetVia = nearest.via;
+      }
       if (actual - eps > R.most(r.max)) {
         ctx.flag(r, {...Waffle.about(pad, targetVia), net: pad.net, title: pad.label + " → plane via", what: "SMD to plane", actual, required: r.max, limit: "max", at: pad.at, otherAt: [targetVia.x, targetVia.y]});
       }
@@ -464,9 +577,11 @@ globalThis.WaffleMoreRules = (() => {
     const seen = new Set();
     let count = 0;
     for (const pad of shared.smds()) {
-      const r = pad.net && R.first("smtNeckDown", pad), segs = r && shared.segsByNL().get(pad.net + "\u0001" + pad.span[0]);
-      if (!segs?.length) continue;
-      for (const s of segs) {
+      const r = pad.net && R.first("smtNeckDown", pad);
+      if (!r) continue;
+      const nearSegs = shared.segsNear(pad.net + "\u0001" + pad.span[0], growBox(pad.box, eps * 5));
+      for (let k = 0; k < nearSegs.length; k++) {
+        const s = nearSegs[k];
         if (!(s.width > eps) || boxGapExceeds(s.box, pad.box, eps * 4)) continue;
         if (pointDistToPad(K, s.a, pad, eps * 2) <= eps * 2 && pointDistToPad(K, s.b, pad, eps * 2) <= eps * 2) continue;
         if (segDistToPad(K, s.a, s.b, 0, pad, eps * 2) > eps * 2) continue;
@@ -510,6 +625,31 @@ globalThis.WaffleMoreRules = (() => {
     return count;
   }
 
+  function assemblySpacingPairs(list, clearanceOf, leastFn, onHit) {
+    if (list.length < 2) return;
+    const eps = EPS();
+    let reach = 0;
+    for (let i = 0; i < list.length; i++) {
+      const c = clearanceOf(list[i]);
+      if (Number.isFinite(c) && c > reach) reach = c;
+    }
+    if (!(reach > eps)) return;
+    const K = kit(), hits = [];
+    const checkPair = (a, b, i, j) => {
+      const ca = clearanceOf(a), cb = clearanceOf(b);
+      const req = Math.max(Number.isFinite(ca) ? ca : 0, Number.isFinite(cb) ? cb : 0), d = dist2d(a.c.at, b.c.at);
+      if (req > eps && d + eps < leastFn(req)) hits.push([i, j, a, b, req, d]);
+    };
+    if (K?.pairs && list.length > 16) {
+      const pts = list.map(x => ({...x, box: [x.c.at[0], x.c.at[1], x.c.at[0], x.c.at[1]]}));
+      K.pairs(pts, reach, checkPair);
+      hits.sort((x, y) => x[0] - y[0] || x[1] - y[1]);
+    } else {
+      for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) checkPair(list[i], list[j], i, j);
+    }
+    for (let k = 0; k < hits.length; k++) onHit(hits[k][2], hits[k][3], hits[k][4], hits[k][5]);
+  }
+
   // ------------------------------------------------------------------ 6. Assembly Testpoint Style & 7. Usage
   function checkAssemblyTestpoint(ctx, shared) {
     const R = ctx.R, eps = EPS();
@@ -537,16 +677,12 @@ globalThis.WaffleMoreRules = (() => {
       }
     }
     for (const side of ["Top", "Bottom"]) {
-      const list = bySide[side];
-      for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
-        const a = list[i], b = list[j], req = Math.max(a.r.clearance || 0, b.r.clearance || 0), d = dist2d(a.c.at, b.c.at);
-        if (req > eps && d + eps < R.least(req)) {
-          ctx.flag((a.r.clearance || 0) >= (b.r.clearance || 0) ? a.r : b.r, {
-            ...Waffle.about(tpSubject(a.c, side), tpSubject(b.c, side)), title: a.c.label + " ↔ " + b.c.label + " (" + side + " probe spacing)",
-            what: "Assembly testpoint spacing", actual: d, required: req, limit: "min", at: a.c.at, otherAt: b.c.at
-          });
-        }
-      }
+      assemblySpacingPairs(bySide[side], x => x.r.clearance || 0, req => R.least(req), (a, b, req, d) => {
+        ctx.flag((a.r.clearance || 0) >= (b.r.clearance || 0) ? a.r : b.r, {
+          ...Waffle.about(tpSubject(a.c, side), tpSubject(b.c, side)), title: a.c.label + " ↔ " + b.c.label + " (" + side + " probe spacing)",
+          what: "Assembly testpoint spacing", actual: d, required: req, limit: "min", at: a.c.at, otherAt: b.c.at
+        });
+      });
     }
     return count;
   }
@@ -740,9 +876,18 @@ globalThis.WaffleMoreRules = (() => {
   function drc(doc, defs, ctx) {
     const K = kit();
     let smdCache = null, segCache = null, tpCache = null;
+    const segSpatial = new Map();
     const shared = {
       smds: () => smdCache ??= (ctx.geo?.pads || []).filter(p => p.ck === "smd" && !p.maskOnly && p.span[0] === p.span[1]),
       segsByNL: () => segCache ??= buildTrackSegments(ctx.geo?.tracks || [], K.copperIndex),
+      segsNear(key, box) {
+        const list = (segCache ??= buildTrackSegments(ctx.geo?.tracks || [], K.copperIndex)).get(key);
+        if (!list?.length) return EMPTY;
+        if (list.length <= 16) return list;
+        let idx = segSpatial.get(key);
+        if (!idx) segSpatial.set(key, idx = G.WaffleSpatial.create(list, s => s.box, 2));
+        return idx.query(box);
+      },
       testpoints: () => tpCache ??= collectTestpoints(ctx.scopeDoc || doc, defs)
     };
     let candidates = 0;
@@ -759,6 +904,6 @@ globalThis.WaffleMoreRules = (() => {
     return candidates;
   }
 
-  return Object.freeze({affectedTypes, drc, collectTestpoints, tpSubject, sideEligible, landSizeOnSide});
+  return Object.freeze({affectedTypes, drc, collectTestpoints, tpSubject, sideEligible, landSizeOnSide, assemblySpacingPairs});
 })();
 if (typeof module !== "undefined") module.exports = globalThis.WaffleMoreRules;

@@ -1,6 +1,7 @@
 "use strict";
 if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 // Z-axis clearance (rigid-flex and HDI): copper of different nets on two copper layers must be
 // at least the rule's distance apart in 3D, through the dielectric between them. The vertical
 // gap is the dielectric thickness from the layer stack (WaffleStackup: bottom of the upper
@@ -45,9 +46,14 @@ globalThis.WaffleZClearance = (() => {
     const Z = dielectric(doc, defs), kit = globalThis.WaffleRules.kit;
     if (Z.layers.length < 2) return 0;
     const F = ctx.geo.copper.filter(f => f.net && f.span && f.span[0] === f.span[1]);
+    const ruleMemo = new Map();
     const rulesFor = f => {
+      if (ruleMemo.has(f)) return ruleMemo.get(f);
       const layer = f.span ? keyOf(f.span[0]) : f.layer;
-      try { return ctx.first("zClearance", f.layer === layer ? f : {...f, layer}); } catch { return null; }
+      let r = null;
+      try { r = ctx.first("zClearance", f.layer === layer ? f : {...f, layer}); } catch { r = null; }
+      ruleMemo.set(f, r);
+      return r;
     };
     const reach = Math.max(0, ...(ctx.rules || []).map(r => +r.gap || 0));
     const pours = (ctx.rules || []).some(r => r.pours === true);
@@ -134,6 +140,30 @@ globalThis.WaffleZClearance = (() => {
   function pourPass(doc, Z, F, ctx, rulesFor, found) {
     const regions = pourRegions(doc);
     if (!regions.length) return 0;
+    const pourRules = (ctx.rules || []).filter(r => r.pours === true);
+    const pourReach = Math.max(0, ...pourRules.map(r => Number.isFinite(+r.gap) ? +r.gap : 0));
+    const adjacentOnlyAll = pourRules.every(r => r.adjacentOnly !== false);
+    const maxNeed = ctx.least(pourReach, EPS);
+    // Group single-layer copper by layer and lazily spatially index each layer when normal DRC runs
+    // (rule preview via ctx.candidate still visits every governed pair regardless of lateral distance).
+    let byLayer = null, spatialByLayer = null;
+    if (!ctx.candidate) {
+      byLayer = new Map();
+      spatialByLayer = new Map();
+      for (let i = 0; i < F.length; i++) {
+        const f = F[i], lf = keyOf(f.span[0]);
+        let list = byLayer.get(lf);
+        if (!list) byLayer.set(lf, list = []);
+        list.push({f, lf, idx: i});
+      }
+    }
+    const queryLayer = (lf, box) => {
+      const list = byLayer.get(lf);
+      if (list.length <= 16) return list;
+      let sp = spatialByLayer.get(lf);
+      if (!sp) spatialByLayer.set(lf, sp = globalThis.WaffleSpatial.create(list, e => e.f.box, Math.max(2, pourReach * 2)));
+      return sp.query(box);
+    };
     let owners, count = 0, n = 0;
     const kit = globalThis.WaffleRules.kit;
     for (const P of regions) {
@@ -145,34 +175,60 @@ globalThis.WaffleZClearance = (() => {
       const source = owner && owner.net === P.net && owner.layer === P.layer ? owner :
         {...globalThis.WafflePackedBoard.plain(owner || P.reg), id: owner?.id ?? id ?? P.reg.id, net: P.net, layer: P.layer};
       const subject = kit.copperSubject(source, null, "polygon"), rp = rulesFor(subject);
-      for (const f of F) {
-        if (f.net === P.net) continue;
-        const lf = keyOf(f.span[0]);
-        if (lf === P.layer) continue;
+      const visitFeature = (f, lf) => {
+        if (f.net === P.net) return;
         const rf = rulesFor(f), r = !rp ? rf : !rf ? rp : (rf.gap > rp.gap ? rf : rp);
-        if (!r || r.pours !== true) continue;
-        if (r.adjacentOnly !== false && !Z.adjacent(lf, P.layer)) continue;
-        ctx.candidate?.(r,f,subject);
+        if (!r || r.pours !== true) return;
+        if (r.adjacentOnly !== false && !Z.adjacent(lf, P.layer)) return;
+        ctx.candidate?.(r, f, subject);
         const dz = Z.gap(lf, P.layer);
         const need = ctx.least(r.gap, EPS);
-        if (dz == null || dz + EPS >= need) continue;
+        if (dz == null || dz + EPS >= need) return;
         const lateral = Math.sqrt(Math.max(0, need * need - dz * dz));
-        if (f.box[0] - P.box[2] >= lateral || P.box[0] - f.box[2] >= lateral || f.box[1] - P.box[3] >= lateral || P.box[1] - f.box[3] >= lateral) continue;
+        if (f.box[0] - P.box[2] >= lateral || P.box[0] - f.box[2] >= lateral || f.box[1] - P.box[3] >= lateral || P.box[1] - f.box[3] >= lateral) return;
         count++;
         // Over the copper: a core point inside the region (pieces of a compound region too).
         let g = null;
         for (const piece of f.pieces || [f]) { for (const q of piece.core || []) if (P.inside(q[0], q[1])) { g = [0, q[0], q[1]]; break; } if (g) break; }
         if (!g) {
           for (const piece of f.pieces || [f]) { const h = P.near(piece, lateral + (piece.radius || 0)); if (h && (!g || h[0] < g[0])) g = h; }
-          if (!g) continue;
+          if (!g) return;
           g = [Math.max(0, g[0] - (f.radius || 0)), g[1], g[2]];
         }
-        if (g[0] + EPS >= lateral) continue;
+        if (g[0] + EPS >= lateral) return;
         const d = Math.hypot(g[0], dz), key = f.obj + ":pour" + n;
         const v = {r, ...Waffle.about(f, {id: P.reg.polygon || null}), title: f.label + " ↔ Pour " + P.net + " (Z: " + name(lf) + "–" + name(P.layer) + ")", actual: d, required: r.gap, limit: "min", subject: kit.subjectNets(f, P),
           at: [g[1], g[2]], otherAt: [g[1], g[2]], layers: [lf, P.layer], dielectric: dz, lateral: g[0], pour: true,
           detail: ["Z-axis clearance to poured " + P.net + " copper ", d, " (lateral ", g[0], ", dielectric ", dz, ") is below ", r.gap, "."]};
         const p = found.get(key); if (!p || v.actual < p.actual) found.set(key, v);
+      };
+      if (byLayer) {
+        let single = null, merged = null;
+        for (const lf of byLayer.keys()) {
+          if (lf === P.layer) continue;
+          if (adjacentOnlyAll && !Z.adjacent(lf, P.layer)) continue;
+          const dz = Z.gap(lf, P.layer);
+          if (dz == null || dz + EPS >= maxNeed) continue;
+          const qLat = Math.sqrt(Math.max(0, maxNeed * maxNeed - dz * dz)) + EPS;
+          const hits = queryLayer(lf, [P.box[0] - qLat, P.box[1] - qLat, P.box[2] + qLat, P.box[3] + qLat]);
+          if (!hits.length) continue;
+          if (!single && !merged) single = hits;
+          else {
+            if (!merged) { merged = single.slice(); single = null; }
+            for (let i = 0; i < hits.length; i++) merged.push(hits[i]);
+          }
+        }
+        if (single) {
+          for (let i = 0; i < single.length; i++) visitFeature(single[i].f, single[i].lf);
+        } else if (merged) {
+          merged.sort((a, b) => a.idx - b.idx);
+          for (let i = 0; i < merged.length; i++) visitFeature(merged[i].f, merged[i].lf);
+        }
+      } else {
+        for (const f of F) {
+          const lf = keyOf(f.span[0]);
+          if (lf !== P.layer) visitFeature(f, lf);
+        }
       }
     }
     return count;

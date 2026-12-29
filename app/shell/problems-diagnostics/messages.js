@@ -54,13 +54,15 @@ globalThis.WaffleMessages = (() => {
     const prior = reuseKeys ? new Map() : null;
     if (prior) for (const m of store) {
       if (m.group !== group || !messageKeys.has(m)) continue;
-      const signature = messageSignature(m), ids = prior.get(signature) || [];
-      ids.push(messageKeys.get(m)); prior.set(signature, ids);
+      const signature = messageSignature(m);
+      let q = prior.get(signature);
+      if (!q) prior.set(signature, q = {ids: [], at: 0});
+      q.ids.push(messageKeys.get(m));
     }
     const entries = (list || []).map(m => normalize(m, group, time));
     if (prior?.size) for (const m of entries) {
-      const id = prior.get(messageSignature(m))?.shift();
-      if (id != null) messageKeys.set(m, id);
+      const q = prior.get(messageSignature(m));
+      if (q && q.at < q.ids.length) messageKeys.set(m, q.ids[q.at++]);
     }
     store = store.filter(m => m.group !== group).concat(entries);
     renumber();

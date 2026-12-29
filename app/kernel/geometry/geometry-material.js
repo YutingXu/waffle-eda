@@ -97,7 +97,12 @@ globalThis.WaffleGeometryMaterial = (() => {
       if (heightOf !== asked) { height = new Map(list.map(s => [s, heightOf(s) || null])); asked = heightOf; flat = list.every(s => same(height.get(s), height.get(list[0]))); }
       if (flat) return [{area, z: height.get(list[0])}];
       edges ??= G.WaffleSpatial.create(R.regions.flatMap(r => r.points.map((a, i) => ({stack: stackOf.get(r), box: bounds([a, r.points[(i + 1) % r.points.length]])}))), e => e.box);
-      const out = new Map(), add = (s, is) => { if (is.length) out.set(s, [...(out.get(s) || []), ...is]); };
+      const out = new Map(), add = (s, is) => {
+        if (!is.length) return;
+        let bucket = out.get(s);
+        if (!bucket) out.set(s, bucket = []);
+        for (let i = 0; i < is.length; i++) bucket.push(is[i]);
+      };
       for (const island of area) {
         const near = [...new Set(edges.query(extend(edgeBox(island.outer), TOL)).map(e => e.stack))]; let rest = [island];
         if (near.some(s => !same(height.get(s), height.get(near[0])))) for (const s of near) { const [inA, outA] = split(rest, s.regions.map(r => r.points)); add(s, inA); rest = outA; }
@@ -184,16 +189,68 @@ globalThis.WaffleGeometryMaterial = (() => {
     return a > 1e-6 && 2 * a > 5e-4 * rs.reduce((s, p) => s + p.reduce((l, q, i) => l + Math.hypot(q[0] - p[(i || p.length) - 1][0], q[1] - p[(i || p.length) - 1][1]), 0), 0);
   }
   function split(area, rings) {
-    const W = G.WaffleGeometry, cl = p => [...p, p[0]], cuts = rings.map(cl), box = bounds(rings.flat()), inside = [], outside = [];
-    const within = (p, ls) => ls.some(r => W.inRingAt(p[0], p[1], r)), hit = p => { const c = cl(p); return cuts.some(r => W.polylineDistance(c, r) <= TOL); }, clipA = rings.map(r => ({outer: ring(r), holes: []}));
+    const W = G.WaffleGeometry, cl = p => [...p, p[0]], inside = [], outside = [];
+    const cutItems = rings.map(r => { const c = cl(r), b = bounds(r); return {r, closed: c, box: b, ext: extend(b, TOL)}; });
+    const box = cutItems.reduce((u, c) => merge(u, c.box), noBounds()), extBox = extend(box, TOL);
+    const cutIndex = cutItems.length > 16 ? G.WaffleSpatial.create(cutItems, c => c.ext) : null;
+    const cutsNear = b => cutIndex ? cutIndex.query(b) : cutItems;
+    const within = p => {
+      const [px, py] = p, list = cutsNear([px, py, px, py]);
+      for (let i = 0; i < list.length; i++) {
+        const c = list[i], b = c.box;
+        if (px >= b[0] && px <= b[2] && py >= b[1] && py <= b[3] && W.inRingAt(px, py, c.r)) return true;
+      }
+      return false;
+    };
+    const hit = (p, pb) => {
+      const list = cutsNear(pb);
+      let c = null;
+      for (let i = 0; i < list.length; i++) {
+        const item = list[i];
+        if (!overlaps(pb, item.ext)) continue;
+        if (W.polylineDistance(c ??= cl(p), item.closed, 2 * TOL) <= TOL) return true;
+      }
+      return false;
+    };
+    const enclosesCut = (p, pb) => {
+      const list = cutsNear(pb);
+      for (let i = 0; i < list.length; i++) {
+        const pt = list[i].r[0];
+        if (pt[0] >= pb[0] && pt[0] <= pb[2] && pt[1] >= pb[1] && pt[1] <= pb[3] && W.inRingAt(pt[0], pt[1], p)) return true;
+      }
+      return false;
+    };
+    const homeLocator = list => {
+      const entries = list.map(i => { const pts = polygon(i.outer); return {island: i, pts, box: bounds(pts)}; });
+      const idx = entries.length > 16 ? G.WaffleSpatial.create(entries, e => e.box) : null;
+      return p => {
+        const [px, py] = p, cand = idx ? idx.query([px, py, px, py]) : entries;
+        for (let i = 0; i < cand.length; i++) {
+          const e = cand[i], b = e.box;
+          if (px >= b[0] && px <= b[2] && py >= b[1] && py <= b[3] && W.inRingAt(px, py, e.pts)) return e.island;
+        }
+        return null;
+      };
+    };
+    const clipA = rings.map(r => ({outer: ring(r), holes: []}));
     for (const island of area) {
-      const P = polygon(island.outer); if (!overlaps(bounds(P), box)) { outside.push(island); continue; }
+      const P = polygon(island.outer), pBox = bounds(P);
+      if (!overlaps(pBox, box)) { outside.push(island); continue; }
       const cutH = [], kept = [];
-      for (const h of island.holes) { const p = polygon(h); (hit(p) || rings.some(r => W.inRingAt(r[0][0], r[0][1], p)) ? cutH : kept).push(h); }
-      if (!cutH.length && !rings.some(r => W.inRingAt(r[0][0], r[0][1], P)) && !hit(P)) { (within(P[0], rings) ? inside : outside).push(island); continue; }
+      for (const h of island.holes) {
+        const p = polygon(h), hBox = bounds(p);
+        (overlaps(hBox, extBox) && (hit(p, hBox) || enclosesCut(p, hBox)) ? cutH : kept).push(h);
+      }
+      if (!cutH.length && !enclosesCut(P, pBox) && !hit(P, pBox)) { (within(P[0]) ? inside : outside).push(island); continue; }
       const sub = [{outer: island.outer, holes: cutH}], a = boolean([sub, clipA], w => w[0] !== 0 && w[1] !== 0).filter(solid), b = boolean([sub, clipA], w => w[0] !== 0 && w[1] === 0).filter(solid);
       if (!a.length || !b.length) { (a.length ? inside : outside).push(island); continue; }
-      for (const h of kept) { const p = polygon(h)[0]; (within(p, rings) ? a : b).find(i => W.inRingAt(p[0], p[1], polygon(i.outer)))?.holes.push(h); }
+      if (kept.length) {
+        const findIn = homeLocator(a), findOut = homeLocator(b);
+        for (const h of kept) {
+          const p = polygon(h)[0];
+          (within(p) ? findIn(p) : findOut(p))?.holes.push(h);
+        }
+      }
       inside.push(...a); outside.push(...b);
     }
     return [inside, outside];
@@ -236,11 +293,11 @@ globalThis.WaffleGeometryMaterial = (() => {
     const index = (list, n = 0) => {
       const boxOf = r => n ? extend(r.box, n) : r.box;
       if (list.length > 24) return G.WaffleSpatial.create(list, boxOf);
-      let tree = null;
+      let tree = null, nextOrder = list.length;
       const items = list.map(item => ({item, box: boxOf(item)}));
       return {
         query(b) { if (tree) return tree.query(b); const out = []; for (let i = 0; i < items.length; i++) if (overlaps(items[i].box, b)) out.push(items[i].item); return out; },
-        insert(item) { if (tree) return tree.insert(item); items.push({item, box: boxOf(item)}); if (items.length > 24) tree = G.WaffleSpatial.create(items.map(e => e.item), boxOf); }
+        insert(item) { if (tree) return tree.insert(item, nextOrder++); items.push({item, box: boxOf(item)}); nextOrder++; if (items.length > 24) tree = G.WaffleSpatial.create(items.map(e => e.item), boxOf); }
       };
     }, sides = [];
     const bored = index(rawCuts.filter(c => c.r), TOL), gone = o => o.r && bored.query(o.box).some(c => Math.hypot(o.at[0] - c.at[0], o.at[1] - c.at[1]) + o.r <= c.r + TOL);
@@ -265,7 +322,8 @@ globalThis.WaffleGeometryMaterial = (() => {
       const edge = group.filter(r => r.island), loops = group.map(r => r.loop), cutter = group.filter(r => !r.island).map(r => ({outer: r.loop, holes: []}));
       const own = edge.map(r => { const [outer] = areaRings([{outer: r.loop, holes: []}]); return r === r.island[0] ? outer : outer.slice().reverse(); });
       const resolve = keep => withArcs(overlay([own, areaRings(cutter)], keep), loops);
-      if (edge.length && edge.every(r => group.includes(r.island[0]))) for (const {outer, holes} of resolve(w => w[0] > 0 && w[1] === 0)) { home(rimOf(outer)); voids.push(...holes.map(rimOf)); }
+      const inGroup = edge.length ? new Set(group) : null;
+      if (inGroup && edge.every(r => inGroup.has(r.island[0]))) for (const {outer, holes} of resolve(w => w[0] > 0 && w[1] === 0)) { home(rimOf(outer)); voids.push(...holes.map(rimOf)); }
       else voids.push(...resolve(w => w[0] < 0 || w[1] !== 0).map(({outer, holes}) => ({...rimOf(outer), islands: holes})));
     }
     const size = ({box}) => (box[2] - box[0]) * (box[3] - box[1]), order = new Map(voids.map((v, i) => [v.loop, i]));
@@ -290,14 +348,25 @@ globalThis.WaffleGeometryMaterial = (() => {
     const arcTree = arcs.length > 16 && G.WaffleSpatial?.create
       ? G.WaffleSpatial.create(arcs, e => { const r = e.arc.radius + slack; return [e.cx - r, e.cy - r, e.cx + r, e.cy + r]; })
       : null;
+    const angle = (c, p) => Math.atan2(c[1] - p[1], p[0] - c[0]) * 180 / Math.PI, gap = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
     const arcChords = entry => {
       if (entry.chords) return entry.chords;
       const pts = curves().project([entry.arc], TOL), list = [];
       for (let i = 1; i < pts.length; i++) list.push([pts[i - 1], pts[i],
         Math.min(pts[i - 1][0], pts[i][0]) - slack, Math.min(pts[i - 1][1], pts[i][1]) - slack,
         Math.max(pts[i - 1][0], pts[i][0]) + slack, Math.max(pts[i - 1][1], pts[i][1]) + slack]);
+      const span = Math.abs(entry.arc.sweep), r = entry.arc.radius;
+      const expected = span > 0 ? Math.max(1, Math.ceil(span / Math.min(90, 4 * Math.asin(Math.sqrt(Math.min(1, TOL / (2 * r)))) * 180 / Math.PI))) : 0;
+      if (list.length > 8 && list.length === expected && span <= 360 + 1e-9 && r > 2 * (TOL + slack)) {
+        entry.step = span / list.length;
+        entry.span = span;
+        entry.sign = entry.arc.sweep >= 0 ? 1 : -1;
+        entry.tolAng = (slack / Math.max(r - TOL - slack, 1e-6)) * (180 / Math.PI) + 1e-4;
+      }
       return (entry.chords = list);
     };
+    const chordHit = (c, a, b, x0, y0, x1, y1) => c[2] <= x1 && c[4] >= x0 && c[3] <= y1 && c[5] >= y0 &&
+      pointSegmentDistance(a, c[0], c[1]) <= slack && pointSegmentDistance(b, c[0], c[1]) <= slack;
     const arcOf = ({a, b}) => {
       const x0 = Math.min(a[0], b[0]), y0 = Math.min(a[1], b[1]), x1 = Math.max(a[0], b[0]), y1 = Math.max(a[1], b[1]);
       const candidates = arcTree ? arcTree.query([x0 - slack, y0 - slack, x1 + slack, y1 + slack]) : arcs;
@@ -307,15 +376,22 @@ globalThis.WaffleGeometryMaterial = (() => {
         const db = (b[0] - e.cx) ** 2 + (b[1] - e.cy) ** 2;
         if (db < e.r0 || db > e.r1) continue;
         const list = arcChords(e);
-        for (let k = 0; k < list.length; k++) {
-          const c = list[k];
-          if (c[2] <= x1 && c[4] >= x0 && c[3] <= y1 && c[5] >= y0 &&
-            pointSegmentDistance(a, c[0], c[1]) <= slack && pointSegmentDistance(b, c[0], c[1]) <= slack) return e.arc;
+        if (e.step) {
+          const raw = (((angle(e.arc.center, a) - e.arc.start) * e.sign) % 360 + 360) % 360, tol = e.tolAng;
+          const prog = raw >= 360 - tol ? raw - 360 : raw, n = list.length;
+          if (prog > e.span + tol) continue;
+          const lo = Math.max(0, Math.floor((prog - tol) / e.step)), hi = Math.min(n - 1, Math.floor((prog + tol) / e.step));
+          for (let k = lo; k <= hi; k++) if (chordHit(list[k], a, b, x0, y0, x1, y1)) return e.arc;
+          if (e.span >= 360 - tol) {
+            if (lo === 0 && chordHit(list[n - 1], a, b, x0, y0, x1, y1)) return e.arc;
+            if (hi === n - 1 && chordHit(list[0], a, b, x0, y0, x1, y1)) return e.arc;
+          }
+          continue;
         }
+        for (let k = 0; k < list.length; k++) if (chordHit(list[k], a, b, x0, y0, x1, y1)) return e.arc;
       }
       return undefined;
     };
-    const angle = (c, p) => Math.atan2(c[1] - p[1], p[0] - c[0]) * 180 / Math.PI, gap = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
     const turn = (c, p, q) => { const d = angle(c, q) - angle(c, p); return d - 360 * Math.round(d / 360); };
     const onto = ({center: c, radius}, p) => c.map((v, k) => v + (p[k] - v) * radius / gap(p, c));
     function corner(A, B, p) {
