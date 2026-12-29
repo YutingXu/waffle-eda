@@ -890,7 +890,7 @@ globalThis.WaffleChecks = (() => {
           }
           const openText = t("checks.status.open", {summary});
           if (textNode.textContent !== label) textNode.textContent = label;
-          if (line.getAttribute("aria-label") !== openText) { line.setAttribute("aria-label", openText); line.title = openText; }
+          if (line.getAttribute?.("aria-label") !== openText) { line.setAttribute("aria-label", openText); line.title = openText; }
         };
         on(paint);
         for (const event of ["replace", "document", "panes"]) h.on?.(event, paint);
