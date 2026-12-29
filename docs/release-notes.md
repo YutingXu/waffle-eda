@@ -40,11 +40,12 @@ Compare your download’s SHA-256 with the checksum supplied beside it.
 - **Mechanical CAD.** Large enclosures are still there after you open a project again, clearance to them is measured on exact shapes, and IDF heights and keep-outs are read and written correctly.
 - **Moving a part.** Autosave, exports and analyses no longer use the position of a part you are still holding.
 - **Recovery.** After a crash, 0.8.9 offered none of a project’s unsaved work if you had also changed its settings and they hold decimals, such as a 0.2 mm rule. Now it is offered. Drafts also go on working after you undo a restore. On Windows and Linux, the lock left by a crashed Waffle goes at once.
+- **Layout blocks.** In a project saved as a folder, 0.8.9 left new, changed and renamed layout blocks out when it saved, although it said Saved. Now they are saved, and sheets, parts and objects keep the order you gave them. Blocks lost earlier must be made again.
 - **Large projects.** KiCad imports, zooming over pours, Preferences and Messages are faster.
 - **Constraint manager.** Rows no longer go blank on boards with many nets.
 - **Fab profiles** no longer say that a board meets the limits above rows that fail, and now find tracks that end too close to the board edge or cross it.
 - **Orders.** When you change the board house of an order on the Release page, its file layout, names and order notes now change too, and your own choices stay. Order notes use the limits for the board’s number of layers: those of a 4-layer board for JLCPCB were compared with the 2-layer limits.
-- **Routing and placement.** **Gloss selected tracks** joins all pieces of a straight line, not every second pair. Fanout vias keep their distance from free mounting holes. Auto place no longer turns parts when **Allow rotation** is off.
+- **Routing and placement.** Fanout vias keep their distance from free mounting holes. Auto place no longer turns parts when **Allow rotation** is off.
 - **Project history.** Previews no longer stay empty when you step through the changes of a version while others load.
 - **Messages** no longer goes blank when you filter a list that you had scrolled down.
 - **Screen and touch.** Notices no longer cover the layer tabs, panels and drawings have their own tools and menus, and rows are easier to tap.
