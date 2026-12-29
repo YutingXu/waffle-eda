@@ -147,7 +147,8 @@ globalThis.WaffleNavCommon = (() => {
   function syncPaletteScopes(d) {
     const scope = d.hasAttribute("data-palette-commands") ? "commands" : d.dataset.paletteScope || (d.dataset.mode === "insert" ? "insert" : "");
     for (const tab of d.querySelectorAll(".nav-palette-scopes [data-palette-filter]")) {
-      tab.setAttribute("aria-pressed", String(tab.dataset.paletteFilter === scope));
+      const pressed = String(tab.dataset.paletteFilter === scope);
+      if (tab.getAttribute("aria-pressed") !== pressed) tab.setAttribute("aria-pressed", pressed);
     }
   }
   // Capture placement before the dialog takes focus.
@@ -162,27 +163,36 @@ globalThis.WaffleNavCommon = (() => {
     const request = {enhanced:true, entrance, continuation, previous, surface, target, entryKey:at.entryKey, source:at.source, docId, instanceId, point:point && [...point], pointerType:at.pointerType || "keyboard", selection:h?.selection?.() || [], tool:h?.tool?.()};
     d.paletteRequest = request;
     const entryMode = insert ? "insert" : entrance === ">" || entrance === "command" ? "command" : "search";
-    d.dataset.mode = entryMode;
-    d.toggleAttribute("data-palette-commands",entryMode === "command");
+    if (d.dataset.mode !== entryMode) d.dataset.mode = entryMode;
+    const isCommand = entryMode === "command";
+    if (d.hasAttribute("data-palette-commands") !== isCommand) d.toggleAttribute("data-palette-commands", isCommand);
     const scopes = new Set(["find", "files", "library"]);
     const scoped = scopes.has(entrance) ? entrance : "";
-    if (scoped) d.dataset.paletteScope = scoped; else delete d.dataset.paletteScope;
+    if (scoped) { if (d.dataset.paletteScope !== scoped) d.dataset.paletteScope = scoped; }
+    else if ("paletteScope" in d.dataset) delete d.dataset.paletteScope;
     syncPaletteScopes(d);
     const v = globalThis.visualViewport;
     if (v && !d.fitPaletteViewport) {
+      let lx = NaN, ly = NaN, lw = NaN, lh = NaN, ls = null, lk = null;
       d.fitPaletteViewport = e => {
         if (e && !d.open) return;
-        for (const [key, value] of [["x",v.offsetLeft],["y",v.offsetTop],["w",v.width],["h",v.height]]) d.style.setProperty("--palette-" + key, value + "px");
-        d.toggleAttribute("data-palette-short",v.height < 415);
-        d.toggleAttribute("data-palette-stacked",v.width <= 660);
+        const x = v.offsetLeft, y = v.offsetTop, w = v.width, h = v.height;
+        if (x !== lx) { d.style.setProperty("--palette-x", x + "px"); lx = x; }
+        if (y !== ly) { d.style.setProperty("--palette-y", y + "px"); ly = y; }
+        if (w !== lw) { d.style.setProperty("--palette-w", w + "px"); lw = w; }
+        if (h !== lh) { d.style.setProperty("--palette-h", h + "px"); lh = h; }
+        const short = h < 415, stacked = w <= 660;
+        if (short !== ls) { d.toggleAttribute("data-palette-short", short); ls = short; }
+        if (stacked !== lk) { d.toggleAttribute("data-palette-stacked", stacked); lk = stacked; }
       };
       v.addEventListener("resize",d.fitPaletteViewport);
       v.addEventListener("scroll",d.fitPaletteViewport);
     }
     d.fitPaletteViewport?.();
-    input.value = insert || scoped || entryMode === "command" ? "" : entrance;
+    const nextValue = insert || scoped || isCommand ? "" : entrance;
+    if (input.value !== nextValue) input.value = nextValue;
     const clearBtn = d.querySelector(".nav-palette-clear");
-    if (clearBtn) clearBtn.hidden = !input.value;
+    if (clearBtn) { const hide = !input.value; if (clearBtn.hidden !== hide) clearBtn.hidden = hide; }
     if (!d.open) d.showModal();
     else input.focus({preventScroll:true});
     input.setSelectionRange(input.value.length, input.value.length);
