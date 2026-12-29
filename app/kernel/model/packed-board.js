@@ -371,13 +371,13 @@ globalThis.WafflePackedBoard = (() => {
   }
   const PACKED_POINTS_DESC = {get: getPackedPoints, set: setPackedPoints, enumerable: true, configurable: true};
   function disarmPoints(row) {
-    if (!row || typeof row !== "object" || !Object.hasOwn(row, PTS_POOL)) return;
+    if (!row || typeof row !== "object" || Row.is(row) || !Object.hasOwn(row, PTS_POOL)) return;
     const pd = Object.getOwnPropertyDescriptor(row, PTS_POOL), ld = Object.getOwnPropertyDescriptor(row, PTS_LIVE);
     if (pd?.writable) row[PTS_POOL] = null;
     if (ld?.writable) row[PTS_LIVE] = null;
   }
   function hasPackedPoints(row) {
-    if (!row || typeof row !== "object" || !Object.hasOwn(row, PTS_POOL)) return false;
+    if (!row || typeof row !== "object" || Row.is(row) || !Object.hasOwn(row, PTS_POOL)) return false;
     const d = Object.getOwnPropertyDescriptor(row, "points");
     if (d && d.get === getPackedPoints) return true;
     disarmPoints(row);
