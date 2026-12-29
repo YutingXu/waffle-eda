@@ -70,6 +70,7 @@ globalThis.WafflePointerDrag = {
   }
 };
 globalThis.WaffleUIKit = {
+  keepFocus: (box, draw) => draw(),
   el: (tag, cls, text) => makeEl(tag, cls || "", text || ""),
   button(label, opts = {}) {
     const b = makeEl("button", "ui-button", label || ""); b.disabled = !!opts.disabled;

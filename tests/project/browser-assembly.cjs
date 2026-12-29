@@ -325,6 +325,25 @@ require("../support/async-suite.cjs")(async () => {
     });
     assert.equal(seatSelCheck.found, true, "P2-1: Seat from connection select rendered for direct mate");
     assert.ok(seatSelCheck.innerW >= 44, `P2-1: Seat select content width (${seatSelCheck.innerW.toFixed(1)} px, outer ${seatSelCheck.outerW.toFixed(1)} px) stays legible (>= 44 px)`);
+    // An open menu stays while results arrive, and what it stands in is drawn once it closes, with the focus where it was.
+    const menu = page.locator(".nav-menu"), noPosition = page.locator(".asm-3d-unplaced .ui-row"), unplaced = await noPosition.count();
+    const exportOf = bar => page.locator(bar).getByRole("button", {name: "Export", exact: true});
+    for (const [view, button] of [["3D", noPosition.first().getByRole("button", {name: "Actions"})], ["3D", page.locator(".asm-bar [data-key=bar-add]")], ["3D", exportOf(".asm-bar")], ["Quantities", exportOf(".asm-page > .ui-toolbar")]]) {
+      await page.locator(".asm .ui-tab", {hasText: view}).click();
+      await button.click(); await menu.waitFor();
+      await page.evaluate(async () => { const tab = WaffleAssemblyUI.current(); await tab.refresh({compare: true}); await tab.need("fit", {force: true}); await new Promise(r => setTimeout(r, 100)); });
+      assert.equal(await menu.count(), 1, "the menu stays open: " + view);
+      await page.keyboard.press("Escape"); await menu.waitFor({state: "detached"});
+      assert.equal(await button.evaluate(b => b === document.activeElement), true, "the focus is on the menu's button: " + view);
+    }
+    await page.locator(".asm .ui-tab", {hasText: "3D"}).click();
+    await noPosition.last().getByRole("button", {name: "Actions"}).click(); await menu.waitFor();
+    await page.evaluate(async () => { const tab = WaffleAssemblyUI.current(); await tab.edit([{op: "place", instance: document.querySelector(".asm-3d-unplaced .ui-row").dataset.key.slice("unplaced:".length), pose: {datum: null, on: null, at: [60, 5, 6], turn: [0, 0, 0]}}]); await tab.need("fit"); });
+    assert.deepEqual([await menu.count(), await noPosition.count()], [1, unplaced]);
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(n => document.querySelectorAll(".asm-3d-unplaced .ui-row").length === n, unplaced - 1);
+    await page.evaluate(() => WaffleNavHost.act("undo"));
+    await page.waitForFunction(n => document.querySelectorAll(".asm-3d-unplaced .ui-row").length === n, unplaced);
     await setTheme(page, "light");
     await shot(page, "04-draft649-3d-light");
     await setTheme(page, "dark");
@@ -1059,6 +1078,12 @@ require("../support/async-suite.cjs")(async () => {
       await page.waitForFunction(() => WaffleAssemblyUI.current()?.state?.quantities != null);
     }
 
+    // Beside the two docks the names of the parts and the count of each build are whole.
+    const cutQty = await page.evaluate(() => [...document.querySelectorAll(".asm-quantities :is(th.is-number, td)")].filter(c => c.matches("th") || /mains lead$/.test(c.textContent)).filter(c => {
+      const text = document.createRange(), style = getComputedStyle(c); text.selectNodeContents(c);
+      return text.getBoundingClientRect().width > c.getBoundingClientRect().width - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) + .1;
+    }).map(c => c.textContent));
+    assert.deepEqual(cutQty, [], "no build count and no short part name is cut");
     await setTheme(page, "light");
     await shot(page, "10-nested-quantities-light");
 
@@ -1290,6 +1315,19 @@ require("../support/async-suite.cjs")(async () => {
     assert.equal(releaseCheck.zeroDisabled, true, "Release button disabled for 0-product build");
     assert.match(releaseCheck.zeroStatus, /at least one product/i, "0-product status prompts user");
     if (releaseCheck.hadFreeze) assert.notEqual(releaseCheck.labelBefore, releaseCheck.labelAfter, "Freeze checkbox updates primary Release label");
+    // A working board that is bought or not supplied does not block the release, and its row says why.
+    await page.evaluate(async () => {
+      const tab = WaffleAssemblyUI.current(), rows = [...tab.state.model.sources.values()].filter(s => s.pcb).slice(0, 2);
+      await tab.edit(rows.map((s, i) => ({op: "set", id: s.id, values: {revision: "working", supply: ["bought", "none"][i]}})));
+      void tab.command("assembly-release");
+    });
+    const whole = page.locator("dialog[open] [role=list][aria-label='Whole product'] .ui-row");
+    await whole.first().waitFor();
+    const supplied = await whole.evaluateAll(all => all.map(r => [r.querySelector(".ui-row-meta").textContent.trim(), r.querySelector(".ui-dot").getAttribute("aria-label")]));
+    for (const word of ["Bought", "Not supplied"]) assert.ok(supplied.some(([text, dot]) => text === word && dot === word), word + ": " + JSON.stringify(supplied));
+    assert.ok(supplied.every(([, dot]) => dot), "every state has a name");
+    await page.keyboard.press("Escape"); await page.waitForFunction(() => !document.querySelector("dialog[open]"));
+    await page.evaluate(() => WaffleNavHost.act("undo"));
     // ------------------------------------------------------------------ 3b. Each command, dialog and field acts on the row it stands at, and says what it did not do
     {
       const now = fn => page.evaluate(`(${fn})(WaffleAssembly.read(WaffleNavHost.project()), WaffleAssemblyUI.current())`), closed = () => page.waitForFunction(() => !document.querySelector("dialog[open]")).catch(async () => { throw Error("The dialog stayed: " + await page.locator("dialog[open] footer").innerText()); });
@@ -1430,10 +1468,12 @@ require("../support/async-suite.cjs")(async () => {
       // A STEP file says which boards it does not hold.
       const apart = await page.evaluate(async () => {
         const tab = WaffleAssemblyUI.current(), one = [...tab.state.model.instances.values()].find(i => i.pose && WaffleAssemblyRows.settled(i, tab.state.variant.id).installed !== false);
+        void tab.refresh(); // an edit that comes while the boards are read ends that reading
         await tab.edit([{op: "place", instance: one.id, pose: null}]);
         window.__exportedFiles.length = 0; window.__told.length = 0;
         return one.name;
       });
+      await page.waitForFunction(() => !WaffleAssemblyUI.current().state.reading);
       await page.locator(".asm .asm-bar button", {hasText: "Export"}).click();
       await page.locator(".ui-menu button, [role=menuitem]", {hasText: "Product 3D (.step)"}).click();
       await page.waitForFunction(() => window.__told.some(text => /\.step/.test(text)));
