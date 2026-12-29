@@ -36,7 +36,7 @@ globalThis.WaffleInsightsFindings = (() => {
     // A dismissed hint is kept with the insights (project.insights), not as a waiver.
     waive(project, v, {note, date}) {
       const I = G.WaffleInsights;
-      if (!I) throw Error("Design Insights are not loaded.");
+      if (!I) throw Error("Design insights are not loaded.");
       return I.dismiss(project, v.raw, {note, date: date.slice(0, 10)});
     }});
   return Object.freeze({fromInsight});

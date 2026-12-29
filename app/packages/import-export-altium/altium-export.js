@@ -1,7 +1,7 @@
 "use strict";
 if (!globalThis.WaffleCopper && typeof require === "function") require("../../kernel/geometry/copper.js");
 if (!globalThis.WaffleAltiumRecords) { if (typeof importScripts === "function" && !globalThis.WaffleEmbeddedTranslatorScripts) importScripts("../../shared/parsers/altium-records.js"); else if (typeof require === "function") require("../../shared/parsers/altium-records.js"); }
-// File › Export › Altium Project (ASCII)… (action "export-altium"). PREVIEW.
+// File › Export › Altium project (ASCII, preview)… (action "export-altium"). PREVIEW.
 //
 // Writes an Altium Designer® project as plain text: a .PrjPcb project file, one ASCII .SchDoc per
 // schematic sheet and one ASCII .PcbDoc per board, in a store-only zip. The record layout
@@ -139,7 +139,8 @@ globalThis.WaffleAltiumExport = (() => {
     const xys = (list, e = "", from = 1) => list.flatMap((p, i) => { const q = P(p); return [...dxp(e + "X" + (i + from), q[0]), ...dxp(e + "Y" + (i + from), q[1])]; });
     const pts = list => [["LOCATIONCOUNT", list.length], ...xys(list)];
     // push returns the record's OWNERINDEX: its position among the records after the header line.
-    const lines = [], push = fields => { lines.push(record(fields, report)); return lines.length - 1; };
+    let topLevelLines = 0;
+    const lines = [], push = fields => { const line = record(fields, report); lines.push(line); if (!/\|OWNERINDEX=/i.test(line)) topLevelLines++; return lines.length - 1; };
     const linkId = linkIds(project), {strokeFields: stroke, fillFields: fill} = AR, fonts = AR.fontTable();
     const text = s => String(s ?? ""); // record cleans it, and says so
     names ||= footprintNames(project, observer, report);
@@ -234,7 +235,10 @@ globalThis.WaffleAltiumExport = (() => {
         ...fields, ["COLOR", ink], ["AREACOLOR", 8454143], ["TEXTCOLOR", ink], ["TEXTFONTID", 1], ...(older ? [] : [["TEXTSTYLE", "Full"]]), ["NAME", netText(e.name || "")], ...harness(e)]);
     };
     const harnessNote = "Signal harnesses are written as harness records in the text form of a sheet. Check them in Altium: its own files keep them in a separate stream.";
-    const imageCompanions=[];
+    const pcbPartByLink = new Map();
+    for (const d of project.documents) if (d.kind === "pcb") for (const b of d.items)
+      if (b.kind === "part" && b.link && !pcbPartByLink.has(b.link)) pcbPartByLink.set(b.link, b);
+    const imageCompanions=[], imageCompanionNames=new Set();
     for (const i of observer ? observer.items(doc,doc.items,() => lines.length) : doc.items) {
       const art=observer?.notebook?.(doc,i);
       if(art?.type==="child"){
@@ -248,7 +252,7 @@ globalThis.WaffleAltiumExport = (() => {
           const leaf="notebook-"+globalThis.WaffleSourceFile.sha256(data)+".png";
           push([["RECORD",30],...at("LOCATION",[box[0],box[3]]),...at("CORNER",[box[2],box[1]]),
             ["FILENAME",leaf],["EMBEDIMAGE","F"],["KEEPASPECT","T"],["UNIQUEID",uniqueId(i.id)]]);
-          if(!imageCompanions.some(f=>f.name===leaf))imageCompanions.push({name:leaf,bytes:data,document:leaf});
+          if(!imageCompanionNames.has(leaf)){imageCompanionNames.add(leaf);imageCompanions.push({name:leaf,bytes:data,document:leaf});}
           report("The image is flattened into its accompanying PNG.");
         }else{
           const value=art?.text||art?.alt||i.caption||i.alt||i.name||"Image";
@@ -270,7 +274,7 @@ globalThis.WaffleAltiumExport = (() => {
         if (i.mirror) report("Mirrored components are written with ISMIRRORED; check their pins in Altium.");
         // Altium turns a symbol and then mirrors it; Waffle mirrors and then turns, so a mirrored
         // part's turn is reversed in ORIENTATION (sch-import.js componentAngle).
-        const footprint = project.documents.filter(d => d.kind === "pcb").flatMap(d => d.items).find(b => b.kind === "part" && b.link && b.link === i.link);
+        const footprint = i.link ? pcbPartByLink.get(i.link) : undefined;
         // A board component without a PATTERN gets its designator as footprint name (pcb-import.js
         // newPart); the schematic's own footprint is the real one then.
         const boardFp = footprint && Atr.placedFootprint(defs, footprint)?.name;
@@ -425,7 +429,7 @@ globalThis.WaffleAltiumExport = (() => {
       } else if (i.kind === "compilemask") {
         // Altium's own Compile Mask (lower left, upper right); a collapsed one is not applied. The objects it covers stay as they are.
         // As in Altium's files, IndexInSheet counts the sheet's own objects before it (records with no owner, less the sheet record).
-        const [x0, y0, x1, y1] = WaffleSchObjects.frameBounds(i), index = lines.filter(l => !/\|OWNERINDEX=/i.test(l)).length - 1;
+        const [x0, y0, x1, y1] = WaffleSchObjects.frameBounds(i), index = topLevelLines - 1;
         push([["RECORD", 211], ["INDEXINSHEET", index], ["OWNERPARTID", -1], ["UNIQUEID", uniqueId(i.id)], ...at("LOCATION", [x0, y1]), ...at("CORNER", [x1, y0]),
           ["COLOR", 128], ["AREACOLOR", 16448250], ...(i.enabled === false ? [["COLLAPSED", "T"]] : [])]);
         counts.graphics++;

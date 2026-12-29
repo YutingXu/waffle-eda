@@ -616,7 +616,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   const def = r.library.find(d => d.id === part.def);
   assert.ok(nearP(A.pins(part, def, "schematic").find(p => p.number === "1").at, [20, 23.81]));
   assert.throws(() => I.readSet([file("demo.kicad_pro", fixture("demo.kicad_pro"))]), /together with/);
-  assert.throws(() => I.read("broken.kicad_pcb", enc.encode("(kicad_pcb (version 20240108)")), /broken\.kicad_pcb.*truncated/);
+  assert.throws(() => I.read("broken.kicad_pcb", enc.encode("(kicad_pcb (version 20240108)")), /broken\.kicad_pcb.*ends too early/);
   assert.throws(() => I.read("old.sch", enc.encode("EESchema Schematic File Version 4\n")), /Legacy KiCad/);
   assert.equal(I.handles("x.kicad_pcb") && I.handles("x.brd") && I.handles("x.json") && !I.handles("x.PcbDoc"), true);
   // Every fixture parses as S-expressions with balanced parentheses and quoted strings.
@@ -626,7 +626,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   // Strings, comments and hidden fields as KiCad reads them (kicad-cli 10.0.9, netlist export).
   const strings = WaffleSexpr.parse('(a "\\x41\\101\\b\\t\\\\" "C:\\Parts\\q" b"c" #d\n  # a line (of comment\n "#e")');
   assert.deepEqual(strings, ["a", "AA\b\t\\", "C:\\Parts\\q", 'b"c"', "#d", "#e"]);
-  assert.throws(() => WaffleSexpr.parse('(a "b\\'), /truncated/);
+  assert.throws(() => WaffleSexpr.parse('(a "b\\'), /ends too early/);
   // More words than the reader remembers, each read twice, short and long.
   const words = Array.from({length: 40000}, (_, i) => (i * 7919).toString(36) + (i % 3 ? "" : "-longer-than-12"));
   assert.deepEqual(WaffleSexpr.parse("(" + words.map(w => w + " (" + w + ' "' + w + '")').join(" ") + ")"), words.flatMap(w => [w, [w, w]]));
@@ -645,7 +645,7 @@ const worldPads = (part, def) => A.pins(part, def, "pcb").map(p => ({n: p.number
   const clean = () => assert.equal(({}).polluted, undefined, "Object.prototype polluted");
   // S-expressions: nesting, truncation, prototype keys, non-finite numbers.
   quick("deep nesting", () => assert.throws(() => I.read("deep.kicad_pcb", enc.encode("(kicad_pcb " + "(".repeat(200000))), /too deeply/));
-  quick("open string", () => assert.throws(() => I.read("s.kicad_sch", enc.encode('(kicad_sch "' + "x".repeat(1e6))), /truncated/));
+  quick("open string", () => assert.throws(() => I.read("s.kicad_sch", enc.encode('(kicad_sch "' + "x".repeat(1e6))), /ends too early/));
   const evil = '(kicad_pcb (version 20240108) (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user) (99 "constructor" user))' +
     ' (net 0 "") (net 1 "__proto__")' +
     ' (footprint "x:__proto__" (layer "F.Cu") (at 1 1) (property "Reference" "U9" (at 0 0)) (property "__proto__" "polluted") (property "constructor" "c")' +

@@ -1,0 +1,8 @@
+{
+  "commands": [
+    {"command": "collab-status", "title": "Collaboration…", "category": "Project"},
+    {"command": "collab-live", "title": "Live session…", "category": "Project"},
+    {"command": "collab-ask", "title": "Ask to edit document", "category": "Project"},
+    {"command": "collab-release", "title": "Release document lock", "category": "Project"}
+  ]
+}

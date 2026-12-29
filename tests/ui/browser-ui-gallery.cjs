@@ -120,6 +120,16 @@ async function checkButtonHover(page, theme, failures) {
       if (hover.durations.some(time => time !== "0.113s"))
         failures.push(label + " hover must use --motion-instant");
     }
+    // The pointer does not take the chosen look from a row.
+    for (const state of ["aria-selected=true", "aria-current=page", "aria-pressed=true", "aria-checked=true"]) {
+      const row = page.locator("#ui-row .ui-row[data-press]").first(), [name, value] = state.split("=");
+      await row.evaluate((node, [name, value]) => node.setAttribute(name, value), [name, value]);
+      await page.mouse.move(4, 4);
+      const rest = await buttonFace(row);
+      await row.hover();
+      if ((await buttonFace(row)).fill !== rest.fill) failures.push(theme + " row with " + state + " loses its fill under the pointer");
+      await row.evaluate((node, name) => node.removeAttribute(name), name);
+    }
   } finally {
     await page.mouse.move(4, 4);
     await root.evaluate(node => node.style.removeProperty("--motion-instant"));
@@ -395,8 +405,8 @@ async function checkDialogStates(page) {
   });
   const want = {busy:"true", status:"status", cancel:[false, "1"], rename:[true, "0.45"]};
   if (JSON.stringify(specimen) !== JSON.stringify(want)) out.push("busy dialog specimen " + JSON.stringify(specimen) + ", expected " + JSON.stringify(want));
-  await page.locator("#ui-dialog button", {hasText:"Open Dialog…"}).click();
-  const dlg = page.locator("dialog[open]", {has:page.locator("h2", {hasText:"Rename Net"})});
+  await page.locator("#ui-dialog button", {hasText:"Open dialog…"}).click();
+  const dlg = page.locator("dialog[open]", {has:page.locator("h2", {hasText:"Rename net"})});
   await dlg.waitFor();
   const opened = await dlg.evaluate(d => [document.activeElement === d.querySelector("input"), d.querySelector(".ui-dialog-status")?.getAttribute("role")]);
   if (opened.join() !== "true,status") out.push("live dialog opened with " + JSON.stringify(opened) + ", expected focus on Name and an announced status");

@@ -252,11 +252,12 @@ globalThis.WaffleSearchIndex = (() => {
     function setGroup(name, list) {
       const g = groups.get(name);
       if (g && g.src === list) return;
+      if (!list.length && !g) return;
       const keys = new Set();
       for (const e of list) {
         keys.add(e.key);
         const id = byKey.get(e.key), old = id === undefined ? null : recs[id];
-        const kw = [e.keywords, e.alias].filter(Boolean).join(" ");
+        const kw = e.keywords ? (e.alias ? e.keywords + " " + e.alias : e.keywords) : (e.alias || "");
         if (old && old.kind === e.kind && old.label === e.label && old.detail === (e.detail || "") && old.kw === kw) {old.e = e; old.boost = e.boost || 0; old.docId = e.target?.docId; continue;}
         put({key: e.key, kind: e.kind, label: e.label, detail: e.detail || "", kw, syn: e.keywords || "", e, docId: e.target?.docId, boost: e.boost || 0});
       }
@@ -926,13 +927,15 @@ globalThis.WaffleSearchIndex = (() => {
     const ric = globalThis.WaffleIdle?.idle || globalThis.requestIdleCallback || (f => setTimeout(() => f({timeRemaining: () => 8, didTimeout: false}), 1));
     const cancel = globalThis.WaffleIdle?.cancel || globalThis.cancelIdleCallback || clearTimeout;
     const timing = globalThis.WaffleDiagnostics?.performance?.queue("search", "build");
-    let stopped = false, handle;
+    let stopped = false, waited = false, handle;
     const step = (deadline, finishing = false) => {
       if (stopped && !finishing) return;
-      if (deadline && !deadline.didTimeout && deadline.timeRemaining && deadline.timeRemaining() < 2) {
-        handle = ric(step, {timeout: 1000});
+      // (One wait for a longer idle period, then a step all the same: a busy page may never have one.)
+      if (!waited && deadline && !deadline.didTimeout && deadline.timeRemaining && deadline.timeRemaining() < 2) {
+        waited = true; handle = ric(step, {timeout: 1000});
         return;
       }
+      waited = false;
       timing?.start();
       const t0 = deadline && now();
       try {

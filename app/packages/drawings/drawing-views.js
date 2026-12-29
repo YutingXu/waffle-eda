@@ -81,7 +81,7 @@ globalThis.WaffleDrawingViews = (() => {
   // Everything a drawing reads from a board, in board millimetres (Y down).
   function geometry(project, board, options = {}) {
     const F = globalThis.WaffleFabOutputs, Ah = A();
-    if (!F) throw Error("Drawings need the fabrication outputs module (fab-outputs.js).");
+    if (!F) throw Error("Drawings need the fabrication outputs module.");
     const model = F.analyse(project, board.id, options.variant !== undefined ? {variant: options.variant} : undefined);
     const outline = outlineOf(model.outline), BS = globalThis.WaffleBoardShape;
     let cutouts = [], arcs = [];
@@ -104,7 +104,7 @@ globalThis.WaffleDrawingViews = (() => {
       .map(list => ({id: list[0].stack, name: list[0].stackName, flex: list[0].flex, layers: list[0].layers, copper: list[0].copper, thickness: list[0].thickness, regions: list.map(g => g.name)}));
     // Drill hits grouped by finished size, plating, layer pair, slots and backdrills.
     const FAB = globalThis.WaffleDrawingFab;
-    if (!FAB?.analyzeDrills) throw Error("Drawings need the fabrication drawing module (drawing-fab.js).");
+    if (!FAB?.analyzeDrills) throw Error("Drawings need the fabrication drawing module.");
     const {holes, backdrills, drill, backdrillGroups, stacked} = FAB.analyzeDrills(model, board, stack);
     // Components: bodies from mechanical or overlay shapes, pads, designator and value.
     const parts = [];
@@ -792,12 +792,24 @@ globalThis.WaffleDrawingViews = (() => {
       if (w >= -1e-9 && w <= 1 + 1e-9 && t > 0 && t < L) ts.push(t);
     }
     ts.sort((x, y) => x - y);
+    const cutBoxes = G.cutouts.map(cut => {
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const p of cut) { if (p[0] < x0) x0 = p[0]; if (p[1] < y0) y0 = p[1]; if (p[0] > x1) x1 = p[0]; if (p[1] > y1) y1 = p[1]; }
+      return [x0, y0, x1, y1];
+    });
+    const inAnyCutout = m => {
+      for (let i = 0; i < G.cutouts.length; i++) {
+        const cb = cutBoxes[i];
+        if (m[0] >= cb[0] && m[0] <= cb[2] && m[1] >= cb[1] && m[1] <= cb[3] && inside(G.cutouts[i], m)) return true;
+      }
+      return false;
+    };
     let solid = [];
     for (let i = 0; i + 1 < ts.length; i++) {
       const t0 = ts[i], t1 = ts[i + 1];
       if (t1 - t0 < 1e-6) continue;
       const m = [a[0] + u[0] * (t0 + t1) / 2, a[1] + u[1] * (t0 + t1) / 2];
-      if (G.outline.length >= 3 && inside(G.outline, m) && !G.cutouts.some(cut => inside(cut, m))) { const last = solid.at(-1); if (last && Math.abs(last[1] - t0) < 1e-6) last[1] = t1; else solid.push([t0, t1]); }
+      if (G.outline.length >= 3 && inside(G.outline, m) && !inAnyCutout(m)) { const last = solid.at(-1); if (last && Math.abs(last[1] - t0) < 1e-6) last[1] = t1; else solid.push([t0, t1]); }
     }
     const cuts = [];
     for (const h of G.holes) {
@@ -807,7 +819,31 @@ globalThis.WaffleDrawingViews = (() => {
       cuts.push({t0: along - half, t1: along + half, plated: h.plated});
     }
     cuts.sort((x, y) => x.t0 - y.t0);
-    for (const k of cuts) solid = solid.flatMap(([t0, t1]) => k.t1 <= t0 || k.t0 >= t1 ? [[t0, t1]] : [[t0, k.t0], [k.t1, t1]].filter(([x, y]) => y - x > 1e-6));
+    if (cuts.length && solid.length) {
+      const merged = [];
+      for (const k of cuts) {
+        const last = merged.at(-1);
+        if (last && k.t0 <= last[1] + 1e-6) { if (k.t1 > last[1]) last[1] = k.t1; }
+        else merged.push([k.t0, k.t1]);
+      }
+      const next = [];
+      let ci = 0;
+      for (const [s0, s1] of solid) {
+        let cur = s0, touched = false;
+        while (ci < merged.length && merged[ci][1] <= cur) ci++;
+        for (let j = ci; j < merged.length && merged[j][0] < s1; j++) {
+          touched = true;
+          const [c0, c1] = merged[j];
+          if (c0 - cur > 1e-6) next.push([cur, c0]);
+          if (c1 > cur) cur = c1;
+          if (cur >= s1) break;
+          if (c1 <= s1) ci = j + 1;
+        }
+        if (!touched) next.push([s0, s1]);
+        else if (s1 - cur > 1e-6) next.push([cur, s1]);
+      }
+      solid = next;
+    }
     const H = ctx.heights ? ctx.heights(view) : new Map(), parts = [];
     for (const p of G.parts) {
       // The line's parameter interval inside the part's box (slab clipping).
@@ -1011,6 +1047,23 @@ globalThis.WaffleDrawingViews = (() => {
   //   {k:"arc", where, i}                      board-shape arc (centre, radius)
   //   {k:"point", at}                          a fixed board point
   // Every anchor also keeps `at`, its last position, for anchors whose geometry is gone.
+  const resolveCache = new WeakMap();
+  function resolveIndex(G) {
+    const holes = G.holes || [], parts = G.parts || [], arcs = G.arcs || [];
+    let c = resolveCache.get(G);
+    if (c && c.holes === holes && c.hLen === holes.length && c.parts === parts && c.pLen === parts.length && c.arcs === arcs && c.aLen === arcs.length) return c;
+    const holeByRefPin = new Map(), holeById = new Map(), partByRef = new Map(), arcByKey = new Map();
+    for (const x of holes) {
+      if (x.ref != null) { const k = x.ref + "\0" + String(x.pin); if (!holeByRefPin.has(k)) holeByRefPin.set(k, x); }
+      if (x.id != null && !holeById.has(x.id)) holeById.set(x.id, x);
+    }
+    for (const p of parts) if (!partByRef.has(p.ref)) partByRef.set(p.ref, p);
+    for (const q of arcs) { const k = String(q.where) + "\0" + q.i; if (!arcByKey.has(k)) arcByKey.set(k, q); }
+    c = {holes, hLen: holes.length, parts, pLen: parts.length, arcs, aLen: arcs.length,
+      holeByRefPin, holeById, partByRef, arcByKey, holeSpatial: undefined};
+    resolveCache.set(G, c);
+    return c;
+  }
   function resolve(a, G) {
     if (!a || typeof a !== "object") return null;
     const e = G.extents, at = Array.isArray(a.at) && a.at.every(fin) ? a.at : null;
@@ -1020,19 +1073,28 @@ globalThis.WaffleDrawingViews = (() => {
       case "vertex": { const v = G.outline[a.i]; return v ? {p: v, ok: true} : lost; }
       case "cutout": { const v = G.cutouts[a.i]?.[a.j]; return v ? {p: v, ok: true} : lost; }
       case "hole": {
+        const ix = resolveIndex(G);
         let h = null;
-        if (a.ref != null) h = G.holes.find(x => x.ref === a.ref && String(x.pin) === String(a.pin));
+        if (a.ref != null) h = ix.holeByRefPin.get(a.ref + "\0" + String(a.pin)) || null;
         else {
-          if (a.id) h = G.holes.find(x => x.id != null && x.id === a.id) || null;
-          const sized = x => !fin(a.d) || Math.abs(x.d - a.d) <= 1e-3;
-          const near = (list, tol, pen) => { let best = Infinity, hit = null; for (const x of list) { const d = Math.hypot(x.at[0] - at[0], x.at[1] - at[1]); if (d < tol && d + pen(x) < best) { best = d + pen(x); hit = x; } } return hit; };
-          if (!h && at) h = near(G.holes, .25, x => sized(x) ? 0 : .5);
-          if (!h && at && a.net) h = near(G.holes.filter(x => x.via && x.net === a.net && sized(x)), 2, () => 0);
+          if (a.id) h = ix.holeById.get(a.id) || null;
+          if (!h && at) {
+            if (ix.holeSpatial === undefined) {
+              ix.holeSpatial = ix.holes.length > 64 && globalThis.WaffleSpatial
+                ? WaffleSpatial.create(ix.holes, x => [x.at[0], x.at[1], x.at[0], x.at[1]], 2)
+                : null;
+            }
+            const sized = x => !fin(a.d) || Math.abs(x.d - a.d) <= 1e-3;
+            const near = (list, tol, pen) => { let best = Infinity, hit = null; for (const x of list) { const d = Math.hypot(x.at[0] - at[0], x.at[1] - at[1]); if (d < tol && d + pen(x) < best) { best = d + pen(x); hit = x; } } return hit; };
+            const cand = tol => ix.holeSpatial ? ix.holeSpatial.query([at[0] - tol, at[1] - tol, at[0] + tol, at[1] + tol]) : ix.holes;
+            h = near(cand(.25), .25, x => sized(x) ? 0 : .5);
+            if (!h && a.net) h = near(cand(2).filter(x => x.via && x.net === a.net && sized(x)), 2, () => 0);
+          }
         }
         return h ? {p: h.at, r: h.d / 2, ok: true, hole: h} : lost;
       }
-      case "part": { const p = G.parts.find(x => x.ref === a.ref); return p ? {p: p.at, ok: true} : lost; }
-      case "arc": { const x = G.arcs.find(q => String(q.where) === String(a.where) && q.i === a.i); return x ? {p: x.c, r: x.r, ok: true} : lost; }
+      case "part": { const p = resolveIndex(G).partByRef.get(a.ref); return p ? {p: p.at, ok: true} : lost; }
+      case "arc": { const x = resolveIndex(G).arcByKey.get(String(a.where) + "\0" + a.i); return x ? {p: x.c, r: x.r, ok: true} : lost; }
       case "point": return at ? {p: at, ok: true} : null;
       default: return lost;
     }

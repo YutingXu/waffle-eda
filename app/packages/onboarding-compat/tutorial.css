@@ -4,7 +4,7 @@
 .tut-card[hidden] {display:none}
 .tut-card:focus-visible {outline:var(--focus-w) solid var(--focus);outline-offset:-1px}
 .tut-head {display:flex;align-items:center;gap:var(--s-8);margin-bottom:var(--s-4)}
-.tut-name {flex:1;margin:0;font-size:var(--fs-11);font-weight:var(--fw-semibold);color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.tut-name {flex:1;margin:0;font-size:var(--fs-11);font-weight:var(--fw-semibold);color:var(--muted)}
 .tut-tools {display:flex;gap:var(--s-2)}
 .tut-icon {display:inline-flex;align-items:center;justify-content:center;width:var(--ctl-h-sm);height:var(--ctl-h-sm);padding:0;border:0;border-radius:var(--r-sm);
   background:transparent;color:var(--muted);font-size:var(--fs-13);line-height:1}

@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 // Dynamic symbols: placeholder connector symbols whose pins are defined as you wire them
 // (KiCad 10-style dynamic connectors).
 //
@@ -164,7 +165,6 @@ globalThis.WaffleDynamicSymbol = (() => {
     doc.items.push(part);
     return {def, part};
   }
-  const nextNumber = dyn => String(Math.max(0, ...dyn.pins.map(p => parseInt(p.number, 10)).filter(Number.isFinite)) + 1);
   // Grow the body so the next pin slot on the left/right edges stays free.
   function grow(dyn) {
     const [, y0, , y1] = dyn.body, sides = dyn.pins.filter(p => p.orientation === "left" || p.orientation === "right");
@@ -182,17 +182,52 @@ globalThis.WaffleDynamicSymbol = (() => {
     if (!parts.length) return 0;
     const ends = [];
     for (const w of doc.items) if (w.kind === "wire" && w.points?.length >= 2 && !A()?.isImplicitWire?.(w)) ends.push(w.points[0], w.points.at(-1));
+    const endsIndex = ends.length > 16 && globalThis.WaffleSpatial?.create
+      ? WaffleSpatial.create(ends.map((p, idx) => ({p, idx})), e => [e.p[0], e.p[1], e.p[0], e.p[1]], 25.4)
+      : null;
+    const slack = (x, y) => Math.max(1e-9, (Math.abs(x) + Math.abs(y)) * 1e-12);
+    const bodyBox = (part, body) => {
+      const [x0, y0, x1, y1] = body;
+      let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
+      for (const c of [[x0, y0], [x1, y0], [x1, y1], [x0, y1]]) {
+        const w = A().world(c, part);
+        if (w[0] < bx0) bx0 = w[0]; if (w[0] > bx1) bx1 = w[0];
+        if (w[1] < by0) by0 = w[1]; if (w[1] > by1) by1 = w[1];
+      }
+      const m = 2 * EPS + slack(Math.max(Math.abs(bx0), Math.abs(bx1)), Math.max(Math.abs(by0), Math.abs(by1)));
+      return [bx0 - m, by0 - m, bx1 + m, by1 + m];
+    };
     const touched = new Set(), library = [];
     let changes = 0;
     for (const part of parts) {
       const def = dynDefs.get(part.def), dyn = def.dynamic;
-      for (const p of ends) {
-        if (dyn.pins.length >= MAX_PINS) break;
-        const q = local(p, part), edge = edgeOf(dyn.body, q), gate = dyn.parts > 1 ? part.unit || part.part || 1 : 0;
-        if (!edge || dyn.pins.some(x => (!gate || (x.part || 1) === gate) && Math.abs(x.x - q[0]) < EPS && Math.abs(x.y - q[1]) < EPS)) continue;
-        const number = nextNumber(dyn);
+      const gate = dyn.parts > 1 ? part.unit || part.part || 1 : 0;
+      let maxNum = 0;
+      for (const x of dyn.pins) { const n = parseInt(x.number, 10); if (Number.isFinite(n) && n > maxNum) maxNum = n; }
+      const tryEnd = p => {
+        if (dyn.pins.length >= MAX_PINS) return false;
+        const q = local(p, part), edge = edgeOf(dyn.body, q);
+        if (!edge || dyn.pins.some(x => (!gate || (x.part || 1) === gate) && Math.abs(x.x - q[0]) < EPS && Math.abs(x.y - q[1]) < EPS)) return false;
+        const number = String(++maxNum);
         dyn.pins.push({number, name: number, x: q[0], y: q[1], orientation: edge, auto: true, ...(gate ? {part: gate} : {})});
+        const prevY1 = dyn.body[3];
         grow(dyn); touched.add(def); changes++;
+        return dyn.body[3] !== prevY1;
+      };
+      if (!endsIndex) {
+        for (const p of ends) { if (dyn.pins.length >= MAX_PINS) break; tryEnd(p); }
+      } else {
+        let cursor = -1;
+        while (dyn.pins.length < MAX_PINS) {
+          const hits = endsIndex.query(bodyBox(part, dyn.body));
+          let grew = false;
+          for (const {p, idx} of hits) {
+            if (idx <= cursor) continue;
+            cursor = idx;
+            if (tryEnd(p)) { grew = true; break; }
+          }
+          if (!grew) break;
+        }
       }
     }
     for (const def of touched) { rebuild(def); library.push(def); }
@@ -347,7 +382,7 @@ globalThis.WaffleDynamicSymbol = (() => {
     let made = null;
     if (host.edit(() => { made = place(host.project(), doc, at); }, undefined, () => [{doc, items: [made.part]}, {library: [made.def]}]) === false) return;
     host.select([made.part.id], made.part.id);
-    host.info("Placed " + made.part.ref + ". Draw wires to its edge to add pins; Design → Dynamic connector pins… renames, reorders and freezes them.");
+    host.info("Placed " + made.part.ref + ". Draw wires to its edge to add pins; Design → Library → Dynamic connector pins… renames, reorders and freezes them.");
   }
   // A banded dialog: the pins as a flush table (Pin, Name, Side, and the moves as row actions), the footprint and the
   // header rows under it, the part's commands as footer utilities and a lone Close.

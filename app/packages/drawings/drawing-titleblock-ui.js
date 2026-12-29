@@ -19,7 +19,7 @@ globalThis.WaffleDrawingTitleBlockUI = (() => {
     ["number", "Drawing number", "=DocumentNumber"],
     ["revision", "Revision", "=Revision"],
     ["date", "Date", "=Date"],
-    ["drawn", "Drawn by / Author", "=DrawnBy"],
+    ["drawn", "Drawn by / author", "=DrawnBy"],
     ["checked", "Checked by", "=CheckedBy"],
     ["approved", "Approved by", "=ApprovedBy"],
     ["company", "Company", "=Company"],
@@ -274,9 +274,10 @@ globalThis.WaffleDrawingTitleBlockUI = (() => {
         if (!tpl.builtin) {
           rowActions.push(K.iconButton("delete", "Delete template " + tpl.name, {
             size: "sm",
-            run: ev => {
+            run: async ev => {
               ev.stopPropagation();
               if (tpl.scope === "user") {
+                if (!await WaffleShell.confirm("It is deleted for all your projects. This cannot be undone.", {title: "Delete the template " + tpl.name + "?", confirmLabel: "Delete", danger: true})) return;
                 try {
                   DT.deleteTemplate(cmd.project, tpl.id, {scope: "user"});
                   status("Deleted user template “" + tpl.name + "”.");
@@ -302,7 +303,7 @@ globalThis.WaffleDrawingTitleBlockUI = (() => {
 
     // Save the current drawing as a template (Project or User scope); the same scope receives an imported one.
     const nameField = K.field({
-      value: doc ? doc.name + " Template" : "Custom Fab Template",
+      value: doc ? doc.name + " template" : "Custom fab template",
       placeholder: "Template name",
       label: "New template name"
     });
@@ -317,7 +318,7 @@ globalThis.WaffleDrawingTitleBlockUI = (() => {
         if (!cmd.isCurrent()) { dialog.close(); return; }
         try {
           const scope = scopeSel.value === "user" ? "user" : "project";
-          const tpl = DT.captureTemplate(cmd.project, cmd.doc, {name: nameField.value.trim() || (doc.name + " Template")});
+          const tpl = DT.captureTemplate(cmd.project, cmd.doc, {name: nameField.value.trim() || (doc.name + " template")});
           let saved = null;
           if (scope === "user") {
             saved = DT.saveTemplate(cmd.project, tpl, {scope: "user"});
@@ -405,7 +406,7 @@ globalThis.WaffleDrawingTitleBlockUI = (() => {
       host.selectDocument?.(created.id);
       host.info("Created drawing from template “" + DT.labelOf(cur).name + "”.");
     }};
-    const applyToCurrent = {label: "Apply to current", role: "primary", run: () => {
+    const applyToCurrent = {label: "Apply to current drawing", role: "primary", run: () => {
       const cur = DT.getTemplate(cmd.project, selectedId);
       if (!cur) return false;
       const replaceViews = !!replaceViewsCheck.querySelector("input").checked;

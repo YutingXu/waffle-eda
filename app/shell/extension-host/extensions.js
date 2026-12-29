@@ -335,7 +335,7 @@ globalThis.WaffleExtensions = (() => {
   function reportSkipped() {
     const rows = skippedExts.splice(0), n = rows.length;
     if (!n) return;
-    host?.info?.(n === 1 ? "An extension was skipped: see Window › Messages." : n + " extensions were skipped: see Window › Messages.");
+    host?.info?.(n === 1 ? "An extension was skipped: see Window › Panels › Messages." : n + " extensions were skipped: see Window › Panels › Messages.");
     const put = M => M.update("Extensions", rows);
     if (globalThis.WaffleMessages) put(globalThis.WaffleMessages); else globalThis.WaffleLazy?.need?.("WaffleMessages").then(put, () => {});
   }
@@ -456,7 +456,7 @@ globalThis.WaffleExtensions = (() => {
     if (globalThis.WaffleExtensionHostWorker || !doc) return Promise.resolve();
     return new Promise((resolve, reject) => {
       const s = doc.createElement("script");
-      s.src = new URL("kernel/runtime/extension-host-worker.js", scriptBase).href;
+      s.src = new URL("shell/extension-host/extension-host-worker.js", scriptBase).href;
       s.onload = () => resolve(); s.onerror = () => reject(Error("Could not load the extension host runtime."));
       doc.head.append(s);
     });
@@ -1052,7 +1052,7 @@ globalThis.WaffleExtensions = (() => {
       // Opens Preferences; at most once every 10 s, so an extension cannot keep reopening it.
       configure: (ext, id) => {
         tool(id);
-        if (Date.now() - (e.configuredAt || 0) < 10000) throw Error("Preferences \u203a External Tools was opened a moment ago.");
+        if (Date.now() - (e.configuredAt || 0) < 10000) throw Error("Preferences \u203a External tools was opened a moment ago.");
         e.configuredAt = Date.now();
         return externalModule().then(T => T.configure(id));
       }
@@ -2287,67 +2287,56 @@ globalThis.WaffleExtensions = (() => {
     }
   }
   // Every dialog an extension causes names the extension. Text the extension supplies
-  // (its title, prompt, items) is shown below that label, never as the heading.
-  function modal(title, build, owner, subtitle) {
-    if (!doc) return Promise.resolve(null);
-    return new Promise(resolve => {
-      const d = el("dialog", null, "work-dialog ext-prompt"), form = el("form"), actions = el("div", null, "work-actions");
-      let result = null;
-      form.method = "dialog";
-      const done = v => { result = v; d.close(); };
-      if (owner) d.dataset.extension = owner.id;
-      const heading = el("h2", owner && !title ? owner.manifest.name + " (extension)" : title);
-      form.append(heading);
-      if (subtitle) form.append(el("p", subtitle, "ext-text ext-prompt-title"));
-      build(form, actions, done);
-      if (owner && owner.origin !== "script" && exts.get(owner.id) === owner) {
-        const stopIt = button("Disable " + owner.manifest.name, () => { done(null); setEnabled(owner.id, false, "Disabled from one of its dialogs.").catch(() => {}); }, "ext-prompt-stop");
-        stopIt.dataset.variant = "danger";
-        actions.prepend(stopIt);
-      }
-      const hint = el("p", null, "ext-text is-muted ext-prompt-hint");
-      hint.append("Press ", WaffleShortcut.render("Escape", {variant:"inline"}), " three times or ",
-        WaffleShortcut.render("Mod+Shift+Escape", {variant:"inline"}), " to pause all extensions.");
-      form.append(hint);
-      const body = Array.from(form.children).slice(1);
-      const accept = actions.lastElementChild;
-      if (accept && !accept.dataset.variant) {
-        accept.dataset.variant = "primary";
-        if (accept.type !== "submit") accept.dataset.uiDefault = "false";
-      }
-      const firstAction = actions.firstElementChild;
-      const controls = Array.from(form.querySelectorAll("input, select, textarea, button"));
-      form.append(actions); d.append(form);
-      globalThis.WaffleShell?.adoptDialog(d, {title:heading, body, actions,
-        initialFocus:() => controls.find(WaffleUI.available) || firstAction});
-      owner?.dialogs?.add(d);
-      d.addEventListener("close", () => { owner?.dialogs?.delete(d); d.remove(); resolve(result); }, {once: true});
-      doc.body.append(d); d.showModal();
-    });
+  // (its title, prompt, items) is shown below that label, never as the heading. The extension chooses when it opens, so
+  // a press of Enter meant for the design never accepts: focus starts in the body, else on the dismiss.
+  const pauseHint = (hint = el("p", null, "ui-section-note")) => {
+    hint.append("Press ", WaffleShortcut.render("Escape", {variant:"inline-keycap"}), " three times or ",
+      WaffleShortcut.render("Mod+Shift+Escape", {variant:"inline-keycap"}), " to pause all extensions.");
+    return hint;
+  };
+  // Resolves with the pressed action's value, null for Escape. body(K) builds the parts once the library is loaded.
+  async function modal(owner, {title, subtitle, body, actions, initialFocus}) {
+    const K = doc && await kit();
+    if (!doc || !owner.enabled || safeMode()) return null;
+    if (owner.origin !== "script" && exts.get(owner.id) === owner) actions.unshift({label: "Disable extension", role: "utility", value: null, run: () => {
+      setEnabled(owner.id, false, "Disabled from one of its dialogs.").catch(() => {});
+    }});
+    const d = WaffleShell.dialog({title: title || owner.manifest.name + " (extension)", className: "ext-prompt", actions, initialFocus,
+      body: [subtitle && el("p", subtitle, "ext-prompt-title"), ...body(K), pauseHint()], onClose: () => owner.dialogs.delete(d)});
+    d.dataset.extension = owner.id;
+    owner.dialogs.add(d);
+    return d.done;
   }
-  const dialogPrompt = (title, prompt, value, placeholder, owner) => modal(null, (form, actions, done) => {
-    const input = el("input", null, "ui-field"); input.value = String(value); if (placeholder) input.placeholder = String(placeholder);
-    input.setAttribute("aria-label", prompt || title);
-    if (prompt) form.append(el("p", prompt));
-    form.append(input);
-    actions.append(button("Cancel", () => done(null)), button("OK", () => done(input.value)));
-    actions.lastChild.type = "submit"; form.onsubmit = ev => { ev.preventDefault(); done(input.value); };
-    setTimeout(() => input.select(), 0);
-  }, owner, title);
-  const dialogPick = (title, items, owner) => modal(null, (form, actions, done) => {
-    const list = el("div", null, "work-list ext-pick");
-    for (const it of items) { const label = typeof it === "string" ? it : String(it?.label ?? ""); const b = button(null, () => done(it), "ui-row ext-list-row"); b.append(el("span", label)); if (it?.detail) b.append(el("small", String(it.detail))); list.append(b); }
-    const cancel = button("Cancel", () => done(null));
-    cancel.dataset.variant = "secondary";
-    form.append(list); actions.append(cancel);
-  }, owner, title);
-  const dialogConfirm = (title, text, label, owner) => modal(owner ? null : title, (form, actions, done) => {
-    form.append(el("p", text)); actions.append(button("Cancel", () => done(false)), button(label, () => done(true)));
-  }, owner, owner ? title : null).then(v => v === true);
+  async function dialogPrompt(title, prompt, value, placeholder, owner) {
+    let input = null, answer = null;
+    await modal(owner, {subtitle: title, body(K) {
+      input = K.field({value, label: prompt || title, placeholder});
+      return [prompt && el("p", prompt), input];
+    }, initialFocus() { input.select(); return input; },
+    actions: [{label: "Cancel", role: "dismiss"}, {label: "OK", role: "primary", run: () => { answer = input.value; }}]});
+    return answer;
+  }
+  async function dialogPick(title, items, owner) {
+    let answer = null;
+    await modal(owner, {subtitle: title, actions: [{label: "Cancel", role: "dismiss", variant: "secondary"}], body(K) {
+      const list = K.list(items.map(item => {
+        const {label, detail} = typeof item === "string" ? {label: item} : item || {};
+        return K.row({title: String(label ?? ""), detail: detail && String(detail), run: () => { answer = item; list.closest("dialog").close(); }});
+      }), {label: title || "Choices", role: "group", fixed: items.length > 8});
+      list.classList.add("ext-pick");
+      return [list];
+    }});
+    return answer;
+  }
+  async function dialogConfirm(title, text, label, owner) {
+    const cancel = {label: "Cancel", role: "dismiss", value: false};
+    return await modal(owner, {subtitle: title, body: () => [el("p", text)], initialFocus: () => cancel.button,
+      actions: [cancel, {label, role: "primary", default: false, value: true}]}) === true;
+  }
 
   // ------------------------------------------------------------ consent UI
   // Install or activate: one checkbox row per permission (its sentence, its id, its kind), each ticked unless it
-  // writes to the design directly, reaches the network or runs a program. Install is never the Enter default, and
+  // writes to the design directly, reaches the network or runs a program. Enter in a permission's row does not install, and
   // Escape, Cancel or pausing every extension grants nothing.
   async function consent(r) {
     const K = await kit(), m = r.manifest, verb = r.kind === "install" ? "Install" : "Allow";
@@ -2360,15 +2349,14 @@ globalThis.WaffleExtensions = (() => {
       row.querySelector(".ui-row-detail").append(el("code", perm, "ui-code"));
       return [perm, row];
     });
-    const hint = K.statusLine(""), keys = hint.querySelector(".ui-status-text");
-    keys.append("Press ", WaffleShortcut.render("Escape", {variant:"inline-keycap"}), " three times or ",
-      WaffleShortcut.render("Mod+Shift+Escape", {variant:"inline-keycap"}), " to pause all extensions.");
+    const hint = K.statusLine("");
+    pauseHint(hint.querySelector(".ui-status-text"));
     let grants = null;
     const d = WaffleShell.dialog({scope: "app", title: verb + " " + m.name + "?", className: "ext-consent", status: hint,
       body: [intro, r.developer && el("p", "Developer mode: loaded unpacked from a folder you chose. This load is pinned to " + r.developer.slice(0, 23) + "…; it runs in the same sandbox."),
         ...(boxes.length ? boxes.map(([, row]) => row) : [el("p", "No permissions. It cannot read or change the design.", "ui-section-note")]),
         el("p", "Extensions run in a sandbox with no access to your files, the network or the editor beyond these permissions. You can change them later in Tools › Extensions.", "ui-section-note")],
-      actions: [{label: "Cancel", role: "dismiss", focus: !boxes.length}, {label: verb, role: "primary", default: false, run: () => {
+      actions: [{label: "Cancel", role: "dismiss"}, {label: verb, role: "primary", default: false, run: () => {
         grants = {};
         for (const [perm, row] of boxes) if (row.querySelector("input").checked) grants[perm] = true; else if (perm !== "write:edits") grants[perm] = false;
       }}]});
@@ -2377,38 +2365,41 @@ globalThis.WaffleExtensions = (() => {
   function consentDialog(r, owner) {
     const name = r.manifest.name;
     if (r.kind === "install" || r.kind === "activate") return consent(r);
-    const preview = list => {
-      const box = el("div", null, "work-list ext-review");
-      for (const row of list.slice(0, 200)) { const d = el("div", null, "work-row"), t = el("span", row.label); t.append(el("small", row.detail || "")); d.append(t); box.append(d); }
-      if (list.length > 200) box.append(el("p", "… and " + (list.length - 200) + " more", "ext-text is-muted"));
-      return box;
-    };
-    if (r.kind === "write") return modal(name + " wants to change the design", (form, actions, done) => {
-      form.append(el("p", r.label + " · " + r.total + " change" + (r.total === 1 ? "" : "s") + " in " + r.target + ". It applies as one step you can undo."), preview(r.rows));
-      actions.append(button("Deny", () => done("never")), button("Review…", () => done("review")), button("Allow once", () => done("once")), button("Allow for this project", () => done("always")));
-    }, owner);
-    if (r.kind === "review") return modal("Review changes from " + name, (form, actions, done) => {
-      // The visual diff's property table (diff-props.js): one table per changed object, Before struck
-      // through, After highlighted, a checkbox per change. Nothing applies until Apply selected.
-      const box = el("div", null, "ext-review ext-review-diff"), checks = [], D = globalThis.WaffleDiffProps;
-      form.append(el("p", r.label + " · " + r.total + " change" + (r.total === 1 ? "" : "s") + ". Choose the changes to apply; they apply as one step you can undo."));
-      let shown = 0;
-      const pick = index => { const cb = el("input"); cb.type = "checkbox"; cb.checked = true; checks.push([index, cb]); return cb; };
-      if (D) for (const g of D.proposalGroups(r.rows.slice(0, 2000))) {
-        if (shown >= 2000) break;
+    const summary = text => el("p", r.label + " · " + WaffleI18n.plural(r.total, "change") + text);
+    if (r.kind === "write") {
+      // Deny is remembered for this project; Escape only leaves this change out, so it is not the dismiss, and focus starts
+      // on the changes, where Enter answers nothing.
+      return modal(owner, {title: name + " wants to change the design", body(K) {
+        const list = K.list(r.rows.slice(0, 200).map(row => K.row({title: row.label, detail: row.detail, role: "listitem"})), {label: "Changes", role: "list"});
+        list.classList.add("ext-review"); list.tabIndex = 0;
+        return [summary(" in " + r.target + ". It applies as one step you can undo."), list,
+          r.rows.length > 200 && el("p", "… and " + (r.rows.length - 200) + " more", "ui-section-note")];
+      }, actions: [{label: "Deny", role: "alternative", value: "never"}, {label: "Review…", role: "alternative", value: "review"}, {label: "Allow once", role: "alternative", value: "once"},
+        {label: "Allow for this project", role: "primary", default: false, value: "always"}]});
+    }
+    if (r.kind === "review") return reviewChanges(r, owner, summary);
+    return Promise.resolve(null);
+  }
+  // The visual diff's property table (diff-props.js): one table per changed object, Before struck
+  // through, After highlighted, a checkbox per change. Nothing applies until Apply selected.
+  async function reviewChanges(r, owner, summary) {
+    const checks = [], D = globalThis.WaffleDiffProps;
+    let picked = false;
+    await modal(owner, {title: "Review changes from " + r.manifest.name, initialFocus: () => checks[0]?.[1], body(K) {
+      const box = el("div", null, "ext-review ext-review-diff");
+      const pick = index => { const cb = el("input", null, "ui-checkbox"); cb.type = "checkbox"; cb.checked = true; checks.push([index, cb]); return cb; };
+      for (const g of D.proposalGroups(r.rows.slice(0, 2000))) {
         const sec = el("section", null, "ext-review-object"), head = el("div", null, "ext-review-head");
         sec.dataset.status = g.status; head.append(D.glyph(doc, g.status), el("strong", g.title));
         sec.append(head, D.table(doc, g.rows.map(x => ({...x, control: pick(x.index)})), {limit: 2000}));
-        box.append(sec); shown += g.rows.length;
-      } else r.rows.slice(0, 2000).forEach(row => {
-        const l = el("label", null, "work-row"), t = el("span", row.label);
-        t.append(el("small", row.detail || "")); l.append(pick(row.index), t); box.append(l);
-      });
-      if (r.total > 2000) box.append(el("p", "… and " + (r.total - 2000) + " more, which stay unapplied.", "ext-text is-muted"));
-      form.append(box);
-      actions.append(button("Discard", () => done(false)), button("Apply selected", () => done(checks.filter(([, c]) => c.checked).map(([i]) => i)), "is-primary"));
-    }, owner).then(v => v || false);
-    return Promise.resolve(null);
+        box.append(sec);
+      }
+      return [summary(". Choose the changes to apply; they apply as one step you can undo."), box,
+        r.total > 2000 && el("p", "… and " + (r.total - 2000) + " more, which stay unapplied.", "ui-section-note")];
+    }, actions: [{label: "Discard changes", role: "dismiss"}, {label: "Apply selected", role: "primary", default: false, run: () => {
+      picked = checks.filter(([, c]) => c.checked).map(([i]) => i);
+    }}]});
+    return picked;
   }
 
   // ------------------------------------------------------------ installation
@@ -2590,7 +2581,7 @@ globalThis.WaffleExtensions = (() => {
 
   // ------------------------------------------------------------ developer mode
   // An unpacked folder loaded for development (app/extension-dev.js: Load unpacked…, Reload from
-  // folder, Console). Off by default: Preferences › Extension Development. The sandbox does not
+  // folder, Console). Off by default: Preferences › Extension development. The sandbox does not
   // change: the code runs in its own worker in the CSP-locked iframe with the same per-call
   // permission checks and prompts. The code is held in memory only (never stored, gone at the next
   // start), and each load is pinned to the SHA-256 of its exact files: grants belong to id@sha256
@@ -2607,7 +2598,7 @@ globalThis.WaffleExtensions = (() => {
   const samePermissions = (a, b) => JSON.stringify([...(a.permissions || [])].sort()) === JSON.stringify([...(b.permissions || [])].sort());
   const installDev = files => serial(files, () => installDevNow(files));
   async function installDevNow(files) {
-    if (!developerMode()) throw Error("Developer mode is off. Turn it on in Preferences › Extension Development.");
+    if (!developerMode()) throw Error("Developer mode is off. Turn it on in Preferences › Extension development.");
     if (typeof files?.["waffle-extension.json"] !== "string") throw Error("The folder has no waffle-extension.json.");
     const raw=globalThis.Waffle.readJSON(files[MANIFEST_FILE], "extension manifest");
     await checkNotebook(raw,files);
@@ -2917,7 +2908,7 @@ globalThis.WaffleExtensions = (() => {
       if (e.status === "blocked") out.push(["Trust and enable", run(() => trust(e.id)), true]);
       else out.push([e.enabled ? "Disable" : "Enable", run(() => setEnabled(e.id, !e.enabled)), !e.enabled]);
       if (e.enabled && e.status !== "blocked") out.push([e.status === "active" ? "Reload" : "Activate", run(() => (e.status === "active" ? reload(e.id) : activate(e.id, "manager")))]);
-      if (e.origin === "user") out.push(["Add to project", run(() => addToProject(e.id))], ["Uninstall", run(async () => { if (await dialogConfirm("Uninstall " + m.name, "Remove this extension and its stored data?", "Uninstall")) { await uninstall(e.id); selected = null; } })]);
+      if (e.origin === "user") out.push(["Add to project", run(() => addToProject(e.id))], ["Uninstall", run(async () => { if (await host.confirm("The extension and its stored data are deleted. This cannot be undone.", {title: "Uninstall " + m.name + "?", confirmLabel: "Uninstall", scope: "app", danger: true})) { await uninstall(e.id); selected = null; } })]);
       if (e.origin === "dev") out.push(["Reload from folder", run(() => devUI("reload", e.id)), true], ["Console", run(() => devUI("console", e.id, {onOpen:() => d.close()}))],
         ["Unload", run(async () => { await unloadDev(e.id); selected = null; })]);
       return out;
@@ -2947,7 +2938,6 @@ globalThis.WaffleExtensions = (() => {
       const shown = actionsOf(e).filter(([label]) => !(label === "Disable" && e.status === "inactive"));
       const bar = el("div", null, "ui-manager-bar"), name = el("h3", m.name, "ui-section-title");
       const more = K.iconButton("more", "More extension actions", {size: "sm"});
-      more.dataset.menuIndicator = "custom";
       WaffleNavCommon.actionMenu(more, () => actionsOf(e).map(([label, run]) => ({label, run})));
       const acts = K.toolbar([...shown.map(([label, run, primary]) => K.button(label, {size: "sm", variant: primary ? "primary" : "secondary", run})), more], {label: m.name});
       bar.append(name, acts);

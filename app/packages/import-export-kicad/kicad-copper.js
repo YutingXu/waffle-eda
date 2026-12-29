@@ -7,7 +7,7 @@ if (!globalThis.WaffleResolvedLand && typeof require === "function") require("..
 globalThis.WaffleKiCadCopper = (() => {
   const EPS = 1e-4, CELL = 4, WIDE_CELLS = 64;
   const G = WaffleGeometry;
-  const {boxGrid, inRing, inRingAt, inFlatRing, pointSegmentDistanceSquared: ptSeg2, segmentDistanceSquared: segSeg2} = G;
+  const {boxGrid, safeCell, inRing, inRingAt, inFlatRing, pointSegmentDistanceSquared: ptSeg2, segmentDistanceSquared: segSeg2} = G;
 
   const keyOf = (layer, net) => layer + "\0" + (net || "");
   const partKey = (layer, partId) => layer + "\0\u0001" + partId;
@@ -100,13 +100,33 @@ globalThis.WaffleKiCadCopper = (() => {
   function copperIndex() {
     const copper = new Map(), zones = new Map();
     const putCopper = (key, entry, x0, y0, x1, y1) => {
+      if (!(x0 <= x1 && y0 <= y1)) return;
       let b = copper.get(key);
       if (!b) copper.set(key, b = {items: [], wide: [], grid: boxGrid(CELL)});
-      const cells = (Math.floor(x1 / CELL) - Math.floor(x0 / CELL) + 1) * (Math.floor(y1 / CELL) - Math.floor(y0 / CELL) + 1);
-      if (cells > WIDE_CELLS) { entry.box = [x0, y0, x1, y1]; b.wide.push(entry); return; }
+      const cx0 = Math.floor(x0 / CELL), cy0 = Math.floor(y0 / CELL), cx1 = Math.floor(x1 / CELL), cy1 = Math.floor(y1 / CELL);
+      if (!safeCell(cx0) || !safeCell(cy0) || !safeCell(cx1) || !safeCell(cy1) || (cx1 - cx0 + 1) * (cy1 - cy0 + 1) > WIDE_CELLS) {
+        entry.box = [x0, y0, x1, y1]; b.wide.push(entry); return;
+      }
       const id = b.items.length;
       b.items.push(entry);
       b.grid.insert(id, x0, y0, x1, y1);
+    };
+    const putZone = (key, entry, b) => {
+      if (!(b[0] <= b[2] && b[1] <= b[3])) return;
+      let z = zones.get(key);
+      if (!z) zones.set(key, z = {items: [], wide: [], levels: new Map()});
+      let size = CELL;
+      const fits = s => {
+        const cx0 = Math.floor(b[0] / s), cy0 = Math.floor(b[1] / s), cx1 = Math.floor(b[2] / s), cy1 = Math.floor(b[3] / s);
+        return safeCell(cx0) && safeCell(cy0) && safeCell(cx1) && safeCell(cy1) && (cx1 - cx0 + 1) * (cy1 - cy0 + 1) <= 24;
+      };
+      while (Number.isFinite(size) && !fits(size)) size *= 4;
+      if (!Number.isFinite(size)) { z.wide.push(entry); return; }
+      const id = z.items.length;
+      z.items.push(entry);
+      let grid = z.levels.get(size);
+      if (!grid) z.levels.set(size, grid = boxGrid(size));
+      grid.insert(id, b[0], b[1], b[2], b[3]);
     };
 
     return {
@@ -134,16 +154,17 @@ globalThis.WaffleKiCadCopper = (() => {
       },
       addPourRegion(region, poursApi) {
         if (!region?.bounds || !region.layer) return;
-        const key = keyOf(region.layer, region.net);
-        (zones.get(key) ?? zones.set(key, []).get(key)).push({kind: "pour", box: region.bounds, region, poursApi, pc: null});
+        putZone(keyOf(region.layer, region.net), {kind: "pour", box: region.bounds, region, poursApi, pc: null}, region.bounds);
       },
       addUnfilledZone(zone) {
         if (!zone?.points || zone.points.length < 3) return;
-        const key = keyOf(zone.layer, zone.net);
-        (zones.get(key) ?? zones.set(key, []).get(key)).push({kind: "zone", box: boxOf(zone.points), zone});
+        const b = boxOf(zone.points);
+        putZone(keyOf(zone.layer, zone.net), {kind: "zone", box: b, zone}, b);
       },
       queryCopper(layer, net, core, r, ownerId, at, partId) {
-        const b = boxOf(core, r), hits = key => {
+        const b = boxOf(core, r);
+        if (!(b[0] <= b[2] && b[1] <= b[3])) return false;
+        const hits = key => {
           const entry = copper.get(key);
           if (!entry) return false;
           for (const e of entry.wide) if (overlap(b, e.box) && hitCopper(e, core, r, ownerId, at)) return true;
@@ -156,16 +177,26 @@ globalThis.WaffleKiCadCopper = (() => {
         return hits(keyOf(layer, net)) || partId != null && hits(partKey(layer, partId));
       },
       queryZone(layer, net, core, r, allowsZone) {
-        const list = zones.get(keyOf(layer, net));
-        if (!list) return false;
+        const entry = zones.get(keyOf(layer, net));
+        if (!entry) return false;
         const b = boxOf(core, r);
-        for (const e of list) {
-          if (!overlap(b, e.box)) continue;
+        if (!(b[0] <= b[2] && b[1] <= b[3])) return false;
+        const test = e => {
+          if (!overlap(b, e.box)) return false;
           if (e.kind === "pour") {
             const pc = e.pc ?? (e.pc = G.pouredCopper(e.poursApi, e.region));
             const rings = pc.where((x0, y0, x1, y1) => !(x0 > b[2] + EPS || x1 < b[0] - EPS || y0 > b[3] + EPS || y1 < b[1] - EPS), true);
-            if (rings.length > 0 && flatRingsTouchCore(rings, core, r)) return true;
-          } else if ((!allowsZone || allowsZone(e.zone)) && ringTouchesCore(e.zone.points, core, r)) return true;
+            return rings.length > 0 && flatRingsTouchCore(rings, core, r);
+          }
+          return (!allowsZone || allowsZone(e.zone)) && ringTouchesCore(e.zone.points, core, r);
+        };
+        for (const e of entry.wide) if (test(e)) return true;
+        let found = false;
+        for (const grid of entry.levels.values()) {
+          grid.query(b[0] - EPS, b[1] - EPS, b[2] + EPS, b[3] + EPS, id => {
+            if (test(entry.items[id])) { found = true; return true; }
+          });
+          if (found) return true;
         }
         return false;
       }

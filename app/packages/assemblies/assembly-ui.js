@@ -71,7 +71,7 @@ globalThis.WaffleAssemblyUI = (() => {
       const refused = refusal(host, state);
       if (refused) throw Error(refused);
       const now = PS.capture(host, {revision: true, object: false});
-      const {label, rows, notes} = await reader.ask("assembly.edit", {product: Jobs.given(host.project()), edits}, {signal: life.signal});
+      const {label, rows, notes} = await reader.ask("assembly.edit", {product: Jobs.given(host.project()), variant: activeOf(host)?.id ?? null, edits}, {signal: life.signal});
       if (life.signal.aborted) return false;
       if (!now()) throw Error(t("assembly.changed"));
       const keys = Object.keys(rows);
@@ -212,7 +212,7 @@ globalThis.WaffleAssemblyUI = (() => {
 
     async function refresh({compare = false, forceLoad = true, quiet = false} = {}) {
       const seq = ++refreshSeq, p = host.project(), model = modelOf(host, p), srcKey = sourcesStamp(model);
-      const needsLoad = forceLoad || loadedSources !== srcKey;
+      const needsLoad = forceLoad || !!state.reading || loadedSources !== srcKey; // a reading that this one overtakes is not finished
       if (needsLoad) invalidate();
       put({model, variant: activeOf(host), productVariants: variantsOf(host), error: null,
         ...(needsLoad ? {reading: {done: 0, total: Math.max(1, model.sources.size), name: ""}} : {})});
@@ -345,6 +345,8 @@ globalThis.WaffleAssemblyUI = (() => {
       windowedTable: windowedTableFn,
       set({view = state.view, filter = state.filter, build = state.build, gap = state.gap} = {}) {
         const safeView = view === "variants" && !state.productVariants.length ? "overview" : view;
+        // A list names what is built. A variant that it leaves out is not, and stays so.
+        if (Array.isArray(build)) build = [...state.productVariants.filter(v => !build.some(b => b.variant === v.id)).map(v => ({variant: v.id, quantity: 0})), ...build];
         const buildChanged = JSON.stringify(build) !== JSON.stringify(state.build), gapChanged = gap !== state.gap;
         if (buildChanged) loader.drop(["quantities", "jobs"]);
         if (gapChanged) loader.drop(["fit"]);
@@ -396,7 +398,7 @@ globalThis.WaffleAssemblyUI = (() => {
   const sourceId = tab => {
     const c = tab.state.chosen;
     if (c?.kind === "source") return c.id;
-    if (c?.kind === "instance") return tab.state.model.instances.get(String(c.id).split("/")[0])?.source ?? null;
+    if (c?.kind === "instance") return Rows.settled(tab.state.model.instances.get(String(c.id).split("/")[0]) ?? {}, tab.state.variant?.id ?? null).source ?? null;
     return only(tab.state.model.sources);
   };
   const D = () => G.WaffleLazy.need("WaffleAssemblyDialogs");

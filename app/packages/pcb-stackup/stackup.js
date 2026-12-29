@@ -836,7 +836,7 @@ globalThis.WaffleStackup = (() => {
       for (const bd of usedBds) {
         if (!bd.toLayer || !bdSet.has(bd.side + "|" + bd.toLayer)) continue;
         const ms = bd.side === "top" ? "bottom" : "top", ml = flip(bd.toLayer);
-        if (!bdSet.has(ms + "|" + ml)) return "the layer stack has no " + ms + " → " + ml + " backdrill pair for the mirrored " + bd.side + " → " + bd.toLayer + " backdrill";
+        if (!bdSet.has(ms + "|" + ml)) return "the layer stack has no " + ms + " → " + ml + " back-drill pair for the mirrored " + bd.side + " → " + bd.toLayer + " back-drill";
       }
     }
     return null;
@@ -1380,7 +1380,7 @@ globalThis.WaffleStackup = (() => {
   const pairDelay = (doc, key, width, gap, defs, profile) => delay(doc, key, width, defs, {gap, profile});
 
   // ---- Rigid-flex (rigid-flex.js) ----
-  const RF = () => globalThis.WaffleRigidFlex || (() => {throw Error("Rigid-flex support (rigid-flex.js) is not loaded.");})();
+  const RF = () => globalThis.WaffleRigidFlex || (() => {throw Error("Rigid-flex support is not loaded.");})();
   const regions = doc => RF().regions(doc);
   const splitRegion = (doc, line, opts) => RF().splitRegion(doc, line, opts);
   const assignStack = (doc, regionId, stackId, defs) => RF().assignStack(doc, regionId, stackId, defs);

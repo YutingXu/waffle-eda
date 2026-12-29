@@ -140,7 +140,7 @@ async function verifyProfile(browser, profileName) {
       }
     });
 
-    const exportBtn = pane.getByRole("button", {name: "Export…", exact: true});
+    const exportBtn = pane.getByRole("button", {name: "Export", exact: true});
     const press = loc => profileName === "touch" ? loc.tap() : loc.click();
 
     // Touch target check (>= 44px on touch profile).

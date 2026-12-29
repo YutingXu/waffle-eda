@@ -20,13 +20,13 @@ globalThis.WaffleReviewNotes=(()=>{
   function btn(parent,text,fn) {
     const b=el("button",text);b.type="button";b.onclick=()=>run(fn);globalThis.WaffleUI?.button(b,"secondary");parent.append(b);return b;
   }
-  function input(parent,title,value,change,{type="text",options,max,min,step}={}) {
+  function input(parent,title,value,change,{type="text",options,max,min,step,placeholder}={}) {
     const l=el("label"),name=el("span",title),c=el(options?"select":type==="textarea"?"textarea":"input");
     if(options)for(const [v,t] of options)c.append(new Option(t,v));
     else if(type!=="textarea") c.type=type;
     if(type==="checkbox"){c.className="ui-checkbox";c.checked=!!value;}
     else {c.className="ui-field";c.value=value??"";}
-    if(max!=null)c.max=max;if(min!=null)c.min=min;if(step!=null)c.step=step;
+    if(max!=null)c.max=max;if(min!=null)c.min=min;if(step!=null)c.step=step;if(placeholder)c.placeholder=placeholder;
     c.setAttribute("aria-label",title);c.onchange=()=>run(()=>change(type==="checkbox"?c.checked:c.value));
     if(type==="checkbox")l.className="rn-check";l.append(name,c);parent.append(l);return c;
   }
@@ -197,8 +197,8 @@ globalThis.WaffleReviewNotes=(()=>{
   function open() {
     if(host.doc().kind!=="schematic")return;
     if(!panel) {
-      panel=el("section");panel.id="review-notes-panel";panel.className="ui-panel review-notes-panel";panel.setAttribute("aria-label","Review Notes");
-      const header=el("header");header.className="ui-panel-head";const title=el("h2","Review Notes");title.className="ui-panel-title";
+      panel=el("section");panel.id="review-notes-panel";panel.className="ui-panel review-notes-panel";panel.setAttribute("aria-label","Review notes");
+      const header=el("header");header.className="ui-panel-head";const title=el("h2","Review notes");title.className="ui-panel-title";
       const x=el("button","×");x.type="button";x.className="ui-close";x.setAttribute("aria-label","Close");x.title="Close";x.onclick=()=>run(close);
       header.append(title,x);
       contents=el("div");contents.className="ui-panel-body rn-controls";
@@ -214,7 +214,7 @@ globalThis.WaffleReviewNotes=(()=>{
   function layerSettings(parent,d) {
     const s=group(parent,"Notes layer"),v=M.localView(d);
     input(s,"Show on this sheet",v.visible,x=>local(state=>{state.visible=x;}),{type:"checkbox"});
-    input(s,"Print with this sheet",d.notesLayer?.print!==false,x=>host.edit(()=>{d.notesLayer={...d.notesLayer,id:d.notesLayer?.id || fresh(),print:x};},"Change Notes print setting",[{doc:d,items:[],fields:["notesLayer"]}]),{type:"checkbox"});
+    input(s,"Print with this sheet",d.notesLayer?.print!==false,x=>host.edit(()=>{d.notesLayer={...d.notesLayer,id:d.notesLayer?.id || fresh(),print:x};},"Change notes print setting",[{doc:d,items:[],fields:["notesLayer"]}]),{type:"checkbox"});
     const more=el("details");more.append(el("summary","Filter note types"));
     for(const [k,label] of Object.entries(names))input(more,label,!v.hiddenKinds.has(k),x=>local(state=>{if(x)state.hiddenKinds.delete(k);else state.hiddenKinds.add(k);}),{type:"checkbox"});
     s.append(more);
@@ -247,10 +247,10 @@ globalThis.WaffleReviewNotes=(()=>{
     if(k==="reviewChecklist"){
       for(const row of i.widget.state.rows) {
         const done=W.checked(p,row);
-        const c=input(s,row.text,done===true,x=>editCurrent(i.id,"Set Review status",live=>W.setDone(host.project(),live,row.id,x),!!row.threadId),{type:"checkbox"});
+        const c=input(s,row.text,done===true,x=>editCurrent(i.id,"Set review status",live=>W.setDone(host.project(),live,row.id,x),!!row.threadId),{type:"checkbox"});
         c.disabled=done===null;
         if(done===null)s.append(el("span","Review thread missing"));
-        if(row.threadId&&done!==null)btn(s,"Open in Comments",()=>RUI.focus(row.threadId,true));
+        if(row.threadId&&done!==null)btn(s,"Open in comments",()=>RUI.focus(row.threadId,true));
       }
       btn(s,"Edit checklist",()=>editChecklist(i));return;
     }
@@ -273,7 +273,7 @@ globalThis.WaffleReviewNotes=(()=>{
       const to={target:a.itemId?a.docId+"/"+a.itemId:"",pin:a.pin || "",instance:a.instanceId || "",...(callout?.id===i.id&&callout)};
       const choose=key=>v=>{to[key]=v;callout={...callout?.id===i.id&&callout,id:i.id,[key]:v};};
       input(s,"Anchor target",to.target,choose("target"),{options:choices});
-      input(s,"Pin (optional)",to.pin,choose("pin"));input(s,"Sheet instance ID (optional)",to.instance,choose("instance"));
+      input(s,"Pin",to.pin,choose("pin"),{placeholder:"Optional"});input(s,"Sheet instance ID",to.instance,choose("instance"),{placeholder:"Optional"});
       btn(s,"Attach callout",()=>{const pair=refs.get(to.target);if(!pair||!at())throw Error("Choose a live target.");
         const anchor=M.reference(p,pair[0],pair[1],to.pin,to.instance,host.defs());callout=null;editCurrent(i.id,"Attach callout",live=>{live.callout.anchor=anchor;});});
     }
@@ -294,7 +294,7 @@ globalThis.WaffleReviewNotes=(()=>{
   }
   function inspect(parent,i,h) {
     if(!M.kind(i))return false;
-    const s=h.ui.section(parent,names[M.kind(i)]);btn(s,"Edit in Review Notes",()=>{open();contents.querySelector("textarea, input, select")?.focus();});
+    const s=h.ui.section(parent,names[M.kind(i)]);btn(s,"Edit in review notes",()=>{open();contents.querySelector("textarea, input, select")?.focus();});
     if(M.kind(i)==="reviewChecklist")btn(s,"Edit checklist",()=>editChecklist(i));
     return true;
   }
@@ -303,8 +303,8 @@ globalThis.WaffleReviewNotes=(()=>{
     if(row.threadId&&!t)parent.append(el("span","Review thread missing"));
     const choices=[["","Unlinked"],...R.threads(project,{doc:doc.id,status:"all"}).map(r=>[r.id,r.text])];
     input(parent,"Review thread",row.threadId || "",v=>{edit(live=>{if(v)live.threadId=v;else{live.done=t?.status==="resolved";delete live.threadId;}});render();},{options:choices});
-    if(!t)btn(parent,"Create Review thread",()=>{edit(live=>{live.threadId=makeThread(project,doc,item,live);});render();});
-    else btn(parent,"Open in Comments",()=>{closeDialog();RUI.focus(t.id,true);});
+    if(!t)btn(parent,"Create review thread",()=>{edit(live=>{live.threadId=makeThread(project,doc,item,live);});render();});
+    else btn(parent,"Open in comments",()=>{closeDialog();RUI.focus(t.id,true);});
   }
   function attach(h) {
     if(!h||host===h)return;host=h;

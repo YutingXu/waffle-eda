@@ -2,7 +2,7 @@
 // The Library's editors and generators through their real dialogs (lib-editors): each main action does its own job,
 // an editor shows its unsaved mark in all four forms (footprint and symbol editor, as a dialog and as a document tab),
 // and every way of leaving an editor with unsaved changes asks the app's save question once, while a clean editor
-// leaves without asking: the dialog's Cancel and Escape, the tab's × and Escape, Re-open in IPC wizard… and a project
+// leaves without asking: the dialog's Cancel and Escape, the tab's × and Escape, IPC footprint wizard… and a project
 // switch with an editor tab open. Node: node tests/library/browser-library-editors.js
 
 const assert = require("node:assert/strict");
@@ -30,7 +30,7 @@ module.exports = async function libraryEditors(browser) {
     // b3-16: Add to library and Add and place each commit once, with their own place flag.
     for (const [label, place] of [["Add to library", false], ["Add and place", true]]) {
       await page.evaluate(() => WaffleFootprintWizardUI.open({commit: record}));
-      const wizard = page.getByRole("dialog", {name: "IPC-7351B footprint wizard"});
+      const wizard = page.getByRole("dialog", {name: "IPC footprint wizard"});
       await wizard.getByRole("button", {name: label, exact: true}).click();
       await wizard.waitFor({state: "detached"});
       assert.deepEqual((await commits()).map(c => c.place), [place], `${label} commits with place ${place}`);
@@ -72,7 +72,7 @@ module.exports = async function libraryEditors(browser) {
     await editor.getByRole("button", {name: "Hide markers", exact: true}).waitFor();
     await page.evaluate(() => fe.dialog.close());
 
-    // The unsaved mark: "Save •" while there are unsaved changes, "Save" when clean, in all four forms.
+    // Unsaved changes are marked on the editor's tab, and Save keeps its name, in all four forms.
     const forms = [["Footprint editor", false], ["Footprint editor", true], ["Symbol editor", false], ["Symbol editor", true]];
     const open = (editorName, asTab) => page.evaluate(({editorName, asTab}) => {
       const E = editorName === "Footprint editor" ? WaffleFootprintEditor : WaffleSymbolEditor;
@@ -80,11 +80,14 @@ module.exports = async function libraryEditors(browser) {
       return true;
     }, {editorName, asTab});
     const touch = () => page.evaluate(() => ed.change(() => { (ed.meta || ed.draft).value = "Changed " + Math.random(); }));
-    const saveLabel = () => page.evaluate(() => [...ed.dialog.querySelectorAll("button")].find(b => /^Save( •)?$/.test(b.textContent)).textContent);
+    const mark = () => page.evaluate(() => {
+      const save = [...ed.dialog.querySelectorAll("button")].filter(b => b.textContent === "Save").length, tab = document.querySelector("#document-tabs .view-tab.is-shown");
+      return [save, !!tab?.querySelector(".view-tab-close > .ui-dot").getClientRects().length, /^Unsaved changes\./.test(tab?.getAttribute("aria-description"))];
+    });
     const isOpen = () => page.evaluate(() => ed.dialog.isConnected && ed.dialog.open);
     for (const [editorName, asTab] of forms) {
       await open(editorName, asTab);
-      assert.equal(await saveLabel(), "Save", `${editorName}${asTab ? " tab" : ""}: clean shows no mark`);
+      assert.deepEqual(await mark(), [1, false, false], `${editorName}${asTab ? " tab" : ""}: clean shows no mark`);
       if (asTab && editorName === "Symbol editor") {
         const field = page.locator(".se-dialog").getByRole("textbox", {name: "Name", exact: true});
         await field.fill("Renamed symbol");
@@ -92,9 +95,21 @@ module.exports = async function libraryEditors(browser) {
         assert.deepEqual(await page.evaluate(async () => (await WaffleLazy.need("WaffleUpdate")).lockForRestart()),
           {unsaved: "“Renamed symbol”"}, "Install update names the edited symbol");
       } else await touch();
-      assert.equal(await saveLabel(), "Save •", `${editorName}${asTab ? " tab" : ""}: unsaved changes show the mark`);
+      assert.deepEqual(await mark(), [1, asTab, asTab], `${editorName}${asTab ? " tab" : ""}: unsaved changes show the mark`);
       await page.evaluate(() => ed.dialog.close());
     }
+
+    // A symbol without pins says so where its pins are listed, and the first pin comes into view, with the keyboard kept.
+    await open("Symbol editor", true);
+    const symbol = page.locator(".se-dialog");
+    await symbol.getByRole("tab", {name: "Pins", exact: true}).click();
+    assert.equal(await symbol.locator(".ed-pin-table table").count(), 0, "no table heads over an empty list");
+    await symbol.getByRole("list", {name: "Symbol checks"}).getByText("This symbol has no pins.").waitFor();
+    await page.evaluate(() => { ed.stage.zoom(40, [10, 10]); }); // the pin's place is well out of view
+    await symbol.locator(".ui-empty").getByRole("button", {name: "Add pin", exact: true}).click();
+    assert.deepEqual(await page.evaluate(() => { const p = ed.model.pins[0], [x, y] = ed.stage.toScreen([p.x, p.y]), r = ed.dialog.querySelector(".fe-canvas").getBoundingClientRect();
+      return [x > 0 && y > 0 && x < r.width && y < r.height, ed.dialog.contains(document.activeElement) && document.activeElement !== ed.dialog]; }), [true, true], "the first pin is in view and focus stays in the editor");
+    await page.evaluate(() => ed.dialog.close());
 
     // A drag in the hand: Escape, Undo and Delete put it back and do nothing else, and the release lands nothing.
     for (const [editorName, asTab] of forms) {
@@ -174,16 +189,16 @@ module.exports = async function libraryEditors(browser) {
       assert.deepEqual(await commits(), [], `${what}: nothing was saved`);
     }
 
-    // Re-open in IPC wizard… on a wizard footprint: clean goes at once; dirty asks first, and Save saves before it goes.
+    // IPC footprint wizard… on a wizard footprint: clean goes at once; dirty asks first, and Save saves before it goes.
     const wizardDef = await page.evaluate(() => { const d = WaffleFootprintWizard.generate(WaffleFootprintWizard.defaults("gullwing", "SOIC-8")); d.id = Waffle.id(); return d; });
     for (const dirty of [false, true]) {
       await page.evaluate(def => { window.ed = WaffleFootprintEditor.open({def, library: [], commit: record, reopenWizard: d => commits.push({reopened: d.name})}); }, wizardDef);
       if (dirty) await touch();
-      await page.locator("dialog.fe-dialog[open]").getByRole("button", {name: "Re-open in IPC wizard…", exact: true}).click();
+      await page.locator("dialog.fe-dialog[open]").getByRole("button", {name: "IPC footprint wizard…", exact: true}).click();
       if (dirty) { await question.waitFor(); assert.equal(await asked(), 1); await answer("Save"); }
       await page.waitForFunction(() => !ed.dialog.open);
       const done = await commits();
-      assert.deepEqual(done.map(c => c.reopened ? "reopened" : "saved"), dirty ? ["saved", "reopened"] : ["reopened"], `Re-open in IPC wizard… ${dirty ? "after Save" : "clean"}`);
+      assert.deepEqual(done.map(c => c.reopened ? "reopened" : "saved"), dirty ? ["saved", "reopened"] : ["reopened"], `IPC footprint wizard… ${dirty ? "after Save" : "clean"}`);
       await page.evaluate(() => document.querySelector("dialog.fw-dialog[open]")?.close());
     }
     // A clean handoff uses the latest symbol metadata. Batch creates independent
@@ -194,9 +209,9 @@ module.exports = async function libraryEditors(browser) {
       window.ed = WaffleLibraryPanelUI.openFootprintEditor(ctx, def);
       WaffleLibraryPanelUI.commitDef(ctx, {...def, description: "Edited on the symbol tab"});
     }, wizardDef);
-    const reopen = () => page.locator("dialog.fe-dialog[open]").getByRole("button", {name: "Re-open in IPC wizard…", exact: true}).click();
+    const reopen = () => page.locator("dialog.fe-dialog[open]").getByRole("button", {name: "IPC footprint wizard…", exact: true}).click();
     await reopen();
-    const ipc = page.getByRole("dialog", {name: "IPC-7351B footprint wizard"});
+    const ipc = page.getByRole("dialog", {name: "IPC footprint wizard"});
     await ipc.getByRole("button", {name: "Batch…"}).click();
     const batch = page.getByRole("dialog", {name: "Batch footprints"});
     await batch.getByRole("textbox", {name: "Footprint specs (CSV)"}).fill("family,preset,id\nchip,0805," + wizardDef.id + "\ngullwing,SOIC-8," + wizardDef.id);
@@ -262,7 +277,7 @@ module.exports = async function libraryEditors(browser) {
       fe.change(() => { fe.draft.value = "Saved value"; fe.draft.footprint.name = "Footprint edit"; });
     });
     assert.equal(await page.evaluate(() => fe.draft.footprint.model3d.stepText === step && WaffleLibraryStore.hoisted(savedPart())), true);
-    const save = selector => page.locator(selector).getByRole("button", {name: "Save •", exact: true}).click();
+    const save = selector => page.locator(selector).getByRole("button", {name: "Save", exact: true}).click();
     await save(".fe-dialog");
     await page.locator('.document-tab[data-view^="symbol-editor:"]').click();
     await save(".se-dialog");

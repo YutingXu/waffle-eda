@@ -230,10 +230,24 @@ globalThis.WaffleFormat2Git = (() => {
       else return {conflict: true};
     }
     const drop = new Set();
-    for (const ow of oursTouched) for (const tw of theirsTouched) {
-      if (ow.id === tw.id || waiverTarget(ow) !== waiverTarget(tw)) continue;
-      if (waiverPayload(ow) !== waiverPayload(tw)) return {conflict: true};
-      drop.add(F.compare(ow.id, tw.id) <= 0 ? tw.id : ow.id);
+    if (oursTouched.length && theirsTouched.length) {
+      const oursByTarget = new Map();
+      for (const ow of oursTouched) {
+        const key = waiverTarget(ow);
+        let list = oursByTarget.get(key);
+        if (!list) oursByTarget.set(key, list = []);
+        list.push({w: ow, payload: waiverPayload(ow)});
+      }
+      for (const tw of theirsTouched) {
+        const matches = oursByTarget.get(waiverTarget(tw));
+        if (!matches) continue;
+        const tp = waiverPayload(tw);
+        for (const {w: ow, payload: op} of matches) {
+          if (ow.id === tw.id) continue;
+          if (op !== tp) return {conflict: true};
+          drop.add(F.compare(ow.id, tw.id) <= 0 ? tw.id : ow.id);
+        }
+      }
     }
     const list = kept.filter(w => !drop.has(w.id)).sort((a, b) => F.compare(a.id, b.id));
     if (!list.length) return {conflict: false, row: null};

@@ -43,13 +43,13 @@ globalThis.WaffleSexpr = (() => {
       else if (c === 34) {
         let j = i + 1;
         while (j < n) { const d = text.charCodeAt(j); if (d === 34 || d === 92) break; j++; }
-        if (j >= n) throw Error("Unterminated string: the file is truncated.");
+        if (j >= n) throw Error("The file ends too early, so part of it is missing. Copy it again, or save it again in KiCad.");
         if (text.charCodeAt(j) === 34) {
           values[size++] = own(text.slice(i + 1, j)); i = j + 1;
         } else {
           let s = text.slice(i + 1, j);
           for (;;) {
-            if (j >= n) throw Error("Unterminated string: the file is truncated.");
+            if (j >= n) throw Error("The file ends too early, so part of it is missing. Copy it again, or save it again in KiCad.");
             const d = text.charCodeAt(j);
             if (d === 34) break;
             if (d === 92) {
@@ -81,8 +81,8 @@ globalThis.WaffleSexpr = (() => {
         values[size++] = word; i = j;
       }
     }
-    if (starts.length) throw Error("Unbalanced parentheses: the file is truncated.");
-    if (!Array.isArray(values[0])) throw Error("This is not an S-expression file.");
+    if (starts.length) throw Error("The file ends too early, so part of it is missing. Copy it again, or save it again in KiCad.");
+    if (!Array.isArray(values[0])) throw Error("This is not a KiCad file, or it is damaged. Check that it is the right file, or save it again in KiCad.");
     return values[0];
   }
   const isList = Array.isArray;

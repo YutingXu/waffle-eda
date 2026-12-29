@@ -117,6 +117,108 @@ globalThis.WaffleSTEPTriangulation = (() => {
     }
     return {X: PX, Y: PY, prev: P, next: Q, id};
   }
+  // Intrusive AVL tree over active sweep-line edge ids 0..N-1 for O(log N) status ops.
+  function makeStatusTree(N, X, YS, next) {
+    const xAt = (e, y) => { const a = e, b = next[e], ya = YS[a], yb = YS[b]; return ya === yb ? Math.max(X[a], X[b]) : X[a] + (X[b] - X[a]) * (y - ya) / (yb - ya); };
+    const lc = new Int32Array(N).fill(-1), rc = new Int32Array(N).fill(-1), pa = new Int32Array(N).fill(-1), ht = new Int32Array(N);
+    let root = -1;
+    const hOf = u => u < 0 ? 0 : ht[u];
+    const fixH = u => { const lh = hOf(lc[u]), rh = hOf(rc[u]); ht[u] = (lh > rh ? lh : rh) + 1; };
+    const replaceChild = (p, oldC, newC) => {
+      if (p < 0) root = newC; else if (lc[p] === oldC) lc[p] = newC; else rc[p] = newC;
+      if (newC >= 0) pa[newC] = p;
+    };
+    const rotL = u => {
+      const v = rc[u], b = lc[v];
+      replaceChild(pa[u], u, v);
+      lc[v] = u; pa[u] = v; rc[u] = b; if (b >= 0) pa[b] = u;
+      fixH(u); fixH(v); return v;
+    };
+    const rotR = u => {
+      const v = lc[u], b = rc[v];
+      replaceChild(pa[u], u, v);
+      rc[v] = u; pa[u] = v; lc[u] = b; if (b >= 0) pa[b] = u;
+      fixH(u); fixH(v); return v;
+    };
+    const rebalance = u => {
+      while (u >= 0) {
+        fixH(u);
+        const bf = hOf(lc[u]) - hOf(rc[u]);
+        if (bf > 1) { if (hOf(lc[lc[u]]) < hOf(rc[lc[u]])) rotL(lc[u]); u = rotR(u); }
+        else if (bf < -1) { if (hOf(rc[rc[u]]) < hOf(lc[rc[u]])) rotR(rc[u]); u = rotL(u); }
+        u = pa[u];
+      }
+    };
+    return {
+      leftOf(v) { // active edge id directly left of v, or -1
+        const y = YS[v], x = X[v];
+        let cur = root, best = -1;
+        while (cur >= 0) { if (xAt(cur, y) < x) { best = cur; cur = rc[cur]; } else cur = lc[cur]; }
+        return best;
+      },
+      insert(e, v) {
+        const y = YS[v], x = X[v];
+        lc[e] = rc[e] = pa[e] = -1; ht[e] = 1;
+        if (root < 0) { root = e; return; }
+        let cur = root, p = -1, right = false;
+        while (cur >= 0) { p = cur; if (xAt(cur, y) < x) { cur = rc[cur]; right = true; } else { cur = lc[cur]; right = false; } }
+        pa[e] = p; if (right) rc[p] = e; else lc[p] = e;
+        rebalance(p);
+      },
+      remove(e) {
+        if (ht[e] === 0) return;
+        let fix;
+        if (lc[e] < 0 || rc[e] < 0) {
+          fix = pa[e]; replaceChild(fix, e, lc[e] >= 0 ? lc[e] : rc[e]);
+        } else {
+          let s = rc[e];
+          while (lc[s] >= 0) s = lc[s];
+          const sp = pa[s];
+          if (sp !== e) { replaceChild(sp, s, rc[s]); rc[s] = rc[e]; pa[rc[s]] = s; fix = sp; } else fix = s;
+          replaceChild(pa[e], e, s); lc[s] = lc[e]; pa[lc[s]] = s;
+        }
+        lc[e] = rc[e] = pa[e] = -1; ht[e] = 0;
+        rebalance(fix);
+      }
+    };
+  }
+  function triangulateMonotone(f, out, X, YS, above, isLeft) {
+    const n = f.length;
+    if (n < 3) return;
+    const emit = (a, b, c) => {
+      const cr = (X[b] - X[a]) * (YS[c] - YS[a]) - (YS[b] - YS[a]) * (X[c] - X[a]);
+      if (cr >= 0) out.push(a, b, c); else out.push(a, c, b);
+    };
+    if (n === 3) { emit(f[0], f[1], f[2]); return; }
+    let top = 0, bot = 0;
+    for (let i = 1; i < n; i++) { if (above(f[i], f[top])) top = i; if (above(f[bot], f[i])) bot = i; }
+    for (let i = top; i !== bot; i = (i + 1) % n) isLeft[f[i]] = 1;
+    for (let i = bot; i !== top; i = (i + 1) % n) isLeft[f[i]] = 0;
+    // Merge the two chains in sweep order.
+    const s = [f[top]];
+    for (let i = (top + 1) % n, j = (top + n - 1) % n; s.length < n;) {
+      if (i === bot && j === bot) { s.push(f[bot]); break; }
+      if (j === bot || (i !== bot && above(f[i], f[j]))) { s.push(f[i]); i = (i + 1) % n; } else { s.push(f[j]); j = (j + n - 1) % n; }
+    }
+    const st = [s[0], s[1]];
+    for (let j = 2; j < n - 1; j++) {
+      const u = s[j];
+      if (isLeft[u] !== isLeft[st[st.length - 1]]) {
+        while (st.length > 1) { const a = st.pop(); emit(u, a, st[st.length - 1]); }
+        st.pop(); st.push(s[j - 1], u);
+      } else {
+        let last = st.pop();
+        while (st.length) {
+          const t = st[st.length - 1];
+          const c = (X[last] - X[u]) * (YS[t] - YS[u]) - (YS[last] - YS[u]) * (X[t] - X[u]);
+          if (isLeft[u] ? c < 0 : c > 0) { emit(u, last, t); last = st.pop(); } else break;
+        }
+        st.push(last, u);
+      }
+    }
+    const u = s[n - 1];
+    while (st.length > 1) { const a = st.pop(); emit(u, a, st[st.length - 1]); }
+  }
   function sweep(X, Y, prev, next) {
     const N = X.length;
     // A shear makes equal heights distinct without changing connectivity or orientation.
@@ -126,66 +228,58 @@ globalThis.WaffleSTEPTriangulation = (() => {
     const order = new Int32Array(N);
     for (let i = 0; i < N; i++) order[i] = i;
     order.sort((a, b) => YS[b] - YS[a] || X[a] - X[b]);
-    const xAt = (e, y) => { const a = e, b = next[e], ya = YS[a], yb = YS[b]; if (ya === yb) return Math.max(X[a], X[b]); return X[a] + (X[b] - X[a]) * (y - ya) / (yb - ya); };
-    const T = [], helper = new Int32Array(N).fill(-1), isMerge = new Uint8Array(N);
-    const diag = [];
-    const leftOf = v => { // index in T of the edge directly left of v
-      const y = YS[v], x = X[v];
-      let lo = 0, hi = T.length - 1, best = -1;
-      while (lo <= hi) { const m = (lo + hi) >> 1; if (xAt(T[m], y) < x) { best = m; lo = m + 1; } else hi = m - 1; }
-      return best;
-    };
-    const insert = (e, v) => { const y = YS[v], x = X[v]; let lo = 0, hi = T.length; while (lo < hi) { const m = (lo + hi) >> 1; if (xAt(T[m], y) < x) lo = m + 1; else hi = m; } T.splice(lo, 0, e); };
-    const remove = e => { const i = T.lastIndexOf(e); if (i >= 0) T.splice(i, 1); };
+    const helper = new Int32Array(N).fill(-1), isMerge = new Uint8Array(N), diag = [];
+    const {leftOf, insert, remove} = makeStatusTree(N, X, YS, next);
     for (let oi = 0; oi < N; oi++) {
       const v = order[oi], p = prev[v], n = next[v];
-      const pa = above(p, v), na = above(n, v);
+      const pAbove = above(p, v), nAbove = above(n, v);
       const cross = (X[v] - X[p]) * (YS[n] - YS[v]) - (YS[v] - YS[p]) * (X[n] - X[v]);
-      if (!pa && !na) {
+      if (!pAbove && !nAbove) {
         if (cross > 0) { insert(v, v); helper[v] = v; } // start
         else { // split
-          const j = leftOf(v);
-          if (j >= 0) { const e = T[j]; diag.push(v, helper[e]); helper[e] = v; }
+          const e = leftOf(v);
+          if (e >= 0) { diag.push(v, helper[e]); helper[e] = v; }
           insert(v, v); helper[v] = v;
         }
-      } else if (pa && na) {
+      } else if (pAbove && nAbove) {
         if (helper[p] >= 0 && isMerge[helper[p]]) diag.push(v, helper[p]);
         remove(p);
         if (cross <= 0) { // merge
           isMerge[v] = 1;
-          const j = leftOf(v);
-          if (j >= 0) { const e = T[j]; if (isMerge[helper[e]]) diag.push(v, helper[e]); helper[e] = v; }
+          const e = leftOf(v);
+          if (e >= 0) { if (isMerge[helper[e]]) diag.push(v, helper[e]); helper[e] = v; }
         }
-      } else if (pa) { // regular, interior to the right
+      } else if (pAbove) { // regular, interior to the right
         if (helper[p] >= 0 && isMerge[helper[p]]) diag.push(v, helper[p]);
         remove(p); insert(v, v); helper[v] = v;
       } else { // regular, interior to the left
-        const j = leftOf(v);
-        if (j >= 0) { const e = T[j]; if (isMerge[helper[e]]) diag.push(v, helper[e]); helper[e] = v; }
+        const e = leftOf(v);
+        if (e >= 0) { if (isMerge[helper[e]]) diag.push(v, helper[e]); helper[e] = v; }
       }
     }
     // Half-edge faces. Each vertex has its boundary edge plus diagonals.
-    const out = [];
-    const extra = new Map();
+    const out = [], extra = new Map();
     for (let i = 0; i < diag.length; i += 2) {
       const a = diag[i], b = diag[i + 1];
       if (a === b) continue;
       (extra.get(a) || extra.set(a, []).get(a)).push(b);
       (extra.get(b) || extra.set(b, []).get(b)).push(a);
     }
-    const usedBoundary = new Uint8Array(N), usedDiag = new Set();
-    const nextOf = (u, w) => { // next vertex after half-edge u->w on the face to its left
+    const usedBoundary = new Uint8Array(N), isLeft = new Uint8Array(N), usedDiag = new Set();
+    const nextOf = (u, w) => { // next vertex after half-edge u->w on the face to its left (ex.length <= 3 in sweep)
       const ex = extra.get(w);
       if (!ex) return next[w];
-      const rx = X[u] - X[w], ry = YS[u] - YS[w];
-      let best = next[w], bestA = Infinity;
-      for (const x of [next[w], ...ex]) {
-        if (x === u && x !== next[w]) continue;
+      const rx = X[u] - X[w], ry = YS[u] - YS[w], nw = next[w];
+      let best = nw, bestA = Infinity;
+      const tryOut = x => {
+        if (x === u && x !== nw) return;
         const dx = X[x] - X[w], dy = YS[x] - YS[w];
         let a = Math.atan2(dx * ry - dy * rx, dx * rx + dy * ry); // clockwise angle from (u - w)
         if (a <= 0) a += TAU;
         if (a < bestA) { bestA = a; best = x; }
-      }
+      };
+      tryOut(nw);
+      for (let i = 0; i < ex.length; i++) tryOut(ex[i]);
       return best;
     };
     const markUsed = (u, w) => { if (next[u] === w && !usedBoundary[u]) usedBoundary[u] = 1; else usedDiag.add(u * N + w); };
@@ -198,48 +292,11 @@ globalThis.WaffleSTEPTriangulation = (() => {
         const c = nextOf(a, b); a = b; b = c;
         if (++guard > N + diag.length + 4) throw new TriangulationError("Triangulation failed to close a face.");
       } while (!(a === u && b === w));
-      monotone(face, out);
+      triangulateMonotone(face, out, X, YS, above, isLeft);
     };
     for (let u = 0; u < N; u++) if (!usedBoundary[u]) walk(u, next[u]);
     for (const [a, list] of extra) for (const b of list) if (!usedDiag.has(a * N + b)) walk(a, b);
     return out;
-
-    function monotone(f, out) {
-      const n = f.length;
-      if (n < 3) return;
-      if (n === 3) { emit(f[0], f[1], f[2]); return; }
-      let top = 0, bot = 0;
-      for (let i = 1; i < n; i++) { if (above(f[i], f[top])) top = i; if (above(f[bot], f[i])) bot = i; }
-      const left = new Map();
-      for (let i = top; i !== bot; i = (i + 1) % n) left.set(f[i], true);
-      for (let i = bot; i !== top; i = (i + 1) % n) left.set(f[i], false);
-      // Merge the two chains in sweep order.
-      const s = [];
-      { let i = top, j = top; s.push(f[top]); i = (top + 1) % n; j = (top + n - 1) % n;
-        while (s.length < n) { if (i === bot && j === bot) { s.push(f[bot]); break; } if (j === bot || (i !== bot && above(f[i], f[j]))) { s.push(f[i]); i = (i + 1) % n; } else { s.push(f[j]); j = (j + n - 1) % n; } } }
-      const st = [s[0], s[1]];
-      for (let j = 2; j < n - 1; j++) {
-        const u = s[j];
-        if (left.get(u) !== left.get(st[st.length - 1])) {
-          while (st.length > 1) { const a = st.pop(); emit(u, a, st[st.length - 1]); }
-          st.pop(); st.push(s[j - 1], u);
-        } else {
-          let last = st.pop();
-          while (st.length) {
-            const t = st[st.length - 1];
-            const c = (X[last] - X[u]) * (YS[t] - YS[u]) - (YS[last] - YS[u]) * (X[t] - X[u]);
-            if (left.get(u) ? c < 0 : c > 0) { emit(u, last, t); last = st.pop(); } else break;
-          }
-          st.push(last, u);
-        }
-      }
-      const u = s[n - 1];
-      while (st.length > 1) { const a = st.pop(); emit(u, a, st[st.length - 1]); }
-    }
-    function emit(a, b, c) {
-      const cr = (X[b] - X[a]) * (YS[c] - YS[a]) - (YS[b] - YS[a]) * (X[c] - X[a]);
-      if (cr >= 0) out.push(a, b, c); else out.push(a, c, b);
-    }
   }
   // Lawson flips toward Delaunay on 2D coordinates UV (indexed by vertex id); boundary edges stay. bend, how far an edge
   // is from the surface, comes first. Before that the triangles without area go, whatever the bend: cutting the long edge
@@ -279,7 +336,7 @@ globalThis.WaffleSTEPTriangulation = (() => {
     return T;
   }
   // The same as an expression, for the script of a worker: it holds everything the functions above refer to.
-  const source = "(() => { const TAU = " + TAU + ", MEET = " + MEET + ";\n" + [TriangulationError, triangulate, partRings, sweep, flip].join("\n") + "\nreturn {triangulate, TriangulationError, flip}; })()";
+  const source = "(() => { const TAU = " + TAU + ", MEET = " + MEET + ";\n" + [TriangulationError, triangulate, partRings, makeStatusTree, triangulateMonotone, sweep, flip].join("\n") + "\nreturn {triangulate, TriangulationError, flip}; })()";
   return Object.freeze({triangulate, TriangulationError, flip, source});
 })();
 if (typeof module === "object" && module.exports) module.exports = globalThis.WaffleSTEPTriangulation;

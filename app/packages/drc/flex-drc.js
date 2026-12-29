@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 // Flex routing and flex construction checks (rule types flexRouting and flexBuild in
 // rules.js), and what the regions leave of the holes (flexLayers). WaffleRules.drc calls drc() on flex and
 // rigid-flex boards, after the rigid-flex checks in rigid-flex.js (layer availability of other copper, vias in flex,
@@ -222,10 +223,11 @@ globalThis.WaffleFlexDRC = (() => {
       told.push({r, length, p, q, g, a, b, place:[p.layer, q.layer, g.id].join("|")});
     }
     // Two stacks of the same two tracks are known by where they are.
-    const twin = (x, y) => x !== y && x.p.t.id === y.p.t.id && x.q.t.id === y.q.t.id && x.place === y.place;
+    const twinKey = x => x.p.t.id + "\u0001" + x.q.t.id + "\u0001" + x.place, twinCount = new Map();
+    for (const x of told) { const k = twinKey(x); twinCount.set(k, (twinCount.get(k) || 0) + 1); }
     for (const x of told) {
       const {r, length, p, q, g, a, b, place} = x, at = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
-      flag(r, {id:p.t.id, otherId:q.t.id, check:"stack", also:R.saved([g.id]), place:place + (told.some(y => twin(x, y)) ? "|" + at.map(v => v.toFixed(3)) : ""), measured:{actual:length, required:r.minStackRun, limit:"max"}, subject:{nets:[p.t.net, q.t.net]}, title:p.t.label + " over " + q.t.label + " in " + g.name, detail:["Warning: copper stacked on " + name(p.layer) + " and " + name(q.layer) + " for ", Waffle.units.length(length, 2, "0"), " in flex region " + g.name + " (I-beam); stagger the traces"], at, severity:"warning", warning:true});
+      flag(r, {id:p.t.id, otherId:q.t.id, check:"stack", also:R.saved([g.id]), place:place + (twinCount.get(twinKey(x)) > 1 ? "|" + at.map(v => v.toFixed(3)) : ""), measured:{actual:length, required:r.minStackRun, limit:"max"}, subject:{nets:[p.t.net, q.t.net]}, title:p.t.label + " over " + q.t.label + " in " + g.name, detail:["Warning: copper stacked on " + name(p.layer) + " and " + name(q.layer) + " for ", Waffle.units.length(length, 2, "0"), " in flex region " + g.name + " (I-beam); stagger the traces"], at, severity:"warning", warning:true});
     }
   }
 
@@ -298,10 +300,12 @@ globalThis.WaffleFlexDRC = (() => {
       // Openings of one object and name are counted.
       for (const o of open) {const key = o.id + "|" + o.label, n = (twins.get(key) || 0) + 1; twins.set(key, n); o.place = o.label + (n > 1 ? "#" + n : "");}
       const drawn = open.filter(o => o.drawn), covers = (o, p) => o !== p && G.boxesMeet(o.box, p.box) && G.areaOverlap(o.poly, p.poly);
+      const drawnSpatial = drawn.length > 16 && globalThis.WaffleSpatial ? globalThis.WaffleSpatial.create(drawn, o => o.box, 2) : null;
       pairs(open, r.minWeb, (a, b) => {
         const gap = G.gap(a.poly, b.poly), [p, q] = a.k < b.k ? [a, b] : [b, a];
         // Pads under one drawn opening share it.
-        if (!(gap > EPS && gap < least(r.minWeb, EPS) - EPS) || drawn.some(o => covers(o, p) && covers(o, q))) return;
+        const cands = drawnSpatial ? drawnSpatial.query(p.box) : drawn;
+        if (!(gap > EPS && gap < least(r.minWeb, EPS) - EPS) || cands.some(o => covers(o, p) && covers(o, q))) return;
         flag(r, {id:p.id, otherId:q.id, check:"web", also:R.saved([p.region.id]), place:[side, p.place, q.place].join("|"), measured:{actual:gap, required:r.minWeb, limit:"min"}, title:"Coverlay web " + p.label + " – " + q.label + " (" + side + ")", detail:["Warning: ", Waffle.units.length(gap, 3, "0"), " of coverlay between the openings in " + p.region.name + " (minimum ", r.minWeb, "); space the pads or gang the openings"],
           at:[(p.at[0] + q.at[0]) / 2, (p.at[1] + q.at[1]) / 2], ...warning, subject:globalThis.WaffleRules.kit.subjectNets(p, q)});
       });

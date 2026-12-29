@@ -1,14 +1,14 @@
 "use strict";
-// List panel (Panels → List; SCH List on schematics, PCB List on boards): docked windowed
+// List panel (Panels → List; SCH list on schematics, PCB list on boards): docked windowed
 // grid with inline edit, spreadsheet column paste, and single-undo bulk apply.
 globalThis.WafflePCBList = (() => {
   const C = globalThis.WaffleNavCommon, A = () => globalThis.Waffle;
   const KINDS = {part: "Component", track: "Track", via: "Via", pad: "Pad", label: "Text", polygon: "Polygon", graphic: "Graphic"};
   const SCH_KINDS = {
-    part: "Component", wire: "Wire", bus: "Bus", busentry: "Bus Entry", netlabel: "Net Label", power: "Power Port", port: "Port",
-    offsheet: "Off Sheet Connector", junction: "Junction", label: "Text", textframe: "Text Frame", note: "Note", noerc: "No ERC", directive: "Directive",
-    sheetsymbol: "Sheet Symbol", harnessconnector: "Harness Connector", signalharness: "Signal Harness",
-    graphic: "Graphic", image: "Image", imageMarkup: "Image Annotation", compilemask: "Compile Mask", blanket: "Blanket"
+    part: "Component", wire: "Wire", bus: "Bus", busentry: "Bus entry", netlabel: "Net label", power: "Power port", port: "Port",
+    offsheet: "Off sheet connector", junction: "Junction", label: "Text", textframe: "Text frame", note: "Note", noerc: "No ERC", directive: "Directive",
+    sheetsymbol: "Sheet symbol", harnessconnector: "Harness connector", signalharness: "Signal harness",
+    graphic: "Graphic", image: "Image", imageMarkup: "Image annotation", compilemask: "Compile mask", blanket: "Blanket"
   };
   const kindsOf = doc => doc?.kind === "schematic" ? SCH_KINDS : KINDS;
   const itemKind = (doc, i) => {
@@ -29,12 +29,12 @@ globalThis.WafflePCBList = (() => {
   const FIELDS = [
     {key: "sheet", label: "Sheet", sch: true, read: (i, doc) => doc?.name || ""},
     {key: "kind", label: "Object", read: kindLabel},
-    {key: "name", label: "Designator / Text", read: i => i.kind === "part" ? i.ref : i.kind === "pad" ? i.number ?? "" : i.kind === "sheetsymbol" ? i.name ?? "" : i.kind === "harnessconnector" ? i.harnessType ?? "" : NAMED.has(i.kind) ? i.text ?? "" : "", edit: ["part", ...NAMED, "sheetsymbol"]},
+    {key: "name", label: "Designator / text", read: i => i.kind === "part" ? i.ref : i.kind === "pad" ? i.number ?? "" : i.kind === "sheetsymbol" ? i.name ?? "" : i.kind === "harnessconnector" ? i.harnessType ?? "" : NAMED.has(i.kind) ? i.text ?? "" : "", edit: ["part", ...NAMED, "sheetsymbol"]},
     {key: "value", label: "Comment", read: i => i.kind === "part" ? i.value ?? "" : "", edit: ["part"]},
     {key: "schNet", label: "Net", sch: true, read: schNetOf, edit: ["netlabel", "power", "port", "offsheet", "bus"]},
     {key: "libRef", label: "Symbol", sch: true, read: (i, _d, ctx) => i.kind === "part" ? ctx?.defs?.get?.(i.def)?.name || "" : ""},
     {key: "footprint", label: "Footprint", sch: true, read: (i, _d, ctx) => { if (i.kind !== "part") return ""; return A().placedFootprint(ctx?.defs, i, _d)?.name || i.footprintName || ""; }, edit: ["part"]},
-    {key: "io", label: "I/O Type", sch: true, read: i => i.kind === "port" || i.kind === "offsheet" ? (A()?.offsheetIO?.(i.io) || i.io || "unspecified") : "", edit: ["port", "offsheet"]},
+    {key: "io", label: "I/O type", sch: true, read: i => i.kind === "port" || i.kind === "offsheet" ? (A()?.offsheetIO?.(i.io) || i.io || "unspecified") : "", edit: ["port", "offsheet"]},
     {key: "style", label: "Style", sch: true, read: i => i.kind === "power" ? (i.style || "gnd") : i.kind === "noerc" ? (i.symbol || (Array.isArray(i.checks) && i.checks.length ? "triangle" : "cross")) : "", edit: ["power", "noerc"]},
     {key: "layer", label: "Layer", pcb: true, read: i => i.layer || (i.kind === "via" ? "Multi" : i.kind === "part" ? "Top" : ""), edit: ["track", "label", "graphic", "polygon", "pad"]},
     {key: "net", label: "Net", pcb: true, read: i => i.kind === "part" ? "" : i.net || "", edit: ["track", "via", "pad", "polygon"]},
@@ -43,14 +43,14 @@ globalThis.WafflePCBList = (() => {
     {key: "w", label: "Width", sch: true, length: true, read: i => SIZED_KINDS.includes(i.kind) ? i.w ?? null : i.kind === "port" ? i.width ?? null : null, edit: [...SIZED_KINDS, "port"], min: .01},
     {key: "h", label: "Height", sch: true, length: true, read: i => SIZED_KINDS.includes(i.kind) ? i.h ?? null : null, edit: SIZED_KINDS, min: .01},
     {key: "width", label: "Width", pcb: true, length: true, read: i => i.kind === "track" || i.kind === "graphic" || i.kind === "polygon" ? i.width : null, edit: ["track", "graphic"], min: .001},
-    {key: "lineWidth", label: "Line Width", sch: true, length: true, read: i => i.kind === "wire" || i.kind === "bus" || i.kind === "signalharness" || i.kind === "graphic" ? i.width ?? null : null, edit: ["wire", "bus", "signalharness", "graphic"], min: .001},
+    {key: "lineWidth", label: "Line width", sch: true, length: true, read: i => i.kind === "wire" || i.kind === "bus" || i.kind === "signalharness" || i.kind === "graphic" ? i.width ?? null : null, edit: ["wire", "bus", "signalharness", "graphic"], min: .001},
     {key: "size", label: "Size", pcb: true, length: true, read: i => i.kind === "via" ? i.diameter : i.kind === "pad" ? i.w : i.kind === "label" ? i.size : null, edit: ["via", "pad", "label"], min: .001},
-    {key: "schSize", label: "Text Size", sch: true, length: true, read: i => i.kind === "label" || i.kind === "netlabel" || i.kind === "textframe" || i.kind === "busentry" ? i.size ?? null : null, edit: ["label", "netlabel", "textframe", "busentry"], min: .01},
+    {key: "schSize", label: "Text size", sch: true, length: true, read: i => i.kind === "label" || i.kind === "netlabel" || i.kind === "textframe" || i.kind === "busentry" ? i.size ?? null : null, edit: ["label", "netlabel", "textframe", "busentry"], min: .01},
     {key: "drill", label: "Hole", pcb: true, length: true, read: i => i.kind === "via" || i.kind === "pad" ? i.drill ?? null : null, edit: ["via", "pad"], min: 0},
     {key: "rotation", label: "Rotation", read: (i, doc) => canRotate(i, doc) ? i.angle || 0 : null, edit: ROTATABLE},
     {key: "mirrored", label: "Mirrored", sch: true, bool: true, read: i => i.kind === "part" ? (i.mirror ? "Yes" : "No") : "", edit: ["part"]},
     {key: "componentKind", label: "Type", sch: true, read: (i, _d, ctx) => i.kind === "part" ? (globalThis.WaffleSchObjects?.componentKind?.(i, ctx?.defs?.get?.(i.def)) || i.componentKind || "standard") : "", edit: ["part"]},
-    {key: "netClass", label: "Net Class", sch: true, read: i => i.netClass || "", edit: ["netlabel", "port", "power", "offsheet", "wire", "directive", "blanket"]},
+    {key: "netClass", label: "Net class", sch: true, read: i => i.netClass || "", edit: ["netlabel", "port", "power", "offsheet", "wire", "directive", "blanket"]},
     {key: "locked", label: "Locked", sch: true, bool: true, read: i => i.locked ? "Yes" : "No", edit: ["part", "wire", "bus", "signalharness", "graphic", ...PLACED, "label"]},
     {key: "length", label: "Length", pcb: true, length: true, read: i => i.points && i.kind === "track" ? A().pathLength(i) : null}
   ];
@@ -178,7 +178,7 @@ globalThis.WafflePCBList = (() => {
     const isSch = (host?.doc?.()?.kind || "pcb") === "schematic", allowed = kind ? new Set(FIELDS_FOR(kind)) : null;
     return FIELDS.filter(f => !(f.pcb && isSch) && !(f.sch && !isSch) && !(f.key === "sheet" && state.scope !== "all-sheets") && (!allowed || f.key === "kind" || f.key === "sheet" || allowed.has(f.key)));
   };
-  const listTitle = () => host?.doc?.().kind === "schematic" ? "SCH List" : "PCB List";
+  const listTitle = () => host?.doc?.().kind === "schematic" ? "SCH list" : "PCB list";
   const clearData = () => { list = []; picked.clear(); rawCache = null; };
 
   function compute() {
@@ -227,7 +227,7 @@ globalThis.WafflePCBList = (() => {
   const fmt = (f, v) => v == null || v === "" ? "" : f.length && typeof v === "number" ? A().units.value(v, host.units()).toString() : f.key === "rotation" ? Number(v.toFixed(3)) + "°" : String(v);
 
   function build() {
-    panel = C.el("section", null, "pl-panel"); panel.setAttribute("role", "region"); panel.setAttribute("aria-label", "PCB List"); panel.hidden = true;
+    panel = C.el("section", null, "pl-panel"); panel.setAttribute("role", "region"); panel.setAttribute("aria-label", "PCB list"); panel.hidden = true;
     const grip = C.el("div", null, "msg-grip pl-grip"); grip.setAttribute("aria-hidden", "true");
     // One toolbar that wraps in a dock column: the scope and kind, the filter, then the bulk setter once there are rows.
     const head = C.el("header", null, "pl-head ui-toolbar"); head.dataset.table = ""; head.dataset.wrap = "";
@@ -251,8 +251,11 @@ globalThis.WafflePCBList = (() => {
     const applyBtn = C.button("Set", bulk, "pl-apply ui-button", "Set this field on the chosen rows (one undo step)");
     applyBtn.dataset.variant = "primary"; applyBtn.dataset.size = "sm";
     value.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); bulk(); } e.stopPropagation(); });
-    const close = C.button("×", () => toggle(false), "ui-close msg-close", "Close List"), title = C.el("h2", "PCB List");
-    head.append(title, scope, kind, filterWrap, C.el("span", null, "ui-toolbar-spacer"), field, value, applyBtn, close);
+    const close = C.button("×", () => toggle(false), "ui-close msg-close", "Close list"), title = C.el("h2", "PCB list");
+    // The bulk setter is one action: its field, value and button wrap as one.
+    const setter = C.el("div", null, "pl-set"); setter.setAttribute("role", "group"); setter.setAttribute("aria-label", "Set a field");
+    setter.append(field, value, applyBtn);
+    head.append(title, scope, kind, filterWrap, C.el("span", null, "ui-toolbar-spacer"), setter, close);
     const scroller = C.el("div", null, "pl-grid"); scroller.tabIndex = 0;
     scroller.setAttribute("role", "grid"); scroller.setAttribute("aria-label", "Board objects"); scroller.setAttribute("aria-multiselectable", "true");
     const table = C.el("table", null, "ui-table"), thead = C.el("thead"), tbody = C.el("tbody");
@@ -266,7 +269,7 @@ globalThis.WafflePCBList = (() => {
     status.setAttribute("role", "status"); foot.append(status, hint);
     panel.append(grip, head, scroller, foot); document.body.append(panel);
     const grid = WaffleWindowedTable(scroller, tbody, () => columns().length, paintRow, {rowHeight: 22});
-    ui = {title, scope, kind, kindFor: null, field, value, applyBtn, scroller, table, empty, emptyTitle, emptyText, emptyActions, thead, tbody, grid, status};
+    ui = {title, scope, kind, kindFor: null, setter, field, value, applyBtn, scroller, table, empty, emptyTitle, emptyText, emptyActions, thead, tbody, grid, status};
     tbody.addEventListener("click", e => { const tr = e.target.closest("tr[data-r]"); if (!tr) return; const td = e.target.closest("td[data-c]"); clickRow(Number(tr.dataset.r), td ? Number(td.dataset.c) : activeC, e); });
     tbody.addEventListener("dblclick", e => { const td = e.target.closest("td[data-c]"), tr = e.target.closest("tr[data-r]"); if (td && tr) beginEdit(Number(tr.dataset.r), Number(td.dataset.c)); });
     scroller.addEventListener("keydown", keys); scroller.addEventListener("paste", pasteColumn);
@@ -327,7 +330,7 @@ globalThis.WafflePCBList = (() => {
     activeR = Math.min(activeR, Math.max(0, list.length - 1)); activeC = Math.min(activeC, columns().length - 1);
     ui.status.textContent = !list.length ? "" : list.length + " object" + (list.length === 1 ? "" : "s") + (picked.size ? " · " + picked.size + " chosen" : "");
     ui.applyBtn.textContent = "Set on " + (picked.size || list.length);
-    for (const n of [ui.field, ui.value, ui.applyBtn]) n.hidden = !list.length;
+    ui.setter.hidden = !list.length;
     const listed = dk === "pcb" || dk === "schematic", unselected = listed && state.scope === "selection";
     ui.table.hidden = !list.length; ui.empty.hidden = !!list.length;
     ui.emptyTitle.hidden = ui.emptyActions.hidden = !unselected;
@@ -462,7 +465,6 @@ globalThis.WafflePCBList = (() => {
     host.on("replace", () => { clearData(); schedule(); });
     host.onProjectScope?.(s => s.add(clearData));
     host.on("selection", () => { if (state.scope === "selection") schedule(); });
-    if (typeof document !== "undefined") C.menuItem("panels", "pcb-list", "List", {after: "nets-panel", checkable: true});
   }
   C?.ready(attach);
 

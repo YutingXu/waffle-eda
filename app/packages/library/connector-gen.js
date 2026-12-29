@@ -212,7 +212,7 @@ globalThis.WaffleConnectorGen = (() => {
   // lists row B bottom-up, as a DIP is drawn). One row: all pins on the left. Large connectors split
   // into parts of `split` pins, whole pin pairs kept together.
   function symbol(s) {
-    const Lib = L() || fail("Connectors need the library module (library-panel.js).");
+    const Lib = L() || fail("Connectors need the library module.");
     const pts = layout(s), total = pts.length;
     const sideOf = q => s.rows === 1 ? "left" : s.numbering === "odd-even" || s.numbering === "zigzag" ? (Number(q.number) % 2 ? "left" : "right") : q.row % 2 ? "right" : "left";
     const groups = [];

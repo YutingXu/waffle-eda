@@ -27,7 +27,7 @@ module.exports = async function savedViewsUI(browser) {
     const slidesPane = panel.locator("[data-pane=slides]");
     await slidesPane.locator(".ui-empty", {hasText:"No slides"}).waitFor();
     assert.match(await slidesPane.locator(".ui-empty").textContent(), /saved view/, "with Saved views on, a slide can show a saved view");
-    await slidesPane.getByRole("button", {name:"Add saved view…", exact:true}).waitFor();
+    await slidesPane.getByRole("button", {name:"Add saved view", exact:true}).waitFor();
     await panel.getByRole("tab", {name:"Saved views"}).click();
     await pane.locator(".ui-row").first().waitFor();
 

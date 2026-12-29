@@ -569,7 +569,7 @@ globalThis.WaffleAltiumRuleConversion = (() => {
   function defaultsNote(defaults,unit){
     const say=d=>TYPES[d.type].title+" ("+(d.disabled?"disabled in the source":d.record==null?"no such source rule":"“"+d.record+"” was not converted")+")";
     const off=defaults.filter(d=>BY_RULE.includes(d.type)),kept=defaults.filter(d=>!BY_RULE.includes(d.type)&&!d.note);
-    return U.sentence(joined([off.length&&"Not checked, as Waffle's default limits are not the board's: "+off.map(say).join(", ")+". What another rule of the kind governs is checked. Design › Rules › Check Selection turns the whole check on.",
+    return U.sentence(joined([off.length&&"Not checked, as Waffle's default limits are not the board's: "+off.map(say).join(", ")+". What another rule of the kind governs is checked. Design › Design rules › Check Selection turns the whole check on.",
       kept.length&&"Checked at Waffle's default: "+kept.map(say).join(", ")+".",...defaults.map(d=>d.note)]),unit);
   }
   // The kinds of object that Clearance rules leave apart, for objects of no class and no name, as text.

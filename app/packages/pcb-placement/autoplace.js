@@ -1,10 +1,11 @@
 "use strict";
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 // Auto placement proposals (Allegro X AI style generative placement, but deterministic).
 //
 // propose(project, doc, defs, options) places footprints inside the board outline and
 // returns scored alternatives; nothing in `doc` changes. An AI client (MCP propose_placement,
-// the in-app AI Assistant) or the user (Tools › Auto place (proposal)…) reviews the result
+// the in-app AI Assistant) or the user (Tools › Component placement › Auto place (proposal)…) reviews the result
 // as a proposal and applies it as one undo step.
 //
 // Pipeline, per alternative (a strategy and a seed):
@@ -43,7 +44,7 @@ globalThis.WaffleAutoplace = (() => {
   const now = () => globalThis.performance?.now?.() ?? Date.now();
   const round = (v, d = 4) => (Number.isFinite(v) ? Math.round(v * 10 ** d) / 10 ** d + 0 : v);
   const fail = m => { throw Error(m); };
-  const Draw = () => globalThis.WafflePCBDraw || fail("Auto placement needs the board drawing module (pcb-draw.js) for keep-outs.");
+  const Draw = () => globalThis.WafflePCBDraw || fail("Auto placement needs the board drawing module for keep-outs.");
   const natural = typeof Intl !== "undefined" ? new Intl.Collator("en", {numeric: true}).compare : (a, b) => (a < b ? -1 : a > b ? 1 : 0);
   function rng(seed) { let a = seed >>> 0; return () => { a = a + 0x6D2B79F5 >>> 0; let t = a; t = Math.imul(t ^ t >>> 15, t | 1); t ^= t + Math.imul(t ^ t >>> 7, t | 61); return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
 
@@ -75,12 +76,12 @@ globalThis.WaffleAutoplace = (() => {
   function rotBox(b, a) {
     const [c, s] = trig(a);
     if (c === 1) return b;
-    let x0 = INF, y0 = INF, x1 = -INF, y1 = -INF;
-    for (const [x, y] of [[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]]) {
-      const X = x * c - y * s, Y = x * s + y * c;
-      if (X < x0) x0 = X; if (X > x1) x1 = X; if (Y < y0) y0 = Y; if (Y > y1) y1 = Y;
-    }
-    return [x0, y0, x1, y1];
+    const x0 = b[0], y0 = b[1], x1 = b[2], y1 = b[3];
+    const ax = x0 * c - y0 * s, ay = x0 * s + y0 * c;
+    const bx = x1 * c - y0 * s, by = x1 * s + y0 * c;
+    const cx = x1 * c - y1 * s, cy = x1 * s + y1 * c;
+    const dx = x0 * c - y1 * s, dy = x0 * s + y1 * c;
+    return [Math.min(ax, bx, cx, dx), Math.min(ay, by, cy, dy), Math.max(ax, bx, cx, dx), Math.max(ay, by, cy, dy)];
   }
   const sep = (a, b) => Math.max(b[0] - a[2], a[0] - b[2], b[1] - a[3], a[1] - b[3]);
   const insidePoly = globalThis.WaffleGeometry.inRingAt;
@@ -119,19 +120,23 @@ globalThis.WaffleAutoplace = (() => {
 
   // Uniform bucket grid of placed rectangles.
   function bucketGrid(box, cell) {
-    const map = new Map(), ox = box[0], oy = box[1];
+    const map = new Map(), ox = box[0], oy = box[1], inv = 1 / cell;
     const key = (i, j) => i * 1048576 + j;
-    const span = (r, grow) => [Math.floor((r[0] - grow - ox) / cell), Math.floor((r[1] - grow - oy) / cell), Math.floor((r[2] + grow - ox) / cell), Math.floor((r[3] + grow - oy) / cell)];
     let stamp = 0;
     return {
-      insert(o) { const [i0, j0, i1, j1] = span(o.c, 0); o.cells = []; for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) { const k = key(i, j); let l = map.get(k); if (!l) map.set(k, l = []); l.push(o); o.cells.push(k); } },
+      insert(o) {
+        const r = o.c, i0 = Math.floor((r[0] - ox) * inv), j0 = Math.floor((r[1] - oy) * inv), i1 = Math.floor((r[2] - ox) * inv), j1 = Math.floor((r[3] - oy) * inv);
+        o.cells = [];
+        for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) { const k = key(i, j); let l = map.get(k); if (!l) map.set(k, l = []); l.push(o); o.cells.push(k); }
+      },
       remove(o) { for (const k of o.cells || []) { const l = map.get(k); const n = l ? l.indexOf(o) : -1; if (n >= 0) l.splice(n, 1); } o.cells = null; },
       // Calls fn(o) once per rectangle near r (within grow); fn returning true stops.
       each(r, grow, fn) {
-        const [i0, j0, i1, j1] = span(r, grow), s = ++stamp;
+        const i0 = Math.floor((r[0] - grow - ox) * inv), j0 = Math.floor((r[1] - grow - oy) * inv);
+        const i1 = Math.floor((r[2] + grow - ox) * inv), j1 = Math.floor((r[3] + grow - oy) * inv), s = ++stamp;
         for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
           const l = map.get(key(i, j)); if (!l) continue;
-          for (const o of l) { if (o.seen === s) continue; o.seen = s; if (fn(o)) return true; }
+          for (let n = 0; n < l.length; n++) { const o = l[n]; if (o.seen === s) continue; o.seen = s; if (fn(o)) return true; }
         }
         return false;
       }
@@ -184,15 +189,43 @@ globalThis.WaffleAutoplace = (() => {
     }
     return out;
   }
-  function resolveParts(doc, list, what) {
+  function partLookup(doc) {
+    const byId = new Map(), byRef = new Map();
+    for (const i of doc.items) if (i.kind === "part") {
+      byId.set(i.id, i);
+      if (i.ref && !byRef.has(i.ref)) byRef.set(i.ref, i);
+    }
+    return {get: k => byId.get(k) || byRef.get(k) || null, byId};
+  }
+  function resolveParts(lookup, list, what) {
     if (!list) return null;
     const out = new Set();
     for (const c of list) {
-      const p = doc.items.find(i => i.kind === "part" && (i.id === c || i.ref === c));
+      const p = lookup.get(c);
       if (!p) fail("No component " + c + " is on this board" + (what ? " (" + what + ")" : "") + ".");
       out.add(p.id);
     }
     return out;
+  }
+  // Spatial index of routed copper points (track vertices and vias) for O(1) per-pad routed checks.
+  function routedIndex(doc) {
+    const pts = [], nets = new Set();
+    for (const i of doc.items) if ((i.kind === "track" || i.kind === "via") && i.net) {
+      const list = i.kind === "via" ? [[i.x, i.y]] : (i.points || []);
+      for (const p of list) {
+        if (!Array.isArray(p) || !Number.isFinite(p[0]) || !Number.isFinite(p[1])) continue;
+        nets.add(i.net);
+        pts.push({x: p[0], y: p[1], net: i.net});
+      }
+    }
+    const idx = pts.length ? globalThis.WaffleSpatial.create(pts, p => [p.x, p.y, p.x, p.y], 2) : null;
+    return (net, x, y) => {
+      if (!idx || !nets.has(net)) return false;
+      for (const q of idx.query([x - 0.6, y - 0.6, x + 0.6, y + 0.6])) {
+        if (q.net === net && Math.hypot(q.x - x, q.y - y) < 0.6) return true;
+      }
+      return false;
+    };
   }
 
   function prepare(project, doc, defs, o = {}) {
@@ -209,21 +242,23 @@ globalThis.WaffleAutoplace = (() => {
     const measure = rule?.measure || "courtyard";
     const all = doc.items.filter(i => i.kind === "part" && Waffle.placedFootprint(defs, i, doc));
     if (all.length > LIMITS.parts) fail("Auto placement handles up to " + LIMITS.parts + " footprints per run; select fewer.");
-    const sheetOf = sheetIndex(project), R = globalThis.WaffleRooms;
-    const selected = resolveParts(doc, o.components, "components");
+    const sheetOf = sheetIndex(project), R = globalThis.WaffleRooms, lookup = partLookup(doc);
+    const selected = resolveParts(lookup, o.components, "components");
     const forced = new Map();
     for (const [k, v] of Object.entries(c.place || {})) {
-      const p = doc.items.find(i => i.kind === "part" && (i.id === k || i.ref === k)) || fail("No component " + k + " is on this board (constraints.place).");
+      const p = lookup.get(k) || fail("No component " + k + " is on this board (constraints.place).");
       forced.set(p.id, v);
     }
     const edges = new Map();
     for (const [k, v] of Object.entries(c.edges || {})) {
-      const p = doc.items.find(i => i.kind === "part" && (i.id === k || i.ref === k)) || fail("No component " + k + " is on this board (constraints.edges).");
+      const p = lookup.get(k) || fail("No component " + k + " is on this board (constraints.edges).");
       if (!edgeOf(v)) fail("constraints.edges values are left, right, top or bottom.");
       edges.set(p.id, edgeOf(v));
     }
-    const groups = (c.groups || []).map((g, n) => { const s = resolveParts(doc, g, "constraints.groups"); return {n, ids: s}; });
+    const groupsByPart = new Map();
+    (c.groups || []).forEach((g, n) => { for (const id of resolveParts(lookup, g, "constraints.groups")) { let l = groupsByPart.get(id); if (!l) groupsByPart.set(id, l = []); l.push(n); } });
     const region = Array.isArray(c.region) && c.region.length === 4 ? c.region.slice() : null;
+    const cutBoxes = cutouts.map(cut => ({cut, cb: bbox(cut)})).filter(x => x.cb);
     const inBoard = (b, m = margin) => {
       if (b[0] - m < box[0] - EPS || b[1] - m < box[1] - EPS || b[2] + m > box[2] + EPS || b[3] + m > box[3] + EPS) return false;
       if (!M.rectBoard) {
@@ -231,9 +266,8 @@ globalThis.WaffleAutoplace = (() => {
         if (!q.every(([x, y]) => insidePoly(x, y, outline))) return false;
         for (const [x, y] of outline) if (x > b[0] - m + EPS && x < b[2] + m - EPS && y > b[1] - m + EPS && y < b[3] + m - EPS) return false;
       }
-      for (const cut of cutouts) {
-        const cb = bbox(cut);
-        if (!cb || cb[0] > b[2] + m || cb[2] < b[0] - m || cb[1] > b[3] + m || cb[3] < b[1] - m) continue;
+      for (const {cut, cb} of cutBoxes) {
+        if (cb[0] > b[2] + m || cb[2] < b[0] - m || cb[1] > b[3] + m || cb[3] < b[1] - m) continue;
         if (cut.some(([x, y]) => x > b[0] - m && x < b[2] + m && y > b[1] - m && y < b[3] + m)) return false;
         if ([[b[0], b[1]], [b[2], b[1]], [b[2], b[3]], [b[0], b[3]]].some(([x, y]) => insidePoly(x, y, cut))) return false;
       }
@@ -241,17 +275,15 @@ globalThis.WaffleAutoplace = (() => {
     };
     const M = {doc, defs, project, outline, box, rectBoard: isRect(outline, box) && !cutouts.length, cutouts, margin, grid, rule, measure, inBoard, region,
       rotate: c.rotate !== false, parts: [], nets: [], notes: [], keepouts: keepoutRects(doc, defs).concat((c.keepouts || []).map(b => ({c: b.slice(), m: null, mask: 3, keepout: true})))};
-    // Gap cache for package type pairs.
-    const gaps = new Map();
-    M.gap = (a, b) => { const k = a + "|" + b; let g = gaps.get(k); if (g == null) { g = rule && D ? D.gapFor(rule, a, b) : 0; gaps.set(k, g); } return g; };
+    // Gap cache for package type pairs (indexed by integer type id to avoid string keys in hot legal() loops).
+    const typeIds = new Map(), gapRows = [];
+    M.typeId = t => { let id = typeIds.get(t); if (id == null) { id = typeIds.size; typeIds.set(t, id); gapRows.push([]); } return id; };
+    M.gapById = (ai, bi, at, bt) => { let g = gapRows[ai][bi]; if (g === undefined) { g = rule && D ? D.gapFor(rule, at, bt) : 0; gapRows[ai][bi] = g; } return g; };
+    M.gap = (a, b) => M.gapById(M.typeId(a), M.typeId(b), a, b);
     M.maxGap = rule && D?.maxGap ? D.maxGap(rule) : 1;
     // Routed parts (copper ends on their pads) stay put unless rip_up allows moving them.
-    const routedPads = new Map();
-    for (const i of doc.items) if ((i.kind === "track" || i.kind === "via") && i.net) {
-      const pts = i.kind === "via" ? [[i.x, i.y]] : (i.points || []);
-      for (const p of pts) { let l = routedPads.get(i.net); if (!l) routedPads.set(i.net, l = []); l.push(p); }
-    }
-    const netIndex = new Map();
+    const hasRoutedPad = routedIndex(doc);
+    const netIndex = new Map(), partById = new Map();
     const order = all.slice().sort((a, b) => natural(a.ref || "", b.ref || "") || natural(a.id, b.id));
     const scope = o.scope || (selected ? "selected" : "auto");
     let unplacedCount = 0;
@@ -260,9 +292,9 @@ globalThis.WaffleAutoplace = (() => {
       const type = D?.packageType ? D.packageType(item, def) : ((fp.pads || []).some(p => p.drill > 0) ? "tht" : "other");
       const tht = type === "tht" || (fp.pads || []).some(p => p.drill > 0);
       const side = item.layer === "Bottom" ? 2 : 1;
-      const r = {i: M.parts.length, id: item.id, ref: item.ref || item.id, item, def, court, meas, type, tht, side, mask: tht ? 3 : side,
+      const r = {i: M.parts.length, id: item.id, ref: item.ref || item.id, item, def, court, meas, type, tid: M.typeId(type), tht, side, mask: tht ? 3 : side,
         x: +item.x || 0, y: +item.y || 0, a: norm(+item.angle || 0), x0: +item.x || 0, y0: +item.y || 0, a0: norm(+item.angle || 0), pads: [], movable: false, kind: "other",
-        sheet: sheetOf(item), room: null, roomBox: null, edge: "", decap: null, groups: [], keeps: keepsOf(item, defs, doc), keepRects: []};
+        sheet: sheetOf(item), room: null, roomBox: null, edge: "", decap: null, groups: groupsByPart.get(item.id) || [], keeps: keepsOf(item, defs, doc), keepRects: []};
       for (const p of fp.pads || []) {
         if (p.thermalVia) continue;
         const net = item.pinNets?.[p.number] || "";
@@ -278,8 +310,7 @@ globalThis.WaffleAutoplace = (() => {
       if (conn) { r.kind = "conn"; r.edge = edges.get(item.id) || edgeOf(param([item.parameters, def.parameters], EDGE_PARAMS)); }
       else if (r.pads.length >= 5) r.kind = "ic";
       else if (edges.has(item.id)) { r.kind = "conn"; r.edge = edges.get(item.id); }
-      r.groups = groups.filter(g => g.ids.has(item.id)).map(g => g.n);
-      M.parts.push(r);
+      M.parts.push(r); partById.set(r.id, r);
     }
     // A footprint inside the board whose courtyard overlaps another one on its side (an ECO grid
     // that landed on the board, a pasted pile) is not placed yet either.
@@ -306,11 +337,11 @@ globalThis.WaffleAutoplace = (() => {
       if (!inScope) continue;
       if (A().locks.is(r.item) || r.roomLocked) { locked++; continue; }
       if (forced.has(r.id)) continue;
-      if (r.inside && !c.rip_up && r.pads.some(p => p.net >= 0 && (routedPads.get(M.nets[p.net].name) || []).some(q => Math.hypot(q[0] - (r.x + rotPt(p, r.a)[0]), q[1] - (r.y + rotPt(p, r.a)[1])) < 0.6))) { routed++; continue; }
+      if (r.inside && !c.rip_up && r.pads.some(p => { if (p.net < 0) return false; const q = rotPt(p, r.a); return hasRoutedPad(M.nets[p.net].name, r.x + q[0], r.y + q[1]); })) { routed++; continue; }
       r.movable = true;
     }
     for (const [id, v] of forced) {
-      const r = M.parts.find(q => q.id === id);
+      const r = partById.get(id);
       if (A().locks.is(r.item) || r.roomLocked) fail("Unlock " + r.ref + " before specifying its placement.");
       if (mode === "selected" && !selected.has(id)) fail(r.ref + " is outside the selected placement scope.");
       if (Number.isFinite(v.x)) r.x = v.x; if (Number.isFinite(v.y)) r.y = v.y; if (Number.isFinite(v.angle)) r.a = norm(v.angle);
@@ -320,16 +351,18 @@ globalThis.WaffleAutoplace = (() => {
     if (locked) M.notes.push(locked + " locked footprint" + (locked === 1 ? "" : "s") + " kept in place.");
     if (routed) M.notes.push(routed + " routed footprint" + (routed === 1 ? "" : "s") + " kept in place (constraints.rip_up moves them; their copper is not moved).");
     // Decoupling capacitors: two pads, one on ground and one on a power net an IC uses.
-    const ics = M.parts.filter(r => r.kind === "ic");
-    const load = new Map();
+    const icPadsByNet = new Map(), load = new Map();
+    for (const ic of M.parts) if (ic.kind === "ic") for (let k = 0; k < ic.pads.length; k++) {
+      const net = ic.pads[k].net; if (net < 0) continue;
+      let l = icPadsByNet.get(net); if (!l) icPadsByNet.set(net, l = []); l.push({ic, k});
+    }
     for (const r of M.parts) {
       if (r.kind !== "other" || r.pads.length !== 2 || !/^C/i.test(r.ref)) continue;
       const nets = r.pads.map(p => p.net >= 0 ? M.nets[p.net] : null);
       const g = nets.findIndex(n => n?.ground), pw = nets.findIndex(n => n && !n.ground && (n.power || n.pins.length >= 3));
       if (g < 0 || pw < 0) continue;
       let best = null;
-      for (const ic of ics) for (let k = 0; k < ic.pads.length; k++) {
-        if (ic.pads[k].net !== r.pads[pw].net) continue;
+      for (const {ic, k} of icPadsByNet.get(r.pads[pw].net) || []) {
         const key = ic.i + "/" + k, n = load.get(key) || 0;
         if (!best || n < best.n || (n === best.n && natural(ic.ref, best.ic.ref) < 0)) best = {ic, k, n, key};
       }
@@ -369,6 +402,64 @@ globalThis.WaffleAutoplace = (() => {
     const ic = M.parts[r.decap.ic], [px, py] = pinXY(M, ic, r.decap.pad), [qx, qy] = pinXY(M, r, r.decap.pw);
     return 3 * Math.hypot(px - qx, py - qy);
   }
+  // Precomputed O(deg(r)) evaluator of partCost(M, r) while all other parts stay fixed during search(r).
+  // Eliminates O(avg_net_fanout) rescanning of stationary pins and per-eval array allocations.
+  function fastPartCost(M, r) {
+    const terms = [];
+    for (const n of partNets(M, r)) {
+      const net = M.nets[n], pins = net.pins;
+      if (pins.length === 2) {
+        const [a, b] = pins;
+        if (a[0] === r.i && b[0] === r.i) terms.push({k: 2, w: net.w, p1: r.pads[a[1]], p2: r.pads[b[1]]});
+        else {
+          const mine = a[0] === r.i ? a : b, other = a[0] === r.i ? b : a;
+          const [ox, oy] = pinXY(M, M.parts[other[0]], other[1]);
+          terms.push({k: 0, w: net.w, p: r.pads[mine[1]], ox, oy});
+        }
+      } else {
+        let x0 = INF, y0 = INF, x1 = -INF, y1 = -INF;
+        const mine = [];
+        for (const [pi, pk] of pins) {
+          if (pi === r.i) { mine.push(r.pads[pk]); continue; }
+          const [x, y] = pinXY(M, M.parts[pi], pk);
+          if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+        }
+        terms.push({k: 1, w: net.w, mine, x0, y0, x1, y1});
+      }
+    }
+    const caps = [];
+    if (r.caps) for (const k of r.caps) { const c = M.parts[k]; if (c.placed) { const [qx, qy] = pinXY(M, c, c.decap.pw); caps.push({p: r.pads[c.decap.pad], qx, qy}); } }
+    let dec = null;
+    if (r.decap) { const [px, py] = pinXY(M, M.parts[r.decap.ic], r.decap.pad); dec = {p: r.pads[r.decap.pw], px, py}; }
+    return (x, y, a) => {
+      const [cs, sn] = trig(a);
+      let s = 0;
+      for (let i = 0; i < terms.length; i++) {
+        const t = terms[i];
+        if (t.k === 0) {
+          const dx = Math.abs(x + t.p.lx * cs - t.p.ly * sn - t.ox), dy = Math.abs(y + t.p.lx * sn + t.p.ly * cs - t.oy);
+          s += t.w * (Math.max(dx, dy) + (Math.SQRT2 - 1) * Math.min(dx, dy));
+        } else if (t.k === 1) {
+          let x0 = t.x0, y0 = t.y0, x1 = t.x1, y1 = t.y1;
+          for (let j = 0; j < t.mine.length; j++) {
+            const p = t.mine[j], px = x + p.lx * cs - p.ly * sn, py = y + p.lx * sn + p.ly * cs;
+            if (px < x0) x0 = px; if (px > x1) x1 = px; if (py < y0) y0 = py; if (py > y1) y1 = py;
+          }
+          s += t.w * (x1 - x0 + y1 - y0);
+        } else {
+          const dx = Math.abs((t.p1.lx - t.p2.lx) * cs - (t.p1.ly - t.p2.ly) * sn);
+          const dy = Math.abs((t.p1.lx - t.p2.lx) * sn + (t.p1.ly - t.p2.ly) * cs);
+          s += t.w * (Math.max(dx, dy) + (Math.SQRT2 - 1) * Math.min(dx, dy));
+        }
+      }
+      for (let i = 0; i < caps.length; i++) {
+        const q = caps[i];
+        s += 3 * Math.hypot(x + q.p.lx * cs - q.p.ly * sn - q.qx, y + q.p.lx * sn + q.p.ly * cs - q.qy);
+      }
+      if (dec) s += 3 * Math.hypot(dec.px - (x + dec.p.lx * cs - dec.p.ly * sn), dec.py - (y + dec.p.lx * sn + dec.p.ly * cs));
+      return s;
+    };
+  }
   function mst(points) {
     const n = points.length;
     if (n < 2) return 0;
@@ -391,20 +482,24 @@ globalThis.WaffleAutoplace = (() => {
   // ------------------------------------------------------------------ legality
   function rectOf(M, r, x, y, a) {
     const c = worldBox(r, r.court, x, y, a), m = r.meas === r.court ? c : worldBox(r, r.meas, x, y, a);
-    return {c, m, mask: r.mask, type: r.type, r};
+    return {c, m, mask: r.mask, type: r.type, tid: r.tid, r};
   }
-  function legal(M, S, r, x, y, a, spacing) {
-    const o = rectOf(M, r, x, y, a), c = o.c;
+  const _lc = [0, 0, 0, 0], _lm = [0, 0, 0, 0];
+  function legal(M, S, r, x, y, a, spacing, rc = null, rm = null) {
+    const bc = rc || rotBox(r.court, a), bm = rm || (r.meas === r.court ? bc : rotBox(r.meas, a));
+    _lc[0] = bc[0] + x; _lc[1] = bc[1] + y; _lc[2] = bc[2] + x; _lc[3] = bc[3] + y;
+    const c = _lc, sameBox = bm === bc;
+    const m = sameBox ? c : (_lm[0] = bm[0] + x, _lm[1] = bm[1] + y, _lm[2] = bm[2] + x, _lm[3] = bm[3] + y, _lm);
     const lim = r.roomBox && S.useRooms ? r.roomBox : M.region;
     if (lim && (c[0] < lim[0] - EPS || c[1] < lim[1] - EPS || c[2] > lim[2] + EPS || c[3] > lim[3] + EPS)) return false;
     if (!M.inBoard(c)) return false;
-    const reach = spacing + M.maxGap + EPS;
+    const reach = spacing + M.maxGap + EPS, mask = r.mask, tid = r.tid, type = r.type;
     if (S.hash.each(c, reach, q => {
-      if (q.r === r || !(q.mask & o.mask)) return false;
+      if (q.r === r || !(q.mask & mask)) return false;
       if (q.keepout) return sep(c, q.c) < EPS && blocks(M, r, q);
       if (sep(c, q.c) < spacing - EPS) return true;
-      const g = M.gap(o.type, q.type);
-      return g > 0 && sep(o.m, q.m) < g - EPS;
+      const g = M.gapById(tid, q.tid, type, q.type);
+      return g > 0 && sep(m, q.m) < g - EPS;
     })) return false;
     // Its own keep-outs hold off the footprints already placed under them, and stay off the free copper they restrict
     // (WafflePCBDraw.keepoutCopperTest, the DRC's decision; built on the first part that carries a keep-out).
@@ -433,6 +528,7 @@ globalThis.WaffleAutoplace = (() => {
     const M = S.M, g = M.grid, snap = v => Math.round(v / g) * g + 0;
     const maxR = o.maxR ?? Math.max(M.box[2] - M.box[0], M.box[3] - M.box[1]) * 1.5;
     const budget = o.evals ?? 6000, extra = o.extraRings ?? 2;
+    const angBoxes = angles.map(a => { const bc = rotBox(r.court, a); return [a, bc, r.meas === r.court ? bc : rotBox(r.meas, a)]; });
     let best = null, bestCost = INF, evals = 0, foundAt = -1, rad = 0;
     tx = snap(tx); ty = snap(ty);
     for (let k = 0; rad <= maxR; k++) {
@@ -444,13 +540,15 @@ globalThis.WaffleAutoplace = (() => {
         for (let i = -n; i <= n; i++) { const d = snap(i * rad / n); pts.push([tx + d, ty - rad], [tx + d, ty + rad]); }
         for (let i = -n + 1; i < n; i++) { const d = snap(i * rad / n); pts.push([tx - rad, ty + d], [tx + rad, ty + d]); }
       }
-      for (const [x, y] of pts) {
+      for (let pi = 0; pi < pts.length; pi++) {
+        const x = pts[pi][0], y = pts[pi][1];
         if (o.line && !o.line(x, y)) continue;
-        for (const a of angles) {
+        for (let ai = 0; ai < angBoxes.length; ai++) {
           if (++evals > budget) return best;
-          if (!legal(M, S, r, x, y, a, S.spacing)) continue;
-          const v = cost(x, y, a);
-          if (v < bestCost - EPS) { bestCost = v; best = {x, y, a, cost: v}; }
+          const ab = angBoxes[ai];
+          if (!legal(M, S, r, x, y, ab[0], S.spacing, ab[1], ab[2])) continue;
+          const v = cost(x, y, ab[0]);
+          if (v < bestCost - EPS) { bestCost = v; best = {x, y, a: ab[0], cost: v}; }
         }
       }
       if (best && foundAt < 0) foundAt = k;
@@ -555,20 +653,21 @@ globalThis.WaffleAutoplace = (() => {
     // Overlap repulsion over a spatial hash: overlapping inflated courtyards push apart along the
     // shallower axis (fixed parts push fully). Returns the total overlap resolved.
     const pad2 = spacing / 2 + Math.min(0.5, M.maxGap / 2);
-    const halfOf = r => { const b = rotBox(r.court, r.a); return [(b[2] - b[0]) / 2 + pad2, (b[3] - b[1]) / 2 + pad2, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2]; };
+    const live = free.concat(fixed.filter(r => r.placed));
+    const halfByI = M.parts.map(r => { const b = rotBox(r.court, r.a); return [(b[2] - b[0]) / 2 + pad2, (b[3] - b[1]) / 2 + pad2, (b[0] + b[2]) / 2, (b[1] + b[3]) / 2]; });
+    const repelCell = Math.max(2, Math.sqrt(W * H / Math.max(1, M.parts.length)) * 1.5);
     function repel(sweeps) {
       let moved = 0;
       for (let s = 0; s < sweeps; s++) {
-        const cell = Math.max(2, Math.sqrt(W * H / Math.max(1, M.parts.length)) * 1.5), buckets = new Map();
-        const live = free.concat(fixed.filter(r => r.placed));
-        for (const r of live) { const k = Math.floor(r.x / cell) * 1048576 + Math.floor(r.y / cell); let l = buckets.get(k); if (!l) buckets.set(k, l = []); l.push(r); }
+        const buckets = new Map();
+        for (const r of live) { const k = Math.floor(r.x / repelCell) * 1048576 + Math.floor(r.y / repelCell); let l = buckets.get(k); if (!l) buckets.set(k, l = []); l.push(r); }
         for (const a of free) {
-          const [ha, va, ca, da] = halfOf(a), ix = Math.floor(a.x / cell), iy = Math.floor(a.y / cell), R = Math.ceil((Math.max(ha, va) + 8) / cell);
+          const [ha, va, ca, da] = halfByI[a.i], ix = Math.floor(a.x / repelCell), iy = Math.floor(a.y / repelCell), R = Math.ceil((Math.max(ha, va) + 8) / repelCell);
           for (let i = ix - R; i <= ix + R; i++) for (let j = iy - R; j <= iy + R; j++) {
             const l = buckets.get(i * 1048576 + j); if (!l) continue;
             for (const b of l) {
               if (b === a || !(a.mask & b.mask)) continue;
-              const [hb, vb, cb, db] = halfOf(b);
+              const [hb, vb, cb, db] = halfByI[b.i];
               const dx = (b.x + cb) - (a.x + ca), dy = (b.y + db) - (a.y + da);
               const ox = ha + hb - Math.abs(dx), oy = va + vb - Math.abs(dy);
               if (ox <= 0 || oy <= 0) continue;
@@ -683,9 +782,9 @@ globalThis.WaffleAutoplace = (() => {
       if (!best && r.roomBox) { S.useRooms = false; best = search(S, r, r.x, r.y, anglesOf(r), dist(r.x, r.y), {evals: 20000}); S.useRooms = true; if (best) r.roomBox = null; }
       if (best) { place(S, r, best.x, best.y, best.a); if (decaps.has(r.i)) placeDecaps(r); }
       else { setPose(r, r.x0, r.y0, r.a0); r.failed = true; stats.unplaced.push({id: r.id, reason: "no legal position inside the board (board too full, keep-outs or spacing)"}); }
-      if (now() > deadline + 2000) { for (const q of order) if (!q.placed && q !== r && !stats.unplaced.some(u => u.id === q.id)) { setPose(q, q.x0, q.y0, q.a0); q.failed = true; stats.unplaced.push({id: q.id, reason: "time limit"}); } break; }
+      if (now() > deadline + 2000) { for (const q of order) if (!q.placed && q !== r && !q.failed) { setPose(q, q.x0, q.y0, q.a0); q.failed = true; stats.unplaced.push({id: q.id, reason: "time limit"}); } break; }
     }
-    for (const r of mov) if (r.kind === "decap" && !r.placed && !stats.unplaced.some(u => u.id === r.id)) {
+    for (const r of mov) if (r.kind === "decap" && !r.placed && !r.failed) {
       const best = search(S, r, r.x, r.y, anglesOf(r), dist(r.x, r.y), {evals: 20000});
       if (best) place(S, r, best.x, best.y, best.a); else { setPose(r, r.x0, r.y0, r.a0); r.failed = true; stats.unplaced.push({id: r.id, reason: "no legal position near its IC"}); }
     }
@@ -717,15 +816,15 @@ globalThis.WaffleAutoplace = (() => {
         lift(S, r);
         const angles = r.kind === "conn" ? edgeAngles(M, r, r.edge) : pass === 0 ? anglesOf(r) : [r.a];
         const line = r.kind === "conn" ? (x, y) => { const e = r.edge, [fx, fy] = edgeTarget(M, r, e, x, y, r.a); return e === "left" || e === "right" ? Math.abs(x - fx) < M.grid * 1.01 : Math.abs(y - fy) < M.grid * 1.01; } : null;
-        const cost = (x, y, a) => { setPose(r, x, y, a); return partCost(M, r); };
+        const cost = fastPartCost(M, r);
         let best = search(S, r, tx, ty, angles, cost, {maxR: 16, extraRings: 2, evals: 1400, line});
         if(!line && pass===0)best=pinAligned(S,r,angles,best);
         if (best && best.cost < before - 1e-6) { place(S, r, best.x, best.y, best.a); improved++; stats.moved++; }
         else place(S, r, keep[0], keep[1], keep[2]);
       }
-      // Swap identical footprints (same definition, side and room).
+      // Swap identical footprints (same definition, side, room, and initial angle when rotation is disabled).
       const byDef = new Map();
-      for (const r of mov) if (r.placed && r.kind !== "conn") { const k = r.def.id + "|" + r.side + "|" + (r.room || ""); if (!byDef.has(k)) byDef.set(k, []); byDef.get(k).push(r); }
+      for (const r of mov) if (r.placed && r.kind !== "conn") { const k = r.def.id + "|" + r.side + "|" + (r.room || "") + (M.rotate ? "" : "|" + r.a0); if (!byDef.has(k)) byDef.set(k, []); byDef.get(k).push(r); }
       for (const list of byDef.values()) {
         if (list.length < 2 || now() > deadline) continue;
         const n = Math.min(list.length, 40);
@@ -748,10 +847,9 @@ globalThis.WaffleAutoplace = (() => {
   function finish(M, S, strategy, seed, spacing, stats) {
     const moves = [];
     for (const r of M.parts) {
-      if (!r.movable && !r.forced) continue;
+      if ((!r.movable && !r.forced) || r.failed) continue;
       const x = round(r.x, 4), y = round(r.y, 4), a = round(r.a, 4);
       if (Math.abs(x - r.x0) < 1e-6 && Math.abs(y - r.y0) < 1e-6 && Math.abs(a - r.a0) < 1e-6) continue;
-      if (stats.unplaced.some(u => u.id === r.id)) continue;
       moves.push({id: r.id, ref: r.ref, from: [round(r.x0), round(r.y0)], from_angle: r.a0, to: [x, y], angle: a});
     }
     const score = scoreOf(M);
@@ -865,7 +963,8 @@ globalThis.WaffleAutoplace = (() => {
     const r = propose(p, doc, defs, options(a));
     const chosen = Math.min(a.alternative ?? 0, r.alternatives.length - 1);
     if (a.alternative != null && a.alternative >= r.alternatives.length) fail("alternative " + a.alternative + " does not exist (" + r.alternatives.length + " computed).");
-    r.refOf = id => doc.items.find(i => i.id === id)?.ref;
+    const byId = partLookup(doc).byId;
+    r.refOf = id => byId.get(id)?.ref;
     if (!planOnly && r.alternatives[chosen]?.moves.length) { applyMoves(doc, p, r.alternatives[chosen].moves, defs); h.touched(); }
     return {document_id: doc.id, mode: planOnly ? "plan" : a.mode || "proposal", ...summary(r, chosen, a)};
   }
@@ -883,7 +982,8 @@ globalThis.WaffleAutoplace = (() => {
     delete opts.doc; delete opts.dryRun;
     if (kind === "place") {
       const r = propose(project, doc, defs, opts), chosen = Math.min(o.alternative ?? 0, r.alternatives.length - 1), alt = r.alternatives[chosen];
-      r.refOf = id => doc.items.find(i => i.id === id)?.ref;
+      const byId = partLookup(doc).byId;
+      r.refOf = id => byId.get(id)?.ref;
       const out = summary(r, chosen, {limit: 100});
       if (o.dryRun || !alt?.moves.length) return {report: out};
       applyMoves(doc, project, alt.moves, defs);

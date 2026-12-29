@@ -5,6 +5,6 @@
     {"command": "gerber-overlay", "title": "Gerber overlay", "category": "View", "when": "pcb"},
     {"command": "gerber-diff", "title": "Compare Gerbers", "category": "Project"},
     {"command": "print", "title": "Print…", "category": "File", "reach": "dialogs"},
-    {"command": "export-pdf", "title": "Export PDF…", "category": "File", "reach": "dialogs"}
+    {"command": "export-pdf", "title": "Export PDF…", "category": "File", "short": "PDF", "reach": "dialogs"}
   ]
 }

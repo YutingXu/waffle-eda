@@ -145,7 +145,7 @@ const NO_ENTRY = ["rotate"];
       for (const id of lost) {
         await page.evaluate(() => WaffleNavHost.select(["a", "b"], "a")); await wait(30); const before = await see();
         const found = await page.evaluate(({id, kind}) => {
-          const {action} = WaffleKeymap.command(id), entry = [...document.querySelectorAll(".work-menu [data-action], #tools [data-action]")].find(n => n.dataset.action === action && (!n.dataset.scope || n.dataset.scope === kind) && !n.disabled && n.getAttribute("aria-disabled") !== "true");
+          const {action} = WaffleKeymap.command(id), entry = [...document.querySelectorAll(".work-menu [data-action], #tools [data-action]")].find(n => n.dataset.action === action && WaffleNavCommon.inScope(n.dataset.scope, kind) && !n.disabled && n.getAttribute("aria-disabled") !== "true");
           entry?.click(); return !!entry;
         }, {id, kind});
         if (!found) { none.push(id); continue; }

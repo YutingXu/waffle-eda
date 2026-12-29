@@ -16,17 +16,39 @@ globalThis.WaffleRouteSuggestWorker = (() => {
   function load() {
     if (loaded) return;
     importScripts("../query/design-query-worker-modules.js");
-    importScripts("../../kernel/trace/kernel-host.js", "../../shared/encoding-crypto/uuid-v7.js", "../../kernel/records/revision-record.js", "../../kernel/model/layers.js", "../../kernel/geometry/copper.js", "../../kernel/model/packed-board.js", "../../kernel/model/sch-semantics.js", "../../kernel/model/model.js", "../../shared/geometry-graphics/geometry.js", "../../shared/geometry-graphics/polygon-overlay.js", "../../kernel/geometry/resolved-land.js", "../../kernel/geometry/resolved-geometry-curves.js", "../pcb-editing/pcb-appearance.js", "../../kernel/geometry/land-contours.js", "../pcb-stackup/stackup-materials.js", "../pcb-stackup/stackup.js", "../pcb-stackup/viastack.js", "../drc/altium-rules.js", "../../kernel/model/net-ties.js", "../pcb-editing/pcb-draw.js", "../pcb-editing/component-classes.js", "../insights/net-intent.js",
+    importScripts("../../kernel/trace/kernel-host.js", "../../shared/encoding-crypto/uuid-v7.js", "../../shared/geometry-graphics/geometry.js", "../../kernel/records/revision-record.js", "../../kernel/model/layers.js", "../../kernel/geometry/copper.js", "../../kernel/model/packed-board.js", "../../kernel/model/sch-semantics.js", "../../kernel/model/model.js", "../../shared/geometry-graphics/polygon-overlay.js", "../../kernel/geometry/resolved-land.js", "../../kernel/geometry/resolved-geometry-curves.js", "../pcb-editing/pcb-appearance.js", "../../kernel/geometry/land-contours.js", "../pcb-stackup/stackup-materials.js", "../pcb-stackup/stackup.js", "../pcb-stackup/viastack.js", "../drc/altium-rules.js", "../../kernel/model/net-ties.js", "../pcb-editing/pcb-draw.js", "../pcb-editing/component-classes.js", "../insights/net-intent.js",
       ...globalThis.WaffleDesignQueryWorkerModules.map(([, file]) => file),
       "../drc/rules.js", "../pcb-stackup/rigid-flex.js", "./region-limits.js", "./router.js", "./route-suggest-engine.js");
     loaded = true;
   }
   if (typeof self === "undefined" || typeof importScripts !== "function" || typeof document !== "undefined") return {};
-  let queued = null, busy = false, board = null;
+  let queued = null, busy = false, board = null, scheduled = false, warmed = false;
   const defsCache = new Map();
+  // Drain waiting messages before starting a search without setTimeout(0)'s 1-4 ms timer clamp.
+  const scheduleRun = (() => {
+    if (typeof MessageChannel === "function") {
+      const ch = new MessageChannel();
+      ch.port1.onmessage = () => { scheduled = false; run(); };
+      return () => { if (!scheduled) { scheduled = true; ch.port2.postMessage(0); } };
+    }
+    return () => { if (!scheduled) { scheduled = true; setTimeout(() => { scheduled = false; run(); }, 0); } };
+  })();
+  // Pre-JIT the hot raster + A* + optimize functions on a tiny synthetic board while idle after ready.
+  function warmJIT() {
+    if (warmed || busy || queued || !loaded) return;
+    warmed = true;
+    const E = globalThis.WaffleRouteSuggestEngine;
+    if (!E?.suggest) return;
+    const wb = {kind: "pcb", outline: [[0, 0], [8, 0], [8, 6], [0, 6]], items: [
+      {id: "a", kind: "pad", x: 1, y: 3, w: 0.8, h: 0.8, shape: "round", layer: "Top", net: "N"},
+      {id: "b", kind: "pad", x: 7, y: 3, w: 0.8, h: 0.8, shape: "round", layer: "Top", net: "N"},
+      {id: "w", kind: "track", layer: "Top", width: 0.25, net: "G", points: [[4, 2], [4, 4]]}
+    ]};
+    E.suggest(wb, new Map(), {net: "N", from: [1, 3], to: [7, 3], fromLayer: "Top", alternatives: false, shove: false, budgetMs: 20}, {});
+  }
   function run() {
     if (busy || !queued) return;
-    const msg = queued; queued = null; busy = true;
+    const msg = queued; queued = null; busy = true; warmed = true;
     try {
       load();
       const defs = new Map(); for (const id of msg.defIds || []) if (defsCache.has(id)) defs.set(id, defsCache.get(id));
@@ -42,12 +64,12 @@ globalThis.WaffleRouteSuggestWorker = (() => {
   }
   self.onmessage = e => {
     const m = e.data || {};
-    if (m.type === "ping") { try { load(); self.postMessage({type: "ready"}); } catch (err) { self.postMessage({type: "error", id: 0, message: String(err?.message || err)}); } return; }
+    if (m.type === "ping") { try { load(); self.postMessage({type: "ready"}); if (!warmed && !busy && !queued) setTimeout(warmJIT, 0); } catch (err) { self.postMessage({type: "error", id: 0, message: String(err?.message || err)}); } return; }
     if (m.type === "suggest") {
       if (m.board) board = m.board;
       for (const d of m.defs || []) defsCache.set(d.id, d);
       if (queued) self.postMessage({type: "result", id: queued.id, stale: true});
-      queued = m; setTimeout(run, 0); // drain waiting messages first: only the newest runs
+      queued = m; scheduleRun();
     }
   };
   return {};

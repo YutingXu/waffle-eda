@@ -95,7 +95,7 @@ globalThis.WaffleTableEditor=(()=>{
       if(disposed||!dialog?.open)return;
       const item=get();if(!item||!T.isItem(item)){dialog.close();return;}
       const authored=item.widget.state,nextRevision=host.revision?.()??0;
-      const shown=projection?.authored===authored && auto.value==="on" ? projection.state : authored;
+      const shown=projection?.authored===authored && auto.checked ? projection.state : authored;
       if(force!==true&&item===authoredItem&&authored===authoredState&&nextRevision===revision&&shown===state)return;
       authoredItem=item;authoredState=authored;revision=nextRevision;state=shown;
       // The grid and its diagnostics share the table's display values and formula report.
@@ -311,9 +311,12 @@ globalThis.WaffleTableEditor=(()=>{
       ["Banded rows",()=>apply("Toggle banded table rows",{...state,banded:!state.banded})],["Fill down",fill],
       ["All borders",()=>style({borders:{top:"line",right:"line",bottom:"line",left:"line"}})],
       ["Export CSV…",()=>{const csv=X.render(state,null,text,{csvOnly:true});return G.WaffleIO.exportFile("Table.csv",csv);}]].map(([label,fn])=>({label,run:guarded(fn)}));
+    // Bold, Italic and Wrap text show the state of the selected cell (syncControls).
+    const here=()=>T.get(state,selected.rowId,selected.columnId);
+    const toggle=(label,name,size)=>{const b=button(label,()=>style({[name]:!here()?.style?.[name]}),size);b.setAttribute("aria-pressed","false");return b;};
+    const toggles={bold:toggle("Bold","bold"),italic:toggle("Italic","italic"),wrap:toggle("Wrap text","wrap","sm")};
     const toolbar=[K.toolbarField("Cell type",kind),"|",button("Edit cell",()=>editValue()),button("Apply",commitValue),"|",
-      button("Bold",()=>style({bold:!T.get(state,selected.rowId,selected.columnId)?.style?.bold})),
-      button("Italic",()=>style({italic:!T.get(state,selected.rowId,selected.columnId)?.style?.italic})),
+      toggles.bold,toggles.italic,
       K.toolbarField("Align",align),button("Merge",merge),button("Unmerge",()=>apply("Unmerge cells",T.split(state,selected.rowId,selected.columnId))),
       "->",K.menuButton("Rows and columns",rowsAndColumns)];
     const cellFill=input("Cell fill","#ffffff","color",fill=>style({fill})),textColour=input("Text colour","#202020","color",color=>style({color}));
@@ -346,9 +349,10 @@ globalThis.WaffleTableEditor=(()=>{
     })}));
     syncControls=()=>{
       // A failing formula speaks in the status line while its cell is selected; the authored source stays in the entry.
-      const here=T.get(state,selected.rowId,selected.columnId),verdict=here?.content?.kind==="formula"?display.formulaReport?.value(selected.rowId,selected.columnId):null;
+      const cell=here(),verdict=cell?.content?.kind==="formula"?display.formulaReport?.value(selected.rowId,selected.columnId):null;
       if(verdict&&!verdict.ok){status.dataset.tone="danger";feedback("Formula: "+(verdict.diagnostic?.message||"unavailable"));}
       else if(status.dataset.tone==="danger"){delete status.dataset.tone;feedback("");}
+      for(const [name,b] of Object.entries(toggles))b.setAttribute("aria-pressed",String(!!cell?.style?.[name]));
       const column=state.columns[T.index(state).columns.get(selected.columnId)],row=state.rows[T.index(state).rows.get(selected.rowId)];
       if(!column||!row)return;
       for(const [field,value] of [[columnTitle,column.title],[columnUnit,column.unit||""],[columnFilter,column.filter||""],
@@ -423,13 +427,13 @@ globalThis.WaffleTableEditor=(()=>{
       }
     }
     function queueQuery(){
-      if(!readable() || !authoredState?.query || auto.value!=="on" || running ||
+      if(!readable() || !authoredState?.query || !auto.checked || running ||
         latestQuery===revision || G.WafflePower?.visible()===false || queryJob?.current())return;
       const update=async()=>{
         queryJob=null;
-        if(!readable()||auto.value!=="on"||running||G.WafflePower?.visible()===false)return;
+        if(!readable()||!auto.checked||running||G.WafflePower?.visible()===false)return;
         const prior=authoredState,rev=revision,epoch=queryEpoch;
-        const current=()=>readable()&&auto.value==="on"&&epoch===queryEpoch&&get()?.widget.state===prior&&revision===rev&&G.WafflePower?.visible()!==false;
+        const current=()=>readable()&&auto.checked&&epoch===queryEpoch&&get()?.widget.state===prior&&revision===rev&&G.WafflePower?.visible()!==false;
         try{
           const api=await G.WaffleLazy.need("WaffleTableQuery");
           if(!current())return;
@@ -444,11 +448,11 @@ globalThis.WaffleTableEditor=(()=>{
       };
       queryJob=WaffleFollow.stage("idle",queryKey,update);
     }
-    const auto=select("Live query",[["on","On"],["off","Off"]],()=>{refresh();queueQuery();});
+    const autoRow=K.checkbox("Live query",{checked:true,onChange:()=>{refresh();queueQuery();}}),auto=autoRow.querySelector("input");
     // The inspector: one block in the rail, so its sections keep the library's spacing between them.
     const sections=el("div"),rail=el("div"),split=el("div");
     sections.append(
-      K.section("Cell",{actions:[button("Wrap text",()=>style({wrap:!T.get(state,selected.rowId,selected.columnId)?.style?.wrap}),"sm")]},
+      K.section("Cell",{actions:[toggles.wrap]},
         cellFill.row,textColour.row,K.propRow("Theme fill",themeFill),K.propRow("Vertical align",vertical)),
       K.section("Borders",{actions:[button("Apply border",()=>edgeStroke(borderTone.value==="custom"?borderCustom.value:borderTone.value),"sm"),button("Clear border",()=>edgeStroke(null),"sm")]},
         K.propRow("Edge",borderEdge),K.propRow("Colour",borderTone),borderCustom.row),
@@ -456,7 +460,7 @@ globalThis.WaffleTableEditor=(()=>{
       K.section("Insert",{actions:[insertImage,openLink]},K.propRow("Link design object",linkObject)),
       K.section("Live data",{actions:[button("Bind query",()=>runQuery(true),"sm"),button("Refresh query",()=>runQuery(false),"sm"),
         button("Clear removed rows",async()=>apply("Clear removed query rows",(await G.WaffleLazy.need("WaffleTableQuery")).clearRemoved(state)),"sm")]},
-        K.propRow("Query document",queryDoc),querySource.row,queryFields.row,K.propRow("Live query",auto)));
+        K.propRow("Query document",queryDoc),querySource.row,queryFields.row,autoRow));
     rail.className="ui-workspace-controls";rail.append(sections);
     split.className="ui-split-workspace";split.append(stage,rail);
     viewport.onscroll=()=>{

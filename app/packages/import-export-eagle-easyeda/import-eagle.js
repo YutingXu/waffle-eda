@@ -1,5 +1,6 @@
 "use strict";
 if (!globalThis.WaffleFlexTransfer && typeof require === "function") require("../pcb-stackup/flex-transfer.js");
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 // Eagle 6–9 importer: XML .sch schematics and .brd boards, read from the
 // publicly documented eagle.dtd. Eagle works in millimetres with Y up and
 // counter-clockwise angles; Waffle is Y down with clockwise angles, so a point
@@ -639,7 +640,7 @@ globalThis.WaffleEagleImport = (() => {
       const hits = touched(doc, at), other = hits.find(n => n.toUpperCase() !== upper);
       if (other) {
         evidence?.use(inst, null, "Power pin " + pin + " is on no net, so Eagle joins it to " + net + ", but net " + other + " touches it there; the join would merge the two nets, so it is left out; review the connection.");
-        notes.add("Unwired power pins that another net touches are not joined; the Import Report lists them for review");
+        notes.add("Unwired power pins that another net touches are not joined; the import report lists them for review");
         continue;
       }
       if (hits.length) continue;
@@ -659,7 +660,7 @@ globalThis.WaffleEagleImport = (() => {
         if (!power.length) continue;
         evidence?.use(sourcePart, null, "Gate " + g.attrs.name + (g.attrs.addlevel ? " (add level " + g.attrs.addlevel + ")" : "") + " is not placed; Eagle joins its power pins " +
           power.join(", ") + " to the nets named after them, and the schematic does not show those connections; review them.");
-        notes.add("Power pins of gates that are not placed have no schematic connection; the Import Report lists them for review");
+        notes.add("Power pins of gates that are not placed have no schematic connection; the import report lists them for review");
       }
     }
     if (sheets.length > 1) notes.add("Each Eagle sheet became a schematic document. Nets join across sheets by name");
@@ -679,17 +680,12 @@ globalThis.WaffleEagleImport = (() => {
     const own = new Set(); // pins of their own net on a wire that is cut
     let cut = false;
     for (let pass = 0; pass < 8; pass++) {
-      const wires = doc.items.filter(isWire), grid = new Map(), cell = v => Math.floor(v / 2.54);
+      const wires = doc.items.filter(isWire);
       const nodes = [...contacts, ...doc.items.flatMap(i => i.kind === "power" || i.kind === "netlabel" ? [{at: [i.x, i.y], net: i.text}] : []),
         ...wires.flatMap(w => w.points.map((at, k) => ({at, net: w.net, wire: w, k})))];
-      for (const n of nodes) { const k = cell(n.at[0]) + "," + cell(n.at[1]); if (!grid.has(k)) grid.set(k, []); grid.get(k).push(n); }
+      const nodeGrid = WaffleSpatial.create(nodes, n => [n.at[0], n.at[1], n.at[0], n.at[1]], 2.54);
       let changed = false;
-      const near = (a, b) => {
-        const out = [];
-        for (let x = cell(Math.min(a[0], b[0]) - TOUCH); x <= cell(Math.max(a[0], b[0]) + TOUCH); x++)
-          for (let y = cell(Math.min(a[1], b[1]) - TOUCH); y <= cell(Math.max(a[1], b[1]) + TOUCH); y++) out.push(...grid.get(x + "," + y) || []);
-        return out;
-      };
+      const near = (a, b) => nodeGrid.query([Math.min(a[0], b[0]) - TOUCH, Math.min(a[1], b[1]) - TOUCH, Math.max(a[0], b[0]) + TOUCH, Math.max(a[1], b[1]) + TOUCH]);
       // Spans of each wire's length to remove, and what touched it there.
       const order = new Map(doc.items.map((i, k) => [i, k])), spans = new Map(), lengthAt = (w, k) => {
         let l = 0;
@@ -719,6 +715,7 @@ globalThis.WaffleEagleImport = (() => {
           at += L;
         }
       }
+      const removed = new Set();
       for (const [w, {cuts, others}] of spans) {
         for (let k = 1; k < w.points.length; k++) for (const n of near(w.points[k - 1], w.points[k]))
           if (n.pin && same(n.net, w.net) && A.nearSegment(n.at, w.points[k - 1], w.points[k]) < TOUCH) own.add(n);
@@ -727,21 +724,34 @@ globalThis.WaffleEagleImport = (() => {
         changed = cut = true;
         evidence?.use(src, w, reason);
         delete w.arc;
-        if (!pieces.length) { doc.items.splice(doc.items.indexOf(w), 1); continue; }
+        if (!pieces.length) { removed.add(w); continue; }
         w.points = pieces[0];
         for (const points of pieces.slice(1)) {
           doc.items.push({id: A.id(), kind: "wire", points, net: w.net, ...(w.width ? {width: w.width} : {})});
           if (src) { evidence?.produced(src, doc, doc.items.length - 1); evidence?.use(src, doc.items.at(-1), reason); }
         }
       }
+      if (removed.size) doc.items = doc.items.filter(i => !removed.has(i));
       if (!changed) break;
     }
     if (!cut) return;
     notes.add("Wires that another net touched without an Eagle connection were cut open there, so the nets stay apart as in Eagle");
-    for (const c of own) if (!doc.items.some(w => isWire(w) && same(w.net, c.net) && onWire(c.at, w.points)))
-      doc.items.push({id: A.id(), kind: "wire", points: [c.at, c.at.slice()], net: c.net});
+    if (!own.size) return;
+    const liveSegs = [];
+    for (const w of doc.items) if (isWire(w)) {
+      const net = String(w.net).toUpperCase();
+      for (let k = 1; k < w.points.length; k++) liveSegs.push({net, a: w.points[k - 1], b: w.points[k]});
+    }
+    let liveCount = liveSegs.length;
+    const liveGrid = WaffleSpatial.create(liveSegs, s => [Math.min(s.a[0], s.b[0]), Math.min(s.a[1], s.b[1]), Math.max(s.a[0], s.b[0]), Math.max(s.a[1], s.b[1])], 2.54);
+    for (const c of own) {
+      const net = String(c.net).toUpperCase(), [x, y] = c.at;
+      if (!liveGrid.query([x - TOUCH, y - TOUCH, x + TOUCH, y + TOUCH]).some(s => s.net === net && A.nearSegment(c.at, s.a, s.b) < TOUCH)) {
+        doc.items.push({id: A.id(), kind: "wire", points: [c.at, c.at.slice()], net: c.net});
+        liveGrid.insert({net, a: c.at, b: c.at}, liveCount++);
+      }
+    }
   }
-  const onWire = (p, points) => points.some((q, k) => k > 0 && A.nearSegment(p, points[k - 1], q) < TOUCH);
   // The pieces of a polyline left when the given spans of its length are removed (pieces shorter than 1 µm drop).
   function cutOpen(points, spans) {
     const lengths = [0];
@@ -749,11 +759,20 @@ globalThis.WaffleEagleImport = (() => {
     const total = lengths.at(-1), merged = [];
     for (const [a, b] of spans.map(([a, b]) => [Math.max(0, a), Math.min(total, b)]).sort((x, y) => x[0] - y[0]))
       if (merged.length && a <= merged.at(-1)[1]) merged.at(-1)[1] = Math.max(merged.at(-1)[1], b); else merged.push([a, b]);
-    const pointAt = s => { const k = Math.max(1, lengths.findIndex(l => l >= s)), a = points[k - 1], b = points[k], f = (s - lengths[k - 1]) / ((lengths[k] - lengths[k - 1]) || 1);
-      return [r4(a[0] + f * (b[0] - a[0])), r4(a[1] + f * (b[1] - a[1]))]; };
+    let cur = 1, mid = 0;
+    const pointAt = s => {
+      while (cur < lengths.length - 1 && lengths[cur] < s) cur++;
+      const a = points[cur - 1], b = points[cur], f = (s - lengths[cur - 1]) / ((lengths[cur] - lengths[cur - 1]) || 1);
+      return [r4(a[0] + f * (b[0] - a[0])), r4(a[1] + f * (b[1] - a[1]))];
+    };
     const keep = [], from = [0, ...merged.map(m => m[1])], to = [...merged.map(m => m[0]), total];
-    for (let k = 0; k < from.length; k++) if (to[k] - from[k] > 1e-3)
-      keep.push([pointAt(from[k]), ...points.filter((_, j) => lengths[j] > from[k] && lengths[j] < to[k]), pointAt(to[k])]);
+    for (let k = 0; k < from.length; k++) if (to[k] - from[k] > 1e-3) {
+      const piece = [pointAt(from[k])];
+      while (mid < points.length && lengths[mid] <= from[k]) mid++;
+      while (mid < points.length && lengths[mid] < to[k]) piece.push(points[mid++]);
+      piece.push(pointAt(to[k]));
+      keep.push(piece);
+    }
     return keep;
   }
   function project(p, a, b) {
@@ -1126,9 +1145,9 @@ globalThis.WaffleEagleImport = (() => {
     const stack = stackOf(dr, [1, ...inner, 16]);
     if (stack) {
       doc.stackup = stack;
-      notes.add("Eagle layer setup " + layers + " imported as " + (2 + inner.length) + " copper layers with the copper and isolation thicknesses of the design rules. Eagle files name no dielectric material, so FR-4 is assumed; set it in the Layer Stack Manager");
+      notes.add("Eagle layer setup " + layers + " imported as " + (2 + inner.length) + " copper layers with the copper and isolation thicknesses of the design rules. Eagle files name no dielectric material, so FR-4 is assumed; set it in the Layer stack manager");
       if (evidence) for (const key of ["mtCopper", "mtIsolate"]) evidence.use(ruleSources.get(key), null, "The thicknesses of the copper layers in use are kept in the layer stack.");
-    } else if (layers) notes.add("Eagle layer setup " + layers + " imported as " + (2 + inner.length) + " copper layers; set the stack thicknesses in Layer Stack Manager");
+    } else if (layers) notes.add("Eagle layer setup " + layers + " imported as " + (2 + inner.length) + " copper layers; set the stack thicknesses in Layer stack manager");
     own.name(doc);
     for (const n of WaffleFlexTransfer.importNotes(doc, defs.list, "Eagle")) notes.add(n);
     // Pour the signal polygons on first inspection (WafflePolygonPour.adopt), so they count for connectivity.

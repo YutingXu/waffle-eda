@@ -128,10 +128,14 @@ globalThis.WaffleIntelUI = (() => {
   // AI suggestions and macro replays share this sheet. It lists every guarded operation as
   // the object, the field and its before and after values, states where the change came
   // from and against which revision, and applies the reviewed operations as one Undo step.
-  const short = value => value === undefined ? "—" : typeof value === "string" ? value || "“”" :
+  const short = (value, field) => value === undefined ? "—" : typeof value === "string" ? value || "“”" :
+    Waffle.units.isLength(field) && (Number.isFinite(value) || Array.isArray(value) && value.length === 2 && value.every(Number.isFinite)) ?
+      Waffle.units.sentence([Array.isArray(value) ? Waffle.units.point(value) : value], host().units()) :
     typeof value === "number" ? String(Math.round(value * 1e4) / 1e4) :
     Array.isArray(value) ? (value.length && value.every(Array.isArray) ? WaffleI18n.plural(value.length, "point") : JSON.stringify(value).slice(0, 48)) :
     value && typeof value === "object" ? (value.kind ? "New " + value.kind : "Record") : String(value);
+  /** The before and after values of one operation, a length in the project's unit. */
+  const opDiff = op => K.diff(short(op.before, op.path?.at(-1)), short(op.after, op.path?.at(-1)));
   function changeRows(rows) {
     return rows.map(row => {
       const op = row.op, d = op.target === "item" && describe({documentId:op.document, id:op.op === "add" ? op.value?.id : op.id});
@@ -139,7 +143,7 @@ globalThis.WaffleIntelUI = (() => {
       // The detail is the field's caption, the way a dialog captions it ("Width"); the path stays as stored.
       const path = op.path?.join(".") || op.target, field = path.charAt(0).toUpperCase() + path.slice(1);
       const change = op.op === "add" ? K.badge("Added", "success") : op.op === "remove" ? K.badge("Removed", "danger") :
-        K.diff(short(op.before), short(op.after));
+        opDiff(op);
       return K.row({title:object, detail:field, meta:change, role:"listitem"});
     });
   }
@@ -237,9 +241,9 @@ globalThis.WaffleIntelUI = (() => {
   const commands = new Map(), installed = new Set();
   const SURFACES = {
     ai:[{id:"assist.ask-ai", title:"Ask AI…", run:() => open("ai")}],
-    query:[{id:"assist.design-query", title:"Design Query", run:() => open("query")}],
+    query:[{id:"assist.design-query", title:"Design query", run:() => open("query")}],
     macros:[{id:"assist.macros", title:"Macros", run:() => open("macros")}],
-    links:[{id:"assist.open-link", title:"Open Waffle Link…", run:() => view("links").then(ui => ui.openPrompt())}]
+    links:[{id:"assist.open-link", title:"Open Waffle link…", run:() => view("links").then(ui => ui.openPrompt())}]
   };
   const CATEGORY = {ai:"AI", query:"Query", macros:"Macros", links:"Links"};
   async function open(feature, options) {
@@ -274,7 +278,7 @@ globalThis.WaffleIntelUI = (() => {
   function queryRows(source, result, scope) {
     if (!enabled("query")) return [];
     const more = result?.complete && result.count > (result.rows?.length ?? 0);
-    return [{key:"query:panel", kind:"command", label:more ? "Show all " + result.count + " in Query" : "Open in Query",
+    return [{key:"query:panel", kind:"command", label:more ? "Show all " + result.count + " in Query" : "Open in query",
       detail:source, run:() => open("query", {source,scope})}];
   }
   function sync(feature) {
@@ -357,7 +361,10 @@ globalThis.WaffleIntelUI = (() => {
       const details = D.createElement("details"), summary = D.createElement("summary"),
         collapse = D.createElement("div"), content = D.createElement("div"), body = D.createElement("div");
       details.className = "inspector-disclosure intel-links";
-      summary.textContent = "Links";
+      // The head links-ui.js builds, so it does not change when that arrives.
+      const heading = D.createElement("span");
+      heading.className = "ui-section-title"; heading.textContent = "Links";
+      summary.className = "ui-disclosure-marker"; summary.append(heading);
       summary.dataset.t = "Links";
       collapse.className = "ui-collapse";
       content.className = "ui-collapse-content";
@@ -386,5 +393,5 @@ globalThis.WaffleIntelUI = (() => {
 
   async function install(feature) { await kit(); sync(feature); }
   return Object.freeze({install, sync, open, view, dockPanel, probe, review, receipt, applyOps, changeRows,
-    queryRows, paletteRows, showRecording, kit, enabled, host, refreshRecording, short, describe, quantity, more});
+    queryRows, paletteRows, showRecording, kit, enabled, host, refreshRecording, opDiff, describe, quantity, more});
 })();

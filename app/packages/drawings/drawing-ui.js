@@ -40,7 +40,7 @@ globalThis.WaffleDrawingUI = (() => {
   const hasDOM = () => typeof document !== "undefined" && !!document.createElement;
   let H = null;                       // WaffleNavHost
   const cache = {sigs: new Map(), geo: new Map(), iso: new Map()};
-  const state = {sel: null, tool: null, pending: null, hover: null, drag: null, docId: null, flash: null};
+  const state = {sel: null, tool: null, pending: null, hover: null, drag: null, docId: null, flash: null, chosen: {}};
   const ctxNow = () => { const p = H.project(), d = state.drag?.previewDoc || H.doc(); return contextFor(p, d, {cache, revision: H.revision?.()}); };
   const liveDoc = () => {
     const doc = H?.doc?.();
@@ -537,9 +537,9 @@ globalThis.WaffleDrawingUI = (() => {
 
   // ---------------------------------------------------------------- dialogs
   function el(tag, txt, cls) { return WaffleNavCommon.el(tag, txt, cls); }
-  function button(txt, fn, cls) {
-    const b = el("button", txt, cls); b.type = "button"; b.onclick = fn;
-    return globalThis.WaffleUI?.button(b, cls === "drawing-remove" ? "danger" : "secondary") ?? b;
+  function button(txt, fn) {
+    const b = el("button", txt); b.type = "button"; b.onclick = fn;
+    return globalThis.WaffleUI?.button(b, "secondary") ?? b;
   }
   // A library warning notice (.ui-notice): a status dot and the message, on the warning tint.
   function notice(text) { const n = el("div", null, "ui-notice drawing-warning"), body = el("div", text, "ui-notice-text"), dot = el("span", null, "ui-dot"); n.dataset.tone = dot.dataset.tone = "warning"; n.append(dot, body); return n; }
@@ -658,28 +658,20 @@ globalThis.WaffleDrawingUI = (() => {
   }
 
   // ---------------------------------------------------------------- shell: Active Bar, tab, status
-  // Drawings get their own Active Bar tools (index.html, data-scope="drawing"; style.css hides the
-  // schematic and board ones), flyout groups, the drawing tab icon and the status-bar kind. All of
-  // it is set here, from this lazy module, so nothing eager grows.
+  // Drawings get their own Active Bar tools (index.html, data-scope="drawing") and flyout groups. What the
+  // tools show is set here, from this lazy module, so nothing eager grows.
   const GROUPS = {
-    "drawing-view": [["drawing-view", "Drawing view…"], ["drawing-section", "Section view"], ["drawing-detail", "Detail view"], ["drawing-break", "Break lines"]],
-    "drawing-dim-linear": [["drawing-dim-linear", "Linear dimension"], ["drawing-dim-radial", "Radial dimension"], ["drawing-dim-ordinate", "Ordinate dimension"]],
-    "drawing-text": [["drawing-text", "Text"], ["drawing-line", "Line"]]
+    "drawing-view": [["drawing-view"], ["drawing-section"], ["drawing-detail"], ["drawing-break"]],
+    "drawing-dim-linear": [["drawing-dim-linear"], ["drawing-dim-radial"], ["drawing-dim-ordinate"]],
+    "drawing-text": [["drawing-text"], ["drawing-line"]]
   };
-  const tr = globalThis.WaffleI18n?.define?.({"drawing.kind": "Drawing"});
-  const kindWord = () => { try { return tr ? tr("drawing.kind") : "Drawing"; } catch { return "Drawing"; } };
-  let shellBusy = false, lastKind = [0, 0];
+  let shellBusy = false;
   function shell() {
     if (!hasDOM() || shellBusy) return;
     shellBusy = true;
     try {
       const d = liveDoc();
-      for (const tab of document.querySelectorAll('[data-kind="drawing"] use[href="#i-schematic"]')) tab.setAttribute("href", "#i-drawing");
       if (d) {
-        // At most 8 rewrites a second, so another pass over the text (translation) can never ping-pong with it.
-        const k = document.getElementById("doc-kind"), word = kindWord(), now = Date.now();
-        if (now - lastKind[0] > 1000) lastKind = [now, 0];
-        if (k && k.textContent !== word && lastKind[1]++ < 8) k.textContent = word;
         const tv = document.getElementById("tool-value"), label = state.tool ? TOOLS[ACTION_OF[state.tool]]?.[2] || "" : "";
         if (tv && label && tv.textContent !== label) { tv.textContent = label; tv.title = "Active tool · Escape returns to Select"; }
       }
@@ -711,56 +703,63 @@ globalThis.WaffleDrawingUI = (() => {
     const boards = boardsOf(p), board = selectOf(boards.length ? boards.map(b => [b.id, b.name]) : [["", "No board"]], boardOf(p, D, null)?.id || "", "Board");
     board.onchange = () => run([{op: "set_board", board: board.value}], "The drawing now shows " + boards.find(b => b.id === board.value)?.name + ".");
     s1.append(prop("Board", board));
-    const add = el("div", null, "drawing-actions");
-    add.append(button("Add View…", () => addView(host)), button("Section", () => startTool("drawing-section")), button("Detail", () => startTool("drawing-detail")),
-      button("Break", () => startTool("drawing-break")), button("Linear", () => startTool("drawing-dim-linear")), button("Radial", () => startTool("drawing-dim-radial")),
-      button("Ordinate", () => startTool("drawing-dim-ordinate")), button("Callout", () => startTool("drawing-callout")), button("Table…", () => addView(host, null, true)),
-      button("Text", () => startTool("drawing-text")), button("Line", () => startTool("drawing-line")),
-      button("Templates…", () => host.act?.("drawing-templates")),
-      button("Export SVG", () => downloadSVG(host)),
-      button("Export PDF…", () => host.act ? host.act("export-pdf") : null));
-    s1.append(add);
-    const s2 = section("Sheets");
-    D.sheets.forEach((s, i) => {
-      const row = el("div", null, "drawing-sheet");
-      const name = el("input", null, "ui-field"); name.value = s.name; name.setAttribute("aria-label", "Sheet " + (i + 1) + " name");
-      name.onchange = () => run([{op: "set_sheet", sheet: s.id, name: name.value}]);
-      const size = selectOf(Object.keys(V().SIZES).map(k => [k, k]), s.size, "Sheet " + (i + 1) + " size");
-      size.onchange = () => run([{op: "set_sheet", sheet: s.id, size: size.value}], "Sheet " + (i + 1) + " is now " + size.value + ".");
-      const ori = selectOf([["landscape", "Landscape"], ["portrait", "Portrait"]], s.orientation, "Sheet " + (i + 1) + " orientation");
-      ori.onchange = () => run([{op: "set_sheet", sheet: s.id, orientation: ori.value}]);
-      const tb = el("input"); tb.type = "checkbox"; tb.checked = s.titleBlock; tb.setAttribute("aria-label", "Sheet " + (i + 1) + " title block");
-      tb.onchange = () => run([{op: "set_sheet", sheet: s.id, title_block: tb.checked}]);
-      const tbl = el("label", null, "drawing-check"); tbl.append(tb, el("span", "Title block"));
-      row.append(el("strong", String(i + 1)), name, size, ori, tbl);
-      if (D.sheets.length > 1) row.append(button("Remove", () => run([{op: "remove", id: s.id}], "Sheet removed."), "drawing-remove"));
-      s2.append(row);
-    });
-    s2.append(button("Add Sheet", () => run([{op: "add_sheet"}], "Sheet added.")));
+    // Sheets, notes and revisions: a list each, with the fields of the row chosen in it below.
+    const several = D.sheets.length > 1, name = (list, i) => ({sheets: "Sheet ", notes: "Note ", revisions: "Revision "})[list] + (i + 1);
+    const text = (label, value, set, tag = "input") => { const i = el(tag); i.value = value; i.setAttribute("aria-label", label); i.onchange = () => set(i.value); return i; };
+    const listed = (title, list, {add, added, empty = "", row, fields, remove = true, removed}) => {
+      const s = section(title), K = globalThis.WaffleUIKit, items = D[list], head = s.querySelector("h3"), heading = el("div", null, "inspect-section-heading"), box = el("div", null, "drawing-fields");
+      s.dataset.list = list; head.replaceWith(heading);
+      heading.append(head, K.iconButton("plus", add, {size: "sm", run: () => {
+        const {op, said} = added(), id = run([op], said)?.at(-1)?.id;
+        if (id) { state.chosen[list] = id; refreshInspector(); }
+      }}));
+      const at = Math.max(0, items.findIndex(x => x.id === state.chosen[list]));
+      // The next row, or at the end the one before, takes the place of a removed one, and the keyboard stays in the list.
+      const removeRow = i => {
+        const held = state.chosen[list];
+        if (held === items[i].id) state.chosen[list] = (items[i + 1] || items[i - 1])?.id;
+        if (!run([{op: "remove", id: items[i].id}], removed)) { state.chosen[list] = held; return; }
+        H.flushChrome?.();
+        const now = panel.querySelector(`[data-list=${list}]`);
+        (now?.querySelector("[role=option][aria-selected=true]") || now?.querySelector("button"))?.focus();
+      };
+      const show = i => { state.chosen[list] = items[i]?.id; box.replaceChildren(...items[i] ? fields(items[i], i) : []); };
+      const rows = items.map((x, i) => K.row({...row(x, i), selected: i === at,
+        actions: remove ? [K.iconButton("delete", "Remove " + name(list, i).toLowerCase(), {size: "sm", run: () => removeRow(i)})] : []}));
+      show(at);
+      s.append(rows.length ? K.list(rows, {label: title, followFocus: true, onSelect: r => show(rows.indexOf(r))}) : K.empty({text: empty}), box);
+    };
+    listed("Sheets", "sheets", {add: "Add sheet", added: () => ({op: {op: "add_sheet"}, said: "Sheet added."}), remove: several, removed: "Sheet removed.",
+      row: (s, i) => ({title: (i + 1) + ". " + s.name, meta: s.size + " · " + (s.orientation === "portrait" ? "Portrait" : "Landscape")}),
+      fields(s, i) {
+        const of = "Sheet " + (i + 1) + " ", set = (values, said) => run([{op: "set_sheet", sheet: s.id, ...values}], said);
+        const size = selectOf(Object.keys(V().SIZES).map(k => [k, k]), s.size, of + "size"), ori = selectOf([["landscape", "Landscape"], ["portrait", "Portrait"]], s.orientation, of + "orientation");
+        size.onchange = () => set({size: size.value}, "Sheet " + (i + 1) + " is now " + size.value + ".");
+        ori.onchange = () => set({orientation: ori.value});
+        const tb = el("input"); tb.type = "checkbox"; tb.checked = s.titleBlock; tb.setAttribute("aria-label", of + "title block");
+        tb.onchange = () => set({title_block: tb.checked});
+        return [prop("Name", text(of + "name", s.name, name => set({name}))), prop("Size", size), prop("Orientation", ori), prop("Title block", tb)];
+      }});
     // Notes (numbered; callouts point at them).
-    const s3 = section("Notes");
-    D.notes.forEach((n, i) => {
-      const row = el("div", null, "drawing-note"), t = el("textarea", null, "ui-field"); t.value = n.text; t.rows = 2; t.setAttribute("aria-label", "Note " + (i + 1));
-      t.onchange = () => run([{op: "set_note", id: n.id, text: t.value}]);
-      row.append(el("strong", (i + 1) + "."), t, button("Callout", () => { startTool("drawing-callout"); if (state.pending) state.pending.note = i + 1; }), button("Remove", () => run([{op: "remove", id: n.id}], "Note removed."), "drawing-remove"));
-      s3.append(row);
-    });
-    s3.append(button("Add Note", () => run([{op: "add_note", text: "New note."}], "Note added.")));
-    // Revisions.
-    const s4 = section("Revisions");
-    D.revisions.forEach(r => {
-      const row = el("div", null, "drawing-rev");
-      const f = (k, w, label) => { const i = el("input", null, "ui-field"); i.value = r[k]; i.size = w; i.setAttribute("aria-label", label); i.onchange = () => update("revisions", r.id, {[k]: i.value}); return i; };
-      row.append(f("rev", 3, "Revision"), f("date", 10, "Date"), f("description", 18, "Description"), f("by", 6, "By"), button("Remove", () => run([{op: "remove", id: r.id}]), "drawing-remove"));
-      s4.append(row);
-    });
-    s4.append(button("Add Revision", () => {
-      const last = D.revisions.at(-1)?.rev || "", next = /^[A-Y]$/.test(last) ? String.fromCharCode(last.charCodeAt(0) + 1) : /^\d+$/.test(last) ? String(+last + 1) : last ? last + "1" : "A";
-      run([{op: "add_revision", rev: next, date: new Date().toISOString().slice(0, 10), description: "", by: ""}], "Revision " + next + " added.");
-    }));
+    listed("Notes", "notes", {add: "Add note", added: () => ({op: {op: "add_note", text: "New note."}, said: "Note added."}), removed: "Note removed.", empty: "No notes yet.",
+      row: (n, i) => ({title: (i + 1) + ". " + n.text}),
+      fields(n, i) {
+        const t = text("Note " + (i + 1), n.text, v => run([{op: "set_note", id: n.id, text: v}]), "textarea"), line = prop("Text", t);
+        t.rows = 4; line.dataset.stacked = "";
+        const actions = el("div", null, "inspect-actions");
+        actions.append(button("Place callout", () => { startTool("drawing-callout"); if (state.pending) state.pending.note = i + 1; }));
+        return [line, actions];
+      }});
+    listed("Revisions", "revisions", {add: "Add revision", removed: "Revision removed.", empty: "No revisions yet.",
+      added() {
+        const last = D.revisions.at(-1)?.rev || "", next = /^[A-Y]$/.test(last) ? String.fromCharCode(last.charCodeAt(0) + 1) : /^\d+$/.test(last) ? String(+last + 1) : last ? last + "1" : "A";
+        return {op: {op: "add_revision", rev: next, date: new Date().toISOString().slice(0, 10), description: "", by: ""}, said: "Revision " + next + " added."};
+      },
+      row: r => ({title: r.rev + (r.description ? ". " + r.description : ""), meta: r.date}),
+      fields: r => [["rev", "Revision"], ["date", "Date"], ["description", "Description"], ["by", "By"]].map(([k, label]) => prop(label, text(label, r[k], v => update("revisions", r.id, {[k]: v}))))});
     // Title block values (drawing parameters win over project parameters).
-    const s5 = section("Title Block");
-    s5.append(button("Edit Title Block…", () => globalThis.WaffleDrawingTitleBlockUI?.openTitleBlockEditor?.(host)));
+    const s5 = section("Title block");
+    s5.append(button("Edit title block…", () => globalThis.WaffleDrawingTitleBlockUI?.openTitleBlockEditor?.(host)));
     for (const [k, label] of [["Title", "Title"], ["DocumentNumber", "Drawing number"], ["DrawnBy", "Drawn by"], ["CheckedBy", "Checked by"], ["ApprovedBy", "Approved by"], ["CompanyName", "Company"]]) {
       const i = el("input"); i.value = D.parameters[k] || ""; i.placeholder = "From the project"; i.setAttribute("aria-label", label);
       i.onchange = () => run([{op: "set_parameters", parameters: {[k]: i.value}}]);
@@ -796,7 +795,7 @@ globalThis.WaffleDrawingUI = (() => {
       sh.onchange = () => run([{op: "set_view", id: v.id, sheet: sh.value}]);
       s.append(prop("Sheet", sh));
     }
-    if (newer) { s.append(button("Remove View", () => removeSelection(), "drawing-remove")); return; }
+    if (newer) { s.append(button("Remove view", () => removeSelection())); return; }
     if (v.type === "assembly") {
       const side = selectOf([["Top", "Top"], ["Bottom", "Bottom (mirrored)"]], v.side, "Side");
       side.onchange = () => run([{op: "set_view", id: v.id, side: side.value}]);
@@ -820,13 +819,13 @@ globalThis.WaffleDrawingUI = (() => {
       const br = v.options?.breaks || [];
       if (br.length) {
         s.append(el("p", br.length + " break" + (br.length === 1 ? "" : "s") + ": " + br.map(b => b.axis.toUpperCase() + " " + b.from.toFixed(1) + "–" + b.to.toFixed(1) + " mm").join(", "), "drawing-hint"));
-        s.append(button("Remove Breaks", () => run([{op: "set_view", id: v.id, options: {breaks: []}}], "Break lines removed.")));
+        s.append(button("Remove breaks", () => run([{op: "set_view", id: v.id, options: {breaks: []}}], "Break lines removed.")));
       }
-      s.append(button("Add Break…", () => { state.sel = {kind: "view", id: v.id}; startTool("drawing-break"); if (state.pending) { state.pending.view = v.id; state.pending.sheet = v.sheet; } }));
+      s.append(button("Add break…", () => { state.sel = {kind: "view", id: v.id}; startTool("drawing-break"); if (state.pending) { state.pending.view = v.id; state.pending.sheet = v.sheet; } }));
     }
     const checks = {board: [["drillSymbols", "Drill symbols", true], ["caption", "Caption", true]], assembly: [["designators", "Designators", true], ["values", "Values", false], ["pads", "Pads", true], ["caption", "Caption", true]],
       isometric: [["caption", "Caption", true]], "drill-table": [["layerPairs", "Show layer pairs", false]], "layer-stack": [["overlay", "Overlay layers", false]],
-      "stackup-legend": [["spans", "Via / backdrill spans", true], ["mil", "Show mil", false], ["overlay", "Overlay layers", false]],
+      "stackup-legend": [["spans", "Via / back-drill spans", true], ["mil", "Show mil", false], ["overlay", "Overlay layers", false]],
       notes: [["flex", "Flex fabrication notes", false]], section: [["caption", "Caption", true]], detail: [["caption", "Caption", true]]}[v.type] || [];
     for (const [k, label, def] of checks) {
       const c = el("input"); c.type = "checkbox"; c.checked = v.options?.[k] ?? def; c.setAttribute("aria-label", label);
@@ -835,7 +834,7 @@ globalThis.WaffleDrawingUI = (() => {
     }
     if (v.type === "bom") num("Rows", v.options?.rows || 40, 1, n => run([{op: "set_view", id: v.id, options: {rows: n}}]),"ea");
     if (v.type === "notes") num("Width (mm)", v.options?.width || 130, 5, n => run([{op: "set_view", id: v.id, options: {width: n}}]));
-    s.append(button("Remove View", () => removeSelection(), "drawing-remove"));
+    s.append(button("Remove view", () => removeSelection()));
   }
   function inspectDimension(section, m, ctx) {
     if (!m) return;
@@ -854,7 +853,7 @@ globalThis.WaffleDrawingUI = (() => {
       k.onchange = () => run([{op: "set_dimension", id: m.id, kind: k.value}]);
       s.append(prop("Kind", k));
     }
-    s.append(button("Remove Dimension", () => removeSelection(), "drawing-remove"));
+    s.append(button("Remove dimension", () => removeSelection()));
   }
   function inspectCallout(section, c, D) {
     if (!c) return;
@@ -862,7 +861,7 @@ globalThis.WaffleDrawingUI = (() => {
     const note = selectOf(D.notes.map((x, i) => [x.id, (i + 1) + ". " + x.text.slice(0, 40)]), c.note, "Note");
     note.onchange = () => update("callouts", c.id, {note: note.value});
     s.append(prop("Note", note), el("p", n >= 0 ? D.notes[n].text : "", "drawing-hint"));
-    s.append(button("Remove Callout", () => removeSelection(), "drawing-remove"));
+    s.append(button("Remove callout", () => removeSelection()));
   }
   function inspectText(section, t) {
     if (!t) return;
@@ -878,7 +877,7 @@ globalThis.WaffleDrawingUI = (() => {
     ang.onchange = () => run([{op: "set_text", id: t.id, angle: +ang.value}]);
     const bold = el("input"); bold.type = "checkbox"; bold.checked = !!t.bold; bold.setAttribute("aria-label", "Bold");
     bold.onchange = () => run([{op: "set_text", id: t.id, bold: bold.checked}]);
-    s.append(prop("Height", size), prop("Angle", ang), prop("Bold", bold), button("Remove Text", () => removeSelection(), "drawing-remove"));
+    s.append(prop("Height", size), prop("Angle", ang), prop("Bold", bold), button("Remove text", () => removeSelection()));
   }
   function inspectLine(section, l) {
     if (!l) return;
@@ -887,27 +886,12 @@ globalThis.WaffleDrawingUI = (() => {
     w.onchange = () => run([{op: "set_line", id: l.id, weight: w.value}]);
     const st = selectOf(STYLES.map(k => [k, k[0].toUpperCase() + k.slice(1)]), l.style, "Style");
     st.onchange = () => run([{op: "set_line", id: l.id, style: st.value}]);
-    s.append(prop("Weight", w), prop("Style", st), el("p", l.points.length + " points", "drawing-hint"), button("Remove Line", () => removeSelection(), "drawing-remove"));
+    s.append(prop("Weight", w), prop("Style", st), el("p", l.points.length + " points", "drawing-hint"), button("Remove line", () => removeSelection()));
   }
 
   // ---------------------------------------------------------------- install
   function install() {
     const N = globalThis.WaffleNavCommon;
-    N?.menuItem?.("place", "drawing-view", "Drawing view…", {scope: "drawing"});
-    N?.menuItem?.("place", "drawing-section", "Section view", {scope: "drawing", after: "drawing-view"});
-    N?.menuItem?.("place", "drawing-detail", "Detail view", {scope: "drawing", after: "drawing-section"});
-    N?.menuItem?.("place", "drawing-break", "Break lines", {scope: "drawing", after: "drawing-detail"});
-    N?.menuItem?.("place", "drawing-dim-linear", "Linear dimension", {scope: "drawing", after: "drawing-break"});
-    N?.menuItem?.("place", "drawing-dim-radial", "Radial dimension", {scope: "drawing", after: "drawing-dim-linear"});
-    N?.menuItem?.("place", "drawing-dim-ordinate", "Ordinate dimension", {scope: "drawing", after: "drawing-dim-radial"});
-    N?.menuItem?.("place", "drawing-callout", "Note callout", {scope: "drawing", after: "drawing-dim-ordinate"});
-    N?.menuItem?.("place", "drawing-table", "Table…", {scope: "drawing", after: "drawing-callout"});
-    N?.menuItem?.("place", "drawing-text", "Text", {scope: "drawing", after: "drawing-table"});
-    N?.menuItem?.("place", "drawing-line", "Line", {scope: "drawing", after: "drawing-text"});
-    N?.menuItem?.("place", "drawing-sheet", "Drawing sheet", {scope: "drawing", after: "drawing-line"});
-    N?.menuItem?.("place", "drawing-title-block", "Edit title block…", {scope: "drawing", after: "drawing-sheet"});
-    N?.menuItem?.("place", "drawing-templates", "Sheet templates…", {scope: "drawing", after: "drawing-title-block"});
-    N?.menuItem?.("file", "drawing-export-svg", "Drawing SVG…", {after: "export-pdf", scope: "drawing"});
     N?.ready?.(host => {
       H = host;
       host.addLiveTool?.(live);
@@ -923,12 +907,10 @@ globalThis.WaffleDrawingUI = (() => {
       host.addRenderer?.((d, info) => d?.kind === "drawing" && info?.active ? {overlay: (c, env) => paintScreen(c, d, env)} : null);
       host.on?.("document", () => { endDrag(true);state.sel = null; state.tool = null; state.pending = null; state.flash = null; shell(); });
       host.on?.("change", shell);
-      // The editor rewrites the status-bar kind, the tool readout and tab icons on refresh: keep the
-      // drawing's own (a microtask after each rewrite, only while a drawing is open).
-      const watch = new MutationObserver(() => { if (!shellBusy) queueMicrotask(shell); });
-      for (const id of ["doc-kind", "tool-value"]) { const n = document.getElementById(id); if (n) watch.observe(n, {childList: true, characterData: true, subtree: true}); }
-      const tabs = document.querySelector('[role="tablist"]');
-      if (tabs) watch.observe(tabs, {subtree: true, attributes: true, attributeFilter: ["href", "data-kind"], childList: true});
+      // The editor rewrites the tool readout on refresh: keep the drawing's own (a microtask after each rewrite,
+      // only while a drawing is open).
+      const watch = new MutationObserver(() => { if (!shellBusy) queueMicrotask(shell); }), readout = document.getElementById("tool-value");
+      if (readout) watch.observe(readout, {childList: true, characterData: true, subtree: true});
       new MutationObserver(() => { accent = null; }).observe(document.documentElement, {attributes: true, attributeFilter: ["data-theme", "style", "class", "data-motion"]});
       // A drawing open before this module loaded: show it now.
       if (liveDoc()) refreshInspector();

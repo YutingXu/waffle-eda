@@ -265,7 +265,7 @@ globalThis.WaffleFootprintWizard = (() => {
   // outlines (pages 72–76) as published in KiCad's resistor_chip.yaml / resistor_chip_smaller_0603.yaml
   // (2026-11-19); with them the wizard reproduces KiCad's R_0402…R_1206 lands exactly. 0201: typical
   // datasheet values (flagged). Heights are typical maxima.
-  const SM782 = "IPC-SM-782 chip resistor outline (as in KiCad resistor_chip.yaml)";
+  const SM782 = "IPC-SM-782 chip resistor outline (as in KiCad's library)";
   const CHIPS = {
     "0201": {L: {min: .57, max: .63}, W: {min: .27, max: .33}, T: {min: .1, max: .2}, H: .26, source: "Typical 0201 chip datasheet", flag: "0201 body and terminal ranges are typical datasheet values, not checked against an outline."},
     "0402": {L: {min: 1, max: 1.1}, W: {min: .48, max: .6}, T: {min: .1, max: .3}, H: .35, source: SM782},
@@ -284,8 +284,8 @@ globalThis.WaffleFootprintWizard = (() => {
   // JEDEC range is kept. Ranges no public outline confirmed carry a flag.
   const UNVERIFIED = "Not checked against a public outline drawing (JEDEC documents need a login); check the datasheet.";
   const GULL = {
-    "SOIC-8":   {style: "SOIC", pins: 8, pitch: 1.27, L: {min: 5.8, max: 6.2}, T: {min: .4, max: 1.27}, W: {min: .31, max: .51}, D: {min: 4.8, max: 5}, E: {min: 3.8, max: 4}, H: 1.75, source: "JEDEC MS-012AA (as cited in KiCad soic.yaml); NXP SOT96-1 (MS-012) lies within"},
-    "SOIC-14":  {style: "SOIC", pins: 14, pitch: 1.27, L: {min: 5.8, max: 6.2}, T: {min: .4, max: 1.27}, W: {min: .31, max: .51}, D: {min: 8.55, max: 8.75}, E: {min: 3.8, max: 4}, H: 1.75, source: "JEDEC MS-012AB (as cited in KiCad soic.yaml)"},
+    "SOIC-8":   {style: "SOIC", pins: 8, pitch: 1.27, L: {min: 5.8, max: 6.2}, T: {min: .4, max: 1.27}, W: {min: .31, max: .51}, D: {min: 4.8, max: 5}, E: {min: 3.8, max: 4}, H: 1.75, source: "JEDEC MS-012AA (as cited in KiCad's library); NXP SOT96-1 lies within its limits"},
+    "SOIC-14":  {style: "SOIC", pins: 14, pitch: 1.27, L: {min: 5.8, max: 6.2}, T: {min: .4, max: 1.27}, W: {min: .31, max: .51}, D: {min: 8.55, max: 8.75}, E: {min: 3.8, max: 4}, H: 1.75, source: "JEDEC MS-012AB (as cited in KiCad's library)"},
     "SOIC-16W": {style: "SOIC", pins: 16, pitch: 1.27, L: {min: 10, max: 10.65}, T: {min: .4, max: 1.27}, W: {min: .31, max: .51}, D: {min: 10.1, max: 10.5}, E: {min: 7.4, max: 7.6}, H: 2.65, source: "JEDEC MS-013AA; lead span as NXP SOT163-1 (MS-013)"},
     "SSOP-20":  {style: "SOP", pins: 20, pitch: .65, L: {min: 7.4, max: 8.2}, T: {min: .55, max: .95}, W: {min: .22, max: .38}, D: {min: 7.07, max: 7.33}, E: {min: 5, max: 5.6}, H: 2, source: "JEDEC MO-150AE", flag: UNVERIFIED},
     "TSSOP-14": {style: "SOP", pins: 14, pitch: .65, L: {min: 6.2, max: 6.6}, T: {min: .5, max: .75}, W: {min: .19, max: .3}, D: {min: 4.9, max: 5.1}, E: {min: 4.3, max: 4.5}, H: 1.2, source: "NXP SOT402-1 (JEDEC MO-153AB-1); height MO-153 A max 1.20"},
@@ -337,8 +337,8 @@ globalThis.WaffleFootprintWizard = (() => {
         const k = ["SOT-23-3", "SOT-23-5", "SOT-23-6"].includes(preset) ? preset : "SOT-23-3", three = k === "SOT-23-3";
         return {...base, preset: k, pins: +k.slice(-1), pitch: .95, L: three ? R(2.1, 2.64) : R(2.6, 3), T: R(.3, .6), W: R(.3, .5),
           D: R(2.8, 3.04), E: three ? R(1.2, 1.4) : R(1.5, 1.7), H: three ? 1.12 : 1.45,
-          source: three ? "JEDEC TO-236AB" : "JEDEC MO-178" + (k === "SOT-23-5" ? "AA" : "AB") + " (lead length 0.30–0.60 and width 0.30–0.50 as in KiCad sot.yaml)",
-          flag: three ? UNVERIFIED : "Lead span 2.60–3.00 not checked against MO-178 (KiCad uses 2.80 BSC); check the datasheet."};
+          source: three ? "JEDEC TO-236AB" : "JEDEC MO-178" + (k === "SOT-23-5" ? "AA" : "AB") + " (lead length 0.30–0.60 mm and width 0.30–0.50 mm as in KiCad's library)",
+          flag: three ? UNVERIFIED : "Lead span 2.60–3.00 mm not checked against MO-178 (KiCad uses 2.80 mm BSC); check the datasheet."};
       }
       case "sot223": return {...base, preset: "SOT-223", pitch: 2.3, L: R(6.7, 7.3), T: R(.75, 1.1), W: R(.6, .84), tab: R(2.9, 3.1), D: R(6.3, 6.7), E: R(3.3, 3.7), H: 1.8};
       case "gullwing": { const [k, c] = pickPreset(GULL, preset, "SOIC-8"); return {...base, preset: k, ...c}; }

@@ -2,6 +2,7 @@
 if (!globalThis.WafflePCBAppearance && typeof require === "function") require("../pcb-editing/pcb-appearance.js");
 
 if (!globalThis.WaffleGeometry && typeof require === "function") require("../../shared/geometry-graphics/geometry.js");
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 if (!globalThis.WaffleRegionLimits && typeof require === "function") require("./region-limits.js");
 // Length tuning and matched-length management.
 //
@@ -500,13 +501,28 @@ globalThis.WaffleLength = (() => {
     // Vias: one node per connected layer, chained by barrel edges in z order.
     let viaCount = 0;
     const evias = [];
+    const padSpatial = vias.length && pads.length > 24 && globalThis.WaffleSpatial?.create
+      ? globalThis.WaffleSpatial.create(pads.map((_, p) => p), p => {
+          const lands = pads[p].lands;
+          if (!lands.length) return null;
+          let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+          for (const d of lands) {
+            const r = d.radius + 1e-5;
+            if (d.at[0] - r < x0) x0 = d.at[0] - r;
+            if (d.at[1] - r < y0) y0 = d.at[1] - r;
+            if (d.at[0] + r > x1) x1 = d.at[0] + r;
+            if (d.at[1] + r > y1) y1 = d.at[1] + r;
+          }
+          return [x0, y0, x1, y1];
+        }, 2)
+      : null;
     for (const via of vias) {
-      if (due(8)) yield;   // each looks at every pad
+      if (due(padSpatial ? 32 : 8)) yield;
       const {x, y, fromLayer, toLayer} = via;
       const lo = fromLayer && toLayer ? Math.min(layerIndex(fromLayer), layerIndex(toLayer)) : 0;
       const hi = fromLayer && toLayer ? Math.max(layerIndex(fromLayer), layerIndex(toLayer)) : 127;
       const r = (via.diameter || 0) / 2, byLayer = new Map(), inside = new Set(), {meets, zOf} = stack.at(via);
-      nearVertices(x, y, r + 1, v => {
+      nearVertices(x, y, r + reach, v => {
         const l = nl[v]; if (l < lo || l > hi || !meets(l)) return;
         const d2 = (nx[v] - x) ** 2 + (ny[v] - y) ** 2;
         if (d2 <= (r + nhw[v] * 0.5 + 1e-6) ** 2) inside.add(v);
@@ -518,8 +534,12 @@ globalThis.WaffleLength = (() => {
         if (n === undefined) { n = nx.length; byLayer.set(l, n); nx.push(x); ny.push(y); nl.push(l); nk.push(2); nhw.push(0); }
         link(v, n, 0, 2, -1); attached[v] = 1;
       }
-      for (let p = 0; p < pads.length; p++) {
+      const nearPads = padSpatial ? padSpatial.query([x - 1e-5, y - 1e-5, x + 1e-5, y + 1e-5]) : null;
+      const pCount = nearPads ? nearPads.length : pads.length;
+      for (let pi = 0; pi < pCount; pi++) {
+        const p = nearPads ? nearPads[pi] : pi;
         const lands = pads[p].lands.filter(placed => touches(placed, x, y, 1e-6));
+        if (!lands.length) continue;
         // Via in pad: with no track on any of the pad's own layers, the barrel still runs from the pad's copper (its
         // layer nearest the via's tracks) to those tracks. A via whose span misses the pad's layers does not reach it.
         const keys = [...byLayer.keys()], own = lands.flatMap(d => [Math.max(lo, d.lo), Math.min(hi, d.hi)].filter(l => l >= d.lo && l <= d.hi && l >= lo && l <= hi && meets(l)));
@@ -539,27 +559,36 @@ globalThis.WaffleLength = (() => {
     }
     // T junctions: a free track end lying on another segment of the same layer splits it.
     const splits = new Map();
-    let segCells = null;
-    const SC = 2;
+    let segSpatialByLayer = null;
     yield;
-    if (sa.length > 32) {
-      segCells = new Map();
+    if (sa.length > 32 && globalThis.WaffleSpatial?.create) {
+      segSpatialByLayer = new Map();
+      const byLayer = new Map();
       for (let i = 0; i < sa.length; i++) {
-        const x0 = Math.floor((Math.min(nx[sa[i]], nx[sb[i]]) - sw[i]) / SC), x1 = Math.floor((Math.max(nx[sa[i]], nx[sb[i]]) + sw[i]) / SC);
-        const y0 = Math.floor((Math.min(ny[sa[i]], ny[sb[i]]) - sw[i]) / SC), y1 = Math.floor((Math.max(ny[sa[i]], ny[sb[i]]) + sw[i]) / SC);
-        if ((x1 - x0 + 1) * (y1 - y0 + 1) > 256) { (segCells.get("big") || segCells.set("big", []).get("big")).push(i); continue; }
-        for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) { const k = x * 1048576 + y; let c = segCells.get(k); if (!c) segCells.set(k, c = []); c.push(i); }
+        let list = byLayer.get(sl[i]);
+        if (!list) byLayer.set(sl[i], list = []);
+        list.push(i);
+      }
+      for (const [lay, list] of byLayer) {
+        segSpatialByLayer.set(lay, globalThis.WaffleSpatial.create(list, i => {
+          const r = Math.max(0, sw[i]) / 2 + 1e-5;
+          return [
+            Math.min(nx[sa[i]], nx[sb[i]]) - r,
+            Math.min(ny[sa[i]], ny[sb[i]]) - r,
+            Math.max(nx[sa[i]], nx[sb[i]]) + r,
+            Math.max(ny[sa[i]], ny[sb[i]]) + r
+          ];
+        }, 2));
       }
     }
-    const candidates = v => {
-      if (!segCells) return null;
-      const k = Math.floor(nx[v] / SC) * 1048576 + Math.floor(ny[v] / SC);
-      return [...(segCells.get(k) || []), ...(segCells.get("big") || [])];
-    };
     for (let v = 0; v < vertexCount; v++) {
       if (degree[v] !== 1 || attached[v]) continue;
       if (due(1024)) yield;
-      const near = candidates(v), count = near ? near.length : sa.length;
+      const pad = Math.max(0, nhw[v]) + 1e-5;
+      const near = segSpatialByLayer
+        ? (segSpatialByLayer.get(nl[v])?.query([nx[v] - pad, ny[v] - pad, nx[v] + pad, ny[v] + pad]) || [])
+        : null;
+      const count = near ? near.length : sa.length;
       for (let j = 0; j < count; j++) {
         const i = near ? near[j] : j;
         if (sl[i] !== nl[v] || sa[i] === v || sb[i] === v) continue;
@@ -817,7 +846,7 @@ globalThis.WaffleLength = (() => {
   // xs: {name, from:{ref,pin}, to:{ref,pin}, through?:[refs]}.
   function xSignalLength(board, defs, xs, opts = {}) {
     const s = ensure(board, defs, opts), viasOn = opts.vias !== false, dieOn = opts.die !== false;
-    const parts = opts.routingIndex?.parts || partsByRef(board), from = parts.get(xs.from?.ref), to = parts.get(xs.to?.ref);
+    const parts = opts.routingIndex?.parts || opts._parts || partsByRef(board), from = parts.get(xs.from?.ref), to = parts.get(xs.to?.ref);
     const fail = why => ({name: xs.name, length: 0, unrouted: true, reason: why, nets: [], through: [], track: 0, via: 0, die: 0, delay: 0, layers: {}});
     if (!from || !to) return fail("Missing component");
     const startNet = from.pinNets?.[xs.from.pin], endNet = to.pinNets?.[xs.to.pin];
@@ -973,15 +1002,57 @@ globalThis.WaffleLength = (() => {
   }
   // Candidate xSignals from each pin of `fromRef` to pins of `toRef`, directly or through series parts.
   function discoverXSignals(board, defs, fromRef, toRef, opts = {}) {
-    const parts = partsByRef(board), a = parts.get(fromRef), b = parts.get(toRef), out = [];
+    const parts = new Map(), pinsByNet = new Map(), out = [];
+    for (const i of board.items || []) {
+      if (i.kind !== "part" || !i.ref) continue;
+      parts.set(i.ref, i);
+      for (const [p, n] of Object.entries(i.pinNets || {})) {
+        if (!n) continue;
+        let list = pinsByNet.get(n);
+        if (!list) pinsByNet.set(n, list = []);
+        list.push({ref: i.ref, pin: String(p), part: i});
+      }
+    }
+    const a = parts.get(fromRef), b = parts.get(toRef);
     if (!a || !b) return out;
+    const sigStore = (opts.project || globalThis.WaffleSignals?.projectOf?.(board))?.signals || null;
+    const toByNet = new Map();
+    let toIdx = 0;
+    for (const [pin2, net2] of Object.entries(b.pinNets || {})) {
+      if (!net2) continue;
+      let list = toByNet.get(net2);
+      if (!list) toByNet.set(net2, list = []);
+      list.push({pin2, net2, idx: toIdx++});
+    }
+    const prefix = opts.prefix || fromRef + "_" + toRef + "_";
+    const xsOpts = opts.routingIndex ? opts : {...opts, revision: opts.revision !== undefined ? opts.revision : {}, _parts: parts};
     for (const [pin, net] of Object.entries(a.pinNets || {})) {
       if (!net) continue;
-      for (const [pin2, net2] of Object.entries(b.pinNets || {})) {
-        if (!net2) continue;
-        const xs = {name: (opts.prefix || fromRef + "_" + toRef + "_") + net2, from: {ref: fromRef, pin}, to: {ref: toRef, pin: pin2}};
-        if (net === net2 && !/^(GND|VCC|VDD|.*V\d)/i.test(net)) out.push(xs);
-        else if (net !== net2) { const r = xSignalLength(board, defs, xs, opts); if (!r.unrouted && r.through.length) out.push({...xs, through: r.through}); }
+      const candidates = [];
+      if (!/^(GND|VCC|VDD|.*V\d)/i.test(net)) {
+        for (const e of toByNet.get(net) || []) candidates.push({e, direct: true});
+      }
+      // Netlist reachability through series parts is a strict superset of xSignalLength's copper paths.
+      const visited = new Set([net]), q = [net], reachedNets = new Set();
+      for (let head = 0; head < q.length; head++) {
+        const curNet = q[head];
+        for (const entry of pinsByNet.get(curNet) || []) {
+          if (entry.part === a && curNet === net && entry.pin === String(pin)) continue;
+          const otherPin = seriesOther(entry.part, entry.pin, sigStore, defs, false);
+          if (otherPin == null) continue;
+          const nextNet = entry.part.pinNets?.[otherPin];
+          if (!nextNet || nextNet === curNet || visited.has(nextNet)) continue;
+          visited.add(nextNet);
+          if (toByNet.has(nextNet)) reachedNets.add(nextNet);
+          q.push(nextNet);
+        }
+      }
+      for (const rn of reachedNets) for (const e of toByNet.get(rn)) candidates.push({e, direct: false});
+      if (candidates.length > 1) candidates.sort((x, y) => x.e.idx - y.e.idx);
+      for (const {e: {pin2, net2}, direct} of candidates) {
+        const xs = {name: prefix + net2, from: {ref: fromRef, pin}, to: {ref: toRef, pin: pin2}};
+        if (direct) out.push(xs);
+        else { const r = xSignalLength(board, defs, xs, xsOpts); if (!r.unrouted && r.through.length) out.push({...xs, through: r.through}); }
       }
     }
     return out;
@@ -1740,17 +1811,31 @@ globalThis.WaffleLength = (() => {
     const defs = common.map(id => meanderById(board, id)).filter(Boolean);
     return closestMeander(selItems, defs, at) || (hitOnly ? null : common[0]);
   }
-  function meanderItems(board, def) {
-    const byId = new Map((board?.items || []).map(i => [i.id, i]));
+  function meanderBoardIndex(board) {
+    const byId = new Map(), byNet = new Map(), byUnion = new Map();
+    for (const it of board?.items || []) {
+      byId.set(it.id, it);
+      if (it.unionId) { let u = byUnion.get(it.unionId); if (!u) byUnion.set(it.unionId, u = []); u.push(it); }
+      if ((it.kind === "track" || it.kind === "via") && it.net) {
+        let b = byNet.get(it.net); if (!b) byNet.set(it.net, b = []); b.push(it);
+      }
+    }
+    return {byId, byNet, byUnion};
+  }
+  function meanderItems(board, def, idx = null) {
+    const byId = idx?.byId || new Map((board?.items || []).map(i => [i.id, i]));
     const s = def?.source || {}, out = [], seen = new Set();
     const push = id => { const it = id ? byId.get(id) : null; if (it && !seen.has(it.id)) { seen.add(it.id); out.push(it); } };
     if (Array.isArray(s.itemIds)) for (const id of s.itemIds) push(id);
     push(s.trackId); push(s.partnerTrackId);
-    if (!out.length && s.unionId) for (const it of board?.items || []) if (it.unionId === s.unionId) push(it.id);
+    if (!out.length && s.unionId) {
+      const list = idx?.byUnion ? idx.byUnion.get(s.unionId) || [] : (board?.items || []).filter(it => it.unionId === s.unionId);
+      for (const it of list) push(it.id);
+    }
     return out;
   }
-  function meanderItemHash(board, def) {
-    const itemHashes = meanderItems(board, def).map(it => {
+  function meanderItemHash(board, def, idx = null) {
+    const itemHashes = meanderItems(board, def, idx).map(it => {
       const h = hasher();
       h.value([it.kind, it.net || "", it.layer || "", it.width ?? null, it.points || null, it.arc || null]);
       return h.hex();
@@ -1759,20 +1844,22 @@ globalThis.WaffleLength = (() => {
     h.value(itemHashes);
     return h.hex();
   }
-  function meanderSignature(board, defs, def) {
+  function meanderSignature(board, defs, def, idx = null) {
     const h = hasher(), s = def.source || {};
     const normSource = {origin: s.origin || "waffle", trackId: s.trackId || null, a: s.a || null, b: s.b || null,
       window: s.window || null, partnerTrackId: s.partnerTrackId || null, pa: s.pa || null, pb: s.pb || null,
       itemIds: s.itemIds || null, unionId: s.unionId || null};
     h.value([def.kind, def.net, def.partner || null, def.layer, def.width ?? null, normSource, def.params || {}]);
     const own = new Set();
-    for (const it of meanderItems(board, def).sort((a, b) => String(a.id) < String(b.id) ? -1 : 1)) {
+    for (const it of meanderItems(board, def, idx).sort((a, b) => String(a.id) < String(b.id) ? -1 : 1)) {
       own.add(it.id);
       h.value([it.id, it.kind, it.net || "", it.layer || "", it.width ?? null, it.points || null, it.arc || null]);
     }
     const nets = new Set([def.net, def.partner].filter(Boolean));
-    for (const it of (board?.items || []).filter(i => !own.has(i.id) && (i.kind === "track" || i.kind === "via") && nets.has(i.net))
-      .sort((a, b) => String(a.id) < String(b.id) ? -1 : 1)) {
+    const related = idx
+      ? [...nets].flatMap(n => idx.byNet.get(n) || []).filter(i => !own.has(i.id))
+      : (board?.items || []).filter(i => !own.has(i.id) && (i.kind === "track" || i.kind === "via") && nets.has(i.net));
+    for (const it of related.sort((a, b) => String(a.id) < String(b.id) ? -1 : 1)) {
       h.value([it.id, it.kind, it.net, it.layer, it.width ?? null, it.points || [it.x, it.y]]);
     }
     return h.hex();
@@ -1780,16 +1867,17 @@ globalThis.WaffleLength = (() => {
   function meanderStatus(board, defs, o = {}) {
     const only = o.ids ? new Set(o.ids) : null;
     const list = only ? meanders(board).filter(d => only.has(d.id)) : meanders(board);
+    const idx = list.length > 1 ? meanderBoardIndex(board) : null;
     return list.map(def => {
       let stale = false;
       if (def.sig != null) {
-        stale = meanderSignature(board, defs, def) !== def.sig;
+        stale = meanderSignature(board, defs, def, idx) !== def.sig;
       } else {
-        const items = meanderItems(board, def);
+        const items = meanderItems(board, def, idx);
         const ids = def.source?.itemIds || [];
         const isAltium = def.source?.origin === "altium";
         if ((ids.length && items.length !== ids.length) || (!isAltium && !items.length)) stale = true;
-        else if (def.source?.itemHash != null && meanderItemHash(board, def) !== def.source.itemHash) stale = true;
+        else if (def.source?.itemHash != null && meanderItemHash(board, def, idx) !== def.source.itemHash) stale = true;
         else if (!isAltium && def.params?.target != null && def.net) {
           const r = netLength(board, defs, def.net, o);
           if (!r.unrouted && Math.abs(r.length - def.params.target) > (def.params.tolerance ?? 0.05) + 1e-4) stale = true;
@@ -2078,7 +2166,8 @@ globalThis.WaffleLength = (() => {
     };
   }
   function finalizeMeanderSigs(board, defs, list) {
-    for (const d of list) d.sig = meanderSignature(board, defs, d);
+    const idx = list.length > 1 ? meanderBoardIndex(board) : null;
+    for (const d of list) d.sig = meanderSignature(board, defs, d, idx);
     return list;
   }
   // Apply an edit plan to the board (call inside ctx.edit).
@@ -2196,17 +2285,47 @@ globalThis.WaffleLength = (() => {
     const own = items.filter(i => i.kind === "track" && i.net === mine && (!layer || i.layer === layer) && i.points?.length > 1 && !keepsLocked(i, kept));
     const byLayer = new Map();
     for (const i of items) if (i.kind === "track" && i.net === theirs && i.points?.length > 1) { if (!byLayer.has(i.layer)) byLayer.set(i.layer, []); byLayer.get(i.layer).push(i); }
+    const ownCountByLayer = new Map();
+    for (const t of own) ownCountByLayer.set(t.layer, (ownCountByLayer.get(t.layer) || 0) + t.points.length - 1);
+    const otherIdxByLayer = new Map();
+    const getOtherIdx = lay => {
+      if (otherIdxByLayer.has(lay)) return otherIdxByLayer.get(lay);
+      const other = byLayer.get(lay), segs = [];
+      for (const o of other) {
+        const ow = o.width || 0.15;
+        for (let m = 1; m < o.points.length; m++) {
+          const q0 = o.points[m - 1], q1 = o.points[m], ql = Math.hypot(q1[0] - q0[0], q1[1] - q0[1]);
+          if (ql < 1e-6) continue;
+          segs.push({o, m, q0, q1, ql, ow});
+        }
+      }
+      const ownN = ownCountByLayer.get(lay) || 0;
+      const spatial = ownN * segs.length > 64 && globalThis.WaffleSpatial?.create
+        ? globalThis.WaffleSpatial.create(segs, s => {
+            const pad = 2 * s.ow + 0.05 * s.ql + 1e-5;
+            return [Math.min(s.q0[0], s.q1[0]) - pad, Math.min(s.q0[1], s.q1[1]) - pad, Math.max(s.q0[0], s.q1[0]) + pad, Math.max(s.q0[1], s.q1[1]) + pad];
+          }, 4)
+        : null;
+      const idx = {segs, spatial};
+      otherIdxByLayer.set(lay, idx);
+      return idx;
+    };
     for (const t of own) {
-      const other = byLayer.get(t.layer); if (!other) continue;
+      if (!byLayer.has(t.layer)) continue;
+      const {segs: otherSegs, spatial} = getOtherIdx(t.layer), tw = t.width || 0.15;
       for (let j = 1; j < t.points.length; j++) {
         const a = t.points[j - 1], b = t.points[j], len = Math.hypot(b[0] - a[0], b[1] - a[1]);
         if (len < 1e-6) continue;
         const ux = (b[0] - a[0]) / len, uy = (b[1] - a[1]) / len;
+        const qPad = 2 * tw + 1 + 1e-5;
+        const cands = spatial
+          ? spatial.query([Math.min(a[0], b[0]) - qPad, Math.min(a[1], b[1]) - qPad, Math.max(a[0], b[0]) + qPad, Math.max(a[1], b[1]) + qPad])
+          : otherSegs;
         let best = null;
-        for (const o of other) for (let m = 1; m < o.points.length; m++) {
-          const q0 = o.points[m - 1], q1 = o.points[m], ql = Math.hypot(q1[0] - q0[0], q1[1] - q0[1]);
-          if (ql < 1e-6 || Math.abs(ux * (q1[1] - q0[1]) - uy * (q1[0] - q0[0])) / ql > 0.05) continue;
-          const dist = Math.abs((q0[0] - a[0]) * -uy + (q0[1] - a[1]) * ux), w = ((t.width || 0.15) + (o.width || 0.15)) / 2;
+        for (const s of cands) {
+          const {o, m, q0, q1, ql, ow} = s;
+          if (Math.abs(ux * (q1[1] - q0[1]) - uy * (q1[0] - q0[0])) / ql > 0.05) continue;
+          const dist = Math.abs((q0[0] - a[0]) * -uy + (q0[1] - a[1]) * ux), w = (tw + ow) / 2;
           if (dist > 4 * w + 1) continue;
           const p0 = (q0[0] - a[0]) * ux + (q0[1] - a[1]) * uy, p1 = (q1[0] - a[0]) * ux + (q1[1] - a[1]) * uy;
           const overlap = Math.min(len, Math.max(p0, p1)) - Math.max(0, Math.min(p0, p1));
@@ -3307,9 +3426,10 @@ globalThis.WaffleLength = (() => {
     const index = obstacles(shadow, defs, {project: opts.project});
     const trackers = {add: new Map(), remove: new Set(), modify: new Map(), meanderSet: new Map(), meanderRemove: new Set()};
     const fixed = [], failed = [];
+    const mById = {byId};
     for (const def of list) {
       const curDef = trackers.meanderSet.get(def.id) || def;
-      const snap = saveShadow(shadow, byId, trackers, meanderItems(shadow, curDef));
+      const snap = saveShadow(shadow, byId, trackers, meanderItems(shadow, curDef, mById));
       const r = retuneOneOnShadow(shadow, defs, index, byId, trackers, curDef, opts);
       if (r.ok) fixed.push({id: curDef.id, name: curDef.name, net: curDef.net, added: r.added, collapsed: !!r.collapsed});
       else {
@@ -3360,7 +3480,8 @@ globalThis.WaffleLength = (() => {
     const done = new Set(), rev = {}, kept = new Set();
     o = {...o, revision: rev, kept};
     // The meanders tuning may take apart: not those with a locked track.
-    const free = meanders(board).filter(m => !meanderItems(board, m).some(i => Waffle.locks.is(i)));
+    const allMeanders = meanders(board), mIdx = allMeanders.length > 1 ? meanderBoardIndex(board) : null;
+    const free = allMeanders.filter(m => !meanderItems(board, m, mIdx).some(i => Waffle.locks.is(i)));
     const evaluated = evaluate(board, defs, {...o, revision: undefined});
     // A generated pair class also lists pairs from explicitly timed groups.
     // Satisfy those time constraints before marking their nets done.
@@ -3386,7 +3507,7 @@ globalThis.WaffleLength = (() => {
           (Math.min(vp, vn) < want - groupTol || Math.max(vp, vn) > want + groupTol || Math.abs(vp - vn) > ptol || o.retune);
         let pairSnap = null;
         if (pairNeedsRetune) {
-          pairSnap = saveShadow(shadow, byId, trackers, [...existingPair, ...existingSkew].flatMap(m => meanderItems(shadow, m)));
+          pairSnap = saveShadow(shadow, byId, trackers, [...existingPair, ...existingSkew].flatMap(m => meanderItems(shadow, m, {byId})));
           const strippedPair = new Map();
           for (const m of [...existingPair, ...existingSkew]) strippedPair.set(m.id, stripMeanderOnShadow(shadow, trackers.meanderSet.get(m.id) || m, byId, index, trackers));
           invalidate(shadow, [p.positive, p.negative]);
@@ -3473,7 +3594,7 @@ globalThis.WaffleLength = (() => {
         const tolSingle = Math.min(g.tolerance / 2, o.tolerance ?? 0.02);
         let retunedAdded = 0, netSnap = null;
         if (existingSingle.length) {
-          netSnap = saveShadow(shadow, byId, trackers, existingSingle.flatMap(d => meanderItems(shadow, d)));
+          netSnap = saveShadow(shadow, byId, trackers, existingSingle.flatMap(d => meanderItems(shadow, d, {byId})));
           const strippedSingle = new Map();
           for (const d of existingSingle) strippedSingle.set(d.id, stripMeanderOnShadow(shadow, trackers.meanderSet.get(d.id) || d, byId, index, trackers));
           invalidate(shadow, [net]);

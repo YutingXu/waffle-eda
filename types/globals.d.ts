@@ -328,6 +328,8 @@ interface WaffleModelAPI {
     plain(x: unknown): string;
     told(x: object, field: string | number, unit?: string): string;
     gridLimits(kind: string): {min: number; max: number};
+    /** Whether the values of this item field are lengths in mm. */
+    isLength(field: string): boolean;
     presets(unit?: string, kind?: "pcb" | "schematic" | string): number[];
   };
   rad(degrees: number): number;
@@ -682,7 +684,7 @@ interface WaffleConnectivityAPI {
 // ------------------------------------------------------------------ every global (first draft from gen-globals.py --draft)
 
 declare var Waffle: WaffleModelAPI; // app/model.js (hand-typed above)
-declare var WaffleAdaptive: WaffleGen<"WaffleAdaptive">; // app/kernel/runtime/adaptive.js
+declare var WaffleAdaptive: WaffleGen<"WaffleAdaptive">; // app/shell/workbench/adaptive.js
 declare var WaffleAdaptivePrefs: WaffleGen<"WaffleAdaptivePrefs">; // app/shell/prefs-theme-i18n/adaptive-prefs.js
 declare var WaffleAdaptiveSensors: WaffleGen<"WaffleAdaptiveSensors">; // app/shell/workbench/adaptive-sensors.js
 declare var WaffleAdaptiveStats: WaffleGen<"WaffleAdaptiveStats">; // app/shared/adaptive/adaptive-stats.js
@@ -800,7 +802,6 @@ declare var WaffleODBData: WaffleGen<"WaffleODBData">; // app/odb-eda.js
 declare var WaffleOrderKeys: WaffleGen<"WaffleOrderKeys">; // app/shared/encoding-crypto/order-keys.js
 declare var WaffleOverlayScroll: WaffleGen<"WaffleOverlayScroll">; // app/shell/ui/overlay-scroll.js
 declare var WafflePackedBoard: WaffleGen<"WafflePackedBoard">; // app/kernel/model/packed-board.js
-declare var WafflePackedStore: WaffleGen<"WafflePackedStore">; // app/kernel/model/packed-store.js
 declare var WafflePaneHost: WaffleGen<"WafflePaneHost">; // app/shell/workbench/pane-host.js
 declare var WaffleParameterManager: WaffleGen<"WaffleParameterManager">; // app/packages/schematic-authoring/parameter-manager.js
 declare var WafflePartBody: WaffleGen<"WafflePartBody">; // app/packages/mcad-dxf/part-body.js
@@ -811,7 +812,7 @@ declare var WafflePickAndPlace: WaffleGen<"WafflePickAndPlace">; // app/packages
 declare var WafflePointerDrag: WaffleGen<"WafflePointerDrag">; // app/shell/ui/pointer-drag.js
 declare var WafflePolygonPourUI: WaffleGen<"WafflePolygonPourUI">; // app/packages/pcb-pours/polygon-pour-ui.js
 declare var WafflePourManagerUI: WaffleGen<"WafflePourManagerUI">; // app/packages/pcb-pours/pour-manager-ui.js
-declare var WaffleProjectSelection: WaffleGen<"WaffleProjectSelection">; // app/kernel/model/project-selection.js
+declare var WaffleProjectSelection: WaffleGen<"WaffleProjectSelection">; // app/kernel/model/revision-store.js
 declare var WaffleProjectSession: WaffleGen<"WaffleProjectSession">; // app/kernel/runtime/project-session.js
 declare var WaffleProjectWindowClient: WaffleGen<"WaffleProjectWindowClient">; // app/project-window-client.js
 declare var WaffleQueryBuilder: WaffleGen<"WaffleQueryBuilder">; // app/packages/query/query-builder.js
@@ -916,7 +917,7 @@ declare var WaffleChecks: WaffleGen<"WaffleChecks">; // app/checks.js
 declare var WaffleChecksCross: WaffleGen<"WaffleChecksCross">; // app/packages/cross-checks/checks-cross.js
 declare var WaffleCrossFindings: WaffleGen<"WaffleCrossFindings">; // app/packages/cross-checks/cross-findings.js
 declare var WaffleClipHistory: WaffleGen<"WaffleClipHistory">; // app/clip-history.js
-declare var WaffleCollabCRDT: WaffleGen<"WaffleCollabCRDT">; // app/collab-crdt.js
+declare var WaffleCollabCRDT: WaffleGen<"WaffleCollabCRDT">; // app/packages/collab-ui/collab-crdt.js
 declare var WaffleCollabCursors: WaffleGen<"WaffleCollabCursors">; // app/collab-cursors.js
 declare var WaffleCollabLock: WaffleGen<"WaffleCollabLock">; // app/collab-lock.js
 declare var WaffleCollabObjectMotion: WaffleGen<"WaffleCollabObjectMotion">; // app/collab-object-motion.js
@@ -1005,7 +1006,7 @@ declare var WaffleEditSelection: WaffleGen<"WaffleEditSelection">; // app/edit-s
 declare var WaffleEngine: WaffleGen<"WaffleEngine">; // app/engine-core.js
 declare var WaffleERC: WaffleGen<"WaffleERC">; // app/erc.js
 declare var WaffleExtensionDev: WaffleGen<"WaffleExtensionDev">; // app/extension-dev.js
-declare var WaffleExtensionHostWorker: WaffleGen<"WaffleExtensionHostWorker">; // app/extension-host-worker.js
+declare var WaffleExtensionHostWorker: WaffleGen<"WaffleExtensionHostWorker">; // app/shell/extension-host/extension-host-worker.js
 declare var WaffleExtensionNotebookHost: WaffleGen<"WaffleExtensionNotebookHost">; // app/extension-notebook-host.js
 declare var WaffleExtensionPalette: WaffleGen<"WaffleExtensionPalette">; // app/extension-palette.js
 declare var WaffleExtensionPaletteDeclarations: WaffleGen<"WaffleExtensionPaletteDeclarations">; // app/extension-palette-declarations.js
@@ -1029,7 +1030,7 @@ declare var WaffleFlexTransfer: WaffleGen<"WaffleFlexTransfer">; // app/packages
 declare var WaffleFolderCopperWorkerSource: WaffleGen<"WaffleFolderCopperWorkerSource">; // app/folder-copper-worker-source.js
 declare var WaffleFolderDrafts: WaffleGen<"WaffleFolderDrafts">; // app/folder-drafts.js
 declare var WaffleFolderProject: WaffleGen<"WaffleFolderProject">; // app/folder-project.js
-declare var WaffleFolderProjectEngine: WaffleGen<"WaffleFolderProjectEngine">; // app/folder-project-engine.js
+declare var WaffleFolderProjectEngine: WaffleGen<"WaffleFolderProjectEngine">; // app/shell/project-io-staging/folder-project-engine.js
 declare var WaffleFolderProjectUI: WaffleGen<"WaffleFolderProjectUI">; // app/folder-project-ui.js
 declare var WaffleFolderProjectWorkerSource: WaffleGen<"WaffleFolderProjectWorkerSource">; // app/folder-project-worker-source.js
 declare var WaffleFootprintEditor: WaffleGen<"WaffleFootprintEditor">; // app/footprint-editor.js
@@ -1047,7 +1048,6 @@ declare var WaffleFormat2Models: WaffleGen<"WaffleFormat2Models">; // app/format
 declare var WaffleFormat2Units: WaffleGen<"WaffleFormat2Units">; // app/format-2-units.js
 declare var WaffleFormat2Upgrades: WaffleGen<"WaffleFormat2Upgrades">; // app/format-2-upgrades.js
 declare var WaffleFormat2Values: WaffleGen<"WaffleFormat2Values">; // app/format-2-values.js
-declare var WaffleFormat2Worker: WaffleGen<"WaffleFormat2Worker">; // app/format-2-worker.js
 declare var WaffleFrameConversion: WaffleGen<"WaffleFrameConversion">; // app/frame-conversion.js
 declare var WaffleGenericParts: WaffleGen<"WaffleGenericParts">; // app/generic-parts.js
 declare var WaffleGenericPartsUI: WaffleGen<"WaffleGenericPartsUI">; // app/generic-parts-ui.js
@@ -1083,7 +1083,7 @@ declare var WaffleI18n: WaffleGen<"WaffleI18n">; // app/i18n.js
 declare var WaffleI18nCore: WaffleGen<"WaffleI18nCore">; // app/i18n-core.js
 declare var WaffleI18nDOM: WaffleGen<"WaffleI18nDOM">; // app/i18n-dom.js
 declare var WaffleIDF: WaffleGen<"WaffleIDF">; // app/mcad-idf.js
-declare var WaffleIdle: WaffleGen<"WaffleIdle">; // app/idle.js
+declare var WaffleIdle: WaffleGen<"WaffleIdle">; // app/shell/loader-workers/idle.js
 declare var WaffleIDX: WaffleGen<"WaffleIDX">; // app/mcad-idx.js
 declare var WaffleImpedance: WaffleGen<"WaffleImpedance">; // app/impedance.js
 declare var WaffleImpedanceChecks: WaffleGen<"WaffleImpedanceChecks">; // app/impedance-checks.js
@@ -1178,10 +1178,6 @@ declare var WaffleGeometryReceipts: {
     {features: readonly import("../app/kernel/geometry/resolved-geometry").Feature[]; ambiguous: boolean};
   boardItemBounds(project: Project, doc: PcbDocument, defs: Map<string, Definition>):
     ((item: Item) => import("../app/kernel/geometry/resolved-geometry").Bounds | null) | null;
-  boardItemGeometry(project: Project, doc: PcbDocument, defs: Map<string, Definition>):
-    ((item: Item) => {bounds: import("../app/kernel/geometry/resolved-geometry").Bounds | null;
-      features: readonly import("../app/kernel/geometry/resolved-geometry").Feature[];
-      bores: readonly {bore: import("../app/kernel/geometry/resolved-geometry").Bore; bounds: import("../app/kernel/geometry/resolved-geometry").Bounds}[]}) | null;
   ownerBounds(view: import("../app/kernel/geometry/resolved-geometry").GeometryView,
     owner: import("../app/kernel/geometry/resolved-geometry").Owner): import("../app/kernel/geometry/resolved-geometry").Bounds | null;
 } | undefined;
@@ -1258,7 +1254,7 @@ declare var WafflePourAnim: WaffleGen<"WafflePourAnim">; // app/pour-anim.js
 declare var WafflePourManager: WaffleGen<"WafflePourManager">; // app/pour-manager.js
 declare var WafflePourPaint: WaffleGen<"WafflePourPaint">; // app/shell/canvas-host/pour-paint.js
 declare var WafflePourPreview: WaffleGen<"WafflePourPreview">; // app/pour-preview.js
-declare var WafflePower: WaffleGen<"WafflePower">; // app/power.js
+declare var WafflePower: WaffleGen<"WafflePower">; // app/shell/loader-workers/power.js
 declare var WafflePref: WaffleGen<"WafflePref">; // app/theme.js
 declare var WafflePreferredValues: WaffleGen<"WafflePreferredValues">; // app/preferred-values.js
 declare var WafflePrefs: WaffleGen<"WafflePrefs">; // app/prefs.js

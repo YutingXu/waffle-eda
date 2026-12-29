@@ -14,7 +14,8 @@ const root = path.join(__dirname, "../..");
 const sample = path.join(root, "extensions/examples/silk-labels");
 const manifest = JSON.parse(fs.readFileSync(path.join(sample, "waffle-extension.json"), "utf8"));
 manifest.contributes.keybindings = ["Ctrl+Alt+Shift+F8", "Ctrl+Alt+Shift+F9"].map(key => ({command:"silkLabels.generate", key}));
-const samplePackage = Buffer.from(JSON.stringify({manifest, files:{"main.js":fs.readFileSync(path.join(sample, "main.js"), "utf8")}}));
+const packageOf = manifest => Buffer.from(JSON.stringify({manifest, files:{"main.js":fs.readFileSync(path.join(sample, "main.js"), "utf8")}}));
+const samplePackage = packageOf(manifest);
 
 async function demo(browser) {
   const page = await browser.newPage({viewport:{width:1280, height:800}, reducedMotion:"reduce"});
@@ -42,10 +43,10 @@ async function choose(page, trigger, file) {
   const [chooser] = await Promise.all([page.waitForEvent("filechooser"), trigger.click()]);
   await chooser.setFiles(file);
 }
-async function consent(page, m) {
+async function consent(page, m, buffer = samplePackage) {
   await button(m, "Install").click();
   await choose(page, page.getByRole("menuitem", {name:"Install from package…", exact:true}),
-    {name:"silk-labels.waffle-extension", mimeType:"application/json", buffer:samplePackage});
+    {name:"silk-labels.waffle-extension", mimeType:"application/json", buffer});
   const d = dialog(page, "Install Silkscreen Label Generator?");
   await d.waitFor();
   return d;
@@ -102,8 +103,19 @@ async function installConsent(browser) {
     // Uninstall (on the detail bar) asks first, then removes it.
     await row.click();
     await button(m.locator(".ui-manager-bar"), "Uninstall").click();
-    await button(dialog(page, "Uninstall " + manifest.name), "Uninstall").click();
+    await button(dialog(page, "Uninstall " + manifest.name + "?"), "Uninstall").click();
     await page.waitForFunction(id => !WaffleExtensions.list().some(e => e.id === id), manifest.id);
+    // An extension that asks for nothing is installed, and allowed again after its answer is forgotten, by the same question.
+    d = await consent(page, m, packageOf({...manifest, permissions:[], contributes:{}}));
+    await d.getByText("No permissions. It cannot read or change the design.").waitFor();
+    await button(d, "Install").click();
+    await page.waitForFunction(id => WaffleExtensions.list().some(e => e.id === id), manifest.id);
+    await page.evaluate(id => { const all = JSON.parse(localStorage.getItem("atrium.ext.grants.v1")); delete all[id]; localStorage.setItem("atrium.ext.grants.v1", JSON.stringify(all)); }, manifest.id);
+    await row.click();
+    await button(m.locator(".ui-manager-bar"), "Activate").click();
+    d = dialog(page, "Allow " + manifest.name + "?");
+    await button(d, "Allow").click();
+    await m.locator('[data-extension="' + manifest.id + '"] .ui-badge', {hasText:"Active"}).waitFor();
   } finally { await page.close(); }
 }
 
@@ -136,7 +148,7 @@ async function extensionsManager(browser) {
     let state = await reachable(page, m);
     assert.deepEqual(state.shown, ["Activate"], "Installed: the bar shows Activate, not Disable beside it");
     assert.deepEqual(state.all, ["Activate", "Disable"], "Installed (built-in): Disable and Activate are both reachable");
-    await bar.getByText("AI Assistant", {exact:true}).waitFor();
+    await bar.getByText("AI assistant", {exact:true}).waitFor();
     // An extension that is only installed offers Activate; Disable is in its row's menu (OWNER-DECISIONS section 7).
     assert.equal(await m.locator('[data-extension="waffle.ai-assistant"] .ui-badge', {hasText:"Installed"}).count(), 1);
     await button(bar, "Activate").waitFor();
@@ -215,8 +227,9 @@ async function browseExtensions(browser) {
     await d.getByText("Waffle samples · 1 extension", {exact:true}).waitFor();
     await d.getByText("Loaded waffle-samples.json. Choose each package file to install; it is checked against the index.").waitFor();
     for (const label of ["SHA-256", "Package", "Signature"]) await d.locator(".ui-prop-row", {hasText:label}).first().waitFor();
-    // Install from file… is a start utility acting on the selected package; it installs through the consent prompt.
-    const install = button(d.locator(".ui-split-foot-start"), "Install from file…");
+    // Install from file… is the main action on the selected package, beside a plain Close; it installs through the consent prompt.
+    const install = button(d, "Install from file…");
+    assert.deepEqual(await d.locator('.ui-split-foot [data-variant="primary"]').allTextContents(), ["Install from file…"]);
     await choose(page, install, {name:"silk-labels.waffle-extension", mimeType:"application/json", buffer:samplePackage});
     const prompt = dialog(page, "Install Silkscreen Label Generator?");
     await button(prompt, "Install").click();
@@ -283,7 +296,7 @@ async function snapGridAndKeys(browser) {
 
     // Keyboard shortcuts: Enter in the search keeps it open; Restore defaults… needs a binding of yours.
     await page.evaluate(() => WaffleKeymap.open());
-    const keys = dialog(page, "Keyboard shortcuts editor");
+    const keys = dialog(page, "Keyboard shortcuts");
     const search = keys.getByRole("searchbox", {name:"Search shortcuts"});
     await search.waitFor();
     await search.press("Enter");
@@ -445,8 +458,63 @@ async function bundledCommands(browser) {
   } finally { await page.close(); }
 }
 
+// What an extension asks: its own questions, leave to change the design, and the review of a change. The extension picks
+// the moment, so an Enter meant for the design neither accepts nor disables anything; Escape decides nothing for good.
+async function extensionAsks(browser) {
+  const page = await demo(browser), id = "test.asks", ask = page.locator("dialog.ext-prompt[open]");
+  try {
+    await page.evaluate(async id => {
+      const h = WaffleNavHost, commands = ["input", "pick", "confirm", "write"];
+      h.selectDocument(h.project().documents.find(d => d.kind === "pcb").id);
+      const tracks = h.doc().items.filter(i => i.kind === "track").slice(0, 12).map(i => i.id);
+      await WaffleLazy.need("WaffleExtensions");
+      window.asks = WaffleExtensions.install({
+        "waffle-extension.json": JSON.stringify({id, name:"Track helper with a long name", version:"1.0.0", apiVersion:1, main:"main.js",
+          permissions:["read:project", "ui:command", "propose:edits", "write:edits"], activationEvents:commands.map(c => "onCommand:asks." + c)}),
+        "main.js":`let n = 0; exports.activate = api => {
+          const add = (name, run) => api.commands.register("asks." + name, run);
+          add("input", () => api.ui.showInputBox({title:"Label", value:"REV A"}));
+          add("pick", () => api.ui.showQuickPick([{label:"Top", detail:"12 labels"}, "Bottom"], {title:"Layer"}));
+          add("confirm", () => api.ui.confirm("Every label is replaced.", {title:"Replace the labels?", confirm:"Replace"}));
+          add("write", () => { n++; return api.transaction("Move tracks", tx => { for (const id of ${JSON.stringify(tracks)}) tx.move(id, n, 0); }).then(r => r.applied); });
+        };`});
+    }, id);
+    await button(page.locator("dialog.ext-consent[open]"), "Install").click();
+    await page.evaluate(() => window.asks);
+    const live = () => page.evaluate(id => [WaffleExtensions.list().find(e => e.id === id).status, WaffleExtensions.permissions(id).live["write:edits"]], id);
+    const answers = async (command, ...presses) => {
+      const answer = page.evaluate(command => WaffleExtensions.execute("asks." + command), command);
+      answer.catch(() => {}); // Disable extension rejects it before the click has returned
+      for (const press of presses) {
+        await ask.waitFor();
+        const out = await ask.evaluate(d => {
+          const box = d.getBoundingClientRect(), pad = parseFloat(getComputedStyle(d).paddingInlineStart);
+          return [...d.querySelectorAll(".work-actions button, input")].filter(n => { const r = n.getBoundingClientRect(); return r.width < 12 || r.left < box.left + pad - 1 || r.right > box.right - pad + 1; }).length;
+        });
+        assert.equal(out, 0, command + ": every button and checkbox keeps its size inside the dialog's padding");
+        await (typeof press === "string" ? page.keyboard.press(press) : ask.getByRole("button", press).click());
+      }
+      return answer;
+    };
+    const named = name => ({name, exact:true});
+    assert.equal(await answers("input", "Enter"), "REV A");
+    assert.equal(await answers("pick", {name:/^Bottom/}), "Bottom");
+    assert.equal(await answers("confirm", named("Replace")), true);
+    assert.equal(await answers("confirm", "Enter"), false, "Enter as the question opens declines it");
+    assert.equal(await answers("write", named("Review…"), named("Apply selected")), 12);
+    assert.equal(await answers("write", named("Allow once")), 12);
+    assert.equal(await answers("write", "Enter", "Escape", "Escape"), 0);
+    assert.deepEqual(await live(), ["active", "ask"], "neither key disabled the extension or answered for later edits");
+    assert.equal(await answers("write", named("Deny")), 0);
+    assert.deepEqual(await live(), ["active", false], "Deny is remembered");
+    assert.equal(await answers("input", named("Cancel")), null);
+    await answers("confirm", named("Disable extension")).catch(() => {});
+    assert.equal((await live())[0], "disabled");
+  } finally { await page.close(); }
+}
+
 async function extensionDialogs(browser) {
-  for (const check of [bundledCommands, panelReopen, installConsent, extensionsManager, newExtension, browseExtensions, scripting, snapGridAndKeys, macroAndAI]) {
+  for (const check of [bundledCommands, panelReopen, installConsent, extensionAsks, extensionsManager, newExtension, browseExtensions, scripting, snapGridAndKeys, macroAndAI]) {
     await check(browser);
     console.log("PASS " + check.name);
   }

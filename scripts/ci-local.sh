@@ -250,6 +250,7 @@ for step in $steps; do
              run "clean worker build" python3 tests/maintenance/generated-assets.py
              run "i18n-extract tests" python3 tests/maintenance/i18n-extract.py
              run "counted nouns" app_script_checks tests/maintenance/counted-nouns.cjs
+             run "raw words" app_script_checks tests/maintenance/raw-words.cjs
              run "startup-budget --static" scripts/startup-budget.sh --static
              run "compat-guard --check" python3 scripts/compat-guard.py --check
              run "independent native format reader" python3 tests/formats/format-2-independent-reader.py

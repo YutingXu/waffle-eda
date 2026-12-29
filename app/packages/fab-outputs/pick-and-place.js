@@ -18,7 +18,7 @@ globalThis.WafflePickAndPlace = (() => {
 
   const CENTROID_MODES = Object.freeze([
     Object.freeze(["pad-bbox", "Pad extents (IPC-7351)"]),
-    Object.freeze(["pad-mean", "Pad center mean"]),
+    Object.freeze(["pad-mean", "Pad centre mean"]),
     Object.freeze(["pad-area", "Pad area weighted"]),
     Object.freeze(["origin", "Footprint origin"])
   ]);
@@ -1219,6 +1219,13 @@ globalThis.WafflePickAndPlace = (() => {
     return label;
   }
 
+  // The same in a person's words, for the preview; the files keep the short form.
+  function ruleWords(rule) {
+    if (rule.source === "component") return "Set on the component";
+    const from = {"job-override": "This export", "project-override": "This project", "profile-override": "Fab profile"}[rule.source] || "Assembler profile";
+    return rule.note || from + ": " + ({ref: "reference", mpn: "MPN", value: "value", footprint: "footprint"}[rule.match] || rule.match) + " " + rule.pattern;
+  }
+
   function rulesSummary(rules) {
     if (!Array.isArray(rules) || !rules.length) return "";
     return rules.map(ruleSummary).filter(Boolean).join(" + ");
@@ -1400,7 +1407,7 @@ globalThis.WafflePickAndPlace = (() => {
             size: "sm", doc: domDoc,
             run: () => { state.overrides.splice(idx, 1); renderRules(); renderPreview(); }
           });
-          list.append(K.toolbar([matchSel, patField, offField, modeSel, centroidSel, delBtn], {label: "Override rule " + (idx + 1), wrap: true}));
+          list.append(K.toolbar([K.toolbarField("Match", matchSel), patField, "|", K.toolbarField("Rotation", offField), K.toolbarField("Mode", modeSel), "|", K.toolbarField("Centroid", centroidSel), delBtn], {label: "Override rule " + (idx + 1), wrap: true}));
         });
       }
     }
@@ -1441,7 +1448,7 @@ globalThis.WafflePickAndPlace = (() => {
             fixed(r.cam[1], 3) + " mm",
             r.centroidShifted ? K.badge(dStr, "info") : "—",
             r.rotationOffset ? K.badge(rotStr, "accent") : rotStr,
-            r.rotationRules?.length ? rulesSummary(r.rotationRules) : (r.rotationRule ? ruleSummary(r.rotationRule) : "—")
+            (r.rotationRules?.length ? r.rotationRules : r.rotationRule ? [r.rotationRule] : []).map(ruleWords).join(", then ") || "—"
           ];
           for (let i = 0; i < cells.length; i++) {
             const td = domDoc.createElement("td");

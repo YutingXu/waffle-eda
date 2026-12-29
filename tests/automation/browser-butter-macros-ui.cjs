@@ -95,11 +95,13 @@ async function walk(browser, profile, shots) {
     await page.evaluate(() => WafflePrefs.set("butter.query", true));
 
     // Replay: steps and before/after in the shared review, applied as one Undo step.
-    await page.evaluate(ids => WaffleNavHost.select(ids, ids[0]), ids);
+    await page.evaluate(ids => { const h = WaffleNavHost; h.edit(() => { h.project().units = "mil"; }); h.select(ids, ids[0]); }, ids);
     await panel.locator(".ui-row", {hasText:"Widen tracks"}).hover();
     await panel.locator(".ui-row", {hasText:"Widen tracks"}).getByRole("button", {name:"Run…"}).click();
     let dialog = page.locator("dialog[open].intel-review-dialog");
     await dialog.waitFor();
+    // Lengths read in the project's unit, as every dialog that edits them shows them.
+    assert.match((await dialog.locator(".ui-diff").first().innerText()).replace(/\s+/g, " "), /^24\.803 mil → 19\.685 mil$/);
     await shot(page, "9-replay", "dialog[open].intel-review-dialog");
     await dialog.getByRole("button", {name:/^Apply/}).click();
     await panel.locator(".ui-notice", {hasText:"2 changes applied as one step"}).waitFor();
@@ -108,6 +110,31 @@ async function walk(browser, profile, shots) {
     await panel.locator(".ui-notice").getByRole("button", {name:"Undo"}).click();
     await panel.locator(".ui-notice", {hasText:"Undone"}).waitFor();
     assert.deepEqual(await widths(ids), [0.63, tracks[1].width]);
+
+    // The lengths of other objects do too: a board's grid, a component's height and a pour's settings.
+    await page.evaluate(async () => {
+      WafflePrefs.set("butter.numericFields", true);
+      await WaffleLazy.need(["WaffleButterEditor", "WafflePolygonPour"]);
+      const h = WaffleNavHost, doc = h.doc(), part = doc.items.find(i => i.kind === "part");
+      const pour = {...WafflePolygonPour.make([[500, 500], [510, 500], [510, 510]], {layer:"Top"}), fillMode:"hatched"};
+      h.edit(() => { part.height = 1; doc.items.push(pour); });
+      const set = (target, source) => ({command:"butter.numericFields.set", args:{target:{documentId:doc.id, ...target}, source}}), item = (itemId, field) => ({scope:"item", itemId, path:[field]});
+      await WaffleButterEditor.apply("butter.macros.save", {macro:{format:"waffle-macro", version:1, name:"Sizes", alias:"sizes", steps:[
+        set({scope:"document", path:["grid"]}, "0.508 mm"), set(item(part.id, "height"), "2.54 mm"), set(item(pour.id, "hatchPitch"), "1.27 mm"), set(item(pour.id, "reliefAirGap"), "0 mm")]}});
+      WaffleMacrosUI.render();
+    });
+    await panel.locator(".ui-row", {hasText:"Sizes"}).hover();
+    await panel.locator(".ui-row", {hasText:"Sizes"}).getByRole("button", {name:"Run…"}).click();
+    await dialog.waitFor();
+    const sizes = (await dialog.locator(".ui-diff").allInnerTexts()).map(text => text.replace(/\s+/g, " "));
+    assert.deepEqual(sizes.map(text => text.split(" → ")[1]).sort(), ["0 mil", "100 mil", "20 mil", "50 mil"], await dialog.innerText());
+    await dialog.getByRole("button", {name:"Cancel"}).click();
+    await page.evaluate(async () => {
+      const {result} = await WaffleButter.run("butter.macros.list");
+      await WaffleButterEditor.apply("butter.macros.remove", {id:result.records.find(m => m.alias === "sizes").id});
+      WafflePrefs.set("butter.numericFields", false);
+      WaffleMacrosUI.render();
+    });
 
     // Stopped: nothing selected, so the step fails and nothing changes.
     await page.evaluate(() => WaffleNavHost.select([]));

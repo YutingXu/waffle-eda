@@ -29,7 +29,7 @@ sch.items.push(textStr, textFrame, orgFrame, note, richNote, busEntry, noErc, gr
 A.validate(project);
 
 // 1. SCH_KINDS labels.
-for (const [k, lbl] of [["label", "Text"], ["textframe", "Text Frame"], ["note", "Note"], ["busentry", "Bus Entry"], ["noerc", "No ERC"], ["graphic", "Graphic"], ["image", "Image"], ["imageMarkup", "Image Annotation"]])
+for (const [k, lbl] of [["label", "Text"], ["textframe", "Text frame"], ["note", "Note"], ["busentry", "Bus entry"], ["noerc", "No ERC"], ["graphic", "Graphic"], ["image", "Image"], ["imageMarkup", "Image annotation"]])
   assert.equal(L.SCH_KINDS[k], lbl);
 
 // 2. Enumeration and cell metadata.
@@ -38,16 +38,16 @@ assert.ok(all.length === sch.items.length && all.every(r => L.SCH_KINDS[r.kind])
 const wantText = {kind: "Text", name: "Rev A", value: "", layer: "", net: "", x: 10, y: 20, width: null, size: undefined, drill: null, rotation: 90, length: null, sheet: sch.name, locked: "No"};
 assert.deepEqual(Object.fromEntries(Object.keys(wantText).map(k => [k, byId.get(textStr.id).cells[k]])), wantText);
 for (const [item, kind, lbl, name, x, y, rot] of [
-  [textFrame, "textframe", "Text Frame", "Frame details", 30, 40, null],
-  [orgFrame, "textframe", "Text Frame", "Power Supply", 0, 0, null],
+  [textFrame, "textframe", "Text frame", "Frame details", 30, 40, null],
+  [orgFrame, "textframe", "Text frame", "Power Supply", 0, 0, null],
   [note, "note", "Note", "Check R1", 50, 60, null],
   [richNote, "note", "Note", "Rich note", 55, 65, null],
-  [busEntry, "busentry", "Bus Entry", "", 70, 80, 180],
+  [busEntry, "busentry", "Bus entry", "", 70, 80, 180],
   [noErc, "noerc", "No ERC", "", 90, 100, null],
   [graphic, "graphic", "Graphic", "", 15, 25, null],
   [image, "image", "Image", "", 12, 18, null],
   [assetImage, "image", "Image", "", 14, 22, 90],
-  [imageMarkup, "imageMarkup", "Image Annotation", "", undefined, undefined, null],
+  [imageMarkup, "imageMarkup", "Image annotation", "", undefined, undefined, null],
   [penStroke, "note", "Note", "Pen stroke", 40, 45, null],
   [highlightStroke, "note", "Note", "Highlight", 42, 48, null]
 ]) {

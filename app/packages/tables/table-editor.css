@@ -20,7 +20,7 @@
 .table-cell[aria-selected=true]{background:color-mix(in srgb,var(--selection) 60%,var(--paper))}
 .table-cell.current{outline:var(--focus-w) solid var(--accent);outline-offset:calc(-1 * var(--focus-w))}
 .table-cell[data-state=error]{color:var(--error);box-shadow:inset var(--s-2) 0 var(--error)}
-.table-col{z-index:2}
+.table-col{z-index:2;align-content:center}
 /* The grid is flush with the stage; its first column's text starts on the dialog's text edge (docs/ui-library.md › Edges, E1),
    as a flush .ui-table's first cells do. */
 .table-cell.first,.table-col.first{padding-inline-start:var(--s-16)}

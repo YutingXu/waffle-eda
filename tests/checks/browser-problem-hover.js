@@ -137,7 +137,7 @@ async function desktop(browser, {theme, shots}) {
     assert.match(c.meta, /Warning/);
     assert.ok(c.text.includes(m.text), "the card says what is wrong: " + m.text);
     for (const name of m.objects) assert.ok(c.text.includes(name), "the card names " + name);
-    assert.ok(c.actions.includes("Show in Messages"));
+    assert.ok(c.actions.includes("Show in messages"));
     assert.equal(c.tooltip, false, "no object hover card on top of it");
     assert.equal(c.preview, false, "no connection preview card on top of it");
     assert.equal(c.active, c.before, "the card takes no focus");
@@ -243,7 +243,7 @@ async function desktop(browser, {theme, shots}) {
     c = await hover(page, ins[0]);
     assert.equal(c.title, ins[0].titles[0]);
     assert.equal(c.dot, "insight");
-    assert.match(c.meta, /Tip|Advice/);
+    assert.match(c.meta, /^Hint$/);
     placed(c, ins[0], "Insight");
     await screenshot(page, shots, "insight-" + theme);
     const away2 = await empty(page);
@@ -362,7 +362,7 @@ async function underMarker(browser) {
     const wrong = [], seen = [];
     const reset = () => page.evaluate(async () => {
       WaffleNavHost.select([]); WaffleDRCView.focus(null); WaffleSchMarkers.focus(null); globalThis.WaffleDRCInspector?.close?.();
-      if (WaffleInsightsUI.cardFor()) document.querySelector(".insight-card .insight-close").click();
+      if (WaffleInsightsUI.cardFor()) document.querySelector(".insight-card .ui-close").click();
       await new Promise(r => setTimeout(r, 550));
     });
     const now = open => page.evaluate(open => ({ids: WaffleNavHost.selection(), open: !!Function("return " + open)()}), open);

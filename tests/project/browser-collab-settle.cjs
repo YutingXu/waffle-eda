@@ -139,13 +139,16 @@ const design = Waffle.validate({
         };
         const beforeUndo = await m.host.evaluate(() => WaffleNavHost.undoSteps().history.length);
         await m.host.evaluate(async ({base, theirs}) => {
-          window.confirm = () => true;
           await WaffleLazy.need(["WaffleMergeUI", "WaffleFolderProjectUI"]);
           await WaffleMergeUI.open(WaffleNavHost, {base, ours: JSON.parse(JSON.stringify(WaffleNavHost.project())), theirs,
             active: () => true, folder: {}, verifyStages: async () => {}});
         }, {base: baseMerge, theirs});
         const dlg = m.host.locator("dialog[open]").last();
-        await dlg.getByRole("button", {name: /Apply/i}).click(); await dlg.waitFor({state: "detached"});
+        await dlg.getByRole("button", {name: /Apply/i}).click();
+        const ask = m.host.getByRole("dialog", {name: /^Apply with \d+ conflicts? unresolved\?$/});
+        await Promise.race([ask.waitFor(), dlg.waitFor({state: "detached"})]);
+        if (await ask.count()) await ask.getByRole("button", {name: "Apply", exact: true}).click();
+        await m.host.waitForFunction(() => !document.querySelector("dialog[open]"));
         assert.equal(await m.host.evaluate(() => WaffleNavHost.undoSteps().history.length), beforeUndo + 1);
         const merged = await mquiet(), mitems = merged.docs.flat(), mof = id => mitems.find(i => i.id === id);
         assert.deepEqual([mof("v1").x, mof("v2").x], [15, 35]); assert.deepEqual(mof("dim").points, [[15, 10], [35, 10]]);

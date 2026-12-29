@@ -56,8 +56,8 @@
 .se-table tr.sel td {background:var(--selection)}
 .se-table td:first-child input {width:44px}
 .se-table input[data-col=length] {min-inline-size:calc(5ch + 2 * var(--s-8) + 2px)}
-.se-table-actions {display:flex;gap:var(--s-6);flex-wrap:wrap;margin:var(--s-6) 0}
-.se-paste {width:100%;font-family:var(--mono);resize:vertical}
+.se-table-actions {display:flex;gap:var(--s-6);flex-wrap:wrap}
+.se-paste {font-family:var(--mono);resize:vertical}
 .se-param .fe-field {grid-template-columns:minmax(0,1fr)}
 .se-param .fe-field span {display:none}
 
@@ -89,6 +89,7 @@
 .lib-tree-more {justify-self:start;margin:var(--s-2) var(--s-8)}
 .lib-badges {display:flex;align-items:center;gap:var(--s-4)}
 .lib-detail {overflow:auto;min-height:0;padding:var(--s-8)}
+.lib-detail > .ui-empty {margin:0}
 .lib-inspector-body {display:flex;flex-direction:column;gap:var(--s-6)}
 .lib-detail-head {display:flex;align-items:flex-start;gap:var(--s-6)}
 .lib-detail-title {display:grid;flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
@@ -113,7 +114,7 @@
 .lib-editor-surface input:not([type=checkbox],[type=radio]),.lib-editor-surface select,.panel-library select {font-variant-numeric:tabular-nums}
 
 /* Symbol editor: "Use footprint of" preview of the current footprint */
-.se-fp-preview {display:block;width:100%;height:96px;margin:4px 0;border:1px solid var(--line);border-radius:var(--r-md);background:var(--canvas-bg)}
+.se-fp-preview {display:block;width:100%;height:96px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--canvas-bg)}
 
 /* ---------------- library status, update review (library-diff.js) and checks */
 .lib-credit {overflow-wrap:anywhere;font-size:var(--fs-11);color:var(--muted)}
@@ -125,16 +126,17 @@
 .ld-svg .ld-old {fill:none;stroke:var(--muted);stroke-dasharray:4 3;opacity:.7}
 .ld-svg .ld-new {fill:none;stroke:var(--ink)}
 .ld-svg .ld-yard {stroke-dasharray:2 2}
-.ld-svg .ld-same {fill:var(--soft);stroke:var(--muted)}
-.ld-svg .ld-add {fill:var(--ok-ink);stroke:var(--ok-ink);fill-opacity:.55}
-.ld-svg .ld-del {fill:var(--error-ink);stroke:var(--error-ink);fill-opacity:.35}
-.ld-svg .ld-mod {fill:var(--warn-ink);stroke:var(--warn-ink);fill-opacity:.55}
-.ld-svg .ld-was {fill:none;stroke:var(--warn-ink);stroke-dasharray:3 2}
+/* The well's own inks (docs/ui-library.md, A drawing in a well). A light fill, so the numbers on it read. */
+.ld-svg .ld-same {fill:var(--muted);stroke:var(--muted);fill-opacity:.2}
+.ld-svg .ld-add {fill:var(--success);stroke:var(--success);fill-opacity:.25}
+.ld-svg .ld-del {fill:var(--danger);stroke:var(--danger);fill-opacity:.25}
+.ld-svg .ld-mod {fill:var(--warning);stroke:var(--warning);fill-opacity:.25}
+.ld-svg .ld-was {fill:none;stroke:var(--warning);stroke-dasharray:3 2}
 .ld-svg line.ld-add,.ld-svg line.ld-del,.ld-svg line.ld-mod,.ld-svg line.ld-same {stroke-width:2px}
 .ld-svg .ld-num {fill:var(--ink);stroke:none;text-anchor:middle;dominant-baseline:central;font-family:var(--mono)}
 .ld-legend {display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-4) var(--s-12);margin:var(--s-6) 0;color:var(--muted);font-size:var(--fs-11);line-height:round(var(--lh-loose) * 1em,1px)}
 .ld-key-label {display:inline-flex;align-items:center;gap:var(--s-4);white-space:nowrap}
-.ld-key {width:var(--s-12);border-top:3px solid}
+.ld-key {width:var(--s-24);border-top:2px solid}
 .ld-key.ld-add {color:var(--success)}
 .ld-key.ld-del {color:var(--error)}
 .ld-key.ld-mod,.ld-key.ld-was {color:var(--warning)}

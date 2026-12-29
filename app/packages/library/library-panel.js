@@ -597,7 +597,8 @@ globalThis.WaffleLibrary = (() => {
         if (tips.has(k) && !p.hidden && !tips.get(k).hidden) warnings.push("Pins " + tips.get(k).number + " and " + p.number + " share a connection point.");
         tips.set(k, p);
       }
-      if ((sym.parts || 1) > 1) for (let g = 1; g <= sym.parts; g++) if (!(sym.pins || []).some(p => p.part === g)) warnings.push("Gate " + String.fromCharCode(64 + g) + " has no pins.");
+      if (!sym.pins?.length) { if (!globalThis.WaffleSchObjects?.notElectrical(null, def)) warnings.push("This symbol has no pins."); }
+      else if ((sym.parts || 1) > 1) for (let g = 1; g <= sym.parts; g++) if (!(sym.pins || []).some(p => p.part === g)) warnings.push("Gate " + String.fromCharCode(64 + g) + " has no pins.");
     }
     if (fp) for (const x of checkFootprint(fp, o)) if (x.level === "error") errors.push(x.message); else if (x.level === "warning" && o.footprintWarnings !== false) warnings.push(x.message);
     if (Array.isArray(def.footprints) && def.footprints.length) {
@@ -842,9 +843,30 @@ globalThis.WaffleLibrary = (() => {
       if (changed.length) o.touched?.push({doc: d, items: changed});
       if (before) {
         const after = A.connectivity(d, defsById());
-        for (const item of d.items) if (touched.has(item.id)) {
-          for (const [key, net] of before.byPin) if (key.startsWith(item.id + "/") && !after.byPin.has(key)) {
-            const pin = key.slice(item.id.length + 1);
+        const touchedIds = new Set();
+        let hasSlashId = false;
+        for (const id of touched) {
+          const sid = String(id);
+          touchedIds.add(sid);
+          if (sid.includes("/")) hasSlashId = true;
+        }
+        const lostByPart = new Map();
+        for (const [key, net] of before.byPin) {
+          if (after.byPin.has(key)) continue;
+          for (let pos = key.indexOf("/"); pos !== -1; pos = key.indexOf("/", pos + 1)) {
+            const id = key.slice(0, pos);
+            if (touchedIds.has(id)) {
+              let list = lostByPart.get(id);
+              if (!list) lostByPart.set(id, list = []);
+              list.push([key.slice(pos + 1), net]);
+            }
+            if (!hasSlashId) break;
+          }
+        }
+        for (const item of d.items) {
+          const lost = lostByPart.get(String(item.id));
+          if (!lost) continue;
+          for (const [pin, net] of lost) {
             report.disconnected.push(item.ref + "." + pin);
             report.lostNets.push({ref: item.ref, pin, net, doc: d.name});
           }
@@ -1223,8 +1245,8 @@ globalThis.WaffleLibrary = (() => {
   }
   function readLibraryFile(text, fileName = "", onEntry) {
     let data;
-    try { data = JSON.parse(String(text).replace(/^﻿/, "")); } catch { throw Error("This is not a Waffle library file (.atrlib JSON)."); }
-    if (!isObj(data) || data.format !== "atrium-library" || data.version !== 1 || !Array.isArray(data.defs)) throw Error("This is not a Waffle library file (format atrium-library, version 1).");
+    try { data = JSON.parse(String(text).replace(/^﻿/, "")); } catch { throw Error("This is not a Waffle library file. Choose an .atrlib file."); }
+    if (!isObj(data) || data.format !== "atrium-library" || data.version !== 1 || !Array.isArray(data.defs)) throw Error("This is not a Waffle library file, or it comes from a newer Waffle.");
     const warnings = [], defs = [], ids = new Set(), removed = [];
     for (const [index,raw] of data.defs.entries()) {
       const def = scrub(raw, removed);
@@ -1286,15 +1308,17 @@ globalThis.WaffleLibrary = (() => {
     }
     return {added, removed, moved, resized};
   }
-  function landChanges(change) {
-    const {before, pad, fields} = change, text = [];
-    if (fields.includes("w") || fields.includes("h")) text.push("size " + before.w + "×" + before.h + " → " + pad.w + "×" + pad.h);
-    for (const k of fields) if (k !== "w" && k !== "h") {
-      const label = k.replace(/[A-Z]/g, s => " " + s.toLowerCase());
-      const pretty = v => v == null ? "default" : typeof v === "object" ? stable(v) : String(v);
-      text.push(label + " " + pretty(padValue(before, k)) + " → " + pretty(padValue(pad, k)));
-    }
-    return text;
+  // A land field's value as a person reads it.
+  function landValue(p, k) {
+    const v = padValue(p, k);
+    return v == null ? "default" : typeof v === "object" ? stable(v) : typeof v === "boolean" ? v ? "yes" : "no"
+      : typeof v !== "number" ? String(v) : /angle$/i.test(k) ? v + "°" : k === "roundRectRatio" ? +(v * 100).toFixed(2) + "%" : v + " mm";
+  }
+  // What changed on a land, as [what, before, after]: its size as one pair, then each other field.
+  function landChanges({before, pad, fields}) {
+    const size = p => p.w + " × " + p.h + " mm", others = fields.filter(k => k !== "w" && k !== "h");
+    return [...(others.length < fields.length ? [["size", size(before), size(pad)]] : []),
+      ...others.map(k => [k.replace(/[A-Z]/g, s => " " + s.toLowerCase()), landValue(before, k), landValue(pad, k)])];
   }
   function modelChange(a, b) {
     const sig = d => {
@@ -1355,7 +1379,7 @@ globalThis.WaffleLibrary = (() => {
       for (const p of changes.added) out.push(label(p) + " added");
       for (const p of changes.removed) out.push(label(p) + " removed");
       for (const {before, pad} of changes.moved) out.push(label(pad) + " moved " + before.x + "," + before.y + " → " + pad.x + "," + pad.y);
-      for (const changed of changes.resized) for (const field of landChanges(changed)) out.push(label(changed.pad) + " " + field);
+      for (const changed of changes.resized) for (const [what, was, now] of landChanges(changed)) out.push(label(changed.pad) + " " + what + " " + was + " → " + now);
       if (stable(fa.shapes || []) !== stable(fb.shapes || [])) out.push("footprint graphics changed (" + (fa.shapes || []).length + " → " + (fb.shapes || []).length + ((fb.shapes || []).length === 1 ? " shape)" : " shapes)"));
       if ((fa.height ?? null) !== (fb.height ?? null)) out.push("height " + fmt(fa.height) + " → " + fmt(fb.height));
     }

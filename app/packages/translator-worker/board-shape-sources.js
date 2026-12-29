@@ -76,22 +76,26 @@ globalThis.WaffleBoardShapeSources = (() => {
         endNode = node[2 * e.i + (e.forward ? 1 : 0)];
         closed = endNode === startNode;
       }
-      let beginNode = startNode;
-      if (!closed) for (;;) {
-        const e = next(beginNode); if (!e) break;
-        used[e.i] = 1; path.unshift({i: e.i, forward: !e.forward});
-        beginNode = node[2 * e.i + (e.forward ? 1 : 0)];
-        if (beginNode === endNode) { closed = true; break; }
+      let beginNode = startNode, fullPath = path;
+      if (!closed) {
+        const front = [];
+        for (;;) {
+          const e = next(beginNode); if (!e) break;
+          used[e.i] = 1; front.push({i: e.i, forward: !e.forward});
+          beginNode = node[2 * e.i + (e.forward ? 1 : 0)];
+          if (beginNode === endNode) { closed = true; break; }
+        }
+        if (front.length) { front.reverse(); fullPath = front.concat(path); }
       }
-      const segs = path.map(({i, forward}) => {
+      const segs = fullPath.map(({i, forward}) => {
         const g = forward ? items[i].seg : reverse(items[i].seg);
         if (g.kind !== "line") return g;
         const a = node[2 * i + (forward ? 0 : 1)], b = node[2 * i + (forward ? 1 : 0)];
         return {kind: "line", a: roundPoint(centre(a)), b: roundPoint(centre(b))};
       });
-      const ids = [...new Set(path.map(p => items[p.i].id).filter(x => x != null))];
+      const ids = [...new Set(fullPath.map(p => items[p.i].id).filter(x => x != null))];
       if (closed) loops.push({contour: weld(segs), ids, area: Math.abs(signedArea(segs))});
-      else open.push({segments: segs, ids, ends: [centre(beginNode), centre(endNode)], idAt: [items[path[0].i].id, items[path.at(-1).i].id]});
+      else open.push({segments: segs, ids, ends: [centre(beginNode), centre(endNode)], idAt: [items[fullPath[0].i].id, items[fullPath.at(-1).i].id]});
     }
     // Gaps: pair each dangling end with its nearest other dangling end.
     const dangling = [];
@@ -127,13 +131,13 @@ globalThis.WaffleBoardShapeSources = (() => {
     if (!loops.length) return {shape: null, warnings};
     const outer = loops[0].contour, cutouts = [], used = [loops[0]];
     const probe = c => { const g = c[0]; return g.kind === "arc" ? pointAt(g.c, g.r, g.start + sweep(g) / 2) : [(g.a[0] + g.b[0]) / 2, (g.a[1] + g.b[1]) / 2]; };
-    const outerShape = {contour: outer};
+    const outerShape = {contour: outer}, cutoutGrid = globalThis.WaffleSpatial.create([], c => contourBounds(c));
     let outside = 0, islands = 0;
     for (const l of loops.slice(1)) {
-      if (l.area < 1e-9) continue;
       const p = probe(l.contour);
       if (!contains(outerShape, p) && !crossings(outer, p)) { outside++; continue; }
-      if (cutouts.some(c => crossings(c, p))) { islands++; continue; }
+      if (cutouts.length && cutoutGrid.query([p[0] - CHAIN_TOL, p[1] - CHAIN_TOL, p[0] + CHAIN_TOL, p[1] + CHAIN_TOL]).some(c => crossings(c, p))) { islands++; continue; }
+      cutoutGrid.insert(l.contour, cutouts.length);
       cutouts.push(l.contour); used.push(l);
     }
     if (outside) warnings.push(outside + " closed loop" + (outside === 1 ? " lies" : "s lie") + " outside the board shape and " + (outside === 1 ? "was" : "were") + " ignored.");

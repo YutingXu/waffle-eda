@@ -1,16 +1,16 @@
 {
   "commands": [
-    {"command": "symbol-wizard", "title": "Symbol wizard (from a pin table)…", "category": "Tools", "short": "Symbol wizard", "order": 720},
+    {"command": "symbol-wizard", "title": "Symbol wizard…", "category": "Tools", "order": 720},
     {"command": "swap-components", "title": "Swap selected components", "category": "Edit", "short": "Swap components", "edits": "selection", "needs": "parts", "order": 850},
     {"command": "swap-components-origin", "title": "Swap selected components by origin", "category": "Edit", "short": "Swap by origin", "edits": "selection", "needs": "parts"},
-    {"command": "swap-variant", "title": "Cycle footprint variant", "category": "Edit", "short": "Next footprint variant", "edits": "selection", "needs": "part"},
-    {"command": "swap-variant-back", "title": "Cycle footprint variant backwards", "category": "Edit", "short": "Previous footprint variant", "edits": "selection", "needs": "part"},
-    {"command": "swap-variant-pick", "title": "Change footprint…", "category": "Edit", "short": "Footprint variant", "edits": "selection", "needs": "part"},
-    {"command": "swap-library", "title": "Replace with library part…", "category": "Edit", "short": "Library part", "edits": "selection", "needs": "part"},
+    {"command": "swap-variant", "title": "Next footprint variant", "category": "Edit", "edits": "selection", "needs": "part"},
+    {"command": "swap-variant-back", "title": "Previous footprint variant", "category": "Edit", "edits": "selection", "needs": "part"},
+    {"command": "swap-variant-pick", "title": "Change footprint…", "category": "Edit", "edits": "selection", "needs": "part"},
+    {"command": "swap-library", "title": "Replace with library part…", "category": "Edit", "edits": "selection", "needs": "part"},
     {"command": "library", "title": "Place component", "category": "Place", "short": "Component", "order": 990},
     {"command": "quick-place", "title": "Quick place component…", "category": "Place", "palette": "library"},
-    {"command": "library-catalogue", "title": "Component catalogue…", "category": "Place", "short": "Catalogue"},
-    {"command": "components-panel", "title": "Components panel", "category": "Window", "order": 3340},
+    {"command": "library-catalogue", "title": "Component library…", "category": "Place"},
+    {"command": "components-panel", "title": "Components panel", "category": "Window", "short": "Components", "order": 3340},
     {"command": "symbols", "title": "Symbol preferences…", "category": "Project", "order": 3760}
   ],
   "keybindings": [

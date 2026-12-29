@@ -271,18 +271,44 @@ globalThis.WaffleSCH = (() => {
       // DifferentialPair a leg of the pair named by the net without its P/N suffix, and
       // DifferentialPairClassName a tag on that pair. Run after ports have become net labels.
       function directives(sets){
-        let graph=null;
+        if(!sets.size)return;
+        let graph=null,pinByKey=null,wireByNet=null,labelByNet=null;
         const nets=()=>{if(!graph)try{graph=A.connectivity(doc,footprints);}catch{graph={byWire:new Map(),byPin:new Map()};}return graph;};
         const netOf=item=>item.kind==="netlabel"?item.text:nets().byWire.get(item.id)||"";
+        const label=i=>i.kind==="netlabel"&&!globalThis.WaffleSchObjects?.isBus?.(i.text);
+        const wireSegs=[],busSegs=[],labelByKey=new Map();
+        for(const i of doc.items){
+          if(i.kind==="wire")for(let k=1;k<i.points.length;k++)wireSegs.push({w:i,a:i.points[k-1],b:i.points[k]});
+          else if(i.kind==="bus")for(let k=1;k<i.points.length;k++)busSegs.push({a:i.points[k-1],b:i.points[k]});
+          else if(label(i)){const pk=A.pointKey([i.x,i.y]);if(!labelByKey.has(pk))labelByKey.set(pk,i);}
+        }
+        const segBox=({a,b})=>[Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.max(a[0],b[0]),Math.max(a[1],b[1])];
+        const wireGrid=WaffleSpatial.create(wireSegs,segBox,25.4);
+        let busGrid=null;
+        const wireAt=p=>Number.isFinite(p[0])&&Number.isFinite(p[1])?wireGrid.query([p[0]-1e-4,p[1]-1e-4,p[0]+1e-4,p[1]+1e-4]).find(s=>A.nearSegment(p,s.a,s.b)<1e-4)?.w||null:null;
+        const busAt=p=>busSegs.length&&Number.isFinite(p[0])&&Number.isFinite(p[1])&&(busGrid||=WaffleSpatial.create(busSegs,segBox,25.4)).query([p[0]-1e-4,p[1]-1e-4,p[0]+1e-4,p[1]+1e-4]).some(s=>A.nearSegment(p,s.a,s.b)<1e-4);
         // Altium applies a directive on a pin end to that pin's net. Waffle keeps it on a wire or net
         // label of the net; the native writer has no record for a stand-alone directive item.
         const pinAt=p=>{
-          for(const i of doc.items)if(i.kind==="part")for(const pin of A.pins(i,footprints.get(i.def),"schematic"))
-            if(A.same(pin.at,p))return {name:i.ref+"-"+pin.number,net:nets().byPin.get(i.id+"/"+pin.number)||""};
-          return null;
+          if(!pinByKey){
+            pinByKey=new Map();
+            for(const i of doc.items)if(i.kind==="part")for(const pin of A.pins(i,footprints.get(i.def),"schematic")){
+              const pk=A.pointKey(pin.at);
+              if(!pinByKey.has(pk))pinByKey.set(pk,{name:i.ref+"-"+pin.number,net:nets().byPin.get(i.id+"/"+pin.number)||""});
+            }
+          }
+          return pinByKey.get(A.pointKey(p))||null;
         };
-        const onWire=(p,i)=>i.points.some((q,k)=>k>0&&A.nearSegment(p,i.points[k-1],q)<.0001);
-        const label=i=>i.kind==="netlabel"&&!globalThis.WaffleSchObjects?.isBus?.(i.text);
+        const targetByNet=net=>{
+          if(!wireByNet){
+            wireByNet=new Map();labelByNet=new Map();
+            for(const i of doc.items){
+              if(i.kind==="wire"){const n=netOf(i);if(n&&!wireByNet.has(n))wireByNet.set(n,i);}
+              else if(label(i)&&i.text&&!labelByNet.has(i.text))labelByNet.set(i.text,i);
+            }
+          }
+          return wireByNet.get(net)||labelByNet.get(net)||null;
+        };
         const NI=globalThis.WaffleNetIntent,key=q=>q.name.toUpperCase();
         // The pair is the net name without its polarity suffix (CAN_P → CAN), as Altium names it.
         const legOf=net=>{
@@ -293,16 +319,16 @@ globalThis.WaffleSCH = (() => {
         const legs=[];
         for(const set of sets.values()){
           const p=at(set.record),out=set.out=new Map(),drop=(q,why)=>out.set(q.index,["dropped",why]);
-          let target=set.target=doc.items.find(i=>i.kind==="wire"&&onWire(p,i))||doc.items.find(i=>label(i)&&A.same([i.x,i.y],p));
+          let target=set.target=wireAt(p)||labelByKey.get(A.pointKey(p));
           const pin=!target&&pinAt(p);
           if(pin?.net){
-            target=set.target=doc.items.find(i=>i.kind==="wire"&&netOf(i)===pin.net)||doc.items.find(i=>label(i)&&i.text===pin.net);
+            target=set.target=targetByNet(pin.net);
             if(target)set.note="The directive is on pin "+pin.name+"; a wire or net label of its net "+pin.net+" carries it.";
           }
           if(!target){
             set.why=pin?"The directive is on pin "+pin.name+", and its net"+(pin.net?" "+pin.net:"")+" has no wire or net label on this sheet to carry it. "+
                 "Waffle's native format has no stand-alone directive record that this or earlier releases could save.":
-              doc.items.some(i=>i.kind==="bus"&&onWire(p,i))?"Directives on buses are not translated; place one on each member wire.":
+              busAt(p)?"Directives on buses are not translated; place one on each member wire.":
               "The directive is not attached to a wire, net label or pin in the source. Altium applies an unattached directive to no net.";
             for(const q of set.params)drop(q,set.why);
             continue;

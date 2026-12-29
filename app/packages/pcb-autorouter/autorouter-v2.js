@@ -105,6 +105,8 @@ globalThis.WaffleAutorouterV2 = (() => {
     const ol = job.outline;
     if (ol) for (let i = 0, n = ol.length >> 1; i < n; i++) { const j = (i + 1) % n; edges.push({k: 1, c: [ol[2 * i], ol[2 * i + 1], ol[2 * j], ol[2 * j + 1]], r: 0}); }
     for (const cut of job.cutouts || []) for (let i = 0, n = cut.length >> 1; i < n; i++) { const j = (i + 1) % n; edges.push({k: 1, c: [cut[2 * i], cut[2 * i + 1], cut[2 * j], cut[2 * j + 1]], r: 0}); }
+    let edgeIdx = null;
+    if (edges.length > 16) { edgeIdx = G.bucketIndex(b[0] - 5, b[1] - 5, b[2] + 5, b[3] + 5, 1); for (const e of edges) edgeIdx.add(e); }
     const recs = new Map();
     const shapesOf = it => {
       const n = netId.get(it.net) || 0;
@@ -127,7 +129,8 @@ globalThis.WaffleAutorouterV2 = (() => {
       for (const S of shapesOf(it)) {
         S.bb = G.box(S);
         for (let i = 0; i < S.c.length; i += 2) if (!inside(S.c[i], S.c[i + 1])) return false;
-        for (const e of edges) if (G.shapeDist(S, e) < job.edgeClearance - 1e-7) return false;
+        if (edgeIdx) { if (edgeIdx.query(S.bb, job.edgeClearance, e => G.shapeDist(S, e) < job.edgeClearance - 1e-7)) return false; }
+        else for (const e of edges) if (G.shapeDist(S, e) < job.edgeClearance - 1e-7) return false;
         const bad = idx.query(S.bb, reach, o => {
           // A restricted keep-out stops only the kinds it restricts (autorouter.js blockTrack/blockVia).
           if (!(o.lm & S.lm) || o.id === it.id || (S.k === 0 ? o.blockVia === false : o.blockTrack === false)) return false;
@@ -297,13 +300,20 @@ globalThis.WaffleAutorouterV2 = (() => {
     const chk = checker(prep, out.add);
     let done = 0;
     const locked = work.items.filter(i => i.kind === "track" || i.kind === "via").map(i => i.id);
+    const connKey = (fromId, toId, net) => fromId + "\u0000" + toId + "\u0000" + net;
+    const connByKey = new Map();
+    for (const c of prep.conns) {
+      const k = connKey(c.wire.fromId, c.wire.toId, prep.netNames[c.net]);
+      if (!connByKey.has(k)) connByKey.set(k, c);
+    }
+    const addById = new Map(out.add.map(i => [i.id, i]));
     const keep = [];
     for (const f of out.report.failures) {
       if (now() - t0 > budget) { keep.push(f); continue; }
       const board = {...work, items: [...work.items, ...out.add]};
       let s = null, ok = false;
       try {
-        const conn = prep.conns.find(c => c.wire.fromId===f.fromId && c.wire.toId===f.toId && prep.netNames[c.net]===f.net);
+        const conn = connByKey.get(connKey(f.fromId, f.toId, f.net));
         if(!conn){keep.push(f);continue;}
         const job=prep.job, mask=job.nets[conn.net].lm & job.obstacles[job.terms[conn.a].obs].lm & job.obstacles[job.terms[conn.b].obs].lm;
         const layer=prep.layers.find((_,i)=>mask & (1<<i));
@@ -314,18 +324,23 @@ globalThis.WaffleAutorouterV2 = (() => {
           if (Math.hypot(r.end[0] - f.to[0], r.end[1] - f.to[1]) < 1e-6) {
             s.click();
             const plan = s.commit({makeId: () => globalThis.Waffle.id()});
-            const mods = plan.modify || [], adds = plan.add || [];
-            if (mods.every(m => out.add.some(i => i.id === m.id)) && !(plan.remove || []).some(id => !out.add.some(i => i.id === id))) {
-              const saved = mods.map(m => { const it = out.add.find(i => i.id === m.id); return [it, it.points, it.x, it.y]; });
-              for (const m of mods) { const it = out.add.find(i => i.id === m.id); chk.drop(it.id); if (m.points) it.points = m.points; else { it.x = m.x; it.y = m.y; } chk.put(it); }
-              for (const a of adds) chk.put(a);
-              if ([...adds, ...mods.map(m => out.add.find(i => i.id === m.id))].every(it => chk.ok(it))) {
-                out.add.push(...adds.map(a => ({...a, net: f.net})));
-                if (plan.remove?.length) { const gone = new Set(plan.remove); out.add = out.add.filter(i => !gone.has(i.id)); }
+            const mods = plan.modify || [], adds = plan.add || [], rems = plan.remove || [];
+            if (mods.every(m => addById.has(m.id)) && rems.every(id => addById.has(id))) {
+              const modItems = mods.map(m => addById.get(m.id));
+              const remItems = rems.map(id => addById.get(id));
+              const addItems = adds.map(a => ({...a, net: f.net}));
+              const saved = modItems.map(it => [it, it.points, it.x, it.y]);
+              for (const it of remItems) chk.drop(it.id);
+              for (let i = 0; i < mods.length; i++) { const m = mods[i], it = modItems[i]; chk.drop(it.id); if (m.points) it.points = m.points; else { it.x = m.x; it.y = m.y; } chk.put(it); }
+              for (const it of addItems) chk.put(it);
+              if (addItems.every(it => chk.ok(it)) && modItems.every(it => chk.ok(it))) {
+                for (const it of addItems) { out.add.push(it); addById.set(it.id, it); }
+                if (rems.length) { const gone = new Set(rems); out.add = out.add.filter(i => !gone.has(i.id)); for (const id of gone) addById.delete(id); }
                 ok = true; done++;
               } else {
-                for (const a of adds) chk.drop(a.id);
+                for (const it of addItems) chk.drop(it.id);
                 for (const [it, pts, x, y] of saved) { chk.drop(it.id); if (pts) it.points = pts; else { it.x = x; it.y = y; } chk.put(it); }
+                for (const it of remItems) chk.put(it);
               }
             }
           }
@@ -431,7 +446,8 @@ globalThis.WaffleAutorouterV2 = (() => {
     let work = doc, remove = [];
     const scope = scopeWithoutFixed(doc, defs, options, fixed);
     if (options.lockPreroutes === false) {
-      remove = A.unlockedRoutes(doc, scope.nets ? new Set(scope.nets) : null).filter(id => !fixed.has(doc.items.find(i => i.id === id)?.net));
+      const byId = new Map(doc.items.map(i => [i.id, i]));
+      remove = A.unlockedRoutes(doc, scope.nets ? new Set(scope.nets) : null).filter(id => !fixed.has(byId.get(id)?.net));
       const gone = new Set(remove);
       work = {...doc, items: doc.items.filter(i => !gone.has(i.id))};
     }

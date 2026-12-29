@@ -45,7 +45,7 @@ globalThis.WaffleScripting = (() => {
    */
   function runHeadless(project, code, options = {}) {
     // Never evaluate script text in the editor's realm: there, scripts run in the sandbox worker.
-    if (globalThis.document && globalThis.window === globalThis) return Promise.reject(Error("runHeadless is for headless hosts. In the editor, scripts run in the sandboxed worker (WaffleExtensions.runScript)."));
+    if (globalThis.document && globalThis.window === globalThis) return Promise.reject(Error("runHeadless is for headless hosts. In the editor, scripts run in the sandboxed worker."));
     const started = Date.now(), timeoutMs = Math.max(1, options.timeoutMs ?? 5000), log = [];
     const push = (level, args) => { if (log.length < 2000) log.push({level, text: format(args, started + timeoutMs)}); };
     const out = extra => ({ms: Date.now() - started, log, ...extra});
@@ -192,7 +192,7 @@ return parts.length + " rows";`}
     WaffleNavCommon.shortcutTitle(runB, "Run script", "Mod+Enter");
     const stopB = K.button("Stop", {variant: "quiet", size: "sm", title: "Stop the running script", disabled: true, run: () => { globalThis.WaffleExtensions?.stopScripts(); }});
     stopB.classList.add("script-stop");
-    const snippets = K.select([["", "Snippets…"], ...SNIPPETS.map((s, i) => [String(i), s.name])], {label: "Insert snippet"});
+    const snippets = K.select([["", "Snippets"], ...SNIPPETS.map((s, i) => [String(i), s.name])], {label: "Insert snippet"});
     snippets.onchange = () => { const s = SNIPPETS[Number(snippets.value)]; snippets.value = ""; if (s) setCode(s.code, true); };
     const scripts = K.select([], {label: "Saved scripts"});
     scripts.onchange = () => { const v = scripts.value; scripts.value = ""; openSaved(v); };

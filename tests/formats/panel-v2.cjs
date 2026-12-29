@@ -69,7 +69,7 @@ const codes = c => c.items.map(i => i.code);
   d.panel = P.normalize({...P.applyPreset(d.panel, "mousebite-5mm-rails"), spacing: 3, fabProfile: "jlcpcb-2l"});
   assert.deepEqual(flexCodes(), ["flex-bites", "flex-tab", "flex-frame"]);
   assert.ok(P.build(p, d, {date}).warnings.some(w => /mouse bites can start a tear/.test(w)), "the output says so as well");
-  d.panel = P.applyPreset(d.panel, "jlc-vscore-2x2"); assert.ok(flexCodes().includes("flex-vscore")); assert.match(delivery(), /cannot be V-scored/);
+  d.panel = P.applyPreset(d.panel, "jlc-vscore-2x2", p); assert.ok(flexCodes().includes("flex-vscore")); assert.match(delivery(), /cannot be V-scored/);
   // The same panel of a rigid board keeps its profile and hears nothing of this.
   b.stackup = S.normalize(S.preset(2)); assert.equal(P.check(p, d).profile, "jlcpcb-2l"); assert.ok(!flexCodes().some(c => c.startsWith("flex")));
   assert.equal(P.startPreset(b, new Map()), "mousebite-5mm-rails");
@@ -104,7 +104,7 @@ const codes = c => c.items.map(i => i.code);
   assert.deepEqual(P.check(p, d).items.filter(i => i.level === "error"), [], "a panel takes a board of several regions with one stack");
   const r = P.build(p, d, {date}); gerbersClean(r); assert.ok(!file(r, ".GBL")); assert.equal(r.model.layers.get("Top").filter(f => f.instance).length, 4);
   d.panel.cells = {"0,1": {mirror: true}};
-  assert.throws(() => P.build(p, d, {date}), /copper on one side only.*Clear Flipped for this board/);
+  assert.throws(() => P.build(p, d, {date}), /copper on one side only.*Turn off “Flipped” for this board/);
   // The boards and the frame between them are one sheet, whichever way the boards lie and with uneven films.
   const four = S.preset(4); four.layers.find(l => l.type === "Solder Mask").thickness = .05;
   const own = S.flexLayers(["Top", "Inner 1"], four.layers); own[0].thickness = .05;
@@ -280,7 +280,7 @@ function r4(v) { return Math.round(v * 1e4) / 1e4; }
 {
   const {p, b, d} = withPanel({rows: 3, cols: 1, cells: {"0,0": {rotation: 90}}});
   for (const pr of P.PRESETS) {
-    const n = P.applyPreset(d.panel, pr.id);
+    const n = P.applyPreset(d.panel, pr.id, p);
     assert.equal(n.board, b.id, pr.id + " keeps the board"); assert.equal(n.preset, pr.id);
     assert.deepEqual(n.cells["0,0"], {rotation: 90}, pr.id + " keeps the cells");
     if (pr.params.rows) assert.equal(n.rows, pr.params.rows);
@@ -289,7 +289,7 @@ function r4(v) { return Math.round(v * 1e4) / 1e4; }
   // Every preset builds clean Gerbers (V-score needs the rectangular board).
   rectangular(b);
   for (const pr of P.PRESETS) {
-    const q = withPanel(); rectangular(boardOf(q.p)); q.d.panel = P.applyPreset(q.d.panel, pr.id);
+    const q = withPanel(); rectangular(boardOf(q.p)); q.d.panel = P.applyPreset(q.d.panel, pr.id, q.p);
     if (pr.id === "jlc-vscore-2x2") q.d.panel = P.normalize({...q.d.panel, rows: 3, cols: 2});   // 70 mm minimum
     const c = P.check(q.p, q.d);
     assert.deepEqual(c.items.filter(i => i.level === "error"), [], pr.id);

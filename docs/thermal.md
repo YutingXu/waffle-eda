@@ -6,7 +6,7 @@ Waffle has three thermal tools for board layouts:
 |---|---|
 | **Tools › Thermal › Current capacity check** | Every track segment, pad and via barrel of the nets that carry a current, against an allowed temperature rise (IPC-2152). |
 | **Tools › Thermal › Temperature rise map…** | An **estimate** of the board's steady-state temperature rise, per copper layer, as a colour map on the board. |
-| **Design › Current capacity rules…** (and the **Current Capacity** rule type under *Electrical* in **Design › Rules…**) | The design rule that the DRC checks: nets or classes get a required current and an allowed rise. |
+| **Design › Current capacity rules…** (and the **Current Capacity** rule type under *Electrical* in **Design › Design rules…**) | The design rule that the DRC checks: nets or classes get a required current and an allowed rise. |
 | **Tools › Calculators › Current capacity** | The calculator for width ↔ current ↔ rise, with the three methods side by side. |
 
 The MCP server has the read-only tools `current_capacity_check` and `thermal_map`.
@@ -89,11 +89,11 @@ The map is a **simple steady-state model**. It shows where heat collects and how
     parameters or `doc.thermal.packages`. Pad-area-weighted board temperatures feed a one- or
     two-resistor junction network (`Tj`, top-vs-board heat split, `TjMax` margin warnings).
   - **PDN losses & coupled electro-thermal iteration.** Planar copper, narrow track, via-barrel and
-    series-part I²R losses come from the PDN Analyzer (including multi-stage rails and shared-ground
+    series-part I²R losses come from the PDN analyser (including multi-stage rails and shared-ground
     superposition). Enabling **Coupled electro-thermal (`ρ(T)`)** runs an under-relaxed fixed-point
     loop feeding the spatial board temperature field `T(x, y, l)` back into copper resistivity
     `ρ(T)` inside the PDN solver until `ΔT` and `ΔV` converge (with thermal-runaway detection).
-- **Solver.** The PDN Analyzer's MIC(0)-preconditioned conjugate gradients, in a Web Worker.
+- **Solver.** The PDN analyser's MIC(0)-preconditioned conjugate gradients, in a Web Worker.
 
 ### Not modelled
 
@@ -130,7 +130,7 @@ The map is a **simple steady-state model**. It shows where heat collects and how
 | 1D convecting fin, held base, insulated tip: θ = θb·cosh(m(L−x))/cosh(mL) | worst point within 0.005 % of θb |
 | Thermal-via array (16 vias) under a 1.5 W part to a bottom plane | peak rise 208 → 94 °C, and the bottom layer gets hotter |
 | Cold plate, forced air | both lower the peak |
-| PDN I²R | with one supply, total equals the PDN Analyzer's power. With several, each return goes to its own supply, as in the capacity check; the analyser's drops take their return points as one |
+| PDN I²R | with one supply, total equals the PDN analyser's power. With several, each return goes to its own supply, as in the capacity check; the analyser's drops take their return points as one |
 | Current Capacity rule, negative and positive | a 0.25 mm track fails 3 A at 10 °C and 2.5 mm passes; 0.6 mm pads and a 0.3 mm via fail and a 1 mm via passes; scopes; Net currents; with PDN currents only the branch that carries 3 A fails |
 
 ## Speed

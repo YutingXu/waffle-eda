@@ -33,12 +33,13 @@ globalThis.WaffleThemePicker = (() => {
   const t = labelTranslator();
   // i18n-defs: messages with placeholders, and lower-case ones (docs/translating.md).
   globalThis.WaffleI18n?.define?.({"themes.light_themes": "Light themes", "themes.dark_themes": "Dark themes", "themes.high_contrast_themes": "High contrast themes",
-    "themes.from_ext": "from {ext}", "themes.your_theme": "your theme", "themes.current": "current", "themes.color_theme_name": "Colour theme: {name}",
+    "themes.from_ext": "from {ext}", "themes.your_theme": "your theme", "themes.current": "Current", "themes.color_theme_name": "Colour theme: {name}",
     "themes.imported_appearance_settings_from_file": "Imported appearance settings from {file}.",
     "themes.imported_name_as_one_of_your_themes": "Imported {name} as one of your themes.",
     "themes.n_contrast_warnings": "{n} contrast warnings: Customise… shows them.", "themes.n_contrast_warnings_one": "{n} contrast warning: Customise… shows it.",
     "themes.import_failed_why": "Import failed: {why}", "themes.exported_file": "Exported {file}.", "themes.export_failed_why": "Export failed: {why}",
     "themes.what_use_the_theme_default": "{what}: use the theme default", "themes.removed_name": "Removed {name}.", "themes.remove_name": "Remove {name}",
+    "themes.remove_question": "Remove the theme {name}?",
     "themes.accent_on_panels_r": "Accent on panels {r}:1"});
   // Rendered text in these roots is matched against the catalogue, so a live language switch updates it.
   globalThis.WaffleI18n?.scope?.(".thq-dialog, .thg-page", ["themes", "prefs"]);
@@ -140,10 +141,8 @@ globalThis.WaffleThemePicker = (() => {
     input.setAttribute("aria-label", t("Filter colour themes"));
     input.setAttribute("aria-expanded", "true"); input.setAttribute("aria-controls", "thq-list"); input.setAttribute("aria-autocomplete", "list");
     const magnifier = K.icon("search"); magnifier.classList.add("nav-palette-search-icon"); magnifier.setAttribute("aria-hidden", "true");
-    const clear = K.closeButton(() => { input.value = ""; clear.hidden = true; input.focus(); renderPicker(qp.items[qp.active]?.id, true); }, t("Clear search"));
-    clear.classList.add("nav-palette-clear"); clear.tabIndex = -1; clear.hidden = true;
     const closeX = K.closeButton(() => { revert(); d.close(); }, t("Close colour theme picker"));
-    top.append(magnifier, input, clear, closeX);
+    top.append(magnifier, input, closeX);
     const list = el("div", "ui-list nav-palette-list thq-list"); list.id = "thq-list"; list.dataset.layout = "flush"; list.setAttribute("role", "listbox"); list.setAttribute("aria-label", t("Colour themes"));
     const results = el("div", "nav-palette-results"), body = el("div", "nav-palette-body");
     results.append(list); body.append(results);
@@ -151,7 +150,7 @@ globalThis.WaffleThemePicker = (() => {
     const links = [
       [t("Customise…"), () => { commit(); act("theme-editor"); }, t("Customise current theme…")],
       [t("Import…"), () => { commit(); importFile(); }, t("Import theme…")],
-      [t("Appearance settings…"), () => {
+      [t("Appearance preferences…"), () => {
         commit(); d.addEventListener("close", () => act("theme-preferences"), {once: true}); d.close();
       }]
     ].map(([label, run, title]) => K.button(label, {variant: "quiet", size: "sm", run, title}));
@@ -168,9 +167,9 @@ globalThis.WaffleThemePicker = (() => {
     foot.append(footLeft, hints);
     d.append(top, body, foot);
     WaffleShell.adoptDialog(d, {scope: "app", body: [top, body], actions: foot, order: "provided"});
-    input.addEventListener("input", () => { clear.hidden = !input.value; renderPicker(qp.items[qp.active]?.id, true); });
+    input.addEventListener("input", () => renderPicker(qp.items[qp.active]?.id, true));
     d.addEventListener("keydown", e => {
-      if (e.key === "Escape" && input.value) { e.preventDefault(); e.stopPropagation(); input.value = ""; clear.hidden = true; renderPicker(qp.items[qp.active]?.id, true); return; }
+      if (e.key === "Escape" && input.value) { e.preventDefault(); e.stopPropagation(); input.value = ""; renderPicker(qp.items[qp.active]?.id, true); return; }
       const n = qp.items.length; if (!n && e.key !== "Escape") return;
       const step = {ArrowDown: 1, ArrowUp: -1, PageDown: 8, PageUp: -8}[e.key];
       if (step) { e.preventDefault(); move(Math.max(0, Math.min(n - 1, qp.active + step))); }
@@ -185,7 +184,7 @@ globalThis.WaffleThemePicker = (() => {
       move(qp.items.findIndex(x => x.id === row.dataset.themeId)); commit(); d.close();
     });
     doc.body.append(d);
-    qp = {d, input, clear, list, items: [], active: 0, snapshot: null, committed: false, previous: null};
+    qp = {d, input, list, items: [], active: 0, snapshot: null, committed: false, previous: null};
   }
   let focusBack = null;
   const restoreFocus = () => { const f = focusBack; focusBack = null; if (f?.isConnected) f.focus?.(); else WaffleShell.focusEditor(); };
@@ -204,7 +203,7 @@ globalThis.WaffleThemePicker = (() => {
         if (source) copy.append(el("span", "nav-palette-detail", source));
         row.append(strip(x.id), copy);
         // The badge's word is the option's state in its name ("Light current"); it shows capitalised.
-        if (x.id === current) { const badge = globalThis.WaffleUI.badge(t("themes.current")); badge.classList.add("thq-current"); row.append(badge); }
+        if (x.id === current) row.append(globalThis.WaffleUI.badge(t("themes.current")));
         group.append(row); qp.items.push(x);
       }
       frag.append(group);
@@ -297,7 +296,7 @@ globalThis.WaffleThemePicker = (() => {
     // Theme gallery.
     const themes = appearanceGroup(n, "theme", t("Colour theme"));
     // The gallery is the picker, so the actions sit on the heading row and the themes need no card around them.
-    const tools = el("div", "thg-tools");
+    const tools = el("div", "thg-tools ui-section-actions");
     const quiet = (label, run, title) => globalThis.WaffleUIKit.button(label, {variant: "quiet", size: "sm", run, title});
     tools.append(quiet(t("Customise…"), () => act("theme-editor"), t("Edit any colour on top of the current theme")),
       quiet(t("Import theme…"), importFile, t("A Waffle theme (.json) or a VS Code colour theme")),
@@ -364,7 +363,7 @@ globalThis.WaffleThemePicker = (() => {
     };
     canvasSet.append(fc, field(t("PCB background"), colorControl(t("PCB background"), "pcbBackground")),
       field(t("Schematic workspace"), colorControl(t("Schematic workspace"), "schBackground")),
-      field(t("Schematic sheet"), colorControl(t("Schematic sheet"), "schSheet"), WaffleNavCommon.shortcutParts(t("Layer colours come from the theme; View Configuration[ ({view-config})] overrides them per layer."), {}, {kind:"pcb"})));
+      field(t("Schematic sheet"), colorControl(t("Schematic sheet"), "schSheet"), WaffleNavCommon.shortcutParts(t("Layer colours come from the theme; View configuration[ ({view-config})] overrides them per layer."), {}, {kind:"pcb"})));
     const st = el("p", "ui-status-line thp-status"); st.setAttribute("role", "status");
     page.append(...[themes, osSet, accentSet, layout, canvasSet].map(card => card.parentElement), st);
     for (const f of page.querySelectorAll(".thp-group")) f.dataset.search = f.textContent.toLowerCase();
@@ -386,7 +385,12 @@ globalThis.WaffleThemePicker = (() => {
         card.append(input, thumb(x.id), name);
         if (x.description) card.title = x.description;
         if (x.source === "user") {
-          const del = button("×", () => { if (Lib().removeUser(x.id)) { forget(x.id); refresh(); status(t("themes.removed_name", {name: x.name})); } }, "ui-button ui-close thg-remove", t("themes.remove_name", {name: x.name}));
+          const del = button("×", async () => {
+            if (!await globalThis.WaffleShell.confirm(t("It is deleted from your themes. This cannot be undone."), {title: t("themes.remove_question", {name: x.name}), scope: "app", confirmLabel: t("Remove"), danger: true})) return;
+            if (!Lib().removeUser(x.id)) return;
+            forget(x.id); refresh(); status(t("themes.removed_name", {name: x.name}));
+            c.grid.querySelector("input:checked")?.focus({preventScroll: true});
+          }, "ui-button ui-close thg-remove", t("themes.remove_name", {name: x.name}));
           del.dataset.variant = "quiet"; del.dataset.fill = "overlay";
           del.setAttribute("aria-label", t("themes.remove_name", {name: x.name})); card.append(del);
         }

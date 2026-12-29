@@ -1,5 +1,5 @@
 "use strict";
-// Project templates for the start page and File → New.
+// Project templates for the start page and File → New project.
 //
 //   WaffleTemplates.list()                 -> [{id, title, summary, detail, outline, thumbnail, needs}]
 //   WaffleTemplates.build(id, {name, prefs, starter}) -> Promise<project>

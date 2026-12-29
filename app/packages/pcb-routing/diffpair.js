@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 // Differential-pair interactive routing on top of WaffleRouter's engine.
 // The pair is routed as one centreline whose half width covers both traces
 // (gap/2 + width); the traces are its parallel offsets at ±(gap + width)/2,
@@ -56,6 +57,7 @@ globalThis.WaffleDiffPair = (() => {
     }
     return out;
   }
+  const pairIndex = (board, opts) => new Map(pairs(board, opts).flatMap(p => [[p.positive, p], [p.negative, p]]));
   function find(board, net, opts) {
     for (const p of pairs(board, opts)) if (p.positive === net || p.negative === net) return p;
     return null;
@@ -244,23 +246,42 @@ globalThis.WaffleDiffPair = (() => {
     if (run.length > 1) out.push({points:simplify(run), width:w});
     return out;
   }
-  // Exact minimum edge-to-edge distance between two sets of pieces.
+  // Exact minimum edge-to-edge distance between two sets of pieces (axis-swept when large).
   function minGap(A, B) {
-    let m = Infinity, where = null;
-    for (const p of A) for (const q of B) {
-      if (p.layer !== q.layer) continue;
-      const P = p.points, Q = q.points, h = (p.width + q.width) / 2;
-      for (let i = 1; i < P.length; i++) {
-        const x0 = Math.min(P[i - 1][0], P[i][0]), x1 = Math.max(P[i - 1][0], P[i][0]), y0 = Math.min(P[i - 1][1], P[i][1]), y1 = Math.max(P[i - 1][1], P[i][1]);
-        for (let j = 1; j < Q.length; j++) {
-          const lim = m + h;
-          if (Math.min(Q[j - 1][0], Q[j][0]) > x1 + lim || Math.max(Q[j - 1][0], Q[j][0]) < x0 - lim || Math.min(Q[j - 1][1], Q[j][1]) > y1 + lim || Math.max(Q[j - 1][1], Q[j][1]) < y0 - lim) continue;
-          const g = segmentDistance(P[i - 1], P[i], Q[j - 1], Q[j]) - h;
-          if (g < m) { m = g; where = P[i]; }
-        }
+    const group = list => {
+      const map = new Map(); let ord = 0;
+      for (const p of list) {
+        const P = p.points, hw = p.width / 2, out = map.get(p.layer) || map.set(p.layer, []).get(p.layer);
+        for (let i = 1; i < P.length; i++) { const a = P[i - 1], b = P[i]; out.push({a, b, hw, x0:Math.min(a[0], b[0]), x1:Math.max(a[0], b[0]), y0:Math.min(a[1], b[1]), y1:Math.max(a[1], b[1]), ord:ord++}); }
+      }
+      return map;
+    };
+    const byA = group(A), byB = group(B);
+    let bestM = Infinity, bestA = Infinity, bestB = Infinity, bestAt = null;
+    const check = (u, v) => {
+      const h = u.hw + v.hw, lim = bestM + h;
+      if (v.x0 > u.x1 + lim || v.x1 < u.x0 - lim || v.y0 > u.y1 + lim || v.y1 < u.y0 - lim) return;
+      const g = segmentDistance(u.a, u.b, v.a, v.b) - h;
+      if (g < bestM || (g === bestM && (u.ord < bestA || (u.ord === bestA && v.ord < bestB)))) { bestM = g; bestA = u.ord; bestB = v.ord; bestAt = u.b; }
+    };
+    const bs = (arr, n, pred) => { let l = 0, r = n; while (l < r) { const mid = (l + r) >>> 1; if (pred(arr[mid])) l = mid + 1; else r = mid; } return l; };
+    for (const [layer, segsA] of byA) {
+      const segsB = byB.get(layer); if (!segsB?.length) continue;
+      if (segsA.length * segsB.length <= 64) { for (const u of segsA) for (const v of segsB) check(u, v); continue; }
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, maxHwB = 0;
+      for (const v of segsB) { if (v.x0 < x0) x0 = v.x0; if (v.x1 > x1) x1 = v.x1; if (v.y0 < y0) y0 = v.y0; if (v.y1 > y1) y1 = v.y1; if (v.hw > maxHwB) maxHwB = v.hw; }
+      const useX = (x1 - x0) >= (y1 - y0), nB = segsB.length;
+      const sorted = segsB.slice().sort((u, v) => (useX ? u.x0 - v.x0 : u.y0 - v.y0) || u.ord - v.ord);
+      const loArr = new Float64Array(nB), prefHi = new Float64Array(nB);
+      for (let j = 0, runHi = -Infinity; j < nB; j++) { const s = sorted[j]; loArr[j] = useX ? s.x0 : s.y0; prefHi[j] = runHi = Math.max(runHi, useX ? s.x1 : s.y1); }
+      for (const u of segsA) { const l = bs(loArr, nB, x => x < (useX ? u.x0 : u.y0)); if (l > 0) check(u, sorted[l - 1]); if (l < nB) check(u, sorted[l]); if (l + 1 < nB) check(u, sorted[l + 1]); }
+      for (const u of segsA) {
+        const uLo = useX ? u.x0 : u.y0, uHi = useX ? u.x1 : u.y1, lim = bestM + u.hw + maxHwB;
+        const lo = Number.isFinite(lim) ? bs(prefHi, nB, x => x < uLo - lim) : 0, hi = Number.isFinite(lim) ? bs(loArr, nB, x => x <= uHi + lim) : nB;
+        for (let j = lo; j < hi; j++) check(u, sorted[j]);
       }
     }
-    return {gap:m, at:where};
+    return {gap:bestM, at:bestAt};
   }
 
   // ------------------------------------------------------------ session
@@ -926,7 +947,7 @@ globalThis.WaffleDiffPair = (() => {
       if (shrink.text) notes.push(shrink.text);
       if (t.entry) notes.push("Pad entry " + len(t.entry.length) + " uncoupled" + (finite(st.maxUncoupled) ? " (max " + num(st.maxUncoupled) + ")" : "") + (t.entry.width < st.width - 1e-9 ? " · neck-down " + len(t.entry.width) : ""));
       if (r && r.twisted && !globalThis.WafflePinSwap) globalThis.WaffleLazy?.need?.("WafflePinSwap")?.catch?.(e => globalThis.WaffleNavHost?.info?.(e.message));
-      if (r && r.twisted) notes.push(P + " and " + N + " arrive crossed at these pads: swap the pins (Tools › Pin swapping) or cross over on another layer");
+      if (r && r.twisted) notes.push(P + " and " + N + " arrive crossed at these pads: swap the pins (Edit › Swap › Pin swap) or cross over on another layer");
       if (t.pairBad) notes.push("Pair gap " + len(t.pairGap) + " < " + len(t.pairNeed));
       return {preview, centre:t.legs.map(l => l.centre), vias:C.previewVias(st.vias), pushed, hidden,
         status, reached:!!(r && r.reached) && status !== "violation", breakoutOk:!t.fanBad,
@@ -1171,20 +1192,27 @@ globalThis.WaffleDiffPair = (() => {
     for (let i = 1; i < line.length; i++) if (cum[i] > L + 1e-9) pts.push(line[i]);
     return {points:pts, end, L};
   }
-  // Coupled partner segment of segment a-b among `others` (same layer, other net).
-  function partnerSeg(a, b, others, maxSep) {
-    const L = dist(a, b); if (L < 1e-9) return null;
-    const ux = (b[0] - a[0]) / L, uy = (b[1] - a[1]) / L;
+  // Coupled partner segment of segment a-b among indexed `others` (same layer, other net).
+  function partnerSegIndex(others, maxSep) {
+    const segs = [];
+    for (const t of others) for (let m = 1; m < t.points.length; m++) { const q0 = t.points[m - 1], q1 = t.points[m], ql = dist(q0, q1); if (ql >= 1e-9) segs.push({track:t, m:m - 1, q0, q1, ql}); }
+    // Lateral offset is measured at q0; with |sin theta| <= 0.02, drift along q0-q1 is <= 0.02 * ql.
+    const spatial = segs.length > 16 && globalThis.WaffleSpatial?.create
+      ? globalThis.WaffleSpatial.create(segs, s => { const d = 0.02 * s.ql + 1e-5; return [Math.min(s.q0[0], s.q1[0]) - d, Math.min(s.q0[1], s.q1[1]) - d, Math.max(s.q0[0], s.q1[0]) + d, Math.max(s.q0[1], s.q1[1]) + d]; }, Math.max(1, maxSep * 2)) : null;
+    return {segs, spatial};
+  }
+  function partnerSeg(a, b, idx, maxSep) {
+    const L = dist(a, b); if (L < 1e-9 || !idx) return null;
+    const ux = (b[0] - a[0]) / L, uy = (b[1] - a[1]) / L, pad = maxSep + 1e-5;
+    const cands = idx.spatial ? idx.spatial.query([Math.min(a[0], b[0]) - pad, Math.min(a[1], b[1]) - pad, Math.max(a[0], b[0]) + pad, Math.max(a[1], b[1]) + pad]) : idx.segs;
     let best = null;
-    for (const t of others) for (let m = 1; m < t.points.length; m++) {
-      const q0 = t.points[m - 1], q1 = t.points[m], ql = dist(q0, q1);
-      if (ql < 1e-9 || Math.abs(ux * (q1[1] - q0[1]) - uy * (q1[0] - q0[0])) / ql > 0.02) continue;
+    for (const {track:t, m, q0, q1, ql} of cands) {
+      if (Math.abs(ux * (q1[1] - q0[1]) - uy * (q1[0] - q0[0])) / ql > 0.02) continue;
       const lat = (q0[0] - a[0]) * -uy + (q0[1] - a[1]) * ux, sep = Math.abs(lat);
       if (sep > maxSep) continue;
       const p0 = (q0[0] - a[0]) * ux + (q0[1] - a[1]) * uy, p1 = (q1[0] - a[0]) * ux + (q1[1] - a[1]) * uy;
-      const overlap = Math.min(L, Math.max(p0, p1)) - Math.max(0, Math.min(p0, p1));
-      if (overlap < Math.min(0.5 * L, 0.5 * ql) - 1e-9) continue;
-      if (!best || sep < best.sep - 1e-9) best = {track:t, m:m - 1, sep, side:lat >= 0 ? 1 : -1, dir:(q1[0] - q0[0]) * ux + (q1[1] - q0[1]) * uy > 0 ? 1 : -1};
+      if (Math.min(L, Math.max(p0, p1)) - Math.max(0, Math.min(p0, p1)) < Math.min(0.5 * L, 0.5 * ql) - 1e-9) continue;
+      if (!best || sep < best.sep - 1e-9) best = {track:t, m, sep, side:lat >= 0 ? 1 : -1, dir:(q1[0] - q0[0]) * ux + (q1[1] - q0[1]) * uy > 0 ? 1 : -1};
     }
     return best;
   }
@@ -1207,11 +1235,11 @@ globalThis.WaffleDiffPair = (() => {
       const p = pairOf(board, o);
       if (p) targetPairs.push(p);
     } else if (o.ids && o.ids.length) {
-      const seenP = new Set();
+      const seenP = new Set(), byId = new Map((board.items || []).map(i => [i.id, i])), pByNet = pairIndex(board, o);
       for (const id of o.ids) {
-        const t = (board.items || []).find(i => i.id === id);
+        const t = byId.get(id);
         if (!t || !t.net) continue;
-        const p = find(board, t.net, o);
+        const p = pByNet.get(t.net);
         if (p) {
           const pk = p.positive + "\0" + p.negative;
           if (!seenP.has(pk)) { seenP.add(pk); targetPairs.push(p); }
@@ -1227,17 +1255,25 @@ globalThis.WaffleDiffPair = (() => {
     const newPts = new Map(), failed = [];
     const pairWork = [];
     let totalRuns = 0, gapUsed = null;
+    const tracksByNetLayer = new Map(), tracksByNet = new Map(), push = (m, k, v) => { let l = m.get(k); if (!l) m.set(k, l = []); l.push(v); };
+    for (const i of board.items || []) {
+      if (i.kind !== "track" || !i.net || !Array.isArray(i.points) || i.points.length <= 1 || i.locked || isArcTrack(i)) continue;
+      push(tracksByNet, i.net, i); push(tracksByNetLayer, i.net + "\0" + i.layer, i);
+    }
     for (const pair of targetPairs) {
       const P = pair.positive, N = pair.negative;
-      const all = (board.items || []).filter(i => i.kind === "track" && (i.net === P || i.net === N) && Array.isArray(i.points) && i.points.length > 1 && !i.locked && !isArcTrack(i));
+      const pTracks = tracksByNet.get(P) || [];
       const runs = [];
       let pairGapUsed = null;
-      for (const T of all.filter(i => i.net === P)) {
+      const nIdxByLayer = new Map();
+      for (const T of pTracks) {
         const dp = rules.diffPair(P, N, pair.name, T.layer);
-        const others = all.filter(i => i.net === N && i.layer === T.layer);
+        const others = tracksByNetLayer.get(N + "\0" + T.layer) || [];
         const maxSep = Math.max(finite(dp.maxGap) ? dp.maxGap * 1.5 : 0, dp.gap * 3, 0.5) + 2 * T.width;
+        let nIdx = nIdxByLayer.get(T.layer);
+        if (!nIdx) nIdxByLayer.set(T.layer, nIdx = partnerSegIndex(others, maxSep));
         const segs = [];
-        for (let j = 1; j < T.points.length; j++) segs.push(partnerSeg(T.points[j - 1], T.points[j], others, maxSep));
+        for (let j = 1; j < T.points.length; j++) segs.push(partnerSeg(T.points[j - 1], T.points[j], nIdx, maxSep));
         // Runs of coupled segments whose partners are consecutive segments of one N track.
         for (let j = 0; j < segs.length;) {
           if (!segs[j]) { j++; continue; }
@@ -1351,12 +1387,12 @@ globalThis.WaffleDiffPair = (() => {
     const ptsOf = t => modify.get(t.id)?.points || t.points;
     W.scene.reset();
     const committed = new Map();
-    const pairCache = new Map();
+    let pairMap = null;
     const pairForNet = net => {
       if (!net) return null;
       if (pair && (net === pair.positive || net === pair.negative)) return pair;
-      if (!pairCache.has(net)) pairCache.set(net, find(board, net, o));
-      return pairCache.get(net);
+      pairMap ||= pairIndex(board, o);
+      return pairMap.get(net) || null;
     };
     const legal = (t, pts, width, oldPts) => {
       const ow = W.ownerById.get(t.id);

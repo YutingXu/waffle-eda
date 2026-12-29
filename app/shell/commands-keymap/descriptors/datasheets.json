@@ -21,7 +21,7 @@
   "commands": [
     {
       "id": "list",
-      "title": "List Datasheets",
+      "title": "List datasheets",
       "kind": "read",
       "properties": {
         "offset": {
@@ -39,7 +39,7 @@
     },
     {
       "id": "reference",
-      "title": "Reference Datasheet",
+      "title": "Reference datasheet",
       "kind": "edit",
       "properties": {
         "grant": {
@@ -82,7 +82,7 @@
     },
     {
       "id": "assign-part",
-      "title": "Assign Part Datasheet",
+      "title": "Assign part datasheet",
       "kind": "edit",
       "properties": {
         "id": {
@@ -103,7 +103,7 @@
     },
     {
       "id": "page-link",
-      "title": "Link Datasheet Page",
+      "title": "Link datasheet page",
       "kind": "read",
       "properties": {
         "id": {
@@ -124,7 +124,7 @@
     },
     {
       "id": "annotate",
-      "title": "Annotate Datasheet Page",
+      "title": "Annotate datasheet page",
       "kind": "edit",
       "properties": {
         "id": {
@@ -195,7 +195,7 @@
     },
     {
       "id": "list-annotations",
-      "title": "List Datasheet Annotations",
+      "title": "List datasheet annotations",
       "kind": "read",
       "properties": {
         "id": {
@@ -225,7 +225,7 @@
     },
     {
       "id": "info",
-      "title": "Inspect Datasheet",
+      "title": "Inspect datasheet",
       "kind": "read",
       "properties": {
         "id": {
@@ -250,7 +250,7 @@
     },
     {
       "id": "text",
-      "title": "Extract Datasheet Text",
+      "title": "Extract datasheet text",
       "kind": "read",
       "properties": {
         "id": {
@@ -296,7 +296,7 @@
     },
     {
       "id": "search",
-      "title": "Search Datasheet Text",
+      "title": "Search datasheet text",
       "kind": "read",
       "properties": {
         "id": {
@@ -347,7 +347,7 @@
     },
     {
       "id": "pin-table",
-      "title": "Send Datasheet Pin Table to Symbol Wizard",
+      "title": "Send datasheet pin table to symbol wizard",
       "kind": "read",
       "properties": {
         "id": {
@@ -394,7 +394,7 @@
     },
     {
       "id": "snip",
-      "title": "Export Datasheet Region",
+      "title": "Export datasheet region",
       "kind": "output",
       "properties": {
         "id": {

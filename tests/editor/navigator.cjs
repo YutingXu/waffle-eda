@@ -290,6 +290,7 @@ multichannelPinCounterpart();
 async function panelEdits(parseHTML) {
   const {window,document}=parseHTML('<html><body><aside id="navigator"></aside></body></html>');
   for(const module of ["annotate","undo-store","nav-common"])require(require("../support/app-source-paths.cjs").appFile(module+".js"));
+  require("../support/follow.cjs").page({runs: true});
   const N=WaffleNavigatorPanel,U=WaffleUndoStore, J = WaffleJournal,p=WaffleParts.example(),[main]=p.documents;
   const hidden=Waffle.sheet("schematic","Hidden sheet"),part=main.items.find(i=>i.ref==="R1");
   part.value="Review sensor AA";

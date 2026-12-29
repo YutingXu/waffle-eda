@@ -34,12 +34,12 @@ async function ownership(browser) {
       // Both boards have proposal p1. Complete the animation only after switching.
       globalThis.WaffleMotion = {enabled: () => true, duration: () => 100, animate: o => { finish = o.done; }};
       WaffleMCADPanel.toggle(true);
-      check(/Changed here since the import/.test(document.querySelector(".mcad-meta").textContent), "a local edit under a pending proposal is not pointed out");
-      const click = label => [...document.querySelectorAll(".panel-mcad button")].find(b => b.textContent === label).click();
+      check(/Changed here since the import/.test(document.querySelector(".mcad-row .ui-row-detail").textContent), "a local edit under a pending proposal is not pointed out");
+      const click = label => [...document.querySelectorAll(".panel-mcad button")].find(b => [b.textContent, b.ariaLabel].includes(label)).click();
       click("Accept");
       active = right;
       finish();
-      click("Reject All");
+      click("Reject all");
       check(WaffleMCAD.pending(board(right)).length === 1 && revision === 0, "stale row changed the second board");
       active = left;
       click("Accept"); finish();
@@ -178,7 +178,7 @@ async function afterUndo(browser) {
     await page.evaluate(() => {
       const d = WaffleNavHost.doc(), place = (id, by) => { const i = d.items.find(i => i.id === id); return {ident: {scope: "ATRIUM", number: id, version: 9}, ref: i.ref, x: i.x + by, y: i.y, angle: i.angle || 0, side: i.layer === "Bottom" ? "Bottom" : "Top"}; };
       for (const [file, id] of [["one.idx", "br"], ["two.idx", "br2"]]) WaffleMCADPanel.receive({source: "idx", kind: "changes", full: false, parts: [place(id, 1)]}, file, "idx");
-      [...document.querySelectorAll(".panel-mcad button")].find(b => b.textContent === "Accept All").click();
+      [...document.querySelectorAll(".panel-mcad button")].find(b => b.textContent === "Accept all").click();
     });
     await settled(3, x + 1);
     await act("undo"); await settled(3, x);
@@ -193,15 +193,15 @@ async function afterUndo(browser) {
     const click = label => page.evaluate(label => [...document.querySelectorAll(".panel-mcad button")].find(b => b.textContent === label).click(), label);
     await page.evaluate(() => { const ring = x => [[x, 2], [x + 2, 2], [x + 2, 4]]; WaffleMCADPanel.receive({source: "idx", kind: "changes", full: false, keepouts: [{ident: {scope: "SW", number: "RIB", version: 1}, kind: "component", points: ring(2), z0: 0, z1: null, areas: [{points: ring(2), z0: 0, z1: null}, {points: ring(6), z0: 1, z1: 3}]}]}, "rib.idx", "idx"); });
     await step(page, "accept a keep-out of two shapes", async () => {
-      await click("Accept All");
+      await click("Accept all");
       await page.waitForFunction(() => WaffleNavHost.doc().items.filter(i => i.mcadKind).length === 2);
     });
-    // Accept All leaves one of several places to the user, also when it is all there is.
+    // Accept all leaves one of several places to the user, also when it is all there is.
     await page.evaluate(() => { const i = WaffleNavHost.doc().items.find(i => i.id === "br"); WaffleMCADPanel.receive({source: "idx", kind: "changes", full: false, parts: [{ident: {scope: "ATRIUM", number: "br", version: 20}, ref: i.ref, x: i.x + 4, y: i.y, angle: i.angle || 0, side: "Top", places: 2}]}, "two-places.idx", "idx"); });
-    await click("Accept All");
+    await click("Accept all");
     await page.waitForFunction(() => /several places/.test(WaffleNavHost.lastInfo()));
     assert.equal(await page.evaluate(() => WaffleMCAD.pending(WaffleNavHost.doc()).length), 1);
-    await click("Reject All");
+    await click("Reject all");
     // The .emn and .emp are chosen together in the host's chooser, and a click on a row says what the new place touches.
     await page.evaluate(async () => {
       const f = WaffleIDF.write(WaffleNavHost.project(), WaffleNavHost.doc(), {date: "2026-12-26T00:00:00"}), item = WaffleNavHost.doc().items.find(i => i.id === "br");
@@ -212,7 +212,7 @@ async function afterUndo(browser) {
     await page.waitForFunction(() => WaffleMCAD.peek(WaffleNavHost.doc()).received.at(-1).file === "b.emn");
     const told = await page.evaluate(() => WaffleMCAD.peek(WaffleNavHost.doc()).inbox.filter(p => p.file === "b.emn" || p.batch === WaffleMCAD.peek(WaffleNavHost.doc()).received.at(-1).batch).map(p => p.label));
     assert.ok(told.some(l => /another component height/.test(l)) && !told.some(l => /not compared/.test(l)), told.join("; "));
-    await page.evaluate(() => { for (const d of document.querySelectorAll("dialog[open]")) d.close(); [...document.querySelectorAll(".mcad-row.is-pending")].find(r => /moved/.test(r.textContent)).click(); });
+    await page.evaluate(() => { for (const d of document.querySelectorAll("dialog[open]")) d.close(); [...document.querySelectorAll(".mcad-row")].find(r => /moved/.test(r.textContent)).click(); });
     await page.waitForFunction(() => /moved · (?:nets .*|no nets) · .*Poured copper is not counted\.$/.test(WaffleNavHost.lastInfo()));
     assert.deepEqual(page.declaredErrors, []);
     console.log("PASS MCAD sent record over undo and a response for each received file");

@@ -1,5 +1,6 @@
 "use strict";
-// Fabrication capability profiles and pre-defined rule sets (Design › Fab profiles…).
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
+// Fabrication capability profiles and pre-defined rule sets (their window: fab-profiles-ui.js).
 //
 // A profile describes what a board house can build: minimum track and space,
 // drill and annular ring, aspect ratio, solder mask and silkscreen limits,
@@ -40,7 +41,7 @@ globalThis.WaffleFabProfiles = (() => {
   };
   // Profiles of the sourced fab presets (fab-presets.js with app/fab-presets/<vendor>.json, loaded before
   // this file): their limits, with the preset id, data version, read date and sources. PRESET_EXTRAS holds
-  // what a preset does not record: the aspect ratio and the option lists the Fab Profiles dialog shows.
+  // what a preset does not record: the aspect ratio and the option lists the Fab profiles window shows.
   // ALIASES maps retired profile ids to presets, so a board stamped with doc.fabProfile.id keeps resolving.
   const ALIASES = Object.freeze({"jlcpcb-4-6l": "jlcpcb-4l"});
   const PRESET_EXTRAS = {"jlcpcb-2l": {short:"JLC 2L", layers:[1, 2], maxAspect:8, thickness:[.4, .6, .8, 1, 1.2, 1.6, 2], copper:[1, 2]},
@@ -57,7 +58,7 @@ globalThis.WaffleFabProfiles = (() => {
         edgeClearance:L.edgeClearance, blind:!!L.blind, buried:!!L.buried, microvia:!!L.microvia, viaInPad:!!L.viaInPad, backdrill:!!L.backdrill,
         thickness:x.thickness, copper:x.copper, ...(x.innerCopper ? {innerCopper:x.innerCopper} : {}),
         preset:Object.freeze({id, dataVersion:p.dataVersion, retrieved:p.retrieved, hash:p.hash}), sources:p.sources,
-        notes:[p.summary, "From the " + p.vendor + " fab preset " + id + " (data " + p.dataVersion + ", read " + p.retrieved + "); each value's source is in Design › Apply fab profile…."].filter(Boolean)}));
+        notes:[p.summary, "From the " + p.vendor + " fab preset " + id + " (data " + p.dataVersion + ", read " + p.retrieved + "); each value's source is in Design › Fab profiles…."].filter(Boolean)}));
     }
     return out;
   }
@@ -212,7 +213,7 @@ globalThis.WaffleFabProfiles = (() => {
   // Parses a .waffle-fab file. Returns the cleaned profiles (not yet saved).
   function importText(text) {
     const raw = typeof text === "string" ? globalThis.Waffle.readJSON(text, "fab profile file") : text;
-    if (!plain(raw) || raw.format !== "atrium-fab" || raw.version !== 1 || !Array.isArray(raw.profiles)) throw Error("Choose a .waffle-fab file (format atrium-fab, version 1).");
+    if (!plain(raw) || raw.format !== "atrium-fab" || raw.version !== 1 || !Array.isArray(raw.profiles)) throw Error("This is not a Waffle fab profile. Choose a .waffle-fab file.");
     if (raw.profiles.length > 200) throw Error("The file holds too many profiles.");
     return raw.profiles.map(p => {const c = cleanProfile(p); if (BUILTIN.some(b => b.id === c.id)) c.id = "user-" + c.id; return c;});
   }
@@ -222,7 +223,7 @@ globalThis.WaffleFabProfiles = (() => {
   const prefix = p => p.short || p.name;
   // Rule records (version 2) the profile stands for; priorities are set by the caller.
   function ruleRecords(p) {
-    // A preset's profile writes the preset's own rules (WaffleFabPresets.ruleRecords), as Design › Apply fab profile… does.
+    // A preset's profile writes the preset's own rules (WaffleFabPresets.ruleRecords), as applying the preset does.
     const FP = globalThis.WaffleFabPresets, pr = p.preset && FP?.get?.(p.preset.id);
     if (pr) return FP.ruleRecords(pr);
     const base = (type, label, props) => {
@@ -262,7 +263,7 @@ globalThis.WaffleFabProfiles = (() => {
     return VS ? out.map(t => VS.cleanTemplate(t)) : out;
   }
   // applyProfile(board, profileOrId, {mode:"replace"|"merge", priority:"lowest"|"highest", project, templates:true})
-  //   -> {rules (validated version 2 set), templates, added, removed, notes, profile}
+  //   -> {rules (validated version 2 set), templates, added, removed, replaced (the rules), ids (of the new ones), notes, profile}
   // replace: every rule of the covered types is removed, the profile rules take over.
   // merge:   rules scoped to nets, classes, pairs or layers stay ahead of the
   //          profile; board-wide rules of the covered types are replaced.
@@ -283,7 +284,7 @@ globalThis.WaffleFabProfiles = (() => {
     }
     const existing = new Map(removed.filter(r => !r.set && key(r)).map(r => [key(r), r]));
     const names = new Set(kept.map(r => r.name.toLowerCase())), ids = new Set(kept.map(r => r.id));
-    const highest = o.priority === "highest";
+    const highest = o.priority === "highest", fresh = [];
     const list = [...kept.map(r => ({...r, priority:highest && covered.has(r.type) ? r.priority + 1000 : r.priority}))];
     for (const r of records) {
       let name = r.name, n = 2;
@@ -292,7 +293,7 @@ globalThis.WaffleFabProfiles = (() => {
       const previous = existing.get(r.presetKey);
       let rid = previous?.type === r.type ? previous.id : r.id;
       while (ids.has(rid)) rid = r.id + "-" + n++;
-      ids.add(rid);
+      ids.add(rid); fresh.push(rid);
       list.push({...r, id:rid, presetKey:previous?.id === rid ? previous.presetKey : r.presetKey, name,
         priority:(highest ? 1 : 99999) - (r.priority === 0 ? 1 : 0)}); // a preset's narrower rule (priority 0) stays first
     }
@@ -300,7 +301,7 @@ globalThis.WaffleFabProfiles = (() => {
     R().validate(rules);
     const notes = [APPROX, "Board-outline clearance (" + round(p.edgeClearance || 0) + " mm) is checked by the Board Outline Clearance rule in the starter rule sets (Design › Rule sets…) and by compare()."];
     if (p.silkWidth) notes.push("Silkscreen minimum line " + round(p.silkWidth) + " mm and text height " + round(p.silkHeight || 0) + " mm are reported by compare(), not by the rule check.");
-    const result = {profile:p, mode, rules, templates:o.templates === false ? [] : profileTemplates(p), added:records.map(r => r.type), removed:removed.map(r => r.name), notes};
+    const result = {profile:p, mode, rules, templates:o.templates === false ? [] : profileTemplates(p), added:records.map(r => r.type), removed:removed.map(r => r.name), replaced:removed, ids:fresh, notes};
     // Detached boards and rule-set starters can preview, but cannot authorize a project edit.
     return board && project ? WaffleFabPresets.bindPlan(project, board, result) : result;
   }
@@ -311,18 +312,42 @@ globalThis.WaffleFabProfiles = (() => {
     WaffleFabPresets.checkPlan(project, board, result);
     const rules = R();
     rules.store(board, project, rules.materializePresetRules(result.rules, rules.stored(board, project)), undefined, {alone:true}); // as fab-presets.js commit
+    return record(board, result.profile, result.templates);
+  }
+  // What the via stack checks and the panel read of the board's profile.
+  const limitsOf = p => ({id:p.id, name:p.name, approximate:!!p.approximate, maxAspect:p.maxAspect, microviaAspect:p.microviaAspect, viaDrill:p.viaDrill,
+    microviaDrill:p.microviaDrill ?? null, annularRing:p.annularRing, edgeClearance:p.edgeClearance ?? null,
+    blind:!!p.blind, buried:!!p.buried, microvia:!!p.microvia, viaInPad:!!p.viaInPad, backdrill:!!p.backdrill});
+  // The profile of a board: its own record, else that of the preset it has; a variant has none of its own and takes its base's.
+  function ofBoard(board) {
+    if (board?.fabProfile) return board.fabProfile;
+    const preset = WaffleFabPresets.get(board?.fabPreset?.id), p = preset && (get(preset.id) || get(preset.base));
+    return p ? limitsOf(p) : null;
+  }
+  // The profile of a board house for a board: the board's own when it is of that house, else the one for its copper count.
+  function ofHouse(board, vendor, defs) {
+    const own = get(ofBoard(board)?.id);
+    return own?.vendor === vendor ? own : WaffleFabPresets.nearest(board, copperCount(board, defs) || 2, vendor, BUILTIN);
+  }
+  const templatesOf = (board, p) => (board.viaTemplates?.list || []).filter(t => String(t.id).startsWith("fab-" + p.id + "-"));
+  const otherPreset = (board, p) => !!board.fabPreset && board.fabPreset.id !== p.preset?.id;
+  // A profile's via templates and its limits, on the board, in place of another house's preset.
+  function record(board, p, templates) {
     const VS = globalThis.WaffleViaStack;
-    if (VS && result.templates.length) {
-      const lib = VS.library(board, true);
-      lib.list = lib.list.filter(t => !String(t.id).startsWith("fab-" + result.profile.id + "-"));
-      lib.list.push(...result.templates.map(t => ({...t})));
-      if (!lib.defaults.via || !VS.find(board, lib.defaults.via)) lib.defaults.via = result.templates[0].id;
+    if (VS && templates.length) {
+      const lib = VS.library(board, true), ours = new Set(templatesOf(board, p));
+      lib.list = lib.list.filter(t => !ours.has(t));
+      lib.list.push(...templates.map(t => ({...t})));
+      if (!lib.defaults.via || !VS.find(board, lib.defaults.via)) lib.defaults.via = templates[0].id;
     }
-    const p = result.profile;
-    board.fabProfile = {id:p.id, name:p.name, approximate:!!p.approximate, maxAspect:p.maxAspect, microviaAspect:p.microviaAspect, viaDrill:p.viaDrill,
-      microviaDrill:p.microviaDrill ?? null, annularRing:p.annularRing, edgeClearance:p.edgeClearance ?? null,
-      blind:!!p.blind, buried:!!p.buried, microvia:!!p.microvia, viaInPad:!!p.viaInPad, backdrill:!!p.backdrill};
+    board.fabProfile = limitsOf(p);
+    if (otherPreset(board, p)) delete board.fabPreset;
     return board;
+  }
+  // Whether the board has them already: {limits, templates}.
+  function recorded(board, p, templates) {
+    const has = templatesOf(board, p), same = (a, b) => Object.keys(b).every(k => JSON.stringify(a?.[k] ?? null) === JSON.stringify(b[k] ?? null));
+    return {limits:same(board.fabProfile, limitsOf(p)) && !otherPreset(board, p), templates:!templates.length || has.length === templates.length && templates.every((t, i) => same(has[i], t))};
   }
 
   // ---------------------------------------------------------------- comparing a board
@@ -336,18 +361,41 @@ globalThis.WaffleFabProfiles = (() => {
   // copper feature's edge to the nearest outline segment.
   function edgeCheck(board, defs, limit, cap = 200) {
     const out = [], ol = Array.isArray(board?.outline) ? board.outline : [];
-    if (!(limit > 0) || ol.length < 3) return out;
+    if (!(limit > 0) || !(cap > 0) || ol.length < 3) return out;
     const A = globalThis.Waffle, segs = ol.map((p, i) => [p, ol[(i + 1) % ol.length]]);
-    const segDist = (p, q) => {let best = Infinity; for (const [a, b] of segs) {best = Math.min(best, A.nearSegment(p, a, b)); if (q) best = Math.min(best, A.nearSegment(a, p, q), A.nearSegment(b, p, q));} return best;};
+    const finiteOutline = segs.length > 16 && ol.every(p => Number.isFinite(p[0]) && Number.isFinite(p[1]));
+    const index = finiteOutline
+      ? WaffleSpatial.create(segs, ([a, b]) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])], Math.max(1, limit * 4))
+      : null;
+    const segDist = (p, q, reach) => {
+      const finiteQ = !q || (Number.isFinite(q[0]) && Number.isFinite(q[1]));
+      const list = !index || !Number.isFinite(p[0]) || !Number.isFinite(p[1]) || !finiteQ ? segs : q
+        ? index.query([Math.min(p[0], q[0]) - reach, Math.min(p[1], q[1]) - reach, Math.max(p[0], q[0]) + reach, Math.max(p[1], q[1]) + reach])
+        : index.query([p[0] - reach, p[1] - reach, p[0] + reach, p[1] + reach]);
+      let best = Infinity;
+      for (const [a, b] of list) {
+        best = Math.min(best, q ? WaffleGeometry.segmentDistance(p, q, a, b) : A.nearSegment(p, a, b));
+        if (best === 0) return 0;
+      }
+      return best;
+    };
     const flag = (id, at, gap, what) => {if (gap + EPS < limit && out.length < cap) out.push({id, at, actual:round(Math.max(0, gap)), required:limit, what});};
     for (const i of board.items || []) {
+      if (out.length >= cap) break;
       if (i.kind === "track" && /^(Top|Bottom|Inner \d+)$/.test(i.layer || "Top") && i.points?.length > 1) {
-        let g = Infinity; for (let n = 1; n < i.points.length; n++) g = Math.min(g, segDist(i.points[n - 1], i.points[n]));
-        flag(i.id, i.points[0], g - (i.width || 0) / 2, "Track");
-      } else if (i.kind === "via" || i.kind === "pad") flag(i.id, [i.x, i.y], segDist([i.x, i.y]) - Math.max(i.diameter || 0, i.w || 0, i.h || 0) / 2, i.kind === "via" ? "Via" : "Pad");
-      else if (i.kind === "part") {
+        const half = (i.width || 0) / 2, reach = limit + Math.max(0, half) + EPS;
+        let g = Infinity; for (let n = 1; n < i.points.length; n++) g = Math.min(g, segDist(i.points[n - 1], i.points[n], reach));
+        flag(i.id, i.points[0], g - half, "Track");
+      } else if (i.kind === "via" || i.kind === "pad") {
+        const half = Math.max(i.diameter || 0, i.w || 0, i.h || 0) / 2;
+        flag(i.id, [i.x, i.y], segDist([i.x, i.y], null, limit + Math.max(0, half) + EPS) - half, i.kind === "via" ? "Via" : "Pad");
+      } else if (i.kind === "part") {
         const fp = Waffle.placedFootprint(defs, i, board);
-        for (const p of fp?.pads || []) {const at = A.world([p.x, p.y], i); flag(i.id, at, segDist(at) - Math.max(p.w || 0, p.h || 0) / 2, "Pad " + (i.ref || "") + "-" + (p.number || ""));}
+        for (const p of fp?.pads || []) {
+          if (out.length >= cap) break;
+          const at = A.world([p.x, p.y], i), half = Math.max(p.w || 0, p.h || 0) / 2;
+          flag(i.id, at, segDist(at, null, limit + Math.max(0, half) + EPS) - half, "Pad " + (i.ref || "") + "-" + (p.number || ""));
+        }
       }
     }
     return out;
@@ -458,122 +506,6 @@ globalThis.WaffleFabProfiles = (() => {
       notes:["Saved from " + (board?.name || "a board") + " on " + new Date().toISOString().slice(0, 10) + "."]});
   }
 
-  // ---------------------------------------------------------------- dialog
-  // The manager of its twin, Apply fab profile (WaffleFabPresets.manager): profiles by vendor beside the comparison.
-  const STATUS = {ok:["OK", "success"], looser:["Board allows less", "danger"], missing:["No rule"], differs:["Differs", "warning"]};
-  async function open(ctx) {
-    const doc = ctx.doc, el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
-    if (doc?.kind !== "pcb") {ctx.info?.("Open a board layout to choose a fab profile."); return null;}
-    const K = await globalThis.WaffleLazy.need("WaffleUIKit");
-    if (ctx.isCurrent?.() === false) return null;
-    const U = globalThis.Waffle?.units, unit = U ? U.normal(ctx.project?.units) : "mm";
-    const fmt = mm => mm == null ? "—" : U ? U.format(mm, unit, unit === "mil" ? 2 : 3) : round(mm) + "mm";
-    let profiles = list(), current = doc.fabProfile?.id && profiles.some(p => p.id === doc.fabProfile.id) ? doc.fabProfile.id : profiles[0].id;
-    // The footer's start holds the board check of the selected profile and, after it, what a command just did.
-    const check = K.statusLine(""), say = text => d.update({status: text || null}), fail = e => say(e.message);
-    // The focus goes to a profile's row after it is named, picked or removed.
-    const focusRow = () => view.selected()?.focus({preventScroll: true});
-    // + names a new profile in place, with the board's current rules (Save current rules).
-    async function saveRules() {
-      const row = K.row({title: ""});
-      lists.append(row);
-      const name = await K.nameRow(row, {value: (doc.name || "Board") + " rules", label: "Profile name"});
-      row.remove();
-      if (ctx.isCurrent?.() === false) return;
-      if (!name) {save.focus(); return;}
-      try {const p = saveUser(fromBoard(ctx.doc, name, {project:ctx.project, defs:ctx.defs})); profiles = list(); pick(p.id); focusRow(); say("Saved profile " + p.name + " on this computer.");}
-      catch (e) {fail(e); save.focus();}
-    }
-    const save = K.iconButton("plus", "Save current rules…", {size:"sm", run:saveRules});
-    const load = K.iconButton("open", "Import…", {size:"sm", run:async () => {
-      try {
-        const f = ctx.pickFile ? await ctx.pickFile([".waffle-fab", ".json"]) : null; if (!f) return;
-        const got = importText(f.text ? await f.text() : new TextDecoder().decode(await f.arrayBuffer()));
-        if (ctx.isCurrent?.() === false) return;
-        for (const p of got) saveUser(p);
-        profiles = list(); pick(got[0]?.id || current); say(got.length + " profile" + (got.length === 1 ? "" : "s") + " imported.");
-      } catch (e) {fail(e);}
-    }});
-    const write = K.iconButton("save", "Export…", {size:"sm", run:async () => {
-      const p = get(current);
-      try {await (ctx.exportFile || (await WaffleLazy.need("WaffleViaStackUI")).ui.saveText.bind(null, ctx))((p.short || p.name).replace(/[\\/:*?"<>|]/g, "-") + ".waffle-fab", exportText([p]));}
-      catch (e) {fail(e);}
-    }});
-    // Delete selects the next profile, else the one before it; the focus follows to its row.
-    const remove = K.iconButton("delete", "Delete", {size:"sm", run:() => {
-      const at = profiles.findIndex(x => x.id === current);
-      removeUser(current); profiles = list();
-      const next = profiles[at] || profiles[at - 1];
-      if (next) {pick(next.id); focusRow();} else {pick(null); save.focus();}
-    }});
-    save.title = "Store the board's current rules as a user profile";
-    write.title = "Export the selected profile as a .waffle-fab file";
-    const view = globalThis.WaffleFabPresets.manager(K, {heading:{title:"Profiles", actions:[save, load, write, remove]}}), right = view.detail;
-    const lists = view.body.querySelector(".ui-manager-side-list");
-    const rows = () => profiles.map(p => ({id:p.id, group:p.builtin ? p.vendor : "User profiles", title:p.name,
-      detail:fmt(p.track) + " / " + fmt(p.space) + " · via " + fmt(p.viaDiameter) + "/" + fmt(p.viaDrill), meta:ctx.doc.fabProfile?.id === p.id ? K.badge("Applied") : null}));
-    let p = null, mode = null, templates = null;
-    function paintDetail() {
-      p = get(current);
-      right.replaceChildren();
-      remove.disabled = !p || p.builtin;
-      remove.title = remove.disabled ? "Built-in profiles cannot be deleted." : "Delete";
-      if (!p) return;
-      const badge = K.badge(p.builtin ? "Built-in · approximate" : "User profile" + (p.approximate ? " · approximate" : ""));
-      const [first, ...notes] = p.notes || [];
-      right.append(K.section(p.name, {quiet:true, note:first, actions:[badge]}, K.notice({tone:"warning", title:"Values are approximate.",
-        text:"Built-in profiles summarise published capabilities and change without notice. Check your fab's current capabilities before ordering."}),
-        ...notes.map(n => el("p", n, "ui-section-note"))));
-      let cmp = null;
-      try {cmp = compare(ctx.doc, p, {defs:ctx.defs, project:ctx.project, limit:50});} catch (e) {right.append(K.statusLine(e.message, {tone:"danger"}));}
-      // Every checked rule, then the profile's other limits in its column.
-      const t = el("table", null, "ui-table"), thead = el("thead"), hr = el("tr"), tb = el("tbody");
-      for (const [h, number] of [["Constraint"], ["Profile", true], ["Board rules", true], ["Status"]]) {const th = el("th", h, number ? "is-number" : null); th.scope = "col"; hr.append(th);}
-      thead.append(hr); t.append(thead, tb);
-      const line = (...cells) => {const tr = el("tr"); for (let i = 0; i < 4; i++) {const td = el("td", null, i === 1 || i === 2 ? "is-number" : null); td.append(cells[i] ?? ""); tr.append(td);} tb.append(tr);};
-      for (const r of cmp?.rows || []) line(r.label, fmt(r.profile), fmt(r.current), K.badge(...STATUS[r.status]));
-      const facts = [["Max aspect ratio", p.maxAspect + ":1" + (p.microvia ? " · µvia " + p.microviaAspect + ":1" : "")], ["Copper layers", p.layers ? p.layers[0] + (p.layers[1] !== p.layers[0] ? "–" + p.layers[1] : "") : "—"],
-        ["Board thickness", (p.thickness || []).map(fmt).join(", ")], ["Copper weights", (p.copper || []).join(", ") + " oz" + (p.innerCopper ? " (inner " + p.innerCopper.join(", ") + " oz)" : "")],
-        ["Solder mask web", fmt(p.maskWeb)], ["Silkscreen", fmt(p.silkWidth) + " line · " + fmt(p.silkHeight) + " text"], ["Edge clearance", fmt(p.edgeClearance)],
-        ["Via technology", FLAGS.filter(([k]) => p[k]).map(([, l]) => l).join(", ") || "Through vias only"]];
-      for (const [k, v] of facts) line(k, v);
-      right.append(K.section("Compared with the board", {}, t));
-      // The board check: the headline and what fails, at the footer's start, in the status ink.
-      if (cmp) {
-        const found = [];
-        for (const [type, count] of Object.entries(cmp.byType)) if (count) found.push(count + " × " + (R().types[type]?.title || type));
-        for (const c of cmp.capability) found.push(U.told(c, "text", unit));
-        if (cmp.viaStack.length) found.push(cmp.viaStack.length + " via stack problem" + (cmp.viaStack.length === 1 ? "" : "s") + ": " + U.told(cmp.viaStack[0], "text", unit));
-        check.firstChild.textContent = [cmp.total ? cmp.total + " board object" + (cmp.total === 1 ? "" : "s") + " would violate this profile" : "The board meets this profile's checked rules",
-          ...(found.length ? found : ["No violations found."])].join(" · ");
-      } else check.firstChild.textContent = "";
-      // Apply: how, and the via templates; the primary applies.
-      mode = K.select([["replace", "Replace manufacturing rules"], ["merge", "Merge: keep net, class and layer rules"]], {label:"How to apply"});
-      templates = K.checkbox("Add matching via templates", {checked:true});
-      right.append(K.section("Apply to " + (doc.name || "board"), {}, K.propRow("Rules", mode),
-        K.propRow("", templates, {help:"Profile rules are added board-wide as \"" + prefix(p) + DASH + "Clearance\" and so on. Merge keeps your scoped rules ahead of them. Undo restores the previous rules."})));
-      say("");
-    }
-    const pick = id => {current = id; view.paintList(rows(), current, pick); paintDetail();};
-    function applySelected() {
-      try {
-        const {doc, project} = ctx, res = applyProfile(doc, p, {mode:mode.value, project, templates:templates.querySelector("input").checked});
-        // Fields of the board: its via templates and the profile's limits.
-        Waffle.editOrThrow(ctx, () => install(doc, res, project), undefined, [{doc, items: [], fields: true}]);
-        ctx.info?.(p.name + " applied · " + res.added.length + (res.added.length === 1 ? " rule type" : " rule types") + (res.templates.length ? " · " + res.templates.length + (res.templates.length === 1 ? " via template" : " via templates") : "") + " · values approximate");
-        pick(current);
-        say("Applied. " + (res.removed.length ? "Replaced: " + res.removed.slice(0, 6).join(", ") + (res.removed.length > 6 ? "…" : "") + ". " : "") + "Review the rules in Design › Rules.");
-      } catch (e) {fail(e);}
-      return false;
-    }
-    view.paintList(rows(), current, pick);
-    const d = globalThis.WaffleShell.dialog({title:"Fab profiles · " + (doc.name || "Board"), size:"large", height:640, className:"fab-profiles-dialog",
-      body:[view.body], initialFocus:view.selected, footStart:[check],
-      actions:[{label:"Cancel", role:"dismiss"}, {label:"Apply profile", role:"primary", default:false, run:applySelected}]});
-    paintDetail();
-    return d;
-  }
-
   return Object.freeze({BUILTIN, LENGTHS, FLAGS, TYPES, APPROX, list, get, cleanProfile, userProfiles, storedText, readFrom, saveUser, removeUser, exportText, importText,
-    ruleRecords, profileTemplates, applyProfile, install, compare, edgeCheck, fromBoard, open, LAYOUTS, outputLayout, pnpAssemblerFor, PANEL, panelRules});
+    ruleRecords, profileTemplates, applyProfile, install, record, recorded, ofBoard, ofHouse, compare, edgeCheck, fromBoard, LAYOUTS, outputLayout, pnpAssemblerFor, PANEL, panelRules});
 })();

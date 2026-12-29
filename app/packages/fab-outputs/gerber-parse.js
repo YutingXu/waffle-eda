@@ -1180,21 +1180,118 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       const t = l2 ? Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2)) : 0;
       return Math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy);
     }
+    function buildSegBVH(segs, getSeg) {
+      const n = segs.length;
+      if (!n) return null;
+      const items = new Array(n);
+      for (let i = 0; i < n; i++) {
+        const raw = segs[i], seg = getSeg ? getSeg(raw) : raw, a = seg[0], b = seg[1];
+        if (!Number.isFinite(a[0]) || !Number.isFinite(a[1]) || !Number.isFinite(b[0]) || !Number.isFinite(b[1])) return null;
+        const x0 = a[0] < b[0] ? a[0] : b[0], x1 = a[0] > b[0] ? a[0] : b[0];
+        const y0 = a[1] < b[1] ? a[1] : b[1], y1 = a[1] > b[1] ? a[1] : b[1];
+        const cx = x0 * 0.5 + x1 * 0.5, cy = y0 * 0.5 + y1 * 0.5;
+        if (!Number.isFinite(cx) || !Number.isFinite(cy)) return null;
+        items[i] = {a, b, raw, x0, y0, x1, y1, cx, cy};
+      }
+      const build = (start, end) => {
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        let cx0 = Infinity, cy0 = Infinity, cx1 = -Infinity, cy1 = -Infinity;
+        for (let i = start; i < end; i++) {
+          const it = items[i];
+          if (it.x0 < x0) x0 = it.x0; if (it.y0 < y0) y0 = it.y0;
+          if (it.x1 > x1) x1 = it.x1; if (it.y1 > y1) y1 = it.y1;
+          if (it.cx < cx0) cx0 = it.cx; if (it.cy < cy0) cy0 = it.cy;
+          if (it.cx > cx1) cx1 = it.cx; if (it.cy > cy1) cy1 = it.cy;
+        }
+        const count = end - start;
+        if (count <= 8 || (cx1 === cx0 && cy1 === cy0)) return {x0, y0, x1, y1, start, end, left: null, right: null};
+        const useX = cx1 - cx0 >= cy1 - cy0, pivot = useX ? cx0 * 0.5 + cx1 * 0.5 : cy0 * 0.5 + cy1 * 0.5;
+        let mid = start;
+        if (Number.isFinite(pivot)) {
+          let l = start, r = end - 1;
+          while (l <= r) {
+            while (l <= r && (useX ? items[l].cx : items[l].cy) < pivot) l++;
+            while (l <= r && !((useX ? items[r].cx : items[r].cy) < pivot)) r--;
+            if (l < r) { const tmp = items[l]; items[l] = items[r]; items[r] = tmp; l++; r--; }
+          }
+          mid = l;
+        }
+        if (mid - start < (count >> 3) || end - mid < (count >> 3)) {
+          const slice = items.slice(start, end).sort((u, v) => useX ? u.cx - v.cx : u.cy - v.cy);
+          for (let i = 0; i < slice.length; i++) items[start + i] = slice[i];
+          mid = (start + end) >> 1;
+        }
+        return {x0, y0, x1, y1, start: 0, end: 0, left: build(start, mid), right: build(mid, end)};
+      };
+      return {root: build(0, n), items};
+    }
+    function boxDist2(px, py, n) {
+      const dx = px < n.x0 ? n.x0 - px : px > n.x1 ? px - n.x1 : 0;
+      const dy = py < n.y0 ? n.y0 - py : py > n.y1 ? py - n.y1 : 0;
+      return dx * dx + dy * dy;
+    }
+    function nearestSegDist(p, bvh, stack, cap = Infinity, accept = null) {
+      if (!bvh) return Infinity;
+      const px = p[0], py = p[1], {root, items} = bvh;
+      let best = Infinity, limit = cap, limit2 = cap * cap * (1 + 4e-15), sp = 0;
+      stack[sp++] = root;
+      stack[sp++] = boxDist2(px, py, root);
+      while (sp > 0) {
+        const dbox = stack[--sp], node = stack[--sp];
+        if (dbox > limit2) continue;
+        if (!node.left) {
+          for (let i = node.start; i < node.end; i++) {
+            const it = items[i];
+            if (boxDist2(px, py, it) > limit2 || (accept && !accept(it.raw))) continue;
+            const d = segDist(p, it.a, it.b);
+            if (d <= limit && d < best) {
+              best = d;
+              if (d === 0) return 0;
+              limit = d;
+              limit2 = d * d * (1 + 4e-15);
+            }
+          }
+          continue;
+        }
+        const dl = boxDist2(px, py, node.left), dr = boxDist2(px, py, node.right);
+        if (dl <= dr) {
+          if (dr <= limit2) { stack[sp++] = node.right; stack[sp++] = dr; }
+          if (dl <= limit2) { stack[sp++] = node.left; stack[sp++] = dl; }
+        } else {
+          if (dl <= limit2) { stack[sp++] = node.left; stack[sp++] = dl; }
+          if (dr <= limit2) { stack[sp++] = node.right; stack[sp++] = dr; }
+        }
+      }
+      return best;
+    }
     function compareOutlines(ref, out, step = .05) {
       const A = outlineSegments(ref), B = outlineSegments(out);
       const one = (P, Q) => {
+        if (!P.length) return 0;
+        if (!Q.length) return Infinity;
+        const bvh = buildSegBVH(Q), stack = [];
         let max = 0;
         for (const [a, b] of P) {
           const n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / step));
           for (let k = 0; k <= n; k++) {
             const p = [a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n];
-            let d = Infinity; for (const [c, e] of Q) d = Math.min(d, segDist(p, c, e));
+            let d;
+            if (bvh && Number.isFinite(p[0]) && Number.isFinite(p[1])) d = nearestSegDist(p, bvh, stack);
+            else { d = Infinity; for (const [c, e] of Q) d = Math.min(d, segDist(p, c, e)); }
             max = Math.max(max, d);
           }
         }
         return max;
       };
-      const box = segs => segs.length ? segs.flat().reduce((b, p) => [Math.min(b[0], p[0]), Math.min(b[1], p[1]), Math.max(b[2], p[0]), Math.max(b[3], p[1])], [Infinity, Infinity, -Infinity, -Infinity]) : null;
+      const box = segs => {
+        if (!segs.length) return null;
+        let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+        for (const [a, b] of segs) {
+          if (a[0] < x0) x0 = a[0]; if (a[1] < y0) y0 = a[1]; if (a[0] > x1) x1 = a[0]; if (a[1] > y1) y1 = a[1];
+          if (b[0] < x0) x0 = b[0]; if (b[1] < y0) y0 = b[1]; if (b[0] > x1) x1 = b[0]; if (b[1] > y1) y1 = b[1];
+        }
+        return [x0, y0, x1, y1];
+      };
       const len = segs => segs.reduce((s, [a, b]) => s + Math.hypot(b[0] - a[0], b[1] - a[1]), 0);
       return {refBox: box(A), outBox: box(B), refLength: len(A), outLength: len(B), maxDev: Math.max(one(A, B), one(B, A)),
         refWidth: strokes(ref)[0]?.r * 2 || 0, outWidth: strokes(out)[0]?.r * 2 || 0};
@@ -1296,38 +1393,24 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
       for (const [a, b] of all) if (!cnt.get(key(b, a))) out.push([a, b]);
       return out;
     }
-    function segGrid(segs, cell) {
-      const grid = new Map();
-      segs.forEach((s, i) => {
-        const [a, b] = s.seg, x0 = Math.floor(Math.min(a[0], b[0]) / cell), x1 = Math.floor(Math.max(a[0], b[0]) / cell), y0 = Math.floor(Math.min(a[1], b[1]) / cell), y1 = Math.floor(Math.max(a[1], b[1]) / cell);
-        for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) { const k = x + "," + y; (grid.get(k) || grid.set(k, []).get(k)).push(i); }
-      });
-      return grid;
-    }
-    function nearest(p, segs, grid, cell, accept, cap) {
-      const cx = Math.floor(p[0] / cell), cy = Math.floor(p[1] / cell);
-      let best = Infinity;
-      for (let r = 0; r * cell <= cap + cell; r++) {
-        if (best <= (r - 1) * cell) break;
-        for (let dx = -r; dx <= r; dx++) for (let dy = -r; dy <= r; dy++) {
-          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
-          for (const i of grid.get((cx + dx) + "," + (cy + dy)) || []) {
-            if (accept && !accept(segs[i])) continue;
-            const d = segDist(p, segs[i].seg[0], segs[i].seg[1]);
-            if (d < best) best = d;
-          }
-        }
-      }
-      return best;
-    }
-    function pathDeviation(refSegs, outSegs, {step = .01, cap = 1, cell = .1, accept} = {}) {
-      const grid = segGrid(outSegs, cell);
+    function pathDeviation(refSegs, outSegs, {step = .01, cap = 1, accept} = {}) {
+      const bvh = buildSegBVH(outSegs, s => s.seg), stack = [];
       let max = 0, at = null, beyond = 0, samples = 0;
       for (const s of refSegs) {
         const [a, b] = s.seg, n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / step));
+        const pred = accept ? o => accept(s, o) : null;
         for (let k = 0; k <= n; k++) {
           const p = [a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n];
-          const d = nearest(p, outSegs, grid, cell, accept ? o => accept(s, o) : null, cap);
+          let d;
+          if (bvh && Number.isFinite(p[0]) && Number.isFinite(p[1])) d = nearestSegDist(p, bvh, stack, cap, pred);
+          else {
+            d = Infinity;
+            for (const o of outSegs) {
+              if (pred && !pred(o)) continue;
+              const v = segDist(p, o.seg[0], o.seg[1]);
+              if (v <= cap && v < d) d = v;
+            }
+          }
           samples++;
           if (d > max) { max = d; at = p; }
           if (d > .001) beyond++;
@@ -1558,7 +1641,7 @@ if (!globalThis.WaffleSpatial && typeof require === "function") require("../../k
     // for a reader that lost its bytes.
     function extractArchive(bytes) {
       const unzip = globalThis.WaffleZip?.unzip;
-      if (typeof unzip !== "function") throw Error("ZIP extraction requires WaffleZip.");
+      if (typeof unzip !== "function") throw Error("ZIP extraction needs the ZIP reader.");
       const raw = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
       const map = unzip(raw);
       const files = [];

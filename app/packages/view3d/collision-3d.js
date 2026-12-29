@@ -58,7 +58,7 @@ globalThis.WaffleCollision3D = (() => {
   let cachedTriangulate = null;
   function triangulateRings(rings) {
     if (!cachedTriangulate) {
-      cachedTriangulate = globalThis.WaffleSTEPImport?.core?.()?.triangulate || globalThis.WaffleSTEP?.triangulate || null;
+      cachedTriangulate = globalThis.WaffleSTEPTriangulation?.triangulate || globalThis.WaffleSTEPImport?.core?.()?.triangulate || globalThis.WaffleSTEP?.triangulate || null;
     }
     if (cachedTriangulate) {
       try { return cachedTriangulate(rings); } catch {
@@ -304,7 +304,7 @@ globalThis.WaffleCollision3D = (() => {
   // still being read: the part has a gap then, and nothing stands in for it.
   function bodies(doc, defs, o = {}) {
     const S = globalThis.WaffleSTEP, t0 = now();
-    if (!S) throw Error("Component clearance needs the 3D geometry module (step-export.js).");
+    if (!S) throw Error("Component clearance needs the 3D geometry module.");
     const t = o.t > 0 ? Math.min(1, o.t) : 0, folded = t > 0 && hasBends(doc);
     const m = S.model(projectOf(doc, defs, o.project), doc, {holes: o.holes ?? folded, vias: false, copper: false, silk: false, instead: true, deferBodyModels: true, deferNativeModels: true, fold: folded ? t : 0, variant: o.variant, items: o.items, include: o.include});
     const list = [], gaps = new Map(), items = new Map((o.items || doc.items || []).map(i => [i.id, i]));
@@ -780,8 +780,14 @@ globalThis.WaffleCollision3D = (() => {
     const doubt = (b, reason) => { const key = Waffle.units.sentence(reason); if (!unsure.has(key)) unsure.set(key, {reason, parts: new Map()}); unsure.get(key).parts.set(b.id, b); };
     // An estimated height proves nothing: only a keep-out of any height speaks for such a body, and the others are left open.
     const guess = b => { if (!estimated.has(b.id)) estimated.set(b.id, b.source === "generated" && heights(b.item).height == null); return estimated.get(b.id); };
+    const bySide = {Top: [], Bottom: []};
+    spaces.forEach((s, idx) => { s.idx = idx; s.box2 = Waffle.bounds(s.rings[0]); bySide[s.side]?.push(s); });
+    const spaceGrid = {
+      Top: bySide.Top.length > 4 && globalThis.WaffleSpatial ? globalThis.WaffleSpatial.create(bySide.Top, s => s.box2) : null,
+      Bottom: bySide.Bottom.length > 4 && globalThis.WaffleSpatial ? globalThis.WaffleSpatial.create(bySide.Bottom, s => s.box2) : null
+    };
     const enters = (b, space, z0, z1) => {
-      const up = b.side === "Bottom" ? -1 : 1, key = [spaces.indexOf(space), b.M[14], z0, z1].join();
+      const up = b.side === "Bottom" ? -1 : 1, key = space.idx + "," + b.M[14] + "," + z0 + "," + z1;
       if (!trees.has(key)) {
         const M = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, b.M[14], 1];
         trees.set(key, prismBVH({pts: space.rings[0], holes: space.rings.slice(1), z0: up > 0 ? z0 : -z1, z1: up > 0 ? z1 : -z0, M}, false, CONTACT));
@@ -789,15 +795,20 @@ globalThis.WaffleCollision3D = (() => {
       const tree = trees.get(key);
       return !!tree && boxBoxDistSq(b.box, tree.box) <= 0 && bvhMeshDistance(bvhOf(b), tree, 0)?.hit;
     };
-    for (const g of B.gaps) if (spaces.some(s => s.side === g.side)) doubt(g, g.reason);
-    for (const b of B.list) for (const s of spaces) {
-      if (b.empty || s.side !== b.side || told.has(b.id + "|" + s.area.id)) continue;
-      const anyHeight = s.z0 === 0 && s.z1 >= 1000;
-      if (guess(b) && !anyHeight) { if (enters(b, s, 0, 1000)) doubt(b, NO_BODY + " or height"); continue; }
-      if (!enters(b, s, s.z0, s.z1)) continue;
-      if (s.unsure) { doubt(b, s.unsure); continue; }
-      told.add(b.id + "|" + s.area.id);
-      flag(row, {id: b.id, otherId: s.area.id, title: [b.ref + " ", s.what], what: row.label, detail: ["The 3D body of " + b.ref + " ", s.what], at: b.xy, refs: [b.ref]});
+    for (const g of B.gaps) if (bySide[g.side]?.length) doubt(g, g.reason);
+    const pad = CONTACT * 4;
+    for (const b of B.list) {
+      if (b.empty) continue;
+      const grid = spaceGrid[b.side], candidates = grid ? grid.query([b.box[0] - pad, b.box[1] - pad, b.box[3] + pad, b.box[4] + pad]) : (bySide[b.side] || []);
+      for (const s of candidates) {
+        if (told.has(b.id + "|" + s.area.id)) continue;
+        const anyHeight = s.z0 === 0 && s.z1 >= 1000;
+        if (guess(b) && !anyHeight) { if (enters(b, s, 0, 1000)) doubt(b, NO_BODY + " or height"); continue; }
+        if (!enters(b, s, s.z0, s.z1)) continue;
+        if (s.unsure) { doubt(b, s.unsure); continue; }
+        told.add(b.id + "|" + s.area.id);
+        flag(row, {id: b.id, otherId: s.area.id, title: [b.ref + " ", s.what], what: row.label, detail: ["The 3D body of " + b.ref + " ", s.what], at: b.xy, refs: [b.ref]});
+      }
     }
     for (const {reason, parts} of unsure.values()) skip("Component keep-outs are not checked in full", [...parts.values()], reason);
     letGo();
@@ -897,7 +908,7 @@ globalThis.WaffleCollision3D = (() => {
   // kept: a ledger of this board that a caller has settled. What it has still due is not told here.
   function drc(doc, defs, {rules, least, flag, skip, tallies, notes, stats, project, enclosure, enclosureGap, foldProgress, kept: held = null}) {
     if (!rules.length && !hasEnclosure(doc, {enclosure})) return null;
-    if (!globalThis.WaffleSTEP) { skip("Component clearance needs the 3D geometry module (step-export.js)"); return null; }
+    if (!globalThis.WaffleSTEP) { skip("Component clearance needs the 3D geometry module"); return null; }
     const found = resolveEnclosure(doc, {enclosure}), {enc} = found, unread = unreadEnclosure(found), row = {id: "enclosure-clearance", type: "componentClearance", name: "EnclosureClearance", label: "Enclosure Clearance"};
     if (unread) skip(enc ? "The STEP file of enclosure \"" + unread.ref + "\" was only partly read, so clearance to its missing faces is not checked" :
       "Enclosure \"" + unread.ref + "\" is referenced but not loaded; reload it in the MCAD panel to check enclosure clearance");

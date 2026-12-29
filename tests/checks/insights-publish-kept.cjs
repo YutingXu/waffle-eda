@@ -92,7 +92,7 @@ for (let step = 0; step < 300; step++) {
   assert.equal(published, list, "step " + step + ": the list shown is the one published");
   const report = store.problemReport(project), active = report.active;
   assert.equal(report.total, active.length, "step " + step + ": the count kept equals the merged list's");
-  assert.equal(report.bad, active.some(v => v.severity === "fatal" || v.severity === "error"), "step " + step + ": whether any is an error");
+  assert.equal(report.worst, active.length ? "hint" : null, "step " + step + ": hints alone are no warning");
 }
 assert.ok(dismissed > 10, "dismissals: " + dismissed);
 assert.ok(changes > 100, "passes published as a change of the list before: " + changes + " (whole: " + whole + ")");

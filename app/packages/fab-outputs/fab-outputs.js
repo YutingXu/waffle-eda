@@ -223,16 +223,33 @@ globalThis.WaffleFabOutputs = (() => {
       if (!row.has(b)) row.set(b, holesOver(shape(a), shape(b)));
       return a.cut ? row.get(b).filter(number => !a.cut.has(number)) : row.get(b);
     };
+    const path = [], inPath = new Map();
     while (rest.size) {
-      const path = [];
-      let [next] = rest;
-      while (next && !path.includes(next)) { path.push(next); next = near.query(boxes.get(next)).find(f => erasing(f, path.at(-1)).length); }
+      if (!path.length) {
+        const [first] = rest;
+        inPath.set(first, 0);
+        path.push(first);
+      }
+      let next = near.query(boxes.get(path.at(-1))).find(f => erasing(f, path.at(-1)).length);
+      while (next && !inPath.has(next)) {
+        inPath.set(next, path.length);
+        path.push(next);
+        next = near.query(boxes.get(next)).find(f => erasing(f, next).length);
+      }
       if (next) {
-        const ring = path.slice(path.indexOf(next));
+        const ring = path.slice(inPath.get(next));
         const {f, holes} = ring.map((b, i) => { const f = ring[(i + 1) % ring.length]; return {f, holes: erasing(f, b)}; })
           .reduce((a, b) => b.holes.length < a.holes.length ? b : a);
         f.cut = new Set([...(f.cut || []), ...holes]);
-      } else { const last = path.at(-1); out.push(last); rest.delete(last); near.remove(last); }
+        path.length = 0;
+        inPath.clear();
+      } else {
+        const last = path.pop();
+        inPath.delete(last);
+        out.push(last);
+        rest.delete(last);
+        near.remove(last);
+      }
     }
     return out;
   }
@@ -256,7 +273,7 @@ globalThis.WaffleFabOutputs = (() => {
     }
     if (!crossed.size) return [...over];
     const boolean = overlay();
-    if (!boolean) throw Error("Overlapping copper pours cannot be ordered because the pour engine (polygon-pour.js) is not loaded. No outputs were made.");
+    if (!boolean) throw Error("Overlapping copper pours cannot be ordered because the pour engine is not loaded. No outputs were made.");
     // Copper counts where it is wide enough to hold the corners of a square of that width, however long the rest
     // is. An area above the width times the perimeter proves such a place without the second overlay.
     const corners = [[0, 0], [ERASED_WIDTH, 0], [0, ERASED_WIDTH], [ERASED_WIDTH, ERASED_WIDTH]];
@@ -364,10 +381,10 @@ globalThis.WaffleFabOutputs = (() => {
     const engine = stored.some(r => r.polygon != null) || (doc.items || []).some(i => i.kind === "polygon" && !i.shelved && !i.cutout);
     if (!stored.length && !engine) return {state: "none", regions: [], filled: [], pending: [], imported: null};
     if (!globalThis.WafflePCBPours || engine)
-      throw Error("The copper pours cannot be checked or filled because the pour engine (polygon-pour.js) is not loaded. No outputs were made.");
+      throw Error("The copper pours cannot be checked or filled because the pour engine is not loaded. No outputs were made.");
     return {state: stored.length ? "current" : "none", regions: stored, filled: [], pending: [], imported: imported(stored.filter(r => r.polygon == null).length)};
   }
-  const pourName = (doc, id) => { const p = (doc.items || []).find(i => i.id === id); return p?.name || ((p?.net || "No Net") + " on " + (p?.layer || "?")); };
+  const pourName = (doc, id) => { const p = (doc.items || []).find(i => i.id === id); return p?.name || ((p?.net || "No net") + " on " + (p?.layer || "?")); };
   // Which copper data the outputs use, for the readme and the dialog.
   function copperText(model) {
     const c = model.copper, n = model.pourRegions, out = [];
@@ -766,12 +783,14 @@ globalThis.WaffleFabOutputs = (() => {
       // Pads explicitly drawn on artwork films are flashes on that film.
       if (nominal && !d && ["Silk","Bottom silk","Top mask","Bottom mask","Top paste","Bottom paste"].includes(layer))
         add(layer,{t:"flash",at,pad:M.placedProfile(nominal,parent)});
-      for (const {mask,land} of M.seedsIn(M.regionOf(regions,p,parent),p,parent,maskRules)) {
+      const padReg = M.regionOf(regions, p, parent);
+      for (const {mask,land} of M.seedsIn(padReg,p,parent,maskRules)) {
         if (!land.min && !(d > 0)) continue;
         add(mask.face + " mask", {t: "flash", at:L.place(land,parent).at, pad:M.placedProfile(land,parent), mask, ruleDefault:maskRules?.defaultExpansion, ref: parent?.ref, pin: number || undefined, use: "pad", sourceId: fid});
       }
-      for(const paste of M.paste(p,parent,layer,L.geometry(p,layer,stack),pasteRule))
-        add(layer + " paste",{t:"flash",...paste});
+      for (const pasteFace of M.pasteFaces(padReg, layer))
+        for(const paste of M.paste(p,parent,pasteFace,L.geometry(p,layer,stack),pasteRule))
+          add(pasteFace + " paste",{t:"flash",...paste});
       if (d > 0) {
         if (d > Math.min(w, h) + 1e-6) note("Pads whose drill exceeds the pad size were drilled at the hole size.");
         drillOperations(p,parent,npth || !sp ? [0,stack.length - 1] : sp,meta);
@@ -897,7 +916,7 @@ globalThis.WaffleFabOutputs = (() => {
       for (const [k, n] of off) {
         const [from, to] = k.split("|");
         layerIssues.push({kind: "drillPair", from, to, count: n, action: "flagged"});
-        note("Holes from " + WaffleLayers.name(from) + " to " + WaffleLayers.name(to) + " are not on a drill pair of the layer stack (Layer Stack Manager > Drill Pairs). They have their own drill file; define the pair or change the vias.", n);
+        note("Holes from " + WaffleLayers.name(from) + " to " + WaffleLayers.name(to) + " are not on a drill pair of the layer stack (Layer stack manager › Via types). They have their own drill file; define the pair or change the vias.", n);
       }
     }
     if (options?.strictLayers) enforceLayers(layerIssues);
@@ -1127,28 +1146,55 @@ globalThis.WaffleFabOutputs = (() => {
   function tidy(q) {
     const rows = new Map(), cols = new Map(), add = (m, k, v) => { const l = m.get(k); if (l) l.push(v); else m.set(k, [v]); };
     for (const p of q) { add(rows, p[1], p[0]); add(cols, p[0], p[1]); }
+    const rowSorted = new Map(), colSorted = new Map();
+    const sortedLine = (raw, cache, key) => {
+      let u = cache.get(key);
+      if (u !== undefined) return u;
+      const line = raw.get(key);
+      if (!line || line.length < 3) { cache.set(key, null); return null; }
+      line.sort((x, y) => x - y);
+      let w = 1;
+      for (let i = 1; i < line.length; i++) if (line[i] !== line[w - 1]) line[w++] = line[i];
+      line.length = w;
+      u = w < 3 ? null : line;
+      cache.set(key, u);
+      return u;
+    };
     const n = q.length, out = [];
     for (let i = 0; i < n; i++) {
-      const a = q[i], b = q[(i + 1) % n], k = a[1] === b[1] ? 0 : a[0] === b[0] ? 1 : -1, line = k === 0 ? rows.get(a[1]) : k === 1 ? cols.get(a[0]) : null;
+      const a = q[i], b = q[(i + 1) % n], k = a[1] === b[1] ? 0 : a[0] === b[0] ? 1 : -1;
       out.push(a);
-      if (!line || line.length < 3) continue;
-      const lo = Math.min(a[k], b[k]), hi = Math.max(a[k], b[k]);
-      const inside = [...new Set(line.filter(v => v > lo && v < hi))].sort((x, y) => a[k] < b[k] ? x - y : y - x);
-      for (const v of inside) out.push(k === 0 ? [v, a[1]] : [a[0], v]);
+      if (k < 0) continue;
+      const u = k === 0 ? sortedLine(rows, rowSorted, a[1]) : sortedLine(cols, colSorted, a[0]);
+      if (!u) continue;
+      const lo = a[k] < b[k] ? a[k] : b[k], hi = a[k] < b[k] ? b[k] : a[k];
+      let l = 0, r = u.length;
+      while (l < r) { const m = (l + r) >> 1; if (u[m] <= lo) l = m + 1; else r = m; }
+      const start = l;
+      r = u.length;
+      while (l < r) { const m = (l + r) >> 1; if (u[m] < hi) l = m + 1; else r = m; }
+      const end = l;
+      if (a[k] < b[k]) {
+        for (let j = start; j < end; j++) out.push(k === 0 ? [u[j], a[1]] : [a[0], u[j]]);
+      } else {
+        for (let j = end - 1; j >= start; j--) out.push(k === 0 ? [u[j], a[1]] : [a[0], u[j]]);
+      }
     }
     const same = (p, r) => p[0] === r[0] && p[1] === r[1], s = [];
     for (const p of out) {
       s.push(p);
-      while (s.length >= 3 && same(s.at(-1), s.at(-3))) s.splice(-2, 2);
+      while (s.length >= 3 && same(s[s.length - 1], s[s.length - 3])) s.length -= 2;
     }
     // The spikes across the start of the cyclic list.
-    for (let changed = true; changed && s.length >= 3;) {
-      changed = false;
-      if (same(s.at(-2), s[0])) { s.pop(); s.shift(); changed = true; }
-      else if (same(s.at(-1), s[1])) { s.shift(); s.shift(); changed = true; }
-      else if (same(s.at(-1), s[0])) { s.pop(); changed = true; }
+    let head = 0, tail = s.length;
+    while (tail - head >= 3) {
+      if (same(s[tail - 2], s[head])) { tail--; head++; }
+      else if (same(s[tail - 1], s[head + 1])) { head += 2; }
+      else if (same(s[tail - 1], s[head])) { tail--; }
+      else break;
     }
-    return s.length === n && out.length === n ? q : s;
+    const len = tail - head;
+    return len === n && out.length === n ? q : (head === 0 && tail === s.length ? s : s.slice(head, tail));
   }
 
   // A source contour may touch itself at a vertex (a pixel logo whose hole meets its outline at a
@@ -1280,9 +1326,9 @@ globalThis.WaffleFabOutputs = (() => {
     const area = r => { let a = 0; for (let i = 0, n = r.length; i < n; i++) { const p = r[i], q = r[(i + 1) % n]; a += p[0] * q[1] - q[0] * p[1]; } return a; };
     const key = p => p[0] + "," + p[1], ccw = r => area(r) < 0 ? r.slice().reverse() : r, cw = r => area(r) > 0 ? r.slice().reverse() : r;
     const rings = [ccw(outer), ...holes.filter(h => h.length >= 3).map(cw)];
-    const ys = new Set(), seen = new Map();
-    for (const h of rings.slice(1)) { const y = h.map(p => p[1]); ys.add(Math.min(...y)); ys.add(Math.max(...y)); }
-    rings.forEach((r, k) => { for (const p of r) { const was = seen.get(key(p)); if (was != null && was !== k || was === k && r.filter(q => q[0] === p[0] && q[1] === p[1]).length > 1) ys.add(p[1]); seen.set(key(p), k); } });
+    const ys = new Set(), seen = new Set();
+    for (const h of rings.slice(1)) { let lo = Infinity, hi = -Infinity; for (const p of h) { if (p[1] < lo) lo = p[1]; if (p[1] > hi) hi = p[1]; } ys.add(lo); ys.add(hi); }
+    for (const r of rings) for (const p of r) { const kp = key(p); if (seen.has(kp)) ys.add(p[1]); else seen.add(kp); }
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     for (const [x, y] of rings[0]) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
     const cuts = [y0, ...[...ys].filter(y => y > y0 && y < y1).sort((a, b) => a - b), y1], pieces = [];
@@ -2412,13 +2458,13 @@ globalThis.WaffleFabOutputs = (() => {
     if (file.kind === "pnp") return pickPlace(model, p.options, prepared);
     if (file.kind === "assembly") return assembly(model, file.side, p.options);
     if (file.kind === "components") {
-      if (!globalThis.WaffleGerberComponents) throw Error("Gerber X3 component files (gerber-components.js) are not available in this build.");
+      if (!globalThis.WaffleGerberComponents) throw Error("Gerber X3 component files are not available in this build.");
       const r = WaffleGerberComponents.generate(model, p, file, prepared);
       if (r.warnings?.length && p) (p.extraWarnings ??= []).push(...r.warnings);
       return r;
     }
     if (file.kind === "ipc356") {
-      if (!globalThis.WaffleIPC356) throw Error("IPC-D-356 export (ipc356.js) is not available in this build.");
+      if (!globalThis.WaffleIPC356) throw Error("IPC-D-356 export is not available in this build.");
       const r = WaffleIPC356.build(model.project, model.doc, {...p.options, model});
       const c = WaffleIPC356.check(r.content);
       if (!c.ok) throw Error("The IPC-D-356A format check failed. " + c.errors.slice(0, 3).join(" "));
@@ -2455,7 +2501,7 @@ globalThis.WaffleFabOutputs = (() => {
   // ---------------------------------------------------------------------------
   // Dialog
   const remembered = new WeakMap();
-  const originChoices = doc => [["auto", userOrigin(doc) ? "Board origin (Edit > Origin)" : "Board origin, else lower-left corner"],
+  const originChoices = doc => [["auto", userOrigin(doc) ? "Board origin (Edit › Origin)" : "Board origin, else lower-left corner"],
     ["outline", "Board lower-left corner"], ["absolute", "Design origin (absolute)"]];
   function el(tag, text, cls) { return WaffleNavCommon.el(tag, text, cls); }
   async function open(ctx) {
@@ -2642,9 +2688,9 @@ globalThis.WaffleFabOutputs = (() => {
       const numeric = (key, input) => change(() => { const v = U.toMm(Number(input.value), unit); if (input.value !== "" && Number.isFinite(v) && Math.abs(v) <= 1) options[key] = v; else say(U.sentence(["Enter an expansion between ", U.length(-1, undefined, "#"), " and ", 1, "."], unit)); });
       mask.onchange = numeric("maskExpansion", mask); paste.onchange = numeric("pasteExpansion", paste);
       const masks = [];
-      if (model.expansionRules) masks.push(row("Override rules", check(!!options.overrideExpansions, "Override design rule expansions", change(t => { options.overrideExpansions = t.checked; })),
+      if (model.expansionRules) masks.push(row("Override rule expansions", check(!!options.overrideExpansions, "Override design rule expansions", change(t => { options.overrideExpansions = t.checked; })),
         "Use the values below instead of the solder mask and paste mask rules. Pad and via overrides still apply."));
-      masks.push(row("Mask expansion", maskBox, model.expansionRules ? "Used where no rule applies, or with Override rules." : "Common default 0.1016 mm (4 mil)."),
+      masks.push(row("Mask expansion", maskBox, model.expansionRules ? "Used where no rule applies, or with Override rule expansions." : "Common default 0.1016 mm (4 mil)."),
         row("Tent vias", check(options.tentVias, "Tent vias", change(t => { options.tentVias = t.checked; })), "No mask openings over vias."), row("Paste expansion", pasteBox));
       panel.gerber.replaceChildren(K.section("Files and format", {}, ...files), K.section("Layers to plot", {}, layers, ...copperText(model).map(line => el("p", line, "ui-section-note"))), K.section("Solder mask and paste", {}, ...masks),
         K.section("Bare-board test", {}, row("IPC-D-356 test netlist", check(!!options.ipc356, "IPC-D-356 test netlist", change(t => { options.ipc356 = t.checked; })),

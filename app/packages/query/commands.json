@@ -1,7 +1,7 @@
 {
   "commands": [
-    {"command": "query-panel", "title": "Filter panel (query)", "category": "Window", "order": 3210},
-    {"command": "design-query-panel", "title": "Query panel", "category": "Window"},
+    {"command": "query-panel", "title": "Filter panel", "category": "Window", "short": "Filter", "order": 3210},
+    {"command": "design-query-panel", "title": "Query panel", "category": "Window", "short": "Query"},
     {"command": "query-clear", "title": "Clear filter and net highlight", "category": "View"}
   ],
   "keybindings": [

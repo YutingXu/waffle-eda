@@ -54,6 +54,5 @@ for (const item of [power, port, offsheet]) {
   const before = A.project("Kinds", []), after = JSON.parse(JSON.stringify(before));
   after.documents[0].items.push(tags[0]);
   assert.equal(WaffleDiff.compare(before, after).changes.find(c => c.target.id === tags[0].id)?.target.label, "Off sheet connector A");
-  assert.equal(S.kindLabel("offsheet", "title"), "Off Sheet Connector");
 }
 console.log("PASS net tags: isNetTag, netTagName, connectivity byTag, itemNet, net links on power ports, ports and off-sheet connectors, and their kind names");

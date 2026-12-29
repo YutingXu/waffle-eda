@@ -81,6 +81,86 @@ assert.match(K.unroute(board,defs,"room",{point:[50,50]}).message,/inside a room
   try{assert.equal(K.unroute(chain,defs,"connection",{ids:["c0"]}).ids.length,1000);}finally{Waffle.nearSegment=near;}
   assert.ok(calls<=2*1000,calls+" nearSegment calls");
 }
+{ // Oracle parity & O(N + P) scaling in K distinct nets (vs old O(K * (N + P)) per-net board rescan).
+  // Build a board with a rotated/mirrored multi-pin BGA touching K nets plus P other parts and routed tracks.
+  function makeBgaBoard(K, otherParts) {
+    const bgaPads=[], bgaPinNets={};
+    for(let i=0;i<K;i++){
+      const num=String(i+1), net="NET_"+i;
+      bgaPads.push({number:num,x:(i%16)*2,y:Math.floor(i/16)*2,w:.8,h:.8,layer:"Top",shape:"rect"});
+      bgaPinNets[num]=net;
+    }
+    const smdPads=[{number:"1",x:0,y:0,w:.8,h:.8,layer:"Top",shape:"rect"},{number:"2",x:2,y:0,w:.8,h:.8,layer:"Top",shape:"rect"}];
+    const localDefs=new Map([
+      ["bga",{id:"bga",name:"BGA",symbol:{pins:bgaPads.map(p=>({number:p.number,x:p.x,y:p.y}))},footprint:{pads:bgaPads}}],
+      ["r",{id:"r",name:"R",symbol:{pins:smdPads.map(p=>({number:p.number,x:p.x,y:p.y}))},footprint:{pads:smdPads}}]
+    ]);
+    const items=[];
+    const u1={id:"U1",kind:"part",def:"bga",x:10,y:10,angle:90,layer:"Bottom",ref:"U1",pinNets:bgaPinNets};
+    items.push(u1);
+    const u1Pins=Waffle.pins(u1,localDefs.get("bga"),"pcb");
+    for(let i=0;i<K;i++){
+      const p=u1Pins[i], net="NET_"+i;
+      const sx=p.at[0], sy=p.at[1];
+      items.push(track("t_"+i+"_a",[[sx,sy],[sx+5,sy]],"Top",net));
+      items.push({id:"v_"+i,kind:"via",x:sx+5,y:sy,diameter:.6,drill:.3,layer:"Multi",net});
+      items.push(track("t_"+i+"_b",[[sx+5,sy],[sx+10,sy]],"Bottom",net));
+      if(i%7===0) items.push(track("t_"+i+"_lk",[[sx+10,sy],[sx+12,sy]],"Bottom",net,{locked:true}));
+      if(i%5===0) items.push(track("t_"+i+"_ko",[[sx,sy],[sx+1,sy]],"Top",net,{keepout:true}));
+      // Disconnected track on the same net beyond a pad stop: must NOT be unrouted by component/connection scope.
+      items.push({id:"stop_"+i,kind:"pad",x:sx+10,y:sy,w:1.2,h:1.2,net,layer:"Bottom"});
+      items.push(track("t_"+i+"_after",[[sx+10,sy],[sx+15,sy]],"Bottom",net));
+    }
+    for(let j=0;j<otherParts;j++){
+      items.push({id:"R"+j,kind:"part",def:"r",x:100+(j%20)*4,y:Math.floor(j/20)*4,angle:(j*90)%360,layer:j%2?"Bottom":"Top",ref:"R"+j,pinNets:{1:"NET_"+(j%K),2:"OTHER_"+j}});
+    }
+    return {doc:{id:"bga-board",kind:"pcb",items},defs:localDefs,K,otherParts};
+  }
+  // Reference oracle: independent single-net unroute per pin, unioned.
+  function oracleComponent(doc,localDefs,partId) {
+    const part=doc.items.find(i=>i.id===partId);
+    const expected=new Set();
+    for(const p of Waffle.pins(part,localDefs.get(part.def),"pcb")){
+      const net=part.pinNets?.[p.number]??p.net;
+      if(!net)continue;
+      const r=Math.max(p.w||p.diameter||.5,p.h||p.diameter||.5)/2;
+      const seeds=doc.items.filter(i=>i.net===net&&!i.keepout&&(i.kind==="track"||i.kind==="via")&&
+        (i.kind==="via"?[[i.x,i.y]]:[i.points[0],i.points[i.points.length-1]])
+          .some(q=>Math.hypot(q[0]-p.at[0],q[1]-p.at[1])<=r+(i.kind==="via"?(i.diameter||.6)/2:(i.width||.2)/2)+1e-4));
+      for(const id of K.flood(doc,localDefs,seeds)){
+        const it=doc.items.find(x=>x.id===id);
+        if(it&&!it.locked)expected.add(id);
+      }
+    }
+    return [...expected].sort();
+  }
+  const small=makeBgaBoard(24,40);
+  const actualSmall=K.unroute(small.doc,small.defs,"component",{ids:["U1"]});
+  assert.deepEqual(ids(actualSmall),oracleComponent(small.doc,small.defs,"U1"),"oracle parity on rotated/mirrored BGA with vias, pad stops, locked & keepout copper");
+  // Empty and single-item edge cases.
+  assert.deepEqual(K.unroute({id:"e",kind:"pcb",items:[]},defs,"component",{ids:["U1"]}).ids,[]);
+  assert.deepEqual(K.unroute({id:"e",kind:"pcb",items:[]},defs,"connection",{ids:["t1"]}).ids,[]);
+  // Deterministic scaling: Waffle.pins calls must be O(otherParts + 1), independent of K (old algorithm called (K+1)*otherParts).
+  const pinsOrig=Waffle.pins;
+  for(const Kcount of [32,128]){
+    const {doc,defs:localDefs,otherParts}=makeBgaBoard(Kcount,150);
+    let pinCalls=0;
+    Waffle.pins=(...a)=>(pinCalls++,pinsOrig(...a));
+    try{
+      const res=K.unroute(doc,localDefs,"component",{ids:["U1"]});
+      assert.equal(res.ids.length,Kcount*3,"all 3 segments/vias per net up to pad stop");
+    }finally{Waffle.pins=pinsOrig;}
+    assert.ok(pinCalls<=otherParts+2,"component unroute pinCalls="+pinCalls+" must stay O(P) independent of K="+Kcount+" (old was "+((Kcount+1)*(otherParts+1))+")");
+    let connPinCalls=0;
+    const seedIds=Array.from({length:Kcount},(_,i)=>"t_"+i+"_a");
+    Waffle.pins=(...a)=>(connPinCalls++,pinsOrig(...a));
+    try{
+      const res=K.unroute(doc,localDefs,"connection",{ids:seedIds});
+      assert.equal(res.ids.length,Kcount*3);
+    }finally{Waffle.pins=pinsOrig;}
+    assert.ok(connPinCalls<=otherParts+1,"multi-net connection unroute pinCalls="+connPinCalls+" must stay O(P) independent of K="+Kcount);
+  }
+}
 
 // ------------------------------------------------------------ the sample board: component scope and mask
 const project=WaffleParts.example(),pdefs=new Map(project.library.map(d=>[d.id,d]));

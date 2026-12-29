@@ -11,18 +11,18 @@ globalThis.WaffleSupportPlaceUI = (() => {
   const el = (tag, text, cls) => WaffleNavCommon.el(tag, text, cls);
   const css = (name, fallback) => { try { return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback; } catch { return fallback; } };
   function overlay(ctx, info) {
-    if (!session || H.doc()?.id !== session.board.id) return;
-    const px = 1 / info.scale, accent = css("--accent", "#2f81f7"), muted = css("--muted", "#999"), warn = css("--warning", "#d29922");
+    if (!session || H.doc()?.id !== session.cmd.doc.id) return;
+    const px = 1 / info.scale, accent = css("--accent", "#2f81f7"), line = globalThis.WafflePCBAppearance.system.connection, warn = css("--warning", "#d29922");
     ctx.save(); ctx.lineWidth = 1.4 * px; ctx.lineCap = "round";
     for (const m of session.proposal.moves) {
       const on = session.on.has(m.id), active = session.focus === m.id;
-      const b = m.box, from = H.project().documents.find(d => d.id === session.board.id)?.items.find(i => i.id === m.id);
+      const b = m.box, from = H.project().documents.find(d => d.id === session.cmd.doc.id)?.items.find(i => i.id === m.id);
       ctx.globalAlpha = on ? 1 : 0.35;
       // Ghost of the new position.
       ctx.setLineDash([]); ctx.fillStyle = accent; ctx.globalAlpha = (on ? 0.16 : 0.06) * (active ? 2 : 1); ctx.fillRect(b[0], b[1], b[2] - b[0], b[3] - b[1]);
       ctx.globalAlpha = on ? 1 : 0.35; ctx.strokeStyle = m.far ? warn : accent; ctx.lineWidth = (active ? 2.4 : 1.4) * px; ctx.strokeRect(b[0], b[1], b[2] - b[0], b[3] - b[1]);
       // Dashed travel from the current position.
-      if (from) { ctx.setLineDash([4 * px, 3 * px]); ctx.strokeStyle = muted; ctx.lineWidth = px; ctx.beginPath(); ctx.moveTo(from.x, from.y); ctx.lineTo((b[0] + b[2]) / 2, (b[1] + b[3]) / 2); ctx.stroke(); }
+      if (from) { ctx.setLineDash([4 * px, 3 * px]); ctx.strokeStyle = line; ctx.lineWidth = px; ctx.beginPath(); ctx.moveTo(from.x, from.y); ctx.lineTo((b[0] + b[2]) / 2, (b[1] + b[3]) / 2); ctx.stroke(); }
       // Arrow from the support part to its target pin.
       if (m.near && m.anchor) {
         ctx.setLineDash([]); ctx.strokeStyle = m.far ? warn : accent; ctx.lineWidth = (active ? 2.2 : 1.5) * px;
@@ -30,7 +30,7 @@ globalThis.WaffleSupportPlaceUI = (() => {
         ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.moveTo(x1, y1); ctx.lineTo(x1 - ux * h - uy * h * 0.6, y1 - uy * h + ux * h * 0.6);
         ctx.moveTo(x1, y1); ctx.lineTo(x1 - ux * h + uy * h * 0.6, y1 - uy * h - ux * h * 0.6); ctx.stroke();
       }
-      if (m.via && session.vias) { ctx.beginPath(); ctx.arc(m.via.at[0], m.via.at[1], m.via.diameter / 2, 0, Math.PI * 2); ctx.strokeStyle = muted; ctx.stroke(); }
+      if (m.via && session.vias) { ctx.beginPath(); ctx.arc(m.via.at[0], m.via.at[1], m.via.diameter / 2, 0, Math.PI * 2); ctx.strokeStyle = line; ctx.stroke(); }
     }
     // Labels in screen space.
     ctx.setTransform(info.dpr, 0, 0, info.dpr, 0, 0); ctx.globalAlpha = 1; ctx.setLineDash([]);

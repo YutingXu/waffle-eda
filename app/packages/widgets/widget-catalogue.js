@@ -3,12 +3,12 @@
 globalThis.WaffleWidgetCatalogue=(()=>{
   const G=globalThis,types=Object.freeze({todo:"To-do list",table:"Table","pin-map":"Pin-map table","power-budget":"Power budget",bode:"Bode plot",calculator:"Calculator",link:"Link card"});
   const meta=Object.freeze({
-    todo:Object.freeze({icon:"checklist",detail:"Tasks, mentions & review links"}),
-    table:Object.freeze({icon:"dtable",detail:"Editable & live query table"}),
+    todo:Object.freeze({icon:"checklist",detail:"Tasks, mentions and review links"}),
+    table:Object.freeze({icon:"dtable",detail:"Editable and live query table"}),
     "pin-map":Object.freeze({icon:"chip",detail:"Auto-filled component pinout"}),
     "power-budget":Object.freeze({icon:"bolt",detail:"Rail loads vs. regulator rating"}),
-    bode:Object.freeze({icon:"wave",detail:"Live SPICE AC gain & phase"}),
-    calculator:Object.freeze({icon:"calc",detail:"Divider, LED & RC presets"}),
+    bode:Object.freeze({icon:"wave",detail:"Live SPICE AC gain and phase"}),
+    calculator:Object.freeze({icon:"calc",detail:"Divider, LED and RC presets"}),
     link:Object.freeze({icon:"link",detail:"Datasheet or reference URL"})
   });
   const todoAliases=Object.freeze(["todo-list","checklist-widget"]);
@@ -106,7 +106,7 @@ globalThis.WaffleWidgetCatalogue=(()=>{
     "insert:math","widget:calculator","widget:bode","widget:power-budget"
   ]);
   const flyoutSections=Object.freeze([
-    {heading:"Notes & Canvas",ids:["insert:notes-sticky","insert:notes-callout","insert:rich-text","insert:sch-frame","insert:notes-sketch"]},
+    {heading:"Notes and canvas",ids:["insert:notes-sticky","insert:notes-callout","insert:rich-text","insert:sch-frame","insert:notes-sketch"]},
     {heading:"Widgets",ids:["widget:todo","widget:table","widget:link","insert:calculation","widget:pin-map"]},
     {heading:"Media",ids:["insert:media-image","insert:media-pdf","insert:media-clipboard","insert:media-camera"]}
   ]);

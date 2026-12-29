@@ -1,5 +1,5 @@
 "use strict";
-// Gerber Visual Diff (Gerber vs Gerber and Gerber vs PCB) hosted in WaffleDocViews.
+// Gerber visual diff (Gerber vs Gerber and Gerber vs PCB) hosted in WaffleDocViews.
 // Reuses packages/history-diff-merge/diff-view.css + WaffleGerberParser worker comparisons + synchronized cameras.
 globalThis.WaffleGerberDiff = (() => {
   const G = globalThis;
@@ -15,7 +15,7 @@ globalThis.WaffleGerberDiff = (() => {
     ["overlay", "Onion skin"],
     ["swipe", "Swipe"],
     ["blink", "Blink"],
-    ["xor", "XOR Diff"]
+    ["xor", "XOR diff"]
   ];
 
   const tokenColor = (prop, el) => U().tokenColor(prop, el);
@@ -124,7 +124,7 @@ globalThis.WaffleGerberDiff = (() => {
       const cx = (c.box[0] + c.box[2]) / 2, cy = (c.box[1] + c.box[3]) / 2;
       return {
         id: "cl-" + idx,
-        kind: side === "AB" ? "Geometry shift / delta" : side === "A" ? "Only in Baseline (A)" : "Only in Target (B)",
+        kind: side === "AB" ? "Geometry shift / delta" : side === "A" ? "Only in baseline (A)" : "Only in target (B)",
         side,
         onlyA: c.onlyA || 0,
         onlyB: c.onlyB || 0,
@@ -189,13 +189,13 @@ globalThis.WaffleGerberDiff = (() => {
     const badgeA = kit.el("span", "dv-rev dv-rev-before ui-badge", state.beforeLabel);
     const swapBtn = kit.button("⇄", { size: "sm", run: () => swapSets() });
     swapBtn.classList.add("dv-swap");
-    swapBtn.title = "Swap Baseline and Target";
-    swapBtn.setAttribute("aria-label", "Swap Baseline and Target");
+    swapBtn.title = "Swap baseline and target";
+    swapBtn.setAttribute("aria-label", "Swap baseline and target");
     const badgeB = kit.el("span", "dv-rev dv-rev-after ui-badge", state.afterLabel);
     rangeWrap.append(badgeA, swapBtn, badgeB);
 
     const summaryWrap = kit.el("div", "dv-summary");
-    const summaryText = kit.el("span", "dv-sum", "Gerber Visual Diff");
+    const summaryText = kit.el("span", "dv-sum", "Gerber visual diff");
     const statusBadge = kit.badge("Idle");
     summaryWrap.append(summaryText, statusBadge);
 
@@ -240,7 +240,7 @@ globalThis.WaffleGerberDiff = (() => {
     const body = kit.el("div", "dv-body");
 
     const docsAside = kit.el("aside", "dv-docs");
-    const docsTitle = kit.el("h2", "dv-docs-h", "Paired Layers");
+    const docsTitle = kit.el("h2", "dv-docs-h", "Paired layers");
     const pairList = kit.list([], { label: "Paired CAM layers" });
     docsAside.append(docsTitle, pairList);
 
@@ -683,7 +683,7 @@ globalThis.WaffleGerberDiff = (() => {
       if (pair.computing) {
         statusBadge.textContent = "Comparing…";
         statusBadge.dataset.tone = "info";
-        metricsBox.append(kit.progress({ label: "Running XOR & Hausdorff comparison…" }));
+        metricsBox.append(kit.progress({ label: "Running XOR and Hausdorff comparison…" }));
         return;
       }
 
@@ -701,7 +701,7 @@ globalThis.WaffleGerberDiff = (() => {
           statusBadge.dataset.tone = issues === 0 ? "success" : "danger";
           rows.push(
             kit.propRow("Matched holes", `${d.matched} / ${d.ref}`),
-            kit.propRow("Missing / Extra", `${d.missing.length} / ${d.extra.length}`),
+            kit.propRow("Missing / extra", `${d.missing.length} / ${d.extra.length}`),
             kit.propRow("Max pos dev", `${(d.maxPosDev * 1000).toFixed(1)} µm`),
             kit.propRow("Max dia dev", `${(d.maxDiaDev * 1000).toFixed(1)} µm`)
           );
@@ -714,7 +714,7 @@ globalThis.WaffleGerberDiff = (() => {
           rows.push(
             kit.propRow("Hausdorff maxDev", hausdorffUm),
             kit.propRow("XOR area", `${r.xorArea.toFixed(4)} mm²`),
-            kit.propRow("Only A / Only B", `${r.onlyA.toFixed(4)} / ${r.onlyB.toFixed(4)} mm²`),
+            kit.propRow("Only A / only B", `${r.onlyA.toFixed(4)} / ${r.onlyB.toFixed(4)} mm²`),
             kit.propRow("Flashes M/E", `${res.flashes?.missing?.length || 0} / ${res.flashes?.extra?.length || 0}`)
           );
         }
@@ -1091,8 +1091,8 @@ globalThis.WaffleGerberDiff = (() => {
     G.WaffleStartPage?.close?.();
     const moved = focusMoved();
     G.WaffleDocViews.open(ID, {
-      title: options.title || "Gerber Diff",
-      tip: "Compare Gerber & Excellon layers visually",
+      title: options.title || "Gerber diff",
+      tip: "Compare Gerber and Excellon layers visually",
       icon: "branch",
       mount: box => { instance = mount(box, options); },
       onShow: () => {

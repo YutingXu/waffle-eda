@@ -1,6 +1,6 @@
 "use strict";
-// Standalone Gerber & Excellon CAM Viewer hosted inside WaffleDocViews.
-// Supports both project-free Gerber Viewer Mode (full-viewport standalone workspace)
+// Standalone Gerber and Excellon CAM Viewer hosted inside WaffleDocViews.
+// Supports both project-free Gerber viewer Mode (full-viewport standalone workspace)
 // and project-tab mode alongside an open PCB.
 // Reuses WaffleGerberParser (offscreen LPD/LPC + negative-polarity buffer + worker pool + hitInspect),
 // WaffleCamera + WaffleCanvasInput + WafflePointerDrag + WaffleUIKit.
@@ -34,28 +34,28 @@ globalThis.WaffleGerberViewer = (() => {
   };
 
   const ROLE_LABELS = {
-    "Top": "Top Copper",
-    "Bottom": "Bottom Copper",
-    "Top mask": "Top Solder Mask",
-    "Bottom mask": "Bottom Solder Mask",
-    "Silk": "Top Silkscreen",
-    "Bottom silk": "Bottom Silkscreen",
-    "Top paste": "Top Paste",
-    "Bottom paste": "Bottom Paste",
-    "Top components": "Top Components",
-    "Bottom components": "Bottom Components",
+    "Top": "Top copper",
+    "Bottom": "Bottom copper",
+    "Top mask": "Top solder mask",
+    "Bottom mask": "Bottom solder mask",
+    "Silk": "Top silkscreen",
+    "Bottom silk": "Bottom silkscreen",
+    "Top paste": "Top paste",
+    "Bottom paste": "Bottom paste",
+    "Top components": "Top components",
+    "Bottom components": "Bottom components",
     "Keepout": "Keepout",
-    "Drill guide": "Plated Drill",
-    "Drill drawing": "Non-Plated Drill"
+    "Drill guide": "Plated drill",
+    "Drill drawing": "Non-plated drill"
   };
 
   function roleLabel(entry) {
     if (!entry) return "CAM";
-    if (entry.group === "Profile") return "Board Outline";
-    if (entry.group === "Drill") return entry.layer === "NonPlated" ? "Non-Plated Drill" : "Plated Drill";
+    if (entry.group === "Profile") return "Board outline";
+    if (entry.group === "Drill") return entry.layer === "NonPlated" ? "Non-plated drill" : "Plated drill";
     if (entry.pcbLayer && ROLE_LABELS[entry.pcbLayer]) return ROLE_LABELS[entry.pcbLayer];
     const inr = /^Inner (\d+)$/.exec(entry.pcbLayer || "");
-    if (inr) return "Inner Copper " + inr[1];
+    if (inr) return "Inner copper " + inr[1];
     return entry.pcbLayer || entry.layer || "CAM";
   }
 
@@ -149,13 +149,13 @@ globalThis.WaffleGerberViewer = (() => {
 
     const emptyStage = kit.el("div", "gv-stage-empty");
     const emptyOpenBtn = kit.button(
-      standalone ? "Open Fabrication Files…" : "Open CAM Files…",
+      standalone ? "Open fabrication files…" : "Open CAM files…",
       { variant: "primary", run: () => fileInput.click() }
     );
-    const emptyLoadPcbBtn = kit.button("Load Open PCB", { run: () => void loadFromPCB() });
-    const emptyDiffBtn = kit.button("Compare Revisions…", { run: () => void openInDiff() });
+    const emptyLoadPcbBtn = kit.button("Load open PCB", { run: () => void loadFromPCB() });
+    const emptyDiffBtn = kit.button("Compare revisions…", { run: () => void openInDiff() });
     const emptyStageCard = kit.empty({
-      title: standalone ? "Gerber Viewer" : "Open Gerber or Excellon files",
+      title: standalone ? "Gerber viewer" : "Open Gerber or Excellon files",
       text: standalone
         ? "Drop Gerber, Excellon drill files, or a fabrication .zip archive anywhere here to inspect layers without a project."
         : "Drop CAM files or a .zip archive anywhere here, or load fabrication outputs from the open PCB.",
@@ -258,12 +258,12 @@ globalThis.WaffleGerberViewer = (() => {
       label: "Display units",
       onChange: u => setUnit(u)
     });
-    btnLoadPcb = kit.button("Load Open PCB", { size: "sm", run: () => void loadFromPCB() });
+    btnLoadPcb = kit.button("Load open PCB", { size: "sm", run: () => void loadFromPCB() });
     btnOverlay = kit.button("Overlay on PCB", { size: "sm", run: () => void sendToOverlay() });
-    btnDiff = kit.button("Visual Diff…", { size: "sm", run: () => void openInDiff() });
-    btnExit = kit.button("Close Viewer", { variant: "quiet", size: "sm", run: () => close() });
+    btnDiff = kit.button("Visual diff…", { size: "sm", run: () => void openInDiff() });
+    btnExit = kit.button("Close viewer", { variant: "quiet", size: "sm", run: () => close() });
 
-    btnOpenFiles = kit.button("Open Files…", { variant: "primary", size: "sm", run: () => fileInput.click() });
+    btnOpenFiles = kit.button("Open files…", { variant: "primary", size: "sm", run: () => fileInput.click() });
     const toolbar = kit.toolbar([
       btnOpenFiles,
       btnLoadPcb,
@@ -285,7 +285,7 @@ globalThis.WaffleGerberViewer = (() => {
     btnHideAll = kit.button("None", { variant: "quiet", size: "sm", run: () => setAllVisible(false) });
     btnClear = kit.button("Clear", { variant: "quiet", size: "sm", run: () => clearLayers() });
 
-    const layersSection = kit.section("CAM Layers", {
+    const layersSection = kit.section("CAM layers", {
       actions: [btnShowAll, btnHideAll, btnClear]
     }, layerList);
 
@@ -310,7 +310,7 @@ globalThis.WaffleGerberViewer = (() => {
     const polarityRow = kit.propRow("Polarity", polaritySeg);
 
     const inspectBody = kit.el("div");
-    const inspectSection = kit.section("Inspected Object", { quiet: true }, inspectBody);
+    const inspectSection = kit.section("Inspected object", { quiet: true }, inspectBody);
     const sideFoot = kit.el("div", "gv-side-foot");
     sideFoot.append(opacityRow, polarityRow, inspectSection);
 
@@ -436,7 +436,7 @@ globalThis.WaffleGerberViewer = (() => {
           scheduleDraw();
         });
 
-        const well = kit.colorWell({ value: item.color, label: item.name + " color" });
+        const well = kit.colorWell({ value: item.color, label: item.name + " colour" });
         well.addEventListener("click", e => e.stopPropagation());
         well.addEventListener("input", () => {
           item.color = well.value;
@@ -528,12 +528,12 @@ globalThis.WaffleGerberViewer = (() => {
       const rows = [
         kit.propRow("Type", hit.kind),
         kit.propRow("Layer", hit.layer || "—"),
-        kit.propRow("Center", `${formatCoord(hit.x, u, 4)}, ${formatCoord(hit.y, u, 4)} ${u}`)
+        kit.propRow("Centre", `${formatCoord(hit.x, u, 4)}, ${formatCoord(hit.y, u, 4)} ${u}`)
       ];
       if (hit.polarity) rows.push(kit.propRow("Polarity", hit.polarity));
       if (hit.aperture) rows.push(kit.propRow("Aperture", hit.aperture, { clip: true }));
       if (hit.aperFunction) rows.push(kit.propRow("Function", hit.aperFunction, { clip: true }));
-      if (hit.tool) rows.push(kit.propRow("Drill Tool", hit.tool));
+      if (hit.tool) rows.push(kit.propRow("Drill tool", hit.tool));
       if (hit.diameter != null) rows.push(kit.propRow("Diameter", formatLen(hit.diameter, u, 4)));
       if (hit.width != null) rows.push(kit.propRow("Width", formatLen(hit.width, u, 4)));
       if (hit.length != null) rows.push(kit.propRow("Length", formatLen(hit.length, u, 4)));
@@ -1098,8 +1098,8 @@ globalThis.WaffleGerberViewer = (() => {
     G.WaffleStartPage?.close?.();
     const moved = focusMoved();
     G.WaffleDocViews.open(ID, {
-      title: options.title || "Gerber Viewer",
-      tip: "Inspect Gerber & Excellon CAM layers",
+      title: options.title || "Gerber viewer",
+      tip: "Inspect Gerber and Excellon CAM layers",
       icon: "board",
       mount: box => { instance = mount(box, options); },
       onShow: () => {

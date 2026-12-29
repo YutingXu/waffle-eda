@@ -33,7 +33,7 @@ const TYPED = {
   "Display name": {...SURFACES.Collaboration, field:"input[maxlength='64']"}
 };
 // Ticks that are no stored setting: the view, what a window has open, and what belongs to the document.
-const OF_THE_WINDOW = /^(?:view-|grid$|comment|rooms-show|gerber-overlay|route-corridor|split-follow|zen-mode|frame-monitor|dfa-live|sch-hop-overs|selection-memory|messages|calculators|pour-manager|pcb-list|components-panel|library-panel|scripting-console|butter\.|toggle-)|-panel$/;
+const OF_THE_WINDOW = /^(?:view-|grid$|comment|rooms-show|gerber-overlay|route-corridor|split-follow|zen-mode|frame-monitor|dfa-live|sch-hop-overs|selection-memory|messages|calculators|pour-manager|pcb-list|components-panel|library-panel|scripting-console|butter\.|toggle-|z-clearance-overlay$|agent-toggle$)|-panel$/;
 // Tools that keep their own setting and read it when they start (prefs-storage.js): a later window shows it, an open one does not.
 const READ_AT_START = new Set(["net-colours", "cross-select", "drc-online"]);
 

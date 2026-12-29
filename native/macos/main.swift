@@ -1219,7 +1219,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
     }
 
     // Energy: what the page cannot see itself. Window occlusion and Low Power Mode go to WafflePower
-    // (app/kernel/runtime/power.js) as the "atrium-power" event. Automatic Efficiency mode follows Low Power Mode
+    // (app/shell/loader-workers/power.js) as the "atrium-power" event. Automatic Efficiency mode follows Low Power Mode
     // only, so the power source (battery or mains) is not watched. A change in the project's folder
     // (someone's lock or presence file, a save, a Git checkout) goes as "waffle-project-folder",
     // so collaboration polling backs off instead of listing the folder every few seconds. All of it is
@@ -1321,7 +1321,7 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         openRecentMenu = recentMenu
         menuNeedsUpdate(recentMenu)
         command(file, "Save project", "s", "save")
-        command(file, "Save project as…", "", "save-as")
+        command(file, "Save as…", "", "save-as")
         command(file, "Recover…", "", "recover")
         command(file, "Close project", "", "close-project")
         file.addItem(.separator())
@@ -4182,11 +4182,11 @@ final class Desktop: NSObject, NSApplicationDelegate, NSWindowDelegate, WKScript
         let req: ExternalTools.Run
         do { req = try ExternalTools.check(value) } catch { reply(id, error: error.localizedDescription); return }
         guard let configured = ExternalTools.shared.tool(req.tool)?["path"] else {
-            reply(id, error: req.toolName + " is not set up. Choose it in Preferences \u{203A} External Tools."); return
+            reply(id, error: req.toolName + " is not set up. Choose it in Preferences \u{203A} External tools."); return
         }
         let path = ExternalTools.resolved(configured)
         guard ExternalTools.executable(path) != nil else {
-            reply(id, error: req.toolName + " was not found at " + path + ". Choose it again in Preferences \u{203A} External Tools."); return
+            reply(id, error: req.toolName + " was not found at " + path + ". Choose it again in Preferences \u{203A} External tools."); return
         }
         let ticket: String
         do { ticket = try ExternalTools.shared.reserve(req) } catch { reply(id, error: error.localizedDescription); return }

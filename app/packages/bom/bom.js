@@ -503,7 +503,7 @@ globalThis.WaffleBOM = (() => {
 
   // Each dialog owns the index for its current grouped, sorted rows and visible columns.
   // Keep searches complete while warming. Only a finished index can narrow the candidates.
-  function prepareSearch(rows, keys, scheduler = globalThis.WaffleIdle) {
+  function prepareSearch(rows, keys, scheduler = globalThis.WaffleKernelHost?.get?.("idle")) {
     const index = {records:new Map(), grams:new Map(), keys:new Set([...keys, "designator"]), ready:false};
     function* prepare() {
       for (const row of rows) {
@@ -660,12 +660,12 @@ globalThis.WaffleBOM = (() => {
     const out = new Map();
     if (!hints?.byPart?.size) return out;
     for (const row of rows) {
-      let found = null;
+      let seen = null;
       for (const p of row.parts) {
         const hs = hints.byPart.get(p.id);
-        if (hs) for (const h of hs) { if (!found) found = [h]; else if (!found.includes(h)) found.push(h); }
+        if (hs) { if (!seen) seen = new Set(hs); else for (const h of hs) seen.add(h); }
       }
-      if (found) out.set(row, found);
+      if (seen) out.set(row, [...seen]);
     }
     return out;
   }
@@ -841,7 +841,7 @@ globalThis.WaffleBOM = (() => {
     const source = collected.source === "pcb" ? "Board · " + (collected.board?.name || "") :
       "Schematic · " + collected.sheets.length + " sheet" + (collected.sheets.length === 1 ? "" : "s");
     const report = {
-      title: "Bill of Materials", project: clean(project.name) || "Untitled", source, view: typeof settings.view === "string" ? settings.view : settings.name,
+      title: "Bill of materials", project: clean(project.name) || "Untitled", source, view: typeof settings.view === "string" ? settings.view : settings.name,
       ...(collected.variant ? {variant: collected.variant.name} : {}),
       date: settings.date || isoDate(now), created: settings.created || now.toISOString().replace(/\.\d+Z$/, "Z"),
       totalParts: collected.parts.length, lineCount: rows.length, excluded: collected.excluded.length,
@@ -883,7 +883,7 @@ globalThis.WaffleBOM = (() => {
       .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
   }
   function colName(n) { let s = ""; for (n++; n > 0; n = Math.floor((n - 1) / 26)) s = String.fromCharCode(65 + (n - 1) % 26) + s; return s; }
-  const SHEET = "Bill of Materials";
+  const SHEET = "Bill of materials";
   const NS = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
   const REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";
   const PKG = "http://schemas.openxmlformats.org/package/2006/relationships";

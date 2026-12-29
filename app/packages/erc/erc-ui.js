@@ -30,6 +30,7 @@ globalThis.WaffleERCUI = (() => {
         return compile(ctx, snapshot);
       }).catch(e => { if (e.name !== "AbortError") ctx.info?.(e.message); });
     }
+    live?.putMoveBack?.();
     let result;
     try {result = run(project, {cache:new WeakMap(), calculationSnapshot});}
     catch (error) {ctx.info?.("Compile failed: " + error.message); throw error;}
@@ -54,25 +55,20 @@ globalThis.WaffleERCUI = (() => {
     return result;
   }
   const levelTone = v => v === "No Report" ? "none" : v.toLowerCase();
-  const SEVERITY_SEGMENTS = [
-    ["No Report", "Off", "off", false],
-    ["Warning", "Warn", "warning", false],
-    ["Error", "Error", "danger", false],
-    ["Fatal", "Fatal", "danger", true]
-  ];
+  const severityOf = v => globalThis.WaffleFindings.SEVERITY[levelTone(v)], levelWord = v => severityOf(v)?.word || v;
   function severitySegmented(value, label, onchange) {
     const group = el("div", null, "ui-segmented");
     group.setAttribute("role", "group");
     group.setAttribute("aria-label", label);
-    const buttons = SEVERITY_SEGMENTS.map(([levelVal, text, toneName, strong]) => {
-      const b = el("button", text, "ui-segment");
+    const buttons = LEVELS.map(levelVal => {
+      const severity = severityOf(levelVal), b = el("button", severity?.word || "Off", "ui-segment");
       b.type = "button";
       b.value = levelVal;
       b.dataset.size = "sm";
-      b.dataset.tone = toneName;
-      if (strong) b.dataset.strong = "";
+      b.dataset.tone = severity?.tone || "off";
+      if (levelVal === "Fatal") b.dataset.strong = "";
       b.setAttribute("aria-pressed", String(levelVal === value));
-      b.title = levelVal;
+      b.title = levelWord(levelVal);
       b.addEventListener("click", () => {
         if (b.getAttribute("aria-pressed") === "true") return;
         for (const other of buttons) other.setAttribute("aria-pressed", String(other === b));
@@ -123,13 +119,13 @@ globalThis.WaffleERCUI = (() => {
       ]}
     ];
     const ALL_PAGES = NAV_GROUPS.flatMap(g => g.items);
-    const SCOPE_LABELS = {global: "Global", automatic: "Automatic", flat: "Flat", hierarchical: "Hierarchical", "strict-hierarchical": "Strict Hierarchical"};
+    const SCOPE_LABELS = {global: "Global", automatic: "Automatic", flat: "Flat", hierarchical: "Hierarchical", "strict-hierarchical": "Strict hierarchical"};
     const SCOPE_NOTES = [
       ["Global", "Net labels, ports and power ports connect across all schematic sheets."],
       ["Automatic", "Uses hierarchical scope when sheet symbols have entries, flat scope when the project has ports, and global scope otherwise."],
       ["Flat", "Net labels stay local to their sheet; ports, off-sheet connectors and power ports connect across sheets. Duplicate nets are reported."],
       ["Hierarchical", "Ports connect to the matching sheet entries on their parent sheet symbol; power ports connect globally. Duplicate nets are reported."],
-      ["Strict Hierarchical", "Ports connect only to their parent sheet entries, and power ports stay local to their sheet unless passed through ports and sheet entries."]
+      ["Strict hierarchical", "Ports connect only to their parent sheet entries, and power ports stay local to their sheet unless passed through ports and sheet entries."]
     ];
 
     // The library's manager: the pages and the search on the side, the selected page (or the search results) beside it.
@@ -345,7 +341,7 @@ globalThis.WaffleERCUI = (() => {
           }, "ui-severity-cell");
           function paint() {
             const lvl = value(); cell.dataset.severity = levelTone(lvl); cell.textContent = lvl === "No Report" ? "" : lvl[0];
-            cell.title = MATRIX_TYPES[a] + " / " + MATRIX_TYPES[b] + ": " + lvl;
+            cell.title = MATRIX_TYPES[a] + " / " + MATRIX_TYPES[b] + ": " + levelWord(lvl);
             cell.setAttribute("aria-label", cell.title);
           }
           paint(); td.append(cell); r.append(td);
@@ -354,7 +350,7 @@ globalThis.WaffleERCUI = (() => {
       }
       wrap.append(grid);
       const legend = el("div", null, "erc-legend");
-      for (const v of LEVELS) { const s = el("span", v), swatch = el("i", null, "ui-severity-swatch"); swatch.dataset.severity = levelTone(v); s.prepend(swatch); legend.append(s); }
+      for (const v of LEVELS) { const s = el("span", levelWord(v)), swatch = el("i", null, "ui-severity-swatch"); swatch.dataset.severity = levelTone(v); s.prepend(swatch); legend.append(s); }
       sec.append(wrap, legend);
       pageBody.append(sec);
     }
@@ -406,7 +402,7 @@ globalThis.WaffleERCUI = (() => {
       Promise.resolve(module).then(C => {
         if (!C || !d?.isConnected || page !== "Calculations" || query) return;
         wrap.replaceChildren();
-        C.render(wrap, {project, rules: calcRules, defaults: calcDefaults, layout: "settings", kit: K,
+        C.render(wrap, {project, rules: calcRules, defaults: calcDefaults, kit: K,
           onChange: updateSummary,
           onEdit: target => C.focus(globalThis.WaffleNavHost, target).catch(e => ctx.info?.(e.message))});
       }).catch(e => ctx.info?.(e.message));

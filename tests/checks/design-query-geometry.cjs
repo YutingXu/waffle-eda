@@ -424,6 +424,7 @@ require("../support/async-suite.cjs")(async () => {
     let drag = null;
     U.reset(dproj); U.mark(dproj);
     globalThis.WaffleNavHost = {doc: () => ddoc, project: () => dproj, drag: () => drag};
+    const savedEditorSlot = globalThis.WaffleKernelHost.provide("editor", globalThis.WaffleNavHost);
     try {
       const retained = G.context(dproj, ddoc, {defs:ddefs, store:J});
       const plan = retained.prepareNear({anchor:{id:"u"}, mode:"body", radius:1});
@@ -453,6 +454,7 @@ require("../support/async-suite.cjs")(async () => {
       assert.equal(G.context(dproj, ddoc, {defs:ddefs, store:J}), retained);
       assert.equal(plan.matches({id:"p"}), false, "retained geometry stays unpoisoned after unrecorded edit");
     } finally {
+      globalThis.WaffleKernelHost.provide("editor", savedEditorSlot);
       if (savedHost === undefined) delete globalThis.WaffleNavHost;
       else globalThis.WaffleNavHost = savedHost;
       U.reset();

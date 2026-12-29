@@ -257,7 +257,7 @@ assert.ok(sheet.includes("Cap &quot;X7R&quot;, 50V"));
 assert.ok(sheet.includes("=SUM(A1)\nline2")&&!sheet.includes("'=SUM"));
 assert.ok(sheet.includes('<pane ySplit="8" topLeftCell="A9" activePane="bottomLeft" state="frozen"/>'));
 assert.ok(sheet.includes('<autoFilter ref="A8:D12"/>'));
-assert.ok(parts.get("xl/workbook.xml").includes("'Bill of Materials'!$A$8:$D$12"));
+assert.ok(parts.get("xl/workbook.xml").includes("'Bill of materials'!$A$8:$D$12"));
 assert.ok(parts.get("xl/styles.xml").includes('<font><b/><sz val="11"/>'));
 const nasty={...r0,project:"A&B <x>",rows:[[1,"bad\u0001char \ud800 lone & <tag> 😀 Ω","R1",1]]};
 for(const f of B.xlsxFiles(nasty))assert.ok(wellFormed(f.data),f.name);

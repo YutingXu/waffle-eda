@@ -710,8 +710,8 @@ assert.throws(()=>R.drc({kind:"schematic",items:[]},defs,base),/PCB/);
 out=run([track("a","A",[[0,0],[3,0]]),track("b","B",[[0,.35],[3,.35]]),track("thin","C",[[0,5],[1,5]],.1)]);
 const html=WaffleDRC.report(out,{board:"Main <board>",project:"P",unit:"mil",rules:base,date:new Date(0)});
 assert.match(html,/^<!doctype html>/);assert.match(html,/Main &lt;board&gt;/);assert.match(html,/Rule violations: <b>2<\/b>/);
-assert.match(html,/Clearance Constraint \(Minimum clearance=7\.874mil\) \(All\),\(All\)/);assert.match(html,/5\.906mil &lt; 7\.874mil/);
-assert.equal(WaffleDRC.message(of(out,"width")[0],"mm"),"Width Constraint: (0.1mm < 0.15mm) Track (Top Layer) C");
+assert.match(html,/Clearance Constraint \(Minimum clearance=7\.874mil\) \(All\),\(All\)/);assert.match(html,/5\.906 mil &lt; 7\.874 mil/);
+assert.equal(WaffleDRC.message(of(out,"width")[0],"mm"),"Width Constraint: (0.1 mm < 0.15 mm) Track (Top Layer) C");
 
 // Performance: a dense 25k-object board stays well under a few seconds.
 const dense=[];let seed=3;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;

@@ -1,4 +1,4 @@
-// Signal Integrity: a first-party extension. IBIS-based reflection and crosstalk simulation of routed
+// Signal integrity: a first-party extension. IBIS-based reflection and crosstalk simulation of routed
 // nets, with each segment's impedance and delay from Waffle's 2D field solver. It runs in its own
 // sandboxed worker with no network and no file access beyond the system picker, reads the design
 // through the public API (simulation.* calls) and changes it only through reviewed proposals (stored
@@ -92,7 +92,7 @@ exports.activate = function (api, context) {
   async function assignModel(partId, preset) {
     lib();
     const sim = await models();
-    if (!sim.models.length) { await api.ui.showMessage("Import an IBIS file first (Signal Integrity › Import IBIS model…).", {level: "warn"}); return null; }
+    if (!sim.models.length) { await api.ui.showMessage("Import an IBIS file first (Signal integrity › Import IBIS model…).", {level: "warn"}); return null; }
     if (!partId) {
       const sel = (await api.selection.items({fields: ["id", "kind", "ref"]})).filter(i => i.kind === "part");
       if (sel.length !== 1) { await api.ui.showMessage("Select one component to assign an IBIS model to.", {level: "warn"}); return null; }
@@ -415,10 +415,10 @@ exports.activate = function (api, context) {
     const drivers = st.plan && st.plan.net === st.net ? st.plan.endpoints.filter(e => !e.special && e.canDrive).map(e => e.ref + "." + e.pin + " (" + (e.source === "ibis" ? e.model.name : "generic") + ")") : [];
     view.push({type: "form", retainDraft: true, id: st.runs, fields: [
       {key: "net", label: "Net", type: "string", value: st.net, placeholder: "select a track, or type a net"},
-      {key: "mateNet", label: "Diff partner (optional)", type: "string", value: st.mateNet, placeholder: "auto for diff pairs"},
+      {key: "mateNet", label: "Diff partner", type: "string", value: st.mateNet, placeholder: "auto for diff pairs"},
       {key: "driver", label: "Driver", type: drivers.length ? "enum" : "string", options: ["auto", ...drivers], value: drivers.find(d => d.startsWith(st.driver + " ")) || (drivers.length ? "auto" : st.driver)},
       {key: "stimulus", label: "Stimulus", type: "enum", options: ["rise", "fall", "pulse", "clock", "prbs7", "prbs9"], value: st.stimulus},
-      {key: "freq", label: "Clock / Bit rate", type: "string", value: st.freq},
+      {key: "freq", label: "Clock / bit rate", type: "string", value: st.freq},
       {key: "typ", label: "Typical", type: "boolean", value: st.corners.includes("typ")},
       {key: "min", label: "Min (slow, weak)", type: "boolean", value: st.corners.includes("min")},
       {key: "max", label: "Max (fast, strong)", type: "boolean", value: st.corners.includes("max")},
@@ -455,17 +455,17 @@ exports.activate = function (api, context) {
           fl: (m.tVinl == null ? "—" : fmt(m.tVinl, "s")) + " / " + (m.tVinh == null ? "—" : fmt(m.tVinh, "s")), mono: m.monotonic ? "yes" : "no", locate: m.partId}))});
       if (r.violations.length) view.push({type: "list", items: r.violations.slice(0, 40).map(v => ({label: (v.class === "Error" ? "✖ " : "⚠ ") + v.text, ...(v.partId ? {locate: v.partId} : {})}))});
       else view.push({type: "text", level: "info", text: "No violations at " + r.corners.join(", ") + "."});
-      view.push({type: "buttons", items: [{label: "Send to Messages", command: "si.toMessages"}, {label: "TDR profile", command: "si.tdr"}, {label: "S-parameters", command: "si.sparam"}, {label: "Export CSV…", command: "si.exportCsv"}, {label: "Export PNG…", command: "si.exportPng"}]});
+      view.push({type: "buttons", items: [{label: "Send to messages", command: "si.toMessages"}, {label: "TDR profile", command: "si.tdr"}, {label: "S-parameters", command: "si.sparam"}, {label: "Export CSV…", command: "si.exportCsv"}, {label: "Export PNG…", command: "si.exportPng"}]});
       if (st.eyeMetrics?.ok) {
         const em = st.eyeMetrics;
         view.push({type: "heading", text: "Eye diagram metrics (" + fmt(em.bitRate, "bps") + ")"},
-          {type: "text", level: em.maskPass ? "info" : "warn", text: "Eye height " + fmt(em.eyeHeight, "V") + " · Eye width " + fmt(em.eyeWidth, "s") + " (" + (em.eyeWidthUI * 100).toFixed(1) + " % UI) · Crossing " + em.crossingPct.toFixed(1) + " % · P-P Jitter " + fmt(em.jitterPP, "s")});
+          {type: "text", level: em.maskPass ? "info" : "warn", text: "Eye height " + fmt(em.eyeHeight, "V") + " · Eye width " + fmt(em.eyeWidth, "s") + " (" + (em.eyeWidthUI * 100).toFixed(1) + " % UI) · Crossing " + em.crossingPct.toFixed(1) + " % · p-p jitter " + fmt(em.jitterPP, "s")});
       }
       if (st.diffResult) {
         const dr = st.diffResult, dm = dr.metrics[0], de = dr.eyes?.[0];
         view.push({type: "heading", text: "Differential pair · " + dr.name},
           {type: "text", level: "info", text: "Zdiff " + dr.zdiff.toFixed(1) + " Ω · Zcm " + dr.zcommon.toFixed(1) + " Ω · Coupled " + dr.coupledLength.toFixed(1) + " mm · Skew " + (dm?.skewPs != null ? dm.skewPs.toFixed(1) + " ps" : "—") + " · Vcm p-p " + fmt(dm?.vCmPP, "V") + " · Rdiff " + dr.rDiff + " Ω"});
-        if (de?.ok) view.push({type: "text", level: de.maskPass ? "info" : "warn", text: "Diff eye height " + fmt(de.eyeHeight, "V") + " · Eye width " + fmt(de.eyeWidth, "s") + " (" + (de.eyeWidthUI * 100).toFixed(1) + " % UI) · P-P Jitter " + fmt(de.jitterPP, "s")});
+        if (de?.ok) view.push({type: "text", level: de.maskPass ? "info" : "warn", text: "Diff eye height " + fmt(de.eyeHeight, "V") + " · Eye width " + fmt(de.eyeWidth, "s") + " (" + (de.eyeWidthUI * 100).toFixed(1) + " % UI) · p-p jitter " + fmt(de.jitterPP, "s")});
       }
       if (st.tdr) {
         const td = st.tdr, maxDist = td.distMM?.length ? td.distMM[td.distMM.length - 1] : 0;
@@ -479,7 +479,7 @@ exports.activate = function (api, context) {
       if (st.sparam) {
         const sp = st.sparam, fx = sp.freqs.map(f => f / 1e9);
         const series = sp.kind === "diff"
-          ? [{name: "SDD21 (IL)", x: fx, y: sp.sdd21Db, color: 0}, {name: "SDD11 (RL)", x: fx, y: sp.sdd11Db, color: 1}, {name: "SCD21 (Mode Conv)", x: fx, y: sp.scd21Db, color: 2}]
+          ? [{name: "SDD21 (IL)", x: fx, y: sp.sdd21Db, color: 0}, {name: "SDD11 (RL)", x: fx, y: sp.sdd11Db, color: 1}, {name: "SCD21 (mode conversion)", x: fx, y: sp.scd21Db, color: 2}]
           : [{name: "S21 (IL)", x: fx, y: sp.s21Db, color: 0}, {name: "S11 (RL)", x: fx, y: sp.s11Db, color: 1}];
         const spName = sp.kind === "diff" && st.diffPlan?.name ? st.diffPlan.name : r.net;
         view.push({type: "heading", text: (sp.kind === "diff" ? "Mixed-mode S-parameters" : "S-parameters") + " (" + sp.zRef + " Ω)"},
@@ -494,11 +494,11 @@ exports.activate = function (api, context) {
             n: fmt(x.next, "V") + " · " + pct(x.nextPct), f: fmt(x.fext, "V") + " · " + pct(x.fextPct), kb: (100 * x.kb).toFixed(2) + " %"}))});
         else view.push({type: "text", muted: true, text: "No neighbour runs parallel within " + st.gap + " mm (at least 1 mm long)."});
       }
-      view.push({type: "heading", text: "Termination advisor & sweeps"});
+      view.push({type: "heading", text: "Termination advisor and sweeps"});
       view.push({type: "buttons", items: [{label: "Advise termination (all corners)", command: "si.advise"}, {label: "Sweep series R at the driver", command: "si.sweep", args: ["series"]}, {label: "Sweep parallel R to GND at the receivers", command: "si.sweep", args: ["parallel"]}]});
       if (st.advice) {
         view.push({type: "text", level: "info", text: st.advice.rationale});
-        view.push({type: "table", columns: [{key: "t", title: "Topology"}, {key: "os", title: "Overshoot", align: "right"}, {key: "rb", title: "Ringback", align: "right"}, {key: "st", title: "Settle", align: "right"}, {key: "pw", title: "DC Power", align: "right"}, {key: "ok", title: "Status"}],
+        view.push({type: "table", columns: [{key: "t", title: "Topology"}, {key: "os", title: "Overshoot", align: "right"}, {key: "rb", title: "Ringback", align: "right"}, {key: "st", title: "Settle", align: "right"}, {key: "pw", title: "DC power", align: "right"}, {key: "ok", title: "Status"}],
           rows: st.advice.candidates.map(c => ({t: c.label, os: c.overshootPct + " %", rb: c.ringbackV != null ? fmt(c.ringbackV, "V") : "—", st: c.settleNs != null ? c.settleNs + " ns" : "—", pw: c.dcPowerMW + " mW", ok: c === st.advice.best ? "recommended" : c.pass ? "pass" : "fail"}))});
       }
       for (const sw of [st.seriesSweep, st.parallelSweep]) if (sw) {
@@ -549,10 +549,10 @@ exports.activate = function (api, context) {
 
   // ---------------------------------------------------------------- commands
   const guarded = fn => async (...a) => { await ready; try { return await fn(...a); } catch (e) { st.error = e.message; await render().catch(() => {}); throw e; } };
-  const show = async () => { await api.ui.registerPanel(PANEL, {title: "Signal Integrity", location: "right", tall: true}); await render(); await api.ui.showPanel(PANEL); };
+  const show = async () => { await api.ui.registerPanel(PANEL, {title: "Signal integrity", location: "right", tall: true}); await render(); await api.ui.showPanel(PANEL); };
   context.subscriptions.push(
     api.commands.register("si.show", guarded(show)),
-    api.commands.register("si.simulateNet", guarded(async arg => { await api.ui.registerPanel(PANEL, {title: "Signal Integrity", location: "right", tall: true});
+    api.commands.register("si.simulateNet", guarded(async arg => { await api.ui.registerPanel(PANEL, {title: "Signal integrity", location: "right", tall: true});
       if (arg && typeof arg === "object" && arg.net) { if (String(arg.net) !== st.net) st.mateNet = ""; st.net = String(arg.net); st.driver = arg.driver || ""; if (typeof arg.mateNet === "string") st.mateNet = arg.mateNet; } else { await pickNet(); if (!st.net) return null; }
       await show(); return run(); })),
     api.commands.register("si.run", guarded(values => run(values))),

@@ -105,20 +105,29 @@ function cases(page) {
   };
   // The demo board with a sheet repeated as two channels, its parts and channel rooms synced to the board (Update
   // board from channels): the state the board-level channel designators and Copy room formats need.
-  const repeatedChannels = async () => {
-    await page.evaluate(async () => {
+  const repeatedChannels = async (count = 2) => {
+    await page.evaluate(async count => {
       await WaffleLazy.need(["WaffleSchObjects", "WaffleMultichannelUI", "WaffleRooms"]);
       const host = WaffleNavHost, project = structuredClone(globalThis.geometryDemoProject);
       const sheet = project.documents.find(doc => doc.kind === "schematic"), part = sheet.items.find(item => item.kind === "part");
       const channel = Waffle.sheet("schematic", "Channel");
       channel.items.push({...structuredClone(part), id:Waffle.id(), ref:"R101", link:Waffle.id(), x:0, y:0});
-      sheet.items.push({...WaffleSchObjects.make("sheetsymbol", [200, 0], {name:"Repeat(CH,1,2)", sheet:channel.id}), id:Waffle.id()});
+      sheet.items.push({...WaffleSchObjects.make("sheetsymbol", [200, 0], {name:`Repeat(CH,1,${count})`, sheet:channel.id}), id:Waffle.id()});
       project.documents.push(channel);
       await host.replaceProject(project, {force:true, dirty:false});
       await host.selectDocument(project.documents.find(doc => doc.kind === "pcb").id);
       host.act("mc-sync");
-    });
-    await page.waitForFunction(() => (WaffleNavHost.doc().rooms || []).length >= 2);
+    }, count);
+    await page.waitForFunction(count => (WaffleNavHost.doc().rooms || []).length >= count, count);
+  };
+  // What a button said is in the window, whole, with nothing over it.
+  const assertRead = async (notice, name) => {
+    await notice.waitFor();
+    assert.deepEqual(await notice.evaluate(node => {
+      const box = node.getBoundingClientRect(), x = box.left + box.width / 2;
+      return {cut:[node, ...node.querySelectorAll("*")].some(n => n.scrollWidth > n.clientWidth + 1 && n.clientWidth),
+        seen:[box.top + 2, box.bottom - 2].every(y => node.contains(document.elementFromPoint(x, y)))};
+    }), {cut:false, seen:true}, `${name}: its answer cannot be read`);
   };
   // The dialogs that share a constructor with a surface now on the builder keep their own fixture.
   const siblings = [
@@ -132,10 +141,82 @@ function cases(page) {
       finish:demo,
     },
     {
+      // A finger's rows are taller: the results still show as they arrive.
+      name:"Find and replace text with results in sight",
+      async open() {
+        await page.evaluate(() => WaffleNavHost.selectDocument(WaffleNavHost.project().documents.find(doc => doc.kind === "pcb").id));
+        await runLoaded("find-replace");
+        const target = page.locator("[data-tool-surface=find-replace]");
+        await target.locator(".fr-find").fill("R");
+        await target.locator(".ui-list .ui-row").first().waitFor();
+        await target.getByRole("button", {name:"Find all", exact:true}).click();
+        // (the worker's answer replaces the rows: the row is found and measured in one go)
+        const {past} = await (await page.waitForFunction(() => {
+          const tool = document.querySelector("[data-tool-surface=find-replace]"), row = tool?.querySelector(".ui-list .ui-row");
+          return row?.checkVisibility() && {past:row.getBoundingClientRect().bottom - tool.querySelector(".ui-tool-foot").getBoundingClientRect().top};
+        })).jsonValue();
+        assert.ok(past <= 0, `The first result ends ${past} px under the footer`);
+      },
+    },
+    {
+      // While Annotate is off, the footer names the buttons that give it work, in order.
+      name:"Annotate schematics says how to start",
+      async open() {
+        await demo();
+        await page.evaluate(async () => {
+          const host = WaffleNavHost;
+          await host.selectDocument(host.project().documents.find(doc => doc.kind === "schematic").id);
+          const [first, second, third] = host.doc().items.filter(item => item.kind === "part");
+          host.edit(() => { second.ref = first.ref; third.ref = third.ref.replace(/\d+$/, "?"); });
+        });
+        await runLoaded("annotate");
+        const target = dialog("Annotate schematics"), accept = target.getByRole("button", {name:"Annotate", exact:true});
+        assert.ok(await accept.isDisabled());
+        const said = await target.locator(".ui-status-text").textContent();
+        const named = (await target.locator(".ui-workspace-stage button").allTextContents()).filter(name => said.includes(name)).sort((a, b) => said.indexOf(a) - said.indexOf(b));
+        for (const name of named) await target.getByRole("button", {name, exact:true}).click();
+        assert.ok(await accept.isEnabled(), `“${said}” does not lead to Annotate`);
+        assert.doesNotMatch(await target.locator(".ui-status-text").textContent(), /unannotated|duplicated/);
+        await target.getByRole("button", {name:"Close", exact:true}).click();
+        // Duplicates on a sheet that is off: nothing in the list is locked, so the reason is the sheet.
+        await demo();
+        await page.evaluate(async () => {
+          await WaffleNavHost.selectDocument(WaffleNavHost.project().documents.find(doc => doc.kind === "schematic").id);
+          const host = WaffleNavHost, part = host.doc().items.find(item => item.kind === "part"), sheet = Waffle.sheet("schematic", "Power");
+          for (const x of [0, 30]) sheet.items.push({...structuredClone(part), id:Waffle.id(), link:Waffle.id(), ref:"R90", x, y:0});
+          host.edit(() => { host.project().documents.push(sheet); });
+        });
+        await runLoaded("annotate");
+        await target.getByLabel("Annotate Power", {exact:true}).uncheck();
+        assert.match(await target.locator(".ui-status-text").textContent(), /duplicates are on sheets or parts left out/);
+        await target.getByRole("button", {name:"All off", exact:true}).click();
+        assert.equal(await target.locator(".ui-status-text").textContent(), await target.locator(".ann-changes-table .ui-empty").textContent());
+        await target.getByRole("button", {name:"All on", exact:true}).click();
+      },
+      finish:demo,
+    },
+    {
+      // Four buttons leave the footer no room, so the answer to one stands whole in the window, however many channels
+      // there are and wherever the window is scrolled.
+      name:"Multichannel answers its buttons",
+      async open() {
+        await repeatedChannels(32);
+        await runLoaded("multichannel");
+        const target = dialog("Multichannel");
+        for (const name of ["Update board from channels", "Apply naming"]) {
+          await target.evaluate((node, end) => { node.scrollTop = end ? node.scrollHeight : 0; }, name === "Apply naming");
+          await target.getByRole("button", {name, exact:true}).click();
+          await assertRead(target.locator(".ui-notice"), name);
+        }
+      },
+      finish:demo,
+    },
+    {
       name:"Copy room formats between channel rooms",
       async open() {
         await repeatedChannels();
         await runLoaded("room-replicate");
+        await run("room-replicate"); // A second command while the first loads opens no second window.
         await dialog("Copy room formats").getByRole("combobox", {name:"Reference room", exact:true}).waitFor();
       },
       finish:demo,
@@ -149,6 +230,31 @@ function cases(page) {
         await page.evaluate(() => { WaffleBlocks.canvasClick([-100, -100]); WaffleBlocks.canvasClick([100, 100]); });
         await dialog("Save layout block").getByRole("textbox").waitFor();
       },
+    },
+    {
+      // The list of nets is long: the refusal shows where the window stands, at the button that was pressed.
+      name:"Place a layout block with two nets on one",
+      async open() {
+        await select("pcb");
+        await page.evaluate(async () => {
+          const B = await WaffleLazy.need("WaffleBlocks"), host = WaffleNavHost, board = host.doc();
+          const via = board.items.find(item => item.kind === "via") ?? {kind:"via", diameter:.6, drill:.3, fromLayer:"Top", toLayer:"Bottom"};
+          host.edit(() => { for (let n = 0; n < 36; n++) board.items.push({...structuredClone(via), id:Waffle.id(), net:"N" + n, x:500 + n * 2, y:500}); });
+          const block = B.capture(board, host.defs(), [490, 490], [600, 510], "Many nets");
+          host.edit(() => { host.project().layoutBlocks = [{...block, id:Waffle.id()}]; });
+        });
+        await runLoaded("blocks");
+        await dialog("Layout blocks").getByText("Many nets", {exact:true}).hover();
+        await dialog("Layout blocks").getByRole("button", {name:"Place", exact:true}).click();
+        const target = dialog("Place Many nets");
+        await target.locator("details > summary").click();
+        const nets = target.getByRole("combobox", {name:/^Connect /});
+        for (const at of [34, 35]) await nets.nth(at).selectOption("N1");
+        await nets.last().scrollIntoViewIfNeeded();
+        await target.getByRole("button", {name:"Choose position", exact:true}).click();
+        await assertRead(target.locator(".ui-notice"), "Choose position");
+      },
+      finish:demo,
     },
     {
       name:"Describe an assembly variant",
@@ -208,7 +314,7 @@ function cases(page) {
           host.act("copy");
         });
         await runLoaded("sch-smart-paste");
-        await dialog("Smart Paste").getByRole("combobox").first().waitFor();
+        await dialog("Smart paste").getByRole("combobox").first().waitFor();
       },
     },
   ];
@@ -248,7 +354,7 @@ function cases(page) {
       },
     },
     {
-      name:"Via Stack in Full Stack mode",
+      name:"Via stack in full stack mode",
       async open() {
         const target = await openFor("pcb", "via", "viaStack", /^Via stack · /);
         await target.getByRole("radio", {name:"Full stack", exact:true}).click();
@@ -260,7 +366,7 @@ function cases(page) {
       name:"Via Templates reached from a selected via",
       async open() {
         const target = await openFor("pcb", "via", "viaStack", /^Via stack · /);
-        await button(target, "Templates…").click();
+        await button(target, "Via templates…").click();
         // A template of the board's own with the longest name and stage badge, and the pad table open.
         const library = dialog(/via templates/i);
         await library.getByRole("treeitem", {name:/filled\+capped/}).click();
@@ -315,7 +421,7 @@ function cases(page) {
     {
       name:"IPC footprint wizard package family choices",
       async open() {
-        const target = await openFor("pcb", null, "footprint-wizard", "IPC-7351B footprint wizard");
+        const target = await openFor("pcb", null, "footprint-wizard", "IPC footprint wizard");
         const family = target.getByRole("combobox", {name:"Package family", exact:true});
         // The preset with the widest dimensions, so the tolerance fields show whether they have room for them.
         await family.fill("PLCC-52");
@@ -339,7 +445,7 @@ function cases(page) {
     {
       name:"Nested Batch footprints",
       async open() {
-        const target = await openFor("pcb", null, "footprint-wizard", "IPC-7351B footprint wizard");
+        const target = await openFor("pcb", null, "footprint-wizard", "IPC footprint wizard");
         await button(target, "Batch…").click();
         await dialog("Batch footprints").getByRole("textbox", {name:"Footprint specs (CSV)"}).waitFor();
       },
@@ -459,6 +565,13 @@ function cases(page) {
           WaffleNavHost.act("whats-new");
         });
         await dialog("What’s new").getByRole("button", {name:"Close", exact:true}).waitFor();
+      },
+    },
+    {
+      name:"Welcome page",
+      async open() {
+        await page.evaluate(async () => (await WaffleLazy.need("WaffleStartPage")).open());
+        await page.locator("dialog.sp-dialog[open]").getByRole("button",{name:"All templates…",exact:true}).waitFor();
       },
     },
     {

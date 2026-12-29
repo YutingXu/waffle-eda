@@ -103,7 +103,7 @@ const LIB = {altium: {}, vscode: {}, rts: {}, classic: {cw: ["Shift+Space", "r"]
       });
       await check(set + ", Annotate", async () => {
         await setup("pcb", ["a"]); await act("comment-mode"); await wait(200); await run(() => WaffleNavHost.canvas().focus()); await key(K.back[0]); assert.equal((await design())[0], 1, "nothing is deleted");
-        await pans(K.pan, "Annotate"); assert.ok(await run(() => WaffleReviewAnnotate.isOn()));
+        await pans(K.pan, "Annotate mode"); assert.ok(await run(() => WaffleReviewAnnotate.isOn()));
       });
       for (const kind of ["pcb", "schematic"]) await check(set + ", " + kind + ", selected", async () => {
         await setup(kind, ["a"]); await pans(K.pan, "a selected part");

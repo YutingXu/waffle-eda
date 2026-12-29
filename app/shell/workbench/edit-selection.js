@@ -78,7 +78,7 @@ globalThis.WaffleEditSelection = (() => {
   }
   // Both groupings' joins together, in pinGroups' form.
   function joined(a,b){
-    const up=new Map(),root=p=>{while(up.has(p)&&up.get(p)!==p)p=up.get(p);return p;};
+    const up=new Map(),root=p=>{while(up.has(p)&&up.get(p)!==p){const next=up.get(p);if(up.has(next))up.set(p,up.get(next));p=next;}return p;};
     for(const groups of [a,b])for(const pair of groups){const [x,y]=pair.map(root).sort();up.set(y,x);}
     return new Map([...up.keys()].map(p=>[p,root(p)]));
   }
@@ -218,9 +218,9 @@ globalThis.WaffleEditSelection = (() => {
           const sets=[wires.filter(w=>changed.has(byWire.get(w.id))),wires].filter((list,n)=>list.length&&(!n||list.length>1)).map(list=>new Set(list));
           const ways=sets.flatMap(only=>[false,true].flatMap(far=>[false,true].map(reverse=>({only,far,reverse}))));
           // A wire counts for at least a short one and the distance it is moved.
-          const least=Math.max(SHORT*grid,...objects.map(i=>Math.hypot(...step(i)))),limit=LONGEST*total(w=>Math.max(least,lengths.get(w)||0));
+          const least=Math.max(SHORT*grid,...objects.map(i=>Math.hypot(...step(i)))),limit=LONGEST*total(w=>Math.max(least,lengths.get(w)||0)),wireSet=new Set(wires);
           for(const size of [grid,grid/2]){
-            const fixed=Auto.prepareObstacles({...doc,items:doc.items.filter(i=>!wires.includes(i))},defs,size);
+            const fixed=Auto.prepareObstacles({...doc,items:doc.items.filter(i=>!wireSet.has(i))},defs,size);
             for(const way of ways){
               let obstacles=null,shut=false;
               const path=(from,to,obstacles)=>routes.left-->0?Auto.route(doc,defs,from,to,{grid:size,obstacles,strict:true}):null;
@@ -281,11 +281,19 @@ globalThis.WaffleEditSelection = (() => {
   }
   // Names two pins of a part that has all its pins on one net now and had not before; "" when there is none.
   function shorted(doc,defs,before,now){
+    const groupOf=(keys,nets)=>{
+      const first=new Map(),out=new Map();
+      for(const key of keys){const n=nets.get(key);let f=first.get(n);if(f===undefined)first.set(n,f=key);out.set(key,f);}
+      return out;
+    };
     for(const part of doc.items)if(part.kind==="part"){
       const keys=A.pins(part,defs.get(part.def),"schematic").map(pin=>part.id+"/"+pin.number);
+      if(keys.length<2)continue;
+      const net0=now.get(keys[0]);
+      if(keys.some(key=>now.get(key)!==net0))continue;
       // The part's own pins, grouped alone.
-      const [had,has]=[before,now].map(nets=>new Map(keys.map(key=>[key,keys.find(first=>nets.get(first)===nets.get(key))])));
-      if(keys.every(key=>has.get(key)===keys[0])&&!A.sameGroups(had,has))return netChange(doc,had,has);
+      const had=groupOf(keys,before),has=groupOf(keys,now);
+      if(!A.sameGroups(had,has))return netChange(doc,had,has);
     }
     return "";
   }

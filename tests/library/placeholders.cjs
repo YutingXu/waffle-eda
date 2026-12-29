@@ -45,7 +45,7 @@ const clone = v => JSON.parse(JSON.stringify(v));
 {
   // Function inference from library pin names.
   const f = (name, family) => { const r = PH.infer(name, family); return r ? r.fn + "/" + r.unit : null; };
-  assert.equal(f("+INA", "opamp"), "IN+/1"); assert.equal(f("INB-", "opamp"), "IN-/2"); assert.equal(f("1IN+", "opamp"), "IN+/1"); assert.equal(f("OUT2", "opamp"), "OUT/2");
+  assert.equal(f("+INA", "opamp"), "IN+/1"); assert.equal(f("INB-", "opamp"), "IN-/2"); assert.equal(f("IN−", "opamp"), "IN-/0"); assert.equal(f("1IN+", "opamp"), "IN+/1"); assert.equal(f("OUT2", "opamp"), "OUT/2");
   assert.equal(f("OUTA", "opamp"), "OUT/1"); assert.equal(f("VCC", "opamp"), "V+/0"); assert.equal(f("GND", "opamp"), "V-/0");
   assert.equal(f("~{SHDN}", "opamp"), "EN/0"); assert.equal(f("2Y", "logic"), "OUT/2"); assert.equal(f("A", "logic"), "IN1/1");
   assert.equal(f("ADJ", "ldo"), "FB/0"); assert.equal(f("PA7", "mcu"), "GPIO/0"); assert.equal(f("A12", "memory"), "A12/0"); assert.equal(f("CS#", "memory"), "CS#/0");

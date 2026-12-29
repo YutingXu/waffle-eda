@@ -91,8 +91,8 @@ MODULES = ModuleTable({
     "import-sidecars": _app("packages/translator-worker/import-sidecars", "source-file", "format-2-units"),
     "format-2-closure": _app("kernel/format2/format-2-closure", "format-2-model", "import-sidecars"),
     "folder-project-mcp": (HERE / "folder-project.js", ("headless", "table-format", "format-2-closure", "format-2-models"), False),
-    "collab-crdt": _app("kernel/collab/collab-crdt", "order-keys", "geometry", "layers", "revision-record"),
-    "folder-save-mcp": (HERE / "folder-save.js", ("folder-project-mcp", "proposal", "collab-crdt", "format-2-models", "revision-store"), False),
+    "collab-crdt": _app("packages/collab-ui/collab-crdt", "order-keys", "geometry", "layers", "revision-record"),
+    "folder-save-mcp": (HERE / "folder-save.js", ("folder-project-mcp", "proposal", "order-keys", "format-2-models", "revision-store"), False),
     # Project templates (open_project create) with every module the built-in templates need; net ties before
     # parts, as the editor loads them, so the parts catalogue a new project starts from has its net tie.
     "templates": _app("packages/editor-tools/templates", "net-ties", "parts", "stackup", "viastack", "rules", "fab-profiles", "impedance",
@@ -104,7 +104,7 @@ MODULES = ModuleTable({
     "sch-semantics": _app("kernel/model/sch-semantics", "kernel-host", "geometry"),
     "model": _app("kernel/model/model", "kernel-host", "uuid-v7", "revision-record", "layers", "copper", "packed-board", "sch-semantics"),
     "packed-board": _app("kernel/model/packed-board"),
-    "sch-objects": _app("packages/schematic-authoring/sch-objects", "model"),
+    "sch-objects": _app("packages/schematic-authoring/sch-objects", "model", "spatial"),
     "placement": _app("packages/pcb-placement/placement", "model"),
     "layout-transplant": _app("packages/pcb-placement/layout-transplant", "model", "placement", "blocks", "rooms", "pcb-edit", "stackup", "polygon-pour", "impedance", "impedance-plan", "si", "ipc2152", "drc", "drc-waivers", "connectivity", "query"),
     "paste-plan": _app("packages/editor-tools/paste-plan", "placement", "body-models", "notebook", "calculations"),
@@ -276,7 +276,7 @@ MODULES = ModuleTable({
     "sheet-widgets": _app("packages/widgets/sheet-widgets", "widget-catalogue"),
     "extension-widget-declarations": _app("shell/extension-host/extension-widget-declarations", "widget-fallback"),
     "extension-widgets": _app("shell/extension-host/extension-widgets", "extension-widget-declarations", "sheet-widgets"),
-    "extension-host-worker": _app("kernel/runtime/extension-host-worker"),
+    "extension-host-worker": _app("shell/extension-host/extension-host-worker"),
     "extension-palette-declarations": _app("shell/extension-host/extension-palette-declarations"),
     "extension-notebook-host": _app("shell/extension-host/extension-notebook-host", "extension-palette-declarations", "extension-widget-declarations"),
     "theme": _app("shell/prefs-theme-i18n/theme"),
@@ -313,7 +313,7 @@ MODULES = ModuleTable({
     "drawing-templates": _app("packages/drawings/drawing-templates", "stackup", "drawing-fab", optional=True),
     "drawing-views": _app("packages/drawings/drawing-views", "geometry", "print", "bom", "stackup", "viastack", "impedance", "board-shape", "step-export", "drawing-fab", "drawing-templates", optional=True),
     "drawing": _app("packages/drawings/drawing", "drawing-views", "drawing-fab", "drawing-templates", "zip", optional=True),
-    "messages": _app("shell/problems-diagnostics/messages"),
+    "messages": _app("shell/problems-diagnostics/messages", "findings"),
     "sexpr": _app("shared/parsers/sexpr"),
     "import-scrub": _app("packages/translator-worker/import-scrub"),
     "import-formats-base": _app("packages/translator-worker/import-formats", "base64", "zip", "geometry", "sexpr", "import-scrub", "model", "geometry-curves"),
@@ -382,7 +382,7 @@ MODULES = ModuleTable({
     "thermal": _app("packages/thermal/thermal", "model", "jobs", "stackup", "pcb-pours", "copper-solver", "pdn", "variants", "board-shape", optional=True),
     "stress": _app("packages/stress/stress", "model", "sch-objects", "hierarchy", "variants", "electrical-material", optional=True),
     "rule-sets": _app("packages/drc/rule-sets", "rules", "fab-profiles", optional=True),
-    "impedance": _app("packages/impedance/impedance", "stackup-materials", optional=True),
+    "impedance": _app("packages/impedance/impedance", "copper", "stackup-materials", optional=True),
     # Impedance plan (app/packages/impedance/impedance-plan.js): per-layer solutions and ranked fixes for an impedance spec.
     "impedance-plan": _app("packages/impedance/impedance-plan", "stackup", "impedance", "rigid-flex", optional=True),
     "dfa": _app("packages/dfm-dfa/dfa", "model", "design-query-record"),
@@ -424,13 +424,12 @@ MODULES = ModuleTable({
     "design-copy": _app("shell/project-io-staging/design-copy", "signals"),
     "release-jobs": _app("shell/project-io-staging/release-jobs", "jobs", "design-copy", "release", "dfm", "multichannel", "mcad-step", "part-models",
                          "sch-harness", "calculations", "library-store", "router", optional=True),
-    "project-selection": _app("kernel/model/project-selection", "revision-store"),
-    "revisions": _app("packages/history-diff-merge/revisions", "project-selection", "variants"),  # board revisions: loaded with every command (read-only gate)
+    "revisions": _app("packages/history-diff-merge/revisions", "revision-store", "variants"),  # board revisions: loaded with every command (read-only gate)
     # Product assemblies: mcp/assembly.js runs them, and the Assembly tab in its worker (import-worker.js).
     "assembly-findings": _app("packages/assemblies/assembly-findings", "findings"),
     "assembly-cable": _app("packages/assemblies/assembly-cable", "revision-store", "net-intent", "erc", "geometry"),
     "assembly-rows": _app("packages/assemblies/assembly-rows", "assembly-cable"),
-    "assembly-tree": _app("packages/assemblies/assembly-tree", "assembly-rows", "project-selection", "variants"),
+    "assembly-tree": _app("packages/assemblies/assembly-tree", "assembly-rows", "revision-store", "variants"),
     "assembly": _app("packages/assemblies/assembly", "assembly-tree", "multichannel", "erc", "mask-openings", "geometry", "assembly-findings", "waivers"),
     "assembly-cable-route": _app("packages/assemblies/assembly-cable-route", "headless", "mesh-distance"),
     "assembly-fit": _app("packages/assemblies/assembly-fit", "assembly", "assembly-cable-route", "collision-3d", "geometry-material", "part-models"),
@@ -444,7 +443,7 @@ MODULES = ModuleTable({
     # fab-presets: Fab Capability Presets (data in app/fab-presets/) and the DFM check
     "fab-presets": _app("packages/fab-outputs/fab-presets", "rules", "query", "stackup", "impedance", optional=True),
     "fab-presets-jlcpcb": _app("packages/fab-outputs/presets/jlcpcb", "fab-presets", optional=True),
-    "dfm": _app("packages/dfm-dfa/dfm", "geometry", "fab-presets-jlcpcb", "board-shape", "polygon-pour", "pcb-text", "designator-place", "mask-openings", optional=True),
+    "dfm": _app("packages/dfm-dfa/dfm", "geometry", "fab-profiles", "board-shape", "polygon-pour", "pcb-text", "designator-place", "mask-openings", optional=True),
     # Design Insights (list_insights): the engine and its board and schematic checks; si/return-path/ipc2152 when present.
     "insights-core": _app("packages/insights/insights", "geometry", "model", "land-contours", "edit-summary", optional=True),
     "insights": _app("packages/insights/insights-sch", "insights-core", "insights-pcb", "sch-objects", "erc", optional=True),

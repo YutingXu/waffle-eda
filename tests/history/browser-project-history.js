@@ -92,13 +92,14 @@ async function run(browser) {
     const docTab = kind => page.locator('#document-tabs [data-kind="' + kind + '"]:visible').first();
     await docTab("schematic").click();
     await page.evaluate(() => {
-      const stats = window.historyPerf = {jobs:0, pending:0, cancels:0, hold:false};
+      const stats = window.historyPerf = {jobs:0, pending:0, cancels:0, hold:false, slow:0};
       const Worker = window.Worker;
       window.Worker = class extends Worker {
         postMessage(data, ...rest) {
           if (data.history) {
             stats.jobs++;
             if (stats.hold) { this.held = true; stats.pending++; return; }
+            if (stats.slow) { setTimeout(() => super.postMessage(data, ...rest), stats.slow); return; }
           }
           return super.postMessage(data, ...rest);
         }
@@ -165,11 +166,15 @@ async function run(browser) {
     }
     const added = named("Add sensor interface"), addedRow = row(added.revision);
     await go(log.commits.indexOf(added));
+    // Another region is asked for while the rows beside it still read theirs: each gets its own answer.
+    await page.evaluate(() => { historyPerf.slow = 2500; });
     await addedRow.click();
     await details.locator(".hv-region").waitFor();
-    const nextRegion = details.getByRole("button", {name:"Next region"});
-    if (await nextRegion.count() && await nextRegion.isEnabled()) await nextRegion.click();
+    const nextRegion = details.getByRole("button", {name:"Next region"}), jobs = await page.evaluate(() => historyPerf.jobs);
+    await page.waitForFunction(jobs => historyPerf.jobs > jobs, jobs);
+    await nextRegion.click();
     await details.locator(".hv-tile .hv-changed").first().waitFor();
+    await page.evaluate(() => { historyPerf.slow = 0; });
     assert.match(await details.locator(".hv-region").textContent(), /Sensor board/);
     await details.getByRole("button", {name:"Compare",exact:true}).click();
     await compare.waitFor();

@@ -21,7 +21,7 @@ globalThis.WaffleKeymapEditor = (() => {
     presetPick.onchange=()=>{api.setPreset(presetPick.value);status("Preset: "+I.presetTitle(presetPick.value)+". Your own bindings still apply on top.");};
     const restore={label:"Restore defaults…",role:"utility",run:async()=>{
       if(!I.userCount())return false;
-      if(globalThis.WaffleShell?.confirm&&!await globalThis.WaffleShell.confirm("Remove all of your key bindings and return to the preset?",{title:"Restore defaults for keyboard shortcuts?",scope:"app",confirmLabel:"Restore defaults",danger:true}))return false;
+      if(!await WaffleShell.confirm("Your own key bindings are removed, and the preset's keys apply again.",{title:"Restore defaults for keyboard shortcuts?",scope:"app",confirmLabel:"Restore defaults",danger:true}))return false;
       api.resetAll();status("All bindings reset to the preset.");return false;
     }};
 
@@ -85,7 +85,7 @@ globalThis.WaffleKeymapEditor = (() => {
     // `editing`: a shortcut being recorded or a context being typed, in a cell marked so for K.redraw.
     let editing=null,pending=0,off=()=>{};
     // Enter in the search or a select changes nothing, as before the builder: Close is not the Enter default.
-    const d=WaffleShell.dialog({scope:"app", title:"Keyboard shortcuts",label:"Keyboard shortcuts editor",className:"keymap-dialog",size:"large",height:720,
+    const d=WaffleShell.dialog({scope:"app", title:"Keyboard shortcuts",className:"keymap-dialog",size:"large",height:720,
       // The preset select stays at the head's end: at 880 px the band cannot hold it beside the search whole.
       headActions:[presetPick],toolbar:[searchWrap,seg,scope],body:[pane],status:line,initialFocus:search,
       actions:[{label:"Import…",role:"utility",run:()=>importKeys().then(()=>false)},{label:"Export…",role:"utility",run:()=>exportKeys().then(()=>false)},restore,
@@ -132,7 +132,7 @@ globalThis.WaffleKeymapEditor = (() => {
         if(kind!=="all"&&!recs.length&&(all.length||cmd.when&&!cmd.when.includes(kind)))continue;
         const flagged=recs.map(r=>problems.get(cmd.id+"\u0000"+r.key+"\u0000"+r.when)||null);
         const hasConflict=flagged.some(Boolean);
-        const titleText=cmd.titles?.[kind]||cmd.title;
+        const titleText=api.nameOf(cmd,kind,true);
         allTotal++;
         if(recs.length)boundTotal++;
         if(modified)modTotal++;
@@ -242,7 +242,7 @@ globalThis.WaffleKeymapEditor = (() => {
     function record(tr,cell,cmd,rec,opener){
       stopEditing();
       const chords=[],presses=[],box=el("span",null,"ui-shortcut-recorder"),keysOut=el("span"),help=el("small");
-      const title=cmd.titles?.[scope.value]||cmd.title,prevState=tr.dataset.state||"";
+      const title=api.nameOf(cmd,scope.value,true),prevState=tr.dataset.state||"";
       help.append("Press keys · ",WaffleShortcut.render("Enter",{variant:"inline"})," · ",WaffleShortcut.render("Escape",{variant:"inline"}));
       help.id="km-recording-help";
       box.setAttribute("role","group");box.setAttribute("aria-label","Recording a shortcut for "+title);box.setAttribute("aria-describedby",help.id);

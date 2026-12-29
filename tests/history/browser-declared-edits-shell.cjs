@@ -87,6 +87,7 @@ async function contextMenu(page) {
   await page.evaluate(() => WaffleLazy.need(["WaffleSignals", "WaffleCrossProbe", "WaffleContextMenu"]));
   const choose = async action => {
     await page.evaluate(() => { WaffleContextMenu.open(WaffleNavHost, 360, 180); });
+    await page.locator(".nav-menu-portal").getByRole("menuitem", {name: "Net", exact: true}).hover();
     await page.locator('[data-menu-action="' + action + '"]').click();
   };
   await select(page, ["trackB2"]);

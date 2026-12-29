@@ -65,6 +65,9 @@ globalThis.WaffleTranslatorExports = (() => {
     if (projection?.length && prepared.choices.length) {
       const documents=new Map(p.documents.map(sheet=>[sheet.id,sheet]));
       const originalDocs=new Map(legacy.documents.map(sheet=>[sheet.id,sheet]));
+      const choiceDocs=new Set(prepared.choices.map(choice=>choice.document));
+      const itemIndex=(docs,cache,docId)=>{let m=cache.get(docId);if(!m){m=new Map();for(const i of docs.get(docId)?.items||[])if(!m.has(i.id))m.set(i.id,i);cache.set(docId,m);}return m;};
+      const origItems=new Map(), afterItems=new Map();
       const moved=new Map();
       for (const choice of prepared.choices) for (const frame of choice.frames) {
         for (const itemId of frame.moved) moved.set(JSON.stringify([choice.document,itemId]),frame.document);
@@ -72,9 +75,9 @@ globalThis.WaffleTranslatorExports = (() => {
       projection=projection.map(row=>{
         const documentId=moved.get(JSON.stringify([row.documentId,row.itemId])) || row.documentId;
         if (documentId!==row.documentId) return {...row,documentId};
-        if (!row.box || !prepared.choices.some(choice=>choice.document===documentId)) return row;
-        const before=originalDocs.get(documentId)?.items.find(i=>i.id===row.itemId);
-        const after=documents.get(documentId)?.items.find(i=>i.id===row.itemId);
+        if (!row.box || !choiceDocs.has(documentId)) return row;
+        const before=itemIndex(originalDocs,origItems,documentId).get(row.itemId);
+        const after=itemIndex(documents,afterItems,documentId).get(row.itemId);
         if (!before || !after || !Number.isFinite(before.x) || !Number.isFinite(before.y)) return row;
         const dx=after.x-before.x, dy=after.y-before.y;
         return {...row,box:row.box.map((n,index)=>n+(index%2?dy:dx))};
@@ -133,7 +136,7 @@ globalThis.WaffleTranslatorExports = (() => {
         item = precision?.original(item) || item;
         if (kind === "Design rule" && isUsedRule && !isUsedRule(doc,item)) return;
         if (observer.primaryOnly && kind === "Design rule" && status !== "dropped" && !["solderMask","pasteMask"].includes(item.type)) {
-          status = "dropped"; reason = "This named rule requires a KiCad project or rule companion. Only the primary board was requested.";
+          status = "dropped"; reason = "A named rule is kept in the KiCad project or its rules file, and this export has the board file only.";
         }
         if (!entries.has(doc)) entries.set(doc,new Map());
         entries.get(doc).set(item,{kind,status,reason});
@@ -188,9 +191,9 @@ globalThis.WaffleTranslatorExports = (() => {
     pageSource(fidelity,doc,r.page);
     completedDocument(observer,r,doc,fidelity,"KiCad");
     const companions = r.files || [], omitted = observer.primaryOnly ? companions : [];
-    for (const f of omitted) fidelity.add("Rule companion","dropped",{file:sourceOf(doc).file,object:f.name},"Only the primary board file was requested.");
+    for (const f of omitted) fidelity.add("Rules file","dropped",{file:sourceOf(doc).file,object:f.name},"This export has the board file only.");
     const files = [output(r),...(observer.primaryOnly ? [] : companions.map(output))];
-    if (omitted.length) r.diagnostics = [...r.diagnostics,"Primary file only. The following rule companions were omitted: " + omitted.map(f => f.name).join(", ") + "."];
+    if (omitted.length) r.diagnostics = [...r.diagnostics,"This export has the board file only. These rules files are left out: " + omitted.map(f => f.name).join(", ") + "."];
     const info = {name:r.name,documentId:doc.id,kind:doc.kind,counts:r.counts,diagnostics:r.diagnostics,companions:files.slice(1).map(f => f.name),
       ...(r.fidelity?.length ? {fidelity:r.fidelity} : {})};
     const outputs = [info,...files.slice(1).map((f,i) => ({name:f.name,documentId:doc.id,kind:doc.kind,companion:i,counts:{},diagnostics:[]}))];
