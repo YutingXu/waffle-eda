@@ -193,6 +193,10 @@
    "count": 2,
    "why": "Definitions, not rows."
   },
+  "packages/mcad-dxf/part-body.js": {
+   "count": 1,
+   "why": "A definition's model, copied to another definition, not a row."
+  },
   "packages/mcad-dxf/step-export.js": {
    "count": 4,
    "why": "Parameters, contours, bodies, parts of a model and options, not rows."
