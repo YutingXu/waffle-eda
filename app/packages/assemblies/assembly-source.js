@@ -911,12 +911,12 @@ globalThis.WaffleAssemblySource = (() => {
       }
       if (!candidate && native.chooseProjectFolder) {
         const folder = await native.chooseProjectFolder({mode: "open"});
-        if (folder) {
-          let matched = false;
-          try { matched = await LD.matchesFolder(native, folder, projectId); }
-          finally { if (!matched) await closeGrant(native, folder); }
-          if (matched) candidate = {name: folder.manifest, folderProject: folder};
-        }
+        if (!folder) return {status: "cancelled"};
+        let matched = false;
+        try { matched = await LD.matchesFolder(native, folder, projectId); }
+        finally { if (!matched) await closeGrant(native, folder); }
+        if (!matched) return {status: "project-mismatch", projectId};
+        candidate = {name: folder.manifest, folderProject: folder};
       }
       if (!candidate) return {status: "missing-project", projectId};
       let handedOff = false;

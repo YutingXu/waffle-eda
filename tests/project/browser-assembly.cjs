@@ -1537,6 +1537,36 @@ require("../support/async-suite.cjs")(async () => {
     }
     console.log("PASS 3. Nested product real folderOpenChild, synced Variants, Variants view, Ribbon cable strip, Quantities, Nested 3D, Release dialog");
 
+    // A board that is missing inside a module is located from the notice. A board that is not found is told, with nothing opened.
+    {
+      const {sensor} = nested, lost = nestedFolders.find(f => f.id === sensor.id);
+      await page.evaluate(async ({product, folders, lost}) => {
+        WaffleDocViews.close("assembly");
+        window.__installFolderHost(folders);
+        const host = window.WaffleHost, open = host.openRecent, find = host.linkRecentProjects;
+        host.linkRecentProjects = async id => id === lost.id && !window.__chosen ? [] : find(id);
+        host.folderOpenChild = (inner => async o => { if (o.projectId === lost.id) throw Object.assign(Error("There is nothing there."), {code: "not-found"}); return inner(o); })(host.folderOpenChild);
+        host.openRecent = async o => o.path.startsWith(lost.dir) && !window.__chosen ? [] : open(o);
+        host.chooseProjectFolder = async () => { if (!window.__choose) return null; window.__chosen = window.__choose === lost.dir; const [found] = await open({path: window.__choose}); return found.folderProject; };
+        await WaffleNavHost.replaceProject(product, {force: true, dirty: false});
+        await WaffleAssemblyUI.open(WaffleNavHost);
+        window.__told = [];
+        const tab = WaffleAssemblyUI.current(), info = tab.host.info;
+        tab.host.info = text => { window.__told.push(text); return info.call(tab.host, text); };
+      }, {product: nested.product, folders: nestedFolders, lost: {id: lost.id, dir: lost.dir}});
+      await page.waitForFunction(() => WaffleAssemblyUI.current()?.state.missing.length);
+      assert.ok(await page.evaluate(() => { const {missing, model} = WaffleAssemblyUI.current().state; return missing.length > 1 && !model.sources.has(missing[0].source); }), "the first missing board is inside a module");
+      const openBoard = choose => page.evaluate(async ({id, choose}) => { window.__choose = choose; window.__told.length = 0; const tab = WaffleAssemblyUI.current(); await tab.openChild([...tab.state.model.sources.values()].find(s => s.project.id === id)); return window.__told; }, {id: lost.id, choose});
+      assert.deepEqual(await openBoard(null), []);
+      assert.match((await openBoard(nestedFolders.find(f => f.id !== lost.id).dir)).join(), /^The folder you chose is not /);
+      await page.evaluate(dir => { window.__choose = dir; }, lost.dir);
+      await page.locator(".asm-notice button", {hasText: "Locate…"}).click();
+      await page.waitForFunction(() => window.__chosen && !WaffleAssemblyUI.current().state.reading && !WaffleAssemblyUI.current().state.missing.length);
+      // A project's page names the variant that each installed one has.
+      await page.evaluate(({us, module}) => { const tab = WaffleAssemblyUI.current(); tab.switchVariant(us); tab.choose({kind: "source", id: [...tab.state.model.sources.values()].find(s => s.project.id === module).id}); }, {us: nested.ids.us, module: nested.module.id});
+      await page.waitForFunction(() => /Lite/.test(document.querySelector(".asm-page:not([hidden]) .asm-detail").textContent));
+    }
+
     // ------------------------------------------------------------------ 4. 200 boards / 500 connections smoothness + touch check
     const t0 = Date.now();
     await page.evaluate(async ({product, folders}) => {

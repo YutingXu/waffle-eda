@@ -11,7 +11,9 @@ globalThis.WaffleAssemblyUI = (() => {
     "assembly.readonly": "This assembly has rows from a newer Waffle and is read-only.",
     "assembly.variant_active": "Active variant: {name}",
     "assembly.ui.base_design": "Base design",
-    "assembly.open_working": "Opening the working design of {name} (this product uses Rev {letter}).",
+    "assembly.open_working": "This is the working design of {name}. The product uses Rev {letter}.",
+    "assembly.open_missing": "{name} was not found.",
+    "assembly.open_other": "The folder you chose is not {name}.",
     "assembly.waive_removed": "Waiver removed.",
     "assembly.waive_title": "Waive problem",
     "assembly.waive_help": "Required for product releases, for example mechanical review accepted the gap.",
@@ -101,11 +103,13 @@ globalThis.WaffleAssemblyUI = (() => {
     async function openChild(sourceOrId, target = {}) {
       const src = typeof sourceOrId === "string" ? state.model.sources.get(sourceOrId) : sourceOrId;
       if (!src) return null;
-      if (src.revision && src.revision !== "working" && src.revision.letter) {
-        host.info(t("assembly.open_working", {name: src.name, letter: src.revision.letter}));
-      }
       if (typeof reader.show !== "function") { host.info(src.name + (src.project?.path ? " (" + src.project.path + ")" : "")); return null; }
-      return reader.show(src, target);
+      try {
+        const shown = await reader.show(src, target), {status} = shown, {name} = src, letter = src.revision?.letter;
+        if (status === "ready") { if (letter) host.info(t("assembly.open_working", {name, letter})); }
+        else if (status !== "cancelled") host.info(status === "missing-project" ? t("assembly.open_missing", {name}) : status === "project-mismatch" ? t("assembly.open_other", {name}) : (await G.WaffleLazy.need("WaffleLinksDesktop")).message(status));
+        return shown;
+      } catch (error) { if (error?.name !== "AbortError") host.info(error.message); return null; }
     }
 
     async function waiveFinding(finding) {
