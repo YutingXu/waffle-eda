@@ -98,18 +98,18 @@ globalThis.WafflePourManager = (() => {
   }
   // Move the pours `ids` one place up (step -1, poured earlier) or down (+1) in pour order.
   function move(doc, ids, step, touched) {
-    const now = order(doc).filter(p => !p.cutout).map(p => p.id), sel = now.filter(id => ids.includes(id));
+    const idSet = new Set(ids), now = order(doc).filter(p => !p.cutout).map(p => p.id), sel = now.filter(id => idSet.has(id));
     if (!sel.length) return false;
-    const idx = sel.map(id => now.indexOf(id));
+    const pos = new Map(now.map((id, i) => [id, i])), idx = sel.map(id => pos.get(id));
     if (step < 0 ? idx[0] === 0 : idx.at(-1) === now.length - 1) return false;
     for (const i of step < 0 ? idx : idx.slice().reverse()) [now[i], now[i + step]] = [now[i + step], now[i]];
     return reorder(doc, now, touched);
   }
   // Shelve (on) or restore the pours `ids` (all pours when null); returns the ids that changed.
   function shelve(doc, ids, on, touched) {
-    const changed = [];
+    const idSet = ids ? new Set(ids) : null, changed = [];
     for (const p of order(doc)) {
-      if (p.cutout || (ids && !ids.includes(p.id)) || !!p.shelved === !!on) continue;
+      if (p.cutout || (idSet && !idSet.has(p.id)) || !!p.shelved === !!on) continue;
       setField(doc, p.id, "enabled", !on, touched); changed.push(p.id);
     }
     return changed;
@@ -118,14 +118,17 @@ globalThis.WafflePourManager = (() => {
   // layer (a cutout affects every pour on its layer). Mirrors WafflePCBDraw.affectedPours.
   function affected(doc, ids) {
     const P = PP(), list = P.polygons(doc), poured = new Set(WaffleCopper.regions(doc).map(r => r.polygon).filter(v => v != null)), out = new Set();
+    const byId = new Map(), pos = new Map();
+    for (const i of doc.items || []) if (i.kind === "polygon") byId.set(i.id, i);
+    for (let k = 0; k < list.length; k++) pos.set(list[k], k);
     for (const id of ids) {
-      const poly = (doc.items || []).find(i => i.id === id && i.kind === "polygon");
+      const poly = byId.get(id);
       if (!poly) continue;
       const same = p => poly.layer === "Multi" || p.layer === poly.layer;
       if (poly.cutout) { for (const p of list) if (same(p) && poured.has(p.id)) out.add(p.id); continue; }
-      const k = list.indexOf(poly);
-      if (k < 0) continue;
-      for (const p of list.slice(k)) if (p === poly || same(p) && poured.has(p.id)) out.add(p.id);
+      const k = pos.get(poly);
+      if (k === undefined) continue;
+      for (let j = k; j < list.length; j++) { const p = list[j]; if (p === poly || same(p) && poured.has(p.id)) out.add(p.id); }
     }
     return list.filter(p => out.has(p.id)).map(p => p.id);
   }

@@ -251,19 +251,19 @@ globalThis.WaffleLivePourClient = (() => {
     const weigh = value => typeof value === "string" ? value.length : ArrayBuffer.isView(value) ? value.byteLength :
       Array.isArray(value) ? value.reduce((n, x) => n + (typeof x === "number" ? 8 : weigh(x)), 8) :
       value && typeof value === "object" ? Object.values(value).reduce((n, x) => n + weigh(x), 8) : 8;
+    const joinParts = (list, len, base) => {
+      if (!base) return base;
+      if (list.length === 1) return list[0];
+      const out = new base.constructor(len);
+      for (let i = 0, o = 0; i < list.length; i++) { out.set(list[i], o); o += list[i].length; }
+      return out;
+    };
     function applyChunk(request, data) {
       if (data.type === "regions") {
         // Rows: a kept region's index, a region held as runs ({fields, runs: keys}), or a region.
         request.rows.push(...data.rows);
         // A run larger than a message comes in parts (more: true until the last): accumulate chunks
         // in O(1) per chunk and join once on the final part instead of reallocating per chunk.
-        const joinParts = (list, len, base) => {
-          if (!base) return base;
-          if (list.length === 1) return list[0];
-          const out = new base.constructor(len);
-          for (let i = 0, o = 0; i < list.length; i++) { out.set(list[i], o); o += list[i].length; }
-          return out;
-        };
         for (const run of data.runs || []) {
           const had = request.runs.get(run.id);
           let next = run;

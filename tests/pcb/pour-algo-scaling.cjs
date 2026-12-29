@@ -1,16 +1,22 @@
 "use strict";
 // Oracle-parity and scaling regression tests for algorithmic complexity reductions in pcb-pours:
 //   1. WafflePolygonPour.thermals(): O(P * (R + V)) -> O(|items| + R + V + P) via per-net bucketing,
-//      lazy contour decoding, WafflePCBPours.edgeBands, and areaBoxGrid over holes & regions.
-//   2. PourCore.keep() & areaKeep(): O(I * A + D * A * B) -> O(I + A + D * B + K) via CSR spatial grids.
-//   3. PourCore incremental plan reuse (planFrom / planEdited / planLoose): O(C * M + G * |moved|) -> O(M + C + G + K).
+//      lazy contour decoding, WafflePCBPours.edgeBands, and mm-scale areaBoxGrid over holes & regions.
+//   2. PourCore.keep() & areaKeep(): O(I * A + D * A * B) -> O(I + A + D * B + K) via CSR spatial grids,
+//      including infinite/NaN/empty box safety regression checks.
+//   3. PourCore incremental plan reuse (planFrom / planEdited / planLoose): O(C * M + C * G + G * |moved|) -> O(M + C + G + K).
 //   4. WaffleLivePourClient chunked run reassembly (applyChunk): O(C^2 * B) -> O(C * B) single allocation.
+//   5. WafflePolygonPour.linkStored(): O(I * R) -> O(R + I + K) via mm-scale areaBoxGrid per (layer, net).
+//   6. layerRows() (pourDependencies, runItemsByLayer, regionSignatureSteps): O(P * (N + P)) -> O(N + P log P + K)
+//      via lazy WaffleSpatial reuse preserving exact insertion order & non-finite cutout boxes.
+//   7. PourTiles.stitch(): O(P_A * P_B * I_A * I_B) -> O((I_A + I_B) log(I_A + I_B) + K) seam sweep.
+//   8. WafflePolygonPour.affected() & WafflePourManager.affected(): cached signature areas + Map lookups.
 const assert = require("node:assert/strict");
 const {appFile} = require("../support/app-source-paths.cjs");
 for (const name of [
   "model", "parts", "spatial", "pcb-appearance", "pcb-pours", "pcb-text-rich", "pcb-text",
   "vectorize", "stackup", "net-intent", "signals", "query", "rules", "project-rules",
-  "viastack", "board-shape", "polygon-pour", "undo-store", "finding-table", "sch-appearance",
+  "viastack", "board-shape", "polygon-pour", "pour-manager", "undo-store", "finding-table", "sch-appearance",
   "live-pour-client"
 ]) require(appFile(name + ".js"));
 try { require("../../app/engine-core.js"); } catch { /* JS core fallback */ }
@@ -208,6 +214,44 @@ require("../support/async-suite.cjs")(async () => {
     };
     const t100 = benchThermals(100), t400 = benchThermals(400);
     console.log(`ok - thermals parity + scaling (N=100: ${t100.toFixed(1)} ms, N=400: ${t400.toFixed(1)} ms)`);
+
+    // Regression (Round 2): sub-mm fine-pitch pour (3x3 mm with 36 pads & 36 holes) exercises mm-scale minCell
+    // in thermalRegionTester (integer minCell=1 collapsed this entire pour into 3x3 cells), plus extreme-Y ring safety.
+    {
+      const d = A.sheet("pcb", "FinePitch"), lib = new Map();
+      d.outline = rect(0, 0, 4, 4);
+      d.items.push(P.make(rect(0.1, 0.1, 3.9, 3.9), {id: "fp-gnd", net: "GND", layer: "Top", connectStyle: "relief", viaConnectStyle: "relief", reliefAirGap: 0.06, reliefConductorWidth: 0.06, clearance: 0.05, removeDeadCopper: false}));
+      for (let r = 0; r < 6; r++) for (let c = 0; c < 6; c++) {
+        const x = 0.4 + c * 0.6, y = 0.4 + r * 0.6;
+        d.items.push({id: `fp_${r}_${c}`, kind: "pad", layer: "Top", net: "GND", x, y, w: 0.16, h: 0.16, shape: "rect"});
+        d.items.push({id: `fv_${r}_${c}`, kind: "via", layer: "Multi", net: `S_${r}_${c}`, x: x + 0.3, y: y + 0.3, diameter: 0.14, drill: 0.08});
+      }
+      P.apply(d, lib, {reuse: false});
+      const got = P.thermals(d, lib).map(({polygon, id, key, entries, connected}) => ({polygon, id, key, entries, connected}));
+      const want = naiveThermals(d, lib);
+      assert.equal(got.length, 36);
+      assert.deepEqual(got, want, "thermals fine-pitch sub-mm oracle parity");
+
+      // Extreme-Y thin ring (>128 verts at y ~ 1e7, height 0.002 -> |y|/h >= 1e12 triggers flatRingTester fallback)
+      // and empty-rings region must not crash or return wrong results.
+      const dExt = A.sheet("pcb", "ExtremeY"), yBase = 1e7;
+      dExt.outline = rect(0, yBase - 1, 20, yBase + 1);
+      const extOutline = [];
+      for (let k = 0; k < 160; k++) {
+        const a = 2 * Math.PI * k / 160;
+        extOutline.push([10 + 8 * Math.cos(a), yBase + 0.001 * Math.sin(a)]);
+      }
+      dExt.items.push(
+        P.make(extOutline, {id: "p-ext", net: "GND", layer: "Top", connectStyle: "relief", reliefAirGap: 0.0001, reliefConductorWidth: 0.0001, removeDeadCopper: false}),
+        {id: "ext-pad", kind: "pad", layer: "Top", net: "GND", x: 10, y: yBase, w: 0.0002, h: 0.0002, shape: "rect"}
+      );
+      dExt.pcbDrawing = {pours: [
+        P.encode([extOutline.flat()], "Top", "GND", {polygon: "p-ext"})
+      ]};
+      const extRes = P.thermals(dExt, lib);
+      assert.equal(extRes.length, 1);
+      assert.equal(extRes[0].connected, 2, "thermals extreme-Y safety (east/west spokes inside thin strip)");
+    }
   }
 
   // ---- 2. PourCore.keep() & areaKeep() oracle parity + scaling
@@ -262,6 +306,30 @@ require("../support/async-suite.cjs")(async () => {
     const wantKeep = naiveKeep(islands, anchors, true);
     assert.equal(gotKeep.stats.deadIslands, wantKeep.deadIslands, "keep 64x96 deadIslands");
     assert.deepEqual(gotKeep.islands.map(i => ({ring: Array.from(i.ring), links: i.links})), wantKeep.islands, "keep 64x96 exact parity");
+
+    // Regression (Round 2): infinite-bound / NaN anchor boxes must NOT collapse boxGrid into an empty 0-cell grid!
+    {
+      const finiteIslands = [];
+      for (let i = 0; i < 12; i++) {
+        const x = i * 500;
+        finiteIslands.push({ring: Int32Array.of(x, 0, x + 300, 0, x + 300, 300, x, 300), tags: new Int32Array(4).fill(-1), holes: []});
+      }
+      // 20 anchors (>= 16 threshold to activate boxGrid), including one with a Float64Array containing Infinity/NaN.
+      const mixedAnchors = [
+        Float64Array.of(0, 0, Infinity, 0, Infinity, 10, 0, 10),
+        Float64Array.of(NaN, NaN, NaN, NaN, NaN, NaN)
+      ];
+      for (let i = 0; i < 18; i++) {
+        const x = (i % 12) * 500 + 50;
+        mixedAnchors.push(Int32Array.of(x, 50, x + 100, 50, x + 100, 150, x, 150));
+      }
+      const gotInf = CORE.keepSolved({islands: finiteIslands}, {anchors: mixedAnchors, removeDead: true, minArea: 0, minSize: 0}, true);
+      // Every finite island must still match its finite anchors (not dropped by NaN grid dimensions!).
+      assert.equal(gotInf.islands.length, 12, "boxGrid survives infinite/NaN anchor boxes without dropping finite items");
+      for (let i = 0; i < 12; i++) {
+        assert.ok(gotInf.islands[i].links.includes(2 + i), `island ${i} keeps its finite anchor`);
+      }
+    }
 
     // areaKeep parity through real repourAll({area}) on multi-island board with many anchors & incremental edits.
     const proj = A.project("areaKeep parity"), d = proj.documents.find(x => x.kind === "pcb");
@@ -406,5 +474,177 @@ require("../support/async-suite.cjs")(async () => {
     const t64 = await runChunkTest(64, 65536, true, false);
     console.log(`ok - live-pour-client applyChunk parity + scaling (16 chunks: ${t16.toFixed(1)} ms, 64 chunks: ${t64.toFixed(1)} ms)`);
     assert.equal(globalThis.WaffleLayers, prevLayers);
+  }
+
+  // ---- 5. WafflePolygonPour.linkStored() oracle parity + scaling (O(I * R) -> O(R + I + K))
+  {
+    const naiveLinkStored = (doc, defs, regions) => {
+      // Reference oracle: run linkStored one region at a time (list.length === 1 -> direct loop, never triggers grid).
+      return regions.map(r => {
+        const clone = {...r, links: []};
+        P.linkStored(doc, defs, [clone]);
+        return clone.links;
+      });
+    };
+    const buildStoredBoard = (rows, cols) => {
+      const proj = A.project("LinkStored"), doc = proj.documents.find(d => d.kind === "pcb");
+      const defs = new Map(proj.library.map(d => [d.id, d]));
+      doc.outline = rect(0, 0, cols * 4 + 4, rows * 4 + 4);
+      const regions = [];
+      for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+        const x = 1 + c * 4, y = 1 + r * 4;
+        regions.push(P.encode([rect(x, y, x + 2.5, y + 2.5).flat()], "Top", "GND", {polygon: "p1"}));
+        if ((r + c) % 3 === 0) regions.push(P.encode([rect(x, y, x + 2.5, y + 2.5).flat()], "Bottom", "GND", {polygon: "p2"}));
+        if (r === 0 && c < 4) regions.push(P.encode([rect(x, y, x + 2.5, y + 2.5).flat()], "Top", "", {polygon: "p3"})); // unnetted
+        doc.items.push(
+          {id: `v_${r}_${c}`, kind: "via", layer: "Multi", net: "GND", x: x + 0.8, y: y + 0.8, diameter: 0.5, drill: 0.25},
+          {id: `t_${r}_${c}`, kind: "track", layer: "Top", net: "GND", width: 0.2, points: [[x + 1.5, y + 0.4], [x + 2.2, y + 2.1]]},
+          {id: `u_${r}_${c}`, kind: "pad", layer: "Top", net: "GND", x: x + 0.3, y: y + 2.0, w: 0.4, h: 0.4, drill: 0.2, plated: false, shape: "circle"}
+        );
+      }
+      // Add an arc track and a part on GND.
+      doc.items.push(
+        {id: "arc1", kind: "track", layer: "Top", net: "GND", width: 0.2, arc: {cx: 2.25, cy: 2.25, r: 0.8, start: 0, sweep: 180}},
+        {id: "part1", kind: "part", def: "std-r", ref: "R1", x: 2.25, y: 2.25, angle: 0, layer: "Top", pinNets: {"1": "GND", "2": "SIG"}}
+      );
+      return {doc, defs, regions};
+    };
+    // Exact oracle parity on R >= 80 regions (exercises mm-scale areaBoxGrid + arc bounds filter + unplated + unnetted + multi-layer).
+    const {doc: d64, defs: defs64, regions: r64} = buildStoredBoard(8, 8);
+    const want64 = naiveLinkStored(d64, defs64, r64);
+    const got64 = r64.map(r => ({...r, links: []}));
+    P.linkStored(d64, defs64, got64);
+    assert.deepEqual(got64.map(r => r.links), want64, "linkStored exact parity (links & order)");
+
+    // Scaling: 8x8 (R~88) vs 16x16 (R~345, ~4x items & ~4x regions -> naive is ~16x, indexed is ~4x).
+    const {doc: d256, defs: defs256, regions: r256} = buildStoredBoard(16, 16);
+    const tSmall0 = performance.now();
+    P.linkStored(d64, defs64, r64.map(r => ({...r, links: []})));
+    const tSmall = performance.now() - tSmall0;
+    const tBig0 = performance.now();
+    P.linkStored(d256, defs256, r256.map(r => ({...r, links: []})));
+    const tBig = performance.now() - tBig0;
+    assert.ok(r256.length >= 256);
+    console.log(`ok - linkStored parity + scaling (R=${r64.length}: ${tSmall.toFixed(1)} ms, R=${r256.length}: ${tBig.toFixed(1)} ms)`);
+  }
+
+  // ---- 6. layerRows() (pourDependencies, runItemsByLayer, regionSignatureSteps) oracle parity + scaling
+  {
+    const buildMultiPourBoard = (rows, cols) => {
+      const proj = A.project("MultiPour"), doc = proj.documents.find(d => d.kind === "pcb");
+      const defs = new Map(proj.library.map(d => [d.id, d]));
+      doc.outline = rect(0, 0, cols * 10 + 10, rows * 10 + 10);
+      // Cutouts (infinite rowBox!) at start, middle, and end to test special-box merge ordering.
+      doc.items.push(P.make(rect(2, 2, 4, 4), {id: "cut0", layer: "Top", cutout: true}));
+      let idx = 0;
+      for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
+        const x = 5 + c * 10, y = 5 + r * 10;
+        const net = (r + c) % 2 ? "VCC" : "GND";
+        // Overlap every 5th pour with its left neighbour so non-trivial dependencies exist.
+        const overlap = c > 0 && (r * cols + c) % 5 === 0 ? 1.5 : 0;
+        doc.items.push(
+          P.make(rect(x - overlap, y, x + 6, y + 6), {id: `poly_${idx}`, net, layer: "Top", pourIndex: idx, removeDeadCopper: false}),
+          {id: `pad_${idx}`, kind: "pad", layer: "Top", net, x: x + 3, y: y + 3, w: 0.8, h: 0.8, shape: "rect"},
+          {id: `trk_${idx}`, kind: "track", layer: "Top", net: "SIG" + idx, width: 0.25, points: [[x + 1, y + 1], [x + 5, y + 1]]}
+        );
+        idx++;
+        if (idx === Math.floor(rows * cols / 2)) doc.items.push(P.make(rect(20, 20, 22, 22), {id: "cutMid", layer: "Multi", cutout: true}));
+      }
+      doc.items.push(P.make(rect(30, 30, 32, 32), {id: "cutEnd", layer: "Top", cutout: true}));
+      return {proj, doc, defs};
+    };
+
+    // Compare pourDependencies + runItemsByLayer + polygonSignatures WITH WaffleSpatial vs WITHOUT WaffleSpatial (linear oracle).
+    const {proj, doc, defs} = buildMultiPourBoard(10, 10); // 100 pours >= 64 threshold
+    const list = P.polygons(doc);
+    const savedSpatial = globalThis.WaffleSpatial;
+    let depsNaive, sigsNaive, nearNaive;
+    try {
+      globalThis.WaffleSpatial = undefined;
+      depsNaive = P.pourDependencies(doc, defs, list, {project: proj});
+      const byNaive = I.runItemsByLayer(doc, defs, {project: proj});
+      nearNaive = [];
+      for (const q of [[4, 4, 12, 12], [24, 24, 34, 34], [54, 54, 64, 64], [0, 0, 120, 120]]) {
+        const g = byNaive.near("Top", q, false);
+        let r = g.next(); while (!r.done) r = g.next();
+        nearNaive.push(r.value.map(i => i.id));
+      }
+      P.apply(doc, defs, {project: proj, reuse: false});
+      sigsNaive = P.polygonSignatures(doc, defs, {project: proj});
+    } finally {
+      globalThis.WaffleSpatial = savedSpatial;
+    }
+    const depsFast = P.pourDependencies(doc, defs, list, {project: proj});
+    assert.deepEqual(depsFast, depsNaive, "pourDependencies exact parity with WaffleSpatial");
+    const byFast = I.runItemsByLayer(doc, defs, {project: proj});
+    const nearFast = [];
+    for (const q of [[4, 4, 12, 12], [24, 24, 34, 34], [54, 54, 64, 64], [0, 0, 120, 120]]) {
+      const g = byFast.near("Top", q, false);
+      let r = g.next(); while (!r.done) r = g.next();
+      nearFast.push(r.value.map(i => i.id));
+    }
+    assert.deepEqual(nearFast, nearNaive, "runItemsByLayer.near exact parity & document order (including cutouts)");
+    const sigsFast = P.polygonSignatures(doc, defs, {project: proj});
+    assert.deepEqual(sigsFast, sigsNaive, "regionSignatureSteps exact parity with WaffleSpatial");
+
+    // Scaling check on pourDependencies: P=80 vs P=240.
+    const b80 = buildMultiPourBoard(8, 10), l80 = P.polygons(b80.doc);
+    const b240 = buildMultiPourBoard(12, 20), l240 = P.polygons(b240.doc);
+    const td0 = performance.now(); P.pourDependencies(b80.doc, b80.defs, l80, {project: b80.proj}); const td80 = performance.now() - td0;
+    const td1 = performance.now(); P.pourDependencies(b240.doc, b240.defs, l240, {project: b240.proj}); const td240 = performance.now() - td1;
+    console.log(`ok - layerRows (pourDependencies/runItemsByLayer/signatures) parity + scaling (P=80: ${td80.toFixed(1)} ms, P=240: ${td240.toFixed(1)} ms)`);
+  }
+
+  // ---- 7. PourTiles.stitch() sweep-line parity on dense multi-interval seams
+  {
+    const proj = A.project("TileStitch"), doc = proj.documents.find(d => d.kind === "pcb");
+    const defs = new Map(proj.library.map(d => [d.id, d]));
+    doc.outline = rect(0, 0, 40, 40);
+    // Single GND pour sliced across the tile seam (x=20) by 20 horizontal tracks -> >20 pieces/intervals on BOTH sides
+    // of the seam (na * nb > 400 >> 64 threshold, exercising the sweep-line joinSeam path!).
+    doc.items.push(P.make(rect(1, 1, 39, 39), {id: "gnd", net: "GND", layer: "Top", connectStyle: "direct", viaConnectStyle: "direct", clearance: 0.2, removeDeadCopper: true}));
+    for (let k = 0; k < 18; k++) {
+      const y = 3 + k * 2;
+      doc.items.push({id: "sl" + k, kind: "track", layer: "Top", net: "CUT" + k, width: 0.4, points: [[0.5, y], [39.5, y]]});
+    }
+    // Anchor only on the left half for even strips, only on the right half for odd strips, and leave strips 0 & 17 dead.
+    for (let k = 1; k < 17; k++) {
+      const y = 2 + k * 2, x = k % 2 === 0 ? 5 : 35;
+      doc.items.push({id: "anc" + k, kind: "via", layer: "Multi", net: "GND", x, y, diameter: 0.5, drill: 0.25});
+    }
+    const built = P.tiles.build(doc, defs, {project: proj});
+    const eng = P.tiles.engine();
+    eng.init(built.specs, built.ord);
+    const st = eng.run();
+    const pourStats = st.pours.gnd;
+    // 19 horizontal strips total: strips 1..16 (16 strips) have 1 anchor on either left or right tile and MUST stitch
+    // across the seam; strips 0, 17, 18 (3 strips) have no anchor and MUST be removed as dead copper!
+    assert.equal(pourStats.islands, 19, "stitch finds all 19 stitched islands across dense seam");
+    assert.equal(pourStats.kept, 16, "stitch propagates anchor connectivity across dense seam and removes 3 dead strips");
+    console.log(`ok - PourTiles.stitch dense-seam sweep parity (pieces=${pourStats.pieces}, islands=${pourStats.islands}, kept=${pourStats.kept})`);
+  }
+
+  // ---- 8. WafflePolygonPour.affected() & WafflePourManager.affected() oracle parity
+  {
+    const proj = A.project("Affected"), doc = proj.documents.find(d => d.kind === "pcb");
+    const defs = new Map(proj.library.map(d => [d.id, d]));
+    doc.outline = rect(0, 0, 100, 100);
+    for (let k = 0; k < 20; k++) {
+      const x = 2 + (k % 5) * 18, y = 2 + Math.floor(k / 5) * 22;
+      doc.items.push(
+        P.make(rect(x, y, x + 14, y + 16), {id: "p" + k, net: k % 2 ? "VCC" : "GND", layer: k < 12 ? "Top" : "Bottom", pourIndex: k, removeDeadCopper: false}),
+        {id: "pad" + k, kind: "pad", layer: k < 12 ? "Top" : "Bottom", net: k % 2 ? "VCC" : "GND", x: x + 7, y: y + 8, w: 1, h: 1, shape: "rect"}
+      );
+    }
+    doc.items.push(P.make(rect(5, 5, 10, 10), {id: "cutTop", layer: "Top", cutout: true}));
+    P.apply(doc, defs, {project: proj, reuse: false});
+    // Affected by a pad on Top in p2 -> must include p2 and all later Top poured polygons (p3..p11), not Bottom or p0..p1.
+    const affPad = P.affected(doc, ["pad2"], defs, {project: proj});
+    assert.deepEqual(affPad, ["p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "p10", "p11"], "WafflePolygonPour.affected pad + downstream order");
+    // Affected by a cutout on Top -> all Top poured polygons p0..p11.
+    assert.deepEqual(P.affected(doc, ["cutTop"], defs, {project: proj}), Array.from({length: 12}, (_, k) => "p" + k), "WafflePolygonPour.affected cutout");
+    assert.deepEqual(WafflePourManager.affected(doc, ["p4", "p14"]), ["p4", "p5", "p6", "p7", "p8", "p9", "p10", "p11", "p14", "p15", "p16", "p17", "p18", "p19"], "WafflePourManager.affected multi-layer");
+    assert.deepEqual(WafflePourManager.affected(doc, ["cutTop"]), Array.from({length: 12}, (_, k) => "p" + k), "WafflePourManager.affected cutout");
+    console.log("ok - affected() parity (WafflePolygonPour & WafflePourManager)");
   }
 });
