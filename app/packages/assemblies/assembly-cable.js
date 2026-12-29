@@ -21,7 +21,7 @@ globalThis.WaffleAssemblyCable = (() => {
   const DEPTH = 6.1, NEAR = .05; // mm: a socket along the cable (assumed), and how far a pad may be from its place
   // How thick a cable is, in mm, when its row does not say it.
   const thickOf = ({kind, ribbon}) => ribbon?.thickness ?? (kind === "ffc" ? .3 : .9);
-  const fail = message => { throw Error(message); };
+  const fail = message => { throw Object.assign(Error(message), {quiet: true}); }; // a refusal: the caller shows the reason
   const plain = v => !!v && typeof v === "object" && !Array.isArray(v);
   const text = (v, max = 160) => typeof v === "string" && !!v.trim() && v.length <= max;
   const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/, id = v => typeof v === "string" && UUID.test(v);

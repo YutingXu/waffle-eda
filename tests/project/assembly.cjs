@@ -375,7 +375,8 @@ const direct = D.build({harness: false});
 // ---- edits check first and change nothing when refused
 {
   const p = copy(demo.product), before = JSON.stringify(p), {instances, mates} = demo, m = row(p, mates[0]);
-  const refuse = (op, why) => { assert.throws(() => S.edit(p, op, demo.children), why); assert.equal(JSON.stringify(p), before); };
+  const refuse = (op, why) => { assert.throws(() => S.edit(p, op, demo.children), error => why.test(String(error)) && error.quiet, String(why)); // an answer, not an error for the log
+    assert.equal(JSON.stringify(p), before); };
   refuse({op: "explode"}, /no assembly edit called explode/);
   refuse({op: "add_board", name: "Self", project: D.about(p), pcb: "x", revision: "working", variant: null}, /cannot contain itself/);
   refuse({op: "add_board", name: "Card", project: D.about(demo.card), pcb: boardOf(demo.card).id, revision: "working"}, /Choose a variant/);

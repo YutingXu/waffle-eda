@@ -13,7 +13,7 @@
 globalThis.WaffleAssembly = (() => {
   const G = globalThis, A = G.Waffle, PCB = G.WafflePCBAppearance, Land = G.WaffleResolvedLand, Mask = G.WaffleMaskOpenings, ERC = G.WaffleERC, Cable = G.WaffleAssemblyCable, Rows = G.WaffleAssemblyRows, Tree = G.WaffleAssemblyTree, {canon} = G.WaffleRevisionStore;
   const {ROW, FACE, LIMIT, order, read, settled} = Rows, {designsOf, designAt, refused, refusal, reasonOf, flat} = Tree;
-  const fail = message => { throw Error(message); };
+  const fail = message => { throw Object.assign(Error(message), {quiet: true}); }; // a refusal: the caller shows the reason
   const same = (a, b) => canon(a) === canon(b);
   const add = (map, key, make) => { let value = map.get(key); if (value === undefined) map.set(key, value = make()); return value; };
 
