@@ -68,7 +68,7 @@ globalThis.WaffleAssemblyUI = (() => {
     async function apply(edits) {
       const refused = refusal(host, state);
       if (refused) throw Error(refused);
-      const now = PS.capture(host, {revision: true});
+      const now = PS.capture(host, {revision: true, object: false});
       const {label, rows, notes} = await reader.ask("assembly.edit", {product: Jobs.given(host.project()), edits}, {signal: life.signal});
       if (life.signal.aborted) return false;
       if (!now()) throw Error(t("assembly.changed"));

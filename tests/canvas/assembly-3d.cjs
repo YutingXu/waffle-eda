@@ -330,6 +330,7 @@ require("../support/async-suite.cjs")(async () => {
     releaseSeat();
     for (let k = 0; k < 8; k++) await Promise.resolve();
     assert.equal(tab.editLog.length, staleBefore, "stale Seat response after revision change commits no edit");
+    assert.equal(tab.infoLog.at(-1), "assembly.changed", "and says so");
     tab.reader.ask = origSeatAsk;
 
     // Finding 6: Waived clearance findings do NOT render 3D danger pins, danger toolbar badge, Fit danger badge, or red board tints!

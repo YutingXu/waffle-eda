@@ -68,6 +68,16 @@ globalThis.WaffleAssembly3D = (() => {
     const project = tab.host?.project?.();
     return project && G.WaffleAssemblyJobs.given(project);
   };
+  // Puts a board where a connection holds it. args: {mate, instance, height}.
+  async function seat(tab, args) {
+    try {
+      const now = G.WaffleProjectSession.capture(tab.host, {revision: true, object: false});
+      const pose = await tab.reader.ask("assembly.seat", {product: productGiven(tab), variant: tab.state.variant?.id ?? null, ...args}, {signal: tab.signal});
+      if (tab.signal?.aborted) return;
+      if (!now()) throw Error(t("assembly.changed"));
+      await tab.edit([{op: "place", instance: args.instance, pose}]);
+    } catch (err) { if (err?.name !== "AbortError") tab.host?.info?.(err?.message || String(err)); }
+  }
   const fetchTab = (tab, name) => (tab.ensure || tab.need)(name);
   const clearanceRuleOf = tab => {
     const p = tab.host?.project?.();
@@ -320,17 +330,7 @@ globalThis.WaffleAssembly3D = (() => {
       let chosenMate = directMates[0].id, height;
       const sel = K.select(directMates.map(m => [m.id, m.name]), {value: chosenMate, disabled: readOnly, label: t("assembly.3d.seatFrom"), onChange: v => { chosenMate = v; }});
       const hField = inlineNumber({unit: "mm", placeholder: "0", min: -G.WaffleAssemblyRows.LIMIT.coord, max: G.WaffleAssemblyRows.LIMIT.coord, optional: true, disabled: readOnly, label: t("assembly.3d.height"), host: tab.host, commit: n => { height = n; }});
-      const seatBtn = K.button(t("assembly.3d.seat"), {variant: "secondary", size: "sm", disabled: readOnly, run: async () => {
-        try {
-          const session = G.WaffleProjectSession.capture(tab.host, {revision: true});
-          const product = productGiven(tab), variant = tab.state.variant?.id ?? null;
-          const nextPose = await tab.reader.ask("assembly.seat", {product, variant, mate: chosenMate, instance, ...(height !== undefined && {height})}, {signal: tab.signal});
-          if (tab.signal?.aborted || !session()) return;
-          await applyPose(nextPose);
-        } catch (err) {
-          if (err?.name !== "AbortError") tab.host?.info?.(err?.message || String(err));
-        }
-      }});
+      const seatBtn = K.button(t("assembly.3d.seat"), {variant: "secondary", size: "sm", disabled: readOnly, run: () => seat(tab, {mate: chosenMate, instance, ...(height !== undefined && {height})})});
       const seatBox = K.el("div", "asm-seat-row");
       seatBox.append(sel, hField, seatBtn);
       rows.push(K.propRow(t("assembly.3d.seatFrom"), seatBox));
@@ -589,13 +589,7 @@ globalThis.WaffleAssembly3D = (() => {
       if (!b.instance.includes("/") && !readOnly) {
         const directMate = mates.find(m => (m.from[0] === b.instance && placedIds.has(m.to[0])) || (m.to[0] === b.instance && placedIds.has(m.from[0])));
         if (directMate) {
-          rowActs.push(K.button(t("assembly.3d.seat"), {variant: "quiet", size: "sm", run: async () => {
-            try {
-              const session = G.WaffleProjectSession.capture(tab.host, {revision: true});
-              const pose = await tab.reader.ask("assembly.seat", {product: productGiven(tab), variant: tab.state.variant?.id ?? null, mate: directMate.id, instance: b.instance}, {signal: tab.signal});
-              if (!tab.signal?.aborted && session()) await tab.edit([{op: "place", instance: b.instance, pose}]);
-            } catch (err) { if (err?.name !== "AbortError") tab.host?.info?.(err?.message || String(err)); }
-          }}));
+          rowActs.push(K.button(t("assembly.3d.seat"), {variant: "quiet", size: "sm", run: () => seat(tab, {mate: directMate.id, instance: b.instance})}));
         }
         rowActs.push(K.button(t("assembly.3d.placeOrigin"), {variant: "quiet", size: "sm",
           run: () => tab.edit([{op: "place", instance: b.instance, pose: {datum: null, on: null, at: [0, 0, 0], turn: [0, 0, 0]}}])}));

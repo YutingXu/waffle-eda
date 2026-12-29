@@ -1013,7 +1013,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
   async function publish(host = G.WaffleNavHost) {
     const doc = host.doc?.();
     if (!doc || doc.kind !== "pcb") { host.info(t("assembly.dlg.no_board_open")); return false; }
-    const now = PS.capture(host, {document: true}), all = S.contacts(host.project(), doc.id, null);
+    const now = PS.capture(host, {document: true, object: false}), all = S.contacts(host.project(), doc.id, null);
     const chosen = new Set((typeof host.selectedItems === "function" ? host.selectedItems() : []).map(i => i?.id).filter(Boolean));
     const ref = all.find(c => c.ref && chosen.has(c.ownerId))?.ref || "", pads = padPicker(all, {picked: c => chosen.has(c.ownerId), ref});
     const draft = {name: ref || "J1"};
