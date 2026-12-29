@@ -70,7 +70,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
     "assembly.dlg.from_contact": "From contact",
     "assembly.dlg.to_contact": "To contact",
     "assembly.dlg.through_part": "Through part",
-    "assembly.dlg.remove_pair": "Remove pair",
+    "assembly.dlg.remove_pair": "Remove pair {n}",
     "assembly.dlg.add_pin_pair": "Add pair",
     "assembly.dlg.mounted_board": "Mounted board",
     "assembly.dlg.neither": "Neither",
@@ -112,7 +112,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
     "assembly.dlg.ready_made": "Ready",
     "assembly.dlg.wires": "Wires",
     "assembly.dlg.add_wire": "Add wire",
-    "assembly.dlg.remove_wire": "Remove wire",
+    "assembly.dlg.remove_wire": "Remove wire {n}",
     "assembly.dlg.not_connected": "Not connected",
     "assembly.dlg.wire_contact": "Wire {w} end {e} contact",
     "assembly.dlg.joined_by": "Joined by",
@@ -544,7 +544,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
         K.select(fromC.map(c => [c.id, connectContactLabel(c)]), {value: p.from, label: t("assembly.dlg.from_contact"), onChange: v => { p.from = v; paintPreview(); }}),
         K.select(toC.map(c => [c.id, connectContactLabel(c)]), {value: p.to, label: t("assembly.dlg.to_contact"), onChange: v => { p.to = v; paintPreview(); }}),
         viaCtrl,
-        K.iconButton("close", t("assembly.dlg.remove_pair"), {size: "sm", run: () => { draft.pins.splice(idx, 1); paint(); }})
+        K.iconButton("close", t("assembly.dlg.remove_pair", {n: idx + 1}), {size: "sm", run: () => { draft.pins.splice(idx, 1); paint(); }})
       );
       pinBox.append(row);
     });
@@ -582,7 +582,7 @@ globalThis.WaffleAssemblyDialogs = (() => {
           paintPreview();
         }}));
       });
-      row.append(K.iconButton("close", t("assembly.dlg.remove_wire"), {size: "sm", run: () => { draft.wires.splice(idx, 1); paint(); }}));
+      row.append(K.iconButton("close", t("assembly.dlg.remove_wire", {n: idx + 1}), {size: "sm", run: () => { draft.wires.splice(idx, 1); paint(); }}));
       wireBox.append(row);
     });
     const seed = how => () => { draft.wires = wiresFrom(draft, how(tab, endsOf(draft))); paint(); };
