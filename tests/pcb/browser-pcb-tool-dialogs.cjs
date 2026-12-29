@@ -419,6 +419,43 @@ async function test(browser) {
     assert.equal(await undo(page), before + 1, "Discard keeps the board");
   });
 
+  await section(browser, "Layer stack manager, many impedance profiles", async page => {
+    await page.evaluate(async () => {
+      await WaffleLazy.need("WaffleStackupUI");
+      const h = WaffleNavHost, stack = WaffleStackup.get(h.doc(), h.defs()); delete stack.derived;
+      stack.impedanceProfiles = Array.from({length: 19}, (_, i) => ({id: "p" + i, name: "Profile " + (i + 1), type: "single", target: 40 + i, tolerance: 10, policy: "fab", layers: {Top: {enabled: true, etch: 0}}}));
+      h.edit(() => { h.doc().stackup = stack; }, "profiles", [{doc: h.doc(), items: [], fields: true}]);
+    });
+    const dialog = page.getByRole("dialog", {name: /^Layer stack manager/});
+    await act(page, "stackup"); await dialog.waitFor();
+    await dialog.getByRole("tab", {name: "Impedance", exact: true}).click();
+    const list = dialog.getByRole("listbox", {name: "Impedance profiles", exact: true}), rows = list.getByRole("option"), last = rows.last();
+    assert.equal(await rows.count(), 19);
+    // The list scrolls under its heading, whose text starts where the rows' does.
+    const x = n => n.evaluate(n => { const r = document.createRange(); r.selectNodeContents(n); return r.getBoundingClientRect().left; });
+    assert.equal(await x(rows.first().locator(".ui-row-title")), await x(dialog.locator(".ui-manager-side .ui-section-title")), "the rows' text starts under the heading's");
+    await rows.first().hover(); await page.mouse.wheel(0, 4000);
+    await page.waitForFunction(() => { const r = [...document.querySelectorAll('[aria-label="Impedance profiles"] [role=option]')].at(-1), b = r.getBoundingClientRect(); return r.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)); });
+    await last.click();
+    const target = dialog.getByLabel("Target impedance in ohms", {exact: true});
+    assert.equal(await target.inputValue(), "58", "the last profile is reached and chosen");
+    assert.match(await focused(page), /^Profile 19/, "a press leaves the focus on the row");
+    await page.keyboard.press("ArrowUp");
+    assert.equal(await target.inputValue(), "57", "the arrows choose"); assert.match(await focused(page), /^Profile 18/);
+    // An edit draws the tab again and the keyboard stays: Tab goes on to the next control, any other key stays.
+    await target.fill("61"); await page.keyboard.press("Tab");
+    await rows.nth(17).filter({hasText: "61 Ω"}).waitFor();
+    assert.equal(await focused(page), "Tolerance in percent", "Tab after a new target");
+    const stays = async (control, name, key) => { await control.focus(); await page.keyboard.press(key); await page.waitForTimeout(100); assert.equal(await focused(page), name, key + " on " + name); };
+    const etch = dialog.getByLabel("Etch factor Top Layer", {exact: true});
+    await etch.fill("3"); await stays(etch, "Etch factor Top Layer", "Enter");
+    await stays(dialog.getByRole("checkbox", {name: "Use Bottom Layer", exact: true}), "Use Bottom Layer", "Space");
+    await stays(dialog.getByRole("radiogroup", {name: "Impedance solver", exact: true}).getByRole("radio", {name: "Closed-form"}), "2D field solver", "ArrowRight");
+    const del = dialog.getByRole("button", {name: "Delete profile", exact: true});
+    for (let n = 19; n; n--) { assert.equal(await rows.count(), n); await del.press("Enter"); }
+    assert.equal(await focused(page), "Add profile", "with the last profile gone");
+  });
+
   await section(browser, "Layer stack manager, flex board", async page => {
     const dialog = page.getByRole("dialog", {name: "Layer stack manager · Sensor board", exact: true});
     const open = async tab => { await act(page, "stackup"); await dialog.waitFor(); if (tab) await dialog.getByRole("tab", {name: tab, exact: true}).click(); };

@@ -1225,9 +1225,9 @@ globalThis.WaffleStackupUI = (() => {
     // Impedance tab: profiles (Altium's Impedance tab), solved live from the edited stack.
     const TYPE_LABEL = {single:"Single-ended", diff:"Differential", cpw:"Coplanar (CPWG)", "cpw-diff":"Coplanar differential"};
     const QUALITY_LABEL = {fast:"Fast", normal:"Normal", fine:"Fine"};
-    const impList = el("div", null, "ui-list stk-imp-list", {role:"listbox", "aria-label":"Impedance profiles"});
+    let impList = el("div");
     const impAdd = WaffleNavCommon.actionMenu(K.iconButton("plus", "Add profile", {size:"sm"}), Object.entries(TYPE_LABEL).map(([type, label]) => K.button(label, {run:() => addProfile(type)})));
-    const impDelete = K.iconButton("delete", "Delete profile", {size:"sm", run:() => {if (!profile) return; profiles = profiles.filter(p => p !== profile); profile = profiles[0] || null; fieldRun = null; changed(); paintImpedance();}});
+    const impDelete = K.iconButton("delete", "Delete profile", {size:"sm", run:() => {if (!profile) return; profiles = profiles.filter(p => p !== profile); profile = profiles[0] || null; fieldRun = null; changed(); paintImpedance(); if (!profile) impMain.querySelector("button").focus();}});
     const impSide = el("div", null, "ui-manager-side"), impMain = el("div", null, "ui-manager-detail");
     impSide.append(K.section("Profiles", {quiet:true, actions:[impDelete, impAdd]}, impList));
     const impPane = el("div", null, "ui-manager-main"); impPane.append(impMain);
@@ -1533,18 +1533,26 @@ globalThis.WaffleStackupUI = (() => {
       out.append(...dims, svg("text", {x:W - 20, y:H - 6, class:"stk-x-dim", "text-anchor":"end"}, g.structure === "stripline" ? "H1 " + show(g.h1) + " · H2 " + show(g.h2) + " · T " + show(g.t) : "H " + show(g.h) + " · T " + show(g.t) + (g.cover ? " · cover " + show(g.cover.t) : "")));
       return out;
     }
-    function paintImpedance(opts = {}) {
-      impList.replaceChildren();
-      for (const p of profiles) {
-        // A library list row: the profile, then its type and target as the detail.
-        const b = el("button", null, "ui-row"), text = el("span", null, "ui-row-text"); b.type = "button";
-        b.onclick = () => {if (profile !== p) {profile = p; profileRow = null; fieldRun = null; cancelFieldSolve(); paintImpedance();}};
-        b.setAttribute("role", "option"); b.setAttribute("aria-selected", String(p === profile));
-        text.append(el("span", p.name, "ui-row-title"), el("span", p.target + " Ω ±" + p.tolerance + " % · " + TYPE_LABEL[p.type], "ui-row-detail"));
-        b.append(text);
-        if (p.solver === "field-solver") b.append(el("span", "2D", "ui-badge ui-row-meta", {"data-tone":"accent", title:"2D field solver"}));
-        impList.append(b);
-      }
+    // Its fields write to the chosen profile. The solve is asked for apart from the drawing, which may wait for what is being typed.
+    function paintImpedance({skipAutoSolve = false, immediate = false} = {}) {
+      K.redraw(panels.impedance, drawImpedance, () => [profile?.id || "", profile]);
+      if (!skipAutoSolve && profile?.solver === "field-solver") scheduleFieldSolve(profile, {mode:"field", immediate});
+    }
+    function drawImpedance() {
+      const rows = profiles.map(p => {
+        const solver = p.solver === "field-solver" ? K.badge("2D", "accent") : null;
+        if (solver) solver.title = "2D field solver";
+        const row = K.row({title:p.name, detail:p.target + " Ω ±" + p.tolerance + " % · " + TYPE_LABEL[p.type], meta:solver, selected:p === profile});
+        row.dataset.key = p.id;
+        return row;
+      });
+      const shownList = impList;
+      impList = K.list(rows, {label:"Impedance profiles", followFocus:true, onSelect:row => {
+        if (profile.id === row.dataset.key) return;
+        profile = profiles.find(p => p.id === row.dataset.key); profileRow = null; cancelFieldSolve(); paintImpedance();
+        impList.querySelector("[aria-selected=true]").focus();
+      }});
+      impList.classList.add("ui-manager-side-list"); shownList.replaceWith(impList);
       impMain.replaceChildren();
       solverStatusNode = null;
       impSide.hidden = !profiles.length;
@@ -1622,7 +1630,7 @@ globalThis.WaffleStackupUI = (() => {
       const showLayer = r => {profileRow = r; paintImpedance({skipAutoSolve:true});};
       for (const r of subRows) {
         const key = keyOfRow(r), entry = p.layers.get(r), on = !!entry && entry.enabled !== false, tr = el("tr", null, "stk-row");
-        tr.setAttribute("aria-selected", String(r === profileRow));
+        tr.dataset.key = key; tr.setAttribute("aria-selected", String(r === profileRow));
         const v = resolved.get(r) || null;
         const fErr = isField && v?.fieldSig ? fieldErrors.get(v.fieldSig) || null : null;
         const cKey = !isField && v && !v.error && v.geom ? compareKey(v, quality) : null;
@@ -1743,10 +1751,6 @@ globalThis.WaffleStackupUI = (() => {
       }
       if (layerParts.length) impMain.append(K.section(profileRow.layer.name, {}, ...layerParts));
       impMain.append(impAbout);
-
-      if (!opts.skipAutoSolve && isField && needsFieldSolve) {
-        scheduleFieldSolve(p, {mode:"field", immediate:!!opts.immediate});
-      }
     }
 
     // Board regions tab: the regions, bend lines and stiffeners.

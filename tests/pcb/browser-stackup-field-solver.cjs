@@ -110,7 +110,7 @@ async function stackupFieldSolver(browser) {
     assert.equal(await dialog.getByRole("button", {name: "Apply solved widths"}).isDisabled(), true, "Apply button disables once widths are locked");
 
     // 4. Switch to Diff 90 Ω profile, enable 2D Field Solver (Fast), verify Zodd/Zeven, Zcommon, Kb/Kf.
-    await dialog.locator(".stk-imp-list").getByRole("option", {name: /Diff 90 Ω/}).click();
+    await dialog.getByRole("listbox", {name: "Impedance profiles"}).getByRole("option", {name: /Diff 90 Ω/}).click();
     await dialog.locator('[role="radiogroup"][aria-label="Impedance solver"]').getByRole("radio", {name: "2D field solver"}).click();
     await dialog.locator('[role="radiogroup"][aria-label="Field solver quality"]').getByRole("radio", {name: "Fast"}).click();
     await page.waitForFunction(() => {
@@ -164,7 +164,7 @@ async function stackupFieldSolver(browser) {
     }, diffWidthBefore, {timeout: 25000});
 
     // 7. Test Closed-form "Compare 2D" on SE 50 Ω: first verify cancelling via tab switch clears spinner/stale state.
-    await dialog.locator(".stk-imp-list").getByRole("option", {name: /SE 50 Ω/}).click();
+    await dialog.getByRole("listbox", {name: "Impedance profiles"}).getByRole("option", {name: /SE 50 Ω/}).click();
     await dialog.locator('[role="radiogroup"][aria-label="Impedance solver"]').getByRole("radio", {name: "Closed-form"}).click();
     await dialog.getByRole("button", {name: "Compare 2D"}).click();
     await dialog.getByRole("tab", {name: "Stackup"}).click();
