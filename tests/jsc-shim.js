@@ -407,7 +407,22 @@ var __shimArgs=typeof scriptArgs!=="undefined"?Array.from(scriptArgs):typeof arg
       if (expected !== adler32(raw)) throw Error("incorrect data check");
       return Buffer.from(raw);
     }
-    return {deflateSync, inflateSync, deflateRawSync, inflateRawSync, constants: {}};
+    const crc32 = bytes => {
+      let crc = -1;
+      for (const byte of bytes) { crc ^= byte; for (let i = 0; i < 8; i++) crc = crc >>> 1 ^ (crc & 1 ? 0xedb88320 : 0); }
+      return ~crc >>> 0;
+    };
+    // One gzip member without the optional header fields, which no writer here uses.
+    function gunzipSync(input) {
+      const b = toBytes(input);
+      if (b.length < 18 || b[0] !== 0x1f || b[1] !== 0x8b || b[2] !== 8) throw Error("incorrect header check");
+      if (b[3]) throw Error("gunzipSync: optional gzip header fields are unavailable in jsc shim");
+      const raw = inflateRawBytes(b.subarray(10, -8)), tail = new DataView(b.buffer, b.byteOffset + b.length - 8, 8);
+      if (tail.getUint32(0, true) !== crc32(raw)) throw Error("incorrect data check");
+      if (tail.getUint32(4, true) !== raw.length) throw Error("incorrect length check");
+      return Buffer.from(raw);
+    }
+    return {deflateSync, inflateSync, gunzipSync, deflateRawSync, inflateRawSync, constants: {}};
   })();
   const builtins={assert,"assert/strict":assert,fs,path,os:{tmpdir:()=>"/tmp"},crypto,zlib,child_process:{spawnSync(){throw Error("unavailable");}},vm,url,perf_hooks:perf,buffer:{Buffer}};
   const cache=new Map();
