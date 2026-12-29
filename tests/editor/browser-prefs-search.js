@@ -230,7 +230,116 @@ module.exports = async function prefsSearch(browser) {
       return [untouched, count() > initial];
     });
     assert.deepEqual(added, [true,true], "Add starter library only changes its requesting project");
+
+    // In-session page cache: switching between clean pages reuses the built DOM (0 element builds)
+    // and invalidates on preference edits, theme/keymap/unit changes, and dialog close.
+    await search.fill("");
+    const cacheCheck = await page.evaluate(async () => {
+      const nav = id => document.querySelector(`.prf-nav-item[data-page="${id}"]`);
+      const snap = () => [...document.querySelectorAll(".prf-page input, .prf-page select")].map(n => [n.id, n.type === "checkbox" ? n.checked : n.value]);
+      nav("pcb").click();
+      const freshSnap = snap();
+      nav("schematic").click();
+      __prefsWork.elements = 0;
+      nav("pcb").click();
+      const revisitBuilds = __prefsWork.elements, cachedSnap = snap();
+      // Preference change invalidates cache and reflects the updated value on next visit.
+      nav("schematic").click();
+      WafflePrefs.set("pcb.snapRadius", 15);
+      __prefsWork.elements = 0;
+      nav("pcb").click();
+      const afterPrefBuilds = __prefsWork.elements, afterPrefVal = document.querySelector("#prf-pcb-snapRadius")?.value;
+      WafflePrefs.reset(["pcb.snapRadius"]);
+      // Theme change invalidates cache.
+      nav("schematic").click();
+      WaffleTheme.set({density: "compact"}, {persist: false});
+      __prefsWork.elements = 0;
+      nav("pcb").click();
+      const afterThemeBuilds = __prefsWork.elements;
+      WaffleTheme.set({density: "default"}, {persist: false});
+      // Dialog close releases cache so the next open builds afresh.
+      WafflePrefs.close();
+      await new Promise(r => setTimeout(r, 30));
+      __prefsWork.elements = 0;
+      WafflePrefs.open("pcb");
+      const afterCloseBuilds = __prefsWork.elements;
+      // Same-page reuse invalidates when editor units change while Preferences stays open (Finding 4).
+      const beforeUnit = document.querySelector("#prf-pcb-grid-unit")?.textContent;
+      WaffleNavHost.act("toggle-units");
+      nav("pcb").click();
+      const afterUnit = document.querySelector("#prf-pcb-grid-unit")?.textContent;
+      WaffleNavHost.act("toggle-units");
+      nav("pcb").click();
+      // Programmatic scroll resets to 0 on immediate synchronous page switch (Finding 6).
+      const main = document.querySelector(".prf-page");
+      main.scrollTop = 120;
+      const scrolledBefore = main.scrollTop;
+      nav("schematic").click();
+      const scrolledAfter = main.scrollTop;
+      // Non-allow-listed stateful pages (appearance, routing, insights) are never stashed in pageCache (Finding 1).
+      nav("appearance").click();
+      await new Promise(r => setTimeout(r, 80));
+      const appNode1 = document.querySelector(".prf-page .prf-appearance");
+      nav("pcb").click();
+      WaffleThemePicker?.refresh?.();
+      nav("appearance").click();
+      await new Promise(r => setTimeout(r, 80));
+      const appNode2 = document.querySelector(".prf-page .prf-appearance");
+      WaffleTheme.set({density: "compact"}, {persist: false});
+      const appSynced = document.querySelector('.prf-appearance input[name^="thp-density-"][value="compact"]')?.checked === true;
+      WaffleTheme.set({density: "default"}, {persist: false});
+      nav("routing").click();
+      const routingNode1 = document.querySelector(".prf-page-body");
+      nav("pcb").click();
+      nav("routing").click();
+      const routingRebuilt = document.querySelector(".prf-page-body") !== routingNode1;
+      return {freshSnap, cachedSnap, revisitBuilds, afterPrefBuilds, afterPrefVal, afterThemeBuilds, afterCloseBuilds,
+        beforeUnit, afterUnit, scrolledBefore, scrolledAfter, appRebuilt: appNode2 !== appNode1, appSynced, routingRebuilt};
+    });
+    assert.equal(cacheCheck.revisitBuilds, 0, "revisiting an unchanged clean page reuses its cached body");
+    assert.deepEqual(cacheCheck.cachedSnap, cacheCheck.freshSnap, "cached page matches a fresh build");
+    assert.ok(cacheCheck.afterPrefBuilds > 0 && cacheCheck.afterPrefVal === "15", "preference edit invalidates cached page");
+    assert.ok(cacheCheck.afterThemeBuilds > 0, "theme change invalidates cached page");
+    assert.ok(cacheCheck.afterCloseBuilds > 0, "closing Preferences clears cached pages");
+    assert.deepEqual([cacheCheck.beforeUnit, cacheCheck.afterUnit], ["mm", "mil"], "same-page reuse invalidates on project unit change");
+    assert.ok(cacheCheck.scrolledBefore > 0 && cacheCheck.scrolledAfter === 0, "programmatic scroll resets on immediate page switch");
+    assert.equal(cacheCheck.appRebuilt && cacheCheck.appSynced, true, "appearance rebuilds cleanly and stays synced with theme updates");
+    assert.equal(cacheCheck.routingRebuilt, true, "stateful routing page is not cached");
     assert.deepEqual(errors, []);
+    await page.close();
+
+    // Lazy-load race (Finding 2): switching away from a cacheable page before WafflePrefsControls resolves
+    // must still enhance steppers and inline keycaps when revisiting that page after controls arrive.
+    const racePage = await browser.newPage(), raceErrors = [];
+    racePage.on("pageerror", error => raceErrors.push(error.message));
+    try {
+      await racePage.goto(pathToFileURL(path.join(__dirname, "../../app/index.html")).href);
+      await racePage.locator("dialog.sp-dialog[open] [data-start-action=demo]").click();
+      const race = await racePage.evaluate(async () => {
+        const P = await WaffleLazy.need("WafflePrefs"), lazy = WaffleLazy;
+        let releaseControls;
+        const hold = new Promise(r => { releaseControls = r; });
+        const controlsLoaded = hold.then(() => lazy.need("WafflePrefsControls"));
+        globalThis.WaffleLazy = {...lazy, need: (name, opts) => name === "WafflePrefsControls"
+          ? controlsLoaded : lazy.need(name, opts)};
+        try {
+          P.open("pcb");
+          document.querySelector('.prf-nav-item[data-page="schematic"]').click();
+          releaseControls();
+          await controlsLoaded;
+          await new Promise(r => setTimeout(r, 0));
+          document.querySelector('.prf-nav-item[data-page="pcb"]').click();
+          return {
+            steppers: document.querySelectorAll(".prf-page .prf-stepper").length,
+            rawNumbers: document.querySelectorAll('.prf-page .ui-settings-control > input[type="number"]').length,
+            keycap: !!document.querySelector("#prf-pcb-showRatsnest-help .ui-shortcut")
+          };
+        } finally { globalThis.WaffleLazy = lazy; }
+      });
+      assert.ok(race.steppers >= 4 && race.rawNumbers === 0 && race.keycap, "cached page enhances after WafflePrefsControls finishes loading: " + JSON.stringify(race));
+      assert.deepEqual(raceErrors, []);
+    } finally { await racePage.close(); }
+    return;
   } finally { await page.close(); }
 };
 
