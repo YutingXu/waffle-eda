@@ -128,6 +128,8 @@ globalThis.WaffleNetTies = (() => {
         if (pin != null) return info.byPin.has(pin) ? [info.byPin.get(pin)] : [];
         return info.single ? [0] : [];
       }
+      const explicit = f.tieGroups ?? f.item?.tieGroups;
+      if (Array.isArray(explicit)) return explicit;
       if (f.net && info.byNet.has(f.net)) return [...info.byNet.get(f.net)];
       return info.single ? [0] : [];
     };

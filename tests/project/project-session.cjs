@@ -365,6 +365,9 @@ require("../support/async-suite.cjs")(async () => {
     const liveCmd = PS.command(liveHost, {live: true});
     activeDoc = otherDoc;
     assert.equal(liveCmd.doc, otherDoc, "live command follows tab switch via host.doc()");
+    sLive.newProjectEpoch();
+    activeDoc = {id: "d-after-leave", kind: "pcb", items: []};
+    assert.equal(liveCmd.doc, otherDoc, "live command freezes doc after leaving project/draft");
   }
 
   // 6. A command that waits on the person holds its project (WaffleProjectSession.hold): the session while it holds

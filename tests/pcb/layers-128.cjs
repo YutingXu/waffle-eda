@@ -98,7 +98,8 @@ const badVia = {kind: "via", x: 1, y: 1, fromLayer: "NotALayer", toLayer: "AlsoI
 assert.equal(WaffleLayers.holeOn(badVia, null, "Top", board), false);
 assert.deepEqual(WaffleLayers.holeLayers(badVia, null, board, {regionAt: () => ({lacks: [1], copper: ["Top"]})}), []);
 // padDimensions preserves drill when holeOnly is true, and pruneOrphanMeanders does not mutate lengthTuning in place.
-assert.equal(Waffle.padDimensions({w: 1, h: 1, drill: 0.4}, {holeOnly: true}).drill, 0.4);
+assert.equal(Waffle.padDimensions({w: 0, h: 0, drill: 0.4, holeOnly: true}, "drill", 0.8).drill, 0.8);
+assert.equal(Waffle.padDimensions({w: 0.5, h: 0.5, drill: 0.4, holeOnly: true}, "drill", 0.8).drill, 0.8);
 {
   const origTunings = {meanders: [{id: "m1", source: {trackId: "missing-track"}}]};
   const bd = {id: "b-meander", kind: "pcb", items: [], lengthTuning: origTunings};

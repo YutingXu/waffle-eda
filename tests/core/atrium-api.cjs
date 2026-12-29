@@ -662,6 +662,9 @@ require("../support/async-suite.cjs")(async()=>{
     assert.equal(s2.units.format(2.54, "MM"), "2.54 mm");
     assert.throws(() => s2.units.toMm(1, "parsec"), /Unknown unit/);
     assert.throws(() => s2.units.fromMm(1, "invalid"), /Unknown unit/);
+    assert.throws(() => s2.units.toMm(1, "constructor"), /Unknown unit/);
+    assert.throws(() => s2.units.fromMm(1, "__proto__"), /Unknown unit/);
+    assert.throws(() => s2.units.toMm(1, 1n), /Unknown unit/);
     const protoPayload = JSON.parse('{"__proto__":{"polluted":1},"constructor":{"x":2},"prototype":{"y":3},"safe":4}');
     assert.throws(() => s2.transaction("proto-guard", tx => { tx.update(board.items[0].id, protoPayload); }), /plain JSON/);
     assert.equal(({}).polluted, undefined, "Object.prototype not polluted");

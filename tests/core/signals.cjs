@@ -348,7 +348,8 @@ const xsBoard = () => board(classBoard().items);
   assert.deepEqual(rails({id: "r", ref: "R9", pinNets: {"1": "+3V3", "2": "A"}}, null), {series: [], rails: [["2", "1"]]}, "a two-pin pull-up");
 }
 {
-  // Multi-board reconcile splits shared unscoped net/pair/xSignal records without wiping other boards.
+  // Multi-board reconcile splits shared unscoped net/pair/xSignal records (and buses) without wiping other boards,
+  // emits no zombie empty classes, and is idempotent on repeat applyClasses.
   const mk = () => board([ic("U1", ["VCC", "DP_P", "DP_N"]), ic("U2", ["DP_P", "DP_N"])]);
   const b1 = mk(), b2 = mk(), p = project(b1, b2);
   p.signals = {
@@ -359,15 +360,22 @@ const xsBoard = () => board(classBoard().items);
       {name: "XS_C", as: {net: null, pair: null, xsignal: "XS_C"}},
     ],
     nets: {VCC: {tags: ["PWR"]}},
-    signals: [{id: "s-shared", kind: "diff", name: "DP0", legs: [{polarity: 1, nets: ["DP_P"]}, {polarity: -1, nets: ["DP_N"]}], tags: ["HS_P"],
-      paths: [{name: "X0", from: {part: "U1", pin: "2"}, to: {part: "U2", pin: "1"}, nets: ["DP_P"], tags: ["XS_C"]}]}],
+    signals: [
+      {id: "s-shared", kind: "diff", name: "DP0", legs: [{polarity: 1, nets: ["DP_P"]}, {polarity: -1, nets: ["DP_N"]}], tags: ["HS_P"],
+        paths: [{name: "X0", from: {part: "U1", pin: "2"}, to: {part: "U2", pin: "1"}, nets: ["DP_P"], tags: ["XS_C"]}]},
+      {id: "bus-shared", kind: "bus", name: "BUS0", members: ["s-shared"]},
+    ],
   };
-  S.applyClasses(p, b1, {netClasses: {}, diffPairs: [{name: "DP0", positive: "DP_P", negative: "DP_N"}], diffPairClasses: {}, xSignals: [], xSignalClasses: {}});
-  assert.deepEqual(S.model(p, b1).legacy().netClasses.PWR || [], [], "board 1 cleared PWR net class members");
+  const b1Clear = {netClasses: {}, diffPairs: [{name: "DP0", positive: "DP_P", negative: "DP_N"}], diffPairClasses: {}, xSignals: [], xSignalClasses: {}};
+  assert.equal(S.applyClasses(p, b1, b1Clear), true);
+  assert.equal(S.applyClasses(p, b1, b1Clear), false, "repeat applyClasses is idempotent");
+  assert.deepEqual(S.model(p, b1).legacy().netClasses, {}, "board 1 cleared PWR net class cleanly");
   assert.deepEqual(S.model(p, b2).legacy().netClasses, {PWR: ["VCC"]}, "board 2 kept PWR net class");
-  assert.deepEqual(S.model(p, b1).legacy().diffPairClasses.HS_P || [], [], "board 1 cleared HS_P pair class members");
+  assert.deepEqual(S.model(p, b1).legacy().diffPairClasses, {}, "board 1 cleared HS_P pair class cleanly");
   assert.deepEqual(S.model(p, b2).legacy().diffPairClasses, {HS_P: ["DP0"]}, "board 2 kept HS_P pair class");
-  assert.deepEqual(S.model(p, b1).legacy().xSignalClasses.XS_C || [], [], "board 1 cleared XS_C xSignal class members");
+  assert.deepEqual(S.model(p, b1).legacy().xSignalClasses, {}, "board 1 cleared XS_C xSignal class cleanly");
   assert.deepEqual(S.model(p, b2).legacy().xSignalClasses, {XS_C: ["X0"]}, "board 2 kept XS_C xSignal class");
+  assert.deepEqual([...S.model(p, b1).netsOfSignal("BUS0")].sort(), ["DP_N", "DP_P"], "bus on board 1 still includes split signal");
+  assert.deepEqual([...S.model(p, b2).netsOfSignal("BUS0")].sort(), ["DP_N", "DP_P"], "bus on board 2 still includes original signal");
 }
 console.log("signals ok");

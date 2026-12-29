@@ -221,7 +221,7 @@ globalThis.WaffleFolderProjectEngine = (() => {
       if (choice !== "disk" && change) {
         if (ref.kind === "library" || change.deleted || change.name && change.name !== ref.name)
           throw Error(refused);
-        const own = change.put.map(editItem), whole = change.owner && wholeDocument(change,own), put = whole?.items ?? own, state = {payloads:new Map(),models:new Map()};
+        const own = change.put.map(editItem), whole = change.owner && wholeDocument(change,own), put = whole?.items ?? own, state = {payloads:new Map(),models:new Map(),modelDiagnostics:[]};
         const previous = held ?? item;
         // (Nor who took out what only the disk has: it stays.)
         const patch = editDocument(previous, held || !whole ? change : {...change,owner:undefined,settings:{...whole,items:undefined}}, state, put);

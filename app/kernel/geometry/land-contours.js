@@ -163,7 +163,7 @@ globalThis.WaffleLandContours=(()=>{
   // reaches several, the first pad with a net, in pad order, gives it. A net tie's copper takes the tie's first net
   // (net-ties.js). The rule check and the pour both read a part's shapes here.
   const CONTACT = 1e-5; // As the Clearance check: 10 nm.
-  const shapeLayer = (s, frame) => frame ? WaffleLayers.shapeLayer(frame, s) : (s.layer || "Top");
+  const shapeLayer = (s, frame) => WaffleLayers.shapeLayer(frame || {layer: "Top"}, s);
   const isCopper = (s, frame) => {
     if (s.keepout || s.cutout || s.kind === "text" || s.kind === "label") return false;
     const layer = shapeLayer(s, frame);
@@ -240,7 +240,7 @@ globalThis.WaffleLandContours=(()=>{
     const unrecorded = store?.unrecorded?.();let sides = unrecorded ? null : footprintJoins.get(fp);
     if (sides && (sides.pads !== fp.pads || sides.shapes !== fp.shapes)) sides = null;
     if (!sides) {
-      sides = {pads:fp.pads,shapes:fp.shapes,takes:fp.shapes.some(takesNet),on:new Map()};
+      sides = {pads:fp.pads,shapes:fp.shapes,takes:fp.shapes.some(s => takesNet(s)),on:new Map()};
       if (!unrecorded) footprintJoins.set(fp,sides); // (an edit not yet recorded can be put back, and no version tells)
     }
     if (!on && !sides.takes) return null;
@@ -258,12 +258,29 @@ globalThis.WaffleLandContours=(()=>{
   function partShapes(part, defs, doc) {
     const fp = Waffle.placedFootprint(defs,part,doc), shapes = fp?.shapes || [], joins = shapes.length ? joinsOf(fp,part,doc,defs) : null;
     if (!joins) return shapes;
-    const tie = WaffleNetTies.bridgeNet(part,defs), nets = new Map();
-    for (const g of joins) for (const k of g.pads) {
-      const net = padNet(part,fp.pads[k]);
-      if (net) {for (const j of g.shapes) nets.set(j,net);break;}
+    const tie = WaffleNetTies.bridgeNet(part,defs), tieDef = WaffleNetTies.isTiePart(part,defs) ? Waffle.placedDefinition(defs,part,doc) : null;
+    const tieGroupsByPin = tieDef ? (() => {
+      const m = new Map();
+      WaffleNetTies.groups(tieDef,"pcb").forEach((pins,gi) => { for (const p of pins) m.set(String(p), gi); });
+      return m;
+    })() : null;
+    const nets = new Map(), groups = new Map();
+    for (const g of joins) {
+      let net = null;
+      const gSet = tieGroupsByPin ? new Set() : null;
+      for (const k of g.pads) {
+        const pad = fp.pads[k];
+        if (!net) net = padNet(part,pad) || null;
+        if (gSet && tieGroupsByPin.has(String(pad.number))) gSet.add(tieGroupsByPin.get(String(pad.number)));
+      }
+      if (net) for (const j of g.shapes) nets.set(j,net);
+      if (gSet?.size) { const list = [...gSet]; for (const j of g.shapes) groups.set(j,list); }
     }
-    return tie || nets.size ? shapes.map((s,j) => nets.has(j) ? {...s,net:nets.get(j)} : tie && takesNet(s,part) ? {...s,net:tie} : s) : shapes;
+    return tie || nets.size || groups.size ? shapes.map((s,j) => {
+      const hasNet = nets.has(j), hasGroup = groups.has(j);
+      if (hasNet || hasGroup) return {...s,...(hasNet ? {net:nets.get(j)} : {}),...(hasGroup ? {tieGroups:groups.get(j)} : {})};
+      return tie && takesNet(s,part) ? {...s,net:tie} : s;
+    }) : shapes;
   }
   // Whether the copper of a part's shape is joined to its net on a layer: asks(s, j, layer), s the shape j of partShapes.
   // Copper on one layer that names its net is, as a track is. Nothing joins the layers of a shape on Multi, and a net can

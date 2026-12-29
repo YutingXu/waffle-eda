@@ -39,7 +39,7 @@ globalThis.WaffleFormat2Closure = (() => {
     if (value?.path !== ref.path || !value.model || Object.hasOwn(value,"data") || Object.hasOwn(value,"bytes") ||
         !Number.isSafeInteger(value.length) || value.length < 20 || value.length > storedModelLimit ||
         (ref.byteLength !== undefined ? !Number.isSafeInteger(ref.byteLength) || ref.byteLength > modelByteLimit
-          : !Number.isSafeInteger(modelBytes) || modelBytes > modelByteLimit))
+          : !Number.isSafeInteger(modelBytes) || modelBytes < 1 || modelBytes > modelByteLimit))
       fail("invalid-member", "Invalid native model proof for " + ref.path + ".");
     identity(ref,value.model.byteLength,value.model.sha256);
     const checked = {};
@@ -237,7 +237,7 @@ globalThis.WaffleFormat2Closure = (() => {
           if (!codec) fail("unsupported-feature", "The model verifier is unavailable.");
           return codec.verify(model, options);
         };
-        const result = ref.optional ? await check().catch(error => { if (signal?.aborted) throw error; return {[failedOptional]: "damaged"}; }) : await check();
+        const result = ref.optional ? await check().catch(error => { if (signal?.aborted || error?.code === "unsupported-feature") throw error; return {[failedOptional]: "damaged"}; }) : await check();
         state = cursor.next(result);
       } else {
         if (!prefetched.has(ref.path) && (ahead.length || proveModels && ref.kind === "model")) {
@@ -263,7 +263,7 @@ globalThis.WaffleFormat2Closure = (() => {
           ref.optional ? await Promise.resolve().then(() => read(ref.path, ref, signal)).catch(error => { if (signal?.aborted) throw error; return null; }) :
           await read(ref.path, ref, signal);
         prefetched.delete(ref.path);
-        if (sha && value != null && !modelProofs.has(value)) {
+        if (sha && value != null && !value[failedOptional] && !modelProofs.has(value)) {
           cancel(signal);
           const data = bytes(value, ref.path);
           // Web Crypto takes its own copy. Only one member is hashed at a time,

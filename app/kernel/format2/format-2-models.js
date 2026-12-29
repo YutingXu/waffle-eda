@@ -36,14 +36,16 @@ globalThis.WaffleFormat2Models = (() => {
   function inflate(input, {sha256, byteLength, signal}) {
     check(signal);
     if (typeof sha256 !== "string" || !/^[0-9a-f]{64}$/.test(sha256)) throw Error("Expected the model's full lowercase SHA-256.");
-    if (!Number.isSafeInteger(byteLength) || byteLength < 0 || byteLength > maxBytes) throw Error("Invalid or oversized model byte length.");
+    const hasLength = byteLength !== undefined;
+    if (hasLength && (!Number.isSafeInteger(byteLength) || byteLength < 0 || byteLength > maxBytes)) throw Error("Invalid or oversized model byte length.");
     const stored = bytes(input);
     if (stored.length < header.length + 2 + 8 || stored.length > maxStored || !header.every((value, i) => stored[i] === value))
       throw Error("Invalid native model gzip header or stored size.");
     const trailer = new DataView(stored.buffer, stored.byteOffset + stored.length - 8, 8);
-    if (trailer.getUint32(4, true) !== byteLength) throw Error("The model gzip size differs from its reference.");
+    const expected = hasLength ? byteLength : trailer.getUint32(4, true);
+    if (expected > maxBytes || hasLength && trailer.getUint32(4, true) !== byteLength) throw Error("The model gzip size differs from its reference.");
     // Exact mode consumes one complete DEFLATE stream and caps expansion at the declared length.
-    const raw = globalThis.WaffleZip.inflate(stored.subarray(header.length, -8), byteLength, byteLength, true);
+    const raw = globalThis.WaffleZip.inflate(stored.subarray(header.length, -8), expected, expected, true);
     if (globalThis.WaffleZip.crc32(raw) !== trailer.getUint32(0, true)) throw Error("Invalid model gzip CRC32.");
     return raw;
   }

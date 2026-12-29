@@ -358,7 +358,7 @@ globalThis.WaffleFormat2Model = (() => {
     const model = modelFor(value, state, blobs);
     if (model) data.model = model;
     else if (state && typeof data.file === "string" && data.file) {
-      state.modelDiagnostics.push({name: data.file.split(/[\\/]/).at(-1), reason: "Missing model payload."});
+      state.modelDiagnostics?.push({name: data.file.split(/[\\/]/).at(-1), reason: "Missing model payload."});
     }
     if (typeof data.file === "string") data.file = modelFile(data.file);
     return data;
@@ -379,7 +379,7 @@ globalThis.WaffleFormat2Model = (() => {
       const alias = fields(entry, new Set(["sha256", "stepText", "zlib", "assetId", "model", "checksum"]));
       const model = resolve(entry.id);
       if (typeof alias.file === "string") alias.file = modelFile(alias.file);
-      if (!model && state && alias.file) state.modelDiagnostics.push({id: alias.id, name: alias.file.split("/").at(-1), reason: "Missing model payload."});
+      if (!model && state && alias.file) state.modelDiagnostics?.push({id: alias.id, name: alias.file.split("/").at(-1), reason: "Missing model payload."});
       return model ? {...alias, model} : alias;
     });
   }
@@ -1634,7 +1634,10 @@ globalThis.WaffleFormat2Model = (() => {
     if (put.length) {
       root = F.edit(root, {put});
       const need = [...root.records()].some(r => r.kind === "document" && r.requires?.includes(F.tableFeature));
-      if (need !== !!root.header.requires?.includes(F.tableFeature)) root = F.applyDelta(root, {header: F.withTable(root.header, need), featureChange: F.tableFeature}).file;
+      if (need !== !!root.header.requires?.includes(F.tableFeature)) {
+        const baseHeader = need && root.header.formatVersion === "2.1" && !root.header.requires?.length ? {...root.header, formatVersion: "2.0"} : root.header;
+        root = F.create(F.withTable(baseHeader, need), [...root.records()], readOptions("project", root.header.id));
+      }
     }
     addRefs(dependencies(root).filter(r => binaryKinds.has(r.kind)));
     return {manifestPath: conv.manifestPath, files: [{path: conv.manifestPath, bytes: F.serialize(root)}, ...files],
@@ -2088,7 +2091,11 @@ globalThis.WaffleFormat2Model = (() => {
   }
   function bufferedResidual(state, owner, id, recordKind, pending) {
     if (!state?.trackResiduals) return undefined;
-    if (state.exact) return (path, _q, _u, _v, number, physicalKind) => pending.push([owner, id, recordKind, path.slice(), number, physicalKind]);
+    if (state.exact) {
+      const report = (path, _q, _u, _v, number, physicalKind) => pending.push([owner, id, recordKind, path.slice(), number, physicalKind]);
+      report.numberOnly = true;
+      return report;
+    }
     return residual(state, owner, id, recordKind);
   }
   function flushResiduals(state, pending) {
@@ -2104,44 +2111,46 @@ globalThis.WaffleFormat2Model = (() => {
         definition.footprint?.bodyModels?.length || typeof definition.id !== "string" || !definition.id) return false;
     const owner = definition.id, path = [], trail = [], pending = [];
     const bail = () => { V.unwind(trail); return false; };
-    // Check anonymous member lists with probeResidual first: any sub-nm rounding residual requires exactAddress.
-    for (const {keys, kind, terminalIdentity} of libraryMembers) {
-      const parent = parentAt(definition, keys), field = keys.at(-1), list = parent?.[field];
-      if (list !== undefined && !Array.isArray(list)) return bail();
-      if (!list?.length) continue;
-      for (let i = 0; i < list.length; i++) {
-        const entry = list[i];
-        if (!entry || typeof entry !== "object") return bail();
-        const authored = typeof entry.id === "string" && entry.id ? entry.id : null;
-        const onRes = authored ? bufferedResidual(state, owner, authored, kind, pending) : probeResidual;
-        const r = V.quantize(entry, "", path, onRes, F.repaired, true, false, 0, terminalIdentity ? terminalProjection : null, trail);
-        if (r === V.FALLBACK) return bail();
+    try {
+      // Check anonymous member lists with probeResidual first: any sub-nm rounding residual requires exactAddress.
+      for (const {keys, kind, terminalIdentity} of libraryMembers) {
+        const parent = parentAt(definition, keys), field = keys.at(-1), list = parent?.[field];
+        if (list !== undefined && !Array.isArray(list)) return bail();
+        if (!list?.length) continue;
+        for (let i = 0; i < list.length; i++) {
+          const entry = list[i];
+          if (!entry || typeof entry !== "object") return bail();
+          const authored = typeof entry.id === "string" && entry.id ? entry.id : null;
+          const onRes = authored ? bufferedResidual(state, owner, authored, kind, pending) : probeResidual;
+          const r = V.quantize(entry, "", path, onRes, true, false, 0, terminalIdentity ? terminalProjection : null, trail);
+          if (r === V.FALLBACK) return bail();
+        }
       }
-    }
-    // Quantize remaining top-level definition fields (skipping already-visited member lists and omitted keys).
-    const keys = Object.keys(definition);
-    for (let i = 0; i < keys.length; i++) {
-      const k = keys[i];
-      if (DIRECT_LIB_OMIT.has(k)) continue;
-      if (V.hasLoneSurrogate(k)) return bail();
-      const val = definition[k];
-      if (val === undefined) continue;
-      if (k === "symbol" || k === "footprint") {
-        if (!object(val)) {
-          const r = V.quantize(val, k, [k], undefined, F.repaired, true, false, 0, null, trail);
+      // Quantize remaining top-level definition fields (skipping already-visited member lists and omitted keys).
+      const keys = Object.keys(definition);
+      for (let i = 0; i < keys.length; i++) {
+        const k = keys[i];
+        if (DIRECT_LIB_OMIT.has(k)) continue;
+        if (V.hasLoneSurrogate(k)) return bail();
+        const val = definition[k];
+        if (val === undefined) continue;
+        if (k === "symbol" || k === "footprint") {
+          if (!object(val)) {
+            const r = V.quantize(val, k, [k], undefined, true, false, 0, null, trail);
+            if (r === V.FALLBACK) return bail();
+            if (!Object.is(r, val)) { trail.push(definition, k, val); definition[k] = r; }
+            continue;
+          }
+          const skip = k === "symbol" ? SYMBOL_MEMBER_KEYS : FOOTPRINT_MEMBER_KEYS;
+          const r = V.quantize(val, k, [k], undefined, true, false, 0, skip, trail);
+          if (r === V.FALLBACK) return bail();
+        } else {
+          const r = V.quantize(val, k, [k], undefined, true, false, 0, null, trail);
           if (r === V.FALLBACK) return bail();
           if (!Object.is(r, val)) { trail.push(definition, k, val); definition[k] = r; }
-          continue;
         }
-        const skip = k === "symbol" ? SYMBOL_MEMBER_KEYS : FOOTPRINT_MEMBER_KEYS;
-        const r = V.quantize(val, k, [k], undefined, F.repaired, true, false, 0, skip, trail);
-        if (r === V.FALLBACK) return bail();
-      } else {
-        const r = V.quantize(val, k, [k], undefined, F.repaired, true, false, 0, null, trail);
-        if (r === V.FALLBACK) return bail();
-        if (!Object.is(r, val)) { trail.push(definition, k, val); definition[k] = r; }
       }
-    }
+    } catch (e) { V.unwind(trail); throw e; }
     flushResiduals(state, pending);
     if (typeof definition.name === "string") definition.name = F.repaired(definition.name);
     // Repair strings inside kept attribution/source fields (matching librarySource/attribution).
@@ -2265,13 +2274,11 @@ globalThis.WaffleFormat2Model = (() => {
         }
         itemTrail.length = 0; itemPending.length = 0;
         const onRes = bufferedResidual(state, doc.id, item.id, item.kind, itemPending);
-        if (hasPoint && V.quantizePoint(item, onRes, itemTrail) === V.FALLBACK) {
-          V.unwind(itemTrail);
-          live[i] = quantizeItemFallback(doc, item, state, board, spellings);
-          continue;
-        }
-        pathBuf.length = 0;
-        const r = V.quantize(item, "", pathBuf, onRes, F.repaired, true, false, 0, hasPoint ? placedEnvelope : itemEnvelope, itemTrail);
+        let r;
+        try {
+          if (hasPoint && V.quantizePoint(item, onRes, itemTrail) === V.FALLBACK) r = V.FALLBACK;
+          else { pathBuf.length = 0; r = V.quantize(item, "", pathBuf, onRes, true, false, 0, hasPoint ? placedEnvelope : itemEnvelope, itemTrail); }
+        } catch (e) { V.unwind(itemTrail); throw e; }
         if (r === V.FALLBACK) {
           V.unwind(itemTrail);
           live[i] = quantizeItemFallback(doc, item, state, board, spellings);
@@ -2290,14 +2297,16 @@ globalThis.WaffleFormat2Model = (() => {
       if (Array.isArray(rawPours) && rawPours.length) {
         let poursOk = true;
         itemTrail.length = 0; itemPending.length = 0;
-        for (let pi = 0; pi < rawPours.length; pi++) {
-          const region = rawPours[pi];
-          if (!region || typeof region !== "object") { poursOk = false; break; }
-          const authored = typeof region.id === "string" && region.id ? region.id : null;
-          const onRes = authored ? bufferedResidual(state, doc.id, authored, "copperRegion", itemPending) : probeResidual;
-          pathBuf.length = 0;
-          if (V.quantize(region, "", pathBuf, onRes, F.repaired, true, false, 0, null, itemTrail) === V.FALLBACK) { poursOk = false; break; }
-        }
+        try {
+          for (let pi = 0; pi < rawPours.length; pi++) {
+            const region = rawPours[pi];
+            if (!region || typeof region !== "object") { poursOk = false; break; }
+            const authored = typeof region.id === "string" && region.id ? region.id : null;
+            const onRes = authored ? bufferedResidual(state, doc.id, authored, "copperRegion", itemPending) : probeResidual;
+            pathBuf.length = 0;
+            if (V.quantize(region, "", pathBuf, onRes, true, false, 0, null, itemTrail) === V.FALLBACK) { poursOk = false; break; }
+          }
+        } catch (e) { V.unwind(itemTrail); throw e; }
         if (poursOk) {
           flushResiduals(state, itemPending);
           detachedPours = rawPours;

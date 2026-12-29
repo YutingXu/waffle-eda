@@ -323,7 +323,7 @@ globalThis.WaffleUndoStore = (() => {
       }
     }
     const taken = path => { if (hit.has("") || over.has(path)) return true; for (let p = path; p; p = up(p)) if (hit.has(p)) return true; return false; };
-    const clash = r => other.has(r) || touches(S, r).some(taken);
+    const clash = r => hit.has("") || other.has(r) || touches(S, r).some(taken);
     const at = log.findLastIndex(clash) + 1, drop = (list, n) => list?.splice(0, n).length || 0;
     let lost = 0;
     if (at) {
@@ -646,6 +646,9 @@ globalThis.WaffleUndoStore = (() => {
     if (!m || !J.node() || J.shadowSerial() !== m.serial || m.diskEpoch !== J.diskEpoch()) return null;
     if (m.pos >= J.start() && m.pos <= J.end() && recordBefore(S, m.pos) === m.last) return {back: J.records(m.pos).reverse(), forward: []};
     if (m.last === undefined) return null;
+    // After derived repour inversions or adopt(), m.last may sit at a shifted index on the live log.
+    const logRecs = J.records(), logAt = logRecs.lastIndexOf(m.last);
+    if (logAt >= 0) return {back: J.records(J.start() + logAt + 1).reverse(), forward: []};
     // Undone past it: the moment is where its record is on the redo states' records (they continue the
     // log from where the undo left it) or on an alternate branch's (they continue it from its anchor).
     const lines = [];

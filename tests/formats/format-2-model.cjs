@@ -823,17 +823,20 @@ async function main() {
     const editState = {payloads: new Map(), models: new Map(), residuals: [], modelDiagnostics: []};
     const editRes = M.documentEdits(boardFile, doc3d, {settings: true, state: editState});
     assert.ok(editRes.put.some(r => r.kind === "modelAlias") && editState.models.size === 1, "documentEdits threads state to stage inline 3D bodyModel");
-    // 2. revisionFiles with a reused schematic carrying a table passes featureChange: F.tableFeature cleanly.
+    // 2. revisionFiles with a reused schematic carrying a table matches non-reuse revisionFiles byte-for-byte (including on 2.1 manifests).
     for (const n of ["table-data", "table-format"]) require(require("../support/app-source-paths.cjs").appFile(n + ".js"));
     const T = WaffleTableData;
     const schTbl = Waffle.sheet("schematic", "SheetTable");
     schTbl.items = [{id: "tbl-1", kind: "textframe", x: 0, y: 0, w: 20, h: 10, widget: {type: "table", state: T.create(2, 2)}}];
     const pTbl = Waffle.project("RevTable"); pTbl.documents = [schTbl, Waffle.sheet("pcb", "Main")];
+    pTbl.savedQueries = [{id: WaffleUUID.next(), name: "Q", query: WaffleDesignQueryRecord.selector("all"), scope: {}}];
     const baseSave = M.fromEditor(pTbl);
     const schFile = baseSave.files.find(f => f.path.endsWith(".wsch")).file;
+    const revFresh = M.revisionFiles(pTbl);
     const revOut = M.revisionFiles(pTbl, {reuse: d => d.id === schTbl.id ? {bytes: F.serialize(schFile), refs: []} : null});
     const revManifest = M.parse(revOut.files[0].bytes, {kind: "project"});
     assert.ok(revManifest.header.requires?.includes(F.tableFeature), "revisionFiles sets tableFeature on reused table schematic");
+    assert.deepEqual(revOut.files[0].bytes, revFresh.files[0].bytes, "reused table revisionFiles manifest is byte-identical to fresh revisionFiles");
     // 3. quantize rollback on FALLBACK leaves no partial mutations, no leaked exact residuals, and no double-counted textRepairs.
     const docFb = Waffle.sheet("pcb", "FallbackRollback");
     const badItem = {kind: "track", id: "t-fb", layer: "Top", width: 0.2500004, net: "N\ud800", points: [[1.1111116, 0], [2, 0]], extra: 1n};
@@ -846,18 +849,39 @@ async function main() {
     assert.equal(badItem.width, 0.2500004, "mutated width rolled back on FALLBACK");
     assert.equal(badItem.net, "N\ud800", "repaired lone surrogate rolled back on FALLBACK");
     assert.equal(F.textRepairs(), rep0, "textRepairs not incremented when quantize rolled back");
-    // 4. Optional 3D model closure: damaged optional model fails cleanly with and without verifyModel.
-    const docOpt = Waffle.sheet("pcb", "OptModel");
-    docOpt.bodyModels = [{id: "m-opt", stepText}];
-    const pOpt = Waffle.project("OptModel"); pOpt.documents = [docOpt];
+    // 4. Optional 3D model closure (from revision assets): missing/damaged optional models report unavailable
+    //    without crashing under proveModels + accelerateDigests, and conflicting byteLength works when proveModels: false.
+    const stepRaw = utf8(stepText), stepGz = WaffleFormat2Models.encode(stepRaw), stepSha = F.sha256(stepRaw);
+    const optModelRef = {sha256: stepSha, mediaType: "model/step", byteLength: stepRaw.byteLength};
+    const optModelPath = "models/" + stepSha + ".step.gz";
+    const pOpt = Waffle.project("OptModel");
     const savedOpt = M.fromEditor(pOpt);
-    const optFiles = new Map([...savedOpt.files.map(f => [f.path, F.serialize(f.file)]), ...savedOpt.models.map(m => [m.path, m.raw])]);
-    const optRead = p => optFiles.get(p) || null;
-    const modelPath = savedOpt.models[0].path;
-    assert.ok((await C.verify(savedOpt.manifest, optRead, {verifyModel: b => b})).sha256);
-    optFiles.set(modelPath, utf8("corrupt"));
-    await assert.rejects(C.verify(savedOpt.manifest, optRead), /hash|mismatch|corrupt|failed|model/i, "damaged optional model rejected without verifyModel");
-    await assert.rejects(C.verify(savedOpt.manifest, optRead, {verifyModel: b => b}), /hash|mismatch|corrupt|failed|model/i, "damaged optional model rejected with verifyModel");
+    const revRow = (id, order, letter, root, ref) => ({kind: "projectSetting", id: "setting:boardRevision." + id, key: "boardRevision." + id,
+      value: {format: "waffle-revision-2", order, entry: {id, letter, status: "released", root, assets: [ref]}, packs: []}});
+    const optManifest = F.edit(savedOpt.manifest, {put: [revRow("rev-opt", "a", "A", "a".repeat(32), optModelRef)]});
+    const baseOptFiles = new Map([...savedOpt.files.map(f => [f.path, F.serialize(f.file)]), [optModelPath, stepGz]]);
+    const optRead = map => p => map.get(p) ?? null;
+    const optBatch = map => (paths, refs) => Promise.all(paths.map(async (p, i) => {
+      const b = map.get(p);
+      if (!b) return null;
+      if (refs[i].kind !== "model") return b;
+      try {
+        const r = await WaffleFormat2Models.verify(b, {sha256: refs[i].sha256, byteLength: refs[i].byteLength});
+        return {path: p, length: b.byteLength, sha256: F.sha256(b), model: {sha256: r.sha256, byteLength: r.length}};
+      } catch { return {path: p, length: 0, sha256: "", model: null}; }
+    }));
+    assert.ok((await C.verify(optManifest, optRead(baseOptFiles), {accelerateDigests: true})).sha256);
+    assert.ok((await C.verify(optManifest, optRead(baseOptFiles), {proveModels: true, accelerateDigests: true, readBatch: optBatch(baseOptFiles)})).sha256);
+    const missingMap = new Map(baseOptFiles); missingMap.delete(optModelPath);
+    const missingProof = await C.verify(optManifest, optRead(missingMap), {proveModels: true, accelerateDigests: true, readBatch: optBatch(missingMap)});
+    assert.equal(missingProof.members.find(m => m.path === optModelPath)?.unavailable, "missing", "missing optional model reported unavailable under proveModels+accelerateDigests");
+    const corruptMap = new Map(baseOptFiles); corruptMap.set(optModelPath, utf8("corrupt"));
+    const corruptProof = await C.verify(optManifest, optRead(corruptMap), {proveModels: true, accelerateDigests: true, readBatch: optBatch(corruptMap)});
+    assert.equal(corruptProof.members.find(m => m.path === optModelPath)?.unavailable, "damaged", "corrupt optional model reported unavailable under proveModels+accelerateDigests");
+    // Conflicting byteLength across two revisions (ref.byteLength becomes undefined) still verifies with proveModels: false.
+    const conflictManifest = F.edit(optManifest, {put: [revRow("rev-opt-2", "b", "B", "b".repeat(32), {...optModelRef, byteLength: stepRaw.byteLength + 7})]});
+    const conflictProof = await C.verify(conflictManifest, optRead(baseOptFiles));
+    assert.equal(conflictProof.members.find(m => m.path === optModelPath)?.unavailable, undefined, "conflicting optional model byteLength verifies cleanly with proveModels: false");
   }
   console.log("format-2-model: owner, asset, release, closure and worker cursor checks passed");
 }

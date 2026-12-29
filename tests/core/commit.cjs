@@ -193,7 +193,7 @@ require("../support/async-suite.cjs")(async () => {
     });
     const rFalse = C.run(mkHost(), () => { proj.documents[0].items[0].x = 2; }, {label: "false-rec", record: () => false});
     assert.deepEqual(rFalse.refused, {code: "host", reason: ""});
-    assert.deepEqual(putBacks.at(-1), {st: {saved: 1}, reason: "reject", msg: undefined});
+    assert.deepEqual(putBacks.at(-1), {st: {saved: 1}, reason: "rollback", msg: undefined});
     assert.throws(() => C.run(mkHost(), () => { proj.documents[0].items[0].x = 3; }, {label: "throw-rec", record: () => { throw Error("boom-rec"); }}), /boom-rec/);
     assert.deepEqual(putBacks.at(-1), {st: {saved: 1}, reason: "rollback", msg: "boom-rec"});
     console.log("ok - finish() rolls back via putBack when record() returns false or throws");

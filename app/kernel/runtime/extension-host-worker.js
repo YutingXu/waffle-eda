@@ -72,20 +72,20 @@ globalThis.WaffleExtensionHostWorker = function WaffleExtensionHostWorker(self, 
     const batch = queue, transfer = moving; queue = []; moving = [];
     try { post({batch}, transfer); }
     catch {
-      // One uncloneable value must not drop the whole batch; uncloneable RPC calls fail locally instead of calling the host with empty args.
-      const safe = [];
+      // One uncloneable value must not drop the whole batch; isolate per message with post() itself as the oracle,
+      // and reject uncloneable RPC calls locally instead of calling the host with empty args.
       for (const m of batch) {
-        try { if (typeof structuredClone === "function") structuredClone(m); else JSON.stringify(m); safe.push(m); }
+        try { post({batch: [m]}); }
         catch {
           if (m?.t === "call") {
             const p = pending.get(m.rid);
             if (p) { pending.delete(m.rid); p.reject(new TypeError("The value could not be sent between threads.")); }
           } else {
-            safe.push({...m, value: undefined, args: [], ok: m.ok === undefined ? undefined : false, error: m.error || {message: "The value could not be sent between threads."}});
+            const reply = {...m, value: undefined, ok: m.ok === undefined ? undefined : false, error: {message: String(m?.error?.message || "The value could not be sent between threads.")}};
+            try { post({batch: [reply]}); } catch { /* silent: best-effort-cleanup */ }
           }
         }
       }
-      if (safe.length) post({batch: safe});
     }
   }
   function send(message) { queue.push(message); if (!scheduled) { scheduled = true; Promise.resolve().then(flush); } }

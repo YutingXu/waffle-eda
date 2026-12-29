@@ -165,6 +165,15 @@ test("waiver item lookup invalidates when journal item versions advance and with
   board.items[idx] = {...orig, width: orig.width + 0.2};
   J.record(p, {doc: board, items: [board.items[idx]]});
   assert.equal(W.match(p, [clearance(.15, board)]).waived.length, 0, "waiver goes stale after journal item version advances");
+  // 3. After U.reset() + in-place item swap + U.mark(p), v.items resets to 0 but v.floor advances -> cache must invalidate.
+  U.reset();
+  board.items[idx] = orig;
+  U.mark(p);
+  assert.equal(W.match(p, [clearance(.15, board)]).waived.length, 1);
+  U.reset();
+  board.items[idx] = {...orig, width: orig.width + 0.3};
+  U.mark(p);
+  assert.equal(W.match(p, [clearance(.15, board)]).waived.length, 0, "waiver cache invalidates across reset when floor advances");
   U.reset();
 });
 

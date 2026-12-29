@@ -212,7 +212,7 @@ globalThis.WaffleFormat2Values = (() => {
     if (onResidual?.bailOnResidual) return FALLBACK;
     return U.mm(physical(value, "length", path, onResidual));
   }
-  function quantizeVector(value, kind, path, onResidual, repair, depth, trail) {
+  function quantizeVector(value, kind, path, onResidual, depth, trail) {
     if (depth > 512) return FALLBACK;
     for (let i = 0, n = value.length; i < n; i++) {
       const part = value[i];
@@ -238,7 +238,7 @@ globalThis.WaffleFormat2Values = (() => {
         if (!Object.is(next, part)) { trail.push(value, i, part); value[i] = next; }
       } else if (Array.isArray(part)) {
         path.push(i);
-        const r = quantizeVector(part, kind, path, onResidual, repair, depth + 1, trail);
+        const r = quantizeVector(part, kind, path, onResidual, depth + 1, trail);
         path.pop();
         if (r === FALLBACK) return FALLBACK;
       } else if (typeof part === "string") {
@@ -252,14 +252,19 @@ globalThis.WaffleFormat2Values = (() => {
   // Single-pass in-place equivalent of asRead(live, decode(F.written(encode(live)))).
   // Returns FALLBACK for exotic inputs (x- keys, $number/$literal, __proto__, stackup bends,
   // non-plain objects, non-finite numbers, lone surrogates, or depth > 512) so callers fall back to the full codec.
-  function quantize(value, key = "", path = [], onResidual, repair, geometry = true, stackup = false, depth = 0, omit = null, trail = null) {
+  function quantize(value, key = "", path = [], onResidual, geometry = true, stackup = false, depth = 0, omit = null, trail = null) {
     const ownTrail = !trail;
     if (ownTrail) trail = [];
-    const res = quantizeInner(value, key, path, onResidual, repair, geometry, stackup, depth, omit, trail);
-    if (res === FALLBACK && ownTrail && trail.length) unwind(trail);
-    return res;
+    try {
+      const res = quantizeInner(value, key, path, onResidual, geometry, stackup, depth, omit, trail);
+      if (res === FALLBACK && ownTrail && trail.length) unwind(trail);
+      return res;
+    } catch (e) {
+      if (ownTrail && trail.length) unwind(trail);
+      throw e;
+    }
   }
-  function quantizeInner(value, key, path, onResidual, repair, geometry, stackup, depth, omit, trail) {
+  function quantizeInner(value, key, path, onResidual, geometry, stackup, depth, omit, trail) {
     if (depth > 512) return FALLBACK;
     if (key.length >= 2 && key.charCodeAt(0) === 120 && key.charCodeAt(1) === 45) return FALLBACK;
     if (typeof value === "number") {
@@ -290,14 +295,14 @@ globalThis.WaffleFormat2Values = (() => {
     if (value === null || typeof value === "boolean") return value;
     if (typeof value !== "object") return FALLBACK;
     if (Array.isArray(value)) {
-      if (geometry && vectors.has(key)) return quantizeVector(value, "length", path, onResidual, repair, depth, trail);
-      if (geometry && key === "rotation") return quantizeVector(value, "angle", path, onResidual, repair, depth, trail);
+      if (geometry && vectors.has(key)) return quantizeVector(value, "length", path, onResidual, depth, trail);
+      if (geometry && key === "rotation") return quantizeVector(value, "angle", path, onResidual, depth, trail);
       if (geometry && stackup && key === "bends") return FALLBACK;
       const nextStackup = stackup || STACKUP_OWNERS.has(key);
       for (let i = 0, n = value.length; i < n; i++) {
         const part = value[i];
         path.push(i);
-        const next = quantizeInner(part, "", path, onResidual, repair, geometry, nextStackup, depth + 1, null, trail);
+        const next = quantizeInner(part, "", path, onResidual, geometry, nextStackup, depth + 1, null, trail);
         path.pop();
         if (next === FALLBACK) return FALLBACK;
         if (!Object.is(next, part)) { trail.push(value, i, part); value[i] = next; }
@@ -315,7 +320,7 @@ globalThis.WaffleFormat2Values = (() => {
       const part = value[name];
       if (part === undefined || arc && (name === "start" || name === "end" || name === "ccw")) continue;
       path.push(name);
-      const next = quantizeInner(part, name, path, onResidual, repair, geometry, nextStackup, depth + 1, null, trail);
+      const next = quantizeInner(part, name, path, onResidual, geometry, nextStackup, depth + 1, null, trail);
       path.pop();
       if (next === FALLBACK) return FALLBACK;
       if (!Object.is(next, part)) { trail.push(value, name, part); value[name] = next; }

@@ -17,7 +17,7 @@
   "stores/theme-v1.atrium-theme.json": "1073117b39c2d3b2e1d300e2499dbdb41cd962f37196afa5a02dbaedf06dd6c8"
  },
  "folder": {
-  "contract": "76670188527ce1c5f8630d4984bf9d34bf347b6fac87d0eba56732794b950431",
+  "contract": "20a98037fd780a2653206ab9750af8687eebb98d022e80290fdbebcdce450dfb",
   "files": {
    "native/tests/folder-transaction/additive.json": "717b36e415c53491c0cbfc97b67414278fa68edc7bd846dcebfafbcc5a76f45c",
    "tests/fixtures/format-2/apricot-rule-scope-freeze.json": "f46d86e31ce382a003c33f7d78d9a46e9e9645897a0008ffc0d9c68f630736b2",
@@ -273,14 +273,9 @@
    "why": "Read gzip/zlib inflate from WaffleZip instead of WaffleImportFormats"
   },
   {
-   "contract": "22985bdb2b1ce18a",
+   "contract": "20a98037fd780a26",
    "version": "2.0",
-   "why": "pass tableFeature authorization in revisionFiles when reused schematic has table"
-  },
-  {
-   "contract": "76670188527ce1c5",
-   "version": "2.0",
-   "why": "pass featureChange inside applyDelta delta object in revisionFiles"
+   "why": "preserve tableFeature without tableBaseVersion in revisionFiles"
   }
  ],
  "history": [

@@ -254,16 +254,29 @@ test("no panel reports success after an edit it did not ask about", () => {
   assert.deepEqual(found, [], "use Waffle.editOrThrow, or ask whether edit() returned false");
 });
 
-test("lockedChanges catches locked items inside a removed document and missed-hint edits", () => {
+test("lockedChanges handles missed hints, id-mutation bypass, shallow-copied docs, and whole-doc removal", () => {
   const {p, d} = board([{id: "lk-doc", kind: "track", layer: "Top", width: 0.2, points: [[0, 0], [5, 0]], locked: true},
     {id: "other", kind: "track", layer: "Top", width: 0.2, points: [[0, 5], [5, 5]]}]);
   WaffleUndoStore.reset();
   WaffleUndoStore.mark(p);
+  // 1. Missed-hint edit of locked item is reported.
   d.items[0].width = 0.5;
   assert.ok(WaffleJournal.lockedChanges({doc: d, items: [d.items[1]]}).some(h => h.before?.id === "lk-doc" && h.after?.width === 0.5), "missed-hint edit of locked item is reported");
   d.items[0].width = 0.2;
-  p.documents.splice(p.documents.indexOf(d), 1);
-  assert.ok(WaffleJournal.lockedChanges().some(h => h.before?.id === "lk-doc" && h.after === null), "removing a document containing a locked item is reported by lockedChanges");
+  // 2. Mutating locked item's id to an unlocked item's id before removing it cannot bypass lock check.
+  const lockedItem = d.items[0];
+  lockedItem.id = "other";
+  d.items.splice(0, 1);
+  assert.ok(WaffleJournal.lockedChanges().some(h => h.before?.id === "lk-doc" && h.after === null), "id-mutation before removal still reports locked item removed");
+  lockedItem.id = "lk-doc";
+  d.items.unshift(lockedItem);
+  // 3. Shallow-copied document with same id is compared against its items (no false lock violation).
+  const idx = p.documents.indexOf(d);
+  p.documents[idx] = {...d, items: [...d.items, {id: "added", kind: "track", layer: "Top", width: 0.2, points: [[1, 1], [2, 2]]}]};
+  assert.deepEqual(WaffleJournal.lockedChanges(), [], "shallow-copied doc with unchanged locked item produces no false lock violation");
+  // 4. Deleting a document whole matches settled Waffle.locks.changes policy (no per-item lock violation).
+  p.documents.splice(idx, 1);
+  assert.deepEqual(WaffleJournal.lockedChanges(), [], "whole-document removal matches Waffle.locks.changes policy");
   WaffleUndoStore.reset();
 });
 

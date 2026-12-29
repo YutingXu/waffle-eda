@@ -664,7 +664,13 @@ globalThis.WaffleSignals = (() => {
     const tagNamed = name => out.tags.find(t => lower(t.name) === lower(name));
     const freeTagName = base => uniqueName(base, new Set(out.tags.map(t => lower(t.name))));
     // A tag's roles as they were (an implicit `as` made explicit, so changing one role leaves the others).
-    const pinRoles = (t, was) => { if (!t.as) t.as = {net: was.netClasses[t.name] !== undefined ? t.name : null, pair: was.diffPairClasses[t.name] !== undefined ? t.name : null, xsignal: was.xSignalClasses[t.name] !== undefined ? t.name : null}; return t; };
+    const pinRoles = (t, was, b) => {
+      if (!t.as) {
+        const has = (k, field) => was[field][t.name] !== undefined || !!(b && usedElsewhere(out, t, b, k));
+        t.as = {net: has("net", "netClasses") ? t.name : null, pair: has("pair", "diffPairClasses") ? t.name : null, xsignal: has("xsignal", "xSignalClasses") ? t.name : null};
+      }
+      return t;
+    };
     const roles = (t, was) => ["net", "pair", "xsignal"].filter(k => { const n = exportName(t, k); return n !== null && was[{net: "netClasses", pair: "diffPairClasses", xsignal: "xSignalClasses"}[k]][n] !== undefined; });
     // A record lifted from class keys: its tags come from the class passes, and paths another signal hosts stay there.
     const freshRecord = rec => { const r = clone(rec); delete r.tags; if (r.paths) { r.paths = r.paths.filter(p => !out.signals.some(s => s.paths?.some(q => q.name === p.name))); if (!r.paths.length) delete r.paths; } return r; };
@@ -673,25 +679,27 @@ globalThis.WaffleSignals = (() => {
       const boards = boardsOf(project), multiBoard = board && boards.length > 1 ? board : null;
       const scoped = rec => multiBoard ? {...rec, boards: [board.id]} : rec;
       const bid = board?.id || "__project__";
+      const oldModel = build(project, board, withDirectives(project, out, board), index(board, project), null, true);
       if (rulesChanged) {
         // ---- pairs, by name. Stages of spanned signals are found in the model (derived names NAME.k).
-        const oldModel = build(project, board, withDirectives(project, out, board), index(board, project), null, true);
         const oldStages = new Map(oldModel.stages().map(st => [lower(st.name), st]));
         const now = new Map(c.diffPairs.map(p => [p.name, p])), before = new Map(was.diffPairs.map(p => [p.name, p]));
         for (const name of changedKeys(Object.fromEntries(before), Object.fromEntries(now))) {
-          const cur = now.get(name), st = oldStages.get(lower(name)), sig = st && out.signals.find(x => x.id === st.id);
+          const cur = now.get(name), st = oldStages.get(lower(name));
+          let sig = st && out.signals.find(x => x.id === st.id);
           const rec = cur && fresh.signals.find(x => x.kind === "diff" && (x.stages?.[0] ?? x.name) === name);
           if (sig && st.stage > 0) {
             // A derived or stored later stage: the series parts in front of it stop being crossed.
-            const m = oldModel.byId.get(sig.id);
+            sig = isolateSignal(out, sig, multiBoard, boards, oldModel);
+            const m = oldModel.byId.get(st.id);
             const parts = (m?.legs || []).flatMap(l => (l.parts || []).filter(q => q.depth === st.stage - 1).map(q => q.id));
             sig.exclude = [...new Set([...(sig.exclude || []), ...parts])];
             if (sig.stages) sig.stages = sig.stages.slice(0, st.stage);
             if (rec) out.signals.push(scoped({...freshRecord(rec), id: sid(bid, "pair", name, "r")}));
           } else if (sig) {
-            if (rec) { sig.legs = clone(rec.legs); continue; }
+            if (rec) { sig = isolateSignal(out, sig, multiBoard, boards, oldModel); sig.legs = clone(rec.legs); continue; }
             // Deleted: a signal that hosts xSignal paths stays, single-ended on the same nets; else it goes.
-            if (sig.paths?.length && !multiBoard) { sig.kind = "single"; sig.legs = [{nets: [...new Set(sig.legs.flatMap(l => l.nets))]}]; delete sig.stages; }
+            if (sig.paths?.length) { sig = isolateSignal(out, sig, multiBoard, boards, oldModel); sig.kind = "single"; sig.legs = [{nets: [...new Set(sig.legs.flatMap(l => l.nets))]}]; delete sig.stages; }
             else dropFor(out, sig, board, boards);
           } else if (rec) {
             const same = board && out.signals.find(x => x.kind === "diff" && x.boards && !x.boards.includes(board.id) && JSON.stringify(x.legs) === JSON.stringify(rec.legs) && lower(x.stages?.[0] ?? x.name) === lower(name));
@@ -701,31 +709,36 @@ globalThis.WaffleSignals = (() => {
             out.signals.push(scoped(r));
           }
         }
-        const stageSignal = name => { const ms = build(project, board, withDirectives(project, out, board), index(board, project), null, true).stages().find(x => lower(x.name) === lower(name)); return ms && out.signals.find(x => x.id === ms.id); };
+        const stageModel = () => build(project, board, withDirectives(project, out, board), index(board, project), null, true);
+        const stageSignal = name => { const m = stageModel(), ms = m.stages().find(x => lower(x.name) === lower(name)); return ms ? [out.signals.find(x => x.id === ms.id), m] : [null, m]; };
         // ---- pair classes
         for (const n of changedKeys(was.diffPairClasses, c.diffPairClasses)) {
           const owners = out.tags.filter(t => exportName(t, "pair") === n);
           let host = null;
           for (const t of owners) {
-            pinRoles(t, was);
-            if (roles(t, was).some(r => r !== "pair")) { t.as.pair = null; continue; }   // keeps its net / xSignal role
-            stripSignalTag(out, t.name, board, boards, x => x.kind === "diff");
-            if (t.altium?.pairMembers) delete t.altium.pairMembers;
+            pinRoles(t, was, multiBoard);
+            stripSignalTag(out, t.name, multiBoard, boards, oldModel, x => x.kind === "diff");
+            if (roles(t, was).some(r => r !== "pair")) { if (!(multiBoard && usedElsewhere(out, t, board, "pair"))) t.as.pair = null; continue; }
+            if (!multiBoard && t.altium?.pairMembers) delete t.altium.pairMembers;
             host = t;
           }
           if (c.diffPairClasses[n] === undefined) { if (host && !(multiBoard && usedElsewhere(out, host, board, "pair"))) { host.as.pair = null; dropTagIfUnused(out, host); } continue; }
           if (!host) { host = {name: tagNamed(n) ? freeTagName(n + " (pairs)") : n, as: {net: null, pair: n, xsignal: null}}; out.tags.push(host); }
-          for (const m of c.diffPairClasses[n]) { const x = stageSignal(m); if (x) x.tags = [...new Set([...(x.tags || []), host.name])]; else ((host.altium ||= {}).pairMembers ||= []).push(m); }
+          for (const m of c.diffPairClasses[n]) {
+            const [found, sm] = stageSignal(m);
+            if (found) { const x = isolateSignal(out, found, multiBoard, boards, sm); x.tags = [...new Set([...(x.tags || []), host.name])]; }
+            else ((host.altium ||= {}).pairMembers ||= []).push(m);
+          }
         }
         // ---- net classes
         for (const n of changedKeys(was.netClasses, c.netClasses)) {
           const owners = out.tags.filter(t => exportName(t, "net") === n);
           let host = null;
           for (const t of owners) {
-            pinRoles(t, was);
+            pinRoles(t, was, multiBoard);
             stripNetTag(out, t.name, multiBoard, boards);
-            if (roles(t, was).some(r => r !== "net")) { t.as.net = null; continue; }        // keeps its pair / xSignal role
-            stripSignalTag(out, t.name, board, boards);
+            if (roles(t, was).some(r => r !== "net")) { if (!(multiBoard && usedElsewhere(out, t, board, "net"))) t.as.net = null; continue; }
+            stripSignalTag(out, t.name, multiBoard, boards, oldModel);
             host = t;
           }
           if (c.netClasses[n] === undefined) { if (host && !(multiBoard && usedElsewhere(out, host, board, "net"))) { host.as.net = null; dropTagIfUnused(out, host); } continue; }
@@ -741,37 +754,54 @@ globalThis.WaffleSignals = (() => {
         for (const s of out.signals) if (forBoard(s, board) && s.paths) {
           const hit = s.paths.some(p => changed.has(p.name) || (p.tags || []).some(t => ccls.has(exportName(tagNamed(t) || {name: t}, "xsignal"))));
           if (!hit) continue;
-          const others = multiBoard ? otherBoards(s, board, boards) : [];
-          let target = s;
-          if (others.length) {
-            s.boards = others;
-            target = clone(s);
-            target.id = sid(board.id, "xs", s.id);
-            if (target.kind === "diff" && !target.stages) target.stages = [s.name];
-            target.name = uniqueName(s.name, new Set([...out.signals, ...xsAdded].map(x => lower(x.name))));
-            target.boards = [board.id];
-            xsAdded.push(target);
-          }
+          const target = isolateSignal(out, s, multiBoard, boards, oldModel, xsAdded);
           target.paths = target.paths.filter(p => !changed.has(p.name));
           for (const p of target.paths) if (p.tags) { p.tags = p.tags.filter(t => !ccls.has(exportName(tagNamed(t) || {name: t}, "xsignal"))); if (!p.tags.length) delete p.tags; }
           if (!target.paths.length) delete target.paths;
         }
         if (xsAdded.length) out.signals.push(...xsAdded);
-        for (const n of ccls) if (c.xSignalClasses[n] === undefined) for (const t of out.tags.filter(t => exportName(t, "xsignal") === n)) { if (multiBoard && usedElsewhere(out, t, board, "xsignal")) continue; pinRoles(t, was); t.as.xsignal = null; dropTagIfUnused(out, t); }
+        for (const n of ccls) if (c.xSignalClasses[n] === undefined) for (const t of out.tags.filter(t => exportName(t, "xsignal") === n)) { if (multiBoard && usedElsewhere(out, t, board, "xsignal")) continue; pinRoles(t, was, multiBoard); t.as.xsignal = null; dropTagIfUnused(out, t); }
         for (const s of fresh.signals) for (const p of s.paths || []) {
           if (!changed.has(p.name) && !(p.tags || []).some(t => ccls.has(t))) continue;
           let target = s.legs.flatMap(l => l.nets).map(n => signalWithSeed(out, board, n)).find(Boolean);
-          if (!target) { target = scoped({...clone(s), paths: []}); if (out.signals.some(x => lower(x.name) === lower(target.name))) target.name = uniqueName(target.name, new Set(out.signals.map(x => lower(x.name)))); out.signals.push(target); }
+          if (target) target = isolateSignal(out, target, multiBoard, boards, oldModel);
+          else { target = scoped({...clone(s), paths: []}); if (out.signals.some(x => lower(x.name) === lower(target.name))) target.name = uniqueName(target.name, new Set(out.signals.map(x => lower(x.name)))); out.signals.push(target); }
           target.paths ||= [];
           const i = target.paths.findIndex(x => x.name === p.name);
           if (i >= 0) target.paths[i] = clone(p); else target.paths.push(clone(p));
         }
-        for (const t of fresh.tags) if (t.as.xsignal) { const have = tagNamed(t.name); if (!have) out.tags.push(clone(t)); else { pinRoles(have, was); have.as.xsignal = t.as.xsignal; } }
+        for (const t of fresh.tags) if (t.as.xsignal) { const have = tagNamed(t.name); if (!have) out.tags.push(clone(t)); else { pinRoles(have, was, multiBoard); have.as.xsignal = t.as.xsignal; } }
       }
     }
     return out;
   }
   const otherBoards = (r, board, boards) => (r.boards || boards.map(b => b.id)).filter(id => id !== board.id);
+  function isolateSignal(out, s, board, boards, oldModel, pending = null) {
+    if (!board || boards.length <= 1) return s;
+    const others = otherBoards(s, board, boards);
+    if (!others.length) return s;
+    const pool = pending || out.signals;
+    const names = () => new Set([...out.signals, ...(pending || [])].map(x => lower(x.name)));
+    s.boards = others;
+    const copy = clone(s);
+    copy.id = sid(board.id, "split", s.id, out.signals.length + (pending ? pending.length : 0));
+    copy.boards = [board.id];
+    if (copy.kind === "diff" && !copy.stages) {
+      const stNames = oldModel ? oldModel.stages().filter(st => st.id === s.id).sort((a, b) => a.stage - b.stage).map(st => st.name) : [];
+      copy.stages = stNames.length ? stNames : [s.name];
+    }
+    copy.name = uniqueName(s.name, names());
+    pool.push(copy);
+    for (const b of [...out.signals, ...(pending || [])]) {
+      if (b.kind !== "bus" || !forBoard(b, board) || !b.members?.includes(s.id)) continue;
+      if (otherBoards(b, board, boards).length) {
+        if (!b.members.includes(copy.id)) b.members.push(copy.id);
+      } else {
+        b.members = b.members.map(m => m === s.id ? copy.id : m);
+      }
+    }
+    return copy;
+  }
   function stripNetTag(out, t, board, boards) {
     for (const n of Object.keys(out.nets || {})) {
       const next = [];
@@ -785,36 +815,28 @@ globalThis.WaffleSignals = (() => {
       if (next.length) out.nets[n] = next.length === 1 ? next[0] : next; else delete out.nets[n];
     }
   }
-  function stripSignalTag(out, t, board, boards, pred = null) {
+  function stripSignalTag(out, t, board, boards, oldModel, pred = null) {
     const added = [];
     for (const s of out.signals) {
       if (!forBoard(s, board) || !s.tags || pred && !pred(s) || !s.tags.some(x => lower(x) === lower(t))) continue;
-      const rest = s.tags.filter(x => lower(x) !== lower(t));
-      const others = board && boards.length > 1 ? otherBoards(s, board, boards) : [];
-      if (others.length) {
-        s.boards = others;
-        const copy = clone(s);
-        copy.id = sid(board.id, "split", s.id, t);
-        if (copy.kind === "diff" && !copy.stages) copy.stages = [s.name];
-        copy.name = uniqueName(s.name, new Set([...out.signals, ...added].map(x => lower(x.name))));
-        copy.boards = [board.id];
-        if (rest.length) copy.tags = rest; else delete copy.tags;
-        added.push(copy);
-      } else {
-        if (rest.length) s.tags = rest; else delete s.tags;
-      }
+      const target = isolateSignal(out, s, board, boards, oldModel, added);
+      const rest = target.tags.filter(x => lower(x) !== lower(t));
+      if (rest.length) target.tags = rest; else delete target.tags;
     }
     if (added.length) out.signals.push(...added);
   }
-  // A tag another board's records still use keeps its role there.
+  // A tag another board's records still use keeps its role there (including bus-inherited & implicit tags).
   function usedElsewhere(out, t, board, role = "net") {
     if (!board) return false;
     const match = x => lower(x) === lower(t.name);
     const onOther = r => !r.boards || r.boards.some(id => id !== board.id);
     if (role === "net") return Object.values(out.nets || {}).some(v => [].concat(v).some(r => onOther(r) && r.tags.some(match))) ||
       out.signals.some(s => onOther(s) && (s.tags || []).some(match));
-    if (role === "pair") return out.signals.some(s => s.kind === "diff" && onOther(s) && (s.tags || []).some(match));
-    return out.signals.some(s => onOther(s) && (s.paths || []).some(p => (p.tags || []).some(match)));
+    const busHas = pred => out.signals.some(b => b.kind === "bus" && onOther(b) && (b.tags || []).some(match) &&
+      (b.members || []).some(id => { const m = out.signals.find(x => x.id === id); return m && onOther(m) && pred(m); }));
+    if (role === "pair") return out.signals.some(s => s.kind === "diff" && onOther(s) && (s.tags || []).some(match)) || busHas(m => m.kind === "diff");
+    return out.signals.some(s => onOther(s) && ((s.paths || []).some(p => (p.tags || []).some(match)) ||
+      !t.as && s.paths?.length && (s.tags || []).some(match))) || (!t.as && busHas(m => m.paths?.length));
   }
   function dropTagIfUnused(out, t) {
     const match = x => lower(x) === lower(t.name);
@@ -1213,14 +1235,20 @@ globalThis.WaffleSignals = (() => {
       if (legacyView) return legacyView;
       const netClasses = {}, diffPairClasses = {}, xSignalClasses = {};
       const members = () => new Set(), add = (m, k, v) => slot(m, k, members).add(v);
-      // Tags whose net records are all scoped to other boards: their (declared) class is not this board's.
-      const away = new Map();
-      for (const v of Object.values(store.nets || {})) for (const r of [].concat(v)) for (const tn of r.tags) { const k = lower(tn), here = forBoard(r, board); away.set(k, (away.get(k) ?? true) && !here); }
+      // Tags whose records are all scoped to other boards: their (declared) class is not this board's.
+      const mark = (map, tn, here) => { const k = lower(tn); map.set(k, (map.get(k) ?? true) && !here); };
+      const awayNet = new Map(), awayPair = new Map(), awayXs = new Map();
+      for (const v of Object.values(store.nets || {})) for (const r of [].concat(v)) for (const tn of r.tags) mark(awayNet, tn, forBoard(r, board));
+      for (const s of store.signals || []) {
+        const here = forBoard(s, board);
+        for (const tn of s.tags || []) { mark(awayNet, tn, here); if (s.kind === "diff" || s.kind === "bus") mark(awayPair, tn, here); }
+        for (const p of s.paths || []) for (const tn of p.tags || []) mark(awayXs, tn, here);
+      }
       for (const t of store.tags || []) {
-        const n = exportName(t, "net"), p = exportName(t, "pair"), x = exportName(t, "xsignal"), fixed = !!t.as;
-        if (n !== null && (fixed && t.as.net) && away.get(lower(t.name)) !== true) slot(netClasses, n, members);
-        if (p !== null && (fixed && t.as.pair)) slot(diffPairClasses, p, members);
-        if (x !== null && (fixed && t.as.xsignal)) slot(xSignalClasses, x, members);
+        const n = exportName(t, "net"), p = exportName(t, "pair"), x = exportName(t, "xsignal"), fixed = !!t.as, lk = lower(t.name);
+        if (n !== null && (fixed && t.as.net) && awayNet.get(lk) !== true) slot(netClasses, n, members);
+        if (p !== null && (fixed && t.as.pair) && awayPair.get(lk) !== true) slot(diffPairClasses, p, members);
+        if (x !== null && (fixed && t.as.xsignal) && awayXs.get(lk) !== true) slot(xSignalClasses, x, members);
         for (const m of t.altium?.pairMembers || []) if (p) add(diffPairClasses, p, m);
         for (const m of t.altium?.xsignalMembers || []) if (x) add(xSignalClasses, x, m);
       }
