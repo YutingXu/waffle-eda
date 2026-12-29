@@ -3867,12 +3867,14 @@ globalThis.WaffleRouter = (() => {
     // Merge pairs of tracks that meet end to end where nothing else connects.
     const work = new Map(tracks.map(t => [t.id, {t, points:t.points.map(p => [p[0], p[1]]), ids:[t.id]}]));
     if (o.merge !== false) {
-      const ends = new Map();
+      const ends = new Map(), uf = globalThis.WaffleGeometry.keyedUnionFind(), owner = new Map();
+      const canon = t => owner.get(uf.root(t)) || t;
       const all = board.items.filter(i => i.kind === "track" && i.points?.length >= 2);
       for (const t of all) for (const p of [t.points[0], t.points[t.points.length - 1]]) { const k = t.layer + "|" + key(p); if (!ends.has(k)) ends.set(k, []); ends.get(k).push(t); }
       for (const [k, list] of ends) {
         if (list.length !== 2) continue;
-        const [a, b] = list; if (a === b || a.net !== b.net || Math.abs(a.width - b.width) > 1e-9 || isArcTrack(a) || isArcTrack(b) || !work.has(a.id) || !work.has(b.id) || remove.has(a.id) || remove.has(b.id)) continue;
+        const a = canon(list[0]), b = canon(list[1]);
+        if (a === b || a.net !== b.net || Math.abs(a.width - b.width) > 1e-9 || isArcTrack(a) || isArcTrack(b) || !work.has(a.id) || !work.has(b.id) || remove.has(a.id) || remove.has(b.id)) continue;
         const p = k.slice(k.indexOf("|") + 1).split(",").map(n => n / 1e5), li = layerIndex(a.layer);
         // A pad, via or other copper at the junction keeps the pieces separate.
         if (!junctionClear(W, p, li, [a, b])) continue;
@@ -3883,8 +3885,9 @@ globalThis.WaffleRouter = (() => {
         wa.points = [...pa, ...pb.slice(1)];
         wa.ids.push(...wb.ids);
         work.delete(b.id); remove.add(b.id);
-        // Later merges at b's far end now refer to a.
-        for (const l2 of ends.values()) for (let i = 0; i < l2.length; i++) if (l2[i] === b) l2[i] = a;
+        // Later merges at b's far end now resolve to a in O(alpha(T)) via keyedUnionFind.
+        uf.join(a, b);
+        owner.set(uf.root(a), a);
       }
     }
     for (const {t, points, ids: mergedIds} of work.values()) {
@@ -4115,9 +4118,9 @@ globalThis.WaffleRouter = (() => {
         net:rec.net, netName:it.net || "", base, ctx:null, status:"rubber", now:pts});
     }
     for (const c of conns) for (let f = W.owners[c.owner].first, e = f + W.owners[c.owner].count; f < e; f++) { W.dead[f] |= 4; killed.push(f); }
-    const shiftOwners = [...moving, ...rigid];
+    const shiftOwners = [...moving, ...rigid], rigidSet = new Set(rigid);
     for (const k of shiftOwners) for (let f = W.owners[k].first, e = f + W.owners[k].count; f < e; f++) if (!(W.dead[f] & 1)) { W.dead[f] |= 4; killed.push(f); }
-    const shiftFeats = killed.filter(f => movingSet.has(W.own[f]) || rigid.includes(W.own[f]));
+    const shiftFeats = killed.filter(f => movingSet.has(W.own[f]) || rigidSet.has(W.own[f]));
     function resetTransient() { W.scene.reset(); W.n = W.nPersist; W.pn = pn0; }
     const setupMs = now() - t0;
     let last = null, alive = true;

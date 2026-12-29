@@ -1,4 +1,5 @@
 "use strict";
+if (!globalThis.WaffleSpatial && typeof require === "function") require("../../kernel/model/spatial.js");
 // Routing topology analysis and checks (Routing Topology rule; Allegro schedules, Altium
 // RoutingTopology): daisy chains, fly-by, T-branch and starburst, on the routed copper.
 //
@@ -34,9 +35,20 @@ globalThis.WaffleTopology = (() => {
   const natural = (a, b) => String(a).localeCompare(String(b), undefined, {numeric: true, sensitivity: "base"});
 
   // ------------------------------------------------------------------ graph
-  function padsOf(board, defs, net) {
-    const out = [], regions = WaffleLayers.regionsOf(board), on = (p, part) => { const here = WaffleLayers.holeLayers(p, part, board, regions); return here && {on: here}; };
+  function netIndex(board) {
+    const parts = new Map(), byNet = new Map();
+    const put = (net, item) => { let list = byNet.get(net); if (!list) byNet.set(net, list = []); list.push(item); };
     for (const i of board.items || []) {
+      if (i.kind === "part") {
+        if (i.ref) parts.set(i.ref, i);
+        if (i.pinNets) for (const n of new Set(Object.values(i.pinNets))) if (n) put(n, i);
+      } else if (i.net && (i.kind === "track" || i.kind === "via" || i.kind === "pad")) put(i.net, i);
+    }
+    return {parts, byNet};
+  }
+  function padsOf(board, defs, net, items = board.items) {
+    const out = [], regions = WaffleLayers.regionsOf(board), on = (p, part) => { const here = WaffleLayers.holeLayers(p, part, board, regions); return here && {on: here}; };
+    for (const i of items || []) {
       if (i.kind === "pad" && i.net === net && Number.isFinite(i.x)) out.push({...on(i, null), ref: "", pin: String(i.number ?? i.id), at: [i.x, i.y], r: Math.max(+i.w || 0, +i.h || 0, +i.diameter || 0) / 2 || .3, layer: i.drill > 0 ? "Multi" : i.layer || "Top", id: i.id, pins: 1});
       else if (i.kind === "part" && i.pinNets) {
         const hit = Object.entries(i.pinNets).filter(([, n]) => n === net); if (!hit.length) continue;
@@ -52,7 +64,8 @@ globalThis.WaffleTopology = (() => {
     }
     return out;
   }
-  function build(board, defs, net) {
+  function build(board, defs, net, idx = null) {
+    const items = idx ? (idx.byNet.get(net) || []) : (board.items || []);
     const nodes = [], key = new Map(), adj = [];
     const node = (x, y, layer, extra) => {
       const k = layer + "|" + Math.round(x / SNAP) + "|" + Math.round(y / SNAP);
@@ -60,16 +73,29 @@ globalThis.WaffleTopology = (() => {
       n = nodes.length; nodes.push({at: [x, y], layer, ...extra}); adj.push([]); key.set(k, n); return n;
     };
     const edge = (a, b, w, id) => { if (a === b) return; adj[a].push({to: b, w, id}); adj[b].push({to: a, w, id}); };
-    const tracks = (board.items || []).filter(i => i.kind === "track" && i.net === net && Array.isArray(i.points) && i.points.length > 1 && !i.keepout);
+    const tracks = items.filter(i => i.kind === "track" && i.net === net && Array.isArray(i.points) && i.points.length > 1 && !i.keepout);
     // Segments with split points from T-junctions (another track's end on its interior).
-    const segs = [];
-    for (const t of tracks) for (let k = 1; k < t.points.length; k++) segs.push({t, a: t.points[k - 1], b: t.points[k], layer: t.layer || "Top", cuts: [0, 1]});
-    const ends = [];
-    for (const t of tracks) { ends.push({p: t.points[0], layer: t.layer || "Top"}); ends.push({p: t.points[t.points.length - 1], layer: t.layer || "Top"}); }
+    const segs = [], ends = [];
+    for (const t of tracks) {
+      const lay = t.layer || "Top";
+      for (let k = 1; k < t.points.length; k++) segs.push({t, a: t.points[k - 1], b: t.points[k], layer: lay, cuts: [0, 1]});
+      ends.push({p: t.points[0], layer: lay});
+      ends.push({p: t.points[t.points.length - 1], layer: lay});
+    }
+    let endSpatialByLayer = null;
+    if (segs.length * ends.length > 64 && globalThis.WaffleSpatial?.create) {
+      endSpatialByLayer = new Map();
+      const byLayer = new Map();
+      for (const e of ends) { let list = byLayer.get(e.layer); if (!list) byLayer.set(e.layer, list = []); list.push(e); }
+      for (const [lay, list] of byLayer) endSpatialByLayer.set(lay, globalThis.WaffleSpatial.create(list, e => [e.p[0], e.p[1], e.p[0], e.p[1]], 2));
+    }
     for (const s of segs) {
       const dx = s.b[0] - s.a[0], dy = s.b[1] - s.a[1], L2 = dx * dx + dy * dy; if (!(L2 > EPS)) continue;
-      const tol = Math.max(SNAP, (+s.t.width || .15) / 2);
-      for (const e of ends) {
+      const tol = Math.max(SNAP, (+s.t.width || .15) / 2), pad = tol + 1e-6;
+      const cand = endSpatialByLayer
+        ? (endSpatialByLayer.get(s.layer)?.query([Math.min(s.a[0], s.b[0]) - pad, Math.min(s.a[1], s.b[1]) - pad, Math.max(s.a[0], s.b[0]) + pad, Math.max(s.a[1], s.b[1]) + pad]) || [])
+        : ends;
+      for (const e of cand) {
         if (e.layer !== s.layer) continue;
         const u = ((e.p[0] - s.a[0]) * dx + (e.p[1] - s.a[1]) * dy) / L2;
         if (u <= 1e-6 || u >= 1 - 1e-6) continue;
@@ -86,18 +112,24 @@ globalThis.WaffleTopology = (() => {
     }
     // A T-junction: the track end sits on the split point, which has the same key when exactly on
     // the centre line; join ends within half a width of a split point.
-    const trackNodes = nodes.map((n, i) => i);
-    const near = (p, r, layer, fn) => { for (const i of trackNodes) { const n = nodes[i]; if ((layer === "Multi" || n.layer === layer) && dist(n.at, p) <= r) fn(i); } };
+    const trackNodes = nodes.map((_, i) => i);
+    const nodeSpatial = trackNodes.length > 24 && globalThis.WaffleSpatial?.create
+      ? globalThis.WaffleSpatial.create(trackNodes, i => [nodes[i].at[0], nodes[i].at[1], nodes[i].at[0], nodes[i].at[1]], 2) : null;
+    const near = (p, r, layer, fn) => {
+      const pad = r + 1e-6;
+      const cand = nodeSpatial ? nodeSpatial.query([p[0] - pad, p[1] - pad, p[0] + pad, p[1] + pad]) : trackNodes;
+      for (const i of cand) { const n = nodes[i]; if ((layer === "Multi" || n.layer === layer) && dist(n.at, p) <= r) fn(i); }
+    };
     for (const e of ends) { const k = key.get(e.layer + "|" + Math.round(e.p[0] / SNAP) + "|" + Math.round(e.p[1] / SNAP)); if (k == null) continue; near(e.p, .02, e.layer, i => { if (i !== k) edge(k, i, dist(nodes[k].at, nodes[i].at), null); }); }
     // Vias: one node joining the track vertices within the via radius on the layers it joins (WaffleResolvedLand.viaOn).
-    for (const v of board.items || []) {
+    for (const v of items) {
       if (v.kind !== "via" || v.net !== net || !Number.isFinite(v.x)) continue;
       const n = node(v.x, v.y, "via:" + v.id, {via: v.id});
       near([v.x, v.y], (+v.diameter || .6) / 2 + SNAP, "Multi", i => { if (WaffleResolvedLand.viaOn(v, nodes[i].layer, board)) edge(n, i, dist(nodes[i].at, [v.x, v.y]), v.id); });
     }
     // Pads: one node per pad joining track vertices inside it (on its layer, or any for through-hole; `on`: those a
     // drilled one meets in its board region).
-    const pads = padsOf(board, defs, net);
+    const pads = padsOf(board, defs, net, items);
     for (const p of pads) {
       p.node = node(p.at[0], p.at[1], "pad:" + p.ref + "." + p.pin + ":" + p.id, {pad: p});
       near(p.at, p.r + SNAP, p.layer, i => { if (i !== p.node && !nodes[i].pad && p.on?.includes(nodes[i].layer) !== false) edge(p.node, i, dist(nodes[i].at, p.at), null); });
@@ -106,16 +138,67 @@ globalThis.WaffleTopology = (() => {
   }
   function dijkstra(g, src) {
     const n = g.nodes.length, d = new Float64Array(n).fill(Infinity), prev = new Int32Array(n).fill(-1), via = new Array(n).fill(null), done = new Uint8Array(n);
-    d[src] = 0;
-    // Nets are small (hundreds of vertices): a simple O(V^2) scan is fine and allocation-free.
-    for (;;) {
-      let u = -1, best = Infinity;
-      for (let i = 0; i < n; i++) if (!done[i] && d[i] < best) { best = d[i]; u = i; }
-      if (u < 0) break;
+    let cap = Math.max(16, n * 2), heapN = new Int32Array(cap), heapD = new Float64Array(cap), size = 0;
+    const less = (d1, n1, d2, n2) => d1 < d2 || (d1 === d2 && n1 < n2);
+    const push = (u, dv) => {
+      if (size >= cap) {
+        cap *= 2;
+        const nn = new Int32Array(cap), nd = new Float64Array(cap);
+        nn.set(heapN); nd.set(heapD); heapN = nn; heapD = nd;
+      }
+      let i = size++;
+      while (i > 0) {
+        const p = (i - 1) >> 1;
+        if (!less(dv, u, heapD[p], heapN[p])) break;
+        heapN[i] = heapN[p]; heapD[i] = heapD[p]; i = p;
+      }
+      heapN[i] = u; heapD[i] = dv;
+    };
+    const pop = () => {
+      const top = heapN[0], u = heapN[--size], dv = heapD[size];
+      let i = 0;
+      for (;;) {
+        let c = 2 * i + 1;
+        if (c >= size) break;
+        if (c + 1 < size && less(heapD[c + 1], heapN[c + 1], heapD[c], heapN[c])) c++;
+        if (!less(heapD[c], heapN[c], dv, u)) break;
+        heapN[i] = heapN[c]; heapD[i] = heapD[c]; i = c;
+      }
+      heapN[i] = u; heapD[i] = dv;
+      return top;
+    };
+    d[src] = 0; push(src, 0);
+    while (size) {
+      const u = pop();
+      if (done[u]) continue;
       done[u] = 1;
-      for (const e of g.adj[u]) { const nd = d[u] + e.w; if (nd < d[e.to] - 1e-12) { d[e.to] = nd; prev[e.to] = u; via[e.to] = e.id; } }
+      for (const e of g.adj[u]) {
+        const nd = d[u] + e.w;
+        if (nd < d[e.to] - 1e-12) { d[e.to] = nd; prev[e.to] = u; via[e.to] = e.id; push(e.to, nd); }
+      }
     }
     return {d, prev, via};
+  }
+  // Iterative Euler tour and subtree depth over the shortest-path tree: O(V), stack-safe.
+  function treeMetrics(root, children, d) {
+    const tin = new Map(), tout = new Map(), depth = new Map();
+    const stack = [[root, false]];
+    let timer = 0;
+    while (stack.length) {
+      const [u, exit] = stack.pop();
+      if (exit) {
+        let best = 0;
+        for (const c of children.get(u) || []) best = Math.max(best, d[c] - d[u] + (depth.get(c) || 0));
+        depth.set(u, best);
+        tout.set(u, timer);
+      } else {
+        tin.set(u, ++timer);
+        stack.push([u, true]);
+        const cs = children.get(u);
+        if (cs) for (const c of cs) stack.push([c, false]);
+      }
+    }
+    return {tin, tout, depth};
   }
 
   // ------------------------------------------------------------------ analysis
@@ -135,7 +218,7 @@ globalThis.WaffleTopology = (() => {
     return null;
   }
   function analyze(board, defs, net, o = {}) {
-    const g = build(board, defs, net), spec = {...(specFor(board, net) || {}), ...(o.source ? {source: o.source} : {}), ...(o.order ? {order: o.order} : {})};
+    const g = build(board, defs, net, o._index || null), spec = {...(specFor(board, net, o._index?.parts) || {}), ...(o.source ? {source: o.source} : {}), ...(o.order ? {order: o.order} : {})};
     const res = {net, pads: g.pads.length, routed: !!g.tracks.length, source: null, loads: [], junctions: [], arms: [], shape: "unrouted", order: spec.order || null, unconnected: []};
     if (g.pads.length < 2) { res.shape = "point"; return res; }
     // Source: the custom source component, else the pad on the part with most pins.
@@ -148,23 +231,34 @@ globalThis.WaffleTopology = (() => {
     for (const p of loads) if (!(sp.d[p.node] < Infinity)) res.unconnected.push(p.ref + "." + p.pin);
     if (res.unconnected.length) { res.shape = "partial"; return res; }
     // Tree of the source-to-load paths: children per node, loads per node.
-    const children = new Map(), count = new Map(), path = p => { const out = []; for (let v = p.node; v >= 0; v = sp.prev[v]) out.push(v); return out; };
+    const children = new Map(), path = p => { const out = []; for (let v = p.node; v >= 0; v = sp.prev[v]) out.push(v); return out; };
     for (const p of loads) {
-      const pts = path(p);
-      for (let i = 0; i < pts.length; i++) {
-        const v = pts[i]; count.set(v, (count.get(v) || 0) + 1);
-        if (i > 0) { const parent = v, child = pts[i - 1]; if (!children.has(parent)) children.set(parent, new Set()); children.get(parent).add(child); }
+      for (let v = p.node, child = -1; v >= 0; child = v, v = sp.prev[v]) {
+        if (child >= 0) {
+          let cs = children.get(v);
+          if (!cs) children.set(v, cs = new Set());
+          if (cs.has(child)) break;
+          cs.add(child);
+        }
       }
     }
     // Junctions: tree nodes with two or more children (the source counts when it has several).
     const fork = [...children.entries()].filter(([, c]) => c.size >= 2).map(([v]) => v);
-    // Subtree depth from each junction child (to classify short stubs).
-    const loadAt = new Map(loads.map(p => [p.node, p]));
-    const depth = new Map();
-    const deepest = v => { if (depth.has(v)) return depth.get(v); let best = 0; for (const c of children.get(v) || []) best = Math.max(best, sp.d[c] - sp.d[v] + deepest(c)); depth.set(v, best); return best; };
+    // Euler tour and subtree depth in O(V): loads under arm c are those with tin[c] <= tin[p.node] <= tout[c].
+    const {tin, tout, depth} = treeMetrics(src.node, children, sp.d);
+    const byTin = loads.map((p, ord) => ({p, ord, t: tin.get(p.node)})).sort((a, b) => a.t - b.t || a.ord - b.ord);
+    const armLoads = c => {
+      const loT = tin.get(c), hiT = tout.get(c);
+      let lo = 0, hi = byTin.length;
+      while (lo < hi) { const mid = (lo + hi) >>> 1; if (byTin[mid].t < loT) lo = mid + 1; else hi = mid; }
+      const hit = [];
+      for (let i = lo; i < byTin.length && byTin[i].t <= hiT; i++) hit.push(byTin[i]);
+      if (hit.length > 1) hit.sort((a, b) => a.ord - b.ord);
+      return hit.map(x => x.p.ref + "." + x.p.pin);
+    };
     for (const v of fork) {
-      const arms = [...children.get(v)].map(c => ({child: c, length: sp.d[c] - sp.d[v] + deepest(c), loads: loads.filter(p => path(p).includes(c)).map(p => p.ref + "." + p.pin)}));
-      res.junctions.push({at: [...g.nodes[v].at], node: v, distance: r4(sp.d[v]), atSource: v === src.node, arms: arms.map(a => ({length: r4(a.length), loads: a.loads}))});
+      const arms = [...children.get(v)].map(c => ({length: r4(sp.d[c] - sp.d[v] + (depth.get(c) || 0)), loads: armLoads(c)}));
+      res.junctions.push({at: [...g.nodes[v].at], node: v, distance: r4(sp.d[v]), atSource: v === src.node, arms});
     }
     // Loads in trunk order: farthest load defines the trunk; others attach where their path meets it.
     const far = [...loads].sort((a, b) => sp.d[b.node] - sp.d[a.node])[0];
@@ -263,12 +357,13 @@ globalThis.WaffleTopology = (() => {
   }
   function drc(doc, defs, {R, flag, notes}) {
     const rules = R.byType.routingTopology || [];
-    let partial = 0;
+    let partial = 0, idx = null;
     for (const net of boardNets(doc)) {
       if (POWER.test(net)) continue;
       const r = R.first("routingTopology", {net, pair: R.pairOfNet?.get(net)?.name});
       if (!r || !CHECKED.includes(r.topology)) continue;
-      const a = analyze(doc, defs, net, {maxStub: r.maxStub});
+      idx ||= netIndex(doc);
+      const a = analyze(doc, defs, net, {maxStub: r.maxStub, _index: idx});
       if (a.shape === "partial") { partial++; continue; }
       for (const v of check(a, r.topology, r, R.most)) {
         const near = a.g?.tracks?.[0];
@@ -301,9 +396,10 @@ globalThis.WaffleTopology = (() => {
     const nets = a.nets || (a.net ? [a.net] : []);
     if (!nets.length) throw Error("Pass net or nets.");
     let R = null; try { R = globalThis.WaffleRules?.compiled?.(doc, {project: p}); } catch { R = null; }
+    const idx = nets.length > 1 ? netIndex(doc) : null;
     return {document_id: doc.id, units: "mm", nets: nets.map(n => {
       const r = R?.first("routingTopology", {net: n}) || null, topo = a.topology || r?.topology;
-      const an = analyze(doc, defs, n, {maxStub: a.max_stub ?? r?.maxStub});
+      const an = analyze(doc, defs, n, {maxStub: a.max_stub ?? r?.maxStub, _index: idx});
       const v = CHECKED.includes(topo) ? check(an, topo, {maxStub: a.max_stub ?? r?.maxStub, branchTolerance: a.branch_tolerance ?? r?.branchTolerance}) : [];
       return {...plain(an), rule: r ? {name: r.ruleName, topology: r.topology} : null, checked: CHECKED.includes(topo) ? topo : null, violations: v.map(x => ({...x, detail: Waffle.units.sentence([x.detail].flat()), at: x.at?.map(r4), actual: r4(x.actual), required: r4(x.required)}))};
     })};
