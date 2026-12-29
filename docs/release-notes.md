@@ -2,7 +2,7 @@
 
 This update adds products made of several boards, shows KiCad 3D models, tidies every menu and dialog, and corrects the angles of bottom parts, copper in fabrication outputs, pours and the exchange with mechanical CAD. It opens and saves the same native format 2.0 projects as 0.8.0 to 0.8.9.
 
-**Before you order an assembled board, read the first point under Changed behaviour: the pick and place angles of parts on the bottom have changed.**
+**Before you order an assembled board, read the first point under Changed behaviour: the pick and place angles of parts on the bottom, and of some parts moved to the top, have changed.**
 
 ## Install
 
@@ -15,11 +15,11 @@ Compare your download’s SHA-256 with the checksum supplied beside it.
 ## New
 
 - **Products of several boards.** **Tools › Assembly** joins boards from this and other projects, and other products, with connectors and cables. It checks the connections and the fit in 3D, and handles variants, quantities, STEP of the whole product and its release. Other projects are only read.
-- **KiCad 3D models.** Choose your model folders with **KiCad 3D model folders…** in the Library panel. All models of a footprint are kept, each with its own place and size, and used in 3D, the checks and the exports.
+- **KiCad 3D models.** Open **Design › Library › Library sources…** and choose your model folders with **KiCad 3D model folders…**. All models of a footprint are kept, each with its own place and size, and used in 3D, the checks and the exports. Import KiCad boards from 0.8.9 again: it did not keep their models.
 - **3D checks while you edit.** The online DRC now covers Component Clearance, and measures Height on the real 3D models.
 - **Flipped boards in a panel.** **Flipped (bottom side up)** in Panelize turns single boards over.
 - **Gerber X3.** **Component files** on the Gerber tab adds the placed parts of each side to the films.
-- **EMC and parasitics.** **Tools › EMC geometric screening…** runs eight checks for likely EMC problems. **Tools › PEEC layout parasitics…** works out resistance and inductance and writes them for SPICE.
+- **EMC and parasitics.** **Tools › EMC geometric screening…** runs eight checks for likely EMC problems. **Tools › PEEC layout parasitics…** works out resistance and inductance, and gives them as a SPICE subcircuit to copy.
 - **Losses from SPICE.** Thermal analysis can take the parts’ average power from the latest transient simulation.
 - **Your own AI agent.** In the desktop apps, the Agent panel can run a command-line agent installed on your computer, such as Claude Code, Codex or Gemini CLI. By default it proposes changes for you to review.
 - **More lifelike 3D.** The view has shadows and reflections, and takes the solder mask colour from the layer stack, as STEP and GLB do.
@@ -27,7 +27,7 @@ Compare your download’s SHA-256 with the checksum supplied beside it.
 
 ## Fixes
 
-- **Angles of bottom parts.** They could be 180° off in pick and place files and in the Altium and KiCad exports. See Changed behaviour.
+- **Angles of bottom parts.** They could be 180° off in pick and place files and in the Altium, KiCad, EAGLE and EasyEDA exports. See Changed behaviour.
 - **Cut-outs in films.** A cut-out inside or across another one, or across the edge of its region, stays open in Gerber, ODB++ and IPC-2581. If you made films of such a board, for example with an imported logo, make them again.
 - **Rigid-flex films.** A hole has lands only on the layers of its own region.
 - **Board cut-outs** no longer disappear after you undo an outline edit, or set the outline by numbers or with a script.
@@ -36,7 +36,7 @@ Compare your download’s SHA-256 with the checksum supplied beside it.
 - **Online DRC** keeps up after edits with Parallel Segment, SMD To Corner, Return Path Vias, differential pairs and flex checks.
 - **KiCad imports** no longer add lands that KiCad removed as unused, and keep how each pad joins its zone. Import the project again to gain this.
 - **Altium imports.** Artwork polygons on mechanical layers of text files are read.
-- **Power analysis.** The PDN analyser handles several supplies that share a return, and the current capacity check follows copper behind a ferrite, fuse or shunt. Both read the poured copper, not the outline of the pour.
+- **Power analysis.** The PDN analyser handles several supplies that share a return, and the current capacity check follows copper behind a ferrite, fuse or shunt. A pour whose fill left no copper no longer counts as solid, and out-of-date pours are named. A pour that was never filled still counts as solid over its whole outline, so refill first.
 - **Mechanical CAD.** Large enclosures are still there after you open a project again, clearance to them is measured on exact shapes, and IDF heights and keep-outs are read and written correctly.
 - **Moving a part.** Autosave, exports and analyses no longer use the position of a part you are still holding.
 - **Recovery.** Drafts go on working after you undo a restore. On Windows and Linux, the lock left by a crashed Waffle goes at once.
@@ -47,17 +47,21 @@ Compare your download’s SHA-256 with the checksum supplied beside it.
 
 ## Changed behaviour
 
-- **Pick and place angles of bottom parts change by 180°.** Check every bottom part in your assembler’s preview before you order, and check any 180° correction you saved earlier: it may now turn a right angle wrong.
-  - Parts flipped in Waffle, and bottom parts of EAGLE boards, change with the default setting, JLCPCB, PCBWay and Custom.
+- **Pick and place angles change by 180° for bottom parts and some top parts.** Check every bottom part, and every part you flipped, in your assembler’s preview before you order. Check any 180° correction you saved earlier too: it may now turn a right angle wrong.
+  - Parts flipped to the bottom in Waffle, and bottom parts of EAGLE boards, change with the default setting, JLCPCB, PCBWay and Custom.
   - Bottom parts imported from Altium, KiCad or EasyEDA Pro change with MacroFab, Eurocircuits and IPC-7351B.
+  - Parts that came in on the bottom of an Altium, KiCad or EasyEDA Pro board, and that you flipped to the top in Waffle, change with every setting.
+  - If you chose **Bottom-side rotation** yourself, that choice decides, not the assembler. With either **Top-view** choice or the old **X-mirror**, the first group changes; with the old **mirrored**, the second. X-mirror and mirrored are now one choice, **Bottom-view CCW (180° − top-view)**.
   - Import a board from EasyEDA Standard again if it has bottom parts. Waffle cannot correct the ones imported earlier.
 - **IDF files must be exported again.** The angles of bottom parts in files from 0.8.9 were counted the wrong way round. Waffle still reads those files correctly, but 0.8.9 misreads the bottom angles in new ones.
 - **“Do not fit” reaches the board by designator.** A board part that matches a schematic part marked “do not fit” now counts as not fitted, even if the two are not linked. Check the BOM and the pick and place file.
-- **Panels can be refused.** Automatic tabs avoid steps in the outline, so a board with fine teeth along an edge may get none and the panel is refused. Place the tabs by hand: they are accepted with a warning.
-- **IPC-2581 files are larger,** as they now include the mechanical layers.
+- **Altium component types are kept.** On an Altium board imported without its schematic, mechanical and graphical parts, and those of a type marked “No BOM”, are now left out of the BOM and the pick and place file. 0.8.9 listed them. Compare the part count before you order.
+- **BOM and cost of a panel** now cover every board on it; 0.8.9 listed one design of a mixed panel. In a BOM cost job for a panel, **Boards built** now counts panels, not boards: correct that number in saved jobs.
+- **Panels can be refused.** Automatic tabs avoid steps in the outline, so a board with fine teeth along an edge may get none and the panel is refused. Place the tabs by hand: they are accepted with a warning. A panel is also refused when its tooling holes or fiducials do not fit on the rails. Make them smaller or the rails wider.
+- **IPC-2581 and ODB++ state bottom parts differently.** Every bottom part is now marked as mirrored, with an angle to match, and parts flipped to the top can have another angle. Make the files again, do not mix them with files from 0.8.9 in one order, and check these parts at your assembler. IPC-2581 files are also larger, as they now include the mechanical layers.
 - **Checks can report more,** also on boards that passed before. Pours can read out of date once and need a refill. If you had set **Online: none**, choose it again to turn off the new 3D checks.
 - **DFM** says whose limits it used. A board with a JLCPCB preset is now checked against that preset in panels and the via stack too.
-- **Menus.** Menus are regrouped, and right-click menus share one order with Properties first. **Discard import data** is now under **File › Import**, and the scripting console under **Window › Panels**.
+- **Menus.** Menus are regrouped, and right-click menus share one order with Properties first. **Discard import data** is now under **File › Import**, DRC commands such as **Online DRC** and **DRC waivers…** under **Tools › Rule checks**, and **Live session…** and **Collaboration…** directly under **Project**.
 - **Names.** Some commands have shorter names, for example **Component library…**, **Compare versions…**, **Project options…** and **Shortcut reference**. Search still finds the old ones. One **Fab profiles…** window takes the place of two.
 - **Enter saves.** When Waffle asks whether to save, Enter now saves instead of cancelling. Enter never confirms something that destroys work.
 - **Deleting** something that cannot be undone asks first, and only such buttons are red.
@@ -69,7 +73,7 @@ Save your projects first. 0.8.9 opens projects saved by 0.8.10 and keeps what it
 
 - It does not show products, and can edit a project that holds one only if the project has a sheet or board of its own.
 - **Do not merge branches with 0.8.9 after both added the same kind of project setting.** It can write that setting twice, and the project then does not open. 0.8.10 merges them correctly.
-- It states the bottom angles as before, and misreads those in new IDF files.
+- It states all these angles as before, and misreads the bottom angles in new IDF files.
 - It treats pours filled by 0.8.10 as out of date, so refill them there.
 - It cannot read KiCad 3D models from your folders.
 
