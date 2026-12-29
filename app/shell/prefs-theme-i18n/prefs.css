@@ -130,7 +130,7 @@
    row so the row is the pointer target; a button row puts a lone button in the control column. */
 .prf-row.prf-check,.prf-row.prf-link {grid-template-columns:minmax(0,1fr)}
 .prf-check > .prf-help {grid-area:2 / 1;margin-inline-end:calc(var(--ui-switch-w) + var(--s-8))}
-.prf-link:has(> .prf-button:only-of-type) {grid-template-columns:minmax(0,1fr) minmax(0,min(240px,55%))}
+.prf-link:has(> .prf-button:only-of-type) {grid-template-columns:minmax(0,1fr) minmax(0,min(var(--settings-control-width),55%))}
 .prf-link > .prf-button:only-of-type {grid-area:1 / 2;justify-self:end;max-inline-size:100%;white-space:normal}
 .prf-link:has(> .prf-button:only-of-type) > .prf-help {grid-area:1 / 1}
 .prf-button {justify-self:start}

@@ -366,9 +366,39 @@ function measureCutText(root, {room, whole}) {
   return result;
 }
 
+// Segmented controls: the words of every segment stand inside it on one line, at the text size shown and at the largest
+// one; only a text longer than its whole group (a document's name) takes more lines. The group stays inside its row.
+function measureSegments(root) {
+  const page = document.documentElement, shown = page.dataset.uiFont, result = [];
+  const groups = [...root.querySelectorAll(".ui-segmented")].filter(group => group.checkVisibility({visibilityProperty:true}));
+  const measure = size => {
+    for (const group of groups) {
+      const style = getComputedStyle(group), track = group.clientWidth - parseFloat(style.paddingInlineStart) - parseFloat(style.paddingInlineEnd);
+      const row = group.parentElement.getBoundingClientRect(), box = group.getBoundingClientRect(), name = group.getAttribute("aria-label") || "";
+      result.push({kind:"segmented control wider than its row", label:`${name} at ${size}`, actual:Math.max(0, box.right - row.right, row.left - box.left), expected:0});
+      for (const segment of group.querySelectorAll(":scope > .ui-segment")) {
+        const face = segment.getBoundingClientRect(), {paddingInlineStart, paddingInlineEnd} = getComputedStyle(segment), rects = [];
+        const walker = document.createTreeWalker(segment, NodeFilter.SHOW_TEXT);
+        while (walker.nextNode()) if (walker.currentNode.data.trim() && !walker.currentNode.parentElement.closest("svg,.visually-hidden")) {
+          const range = document.createRange(); range.selectNodeContents(walker.currentNode); rects.push(...range.getClientRects());
+        }
+        if (!rects.length || !face.width) continue;
+        const lines = new Set(rects.map(rect => Math.round(rect.top))).size, width = Math.max(...rects.map(rect => rect.right)) - Math.min(...rects.map(rect => rect.left));
+        const all = rects.reduce((sum, rect) => sum + rect.width, 0) + parseFloat(paddingInlineStart) + parseFloat(paddingInlineEnd);
+        result.push({kind:"segment's words cut or broken", label:`${name} / ${segment.textContent.trim()} at ${size}`,
+          actual:Math.max(0, width - face.width, lines > 1 && all < track - 2 ? all - face.width : 0), expected:0});
+      }
+    }
+  };
+  measure("the size shown");
+  try { page.dataset.uiFont = "14"; measure("14 px"); }
+  finally { if (shown === undefined) delete page.dataset.uiFont; else page.dataset.uiFont = shown; }
+  return result;
+}
+
 async function cutText(scope, whole = ".ui-section-title,.ui-stat-label,.ui-stat-value") {
   await scope.evaluate(() => WaffleLazy.need("WaffleTooltip"));
-  return scope.evaluate(measureCutText, {room:CUT_TEXT_ROOM, whole});
+  return [...await scope.evaluate(measureCutText, {room:CUT_TEXT_ROOM, whole}), ...await scope.evaluate(measureSegments)];
 }
 
 async function preferenceGeometry(page, {narrow = false} = {}) {

@@ -84,7 +84,7 @@
   --ui-control-focus:var(--on-danger);
 }
 
-:root {--field-height:28px;--field-number-width:80px;--field-stepper-width:132px;--ui-switch-w:34px;--field-text-lift:calc(11px / 32)}
+:root {--field-height:28px;--field-number-width:80px;--field-stepper-width:132px;--settings-control-width:max(240px,calc(240px * var(--fs-scale)));--ui-switch-w:34px;--field-text-lift:calc(11px / 32)}
 /* Where a field's text sits: one rule for every single-line field of every height (text, number, search, combobox,
    select, a stepper's value, a number with its unit inside). Its line is the font's own (line-height:normal, so no
    half-leading for an engine to round: Chromium floors a select's), its content box is exactly that line, and the box
@@ -565,7 +565,9 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
 :where(.ui-tab-label) {min-inline-size:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .editor-chrome-tab::after {inset-inline:var(--s-8);animation:none}
 
-:where(.ui-segmented) {display:inline-flex;align-items:stretch;max-width:100%}
+/* A segment is as wide as its words, and so is the group: where a line has no room for them all, the segments go on
+   the next one. Only a text longer than the whole line (a document's name) breaks inside its segment. */
+:where(.ui-segmented) {display:inline-flex;flex-wrap:wrap;align-items:stretch;min-width:fit-content;max-width:100%;row-gap:var(--ui-segment-line-gap,2px)}
 :where(.ui-segment):is(button,label) {
   position:relative;
   box-sizing:border-box;
@@ -573,7 +575,8 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
   align-items:center;
   justify-content:center;
   min-height:var(--ui-control-height);
-  min-width:0;
+  min-width:fit-content;
+  overflow-wrap:anywhere;
   padding:var(--s-2) var(--ctl-px);
   border:1px solid var(--button-line);
   border-radius:var(--chrome-control-radius);
@@ -581,7 +584,6 @@ input:is(.ui-field,.lib-dialog *,.lib-editor-surface *)[data-edit-rejected=ink] 
   background:var(--button);
   gap:var(--s-4);
   cursor:default;
-  white-space:nowrap; /* a word never breaks inside its segment */
 }
 :where(.ui-segment:not(:has(> *))):is(button) {display:inline-block;align-content:center}
 :where(.ui-segment) + :where(.ui-segment) {margin-inline-start:-1px}
@@ -781,6 +783,8 @@ p:where(.shell-dialog.ui-split-dialog > .ui-dialog-body > :first-child) {margin-
       /* Count padding already provided by a row towards the space the hit area needs. */
       &:not(.ui-tab,.ui-stepper-button) {margin-block:max(0px,calc(var(--ui-touch-room) - var(--ui-hit-pad,0px)))}
       &.ui-tab {margin-block-start:calc(2 * var(--ui-touch-room))}
+      /* Two lines of segments stand as far apart as rows do, so no hit area covers the other line. */
+      &:where(.ui-segmented) {--ui-segment-line-gap:var(--s-12)}
       &:where(.ui-button) {position:relative}
       &:where(.ui-button,.ui-tab)::before, &:where(.ui-segmented) > .ui-segment::before {
         content:"";position:absolute;inset-inline:0;inset-block:calc(-1 * var(--ui-touch-room) - 1px)}
@@ -840,7 +844,7 @@ p:where(.shell-dialog.ui-split-dialog > .ui-dialog-body > :first-child) {margin-
    outlined faces; these rules only soften the ordinary themes. */
 :root:not([data-theme=hc],[data-theme-id=hc-light],[data-hc]) {
   /* Segmented control: a soft track; the chosen segment is raised, not outlined or blue. */
-  & .ui-segmented {gap:2px;padding:2px;border-radius:var(--chrome-control-radius);background:var(--button-face)}
+  & .ui-segmented {column-gap:2px;padding:2px;border-radius:var(--chrome-control-radius);background:var(--button-face)}
   & .ui-segmented > .ui-segment:is(button,label) {--ui-seg-fill:var(--segment-on);min-height:calc(var(--ui-control-height) - 4px);margin:0;border-color:transparent;border-radius:var(--r-md);background:transparent;color:var(--muted);font-weight:var(--fw-medium)}
   & .ui-segmented > .ui-segment:hover:not(:disabled,:has(:disabled)) {background:var(--button-face);color:var(--ink)}
   & .ui-segmented > .ui-segment[data-tone=warning] {--ui-seg-fill:color-mix(in srgb,var(--warn-line) 34%,var(--segment-on))}

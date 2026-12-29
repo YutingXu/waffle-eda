@@ -297,6 +297,8 @@ details[open] > [data-hover=raised]:not([aria-expanded=false]) {background:var(-
 :is(.ui-section-title) {flex:1 1 auto;min-inline-size:0;margin:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
   font:var(--fw-semibold) var(--fs-12)/round(var(--lh) * 1em,1px) var(--font-ui)}
 :is(.ui-section-head) > :is(.ui-section-actions) {display:flex;align-items:center;gap:var(--s-2);flex:none}
+/* A segmented control that has no room beside its heading goes under it. */
+.ui-section-head:has(> .ui-section-actions > .ui-segmented) {flex-wrap:wrap;& > .ui-section-actions {max-inline-size:100%}}
 :is(.ui-section-head):is([data-quiet],[data-bleed]) {border-block-end:0}
 :is(.ui-section-note) {margin:0 0 var(--s-8);color:var(--muted);font-size:var(--fs-11);line-height:round(var(--lh-loose) * 1em,1px)}
 /* A collapsible section (K.section(title, {collapsible})): the head is the summary, with the library's disclosure
@@ -367,7 +369,15 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 :is(.ui-field-with) {display:flex;align-items:center;gap:var(--s-6);min-inline-size:0}
 :is(.ui-field-with) > :first-child {flex:1 1 auto;min-inline-size:0}
 :is(.ui-field-with) > :not(:first-child) {flex:none}
-:is(.ui-prop-row) > :is(.ui-segmented) > :is(.ui-segment),.ui-segmented[data-fill] > .ui-segment {flex:1 1 0;min-inline-size:0;padding-inline:var(--s-6)}
+:is(.ui-prop-row,.ui-settings-control) > .ui-segmented > .ui-segment,.ui-segmented[data-fill] > .ui-segment {flex:1 1 0;padding-inline:var(--s-6)}
+/* A segmented control that has no room for its words beside its caption goes under it. */
+.ui-prop-row:not([data-stacked]):has(> .ui-segmented) {
+  --ui-prop-value:calc(100% - var(--ui-prop-label,42%) - var(--s-8));
+  display:flex;flex-wrap:wrap;row-gap:var(--s-2);
+  & > :first-child {flex:1 0 var(--ui-prop-label,42%)}
+  & > :is(.ui-segmented,.ui-prop-help,.ui-prop-error) {flex:1 0 var(--ui-prop-value)}
+  & > :is(.ui-prop-help,.ui-prop-error) {margin-inline-start:calc(100% - var(--ui-prop-value))}
+}
 /* A number keeps its unit inside the field's box, at the trailing edge (R15): in property rows, settings rows, table
    cells, toolbar fields, option rows and where the field is a dialog's own part; a .ui-field-measure elsewhere keeps the unit beside the field. The box
    carries the field's face and states (controls.css › disabled and read-only fields), so the input inside stays
@@ -407,13 +417,13 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 :is(.ui-settings-group-head) > :is(.ui-settings-group-title) {margin:0}
 :is(.ui-settings-note) {margin:0 0 var(--s-12);color:var(--muted);font:var(--fs-12)/var(--lh-loose) var(--font-ui)}
 :is(.ui-settings-row) {
-  position:relative;display:grid;grid-template-columns:minmax(0,1fr) var(--ui-settings-control-width,240px);
+  position:relative;display:grid;grid-template-columns:minmax(0,1fr) var(--ui-settings-control-width,var(--settings-control-width));
   align-items:center;align-content:center;min-block-size:44px;padding-block:var(--s-8);
   gap:var(--s-4) var(--s-12);font:var(--fs-13)/max(18px,calc(18px * var(--fs-scale))) var(--font-ui);
 }
 :is(.ui-settings-row)::before {content:"";position:absolute;inset-block-start:0;inset-inline:0;block-size:1px;background:var(--line);pointer-events:none}
 :is(.ui-settings-row)[data-note] {grid-template-columns:minmax(0,1fr)}
-:is(.ui-settings-row):has(> :is(.ui-settings-reset):not([hidden])) {grid-template-columns:minmax(0,1fr) auto var(--ui-settings-control-width,240px)}
+:is(.ui-settings-row):has(> :is(.ui-settings-reset):not([hidden])) {grid-template-columns:minmax(0,1fr) auto var(--ui-settings-control-width,var(--settings-control-width))}
 :is(.ui-settings-label) {grid-area:1 / 1;color:var(--ink)}
 :is(.ui-settings-help) {
   grid-area:2 / 1;color:var(--muted);font-size:calc((var(--fs-11) + var(--fs-12)) / 2);
@@ -425,7 +435,6 @@ input.ui-field[data-short] {flex:none;inline-size:var(--field-stepper-width)}
 /* Every field in a settings row takes the row's 13 px text, also inside a number's box or a search field. */
 :is(.ui-settings-control) :is(select.ui-field,input.ui-field) {font-size:var(--fs-13)}
 :is(.ui-settings-control) > :is(.ui-segmented) {inline-size:100%;display:flex}
-:is(.ui-settings-control) > :is(.ui-segmented) > :is(.ui-segment) {flex:1 1 0;min-inline-size:0;padding-inline:var(--s-6)}
 :is(.ui-settings-control) > :is(.ui-stepper) {font-size:var(--fs-13)}
 :is(.ui-settings-control) > :is(.ui-stepper) input {font-size:var(--fs-13)}
 :is(.ui-settings-row)[data-modified]::after {

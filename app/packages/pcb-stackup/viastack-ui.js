@@ -98,7 +98,6 @@ globalThis.WaffleViaStackUI = (() => {
     const shapeRow = K.propRow("Pad shape", simpleShape);
     const MODE_WORDS = {simple:"Simple", tmb:"Top-Mid-Bot", full:"Full stack"};
     const modeSeg = K.segmented(MODES.map(([m]) => [m, MODE_WORDS[m]]), {value:modeOf(state), label:"Pad stack mode", onChange:m => {setMode(state, m, keys); changed(); syncModes();}});
-    modeSeg.classList.add("vs-modes");
     for (const b of modeSeg.children) {b.title = MODES.find(([m]) => m === b.value)[1]; b.disabled = readOnly;}
     const tbl = el("table", null, "ui-table vs-table", {"aria-label":"Pad per layer", "data-tight":""});
     const syncModes = () => {

@@ -91,7 +91,7 @@ globalThis.WafflePCBTextInspector = (() => {
       if (!disposed && ta.isConnected) disposeFields = M.attachInput(ta, {mentions:false, fields:true, project:o.project, doc:o.doc, label:"Part fields"});
     }, () => {});
     // Font type.
-    const kinds = el("div", null, "pcbtext-segment ui-segmented"); kinds.setAttribute("role", "radiogroup"); kinds.setAttribute("aria-label", "Font type");
+    const kinds = el("div", null, "ui-segmented"); kinds.setAttribute("role", "radiogroup"); kinds.setAttribute("aria-label", "Font type");
     for (const [k, t] of [["stroke", "Stroke"], ["truetype", "TrueType"], ["barcode", "BarCode"]]) {
       const b = el("button", t, "ui-segment"); b.type = "button"; b.dataset.size = "sm";
       b.setAttribute("role", "radio"); b.setAttribute("aria-checked", String(p.font === k)); b.tabIndex = p.font === k ? 0 : -1;

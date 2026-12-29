@@ -3,7 +3,6 @@
 
 /* Inspector: Altium String properties */
 #inspector .pcbtext-inspector textarea {height:auto;min-height:var(--ctl-h);resize:vertical;font:var(--fs-12)/1.4 var(--mono);white-space:pre}
-.pcbtext-segment .ui-segment {flex:1 1 0;padding-inline:0}
 .pcbtext-justify {display:grid;grid-template-columns:repeat(3,20px);gap:4px}
 #inspector .pcbtext-inspector > .pcbtext-font-load {margin:2px 0 4px auto;display:block}
 #inspector .pcbtext-note {margin:6px 0 0;font-size:var(--fs-11);line-height:1.45}

@@ -346,6 +346,8 @@ globalThis.WaffleUIGallery = (() => {
         specimen("Default", k.segmented([["2d", "2D"], ["3d", "3D"], ["split", "Split"]], {value: "2d", label: "View"})),
         specimen("Fills the row", (() => { const box = k.el("div"), group = k.segmented(["All", "Selected"], {value: "All", label: "Scope"});
           box.style.inlineSize = "280px"; group.dataset.fill = ""; box.append(group); return box; })()),
+        specimen("Wraps", (() => { const box = k.el("div"), group = k.segmented(["Simple", "Top-Mid-Bot", "Full stack"], {value: "Simple", label: "Pad stack"});
+          box.style.inlineSize = "180px"; group.dataset.fill = ""; box.append(group); return box; })()),
         specimen("Small", k.segmented([["a", "All"], ["e", "Errors"], ["w", "Warnings"]], {value: "e", label: "Filter", size: "sm"})),
         specimen("Status tones",
           k.segmented([["off", "Off", "off"], ["warn", "Warn", "warning"], ["err", "Error", "danger"], ["fatal", "Fatal", {tone: "danger", strong: true}]], {value: "warn", label: "Warning level", size: "sm"}),
@@ -407,7 +409,8 @@ globalThis.WaffleUIGallery = (() => {
         specimen("Unit inside the field", k.propRow("X", k.field({value: "18.5", unit: "mm", label: "X (mm)"})), k.propRow("Rotation", k.field({value: "90", unit: "°", label: "Rotation (°)"})),
           k.propRow("Height", k.field({placeholder: "Library", unit: "mm", label: "3D height (mm)"})), k.propRow("Width", k.field({value: "0", unit: "mm", invalid: true, label: "Width (mm)"})),
           k.propRow("Gap", k.field({value: "0.2", unit: "mm", disabled: true, label: "Gap (mm)"}))),
-        specimen("Segmented", k.propRow("Side", k.segmented(["Top", "Bottom"], {value: "Top", label: "Side"}))),
+        specimen("Segmented", k.propRow("Side", k.segmented(["Top", "Bottom"], {value: "Top", label: "Side"})),
+          k.propRow("Pad stack", k.segmented(["Simple", "Top-Mid-Bot", "Full stack"], {value: "Simple", label: "Pad stack"}))),
         specimen("Switch at column start", ...[["Designator", true], ["Comment", false]].map(([caption, checked]) => {
           const row = k.switchRow("Show " + caption.toLowerCase(), {checked, hideLabel: true});
           return k.propRow(caption, row);

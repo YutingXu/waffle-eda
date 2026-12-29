@@ -479,8 +479,6 @@ body > .statusbar {order:2}
 /* On a narrow dock the caption column shrinks (84 px from 224 px wide); a caption that no longer fits ends in
    an ellipsis on one line, its full text in its tooltip, so the rows keep one height. */
 #inspector .ui-prop-row > span:first-child {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-/* In the narrowest dock (the smallest window) a segmented control takes its own line under its caption. */
-@container (max-width:219px) {#inspector .ui-prop-row:has(> .ui-segmented) {grid-template-columns:minmax(0,1fr);row-gap:var(--s-2)}}
 #inspector h2 {font-weight:600;font-size:var(--fs-14);line-height:1.3;margin:8px var(--ui-panel-pad)}
 #inspector section,#inspector fieldset {border:0;padding:0 var(--ui-panel-pad) 8px;margin:0}
 #inspector .inspect-section-heading > h3 {flex:1;min-inline-size:0;font:inherit}

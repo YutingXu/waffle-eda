@@ -33,7 +33,6 @@
 .docs-detail > .ui-section {padding-block-start:var(--s-8)}
 .docs-detail textarea.ui-field {min-block-size:72px;resize:vertical}
 .docs-detail .ui-row {padding-inline:0}
-.docs-detail .ui-prop-row > .ui-segmented {justify-self:start}
 .docs-rename {inline-size:100%;min-inline-size:0}
 .docs-strip[data-strip=row] .ui-thumb {justify-items:stretch;text-align:start}
 .docs-empty-slot[hidden] {display:none}
