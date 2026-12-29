@@ -726,7 +726,7 @@ globalThis.WafflePanelUI = (() => {
       wrap.append(input);
       return propRow(label, wrap, domDoc);
     };
-    box.append(cellHead, propRow("Board", b, domDoc), propRow("Rotation", rot, domDoc), flag("mirror", "Flipped (bottom side up)", skip), flag("skip", "Leave this cell empty"));
+    box.append(cellHead, propRow("Board", b, domDoc), propRow("Rotation", rot, domDoc), flag("mirror", "Flipped", skip), flag("skip", "Empty"));
     return [box];
   }
 
